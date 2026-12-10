@@ -3491,7 +3491,7 @@ void SSFRSAUnitTest(void)
                              sizeof(_utDi256), hashVal, sizeof(hashVal));
 
             /* A 256-bit exponent (the P-256 prime) is the widest accepted, everywhere */
-            SSFBNCopy(&eBig, &SSF_BN_NIST_P256);
+            SSFBNCopy(&eBig, &SSFBNNistP256);
             SSF_ASSERT(_SSFRSAUTRekey(foreignPriv, sizeof(foreignPriv), &eBig, privE,
                                       sizeof(privE), &privELen, pubE, sizeof(pubE), &pubELen));
             SSF_ASSERT(SSFRSAPubKeyIsValid(pubE, pubELen) == true);
@@ -4014,9 +4014,9 @@ void SSFRSAUnitTest(void)
         SSF_ASSERT(SSFRSAKeyGen(2048u, privKeyDer, sizeof(privKeyDer), &privKeyDerLen,
                                 pubKeyDer, sizeof(pubKeyDer), &pubKeyDerLen) == true);
         SSF_ASSERT(_SSFRSAUTPIsAboveQ(privKeyDer, privKeyDerLen) == true);
-        _SSFBNSlowPathCalls = 0u;
-        _SSFBNModShiftCalls = 0u;
-        _SSFBNModInvCTBatches = 0u;
+        _ssfbnSlowPathCalls = 0u;
+        _ssfbnModShiftCalls = 0u;
+        _ssfbnModInvCTBatches = 0u;
         signs = 0u;
 #if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
         SSF_ASSERT(SSFRSASignPKCS1(privKeyDer, privKeyDerLen, SSF_RSA_HASH_SHA256, hash,
@@ -4030,15 +4030,15 @@ void SSFRSAUnitTest(void)
                                  sizeof(hash), sig, sizeof(sig), &sigLen) == true);
         signs++;
 #endif /* SSF_RSA_CONFIG_ENABLE_PSS */
-        SSF_ASSERT(_SSFBNSlowPathCalls == 0u);
+        SSF_ASSERT(_ssfbnSlowPathCalls == 0u);
 
         /* The CRT split cB mod p, cB mod q is constant-time Montgomery, not shift-subtract */
-        SSF_ASSERT(_SSFBNModShiftCalls == 0u);
+        SSF_ASSERT(_ssfbnModShiftCalls == 0u);
 
         /* Signing has no variable-time step: the blinding inverse r^-1 mod n is the constant- */
         /* time safegcd at the width of n, 197 batches for 2048 bits, once per sign (a half-  */
         /* width prime would take 99) (R3(c) P3; P4 removed the binary GCD)                 */
-        SSF_ASSERT(_SSFBNModInvCTBatches == (197u * signs));
+        SSF_ASSERT(_ssfbnModInvCTBatches == (197u * signs));
     }
 #endif /* SSF_CONFIG_BN_UNIT_TEST && SSF_RSA_CONFIG_ENABLE_2048 && KEYGEN */
 

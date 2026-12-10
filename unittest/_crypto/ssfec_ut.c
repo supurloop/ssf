@@ -887,21 +887,21 @@ void SSFECUnitTest(void)
 
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
         c = SSFECGetCurveParams(SSF_EC_CURVE_P256);
-        SSF_ASSERT(c->p.limbs == SSF_BN_NIST_P256.limbs);
+        SSF_ASSERT(c->p.limbs == SSFBNNistP256.limbs);
         SSFECPointFromAffine(&G, &c->gx, &c->gy, SSF_EC_CURVE_P256);
         SSFBNSetUint32(&kBN, 0x12345u, c->limbs);
-        _SSFBNNistPrimeCmps = 0u;
+        _ssfbnNistPrimeCmps = 0u;
         SSFECScalarMul(&R, &kBN, &G, SSF_EC_CURVE_P256);
-        SSF_ASSERT(_SSFBNNistPrimeCmps == 0u);
+        SSF_ASSERT(_ssfbnNistPrimeCmps == 0u);
 #endif /* SSF_EC_CONFIG_ENABLE_P256 */
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
         c = SSFECGetCurveParams(SSF_EC_CURVE_P384);
-        SSF_ASSERT(c->p.limbs == SSF_BN_NIST_P384.limbs);
+        SSF_ASSERT(c->p.limbs == SSFBNNistP384.limbs);
         SSFECPointFromAffine(&G, &c->gx, &c->gy, SSF_EC_CURVE_P384);
         SSFBNSetUint32(&kBN, 0x12345u, c->limbs);
-        _SSFBNNistPrimeCmps = 0u;
+        _ssfbnNistPrimeCmps = 0u;
         SSFECScalarMul(&R, &kBN, &G, SSF_EC_CURVE_P384);
-        SSF_ASSERT(_SSFBNNistPrimeCmps == 0u);
+        SSF_ASSERT(_ssfbnNistPrimeCmps == 0u);
 #endif /* SSF_EC_CONFIG_ENABLE_P384 */
     }
 #endif /* SSF_CONFIG_BN_UNIT_TEST */

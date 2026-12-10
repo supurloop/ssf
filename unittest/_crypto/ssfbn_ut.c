@@ -482,7 +482,7 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
 
     /* Modulus = NIST P-256 prime (public). Lets ModInv work without prime generation. */
     SSFBN_DEFINE(m, SSF_BN_MAX_LIMBS);
-    SSFBNCopy(&m, &SSF_BN_NIST_P256);
+    SSFBNCopy(&m, &SSFBNNistP256);
     m.len = nLimbs;
     _ToOSSL(bnM, &m);
 
@@ -1262,19 +1262,19 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
         rNist.len = nLimbs; rGen.len = nLimbs;
 
         /* P-256 fast path: rand1, rand2 are already < P-256 from earlier reduction. */
-        SSFBNModMulNIST(&rNist, &rand1, &rand2, &SSF_BN_NIST_P256);
-        SSFBNModMul(&rGen, &rand1, &rand2, &SSF_BN_NIST_P256);
+        SSFBNModMulNIST(&rNist, &rand1, &rand2, &SSFBNNistP256);
+        SSFBNModMul(&rGen, &rand1, &rand2, &SSFBNNistP256);
         SSF_ASSERT(SSFBNCmp(&rNist, &rGen) == 0);
         SSF_ASSERT(BN_mod_mul(bnR, bnA, bnB, bnM, ctx) == 1);
         SSF_ASSERT(_EqOSSL(&rNist, bnR));
 
         /* (P-256 - 1) * (P-256 - 1) mod P-256 = 1 -- exercises the reduction tail. */
-        SSFBNModMulNIST(&rNist, &mMinus1, &mMinus1, &SSF_BN_NIST_P256);
+        SSFBNModMulNIST(&rNist, &mMinus1, &mMinus1, &SSFBNNistP256);
         SSF_ASSERT(SSFBNCmpUint32(&rNist, 1u) == 0);
     }
 #if SSF_BN_CONFIG_MAX_BITS >= 768
     {
-        /* P-384 fast path (SSF_BN_NIST_P384 exists only when the cap is >= 768 bits) */
+        /* P-384 fast path (SSFBNNistP384 exists only when the cap is >= 768 bits) */
         const uint16_t n384 = 12u;
         SSFBN_DEFINE(a384, SSF_BN_MAX_LIMBS);
         SSFBN_DEFINE(b384, SSF_BN_MAX_LIMBS);
@@ -1285,14 +1285,14 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
         BIGNUM *bnM384 = BN_new();
         rNist.len = n384; rGen.len = n384;
 
-        _ToOSSL(bnM384, &SSF_BN_NIST_P384);
+        _ToOSSL(bnM384, &SSFBNNistP384);
         SSF_ASSERT(BN_rand_range(bnA384, bnM384) == 1);
         SSF_ASSERT(BN_rand_range(bnB384, bnM384) == 1);
         _FromOSSL(&a384, bnA384, n384);
         _FromOSSL(&b384, bnB384, n384);
 
-        SSFBNModMulNIST(&rNist, &a384, &b384, &SSF_BN_NIST_P384);
-        SSFBNModMul(&rGen, &a384, &b384, &SSF_BN_NIST_P384);
+        SSFBNModMulNIST(&rNist, &a384, &b384, &SSFBNNistP384);
+        SSFBNModMul(&rGen, &a384, &b384, &SSFBNNistP384);
         SSF_ASSERT(SSFBNCmp(&rNist, &rGen) == 0);
         SSF_ASSERT(BN_mod_mul(bnR, bnA384, bnB384, bnM384, ctx) == 1);
         SSF_ASSERT(_EqOSSL(&rNist, bnR));
@@ -1367,8 +1367,8 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
             /* Yes, compare ModMulCT against ModMulNIST */
             SSFBN_DEFINE(rCTNist, SSF_BN_MAX_LIMBS);
             rCTNist.len = nLimbs;
-            SSFBNModMulCT(&rCTNist, &rand1, &rand2, &SSF_BN_NIST_P256);
-            SSFBNModMulNIST(&rGen, &rand1, &rand2, &SSF_BN_NIST_P256);
+            SSFBNModMulCT(&rCTNist, &rand1, &rand2, &SSFBNNistP256);
+            SSFBNModMulNIST(&rGen, &rand1, &rand2, &SSFBNNistP256);
             SSF_ASSERT(SSFBNCmp(&rCTNist, &rGen) == 0);
         }
     }
@@ -1557,9 +1557,9 @@ static void _VerifyNISTReductionStress(void)
     /* Per-curve sweep. */
     {
         const struct { const SSFBN_t *p; uint16_t nLimbs; const char *label; } curves[] = {
-            { &SSF_BN_NIST_P256, 8u,  "P-256" },
+            { &SSFBNNistP256, 8u,  "P-256" },
 #if SSF_BN_CONFIG_MAX_BITS >= 768
-            { &SSF_BN_NIST_P384, 12u, "P-384" },
+            { &SSFBNNistP384, 12u, "P-384" },
 #endif
         };
         size_t ci;
@@ -1865,13 +1865,13 @@ static void _SSFBNUTCheckMontInitCounts(const SSFBN_t *m, uint32_t dbl, uint32_t
 
     SSF_REQUIRE(m != NULL);
 
-    _SSFBNMontInitDoublings = 0u;
-    _SSFBNMontInitShifts = 0u;
-    _SSFBNMontInitSquarings = 0u;
+    _ssfbnMontInitDoublings = 0u;
+    _ssfbnMontInitShifts = 0u;
+    _ssfbnMontInitSquarings = 0u;
     SSFBNMontInit(&mont, m);
-    SSF_ASSERT(_SSFBNMontInitDoublings == dbl);
-    SSF_ASSERT(_SSFBNMontInitShifts == shf);
-    SSF_ASSERT(_SSFBNMontInitSquarings == sqr);
+    SSF_ASSERT(_ssfbnMontInitDoublings == dbl);
+    SSF_ASSERT(_ssfbnMontInitShifts == shf);
+    SSF_ASSERT(_ssfbnMontInitSquarings == sqr);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1902,13 +1902,13 @@ static uint32_t _SSFBNUTCheckShiftLimb(const SSFBN_t *r, const SSFBN_t *m)
     got[0] = 0xA5A5A5A5u;
     for (k = 0u; k < n; k++) got[k + 1u] = r->limbs[k];
     got[n + 1u] = 0xA5A5A5A5u;
-    _SSFBNMontInitShiftAddBacks = 0u;
+    _ssfbnMontInitShiftAddBacks = 0u;
     _SSFBNMontInitShiftLimbTest(&got[1], m->limbs, n);
     SSF_ASSERT(got[0] == 0xA5A5A5A5u);
     SSF_ASSERT(got[n + 1u] == 0xA5A5A5A5u);
     for (k = 0u; k < n; k++) SSF_ASSERT(got[k + 1u] == ref.limbs[k]);
-    SSF_ASSERT(_SSFBNMontInitShiftAddBacks <= 2u);
-    return _SSFBNMontInitShiftAddBacks;
+    SSF_ASSERT(_ssfbnMontInitShiftAddBacks <= 2u);
+    return _ssfbnMontInitShiftAddBacks;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2906,11 +2906,11 @@ void SSFBNUnitTest(void)
             a.limbs[5] = 0x0F1E2D3Cu;
             a.limbs[6] = (i == 0u) ? 0xDEADBEEFu : 0x0000BEEFu;
             a.limbs[7] = (i == 0u) ? 0xC0FFEE00u : 0u;
-            _SSFBNModCallCount = 0u;
-            SSF_ASSERT(SSFBNModInv(&r, &a, &SSF_BN_NIST_P256) == true);
-            calls = _SSFBNModCallCount;
+            _ssfbnModCallCount = 0u;
+            SSF_ASSERT(SSFBNModInv(&r, &a, &SSFBNNistP256) == true);
+            calls = _ssfbnModCallCount;
             SSF_ASSERT(calls == 0u);
-            SSFBNModMul(&check, &a, &r, &SSF_BN_NIST_P256);
+            SSFBNModMul(&check, &a, &r, &SSFBNNistP256);
             SSF_ASSERT(SSFBNIsOne(&check));
         }
 
@@ -2933,7 +2933,7 @@ void SSFBNUnitTest(void)
         SSFPRNGInitContext(&prng, seed, sizeof(seed));
         _scrubCalls = 0u;
         _scrubDirty = 0u;
-        _SSFBNScrubTestHook = _ScrubCheck;
+        _ssfbnScrubTestHook = _ScrubCheck;
 
         /* Accept path: 6 values from the final IsProbablePrime (GenPrime draws into p, BN-11) */
         SSF_ASSERT(SSFBNGenPrime(&p, 256u, 5u, &prng) == true);
@@ -2942,22 +2942,22 @@ void SSFBNUnitTest(void)
         /* Composite 221 = 13 * 17: 6 MR values (d, x, Mont(1), Mont(n - 1), R^2 and the base-2 */
         /* temporary; the modulus is the candidate itself) + 4 per odd-modulus SSFBNMod (BN-09)  */
         calls = _scrubCalls;
-        _SSFBNModCallCount = 0u;
+        _ssfbnModCallCount = 0u;
         SSFBNSetUint32(&c, 221u, 8u);
         SSF_ASSERT(SSFBNIsProbablePrime(&c, 5u, &prng) == false);
-        SSF_ASSERT(_scrubCalls == ((calls + 6u) + (4u * _SSFBNModCallCount)));
+        SSF_ASSERT(_scrubCalls == ((calls + 6u) + (4u * _ssfbnModCallCount)));
         /* The candidate is the Montgomery modulus storage and must come back untouched */
         SSF_ASSERT((c.len == 8u) && (SSFBNCmpUint32(&c, 221u) == 0));
 
         /* Prime 13 through the base-2 pretest with no random rounds: the pretest's temporary */
         /* is never overwritten by an exponentiation, and is wiped with the other five        */
         calls = _scrubCalls;
-        _SSFBNModCallCount = 0u;
+        _ssfbnModCallCount = 0u;
         SSFBNSetUint32(&c, 13u, 8u);
         SSF_ASSERT(_SSFBNIsProbablePrimeB2(&c, 0u, &prng) == true);
-        SSF_ASSERT(_scrubCalls == ((calls + 6u) + (4u * _SSFBNModCallCount)));
+        SSF_ASSERT(_scrubCalls == ((calls + 6u) + (4u * _ssfbnModCallCount)));
 
-        _SSFBNScrubTestHook = NULL;
+        _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
         SSFPRNGDeInitContext(&prng);
     }
@@ -2976,18 +2976,18 @@ void SSFBNUnitTest(void)
 
         SSFBNSetZero(&a, n);
         SSFBNSetZero(&b, n);
-        _SSFBNKaratsubaPropIters = 0u;
+        _ssfbnKaratsubaPropIters = 0u;
         SSFBNMul(&r, &a, &b);
-        itZero = _SSFBNKaratsubaPropIters;
+        itZero = _ssfbnKaratsubaPropIters;
 
         for (i = 0; i < n; i++)
         {
             a.limbs[i] = 0xFFFFFFFFu;
             b.limbs[i] = 0xFFFFFFFFu;
         }
-        _SSFBNKaratsubaPropIters = 0u;
+        _ssfbnKaratsubaPropIters = 0u;
         SSFBNMul(&r, &a, &b);
-        itOnes = _SSFBNKaratsubaPropIters;
+        itOnes = _ssfbnKaratsubaPropIters;
 
         SSF_ASSERT(itZero == itOnes);
         SSF_ASSERT(itZero > 0u);
@@ -3013,10 +3013,10 @@ void SSFBNUnitTest(void)
 
         SSFBNSetZero(&a, 8);
         a.limbs[0] = 0x01020304u;
-        _SSFBNToBytesScans = 0u;
+        _ssfbnToBytesScans = 0u;
         SSF_ASSERT(SSFBNToBytes(&a, out, sizeof(out)) == true);
         SSF_ASSERT(SSFBNToBytesLE(&a, outLE, sizeof(outLE)) == true);
-        SSF_ASSERT(_SSFBNToBytesScans == 0u);
+        SSF_ASSERT(_ssfbnToBytesScans == 0u);
         for (i = 0; i < 28u; i++) SSF_ASSERT(out[i] == 0u);
         SSF_ASSERT((out[28] == 0x01u) && (out[29] == 0x02u) && (out[30] == 0x03u));
         SSF_ASSERT(out[31] == 0x04u);
@@ -3031,7 +3031,7 @@ void SSFBNUnitTest(void)
         SSF_ASSERT(SSFBNToBytesLE(&a, outLE, 4u) == true);
         SSF_ASSERT((outLE[0] == 0x04u) && (outLE[3] == 0x01u));
         SSF_ASSERT(SSFBNToBytesLE(&a, outLE, 3u) == false);
-        SSF_ASSERT(_SSFBNToBytesScans == 4u);
+        SSF_ASSERT(_ssfbnToBytesScans == 4u);
     }
 
     /* ---- ModInv: 0 has no inverse ---- */
@@ -3069,11 +3069,11 @@ void SSFBNUnitTest(void)
         SSF_ASSERT(a.len == 0);
     }
 
-    /* ---- NIST P-256: verify p is consistent with SSF_BN_NIST_P256 ---- */
+    /* ---- NIST P-256: verify p is consistent with SSFBNNistP256 ---- */
     {
-        SSF_ASSERT(SSFBNCmp(&SSF_BN_NIST_P256, &SSF_BN_NIST_P256) == 0);
-        SSF_ASSERT(SSFBNIsZero(&SSF_BN_NIST_P256) == false);
-        SSF_ASSERT(SSFBNBitLen(&SSF_BN_NIST_P256) == 256u);
+        SSF_ASSERT(SSFBNCmp(&SSFBNNistP256, &SSFBNNistP256) == 0);
+        SSF_ASSERT(SSFBNIsZero(&SSFBNNistP256) == false);
+        SSF_ASSERT(SSFBNBitLen(&SSFBNNistP256) == 256u);
     }
 
     /* ---- ModMulNIST: a * 1 mod p = a ---- */
@@ -3084,7 +3084,7 @@ void SSFBNUnitTest(void)
 
         SSFBNSetUint32(&a, 42u, 8);
         SSFBNSetUint32(&one, 1u, 8);
-        SSFBNModMulNIST(&r, &a, &one, &SSF_BN_NIST_P256);
+        SSFBNModMulNIST(&r, &a, &one, &SSFBNNistP256);
         SSF_ASSERT(SSFBNCmp(&r, &a) == 0);
     }
 
@@ -3096,7 +3096,7 @@ void SSFBNUnitTest(void)
 
         SSFBNSetUint32(&a, 42u, 8);
         SSFBNSetZero(&zero, 8);
-        SSFBNModMulNIST(&r, &a, &zero, &SSF_BN_NIST_P256);
+        SSFBNModMulNIST(&r, &a, &zero, &SSFBNNistP256);
         SSF_ASSERT(SSFBNIsZero(&r) == true);
     }
 
@@ -3108,7 +3108,7 @@ void SSFBNUnitTest(void)
         SSFBNMONT_DEFINE(mont, SSF_BN_MAX_LIMBS);
 
         SSFBNSetUint32(&a, 12345u, 8);
-        SSFBNMontInit(&mont, &SSF_BN_NIST_P256);
+        SSFBNMontInit(&mont, &SSFBNNistP256);
         SSFBNMontConvertIn(&aM, &a, &mont);
         SSFBNMontConvertOut(&aBack, &aM, &mont);
         SSF_ASSERT(SSFBNCmp(&a, &aBack) == 0);
@@ -3195,8 +3195,8 @@ void SSFBNUnitTest(void)
         /* Large bound (P-256 prime): draws are well-distributed and always < bound. */
         for (i = 0; i < 16u; i++)
         {
-            SSF_ASSERT(SSFBNRandomBelow(&r, &SSF_BN_NIST_P256, &prng) == true);
-            SSF_ASSERT(SSFBNCmp(&r, &SSF_BN_NIST_P256) < 0);
+            SSF_ASSERT(SSFBNRandomBelow(&r, &SSFBNNistP256, &prng) == true);
+            SSF_ASSERT(SSFBNCmp(&r, &SSFBNNistP256) < 0);
         }
 
         /* Bound = 1: the only valid draw is 0. */
@@ -3323,18 +3323,18 @@ void SSFBNUnitTest(void)
             }
             SSFBNFromBytes(&a, data, sizeof(data), 8);
             /* Ensure a < p256 so the modular contract holds. */
-            SSFBNMod(&a, &a, &SSF_BN_NIST_P256);
+            SSFBNMod(&a, &a, &SSFBNNistP256);
 
-            SSFBNModSquare(&modSq, &a, &SSF_BN_NIST_P256);
-            SSFBNModMul(&modMul, &a, &a, &SSF_BN_NIST_P256);
+            SSFBNModSquare(&modSq, &a, &SSFBNNistP256);
+            SSFBNModMul(&modMul, &a, &a, &SSFBNNistP256);
             SSF_ASSERT(SSFBNCmp(&modSq, &modMul) == 0);
         }
 
         /* ModSquare supports aliasing r == a. */
         SSFBNSetUint32(&a, 12345u, 8);
-        SSFBNMod(&a, &a, &SSF_BN_NIST_P256);
-        SSFBNModMul(&modMul, &a, &a, &SSF_BN_NIST_P256);
-        SSFBNModSquare(&a, &a, &SSF_BN_NIST_P256);
+        SSFBNMod(&a, &a, &SSFBNNistP256);
+        SSFBNModMul(&modMul, &a, &a, &SSFBNNistP256);
+        SSFBNModSquare(&a, &a, &SSFBNNistP256);
         SSF_ASSERT(SSFBNCmp(&a, &modMul) == 0);
     }
 
@@ -3347,7 +3347,7 @@ void SSFBNUnitTest(void)
         SSFBNMONT_DEFINE(mont, SSF_BN_MAX_LIMBS);
         uint16_t k;
 
-        SSFBNMontInit(&mont, &SSF_BN_NIST_P256);
+        SSFBNMontInit(&mont, &SSFBNNistP256);
 
         for (k = 1; k <= 4u; k++)
         {
@@ -3378,7 +3378,7 @@ void SSFBNUnitTest(void)
             SSFBN_DEFINE(result, SSF_BN_MAX_LIMBS);
 
             SSFBNSetUint32(&one, 1u, 8);
-            SSFBNSub(&pm1, &SSF_BN_NIST_P256, &one);  /* pm1 = p - 1 */
+            SSFBNSub(&pm1, &SSFBNNistP256, &one);  /* pm1 = p - 1 */
             SSFBNMontConvertIn(&aM, &pm1, &mont);
             SSFBNMontSquare(&sqM, &aM, &mont);
             SSFBNMontConvertOut(&result, &sqM, &mont);
@@ -3396,7 +3396,7 @@ void SSFBNUnitTest(void)
                 data[i] = (uint8_t)((0x3Cu + ((uint8_t)i * 7u)) + ((uint8_t)k * 11u));
             }
             SSFBNFromBytes(&a, data, sizeof(data), 8);
-            SSFBNMod(&a, &a, &SSF_BN_NIST_P256);
+            SSFBNMod(&a, &a, &SSFBNNistP256);
             SSFBNMontConvertIn(&aM, &a, &mont);
             SSFBNMontSquare(&sqM, &aM, &mont);
             SSFBNMontMul(&mulM, &aM, &aM, &mont);
@@ -3551,8 +3551,8 @@ void SSFBNUnitTest(void)
         for (k = 0; k < (uint16_t)(sizeof(pubExponents) / sizeof(pubExponents[0])); k++)
         {
             SSFBNSetUint32(&e, pubExponents[k], 8);
-            SSFBNModExp(&rCT, &a, &e, &SSF_BN_NIST_P256);
-            SSFBNModExpPub(&rVT, &a, &e, &SSF_BN_NIST_P256);
+            SSFBNModExp(&rCT, &a, &e, &SSFBNNistP256);
+            SSFBNModExpPub(&rVT, &a, &e, &SSFBNNistP256);
             SSF_ASSERT(SSFBNCmp(&rCT, &rVT) == 0);
         }
     }
@@ -3577,10 +3577,10 @@ void SSFBNUnitTest(void)
                 data[i] = (uint8_t)((0x2Bu + ((uint8_t)i * 11u)) + ((uint8_t)k * 19u));
             }
             SSFBNFromBytes(&a, data, sizeof(data), 8);
-            SSFBNMod(&a, &a, &SSF_BN_NIST_P256);
+            SSFBNMod(&a, &a, &SSFBNNistP256);
 
-            SSFBNModExp(&rCT, &a, &e, &SSF_BN_NIST_P256);
-            SSFBNModExpPub(&rVT, &a, &e, &SSF_BN_NIST_P256);
+            SSFBNModExp(&rCT, &a, &e, &SSFBNNistP256);
+            SSFBNModExpPub(&rVT, &a, &e, &SSFBNNistP256);
             SSF_ASSERT(SSFBNCmp(&rCT, &rVT) == 0);
         }
     }
@@ -3594,19 +3594,19 @@ void SSFBNUnitTest(void)
         /* a^0 = 1 for any a. */
         SSFBNSetUint32(&a, 42u, 8);
         SSFBNSetUint32(&e, 0u, 8);
-        SSFBNModExpPub(&r, &a, &e, &SSF_BN_NIST_P256);
+        SSFBNModExpPub(&r, &a, &e, &SSFBNNistP256);
         SSF_ASSERT(SSFBNIsOne(&r) == true);
 
         /* 0^e = 0 for e >= 1. */
         SSFBNSetZero(&a, 8);
         SSFBNSetUint32(&e, 7u, 8);
-        SSFBNModExpPub(&r, &a, &e, &SSF_BN_NIST_P256);
+        SSFBNModExpPub(&r, &a, &e, &SSFBNNistP256);
         SSF_ASSERT(SSFBNIsZero(&r) == true);
 
         /* 1^e = 1. */
         SSFBNSetUint32(&a, 1u, 8);
         SSFBNSetUint32(&e, 0x12345678ul, 8);
-        SSFBNModExpPub(&r, &a, &e, &SSF_BN_NIST_P256);
+        SSFBNModExpPub(&r, &a, &e, &SSFBNNistP256);
         SSF_ASSERT(SSFBNIsOne(&r) == true);
     }
 
@@ -3618,7 +3618,7 @@ void SSFBNUnitTest(void)
         SSFBN_DEFINE(rVT, SSF_BN_MAX_LIMBS);
         SSFBNMONT_DEFINE(ctx, SSF_BN_MAX_LIMBS);
 
-        SSFBNMontInit(&ctx, &SSF_BN_NIST_P256);
+        SSFBNMontInit(&ctx, &SSFBNNistP256);
         SSFBNSetUint32(&a, 99999u, 8);
         SSFBNSetUint32(&e, 65537u, 8);
 
@@ -3637,7 +3637,7 @@ void SSFBNUnitTest(void)
         SSFBNMONT_DEFINE(mont, SSF_BN_MAX_LIMBS);
         uint16_t k;
 
-        SSFBNMontInit(&mont, &SSF_BN_NIST_P384);
+        SSFBNMontInit(&mont, &SSFBNNistP384);
 
         for (k = 0; k < 8u; k++)
         {
@@ -3649,7 +3649,7 @@ void SSFBNUnitTest(void)
                 data[i] = (uint8_t)((0x71u + ((uint8_t)i * 13u)) + ((uint8_t)k * 17u));
             }
             SSFBNFromBytes(&a, data, sizeof(data), 12);
-            SSFBNMod(&a, &a, &SSF_BN_NIST_P384);
+            SSFBNMod(&a, &a, &SSFBNNistP384);
             SSFBNMontConvertIn(&aM, &a, &mont);
             SSFBNMontSquare(&sqM, &aM, &mont);
             SSFBNMontMul(&mulM, &aM, &aM, &mont);
@@ -3689,17 +3689,17 @@ void SSFBNUnitTest(void)
         for (i = 0; i < (uint16_t)(sizeof(smallPrimes) / sizeof(smallPrimes[0])); i++)
         {
             SSFBNSetUint32(&n, smallPrimes[i], 1u);
-            _SSFBNMRWitnessMin = 0xFFFFFFFFu;
-            _SSFBNMRWitnessMax = 0u;
+            _ssfbnMRWitnessMin = 0xFFFFFFFFu;
+            _ssfbnMRWitnessMax = 0u;
             SSF_ASSERT(SSFBNIsProbablePrime(&n, 200u, &prng) == true);
-            SSF_ASSERT(_SSFBNMRWitnessMin >= 2u);
-            SSF_ASSERT(_SSFBNMRWitnessMax <= (smallPrimes[i] - 2u));
+            SSF_ASSERT(_ssfbnMRWitnessMin >= 2u);
+            SSF_ASSERT(_ssfbnMRWitnessMax <= (smallPrimes[i] - 2u));
 
             /* For 5 and 7 the draw covers the whole range: 200 rounds reach both ends */
             if (smallPrimes[i] <= 7u)
             {
-                SSF_ASSERT(_SSFBNMRWitnessMin == 2u);
-                SSF_ASSERT(_SSFBNMRWitnessMax == (smallPrimes[i] - 2u));
+                SSF_ASSERT(_ssfbnMRWitnessMin == 2u);
+                SSF_ASSERT(_ssfbnMRWitnessMax == (smallPrimes[i] - 2u));
             }
         }
         SSFPRNGDeInitContext(&prng);
@@ -3868,9 +3868,9 @@ void SSFBNUnitTest(void)
             SSFBN_DEFINE(wide, SSF_BN_MAX_LIMBS);
             SSFBN_DEFINE(result, SSF_BN_MAX_LIMBS);
 
-            SSFBNMontInit(&montP256, &SSF_BN_NIST_P256);
+            SSFBNMontInit(&montP256, &SSFBNNistP256);
             SSFBNSetUint32(&narrow, 1u, 4u);
-            SSFBNMontConvertIn(&wide, &SSF_BN_NIST_P256, &montP256); /* arbitrary valid value */
+            SSFBNMontConvertIn(&wide, &SSFBNNistP256, &montP256); /* arbitrary valid value */
 
             SSF_ASSERT_TEST(SSFBNMontMul(&result, &narrow, &wide, &montP256));
             SSF_ASSERT_TEST(SSFBNMontMul(&result, &wide, &narrow, &montP256));
@@ -3917,11 +3917,11 @@ void SSFBNUnitTest(void)
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 4096 */
 
         /* NIST field primes and the P-256 group order */
-        _SSFBNUTCheckMontInitR2(&SSF_BN_NIST_P256);
-        _SSFBNUTCheckMontInitCounts(&SSF_BN_NIST_P256, 1u, 2u, 2u);
+        _SSFBNUTCheckMontInitR2(&SSFBNNistP256);
+        _SSFBNUTCheckMontInitCounts(&SSFBNNistP256, 1u, 2u, 2u);
 #if SSF_BN_CONFIG_MAX_BITS >= 768
-        _SSFBNUTCheckMontInitR2(&SSF_BN_NIST_P384);
-        _SSFBNUTCheckMontInitCounts(&SSF_BN_NIST_P384, 1u, 3u, 2u);
+        _SSFBNUTCheckMontInitR2(&SSFBNNistP384);
+        _SSFBNUTCheckMontInitCounts(&SSFBNNistP384, 1u, 3u, 2u);
 #endif
         SSFBNSetZero(&m, 8u);
         m.limbs[0] = 0xFC632551u; m.limbs[1] = 0xF3B9CAC2u; m.limbs[2] = 0xA7179E84u;
@@ -3970,27 +3970,27 @@ void SSFBNUnitTest(void)
         /* BN-09: R^2 is built in ctx->rr itself, so no key-derived local copy exists to wipe */
         _scrubCalls = 0u;
         _scrubDirty = 0u;
-        _SSFBNScrubTestHook = _ScrubCheck;
-        SSFBNMontInit(&mont, &SSF_BN_NIST_P256);
-        _SSFBNScrubTestHook = NULL;
+        _ssfbnScrubTestHook = _ScrubCheck;
+        SSFBNMontInit(&mont, &SSFBNNistP256);
+        _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls == 0u);
-        _SSFBNUTCheckMontInitR2(&SSF_BN_NIST_P256);
+        _SSFBNUTCheckMontInitR2(&SSFBNNistP256);
 
         /* BN-09: m may alias ctx->rr (only ctx->mod is read once rr is being built) */
         {
             SSFBNMONT_DEFINE(ref, SSF_BN_MAX_MOD_LIMBS);
 
-            SSFBNMontInit(&ref, &SSF_BN_NIST_P256);
-            SSFBNCopy(&mont.rr, &SSF_BN_NIST_P256);
+            SSFBNMontInit(&ref, &SSFBNNistP256);
+            SSFBNCopy(&mont.rr, &SSFBNNistP256);
             SSFBNMontInit(&mont, &mont.rr);
             SSF_ASSERT((mont.len == ref.len) && (mont.mp == ref.mp));
             SSF_ASSERT(SSFBNCmp(&mont.mod, &ref.mod) == 0);
             SSF_ASSERT(SSFBNCmp(&mont.rr, &ref.rr) == 0);
-            SSFBNCopy(&mont.mod, &SSF_BN_NIST_P256);
+            SSFBNCopy(&mont.mod, &SSFBNNistP256);
             SSFBNMontInit(&mont, &mont.mod);
             SSF_ASSERT(SSFBNCmp(&mont.rr, &ref.rr) == 0);
         }
-        _SSFBNUTCheckMontInitR2(&SSF_BN_NIST_P256);
+        _SSFBNUTCheckMontInitR2(&SSFBNNistP256);
 
 #if SSF_BN_CONFIG_MAX_BITS >= 4096
         /* 2048-bit full-width modulus: 1 doubling, 16 limb shifts, 2 squarings */
@@ -4126,7 +4126,7 @@ void SSFBNUnitTest(void)
             {
                 /* dst prefilled with garbage: limbs below len overwritten, the rest untouched */
                 for (j = 0u; j < _SSF_BN_UT_SEL_CAP; j++) dst[j] = 0xA5A5A5A5u ^ j;
-                _SSFBNModExpSelectReads = 0u;
+                _ssfbnModExpSelectReads = 0u;
                 _SSFBNModExpSelectTest(dst, tbl, (uint16_t)_SSF_BN_UT_SEL_CAP, lens[li], w);
                 for (j = 0u; j < lens[li]; j++)
                 {
@@ -4137,7 +4137,7 @@ void SSFBNUnitTest(void)
                     SSF_ASSERT(dst[j] == (0xA5A5A5A5u ^ j));
                 }
                 /* Every entry read for every limb, whatever w is (the constant-time shape) */
-                SSF_ASSERT(_SSFBNModExpSelectReads == (_SSF_BN_UT_SEL_N * (uint32_t)lens[li]));
+                SSF_ASSERT(_ssfbnModExpSelectReads == (_SSF_BN_UT_SEL_N * (uint32_t)lens[li]));
             }
         }
         /* The table is read only */
@@ -4183,7 +4183,7 @@ void SSFBNUnitTest(void)
                     }
                     /* dst prefilled with garbage, with a guard limb on each side */
                     for (j = 0u; j < (_SSF_BN_UT_SEL_CAP + 2u); j++) dst[j] = 0x5A5A5A5Au ^ j;
-                    _SSFBNModExpSelectReads = 0u;
+                    _ssfbnModExpSelectReads = 0u;
                     _SSFBNModExpSelectTest(&dst[1], tbl, (uint16_t)_SSF_BN_UT_SEL_CAP, lens[li],
                                            w);
                     SSF_ASSERT(dst[0] == 0x5A5A5A5Au);
@@ -4195,7 +4195,7 @@ void SSFBNUnitTest(void)
                     {
                         SSF_ASSERT(dst[j] == (0x5A5A5A5Au ^ j));
                     }
-                    SSF_ASSERT(_SSFBNModExpSelectReads ==
+                    SSF_ASSERT(_ssfbnModExpSelectReads ==
                                (_SSF_BN_UT_SEL_N * (uint32_t)lens[li]));
                 }
             }
@@ -4355,21 +4355,21 @@ void SSFBNUnitTest(void)
 
             /* Work counters on this width */
             SSFBNMontInit(&mont, &m);
-            _SSFBNMontMulIters = 0u;
+            _ssfbnMontMulIters = 0u;
             SSFBNMontMul(&r, &a, &a, &mont);
-            SSF_ASSERT(_SSFBNMontMulIters == (((2u * (uint32_t)n) * (uint32_t)n) - (uint32_t)n));
-            _SSFBNMontSqrCarryIters = 0u;
+            SSF_ASSERT(_ssfbnMontMulIters == (((2u * (uint32_t)n) * (uint32_t)n) - (uint32_t)n));
+            _ssfbnMontSqrCarryIters = 0u;
             SSFBNMontSquare(&r, &a, &mont);
-            SSF_ASSERT(_SSFBNMontSqrCarryIters == (2u * (uint32_t)n));
+            SSF_ASSERT(_ssfbnMontSqrCarryIters == (2u * (uint32_t)n));
         }
 
         /* NIST P-256 and P-384 primes */
-        SSFBNCopy(&m, &SSF_BN_NIST_P256);
+        SSFBNCopy(&m, &SSFBNNistP256);
         _SSFBNUTFillBelow(&a, &m, 99u);
         _SSFBNUTFillBelow(&b, &m, 77u);
         _SSFBNUTCheckMont(&m, &a, &b);
 #if SSF_BN_CONFIG_MAX_BITS >= 768
-        SSFBNCopy(&m, &SSF_BN_NIST_P384);
+        SSFBNCopy(&m, &SSFBNNistP384);
         _SSFBNUTFillBelow(&a, &m, 55u);
         _SSFBNUTFillBelow(&b, &m, 33u);
         _SSFBNUTCheckMont(&m, &a, &b);
@@ -4492,9 +4492,9 @@ void SSFBNUnitTest(void)
         }
         SSF_ASSERT(pairs == 85344u);
 
-        primes[0] = &SSF_BN_NIST_P256;
+        primes[0] = &SSFBNNistP256;
 #if SSF_BN_CONFIG_MAX_BITS >= 768
-        primes[1] = &SSF_BN_NIST_P384;
+        primes[1] = &SSFBNNistP384;
         numPrimes = 2u;
 #endif
         for (pi = 0u; pi < numPrimes; pi++)
@@ -4589,14 +4589,14 @@ void SSFBNUnitTest(void)
 
                 which = (uint16_t)(mi - (uint16_t)(sizeof(primeLens) / sizeof(primeLens[0])));
 
-                if (which == 0u) SSFBNCopy(&m, &SSF_BN_NIST_P256);
+                if (which == 0u) SSFBNCopy(&m, &SSFBNNistP256);
                 else if (which == 1u)
                 {
                     m.len = 8u;
                     for (k = 0u; k < 8u; k++) m.limbs[k] = p256n[k];
                 }
 #if SSF_BN_CONFIG_MAX_BITS >= 768
-                else if (which == 2u) SSFBNCopy(&m, &SSF_BN_NIST_P384);
+                else if (which == 2u) SSFBNCopy(&m, &SSFBNNistP384);
                 else
                 {
                     m.len = 12u;
@@ -4661,18 +4661,18 @@ void SSFBNUnitTest(void)
         SSF_ASSERT(SSFBNModInv(&r, &a, &m) == false);
 
         /* Constant-time safegcd at curve width: the fixed batch count of a 256-bit modulus */
-        SSFBNCopy(&m, &SSF_BN_NIST_P256);
+        SSFBNCopy(&m, &SSFBNNistP256);
         _SSFBNUTFillBelow(&a, &m, 99u);
-        _SSFBNModInvCTBatches = 0u;
+        _ssfbnModInvCTBatches = 0u;
         SSF_ASSERT(SSFBNModInvSmall(&r, &a, &m) == true);
-        SSF_ASSERT(_SSFBNModInvCTBatches == 25u);
+        SSF_ASSERT(_ssfbnModInvCTBatches == 25u);
 
         /* Unreduced a (as SSFECPointToAffine may mi): a = m fails, a = m + 1 and all ones */
         /* invert as their residues do */
         for (mi = 0u; mi < 2u; mi++)
         {
             /* P-256, then 49 (a one-limb composite; 7 does not divide 2^32 - 1, all ones) */
-            if (mi == 0u) SSFBNCopy(&m, &SSF_BN_NIST_P256);
+            if (mi == 0u) SSFBNCopy(&m, &SSFBNNistP256);
             else SSFBNSetUint32(&m, 49u, 1u);
             SSFBNCopy(&a, &m);
             SSF_ASSERT(SSFBNModInvSmall(&r, &a, &m) == false);
@@ -4706,12 +4706,12 @@ void SSFBNUnitTest(void)
         SSF_ASSERT(SSFBNModInv(&r, &a, &m) == false);
 
         /* Secret-derived locals are wiped before return (BN-11 scrub hook) */
-        SSFBNCopy(&m, &SSF_BN_NIST_P256);
+        SSFBNCopy(&m, &SSFBNNistP256);
         _SSFBNUTFillBelow(&a, &m, 123u);
         _SSFBNUTFillBelow(&b, &m, 321u);
         _scrubCalls = 0u;
         _scrubDirty = 0u;
-        _SSFBNScrubTestHook = _ScrubCheck;
+        _ssfbnScrubTestHook = _ScrubCheck;
         /* ModInvSmall: f, g, d, e, m's copy; the a * r check (ModMulSmall's three, its product); */
         /* the candidate inverse                                                                   */
         SSF_ASSERT(SSFBNModInvSmall(&r, &a, &m) == true);
@@ -4720,7 +4720,7 @@ void SSFBNUnitTest(void)
         _scrubCalls = 0u;
         SSFBNModMulSmall(&r, &a, &b, &m);
         SSF_ASSERT(_scrubCalls == 3u);
-        _SSFBNScrubTestHook = NULL;
+        _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
     }
 
@@ -4784,7 +4784,7 @@ void SSFBNUnitTest(void)
                 _SSFBNUTFillBelow(&b, &m, seed * 13u);
 
                 /* ModMulCT: b < m, a < m and then a >= m (all-ones), and in place */
-                _SSFBNSlowPathCalls = 0u;
+                _ssfbnSlowPathCalls = 0u;
                 SSFBNModMulCT(&r, &a, &b, &m);
                 SSFBNModMul(&ref, &a, &b, &m);
                 SSF_ASSERT((r.len == n) && (SSFBNCmp(&r, &ref) == 0));
@@ -4813,7 +4813,7 @@ void SSFBNUnitTest(void)
                     SSF_ASSERT(SSFBNModInvExt(&ref, &ref, &m) == true);
                     SSF_ASSERT(SSFBNCmp(&ref, &r) == 0);
                 }
-                SSF_ASSERT(_SSFBNSlowPathCalls == 0u);
+                SSF_ASSERT(_ssfbnSlowPathCalls == 0u);
             }
         }
 
@@ -4829,31 +4829,31 @@ void SSFBNUnitTest(void)
         SSFBNSetUint32(&m, 1000u, 1u);
         SSFBNSetUint32(&a, 7u, 1u);
         SSFBNSetUint32(&b, 999u, 1u);
-        _SSFBNSlowPathCalls = 0u;
+        _ssfbnSlowPathCalls = 0u;
         SSFBNModMulCT(&r, &a, &b, &m);
         SSF_ASSERT((r.len == 1u) && (r.limbs[0] == 993u));
         SSF_ASSERT(SSFBNModInvExt(&r, &a, &m) == true);
         SSF_ASSERT((r.len == 1u) && (r.limbs[0] == 143u));
-        SSF_ASSERT(_SSFBNSlowPathCalls == 2u);
+        SSF_ASSERT(_ssfbnSlowPathCalls == 2u);
 
         /* The fast paths wipe their intermediates (BN-11 scrub hook) */
-        SSFBNCopy(&m, &SSF_BN_NIST_P256);
+        SSFBNCopy(&m, &SSFBNNistP256);
         _SSFBNUTFillBelow(&a, &m, 77u);
         _SSFBNUTFillBelow(&b, &m, 88u);
         _scrubCalls = 0u;
         _scrubDirty = 0u;
-        _SSFBNScrubTestHook = _ScrubCheck;
+        _ssfbnScrubTestHook = _ScrubCheck;
         /* ModMulCT: t, ctx.rr (the context's modulus is m itself, read where it lies, T8(d)) */
         SSFBNModMulCT(&r, &a, &b, &m);
         SSF_ASSERT(_scrubCalls == 2u);
-        SSF_ASSERT(SSFBNCmp(&m, &SSF_BN_NIST_P256) == 0);
+        SSF_ASSERT(SSFBNCmp(&m, &SSFBNNistP256) == 0);
         /* ModInvExt (odd m, the safegcd): f, g, d, e, m's copy; the a * r check (ModMulCTOdd's */
         /* two, its product) and the candidate inverse                                          */
         _scrubCalls = 0u;
         SSF_ASSERT(SSFBNModInvExt(&r, &a, &m) == true);
         SSF_ASSERT(_scrubCalls == 9u);
-        SSF_ASSERT(SSFBNCmp(&m, &SSF_BN_NIST_P256) == 0);
-        _SSFBNScrubTestHook = NULL;
+        SSF_ASSERT(SSFBNCmp(&m, &SSFBNNistP256) == 0);
+        _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
     }
 
@@ -4934,17 +4934,17 @@ void SSFBNUnitTest(void)
                 SSF_ASSERT((pass != 3u) || (ok == false));
 
                 /* ModInvOdd: the safegcd's fixed batch count, the oracle's answer */
-                _SSFBNModInvCTBatches = 0u;
+                _ssfbnModInvCTBatches = 0u;
                 SSF_ASSERT(SSFBNModInvOdd(&r, &a, &m) == ok);
-                SSF_ASSERT(_SSFBNModInvCTBatches == batches);
+                SSF_ASSERT(_ssfbnModInvCTBatches == batches);
                 SSF_ASSERT((!ok) || ((r.len == n) && (SSFBNCmp(&r, &ref) == 0)));
 
                 /* ModInvExt, odd m: the same, never the slow Euclid path */
-                _SSFBNModInvCTBatches = 0u;
-                _SSFBNSlowPathCalls = 0u;
+                _ssfbnModInvCTBatches = 0u;
+                _ssfbnSlowPathCalls = 0u;
                 SSF_ASSERT(SSFBNModInvExt(&r, &a, &m) == ok);
-                SSF_ASSERT(_SSFBNModInvCTBatches == batches);
-                SSF_ASSERT(_SSFBNSlowPathCalls == 0u);
+                SSF_ASSERT(_ssfbnModInvCTBatches == batches);
+                SSF_ASSERT(_ssfbnSlowPathCalls == 0u);
                 SSF_ASSERT((!ok) || ((r.len == n) && (SSFBNCmp(&r, &ref) == 0)));
                 /* Is a invertible? */
                 if (ok)
@@ -4961,19 +4961,19 @@ void SSFBNUnitTest(void)
             a.len = n;
             SSFBNMod(&check, &a, &m);
             ok = _SSFBNModInvEuclidTest(&ref, &check, &m);
-            _SSFBNModInvCTBatches = 0u;
-            _SSFBNSlowPathCalls = 0u;
+            _ssfbnModInvCTBatches = 0u;
+            _ssfbnSlowPathCalls = 0u;
             SSF_ASSERT(SSFBNModInvExt(&r, &a, &m) == ok);
-            SSF_ASSERT(_SSFBNModInvCTBatches == batches);
-            SSF_ASSERT(_SSFBNSlowPathCalls == 0u);
+            SSF_ASSERT(_ssfbnModInvCTBatches == batches);
+            SSF_ASSERT(_ssfbnSlowPathCalls == 0u);
             SSF_ASSERT((!ok) || ((r.len == n) && (SSFBNCmp(&r, &ref) == 0)));
 
             /* a = 0 is never invertible, at the same batch count */
             SSFBNSetZero(&a, n);
-            _SSFBNModInvCTBatches = 0u;
+            _ssfbnModInvCTBatches = 0u;
             SSF_ASSERT(SSFBNModInvOdd(&r, &a, &m) == false);
             SSF_ASSERT(SSFBNModInvExt(&r, &a, &m) == false);
-            SSF_ASSERT(_SSFBNModInvCTBatches == (2u * batches));
+            SSF_ASSERT(_ssfbnModInvCTBatches == (2u * batches));
         }
 
         /* gcd(a, m) of 2 and 3 limbs, and a dividing m: no inverse */
@@ -5044,7 +5044,7 @@ void SSFBNUnitTest(void)
         bool ok;
 
         /* d and e stay in (-2m, m) after every batch, whatever the inputs (checked throughout) */
-        _SSFBNModInvCTRangeErrs = 0u;
+        _ssfbnModInvCTRangeErrs = 0u;
         for (w = 0u; w < (uint16_t)(sizeof(widths) / sizeof(widths[0])); w++)
         {
             n = widths[w];
@@ -5100,9 +5100,9 @@ void SSFBNUnitTest(void)
                 }
 
                 /* Same answer as extended Euclid; fixed batch count whatever a is */
-                _SSFBNModInvCTBatches = 0u;
+                _ssfbnModInvCTBatches = 0u;
                 ok = SSFBNModInvCT(&r, &a, &m);
-                SSF_ASSERT(_SSFBNModInvCTBatches == batches);
+                SSF_ASSERT(_ssfbnModInvCTBatches == batches);
                 /* Is a zero? */
                 if (SSFBNIsZero(&a))
                 {
@@ -5128,9 +5128,9 @@ void SSFBNUnitTest(void)
                 }
                 /* a = 0 has no inverse; same batch count */
                 SSFBNSetZero(&a, n);
-                _SSFBNModInvCTBatches = 0u;
+                _ssfbnModInvCTBatches = 0u;
                 SSF_ASSERT(SSFBNModInvCT(&r, &a, &m) == false);
-                SSF_ASSERT(_SSFBNModInvCTBatches == batches);
+                SSF_ASSERT(_ssfbnModInvCTBatches == batches);
             }
         }
 
@@ -5152,9 +5152,9 @@ void SSFBNUnitTest(void)
         /* Against the Fermat inverse on the NIST primes */
         {
             static const SSFBN_t *const primes[] = {
-                &SSF_BN_NIST_P256,
+                &SSFBNNistP256,
 #if SSF_BN_CONFIG_MAX_BITS >= 768
-                &SSF_BN_NIST_P384,
+                &SSFBNNistP384,
 #endif
             };
 
@@ -5207,7 +5207,7 @@ void SSFBNUnitTest(void)
             SSF_ASSERT(SSFBNModInvCT(&r, &a, &m) == false);
         }
 
-        SSF_ASSERT(_SSFBNModInvCTRangeErrs == 0u);
+        SSF_ASSERT(_ssfbnModInvCTRangeErrs == 0u);
 
         /* The d, e update keeps (-2m, m) at its extremes: d, e at -2m + 1, -m, -1, 0, 1, m - 1 */
         /* against matrices with |u| + |v| = |q| + |r| = 2^30, the most a batch can produce */
@@ -5228,7 +5228,7 @@ void SSFBNUnitTest(void)
             {
                 /* P-256, an all-ones modulus and one with a small top limb */
                 n = (pass == 0u) ? 8u : 4u;
-                SSFBNCopy(&m, &SSF_BN_NIST_P256);
+                SSFBNCopy(&m, &SSFBNNistP256);
                 /* Is this the all-ones pass? */
                 if (pass == 1u)
                 {
@@ -5268,15 +5268,15 @@ void SSFBNUnitTest(void)
 
         /* Every working array is wiped (BN-11 scrub hook): f, g, d, e, m's copy; the a * r   */
         /* check (ModMulCTOdd's two, its product) and the candidate inverse                  */
-        SSFBNCopy(&m, &SSF_BN_NIST_P256);
+        SSFBNCopy(&m, &SSFBNNistP256);
         _SSFBNUTFillBelow(&a, &m, 77u);
         _scrubCalls = 0u;
         _scrubDirty = 0u;
-        _SSFBNScrubTestHook = _ScrubCheck;
+        _ssfbnScrubTestHook = _ScrubCheck;
         SSF_ASSERT(SSFBNModInvCT(&r, &a, &m) == true);
         SSF_ASSERT(_scrubCalls == 9u);
-        SSF_ASSERT(SSFBNCmp(&m, &SSF_BN_NIST_P256) == 0);
-        _SSFBNScrubTestHook = NULL;
+        SSF_ASSERT(SSFBNCmp(&m, &SSFBNNistP256) == 0);
+        _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
 
         /* Fault check (R3(c) A2): a corrupted core result fails a * r == 1, every entry point */
@@ -5284,7 +5284,7 @@ void SSFBNUnitTest(void)
         for (pass = 0u; pass < 2u; pass++)
         {
             /* P-256 (all four entry points), then 64 limbs (all but the curve-width one) */
-            if (pass == 0u) SSFBNCopy(&m, &SSF_BN_NIST_P256);
+            if (pass == 0u) SSFBNCopy(&m, &SSFBNNistP256);
             else
             {
                 if (64u > SSF_BN_MAX_MOD_LIMBS) break;
@@ -5304,7 +5304,7 @@ void SSFBNUnitTest(void)
                 SSFBNSetZero(&r, m.len);
                 for (i = 0u; i < m.len; i++) r.limbs[i] = 0xA5A5A5A5u;
                 SSFBNCopy(&check, &r);
-                _SSFBNModInvCTFaultTest = true;
+                _ssfbnModInvCTFaultTest = true;
                 switch (gl)
                 {
                     case 0u: ok = SSFBNModInvCT(&r, &a, &m); break;
@@ -5312,7 +5312,7 @@ void SSFBNUnitTest(void)
                     case 2u: ok = SSFBNModInvExt(&r, &a, &m); break;
                     default: ok = SSFBNModInvSmall(&r, &a, &m); break;
                 }
-                _SSFBNModInvCTFaultTest = false;
+                _ssfbnModInvCTFaultTest = false;
                 SSF_ASSERT(ok == false);
                 SSF_ASSERT(SSFBNCmp(&r, &check) == 0);
                 switch (gl)
@@ -5353,13 +5353,13 @@ void SSFBNUnitTest(void)
         SSFBN_DEFINE(nr, 8u);
         SSFBN_DEFINE(nref, 8u);
 
-        memcpy(pCopyLimbs, SSF_BN_NIST_P256.limbs, sizeof(pCopyLimbs));
-        _SSFBNUTFillBelow(&na, &SSF_BN_NIST_P256, 4242u);
-        _SSFBNNistPrimeCmps = 0u;
-        SSFBNModMulNIST(&nr, &na, &na, &SSF_BN_NIST_P256);
-        SSF_ASSERT(_SSFBNNistPrimeCmps == 0u);
+        memcpy(pCopyLimbs, SSFBNNistP256.limbs, sizeof(pCopyLimbs));
+        _SSFBNUTFillBelow(&na, &SSFBNNistP256, 4242u);
+        _ssfbnNistPrimeCmps = 0u;
+        SSFBNModMulNIST(&nr, &na, &na, &SSFBNNistP256);
+        SSF_ASSERT(_ssfbnNistPrimeCmps == 0u);
         SSFBNModMulNIST(&nref, &na, &na, &pCopy);
-        SSF_ASSERT(_SSFBNNistPrimeCmps == 1u);
+        SSF_ASSERT(_ssfbnNistPrimeCmps == 1u);
         SSF_ASSERT(SSFBNCmp(&nr, &nref) == 0);
     }
 
@@ -5381,10 +5381,10 @@ void SSFBNUnitTest(void)
         uint16_t k;
         volatile uint16_t len;     /* Read after SSF_ASSERT_TEST's setjmp (-Wclobbered) */
 
-        primes[0] = &SSF_BN_NIST_P256;
-        primes[1] = &SSF_BN_NIST_P256;
+        primes[0] = &SSFBNNistP256;
+        primes[1] = &SSFBNNistP256;
 #if SSF_BN_CONFIG_MAX_BITS >= 768
-        primes[1] = &SSF_BN_NIST_P384;
+        primes[1] = &SSFBNNistP384;
         np = 2u;
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 768 */
 
@@ -5413,24 +5413,24 @@ void SSFBNUnitTest(void)
                 if (SSFBNCmp(&pb, p) >= 0) pb.limbs[len - 1u] >>= 1;
 
                 /* The library's prime: no limb compare; a caller's copy: exactly one */
-                _SSFBNNistPrimeCmps = 0u;
+                _ssfbnNistPrimeCmps = 0u;
                 SSFBNModMulNISTPrime(&rPrime, &pa, &pb, p);
-                SSF_ASSERT(_SSFBNNistPrimeCmps == 0u);
+                SSF_ASSERT(_ssfbnNistPrimeCmps == 0u);
                 SSFBNModMulNIST(&rNist, &pa, &pb, p);
                 SSFBNModMul(&rGen, &pa, &pb, p);
                 SSF_ASSERT((rPrime.len == len) && (SSFBNCmp(&rPrime, &rNist) == 0) &&
                            (SSFBNCmp(&rPrime, &rGen) == 0));
                 SSFBNSetZero(&rPrime, 1u);
-                _SSFBNNistPrimeCmps = 0u;
+                _ssfbnNistPrimeCmps = 0u;
                 SSFBNModMulNISTPrime(&rPrime, &pa, &pb, &pCopy);
-                SSF_ASSERT(_SSFBNNistPrimeCmps == 1u);
+                SSF_ASSERT(_ssfbnNistPrimeCmps == 1u);
                 SSF_ASSERT((rPrime.len == len) && (SSFBNCmp(&rPrime, &rGen) == 0));
             }
         }
 
         /* Any other modulus violates the precondition: one limb off P-256, a random odd one */
-        len = SSF_BN_NIST_P256.len;
-        memcpy(copyLimbs, SSF_BN_NIST_P256.limbs, (size_t)len * sizeof(SSFBNLimb_t));
+        len = SSFBNNistP256.len;
+        memcpy(copyLimbs, SSFBNNistP256.limbs, (size_t)len * sizeof(SSFBNLimb_t));
         copyLimbs[0] ^= 2u;
         pCopy.len = len;
         SSFBNSetUint32(&pa, 3u, len);
@@ -5458,9 +5458,9 @@ void SSFBNUnitTest(void)
         uint16_t pi;
         uint16_t li;
 
-        primes[np++] = &SSF_BN_NIST_P256;
+        primes[np++] = &SSFBNNistP256;
 #if SSF_BN_CONFIG_MAX_BITS >= 768
-        primes[np++] = &SSF_BN_NIST_P384;
+        primes[np++] = &SSFBNNistP384;
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 768 */
         for (pi = 0u; pi < np; pi++)
         {
@@ -5496,7 +5496,7 @@ void SSFBNUnitTest(void)
             /* P-384 needs the 768-bit cap */
             if (curve == 1u) break;
 #endif
-            np = (curve == 0u) ? &SSF_BN_NIST_P256 : &SSF_BN_NIST_P384;
+            np = (curve == 0u) ? &SSFBNNistP256 : &SSFBNNistP384;
             nLimbs = np->len;
             for (pat = 0u; pat < ((uint32_t)2u << nLimbs) + 2000u; pat++)
             {
@@ -5520,9 +5520,9 @@ void SSFBNUnitTest(void)
                         nt.limbs[k] = lcg;
                     }
                 }
-                _SSFBNNistCorrPasses = 0u;
+                _ssfbnNistCorrPasses = 0u;
                 _SSFBNReduceNISTForTest(&nr, &nt, np);
-                SSF_ASSERT(_SSFBNNistCorrPasses == 3u);
+                SSF_ASSERT(_ssfbnNistCorrPasses == 3u);
                 SSFBNMod(&nref, &nt, np);
                 SSF_ASSERT((nr.len == nLimbs) && (SSFBNCmp(&nr, &nref) == 0));
             }
@@ -5572,18 +5572,18 @@ void SSFBNUnitTest(void)
         /* P-256: net carry -1, first fold underflows (e = -1) */
         nt.len = 16u;
         memcpy(nt.limbs, _e0T, sizeof(_e0T));
-        _SSFBNReduceNISTForTest(&nr, &nt, &SSF_BN_NIST_P256);
+        _SSFBNReduceNISTForTest(&nr, &nt, &SSFBNNistP256);
         SSF_ASSERT((nr.len == 8u) && (memcmp(nr.limbs, _e0R, sizeof(_e0R)) == 0));
         /* P-256: net carry 1, first fold overflows (e = 1) */
         nt.len = 16u;
         memcpy(nt.limbs, _e1T, sizeof(_e1T));
-        _SSFBNReduceNISTForTest(&nr, &nt, &SSF_BN_NIST_P256);
+        _SSFBNReduceNISTForTest(&nr, &nt, &SSFBNNistP256);
         SSF_ASSERT((nr.len == 8u) && (memcmp(nr.limbs, _e1R, sizeof(_e1R)) == 0));
 #if SSF_BN_CONFIG_MAX_BITS >= 768
         /* P-384: net carry 2, first fold overflows (e = 1) */
         nt.len = 24u;
         memcpy(nt.limbs, _e2T, sizeof(_e2T));
-        _SSFBNReduceNISTForTest(&nr, &nt, &SSF_BN_NIST_P384);
+        _SSFBNReduceNISTForTest(&nr, &nt, &SSFBNNistP384);
         SSF_ASSERT((nr.len == 12u) && (memcmp(nr.limbs, _e2R, sizeof(_e2R)) == 0));
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 768 */
     }
@@ -5619,9 +5619,9 @@ void SSFBNUnitTest(void)
                                   (pat == 2u) ? (((k & 1u) == 0u) ? 0xFFFFFFFFu : 0u) :
                                   (0x9E3779B9u * (uint32_t)(k + 1u)) ^ 0x5A5A5A5Au;
                 }
-                _SSFBNSquareCarryIters = 0u;
+                _ssfbnSquareCarryIters = 0u;
                 SSFBNSquare(&sr, &sa);
-                SSF_ASSERT(_SSFBNSquareCarryIters == (uint32_t)n);
+                SSF_ASSERT(_ssfbnSquareCarryIters == (uint32_t)n);
                 SSFBNMul(&sref, &sa, &sa);
                 SSF_ASSERT((sr.len == sref.len) && (SSFBNCmp(&sr, &sref) == 0));
             }
@@ -5643,7 +5643,7 @@ void SSFBNUnitTest(void)
         uint32_t seed;
         uint32_t iters0;
 
-        _SSFBNModShiftCalls = 0u;
+        _ssfbnModShiftCalls = 0u;
         for (wi = 0u; wi < (uint16_t)(sizeof(widths) / sizeof(widths[0])); wi++)
         {
             uint16_t n = widths[wi];
@@ -5719,26 +5719,26 @@ void SSFBNUnitTest(void)
         SSF_ASSERT((or1.limbs[2] == 0u) && (or1.limbs[3] == 0u));
 
         /* None of the odd moduli took the variable-time shift-and-subtract path */
-        SSF_ASSERT(_SSFBNModShiftCalls == 0u);
+        SSF_ASSERT(_ssfbnModShiftCalls == 0u);
 
         /* The work does not depend on a's value: all-zero and all-ones a, same MontMul count */
-        SSFBNCopy(&om, &SSF_BN_NIST_P256);
+        SSFBNCopy(&om, &SSFBNNistP256);
         SSFBNSetZero(&ox, 16u);
-        _SSFBNMontMulIters = 0u;
+        _ssfbnMontMulIters = 0u;
         SSFBNMod(&or1, &ox, &om);
-        iters0 = _SSFBNMontMulIters;
+        iters0 = _ssfbnMontMulIters;
         SSF_ASSERT((iters0 > 0u) && SSFBNIsZero(&or1));
         for (k = 0u; k < 16u; k++) ox.limbs[k] = 0xFFFFFFFFu;
-        _SSFBNMontMulIters = 0u;
+        _ssfbnMontMulIters = 0u;
         SSFBNMod(&or1, &ox, &om);
-        SSF_ASSERT(_SSFBNMontMulIters == iters0);
+        SSF_ASSERT(_ssfbnMontMulIters == iters0);
 
         /* An even modulus keeps shift-and-subtract: 999999 mod 1000 */
         SSFBNSetUint32(&om, 1000u, 1u);
         SSFBNSetUint32(&ox, 999999u, 1u);
         SSFBNMod(&or1, &ox, &om);
         SSF_ASSERT((or1.len == 1u) && (or1.limbs[0] == 999u));
-        SSF_ASSERT(_SSFBNModShiftCalls == 1u);
+        SSF_ASSERT(_ssfbnModShiftCalls == 1u);
     }
 
     /* ---- OPTIMIZE RSA-STK: MontMul / MontSquare leave no product in their freed scratch ---- */
@@ -5914,10 +5914,10 @@ void SSFBNUnitTest(void)
         SSFBNSetUint32(&e, 0x10001u, 1u);
         _scrubCalls = 0u;
         _scrubDirty = 0u;
-        _SSFBNScrubTestHook = _ScrubCheck;
+        _ssfbnScrubTestHook = _ScrubCheck;
         SSFBNCopy(&rRef, &m);
         SSFBNModExpHalf(&rHalf, &a, &e, &m);
-        _SSFBNScrubTestHook = NULL;
+        _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls == 2u);
         SSF_ASSERT(_scrubDirty == 0u);
         SSF_ASSERT((m.len == n) && (SSFBNCmp(&m, &rRef) == 0));
@@ -5939,9 +5939,9 @@ void SSFBNUnitTest(void)
         /* that result, the table and the pick are one storage block, wiped before return      */
         _scrubCalls = 0u;
         _scrubDirty = 0u;
-        _SSFBNScrubTestHook = _ScrubCheck;
+        _ssfbnScrubTestHook = _ScrubCheck;
         SSFBNModExp(&rHalf, &a, &e, &m);
-        _SSFBNScrubTestHook = NULL;
+        _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls >= 1u);
         SSF_ASSERT(_scrubDirty == 0u);
         SSF_ASSERT((rHalf.len == n) && (SSFBNCmp(&rHalf, &rRef) == 0));
@@ -5982,9 +5982,9 @@ void SSFBNUnitTest(void)
         /* 65537^-1 mod m, as keygen computes d; m is coprime to the prime 65537 */
         SSF_ASSERT(SSFBNCmpUint32(&m, 65537u) > 0);
         SSFBNSetUint32(&a, 65537u, n);
-        _SSFBNSlowPathCalls = 0u;
+        _ssfbnSlowPathCalls = 0u;
         SSF_ASSERT(SSFBNModInvExt(&r, &a, &m) == true);
-        SSF_ASSERT(_SSFBNSlowPathCalls == 1u);
+        SSF_ASSERT(_ssfbnSlowPathCalls == 1u);
         SSF_ASSERT((r.len == n) && (SSFBNCmp(&r, &m) < 0));
         SSFBNModMul(&check, &a, &r, &m);
         SSF_ASSERT(SSFBNIsOne(&check));
@@ -6181,9 +6181,9 @@ void SSFBNUnitTest(void)
 
             memset(tdSeed, 0x16, sizeof(tdSeed));
             SSFPRNGInitContext(&tdPrng, tdSeed, sizeof(tdSeed));
-            _SSFBNTrialDivRejects = 0u;
+            _ssfbnTrialDivRejects = 0u;
             SSF_ASSERT(SSFBNGenPrime(&tdP, 256u, 5u, &tdPrng) == true);
-            SSF_ASSERT(_SSFBNTrialDivRejects > 0u);
+            SSF_ASSERT(_ssfbnTrialDivRejects > 0u);
             SSF_ASSERT(_SSFBNTrialDivPassTest(&tdP) == true);
         }
     }
@@ -6399,7 +6399,7 @@ void SSFBNUnitTest(void)
     /* ---- ECC item 2: the one-pass P-256 / P-384 reductions equal SSFBNMod on any product ---- */
 #if SSF_BN_CONFIG_MAX_BITS >= 768
     {
-        const SSFBN_t *primes[2] = { &SSF_BN_NIST_P256, &SSF_BN_NIST_P384 };
+        const SSFBN_t *primes[2] = { &SSFBNNistP256, &SSFBNNistP384 };
         SSFBN_DEFINE(t, 24u);
         SSFBN_DEFINE(r, 12u);
         SSFBN_DEFINE(ref, 12u);
@@ -6451,7 +6451,7 @@ void SSFBNUnitTest(void)
     /* ---- ECC item 1: the NIST field multiply squares when a == b; same value as ModMul ---- */
 #if SSF_BN_CONFIG_MAX_BITS >= 768
     {
-        const SSFBN_t *primes[2] = { &SSF_BN_NIST_P256, &SSF_BN_NIST_P384 };
+        const SSFBN_t *primes[2] = { &SSFBNNistP256, &SSFBNNistP384 };
         SSFBN_DEFINE(a, 12u);
         SSFBN_DEFINE(a2, 12u);
         SSFBN_DEFINE(r, 12u);
@@ -6486,9 +6486,9 @@ void SSFBNUnitTest(void)
 
                 /* r = a * a through the square path, against the generic ModMul */
                 SSFBNModMul(&ref, &a, &a, p);
-                sq = _SSFBNNistSquares;
+                sq = _ssfbnNistSquares;
                 SSFBNModMulNISTPrime(&r, &a, &a, p);
-                SSF_ASSERT(_SSFBNNistSquares == (sq + 1u));
+                SSF_ASSERT(_ssfbnNistSquares == (sq + 1u));
                 SSF_ASSERT(SSFBNCmp(&r, &ref) == 0);
 
                 /* In place, r == a == b */
@@ -6498,9 +6498,9 @@ void SSFBNUnitTest(void)
 
                 /* Equal values in different objects take the multiply path, same result */
                 SSFBNCopy(&a2, &a);
-                sq = _SSFBNNistSquares;
+                sq = _ssfbnNistSquares;
                 SSFBNModMulNISTPrime(&r, &a, &a2, p);
-                SSF_ASSERT(_SSFBNNistSquares == sq);
+                SSF_ASSERT(_ssfbnNistSquares == sq);
                 SSF_ASSERT(SSFBNCmp(&r, &ref) == 0);
             }
         }
@@ -6650,13 +6650,13 @@ void SSFBNUnitTest(void)
             }
 
             /* The work: reduction rows only, n * (n - 1) row products; the multiply 2n^2 - n */
-            _SSFBNMontMulIters = 0u;
+            _ssfbnMontMulIters = 0u;
             SSFBNMontConvertOut(&out, &aR, &ctx);
-            iters = _SSFBNMontMulIters;
+            iters = _ssfbnMontMulIters;
             SSF_ASSERT(iters == ((uint32_t)n * ((uint32_t)n - 1u)));
-            _SSFBNMontMulIters = 0u;
+            _ssfbnMontMulIters = 0u;
             SSFBNMontMul(&ref, &aR, &one, &ctx);
-            SSF_ASSERT(_SSFBNMontMulIters == (((2u * (uint32_t)n) * (uint32_t)n) - (uint32_t)n));
+            SSF_ASSERT(_ssfbnMontMulIters == (((2u * (uint32_t)n) * (uint32_t)n) - (uint32_t)n));
         }
     }
 
@@ -6680,33 +6680,33 @@ void SSFBNUnitTest(void)
         for (i = 0u; i < (uint16_t)(sizeof(spsp2) / sizeof(spsp2[0])); i++)
         {
             SSFBNSetUint32(&n, spsp2[i], 2u);
-            rejects = _SSFBNB2Rejects;
+            rejects = _ssfbnB2Rejects;
             SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 10u, &prng) == false);
-            SSF_ASSERT(_SSFBNB2Rejects == rejects);
+            SSF_ASSERT(_ssfbnB2Rejects == rejects);
         }
         for (i = 0u; i < (uint16_t)(sizeof(notSpsp2) / sizeof(notSpsp2[0])); i++)
         {
             SSFBNSetUint32(&n, notSpsp2[i], 2u);
-            rejects = _SSFBNB2Rejects;
+            rejects = _ssfbnB2Rejects;
             SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 10u, &prng) == false);
-            SSF_ASSERT(_SSFBNB2Rejects == (rejects + 1u));
+            SSF_ASSERT(_ssfbnB2Rejects == (rejects + 1u));
         }
 
         /* A prime passes the pretest: no reject counted */
         SSFBNSetUint32(&n, 2147483647u, 2u);
-        rejects = _SSFBNB2Rejects;
+        rejects = _ssfbnB2Rejects;
         SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 5u, &prng) == true);
-        SSF_ASSERT(_SSFBNB2Rejects == rejects);
+        SSF_ASSERT(_ssfbnB2Rejects == rejects);
 
         /* GenPrime uses the pretest and still returns primes of the requested size */
-        rejects = _SSFBNB2Rejects;
+        rejects = _ssfbnB2Rejects;
         for (i = 0u; i < (uint16_t)(sizeof(genBits) / sizeof(genBits[0])); i++)
         {
             SSF_ASSERT(SSFBNGenPrime(&n, genBits[i], 5u, &prng) == true);
             SSF_ASSERT(SSFBNBitLen(&n) == genBits[i]);
             SSF_ASSERT(SSFBNIsProbablePrime(&n, 10u, &prng) == true);
         }
-        SSF_ASSERT(_SSFBNB2Rejects > rejects);
+        SSF_ASSERT(_ssfbnB2Rejects > rejects);
         SSFPRNGDeInitContext(&prng);
     }
 
@@ -6751,9 +6751,9 @@ void SSFBNUnitTest(void)
                 if (pass == 2u) SSFBNSetZero(&b, n);
                 if (pass == 3u) SSFBNSetOne(&a, n);
 
-                calls = _SSFBNFullWidthCalls;
+                calls = _ssfbnFullWidthCalls;
                 SSFBNModMulCTOdd(&rOdd, &a, &b, &m);
-                SSF_ASSERT(_SSFBNFullWidthCalls == (calls + 1u));
+                SSF_ASSERT(_ssfbnFullWidthCalls == (calls + 1u));
                 SSFBNModMulCT(&rCT, &a, &b, &m);
                 SSFBNModMul(&rGen, &a, &b, &m);
                 SSF_ASSERT((rOdd.len == n) && (SSFBNCmp(&rOdd, &rCT) == 0) &&
@@ -6910,9 +6910,9 @@ void SSFBNUnitTest(void)
         {
             /* Primes P-256, P-384; composite 2^(32n) - 1 at curve and SSF_BN_MAX_MOD_LIMBS width */
 #if SSF_BN_CONFIG_MAX_BITS >= 768
-            SSFBNCopy(&m, (pass == 1u) ? &SSF_BN_NIST_P384 : &SSF_BN_NIST_P256);
+            SSFBNCopy(&m, (pass == 1u) ? &SSFBNNistP384 : &SSFBNNistP256);
 #elif SSF_BN_CONFIG_MAX_BITS >= 512
-            SSFBNCopy(&m, &SSF_BN_NIST_P256);
+            SSFBNCopy(&m, &SSFBNNistP256);
 #else
             SSFBNSetUint32(&m, 0xFFFFFFFBu, 1u); /* 2^32 - 5, prime */
 #endif
@@ -6932,7 +6932,7 @@ void SSFBNUnitTest(void)
             /* The same exponentiation and check, by hand: their own wipes are the baseline */
             _scrubCalls = 0u;
             _scrubDirty = 0u;
-            _SSFBNScrubTestHook = _ScrubCheck;
+            _ssfbnScrubTestHook = _ScrubCheck;
             (void)SSFBNSubUint32(&e, &m, 2u);
             SSFBNModExp(&r, &a, &e, &m);
             SSFBNModMulCT(&check, &a, &r, &m);
@@ -6953,7 +6953,7 @@ void SSFBNUnitTest(void)
                 /* No, m shares the factor 3 with a */
                 SSF_ASSERT(SSFBNModInv(&r, &a, &m) == false);
             }
-            _SSFBNScrubTestHook = NULL;
+            _ssfbnScrubTestHook = NULL;
             SSF_ASSERT(_scrubCalls == (base + 2u));
             SSF_ASSERT(_scrubDirty == 0u);
 
@@ -6970,13 +6970,13 @@ void SSFBNUnitTest(void)
 
         /* Early refusals touch nothing to wipe: a = 0, and an even modulus */
         _scrubCalls = 0u;
-        _SSFBNScrubTestHook = _ScrubCheck;
+        _ssfbnScrubTestHook = _ScrubCheck;
         SSFBNSetZero(&a, n);
         SSF_ASSERT(SSFBNModInv(&r, &a, &m) == false);
         SSFBNSetUint32(&a, 3u, n);
         m.limbs[0] &= ~1u;
         SSF_ASSERT(SSFBNModInv(&r, &a, &m) == false);
-        _SSFBNScrubTestHook = NULL;
+        _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls == 0u);
     }
 
@@ -7624,23 +7624,23 @@ void SSFBNUnitTest(void)
             static const uint32_t fermat[] = { 3u, 5u, 17u, 65537u };
 
             SSFBNSetUint32(&e, fermat[ex], 1u);
-            before = _SSFBNMontMulIters;
+            before = _ssfbnMontMulIters;
             SSFBNModExpMontPub(&rPub, &a, &e, &ctx);
-            SSF_ASSERT((_SSFBNMontMulIters - before) == (2u * (nn * ((2u * nn) - 1u))));
+            SSF_ASSERT((_ssfbnMontMulIters - before) == (2u * (nn * ((2u * nn) - 1u))));
 
             /* r == a: conversion in, one multiply, conversion out */
             SSFBNCopy(&rRef, &a);
-            before = _SSFBNMontMulIters;
+            before = _ssfbnMontMulIters;
             SSFBNModExpMontPub(&rRef, &rRef, &e, &ctx);
-            SSF_ASSERT((_SSFBNMontMulIters - before) ==
+            SSF_ASSERT((_ssfbnMontMulIters - before) ==
                        ((2u * (nn * ((2u * nn) - 1u))) + (nn * (nn - 1u))));
             SSF_ASSERT(SSFBNCmp(&rRef, &rPub) == 0);
         }
         /* e = 7 (a middle bit): conversion in, two multiplies, conversion out */
         SSFBNSetUint32(&e, 7u, 1u);
-        before = _SSFBNMontMulIters;
+        before = _ssfbnMontMulIters;
         SSFBNModExpMontPub(&rPub, &a, &e, &ctx);
-        SSF_ASSERT((_SSFBNMontMulIters - before) ==
+        SSF_ASSERT((_ssfbnMontMulIters - before) ==
                    ((3u * (nn * ((2u * nn) - 1u))) + (nn * (nn - 1u))));
 
         /* r must not be the context's modulus */
@@ -7838,7 +7838,7 @@ void SSFBNUnitTest(void)
             if (n == 8u)
             {
                 /* Yes, use the P-256 prime */
-                SSFBNCopy(&mod, &SSF_BN_NIST_P256);
+                SSFBNCopy(&mod, &SSFBNNistP256);
             }
             else
             {

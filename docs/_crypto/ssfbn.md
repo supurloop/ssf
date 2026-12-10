@@ -85,14 +85,14 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFBNSetZero(a, numLimbs)`](#ssfbnsetzero) | `a = 0` |
-| [`void SSFBNSetUint32(a, val, numLimbs)`](#ssfbnsetuint32) | `a = val` |
-| [`void SSFBNSetOne(a, numLimbs)`](#ssfbnsetone) | `a = 1` |
-| [`void SSFBNCopy(dst, src)`](#ssfbncopy) | `dst = src` |
-| [`bool SSFBNFromBytes(a, data, dataLen, numLimbs)`](#ssfbnfrombytes) | From big-endian bytes |
-| [`bool SSFBNFromBytesLE(a, data, dataLen, numLimbs)`](#ssfbnfrombytes) | From little-endian bytes |
-| [`bool SSFBNToBytes(a, out, outSize)`](#ssfbntobytes) | To big-endian bytes |
-| [`bool SSFBNToBytesLE(a, out, outSize)`](#ssfbntobytes) | To little-endian bytes |
+| [`void SSFBNSetZero(aOut, numLimbs)`](#ssfbnsetzero) | `aOut = 0` |
+| [`void SSFBNSetUint32(aOut, val, numLimbs)`](#ssfbnsetuint32) | `aOut = val` |
+| [`void SSFBNSetOne(aOut, numLimbs)`](#ssfbnsetone) | `aOut = 1` |
+| [`void SSFBNCopy(dstOut, src)`](#ssfbncopy) | `dstOut = src` |
+| [`bool SSFBNFromBytes(aOut, data, dataLen, numLimbs)`](#ssfbnfrombytes) | From big-endian bytes |
+| [`bool SSFBNFromBytesLE(aOut, data, dataLen, numLimbs)`](#ssfbnfrombytes) | From little-endian bytes |
+| [`bool SSFBNToBytes(a, bytesOut, bytesSize)`](#ssfbntobytes) | To big-endian bytes |
+| [`bool SSFBNToBytesLE(a, bytesOut, bytesSize)`](#ssfbntobytes) | To little-endian bytes |
 
 **[Comparison and predicates](#predicates)**
 
@@ -115,65 +115,65 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`SSFBNGetBit(a, pos)`](#getbit) | Macro: bit `pos` |
 | [`SSFBNSetBit(a, pos)`](#setbit) | Macro: set bit `pos` |
 | [`SSFBNClearBit(a, pos)`](#setbit) | Macro: clear bit `pos` |
-| [`void SSFBNShiftLeft1(a)`](#shift) | `a <<= 1` |
-| [`void SSFBNShiftRight1(a)`](#shift) | `a >>= 1` |
-| [`void SSFBNShiftLeft(a, nBits)`](#shift-multi) | `a <<= nBits` |
-| [`void SSFBNShiftRight(a, nBits)`](#shift-multi) | `a >>= nBits` |
-| [`void SSFBNShiftRightCT(a, nBits)`](#ssfbnshiftrightct) | `a >>= nBits`, constant-time |
+| [`void SSFBNShiftLeft1(aInOut)`](#shift) | `aInOut <<= 1` |
+| [`void SSFBNShiftRight1(aInOut)`](#shift) | `aInOut >>= 1` |
+| [`void SSFBNShiftLeft(aInOut, nBits)`](#shift-multi) | `aInOut <<= nBits` |
+| [`void SSFBNShiftRight(aInOut, nBits)`](#shift-multi) | `aInOut >>= nBits` |
+| [`void SSFBNShiftRightCT(aInOut, nBits)`](#ssfbnshiftrightct) | `aInOut >>= nBits`, constant-time |
 
 **[Unsigned arithmetic](#arith)**
 
 | Function | Description |
 |----------|-------------|
-| [`SSFBNLimb_t SSFBNAdd(r, a, b)`](#ssfbnadd) | `r = a + b`; returns the carry |
-| [`SSFBNLimb_t SSFBNSub(r, a, b)`](#ssfbnadd) | `r = a − b`; returns the borrow |
-| [`SSFBNLimb_t SSFBNAddUint32(r, a, b)`](#ssfbnaddsubuint32) | `r = a + b`, 32-bit `b` |
-| [`SSFBNLimb_t SSFBNSubUint32(r, a, b)`](#ssfbnaddsubuint32) | `r = a − b`, 32-bit `b` |
-| [`void SSFBNMul(r, a, b)`](#ssfbnmul) | `r = a × b` (widening) |
-| [`void SSFBNMulUint32(r, a, b)`](#ssfbnmuluint32) | `r = a × b`, 32-bit `b` |
-| [`void SSFBNSquare(r, a)`](#ssfbnsquare) | `r = a²` (widening) |
+| [`SSFBNLimb_t SSFBNAdd(rOut, a, b)`](#ssfbnadd) | `rOut = a + b`; returns the carry |
+| [`SSFBNLimb_t SSFBNSub(rOut, a, b)`](#ssfbnadd) | `rOut = a − b`; returns the borrow |
+| [`SSFBNLimb_t SSFBNAddUint32(rOut, a, b)`](#ssfbnaddsubuint32) | `rOut = a + b`, 32-bit `b` |
+| [`SSFBNLimb_t SSFBNSubUint32(rOut, a, b)`](#ssfbnaddsubuint32) | `rOut = a − b`, 32-bit `b` |
+| [`void SSFBNMul(rOut, a, b)`](#ssfbnmul) | `rOut = a × b` (widening) |
+| [`void SSFBNMulUint32(rOut, a, b)`](#ssfbnmuluint32) | `rOut = a × b`, 32-bit `b` |
+| [`void SSFBNSquare(rOut, a)`](#ssfbnsquare) | `rOut = a²` (widening) |
 
 **[Modular arithmetic](#modarith)**
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFBNMod(r, a, m)`](#ssfbnmod) | `r = a mod m` |
-| [`void SSFBNDivMod(q, rem, a, b)`](#ssfbndivmod) | `q = a / b`, `rem = a mod b` |
-| [`void SSFBNModAdd(r, a, b, m)`](#modaddsub) | `r = (a + b) mod m` |
-| [`void SSFBNModSub(r, a, b, m)`](#modaddsub) | `r = (a − b) mod m` |
-| [`void SSFBNModMul(r, a, b, m)`](#ssfbnmodmul) | `r = a × b mod m` |
-| [`void SSFBNModMulCT(r, a, b, m)`](#ssfbnmodmulct) | `r = a × b mod m`, constant-time |
-| [`void SSFBNModMulCTOdd(r, a, b, m)`](#ssfbnmodmulct) | The same, odd `m` only |
-| [`void SSFBNModSquare(r, a, m)`](#ssfbnmodsquare) | `r = a² mod m` |
-| [`void SSFBNModMulNIST(r, a, b, m)`](#modmulnist) | `r = a × b mod m`, fast for P-256 / P-384 |
-| [`void SSFBNModMulNISTPrime(r, a, b, m)`](#modmulnist) | The same, NIST primes only |
-| [`bool SSFBNModInv(r, a, m)`](#modinv) | `r = a⁻¹ mod m`, prime `m` |
-| [`bool SSFBNModInvExt(r, a, m)`](#ssfbnmodinvext) | `r = a⁻¹ mod m`, any `m` |
-| [`bool SSFBNModInvOdd(r, a, m)`](#ssfbnmodinvodd) | `r = a⁻¹ mod m`, odd `m`, `a < m` |
-| [`bool SSFBNModInvCT(r, a, m)`](#modinvct) | `r = a⁻¹ mod m`, odd `m` |
-| [`bool SSFBNModInvSmall(r, a, m)`](#modinvsmall) | `r = a⁻¹ mod m` at curve width |
-| [`void SSFBNModMulSmall(r, a, b, m)`](#ssfbnmodmulsmall) | `r = a × b mod m` at curve width |
-| [`void SSFBNGcd(r, a, b)`](#ssfbngcd) | `r = gcd(a, b)` |
+| [`void SSFBNMod(rOut, a, m)`](#ssfbnmod) | `rOut = a mod m` |
+| [`void SSFBNDivMod(qOut, remOut, a, b)`](#ssfbndivmod) | `qOut = a / b`, `remOut = a mod b` |
+| [`void SSFBNModAdd(rOut, a, b, m)`](#modaddsub) | `rOut = (a + b) mod m` |
+| [`void SSFBNModSub(rOut, a, b, m)`](#modaddsub) | `rOut = (a − b) mod m` |
+| [`void SSFBNModMul(rOut, a, b, m)`](#ssfbnmodmul) | `rOut = a × b mod m` |
+| [`void SSFBNModMulCT(rOut, a, b, m)`](#ssfbnmodmulct) | `rOut = a × b mod m`, constant-time |
+| [`void SSFBNModMulCTOdd(rOut, a, b, m)`](#ssfbnmodmulct) | The same, odd `m` only |
+| [`void SSFBNModSquare(rOut, a, m)`](#ssfbnmodsquare) | `rOut = a² mod m` |
+| [`void SSFBNModMulNIST(rOut, a, b, m)`](#modmulnist) | `rOut = a × b mod m`, fast for P-256 / P-384 |
+| [`void SSFBNModMulNISTPrime(rOut, a, b, m)`](#modmulnist) | The same, NIST primes only |
+| [`bool SSFBNModInv(rOut, a, m)`](#modinv) | `rOut = a⁻¹ mod m`, prime `m` |
+| [`bool SSFBNModInvExt(rOut, a, m)`](#ssfbnmodinvext) | `rOut = a⁻¹ mod m`, any `m` |
+| [`bool SSFBNModInvOdd(rOut, a, m)`](#ssfbnmodinvodd) | `rOut = a⁻¹ mod m`, odd `m`, `a < m` |
+| [`bool SSFBNModInvCT(rOut, a, m)`](#modinvct) | `rOut = a⁻¹ mod m`, odd `m` |
+| [`bool SSFBNModInvSmall(rOut, a, m)`](#modinvsmall) | `rOut = a⁻¹ mod m` at curve width |
+| [`void SSFBNModMulSmall(rOut, a, b, m)`](#ssfbnmodmulsmall) | `rOut = a × b mod m` at curve width |
+| [`void SSFBNGcd(rOut, a, b)`](#ssfbngcd) | `rOut = gcd(a, b)` |
 
 **[Montgomery multiplication](#mont)**
 
 | Function | Description |
 |----------|-------------|
 | [`void SSFBNMontInit(ctx, m)`](#montinit) | Context for odd `m` |
-| [`void SSFBNMontMul(r, a, b, ctx)`](#montmul) | `r = a × b × R⁻¹ mod m` |
-| [`void SSFBNMontSquare(r, a, ctx)`](#montsquare) | `r = a² × R⁻¹ mod m` |
-| [`void SSFBNMontConvertIn(aR, a, ctx)`](#montconv) | To Montgomery form |
-| [`void SSFBNMontConvertOut(a, aR, ctx)`](#montconv) | From Montgomery form |
+| [`void SSFBNMontMul(rOut, a, b, ctx)`](#montmul) | `rOut = a × b × R⁻¹ mod m` |
+| [`void SSFBNMontSquare(rOut, a, ctx)`](#montsquare) | `rOut = a² × R⁻¹ mod m` |
+| [`void SSFBNMontConvertIn(aROut, a, ctx)`](#montconv) | To Montgomery form |
+| [`void SSFBNMontConvertOut(aOut, aR, ctx)`](#montconv) | From Montgomery form |
 
 **[Modular exponentiation](#modexp)**
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFBNModExp(r, a, e, m)`](#modexp) | `r = aᵉ mod m`, constant-time |
-| [`void SSFBNModExpMont(r, a, e, ctx)`](#ssfbnmodexpmont) | The same with a context |
-| [`void SSFBNModExpHalf(r, a, e, m)`](#ssfbnmodexphalf) | The same for half-width `m`, half the stack |
-| [`void SSFBNModExpPub(r, a, e, m)`](#modexppub) | `r = aᵉ mod m`, public `e` only |
-| [`void SSFBNModExpMontPub(r, a, e, ctx)`](#ssfbnmodexpmontpub) | The same with a context |
+| [`void SSFBNModExp(rOut, a, e, m)`](#modexp) | `rOut = aᵉ mod m`, constant-time |
+| [`void SSFBNModExpMont(rOut, a, e, ctx)`](#ssfbnmodexpmont) | The same with a context |
+| [`void SSFBNModExpHalf(rOut, a, e, m)`](#ssfbnmodexphalf) | The same for half-width `m`, half the stack |
+| [`void SSFBNModExpPub(rOut, a, e, m)`](#modexppub) | `rOut = aᵉ mod m`, public `e` only |
+| [`void SSFBNModExpMontPub(rOut, a, e, ctx)`](#ssfbnmodexpmontpub) | The same with a context |
 
 **[Primality and randomness](#prime-rand)**
 
@@ -181,19 +181,19 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`uint32_t SSFBNModUint32(a, d)`](#ssfbnmoduint32) | `a mod d`, 32-bit `d` |
 | [`uint32_t SSFBNModSmallCT(a, d)`](#ssfbnmodsmallct) | `a mod d`, odd 16-bit `d`, constant-time |
-| [`void SSFBNRandom(a, numLimbs, prng)`](#ssfbnrandom) | Random `numLimbs` limbs |
-| [`bool SSFBNRandomBelow(a, bound, prng)`](#ssfbnrandombelow) | Uniform random below `bound` |
-| [`bool SSFBNIsProbablePrime(n, rounds, prng)`](#ssfbnisprobableprime) | Miller-Rabin test |
-| [`bool SSFBNGenPrime(p, bitLen, rounds, prng)`](#ssfbngenprime) | Random `bitLen`-bit prime |
-| [`bool SSFBNGenPrimeHalf(p, bitLen, rounds, prng)`](#ssfbngenprime) | The same for half-width primes, half the stack |
+| [`void SSFBNRandom(aOut, numLimbs, prngInOut)`](#ssfbnrandom) | Random `numLimbs` limbs |
+| [`bool SSFBNRandomBelow(aOut, bound, prngInOut)`](#ssfbnrandombelow) | Uniform random below `bound` |
+| [`bool SSFBNIsProbablePrime(n, rounds, prngInOut)`](#ssfbnisprobableprime) | Miller-Rabin test |
+| [`bool SSFBNGenPrime(primeOut, bitLen, rounds, prngInOut)`](#ssfbngenprime) | Random `bitLen`-bit prime |
+| [`bool SSFBNGenPrimeHalf(primeOut, bitLen, rounds, prngInOut)`](#ssfbngenprime) | The same for half-width primes, half the stack |
 
 **[Utility](#utility)**
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFBNCondSwap(a, b, swap)`](#condswap) | Swap if `swap != 0` |
-| [`void SSFBNCondCopy(dst, src, sel)`](#ssfbncondcopy) | Copy if `sel != 0` |
-| [`void SSFBNZeroize(a)`](#ssfbnzeroize) | Wipe all limbs |
+| [`void SSFBNCondSwap(aInOut, bInOut, swap)`](#condswap) | Swap if `swap != 0` |
+| [`void SSFBNCondCopy(dstInOut, src, sel)`](#ssfbncondcopy) | Copy if `sel != 0` |
+| [`void SSFBNZeroize(aOut)`](#ssfbnzeroize) | Wipe all limbs |
 
 ### Definitions
 
@@ -213,8 +213,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssfbnmont-t"></a>`SSFBNMont_t` | Struct | Montgomery context (`mod`, `rr` = `R² mod m`, `mp`, `len`); opaque. Declare with [`SSFBNMONT_DEFINE`](#ssfbnmont-define), set up with [`SSFBNMontInit()`](#montinit). |
 | <a id="ssfbn-define"></a>`SSFBN_DEFINE(name, nlimbs)` | Macro | Declares `SSFBN_t name` with uninitialized storage of `nlimbs` limbs (`len` 0). Two declarations, so only where declarations may go. Size it for the widest value, e.g. `SSF_BN_MAX_LIMBS` for RSA. |
 | <a id="ssfbnmont-define"></a>`SSFBNMONT_DEFINE(name, nlimbs)` | Macro | The same for an `SSFBNMont_t` |
-| <a id="nist-constants"></a>`SSF_BN_NIST_P256`, `SSF_BN_NIST_P384` | `extern const SSFBN_t` | The P-256 and P-384 primes, for [`SSFBNModMulNIST()`](#modmulnist); defined when `SSF_BN_CONFIG_MAX_BITS` is at least 512 / 768 |
-| `SSF_BN_NIST_P256_LIMBS`, `SSF_BN_NIST_P384_LIMBS` | `extern const SSFBNLimb_t[8]` / `[12]` | Their limbs. A modulus pointing here is recognized without a full compare. |
+| <a id="nist-constants"></a>`SSFBNNistP256`, `SSFBNNistP384` | `extern const SSFBN_t` | The P-256 and P-384 primes, for [`SSFBNModMulNIST()`](#modmulnist); defined when `SSF_BN_CONFIG_MAX_BITS` is at least 512 / 768 |
+| `SSFBNNistP256Limbs`, `SSFBNNistP384Limbs` | `extern const SSFBNLimb_t[8]` / `[12]` | Their limbs. A modulus pointing here is recognized without a full compare. |
 
 <a id="function-reference"></a>
 
@@ -227,15 +227,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNSetZero(SSFBN_t *a, uint16_t numLimbs);
+void SSFBNSetZero(SSFBN_t *aOut, uint16_t numLimbs);
 ```
 
-Sets `a = 0` with `len = numLimbs`.
+Sets `aOut = 0` with `len = numLimbs`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | out | `SSFBN_t *` | Number. Non-`NULL`. |
-| `numLimbs` | in | `uint16_t` | New `len`. `1`..`a->cap`, `≤ SSF_BN_MAX_LIMBS`. |
+| `aOut` | out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `numLimbs` | in | `uint16_t` | New `len`. `1`..`aOut->cap`, `≤ SSF_BN_MAX_LIMBS`. |
 
 **Returns:** nothing.
 
@@ -247,16 +247,16 @@ Sets `a = 0` with `len = numLimbs`.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNSetUint32(SSFBN_t *a, uint32_t val, uint16_t numLimbs);
+void SSFBNSetUint32(SSFBN_t *aOut, uint32_t val, uint16_t numLimbs);
 ```
 
-Sets `a = val` with `len = numLimbs`.
+Sets `aOut = val` with `len = numLimbs`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `aOut` | out | `SSFBN_t *` | Number. Non-`NULL`. |
 | `val` | in | `uint32_t` | Value |
-| `numLimbs` | in | `uint16_t` | New `len`. `1`..`a->cap`, `≤ SSF_BN_MAX_LIMBS`. |
+| `numLimbs` | in | `uint16_t` | New `len`. `1`..`aOut->cap`, `≤ SSF_BN_MAX_LIMBS`. |
 
 **Returns:** nothing.
 
@@ -268,15 +268,15 @@ Sets `a = val` with `len = numLimbs`.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNSetOne(SSFBN_t *a, uint16_t numLimbs);
+void SSFBNSetOne(SSFBN_t *aOut, uint16_t numLimbs);
 ```
 
-Sets `a = 1` with `len = numLimbs`.
+Sets `aOut = 1` with `len = numLimbs`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | out | `SSFBN_t *` | Number. Non-`NULL`. |
-| `numLimbs` | in | `uint16_t` | New `len`. `1`..`a->cap`, `≤ SSF_BN_MAX_LIMBS`. |
+| `aOut` | out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `numLimbs` | in | `uint16_t` | New `len`. `1`..`aOut->cap`, `≤ SSF_BN_MAX_LIMBS`. |
 
 **Returns:** nothing.
 
@@ -288,14 +288,14 @@ Sets `a = 1` with `len = numLimbs`.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNCopy(SSFBN_t *dst, const SSFBN_t *src);
+void SSFBNCopy(SSFBN_t *dstOut, const SSFBN_t *src);
 ```
 
-Copies `src`, including `len`, to `dst`.
+Copies `src`, including `len`, to `dstOut`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `dst` | out | `SSFBN_t *` | Copy. Non-`NULL`; `cap ≥ src->len`. |
+| `dstOut` | out | `SSFBN_t *` | Copy. Non-`NULL`; `cap ≥ src->len`. |
 | `src` | in | `const SSFBN_t *` | Source. Non-`NULL`. |
 
 **Returns:** nothing.
@@ -324,32 +324,32 @@ SSFBNCopy(&a, &b);                   /* a = b */
 
 <!-- doccheck: skip the prototypes from ssfbn.h, shown for reference -->
 ```c
-bool SSFBNFromBytes(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t numLimbs);
-bool SSFBNFromBytesLE(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t numLimbs);
+bool SSFBNFromBytes(SSFBN_t *aOut, const uint8_t *data, size_t dataLen, uint16_t numLimbs);
+bool SSFBNFromBytesLE(SSFBN_t *aOut, const uint8_t *data, size_t dataLen, uint16_t numLimbs);
 ```
 
-Loads `a` from big-endian (`FromBytes`) or little-endian (`FromBytesLE`, `data[0]` least
+Loads `aOut` from big-endian (`FromBytes`) or little-endian (`FromBytesLE`, `data[0]` least
 significant) bytes, with `len = numLimbs`; short input is zero-extended.
 
 **`SSFBNFromBytes()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `aOut` | out | `SSFBN_t *` | Number. Non-`NULL`. |
 | `data` | in | `const uint8_t *` | Big-endian bytes. May be `NULL` if `dataLen` is `0`. |
 | `dataLen` | in | `size_t` | Byte count |
-| `numLimbs` | in | `uint16_t` | New `len`. `1`..`a->cap`, `≤ SSF_BN_MAX_LIMBS`. |
+| `numLimbs` | in | `uint16_t` | New `len`. `1`..`aOut->cap`, `≤ SSF_BN_MAX_LIMBS`. |
 
 **`SSFBNFromBytesLE()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `aOut` | out | `SSFBN_t *` | Number. Non-`NULL`. |
 | `data` | in | `const uint8_t *` | Little-endian bytes. May be `NULL` if `dataLen` is `0`. |
 | `dataLen` | in | `size_t` | Byte count |
-| `numLimbs` | in | `uint16_t` | New `len`. `1`..`a->cap`, `≤ SSF_BN_MAX_LIMBS`. |
+| `numLimbs` | in | `uint16_t` | New `len`. `1`..`aOut->cap`, `≤ SSF_BN_MAX_LIMBS`. |
 
-**Returns:** `true`; `false` if `dataLen > numLimbs × 4` (leading zero bytes count), `a`
+**Returns:** `true`; `false` if `dataLen > numLimbs × 4` (leading zero bytes count), `aOut`
 unchanged.
 
 **Example:**
@@ -373,31 +373,31 @@ SSFBNToBytes(&x, out, sizeof(out));   /* out == wire */
 
 <!-- doccheck: skip the prototypes from ssfbn.h, shown for reference -->
 ```c
-bool SSFBNToBytes(const SSFBN_t *a, uint8_t *out, size_t outSize);
-bool SSFBNToBytesLE(const SSFBN_t *a, uint8_t *out, size_t outSize);
+bool SSFBNToBytes(const SSFBN_t *a, uint8_t *bytesOut, size_t bytesSize);
+bool SSFBNToBytesLE(const SSFBN_t *a, uint8_t *bytesOut, size_t bytesSize);
 ```
 
-Writes `a` as exactly `outSize` big-endian (`ToBytes`, zero-padded at the front) or
+Writes `a` as exactly `bytesSize` big-endian (`ToBytes`, zero-padded at the front) or
 little-endian (`ToBytesLE`, zero-padded at the end) bytes. Constant-time when
-`outSize ≥ a->len × 4`; a narrower buffer scans for the top nonzero byte.
+`bytesSize ≥ a->len × 4`; a narrower buffer scans for the top nonzero byte.
 
 **`SSFBNToBytes()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `a` | in | `const SSFBN_t *` | Number. Non-`NULL`; `len ≥ 1`. |
-| `out` | out | `uint8_t *` | Big-endian bytes. Non-`NULL`. |
-| `outSize` | in | `size_t` | Bytes to write |
+| `bytesOut` | out | `uint8_t *` | Big-endian bytes. Non-`NULL`. |
+| `bytesSize` | in | `size_t` | Bytes to write |
 
 **`SSFBNToBytesLE()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `a` | in | `const SSFBN_t *` | Number. Non-`NULL`; `len ≥ 1`. |
-| `out` | out | `uint8_t *` | Little-endian bytes. Non-`NULL`. |
-| `outSize` | in | `size_t` | Bytes to write |
+| `bytesOut` | out | `uint8_t *` | Little-endian bytes. Non-`NULL`. |
+| `bytesSize` | in | `size_t` | Bytes to write |
 
-**Returns:** `true`; `false` if the value does not fit in `outSize` bytes.
+**Returns:** `true`; `false` if the value does not fit in `bytesSize` bytes.
 
 ---
 
@@ -605,23 +605,23 @@ than once.
 
 <!-- doccheck: skip the prototypes from ssfbn.h, shown for reference -->
 ```c
-void SSFBNShiftLeft1(SSFBN_t *a);
-void SSFBNShiftRight1(SSFBN_t *a);
+void SSFBNShiftLeft1(SSFBN_t *aInOut);
+void SSFBNShiftRight1(SSFBN_t *aInOut);
 ```
 
-Shifts `a` by one bit in place; bits shifted out of `len` limbs are lost. Variable-time.
+Shifts `aInOut` by one bit in place; bits shifted out of `len` limbs are lost. Variable-time.
 
 **`SSFBNShiftLeft1()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `aInOut` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
 
 **`SSFBNShiftRight1()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `aInOut` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
 
 **Returns:** nothing.
 
@@ -633,26 +633,26 @@ Shifts `a` by one bit in place; bits shifted out of `len` limbs are lost. Variab
 
 <!-- doccheck: skip the prototypes from ssfbn.h, shown for reference -->
 ```c
-void SSFBNShiftLeft(SSFBN_t *a, uint32_t nBits);
-void SSFBNShiftRight(SSFBN_t *a, uint32_t nBits);
+void SSFBNShiftLeft(SSFBN_t *aInOut, uint32_t nBits);
+void SSFBNShiftRight(SSFBN_t *aInOut, uint32_t nBits);
 ```
 
-Shifts `a` by `nBits` in place; bits shifted out are lost. Variable-time in `nBits`; for a
+Shifts `aInOut` by `nBits` in place; bits shifted out are lost. Variable-time in `nBits`; for a
 secret shift use [`SSFBNShiftRightCT()`](#ssfbnshiftrightct).
 
 **`SSFBNShiftLeft()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
-| `nBits` | in | `uint32_t` | Shift. `≥ a->len × 32` gives zero. |
+| `aInOut` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `nBits` | in | `uint32_t` | Shift. `≥ aInOut->len × 32` gives zero. |
 
 **`SSFBNShiftRight()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
-| `nBits` | in | `uint32_t` | Shift. `≥ a->len × 32` gives zero. |
+| `aInOut` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `nBits` | in | `uint32_t` | Shift. `≥ aInOut->len × 32` gives zero. |
 
 **Returns:** nothing.
 
@@ -664,15 +664,15 @@ secret shift use [`SSFBNShiftRightCT()`](#ssfbnshiftrightct).
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNShiftRightCT(SSFBN_t *a, uint32_t nBits);
+void SSFBNShiftRightCT(SSFBN_t *aInOut, uint32_t nBits);
 ```
 
-`a >>= nBits` in place, in time independent of `nBits`.
+`aInOut >>= nBits` in place, in time independent of `nBits`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
-| `nBits` | in | `uint32_t` | Shift. `< a->len × 32` (traps). |
+| `aInOut` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `nBits` | in | `uint32_t` | Shift. `< aInOut->len × 32` (traps). |
 
 **Returns:** nothing.
 
@@ -686,18 +686,18 @@ void SSFBNShiftRightCT(SSFBN_t *a, uint32_t nBits);
 
 <!-- doccheck: skip the prototypes from ssfbn.h, shown for reference -->
 ```c
-SSFBNLimb_t SSFBNAdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b);
-SSFBNLimb_t SSFBNSub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b);
+SSFBNLimb_t SSFBNAdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b);
+SSFBNLimb_t SSFBNSub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b);
 ```
 
-`r = a + b` or `r = a − b`, with `r->len = a->len`; a borrow leaves the result wrapped.
-Constant-time. `r` may alias `a` or `b`.
+`rOut = a + b` or `rOut = a − b`, with `rOut->len = a->len`; a borrow leaves the result wrapped.
+Constant-time. `rOut` may alias `a` or `b`.
 
 **`SSFBNAdd()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Sum. Non-`NULL`; `cap ≥ a->len`. |
+| `rOut` | out | `SSFBN_t *` | Sum. Non-`NULL`; `cap ≥ a->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len ≥ 1`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == a->len`. |
 
@@ -705,7 +705,7 @@ Constant-time. `r` may alias `a` or `b`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Difference. Non-`NULL`; `cap ≥ a->len`. |
+| `rOut` | out | `SSFBN_t *` | Difference. Non-`NULL`; `cap ≥ a->len`. |
 | `a` | in | `const SSFBN_t *` | Minuend. Non-`NULL`; `len ≥ 1`. |
 | `b` | in | `const SSFBN_t *` | Subtrahend. Non-`NULL`; `len == a->len`. |
 
@@ -738,17 +738,17 @@ SSFBNMul(&product, &a, &b);                  /* product = 5000, product.len = 16
 
 <!-- doccheck: skip the prototypes from ssfbn.h, shown for reference -->
 ```c
-SSFBNLimb_t SSFBNAddUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b);
-SSFBNLimb_t SSFBNSubUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b);
+SSFBNLimb_t SSFBNAddUint32(SSFBN_t *rOut, const SSFBN_t *a, uint32_t b);
+SSFBNLimb_t SSFBNSubUint32(SSFBN_t *rOut, const SSFBN_t *a, uint32_t b);
 ```
 
-`r = a + b` or `r = a − b` for a 32-bit `b`, with `r->len = a->len`.
+`rOut = a + b` or `rOut = a − b` for a 32-bit `b`, with `rOut->len = a->len`.
 
 **`SSFBNAddUint32()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Sum. Non-`NULL`; `cap ≥ a->len`. |
+| `rOut` | out | `SSFBN_t *` | Sum. Non-`NULL`; `cap ≥ a->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len ≥ 1`. |
 | `b` | in | `uint32_t` | Addend |
 
@@ -756,7 +756,7 @@ SSFBNLimb_t SSFBNSubUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b);
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Difference. Non-`NULL`; `cap ≥ a->len`. |
+| `rOut` | out | `SSFBN_t *` | Difference. Non-`NULL`; `cap ≥ a->len`. |
 | `a` | in | `const SSFBN_t *` | Minuend. Non-`NULL`; `len ≥ 1`. |
 | `b` | in | `uint32_t` | Subtrahend |
 
@@ -770,16 +770,16 @@ SSFBNLimb_t SSFBNSubUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b);
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b);
+void SSFBNMul(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b);
 ```
 
-`r = a × b`, widening: `r->len = a->len + b->len`. The lengths may differ; same, even lengths
+`rOut = a × b`, widening: `rOut->len = a->len + b->len`. The lengths may differ; same, even lengths
 from [`SSF_BN_KARATSUBA_THRESHOLD`](#ssf-bn-karatsuba-threshold-opt) use Karatsuba. Time depends
 only on the lengths.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Product. Non-`NULL`; not `a` or `b`; `cap ≥ a->len + b->len`. |
+| `rOut` | out | `SSFBN_t *` | Product. Non-`NULL`; not `a` or `b`; `cap ≥ a->len + b->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len ≥ 1`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len ≥ 1`; `a->len + b->len ≤ SSF_BN_MAX_LIMBS`. |
 
@@ -793,14 +793,14 @@ only on the lengths.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNMulUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b);
+void SSFBNMulUint32(SSFBN_t *rOut, const SSFBN_t *a, uint32_t b);
 ```
 
-`r = a × b` for a 32-bit `b`, with `r->len = a->len + 1`.
+`rOut = a × b` for a 32-bit `b`, with `rOut->len = a->len + 1`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Product. Non-`NULL`; not `a`; `cap ≥ a->len + 1`. |
+| `rOut` | out | `SSFBN_t *` | Product. Non-`NULL`; not `a`; `cap ≥ a->len + 1`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `1 ≤ len < SSF_BN_MAX_LIMBS`. |
 | `b` | in | `uint32_t` | Multiplier |
 
@@ -814,14 +814,14 @@ void SSFBNMulUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b);
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNSquare(SSFBN_t *r, const SSFBN_t *a);
+void SSFBNSquare(SSFBN_t *rOut, const SSFBN_t *a);
 ```
 
-`r = a²`, faster than `Mul`, with `r->len = 2 × a->len`. Constant-time.
+`rOut = a²`, faster than `Mul`, with `rOut->len = 2 × a->len`. Constant-time.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Square. Non-`NULL`; not `a`; `cap ≥ 2 × a->len`. |
+| `rOut` | out | `SSFBN_t *` | Square. Non-`NULL`; not `a`; `cap ≥ 2 × a->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `1 ≤ len ≤ SSF_BN_MAX_LIMBS / 2`. |
 
 **Returns:** nothing.
@@ -835,16 +835,17 @@ void SSFBNSquare(SSFBN_t *r, const SSFBN_t *a);
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNMod(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
+void SSFBNMod(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
 ```
 
-`r = a mod m`, with `r->len = m->len`; `a` may be up to twice as long (a product). Constant-time
-(Montgomery reduction) for odd `m` of at most [`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs)
-limbs; otherwise shift-and-subtract, variable-time. `r` may alias `a`.
+`rOut = a mod m`, with `rOut->len = m->len`; `a` may be up to twice as long (a product).
+Constant-time (Montgomery reduction) for odd `m` of at most
+[`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs) limbs; otherwise shift-and-subtract, variable-time.
+`rOut` may alias `a`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Remainder. Non-`NULL`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Remainder. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Dividend. Non-`NULL`; `len ≤ 2 × m->len`, `≤ SSF_BN_MAX_LIMBS`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; nonzero. |
 
@@ -858,16 +859,16 @@ limbs; otherwise shift-and-subtract, variable-time. `r` may alias `a`.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNDivMod(SSFBN_t *q, SSFBN_t *rem, const SSFBN_t *a, const SSFBN_t *b);
+void SSFBNDivMod(SSFBN_t *qOut, SSFBN_t *remOut, const SSFBN_t *a, const SSFBN_t *b);
 ```
 
-`q = a / b` and `rem = a mod b`, both `max(a->len, b->len)` limbs; the lengths may differ.
+`qOut = a / b` and `remOut = a mod b`, both `max(a->len, b->len)` limbs; the lengths may differ.
 Variable-time.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `q` | out | `SSFBN_t *` | Quotient. Non-`NULL`; not `rem`, `a` or `b`; `cap ≥ max(a->len, b->len)`. |
-| `rem` | out | `SSFBN_t *` | Remainder. Non-`NULL`; not `a` or `b`; `cap ≥ max(a->len, b->len)`. |
+| `qOut` | out | `SSFBN_t *` | Quotient. Non-`NULL`; not `remOut`, `a` or `b`; `cap ≥ max(a->len, b->len)`. |
+| `remOut` | out | `SSFBN_t *` | Remainder. Non-`NULL`; not `a` or `b`; `cap ≥ max(a->len, b->len)`. |
 | `a` | in | `const SSFBN_t *` | Dividend. Non-`NULL`; `len ≥ 1`. |
 | `b` | in | `const SSFBN_t *` | Divisor. Non-`NULL`; `len ≥ 1`; nonzero. |
 
@@ -881,19 +882,19 @@ Variable-time.
 
 <!-- doccheck: skip the prototypes from ssfbn.h, shown for reference -->
 ```c
-void SSFBNModAdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
-void SSFBNModSub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModAdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModSub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
 ```
 
-`r = (a + b) mod m` or `r = (a − b) mod m`. Constant-time. **`a` and `b` must be `< m`; this is
-not checked and larger operands give wrong results** (reduce with [`SSFBNMod()`](#ssfbnmod)
-first). `r` may alias `a` or `b`.
+`rOut = (a + b) mod m` or `rOut = (a − b) mod m`. Constant-time. **`a` and `b` must be `< m`; this
+is not checked and larger operands give wrong results** (reduce with [`SSFBNMod()`](#ssfbnmod)
+first). `rOut` may alias `a` or `b`.
 
 **`SSFBNModAdd()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Sum. Non-`NULL`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Sum. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`; `< m`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`; `< m`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; `len ≥ 1`. |
@@ -902,7 +903,7 @@ first). `r` may alias `a` or `b`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Difference. Non-`NULL`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Difference. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Minuend. Non-`NULL`; `len == m->len`; `< m`. |
 | `b` | in | `const SSFBN_t *` | Subtrahend. Non-`NULL`; `len == m->len`; `< m`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; `len ≥ 1`. |
@@ -917,16 +918,16 @@ first). `r` may alias `a` or `b`.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNModMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModMul(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
 ```
 
-`r = a × b mod m` (`Mul`, then `Mod`) for any modulus and any operand values, with `Mod`'s
-timing. For secrets use [`ModMulCT`](#ssfbnmodmulct) or the [Montgomery functions](#mont). `r`
+`rOut = a × b mod m` (`Mul`, then `Mod`) for any modulus and any operand values, with `Mod`'s
+timing. For secrets use [`ModMulCT`](#ssfbnmodmulct) or the [Montgomery functions](#mont). `rOut`
 may alias `a` or `b`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; nonzero; `2 × len ≤ SSF_BN_MAX_LIMBS`. |
@@ -955,11 +956,11 @@ SSFBNModMul(&r, &a, &b, &m);  /* r = (a * b) mod m */
 
 <!-- doccheck: skip the prototypes from ssfbn.h, shown for reference -->
 ```c
-void SSFBNModMulCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
-void SSFBNModMulCTOdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModMulCT(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModMulCTOdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
 ```
 
-`r = a × b mod m`, constant-time. **`a < m` or `b < m` is required** (traps). `r` may be `a`,
+`rOut = a × b mod m`, constant-time. **`a < m` or `b < m` is required** (traps). `rOut` may be `a`,
 `b` or `m`, but must not otherwise overlap `m`'s limbs. `ModMulCTOdd` links only the faster
 Montgomery path; the even-`m` path of `ModMulCT` has a 3 KB frame at the RSA-4096 cap.
 
@@ -967,7 +968,7 @@ Montgomery path; the even-`m` path of `ModMulCT` has a 3 KB frame at the RSA-409
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; nonzero; `2 × len ≤ SSF_BN_MAX_LIMBS`. |
@@ -976,7 +977,7 @@ Montgomery path; the even-`m` path of `ModMulCT` has a 3 KB frame at the RSA-409
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; odd (traps); `2 × len ≤ SSF_BN_MAX_LIMBS`. |
@@ -991,14 +992,14 @@ Montgomery path; the even-`m` path of `ModMulCT` has a 3 KB frame at the RSA-409
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNModSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
+void SSFBNModSquare(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
 ```
 
-`r = a² mod m` (`Square`, then `Mod`) for any `a`, with `Mod`'s timing. `r` may alias `a`.
+`rOut = a² mod m` (`Square`, then `Mod`) for any `a`, with `Mod`'s timing. `rOut` may alias `a`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Result. Non-`NULL`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Result. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; nonzero; `2 × len ≤ SSF_BN_MAX_LIMBS`. |
 
@@ -1012,21 +1013,21 @@ void SSFBNModSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
 
 <!-- doccheck: skip the prototypes from ssfbn.h, shown for reference -->
 ```c
-void SSFBNModMulNIST(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
-void SSFBNModMulNISTPrime(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModMulNIST(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModMulNISTPrime(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
 ```
 
-`r = a × b mod m` with fast reduction when `m` is the P-256 or P-384 prime
-([`SSF_BN_NIST_P256` / `P384`](#nist-constants)): constant-time, with curve-width stack.
+`rOut = a × b mod m` with fast reduction when `m` is the P-256 or P-384 prime
+([`SSFBNNistP256` / `P384`](#nist-constants)): constant-time, with curve-width stack.
 `ModMulNIST` falls back to [`SSFBNModMul()`](#ssfbnmodmul) for any other `m`; `ModMulNISTPrime`
 has no fallback, so it does not link `ModMul` (about 1 KB on Cortex-M4). ssfec and ssfecdsa use
-`ModMulNISTPrime`. `r` may alias `a` or `b`.
+`ModMulNISTPrime`. `rOut` may alias `a` or `b`.
 
 **`SSFBNModMulNIST()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; any, NIST primes fast. |
@@ -1035,7 +1036,7 @@ has no fallback, so it does not link `ModMul` (about 1 KB on Cortex-M4). ssfec a
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus. The P-256 or P-384 prime (traps otherwise). |
@@ -1051,16 +1052,16 @@ has no fallback, so it does not link `ModMul` (about 1 KB on Cortex-M4). ssfec a
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-bool SSFBNModInv(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
+bool SSFBNModInv(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
 ```
 
-`r = a⁻¹ mod m` by Fermat (`a^(m−2)`, constant-time), checked by `a · r ≡ 1`. Only for prime
-`m`: a composite `m` can fail even when an inverse exists. `r` may alias `a` or `m`; it is
+`rOut = a⁻¹ mod m` by Fermat (`a^(m−2)`, constant-time), checked by `a · rOut ≡ 1`. Only for prime
+`m`: a composite `m` can fail even when an inverse exists. `rOut` may alias `a` or `m`; it is
 written only on success.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Inverse. Non-`NULL`; not `a` or `m` (the check then fails); `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Inverse. Non-`NULL`; not `a` or `m` (the check then fails); `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus, prime. Non-`NULL`; `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`. |
 
@@ -1074,16 +1075,16 @@ written only on success.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-bool SSFBNModInvExt(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
+bool SSFBNModInvExt(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
 ```
 
-`r = a⁻¹ mod m` for any coprime `a` and `m`. Odd `m` runs [`ModInvCT`](#modinvct); even `m` uses
-extended Euclid, **variable-time** (5.2 KB stack at the RSA-4096 cap). `r` may alias `a` or `m`;
+`rOut = a⁻¹ mod m` for any coprime `a` and `m`. Odd `m` runs [`ModInvCT`](#modinvct); even `m` uses
+extended Euclid, **variable-time** (5.2 KB stack at the RSA-4096 cap). `rOut` may alias `a` or `m`;
 with even `m` it is written only on success.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Inverse. Non-`NULL`; not `a` or `m` for even `m`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Inverse. Non-`NULL`; not `a` or `m` for even `m`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`. |
 
@@ -1097,14 +1098,14 @@ with even `m` it is written only on success.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-bool SSFBNModInvOdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
+bool SSFBNModInvOdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
 ```
 
-[`ModInvCT`](#modinvct) with odd `m` and `a < m` enforced. `r` may alias `a` or `m`.
+[`ModInvCT`](#modinvct) with odd `m` and `a < m` enforced. `rOut` may alias `a` or `m`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Inverse. Non-`NULL`; `cap ≥ m->len`. May be `a`. |
+| `rOut` | out | `SSFBN_t *` | Inverse. Non-`NULL`; `cap ≥ m->len`. May be `a`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`; `< m` (traps). |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; odd (traps); `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`. |
 
@@ -1118,13 +1119,13 @@ bool SSFBNModInvOdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-bool SSFBNModInvCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
+bool SSFBNModInvCT(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
 ```
 
-`r = a⁻¹ mod m`, constant-time, for any odd `m` (Bernstein–Yang safegcd), with a built-in
-`a · r ≡ 1` fault check. Time depends only on `m->len`; working values are wiped. Needs
+`rOut = a⁻¹ mod m`, constant-time, for any odd `m` (Bernstein–Yang safegcd), with a built-in
+`a · rOut ≡ 1` fault check. Time depends only on `m->len`; working values are wiped. Needs
 two's-complement arithmetic shifts (checked at compile time). Frame 3.8 KB at the RSA-4096 cap.
-`r` may alias `a` or `m`.
+`rOut` may alias `a` or `m`.
 
 | Width | Instructions (ARMv7-A Thumb-2 `-Os`) |
 |---|---:|
@@ -1135,7 +1136,7 @@ two's-complement arithmetic shifts (checked at compile time). Frame 3.8 KB at th
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Inverse, written only on success. Non-`NULL`; `cap ≥ m->len`. May be `a`. |
+| `rOut` | out | `SSFBN_t *` | Inverse, written only on success. Non-`NULL`; `cap ≥ m->len`. May be `a`. |
 | `a` | in | `const SSFBN_t *` | Operand, need not be reduced. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`. |
 
@@ -1150,17 +1151,17 @@ the fault check fails.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-bool SSFBNModInvSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
+bool SSFBNModInvSmall(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
 ```
 
 [`ModInvCT`](#modinvct) for moduli of at most
 [`SSF_BN_SMALL_MAX_LIMBS`](#ssf-bn-small-max-limbs) limbs (P-384), with stack sized for that
 width (568 B against 3.8 KB in an RSA-4096 build). Constant-time; working values wiped. ssfec and
-ssfecdsa use it. `r` may alias `a` or `m`.
+ssfecdsa use it. `rOut` may alias `a` or `m`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Inverse, written only on success. Non-`NULL`; `cap ≥ m->len`. May be `a`. |
+| `rOut` | out | `SSFBN_t *` | Inverse, written only on success. Non-`NULL`; `cap ≥ m->len`. May be `a`. |
 | `a` | in | `const SSFBN_t *` | Operand, need not be reduced. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; `1 ≤ len ≤ SSF_BN_SMALL_MAX_LIMBS`. |
 
@@ -1174,16 +1175,16 @@ ssfecdsa use it. `r` may alias `a` or `m`.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNModMulSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModMulSmall(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
 ```
 
 [`ModMulCTOdd`](#ssfbnmodmulct) for moduli of at most
 [`SSF_BN_SMALL_MAX_LIMBS`](#ssf-bn-small-max-limbs) limbs, on curve-width stack. Constant-time;
-working values wiped. `r` may alias `a` or `b`.
+working values wiped. `rOut` may alias `a` or `b`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand, need not be reduced. Non-`NULL`; `len == m->len`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`; `< m`, unchecked. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; odd (traps); `1 ≤ len ≤ SSF_BN_SMALL_MAX_LIMBS`. |
@@ -1198,15 +1199,15 @@ working values wiped. `r` may alias `a` or `b`.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNGcd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b);
+void SSFBNGcd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b);
 ```
 
-`r = gcd(a, b)` (binary GCD). Variable-time; its working copies are not wiped. `r` may alias
+`rOut = gcd(a, b)` (binary GCD). Variable-time; its working copies are not wiped. `rOut` may alias
 either operand.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | GCD. Non-`NULL`; `cap ≥ a->len`. |
+| `rOut` | out | `SSFBN_t *` | GCD. Non-`NULL`; `cap ≥ a->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len ≥ 1`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == a->len`. |
 
@@ -1244,15 +1245,15 @@ six otherwise. `m == 1` gives `rr == 0`.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMont_t *ctx);
+void SSFBNMontMul(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMont_t *ctx);
 ```
 
-`r = a × b × R⁻¹ mod m`, all in Montgomery form. Constant-time; scratch wiped. `r` may alias
+`rOut = a × b × R⁻¹ mod m`, all in Montgomery form. Constant-time; scratch wiped. `rOut` may alias
 `a` or `b`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ ctx->len`. |
+| `rOut` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ ctx->len`. |
 | `a` | in | `const SSFBN_t *` | Operand, `< m`. Non-`NULL`; `len == ctx->len`. |
 | `b` | in | `const SSFBN_t *` | Operand, `< m`. Non-`NULL`; `len == ctx->len`. |
 | `ctx` | in | `const SSFBNMont_t *` | Context after [`MontInit`](#montinit). Non-`NULL`. |
@@ -1267,15 +1268,15 @@ void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMon
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx);
+void SSFBNMontSquare(SSFBN_t *rOut, const SSFBN_t *a, const SSFBNMont_t *ctx);
 ```
 
-`r = a² × R⁻¹ mod m`, faster than `MontMul(r, a, a, ctx)`. Constant-time; scratch wiped. `r`
-may alias `a`.
+`rOut = a² × R⁻¹ mod m`, faster than `MontMul(rOut, a, a, ctx)`. Constant-time; scratch wiped.
+`rOut` may alias `a`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Result. Non-`NULL`; `cap ≥ ctx->len`. |
+| `rOut` | out | `SSFBN_t *` | Result. Non-`NULL`; `cap ≥ ctx->len`. |
 | `a` | in | `const SSFBN_t *` | Operand, `< m`. Non-`NULL`; `len == ctx->len`. |
 | `ctx` | in | `const SSFBNMont_t *` | Context after [`MontInit`](#montinit). Non-`NULL`. |
 
@@ -1289,18 +1290,18 @@ may alias `a`.
 
 <!-- doccheck: skip the prototypes from ssfbn.h, shown for reference -->
 ```c
-void SSFBNMontConvertIn(SSFBN_t *aR, const SSFBN_t *a, const SSFBNMont_t *ctx);
-void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx);
+void SSFBNMontConvertIn(SSFBN_t *aROut, const SSFBN_t *a, const SSFBNMont_t *ctx);
+void SSFBNMontConvertOut(SSFBN_t *aOut, const SSFBN_t *aR, const SSFBNMont_t *ctx);
 ```
 
-`ConvertIn` sets `aR = a × R mod m`; `ConvertOut` sets `a = aR × R⁻¹ mod m`. Constant-time. The
-output may alias the input.
+`ConvertIn` sets `aROut = a × R mod m`; `ConvertOut` sets `aOut = aR × R⁻¹ mod m`. Constant-time.
+The output may alias the input.
 
 **`SSFBNMontConvertIn()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `aR` | out | `SSFBN_t *` | Montgomery form, `ctx->len` limbs. Non-`NULL`; `cap ≥ ctx->len`. |
+| `aROut` | out | `SSFBN_t *` | Montgomery form, `ctx->len` limbs. Non-`NULL`; `cap ≥ ctx->len`. |
 | `a` | in | `const SSFBN_t *` | Value. Non-`NULL`; `len ≤ ctx->len`, zero-extended. |
 | `ctx` | in | `const SSFBNMont_t *` | Context after [`MontInit`](#montinit). Non-`NULL`. |
 
@@ -1308,7 +1309,7 @@ output may alias the input.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | out | `SSFBN_t *` | Value, `ctx->len` limbs. Non-`NULL`; `cap ≥ ctx->len`. |
+| `aOut` | out | `SSFBN_t *` | Value, `ctx->len` limbs. Non-`NULL`; `cap ≥ ctx->len`. |
 | `aR` | in | `const SSFBN_t *` | Montgomery form. Non-`NULL`; `len == ctx->len`. |
 | `ctx` | in | `const SSFBNMont_t *` | Context after [`MontInit`](#montinit). Non-`NULL`. |
 
@@ -1349,16 +1350,16 @@ SSFBNMontConvertOut(&result, &accMont, &ctx);   /* result = base^(2^16) mod m */
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNModExp(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
+void SSFBNModExp(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
 ```
 
-`r = aᵉ mod m`, constant-time: a fixed window of [`SSF_BN_MODEXP_WIN_K`](#ssf-bn-modexp-win-k)
+`rOut = aᵉ mod m`, constant-time: a fixed window of [`SSF_BN_MODEXP_WIN_K`](#ssf-bn-modexp-win-k)
 bits whose window count, table scan and timing depend only on the lengths. Builds and wipes its
 own Montgomery context; table and working values are wiped.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Result. Non-`NULL`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Result. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Base. Non-`NULL`; `len ≤ m->len`. |
 | `e` | in | `const SSFBN_t *` | Exponent, secret allowed. Non-`NULL`; any length. `0` gives `1 mod m`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; odd (traps); `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`. |
@@ -1373,14 +1374,14 @@ own Montgomery context; table and working values are wiped.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNModExpMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx);
+void SSFBNModExpMont(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx);
 ```
 
 [`ModExp`](#modexp) with the caller's context, for many exponentiations under one modulus.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Result. Non-`NULL`; `cap ≥ ctx->len`. |
+| `rOut` | out | `SSFBN_t *` | Result. Non-`NULL`; `cap ≥ ctx->len`. |
 | `a` | in | `const SSFBN_t *` | Base. Non-`NULL`; `len ≤ ctx->len`. |
 | `e` | in | `const SSFBN_t *` | Exponent, secret allowed. Non-`NULL`; any length. |
 | `ctx` | in | `const SSFBNMont_t *` | Context after [`MontInit`](#montinit). Non-`NULL`. |
@@ -1395,7 +1396,7 @@ void SSFBNModExpMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNModExpHalf(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
+void SSFBNModExpHalf(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
 ```
 
 [`ModExp`](#modexp) for a half-width modulus on about half the stack (6.0 KB against 11.6 KB at
@@ -1403,7 +1404,7 @@ the RSA-4096 cap); RSA CRT uses it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Result. Non-`NULL`; not `e` or `m` (traps), nor overlapping their limbs; `cap ≥ m->len`. May be `a`. |
+| `rOut` | out | `SSFBN_t *` | Result. Non-`NULL`; not `e` or `m` (traps), nor overlapping their limbs; `cap ≥ m->len`. May be `a`. |
 | `a` | in | `const SSFBN_t *` | Base. Non-`NULL`; `len ≤ m->len`. |
 | `e` | in | `const SSFBN_t *` | Exponent, secret allowed. Non-`NULL`; may be longer than `m`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; odd (traps); `1 ≤ len ≤` [`SSF_BN_HALF_MOD_LIMBS`](#ssf-bn-half-mod-limbs). |
@@ -1418,15 +1419,15 @@ the RSA-4096 cap); RSA CRT uses it.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNModExpPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
+void SSFBNModExpPub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
 ```
 
-`r = aᵉ mod m`, **variable-time: public `e` only** (RSA verify). Faster than `ModExp`, especially
+`rOut = aᵉ mod m`, **variable-time: public `e` only** (RSA verify). Faster than `ModExp`, especially
 for `e = 2^k + 1` such as 65537.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Result. Non-`NULL`; not `e` (traps); `cap ≥ m->len`. May be `a`. |
+| `rOut` | out | `SSFBN_t *` | Result. Non-`NULL`; not `e` (traps); `cap ≥ m->len`. May be `a`. |
 | `a` | in | `const SSFBN_t *` | Base. Non-`NULL`; `len ≤ m->len`. |
 | `e` | in | `const SSFBN_t *` | Public exponent. Non-`NULL`. `0` gives `1 mod m`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; odd (traps); `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`. |
@@ -1465,14 +1466,14 @@ SSFBNModExpMont(&y2, &c, &d, &ctx);
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx);
+void SSFBNModExpMontPub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx);
 ```
 
 [`ModExpPub`](#modexppub) with the caller's context. **Variable-time: public `e` only.**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFBN_t *` | Result. Non-`NULL`; not `e` or `&ctx->mod` (traps); `cap ≥ ctx->len`. May be `a`; if `&ctx->rr`, re-init the context before reuse. |
+| `rOut` | out | `SSFBN_t *` | Result. Non-`NULL`; not `e` or `&ctx->mod` (traps); `cap ≥ ctx->len`. May be `a`; if `&ctx->rr`, re-init the context before reuse. |
 | `a` | in | `const SSFBN_t *` | Base. Non-`NULL`; `len ≤ ctx->len`. |
 | `e` | in | `const SSFBN_t *` | Public exponent. Non-`NULL`. `0` gives `1 mod m`. |
 | `ctx` | in | `const SSFBNMont_t *` | Context after [`MontInit`](#montinit). Non-`NULL`. |
@@ -1529,16 +1530,16 @@ Computes `a mod d` in constant time, for secret values (trial division uses it).
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNRandom(SSFBN_t *a, uint16_t numLimbs, SSFPRNGContext_t *prng);
+void SSFBNRandom(SSFBN_t *aOut, uint16_t numLimbs, SSFPRNGContext_t *prngInOut);
 ```
 
-Fills `numLimbs` limbs of `a` from `prng` and sets `a->len = numLimbs`.
+Fills `numLimbs` limbs of `aOut` from `prngInOut` and sets `aOut->len = numLimbs`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | out | `SSFBN_t *` | Number. Non-`NULL`. |
-| `numLimbs` | in | `uint16_t` | New `len`. `1`..`a->cap`. |
-| `prng` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
+| `aOut` | out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `numLimbs` | in | `uint16_t` | New `len`. `1`..`aOut->cap`. |
+| `prngInOut` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
 
 **Returns:** nothing.
 
@@ -1550,16 +1551,16 @@ Fills `numLimbs` limbs of `a` from `prng` and sets `a->len = numLimbs`.
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-bool SSFBNRandomBelow(SSFBN_t *a, const SSFBN_t *bound, SSFPRNGContext_t *prng);
+bool SSFBNRandomBelow(SSFBN_t *aOut, const SSFBN_t *bound, SSFPRNGContext_t *prngInOut);
 ```
 
-Sets `a` to a uniform value in `[0, bound)` by rejection sampling, with `a->len = bound->len`.
+Sets `aOut` to a uniform value in `[0, bound)` by rejection sampling, with `aOut->len = bound->len`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | out | `SSFBN_t *` | Number. Non-`NULL`; `cap ≥ bound->len`. |
+| `aOut` | out | `SSFBN_t *` | Number. Non-`NULL`; `cap ≥ bound->len`. |
 | `bound` | in | `const SSFBN_t *` | Exclusive bound. Non-`NULL`; `len ≥ 1`; nonzero. |
-| `prng` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
+| `prngInOut` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
 
 **Returns:** `true`; `false` after 100 rejected draws (practically never).
 
@@ -1571,7 +1572,7 @@ Sets `a` to a uniform value in `[0, bound)` by rejection sampling, with `a->len 
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng);
+bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prngInOut);
 ```
 
 Miller-Rabin test with `rounds` random witnesses; `n ≤ 3` and even `n` are answered directly.
@@ -1581,7 +1582,7 @@ Values derived from `n` are wiped.
 |-----------|-----------|------|-------------|
 | `n` | in | `const SSFBN_t *` | Candidate. Non-`NULL`; `len ≤ SSF_BN_MAX_MOD_LIMBS`. |
 | `rounds` | in | `uint16_t` | Witnesses. Use `≥ 5`. |
-| `prng` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
+| `prngInOut` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
 
 **Returns:** `true` if `n` is probably prime.
 
@@ -1593,8 +1594,10 @@ Values derived from `n` are wiped.
 
 <!-- doccheck: skip the prototypes from ssfbn.h, shown for reference -->
 ```c
-bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng);
-bool SSFBNGenPrimeHalf(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng);
+bool SSFBNGenPrime(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,
+                   SSFPRNGContext_t *prngInOut);
+bool SSFBNGenPrimeHalf(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,
+                       SSFPRNGContext_t *prngInOut);
 ```
 
 Writes a random prime of exactly `bitLen` bits with the top two bits set (so a product of two has
@@ -1607,21 +1610,21 @@ uses it).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `p` | out | `SSFBN_t *` | Prime, `⌈bitLen / 32⌉` limbs. Non-`NULL`; `cap` at least that. |
+| `primeOut` | out | `SSFBN_t *` | Prime, `⌈bitLen / 32⌉` limbs. Non-`NULL`; `cap` at least that. |
 | `bitLen` | in | `uint16_t` | Bits. `≥ 16`, `≤ SSF_BN_MAX_MOD_LIMBS × 32`, `≤ SSF_BN_CONFIG_MAX_BITS / 2` (traps). |
 | `rounds` | in | `uint16_t` | Miller-Rabin rounds |
-| `prng` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
+| `prngInOut` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
 
 **`SSFBNGenPrimeHalf()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `p` | out | `SSFBN_t *` | Prime, `⌈bitLen / 32⌉` limbs. Non-`NULL`; `cap` at least that. |
+| `primeOut` | out | `SSFBN_t *` | Prime, `⌈bitLen / 32⌉` limbs. Non-`NULL`; `cap` at least that. |
 | `bitLen` | in | `uint16_t` | Bits. `≥ 16`, `≤ SSF_BN_HALF_MOD_LIMBS × 32`, `≤ SSF_BN_CONFIG_MAX_BITS / 2` (traps). |
 | `rounds` | in | `uint16_t` | Miller-Rabin rounds |
-| `prng` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
+| `prngInOut` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
 
-**Returns:** `true`; `false` after 50,000 candidates, with `p` zeroed.
+**Returns:** `true`; `false` after 50,000 candidates, with `primeOut` zeroed.
 
 ---
 
@@ -1633,16 +1636,16 @@ uses it).
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNCondSwap(SSFBN_t *a, SSFBN_t *b, SSFBNLimb_t swap);
+void SSFBNCondSwap(SSFBN_t *aInOut, SSFBN_t *bInOut, SSFBNLimb_t swap);
 ```
 
-Swaps `a` and `b` when `swap` is nonzero, in constant time
+Swaps `aInOut` and `bInOut` when `swap` is nonzero, in constant time
 ([checked compiled](../../_crypto/README.md#constant-time)).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
-| `b` | in-out | `SSFBN_t *` | Number. Non-`NULL`; `len == a->len`. |
+| `aInOut` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `bInOut` | in-out | `SSFBN_t *` | Number. Non-`NULL`; `len == aInOut->len`. |
 | `swap` | in | `SSFBNLimb_t` | Nonzero to swap |
 
 **Returns:** nothing.
@@ -1655,16 +1658,16 @@ Swaps `a` and `b` when `swap` is nonzero, in constant time
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNCondCopy(SSFBN_t *dst, const SSFBN_t *src, SSFBNLimb_t sel);
+void SSFBNCondCopy(SSFBN_t *dstInOut, const SSFBN_t *src, SSFBNLimb_t sel);
 ```
 
-Copies `src` to `dst` when `sel` is nonzero, in constant time
+Copies `src` to `dstInOut` when `sel` is nonzero, in constant time
 ([checked compiled](../../_crypto/README.md#constant-time)).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `dst` | in-out | `SSFBN_t *` | Destination. Non-`NULL`. |
-| `src` | in | `const SSFBN_t *` | Source. Non-`NULL`; `len == dst->len`. |
+| `dstInOut` | in-out | `SSFBN_t *` | Destination. Non-`NULL`. |
+| `src` | in | `const SSFBN_t *` | Source. Non-`NULL`; `len == dstInOut->len`. |
 | `sel` | in | `SSFBNLimb_t` | Nonzero to copy |
 
 **Returns:** nothing.
@@ -1677,14 +1680,14 @@ Copies `src` to `dst` when `sel` is nonzero, in constant time
 
 <!-- doccheck: skip the prototype from ssfbn.h, shown for reference -->
 ```c
-void SSFBNZeroize(SSFBN_t *a);
+void SSFBNZeroize(SSFBN_t *aOut);
 ```
 
-Zeroes all `cap` limbs and sets `len = 0`, in a way the compiler cannot remove; `a` stays usable.
+Zeroes all `cap` limbs and sets `len = 0`, in a way the compiler cannot remove; `aOut` stays usable.
 Call before a secret goes out of scope.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `a` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
+| `aOut` | in-out | `SSFBN_t *` | Number. Non-`NULL`. |
 
 **Returns:** nothing.

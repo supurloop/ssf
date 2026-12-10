@@ -199,14 +199,14 @@ typedef struct SSFBNMont
 /* --------------------------------------------------------------------------------------------- */
 /* Initialization and conversion                                                                 */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNSetZero(SSFBN_t *a, uint16_t numLimbs);
-void SSFBNSetUint32(SSFBN_t *a, uint32_t val, uint16_t numLimbs);
-void SSFBNSetOne(SSFBN_t *a, uint16_t numLimbs);
-void SSFBNCopy(SSFBN_t *dst, const SSFBN_t *src);
-bool SSFBNFromBytes(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t numLimbs);
-bool SSFBNToBytes(const SSFBN_t *a, uint8_t *out, size_t outSize);
-bool SSFBNFromBytesLE(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t numLimbs);
-bool SSFBNToBytesLE(const SSFBN_t *a, uint8_t *out, size_t outSize);
+void SSFBNSetZero(SSFBN_t *aOut, uint16_t numLimbs);
+void SSFBNSetUint32(SSFBN_t *aOut, uint32_t val, uint16_t numLimbs);
+void SSFBNSetOne(SSFBN_t *aOut, uint16_t numLimbs);
+void SSFBNCopy(SSFBN_t *dstOut, const SSFBN_t *src);
+bool SSFBNFromBytes(SSFBN_t *aOut, const uint8_t *data, size_t dataLen, uint16_t numLimbs);
+bool SSFBNToBytes(const SSFBN_t *a, uint8_t *bytesOut, size_t bytesSize);
+bool SSFBNFromBytesLE(SSFBN_t *aOut, const uint8_t *data, size_t dataLen, uint16_t numLimbs);
+bool SSFBNToBytesLE(const SSFBN_t *a, uint8_t *bytesOut, size_t bytesSize);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Comparison                                                                                    */
@@ -233,91 +233,93 @@ uint32_t SSFBNTrailingZerosCT(const SSFBN_t *a);
 #define SSFBNClearBit(a, pos) \
     do { (a)->limbs[(uint32_t)(pos) >> 5u] &= \
          ~((SSFBNLimb_t)1u << ((uint32_t)(pos) & 0x1Fu)); } while (0)
-void SSFBNShiftLeft1(SSFBN_t *a);
-void SSFBNShiftRight1(SSFBN_t *a);
-void SSFBNShiftLeft(SSFBN_t *a, uint32_t nBits);
-void SSFBNShiftRight(SSFBN_t *a, uint32_t nBits);
-void SSFBNShiftRightCT(SSFBN_t *a, uint32_t nBits);
+void SSFBNShiftLeft1(SSFBN_t *aInOut);
+void SSFBNShiftRight1(SSFBN_t *aInOut);
+void SSFBNShiftLeft(SSFBN_t *aInOut, uint32_t nBits);
+void SSFBNShiftRight(SSFBN_t *aInOut, uint32_t nBits);
+void SSFBNShiftRightCT(SSFBN_t *aInOut, uint32_t nBits);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Basic arithmetic                                                                              */
 /* --------------------------------------------------------------------------------------------- */
-SSFBNLimb_t SSFBNAdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b);
-SSFBNLimb_t SSFBNSub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b);
-SSFBNLimb_t SSFBNAddUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b);
-SSFBNLimb_t SSFBNSubUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b);
-void SSFBNMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b);
-void SSFBNMulUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b);
-void SSFBNSquare(SSFBN_t *r, const SSFBN_t *a);
+SSFBNLimb_t SSFBNAdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b);
+SSFBNLimb_t SSFBNSub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b);
+SSFBNLimb_t SSFBNAddUint32(SSFBN_t *rOut, const SSFBN_t *a, uint32_t b);
+SSFBNLimb_t SSFBNSubUint32(SSFBN_t *rOut, const SSFBN_t *a, uint32_t b);
+void SSFBNMul(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b);
+void SSFBNMulUint32(SSFBN_t *rOut, const SSFBN_t *a, uint32_t b);
+void SSFBNSquare(SSFBN_t *rOut, const SSFBN_t *a);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Modular arithmetic                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModAdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
-void SSFBNModSub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
-void SSFBNModMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
-void SSFBNModMulCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
-void SSFBNModMulCTOdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
-void SSFBNModSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
-bool SSFBNModInv(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
-bool SSFBNModInvSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
-void SSFBNModMulSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
-void SSFBNModMulNIST(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
-void SSFBNModMulNISTPrime(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
-void SSFBNMod(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
-void SSFBNDivMod(SSFBN_t *q, SSFBN_t *rem, const SSFBN_t *a, const SSFBN_t *b);
-void SSFBNGcd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b);
-bool SSFBNModInvExt(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
-bool SSFBNModInvOdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
-bool SSFBNModInvCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
+void SSFBNModAdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModSub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModMul(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModMulCT(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModMulCTOdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModSquare(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
+bool SSFBNModInv(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
+bool SSFBNModInvSmall(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
+void SSFBNModMulSmall(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModMulNIST(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNModMulNISTPrime(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m);
+void SSFBNMod(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
+void SSFBNDivMod(SSFBN_t *qOut, SSFBN_t *remOut, const SSFBN_t *a, const SSFBN_t *b);
+void SSFBNGcd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b);
+bool SSFBNModInvExt(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
+bool SSFBNModInvOdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
+bool SSFBNModInvCT(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Montgomery multiplication                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m);
-void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMont_t *ctx);
-void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx);
-void SSFBNMontConvertIn(SSFBN_t *aR, const SSFBN_t *a, const SSFBNMont_t *ctx);
-void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx);
+void SSFBNMontMul(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMont_t *ctx);
+void SSFBNMontSquare(SSFBN_t *rOut, const SSFBN_t *a, const SSFBNMont_t *ctx);
+void SSFBNMontConvertIn(SSFBN_t *aROut, const SSFBN_t *a, const SSFBNMont_t *ctx);
+void SSFBNMontConvertOut(SSFBN_t *aOut, const SSFBN_t *aR, const SSFBNMont_t *ctx);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Modular exponentiation                                                                        */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModExp(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
-void SSFBNModExpMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx);
-void SSFBNModExpHalf(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
-void SSFBNModExpPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
-void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx);
+void SSFBNModExp(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
+void SSFBNModExpMont(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx);
+void SSFBNModExpHalf(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
+void SSFBNModExpPub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m);
+void SSFBNModExpMontPub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Utility                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNCondSwap(SSFBN_t *a, SSFBN_t *b, SSFBNLimb_t swap);
-void SSFBNCondCopy(SSFBN_t *dst, const SSFBN_t *src, SSFBNLimb_t sel);
-void SSFBNZeroize(SSFBN_t *a);
+void SSFBNCondSwap(SSFBN_t *aInOut, SSFBN_t *bInOut, SSFBNLimb_t swap);
+void SSFBNCondCopy(SSFBN_t *dstInOut, const SSFBN_t *src, SSFBNLimb_t sel);
+void SSFBNZeroize(SSFBN_t *aOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Primality and random                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 uint32_t SSFBNModUint32(const SSFBN_t *a, uint32_t d);
 uint32_t SSFBNModSmallCT(const SSFBN_t *a, uint32_t d);
-void SSFBNRandom(SSFBN_t *a, uint16_t numLimbs, SSFPRNGContext_t *prng);
-bool SSFBNRandomBelow(SSFBN_t *a, const SSFBN_t *bound, SSFPRNGContext_t *prng);
-bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng);
+void SSFBNRandom(SSFBN_t *aOut, uint16_t numLimbs, SSFPRNGContext_t *prngInOut);
+bool SSFBNRandomBelow(SSFBN_t *aOut, const SSFBN_t *bound, SSFPRNGContext_t *prngInOut);
+bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prngInOut);
 /* Test entry: SSFBNGenPrime's test, a base-2 pretest then the random-base rounds. */
-bool _SSFBNIsProbablePrimeB2(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng);
-bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng);
-bool SSFBNGenPrimeHalf(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng);
+bool _SSFBNIsProbablePrimeB2(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prngInOut);
+bool SSFBNGenPrime(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,
+                   SSFPRNGContext_t *prngInOut);
+bool SSFBNGenPrimeHalf(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,
+                       SSFPRNGContext_t *prngInOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* NIST curve prime constants                                                                    */
 /* --------------------------------------------------------------------------------------------- */
-extern const SSFBN_t SSF_BN_NIST_P256;
-extern const SSFBN_t SSF_BN_NIST_P384;
+extern const SSFBN_t SSFBNNistP256;
+extern const SSFBN_t SSFBNNistP384;
 
 /* Their limbs; ssfec's curve parameters point at these so the prime is stored once */
-extern const SSFBNLimb_t SSF_BN_NIST_P256_LIMBS[8];
-extern const SSFBNLimb_t SSF_BN_NIST_P384_LIMBS[12];
+extern const SSFBNLimb_t SSFBNNistP256Limbs[8];
+extern const SSFBNLimb_t SSFBNNistP384Limbs[12];
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
@@ -326,10 +328,10 @@ extern const SSFBNLimb_t SSF_BN_NIST_P384_LIMBS[12];
 void SSFBNUnitTest(void);
 
 /* Test-only count of SSFBNMod calls. */
-extern uint32_t _SSFBNModCallCount;
+extern uint32_t _ssfbnModCallCount;
 
 /* Test-only hook fired after each secret local is wiped. */
-extern void (*_SSFBNScrubTestHook)(const void *buf, size_t bufSize);
+extern void (*_ssfbnScrubTestHook)(const void *buf, size_t bufSize);
 
 /* Test-only: SSFBNGenPrime's trial division; true if no odd prime 3..1613 divides p. */
 bool _SSFBNTrialDivPassTest(const SSFBN_t *p);
@@ -338,86 +340,86 @@ bool _SSFBNTrialDivPassTest(const SSFBN_t *p);
 void _SSFBNWipeLimbsTest(SSFBNLimb_t *p, size_t len);
 
 /* Test-only: dst[j] = tbl[w * cap + j] for j < len, the ModExp table select (all 2^K read). */
-void _SSFBNModExpSelectTest(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_t cap, uint16_t len,
-                            uint32_t w);
+void _SSFBNModExpSelectTest(SSFBNLimb_t *dstOut, const SSFBNLimb_t *tbl, uint16_t cap,
+                            uint16_t len, uint32_t w);
 
 /* Test-only count of table limbs _SSFBNModExpSelect read (2^K * len per call). */
-extern uint32_t _SSFBNModExpSelectReads;
+extern uint32_t _ssfbnModExpSelectReads;
 
 /* Test-only: the _SSFBNMulAddRow body built: 0 C, 1 ARM UMAAL, 2 C with 16-bit halves. */
 uint32_t _SSFBNRowKernelId(void);
 
 /* Test-only: r[j] = low(a * b[j] + x[j] + carry) over n limbs; returns the carry out. */
-SSFBNLimb_t _SSFBNMulAddRowTest(SSFBNLimb_t *r, const SSFBNLimb_t *x, const SSFBNLimb_t *b,
+SSFBNLimb_t _SSFBNMulAddRowTest(SSFBNLimb_t *rOut, const SSFBNLimb_t *x, const SSFBNLimb_t *b,
                                 SSFBNLimb_t a, uint32_t n, SSFBNLimb_t carry);
 
 /* Test-only count of SSFBNGenPrime candidates rejected by trial division. */
-extern uint32_t _SSFBNTrialDivRejects;
+extern uint32_t _ssfbnTrialDivRejects;
 
 /* Test-only count of candidates rejected by the base-2 pretest. */
-extern uint32_t _SSFBNB2Rejects;
+extern uint32_t _ssfbnB2Rejects;
 
 /* Test-only: least and greatest low limb of the Miller-Rabin witnesses used since last reset. */
-extern uint32_t _SSFBNMRWitnessMin;
-extern uint32_t _SSFBNMRWitnessMax;
+extern uint32_t _ssfbnMRWitnessMin;
+extern uint32_t _ssfbnMRWitnessMax;
 
 /* Test-only count of NIST field multiplies computed as squares. */
-extern uint32_t _SSFBNNistSquares;
+extern uint32_t _ssfbnNistSquares;
 
 /* Test-only counters: Karatsuba propagation iterations, exporter scans. */
-extern uint32_t _SSFBNKaratsubaPropIters;
-extern uint32_t _SSFBNToBytesScans;
+extern uint32_t _ssfbnKaratsubaPropIters;
+extern uint32_t _ssfbnToBytesScans;
 
 /* Test-only counts of the modular doublings and Montgomery squarings SSFBNMontInit runs. */
-extern uint32_t _SSFBNMontInitDoublings;
-extern uint32_t _SSFBNMontInitSquarings;
+extern uint32_t _ssfbnMontInitDoublings;
+extern uint32_t _ssfbnMontInitSquarings;
 
 /* Test-only counts: SSFBNMontInit's limb shifts, and the add-backs they needed (0 to 2 each). */
-extern uint32_t _SSFBNMontInitShifts;
-extern uint32_t _SSFBNMontInitShiftAddBacks;
+extern uint32_t _ssfbnMontInitShifts;
+extern uint32_t _ssfbnMontInitShiftAddBacks;
 
 /* Test-only: r = r * 2^32 mod m over n >= 2 limbs, for r < m and m with its top bit set. */
-void _SSFBNMontInitShiftLimbTest(SSFBNLimb_t *r, const SSFBNLimb_t *m, uint32_t n);
+void _SSFBNMontInitShiftLimbTest(SSFBNLimb_t *rInOut, const SSFBNLimb_t *m, uint32_t n);
 
 /* Test-only counts: MontMul inner-loop and MontSquare carry-loop iterations. */
-extern uint32_t _SSFBNMontMulIters;
-extern uint32_t _SSFBNMontSqrCarryIters;
+extern uint32_t _ssfbnMontMulIters;
+extern uint32_t _ssfbnMontSqrCarryIters;
 
 /* Test-only count of SSFBNSquare's diagonal carry steps, fixed at a->len */
-extern uint32_t _SSFBNSquareCarryIters;
+extern uint32_t _ssfbnSquareCarryIters;
 
 /* Test-only count of the P-256 / P-384 reductions' correction passes */
-extern uint32_t _SSFBNNistCorrPasses;
+extern uint32_t _ssfbnNistCorrPasses;
 
 /* Test-only count of full NIST prime comparisons in SSFBNModMulNIST */
-extern uint32_t _SSFBNNistPrimeCmps;
+extern uint32_t _ssfbnNistPrimeCmps;
 
 /* Test-only wrapper: r = t mod m through the P-256 / P-384 fast reduction (m must be one) */
-void _SSFBNReduceNISTForTest(SSFBN_t *r, const SSFBN_t *t, const SSFBN_t *m);
+void _SSFBNReduceNISTForTest(SSFBN_t *rOut, const SSFBN_t *t, const SSFBN_t *m);
 
 /* Test-only count of full-width entry points (ModExpMont[Pub], ModMulCT, ModInvExt, ModMul). */
-extern uint32_t _SSFBNFullWidthCalls;
+extern uint32_t _ssfbnFullWidthCalls;
 
 /* Test-only count of the slow ModMulCT / ModInvExt algorithms (shift-subtract, Euclid) */
-extern uint32_t _SSFBNSlowPathCalls;
+extern uint32_t _ssfbnSlowPathCalls;
 
 /* Test-only count of SSFBNMod's variable-time shift-and-subtract reductions */
-extern uint32_t _SSFBNModShiftCalls;
+extern uint32_t _ssfbnModShiftCalls;
 
 /* Test-only count of SSFBNModInvCT's 30-divstep batches (fixed by the modulus width) */
-extern uint32_t _SSFBNModInvCTBatches;
+extern uint32_t _ssfbnModInvCTBatches;
 
 /* Test-only count of SSFBNModInvCT batches that left d or e outside (-2m, m) */
-extern uint32_t _SSFBNModInvCTRangeErrs;
+extern uint32_t _ssfbnModInvCTRangeErrs;
 
 /* Test-only: when true the safegcd core flips bit 0 of its result (a simulated fault) */
-extern bool _SSFBNModInvCTFaultTest;
+extern bool _ssfbnModInvCTFaultTest;
 
 /* Test-only: SSFBNModInvCT's divstep count for a bits-wide modulus (Bernstein-Yang Thm 11.2) */
 uint32_t _SSFBNModInvCTStepsTest(uint32_t bits);
 
 /* Test-only: r = a^-1 mod m by extended Euclid (any m), the oracle for the safegcd tests */
-bool _SSFBNModInvEuclidTest(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
+bool _SSFBNModInvEuclidTest(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
 
 /* Test-only: one SSFBNModInvCT d, e update from d = kd * m + cd, e = ke * m + ce and matrix */
 /* uvqr = { u, v, q, r }; returns 1 if the result leaves (-2m, m), else 0                    */

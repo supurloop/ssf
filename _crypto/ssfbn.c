@@ -53,75 +53,75 @@
 #error SSF_BN_MODEXP_WIN_K must be 1 to 8 (a 2^k-entry table on the stack)
 #endif
 #define SSF_BN_NUM_SMALL_PRIMES \
-    (sizeof(_ssfBNSmallPrimeHalfGaps) / sizeof(_ssfBNSmallPrimeHalfGaps[0]))
+    (sizeof(_SSFBNSmallPrimeHalfGaps) / sizeof(_SSFBNSmallPrimeHalfGaps[0]))
 
 #if SSF_CONFIG_BN_UNIT_TEST == 1
 /* Test-only count of SSFBNMod calls. */
-uint32_t _SSFBNModCallCount = 0u;
+uint32_t _ssfbnModCallCount = 0u;
 
 /* Test-only count of SSFBNGenPrime candidates rejected by trial division. */
-uint32_t _SSFBNTrialDivRejects = 0u;
+uint32_t _ssfbnTrialDivRejects = 0u;
 
 /* Test-only count of candidates rejected by the base-2 pretest. */
-uint32_t _SSFBNB2Rejects = 0u;
+uint32_t _ssfbnB2Rejects = 0u;
 
 /* Test-only least and greatest low limb of the Miller-Rabin witnesses used since last reset. */
-uint32_t _SSFBNMRWitnessMin = 0xFFFFFFFFu;
-uint32_t _SSFBNMRWitnessMax = 0u;
+uint32_t _ssfbnMRWitnessMin = 0xFFFFFFFFu;
+uint32_t _ssfbnMRWitnessMax = 0u;
 
 /* Test-only count of NIST field multiplies computed as squares. */
-uint32_t _SSFBNNistSquares = 0u;
+uint32_t _ssfbnNistSquares = 0u;
 
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
-void (*_SSFBNScrubTestHook)(const void *buf, size_t bufSize) = NULL;
+void (*_ssfbnScrubTestHook)(const void *buf, size_t bufSize) = NULL;
 #define _SSF_BN_SCRUB_HOOK(p, n) \
-    do { if (_SSFBNScrubTestHook != NULL) { _SSFBNScrubTestHook((p), (n)); } } while (0)
+    do { if (_ssfbnScrubTestHook != NULL) { _ssfbnScrubTestHook((p), (n)); } } while (0)
 
 /* Test-only counters: Karatsuba propagation iterations, exporter scans. */
-uint32_t _SSFBNKaratsubaPropIters = 0u;
-uint32_t _SSFBNToBytesScans = 0u;
+uint32_t _ssfbnKaratsubaPropIters = 0u;
+uint32_t _ssfbnToBytesScans = 0u;
 
 /* Test-only counts of the modular doublings and Montgomery squarings SSFBNMontInit runs. */
-uint32_t _SSFBNMontInitDoublings = 0u;
-uint32_t _SSFBNMontInitSquarings = 0u;
+uint32_t _ssfbnMontInitDoublings = 0u;
+uint32_t _ssfbnMontInitSquarings = 0u;
 
 /* Test-only counts: SSFBNMontInit's limb shifts, and the add-backs they needed (0 to 2 each). */
-uint32_t _SSFBNMontInitShifts = 0u;
-uint32_t _SSFBNMontInitShiftAddBacks = 0u;
+uint32_t _ssfbnMontInitShifts = 0u;
+uint32_t _ssfbnMontInitShiftAddBacks = 0u;
 
 /* Test-only counts: MontMul inner-loop and MontSquare carry-loop iterations. */
-uint32_t _SSFBNMontMulIters = 0u;
-uint32_t _SSFBNMontSqrCarryIters = 0u;
+uint32_t _ssfbnMontMulIters = 0u;
+uint32_t _ssfbnMontSqrCarryIters = 0u;
 
 /* Test-only count of SSFBNSquare's diagonal carry steps, fixed at a->len */
-uint32_t _SSFBNSquareCarryIters = 0u;
+uint32_t _ssfbnSquareCarryIters = 0u;
 
 /* Test-only count of the P-256 / P-384 reductions' correction passes */
-uint32_t _SSFBNNistCorrPasses = 0u;
+uint32_t _ssfbnNistCorrPasses = 0u;
 
 /* Test-only count of full NIST prime comparisons in SSFBNModMulNIST */
-uint32_t _SSFBNNistPrimeCmps = 0u;
+uint32_t _ssfbnNistPrimeCmps = 0u;
 
 /* Test-only count of full-width entry points (ModExpMont[Pub], ModMulCT, ModInvExt, ModMul). */
-uint32_t _SSFBNFullWidthCalls = 0u;
+uint32_t _ssfbnFullWidthCalls = 0u;
 
 /* Test-only count of the slow ModMulCT / ModInvExt algorithms (shift-subtract, Euclid) */
-uint32_t _SSFBNSlowPathCalls = 0u;
+uint32_t _ssfbnSlowPathCalls = 0u;
 
 /* Test-only count of SSFBNMod's variable-time shift-and-subtract reductions */
-uint32_t _SSFBNModShiftCalls = 0u;
+uint32_t _ssfbnModShiftCalls = 0u;
 
 /* Test-only count of SSFBNModInvCT's 30-divstep batches (fixed by the modulus width) */
-uint32_t _SSFBNModInvCTBatches = 0u;
+uint32_t _ssfbnModInvCTBatches = 0u;
 
 /* Test-only count of SSFBNModInvCT batches that left d or e outside (-2m, m) */
-uint32_t _SSFBNModInvCTRangeErrs = 0u;
+uint32_t _ssfbnModInvCTRangeErrs = 0u;
 
 /* Test-only: when true the safegcd core flips bit 0 of its result (a simulated fault) */
-bool _SSFBNModInvCTFaultTest = false;
+bool _ssfbnModInvCTFaultTest = false;
 
 /* Test-only count of table limbs _SSFBNModExpSelect read (2^K * len per call) */
-uint32_t _SSFBNModExpSelectReads = 0u;
+uint32_t _ssfbnModExpSelectReads = 0u;
 #define _SSF_BN_COUNT(c) do { (c)++; } while (0)
 #define _SSF_BN_COUNT_ADD(c, n) do { (c) += (n); } while (0)
 #else
@@ -136,27 +136,27 @@ uint32_t _SSFBNModExpSelectReads = 0u;
 /* NIST primes need a cap that holds the 2N-limb product their fast reductions consume */
 #if SSF_BN_CONFIG_MAX_BITS >= 512
 /* P-256: 2^256 - 2^224 + 2^192 + 2^96 - 1; in flash, shared with the curve code */
-const SSFBNLimb_t SSF_BN_NIST_P256_LIMBS[8] =
+const SSFBNLimb_t SSFBNNistP256Limbs[8] =
 {
     0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul, 0x00000000ul,
     0x00000000ul, 0x00000000ul, 0x00000001ul, 0xFFFFFFFFul
 };
-const SSFBN_t SSF_BN_NIST_P256 = { (SSFBNLimb_t *)SSF_BN_NIST_P256_LIMBS, 8, 8 };
+const SSFBN_t SSFBNNistP256 = { (SSFBNLimb_t *)SSFBNNistP256Limbs, 8, 8 };
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 512 */
 
 #if SSF_BN_CONFIG_MAX_BITS >= 768
 /* P-384: 2^384 - 2^128 - 2^96 + 2^32 - 1; in flash, shared with the curve code */
-const SSFBNLimb_t SSF_BN_NIST_P384_LIMBS[12] =
+const SSFBNLimb_t SSFBNNistP384Limbs[12] =
 {
     0xFFFFFFFFul, 0x00000000ul, 0x00000000ul, 0xFFFFFFFFul,
     0xFFFFFFFEul, 0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul,
     0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul
 };
-const SSFBN_t SSF_BN_NIST_P384 = { (SSFBNLimb_t *)SSF_BN_NIST_P384_LIMBS, 12, 12 };
+const SSFBN_t SSFBNNistP384 = { (SSFBNLimb_t *)SSFBNNistP384Limbs, 12, 12 };
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 768 */
 
 /* The 254 odd primes 3 to 1613 for trial division, each as half its gap from the prior (from 1) */
-static const uint8_t _ssfBNSmallPrimeHalfGaps[] = {
+static const uint8_t _SSFBNSmallPrimeHalfGaps[] = {
      1,  1,  1,  2,  1,  2,  1,  2,  3,  1,  3,  2,  1,  2,  3,  3,  1,  3,  2,  1,  3,  2,  3,  4,
      2,  1,  2,  1,  2,  7,  2,  3,  1,  5,  1,  3,  3,  2,  3,  3,  1,  5,  1,  2,  1,  6,  6,  2,
      1,  2,  3,  1,  5,  3,  3,  3,  1,  3,  2,  1,  5,  7,  2,  1,  2,  7,  3,  5,  1,  2,  3,  4,
@@ -173,13 +173,13 @@ static const uint8_t _ssfBNSmallPrimeHalfGaps[] = {
 /* --------------------------------------------------------------------------------------------- */
 /* Adds n limbs of a + b into r and returns the final carry.                                     */
 /* --------------------------------------------------------------------------------------------- */
-static SSFBNLimb_t _SSFBNRawAdd(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
+static SSFBNLimb_t _SSFBNRawAdd(SSFBNLimb_t *rOut, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
                                 uint16_t n)
 {
     SSFBNLimb_t carry = 0u;
     uint32_t i; /* 32-bit counter: a uint16_t costs a zero-extend per limb */
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(n >= 1u);
@@ -188,7 +188,7 @@ static SSFBNLimb_t _SSFBNRawAdd(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFB
     for (i = 0u; i < (uint32_t)n; i++)
     {
         SSFBNDLimb_t s = ((SSFBNDLimb_t)a[i] + (SSFBNDLimb_t)b[i]) + (SSFBNDLimb_t)carry;
-        r[i] = (SSFBNLimb_t)s;
+        rOut[i] = (SSFBNLimb_t)s;
         carry = (SSFBNLimb_t)(s >> SSF_BN_LIMB_BITS);
     }
     return carry;
@@ -197,13 +197,13 @@ static SSFBNLimb_t _SSFBNRawAdd(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFB
 /* --------------------------------------------------------------------------------------------- */
 /* Subtracts n limbs of b from a into r and returns the final borrow.                            */
 /* --------------------------------------------------------------------------------------------- */
-static SSFBNLimb_t _SSFBNRawSub(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
+static SSFBNLimb_t _SSFBNRawSub(SSFBNLimb_t *rOut, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
                                 uint16_t n)
 {
     SSFBNLimb_t borrow = 0u;
     uint32_t i; /* 32-bit counter: a uint16_t costs a zero-extend per limb */
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(n >= 1u);
@@ -212,7 +212,7 @@ static SSFBNLimb_t _SSFBNRawSub(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFB
     for (i = 0u; i < (uint32_t)n; i++)
     {
         SSFBNDLimb_t d = ((SSFBNDLimb_t)a[i] - (SSFBNDLimb_t)b[i]) - (SSFBNDLimb_t)borrow;
-        r[i] = (SSFBNLimb_t)d;
+        rOut[i] = (SSFBNLimb_t)d;
         borrow = (SSFBNLimb_t)(d >> 63);
     }
     return borrow;
@@ -246,68 +246,68 @@ static int8_t _SSFBNRawCmp(const SSFBNLimb_t *a, const SSFBNLimb_t *b, uint16_t 
 /* --------------------------------------------------------------------------------------------- */
 /* Sets a to zero with the specified working limb count.                                         */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNSetZero(SSFBN_t *a, uint16_t numLimbs)
+void SSFBNSetZero(SSFBN_t *aOut, uint16_t numLimbs)
 {
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(aOut->limbs != NULL);
     SSF_REQUIRE(numLimbs >= 1u);
     SSF_REQUIRE(numLimbs <= SSF_BN_MAX_LIMBS);
-    SSF_REQUIRE(numLimbs <= a->cap);
+    SSF_REQUIRE(numLimbs <= aOut->cap);
 
-    memset(a->limbs, 0, (size_t)numLimbs * sizeof(SSFBNLimb_t));
-    a->len = numLimbs;
+    memset(aOut->limbs, 0, (size_t)numLimbs * sizeof(SSFBNLimb_t));
+    aOut->len = numLimbs;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Sets a to a small integer value with the specified working limb count.                        */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNSetUint32(SSFBN_t *a, uint32_t val, uint16_t numLimbs)
+void SSFBNSetUint32(SSFBN_t *aOut, uint32_t val, uint16_t numLimbs)
 {
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(aOut->limbs != NULL);
     SSF_REQUIRE(numLimbs >= 1u);
     SSF_REQUIRE(numLimbs <= SSF_BN_MAX_LIMBS);
-    SSF_REQUIRE(numLimbs <= a->cap);
+    SSF_REQUIRE(numLimbs <= aOut->cap);
 
-    memset(a->limbs, 0, (size_t)numLimbs * sizeof(SSFBNLimb_t));
-    a->limbs[0] = val;
-    a->len = numLimbs;
+    memset(aOut->limbs, 0, (size_t)numLimbs * sizeof(SSFBNLimb_t));
+    aOut->limbs[0] = val;
+    aOut->len = numLimbs;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Sets a to 1 with the specified working limb count.                                            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNSetOne(SSFBN_t *a, uint16_t numLimbs)
+void SSFBNSetOne(SSFBN_t *aOut, uint16_t numLimbs)
 {
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(aOut->limbs != NULL);
     SSF_REQUIRE(numLimbs >= 1u);
     SSF_REQUIRE(numLimbs <= SSF_BN_MAX_LIMBS);
-    SSF_REQUIRE(numLimbs <= a->cap);
+    SSF_REQUIRE(numLimbs <= aOut->cap);
 
-    SSFBNSetUint32(a, 1u, numLimbs);
+    SSFBNSetUint32(aOut, 1u, numLimbs);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Copies src to dst.                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNCopy(SSFBN_t *dst, const SSFBN_t *src)
+void SSFBNCopy(SSFBN_t *dstOut, const SSFBN_t *src)
 {
-    SSF_REQUIRE(dst != NULL);
-    SSF_REQUIRE(dst->limbs != NULL);
+    SSF_REQUIRE(dstOut != NULL);
+    SSF_REQUIRE(dstOut->limbs != NULL);
     SSF_REQUIRE(src != NULL);
     SSF_REQUIRE(src->limbs != NULL);
-    SSF_REQUIRE(src->len <= dst->cap);
-    SSF_ASSUME(src->len <= dst->cap);
+    SSF_REQUIRE(src->len <= dstOut->cap);
+    SSF_ASSUME(src->len <= dstOut->cap);
 
-    memcpy(dst->limbs, src->limbs, (size_t)src->len * sizeof(SSFBNLimb_t));
-    dst->len = src->len;
+    memcpy(dstOut->limbs, src->limbs, (size_t)src->len * sizeof(SSFBNLimb_t));
+    dstOut->len = src->len;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* If data fits in numLimbs then writes a, sets a->len = numLimbs, returns true, else false.     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNFromBytes(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t numLimbs)
+bool SSFBNFromBytes(SSFBN_t *aOut, const uint8_t *data, size_t dataLen, uint16_t numLimbs)
 {
     SSFBNLimb_t *l;
     SSFBNLimb_t *lEnd;
@@ -316,19 +316,19 @@ bool SSFBNFromBytes(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t nu
     size_t i;
     size_t k;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(aOut->limbs != NULL);
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
     SSF_REQUIRE(numLimbs >= 1u);
     SSF_REQUIRE(numLimbs <= SSF_BN_MAX_LIMBS);
-    SSF_REQUIRE(numLimbs <= a->cap);
+    SSF_REQUIRE(numLimbs <= aOut->cap);
 
     maxBytes = (size_t)numLimbs * sizeof(SSFBNLimb_t);
     if (dataLen > maxBytes) return false;
 
-    a->len = numLimbs;
-    l = a->limbs;
-    lEnd = &a->limbs[numLimbs];
+    aOut->len = numLimbs;
+    l = aOut->limbs;
+    lEnd = &aOut->limbs[numLimbs];
 
     /* data[dataLen - 1] is the least significant byte: whole limbs are taken four bytes at a */
     /* time from the end of data, most significant byte of each first                        */
@@ -356,24 +356,24 @@ bool SSFBNFromBytes(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t nu
 /* --------------------------------------------------------------------------------------------- */
 /* If outSize holds a then writes out (BE, zero-padded leading), returns true, else false.       */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNToBytes(const SSFBN_t *a, uint8_t *out, size_t outSize)
+bool SSFBNToBytes(const SSFBN_t *a, uint8_t *bytesOut, size_t bytesSize)
 {
     size_t i;
 
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(a->len >= 1u);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(bytesOut != NULL);
 
     /* Is out narrower than a's limbs, so whether a fits depends on its value? */
-    if (outSize < ((size_t)a->len * sizeof(SSFBNLimb_t)))
+    if (bytesSize < ((size_t)a->len * sizeof(SSFBNLimb_t)))
     {
         /* Yes, find the minimum byte length needed to represent a (variable-time) */
         {
             size_t actualBytes;
             int16_t li;
 
-            _SSF_BN_COUNT(_SSFBNToBytesScans);
+            _SSF_BN_COUNT(_ssfbnToBytesScans);
             for (li = (int16_t)(a->len - 1u); li >= 0; li--)
             {
                 if (a->limbs[li] != 0u) break;
@@ -397,7 +397,7 @@ bool SSFBNToBytes(const SSFBN_t *a, uint8_t *out, size_t outSize)
             }
 
             /* Is the caller's buffer large enough to hold the significant bytes? */
-            if (outSize < actualBytes)
+            if (bytesSize < actualBytes)
             {
                 /* No, report failure so the caller can grow the buffer. */
                 return false;
@@ -406,7 +406,7 @@ bool SSFBNToBytes(const SSFBN_t *a, uint8_t *out, size_t outSize)
     }
     /* No, every limb fits, so no value-dependent scan is needed */
 
-    memset(out, 0, outSize);
+    memset(bytesOut, 0, bytesSize);
 
     /* Write LE limbs into the tail of the BE buffer; limbs past outSize are already zero. */
     for (i = 0; i < (size_t)a->len; i++)
@@ -416,7 +416,7 @@ bool SSFBNToBytes(const SSFBN_t *a, uint8_t *out, size_t outSize)
         uint16_t b;
 
         /* Does this limb's byte range reach into out[]? */
-        if (limbOffset >= outSize)
+        if (limbOffset >= bytesSize)
         {
             /* No, further limbs are entirely past the buffer -- stop. */
             break;
@@ -425,13 +425,13 @@ bool SSFBNToBytes(const SSFBN_t *a, uint8_t *out, size_t outSize)
         for (b = 0; b < sizeof(SSFBNLimb_t); b++)
         {
             /* Does byte b of this limb fall inside the output buffer? */
-            if ((limbOffset + b) >= outSize)
+            if ((limbOffset + b) >= bytesSize)
             {
                 /* No, the remaining high bytes of this limb don't fit -- stop this limb. */
                 break;
             }
             /* Yes, write the byte into its big-endian slot. */
-            out[((outSize - 1u) - limbOffset) - b] = (uint8_t)(limb & 0xFFu);
+            bytesOut[((bytesSize - 1u) - limbOffset) - b] = (uint8_t)(limb & 0xFFu);
             limb >>= 8;
         }
     }
@@ -442,17 +442,17 @@ bool SSFBNToBytes(const SSFBN_t *a, uint8_t *out, size_t outSize)
 /* --------------------------------------------------------------------------------------------- */
 /* If data fits in numLimbs writes a (LE), sets a->len = numLimbs, returns true, else false.     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNFromBytesLE(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t numLimbs)
+bool SSFBNFromBytesLE(SSFBN_t *aOut, const uint8_t *data, size_t dataLen, uint16_t numLimbs)
 {
     size_t maxBytes;
     size_t i;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(aOut->limbs != NULL);
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
     SSF_REQUIRE(numLimbs >= 1u);
     SSF_REQUIRE(numLimbs <= SSF_BN_MAX_LIMBS);
-    SSF_REQUIRE(numLimbs <= a->cap);
+    SSF_REQUIRE(numLimbs <= aOut->cap);
 
     maxBytes = (size_t)numLimbs * sizeof(SSFBNLimb_t);
 
@@ -463,15 +463,15 @@ bool SSFBNFromBytesLE(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t 
         return false;
     }
 
-    memset(a->limbs, 0, maxBytes);
-    a->len = numLimbs;
+    memset(aOut->limbs, 0, maxBytes);
+    aOut->len = numLimbs;
 
     /* Pack each byte into its limb at its byte offset. */
     for (i = 0; i < dataLen; i++)
     {
         uint16_t limbIdx = (uint16_t)(i / sizeof(SSFBNLimb_t));
         uint16_t byteIdx = (uint16_t)(i % sizeof(SSFBNLimb_t));
-        a->limbs[limbIdx] |= (((SSFBNLimb_t)data[i]) << (byteIdx * 8u));
+        aOut->limbs[limbIdx] |= (((SSFBNLimb_t)data[i]) << (byteIdx * 8u));
     }
 
     return true;
@@ -480,7 +480,7 @@ bool SSFBNFromBytesLE(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t 
 /* --------------------------------------------------------------------------------------------- */
 /* If outSize holds a then writes out (LE, zero-padded high), returns true, else false.          */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNToBytesLE(const SSFBN_t *a, uint8_t *out, size_t outSize)
+bool SSFBNToBytesLE(const SSFBN_t *a, uint8_t *bytesOut, size_t bytesSize)
 {
     size_t actualBytes;
     int16_t li;
@@ -489,16 +489,16 @@ bool SSFBNToBytesLE(const SSFBN_t *a, uint8_t *out, size_t outSize)
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(a->len >= 1u);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(bytesOut != NULL);
 
     /* Write every limb unless out is narrower than a's limbs */
     actualBytes = (size_t)a->len * sizeof(SSFBNLimb_t);
 
     /* Is out narrower than a's limbs, so whether a fits depends on its value? */
-    if (outSize < actualBytes)
+    if (bytesSize < actualBytes)
     {
         /* Yes, count the minimum bytes needed to represent a (variable-time) */
-        _SSF_BN_COUNT(_SSFBNToBytesScans);
+        _SSF_BN_COUNT(_ssfbnToBytesScans);
         for (li = (int16_t)(a->len - 1u); li >= 0; li--)
         {
             if (a->limbs[li] != 0u) break;
@@ -522,7 +522,7 @@ bool SSFBNToBytesLE(const SSFBN_t *a, uint8_t *out, size_t outSize)
         }
 
         /* Is the caller's buffer large enough for the significant bytes? */
-        if (outSize < actualBytes)
+        if (bytesSize < actualBytes)
         {
             /* No, report failure. */
             return false;
@@ -530,14 +530,14 @@ bool SSFBNToBytesLE(const SSFBN_t *a, uint8_t *out, size_t outSize)
     }
     /* No, every limb fits, so no value-dependent scan is needed */
 
-    memset(out, 0, outSize);
+    memset(bytesOut, 0, bytesSize);
 
     /* Each byte goes to its linear offset: data[i] = limb[i/4] >> (i%4 * 8). */
     for (i = 0; i < actualBytes; i++)
     {
         uint16_t limbIdx = (uint16_t)(i / sizeof(SSFBNLimb_t));
         uint16_t byteIdx = (uint16_t)(i % sizeof(SSFBNLimb_t));
-        out[i] = (uint8_t)((a->limbs[limbIdx] >> (byteIdx * 8u)) & 0xFFu);
+        bytesOut[i] = (uint8_t)((a->limbs[limbIdx] >> (byteIdx * 8u)) & 0xFFu);
     }
 
     return true;
@@ -737,18 +737,18 @@ uint32_t SSFBNTrailingZerosCT(const SSFBN_t *a)
 /* --------------------------------------------------------------------------------------------- */
 /* Shifts a left by 1 bit in place.                                                              */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNShiftLeft1(SSFBN_t *a)
+void SSFBNShiftLeft1(SSFBN_t *aInOut)
 {
     SSFBNLimb_t carry = 0;
     uint16_t i;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aInOut != NULL);
+    SSF_REQUIRE(aInOut->limbs != NULL);
 
-    for (i = 0; i < a->len; i++)
+    for (i = 0; i < aInOut->len; i++)
     {
-        SSFBNLimb_t newCarry = a->limbs[i] >> (SSF_BN_LIMB_BITS - 1u);
-        a->limbs[i] = (a->limbs[i] << 1) | carry;
+        SSFBNLimb_t newCarry = aInOut->limbs[i] >> (SSF_BN_LIMB_BITS - 1u);
+        aInOut->limbs[i] = (aInOut->limbs[i] << 1) | carry;
         carry = newCarry;
     }
 }
@@ -756,18 +756,18 @@ void SSFBNShiftLeft1(SSFBN_t *a)
 /* --------------------------------------------------------------------------------------------- */
 /* Shifts a right by 1 bit in place.                                                             */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNShiftRight1(SSFBN_t *a)
+void SSFBNShiftRight1(SSFBN_t *aInOut)
 {
     SSFBNLimb_t carry = 0;
     int16_t i;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aInOut != NULL);
+    SSF_REQUIRE(aInOut->limbs != NULL);
 
-    for (i = (int16_t)(a->len - 1u); i >= 0; i--)
+    for (i = (int16_t)(aInOut->len - 1u); i >= 0; i--)
     {
-        SSFBNLimb_t newCarry = a->limbs[i] << (SSF_BN_LIMB_BITS - 1u);
-        a->limbs[i] = (a->limbs[i] >> 1) | carry;
+        SSFBNLimb_t newCarry = aInOut->limbs[i] << (SSF_BN_LIMB_BITS - 1u);
+        aInOut->limbs[i] = (aInOut->limbs[i] >> 1) | carry;
         carry = newCarry;
     }
 }
@@ -775,23 +775,23 @@ void SSFBNShiftRight1(SSFBN_t *a)
 /* --------------------------------------------------------------------------------------------- */
 /* Shifts a left by nBits in place.                                                              */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNShiftLeft(SSFBN_t *a, uint32_t nBits)
+void SSFBNShiftLeft(SSFBN_t *aInOut, uint32_t nBits)
 {
     uint16_t limbShift;
     uint32_t bitShift;
     uint16_t n;
     int16_t i;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aInOut != NULL);
+    SSF_REQUIRE(aInOut->limbs != NULL);
 
-    n = a->len;
+    n = aInOut->len;
 
     /* Does the shift zero the entire value? */
     if (nBits >= ((uint32_t)n * SSF_BN_LIMB_BITS))
     {
         /* Yes, clear all limbs. */
-        memset(a->limbs, 0, (size_t)n * sizeof(SSFBNLimb_t));
+        memset(aInOut->limbs, 0, (size_t)n * sizeof(SSFBNLimb_t));
         return;
     }
     /* Is this a no-op? */
@@ -809,12 +809,12 @@ void SSFBNShiftLeft(SSFBN_t *a, uint32_t nBits)
     {
         for (i = (int16_t)(n - 1u); i >= (int16_t)limbShift; i--)
         {
-            a->limbs[i] = a->limbs[i - limbShift];
+            aInOut->limbs[i] = aInOut->limbs[i - limbShift];
         }
         /* Zero the freed low limbs. */
         for (i = 0; i < (int16_t)limbShift; i++)
         {
-            a->limbs[i] = 0u;
+            aInOut->limbs[i] = 0u;
         }
     }
 
@@ -824,9 +824,9 @@ void SSFBNShiftLeft(SSFBN_t *a, uint32_t nBits)
         SSFBNLimb_t carry = 0u;
         for (i = (int16_t)limbShift; i < (int16_t)n; i++)
         {
-            SSFBNLimb_t limb = a->limbs[i];
+            SSFBNLimb_t limb = aInOut->limbs[i];
             SSFBNLimb_t newCarry = (SSFBNLimb_t)(limb >> (SSF_BN_LIMB_BITS - bitShift));
-            a->limbs[i] = (SSFBNLimb_t)((limb << bitShift) | carry);
+            aInOut->limbs[i] = (SSFBNLimb_t)((limb << bitShift) | carry);
             carry = newCarry;
         }
     }
@@ -835,23 +835,23 @@ void SSFBNShiftLeft(SSFBN_t *a, uint32_t nBits)
 /* --------------------------------------------------------------------------------------------- */
 /* Shifts a right by nBits in place. Mirror of SSFBNShiftLeft.                                   */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNShiftRight(SSFBN_t *a, uint32_t nBits)
+void SSFBNShiftRight(SSFBN_t *aInOut, uint32_t nBits)
 {
     uint16_t limbShift;
     uint32_t bitShift;
     uint16_t n;
     uint16_t i;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aInOut != NULL);
+    SSF_REQUIRE(aInOut->limbs != NULL);
 
-    n = a->len;
+    n = aInOut->len;
 
     /* Does the shift zero the entire value? */
     if (nBits >= ((uint32_t)n * SSF_BN_LIMB_BITS))
     {
         /* Yes, clear all limbs. */
-        memset(a->limbs, 0, (size_t)n * sizeof(SSFBNLimb_t));
+        memset(aInOut->limbs, 0, (size_t)n * sizeof(SSFBNLimb_t));
         return;
     }
     /* Is this a no-op? */
@@ -869,12 +869,12 @@ void SSFBNShiftRight(SSFBN_t *a, uint32_t nBits)
     {
         for (i = 0; (i + limbShift) < n; i++)
         {
-            a->limbs[i] = a->limbs[i + limbShift];
+            aInOut->limbs[i] = aInOut->limbs[i + limbShift];
         }
         /* Zero the freed high limbs. */
         for (i = (uint16_t)(n - limbShift); i < n; i++)
         {
-            a->limbs[i] = 0u;
+            aInOut->limbs[i] = 0u;
         }
     }
 
@@ -885,9 +885,9 @@ void SSFBNShiftRight(SSFBN_t *a, uint32_t nBits)
         uint16_t top = (uint16_t)(n - limbShift);
         for (i = top; i > 0u; i--)
         {
-            SSFBNLimb_t limb = a->limbs[i - 1u];
+            SSFBNLimb_t limb = aInOut->limbs[i - 1u];
             SSFBNLimb_t newCarry = (SSFBNLimb_t)(limb << (SSF_BN_LIMB_BITS - bitShift));
-            a->limbs[i - 1u] = (SSFBNLimb_t)((limb >> bitShift) | carry);
+            aInOut->limbs[i - 1u] = (SSFBNLimb_t)((limb >> bitShift) | carry);
             carry = newCarry;
         }
     }
@@ -896,7 +896,7 @@ void SSFBNShiftRight(SSFBN_t *a, uint32_t nBits)
 /* --------------------------------------------------------------------------------------------- */
 /* Shifts a right by nBits (< 32 * len) in place, constant time in nBits and in a's value.       */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNShiftRightCT(SSFBN_t *a, uint32_t nBits)
+void SSFBNShiftRightCT(SSFBN_t *aInOut, uint32_t nBits)
 {
     uint32_t width;
     uint32_t sh;
@@ -904,11 +904,11 @@ void SSFBNShiftRightCT(SSFBN_t *a, uint32_t nBits)
     uint16_t n;
     uint16_t i;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
-    SSF_REQUIRE(nBits < ((uint32_t)a->len * SSF_BN_LIMB_BITS));
+    SSF_REQUIRE(aInOut != NULL);
+    SSF_REQUIRE(aInOut->limbs != NULL);
+    SSF_REQUIRE(nBits < ((uint32_t)aInOut->len * SSF_BN_LIMB_BITS));
 
-    n = a->len;
+    n = aInOut->len;
     width = (uint32_t)n * SSF_BN_LIMB_BITS;
 
     /* One pass per bit b of nBits: shift by 2^b, keep the result only when bit b is set. */
@@ -928,16 +928,16 @@ void SSFBNShiftRightCT(SSFBN_t *a, uint32_t nBits)
             if (sh < SSF_BN_LIMB_BITS)
             {
                 /* Yes, combine this limb with the low bits of the next one */
-                SSFBNLimb_t hi = ((uint16_t)(i + 1u) < n) ? a->limbs[i + 1u] : 0u;
-                v = (a->limbs[i] >> sh) | (hi << (SSF_BN_LIMB_BITS - sh));
+                SSFBNLimb_t hi = ((uint16_t)(i + 1u) < n) ? aInOut->limbs[i + 1u] : 0u;
+                v = (aInOut->limbs[i] >> sh) | (hi << (SSF_BN_LIMB_BITS - sh));
             }
             else
             {
                 /* No, move whole limbs down by sh / 32 */
                 uint32_t src = (uint32_t)i + (sh / SSF_BN_LIMB_BITS);
-                v = (src < n) ? a->limbs[src] : 0u;
+                v = (src < n) ? aInOut->limbs[src] : 0u;
             }
-            a->limbs[i] = (v & m) | (a->limbs[i] & ~m);
+            aInOut->limbs[i] = (v & m) | (aInOut->limbs[i] & ~m);
         }
     }
 }
@@ -945,63 +945,63 @@ void SSFBNShiftRightCT(SSFBN_t *a, uint32_t nBits)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the final carry from r = a + b.                                                       */
 /* --------------------------------------------------------------------------------------------- */
-SSFBNLimb_t SSFBNAdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
+SSFBNLimb_t SSFBNAdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b)
 {
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(b->limbs != NULL);
     SSF_REQUIRE(a->len == b->len);
     SSF_REQUIRE(a->len >= 1u);
-    SSF_REQUIRE(a->len <= r->cap);
+    SSF_REQUIRE(a->len <= rOut->cap);
 
-    r->len = a->len;
-    return _SSFBNRawAdd(r->limbs, a->limbs, b->limbs, a->len);
+    rOut->len = a->len;
+    return _SSFBNRawAdd(rOut->limbs, a->limbs, b->limbs, a->len);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the final borrow from r = a - b.                                                      */
 /* --------------------------------------------------------------------------------------------- */
-SSFBNLimb_t SSFBNSub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
+SSFBNLimb_t SSFBNSub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b)
 {
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(b->limbs != NULL);
     SSF_REQUIRE(a->len == b->len);
     SSF_REQUIRE(a->len >= 1u);
-    SSF_REQUIRE(a->len <= r->cap);
+    SSF_REQUIRE(a->len <= rOut->cap);
 
-    r->len = a->len;
-    return _SSFBNRawSub(r->limbs, a->limbs, b->limbs, a->len);
+    rOut->len = a->len;
+    return _SSFBNRawSub(rOut->limbs, a->limbs, b->limbs, a->len);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the final carry from r = a + b where b is a single 32-bit value.                      */
 /* --------------------------------------------------------------------------------------------- */
-SSFBNLimb_t SSFBNAddUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b)
+SSFBNLimb_t SSFBNAddUint32(SSFBN_t *rOut, const SSFBN_t *a, uint32_t b)
 {
     SSFBNDLimb_t carry;
     uint16_t i;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(a->len >= 1u);
-    SSF_REQUIRE(a->len <= r->cap);
+    SSF_REQUIRE(a->len <= rOut->cap);
 
-    r->len = a->len;
+    rOut->len = a->len;
     /* First iteration adds b; subsequent iterations only propagate the carry. */
     carry = (SSFBNDLimb_t)b;
     for (i = 0; i < a->len; i++)
     {
         carry += (SSFBNDLimb_t)a->limbs[i];
-        r->limbs[i] = (SSFBNLimb_t)carry;
+        rOut->limbs[i] = (SSFBNLimb_t)carry;
         carry >>= SSF_BN_LIMB_BITS;
     }
     return (SSFBNLimb_t)carry;
@@ -1010,20 +1010,20 @@ SSFBNLimb_t SSFBNAddUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the final borrow from r = a - b where b is a single 32-bit value.                     */
 /* --------------------------------------------------------------------------------------------- */
-SSFBNLimb_t SSFBNSubUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b)
+SSFBNLimb_t SSFBNSubUint32(SSFBN_t *rOut, const SSFBN_t *a, uint32_t b)
 {
     SSFBNLimb_t borrow;
     SSFBNLimb_t sub;
     uint16_t i;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(a->len >= 1u);
-    SSF_REQUIRE(a->len <= r->cap);
+    SSF_REQUIRE(a->len <= rOut->cap);
 
-    r->len = a->len;
+    rOut->len = a->len;
     /* sub carries b into limb 0 then zeroes; only the borrow propagates through higher limbs. */
     borrow = 0;
     sub = b;
@@ -1032,7 +1032,7 @@ SSFBNLimb_t SSFBNSubUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b)
         SSFBNDLimb_t diff = ((SSFBNDLimb_t)a->limbs[i] -
                              (SSFBNDLimb_t)sub) -
                             (SSFBNDLimb_t)borrow;
-        r->limbs[i] = (SSFBNLimb_t)diff;
+        rOut->limbs[i] = (SSFBNLimb_t)diff;
         borrow = (SSFBNLimb_t)((diff >> SSF_BN_LIMB_BITS) & 1u);
         sub = 0u;
     }
@@ -1088,7 +1088,7 @@ SSFBNLimb_t SSFBNSubUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b)
 /* --------------------------------------------------------------------------------------------- */
 /* r[j] = low(a * b[j] + x[j] + carry) over n limbs; returns the carry out. r may be x or x - 1. */
 /* --------------------------------------------------------------------------------------------- */
-static SSFBNLimb_t _SSFBNMulAddRow(SSFBNLimb_t *r, const SSFBNLimb_t *x, const SSFBNLimb_t *b,
+static SSFBNLimb_t _SSFBNMulAddRow(SSFBNLimb_t *rOut, const SSFBNLimb_t *x, const SSFBNLimb_t *b,
                                    SSFBNLimb_t a, uint32_t n, SSFBNLimb_t carry)
 {
 #if _SSF_BN_ROW_KERNEL_ID == 0
@@ -1107,8 +1107,8 @@ static SSFBNLimb_t _SSFBNMulAddRow(SSFBNLimb_t *r, const SSFBNLimb_t *x, const S
     if ((n & 1u) != 0u)
     {
         /* Yes, do one limb */
-        _SSF_BN_MAC(r[0], x[0], b[0], a, carry);
-        r++;
+        _SSF_BN_MAC(rOut[0], x[0], b[0], a, carry);
+        rOut++;
         x++;
         b++;
     }
@@ -1116,9 +1116,9 @@ static SSFBNLimb_t _SSFBNMulAddRow(SSFBNLimb_t *r, const SSFBNLimb_t *x, const S
     if ((n & 2u) != 0u)
     {
         /* Yes, do two limbs */
-        _SSF_BN_MAC(r[0], x[0], b[0], a, carry);
-        _SSF_BN_MAC(r[1], x[1], b[1], a, carry);
-        r += 2;
+        _SSF_BN_MAC(rOut[0], x[0], b[0], a, carry);
+        _SSF_BN_MAC(rOut[1], x[1], b[1], a, carry);
+        rOut += 2;
         x += 2;
         b += 2;
     }
@@ -1127,11 +1127,11 @@ static SSFBNLimb_t _SSFBNMulAddRow(SSFBNLimb_t *r, const SSFBNLimb_t *x, const S
     if ((n & 4u) != 0u)
     {
         /* Yes, do four limbs */
-        _SSF_BN_MAC(r[0], x[0], b[0], a, carry);
-        _SSF_BN_MAC(r[1], x[1], b[1], a, carry);
-        _SSF_BN_MAC(r[2], x[2], b[2], a, carry);
-        _SSF_BN_MAC(r[3], x[3], b[3], a, carry);
-        r += 4;
+        _SSF_BN_MAC(rOut[0], x[0], b[0], a, carry);
+        _SSF_BN_MAC(rOut[1], x[1], b[1], a, carry);
+        _SSF_BN_MAC(rOut[2], x[2], b[2], a, carry);
+        _SSF_BN_MAC(rOut[3], x[3], b[3], a, carry);
+        rOut += 4;
         x += 4;
         b += 4;
     }
@@ -1146,17 +1146,17 @@ static SSFBNLimb_t _SSFBNMulAddRow(SSFBNLimb_t *r, const SSFBNLimb_t *x, const S
 
         do
         {
-            _SSF_BN_MAC(r[0], x[0], b[0], a, carry);
-            _SSF_BN_MAC(r[1], x[1], b[1], a, carry);
-            _SSF_BN_MAC(r[2], x[2], b[2], a, carry);
-            _SSF_BN_MAC(r[3], x[3], b[3], a, carry);
+            _SSF_BN_MAC(rOut[0], x[0], b[0], a, carry);
+            _SSF_BN_MAC(rOut[1], x[1], b[1], a, carry);
+            _SSF_BN_MAC(rOut[2], x[2], b[2], a, carry);
+            _SSF_BN_MAC(rOut[3], x[3], b[3], a, carry);
 #if _SSF_BN_ROW_UNROLL == 8
-            _SSF_BN_MAC(r[4], x[4], b[4], a, carry);
-            _SSF_BN_MAC(r[5], x[5], b[5], a, carry);
-            _SSF_BN_MAC(r[6], x[6], b[6], a, carry);
-            _SSF_BN_MAC(r[7], x[7], b[7], a, carry);
+            _SSF_BN_MAC(rOut[4], x[4], b[4], a, carry);
+            _SSF_BN_MAC(rOut[5], x[5], b[5], a, carry);
+            _SSF_BN_MAC(rOut[6], x[6], b[6], a, carry);
+            _SSF_BN_MAC(rOut[7], x[7], b[7], a, carry);
 #endif
-            r += _SSF_BN_ROW_UNROLL;
+            rOut += _SSF_BN_ROW_UNROLL;
             x += _SSF_BN_ROW_UNROLL;
             b += _SSF_BN_ROW_UNROLL;
         } while (b != bEnd);
@@ -1176,44 +1176,44 @@ uint32_t _SSFBNRowKernelId(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Test-only entry to _SSFBNMulAddRow.                                                           */
 /* --------------------------------------------------------------------------------------------- */
-SSFBNLimb_t _SSFBNMulAddRowTest(SSFBNLimb_t *r, const SSFBNLimb_t *x, const SSFBNLimb_t *b,
+SSFBNLimb_t _SSFBNMulAddRowTest(SSFBNLimb_t *rOut, const SSFBNLimb_t *x, const SSFBNLimb_t *b,
                                 SSFBNLimb_t a, uint32_t n, SSFBNLimb_t carry)
 {
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(x != NULL);
     SSF_REQUIRE(b != NULL);
 
-    return _SSFBNMulAddRow(r, x, b, a, n, carry);
+    return _SSFBNMulAddRow(rOut, x, b, a, n, carry);
 }
 #endif /* SSF_CONFIG_BN_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Schoolbook multiply on raw limb pointers; r is overwritten with na + nb limbs.                */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNSchoolbookMulRaw(SSFBNLimb_t *r, const SSFBNLimb_t *a, uint16_t na,
+static void _SSFBNSchoolbookMulRaw(SSFBNLimb_t *rOut, const SSFBNLimb_t *a, uint16_t na,
                                    const SSFBNLimb_t *b, uint16_t nb)
 {
     uint16_t i;
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(na >= 1u);
     SSF_REQUIRE(nb >= 1u);
     SSF_REQUIRE(((uint32_t)na + (uint32_t)nb) <= (uint32_t)SSF_BN_MAX_LIMBS);
 
-    memset(r, 0, (size_t)(na + nb) * sizeof(SSFBNLimb_t));
+    memset(rOut, 0, (size_t)(na + nb) * sizeof(SSFBNLimb_t));
 
     /* No zero-limb skip: secret-data paths require timing independent of operand bits. */
     for (i = 0; i < na; i++)
     {
-        SSFBNLimb_t carry = _SSFBNMulAddRow(&r[i], &r[i], b, a[i], nb, 0u);
+        SSFBNLimb_t carry = _SSFBNMulAddRow(&rOut[i], &rOut[i], b, a[i], nb, 0u);
 /* Disable false positive Visual Studio Code Analysis warning */
 #ifdef _WIN32
 #pragma warning(push)
 #pragma warning(disable:6385)
 #endif
-        r[i + nb] += carry;
+        rOut[i + nb] += carry;
 #ifdef _WIN32
 #pragma warning(pop)
 #endif
@@ -1223,7 +1223,7 @@ static void _SSFBNSchoolbookMulRaw(SSFBNLimb_t *r, const SSFBNLimb_t *a, uint16_
 /* --------------------------------------------------------------------------------------------- */
 /* One-level Karatsuba mul for same-size even-length operands; r must be 2n limbs, no alias.     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNKaratsubaMul(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
+static void _SSFBNKaratsubaMul(SSFBNLimb_t *rOut, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
                                uint16_t n)
 {
     /* half+1-limb sum buffers and n+2-limb mid product. Sized for the largest allowed n. */
@@ -1235,7 +1235,7 @@ static void _SSFBNKaratsubaMul(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBN
     SSFBNLimb_t borrow;
     SSFBNDLimb_t addCarry;
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(n >= 1u);
@@ -1246,10 +1246,10 @@ static void _SSFBNKaratsubaMul(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBN
     half = (uint16_t)(n / 2u);
 
     /* Step 1: z0 = aL * bL -> r[0..n-1]. */
-    _SSFBNSchoolbookMulRaw(r, a, half, b, half);
+    _SSFBNSchoolbookMulRaw(rOut, a, half, b, half);
 
     /* Step 2: z2 = aH * bH -> r[n..2n-1]. */
-    _SSFBNSchoolbookMulRaw(&r[n], &a[half], half, &b[half], half);
+    _SSFBNSchoolbookMulRaw(&rOut[n], &a[half], half, &b[half], half);
 
     /* Step 3: sumA = aL + aH, sumB = bL + bH, each (half+1) limbs including the carry bit. */
     sumA[half] = _SSFBNRawAdd(sumA, a, &a[half], half);
@@ -1259,22 +1259,22 @@ static void _SSFBNKaratsubaMul(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBN
     _SSFBNSchoolbookMulRaw(mid, sumA, (uint16_t)(half + 1u), sumB, (uint16_t)(half + 1u));
 
     /* Step 5: mid -= z0 (occupying r[0..n-1]). */
-    borrow = _SSFBNRawSub(mid, mid, r, n);
+    borrow = _SSFBNRawSub(mid, mid, rOut, n);
     /* Fixed two-limb borrow propagation; a zero borrow subtracts nothing */
     for (i = n; i < (uint16_t)(n + 2u); i++)
     {
-        _SSF_BN_COUNT(_SSFBNKaratsubaPropIters);
+        _SSF_BN_COUNT(_ssfbnKaratsubaPropIters);
         SSFBNDLimb_t diff = (SSFBNDLimb_t)mid[i] - (SSFBNDLimb_t)borrow;
         mid[i] = (SSFBNLimb_t)diff;
         borrow = (SSFBNLimb_t)((diff >> SSF_BN_LIMB_BITS) & 1u);
     }
 
     /* Step 6: mid -= z2 (occupying r[n..2n-1]). */
-    borrow = _SSFBNRawSub(mid, mid, &r[n], n);
+    borrow = _SSFBNRawSub(mid, mid, &rOut[n], n);
     /* Fixed two-limb borrow propagation; a zero borrow subtracts nothing */
     for (i = n; i < (uint16_t)(n + 2u); i++)
     {
-        _SSF_BN_COUNT(_SSFBNKaratsubaPropIters);
+        _SSF_BN_COUNT(_ssfbnKaratsubaPropIters);
         SSFBNDLimb_t diff = (SSFBNDLimb_t)mid[i] - (SSFBNDLimb_t)borrow;
         mid[i] = (SSFBNLimb_t)diff;
         borrow = (SSFBNLimb_t)((diff >> SSF_BN_LIMB_BITS) & 1u);
@@ -1284,16 +1284,16 @@ static void _SSFBNKaratsubaMul(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBN
     addCarry = 0;
     for (i = 0; i < (uint16_t)(n + 2u); i++)
     {
-        addCarry += ((SSFBNDLimb_t)r[half + i] + (SSFBNDLimb_t)mid[i]);
-        r[half + i] = (SSFBNLimb_t)addCarry;
+        addCarry += ((SSFBNDLimb_t)rOut[half + i] + (SSFBNDLimb_t)mid[i]);
+        rOut[half + i] = (SSFBNLimb_t)addCarry;
         addCarry >>= SSF_BN_LIMB_BITS;
     }
     /* Tail carry propagation to the top of r, fixed length; a zero carry adds nothing */
     for (i = (uint16_t)((half + n) + 2u); i < (uint16_t)(2u * n); i++)
     {
-        _SSF_BN_COUNT(_SSFBNKaratsubaPropIters);
-        addCarry += (SSFBNDLimb_t)r[i];
-        r[i] = (SSFBNLimb_t)addCarry;
+        _SSF_BN_COUNT(_ssfbnKaratsubaPropIters);
+        addCarry += (SSFBNDLimb_t)rOut[i];
+        rOut[i] = (SSFBNLimb_t)addCarry;
         addCarry >>= SSF_BN_LIMB_BITS;
     }
 }
@@ -1301,7 +1301,7 @@ static void _SSFBNKaratsubaMul(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBN
 /* --------------------------------------------------------------------------------------------- */
 /* r = a * b without argument checks; Karatsuba at threshold for same-size even lengths.         */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNMulCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
+static void _SSFBNMulCore(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b)
 {
     uint16_t rLen;
     uint16_t i;
@@ -1316,14 +1316,14 @@ static void _SSFBNMulCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
         ((a->len & 1u) == 0u))
     {
         /* Yes, dispatch to Karatsuba -- ~0.75*n^2 single-limb multiplies vs n^2 schoolbook. */
-        _SSFBNKaratsubaMul(r->limbs, a->limbs, b->limbs, a->len);
-        r->len = rLen;
+        _SSFBNKaratsubaMul(rOut->limbs, a->limbs, b->limbs, a->len);
+        rOut->len = rLen;
         return;
     }
 
     /* No, use schoolbook (handles asymmetric-length or small-operand cases). */
-    memset(r->limbs, 0, (size_t)rLen * sizeof(SSFBNLimb_t));
-    r->len = rLen;
+    memset(rOut->limbs, 0, (size_t)rLen * sizeof(SSFBNLimb_t));
+    rOut->len = rLen;
 
     for (i = 0; i < a->len; i++)
     {
@@ -1334,8 +1334,8 @@ static void _SSFBNMulCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
         for (j = 0; j < b->len; j++)
         {
             SSFBNDLimb_t prod = (SSF_CT_MUL32(a->limbs[i], b->limbs[j]) +
-                                 (SSFBNDLimb_t)r->limbs[i + j]) + carry;
-            r->limbs[i + j] = (SSFBNLimb_t)prod;
+                                 (SSFBNDLimb_t)rOut->limbs[i + j]) + carry;
+            rOut->limbs[i + j] = (SSFBNLimb_t)prod;
             carry = prod >> SSF_BN_LIMB_BITS;
         }
 /* Disable false positive Visual Studio Code Analysis warning */
@@ -1343,7 +1343,7 @@ static void _SSFBNMulCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
 #pragma warning(push)
 #pragma warning(disable:6385)
 #endif
-        r->limbs[i + b->len] += (SSFBNLimb_t)carry;
+        rOut->limbs[i + b->len] += (SSFBNLimb_t)carry;
 #ifdef _WIN32
 #pragma warning(pop)
 #endif
@@ -1353,55 +1353,55 @@ static void _SSFBNMulCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
 /* --------------------------------------------------------------------------------------------- */
 /* r = a * b; Karatsuba for same-size even-length operands at threshold, else schoolbook.        */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
+void SSFBNMul(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b)
 {
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(b->limbs != NULL);
-    SSF_REQUIRE(r != a);
-    SSF_REQUIRE(r != b);
+    SSF_REQUIRE(rOut != a);
+    SSF_REQUIRE(rOut != b);
     SSF_REQUIRE(a->len >= 1u);
     SSF_REQUIRE(b->len >= 1u);
     SSF_REQUIRE(a->len <= a->cap);
     SSF_REQUIRE(b->len <= b->cap);
     SSF_REQUIRE(((uint32_t)a->len + (uint32_t)b->len) <= (uint32_t)SSF_BN_MAX_LIMBS);
-    SSF_REQUIRE(((uint32_t)a->len + (uint32_t)b->len) <= (uint32_t)r->cap);
+    SSF_REQUIRE(((uint32_t)a->len + (uint32_t)b->len) <= (uint32_t)rOut->cap);
 
-    _SSFBNMulCore(r, a, b);
+    _SSFBNMulCore(rOut, a, b);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = a * b where b is a single 32-bit value.                                                   */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNMulUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b)
+void SSFBNMulUint32(SSFBN_t *rOut, const SSFBN_t *a, uint32_t b)
 {
     SSFBNDLimb_t carry;
     uint16_t rLen;
     uint16_t i;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
-    SSF_REQUIRE(r != a);
+    SSF_REQUIRE(rOut != a);
     SSF_REQUIRE(a->len >= 1u);
 
     rLen = (uint16_t)(a->len + 1u);
     SSF_REQUIRE(rLen <= SSF_BN_MAX_LIMBS);
-    SSF_REQUIRE(rLen <= r->cap);
+    SSF_REQUIRE(rLen <= rOut->cap);
 
     carry = 0;
     for (i = 0; i < a->len; i++)
     {
         carry += SSF_CT_MUL32(a->limbs[i], b);
-        r->limbs[i] = (SSFBNLimb_t)carry;
+        rOut->limbs[i] = (SSFBNLimb_t)carry;
         carry >>= SSF_BN_LIMB_BITS;
     }
-    r->limbs[a->len] = (SSFBNLimb_t)carry;
-    r->len = rLen;
+    rOut->limbs[a->len] = (SSFBNLimb_t)carry;
+    rOut->len = rLen;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1446,45 +1446,46 @@ static void _SSFBNSquareDoubleAddDiag(SSFBNLimb_t *t, const SSFBNLimb_t *a, uint
 /* --------------------------------------------------------------------------------------------- */
 /* r = a * a via triangular squaring (strict upper triangle, doubled, then diagonal added).      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNSquare(SSFBN_t *r, const SSFBN_t *a)
+void SSFBNSquare(SSFBN_t *rOut, const SSFBN_t *a)
 {
     uint32_t n;
     uint32_t i;
     uint16_t rLen;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
-    SSF_REQUIRE(r != a);
+    SSF_REQUIRE(rOut != a);
     SSF_REQUIRE(a->len >= 1u);
     SSF_REQUIRE(a->len <= a->cap);
     SSF_REQUIRE(((uint32_t)a->len * 2u) <= (uint32_t)SSF_BN_MAX_LIMBS);
 
     n = (uint32_t)a->len;
     rLen = (uint16_t)(n * 2u);
-    SSF_REQUIRE(rLen <= r->cap);
+    SSF_REQUIRE(rLen <= rOut->cap);
 
-    memset(r->limbs, 0, (size_t)rLen * sizeof(SSFBNLimb_t));
-    r->len = rLen;
+    memset(rOut->limbs, 0, (size_t)rLen * sizeof(SSFBNLimb_t));
+    rOut->len = rLen;
 
     /* Step 1: strict upper triangle a[i]*a[j] (i<j); one row-kernel call per row, as in      */
     /* SSFBNMontSquare. r[2n-1] stays 0 so step 2 fits. No zero-limb skip.                     */
     for (i = 0u; (i + 1u) < n; i++)
     {
-        r->limbs[i + n] += _SSFBNMulAddRow(&r->limbs[(2u * i) + 1u], &r->limbs[(2u * i) + 1u],
-                                           &a->limbs[i + 1u], a->limbs[i], (n - i) - 1u, 0u);
+        rOut->limbs[i + n] += _SSFBNMulAddRow(&rOut->limbs[(2u * i) + 1u],
+                                              &rOut->limbs[(2u * i) + 1u], &a->limbs[i + 1u],
+                                              a->limbs[i], (n - i) - 1u, 0u);
     }
 
     /* Steps 2 and 3: double the upper triangle and add the diagonal a[i]^2, in one fixed pass */
-    _SSFBNSquareDoubleAddDiag(r->limbs, a->limbs, n);
-    _SSF_BN_COUNT_ADD(_SSFBNSquareCarryIters, n);
+    _SSFBNSquareDoubleAddDiag(rOut->limbs, a->limbs, n);
+    _SSF_BN_COUNT_ADD(_ssfbnSquareCarryIters, n);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a + b) mod m.                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModAdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
+void SSFBNModAdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
 {
     SSFBNLimb_t carry;
     SSFBNLimb_t borrow;
@@ -1492,8 +1493,8 @@ void SSFBNModAdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *
     SSFBNDLimb_t addCarry;
     uint32_t i;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
@@ -1503,13 +1504,13 @@ void SSFBNModAdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(b->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
 
-    r->len = m->len;
-    carry = _SSFBNRawAdd(r->limbs, a->limbs, b->limbs, m->len);
+    rOut->len = m->len;
+    carry = _SSFBNRawAdd(rOut->limbs, a->limbs, b->limbs, m->len);
 
     /* Subtract m in place, no temporary */
-    borrow = _SSFBNRawSub(r->limbs, r->limbs, m->limbs, m->len);
+    borrow = _SSFBNRawSub(rOut->limbs, rOut->limbs, m->limbs, m->len);
 
     /* a + b < m exactly when the add did not carry and the subtract borrowed: add m back, CT */
     mask = (SSFBNLimb_t)(0u - (SSFCryptCTIsZero(carry) & SSFCryptCTNonZero(borrow)));
@@ -1517,8 +1518,8 @@ void SSFBNModAdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *
     addCarry = 0u;
     for (i = 0u; i < m->len; i++)
     {
-        addCarry += ((SSFBNDLimb_t)r->limbs[i] + (SSFBNDLimb_t)(m->limbs[i] & mask));
-        r->limbs[i] = (SSFBNLimb_t)addCarry;
+        addCarry += ((SSFBNDLimb_t)rOut->limbs[i] + (SSFBNDLimb_t)(m->limbs[i] & mask));
+        rOut->limbs[i] = (SSFBNLimb_t)addCarry;
         addCarry >>= SSF_BN_LIMB_BITS;
     }
 }
@@ -1526,12 +1527,12 @@ void SSFBNModAdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a - b) mod m.                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModSub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
+void SSFBNModSub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
 {
     SSFBNLimb_t borrow;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
@@ -1541,10 +1542,10 @@ void SSFBNModSub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(b->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
 
-    r->len = m->len;
-    borrow = _SSFBNRawSub(r->limbs, a->limbs, b->limbs, m->len);
+    rOut->len = m->len;
+    borrow = _SSFBNRawSub(rOut->limbs, a->limbs, b->limbs, m->len);
 
     /* If borrow, add m back; CT via value-masked add. */
     {
@@ -1554,8 +1555,8 @@ void SSFBNModSub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *
         SSF_CT_VALUE_BARRIER(mask);
         for (i = 0; i < m->len; i++)
         {
-            carry += ((SSFBNDLimb_t)r->limbs[i] + (SSFBNDLimb_t)(m->limbs[i] & mask));
-            r->limbs[i] = (SSFBNLimb_t)carry;
+            carry += ((SSFBNDLimb_t)rOut->limbs[i] + (SSFBNDLimb_t)(m->limbs[i] & mask));
+            rOut->limbs[i] = (SSFBNLimb_t)carry;
             carry >>= SSF_BN_LIMB_BITS;
         }
     }
@@ -1564,7 +1565,7 @@ void SSFBNModSub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *
 /* --------------------------------------------------------------------------------------------- */
 /* r = a mod m by shift-and-subtract: any nonzero m; branches on each step's borrow.             */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNModShift(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+static void _SSFBNModShift(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
     SSFBN_DEFINE(rem, SSF_BN_MAX_LIMBS);
     SSFBN_DEFINE(shifted, SSF_BN_MAX_LIMBS);
@@ -1572,7 +1573,7 @@ static void _SSFBNModShift(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
     uint32_t mBits;
     int32_t shift;
 
-    _SSF_BN_COUNT(_SSFBNModShiftCalls);
+    _SSF_BN_COUNT(_ssfbnModShiftCalls);
 
     /* Copy a into working remainder at the larger length */
     SSFBNSetZero(&rem, (a->len > m->len) ? a->len : m->len);
@@ -1612,21 +1613,21 @@ static void _SSFBNModShift(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
     }
 
     /* Copy result into r at m's limb count */
-    r->len = m->len;
-    memcpy(r->limbs, rem.limbs, (size_t)m->len * sizeof(SSFBNLimb_t));
+    rOut->len = m->len;
+    memcpy(rOut->limbs, rem.limbs, (size_t)m->len * sizeof(SSFBNLimb_t));
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = a mod m for odd m, constant-time: a in modulus-width chunks folded in Montgomery form.    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNModMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+static void _SSFBNModMont(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
     SSFBNMONT_DEFINE(ctx, SSF_BN_MAX_MOD_LIMBS);
     SSFBN_DEFINE(acc, SSF_BN_MAX_MOD_LIMBS);
     SSFBN_DEFINE(c, SSF_BN_MAX_MOD_LIMBS);
     uint16_t n;
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
@@ -1658,7 +1659,7 @@ static void _SSFBNModMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
     }
 
     /* Each chunk is < R and R^2 mod m < m, so every product is exact; r = acc * R^-1 = a */
-    SSFBNMontConvertOut(r, &acc, &ctx);
+    SSFBNMontConvertOut(rOut, &acc, &ctx);
 
     /* Zeroize the intermediates and the context, since m may be a secret prime */
     SSFBNZeroize(&acc);
@@ -1674,14 +1675,14 @@ static void _SSFBNModMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
 /* --------------------------------------------------------------------------------------------- */
 /* r = a mod m. a->len may be up to 2 * m->len. Constant-time for odd m.                         */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNMod(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+void SSFBNMod(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
 #if SSF_CONFIG_BN_UNIT_TEST == 1
-    _SSFBNModCallCount++;
+    _ssfbnModCallCount++;
 #endif /* SSF_CONFIG_BN_UNIT_TEST */
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(m != NULL);
@@ -1690,32 +1691,32 @@ void SSFBNMod(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
     SSF_REQUIRE(a->len <= (2u * m->len));
     SSF_REQUIRE(a->len <= SSF_BN_MAX_LIMBS);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
 
     /* Is m odd and no wider than a Montgomery modulus, as RSA's p, q and n are? */
     if (((m->limbs[0] & 1u) != 0u) && (m->len <= SSF_BN_MAX_MOD_LIMBS))
     {
         /* Yes, constant-time Montgomery reduction; m's parity and length are public */
-        _SSFBNModMont(r, a, m);
+        _SSFBNModMont(rOut, a, m);
     }
     else
     {
         /* No, Montgomery needs an odd modulus: shift-and-subtract */
-        _SSFBNModShift(r, a, m);
+        _SSFBNModShift(rOut, a, m);
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a * b) mod m.                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
+void SSFBNModMul(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
 {
     SSFBN_DEFINE(prod, SSF_BN_MAX_LIMBS);
 
-    _SSF_BN_COUNT(_SSFBNFullWidthCalls);
+    _SSF_BN_COUNT(_ssfbnFullWidthCalls);
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
@@ -1726,16 +1727,16 @@ void SSFBNModMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *
     SSF_REQUIRE(b->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
     SSF_REQUIRE((uint16_t)(a->len + b->len) <= SSF_BN_MAX_LIMBS);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
 
     SSFBNMul(&prod, a, b);
-    SSFBNMod(r, &prod, m);
+    SSFBNMod(rOut, &prod, m);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a * b) mod m, constant-time, by fixed-iteration shift-and-subtract (any m).              */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNModMulCTShift(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b,
+static void _SSFBNModMulCTShift(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b,
                                 const SSFBN_t *m)
 {
     SSFBN_DEFINE(prod, SSF_BN_MAX_LIMBS);
@@ -1749,7 +1750,7 @@ static void _SSFBNModMulCTShift(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b,
     SSFBNLimb_t mask;
     SSFBNLimb_t borrow;
 
-    _SSF_BN_COUNT(_SSFBNSlowPathCalls);
+    _SSF_BN_COUNT(_ssfbnSlowPathCalls);
 
     /* prod = a * b. SSFBNMul has no zero-limb shortcut so it is CT over (a, b). */
     SSFBNMul(&prod, a, b);
@@ -1781,20 +1782,20 @@ static void _SSFBNModMulCTShift(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b,
     }
 
     /* After the loop, prod < m and the high m->len limbs of prod are zero. Copy the low half. */
-    r->len = m->len;
-    memcpy(r->limbs, prod.limbs, (size_t)m->len * sizeof(SSFBNLimb_t));
+    rOut->len = m->len;
+    memcpy(rOut->limbs, prod.limbs, (size_t)m->len * sizeof(SSFBNLimb_t));
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a * b) mod m for odd m, constant-time, by two Montgomery multiplies.                     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNModMulCTMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
+static void _SSFBNModMulCTMont(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
 {
     SSFBNLimb_t rrL[SSF_BN_MAX_MOD_LIMBS];
     SSFBNMont_t ctx;
     SSFBN_DEFINE(t, SSF_BN_MAX_MOD_LIMBS);
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(m != NULL);
@@ -1816,7 +1817,7 @@ static void _SSFBNModMulCTMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, c
     /* a * b * R^-1, then times R^2 * R^-1: exact when a < m or b < m (the other < R) */
     SSFBNMontInit(&ctx, m);
     SSFBNMontMul(&t, a, b, &ctx);
-    SSFBNMontMul(r, &t, &ctx.rr, &ctx);
+    SSFBNMontMul(rOut, &t, &ctx.rr, &ctx);
 
     /* Zeroize the intermediate, and R^2 mod m in case m is a secret prime */
     SSFBNZeroize(&t);
@@ -1828,13 +1829,13 @@ static void _SSFBNModMulCTMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, c
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a * b) mod m, constant-time.                                                             */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModMulCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
+void SSFBNModMulCT(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
 {
     uint8_t aLtM;
     uint8_t bLtM;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
@@ -1846,9 +1847,9 @@ void SSFBNModMulCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t
     SSF_REQUIRE(m->len >= 1u);
     SSF_REQUIRE(SSFBNIsZero(m) == false);
     SSF_REQUIRE((uint16_t)(2u * m->len) <= SSF_BN_MAX_LIMBS);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
 
-    _SSF_BN_COUNT(_SSFBNFullWidthCalls);
+    _SSF_BN_COUNT(_ssfbnFullWidthCalls);
 
     /* Exact only if a < m or b < m; compares combined branch-free */
     aLtM = (uint8_t)(SSFBNCmp(a, m) < 0);
@@ -1859,25 +1860,25 @@ void SSFBNModMulCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t
     if ((m->limbs[0] & 1u) != 0u)
     {
         /* Yes, use the faster Montgomery reduction; m is public */
-        _SSFBNModMulCTMont(r, a, b, m);
+        _SSFBNModMulCTMont(rOut, a, b, m);
     }
     else
     {
         /* No, Montgomery needs an odd modulus */
-        _SSFBNModMulCTShift(r, a, b, m);
+        _SSFBNModMulCTShift(rOut, a, b, m);
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a * b) mod m for odd m, constant-time; SSFBNModMulCT without its even-modulus path.      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModMulCTOdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
+void SSFBNModMulCTOdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
 {
     uint8_t aLtM;
     uint8_t bLtM;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
@@ -1889,27 +1890,27 @@ void SSFBNModMulCTOdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFB
     SSF_REQUIRE(m->len >= 1u);
     SSF_REQUIRE((m->limbs[0] & 1u) != 0u);
     SSF_REQUIRE((uint16_t)(2u * m->len) <= SSF_BN_MAX_LIMBS);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
 
-    _SSF_BN_COUNT(_SSFBNFullWidthCalls);
+    _SSF_BN_COUNT(_ssfbnFullWidthCalls);
 
     /* Exact only if a < m or b < m; compares combined branch-free */
     aLtM = (uint8_t)(SSFBNCmp(a, m) < 0);
     bLtM = (uint8_t)(SSFBNCmp(b, m) < 0);
     SSF_REQUIRE((aLtM | bLtM) != 0u);
 
-    _SSFBNModMulCTMont(r, a, b, m);
+    _SSFBNModMulCTMont(rOut, a, b, m);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a * a) mod m.                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+void SSFBNModSquare(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
     SSFBN_DEFINE(prod, SSF_BN_MAX_LIMBS);
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(m != NULL);
@@ -1917,16 +1918,16 @@ void SSFBNModSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
     SSF_REQUIRE((uint16_t)(a->len * 2u) <= SSF_BN_MAX_LIMBS);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
 
     SSFBNSquare(&prod, a);
-    SSFBNMod(r, &prod, m);
+    SSFBNMod(rOut, &prod, m);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = gcd(a, b) via binary GCD (Stein's algorithm).                                             */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNGcd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
+void SSFBNGcd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b)
 {
     SSFBN_DEFINE(ub, SSF_BN_MAX_LIMBS);
     SSFBN_DEFINE(vb, SSF_BN_MAX_LIMBS);
@@ -1934,18 +1935,18 @@ void SSFBNGcd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
     SSFBN_t *v = &vb;
     uint32_t shift = 0;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(b->limbs != NULL);
     SSF_REQUIRE(a->len == b->len);
     SSF_REQUIRE(a->len >= 1u);
-    SSF_REQUIRE(a->len <= r->cap);
+    SSF_REQUIRE(a->len <= rOut->cap);
 
-    if (SSFBNIsZero(a)) { SSFBNCopy(r, b); return; }
-    if (SSFBNIsZero(b)) { SSFBNCopy(r, a); return; }
+    if (SSFBNIsZero(a)) { SSFBNCopy(rOut, b); return; }
+    if (SSFBNIsZero(b)) { SSFBNCopy(rOut, a); return; }
 
     SSFBNCopy(u, a);
     SSFBNCopy(v, b);
@@ -1979,8 +1980,8 @@ void SSFBNGcd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
     }
 
     /* Restore common factors of 2 */
-    SSFBNCopy(r, u);
-    SSFBNShiftLeft(r, shift);
+    SSFBNCopy(rOut, u);
+    SSFBNShiftLeft(rOut, shift);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1988,7 +1989,7 @@ void SSFBNGcd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so LTO keeps its frame off SSFRSAKeyGen's frame (the stack peak) */
 SSF_NOINLINE
-void SSFBNDivMod(SSFBN_t *q, SSFBN_t *rem, const SSFBN_t *a, const SSFBN_t *b)
+void SSFBNDivMod(SSFBN_t *qOut, SSFBN_t *remOut, const SSFBN_t *a, const SSFBN_t *b)
 {
     SSFBN_DEFINE(shifted, SSF_BN_MAX_LIMBS);
     uint32_t aBits;
@@ -1996,32 +1997,32 @@ void SSFBNDivMod(SSFBN_t *q, SSFBN_t *rem, const SSFBN_t *a, const SSFBN_t *b)
     int32_t shift;
     uint16_t workLen;
 
-    SSF_REQUIRE(q != NULL);
-    SSF_REQUIRE(q->limbs != NULL);
-    SSF_REQUIRE(rem != NULL);
-    SSF_REQUIRE(rem->limbs != NULL);
+    SSF_REQUIRE(qOut != NULL);
+    SSF_REQUIRE(qOut->limbs != NULL);
+    SSF_REQUIRE(remOut != NULL);
+    SSF_REQUIRE(remOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(b->limbs != NULL);
-    SSF_REQUIRE(q != rem);
-    SSF_REQUIRE(q != a);
-    SSF_REQUIRE(q != b);
-    SSF_REQUIRE(rem != a);
-    SSF_REQUIRE(rem != b);
+    SSF_REQUIRE(qOut != remOut);
+    SSF_REQUIRE(qOut != a);
+    SSF_REQUIRE(qOut != b);
+    SSF_REQUIRE(remOut != a);
+    SSF_REQUIRE(remOut != b);
     SSF_REQUIRE(a->len >= 1u);
     SSF_REQUIRE(b->len >= 1u);
     SSF_REQUIRE(SSFBNIsZero(b) == false);
 
     workLen = (a->len > b->len) ? a->len : b->len;
-    SSF_REQUIRE(workLen <= q->cap);
-    SSF_REQUIRE(workLen <= rem->cap);
+    SSF_REQUIRE(workLen <= qOut->cap);
+    SSF_REQUIRE(workLen <= remOut->cap);
 
-    SSFBNSetZero(q, workLen);
-    SSFBNSetZero(rem, workLen);
-    memcpy(rem->limbs, a->limbs, (size_t)a->len * sizeof(SSFBNLimb_t));
+    SSFBNSetZero(qOut, workLen);
+    SSFBNSetZero(remOut, workLen);
+    memcpy(remOut->limbs, a->limbs, (size_t)a->len * sizeof(SSFBNLimb_t));
 
-    aBits = SSFBNBitLen(rem);
+    aBits = SSFBNBitLen(remOut);
     bBits = SSFBNBitLen(b);
 
     shift = (int32_t)(aBits - bBits);
@@ -2036,13 +2037,13 @@ void SSFBNDivMod(SSFBN_t *q, SSFBN_t *rem, const SSFBN_t *a, const SSFBN_t *b)
 
     while (shift >= 0)
     {
-        SSFBNShiftLeft1(q);
+        SSFBNShiftLeft1(qOut);
         /* Does the remaining dividend contain another copy of the current shifted divisor? */
-        if (_SSFBNRawCmp(rem->limbs, shifted.limbs, workLen) >= 0)
+        if (_SSFBNRawCmp(remOut->limbs, shifted.limbs, workLen) >= 0)
         {
             /* Yes, subtract it and set the new quotient's low bit. */
-            _SSFBNRawSub(rem->limbs, rem->limbs, shifted.limbs, workLen);
-            SSFBNSetBit(q, 0u);
+            _SSFBNRawSub(remOut->limbs, remOut->limbs, shifted.limbs, workLen);
+            SSFBNSetBit(qOut, 0u);
         }
         SSFBNShiftRight1(&shifted);
         shift--;
@@ -2052,7 +2053,7 @@ void SSFBNDivMod(SSFBN_t *q, SSFBN_t *rem, const SSFBN_t *a, const SSFBN_t *b)
 /* --------------------------------------------------------------------------------------------- */
 /* If gcd(a, m) == 1 writes r = a^(-1) mod m by extended Euclid and returns true (any m).        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFBNModInvExtEuclid(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+static bool _SSFBNModInvExtEuclid(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
     /* Track only s, with its sign apart; values stay below m, so only prod needs 2N limbs */
     SSFBN_DEFINE(old_r, SSF_BN_MAX_MOD_LIMBS);
@@ -2063,16 +2064,16 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m
     SSFBN_DEFINE(tmp_r, SSF_BN_MAX_MOD_LIMBS);
     SSFBN_DEFINE(tmp_s, SSF_BN_MAX_MOD_LIMBS);
     SSFBN_DEFINE(prod, SSF_BN_MAX_LIMBS);       /* quotient * cur_s: the only 2N-wide local */
-    bool old_s_neg = false;
-    bool cur_s_neg = false;
+    bool oldSNeg = false;
+    bool curSNeg = false;
     uint16_t len;
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
 
-    _SSF_BN_COUNT(_SSFBNSlowPathCalls);
+    _SSF_BN_COUNT(_ssfbnSlowPathCalls);
 
     len = m->len;
 
@@ -2096,7 +2097,7 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m
 
     while (SSFBNIsZero(&cur_r) == false)
     {
-        bool tmp_neg;
+        bool tmpNeg;
 
         SSFBNDivMod(&quotient, &tmp_r, &old_r, &cur_r);
 
@@ -2108,27 +2109,27 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m
             SSFBNMod(&qxs, &prod, m);
 
             /* Do old_s and qxs share the same sign? */
-            if (old_s_neg == cur_s_neg)
+            if (oldSNeg == curSNeg)
             {
                 /* Yes, subtract magnitudes; is old_s at least qxs? */
                 if (SSFBNCmp(&old_s, &qxs) >= 0)
                 {
                     /* Yes, the difference keeps old_s's sign */
                     SSFBNSub(&tmp_s, &old_s, &qxs);
-                    tmp_neg = old_s_neg;
+                    tmpNeg = oldSNeg;
                 }
                 else
                 {
                     /* No, the difference takes the opposite sign */
                     SSFBNSub(&tmp_s, &qxs, &old_s);
-                    tmp_neg = (old_s_neg == false);
+                    tmpNeg = (oldSNeg == false);
                 }
             }
             else
             {
                 /* No, add magnitudes. */
                 SSFBNModAdd(&tmp_s, &old_s, &qxs, m);
-                tmp_neg = old_s_neg;
+                tmpNeg = oldSNeg;
             }
         }
 
@@ -2136,9 +2137,9 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m
         SSFBNCopy(&old_r, &cur_r);
         SSFBNCopy(&cur_r, &tmp_r);
         SSFBNCopy(&old_s, &cur_s);
-        old_s_neg = cur_s_neg;
+        oldSNeg = curSNeg;
         SSFBNCopy(&cur_s, &tmp_s);
-        cur_s_neg = tmp_neg;
+        curSNeg = tmpNeg;
     }
 
     /* Did the algorithm converge with gcd == 1? */
@@ -2146,7 +2147,7 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m
 
     /* Build the result in tmp_r (free after the loop): r may alias a or m, both still read */
     /* Is old_s negative and non-zero? */
-    if ((old_s_neg) && (SSFBNIsZero(&old_s) == false))
+    if ((oldSNeg) && (SSFBNIsZero(&old_s) == false))
     {
         /* Yes, normalize to the positive representative by computing m - old_s. */
         SSFBNSub(&tmp_r, m, &old_s);
@@ -2167,7 +2168,7 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m
     }
 
     /* Verified: only now write r */
-    SSFBNCopy(r, &tmp_r);
+    SSFBNCopy(rOut, &tmp_r);
     return true;
 }
 
@@ -2175,66 +2176,66 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m
 /* --------------------------------------------------------------------------------------------- */
 /* Test-only: extended Euclid, an inverse oracle independent of safegcd (any m).                 */
 /* --------------------------------------------------------------------------------------------- */
-bool _SSFBNModInvEuclidTest(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+bool _SSFBNModInvEuclidTest(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
-    SSF_REQUIRE((r != NULL) && (a != NULL) && (m != NULL));
+    SSF_REQUIRE((rOut != NULL) && (a != NULL) && (m != NULL));
     SSF_REQUIRE((a->len == m->len) && (m->len >= 1u) && (m->len <= SSF_BN_MAX_MOD_LIMBS));
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
 
-    return _SSFBNModInvExtEuclid(r, a, m);
+    return _SSFBNModInvExtEuclid(rOut, a, m);
 }
 #endif /* SSF_CONFIG_BN_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
 /* If a^(-1) mod m exists then writes r, returns true, else false.                               */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNModInvExt(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+bool SSFBNModInvExt(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(m->limbs != NULL);
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
 
-    _SSF_BN_COUNT(_SSFBNFullWidthCalls);
+    _SSF_BN_COUNT(_ssfbnFullWidthCalls);
 
     /* Is m odd? */
     if ((m->limbs[0] & 1u) != 0u)
     {
         /* Yes, the constant-time safegcd (faster than Euclid; any a, reduced or not) */
-        return SSFBNModInvCT(r, a, m);
+        return SSFBNModInvCT(rOut, a, m);
     }
     /* No, extended Euclid handles even m (RSA keygen's lambda) */
-    return _SSFBNModInvExtEuclid(r, a, m);
+    return _SSFBNModInvExtEuclid(rOut, a, m);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* If gcd(a, m) == 1 writes r = a^(-1) mod m (odd m, a < m) by safegcd, returns true.            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNModInvOdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+bool SSFBNModInvOdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(m->limbs != NULL);
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
     SSF_REQUIRE((m->limbs[0] & 1u) != 0u);
     SSF_REQUIRE(SSFBNCmp(a, m) < 0);
 
-    _SSF_BN_COUNT(_SSFBNFullWidthCalls);
+    _SSF_BN_COUNT(_ssfbnFullWidthCalls);
 
     /* The constant-time safegcd; a = 0 and a sharing a factor with m return false */
-    return SSFBNModInvCT(r, a, m);
+    return SSFBNModInvCT(rOut, a, m);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2269,7 +2270,7 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* Runs 30 divsteps on the low bits of f (odd) and g, sets t, returns the new delta.             */
 /* --------------------------------------------------------------------------------------------- */
-static int32_t _SSFBNS30Divsteps(int32_t delta, uint32_t f0, uint32_t g0, _SSFBNS30Trans_t *t)
+static int32_t _SSFBNS30Divsteps(int32_t delta, uint32_t f0, uint32_t g0, _SSFBNS30Trans_t *tOut)
 {
     uint32_t u = 1u;
     uint32_t v = 0u;
@@ -2323,17 +2324,18 @@ static int32_t _SSFBNS30Divsteps(int32_t delta, uint32_t f0, uint32_t g0, _SSFBN
         v <<= 1;
     }
     /* |u| + |v| <= 2^30 and |q| + |r| <= 2^30: each fits an int32_t */
-    t->u = (int32_t)u;
-    t->v = (int32_t)v;
-    t->q = (int32_t)q;
-    t->r = (int32_t)r;
+    tOut->u = (int32_t)u;
+    tOut->v = (int32_t)v;
+    tOut->q = (int32_t)q;
+    tOut->r = (int32_t)r;
     return (int32_t)d;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* (f, g) = t * (f, g) / 2^30 over n signed 30-bit limbs (the low 30 bits cancel exactly).       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNS30UpdateFG(int32_t *f, int32_t *g, uint16_t n, const _SSFBNS30Trans_t *t)
+static void _SSFBNS30UpdateFG(int32_t *fInOut, int32_t *gInOut, uint16_t n,
+                              const _SSFBNS30Trans_t *t)
 {
     const int64_t u = t->u;
     const int64_t v = t->v;
@@ -2346,28 +2348,28 @@ static void _SSFBNS30UpdateFG(int32_t *f, int32_t *g, uint16_t n, const _SSFBNS3
     /* No argument checks by design: called per batch by SSFBNModInvCT only, with its locals. */
 
     /* Limbs below the top are in [0, 2^30) and |u| + |v| <= 2^30: each sum fits 62 bits */
-    cf = SSF_CT_SMUL32(u, f[0]) + SSF_CT_SMUL32(v, g[0]);
-    cg = SSF_CT_SMUL32(q, f[0]) + SSF_CT_SMUL32(r, g[0]);
+    cf = SSF_CT_SMUL32(u, fInOut[0]) + SSF_CT_SMUL32(v, gInOut[0]);
+    cg = SSF_CT_SMUL32(q, fInOut[0]) + SSF_CT_SMUL32(r, gInOut[0]);
     cf >>= _SSF_BN_S30_BITS;
     cg >>= _SSF_BN_S30_BITS;
     for (i = 1u; i < n; i++)
     {
-        cf += SSF_CT_SMUL32(u, f[i]) + SSF_CT_SMUL32(v, g[i]);
-        cg += SSF_CT_SMUL32(q, f[i]) + SSF_CT_SMUL32(r, g[i]);
-        f[i - 1u] = (int32_t)((uint32_t)cf & _SSF_BN_S30_MASK);
-        g[i - 1u] = (int32_t)((uint32_t)cg & _SSF_BN_S30_MASK);
+        cf += SSF_CT_SMUL32(u, fInOut[i]) + SSF_CT_SMUL32(v, gInOut[i]);
+        cg += SSF_CT_SMUL32(q, fInOut[i]) + SSF_CT_SMUL32(r, gInOut[i]);
+        fInOut[i - 1u] = (int32_t)((uint32_t)cf & _SSF_BN_S30_MASK);
+        gInOut[i - 1u] = (int32_t)((uint32_t)cg & _SSF_BN_S30_MASK);
         cf >>= _SSF_BN_S30_BITS;
         cg >>= _SSF_BN_S30_BITS;
     }
-    f[n - 1u] = (int32_t)cf;
-    g[n - 1u] = (int32_t)cg;
+    fInOut[n - 1u] = (int32_t)cf;
+    gInOut[n - 1u] = (int32_t)cg;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* (d, e) = (t * (d, e) + (md, me) * m) / 2^30 with md, me making it exact; d, e in (-2m, m).    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNS30UpdateDE(int32_t *d, int32_t *e, uint16_t n, const _SSFBNS30Trans_t *t,
-                              const int32_t *m, uint32_t mInv30)
+static void _SSFBNS30UpdateDE(int32_t *dInOut, int32_t *eInOut, uint16_t n,
+                              const _SSFBNS30Trans_t *t, const int32_t *m, uint32_t mInv30)
 {
     const int64_t u = t->u;
     const int64_t v = t->v;
@@ -2384,12 +2386,12 @@ static void _SSFBNS30UpdateDE(int32_t *d, int32_t *e, uint16_t n, const _SSFBNS3
     /* No argument checks by design: called per batch by SSFBNModInvCT only, with its locals. */
 
     /* Add m once per negative input, so the result stays in (-2m, m) (safegcd doc, sec. 7) */
-    sd = d[n - 1u] >> 31;
-    se = e[n - 1u] >> 31;
+    sd = dInOut[n - 1u] >> 31;
+    se = eInOut[n - 1u] >> 31;
     md = (t->u & sd) + (t->v & se);
     me = (t->q & sd) + (t->r & se);
-    cd = SSF_CT_SMUL32(u, d[0]) + SSF_CT_SMUL32(v, e[0]);
-    ce = SSF_CT_SMUL32(q, d[0]) + SSF_CT_SMUL32(r, e[0]);
+    cd = SSF_CT_SMUL32(u, dInOut[0]) + SSF_CT_SMUL32(v, eInOut[0]);
+    ce = SSF_CT_SMUL32(q, dInOut[0]) + SSF_CT_SMUL32(r, eInOut[0]);
 
     /* Adjust md, me so the low 30 bits of cd + md * m and ce + me * m are zero */
     md -= (int32_t)(((mInv30 * (uint32_t)cd) + (uint32_t)md) & _SSF_BN_S30_MASK);
@@ -2400,48 +2402,48 @@ static void _SSFBNS30UpdateDE(int32_t *d, int32_t *e, uint16_t n, const _SSFBNS3
     ce >>= _SSF_BN_S30_BITS;
     for (i = 1u; i < n; i++)
     {
-        cd += (SSF_CT_SMUL32(u, d[i]) + SSF_CT_SMUL32(v, e[i])) + SSF_CT_SMUL32(m[i], md);
-        ce += (SSF_CT_SMUL32(q, d[i]) + SSF_CT_SMUL32(r, e[i])) + SSF_CT_SMUL32(m[i], me);
-        d[i - 1u] = (int32_t)((uint32_t)cd & _SSF_BN_S30_MASK);
-        e[i - 1u] = (int32_t)((uint32_t)ce & _SSF_BN_S30_MASK);
+        cd += (SSF_CT_SMUL32(u, dInOut[i]) + SSF_CT_SMUL32(v, eInOut[i])) + SSF_CT_SMUL32(m[i], md);
+        ce += (SSF_CT_SMUL32(q, dInOut[i]) + SSF_CT_SMUL32(r, eInOut[i])) + SSF_CT_SMUL32(m[i], me);
+        dInOut[i - 1u] = (int32_t)((uint32_t)cd & _SSF_BN_S30_MASK);
+        eInOut[i - 1u] = (int32_t)((uint32_t)ce & _SSF_BN_S30_MASK);
         cd >>= _SSF_BN_S30_BITS;
         ce >>= _SSF_BN_S30_BITS;
     }
-    d[n - 1u] = (int32_t)cd;
-    e[n - 1u] = (int32_t)ce;
+    dInOut[n - 1u] = (int32_t)cd;
+    eInOut[n - 1u] = (int32_t)ce;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Propagates carries so limbs 0..n-2 are in [0, 2^30) and the top limb holds the sign.          */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNS30Carry(int32_t *x, uint16_t n)
+static void _SSFBNS30Carry(int32_t *xInOut, uint16_t n)
 {
     uint16_t i;
 
     for (i = 0u; (uint16_t)(i + 1u) < n; i++)
     {
-        x[i + 1u] += x[i] >> _SSF_BN_S30_BITS;
-        x[i] = (int32_t)((uint32_t)x[i] & _SSF_BN_S30_MASK);
+        xInOut[i + 1u] += xInOut[i] >> _SSF_BN_S30_BITS;
+        xInOut[i] = (int32_t)((uint32_t)xInOut[i] & _SSF_BN_S30_MASK);
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Adds m to x when x is negative (mask from the sign of the top limb), then carries.            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNS30AddIfNeg(int32_t *x, const int32_t *m, uint16_t n)
+static void _SSFBNS30AddIfNeg(int32_t *xInOut, const int32_t *m, uint16_t n)
 {
-    int32_t neg = x[n - 1u] >> 31;
+    int32_t neg = xInOut[n - 1u] >> 31;
     uint16_t i;
 
     SSF_CT_VALUE_BARRIER(neg);
-    for (i = 0u; i < n; i++) x[i] += m[i] & neg;
-    _SSFBNS30Carry(x, n);
+    for (i = 0u; i < n; i++) xInOut[i] += m[i] & neg;
+    _SSFBNS30Carry(xInOut, n);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Writes the n32 32-bit limbs of a as n signed 30-bit limbs (a >= 0; n * 30 >= 32 * n32).       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNToS30(int32_t *o, uint16_t n, const SSFBNLimb_t *a, uint16_t n32)
+static void _SSFBNToS30(int32_t *oOut, uint16_t n, const SSFBNLimb_t *a, uint16_t n32)
 {
     uint64_t acc = 0u;
     uint32_t bits = 0u;
@@ -2459,7 +2461,7 @@ static void _SSFBNToS30(int32_t *o, uint16_t n, const SSFBNLimb_t *a, uint16_t n
             bits += SSF_BN_LIMB_BITS;
         }
         /* No */
-        o[i] = (int32_t)((uint32_t)acc & _SSF_BN_S30_MASK);
+        oOut[i] = (int32_t)((uint32_t)acc & _SSF_BN_S30_MASK);
         acc >>= _SSF_BN_S30_BITS;
         bits = (bits > _SSF_BN_S30_BITS) ? (bits - _SSF_BN_S30_BITS) : 0u;
     }
@@ -2527,7 +2529,7 @@ static void _SSFBNS30CheckRange(const int32_t *d, const int32_t *e, const int32_
           _SSFBNS30IsPos(e, 1, m, 2, n) && _SSFBNS30IsPos(m, 1, e, -1, n)))
     {
         /* No */
-        _SSFBNModInvCTRangeErrs++;
+        _ssfbnModInvCTRangeErrs++;
     }
     /* Yes */
 }
@@ -2572,12 +2574,12 @@ uint32_t _SSFBNModInvCTUpdateDETest(const SSFBN_t *m, int32_t kd, int32_t cd, in
     t.r = uvqr[3];
 
     /* The inputs must be in range themselves */
-    before = _SSFBNModInvCTRangeErrs;
+    before = _ssfbnModInvCTRangeErrs;
     _SSFBNS30CheckRange(d, e, ms, n);
-    SSF_REQUIRE(_SSFBNModInvCTRangeErrs == before);
+    SSF_REQUIRE(_ssfbnModInvCTRangeErrs == before);
     _SSFBNS30UpdateDE(d, e, n, &t, ms, mInv30);
     _SSFBNS30CheckRange(d, e, ms, n);
-    return _SSFBNModInvCTRangeErrs - before;
+    return _ssfbnModInvCTRangeErrs - before;
 }
 #endif /* SSF_CONFIG_BN_UNIT_TEST */
 
@@ -2604,7 +2606,7 @@ uint32_t _SSFBNModInvCTStepsTest(uint32_t bits)
 /* --------------------------------------------------------------------------------------------- */
 /* safegcd: r = a^(-1) mod m if gcd(a, m) == 1; f, g, d, e, ms hold cap signed 30-bit limbs.     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFBNModInvCTCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m, int32_t *f,
+static bool _SSFBNModInvCTCore(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m, int32_t *f,
                                int32_t *g, int32_t *d, int32_t *e, int32_t *ms, uint16_t cap)
 {
     _SSFBNS30Trans_t t;
@@ -2651,7 +2653,7 @@ static bool _SSFBNModInvCTCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m, i
     /* A fixed number of batches, set by m's width alone: the run time does not depend on a */
     for (batch = 0u; batch < ((steps + (_SSF_BN_S30_BITS - 1u)) / _SSF_BN_S30_BITS); batch++)
     {
-        _SSF_BN_COUNT(_SSFBNModInvCTBatches);
+        _SSF_BN_COUNT(_ssfbnModInvCTBatches);
         delta = _SSFBNS30Divsteps(delta, (uint32_t)f[0], (uint32_t)g[0], &t);
         _SSFBNS30UpdateDE(d, e, n, &t, ms, mInv30);
         _SSFBNS30UpdateFG(f, g, n, &t);
@@ -2681,15 +2683,15 @@ static bool _SSFBNModInvCTCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m, i
 
 #if SSF_CONFIG_BN_UNIT_TEST == 1
     /* Test-only fault injection: the a * r == 1 check in the callers must catch it */
-    if (_SSFBNModInvCTFaultTest) d[0] ^= 1;
+    if (_ssfbnModInvCTFaultTest) d[0] ^= 1;
 #endif /* SSF_CONFIG_BN_UNIT_TEST */
 
     /* Is a invertible (the answer is returned, so this branch leaks nothing more)? */
     if (ok)
     {
         /* Yes, r = d */
-        _SSFBNFromS30(r->limbs, m->len, d, n);
-        r->len = m->len;
+        _SSFBNFromS30(rOut->limbs, m->len, d, n);
+        rOut->len = m->len;
     }
     /* No */
 
@@ -2715,7 +2717,7 @@ static bool _SSFBNModInvCTCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m, i
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so LTO keeps its frame off the RSA private operation's frame (the stack peak) */
 SSF_NOINLINE
-bool SSFBNModInvCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+bool SSFBNModInvCT(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
     int32_t f[_SSF_BN_S30_MAX_LIMBS];
     int32_t g[_SSF_BN_S30_MAX_LIMBS];
@@ -2726,15 +2728,15 @@ bool SSFBNModInvCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
     SSFBN_DEFINE(t, SSF_BN_MAX_MOD_LIMBS); /* a * x mod m */
     bool ok;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(m->limbs != NULL);
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
 
     /* Is m even (safegcd needs an odd modulus)? */
@@ -2753,7 +2755,7 @@ bool SSFBNModInvCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
         /* computation; r is written only when it holds (a is still intact if r aliases a) */
         SSFBNModMulCTOdd(&t, a, &x, m);
         ok = SSFBNIsOne(&t);
-        if (ok) SSFBNCopy(r, &x);
+        if (ok) SSFBNCopy(rOut, &x);
     }
     /* No */
 
@@ -2768,13 +2770,13 @@ bool SSFBNModInvCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
 /* --------------------------------------------------------------------------------------------- */
 /* Adds c * k (coefficients in {-1, 0, 1}) to n limbs of r in constant time; returns the carry.  */
 /* --------------------------------------------------------------------------------------------- */
-static int32_t _SSFBNNistFold(SSFBNLimb_t *r, const int8_t *coef, uint16_t n, int32_t c)
+static int32_t _SSFBNNistFold(SSFBNLimb_t *rInOut, const int8_t *coef, uint16_t n, int32_t c)
 {
     int32_t carry = 0;
     uint64_t w;
     uint16_t i;
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rInOut != NULL);
     SSF_REQUIRE(coef != NULL);
     SSF_REQUIRE(n >= 1u);
     SSF_REQUIRE((c >= -8) && (c <= 8));
@@ -2783,8 +2785,8 @@ static int32_t _SSFBNNistFold(SSFBNLimb_t *r, const int8_t *coef, uint16_t n, in
     for (i = 0u; i < n; i++)
     {
         /* w = v + 64 for v = r[i] + coef * c + carry; the bias keeps every operand unsigned */
-        w = (uint64_t)r[i] + (uint64_t)(uint32_t)((((int32_t)coef[i] * c) + carry) + 64);
-        r[i] = (SSFBNLimb_t)(w - 64u);
+        w = (uint64_t)rInOut[i] + (uint64_t)(uint32_t)((((int32_t)coef[i] * c) + carry) + 64);
+        rInOut[i] = (SSFBNLimb_t)(w - 64u);
         /* floor(v / 2^32) is -1, 0 or 1: no division and no shift of a negative value */
         carry = ((int32_t)((w + 0xFFFFFFC0u) >> 32)) - 1;
     }
@@ -2796,7 +2798,7 @@ static int32_t _SSFBNNistFold(SSFBNLimb_t *r, const int8_t *coef, uint16_t n, in
 /* Reduces a 512-bit product (16 limbs) modulo NIST P-256 to 8 limbs. NIST SP 800-186 D.2.1.     */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_BN_CONFIG_MAX_BITS >= 512
-static void _SSFBNReduceP256(SSFBN_t *r, const SSFBN_t *t)
+static void _SSFBNReduceP256(SSFBN_t *rOut, const SSFBN_t *t)
 {
     /* Name the 32-bit words: t = (c15 c14 ... c1 c0) where c0 = t->limbs[0] etc. */
     const SSFBNLimb_t *c;
@@ -2805,9 +2807,9 @@ static void _SSFBNReduceP256(SSFBN_t *r, const SSFBN_t *t)
     int32_t carry = 0;
     SSFBN_DEFINE(tmp, 8u);
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
-    SSF_REQUIRE(r->cap >= 8u);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
+    SSF_REQUIRE(rOut->cap >= 8u);
     SSF_REQUIRE(t != NULL);
     SSF_REQUIRE(t->limbs != NULL);
     SSF_REQUIRE(t->len >= 16u);
@@ -2818,54 +2820,54 @@ static void _SSFBNReduceP256(SSFBN_t *r, const SSFBN_t *t)
     /* (s1 + 2 s2 + ... - d1 - ...), of their words in column j, plus the carry from column   */
     /* j - 1. w = sum + 2^35 + carry is never negative, so carry = (w >> 32) - 8 needs no      */
     /* shift of a negative value; |carry| <= 8 throughout                                     */
-    r->len = 8u;
+    rOut->len = 8u;
     /* Column 0 */
     w = ((uint64_t)c[0] + c[8] + c[9] + bias) -
         ((uint64_t)c[11] + c[12] + c[13] + c[14]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[0] = (SSFBNLimb_t)w;
+    rOut->limbs[0] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 1 */
     w = ((uint64_t)c[1] + c[9] + c[10] + bias) -
         ((uint64_t)c[12] + c[13] + c[14] + c[15]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[1] = (SSFBNLimb_t)w;
+    rOut->limbs[1] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 2 */
     w = ((uint64_t)c[2] + c[10] + c[11] + bias) -
         ((uint64_t)c[13] + c[14] + c[15]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[2] = (SSFBNLimb_t)w;
+    rOut->limbs[2] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 3 */
     w = ((uint64_t)c[3] + c[11] + c[11] + c[12] + c[12] + c[13] + bias) -
         ((uint64_t)c[15] + c[8] + c[9]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[3] = (SSFBNLimb_t)w;
+    rOut->limbs[3] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 4 */
     w = ((uint64_t)c[4] + c[12] + c[12] + c[13] + c[13] + c[14] + bias) -
         ((uint64_t)c[9] + c[10]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[4] = (SSFBNLimb_t)w;
+    rOut->limbs[4] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 5 */
     w = ((uint64_t)c[5] + c[13] + c[13] + c[14] + c[14] + c[15] + bias) -
         ((uint64_t)c[10] + c[11]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[5] = (SSFBNLimb_t)w;
+    rOut->limbs[5] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 6 */
     w = ((uint64_t)c[6] + c[14] + c[14] + c[15] + c[15] + c[14] + c[13] + bias) -
         ((uint64_t)c[8] + c[9]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[6] = (SSFBNLimb_t)w;
+    rOut->limbs[6] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 7 */
     w = ((uint64_t)c[7] + c[15] + c[15] + c[15] + c[8] + bias) -
         ((uint64_t)c[10] + c[11] + c[12] + c[13]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[7] = (SSFBNLimb_t)w;
+    rOut->limbs[7] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
 
     /* r + carry * 2^256 is the value, carry in [-4, 6]; 2^256 == k mod p */
@@ -2877,23 +2879,23 @@ static void _SSFBNReduceP256(SSFBN_t *r, const SSFBN_t *t)
         uint16_t j;
 
         /* k = 2^224 - 2^192 - 2^96 + 1; |net * k| < 2^227, so e is -1, 0 or 1 */
-        _SSF_BN_COUNT(_SSFBNNistCorrPasses);
-        e = _SSFBNNistFold(r->limbs, k256, 8u, carry);
+        _SSF_BN_COUNT(_ssfbnNistCorrPasses);
+        e = _SSFBNNistFold(rOut->limbs, k256, 8u, carry);
 
         /* Folding e cannot carry again: r + e * k stays in [0, 2^256) */
-        _SSF_BN_COUNT(_SSFBNNistCorrPasses);
-        e = _SSFBNNistFold(r->limbs, k256, 8u, e);
+        _SSF_BN_COUNT(_ssfbnNistCorrPasses);
+        e = _SSFBNNistFold(rOut->limbs, k256, 8u, e);
         SSF_ASSERT(e == 0);
 
         /* r < 2^256 < 2p: one masked conditional subtraction gives [0, p) */
-        _SSF_BN_COUNT(_SSFBNNistCorrPasses);
+        _SSF_BN_COUNT(_ssfbnNistCorrPasses);
         tmp.len = 8;
-        subBorrow = _SSFBNRawSub(tmp.limbs, r->limbs, SSF_BN_NIST_P256.limbs, 8);
+        subBorrow = _SSFBNRawSub(tmp.limbs, rOut->limbs, SSFBNNistP256.limbs, 8);
         mask = (SSFBNLimb_t)(subBorrow - 1u);
         SSF_CT_VALUE_BARRIER(mask);
         for (j = 0u; j < 8u; j++)
         {
-            r->limbs[j] = (tmp.limbs[j] & mask) | (r->limbs[j] & ~mask);
+            rOut->limbs[j] = (tmp.limbs[j] & mask) | (rOut->limbs[j] & ~mask);
         }
     }
 }
@@ -2903,7 +2905,7 @@ static void _SSFBNReduceP256(SSFBN_t *r, const SSFBN_t *t)
 /* Reduces a 768-bit product (24 limbs) modulo NIST P-384 to 12 limbs. NIST SP 800-186 D.2.2.    */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_BN_CONFIG_MAX_BITS >= 768
-static void _SSFBNReduceP384(SSFBN_t *r, const SSFBN_t *t)
+static void _SSFBNReduceP384(SSFBN_t *rOut, const SSFBN_t *t)
 {
     const SSFBNLimb_t *c;
     const uint64_t bias = (uint64_t)1u << 35; /* keeps every column sum non-negative */
@@ -2911,9 +2913,9 @@ static void _SSFBNReduceP384(SSFBN_t *r, const SSFBN_t *t)
     int32_t carry = 0;
     SSFBN_DEFINE(tmp, 12u);
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
-    SSF_REQUIRE(r->cap >= 12u);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
+    SSF_REQUIRE(rOut->cap >= 12u);
     SSF_REQUIRE(t != NULL);
     SSF_REQUIRE(t->limbs != NULL);
     SSF_REQUIRE(t->len >= 24u);
@@ -2924,78 +2926,78 @@ static void _SSFBNReduceP384(SSFBN_t *r, const SSFBN_t *t)
     /* (s1 + 2 s2 + ... - d1 - ...), of their words in column j, plus the carry from column   */
     /* j - 1. w = sum + 2^35 + carry is never negative, so carry = (w >> 32) - 8 needs no      */
     /* shift of a negative value; |carry| <= 8 throughout                                     */
-    r->len = 12u;
+    rOut->len = 12u;
     /* Column 0 */
     w = ((uint64_t)c[0] + c[12] + c[21] + c[20] + bias) -
         ((uint64_t)c[23]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[0] = (SSFBNLimb_t)w;
+    rOut->limbs[0] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 1 */
     w = ((uint64_t)c[1] + c[13] + c[22] + c[23] + bias) -
         ((uint64_t)c[12] + c[20]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[1] = (SSFBNLimb_t)w;
+    rOut->limbs[1] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 2 */
     w = ((uint64_t)c[2] + c[14] + c[23] + bias) -
         ((uint64_t)c[13] + c[21]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[2] = (SSFBNLimb_t)w;
+    rOut->limbs[2] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 3 */
     w = ((uint64_t)c[3] + c[15] + c[12] + c[20] + c[21] + bias) -
         ((uint64_t)c[14] + c[22] + c[23]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[3] = (SSFBNLimb_t)w;
+    rOut->limbs[3] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 4 */
     w = ((uint64_t)c[4] + c[21] + c[21] + c[16] + c[13] + c[12] + c[20] + c[22] + bias) -
         ((uint64_t)c[15] + c[23] + c[23]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[4] = (SSFBNLimb_t)w;
+    rOut->limbs[4] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 5 */
     w = ((uint64_t)c[5] + c[22] + c[22] + c[17] + c[14] + c[13] + c[21] + c[23] + bias) -
         ((uint64_t)c[16]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[5] = (SSFBNLimb_t)w;
+    rOut->limbs[5] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 6 */
     w = ((uint64_t)c[6] + c[23] + c[23] + c[18] + c[15] + c[14] + c[22] + bias) -
         ((uint64_t)c[17]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[6] = (SSFBNLimb_t)w;
+    rOut->limbs[6] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 7 */
     w = ((uint64_t)c[7] + c[19] + c[16] + c[15] + c[23] + bias) -
         ((uint64_t)c[18]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[7] = (SSFBNLimb_t)w;
+    rOut->limbs[7] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 8 */
     w = ((uint64_t)c[8] + c[20] + c[17] + c[16] + bias) -
         ((uint64_t)c[19]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[8] = (SSFBNLimb_t)w;
+    rOut->limbs[8] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 9 */
     w = ((uint64_t)c[9] + c[21] + c[18] + c[17] + bias) -
         ((uint64_t)c[20]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[9] = (SSFBNLimb_t)w;
+    rOut->limbs[9] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 10 */
     w = ((uint64_t)c[10] + c[22] + c[19] + c[18] + bias) -
         ((uint64_t)c[21]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[10] = (SSFBNLimb_t)w;
+    rOut->limbs[10] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
     /* Column 11 */
     w = ((uint64_t)c[11] + c[23] + c[20] + c[19] + bias) -
         ((uint64_t)c[22]);
     w += (uint64_t)(int64_t)carry;
-    r->limbs[11] = (SSFBNLimb_t)w;
+    rOut->limbs[11] = (SSFBNLimb_t)w;
     carry = (int32_t)(w >> 32) - 8;
 
     /* r + carry * 2^384 is the value, carry in [-3, 7]; 2^384 == k mod p */
@@ -3007,23 +3009,23 @@ static void _SSFBNReduceP384(SSFBN_t *r, const SSFBN_t *t)
         uint16_t j;
 
         /* k = 2^128 + 2^96 - 2^32 + 1; |net * k| < 2^132, so e is -1, 0 or 1 */
-        _SSF_BN_COUNT(_SSFBNNistCorrPasses);
-        e = _SSFBNNistFold(r->limbs, k384, 12u, carry);
+        _SSF_BN_COUNT(_ssfbnNistCorrPasses);
+        e = _SSFBNNistFold(rOut->limbs, k384, 12u, carry);
 
         /* Folding e cannot carry again: r + e * k stays in [0, 2^384) */
-        _SSF_BN_COUNT(_SSFBNNistCorrPasses);
-        e = _SSFBNNistFold(r->limbs, k384, 12u, e);
+        _SSF_BN_COUNT(_ssfbnNistCorrPasses);
+        e = _SSFBNNistFold(rOut->limbs, k384, 12u, e);
         SSF_ASSERT(e == 0);
 
         /* r < 2^384 < 2p: one masked conditional subtraction gives [0, p) */
-        _SSF_BN_COUNT(_SSFBNNistCorrPasses);
+        _SSF_BN_COUNT(_ssfbnNistCorrPasses);
         tmp.len = 12;
-        subBorrow = _SSFBNRawSub(tmp.limbs, r->limbs, SSF_BN_NIST_P384.limbs, 12);
+        subBorrow = _SSFBNRawSub(tmp.limbs, rOut->limbs, SSFBNNistP384.limbs, 12);
         mask = (SSFBNLimb_t)(subBorrow - 1u);
         SSF_CT_VALUE_BARRIER(mask);
         for (j = 0u; j < 12u; j++)
         {
-            r->limbs[j] = (tmp.limbs[j] & mask) | (r->limbs[j] & ~mask);
+            rOut->limbs[j] = (tmp.limbs[j] & mask) | (rOut->limbs[j] & ~mask);
         }
     }
 }
@@ -3033,27 +3035,27 @@ static void _SSFBNReduceP384(SSFBN_t *r, const SSFBN_t *t)
 /* --------------------------------------------------------------------------------------------- */
 /* Test-only: r = t mod m via the P-256 / P-384 fast reduction; m must be one of the two.        */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFBNReduceNISTForTest(SSFBN_t *r, const SSFBN_t *t, const SSFBN_t *m)
+void _SSFBNReduceNISTForTest(SSFBN_t *rOut, const SSFBN_t *t, const SSFBN_t *m)
 {
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(t != NULL);
     SSF_REQUIRE(m != NULL);
 
 #if SSF_BN_CONFIG_MAX_BITS >= 512
     /* Is m the P-256 prime? */
-    if ((m->len == 8u) && (_SSFBNRawCmp(m->limbs, SSF_BN_NIST_P256.limbs, 8) == 0))
+    if ((m->len == 8u) && (_SSFBNRawCmp(m->limbs, SSFBNNistP256.limbs, 8) == 0))
     {
         /* Yes */
-        _SSFBNReduceP256(r, t);
+        _SSFBNReduceP256(rOut, t);
         return;
     }
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 512 */
 #if SSF_BN_CONFIG_MAX_BITS >= 768
     /* Is m the P-384 prime? */
-    if ((m->len == 12u) && (_SSFBNRawCmp(m->limbs, SSF_BN_NIST_P384.limbs, 12) == 0))
+    if ((m->len == 12u) && (_SSFBNRawCmp(m->limbs, SSFBNNistP384.limbs, 12) == 0))
     {
         /* Yes */
-        _SSFBNReduceP384(r, t);
+        _SSFBNReduceP384(rOut, t);
         return;
     }
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 768 */
@@ -3077,22 +3079,22 @@ static bool _SSFBNIsNistPrime(const SSFBN_t *m, const SSFBN_t *p)
     if (m->limbs == p->limbs) return true;
 
     /* No, a caller's copy: compare the limbs */
-    _SSF_BN_COUNT(_SSFBNNistPrimeCmps);
+    _SSF_BN_COUNT(_ssfbnNistPrimeCmps);
     return (_SSFBNRawCmp(m->limbs, p->limbs, p->len) == 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns &SSF_BN_NIST_P256 or &SSF_BN_NIST_P384 if m is that prime, else NULL (one compare).   */
+/* Returns &SSFBNNistP256 or &SSFBNNistP384 if m is that prime, else NULL (one compare).   */
 /* --------------------------------------------------------------------------------------------- */
 static const SSFBN_t *_SSFBNNistPrimeOf(const SSFBN_t *m)
 {
     SSF_REQUIRE(m != NULL);
 
 #if SSF_BN_CONFIG_MAX_BITS >= 512
-    if (_SSFBNIsNistPrime(m, &SSF_BN_NIST_P256)) return &SSF_BN_NIST_P256;
+    if (_SSFBNIsNistPrime(m, &SSFBNNistP256)) return &SSFBNNistP256;
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 512 */
 #if SSF_BN_CONFIG_MAX_BITS >= 768
-    if (_SSFBNIsNistPrime(m, &SSF_BN_NIST_P384)) return &SSF_BN_NIST_P384;
+    if (_SSFBNIsNistPrime(m, &SSFBNNistP384)) return &SSFBNNistP384;
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 768 */
     (void)m;
     return NULL;
@@ -3101,10 +3103,10 @@ static const SSFBN_t *_SSFBNNistPrimeOf(const SSFBN_t *m)
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a * b) mod p by fast reduction, for p the NIST prime returned by _SSFBNNistPrimeOf.      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNModMulNISTFast(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b,
+static void _SSFBNModMulNISTFast(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b,
                                  const SSFBN_t *p)
 {
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(p != NULL);
@@ -3127,7 +3129,7 @@ static void _SSFBNModMulNISTFast(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b,
         /* Yes, the dedicated square: about half the cross products of a general multiply */
         SSFBNSquare(&prod, a);
 #if SSF_CONFIG_BN_UNIT_TEST == 1
-        _SSFBNNistSquares++;
+        _ssfbnNistSquares++;
 #endif
     }
     else
@@ -3137,17 +3139,17 @@ static void _SSFBNModMulNISTFast(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b,
     }
 #if SSF_BN_CONFIG_MAX_BITS >= 768
     /* Is p the P-384 prime? */
-    if (p == &SSF_BN_NIST_P384)
+    if (p == &SSFBNNistP384)
     {
         /* Yes */
-        _SSFBNReduceP384(r, &prod);
+        _SSFBNReduceP384(rOut, &prod);
         return;
     }
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 768 */
-    _SSFBNReduceP256(r, &prod);
+    _SSFBNReduceP256(rOut, &prod);
 #else
     /* No NIST prime is built at this cap, so _SSFBNNistPrimeOf never returns one */
-    (void)r;
+    (void)rOut;
     (void)a;
     (void)b;
     (void)p;
@@ -3158,12 +3160,12 @@ static void _SSFBNModMulNISTFast(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b,
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a * b) mod m via NIST fast reduction for P-256/P-384, else falls back to SSFBNModMul.    */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModMulNIST(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
+void SSFBNModMulNIST(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
 {
     const SSFBN_t *p;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
@@ -3173,31 +3175,31 @@ void SSFBNModMulNIST(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(b->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
 
     p = _SSFBNNistPrimeOf(m);
     /* Is m one of the NIST primes? */
     if (p != NULL)
     {
         /* Yes */
-        _SSFBNModMulNISTFast(r, a, b, p);
+        _SSFBNModMulNISTFast(rOut, a, b, p);
     }
     else
     {
         /* No, fall back to generic */
-        SSFBNModMul(r, a, b, m);
+        SSFBNModMul(rOut, a, b, m);
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a * b) mod m for m the P-256 or P-384 prime only; SSFBNModMulNIST without its fallback.  */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModMulNISTPrime(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
+void SSFBNModMulNISTPrime(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
 {
     const SSFBN_t *p;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
@@ -3207,11 +3209,11 @@ void SSFBNModMulNISTPrime(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const 
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(b->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
 
     p = _SSFBNNistPrimeOf(m);
     SSF_REQUIRE(p != NULL);
-    _SSFBNModMulNISTFast(r, a, b, p);
+    _SSFBNModMulNISTFast(rOut, a, b, p);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3220,21 +3222,21 @@ void SSFBNModMulNISTPrime(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const 
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so its frame stays off its caller's frame */
 SSF_NOINLINE
-bool SSFBNModInv(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+bool SSFBNModInv(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
     SSFBN_DEFINE(t, SSF_BN_MAX_MOD_LIMBS); /* m - 2, then a * x mod m: both below m */
     SSFBN_DEFINE(x, SSF_BN_MAX_MOD_LIMBS); /* candidate inverse; r may alias a or m */
     bool ok;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(m->limbs != NULL);
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
 
     if (SSFBNIsZero(a)) return false;
@@ -3258,7 +3260,7 @@ bool SSFBNModInv(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
     if (ok)
     {
         /* Yes, only now write r: a and m are no longer read */
-        SSFBNCopy(r, &x);
+        SSFBNCopy(rOut, &x);
     }
 
     /* t held m - 2 and x the inverse, both secret when m is */
@@ -3272,7 +3274,7 @@ bool SSFBNModInv(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
 /* --------------------------------------------------------------------------------------------- */
 /* If a^(-1) mod m exists (m of at most SSF_BN_SMALL_MAX_LIMBS limbs) then sets r, returns true. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNModInvSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+bool SSFBNModInvSmall(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
     int32_t f[_SSF_BN_S30_LIMBS(SSF_BN_SMALL_MAX_LIMBS)];
     int32_t g[_SSF_BN_S30_LIMBS(SSF_BN_SMALL_MAX_LIMBS)];
@@ -3283,8 +3285,8 @@ bool SSFBNModInvSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
     SSFBN_DEFINE(x, SSF_BN_SMALL_MAX_LIMBS); /* the candidate inverse, copied to r once checked */
     bool ok;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(m != NULL);
@@ -3292,7 +3294,7 @@ bool SSFBNModInvSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
     SSF_REQUIRE(m->len >= 1u);
     SSF_REQUIRE(m->len <= SSF_BN_SMALL_MAX_LIMBS);
     SSF_REQUIRE(a->len == m->len);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
 
     /* Is m even (safegcd needs an odd modulus)? */
     if (SSFBNIsEven(m))
@@ -3310,7 +3312,7 @@ bool SSFBNModInvSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
         /* r is written only when it holds (a is still intact if r aliases a)                 */
         SSFBNModMulSmall(&t, a, &x, m);
         ok = SSFBNIsOne(&t);
-        if (ok) SSFBNCopy(r, &x);
+        if (ok) SSFBNCopy(rOut, &x);
         SSFBNZeroize(&t);
         _SSF_BN_SCRUB_HOOK(t.limbs, (size_t)t.cap * sizeof(SSFBNLimb_t));
     }
@@ -3325,13 +3327,13 @@ bool SSFBNModInvSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
 /* --------------------------------------------------------------------------------------------- */
 /* r = (a * b) mod m for odd m of <= SSF_BN_SMALL_MAX_LIMBS limbs and b < m; constant-time.      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModMulSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
+void SSFBNModMulSmall(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
 {
     SSFBNMONT_DEFINE(ctx, SSF_BN_SMALL_MAX_LIMBS);
     SSFBN_DEFINE(t, SSF_BN_SMALL_MAX_LIMBS);
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
@@ -3342,13 +3344,13 @@ void SSFBNModMulSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFB
     SSF_REQUIRE(m->len <= SSF_BN_SMALL_MAX_LIMBS);
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(b->len == m->len);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
     SSF_REQUIRE((m->limbs[0] & 1u) != 0u);
 
     /* a * b * R^-1, then times R^2 * R^-1: exact for any a < R when b < m */
     SSFBNMontInit(&ctx, m);
     SSFBNMontMul(&t, a, b, &ctx);
-    SSFBNMontMul(r, &t, &ctx.rr, &ctx);
+    SSFBNMontMul(rOut, &t, &ctx.rr, &ctx);
 
     /* Zeroize the intermediate, and the context in case m is a secret prime */
     SSFBNZeroize(&t);
@@ -3364,7 +3366,7 @@ void SSFBNModMulSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFB
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so its frame stays off SSFBNMontInit's frame (on the RSA sign stack peak) */
 SSF_NOINLINE
-static void _SSFBNMontInitShiftLimb(SSFBNLimb_t *r, const SSFBNLimb_t *m, uint32_t n)
+static void _SSFBNMontInitShiftLimb(SSFBNLimb_t *rInOut, const SSFBNLimb_t *m, uint32_t n)
 {
     SSFBNDLimb_t acc;
     SSFBNLimb_t rem;
@@ -3382,17 +3384,17 @@ static void _SSFBNMontInitShiftLimb(SSFBNLimb_t *r, const SSFBNLimb_t *m, uint32
     uint32_t i;
     uint32_t j;
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rInOut != NULL);
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(n >= 2u);
     SSF_REQUIRE((m[n - 1u] >> (SSF_BN_LIMB_BITS - 1u)) != 0u);
 
     /* Quotient estimate: r's top two limbs over m's top limb, capped at 2^32 - 1 (0 to 2 high) */
     d = m[n - 1u];
-    lo = r[n - 2u];
-    full = 0u - (1u ^ SSFCryptCTLt(r[n - 1u], d));
+    lo = rInOut[n - 2u];
+    full = 0u - (1u ^ SSFCryptCTLt(rInOut[n - 1u], d));
     SSF_CT_VALUE_BARRIER(full);
-    rem = r[n - 1u] & ~full;
+    rem = rInOut[n - 1u] & ~full;
     q = 0u;
     for (i = 0u; i < SSF_BN_LIMB_BITS; i++)
     {
@@ -3415,9 +3417,9 @@ static void _SSFBNMontInitShiftLimb(SSFBNLimb_t *r, const SSFBNLimb_t *m, uint32
     {
         acc = SSF_CT_MUL32(q, m[j]) + (SSFBNDLimb_t)mulCarry;
         mulCarry = (SSFBNLimb_t)(acc >> SSF_BN_LIMB_BITS);
-        cur = r[j];
+        cur = rInOut[j];
         acc = ((SSFBNDLimb_t)prev - (SSFBNDLimb_t)(SSFBNLimb_t)acc) - (SSFBNDLimb_t)borrow;
-        r[j] = (SSFBNLimb_t)acc;
+        rInOut[j] = (SSFBNLimb_t)acc;
         borrow = (SSFBNLimb_t)(acc >> 63);
         prev = cur;
     }
@@ -3428,12 +3430,12 @@ static void _SSFBNMontInitShiftLimb(SSFBNLimb_t *r, const SSFBNLimb_t *m, uint32
     {
         mask = 0u - (top >> (SSF_BN_LIMB_BITS - 1u));
         SSF_CT_VALUE_BARRIER(mask);
-        _SSF_BN_COUNT_ADD(_SSFBNMontInitShiftAddBacks, mask & 1u);
+        _SSF_BN_COUNT_ADD(_ssfbnMontInitShiftAddBacks, mask & 1u);
         acc = 0u;
         for (j = 0u; j < n; j++)
         {
-            acc += ((SSFBNDLimb_t)r[j] + (SSFBNDLimb_t)(m[j] & mask));
-            r[j] = (SSFBNLimb_t)acc;
+            acc += ((SSFBNDLimb_t)rInOut[j] + (SSFBNDLimb_t)(m[j] & mask));
+            rInOut[j] = (SSFBNLimb_t)acc;
             acc >>= SSF_BN_LIMB_BITS;
         }
         top += (SSFBNLimb_t)acc;
@@ -3444,12 +3446,12 @@ static void _SSFBNMontInitShiftLimb(SSFBNLimb_t *r, const SSFBNLimb_t *m, uint32
 /* --------------------------------------------------------------------------------------------- */
 /* Test-only entry to _SSFBNMontInitShiftLimb.                                                   */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFBNMontInitShiftLimbTest(SSFBNLimb_t *r, const SSFBNLimb_t *m, uint32_t n)
+void _SSFBNMontInitShiftLimbTest(SSFBNLimb_t *rInOut, const SSFBNLimb_t *m, uint32_t n)
 {
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rInOut != NULL);
     SSF_REQUIRE(m != NULL);
 
-    _SSFBNMontInitShiftLimb(r, m, n);
+    _SSFBNMontInitShiftLimb(rInOut, m, n);
 }
 #endif /* SSF_CONFIG_BN_UNIT_TEST */
 
@@ -3534,11 +3536,11 @@ void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m)
 
             /* One doubling gives 2^w mod m (1 in Montgomery form); each shift adds 32 bits */
             SSFBNModAdd(r2, r2, r2, &ctx->mod);
-            _SSF_BN_COUNT(_SSFBNMontInitDoublings);
+            _SSF_BN_COUNT(_ssfbnMontInitDoublings);
             for (k = 0u; k < j; k++)
             {
                 _SSFBNMontInitShiftLimb(r2->limbs, ctx->mod.limbs, (uint32_t)ctx->len);
-                _SSF_BN_COUNT(_SSFBNMontInitShifts);
+                _SSF_BN_COUNT(_ssfbnMontInitShifts);
             }
         }
         else
@@ -3563,7 +3565,7 @@ void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m)
             for (k = 0u; k < (((w - bitLen) + 1u) + j); k++)
             {
                 SSFBNModAdd(r2, r2, r2, &ctx->mod);
-                _SSF_BN_COUNT(_SSFBNMontInitDoublings);
+                _SSF_BN_COUNT(_ssfbnMontInitDoublings);
             }
         }
 
@@ -3571,7 +3573,7 @@ void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m)
         for (k = 0u; k < s; k++)
         {
             SSFBNMontSquare(r2, r2, ctx);
-            _SSF_BN_COUNT(_SSFBNMontInitSquarings);
+            _SSF_BN_COUNT(_ssfbnMontInitSquarings);
         }
     }
     /* No, r2 stays 0 */
@@ -3614,7 +3616,8 @@ void _SSFBNWipeLimbsTest(SSFBNLimb_t *p, size_t len)
 /* --------------------------------------------------------------------------------------------- */
 /* r = t mod m for the reduced accumulator t < 2m (t[n] its top word), constant time.            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNMontFinish(SSFBN_t *r, const SSFBNLimb_t *t, const SSFBNMont_t *ctx, uint32_t n)
+static void _SSFBNMontFinish(SSFBN_t *rOut, const SSFBNLimb_t *t, const SSFBNMont_t *ctx,
+                             uint32_t n)
 {
     SSFBNLimb_t *rl;
     SSFBNLimb_t borrow;
@@ -3624,8 +3627,8 @@ static void _SSFBNMontFinish(SSFBN_t *r, const SSFBNLimb_t *t, const SSFBNMont_t
     /* No argument checks by design: the tail of every Montgomery multiply, square and reduction. */
 
     /* Unconditional subtract straight out of t puts r in [-m, m); r is never t */
-    r->len = (uint16_t)n;
-    rl = r->limbs;
+    rOut->len = (uint16_t)n;
+    rl = rOut->limbs;
     borrow = _SSFBNRawSub(rl, t, ctx->mod.limbs, (uint16_t)n);
 
     /* If it borrowed and t had no top word then t < m: put t back. Constant time: every limb */
@@ -3641,7 +3644,7 @@ static void _SSFBNMontFinish(SSFBN_t *r, const SSFBNLimb_t *t, const SSFBNMont_t
 /* --------------------------------------------------------------------------------------------- */
 /* r = a * b * R^(-1) mod m. a and b must be in Montgomery form. CIOS algorithm.                 */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMont_t *ctx)
+void SSFBNMontMul(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMont_t *ctx)
 {
     SSFBNLimb_t t[SSF_BN_MAX_MOD_LIMBS + 2]; /* modulus width, not the BN cap */
     SSFBNDLimb_t sum;
@@ -3650,8 +3653,8 @@ void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMon
     uint32_t n;
     uint32_t i;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(b != NULL);
@@ -3660,7 +3663,7 @@ void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMon
     SSF_REQUIRE(ctx->mod.limbs != NULL);
     SSF_REQUIRE(ctx->len >= 1u);
     SSF_REQUIRE(ctx->len <= SSF_BN_MAX_MOD_LIMBS);
-    SSF_REQUIRE(ctx->len <= r->cap);
+    SSF_REQUIRE(ctx->len <= rOut->cap);
     SSF_REQUIRE(ctx->len <= a->cap);
     SSF_REQUIRE(ctx->len <= b->cap);
     SSF_REQUIRE(a->len == ctx->len);
@@ -3673,7 +3676,7 @@ void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMon
     {
         /* t += a[i] * b */
         carry = _SSFBNMulAddRow(t, t, b->limbs, a->limbs[i], n, 0u);
-        _SSF_BN_COUNT_ADD(_SSFBNMontMulIters, n);
+        _SSF_BN_COUNT_ADD(_ssfbnMontMulIters, n);
         sum = (SSFBNDLimb_t)t[n] + (SSFBNDLimb_t)carry;
         t[n] = (SSFBNLimb_t)sum;
         t[n + 1u] = (SSFBNLimb_t)(sum >> SSF_BN_LIMB_BITS);
@@ -3687,7 +3690,7 @@ void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMon
 
         /* Words 1..n-1 land one limb down: t[j - 1] = low(u * m[j] + t[j] + carry) */
         carry = _SSFBNMulAddRow(t, &t[1], &ctx->mod.limbs[1], u, n - 1u, carry);
-        _SSF_BN_COUNT_ADD(_SSFBNMontMulIters, n - 1u);
+        _SSF_BN_COUNT_ADD(_ssfbnMontMulIters, n - 1u);
         sum = (SSFBNDLimb_t)t[n] + (SSFBNDLimb_t)carry;
         t[n - 1u] = (SSFBNLimb_t)sum;
 /* Disable false positive Visual Studio Code Analysis warning */
@@ -3703,7 +3706,7 @@ void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMon
     }
 
     /* r = t mod m (t < 2m), constant time; a and b are not read past here, so r may be either */
-    _SSFBNMontFinish(r, t, ctx, n);
+    _SSFBNMontFinish(rOut, t, ctx, n);
 
     /* t ends holding the unreduced result, secret whenever m or an operand is */
     _SSFBNWipeLimbs(t, (size_t)n + 2u);
@@ -3712,7 +3715,7 @@ void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMon
 /* --------------------------------------------------------------------------------------------- */
 /* r = a * a * R^(-1) mod m using SOS squaring (faster than SSFBNMontMul(r, a, a, ctx)).         */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx)
+void SSFBNMontSquare(SSFBN_t *rOut, const SSFBN_t *a, const SSFBNMont_t *ctx)
 {
     /* Local square: SSFBNSquare's rLen <= MAX_LIMBS requirement caps n at MAX_LIMBS / 2 */
     SSFBNLimb_t t[(2u * SSF_BN_MAX_MOD_LIMBS) + 1u]; /* modulus width */
@@ -3723,8 +3726,8 @@ void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx)
     uint32_t n;
     uint32_t i;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(ctx != NULL);
@@ -3733,7 +3736,7 @@ void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx)
     n = (uint32_t)ctx->len;
     SSF_REQUIRE(n >= 1u);
     SSF_REQUIRE(n <= SSF_BN_MAX_MOD_LIMBS);
-    SSF_REQUIRE(n <= r->cap);
+    SSF_REQUIRE(n <= rOut->cap);
     SSF_REQUIRE(n <= a->cap);
     SSF_REQUIRE(a->len == n);
 
@@ -3753,7 +3756,7 @@ void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx)
 
     /* Double the triangle and add the squares a[i]^2: t = a * a over 2n limbs */
     _SSFBNSquareDoubleAddDiag(t, a->limbs, n);
-    _SSF_BN_COUNT_ADD(_SSFBNMontSqrCarryIters, n);
+    _SSF_BN_COUNT_ADD(_ssfbnMontSqrCarryIters, n);
 
     /* SOS reduction to a * a * R^-1 (+ at most m) in the upper half; row carries deferred, fixed */
     for (i = 0u; i < n; i++)
@@ -3766,14 +3769,14 @@ void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx)
         sum = ((SSFBNDLimb_t)t[i + n] + (SSFBNDLimb_t)carry) + (SSFBNDLimb_t)hi;
         t[i + n] = (SSFBNLimb_t)sum;
         hi = (SSFBNLimb_t)(sum >> SSF_BN_LIMB_BITS);
-        _SSF_BN_COUNT(_SSFBNMontSqrCarryIters);
+        _SSF_BN_COUNT(_ssfbnMontSqrCarryIters);
     }
 
     /* The result is < 2m < 2R, so the last deferred carry is t[2n]'s only bit */
     t[2u * n] = (SSFBNLimb_t)(t[2u * n] + hi);
 
     /* r = t[n..] mod m, constant time; a is not read past here, so r may be a */
-    _SSFBNMontFinish(r, &t[n], ctx, n);
+    _SSFBNMontFinish(rOut, &t[n], ctx, n);
 
     /* t ends holding the unreduced result, secret whenever m or an operand is */
     _SSFBNWipeLimbs(t, (2u * (size_t)n) + 1u);
@@ -3782,48 +3785,48 @@ void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx)
 /* --------------------------------------------------------------------------------------------- */
 /* Converts a to Montgomery form: aR = a * R mod m.                                              */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNMontConvertIn(SSFBN_t *aR, const SSFBN_t *a, const SSFBNMont_t *ctx)
+void SSFBNMontConvertIn(SSFBN_t *aROut, const SSFBN_t *a, const SSFBNMont_t *ctx)
 {
     uint16_t i;
 
-    SSF_REQUIRE(aR != NULL);
-    SSF_REQUIRE(aR->limbs != NULL);
+    SSF_REQUIRE(aROut != NULL);
+    SSF_REQUIRE(aROut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->mod.limbs != NULL);
     SSF_REQUIRE(ctx->rr.limbs != NULL);
     SSF_REQUIRE(ctx->len >= 1u);
-    SSF_REQUIRE(ctx->len <= aR->cap);
+    SSF_REQUIRE(ctx->len <= aROut->cap);
     SSF_REQUIRE(a->len <= ctx->len);
 
     /* Zero-extend a into aR in place; safe when aR aliases a */
-    for (i = 0u; i < a->len; i++) aR->limbs[i] = a->limbs[i];
-    for (; i < ctx->len; i++) aR->limbs[i] = 0u;
-    aR->len = ctx->len;
+    for (i = 0u; i < a->len; i++) aROut->limbs[i] = a->limbs[i];
+    for (; i < ctx->len; i++) aROut->limbs[i] = 0u;
+    aROut->len = ctx->len;
 
     /* aR = MontMul(a, R^2) = a * R^2 * R^(-1) mod m = a * R mod m (MontMul allows r == a) */
-    SSFBNMontMul(aR, aR, &ctx->rr, ctx);
+    SSFBNMontMul(aROut, aROut, &ctx->rr, ctx);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Converts aR from Montgomery form: a = aR * R^(-1) mod m.                                      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx)
+void SSFBNMontConvertOut(SSFBN_t *aOut, const SSFBN_t *aR, const SSFBNMont_t *ctx)
 {
     SSFBNLimb_t t[SSF_BN_MAX_MOD_LIMBS + 2]; /* modulus width, not the BN cap */
     uint32_t n;
     uint32_t i;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(aOut->limbs != NULL);
     SSF_REQUIRE(aR != NULL);
     SSF_REQUIRE(aR->limbs != NULL);
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->mod.limbs != NULL);
     SSF_REQUIRE(ctx->len >= 1u);
     SSF_REQUIRE(ctx->len <= SSF_BN_MAX_MOD_LIMBS);
-    SSF_REQUIRE(ctx->len <= a->cap);
+    SSF_REQUIRE(ctx->len <= aOut->cap);
     SSF_REQUIRE(aR->len == ctx->len);
 
     /* a = aR * R^(-1) mod m: MontMul(aR, 1) without its multiply rows (b = 1 adds aR once, */
@@ -3842,7 +3845,7 @@ void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx)
         carry = (SSFBNLimb_t)((SSF_CT_MUL32(u, ctx->mod.limbs[0]) + (SSFBNDLimb_t)t[0]) >>
                               SSF_BN_LIMB_BITS);
         carry = _SSFBNMulAddRow(t, &t[1], &ctx->mod.limbs[1], u, n - 1u, carry);
-        _SSF_BN_COUNT_ADD(_SSFBNMontMulIters, n - 1u);
+        _SSF_BN_COUNT_ADD(_ssfbnMontMulIters, n - 1u);
         sum = (SSFBNDLimb_t)t[n] + (SSFBNDLimb_t)carry;
         t[n - 1u] = (SSFBNLimb_t)sum;
 /* Disable false positive Visual Studio Code Analysis warning */
@@ -3858,7 +3861,7 @@ void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx)
     }
 
     /* aR < R, so t < 2m here: one constant-time conditional subtract */
-    _SSFBNMontFinish(a, t, ctx, n);
+    _SSFBNMontFinish(aOut, t, ctx, n);
 
     /* t ends holding the unreduced result, secret whenever m or an operand is */
     _SSFBNWipeLimbs(t, (size_t)n + 2u);
@@ -3871,13 +3874,13 @@ void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx)
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined: on its own (Thumb-2) the two table pointers, two masks and dst stay in registers */
 SSF_NOINLINE
-static void _SSFBNModExpSelect(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_t cap,
+static void _SSFBNModExpSelect(SSFBNLimb_t *dstOut, const SSFBNLimb_t *tbl, uint16_t cap,
                                uint16_t len, uint32_t w)
 {
     const SSFBNLimb_t *p0;
     const SSFBNLimb_t *p1;
     SSFBNLimb_t *d;
-    SSFBNLimb_t *dEnd = &dst[len];
+    SSFBNLimb_t *dEnd = &dstOut[len];
     SSFBNLimb_t m0;
     SSFBNLimb_t m1;
     uint32_t i;
@@ -3894,7 +3897,7 @@ static void _SSFBNModExpSelect(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_
         m1 = 0u - ((((i + 1u) ^ w) - 1u) >> 31);
         SSF_CT_VALUE_BARRIER(m0);
         SSF_CT_VALUE_BARRIER(m1);
-        d = dst;
+        d = dstOut;
         /* Is this the first pair? */
         if (i == 0u)
         {
@@ -3914,7 +3917,7 @@ static void _SSFBNModExpSelect(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_
                 d++;
             } while (d != dEnd);
         }
-        _SSF_BN_COUNT_ADD(_SSFBNModExpSelectReads, 2u * (uint32_t)len);
+        _SSF_BN_COUNT_ADD(_ssfbnModExpSelectReads, 2u * (uint32_t)len);
     }
 }
 
@@ -3922,15 +3925,15 @@ static void _SSFBNModExpSelect(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_
 /* --------------------------------------------------------------------------------------------- */
 /* Test-only entry to _SSFBNModExpSelect.                                                        */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFBNModExpSelectTest(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_t cap, uint16_t len,
-                            uint32_t w)
+void _SSFBNModExpSelectTest(SSFBNLimb_t *dstOut, const SSFBNLimb_t *tbl, uint16_t cap,
+                            uint16_t len, uint32_t w)
 {
-    SSF_REQUIRE(dst != NULL);
+    SSF_REQUIRE(dstOut != NULL);
     SSF_REQUIRE(tbl != NULL);
     SSF_REQUIRE(len >= 1u);
     SSF_REQUIRE(len <= cap);
 
-    _SSFBNModExpSelect(dst, tbl, cap, len, w);
+    _SSFBNModExpSelect(dstOut, tbl, cap, len, w);
 }
 #endif /* SSF_CONFIG_BN_UNIT_TEST */
 
@@ -3940,7 +3943,7 @@ void _SSFBNModExpSelectTest(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_t c
 /* is kept in r, so r may be neither e nor the context's modulus, both read throughout. r may   */
 /* be a: the base is read before the running value is first written.                            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
+static void _SSFBNModExpMontCore(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e,
                                  const SSFBNMont_t *ctx, SSFBNLimb_t *store, uint16_t cap)
 {
     SSFBN_t table[SSF_BN_MODEXP_TBL_N];
@@ -3952,10 +3955,10 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
     uint32_t bp;
     uint32_t bitOffset;
 
-    _SSF_BN_COUNT(_SSFBNFullWidthCalls);
+    _SSF_BN_COUNT(_ssfbnFullWidthCalls);
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(e != NULL);
@@ -3963,11 +3966,11 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->mod.limbs != NULL);
     SSF_REQUIRE(ctx->len >= 1u);
-    SSF_REQUIRE(ctx->len <= r->cap);
+    SSF_REQUIRE(ctx->len <= rOut->cap);
     SSF_REQUIRE(store != NULL);
     SSF_REQUIRE(ctx->len <= cap);
-    SSF_REQUIRE(r->limbs != e->limbs);
-    SSF_REQUIRE(r->limbs != ctx->mod.limbs);
+    SSF_REQUIRE(rOut->limbs != e->limbs);
+    SSF_REQUIRE(rOut->limbs != ctx->mod.limbs);
 
     /* Wire up the table and working descriptors over the caller's storage. */
     for (w = 0u; w < SSF_BN_MODEXP_TBL_N; w++)
@@ -3990,7 +3993,7 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
     }
 
     /* Running value = Mont(1); picked is fully overwritten by each window's select. */
-    SSFBNCopy(r, &table[0]);
+    SSFBNCopy(rOut, &table[0]);
     picked.len = ctx->len;
 
     /* nWindows = ceil(max(e->len, ctx->len) * 32 / k); bits past e->len read as 0 */
@@ -4004,7 +4007,7 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
         /* Square k times. */
         for (k = 0u; k < SSF_BN_MODEXP_WIN_K; k++)
         {
-            SSFBNMontSquare(r, r, ctx);
+            SSFBNMontSquare(rOut, rOut, ctx);
         }
 
         /* Decode this window's k-bit value (MSB first). */
@@ -4020,11 +4023,11 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
         _SSFBNModExpSelect(picked.limbs, store, cap, ctx->len, w);
 
         /* r = r * picked (= aM^w). */
-        SSFBNMontMul(r, r, &picked, ctx);
+        SSFBNMontMul(rOut, rOut, &picked, ctx);
     }
 
     /* Convert the running value out of Montgomery form, in place. */
-    SSFBNMontConvertOut(r, r, ctx);
+    SSFBNMontConvertOut(rOut, rOut, ctx);
 
     /* Zeroize secret material. Not r, which now holds the answer. */
     SSFBNZeroize(&picked);
@@ -4037,12 +4040,12 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
 /* --------------------------------------------------------------------------------------------- */
 /* r = a^e mod m. Constant-time fixed-window via SSFBNModExpMont.                                */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModExp(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m)
+void SSFBNModExp(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m)
 {
     SSFBNMONT_DEFINE(mont, SSF_BN_MAX_MOD_LIMBS); /* a modulus is at most this wide */
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(e != NULL);
@@ -4050,29 +4053,29 @@ void SSFBNModExp(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(m->limbs != NULL);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
 
     SSFBNMontInit(&mont, m);
-    SSFBNModExpMont(r, a, e, &mont);
+    SSFBNModExpMont(rOut, a, e, &mont);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = a^e mod m using precomputed Montgomery context; constant-time fixed-window.               */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModExpMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx)
+void SSFBNModExpMont(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx)
 {
     /* Residues only -- never the 2N raw-mul intermediate. See ssfbn.md "MAX_MOD_LIMBS". */
     SSFBNLimb_t store[(SSF_BN_MODEXP_TBL_N + 2u) * SSF_BN_MAX_MOD_LIMBS] = {0u};
     SSFBN_t res;
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(e != NULL);
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->len <= SSF_BN_MAX_MOD_LIMBS);
-    SSF_REQUIRE(r->limbs != NULL);
-    SSF_REQUIRE(ctx->len <= r->cap);
+    SSF_REQUIRE(rOut->limbs != NULL);
+    SSF_REQUIRE(ctx->len <= rOut->cap);
 
     /* The core keeps its running value in its result, which may then be neither e nor the  */
     /* modulus. Here r may be either, as it always could: the core gets a result of its own */
@@ -4081,7 +4084,7 @@ void SSFBNModExpMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN
     res.len = 0u;
     res.cap = SSF_BN_MAX_MOD_LIMBS;
     _SSFBNModExpMontCore(&res, a, e, ctx, store, SSF_BN_MAX_MOD_LIMBS);
-    SSFBNCopy(r, &res);
+    SSFBNCopy(rOut, &res);
     SSFBNZeroize(&res);
     _SSF_BN_SCRUB_HOOK(store, sizeof(store));
 }
@@ -4089,14 +4092,14 @@ void SSFBNModExpMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN
 /* --------------------------------------------------------------------------------------------- */
 /* r = a^e mod m for m of at most SSF_BN_HALF_MOD_LIMBS limbs; constant-time fixed-window.       */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModExpHalf(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m)
+void SSFBNModExpHalf(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m)
 {
     SSFBNLimb_t rrL[SSF_BN_HALF_MOD_LIMBS];
     SSFBNMont_t mont;
     SSFBNLimb_t store[(SSF_BN_MODEXP_TBL_N + 1u) * SSF_BN_HALF_MOD_LIMBS] = {0u};
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(e != NULL);
@@ -4104,7 +4107,7 @@ void SSFBNModExpHalf(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(m->limbs != NULL);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
     SSF_REQUIRE(m->len <= SSF_BN_HALF_MOD_LIMBS);
 
     /* The context's modulus is m itself, read where it lies (SSFBNMontInit takes a modulus */
@@ -4120,7 +4123,7 @@ void SSFBNModExpHalf(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN
     mont.len = 0u;
     SSFBNMontInit(&mont, m);
 
-    _SSFBNModExpMontCore(r, a, e, &mont, store, SSF_BN_HALF_MOD_LIMBS);
+    _SSFBNModExpMontCore(rOut, a, e, &mont, store, SSF_BN_HALF_MOD_LIMBS);
     _SSF_BN_SCRUB_HOOK(store, sizeof(store));
 
     /* The context holds R^2 mod m (m an RSA prime): wipe it too */
@@ -4131,25 +4134,25 @@ void SSFBNModExpHalf(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN
 /* --------------------------------------------------------------------------------------------- */
 /* Variable-time r = a^e mod m; PUBLIC-EXPONENT USE ONLY (see ssfbn.md).                         */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModExpPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m)
+void SSFBNModExpPub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m)
 {
     SSFBNMONT_DEFINE(mont, SSF_BN_MAX_MOD_LIMBS); /* a modulus is at most this wide */
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(e != NULL);
     SSF_REQUIRE(e->limbs != NULL);
-    SSF_REQUIRE(r != e);
+    SSF_REQUIRE(rOut != e);
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(m->limbs != NULL);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE(m->len <= r->cap);
+    SSF_REQUIRE(m->len <= rOut->cap);
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
 
     SSFBNMontInit(&mont, m);
-    SSFBNModExpMontPub(r, a, e, &mont);
+    SSFBNModExpMontPub(rOut, a, e, &mont);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4157,7 +4160,7 @@ void SSFBNModExpPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so its base buffer stays off SSFBNModExpMontPub's frame (the RSA verify path) */
 SSF_NOINLINE
-static void _SSFBNModExpMontPubAny(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
+static void _SSFBNModExpMontPubAny(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e,
                                    const SSFBNMont_t *ctx, uint32_t eBits)
 {
     SSFBN_DEFINE(aM, SSF_BN_MAX_MOD_LIMBS); /* a residue: at ctx->len, never above it */
@@ -4170,48 +4173,48 @@ static void _SSFBNModExpMontPubAny(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *
     SSFBNMontConvertIn(&aM, a, ctx);
 
     /* The top bit of e is set, so start from aM and process the remaining bits */
-    SSFBNCopy(r, &aM);
+    SSFBNCopy(rOut, &aM);
 
     /* Left-to-right square-and-multiply over bits eBits - 2 down to 0; leaks e's weight */
     for (i = eBits - 1u; i-- > 0u;)
     {
-        SSFBNMontSquare(r, r, ctx);
+        SSFBNMontSquare(rOut, rOut, ctx);
         /* Is bit i of e set? */
         if (SSFBNGetBit(e, i) != 0u)
         {
             /* Yes, multiply the running result by the base. */
-            SSFBNMontMul(r, r, &aM, ctx);
+            SSFBNMontMul(rOut, rOut, &aM, ctx);
         }
     }
 
-    SSFBNMontConvertOut(r, r, ctx);
+    SSFBNMontConvertOut(rOut, rOut, ctx);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Variable-time ModExp with precomputed Montgomery context. r may be a or &ctx->rr (which then  */
 /* no longer holds R^2); r must not be e or the context's modulus.                               */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx)
+void SSFBNModExpMontPub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx)
 {
     uint32_t eBits;
     uint32_t i;
     bool lastOnly;
 
-    _SSF_BN_COUNT(_SSFBNFullWidthCalls);
+    _SSF_BN_COUNT(_ssfbnFullWidthCalls);
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(e != NULL);
     SSF_REQUIRE(e->limbs != NULL);
-    SSF_REQUIRE(r != e);
+    SSF_REQUIRE(rOut != e);
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->mod.limbs != NULL);
     SSF_REQUIRE(ctx->rr.limbs != NULL);
-    SSF_REQUIRE(r->limbs != ctx->mod.limbs);
+    SSF_REQUIRE(rOut->limbs != ctx->mod.limbs);
     SSF_REQUIRE(ctx->len >= 1u);
-    SSF_REQUIRE(ctx->len <= r->cap);
+    SSF_REQUIRE(ctx->len <= rOut->cap);
     SSF_REQUIRE(ctx->len <= SSF_BN_MAX_MOD_LIMBS);
 
     eBits = SSFBNBitLen(e);
@@ -4220,13 +4223,13 @@ void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SS
     if (eBits == 0u)
     {
         /* Yes, a^0 mod m = 1 mod m, which matches SSFBNModExpMont. */
-        SSFBNSetOne(r, ctx->len);
+        SSFBNSetOne(rOut, ctx->len);
 
         /* Is the modulus 1? (public value) */
         if (SSFBNCmpUint32(&ctx->mod, 1u) == 0)
         {
             /* Yes, everything is 0 mod 1. */
-            SSFBNSetZero(r, ctx->len);
+            SSFBNSetZero(rOut, ctx->len);
         }
         return;
     }
@@ -4235,8 +4238,8 @@ void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SS
 
     /* Is e = 2^k + 1 (3, 17, 65537: the top bit and bit 0 its only set bits), with r apart */
     /* from a and a at the modulus length? (e, the lengths and the aliasing are public)     */
-    lastOnly = (eBits >= 2u) && (SSFBNGetBit(e, 0u) != 0u) && (r != a) &&
-               (r->limbs != a->limbs) && (a->len == ctx->len);
+    lastOnly = (eBits >= 2u) && (SSFBNGetBit(e, 0u) != 0u) && (rOut != a) &&
+               (rOut->limbs != a->limbs) && (a->len == ctx->len);
     for (i = 1u; lastOnly && ((i + 1u) < eBits); i++)
     {
         if (SSFBNGetBit(e, i) != 0u) lastOnly = false;
@@ -4245,90 +4248,90 @@ void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SS
     {
         /* Yes, the only multiply is the last one, and a stays intact for it. r = a * R: */
         /* R^2 is read as an operand before r is written, so r may be &ctx->rr.           */
-        SSFBNMontMul(r, a, &ctx->rr, ctx);
+        SSFBNMontMul(rOut, a, &ctx->rr, ctx);
 
         /* k squarings: r = a^(2^k) * R */
         for (i = eBits - 1u; i-- > 0u;)
         {
-            SSFBNMontSquare(r, r, ctx);
+            SSFBNMontSquare(rOut, rOut, ctx);
         }
 
         /* Multiply by a itself, not a * R: (a^(2^k) * R) * a * R^-1 = a^e, already out of */
         /* Montgomery form. Exact, as r < m.                                               */
-        SSFBNMontMul(r, r, a, ctx);
+        SSFBNMontMul(rOut, rOut, a, ctx);
         return;
     }
 
     /* No, the general method */
-    _SSFBNModExpMontPubAny(r, a, e, ctx, eBits);
+    _SSFBNModExpMontPubAny(rOut, a, e, ctx, eBits);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Constant-time conditional swap of a and b's limbs when swap != 0.                             */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNCondSwap(SSFBN_t *a, SSFBN_t *b, SSFBNLimb_t swap)
+void SSFBNCondSwap(SSFBN_t *aInOut, SSFBN_t *bInOut, SSFBNLimb_t swap)
 {
     SSFBNLimb_t mask;
     uint16_t i;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
-    SSF_REQUIRE(b != NULL);
-    SSF_REQUIRE(b->limbs != NULL);
-    SSF_REQUIRE(a->len == b->len);
+    SSF_REQUIRE(aInOut != NULL);
+    SSF_REQUIRE(aInOut->limbs != NULL);
+    SSF_REQUIRE(bInOut != NULL);
+    SSF_REQUIRE(bInOut->limbs != NULL);
+    SSF_REQUIRE(aInOut->len == bInOut->len);
 
     mask = (SSFBNLimb_t)(0u - SSFCryptCTNonZero(swap));
     SSF_CT_VALUE_BARRIER(mask);
 
-    for (i = 0; i < a->len; i++)
+    for (i = 0; i < aInOut->len; i++)
     {
-        SSFBNLimb_t diff = (a->limbs[i] ^ b->limbs[i]) & mask;
-        a->limbs[i] ^= diff;
-        b->limbs[i] ^= diff;
+        SSFBNLimb_t diff = (aInOut->limbs[i] ^ bInOut->limbs[i]) & mask;
+        aInOut->limbs[i] ^= diff;
+        bInOut->limbs[i] ^= diff;
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Constant-time conditional copy of src into dst when sel != 0.                                 */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNCondCopy(SSFBN_t *dst, const SSFBN_t *src, SSFBNLimb_t sel)
+void SSFBNCondCopy(SSFBN_t *dstInOut, const SSFBN_t *src, SSFBNLimb_t sel)
 {
     SSFBNLimb_t mask;
     uint16_t i;
 
-    SSF_REQUIRE(dst != NULL);
-    SSF_REQUIRE(dst->limbs != NULL);
+    SSF_REQUIRE(dstInOut != NULL);
+    SSF_REQUIRE(dstInOut->limbs != NULL);
     SSF_REQUIRE(src != NULL);
     SSF_REQUIRE(src->limbs != NULL);
-    SSF_REQUIRE(dst->len == src->len);
+    SSF_REQUIRE(dstInOut->len == src->len);
 
     mask = (SSFBNLimb_t)(0u - SSFCryptCTNonZero(sel));
     SSF_CT_VALUE_BARRIER(mask);
 
-    for (i = 0; i < dst->len; i++)
+    for (i = 0; i < dstInOut->len; i++)
     {
-        dst->limbs[i] = (src->limbs[i] & mask) | (dst->limbs[i] & ~mask);
+        dstInOut->limbs[i] = (src->limbs[i] & mask) | (dstInOut->limbs[i] & ~mask);
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Zeroes a's limb storage (cap limbs) and clears len; volatile defeats dead-store elision.      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNZeroize(SSFBN_t *a)
+void SSFBNZeroize(SSFBN_t *aOut)
 {
     volatile SSFBNLimb_t *p;
     uint16_t i;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(aOut->limbs != NULL);
 
     /* Volatile write defeats dead-store elimination; struct fields stay so a remains usable. */
-    p = (volatile SSFBNLimb_t *)a->limbs;
-    for (i = 0; i < a->cap; i++)
+    p = (volatile SSFBNLimb_t *)aOut->limbs;
+    for (i = 0; i < aOut->cap; i++)
     {
         p[i] = 0u;
     }
-    a->len = 0;
+    aOut->len = 0;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4408,7 +4411,7 @@ static bool _SSFBNTrialDivPass(const SSFBN_t *p)
         /* Does the next small prime divide p? The remainder is constant time, so an accepted */
         /* candidate (p or q: it runs all 254) leaks nothing; the early exit is taken only by  */
         /* rejected candidates, which are discarded (each attempt draws a fresh one)          */
-        d += 2u * (uint32_t)_ssfBNSmallPrimeHalfGaps[i];
+        d += 2u * (uint32_t)_SSFBNSmallPrimeHalfGaps[i];
         if (SSFBNModSmallCT(p, d) == 0u)
         {
             /* Yes, fail */
@@ -4433,21 +4436,21 @@ bool _SSFBNTrialDivPassTest(const SSFBN_t *p)
 /* --------------------------------------------------------------------------------------------- */
 /* Fills numLimbs of a with random bytes from prng; sets a->len = numLimbs.                      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFBNRandom(SSFBN_t *a, uint16_t numLimbs, SSFPRNGContext_t *prng)
+void SSFBNRandom(SSFBN_t *aOut, uint16_t numLimbs, SSFPRNGContext_t *prngInOut)
 {
     size_t byteLen;
     size_t generated;
     uint8_t *buf;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(aOut->limbs != NULL);
     SSF_REQUIRE(numLimbs >= 1u);
-    SSF_REQUIRE(numLimbs <= a->cap);
-    SSF_REQUIRE(prng != NULL);
+    SSF_REQUIRE(numLimbs <= aOut->cap);
+    SSF_REQUIRE(prngInOut != NULL);
 
     /* Fill the limb storage as a byte stream, chunked by SSF_PRNG_RANDOM_MAX_SIZE per call. */
     byteLen = (size_t)numLimbs * sizeof(SSFBNLimb_t);
-    buf = (uint8_t *)a->limbs;
+    buf = (uint8_t *)aOut->limbs;
     generated = 0;
     while (generated < byteLen)
     {
@@ -4459,16 +4462,16 @@ void SSFBNRandom(SSFBN_t *a, uint16_t numLimbs, SSFPRNGContext_t *prng)
             /* Yes, clamp to the max. Subsequent iterations cover the rest. */
             chunk = SSF_PRNG_RANDOM_MAX_SIZE;
         }
-        SSFPRNGGetRandom(prng, &buf[generated], chunk);
+        SSFPRNGGetRandom(prngInOut, &buf[generated], chunk);
         generated += chunk;
     }
-    a->len = numLimbs;
+    aOut->len = numLimbs;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* If a uniform random a in [0, bound) is drawn within the retry cap returns true, else false.   */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNRandomBelow(SSFBN_t *a, const SSFBN_t *bound, SSFPRNGContext_t *prng)
+bool SSFBNRandomBelow(SSFBN_t *aOut, const SSFBN_t *bound, SSFPRNGContext_t *prngInOut)
 {
     uint32_t bitLen;
     uint16_t topLimb;
@@ -4476,13 +4479,13 @@ bool SSFBNRandomBelow(SSFBN_t *a, const SSFBN_t *bound, SSFPRNGContext_t *prng)
     SSFBNLimb_t topMask;
     uint16_t attempts;
 
-    SSF_REQUIRE(a != NULL);
-    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(aOut->limbs != NULL);
     SSF_REQUIRE(bound != NULL);
     SSF_REQUIRE(bound->limbs != NULL);
     SSF_REQUIRE(bound->len >= 1u);
-    SSF_REQUIRE(bound->len <= a->cap);
-    SSF_REQUIRE(prng != NULL);
+    SSF_REQUIRE(bound->len <= aOut->cap);
+    SSF_REQUIRE(prngInOut != NULL);
     SSF_REQUIRE(SSFBNIsZero(bound) == false);
 
     bitLen = SSFBNBitLen(bound);
@@ -4505,17 +4508,17 @@ bool SSFBNRandomBelow(SSFBN_t *a, const SSFBN_t *bound, SSFPRNGContext_t *prng)
     {
         uint16_t i;
 
-        SSFBNRandom(a, bound->len, prng);
+        SSFBNRandom(aOut, bound->len, prngInOut);
 
         /* Zero limbs above topLimb (SSFBNRandom filled bound->len, so only those need clearing). */
         for (i = (uint16_t)(topLimb + 1u); i < bound->len; i++)
         {
-            a->limbs[i] = 0u;
+            aOut->limbs[i] = 0u;
         }
-        a->limbs[topLimb] &= topMask;
+        aOut->limbs[topLimb] &= topMask;
 
         /* Is the draw within the target range? */
-        if (SSFBNCmp(a, bound) < 0)
+        if (SSFBNCmp(aOut, bound) < 0)
         {
             /* Yes, accept. */
             return true;
@@ -4549,8 +4552,8 @@ static uint32_t _SSFBNEqMask(const SSFBN_t *a, const SSFBN_t *b)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the round passes: xM = Mont(a^d), with n - 1 = 2^s * d (see the caller).      */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFBNMRRoundPasses(SSFBN_t *x, const SSFBN_t *mOne, const SSFBN_t *mNm1, uint32_t s,
-                                const SSFBNMont_t *mont)
+static bool _SSFBNMRRoundPasses(SSFBN_t *xInOut, const SSFBN_t *mOne, const SSFBN_t *mNm1,
+                                uint32_t s, const SSFBNMont_t *mont)
 {
     uint32_t r;
     bool cont;
@@ -4561,33 +4564,33 @@ static bool _SSFBNMRRoundPasses(SSFBN_t *x, const SSFBN_t *mOne, const SSFBN_t *
     if (s <= _SSF_BN_MR_CT_SQUARINGS)
     {
         /* Yes, square a fixed 63 times; the comparisons count only while j < s */
-        uint32_t pass = _SSFBNEqMask(x, mOne) | _SSFBNEqMask(x, mNm1);
+        uint32_t pass = _SSFBNEqMask(xInOut, mOne) | _SSFBNEqMask(xInOut, mNm1);
 
         for (r = 1u; r < _SSF_BN_MR_CT_SQUARINGS; r++)
         {
             uint32_t live = 0u - SSFCryptCTLt(r, s);
 
             SSF_CT_VALUE_BARRIER(live);
-            SSFBNMontSquare(x, x, mont);
-            pass |= live & _SSFBNEqMask(x, mNm1);
+            SSFBNMontSquare(xInOut, xInOut, mont);
+            pass |= live & _SSFBNEqMask(xInOut, mNm1);
         }
         cont = (pass != 0u);
     }
     else
     {
         /* No, exact variable-time loop: s - 1 squarings, stopping at n - 1 or 1 */
-        cont = (_SSFBNEqMask(x, mOne) | _SSFBNEqMask(x, mNm1)) != 0u;
+        cont = (_SSFBNEqMask(xInOut, mOne) | _SSFBNEqMask(xInOut, mNm1)) != 0u;
         for (r = 1u; (r < s) && (cont == false); r++)
         {
-            SSFBNMontSquare(x, x, mont);
+            SSFBNMontSquare(xInOut, xInOut, mont);
             /* Did squaring hit n - 1? */
-            if (_SSFBNEqMask(x, mNm1) != 0u)
+            if (_SSFBNEqMask(xInOut, mNm1) != 0u)
             {
                 /* Yes, witness inconclusive. */
                 cont = true;
             }
             /* Did squaring reach 1 without first passing through n - 1? */
-            else if (_SSFBNEqMask(x, mOne) != 0u)
+            else if (_SSFBNEqMask(xInOut, mOne) != 0u)
             {
                 /* Yes, definitive composite via non-trivial sqrt(1). */
                 break;
@@ -4608,7 +4611,7 @@ static bool _SSFBNMRRoundPasses(SSFBN_t *x, const SSFBN_t *mOne, const SSFBN_t *
 /* --------------------------------------------------------------------------------------------- */
 /* Miller-Rabin over the caller's zeroed work storage: true if n passes every round.             */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng,
+static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prngInOut,
                                   bool base2, SSFBNLimb_t *work, uint16_t cap)
 {
     SSFBN_t d;
@@ -4627,7 +4630,7 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
     SSF_REQUIRE(work != NULL);
     SSF_REQUIRE(cap <= SSF_BN_MAX_MOD_LIMBS);
     SSF_REQUIRE(n->len <= cap);
-    SSF_REQUIRE(prng != NULL);
+    SSF_REQUIRE(prngInOut != NULL);
 
     /* Wire the working values over the caller's storage, cap limbs each. The context's modulus */
     /* is the candidate itself (SSFBNMontInit takes a modulus already in place); it is read     */
@@ -4698,7 +4701,7 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
         {
             /* Yes, reject before the random rounds. */
 #if SSF_CONFIG_BN_UNIT_TEST == 1
-            _SSFBNB2Rejects++;
+            _ssfbnB2Rejects++;
 #endif
             goto cleanup;
         }
@@ -4713,7 +4716,7 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
 
             for (attempts = 0; attempts < 100u; attempts++)
             {
-                SSFBNRandom(&x, n->len, prng);
+                SSFBNRandom(&x, n->len, prngInOut);
 
                 /* Mask candidate to bitLen(n)-1 bits; clear limbs above topLimb. */
                 {
@@ -4743,8 +4746,8 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
             /* Take 1 back: the witness is the draw + 2, in [2, n-2]. */
             (void)SSFBNSubUint32(&x, &x, 1u);
 #if SSF_CONFIG_BN_UNIT_TEST == 1
-            if (x.limbs[0] < _SSFBNMRWitnessMin) _SSFBNMRWitnessMin = x.limbs[0];
-            if (x.limbs[0] > _SSFBNMRWitnessMax) _SSFBNMRWitnessMax = x.limbs[0];
+            if (x.limbs[0] < _ssfbnMRWitnessMin) _ssfbnMRWitnessMin = x.limbs[0];
+            if (x.limbs[0] > _ssfbnMRWitnessMax) _ssfbnMRWitnessMax = x.limbs[0];
 #endif
         }
 
@@ -4784,34 +4787,34 @@ cleanup:
 /* --------------------------------------------------------------------------------------------- */
 /* If n passes all rounds of Miller-Rabin then returns true (n is probably prime), else false.   */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng)
+bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prngInOut)
 {
     SSFBNLimb_t work[_SSF_BN_MR_WORK_LIMBS(SSF_BN_MAX_MOD_LIMBS)] = {0u};
 
     SSF_REQUIRE(n != NULL);
-    SSF_REQUIRE(prng != NULL);
+    SSF_REQUIRE(prngInOut != NULL);
 
-    return _SSFBNMillerRabinCore(n, rounds, prng, false, work, SSF_BN_MAX_MOD_LIMBS);
+    return _SSFBNMillerRabinCore(n, rounds, prngInOut, false, work, SSF_BN_MAX_MOD_LIMBS);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Test entry: SSFBNGenPrime's primality test (base-2 pretest, then the random-base rounds).     */
 /* --------------------------------------------------------------------------------------------- */
-bool _SSFBNIsProbablePrimeB2(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng)
+bool _SSFBNIsProbablePrimeB2(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prngInOut)
 {
     SSFBNLimb_t work[_SSF_BN_MR_WORK_LIMBS(SSF_BN_MAX_MOD_LIMBS)] = {0u};
 
     SSF_REQUIRE(n != NULL);
-    SSF_REQUIRE(prng != NULL);
+    SSF_REQUIRE(prngInOut != NULL);
 
-    return _SSFBNMillerRabinCore(n, rounds, prng, true, work, SSF_BN_MAX_MOD_LIMBS);
+    return _SSFBNMillerRabinCore(n, rounds, prngInOut, true, work, SSF_BN_MAX_MOD_LIMBS);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Prime search over the caller's zeroed Miller-Rabin work storage for candidates of cap limbs.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFBNGenPrimeCore(SSFBN_t *p, uint16_t bitLen, uint16_t rounds,
-                               SSFPRNGContext_t *prng, SSFBNLimb_t *work, uint16_t cap)
+                               SSFPRNGContext_t *prngInOut, SSFBNLimb_t *work, uint16_t cap)
 {
     uint16_t limbs;
     uint16_t topBit;
@@ -4823,7 +4826,7 @@ static bool _SSFBNGenPrimeCore(SSFBN_t *p, uint16_t bitLen, uint16_t rounds,
     SSF_REQUIRE(bitLen >= 16u);
     SSF_REQUIRE(bitLen <= (SSF_BN_CONFIG_MAX_BITS / 2u));
     SSF_REQUIRE(bitLen <= ((uint32_t)cap * SSF_BN_LIMB_BITS));
-    SSF_REQUIRE(prng != NULL);
+    SSF_REQUIRE(prngInOut != NULL);
     SSF_REQUIRE(work != NULL);
 
     limbs = (uint16_t)SSF_BN_BITS_TO_LIMBS(bitLen);
@@ -4834,7 +4837,7 @@ static bool _SSFBNGenPrimeCore(SSFBN_t *p, uint16_t bitLen, uint16_t rounds,
     for (attempts = 0; attempts < 50000u; attempts++)
     {
         /* Draw the candidate straight into p, keep bitLen bits, force the top two and the low */
-        SSFBNRandom(p, limbs, prng);
+        SSFBNRandom(p, limbs, prngInOut);
 
         /* Does bitLen end inside the top limb? */
         if ((bitLen % SSF_BN_LIMB_BITS) != 0u)
@@ -4852,13 +4855,13 @@ static bool _SSFBNGenPrimeCore(SSFBN_t *p, uint16_t bitLen, uint16_t rounds,
         {
             /* Yes, try the next candidate */
 #if SSF_CONFIG_BN_UNIT_TEST == 1
-            _SSFBNTrialDivRejects++;
+            _ssfbnTrialDivRejects++;
 #endif
             continue;
         }
 
         /* Is the candidate a probable prime (base-2 pretest, then the random-base rounds)? */
-        if (_SSFBNMillerRabinCore(p, rounds, prng, true, work, cap))
+        if (_SSFBNMillerRabinCore(p, rounds, prngInOut, true, work, cap))
         {
             /* Yes, accept */
             return true;
@@ -4874,14 +4877,15 @@ static bool _SSFBNGenPrimeCore(SSFBN_t *p, uint16_t bitLen, uint16_t rounds,
 /* --------------------------------------------------------------------------------------------- */
 /* If a random bitLen-bit prime is found within the cap then writes p, returns true, else false. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng)
+bool SSFBNGenPrime(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,
+                   SSFPRNGContext_t *prngInOut)
 {
     SSFBNLimb_t work[_SSF_BN_MR_WORK_LIMBS(SSF_BN_MAX_MOD_LIMBS)] = {0u};
 
-    SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(prng != NULL);
+    SSF_REQUIRE(primeOut != NULL);
+    SSF_REQUIRE(prngInOut != NULL);
 
-    return _SSFBNGenPrimeCore(p, bitLen, rounds, prng, work, SSF_BN_MAX_MOD_LIMBS);
+    return _SSFBNGenPrimeCore(primeOut, bitLen, rounds, prngInOut, work, SSF_BN_MAX_MOD_LIMBS);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4889,13 +4893,14 @@ bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_
 /* Not inlined so LTO keeps its work storage off the caller's frame (RSA key generation's peak). */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
-bool SSFBNGenPrimeHalf(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng)
+bool SSFBNGenPrimeHalf(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,
+                       SSFPRNGContext_t *prngInOut)
 {
     SSFBNLimb_t work[_SSF_BN_MR_WORK_LIMBS(SSF_BN_HALF_MOD_LIMBS)] = {0u};
 
-    SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(prng != NULL);
+    SSF_REQUIRE(primeOut != NULL);
+    SSF_REQUIRE(prngInOut != NULL);
 
-    return _SSFBNGenPrimeCore(p, bitLen, rounds, prng, work, SSF_BN_HALF_MOD_LIMBS);
+    return _SSFBNGenPrimeCore(primeOut, bitLen, rounds, prngInOut, work, SSF_BN_HALF_MOD_LIMBS);
 }
 

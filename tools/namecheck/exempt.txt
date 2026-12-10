@@ -28,6 +28,11 @@
 # _crypto/ssfaesccm: RFC 3610 2 length-field size
 L _crypto/ssfaesccm.c  # RFC 3610 2
 
+# _crypto/ssfbn: operand b's end / comparison, not a Hungarian b (D3)
+bEnd _crypto/ssfbn.c  # end of operand b (D3)
+bLtM _crypto/ssfbn.c  # b < m for operand b (D3)
+bInOut _crypto/ssfbn.c  # operand b, written (SSFBNCondSwap) (D3)
+
 # _crypto/ssfx25519: RFC 7748 5 Montgomery ladder variables
 x_1 _crypto/ssfx25519.c  # RFC 7748 5
 x_2 _crypto/ssfx25519.c  # RFC 7748 5

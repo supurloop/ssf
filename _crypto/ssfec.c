@@ -80,7 +80,7 @@ static const SSFBNLimb_t _ssfECP256_n[8] = {
 };
 static const SSFECCurveParams_t _ssfECP256 =
 {
-    { (SSFBNLimb_t *)SSF_BN_NIST_P256_LIMBS, 8, 8 }, /* p: shared with ssfbn */
+    { (SSFBNLimb_t *)SSFBNNistP256Limbs, 8, 8 }, /* p: shared with ssfbn */
     { (SSFBNLimb_t *)_ssfECP256_a,  8, 8 },
     { (SSFBNLimb_t *)_ssfECP256_b,  8, 8 },
     { (SSFBNLimb_t *)_ssfECP256_gx, 8, 8 },
@@ -127,7 +127,7 @@ static const SSFBNLimb_t _ssfECP384_n[12] = {
 };
 static const SSFECCurveParams_t _ssfECP384 =
 {
-    { (SSFBNLimb_t *)SSF_BN_NIST_P384_LIMBS, 12, 12 }, /* p: shared with ssfbn */
+    { (SSFBNLimb_t *)SSFBNNistP384Limbs, 12, 12 }, /* p: shared with ssfbn */
     { (SSFBNLimb_t *)_ssfECP384_a,  12, 12 },
     { (SSFBNLimb_t *)_ssfECP384_b,  12, 12 },
     { (SSFBNLimb_t *)_ssfECP384_gx, 12, 12 },

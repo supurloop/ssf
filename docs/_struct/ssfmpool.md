@@ -65,7 +65,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFMPoolInit(pool, blocks, blockSize)`](#ssfmpoolinit) | Allocate the pool's blocks |
 | [`void SSFMPoolDeInit(pool)`](#ssfmpooldeinit) | Free the pool's blocks |
 | [`void *SSFMPoolAlloc(pool, size, owner)`](#ssfmpoolalloc) | Take a block |
-| [`void *SSFMPoolFree(pool, ptr)`](#ssfmpoolfree) | Return a block |
+| [`void *SSFMPoolFree(pool, mpool)`](#ssfmpoolfree) | Return a block |
 | [`uint32_t SSFMPoolBlockSize(pool)`](#ssfmpoolblocksize) | Block size |
 | [`uint32_t SSFMPoolSize(pool)`](#ssfmpoolsize) | Total blocks |
 | [`uint32_t SSFMPoolLen(pool)`](#ssfmpoollen) | Free blocks |
@@ -190,7 +190,7 @@ if (SSFMPoolIsEmpty(&pool) == false)
 ### [↑](#functions) [`void *SSFMPoolFree()`](#functions)
 
 ```c
-void *SSFMPoolFree(SSFMPool_t *pool, void *ptr);
+void *SSFMPoolFree(SSFMPool_t *pool, void *mpool);
 ```
 
 Checks the block's canary and returns the block to the pool.
@@ -198,7 +198,7 @@ Checks the block's canary and returns the block to the pool.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `pool` | in-out | [`SSFMPool_t *`](#type-ssfmpool-t) | Pool the block came from. Non-`NULL`. |
-| `ptr` | in | `void *` | Block from `SSFMPoolAlloc()` on this pool. Non-`NULL`. |
+| `mpool` | in | `void *` | Block from `SSFMPoolAlloc()` on this pool. Non-`NULL`. |
 
 **Returns:** `NULL`, so `ptr = SSFMPoolFree(&pool, ptr);` clears the pointer.
 

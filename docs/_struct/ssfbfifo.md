@@ -64,16 +64,16 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFBFifoInit(fifo, fifoSize, buffer, bufferSize)`](#ssfbfifoinit) | Initialize |
 | [`void SSFBFifoDeInit(fifo)`](#ssfbfifodeinit) | De-initialize |
 | [`void SSFBFifoPutByte(fifo, inByte)`](#ssfbfifoputbyte) | Put one byte |
-| [`bool SSFBFifoPeekByte(fifo, outByte)`](#ssfbfifopeekbyte) | Peek at the next byte |
-| [`bool SSFBFifoGetByte(fifo, outByte)`](#ssfbfifogetbyte) | Get one byte |
+| [`bool SSFBFifoPeekByte(fifo, byteOut)`](#ssfbfifopeekbyte) | Peek at the next byte |
+| [`bool SSFBFifoGetByte(fifo, byteOut)`](#ssfbfifogetbyte) | Get one byte |
 | [`bool SSFBFifoIsEmpty(fifo)`](#ssfbfifoisempty) | Is it empty? |
 | [`bool SSFBFifoIsFull(fifo)`](#ssfbfifoisfull) | Is it full? |
 | [`ssfbf_uint_t SSFBFifoSize(fifo)`](#ssfbfifosize) | Capacity |
 | [`ssfbf_uint_t SSFBFifoLen(fifo)`](#ssfbfifolen) | Bytes stored |
 | [`ssfbf_uint_t SSFBFifoUnused(fifo)`](#ssfbfifounused) | Bytes free |
 | [`void SSFBFifoPutBytes(fifo, inBytes, inBytesLen)`](#ssfbfifoputbytes) | Put several bytes¹ |
-| [`bool SSFBFifoPeekBytes(fifo, outBytes, outBytesSize, outBytesLen)`](#ssfbfifopeekbytes) | Peek at several bytes¹ |
-| [`bool SSFBFifoGetBytes(fifo, outBytes, outBytesSize, outBytesLen)`](#ssfbfifogetbytes) | Get several bytes¹ |
+| [`bool SSFBFifoPeekBytes(fifo, bytesOut, bytesSize, bytesLenOut)`](#ssfbfifopeekbytes) | Peek at several bytes¹ |
+| [`bool SSFBFifoGetBytes(fifo, bytesOut, bytesSize, bytesLenOut)`](#ssfbfifogetbytes) | Get several bytes¹ |
 | [`SSF_BFIFO_IS_EMPTY(fifo)`](#ssf-bfifo-is-empty) | Macro: is it empty? |
 | [`SSF_BFIFO_IS_FULL(fifo)`](#ssf-bfifo-is-full) | Macro: is it full? |
 | [`SSF_BFIFO_PUT_BYTE(fifo, b)`](#ssf-bfifo-put-byte) | Macro: put one byte |
@@ -199,7 +199,7 @@ if (SSFBFifoIsFull(&bf) == false)
 
 ```c
 bool SSFBFifoPeekByte(const SSFBFifo_t *fifo,
-                      uint8_t *outByte);
+                      uint8_t *byteOut);
 ```
 
 Reads the next byte without removing it.
@@ -207,7 +207,7 @@ Reads the next byte without removing it.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
-| `outByte` | out | `uint8_t *` | Next byte. Non-`NULL`. |
+| `byteOut` | out | `uint8_t *` | Next byte. Non-`NULL`. |
 
 **Returns:** `true` if a byte was read; `false` if empty.
 
@@ -236,7 +236,7 @@ if (SSFBFifoPeekByte(&bf, &b))
 
 ```c
 bool SSFBFifoGetByte(SSFBFifo_t *fifo,
-                     uint8_t *outByte);
+                     uint8_t *byteOut);
 ```
 
 Removes and returns the next byte.
@@ -244,7 +244,7 @@ Removes and returns the next byte.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
-| `outByte` | out | `uint8_t *` | Next byte. Non-`NULL`. |
+| `byteOut` | out | `uint8_t *` | Next byte. Non-`NULL`. |
 
 **Returns:** `true` if a byte was read; `false` if empty.
 
@@ -464,19 +464,19 @@ if (SSFBFifoUnused(&bf) >= sizeof(data))
 ```c
 /* Requires SSF_BFIFO_MULTI_BYTE_ENABLE == 1 */
 bool SSFBFifoPeekBytes(const SSFBFifo_t *fifo,
-                       uint8_t *outBytes,
-                       uint32_t outBytesSize,
-                       uint32_t *outBytesLen);
+                       uint8_t *bytesOut,
+                       uint32_t bytesSize,
+                       uint32_t *bytesLenOut);
 ```
 
-Copies up to `outBytesSize` bytes without removing them.
+Copies up to `bytesSize` bytes without removing them.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
-| `outBytes` | out | `uint8_t *` | Bytes. Non-`NULL`. |
-| `outBytesSize` | in | `uint32_t` | Size of `outBytes` |
-| `outBytesLen` | out | `uint32_t *` | Bytes copied. Non-`NULL`. |
+| `bytesOut` | out | `uint8_t *` | Bytes. Non-`NULL`. |
+| `bytesSize` | in | `uint32_t` | Size of `bytesOut` |
+| `bytesLenOut` | out | `uint32_t *` | Bytes copied. Non-`NULL`. |
 
 **Returns:** `true` if any byte was copied; `false` if empty.
 
@@ -508,19 +508,19 @@ if (SSFBFifoPeekBytes(&bf, out, sizeof(out), &outLen))
 ```c
 /* Requires SSF_BFIFO_MULTI_BYTE_ENABLE == 1 */
 bool SSFBFifoGetBytes(SSFBFifo_t *fifo,
-                      uint8_t *outBytes,
-                      uint32_t outBytesSize,
-                      uint32_t *outBytesLen);
+                      uint8_t *bytesOut,
+                      uint32_t bytesSize,
+                      uint32_t *bytesLenOut);
 ```
 
-Removes up to `outBytesSize` bytes.
+Removes up to `bytesSize` bytes.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
-| `outBytes` | out | `uint8_t *` | Bytes. Non-`NULL`. |
-| `outBytesSize` | in | `uint32_t` | Size of `outBytes` |
-| `outBytesLen` | out | `uint32_t *` | Bytes removed. Non-`NULL`. |
+| `bytesOut` | out | `uint8_t *` | Bytes. Non-`NULL`. |
+| `bytesSize` | in | `uint32_t` | Size of `bytesOut` |
+| `bytesLenOut` | out | `uint32_t *` | Bytes removed. Non-`NULL`. |
 
 **Returns:** `true` if any byte was removed; `false` if empty.
 

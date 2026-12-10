@@ -56,8 +56,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFLLInit(ll, maxSize)`](#ssfllinit) | Initialize a list |
 | [`void SSFLLDeInit(ll)`](#ssflldeinit) | De-initialize an empty list |
 | [`bool SSFLLIsInited(ll)`](#ssfllisinited) | Initialized? |
-| [`void SSFLLPutItem(ll, inItem, loc, locItem)`](#ssfllputitem) | Insert at head, tail or after an item |
-| [`bool SSFLLGetItem(ll, outItem, loc, locItem)`](#ssfllgetitem) | Remove from head, tail or a given item |
+| [`void SSFLLPutItem(ll, inItem, loc, locItemOpt)`](#ssfllputitem) | Insert at head, tail or after an item |
+| [`bool SSFLLGetItem(ll, itemOut, loc, locItemOpt)`](#ssfllgetitem) | Remove from head, tail or a given item |
 | [`bool SSFLLIsEmpty(ll)`](#ssfllisempty) | No items? |
 | [`bool SSFLLIsFull(ll)`](#ssfllisfull) | At `maxSize`? |
 | [`uint32_t SSFLLSize(ll)`](#ssfllsize) | `maxSize` |
@@ -178,7 +178,7 @@ SSFLLIsInited(&ll);   /* returns false */
 ### [↑](#functions) [`void SSFLLPutItem()`](#functions)
 
 ```c
-void SSFLLPutItem(SSFLL_t *ll, SSFLLItem_t *inItem, SSF_LL_LOC_t loc, SSFLLItem_t *locItem);
+void SSFLLPutItem(SSFLL_t *ll, SSFLLItem_t *inItem, SSF_LL_LOC_t loc, SSFLLItem_t *locItemOpt);
 ```
 
 Inserts `inItem`. The [macros](#convenience-macros) cover the common cases.
@@ -187,8 +187,8 @@ Inserts `inItem`. The [macros](#convenience-macros) cover the common cases.
 |-----------|-----------|------|-------------|
 | `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | List, not full. Non-`NULL`. |
 | `inItem` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | Item, not in a list. Non-`NULL`. |
-| `loc` | in | [`SSF_LL_LOC_t`](#type-ssf-ll-loc-t) | Head, tail, or after `locItem` |
-| `locItem` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | `SSF_LL_LOC_ITEM`: item in `ll` to insert after, or `NULL` for the head. Otherwise `NULL`. |
+| `loc` | in | [`SSF_LL_LOC_t`](#type-ssf-ll-loc-t) | Head, tail, or after `locItemOpt` |
+| `locItemOpt` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | `SSF_LL_LOC_ITEM`: item in `ll` to insert after, or `NULL` for the head. Otherwise `NULL`. |
 
 **Returns:** nothing.
 
@@ -215,17 +215,17 @@ SSFLLPutItem(&ll, (SSFLLItem_t *)&c, SSF_LL_LOC_ITEM,        /* list: a → c �
 ### [↑](#functions) [`bool SSFLLGetItem()`](#functions)
 
 ```c
-bool SSFLLGetItem(SSFLL_t *ll, SSFLLItem_t **outItem, SSF_LL_LOC_t loc, SSFLLItem_t *locItem);
+bool SSFLLGetItem(SSFLL_t *ll, SSFLLItem_t **itemOut, SSF_LL_LOC_t loc, SSFLLItem_t *locItemOpt);
 ```
 
-Removes an item and returns it in `*outItem`.
+Removes an item and returns it in `*itemOut`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
-| `outItem` | out | [`SSFLLItem_t **`](#type-ssfllitem-t) | Removed item. Non-`NULL`. |
-| `loc` | in | [`SSF_LL_LOC_t`](#type-ssf-ll-loc-t) | Head, tail, or `locItem` itself |
-| `locItem` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | `SSF_LL_LOC_ITEM`: item in `ll` to remove. Otherwise `NULL`. |
+| `itemOut` | out | [`SSFLLItem_t **`](#type-ssfllitem-t) | Removed item. Non-`NULL`. |
+| `loc` | in | [`SSF_LL_LOC_t`](#type-ssf-ll-loc-t) | Head, tail, or `locItemOpt` itself |
+| `locItemOpt` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | `SSF_LL_LOC_ITEM`: item in `ll` to remove. Otherwise `NULL`. |
 
 **Returns:** `false` if the list is empty.
 

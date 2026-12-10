@@ -96,31 +96,31 @@ void SSFBFifoPutByte(SSFBFifo_t *fifo, uint8_t inByte)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if there is a byte in fifo and updates outByte, else false; byte never removed.  */
+/* Returns true if there is a byte in fifo and updates byteOut, else false; byte never removed.  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBFifoPeekByte(const SSFBFifo_t *fifo, uint8_t *outByte)
+bool SSFBFifoPeekByte(const SSFBFifo_t *fifo, uint8_t *byteOut)
 {
     SSF_REQUIRE(fifo != NULL);
-    SSF_REQUIRE(outByte != NULL);
+    SSF_REQUIRE(byteOut != NULL);
     SSF_REQUIRE(fifo->magic == SSF_BFIFO_INIT_MAGIC);
 
     if (fifo->head == fifo->tail) return false;
-    *outByte = fifo->buffer[fifo->tail];
+    *byteOut = fifo->buffer[fifo->tail];
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if there is a byte in fifo and updates outByte, else false; byte always removed. */
+/* Returns true if there is a byte in fifo and updates byteOut, else false; byte always removed. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBFifoGetByte(SSFBFifo_t *fifo, uint8_t *outByte)
+bool SSFBFifoGetByte(SSFBFifo_t *fifo, uint8_t *byteOut)
 {
     SSF_REQUIRE(fifo != NULL);
-    SSF_REQUIRE(outByte != NULL);
+    SSF_REQUIRE(byteOut != NULL);
     SSF_REQUIRE(fifo->magic == SSF_BFIFO_INIT_MAGIC);
 
     if (fifo->head == fifo->tail) return false;
 
-    *outByte = fifo->buffer[fifo->tail];
+    *byteOut = fifo->buffer[fifo->tail];
     fifo->tail++;
 #if SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE == SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_POW2_MINUS1
     fifo->tail &= fifo->mask;
@@ -232,34 +232,34 @@ void SSFBFifoPutBytes(SSFBFifo_t *fifo, const uint8_t *inBytes, uint32_t inBytes
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if bytes avail, copy up to size to out, update len, else false; fifo not changed.*/
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBFifoPeekBytes(const SSFBFifo_t *fifo, uint8_t *outBytes, uint32_t outBytesSize,
-                       uint32_t *outBytesLen)
+bool SSFBFifoPeekBytes(const SSFBFifo_t *fifo, uint8_t *bytesOut, uint32_t bytesSize,
+                       uint32_t *bytesLenOut)
 {
     ssfbf_uint_t head;
     ssfbf_uint_t tail;
 
     SSF_REQUIRE(fifo != NULL);
-    SSF_REQUIRE(outBytes != NULL);
-    SSF_REQUIRE(outBytesLen != NULL);
+    SSF_REQUIRE(bytesOut != NULL);
+    SSF_REQUIRE(bytesLenOut != NULL);
     SSF_REQUIRE(fifo->magic == SSF_BFIFO_INIT_MAGIC);
 
     if (fifo->head == fifo->tail) return false;
 
     head = fifo->head;
     tail = fifo->tail;
-    *outBytesLen = 0;
-    while (outBytesSize && (head != tail))
+    *bytesLenOut = 0;
+    while (bytesSize && (head != tail))
     {
-        *outBytes = fifo->buffer[tail];
+        *bytesOut = fifo->buffer[tail];
         tail++;
 #if SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE == SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_POW2_MINUS1
         tail &= fifo->mask;
 #elif SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE == SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_ANY
         if (tail == fifo->size) tail = 0;
 #endif
-        outBytesSize--;
-        outBytes++;
-        (*outBytesLen)++;
+        bytesSize--;
+        bytesOut++;
+        (*bytesLenOut)++;
     }
     return true;
 }
@@ -267,29 +267,29 @@ bool SSFBFifoPeekBytes(const SSFBFifo_t *fifo, uint8_t *outBytes, uint32_t outBy
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if bytes avail, removes up to size into out, updates len, else false.            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBFifoGetBytes(SSFBFifo_t *fifo, uint8_t *outBytes, uint32_t outBytesSize,
-                      uint32_t *outBytesLen)
+bool SSFBFifoGetBytes(SSFBFifo_t *fifo, uint8_t *bytesOut, uint32_t bytesSize,
+                      uint32_t *bytesLenOut)
 {
     SSF_REQUIRE(fifo != NULL);
-    SSF_REQUIRE(outBytes != NULL);
-    SSF_REQUIRE(outBytesLen != NULL);
+    SSF_REQUIRE(bytesOut != NULL);
+    SSF_REQUIRE(bytesLenOut != NULL);
     SSF_REQUIRE(fifo->magic == SSF_BFIFO_INIT_MAGIC);
 
     if (fifo->head == fifo->tail) return false;
 
-    *outBytesLen = 0;
-    while (outBytesSize && (fifo->head != fifo->tail))
+    *bytesLenOut = 0;
+    while (bytesSize && (fifo->head != fifo->tail))
     {
-        *outBytes = fifo->buffer[fifo->tail];
+        *bytesOut = fifo->buffer[fifo->tail];
         fifo->tail++;
 #if SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE == SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_POW2_MINUS1
         fifo->tail &= fifo->mask;
 #elif SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE == SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_ANY
         if (fifo->tail == fifo->size) fifo->tail = 0;
 #endif
-        outBytesSize--;
-        outBytes++;
-        (*outBytesLen)++;
+        bytesSize--;
+        bytesOut++;
+        (*bytesLenOut)++;
     }
     return true;
 }

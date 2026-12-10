@@ -286,14 +286,14 @@ void SSFHeapInit(SSFHeapHandle_t *handleOut, uint8_t *heapMem, uint32_t heapMemS
 /* --------------------------------------------------------------------------------------------- */
 /* Deinitializes a heap.                                                                         */
 /* --------------------------------------------------------------------------------------------- */
-void SSFHeapDeInit(SSFHeapHandle_t *handleOut, bool isZeroed)
+void SSFHeapDeInit(SSFHeapHandle_t *handleInOut, bool isZeroed)
 {
     void *memOut = NULL;
     SSFHeapPrivateHandle_t *ph;
 
-    SSF_REQUIRE(handleOut != NULL);
-    SSF_REQUIRE(*handleOut != NULL);
-    ph = *handleOut;
+    SSF_REQUIRE(handleInOut != NULL);
+    SSF_REQUIRE(*handleInOut != NULL);
+    ph = *handleInOut;
     SSF_ASSERT(ph->magic == SSF_HEAP_MAGIC);
 
     /* No memory may be still allocated by the heap on deinit */
@@ -306,20 +306,20 @@ void SSFHeapDeInit(SSFHeapHandle_t *handleOut, bool isZeroed)
     if (isZeroed) memset(ph->base, 0, ph->baseSize);
     else memset(ph, 0, sizeof(SSFHeapPrivateHandle_t));
 
-    *handleOut = NULL;
+    *handleInOut = NULL;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if heap allocation succeeds, else false.                                         */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHeapAlloc(SSFHeapHandle_t handle, void **memOut, uint32_t memSize, uint8_t mark,
+bool SSFHeapAlloc(SSFHeapHandle_t handle, void **heapMemOut, uint32_t size, uint8_t mark,
                   bool isZeroed)
 {
     SSFHeapBlock_t *hb;
     uint32_t blockMemory;
     uint32_t remainingLen;
     SSFHeapPrivateHandle_t *ph;
-    uint32_t requestedSize = memSize;
+    uint32_t requestedSize = size;
 
     SSF_REQUIRE(handle != NULL);
     ph = handle;
@@ -327,8 +327,8 @@ bool SSFHeapAlloc(SSFHeapHandle_t handle, void **memOut, uint32_t memSize, uint8
     SSF_HEAP_SYNC_ACQUIRE();
 #endif
     SSF_ASSERT(ph->magic == SSF_HEAP_MAGIC);
-    SSF_REQUIRE(memOut != NULL);
-    SSF_REQUIRE(*memOut == NULL);
+    SSF_REQUIRE(heapMemOut != NULL);
+    SSF_REQUIRE(*heapMemOut == NULL);
 
 
     ph->numTotalAllocRequests++;
@@ -336,8 +336,8 @@ bool SSFHeapAlloc(SSFHeapHandle_t handle, void **memOut, uint32_t memSize, uint8
     hb = (SSFHeapBlock_t *)(void *)ph->start;
 
     /* Adjust requested allocation to alignment size */
-    if (memSize == 0) memSize = 1;
-    SSF_HEAP_ALIGN_LEN(memSize);
+    if (size == 0) size = 1;
+    SSF_HEAP_ALIGN_LEN(size);
 
     while (true)
     {
@@ -354,11 +354,11 @@ bool SSFHeapAlloc(SSFHeapHandle_t handle, void **memOut, uint32_t memSize, uint8
             blockMemory = hb->len - sizeof(SSFHeapBlock_t);
 
             /* Is requested allocation an exact match to the block memory? */
-            if (memSize == blockMemory)
+            if (size == blockMemory)
             {
                 /* Yes, mark block as alloced and set memory ptr */
                 SSF_HEAP_SET_BLOCK(hb, hb->len, SSF_HEAP_BLOCK_ALLOCED, mark,
-                                   memSize - requestedSize);
+                                   size - requestedSize);
                 ph->allocatableLen -= hb->len;
                 SSF_ASSERT(ph->allocatableLen <= ph->len);
                 if (ph->minAllocatableLen >
@@ -366,10 +366,10 @@ bool SSFHeapAlloc(SSFHeapHandle_t handle, void **memOut, uint32_t memSize, uint8
 #if SSF_HEAP_SET_BLOCK_CHECK == 1
                 _SSFHeapCheckBlock(handle, hb);
 #endif
-                *memOut = SSF_HEAP_U8_CAST(hb) + sizeof(SSFHeapBlock_t);
+                *heapMemOut = SSF_HEAP_U8_CAST(hb) + sizeof(SSFHeapBlock_t);
 
                 /* Zero memory if requested */
-                if (isZeroed) memset(*memOut, 0, memSize);
+                if (isZeroed) memset(*heapMemOut, 0, size);
 
                 ph->numAllocRequests++;
 
@@ -380,17 +380,17 @@ bool SSFHeapAlloc(SSFHeapHandle_t handle, void **memOut, uint32_t memSize, uint8
             }
 
             /* Is requested allocation less than the block memory */
-            if (memSize < blockMemory)
+            if (size < blockMemory)
             {
                 /* Yes, save allocated memory pointer */
-                *memOut = SSF_HEAP_U8_CAST(hb) + sizeof(SSFHeapBlock_t);
+                *heapMemOut = SSF_HEAP_U8_CAST(hb) + sizeof(SSFHeapBlock_t);
 
                 /* Zero memory if requested */
-                if (isZeroed) memset(*memOut, 0, memSize);
+                if (isZeroed) memset(*heapMemOut, 0, size);
 
                 /* Mark block as allocated */
-                SSF_HEAP_SET_BLOCK(hb, memSize + sizeof(SSFHeapBlock_t), SSF_HEAP_BLOCK_ALLOCED,
-                                   mark, memSize - requestedSize);
+                SSF_HEAP_SET_BLOCK(hb, size + sizeof(SSFHeapBlock_t), SSF_HEAP_BLOCK_ALLOCED,
+                                   mark, size - requestedSize);
                 ph->allocatableLen -= hb->len;
                 SSF_ASSERT(ph->allocatableLen <= ph->len);
                 if (ph->minAllocatableLen >
@@ -400,7 +400,7 @@ bool SSFHeapAlloc(SSFHeapHandle_t handle, void **memOut, uint32_t memSize, uint8
 #endif
                 /* Advance to create a new available block */
                 hb = (SSFHeapBlock_t*)(void *)(SSF_HEAP_U8_CAST(hb) + hb->len);
-                SSF_HEAP_SET_BLOCK(hb, blockMemory - memSize, SSF_HEAP_BLOCK_UNALLOCED, ph->mark, 0);
+                SSF_HEAP_SET_BLOCK(hb, blockMemory - size, SSF_HEAP_BLOCK_UNALLOCED, ph->mark, 0);
 #if SSF_HEAP_SET_BLOCK_CHECK == 1
                 _SSFHeapCheckBlock(handle, hb);
 #endif
@@ -431,16 +431,16 @@ bool SSFHeapAlloc(SSFHeapHandle_t handle, void **memOut, uint32_t memSize, uint8
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if newMemSize allocation returned with data copied, else false.                  */
+/* Returns true if newSize allocation returned with data copied, else false.                  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHeapAllocResize(SSFHeapHandle_t handle, void** memOut, uint32_t newMemSize, uint8_t newMark,
-                        bool newIsZeroed)
+bool SSFHeapAllocResize(SSFHeapHandle_t handle, void** heapMemInOut, uint32_t newSize,
+                        uint8_t newMark, bool newIsZeroed)
 {
     SSFHeapPrivateHandle_t *ph;
     SSFHeapBlock_t *hb;
     uint32_t blockMemory;
     void *newMem = NULL;
-    uint32_t newRequestedSize = newMemSize;
+    uint32_t newRequestedSize = newSize;
 
     SSF_REQUIRE(handle != NULL);
     ph = handle;
@@ -448,24 +448,24 @@ bool SSFHeapAllocResize(SSFHeapHandle_t handle, void** memOut, uint32_t newMemSi
     SSF_HEAP_SYNC_ACQUIRE();
 #endif
     SSF_ASSERT(ph->magic == SSF_HEAP_MAGIC);
-    SSF_REQUIRE(memOut != NULL);
+    SSF_REQUIRE(heapMemInOut != NULL);
 
     /* Adjust requested allocation to alignment size */
-    if (newMemSize == 0) newMemSize = 1;
-    SSF_HEAP_ALIGN_LEN(newMemSize);
+    if (newSize == 0) newSize = 1;
+    SSF_HEAP_ALIGN_LEN(newSize);
 
     /* New allocation? */
-    if (*memOut == NULL)
+    if (*heapMemInOut == NULL)
     /* Yes, just alloc the requested block with new mark */
     {
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
         SSF_HEAP_SYNC_RELEASE();
 #endif
-        return SSFHeapAlloc(handle, memOut, newMemSize, newMark, newIsZeroed);
+        return SSFHeapAlloc(handle, heapMemInOut, newSize, newMark, newIsZeroed);
     }
 
     /* No, get block pointer and check for integrity */
-    hb = (SSFHeapBlock_t*)(void *)(SSF_HEAP_U8_CAST(*memOut) - sizeof(SSFHeapBlock_t));
+    hb = (SSFHeapBlock_t*)(void *)(SSF_HEAP_U8_CAST(*heapMemInOut) - sizeof(SSFHeapBlock_t));
     _SSFHeapCheckBlock(handle, hb);
     blockMemory = hb->len - sizeof(SSFHeapBlock_t);
 
@@ -473,15 +473,15 @@ bool SSFHeapAllocResize(SSFHeapHandle_t handle, void** memOut, uint32_t newMemSi
     if (newIsZeroed)
     {
         /* Yes, make sure spare bytes are cleared properly */
-        memset(SSF_HEAP_U8_CAST(*memOut) + blockMemory - hb->spareLen, 0, hb->spareLen);
+        memset(SSF_HEAP_U8_CAST(*heapMemInOut) + blockMemory - hb->spareLen, 0, hb->spareLen);
     }
 
     /* Requested size same as current size? */
-    if (newMemSize == blockMemory)
+    if (newSize == blockMemory)
     {
         /* Yes, just return same memory with new mark */
         SSF_HEAP_SET_BLOCK(hb, hb->len, SSF_HEAP_BLOCK_ALLOCED, newMark,
-                           newMemSize - newRequestedSize);
+                           newSize - newRequestedSize);
 #if SSF_HEAP_SET_BLOCK_CHECK == 1
         _SSFHeapCheckBlock(handle, hb);
 #endif
@@ -503,18 +503,18 @@ bool SSFHeapAllocResize(SSFHeapHandle_t handle, void** memOut, uint32_t newMemSi
     }
 
     /* Yes, copy existing data from old memory to new memory */
-    memcpy(newMem, *memOut, SSF_MIN(newMemSize, blockMemory));
+    memcpy(newMem, *heapMemInOut, SSF_MIN(newSize, blockMemory));
 
     /* Free old memory and return new memory*/
-    SSFHeapFree(handle, memOut, NULL);
-    *memOut = newMem;
+    SSFHeapFree(handle, heapMemInOut, NULL);
+    *heapMemInOut = newMem;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Frees memory from a heap.                                                                     */
 /* --------------------------------------------------------------------------------------------- */
-void SSFHeapDealloc(SSFHeapHandle_t handle, void **heapMemOut, uint8_t *markOutOpt, bool isZeroed)
+void SSFHeapDealloc(SSFHeapHandle_t handle, void **heapMemInOut, uint8_t *markOutOpt, bool isZeroed)
 {
     SSFHeapPrivateHandle_t *ph;
     SSFHeapBlock_t *hb;
@@ -525,11 +525,11 @@ void SSFHeapDealloc(SSFHeapHandle_t handle, void **heapMemOut, uint8_t *markOutO
     SSF_HEAP_SYNC_ACQUIRE();
 #endif
     SSF_ASSERT(ph->magic == SSF_HEAP_MAGIC);
-    SSF_REQUIRE(heapMemOut != NULL);
-    SSF_REQUIRE(*heapMemOut != NULL);
+    SSF_REQUIRE(heapMemInOut != NULL);
+    SSF_REQUIRE(*heapMemInOut != NULL);
 
     /* Get block pointer and check for integrity */
-    hb = (SSFHeapBlock_t*)(void *)(SSF_HEAP_U8_CAST(*heapMemOut) - sizeof(SSFHeapBlock_t));
+    hb = (SSFHeapBlock_t*)(void *)(SSF_HEAP_U8_CAST(*heapMemInOut) - sizeof(SSFHeapBlock_t));
     _SSFHeapCheckBlock(handle, hb);
     SSF_ASSERT(hb->isAlloced == SSF_HEAP_BLOCK_ALLOCED);
 
@@ -544,8 +544,8 @@ void SSFHeapDealloc(SSFHeapHandle_t handle, void **heapMemOut, uint8_t *markOutO
 #if SSF_HEAP_SET_BLOCK_CHECK == 1
     _SSFHeapCheckBlock(handle, hb);
 #endif
-    if (isZeroed) memset(*heapMemOut, 0, hb->len - sizeof(SSFHeapBlock_t));
-    *heapMemOut = NULL;
+    if (isZeroed) memset(*heapMemInOut, 0, hb->len - sizeof(SSFHeapBlock_t));
+    *heapMemInOut = NULL;
     ph->allocatableLen += hb->len;
     SSF_ASSERT(ph->allocatableLen <= ph->len);
     ph->numFreeRequests++;

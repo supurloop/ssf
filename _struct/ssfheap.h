@@ -60,9 +60,9 @@ typedef struct
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 uint32_t SSFHeapInitMinMemSize(void);
-void SSFHeapInit(SSFHeapHandle_t *heapHandleOut, uint8_t *heapMem, uint32_t heapMemSize,
+void SSFHeapInit(SSFHeapHandle_t *handleOut, uint8_t *heapMem, uint32_t heapMemSize,
                  uint8_t heapMark, bool isZeroed);
-void SSFHeapDeInit(SSFHeapHandle_t *heapHandleOut, bool isZeroed);
+void SSFHeapDeInit(SSFHeapHandle_t *handleInOut, bool isZeroed);
 void SSFHeapCheck(SSFHeapHandle_t handle);
 void SSFHeapStatus(SSFHeapHandle_t handle, SSFHeapStatus_t *heapStatusOut);
 
@@ -73,7 +73,7 @@ bool SSFHeapAlloc(SSFHeapHandle_t handle, void **heapMemOut, uint32_t size, uint
 #define SSFHeapMallocAndZero(handle, heapMemOut, size, mark) \
                              SSFHeapAlloc(handle, (void **)heapMemOut, size, mark, true)
 
-bool SSFHeapAllocResize(SSFHeapHandle_t handle, void **heapMemOut, uint32_t newSize,
+bool SSFHeapAllocResize(SSFHeapHandle_t handle, void **heapMemInOut, uint32_t newSize,
                         uint8_t newMark, bool newIsZeroed);
 #define SSFHeapRealloc(handle, heapMemOut, newSize, newMark) \
                        SSFHeapAllocResize(handle, (void **)heapMemOut, newSize, newMark, false)
@@ -81,7 +81,8 @@ bool SSFHeapAllocResize(SSFHeapHandle_t handle, void **heapMemOut, uint32_t newS
                               SSFHeapAllocResize(handle, (void **)heapMemOut, newSize, newMark, \
                                                  true)
 
-void SSFHeapDealloc(SSFHeapHandle_t handle, void **heapMemOut, uint8_t *markOutOpt, bool isZeroed);
+void SSFHeapDealloc(SSFHeapHandle_t handle, void **heapMemInOut, uint8_t *markOutOpt,
+                    bool isZeroed);
 #define SSFHeapFree(handle, heapMemOut, markOutOpt) \
                     SSFHeapDealloc(handle, (void **)heapMemOut, markOutOpt, false)
 #define SSFHeapFreeAndZero(handle, heapMemOut, markOutOpt) \

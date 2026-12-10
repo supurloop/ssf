@@ -65,12 +65,12 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |------------------|-------------|
 | [`uint32_t SSFHeapInitMinMemSize()`](#ssfheapinitminmemsize) | Smallest heap buffer |
 | [`void SSFHeapInit(handleOut, heapMem, heapMemSize, heapMark, isZeroed)`](#ssfheapinit) | Initialize a heap |
-| [`void SSFHeapDeInit(handleOut, isZeroed)`](#ssfheapdeinit) | De-initialize |
+| [`void SSFHeapDeInit(handleInOut, isZeroed)`](#ssfheapdeinit) | De-initialize |
 | [`void SSFHeapCheck(handle)`](#ssfheapcheck) | Check integrity |
 | [`void SSFHeapStatus(handle, statusOut)`](#ssfheapstatus) | Usage statistics |
 | [`bool SSFHeapAlloc(handle, heapMemOut, size, mark, isZeroed)`](#ssfheapalloc) | Allocate |
-| [`bool SSFHeapAllocResize(handle, heapMemOut, newSize, newMark, newIsZeroed)`](#ssfheapallocresize) | Resize |
-| [`void SSFHeapDealloc(handle, heapMemOut, markOutOpt, isZeroed)`](#ssfheapdealloc) | Free |
+| [`bool SSFHeapAllocResize(handle, heapMemInOut, newSize, newMark, newIsZeroed)`](#ssfheapallocresize) | Resize |
+| [`void SSFHeapDealloc(handle, heapMemInOut, markOutOpt, isZeroed)`](#ssfheapdealloc) | Free |
 | [`bool SSFHeapMalloc(handle, heapMemOut, size, mark)`](#ssf-heap-malloc) | Macro: allocate |
 | [`bool SSFHeapMallocAndZero(handle, heapMemOut, size, mark)`](#ssf-heap-malloc-and-zero) | Macro: allocate zeroed |
 | [`bool SSFHeapRealloc(handle, heapMemOut, newSize, newMark)`](#ssf-heap-realloc) | Macro: resize |
@@ -154,14 +154,14 @@ SSFHeapDeInit(&h, false);
 ### [↑](#functions) [`void SSFHeapDeInit()`](#functions)
 
 ```c
-void SSFHeapDeInit(SSFHeapHandle_t *handleOut, bool isZeroed);
+void SSFHeapDeInit(SSFHeapHandle_t *handleInOut, bool isZeroed);
 ```
 
-De-initializes a heap with no allocations left (else traps) and sets `*handleOut` to `NULL`.
+De-initializes a heap with no allocations left (else traps) and sets `*handleInOut` to `NULL`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `handleOut` | in-out | [`SSFHeapHandle_t *`](#type-ssfheaphandle-t) | Heap handle, not `NULL`. Non-`NULL`. |
+| `handleInOut` | in-out | [`SSFHeapHandle_t *`](#type-ssfheaphandle-t) | Heap handle, not `NULL`. Non-`NULL`. |
 | `isZeroed` | in | `bool` | `true` zeroes all of `heapMem`; `false` only the handle area |
 
 **Returns:** nothing.
@@ -311,18 +311,18 @@ SSFHeapDeInit(&h, false);
 ### [↑](#functions) [`bool SSFHeapAllocResize()`](#functions)
 
 ```c
-bool SSFHeapAllocResize(SSFHeapHandle_t handle, void **heapMemOut, uint32_t newSize,
+bool SSFHeapAllocResize(SSFHeapHandle_t handle, void **heapMemInOut, uint32_t newSize,
                         uint8_t newMark, bool newIsZeroed);
 ```
 
-Resizes `*heapMemOut`, or allocates if it is `NULL`. The block may move; contents are kept up to
+Resizes `*heapMemInOut`, or allocates if it is `NULL`. The block may move; contents are kept up to
 the smaller size. On failure the original block is untouched. Usually called through
 [`SSFHeapRealloc()`](#ssf-heap-realloc) / [`SSFHeapReallocAndZeroNew()`](#ssf-heap-realloc-and-zero-new).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `handle` | in | [`SSFHeapHandle_t`](#type-ssfheaphandle-t) | Heap. Non-`NULL`. |
-| `heapMemOut` | in-out | `void **` | Block or `NULL`; updated on success. Non-`NULL`. |
+| `heapMemInOut` | in-out | `void **` | Block or `NULL`; updated on success. Non-`NULL`. |
 | `newSize` | in | `uint32_t` | Bytes; `0` gives a minimum block |
 | `newMark` | in | `uint8_t` | Owner mark |
 | `newIsZeroed` | in | `bool` | `true` zeroes the added bytes |
@@ -361,17 +361,17 @@ SSFHeapDeInit(&h, false);
 ### [↑](#functions) [`void SSFHeapDealloc()`](#functions)
 
 ```c
-void SSFHeapDealloc(SSFHeapHandle_t handle, void **heapMemOut, uint8_t *markOutOpt,
+void SSFHeapDealloc(SSFHeapHandle_t handle, void **heapMemInOut, uint8_t *markOutOpt,
                     bool isZeroed);
 ```
 
-Frees `*heapMemOut` and sets it to `NULL`; traps on a double free or corruption. Usually called
+Frees `*heapMemInOut` and sets it to `NULL`; traps on a double free or corruption. Usually called
 through [`SSFHeapFree()`](#ssf-heap-free) / [`SSFHeapFreeAndZero()`](#ssf-heap-free-and-zero).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `handle` | in | [`SSFHeapHandle_t`](#type-ssfheaphandle-t) | Heap. Non-`NULL`. |
-| `heapMemOut` | in-out | `void **` | Block, not `NULL`. Non-`NULL`. |
+| `heapMemInOut` | in-out | `void **` | Block, not `NULL`. Non-`NULL`. |
 | `markOutOpt` | out | `uint8_t *` | Block's mark. May be `NULL`. |
 | `isZeroed` | in | `bool` | `true` zeroes the block |
 

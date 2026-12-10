@@ -78,8 +78,8 @@ struct SSFLL
 void SSFLLInit(SSFLL_t *ll, uint32_t maxSize);
 void SSFLLDeInit(SSFLL_t *ll);
 bool SSFLLIsInited(SSFLL_t *ll);
-void SSFLLPutItem(SSFLL_t *ll, SSFLLItem_t *inItem, SSF_LL_LOC_t loc, SSFLLItem_t *locItem);
-bool SSFLLGetItem(SSFLL_t *ll, SSFLLItem_t **outItem, SSF_LL_LOC_t loc, SSFLLItem_t *locItem);
+void SSFLLPutItem(SSFLL_t *ll, SSFLLItem_t *inItem, SSF_LL_LOC_t loc, SSFLLItem_t *locItemOpt);
+bool SSFLLGetItem(SSFLL_t *ll, SSFLLItem_t **itemOut, SSF_LL_LOC_t loc, SSFLLItem_t *locItemOpt);
 bool SSFLLIsEmpty(const SSFLL_t *ll);
 bool SSFLLIsFull(const SSFLL_t *ll);
 uint32_t SSFLLSize(const SSFLL_t *ll);

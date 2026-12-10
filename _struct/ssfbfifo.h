@@ -75,8 +75,8 @@ typedef struct SSFBFifo
 void SSFBFifoInit(SSFBFifo_t *fifo, uint32_t fifoSize, uint8_t *buffer, uint32_t bufferSize);
 void SSFBFifoDeInit(SSFBFifo_t *fifo);
 void SSFBFifoPutByte(SSFBFifo_t *fifo, uint8_t inByte);
-bool SSFBFifoPeekByte(const SSFBFifo_t *fifo, uint8_t *outByte);
-bool SSFBFifoGetByte(SSFBFifo_t *fifo, uint8_t *outByte);
+bool SSFBFifoPeekByte(const SSFBFifo_t *fifo, uint8_t *byteOut);
+bool SSFBFifoGetByte(SSFBFifo_t *fifo, uint8_t *byteOut);
 bool SSFBFifoIsEmpty(const SSFBFifo_t *fifo);
 bool SSFBFifoIsFull(const SSFBFifo_t *fifo);
 ssfbf_uint_t SSFBFifoSize(const SSFBFifo_t *fifo);
@@ -85,10 +85,10 @@ ssfbf_uint_t SSFBFifoUnused(const SSFBFifo_t *fifo);
 
 #if SSF_BFIFO_MULTI_BYTE_ENABLE == 1
 void SSFBFifoPutBytes(SSFBFifo_t *fifo, const uint8_t *inBytes, uint32_t inBytesLen);
-bool SSFBFifoPeekBytes(const SSFBFifo_t *fifo, uint8_t *outBytes, uint32_t outBytesSize,
-                       uint32_t *outBytesLen);
-bool SSFBFifoGetBytes(SSFBFifo_t *fifo, uint8_t *outBytes, uint32_t outBytesSize,
-                      uint32_t *outBytesLen);
+bool SSFBFifoPeekBytes(const SSFBFifo_t *fifo, uint8_t *bytesOut, uint32_t bytesSize,
+                       uint32_t *bytesLenOut);
+bool SSFBFifoGetBytes(SSFBFifo_t *fifo, uint8_t *bytesOut, uint32_t bytesSize,
+                      uint32_t *bytesLenOut);
 #endif /* SSF_BFIFO_MULTI_BYTE_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */

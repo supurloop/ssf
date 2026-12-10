@@ -75,12 +75,12 @@ bool SSFLLIsInited(SSFLL_t *ll)
 /* --------------------------------------------------------------------------------------------- */
 /* Put item into linked list.                                                                    */
 /* --------------------------------------------------------------------------------------------- */
-void SSFLLPutItem(SSFLL_t *ll, SSFLLItem_t *inItem, SSF_LL_LOC_t loc, SSFLLItem_t *locItem)
+void SSFLLPutItem(SSFLL_t *ll, SSFLLItem_t *inItem, SSF_LL_LOC_t loc, SSFLLItem_t *locItemOpt)
 {
     SSF_REQUIRE(ll != NULL);
     SSF_REQUIRE(inItem != NULL);
     SSF_REQUIRE((loc > SSF_LL_LOC_MIN) && (loc < SSF_LL_LOC_MAX));
-    SSF_REQUIRE((((loc == SSF_LL_LOC_HEAD) || (loc == SSF_LL_LOC_TAIL)) && (locItem == NULL)) ||
+    SSF_REQUIRE((((loc == SSF_LL_LOC_HEAD) || (loc == SSF_LL_LOC_TAIL)) && (locItemOpt == NULL)) ||
                 (loc == SSF_LL_LOC_ITEM));
     SSF_REQUIRE(ll->magic == SSF_LL_INIT_MAGIC);
     SSF_REQUIRE(ll->items < ll->size);
@@ -95,7 +95,7 @@ void SSFLLPutItem(SSFLL_t *ll, SSFLLItem_t *inItem, SSF_LL_LOC_t loc, SSFLLItem_
         ll->tail = inItem;
         inItem->next = NULL;
         inItem->prev = NULL;
-    } else if ((loc == SSF_LL_LOC_HEAD) || ((loc == SSF_LL_LOC_ITEM) && (locItem == NULL)))
+    } else if ((loc == SSF_LL_LOC_HEAD) || ((loc == SSF_LL_LOC_ITEM) && (locItemOpt == NULL)))
     {
         inItem->next = ll->head;
         inItem->prev = NULL;
@@ -109,11 +109,11 @@ void SSFLLPutItem(SSFLL_t *ll, SSFLLItem_t *inItem, SSF_LL_LOC_t loc, SSFLLItem_
         ll->tail = inItem;
     } else if (loc == SSF_LL_LOC_ITEM)
     {
-        /* Insert inItem after locItem */
-        SSF_ASSERT(locItem->ll == ll);
-        inItem->next = locItem->next;
-        locItem->next = inItem;
-        inItem->prev = locItem;
+        /* Insert inItem after locItemOpt */
+        SSF_ASSERT(locItemOpt->ll == ll);
+        inItem->next = locItemOpt->next;
+        locItemOpt->next = inItem;
+        inItem->prev = locItemOpt;
         if (inItem->next == NULL)
         {
             ll->tail = inItem;
@@ -130,13 +130,13 @@ void SSFLLPutItem(SSFLL_t *ll, SSFLLItem_t *inItem, SSF_LL_LOC_t loc, SSFLLItem_
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if item is found and removed, else false.                                        */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFLLGetItem(SSFLL_t *ll, SSFLLItem_t **outItem, SSF_LL_LOC_t loc, SSFLLItem_t *locItem)
+bool SSFLLGetItem(SSFLL_t *ll, SSFLLItem_t **itemOut, SSF_LL_LOC_t loc, SSFLLItem_t *locItemOpt)
 {
     SSF_REQUIRE(ll != NULL);
-    SSF_REQUIRE(outItem != NULL);
+    SSF_REQUIRE(itemOut != NULL);
     SSF_REQUIRE((loc > SSF_LL_LOC_MIN) && (loc < SSF_LL_LOC_MAX));
-    SSF_REQUIRE((((loc == SSF_LL_LOC_HEAD) || (loc == SSF_LL_LOC_TAIL)) && (locItem == NULL)) ||
-                ((loc == SSF_LL_LOC_ITEM) && (locItem != NULL)));
+    SSF_REQUIRE((((loc == SSF_LL_LOC_HEAD) || (loc == SSF_LL_LOC_TAIL)) && (locItemOpt == NULL)) ||
+                ((loc == SSF_LL_LOC_ITEM) && (locItemOpt != NULL)));
     SSF_REQUIRE(ll->magic == SSF_LL_INIT_MAGIC);
 
     if (ll->head != NULL)
@@ -147,33 +147,33 @@ bool SSFLLGetItem(SSFLL_t *ll, SSFLLItem_t **outItem, SSF_LL_LOC_t loc, SSFLLIte
         switch (loc)
         {
         case SSF_LL_LOC_HEAD:
-            *outItem = ll->head;
+            *itemOut = ll->head;
             ll->head = ll->head->next;
             if (ll->head != NULL) ll->head->prev = NULL;
             else ll->tail = NULL;
             break;
         case SSF_LL_LOC_TAIL:
-            *outItem = ll->tail;
+            *itemOut = ll->tail;
             ll->tail = ll->tail->prev;
             if (ll->tail != NULL) ll->tail->next = NULL;
             else ll->head = NULL;
             break;
         case SSF_LL_LOC_ITEM:
-            /* Remove locItem, return in outItem */
-            SSF_ASSERT(locItem->ll == ll);
-            *outItem = locItem;
-            if (locItem->prev) locItem->prev->next = locItem->next;
-            else ll->head = locItem->next;
-            if (locItem->next) locItem->next->prev = locItem->prev;
-            else ll->tail = locItem->prev;
+            /* Remove locItemOpt, return in itemOut */
+            SSF_ASSERT(locItemOpt->ll == ll);
+            *itemOut = locItemOpt;
+            if (locItemOpt->prev) locItemOpt->prev->next = locItemOpt->next;
+            else ll->head = locItemOpt->next;
+            if (locItemOpt->next) locItemOpt->next->prev = locItemOpt->prev;
+            else ll->tail = locItemOpt->prev;
             break;
         case SSF_LL_LOC_MAX:
         default:
             SSF_ERROR();
         }
-        (*outItem)->next = NULL;
-        (*outItem)->prev = NULL;
-        (*outItem)->ll = NULL;
+        (*itemOut)->next = NULL;
+        (*itemOut)->prev = NULL;
+        (*itemOut)->ll = NULL;
         ll->items--;
         return true;
     }

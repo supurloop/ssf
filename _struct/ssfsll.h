@@ -86,11 +86,11 @@ void SSFSLLInit(SSFSLL_t *sll, uint32_t maxSize, SSFSLLCompareFn_t compareFn, SS
 void SSFSLLDeInit(SSFSLL_t *sll);
 bool SSFSLLIsInited(SSFSLL_t *sll);
 void SSFSLLInsertItem(SSFSLL_t *sll, SSFSLLItem_t *inItem);
-bool SSFSLLRemoveItem(SSFSLL_t *sll, SSFSLLItem_t *outItem);
-bool SSFSLLPeekHead(const SSFSLL_t *sll, SSFSLLItem_t **outItem);
-bool SSFSLLPeekTail(const SSFSLL_t *sll, SSFSLLItem_t **outItem);
-bool SSFSLLPopHead(SSFSLL_t *sll, SSFSLLItem_t **outItem);
-bool SSFSLLPopTail(SSFSLL_t *sll, SSFSLLItem_t **outItem);
+bool SSFSLLRemoveItem(SSFSLL_t *sll, SSFSLLItem_t *item);
+bool SSFSLLPeekHead(const SSFSLL_t *sll, SSFSLLItem_t **itemOut);
+bool SSFSLLPeekTail(const SSFSLL_t *sll, SSFSLLItem_t **itemOut);
+bool SSFSLLPopHead(SSFSLL_t *sll, SSFSLLItem_t **itemOut);
+bool SSFSLLPopTail(SSFSLL_t *sll, SSFSLLItem_t **itemOut);
 bool SSFSLLIsEmpty(const SSFSLL_t *sll);
 bool SSFSLLIsFull(const SSFSLL_t *sll);
 uint32_t SSFSLLSize(const SSFSLL_t *sll);

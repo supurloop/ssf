@@ -140,25 +140,25 @@ done:
 /* --------------------------------------------------------------------------------------------- */
 /* Removes a specific item from sorted linked list. Returns true if removed, else false.         */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFSLLRemoveItem(SSFSLL_t *sll, SSFSLLItem_t *outItem)
+bool SSFSLLRemoveItem(SSFSLL_t *sll, SSFSLLItem_t *item)
 {
     SSF_REQUIRE(sll != NULL);
-    SSF_REQUIRE(outItem != NULL);
+    SSF_REQUIRE(item != NULL);
     SSF_REQUIRE(sll->magic == SSF_SLL_INIT_MAGIC);
 
-    if (outItem->sll != sll) return false;
+    if (item->sll != sll) return false;
 
     SSF_ASSERT(sll->items > 0);
 
-    if (outItem->prev != NULL) outItem->prev->next = outItem->next;
-    else sll->head = outItem->next;
+    if (item->prev != NULL) item->prev->next = item->next;
+    else sll->head = item->next;
 
-    if (outItem->next != NULL) outItem->next->prev = outItem->prev;
-    else sll->tail = outItem->prev;
+    if (item->next != NULL) item->next->prev = item->prev;
+    else sll->tail = item->prev;
 
-    outItem->next = NULL;
-    outItem->prev = NULL;
-    outItem->sll = NULL;
+    item->next = NULL;
+    item->prev = NULL;
+    item->sll = NULL;
     sll->items--;
     return true;
 }
@@ -166,54 +166,54 @@ bool SSFSLLRemoveItem(SSFSLL_t *sll, SSFSLLItem_t *outItem)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if head item peeked, else false.                                                 */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFSLLPeekHead(const SSFSLL_t *sll, SSFSLLItem_t **outItem)
+bool SSFSLLPeekHead(const SSFSLL_t *sll, SSFSLLItem_t **itemOut)
 {
     SSF_REQUIRE(sll != NULL);
-    SSF_REQUIRE(outItem != NULL);
+    SSF_REQUIRE(itemOut != NULL);
     SSF_REQUIRE(sll->magic == SSF_SLL_INIT_MAGIC);
 
     if (sll->head == NULL) return false;
 
-    *outItem = sll->head;
+    *itemOut = sll->head;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if tail item peeked, else false.                                                 */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFSLLPeekTail(const SSFSLL_t *sll, SSFSLLItem_t **outItem)
+bool SSFSLLPeekTail(const SSFSLL_t *sll, SSFSLLItem_t **itemOut)
 {
     SSF_REQUIRE(sll != NULL);
-    SSF_REQUIRE(outItem != NULL);
+    SSF_REQUIRE(itemOut != NULL);
     SSF_REQUIRE(sll->magic == SSF_SLL_INIT_MAGIC);
 
     if (sll->tail == NULL) return false;
 
-    *outItem = sll->tail;
+    *itemOut = sll->tail;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if head item popped, else false.                                                 */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFSLLPopHead(SSFSLL_t *sll, SSFSLLItem_t **outItem)
+bool SSFSLLPopHead(SSFSLL_t *sll, SSFSLLItem_t **itemOut)
 {
     SSF_REQUIRE(sll != NULL);
-    SSF_REQUIRE(outItem != NULL);
+    SSF_REQUIRE(itemOut != NULL);
     SSF_REQUIRE(sll->magic == SSF_SLL_INIT_MAGIC);
 
     if (sll->head == NULL) return false;
 
     SSF_ASSERT(sll->items > 0);
 
-    *outItem = sll->head;
+    *itemOut = sll->head;
     sll->head = sll->head->next;
     if (sll->head != NULL) sll->head->prev = NULL;
     else sll->tail = NULL;
 
-    (*outItem)->next = NULL;
-    (*outItem)->prev = NULL;
-    (*outItem)->sll = NULL;
+    (*itemOut)->next = NULL;
+    (*itemOut)->prev = NULL;
+    (*itemOut)->sll = NULL;
     sll->items--;
     return true;
 }
@@ -221,24 +221,24 @@ bool SSFSLLPopHead(SSFSLL_t *sll, SSFSLLItem_t **outItem)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if tail item popped, else false.                                                 */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFSLLPopTail(SSFSLL_t *sll, SSFSLLItem_t **outItem)
+bool SSFSLLPopTail(SSFSLL_t *sll, SSFSLLItem_t **itemOut)
 {
     SSF_REQUIRE(sll != NULL);
-    SSF_REQUIRE(outItem != NULL);
+    SSF_REQUIRE(itemOut != NULL);
     SSF_REQUIRE(sll->magic == SSF_SLL_INIT_MAGIC);
 
     if (sll->tail == NULL) return false;
 
     SSF_ASSERT(sll->items > 0);
 
-    *outItem = sll->tail;
+    *itemOut = sll->tail;
     sll->tail = sll->tail->prev;
     if (sll->tail != NULL) sll->tail->next = NULL;
     else sll->head = NULL;
 
-    (*outItem)->next = NULL;
-    (*outItem)->prev = NULL;
-    (*outItem)->sll = NULL;
+    (*itemOut)->next = NULL;
+    (*itemOut)->prev = NULL;
+    (*itemOut)->sll = NULL;
     sll->items--;
     return true;
 }

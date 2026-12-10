@@ -61,11 +61,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFSLLDeInit(sll)`](#ssfslldeinit) | De-initialize an empty list |
 | [`bool SSFSLLIsInited(sll)`](#ssfsllisinited) | Is the list initialized? |
 | [`void SSFSLLInsertItem(sll, inItem)`](#ssfsllinsertitem) | Insert an item in order |
-| [`bool SSFSLLRemoveItem(sll, outItem)`](#ssfsllremoveitem) | Remove a given item |
-| [`bool SSFSLLPeekHead(sll, outItem)`](#ssfsllpeekhead) | Head item, not removed |
-| [`bool SSFSLLPeekTail(sll, outItem)`](#ssfsllpeektail) | Tail item, not removed |
-| [`bool SSFSLLPopHead(sll, outItem)`](#ssfsllpophead) | Remove the head item |
-| [`bool SSFSLLPopTail(sll, outItem)`](#ssfsllpoptail) | Remove the tail item |
+| [`bool SSFSLLRemoveItem(sll, item)`](#ssfsllremoveitem) | Remove a given item |
+| [`bool SSFSLLPeekHead(sll, itemOut)`](#ssfsllpeekhead) | Head item, not removed |
+| [`bool SSFSLLPeekTail(sll, itemOut)`](#ssfsllpeektail) | Tail item, not removed |
+| [`bool SSFSLLPopHead(sll, itemOut)`](#ssfsllpophead) | Remove the head item |
+| [`bool SSFSLLPopTail(sll, itemOut)`](#ssfsllpoptail) | Remove the tail item |
 | [`bool SSFSLLIsEmpty(sll)`](#ssfsllisempty) | Is the list empty? |
 | [`bool SSFSLLIsFull(sll)`](#ssfsllisfull) | Is the list full? |
 | [`uint32_t SSFSLLSize(sll)`](#ssfsllsize) | Capacity |
@@ -245,17 +245,17 @@ SSFSLLInsertItem(&sll, (SSFSLLItem_t *)&c);  /* list: 10 → 20 → 30 */
 ### [↑](#functions) [`bool SSFSLLRemoveItem()`](#functions)
 
 ```c
-bool SSFSLLRemoveItem(SSFSLL_t *sll, SSFSLLItem_t *outItem);
+bool SSFSLLRemoveItem(SSFSLL_t *sll, SSFSLLItem_t *item);
 ```
 
-Removes `outItem` if it is in this list.
+Removes `item` if it is in this list.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
-| `outItem` | in-out | [`SSFSLLItem_t *`](#type-ssfsllitem-t) | Item. Non-`NULL`. |
+| `item` | in-out | [`SSFSLLItem_t *`](#type-ssfsllitem-t) | Item. Non-`NULL`. |
 
-**Returns:** `true` if removed; `false` if `outItem` was not in this list.
+**Returns:** `true` if removed; `false` if `item` was not in this list.
 
 **Example:**
 
@@ -282,7 +282,7 @@ SSFSLLRemoveItem(&sll, (SSFSLLItem_t *)&b);   /* returns false (already removed)
 ### [↑](#functions) [`bool SSFSLLPeekHead()`](#functions)
 
 ```c
-bool SSFSLLPeekHead(const SSFSLL_t *sll, SSFSLLItem_t **outItem);
+bool SSFSLLPeekHead(const SSFSLL_t *sll, SSFSLLItem_t **itemOut);
 ```
 
 Gets the head item without removing it.
@@ -290,7 +290,7 @@ Gets the head item without removing it.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
-| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Head item; unchanged if empty. Non-`NULL`. |
+| `itemOut` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Head item; unchanged if empty. Non-`NULL`. |
 
 **Returns:** `true` if the list was not empty.
 
@@ -301,7 +301,7 @@ Gets the head item without removing it.
 ### [↑](#functions) [`bool SSFSLLPeekTail()`](#functions)
 
 ```c
-bool SSFSLLPeekTail(const SSFSLL_t *sll, SSFSLLItem_t **outItem);
+bool SSFSLLPeekTail(const SSFSLL_t *sll, SSFSLLItem_t **itemOut);
 ```
 
 Gets the tail item without removing it.
@@ -309,7 +309,7 @@ Gets the tail item without removing it.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
-| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Tail item; unchanged if empty. Non-`NULL`. |
+| `itemOut` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Tail item; unchanged if empty. Non-`NULL`. |
 
 **Returns:** `true` if the list was not empty.
 
@@ -338,7 +338,7 @@ if (SSFSLLPeekTail(&sll, (SSFSLLItem_t **)&p)) { /* p == &b, p->key == 20 */ }
 ### [↑](#functions) [`bool SSFSLLPopHead()`](#functions)
 
 ```c
-bool SSFSLLPopHead(SSFSLL_t *sll, SSFSLLItem_t **outItem);
+bool SSFSLLPopHead(SSFSLL_t *sll, SSFSLLItem_t **itemOut);
 ```
 
 Removes the head item.
@@ -346,7 +346,7 @@ Removes the head item.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
-| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Removed item. Non-`NULL`. |
+| `itemOut` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Removed item. Non-`NULL`. |
 
 **Returns:** `true` if an item was removed; `false` if the list was empty.
 
@@ -357,7 +357,7 @@ Removes the head item.
 ### [↑](#functions) [`bool SSFSLLPopTail()`](#functions)
 
 ```c
-bool SSFSLLPopTail(SSFSLL_t *sll, SSFSLLItem_t **outItem);
+bool SSFSLLPopTail(SSFSLL_t *sll, SSFSLLItem_t **itemOut);
 ```
 
 Removes the tail item.
@@ -365,7 +365,7 @@ Removes the tail item.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
-| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Removed item. Non-`NULL`. |
+| `itemOut` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Removed item. Non-`NULL`. |
 
 **Returns:** `true` if an item was removed; `false` if the list was empty.
 

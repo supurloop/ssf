@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time, when their step comes up.
-Status  : F00 (eec3091); F01 done (uncommitted).
+Status  : F00 (eec3091), F01 (c3f8e1e); F02 done (uncommitted).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -29,11 +29,16 @@ Decisions (asked one at a time)
         (a) Close the old head and set isSkipNext; the next open erases s again and
             writes sequence + 2.
         (b) Treat s as used: the next open targets s + 1 (window shrinks by one sector).
+        DECIDED 2026-12-10: (a).
   FD04  R04: mid-sector decay in the head's record headers.
         (a) After a torn head, the next open starts at the head's full logical end, so
             the lost range reads as one CORRUPT and offsets are never reused.
         (b) Doc only: in the newest sector, the records after a decayed header are lost.
-        DECIDED 2026-12-10: (a).
+        DECIDED 2026-12-10: (a). Follow-up asked while building it: (a) also turns every
+        power-cut tear into a read event. Choices were (1) CORRUPT on every tear, (2) skip
+        only on decay (heuristic), (3) store the old end in the next header. DECIDED (1):
+        any tear found at Mount reads as one CORRUPT (AUTH_FAIL encrypted; BUF_TOO_SMALL
+        first if the torn header is whole), none when the torn spot reads erased.
   FD05  R07: Format with exhausted counters.
         (a) Plain Format restarts at sequence 1 / offset 0; encrypted Format restarts
             too when the salt differs from the one on flash; else MISMATCH.
@@ -78,6 +83,25 @@ Steps
          near-2^64 cases moved down one sector and mount the result; _SSFFSRUTAppend's
          MISMATCH case uses the highest start Mount takes.
   F02  R04 per FD04.
+       DONE 2026-12-10. Result:
+       - Test: new _SSFFSRUTTornGap (p6 case: decayed 6th record header, remount, Append
+         opens at headStart + record area; read gives 5 records, one CORRUPT, the new
+         record, END; Reset after a tear puts the cursors at the new start). Failed on the
+         old code (ssffsr_ut.c:3314). Passes at PU 1 (ssffsr-p1, 6.3 s) and PU 16
+         (scratch, ASan + UBSan).
+       - Code: SSFFSRVol_t.isHeadTorn (set by the head scan, cleared by an open);
+         _SSFFSRNextStart gives the open's start (OpenSector, Reset), and OpenSector sets
+         endOffset to it. ReadRecord: an erased record header in a non-head sector ends
+         that sector silently (the never-written rest of a torn head), so a tear gives at
+         most one CORRUPT.
+       - Existing tests changed: the torn-tail open in _SSFFSRUTAppend expects the full
+         end; the walkers (_SSFFSRUTWalk, _SSFFSRUTCutWalk) accept a non-head sector that
+         ends at a bad record when the next one starts at its full end; the pattern
+         helpers and the cut oracle predict where a record lands after a tear (recordAt);
+         the cut oracle, the cut and decay follow-ups and the encrypted nonce soak allow
+         the tear's one CORRUPT / AUTH_FAIL.
+       - Docs (F07): bit decay in the newest sector, a cut during Append now reads as one
+         CORRUPT (S29 a no longer "never seen").
   F03  R02 per FD03. Test: read FAIL on the verify read of the new header (the program
        lands), then a small Append, remount, record present (or Append refused).
   F04  R01 transient per FD01. Test: p8 case.

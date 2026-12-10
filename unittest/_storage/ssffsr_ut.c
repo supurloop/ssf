@@ -1115,7 +1115,9 @@ static SSFFSROutcome_t _SSFFSRUTAppendRec(SSFFSRVol_t *vol, size_t len, bool exp
 {
     static uint8_t data[SSF_FSR_MAX_RECORD + 2u];   /* Up to one past the maximum */
     SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_MAX;
-    uint64_t offset = vol->endOffset;
+    uint64_t offset = vol->isHeadTorn ?   /* A torn head opens at its full end (audit R04) */
+                      (vol->headStart + SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA) :
+                      vol->endOffset;
     size_t i;
 
     /* The record lands at the end, in this sector or a new one; the payload sits one byte */
@@ -1180,9 +1182,25 @@ static void _SSFFSRUTCheckSameAsMount(const SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the plain record of length len at pos in sector i fits the sector and its     */
+/* CRC-32 is good.                                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRUTIsRecordIntact(uint16_t i, uint32_t pos, uint16_t len)
+{
+    const uint8_t *p = &_ssfFSRUTMem[((size_t)i * SSF_FSR_SECTOR_SIZE) + pos];
+
+    if (SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_REC_CRC_SIZE) > (SSF_FSR_SECTOR_SIZE - pos))
+    { return false; }
+    return SSF_GETU32LE(&p[SSF_FSR_REC_HDR_SIZE + len]) ==
+           SSFCRC32(p, SSF_FSR_REC_HDR_SIZE + (size_t)len, SSF_CRC32_INITIAL);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Walks every window sector's records on flash from the oldest: each is a good pattern record,  */
 /* offsets are contiguous from start to end. A sector's records end at the next sector's start   */
-/* (the head's at end); a torn record after them is not counted. Returns the number of records.  */
+/* (the head's at end); a torn record after them is not counted. A sector torn at Mount may end  */
+/* at a bad record when the next sector starts at its full end (audit R04). Returns the number   */
+/* of records.                                                                                   */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFFSRUTWalk(const SSFFSRVol_t *vol)
 {
@@ -1210,7 +1228,8 @@ static uint32_t _SSFFSRUTWalk(const SSFFSRVol_t *vol)
         pos = SSF_FSR_RECORD_AREA;
         while ((offset < bound) &&
                _SSFFSRRecHdrDecodeForTest(&_ssfFSRUTMem[((size_t)i * SSF_FSR_SECTOR_SIZE) + pos],
-                                          SSF_FSR_REC_HDR_SIZE, &rec))
+                                          SSF_FSR_REC_HDR_SIZE, &rec) &&
+               _SSFFSRUTIsRecordIntact(i, pos, rec.length))
         {
             if (rec.type == SSF_FSR_REC_TYPE_DATA)
             {
@@ -1219,6 +1238,13 @@ static uint32_t _SSFFSRUTWalk(const SSFFSRVol_t *vol)
             }
             pos += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, SSF_FSR_REC_CRC_SIZE);
             offset = hdr.sectorStart + (pos - SSF_FSR_RECORD_AREA);
+        }
+        if ((offset != bound) && (i != vol->head))
+        {
+            /* Torn at Mount: the next sector starts at this one's full end (audit R04) */
+            SSF_ASSERT((offset < bound) &&
+                       (bound == (hdr.sectorStart + SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA)));
+            offset = bound;
         }
         SSF_ASSERT(offset == bound);
         if (i == vol->head) SSF_ASSERT(pos == vol->headPos);
@@ -1376,16 +1402,16 @@ static void _SSFFSRUTAppend(void)
     SSF_ASSERT(count > _SSFFSRUTWalk(&vol));
     SSFFSRUnmount(&vol);
 
-    /* After Mount finds a torn tail (S28) the first Append opens a sector */
+    /* After Mount finds a torn tail (S28) the first Append opens a sector at the torn head's */
+    /* full end (audit R04)                                                                    */
     _SSFFSRUTSimInit();
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, NULL));
     pos = _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 10u, 0x61u);
     _SSFFSRUTPutRecord(0, pos, SSF_FSR_REC_TYPE_DATA, 0, _ssfFSRUTSnap, 30, true, false);
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));   /* Bad last check: torn (S29) */
     SSF_ASSERT(vol.isHeadClosed);
-    offset = vol.endOffset;
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(5u), true);
-    SSF_ASSERT((vol.head == 1u) && (vol.headStart == offset));
+    SSF_ASSERT((vol.head == 1u) && (vol.headStart == ra));
     SSF_ASSERT((vol.oldest == 0) && (vol.startOffset == 0));
     _SSFFSRUTCheckSameAsMount(&vol);
     SSFFSRUnmount(&vol);
@@ -2317,6 +2343,8 @@ typedef struct
     uint64_t start;
     uint64_t end;
     uint64_t through;                  /* Service: the offset serviced */
+    uint64_t recordAt;                 /* Append: where the record lands (a torn head opens at */
+                                       /* its full end, audit R04)                             */
     uint64_t cleanStart;               /* Start after the step ran without a cut; for a retry */
                                        /* SSF_FSR_UT_CUT_ANY_START (opens may drop more)       */
 } SSFFSRUTCutPre_t;
@@ -2345,7 +2373,9 @@ static void _SSFFSRUTCutCompact(const SSFFSRVol_t *vol, SSFFSRUTCutModel_t *mode
 static bool _SSFFSRUTCutAppend(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model, size_t len)
 {
     static uint8_t data[SSF_FSR_MAX_RECORD];
-    uint64_t offset = vol->endOffset;
+    uint64_t offset = vol->isHeadTorn ?   /* A torn head opens at its full end (audit R04) */
+                      (vol->headStart + SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA) :
+                      vol->endOffset;
     size_t i;
 
     for (i = 0; i < len; i++) data[i] = _SSFFSRUTPattern(offset, len, i);
@@ -2401,10 +2431,18 @@ static void _SSFFSRUTCutWalk(const SSFFSRVol_t *vol)
         pos = SSF_FSR_RECORD_AREA;
         while (offset < bound)
         {
-            SSF_ASSERT(_SSFFSRRecHdrDecodeForTest(&sector[pos], SSF_FSR_REC_HDR_SIZE, &rec));
+            if ((_SSFFSRRecHdrDecodeForTest(&sector[pos], SSF_FSR_REC_HDR_SIZE, &rec) == false) ||
+                (SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRUTCheckSize()) >
+                 (SSF_FSR_SECTOR_SIZE - pos))) break;
             pos += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRUTCheckSize());
-            SSF_ASSERT(pos <= SSF_FSR_SECTOR_SIZE);
             offset = hdr.sectorStart + (pos - SSF_FSR_RECORD_AREA);
+        }
+        if ((offset != bound) && (i != vol->head))
+        {
+            /* Torn at Mount: the next sector starts at this one's full end (audit R04) */
+            SSF_ASSERT((offset < bound) &&
+                       (bound == (hdr.sectorStart + SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA)));
+            offset = bound;
         }
         SSF_ASSERT(offset == bound);
         if (i == vol->head)
@@ -2457,6 +2495,8 @@ static bool _SSFFSRUTCutRun(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
     pre->start = vol->startOffset;
     pre->end = vol->endOffset;
     pre->through = vol->endOffset;
+    pre->recordAt = vol->isHeadTorn ?
+                    (vol->headStart + SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA) : vol->endOffset;
     switch (step->op)
     {
     case SSF_FSR_UT_CUT_APPEND:
@@ -2514,6 +2554,7 @@ static void _SSFFSRUTCutOracle(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
     SSFFSROutcome_t outcome;
     uint64_t offset;
     uint32_t r;
+    uint32_t corrupts;
     size_t len;
     size_t j;
     uint8_t c;
@@ -2526,13 +2567,15 @@ static void _SSFFSRUTCutOracle(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
     switch (step->op)
     {
     case SSF_FSR_UT_CUT_APPEND:
-        isNew = (vol->endOffset != pre->end);
+        /* An open alone may move the end to a torn head's full end: new only past that */
+        isNew = (vol->endOffset > pre->recordAt);
         SSF_ASSERT(isNew || (result == false));
+        SSF_ASSERT(isNew || (vol->endOffset == pre->end) || (vol->endOffset == pre->recordAt));
         if (isNew && (result == false))
         {
             /* On flash although the call failed (cut after the record): the model takes it */
             SSF_ASSERT(model->count < SSF_FSR_UT_CUT_MAX_RECS);
-            model->offset[model->count] = pre->end;
+            model->offset[model->count] = pre->recordAt;
             model->len[model->count] = (uint16_t)step->len;
             model->count++;
         }
@@ -2573,13 +2616,22 @@ static void _SSFFSRUTCutOracle(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
     { SSF_ASSERT(vol->serviceCursor[c] == model->cursor[c]); }
 
-    /* Exactly the model's records from the start on, in order, then END; nothing corrupt */
+    /* Exactly the model's records from the start on, in order, then END; the only CORRUPTs  */
+    /* (AUTH_FAIL encrypted) are tears found at Mount, fewer than the window's sectors (FD04)  */
     for (r = 0; (r < model->count) && (model->offset[r] < vol->startOffset); r++) { }
     SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    corrupts = 0;
     for (;;)
     {
         outcome = SSF_FSR_OUTCOME_MAX;
-        if (SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome) == false) break;
+        if (SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome) == false)
+        {
+            if ((outcome != SSF_FSR_OUTCOME_CORRUPT) &&
+                ((vol->encrypted == false) || (outcome != SSF_FSR_OUTCOME_AUTH_FAIL))) break;
+            corrupts++;
+            SSF_ASSERT(corrupts < vol->windowCount);
+            continue;
+        }
         SSF_ASSERT(r < model->count);
         offset = SSFFSRTell(&reader) - SSF_FSR_RECORD_SIZE(len, _SSFFSRUTCheckSize());
         SSF_ASSERT((offset == model->offset[r]) && (len == model->len[r]));
@@ -2594,15 +2646,32 @@ static void _SSFFSRUTCutOracle(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTCutFollowUp(SSFFSRVol_t *vol)
 {
+    static uint8_t big[SSF_FSR_MAX_RECORD];
     SSFFSRReader_t reader;
     SSFFSROutcome_t outcome;
     uint8_t buf[7];
     size_t len;
     size_t j;
+    bool isTorn = vol->isHeadTorn;
 
     SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_END, 0);
     _SSFFSRUTAppendRec(vol, SSF_FSR_UT_LEN(sizeof(buf)), true);
-    SSF_ASSERT(SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome));
+
+    /* After a tear the reader at the old end meets the torn record: at most one CORRUPT (or   */
+    /* AUTH_FAIL), none when the torn end reads erased (R04)                                   */
+    if (SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome) == false)
+    {
+        SSF_ASSERT(isTorn);
+        if (outcome == SSF_FSR_OUTCOME_BUF_TOO_SMALL)
+        {
+            /* Its header is whole: its length first, then its bad check */
+            SSF_ASSERT(SSFFSRReadRecord(vol, &reader, big, sizeof(big), &len, &outcome) ==
+                       false);
+        }
+        SSF_ASSERT((outcome == SSF_FSR_OUTCOME_CORRUPT) ||
+                   (vol->encrypted && (outcome == SSF_FSR_OUTCOME_AUTH_FAIL)));
+        SSF_ASSERT(SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome));
+    }
     for (j = 0; j < len; j++)
     {
         SSF_ASSERT(buf[j] == _SSFFSRUTPattern(SSFFSRTell(&reader) -
@@ -2829,6 +2898,7 @@ static void _SSFFSRUTDecayCase(const SSFFSRUTCutModel_t *model, uint32_t maxSeq,
     size_t len;
     size_t j;
     uint8_t c;
+    bool isTorn;
 
     /* The flipped sector's sequence before the flip; 0 outside the window (nothing lost) */
     if (_SSFFSRUTGetHeader((uint16_t)(offset / SSF_FSR_SECTOR_SIZE), &hdr) &&
@@ -2876,10 +2946,17 @@ static void _SSFFSRUTDecayCase(const SSFFSRUTCutModel_t *model, uint32_t maxSeq,
 
     /* Follow-up: an Append reads back (decayed sectors break the walker's rules, so it runs  */
     /* after the Reset); the next open's sequence was never used before the flip (S37)         */
+    isTorn = vol.isHeadTorn;
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_END, 0);
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(7u), true);
-    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) &&
-               (len == SSF_FSR_UT_LEN(7u)));
+    if (SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) == false)
+    {
+        /* A head torn at Mount: the rest of it reads as one CORRUPT first (R04) */
+        SSF_ASSERT(isTorn && ((outcome == SSF_FSR_OUTCOME_CORRUPT) ||
+                              (outcome == SSF_FSR_OUTCOME_AUTH_FAIL)));
+        SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome));
+    }
+    SSF_ASSERT(len == SSF_FSR_UT_LEN(7u));
     at = SSFFSRTell(&reader) - SSF_FSR_RECORD_SIZE(len, _SSFFSRUTCheckSize());
     for (j = 0; j < len; j++) SSF_ASSERT(buf[j] == _SSFFSRUTPattern(at, len, j));
     SSF_ASSERT(SSFFSRReset(&vol, NULL));
@@ -3278,6 +3355,60 @@ static void _SSFFSRUTRewriteHeader(uint16_t i, const SSFFSRHeader_t *hdr)
 {
     _SSFFSRHeaderEncodeForTest(hdr, &_ssfFSRUTMem[(size_t)i * SSF_FSR_SECTOR_SIZE],
                                SSF_FSR_RECORD_AREA);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that the records after a decayed record header in the head read as one CORRUPT and */
+/* their offsets are never reused (ssffsr audit R04, FD04 a).                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTTornGap(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint8_t buf[SSF_FSR_MAX_RECORD];
+    size_t len;
+    const uint32_t ra = SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA;
+    uint64_t headStart;
+    uint32_t sixth = 0;
+    uint32_t k;
+
+    /* Ten records in the head; the sixth's header decays, then a remount */
+    _SSFFSRUTFreshVolume(&vol);
+    headStart = vol.headStart;
+    for (k = 0; k < 10u; k++)
+    {
+        if (k == 5u) sixth = (uint32_t)(vol.head * SSF_FSR_SECTOR_SIZE) + vol.headPos;
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(20u), true);
+    }
+    SSFFSRUnmount(&vol);
+    _ssfFSRUTMem[sixth + 1u] ^= 0x01u;
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(vol.isHeadClosed);
+
+    /* The next sector starts at the head's full end: no offset is used twice */
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(20u), true);
+    SSF_ASSERT(vol.headStart == (headStart + ra));
+
+    /* Five records, one CORRUPT for the rest of the old head, the new record, the end */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    for (k = 0; k < 5u; k++)
+    { SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome)); }
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_CORRUPT);
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome));
+    SSF_ASSERT(SSFFSRTell(&reader) == vol.endOffset);
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_END);
+    SSFFSRUnmount(&vol);
+
+    /* Reset after a tear: the cursors move to the new start, not into the gap */
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(SSFFSRReset(&vol, NULL));
+    SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == vol.endOffset);
+    SSF_ASSERT(vol.startOffset == vol.endOffset);
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3721,7 +3852,8 @@ static void _SSFFSRUTEncryptNonce(void)
     SSF_ASSERT(vol.headSequence > (4u * SSF_FSR_UT_SECTORS));
     _SSFFSRUTCheckSameAsMount(&vol);
 
-    /* Every record still in the window reads (none torn into a good-looking record) */
+    /* Every record still in the window reads (none torn into a good-looking record); a tear */
+    /* found at Mount reads as CORRUPT or AUTH_FAIL (R04)                                     */
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
     while (SSFFSRTell(&reader) < vol.endOffset)
     {
@@ -3730,7 +3862,10 @@ static void _SSFFSRUTEncryptNonce(void)
         size_t len;
 
         if (SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) == false)
-        { SSF_ASSERT((outcome == SSF_FSR_OUTCOME_END) || (outcome == SSF_FSR_OUTCOME_CORRUPT)); }
+        {
+            SSF_ASSERT((outcome == SSF_FSR_OUTCOME_END) || (outcome == SSF_FSR_OUTCOME_CORRUPT) ||
+                       (outcome == SSF_FSR_OUTCOME_AUTH_FAIL));
+        }
     }
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
@@ -4473,6 +4608,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTMountService();
     _SSFFSRUTMountServiceRead();
     _SSFFSRUTMountOffsets();
+    _SSFFSRUTTornGap();
     _SSFFSRUTAppend();
     _SSFFSRUTAppendFail();
     _SSFFSRUTReset();

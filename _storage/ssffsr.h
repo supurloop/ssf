@@ -164,6 +164,8 @@ typedef struct
     uint16_t windowCount;              /* Sectors in the window, head included */
     bool encrypted;
     bool isHeadClosed;                 /* Torn tail found: the next Append opens a new sector */
+    bool isHeadTorn;                   /* Mount found the tear: the next sector starts at the */
+                                       /* head's full end, so no offset is used twice (R04)   */
     bool isHeadSkip;                   /* The head's header has SSF_FSR_HEADER_FLAG_SKIP */
     bool isSkipNext;                   /* The next open skips a sequence (S37) */
     uint8_t spareState;                /* SSF_FSR_SPARE_*, of the sector after the head */

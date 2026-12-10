@@ -19,7 +19,7 @@ Method     : Whole-file read of ssffsr.c, then a probe program for each candidat
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept): p8 (R01), p5 (R01 variants), p2 (R02), p7 (R03),
              p6 (R04), p1 (R05), p4 (R06), p3 (R07).
-Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01) FIXED.
+Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01), R04 (F02) FIXED.
 
 Summary
 -------
@@ -39,7 +39,7 @@ Summary
                                 returns OK into the old head and is lost at remount
   R03  medium  service          FIXED. Mount re-reads a verified service record's payload unverified:
                                 one read flip moves the cursor by 2^56, persisted
-  R04  medium  mount            Decay in a head-sector record header silently truncates the
+  R04  medium  mount            FIXED. Decay in a head-sector record header silently truncates the
                                 head (doc says CORRUPT); offsets reused; cursors past the end
   R05  medium  robustness       FIXED. Crafted header sectorStart gap: reader position unbounded,
                                 port reads outside the sector / volume (REQUIRE in ssffssim)
@@ -147,7 +147,7 @@ R03. Service record payload re-read after verification              MEDIUM PROVE
     Fixed  : 2026-12-10 (plan F00). One read, checked and decoded from the same bytes;
              cursors clamped to endOffset at Mount.
 
-R04. Decay in a head record header silently truncates the head            MEDIUM PROVED
+R04. Decay in a head record header silently truncates the head      MEDIUM PROVED FIXED
     Where  : ssffsr.c:519-523 (_SSFFSRScanHead: an undecodable header is a torn tail),
              docs/_storage/ssffsr.md:59-61 ("Bit decay")
     Defect : In the head sector, any undecodable record header ends the walk and closes the
@@ -169,6 +169,9 @@ R04. Decay in a head record header silently truncates the head            MEDIUM
                This costs no flash, because the sector is closed anyway.
              - (b) Correct the doc for the head sector.
              Either way, clamp cursors (R03).
+    Fixed  : 2026-12-10 (plan F02, FD04 a + follow-up 1). After a tear found at Mount the
+             next sector starts at the head's full end; the lost range reads as one CORRUPT
+             (AUTH_FAIL encrypted). A power-cut tear now reads the same way.
 
 R05. Crafted header offsets: reader position not bounded       MEDIUM PROVED FIXED
     Where  : ssffsr.c:579-616 (_SSFFSRScanWindow: checks only sectorStart <= next start),

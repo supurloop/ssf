@@ -577,6 +577,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     { isTorn = true; }
     vol->headPos = pos;
     vol->isHeadClosed = isTorn;
+    vol->isHeadTorn = isTorn;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -895,6 +896,18 @@ static bool _SSFFSRFinishErase(SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the start offset of the next sector to open: the end, or after a tear found at Mount  */
+/* the head's full end, so records lost after a decayed header read as one CORRUPT (R04).       */
+/* --------------------------------------------------------------------------------------------- */
+static uint64_t _SSFFSRNextStart(const SSFFSRVol_t *vol)
+{
+    SSF_REQUIRE(vol != NULL);
+
+    if (vol->isHeadTorn) return vol->headStart + (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA);
+    return vol->endOffset;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Opens the sector after the head with the given stream start and cursors (section 16.2): erase */
 /* it unless known blank, program its header, re-walk the window. The new spare is not erased.   */
 /* --------------------------------------------------------------------------------------------- */
@@ -903,6 +916,7 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
 {
     SSFFSRHeader_t hdr;
     uint8_t buf[SSF_FSR_RECORD_AREA];
+    uint64_t start;
     uint32_t step;
     uint16_t s;
 
@@ -911,8 +925,9 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
 
     /* A sequence or start offset that cannot rise would reuse nonces: no flash activity */
     step = vol->isSkipNext ? 2u : 1u;
+    start = _SSFFSRNextStart(vol);
     if ((vol->headSequence > (0xfffffffful - step)) ||
-        (vol->endOffset > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE)))
+        (start > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE)))
     { return SSF_FSR_OUTCOME_MISMATCH; }
 
     /* An erase-ahead still unfinished is finished first; a spare not blank is erased now */
@@ -931,7 +946,7 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     hdr.sectorCount = vol->sectorCount;
     hdr.sectorIndex = s;
     hdr.sequence = vol->headSequence + step;
-    hdr.sectorStart = vol->endOffset;
+    hdr.sectorStart = start;
     hdr.streamStart = streamStart;
     memcpy(hdr.cursor, cursors, sizeof(hdr.cursor));
     memcpy(hdr.kcv, vol->kcv, SSF_FSR_KCV_SIZE);
@@ -948,6 +963,8 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     vol->headStart = hdr.sectorStart;
     vol->headPos = SSF_FSR_RECORD_AREA;
     vol->isHeadClosed = false;
+    vol->isHeadTorn = false;
+    vol->endOffset = start;
     vol->streamStart = streamStart;
     memcpy(vol->serviceCursor, cursors, sizeof(vol->serviceCursor));
     _SSFFSRScanWindow(vol);
@@ -1420,7 +1437,7 @@ static bool _SSFFSRResetBody(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt)
     isEmpty = (vol->startOffset == vol->endOffset);
     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
     {
-        cursors[c] = vol->endOffset;
+        cursors[c] = _SSFFSRNextStart(vol);
         if (vol->serviceCursor[c] != vol->endOffset) isEmpty = false;
     }
     if (isEmpty)
@@ -1430,7 +1447,7 @@ static bool _SSFFSRResetBody(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt)
     }
 
     /* A sector whose stream starts at its own start: every older sector leaves the window */
-    outcome = _SSFFSROpenSector(vol, vol->endOffset, cursors);
+    outcome = _SSFFSROpenSector(vol, _SSFFSRNextStart(vol), cursors);
     if (outcome != SSF_FSR_OUTCOME_OK)
     {
         _SSFFSRSetOutcome(outcomeOutOpt, outcome);
@@ -1644,8 +1661,9 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         /* A record header that cannot be read or does not fit: skip the sector (S26 b) */
         /* A position past the sector (a header changed since Mount) is never read (R05) */
         base = SSF_FSR_SECTOR_OFFSET(reader->sector) + reader->pos;
-        if ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) ||
-            (SSF_FSR_PORT_READ(vol->ctx, base, work, SSF_FSR_REC_HDR_SIZE) == false) ||
+        isGood = (reader->pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
+                 SSF_FSR_PORT_READ(vol->ctx, base, work, SSF_FSR_REC_HDR_SIZE);
+        if ((isGood == false) ||
             (_SSFFSRRecHdrDecode(work, SSF_FSR_REC_HDR_SIZE, &rec) == false) ||
             ((size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol))) >
              (bound - reader->offset)) ||
@@ -1656,7 +1674,12 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
                 reader->offset = vol->endOffset;
                 reader->isPosValid = false;
             }
-            else (void)_SSFFSRReaderSkipSector(vol, reader);
+            else
+            {
+                /* Erased: the rest of a sector torn at Mount was never written (R04) */
+                isGood = isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE);
+                if (_SSFFSRReaderSkipSector(vol, reader) && isGood) continue;
+            }
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
             return false;
         }

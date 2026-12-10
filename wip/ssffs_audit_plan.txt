@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. Full suites only when asked. The ssffs test budget may rise if a
           test needs it. Every fix except A00 keeps the on-flash format. Step numbers never change;
           done steps are marked in place.
-Status  : A00 (0f992f2), A01 (18fd65e), A02 (e8e1382), A03 (9ca86c5), A00..A08 done. Next step: A09.
+Status  : A00 (0f992f2), A01 (18fd65e), A02 (e8e1382), A03 (9ca86c5), A00..A09 done. Next step: A10.
 
 Decisions (asked one at a time)
 -------------------------------
@@ -228,6 +228,10 @@ Steps
   A09  Docs (ssffs.md): I01 fallback wording; I02 deletion not protected, never retry
        Mount without the key after KEY; I03 deterministic encryption shows equal
        versions; AD01 porting contract text; AD02 limit text.
+       DONE 2026-12-10: Encryption "Reads" (I01), "Not protected" (I02
+       deletion, I03 equal versions), the Encryption example's KEY comment (I02; the plain
+       usage example passes no key), Porting READ row and "READ retries" bullet (AD01).
+       AD02's DEVICE row landed with A00. doccheck passes.
   A10  Close-out: mark S01..S07 FIXED in ssffs_audit.txt; ssffs-p1 and PU 16 ssffs runs,
        full suite and cross runs only if asked.
 

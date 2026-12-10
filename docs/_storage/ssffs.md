@@ -201,12 +201,15 @@ encrypted and unencrypted volumes can coexist.
   every sector header makes a wrong key fail Mount with `KEY`. The key is never written to
   flash; the derived key in the volume is zeroed by `SSFFSUnmount()` or a failed Mount.
 - **Reads:** a bad tag returns `AUTH_FAIL` with the buffer zeroed and never falls back, so a
-  forged version cannot reveal an older one. Mount checks CRCs only.
+  forged version cannot reveal an older one. A newest version whose CRC is damaged still falls
+  back (`OLDER_VERSION`), so rollback by one version needs no forgery. Mount checks CRCs only.
 - **Sizes** reported are plaintext sizes; each file uses 16 more bytes of flash.
 - **Protected:** file contents (confidential and authenticated) and their binding to the name.
 - **Not protected:** names, sizes and write frequency; replay of an older version (no rollback
-  protection); superseded ciphertext stays until erased (no secure delete). To change the key,
-  read the files, format with the new key and write them back.
+  protection); deletion (headers and slots carry CRCs only, so a crafted deletion record
+  removes a file); equal versions (SIV is deterministic: the same content under the same name
+  stores the same bytes); superseded ciphertext stays until erased (no secure delete). To
+  change the key, read the files, format with the new key and write them back.
 
 <!-- doccheck: include ssffs.h -->
 ```c
@@ -214,6 +217,8 @@ bool AppSecureFSStart(SSFFSVol_t *vol, void *flashCtx, const uint8_t key[SSF_FS_
 {
     SSFFSOutcome_t outcome;
 
+    /* On KEY never retry without the key: the encrypted flag is not authenticated, and a */
+    /* keyless mount of a tampered volume reads tags and ciphertext as file data.         */
     return SSFFSMount(vol, flashCtx, 8u, key, SSF_FS_KEY_SIZE, &outcome);  /* wrong key: KEY */
 }
 ```
@@ -228,12 +233,15 @@ example in `_opt/ssffs_opt.h`):
 
 | Macro | Returns `false` when |
 |-------|----------------------|
-| `bool SSF_FS_PORT_READ(void *ctx, uint32_t offset, uint8_t *buf, size_t len)` | The read failed: bus error or uncorrectable ECC |
+| `bool SSF_FS_PORT_READ(void *ctx, uint32_t offset, uint8_t *buf, size_t len)` | The data cannot be read: an error that persists after the port's own retries |
 | `bool SSF_FS_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)` | The program failed |
 | `bool SSF_FS_PORT_ERASE_START(void *ctx, uint32_t offset)` | The erase could not start |
 | `bool SSF_FS_PORT_IS_BUSY(void *ctx)` | Returns `true` while an erase is in flight |
 
 - **`ctx`** is the pointer given to `SSFFSFormat()` and `SSFFSMount()`.
+- **`READ` retries:** retry transient errors (bus, ECC) inside the port. ssffs takes `false` as
+  a permanent loss of that data: Mount may skip a file or a deletion record, and a later
+  reclaim erases what it skipped, so one failed read of a healthy file at Mount loses it.
 - **`offset`** is relative to the volume, `0` to `sectorCount x SSF_FS_SECTOR_SIZE - 1`; the
   port adds the base address. Erases are sector-aligned; programs are multiples of
   `SSF_FS_PROGRAM_UNIT` in offset and length.

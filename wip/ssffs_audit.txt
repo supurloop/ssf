@@ -120,7 +120,8 @@ S02. A transient read failure during Mount drops a healthy file  MEDIUM PROVED C
              covers persistent-then-recovered reads.
     Status : 2026-12-10 (plan A06, AD01): addressed by contract, not code. The port's READ
              must retry internally and return false only for data that stays unreadable;
-             the porting text lands in ssffs.md with A09.
+             the porting text lands in ssffs.md with A09 (done: READ row and "READ
+             retries" bullet in Porting).
 
 S03. Mount pass 2 indexes ver->ext[] with an unchecked flash extIndex    MEDIUM PROVED FIXED
     Where  : ssffs.c:1019-1031 (extent pass), relying on 1002 and 1006 (candidate pass)
@@ -246,6 +247,7 @@ I01. Encrypted volumes: CRC damage forces a fallback, so rollback by one version
     authentic version (OLDER_VERSION). This is consistent with "replay not protected", but
     ssffs.md's "a forged version cannot reveal an older one" reads stronger than it is.
     Doc: say that a damaged newest version still falls back. (From code, not probed.)
+    Done : 2026-12-10 (plan A09), ssffs.md Encryption "Reads".
 
 I02. Encrypted volumes: metadata is unauthenticated
     Headers (encrypted flag, KCV) and slots (names, sequences, tombstones) carry CRCs only.
@@ -254,11 +256,14 @@ I02. Encrypted volumes: metadata is unauthenticated
     without a key and reads return tag+ciphertext as data. Doc: add deletion to "Not
     protected", and in the usage example say never to retry Mount without the key after
     KEY (alongside "never format on MISMATCH or KEY").
+    Done : 2026-12-10 (plan A09), "Not protected" and the Encryption example (that is where
+           a key is passed; the plain usage example has none).
 
 I03. SIV is deterministic
     The same plaintext under the same name always gives the same stored bytes (that is how
     UNCHANGED works on encrypted volumes, D16). Anyone reading the flash can see when a file
     goes back to an earlier value. Not listed under "Not protected".
+    Done : 2026-12-10 (plan A09), "Not protected".
 
 I04. Mount time with crafted flash
     _SSFFSMountResolve runs one full slot scan per pass, and each incomplete candidate costs

@@ -59,10 +59,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`void SSFAESKeyScheduleInit(ks, key, keyLen)`](#ssfaeskeyscheduleinit) | Expand a key once for many blocks |
 | [`void SSFAESKeyScheduleDeInit(ks)`](#ssfaeskeyscheduledeinit) | Wipe a key schedule |
-| [`void SSFAESKSBlockEncrypt(ks, pt, ptLen, ct, ctSize)`](#ssfaesksblockencrypt) | Encrypt a block with a key schedule |
-| [`void SSFAESKSBlockDecrypt(ks, ct, ctLen, pt, ptSize)`](#ssfaesksblockdecrypt) | Decrypt a block with a key schedule |
-| [`void SSFAESBlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen, nr, nk)`](#ssfaesblockencrypt) | One-shot encrypt, explicit `nr`, `nk` |
-| [`void SSFAESBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen, nr, nk)`](#ssfaesblockdecrypt) | One-shot decrypt, explicit `nr`, `nk` |
+| [`void SSFAESKSBlockEncrypt(ks, pt, ptLen, ctOut, ctSize)`](#ssfaesksblockencrypt) | Encrypt a block with a key schedule |
+| [`void SSFAESKSBlockDecrypt(ks, ct, ctLen, ptOut, ptSize)`](#ssfaesksblockdecrypt) | Decrypt a block with a key schedule |
+| [`void SSFAESBlockEncrypt(pt, ptLen, ctOut, ctSize, key, keyLen, nr, nk)`](#ssfaesblockencrypt) | One-shot encrypt, explicit `nr`, `nk` |
+| [`void SSFAESBlockDecrypt(ct, ctLen, ptOut, ptSize, key, keyLen, nr, nk)`](#ssfaesblockdecrypt) | One-shot decrypt, explicit `nr`, `nk` |
 | [`void SSFAES128BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)`](#ssfaes128blockencrypt) | Macro: one-shot AES-128 encrypt |
 | [`void SSFAES128BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)`](#ssfaes128blockdecrypt) | Macro: one-shot AES-128 decrypt |
 | [`void SSFAES192BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)`](#ssfaes192blockencrypt) | Macro: one-shot AES-192 encrypt |
@@ -128,7 +128,7 @@ Securely zeroes a schedule so it can be re-initialized or discarded.
 
 ```c
 void SSFAESKSBlockEncrypt(const SSFAESKeySchedule_t *ks, const uint8_t *pt, size_t ptLen,
-                          uint8_t *ct, size_t ctSize);
+                          uint8_t *ctOut, size_t ctSize);
 ```
 
 Encrypts one block with `ks`, which is left intact.
@@ -138,7 +138,7 @@ Encrypts one block with `ks`, which is left intact.
 | `ks` | in | `const SSFAESKeySchedule_t *` | Schedule after [`Init`](#ssfaeskeyscheduleinit). Non-`NULL`. |
 | `pt` | in | `const uint8_t *` | Input block. Non-`NULL`. |
 | `ptLen` | in | `size_t` | `16` |
-| `ct` | out | `uint8_t *` | Output block. Non-`NULL`. |
+| `ctOut` | out | `uint8_t *` | Output block. Non-`NULL`. |
 | `ctSize` | in | `size_t` | `16` |
 
 **Returns:** nothing.
@@ -151,7 +151,7 @@ Encrypts one block with `ks`, which is left intact.
 
 ```c
 void SSFAESKSBlockDecrypt(const SSFAESKeySchedule_t *ks, const uint8_t *ct, size_t ctLen,
-                          uint8_t *pt, size_t ptSize);
+                          uint8_t *ptOut, size_t ptSize);
 ```
 
 Decrypts one block with `ks`, which is left intact.
@@ -161,7 +161,7 @@ Decrypts one block with `ks`, which is left intact.
 | `ks` | in | `const SSFAESKeySchedule_t *` | Schedule after [`Init`](#ssfaeskeyscheduleinit). Non-`NULL`. |
 | `ct` | in | `const uint8_t *` | Input block. Non-`NULL`. |
 | `ctLen` | in | `size_t` | `16` |
-| `pt` | out | `uint8_t *` | Output block. Non-`NULL`. |
+| `ptOut` | out | `uint8_t *` | Output block. Non-`NULL`. |
 | `ptSize` | in | `size_t` | `16` |
 
 **Returns:** nothing.
@@ -196,7 +196,7 @@ SSFAESKeyScheduleDeInit(&ks);
 ### [↑](#functions) [`void SSFAESBlockEncrypt()`](#functions)
 
 ```c
-void SSFAESBlockEncrypt(const uint8_t *pt, size_t ptLen, uint8_t *ct, size_t ctSize,
+void SSFAESBlockEncrypt(const uint8_t *pt, size_t ptLen, uint8_t *ctOut, size_t ctSize,
                         const uint8_t *key, size_t keyLen, uint8_t nr, uint8_t nk);
 ```
 
@@ -206,7 +206,7 @@ Encrypts one block under `key`. The macros below are easier to use.
 |-----------|-----------|------|-------------|
 | `pt` | in | `const uint8_t *` | Input block. Non-`NULL`. |
 | `ptLen` | in | `size_t` | `16` |
-| `ct` | out | `uint8_t *` | Output block. Non-`NULL`; must not overlap `pt`. |
+| `ctOut` | out | `uint8_t *` | Output block. Non-`NULL`; must not overlap `pt`. |
 | `ctSize` | in | `size_t` | `16` |
 | `key` | in | `const uint8_t *` | AES key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | 16, 24 or 32; must equal `4 * nk` |
@@ -223,7 +223,7 @@ Encrypts one block under `key`. The macros below are easier to use.
 ### [↑](#functions) [`void SSFAESBlockDecrypt()`](#functions)
 
 ```c
-void SSFAESBlockDecrypt(const uint8_t *ct, size_t ctLen, uint8_t *pt, size_t ptSize,
+void SSFAESBlockDecrypt(const uint8_t *ct, size_t ctLen, uint8_t *ptOut, size_t ptSize,
                         const uint8_t *key, size_t keyLen, uint8_t nr, uint8_t nk);
 ```
 
@@ -233,7 +233,7 @@ Decrypts one block under `key`. The macros below are easier to use.
 |-----------|-----------|------|-------------|
 | `ct` | in | `const uint8_t *` | Input block. Non-`NULL`. |
 | `ctLen` | in | `size_t` | `16` |
-| `pt` | out | `uint8_t *` | Output block. Non-`NULL`; must not overlap `ct`. |
+| `ptOut` | out | `uint8_t *` | Output block. Non-`NULL`; must not overlap `ct`. |
 | `ptSize` | in | `size_t` | `16` |
 | `key` | in | `const uint8_t *` | AES key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | 16, 24 or 32; must equal `4 * nk` |

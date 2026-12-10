@@ -131,8 +131,8 @@
              ((uint32_t)(b)[(_c0 >> 24) & 0xFFu] << 24); \
 } while (0)
 
-#define SBOX_STATE(s)     SBOX_SHIFT_ROWS((s), sbox)
-#define INV_SBOX_STATE(s) INV_SBOX_SHIFT_ROWS((s), inv_sbox)
+#define SBOX_STATE(s)     SBOX_SHIFT_ROWS((s), _SSFAESSbox)
+#define INV_SBOX_STATE(s) INV_SBOX_SHIFT_ROWS((s), _SSFAESInvSbox)
 
 /* Word-form MixColumns: 2 rotates + 3 XORs + 1 packed xtime per column. */
 #define MIX_COL_WORD(c) do { \
@@ -159,12 +159,12 @@
 } while (0)
 
 /* Used by key expansion: byte-wise SBOX over a u32 (no row shift). */
-#define SBOX_WORD(x) (((uint32_t)sbox[(x) & 0xFFu]) \
-    | ((uint32_t)sbox[((x) >> 8)  & 0xFFu] << 8) \
-    | ((uint32_t)sbox[((x) >> 16) & 0xFFu] << 16) \
-    | ((uint32_t)sbox[((x) >> 24) & 0xFFu] << 24))
+#define SBOX_WORD(x) (((uint32_t)_SSFAESSbox[(x) & 0xFFu]) \
+    | ((uint32_t)_SSFAESSbox[((x) >> 8)  & 0xFFu] << 8) \
+    | ((uint32_t)_SSFAESSbox[((x) >> 16) & 0xFFu] << 16) \
+    | ((uint32_t)_SSFAESSbox[((x) >> 24) & 0xFFu] << 24))
 
-static const uint8_t sbox[256] =
+static const uint8_t _SSFAESSbox[256] =
 {
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
     0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
@@ -184,7 +184,7 @@ static const uint8_t sbox[256] =
     0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16
 };
 
-static const uint8_t inv_sbox[256] =
+static const uint8_t _SSFAESInvSbox[256] =
 {
     0x52, 0x09, 0x6a, 0xd5, 0x30, 0x36, 0xa5, 0x38, 0xbf, 0x40, 0xa3, 0x9e, 0x81, 0xf3, 0xd7, 0xfb,
     0x7c, 0xe3, 0x39, 0x82, 0x9b, 0x2f, 0xff, 0x87, 0x34, 0x8e, 0x43, 0x44, 0xc4, 0xde, 0xe9, 0xcb,
@@ -207,14 +207,14 @@ static const uint8_t inv_sbox[256] =
 /* --------------------------------------------------------------------------------------------- */
 /* Performs AES key expansion.                                                                   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESKeyExpansion(uint32_t *w, size_t wSize, const uint8_t *key, size_t keyLen,
+static void _SSFAESKeyExpansion(uint32_t *wOut, size_t wSize, const uint8_t *key, size_t keyLen,
                                 uint8_t nr, uint8_t nk)
 {
     uint32_t i;
     uint32_t t;
     uint8_t rcon = 1;
 
-    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(wOut != NULL);
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE(wSize == ((((size_t) nr) + 1) << 2));
     SSF_REQUIRE(keyLen == (((size_t) nk) << 2));
@@ -224,13 +224,13 @@ static void _SSFAESKeyExpansion(uint32_t *w, size_t wSize, const uint8_t *key, s
     for (i = 0; i < nk; i++)
     {
         t = i << 2;
-        w[i] = ((uint32_t)key[t])              ^ ((uint32_t)key[t + 1] <<  8) ^
-               ((uint32_t)key[t + 2] << 16)    ^ ((uint32_t)key[t + 3] << 24);
+        wOut[i] = ((uint32_t)key[t])              ^ ((uint32_t)key[t + 1] <<  8) ^
+                  ((uint32_t)key[t + 2] << 16)    ^ ((uint32_t)key[t + 3] << 24);
     }
 
     for (i = nk; i < wSize; i++)
     {
-        t = w[i - 1];
+        t = wOut[i - 1];
         /* Is this word at the start of a new Nk-word group? */
         if ((i % nk) == 0)
         {
@@ -246,19 +246,19 @@ static void _SSFAESKeyExpansion(uint32_t *w, size_t wSize, const uint8_t *key, s
             /* Yes, apply SubWord (no rotate, no Rcon). */
             t = SBOX_WORD(t);
         }
-        w[i] = w[i - nk] ^ t;
+        wOut[i] = wOut[i - nk] ^ t;
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: encrypt one block with a precomputed round-key schedule; wipes the working state.   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESEncryptRounds(const uint32_t *w, uint8_t nr, const uint8_t *in, uint8_t *out)
+static void _SSFAESEncryptRounds(const uint32_t *w, uint8_t nr, const uint8_t *pt, uint8_t *ctOut)
 {
     uint32_t s[4];
     uint8_t i;
 
-    ARRAY_TO_STATE(s, in);
+    ARRAY_TO_STATE(s, pt);
     ADD_KEY(s, w, 0);
     for (i = 1; i < nr; i++)
     {
@@ -268,7 +268,7 @@ static void _SSFAESEncryptRounds(const uint32_t *w, uint8_t nr, const uint8_t *i
     }
     SBOX_STATE(s);
     ADD_KEY(s, w, (nr << 2));
-    STATE_TO_ARRAY(s, out);
+    STATE_TO_ARRAY(s, ctOut);
 
     SSFCryptSecureZero(s, sizeof(s));
 }
@@ -276,12 +276,12 @@ static void _SSFAESEncryptRounds(const uint32_t *w, uint8_t nr, const uint8_t *i
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: decrypt one block with a precomputed round-key schedule; wipes the working state.   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESDecryptRounds(const uint32_t *w, uint8_t nr, const uint8_t *in, uint8_t *out)
+static void _SSFAESDecryptRounds(const uint32_t *w, uint8_t nr, const uint8_t *ct, uint8_t *ptOut)
 {
     uint32_t s[4];
     uint8_t i;
 
-    ARRAY_TO_STATE(s, in);
+    ARRAY_TO_STATE(s, ct);
     ADD_KEY(s, w, (nr << 2));
     for (i = (uint8_t)(nr - 1u); i > 0u; i--)
     {
@@ -291,7 +291,7 @@ static void _SSFAESDecryptRounds(const uint32_t *w, uint8_t nr, const uint8_t *i
     }
     INV_SBOX_STATE(s);
     ADD_KEY(s, w, 0);
-    STATE_TO_ARRAY(s, out);
+    STATE_TO_ARRAY(s, ptOut);
 
     SSFCryptSecureZero(s, sizeof(s));
 }
@@ -334,54 +334,54 @@ void SSFAESKeyScheduleDeInit(SSFAESKeySchedule_t *ks)
 /* Encrypt one 16-byte block using a precomputed schedule.                                       */
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESKSBlockEncrypt(const SSFAESKeySchedule_t *ks, const uint8_t *pt, size_t ptLen,
-                          uint8_t *ct, size_t ctSize)
+                          uint8_t *ctOut, size_t ctSize)
 {
     SSF_REQUIRE(ks != NULL);
     SSF_REQUIRE(ks->magic == SSF_AES_KS_MAGIC);
     SSF_REQUIRE(pt != NULL);
-    SSF_REQUIRE(ct != NULL);
+    SSF_REQUIRE(ctOut != NULL);
     SSF_REQUIRE(ptLen == SSF_AES_BLOCK_SIZE);
     SSF_REQUIRE(ctSize == SSF_AES_BLOCK_SIZE);
 
-    _SSFAESEncryptRounds(ks->w, ks->nr, pt, ct);
+    _SSFAESEncryptRounds(ks->w, ks->nr, pt, ctOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Encrypts one 16-byte block for the ssfaes* modes; SSFAESKSBlockEncrypt without checks.        */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFAESKSBlockEncryptNoCheck(const SSFAESKeySchedule_t *ks, const uint8_t *pt, uint8_t *ct)
+void _SSFAESKSBlockEncryptNoCheck(const SSFAESKeySchedule_t *ks, const uint8_t *pt, uint8_t *ctOut)
 {
     /* No argument checks by design: called per block by GCM, CCM and CTR with a schedule they */
     /* just built or checked and 16-byte local buffers. See wip/dbc_hot_audit.txt item C. */
-    _SSFAESEncryptRounds(ks->w, ks->nr, pt, ct);
+    _SSFAESEncryptRounds(ks->w, ks->nr, pt, ctOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Decrypt one 16-byte block using a precomputed schedule.                                       */
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESKSBlockDecrypt(const SSFAESKeySchedule_t *ks, const uint8_t *ct, size_t ctLen,
-                          uint8_t *pt, size_t ptSize)
+                          uint8_t *ptOut, size_t ptSize)
 {
     SSF_REQUIRE(ks != NULL);
     SSF_REQUIRE(ks->magic == SSF_AES_KS_MAGIC);
     SSF_REQUIRE(ct != NULL);
-    SSF_REQUIRE(pt != NULL);
+    SSF_REQUIRE(ptOut != NULL);
     SSF_REQUIRE(ctLen == SSF_AES_BLOCK_SIZE);
     SSF_REQUIRE(ptSize == SSF_AES_BLOCK_SIZE);
 
-    _SSFAESDecryptRounds(ks->w, ks->nr, ct, pt);
+    _SSFAESDecryptRounds(ks->w, ks->nr, ct, ptOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Performs AES block encryption (one-shot: expand schedule, encrypt, wipe schedule).            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFAESBlockEncrypt(const uint8_t *pt, size_t ptLen, uint8_t *ct, size_t ctSize,
+void SSFAESBlockEncrypt(const uint8_t *pt, size_t ptLen, uint8_t *ctOut, size_t ctSize,
                         const uint8_t *key, size_t keyLen, uint8_t nr, uint8_t nk)
 {
     SSFAESKeySchedule_t ks = {0};
 
     SSF_REQUIRE(pt != NULL);
-    SSF_REQUIRE(ct != NULL);
+    SSF_REQUIRE(ctOut != NULL);
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE(ptLen == SSF_AES_BLOCK_SIZE);
     SSF_REQUIRE(ctSize == SSF_AES_BLOCK_SIZE);
@@ -390,20 +390,20 @@ void SSFAESBlockEncrypt(const uint8_t *pt, size_t ptLen, uint8_t *ct, size_t ctS
                 ((nr == 14) && (nk == 8)));
 
     SSFAESKeyScheduleInit(&ks, key, keyLen);
-    SSFAESKSBlockEncrypt(&ks, pt, ptLen, ct, ctSize);
+    SSFAESKSBlockEncrypt(&ks, pt, ptLen, ctOut, ctSize);
     SSFAESKeyScheduleDeInit(&ks);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Performs AES block decryption (one-shot: expand schedule, decrypt, wipe schedule).            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFAESBlockDecrypt(const uint8_t *ct, size_t ctLen, uint8_t *pt, size_t ptSize,
+void SSFAESBlockDecrypt(const uint8_t *ct, size_t ctLen, uint8_t *ptOut, size_t ptSize,
                         const uint8_t *key, size_t keyLen, uint8_t nr, uint8_t nk)
 {
     SSFAESKeySchedule_t ks = {0};
 
     SSF_REQUIRE(ct != NULL);
-    SSF_REQUIRE(pt != NULL);
+    SSF_REQUIRE(ptOut != NULL);
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE(ctLen == SSF_AES_BLOCK_SIZE);
     SSF_REQUIRE(ptSize == SSF_AES_BLOCK_SIZE);
@@ -412,7 +412,7 @@ void SSFAESBlockDecrypt(const uint8_t *ct, size_t ctLen, uint8_t *pt, size_t ptS
                 ((nr == 14) && (nk == 8)));
 
     SSFAESKeyScheduleInit(&ks, key, keyLen);
-    SSFAESKSBlockDecrypt(&ks, ct, ctLen, pt, ptSize);
+    SSFAESKSBlockDecrypt(&ks, ct, ctLen, ptOut, ptSize);
     SSFAESKeyScheduleDeInit(&ks);
 }
 

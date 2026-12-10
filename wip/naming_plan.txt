@@ -1,8 +1,9 @@
 SSF naming sweep plan (NM)
 ==========================
-Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time, _ui, _struct, _codec, _crypto, _net, root, _storage done (NM-03 complete). Item numbers are fixed: a finished or dropped
-             item is marked in place, never renumbered. Decisions are asked one at a time.
+Status     : COMPLETE 2026-12-10. Drafted 2026-12-09; NM-00 (08a3e16), NM-01, NM-02, NM-03
+             (every group), NM-04 (after NM-03) and NM-06 done; NM-05 dropped (D21). Item
+             numbers are fixed: a finished or dropped item is marked in place, never
+             renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
 Baseline   : branch mqtt at 5e73991.
@@ -206,6 +207,10 @@ NM-04  End of each _group: full ssf suite, cross builds, namecheck whole
        issues, ignored per the user. The other 11 targets were not run.
 NM-05  DROPPED 2026-12-10 (D21). Was: Phase B, unittest/ and tools/ per module.
 NM-06  Make namecheck part of the routine doc/header gate in claude.ssf.
+       DONE 2026-12-10. claude.ssf: a library .c / .h change leaves namecheck passing for its
+       module, exemptions in exempt.txt with a reason; the 'brought into compliance by a
+       planned audit' line is replaced by the D21 scope (library; unit tests going forward;
+       tools/ exempt). With NM-05 dropped, the NM sweep is complete.
 
 
 5. Open items to settle during NM-01/NM-03

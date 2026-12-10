@@ -94,10 +94,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFTLSHkdfExpandLabel(hash, secret, secretLen, labelStr, context, contextLen, out, outLen)`](#ssftlshkdfexpandlabel) | `HKDF-Expand-Label` (§7.1) |
-| [`void SSFTLSDeriveSecret(hash, secret, secretLen, labelStr, transcriptHash, transcriptHashLen, out, outLen)`](#ssftlsderivesecret) | `Derive-Secret` (§7.1) |
-| [`void SSFTLSDeriveTrafficKeys(hash, trafficSecret, trafficSecretLen, key, keyLen, iv, ivLen)`](#ssftlsderivetraffickeys) | Traffic key and IV (§7.3) |
-| [`void SSFTLSComputeFinished(hash, baseKey, baseKeyLen, transcriptHash, transcriptHashLen, verifyData, verifyDataLen)`](#ssftlscomputefinished) | Finished `verify_data` (§4.4.4) |
+| [`void SSFTLSHkdfExpandLabel(hash, secret, secretLen, labelStr, context, contextLen, okmOut, okmLen)`](#ssftlshkdfexpandlabel) | `HKDF-Expand-Label` (§7.1) |
+| [`void SSFTLSDeriveSecret(hash, secret, secretLen, labelStr, transcriptHash, transcriptHashLen, okmOut, okmLen)`](#ssftlsderivesecret) | `Derive-Secret` (§7.1) |
+| [`void SSFTLSDeriveTrafficKeys(hash, trafficSecret, trafficSecretLen, keyOut, keyLen, ivOut, ivLen)`](#ssftlsderivetraffickeys) | Traffic key and IV (§7.3) |
+| [`void SSFTLSComputeFinished(hash, baseKey, baseKeyLen, transcriptHash, transcriptHashLen, verifyDataOut, verifyDataLen)`](#ssftlscomputefinished) | Finished `verify_data` (§4.4.4) |
 
 **[Transcript hash](#transcript-hash)**
 
@@ -105,7 +105,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`void SSFTLSTranscriptInit(t, hash)`](#ssftlstranscriptinit) | Start a transcript hash |
 | [`void SSFTLSTranscriptUpdate(t, data, dataLen)`](#ssftlstranscriptupdate) | Add handshake bytes |
-| [`void SSFTLSTranscriptHash(t, out, outSize)`](#ssftlstranscripthash) | Current hash; the transcript continues |
+| [`void SSFTLSTranscriptHash(t, hashOut, hashSize)`](#ssftlstranscripthash) | Current hash; the transcript continues |
 | [`void SSFTLSTranscriptDeInit(t)`](#ssftlstranscriptdeinit) | Wipe a transcript |
 
 **[Record layer](#record-layer)**
@@ -114,8 +114,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`void SSFTLSRecordStateInit(state, cipherSuite, key, keyLen, iv, ivLen)`](#ssftlsrecordstateinit) | Install one direction's traffic key |
 | [`void SSFTLSRecordStateDeInit(state)`](#ssftlsrecordstatedeinit) | Wipe a record state |
-| [`bool SSFTLSRecordEncrypt(state, contentType, pt, ptLen, record, recordSize, recordLen)`](#ssftlsrecordencrypt) | Build one protected record |
-| [`bool SSFTLSRecordDecrypt(state, hdr, frag, fragLen, pt, ptSize, ptLen, contentType)`](#ssftlsrecorddecrypt) | Verify and decrypt one record |
+| [`bool SSFTLSRecordEncrypt(state, contentType, pt, ptLen, recordOut, recordSize, recordLenOut)`](#ssftlsrecordencrypt) | Build one protected record |
+| [`bool SSFTLSRecordDecrypt(state, hdr, frag, fragLen, ptOut, ptSize, ptLenOut, contentTypeOut)`](#ssftlsrecorddecrypt) | Verify and decrypt one record |
 
 ### Definitions
 
@@ -159,9 +159,9 @@ void SSFTLSHkdfExpandLabel(SSFHMACHash_t hash,
                            const uint8_t *secret, size_t secretLen,
                            const char *labelStr,
                            const uint8_t *context, size_t contextLen,
-                           uint8_t *out, size_t outLen);
+                           uint8_t *okmOut, size_t okmLen);
 ```
-`HKDF-Expand-Label(secret, labelStr, context, outLen)`; the `"tls13 "` prefix is added here.
+`HKDF-Expand-Label(secret, labelStr, context, okmLen)`; the `"tls13 "` prefix is added here.
 Uses about 300 bytes of stack.
 
 | Parameter | Direction | Type | Description |
@@ -172,8 +172,8 @@ Uses about 300 bytes of stack.
 | `labelStr` | in | `const char *` | Label without `"tls13 "`, NUL-terminated, at most 249 chars. Non-`NULL`. |
 | `context` | in | `const uint8_t *` | Context. May be `NULL` if `contextLen` is `0`. |
 | `contextLen` | in | `size_t` | Context length. `<= SSF_TLS_MAX_HASH_SIZE`. |
-| `out` | out | `uint8_t *` | Output. Non-`NULL`. |
-| `outLen` | in | `size_t` | Output length. `<= 255`. |
+| `okmOut` | out | `uint8_t *` | Output. Non-`NULL`. |
+| `okmLen` | in | `size_t` | Output length. `<= 255`. |
 
 **Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
 
@@ -183,7 +183,7 @@ void SSFTLSDeriveSecret(SSFHMACHash_t hash,
                         const uint8_t *secret, size_t secretLen,
                         const char *labelStr,
                         const uint8_t *transcriptHash, size_t transcriptHashLen,
-                        uint8_t *out, size_t outLen);
+                        uint8_t *okmOut, size_t okmLen);
 ```
 `Derive-Secret`: [`SSFTLSHkdfExpandLabel()`](#ssftlshkdfexpandlabel) with the transcript hash
 as context. Use it for `c hs traffic`, `s ap traffic`, `exp master` and the like.
@@ -196,8 +196,8 @@ as context. Use it for `c hs traffic`, `s ap traffic`, `exp master` and the like
 | `labelStr` | in | `const char *` | Label without `"tls13 "`. Non-`NULL`. |
 | `transcriptHash` | in | `const uint8_t *` | Transcript hash. Non-`NULL`. |
 | `transcriptHashLen` | in | `size_t` | Hash length. `<= SSF_TLS_MAX_HASH_SIZE`. |
-| `out` | out | `uint8_t *` | Derived secret. Non-`NULL`. |
-| `outLen` | in | `size_t` | Output length, normally the hash length |
+| `okmOut` | out | `uint8_t *` | Derived secret. Non-`NULL`. |
+| `okmLen` | in | `size_t` | Output length, normally the hash length |
 
 **Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
 
@@ -205,8 +205,8 @@ as context. Use it for `c hs traffic`, `s ap traffic`, `exp master` and the like
 ```c
 void SSFTLSDeriveTrafficKeys(SSFHMACHash_t hash,
                              const uint8_t *trafficSecret, size_t trafficSecretLen,
-                             uint8_t *key, size_t keyLen,
-                             uint8_t *iv, size_t ivLen);
+                             uint8_t *keyOut, size_t keyLen,
+                             uint8_t *ivOut, size_t ivLen);
 ```
 Derives the record key (label `"key"`) and IV (label `"iv"`) from a traffic secret.
 
@@ -215,9 +215,9 @@ Derives the record key (label `"key"`) and IV (label `"iv"`) from a traffic secr
 | `hash` | in | `SSFHMACHash_t` | Suite hash |
 | `trafficSecret` | in | `const uint8_t *` | Handshake or application traffic secret. Non-`NULL`. |
 | `trafficSecretLen` | in | `size_t` | Secret length |
-| `key` | out | `uint8_t *` | Record key. Non-`NULL`. |
+| `keyOut` | out | `uint8_t *` | Record key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | The suite's [key size](#suites) |
-| `iv` | out | `uint8_t *` | Static IV. Non-`NULL`. |
+| `ivOut` | out | `uint8_t *` | Static IV. Non-`NULL`. |
 | `ivLen` | in | `size_t` | `SSF_TLS_IV_SIZE` |
 
 **Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
@@ -249,7 +249,7 @@ SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256,
 void SSFTLSComputeFinished(SSFHMACHash_t hash,
                            const uint8_t *baseKey, size_t baseKeyLen,
                            const uint8_t *transcriptHash, size_t transcriptHashLen,
-                           uint8_t *verifyData, size_t verifyDataLen);
+                           uint8_t *verifyDataOut, size_t verifyDataLen);
 ```
 Computes `verify_data = HMAC(finished_key, transcriptHash)`, deriving `finished_key` from
 `baseKey` internally. Pass the traffic secret, not a finished key.
@@ -261,7 +261,7 @@ Computes `verify_data = HMAC(finished_key, transcriptHash)`, deriving `finished_
 | `baseKeyLen` | in | `size_t` | Secret length |
 | `transcriptHash` | in | `const uint8_t *` | Transcript hash up to, not including, this Finished. Non-`NULL`. |
 | `transcriptHashLen` | in | `size_t` | Hash length |
-| `verifyData` | out | `uint8_t *` | `verify_data`. Non-`NULL`. |
+| `verifyDataOut` | out | `uint8_t *` | `verify_data`. Non-`NULL`. |
 | `verifyDataLen` | in | `size_t` | The hash length (32 or 48) |
 
 **Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
@@ -317,15 +317,15 @@ Adds handshake-message bytes to the transcript.
 
 <a id="ssftlstranscripthash"></a>
 ```c
-void SSFTLSTranscriptHash(const SSFTLSTranscript_t *t, uint8_t *out, size_t outSize);
+void SSFTLSTranscriptHash(const SSFTLSTranscript_t *t, uint8_t *hashOut, size_t hashSize);
 ```
 Writes the hash of the messages so far; `t` is unchanged and can take more updates.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `t` | in | `const SSFTLSTranscript_t *` | Transcript after `Init`. Non-`NULL`. |
-| `out` | out | `uint8_t *` | Hash. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out`. `>=` the hash length (32 or 48). |
+| `hashOut` | out | `uint8_t *` | Hash. Non-`NULL`. |
+| `hashSize` | in | `size_t` | Size of `hashOut`. `>=` the hash length (32 or 48). |
 
 **Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
 
@@ -402,7 +402,7 @@ Securely zeroes the state. Call on close and before re-keying.
 ```c
 bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType,
                          const uint8_t *pt, size_t ptLen,
-                         uint8_t *record, size_t recordSize, size_t *recordLen);
+                         uint8_t *recordOut, size_t recordSize, size_t *recordLenOut);
 ```
 Writes one record: header, encrypted `pt ‖ contentType` (no padding), tag. Data over 16384
 bytes must be split across records.
@@ -411,11 +411,11 @@ bytes must be split across records.
 |-----------|-----------|------|-------------|
 | `state` | in-out | `SSFTLSRecordState_t *` | Sending state. Non-`NULL`. |
 | `contentType` | in | `uint8_t` | Inner type (`SSF_TLS_CT_*`). Non-zero. |
-| `pt` | in | `const uint8_t *` | Payload. Non-`NULL`. Either `&record[5]` (encrypted in place) or not overlapping `record`. |
+| `pt` | in | `const uint8_t *` | Payload. Non-`NULL`. Either `&recordOut[5]` (encrypted in place) or not overlapping `recordOut`. |
 | `ptLen` | in | `size_t` | Payload length. `<= 16384`. |
-| `record` | out | `uint8_t *` | Record. Non-`NULL`. |
-| `recordSize` | in | `size_t` | Size of `record`. `>= 5 + ptLen + 1 +` [tag](#suites). |
-| `recordLen` | out | `size_t *` | Record length. Non-`NULL`. |
+| `recordOut` | out | `uint8_t *` | Record. Non-`NULL`. |
+| `recordSize` | in | `size_t` | Size of `recordOut`. `>= 5 + ptLen + 1 +` [tag](#suites). |
+| `recordLenOut` | out | `size_t *` | Record length. Non-`NULL`. |
 
 **Returns:** `true` and advances the sequence number; `false` if `ptLen` or `recordSize` is out
 of range or the sequence number is exhausted. Invalid arguments trap via `SSF_REQUIRE`.
@@ -424,12 +424,12 @@ of range or the sequence number is exhausted. Invalid arguments trap via `SSF_RE
 ```c
 bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state,
                          const uint8_t *hdr, const uint8_t *frag, size_t fragLen,
-                         uint8_t *pt, size_t ptSize, size_t *ptLen,
-                         uint8_t *contentType);
+                         uint8_t *ptOut, size_t ptSize, size_t *ptLenOut,
+                         uint8_t *contentTypeOut);
 ```
 Verifies and decrypts one record, strips padding and returns the inner content type. The
 header and fragment need not be adjacent. On failure no unauthenticated plaintext is left in
-`pt`.
+`ptOut`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -437,10 +437,10 @@ header and fragment need not be adjacent. On failure no unauthenticated plaintex
 | `hdr` | in | `const uint8_t *` | 5-byte record header; its length field must equal `fragLen`. Non-`NULL`. |
 | `frag` | in | `const uint8_t *` | Fragment (ciphertext and tag). Non-`NULL`. |
 | `fragLen` | in | `size_t` | Fragment length. `<= 2^14 + 256`. |
-| `pt` | out | `uint8_t *` | Payload. Non-`NULL`. Either `frag` (decrypted in place) or not overlapping `frag`; never overlapping `hdr`. |
-| `ptSize` | in | `size_t` | Size of `pt`. `>= fragLen -` [tag](#suites). |
-| `ptLen` | out | `size_t *` | Payload length, content type stripped. Non-`NULL`. |
-| `contentType` | out | `uint8_t *` | Inner content type. Non-`NULL`. |
+| `ptOut` | out | `uint8_t *` | Payload. Non-`NULL`. Either `frag` (decrypted in place) or not overlapping `frag`; never overlapping `hdr`. |
+| `ptSize` | in | `size_t` | Size of `ptOut`. `>= fragLen -` [tag](#suites). |
+| `ptLenOut` | out | `size_t *` | Payload length, content type stripped. Non-`NULL`. |
+| `contentTypeOut` | out | `uint8_t *` | Inner content type. Non-`NULL`. |
 
 **Returns:** `true` and advances the sequence number; `false` on a bad header, size, tag or
 padding, or an exhausted sequence number. Treat every `false` alike: reject the record and close

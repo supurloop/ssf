@@ -48,8 +48,8 @@
 #define SSF_TLS_HKDF_LABEL_MAX_LEN (249u)
 
 #if SSF_CONFIG_TLS_UNIT_TEST == 1
-void (*_SSFTLSFinishedKeyScrubTestHook)(void *ctx, const uint8_t *finishedKey, size_t len) = NULL;
-void *_SSFTLSFinishedKeyScrubTestHookCtx = NULL;
+void (*_ssftlsFinishedKeyScrubTestHook)(void *ctx, const uint8_t *finishedKey, size_t len) = NULL;
+void *_ssftlsFinishedKeyScrubTestHookCtx = NULL;
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
@@ -57,7 +57,7 @@ void *_SSFTLSFinishedKeyScrubTestHookCtx = NULL;
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSHkdfExpandLabel(SSFHMACHash_t hash, const uint8_t *secret, size_t secretLen,
                            const char *labelStr, const uint8_t *context, size_t contextLen,
-                           uint8_t *out, size_t outLen)
+                           uint8_t *okmOut, size_t okmLen)
 {
     uint8_t hkdfLabel[2 + 1 + 6 + SSF_TLS_HKDF_LABEL_MAX_LEN + 1 + SSF_TLS_MAX_HASH_SIZE];
     size_t labelLen;
@@ -65,8 +65,8 @@ void SSFTLSHkdfExpandLabel(SSFHMACHash_t hash, const uint8_t *secret, size_t sec
 
     SSF_REQUIRE(secret != NULL);
     SSF_REQUIRE(labelStr != NULL);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outLen <= 255u);
+    SSF_REQUIRE(okmOut != NULL);
+    SSF_REQUIRE(okmLen <= 255u);
     SSF_REQUIRE(contextLen <= SSF_TLS_MAX_HASH_SIZE);
     SSF_REQUIRE((context != NULL) || (contextLen == 0u));
 
@@ -74,8 +74,8 @@ void SSFTLSHkdfExpandLabel(SSFHMACHash_t hash, const uint8_t *secret, size_t sec
     SSF_REQUIRE(labelLen <= SSF_TLS_HKDF_LABEL_MAX_LEN);
 
     /* uint16 Length */
-    hkdfLabel[pos++] = (uint8_t)((outLen >> 8) & 0xFFu);
-    hkdfLabel[pos++] = (uint8_t)(outLen & 0xFFu);
+    hkdfLabel[pos++] = (uint8_t)((okmLen >> 8) & 0xFFu);
+    hkdfLabel[pos++] = (uint8_t)(okmLen & 0xFFu);
 
     /* uint8 label length (including "tls13 " prefix) */
     hkdfLabel[pos++] = (uint8_t)(6u + labelLen);
@@ -98,7 +98,7 @@ void SSFTLSHkdfExpandLabel(SSFHMACHash_t hash, const uint8_t *secret, size_t sec
     }
     /* No, the zero length byte alone encodes an empty context. */
 
-    SSFHKDFExpand(hash, secret, secretLen, hkdfLabel, pos, out, outLen);
+    SSFHKDFExpand(hash, secret, secretLen, hkdfLabel, pos, okmOut, okmLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -106,30 +106,30 @@ void SSFTLSHkdfExpandLabel(SSFHMACHash_t hash, const uint8_t *secret, size_t sec
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSDeriveSecret(SSFHMACHash_t hash, const uint8_t *secret, size_t secretLen,
                         const char *labelStr, const uint8_t *transcriptHash,
-                        size_t transcriptHashLen, uint8_t *out, size_t outLen)
+                        size_t transcriptHashLen, uint8_t *okmOut, size_t okmLen)
 {
     SSF_REQUIRE(secret != NULL);
     SSF_REQUIRE(labelStr != NULL);
     SSF_REQUIRE(transcriptHash != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(okmOut != NULL);
 
     SSFTLSHkdfExpandLabel(hash, secret, secretLen, labelStr,
-                          transcriptHash, transcriptHashLen, out, outLen);
+                          transcriptHash, transcriptHashLen, okmOut, okmLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Key schedule: derive traffic key and IV from traffic secret (RFC 8446 Section 7.3)            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSDeriveTrafficKeys(SSFHMACHash_t hash, const uint8_t *trafficSecret,
-                             size_t trafficSecretLen, uint8_t *key, size_t keyLen, uint8_t *iv,
-                             size_t ivLen)
+                             size_t trafficSecretLen, uint8_t *keyOut, size_t keyLen,
+                             uint8_t *ivOut, size_t ivLen)
 {
     SSF_REQUIRE(trafficSecret != NULL);
-    SSF_REQUIRE(key != NULL);
-    SSF_REQUIRE(iv != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+    SSF_REQUIRE(ivOut != NULL);
 
-    SSFTLSHkdfExpandLabel(hash, trafficSecret, trafficSecretLen, "key", NULL, 0, key, keyLen);
-    SSFTLSHkdfExpandLabel(hash, trafficSecret, trafficSecretLen, "iv", NULL, 0, iv, ivLen);
+    SSFTLSHkdfExpandLabel(hash, trafficSecret, trafficSecretLen, "keyOut", NULL, 0, keyOut, keyLen);
+    SSFTLSHkdfExpandLabel(hash, trafficSecret, trafficSecretLen, "ivOut", NULL, 0, ivOut, ivLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -137,13 +137,13 @@ void SSFTLSDeriveTrafficKeys(SSFHMACHash_t hash, const uint8_t *trafficSecret,
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSComputeFinished(SSFHMACHash_t hash, const uint8_t *baseKey, size_t baseKeyLen,
                            const uint8_t *transcriptHash, size_t transcriptHashLen,
-                           uint8_t *verifyData, size_t verifyDataLen)
+                           uint8_t *verifyDataOut, size_t verifyDataLen)
 {
     uint8_t finishedKey[SSF_TLS_MAX_HASH_SIZE];
 
     SSF_REQUIRE(baseKey != NULL);
     SSF_REQUIRE(transcriptHash != NULL);
-    SSF_REQUIRE(verifyData != NULL);
+    SSF_REQUIRE(verifyDataOut != NULL);
     SSF_REQUIRE(verifyDataLen <= SSF_TLS_MAX_HASH_SIZE);
 
     /* finished_key = HKDF-Expand-Label(BaseKey, "finished", "", Hash.length) */
@@ -152,13 +152,13 @@ void SSFTLSComputeFinished(SSFHMACHash_t hash, const uint8_t *baseKey, size_t ba
 
     /* verify_data = HMAC(finished_key, transcript_hash) */
     SSFHMAC(hash, finishedKey, verifyDataLen, transcriptHash, transcriptHashLen,
-            verifyData, verifyDataLen);
+            verifyDataOut, verifyDataLen);
 
     SSFCryptSecureZero(finishedKey, sizeof(finishedKey));
 #if SSF_CONFIG_TLS_UNIT_TEST == 1
-    if (_SSFTLSFinishedKeyScrubTestHook != NULL)
+    if (_ssftlsFinishedKeyScrubTestHook != NULL)
     {
-        _SSFTLSFinishedKeyScrubTestHook(_SSFTLSFinishedKeyScrubTestHookCtx,
+        _ssftlsFinishedKeyScrubTestHook(_ssftlsFinishedKeyScrubTestHookCtx,
                                         finishedKey, sizeof(finishedKey));
     }
 #endif
@@ -230,14 +230,14 @@ void SSFTLSTranscriptUpdate(SSFTLSTranscript_t *t, const uint8_t *data, size_t d
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Transcript hash: write the current hash to out without finalizing the running hash.           */
+/* Transcript hash: write the current hash to hashOut without finalizing the running hash.       */
 /* --------------------------------------------------------------------------------------------- */
-void SSFTLSTranscriptHash(const SSFTLSTranscript_t *t, uint8_t *out, size_t outSize)
+void SSFTLSTranscriptHash(const SSFTLSTranscript_t *t, uint8_t *hashOut, size_t hashSize)
 {
     SSF_REQUIRE(t != NULL);
     SSF_REQUIRE(t->magic == SSF_TLS_TRANSCRIPT_MAGIC);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outSize >= t->hashLen);
+    SSF_REQUIRE(hashOut != NULL);
+    SSF_REQUIRE(hashSize >= t->hashLen);
 
     /* Snapshot: copy context, finalize the copy (leaves original intact) */
     switch (t->hmac)
@@ -246,14 +246,14 @@ void SSFTLSTranscriptHash(const SSFTLSTranscript_t *t, uint8_t *out, size_t outS
     {
         SSFSHA2_32Context_t tmp;
         memcpy(&tmp, &t->ctx.sha256, sizeof(tmp));
-        SSFSHA256End(&tmp, out, (uint32_t)outSize);
+        SSFSHA256End(&tmp, hashOut, (uint32_t)hashSize);
         break;
     }
     case SSF_HMAC_HASH_SHA384:
     {
         SSFSHA2_64Context_t tmp;
         memcpy(&tmp, &t->ctx.sha384, sizeof(tmp));
-        SSFSHA384End(&tmp, out, (uint32_t)outSize);
+        SSFSHA384End(&tmp, hashOut, (uint32_t)hashSize);
         break;
     }
     default:
@@ -319,19 +319,19 @@ void SSFTLSRecordStateDeInit(SSFTLSRecordState_t *state)
 /* --------------------------------------------------------------------------------------------- */
 /* Record layer: build per-record nonce = IV XOR pad64(sequence_number)                          */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFTLSBuildNonce(const SSFTLSRecordState_t *state, uint8_t nonce[SSF_TLS_IV_SIZE])
+static void _SSFTLSBuildNonce(const SSFTLSRecordState_t *state, uint8_t nonceOut[SSF_TLS_IV_SIZE])
 {
     uint8_t i;
 
     SSF_REQUIRE(state != NULL);
-    SSF_REQUIRE(nonce != NULL);
+    SSF_REQUIRE(nonceOut != NULL);
 
-    memcpy(nonce, state->iv, SSF_TLS_IV_SIZE);
+    memcpy(nonceOut, state->iv, SSF_TLS_IV_SIZE);
 
     /* XOR sequence number (big-endian) into the rightmost 8 bytes of the IV */
     for (i = 0; i < 8u; i++)
     {
-        nonce[(SSF_TLS_IV_SIZE - 1u) - i] ^= (uint8_t)((state->seqNum >> (i * 8u)) & 0xFFu);
+        nonceOut[(SSF_TLS_IV_SIZE - 1u) - i] ^= (uint8_t)((state->seqNum >> (i * 8u)) & 0xFFu);
     }
 }
 
@@ -358,7 +358,7 @@ static size_t _SSFTLSAeadTagSize(uint16_t cipherSuite)
 /* If pt fits, encrypts it into a TLS 1.3 record (RFC 8446 5.2) and returns true, else false.    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType, const uint8_t *pt,
-                         size_t ptLen, uint8_t *record, size_t recordSize, size_t *recordLen)
+                         size_t ptLen, uint8_t *recordOut, size_t recordSize, size_t *recordLenOut)
 {
     size_t tagLen;
     size_t innerLen;
@@ -371,12 +371,12 @@ bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType, const 
     SSF_REQUIRE(state != NULL);
     SSF_REQUIRE(state->magic == SSF_TLS_RECORD_MAGIC);
     SSF_REQUIRE(pt != NULL);
-    SSF_REQUIRE(record != NULL);
-    SSF_REQUIRE(recordLen != NULL);
+    SSF_REQUIRE(recordOut != NULL);
+    SSF_REQUIRE(recordLenOut != NULL);
     SSF_REQUIRE(contentType != 0u);
-    SSF_REQUIRE((pt == &record[SSF_TLS_RECORD_HEADER_SIZE]) ||
-                ((((uintptr_t)pt) + ptLen) <= ((uintptr_t)record)) ||
-                (((uintptr_t)pt) >= (((uintptr_t)record) + recordSize)));
+    SSF_REQUIRE((pt == &recordOut[SSF_TLS_RECORD_HEADER_SIZE]) ||
+                ((((uintptr_t)pt) + ptLen) <= ((uintptr_t)recordOut)) ||
+                (((uintptr_t)pt) >= (((uintptr_t)recordOut) + recordSize)));
 
     /* Is the sequence number at the RFC 8446 Sec. 5.5 wrap boundary where nonces would repeat? */
     if (state->seqNum == UINT64_MAX) return false;
@@ -402,14 +402,14 @@ bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType, const 
     if (cipherLen > (0x4000u + 256u)) return false;
 
     /* Build the record header, which is the AEAD additional data */
-    record[0] = SSF_TLS_CT_APPLICATION; /* Outer type is always application_data */
-    record[1] = 0x03u;
-    record[2] = 0x03u; /* Legacy version 0x0303 */
-    record[3] = (uint8_t)((cipherLen >> 8) & 0xFFu);
-    record[4] = (uint8_t)(cipherLen & 0xFFu);
+    recordOut[0] = SSF_TLS_CT_APPLICATION; /* Outer type is always application_data */
+    recordOut[1] = 0x03u;
+    recordOut[2] = 0x03u; /* Legacy version 0x0303 */
+    recordOut[3] = (uint8_t)((cipherLen >> 8) & 0xFFu);
+    recordOut[4] = (uint8_t)(cipherLen & 0xFFu);
 
     /* Build inner plaintext: plaintext || content_type */
-    inner = &record[SSF_TLS_RECORD_HEADER_SIZE];
+    inner = &recordOut[SSF_TLS_RECORD_HEADER_SIZE];
 
     /* Is the plaintext somewhere other than the record body? */
     if (pt != inner)
@@ -424,7 +424,7 @@ bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType, const 
     _SSFTLSBuildNonce(state, nonce);
 
     /* AEAD encrypt in-place and place the tag of size `tagLen` immediately after. */
-    ct = &record[SSF_TLS_RECORD_HEADER_SIZE];
+    ct = &recordOut[SSF_TLS_RECORD_HEADER_SIZE];
     {
         uint8_t tag[SSF_TLS_AEAD_TAG_SIZE];
 
@@ -433,20 +433,20 @@ bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType, const 
         case SSF_TLS_CS_AES_128_GCM_SHA256:
         case SSF_TLS_CS_AES_256_GCM_SHA384:
             SSFAESGCMEncrypt(inner, innerLen, nonce, SSF_TLS_IV_SIZE,
-                             record, SSF_TLS_RECORD_HEADER_SIZE,
+                             recordOut, SSF_TLS_RECORD_HEADER_SIZE,
                              state->key, state->keyLen,
                              tag, tagLen, ct, innerLen);
             break;
         case SSF_TLS_CS_AES_128_CCM_SHA256:
         case SSF_TLS_CS_AES_128_CCM_8_SHA256:
             SSFAESCCMEncrypt(inner, innerLen, nonce, SSF_TLS_IV_SIZE,
-                             record, SSF_TLS_RECORD_HEADER_SIZE,
+                             recordOut, SSF_TLS_RECORD_HEADER_SIZE,
                              state->key, state->keyLen,
                              tag, tagLen, ct, innerLen);
             break;
         case SSF_TLS_CS_CHACHA20_POLY1305_SHA256:
             SSFChaCha20Poly1305Encrypt(inner, innerLen, nonce, SSF_TLS_IV_SIZE,
-                                       record, SSF_TLS_RECORD_HEADER_SIZE,
+                                       recordOut, SSF_TLS_RECORD_HEADER_SIZE,
                                        state->key, state->keyLen,
                                        tag, tagLen, ct, innerLen);
             break;
@@ -458,7 +458,7 @@ bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType, const 
     }
 
     state->seqNum++;
-    *recordLen = totalLen;
+    *recordLenOut = totalLen;
     return true;
 }
 
@@ -466,8 +466,8 @@ bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType, const 
 /* Record layer: decrypt a TLS 1.3 record.                                                       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const uint8_t *frag,
-                         size_t fragLen, uint8_t *pt, size_t ptSize, size_t *ptLen,
-                         uint8_t *contentType)
+                         size_t fragLen, uint8_t *ptOut, size_t ptSize, size_t *ptLenOut,
+                         uint8_t *contentTypeOut)
 {
     size_t tagLen;
     size_t innerLen;
@@ -479,13 +479,13 @@ bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const u
     SSF_REQUIRE(state->magic == SSF_TLS_RECORD_MAGIC);
     SSF_REQUIRE(hdr != NULL);
     SSF_REQUIRE(frag != NULL);
-    SSF_REQUIRE(pt != NULL);
-    SSF_REQUIRE(ptLen != NULL);
-    SSF_REQUIRE(contentType != NULL);
-    SSF_REQUIRE((pt == frag) || ((((uintptr_t)pt) + ptSize) <= ((uintptr_t)frag)) ||
-                (((uintptr_t)pt) >= (((uintptr_t)frag) + fragLen)));
-    SSF_REQUIRE(((((uintptr_t)pt) + ptSize) <= ((uintptr_t)hdr)) ||
-                (((uintptr_t)pt) >= (((uintptr_t)hdr) + SSF_TLS_RECORD_HEADER_SIZE)));
+    SSF_REQUIRE(ptOut != NULL);
+    SSF_REQUIRE(ptLenOut != NULL);
+    SSF_REQUIRE(contentTypeOut != NULL);
+    SSF_REQUIRE((ptOut == frag) || ((((uintptr_t)ptOut) + ptSize) <= ((uintptr_t)frag)) ||
+                (((uintptr_t)ptOut) >= (((uintptr_t)frag) + fragLen)));
+    SSF_REQUIRE(((((uintptr_t)ptOut) + ptSize) <= ((uintptr_t)hdr)) ||
+                (((uintptr_t)ptOut) >= (((uintptr_t)hdr) + SSF_TLS_RECORD_HEADER_SIZE)));
 
     /* Is the sequence number at the RFC 8446 Sec. 5.5 wrap boundary where replays could pass? */
     if (state->seqNum == UINT64_MAX) return false;
@@ -529,20 +529,20 @@ bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const u
             ok = SSFAESGCMDecrypt(ct, innerLen, nonce, SSF_TLS_IV_SIZE,
                                   hdr, SSF_TLS_RECORD_HEADER_SIZE,
                                   state->key, state->keyLen,
-                                  tag, tagLen, pt, innerLen);
+                                  tag, tagLen, ptOut, innerLen);
             break;
         case SSF_TLS_CS_AES_128_CCM_SHA256:
         case SSF_TLS_CS_AES_128_CCM_8_SHA256:
             ok = SSFAESCCMDecrypt(ct, innerLen, nonce, SSF_TLS_IV_SIZE,
                                   hdr, SSF_TLS_RECORD_HEADER_SIZE,
                                   state->key, state->keyLen,
-                                  tag, tagLen, pt, innerLen);
+                                  tag, tagLen, ptOut, innerLen);
             break;
         case SSF_TLS_CS_CHACHA20_POLY1305_SHA256:
             ok = SSFChaCha20Poly1305Decrypt(ct, innerLen, nonce, SSF_TLS_IV_SIZE,
                                              hdr, SSF_TLS_RECORD_HEADER_SIZE,
                                              state->key, state->keyLen,
-                                             tag, tagLen, pt, innerLen);
+                                             tag, tagLen, ptOut, innerLen);
             break;
         default:
             /* Unreachable: _SSFTLSAeadTagSize rejected this above. */
@@ -559,7 +559,7 @@ bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const u
         size_t i = innerLen;
 
         /* Is the last remaining byte zero padding? */
-        while ((i > 0u) && (pt[i - 1u] == 0u))
+        while ((i > 0u) && (ptOut[i - 1u] == 0u))
         {
             /* Yes, skip it */
             i--;
@@ -567,8 +567,8 @@ bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const u
         /* Is the plaintext all padding with no content type? */
         if (i == 0u) return false;
         i--;
-        *contentType = pt[i];
-        *ptLen = i;
+        *contentTypeOut = ptOut[i];
+        *ptLenOut = i;
     }
 
     return true;

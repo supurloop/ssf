@@ -151,12 +151,12 @@ void SSFTLSUnitTest(void)
         memset(baseKey, 0x5A, sizeof(baseKey));
         memset(transcript, 0x1D, sizeof(transcript));
 
-        _SSFTLSFinishedKeyScrubTestHookCtx = &sawZero;
-        _SSFTLSFinishedKeyScrubTestHook = _SSFTLSFinishedScrubHook;
+        _ssftlsFinishedKeyScrubTestHookCtx = &sawZero;
+        _ssftlsFinishedKeyScrubTestHook = _SSFTLSFinishedScrubHook;
         SSFTLSComputeFinished(SSF_HMAC_HASH_SHA256, baseKey, sizeof(baseKey),
                               transcript, sizeof(transcript), verifyData, sizeof(verifyData));
-        _SSFTLSFinishedKeyScrubTestHook = NULL;
-        _SSFTLSFinishedKeyScrubTestHookCtx = NULL;
+        _ssftlsFinishedKeyScrubTestHook = NULL;
+        _ssftlsFinishedKeyScrubTestHookCtx = NULL;
 
         SSF_ASSERT(sawZero == true);
     }

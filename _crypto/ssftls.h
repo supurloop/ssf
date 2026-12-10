@@ -259,22 +259,22 @@ typedef struct SSFTLSRecordState
 /* HKDF-Expand-Label (RFC 8446 Section 7.1). */
 void SSFTLSHkdfExpandLabel(SSFHMACHash_t hash, const uint8_t *secret, size_t secretLen,
                            const char *labelStr, const uint8_t *context, size_t contextLen,
-                           uint8_t *out, size_t outLen);
+                           uint8_t *okmOut, size_t okmLen);
 
 /* Derive-Secret = HKDF-Expand-Label(secret, label, Transcript-Hash, hashLen). */
 void SSFTLSDeriveSecret(SSFHMACHash_t hash, const uint8_t *secret, size_t secretLen,
                         const char *labelStr, const uint8_t *transcriptHash,
-                        size_t transcriptHashLen, uint8_t *out, size_t outLen);
+                        size_t transcriptHashLen, uint8_t *okmOut, size_t okmLen);
 
 /* Derive traffic key and IV from a traffic secret. */
 void SSFTLSDeriveTrafficKeys(SSFHMACHash_t hash, const uint8_t *trafficSecret,
-                             size_t trafficSecretLen, uint8_t *key, size_t keyLen, uint8_t *iv,
-                             size_t ivLen);
+                             size_t trafficSecretLen, uint8_t *keyOut, size_t keyLen,
+                             uint8_t *ivOut, size_t ivLen);
 
 /* Compute the Finished verify_data: HMAC(finished_key, transcript_hash). */
 void SSFTLSComputeFinished(SSFHMACHash_t hash, const uint8_t *baseKey, size_t baseKeyLen,
                            const uint8_t *transcriptHash, size_t transcriptHashLen,
-                           uint8_t *verifyData, size_t verifyDataLen);
+                           uint8_t *verifyDataOut, size_t verifyDataLen);
 
 /* --------------------------------------------------------------------------------------------- */
 /* External interface: transcript hash                                                           */
@@ -282,7 +282,7 @@ void SSFTLSComputeFinished(SSFHMACHash_t hash, const uint8_t *baseKey, size_t ba
 
 void SSFTLSTranscriptInit(SSFTLSTranscript_t *t, SSFHMACHash_t hash);
 void SSFTLSTranscriptUpdate(SSFTLSTranscript_t *t, const uint8_t *data, size_t dataLen);
-void SSFTLSTranscriptHash(const SSFTLSTranscript_t *t, uint8_t *out, size_t outSize);
+void SSFTLSTranscriptHash(const SSFTLSTranscript_t *t, uint8_t *hashOut, size_t hashSize);
 void SSFTLSTranscriptDeInit(SSFTLSTranscript_t *t);
 
 /* --------------------------------------------------------------------------------------------- */
@@ -294,20 +294,21 @@ void SSFTLSRecordStateDeInit(SSFTLSRecordState_t *state);
 
 /* Encrypt plaintext into a TLS record (header + ciphertext + tag); see ssftls.md for sizing. */
 bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType, const uint8_t *pt,
-                         size_t ptLen, uint8_t *record, size_t recordSize, size_t *recordLen);
+                         size_t ptLen, uint8_t *recordOut, size_t recordSize,
+                         size_t *recordLenOut);
 
 /* Verify and decrypt one TLS record from its header and fragment; see ssftls.md for overlap. */
 bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const uint8_t *frag,
-                         size_t fragLen, uint8_t *pt, size_t ptSize, size_t *ptLen,
-                         uint8_t *contentType);
+                         size_t fragLen, uint8_t *ptOut, size_t ptSize, size_t *ptLenOut,
+                         uint8_t *contentTypeOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_TLS_UNIT_TEST == 1
 void SSFTLSUnitTest(void);
-extern void (*_SSFTLSFinishedKeyScrubTestHook)(void *ctx, const uint8_t *finishedKey, size_t len);
-extern void *_SSFTLSFinishedKeyScrubTestHookCtx;
+extern void (*_ssftlsFinishedKeyScrubTestHook)(void *ctx, const uint8_t *finishedKey, size_t len);
+extern void *_ssftlsFinishedKeyScrubTestHookCtx;
 #endif /* SSF_CONFIG_TLS_UNIT_TEST */
 
 #ifdef __cplusplus

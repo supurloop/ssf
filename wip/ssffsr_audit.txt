@@ -19,7 +19,7 @@ Method     : Whole-file read of ssffsr.c, then a probe program for each candidat
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept): p8 (R01), p5 (R01 variants), p2 (R02), p7 (R03),
              p6 (R04), p1 (R05), p4 (R06), p3 (R07).
-Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01), R04 (F02), R02 (F03) FIXED.
+Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01), R04 (F02), R02 (F03) FIXED; R01 transient part (F04) FIXED.
 
 Summary
 -------
@@ -97,6 +97,9 @@ R01. One failed read of the newest header rolls the ring back               HIGH
                after the head, not just one.
              (b) closes the crypto part for every cause. (a) closes the transient-read data
              loss.
+    Fixed  : 2026-12-10 (plan F04, FD01 c), transient part: a failed header read makes Mount
+             and Format return DEVICE; the READ contract goes in the doc (F07). The crypto
+             part (decay of two headers, attacker rollback) waits for FD02 (F05).
 
 R02. A header program that reports failure but lands                  HIGH PROVED FIXED
     Where  : ssffsr.c:903-905 (_SSFFSROpenSector returns DEVICE, RAM unchanged),

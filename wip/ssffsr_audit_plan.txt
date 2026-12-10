@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time, when their step comes up.
-Status  : F00 (eec3091), F01 (c3f8e1e), F02 (944c581); F03 done (uncommitted).
+Status  : F00 (eec3091), F01 (c3f8e1e), F02 (944c581), F03 (5b2b57c); F04 done (uncommitted).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -118,6 +118,24 @@ Steps
        - Existing tests changed: _SSFFSRUTAppendFail (header program fail, k == 1) and
          _SSFFSRUTReset (c == 1) expect the closed head.
   F04  R01 transient per FD01. Test: p8 case.
+       DONE 2026-12-10. Result:
+       - Test: new _SSFFSRUTHeaderReadFail (p8 case, plain): the newest header's read fails
+         once: Mount DEVICE; the retry mounts the real head with every record; Format with
+         the same failure: DEVICE, no erase or program, the volume unchanged. Failed on the
+         old code (Mount OK on the older sector). Passes at PU 1 (ssffsr-p1, 6.3 s) and
+         PU 16 (scratch, ASan + UBSan).
+       - Code: _SSFFSRReadHeaderOrFail tells a failed read from a header that does not
+         decode; Mount's head search and Format's scan return DEVICE on a failed read.
+         Format is included (beyond FD01's wording): a missed newest sequence there makes
+         Mount rank the new head below the old one. The window scan, IsLostAfter, readers
+         and the head scan are unchanged: a failed read there loses nothing on flash (the
+         window shortens for this mount; a head scan read failure is a tear, and FD04
+         keeps its records readable up to the full end).
+       - Existing tests changed: Format's S37 case and Mount's S30 b case used an
+         unreadable header for "no header"; they now flip a bit (does not decode), and an
+         unreadable header is checked to give DEVICE.
+       - Docs (F07): porting contract (READ retries transient errors), DEVICE from Mount
+         and Format on a failed header read.
   F05  R01 crypto per FD02. Test: p5 cases with _ssffsrCtrTestHook (no reuse).
   F06  R07 per FD05. Test: p3 cases.
   F07  Docs: ssffsr.md bit decay, Not protected (I01), MISMATCH row (I02), porting

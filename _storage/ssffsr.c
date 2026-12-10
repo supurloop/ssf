@@ -290,20 +290,33 @@ static bool _SSFFSREraseVerify(void *ctx, uint16_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i's header reads and decodes into hdrOut (any version).                */
+/* Reads the header of sector i into hdrOut; returns true if it decodes. *isFailOutOpt is true   */
+/* when the read itself failed, as opposed to a header that is blank or does not decode.         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOut)
+static bool _SSFFSRReadHeaderOrFail(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOut,
+                                    bool *isFailOutOpt)
 {
     uint8_t buf[SSF_FSR_HEADER_SIZE];
+    bool isRead;
 
     SSF_REQUIRE(hdrOut != NULL);
 
-    if (SSF_FSR_PORT_READ(ctx, SSF_FSR_SECTOR_OFFSET(i), buf, sizeof(buf)) == false)
+    isRead = SSF_FSR_PORT_READ(ctx, SSF_FSR_SECTOR_OFFSET(i), buf, sizeof(buf));
+    if (isFailOutOpt != NULL) *isFailOutOpt = (isRead == false);
+    if (isRead == false)
     {
         memset(hdrOut, 0, sizeof(SSFFSRHeader_t));
         return false;
     }
     return _SSFFSRHeaderDecode(buf, sizeof(buf), hdrOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i's header reads and decodes into hdrOut (any version).                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOut)
+{
+    return _SSFFSRReadHeaderOrFail(ctx, i, hdrOut, NULL);
 }
 
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -648,16 +661,20 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     uint16_t n;
     uint16_t i;
     bool isAny = false;
+    bool isOk;
+    bool isFail;
 
     SSF_REQUIRE(vol != NULL);
 
-    /* The head is the newest decodable header of any version */
+    /* The head is the newest decodable header of any version; a read that fails could hide */
+    /* the newest, so Mount fails rather than roll back (R01)                               */
     n = vol->sectorCount;
     memset(&hdr, 0, sizeof(hdr));
     for (i = 0; i < n; i++)
     {
-        if (_SSFFSRReadHeader(vol->ctx, i, &h) && ((isAny == false) ||
-                                                   (h.sequence > hdr.sequence)))
+        isOk = _SSFFSRReadHeaderOrFail(vol->ctx, i, &h, &isFail);
+        if (isFail) return SSF_FSR_OUTCOME_DEVICE;
+        if (isOk && ((isAny == false) || (h.sequence > hdr.sequence)))
         {
             memcpy(&hdr, &h, sizeof(hdr));
             vol->head = i;
@@ -1240,6 +1257,8 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     uint16_t i;
     uint8_t c;
     bool isAnyValid = false;
+    bool isOk;
+    bool isFail;
 
     SSF_REQUIRE(_SSFFSRIsSectorCountValid(sectorCount));
     SSF_REQUIRE(_SSFFSRIsKeyValid(keyOpt, keyLen));
@@ -1249,8 +1268,14 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     /* Read only: the newest sequence, where it is, and an offset beyond every old record */
     for (i = 0; i < sectorCount; i++)
     {
-        if ((_SSFFSRReadHeader(ctxOpt, i, &hdr) == false) ||
-            (hdr.version != SSF_FSR_FORMAT_VERSION)) continue;
+        /* A read that fails could hide the newest sequence: no flash activity (R01) */
+        isOk = _SSFFSRReadHeaderOrFail(ctxOpt, i, &hdr, &isFail);
+        if (isFail)
+        {
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
+            return false;
+        }
+        if ((isOk == false) || (hdr.version != SSF_FSR_FORMAT_VERSION)) continue;
         if (hdr.sectorStart > (0xffffffffffffffffull - hdr.sectorSize))
         {
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);

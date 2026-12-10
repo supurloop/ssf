@@ -580,14 +580,25 @@ static void _SSFFSRUTFormat(void)
     SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL));
     SSFFSRUnmount(&vol);
 
-    /* An unreadable header is treated as no header, but the sequence it may hold is skipped */
-    /* (S37): sector 1 did use 5                                                              */
+    /* A header that does not decode is treated as no header, but the sequence it may hold is */
+    /* skipped (S37): sector 1 did use 5                                                       */
+    _SSFFSRUTSimInit();
+    _SSFFSRUTPutHeader(0, 4, 0);
+    _SSFFSRUTPutHeader(1, 5, 200u);
+    SSFFSSimFlipBit(&_ssfFSRUTSim, (uint32_t)ss + 40u, 2u);
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+    _SSFFSRUTCheckFormatted(1, 6, ss);
+
+    /* One that cannot be read at all: DEVICE, no flash activity (audit R01) */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 4, 0);
     _SSFFSRUTPutHeader(1, 5, 200u);
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)ss));
-    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
-    _SSFFSRUTCheckFormatted(1, 6, ss);
+    SSFFSSimResetCounters(&_ssfFSRUTSim);
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+    SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
 
     /* Device failure at each erase/program op */
     for (k = 0; k < 3u; k++)
@@ -835,8 +846,12 @@ static void _SSFFSRUTMount(void)
     _SSFFSRUTCheckMount(2u * ra, 2u * ra, 3u * ra);
     _SSFFSRUTPutHeader(1, 6, ra);
     _SSFFSRUTCheckMount(0, 2u * ra, ra);
-    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, ss));
+    SSFFSSimFlipBit(&_ssfFSRUTSim, ss + 40u, 2u);                /* Decayed: does not decode */
     _SSFFSRUTCheckMount(2u * ra, 2u * ra, 3u * ra);
+
+    /* A header that cannot be read at all fails Mount: it may be the newest (audit R01) */
+    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, ss));
+    _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_DEVICE);
 
     /* The newest header decides: another version, geometry, index or flags is MISMATCH */
     for (i = 0; i < 7u; i++)
@@ -3473,6 +3488,52 @@ static void _SSFFSRUTOpenLanded(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a header read that fails (not one that decodes badly) fails Mount and Format  */
+/* with DEVICE and no flash activity, so a transient error cannot roll the ring back (ssffsr     */
+/* audit R01, FD01 c).                                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTHeaderReadFail(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSROutcome_t outcome;
+    SSFFSSimCounters_t counters;
+    uint64_t end;
+    uint32_t count;
+    uint16_t head;
+
+    /* Three sectors of records; the newest header's read fails once */
+    _SSFFSRUTFreshVolume(&vol);
+    while (vol.windowCount < 3u) _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
+    head = vol.head;
+    end = vol.endOffset;
+    count = _SSFFSRUTWalk(&vol);
+    SSFFSRUnmount(&vol);
+    SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)head * SSF_FSR_SECTOR_SIZE, 0,
+                        SSF_FS_SIM_READ_FAULT_FAIL);
+    _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_DEVICE);
+
+    /* The retry mounts the real head; nothing was lost */
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.head == head) && (vol.endOffset == end));
+    SSF_ASSERT(_SSFFSRUTWalk(&vol) == count);
+    SSFFSRUnmount(&vol);
+
+    /* Format: the same, before any flash activity */
+    SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)head * SSF_FSR_SECTOR_SIZE, 0,
+                        SSF_FS_SIM_READ_FAULT_FAIL);
+    SSFFSSimResetCounters(&_ssfFSRUTSim);
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) ==
+               false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+    SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.head == head) && (vol.endOffset == end));
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that offsets from CRC-valid but inconsistent headers never take a read outside its */
 /* sector or wrap the stream (ssffsr audit R05, R06).                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -4671,6 +4732,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTMountOffsets();
     _SSFFSRUTTornGap();
     _SSFFSRUTOpenLanded();
+    _SSFFSRUTHeaderReadFail();
     _SSFFSRUTAppend();
     _SSFFSRUTAppendFail();
     _SSFFSRUTReset();

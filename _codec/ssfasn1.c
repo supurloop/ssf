@@ -157,7 +157,7 @@ static uint32_t _SSFASN1ParseTL(const uint8_t *buf, uint32_t bufLen, uint16_t *t
 
 /* --------------------------------------------------------------------------------------------- */
 bool SSFASN1DecGetTLV(const SSFASN1Cursor_t *cursor, uint16_t *tagOut, const uint8_t **valueOut,
-                      uint32_t *valueLenOut, SSFASN1Cursor_t *next)
+                      uint32_t *valueLenOut, SSFASN1Cursor_t *nextOut)
 {
     uint32_t headerLen;
     uint32_t contentLen;
@@ -168,7 +168,7 @@ bool SSFASN1DecGetTLV(const SSFASN1Cursor_t *cursor, uint16_t *tagOut, const uin
     SSF_REQUIRE(tagOut != NULL);
     SSF_REQUIRE(valueOut != NULL);
     SSF_REQUIRE(valueLenOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     /* An empty cursor has no element; also lets static analysis see buf != NULL below */
     if (cursor->bufLen == 0u) return false;
@@ -181,14 +181,14 @@ bool SSFASN1DecGetTLV(const SSFASN1Cursor_t *cursor, uint16_t *tagOut, const uin
     *tagOut = tag;
     *valueOut = &cursor->buf[headerLen];
     *valueLenOut = contentLen;
-    next->buf = &cursor->buf[headerLen + contentLen];
-    next->bufLen = cursor->bufLen - headerLen - contentLen;
+    nextOut->buf = &cursor->buf[headerLen + contentLen];
+    nextOut->bufLen = cursor->bufLen - headerLen - contentLen;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 bool SSFASN1DecOpenConstructed(const SSFASN1Cursor_t *cursor, uint16_t expectedTag,
-                               SSFASN1Cursor_t *inner, SSFASN1Cursor_t *next)
+                               SSFASN1Cursor_t *innerOut, SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     uint16_t tag;
@@ -197,15 +197,15 @@ bool SSFASN1DecOpenConstructed(const SSFASN1Cursor_t *cursor, uint16_t expectedT
 
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE((expectedTag & SSF_ASN1_CONSTRUCTED) != 0u);
-    SSF_REQUIRE(inner != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(innerOut != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, &after)) return false;
     if (tag != expectedTag) return false;
 
-    inner->buf = value;
-    inner->bufLen = valueLen;
-    *next = after; /* Advance only on success */
+    innerOut->buf = value;
+    innerOut->bufLen = valueLen;
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
@@ -225,16 +225,16 @@ bool SSFASN1DecPeekTag(const SSFASN1Cursor_t *cursor, uint16_t *tagOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1DecSkip(const SSFASN1Cursor_t *cursor, SSFASN1Cursor_t *next)
+bool SSFASN1DecSkip(const SSFASN1Cursor_t *cursor, SSFASN1Cursor_t *nextOut)
 {
     uint16_t tag;
     const uint8_t *value;
     uint32_t valueLen;
 
     SSF_REQUIRE(cursor != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
-    return SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, next);
+    return SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, nextOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -245,7 +245,7 @@ bool SSFASN1DecIsEmpty(const SSFASN1Cursor_t *cursor)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1DecGetBool(const SSFASN1Cursor_t *cursor, bool *valOut, SSFASN1Cursor_t *next)
+bool SSFASN1DecGetBool(const SSFASN1Cursor_t *cursor, bool *valOut, SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     uint16_t tag;
@@ -254,7 +254,7 @@ bool SSFASN1DecGetBool(const SSFASN1Cursor_t *cursor, bool *valOut, SSFASN1Curso
 
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(valOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, &after)) return false;
     /* Is it something other than a one-octet BOOLEAN? */
@@ -271,7 +271,7 @@ bool SSFASN1DecGetBool(const SSFASN1Cursor_t *cursor, bool *valOut, SSFASN1Curso
     }
     /* No */
     *valOut = (value[0] == 0xFFu);
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
@@ -301,8 +301,8 @@ static bool _SSFASN1IsMinimalSigned(const uint8_t *intBuf, uint32_t intLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1DecGetInt(const SSFASN1Cursor_t *cursor, const uint8_t **intBufOut, uint32_t *intLenOut,
-                      SSFASN1Cursor_t *next)
+bool SSFASN1DecGetInt(const SSFASN1Cursor_t *cursor, const uint8_t **intBufOut,
+                      uint32_t *intLenOut, SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     uint16_t tag;
@@ -310,7 +310,7 @@ bool SSFASN1DecGetInt(const SSFASN1Cursor_t *cursor, const uint8_t **intBufOut, 
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(intBufOut != NULL);
     SSF_REQUIRE(intLenOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetTLV(cursor, &tag, intBufOut, intLenOut, &after)) return false;
     if (tag != SSF_ASN1_TAG_INTEGER) return false;
@@ -322,7 +322,7 @@ bool SSFASN1DecGetInt(const SSFASN1Cursor_t *cursor, const uint8_t **intBufOut, 
         return false;
     }
     /* No */
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
@@ -350,7 +350,7 @@ static bool _SSFASN1IsMinimalUnsigned(const uint8_t *intBuf, uint32_t intLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1DecGetIntU64(const SSFASN1Cursor_t *cursor, uint64_t *valOut, SSFASN1Cursor_t *next)
+bool SSFASN1DecGetIntU64(const SSFASN1Cursor_t *cursor, uint64_t *valOut, SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     const uint8_t *intBuf;
@@ -360,7 +360,7 @@ bool SSFASN1DecGetIntU64(const SSFASN1Cursor_t *cursor, uint64_t *valOut, SSFASN
 
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(valOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetInt(cursor, &intBuf, &intLen, &after)) return false;
 
@@ -380,13 +380,13 @@ bool SSFASN1DecGetIntU64(const SSFASN1Cursor_t *cursor, uint64_t *valOut, SSFASN
     {
         *valOut = (*valOut << 8) | intBuf[i];
     }
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 bool SSFASN1DecGetUInt(const SSFASN1Cursor_t *cursor, const uint8_t **uintBufOut,
-                       uint32_t *uintLenOut, SSFASN1Cursor_t *next)
+                       uint32_t *uintLenOut, SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     const uint8_t *intBuf;
@@ -395,7 +395,7 @@ bool SSFASN1DecGetUInt(const SSFASN1Cursor_t *cursor, const uint8_t **uintBufOut
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(uintBufOut != NULL);
     SSF_REQUIRE(uintLenOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetInt(cursor, &intBuf, &intLen, &after)) return false;
 
@@ -415,13 +415,13 @@ bool SSFASN1DecGetUInt(const SSFASN1Cursor_t *cursor, const uint8_t **uintBufOut
     /* No, the content is already the magnitude */
     *uintBufOut = intBuf;
     *uintLenOut = intLen;
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 bool SSFASN1DecGetBitString(const SSFASN1Cursor_t *cursor, const uint8_t **bitsOut,
-                            uint32_t *bitsLenOut, uint8_t *unusedBitsOut, SSFASN1Cursor_t *next)
+                            uint32_t *bitsLenOut, uint8_t *unusedBitsOut, SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     uint16_t tag;
@@ -432,7 +432,7 @@ bool SSFASN1DecGetBitString(const SSFASN1Cursor_t *cursor, const uint8_t **bitsO
     SSF_REQUIRE(bitsOut != NULL);
     SSF_REQUIRE(bitsLenOut != NULL);
     SSF_REQUIRE(unusedBitsOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, &after)) return false;
     if (tag != SSF_ASN1_TAG_BIT_STRING) return false;
@@ -456,13 +456,13 @@ bool SSFASN1DecGetBitString(const SSFASN1Cursor_t *cursor, const uint8_t **bitsO
     *unusedBitsOut = value[0];
     *bitsOut = &value[1];
     *bitsLenOut = valueLen - 1u;
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 bool SSFASN1DecGetOctetString(const SSFASN1Cursor_t *cursor, const uint8_t **octetsOut,
-                              uint32_t *octetsLenOut, SSFASN1Cursor_t *next)
+                              uint32_t *octetsLenOut, SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     uint16_t tag;
@@ -470,16 +470,16 @@ bool SSFASN1DecGetOctetString(const SSFASN1Cursor_t *cursor, const uint8_t **oct
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(octetsOut != NULL);
     SSF_REQUIRE(octetsLenOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetTLV(cursor, &tag, octetsOut, octetsLenOut, &after)) return false;
     if (tag != SSF_ASN1_TAG_OCTET_STRING) return false;
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1DecGetNull(const SSFASN1Cursor_t *cursor, SSFASN1Cursor_t *next)
+bool SSFASN1DecGetNull(const SSFASN1Cursor_t *cursor, SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     uint16_t tag;
@@ -487,7 +487,7 @@ bool SSFASN1DecGetNull(const SSFASN1Cursor_t *cursor, SSFASN1Cursor_t *next)
     uint32_t valueLen;
 
     SSF_REQUIRE(cursor != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, &after)) return false;
     /* Is it something other than an empty NULL? */
@@ -497,13 +497,13 @@ bool SSFASN1DecGetNull(const SSFASN1Cursor_t *cursor, SSFASN1Cursor_t *next)
         return false;
     }
     /* No */
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 bool SSFASN1DecGetOIDRaw(const SSFASN1Cursor_t *cursor, const uint8_t **oidRawOut,
-                         uint32_t *oidRawLenOut, SSFASN1Cursor_t *next)
+                         uint32_t *oidRawLenOut, SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     uint16_t tag;
@@ -511,17 +511,17 @@ bool SSFASN1DecGetOIDRaw(const SSFASN1Cursor_t *cursor, const uint8_t **oidRawOu
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(oidRawOut != NULL);
     SSF_REQUIRE(oidRawLenOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetTLV(cursor, &tag, oidRawOut, oidRawLenOut, &after)) return false;
     if (tag != SSF_ASN1_TAG_OID) return false;
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 bool SSFASN1DecGetOID(const SSFASN1Cursor_t *cursor, uint32_t *oidArcsOut, uint8_t oidArcsSize,
-                      uint8_t *oidArcsLenOut, SSFASN1Cursor_t *next)
+                      uint8_t *oidArcsLenOut, SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     const uint8_t *raw;
@@ -535,7 +535,7 @@ bool SSFASN1DecGetOID(const SSFASN1Cursor_t *cursor, uint32_t *oidArcsOut, uint8
     SSF_REQUIRE(oidArcsOut != NULL);
     SSF_REQUIRE(oidArcsSize >= 2u);
     SSF_REQUIRE(oidArcsLenOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetOIDRaw(cursor, &raw, &rawLen, &after)) return false;
     if (rawLen == 0) return false;
@@ -613,13 +613,13 @@ bool SSFASN1DecGetOID(const SSFASN1Cursor_t *cursor, uint32_t *oidArcsOut, uint8
     }
 
     *oidArcsLenOut = arcCount;
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1DecGetString(const SSFASN1Cursor_t *cursor, const uint8_t **strOut, uint32_t *strLenOut,
-                         uint16_t *strTagOutOpt, SSFASN1Cursor_t *next)
+bool SSFASN1DecGetString(const SSFASN1Cursor_t *cursor, const uint8_t **strOut,
+                         uint32_t *strLenOut, uint16_t *strTagOutOpt, SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     uint16_t tag;
@@ -627,7 +627,7 @@ bool SSFASN1DecGetString(const SSFASN1Cursor_t *cursor, const uint8_t **strOut, 
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(strOut != NULL);
     SSF_REQUIRE(strLenOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetTLV(cursor, &tag, strOut, strLenOut, &after)) return false;
 
@@ -648,7 +648,7 @@ bool SSFASN1DecGetString(const SSFASN1Cursor_t *cursor, const uint8_t **strOut, 
     }
     /* No */
     if (strTagOutOpt != NULL) *strTagOutOpt = tag;
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
@@ -762,7 +762,8 @@ static bool _SSFASN1IsValidFarFutureTime(uint32_t year, uint32_t month, uint32_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1DecGetTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut, SSFASN1Cursor_t *next)
+bool SSFASN1DecGetTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
+                       SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     uint16_t tag;
@@ -778,7 +779,7 @@ bool SSFASN1DecGetTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut, SSFA
 
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(unixSecOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, &after)) return false;
 
@@ -827,41 +828,43 @@ bool SSFASN1DecGetTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut, SSFA
         /* Yes, validate it here and saturate to the far-future value */
         if (!_SSFASN1IsValidFarFutureTime(year, month, day, hour, minute, second)) return false;
         *unixSecOut = SSF_ASN1_TIME_FAR_FUTURE;
-        *next = after; /* Advance only on success */
+        *nextOut = after; /* Advance only on success */
         return true;
     }
     /* No, convert it exactly through ssfdtime (strict calendar checks) */
     if (!_SSFASN1YMDHMSToUnix(year, month, day, hour, minute, second, unixSecOut)) return false;
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true and the "YYYY-MM-DD" digits at p in *year, *month, *day, else false.             */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFASN1ParseYMD(const uint8_t *p, uint32_t *year, uint32_t *month, uint32_t *day)
+static bool _SSFASN1ParseYMD(const uint8_t *p, uint32_t *yearOut, uint32_t *monthOut,
+                             uint32_t *dayOut)
 {
     uint32_t yHi;
     uint32_t yLo;
 
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(year != NULL);
-    SSF_REQUIRE(month != NULL);
-    SSF_REQUIRE(day != NULL);
+    SSF_REQUIRE(yearOut != NULL);
+    SSF_REQUIRE(monthOut != NULL);
+    SSF_REQUIRE(dayOut != NULL);
 
     /* "YYYY-MM-DD" layout: digits at [0-3], [5-6], [8-9]; dashes at [4] and [7]. */
     if (!_SSFASN1Parse2Digit(&p[0], &yHi)) return false;
     if (!_SSFASN1Parse2Digit(&p[2], &yLo)) return false;
     if (p[4] != (uint8_t)'-') return false;
-    if (!_SSFASN1Parse2Digit(&p[5], month)) return false;
+    if (!_SSFASN1Parse2Digit(&p[5], monthOut)) return false;
     if (p[7] != (uint8_t)'-') return false;
-    if (!_SSFASN1Parse2Digit(&p[8], day)) return false;
-    *year = (yHi * 100u) + yLo;
+    if (!_SSFASN1Parse2Digit(&p[8], dayOut)) return false;
+    *yearOut = (yHi * 100u) + yLo;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1DecGetDate(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut, SSFASN1Cursor_t *next)
+bool SSFASN1DecGetDate(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
+                       SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     uint16_t tag;
@@ -873,7 +876,7 @@ bool SSFASN1DecGetDate(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut, SSFA
 
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(unixSecOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, &after)) return false;
     if (tag != SSF_ASN1_TAG_DATE) return false;
@@ -881,13 +884,13 @@ bool SSFASN1DecGetDate(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut, SSFA
     if (!_SSFASN1ParseYMD(value, &year, &month, &day)) return false;
 
     if (!_SSFASN1YMDHMSToUnix(year, month, day, 0u, 0u, 0u, unixSecOut)) return false;
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 bool SSFASN1DecGetDateTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
-                           SSFASN1Cursor_t *next)
+                           SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t after;
     uint16_t tag;
@@ -902,7 +905,7 @@ bool SSFASN1DecGetDateTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
 
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(unixSecOut != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
     if (!SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, &after)) return false;
     if (tag != SSF_ASN1_TAG_DATE_TIME) return false;
@@ -917,7 +920,7 @@ bool SSFASN1DecGetDateTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
     if (!_SSFASN1Parse2Digit(&value[17], &second)) return false;
 
     if (!_SSFASN1YMDHMSToUnix(year, month, day, hour, minute, second, unixSecOut)) return false;
-    *next = after; /* Advance only on success */
+    *nextOut = after; /* Advance only on success */
     return true;
 }
 
@@ -940,43 +943,43 @@ static uint32_t _SSFASN1LenFieldSize(uint32_t contentLen)
 /* --------------------------------------------------------------------------------------------- */
 /* Writes the DER length field of contentLen into buf and returns the number of bytes written.   */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFASN1WriteLenField(uint8_t *buf, uint32_t contentLen)
+static uint32_t _SSFASN1WriteLenField(uint8_t *derOut, uint32_t contentLen)
 {
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(derOut != NULL);
 
     if (contentLen < 0x80u)
     {
-        buf[0] = (uint8_t)contentLen;
+        derOut[0] = (uint8_t)contentLen;
         return 1;
     }
     else if (contentLen <= 0xFFu)
     {
-        buf[0] = 0x81u;
-        buf[1] = (uint8_t)contentLen;
+        derOut[0] = 0x81u;
+        derOut[1] = (uint8_t)contentLen;
         return 2;
     }
     else if (contentLen <= 0xFFFFu)
     {
-        buf[0] = 0x82u;
-        buf[1] = (uint8_t)(contentLen >> 8);
-        buf[2] = (uint8_t)(contentLen);
+        derOut[0] = 0x82u;
+        derOut[1] = (uint8_t)(contentLen >> 8);
+        derOut[2] = (uint8_t)(contentLen);
         return 3;
     }
     else if (contentLen <= 0xFFFFFFu)
     {
-        buf[0] = 0x83u;
-        buf[1] = (uint8_t)(contentLen >> 16);
-        buf[2] = (uint8_t)(contentLen >> 8);
-        buf[3] = (uint8_t)(contentLen);
+        derOut[0] = 0x83u;
+        derOut[1] = (uint8_t)(contentLen >> 16);
+        derOut[2] = (uint8_t)(contentLen >> 8);
+        derOut[3] = (uint8_t)(contentLen);
         return 4;
     }
     else
     {
-        buf[0] = 0x84u;
-        buf[1] = (uint8_t)(contentLen >> 24);
-        buf[2] = (uint8_t)(contentLen >> 16);
-        buf[3] = (uint8_t)(contentLen >> 8);
-        buf[4] = (uint8_t)(contentLen);
+        derOut[0] = 0x84u;
+        derOut[1] = (uint8_t)(contentLen >> 24);
+        derOut[2] = (uint8_t)(contentLen >> 16);
+        derOut[3] = (uint8_t)(contentLen >> 8);
+        derOut[4] = (uint8_t)(contentLen);
         return 5;
     }
 }
@@ -992,103 +995,103 @@ static uint32_t _SSFASN1TagFieldSize(uint16_t tag)
 /* --------------------------------------------------------------------------------------------- */
 /* Writes the DER tag field of tag into buf and returns the number of bytes written.             */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFASN1WriteTagField(uint8_t *buf, uint16_t tag)
+static uint32_t _SSFASN1WriteTagField(uint8_t *derOut, uint16_t tag)
 {
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(derOut != NULL);
 
-    buf[0] = (uint8_t)(tag & 0xFFu);
+    derOut[0] = (uint8_t)(tag & 0xFFu);
     if ((tag & 0x1Fu) == 0x1Fu)
     {
-        buf[1] = (uint8_t)((tag >> 8) & 0xFFu);
+        derOut[1] = (uint8_t)((tag >> 8) & 0xFFu);
         return 2u;
     }
     return 1u;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncTagLen(uint8_t *bufOpt, uint32_t bufOptSize, uint16_t tag, uint32_t contentLen,
-                      uint32_t *bytesWritten)
+bool SSFASN1EncTagLen(uint8_t *derOutOpt, uint32_t derSize, uint16_t tag, uint32_t contentLen,
+                      uint32_t *derLenOut)
 {
     uint32_t tagLen;
     uint32_t headerLen;
 
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
     SSF_REQUIRE(_SSFASN1IsEncodableTag(tag));
 
-    *bytesWritten = 0;
+    *derLenOut = 0;
     tagLen = _SSFASN1TagFieldSize(tag);
     headerLen = tagLen + _SSFASN1LenFieldSize(contentLen);
 
-    if (bufOpt == NULL)
+    if (derOutOpt == NULL)
     {
-        *bytesWritten = headerLen;
+        *derLenOut = headerLen;
         return true;
     }
-    if (bufOptSize < headerLen) return false;
+    if (derSize < headerLen) return false;
 
-    (void)_SSFASN1WriteTagField(bufOpt, tag);
-    _SSFASN1WriteLenField(&bufOpt[tagLen], contentLen);
-    *bytesWritten = headerLen;
+    (void)_SSFASN1WriteTagField(derOutOpt, tag);
+    _SSFASN1WriteLenField(&derOutOpt[tagLen], contentLen);
+    *derLenOut = headerLen;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncBool(uint8_t *bufOpt, uint32_t bufOptSize, bool val, uint32_t *bytesWritten)
+bool SSFASN1EncBool(uint8_t *derOutOpt, uint32_t derSize, bool val, uint32_t *derLenOut)
 {
     const uint32_t total = 3u; /* tag(1) + len(1) + value(1) */
 
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    *bytesWritten = 0;
-    if (bufOpt == NULL)
+    *derLenOut = 0;
+    if (derOutOpt == NULL)
     {
-        *bytesWritten = total;
+        *derLenOut = total;
         return true;
     }
-    if (bufOptSize < total) return false;
+    if (derSize < total) return false;
 
-    bufOpt[0] = SSF_ASN1_TAG_BOOLEAN;
-    bufOpt[1] = 0x01u;
-    bufOpt[2] = val ? 0xFFu : 0x00u;
-    *bytesWritten = total;
+    derOutOpt[0] = SSF_ASN1_TAG_BOOLEAN;
+    derOutOpt[1] = 0x01u;
+    derOutOpt[2] = val ? 0xFFu : 0x00u;
+    *derLenOut = total;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncInt(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *intBuf, uint32_t intLen,
-                   uint32_t *bytesWritten)
+bool SSFASN1EncInt(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *intBuf, uint32_t intLen,
+                   uint32_t *derLenOut)
 {
     uint32_t headerLen;
     uint32_t total;
 
     SSF_REQUIRE(intBuf != NULL);
     SSF_REQUIRE(intLen > 0);
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    *bytesWritten = 0;
+    *derLenOut = 0;
     headerLen = 1u + _SSFASN1LenFieldSize(intLen);
     if (intLen > (0xFFFFFFFFu - headerLen)) return false; /* Overflow guard */
     total = headerLen + intLen;
 
-    if (bufOpt == NULL)
+    if (derOutOpt == NULL)
     {
         SSF_REQUIRE(_SSFASN1IsMinimalSigned(intBuf, intLen));
-        *bytesWritten = total;
+        *derLenOut = total;
         return true;
     }
-    if (bufOptSize < total) return false;
+    if (derSize < total) return false;
     SSF_REQUIRE(_SSFASN1IsMinimalSigned(intBuf, intLen));
 
-    bufOpt[0] = SSF_ASN1_TAG_INTEGER;
-    _SSFASN1WriteLenField(&bufOpt[1], intLen);
-    memcpy(&bufOpt[headerLen], intBuf, intLen);
-    *bytesWritten = total;
+    derOutOpt[0] = SSF_ASN1_TAG_INTEGER;
+    _SSFASN1WriteLenField(&derOutOpt[1], intLen);
+    memcpy(&derOutOpt[headerLen], intBuf, intLen);
+    *derLenOut = total;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncUInt(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *magBuf, uint32_t magLen,
-                    uint32_t *bytesWritten)
+bool SSFASN1EncUInt(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *magBuf, uint32_t magLen,
+                    uint32_t *derLenOut)
 {
     uint32_t contentLen;
     uint32_t headerLen;
@@ -1097,9 +1100,9 @@ bool SSFASN1EncUInt(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *magBuf,
 
     SSF_REQUIRE(magBuf != NULL);
     SSF_REQUIRE(magLen > 0u);
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    *bytesWritten = 0;
+    *derLenOut = 0;
 
     /* Are there leading zero octets to drop (keeping one, so zero encodes as 02 01 00)? */
     while ((magLen > 1u) && (magBuf[0] == 0x00u))
@@ -1115,35 +1118,35 @@ bool SSFASN1EncUInt(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *magBuf,
     headerLen = 1u + _SSFASN1LenFieldSize(contentLen);
     total = headerLen + contentLen;
 
-    if (bufOpt == NULL)
+    if (derOutOpt == NULL)
     {
-        *bytesWritten = total;
+        *derLenOut = total;
         return true;
     }
-    if (bufOptSize < total) return false;
+    if (derSize < total) return false;
 
-    bufOpt[0] = SSF_ASN1_TAG_INTEGER;
-    _SSFASN1WriteLenField(&bufOpt[1], contentLen);
+    derOutOpt[0] = SSF_ASN1_TAG_INTEGER;
+    _SSFASN1WriteLenField(&derOutOpt[1], contentLen);
     /* Is a 0x00 sign octet needed ahead of the magnitude? */
     if (pad)
     {
         /* Yes, keep the value positive */
-        bufOpt[headerLen] = 0x00u;
+        derOutOpt[headerLen] = 0x00u;
     }
     /* No, the magnitude is already a positive body */
-    memcpy(&bufOpt[headerLen + (pad ? 1u : 0u)], magBuf, magLen);
-    *bytesWritten = total;
+    memcpy(&derOutOpt[headerLen + (pad ? 1u : 0u)], magBuf, magLen);
+    *derLenOut = total;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncIntU64(uint8_t *bufOpt, uint32_t bufOptSize, uint64_t val, uint32_t *bytesWritten)
+bool SSFASN1EncIntU64(uint8_t *derOutOpt, uint32_t derSize, uint64_t val, uint32_t *derLenOut)
 {
     uint8_t intBuf[9] = {0};
     uint32_t intLen;
     uint32_t i;
 
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     /* Encode as big-endian with minimal length, adding leading zero if high bit set */
     if (val == 0)
@@ -1173,12 +1176,12 @@ bool SSFASN1EncIntU64(uint8_t *bufOpt, uint32_t bufOptSize, uint64_t val, uint32
         }
     }
 
-    return SSFASN1EncInt(bufOpt, bufOptSize, intBuf, intLen, bytesWritten);
+    return SSFASN1EncInt(derOutOpt, derSize, intBuf, intLen, derLenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncBitString(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *bits,
-                         uint32_t bitsLen, uint8_t unusedBits, uint32_t *bytesWritten)
+bool SSFASN1EncBitString(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *bits,
+                         uint32_t bitsLen, uint8_t unusedBits, uint32_t *derLenOut)
 {
     uint32_t contentLen;
     uint32_t headerLen;
@@ -1187,112 +1190,112 @@ bool SSFASN1EncBitString(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *bi
     SSF_REQUIRE((bits != NULL) || (bitsLen == 0u));
     SSF_REQUIRE(unusedBits <= 7u);
     SSF_REQUIRE(!((bitsLen == 0u) && (unusedBits != 0u)));
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    *bytesWritten = 0;
+    *derLenOut = 0;
     if (bitsLen == 0xFFFFFFFFu) return false; /* Overflow guard on contentLen = 1 + bitsLen */
     contentLen = 1u + bitsLen;
     headerLen = 1u + _SSFASN1LenFieldSize(contentLen);
     if (contentLen > (0xFFFFFFFFu - headerLen)) return false; /* Overflow guard on total */
     total = headerLen + contentLen;
 
-    if (bufOpt == NULL)
+    if (derOutOpt == NULL)
     {
-        *bytesWritten = total;
+        *derLenOut = total;
         return true;
     }
-    if (bufOptSize < total) return false;
+    if (derSize < total) return false;
     SSF_REQUIRE((bitsLen == 0u) ||
                 ((bits[bitsLen - 1u] & (uint8_t)((1u << unusedBits) - 1u)) == 0u));
 
-    bufOpt[0] = SSF_ASN1_TAG_BIT_STRING;
-    _SSFASN1WriteLenField(&bufOpt[1], contentLen);
-    bufOpt[headerLen] = unusedBits;
-    if (bitsLen > 0) memcpy(&bufOpt[headerLen + 1u], bits, bitsLen);
-    *bytesWritten = total;
+    derOutOpt[0] = SSF_ASN1_TAG_BIT_STRING;
+    _SSFASN1WriteLenField(&derOutOpt[1], contentLen);
+    derOutOpt[headerLen] = unusedBits;
+    if (bitsLen > 0) memcpy(&derOutOpt[headerLen + 1u], bits, bitsLen);
+    *derLenOut = total;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncOctetString(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *octets,
-                           uint32_t octetsLen, uint32_t *bytesWritten)
+bool SSFASN1EncOctetString(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *octets,
+                           uint32_t octetsLen, uint32_t *derLenOut)
 {
     SSF_REQUIRE((octets != NULL) || (octetsLen == 0u));
-    return SSFASN1EncWrap(bufOpt, bufOptSize, SSF_ASN1_TAG_OCTET_STRING, octets, octetsLen,
-                          bytesWritten);
+    return SSFASN1EncWrap(derOutOpt, derSize, SSF_ASN1_TAG_OCTET_STRING, octets, octetsLen,
+                          derLenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncNull(uint8_t *bufOpt, uint32_t bufOptSize, uint32_t *bytesWritten)
+bool SSFASN1EncNull(uint8_t *derOutOpt, uint32_t derSize, uint32_t *derLenOut)
 {
     const uint32_t total = 2u;
 
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    *bytesWritten = 0;
-    if (bufOpt == NULL)
+    *derLenOut = 0;
+    if (derOutOpt == NULL)
     {
-        *bytesWritten = total;
+        *derLenOut = total;
         return true;
     }
-    if (bufOptSize < total) return false;
+    if (derSize < total) return false;
 
-    bufOpt[0] = SSF_ASN1_TAG_NULL;
-    bufOpt[1] = 0x00u;
-    *bytesWritten = total;
+    derOutOpt[0] = SSF_ASN1_TAG_NULL;
+    derOutOpt[1] = 0x00u;
+    *derLenOut = total;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncOIDRaw(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *oidRaw,
-                      uint32_t oidRawLen, uint32_t *bytesWritten)
+bool SSFASN1EncOIDRaw(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *oidRaw,
+                      uint32_t oidRawLen, uint32_t *derLenOut)
 {
     SSF_REQUIRE(oidRaw != NULL);
     SSF_REQUIRE(oidRawLen > 0u);
-    return SSFASN1EncWrap(bufOpt, bufOptSize, SSF_ASN1_TAG_OID, oidRaw, oidRawLen, bytesWritten);
+    return SSFASN1EncWrap(derOutOpt, derSize, SSF_ASN1_TAG_OID, oidRaw, oidRawLen, derLenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncString(uint8_t *bufOpt, uint32_t bufOptSize, uint16_t strTag, const uint8_t *str,
-                      uint32_t strLen, uint32_t *bytesWritten)
+bool SSFASN1EncString(uint8_t *derOutOpt, uint32_t derSize, uint16_t strTag, const uint8_t *str,
+                      uint32_t strLen, uint32_t *derLenOut)
 {
     SSF_REQUIRE((str != NULL) || (strLen == 0u));
     SSF_REQUIRE(_SSFASN1IsStringTag(strTag));
-    return SSFASN1EncWrap(bufOpt, bufOptSize, strTag, str, strLen, bytesWritten);
+    return SSFASN1EncWrap(derOutOpt, derSize, strTag, str, strLen, derLenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true and the calendar struct of unixSec in *ts via ssfdtime, else false.              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFASN1UnixSecToStruct(uint64_t unixSec, SSFDTimeStruct_t *ts)
+static bool _SSFASN1UnixSecToStruct(uint64_t unixSec, SSFDTimeStruct_t *tsOut)
 {
     SSFPortTick_t unixSys;
 
-    SSF_REQUIRE(ts != NULL);
+    SSF_REQUIRE(tsOut != NULL);
 
     if (unixSec > SSFDTIME_UNIX_EPOCH_SEC_MAX) return false;
     unixSys = (SSFPortTick_t)unixSec * SSF_TICKS_PER_SEC;
-    return SSFDTimeUnixToStruct(unixSys, ts, sizeof(*ts));
+    return SSFDTimeUnixToStruct(unixSys, tsOut, sizeof(*tsOut));
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Writes v (0..99) as two ASCII decimal digits at dst.                                          */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFASN1Put2Digits(uint8_t *dst, uint32_t v)
+static void _SSFASN1Put2Digits(uint8_t *dstOut, uint32_t v)
 {
-    SSF_REQUIRE(dst != NULL);
+    SSF_REQUIRE(dstOut != NULL);
     SSF_REQUIRE(v < 100u);
 
-    dst[0] = (uint8_t)('0' + (v / 10u));
-    dst[1] = (uint8_t)('0' + (v % 10u));
+    dstOut[0] = (uint8_t)('0' + (v / 10u));
+    dstOut[1] = (uint8_t)('0' + (v % 10u));
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if unixSec is encoded as a fmtStr time string wrapped in tag, else false.        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFASN1EncTimeFmt(uint8_t *bufOpt, uint32_t bufOptSize, uint64_t unixSec,
+static bool _SSFASN1EncTimeFmt(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
                                const char *fmtStr, uint32_t yearMax, uint16_t tag,
-                               uint32_t *bytesWritten)
+                               uint32_t *derLenOut)
 {
     uint8_t timeStr[19];
     SSFDTimeStruct_t ts;
@@ -1300,9 +1303,9 @@ static bool _SSFASN1EncTimeFmt(uint8_t *bufOpt, uint32_t bufOptSize, uint64_t un
     uint32_t n = 0;
 
     SSF_REQUIRE(fmtStr != NULL);
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    *bytesWritten = 0;
+    *derLenOut = 0;
     if (!_SSFASN1UnixSecToStruct(unixSec, &ts)) return false;
 
     /* Is the year beyond what this form can represent? */
@@ -1350,86 +1353,86 @@ static bool _SSFASN1EncTimeFmt(uint8_t *bufOpt, uint32_t bufOptSize, uint64_t un
         _SSFASN1Put2Digits(&timeStr[n], v);
         n += 2u;
     }
-    return SSFASN1EncWrap(bufOpt, bufOptSize, tag, timeStr, n, bytesWritten);
+    return SSFASN1EncWrap(derOutOpt, derSize, tag, timeStr, n, derLenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncUTCTime(uint8_t *bufOpt, uint32_t bufOptSize, uint64_t unixSec,
-                       uint32_t *bytesWritten)
+bool SSFASN1EncUTCTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
+                       uint32_t *derLenOut)
 {
     /* YYMMDDHHMMSSZ; YY 00..49 is 2000..2049 (RFC 5280), and ssfdtime cannot go before 1970 */
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    return _SSFASN1EncTimeFmt(bufOpt, bufOptSize, unixSec, "yMDhmsZ", 2049u, SSF_ASN1_TAG_UTC_TIME,
-                              bytesWritten);
+    return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "yMDhmsZ", 2049u, SSF_ASN1_TAG_UTC_TIME,
+                              derLenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncGeneralizedTime(uint8_t *bufOpt, uint32_t bufOptSize, uint64_t unixSec,
-                               uint32_t *bytesWritten)
+bool SSFASN1EncGeneralizedTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
+                               uint32_t *derLenOut)
 {
     /* YYYYMMDDHHMMSSZ, 1970-2199 (the ssfdtime range) */
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    return _SSFASN1EncTimeFmt(bufOpt, bufOptSize, unixSec, "YMDhmsZ", 9999u,
-                              SSF_ASN1_TAG_GENERALIZED_TIME, bytesWritten);
+    return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "YMDhmsZ", 9999u,
+                              SSF_ASN1_TAG_GENERALIZED_TIME, derLenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncDate(uint8_t *bufOpt, uint32_t bufOptSize, uint64_t unixSec, uint32_t *bytesWritten)
+bool SSFASN1EncDate(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec, uint32_t *derLenOut)
 {
     /* YYYY-MM-DD, wrapped in multi-byte tag [UNIVERSAL 31] */
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    return _SSFASN1EncTimeFmt(bufOpt, bufOptSize, unixSec, "Y-M-D", 9999u, SSF_ASN1_TAG_DATE,
-                              bytesWritten);
+    return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "Y-M-D", 9999u, SSF_ASN1_TAG_DATE,
+                              derLenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncDateTime(uint8_t *bufOpt, uint32_t bufOptSize, uint64_t unixSec,
-                        uint32_t *bytesWritten)
+bool SSFASN1EncDateTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
+                        uint32_t *derLenOut)
 {
     /* YYYY-MM-DDTHH:MM:SS, wrapped in multi-byte tag [UNIVERSAL 33] */
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    return _SSFASN1EncTimeFmt(bufOpt, bufOptSize, unixSec, "Y-M-DTh:m:s", 9999u,
-                              SSF_ASN1_TAG_DATE_TIME, bytesWritten);
+    return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "Y-M-DTh:m:s", 9999u,
+                              SSF_ASN1_TAG_DATE_TIME, derLenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-bool SSFASN1EncWrap(uint8_t *bufOpt, uint32_t bufOptSize, uint16_t tag, const uint8_t *content,
-                    uint32_t contentLen, uint32_t *bytesWritten)
+bool SSFASN1EncWrap(uint8_t *derOutOpt, uint32_t derSize, uint16_t tag, const uint8_t *content,
+                    uint32_t contentLen, uint32_t *derLenOut)
 {
     uint32_t tagLen;
     uint32_t headerLen;
     uint32_t total;
 
     SSF_REQUIRE((content != NULL) || (contentLen == 0u));
-    SSF_REQUIRE(bytesWritten != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
     SSF_REQUIRE(_SSFASN1IsEncodableTag(tag));
 
-    *bytesWritten = 0;
+    *derLenOut = 0;
     tagLen = _SSFASN1TagFieldSize(tag);
     headerLen = tagLen + _SSFASN1LenFieldSize(contentLen);
     if (contentLen > (0xFFFFFFFFu - headerLen)) return false; /* Overflow guard on total */
     total = headerLen + contentLen;
 
-    if (bufOpt == NULL)
+    if (derOutOpt == NULL)
     {
-        *bytesWritten = total;
+        *derLenOut = total;
         return true;
     }
-    if (bufOptSize < total) return false;
+    if (derSize < total) return false;
 
     /* Is there content to place? */
     if (contentLen > 0u)
     {
-        /* Yes, move it before writing the header, since it may already lie in bufOpt */
-        memmove(&bufOpt[headerLen], content, contentLen);
+        /* Yes, move it before writing the header, since it may already lie in derOutOpt */
+        memmove(&derOutOpt[headerLen], content, contentLen);
     }
     /* No */
-    (void)_SSFASN1WriteTagField(bufOpt, tag);
-    _SSFASN1WriteLenField(&bufOpt[tagLen], contentLen);
-    *bytesWritten = total;
+    (void)_SSFASN1WriteTagField(derOutOpt, tag);
+    _SSFASN1WriteLenField(&derOutOpt[tagLen], contentLen);
+    *derLenOut = total;
     return true;
 }

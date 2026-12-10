@@ -45,20 +45,20 @@ extern "C"
 #define SSF_DEC_MAX_STR_LEN (20u)
 #define SSF_DEC_MAX_STR_SIZE (SSF_DEC_MAX_STR_LEN + 1u)
 
-size_t SSFDecIntToStr(int64_t i, SSFCStrOut_t str, size_t strSize);
-size_t SSFDecUIntToStr(uint64_t i, SSFCStrOut_t str, size_t strSize);
-size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t str, size_t strSize, uint8_t minFieldWidth,
+size_t SSFDecIntToStr(int64_t i, SSFCStrOut_t strOut, size_t strSize);
+size_t SSFDecUIntToStr(uint64_t i, SSFCStrOut_t strOut, size_t strSize);
+size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t strOut, size_t strSize, uint8_t minFieldWidth,
                             char padChar);
-size_t SSFDecUIntToStrPadded(uint64_t i, SSFCStrOut_t str, size_t strSize, uint8_t minFieldWidth,
+size_t SSFDecUIntToStrPadded(uint64_t i, SSFCStrOut_t strOut, size_t strSize, uint8_t minFieldWidth,
                              char padChar);
 
-bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOpt, uint64_t *uvalOpt);
+bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt);
 #define SSFDecStrToInt(str, val) SSFDecStrToXInt((str), (val), NULL)
 #define SSFDecStrToUInt(str, val) SSFDecStrToXInt((str), NULL, (val))
 
-size_t SSFDecOctetsToStr(const uint8_t *octets, uint8_t octetsLen, char sep, SSFCStrOut_t str,
+size_t SSFDecOctetsToStr(const uint8_t *octets, uint8_t octetsLen, char sep, SSFCStrOut_t strOut,
                          size_t strSize);
-bool SSFDecStrToOctets(SSFCStrIn_t str, char sep, uint8_t *octets, uint8_t octetsSize,
+bool SSFDecStrToOctets(SSFCStrIn_t str, char sep, uint8_t *octetsOut, uint8_t octetsSize,
                        uint8_t *numOctetsOut);
 
 /* --------------------------------------------------------------------------------------------- */

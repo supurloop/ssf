@@ -49,7 +49,7 @@ static const char *_ssfDecConv =
     "90919293949596979899";
 
 #define SSF_DEC_NUM_LIM (SSF_DEC_MAX_STR_LEN - 1)
-static const uint64_t _ssfDecStrSizeLim[SSF_DEC_NUM_LIM] =
+static const uint64_t _SSFDecStrSizeLim[SSF_DEC_NUM_LIM] =
 {
     9ull, 99ull, 999ull, 9999ull, 99999ull, 999999ull, 9999999ull, 99999999ull, 999999999ull,
     9999999999ull, 99999999999ull, 999999999999ull, 9999999999999ull, 99999999999999ull,
@@ -58,107 +58,107 @@ static const uint64_t _ssfDecStrSizeLim[SSF_DEC_NUM_LIM] =
 };
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns number of digits written to str.                                                      */
+/* Returns number of digits written to strOut.                                                   */
 /* --------------------------------------------------------------------------------------------- */
-static size_t _SSFDecUIntToStr(uint64_t i, char *str)
+static size_t _SSFDecUIntToStr(uint64_t i, char *strOut)
 {
     uint16_t o;
 
-    SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE(strOut != NULL);
 
     if (i >= 10000)
     {
         size_t len;
 
-        len = _SSFDecUIntToStr(i / 10000, str);
-        str += len;
+        len = _SSFDecUIntToStr(i / 10000, strOut);
+        strOut += len;
         i %= 10000;
         o = (uint16_t)((i / 100) << 1);
-        *str++ = _ssfDecConv[o++];
-        *str++ = _ssfDecConv[o];
+        *strOut++ = _ssfDecConv[o++];
+        *strOut++ = _ssfDecConv[o];
         o = (uint16_t)((i % 100) << 1);
-        *str++ = _ssfDecConv[o++];
-        *str = _ssfDecConv[o];
+        *strOut++ = _ssfDecConv[o++];
+        *strOut = _ssfDecConv[o];
         return len + 4;
     }
 
     if (i >= 1000)
     {
         o = (uint16_t)((i / 100) << 1);
-        *str++ = _ssfDecConv[o++];
-        *str++ = _ssfDecConv[o];
+        *strOut++ = _ssfDecConv[o++];
+        *strOut++ = _ssfDecConv[o];
         o = (uint16_t)((i % 100) << 1);
-        *str++ = _ssfDecConv[o++];
-        *str = _ssfDecConv[o];
+        *strOut++ = _ssfDecConv[o++];
+        *strOut = _ssfDecConv[o];
         return 4;
     }
     else if (i >= 100)
     {
-        *str++ = ((char)(i / 100)) + '0';
+        *strOut++ = ((char)(i / 100)) + '0';
         o = (uint16_t)((i % 100) << 1);
-        *str++ = _ssfDecConv[o++];
-        *str = _ssfDecConv[o];
+        *strOut++ = _ssfDecConv[o++];
+        *strOut = _ssfDecConv[o];
         return 3;
     }
     else if (i >= 10)
     {
         o = (uint16_t)(i << 1);
-        *str++ = _ssfDecConv[o++];
-        *str = _ssfDecConv[o];
+        *strOut++ = _ssfDecConv[o++];
+        *strOut = _ssfDecConv[o];
         return 2;
     }
-    *str = ((char)i) + '0';
+    *strOut = ((char)i) + '0';
     return 1;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns 0 if unable to convert i to decimal string, else number of bytes written to string.   */
 /* --------------------------------------------------------------------------------------------- */
-size_t SSFDecUIntToStr(uint64_t i, SSFCStrOut_t str, size_t strSize)
+size_t SSFDecUIntToStr(uint64_t i, SSFCStrOut_t strOut, size_t strSize)
 {
     char *tmp;
 
-    SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE(strOut != NULL);
 
     /* Is strSize too small to fit i plus a NULL? */
     if ((strSize <= 1) || ((strSize < (SSF_DEC_NUM_LIM + 2)) &&
-                           (i > _ssfDecStrSizeLim[strSize - 2])))
+                           (i > _SSFDecStrSizeLim[strSize - 2])))
     {
         /* Yes, unable to convert */
         return 0;
     }
 
-    /* Save str ptr, convert and advance str by dec str len, NULL terminate */
-    tmp = str;
-    str += _SSFDecUIntToStr(i, str);
-    *str = 0;
+    /* Save strOut ptr, convert and advance strOut by dec strOut len, NULL terminate */
+    tmp = strOut;
+    strOut += _SSFDecUIntToStr(i, strOut);
+    *strOut = 0;
 
     /* Return len (does not include NULL) */
-    return (size_t)(str - tmp);
+    return (size_t)(strOut - tmp);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns 0 if unable to convert i to decimal string, else number of bytes written to string.   */
 /* --------------------------------------------------------------------------------------------- */
-size_t SSFDecIntToStr(int64_t i, SSFCStrOut_t str, size_t strSize)
+size_t SSFDecIntToStr(int64_t i, SSFCStrOut_t strOut, size_t strSize)
 {
     char *tmp;
     uint64_t u;
 
-    SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE(strOut != NULL);
 
     if (i < 0)
     {
         u = 0u - (uint64_t)i;
         /* Is strSize too small to fit '-', -i and a NULL? */
         if ((strSize <= 2) || ((strSize < (SSF_DEC_NUM_LIM + 3)) &&
-                               (u > _ssfDecStrSizeLim[strSize - 3])))
+                               (u > _SSFDecStrSizeLim[strSize - 3])))
         {
             /* Yes, unable to convert */
             return 0;
         }
-        tmp = str;
-        *str++ = '-';
+        tmp = strOut;
+        *strOut++ = '-';
         strSize--;
     }
     else
@@ -166,38 +166,38 @@ size_t SSFDecIntToStr(int64_t i, SSFCStrOut_t str, size_t strSize)
         u = (uint64_t)i;
         /* Is strSize too small to fit i plus a NULL? */
         if ((strSize <= 1) || ((strSize < (SSF_DEC_NUM_LIM + 2)) &&
-                               (u > _ssfDecStrSizeLim[strSize - 2])))
+                               (u > _SSFDecStrSizeLim[strSize - 2])))
         {
             /* Yes, unable to convert */
             return 0;
         }
-        tmp = str;
+        tmp = strOut;
     }
 
-    /* Convert and advance str by dec str len, NULL terminate */
-    str += _SSFDecUIntToStr(u, str);
-    *str = 0;
+    /* Convert and advance strOut by dec strOut len, NULL terminate */
+    strOut += _SSFDecUIntToStr(u, strOut);
+    *strOut = 0;
 
     /* Return len (does not include NULL) */
-    return (size_t)(str - tmp);
+    return (size_t)(strOut - tmp);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns 0 if unable to convert i to decimal string, else number of bytes written to string.   */
 /* --------------------------------------------------------------------------------------------- */
-size_t SSFDecUIntToStrPadded(uint64_t i, SSFCStrOut_t str, size_t strSize, uint8_t minFieldWidth,
+size_t SSFDecUIntToStrPadded(uint64_t i, SSFCStrOut_t strOut, size_t strSize, uint8_t minFieldWidth,
                              char padChar)
 {
     size_t len;
 
-    SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE(strOut != NULL);
     SSF_REQUIRE(minFieldWidth >= 2);
 
     /* Have to fit minimum field width */
     if (minFieldWidth >= strSize) return 0;
 
     /* Do int to decimal string conversion */
-    len = SSFDecUIntToStr(i, str, strSize);
+    len = SSFDecUIntToStr(i, strOut, strSize);
     if (len == 0) return 0;
 
     /* Add pad if necessary */
@@ -208,16 +208,16 @@ size_t SSFDecUIntToStrPadded(uint64_t i, SSFCStrOut_t str, size_t strSize, uint8
         size_t padLen = minFieldWidth - len;
 
         /* Move decimal string by padLen */
-        src = str + len;
+        src = strOut + len;
         dst = src + padLen;
         do
         {
             *dst-- = *src--;
-        } while (src != str);
+        } while (src != strOut);
         *dst = *src;
 
         /* Pad decimal string with padChar */
-        memset(str, padChar, padLen);
+        memset(strOut, padChar, padLen);
         len += padLen;
     }
     return len;
@@ -226,22 +226,22 @@ size_t SSFDecUIntToStrPadded(uint64_t i, SSFCStrOut_t str, size_t strSize, uint8
 /* --------------------------------------------------------------------------------------------- */
 /* Returns 0 if unable to convert i to decimal string, else number of bytes written to string.   */
 /* --------------------------------------------------------------------------------------------- */
-size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t str, size_t strSize, uint8_t minFieldWidth,
+size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t strOut, size_t strSize, uint8_t minFieldWidth,
                             char padChar)
 {
     size_t len;
     char *tmp = NULL;
     uint64_t u;
 
-    SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE(strOut != NULL);
     SSF_REQUIRE(minFieldWidth >= 2);
 
     /* Have to fit minimum field width */
     if (minFieldWidth >= strSize) return 0;
     if (i < 0)
     {
-        tmp = str;
-        str++;
+        tmp = strOut;
+        strOut++;
         strSize--;
         u = 0u - (uint64_t)i;
         minFieldWidth--;
@@ -252,7 +252,7 @@ size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t str, size_t strSize, uint8_t
     }
 
     /* Do int to decimal string conversion */
-    len = SSFDecUIntToStr(u, str, strSize);
+    len = SSFDecUIntToStr(u, strOut, strSize);
     if (len == 0) return 0;
 
     /* Add pad if necessary */
@@ -263,16 +263,16 @@ size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t str, size_t strSize, uint8_t
         size_t padLen = minFieldWidth - len;
 
         /* Move decimal string by padLen */
-        src = str + len;
+        src = strOut + len;
         dst = src + padLen;
         do
         {
             *dst-- = *src--;
-        } while (src != str);
+        } while (src != strOut);
         *dst = *src;
 
         /* Pad decimal string with padChar */
-        memset(str, padChar, padLen);
+        memset(strOut, padChar, padLen);
         len += padLen;
     }
 
@@ -287,10 +287,10 @@ size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t str, size_t strSize, uint8_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true and val set to str's signed integer value, else false.                           */
+/* Returns true and valOut set to str's signed integer value, else false.                        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFDecStrToInt(SSFCStrIn_t str, int64_t *val, SSFCStrIn_t *nextOpt,
-                            uint8_t *numDigitsOpt)
+static bool _SSFDecStrToInt(SSFCStrIn_t str, int64_t *valOut, SSFCStrIn_t *nextOutOpt,
+                            uint8_t *numDigitsOutOpt)
 {
     #define SSF_DEC_MAX_SIGNED_DIGITS (19u)
 
@@ -300,7 +300,7 @@ static bool _SSFDecStrToInt(SSFCStrIn_t str, int64_t *val, SSFCStrIn_t *nextOpt,
     char final = '7';
 
     SSF_REQUIRE(str != NULL);
-    SSF_REQUIRE(val != NULL);
+    SSF_REQUIRE(valOut != NULL);
 
     /* Is this a leading space or tab? */
     while ((*str != 0) && ((*str == ' ') || (*str == '\t')))
@@ -346,7 +346,7 @@ static bool _SSFDecStrToInt(SSFCStrIn_t str, int64_t *val, SSFCStrIn_t *nextOpt,
             u64 += (((uint64_t)*str) - '0');
             str++;
             power++;
-            if (numDigitsOpt != NULL) (*numDigitsOpt)++;
+            if (numDigitsOutOpt != NULL) (*numDigitsOutOpt)++;
         }
         /* No, considered the end of the number */
         else break;
@@ -356,21 +356,21 @@ static bool _SSFDecStrToInt(SSFCStrIn_t str, int64_t *val, SSFCStrIn_t *nextOpt,
     if (isNeg)
     {
         /* Yes, is it INT64_MIN, whose magnitude no int64_t can hold? */
-        if (u64 == ((uint64_t)INT64_MAX + 1u)) *val = INT64_MIN;
+        if (u64 == ((uint64_t)INT64_MAX + 1u)) *valOut = INT64_MIN;
         /* No, negate it */
-        else *val = -((int64_t)u64);
+        else *valOut = -((int64_t)u64);
     }
     /* No */
-    else *val = (int64_t)u64;
-    if (nextOpt != NULL) *nextOpt = str;
+    else *valOut = (int64_t)u64;
+    if (nextOutOpt != NULL) *nextOutOpt = str;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true and val set to str's unsigned integer value, else false.                         */
+/* Returns true and valOut set to str's unsigned integer value, else false.                      */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFDecStrToUInt(SSFCStrIn_t str, uint64_t *val, SSFCStrIn_t *nextOpt,
-                             uint8_t *numDigitsOpt)
+static bool _SSFDecStrToUInt(SSFCStrIn_t str, uint64_t *valOut, SSFCStrIn_t *nextOutOpt,
+                             uint8_t *numDigitsOutOpt)
 {
     #define SSF_DEC_MAX_UNSIGNED_DIGITS (20u)
 
@@ -378,7 +378,7 @@ static bool _SSFDecStrToUInt(SSFCStrIn_t str, uint64_t *val, SSFCStrIn_t *nextOp
     uint8_t power = 0;
 
     SSF_REQUIRE(str != NULL);
-    SSF_REQUIRE(val != NULL);
+    SSF_REQUIRE(valOut != NULL);
 
     /* Is this a leading space or tab? */
     while ((*str != 0) && ((*str == ' ') || (*str == '\t')))
@@ -397,7 +397,7 @@ static bool _SSFDecStrToUInt(SSFCStrIn_t str, uint64_t *val, SSFCStrIn_t *nextOp
     }
 
     /* Process decimal digits */
-    if (numDigitsOpt != NULL) *numDigitsOpt = 0;
+    if (numDigitsOutOpt != NULL) *numDigitsOutOpt = 0;
     while (*str != 0)
     {
         /* Valid digit? */
@@ -418,20 +418,20 @@ static bool _SSFDecStrToUInt(SSFCStrIn_t str, uint64_t *val, SSFCStrIn_t *nextOp
             u64 += (((uint64_t)*str) - '0');
             str++;
             power++;
-            if (numDigitsOpt != NULL) (*numDigitsOpt)++;
+            if (numDigitsOutOpt != NULL) (*numDigitsOutOpt)++;
         }
         /* No, considered the end of the number */
         else break;
     }
-    *val = u64;
-    if (nextOpt != NULL) *nextOpt = str;
+    *valOut = u64;
+    if (nextOutOpt != NULL) *nextOutOpt = str;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true and val set to str's signed integer value, else false.                           */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOpt, uint64_t *uvalOpt)
+bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
 {
     uint64_t i;
     int64_t sbase;
@@ -445,11 +445,11 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOpt, uint64_t *uvalOpt)
     uint8_t fractionDigits = 0;
 
     SSF_REQUIRE(str != NULL);
-    SSF_REQUIRE(((svalOpt != NULL) && (uvalOpt == NULL)) ||
-                ((svalOpt == NULL) && (uvalOpt != NULL)));
+    SSF_REQUIRE(((svalOutOpt != NULL) && (uvalOutOpt == NULL)) ||
+                ((svalOutOpt == NULL) && (uvalOutOpt != NULL)));
 
     /* Determine base */
-    if (svalOpt != NULL)
+    if (svalOutOpt != NULL)
     {
         if (_SSFDecStrToInt(str, &sbase, &next, NULL) == false) return false;
         if (sbase < 0)
@@ -549,7 +549,7 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOpt, uint64_t *uvalOpt)
     }
 
     /* Compute final integer value */
-    if (svalOpt != NULL)
+    if (svalOutOpt != NULL)
     {
         tmp = base + fraction;
 
@@ -565,22 +565,22 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOpt, uint64_t *uvalOpt)
         {
             /* Check for signed overflow */
             if (tmp > 9223372036854775808ull) return false;
-            if (tmp == 9223372036854775808ull) *svalOpt = INT64_MIN;
-            else *svalOpt = -((int64_t)tmp);
+            if (tmp == 9223372036854775808ull) *svalOutOpt = INT64_MIN;
+            else *svalOutOpt = -((int64_t)tmp);
         }
         else
         {
             /* Check for signed overflow */
             if (tmp > 9223372036854775807ull) return false;
-            *svalOpt = (int64_t)tmp;
+            *svalOutOpt = (int64_t)tmp;
         }
     }
     else
     {
-        *uvalOpt = base + fraction;
+        *uvalOutOpt = base + fraction;
 
         /* Did the sum overflow? */
-        if ((*uvalOpt < base) || (*uvalOpt < fraction))
+        if ((*uvalOutOpt < base) || (*uvalOutOpt < fraction))
         {
             /* Yes, out of range */
             return false;
@@ -593,7 +593,7 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOpt, uint64_t *uvalOpt)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns 0 if unable to format octets as sep-delimited decimal, else strlen (excl. NULL).      */
 /* --------------------------------------------------------------------------------------------- */
-size_t SSFDecOctetsToStr(const uint8_t *octets, uint8_t octetsLen, char sep, SSFCStrOut_t str,
+size_t SSFDecOctetsToStr(const uint8_t *octets, uint8_t octetsLen, char sep, SSFCStrOut_t strOut,
                          size_t strSize)
 {
     size_t totalLen = 0;
@@ -602,7 +602,7 @@ size_t SSFDecOctetsToStr(const uint8_t *octets, uint8_t octetsLen, char sep, SSF
 
     SSF_REQUIRE(octets != NULL);
     SSF_REQUIRE(octetsLen > 0);
-    SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE(strOut != NULL);
     SSF_REQUIRE(strSize > 0);
 
     for (i = 0; i < octetsLen; i++)
@@ -611,12 +611,12 @@ size_t SSFDecOctetsToStr(const uint8_t *octets, uint8_t octetsLen, char sep, SSF
         if (i > 0)
         {
             if ((totalLen + 1u) >= strSize) return 0;
-            str[totalLen] = sep;
+            strOut[totalLen] = sep;
             totalLen++;
         }
 
         /* Convert octet to decimal string */
-        len = SSFDecUIntToStr((uint64_t)octets[i], &str[totalLen], strSize - totalLen);
+        len = SSFDecUIntToStr((uint64_t)octets[i], &strOut[totalLen], strSize - totalLen);
         if (len == 0) return 0;
         totalLen += len;
     }
@@ -626,7 +626,7 @@ size_t SSFDecOctetsToStr(const uint8_t *octets, uint8_t octetsLen, char sep, SSF
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if str parsed as sep-delimited decimal octets, else false.                       */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFDecStrToOctets(SSFCStrIn_t str, char sep, uint8_t *octets, uint8_t octetsSize,
+bool SSFDecStrToOctets(SSFCStrIn_t str, char sep, uint8_t *octetsOut, uint8_t octetsSize,
                        uint8_t *numOctetsOut)
 {
     uint8_t count = 0;
@@ -634,7 +634,7 @@ bool SSFDecStrToOctets(SSFCStrIn_t str, char sep, uint8_t *octets, uint8_t octet
     uint8_t digits;
 
     SSF_REQUIRE(str != NULL);
-    SSF_REQUIRE(octets != NULL);
+    SSF_REQUIRE(octetsOut != NULL);
     SSF_REQUIRE(octetsSize > 0);
     SSF_REQUIRE(numOctetsOut != NULL);
 
@@ -665,7 +665,7 @@ bool SSFDecStrToOctets(SSFCStrIn_t str, char sep, uint8_t *octets, uint8_t octet
             return false;
         }
 
-        octets[count] = (uint8_t)val;
+        octetsOut[count] = (uint8_t)val;
         count++;
 
         /* Expect separator or end of string */

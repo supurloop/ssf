@@ -18,7 +18,7 @@ Converts 64-bit integers and octet lists to decimal strings, and parses them bac
 
 ## [↑](#ssfdec--integer-to-decimal-string-converter) Notes
 
-- Formatters return `0` when `str` is too small; an `strSize` of
+- Formatters return `0` when `strOut` is too small; an `strSize` of
   [`SSF_DEC_MAX_STR_SIZE`](#def-max-str-size) fits any 64-bit value.
 - **Parsing stops at the first character that cannot continue the number**, and the rest is
   ignored: `"12abc"` parses as `12`. Check the input yourself if trailing text must be rejected.
@@ -53,15 +53,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function / Macro | Description |
 |-----------------|-------------|
-| [`size_t SSFDecIntToStr(i, str, strSize)`](#ssfdecinttostr) | Signed integer to string |
-| [`size_t SSFDecUIntToStr(i, str, strSize)`](#ssfdecuinttostr) | Unsigned integer to string |
-| [`size_t SSFDecIntToStrPadded(i, str, strSize, minFieldWidth, padChar)`](#ssfdecinttostrpadded) | Signed integer to padded string |
-| [`size_t SSFDecUIntToStrPadded(i, str, strSize, minFieldWidth, padChar)`](#ssfdecuinttostrpadded) | Unsigned integer to padded string |
+| [`size_t SSFDecIntToStr(i, strOut, strSize)`](#ssfdecinttostr) | Signed integer to string |
+| [`size_t SSFDecUIntToStr(i, strOut, strSize)`](#ssfdecuinttostr) | Unsigned integer to string |
+| [`size_t SSFDecIntToStrPadded(i, strOut, strSize, minFieldWidth, padChar)`](#ssfdecinttostrpadded) | Signed integer to padded string |
+| [`size_t SSFDecUIntToStrPadded(i, strOut, strSize, minFieldWidth, padChar)`](#ssfdecuinttostrpadded) | Unsigned integer to padded string |
 | [`bool SSFDecStrToInt(str, val)`](#ssf-dec-str-to-int) | Macro: string to signed integer |
 | [`bool SSFDecStrToUInt(str, val)`](#ssf-dec-str-to-uint) | Macro: string to unsigned integer |
-| [`bool SSFDecStrToXInt(str, svalOpt, uvalOpt)`](#ssfdecstrtoxint) | String to signed or unsigned integer |
-| [`size_t SSFDecOctetsToStr(octets, octetsLen, sep, str, strSize)`](#ssfdecoctetstostr) | Octets to separated string, e.g. `"192.168.0.1"` |
-| [`bool SSFDecStrToOctets(str, sep, octets, octetsSize, numOctetsOut)`](#ssfdecstrtooctets) | Separated string to octets |
+| [`bool SSFDecStrToXInt(str, svalOutOpt, uvalOutOpt)`](#ssfdecstrtoxint) | String to signed or unsigned integer |
+| [`size_t SSFDecOctetsToStr(octets, octetsLen, sep, strOut, strSize)`](#ssfdecoctetstostr) | Octets to separated string, e.g. `"192.168.0.1"` |
+| [`bool SSFDecStrToOctets(str, sep, octetsOut, octetsSize, numOctetsOut)`](#ssfdecstrtooctets) | Separated string to octets |
 
 ### Definitions
 
@@ -79,7 +79,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#ssfdec--integer-to-decimal-string-converter) [`size_t SSFDecIntToStr()`](#functions)
 
 ```c
-size_t SSFDecIntToStr(int64_t i, SSFCStrOut_t str, size_t strSize);
+size_t SSFDecIntToStr(int64_t i, SSFCStrOut_t strOut, size_t strSize);
 ```
 
 Writes `i` as a null-terminated decimal string; the full `int64_t` range is supported.
@@ -87,10 +87,10 @@ Writes `i` as a null-terminated decimal string; the full `int64_t` range is supp
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `i` | in | `int64_t` | Value |
-| `str` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
-| `strSize` | in | `size_t` | Size of `str` |
+| `strOut` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `strOut` |
 
-**Returns:** string length, or `0` if `str` is too small.
+**Returns:** string length, or `0` if `strOut` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -108,7 +108,7 @@ len = SSFDecIntToStr(-42, str, sizeof(str));
 ### [↑](#ssfdec--integer-to-decimal-string-converter) [`size_t SSFDecUIntToStr()`](#functions)
 
 ```c
-size_t SSFDecUIntToStr(uint64_t i, SSFCStrOut_t str, size_t strSize);
+size_t SSFDecUIntToStr(uint64_t i, SSFCStrOut_t strOut, size_t strSize);
 ```
 
 Writes `i` as a null-terminated decimal string.
@@ -116,10 +116,10 @@ Writes `i` as a null-terminated decimal string.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `i` | in | `uint64_t` | Value |
-| `str` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
-| `strSize` | in | `size_t` | Size of `str` |
+| `strOut` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `strOut` |
 
-**Returns:** string length, or `0` if `str` is too small.
+**Returns:** string length, or `0` if `strOut` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -137,7 +137,7 @@ len = SSFDecUIntToStr(12345u, str, sizeof(str));
 ### [↑](#ssfdec--integer-to-decimal-string-converter) [`size_t SSFDecIntToStrPadded()`](#functions)
 
 ```c
-size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t str, size_t strSize,
+size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t strOut, size_t strSize,
                              uint8_t minFieldWidth, char padChar);
 ```
 
@@ -147,12 +147,12 @@ The minus sign counts toward the width.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `i` | in | `int64_t` | Value |
-| `str` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
-| `strSize` | in | `size_t` | Size of `str`. Must exceed `minFieldWidth`, else returns `0`. |
+| `strOut` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `strOut`. Must exceed `minFieldWidth`, else returns `0`. |
 | `minFieldWidth` | in | `uint8_t` | Minimum width, excluding the terminator. `>= 2`. |
 | `padChar` | in | `char` | Pad character, e.g. `'0'` or `' '` |
 
-**Returns:** string length, or `0` if `str` is too small.
+**Returns:** string length, or `0` if `strOut` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -170,7 +170,7 @@ len = SSFDecIntToStrPadded(-5, str, sizeof(str), 4u, '0');
 ### [↑](#ssfdec--integer-to-decimal-string-converter) [`size_t SSFDecUIntToStrPadded()`](#functions)
 
 ```c
-size_t SSFDecUIntToStrPadded(uint64_t i, SSFCStrOut_t str, size_t strSize,
+size_t SSFDecUIntToStrPadded(uint64_t i, SSFCStrOut_t strOut, size_t strSize,
                               uint8_t minFieldWidth, char padChar);
 ```
 
@@ -179,12 +179,12 @@ Like [`SSFDecUIntToStr()`](#ssfdecuinttostr), left-padded to at least `minFieldW
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `i` | in | `uint64_t` | Value |
-| `str` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
-| `strSize` | in | `size_t` | Size of `str`. Must exceed `minFieldWidth`, else returns `0`. |
+| `strOut` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `strOut`. Must exceed `minFieldWidth`, else returns `0`. |
 | `minFieldWidth` | in | `uint8_t` | Minimum width, excluding the terminator. `>= 2`. |
 | `padChar` | in | `char` | Pad character, e.g. `'0'` or `' '` |
 
-**Returns:** string length, or `0` if `str` is too small.
+**Returns:** string length, or `0` if `strOut` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -272,16 +272,16 @@ if (SSFDecStrToUInt("12345", &val))
 ### [↑](#ssfdec--integer-to-decimal-string-converter) [`bool SSFDecStrToXInt()`](#functions)
 
 ```c
-bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOpt, uint64_t *uvalOpt);
+bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt);
 ```
 
-The parser behind the two macros: signed if `svalOpt` is given, unsigned if `uvalOpt` is.
+The parser behind the two macros: signed if `svalOutOpt` is given, unsigned if `uvalOutOpt` is.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `str` | in | `SSFCStrIn_t` | String. Non-`NULL`. |
-| `svalOpt` | out | `int64_t *` | Signed value, or `NULL` |
-| `uvalOpt` | out | `uint64_t *` | Unsigned value, or `NULL`. Exactly one of the two is non-`NULL`. |
+| `svalOutOpt` | out | `int64_t *` | Signed value, or `NULL` |
+| `uvalOutOpt` | out | `uint64_t *` | Unsigned value, or `NULL`. Exactly one of the two is non-`NULL`. |
 
 **Returns:** `true` on success; `false` if no number starts the string or it is out of range.
 
@@ -292,7 +292,7 @@ The parser behind the two macros: signed if `svalOpt` is given, unsigned if `uva
 ### [↑](#ssfdec--integer-to-decimal-string-converter) [`size_t SSFDecOctetsToStr()`](#functions)
 
 ```c
-size_t SSFDecOctetsToStr(const uint8_t *octets, uint8_t octetsLen, char sep, SSFCStrOut_t str,
+size_t SSFDecOctetsToStr(const uint8_t *octets, uint8_t octetsLen, char sep, SSFCStrOut_t strOut,
                          size_t strSize);
 ```
 
@@ -303,10 +303,10 @@ Writes the octets in decimal, separated by `sep`.
 | `octets` | in | `const uint8_t *` | Octets. Non-`NULL`. |
 | `octetsLen` | in | `uint8_t` | Number of octets. `> 0`. |
 | `sep` | in | `char` | Separator, e.g. `'.'` |
-| `str` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
-| `strSize` | in | `size_t` | Size of `str`. `> 0`. |
+| `strOut` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `strOut`. `> 0`. |
 
-**Returns:** string length, or `0` if `str` is too small.
+**Returns:** string length, or `0` if `strOut` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -325,7 +325,7 @@ len = SSFDecOctetsToStr(ip, sizeof(ip), '.', str, sizeof(str));
 ### [↑](#ssfdec--integer-to-decimal-string-converter) [`bool SSFDecStrToOctets()`](#functions)
 
 ```c
-bool SSFDecStrToOctets(SSFCStrIn_t str, char sep, uint8_t *octets, uint8_t octetsSize,
+bool SSFDecStrToOctets(SSFCStrIn_t str, char sep, uint8_t *octetsOut, uint8_t octetsSize,
                        uint8_t *numOctetsOut);
 ```
 
@@ -336,8 +336,8 @@ the whole string must parse.
 |-----------|-----------|------|-------------|
 | `str` | in | `SSFCStrIn_t` | String. Non-`NULL`. |
 | `sep` | in | `char` | Separator |
-| `octets` | out | `uint8_t *` | Octets. Non-`NULL`. |
-| `octetsSize` | in | `uint8_t` | Capacity of `octets`. `> 0`. |
+| `octetsOut` | out | `uint8_t *` | Octets. Non-`NULL`. |
+| `octetsSize` | in | `uint8_t` | Capacity of `octetsOut`. `> 0`. |
 | `numOctetsOut` | out | `uint8_t *` | Number of octets parsed. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` on an empty string or field, a trailing separator, a bad

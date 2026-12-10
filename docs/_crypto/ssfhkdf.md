@@ -64,7 +64,7 @@ No types of its own: it uses [`SSFHMACHash_t`](ssfhmac.md#ssfhmachash-t) and
 | Function | Description |
 |----------|-------------|
 | [`bool SSFHKDF(hash, salt, saltLen, ikm, ikmLen, info, infoLen, okmOut, okmLen)`](#ssfhkdf) | One-shot Extract-then-Expand |
-| [`bool SSFHKDFExtract(hash, salt, saltLen, ikm, ikmLen, prkOut, prkOutSize)`](#ssfhkdfextract) | Extract: IKM to a `HashLen`-byte PRK |
+| [`bool SSFHKDFExtract(hash, salt, saltLen, ikm, ikmLen, prkOut, prkSize)`](#ssfhkdfextract) | Extract: IKM to a `HashLen`-byte PRK |
 | [`bool SSFHKDFExpand(hash, prk, prkLen, info, infoLen, okmOut, okmLen)`](#ssfhkdfexpand) | Expand: PRK to `okmLen` bytes of key |
 
 <a id="function-reference"></a>
@@ -146,7 +146,7 @@ SSFHKDF(SSF_HMAC_HASH_SHA256, salt, sizeof(salt), ikm, sizeof(ikm),
 bool SSFHKDFExtract(SSFHMACHash_t hash,
                     const uint8_t *salt, size_t saltLen,
                     const uint8_t *ikm,  size_t ikmLen,
-                    uint8_t *prkOut, size_t prkOutSize);
+                    uint8_t *prkOut, size_t prkSize);
 ```
 
 RFC 5869 §2.2: writes the `HashLen`-byte PRK to `prkOut`. Keep the PRK to run several Expands
@@ -160,7 +160,7 @@ without repeating Extract.
 | `ikm` | in | `const uint8_t *` | Input keying material. Non-`NULL`. |
 | `ikmLen` | in | `size_t` | IKM length |
 | `prkOut` | out | `uint8_t *` | PRK; the first `HashLen` bytes are written. Non-`NULL`. |
-| `prkOutSize` | in | `size_t` | Size of `prkOut`, `≥` [`SSFHMACGetHashSize(hash)`](ssfhmac.md#ssfhmacgethashsize) |
+| `prkSize` | in | `size_t` | Size of `prkOut`, `≥` [`SSFHMACGetHashSize(hash)`](ssfhmac.md#ssfhmacgethashsize) |
 
 **Returns:** always `true`; invalid arguments trap via `SSF_REQUIRE`.
 

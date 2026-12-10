@@ -42,10 +42,10 @@
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a + b mod p, fully reduced; the carry fold is unconditional (constant time).              */
+/* rOut = a + b mod p, fully reduced; the carry fold is unconditional (constant time).           */
 
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFX25519FeAdd(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE25519_t *b)
+static void _SSFX25519FeAdd(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSFFE25519_t *b)
 {
     uint64_t carry = 0;
     uint8_t i;
@@ -53,7 +53,7 @@ static void _SSFX25519FeAdd(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE2
     for (i = 0; i < 8u; i++)
     {
         carry += (uint64_t)a->v[i] + (uint64_t)b->v[i];
-        r->v[i] = (uint32_t)carry;
+        rOut->v[i] = (uint32_t)carry;
         carry >>= 32;
     }
     /* 2^256 mod p = 2 * 19 = 38. carry is 0 or 1; multiply unconditionally. */
@@ -61,20 +61,20 @@ static void _SSFX25519FeAdd(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE2
         uint64_t c = SSF_CT_MUL32(38u, carry);
         for (i = 0; i < 8u; i++)
         {
-            c += (uint64_t)r->v[i];
-            r->v[i] = (uint32_t)c;
+            c += (uint64_t)rOut->v[i];
+            rOut->v[i] = (uint32_t)c;
             c >>= 32;
         }
     }
 
     /* Fully reduce so output is in [0, p). */
-    SSFFE25519Reduce(r);
+    SSFFE25519Reduce(rOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a - b mod p, fully reduced; the borrow fold is branch-free (constant time).               */
+/* rOut = a - b mod p, fully reduced; the borrow fold is branch-free (constant time).            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFX25519FeSub(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE25519_t *b)
+static void _SSFX25519FeSub(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSFFE25519_t *b)
 {
     uint64_t borrow = 0;
     uint64_t carry = 0;
@@ -83,7 +83,7 @@ static void _SSFX25519FeSub(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE2
     for (i = 0; i < 8u; i++)
     {
         uint64_t diff = ((uint64_t)a->v[i] - (uint64_t)b->v[i]) - borrow;
-        r->v[i] = (uint32_t)diff;
+        rOut->v[i] = (uint32_t)diff;
         borrow = (diff >> 63) & 1u;
     }
 
@@ -94,20 +94,20 @@ static void _SSFX25519FeSub(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE2
         SSF_CT_VALUE_BARRIER(mask);
         for (i = 0; i < 8u; i++)
         {
-            carry += (uint64_t)r->v[i] + (2u * (uint64_t)(SSFFE25519Prime.v[i] & mask));
-            r->v[i] = (uint32_t)carry;
+            carry += (uint64_t)rOut->v[i] + (2u * (uint64_t)(SSFFE25519Prime.v[i] & mask));
+            rOut->v[i] = (uint32_t)carry;
             carry >>= 32;
         }
     }
 
     /* Fully reduce so output is in [0, p) (Wycheproof tcId 57 depends on it). */
-    SSFFE25519Reduce(r);
+    SSFFE25519Reduce(rOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a * c mod p, fully reduced, where c is a small uint32_t constant.                         */
+/* rOut = a * c mod p, fully reduced, where c is a small uint32_t constant.                      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFX25519FeMulSmall(SSFFE25519_t *r, const SSFFE25519_t *a, uint32_t c)
+static void _SSFX25519FeMulSmall(SSFFE25519_t *rOut, const SSFFE25519_t *a, uint32_t c)
 {
     uint64_t carry = 0;
     uint8_t i;
@@ -115,43 +115,43 @@ static void _SSFX25519FeMulSmall(SSFFE25519_t *r, const SSFFE25519_t *a, uint32_
     for (i = 0; i < 8u; i++)
     {
         carry += SSF_CT_MUL32(a->v[i], c);
-        r->v[i] = (uint32_t)carry;
+        rOut->v[i] = (uint32_t)carry;
         carry >>= 32;
     }
 
-    /* Fold carry back: carry * 38 mod p. Unconditional -- carry == 0 leaves r unchanged. */
+    /* Fold carry back: carry * 38 mod p. Unconditional -- carry == 0 leaves rOut unchanged. */
     {
         uint64_t c2 = SSF_CT_MUL32(carry, 38u);
         for (i = 0; i < 8u; i++)
         {
-            c2 += (uint64_t)r->v[i];
-            r->v[i] = (uint32_t)c2;
+            c2 += (uint64_t)rOut->v[i];
+            rOut->v[i] = (uint32_t)c2;
             c2 >>= 32;
         }
     }
 
     /* Reduce to [0, p). */
-    SSFFE25519Reduce(r);
+    SSFFE25519Reduce(rOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Imports a from 32 little-endian bytes at b, clearing bit 255 as RFC 7748 Sec. 5 requires.     */
+/* Imports aOut from 32 little-endian bytes at b, clearing bit 255 as RFC 7748 Sec. 5 requires.  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFX25519FeFromBytes(SSFFE25519_t *a, const uint8_t *b)
+static void _SSFX25519FeFromBytes(SSFFE25519_t *aOut, const uint8_t *b)
 {
     uint8_t i;
 
-    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(aOut != NULL);
     SSF_REQUIRE(b != NULL);
 
     for (i = 0; i < 8u; i++)
     {
-        a->v[i] = ((uint32_t)b[i * 4u]) |
+        aOut->v[i] = ((uint32_t)b[i * 4u]) |
                   ((uint32_t)b[(i * 4u) + 1u] << 8) |
                   ((uint32_t)b[(i * 4u) + 2u] << 16) |
                   ((uint32_t)b[(i * 4u) + 3u] << 24);
     }
-    a->v[7] &= 0x7FFFFFFFu;
+    aOut->v[7] &= 0x7FFFFFFFu;
 }
 
 #if (SSF_X25519_CONFIG_ENABLE_STACK_SCRUB != 0u) && (SSF_X25519_CONFIG_ENABLE_STACK_SCRUB != 1u)
@@ -182,7 +182,8 @@ static void _SSFX25519StackScrub(void)
 /* --------------------------------------------------------------------------------------------- */
 /* X25519 scalar multiplication (RFC 7748 Sec. 5; constant-time Montgomery ladder on x-coords).  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFX25519ScalarMul(uint8_t out[32], const uint8_t scalar[32], const uint8_t point[32])
+static void _SSFX25519ScalarMul(uint8_t uOut[32], const uint8_t scalar[32],
+                                const uint8_t point[32])
 {
     uint8_t k[32];
     SSFFE25519_t x_1;
@@ -203,7 +204,7 @@ static void _SSFX25519ScalarMul(uint8_t out[32], const uint8_t scalar[32], const
     int16_t i;
     uint32_t swap = 0;
 
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(uOut != NULL);
     SSF_REQUIRE(scalar != NULL);
     SSF_REQUIRE(point != NULL);
 
@@ -263,7 +264,7 @@ static void _SSFX25519ScalarMul(uint8_t out[32], const uint8_t scalar[32], const
     /* Result = x_2 * z_2^(-1) */
     SSFFE25519Inv(&z_2, &z_2);
     SSFFE25519Mul(&x_2, &x_2, &z_2);
-    SSFFE25519ToBytes(out, &x_2);
+    SSFFE25519ToBytes(uOut, &x_2);
 
     /* Zeroize the clamped scalar plus every SSFFE25519_t local that touched the secret. */
     SSFCryptSecureZero(k, sizeof(k));
@@ -288,16 +289,16 @@ static void _SSFX25519ScalarMul(uint8_t out[32], const uint8_t scalar[32], const
 /* --------------------------------------------------------------------------------------------- */
 /* Generate an X25519 key pair.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX25519KeyGen(uint8_t privKey[32], uint8_t pubKey[32])
+bool SSFX25519KeyGen(uint8_t privKeyOut[32], uint8_t pubKeyOut[32])
 {
     static const uint8_t basepoint[32] = { 9 }; /* u = 9 */
 
-    SSF_REQUIRE(privKey != NULL);
-    SSF_REQUIRE(pubKey != NULL);
+    SSF_REQUIRE(privKeyOut != NULL);
+    SSF_REQUIRE(pubKeyOut != NULL);
 
-    if (!SSFPortGetEntropy(privKey, 32u)) return false;
+    if (!SSFPortGetEntropy(privKeyOut, 32u)) return false;
 
-    _SSFX25519ScalarMul(pubKey, privKey, basepoint);
+    _SSFX25519ScalarMul(pubKeyOut, privKeyOut, basepoint);
     _SSFX25519StackScrub();
     return true;
 }
@@ -305,14 +306,14 @@ bool SSFX25519KeyGen(uint8_t privKey[32], uint8_t pubKey[32])
 /* --------------------------------------------------------------------------------------------- */
 /* Compute the public key from a private key.                                                    */
 /* --------------------------------------------------------------------------------------------- */
-void SSFX25519PubKeyFromPrivKey(const uint8_t privKey[32], uint8_t pubKey[32])
+void SSFX25519PubKeyFromPrivKey(const uint8_t privKey[32], uint8_t pubKeyOut[32])
 {
     static const uint8_t basepoint[32] = { 9 };
 
     SSF_REQUIRE(privKey != NULL);
-    SSF_REQUIRE(pubKey != NULL);
+    SSF_REQUIRE(pubKeyOut != NULL);
 
-    _SSFX25519ScalarMul(pubKey, privKey, basepoint);
+    _SSFX25519ScalarMul(pubKeyOut, privKey, basepoint);
     _SSFX25519StackScrub();
 }
 
@@ -320,20 +321,20 @@ void SSFX25519PubKeyFromPrivKey(const uint8_t privKey[32], uint8_t pubKey[32])
 /* Compute X25519 shared secret.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX25519ComputeSecret(const uint8_t privKey[32], const uint8_t peerPubKey[32],
-                            uint8_t secret[32])
+                            uint8_t secretOut[32])
 {
     uint8_t i;
     uint8_t zero = 0;
 
     SSF_REQUIRE(privKey != NULL);
     SSF_REQUIRE(peerPubKey != NULL);
-    SSF_REQUIRE(secret != NULL);
+    SSF_REQUIRE(secretOut != NULL);
 
-    _SSFX25519ScalarMul(secret, privKey, peerPubKey);
+    _SSFX25519ScalarMul(secretOut, privKey, peerPubKey);
     _SSFX25519StackScrub();
 
     /* Check for all-zero output (low-order point attack) */
-    for (i = 0; i < 32u; i++) zero |= secret[i];
+    for (i = 0; i < 32u; i++) zero |= secretOut[i];
     if (zero == 0u) return false;
 
     return true;

@@ -49,3 +49,12 @@ x_2 _crypto/ssfx25519.c  # RFC 7748 5
 x_3 _crypto/ssfx25519.c  # RFC 7748 5
 z_2 _crypto/ssfx25519.c  # RFC 7748 5
 z_3 _crypto/ssfx25519.c  # RFC 7748 5
+A _crypto/ssfx25519.c  # RFC 7748 5
+AA _crypto/ssfx25519.c  # RFC 7748 5
+B _crypto/ssfx25519.c  # RFC 7748 5
+BB _crypto/ssfx25519.c  # RFC 7748 5
+E _crypto/ssfx25519.c  # RFC 7748 5
+C _crypto/ssfx25519.c  # RFC 7748 5
+D _crypto/ssfx25519.c  # RFC 7748 5
+DA _crypto/ssfx25519.c  # RFC 7748 5
+CB _crypto/ssfx25519.c  # RFC 7748 5

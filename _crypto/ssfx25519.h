@@ -49,10 +49,10 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX25519KeyGen(uint8_t privKey[32], uint8_t pubKey[32]);
-void SSFX25519PubKeyFromPrivKey(const uint8_t privKey[32], uint8_t pubKey[32]);
+bool SSFX25519KeyGen(uint8_t privKeyOut[32], uint8_t pubKeyOut[32]);
+void SSFX25519PubKeyFromPrivKey(const uint8_t privKey[32], uint8_t pubKeyOut[32]);
 bool SSFX25519ComputeSecret(const uint8_t privKey[32], const uint8_t peerPubKey[32],
-                            uint8_t secret[32]);
+                            uint8_t secretOut[32]);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

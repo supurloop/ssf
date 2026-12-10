@@ -51,7 +51,7 @@
 /* --------------------------------------------------------------------------------------------- */
 
 /* GF(2^8) logorithm lookup table */
-static const uint8_t _gfLog[256] =
+static const uint8_t _SSFRSGFLog[256] =
 {
     0x00, 0x00, 0x01, 0x19, 0x02, 0x32, 0x1A, 0xC6, 0x03, 0xDF, 0x33, 0xEE, 0x1B, 0x68, 0xC7, 0x4B,
     0x04, 0x64, 0xE0, 0x0E, 0x34, 0x8D, 0xEF, 0x81, 0x1C, 0xC1, 0x69, 0xF8, 0xC8, 0x08, 0x4C, 0x71,
@@ -72,7 +72,7 @@ static const uint8_t _gfLog[256] =
 };
 
 /* GF(2^8) exponent lookup table */
-static const uint8_t _gfExp[] =
+static const uint8_t _SSFRSGFExp[] =
 {
     0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1D, 0x3A, 0x74, 0xE8, 0xCD, 0x87, 0x13, 0x26,
     0x4C, 0x98, 0x2D, 0x5A, 0xB4, 0x75, 0xEA, 0xC9, 0x8F, 0x03, 0x06, 0x0C, 0x18, 0x30, 0x60, 0xC0,
@@ -111,7 +111,7 @@ static const uint8_t _gfExp[] =
 #endif
 };
 
-static const uint8_t _gfInv[256] =
+static const uint8_t _SSFRSGFInv[256] =
 {
     0x01, 0x01, 0x8E, 0xF4, 0x47, 0xA7, 0x7A, 0xBA, 0xAD, 0x9D, 0xDD, 0x98, 0x3D, 0xAA, 0x5D, 0x96,
     0xD8, 0x72, 0xC0, 0x58, 0xE0, 0x3E, 0x4C, 0x66, 0x90, 0xDE, 0x55, 0x80, 0xA0, 0x83, 0x4B, 0x2A,
@@ -134,13 +134,14 @@ static const uint8_t _gfInv[256] =
 #define GF_ADD(x, y) (((uint8_t) x) ^ ((uint8_t) y))
 #define GF_SUB(x, y) GF_ADD(x, y)
 #if SSF_RS_ENABLE_GF_MUL_OPT == 1
-#define GF_MUL(x, y) ((x == 0) || (y == 0) ? 0 : _gfExp[_gfLog[x] + _gfLog[y]])
+#define GF_MUL(x, y) ((x == 0) || (y == 0) ? 0 : _SSFRSGFExp[_SSFRSGFLog[x] + _SSFRSGFLog[y]])
 #else
-#define GF_MUL(x, y) ((x == 0) || (y == 0) ? 0 : _gfExp[MOD255(_gfLog[x] + _gfLog[y])])
+#define GF_MUL(x, y) ((x == 0) || (y == 0) ? 0 : \
+                      _SSFRSGFExp[MOD255(_SSFRSGFLog[x] + _SSFRSGFLog[y])])
 #endif
-#define GF_DIV(x, y) ((x == 0) ? 0 : _gfExp[MOD255(_gfLog[x] + 255 - _gfLog[y])])
-#define GF_POW(x, p) (_gfExp[MOD255(((uint32_t) _gfLog[x]) * (p))])
-#define GF_INV(x) (_gfInv[x])
+#define GF_DIV(x, y) ((x == 0) ? 0 : _SSFRSGFExp[MOD255(_SSFRSGFLog[x] + 255 - _SSFRSGFLog[y])])
+#define GF_POW(x, p) (_SSFRSGFExp[MOD255(((uint32_t) _SSFRSGFLog[x]) * (p))])
+#define GF_INV(x) (_SSFRSGFInv[x])
 
 /* --------------------------------------------------------------------------------------------- */
 /* Galois Field GF(2^8) Base Polynomial Operations                                               */

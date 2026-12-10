@@ -34,7 +34,7 @@
 #include "ssfcrc16.h"
 
 /* CRC16 static lookup table */
-static const uint16_t _ssfcrc16Table[256] =
+static const uint16_t _SSFCRC16Table[256] =
 {
     0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50A5, 0x60C6, 0x70E7,
     0x8108, 0x9129, 0xA14A, 0xB16B, 0xC18C, 0xD1AD, 0xE1CE, 0xF1EF,
@@ -79,7 +79,7 @@ uint16_t SSFCRC16(const uint8_t *in, uint16_t inLen, uint16_t crc)
 
     while (inLen > 0)
     {
-        crc = (crc << 8) ^ _ssfcrc16Table[((crc >> 8) ^ *in) & 0xff];
+        crc = (crc << 8) ^ _SSFCRC16Table[((crc >> 8) ^ *in) & 0xff];
         inLen--;
         in++;
     }

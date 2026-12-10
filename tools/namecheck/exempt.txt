@@ -33,6 +33,25 @@ bEnd _crypto/ssfbn.c  # end of operand b (D3)
 bLtM _crypto/ssfbn.c  # b < m for operand b (D3)
 bInOut _crypto/ssfbn.c  # operand b, written (SSFBNCondSwap) (D3)
 
+# _crypto/ssfed25519: RFC 8032 notation (5.1.4 point formulas, 5.1.6 / 5.1.7 A, R, Q);
+# bBit / bInOut are operand b (D3)
+X _crypto/ssfed25519.c  # RFC 8032 5.1.4 extended coordinates
+Y _crypto/ssfed25519.c  # RFC 8032 5.1.4
+Z _crypto/ssfed25519.c  # RFC 8032 5.1.4
+T _crypto/ssfed25519.c  # RFC 8032 5.1.4
+A _crypto/ssfed25519.c  # RFC 8032 5.1.4
+B _crypto/ssfed25519.c  # RFC 8032 5.1.4
+C _crypto/ssfed25519.c  # RFC 8032 5.1.4
+D _crypto/ssfed25519.c  # RFC 8032 5.1.4
+E _crypto/ssfed25519.c  # RFC 8032 5.1.4
+F _crypto/ssfed25519.c  # RFC 8032 5.1.4
+G _crypto/ssfed25519.c  # RFC 8032 5.1.4
+H _crypto/ssfed25519.c  # RFC 8032 5.1.4
+Q _crypto/ssfed25519.c  # RFC 8032 5.1.7 / ladder accumulator
+R _crypto/ssfed25519.c  # RFC 8032 5.1.6
+bBit _crypto/ssfed25519.c  # scalar b bit (D3)
+bInOut _crypto/ssfed25519.c  # operand b (D3)
+
 # _crypto/ssffe25519: D3, operand b of CSwap(a, b)
 bInOut _crypto/ssffe25519.c  # D3
 

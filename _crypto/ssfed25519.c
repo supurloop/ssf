@@ -44,9 +44,9 @@
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a + b, lazily reduced below 2^256 (up to 2p if both inputs < p).                          */
+/* rOut = a + b, lazily reduced below 2^256 (up to 2p if both inputs < p).                       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519FeAdd(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE25519_t *b)
+static void _SSFEd25519FeAdd(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSFFE25519_t *b)
 {
     uint64_t carry = 0;
     uint8_t i;
@@ -54,7 +54,7 @@ static void _SSFEd25519FeAdd(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE
     for (i = 0; i < 8u; i++)
     {
         carry += (uint64_t)a->v[i] + (uint64_t)b->v[i];
-        r->v[i] = (uint32_t)carry;
+        rOut->v[i] = (uint32_t)carry;
         carry >>= 32;
     }
     /* Fold the overflow past 2^256 back in unconditionally (constant time) */
@@ -62,17 +62,17 @@ static void _SSFEd25519FeAdd(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE
         uint64_t c = SSF_CT_MUL32(carry, 38u);
         for (i = 0; i < 8u; i++)
         {
-            c += (uint64_t)r->v[i];
-            r->v[i] = (uint32_t)c;
+            c += (uint64_t)rOut->v[i];
+            rOut->v[i] = (uint32_t)c;
             c >>= 32;
         }
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a - b mod p: reduces both inputs, subtracts, then adds 2p on borrow (constant time).      */
+/* rOut = a - b mod p: reduces both inputs, subtracts, then adds 2p on borrow (constant time).   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519FeSub(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE25519_t *b)
+static void _SSFEd25519FeSub(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSFFE25519_t *b)
 {
     uint64_t borrow = 0;
     uint8_t i;
@@ -85,11 +85,11 @@ static void _SSFEd25519FeSub(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE
     SSFFE25519Reduce(&ar);
     SSFFE25519Reduce(&br);
 
-    /* r = a - b */
+    /* rOut = a - b */
     for (i = 0; i < 8u; i++)
     {
         uint64_t diff = ((uint64_t)ar.v[i] - (uint64_t)br.v[i]) - borrow;
-        r->v[i] = (uint32_t)diff;
+        rOut->v[i] = (uint32_t)diff;
         borrow = (diff >> 63) & 1u;
     }
 
@@ -100,23 +100,23 @@ static void _SSFEd25519FeSub(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE
         SSF_CT_VALUE_BARRIER(mask);
         for (i = 0; i < 8u; i++)
         {
-            carry += (uint64_t)r->v[i] + (2u * (uint64_t)(SSFFE25519Prime.v[i] & mask));
-            r->v[i] = (uint32_t)carry;
+            carry += (uint64_t)rOut->v[i] + (2u * (uint64_t)(SSFFE25519Prime.v[i] & mask));
+            rOut->v[i] = (uint32_t)carry;
             carry >>= 32;
         }
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Imports a from 32 little-endian bytes at b; the caller clears any bits beforehand.            */
+/* Imports aOut from 32 little-endian bytes at b; the caller clears any bits beforehand.         */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519FeFromBytes(SSFFE25519_t *a, const uint8_t *b)
+static void _SSFEd25519FeFromBytes(SSFFE25519_t *aOut, const uint8_t *b)
 {
     uint8_t i;
 
     for (i = 0; i < 8u; i++)
     {
-        a->v[i] = ((uint32_t)b[i * 4u]) |
+        aOut->v[i] = ((uint32_t)b[i * 4u]) |
                   ((uint32_t)b[(i * 4u) + 1u] << 8) |
                   ((uint32_t)b[(i * 4u) + 2u] << 16) |
                   ((uint32_t)b[(i * 4u) + 3u] << 24);
@@ -124,9 +124,9 @@ static void _SSFEd25519FeFromBytes(SSFFE25519_t *a, const uint8_t *b)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a^((p - 5) / 8) = a^(2^252 - 3) mod p, the exponent of the decode square-root step.       */
+/* rOut = a^((p - 5) / 8) = a^(2^252 - 3) mod p, the exponent of the decode square-root step.    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519FePow2523(SSFFE25519_t *r, const SSFFE25519_t *a)
+static void _SSFEd25519FePow2523(SSFFE25519_t *rOut, const SSFFE25519_t *a)
 {
     SSFFE25519_t t0;
     SSFFE25519_t t1;
@@ -179,7 +179,7 @@ static void _SSFEd25519FePow2523(SSFFE25519_t *r, const SSFFE25519_t *a)
     SSFFE25519Sqr(&t1, &t1);
     SSFFE25519Sqr(&t1, &t1);
     /* a^(2^252 - 3) = a^((p-5)/8) */
-    SSFFE25519Mul(r, &t1, a);
+    SSFFE25519Mul(rOut, &t1, a);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -212,14 +212,14 @@ static uint8_t _SSFEd25519FeIsZero(const SSFFE25519_t *a)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = -a mod p.                                                                                 */
+/* rOut = -a mod p.                                                                              */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519FeNeg(SSFFE25519_t *r, const SSFFE25519_t *a)
+static void _SSFEd25519FeNeg(SSFFE25519_t *rOut, const SSFFE25519_t *a)
 {
     SSFFE25519_t zero;
 
     SSFFE25519SetZero(&zero);
-    _SSFEd25519FeSub(r, &zero, a);
+    _SSFEd25519FeSub(rOut, &zero, a);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -234,19 +234,19 @@ typedef struct
 } _ge_t;
 
 /* d = -121665/121666 mod p */
-static const SSFFE25519_t _ed_d = {{ 0x135978A3u, 0x75EB4DCAu, 0x4141D8ABu, 0x00700A4Du,
+static const SSFFE25519_t _SSFEd25519D = {{ 0x135978A3u, 0x75EB4DCAu, 0x4141D8ABu, 0x00700A4Du,
                               0x7779E898u, 0x8CC74079u, 0x2B6FFE73u, 0x52036CEEu }};
 
 /* 2*d mod p */
-static const SSFFE25519_t _ed_2d = {{ 0x26B2F159u, 0xEBD69B94u, 0x8283B156u, 0x00E0149Au,
+static const SSFFE25519_t _SSFEd25519D2 = {{ 0x26B2F159u, 0xEBD69B94u, 0x8283B156u, 0x00E0149Au,
                                0xEEF3D130u, 0x198E80F2u, 0x56DFFCE7u, 0x2406D9DCu }};
 
 /* sqrt(-1) mod p = 2^((p-1)/4) mod p */
-static const SSFFE25519_t _fe_sqrtm1 = {{ 0x4A0EA0B0u, 0xC4EE1B27u, 0xAD2FE478u, 0x2F431806u,
+static const SSFFE25519_t _SSFEd25519SqrtM1 = {{ 0x4A0EA0B0u, 0xC4EE1B27u, 0xAD2FE478u, 0x2F431806u,
                                    0x3DFBD7A7u, 0x2B4D0099u, 0x4FC1DF0Bu, 0x2B832480u }};
 
 /* Base point B (X:Y:Z:T): Y = 4/5 mod p, X its even root, Z = 1, T = X * Y; RFC 8032 Sec. 5.1 */
-static const _ge_t _ed_basepoint = {
+static const _ge_t _SSFEd25519BasePoint = {
     /* X */ {{ 0x8F25D51Au, 0xC9562D60u, 0x9525A7B2u, 0x692CC760u,
                0xFDD6DC5Cu, 0xC0A4E231u, 0xCD6E53FEu, 0x216936D3u }},
     /* Y */ {{ 0x66666658u, 0x66666666u, 0x66666666u, 0x66666666u,
@@ -257,7 +257,7 @@ static const _ge_t _ed_basepoint = {
 };
 
 /* Group order L = 2^252 + 27742317777372353535851937790883648493 */
-static const uint8_t _ed_L[32] = {
+static const uint8_t _SSFEd25519L[32] = {
     0xED, 0xD3, 0xF5, 0x5C, 0x1A, 0x63, 0x12, 0x58,
     0xD6, 0x9C, 0xF7, 0xA2, 0xDE, 0xF9, 0xDE, 0x14,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -269,20 +269,20 @@ static const uint8_t _ed_L[32] = {
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets r to the identity (neutral element) (0:1:1:0).                                           */
+/* Sets rOut to the identity (neutral element) (0:1:1:0).                                        */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519GeIdentity(_ge_t *r)
+static void _SSFEd25519GeIdentity(_ge_t *rOut)
 {
-    SSFFE25519SetZero(&r->X);
-    SSFFE25519SetOne(&r->Y);
-    SSFFE25519SetOne(&r->Z);
-    SSFFE25519SetZero(&r->T);
+    SSFFE25519SetZero(&rOut->X);
+    SSFFE25519SetOne(&rOut->Y);
+    SSFFE25519SetOne(&rOut->Z);
+    SSFFE25519SetZero(&rOut->T);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = 2p in extended coords, a = -1 (Hisil, Wong, Carter, Dawson, "Twisted Edwards...", 2008).  */
+/* rOut = 2p in extended coords, a = -1 (Hisil, Wong, Carter, Dawson, "Twisted Edwards", 2008).  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519GeDouble(_ge_t *r, const _ge_t *p)
+static void _SSFEd25519GeDouble(_ge_t *rOut, const _ge_t *p)
 {
     SSFFE25519_t A;
     SSFFE25519_t B;
@@ -305,16 +305,16 @@ static void _SSFEd25519GeDouble(_ge_t *r, const _ge_t *p)
     _SSFEd25519FeAdd(&F, &D, &B); /* F = D + B */
     _SSFEd25519FeSub(&G, &F, &C); /* G = F - C */
     _SSFEd25519FeSub(&H, &D, &B); /* H = D - B */
-    SSFFE25519Mul(&r->X, &E, &G); /* X3 = E*G */
-    SSFFE25519Mul(&r->Y, &F, &H); /* Y3 = F*H */
-    SSFFE25519Mul(&r->T, &E, &H); /* T3 = E*H */
-    SSFFE25519Mul(&r->Z, &F, &G); /* Z3 = F*G */
+    SSFFE25519Mul(&rOut->X, &E, &G); /* X3 = E*G */
+    SSFFE25519Mul(&rOut->Y, &F, &H); /* Y3 = F*H */
+    SSFFE25519Mul(&rOut->T, &E, &H); /* T3 = E*H */
+    SSFFE25519Mul(&rOut->Z, &F, &G); /* Z3 = F*G */
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = p1 + p2 by the unified extended-coordinates addition of the Ed25519 paper.                */
+/* rOut = p1 + p2 by the unified extended-coordinates addition of the Ed25519 paper.             */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519GeAdd(_ge_t *r, const _ge_t *p1, const _ge_t *p2)
+static void _SSFEd25519GeAdd(_ge_t *rOut, const _ge_t *p1, const _ge_t *p2)
 {
     SSFFE25519_t A;
     SSFFE25519_t B;
@@ -332,42 +332,42 @@ static void _SSFEd25519GeAdd(_ge_t *r, const _ge_t *p1, const _ge_t *p2)
     _SSFEd25519FeAdd(&H, &p2->Y, &p2->X); /* tmp = Y2+X2 */
     SSFFE25519Mul(&B, &B, &H); /* B = (Y1+X1)*(Y2+X2) */
     SSFFE25519Mul(&C, &p1->T, &p2->T); /* C = T1*T2 */
-    SSFFE25519Mul(&C, &C, &_ed_2d); /* C = T1*2*d*T2 */
+    SSFFE25519Mul(&C, &C, &_SSFEd25519D2); /* C = T1*2*d*T2 */
     SSFFE25519Mul(&D, &p1->Z, &p2->Z); /* D = Z1*Z2 */
     _SSFEd25519FeAdd(&D, &D, &D); /* D = 2*Z1*Z2 */
     _SSFEd25519FeSub(&E, &B, &A); /* E = B-A */
     _SSFEd25519FeSub(&F, &D, &C); /* F = D-C */
     _SSFEd25519FeAdd(&G, &D, &C); /* G = D+C */
     _SSFEd25519FeAdd(&H, &B, &A); /* H = B+A */
-    SSFFE25519Mul(&r->X, &E, &F); /* X3 = E*F */
-    SSFFE25519Mul(&r->Y, &G, &H); /* Y3 = G*H */
-    SSFFE25519Mul(&r->T, &E, &H); /* T3 = E*H */
-    SSFFE25519Mul(&r->Z, &F, &G); /* Z3 = F*G */
+    SSFFE25519Mul(&rOut->X, &E, &F); /* X3 = E*F */
+    SSFFE25519Mul(&rOut->Y, &G, &H); /* Y3 = G*H */
+    SSFFE25519Mul(&rOut->T, &E, &H); /* T3 = E*H */
+    SSFFE25519Mul(&rOut->Z, &F, &G); /* Z3 = F*G */
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Encodes p to 32 bytes: y little-endian with the sign of x in the high bit of byte 31.         */
+/* Encodes p to bytesOut: y little-endian with the sign of x in the high bit of byte 31.         */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519GeEncode(uint8_t out[32], const _ge_t *p)
+static void _SSFEd25519GeEncode(uint8_t bytesOut[32], const _ge_t *p)
 {
     SSFFE25519_t recip;
     SSFFE25519_t x;
     SSFFE25519_t y;
 
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(bytesOut != NULL);
     SSF_REQUIRE(p != NULL);
 
     SSFFE25519Inv(&recip, &p->Z);
     SSFFE25519Mul(&x, &p->X, &recip);
     SSFFE25519Mul(&y, &p->Y, &recip);
-    SSFFE25519ToBytes(out, &y);
-    out[31] ^= (uint8_t)(_SSFEd25519FeIsNeg(&x) << 7);
+    SSFFE25519ToBytes(bytesOut, &y);
+    bytesOut[31] ^= (uint8_t)(_SSFEd25519FeIsNeg(&x) << 7);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if in decodes to a curve point p (RFC 8032 Sec. 5.1.3), else false.              */
+/* Returns true if bytes decodes to a curve point pointOut (RFC 8032 Sec. 5.1.3), else false.    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFEd25519GeDecode(_ge_t *p, const uint8_t in[32])
+static bool _SSFEd25519GeDecode(_ge_t *pointOut, const uint8_t bytes[32])
 {
     SSFFE25519_t u;
     SSFFE25519_t v;
@@ -377,14 +377,14 @@ static bool _SSFEd25519GeDecode(_ge_t *p, const uint8_t in[32])
     uint8_t sign;
     uint8_t tmp[32];
 
-    SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(pointOut != NULL);
+    SSF_REQUIRE(bytes != NULL);
 
-    sign = (in[31] >> 7) & 1u;
+    sign = (bytes[31] >> 7) & 1u;
 
-    memcpy(tmp, in, 32);
+    memcpy(tmp, bytes, 32);
     tmp[31] &= 0x7Fu; /* clear sign bit */
-    _SSFEd25519FeFromBytes(&p->Y, tmp);
+    _SSFEd25519FeFromBytes(&pointOut->Y, tmp);
 
     /* Reject non-canonical y per RFC 8032 Sec. 5.1.3 (must satisfy y < p). */
     {
@@ -392,15 +392,15 @@ static bool _SSFEd25519GeDecode(_ge_t *p, const uint8_t in[32])
         uint8_t i;
         for (i = 0; i < 8u; i++)
         {
-            uint64_t diff = ((uint64_t)p->Y.v[i] - (uint64_t)SSFFE25519Prime.v[i]) - borrow;
+            uint64_t diff = ((uint64_t)pointOut->Y.v[i] - (uint64_t)SSFFE25519Prime.v[i]) - borrow;
             borrow = (diff >> 63) & 1u;
         }
         if (borrow == 0u) return false;
     }
 
     /* u = y^2 - 1 */
-    SSFFE25519Sqr(&u, &p->Y);
-    SSFFE25519Mul(&v, &u, &_ed_d); /* v = d*y^2 */
+    SSFFE25519Sqr(&u, &pointOut->Y);
+    SSFFE25519Mul(&v, &u, &_SSFEd25519D); /* v = d*y^2 */
     {
         SSFFE25519_t one;
         SSFFE25519SetOne(&one);
@@ -411,14 +411,14 @@ static bool _SSFEd25519GeDecode(_ge_t *p, const uint8_t in[32])
     /* Compute x = sqrt(u/v) via x = u * v^3 * (u * v^7)^((p-5)/8). */
     SSFFE25519Sqr(&v3, &v); /* v^2 */
     SSFFE25519Mul(&v3, &v3, &v); /* v^3 */
-    SSFFE25519Sqr(&p->X, &v3); /* v^6 */
-    SSFFE25519Mul(&p->X, &p->X, &v); /* v^7 */
-    SSFFE25519Mul(&p->X, &p->X, &u); /* u * v^7 */
-    _SSFEd25519FePow2523(&p->X, &p->X); /* (u * v^7)^((p-5)/8) */
-    SSFFE25519Mul(&p->X, &p->X, &v3); /* * v^3 */
-    SSFFE25519Mul(&p->X, &p->X, &u); /* * u => candidate x */
+    SSFFE25519Sqr(&pointOut->X, &v3); /* v^6 */
+    SSFFE25519Mul(&pointOut->X, &pointOut->X, &v); /* v^7 */
+    SSFFE25519Mul(&pointOut->X, &pointOut->X, &u); /* u * v^7 */
+    _SSFEd25519FePow2523(&pointOut->X, &pointOut->X); /* (u * v^7)^((p-5)/8) */
+    SSFFE25519Mul(&pointOut->X, &pointOut->X, &v3); /* * v^3 */
+    SSFFE25519Mul(&pointOut->X, &pointOut->X, &u); /* * u => candidate x */
 
-    SSFFE25519Sqr(&vxx, &p->X);
+    SSFFE25519Sqr(&vxx, &pointOut->X);
     SSFFE25519Mul(&vxx, &vxx, &v);
     _SSFEd25519FeSub(&check, &vxx, &u);
 
@@ -431,25 +431,25 @@ static bool _SSFEd25519GeDecode(_ge_t *p, const uint8_t in[32])
         {
             return false; /* No square root exists */
         }
-        SSFFE25519Mul(&p->X, &p->X, &_fe_sqrtm1);
+        SSFFE25519Mul(&pointOut->X, &pointOut->X, &_SSFEd25519SqrtM1);
     }
 
     /* Does the sign of x differ from the encoded sign bit? */
-    if (_SSFEd25519FeIsNeg(&p->X) != sign)
+    if (_SSFEd25519FeIsNeg(&pointOut->X) != sign)
     {
         /* Yes, negate x */
-        _SSFEd25519FeNeg(&p->X, &p->X);
+        _SSFEd25519FeNeg(&pointOut->X, &pointOut->X);
     }
 
     /* Is x zero with the sign bit set (no such point)? */
-    if (_SSFEd25519FeIsZero(&p->X) && (sign != 0u))
+    if (_SSFEd25519FeIsZero(&pointOut->X) && (sign != 0u))
     {
         /* Yes, invalid encoding */
         return false;
     }
 
-    SSFFE25519Mul(&p->T, &p->X, &p->Y);
-    SSFFE25519SetOne(&p->Z);
+    SSFFE25519Mul(&pointOut->T, &pointOut->X, &pointOut->Y);
+    SSFFE25519SetOne(&pointOut->Z);
 
     return true;
 }
@@ -475,26 +475,26 @@ static bool _SSFEd25519GeIsLowOrder(const _ge_t *p)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Swaps points a and b if the low bit of swap is set, in constant time (mask-XOR per field).    */
+/* Swaps points aInOut and bInOut if bit 0 of swap is set, in constant time (masked XOR).        */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519GeCSwap(_ge_t *a, _ge_t *b, uint32_t swap)
+static void _SSFEd25519GeCSwap(_ge_t *aInOut, _ge_t *bInOut, uint32_t swap)
 {
-    SSFFE25519CSwap(&a->X, &b->X, swap);
-    SSFFE25519CSwap(&a->Y, &b->Y, swap);
-    SSFFE25519CSwap(&a->Z, &b->Z, swap);
-    SSFFE25519CSwap(&a->T, &b->T, swap);
+    SSFFE25519CSwap(&aInOut->X, &bInOut->X, swap);
+    SSFFE25519CSwap(&aInOut->Y, &bInOut->Y, swap);
+    SSFFE25519CSwap(&aInOut->Z, &bInOut->Z, swap);
+    SSFFE25519CSwap(&aInOut->T, &bInOut->T, swap);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = [scalar]p by constant-time double-and-add-always; use wherever scalar is secret.          */
+/* rOut = [scalar]p by constant-time double-and-add-always; use wherever scalar is secret.       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519GeScalarMultCT(_ge_t *r, const uint8_t scalar[32], const _ge_t *p)
+static void _SSFEd25519GeScalarMultCT(_ge_t *rOut, const uint8_t scalar[32], const _ge_t *p)
 {
     _ge_t Q;
-    _ge_t QplusP;
+    _ge_t qPlusP;
     int16_t i;
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(scalar != NULL);
     SSF_REQUIRE(p != NULL);
 
@@ -504,34 +504,34 @@ static void _SSFEd25519GeScalarMultCT(_ge_t *r, const uint8_t scalar[32], const 
         uint32_t bit = ((uint32_t)scalar[i >> 3] >> (i & 7)) & 1u;
 
         _SSFEd25519GeDouble(&Q, &Q);
-        _SSFEd25519GeAdd(&QplusP, &Q, p);
-        /* Q = Q + p if bit is 1, else Q unchanged; QplusP is discarded either way */
-        _SSFEd25519GeCSwap(&Q, &QplusP, bit);
+        _SSFEd25519GeAdd(&qPlusP, &Q, p);
+        /* Q = Q + p if bit is 1, else Q unchanged; qPlusP is discarded either way */
+        _SSFEd25519GeCSwap(&Q, &qPlusP, bit);
     }
-    *r = Q;
+    *rOut = Q;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = [scalar]B in constant time; scalar is the secret clamped key or nonce.                    */
+/* rOut = [scalar]B in constant time; scalar is the secret clamped key or nonce.                 */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519GeScalarMultBase(_ge_t *r, const uint8_t scalar[32])
+static void _SSFEd25519GeScalarMultBase(_ge_t *rOut, const uint8_t scalar[32])
 {
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(scalar != NULL);
 
-    _SSFEd25519GeScalarMultCT(r, scalar, &_ed_basepoint);
+    _SSFEd25519GeScalarMultCT(rOut, scalar, &_SSFEd25519BasePoint);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = [a]A + [b]B by interleaved (Straus) double-and-add; variable time, public scalars only.   */
+/* rOut = [a]A + [b]B by interleaved (Straus) double-and-add; variable time, public scalars.     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519GeDoubleScalarMult(_ge_t *r, const uint8_t a[32], const _ge_t *A,
+static void _SSFEd25519GeDoubleScalarMult(_ge_t *rOut, const uint8_t a[32], const _ge_t *A,
                                   const uint8_t b[32])
 {
     _ge_t Q;
     int16_t i;
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(A != NULL);
     SSF_REQUIRE(b != NULL);
@@ -549,10 +549,10 @@ static void _SSFEd25519GeDoubleScalarMult(_ge_t *r, const uint8_t a[32], const _
         }
         if (bBit != 0u)
         {
-            _SSFEd25519GeAdd(&Q, &Q, &_ed_basepoint);
+            _SSFEd25519GeAdd(&Q, &Q, &_SSFEd25519BasePoint);
         }
     }
-    *r = Q;
+    *rOut = Q;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -570,17 +570,17 @@ static void _SSFEd25519GeDoubleScalarMult(_ge_t *r, const uint8_t a[32], const _
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes x mod L to r (32 bytes LE) and wipes x; x is 64 signed byte limbs.                     */
+/* Writes xInOut mod L to rOut (32 bytes LE) and wipes xInOut (64 signed byte limbs).            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519ScModL(uint8_t r[32], int64_t x[64])
+static void _SSFEd25519ScModL(uint8_t rOut[32], int64_t xInOut[64])
 {
     int64_t carry;
     int64_t q;
     uint16_t i;
     uint16_t j;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(x != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(xInOut != NULL);
 
     /* Fold limbs 63..32 down: 2^252 == -(L - 2^252) mod L, so 2^(8i) folds into limbs i - 32.. */
     for (i = 63u; i >= 32u; i--)
@@ -588,73 +588,73 @@ static void _SSFEd25519ScModL(uint8_t r[32], int64_t x[64])
         carry = 0;
         for (j = (uint16_t)(i - 32u); j < (uint16_t)(i - 12u); j++)
         {
-            _SSF_ED_FITS32(16 * x[i]);
-            x[j] += carry - SSF_CT_SMUL32(16 * x[i], _ed_L[j - (i - 32u)]);
-            carry = (x[j] + 128) >> 8;
-            x[j] -= carry * 256;
+            _SSF_ED_FITS32(16 * xInOut[i]);
+            xInOut[j] += carry - SSF_CT_SMUL32(16 * xInOut[i], _SSFEd25519L[j - (i - 32u)]);
+            carry = (xInOut[j] + 128) >> 8;
+            xInOut[j] -= carry * 256;
         }
-        x[j] += carry;
-        x[i] = 0;
+        xInOut[j] += carry;
+        xInOut[i] = 0;
     }
 
     /* Subtract (x >> 252) * L; L > 2^252, so x may go negative (carry -1); limbs to 8 bits */
-    q = x[31] >> 4;
+    q = xInOut[31] >> 4;
     carry = 0;
     for (j = 0u; j < 32u; j++)
     {
         _SSF_ED_FITS32(q);
-        x[j] += carry - SSF_CT_SMUL32(q, _ed_L[j]);
-        carry = x[j] >> 8;
-        x[j] &= 255;
+        xInOut[j] += carry - SSF_CT_SMUL32(q, _SSFEd25519L[j]);
+        carry = xInOut[j] >> 8;
+        xInOut[j] &= 255;
     }
 
     /* The final carry is 0 or -1: subtracting it times L adds L back if x went negative */
     _SSF_ED_FITS32(carry);
-    for (j = 0u; j < 32u; j++) x[j] -= SSF_CT_SMUL32(carry, _ed_L[j]);
+    for (j = 0u; j < 32u; j++) xInOut[j] -= SSF_CT_SMUL32(carry, _SSFEd25519L[j]);
     for (i = 0u; i < 32u; i++)
     {
-        x[i + 1u] += x[i] >> 8;
-        r[i] = (uint8_t)(x[i] & 255);
+        xInOut[i + 1u] += xInOut[i] >> 8;
+        rOut[i] = (uint8_t)(xInOut[i] & 255);
     }
 
-    /* x held the secret nonce or h * a + r */
-    SSFCryptSecureZero(x, 64u * sizeof(int64_t));
+    /* xInOut held the secret nonce or h * a + r */
+    SSFCryptSecureZero(xInOut, 64u * sizeof(int64_t));
 }
 
 #if SSF_CONFIG_ED25519_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Test-only wrapper: out = a * b mod p for 32-byte LE a and b (pins carry-fold edge inputs).    */
+/* Test-only wrapper: rOut = a * b mod p for 32-byte LE a and b (pins carry-fold edge inputs).   */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFEd25519FeMulForTest(uint8_t out[32], const uint8_t a[32], const uint8_t b[32])
+void _SSFEd25519FeMulForTest(uint8_t rOut[32], const uint8_t a[32], const uint8_t b[32])
 {
     SSFFE25519_t fa;
     SSFFE25519_t fb;
     SSFFE25519_t fr;
 
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
 
     _SSFEd25519FeFromBytes(&fa, a);
     _SSFEd25519FeFromBytes(&fb, b);
     SSFFE25519Mul(&fr, &fa, &fb);
-    SSFFE25519ToBytes(out, &fr);
+    SSFFE25519ToBytes(rOut, &fr);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Test-only wrapper: returns true if in decodes to a point, with its affine x in xOut.          */
+/* Test-only wrapper: returns true if bytes decodes to a point, with its affine x in xOut.       */
 /* --------------------------------------------------------------------------------------------- */
-bool _SSFEd25519GeDecodeForTest(uint8_t xOut[32], const uint8_t in[32])
+bool _SSFEd25519GeDecodeForTest(uint8_t xOut[32], const uint8_t bytes[32])
 {
     _ge_t pt;
     SSFFE25519_t zInv;
     SSFFE25519_t x;
 
     SSF_REQUIRE(xOut != NULL);
-    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(bytes != NULL);
 
     /* Did the encoding decode to a curve point? */
-    if (!_SSFEd25519GeDecode(&pt, in))
+    if (!_SSFEd25519GeDecode(&pt, bytes))
     {
         /* No, report failure */
         return false;
@@ -668,38 +668,38 @@ bool _SSFEd25519GeDecodeForTest(uint8_t xOut[32], const uint8_t in[32])
 #endif /* SSF_CONFIG_ED25519_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reduces the 64-byte LE integer in s mod L into s[0..31]; clears s[32..63].                    */
+/* Reduces the 64-byte LE integer in sInOut mod L into sInOut[0..31]; clears the rest.           */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFEd25519ScReduce(uint8_t s[64])
+static void _SSFEd25519ScReduce(uint8_t sInOut[64])
 {
     int64_t x[64];
     uint16_t i;
 
-    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(sInOut != NULL);
 
-    for (i = 0u; i < 64u; i++) x[i] = (int64_t)s[i];
-    memset(s, 0, 64u);
-    _SSFEd25519ScModL(s, x);
+    for (i = 0u; i < 64u; i++) x[i] = (int64_t)sInOut[i];
+    memset(sInOut, 0, 64u);
+    _SSFEd25519ScModL(sInOut, x);
 }
 
 #if SSF_CONFIG_ED25519_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Test-only wrapper: reduces 64-byte LE s mod L into its low 32 bytes.                          */
+/* Test-only wrapper: reduces 64-byte LE sInOut mod L into its low 32 bytes.                     */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFEd25519ScReduceForTest(uint8_t s[64])
+void _SSFEd25519ScReduceForTest(uint8_t sInOut[64])
 {
-    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(sInOut != NULL);
 
-    _SSFEd25519ScReduce(s);
+    _SSFEd25519ScReduce(sInOut);
 }
 #endif /* SSF_CONFIG_ED25519_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* s = (a * b + c) mod L, 32-byte LE operands of any value; s may alias any.                     */
+/* sOut = (a * b + c) mod L, 32-byte LE operands of any value; sOut may alias any.               */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so its 512-byte x stays off Sign's verify-after-sign chain (the stack peak) */
 SSF_NOINLINE
-static void _SSFEd25519ScMulAdd(uint8_t s[32], const uint8_t a[32], const uint8_t b[32],
+static void _SSFEd25519ScMulAdd(uint8_t sOut[32], const uint8_t a[32], const uint8_t b[32],
                                 const uint8_t c[32])
 
 {
@@ -707,7 +707,7 @@ static void _SSFEd25519ScMulAdd(uint8_t s[32], const uint8_t a[32], const uint8_
     uint16_t i;
     uint16_t j;
 
-    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(sOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(c != NULL);
@@ -718,22 +718,22 @@ static void _SSFEd25519ScMulAdd(uint8_t s[32], const uint8_t a[32], const uint8_
     {
         for (j = 0u; j < 32u; j++) x[i + j] += SSF_CT_SMUL32(a[i], b[j]);
     }
-    _SSFEd25519ScModL(s, x);
+    _SSFEd25519ScModL(sOut, x);
 }
 
 #if SSF_CONFIG_ED25519_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Test-only wrapper: s = (a * b + c) mod L for 32-byte LE operands.                             */
+/* Test-only wrapper: sOut = (a * b + c) mod L for 32-byte LE operands.                          */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFEd25519ScMulAddForTest(uint8_t s[32], const uint8_t a[32], const uint8_t b[32],
+void _SSFEd25519ScMulAddForTest(uint8_t sOut[32], const uint8_t a[32], const uint8_t b[32],
                                 const uint8_t c[32])
 {
-    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(sOut != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(c != NULL);
 
-    _SSFEd25519ScMulAdd(s, a, b, c);
+    _SSFEd25519ScMulAdd(sOut, a, b, c);
 }
 #endif /* SSF_CONFIG_ED25519_UNIT_TEST */
 
@@ -749,8 +749,8 @@ static bool _SSFEd25519ScIsLtL(const uint8_t s[32])
     /* Compare from high byte to low byte */
     for (i = 31; i >= 0; i--)
     {
-        if (s[i] < _ed_L[i]) return true;
-        if (s[i] > _ed_L[i]) return false;
+        if (s[i] < _SSFEd25519L[i]) return true;
+        if (s[i] > _SSFEd25519L[i]) return false;
     }
     return false; /* Equal to L, not less than */
 }
@@ -804,13 +804,14 @@ static void _SSFEd25519SHA512UpdateSized(SSFSHA2_64Context_t *ctx, const uint8_t
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if an Ed25519 key pair was generated from platform entropy, else false.          */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFEd25519KeyGen(uint8_t seed[SSF_ED25519_SEED_SIZE], uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE])
+bool SSFEd25519KeyGen(uint8_t seedOut[SSF_ED25519_SEED_SIZE],
+                      uint8_t pubKeyOut[SSF_ED25519_PUB_KEY_SIZE])
 {
-    SSF_REQUIRE(seed != NULL);
-    SSF_REQUIRE(pubKey != NULL);
+    SSF_REQUIRE(seedOut != NULL);
+    SSF_REQUIRE(pubKeyOut != NULL);
 
-    if (!SSFPortGetEntropy(seed, (uint16_t)SSF_ED25519_SEED_SIZE)) return false;
-    SSFEd25519PubKeyFromSeed(seed, pubKey);
+    if (!SSFPortGetEntropy(seedOut, (uint16_t)SSF_ED25519_SEED_SIZE)) return false;
+    SSFEd25519PubKeyFromSeed(seedOut, pubKeyOut);
     return true;
 }
 
@@ -818,14 +819,14 @@ bool SSFEd25519KeyGen(uint8_t seed[SSF_ED25519_SEED_SIZE], uint8_t pubKey[SSF_ED
 /* Derives the public key from a 32-byte seed.                                                   */
 /* --------------------------------------------------------------------------------------------- */
 void SSFEd25519PubKeyFromSeed(const uint8_t seed[SSF_ED25519_SEED_SIZE],
-                              uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE])
+                              uint8_t pubKeyOut[SSF_ED25519_PUB_KEY_SIZE])
 {
     uint8_t h[64];
     uint8_t a[32];
     _ge_t A;
 
     SSF_REQUIRE(seed != NULL);
-    SSF_REQUIRE(pubKey != NULL);
+    SSF_REQUIRE(pubKeyOut != NULL);
 
     SSFSHA512(seed, 32, h, 64);
 
@@ -837,7 +838,7 @@ void SSFEd25519PubKeyFromSeed(const uint8_t seed[SSF_ED25519_SEED_SIZE],
 
     /* A = [a]B */
     _SSFEd25519GeScalarMultBase(&A, a);
-    _SSFEd25519GeEncode(pubKey, &A);
+    _SSFEd25519GeEncode(pubKeyOut, &A);
 
     /* Zeroize sensitive data */
     SSFCryptSecureZero(h, sizeof(h));
@@ -845,14 +846,14 @@ void SSFEd25519PubKeyFromSeed(const uint8_t seed[SSF_ED25519_SEED_SIZE],
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if msg was signed into sig (verified after signing), else false.                 */
+/* Returns true if msg was signed into sigOut (verified after signing), else false.              */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFEd25519Sign(const uint8_t seed[SSF_ED25519_SEED_SIZE],
                     const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE], const uint8_t *msg,
-                    size_t msgLen, uint8_t sig[SSF_ED25519_SIG_SIZE])
+                    size_t msgLen, uint8_t sigOut[SSF_ED25519_SIG_SIZE])
 {
     uint8_t h[64];
-    uint8_t r_hash[64];
+    uint8_t rHash[64];
     uint8_t hram[64];
     uint8_t a[32];
     uint8_t nonce[32];
@@ -862,7 +863,7 @@ bool SSFEd25519Sign(const uint8_t seed[SSF_ED25519_SEED_SIZE],
     SSF_REQUIRE(seed != NULL);
     SSF_REQUIRE(pubKey != NULL);
     SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
-    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(sigOut != NULL);
 
     /* Derive scalar and prefix from seed */
     SSFSHA512(seed, 32, h, 64);
@@ -875,32 +876,32 @@ bool SSFEd25519Sign(const uint8_t seed[SSF_ED25519_SEED_SIZE],
     SSFSHA512Begin(&ctx);
     SSFSHA512Update(&ctx, &h[32], 32); /* prefix = upper 32 bytes of SHA-512(seed) */
     _SSFEd25519SHA512UpdateSized(&ctx, msg, msgLen);
-    SSFSHA512End(&ctx, r_hash, 64);
-    _SSFEd25519ScReduce(r_hash);
-    memcpy(nonce, r_hash, 32);
+    SSFSHA512End(&ctx, rHash, 64);
+    _SSFEd25519ScReduce(rHash);
+    memcpy(nonce, rHash, 32);
 
     /* R = [r]B */
     _SSFEd25519GeScalarMultBase(&R, nonce);
-    _SSFEd25519GeEncode(sig, &R); /* first 32 bytes of sig = encoded R */
+    _SSFEd25519GeEncode(sigOut, &R); /* first 32 bytes of sigOut = encoded R */
 
     /* S = (r + SHA-512(R || pubKey || msg) * a) mod L */
     SSFSHA512Begin(&ctx);
-    SSFSHA512Update(&ctx, sig, 32); /* R */
+    SSFSHA512Update(&ctx, sigOut, 32); /* R */
     SSFSHA512Update(&ctx, pubKey, 32); /* A */
     _SSFEd25519SHA512UpdateSized(&ctx, msg, msgLen);
     SSFSHA512End(&ctx, hram, 64);
     _SSFEd25519ScReduce(hram);
 
-    _SSFEd25519ScMulAdd(&sig[32], hram, a, nonce); /* S = h*a + r mod L */
+    _SSFEd25519ScMulAdd(&sigOut[32], hram, a, nonce); /* S = h*a + r mod L */
 
     /* Verify-after-sign defeats differential-fault attacks and catches seed/pubKey mismatch. */
-    if (!SSFEd25519Verify(pubKey, msg, msgLen, sig))
+    if (!SSFEd25519Verify(pubKey, msg, msgLen, sigOut))
     {
-        SSFCryptSecureZero(sig, SSF_ED25519_SIG_SIZE);
+        SSFCryptSecureZero(sigOut, SSF_ED25519_SIG_SIZE);
         SSFCryptSecureZero(h, sizeof(h));
         SSFCryptSecureZero(a, sizeof(a));
         SSFCryptSecureZero(nonce, sizeof(nonce));
-        SSFCryptSecureZero(r_hash, sizeof(r_hash));
+        SSFCryptSecureZero(rHash, sizeof(rHash));
         SSFCryptSecureZero(hram, sizeof(hram));
         SSFCryptSecureZero(&R, sizeof(R));
         SSFCryptSecureZero(&ctx, sizeof(ctx));
@@ -912,7 +913,7 @@ bool SSFEd25519Sign(const uint8_t seed[SSF_ED25519_SEED_SIZE],
     SSFCryptSecureZero(h, sizeof(h));
     SSFCryptSecureZero(a, sizeof(a));
     SSFCryptSecureZero(nonce, sizeof(nonce));
-    SSFCryptSecureZero(r_hash, sizeof(r_hash));
+    SSFCryptSecureZero(rHash, sizeof(rHash));
     SSFCryptSecureZero(hram, sizeof(hram));
     SSFCryptSecureZero(&R, sizeof(R));
     SSFCryptSecureZero(&ctx, sizeof(ctx));

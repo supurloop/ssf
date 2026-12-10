@@ -50,14 +50,14 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFEd25519KeyGen(uint8_t seed[SSF_ED25519_SEED_SIZE],
-                      uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE]);
+bool SSFEd25519KeyGen(uint8_t seedOut[SSF_ED25519_SEED_SIZE],
+                      uint8_t pubKeyOut[SSF_ED25519_PUB_KEY_SIZE]);
 
 void SSFEd25519PubKeyFromSeed(const uint8_t seed[SSF_ED25519_SEED_SIZE],
-                              uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE]);
+                              uint8_t pubKeyOut[SSF_ED25519_PUB_KEY_SIZE]);
 bool SSFEd25519Sign(const uint8_t seed[SSF_ED25519_SEED_SIZE],
                     const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE], const uint8_t *msg,
-                    size_t msgLen, uint8_t sig[SSF_ED25519_SIG_SIZE]);
+                    size_t msgLen, uint8_t sigOut[SSF_ED25519_SIG_SIZE]);
 bool SSFEd25519Verify(const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE], const uint8_t *msg,
                       size_t msgLen, const uint8_t sig[SSF_ED25519_SIG_SIZE]);
 
@@ -68,15 +68,15 @@ bool SSFEd25519Verify(const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE], const uint
 void SSFEd25519UnitTest(void);
 
 /* Test wrappers around the internal scalar reduce (64 bytes in place) and s = a * b + c mod L. */
-void _SSFEd25519ScReduceForTest(uint8_t s[64]);
-void _SSFEd25519ScMulAddForTest(uint8_t s[32], const uint8_t a[32], const uint8_t b[32],
+void _SSFEd25519ScReduceForTest(uint8_t sInOut[64]);
+void _SSFEd25519ScMulAddForTest(uint8_t sOut[32], const uint8_t a[32], const uint8_t b[32],
                                 const uint8_t c[32]);
 
 /* Test wrapper around the internal field multiply: out = a * b mod p (32-byte LE in and out). */
-void _SSFEd25519FeMulForTest(uint8_t out[32], const uint8_t a[32], const uint8_t b[32]);
+void _SSFEd25519FeMulForTest(uint8_t rOut[32], const uint8_t a[32], const uint8_t b[32]);
 
 /* Test wrapper around the internal point decode; on success xOut is the affine x (32-byte LE). */
-bool _SSFEd25519GeDecodeForTest(uint8_t xOut[32], const uint8_t in[32]);
+bool _SSFEd25519GeDecodeForTest(uint8_t xOut[32], const uint8_t bytes[32]);
 #endif /* SSF_CONFIG_ED25519_UNIT_TEST */
 
 #ifdef __cplusplus

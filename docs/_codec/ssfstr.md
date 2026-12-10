@@ -52,14 +52,14 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFStrIsValid(cstr, cstrSize)`](#ssfstrisvalid) | Is there a NUL within the buffer? |
-| [`bool SSFStrLen(cstr, cstrSize, cstrLenOut)`](#ssfstrlen) | Bounded `strlen()` |
-| [`bool SSFStrCpy(dst, dstSize, dstLenOut, src, srcSize)`](#ssfstrcpy) | Bounded `strcpy()` |
-| [`bool SSFStrCat(dst, dstSize, dstLenOut, src, srcSize)`](#ssfstrcat) | Bounded `strcat()` |
-| [`bool SSFStrCmp(cstr1, cstr1Size, cstr2, cstr2Size)`](#ssfstrcmp) | String equality |
-| [`bool SSFStrToCase(cstrOut, cstrOutSize, toCase)`](#ssfstrtocase) | Change case in place |
-| [`bool SSFStrStr(cstr, cstrSize, matchStrOptOut, substr, substrSize)`](#ssfstrstr) | Bounded `strstr()` |
-| [`bool SSFStrTok(cstr, cstrSizeInOut, tokenOut, tokenSize, tokenLenOutOpt, delims, delimsSize)`](#ssfstrtok) | Bounded `strtok_r()` |
+| [`bool SSFStrIsValid(str, strSize)`](#ssfstrisvalid) | Is there a NUL within the buffer? |
+| [`bool SSFStrLen(str, strSize, strLenOut)`](#ssfstrlen) | Bounded `strlen()` |
+| [`bool SSFStrCpy(dstStrOut, dstStrSize, dstStrLenOutOpt, srcStr, srcStrSize)`](#ssfstrcpy) | Bounded `strcpy()` |
+| [`bool SSFStrCat(dstStrInOut, dstStrSize, dstStrLenOutOpt, srcStr, srcStrSize)`](#ssfstrcat) | Bounded `strcat()` |
+| [`bool SSFStrCmp(str1, str1Size, str2, str2Size)`](#ssfstrcmp) | String equality |
+| [`bool SSFStrToCase(strInOut, strSize, toCase)`](#ssfstrtocase) | Change case in place |
+| [`bool SSFStrStr(str, strSize, matchStrOutOpt, substr, substrSize)`](#ssfstrstr) | Bounded `strstr()` |
+| [`bool SSFStrTok(strInOut, strSizeInOut, tokenStrOut, tokenStrSize, tokenStrLenOutOpt, delims, delimsSize)`](#ssfstrtok) | Bounded `strtok_r()` |
 
 ### Definitions
 
@@ -80,15 +80,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#ssfstr--safe-c-string-interface) [`bool SSFStrIsValid()`](#functions)
 
 ```c
-bool SSFStrIsValid(SSFCStrIn_t cstr, size_t cstrSize);
+bool SSFStrIsValid(SSFCStrIn_t str, size_t strSize);
 ```
 
-Checks that `cstr[0..cstrSize-1]` contains a NUL; use it on external buffers.
+Checks that `str[0..strSize-1]` contains a NUL; use it on external buffers.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cstr` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Buffer. `NULL` returns `false`. |
-| `cstrSize` | in | `size_t` | Buffer size |
+| `str` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Buffer. `NULL` returns `false`. |
+| `strSize` | in | `size_t` | Buffer size |
 
 **Returns:** `true` if a NUL is found.
 
@@ -117,18 +117,18 @@ if (SSFStrIsValid(bad, sizeof(bad)) == false)
 ### [↑](#ssfstr--safe-c-string-interface) [`bool SSFStrLen()`](#functions)
 
 ```c
-bool SSFStrLen(SSFCStrIn_t cstr, size_t cstrSize, size_t *cstrLenOut);
+bool SSFStrLen(SSFCStrIn_t str, size_t strSize, size_t *strLenOut);
 ```
 
-Gets the length of `cstr` without reading past `cstrSize`.
+Gets the length of `str` without reading past `strSize`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cstr` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | String. Non-`NULL`. |
-| `cstrSize` | in | `size_t` | Buffer size |
-| `cstrLenOut` | out | `size_t *` | Length, NUL excluded. Non-`NULL`. |
+| `str` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Buffer size |
+| `strLenOut` | out | `size_t *` | Length, NUL excluded. Non-`NULL`. |
 
-**Returns:** `true` if a NUL was found; `false` if not, with `*cstrLenOut` set to `cstrSize`.
+**Returns:** `true` if a NUL was found; `false` if not, with `*strLenOut` set to `strSize`.
 
 **Example:**
 
@@ -150,19 +150,19 @@ if (SSFStrLen(str, sizeof(str), &len))
 ### [↑](#ssfstr--safe-c-string-interface) [`bool SSFStrCpy()`](#functions)
 
 ```c
-bool SSFStrCpy(SSFCStrOut_t cstrDstOut, size_t cstrDstOutSize, size_t *cstrDstOutLenOutOpt,
-               SSFCStrIn_t cstrSrc, size_t cstrSrcSize);
+bool SSFStrCpy(SSFCStrOut_t dstStrOut, size_t dstStrSize, size_t *dstStrLenOutOpt,
+               SSFCStrIn_t srcStr, size_t srcStrSize);
 ```
 
-Copies `cstrSrc` to `cstrDstOut`. The buffers may overlap.
+Copies `srcStr` to `dstStrOut`. The buffers may overlap.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cstrDstOut` | out | [`SSFCStrOut_t`](#type-ssfcstrout-t) | Destination. Non-`NULL`. |
-| `cstrDstOutSize` | in | `size_t` | Destination size |
-| `cstrDstOutLenOutOpt` | out | `size_t *` | If not `NULL`, the result length |
-| `cstrSrc` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Source. Non-`NULL`. |
-| `cstrSrcSize` | in | `size_t` | Source buffer size |
+| `dstStrOut` | out | [`SSFCStrOut_t`](#type-ssfcstrout-t) | Destination. Non-`NULL`. |
+| `dstStrSize` | in | `size_t` | Destination size |
+| `dstStrLenOutOpt` | out | `size_t *` | If not `NULL`, the result length |
+| `srcStr` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Source. Non-`NULL`. |
+| `srcStrSize` | in | `size_t` | Source buffer size |
 
 **Returns:** `true` on success; `false` if the source has no NUL or does not fit.
 
@@ -192,19 +192,19 @@ if (SSFStrCpy(small, sizeof(small), NULL, "hello", sizeof("hello")) == false)
 ### [↑](#ssfstr--safe-c-string-interface) [`bool SSFStrCat()`](#functions)
 
 ```c
-bool SSFStrCat(SSFCStrOut_t cstrDstOut, size_t cstrDstOutSize, size_t *cstrDstOutLenOutOpt,
-               SSFCStrIn_t cstrSrc, size_t cstrSrcSize);
+bool SSFStrCat(SSFCStrOut_t dstStrInOut, size_t dstStrSize, size_t *dstStrLenOutOpt,
+               SSFCStrIn_t srcStr, size_t srcStrSize);
 ```
 
-Appends `cstrSrc` to the string in `cstrDstOut`. The buffers may overlap.
+Appends `srcStr` to the string in `dstStrInOut`. The buffers may overlap.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cstrDstOut` | in-out | [`SSFCStrOut_t`](#type-ssfcstrout-t) | String to append to. Non-`NULL`. |
-| `cstrDstOutSize` | in | `size_t` | Destination size |
-| `cstrDstOutLenOutOpt` | out | `size_t *` | If not `NULL`, the result length |
-| `cstrSrc` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Source. Non-`NULL`. |
-| `cstrSrcSize` | in | `size_t` | Source buffer size |
+| `dstStrInOut` | in-out | [`SSFCStrOut_t`](#type-ssfcstrout-t) | String to append to. Non-`NULL`. |
+| `dstStrSize` | in | `size_t` | Destination size |
+| `dstStrLenOutOpt` | out | `size_t *` | If not `NULL`, the result length |
+| `srcStr` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Source. Non-`NULL`. |
+| `srcStrSize` | in | `size_t` | Source buffer size |
 
 **Returns:** `true` on success; `false` if either string has no NUL or the result does not fit.
 
@@ -230,17 +230,17 @@ if (SSFStrCat(dst, sizeof(dst), &len, " world", sizeof(" world")))
 ### [↑](#ssfstr--safe-c-string-interface) [`bool SSFStrCmp()`](#functions)
 
 ```c
-bool SSFStrCmp(SSFCStrIn_t cstr1, size_t cstr1Size, SSFCStrIn_t cstr2, size_t cstr2Size);
+bool SSFStrCmp(SSFCStrIn_t str1, size_t str1Size, SSFCStrIn_t str2, size_t str2Size);
 ```
 
 Compares two strings for equality.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cstr1` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | First string. Non-`NULL`. |
-| `cstr1Size` | in | `size_t` | Its buffer size |
-| `cstr2` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Second string. Non-`NULL`. |
-| `cstr2Size` | in | `size_t` | Its buffer size |
+| `str1` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | First string. Non-`NULL`. |
+| `str1Size` | in | `size_t` | Its buffer size |
+| `str2` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Second string. Non-`NULL`. |
+| `str2Size` | in | `size_t` | Its buffer size |
 
 **Returns:** `true` if both have a NUL and are identical.
 
@@ -263,15 +263,15 @@ SSFStrCmp(a, sizeof(a), c, sizeof(c));   /* returns false */
 ### [↑](#ssfstr--safe-c-string-interface) [`bool SSFStrToCase()`](#functions)
 
 ```c
-bool SSFStrToCase(SSFCStrOut_t cstrOut, size_t cstrOutSize, SSFSTRCase_t toCase);
+bool SSFStrToCase(SSFCStrOut_t strInOut, size_t strSize, SSFSTRCase_t toCase);
 ```
 
-Converts the letters of `cstrOut` to upper or lower case in place.
+Converts the letters of `strInOut` to upper or lower case in place.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cstrOut` | in-out | [`SSFCStrOut_t`](#type-ssfcstrout-t) | String. Non-`NULL`. |
-| `cstrOutSize` | in | `size_t` | Buffer size |
+| `strInOut` | in-out | [`SSFCStrOut_t`](#type-ssfcstrout-t) | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Buffer size |
 | `toCase` | in | [`SSFSTRCase_t`](#type-ssfstrcase-t) | `SSF_STR_CASE_LOWER` or `SSF_STR_CASE_UPPER` |
 
 **Returns:** `true` on success; `false` if there is no NUL.
@@ -298,17 +298,17 @@ SSFStrToCase(str, sizeof(str), SSF_STR_CASE_LOWER);
 ### [↑](#ssfstr--safe-c-string-interface) [`bool SSFStrStr()`](#functions)
 
 ```c
-bool SSFStrStr(SSFCStrIn_t cstr, size_t cstrSize, SSFCStrIn_t *matchStrOptOut,
+bool SSFStrStr(SSFCStrIn_t str, size_t strSize, SSFCStrIn_t *matchStrOutOpt,
                SSFCStrIn_t substr, size_t substrSize);
 ```
 
-Finds the first `substr` in `cstr`.
+Finds the first `substr` in `str`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cstr` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | String to search. Non-`NULL`. |
-| `cstrSize` | in | `size_t` | Its buffer size |
-| `matchStrOptOut` | out | `const char **` | If not `NULL`, the match start in `cstr`, or `NULL` on `false` |
+| `str` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | String to search. Non-`NULL`. |
+| `strSize` | in | `size_t` | Its buffer size |
+| `matchStrOutOpt` | out | `const char **` | If not `NULL`, the match start in `str`, or `NULL` on `false` |
 | `substr` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Substring. Non-`NULL`. |
 | `substrSize` | in | `size_t` | Its buffer size |
 
@@ -340,7 +340,7 @@ if (SSFStrStr(haystack, sizeof(haystack), NULL, "cat", sizeof("cat")) == false)
 ### [↑](#ssfstr--safe-c-string-interface) [`bool SSFStrTok()`](#functions)
 
 ```c
-bool SSFStrTok(SSFCStrIn_t *cstr, size_t *cstrSizeInOut, SSFCStrOut_t tokenStrOut,
+bool SSFStrTok(SSFCStrIn_t *strInOut, size_t *strSizeInOut, SSFCStrOut_t tokenStrOut,
                size_t tokenStrSize, size_t *tokenStrLenOutOpt, SSFCStrIn_t delims,
                size_t delimsSize);
 ```
@@ -351,8 +351,8 @@ trailing delimiter does not.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cstr` | in-out | `const char **` | Position in the source; advanced only on `true`. Neither it nor `*cstr` may be `NULL`. |
-| `cstrSizeInOut` | in-out | `size_t *` | Bytes left from `*cstr`; start at the source buffer size. The source need not be NUL-terminated. Non-`NULL`. |
+| `strInOut` | in-out | `const char **` | Position in the source; advanced only on `true`. Neither it nor `*strInOut` may be `NULL`. |
+| `strSizeInOut` | in-out | `size_t *` | Bytes left from `*strInOut`; start at the source buffer size. The source need not be NUL-terminated. Non-`NULL`. |
 | `tokenStrOut` | out | [`SSFCStrOut_t`](#type-ssfcstrout-t) | Token; `""` on `false`. Non-`NULL`. |
 | `tokenStrSize` | in | `size_t` | Token buffer size. `> 0`. |
 | `tokenStrLenOutOpt` | out | `size_t *` | If not `NULL`, the token length; `0` on `false` |
@@ -360,7 +360,7 @@ trailing delimiter does not.
 | `delimsSize` | in | `size_t` | Its buffer size |
 
 **Returns:** `true` if a token was extracted; `false`, consuming nothing, at the end of input or if
-the token does not fit. Input left after `false` (`*cstrSizeInOut > 0` and `**cstr != '\0'`)
+the token does not fit. Input left after `false` (`*strSizeInOut > 0` and `**strInOut != '\0'`)
 means the token was too long.
 
 **Example:**

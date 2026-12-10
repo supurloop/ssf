@@ -59,17 +59,17 @@ typedef enum
 char SSFStrCharToLower(char c);
 char SSFStrCharToUpper(char c);
 
-bool SSFStrIsValid(SSFCStrIn_t cstr, size_t cstrSize);
-bool SSFStrLen(SSFCStrIn_t cstr, size_t cstrSize, size_t *cstrLenOut);
-bool SSFStrCat(SSFCStrOut_t cstrDstOut, size_t cstrDstOutSize, size_t *cstrDstOutLenOutOpt,
-               SSFCStrIn_t cstrSrc, size_t cstrSrcSize);
-bool SSFStrCpy(SSFCStrOut_t cstrDstOut, size_t cstrDstOutSize, size_t *cstrDstOutLenOutOpt,
-               SSFCStrIn_t cstrSrc, size_t cstrSrcSize);
-bool SSFStrCmp(SSFCStrIn_t cstr1, size_t cstr1Size, SSFCStrIn_t cstr2, size_t cstr2Size);
-bool SSFStrToCase(SSFCStrOut_t cstrOut, size_t cstrOutSize, SSFSTRCase_t toCase);
-bool SSFStrStr(SSFCStrIn_t cstr, size_t cstrSize, SSFCStrIn_t *matchStrOptOut, SSFCStrIn_t substr,
+bool SSFStrIsValid(SSFCStrIn_t str, size_t strSize);
+bool SSFStrLen(SSFCStrIn_t str, size_t strSize, size_t *strLenOut);
+bool SSFStrCat(SSFCStrOut_t dstStrInOut, size_t dstStrSize, size_t *dstStrLenOutOpt,
+               SSFCStrIn_t srcStr, size_t srcStrSize);
+bool SSFStrCpy(SSFCStrOut_t dstStrOut, size_t dstStrSize, size_t *dstStrLenOutOpt,
+               SSFCStrIn_t srcStr, size_t srcStrSize);
+bool SSFStrCmp(SSFCStrIn_t str1, size_t str1Size, SSFCStrIn_t str2, size_t str2Size);
+bool SSFStrToCase(SSFCStrOut_t strInOut, size_t strSize, SSFSTRCase_t toCase);
+bool SSFStrStr(SSFCStrIn_t str, size_t strSize, SSFCStrIn_t *matchStrOutOpt, SSFCStrIn_t substr,
                size_t substrSize);
-bool SSFStrTok(SSFCStrIn_t *cstr, size_t *cstrSizeInOut, SSFCStrOut_t tokenStrOut,
+bool SSFStrTok(SSFCStrIn_t *strInOut, size_t *strSizeInOut, SSFCStrOut_t tokenStrOut,
                size_t tokenStrSize, size_t *tokenStrLenOutOpt, SSFCStrIn_t delims,
                size_t delimsSize);
 

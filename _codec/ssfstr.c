@@ -64,94 +64,94 @@ char SSFStrCharToUpper(char c)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if str is valid, else false.                                                     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFStrIsValid(SSFCStrIn_t cstr, size_t cstrSize)
+bool SSFStrIsValid(SSFCStrIn_t str, size_t strSize)
 {
     /* Valid pointer? */
-    if (cstr == NULL) return false;
+    if (str == NULL) return false;
 
     /* Valid size? */
-    if (cstrSize == 0) return false;
+    if (strSize == 0) return false;
 
     /* NULL within size bytes? */
-    while (cstrSize)
+    while (strSize)
     {
-        if (*cstr == 0) return true;
-        cstr++;
-        cstrSize--;
+        if (*str == 0) return true;
+        str++;
+        strSize--;
     }
     return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if length determined and cstrLenOut set, else false if NULL terminator not found.*/
+/* Returns true if length determined and strLenOut set, else false if NULL terminator not found. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFStrLen(SSFCStrIn_t cstr, size_t cstrSize, size_t *cstrLenOut)
+bool SSFStrLen(SSFCStrIn_t str, size_t strSize, size_t *strLenOut)
 {
-    SSF_REQUIRE(cstr != NULL);
-    SSF_REQUIRE(cstrLenOut != NULL);
+    SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE(strLenOut != NULL);
 
-    *cstrLenOut = 0;
-    while (cstrSize > 0)
+    *strLenOut = 0;
+    while (strSize > 0)
     {
-        if (*cstr == 0) { return true; }
-        cstr++;
-        (*cstrLenOut)++;
-        cstrSize--;
+        if (*str == 0) { return true; }
+        str++;
+        (*strLenOut)++;
+        strSize--;
     }
 
     return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if src fully catted to dst with NULL terminator cstrDstOutLenOut set, else false.*/
+/* Returns true if src fully catted to dst with NULL terminator dstStrLenOutOpt set, else false. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFStrCat(SSFCStrOut_t cstrDstOut, size_t cstrDstOutSize, size_t *cstrDstOutLenOutOpt,
-               SSFCStrIn_t cstrSrc, size_t cstrSrcSize)
+bool SSFStrCat(SSFCStrOut_t dstStrInOut, size_t dstStrSize, size_t *dstStrLenOutOpt,
+               SSFCStrIn_t srcStr, size_t srcStrSize)
 {
     size_t dstLen;
     size_t srcLen;
 
-    SSF_REQUIRE(cstrDstOut != NULL);
-    SSF_REQUIRE(cstrSrc != NULL);
+    SSF_REQUIRE(dstStrInOut != NULL);
+    SSF_REQUIRE(srcStr != NULL);
 
     /* Determine length of dst */
-    if (SSFStrLen(cstrDstOut, cstrDstOutSize, &dstLen) == false) return false;
+    if (SSFStrLen(dstStrInOut, dstStrSize, &dstLen) == false) return false;
 
     /* Determine length of src */
-    if (SSFStrLen(cstrSrc, cstrSrcSize, &srcLen) == false) return false;
+    if (SSFStrLen(srcStr, srcStrSize, &srcLen) == false) return false;
 
     /* Will src fully cat to dst? */
-    if ((dstLen + srcLen) >= cstrDstOutSize) return false;
+    if ((dstLen + srcLen) >= dstStrSize) return false;
 
     /* Perform cat (src may overlap dst), NULL terminate dst, and report the length if asked */
-    memmove(&cstrDstOut[dstLen], cstrSrc, srcLen);
-    cstrDstOut[dstLen + srcLen] = 0;
-    if (cstrDstOutLenOutOpt != NULL) *cstrDstOutLenOutOpt = dstLen + srcLen;
+    memmove(&dstStrInOut[dstLen], srcStr, srcLen);
+    dstStrInOut[dstLen + srcLen] = 0;
+    if (dstStrLenOutOpt != NULL) *dstStrLenOutOpt = dstLen + srcLen;
 
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if src fully copied to dst with NULL terminator cstrDstOutLenOut set, else false.*/
+/* Returns true if src fully copied to dst with NULL terminator dstStrLenOutOpt set, else false. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFStrCpy(SSFCStrOut_t cstrDstOut, size_t cstrDstOutSize, size_t *cstrDstOutLenOutOpt,
-               SSFCStrIn_t cstrSrc, size_t cstrSrcSize)
+bool SSFStrCpy(SSFCStrOut_t dstStrOut, size_t dstStrSize, size_t *dstStrLenOutOpt,
+               SSFCStrIn_t srcStr, size_t srcStrSize)
 {
     size_t srcLen;
 
-    SSF_REQUIRE(cstrDstOut != NULL);
-    SSF_REQUIRE(cstrSrc != NULL);
+    SSF_REQUIRE(dstStrOut != NULL);
+    SSF_REQUIRE(srcStr != NULL);
 
     /* Determine length of src */
-    if (SSFStrLen(cstrSrc, cstrSrcSize, &srcLen) == false) return false;
+    if (SSFStrLen(srcStr, srcStrSize, &srcLen) == false) return false;
 
     /* Will src fully cpy to dst? */
-    if (srcLen >= cstrDstOutSize) return false;
+    if (srcLen >= dstStrSize) return false;
 
     /* Perform cpy (src may overlap dst), NULL terminate dst, and report the length if asked */
-    memmove(cstrDstOut, cstrSrc, srcLen);
-    cstrDstOut[srcLen] = 0;
-    if (cstrDstOutLenOutOpt != NULL) *cstrDstOutLenOutOpt = srcLen;
+    memmove(dstStrOut, srcStr, srcLen);
+    dstStrOut[srcLen] = 0;
+    if (dstStrLenOutOpt != NULL) *dstStrLenOutOpt = srcLen;
 
     return true;
 }
@@ -159,86 +159,86 @@ bool SSFStrCpy(SSFCStrOut_t cstrDstOut, size_t cstrDstOutSize, size_t *cstrDstOu
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if both strings exactly match, else false.                                       */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFStrCmp(SSFCStrIn_t cstr1, size_t cstr1Size, SSFCStrIn_t cstr2, size_t cstr2Size)
+bool SSFStrCmp(SSFCStrIn_t str1, size_t str1Size, SSFCStrIn_t str2, size_t str2Size)
 {
-    size_t cstr1Len;
-    size_t cstr2Len;
+    size_t str1Len;
+    size_t str2Len;
 
-    SSF_REQUIRE(cstr1 != NULL);
-    SSF_REQUIRE(cstr2 != NULL);
+    SSF_REQUIRE(str1 != NULL);
+    SSF_REQUIRE(str2 != NULL);
 
-    /* Determine length of cstr1 */
-    if (SSFStrLen(cstr1, cstr1Size, &cstr1Len) == false) return false;
+    /* Determine length of str1 */
+    if (SSFStrLen(str1, str1Size, &str1Len) == false) return false;
 
-    /* Determine length of cstr2 */
-    if (SSFStrLen(cstr2, cstr2Size, &cstr2Len) == false) return false;
+    /* Determine length of str2 */
+    if (SSFStrLen(str2, str2Size, &str2Len) == false) return false;
 
     /* Same length? */
-    if (cstr1Len != cstr2Len) return false;
+    if (str1Len != str2Len) return false;
 
     /* Match exactly? */
-    return memcmp(cstr1, cstr2, cstr1Len) == 0;
+    return memcmp(str1, str2, str1Len) == 0;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if string converted to case, else false if NULL terminator not found.            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFStrToCase(SSFCStrOut_t cstrOut, size_t cstrOutSize, SSFSTRCase_t toCase)
+bool SSFStrToCase(SSFCStrOut_t strInOut, size_t strSize, SSFSTRCase_t toCase)
 {
-    size_t cstrOutLen;
+    size_t strLen;
 
-    SSF_REQUIRE(cstrOut != NULL);
+    SSF_REQUIRE(strInOut != NULL);
     SSF_REQUIRE((toCase > SSF_STR_CASE_MIN) && (toCase < SSF_STR_CASE_MAX));
 
-    /* Determine length of cstrOut */
-    if (SSFStrLen(cstrOut, cstrOutSize, &cstrOutLen) == false) return false;
+    /* Determine length of strInOut */
+    if (SSFStrLen(strInOut, strSize, &strLen) == false) return false;
 
     /* Convert each char to the requested case */
-    while (cstrOutLen > 0)
+    while (strLen > 0)
     {
-        *cstrOut = (toCase == SSF_STR_CASE_LOWER) ? SSFStrCharToLower(*cstrOut) :
-                                                    SSFStrCharToUpper(*cstrOut);
-        cstrOut++;
-        cstrOutLen--;
+        *strInOut = (toCase == SSF_STR_CASE_LOWER) ? SSFStrCharToLower(*strInOut) :
+                                                    SSFStrCharToUpper(*strInOut);
+        strInOut++;
+        strLen--;
     }
 
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if substr found in cstr and matchStrOptOut set to match start, else false.       */
+/* Returns true if substr found in str and matchStrOutOpt set to match start, else false.        */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFStrStr(SSFCStrIn_t cstr, size_t cstrSize, SSFCStrIn_t *matchStrOptOut, SSFCStrIn_t substr,
+bool SSFStrStr(SSFCStrIn_t str, size_t strSize, SSFCStrIn_t *matchStrOutOpt, SSFCStrIn_t substr,
                size_t substrSize)
 {
     SSFCStrIn_t ss;
-    SSFCStrIn_t cstrs;
+    SSFCStrIn_t strStart;
     size_t sss;
 
-    SSF_REQUIRE(cstr != NULL);
+    SSF_REQUIRE(str != NULL);
     SSF_REQUIRE(substr != NULL);
 
     ss = substr;
     sss = substrSize;
-    cstrs = NULL;
-    /* Are cstr and substr both unfinished (each size checked before its byte is read)? */
-    while ((cstrSize > 0u) && (*cstr != 0) && (sss > 1u) && (*ss != 0))
+    strStart = NULL;
+    /* Are str and substr both unfinished (each size checked before its byte is read)? */
+    while ((strSize > 0u) && (*str != 0) && (sss > 1u) && (*ss != 0))
     {
         /* Yes, character match? */
-        if (*cstr == *ss)
+        if (*str == *ss)
         {
             /* Start of new potential match? */
-            if (cstrs == NULL)
+            if (strStart == NULL)
             {
                 /* Yes, save start */
-                cstrs = cstr;
+                strStart = str;
             }
 
             /* Yes, end of substr? */
             if (*(ss + 1) == 0)
             {
                 /* Yes, report the match start */
-                if (matchStrOptOut != NULL) *matchStrOptOut = cstr - (ss - substr);
+                if (matchStrOutOpt != NULL) *matchStrOutOpt = str - (ss - substr);
                 return true;
             }
             ss++;
@@ -246,37 +246,37 @@ bool SSFStrStr(SSFCStrIn_t cstr, size_t cstrSize, SSFCStrIn_t *matchStrOptOut, S
         }
         else
         {
-            /* No, reset substr and cstr */
+            /* No, reset substr and str */
             ss = substr;
             sss = substrSize;
-            if (cstrs != NULL)
+            if (strStart != NULL)
             {
-                cstrSize += (size_t)(cstr - cstrs);
-                cstr = cstrs;
-                cstrs = NULL;
+                strSize += (size_t)(str - strStart);
+                str = strStart;
+                strStart = NULL;
             }
-            /* Is this the last byte of cstr? */
-            if (cstrSize <= 1u)
+            /* Is this the last byte of str? */
+            if (strSize <= 1u)
             {
                 /* Yes, no match; clear the output as every false return does */
-                if (matchStrOptOut != NULL) *matchStrOptOut = NULL;
+                if (matchStrOutOpt != NULL) *matchStrOutOpt = NULL;
                 return false;
             }
             /* No */
         }
 
         /* Advance */
-        cstr++;
-        cstrSize--;
+        str++;
+        strSize--;
     }
-    if (matchStrOptOut != NULL) *matchStrOptOut = NULL;
+    if (matchStrOutOpt != NULL) *matchStrOutOpt = NULL;
     return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true and the next token (final one included) if it fits, else false, nothing used.    */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFStrTok(SSFCStrIn_t *cstr, size_t *cstrSizeInOut, SSFCStrOut_t tokenStrOut,
+bool SSFStrTok(SSFCStrIn_t *strInOut, size_t *strSizeInOut, SSFCStrOut_t tokenStrOut,
                size_t tokenStrSize, size_t *tokenStrLenOutOpt, SSFCStrIn_t delims,
                size_t delimsSize)
 {
@@ -287,9 +287,9 @@ bool SSFStrTok(SSFCStrIn_t *cstr, size_t *cstrSizeInOut, SSFCStrOut_t tokenStrOu
     size_t tokLen;
     bool delimFound = false;
 
-    SSF_REQUIRE(cstr != NULL);
-    SSF_REQUIRE(*cstr != NULL);
-    SSF_REQUIRE(cstrSizeInOut != NULL);
+    SSF_REQUIRE(strInOut != NULL);
+    SSF_REQUIRE(*strInOut != NULL);
+    SSF_REQUIRE(strSizeInOut != NULL);
     SSF_REQUIRE(tokenStrOut != NULL);
     SSF_REQUIRE(tokenStrSize > 0u);
     SSF_REQUIRE(delims != NULL);
@@ -299,14 +299,14 @@ bool SSFStrTok(SSFCStrIn_t *cstr, size_t *cstrSizeInOut, SSFCStrOut_t tokenStrOu
     if (tokenStrLenOutOpt != NULL) *tokenStrLenOutOpt = 0;
 
     /* Is there input left within the remaining size? */
-    if ((*cstrSizeInOut == 0u) || (**cstr == 0))
+    if ((*strSizeInOut == 0u) || (**strInOut == 0))
     {
         /* No, end of input */
         return false;
     }
     /* Yes, scan to a delimiter, the NUL, or the end of the remaining size */
-    cs = *cstr;
-    remaining = *cstrSizeInOut;
+    cs = *strInOut;
+    remaining = *strSizeInOut;
     /* Is there input left and no delimiter found yet? */
     while ((remaining > 0u) && (*cs != 0) && (!delimFound))
     {
@@ -330,7 +330,7 @@ bool SSFStrTok(SSFCStrIn_t *cstr, size_t *cstrSizeInOut, SSFCStrOut_t tokenStrOu
         }
         /* No, it is the delimiter that ends the token */
     }
-    tokLen = (size_t)(cs - *cstr);
+    tokLen = (size_t)(cs - *strInOut);
 
     /* Does the token and its terminator fit? */
     if (tokLen >= tokenStrSize)
@@ -339,7 +339,7 @@ bool SSFStrTok(SSFCStrIn_t *cstr, size_t *cstrSizeInOut, SSFCStrOut_t tokenStrOu
         return false;
     }
     /* Yes */
-    memcpy(tokenStrOut, *cstr, tokLen);
+    memcpy(tokenStrOut, *strInOut, tokLen);
     tokenStrOut[tokLen] = 0;
     if (tokenStrLenOutOpt != NULL) *tokenStrLenOutOpt = tokLen;
 
@@ -351,7 +351,7 @@ bool SSFStrTok(SSFCStrIn_t *cstr, size_t *cstrSizeInOut, SSFCStrOut_t tokenStrOu
         remaining--;
     }
     /* No, the final token ended at the NUL or the end of the size */
-    *cstr = cs;
-    *cstrSizeInOut = remaining;
+    *strInOut = cs;
+    *strSizeInOut = remaining;
     return true;
 }

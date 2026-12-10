@@ -72,6 +72,13 @@ bInOut _crypto/ssffe25519.c  # D3
 sha2_32 _crypto/ssfhmac.h  # D4
 sha2_64 _crypto/ssfhmac.h  # D4
 
+# _crypto/ssfrsa: RFC 8017 9.1 H / H'; RSA prime p (RFC 8017 3.2) and p - 1
+H _crypto/ssfrsa.c  # RFC 8017 9.1.1 H
+HPrime _crypto/ssfrsa.c  # RFC 8017 9.1.2 H'
+pMinus1 _crypto/ssfrsa.c  # prime p - 1 (FIPS 186-5 A.1.3)
+pOut _crypto/ssfrsa.c  # prime p, written
+pInOut _crypto/ssfrsa.c  # prime p, swapped
+
 # _crypto/ssfsha3: FIPS 202 3.2.5 round constants
 _SSFSHA3RC _crypto/ssfsha3.c  # FIPS 202 3.2.5 RC
 

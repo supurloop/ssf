@@ -1473,7 +1473,7 @@ void SSFRSAUnitTest(void)
         size_t sigLen;
 
         memset(hash, 0x5Au, sizeof(hash));
-        _SSFRSAStackScrubTestHook = _StackScrubCheck;
+        _ssfrsaStackScrubTestHook = _StackScrubCheck;
 #if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
         _StackScrubReset();
         _StackScrubPaint();
@@ -1492,7 +1492,7 @@ void SSFRSAUnitTest(void)
         SSF_ASSERT(_stackScrubLen == SSF_RSA_SIGN_STACK_SCRUB_BYTES);
         SSF_ASSERT(_stackScrubDirty == 0u);
 #endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
-        _SSFRSAStackScrubTestHook = NULL;
+        _ssfrsaStackScrubTestHook = NULL;
     }
 
     /* ---- (Hardening) DER pubkey with n wider than SSF_BN_MAX_BYTES returns false ---- */
@@ -1603,14 +1603,14 @@ void SSFRSAUnitTest(void)
         _hookSeq = 0u;
         _scrubSeq = 0u;
         _stackScrubSeq = 0u;
-        _SSFRSAScrubTestHook = _ScrubCheck;
+        _ssfrsaScrubTestHook = _ScrubCheck;
         _StackScrubReset();
-        _SSFRSAStackScrubTestHook = _StackScrubCheck;
+        _ssfrsaStackScrubTestHook = _StackScrubCheck;
         SSF_ASSERT(SSFRSAKeyGen(2048u, privDer, sizeof(privDer), &privLen, pubDer, sizeof(pubDer),
                                 &pubLen) == true);
         SSF_ASSERT(_SSFRSAUTPIsAboveQ(privDer, privLen) == true);
-        _SSFRSAScrubTestHook = NULL;
-        _SSFRSAStackScrubTestHook = NULL;
+        _ssfrsaScrubTestHook = NULL;
+        _ssfrsaStackScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls == 1u);
         SSF_ASSERT(_scrubDirty == 0u);
         /* SAFE-05: KeyGen scrubs once, on its way out, at the keygen size: that covers the */
@@ -2294,12 +2294,12 @@ void SSFRSAUnitTest(void)
         SSF_ASSERT(_SSFRSAUTPIsAboveQ(privKeyDer, privLen) == true);
 
         memset(&audit, 0, sizeof(audit));
-        _SSFRSASignBlindTestHookCtx = &audit;
-        _SSFRSASignBlindTestHook = _SSFRSABlindHook;
+        _ssfrsaSignBlindTestHookCtx = &audit;
+        _ssfrsaSignBlindTestHook = _SSFRSABlindHook;
         SSF_ASSERT(SSFRSASignPKCS1(privKeyDer, privLen, SSF_RSA_HASH_SHA256,
                                    hash, sizeof(hash), sig, sizeof(sig), &sigLen) == true);
-        _SSFRSASignBlindTestHook = NULL;
-        _SSFRSASignBlindTestHookCtx = NULL;
+        _ssfrsaSignBlindTestHook = NULL;
+        _ssfrsaSignBlindTestHookCtx = NULL;
 
         /* Blinding was engaged and internally consistent. */
         SSF_ASSERT(audit.firedR == true);
@@ -2320,7 +2320,7 @@ void SSFRSAUnitTest(void)
 
             _scrubCalls = 0u;
             _scrubDirty = 0u;
-            _SSFRSAScrubTestHook = _ScrubCheck;
+            _ssfrsaScrubTestHook = _ScrubCheck;
             SSF_ASSERT(SSFRSASignPKCS1(privKeyDer, privLen, SSF_RSA_HASH_SHA256,
                                        hash, sizeof(hash), sig2, sizeof(sig2), &sig2Len) == true);
             SSF_ASSERT(_scrubCalls == 3u);
@@ -2330,7 +2330,7 @@ void SSFRSAUnitTest(void)
             SSF_ASSERT(SSFRSASignPKCS1(badKey, privLen, SSF_RSA_HASH_SHA256,
                                        hash, sizeof(hash), sig2, sizeof(sig2), &sig2Len) == false);
             SSF_ASSERT(_scrubCalls == 6u);
-            _SSFRSAScrubTestHook = NULL;
+            _ssfrsaScrubTestHook = NULL;
             SSF_ASSERT(_scrubDirty == 0u);
         }
 
@@ -2712,11 +2712,11 @@ void SSFRSAUnitTest(void)
 
         /* Deterministic sign matches openssl's sig; SAFE-05: it scrubs once, at the sign size */
         _StackScrubReset();
-        _SSFRSAStackScrubTestHook = _StackScrubCheck;
+        _ssfrsaStackScrubTestHook = _StackScrubCheck;
         SSF_ASSERT(SSFRSASignPKCS1(foreignPriv, sizeof(foreignPriv),
                    SSF_RSA_HASH_SHA256, hashVal, sizeof(hashVal),
                    sig, sizeof(sig), &sigLen) == true);
-        _SSFRSAStackScrubTestHook = NULL;
+        _ssfrsaStackScrubTestHook = NULL;
         SSF_ASSERT(_stackScrubCalls == 1u);
         SSF_ASSERT(_stackScrubLen == SSF_RSA_SIGN_STACK_SCRUB_BYTES);
         SSF_ASSERT(_stackScrubDirty == 0u);
@@ -2724,11 +2724,11 @@ void SSFRSAUnitTest(void)
         SSF_ASSERT(memcmp(sig, foreignSig, sigLen) == 0);
 #if SSF_RSA_CONFIG_ENABLE_PSS == 1
         _StackScrubReset();
-        _SSFRSAStackScrubTestHook = _StackScrubCheck;
+        _ssfrsaStackScrubTestHook = _StackScrubCheck;
         SSF_ASSERT(SSFRSASignPSS(foreignPriv, sizeof(foreignPriv),
                    SSF_RSA_HASH_SHA256, hashVal, sizeof(hashVal),
                    sig, sizeof(sig), &sigLen) == true);
-        _SSFRSAStackScrubTestHook = NULL;
+        _ssfrsaStackScrubTestHook = NULL;
         SSF_ASSERT(_stackScrubCalls == 1u);
         SSF_ASSERT(_stackScrubLen == SSF_RSA_SIGN_STACK_SCRUB_BYTES);
         SSF_ASSERT(_stackScrubDirty == 0u);
@@ -2804,14 +2804,14 @@ void SSFRSAUnitTest(void)
 
             _scrubCalls = 0u;
             _scrubDirty = 0u;
-            _SSFRSAScrubTestHook = _ScrubCheck;
+            _ssfrsaScrubTestHook = _ScrubCheck;
             SSF_ASSERT(SSFRSAPrivKeyIsValid(foreignPriv, sizeof(foreignPriv)) == true);
             SSF_ASSERT(_scrubCalls == 11u);
             memcpy(bad, foreignPriv, sizeof(bad));
             bad[100] ^= 0x01u;
             SSF_ASSERT(SSFRSAPrivKeyIsValid(bad, sizeof(bad)) == false);
             SSF_ASSERT(_scrubCalls == 22u);
-            _SSFRSAScrubTestHook = NULL;
+            _ssfrsaScrubTestHook = NULL;
             SSF_ASSERT(_scrubDirty == 0u);
 
             memcpy(bad, foreignPriv, sizeof(bad));

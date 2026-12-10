@@ -110,7 +110,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFRSAKeyGen(bits, privKeyDer, privKeyDerSize, privKeyDerLen, pubKeyDer, pubKeyDerSize, pubKeyDerLen)`](#ssfrsakeygen) | Generate a key pair |
+| [`bool SSFRSAKeyGen(bits, privKeyDerOut, privKeyDerSize, privKeyDerLenOut, pubKeyDerOut, pubKeyDerSize, pubKeyDerLenOut)`](#ssfrsakeygen) | Generate a key pair |
 | [`bool SSFRSAPubKeyIsValid(pubKeyDer, pubKeyDerLen)`](#ssfrsapubkeyisvalid) | Validate a public key |
 | [`bool SSFRSAPrivKeyIsValid(privKeyDer, privKeyDerLen)`](#ssfrsaprivkeyisvalid) | Validate a private key |
 
@@ -126,14 +126,14 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFRSASignPKCS1(privKeyDer, ..., hash, hashVal, hashLen, sig, sigSize, sigLen)`](#ssfrsasignpkcs1) | Sign a hash |
+| [`bool SSFRSASignPKCS1(privKeyDer, ..., hash, hashVal, hashLen, sigOut, sigSize, sigLenOut)`](#ssfrsasignpkcs1) | Sign a hash |
 | [`bool SSFRSAVerifyPKCS1(pubKeyDer, ..., hash, hashVal, hashLen, sig, sigLen)`](#ssfrsaverifypkcs1) | Verify a signature |
 
 **[PSS signatures](#pss)**
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFRSASignPSS(privKeyDer, ..., hash, hashVal, hashLen, sig, sigSize, sigLen)`](#ssfrsasignpss) | Sign a hash |
+| [`bool SSFRSASignPSS(privKeyDer, ..., hash, hashVal, hashLen, sigOut, sigSize, sigLenOut)`](#ssfrsasignpss) | Sign a hash |
 | [`bool SSFRSAVerifyPSS(pubKeyDer, ..., hash, hashVal, hashLen, saltLen, sig, sigLen)`](#ssfrsaverifypss) | Verify a signature |
 
 ### Definitions
@@ -162,8 +162,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ```c
 bool SSFRSAKeyGen(uint16_t bits,
-                  uint8_t *privKeyDer, size_t privKeyDerSize, size_t *privKeyDerLen,
-                  uint8_t *pubKeyDer,  size_t pubKeyDerSize,  size_t *pubKeyDerLen);
+                  uint8_t *privKeyDerOut, size_t privKeyDerSize, size_t *privKeyDerLenOut,
+                  uint8_t *pubKeyDerOut,  size_t pubKeyDerSize,  size_t *pubKeyDerLenOut);
 ```
 
 Generates a key pair with `e = 65537`. Slow: see [Notes](#notes).
@@ -171,12 +171,12 @@ Generates a key pair with `e = 65537`. Slow: see [Notes](#notes).
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `bits` | in | `uint16_t` | 2048, 3072 or 4096, enabled; others trap (validate an external value first, below) |
-| `privKeyDer` | out | `uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`. |
+| `privKeyDerOut` | out | `uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`. |
 | `privKeyDerSize` | in | `size_t` | `>=` [`SSF_RSA_MAX_PRIV_KEY_DER_SIZE`](#ssf-rsa-max-priv-key-der-size), whatever `bits` is |
-| `privKeyDerLen` | out | `size_t *` | Bytes written. Non-`NULL`. |
-| `pubKeyDer` | out | `uint8_t *` | `RSAPublicKey` DER. Non-`NULL`. |
+| `privKeyDerLenOut` | out | `size_t *` | Bytes written. Non-`NULL`. |
+| `pubKeyDerOut` | out | `uint8_t *` | `RSAPublicKey` DER. Non-`NULL`. |
 | `pubKeyDerSize` | in | `size_t` | `>=` [`SSF_RSA_MAX_PUB_KEY_DER_SIZE`](#ssf-rsa-max-pub-key-der-size), whatever `bits` is |
-| `pubKeyDerLen` | out | `size_t *` | Bytes written. Non-`NULL`. |
+| `pubKeyDerLenOut` | out | `size_t *` | Bytes written. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if entropy is unavailable or (vanishingly rarely) the
 bounded prime search fails.
@@ -297,7 +297,7 @@ Gated on `SSF_RSA_CONFIG_ENABLE_PKCS1_V15`.
 ```c
 bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen,
                      SSFRSAHash_t hash, const uint8_t *hashVal, size_t hashLen,
-                     uint8_t *sig, size_t sigSize, size_t *sigLen);
+                     uint8_t *sigOut, size_t sigSize, size_t *sigLenOut);
 ```
 
 Signs a hash (RFC 8017 §8.2). The value is deterministic, but signing still needs entropy for
@@ -305,16 +305,16 @@ blinding.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `privKeyDer` | in | `const uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`; must not change during the call or overlap `sig`. |
+| `privKeyDer` | in | `const uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`; must not change during the call or overlap `sigOut`. |
 | `privKeyDerLen` | in | `size_t` | Exact DER length, `> 0` |
 | `hash` | in | `SSFRSAHash_t` | Hash used for `hashVal` |
-| `hashVal` | in | `const uint8_t *` | Hash of the message; may lie in `sig`. Non-`NULL`. |
+| `hashVal` | in | `const uint8_t *` | Hash of the message; may lie in `sigOut`. Non-`NULL`. |
 | `hashLen` | in | `size_t` | Must match `hash` (32, 48, 64) |
-| `sig` | out | `uint8_t *` | Signature; also working storage. Non-`NULL`. |
-| `sigSize` | in | `size_t` | Size of `sig`; at least the key size |
-| `sigLen` | out | `size_t *` | Signature length (the key size), set only on success. Non-`NULL`. |
+| `sigOut` | out | `uint8_t *` | Signature; also working storage. Non-`NULL`. |
+| `sigSize` | in | `size_t` | Size of `sigOut`; at least the key size |
+| `sigLenOut` | out | `size_t *` | Signature length (the key size), set only on success. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` for a bad key, a small `sig`, no entropy, or a failed
+**Returns:** `true` on success; `false` for a bad key, a small `sigOut`, no entropy, or a failed
 self-check, with `sig[0..keyBytes)` zeroed if it was written.
 
 <a id="ssfrsaverifypkcs1"></a>
@@ -382,7 +382,7 @@ Gated on `SSF_RSA_CONFIG_ENABLE_PSS`.
 ```c
 bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen,
                    SSFRSAHash_t hash, const uint8_t *hashVal, size_t hashLen,
-                   uint8_t *sig, size_t sigSize, size_t *sigLen);
+                   uint8_t *sigOut, size_t sigSize, size_t *sigLenOut);
 ```
 
 Signs a hash (RFC 8017 §8.1) with a random salt of `hashLen` bytes, so each call gives a
@@ -390,14 +390,14 @@ different valid signature.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `privKeyDer` | in | `const uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`; must not change during the call or overlap `sig`. |
+| `privKeyDer` | in | `const uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`; must not change during the call or overlap `sigOut`. |
 | `privKeyDerLen` | in | `size_t` | Exact DER length, `> 0` |
 | `hash` | in | `SSFRSAHash_t` | Hash used for `hashVal` |
-| `hashVal` | in | `const uint8_t *` | Hash of the message; may lie in `sig`. Non-`NULL`. |
+| `hashVal` | in | `const uint8_t *` | Hash of the message; may lie in `sigOut`. Non-`NULL`. |
 | `hashLen` | in | `size_t` | Must match `hash` |
-| `sig` | out | `uint8_t *` | Signature; also working storage. Non-`NULL`. |
-| `sigSize` | in | `size_t` | Size of `sig`; at least the key size |
-| `sigLen` | out | `size_t *` | Signature length, set only on success. Non-`NULL`. |
+| `sigOut` | out | `uint8_t *` | Signature; also working storage. Non-`NULL`. |
+| `sigSize` | in | `size_t` | Size of `sigOut`; at least the key size |
+| `sigLenOut` | out | `size_t *` | Signature length, set only on success. Non-`NULL`. |
 
 **Returns:** as [`SSFRSASignPKCS1()`](#ssfrsasignpkcs1).
 

@@ -143,8 +143,9 @@ typedef enum
 /* External interface: key generation                                                            */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
-bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDer, size_t privKeyDerSize, size_t *privKeyDerLen,
-                  uint8_t *pubKeyDer, size_t pubKeyDerSize, size_t *pubKeyDerLen);
+bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDerOut, size_t privKeyDerSize,
+                  size_t *privKeyDerLenOut, uint8_t *pubKeyDerOut, size_t pubKeyDerSize,
+                  size_t *pubKeyDerLenOut);
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -165,8 +166,8 @@ bool SSFRSAFipsECoprimeOK(const SSFBN_t *e, const SSFBN_t *pMinus1, const SSFBN_
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
 bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t hash,
-                     const uint8_t *hashVal, size_t hashLen, uint8_t *sig, size_t sigSize,
-                     size_t *sigLen);
+                     const uint8_t *hashVal, size_t hashLen, uint8_t *sigOut, size_t sigSize,
+                     size_t *sigLenOut);
 bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t hash,
                        const uint8_t *hashVal, size_t hashLen, const uint8_t *sig, size_t sigLen);
 #endif /* SSF_RSA_CONFIG_ENABLE_PKCS1_V15 */
@@ -176,8 +177,8 @@ bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_RSA_CONFIG_ENABLE_PSS == 1
 bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t hash,
-                   const uint8_t *hashVal, size_t hashLen, uint8_t *sig, size_t sigSize,
-                   size_t *sigLen);
+                   const uint8_t *hashVal, size_t hashLen, uint8_t *sigOut, size_t sigSize,
+                   size_t *sigLenOut);
 bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t hash,
                      const uint8_t *hashVal, size_t hashLen, size_t saltLen,
                      const uint8_t *sig, size_t sigLen);
@@ -191,34 +192,34 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
 #if SSF_CONFIG_RSA_UNIT_TEST == 1
 void SSFRSAUnitTest(void);
 /* Fired twice per private operation: with r and rInv (the rest NULL), then with the rest. */
-extern void (*_SSFRSASignBlindTestHook)(void *ctx, const SSFBN_t *r, const SSFBN_t *rInv,
+extern void (*_ssfrsaSignBlindTestHook)(void *ctx, const SSFBN_t *r, const SSFBN_t *rInv,
                                         const SSFBN_t *expBlindP, const SSFBN_t *expBlindQ,
                                         const SSFBN_t *cIn, const SSFBN_t *cBlind,
                                         const SSFBN_t *n);
-extern void *_SSFRSASignBlindTestHookCtx;
+extern void *_ssfrsaSignBlindTestHookCtx;
 
 /* Test-only hook fired after each secret local is wiped. */
-extern void (*_SSFRSAScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfrsaScrubTestHook)(const void *buf, size_t len);
 
 /* Test-only hook fired with the stack-scrub buffer after each sign / keygen stack scrub. */
-extern void (*_SSFRSAStackScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfrsaStackScrubTestHook)(const void *buf, size_t len);
 
 #if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
 /* Test-only: the EMSA-PKCS1-v1_5 encoding of hashVal, emLen bytes; false if emLen is too short. */
 bool _SSFRSAEmsaPkcs1EncodeTest(SSFRSAHash_t hash, const uint8_t *hashVal, size_t hashLen,
-                                uint8_t *em, size_t emLen);
+                                uint8_t *emOut, size_t emLen);
 #endif /* SSF_RSA_CONFIG_ENABLE_PKCS1_V15 */
 
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
 /* Test-only: keygen's d = 65537^(-1) mod lambda (t: nLimbs + 1 limbs of scratch). */
-void _SSFRSAInvE65537Test(SSFBN_t *d, const SSFBN_t *lambda, SSFBN_t *t, uint16_t nLimbs);
+void _SSFRSAInvE65537Test(SSFBN_t *dOut, const SSFBN_t *lambda, SSFBN_t *t, uint16_t nLimbs);
 
 /* Test-only: keygen's e coprime check for e = 65537; true if x is not a multiple of 65537. */
 bool _SSFRSAECoprime65537Test(const SSFBN_t *x);
 
 /* Test-only: keygen's derive stage (d, dp, dq from p, q); false if e is not coprime to both. */
-bool _SSFRSAKeyGenDeriveTest(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t *q, SSFBN_t *d,
-                             SSFBN_t *dp, SSFBN_t *dq);
+bool _SSFRSAKeyGenDeriveTest(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t *q, SSFBN_t *dOut,
+                             SSFBN_t *dpOut, SSFBN_t *dqOut);
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
 #endif /* SSF_CONFIG_RSA_UNIT_TEST */
 

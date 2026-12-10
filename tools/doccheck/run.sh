@@ -14,10 +14,16 @@
 #   <!-- doccheck: skip <reason> -->   not compiled (a fragment, a placeholder); give the reason
 #   <!-- doccheck: body -->            statements: wrapped in  void _doccheck_N(void) { ... }
 #
+# Direction lint: in every table whose header has a Direction column (function parameter tables),
+# each row's Direction is one of  in, in-untrusted, out, in-out, in-out-untrusted, scratch
+# (claude.ssf). A row with Direction and Type both empty (a cross-reference such as "others ... As
+# SSFX()") is allowed.
+#
 # Usage:  ./tools/doccheck/run.sh <file.md> [file.md ...]
 #
-# Exit:   0 if every block compiles warning-free; 1 if any fails (all blocks are still compiled, and
-#         each failure's compiler output is shown); 2 on a usage or setup error.
+# Exit:   0 if every block compiles warning-free and every Direction value is allowed; 1 if any
+#         block or Direction fails (all blocks are still compiled, and each failure's compiler
+#         output is shown); 2 on a usage or setup error.
 #         Run from anywhere; paths are relative to the repo root.
 
 set -u
@@ -56,6 +62,33 @@ for md in "$@"; do
     fi
     base=$(basename "$md" .md)
     rm -f "$out_dir/$base"_*.c
+
+    # Direction lint (one line per bad row)
+    bad=$(awk -F'|' '
+        function trim(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
+        { line = $0; gsub(/\\\|/, "", line); n = split(line, c, "|") }
+        line !~ /^\|/ { col = 0; tcol = 0; hdr = 0; next }
+        !col {
+            for (i = 1; i <= n; i++) {
+                h = trim(c[i])
+                if (h == "Direction") col = i
+                if (h == "Type") tcol = i
+            }
+            if (col) hdr = 1
+            next
+        }
+        hdr { hdr = 0; next }
+        {
+            v = trim(c[col]); t = tcol ? trim(c[tcol]) : "x"
+            if (v ~ /^(in|in-untrusted|out|in-out|in-out-untrusted|scratch)$/) next
+            if (v == "" && t == "") next
+            print FILENAME ":" NR ": \"" v "\""
+        }' "$md")
+    if [ -n "$bad" ]; then
+        echo "$bad" | sed 's/^/[doccheck] FAIL    direction /'
+        status=1
+        failed=$((failed + $(echo "$bad" | wc -l)))
+    fi
 
     # Split the blocks into files; print "<file> <line>" for each compiled block, "skip" lines.
     list=$(awk -v dir="$out_dir" -v base="$base" '

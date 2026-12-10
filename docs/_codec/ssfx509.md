@@ -427,7 +427,7 @@ families are enabled. HashSLH-DSA OIDs do not match.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `cert` | in | `const SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
-| `pOutOpt` | out (opt) | `SSFSLHDSAParam_t *` | SLH-DSA helpers only: receives the set when `true` is returned; untouched otherwise. May be `NULL`. |
+| `pOutOpt` | out | `SSFSLHDSAParam_t *` | SLH-DSA helpers only: receives the set when `true` is returned; untouched otherwise. May be `NULL`. |
 
 **Returns:** `true` if the OID (and, for RSA-PSS, the hash) matches.
 
@@ -453,7 +453,7 @@ between them and no empty `dNSName`; `addNameConstraints` needs a non-empty subt
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bufOpt` | out (opt) | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
 | `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
 | `params` | in | `const SSFX509GenParams_t *` | Certificate input. Non-`NULL`. |
 | `lenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
@@ -488,7 +488,7 @@ from `params`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bufOpt` | out (opt) | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
 | `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
 | `params` | in | `const SSFX509GenParams_t *` | The parameters of the signed TBS. Non-`NULL`. |
 | `signature` | in | `const uint8_t *` | Signature over the TBS in wire form (DER `ECDSA-Sig-Value`, raw RSA or Ed25519 octets). Non-`NULL`. |
@@ -560,7 +560,7 @@ Encodes the CertificationRequestInfo, the signed part of a CSR:
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bufOpt` | out (opt) | `uint8_t *` | Output, or `NULL` to measure. Must not overlap `params->pubKey`. |
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure. Must not overlap `params->pubKey`. |
 | `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
 | `params` | in | `const SSFX509CSRParams_t *` | Subject and EC key; every OID and `pubKey` non-`NULL` with non-zero length. Non-`NULL`. |
 | `lenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
@@ -593,7 +593,7 @@ CSRInfo from `params`; the AlgorithmIdentifier has no parameters.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bufOpt` | out (opt) | `uint8_t *` | Output, or `NULL` to measure. Must not overlap `signature` or `params->pubKey`. |
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure. Must not overlap `signature` or `params->pubKey`. |
 | `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
 | `params` | in | `const SSFX509CSRParams_t *` | The parameters of the signed CSRInfo. Non-`NULL`. |
 | `signature` | in | `const uint8_t *` | DER `ECDSA-Sig-Value` over the CSRInfo, as `SSFECDSASign()` writes it. Non-`NULL`. |
@@ -665,9 +665,9 @@ signature OID picks the scheme and usually the hash; the digest OID gives the ha
 | `keyCert` | in | `const SSFX509Cert_t *` | Certificate with the key. Non-`NULL`. |
 | `sigAlgOidRaw` | in | `const uint8_t *` | Signature algorithm OID body. Non-`NULL`. |
 | `sigAlgOidRawLen` | in | `uint32_t` | OID length |
-| `sigAlgParamsOpt` | in (opt) | `const uint8_t *` | DER algorithm parameters (RSA-PSS). May be `NULL` with length `0`. |
+| `sigAlgParamsOpt` | in | `const uint8_t *` | DER algorithm parameters (RSA-PSS). May be `NULL` with length `0`. |
 | `sigAlgParamsLen` | in | `uint32_t` | Parameters length |
-| `digestAlgOidRawOpt` | in (opt) | `const uint8_t *` | Digest algorithm OID body. May be `NULL` with length `0`. |
+| `digestAlgOidRawOpt` | in | `const uint8_t *` | Digest algorithm OID body. May be `NULL` with length `0`. |
 | `digestAlgOidRawLen` | in | `uint32_t` | Digest OID length |
 | `data` | in | `const uint8_t *` | Signed bytes. May be `NULL` if `dataLen` is `0`. |
 | `dataLen` | in | `uint32_t` | Data length |
@@ -764,9 +764,9 @@ stream Begin does.
 | `keyCert` | in | `const SSFX509Cert_t *` | Certificate with the key. Non-`NULL`. |
 | `sigAlgOidRaw` | in | `const uint8_t *` | Signature algorithm OID body. Non-`NULL`. |
 | `sigAlgOidRawLen` | in | `uint32_t` | OID length |
-| `sigAlgParamsOpt` | in (opt) | `const uint8_t *` | DER algorithm parameters (RSA-PSS). May be `NULL` with length `0`. |
+| `sigAlgParamsOpt` | in | `const uint8_t *` | DER algorithm parameters (RSA-PSS). May be `NULL` with length `0`. |
 | `sigAlgParamsLen` | in | `uint32_t` | Parameters length |
-| `digestAlgOidRawOpt` | in (opt) | `const uint8_t *` | Digest algorithm OID body. May be `NULL` with length `0`. |
+| `digestAlgOidRawOpt` | in | `const uint8_t *` | Digest algorithm OID body. May be `NULL` with length `0`. |
 | `digestAlgOidRawLen` | in | `uint32_t` | Digest OID length |
 | `sigLen` | in | `uint32_t` | Length of the signature to come |
 
@@ -993,7 +993,7 @@ leaf. Give each purpose its own trust store holding only roots trusted for it.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `purpose` | in | `SSFX509Purpose_t` | A value above, else traps |
-| `hostnameStrOpt` | in (opt) | `const char *` | As in the table; a violation traps |
+| `hostnameStrOpt` | in | `const char *` | As in the table; a violation traps |
 | others | | | As [`SSFX509VerifyChain()`](#ssfx509verifychain) |
 
 **Returns:** `true` if every check passes; `false` at the first failure ([errors](#verify-errors)).
@@ -1022,7 +1022,7 @@ that, as [`ssftlsc`](../../_net/README.md) does after `SSFTLSCSetValidityPolicy(
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `nowUnixSecOpt` | in (opt) | `const uint64_t *` | Time, Unix seconds, or `NULL` to check no dates |
+| `nowUnixSecOpt` | in | `const uint64_t *` | Time, Unix seconds, or `NULL` to check no dates |
 | others | | | As [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) |
 
 **Returns:** as [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose).
@@ -1050,8 +1050,8 @@ macro that does nothing.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fnOpt` | in (opt) | `void (*)(int, int, const char *, void *)` | Callback, or `NULL` to disable |
-| `userCtxOpt` | in (opt) | `void *` | Passed to `fnOpt`. May be `NULL`. |
+| `fnOpt` | in | `void (*)(int, int, const char *, void *)` | Callback, or `NULL` to disable |
+| `userCtxOpt` | in | `void *` | Passed to `fnOpt`. May be `NULL`. |
 
 **Returns:** nothing.
 

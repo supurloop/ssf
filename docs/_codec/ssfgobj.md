@@ -725,7 +725,7 @@ bool SSFGObjGetBin(SSFGObj_t *gobj, uint8_t *valueOut, size_t valueSize,
 | `gobj` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Node. Non-`NULL`. |
 | `valueOut` | out | `uint8_t *` | Bytes. Non-`NULL`. |
 | `valueSize` | in | `size_t` | Size of `valueOut`, `≥` the stored size |
-| `valueLenOutOpt` | out (opt) | `size_t *` | Bytes copied. May be `NULL`. |
+| `valueLenOutOpt` | out | `size_t *` | Bytes copied. May be `NULL`. |
 
 **Returns:** `true` on success; `false` if the type is not BIN or the bytes do not fit.
 

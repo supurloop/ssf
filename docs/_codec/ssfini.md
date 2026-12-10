@@ -177,7 +177,7 @@ bool SSFINIGetStrValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, u
 | `index` | in | `uint8_t` | Occurrence, 0-based |
 | `out` | out | `char *` | Value, NUL terminated. Non-`NULL`. |
 | `outSize` | in | `size_t` | Size of `out`. `>= 1`. |
-| `outLen` | out (opt) | `size_t *` | Value length, set even when `out` is too small. May be `NULL`. |
+| `outLen` | out | `size_t *` | Value length, set even when `out` is too small. May be `NULL`. |
 
 **Returns:** `false` if not found or `out` is too small (then `out` is `""`).
 

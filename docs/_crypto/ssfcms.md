@@ -463,8 +463,8 @@ nothing unless [`SSF_TLS_CONFIG_ENABLE_TRACE`](ssftls.md#configuration) is `1`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fnOpt` | in (opt) | `void (*)(int, int, const char *, void *)` | Callback, or `NULL` to disable |
-| `userCtxOpt` | in (opt) | `void *` | Passed back to `fnOpt` |
+| `fnOpt` | in | `void (*)(int, int, const char *, void *)` | Callback, or `NULL` to disable |
+| `userCtxOpt` | in | `void *` | Passed back to `fnOpt` |
 
 **Returns:** nothing.
 

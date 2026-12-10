@@ -210,7 +210,7 @@ Copies the string at `path` to `out`, NUL-terminated.
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | Lookup [path](#notes). Non-`NULL`. |
 | `out` | out | `char *` | String. Non-`NULL`. |
 | `outSize` | in | `size_t` | Size of `out`, `> 0` |
-| `outLen` | out (opt) | `size_t *` | String length without the NUL, or `NULL` |
+| `outLen` | out | `size_t *` | String length without the NUL, or `NULL` |
 
 **Returns:** `true` if a string was found and fit; `false` otherwise.
 
@@ -432,7 +432,7 @@ Decodes the Base64 string at `path` into `out`.
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | Lookup [path](#notes). Non-`NULL`. |
 | `out` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
 | `outSize` | in | `size_t` | Size of `out` |
-| `outLen` | out (opt) | `size_t *` | Bytes decoded, or `NULL` |
+| `outLen` | out | `size_t *` | Bytes decoded, or `NULL` |
 
 **Returns:** `true` if a valid Base64 string was found and fit; `false` otherwise.
 

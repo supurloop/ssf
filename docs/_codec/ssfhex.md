@@ -178,7 +178,7 @@ Encodes bytes as a terminated hex string, optionally in reverse byte order.
 | `inLen` | in | `size_t` | Byte count |
 | `outStr` | out | `SSFCStrOut_t` | Hex string. Non-`NULL`. |
 | `outSize` | in | `size_t` | Size of `outStr`. `>= 1`; needs `inLen * 2 + 1` to succeed. |
-| `outLenOpt` | out (opt) | `size_t *` | Characters written, excluding the terminator. May be `NULL`. |
+| `outLenOpt` | out | `size_t *` | Characters written, excluding the terminator. May be `NULL`. |
 | `rev` | in | `bool` | `true` reverses the byte order |
 | `hcase` | in | [`SSFHexCase_t`](#type-ssfhexcase-t) | Digit case |
 

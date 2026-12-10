@@ -149,7 +149,7 @@ Expands the key and loads the initial counter.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | in/out | `SSFAESCTRContext_t *` | Zeroed or `DeInit`ed context. Non-`NULL`. |
+| `ctx` | in-out | `SSFAESCTRContext_t *` | Zeroed or `DeInit`ed context. Non-`NULL`. |
 | `key` | in | `const uint8_t *` | Key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | `16`, `24` or `32` |
 | `iv` | in | `const uint8_t *` | 16-byte initial counter. Non-`NULL`. |
@@ -168,7 +168,7 @@ Encrypts or decrypts the next `len` bytes of the stream.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | in/out | `SSFAESCTRContext_t *` | Context after `Begin`. Non-`NULL`. |
+| `ctx` | in-out | `SSFAESCTRContext_t *` | Context after `Begin`. Non-`NULL`. |
 | `in` | in | `const uint8_t *` | Input. May be `NULL` if `len` is `0`. |
 | `out` | out | `uint8_t *` | Output, `len` bytes; may equal `in`. May be `NULL` if `len` is `0`. |
 | `len` | in | `size_t` | Bytes to process |
@@ -187,7 +187,7 @@ Securely zeroes the context, including the key schedule.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | in/out | `SSFAESCTRContext_t *` | Context after `Begin`. Non-`NULL`. |
+| `ctx` | in-out | `SSFAESCTRContext_t *` | Context after `Begin`. Non-`NULL`. |
 
 **Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
 

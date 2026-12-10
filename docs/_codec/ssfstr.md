@@ -160,7 +160,7 @@ Copies `cstrSrc` to `cstrDstOut`. The buffers may overlap.
 |-----------|-----------|------|-------------|
 | `cstrDstOut` | out | [`SSFCStrOut_t`](#type-ssfcstrout-t) | Destination. Non-`NULL`. |
 | `cstrDstOutSize` | in | `size_t` | Destination size |
-| `cstrDstOutLenOutOpt` | out (opt) | `size_t *` | If not `NULL`, the result length |
+| `cstrDstOutLenOutOpt` | out | `size_t *` | If not `NULL`, the result length |
 | `cstrSrc` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Source. Non-`NULL`. |
 | `cstrSrcSize` | in | `size_t` | Source buffer size |
 
@@ -202,7 +202,7 @@ Appends `cstrSrc` to the string in `cstrDstOut`. The buffers may overlap.
 |-----------|-----------|------|-------------|
 | `cstrDstOut` | in-out | [`SSFCStrOut_t`](#type-ssfcstrout-t) | String to append to. Non-`NULL`. |
 | `cstrDstOutSize` | in | `size_t` | Destination size |
-| `cstrDstOutLenOutOpt` | out (opt) | `size_t *` | If not `NULL`, the result length |
+| `cstrDstOutLenOutOpt` | out | `size_t *` | If not `NULL`, the result length |
 | `cstrSrc` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Source. Non-`NULL`. |
 | `cstrSrcSize` | in | `size_t` | Source buffer size |
 
@@ -308,7 +308,7 @@ Finds the first `substr` in `cstr`.
 |-----------|-----------|------|-------------|
 | `cstr` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | String to search. Non-`NULL`. |
 | `cstrSize` | in | `size_t` | Its buffer size |
-| `matchStrOptOut` | out (opt) | `const char **` | If not `NULL`, the match start in `cstr`, or `NULL` on `false` |
+| `matchStrOptOut` | out | `const char **` | If not `NULL`, the match start in `cstr`, or `NULL` on `false` |
 | `substr` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Substring. Non-`NULL`. |
 | `substrSize` | in | `size_t` | Its buffer size |
 
@@ -355,7 +355,7 @@ trailing delimiter does not.
 | `cstrSizeInOut` | in-out | `size_t *` | Bytes left from `*cstr`; start at the source buffer size. The source need not be NUL-terminated. Non-`NULL`. |
 | `tokenStrOut` | out | [`SSFCStrOut_t`](#type-ssfcstrout-t) | Token; `""` on `false`. Non-`NULL`. |
 | `tokenStrSize` | in | `size_t` | Token buffer size. `> 0`. |
-| `tokenStrLenOutOpt` | out (opt) | `size_t *` | If not `NULL`, the token length; `0` on `false` |
+| `tokenStrLenOutOpt` | out | `size_t *` | If not `NULL`, the token length; `0` on `false` |
 | `delims` | in | [`SSFCStrIn_t`](#type-ssfcstrin-t) | Delimiter characters. Non-`NULL`. |
 | `delimsSize` | in | `size_t` | Its buffer size |
 

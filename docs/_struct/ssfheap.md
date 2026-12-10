@@ -372,7 +372,7 @@ through [`SSFHeapFree()`](#ssf-heap-free) / [`SSFHeapFreeAndZero()`](#ssf-heap-f
 |-----------|-----------|------|-------------|
 | `handle` | in | [`SSFHeapHandle_t`](#type-ssfheaphandle-t) | Heap. Non-`NULL`. |
 | `heapMemOut` | in-out | `void **` | Block, not `NULL`. Non-`NULL`. |
-| `markOutOpt` | out (opt) | `uint8_t *` | Block's mark. May be `NULL`. |
+| `markOutOpt` | out | `uint8_t *` | Block's mark. May be `NULL`. |
 | `isZeroed` | in | `bool` | `true` zeroes the block |
 
 **Returns:** nothing.
@@ -606,7 +606,7 @@ SSFHeapDeInit(&h, false);
 |-----------|-----------|------|-------------|
 | `handle` | in | [`SSFHeapHandle_t`](#type-ssfheaphandle-t) | Heap. Non-`NULL`. |
 | `heapMemOut` | in-out | `void **` | Block, not `NULL`; set to `NULL` |
-| `markOutOpt` | out (opt) | `uint8_t *` | Block's mark. May be `NULL`. |
+| `markOutOpt` | out | `uint8_t *` | Block's mark. May be `NULL`. |
 
 **Returns:** nothing.
 
@@ -648,7 +648,7 @@ SSFHeapDeInit(&h, false);
 |-----------|-----------|------|-------------|
 | `handle` | in | [`SSFHeapHandle_t`](#type-ssfheaphandle-t) | Heap. Non-`NULL`. |
 | `heapMemOut` | in-out | `void **` | Block, not `NULL`; set to `NULL` |
-| `markOutOpt` | out (opt) | `uint8_t *` | Block's mark. May be `NULL`. |
+| `markOutOpt` | out | `uint8_t *` | Block's mark. May be `NULL`. |
 
 **Returns:** nothing.
 

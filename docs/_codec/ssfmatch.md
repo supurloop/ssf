@@ -216,7 +216,7 @@ each placeholder's value ([rules](#notes)). Loosely follows RFC 6570 §3.2.2 sim
 |-----------|-----------|------|-------------|
 | `patternStr` | in | `SSFCStrIn_t` | Template, e.g. `"/api/v1/devices/{id}/state"`. Non-`NULL`. |
 | `pathStr` | in | `SSFCStrIn_t` | Request path. Non-`NULL`. |
-| `paramsOutOpt` | out (opt) | `SSFMatchParam_t *` | Parameters. May be `NULL` if `paramsOutOptSize` is `0`. Do not read after `false`. |
+| `paramsOutOpt` | out | `SSFMatchParam_t *` | Parameters. May be `NULL` if `paramsOutOptSize` is `0`. Do not read after `false`. |
 | `paramsOutOptSize` | in | `uint32_t` | Elements in `paramsOutOpt`; extra placeholders are counted, not stored |
 | `numParamsOut` | out | `uint32_t *` | Placeholder count on `true` (may exceed `paramsOutOptSize`, which signals overflow); `0` on `false`. Non-`NULL`. |
 

@@ -78,7 +78,7 @@ Encodes `in` as a NUL-terminated Base64 string, padded with `=` to a multiple of
 | `inLen` | in | `size_t` | Data length |
 | `outStr` | out | `SSFCStrOut_t` | Base64 string. Non-`NULL`. |
 | `outSize` | in | `size_t` | Size of `outStr`, `> 0`. Needs `((inLen + 2) / 3) * 4 + 1`. |
-| `outLenOpt` | out (opt) | `size_t *` | Characters written, excluding the NUL. May be `NULL`. |
+| `outLenOpt` | out | `size_t *` | Characters written, excluding the NUL. May be `NULL`. |
 
 **Returns:** `true` on success; `false` if `outSize` is too small.
 

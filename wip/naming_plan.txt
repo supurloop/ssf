@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01 done 2026-12-10. Next: NM-02. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. Next: NM-03. Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -114,7 +114,8 @@ NM-01  DONE 2026-12-10 (see 6.1). tools/namecheck: ctags extraction of params/lo
        pointer without Out/InOut, non-asserted pointer without Opt);
        exemption file tools/namecheck/exempt.txt (spec symbols, external
        names, per-module). Output: wip/naming_audit.txt worklist.
-NM-02  doccheck Direction lint: reject values outside the six (R8).
+NM-02  DONE 2026-12-10 (see 6.2). doccheck Direction lint: reject values outside the
+       six (R8).
 NM-03  Per-module rename passes, Phase A, in this order (small and leaf
        modules first so later modules compile against final names):
          _edc, _ecc, _fsm, _debug, _osal, _time, _ui, _struct,
@@ -227,3 +228,21 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
              candidates (OUT 1167, OPT 839). Phase B 122 findings after the generated
              headers. Largest: ssfbn 56, ssfx509 51 (R6 47), ssfstr 30 (R4 29),
              ssfed25519 34, ssfrs 31, ssfecdsa 28. Worklist: wip/naming_audit.txt.
+
+6.2 NM-02 result (2026-12-10)
+  Built    : tools/doccheck/run.sh checks every table whose header has a Direction column:
+             each row's value is one of the six; a row with Direction and Type both empty
+             (a cross-reference, e.g. ssfx509.md "others ... As SSFX509VerifyChain()") is
+             allowed. Escaped \| in cells is handled. A bad row prints
+             "[doccheck] FAIL direction file:line: "value"" and counts as a failure.
+  Survey   : 93 tracked .md files, 75 with Direction tables: in 1576, out 502, in-out 208,
+             scratch 1, and 34 rows outside the six: out (opt) 21, in (opt) 10, in/out 3
+             (ssfx509 13, ssfstr 4, ssfaesctr 3, ssfheap 3, ssftlv 2, ssfubjson 2, ssfcms 2,
+             ssfbase64, ssfgobj, ssfhex, ssfini, ssfmatch 1 each).
+  Fixed    : the 34 rows rewritten in the same commit (out (opt) -> out, in (opt) -> in,
+             in/out -> in-out), so doccheck stays a passing gate. No information lost: every
+             one of them says "May be NULL" / "or NULL" / "If not NULL" in its Description.
+             in-untrusted / in-out-untrusted are not used anywhere yet; NM-03 step c sets them.
+  Checks   : doccheck on all 93 files: 986 compiled, 0 failed, 176 skipped, pass; linkcheck
+             93 files, 0 broken. Negative test (scratch doc): "inout" fails with exit 1;
+             in-untrusted, in-out-untrusted and the cross-reference row pass.

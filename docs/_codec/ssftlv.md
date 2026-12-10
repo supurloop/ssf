@@ -187,9 +187,9 @@ Finds the `instance`-th occurrence of `tag` and either copies its value to `valO
 | `tlv` | in | [`const SSFTLV_t *`](#type-ssftlv-t) | Initialized context. Non-`NULL`. |
 | `tag` | in | [`SSFTLVVar_t`](#type-ssftlvvar-t) | Tag to find |
 | `instance` | in | `uint16_t` | 0-based occurrence |
-| `valOpt` | out (opt) | `uint8_t *` | Copy of the value, or `NULL` to use `valPtrOpt` |
+| `valOpt` | out | `uint8_t *` | Copy of the value, or `NULL` to use `valPtrOpt` |
 | `valOptSize` | in | `uint32_t` | Size of `valOpt`; `0` if `valOpt` is `NULL` |
-| `valPtrOpt` | out (opt) | `uint8_t **` | Pointer to the value in the buffer (read-only use), or `NULL` to use `valOpt` |
+| `valPtrOpt` | out | `uint8_t **` | Pointer to the value in the buffer (read-only use), or `NULL` to use `valOpt` |
 | `valLen` | out | [`SSFTLVVar_t *`](#type-ssftlvvar-t) | Value length. Non-`NULL`. |
 
 **Returns:** `true` if found and output; `false` if not found or `valOptSize` is too small.

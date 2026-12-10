@@ -98,6 +98,13 @@ D15 2026-12-10 (ssfcli / ssfvted): extends D13. Storage handed to an object and 
     push writing an item's links): SSFVTEdInit lineStr, SSFCLIInit cmdHistBufOpt,
     SSFCLIInitCmd cmd; applies to ssfll / ssfsll / ssfmpool / ssfsm items. Opt and Str
     still apply; the doc Direction (in-out) shows the write. As recommended.
+D16 2026-12-10 (ssfhex / ssfbase64): codec buffers take a content base name, inputs
+    renamed for symmetry: (bin, binLen) -> (b64StrOut, b64StrSize, b64StrLenOutOpt);
+    (hexStr, hexStrLenLim) -> (binOut, binSize, binLenOut); utf8Out; jsStrOut. Plain
+    in / out / outStr names go. As recommended.
+D17 2026-12-10 (ssfgobj): public struct members follow R1-R4 too, even though the
+    rename breaks callers' source: SSFGObj_t.labelCStr -> labelStr. Note each such
+    break in the commit message. As recommended.
 D8  One commit per module (source + header + doc; its unit test in Phase B).
     Each commit: Linux build warning-free, namecheck clean for the module,
     tools/doccheck/run.sh on its doc, tools/linkcheck/linkcheck.py. Full ssf
@@ -381,3 +388,21 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
            identical for all five; doccheck docs/_struct + README and linkcheck pass.
            Noted, not naming: SSFMPoolFree's 'mpool' names a block, not a pool; heap macro
            params (heapMemOut on Realloc / Free) now differ from the functions' InOut (D12).
+
+  _codec   IN PROGRESS. Done (one commit each): ssfstr (R4 cstr -> str; Cat dstStrInOut,
+           Cpy dstStrOut, ToCase / Tok strInOut), ssfdec (const table D14; strOut;
+           svalOutOpt / uvalOutOpt; octetsOut), ssfhex / ssfbase64 / ssfbase64url /
+           ssfutf8 (D16), ssfmatch (aStr / bStr -> str1 / str2, paramsSize), ssfgobj
+           (CStr dropped; numChildrenOut; member labelStr, D17), ssfjson (parser
+           indexInOut / startOut / endOut / jtOut; printers jsStrOut / jsStrSize / endOut /
+           commaInOutOpt, values str / bin / value, SSFJsonPrint ctxOpt and the
+           SSFJsonPrintFn_t typedef (jsStrOut, jsStrSize, start, endOut, ctx); doc print
+           buffer Direction in-out -> out). All -O2 .text / .rodata / .data identical
+           except ssfjson (94 assert __LINE__ constants from rewraps); build, doccheck,
+           linkcheck, namecheck clean per module.
+           Remaining: ssfubjson, ssfini, ssfuri, ssftlv, ssfasn1, ssfpem, ssfpkey, ssfx509.
+           Noted, not naming: the doc renamer (scratchpad ren.py sec()) now touches only
+           the signature block, parameter rows and backticked names, not examples; the
+           ssfstr / _struct passes predate that and were reviewed by diff. Comment-box
+           rulers are 99 columns. Unit-test prototypes (ssfbase64_ut.c) keep old names
+           until NM-05.

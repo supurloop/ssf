@@ -76,15 +76,15 @@ SSFPortTick_t SSFPortGetTick64(void)
 #endif /* _WIN32 */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if bufLen bytes of entropy were copied into buf, else false.                     */
+/* Returns true if bufLen bytes of entropy were copied into bufOut, else false.                  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFPortGetEntropy(uint8_t *buf, uint16_t bufLen)
+bool SSFPortGetEntropy(uint8_t *bufOut, uint16_t bufLen)
 {
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
 
 #ifdef _WIN32
     /* Windows: BCryptGenRandom returns 0 (STATUS_SUCCESS) on success. Requires bcrypt.lib. */
-    return BCryptGenRandom(NULL, buf, bufLen, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+    return BCryptGenRandom(NULL, bufOut, bufLen, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
 #else
     /* POSIX: read from /dev/urandom. */
     FILE *f = fopen("/dev/urandom", "rb");
@@ -104,7 +104,7 @@ bool SSFPortGetEntropy(uint8_t *buf, uint16_t bufLen)
         return false;
     }
     /* Yes, draw bufLen bytes from it. */
-    n = fread(buf, 1, (size_t)bufLen, f);
+    n = fread(bufOut, 1, (size_t)bufLen, f);
     fclose(f);
     return (n == (size_t)bufLen);
 #endif

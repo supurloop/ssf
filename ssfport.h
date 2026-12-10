@@ -619,8 +619,8 @@ void SSFPortAssert(const char *fileStr, unsigned int line);
 SSFPortTick_t SSFPortGetTick64(void);
 #endif /* _WIN32 */
 
-/* Returns true if bufLen bytes of entropy were copied into buf, else false */
-bool SSFPortGetEntropy(uint8_t *buf, uint16_t bufLen);
+/* Returns true if bufLen bytes of entropy were copied into bufOut, else false */
+bool SSFPortGetEntropy(uint8_t *bufOut, uint16_t bufLen);
 
 #include "ssf.h"
 #include "ssfoptions.h"

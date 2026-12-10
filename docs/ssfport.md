@@ -87,7 +87,7 @@ Required when `SSF_CONFIG_ENABLE_THREAD_SUPPORT` is `1`; see
 |-----------------|-------------|
 | [`void SSFPortAssert(file, line)`](#ssfportassert) | Assertion handler; never returns |
 | [`SSFPortTick_t SSFPortGetTick64()`](#ssfportgettick64) | Monotonic tick count |
-| [`bool SSFPortGetEntropy(buf, bufLen)`](#ssfportgetentropy) | Fill a buffer from a CSPRNG |
+| [`bool SSFPortGetEntropy(bufOut, bufLen)`](#ssfportgetentropy) | Fill a buffer from a CSPRNG |
 | [`void SSF_ASSERT(x)` / `void SSF_REQUIRE(x)` / `void SSF_ENSURE(x)` / `void SSF_ERROR()`](#ssf-assert) | Contract checks |
 | [`uint16_t htons(x)` / `uint16_t ntohs(x)`](#htons) | 16-bit byte order |
 | [`uint32_t htonl(x)` / `uint32_t ntohl(x)`](#htonl) | 32-bit byte order |
@@ -193,15 +193,15 @@ SSFPortTick_t elapsed = SSFPortGetTick64() - start;
 ### [↑](#functions) [`bool SSFPortGetEntropy()`](#functions)
 
 ```c
-bool SSFPortGetEntropy(uint8_t *buf, uint16_t bufLen);
+bool SSFPortGetEntropy(uint8_t *bufOut, uint16_t bufLen);
 ```
 
-Fills `buf` from the platform CSPRNG: `BCryptGenRandom` on Windows, `/dev/urandom` on POSIX.
+Fills `bufOut` from the platform CSPRNG: `BCryptGenRandom` on Windows, `/dev/urandom` on POSIX.
 Port it to a TRNG on embedded targets.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `buf` | out | `uint8_t *` | Output. Non-`NULL`. |
+| `bufOut` | out | `uint8_t *` | Output. Non-`NULL`. |
 | `bufLen` | in | `uint16_t` | Bytes wanted |
 
 **Returns:** `true` if `bufLen` bytes were written; `false` if no entropy is available.

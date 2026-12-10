@@ -64,9 +64,9 @@ void SSFPortAssert(const char *file, unsigned int line)
 }
 
 /* Fixed bytes: the count must not depend on the entropy source */
-bool SSFPortGetEntropy(uint8_t *buf, uint16_t bufLen)
+bool SSFPortGetEntropy(uint8_t *bufOut, uint16_t bufLen)
 {
-    while (bufLen--) *buf++ = (uint8_t)((bufLen * 37u) + 11u);
+    while (bufLen--) *bufOut++ = (uint8_t)((bufLen * 37u) + 11u);
     return true;
 }
 

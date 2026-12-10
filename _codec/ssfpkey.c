@@ -55,18 +55,18 @@
 #define _SSF_PKEY_MLDSA (SSF_MLDSA_ENABLE && (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1))
 
 /* OID value bytes */
-static const uint8_t _ssfPKeyOidRSA[] = { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01 };
-static const uint8_t _ssfPKeyOidEC[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01 };
-static const uint8_t _ssfPKeyOidEd25519[] = { 0x2B, 0x65, 0x70 };
+static const uint8_t _SSFPKeyOidRSA[] = { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01 };
+static const uint8_t _SSFPKeyOidEC[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01 };
+static const uint8_t _SSFPKeyOidEd25519[] = { 0x2B, 0x65, 0x70 };
 #if _SSF_PKEY_MLDSA
 /* id-ml-dsa-44 / 65 / 87 are this stem then 0x11 / 0x12 / 0x13 (RFC 9881 2) */
-static const uint8_t _ssfPKeyOidMLDSAStem[] = { 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03 };
+static const uint8_t _SSFPKeyOidMLDSAStem[] = { 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03 };
 #endif
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
-static const uint8_t _ssfPKeyOidP256[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07 };
+static const uint8_t _SSFPKeyOidP256[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07 };
 #endif
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
-static const uint8_t _ssfPKeyOidP384[] = { 0x2B, 0x81, 0x04, 0x00, 0x22 };
+static const uint8_t _SSFPKeyOidP384[] = { 0x2B, 0x81, 0x04, 0x00, 0x22 };
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
@@ -88,13 +88,13 @@ static SSFPKeyType_t _SSFPKeyCurveType(const uint8_t *oid, uint32_t oidLen)
     SSF_REQUIRE(oid != NULL);
 
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
-    if (_SSFPKeyOidIs(oid, oidLen, _ssfPKeyOidP256, sizeof(_ssfPKeyOidP256)))
+    if (_SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidP256, sizeof(_SSFPKeyOidP256)))
     {
         return SSF_PKEY_TYPE_P256;
     }
 #endif
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
-    if (_SSFPKeyOidIs(oid, oidLen, _ssfPKeyOidP384, sizeof(_ssfPKeyOidP384)))
+    if (_SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidP384, sizeof(_SSFPKeyOidP384)))
     {
         return SSF_PKEY_TYPE_P384;
     }
@@ -108,7 +108,7 @@ static SSFPKeyType_t _SSFPKeyCurveType(const uint8_t *oid, uint32_t oidLen)
 /* Decodes a SEC 1 ECPrivateKey (RFC 5915), setting priv and the derived and checked pub.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPKeyDecodeSEC1(const uint8_t *der, size_t derLen, SSFPKeyType_t wrapperTypeOpt,
-                               SSFPKey_t *key)
+                               SSFPKey_t *keyOut)
 {
     SSFASN1Cursor_t cur = { der, (uint32_t)derLen };
     SSFASN1Cursor_t seq;
@@ -130,7 +130,7 @@ static bool _SSFPKeyDecodeSEC1(const uint8_t *der, size_t derLen, SSFPKeyType_t 
     SSF_REQUIRE(der != NULL);
     SSF_REQUIRE((wrapperTypeOpt == SSF_PKEY_TYPE_NONE) || (wrapperTypeOpt == SSF_PKEY_TYPE_P256) ||
                 (wrapperTypeOpt == SSF_PKEY_TYPE_P384));
-    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(keyOut != NULL);
 
     if (derLen > 0xFFFFFFFFu) return false;
     if (!SSFASN1DecOpenConstructed(&cur, SSF_ASN1_TAG_SEQUENCE, &seq, &next)) return false;
@@ -168,40 +168,40 @@ static bool _SSFPKeyDecodeSEC1(const uint8_t *der, size_t derLen, SSFPKeyType_t 
     curve = ((type == SSF_PKEY_TYPE_P256) ? SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384);
     size = ((type == SSF_PKEY_TYPE_P256) ? 32u : 48u);
     if ((scalarLen == 0u) || (scalarLen > size)) return false;
-    memcpy(&key->priv[size - scalarLen], scalar, scalarLen);
-    key->privLen = size;
+    memcpy(&keyOut->priv[size - scalarLen], scalar, scalarLen);
+    keyOut->privLen = size;
 
     /* Derive the public key, which also checks 1 <= d <= n - 1 */
-    if (!SSFECDSAPubKeyFromPrivKey(curve, key->priv, size, key->pub, sizeof(key->pub),
-                                   &key->pubLen)) return false;
+    if (!SSFECDSAPubKeyFromPrivKey(curve, keyOut->priv, size, keyOut->pub, sizeof(keyOut->pub),
+                                   &keyOut->pubLen)) return false;
     /* Does a public key in the file differ from the derived one? */
-    if ((pub != NULL) && ((pubLen != key->pubLen) || (memcmp(pub, key->pub, pubLen) != 0)))
+    if ((pub != NULL) && ((pubLen != keyOut->pubLen) || (memcmp(pub, keyOut->pub, pubLen) != 0)))
     {
         return false;
     }
-    key->type = type;
+    keyOut->type = type;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Accepts a PKCS#1 RSAPrivateKey after full validation; the key points at der (zero copy).      */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFPKeyDecodePKCS1(const uint8_t *der, size_t derLen, SSFPKey_t *key)
+static bool _SSFPKeyDecodePKCS1(const uint8_t *der, size_t derLen, SSFPKey_t *keyOut)
 {
     SSF_REQUIRE(der != NULL);
-    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(keyOut != NULL);
 
 #if SSF_RSA_ANY_ENABLED == 0
     /* No RSA key size is built: an RSA key is refused, like a key on a compiled-out curve */
     (void)der;
     (void)derLen;
-    (void)key;
+    (void)keyOut;
     return false;
 #else
     if (!SSFRSAPrivKeyIsValid(der, derLen)) return false;
-    key->type = SSF_PKEY_TYPE_RSA;
-    key->rsaDer = der;
-    key->rsaDerLen = derLen;
+    keyOut->type = SSF_PKEY_TYPE_RSA;
+    keyOut->rsaDer = der;
+    keyOut->rsaDerLen = derLen;
     return true;
 #endif /* SSF_RSA_ANY_ENABLED */
 }
@@ -210,28 +210,28 @@ static bool _SSFPKeyDecodePKCS1(const uint8_t *der, size_t derLen, SSFPKey_t *ke
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true and the parameter set and expanded key size of an ML-DSA key type that is built. */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFPKeyMLDSASet(SSFPKeyType_t type, SSFMLDSAParam_t *pOut, size_t *skSizeOut)
+static bool _SSFPKeyMLDSASet(SSFPKeyType_t type, SSFMLDSAParam_t *paramOut, size_t *skSizeOut)
 {
-    SSF_REQUIRE(pOut != NULL);
+    SSF_REQUIRE(paramOut != NULL);
     SSF_REQUIRE(skSizeOut != NULL);
 
     switch (type)
     {
 #if SSF_MLDSA_CONFIG_ENABLE_44 == 1
     case SSF_PKEY_TYPE_MLDSA44:
-        *pOut = SSF_MLDSA_PARAM_44;
+        *paramOut = SSF_MLDSA_PARAM_44;
         *skSizeOut = SSF_MLDSA_44_SK_SIZE;
         return true;
 #endif
 #if SSF_MLDSA_CONFIG_ENABLE_65 == 1
     case SSF_PKEY_TYPE_MLDSA65:
-        *pOut = SSF_MLDSA_PARAM_65;
+        *paramOut = SSF_MLDSA_PARAM_65;
         *skSizeOut = SSF_MLDSA_65_SK_SIZE;
         return true;
 #endif
 #if SSF_MLDSA_CONFIG_ENABLE_87 == 1
     case SSF_PKEY_TYPE_MLDSA87:
-        *pOut = SSF_MLDSA_PARAM_87;
+        *paramOut = SSF_MLDSA_PARAM_87;
         *skSizeOut = SSF_MLDSA_87_SK_SIZE;
         return true;
 #endif
@@ -245,7 +245,7 @@ static bool _SSFPKeyMLDSASet(SSFPKeyType_t type, SSFMLDSAParam_t *pOut, size_t *
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static bool _SSFPKeyMLDSASetKey(SSFPKeyType_t type, const uint8_t *seedOpt, const uint8_t *skOpt,
-                                size_t skLen, SSFPKey_t *key)
+                                size_t skLen, SSFPKey_t *keyOut)
 {
     uint8_t expanded[SSF_MLDSA_MAX_SK_SIZE];
     SSFMLDSAParam_t p;
@@ -253,7 +253,7 @@ static bool _SSFPKeyMLDSASetKey(SSFPKeyType_t type, const uint8_t *seedOpt, cons
     bool ok;
 
     SSF_REQUIRE((seedOpt != NULL) || (skOpt != NULL));
-    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(keyOut != NULL);
 
     if (!_SSFPKeyMLDSASet(type, &p, &skSize)) return false;
     /* Is there a seed? */
@@ -265,9 +265,9 @@ static bool _SSFPKeyMLDSASetKey(SSFPKeyType_t type, const uint8_t *seedOpt, cons
               ((skLen == skSize) && SSFCryptCTMemEq(expanded, skOpt, skSize)));
         if (ok)
         {
-            memcpy(key->priv, seedOpt, SSF_MLDSA_SEED_SIZE);
-            key->privLen = SSF_MLDSA_SEED_SIZE;
-            memcpy(key->pub, &expanded[SSF_PKEY_MLDSA_TR_AT], SSF_PKEY_MLDSA_TR_SIZE);
+            memcpy(keyOut->priv, seedOpt, SSF_MLDSA_SEED_SIZE);
+            keyOut->privLen = SSF_MLDSA_SEED_SIZE;
+            memcpy(keyOut->pub, &expanded[SSF_PKEY_MLDSA_TR_AT], SSF_PKEY_MLDSA_TR_SIZE);
         }
         SSFCryptSecureZero(expanded, sizeof(expanded));
     }
@@ -277,15 +277,15 @@ static bool _SSFPKeyMLDSASetKey(SSFPKeyType_t type, const uint8_t *seedOpt, cons
         ok = SSFMLDSACheckSecretKey(p, skOpt, skLen);
         if (ok)
         {
-            key->mldsaSk = skOpt;
-            key->mldsaSkLen = skLen;
-            memcpy(key->pub, &skOpt[SSF_PKEY_MLDSA_TR_AT], SSF_PKEY_MLDSA_TR_SIZE);
+            keyOut->mldsaSk = skOpt;
+            keyOut->mldsaSkLen = skLen;
+            memcpy(keyOut->pub, &skOpt[SSF_PKEY_MLDSA_TR_AT], SSF_PKEY_MLDSA_TR_SIZE);
         }
     }
     if (ok)
     {
-        key->pubLen = SSF_PKEY_MLDSA_TR_SIZE;
-        key->type = type;
+        keyOut->pubLen = SSF_PKEY_MLDSA_TR_SIZE;
+        keyOut->type = type;
     }
     return ok;
 }
@@ -295,7 +295,7 @@ static bool _SSFPKeyMLDSASetKey(SSFPKeyType_t type, const uint8_t *seedOpt, cons
 /* 6); a seed and expanded key that disagree are refused.                                        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPKeyDecodeMLDSA(const uint8_t *inner, uint32_t innerLen, SSFPKeyType_t type,
-                                SSFPKey_t *key)
+                                SSFPKey_t *keyOut)
 {
     SSFASN1Cursor_t c = { inner, innerLen };
     SSFASN1Cursor_t both;
@@ -307,7 +307,7 @@ static bool _SSFPKeyDecodeMLDSA(const uint8_t *inner, uint32_t innerLen, SSFPKey
     uint16_t tag;
 
     SSF_REQUIRE(inner != NULL);
-    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(keyOut != NULL);
 
     if (!SSFASN1DecPeekTag(&c, &tag)) return false;
     /* Is it the seed form? */
@@ -334,14 +334,14 @@ static bool _SSFPKeyDecodeMLDSA(const uint8_t *inner, uint32_t innerLen, SSFPKey
     {
         return false;
     }
-    return _SSFPKeyMLDSASetKey(type, seed, sk, skLen, key);
+    return _SSFPKeyMLDSASetKey(type, seed, sk, skLen, keyOut);
 }
 #endif /* _SSF_PKEY_MLDSA */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Decodes PKCS#8 PrivateKeyInfo (v1) / OneAsymmetricKey (v2), RFC 5208 / RFC 5958.              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *key)
+static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *keyOut)
 {
     SSFASN1Cursor_t cur = { der, (uint32_t)derLen };
     SSFASN1Cursor_t seq;
@@ -363,7 +363,7 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     SSFPKeyType_t mldsaType = SSF_PKEY_TYPE_NONE;
 
     SSF_REQUIRE(der != NULL);
-    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(keyOut != NULL);
 
     if (derLen > 0xFFFFFFFFu) return false;
     if (!SSFASN1DecOpenConstructed(&cur, SSF_ASN1_TAG_SEQUENCE, &seq, &next)) return false;
@@ -375,18 +375,18 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     /* nothing                                                                            */
     if (!SSFASN1DecOpenConstructed(&seq, SSF_ASN1_TAG_SEQUENCE, &alg, &seq)) return false;
     if (!SSFASN1DecGetOIDRaw(&alg, &oid, &oidLen, &alg)) return false;
-    isRSA = _SSFPKeyOidIs(oid, oidLen, _ssfPKeyOidRSA, sizeof(_ssfPKeyOidRSA));
-    isEC = _SSFPKeyOidIs(oid, oidLen, _ssfPKeyOidEC, sizeof(_ssfPKeyOidEC));
-    isEd = _SSFPKeyOidIs(oid, oidLen, _ssfPKeyOidEd25519, sizeof(_ssfPKeyOidEd25519));
+    isRSA = _SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidRSA, sizeof(_SSFPKeyOidRSA));
+    isEC = _SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidEC, sizeof(_SSFPKeyOidEC));
+    isEd = _SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidEd25519, sizeof(_SSFPKeyOidEd25519));
     if ((isRSA) && (!SSFASN1DecGetNull(&alg, &alg))) return false;
     if ((isEC) && (!SSFASN1DecGetOIDRaw(&alg, &curveOid, &curveOidLen, &alg))) return false;
 #if _SSF_PKEY_MLDSA
     /* Is it one of the three ML-DSA OIDs? */
-    if ((oidLen == (sizeof(_ssfPKeyOidMLDSAStem) + 1u)) &&
-        (memcmp(oid, _ssfPKeyOidMLDSAStem, sizeof(_ssfPKeyOidMLDSAStem)) == 0))
+    if ((oidLen == (sizeof(_SSFPKeyOidMLDSAStem) + 1u)) &&
+        (memcmp(oid, _SSFPKeyOidMLDSAStem, sizeof(_SSFPKeyOidMLDSAStem)) == 0))
     {
         /* Yes, the last byte names the set */
-        uint8_t last = oid[sizeof(_ssfPKeyOidMLDSAStem)];
+        uint8_t last = oid[sizeof(_SSFPKeyOidMLDSAStem)];
 
         if (last == 0x11u) mldsaType = SSF_PKEY_TYPE_MLDSA44;
         else if (last == 0x12u) mldsaType = SSF_PKEY_TYPE_MLDSA65;
@@ -422,7 +422,7 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     {
         /* Yes, refuse a public key that cannot be checked without re-encoding it */
         if (pub != NULL) return false;
-        return _SSFPKeyDecodePKCS1(inner, innerLen, key);
+        return _SSFPKeyDecodePKCS1(inner, innerLen, keyOut);
     }
 #if _SSF_PKEY_MLDSA
     /* Is the key ML-DSA? */
@@ -430,7 +430,7 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     {
         /* Yes, refuse a public key, which only a key generation could check */
         if (pub != NULL) return false;
-        return _SSFPKeyDecodeMLDSA(inner, innerLen, mldsaType, key);
+        return _SSFPKeyDecodeMLDSA(inner, innerLen, mldsaType, keyOut);
     }
 #endif /* _SSF_PKEY_MLDSA */
     /* Is the key EC? */
@@ -439,7 +439,7 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
         /* Yes, decode the SEC 1 key under the wrapper's curve */
         SSFPKeyType_t type = _SSFPKeyCurveType(curveOid, curveOidLen);
         if (type == SSF_PKEY_TYPE_NONE) return false;
-        if (!_SSFPKeyDecodeSEC1(inner, innerLen, type, key)) return false;
+        if (!_SSFPKeyDecodeSEC1(inner, innerLen, type, keyOut)) return false;
     }
     else
     {
@@ -450,14 +450,14 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
 
         if ((!SSFASN1DecGetOctetString(&c, &seed, &seedLen, &c)) || (!SSFASN1DecIsEmpty(&c)) ||
             (seedLen != SSF_ED25519_SEED_SIZE)) return false;
-        memcpy(key->priv, seed, SSF_ED25519_SEED_SIZE);
-        key->privLen = SSF_ED25519_SEED_SIZE;
-        SSFEd25519PubKeyFromSeed(key->priv, key->pub);
-        key->pubLen = SSF_ED25519_PUB_KEY_SIZE;
-        key->type = SSF_PKEY_TYPE_ED25519;
+        memcpy(keyOut->priv, seed, SSF_ED25519_SEED_SIZE);
+        keyOut->privLen = SSF_ED25519_SEED_SIZE;
+        SSFEd25519PubKeyFromSeed(keyOut->priv, keyOut->pub);
+        keyOut->pubLen = SSF_ED25519_PUB_KEY_SIZE;
+        keyOut->type = SSF_PKEY_TYPE_ED25519;
     }
     /* Does a public key in the file differ from the derived one? */
-    if ((pub != NULL) && ((pubLen != key->pubLen) || (memcmp(pub, key->pub, pubLen) != 0)))
+    if ((pub != NULL) && ((pubLen != keyOut->pubLen) || (memcmp(pub, keyOut->pub, pubLen) != 0)))
     {
         return false;
     }
@@ -760,15 +760,15 @@ static const uint8_t *_SSFPKeyCurveOid(SSFPKeyType_t type, size_t *oidLenOut)
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
     if (type == SSF_PKEY_TYPE_P256)
     {
-        *oidLenOut = sizeof(_ssfPKeyOidP256);
-        return _ssfPKeyOidP256;
+        *oidLenOut = sizeof(_SSFPKeyOidP256);
+        return _SSFPKeyOidP256;
     }
 #endif
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
     if (type == SSF_PKEY_TYPE_P384)
     {
-        *oidLenOut = sizeof(_ssfPKeyOidP384);
-        return _ssfPKeyOidP384;
+        *oidLenOut = sizeof(_SSFPKeyOidP384);
+        return _SSFPKeyOidP384;
     }
 #endif
     (void)type;
@@ -837,7 +837,7 @@ static void _SSFPKeyWAlgContent(_SSFPKeyW_t *w, const SSFPKey_t *key)
     if (key->type == SSF_PKEY_TYPE_RSA)
     {
         /* Yes, rsaEncryption with NULL parameters (RFC 8017) */
-        _SSFPKeyWOID(w, _ssfPKeyOidRSA, sizeof(_ssfPKeyOidRSA));
+        _SSFPKeyWOID(w, _SSFPKeyOidRSA, sizeof(_SSFPKeyOidRSA));
         isOk = SSFASN1EncNull(_SSFPKeyWAt(w), _SSFPKeyWRoom(w), &n);
         _SSFPKeyWAdd(w, isOk, n);
     }
@@ -845,14 +845,14 @@ static void _SSFPKeyWAlgContent(_SSFPKeyW_t *w, const SSFPKey_t *key)
     else if (key->type == SSF_PKEY_TYPE_ED25519)
     {
         /* Yes, id-Ed25519 with parameters absent (RFC 8410) */
-        _SSFPKeyWOID(w, _ssfPKeyOidEd25519, sizeof(_ssfPKeyOidEd25519));
+        _SSFPKeyWOID(w, _SSFPKeyOidEd25519, sizeof(_SSFPKeyOidEd25519));
     }
     else
     {
         /* No, id-ecPublicKey with the named curve */
         oid = _SSFPKeyCurveOid(key->type, &oidLen);
         SSF_ASSERT(oid != NULL);
-        _SSFPKeyWOID(w, _ssfPKeyOidEC, sizeof(_ssfPKeyOidEC));
+        _SSFPKeyWOID(w, _SSFPKeyOidEC, sizeof(_SSFPKeyOidEC));
         _SSFPKeyWOID(w, oid, oidLen);
     }
 }
@@ -969,7 +969,7 @@ static bool _SSFPKeyIsApart(const void *a, size_t aLen, const void *b, size_t bL
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes key as DER in format; see ssfpkey.h.                                                  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derOpt,
+bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derOutOpt,
                       size_t derSize, size_t *derLenOut)
 {
     _SSFPKeyW_t w = { NULL, 0, 0 };
@@ -979,9 +979,9 @@ bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *der
     SSF_REQUIRE(derLenOut != NULL);
     SSF_REQUIRE((key->type > SSF_PKEY_TYPE_NONE) && (key->type < SSF_PKEY_TYPE_MAX));
     SSF_REQUIRE((format > SSF_PKEY_FORMAT_MIN) && (format < SSF_PKEY_FORMAT_MAX));
-    SSF_REQUIRE((derOpt == NULL) || _SSFPKeyIsApart(derOpt, derSize, key, sizeof(*key)));
-    SSF_REQUIRE((derOpt == NULL) || (key->type != SSF_PKEY_TYPE_RSA) ||
-                _SSFPKeyIsApart(derOpt, derSize, key->rsaDer, key->rsaDerLen));
+    SSF_REQUIRE((derOutOpt == NULL) || _SSFPKeyIsApart(derOutOpt, derSize, key, sizeof(*key)));
+    SSF_REQUIRE((derOutOpt == NULL) || (key->type != SSF_PKEY_TYPE_RSA) ||
+                _SSFPKeyIsApart(derOutOpt, derSize, key->rsaDer, key->rsaDerLen));
 
     /* Measure; a key with no encoding in this format needs 0 bytes */
     *derLenOut = 0;
@@ -992,15 +992,15 @@ bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *der
         *derLenOut = w.len;
     }
     /* Is this only a measure? */
-    if (derOpt == NULL) return isOk;
+    if (derOutOpt == NULL) return isOk;
     /* Is there no encoding, or not enough room for it? */
     if ((!isOk) || (derSize < w.len))
     {
         /* Yes, leave nothing behind */
-        if (derSize > 0u) SSFCryptSecureZero(derOpt, derSize);
+        if (derSize > 0u) SSFCryptSecureZero(derOutOpt, derSize);
         return false;
     }
-    w.buf = derOpt;
+    w.buf = derOutOpt;
     w.size = (uint32_t)SSF_MIN(derSize, (size_t)0xFFFFFFFFu);
     w.len = 0;
     _SSFPKeyWrite(&w, key, format);
@@ -1011,8 +1011,8 @@ bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *der
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes key as one PEM block; see ssfpkey.h.                                                  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derBuf,
-                      size_t derBufSize, char *pemOpt, size_t pemSize, size_t *pemLenOut)
+bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derBufOpt,
+                      size_t derBufSize, char *pemOutOpt, size_t pemSize, size_t *pemLenOut)
 {
     const char *label;
     size_t derLen = 0;
@@ -1022,14 +1022,14 @@ bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *der
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE(pemLenOut != NULL);
     SSF_REQUIRE((format > SSF_PKEY_FORMAT_MIN) && (format < SSF_PKEY_FORMAT_MAX));
-    SSF_REQUIRE((pemOpt == NULL) || (derBuf != NULL));
-    SSF_REQUIRE((pemOpt == NULL) || _SSFPKeyIsApart(pemOpt, pemSize, derBuf, derBufSize));
-    SSF_REQUIRE((pemOpt == NULL) || _SSFPKeyIsApart(pemOpt, pemSize, key, sizeof(*key)));
-    SSF_REQUIRE((pemOpt == NULL) || (key->type != SSF_PKEY_TYPE_RSA) ||
-                _SSFPKeyIsApart(pemOpt, pemSize, key->rsaDer, key->rsaDerLen));
-    SSF_REQUIRE(_SSFPKeyIsApart(derBuf, derBufSize, key, sizeof(*key)));
+    SSF_REQUIRE((pemOutOpt == NULL) || (derBufOpt != NULL));
+    SSF_REQUIRE((pemOutOpt == NULL) || _SSFPKeyIsApart(pemOutOpt, pemSize, derBufOpt, derBufSize));
+    SSF_REQUIRE((pemOutOpt == NULL) || _SSFPKeyIsApart(pemOutOpt, pemSize, key, sizeof(*key)));
+    SSF_REQUIRE((pemOutOpt == NULL) || (key->type != SSF_PKEY_TYPE_RSA) ||
+                _SSFPKeyIsApart(pemOutOpt, pemSize, key->rsaDer, key->rsaDerLen));
+    SSF_REQUIRE(_SSFPKeyIsApart(derBufOpt, derBufSize, key, sizeof(*key)));
     SSF_REQUIRE((key->type != SSF_PKEY_TYPE_RSA) ||
-                _SSFPKeyIsApart(derBuf, derBufSize, key->rsaDer, key->rsaDerLen));
+                _SSFPKeyIsApart(derBufOpt, derBufSize, key->rsaDer, key->rsaDerLen));
 
     /* The label goes with the format */
     if (format == SSF_PKEY_FORMAT_PKCS8) label = "PRIVATE KEY";
@@ -1041,24 +1041,24 @@ bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *der
     if (isOk) need = SSF_PEM_ENCODE_SIZE(strlen(label), derLen) - 1u;
     *pemLenOut = need;
     /* Is this only a measure? */
-    if (pemOpt == NULL)
+    if (pemOutOpt == NULL)
     {
-        if (derBuf != NULL) SSFCryptSecureZero(derBuf, derBufSize);
+        if (derBufOpt != NULL) SSFCryptSecureZero(derBufOpt, derBufSize);
         return isOk;
     }
-    /* Is there an encoding with room for it, the DER in derBuf and the PEM with its NUL? */
+    /* Is there an encoding with room for it, the DER in derBufOpt and the PEM with its NUL? */
     isOk = (isOk) && (pemSize > need) &&
-           SSFPKeyEncodeDER(key, format, derBuf, derBufSize, &derLen) &&
-           SSFPEMEncode(label, derBuf, derLen, pemOpt, pemSize, pemLenOut);
+           SSFPKeyEncodeDER(key, format, derBufOpt, derBufSize, &derLen) &&
+           SSFPEMEncode(label, derBufOpt, derLen, pemOutOpt, pemSize, pemLenOut);
     SSF_ASSERT((!isOk) || (*pemLenOut == need));
     *pemLenOut = need;
     /* The DER scratch holds the key: wipe it on every return */
-    if (derBufSize > 0u) SSFCryptSecureZero(derBuf, derBufSize);
+    if (derBufSize > 0u) SSFCryptSecureZero(derBufOpt, derBufSize);
     /* Did the encode fail? */
     if ((!isOk) && (pemSize > 0u))
     {
         /* Yes, leave nothing behind */
-        SSFCryptSecureZero(pemOpt, pemSize);
+        SSFCryptSecureZero(pemOutOpt, pemSize);
     }
     return isOk;
 }

@@ -112,14 +112,14 @@ bool SSFPKeyFromMLDSA(SSFPKeyType_t type, const uint8_t *key, size_t keyLen,
 /* Zeroes the whole key structure. */
 void SSFPKeyWipe(SSFPKey_t *key);
 
-/* Encodes key as DER in format, as OpenSSL writes it; derOpt NULL only measures. */
-bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derOpt,
+/* Encodes key as DER in format, as OpenSSL writes it; derOutOpt NULL only measures. */
+bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derOutOpt,
                       size_t derSize, size_t *derLenOut);
 
-/* Encodes key as one PEM block with a NUL, using derBuf as DER scratch (wiped); pemOpt NULL   */
-/* only measures, and derBuf may then be NULL.                                                 */
-bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derBuf,
-                      size_t derBufSize, char *pemOpt, size_t pemSize, size_t *pemLenOut);
+/* Encodes key as one PEM block with a NUL, using derBufOpt as DER scratch (wiped);           */
+/* pemOutOpt NULL only measures, and derBufOpt may then be NULL.                               */
+bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derBufOpt,
+                      size_t derBufSize, char *pemOutOpt, size_t pemSize, size_t *pemLenOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

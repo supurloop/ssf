@@ -117,8 +117,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFPKeyFromECPriv(type, priv, privLen, keyOut)`](#ssfpkeyfromecpriv) | Key from a P-256 / P-384 scalar |
 | [`bool SSFPKeyFromMLDSA(type, key, keyLen, keyOut)`](#ssfpkeyfrommldsa) | Key from an ML-DSA seed or expanded key |
 | [`void SSFPKeyWipe(key)`](#ssfpkeywipe) | Zero a key |
-| [`bool SSFPKeyEncodeDER(key, format, derOpt, derSize, derLenOut)`](#ssfpkeyencodeder) | Encode a key as DER |
-| [`bool SSFPKeyEncodePEM(key, format, derBuf, derBufSize, pemOpt, pemSize, pemLenOut)`](#ssfpkeyencodepem) | Encode a key as PEM |
+| [`bool SSFPKeyEncodeDER(key, format, derOutOpt, derSize, derLenOut)`](#ssfpkeyencodeder) | Encode a key as DER |
+| [`bool SSFPKeyEncodePEM(key, format, derBufOpt, derBufSize, pemOutOpt, pemSize, pemLenOut)`](#ssfpkeyencodepem) | Encode a key as PEM |
 
 ### Definitions
 
@@ -302,7 +302,7 @@ separately.
 ### [↑](#ssfpkey--private-key-codec) [`bool SSFPKeyEncodeDER()`](#functions)
 
 ```c
-bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derOpt,
+bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derOutOpt,
                       size_t derSize, size_t *derLenOut);
 ```
 
@@ -312,11 +312,11 @@ Encodes a key as DER in `format`.
 |-----------|-----------|------|-------------|
 | `key` | in | `const SSFPKey_t *` | Key, not `SSF_PKEY_TYPE_NONE`. Non-`NULL`. |
 | `format` | in | `SSFPKeyFormat_t` | `SSF_PKEY_FORMAT_PKCS8` (any key except ML-DSA), `_SEC1` (EC) or `_PKCS1` (RSA) |
-| `derOpt` | out | `uint8_t *` | DER, or `NULL` to measure. Must not overlap `*key` or the RSA DER. |
-| `derSize` | in | `size_t` | Size of `derOpt` |
+| `derOutOpt` | out | `uint8_t *` | DER, or `NULL` to measure. Must not overlap `*key` or the RSA DER. |
+| `derSize` | in | `size_t` | Size of `derOutOpt` |
 | `derLenOut` | out | `size_t *` | Length needed, set even on failure; 0 if `format` has no encoding for the key. Non-`NULL`. |
 
-**Returns:** `true` if written (or measured); `false` if `derOpt` is too small or `format` has
+**Returns:** `true` if written (or measured); `false` if `derOutOpt` is too small or `format` has
 no encoding for the key.
 
 ---
@@ -326,8 +326,8 @@ no encoding for the key.
 ### [↑](#ssfpkey--private-key-codec) [`bool SSFPKeyEncodePEM()`](#functions)
 
 ```c
-bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derBuf,
-                      size_t derBufSize, char *pemOpt, size_t pemSize, size_t *pemLenOut);
+bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derBufOpt,
+                      size_t derBufSize, char *pemOutOpt, size_t pemSize, size_t *pemLenOut);
 ```
 
 Encodes as [`SSFPKeyEncodeDER()`](#ssfpkeyencodeder), then as one PEM block with the format's
@@ -337,10 +337,10 @@ label ([`SSFPEMEncode()`](ssfpem.md)) and a NUL.
 |-----------|-----------|------|-------------|
 | `key` | in | `const SSFPKey_t *` | As for [`SSFPKeyEncodeDER()`](#ssfpkeyencodeder) |
 | `format` | in | `SSFPKeyFormat_t` | As for [`SSFPKeyEncodeDER()`](#ssfpkeyencodeder) |
-| `derBuf` | scratch | `uint8_t *` | Holds the DER; zeroed on every return. May be `NULL` only if `pemOpt` is. Must not overlap `pemOpt` or the key. |
-| `derBufSize` | in | `size_t` | Size of `derBuf`; must fit the DER |
-| `pemOpt` | out | `char *` | PEM and NUL, or `NULL` to measure. Must not overlap the key. |
-| `pemSize` | in | `size_t` | Size of `pemOpt` |
+| `derBufOpt` | scratch | `uint8_t *` | Holds the DER; zeroed on every return. May be `NULL` only if `pemOutOpt` is. Must not overlap `pemOutOpt` or the key. |
+| `derBufSize` | in | `size_t` | Size of `derBufOpt`; must fit the DER |
+| `pemOutOpt` | out | `char *` | PEM and NUL, or `NULL` to measure. Must not overlap the key. |
+| `pemSize` | in | `size_t` | Size of `pemOutOpt` |
 | `pemLenOut` | out | `size_t *` | Length needed without the NUL, set even on failure; 0 if no encoding. Non-`NULL`. |
 
 **Returns:** `true` if written (or measured); `false` if a buffer is too small or `format` has

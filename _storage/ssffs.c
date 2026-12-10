@@ -140,22 +140,22 @@ static bool _SSFFSIsKeyValid(const uint8_t *keyOpt, size_t keyLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets *outcomeOpt to outcome when outcomeOpt is not NULL.                                      */
+/* Sets *outcomeOutOpt to outcome when outcomeOutOpt is not NULL.                                */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSSetOutcome(SSFFSOutcome_t *outcomeOpt, SSFFSOutcome_t outcome)
+static void _SSFFSSetOutcome(SSFFSOutcome_t *outcomeOutOpt, SSFFSOutcome_t outcome)
 {
     SSF_REQUIRE((outcome > SSF_FS_OUTCOME_MIN) && (outcome < SSF_FS_OUTCOME_MAX));
 
-    if (outcomeOpt != NULL) *outcomeOpt = outcome;
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = outcome;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Stores v little endian at p.                                                                  */
+/* Stores v little endian at bufOut.                                                             */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSPutU16(uint8_t *p, uint16_t v)
+static void _SSFFSPutU16(uint8_t *bufOut, uint16_t v)
 {
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
+    bufOut[0] = (uint8_t)v;
+    bufOut[1] = (uint8_t)(v >> 8);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -180,50 +180,50 @@ static bool _SSFFSIsErased(const uint8_t *buf, size_t len)
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes hdr into the SSF_FS_HEADER_PROG_SIZE bytes programmed for a sector header (D73).      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSHeaderEncode(const SSFFSHeader_t *hdr, uint8_t *buf, size_t bufSize)
+static void _SSFFSHeaderEncode(const SSFFSHeader_t *hdr, uint8_t *bufOut, size_t bufSize)
 {
     SSF_REQUIRE(hdr != NULL);
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(bufSize >= SSF_FS_HEADER_PROG_SIZE);
 
-    memset(buf, 0, SSF_FS_HEADER_PROG_SIZE);
-    SSF_PUTU32LE(&buf[0], SSF_FS_HEADER_MAGIC);
-    buf[4] = hdr->version;
-    buf[5] = hdr->flags;
-    buf[6] = hdr->programUnit;
-    buf[7] = hdr->nameMaxLen;
-    SSF_PUTU32LE(&buf[8], hdr->sectorSize);
-    _SSFFSPutU16(&buf[12], hdr->sectorCount);
-    _SSFFSPutU16(&buf[14], hdr->sectorIndex);
-    SSF_PUTU32LE(&buf[16], hdr->generation);
-    SSF_PUTU32LE(&buf[20], hdr->eraseCount);
-    memcpy(&buf[24], hdr->kcv, SSF_FS_KCV_SIZE);
-    SSF_PUTU32LE(&buf[32], SSFCRC32(buf, 32u, SSF_CRC32_INITIAL));
+    memset(bufOut, 0, SSF_FS_HEADER_PROG_SIZE);
+    SSF_PUTU32LE(&bufOut[0], SSF_FS_HEADER_MAGIC);
+    bufOut[4] = hdr->version;
+    bufOut[5] = hdr->flags;
+    bufOut[6] = hdr->programUnit;
+    bufOut[7] = hdr->nameMaxLen;
+    SSF_PUTU32LE(&bufOut[8], hdr->sectorSize);
+    _SSFFSPutU16(&bufOut[12], hdr->sectorCount);
+    _SSFFSPutU16(&bufOut[14], hdr->sectorIndex);
+    SSF_PUTU32LE(&bufOut[16], hdr->generation);
+    SSF_PUTU32LE(&bufOut[20], hdr->eraseCount);
+    memcpy(&bufOut[24], hdr->kcv, SSF_FS_KCV_SIZE);
+    SSF_PUTU32LE(&bufOut[32], SSFCRC32(bufOut, 32u, SSF_CRC32_INITIAL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if buf holds a header with good magic and CRC, decoded to hdr; version, flags    */
 /* and geometry are returned as stored for the caller to judge.                                  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *hdr)
+static bool _SSFFSHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *hdrOut)
 {
     SSF_REQUIRE(buf != NULL);
     SSF_REQUIRE(bufLen >= SSF_FS_HEADER_SIZE);
-    SSF_REQUIRE(hdr != NULL);
+    SSF_REQUIRE(hdrOut != NULL);
 
     if (SSF_GETU32LE(&buf[0]) != SSF_FS_HEADER_MAGIC) return false;
     if (SSF_GETU32LE(&buf[32]) != SSFCRC32(buf, 32u, SSF_CRC32_INITIAL)) return false;
-    memset(hdr, 0, sizeof(SSFFSHeader_t));
-    hdr->version = buf[4];
-    hdr->flags = buf[5];
-    hdr->programUnit = buf[6];
-    hdr->nameMaxLen = buf[7];
-    hdr->sectorSize = SSF_GETU32LE(&buf[8]);
-    hdr->sectorCount = _SSFFSGetU16(&buf[12]);
-    hdr->sectorIndex = _SSFFSGetU16(&buf[14]);
-    hdr->generation = SSF_GETU32LE(&buf[16]);
-    hdr->eraseCount = SSF_GETU32LE(&buf[20]);
-    memcpy(hdr->kcv, &buf[24], SSF_FS_KCV_SIZE);
+    memset(hdrOut, 0, sizeof(SSFFSHeader_t));
+    hdrOut->version = buf[4];
+    hdrOut->flags = buf[5];
+    hdrOut->programUnit = buf[6];
+    hdrOut->nameMaxLen = buf[7];
+    hdrOut->sectorSize = SSF_GETU32LE(&buf[8]);
+    hdrOut->sectorCount = _SSFFSGetU16(&buf[12]);
+    hdrOut->sectorIndex = _SSFFSGetU16(&buf[14]);
+    hdrOut->generation = SSF_GETU32LE(&buf[16]);
+    hdrOut->eraseCount = SSF_GETU32LE(&buf[20]);
+    memcpy(hdrOut->kcv, &buf[24], SSF_FS_KCV_SIZE);
     return true;
 }
 
@@ -252,41 +252,41 @@ static bool _SSFFSIsSlotValid(const SSFFSSlot_t *slot)
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes slot into the SSF_FS_SLOT_PROG_SIZE bytes programmed for a slot (D74).                */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSSlotEncode(const SSFFSSlot_t *slot, uint8_t *buf, size_t bufSize)
+static void _SSFFSSlotEncode(const SSFFSSlot_t *slot, uint8_t *bufOut, size_t bufSize)
 {
     size_t nameLen;
 
     SSF_REQUIRE(slot != NULL);
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(bufSize >= SSF_FS_SLOT_PROG_SIZE);
     SSF_REQUIRE(_SSFFSIsSlotValid(slot));
 
-    memset(buf, 0, SSF_FS_SLOT_PROG_SIZE);
-    buf[0] = SSF_FS_SLOT_MAGIC;
-    buf[1] = slot->flags;
-    buf[2] = slot->extIndex;
-    buf[3] = slot->extCount;
-    SSF_PUTU32LE(&buf[4], slot->sequence);
-    _SSFFSPutU16(&buf[8], slot->offset);
-    _SSFFSPutU16(&buf[10], slot->length);
-    SSF_PUTU32LE(&buf[12], slot->extCRC);
-    SSF_PUTU32LE(&buf[16], slot->fileCRC);
+    memset(bufOut, 0, SSF_FS_SLOT_PROG_SIZE);
+    bufOut[0] = SSF_FS_SLOT_MAGIC;
+    bufOut[1] = slot->flags;
+    bufOut[2] = slot->extIndex;
+    bufOut[3] = slot->extCount;
+    SSF_PUTU32LE(&bufOut[4], slot->sequence);
+    _SSFFSPutU16(&bufOut[8], slot->offset);
+    _SSFFSPutU16(&bufOut[10], slot->length);
+    SSF_PUTU32LE(&bufOut[12], slot->extCRC);
+    SSF_PUTU32LE(&bufOut[16], slot->fileCRC);
     nameLen = strlen(slot->name);
-    memcpy(&buf[20], slot->name, nameLen);
-    SSF_PUTU32LE(&buf[35], SSFCRC32(buf, 35u, SSF_CRC32_INITIAL));
+    memcpy(&bufOut[20], slot->name, nameLen);
+    SSF_PUTU32LE(&bufOut[35], SSFCRC32(bufOut, 35u, SSF_CRC32_INITIAL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if buf holds a valid slot (magic, CRC and D74 field rules), decoded to slot.     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSSlotDecode(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slot)
+static bool _SSFFSSlotDecode(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slotOut)
 {
     size_t i;
     bool isEnd = false;
 
     SSF_REQUIRE(buf != NULL);
     SSF_REQUIRE(bufLen >= SSF_FS_SLOT_SIZE);
-    SSF_REQUIRE(slot != NULL);
+    SSF_REQUIRE(slotOut != NULL);
 
     if (buf[0] != SSF_FS_SLOT_MAGIC) return false;
     if (SSF_GETU32LE(&buf[35]) != SSFCRC32(buf, 35u, SSF_CRC32_INITIAL)) return false;
@@ -298,17 +298,17 @@ static bool _SSFFSSlotDecode(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slo
         else if (isEnd) return false;
     }
 
-    memset(slot, 0, sizeof(SSFFSSlot_t));
-    slot->flags = buf[1];
-    slot->extIndex = buf[2];
-    slot->extCount = buf[3];
-    slot->sequence = SSF_GETU32LE(&buf[4]);
-    slot->offset = _SSFFSGetU16(&buf[8]);
-    slot->length = _SSFFSGetU16(&buf[10]);
-    slot->extCRC = SSF_GETU32LE(&buf[12]);
-    slot->fileCRC = SSF_GETU32LE(&buf[16]);
-    memcpy(slot->name, &buf[20], SSF_FS_NAME_MAX_LEN);
-    return _SSFFSIsSlotValid(slot);
+    memset(slotOut, 0, sizeof(SSFFSSlot_t));
+    slotOut->flags = buf[1];
+    slotOut->extIndex = buf[2];
+    slotOut->extCount = buf[3];
+    slotOut->sequence = SSF_GETU32LE(&buf[4]);
+    slotOut->offset = _SSFFSGetU16(&buf[8]);
+    slotOut->length = _SSFFSGetU16(&buf[10]);
+    slotOut->extCRC = SSF_GETU32LE(&buf[12]);
+    slotOut->fileCRC = SSF_GETU32LE(&buf[16]);
+    memcpy(slotOut->name, &buf[20], SSF_FS_NAME_MAX_LEN);
+    return _SSFFSIsSlotValid(slotOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -362,25 +362,26 @@ static bool _SSFFSEraseVerify(void *ctx, uint16_t i)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if either header copy of sector i reads and decodes (copy 0 first, D96), copied  */
-/* to hdr; any format version. isReadErrOpt is set if a copy could not be read.                  */
+/* to hdrOut; any format version. isReadErrOutOpt is set if a copy could not be read.            */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSReadAnyHeader(void *ctx, uint16_t i, SSFFSHeader_t *hdr, bool *isReadErrOpt)
+static bool _SSFFSReadAnyHeader(void *ctx, uint16_t i, SSFFSHeader_t *hdrOut,
+                                bool *isReadErrOutOpt)
 {
     uint8_t buf[SSF_FS_HEADER_SIZE];
     uint8_t c;
 
-    SSF_REQUIRE(hdr != NULL);
+    SSF_REQUIRE(hdrOut != NULL);
 
-    if (isReadErrOpt != NULL) *isReadErrOpt = false;
+    if (isReadErrOutOpt != NULL) *isReadErrOutOpt = false;
     for (c = 0; c < 2u; c++)
     {
         if (SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(c), buf,
                              sizeof(buf)) == false)
         {
-            if (isReadErrOpt != NULL) *isReadErrOpt = true;
+            if (isReadErrOutOpt != NULL) *isReadErrOutOpt = true;
             continue;
         }
-        if (_SSFFSHeaderDecode(buf, sizeof(buf), hdr)) return true;
+        if (_SSFFSHeaderDecode(buf, sizeof(buf), hdrOut)) return true;
     }
     return false;
 }
@@ -388,10 +389,10 @@ static bool _SSFFSReadAnyHeader(void *ctx, uint16_t i, SSFFSHeader_t *hdr, bool 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if sector i reads as a valid header of this format version, copied to hdr.       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSReadHeader(void *ctx, uint16_t i, SSFFSHeader_t *hdr)
+static bool _SSFFSReadHeader(void *ctx, uint16_t i, SSFFSHeader_t *hdrOut)
 {
-    if (_SSFFSReadAnyHeader(ctx, i, hdr, NULL) == false) return false;
-    return (hdr->version == SSF_FS_FORMAT_VERSION);
+    if (_SSFFSReadAnyHeader(ctx, i, hdrOut, NULL) == false) return false;
+    return (hdrOut->version == SSF_FS_FORMAT_VERSION);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -449,20 +450,20 @@ static bool _SSFFSSectorHasFiles(void *ctx, uint16_t i, uint32_t oldGen)
 /* Derives the AES-256-SIV key and the key check value from the volume key (D17, D91):          */
 /* HKDF-SHA256, no salt, distinct info labels. Part of the on-flash format.                      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSDeriveKeys(const uint8_t *key, uint8_t *sivKeyOpt, uint8_t *kcv)
+static void _SSFFSDeriveKeys(const uint8_t *key, uint8_t *sivKeyOutOpt, uint8_t *kcvOut)
 {
     static const uint8_t sivInfo[] = "ssffs v1 siv";
     static const uint8_t kcvInfo[] = "ssffs v1 kcv";
 
-    SSF_REQUIRE((key != NULL) && (kcv != NULL));
+    SSF_REQUIRE((key != NULL) && (kcvOut != NULL));
 
-    if (sivKeyOpt != NULL)
+    if (sivKeyOutOpt != NULL)
     {
         SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, NULL, 0, key, SSF_FS_KEY_SIZE, sivInfo,
-                           sizeof(sivInfo) - 1u, sivKeyOpt, SSF_FS_SIV_KEY_SIZE));
+                           sizeof(sivInfo) - 1u, sivKeyOutOpt, SSF_FS_SIV_KEY_SIZE));
     }
     SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, NULL, 0, key, SSF_FS_KEY_SIZE, kcvInfo,
-                       sizeof(kcvInfo) - 1u, kcv, SSF_FS_KCV_SIZE));
+                       sizeof(kcvInfo) - 1u, kcvOut, SSF_FS_KCV_SIZE));
 }
 #endif /* SSF_FS_ENABLE_ENCRYPTION */
 
@@ -521,10 +522,10 @@ static void _SSFFSRequirePortGeometry(void *ctxOpt, uint16_t sectorCount)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the volume was formatted, else false with the reason in *outcomeOpt.          */
+/* Returns true if the volume was formatted, else false with the reason in *outcomeOutOpt.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
-                 SSFFSOutcome_t *outcomeOpt)
+                 SSFFSOutcome_t *outcomeOutOpt)
 {
     SSFFSHeader_t hdr;
     uint8_t kcv[SSF_FS_KCV_SIZE];
@@ -563,7 +564,7 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
     }
     if (maxGen == 0xfffffffful)
     {
-        _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_MISMATCH);
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_MISMATCH);
         return false;
     }
     newGen = maxGen + 1u;
@@ -578,7 +579,7 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
         if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, kcvOpt, false) ==
             false)
         {
-            _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_DEVICE);
+            _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
             return false;
         }
         empties++;
@@ -597,78 +598,79 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
             if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, kcvOpt, true) ==
                 false)
             {
-                _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_DEVICE);
+                _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
                 return false;
             }
             empties++;
         }
     }
-    _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_OK);
+    _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if slot k of sector i reads as a valid slot, decoded to slot.                    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSReadSlot(const SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSSlot_t *slot)
+static bool _SSFFSReadSlot(const SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSSlot_t *slotOut)
 {
     uint8_t buf[SSF_FS_SLOT_SIZE];
 
     SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(slot != NULL);
+    SSF_REQUIRE(slotOut != NULL);
 
     if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false)
     { return false; }
-    return _SSFFSSlotDecode(buf, sizeof(buf), slot);
+    return _SSFFSSlotDecode(buf, sizeof(buf), slotOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns crc continued over the length data bytes at offset in sector i, false if unreadable.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSCRCData(const SSFFSVol_t *vol, uint16_t i, uint32_t offset, uint32_t length,
-                          uint32_t *crc)
+                          uint32_t *crcInOut)
 {
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
     uint32_t done;
     size_t chunk;
 
     SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(crc != NULL);
+    SSF_REQUIRE(crcInOut != NULL);
 
     for (done = 0; done < length; done += (uint32_t)chunk)
     {
         chunk = SSF_MIN((size_t)(length - done), sizeof(work));
         if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + offset + done, work,
                              chunk) == false) return false;
-        *crc = SSFCRC32(work, (uint32_t)chunk, *crc);
+        *crcInOut = SSFCRC32(work, (uint32_t)chunk, *crcInOut);
     }
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Advances (*i, *k) to the next valid slot in a data sector; false when none remain.            */
-/* Start with *i = 0, *k = 0; after a true return, (*i, *k) locate slot.                         */
+/* Advances (*iInOut, *kInOut) to the next valid slot in a data sector; false when none remain.  */
+/* Start with *iInOut = 0, *kInOut = 0; after a true return, (*iInOut, *kInOut) locate slotOut.  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSNextSlot(const SSFFSVol_t *vol, uint16_t *i, uint16_t *k, bool *isFirst,
-                           SSFFSSlot_t *slot)
+static bool _SSFFSNextSlot(const SSFFSVol_t *vol, uint16_t *iInOut, uint16_t *kInOut,
+                           bool *isFirstInOut, SSFFSSlot_t *slotOut)
 {
     SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE((i != NULL) && (k != NULL) && (isFirst != NULL) && (slot != NULL));
+    SSF_REQUIRE((iInOut != NULL) && (kInOut != NULL) && (isFirstInOut != NULL) &&
+                (slotOut != NULL));
 
-    if (*isFirst) *isFirst = false;
-    else (*k)++;
-    while (*i < vol->sectorCount)
+    if (*isFirstInOut) *isFirstInOut = false;
+    else (*kInOut)++;
+    while (*iInOut < vol->sectorCount)
     {
-        if (vol->sector[*i].state == SSF_FS_SECTOR_DATA)
+        if (vol->sector[*iInOut].state == SSF_FS_SECTOR_DATA)
         {
-            while (*k < vol->sector[*i].slotCount)
+            while (*kInOut < vol->sector[*iInOut].slotCount)
             {
-                if (_SSFFSReadSlot(vol, *i, *k, slot)) return true;
-                (*k)++;
+                if (_SSFFSReadSlot(vol, *iInOut, *kInOut, slotOut)) return true;
+                (*kInOut)++;
             }
         }
-        (*i)++;
-        *k = 0;
+        (*iInOut)++;
+        *kInOut = 0;
     }
     return false;
 }
@@ -1311,10 +1313,10 @@ typedef struct
 /* Returns true if victim v (needs erase, or a data sector with slots) can be reclaimed (D88):   */
 /* its live records go to the data sector with the smallest room that holds them all, else to   */
 /* the empty sector with the lowest erase count, which becomes active if its room beats the     */
-/* active one's. *keyAfter receives _SSFFSKeyOf after the step.                                  */
+/* active one's. *keyAfterOut receives _SSFFSKeyOf after the step.                               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSStepPlan(const SSFFSSector_t *sector, uint16_t count, uint16_t active,
-                           uint16_t v, SSFFSStep_t *step, uint64_t *keyAfter)
+                           uint16_t v, SSFFSStep_t *stepOut, uint64_t *keyAfterOut)
 {
     uint32_t live = 0;
     int32_t room;
@@ -1324,12 +1326,12 @@ static bool _SSFFSStepPlan(const SSFFSSector_t *sector, uint16_t count, uint16_t
     uint16_t i;
     bool isDestEmpty = false;
 
-    SSF_REQUIRE((sector != NULL) && (step != NULL) && (keyAfter != NULL));
+    SSF_REQUIRE((sector != NULL) && (stepOut != NULL) && (keyAfterOut != NULL));
     SSF_REQUIRE(v < count);
 
-    step->victim = v;
-    step->dest = SSF_FS_NO_SECTOR;
-    step->active = active;
+    stepOut->victim = v;
+    stepOut->dest = SSF_FS_NO_SECTOR;
+    stepOut->active = active;
     empties = _SSFFSEmptiesOf(sector, count);
     if (sector[v].state == SSF_FS_SECTOR_DATA)
     {
@@ -1348,20 +1350,20 @@ static bool _SSFFSStepPlan(const SSFFSSector_t *sector, uint16_t count, uint16_t
             if ((i == v) || (sector[i].state != SSF_FS_SECTOR_DATA) ||
                 (sector[i].slotCount == 0)) continue;
             room = _SSFFSRoom(&sector[i]);
-            if ((room >= (int32_t)live) && ((step->dest == SSF_FS_NO_SECTOR) || (room < best)))
+            if ((room >= (int32_t)live) && ((stepOut->dest == SSF_FS_NO_SECTOR) || (room < best)))
             {
-                step->dest = i;
+                stepOut->dest = i;
                 best = room;
             }
         }
-        if (step->dest == SSF_FS_NO_SECTOR)
+        if (stepOut->dest == SSF_FS_NO_SECTOR)
         {
             for (i = 0; i < count; i++)
             {
                 if ((i == v) || (_SSFFSIsEmpty(&sector[i]) == false)) continue;
-                if (_SSFFSIsBetterEmpty(sector, i, step->dest)) step->dest = i;
+                if (_SSFFSIsBetterEmpty(sector, i, stepOut->dest)) stepOut->dest = i;
             }
-            if (step->dest == SSF_FS_NO_SECTOR) return false;
+            if (stepOut->dest == SSF_FS_NO_SECTOR) return false;
             isDestEmpty = true;
             best = (int32_t)SSF_FS_SECTOR_CAP;
             empties--;
@@ -1370,12 +1372,12 @@ static bool _SSFFSStepPlan(const SSFFSSector_t *sector, uint16_t count, uint16_t
 
     /* Active sector afterwards and its room */
     activeRoom = _SSFFSActiveRoom(sector, active);
-    if (active == v) step->active = (live > 0) ? step->dest : SSF_FS_NO_SECTOR;
+    if (active == v) stepOut->active = (live > 0) ? stepOut->dest : SSF_FS_NO_SECTOR;
     else if (isDestEmpty && (((int32_t)SSF_FS_SECTOR_CAP - (int32_t)live) > activeRoom))
-    { step->active = step->dest; }
-    if (step->active == SSF_FS_NO_SECTOR) activeRoom = -1;
-    else if (step->active == step->dest) activeRoom = best - (int32_t)live;
-    *keyAfter = _SSFFSKeyOf(empties, activeRoom);
+    { stepOut->active = stepOut->dest; }
+    if (stepOut->active == SSF_FS_NO_SECTOR) activeRoom = -1;
+    else if (stepOut->active == stepOut->dest) activeRoom = best - (int32_t)live;
+    *keyAfterOut = _SSFFSKeyOf(empties, activeRoom);
     return true;
 }
 
@@ -1385,7 +1387,7 @@ static bool _SSFFSStepPlan(const SSFFSSector_t *sector, uint16_t count, uint16_t
 /* free space), ties to lowest erase count.                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSChooseStep(const SSFFSSector_t *sector, uint16_t count, uint16_t active,
-                             SSFFSStep_t *step)
+                             SSFFSStep_t *stepOut)
 {
     SSFFSStep_t cand;
     uint64_t before;
@@ -1394,7 +1396,7 @@ static bool _SSFFSChooseStep(const SSFFSSector_t *sector, uint16_t count, uint16
     uint16_t best = SSF_FS_NO_SECTOR;
     uint16_t i;
 
-    SSF_REQUIRE((sector != NULL) && (step != NULL));
+    SSF_REQUIRE((sector != NULL) && (stepOut != NULL));
 
     for (i = 0; i < count; i++)
     {
@@ -1402,7 +1404,8 @@ static bool _SSFFSChooseStep(const SSFFSSector_t *sector, uint16_t count, uint16
         if ((best == SSF_FS_NO_SECTOR) || (sector[i].eraseCount < sector[best].eraseCount))
         { best = i; }
     }
-    if (best != SSF_FS_NO_SECTOR) return _SSFFSStepPlan(sector, count, active, best, step, &after);
+    if (best != SSF_FS_NO_SECTOR)
+    { return _SSFFSStepPlan(sector, count, active, best, stepOut, &after); }
 
     before = _SSFFSKeyOf(_SSFFSEmptiesOf(sector, count), _SSFFSActiveRoom(sector, active));
     for (i = 0; i < count; i++)
@@ -1416,7 +1419,7 @@ static bool _SSFFSChooseStep(const SSFFSSector_t *sector, uint16_t count, uint16
         {
             best = i;
             bestGain = after - before;
-            *step = cand;
+            *stepOut = cand;
         }
     }
     return (best != SSF_FS_NO_SECTOR);
@@ -1425,19 +1428,20 @@ static bool _SSFFSChooseStep(const SSFFSSector_t *sector, uint16_t count, uint16
 /* --------------------------------------------------------------------------------------------- */
 /* Applies step to a RAM model of the sector table (Stat's maxWriteBytes, D88).                  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSStepModel(SSFFSSector_t *sector, uint16_t *active, const SSFFSStep_t *step)
+static void _SSFFSStepModel(SSFFSSector_t *sectorInOut, uint16_t *activeOut,
+                            const SSFFSStep_t *step)
 {
     SSFFSSector_t *vic;
     SSFFSSector_t *dst;
     uint32_t live;
 
-    SSF_REQUIRE((sector != NULL) && (active != NULL) && (step != NULL));
+    SSF_REQUIRE((sectorInOut != NULL) && (activeOut != NULL) && (step != NULL));
 
-    vic = &sector[step->victim];
+    vic = &sectorInOut[step->victim];
     live = (vic->state == SSF_FS_SECTOR_DATA) ? vic->liveBytes : 0;
     if (live > 0)
     {
-        dst = &sector[step->dest];
+        dst = &sectorInOut[step->dest];
         if (_SSFFSIsEmpty(dst))
         {
             dst->state = SSF_FS_SECTOR_DATA;
@@ -1451,7 +1455,7 @@ static void _SSFFSStepModel(SSFFSSector_t *sector, uint16_t *active, const SSFFS
     vic->slotCount = 0;
     vic->dataBottom = SSF_FS_SECTOR_SIZE;
     vic->liveBytes = 0;
-    *active = step->active;
+    *activeOut = step->active;
 }
 
 /* Bound on the reclaim steps one write runs (and Stat's model runs) */
@@ -1484,7 +1488,7 @@ static uint16_t _SSFFSNextEmpty(const SSFFSVol_t *vol, const bool *used)
 /* if it does not fit.                                                                           */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFFSPlan(const SSFFSVol_t *vol, uint32_t len, bool isTomb, uint16_t keep,
-                          SSFFSPiece_t *pieces)
+                          SSFFSPiece_t *piecesOut)
 {
     bool used[SSF_FS_MAX_SECTORS];
     uint32_t rem = len;
@@ -1496,7 +1500,7 @@ static uint8_t _SSFFSPlan(const SSFFSVol_t *vol, uint32_t len, bool isTomb, uint
     uint8_t n = 0;
 
     SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(pieces != NULL);
+    SSF_REQUIRE(piecesOut != NULL);
 
     memset(used, 0, sizeof(used));
     empties = _SSFFSEmptiesOf(vol->sector, vol->sectorCount);
@@ -1509,15 +1513,15 @@ static uint8_t _SSFFSPlan(const SSFFSVol_t *vol, uint32_t len, bool isTomb, uint
               (int32_t)(isTomb ? SSF_FS_TOMB_REGION : SSF_FS_SLOT_REGION);
         if ((gap >= 0) && (SSF_FS_ROUND_UP_PU(rem) <= (uint32_t)gap))
         {
-            pieces[n].sector = i;
-            pieces[n].length = (uint16_t)rem;
+            piecesOut[n].sector = i;
+            piecesOut[n].length = (uint16_t)rem;
             n++;
             rem = 0;
         }
         else if ((isTomb == false) && (gap >= (int32_t)SSF_FS_MIN_EXTENT))
         {
-            pieces[n].sector = i;
-            pieces[n].length = (uint16_t)gap;
+            piecesOut[n].sector = i;
+            piecesOut[n].length = (uint16_t)gap;
             n++;
             rem -= (uint32_t)gap;
         }
@@ -1535,8 +1539,8 @@ static uint8_t _SSFFSPlan(const SSFFSVol_t *vol, uint32_t len, bool isTomb, uint
         if (n >= SSF_FS_MAX_EXTENTS) return 0;
         i = _SSFFSNextEmpty(vol, used);
         piece = SSF_MIN(rem, (uint32_t)SSF_FS_EXTENT_MAX_LEN);
-        pieces[n].sector = i;
-        pieces[n].length = (uint16_t)piece;
+        piecesOut[n].sector = i;
+        piecesOut[n].length = (uint16_t)piece;
         n++;
         rem -= piece;
         used[i] = true;
@@ -1546,9 +1550,9 @@ static uint8_t _SSFFSPlan(const SSFFSVol_t *vol, uint32_t len, bool isTomb, uint
 
     /* Tombstone allowance: two slots (D97) in the last sector used, or another non-reserve */
     /* empty sector */
-    i = pieces[n - 1u].sector;
+    i = piecesOut[n - 1u].sector;
     gap = _SSFFSIsEmpty(&vol->sector[i]) ? (int32_t)SSF_FS_SECTOR_CAP : _SSFFSRoom(&vol->sector[i]);
-    gap -= (int32_t)(SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU((uint32_t)pieces[n - 1u].length));
+    gap -= (int32_t)(SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU((uint32_t)piecesOut[n - 1u].length));
     if (gap >= (int32_t)SSF_FS_TOMB_REGION) return n;
     if ((usedEmpties + 2u) <= empties) return n;
     return 0;
@@ -1669,15 +1673,15 @@ static void _SSFFSSrcBegin(SSFFSSrc_t *src, const SSFFSVol_t *vol, const uint8_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes the next n stored bytes to out.                                                        */
+/* Writes the next n stored bytes to dataOut.                                                    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSSrcRead(SSFFSSrc_t *src, uint8_t *out, uint32_t n)
+static void _SSFFSSrcRead(SSFFSSrc_t *src, uint8_t *dataOut, uint32_t n)
 {
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     uint32_t k;
 #endif
 
-    SSF_REQUIRE((src != NULL) && (out != NULL));
+    SSF_REQUIRE((src != NULL) && (dataOut != NULL));
 
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     if (src->isEnc)
@@ -1685,20 +1689,20 @@ static void _SSFFSSrcRead(SSFFSSrc_t *src, uint8_t *out, uint32_t n)
         if (src->pos < SSF_FS_TAG_SIZE)
         {
             k = SSF_MIN(n, SSF_FS_TAG_SIZE - src->pos);
-            memcpy(out, &src->tag[src->pos], k);
+            memcpy(dataOut, &src->tag[src->pos], k);
             src->pos += k;
-            out += k;
+            dataOut += k;
             n -= k;
         }
         if (n > 0)
         {
-            SSFAESSIVCTRCrypt(&src->ctr, &src->data[src->pos - SSF_FS_TAG_SIZE], out, n);
+            SSFAESSIVCTRCrypt(&src->ctr, &src->data[src->pos - SSF_FS_TAG_SIZE], dataOut, n);
             src->pos += n;
         }
         return;
     }
 #endif
-    memcpy(out, &src->data[src->pos], n);
+    memcpy(dataOut, &src->data[src->pos], n);
     src->pos += n;
 }
 
@@ -1752,15 +1756,16 @@ static bool _SSFFSIsSlotErased(const SSFFSVol_t *vol, uint16_t i, uint16_t k)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if slot (and its len data bytes, padded with 0x00 to the program unit) were     */
 /* programmed and verified in the open sector i (_SSFFSOpenSector, called first so this frame is */
-/* not live under a header write, D108), slot first (D23); *loc receives its location. The space */
-/* is consumed in RAM before programming, so a failure never reuses it (D86), except a slot that */
-/* still reads fully erased: Mount would end the slot area there, so it is given back with its   */
+/* not live under a header write, D108), slot first (D23); *locOut receives its location. The    */
+/* space is consumed in RAM before programming, so a failure never reuses it (D86), except a     */
+/* slot that still reads fully erased: Mount would end the slot area there, so it is given back  */
+/* with its                                                                                      */
 /* (unwritten) data space. Bytes come from srcOpt, or verbatim from flash at srcAddr; plain     */
 /* srcOpt bytes are programmed straight from the caller's buffer up to the last whole unit, only */
 /* the padded tail through work (D110).                                                          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slot, SSFFSSrc_t *srcOpt,
-                              uint32_t srcAddr, SSFFSLoc_t *loc)
+static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOut,
+                              SSFFSSrc_t *srcOpt, uint32_t srcAddr, SSFFSLoc_t *locOut)
 {
     uint8_t buf[SSF_FS_SLOT_PROG_SIZE];
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
@@ -1772,47 +1777,49 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slot, SS
     uint32_t copy;
 
     SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE((slot != NULL) && (loc != NULL));
+    SSF_REQUIRE((slotInOut != NULL) && (locOut != NULL));
 
     sec = &vol->sector[i];
     SSF_REQUIRE(sec->state == SSF_FS_SECTOR_DATA);
-    padded = SSF_FS_ROUND_UP_PU((uint32_t)slot->length);
-    if ((slot->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0)
+    padded = SSF_FS_ROUND_UP_PU((uint32_t)slotInOut->length);
+    if ((slotInOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0)
     {
         sec->dataBottom -= padded;
-        slot->offset = (uint16_t)sec->dataBottom;
+        slotInOut->offset = (uint16_t)sec->dataBottom;
     }
-    loc->sector = i;
-    loc->slot = sec->slotCount;
+    locOut->sector = i;
+    locOut->slot = sec->slotCount;
     sec->slotCount++;
 
-    _SSFFSSlotEncode(slot, buf, sizeof(buf));
-    if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SLOT_OFFSET(i, loc->slot), buf, sizeof(buf)) == false)
+    _SSFFSSlotEncode(slotInOut, buf, sizeof(buf));
+    if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SLOT_OFFSET(i, locOut->slot), buf,
+                            sizeof(buf)) == false)
     {
-        if (_SSFFSIsSlotErased(vol, i, loc->slot))
+        if (_SSFFSIsSlotErased(vol, i, locOut->slot))
         {
             sec->slotCount--;
-            if ((slot->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) sec->dataBottom += padded;
+            if ((slotInOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) sec->dataBottom += padded;
         }
         return false;
     }
     if (srcOpt != NULL) plain = _SSFFSSrcPlain(srcOpt);
     if (plain != NULL)
     {
-        done = (uint32_t)slot->length - ((uint32_t)slot->length % SSF_FS_PROGRAM_UNIT);
-        if ((done > 0) && (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + slot->offset,
-                                               plain, done) == false)) return false;
+        done = (uint32_t)slotInOut->length - ((uint32_t)slotInOut->length % SSF_FS_PROGRAM_UNIT);
+        if ((done > 0) &&
+            (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + slotInOut->offset, plain,
+                                 done) == false)) return false;
         srcOpt->pos += done;
     }
     for (; done < padded; done += chunk)
     {
         chunk = SSF_MIN(padded - done, (uint32_t)sizeof(work));
-        copy = (done < slot->length) ? SSF_MIN(chunk, (uint32_t)slot->length - done) : 0;
+        copy = (done < slotInOut->length) ? SSF_MIN(chunk, (uint32_t)slotInOut->length - done) : 0;
         memset(work, 0, sizeof(work));
         if ((copy > 0) && (srcOpt != NULL)) _SSFFSSrcRead(srcOpt, work, copy);
         else if ((copy > 0) && (SSF_FS_PORT_READ(vol->ctx, srcAddr + done, work, copy) == false))
         { return false; }
-        if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + slot->offset + done, work,
+        if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + slotInOut->offset + done, work,
                                 chunk) == false) return false;
     }
     return true;
@@ -1821,12 +1828,12 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slot, SS
 /* --------------------------------------------------------------------------------------------- */
 /* Zeroes a buffer that may have held key stream or plaintext.                                   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSWipe(void *p, size_t n)
+static void _SSFFSWipe(void *bufOut, size_t n)
 {
 #if SSF_FS_ENABLE_ENCRYPTION == 1
-    SSFCryptSecureZero(p, n);
+    SSFCryptSecureZero(bufOut, n);
 #else
-    memset(p, 0, n);
+    memset(bufOut, 0, n);
 #endif
 }
 
@@ -1835,23 +1842,23 @@ static void _SSFFSWipe(void *p, size_t n)
 /* Computes the SIV tag of data with the name as the only associated data (D92).                 */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSTagOf(const SSFFSVol_t *vol, const char *nameStr, const uint8_t *data,
-                        size_t dataLen, uint8_t *tag)
+                        size_t dataLen, uint8_t *tagOut)
 {
     SSFAESSIVAD_t ad;
 
-    SSF_REQUIRE((vol != NULL) && (nameStr != NULL) && (tag != NULL));
+    SSF_REQUIRE((vol != NULL) && (nameStr != NULL) && (tagOut != NULL));
 
     ad.data = (const uint8_t *)nameStr;
     ad.dataLen = strlen(nameStr);
-    SSFAESSIVTag(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, data, dataLen, tag);
+    SSFAESSIVTag(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, data, dataLen, tagOut);
 }
 #endif /* SSF_FS_ENABLE_ENCRYPTION */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if stored bytes [off, off + n) of ver were read into out.                        */
+/* Returns true if stored bytes [off, off + n) of ver were read into dataOut.                    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSReadStored(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, uint32_t off,
-                             uint8_t *out, uint32_t n)
+                             uint8_t *dataOut, uint32_t n)
 {
     SSFFSSlot_t slot;
     uint32_t at = 0;
@@ -1859,7 +1866,7 @@ static bool _SSFFSReadStored(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, u
     uint32_t k;
     uint8_t x;
 
-    SSF_REQUIRE((vol != NULL) && (ver != NULL) && (out != NULL));
+    SSF_REQUIRE((vol != NULL) && (ver != NULL) && (dataOut != NULL));
 
     for (x = 0; (x < ver->extCount) && (n > 0); x++)
     {
@@ -1870,8 +1877,8 @@ static bool _SSFFSReadStored(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, u
             from = off - at;
             k = SSF_MIN(n, (uint32_t)slot.length - from);
             if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(ver->ext[x].sector) +
-                                 slot.offset + from, out, k) == false) return false;
-            out += k;
+                                 slot.offset + from, dataOut, k) == false) return false;
+            dataOut += k;
             off += k;
             n -= k;
         }
@@ -1881,13 +1888,13 @@ static bool _SSFFSReadStored(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, u
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads ver's plaintext into buf (at least its plaintext length): every extent CRC and the      */
+/* Reads ver's plaintext into bufOut (at least its plaintext length): every extent CRC and the   */
 /* whole-file CRC over the stored bytes (D85), then on encrypted volumes the SIV tag with the    */
 /* name (D20, D92), decrypting in place. Returns OK, CORRUPT (CRC or read) or AUTH_FAIL; buf is */
 /* zeroed on failure.                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameStr,
-                                        const SSFFSVersion_t *ver, uint8_t *buf)
+                                        const SSFFSVersion_t *ver, uint8_t *bufOut)
 {
     uint8_t tag[SSF_FS_TAG_SIZE];
     SSFFSSlot_t slot;
@@ -1905,7 +1912,7 @@ static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameS
 #endif
 
     SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE((nameStr != NULL) && (ver != NULL) && (buf != NULL));
+    SSF_REQUIRE((nameStr != NULL) && (ver != NULL) && (bufOut != NULL));
 
     if (vol->encrypted) skip = SSF_FS_TAG_SIZE;
     SSF_REQUIRE(ver->length >= skip);
@@ -1930,10 +1937,10 @@ static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameS
         }
         if (slot.length > k)
         {
-            if (SSF_FS_PORT_READ(vol->ctx, addr + k, &buf[at + k - skip], slot.length - k) ==
+            if (SSF_FS_PORT_READ(vol->ctx, addr + k, &bufOut[at + k - skip], slot.length - k) ==
                 false) { isOK = false; break; }
-            extCRC = SSFCRC32(&buf[at + k - skip], slot.length - k, extCRC);
-            fileCRC = SSFCRC32(&buf[at + k - skip], slot.length - k, fileCRC);
+            extCRC = SSFCRC32(&bufOut[at + k - skip], slot.length - k, extCRC);
+            fileCRC = SSFCRC32(&bufOut[at + k - skip], slot.length - k, fileCRC);
         }
         if (extCRC != slot.extCRC) isOK = false;
         expect = slot.fileCRC;
@@ -1941,7 +1948,7 @@ static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameS
     }
     if ((isOK == false) || (at != ver->length) || (fileCRC != expect))
     {
-        _SSFFSWipe(buf, ver->length - skip);
+        _SSFFSWipe(bufOut, ver->length - skip);
         return SSF_FS_OUTCOME_CORRUPT;
     }
 
@@ -1950,10 +1957,10 @@ static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameS
     {
         ad.data = (const uint8_t *)nameStr;
         ad.dataLen = strlen(nameStr);
-        if (SSFAESSIVDecrypt(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, buf, ver->length - skip,
-                             tag, buf, ver->length - skip) == false)
+        if (SSFAESSIVDecrypt(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, bufOut, ver->length - skip,
+                             tag, bufOut, ver->length - skip) == false)
         {
-            _SSFFSWipe(buf, ver->length - skip);
+            _SSFFSWipe(bufOut, ver->length - skip);
             return SSF_FS_OUTCOME_AUTH_FAIL;
         }
     }
@@ -2149,16 +2156,16 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies live record (slot k of victim v) verbatim to dest (D27, D89); *loc gets the copy.      */
+/* Copies live record (slot k of victim v) verbatim to dest (D27, D89); *locOut gets the copy.   */
 /* Returns OK, DEVICE (program failure), or CORRUPT if the source cannot be read.               */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, uint16_t dest,
-                                       SSFFSLoc_t *loc)
+                                       SSFFSLoc_t *locOut)
 {
     SSFFSSlot_t slot;
     uint32_t crc = SSF_CRC32_INITIAL;
 
-    SSF_REQUIRE((vol != NULL) && (loc != NULL));
+    SSF_REQUIRE((vol != NULL) && (locOut != NULL));
 
     /* Readable source first, so nothing is written for an unreadable one (D89) */
     if (_SSFFSReadSlot(vol, v, k, &slot) == false) return SSF_FS_OUTCOME_CORRUPT;
@@ -2169,7 +2176,7 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
     slot.flags = (uint8_t)((slot.flags & (uint8_t)~SSF_FS_SLOT_FLAG_GEN_MASK) |
                            ((slot.flags + SSF_FS_SLOT_FLAG_GEN_ONE) & SSF_FS_SLOT_FLAG_GEN_MASK));
     if ((_SSFFSOpenSector(vol, dest) == false) ||
-        (_SSFFSWriteExtent(vol, dest, &slot, NULL, SSF_FS_SECTOR_OFFSET(v) + slot.offset, loc) ==
+        (_SSFFSWriteExtent(vol, dest, &slot, NULL, SSF_FS_SECTOR_OFFSET(v) + slot.offset, locOut) ==
          false)) return SSF_FS_OUTCOME_DEVICE;
     _SSFFSMoveLive(vol, v, dest, SSF_FS_SLOT_REGION +
                    (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) ?
@@ -2376,16 +2383,16 @@ static SSFFSOutcome_t _SSFFSAppStep(SSFFSVol_t *vol, bool isDo)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Plans len stored bytes (_SSFFSPlan), running lazy reclaim steps until they fit (D29); a      */
-/* tombstone no step can make room for uses the reserve (D106). Returns OK with *n pieces,       */
+/* tombstone no step can make room for uses the reserve (D106). Returns OK with *nOut pieces,    */
 /* FULL, or DEVICE.                                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
-                                     SSFFSPiece_t *pieces, uint8_t *n)
+                                     SSFFSPiece_t *piecesOut, uint8_t *nOut)
 {
     SSFFSOutcome_t result;
     uint32_t steps;
 
-    SSF_REQUIRE((vol != NULL) && (pieces != NULL) && (n != NULL));
+    SSF_REQUIRE((vol != NULL) && (piecesOut != NULL) && (nOut != NULL));
 
     /* No empty sector, as after an interrupted reclaim: restore the reserve (DR08) before a  */
     /* write or tombstone uses any space (D101, D107: else a tombstone can land in a zero-live */
@@ -2401,8 +2408,8 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
 
     for (steps = 0; ; steps++)
     {
-        *n = _SSFFSPlan(vol, len, isTomb, 1u, pieces);
-        if (*n > 0) return SSF_FS_OUTCOME_OK;
+        *nOut = _SSFFSPlan(vol, len, isTomb, 1u, piecesOut);
+        if (*nOut > 0) return SSF_FS_OUTCOME_OK;
         if (steps >= SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)) break;
         result = _SSFFSSpaceStep(vol, true);
         if (result == SSF_FS_OUTCOME_UNCHANGED) break;
@@ -2413,8 +2420,8 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
     /* the removed file's space is dead (D106)                                                  */
     if (isTomb)
     {
-        *n = _SSFFSPlan(vol, len, true, 0u, pieces);
-        if (*n > 0) return SSF_FS_OUTCOME_OK;
+        *nOut = _SSFFSPlan(vol, len, true, 0u, piecesOut);
+        if (*nOut > 0) return SSF_FS_OUTCOME_OK;
     }
     return SSF_FS_OUTCOME_FULL;
 }
@@ -2433,10 +2440,10 @@ static void _SSFFSClearVol(SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the volume was mounted, else false with the reason in *outcomeOpt.            */
+/* Returns true if the volume was mounted, else false with the reason in *outcomeOutOpt.         */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
-                size_t keyLen, SSFFSOutcome_t *outcomeOpt)
+                size_t keyLen, SSFFSOutcome_t *outcomeOutOpt)
 {
     SSFFSOutcome_t outcome;
 
@@ -2463,13 +2470,13 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
     {
         /* No key material is left behind (D17) */
         _SSFFSClearVol(vol);
-        _SSFFSSetOutcome(outcomeOpt, outcome);
+        _SSFFSSetOutcome(outcomeOutOpt, outcome);
         return false;
     }
     _SSFFSMountLive(vol);
     SSF_FS_THREAD_SYNC_INIT(vol);
     vol->magic = SSF_FS_INIT_MAGIC;
-    _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_OK);
+    _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
     return true;
 }
 
@@ -2487,9 +2494,9 @@ void SSFFSUnmount(SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fills stat with the volume's space, file count and wear figures.                              */
+/* Fills statOut with the volume's space, file count and wear figures.                           */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSStatBody(SSFFSVol_t *vol, SSFFSStat_t *stat)
+static void _SSFFSStatBody(SSFFSVol_t *vol, SSFFSStat_t *statOut)
 {
     SSFFSSector_t model[SSF_FS_MAX_SECTORS];
     const SSFFSSector_t *sec;
@@ -2501,38 +2508,38 @@ static void _SSFFSStatBody(SSFFSVol_t *vol, SSFFSStat_t *stat)
     uint16_t i;
     uint16_t e;
 
-    memset(stat, 0, sizeof(SSFFSStat_t));
-    stat->minEraseCount = 0xfffffffful;
+    memset(statOut, 0, sizeof(SSFFSStat_t));
+    statOut->minEraseCount = 0xfffffffful;
     for (i = 0; i < vol->sectorCount; i++)
     {
         sec = &vol->sector[i];
-        if (sec->eraseCount < stat->minEraseCount) stat->minEraseCount = sec->eraseCount;
-        if (sec->eraseCount > stat->maxEraseCount) stat->maxEraseCount = sec->eraseCount;
+        if (sec->eraseCount < statOut->minEraseCount) statOut->minEraseCount = sec->eraseCount;
+        if (sec->eraseCount > statOut->maxEraseCount) statOut->maxEraseCount = sec->eraseCount;
         if (sec->state == SSF_FS_SECTOR_NEEDS_ERASE)
         {
-            stat->needsEraseSectors++;
-            stat->reclaimableBytes += SSF_FS_SECTOR_CAP;
+            statOut->needsEraseSectors++;
+            statOut->reclaimableBytes += SSF_FS_SECTOR_CAP;
         }
-        else if (sec->state == SSF_FS_SECTOR_EXCLUDED) stat->excludedSectors++;
+        else if (sec->state == SSF_FS_SECTOR_EXCLUDED) statOut->excludedSectors++;
         else if ((sec->state == SSF_FS_SECTOR_DATA) && (sec->slotCount > 0))
         {
             /* A closed sector's gap is only recovered by reclaim (D88) */
             used = SSF_FS_SECTOR_CAP;
             if (i == vol->activeSector) used -= (uint32_t)_SSFFSRoom(sec);
-            if (used > sec->liveBytes) stat->reclaimableBytes += used - sec->liveBytes;
+            if (used > sec->liveBytes) statOut->reclaimableBytes += used - sec->liveBytes;
         }
         model[i] = *sec;
     }
     for (e = 0; e < SSF_FS_MAX_FILES; e++)
-    { if (vol->entry[e].flags & SSF_FS_ENTRY_HAS_CURRENT) stat->fileCount++; }
-    stat->maxFiles = SSF_FS_MAX_FILES;
-    stat->encrypted = vol->encrypted;
-    stat->totalBytes = (size_t)(vol->sectorCount - 1u) * SSF_FS_SECTOR_CAP;
-    stat->freeBytes = _SSFFSFreeBytes(vol);
+    { if (vol->entry[e].flags & SSF_FS_ENTRY_HAS_CURRENT) statOut->fileCount++; }
+    statOut->maxFiles = SSF_FS_MAX_FILES;
+    statOut->encrypted = vol->encrypted;
+    statOut->totalBytes = (size_t)(vol->sectorCount - 1u) * SSF_FS_SECTOR_CAP;
+    statOut->freeBytes = _SSFFSFreeBytes(vol);
     if (vol->encrypted)
     {
-        stat->freeBytes = (stat->freeBytes > SSF_FS_TAG_SIZE) ?
-                          (stat->freeBytes - SSF_FS_TAG_SIZE) : 0;
+        statOut->freeBytes = (statOut->freeBytes > SSF_FS_TAG_SIZE) ?
+                          (statOut->freeBytes - SSF_FS_TAG_SIZE) : 0;
     }
 
     /* Largest file after the lazy reclaim a write would run: same choices on a RAM model (D88) */
@@ -2543,28 +2550,29 @@ static void _SSFFSStatBody(SSFFSVol_t *vol, SSFFSStat_t *stat)
     room = _SSFFSFreeOf(_SSFFSEmptiesOf(model, vol->sectorCount),
                         _SSFFSActiveRoom(model, active));
     if (vol->encrypted) room = (room > SSF_FS_TAG_SIZE) ? (room - SSF_FS_TAG_SIZE) : 0;
-    stat->maxWriteBytes = SSF_MIN(room, SSF_FS_MAX_FILE_SIZE);
+    statOut->maxWriteBytes = SSF_MIN(room, SSF_FS_MAX_FILE_SIZE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Locked entry point for SSFFSStat (D51, D52).                                                  */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *stat)
+void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *statOut)
 {
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
-    SSF_REQUIRE(stat != NULL);
+    SSF_REQUIRE(statOut != NULL);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    _SSFFSStatBody(vol, stat);
+    _SSFFSStatBody(vol, statOut);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the whole file was copied to buf, else false with the reason in *outcomeOpt.  */
+/* Returns true if the whole file was copied to bufOut, else false with the reason in            */
+/* *outcomeOutOpt.                                                                               */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *buf, size_t bufSize,
-                               size_t *readLen, SSFFSOutcome_t *outcomeOpt)
+static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut,
+                               size_t bufSize, size_t *readLenOut, SSFFSOutcome_t *outcomeOutOpt)
 {
     SSFFSEntry_t *ent;
     SSFFSOutcome_t result;
@@ -2575,7 +2583,7 @@ static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bu
     f = _SSFFSFind(vol, nameStr);
     if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_HAS_CURRENT) == 0))
     {
-        _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_NOT_FOUND);
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_NOT_FOUND);
         return false;
     }
     ent = &vol->entry[f];
@@ -2585,15 +2593,15 @@ static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bu
         if ((ent->current.length - skip) > bufSize)
         {
             /* Nothing copied; the caller can size its buffer (D46) */
-            *readLen = ent->current.length - skip;
-            _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_BUF_TOO_SMALL);
+            *readLenOut = ent->current.length - skip;
+            _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_BUF_TOO_SMALL);
             return false;
         }
-        result = _SSFFSReadVersion(vol, ent->name, &ent->current, buf);
+        result = _SSFFSReadVersion(vol, ent->name, &ent->current, bufOut);
         if (result == SSF_FS_OUTCOME_OK)
         {
-            *readLen = ent->current.length - skip;
-            _SSFFSSetOutcome(outcomeOpt, (ent->flags & SSF_FS_ENTRY_OLDER_VERSION) ?
+            *readLenOut = ent->current.length - skip;
+            _SSFFSSetOutcome(outcomeOutOpt, (ent->flags & SSF_FS_ENTRY_OLDER_VERSION) ?
                              SSF_FS_OUTCOME_OLDER_VERSION : SSF_FS_OUTCOME_OK);
             return true;
         }
@@ -2610,35 +2618,35 @@ static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bu
         ent->flags |= SSF_FS_ENTRY_OLDER_VERSION;
         _SSFFSAdjustLive(vol, &ent->current, true);
     }
-    _SSFFSSetOutcome(outcomeOpt, result);
+    _SSFFSSetOutcome(outcomeOutOpt, result);
     return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Locked entry point for SSFFSReadFile (D51, D52).                                              */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *buf, size_t bufSize,
-                   size_t *readLen, SSFFSOutcome_t *outcomeOpt)
+bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, size_t bufSize,
+                   size_t *readLenOut, SSFFSOutcome_t *outcomeOutOpt)
 {
     bool result;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
-    SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(readLen != NULL);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(readLenOut != NULL);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    result = _SSFFSReadFileBody(vol, nameStr, buf, bufSize, readLen, outcomeOpt);
+    result = _SSFFSReadFileBody(vol, nameStr, bufOut, bufSize, readLenOut, outcomeOutOpt);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the file now holds data, else false with the reason in *outcomeOpt.           */
+/* Returns true if the file now holds data, else false with the reason in *outcomeOutOpt.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data,
-                                size_t dataLen, SSFFSOutcome_t *outcomeOpt)
+                                size_t dataLen, SSFFSOutcome_t *outcomeOutOpt)
 {
     SSFFSPiece_t pieces[SSF_FS_MAX_EXTENTS];
     uint32_t extCRC[SSF_FS_MAX_EXTENTS];
@@ -2676,7 +2684,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     f = _SSFFSFind(vol, nameStr);
     if ((f >= 0) && _SSFFSIsSame(vol, &vol->entry[f], data, dataLen, tagOpt))
     {
-        _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_UNCHANGED);
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_UNCHANGED);
         return true;
     }
 
@@ -2695,13 +2703,13 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
             if (result == SSF_FS_OUTCOME_UNCHANGED) break;
             if (result != SSF_FS_OUTCOME_OK)
             {
-                _SSFFSSetOutcome(outcomeOpt, result);
+                _SSFFSSetOutcome(outcomeOutOpt, result);
                 return false;
             }
         }
         if (f < 0)
         {
-            _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_TOO_MANY_FILES);
+            _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_TOO_MANY_FILES);
             return false;
         }
         isNew = true;
@@ -2712,7 +2720,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     result = _SSFFSMakeRoom(vol, storedLen, false, pieces, &n);
     if (result != SSF_FS_OUTCOME_OK)
     {
-        _SSFFSSetOutcome(outcomeOpt, result);
+        _SSFFSSetOutcome(outcomeOutOpt, result);
         return false;
     }
 
@@ -2754,7 +2762,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
             (_SSFFSWriteExtent(vol, pieces[x].sector, &slot, &src, 0, &ver.ext[x]) == false))
         {
             _SSFFSSrcEnd(&src);
-            _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_DEVICE);
+            _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
             return false;
         }
     }
@@ -2779,7 +2787,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     ent->current = ver;
     ent->flags |= SSF_FS_ENTRY_HAS_CURRENT;
     _SSFFSAdjustLive(vol, &ent->current, true);
-    _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_OK);
+    _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
     return true;
 }
 
@@ -2787,7 +2795,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
 /* Locked entry point for SSFFSWriteFile (D51, D52).                                             */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, size_t dataLen,
-                    SSFFSOutcome_t *outcomeOpt)
+                    SSFFSOutcome_t *outcomeOutOpt)
 {
     bool result;
 
@@ -2798,27 +2806,28 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
     SSF_REQUIRE(dataLen <= SSF_FS_MAX_FILE_SIZE);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    result = _SSFFSWriteFileBody(vol, nameStr, data, dataLen, outcomeOpt);
+    result = _SSFFSWriteFileBody(vol, nameStr, data, dataLen, outcomeOutOpt);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with the file's length in *fileLen, else false with the reason in *outcomeOpt.   */
+/* Returns true with the file's length in *fileLenOut, else false with the reason in             */
+/* *outcomeOutOpt.                                                                               */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSSizeBody(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen,
-                           SSFFSOutcome_t *outcomeOpt)
+static bool _SSFFSSizeBody(SSFFSVol_t *vol, const char *nameStr, size_t *fileLenOut,
+                           SSFFSOutcome_t *outcomeOutOpt)
 {
     int16_t f;
 
     f = _SSFFSFind(vol, nameStr);
     if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_HAS_CURRENT) == 0))
     {
-        _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_NOT_FOUND);
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_NOT_FOUND);
         return false;
     }
-    *fileLen = (size_t)vol->entry[f].current.length - (vol->encrypted ? SSF_FS_TAG_SIZE : 0u);
-    _SSFFSSetOutcome(outcomeOpt, (vol->entry[f].flags & SSF_FS_ENTRY_OLDER_VERSION) ?
+    *fileLenOut = (size_t)vol->entry[f].current.length - (vol->encrypted ? SSF_FS_TAG_SIZE : 0u);
+    _SSFFSSetOutcome(outcomeOutOpt, (vol->entry[f].flags & SSF_FS_ENTRY_OLDER_VERSION) ?
                      SSF_FS_OUTCOME_OLDER_VERSION : SSF_FS_OUTCOME_OK);
     return true;
 }
@@ -2826,26 +2835,26 @@ static bool _SSFFSSizeBody(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen
 /* --------------------------------------------------------------------------------------------- */
 /* Locked entry point for SSFFSSize (D51, D52).                                                  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen,
-               SSFFSOutcome_t *outcomeOpt)
+bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLenOut,
+               SSFFSOutcome_t *outcomeOutOpt)
 {
     bool result;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
-    SSF_REQUIRE(fileLen != NULL);
+    SSF_REQUIRE(fileLenOut != NULL);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    result = _SSFFSSizeBody(vol, nameStr, fileLen, outcomeOpt);
+    result = _SSFFSSizeBody(vol, nameStr, fileLenOut, outcomeOutOpt);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the file no longer exists, else false with the reason in *outcomeOpt.         */
+/* Returns true if the file no longer exists, else false with the reason in *outcomeOutOpt.      */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOpt)
+static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOutOpt)
 {
     SSFFSPiece_t pieces[SSF_FS_MAX_EXTENTS];
     SSFFSSlot_t slot;
@@ -2860,7 +2869,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     f = _SSFFSFind(vol, nameStr);
     if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_HAS_CURRENT) == 0))
     {
-        _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_NOT_FOUND);
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_NOT_FOUND);
         return true;
     }
     ent = &vol->entry[f];
@@ -2868,7 +2877,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     result = _SSFFSMakeRoom(vol, 0, true, pieces, &n);
     if (result != SSF_FS_OUTCOME_OK)
     {
-        _SSFFSSetOutcome(outcomeOpt, result);
+        _SSFFSSetOutcome(outcomeOutOpt, result);
         return false;
     }
 
@@ -2883,7 +2892,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     if ((_SSFFSOpenSector(vol, pieces[0].sector) == false) ||
         (_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &loc) == false))
     {
-        _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_DEVICE);
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
         return false;
     }
 
@@ -2901,14 +2910,14 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     ent->tombSequence = slot.sequence;
     ent->tomb = loc;
     vol->sector[loc.sector].liveBytes += SSF_FS_TOMB_REGION;
-    _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_OK);
+    _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Locked entry point for SSFFSRemove (D51, D52).                                                */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOpt)
+bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOutOpt)
 {
     bool result;
 
@@ -2917,16 +2926,16 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOp
     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    result = _SSFFSRemoveBody(vol, nameStr, outcomeOpt);
+    result = _SSFFSRemoveBody(vol, nameStr, outcomeOutOpt);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with the name after nameStr in sorted order, else false at the end.              */
+/* Returns true with the name after nameStrInOut in sorted order, else false at the end.         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSListNextBody(SSFFSVol_t *vol, char *nameStr, size_t *fileLenOpt,
-                               SSFFSOutcome_t *outcomeOpt)
+static bool _SSFFSListNextBody(SSFFSVol_t *vol, char *nameStrInOut, size_t *fileLenOutOpt,
+                               SSFFSOutcome_t *outcomeOutOpt)
 {
     const SSFFSEntry_t *ent;
     int16_t next = -1;
@@ -2937,40 +2946,40 @@ static bool _SSFFSListNextBody(SSFFSVol_t *vol, char *nameStr, size_t *fileLenOp
     {
         ent = &vol->entry[e];
         if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) continue;
-        if (strcmp(ent->name, nameStr) <= 0) continue;
+        if (strcmp(ent->name, nameStrInOut) <= 0) continue;
         if ((next < 0) || (strcmp(ent->name, vol->entry[next].name) < 0)) next = (int16_t)e;
     }
     if (next < 0)
     {
-        _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_NOT_FOUND);
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_NOT_FOUND);
         return false;
     }
-    memcpy(nameStr, vol->entry[next].name, SSF_FS_NAME_MAX_LEN + 1u);
-    if (fileLenOpt != NULL)
+    memcpy(nameStrInOut, vol->entry[next].name, SSF_FS_NAME_MAX_LEN + 1u);
+    if (fileLenOutOpt != NULL)
     {
-        *fileLenOpt = (size_t)vol->entry[next].current.length -
+        *fileLenOutOpt = (size_t)vol->entry[next].current.length -
                       (vol->encrypted ? SSF_FS_TAG_SIZE : 0u);
     }
-    _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_OK);
+    _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Locked entry point for SSFFSListNext (D51, D52).                                              */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize, size_t *fileLenOpt,
-                   SSFFSOutcome_t *outcomeOpt)
+bool SSFFSListNext(SSFFSVol_t *vol, char *nameStrInOut, size_t nameStrSize, size_t *fileLenOutOpt,
+                   SSFFSOutcome_t *outcomeOutOpt)
 {
     bool result;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
-    SSF_REQUIRE(nameStr != NULL);
+    SSF_REQUIRE(nameStrInOut != NULL);
     SSF_REQUIRE(nameStrSize > SSF_FS_NAME_MAX_LEN);
-    SSF_REQUIRE((nameStr[0] == 0) || _SSFFSIsNameValid(nameStr));
+    SSF_REQUIRE((nameStrInOut[0] == 0) || _SSFFSIsNameValid(nameStrInOut));
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    result = _SSFFSListNextBody(vol, nameStr, fileLenOpt, outcomeOpt);
+    result = _SSFFSListNextBody(vol, nameStrInOut, fileLenOutOpt, outcomeOutOpt);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }
@@ -2978,7 +2987,7 @@ bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize, size_t *f
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true after at most one unit of reclaim work, else false with the reason.              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSReclaimBody(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt)
+static bool _SSFFSReclaimBody(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcomeOutOpt)
 {
     SSFFSOutcome_t result;
     bool isErasing;
@@ -2987,8 +2996,8 @@ static bool _SSFFSReclaimBody(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t
     isErasing = _SSFFSIsAnyErasing(vol);
     if (isErasing && SSF_FS_PORT_IS_BUSY(vol->ctx))
     {
-        if (moreWorkOpt != NULL) *moreWorkOpt = true;
-        _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_OK);
+        if (moreWorkOutOpt != NULL) *moreWorkOutOpt = true;
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
         return true;
     }
     result = isErasing ? _SSFFSFinishIdle(vol) : SSF_FS_OUTCOME_OK;
@@ -2999,20 +3008,20 @@ static bool _SSFFSReclaimBody(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t
         result = _SSFFSAppStep(vol, true);
         if (isErasing && (result == SSF_FS_OUTCOME_UNCHANGED)) result = SSF_FS_OUTCOME_OK;
     }
-    if (moreWorkOpt != NULL)
+    if (moreWorkOutOpt != NULL)
     {
-        *moreWorkOpt = (result != SSF_FS_OUTCOME_DEVICE) &&
+        *moreWorkOutOpt = (result != SSF_FS_OUTCOME_DEVICE) &&
                        (_SSFFSIsAnyErasing(vol) ||
                         (_SSFFSAppStep(vol, false) == SSF_FS_OUTCOME_OK));
     }
-    _SSFFSSetOutcome(outcomeOpt, result);
+    _SSFFSSetOutcome(outcomeOutOpt, result);
     return (result != SSF_FS_OUTCOME_DEVICE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Locked entry point for SSFFSReclaim (D51, D52).                                               */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt)
+bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcomeOutOpt)
 {
     bool result;
 
@@ -3020,7 +3029,7 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    result = _SSFFSReclaimBody(vol, moreWorkOpt, outcomeOpt);
+    result = _SSFFSReclaimBody(vol, moreWorkOutOpt, outcomeOutOpt);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }
@@ -3029,52 +3038,52 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt
 /* --------------------------------------------------------------------------------------------- */
 /* Test hooks for the on-flash record codecs.                                                    */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFFSHeaderEncodeForTest(const SSFFSHeader_t *hdr, uint8_t *buf, size_t bufSize)
+void _SSFFSHeaderEncodeForTest(const SSFFSHeader_t *hdr, uint8_t *bufOut, size_t bufSize)
 {
-    _SSFFSHeaderEncode(hdr, buf, bufSize);
+    _SSFFSHeaderEncode(hdr, bufOut, bufSize);
 }
 
-bool _SSFFSHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *hdr)
+bool _SSFFSHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *hdrOut)
 {
-    return _SSFFSHeaderDecode(buf, bufLen, hdr);
+    return _SSFFSHeaderDecode(buf, bufLen, hdrOut);
 }
 
-void _SSFFSSlotEncodeForTest(const SSFFSSlot_t *slot, uint8_t *buf, size_t bufSize)
+void _SSFFSSlotEncodeForTest(const SSFFSSlot_t *slot, uint8_t *bufOut, size_t bufSize)
 {
-    _SSFFSSlotEncode(slot, buf, bufSize);
+    _SSFFSSlotEncode(slot, bufOut, bufSize);
 }
 
-bool _SSFFSSlotDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slot)
+bool _SSFFSSlotDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slotOut)
 {
-    return _SSFFSSlotDecode(buf, bufLen, slot);
+    return _SSFFSSlotDecode(buf, bufLen, slotOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Test hooks for the reclaim step planner and chooser (D88).                                    */
 /* --------------------------------------------------------------------------------------------- */
 bool _SSFFSStepPlanForTest(const SSFFSSector_t *sector, uint16_t count, uint16_t active,
-                           uint16_t victim, uint16_t *dest, uint16_t *newActive)
+                           uint16_t victim, uint16_t *destOut, uint16_t *newActiveOut)
 {
     SSFFSStep_t step;
     uint64_t key;
 
-    SSF_REQUIRE((dest != NULL) && (newActive != NULL));
+    SSF_REQUIRE((destOut != NULL) && (newActiveOut != NULL));
 
     if (_SSFFSStepPlan(sector, count, active, victim, &step, &key) == false) return false;
-    *dest = step.dest;
-    *newActive = step.active;
+    *destOut = step.dest;
+    *newActiveOut = step.active;
     return true;
 }
 
 bool _SSFFSChooseStepForTest(const SSFFSSector_t *sector, uint16_t count, uint16_t active,
-                             uint16_t *victim)
+                             uint16_t *victimOut)
 {
     SSFFSStep_t step;
 
-    SSF_REQUIRE(victim != NULL);
+    SSF_REQUIRE(victimOut != NULL);
 
     if (_SSFFSChooseStep(sector, count, active, &step) == false) return false;
-    *victim = step.victim;
+    *victimOut = step.victim;
     return true;
 }
 /* --------------------------------------------------------------------------------------------- */

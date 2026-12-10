@@ -61,8 +61,8 @@ encryption; no heap.
 - **Power** may be removed at any time: `SSFFSUnmount()` writes nothing, and writes and
   removes are complete when they return. An erase a call started may still be running;
   Unmount does not wait for it, and Mount recovers a cut one like any interrupted reclaim.
-- **Errors:** calls return `bool`, and the reason through the optional `outcomeOpt`. `NULL`
-  pointers, an unmounted volume or an invalid name trap via `SSF_REQUIRE`.
+- **Errors:** calls return `bool`, and the reason through the optional `outcomeOutOpt`.
+  `NULL` pointers, an unmounted volume or an invalid name trap via `SSF_REQUIRE`.
 
   | Outcome | Returned by | Meaning |
   |---------|-------------|---------|
@@ -366,16 +366,16 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFFSFormat(ctxOpt, sectorCount, keyOpt, keyLen, outcomeOpt)`](#ssffsformat) | Create an empty volume |
-| [`bool SSFFSMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOpt)`](#ssffsmount) | Mount a volume |
+| [`bool SSFFSFormat(ctxOpt, sectorCount, keyOpt, keyLen, outcomeOutOpt)`](#ssffsformat) | Create an empty volume |
+| [`bool SSFFSMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOutOpt)`](#ssffsmount) | Mount a volume |
 | [`void SSFFSUnmount(vol)`](#ssffsunmount) | Unmount a volume |
-| [`void SSFFSStat(vol, stat)`](#ssffsstat) | Space, file count and wear figures |
-| [`bool SSFFSReadFile(vol, nameStr, buf, bufSize, readLen, outcomeOpt)`](#ssffsreadfile) | Read a whole file |
-| [`bool SSFFSWriteFile(vol, nameStr, data, dataLen, outcomeOpt)`](#ssffswritefile) | Create or atomically replace a file |
-| [`bool SSFFSSize(vol, nameStr, fileLen, outcomeOpt)`](#ssffssize) | Size of a file |
-| [`bool SSFFSRemove(vol, nameStr, outcomeOpt)`](#ssffsremove) | Delete a file |
-| [`bool SSFFSListNext(vol, nameStr, nameStrSize, fileLenOpt, outcomeOpt)`](#ssffslistnext) | Next file name in sorted order |
-| [`bool SSFFSReclaim(vol, moreWorkOpt, outcomeOpt)`](#ssffsreclaim) | One reclaim step |
+| [`void SSFFSStat(vol, statOut)`](#ssffsstat) | Space, file count and wear figures |
+| [`bool SSFFSReadFile(vol, nameStr, bufOut, bufSize, readLenOut, outcomeOutOpt)`](#ssffsreadfile) | Read a whole file |
+| [`bool SSFFSWriteFile(vol, nameStr, data, dataLen, outcomeOutOpt)`](#ssffswritefile) | Create or atomically replace a file |
+| [`bool SSFFSSize(vol, nameStr, fileLenOut, outcomeOutOpt)`](#ssffssize) | Size of a file |
+| [`bool SSFFSRemove(vol, nameStr, outcomeOutOpt)`](#ssffsremove) | Delete a file |
+| [`bool SSFFSListNext(vol, nameStrInOut, nameStrSize, fileLenOutOpt, outcomeOutOpt)`](#ssffslistnext) | Next file name in sorted order |
+| [`bool SSFFSReclaim(vol, moreWorkOutOpt, outcomeOutOpt)`](#ssffsreclaim) | One reclaim step |
 
 ### Definitions
 
@@ -399,7 +399,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ```c
 bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
-                 SSFFSOutcome_t *outcomeOpt);
+                 SSFFSOutcome_t *outcomeOutOpt);
 ```
 
 Creates an empty volume; mounts nothing. A cut leaves either the old volume or the new empty
@@ -414,7 +414,7 @@ erases them. A blank device reports erase counts `0`.
 | `sectorCount` | in | `uint16_t` | `SSF_FS_MIN_SECTORS` to `SSF_FS_MAX_SECTORS` |
 | `keyOpt` | in | `const uint8_t *` | `NULL` for no encryption, else the `SSF_FS_KEY_SIZE`-byte key |
 | `keyLen` | in | `size_t` | `0` with no key, else `SSF_FS_KEY_SIZE` |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK`); `false` with `DEVICE` (format again) or `MISMATCH`.
 
@@ -424,7 +424,7 @@ erases them. A blank device reports erase counts `0`.
 
 ```c
 bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
-                size_t keyLen, SSFFSOutcome_t *outcomeOpt);
+                size_t keyLen, SSFFSOutcome_t *outcomeOutOpt);
 ```
 
 Reads the volume and builds the RAM index; writes nothing. On failure `*vol` is zeroed and may
@@ -437,7 +437,7 @@ be mounted again.
 | `sectorCount` | in | `uint16_t` | The count given to `SSFFSFormat()` |
 | `keyOpt` | in | `const uint8_t *` | `NULL` for no encryption, else the format key |
 | `keyLen` | in | `size_t` | `0` with no key, else `SSF_FS_KEY_SIZE` |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK`); `false` with `NOT_FORMATTED`, `MISMATCH`, `KEY` or
 `TOO_MANY_FILES`.
@@ -472,10 +472,10 @@ void AppFSStop(SSFFSVol_t *vol)
 ### [↑](#functions) [`void SSFFSStat()`](#functions)
 
 ```c
-void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *stat);
+void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *statOut);
 ```
 
-Fills `*stat`:
+Fills `*statOut`:
 
 | Field | Description |
 |-------|-------------|
@@ -492,7 +492,7 @@ Fills `*stat`:
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSVol_t *` | Mounted volume |
-| `stat` | out | `SSFFSStat_t *` | Figures. Non-`NULL`. |
+| `statOut` | out | `SSFFSStat_t *` | Figures. Non-`NULL`. |
 
 **Returns:** nothing.
 
@@ -501,8 +501,8 @@ Fills `*stat`:
 ### [↑](#functions) [`bool SSFFSReadFile()`](#functions)
 
 ```c
-bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *buf, size_t bufSize,
-                   size_t *readLen, SSFFSOutcome_t *outcomeOpt);
+bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, size_t bufSize,
+                   size_t *readLenOut, SSFFSOutcome_t *outcomeOutOpt);
 ```
 
 Reads the whole file, checking every CRC (and the tag when encrypted). If the newest version is
@@ -512,10 +512,10 @@ bad, returns the previous one.
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSVol_t *` | Mounted volume |
 | `nameStr` | in | `const char *` | Valid file name |
-| `buf` | out | `uint8_t *` | File content; zeroed on `CORRUPT` and `AUTH_FAIL`. Non-`NULL`. |
-| `bufSize` | in | `size_t` | Size of `buf` |
-| `readLen` | out | `size_t *` | File size, also on `BUF_TOO_SMALL`. Non-`NULL`. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
+| `bufOut` | out | `uint8_t *` | File content; zeroed on `CORRUPT` and `AUTH_FAIL`. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `bufOut` |
+| `readLenOut` | out | `size_t *` | File size, also on `BUF_TOO_SMALL`. Non-`NULL`. |
+| `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK` or `OLDER_VERSION`); `false` with `NOT_FOUND`, `BUF_TOO_SMALL`,
 `CORRUPT` or `AUTH_FAIL`.
@@ -526,7 +526,7 @@ bad, returns the previous one.
 
 ```c
 bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, size_t dataLen,
-                    SSFFSOutcome_t *outcomeOpt);
+                    SSFFSOutcome_t *outcomeOutOpt);
 ```
 
 Creates or atomically replaces the file, reclaiming first if needed. Identical data writes
@@ -538,7 +538,7 @@ nothing, unless the file is in fallback. On `false` the file keeps its previous 
 | `nameStr` | in | `const char *` | Valid file name |
 | `data` | in | `const uint8_t *` | Content. Non-`NULL`, even when `dataLen` is `0`. |
 | `dataLen` | in | `size_t` | `0` to `SSF_FS_MAX_FILE_SIZE` |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK` or `UNCHANGED`); `false` with `FULL`, `TOO_MANY_FILES` or `DEVICE`.
 
@@ -547,8 +547,8 @@ nothing, unless the file is in fallback. On `false` the file keeps its previous 
 ### [↑](#functions) [`bool SSFFSSize()`](#functions)
 
 ```c
-bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen,
-               SSFFSOutcome_t *outcomeOpt);
+bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLenOut,
+               SSFFSOutcome_t *outcomeOutOpt);
 ```
 
 Gets the file size from the RAM index, without reading flash.
@@ -557,8 +557,8 @@ Gets the file size from the RAM index, without reading flash.
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSVol_t *` | Mounted volume |
 | `nameStr` | in | `const char *` | Valid file name |
-| `fileLen` | out | `size_t *` | Size of the version a read returns. Non-`NULL`. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
+| `fileLenOut` | out | `size_t *` | Size of the version a read returns. Non-`NULL`. |
+| `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK` or `OLDER_VERSION`); `false` with `NOT_FOUND`.
 
@@ -577,7 +577,7 @@ bool AppFSExists(SSFFSVol_t *vol, const char *nameStr)
 ### [↑](#functions) [`bool SSFFSRemove()`](#functions)
 
 ```c
-bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOpt);
+bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOutOpt);
 ```
 
 Deletes the file by writing a deletion record; reclaim recovers the space later. A full volume
@@ -587,7 +587,7 @@ does not stop a delete (the reserve sector is used if needed).
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSVol_t *` | Mounted volume |
 | `nameStr` | in | `const char *` | Valid file name |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK`, or `NOT_FOUND` with nothing written); `false` with `FULL` or
 `DEVICE`, and the file is still there.
@@ -605,20 +605,20 @@ bool AppFactoryReset(SSFFSVol_t *vol)
 ### [↑](#functions) [`bool SSFFSListNext()`](#functions)
 
 ```c
-bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize, size_t *fileLenOpt,
-                   SSFFSOutcome_t *outcomeOpt);
+bool SSFFSListNext(SSFFSVol_t *vol, char *nameStrInOut, size_t nameStrSize, size_t *fileLenOutOpt,
+                   SSFFSOutcome_t *outcomeOutOpt);
 ```
 
-Finds the file whose name follows `nameStr` in byte order; start with `""`. Files added or
+Finds the file whose name follows `nameStrInOut` in byte order; start with `""`. Files added or
 removed between calls never make the listing skip or repeat a file that stays.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSVol_t *` | Mounted volume |
-| `nameStr` | in-out | `char *` | In: `""` or the previous name. Out: the next name. Non-`NULL`. |
+| `nameStrInOut` | in-out | `char *` | In: `""` or the previous name. Out: the next name. Non-`NULL`. |
 | `nameStrSize` | in | `size_t` | At least `SSF_FS_NAME_MAX_LEN + 1` |
-| `fileLenOpt` | out | `size_t *` | File size. May be `NULL`. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
+| `fileLenOutOpt` | out | `size_t *` | File size. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK`); `false` with `NOT_FOUND` after the last file.
 
@@ -640,7 +640,7 @@ size_t AppFSUsed(SSFFSVol_t *vol)
 ### [↑](#functions) [`bool SSFFSReclaim()`](#functions)
 
 ```c
-bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt);
+bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcomeOutOpt);
 ```
 
 Runs one reclaim step: finishes erases the device has completed, then starts at most one
@@ -650,7 +650,7 @@ more erase and returns without waiting for it. While an erase is still running i
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSVol_t *` | Mounted volume |
-| `moreWorkOpt` | out | `bool *` | `true` if another call would do useful work. May be `NULL`. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
+| `moreWorkOutOpt` | out | `bool *` | `true` if another call would do useful work. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK`, or `UNCHANGED` with nothing to do); `false` with `DEVICE`.

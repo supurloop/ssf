@@ -226,35 +226,35 @@ typedef struct
 /* No call may be made from an interrupt handler (calls wait on flash programs).                 */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
-                 SSFFSOutcome_t *outcomeOpt);
+                 SSFFSOutcome_t *outcomeOutOpt);
 bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
-                size_t keyLen, SSFFSOutcome_t *outcomeOpt);
+                size_t keyLen, SSFFSOutcome_t *outcomeOutOpt);
 void SSFFSUnmount(SSFFSVol_t *vol);
-void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *stat);
-bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *buf, size_t bufSize,
-                   size_t *readLen, SSFFSOutcome_t *outcomeOpt);
+void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *statOut);
+bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, size_t bufSize,
+                   size_t *readLenOut, SSFFSOutcome_t *outcomeOutOpt);
 bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, size_t dataLen,
-                    SSFFSOutcome_t *outcomeOpt);
-bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen,
-               SSFFSOutcome_t *outcomeOpt);
-bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOpt);
-bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize, size_t *fileLenOpt,
-                   SSFFSOutcome_t *outcomeOpt);
-bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt);
+                    SSFFSOutcome_t *outcomeOutOpt);
+bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLenOut,
+               SSFFSOutcome_t *outcomeOutOpt);
+bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOutOpt);
+bool SSFFSListNext(SSFFSVol_t *vol, char *nameStrInOut, size_t nameStrSize, size_t *fileLenOutOpt,
+                   SSFFSOutcome_t *outcomeOutOpt);
+bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcomeOutOpt);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_FS_UNIT_TEST == 1
 void SSFFSUnitTest(void);
-void _SSFFSHeaderEncodeForTest(const SSFFSHeader_t *hdr, uint8_t *buf, size_t bufSize);
-bool _SSFFSHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *hdr);
-void _SSFFSSlotEncodeForTest(const SSFFSSlot_t *slot, uint8_t *buf, size_t bufSize);
-bool _SSFFSSlotDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slot);
+void _SSFFSHeaderEncodeForTest(const SSFFSHeader_t *hdr, uint8_t *bufOut, size_t bufSize);
+bool _SSFFSHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *hdrOut);
+void _SSFFSSlotEncodeForTest(const SSFFSSlot_t *slot, uint8_t *bufOut, size_t bufSize);
+bool _SSFFSSlotDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slotOut);
 bool _SSFFSStepPlanForTest(const SSFFSSector_t *sector, uint16_t count, uint16_t active,
-                           uint16_t victim, uint16_t *dest, uint16_t *newActive);
+                           uint16_t victim, uint16_t *destOut, uint16_t *newActiveOut);
 bool _SSFFSChooseStepForTest(const SSFFSSector_t *sector, uint16_t count, uint16_t active,
-                             uint16_t *victim);
+                             uint16_t *victimOut);
 bool _SSFFSCheckForTest(SSFFSVol_t *vol);
 #endif /* SSF_CONFIG_FS_UNIT_TEST */
 

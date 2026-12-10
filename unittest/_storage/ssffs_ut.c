@@ -1638,6 +1638,58 @@ static uint32_t _SSFFSUTDataAt(const SSFFSVol_t *vol, const char *nameStr)
 /* Unit tests the data bottom of a sector with a slot that does not decode (plan 27.2): Mount    */
 /* lowers it to the lowest programmed or unreadable byte of the gap, so no later write programs  */
 /* over the lost slot's data (DR01).                                                             */
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a CRC-valid slot whose data lies in the slot table, at its own slot (audit S06):   */
+/* Mount treats it as lost (no file, data bottom unchanged); Stat, writes and reclaim work.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountSlotOverlap(void)
+{
+    static const uint8_t head[4] = { 0x5au, 0x00u, 0x00u, 0x01u };
+    SSFFSVol_t vol;
+    SSFFSSlot_t slot;
+    SSFFSStat_t stat;
+    uint32_t bottom;
+    uint16_t i;
+    uint16_t k;
+    uint8_t j;
+
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+    i = _SSFFSUTEntry(&vol, "a")->current.ext[0].sector;
+    k = vol.sector[i].slotCount;
+    bottom = vol.sector[i].dataBottom;
+    SSFFSUnmount(&vol);
+
+    /* "x": newest sequence, 4 data bytes at its own slot position (they read 5a 00 00 01) */
+    memset(&slot, 0, sizeof(slot));
+    slot.name[0] = 'x';
+    slot.extCount = 1;
+    slot.sequence = 1000;
+    slot.length = sizeof(head);
+    slot.offset = (uint16_t)(SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION));
+    slot.extCRC = SSFCRC32(head, sizeof(head), SSF_CRC32_INITIAL);
+    slot.fileCRC = slot.extCRC;
+    _SSFFSSlotEncodeForTest(&slot, _SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_SIZE);
+    SSF_ASSERT(memcmp(_SSFFSUTSlotPtr(i, k), head, sizeof(head)) == 0);
+
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTCheckAbsent(&vol, "x");
+    SSF_ASSERT((vol.sector[i].slotCount == (k + 1u)) && (vol.sector[i].dataBottom <= bottom));
+    SSFFSStat(&vol, &stat);
+    _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+    for (j = 0; j < 40u; j++)
+    {
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 900, j, SSF_FS_OUTCOME_OK));
+        SSFFSStat(&vol, &stat);
+    }
+    SSF_ASSERT(_SSFFSCheckForTest(&vol));
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckAbsent(&vol, "x");
+    _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "b", 900, 39, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
 #define SSF_FS_UT_UNDER_SECTORS (4u)
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5749,6 +5801,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTMountLostSlot();
     _SSFFSUTMountExtentBounds();
     _SSFFSUTUnderstatedLive();
+    _SSFFSUTMountSlotOverlap();
 #endif
 #if SSF_FS_UT_SECTOR_4K && SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILE_12K
     _SSFFSUTMountCapacity();

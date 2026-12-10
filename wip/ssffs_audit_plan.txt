@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. Full suites only when asked. The ssffs test budget may rise if a
           test needs it. Every fix except A00 keeps the on-flash format. Step numbers never change;
           done steps are marked in place.
-Status  : A00 (0f992f2), A01 (18fd65e), A02 (e8e1382), A03 (9ca86c5), A04 done. Next step: A05.
+Status  : A00 (0f992f2), A01 (18fd65e), A02 (e8e1382), A03 (9ca86c5), A04 (815a014), A05 done. Next step: A06.
 
 Decisions (asked one at a time)
 -------------------------------
@@ -200,6 +200,14 @@ Steps
        and writes must not trap.
        Fix: MountLayout treats a slot whose data overlaps the slot table up to and
        including that slot as lost.
+       DONE 2026-12-10. Result:
+       - Test _SSFFSUTMountSlotOverlap: "x" (newest sequence) with 4 data bytes at its own
+         slot position and a matching extent CRC. Old code: "x" indexed. Fixed: "x" absent,
+         slot count still covers it, Stat, 40 writes of "b" (reclaims), check, remount OK.
+       - Fix: _SSFFSIsDataPlaced in MountLayout and _SSFFSReadSlot, so every pass agrees
+         the slot is lost. D74 (fs_plan.txt) amended.
+       - ssffs-p1 9.5 s, ASan + UBSan clean; namecheck ssffs clean. Not run: main binary,
+         cross.
   A06  S02: transient read failures during Mount and tombstone release (MEDIUM).
        Per AD01 (contract only): no test, no code. The doc text lands with A09; the audit
        marks S02 "ADDRESSED BY CONTRACT", not FIXED.

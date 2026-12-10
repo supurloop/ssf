@@ -17,7 +17,7 @@ Method     : Whole-file read of ssffs.c, then a probe program for each candidate
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept in the repo): probe1 (S01), probe6 (S02), probe7
              (S02 tombstone), probe4 (S03), probe5 (S04), probe8 (S05), probe23 (S06, S07).
-Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S03, S04, S05, S07 FIXED.
+Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S03..S07 FIXED.
 
 Summary
 -------
@@ -37,7 +37,7 @@ Summary
                                 its destination (asserts in _SSFFSSlotEncode)
   S05  low     reclaim          FIXED. Relocation copy is not checked against the extent CRC: one
                                 flipped read bit loses the file, write reports OK
-  S06  low     robustness       Crafted slot whose data overlaps the slot table: negative
+  S06  low     robustness       FIXED. Crafted slot whose data overlaps the slot table: negative
                                 active room, SSF_REQUIRE in _SSFFSKeyOf on Stat
   S07  low     sequence         FIXED. Sequence saturates at 0xFFFFFFFF; later writes are lost at
                                 remount. D24's "never wraps" bound fails for allowed configs
@@ -191,7 +191,7 @@ S05. Relocation does not check the copied bytes against the extent CRC      LOW 
              first data byte): old code, read 1 (the copy pass) loses the file with the
              write reporting OK; fixed, the write is OK or DEVICE and the file survives.
 
-S06. Crafted slot overlapping the slot table: SSF_REQUIRE on Stat                 LOW PROVED
+S06. Crafted slot overlapping the slot table: SSF_REQUIRE on Stat           LOW PROVED FIXED
     Where  : _SSFFSMountLayout 831-858; _SSFFSActiveRoom 1240-1247; _SSFFSKeyOf 1271
     Defect : _SSFFSIsSlotValid only bounds offset to [header region, sector end). A
              CRC-valid slot whose data offset lies inside the slot table lowers dataBottom
@@ -205,6 +205,12 @@ S06. Crafted slot overlapping the slot table: SSF_REQUIRE on Stat               
              ssffs.c:1271".
     Fix    : In MountLayout treat a slot whose data overlaps [header region, end of slot k]
              as lost (isLost), or clamp _SSFFSRoom at 0 in _SSFFSActiveRoom.
+    Fixed  : 2026-12-10 (plan A05). _SSFFSIsDataPlaced: a file slot at position k is valid only
+             if its data starts at or above the end of slot k. Both MountLayout (lost slot)
+             and _SSFFSReadSlot (so no index pass uses it) apply it. D74 amended. Test
+             _SSFFSUTMountSlotOverlap (probe23 2, with a matching data CRC so the slot would
+             index): old code indexes "x"; fixed, "x" is absent, Stat, 40 writes, reclaim and
+             remount work.
 
 S07. Sequence saturation silently loses writes; D24's bound is config-dependent LOW PROVED FIXED
     Where  : _SSFFSMountLayout 852-856, 869; WriteFile 2747-2748; Remove 2889-2890; D24

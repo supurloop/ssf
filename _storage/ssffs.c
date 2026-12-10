@@ -618,6 +618,19 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the data of slot (at slot position k) lies above the slot table through k:    */
+/* data is always placed below the data bottom, above every slot before it (S06). Tombstones    */
+/* have no data.                                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsDataPlaced(const SSFFSSlot_t *slot, uint16_t k)
+{
+    SSF_REQUIRE(slot != NULL);
+
+    return (slot->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+           (slot->offset >= (SSF_FS_HEADER_REGION + (((uint32_t)k + 1u) * SSF_FS_SLOT_REGION)));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if slot k of sector i reads as a valid slot, decoded to slot.                    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSReadSlot(const SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSSlot_t *slotOut)
@@ -629,7 +642,7 @@ static bool _SSFFSReadSlot(const SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSS
 
     if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false)
     { return false; }
-    return _SSFFSSlotDecode(buf, sizeof(buf), slotOut);
+    return _SSFFSSlotDecode(buf, sizeof(buf), slotOut) && _SSFFSIsDataPlaced(slotOut, k);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -852,8 +865,10 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             if (isBodyRead && isStatusRead && _SSFFSIsErased(body, sizeof(body)) &&
                 _SSFFSIsErased(status, sizeof(status))) break;
 
-            /* A torn or decayed slot is skipped; its position is never reused */
-            if ((isBodyRead == false) || (_SSFFSSlotDecode(body, sizeof(body), &slot) == false))
+            /* A torn or decayed slot, or one whose data lies in the slot table, is skipped; its */
+            /* position is never reused                                                          */
+            if ((isBodyRead == false) || (_SSFFSSlotDecode(body, sizeof(body), &slot) == false) ||
+                (_SSFFSIsDataPlaced(&slot, k) == false))
             {
                 isLost = true;
                 continue;

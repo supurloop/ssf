@@ -2179,6 +2179,10 @@ D74  Slot layout (byte offsets; little endian).
      16, whole-file CRC 20, name 24, slot CRC 39 (over bytes 0..38), padding from 43. Slot
      size 44 / 46 / 48 / 56 / 64 at P = 1 / 2 / 4 / 8 / 16. Format version stays 1 (never
      shipped).
+     Amended 2026-12-10 (ssffs_audit S06, plan A05): a non-tombstone slot at position k is
+     also invalid (lost, like a torn slot) unless its data offset >= the end of slot k's
+     region (header region + (k + 1) x slot region); data is always placed below every
+     earlier slot, so only a crafted or corrupt slot fails this.
 
 D75  Format order and interruption.
      APPROVED 2026-12-04: (a), file-free sectors first.

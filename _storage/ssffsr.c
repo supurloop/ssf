@@ -147,7 +147,8 @@ static void _SSFFSRHeaderEncode(const SSFFSRHeader_t *hdr, uint8_t *bufOut, size
     }
     memcpy(&bufOut[68], hdr->kcv, SSF_FSR_KCV_SIZE);
     memcpy(&bufOut[76], hdr->salt, SSF_FSR_SALT_SIZE);
-    SSF_PUTU32LE(&bufOut[92], SSFCRC32(bufOut, 92u, SSF_CRC32_INITIAL));
+    _SSFFSRPutU64(&bufOut[92], hdr->nonce);
+    SSF_PUTU32LE(&bufOut[100], SSFCRC32(bufOut, 100u, SSF_CRC32_INITIAL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -164,7 +165,7 @@ static bool _SSFFSRHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSRHeader_
 
     memset(hdrOut, 0, sizeof(SSFFSRHeader_t));
     if (SSF_GETU32LE(&buf[0]) != SSF_FSR_HEADER_MAGIC) return false;
-    if (SSF_GETU32LE(&buf[92]) != SSFCRC32(buf, 92u, SSF_CRC32_INITIAL)) return false;
+    if (SSF_GETU32LE(&buf[100]) != SSFCRC32(buf, 100u, SSF_CRC32_INITIAL)) return false;
     hdrOut->version = buf[4];
     hdrOut->flags = buf[5];
     hdrOut->programUnit = buf[6];
@@ -180,6 +181,7 @@ static bool _SSFFSRHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSRHeader_
     }
     memcpy(hdrOut->kcv, &buf[68], SSF_FSR_KCV_SIZE);
     memcpy(hdrOut->salt, &buf[76], SSF_FSR_SALT_SIZE);
+    hdrOut->nonce = _SSFFSRGetU64(&buf[92]);
     return true;
 }
 
@@ -349,56 +351,61 @@ static void _SSFFSRDeriveKeys(const uint8_t *key, const uint8_t *salt, uint8_t *
 
 /* --------------------------------------------------------------------------------------------- */
 /* Fills block with the first counter block of the record at pos of the sector with sequence     */
-/* seq: sequence || position || 0 || block counter 0, big endian (section 19.2).                 */
+/* seq and nonce: sequence || position || nonce, big endian; the 128-bit counter then counts up   */
+/* from it (section 19.2). A rolled-back sequence has a new random nonce (R01).                  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRCtrBlock(uint32_t seq, uint32_t pos, uint8_t block[SSF_AESCTR_BLOCK_SIZE])
+static void _SSFFSRCtrBlock(uint32_t seq, uint64_t nonce, uint32_t pos,
+                            uint8_t block[SSF_AESCTR_BLOCK_SIZE])
 {
-    memset(block, 0, SSF_AESCTR_BLOCK_SIZE);
     SSF_PUTU32BE(&block[0], seq);
     SSF_PUTU32BE(&block[4], pos);
+    SSF_PUTU32BE(&block[8], (uint32_t)(nonce >> 32));
+    SSF_PUTU32BE(&block[12], (uint32_t)nonce);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Starts ctrOut on the record at pos of the sector with sequence seq.                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRCtrBegin(const SSFFSRVol_t *vol, SSFAESCTRContext_t *ctrOut, uint32_t seq,
-                            uint32_t pos)
+                            uint64_t nonce, uint32_t pos)
 {
     uint8_t block[SSF_AESCTR_BLOCK_SIZE];
 
     SSF_REQUIRE((vol != NULL) && (ctrOut != NULL));
 
-    _SSFFSRCtrBlock(seq, pos, block);
+    _SSFFSRCtrBlock(seq, nonce, pos, block);
     SSFAESCTRBegin(ctrOut, vol->encKey, SSF_FSR_KEY_SIZE, block);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Starts cmacOut on a record's tag: sequence (4) || logical offset (8) || record header (8),    */
-/* then the caller adds the ciphertext (section 19.2).                                           */
+/* Starts cmacOut on a record's tag: sequence (4) || logical offset (8) || sector nonce (8) ||   */
+/* record header (8), then the caller adds the ciphertext (section 19.2).                        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRTagBegin(const SSFFSRVol_t *vol, SSFAESCMACContext_t *cmacOut, uint32_t seq,
-                            uint64_t offset, const uint8_t *recHdr)
+                            uint64_t nonce, uint64_t offset, const uint8_t *recHdr)
 {
-    uint8_t prefix[12];
+    uint8_t prefix[20];
 
     SSF_REQUIRE((vol != NULL) && (cmacOut != NULL) && (recHdr != NULL));
 
     SSF_PUTU32LE(&prefix[0], seq);
     _SSFFSRPutU64(&prefix[4], offset);
+    _SSFFSRPutU64(&prefix[12], nonce);
     SSFAESCMACBegin(cmacOut, vol->macKey, SSF_FSR_KEY_SIZE);
     SSFAESCMACUpdate(cmacOut, prefix, sizeof(prefix));
     SSFAESCMACUpdate(cmacOut, recHdr, SSF_FSR_REC_HDR_SIZE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decrypts len bytes of bufInOut in place: the record at pos of the sector with sequence seq.   */
+/* Decrypts len bytes of bufInOut in place: the record at pos of the sector with sequence seq    */
+/* and nonce.                                                                                    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRDecrypt(const SSFFSRVol_t *vol, uint32_t seq, uint32_t pos, uint8_t *bufInOut,
-                           size_t len)
+static void _SSFFSRDecrypt(const SSFFSRVol_t *vol, uint32_t seq, uint64_t nonce, uint32_t pos,
+                           uint8_t *bufInOut, size_t len)
 {
     SSFAESCTRContext_t ctr;
 
-    _SSFFSRCtrBegin(vol, &ctr, seq, pos);
+    _SSFFSRCtrBegin(vol, &ctr, seq, nonce, pos);
     SSFAESCTRCrypt(&ctr, bufInOut, bufInOut, len);
     SSFAESCTRDeInit(&ctr);
 }
@@ -488,7 +495,7 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint32_t pos, const SSFF
         /* The tag binds the head's sequence and the record's logical offset */
         if (SSF_FSR_PORT_READ(vol->ctx, offset, stored, SSF_FSR_REC_HDR_SIZE) == false)
         { return false; }
-        _SSFFSRTagBegin(vol, &cmac, vol->headSequence,
+        _SSFFSRTagBegin(vol, &cmac, vol->headSequence, vol->headNonce,
                         vol->headStart + (pos - SSF_FSR_RECORD_AREA), stored);
         for (done = SSF_FSR_REC_HDR_SIZE; done < len; done += (uint32_t)chunk)
         {
@@ -566,7 +573,10 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
             {
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
                 if (vol->encrypted)
-                { _SSFFSRDecrypt(vol, vol->headSequence, pos, payload, SSF_FSR_SERVICE_LEN); }
+                {
+                    _SSFFSRDecrypt(vol, vol->headSequence, vol->headNonce, pos, payload,
+                                   SSF_FSR_SERVICE_LEN);
+                }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
                 through = _SSFFSRGetU64(payload);
                 if (through > vol->serviceCursor[rec.consumer])
@@ -701,6 +711,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     vol->headSequence = hdr.sequence;
+    vol->headNonce = hdr.nonce;
     vol->isHeadSkip = ((hdr.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0);
     vol->headStart = hdr.sectorStart;
     vol->streamStart = hdr.streamStart;
@@ -811,13 +822,13 @@ static bool _SSFFSRPutEncrypted(SSFFSRVol_t *vol, SSFFSRRecWriter_t *wr, const u
     {
         uint8_t block[SSF_AESCTR_BLOCK_SIZE];
 
-        _SSFFSRCtrBlock(vol->headSequence, vol->headPos, block);
+        _SSFFSRCtrBlock(vol->headSequence, vol->headNonce, vol->headPos, block);
         _ssffsrCtrTestHook(block, SSF_FSR_SECTOR_OFFSET(vol->head) + vol->headPos,
                            SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_TAG_SIZE));
     }
 #endif /* SSF_CONFIG_FSR_UNIT_TEST */
-    _SSFFSRCtrBegin(vol, &ctr, vol->headSequence, vol->headPos);
-    _SSFFSRTagBegin(vol, &cmac, vol->headSequence, vol->endOffset, hdr);
+    _SSFFSRCtrBegin(vol, &ctr, vol->headSequence, vol->headNonce, vol->headPos);
+    _SSFFSRTagBegin(vol, &cmac, vol->headSequence, vol->headNonce, vol->endOffset, hdr);
     for (done = 0; isOK && (done < len); done += chunk)
     {
         chunk = SSF_MIN((size_t)len - done, sizeof(ct));
@@ -968,6 +979,15 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     memcpy(hdr.cursor, cursors, sizeof(hdr.cursor));
     memcpy(hdr.kcv, vol->kcv, SSF_FSR_KCV_SIZE);
     memcpy(hdr.salt, vol->salt, SSF_FSR_SALT_SIZE);
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    if (vol->encrypted)
+    {
+        /* A fresh nonce: a sequence that comes back after a rollback never repeats a counter */
+        /* block or a tag input (R01)                                                         */
+        SSFPRNGGetRandom(&vol->prng, buf, SSF_FSR_NONCE_SIZE);
+        hdr.nonce = _SSFFSRGetU64(buf);
+    }
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
     _SSFFSRHeaderEncode(&hdr, buf, sizeof(buf));
     if (_SSFFSRProgramVerify(vol->ctx, SSF_FSR_SECTOR_OFFSET(s), buf, sizeof(buf)) == false)
     {
@@ -980,6 +1000,7 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     /* From the header program on, Mount takes s as the head: RAM follows */
     vol->head = s;
     vol->headSequence = hdr.sequence;
+    vol->headNonce = hdr.nonce;
     vol->isHeadSkip = vol->isSkipNext;
     vol->isSkipNext = false;
     vol->headStart = hdr.sectorStart;
@@ -1041,11 +1062,12 @@ static bool _SSFFSRReadNextHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t p
 
 /* --------------------------------------------------------------------------------------------- */
 /* Finds the window sector holding offset (start <= offset < end): the newest sector starting at */
-/* or before it, searched back from the head. Returns true with its index, sequence and start.   */
-/* False if a header on the way cannot be read: the outputs then describe the sector after it.   */
+/* or before it, searched back from the head. Returns true with its index, sequence, nonce and  */
+/* start. False if a header on the way cannot be read: the outputs then describe the sector     */
+/* after it.                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset, uint16_t *sectorOut,
-                              uint32_t *seqOut, uint64_t *startOut)
+                              uint32_t *seqOut, uint64_t *nonceOut, uint64_t *startOut)
 {
     SSFFSRHeader_t hdr;
     uint32_t expect;
@@ -1055,11 +1077,13 @@ static bool _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset, uint16_t 
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE((offset >= vol->startOffset) && (offset < vol->endOffset));
-    SSF_REQUIRE((sectorOut != NULL) && (seqOut != NULL) && (startOut != NULL));
+    SSF_REQUIRE((sectorOut != NULL) && (seqOut != NULL) && (nonceOut != NULL) &&
+                (startOut != NULL));
 
     n = vol->sectorCount;
     *sectorOut = vol->head;
     *seqOut = vol->headSequence;
+    *nonceOut = vol->headNonce;
     *startOut = vol->headStart;
     expect = _SSFFSRPrevSequence(vol->headSequence, vol->isHeadSkip);
     for (k = 1; (k < vol->windowCount) && (*startOut > offset); k++)
@@ -1068,6 +1092,7 @@ static bool _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset, uint16_t 
         if (_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false) return false;
         *sectorOut = j;
         *seqOut = expect;
+        *nonceOut = hdr.nonce;
         *startOut = hdr.sectorStart;
         expect = _SSFFSRPrevSequence(hdr.sequence, (hdr.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0);
     }
@@ -1075,15 +1100,17 @@ static bool _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset, uint16_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Points reader at the first record of window sector i (sequence seq, logical start).           */
+/* Points reader at the first record of window sector i (sequence seq, nonce, logical start).    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRReaderAt(SSFFSRReader_t *reader, uint16_t i, uint32_t seq, uint64_t start)
+static void _SSFFSRReaderAt(SSFFSRReader_t *reader, uint16_t i, uint32_t seq, uint64_t nonce,
+                            uint64_t start)
 {
     SSF_REQUIRE(reader != NULL);
 
     reader->offset = start;
     reader->sector = i;
     reader->sequence = seq;
+    reader->nonce = nonce;
     reader->pos = SSF_FSR_RECORD_AREA;
     reader->sectorEnd = 0;
     reader->isPosValid = true;
@@ -1109,7 +1136,7 @@ static bool _SSFFSRReaderSkipSector(const SSFFSRVol_t *vol, SSFFSRReader_t *read
         i = (uint16_t)((i + 1u) % vol->sectorCount);
         if (i == vol->head)
         {
-            _SSFFSRReaderAt(reader, i, vol->headSequence, vol->headStart);
+            _SSFFSRReaderAt(reader, i, vol->headSequence, vol->headNonce, vol->headStart);
             break;
         }
 
@@ -1120,7 +1147,7 @@ static bool _SSFFSRReaderSkipSector(const SSFFSRVol_t *vol, SSFFSRReader_t *read
              _SSFFSRIsHeaderOurs(&hdr, i, vol->sectorCount) && (hdr.sequence > seq) &&
              (hdr.sequence < vol->headSequence)))
         {
-            _SSFFSRReaderAt(reader, i, hdr.sequence, hdr.sectorStart);
+            _SSFFSRReaderAt(reader, i, hdr.sequence, hdr.nonce, hdr.sectorStart);
             break;
         }
         isNext = false;
@@ -1138,6 +1165,7 @@ static bool _SSFFSRIsBoundary(const SSFFSRVol_t *vol, uint64_t throughOffset)
     uint8_t buf[SSF_FSR_REC_HDR_SIZE];
     SSFFSRRecHdr_t rec;
     uint64_t start;
+    uint64_t nonce;
     uint64_t cur;
     uint32_t seq;
     uint32_t pos = SSF_FSR_RECORD_AREA;
@@ -1146,7 +1174,7 @@ static bool _SSFFSRIsBoundary(const SSFFSRVol_t *vol, uint64_t throughOffset)
     SSF_REQUIRE(vol != NULL);
 
     if ((throughOffset < vol->startOffset) || (throughOffset >= vol->endOffset)) return true;
-    if (_SSFFSRFindSector(vol, throughOffset, &i, &seq, &start) == false) return true;
+    if (_SSFFSRFindSector(vol, throughOffset, &i, &seq, &nonce, &start) == false) return true;
     for (cur = start; cur < throughOffset;)
     {
         if ((SSF_FSR_PORT_READ(vol->ctx, SSF_FSR_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) ==
@@ -1239,6 +1267,7 @@ static void _SSFFSRZeroVol(SSFFSRVol_t *vol)
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     SSFCryptSecureZero(vol->encKey, sizeof(vol->encKey));
     SSFCryptSecureZero(vol->macKey, sizeof(vol->macKey));
+    SSFCryptSecureZero(&vol->prng, sizeof(vol->prng));
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     memset(vol, 0, sizeof(SSFFSRVol_t));
 }
@@ -1355,7 +1384,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 /* Returns true if the volume was mounted, else false with the reason in *outcomeOutOpt.         */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
-                 size_t keyLen, SSFFSROutcome_t *outcomeOutOpt)
+                 size_t keyLen, const uint8_t *seedOpt, SSFFSROutcome_t *outcomeOutOpt)
 {
     SSFFSROutcome_t outcome;
 
@@ -1363,6 +1392,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
     SSF_REQUIRE(vol->magic != SSF_FSR_INIT_MAGIC);
     SSF_REQUIRE(_SSFFSRIsSectorCountValid(sectorCount));
     SSF_REQUIRE(_SSFFSRIsKeyValid(keyOpt, keyLen));
+    SSF_REQUIRE((keyOpt == NULL) == (seedOpt == NULL));   /* A seed with a key only (R01) */
     _SSFFSRRequirePortGeometry(ctxOpt, sectorCount);
 
     memset(vol, 0, sizeof(SSFFSRVol_t));
@@ -1375,6 +1405,12 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
         _SSFFSRSetOutcome(outcomeOutOpt, outcome);
         return false;
     }
+
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    /* Sector nonces come from the app's fresh seed: a seed reused across boots could repeat */
+    /* them after a rollback                                                               */
+    if (vol->encrypted) SSFPRNGInitContext(&vol->prng, seedOpt, SSF_FSR_SEED_SIZE);
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
     /* A new id per mount, never 0, so readers of an earlier mount are rejected */
     _ssffsrMountCount++;
@@ -1618,6 +1654,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     SSFFSRRecHdr_t rec;
     uint64_t offset;
     uint64_t start;
+    uint64_t nonce;
     uint64_t bound;
     uint32_t base;
     uint32_t size;
@@ -1648,14 +1685,14 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         if ((reader->isPosValid == false) ||
             (reader->sequence < vol->oldestSequence))
         {
-            if (_SSFFSRFindSector(vol, reader->offset, &i, &seq, &start) == false)
+            if (_SSFFSRFindSector(vol, reader->offset, &i, &seq, &nonce, &start) == false)
             {
-                _SSFFSRReaderAt(reader, i, seq, start);
+                _SSFFSRReaderAt(reader, i, seq, nonce, start);
                 _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
                 return false;
             }
             offset = reader->offset;
-            _SSFFSRReaderAt(reader, i, seq, start);
+            _SSFFSRReaderAt(reader, i, seq, nonce, start);
             reader->offset = offset;
             reader->pos = ((offset - start) > (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA)) ?
                           SSF_FSR_SECTOR_SIZE : (SSF_FSR_RECORD_AREA + (uint32_t)(offset - start));
@@ -1746,12 +1783,17 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
                 SSFAESCMACContext_t cmac;
                 uint8_t tag[SSF_FSR_TAG_SIZE];
 
-                _SSFFSRTagBegin(vol, &cmac, reader->sequence, reader->offset, work);
+                _SSFFSRTagBegin(vol, &cmac, reader->sequence, reader->nonce, reader->offset,
+                                work);
                 SSFAESCMACUpdate(&cmac, bufOut, rec.length);
                 SSFAESCMACEnd(&cmac, tag, sizeof(tag));
                 isGood = SSFCryptCTMemEq(tag, &work[SSF_FSR_REC_HDR_SIZE], SSF_FSR_TAG_SIZE);
             }
-            if (isGood) _SSFFSRDecrypt(vol, reader->sequence, reader->pos, bufOut, rec.length);
+            if (isGood)
+            {
+                _SSFFSRDecrypt(vol, reader->sequence, reader->nonce, reader->pos, bufOut,
+                               rec.length);
+            }
             else SSFCryptSecureZero(bufOut, rec.length);
         }
         else

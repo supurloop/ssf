@@ -41,6 +41,7 @@ extern "C" {
 #include <stddef.h>
 #include "ssfport.h"
 #include "ssffsr_opt.h"
+#include "ssfprng.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines                                                                                       */
@@ -48,6 +49,7 @@ extern "C" {
 #define SSF_FSR_KEY_SIZE    (32u)      /* AES-256 volume key */
 #define SSF_FSR_TAG_SIZE    (16u)      /* AES-CMAC tag stored with each encrypted record (S08) */
 #define SSF_FSR_SALT_SIZE   (16u)      /* Random bytes a keyed Format takes from the app (S36) */
+#define SSF_FSR_SEED_SIZE   SSF_PRNG_ENTROPY_SIZE  /* Fresh random bytes a keyed Mount takes */
 #define SSF_FSR_MIN_SECTORS (3u)       /* Erase-ahead spare, head, and one sector of history */
 
 /* On-flash format (S23, S25): little endian, records padded to SSF_FSR_PROGRAM_UNIT */
@@ -56,7 +58,8 @@ extern "C" {
 #define SSF_FSR_CURSOR_SLOTS (4u)               /* Service cursors in each header (S18 maximum) */
 #define SSF_FSR_ROUND_UP_PU(n) \
     ((((n) + SSF_FSR_PROGRAM_UNIT - 1u) / SSF_FSR_PROGRAM_UNIT) * SSF_FSR_PROGRAM_UNIT)
-#define SSF_FSR_HEADER_SIZE (96u)               /* Encoded sector header, CRC included */
+#define SSF_FSR_HEADER_SIZE (104u)              /* Encoded sector header, CRC included */
+#define SSF_FSR_NONCE_SIZE (8u)                 /* Random per sector open (encrypted, R01) */
 #define SSF_FSR_RECORD_AREA SSF_FSR_ROUND_UP_PU(SSF_FSR_HEADER_SIZE)  /* First record byte */
 #define SSF_FSR_HEADER_FLAG_ENCRYPTED (0x01u)
 #define SSF_FSR_HEADER_FLAG_SKIP (0x02u)        /* Sequence - 2 before this sector (S37) */
@@ -135,6 +138,7 @@ typedef struct
     uint64_t cursor[SSF_FSR_CURSOR_SLOTS];
     uint8_t kcv[SSF_FSR_KCV_SIZE];
     uint8_t salt[SSF_FSR_SALT_SIZE];
+    uint64_t nonce;                    /* Random at each open of an encrypted volume, else 0 */
 } SSFFSRHeader_t;
 
 /* RAM form of a record header (S25) */
@@ -154,6 +158,7 @@ typedef struct
     uint64_t streamStart;              /* Head header's stream start (carried to new sectors) */
     uint64_t headStart;                /* Head sector's start offset */
     uint64_t serviceCursor[SSF_FSR_CURSOR_SLOTS];  /* Every slot, carried to new sectors */
+    uint64_t headNonce;                /* Head header's nonce (counter blocks, tags) */
     uint32_t headSequence;
     uint32_t oldestSequence;           /* Sequence of the oldest window sector */
     uint32_t headPos;                  /* Byte in the head sector where the next record goes */
@@ -174,6 +179,7 @@ typedef struct
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     uint8_t encKey[SSF_FSR_KEY_SIZE];  /* AES-256 CTR subkey; zeroized at Unmount */
     uint8_t macKey[SSF_FSR_KEY_SIZE];  /* AES-256 CMAC subkey; zeroized at Unmount */
+    SSFPRNGContext_t prng;             /* Sector nonces, seeded at Mount; zeroized at Unmount */
 #endif
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_FSR_THREAD_SYNC_DECLARATION;   /* Volume lock (stream_plan 18) */
@@ -187,6 +193,7 @@ typedef struct
     const SSFFSRVol_t *vol;
     uint64_t offset;                   /* Logical offset of the next record */
     uint64_t sectorEnd;                /* Cached sector's logical end, 0 if not known yet */
+    uint64_t nonce;                    /* Cached sector's nonce */
     uint32_t pos;                      /* Byte in the cached sector at offset */
     uint32_t sequence;                 /* Cached sector's sequence */
     uint32_t mountId;
@@ -208,7 +215,7 @@ typedef struct
 bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
                   const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOutOpt);
 bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
-                 size_t keyLen, SSFFSROutcome_t *outcomeOutOpt);
+                 size_t keyLen, const uint8_t *seedOpt, SSFFSROutcome_t *outcomeOutOpt);
 void SSFFSRUnmount(SSFFSRVol_t *vol);
 bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
                   SSFFSROutcome_t *outcomeOutOpt);

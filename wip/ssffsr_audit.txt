@@ -19,7 +19,7 @@ Method     : Whole-file read of ssffsr.c, then a probe program for each candidat
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept): p8 (R01), p5 (R01 variants), p2 (R02), p7 (R03),
              p6 (R04), p1 (R05), p4 (R06), p3 (R07).
-Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01), R04 (F02), R02 (F03) FIXED; R01 transient part (F04) FIXED.
+Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01), R04 (F02), R02 (F03), R01 (F04 transient, F05 crypto) FIXED.
 
 Summary
 -------
@@ -33,7 +33,7 @@ Summary
   acknowledged records and, on an encrypted volume, reuses AES-CTR counter blocks.
 
   Id   Sev     Area             Short
-  R01  high    mount / crypto   One failed read of the newest header: ring rolls back, newest
+  R01  high    mount / crypto   FIXED. One failed read of the newest header: ring rolls back, newest
                                 sector's records lost, offsets and CTR counter blocks reused
   R02  high    append           FIXED. Header program reports failure but lands: a later Append
                                 returns OK into the old head and is lost at remount
@@ -56,7 +56,7 @@ Summary
 FINDINGS
 ===============================================================================
 
-R01. One failed read of the newest header rolls the ring back               HIGH PROVED
+R01. One failed read of the newest header rolls the ring back         HIGH PROVED FIXED
     Where  : ssffsr.c:631-641 (_SSFFSRMountScan head search), 565-572 (_SSFFSRIsLostAfter),
              878-900 (_SSFFSROpenSector: sequence = head + step, erase of the next sector),
              758-763 / 383 (CTR block = sequence || position)
@@ -100,6 +100,8 @@ R01. One failed read of the newest header rolls the ring back               HIGH
     Fixed  : 2026-12-10 (plan F04, FD01 c), transient part: a failed header read makes Mount
              and Format return DEVICE; the READ contract goes in the doc (F07). The crypto
              part (decay of two headers, attacker rollback) waits for FD02 (F05).
+             Crypto part: 2026-12-10 (plan F05, FD02 a): a random per-sector nonce from an
+             ssfprng context seeded at Mount, in the counter block and the tag input.
 
 R02. A header program that reports failure but lands                  HIGH PROVED FIXED
     Where  : ssffsr.c:903-905 (_SSFFSROpenSector returns DEVICE, RAM unchanged),

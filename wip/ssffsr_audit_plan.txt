@@ -8,7 +8,8 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time, when their step comes up.
-Status  : F00 (eec3091), F01 (c3f8e1e), F02 (944c581), F03 (5b2b57c); F04 done (uncommitted).
+Status  : F00 (eec3091), F01 (c3f8e1e), F02 (944c581), F03 (5b2b57c), F04 (61437a3); F05 done
+          (uncommitted).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -26,6 +27,10 @@ Decisions (asked one at a time)
         (b) Widen S37: skip as many sequences as there are unreadable or non-blank sectors
             after the head. Closes decay cases, not an attacker's erase.
         (c) Doc only (I01): rollback reuses keystream.
+        DECIDED 2026-12-10: (a), with the nonce drawn from ssfprng (user asked whether the
+        SSF PRNG could be used) seeded at Mount: Mount takes seedOpt (SSF_FSR_SEED_SIZE =
+        SSF_PRNG_ENTROPY_SIZE bytes, with a key only); the volume keeps its own ssfprng
+        context. The seed must be fresh on every boot (a repeated seed repeats the nonces).
   FD03  R02: a header program that fails may have landed.
         (a) Close the old head and set isSkipNext; the next open erases s again and
             writes sequence + 2.
@@ -47,6 +52,7 @@ Decisions (asked one at a time)
         (a) Plain Format restarts at sequence 1 / offset 0; encrypted Format restarts
             too when the salt differs from the one on flash; else MISMATCH.
         (b) Doc only: MISMATCH from Format means erase the volume outside ssffsr.
+        DECIDED 2026-12-10: (a).
 
 Steps
 -----
@@ -137,6 +143,31 @@ Steps
        - Docs (F07): porting contract (READ retries transient errors), DEVICE from Mount
          and Format on a failed header read.
   F05  R01 crypto per FD02. Test: p5 cases with _ssffsrCtrTestHook (no reuse).
+       DONE 2026-12-10. Result:
+       - Format change (version stays 1): sector header 96 -> 104 bytes, nonce (u64 LE) at
+         92, CRC-32 at 100. CTR counter block = sequence || position || nonce (BE), the
+         128-bit counter counting up from it; Format's head has nonce 0, so its blocks are
+         the old ones (its salt is fresh). CMAC prefix = sequence || offset || nonce (20 B).
+       - API: SSFFSRMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, seedOpt, outcomeOutOpt);
+         SSF_FSR_SEED_SIZE, SSF_FSR_NONCE_SIZE. SSFFSRVol_t gains headNonce and (encryption
+         on) an SSFPRNGContext_t, zeroed at Unmount; SSFFSRReader_t gains nonce;
+         SSFFSRHeader_t gains nonce.
+       - Test: new _SSFFSRUTRollbackNonce (attacker erase of the newest sector; decay of
+         the two newest headers): appends through the lost sequences, the counter block
+         hook allows no reuse; opened sectors' nonces differ and are not 0. With the nonce
+         forced to 0 (scratch) the hook trips (ssffsr_ut.c:3390). Header codec pin
+         (nonce bytes, CRC at 100) and _SSFFSRUTCheckEncRecord (nonce in block and tag,
+         derived independently) updated; Mount DBC: key without seed, seed without key.
+         Passes at PU 1 (ssffsr-p1, 6.2 s), PU 16 (scratch, ASan + UBSan) and with
+         SSF_FSR_ENABLE_ENCRYPTION 0 (scratch, -Wall -Wextra clean).
+       - Test helpers: each keyed Mount gets a new seed (_SSFFSRUTNextSeed); the decay
+         build resets the seed count so its busy and idle images stay identical.
+       - Found while building: the F01..F04 tests sat inside the test file's encryption
+         block, so an SSF_FSR_ENABLE_ENCRYPTION 0 build could not compile the runner
+         (since c3f8e1e). Moved them, with _SSFFSRUTRewriteHeader, out of it; removed an
+         unused local F01 left in _SSFFSRUTMountService.
+       - Docs (F07): Mount signature and seed, header layout, counter block and tag input,
+         RAM sizes.
   F06  R07 per FD05. Test: p3 cases.
   F07  Docs: ssffsr.md bit decay, Not protected (I01), MISMATCH row (I02), porting
        contract if FD01 (a)/(c); flash / stack figures (ranges.py) if code grew.

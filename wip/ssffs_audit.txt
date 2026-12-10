@@ -17,7 +17,7 @@ Method     : Whole-file read of ssffs.c, then a probe program for each candidate
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept in the repo): probe1 (S01), probe6 (S02), probe7
              (S02 tombstone), probe4 (S03), probe5 (S04), probe8 (S05), probe23 (S06, S07).
-Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S03, S04, S07 FIXED.
+Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S03, S04, S05, S07 FIXED.
 
 Summary
 -------
@@ -35,7 +35,7 @@ Summary
                                 transient read -> heap write past SSFFSVol_t
   S04  low     accounting       FIXED. Unreadable slot understates liveBytes; relocation overruns
                                 its destination (asserts in _SSFFSSlotEncode)
-  S05  low     reclaim          Relocation copy is not checked against the extent CRC: one
+  S05  low     reclaim          FIXED. Relocation copy is not checked against the extent CRC: one
                                 flipped read bit loses the file, write reports OK
   S06  low     robustness       Crafted slot whose data overlaps the slot table: negative
                                 active room, SSF_REQUIRE in _SSFFSKeyOf on Stat
@@ -169,7 +169,7 @@ S04. Unreadable slot understates liveBytes; relocation overruns destination LOW 
              code halts at the slot encode REQUIRE; fixed, a write is refused DEVICE and a
              remount recovers.
 
-S05. Relocation does not check the copied bytes against the extent CRC            LOW PROVED
+S05. Relocation does not check the copied bytes against the extent CRC      LOW PROVED FIXED
     Where  : _SSFFSCopyRecord 2171-2180, _SSFFSWriteExtent 1814-1824 (srcOpt == NULL)
     Defect : CopyRecord CRCs the source in one read pass, then _SSFFSWriteExtent copies from
              a second read pass. Program verify compares flash with the second read, so
@@ -184,6 +184,12 @@ S05. Relocation does not check the copied bytes against the extent CRC          
     Fix    : CRC the bytes as they are copied (the slot is already programmed first) and on
              a mismatch fail the step (DEVICE) without updating the index (needs S01's fix)
              or erasing the victim.
+    Fixed  : 2026-12-10 (plan A04). _SSFFSWriteExtent CRCs the bytes it copies from flash and
+             returns false if they do not match the slot's extent CRC; the copy (slot and
+             data programmed) fails its CRC at Mount, so the source stays the record. Test
+             _SSFFSUTRelocateFlip (FLIP at each of the first 6 reads of the moved file's
+             first data byte): old code, read 1 (the copy pass) loses the file with the
+             write reporting OK; fixed, the write is OK or DEVICE and the file survives.
 
 S06. Crafted slot overlapping the slot table: SSF_REQUIRE on Stat                 LOW PROVED
     Where  : _SSFFSMountLayout 831-858; _SSFFSActiveRoom 1240-1247; _SSFFSKeyOf 1271

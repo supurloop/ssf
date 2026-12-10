@@ -5371,6 +5371,42 @@ static void _SSFFSUTModel(void)
 #define SSF_FS_UT_RELOC_SECTORS (4u)
 
 /* --------------------------------------------------------------------------------------------- */
+/* Writes "a" (100 bytes, seed 1), then rewrites "b" (600 bytes, seed j) until the next rewrite */
+/* relocates "a"; leaves the volume before that write in the snapshot, unmounted. Returns that   */
+/* write's seed j, and its op count in *opsOut.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFFSUTRelocSetup(SSFFSVol_t *vol, uint32_t *opsOut)
+{
+    SSFFSLoc_t loc;
+    const SSFFSEntry_t *ent;
+    uint64_t programs;
+    uint64_t erases;
+    uint64_t programs2;
+    uint64_t erases2;
+    uint8_t j;
+
+    _SSFFSUTFresh(vol, SSF_FS_UT_RELOC_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+    for (j = 2; ; j++)
+    {
+        SSF_ASSERT(j < 200u);
+        SSFFSUnmount(vol);
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+        _SSFFSUTRestoreN(vol, SSF_FS_UT_RELOC_SECTORS);
+        loc = _SSFFSUTEntry(vol, "a")->current.ext[0];
+        _SSFFSUTOps(&programs, &erases);
+        SSF_ASSERT(_SSFFSUTWrite(vol, "b", 600, j, SSF_FS_OUTCOME_OK));
+        _SSFFSUTOps(&programs2, &erases2);
+        ent = _SSFFSUTEntry(vol, "a");
+        if ((j > 2u) && ((ent->current.ext[0].sector != loc.sector) ||
+                         (ent->current.ext[0].slot != loc.slot))) break;
+    }
+    *opsOut = (uint32_t)((programs2 - programs) + (erases2 - erases));
+    SSFFSUnmount(vol);
+    return j;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a device failure at each op of a write whose lazy reclaim relocates another file   */
 /* (audit S01): DEVICE, the index still on the intact records, the moved file and the old        */
 /* version of the written one readable, a retry and later writes succeed, Mount agrees.          */
@@ -5379,37 +5415,13 @@ static void _SSFFSUTRelocateFaults(void)
 {
     SSFFSVol_t vol;
     SSFFSOutcome_t outcome;
-    SSFFSLoc_t loc;
-    const SSFFSEntry_t *ent;
-    uint64_t programs;
-    uint64_t erases;
-    uint64_t programs2;
-    uint64_t erases2;
     uint32_t ops;
     uint32_t k;
     uint32_t failed = 0;
     uint8_t j;
     uint8_t x;
 
-    /* Rewrite "b" until the next rewrite relocates "a"; snapshot the volume before it */
-    _SSFFSUTFresh(&vol, SSF_FS_UT_RELOC_SECTORS);
-    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
-    for (j = 2; ; j++)
-    {
-        SSF_ASSERT(j < 200u);
-        SSFFSUnmount(&vol);
-        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
-        _SSFFSUTRestoreN(&vol, SSF_FS_UT_RELOC_SECTORS);
-        loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
-        _SSFFSUTOps(&programs, &erases);
-        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 600, j, SSF_FS_OUTCOME_OK));
-        _SSFFSUTOps(&programs2, &erases2);
-        ent = _SSFFSUTEntry(&vol, "a");
-        if ((j > 2u) && ((ent->current.ext[0].sector != loc.sector) ||
-                         (ent->current.ext[0].slot != loc.slot))) break;
-    }
-    ops = (uint32_t)((programs2 - programs) + (erases2 - erases));
-    SSFFSUnmount(&vol);
+    j = _SSFFSUTRelocSetup(&vol, &ops);
 
     /* Device failure at each op of that write */
     for (k = 0; k < ops; k++)
@@ -5443,6 +5455,56 @@ static void _SSFFSUTRelocateFaults(void)
 
     /* The relocation's own programs were among the failed ops */
     SSF_ASSERT((ops > 4u) && (failed > 4u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests one bit read wrong from a record's data during the write that relocates it (audit  */
+/* S05), at each read of its first data byte in turn: the write is OK or DEVICE, the file is     */
+/* never lost, Mount agrees.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTRelocateFlip(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSlot_t slot;
+    SSFFSLoc_t loc;
+    SSFFSSimCounters_t counters;
+    uint32_t ops;
+    uint32_t at;
+    uint32_t n;
+    uint32_t refused = 0;
+    uint8_t j;
+
+    j = _SSFFSUTRelocSetup(&vol, &ops);
+    _SSFFSUTRestoreN(&vol, SSF_FS_UT_RELOC_SECTORS);
+    loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
+    SSFFSUnmount(&vol);
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(loc.sector, loc.slot), SSF_FS_SLOT_SIZE,
+                                       &slot));
+    at = ((uint32_t)loc.sector * SSF_FS_SECTOR_SIZE) + slot.offset;
+
+    for (n = 0; n < 6u; n++)
+    {
+        _SSFFSUTRestoreN(&vol, SSF_FS_UT_RELOC_SECTORS);
+        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, n, SSF_FS_SIM_READ_FAULT_FLIP);
+        outcome = SSF_FS_OUTCOME_MAX;
+        if (SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(600, j), 600, &outcome) == false)
+        {
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+            refused++;
+        }
+        else SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+        SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, SSF_FS_UT_NO_CUT, SSF_FS_SIM_READ_FAULT_FLIP);
+        _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 600, (uint8_t)(j + 1u), SSF_FS_OUTCOME_OK));
+        _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+        if (n == 0) SSF_ASSERT(counters.readFaults == 1u);
+    }
+    SSF_ASSERT(refused >= 1u);
 }
 
 #define SSF_FS_UT_SWEEP_SECTORS (6u)
@@ -5711,6 +5773,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTReclaimRelease();
     _SSFFSUTReclaimFaults();
     _SSFFSUTRelocateFaults();
+    _SSFFSUTRelocateFlip();
     _SSFFSUTFaultSweep();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64

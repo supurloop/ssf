@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. Full suites only when asked. The ssffs test budget may rise if a
           test needs it. Every fix except A00 keeps the on-flash format. Step numbers never change;
           done steps are marked in place.
-Status  : A00 (0f992f2), A01 (18fd65e), A02 (e8e1382), A03 done. Next step: A04.
+Status  : A00 (0f992f2), A01 (18fd65e), A02 (e8e1382), A03 (9ca86c5), A04 done. Next step: A05.
 
 Decisions (asked one at a time)
 -------------------------------
@@ -185,6 +185,16 @@ Steps
        Fix: CRC the bytes as WriteExtent copies them; on mismatch fail the step without
        updating the index or erasing the victim.
        Decision: AD03.
+       DONE 2026-12-10. Result:
+       - Test _SSFFSUTRelocateFlip: the write that relocates "a" (setup now shared with
+         _SSFFSUTRelocateFaults as _SSFFSUTRelocSetup), FLIP at each of the first 6 reads
+         of a's first data byte; the write is OK or DEVICE (>= 1 DEVICE); "a" reads back,
+         also after remount and a new write. Old code: read 1 (copy pass) -> write OK,
+         "a" CORRUPT.
+       - Fix: _SSFFSWriteExtent CRCs verbatim-copied bytes against slot.extCRC; mismatch
+         returns false (CopyRecord -> DEVICE; A01 keeps the index on the source).
+       - ssffs-p1 9.6 s, ASan + UBSan clean; namecheck ssffs clean. Not run: main binary,
+         cross.
   A05  S06: crafted slot overlapping the slot table (LOW).
        Test: the probe23 case (slot whose offset is its own slot position); Mount, Stat
        and writes must not trap.

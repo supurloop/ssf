@@ -1779,7 +1779,8 @@ static bool _SSFFSIsSlotErased(const SSFFSVol_t *vol, uint16_t i, uint16_t k)
 /* (unwritten) data space. Bytes come from srcOpt, or verbatim from flash at srcAddr; plain     */
 /* srcOpt bytes are programmed straight from the caller's buffer up to the last whole unit, only */
 /* the padded tail through work (D110). False with nothing programmed if the record does not fit */
-/* above the slot table (S04).                                                                   */
+/* above the slot table (S04); false if bytes copied from srcAddr do not match the slot's extent */
+/* CRC (a bit read wrong, S05), so a bad copy never replaces its source.                         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOut,
                               SSFFSSrc_t *srcOpt, uint32_t srcAddr, SSFFSLoc_t *locOut)
@@ -1792,6 +1793,7 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
     uint32_t done = 0;
     uint32_t chunk;
     uint32_t copy;
+    uint32_t crc = SSF_CRC32_INITIAL;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE((slotInOut != NULL) && (locOut != NULL));
@@ -1838,12 +1840,17 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
         copy = (done < slotInOut->length) ? SSF_MIN(chunk, (uint32_t)slotInOut->length - done) : 0;
         memset(work, 0, sizeof(work));
         if ((copy > 0) && (srcOpt != NULL)) _SSFFSSrcRead(srcOpt, work, copy);
-        else if ((copy > 0) && (SSF_FS_PORT_READ(vol->ctx, srcAddr + done, work, copy) == false))
-        { return false; }
+        else if (copy > 0)
+        {
+            if (SSF_FS_PORT_READ(vol->ctx, srcAddr + done, work, copy) == false) return false;
+            crc = SSFCRC32(work, copy, crc);
+        }
         if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + slotInOut->offset + done, work,
                                 chunk) == false) return false;
     }
-    return true;
+    /* A verbatim copy is checked as copied: program verify only compares with what was read */
+    return (srcOpt != NULL) || (slotInOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+           (crc == slotInOut->extCRC);
 }
 
 /* --------------------------------------------------------------------------------------------- */

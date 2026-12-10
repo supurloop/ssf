@@ -125,16 +125,16 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-/* Writes the request line and Host field at buf[0]; false with *lenOut 0 if invalid or no fit */
-bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_t methodStr,
+/* Writes the request line and Host field at bufOut[0]; false with *lenOut 0 if invalid or no fit */
+bool SSFHTTPHdrReqBegin(uint8_t *bufOut, size_t bufSize, size_t *lenOut, SSFCStrIn_t methodStr,
                         SSFCStrIn_t targetStr, SSFCStrIn_t hostStr, uint16_t portOpt);
 
 /* Appends "name: value CRLF"; false with *lenInOut unchanged if invalid or no fit */
-bool SSFHTTPHdrReqAddField(uint8_t *buf, size_t bufSize, size_t *lenInOut, SSFCStrIn_t nameStr,
+bool SSFHTTPHdrReqAddField(uint8_t *bufOut, size_t bufSize, size_t *lenInOut, SSFCStrIn_t nameStr,
                            SSFCStrIn_t valueStr);
 
 /* Appends the empty line that ends the head */
-bool SSFHTTPHdrReqEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut);
+bool SSFHTTPHdrReqEnd(uint8_t *bufOut, size_t bufSize, size_t *lenInOut);
 
 /* Parses a response head at the start of buf; COMPLETE, INCOMPLETE or MALFORMED */
 SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
@@ -172,13 +172,13 @@ SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_
                                          const uint8_t **dataOut, size_t *dataLenOut);
 
 /* Appends the chunk-size line "HEX CRLF" for chunkLen > 0 data octets */
-bool SSFHTTPHdrChunkBegin(uint8_t *buf, size_t bufSize, size_t *lenInOut, uint64_t chunkLen);
+bool SSFHTTPHdrChunkBegin(uint8_t *bufOut, size_t bufSize, size_t *lenInOut, uint64_t chunkLen);
 
 /* Appends the CRLF that ends a chunk's data */
-bool SSFHTTPHdrChunkEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut);
+bool SSFHTTPHdrChunkEnd(uint8_t *bufOut, size_t bufSize, size_t *lenInOut);
 
 /* Appends the last chunk and the empty trailer section: "0" CRLF CRLF */
-bool SSFHTTPHdrChunkLast(uint8_t *buf, size_t bufSize, size_t *lenInOut);
+bool SSFHTTPHdrChunkLast(uint8_t *bufOut, size_t bufSize, size_t *lenInOut);
 
 #if SSF_CONFIG_HTTPHDR_UNIT_TEST == 1
 void SSFHTTPHdrUnitTest(void);

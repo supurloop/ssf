@@ -254,15 +254,15 @@ static bool _SSFHTTPHdrIsValue(SSFCStrIn_t textStr, size_t textLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Appends srcLen bytes of src at buf[*posInOut]; caller has checked they fit.                   */
+/* Appends srcLen bytes of src at bufOut[*posInOut]; caller has checked they fit.                */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFHTTPHdrPut(uint8_t *buf, size_t *posInOut, const void *src, size_t srcLen)
+static void _SSFHTTPHdrPut(uint8_t *bufOut, size_t *posInOut, const void *src, size_t srcLen)
 {
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(posInOut != NULL);
     SSF_REQUIRE((src != NULL) || (srcLen == 0));
 
-    memcpy(&buf[*posInOut], src, srcLen);
+    memcpy(&bufOut[*posInOut], src, srcLen);
     *posInOut += srcLen;
 }
 
@@ -275,9 +275,9 @@ static size_t _SSFHTTPHdrScanMax(size_t room)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with the request line and Host field written at buf[0], else false.              */
+/* Returns true with the request line and Host field written at bufOut[0], else false.           */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_t methodStr,
+bool SSFHTTPHdrReqBegin(uint8_t *bufOut, size_t bufSize, size_t *lenOut, SSFCStrIn_t methodStr,
                         SSFCStrIn_t targetStr, SSFCStrIn_t hostStr, uint16_t portOpt)
 {
     size_t methodLen;
@@ -289,7 +289,7 @@ bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_
     size_t pos = 0;
     char portText[SSF_HTTP_HDR_PORT_TEXT_MAX];                  /* Not NUL terminated */
 
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(lenOut != NULL);
     SSF_REQUIRE(methodStr != NULL);
     SSF_REQUIRE(targetStr != NULL);
@@ -329,14 +329,14 @@ bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_
             (uint64_t)hostLen + (uint64_t)portLen + 2u);
     if (need > (uint64_t)bufSize) return false;
 
-    _SSFHTTPHdrPut(buf, &pos, methodStr, methodLen);
-    _SSFHTTPHdrPut(buf, &pos, " ", 1);
-    _SSFHTTPHdrPut(buf, &pos, targetStr, targetLen);
-    _SSFHTTPHdrPut(buf, &pos, SSF_HTTP_HDR_VERSION_TEXT, sizeof(SSF_HTTP_HDR_VERSION_TEXT) - 1u);
-    _SSFHTTPHdrPut(buf, &pos, SSF_HTTP_HDR_HOST_TEXT, sizeof(SSF_HTTP_HDR_HOST_TEXT) - 1u);
-    _SSFHTTPHdrPut(buf, &pos, hostStr, hostLen);
-    _SSFHTTPHdrPut(buf, &pos, portText, portLen);
-    _SSFHTTPHdrPut(buf, &pos, "\r\n", 2);
+    _SSFHTTPHdrPut(bufOut, &pos, methodStr, methodLen);
+    _SSFHTTPHdrPut(bufOut, &pos, " ", 1);
+    _SSFHTTPHdrPut(bufOut, &pos, targetStr, targetLen);
+    _SSFHTTPHdrPut(bufOut, &pos, SSF_HTTP_HDR_VERSION_TEXT, sizeof(SSF_HTTP_HDR_VERSION_TEXT) - 1u);
+    _SSFHTTPHdrPut(bufOut, &pos, SSF_HTTP_HDR_HOST_TEXT, sizeof(SSF_HTTP_HDR_HOST_TEXT) - 1u);
+    _SSFHTTPHdrPut(bufOut, &pos, hostStr, hostLen);
+    _SSFHTTPHdrPut(bufOut, &pos, portText, portLen);
+    _SSFHTTPHdrPut(bufOut, &pos, "\r\n", 2);
     SSF_ASSERT((uint64_t)pos == need);
     *lenOut = pos;
     return true;
@@ -345,7 +345,7 @@ bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true with "name: value CRLF" appended, else false with *lenInOut unchanged.           */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPHdrReqAddField(uint8_t *buf, size_t bufSize, size_t *lenInOut, SSFCStrIn_t nameStr,
+bool SSFHTTPHdrReqAddField(uint8_t *bufOut, size_t bufSize, size_t *lenInOut, SSFCStrIn_t nameStr,
                            SSFCStrIn_t valueStr)
 {
     size_t nameLen;
@@ -353,7 +353,7 @@ bool SSFHTTPHdrReqAddField(uint8_t *buf, size_t bufSize, size_t *lenInOut, SSFCS
     size_t left;
     size_t pos;
 
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(lenInOut != NULL);
     SSF_REQUIRE(*lenInOut <= bufSize);
     SSF_REQUIRE(nameStr != NULL);
@@ -375,10 +375,10 @@ bool SSFHTTPHdrReqAddField(uint8_t *buf, size_t bufSize, size_t *lenInOut, SSFCS
     if (((uint64_t)nameLen + 2u + (uint64_t)valueLen + 2u) > (uint64_t)left) return false;
 
     pos = *lenInOut;
-    _SSFHTTPHdrPut(buf, &pos, nameStr, nameLen);
-    _SSFHTTPHdrPut(buf, &pos, ": ", 2);
-    _SSFHTTPHdrPut(buf, &pos, valueStr, valueLen);
-    _SSFHTTPHdrPut(buf, &pos, "\r\n", 2);
+    _SSFHTTPHdrPut(bufOut, &pos, nameStr, nameLen);
+    _SSFHTTPHdrPut(bufOut, &pos, ": ", 2);
+    _SSFHTTPHdrPut(bufOut, &pos, valueStr, valueLen);
+    _SSFHTTPHdrPut(bufOut, &pos, "\r\n", 2);
     *lenInOut = pos;
     return true;
 }
@@ -386,17 +386,17 @@ bool SSFHTTPHdrReqAddField(uint8_t *buf, size_t bufSize, size_t *lenInOut, SSFCS
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true with the empty line appended, else false with *lenInOut unchanged.               */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPHdrReqEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut)
+bool SSFHTTPHdrReqEnd(uint8_t *bufOut, size_t bufSize, size_t *lenInOut)
 {
     size_t pos;
 
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(lenInOut != NULL);
     SSF_REQUIRE(*lenInOut <= bufSize);
 
     if ((bufSize - *lenInOut) < 2u) return false;
     pos = *lenInOut;
-    _SSFHTTPHdrPut(buf, &pos, "\r\n", 2);
+    _SSFHTTPHdrPut(bufOut, &pos, "\r\n", 2);
     *lenInOut = pos;
     return true;
 }
@@ -1234,9 +1234,9 @@ SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with the chunk-size line for chunkLen appended at buf[*lenInOut], else false.    */
+/* Returns true with the chunk-size line for chunkLen appended at bufOut[*lenInOut], else false. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPHdrChunkBegin(uint8_t *buf, size_t bufSize, size_t *lenInOut, uint64_t chunkLen)
+bool SSFHTTPHdrChunkBegin(uint8_t *bufOut, size_t bufSize, size_t *lenInOut, uint64_t chunkLen)
 {
     uint8_t be[sizeof(uint64_t)];
     size_t first = 0;
@@ -1244,7 +1244,7 @@ bool SSFHTTPHdrChunkBegin(uint8_t *buf, size_t bufSize, size_t *lenInOut, uint64
     size_t i;
     size_t hexLen;
 
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(lenInOut != NULL);
     SSF_REQUIRE(*lenInOut <= bufSize);
     SSF_REQUIRE(chunkLen > 0u);
@@ -1261,39 +1261,39 @@ bool SSFHTTPHdrChunkBegin(uint8_t *buf, size_t bufSize, size_t *lenInOut, uint64
     if (((2u * n) + 2u) > (bufSize - *lenInOut)) return false;
 
     /* Yes, ssfhex writes a NUL after the digits, where the CR goes next */
-    SSF_ENSURE(SSFHexBinToBytes(&be[first], n, (SSFCStrOut_t)&buf[*lenInOut], (2u * n) + 1u,
+    SSF_ENSURE(SSFHexBinToBytes(&be[first], n, (SSFCStrOut_t)&bufOut[*lenInOut], (2u * n) + 1u,
                                 &hexLen, false, SSF_HEX_CASE_UPPER));
     SSF_ENSURE(hexLen == (2u * n));
     *lenInOut += hexLen;
-    _SSFHTTPHdrPut(buf, lenInOut, "\r\n", 2u);
+    _SSFHTTPHdrPut(bufOut, lenInOut, "\r\n", 2u);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with the CRLF ending a chunk's data appended at buf[*lenInOut], else false.      */
+/* Returns true with the CRLF ending a chunk's data appended at bufOut[*lenInOut], else false.   */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPHdrChunkEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut)
+bool SSFHTTPHdrChunkEnd(uint8_t *bufOut, size_t bufSize, size_t *lenInOut)
 {
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(lenInOut != NULL);
     SSF_REQUIRE(*lenInOut <= bufSize);
 
     if ((bufSize - *lenInOut) < 2u) return false;
-    _SSFHTTPHdrPut(buf, lenInOut, "\r\n", 2u);
+    _SSFHTTPHdrPut(bufOut, lenInOut, "\r\n", 2u);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with the last chunk and the final CRLF appended at buf[*lenInOut], else false.   */
+/* Returns true with the last chunk and final CRLF appended at bufOut[*lenInOut], else false.    */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPHdrChunkLast(uint8_t *buf, size_t bufSize, size_t *lenInOut)
+bool SSFHTTPHdrChunkLast(uint8_t *bufOut, size_t bufSize, size_t *lenInOut)
 {
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(lenInOut != NULL);
     SSF_REQUIRE(*lenInOut <= bufSize);
 
     /* last-chunk, then an empty trailer section and the final CRLF (RFC 9112 7.1) */
     if ((bufSize - *lenInOut) < 5u) return false;
-    _SSFHTTPHdrPut(buf, lenInOut, "0\r\n\r\n", 5u);
+    _SSFHTTPHdrPut(bufOut, lenInOut, "0\r\n\r\n", 5u);
     return true;
 }

@@ -97,3 +97,6 @@ C _crypto/ssfx25519.c  # RFC 7748 5
 D _crypto/ssfx25519.c  # RFC 7748 5
 DA _crypto/ssfx25519.c  # RFC 7748 5
 CB _crypto/ssfx25519.c  # RFC 7748 5
+
+# _net/ssfhttphdr: operand b of Equals(a, b) (D3)
+bStr _net/ssfhttphdr.c  # D3

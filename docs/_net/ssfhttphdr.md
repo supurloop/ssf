@@ -75,9 +75,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |---|---|
-| [`bool SSFHTTPHdrReqBegin(buf, bufSize, lenOut, methodStr, targetStr, hostStr, portOpt)`](#ssfhttphdrreqbegin) | Write the request line and `Host` |
-| [`bool SSFHTTPHdrReqAddField(buf, bufSize, lenInOut, nameStr, valueStr)`](#ssfhttphdrreqaddfield) | Append one field line |
-| [`bool SSFHTTPHdrReqEnd(buf, bufSize, lenInOut)`](#ssfhttphdrreqend) | Append the empty line |
+| [`bool SSFHTTPHdrReqBegin(bufOut, bufSize, lenOut, methodStr, targetStr, hostStr, portOpt)`](#ssfhttphdrreqbegin) | Write the request line and `Host` |
+| [`bool SSFHTTPHdrReqAddField(bufOut, bufSize, lenInOut, nameStr, valueStr)`](#ssfhttphdrreqaddfield) | Append one field line |
+| [`bool SSFHTTPHdrReqEnd(bufOut, bufSize, lenInOut)`](#ssfhttphdrreqend) | Append the empty line |
 | [`SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(buf, bufLen, respOut)`](#ssfhttphdrparseresponse) | Parse a response head |
 | [`bool SSFHTTPHdrFindField(buf, resp, nameStr, indexInOut, valueOut, valueLenOut)`](#ssfhttphdrfindfield) | Find the next field with a name |
 | [`uint16_t SSFHTTPHdrFieldCount(buf, resp, nameStr)`](#ssfhttphdrfieldcount) | Count fields with a name |
@@ -87,9 +87,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(buf, resp)`](#ssfhttphdrtransferencoding) | Classify the `Transfer-Encoding` fields |
 | [`void SSFHTTPHdrChunkedInit(dec)`](#ssfhttphdrchunkedinit) | Prepare a chunked decoder |
 | [`SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(dec, in, inLen, usedOut, dataOut, dataLenOut)`](#ssfhttphdrchunkeddecode) | Decode chunked framing |
-| [`bool SSFHTTPHdrChunkBegin(buf, bufSize, lenInOut, chunkLen)`](#ssfhttphdrchunkbegin) | Append a chunk-size line |
-| [`bool SSFHTTPHdrChunkEnd(buf, bufSize, lenInOut)`](#ssfhttphdrchunkend) | Append the CRLF after chunk data |
-| [`bool SSFHTTPHdrChunkLast(buf, bufSize, lenInOut)`](#ssfhttphdrchunklast) | Append the last chunk |
+| [`bool SSFHTTPHdrChunkBegin(bufOut, bufSize, lenInOut, chunkLen)`](#ssfhttphdrchunkbegin) | Append a chunk-size line |
+| [`bool SSFHTTPHdrChunkEnd(bufOut, bufSize, lenInOut)`](#ssfhttphdrchunkend) | Append the CRLF after chunk data |
+| [`bool SSFHTTPHdrChunkLast(bufOut, bufSize, lenInOut)`](#ssfhttphdrchunklast) | Append the last chunk |
 
 <a id="definitions"></a>
 
@@ -115,16 +115,16 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#functions) [`bool SSFHTTPHdrReqBegin()`](#functions)
 
 ```c
-bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_t methodStr,
+bool SSFHTTPHdrReqBegin(uint8_t *bufOut, size_t bufSize, size_t *lenOut, SSFCStrIn_t methodStr,
                         SSFCStrIn_t targetStr, SSFCStrIn_t hostStr, uint16_t portOpt);
 ```
 
-Writes `method SP target SP HTTP/1.1 CRLF` and `Host: host[:port] CRLF` at `buf[0]`.
+Writes `method SP target SP HTTP/1.1 CRLF` and `Host: host[:port] CRLF` at `bufOut[0]`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `buf` | out | `uint8_t *` | Output. Non-`NULL`. |
-| `bufSize` | in | `size_t` | Size of `buf` |
+| `bufOut` | out | `uint8_t *` | Output. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `bufOut` |
 | `lenOut` | out | `size_t *` | Bytes written; 0 on failure. Non-`NULL`. |
 | `methodStr` | in | `SSFCStrIn_t` | A token. Non-`NULL`. |
 | `targetStr` | in | `SSFCStrIn_t` | URI characters (no `#`) with valid `%XX` escapes; any form, the caller matches it to the method. Non-`NULL`. |
@@ -138,16 +138,16 @@ Writes `method SP target SP HTTP/1.1 CRLF` and `Host: host[:port] CRLF` at `buf[
 ### [↑](#functions) [`bool SSFHTTPHdrReqAddField()`](#functions)
 
 ```c
-bool SSFHTTPHdrReqAddField(uint8_t *buf, size_t bufSize, size_t *lenInOut, SSFCStrIn_t nameStr,
+bool SSFHTTPHdrReqAddField(uint8_t *bufOut, size_t bufSize, size_t *lenInOut, SSFCStrIn_t nameStr,
                            SSFCStrIn_t valueStr);
 ```
 
-Appends `name: value CRLF` at `buf[*lenInOut]`.
+Appends `name: value CRLF` at `bufOut[*lenInOut]`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `buf` | in-out | `uint8_t *` | Head being built. Non-`NULL`. |
-| `bufSize` | in | `size_t` | Size of `buf` |
+| `bufOut` | out | `uint8_t *` | Head being built. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `bufOut` |
 | `lenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`, `<= bufSize`. |
 | `nameStr` | in | `SSFCStrIn_t` | A token, not `Host`. Non-`NULL`. |
 | `valueStr` | in | `SSFCStrIn_t` | Visible characters, 0x80..0xFF, inner spaces and tabs; may be empty. Non-`NULL`. |
@@ -160,15 +160,15 @@ line does not fit.
 ### [↑](#functions) [`bool SSFHTTPHdrReqEnd()`](#functions)
 
 ```c
-bool SSFHTTPHdrReqEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut);
+bool SSFHTTPHdrReqEnd(uint8_t *bufOut, size_t bufSize, size_t *lenInOut);
 ```
 
 Appends the empty line that ends the head.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `buf` | in-out | `uint8_t *` | Head being built. Non-`NULL`. |
-| `bufSize` | in | `size_t` | Size of `buf` |
+| `bufOut` | out | `uint8_t *` | Head being built. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `bufOut` |
 | `lenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`, `<= bufSize`. |
 
 **Returns:** `true` on success; `false`, with nothing changed, if 2 bytes do not fit.
@@ -513,7 +513,7 @@ while ((r == SSF_HTTP_HDR_CHUNK_MORE) && (inLen > 0u))
 ### [↑](#functions) [`bool SSFHTTPHdrChunkBegin()`](#functions)
 
 ```c
-bool SSFHTTPHdrChunkBegin(uint8_t *buf, size_t bufSize, size_t *lenInOut, uint64_t chunkLen);
+bool SSFHTTPHdrChunkBegin(uint8_t *bufOut, size_t bufSize, size_t *lenInOut, uint64_t chunkLen);
 ```
 
 Appends the chunk-size line (upper-case hex in whole bytes, so `07`, `1C`, `0100`, then CRLF).
@@ -521,8 +521,8 @@ It is at most `SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN` bytes, which a caller can reser
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `buf` | in-out | `uint8_t *` | Body being built. Non-`NULL`. |
-| `bufSize` | in | `size_t` | Size of `buf` |
+| `bufOut` | out | `uint8_t *` | Body being built. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `bufOut` |
 | `lenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`, `<= bufSize`. |
 | `chunkLen` | in | `uint64_t` | Data length, `> 0` (the last chunk is [`ChunkLast`](#ssfhttphdrchunklast)) |
 
@@ -533,15 +533,15 @@ It is at most `SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN` bytes, which a caller can reser
 ### [↑](#functions) [`bool SSFHTTPHdrChunkEnd()`](#functions)
 
 ```c
-bool SSFHTTPHdrChunkEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut);
+bool SSFHTTPHdrChunkEnd(uint8_t *bufOut, size_t bufSize, size_t *lenInOut);
 ```
 
 Appends the CRLF that follows a chunk's data.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `buf` | in-out | `uint8_t *` | Body being built. Non-`NULL`. |
-| `bufSize` | in | `size_t` | Size of `buf` |
+| `bufOut` | out | `uint8_t *` | Body being built. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `bufOut` |
 | `lenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`, `<= bufSize`. |
 
 **Returns:** `true` on success; `false`, with nothing changed, if 2 bytes do not fit.
@@ -551,15 +551,15 @@ Appends the CRLF that follows a chunk's data.
 ### [↑](#functions) [`bool SSFHTTPHdrChunkLast()`](#functions)
 
 ```c
-bool SSFHTTPHdrChunkLast(uint8_t *buf, size_t bufSize, size_t *lenInOut);
+bool SSFHTTPHdrChunkLast(uint8_t *bufOut, size_t bufSize, size_t *lenInOut);
 ```
 
 Appends `0` CRLF CRLF: the last chunk, no trailers, the final CRLF.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `buf` | in-out | `uint8_t *` | Body being built. Non-`NULL`. |
-| `bufSize` | in | `size_t` | Size of `buf` |
+| `bufOut` | out | `uint8_t *` | Body being built. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `bufOut` |
 | `lenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`, `<= bufSize`. |
 
 **Returns:** `true` on success; `false`, with nothing changed, if 5 bytes do not fit.

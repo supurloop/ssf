@@ -82,7 +82,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFHMAC(hash, key, keyLen, msg, msgLen, macOut, macOutSize)`](#ssfhmac) | One-shot HMAC |
+| [`bool SSFHMAC(hash, key, keyLen, msg, msgLen, macOut, macSize)`](#ssfhmac) | One-shot HMAC |
 | [`void SSFHMACBegin()` / `void SSFHMACUpdate()` / `void SSFHMACEnd()`](#ssfhmac-inc) | Incremental HMAC |
 | [`void SSFHMACDeInit(ctx)`](#ssfhmacdeinit) | Wipe a context |
 | [`size_t SSFHMACGetHashSize(hash)`](#ssfhmacgethashsize) | MAC size for a hash |
@@ -108,7 +108,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ```c
 bool SSFHMAC(SSFHMACHash_t hash, const uint8_t *key, size_t keyLen,
              const uint8_t *msg, size_t msgLen,
-             uint8_t *macOut, size_t macOutSize);
+             uint8_t *macOut, size_t macSize);
 ```
 
 Computes the HMAC of `msg` under `key`. Same result as `Begin` + `Update` + `End`.
@@ -121,7 +121,7 @@ Computes the HMAC of `msg` under `key`. Same result as `Begin` + `Update` + `End
 | `msg` | in | `const uint8_t *` | Message. May be `NULL` if `msgLen` is `0`. |
 | `msgLen` | in | `size_t` | Message length |
 | `macOut` | out | `uint8_t *` | MAC. Non-`NULL`. |
-| `macOutSize` | in | `size_t` | Must equal [`SSFHMACGetHashSize(hash)`](#ssfhmacgethashsize) exactly |
+| `macSize` | in | `size_t` | Must equal [`SSFHMACGetHashSize(hash)`](#ssfhmacgethashsize) exactly |
 
 **Returns:** always `true`; invalid arguments trap via `SSF_REQUIRE`.
 
@@ -176,7 +176,7 @@ bool ok = SSFCryptCTMemEq(mac, tag, sizeof(tag));  /* true: compare the leftmost
 void SSFHMACBegin(SSFHMACContext_t *ctx, SSFHMACHash_t hash,
                   const uint8_t *key, size_t keyLen);
 void SSFHMACUpdate(SSFHMACContext_t *ctx, const uint8_t *data, size_t dataLen);
-void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macOutSize);
+void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macSize);
 ```
 
 `Begin` once, `Update` zero or more times, `End` once. Same result as [`SSFHMAC()`](#ssfhmac).
@@ -205,7 +205,7 @@ void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macOutSize);
 |-----------|-----------|------|-------------|
 | `ctx` | in-out | `SSFHMACContext_t *` | Context after `Begin`. Non-`NULL`. |
 | `macOut` | out | `uint8_t *` | MAC. Non-`NULL`. |
-| `macOutSize` | in | `size_t` | Must equal the selected hash's MAC size exactly |
+| `macSize` | in | `size_t` | Must equal the selected hash's MAC size exactly |
 
 **Returns:** nothing.
 

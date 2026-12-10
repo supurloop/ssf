@@ -172,23 +172,33 @@ static void _SSFHMACHashUpdate(SSFHMACContext_t *ctx, const uint8_t *data, size_
 /* --------------------------------------------------------------------------------------------- */
 /* Hash dispatch: End                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFHMACHashEnd(SSFHMACContext_t *ctx, uint8_t *out, size_t outSize)
+static void _SSFHMACHashEnd(SSFHMACContext_t *ctx, uint8_t *hashOut, size_t hashSize)
 {
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE((ctx->hash > SSF_HMAC_HASH_MIN) && (ctx->hash < SSF_HMAC_HASH_MAX));
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(hashOut != NULL);
 
     switch (ctx->hash)
     {
-    case SSF_HMAC_HASH_SHA1:   SSFSHA1End(&ctx->hashCtx.sha1, out);                         break;
-    case SSF_HMAC_HASH_SHA256: SSFSHA256End(&ctx->hashCtx.sha2_32, out, (uint32_t)outSize); break;
-    case SSF_HMAC_HASH_SHA384: SSFSHA2_64End(&ctx->hashCtx.sha2_64, out, (uint32_t)outSize); break;
-    case SSF_HMAC_HASH_SHA512: SSFSHA512End(&ctx->hashCtx.sha2_64, out, (uint32_t)outSize); break;
+    case SSF_HMAC_HASH_SHA1:
+        SSFSHA1End(&ctx->hashCtx.sha1, hashOut);
+        break;
+    case SSF_HMAC_HASH_SHA256:
+        SSFSHA256End(&ctx->hashCtx.sha2_32, hashOut, (uint32_t)hashSize);
+        break;
+    case SSF_HMAC_HASH_SHA384:
+        SSFSHA2_64End(&ctx->hashCtx.sha2_64, hashOut, (uint32_t)hashSize);
+        break;
+    case SSF_HMAC_HASH_SHA512:
+        SSFSHA512End(&ctx->hashCtx.sha2_64, hashOut, (uint32_t)hashSize);
+        break;
 #if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
     case SSF_HMAC_HASH_SHA3_224:
     case SSF_HMAC_HASH_SHA3_256:
     case SSF_HMAC_HASH_SHA3_384:
-    case SSF_HMAC_HASH_SHA3_512: SSFSHA3End(&ctx->hashCtx.sha3, out, outSize); break;
+    case SSF_HMAC_HASH_SHA3_512:
+        SSFSHA3End(&ctx->hashCtx.sha3, hashOut, hashSize);
+        break;
 #endif
     default: SSF_ASSERT(false); break;
     }
@@ -273,7 +283,7 @@ void SSFHMACUpdate(SSFHMACContext_t *ctx, const uint8_t *data, size_t dataLen)
 /* --------------------------------------------------------------------------------------------- */
 /* Finalizes the HMAC computation and produces the MAC output (RFC 2104 steps 5-7).              */
 /* --------------------------------------------------------------------------------------------- */
-void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macOutSize)
+void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macSize)
 {
     size_t blockSize;
     size_t hashSize;
@@ -287,7 +297,7 @@ void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macOutSize)
     blockSize = _SSFHMACGetBlockSize(ctx->hash);
 
     /* Strict equality: HMAC writes exactly hashSize; truncation is the caller's job. */
-    SSF_REQUIRE(macOutSize == hashSize);
+    SSF_REQUIRE(macSize == hashSize);
 
     /* Step 5: Finalize the inner hash */
     _SSFHMACHashEnd(ctx, innerHash, hashSize);
@@ -298,7 +308,7 @@ void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macOutSize)
     _SSFHMACHashUpdate(ctx, innerHash, hashSize);
 
     /* Step 7: Finalize the outer hash */
-    _SSFHMACHashEnd(ctx, macOut, macOutSize);
+    _SSFHMACHashEnd(ctx, macOut, macSize);
 
     /* innerHash is derived from the key -- clear before going out of scope. */
     SSFCryptSecureZero(innerHash, sizeof(innerHash));
@@ -318,7 +328,7 @@ void SSFHMACDeInit(SSFHMACContext_t *ctx)
 /* Single-call HMAC.                                                                             */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFHMAC(SSFHMACHash_t hash, const uint8_t *key, size_t keyLen, const uint8_t *msg,
-             size_t msgLen, uint8_t *macOut, size_t macOutSize)
+             size_t msgLen, uint8_t *macOut, size_t macSize)
 {
     SSFHMACContext_t ctx = {0};
 
@@ -327,11 +337,11 @@ bool SSFHMAC(SSFHMACHash_t hash, const uint8_t *key, size_t keyLen, const uint8_
     SSF_REQUIRE((msg != NULL) || (msgLen == 0));
     SSF_REQUIRE(macOut != NULL);
     SSF_REQUIRE((hash > SSF_HMAC_HASH_MIN) && (hash < SSF_HMAC_HASH_MAX));
-    SSF_REQUIRE(macOutSize == SSFHMACGetHashSize(hash));
+    SSF_REQUIRE(macSize == SSFHMACGetHashSize(hash));
 
     SSFHMACBegin(&ctx, hash, key, keyLen);
     SSFHMACUpdate(&ctx, msg, msgLen);
-    SSFHMACEnd(&ctx, macOut, macOutSize);
+    SSFHMACEnd(&ctx, macOut, macSize);
     SSFHMACDeInit(&ctx);
     return true;
 }

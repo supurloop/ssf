@@ -33,6 +33,10 @@ bEnd _crypto/ssfbn.c  # end of operand b (D3)
 bLtM _crypto/ssfbn.c  # b < m for operand b (D3)
 bInOut _crypto/ssfbn.c  # operand b, written (SSFBNCondSwap) (D3)
 
+# _crypto/ssfhmac: D4, members mirror the SSFSHA2_32 / SSFSHA2_64 API
+sha2_32 _crypto/ssfhmac.h  # D4
+sha2_64 _crypto/ssfhmac.h  # D4
+
 # _crypto/ssfsha3: FIPS 202 3.2.5 round constants
 _SSFSHA3RC _crypto/ssfsha3.c  # FIPS 202 3.2.5 RC
 

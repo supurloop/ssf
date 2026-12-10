@@ -536,7 +536,7 @@ static void _UTHMACSHA3(void)
         SSF_ASSERT(memcmp(mac, mac2, hashSize) == 0);
     }
 
-    /* Contracts: macOutSize must be the SHA-3 hash size exactly. */
+    /* Contracts: macSize must be the SHA-3 hash size exactly. */
     SSF_ASSERT_TEST(SSFHMAC(SSF_HMAC_HASH_SHA3_256, key, 16u, msg, 3u, mac, 31u));
     SSF_ASSERT_TEST(SSFHMAC(SSF_HMAC_HASH_SHA3_256, key, 16u, msg, 3u, mac, 33u));
     SSF_ASSERT_TEST(SSFHMAC(SSF_HMAC_HASH_SHA3_224, key, 16u, msg, 3u, mac, 32u));
@@ -1164,7 +1164,7 @@ void SSFHMACUnitTest(void)
         SSFHMACDeInit(&ctx);
     }
 
-    /* Regression for M2: macOutSize must equal hashSize exactly. */
+    /* Regression for M2: macSize must equal hashSize exactly. */
     {
         static const uint8_t key[16] = {0};
         uint8_t macOversize[64];
@@ -1178,12 +1178,12 @@ void SSFHMACUnitTest(void)
         SSFHMACEnd(&ctx, macExact, 32u);
         SSFHMACDeInit(&ctx);
 
-        /* macOutSize > hashSize must trip SSF_REQUIRE. */
+        /* macSize > hashSize must trip SSF_REQUIRE. */
         SSFHMACBegin(&ctx, SSF_HMAC_HASH_SHA256, key, sizeof(key));
         SSF_ASSERT_TEST(SSFHMACEnd(&ctx, macOversize, sizeof(macOversize)));
         SSFHMACDeInit(&ctx);
 
-        /* macOutSize < hashSize must trip SSF_REQUIRE (was already caught; keep regression). */
+        /* macSize < hashSize must trip SSF_REQUIRE (was already caught; keep regression). */
         SSFHMACBegin(&ctx, SSF_HMAC_HASH_SHA256, key, sizeof(key));
         SSF_ASSERT_TEST(SSFHMACEnd(&ctx, macUndersize, sizeof(macUndersize)));
         SSFHMACDeInit(&ctx);

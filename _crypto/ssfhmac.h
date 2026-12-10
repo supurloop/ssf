@@ -98,10 +98,10 @@ typedef struct SSFHMACContext
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFHMAC(SSFHMACHash_t hash, const uint8_t *key, size_t keyLen, const uint8_t *msg,
-             size_t msgLen, uint8_t *macOut, size_t macOutSize);
+             size_t msgLen, uint8_t *macOut, size_t macSize);
 void SSFHMACBegin(SSFHMACContext_t *ctx, SSFHMACHash_t hash, const uint8_t *key, size_t keyLen);
 void SSFHMACUpdate(SSFHMACContext_t *ctx, const uint8_t *data, size_t dataLen);
-void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macOutSize);
+void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macSize);
 void SSFHMACDeInit(SSFHMACContext_t *ctx);
 size_t SSFHMACGetHashSize(SSFHMACHash_t hash);
 

@@ -195,6 +195,11 @@ NM-03  Per-module rename passes, Phase A, in this order (small and leaf
             change)"; list any public field renames.
 NM-04  End of each _group: full ssf suite, cross builds, namecheck whole
        group clean.
+       2026-12-10 (after NM-03, at bb62b5f): full Linux ssf suite 77 PASSED, exit 0, build
+       0 warnings (only the two live mosquitto broker round trips skipped, host unreachable);
+       namecheck 0 findings repo-wide. Cross builds cancelled by the user after aarch64
+       finished; its three failures (ssfsm, ssfawsprov, ssfmqttc) are emulation timing
+       issues, ignored per the user. The other 11 targets were not run.
 NM-05  Phase B: unittest/ and tools/ per module, same checks.
 NM-06  Make namecheck part of the routine doc/header gate in claude.ssf.
 

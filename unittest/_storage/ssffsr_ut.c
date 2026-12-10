@@ -486,6 +486,7 @@ static void _SSFFSRUTOldVolume(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTFormat(void)
 {
+    SSFFSRVol_t vol;
     SSFFSROutcome_t outcome;
     SSFFSSimCounters_t counters;
     SSFFSRHeader_t hdr;
@@ -560,17 +561,24 @@ static void _SSFFSRUTFormat(void)
     SSF_ASSERT(outcome == SSF_FSR_OUTCOME_MISMATCH);
     SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
     SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
+    for (k = 0; k < 2u; k++)
+    {
+        /* Past the sum's range, and a new head Mount would refuse (audit R06) */
+        _SSFFSRUTSimInit();
+        _SSFFSRUTPutHeader(1, 3, 0xffffffffffffffffull - ss + 1u - (k * ss));
+        SSFFSSimResetCounters(&_ssfFSRUTSim);
+        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) ==
+                   false);
+        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_MISMATCH);
+        SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+        SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
+    }
     _SSFFSRUTSimInit();
-    _SSFFSRUTPutHeader(1, 3, 0xffffffffffffffffull - ss + 1u);
-    SSFFSSimResetCounters(&_ssfFSRUTSim);
-    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
-    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_MISMATCH);
-    SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
-    SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
-    _SSFFSRUTSimInit();
-    _SSFFSRUTPutHeader(1, 3, 0xffffffffffffffffull - ss);
+    _SSFFSRUTPutHeader(1, 3, 0xffffffffffffffffull - (2u * (uint64_t)ss));
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
-    _SSFFSRUTCheckFormatted(2, 4, 0xffffffffffffffffull);
+    _SSFFSRUTCheckFormatted(2, 4, 0xffffffffffffffffull - ss);
+    SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL));
+    SSFFSRUnmount(&vol);
 
     /* An unreadable header is treated as no header, but the sequence it may hold is skipped */
     /* (S37): sector 1 did use 5                                                              */
@@ -751,17 +759,17 @@ static void _SSFFSRUTMount(void)
     _SSFFSRUTPutHeader(3, 4, 0);
     _SSFFSRUTPutHeader(0, 5, 1000u);
     _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 5, 0x44u);
-    _SSFFSRUTPutHeader(1, 6, 1000u + ss);
-    _SSFFSRUTPutHeader(2, 7, 1000u + (2u * ss));
+    _SSFFSRUTPutHeader(1, 6, 1000u + ra);
+    _SSFFSRUTPutHeader(2, 7, 1000u + (2u * ra));
     pos = _SSFFSRUTPutDataRec(2, SSF_FSR_RECORD_AREA, 7, 0x55u);
-    _SSFFSRUTCheckMount(1000u, 1000u + (2u * ss) + (pos - SSF_FSR_RECORD_AREA), ss - pos);
+    _SSFFSRUTCheckMount(1000u, 1000u + (2u * ra) + (pos - SSF_FSR_RECORD_AREA), ss - pos);
 
     /* The window wraps: head 0, then 3 and 2 */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(2, 10, 0);
-    _SSFFSRUTPutHeader(3, 11, ss);
-    _SSFFSRUTPutHeader(0, 12, 2u * ss);
-    _SSFFSRUTCheckMount(0, 2u * ss, ra);
+    _SSFFSRUTPutHeader(3, 11, ra);
+    _SSFFSRUTPutHeader(0, 12, 2u * ra);
+    _SSFFSRUTCheckMount(0, 2u * ra, ra);
 
     /* Two sectors in the window: one more can open before a roll-over */
     _SSFFSRUTSimInit();
@@ -772,63 +780,63 @@ static void _SSFFSRUTMount(void)
     /* Sectors before the stream start (Format or Reset) are not in the window */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 5, 0);
-    _SSFFSRUTPutHeader(1, 6, ss);
-    _SSFFSRUTMakeHeader(&hdr, 2, 7, 2u * ss, ss);
+    _SSFFSRUTPutHeader(1, 6, ra);
+    _SSFFSRUTMakeHeader(&hdr, 2, 7, 2u * ra, ra);
     _SSFFSRUTProgramHeader(2, &hdr);
-    _SSFFSRUTCheckMount(ss, 2u * ss, 2u * ra);
+    _SSFFSRUTCheckMount(ra, 2u * ra, 2u * ra);
 
     /* A sequence that does not continue the ring stops the window */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 5, 0);
-    _SSFFSRUTPutHeader(1, 5, ss);
-    _SSFFSRUTPutHeader(2, 7, 2u * ss);
-    _SSFFSRUTCheckMount(2u * ss, 2u * ss, 3u * ra);
+    _SSFFSRUTPutHeader(1, 5, ra);
+    _SSFFSRUTPutHeader(2, 7, 2u * ra);
+    _SSFFSRUTCheckMount(2u * ra, 2u * ra, 3u * ra);
 
     /* A start offset beyond the next sector's stops the window */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 5, 0);
-    _SSFFSRUTPutHeader(1, 6, (2u * ss) + 1u);
-    _SSFFSRUTPutHeader(2, 7, 2u * ss);
-    _SSFFSRUTCheckMount(2u * ss, 2u * ss, 3u * ra);
+    _SSFFSRUTPutHeader(1, 6, (2u * ra) + 1u);
+    _SSFFSRUTPutHeader(2, 7, 2u * ra);
+    _SSFFSRUTCheckMount(2u * ra, 2u * ra, 3u * ra);
 
     /* An empty sector (closed before its first record) has its successor's start: kept */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 5, 0);
-    _SSFFSRUTPutHeader(1, 6, ss);
-    _SSFFSRUTPutHeader(2, 7, ss);
-    _SSFFSRUTCheckMount(0, ss, ra);
+    _SSFFSRUTPutHeader(1, 6, ra);
+    _SSFFSRUTPutHeader(2, 7, ra);
+    _SSFFSRUTCheckMount(0, ra, ra);
 
     /* Another geometry, index or encryption flag stops the window */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 5, 0);
-    _SSFFSRUTMakeHeader(&hdr, 0, 6, ss, 0);   /* Index 0 stored in sector 1 */
+    _SSFFSRUTMakeHeader(&hdr, 0, 6, ra, 0);   /* Index 0 stored in sector 1 */
     _SSFFSRUTProgramHeader(1, &hdr);
-    _SSFFSRUTPutHeader(2, 7, 2u * ss);
-    _SSFFSRUTCheckMount(2u * ss, 2u * ss, 3u * ra);
+    _SSFFSRUTPutHeader(2, 7, 2u * ra);
+    _SSFFSRUTCheckMount(2u * ra, 2u * ra, 3u * ra);
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 5, 0);
-    _SSFFSRUTMakeHeader(&hdr, 1, 6, ss, 0);
+    _SSFFSRUTMakeHeader(&hdr, 1, 6, ra, 0);
     hdr.programUnit = (SSF_FSR_PROGRAM_UNIT == 1u) ? 2u : 1u;
     _SSFFSRUTProgramHeader(1, &hdr);
-    _SSFFSRUTPutHeader(2, 7, 2u * ss);
-    _SSFFSRUTCheckMount(2u * ss, 2u * ss, 3u * ra);
+    _SSFFSRUTPutHeader(2, 7, 2u * ra);
+    _SSFFSRUTCheckMount(2u * ra, 2u * ra, 3u * ra);
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 5, 0);
-    _SSFFSRUTMakeHeader(&hdr, 1, 6, ss, 0);
+    _SSFFSRUTMakeHeader(&hdr, 1, 6, ra, 0);
     hdr.flags = SSF_FSR_HEADER_FLAG_ENCRYPTED;
     _SSFFSRUTProgramHeader(1, &hdr);
-    _SSFFSRUTPutHeader(2, 7, 2u * ss);
-    _SSFFSRUTCheckMount(2u * ss, 2u * ss, 3u * ra);
+    _SSFFSRUTPutHeader(2, 7, 2u * ra);
+    _SSFFSRUTCheckMount(2u * ra, 2u * ra, 3u * ra);
 
     /* A sector with no readable header stops the window (S30 b) */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 5, 0);
-    _SSFFSRUTPutHeader(2, 7, 2u * ss);
-    _SSFFSRUTCheckMount(2u * ss, 2u * ss, 3u * ra);
-    _SSFFSRUTPutHeader(1, 6, ss);
-    _SSFFSRUTCheckMount(0, 2u * ss, ra);
+    _SSFFSRUTPutHeader(2, 7, 2u * ra);
+    _SSFFSRUTCheckMount(2u * ra, 2u * ra, 3u * ra);
+    _SSFFSRUTPutHeader(1, 6, ra);
+    _SSFFSRUTCheckMount(0, 2u * ra, ra);
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, ss));
-    _SSFFSRUTCheckMount(2u * ss, 2u * ss, 3u * ra);
+    _SSFFSRUTCheckMount(2u * ra, 2u * ra, 3u * ra);
 
     /* The newest header decides: another version, geometry, index or flags is MISMATCH */
     for (i = 0; i < 7u; i++)
@@ -1021,7 +1029,7 @@ static void _SSFFSRUTMountService(void)
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 1, 0);
     _SSFFSRUTPutServiceRec(0, SSF_FSR_RECORD_AREA, 0, 7u, false);
-    _SSFFSRUTPutHeader(1, 2, ss);
+    _SSFFSRUTPutHeader(1, 2, ra);
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
     SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == 0);
     SSFFSRUnmount(&vol);
@@ -1398,8 +1406,11 @@ static void _SSFFSRUTAppend(void)
     SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimInit();
-    _SSFFSRUTPutHeader(0, 5, 0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE + 1u);
-    _SSFFSRUTPutData(0, SSF_FSR_ROUND_UP_PU(16u), 0x5au);
+    _SSFFSRUTMakeHeader(&hdr, 0, 5, 0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE,
+                        0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE);   /* Highest Mount takes */
+    _SSFFSRUTProgramHeader(0, &hdr);
+    pos = _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 5u, 0x5bu);
+    SSF_ASSERT(SSFFSSimProgram(&_ssfFSRUTSim, pos, junk, sizeof(junk)));
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
     SSF_ASSERT(_SSFFSRUTAppendRec(&vol, 1, false) == SSF_FSR_OUTCOME_MISMATCH);
     SSFFSRUnmount(&vol);
@@ -3270,6 +3281,79 @@ static void _SSFFSRUTRewriteHeader(uint16_t i, const SSFFSRHeader_t *hdr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that offsets from CRC-valid but inconsistent headers never take a read outside its */
+/* sector or wrap the stream (ssffsr audit R05, R06).                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMountOffsets(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRHeader_t hdr;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint8_t buf[SSF_FSR_MAX_RECORD];
+    size_t len;
+    const uint32_t ss = SSF_FSR_SECTOR_SIZE;
+    const uint32_t ra = SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA;
+    const uint64_t max = 0xffffffffffffffffull;
+    uint32_t pos;
+
+    /* A sector longer than its record area ends the window; exactly full stays in it */
+    _SSFFSRUTSimInit();
+    _SSFFSRUTPutHeader(0, 1, 0);
+    _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 50u, 0x41u);
+    _SSFFSRUTPutHeader(1, 2, ra + 1u);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.windowCount == 1u) && (vol.startOffset == (ra + 1u)));
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimInit();
+    _SSFFSRUTPutHeader(0, 1, 0);
+    _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 50u, 0x41u);
+    _SSFFSRUTPutHeader(1, 2, ra);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.windowCount == 2u) && (vol.startOffset == 0));
+    SSFFSRUnmount(&vol);
+
+    /* A window header changed after Mount: the reader's position stays inside the sector */
+    _SSFFSRUTSimInit();
+    _SSFFSRUTPutHeader(2, 1, 0);
+    _SSFFSRUTPutDataRec(2, SSF_FSR_RECORD_AREA, 50u, 0x42u);
+    _SSFFSRUTPutHeader(3, 2, ra);
+    pos = _SSFFSRUTPutDataRec(3, SSF_FSR_RECORD_AREA, 50u, 0x43u);
+    _SSFFSRUTPutHeader(0, 3, 2u * (uint64_t)ra);
+    _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 50u, 0x44u);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(vol.windowCount == 3u);
+    SSF_ASSERT(SSFFSRService(&vol, 0, ra + (pos - SSF_FSR_RECORD_AREA), NULL));
+    SSF_ASSERT(_SSFFSRUTGetHeader(3, &hdr));
+    hdr.sectorStart = 0;                        /* Sector 3 now seems to span 2 record areas */
+    _SSFFSRUTRewriteHeader(3, &hdr);
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_SERVICE, 0);
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_CORRUPT);
+    SSFFSRUnmount(&vol);
+
+    /* A head that starts after its stream start, or too near 2^64 to fill: MISMATCH */
+    _SSFFSRUTSimInit();
+    _SSFFSRUTMakeHeader(&hdr, 0, 1, 100u, 200u);
+    _SSFFSRUTProgramHeader(0, &hdr);
+    _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_MISMATCH);
+    _SSFFSRUTSimInit();
+    _SSFFSRUTMakeHeader(&hdr, 0, 1, max - 0xffu, max - 0xffu);
+    _SSFFSRUTProgramHeader(0, &hdr);
+    _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_MISMATCH);
+    _SSFFSRUTSimInit();
+    _SSFFSRUTMakeHeader(&hdr, 0, 1, max - ss + 1u, max - ss + 1u);
+    _SSFFSRUTProgramHeader(0, &hdr);
+    _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_MISMATCH);
+    _SSFFSRUTSimInit();
+    _SSFFSRUTMakeHeader(&hdr, 0, 1, max - ss, max - ss);   /* The last start an open writes */
+    _SSFFSRUTProgramHeader(0, &hdr);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Reads with reader expecting outcome; on AUTH_FAIL the buffer must be zeroized, on OK the      */
 /* record must be the pattern of its offset.                                                     */
 /* --------------------------------------------------------------------------------------------- */
@@ -4388,6 +4472,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTMountTorn();
     _SSFFSRUTMountService();
     _SSFFSRUTMountServiceRead();
+    _SSFFSRUTMountOffsets();
     _SSFFSRUTAppend();
     _SSFFSRUTAppendFail();
     _SSFFSRUTReset();

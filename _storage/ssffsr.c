@@ -625,6 +625,7 @@ static void _SSFFSRScanWindow(SSFFSRVol_t *vol)
             ((h.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != flags) ||
             (h.sequence != expect) || (h.sectorStart < vol->streamStart) ||
             (h.sectorStart > nextStart) ||       /* Equal: an empty, closed sector */
+            ((nextStart - h.sectorStart) > (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA)) ||
             (memcmp(h.kcv, vol->kcv, SSF_FSR_KCV_SIZE) != 0) ||
             (memcmp(h.salt, vol->salt, SSF_FSR_SALT_SIZE) != 0)) break;
         vol->oldest = j;
@@ -664,6 +665,11 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     }
     if (isAny == false) return SSF_FSR_OUTCOME_NOT_FORMATTED;
     if (_SSFFSRIsHeaderOurs(&hdr, vol->head, n) == false) return SSF_FSR_OUTCOME_MISMATCH;
+
+    /* Offsets no open writes: past the stream start, or too near 2^64 to fill (R05, R06) */
+    if ((hdr.streamStart > hdr.sectorStart) ||
+        (hdr.sectorStart > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE)))
+    { return SSF_FSR_OUTCOME_MISMATCH; }
     vol->encrypted = ((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0);
     if (vol->encrypted != (keyOpt != NULL)) return SSF_FSR_OUTCOME_KEY;
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -1238,6 +1244,13 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
         }
     }
 
+    /* A start Mount would refuse (R06): no flash activity */
+    if (newStart > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE))
+    {
+        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
+        return false;
+    }
+
     /* A newer head whose header decayed may have used the next sequence: skip it (S37) */
     if (isAnyValid && _SSFFSRIsLostAfter(ctxOpt, head, sectorCount))
     {
@@ -1597,7 +1610,8 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
             offset = reader->offset;
             _SSFFSRReaderAt(reader, i, seq, start);
             reader->offset = offset;
-            reader->pos = SSF_FSR_RECORD_AREA + (uint32_t)(offset - start);
+            reader->pos = ((offset - start) > (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA)) ?
+                          SSF_FSR_SECTOR_SIZE : (SSF_FSR_RECORD_AREA + (uint32_t)(offset - start));
         }
 
         /* The sector's logical end: the stream end for the head, else the next sector's start */
@@ -1628,11 +1642,14 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         }
 
         /* A record header that cannot be read or does not fit: skip the sector (S26 b) */
+        /* A position past the sector (a header changed since Mount) is never read (R05) */
         base = SSF_FSR_SECTOR_OFFSET(reader->sector) + reader->pos;
-        if ((SSF_FSR_PORT_READ(vol->ctx, base, work, SSF_FSR_REC_HDR_SIZE) == false) ||
+        if ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) ||
+            (SSF_FSR_PORT_READ(vol->ctx, base, work, SSF_FSR_REC_HDR_SIZE) == false) ||
             (_SSFFSRRecHdrDecode(work, SSF_FSR_REC_HDR_SIZE, &rec) == false) ||
             ((size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol))) >
-             (bound - reader->offset)))
+             (bound - reader->offset)) ||
+            (size > (SSF_FSR_SECTOR_SIZE - reader->pos)))
         {
             if (reader->sector == vol->head)
             {

@@ -19,7 +19,7 @@ Method     : Whole-file read of ssffsr.c, then a probe program for each candidat
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept): p8 (R01), p5 (R01 variants), p2 (R02), p7 (R03),
              p6 (R04), p1 (R05), p4 (R06), p3 (R07).
-Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 FIXED (plan F00).
+Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01) FIXED.
 
 Summary
 -------
@@ -41,9 +41,9 @@ Summary
                                 one read flip moves the cursor by 2^56, persisted
   R04  medium  mount            Decay in a head-sector record header silently truncates the
                                 head (doc says CORRUPT); offsets reused; cursors past the end
-  R05  medium  robustness       Crafted header sectorStart gap: reader position unbounded,
+  R05  medium  robustness       FIXED. Crafted header sectorStart gap: reader position unbounded,
                                 port reads outside the sector / volume (REQUIRE in ssffssim)
-  R06  low     robustness       Crafted head sectorStart near 2^64: endOffset wraps inside
+  R06  low     robustness       FIXED. Crafted head sectorStart near 2^64: endOffset wraps inside
                                 the sector; Appends return OK but nothing is readable
   R07  low     format           One crafted header (sequence 0xFFFFFFFF or start near 2^64)
                                 makes Format refuse for good, plain volumes included
@@ -170,7 +170,7 @@ R04. Decay in a head record header silently truncates the head            MEDIUM
              - (b) Correct the doc for the head sector.
              Either way, clamp cursors (R03).
 
-R05. Crafted header offsets: reader position not bounded to its sector    MEDIUM PROVED
+R05. Crafted header offsets: reader position not bounded       MEDIUM PROVED FIXED
     Where  : ssffsr.c:579-616 (_SSFFSRScanWindow: checks only sectorStart <= next start),
              974-1002 (_SSFFSRFindSector), 1572 (pos = RECORD_AREA + offset - start),
              1576-1607 (ReadRecord bound is the next sector's start, not this sector's end)
@@ -191,8 +191,10 @@ R05. Crafted header offsets: reader position not bounded to its sector    MEDIUM
              > SECTOR_SIZE - RECORD_AREA. Also require streamStart <= sectorStart for the
              head. In ReadRecord, treat pos + size > SECTOR_SIZE as CORRUPT and skip the
              sector.
+    Fixed  : 2026-12-10 (plan F01). Window length check, head streamStart check, and
+             ReadRecord position bounds.
 
-R06. Crafted head sectorStart near 2^64 wraps endOffset                      LOW PROVED
+R06. Crafted head sectorStart near 2^64 wraps endOffset                LOW PROVED FIXED
     Where  : ssffsr.c:651-656 (Mount trusts headStart), 878-881 (the wrap check only at
              sector open), _SSFFSRAppendBody (endOffset += size, no check)
     Defect : OpenSector refuses an endOffset within a sector of 2^64, but Mount accepts
@@ -209,6 +211,9 @@ R06. Crafted head sectorStart near 2^64 wraps endOffset                      LOW
     Fix    : Mount: the head (and each window sector) must have sectorStart <=
              2^64 - 2 x SECTOR_SIZE, else MISMATCH (or not ours). This is the same bound
              OpenSector and Format already use, applied at Mount.
+    Fixed  : 2026-12-10 (plan F01). Mount: head sectorStart > 2^64 - SECTOR_SIZE is MISMATCH
+             (the highest start an open writes still mounts); Format refuses to write a
+             start above that.
 
 R07. One crafted header blocks Format for good                               LOW PROVED
     Where  : ssffsr.c:1193-1225 (SSFFSRFormat: MISMATCH on sequence 0xFFFFFFFF or start

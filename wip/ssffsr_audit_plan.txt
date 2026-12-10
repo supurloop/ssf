@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time, when their step comes up.
-Status  : F00 done (uncommitted).
+Status  : F00 (eec3091); F01 done (uncommitted).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -33,6 +33,7 @@ Decisions (asked one at a time)
         (a) After a torn head, the next open starts at the head's full logical end, so
             the lost range reads as one CORRUPT and offsets are never reused.
         (b) Doc only: in the newest sector, the records after a decayed header are lost.
+        DECIDED 2026-12-10: (a).
   FD05  R07: Format with exhausted counters.
         (a) Plain Format restarts at sequence 1 / offset 0; encrypted Format restarts
             too when the salt differs from the one on flash; else MISMATCH.
@@ -60,6 +61,22 @@ Steps
        with streamStart > sectorStart or sectorStart > 2^64 - 2 x SECTOR_SIZE (MISMATCH);
        ReadRecord treats pos + size > SECTOR_SIZE as CORRUPT.
        Test: p1 and p4 cases crafted in the unit test.
+       DONE 2026-12-10. Result:
+       - Test: new _SSFFSRUTMountOffsets: a sector longer than its record area ends the
+         window (exactly full stays); a window header rewritten after Mount gives CORRUPT
+         (old code: read past the device, ssffssim.c:288); head with streamStart >
+         sectorStart, or sectorStart > 2^64 - SECTOR_SIZE: MISMATCH; 2^64 - SECTOR_SIZE
+         (the last start an open writes) mounts. Failed on the old code (ssffsr_ut.c:3295).
+         Passes at PU 1 (ssffsr-p1, 6.3 s) and PU 16 (scratch, ASan + UBSan).
+       - Code: ScanWindow length check; Mount head checks (MISMATCH, as planned);
+         ReadRecord never reads at pos > SECTOR_SIZE - REC_HDR_SIZE or a record past the
+         sector, and FindSector's pos no longer truncates (offset - start) to 32 bits.
+         Format also refuses (MISMATCH) when its new start would pass 2^64 - SECTOR_SIZE,
+         so it never writes a head Mount refuses.
+       - Existing tests changed: _SSFFSRUTMount window cases spaced sector starts a full
+         sector apart (more than a sector holds); now one record area. _SSFFSRUTFormat's
+         near-2^64 cases moved down one sector and mount the result; _SSFFSRUTAppend's
+         MISMATCH case uses the highest start Mount takes.
   F02  R04 per FD04.
   F03  R02 per FD03. Test: read FAIL on the verify read of the new header (the program
        lands), then a small Append, remount, record present (or Append refused).

@@ -586,7 +586,7 @@ void SSFAESCCMUnitTest(void)
         uint32_t calls;
 
         memset(pt, 0x88, sizeof(pt));
-        _SSFAESCCMScrubTestHook = _ScrubCheck;
+        _ssfaesccmScrubTestHook = _ScrubCheck;
         SSFAESCCMEncrypt(pt, sizeof(pt), nonce, sizeof(nonce), NULL, 0, key, sizeof(key), tag,
                          sizeof(tag), ct, sizeof(ct));
         calls = _scrubCalls;
@@ -598,7 +598,7 @@ void SSFAESCCMUnitTest(void)
         tag[0] ^= 1u;
         SSF_ASSERT(SSFAESCCMDecrypt(ct, sizeof(ct), nonce, sizeof(nonce), NULL, 0, key,
                                     sizeof(key), tag, sizeof(tag), out, sizeof(out)) == false);
-        _SSFAESCCMScrubTestHook = NULL;
+        _ssfaesccmScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls > calls);
         SSF_ASSERT(_scrubDirty == 0u);
     }

@@ -37,9 +37,9 @@
 
 #if SSF_CONFIG_AESCCM_UNIT_TEST == 1
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
-void (*_SSFAESCCMScrubTestHook)(const void *buf, size_t len) = NULL;
+void (*_ssfaesccmScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_AESCCM_SCRUB_HOOK(b) \
-    do { if (_SSFAESCCMScrubTestHook != NULL) _SSFAESCCMScrubTestHook((b), sizeof(b)); } while (0)
+    do { if (_ssfaesccmScrubTestHook != NULL) _ssfaesccmScrubTestHook((b), sizeof(b)); } while (0)
 #else
 #define _SSF_AESCCM_SCRUB_HOOK(b) do { } while (0)
 #endif /* SSF_CONFIG_AESCCM_UNIT_TEST */
@@ -47,52 +47,53 @@ void (*_SSFAESCCMScrubTestHook)(const void *buf, size_t len) = NULL;
 /* --------------------------------------------------------------------------------------------- */
 /* XOR 16 bytes: dst ^= src                                                                      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESCCMXorBlock(uint8_t *dst, const uint8_t *src)
+static void _SSFAESCCMXorBlock(uint8_t *dstInOut, const uint8_t *src)
 {
     uint32_t i;
 
-    for (i = 0; i < SSF_AESCCM_BLOCK_SIZE; i++) dst[i] ^= src[i];
+    for (i = 0; i < SSF_AESCCM_BLOCK_SIZE; i++) dstInOut[i] ^= src[i];
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Encrypt a single 16-byte block using the AES key.                                             */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESCCMEncBlock(const SSFAESKeySchedule_t *ks, const uint8_t *in, uint8_t *out)
+static void _SSFAESCCMEncBlock(const SSFAESKeySchedule_t *ks, const uint8_t *block,
+                               uint8_t *blockOut)
 {
     /* No argument checks by design: ks is built by the caller and in / out are 16-byte blocks. */
     /* See wip/dbc_hot_audit.txt item C before adding any back. */
-    _SSFAESKSBlockEncryptNoCheck(ks, in, out);
+    _SSFAESKSBlockEncryptNoCheck(ks, block, blockOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Formats the B_0 block per RFC 3610 section 2.2.                                               */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESCCMFormatB0(uint8_t b0[SSF_AESCCM_BLOCK_SIZE], const uint8_t *nonce,
+static void _SSFAESCCMFormatB0(uint8_t b0Out[SSF_AESCCM_BLOCK_SIZE], const uint8_t *nonce,
                                size_t nonceLen, size_t aadLen, size_t ptLen, size_t tagLen)
 {
     uint32_t L = (uint32_t)(15u - nonceLen);
     size_t q = ptLen;
     uint32_t i;
 
-    SSF_REQUIRE(b0 != NULL);
+    SSF_REQUIRE(b0Out != NULL);
     SSF_REQUIRE(nonce != NULL);
     SSF_REQUIRE((nonceLen >= 7u) && (nonceLen <= 13u));
     SSF_REQUIRE((tagLen >= 4u) && (tagLen <= 16u));
 
-    memset(b0, 0, SSF_AESCCM_BLOCK_SIZE);
+    memset(b0Out, 0, SSF_AESCCM_BLOCK_SIZE);
 
     /* Flags byte */
-    b0[0] = (uint8_t)(((aadLen > 0) ? 0x40u : 0x00u) |
+    b0Out[0] = (uint8_t)(((aadLen > 0) ? 0x40u : 0x00u) |
                        (((tagLen - 2u) / 2u) << 3) |
                        (L - 1u));
 
     /* Nonce */
-    memcpy(&b0[1], nonce, nonceLen);
+    memcpy(&b0Out[1], nonce, nonceLen);
 
     /* Plaintext length in L bytes, big-endian */
     for (i = 0; i < L; i++)
     {
-        b0[15u - i] = (uint8_t)(q & 0xFFu);
+        b0Out[15u - i] = (uint8_t)(q & 0xFFu);
         q >>= 8;
     }
 }
@@ -100,39 +101,39 @@ static void _SSFAESCCMFormatB0(uint8_t b0[SSF_AESCCM_BLOCK_SIZE], const uint8_t 
 /* --------------------------------------------------------------------------------------------- */
 /* Formats counter block A_i per RFC 3610 section 2.3.                                           */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESCCMFormatCtr(uint8_t a[SSF_AESCCM_BLOCK_SIZE], const uint8_t *nonce,
+static void _SSFAESCCMFormatCtr(uint8_t aOut[SSF_AESCCM_BLOCK_SIZE], const uint8_t *nonce,
                                 size_t nonceLen, uint64_t counter)
 {
     uint32_t L = (uint32_t)(15u - nonceLen);
     uint64_t c = counter; /* L <= 8, so 64 bits cover the whole counter field */
     uint32_t i;
 
-    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(aOut != NULL);
     SSF_REQUIRE(nonce != NULL);
     SSF_REQUIRE((nonceLen >= 7u) && (nonceLen <= 13u));
 
-    memset(a, 0, SSF_AESCCM_BLOCK_SIZE);
-    a[0] = (uint8_t)(L - 1u);
-    memcpy(&a[1], nonce, nonceLen);
+    memset(aOut, 0, SSF_AESCCM_BLOCK_SIZE);
+    aOut[0] = (uint8_t)(L - 1u);
+    memcpy(&aOut[1], nonce, nonceLen);
 
     /* Counter in L bytes, big-endian */
     for (i = 0; i < L; i++)
     {
-        a[15u - i] = (uint8_t)(c & 0xFFu);
+        aOut[15u - i] = (uint8_t)(c & 0xFFu);
         c >>= 8;
     }
 }
 
 #if SSF_CONFIG_AESCCM_UNIT_TEST == 1
 /* Test-only wrapper exposing _SSFAESCCMFormatCtr so a unit test can pin counters >= 2^32. */
-void _SSFAESCCMFormatCtrForTest(uint8_t a[16], const uint8_t *nonce, size_t nonceLen,
+void _SSFAESCCMFormatCtrForTest(uint8_t aOut[16], const uint8_t *nonce, size_t nonceLen,
                                 uint64_t counter)
 {
-    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(aOut != NULL);
     SSF_REQUIRE(nonce != NULL);
     SSF_REQUIRE((nonceLen >= 7u) && (nonceLen <= 13u));
 
-    _SSFAESCCMFormatCtr(a, nonce, nonceLen, counter);
+    _SSFAESCCMFormatCtr(aOut, nonce, nonceLen, counter);
 }
 #endif /* SSF_CONFIG_AESCCM_UNIT_TEST */
 
@@ -218,7 +219,7 @@ static void _SSFAESCCMComputeTag(const SSFAESKeySchedule_t *ks, const uint8_t *n
 /* Applies CTR mode encryption/decryption and encrypts/decrypts the tag using S_0.               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAESCCMCtr(const SSFAESKeySchedule_t *ks, const uint8_t *nonce, size_t nonceLen,
-                          const uint8_t *in, size_t inLen, uint8_t *out, const uint8_t *tagIn,
+                          const uint8_t *src, size_t srcLen, uint8_t *dstOut, const uint8_t *tagIn,
                           uint8_t *tagOut, size_t tagLen)
 {
     uint8_t a[SSF_AESCCM_BLOCK_SIZE];
@@ -230,16 +231,16 @@ static void _SSFAESCCMCtr(const SSFAESKeySchedule_t *ks, const uint8_t *nonce, s
 
     SSF_REQUIRE(ks != NULL);
     SSF_REQUIRE(nonce != NULL);
-    SSF_REQUIRE((in != NULL) || (inLen == 0));
-    SSF_REQUIRE((out != NULL) || (inLen == 0));
+    SSF_REQUIRE((src != NULL) || (srcLen == 0));
+    SSF_REQUIRE((dstOut != NULL) || (srcLen == 0));
     SSF_REQUIRE(tagIn != NULL);
     SSF_REQUIRE(tagOut != NULL);
     SSF_REQUIRE(tagLen <= SSF_AESCCM_BLOCK_SIZE);
 
     /* Encrypt/decrypt the data using S_1, S_2, ... */
-    while (done < inLen)
+    while (done < srcLen)
     {
-        chunk = inLen - done;
+        chunk = srcLen - done;
         if (chunk > SSF_AESCCM_BLOCK_SIZE) chunk = SSF_AESCCM_BLOCK_SIZE;
 
         _SSFAESCCMFormatCtr(a, nonce, nonceLen, counter);
@@ -247,7 +248,7 @@ static void _SSFAESCCMCtr(const SSFAESKeySchedule_t *ks, const uint8_t *nonce, s
 
         for (j = 0; j < (uint32_t)chunk; j++)
         {
-            out[done + j] = in[done + j] ^ s[j];
+            dstOut[done + j] = src[done + j] ^ s[j];
         }
 
         done += chunk;
@@ -270,7 +271,7 @@ static void _SSFAESCCMCtr(const SSFAESKeySchedule_t *ks, const uint8_t *nonce, s
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESCCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *nonce, size_t nonceLen,
                       const uint8_t *aad, size_t aadLen, const uint8_t *key, size_t keyLen,
-                      uint8_t *tag, size_t tagSize, uint8_t *ct, size_t ctSize)
+                      uint8_t *tagOut, size_t tagSize, uint8_t *ctOut, size_t ctSize)
 {
     uint8_t cbcTag[SSF_AESCCM_BLOCK_SIZE];
     SSFAESKeySchedule_t ks = {0};
@@ -282,9 +283,9 @@ void SSFAESCCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *nonce, siz
     SSF_REQUIRE(aadLen < 0xFF00u);
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE((keyLen == 16u) || (keyLen == 24u) || (keyLen == 32u));
-    SSF_REQUIRE(tag != NULL);
+    SSF_REQUIRE(tagOut != NULL);
     SSF_REQUIRE((tagSize >= 4u) && (tagSize <= 16u) && ((tagSize & 1u) == 0));
-    SSF_REQUIRE((ct != NULL) || (ptLen == 0));
+    SSF_REQUIRE((ctOut != NULL) || (ptLen == 0));
     SSF_REQUIRE(ctSize >= ptLen);
     {
         uint32_t L = (uint32_t)(15u - nonceLen);
@@ -298,7 +299,7 @@ void SSFAESCCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *nonce, siz
     _SSFAESCCMComputeTag(&ks, nonce, nonceLen, aad, aadLen, pt, ptLen, tagSize, cbcTag);
 
     /* Step 2: CTR encrypt the plaintext and encrypt the tag with S_0 */
-    _SSFAESCCMCtr(&ks, nonce, nonceLen, pt, ptLen, ct, cbcTag, tag, tagSize);
+    _SSFAESCCMCtr(&ks, nonce, nonceLen, pt, ptLen, ctOut, cbcTag, tagOut, tagSize);
 
     SSFAESKeyScheduleDeInit(&ks);
     SSFCryptSecureZero(cbcTag, sizeof(cbcTag));
@@ -310,7 +311,7 @@ void SSFAESCCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *nonce, siz
 /* --------------------------------------------------------------------------------------------- */
 bool SSFAESCCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *nonce, size_t nonceLen,
                       const uint8_t *aad, size_t aadLen, const uint8_t *key, size_t keyLen,
-                      const uint8_t *tag, size_t tagLen, uint8_t *pt, size_t ptSize)
+                      const uint8_t *tag, size_t tagLen, uint8_t *ptOut, size_t ptSize)
 {
     uint8_t decTag[SSF_AESCCM_BLOCK_SIZE];
     uint8_t cbcTag[SSF_AESCCM_BLOCK_SIZE];
@@ -325,7 +326,7 @@ bool SSFAESCCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *nonce, siz
     SSF_REQUIRE((keyLen == 16u) || (keyLen == 24u) || (keyLen == 32u));
     SSF_REQUIRE(tag != NULL);
     SSF_REQUIRE((tagLen >= 4u) && (tagLen <= 16u) && ((tagLen & 1u) == 0));
-    SSF_REQUIRE((pt != NULL) || (ctLen == 0));
+    SSF_REQUIRE((ptOut != NULL) || (ctLen == 0));
     SSF_REQUIRE(ptSize >= ctLen);
     {
         uint32_t L = (uint32_t)(15u - nonceLen);
@@ -341,10 +342,10 @@ bool SSFAESCCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *nonce, siz
     SSFAESKeyScheduleInit(&ks, key, keyLen);
 
     /* Step 1: CTR decrypt the ciphertext and decrypt the tag */
-    _SSFAESCCMCtr(&ks, nonce, nonceLen, ct, ctLen, pt, tag, decTag, tagLen);
+    _SSFAESCCMCtr(&ks, nonce, nonceLen, ct, ctLen, ptOut, tag, decTag, tagLen);
 
     /* Step 2: Compute CBC-MAC tag over (B_0 || AAD || decrypted plaintext) */
-    _SSFAESCCMComputeTag(&ks, nonce, nonceLen, aad, aadLen, pt, ctLen, tagLen, cbcTag);
+    _SSFAESCCMComputeTag(&ks, nonce, nonceLen, aad, aadLen, ptOut, ctLen, tagLen, cbcTag);
 
     SSFAESKeyScheduleDeInit(&ks);
 
@@ -355,7 +356,7 @@ bool SSFAESCCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *nonce, siz
         if (ctLen > 0u)
         {
             /* Yes, never release unauthenticated plaintext */
-            memset(pt, 0, ctLen);
+            memset(ptOut, 0, ctLen);
         }
         /* No, nothing was decrypted */
         SSFCryptSecureZero(decTag, sizeof(decTag));

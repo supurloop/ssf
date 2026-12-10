@@ -25,6 +25,9 @@
 * unittest/_net/ssftlsc_ut_mldsa.h  # generated
 * unittest/_net/ssftlsc_ut_x25519mlkem768.h  # generated
 
+# _crypto/ssfaesccm: RFC 3610 2 length-field size
+L _crypto/ssfaesccm.c  # RFC 3610 2
+
 # _crypto/ssfx25519: RFC 7748 5 Montgomery ladder variables
 x_1 _crypto/ssfx25519.c  # RFC 7748 5
 x_2 _crypto/ssfx25519.c  # RFC 7748 5

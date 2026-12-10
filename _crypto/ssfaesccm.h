@@ -50,11 +50,11 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESCCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *nonce, size_t nonceLen,
                       const uint8_t *aad, size_t aadLen, const uint8_t *key, size_t keyLen,
-                      uint8_t *tag, size_t tagSize, uint8_t *ct, size_t ctSize);
+                      uint8_t *tagOut, size_t tagSize, uint8_t *ctOut, size_t ctSize);
 
 bool SSFAESCCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *nonce, size_t nonceLen,
                       const uint8_t *aad, size_t aadLen, const uint8_t *key, size_t keyLen,
-                      const uint8_t *tag, size_t tagLen, uint8_t *pt, size_t ptSize);
+                      const uint8_t *tag, size_t tagLen, uint8_t *ptOut, size_t ptSize);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
@@ -63,11 +63,11 @@ bool SSFAESCCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *nonce, siz
 void SSFAESCCMUnitTest(void);
 
 /* Test wrapper around the internal counter-block formatter. */
-void _SSFAESCCMFormatCtrForTest(uint8_t a[16], const uint8_t *nonce, size_t nonceLen,
+void _SSFAESCCMFormatCtrForTest(uint8_t aOut[16], const uint8_t *nonce, size_t nonceLen,
                                 uint64_t counter);
 
 /* Test-only hook fired after each secret local is wiped. */
-extern void (*_SSFAESCCMScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfaesccmScrubTestHook)(const void *buf, size_t len);
 #endif /* SSF_CONFIG_AESCCM_UNIT_TEST */
 
 #ifdef __cplusplus

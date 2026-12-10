@@ -110,6 +110,11 @@ D18 2026-12-10 (_crypto): mutable extern test-hook globals (_SSFBNModCallCount,
     _ssfsmState; the rest of the name is kept (_ssfbnB2Rejects, _ssfmldsaUTAttempts).
     Unit-test references are updated in the same module commit. Not exempted. As
     recommended.
+D19 2026-12-10 (_crypto): D16 extends to _crypto; generic in / out buffers take content
+    names, inputs renamed for symmetry. Hashes (msg, msgLen, hashOut, hashSize); CTR
+    ciphers (src, dstOut, srcLen); SSFBNToBytes(LE) bytesOut / bytesSize;
+    SSFECPointEncode octetsOut / octetsSize / octetsLenOut; ssftls okmOut / okmLen and
+    hashOut. Macros keep their parameter names (D12). As recommended.
 D8  One commit per module (source + header + doc; its unit test in Phase B).
     Each commit: Linux build warning-free, namecheck clean for the module,
     tools/doccheck/run.sh on its doc, tools/linkcheck/linkcheck.py. Full ssf

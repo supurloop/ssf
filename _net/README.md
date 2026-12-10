@@ -354,12 +354,12 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
   `&session->transport` to the client. A session with no trust anchors fails closed: `open()`
   returns false, unless `SSFTLSCSetUnauthenticated()` has opted in (only possible when
   `SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED` is 1).
-- `SSFTLSCTrustFromPEM(pem, pemLen, poolOpt, poolSize, dersOpt, lensOpt, maxCount, storeOpt,
+- `SSFTLSCTrustFromPEM(pem, pemLen, poolOpt, poolSize, dersOpt, lensOpt, maxCount, storeOutOpt,
   poolUsedOut, countOut)` builds a trust store from PEM text: one certificate or a bundle of them
   (RFC 7468), with text allowed between blocks if it holds no `-----BEGIN` / `-----END` marker.
   Each certificate is decoded as DER into `poolOpt` (one after another; it must not overlap `pem`,
   which asserts), `dersOpt[i]` / `lensOpt[i]` are set for each (both arrays hold `maxCount`
-  entries), and `*storeOpt` is `{ dersOpt, lensOpt, count }`, ready for `SSFTLSCInit()`; pool and
+  entries), and `*storeOutOpt` is `{ dersOpt, lensOpt, count }`, ready for `SSFTLSCInit()`; pool and
   arrays must stay valid while the session uses it.
   - It fails closed: every block must be a CERTIFICATE that parses as exactly one X.509
     certificate, so a stray key, a malformed block (a damaged BEGIN line included: its END line is
@@ -367,9 +367,9 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
     whole input. `*poolUsedOut` gets the pool bytes used and `*countOut` the certificates loaded.
     On an error the store is `{ NULL, NULL, 0 }`, `*poolUsedOut` is 0 and `*countOut` is the
     0-based index of the certificate block at fault.
-  - Measuring: with `poolOpt` NULL (`dersOpt`, `lensOpt` and `storeOpt` are then ignored and may be
-    NULL) the pool size and count needed are reported, with up to 255 certificates; this checks the
-    PEM and labels but cannot parse the certificates.
+  - Measuring: with `poolOpt` NULL (`dersOpt`, `lensOpt` and `storeOutOpt` are then ignored and may
+    be NULL) the pool size and count needed are reported, with up to 255 certificates; this checks
+    the PEM and labels but cannot parse the certificates.
   - Anchors are not checked for the CA flag or validity here; the chain verifier does that on
     every handshake. On a host, read the file into a buffer first, e.g. `fread()` of a CA bundle.
   - Results: `SSF_TLSC_TRUST_ERR_PEM` a malformed PEM block (BEGIN / END lines, Base64);
@@ -442,15 +442,15 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
   `SSFTLSCSetALPN()`), or NULL if it chose none or the handshake is not complete: the choice
   arrives before the server is authenticated, so it is reported only once `pollOpen()` has
   succeeded. Cleared when the connection closes and when `SSFTLSCSetALPN()` is called.
-- `SSFTLSCExportKeyingMaterial(session, labelStr, contextOpt, contextLen, out, outLen)` writes
-  `outLen` bytes of TLS-Exporter keying material (RFC 8446 7.5):
+- `SSFTLSCExportKeyingMaterial(session, labelStr, contextOpt, contextLen, okmOut, okmLen)` writes
+  `okmLen` bytes of TLS-Exporter keying material (RFC 8446 7.5):
   `HKDF-Expand-Label(Derive-Secret(exporter_master_secret, labelStr, ""), "exporter",
-  Hash(context), outLen)`. Returns false, writing nothing, unless the handshake is complete
+  Hash(context), okmLen)`. Returns false, writing nothing, unless the handshake is complete
   (`SSFTLSCGetHandshakeState()` is `_COMPLETE`); the exporter secret is wiped when the connection
   ends (a peer close_notify or alert, a failure, or `close()`), so export before then. An absent
   context (`contextOpt` NULL, `contextLen` 0) and an empty one give the same output, as RFC 8446
-  7.5 asks. The output depends on `outLen`: ask for the whole length a protocol defines, then
-  split it. `labelStr` is at most `SSF_TLSC_EXPORT_MAX_LABEL_LEN` (249) characters and `outLen` 1
+  7.5 asks. The output depends on `okmLen`: ask for the whole length a protocol defines, then
+  split it. `labelStr` is at most `SSF_TLSC_EXPORT_MAX_LABEL_LEN` (249) characters and `okmLen` 1
   to `SSF_TLSC_EXPORT_MAX_OUT_LEN` (255) bytes; anything else asserts. EAP-TLS (RFC 9190 2.3)
   exports 128 bytes with label `EXPORTER_EAP_TLS_Key_Material` and the one-byte context 0x0D (the
   EAP-TLS Type-Code): the MSK is the first 64 bytes and the EMSK the last 64. The session keeps

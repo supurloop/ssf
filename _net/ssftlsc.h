@@ -368,7 +368,7 @@ void SSFTLSCInit(SSFTLSCSession_t *session, SSFNetTransport_t *inner,
 SSFTLSCTrustResult_t SSFTLSCTrustFromPEM(const char *pem, size_t pemLen, uint8_t *poolOpt,
                                          size_t poolSize, const uint8_t **dersOpt,
                                          uint32_t *lensOpt, uint8_t maxCount,
-                                         SSFTLSCTrustStore_t *storeOpt, size_t *poolUsedOut,
+                                         SSFTLSCTrustStore_t *storeOutOpt, size_t *poolUsedOut,
                                          uint8_t *countOut);
 
 /* Closes any connection, wipes the session and releases it */
@@ -408,10 +408,10 @@ void SSFTLSCSetValidityPolicy(SSFTLSCSession_t *session, SSFTLSCValidityPolicy_t
 #define SSF_TLSC_EXPORT_MAX_LABEL_LEN (249u)
 #define SSF_TLSC_EXPORT_MAX_OUT_LEN (255u)
 
-/* Exports outLen bytes of keying material (RFC 8446 7.5) once the handshake is complete */
+/* Exports okmLen bytes of keying material (RFC 8446 7.5) once the handshake is complete */
 bool SSFTLSCExportKeyingMaterial(SSFTLSCSession_t *session, const char *labelStr,
-                                 const uint8_t *contextOpt, size_t contextLen, uint8_t *out,
-                                 size_t outLen);
+                                 const uint8_t *contextOpt, size_t contextLen, uint8_t *okmOut,
+                                 size_t okmLen);
 
 /* Sets, or clears with all NULL / 0, the client certificate chain and key for mutual TLS */
 bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chainDerOpt,
@@ -442,14 +442,14 @@ bool SSFTLSCIsClientHelloSent(const SSFTLSCSession_t *session);
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
 void SSFTLSCUnitTest(void);
-bool _SSFTLSCParseCertificateForTest(const uint8_t *body, size_t bodyLen,
-                                     const uint8_t **ders, uint32_t *lens, uint8_t *countOut);
+bool _SSFTLSCParseCertificateForTest(const uint8_t *body, size_t bodyLen, const uint8_t **dersOut,
+                                     uint32_t *lensOut, uint8_t *countOut);
 bool _SSFTLSCParseCertificateSeenForTest(const uint8_t *body, size_t bodyLen,
-                                         const uint8_t **ders, uint32_t *lens, uint8_t *countOut,
-                                         uint8_t *seenOut);
-extern void (*_SSFTLSCScrubTestHook)(void *ctx, const char *whatStr, const void *buf,
+                                         const uint8_t **dersOut, uint32_t *lensOut,
+                                         uint8_t *countOut, uint8_t *seenOut);
+extern void (*_ssftlscScrubTestHook)(void *ctx, const char *whatStr, const void *buf,
                                      size_t bufLen);
-extern void *_SSFTLSCScrubTestHookCtx;
+extern void *_ssftlscScrubTestHookCtx;
 bool _SSFTLSCIsIPLiteralForTest(const char *hostStr);
 bool _SSFTLSCSchemeMatchesKeyForTest(uint16_t scheme, SSFTLSCLeafKey_t key);
 bool _SSFTLSCSaveLeafKeyForTest(SSFTLSCSession_t *session, const uint8_t *der, uint32_t derLen);
@@ -489,13 +489,13 @@ bool _SSFTLSCChooseClientSchemeForTest(const uint8_t *body, size_t bodyLen, SSFP
                                        uint16_t *schemeOut, uint8_t *alertOut);
 bool _SSFTLSCPostHandshakeFeedForTest(SSFTLSCSession_t *session, const uint8_t *rec,
                                       size_t recLen, uint8_t *alertOut, uint8_t *keyUpdateOut);
-void _SSFTLSCNextTrafficSecretForTest(const SSFTLSCSession_t *session, uint8_t *secret);
+void _SSFTLSCNextTrafficSecretForTest(const SSFTLSCSession_t *session, uint8_t *secretInOut);
 bool _SSFTLSCRecordTypeAllowedForTest(const SSFTLSCSession_t *session, uint8_t contentType);
 bool _SSFTLSCChooseClientSchemeChainForTest(SSFTLSCSession_t *session, const uint8_t *body,
                                             size_t bodyLen, bool nowValid, uint64_t nowUnixSec,
                                             uint16_t *schemeOut, uint8_t *alertOut);
 size_t _SSFTLSCClientCertMsgLenForTest(const SSFTLSCSession_t *session);
-void _SSFTLSCClientCertMsgCopyForTest(const SSFTLSCSession_t *session, size_t off, uint8_t *dst,
+void _SSFTLSCClientCertMsgCopyForTest(const SSFTLSCSession_t *session, size_t off, uint8_t *dstOut,
                                       size_t dstSize);
 bool _SSFTLSCSignClientCVForTest(SSFTLSCSession_t *session, uint16_t scheme,
                                  const uint8_t *transcriptHash, size_t hashLen, uint8_t *msgOut,

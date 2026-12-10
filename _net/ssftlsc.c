@@ -119,13 +119,13 @@ typedef char _SSFTLSCMldsaFlightSize_t[(SSF_TLSC_MLDSA_FLIGHT_SIZE ==
                                          SSF_TLS_MAX_HASH_SIZE)) ? 1 : -1];
 #endif
 
-/* Secret scrubbing; unit-test builds report each wipe to _SSFTLSCScrubTestHook */
+/* Secret scrubbing; unit-test builds report each wipe to _ssftlscScrubTestHook */
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
-void (*_SSFTLSCScrubTestHook)(void *ctx, const char *whatStr, const void *buf,
+void (*_ssftlscScrubTestHook)(void *ctx, const char *whatStr, const void *buf,
                              size_t bufLen) = NULL;
-void *_SSFTLSCScrubTestHookCtx = NULL;
-#define _SSF_TLSC_SCRUB_REPORT(what, buf, len) do { if (_SSFTLSCScrubTestHook != NULL) { \
-    _SSFTLSCScrubTestHook(_SSFTLSCScrubTestHookCtx, (what), (buf), (len)); } } while (0)
+void *_ssftlscScrubTestHookCtx = NULL;
+#define _SSF_TLSC_SCRUB_REPORT(what, buf, len) do { if (_ssftlscScrubTestHook != NULL) { \
+    _ssftlscScrubTestHook(_ssftlscScrubTestHookCtx, (what), (buf), (len)); } } while (0)
 #else
 #define _SSF_TLSC_SCRUB_REPORT(what, buf, len) do { } while (0)
 #endif
@@ -149,31 +149,31 @@ static const uint8_t *_utInjectSeed;
 static const uint8_t *_utInjectHybridEc;
 
 /* Test hook: flips a bit of the received server Finished verify_data */
-bool _ssfTLSCUTCorruptServerFinished;
+bool _ssftlscUTCorruptServerFinished;
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: binary encoding helpers (big-endian)                                                */
 /* --------------------------------------------------------------------------------------------- */
-static size_t _SSFTLSCPut16(uint8_t *buf, uint16_t v)
-{ buf[0] = (uint8_t)(v >> 8); buf[1] = (uint8_t)v; return 2; }
-static size_t _SSFTLSCPut24(uint8_t *buf, uint32_t v)
-{ buf[0] = (uint8_t)(v >> 16); buf[1] = (uint8_t)(v >> 8); buf[2] = (uint8_t)v; return 3; }
+static size_t _SSFTLSCPut16(uint8_t *bufOut, uint16_t v)
+{ bufOut[0] = (uint8_t)(v >> 8); bufOut[1] = (uint8_t)v; return 2; }
+static size_t _SSFTLSCPut24(uint8_t *bufOut, uint32_t v)
+{ bufOut[0] = (uint8_t)(v >> 16); bufOut[1] = (uint8_t)(v >> 8); bufOut[2] = (uint8_t)v; return 3; }
 
-static uint16_t _SSFTLSCGet16(const uint8_t *buf)
-{ return (uint16_t)((((uint16_t)buf[0]) << 8) | ((uint16_t)buf[1])); }
-static uint32_t _SSFTLSCGet24(const uint8_t *buf)
-{ return (((uint32_t)buf[0]) << 16) | (((uint32_t)buf[1]) << 8) | ((uint32_t)buf[2]); }
+static uint16_t _SSFTLSCGet16(const uint8_t *bufOut)
+{ return (uint16_t)((((uint16_t)bufOut[0]) << 8) | ((uint16_t)bufOut[1])); }
+static uint32_t _SSFTLSCGet24(const uint8_t *bufOut)
+{ return (((uint32_t)bufOut[0]) << 16) | (((uint32_t)bufOut[1]) << 8) | ((uint32_t)bufOut[2]); }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: platform entropy                                                                    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCGetEntropy(uint8_t *buf, size_t len)
+static bool _SSFTLSCGetEntropy(uint8_t *bufOut, size_t bufLen)
 {
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
 
-    if (len > 0xffffu) return false;
-    return SSFPortGetEntropy(buf, (uint16_t)len);
+    if (bufLen > 0xffffu) return false;
+    return SSFPortGetEntropy(bufOut, (uint16_t)bufLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -206,27 +206,27 @@ static SSFTLSIOResult_t _SSFTLSCInnerSendOnce(SSFTLSCSession_t *s, const uint8_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: one recv() on the inner transport; SUCCESS only once all of len has arrived         */
+/* Internal: one recv() on the inner transport; SUCCESS only once all of dataSize has arrived    */
 /* --------------------------------------------------------------------------------------------- */
-static SSFTLSIOResult_t _SSFTLSCInnerRecvOnce(SSFTLSCSession_t *s, uint8_t *data, size_t len,
-                                              size_t *recvdOut)
+static SSFTLSIOResult_t _SSFTLSCInnerRecvOnce(SSFTLSCSession_t *s, uint8_t *dataOut,
+                                              size_t dataSize, size_t *recvdOut)
 {
     size_t got = 0;
     SSFNetIOResult_t r;
 
     SSF_REQUIRE(s != NULL);
-    SSF_REQUIRE((data != NULL) || (len == 0u));
+    SSF_REQUIRE((dataOut != NULL) || (dataSize == 0u));
     SSF_REQUIRE(recvdOut != NULL);
 
     *recvdOut = 0;
-    if (len == 0) return SSF_TLS_IO_SUCCESS;
-    r = s->inner->recv(s->inner, data, len, &got);
+    if (dataSize == 0) return SSF_TLS_IO_SUCCESS;
+    r = s->inner->recv(s->inner, dataOut, dataSize, &got);
     /* Did the inner transport deliver bytes? */
     if (r == SSF_NET_IO_SUCCESS)
     {
         /* Yes, report how many */
         *recvdOut = got;
-        return (got == len) ? SSF_TLS_IO_SUCCESS : SSF_TLS_IO_WANT_READ;
+        return (got == dataSize) ? SSF_TLS_IO_SUCCESS : SSF_TLS_IO_WANT_READ;
     }
     if ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)) return SSF_TLS_IO_WANT_READ;
     if (r == SSF_NET_IO_CLOSED) s->peerClosed = true;
@@ -260,18 +260,18 @@ static SSFTLSIOResult_t _SSFTLSCSendPending(SSFTLSCSession_t *s)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: installs traffic keys in a record state, de-initializing any keys it already holds. */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFTLSCRecordStateSet(SSFTLSCSession_t *s, SSFTLSRecordState_t *state, bool *inited,
-                                   const uint8_t *key, const uint8_t *iv)
+static void _SSFTLSCRecordStateSet(SSFTLSCSession_t *s, SSFTLSRecordState_t *stateInOut,
+                                   bool *initedInOut, const uint8_t *key, const uint8_t *iv)
 {
     SSF_REQUIRE(s != NULL);
-    SSF_REQUIRE(state != NULL);
-    SSF_REQUIRE(inited != NULL);
+    SSF_REQUIRE(stateInOut != NULL);
+    SSF_REQUIRE(initedInOut != NULL);
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE(iv != NULL);
 
-    if (*inited) SSFTLSRecordStateDeInit(state);
-    SSFTLSRecordStateInit(state, s->cipherSuite, key, s->keyLen, iv, SSF_TLS_IV_SIZE);
-    *inited = true;
+    if (*initedInOut) SSFTLSRecordStateDeInit(stateInOut);
+    SSFTLSRecordStateInit(stateInOut, s->cipherSuite, key, s->keyLen, iv, SSF_TLS_IV_SIZE);
+    *initedInOut = true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -334,17 +334,17 @@ static SSFTLSIOResult_t _SSFTLSCSendEncRecordOnce(SSFTLSCSession_t *s, uint8_t c
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: receives one record to pt, decrypting a protected one in place; resumable           */
+/* Internal: receives one record to ptOut, decrypting a protected one in place; resumable        */
 /* --------------------------------------------------------------------------------------------- */
-static SSFTLSIOResult_t _SSFTLSCRecvRecordOnce(SSFTLSCSession_t *s, uint8_t *pt, size_t ptSize,
-                                               size_t *ptLen, uint8_t *contentType)
+static SSFTLSIOResult_t _SSFTLSCRecvRecordOnce(SSFTLSCSession_t *s, uint8_t *ptOut, size_t ptSize,
+                                               size_t *ptLenOut, uint8_t *contentTypeOut)
 {
     SSFTLSCIOCtx_t *io;
 
     SSF_REQUIRE(s != NULL);
-    SSF_REQUIRE(pt != NULL);
-    SSF_REQUIRE(ptLen != NULL);
-    SSF_REQUIRE(contentType != NULL);
+    SSF_REQUIRE(ptOut != NULL);
+    SSF_REQUIRE(ptLenOut != NULL);
+    SSF_REQUIRE(contentTypeOut != NULL);
     io = &s->ioCtx;
 
     /* Read the 5-byte header, resumable */
@@ -405,7 +405,7 @@ static SSFTLSIOResult_t _SSFTLSCRecvRecordOnce(SSFTLSCSession_t *s, uint8_t *pt,
                 io->hdrPos = 0; io->hdrComplete = false; io->fragPos = 0; io->fragLen = 0;
                 return SSF_TLS_IO_ERROR;
             }
-            /* Does the fragment fit the room offered at pt? */
+            /* Does the fragment fit the room offered at ptOut? */
             {
                 uint8_t alert = 0;
 
@@ -438,20 +438,20 @@ static SSFTLSIOResult_t _SSFTLSCRecvRecordOnce(SSFTLSCSession_t *s, uint8_t *pt,
                     _SSF_TLSC_ALERT(s, alert); return SSF_TLS_IO_ERROR;
                 }
             }
-            io->fragDst = pt;
+            io->fragDst = ptOut;
             break;
         }
         /* No, resume the partial header next call */
         return SSF_TLS_IO_WANT_READ;
     }
 
-    /* Read the fragment straight to pt, resumable; pt must not move mid-fragment */
-    SSF_ASSERT(pt == io->fragDst);
+    /* Read the fragment straight to ptOut, resumable; ptOut must not move mid-fragment */
+    SSF_ASSERT(ptOut == io->fragDst);
     while (io->fragPos < io->fragLen)
     {
         size_t recvd = 0;
-        SSFTLSIOResult_t r = _SSFTLSCInnerRecvOnce(s, &pt[io->fragPos], io->fragLen - io->fragPos,
-                                                   &recvd);
+        SSFTLSIOResult_t r = _SSFTLSCInnerRecvOnce(s, &ptOut[io->fragPos],
+                                                   io->fragLen - io->fragPos, &recvd);
         io->fragPos += recvd;
         /* Did the fragment read fail? */
         if (r == SSF_TLS_IO_ERROR)
@@ -466,22 +466,22 @@ static SSFTLSIOResult_t _SSFTLSCRecvRecordOnce(SSFTLSCSession_t *s, uint8_t *pt,
 
     /* Record complete; the header stays in ioCtx.hdr as the AEAD additional data */
     {
-        uint8_t hdr_ct = io->hdr[0];
+        uint8_t hdrCt = io->hdr[0];
         uint16_t fragLen = io->fragLen;
 
         io->hdrPos = 0; io->hdrComplete = false; io->fragPos = 0;
 
         /* Is it a plaintext change_cipher_spec (RFC 8446 5)? */
-        if (hdr_ct == SSF_TLS_CT_CHANGE_CIPHER)
+        if (hdrCt == SSF_TLS_CT_CHANGE_CIPHER)
         {
             /* Yes, only the single byte 0x01 is allowed; the caller drops it */
-            if (pt[0] != 0x01u)
+            if (ptOut[0] != 0x01u)
             {
                 SSF_TLS_TRACE_REC_ERROR(&s->trace, "RecvRecord: unexpected change_cipher_spec");
                 _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR;
             }
-            *contentType = SSF_TLS_CT_CHANGE_CIPHER;
-            *ptLen = 0;
+            *contentTypeOut = SSF_TLS_CT_CHANGE_CIPHER;
+            *ptLenOut = 0;
             return SSF_TLS_IO_SUCCESS;
         }
 
@@ -490,8 +490,8 @@ static SSFTLSIOResult_t _SSFTLSCRecvRecordOnce(SSFTLSCSession_t *s, uint8_t *pt,
         {
             /* Yes, decrypt it in place */
             bool ok;
-            ok = SSFTLSRecordDecrypt(&s->recvState, io->hdr, pt, (size_t)fragLen, pt, ptSize,
-                                     ptLen, contentType);
+            ok = SSFTLSRecordDecrypt(&s->recvState, io->hdr, ptOut, (size_t)fragLen, ptOut, ptSize,
+                                     ptLenOut, contentTypeOut);
             /* Did decryption fail? */
             if (!ok)
             {
@@ -500,53 +500,55 @@ static SSFTLSIOResult_t _SSFTLSCRecvRecordOnce(SSFTLSCSession_t *s, uint8_t *pt,
                 _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_BAD_RECORD_MAC); return SSF_TLS_IO_ERROR;
             }
             /* Is the inner type change_cipher_spec or unknown (RFC 8446 5)? */
-            if ((*contentType != SSF_TLS_CT_HANDSHAKE) && (*contentType != SSF_TLS_CT_ALERT) &&
-                (*contentType != SSF_TLS_CT_APPLICATION))
+            if ((*contentTypeOut != SSF_TLS_CT_HANDSHAKE) &&
+                (*contentTypeOut != SSF_TLS_CT_ALERT) &&
+                (*contentTypeOut != SSF_TLS_CT_APPLICATION))
             {
                 SSF_TLS_TRACE_REC_ERROR(&s->trace, "RecvRecord: unexpected inner type %u",
-                                        *contentType);
+                                        *contentTypeOut);
                 _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR;
             }
         }
         else
         {
-            /* No, the plaintext is already at pt */
-            *contentType = hdr_ct;
-            *ptLen = fragLen;
+            /* No, the plaintext is already at ptOut */
+            *contentTypeOut = hdrCt;
+            *ptLenOut = fragLen;
         }
 
         /* Is it an empty handshake record (RFC 8446 5.1)? */
-        if ((*contentType == SSF_TLS_CT_HANDSHAKE) && (*ptLen == 0u))
+        if ((*contentTypeOut == SSF_TLS_CT_HANDSHAKE) && (*ptLenOut == 0u))
         {
             SSF_TLS_TRACE_REC_ERROR(&s->trace, "RecvRecord: empty handshake record");
             _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_DECODE_ERROR); return SSF_TLS_IO_ERROR;
         }
         /* Is it an alert, which must hold exactly one two-byte alert (RFC 8446 6)? */
-        if (*contentType == SSF_TLS_CT_ALERT)
+        if (*contentTypeOut == SSF_TLS_CT_ALERT)
         {
             /* Yes, record which alert ended the connection */
-            if (*ptLen != 2u)
+            if (*ptLenOut != 2u)
             {
-                SSF_TLS_TRACE_REC_ERROR(&s->trace, "RecvRecord: alert length %zu", *ptLen);
+                SSF_TLS_TRACE_REC_ERROR(&s->trace, "RecvRecord: alert length %zu", *ptLenOut);
                 _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_DECODE_ERROR); return SSF_TLS_IO_ERROR;
             }
-            SSF_TLS_TRACE_ALERT(&s->trace, "RecvRecord: ALERT level=%u desc=%u", pt[0], pt[1]);
+            SSF_TLS_TRACE_ALERT(&s->trace, "RecvRecord: ALERT level=%u desc=%u", ptOut[0],
+                                ptOut[1]);
             /* Did the server require a client certificate? */
-            if (pt[1] == SSF_TLS_ALERT_CERTIFICATE_REQUIRED)
+            if (ptOut[1] == SSF_TLS_ALERT_CERTIFICATE_REQUIRED)
             {
                 /* Yes, say so */
                 SSF_TLS_TRACE_HS_ERROR(&s->trace, "Server requires a client certificate "
                                        "(certificate_required); none is configured");
             }
             /* Did the server require an ALPN protocol not offered? */
-            if (pt[1] == SSF_TLS_ALERT_NO_APPLICATION_PROTOCOL)
+            if (ptOut[1] == SSF_TLS_ALERT_NO_APPLICATION_PROTOCOL)
             {
                 /* Yes, say so */
                 SSF_TLS_TRACE_HS_ERROR(&s->trace, "Server requires an ALPN protocol the client "
                                        "did not offer (no_application_protocol)");
             }
             /* Is it close_notify (RFC 8446 6.1, 6.2)? */
-            if (pt[1] == SSF_TLS_ALERT_CLOSE_NOTIFY)
+            if (ptOut[1] == SSF_TLS_ALERT_CLOSE_NOTIFY)
             {
                 /* Yes, it is answered with close_notify */
                 s->peerCloseNotify = true;
@@ -566,13 +568,13 @@ static SSFTLSIOResult_t _SSFTLSCRecvRecordOnce(SSFTLSCSession_t *s, uint8_t *pt,
 /* Internal: receives one handshake message, reassembled in place in hsBuf; resumable            */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSCRecvHandshakeOnce(SSFTLSCSession_t *s, const uint8_t **msgOut,
-                                                  size_t *bodyLen, uint8_t *hsType,
+                                                  size_t *bodyLenOut, uint8_t *hsTypeOut,
                                                   bool addToTranscript)
 {
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(msgOut != NULL);
-    SSF_REQUIRE(bodyLen != NULL);
-    SSF_REQUIRE(hsType != NULL);
+    SSF_REQUIRE(bodyLenOut != NULL);
+    SSF_REQUIRE(hsTypeOut != NULL);
 
     for (;;)
     {
@@ -603,9 +605,9 @@ static SSFTLSIOResult_t _SSFTLSCRecvHandshakeOnce(SSFTLSCSession_t *s, const uin
             if (avail >= (4u + msgLen))
             {
                 /* Yes, return it in place */
-                *hsType = s->hsBuf[s->hsBufPos];
+                *hsTypeOut = s->hsBuf[s->hsBufPos];
                 *msgOut = &s->hsBuf[s->hsBufPos];
-                *bodyLen = msgLen;
+                *bodyLenOut = msgLen;
                 if (addToTranscript) SSFTLSTranscriptUpdate(&s->transcript, *msgOut, 4u + msgLen);
                 s->hsBufPos += 4u + msgLen;
                 return SSF_TLS_IO_SUCCESS;
@@ -716,20 +718,20 @@ static bool _SSFTLSCIsIPLiteral(const char *hostStr)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: true and the parameter set if scheme is the ML-DSA scheme of a set built.           */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCMldsaParam(uint16_t scheme, SSFMLDSAParam_t *pOut)
+static bool _SSFTLSCMldsaParam(uint16_t scheme, SSFMLDSAParam_t *paramOut)
 {
-    SSF_REQUIRE(pOut != NULL);
+    SSF_REQUIRE(paramOut != NULL);
 
     switch (scheme)
     {
 #if _SSF_TLSC_MLDSA44
-    case SSF_TLS_SIG_MLDSA44: *pOut = SSF_MLDSA_PARAM_44; return true;
+    case SSF_TLS_SIG_MLDSA44: *paramOut = SSF_MLDSA_PARAM_44; return true;
 #endif
 #if _SSF_TLSC_MLDSA65
-    case SSF_TLS_SIG_MLDSA65: *pOut = SSF_MLDSA_PARAM_65; return true;
+    case SSF_TLS_SIG_MLDSA65: *paramOut = SSF_MLDSA_PARAM_65; return true;
 #endif
 #if _SSF_TLSC_MLDSA87
-    case SSF_TLS_SIG_MLDSA87: *pOut = SSF_MLDSA_PARAM_87; return true;
+    case SSF_TLS_SIG_MLDSA87: *paramOut = SSF_MLDSA_PARAM_87; return true;
 #endif
     default:                  return false;
     }
@@ -1166,31 +1168,31 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns true and the parts if group is a hybrid this build lists, else false.       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCHybrid(uint16_t group, SSFTLSCHybrid_t *hy)
+static bool _SSFTLSCHybrid(uint16_t group, SSFTLSCHybrid_t *hyOut)
 {
-    SSF_REQUIRE(hy != NULL);
+    SSF_REQUIRE(hyOut != NULL);
 
 #if _SSF_TLSC_XM
     if (group == SSF_TLS_GROUP_X25519MLKEM768)
     {
-        hy->kem = SSF_MLKEM_PARAM_768; hy->ekSize = SSF_MLKEM_768_EK_SIZE; hy->ecSize = 0u;
-        hy->curve = SSF_EC_CURVE_P256;                                  /* Unused */
+        hyOut->kem = SSF_MLKEM_PARAM_768; hyOut->ekSize = SSF_MLKEM_768_EK_SIZE; hyOut->ecSize = 0u;
+        hyOut->curve = SSF_EC_CURVE_P256;                                  /* Unused */
         return true;
     }
 #endif
 #if _SSF_TLSC_H256
     if (group == SSF_TLS_GROUP_SECP256R1MLKEM768)
     {
-        hy->kem = SSF_MLKEM_PARAM_768; hy->ekSize = SSF_MLKEM_768_EK_SIZE; hy->ecSize = 32u;
-        hy->curve = SSF_EC_CURVE_P256;
+        hyOut->kem = SSF_MLKEM_PARAM_768; hyOut->ekSize = SSF_MLKEM_768_EK_SIZE;
+        hyOut->ecSize = 32u; hyOut->curve = SSF_EC_CURVE_P256;
         return true;
     }
 #endif
 #if _SSF_TLSC_H384
     if (group == SSF_TLS_GROUP_SECP384R1MLKEM1024)
     {
-        hy->kem = SSF_MLKEM_PARAM_1024; hy->ekSize = SSF_MLKEM_1024_EK_SIZE; hy->ecSize = 48u;
-        hy->curve = SSF_EC_CURVE_P384;
+        hyOut->kem = SSF_MLKEM_PARAM_1024; hyOut->ekSize = SSF_MLKEM_1024_EK_SIZE;
+        hyOut->ecSize = 48u; hyOut->curve = SSF_EC_CURVE_P384;
         return true;
     }
 #endif
@@ -1201,36 +1203,37 @@ static bool _SSFTLSCHybrid(uint16_t group, SSFTLSCHybrid_t *hy)
 #define _SSF_TLSC_HY_EC_LEN(hy) (((hy)->ecSize == 0u) ? 32u : ((2u * (hy)->ecSize) + 1u))
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: writes a hybrid client key_exchange into kx (RFC 10024 4.1) from new keys: the ECDH */
-/* key into ecPriv, or for X25519MLKEM768 the X25519 public key xPub given; the seed into seed.  */
+/* Internal: writes a hybrid client key_exchange into kxOut (RFC 10024 4.1) from new keys: the   */
+/* ECDH key into ecPrivOut, or for X25519MLKEM768 the X25519 public key xPub given; the seed     */
+/* into seedOut.                                                                                 */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCHybridShare(const SSFTLSCHybrid_t *hy, uint8_t *kx, uint8_t *ecPriv,
-                                const uint8_t *xPub, uint8_t *seed)
+static bool _SSFTLSCHybridShare(const SSFTLSCHybrid_t *hy, uint8_t *kxOut, uint8_t *ecPrivOut,
+                                const uint8_t *xPub, uint8_t *seedOut)
 {
     uint8_t priv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
     size_t pubLen = 0;
     bool ok;
 
     SSF_REQUIRE(hy != NULL);
-    SSF_REQUIRE(kx != NULL);
-    SSF_REQUIRE(seed != NULL);
+    SSF_REQUIRE(kxOut != NULL);
+    SSF_REQUIRE(seedOut != NULL);
 
     /* X25519MLKEM768? */
     if (hy->ecSize == 0u)
     {
         /* Yes, ek then the X25519 public key */
         SSF_REQUIRE(xPub != NULL);
-        if (!SSFMLKEMKeyGen(hy->kem, kx, hy->ekSize, seed)) return false;
-        memcpy(&kx[hy->ekSize], xPub, 32u);
+        if (!SSFMLKEMKeyGen(hy->kem, kxOut, hy->ekSize, seedOut)) return false;
+        memcpy(&kxOut[hy->ekSize], xPub, 32u);
         return true;
     }
     /* No, the ECDHE point then ek */
-    SSF_REQUIRE(ecPriv != NULL);
-    ok = SSFECDSAKeyGen(hy->curve, priv, sizeof(priv), kx, _SSF_TLSC_HY_EC_LEN(hy), &pubLen) &&
+    SSF_REQUIRE(ecPrivOut != NULL);
+    ok = SSFECDSAKeyGen(hy->curve, priv, sizeof(priv), kxOut, _SSF_TLSC_HY_EC_LEN(hy), &pubLen) &&
          (pubLen == _SSF_TLSC_HY_EC_LEN(hy));
-    if (ok) memcpy(ecPriv, priv, hy->ecSize);
+    if (ok) memcpy(ecPrivOut, priv, hy->ecSize);
     _SSF_TLSC_SCRUB(priv);
-    return (ok && SSFMLKEMKeyGen(hy->kem, &kx[_SSF_TLSC_HY_EC_LEN(hy)], hy->ekSize, seed));
+    return (ok && SSFMLKEMKeyGen(hy->kem, &kxOut[_SSF_TLSC_HY_EC_LEN(hy)], hy->ekSize, seedOut));
 }
 #endif /* _SSF_TLSC_HYBRIDS */
 
@@ -1284,7 +1287,7 @@ static bool _SSFTLSCShHasVersions(const uint8_t *body, size_t bodyLen)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, size_t bodyLen,
                                      bool isHrr, const uint8_t **serverPubKeyOut,
-                                     size_t *serverPubKeyLen, uint16_t *serverGroup,
+                                     size_t *serverPubKeyLenOut, uint16_t *serverGroupOut,
                                      const uint8_t **cookieOut,
                                      uint16_t *cookieLenOut)
 {
@@ -1300,13 +1303,13 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
 
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(body != NULL);
-    SSF_REQUIRE(serverGroup != NULL);
+    SSF_REQUIRE(serverGroupOut != NULL);
 
     if (serverPubKeyOut != NULL) *serverPubKeyOut = NULL;
-    if (serverPubKeyLen != NULL) *serverPubKeyLen = 0;
+    if (serverPubKeyLenOut != NULL) *serverPubKeyLenOut = 0;
     if (cookieOut != NULL) *cookieOut = NULL;
     if (cookieLenOut != NULL) *cookieLenOut = 0;
-    *serverGroup = 0;
+    *serverGroupOut = 0;
 
     /* legacy_version (ignored when supported_versions is present, 4.2.1) + random */
     if (bodyLen < (2u + 32u + 1u))
@@ -1422,9 +1425,9 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
                 if (kLen != _SSFTLSCKeyShareLen(group))
                 { _SSF_TLSC_SH_REJECT(s, "key share size", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
                 if (serverPubKeyOut != NULL) *serverPubKeyOut = &body[pos + 4u];
-                if (serverPubKeyLen != NULL) *serverPubKeyLen = kLen;
+                if (serverPubKeyLenOut != NULL) *serverPubKeyLenOut = kLen;
             }
-            *serverGroup = group;
+            *serverGroupOut = group;
         }
         else if (isHrr && (eType == 44u))
         {
@@ -2763,31 +2766,32 @@ static size_t _SSFTLSCClientCertMsgLen(const SSFTLSCSession_t *s)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: copies the part of piece inside the window *off / *dst / *dstSize, then passes it   */
+/* Internal: copies the part of piece inside the window *offInOut / *dstInOut / *dstSizeInOut,   */
+/* then passes it                                                                                */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFTLSCCopyPiece(size_t *off, uint8_t **dst, size_t *dstSize, const uint8_t *piece,
-                              size_t pieceLen)
+static void _SSFTLSCCopyPiece(size_t *offInOut, uint8_t **dstInOut, size_t *dstSizeInOut,
+                              const uint8_t *piece, size_t pieceLen)
 {
     size_t c;
 
-    SSF_REQUIRE(off != NULL);
-    SSF_REQUIRE(dst != NULL);
-    SSF_REQUIRE(dstSize != NULL);
+    SSF_REQUIRE(offInOut != NULL);
+    SSF_REQUIRE(dstInOut != NULL);
+    SSF_REQUIRE(dstSizeInOut != NULL);
     SSF_REQUIRE(piece != NULL);
 
-    if (*off >= pieceLen) { *off -= pieceLen; return; }
-    c = pieceLen - *off;
-    if (c > *dstSize) c = *dstSize;
-    memcpy(*dst, &piece[*off], c);
-    *dst += c;
-    *dstSize -= c;
-    *off = 0;
+    if (*offInOut >= pieceLen) { *offInOut -= pieceLen; return; }
+    c = pieceLen - *offInOut;
+    if (c > *dstSizeInOut) c = *dstSizeInOut;
+    memcpy(*dstInOut, &piece[*offInOut], c);
+    *dstInOut += c;
+    *dstSizeInOut -= c;
+    *offInOut = 0;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: copies bytes off..off+dstSize of the client Certificate message, read in place      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFTLSCClientCertMsgCopy(const SSFTLSCSession_t *s, size_t off, uint8_t *dst,
+static void _SSFTLSCClientCertMsgCopy(const SSFTLSCSession_t *s, size_t off, uint8_t *dstOut,
                                       size_t dstSize)
 {
     static const uint8_t noExts[2] = { 0, 0 };
@@ -2797,7 +2801,7 @@ static void _SSFTLSCClientCertMsgCopy(const SSFTLSCSession_t *s, size_t off, uin
     uint8_t i;
 
     SSF_REQUIRE(s != NULL);
-    SSF_REQUIRE(dst != NULL);
+    SSF_REQUIRE(dstOut != NULL);
     SSF_REQUIRE((s->clientChainDer != NULL) || (s->clientChainCount == 0u));
 
     body = _SSFTLSCClientCertMsgLen(s) - 4u;
@@ -2805,13 +2809,13 @@ static void _SSFTLSCClientCertMsgCopy(const SSFTLSCSession_t *s, size_t off, uin
     _SSFTLSCPut24(&hdr[1], body);
     hdr[4] = 0;                                                  /* certificate_request_context */
     _SSFTLSCPut24(&hdr[5], body - 4u);                           /* certificate_list length */
-    _SSFTLSCCopyPiece(&off, &dst, &dstSize, hdr, sizeof(hdr));
+    _SSFTLSCCopyPiece(&off, &dstOut, &dstSize, hdr, sizeof(hdr));
     for (i = 0; (i < s->clientChainCount) && (dstSize > 0u); i++)
     {
         _SSFTLSCPut24(len24, s->clientChainLens[i]);
-        _SSFTLSCCopyPiece(&off, &dst, &dstSize, len24, sizeof(len24));
-        _SSFTLSCCopyPiece(&off, &dst, &dstSize, s->clientChainDer[i], s->clientChainLens[i]);
-        _SSFTLSCCopyPiece(&off, &dst, &dstSize, noExts, sizeof(noExts));
+        _SSFTLSCCopyPiece(&off, &dstOut, &dstSize, len24, sizeof(len24));
+        _SSFTLSCCopyPiece(&off, &dstOut, &dstSize, s->clientChainDer[i], s->clientChainLens[i]);
+        _SSFTLSCCopyPiece(&off, &dstOut, &dstSize, noExts, sizeof(noExts));
     }
 }
 
@@ -2865,11 +2869,11 @@ static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: builds and signs the client CertificateVerify message in out (RFC 8446 4.4.3)       */
+/* Internal: builds and signs the client CertificateVerify message in msgOut (RFC 8446 4.4.3)    */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE bool _SSFTLSCSignClientCV(const SSFTLSCSession_t *s, uint16_t scheme,
-                                              const uint8_t *th, size_t thLen, uint8_t *out,
-                                              size_t outSize, size_t *outLen)
+                                              const uint8_t *th, size_t thLen, uint8_t *msgOut,
+                                              size_t msgSize, size_t *msgLenOut)
 {
     static const char ctx[] = "TLS 1.3, client CertificateVerify";
     uint8_t content[64u + sizeof(ctx) + SSF_TLS_MAX_HASH_SIZE];
@@ -2883,15 +2887,15 @@ static SSF_NOINLINE bool _SSFTLSCSignClientCV(const SSFTLSCSession_t *s, uint16_
 
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(th != NULL);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outLen != NULL);
+    SSF_REQUIRE(msgOut != NULL);
+    SSF_REQUIRE(msgLenOut != NULL);
 
     k = s->clientKey;
     contentLen = (64u + sizeof(ctx)) + thLen;
-    if ((k == NULL) || (thLen > SSF_TLS_MAX_HASH_SIZE) || (outSize < 8u) ||
+    if ((k == NULL) || (thLen > SSF_TLS_MAX_HASH_SIZE) || (msgSize < 8u) ||
         (!_SSFTLSCSchemeCanSign(scheme, _SSFTLSCPKeyLeafType(k->type)))) return false;
-    sig = &out[8];
-    sigSize = outSize - 8u;
+    sig = &msgOut[8];
+    sigSize = msgSize - 8u;
     memset(content, 0x20, 64);
     memcpy(&content[64], ctx, sizeof(ctx));                   /* Includes the 0x00 separator */
     memcpy(&content[64u + sizeof(ctx)], th, thLen);
@@ -2967,19 +2971,19 @@ static SSF_NOINLINE bool _SSFTLSCSignClientCV(const SSFTLSCSession_t *s, uint16_
         return false;
     }
     if ((!ok) || (sigLen > 0xFFFFu)) return false;
-    out[0] = SSF_TLS_HS_CERTIFICATE_VERIFY;
-    _SSFTLSCPut24(&out[1], 4u + sigLen);
-    _SSFTLSCPut16(&out[4], scheme);
-    _SSFTLSCPut16(&out[6], (uint16_t)sigLen);
-    *outLen = 8u + sigLen;
+    msgOut[0] = SSF_TLS_HS_CERTIFICATE_VERIFY;
+    _SSFTLSCPut24(&msgOut[1], 4u + sigLen);
+    _SSFTLSCPut16(&msgOut[4], scheme);
+    _SSFTLSCPut16(&msgOut[6], (uint16_t)sigLen);
+    *msgLenOut = 8u + sigLen;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns the modulus and exponent of a PKCS#1 RSA public or private key.             */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCRsaNE(const uint8_t *der, size_t derLen, bool priv, const uint8_t **n,
-                          uint32_t *nLen, const uint8_t **e, uint32_t *eLen)
+static bool _SSFTLSCRsaNE(const uint8_t *der, size_t derLen, bool priv, const uint8_t **nOut,
+                          uint32_t *nLenOut, const uint8_t **eOut, uint32_t *eLenOut)
 {
     SSFASN1Cursor_t cur;
     SSFASN1Cursor_t seq;
@@ -2987,17 +2991,18 @@ static bool _SSFTLSCRsaNE(const uint8_t *der, size_t derLen, bool priv, const ui
     uint64_t version;
 
     SSF_REQUIRE(der != NULL);
-    SSF_REQUIRE(n != NULL);
-    SSF_REQUIRE(nLen != NULL);
-    SSF_REQUIRE(e != NULL);
-    SSF_REQUIRE(eLen != NULL);
+    SSF_REQUIRE(nOut != NULL);
+    SSF_REQUIRE(nLenOut != NULL);
+    SSF_REQUIRE(eOut != NULL);
+    SSF_REQUIRE(eLenOut != NULL);
 
     if (derLen > 0xFFFFFFFFu) return false;
     cur.buf = der;
     cur.bufLen = (uint32_t)derLen;
     if (!SSFASN1DecOpenConstructed(&cur, SSF_ASN1_TAG_SEQUENCE, &seq, &next)) return false;
     if (priv && (!SSFASN1DecGetIntU64(&seq, &version, &seq))) return false;
-    return (SSFASN1DecGetUInt(&seq, n, nLen, &seq) && SSFASN1DecGetUInt(&seq, e, eLen, &seq));
+    return (SSFASN1DecGetUInt(&seq, nOut, nLenOut, &seq) &&
+            SSFASN1DecGetUInt(&seq, eOut, eLenOut, &seq));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3231,10 +3236,10 @@ size_t _SSFTLSCClientCertMsgLenForTest(const SSFTLSCSession_t *session)
     return _SSFTLSCClientCertMsgLen(session);
 }
 
-void _SSFTLSCClientCertMsgCopyForTest(const SSFTLSCSession_t *session, size_t off, uint8_t *dst,
+void _SSFTLSCClientCertMsgCopyForTest(const SSFTLSCSession_t *session, size_t off, uint8_t *dstOut,
                                       size_t dstSize)
 {
-    _SSFTLSCClientCertMsgCopy(session, off, dst, dstSize);
+    _SSFTLSCClientCertMsgCopy(session, off, dstOut, dstSize);
 }
 
 bool _SSFTLSCSignClientCVForTest(SSFTLSCSession_t *session, uint16_t scheme,
@@ -3250,7 +3255,7 @@ bool _SSFTLSCSignClientCVForTest(SSFTLSCSession_t *session, uint16_t scheme,
 /* Internal: parses a server Certificate message body (RFC 8446 4.4.2)                           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCParseCertificate(const uint8_t *body, size_t bodyLen,
-                                     const uint8_t **chainDerPtrs, uint32_t *chainDerLens,
+                                     const uint8_t **chainDerPtrsOut, uint32_t *chainDerLensOut,
                                      uint8_t *chainLenOut, uint8_t *seenOut, uint8_t *alertOut)
 {
     size_t pos;
@@ -3259,8 +3264,8 @@ static bool _SSFTLSCParseCertificate(const uint8_t *body, size_t bodyLen,
     uint8_t seen = 0;
 
     SSF_REQUIRE(body != NULL);
-    SSF_REQUIRE(chainDerPtrs != NULL);
-    SSF_REQUIRE(chainDerLens != NULL);
+    SSF_REQUIRE(chainDerPtrsOut != NULL);
+    SSF_REQUIRE(chainDerLensOut != NULL);
     SSF_REQUIRE(chainLenOut != NULL);
     SSF_REQUIRE(seenOut != NULL);
     SSF_REQUIRE(alertOut != NULL);
@@ -3293,8 +3298,8 @@ static bool _SSFTLSCParseCertificate(const uint8_t *body, size_t bodyLen,
         /* Is there room to keep this certificate? */
         if (count < SSF_X509_CONFIG_MAX_CHAIN_DEPTH)
         {
-            chainDerPtrs[count] = &body[pos];
-            chainDerLens[count] = certLen;
+            chainDerPtrsOut[count] = &body[pos];
+            chainDerLensOut[count] = certLen;
             count++;
         }
         if (seen < 0xffu) seen++;
@@ -3317,21 +3322,21 @@ static bool _SSFTLSCParseCertificate(const uint8_t *body, size_t bodyLen,
 
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
 bool _SSFTLSCParseCertificateForTest(const uint8_t *body, size_t bodyLen,
-                                     const uint8_t **ders, uint32_t *lens, uint8_t *countOut)
+                                     const uint8_t **dersOut, uint32_t *lensOut, uint8_t *countOut)
 {
     uint8_t alert;
     uint8_t seen;
 
-    return _SSFTLSCParseCertificate(body, bodyLen, ders, lens, countOut, &seen, &alert);
+    return _SSFTLSCParseCertificate(body, bodyLen, dersOut, lensOut, countOut, &seen, &alert);
 }
 
 bool _SSFTLSCParseCertificateSeenForTest(const uint8_t *body, size_t bodyLen,
-                                         const uint8_t **ders, uint32_t *lens, uint8_t *countOut,
-                                         uint8_t *seenOut)
+                                         const uint8_t **dersOut, uint32_t *lensOut,
+                                         uint8_t *countOut, uint8_t *seenOut)
 {
     uint8_t alert;
 
-    return _SSFTLSCParseCertificate(body, bodyLen, ders, lens, countOut, seenOut, &alert);
+    return _SSFTLSCParseCertificate(body, bodyLen, dersOut, lensOut, countOut, seenOut, &alert);
 }
 #endif /* SSF_CONFIG_TLSC_UNIT_TEST */
 
@@ -3727,22 +3732,23 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvCV(SSFTLSCSession_t *session)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: writes the client Finished over the transcript so far to out, returns its length    */
+/* Internal: writes the client Finished over the transcript so far to finishedOut, returns its   */
+/* length                                                                                        */
 /* --------------------------------------------------------------------------------------------- */
-static size_t _SSFTLSCBuildClientFinished(SSFTLSCSession_t *s, uint8_t *out)
+static size_t _SSFTLSCBuildClientFinished(SSFTLSCSession_t *s, uint8_t *finishedOut)
 {
     uint8_t verifyData[SSF_TLS_MAX_HASH_SIZE];
     uint8_t thash[SSF_TLS_MAX_HASH_SIZE];
 
     SSF_REQUIRE(s != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(finishedOut != NULL);
 
     SSFTLSTranscriptHash(&s->transcript, thash, sizeof(thash));
     SSFTLSComputeFinished(s->hash, s->clientHsTrafficSecret, s->hashLen,
                           thash, s->hashLen, verifyData, s->hashLen);
-    out[0] = SSF_TLS_HS_FINISHED;
-    _SSFTLSCPut24(&out[1], s->hashLen);
-    memcpy(&out[4], verifyData, s->hashLen);
+    finishedOut[0] = SSF_TLS_HS_FINISHED;
+    _SSFTLSCPut24(&finishedOut[1], s->hashLen);
+    memcpy(&finishedOut[4], verifyData, s->hashLen);
     _SSF_TLSC_SCRUB(verifyData);
     return (4u + ((size_t)s->hashLen));
 }
@@ -3858,7 +3864,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvFinSendFin(SSFTLSCSession_t *session)
         SSF_TLS_TRACE_HS_DEBUG(&session->trace, "Server Finished received");
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
         /* Is a corrupted server Finished being simulated? */
-        if (_ssfTLSCUTCorruptServerFinished && (bodyLen > 0)) ((uint8_t *)buf)[4] ^= 0x01u;
+        if (_ssftlscUTCorruptServerFinished && (bodyLen > 0)) ((uint8_t *)buf)[4] ^= 0x01u;
 #endif
 
         /* Compare verify_data in constant time; any mismatch terminates (RFC 8446 4.4.4) */
@@ -4473,35 +4479,36 @@ static bool _SSFTLSCRecordTypeAllowed(const SSFTLSCSession_t *s, uint8_t content
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: secret = HKDF-Expand-Label(secret, "traffic upd", "", Hash.length) (RFC 8446 7.2)   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFTLSCNextTrafficSecret(const SSFTLSCSession_t *s, uint8_t *secret)
+static void _SSFTLSCNextTrafficSecret(const SSFTLSCSession_t *s, uint8_t *secretInOut)
 {
     uint8_t next[SSF_TLS_MAX_HASH_SIZE];
 
     SSF_REQUIRE(s != NULL);
-    SSF_REQUIRE(secret != NULL);
+    SSF_REQUIRE(secretInOut != NULL);
 
-    SSFTLSHkdfExpandLabel(s->hash, secret, s->hashLen, "traffic upd", NULL, 0, next, s->hashLen);
-    memcpy(secret, next, s->hashLen);
+    SSFTLSHkdfExpandLabel(s->hash, secretInOut, s->hashLen, "traffic upd", NULL, 0, next,
+                          s->hashLen);
+    memcpy(secretInOut, next, s->hashLen);
     _SSF_TLSC_SCRUB(next);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: moves secret to its next generation and installs its keys in state                  */
+/* Internal: moves secretInOut to its next generation and installs its keys in stateInOut        */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFTLSCUpdateTrafficKeys(SSFTLSCSession_t *s, uint8_t *secret,
-                                      SSFTLSRecordState_t *state, bool *inited)
+static void _SSFTLSCUpdateTrafficKeys(SSFTLSCSession_t *s, uint8_t *secretInOut,
+                                      SSFTLSRecordState_t *stateInOut, bool *initedInOut)
 {
     uint8_t key[SSF_TLS_MAX_KEY_SIZE];
     uint8_t iv[SSF_TLS_IV_SIZE];
 
     SSF_REQUIRE(s != NULL);
-    SSF_REQUIRE(secret != NULL);
-    SSF_REQUIRE(state != NULL);
-    SSF_REQUIRE(inited != NULL);
+    SSF_REQUIRE(secretInOut != NULL);
+    SSF_REQUIRE(stateInOut != NULL);
+    SSF_REQUIRE(initedInOut != NULL);
 
-    _SSFTLSCNextTrafficSecret(s, secret);
-    SSFTLSDeriveTrafficKeys(s->hash, secret, s->hashLen, key, s->keyLen, iv, SSF_TLS_IV_SIZE);
-    _SSFTLSCRecordStateSet(s, state, inited, key, iv);
+    _SSFTLSCNextTrafficSecret(s, secretInOut);
+    SSFTLSDeriveTrafficKeys(s->hash, secretInOut, s->hashLen, key, s->keyLen, iv, SSF_TLS_IV_SIZE);
+    _SSFTLSCRecordStateSet(s, stateInOut, initedInOut, key, iv);
     _SSF_TLSC_SCRUB(key);
     _SSF_TLSC_SCRUB(iv);
 }
@@ -4535,9 +4542,9 @@ bool _SSFTLSCPostHandshakeFeedForTest(SSFTLSCSession_t *session, const uint8_t *
     return _SSFTLSCPostHandshakeFeed(session, rec, recLen, alertOut, keyUpdateOut);
 }
 
-void _SSFTLSCNextTrafficSecretForTest(const SSFTLSCSession_t *session, uint8_t *secret)
+void _SSFTLSCNextTrafficSecretForTest(const SSFTLSCSession_t *session, uint8_t *secretInOut)
 {
-    _SSFTLSCNextTrafficSecret(session, secret);
+    _SSFTLSCNextTrafficSecret(session, secretInOut);
 }
 
 bool _SSFTLSCRecordTypeAllowedForTest(const SSFTLSCSession_t *session, uint8_t contentType)
@@ -4591,13 +4598,13 @@ static SSFNetIOResult_t _SSFTLSCSend(SSFNetTransport_t *t, const uint8_t *buf, s
 /* --------------------------------------------------------------------------------------------- */
 /* Returns SUCCESS with application bytes, else WANT_READ/CLOSED/ERROR.                          */
 /* --------------------------------------------------------------------------------------------- */
-static SSFNetIOResult_t _SSFTLSCRecv(SSFNetTransport_t *t, uint8_t *buf, size_t bufSize,
+static SSFNetIOResult_t _SSFTLSCRecv(SSFNetTransport_t *t, uint8_t *bufOut, size_t bufSize,
                                      size_t *gotOut)
 {
     SSFTLSCSession_t *s;
     uint32_t i;
 
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(bufSize > 0);
     SSF_REQUIRE(gotOut != NULL);
     s = _SSFTLSCSelf(t);
@@ -4674,7 +4681,7 @@ static SSFNetIOResult_t _SSFTLSCRecv(SSFNetTransport_t *t, uint8_t *buf, size_t 
 
     *gotOut = s->hsBufLen - s->hsBufPos;
     if (*gotOut > bufSize) *gotOut = bufSize;
-    memcpy(buf, &s->hsBuf[s->hsBufPos], *gotOut);
+    memcpy(bufOut, &s->hsBuf[s->hsBufPos], *gotOut);
     s->hsBufPos += *gotOut;
     return SSF_NET_IO_SUCCESS;
 }
@@ -4849,11 +4856,12 @@ void SSFTLSCSetValidityPolicy(SSFTLSCSession_t *session, SSFTLSCValidityPolicy_t
 #endif /* SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if outLen bytes of TLS-Exporter keying material were written to out, else false. */
+/* Returns true if okmLen bytes of TLS-Exporter keying material were written to okmOut, else     */
+/* false.                                                                                        */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSCExportKeyingMaterial(SSFTLSCSession_t *session, const char *labelStr,
-                                 const uint8_t *contextOpt, size_t contextLen, uint8_t *out,
-                                 size_t outLen)
+                                 const uint8_t *contextOpt, size_t contextLen, uint8_t *okmOut,
+                                 size_t okmLen)
 {
     SSFTLSTranscript_t th = { 0 };
     uint8_t emptyHash[SSF_TLS_MAX_HASH_SIZE];
@@ -4866,8 +4874,8 @@ bool SSFTLSCExportKeyingMaterial(SSFTLSCSession_t *session, const char *labelStr
     SSF_REQUIRE(labelStr != NULL);
     SSF_REQUIRE(SSFStrLen(labelStr, SSF_TLSC_EXPORT_MAX_LABEL_LEN + 1u, &labelLen));
     SSF_REQUIRE((contextOpt != NULL) || (contextLen == 0u));
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE((outLen >= 1u) && (outLen <= SSF_TLSC_EXPORT_MAX_OUT_LEN));
+    SSF_REQUIRE(okmOut != NULL);
+    SSF_REQUIRE((okmLen >= 1u) && (okmLen <= SSF_TLSC_EXPORT_MAX_OUT_LEN));
 
     /* Is the handshake not complete, so that there is no exporter secret? */
     if (session->hsState != SSF_TLSC_HS_COMPLETE)
@@ -4887,7 +4895,7 @@ bool SSFTLSCExportKeyingMaterial(SSFTLSCSession_t *session, const char *labelStr
     SSFTLSDeriveSecret(session->hash, session->exporterMasterSecret, session->hashLen, labelStr,
                        emptyHash, session->hashLen, secret, session->hashLen);
     SSFTLSHkdfExpandLabel(session->hash, secret, session->hashLen, "exporter", contextHash,
-                          session->hashLen, out, outLen);
+                          session->hashLen, okmOut, okmLen);
     _SSF_TLSC_SCRUB(secret);
     return true;
 }
@@ -5050,7 +5058,7 @@ static size_t _SSFTLSCPemMarkers(const char *pem, size_t pemLen)
 SSFTLSCTrustResult_t SSFTLSCTrustFromPEM(const char *pem, size_t pemLen, uint8_t *poolOpt,
                                          size_t poolSize, const uint8_t **dersOpt,
                                          uint32_t *lensOpt, uint8_t maxCount,
-                                         SSFTLSCTrustStore_t *storeOpt, size_t *poolUsedOut,
+                                         SSFTLSCTrustStore_t *storeOutOpt, size_t *poolUsedOut,
                                          uint8_t *countOut)
 {
     SSFTLSCTrustResult_t r = SSF_TLSC_TRUST_OK;
@@ -5063,7 +5071,7 @@ SSFTLSCTrustResult_t SSFTLSCTrustFromPEM(const char *pem, size_t pemLen, uint8_t
     SSF_REQUIRE(poolUsedOut != NULL);
     SSF_REQUIRE(countOut != NULL);
     SSF_REQUIRE((poolOpt == NULL) ||
-                ((dersOpt != NULL) && (lensOpt != NULL) && (storeOpt != NULL)));
+                ((dersOpt != NULL) && (lensOpt != NULL) && (storeOutOpt != NULL)));
     SSF_REQUIRE((poolOpt == NULL) || (((uintptr_t)&poolOpt[poolSize]) <= ((uintptr_t)pem)) ||
                 (((uintptr_t)&pem[pemLen]) <= ((uintptr_t)poolOpt)));
 
@@ -5126,9 +5134,9 @@ SSFTLSCTrustResult_t SSFTLSCTrustFromPEM(const char *pem, size_t pemLen, uint8_t
     if (poolOpt != NULL)
     {
         /* Yes */
-        storeOpt->caDer = (r == SSF_TLSC_TRUST_OK) ? dersOpt : NULL;
-        storeOpt->caDerLen = (r == SSF_TLSC_TRUST_OK) ? lensOpt : NULL;
-        storeOpt->count = (uint8_t)((r == SSF_TLSC_TRUST_OK) ? count : 0u);
+        storeOutOpt->caDer = (r == SSF_TLSC_TRUST_OK) ? dersOpt : NULL;
+        storeOutOpt->caDerLen = (r == SSF_TLSC_TRUST_OK) ? lensOpt : NULL;
+        storeOutOpt->count = (uint8_t)((r == SSF_TLSC_TRUST_OK) ? count : 0u);
     }
     return r;
 }

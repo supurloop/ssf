@@ -4490,9 +4490,9 @@ static void _SSFTLSCUTServerFlightNegative(void)
 
     /* ---- Control: the flight unchanged completes, with the trace's secrets wiped as used ---- */
     _utScrubCount = 0;
-    _SSFTLSCScrubTestHook = _UTScrubRecord;
+    _ssftlscScrubTestHook = _UTScrubRecord;
     SSF_ASSERT(_UTR8FlightAlert(_utR8FlightPayload, L, false) == 0u);
-    _SSFTLSCScrubTestHook = NULL;
+    _ssftlscScrubTestHook = NULL;
     SSF_ASSERT((_UTScrubbed("ephemeralPrivKey")) && (_UTScrubbed("sharedSecret")) &&
                (_UTScrubbed("ecdhSecret")) && (_UTScrubbed("earlySecret")) &&
                (_UTScrubbed("derivedSecret")) && (_UTScrubbed("handshakeSecret")) &&
@@ -6519,9 +6519,9 @@ static void _SSFTLSCUTPqTrace(void)
     {
         /* ---- Intact: the 64-byte secret K || X25519 gives the trace's secrets ---- */
         _utScrubCount = 0;
-        _SSFTLSCScrubTestHook = _UTScrubRecord;
+        _ssftlscScrubTestHook = _UTScrubRecord;
         SSF_ASSERT(_UTPqReplay(&traces[i], SSF_TLSC_UT_PQ_INTACT) == 0u);
-        _SSFTLSCScrubTestHook = NULL;
+        _ssftlscScrubTestHook = NULL;
         SSF_ASSERT((_UTScrubbed("ephemeralPrivKey")) && (_UTScrubbed("sharedSecret")) &&
                    (_UTScrubbed("handshakeSecret")));
     }
@@ -6734,9 +6734,9 @@ static void _SSFTLSCUTHybridTrace(void)
         if (!SSF_TLSC_UT_RECORD_FITS(tr->flightLen)) continue;
         /* ---- Intact: ECDHE secret || K gives the trace's secrets, then all are wiped ---- */
         _utScrubCount = 0;
-        _SSFTLSCScrubTestHook = _UTScrubRecord;
+        _ssftlscScrubTestHook = _UTScrubRecord;
         SSF_ASSERT(_UTHyReplay(tr, SSF_TLSC_UT_HY_INTACT) == 0u);
-        _SSFTLSCScrubTestHook = NULL;
+        _ssftlscScrubTestHook = NULL;
         SSF_ASSERT((_UTScrubbed("ephemeralPrivKey")) && (_UTScrubbed("sharedSecret")) &&
                    (_UTScrubbed("handshakeSecret")));
         /* ---- The server's point not on the curve: illegal_parameter (RFC 10024 4.3) ---- */

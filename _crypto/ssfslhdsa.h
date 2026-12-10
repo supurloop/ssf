@@ -185,33 +185,34 @@ typedef struct
 } SSFSLHDSAUTParams_t;
 
 /* Test seams onto the parameter table, ADRS and the digit encodings (ssfslhdsa.c) */
-void _SSFSLHDSAUTGetParams(SSFSLHDSAParam_t p, SSFSLHDSAUTParams_t *out);
-void _SSFSLHDSAUTAdrsSet(uint8_t adrs[SSF_SLHDSA_UT_ADRS_SIZE], uint8_t field, uint64_t v);
+void _SSFSLHDSAUTGetParams(SSFSLHDSAParam_t p, SSFSLHDSAUTParams_t *paramsOut);
+void _SSFSLHDSAUTAdrsSet(uint8_t adrsInOut[SSF_SLHDSA_UT_ADRS_SIZE], uint8_t field, uint64_t v);
 uint32_t _SSFSLHDSAUTAdrsGet(const uint8_t adrs[SSF_SLHDSA_UT_ADRS_SIZE], uint8_t field);
 void _SSFSLHDSAUTAdrsC(const uint8_t adrs[SSF_SLHDSA_UT_ADRS_SIZE],
-                       uint8_t out[SSF_SLHDSA_UT_ADRSC_SIZE]);
+                       uint8_t adrscOut[SSF_SLHDSA_UT_ADRSC_SIZE]);
 uint32_t _SSFSLHDSAUTBase2b(const uint8_t *x, uint8_t b, uint32_t i);
-void _SSFSLHDSAUTWotsDigits(SSFSLHDSAParam_t p, const uint8_t *msg, uint8_t *digits);
+void _SSFSLHDSAUTWotsDigits(SSFSLHDSAParam_t p, const uint8_t *msg, uint8_t *digitsOut);
 
 /* Test seams onto the hash layer and WOTS+ (FIPS 205 11.1, 11.2, Algorithms 5 and 8); T and */
 /* H_msg take their input in pieces of 1, 2, .. piece bytes, repeating                       */
 void _SSFSLHDSAUTF(SSFSLHDSAParam_t p, const uint8_t *pkSeed,
-                   const uint8_t adrs[SSF_SLHDSA_UT_ADRS_SIZE], const uint8_t *in, uint8_t *out);
+                   const uint8_t adrs[SSF_SLHDSA_UT_ADRS_SIZE], const uint8_t *in,
+                   uint8_t *hashOut);
 void _SSFSLHDSAUTH(SSFSLHDSAParam_t p, const uint8_t *pkSeed,
                    const uint8_t adrs[SSF_SLHDSA_UT_ADRS_SIZE], const uint8_t *left,
-                   const uint8_t *right, uint8_t *out);
+                   const uint8_t *right, uint8_t *hashOut);
 void _SSFSLHDSAUTT(SSFSLHDSAParam_t p, const uint8_t *pkSeed,
                    const uint8_t adrs[SSF_SLHDSA_UT_ADRS_SIZE], const uint8_t *in, size_t inLen,
-                   size_t piece, uint8_t *out);
+                   size_t piece, uint8_t *hashOut);
 void _SSFSLHDSAUTHmsg(SSFSLHDSAParam_t p, const uint8_t *r, const uint8_t *pkSeed,
                       const uint8_t *pkRoot, const uint8_t *msgOpt, size_t msgLen, size_t piece,
-                      uint8_t *out);
+                      uint8_t *hashOut);
 void _SSFSLHDSAUTChain(SSFSLHDSAParam_t p, const uint8_t *pkSeed,
                        const uint8_t adrs[SSF_SLHDSA_UT_ADRS_SIZE], const uint8_t *x,
-                       uint8_t start, uint8_t steps, uint8_t *out);
+                       uint8_t start, uint8_t steps, uint8_t *hashOut);
 void _SSFSLHDSAUTWotsPkFromSig(SSFSLHDSAParam_t p, const uint8_t *pkSeed,
                                const uint8_t adrs[SSF_SLHDSA_UT_ADRS_SIZE], const uint8_t *sig,
-                               const uint8_t *msg, uint8_t *out);
+                               const uint8_t *msg, uint8_t *pkOut);
 
 /* slh_verify_internal (FIPS 205 Algorithm 20) with the formatted message M' given directly; */
 /* a rootOpt other than NULL replaces PK.root in the final comparison only (not in H_msg)     */
@@ -223,7 +224,7 @@ bool _SSFSLHDSAUTVerifyInternal(SSFSLHDSAParam_t p, const uint8_t *pk, size_t pk
 size_t _SSFSLHDSAUTHashStateSize(void);
 
 /* Test-only hook fired after a function wipes a workspace (FIPS 205 3.1). */
-extern void (*_SSFSLHDSAScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfslhdsaScrubTestHook)(const void *buf, size_t len);
 #endif /* SSF_SLHDSA_ENABLE */
 #endif /* SSF_CONFIG_SLHDSA_UNIT_TEST */
 

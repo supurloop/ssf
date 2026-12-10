@@ -1236,7 +1236,7 @@ static void _UTB6Wipe(void)
     SSFSLHDSAParam_t p;
     uint32_t s;
 
-    _SSFSLHDSAScrubTestHook = _UTScrubHook;
+    _ssfslhdsaScrubTestHook = _UTScrubHook;
     for (s = 0; s < UT_ACVP_SETS; s++)
     {
         p = _utAcvp[s].p;
@@ -1275,7 +1275,7 @@ static void _UTB6Wipe(void)
                                    SSF_SLHDSA_CTX_MAX_SIZE + 1u, t->sig, t->sigLen) == false);
         SSF_ASSERT(_utWipeCount[0] == 0u);
     }
-    _SSFSLHDSAScrubTestHook = NULL;
+    _ssfslhdsaScrubTestHook = NULL;
 }
 #endif /* SSF_SLHDSA_UT_ACVP */
 

@@ -630,8 +630,8 @@ From the done callback of a successful run: copies the certificate, thing name a
 ### [↑](#functions) `SSFAWSProvCredEncode()`
 
 ```c
-bool SSFAWSProvCredEncode(const SSFAWSProvCred_t *cred, uint8_t *out, size_t outSize,
-                          size_t *outLen);
+bool SSFAWSProvCredEncode(const SSFAWSProvCred_t *cred, uint8_t *blobOut, size_t blobSize,
+                          size_t *blobLenOut);
 ```
 
 Writes the blob, version 1, lengths big-endian: `"AWSC"`, version, curve (1 P-256, 2 P-384),
@@ -641,11 +641,11 @@ certificate id (64), CRC-32 of everything before it. **The blob contains the pri
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `cred` | in | `const SSFAWSProvCred_t *` | Credentials. Non-`NULL`. |
-| `out` | out | `uint8_t *` | Blob. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out`; `SSF_AWSPROV_CRED_BLOB_MAX_SIZE` always fits |
-| `outLen` | out | `size_t *` | Blob length. Non-`NULL`. |
+| `blobOut` | out | `uint8_t *` | Blob. Non-`NULL`. |
+| `blobSize` | in | `size_t` | Size of `blobOut`; `SSF_AWSPROV_CRED_BLOB_MAX_SIZE` always fits |
+| `blobLenOut` | out | `size_t *` | Blob length. Non-`NULL`. |
 
-**Returns:** `false`, with `out` zeroed and `*outLen` 0, if it does not fit.
+**Returns:** `false`, with `blobOut` zeroed and `*blobLenOut` 0, if it does not fit.
 
 <a id="ssfawsprovcreddecode"></a>
 
@@ -750,10 +750,10 @@ into `topicsOut`, so it is not copyable and must outlive the MQTT connection.
 
 ```c
 bool SSFAWSProvCsrRequestSizes(SSFECCurve_t curve, const SSFX509GenName_t *subjectOpt,
-                               size_t *scratchSizeOut, size_t *outSizeOut);
+                               size_t *scratchSizeOut, size_t *reqStrSizeOut);
 ```
 
-Upper bounds for the `scratch` and `outStr` sizes of
+Upper bounds for the `scratch` and `reqStrOut` sizes of
 [`SSFAWSProvBuildCsrRequest()`](#ssfawsprovbuildcsrrequest). Needs `SSF_ECDSA_CONFIG_ENABLE_SIGN`
 `1`.
 
@@ -762,7 +762,7 @@ Upper bounds for the `scratch` and `outStr` sizes of
 | `curve` | in | `SSFECCurve_t` | Device key curve |
 | `subjectOpt` | in | `const SSFX509GenName_t *` | CSR subject. May be `NULL` (empty). |
 | `scratchSizeOut` | out | `size_t *` | Scratch size. Non-`NULL`. |
-| `outSizeOut` | out | `size_t *` | Request size, NUL included. Non-`NULL`. |
+| `reqStrSizeOut` | out | `size_t *` | Request size, NUL included. Non-`NULL`. |
 
 **Returns:** `false`, with both sizes 0, if the curve is not built or the CSR cannot be encoded.
 
@@ -773,7 +773,8 @@ Upper bounds for the `scratch` and `outStr` sizes of
 ```c
 bool SSFAWSProvBuildCsrRequest(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
                                const SSFX509GenName_t *subjectOpt, uint8_t *scratch,
-                               size_t scratchSize, char *outStr, size_t outSize, size_t *outLen);
+                               size_t scratchSize, char *reqStrOut, size_t reqStrSize,
+                               size_t *reqStrLenOut);
 ```
 
 Builds the CreateCertificateFromCsr request JSON around a PKCS#10 CSR signed with SHA-256 (P-256)
@@ -782,16 +783,16 @@ or SHA-384 (P-384). Needs `SSF_ECDSA_CONFIG_ENABLE_SIGN` `1`.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `curve` | in | `SSFECCurve_t` | Device key curve |
-| `privKey` | in | `const uint8_t *` | Device private key. Non-`NULL`; disjoint from `scratch` and `outStr`. |
+| `privKey` | in | `const uint8_t *` | Device private key. Non-`NULL`; disjoint from `scratch` and `reqStrOut`. |
 | `privKeyLen` | in | `size_t` | Must equal the curve's size (32 or 48) |
-| `subjectOpt` | in | `const SSFX509GenName_t *` | CSR subject. May be `NULL` (empty); its strings outside `scratch` and `outStr`. |
-| `scratch` | out | `uint8_t *` | Work buffer for the DER and PEM. Non-`NULL`; disjoint from `outStr`. |
+| `subjectOpt` | in | `const SSFX509GenName_t *` | CSR subject. May be `NULL` (empty); its strings outside `scratch` and `reqStrOut`. |
+| `scratch` | out | `uint8_t *` | Work buffer for the DER and PEM. Non-`NULL`; disjoint from `reqStrOut`. |
 | `scratchSize` | in | `size_t` | Size of `scratch` ([`SSFAWSProvCsrRequestSizes()`](#ssfawsprovcsrrequestsizes)) |
-| `outStr` | out | `char *` | Request JSON. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `outStr`. `> 0`. |
-| `outLen` | out | `size_t *` | Request length. Non-`NULL`. |
+| `reqStrOut` | out | `char *` | Request JSON. Non-`NULL`. |
+| `reqStrSize` | in | `size_t` | Size of `reqStrOut`. `> 0`. |
+| `reqStrLenOut` | out | `size_t *` | Request length. Non-`NULL`. |
 
-**Returns:** `false`, with `outStr` `""` and `*outLen` 0, if the curve, key or sizes do not
+**Returns:** `false`, with `reqStrOut` `""` and `*reqStrLenOut` 0, if the curve, key or sizes do not
 work.
 
 <a id="ssfawsprovparsecsraccepted"></a>
@@ -800,8 +801,8 @@ work.
 
 ```c
 bool SSFAWSProvParseCsrAccepted(const uint8_t *payload, size_t payloadLen, char *rxBuf,
-                                size_t rxSize, SSFECCurve_t curve, const uint8_t *pubKey,
-                                size_t pubKeyLen, SSFAWSProvCsrAccepted_t *out);
+                                size_t rxBufSize, SSFECCurve_t curve, const uint8_t *pubKey,
+                                size_t pubKeyLen, SSFAWSProvCsrAccepted_t *acceptedOut);
 ```
 
 Parses a CreateCertificateFromCsr accepted response and checks that the certificate carries
@@ -812,13 +813,14 @@ Parses a CreateCertificateFromCsr accepted response and checks that the certific
 | `payload` | in | `const uint8_t *` | Response. Non-`NULL`. |
 | `payloadLen` | in | `size_t` | Response length |
 | `rxBuf` | out | `char *` | Work buffer. Non-`NULL`. |
-| `rxSize` | in | `size_t` | Must hold the payload, a NUL, the unescaped certificate PEM and a NUL |
+| `rxBufSize` | in | `size_t` | Must hold the payload, a NUL, the unescaped certificate PEM and a NUL |
 | `curve` | in | `SSFECCurve_t` | Device key curve; a valid `SSFECCurve_t` |
-| `pubKey` | in | `const uint8_t *` | Device public key, uncompressed. Non-`NULL`; disjoint from `out`. |
+| `pubKey` | in | `const uint8_t *` | Device public key, uncompressed. Non-`NULL`; disjoint from `acceptedOut`. |
 | `pubKeyLen` | in | `size_t` | Must equal `1 + 2 ×` the curve's size |
-| `out` | out | `SSFAWSProvCsrAccepted_t *` | Certificate id, token and certificate. Non-`NULL`; disjoint from `payload`. |
+| `acceptedOut` | out | `SSFAWSProvCsrAccepted_t *` | Certificate id, token and certificate. Non-`NULL`; disjoint from `payload`. |
 
-**Returns:** `false`, with `out` zeroed, on any failure (including a curve that is not built).
+**Returns:** `false`, with `acceptedOut` zeroed, on any failure (including a curve that is not
+built).
 
 <a id="ssfawsprovbuildregisterrequest"></a>
 
@@ -827,7 +829,7 @@ Parses a CreateCertificateFromCsr accepted response and checks that the certific
 ```c
 bool SSFAWSProvBuildRegisterRequest(const char *tokenStr, size_t tokenLen,
                                     const SSFAWSProvParam_t *paramsOpt, size_t paramCount,
-                                    char *outStr, size_t outSize, size_t *outLen);
+                                    char *reqStrOut, size_t reqStrSize, size_t *reqStrLenOut);
 ```
 
 Builds the RegisterThing request JSON. The raw token goes back as is; the result is checked so
@@ -835,16 +837,16 @@ the token cannot change the request's structure.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `tokenStr` | in | `const char *` | Raw token from [`SSFAWSProvParseCsrAccepted()`](#ssfawsprovparsecsraccepted). Non-`NULL`; disjoint from `outStr`. |
+| `tokenStr` | in | `const char *` | Raw token from [`SSFAWSProvParseCsrAccepted()`](#ssfawsprovparsecsraccepted). Non-`NULL`; disjoint from `reqStrOut`. |
 | `tokenLen` | in | `size_t` | Token length. `> 0`. |
-| `paramsOpt` | in | `const SSFAWSProvParam_t *` | Template parameters; every key and value non-`NULL` and outside `outStr`. May be `NULL` if `paramCount` is 0. |
+| `paramsOpt` | in | `const SSFAWSProvParam_t *` | Template parameters; every key and value non-`NULL` and outside `reqStrOut`. May be `NULL` if `paramCount` is 0. |
 | `paramCount` | in | `size_t` | Number of parameters |
-| `outStr` | out | `char *` | Request JSON. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `outStr`. `> 0`. |
-| `outLen` | out | `size_t *` | Request length. Non-`NULL`. |
+| `reqStrOut` | out | `char *` | Request JSON. Non-`NULL`. |
+| `reqStrSize` | in | `size_t` | Size of `reqStrOut`. `> 0`. |
+| `reqStrLenOut` | out | `size_t *` | Request length. Non-`NULL`. |
 
-**Returns:** `false`, with `outStr` zeroed and `*outLen` 0, if it does not fit, the token has a
-control character or a parameter is not ASCII.
+**Returns:** `false`, with `reqStrOut` zeroed and `*reqStrLenOut` 0, if it does not fit, the token
+has a control character or a parameter is not ASCII.
 
 <a id="ssfawsprovparseregisteraccepted"></a>
 
@@ -852,7 +854,7 @@ control character or a parameter is not ASCII.
 
 ```c
 bool SSFAWSProvParseRegisterAccepted(const uint8_t *payload, size_t payloadLen, char *rxBuf,
-                                     size_t rxSize, char *thingNameOut, size_t thingNameSize,
+                                     size_t rxBufSize, char *thingNameOut, size_t thingNameSize,
                                      char *cfgOutOpt, size_t cfgSize, size_t *cfgLenOutOpt);
 ```
 
@@ -863,7 +865,7 @@ Parses a RegisterThing accepted response into the thing name and the device conf
 | `payload` | in | `const uint8_t *` | Response. Non-`NULL`. |
 | `payloadLen` | in | `size_t` | Response length |
 | `rxBuf` | out | `char *` | Work buffer. Non-`NULL`. |
-| `rxSize` | in | `size_t` | Must exceed `payloadLen` |
+| `rxBufSize` | in | `size_t` | Must exceed `payloadLen` |
 | `thingNameOut` | out | `char *` | Thing name. Non-`NULL`. |
 | `thingNameSize` | in | `size_t` | Size of `thingNameOut`. `>= 2`. |
 | `cfgOutOpt` | out | `char *` | `deviceConfiguration` object text. May be `NULL`. |
@@ -878,7 +880,7 @@ Parses a RegisterThing accepted response into the thing name and the device conf
 
 ```c
 bool SSFAWSProvParseRejected(const uint8_t *payload, size_t payloadLen, char *rxBuf,
-                             size_t rxSize, uint16_t *statusCodeOut, char *errorCodeOut,
+                             size_t rxBufSize, uint16_t *statusCodeOut, char *errorCodeOut,
                              size_t errorCodeSize, char *errorMessageOut,
                              size_t errorMessageSize);
 ```
@@ -890,7 +892,7 @@ Parses a rejected response from either step.
 | `payload` | in | `const uint8_t *` | Response. Non-`NULL`. |
 | `payloadLen` | in | `size_t` | Response length |
 | `rxBuf` | out | `char *` | Work buffer. Non-`NULL`. |
-| `rxSize` | in | `size_t` | Must exceed `payloadLen` |
+| `rxBufSize` | in | `size_t` | Must exceed `payloadLen` |
 | `statusCodeOut` | out | `uint16_t *` | `statusCode`, 100–599. Non-`NULL`. |
 | `errorCodeOut` | out | `char *` | `errorCode`; must fit. Non-`NULL`. |
 | `errorCodeSize` | in | `size_t` | Size of `errorCodeOut`. `> 0`. |

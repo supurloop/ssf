@@ -275,30 +275,31 @@ typedef struct
 bool SSFAWSProvTemplateNameIsValid(SSFCStrIn_t nameStr, size_t nameSize);
 bool SSFAWSProvTopicsInit(SSFAWSProvTopics_t *topicsOut, SSFCStrIn_t templateNameStr,
                           size_t templateNameSize);
-/* rxSize must hold the payload, a NUL, the unescaped certificate PEM and a NUL */
+/* rxBufSize must hold the payload, a NUL, the unescaped certificate PEM and a NUL */
 bool SSFAWSProvParseCsrAccepted(const uint8_t *payload, size_t payloadLen, char *rxBuf,
-                                size_t rxSize, SSFECCurve_t curve, const uint8_t *pubKey,
-                                size_t pubKeyLen, SSFAWSProvCsrAccepted_t *out);
+                                size_t rxBufSize, SSFECCurve_t curve, const uint8_t *pubKey,
+                                size_t pubKeyLen, SSFAWSProvCsrAccepted_t *acceptedOut);
 /* tokenStr: raw text from SSFAWSProvParseCsrAccepted; result <= SSF_JSON_CONFIG_MAX_IN_LEN */
 bool SSFAWSProvBuildRegisterRequest(const char *tokenStr, size_t tokenLen,
                                     const SSFAWSProvParam_t *paramsOpt, size_t paramCount,
-                                    char *outStr, size_t outSize, size_t *outLen);
+                                    char *reqStrOut, size_t reqStrSize, size_t *reqStrLenOut);
 bool SSFAWSProvParseRegisterAccepted(const uint8_t *payload, size_t payloadLen, char *rxBuf,
-                                     size_t rxSize, char *thingNameOut, size_t thingNameSize,
+                                     size_t rxBufSize, char *thingNameOut, size_t thingNameSize,
                                      char *cfgOutOpt, size_t cfgSize, size_t *cfgLenOutOpt);
 bool SSFAWSProvParseRejected(const uint8_t *payload, size_t payloadLen, char *rxBuf,
-                             size_t rxSize, uint16_t *statusCodeOut, char *errorCodeOut,
+                             size_t rxBufSize, uint16_t *statusCodeOut, char *errorCodeOut,
                              size_t errorCodeSize, char *errorMessageOut,
                              size_t errorMessageSize);
 /* true for 429 (throttled) and 5xx (AWS fault); any other statusCode is fatal */
 bool SSFAWSProvIsRetryable(uint16_t statusCode);
 #if SSF_ECDSA_CONFIG_ENABLE_SIGN == 1
-/* privKey and the subject strings must not overlap scratch or outStr */
+/* privKey and the subject strings must not overlap scratch or reqStrOut */
 bool SSFAWSProvCsrRequestSizes(SSFECCurve_t curve, const SSFX509GenName_t *subjectOpt,
-                               size_t *scratchSizeOut, size_t *outSizeOut);
+                               size_t *scratchSizeOut, size_t *reqStrSizeOut);
 bool SSFAWSProvBuildCsrRequest(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
                                const SSFX509GenName_t *subjectOpt, uint8_t *scratch,
-                               size_t scratchSize, char *outStr, size_t outSize, size_t *outLen);
+                               size_t scratchSize, char *reqStrOut, size_t reqStrSize,
+                               size_t *reqStrLenOut);
 
 /* Provisioning state machine; SSFSMInit() first. One run at a time (ssfmqttc is a singleton). */
 /* Every call and callback is on the app thread that runs SSFSMTask() and SSFMQTTCTask().      */
@@ -321,9 +322,9 @@ void SSFAWSProvEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason);
 /* P-384); false if they don't match or a field fails Decode's rules                          */
 bool SSFAWSProvCredFromResult(const SSFAWSProvResult_t *result, SSFECCurve_t curve,
                               const uint8_t *priv, size_t privLen, SSFAWSProvCred_t *credOut);
-/* The blob holds the private key: store it as a secret. out zeroed on false. */
-bool SSFAWSProvCredEncode(const SSFAWSProvCred_t *cred, uint8_t *out, size_t outSize,
-                          size_t *outLen);
+/* The blob holds the private key: store it as a secret. blobOut zeroed on false. */
+bool SSFAWSProvCredEncode(const SSFAWSProvCred_t *cred, uint8_t *blobOut, size_t blobSize,
+                          size_t *blobLenOut);
 /* Checks the CRC, each field's format, that the certificate parses and is for the key (not   */
 /* its CA signature, nor certificateId against the certificate); credOut zeroed on false     */
 bool SSFAWSProvCredDecode(const uint8_t *blob, size_t blobLen, SSFAWSProvCred_t *credOut);

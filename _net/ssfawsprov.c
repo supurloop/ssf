@@ -57,19 +57,19 @@ static bool _SSFAWSProvIsNameChar(char c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if prefix, name and suffixStr fit in outStr as one NUL-terminated topic.         */
+/* Returns true if prefix, name and suffixStr fit in topicStrOut as one NUL-terminated topic.    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFAWSProvBuildTopic(char *outStr, size_t outSize, SSFCStrIn_t nameStr,
+static bool _SSFAWSProvBuildTopic(char *topicStrOut, size_t topicStrSize, SSFCStrIn_t nameStr,
                                   size_t nameSize, SSFCStrIn_t suffixStr)
 {
-    SSF_REQUIRE(outStr != NULL);
+    SSF_REQUIRE(topicStrOut != NULL);
     SSF_REQUIRE(nameStr != NULL);
     SSF_REQUIRE(suffixStr != NULL);
 
-    if (SSFStrCpy(outStr, outSize, NULL, SSF_AWSPROV_PT_PREFIX,
+    if (SSFStrCpy(topicStrOut, topicStrSize, NULL, SSF_AWSPROV_PT_PREFIX,
                   sizeof(SSF_AWSPROV_PT_PREFIX)) == false) return false;
-    if (SSFStrCat(outStr, outSize, NULL, nameStr, nameSize) == false) return false;
-    return SSFStrCat(outStr, outSize, NULL, suffixStr, SSF_AWSPROV_MAX_TOPIC_SIZE);
+    if (SSFStrCat(topicStrOut, topicStrSize, NULL, nameStr, nameSize) == false) return false;
+    return SSFStrCat(topicStrOut, topicStrSize, NULL, suffixStr, SSF_AWSPROV_MAX_TOPIC_SIZE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -133,7 +133,7 @@ bool SSFAWSProvTopicsInit(SSFAWSProvTopics_t *topicsOut, SSFCStrIn_t templateNam
 #define SSF_AWSPROV_STATUS_LEN     (3u)
 
 /* id-ecPublicKey */
-static const uint8_t _ssfAWSProvOidEC[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01 };
+static const uint8_t _SSFAWSProvOidEC[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01 };
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if [a, a + aLen) and [b, b + bLen) do not overlap.                               */
@@ -147,14 +147,14 @@ static bool _SSFAWSProvIsDisjoint(const void *a, size_t aLen, const void *b, siz
 /* Returns true if payload is copied to rxBuf with a NUL and is valid JSON, else false.          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFAWSProvRxCopy(const uint8_t *payload, size_t payloadLen, char *rxBuf,
-                              size_t rxSize)
+                              size_t rxBufSize)
 {
     size_t i;
 
     SSF_REQUIRE(payload != NULL);
     SSF_REQUIRE(rxBuf != NULL);
 
-    if (payloadLen >= rxSize) return false;
+    if (payloadLen >= rxBufSize) return false;
     for (i = 0; i < payloadLen; i++)
     {
         if (payload[i] == 0u) return false;
@@ -165,16 +165,16 @@ static bool _SSFAWSProvRxCopy(const uint8_t *payload, size_t payloadLen, char *r
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets path to the single top-level member keyStr.                                              */
+/* Sets pathOut to the single top-level member keyStr.                                           */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAWSProvPath(SSFGPath_t *path, size_t pathSize, const char *keyStr)
+static void _SSFAWSProvPath(SSFGPath_t *pathOut, size_t pathSize, const char *keyStr)
 {
-    SSF_REQUIRE(path != NULL);
+    SSF_REQUIRE(pathOut != NULL);
     SSF_REQUIRE(pathSize == (sizeof(SSFGPath_t) * (SSF_JSON_CONFIG_MAX_IN_DEPTH + 1u)));
     SSF_REQUIRE(keyStr != NULL);
 
-    memset((void *)path, 0, pathSize);
-    SSF_GPATH_SET_KEY(path[0], keyStr);
+    memset((void *)pathOut, 0, pathSize);
+    SSF_GPATH_SET_KEY(pathOut[0], keyStr);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -242,8 +242,8 @@ static bool _SSFAWSProvCertKeyIs(const SSFX509Cert_t *cert, SSFECCurve_t curve,
         /* Yes if it is a P-256 key */
         if (SSFX509IsKeyP256(cert) == false) return false;
     }
-    if ((cert->pubKeyAlgOidRawLen != sizeof(_ssfAWSProvOidEC)) ||
-        (memcmp(cert->pubKeyAlgOidRaw, _ssfAWSProvOidEC, sizeof(_ssfAWSProvOidEC)) != 0))
+    if ((cert->pubKeyAlgOidRawLen != sizeof(_SSFAWSProvOidEC)) ||
+        (memcmp(cert->pubKeyAlgOidRaw, _SSFAWSProvOidEC, sizeof(_SSFAWSProvOidEC)) != 0))
     {
         return false;
     }
@@ -252,11 +252,11 @@ static bool _SSFAWSProvCertKeyIs(const SSFX509Cert_t *cert, SSFECCurve_t curve,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the accepted fields are taken from rxBuf into out, else false.                */
+/* Returns true if the accepted fields are taken from rxBuf into acceptedOut, else false.        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFAWSProvCsrAcceptedFields(char *rxBuf, size_t rxSize, size_t payloadLen,
+static bool _SSFAWSProvCsrAcceptedFields(char *rxBuf, size_t rxBufSize, size_t payloadLen,
                                          SSFECCurve_t curve, const uint8_t *pubKey,
-                                         size_t pubKeyLen, SSFAWSProvCsrAccepted_t *out)
+                                         size_t pubKeyLen, SSFAWSProvCsrAccepted_t *acceptedOut)
 {
     SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
     SSFPEMResult_t pr;
@@ -270,9 +270,9 @@ static bool _SSFAWSProvCsrAcceptedFields(char *rxBuf, size_t rxSize, size_t payl
     size_t pos;
 
     SSF_REQUIRE(rxBuf != NULL);
-    SSF_REQUIRE(payloadLen < rxSize);
+    SSF_REQUIRE(payloadLen < rxBufSize);
     SSF_REQUIRE(pubKey != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(acceptedOut != NULL);
 
     /* certificateId: exactly 64 lowercase hex characters */
     if (_SSFAWSProvStrSpan(rxBuf, "certificateId", &start, &len) == false) return false;
@@ -280,77 +280,78 @@ static bool _SSFAWSProvCsrAcceptedFields(char *rxBuf, size_t rxSize, size_t payl
     {
         return false;
     }
-    memcpy(out->certificateId, &rxBuf[start], len);
-    out->certificateId[len] = 0;
+    memcpy(acceptedOut->certificateId, &rxBuf[start], len);
+    acceptedOut->certificateId[len] = 0;
 
     /* certificateOwnershipToken: kept as its raw escaped JSON text */
     if (_SSFAWSProvStrSpan(rxBuf, "certificateOwnershipToken", &start, &len) == false)
     {
         return false;
     }
-    if ((len == 0u) || (len >= sizeof(out->token))) return false;
-    memcpy(out->token, &rxBuf[start], len);
-    out->token[len] = 0;
-    out->tokenLen = len;
+    if ((len == 0u) || (len >= sizeof(acceptedOut->token))) return false;
+    memcpy(acceptedOut->token, &rxBuf[start], len);
+    acceptedOut->token[len] = 0;
+    acceptedOut->tokenLen = len;
 
     /* certificatePem: unescaped into rxBuf after the payload, one CERTIFICATE block */
     pemStr = &rxBuf[payloadLen + 1u];
-    pemSize = rxSize - (payloadLen + 1u);
+    pemSize = rxBufSize - (payloadLen + 1u);
     if (pemSize == 0u) return false;
     _SSFAWSProvPath(path, sizeof(path), "certificatePem");
     if (SSFJsonGetString(rxBuf, path, pemStr, pemSize, &pemLen) == false) return false;
     pos = 0;
-    pr = SSFPEMDecodeNext(pemStr, pemLen, &pos, &label, &labelLen, out->certDer,
-                          sizeof(out->certDer), &out->certDerLen);
+    pr = SSFPEMDecodeNext(pemStr, pemLen, &pos, &label, &labelLen, acceptedOut->certDer,
+                          sizeof(acceptedOut->certDer), &acceptedOut->certDerLen);
     if (pr != SSF_PEM_BLOCK) return false;
     if (SSFPEMLabelIs(label, labelLen, SSF_AWSPROV_CERT_LABEL) == false) return false;
     if (SSFPEMDecodeNext(pemStr, pemLen, &pos, &label, &labelLen, NULL, 0, &len) !=
         SSF_PEM_END) return false;
 
     /* The certificate parses and holds the device public key */
-    if (SSFX509Parse(out->certDer, (uint32_t)out->certDerLen, &out->cert) == false) return false;
-    return _SSFAWSProvCertKeyIs(&out->cert, curve, pubKey, pubKeyLen);
+    if (SSFX509Parse(acceptedOut->certDer, (uint32_t)acceptedOut->certDerLen,
+                     &acceptedOut->cert) == false) return false;
+    return _SSFAWSProvCertKeyIs(&acceptedOut->cert, curve, pubKey, pubKeyLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a CreateCertificateFromCsr accepted response is parsed into out.              */
+/* Returns true if a CreateCertificateFromCsr accepted response is parsed into acceptedOut.      */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFAWSProvParseCsrAccepted(const uint8_t *payload, size_t payloadLen, char *rxBuf,
-                                size_t rxSize, SSFECCurve_t curve, const uint8_t *pubKey,
-                                size_t pubKeyLen, SSFAWSProvCsrAccepted_t *out)
+                                size_t rxBufSize, SSFECCurve_t curve, const uint8_t *pubKey,
+                                size_t pubKeyLen, SSFAWSProvCsrAccepted_t *acceptedOut)
 {
     const SSFECCurveParams_t *c;
     bool ok = false;
 
     SSF_REQUIRE(payload != NULL);
     SSF_REQUIRE(rxBuf != NULL);
-    SSF_REQUIRE(rxSize > 0u);
+    SSF_REQUIRE(rxBufSize > 0u);
     SSF_REQUIRE(pubKey != NULL);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(payload, payloadLen, rxBuf, rxSize));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(payload, payloadLen, out, sizeof(*out)));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(rxBuf, rxSize, out, sizeof(*out)));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(pubKey, pubKeyLen, rxBuf, rxSize));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(pubKey, pubKeyLen, out, sizeof(*out)));
+    SSF_REQUIRE(acceptedOut != NULL);
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(payload, payloadLen, rxBuf, rxBufSize));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(payload, payloadLen, acceptedOut, sizeof(*acceptedOut)));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(rxBuf, rxBufSize, acceptedOut, sizeof(*acceptedOut)));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(pubKey, pubKeyLen, rxBuf, rxBufSize));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(pubKey, pubKeyLen, acceptedOut, sizeof(*acceptedOut)));
     SSF_REQUIRE((curve > SSF_EC_CURVE_MIN) && (curve < SSF_EC_CURVE_MAX));
 
-    memset(out, 0, sizeof(*out));
+    memset(acceptedOut, 0, sizeof(*acceptedOut));
     c = SSFECGetCurveParams(curve);
     /* Is the curve built? */
     if (c != NULL)
     {
         /* Yes, parse the copy */
         SSF_REQUIRE(pubKeyLen == (1u + (2u * (size_t)c->bytes)));
-        ok = (_SSFAWSProvRxCopy(payload, payloadLen, rxBuf, rxSize) &&
-              _SSFAWSProvCsrAcceptedFields(rxBuf, rxSize, payloadLen, curve, pubKey, pubKeyLen,
-                                           out));
+        ok = (_SSFAWSProvRxCopy(payload, payloadLen, rxBuf, rxBufSize) &&
+              _SSFAWSProvCsrAcceptedFields(rxBuf, rxBufSize, payloadLen, curve, pubKey, pubKeyLen,
+                                           acceptedOut));
     }
-    memset(rxBuf, 0, rxSize);
+    memset(rxBuf, 0, rxBufSize);
     /* Did any step fail? */
     if (ok == false)
     {
         /* Yes, leave nothing behind, the token included */
-        memset(out, 0, sizeof(*out));
+        memset(acceptedOut, 0, sizeof(*acceptedOut));
     }
     return ok;
 }
@@ -385,67 +386,71 @@ static bool _SSFAWSProvIsAscii(const char *str)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the parameters object members fit in js, else false.                          */
+/* Returns true if the parameters object members fit in jsStrOut, else false.                    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFAWSProvRegParamsFn(char *js, size_t jsSize, size_t start, size_t *end, void *in)
+static bool _SSFAWSProvRegParamsFn(char *jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                                   void *ctx)
 {
-    const _SSFAWSProvRegReq_t *r = (const _SSFAWSProvRegReq_t *)in;
+    const _SSFAWSProvRegReq_t *r = (const _SSFAWSProvRegReq_t *)ctx;
     bool comma = false;
     size_t i;
 
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(end != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
     SSF_REQUIRE(r != NULL);
 
     for (i = 0; i < r->count; i++)
     {
-        if (SSFJsonPrintLabel(js, jsSize, start, &start, r->params[i].keyStr, &comma) == false)
+        if (SSFJsonPrintLabel(jsStrOut, jsStrSize, start, &start, r->params[i].keyStr,
+                              &comma) == false)
         {
             return false;
         }
-        if (SSFJsonPrintString(js, jsSize, start, &start, r->params[i].valueStr, NULL) == false)
+        if (SSFJsonPrintString(jsStrOut, jsStrSize, start, &start, r->params[i].valueStr,
+                               NULL) == false)
         {
             return false;
         }
     }
-    *end = start;
+    *endOut = start;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the request members, the token written as is, fit in js, else false.          */
+/* Returns true if the request members, the token written as is, fit in jsStrOut, else false.    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFAWSProvRegFn(char *js, size_t jsSize, size_t start, size_t *end, void *in)
+static bool _SSFAWSProvRegFn(char *jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                             void *ctx)
 {
-    const _SSFAWSProvRegReq_t *r = (const _SSFAWSProvRegReq_t *)in;
+    const _SSFAWSProvRegReq_t *r = (const _SSFAWSProvRegReq_t *)ctx;
     bool comma = true;
 
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(end != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
     SSF_REQUIRE(r != NULL);
 
-    if (SSFJsonPrintLabel(js, jsSize, start, &start, SSF_AWSPROV_TOKEN_KEY, NULL) == false)
+    if (SSFJsonPrintLabel(jsStrOut, jsStrSize, start, &start, SSF_AWSPROV_TOKEN_KEY, NULL) == false)
     {
         return false;
     }
-    if (((jsSize - start) < 2u) || (r->tokenLen > ((jsSize - start) - 2u))) return false;
-    js[start] = '"';
-    memcpy(&js[start + 1u], r->tokenStr, r->tokenLen);
+    if (((jsStrSize - start) < 2u) || (r->tokenLen > ((jsStrSize - start) - 2u))) return false;
+    jsStrOut[start] = '"';
+    memcpy(&jsStrOut[start + 1u], r->tokenStr, r->tokenLen);
     start += r->tokenLen + 1u;
-    js[start] = '"';
+    jsStrOut[start] = '"';
     start++;
     /* Are there template parameters? */
     if (r->count > 0u)
     {
         /* Yes, add the parameters object */
-        if (SSFJsonPrintLabel(js, jsSize, start, &start, "parameters", &comma) == false)
+        if (SSFJsonPrintLabel(jsStrOut, jsStrSize, start, &start, "parameters", &comma) == false)
         {
             return false;
         }
-        if (SSFJsonPrintObject(js, jsSize, start, &start, _SSFAWSProvRegParamsFn, (void *)r,
-                               NULL) == false) return false;
+        if (SSFJsonPrintObject(jsStrOut, jsStrSize, start, &start, _SSFAWSProvRegParamsFn,
+                               (void *)r, NULL) == false) return false;
     }
-    *end = start;
+    *endOut = start;
     return true;
 }
 
@@ -471,11 +476,11 @@ static bool _SSFAWSProvParamsOutside(const SSFAWSProvParam_t *paramsOpt, size_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the RegisterThing request JSON is built in outStr, else false.                */
+/* Returns true if the RegisterThing request JSON is built in reqStrOut, else false.             */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFAWSProvBuildRegisterRequest(const char *tokenStr, size_t tokenLen,
                                     const SSFAWSProvParam_t *paramsOpt, size_t paramCount,
-                                    char *outStr, size_t outSize, size_t *outLen)
+                                    char *reqStrOut, size_t reqStrSize, size_t *reqStrLenOut)
 {
     _SSFAWSProvRegReq_t r;
     size_t end;
@@ -487,22 +492,22 @@ bool SSFAWSProvBuildRegisterRequest(const char *tokenStr, size_t tokenLen,
     SSF_REQUIRE(tokenStr != NULL);
     SSF_REQUIRE(tokenLen > 0u);
     SSF_REQUIRE((paramsOpt != NULL) || (paramCount == 0u));
-    SSF_REQUIRE(outStr != NULL);
-    SSF_REQUIRE(outSize > 0u);
-    SSF_REQUIRE(outLen != NULL);
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(tokenStr, tokenLen, outStr, outSize));
+    SSF_REQUIRE(reqStrOut != NULL);
+    SSF_REQUIRE(reqStrSize > 0u);
+    SSF_REQUIRE(reqStrLenOut != NULL);
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(tokenStr, tokenLen, reqStrOut, reqStrSize));
     SSF_REQUIRE((paramCount == 0u) ||
-                _SSFAWSProvIsDisjoint(paramsOpt, (paramCount * sizeof(*paramsOpt)), outStr,
-                                      outSize));
+                _SSFAWSProvIsDisjoint(paramsOpt, (paramCount * sizeof(*paramsOpt)), reqStrOut,
+                                      reqStrSize));
     for (i = 0; i < paramCount; i++)
     {
         SSF_REQUIRE(paramsOpt[i].keyStr != NULL);
         SSF_REQUIRE(paramsOpt[i].valueStr != NULL);
     }
-    SSF_REQUIRE(_SSFAWSProvParamsOutside(paramsOpt, paramCount, outStr, outSize));
+    SSF_REQUIRE(_SSFAWSProvParamsOutside(paramsOpt, paramCount, reqStrOut, reqStrSize));
 
-    *outLen = 0;
-    outStr[0] = 0;
+    *reqStrLenOut = 0;
+    reqStrOut[0] = 0;
     for (i = 0; i < tokenLen; i++)
     {
         if ((uint8_t)tokenStr[i] < 0x20u) goto done;
@@ -516,15 +521,15 @@ bool SSFAWSProvBuildRegisterRequest(const char *tokenStr, size_t tokenLen,
     r.tokenLen = tokenLen;
     r.params = paramsOpt;
     r.count = paramCount;
-    if (SSFJsonPrintObject(outStr, outSize, 0, &end, _SSFAWSProvRegFn, &r, NULL) == false)
+    if (SSFJsonPrintObject(reqStrOut, reqStrSize, 0, &end, _SSFAWSProvRegFn, &r, NULL) == false)
     {
         goto done;
     }
 
     /* The result must be valid JSON whose token member is exactly tokenStr */
-    if (_SSFAWSProvStrSpan(outStr, SSF_AWSPROV_TOKEN_KEY, &start, &len) == false) goto done;
-    if ((len != tokenLen) || (memcmp(&outStr[start], tokenStr, tokenLen) != 0)) goto done;
-    *outLen = end;
+    if (_SSFAWSProvStrSpan(reqStrOut, SSF_AWSPROV_TOKEN_KEY, &start, &len) == false) goto done;
+    if ((len != tokenLen) || (memcmp(&reqStrOut[start], tokenStr, tokenLen) != 0)) goto done;
+    *reqStrLenOut = end;
     ok = true;
 
 done:
@@ -532,7 +537,7 @@ done:
     if (ok == false)
     {
         /* Yes, leave nothing of the token behind */
-        memset(outStr, 0, outSize);
+        memset(reqStrOut, 0, reqStrSize);
     }
     return ok;
 }
@@ -612,34 +617,34 @@ static bool _SSFAWSProvRegAcceptedFields(const char *rxBuf, char *thingNameOut,
 /* Returns true if a RegisterThing accepted response gives thingName and the configuration.      */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFAWSProvParseRegisterAccepted(const uint8_t *payload, size_t payloadLen, char *rxBuf,
-                                     size_t rxSize, char *thingNameOut, size_t thingNameSize,
+                                     size_t rxBufSize, char *thingNameOut, size_t thingNameSize,
                                      char *cfgOutOpt, size_t cfgSize, size_t *cfgLenOutOpt)
 {
     bool ok;
 
     SSF_REQUIRE(payload != NULL);
     SSF_REQUIRE(rxBuf != NULL);
-    SSF_REQUIRE(rxSize > 0u);
+    SSF_REQUIRE(rxBufSize > 0u);
     SSF_REQUIRE(thingNameOut != NULL);
     SSF_REQUIRE(thingNameSize >= 2u);
     SSF_REQUIRE((cfgOutOpt == NULL) || (cfgSize > 0u));
     SSF_REQUIRE((cfgOutOpt != NULL) || (cfgLenOutOpt == NULL));
     SSF_REQUIRE((cfgLenOutOpt == NULL) ||
-                _SSFAWSProvIsDisjoint(cfgLenOutOpt, sizeof(*cfgLenOutOpt), rxBuf, rxSize));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(payload, payloadLen, rxBuf, rxSize));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(thingNameOut, thingNameSize, rxBuf, rxSize));
+                _SSFAWSProvIsDisjoint(cfgLenOutOpt, sizeof(*cfgLenOutOpt), rxBuf, rxBufSize));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(payload, payloadLen, rxBuf, rxBufSize));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(thingNameOut, thingNameSize, rxBuf, rxBufSize));
     SSF_REQUIRE(_SSFAWSProvIsDisjoint(thingNameOut, thingNameSize, payload, payloadLen));
-    SSF_REQUIRE((cfgOutOpt == NULL) || _SSFAWSProvIsDisjoint(cfgOutOpt, cfgSize, rxBuf, rxSize));
+    SSF_REQUIRE((cfgOutOpt == NULL) || _SSFAWSProvIsDisjoint(cfgOutOpt, cfgSize, rxBuf, rxBufSize));
     SSF_REQUIRE((cfgOutOpt == NULL) ||
                 _SSFAWSProvIsDisjoint(cfgOutOpt, cfgSize, payload, payloadLen));
     SSF_REQUIRE((cfgOutOpt == NULL) ||
                 _SSFAWSProvIsDisjoint(cfgOutOpt, cfgSize, thingNameOut, thingNameSize));
 
     if (cfgLenOutOpt != NULL) *cfgLenOutOpt = 0;
-    ok = (_SSFAWSProvRxCopy(payload, payloadLen, rxBuf, rxSize) &&
+    ok = (_SSFAWSProvRxCopy(payload, payloadLen, rxBuf, rxBufSize) &&
           _SSFAWSProvRegAcceptedFields(rxBuf, thingNameOut, thingNameSize, cfgOutOpt, cfgSize,
                                        cfgLenOutOpt));
-    memset(rxBuf, 0, rxSize);
+    memset(rxBuf, 0, rxBufSize);
     /* Did any step fail? */
     if (ok == false)
     {
@@ -652,17 +657,17 @@ bool SSFAWSProvParseRegisterAccepted(const uint8_t *payload, size_t payloadLen, 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Replaces every byte of str[0..len) outside 0x20..0x7E with a question mark.                   */
+/* Replaces every byte of strInOut[0..strLen) outside 0x20..0x7E with a question mark.           */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAWSProvSanitize(char *str, size_t len)
+static void _SSFAWSProvSanitize(char *strInOut, size_t strLen)
 {
     size_t i;
 
-    SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE(strInOut != NULL);
 
-    for (i = 0; i < len; i++)
+    for (i = 0; i < strLen; i++)
     {
-        if (((uint8_t)str[i] < 0x20u) || ((uint8_t)str[i] > 0x7Eu)) str[i] = '?';
+        if (((uint8_t)strInOut[i] < 0x20u) || ((uint8_t)strInOut[i] > 0x7Eu)) strInOut[i] = '?';
     }
 }
 
@@ -721,7 +726,7 @@ static bool _SSFAWSProvRejectedFields(const char *rxBuf, uint16_t *statusCodeOut
 /* Returns true if a rejected response is parsed: statusCode, errorCode, errorMessage.           */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFAWSProvParseRejected(const uint8_t *payload, size_t payloadLen, char *rxBuf,
-                             size_t rxSize, uint16_t *statusCodeOut, char *errorCodeOut,
+                             size_t rxBufSize, uint16_t *statusCodeOut, char *errorCodeOut,
                              size_t errorCodeSize, char *errorMessageOut,
                              size_t errorMessageSize)
 {
@@ -729,30 +734,30 @@ bool SSFAWSProvParseRejected(const uint8_t *payload, size_t payloadLen, char *rx
 
     SSF_REQUIRE(payload != NULL);
     SSF_REQUIRE(rxBuf != NULL);
-    SSF_REQUIRE(rxSize > 0u);
+    SSF_REQUIRE(rxBufSize > 0u);
     SSF_REQUIRE(statusCodeOut != NULL);
     SSF_REQUIRE(errorCodeOut != NULL);
     SSF_REQUIRE(errorCodeSize > 0u);
     SSF_REQUIRE(errorMessageOut != NULL);
     SSF_REQUIRE(errorMessageSize > 0u);
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(payload, payloadLen, rxBuf, rxSize));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(errorCodeOut, errorCodeSize, rxBuf, rxSize));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(errorMessageOut, errorMessageSize, rxBuf, rxSize));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(payload, payloadLen, rxBuf, rxBufSize));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(errorCodeOut, errorCodeSize, rxBuf, rxBufSize));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(errorMessageOut, errorMessageSize, rxBuf, rxBufSize));
     SSF_REQUIRE(_SSFAWSProvIsDisjoint(errorCodeOut, errorCodeSize, errorMessageOut,
                                       errorMessageSize));
     SSF_REQUIRE(_SSFAWSProvIsDisjoint(payload, payloadLen, errorCodeOut, errorCodeSize));
     SSF_REQUIRE(_SSFAWSProvIsDisjoint(payload, payloadLen, errorMessageOut, errorMessageSize));
     SSF_REQUIRE(_SSFAWSProvIsDisjoint(payload, payloadLen, statusCodeOut,
                                       sizeof(*statusCodeOut)));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(statusCodeOut, sizeof(*statusCodeOut), rxBuf, rxSize));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(statusCodeOut, sizeof(*statusCodeOut), rxBuf, rxBufSize));
 
     *statusCodeOut = 0;
     errorCodeOut[0] = 0;
     errorMessageOut[0] = 0;
-    ok = (_SSFAWSProvRxCopy(payload, payloadLen, rxBuf, rxSize) &&
+    ok = (_SSFAWSProvRxCopy(payload, payloadLen, rxBuf, rxBufSize) &&
           _SSFAWSProvRejectedFields(rxBuf, statusCodeOut, errorCodeOut, errorCodeSize,
                                     errorMessageOut, errorMessageSize));
-    memset(rxBuf, 0, rxSize);
+    memset(rxBuf, 0, rxBufSize);
     /* Did any step fail? */
     if (ok == false)
     {
@@ -791,47 +796,47 @@ bool SSFAWSProvIsRetryable(uint16_t statusCode)
      SSF_ECDSA_MAX_PUB_KEY_SIZE)
 
 /* Stand-in public key and signature for measuring; only their lengths matter */
-static const uint8_t _ssfAWSProvMeasure[SSF_AWSPROV_MEASURE_SIZE] = { 0 };
+static const uint8_t _SSFAWSProvMeasure[SSF_AWSPROV_MEASURE_SIZE] = { 0 };
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
-static const uint8_t _ssfAWSProvOidP256[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07 };
-static const uint8_t _ssfAWSProvOidSHA256[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02 };
+static const uint8_t _SSFAWSProvOidP256[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07 };
+static const uint8_t _SSFAWSProvOidSHA256[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02 };
 #endif /* SSF_EC_CONFIG_ENABLE_P256 */
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
-static const uint8_t _ssfAWSProvOidP384[] = { 0x2B, 0x81, 0x04, 0x00, 0x22 };
-static const uint8_t _ssfAWSProvOidSHA384[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x03 };
+static const uint8_t _SSFAWSProvOidP384[] = { 0x2B, 0x81, 0x04, 0x00, 0x22 };
+static const uint8_t _SSFAWSProvOidSHA384[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x03 };
 #endif /* SSF_EC_CONFIG_ENABLE_P384 */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fills p with the CSR parameters of a built curve for pub.                                     */
+/* Fills paramsOut with the CSR parameters of a built curve for pub.                             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAWSProvCsrParams(SSFECCurve_t curve, const SSFX509GenName_t *subjectOpt,
-                                 const uint8_t *pub, size_t pubLen, SSFX509CSRParams_t *p)
+                                 const uint8_t *pub, size_t pubLen, SSFX509CSRParams_t *paramsOut)
 {
     SSF_REQUIRE(pub != NULL);
-    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(paramsOut != NULL);
 
-    memset(p, 0, sizeof(*p));
-    if (subjectOpt != NULL) p->subject = *subjectOpt;
-    p->pubKeyAlgOidRaw = _ssfAWSProvOidEC;
-    p->pubKeyAlgOidRawLen = (uint32_t)sizeof(_ssfAWSProvOidEC);
-    p->pubKey = pub;
-    p->pubKeyLen = (uint32_t)pubLen;
+    memset(paramsOut, 0, sizeof(*paramsOut));
+    if (subjectOpt != NULL) paramsOut->subject = *subjectOpt;
+    paramsOut->pubKeyAlgOidRaw = _SSFAWSProvOidEC;
+    paramsOut->pubKeyAlgOidRawLen = (uint32_t)sizeof(_SSFAWSProvOidEC);
+    paramsOut->pubKey = pub;
+    paramsOut->pubKeyLen = (uint32_t)pubLen;
     switch (curve)
     {
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
     case SSF_EC_CURVE_P256:
-        p->ecCurveOidRaw = _ssfAWSProvOidP256;
-        p->ecCurveOidRawLen = (uint32_t)sizeof(_ssfAWSProvOidP256);
-        p->sigAlgOidRaw = _ssfAWSProvOidSHA256;
-        p->sigAlgOidRawLen = (uint32_t)sizeof(_ssfAWSProvOidSHA256);
+        paramsOut->ecCurveOidRaw = _SSFAWSProvOidP256;
+        paramsOut->ecCurveOidRawLen = (uint32_t)sizeof(_SSFAWSProvOidP256);
+        paramsOut->sigAlgOidRaw = _SSFAWSProvOidSHA256;
+        paramsOut->sigAlgOidRawLen = (uint32_t)sizeof(_SSFAWSProvOidSHA256);
         break;
 #endif /* SSF_EC_CONFIG_ENABLE_P256 */
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
     case SSF_EC_CURVE_P384:
-        p->ecCurveOidRaw = _ssfAWSProvOidP384;
-        p->ecCurveOidRawLen = (uint32_t)sizeof(_ssfAWSProvOidP384);
-        p->sigAlgOidRaw = _ssfAWSProvOidSHA384;
-        p->sigAlgOidRawLen = (uint32_t)sizeof(_ssfAWSProvOidSHA384);
+        paramsOut->ecCurveOidRaw = _SSFAWSProvOidP384;
+        paramsOut->ecCurveOidRawLen = (uint32_t)sizeof(_SSFAWSProvOidP384);
+        paramsOut->sigAlgOidRaw = _SSFAWSProvOidSHA384;
+        paramsOut->sigAlgOidRawLen = (uint32_t)sizeof(_SSFAWSProvOidSHA384);
         break;
 #endif /* SSF_EC_CONFIG_ENABLE_P384 */
     default: SSF_ERROR(); break;
@@ -883,56 +888,58 @@ static size_t _SSFAWSProvCsrOutSize(size_t derLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the request object member fits in js, else false.                             */
+/* Returns true if the request object member fits in jsStrOut, else false.                       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFAWSProvCsrJsonFn(char *js, size_t jsSize, size_t start, size_t *end, void *in)
+static bool _SSFAWSProvCsrJsonFn(char *jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                                 void *ctx)
 {
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(end != NULL);
-    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+    SSF_REQUIRE(ctx != NULL);
 
-    if (SSFJsonPrintLabel(js, jsSize, start, &start, SSF_AWSPROV_CSR_KEY, NULL) == false)
+    if (SSFJsonPrintLabel(jsStrOut, jsStrSize, start, &start, SSF_AWSPROV_CSR_KEY, NULL) == false)
     {
         return false;
     }
-    return SSFJsonPrintString(js, jsSize, start, end, (const char *)in, NULL);
+    return SSFJsonPrintString(jsStrOut, jsStrSize, start, endOut, (const char *)ctx, NULL);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with upper bounds for the scratch and out sizes of a CSR request, else false.    */
+/* Returns true with the scratch and reqStrOut size bounds of a CSR request, else false.         */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFAWSProvCsrRequestSizes(SSFECCurve_t curve, const SSFX509GenName_t *subjectOpt,
-                               size_t *scratchSizeOut, size_t *outSizeOut)
+                               size_t *scratchSizeOut, size_t *reqStrSizeOut)
 {
     const SSFECCurveParams_t *c;
     SSFX509CSRParams_t p;
     uint32_t derLen;
 
     SSF_REQUIRE(scratchSizeOut != NULL);
-    SSF_REQUIRE(outSizeOut != NULL);
+    SSF_REQUIRE(reqStrSizeOut != NULL);
 
     *scratchSizeOut = 0;
-    *outSizeOut = 0;
+    *reqStrSizeOut = 0;
     c = SSFECGetCurveParams(curve);
     if (c == NULL) return false;
-    SSF_ASSERT(SSF_AWSPROV_SIG_MAX_LEN(c->bytes) <= sizeof(_ssfAWSProvMeasure));
-    SSF_ASSERT((1u + (2u * (size_t)c->bytes)) <= sizeof(_ssfAWSProvMeasure));
-    _SSFAWSProvCsrParams(curve, subjectOpt, _ssfAWSProvMeasure, (1u + (2u * (size_t)c->bytes)),
+    SSF_ASSERT(SSF_AWSPROV_SIG_MAX_LEN(c->bytes) <= sizeof(_SSFAWSProvMeasure));
+    SSF_ASSERT((1u + (2u * (size_t)c->bytes)) <= sizeof(_SSFAWSProvMeasure));
+    _SSFAWSProvCsrParams(curve, subjectOpt, _SSFAWSProvMeasure, (1u + (2u * (size_t)c->bytes)),
                          &p);
-    if (SSFX509EncodeCSR(NULL, 0, &p, _ssfAWSProvMeasure,
+    if (SSFX509EncodeCSR(NULL, 0, &p, _SSFAWSProvMeasure,
                          (uint32_t)SSF_AWSPROV_SIG_MAX_LEN(c->bytes),
                          &derLen) == false) return false;
     *scratchSizeOut = _SSFAWSProvCsrScratchSize(derLen);
-    *outSizeOut = _SSFAWSProvCsrOutSize(derLen);
+    *reqStrSizeOut = _SSFAWSProvCsrOutSize(derLen);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the CreateCertificateFromCsr request JSON is built in outStr, else false.     */
+/* Returns true if the CreateCertificateFromCsr request JSON is built in reqStrOut, else false.  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFAWSProvBuildCsrRequest(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
                                const SSFX509GenName_t *subjectOpt, uint8_t *scratch,
-                               size_t scratchSize, char *outStr, size_t outSize, size_t *outLen)
+                               size_t scratchSize, char *reqStrOut, size_t reqStrSize,
+                               size_t *reqStrLenOut)
 {
     uint8_t pub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
     uint8_t sig[SSF_ECDSA_MAX_SIG_SIZE];
@@ -951,17 +958,17 @@ bool SSFAWSProvBuildCsrRequest(SSFECCurve_t curve, const uint8_t *privKey, size_
 
     SSF_REQUIRE(privKey != NULL);
     SSF_REQUIRE(scratch != NULL);
-    SSF_REQUIRE(outStr != NULL);
-    SSF_REQUIRE(outSize > 0u);
-    SSF_REQUIRE(outLen != NULL);
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(outStr, outSize, scratch, scratchSize));
+    SSF_REQUIRE(reqStrOut != NULL);
+    SSF_REQUIRE(reqStrSize > 0u);
+    SSF_REQUIRE(reqStrLenOut != NULL);
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(reqStrOut, reqStrSize, scratch, scratchSize));
     SSF_REQUIRE(_SSFAWSProvIsDisjoint(privKey, privKeyLen, scratch, scratchSize));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(privKey, privKeyLen, outStr, outSize));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(privKey, privKeyLen, reqStrOut, reqStrSize));
     SSF_REQUIRE(_SSFAWSProvSubjectOutside(subjectOpt, scratch, scratchSize));
-    SSF_REQUIRE(_SSFAWSProvSubjectOutside(subjectOpt, outStr, outSize));
+    SSF_REQUIRE(_SSFAWSProvSubjectOutside(subjectOpt, reqStrOut, reqStrSize));
 
-    *outLen = 0;
-    outStr[0] = 0;
+    *reqStrLenOut = 0;
+    reqStrOut[0] = 0;
 #if SIZE_MAX > UINT32_MAX
     scratch32 = (scratchSize > UINT32_MAX) ? UINT32_MAX : (uint32_t)scratchSize;
 #else
@@ -995,16 +1002,16 @@ bool SSFAWSProvBuildCsrRequest(SSFECCurve_t curve, const uint8_t *privKey, size_
     if (SSFECDSASign(curve, privKey, privKeyLen, hash, hashLen, sig, sizeof(sig), &sigLen) ==
         false) goto done;
 
-    /* DER at the start of scratch, its PEM right after it, then the JSON in outStr */
+    /* DER at the start of scratch, its PEM right after it, then the JSON in reqStrOut */
     if (SSFX509EncodeCSR(scratch, scratch32, &p, sig, (uint32_t)sigLen, &derLen) == false)
     {
         goto done;
     }
     if (SSFPEMEncode(SSF_AWSPROV_CSR_LABEL, scratch, derLen, (char *)&scratch[derLen],
                      (scratchSize - derLen), &pemLen) == false) goto done;
-    if (SSFJsonPrintObject(outStr, outSize, 0, &end, _SSFAWSProvCsrJsonFn,
+    if (SSFJsonPrintObject(reqStrOut, reqStrSize, 0, &end, _SSFAWSProvCsrJsonFn,
                            (void *)&scratch[derLen], NULL) == false) goto done;
-    *outLen = end;
+    *reqStrLenOut = end;
     ok = true;
 
 done:
@@ -1012,7 +1019,7 @@ done:
     if (ok == false)
     {
         /* Yes, leave an empty string */
-        outStr[0] = 0;
+        reqStrOut[0] = 0;
     }
     return ok;
 }
@@ -1843,62 +1850,62 @@ bool SSFAWSProvCredFromResult(const SSFAWSProvResult_t *result, SSFECCurve_t cur
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the v1 blob of cred is in out[0..*outLen), else false with out zeroed.        */
+/* Returns true if cred's v1 blob is in blobOut[0..*blobLenOut), else false, blobOut zeroed.     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFAWSProvCredEncode(const SSFAWSProvCred_t *cred, uint8_t *out, size_t outSize,
-                          size_t *outLen)
+bool SSFAWSProvCredEncode(const SSFAWSProvCred_t *cred, uint8_t *blobOut, size_t blobSize,
+                          size_t *blobLenOut)
 {
     size_t nameLen;
     size_t n;
     uint32_t crc;
 
     SSF_REQUIRE(cred != NULL);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outLen != NULL);
+    SSF_REQUIRE(blobOut != NULL);
+    SSF_REQUIRE(blobLenOut != NULL);
     SSF_REQUIRE((cred->key.type == SSF_PKEY_TYPE_P256) || (cred->key.type == SSF_PKEY_TYPE_P384));
     SSF_REQUIRE((cred->certDerLen > 0u) && (cred->certDerLen <= sizeof(cred->certDer)));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(cred, sizeof(*cred), out, outSize));
-    SSF_REQUIRE(_SSFAWSProvIsDisjoint(outLen, sizeof(*outLen), out, outSize));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(cred, sizeof(*cred), blobOut, blobSize));
+    SSF_REQUIRE(_SSFAWSProvIsDisjoint(blobLenOut, sizeof(*blobLenOut), blobOut, blobSize));
 
-    *outLen = 0;
+    *blobLenOut = 0;
     nameLen = strlen(cred->thingName);
     SSF_ASSERT((nameLen > 0u) && (nameLen < sizeof(cred->thingName)));
     n = SSF_AWSPROV_CRED_MAGIC_LEN + 3u + cred->key.privLen + 2u + cred->certDerLen + 1u +
         nameLen + SSF_AWSPROV_CRED_ID_LEN + SSF_AWSPROV_CRED_CRC_LEN;
     SSF_ASSERT(n <= SSF_AWSPROV_CRED_BLOB_MAX_SIZE);
-    if (n > outSize) { memset(out, 0, outSize); return false; }
+    if (n > blobSize) { memset(blobOut, 0, blobSize); return false; }
 
     n = 0;
-    memcpy(&out[n], SSF_AWSPROV_CRED_MAGIC, SSF_AWSPROV_CRED_MAGIC_LEN);
+    memcpy(&blobOut[n], SSF_AWSPROV_CRED_MAGIC, SSF_AWSPROV_CRED_MAGIC_LEN);
     n += SSF_AWSPROV_CRED_MAGIC_LEN;
-    out[n++] = SSF_AWSPROV_CRED_BLOB_VERSION;
-    out[n++] = (cred->key.type == SSF_PKEY_TYPE_P256) ? SSF_AWSPROV_CRED_CURVE_P256 :
+    blobOut[n++] = SSF_AWSPROV_CRED_BLOB_VERSION;
+    blobOut[n++] = (cred->key.type == SSF_PKEY_TYPE_P256) ? SSF_AWSPROV_CRED_CURVE_P256 :
                SSF_AWSPROV_CRED_CURVE_P384;
-    out[n++] = (uint8_t)cred->key.privLen;
-    memcpy(&out[n], cred->key.priv, cred->key.privLen);
+    blobOut[n++] = (uint8_t)cred->key.privLen;
+    memcpy(&blobOut[n], cred->key.priv, cred->key.privLen);
     n += cred->key.privLen;
-    out[n++] = (uint8_t)(cred->certDerLen >> 8);
-    out[n++] = (uint8_t)cred->certDerLen;
-    memcpy(&out[n], cred->certDer, cred->certDerLen);
+    blobOut[n++] = (uint8_t)(cred->certDerLen >> 8);
+    blobOut[n++] = (uint8_t)cred->certDerLen;
+    memcpy(&blobOut[n], cred->certDer, cred->certDerLen);
     n += cred->certDerLen;
-    out[n++] = (uint8_t)nameLen;
-    memcpy(&out[n], cred->thingName, nameLen);
+    blobOut[n++] = (uint8_t)nameLen;
+    memcpy(&blobOut[n], cred->thingName, nameLen);
     n += nameLen;
-    memcpy(&out[n], cred->certificateId, SSF_AWSPROV_CRED_ID_LEN);
+    memcpy(&blobOut[n], cred->certificateId, SSF_AWSPROV_CRED_ID_LEN);
     n += SSF_AWSPROV_CRED_ID_LEN;
-    crc = SSFCRC32(out, (uint32_t)n, SSF_CRC32_INITIAL);
-    out[n++] = (uint8_t)(crc >> 24);
-    out[n++] = (uint8_t)(crc >> 16);
-    out[n++] = (uint8_t)(crc >> 8);
-    out[n++] = (uint8_t)crc;
-    *outLen = n;
+    crc = SSFCRC32(blobOut, (uint32_t)n, SSF_CRC32_INITIAL);
+    blobOut[n++] = (uint8_t)(crc >> 24);
+    blobOut[n++] = (uint8_t)(crc >> 16);
+    blobOut[n++] = (uint8_t)(crc >> 8);
+    blobOut[n++] = (uint8_t)crc;
+    *blobLenOut = n;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if every field of blob is valid and credOut holds it, else false (zeroed).       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFAWSProvCredParse(const uint8_t *blob, size_t blobLen, SSFAWSProvCred_t *cred)
+static bool _SSFAWSProvCredParse(const uint8_t *blob, size_t blobLen, SSFAWSProvCred_t *credOut)
 {
     SSFECCurve_t curve;
     const uint8_t *priv;
@@ -1908,7 +1915,7 @@ static bool _SSFAWSProvCredParse(const uint8_t *blob, size_t blobLen, SSFAWSProv
     uint32_t crc;
 
     SSF_REQUIRE(blob != NULL);
-    SSF_REQUIRE(cred != NULL);
+    SSF_REQUIRE(credOut != NULL);
 
     /* Long enough for every fixed field, and the CRC matches? */
     if (blobLen < (SSF_AWSPROV_CRED_MAGIC_LEN + 3u + 2u + 1u + SSF_AWSPROV_CRED_ID_LEN +
@@ -1931,22 +1938,22 @@ static bool _SSFAWSProvCredParse(const uint8_t *blob, size_t blobLen, SSFAWSProv
     /* already covers the scalar and certLen */
     priv = &blob[n];
     n += privLen;
-    cred->certDerLen = (((size_t)blob[n]) << 8) | blob[n + 1u];
+    credOut->certDerLen = (((size_t)blob[n]) << 8) | blob[n + 1u];
     n += 2u;
-    if ((cred->certDerLen > sizeof(cred->certDer)) ||
-        ((blobLen - n) < (cred->certDerLen + 1u))) return false;
-    memcpy(cred->certDer, &blob[n], cred->certDerLen);    /* Empty: SSFX509Parse refuses it */
-    n += cred->certDerLen;
+    if ((credOut->certDerLen > sizeof(credOut->certDer)) ||
+        ((blobLen - n) < (credOut->certDerLen + 1u))) return false;
+    memcpy(credOut->certDer, &blob[n], credOut->certDerLen);    /* Empty: SSFX509Parse refuses it */
+    n += credOut->certDerLen;
     nameLen = blob[n++];
     if (((blobLen - n) != (nameLen + SSF_AWSPROV_CRED_ID_LEN + SSF_AWSPROV_CRED_CRC_LEN)) ||
         (_SSFAWSProvCredNamesAreValid((const char *)&blob[n], nameLen,
                                       (const char *)&blob[n + nameLen]) == false)) return false;
-    memcpy(cred->thingName, &blob[n], nameLen);
+    memcpy(credOut->thingName, &blob[n], nameLen);
     n += nameLen;
-    memcpy(cred->certificateId, &blob[n], SSF_AWSPROV_CRED_ID_LEN);
+    memcpy(credOut->certificateId, &blob[n], SSF_AWSPROV_CRED_ID_LEN);
 
     /* The key, and a certificate for it */
-    return _SSFAWSProvCredFinish(cred, curve, priv, privLen);
+    return _SSFAWSProvCredFinish(credOut, curve, priv, privLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */

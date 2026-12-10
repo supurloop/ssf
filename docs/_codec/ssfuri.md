@@ -67,12 +67,12 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |---|---|
-| [`bool SSFURIParse(uriStr, uriSize, isRelativeAllowed, refOut)`](#ssfuriparse) | Parse into components |
-| [`bool SSFURIParseHTTP(uriStr, uriSize, isTLSOut, hostStrOut, hostStrOutSize, portOut, targetStrOut, targetStrOutSize)`](#ssfuriparsehttp) | http(s) URI to TLS flag, host, port, target |
-| [`bool SSFURIResolve(baseStr, baseSize, refStr, refSize, outStr, outStrSize, outStrLenOut)`](#ssfuriresolve) | Resolve a reference against a base |
-| [`size_t SSFURIRemoveDotSegments(pathStr, pathStrSize)`](#ssfuriremovedotsegments) | Remove `.` and `..` segments in place |
-| [`bool SSFURIPctEncode(in, inLen, outStr, outStrSize, outStrLenOut)`](#ssfuripctencode) | Percent-encode |
-| [`bool SSFURIPctDecode(inStr, inStrLen, out, outSize, outLenOut)`](#ssfuripctdecode) | Percent-decode |
+| [`bool SSFURIParse(uriStr, uriStrSize, isRelativeAllowed, refOut)`](#ssfuriparse) | Parse into components |
+| [`bool SSFURIParseHTTP(uriStr, uriStrSize, isTLSOut, hostStrOut, hostStrSize, portOut, targetStrOut, targetStrSize)`](#ssfuriparsehttp) | http(s) URI to TLS flag, host, port, target |
+| [`bool SSFURIResolve(baseStr, baseStrSize, refStr, refStrSize, uriStrOut, uriStrSize, uriStrLenOut)`](#ssfuriresolve) | Resolve a reference against a base |
+| [`size_t SSFURIRemoveDotSegments(pathStrInOut, pathStrSize)`](#ssfuriremovedotsegments) | Remove `.` and `..` segments in place |
+| [`bool SSFURIPctEncode(bin, binLen, pctStrOut, pctStrSize, pctStrLenOut)`](#ssfuripctencode) | Percent-encode |
+| [`bool SSFURIPctDecode(pctStr, pctStrLen, binOut, binSize, binLenOut)`](#ssfuripctdecode) | Percent-decode |
 
 ### Definitions
 
@@ -91,7 +91,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#functions) [`bool SSFURIParse()`](#functions)
 
 ```c
-bool SSFURIParse(SSFCStrIn_t uriStr, size_t uriSize, bool isRelativeAllowed,
+bool SSFURIParse(SSFCStrIn_t uriStr, size_t uriStrSize, bool isRelativeAllowed,
                  SSFURIRef_t *refOut);
 ```
 
@@ -100,7 +100,7 @@ Parses `uriStr` as a URI (RFC 3986 3), or as a URI-reference (4.1) when `isRelat
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `uriStr` | in | `const char *` | URI. Non-`NULL`. |
-| `uriSize` | in | `size_t` | Buffer size; the NUL must be within it |
+| `uriStrSize` | in | `size_t` | Buffer size; the NUL must be within it |
 | `isRelativeAllowed` | in | `bool` | `true` also accepts relative references |
 | `refOut` | out | [`SSFURIRef_t *`](#type-ssfuriref-t) | Components. Non-`NULL`. |
 
@@ -127,9 +127,9 @@ if (SSFURIParse(uri, sizeof(uri), false, &ref))
 ### [↑](#functions) [`bool SSFURIParseHTTP()`](#functions)
 
 ```c
-bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
-                     SSFCStrOut_t hostStrOut, size_t hostStrOutSize, uint16_t *portOut,
-                     SSFCStrOut_t targetStrOut, size_t targetStrOutSize);
+bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriStrSize, bool *isTLSOut,
+                     SSFCStrOut_t hostStrOut, size_t hostStrSize, uint16_t *portOut,
+                     SSFCStrOut_t targetStrOut, size_t targetStrSize);
 ```
 
 Splits an absolute `http` or `https` URI (scheme in any case) into what an HTTP/1.1 request
@@ -144,13 +144,13 @@ needs; the result suits `SSFHTTPHdrReqBegin()` ([`ssfhttphdr`](../_net/ssfhttphd
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `uriStr` | in | `const char *` | URI. Non-`NULL`. |
-| `uriSize` | in | `size_t` | Buffer size |
+| `uriStrSize` | in | `size_t` | Buffer size |
 | `isTLSOut` | out | `bool *` | `true` for `https`. Non-`NULL`. |
 | `hostStrOut` | out | `char *` | Host. Non-`NULL`. |
-| `hostStrOutSize` | in | `size_t` | Size of `hostStrOut`. `>= 1`. |
+| `hostStrSize` | in | `size_t` | Size of `hostStrOut`. `>= 1`. |
 | `portOut` | out | `uint16_t *` | Port. Non-`NULL`. |
 | `targetStrOut` | out | `char *` | Target. Non-`NULL`. |
-| `targetStrOutSize` | in | `size_t` | Size of `targetStrOut`. `>= 1`; must also hold the path as written plus a NUL. |
+| `targetStrSize` | in | `size_t` | Size of `targetStrOut`. `>= 1`; must also hold the path as written plus a NUL. |
 
 **Returns:** `false` if the URI is not valid or not usable, or an output is too small.
 
@@ -176,8 +176,8 @@ if (SSFURIParseHTTP(uri, sizeof(uri), &isTLS, host, sizeof(host), &port, target,
 ### [↑](#functions) [`bool SSFURIResolve()`](#functions)
 
 ```c
-bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseSize, SSFCStrIn_t refStr, size_t refSize,
-                   SSFCStrOut_t outStr, size_t outStrSize, size_t *outStrLenOut);
+bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseStrSize, SSFCStrIn_t refStr, size_t refStrSize,
+                   SSFCStrOut_t uriStrOut, size_t uriStrSize, size_t *uriStrLenOut);
 ```
 
 Resolves `refStr` against `baseStr` (RFC 3986 5.2, strict: a reference's scheme is always kept)
@@ -188,14 +188,14 @@ as an authority.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `baseStr` | in | `const char *` | Absolute URI. Non-`NULL`. |
-| `baseSize` | in | `size_t` | Buffer size |
+| `baseStrSize` | in | `size_t` | Buffer size |
 | `refStr` | in | `const char *` | URI-reference. Non-`NULL`. |
-| `refSize` | in | `size_t` | Buffer size |
-| `outStr` | out | `char *` | Result. Non-`NULL`. |
-| `outStrSize` | in | `size_t` | Size of `outStr`. `>= 1`; must also hold the merged path before dot removal plus a NUL. |
-| `outStrLenOut` | out | `size_t *` | Result length. Non-`NULL`. |
+| `refStrSize` | in | `size_t` | Buffer size |
+| `uriStrOut` | out | `char *` | Result. Non-`NULL`. |
+| `uriStrSize` | in | `size_t` | Size of `uriStrOut`. `>= 1`; must also hold the merged path before dot removal plus a NUL. |
+| `uriStrLenOut` | out | `size_t *` | Result length. Non-`NULL`. |
 
-**Returns:** `false` if an input is not valid, the base is not absolute, the result is refused, or `outStr` is too small.
+**Returns:** `false` if an input is not valid, the base is not absolute, the result is refused, or `uriStrOut` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -217,14 +217,14 @@ if (SSFURIResolve(base, sizeof(base), "../g?y#s", sizeof("../g?y#s"), out, sizeo
 ### [↑](#functions) [`size_t SSFURIRemoveDotSegments()`](#functions)
 
 ```c
-size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStr, size_t pathStrSize);
+size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStrInOut, size_t pathStrSize);
 ```
 
 Removes `.` and `..` segments in place (RFC 3986 5.2.4). Idempotent.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `pathStr` | in-out | `char *` | Path. Non-`NULL`. |
+| `pathStrInOut` | in-out | `char *` | Path. Non-`NULL`. |
 | `pathStrSize` | in | `size_t` | Buffer size; the NUL must be within it, else traps |
 
 **Returns:** the new length.
@@ -245,8 +245,8 @@ len = SSFURIRemoveDotSegments(path, sizeof(path));
 ### [↑](#functions) [`bool SSFURIPctEncode()`](#functions)
 
 ```c
-bool SSFURIPctEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_t outStrSize,
-                     size_t *outStrLenOut);
+bool SSFURIPctEncode(const uint8_t *bin, size_t binLen, SSFCStrOut_t pctStrOut, size_t pctStrSize,
+                     size_t *pctStrLenOut);
 ```
 
 Escapes every byte but the unreserved set (letters, digits, `-._~`) as upper-case `%XX`, so the
@@ -254,11 +254,11 @@ output is safe in any component; encode each segment or value separately.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `in` | in | `const uint8_t *` | Bytes to encode. Must not be `NULL`. |
-| `inLen` | in | `size_t` | Byte count; may be 0 |
-| `outStr` | out | `char *` | Encoding. Non-`NULL`. |
-| `outStrSize` | in | `size_t` | Size of `outStr`. `3 * inLen + 1` always fits. |
-| `outStrLenOut` | out | `size_t *` | Encoding length. Non-`NULL`. |
+| `bin` | in | `const uint8_t *` | Bytes to encode. Must not be `NULL`. |
+| `binLen` | in | `size_t` | Byte count; may be 0 |
+| `pctStrOut` | out | `char *` | Encoding. Non-`NULL`. |
+| `pctStrSize` | in | `size_t` | Size of `pctStrOut`. `3 * binLen + 1` always fits. |
+| `pctStrLenOut` | out | `size_t *` | Encoding length. Non-`NULL`. |
 
 **Returns:** `false` if the encoding does not fit.
 
@@ -267,20 +267,20 @@ output is safe in any component; encode each segment or value separately.
 ### [↑](#functions) [`bool SSFURIPctDecode()`](#functions)
 
 ```c
-bool SSFURIPctDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t outSize,
-                     size_t *outLenOut);
+bool SSFURIPctDecode(SSFCStrIn_t pctStr, size_t pctStrLen, uint8_t *binOut, size_t binSize,
+                     size_t *binLenOut);
 ```
 
 Decodes each `%XX` (either case) and copies other bytes. The output is binary and not NUL
-terminated. A failed call leaves `out` untouched.
+terminated. A failed call leaves `binOut` untouched.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `inStr` | in | `const char *` | Text; need not be NUL terminated. Non-`NULL`. |
-| `inStrLen` | in | `size_t` | Character count |
-| `out` | out | `uint8_t *` | Bytes. Non-`NULL`. May equal `inStr`. |
-| `outSize` | in | `size_t` | Size of `out`; may be 0 |
-| `outLenOut` | out | `size_t *` | Byte count. Non-`NULL`. |
+| `pctStr` | in | `const char *` | Text; need not be NUL terminated. Non-`NULL`. |
+| `pctStrLen` | in | `size_t` | Character count |
+| `binOut` | out | `uint8_t *` | Bytes. Non-`NULL`. May equal `pctStr`. |
+| `binSize` | in | `size_t` | Size of `binOut`; may be 0 |
+| `binLenOut` | out | `size_t *` | Byte count. Non-`NULL`. |
 
 **Returns:** `false` on a `%` without two hex digits, or if the bytes do not fit.
 

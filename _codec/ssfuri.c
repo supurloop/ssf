@@ -279,7 +279,7 @@ static bool _SSFURIIsIPvFuture(SSFCStrIn_t s, size_t start, size_t end)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true with the host and port of the authority s[start..end) recorded in ref.           */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFURIParseHostPort(SSFCStrIn_t s, size_t start, size_t end, SSFURIRef_t *ref)
+static bool _SSFURIParseHostPort(SSFCStrIn_t s, size_t start, size_t end, SSFURIRef_t *refOut)
 {
     size_t hostStart = start;
     size_t hostEnd;
@@ -287,7 +287,7 @@ static bool _SSFURIParseHostPort(SSFCStrIn_t s, size_t start, size_t end, SSFURI
 
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(start <= end);
-    SSF_REQUIRE(ref != NULL);
+    SSF_REQUIRE(refOut != NULL);
 
     /* Is the host an IP-literal? */
     if ((start < end) && (s[start] == '['))
@@ -300,9 +300,9 @@ static bool _SSFURIParseHostPort(SSFCStrIn_t s, size_t start, size_t end, SSFURI
         hostEnd = (size_t)(close - s);
         portStart = hostEnd + 1u;
         if ((portStart < end) && (s[portStart] != ':')) return false;
-        if (_SSFURIIsIPv6(s, hostStart, hostEnd)) ref->hostType = SSF_URI_HOST_IPV6;
+        if (_SSFURIIsIPv6(s, hostStart, hostEnd)) refOut->hostType = SSF_URI_HOST_IPV6;
         else if (_SSFURIIsIPvFuture(s, hostStart, hostEnd))
-        { ref->hostType = SSF_URI_HOST_IPVFUTURE; }
+        { refOut->hostType = SSF_URI_HOST_IPVFUTURE; }
         else return false;
     }
     else
@@ -312,13 +312,13 @@ static bool _SSFURIParseHostPort(SSFCStrIn_t s, size_t start, size_t end, SSFURI
         /* No, a reg-name or IPv4address ends at the first ':', which a reg-name cannot hold */
         hostEnd = (colon == NULL) ? end : (size_t)(colon - s);
         portStart = hostEnd;
-        if (_SSFURIIsIPv4(s, hostStart, hostEnd)) ref->hostType = SSF_URI_HOST_IPV4;
+        if (_SSFURIIsIPv4(s, hostStart, hostEnd)) refOut->hostType = SSF_URI_HOST_IPV4;
         else if (_SSFURIIsRun(s, hostStart, hostEnd, _SSF_URI_SET_REG_NAME))
-        { ref->hostType = SSF_URI_HOST_REG_NAME; }
+        { refOut->hostType = SSF_URI_HOST_REG_NAME; }
         else return false;
     }
-    ref->hostOff = (uint16_t)hostStart;
-    ref->hostLen = (uint16_t)(hostEnd - hostStart);
+    refOut->hostOff = (uint16_t)hostStart;
+    refOut->hostLen = (uint16_t)(hostEnd - hostStart);
 
     /* Is there a port? */
     if (portStart < end)
@@ -330,9 +330,9 @@ static bool _SSFURIParseHostPort(SSFCStrIn_t s, size_t start, size_t end, SSFURI
         {
             if (_SSF_URI_IS_DIGIT(s[i]) == false) return false;
         }
-        ref->hasPort = true;
-        ref->portOff = (uint16_t)(portStart + 1u);
-        ref->portLen = (uint16_t)(end - (portStart + 1u));
+        refOut->hasPort = true;
+        refOut->portOff = (uint16_t)(portStart + 1u);
+        refOut->portLen = (uint16_t)(end - (portStart + 1u));
     }
     return true;
 }
@@ -359,14 +359,14 @@ static size_t _SSFURIFind(SSFCStrIn_t s, size_t start, size_t end, SSFCStrIn_t s
 /* Returns true with *ref filled if uriStr[0..len) is a URI-reference, else false.               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFURIParseRef(SSFCStrIn_t uriStr, size_t len, bool isRelativeAllowed,
-                            SSFURIRef_t *ref)
+                            SSFURIRef_t *refOut)
 {
     size_t pos = 0;
     size_t end;
 
     SSF_REQUIRE(uriStr != NULL);
     SSF_REQUIRE(len <= SSF_URI_MAX_LEN);
-    SSF_REQUIRE(ref != NULL);
+    SSF_REQUIRE(refOut != NULL);
 
     /* Does a ':' come before any of "/?#"? */
     end = _SSFURIFind(uriStr, 0, len, ":/?#");
@@ -374,7 +374,7 @@ static bool _SSFURIParseRef(SSFCStrIn_t uriStr, size_t len, bool isRelativeAllow
     {
         /* Yes, it must end a scheme: a relative path may not hold ':' in its first segment */
         if (_SSFURIIsScheme(uriStr, end) == false) return false;
-        ref->schemeLen = (uint16_t)end;
+        refOut->schemeLen = (uint16_t)end;
         pos = end + 1u;
     }
     else if (isRelativeAllowed == false)
@@ -392,7 +392,7 @@ static bool _SSFURIParseRef(SSFCStrIn_t uriStr, size_t len, bool isRelativeAllow
         /* Yes, it runs to the next "/?#" */
         pos += 2u;
         end = _SSFURIFind(uriStr, pos, len, "/?#");
-        ref->hasAuthority = true;
+        refOut->hasAuthority = true;
         at = (const char *)memchr(&uriStr[pos], '@', end - pos);
 
         /* Is there a userinfo? */
@@ -402,20 +402,20 @@ static bool _SSFURIParseRef(SSFCStrIn_t uriStr, size_t len, bool isRelativeAllow
             size_t atPos = (size_t)(at - uriStr);
 
             if (_SSFURIIsRun(uriStr, pos, atPos, _SSF_URI_SET_USERINFO) == false) return false;
-            ref->hasUserinfo = true;
-            ref->userinfoOff = (uint16_t)pos;
-            ref->userinfoLen = (uint16_t)(atPos - pos);
+            refOut->hasUserinfo = true;
+            refOut->userinfoOff = (uint16_t)pos;
+            refOut->userinfoLen = (uint16_t)(atPos - pos);
             pos = atPos + 1u;
         }
-        if (_SSFURIParseHostPort(uriStr, pos, end, ref) == false) return false;
+        if (_SSFURIParseHostPort(uriStr, pos, end, refOut) == false) return false;
         pos = end;
     }
 
     /* The path runs to '?' or '#'; after an authority it is empty or starts with '/' */
     end = _SSFURIFind(uriStr, pos, len, "?#");
     if (_SSFURIIsRun(uriStr, pos, end, _SSF_URI_SET_PATH) == false) return false;
-    ref->pathOff = (uint16_t)pos;
-    ref->pathLen = (uint16_t)(end - pos);
+    refOut->pathOff = (uint16_t)pos;
+    refOut->pathLen = (uint16_t)(end - pos);
     pos = end;
 
     /* Is there a query? */
@@ -425,9 +425,9 @@ static bool _SSFURIParseRef(SSFCStrIn_t uriStr, size_t len, bool isRelativeAllow
         pos++;
         end = _SSFURIFind(uriStr, pos, len, "#");
         if (_SSFURIIsRun(uriStr, pos, end, _SSF_URI_SET_QUERY) == false) return false;
-        ref->hasQuery = true;
-        ref->queryOff = (uint16_t)pos;
-        ref->queryLen = (uint16_t)(end - pos);
+        refOut->hasQuery = true;
+        refOut->queryOff = (uint16_t)pos;
+        refOut->queryLen = (uint16_t)(end - pos);
         pos = end;
     }
 
@@ -437,9 +437,9 @@ static bool _SSFURIParseRef(SSFCStrIn_t uriStr, size_t len, bool isRelativeAllow
         /* Yes, it runs to the end and may not hold another '#' */
         pos++;
         if (_SSFURIIsRun(uriStr, pos, len, _SSF_URI_SET_QUERY) == false) return false;
-        ref->hasFragment = true;
-        ref->fragmentOff = (uint16_t)pos;
-        ref->fragmentLen = (uint16_t)(len - pos);
+        refOut->hasFragment = true;
+        refOut->fragmentOff = (uint16_t)pos;
+        refOut->fragmentLen = (uint16_t)(len - pos);
     }
     return true;
 }
@@ -509,29 +509,29 @@ static void _SSFURIAuthority(const SSFURIRef_t *ref, size_t *offOut, size_t *len
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with srcLen bytes of src appended at outStr[*lenInOut] if they fit with a NUL.   */
+/* Returns true with srcLen bytes of src appended at dstStrOut[*dstStrLenInOut] if they fit.     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFURIPut(SSFCStrOut_t outStr, size_t outStrSize, size_t *lenInOut, const char *src,
-                       size_t srcLen)
+static bool _SSFURIPut(SSFCStrOut_t dstStrOut, size_t dstStrSize, size_t *dstStrLenInOut,
+                       const char *src, size_t srcLen)
 {
-    SSF_REQUIRE(outStr != NULL);
-    SSF_REQUIRE(lenInOut != NULL);
-    SSF_REQUIRE(*lenInOut < outStrSize);
+    SSF_REQUIRE(dstStrOut != NULL);
+    SSF_REQUIRE(dstStrLenInOut != NULL);
+    SSF_REQUIRE(*dstStrLenInOut < dstStrSize);
     SSF_REQUIRE(src != NULL);
 
-    if (srcLen >= (outStrSize - *lenInOut)) return false;
-    memcpy(&outStr[*lenInOut], src, srcLen);
-    *lenInOut += srcLen;
-    outStr[*lenInOut] = '\0';
+    if (srcLen >= (dstStrSize - *dstStrLenInOut)) return false;
+    memcpy(&dstStrOut[*dstStrLenInOut], src, srcLen);
+    *dstStrLenInOut += srcLen;
+    dstStrOut[*dstStrLenInOut] = '\0';
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with the target URI of RFC 3986 5.2.2 to 5.3 built in outStr, else false.        */
+/* Returns true with the target URI of RFC 3986 5.2.2 to 5.3 built in uriStrOut, else false.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFURIResolve(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStrIn_t refStr,
-                           const SSFURIRef_t *ref, SSFCStrOut_t outStr, size_t outStrSize,
-                           size_t *outStrLenOut)
+                           const SSFURIRef_t *ref, SSFCStrOut_t uriStrOut, size_t uriStrSize,
+                           size_t *uriStrLenOut)
 {
     const SSFURIRef_t *auth;
     SSFCStrIn_t authStr;
@@ -547,18 +547,18 @@ static bool _SSFURIResolve(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStr
     SSF_REQUIRE(base != NULL);
     SSF_REQUIRE(refStr != NULL);
     SSF_REQUIRE(ref != NULL);
-    SSF_REQUIRE(outStr != NULL);
-    SSF_REQUIRE(outStrSize > 0u);
-    SSF_REQUIRE(outStrLenOut != NULL);
+    SSF_REQUIRE(uriStrOut != NULL);
+    SSF_REQUIRE(uriStrSize > 0u);
+    SSF_REQUIRE(uriStrLenOut != NULL);
 
-    outStr[0] = '\0';
+    uriStrOut[0] = '\0';
 
     /* Does the reference have a scheme (5.2.2)? */
     if (ref->schemeLen > 0u)
     {
         /* Yes, it is taken whole, with its dot segments removed */
-        if ((_SSFURIPut(outStr, outStrSize, &len, &refStr[ref->schemeOff], ref->schemeLen) ==
-             false) || (_SSFURIPut(outStr, outStrSize, &len, ":", 1u) == false))
+        if ((_SSFURIPut(uriStrOut, uriStrSize, &len, &refStr[ref->schemeOff], ref->schemeLen) ==
+             false) || (_SSFURIPut(uriStrOut, uriStrSize, &len, ":", 1u) == false))
         { return false; }
         auth = ref;
         authStr = refStr;
@@ -566,8 +566,8 @@ static bool _SSFURIResolve(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStr
     else
     {
         /* No, the scheme is the base's */
-        if ((_SSFURIPut(outStr, outStrSize, &len, &baseStr[base->schemeOff], base->schemeLen) ==
-             false) || (_SSFURIPut(outStr, outStrSize, &len, ":", 1u) == false))
+        if ((_SSFURIPut(uriStrOut, uriStrSize, &len, &baseStr[base->schemeOff], base->schemeLen) ==
+             false) || (_SSFURIPut(uriStrOut, uriStrSize, &len, ":", 1u) == false))
         { return false; }
         auth = ref->hasAuthority ? ref : base;
         authStr = ref->hasAuthority ? refStr : baseStr;
@@ -578,8 +578,8 @@ static bool _SSFURIResolve(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStr
     {
         /* Yes, "//" and the authority as written */
         _SSFURIAuthority(auth, &off, &n);
-        if ((_SSFURIPut(outStr, outStrSize, &len, "//", 2u) == false) ||
-            (_SSFURIPut(outStr, outStrSize, &len, &authStr[off], n) == false))
+        if ((_SSFURIPut(uriStrOut, uriStrSize, &len, "//", 2u) == false) ||
+            (_SSFURIPut(uriStrOut, uriStrSize, &len, &authStr[off], n) == false))
         { return false; }
     }
 
@@ -591,13 +591,14 @@ static bool _SSFURIResolve(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStr
         ((ref->pathLen > 0u) && (refStr[ref->pathOff] == '/')))
     {
         /* The reference's own path */
-        if (_SSFURIPut(outStr, outStrSize, &len, &refStr[ref->pathOff], ref->pathLen) == false)
+        if (_SSFURIPut(uriStrOut, uriStrSize, &len, &refStr[ref->pathOff], ref->pathLen) == false)
         { return false; }
     }
     else if (ref->pathLen == 0u)
     {
         /* The base's path, unchanged; the base's query unless the reference has one */
-        if (_SSFURIPut(outStr, outStrSize, &len, &baseStr[base->pathOff], base->pathLen) == false)
+        if (_SSFURIPut(uriStrOut, uriStrSize, &len, &baseStr[base->pathOff], base->pathLen) ==
+            false)
         { return false; }
         isDotsRemoved = false;
         if (ref->hasQuery == false)
@@ -613,24 +614,24 @@ static bool _SSFURIResolve(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStr
         while ((n > 0u) && (baseStr[base->pathOff + n - 1u] != '/')) n--;
         if (base->hasAuthority && (base->pathLen == 0u))
         {
-            if (_SSFURIPut(outStr, outStrSize, &len, "/", 1u) == false) return false;
+            if (_SSFURIPut(uriStrOut, uriStrSize, &len, "/", 1u) == false) return false;
         }
-        else if (_SSFURIPut(outStr, outStrSize, &len, &baseStr[base->pathOff], n) == false)
+        else if (_SSFURIPut(uriStrOut, uriStrSize, &len, &baseStr[base->pathOff], n) == false)
         {
             return false;
         }
         else { /* The base path's directory is written */ }
-        if (_SSFURIPut(outStr, outStrSize, &len, &refStr[ref->pathOff], ref->pathLen) == false)
+        if (_SSFURIPut(uriStrOut, uriStrSize, &len, &refStr[ref->pathOff], ref->pathLen) == false)
         { return false; }
     }
     if (isDotsRemoved)
     {
-        len = pathStart + SSFURIRemoveDotSegments(&outStr[pathStart], outStrSize - pathStart);
+        len = pathStart + SSFURIRemoveDotSegments(&uriStrOut[pathStart], uriStrSize - pathStart);
     }
 
     /* Without an authority the path may not start with "//" (RFC 3986 3.3) */
     if ((auth->hasAuthority == false) && ((len - pathStart) >= 2u) &&
-        (outStr[pathStart] == '/') && (outStr[pathStart + 1u] == '/'))
+        (uriStrOut[pathStart] == '/') && (uriStrOut[pathStart + 1u] == '/'))
     {
         return false;
     }
@@ -638,19 +639,19 @@ static bool _SSFURIResolve(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStr
     /* Then the query and the reference's fragment (5.3) */
     if (query->hasQuery)
     {
-        if ((_SSFURIPut(outStr, outStrSize, &len, "?", 1u) == false) ||
-            (_SSFURIPut(outStr, outStrSize, &len, &queryStr[query->queryOff], query->queryLen) ==
-             false))
+        if ((_SSFURIPut(uriStrOut, uriStrSize, &len, "?", 1u) == false) ||
+            (_SSFURIPut(uriStrOut, uriStrSize, &len, &queryStr[query->queryOff],
+                        query->queryLen) == false))
         { return false; }
     }
     if (ref->hasFragment)
     {
-        if ((_SSFURIPut(outStr, outStrSize, &len, "#", 1u) == false) ||
-            (_SSFURIPut(outStr, outStrSize, &len, &refStr[ref->fragmentOff], ref->fragmentLen) ==
-             false))
+        if ((_SSFURIPut(uriStrOut, uriStrSize, &len, "#", 1u) == false) ||
+            (_SSFURIPut(uriStrOut, uriStrSize, &len, &refStr[ref->fragmentOff],
+                        ref->fragmentLen) == false))
         { return false; }
     }
-    *outStrLenOut = len;
+    *uriStrLenOut = len;
     return true;
 }
 
@@ -674,7 +675,7 @@ static bool _SSFURIIsApart(const void *a, size_t aLen, const void *b, size_t bLe
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true with *refOut filled if uriStr is a valid URI or URI-reference, else false.       */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFURIParse(SSFCStrIn_t uriStr, size_t uriSize, bool isRelativeAllowed,
+bool SSFURIParse(SSFCStrIn_t uriStr, size_t uriStrSize, bool isRelativeAllowed,
                  SSFURIRef_t *refOut)
 {
     size_t len = 0;
@@ -686,7 +687,7 @@ bool SSFURIParse(SSFCStrIn_t uriStr, size_t uriSize, bool isRelativeAllowed,
     refOut->hostType = SSF_URI_HOST_NONE;
 
     /* Is the input a string no longer than SSF_URI_MAX_LEN that parses? */
-    if (SSFStrLen(uriStr, uriSize, &len) && (len <= SSF_URI_MAX_LEN) &&
+    if (SSFStrLen(uriStr, uriStrSize, &len) && (len <= SSF_URI_MAX_LEN) &&
         _SSFURIParseRef(uriStr, len, isRelativeAllowed, refOut))
     {
         /* Yes */
@@ -703,9 +704,9 @@ bool SSFURIParse(SSFCStrIn_t uriStr, size_t uriSize, bool isRelativeAllowed,
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true with the TLS flag, host, port and target of an http(s) URI, else false.          */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
-                     SSFCStrOut_t hostStrOut, size_t hostStrOutSize, uint16_t *portOut,
-                     SSFCStrOut_t targetStrOut, size_t targetStrOutSize)
+bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriStrSize, bool *isTLSOut,
+                     SSFCStrOut_t hostStrOut, size_t hostStrSize, uint16_t *portOut,
+                     SSFCStrOut_t targetStrOut, size_t targetStrSize)
 {
     SSFURIRef_t ref;
     size_t i;
@@ -717,13 +718,13 @@ bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
     SSF_REQUIRE(uriStr != NULL);
     SSF_REQUIRE(isTLSOut != NULL);
     SSF_REQUIRE(hostStrOut != NULL);
-    SSF_REQUIRE(hostStrOutSize > 0u);
+    SSF_REQUIRE(hostStrSize > 0u);
     SSF_REQUIRE(portOut != NULL);
     SSF_REQUIRE(targetStrOut != NULL);
-    SSF_REQUIRE(targetStrOutSize > 0u);
-    SSF_REQUIRE(_SSFURIIsApart(hostStrOut, hostStrOutSize, targetStrOut, targetStrOutSize));
-    SSF_REQUIRE(_SSFURIIsApart(uriStr, uriSize, hostStrOut, hostStrOutSize));
-    SSF_REQUIRE(_SSFURIIsApart(uriStr, uriSize, targetStrOut, targetStrOutSize));
+    SSF_REQUIRE(targetStrSize > 0u);
+    SSF_REQUIRE(_SSFURIIsApart(hostStrOut, hostStrSize, targetStrOut, targetStrSize));
+    SSF_REQUIRE(_SSFURIIsApart(uriStr, uriStrSize, hostStrOut, hostStrSize));
+    SSF_REQUIRE(_SSFURIIsApart(uriStr, uriStrSize, targetStrOut, targetStrSize));
 
     *isTLSOut = false;
     *portOut = 0;
@@ -731,7 +732,7 @@ bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
     targetStrOut[0] = '\0';
 
     /* Is it an absolute URI with a scheme of http or https (RFC 9110 4.2.1, 4.2.2)? */
-    if ((SSFURIParse(uriStr, uriSize, false, &ref) == false) ||
+    if ((SSFURIParse(uriStr, uriStrSize, false, &ref) == false) ||
         ((_SSFURIIsEqualCI(uriStr, ref.schemeOff, ref.schemeLen, "http") == false) &&
          (_SSFURIIsEqualCI(uriStr, ref.schemeOff, ref.schemeLen, "https") == false)))
     {
@@ -767,12 +768,12 @@ bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
     else { /* No, a valid port */ }
 
     /* Is the host, or the path as written, too long for its output? */
-    if ((ref.hostLen >= hostStrOutSize) || (ref.pathLen >= targetStrOutSize)) return false;
+    if ((ref.hostLen >= hostStrSize) || (ref.pathLen >= targetStrSize)) return false;
 
     /* No, the target is the path without dot segments, "/" if empty (RFC 9112 3.2.1) */
     memcpy(targetStrOut, &uriStr[ref.pathOff], ref.pathLen);
     targetStrOut[ref.pathLen] = '\0';
-    targetLen = SSFURIRemoveDotSegments(targetStrOut, targetStrOutSize);
+    targetLen = SSFURIRemoveDotSegments(targetStrOut, targetStrSize);
     if (targetLen == 0u)
     {
         targetStrOut[0] = '/';
@@ -782,7 +783,7 @@ bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
     /* Then the query, kept even when empty (RFC 3986 6.2.3); the fragment is never sent */
     need = targetLen + 1u;
     if (ref.hasQuery) need += 1u + ref.queryLen;
-    if (need > targetStrOutSize)
+    if (need > targetStrSize)
     {
         /* Too long with the query: clear the partial target */
         targetStrOut[0] = '\0';
@@ -799,64 +800,65 @@ bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
     /* Host names are case-insensitive; lower case is the normal form (RFC 3986 6.2.2.1) */
     memcpy(hostStrOut, &uriStr[ref.hostOff], ref.hostLen);
     hostStrOut[ref.hostLen] = '\0';
-    SSF_ENSURE(SSFStrToCase(hostStrOut, hostStrOutSize, SSF_STR_CASE_LOWER));
+    SSF_ENSURE(SSFStrToCase(hostStrOut, hostStrSize, SSF_STR_CASE_LOWER));
     *isTLSOut = isTLS;
     *portOut = port;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with refStr resolved against baseStr in outStr, else false.                      */
+/* Returns true with refStr resolved against baseStr in uriStrOut, else false.                   */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseSize, SSFCStrIn_t refStr, size_t refSize,
-                   SSFCStrOut_t outStr, size_t outStrSize, size_t *outStrLenOut)
+bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseStrSize, SSFCStrIn_t refStr, size_t refStrSize,
+                   SSFCStrOut_t uriStrOut, size_t uriStrSize, size_t *uriStrLenOut)
 {
     SSFURIRef_t base;
     SSFURIRef_t ref;
 
     SSF_REQUIRE(baseStr != NULL);
     SSF_REQUIRE(refStr != NULL);
-    SSF_REQUIRE(outStr != NULL);
-    SSF_REQUIRE(outStrSize > 0u);
-    SSF_REQUIRE(outStrLenOut != NULL);
-    SSF_REQUIRE(_SSFURIIsApart(baseStr, baseSize, outStr, outStrSize));
-    SSF_REQUIRE(_SSFURIIsApart(refStr, refSize, outStr, outStrSize));
+    SSF_REQUIRE(uriStrOut != NULL);
+    SSF_REQUIRE(uriStrSize > 0u);
+    SSF_REQUIRE(uriStrLenOut != NULL);
+    SSF_REQUIRE(_SSFURIIsApart(baseStr, baseStrSize, uriStrOut, uriStrSize));
+    SSF_REQUIRE(_SSFURIIsApart(refStr, refStrSize, uriStrOut, uriStrSize));
 
-    *outStrLenOut = 0;
+    *uriStrLenOut = 0;
 
     /* Is the base an absolute URI, the reference a URI-reference, and the result built? */
-    if (SSFURIParse(baseStr, baseSize, false, &base) && SSFURIParse(refStr, refSize, true, &ref) &&
-        _SSFURIResolve(baseStr, &base, refStr, &ref, outStr, outStrSize, outStrLenOut))
+    if (SSFURIParse(baseStr, baseStrSize, false, &base) &&
+        SSFURIParse(refStr, refStrSize, true, &ref) &&
+        _SSFURIResolve(baseStr, &base, refStr, &ref, uriStrOut, uriStrSize, uriStrLenOut))
     {
         /* Yes, and it is itself an absolute URI */
-        SSF_ENSURE(SSFURIParse(outStr, outStrSize, false, &ref));
+        SSF_ENSURE(SSFURIParse(uriStrOut, uriStrSize, false, &ref));
         return true;
     }
 
     /* No, report nothing */
-    outStr[0] = '\0';
-    *outStrLenOut = 0;
+    uriStrOut[0] = '\0';
+    *uriStrLenOut = 0;
     return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the length of pathStr after removing its dot segments in place.                       */
+/* Returns the length of pathStrInOut after removing its dot segments in place.                  */
 /* --------------------------------------------------------------------------------------------- */
-size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStr, size_t pathStrSize)
+size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStrInOut, size_t pathStrSize)
 {
     size_t pathLen = 0;
     size_t r = 0;
     size_t w = 0;
 
-    SSF_REQUIRE(pathStr != NULL);
+    SSF_REQUIRE(pathStrInOut != NULL);
     SSF_REQUIRE(pathStrSize > 0u);
-    SSF_REQUIRE(SSFStrLen(pathStr, pathStrSize, &pathLen));
+    SSF_REQUIRE(SSFStrLen(pathStrInOut, pathStrSize, &pathLen));
 
     /* RFC 3986 5.2.4, in place: the output end w never passes the input start r */
     while (r < pathLen)
     {
         size_t rest = pathLen - r;
-        const char *in = &pathStr[r];
+        const char *in = &pathStrInOut[r];
 
         /* A: does the input start with "../" or "./"? */
         if ((rest >= 3u) && (memcmp(in, "../", 3) == 0)) r += 3u;
@@ -867,7 +869,7 @@ size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStr, size_t pathStrSize)
         {
             /* Yes, it becomes "/"; the byte rewritten is input not yet read */
             r += 1u;
-            pathStr[r] = '/';
+            pathStrInOut[r] = '/';
         }
         /* C: does it start with "/../", or is it "/.."? */
         else if (((rest >= 4u) && (memcmp(in, "/../", 4) == 0)) ||
@@ -877,10 +879,10 @@ size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStr, size_t pathStrSize)
             if (rest == 3u)
             {
                 r += 2u;
-                pathStr[r] = '/';
+                pathStrInOut[r] = '/';
             }
             else { r += 3u; }
-            while ((w > 0u) && (pathStr[w - 1u] != '/')) w--;
+            while ((w > 0u) && (pathStrInOut[w - 1u] != '/')) w--;
             if (w > 0u) w--;
         }
         /* D: is it "." or ".."? */
@@ -894,115 +896,115 @@ size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStr, size_t pathStrSize)
             /* E: no, move the first segment, with its leading '/', to the output */
             do
             {
-                pathStr[w] = pathStr[r];
+                pathStrInOut[w] = pathStrInOut[r];
                 w++;
                 r++;
-            } while ((r < pathLen) && (pathStr[r] != '/'));
+            } while ((r < pathLen) && (pathStrInOut[r] != '/'));
         }
     }
-    pathStr[w] = '\0';
+    pathStrInOut[w] = '\0';
     SSF_ENSURE(w <= pathLen);
     return w;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with in percent-encoded into outStr, else false.                                 */
+/* Returns true with bin percent-encoded into pctStrOut, else false.                             */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFURIPctEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_t outStrSize,
-                     size_t *outStrLenOut)
+bool SSFURIPctEncode(const uint8_t *bin, size_t binLen, SSFCStrOut_t pctStrOut, size_t pctStrSize,
+                     size_t *pctStrLenOut)
 {
     size_t i;
     size_t len = 0;
     size_t need = 1;
 
-    SSF_REQUIRE(in != NULL);
-    SSF_REQUIRE(outStr != NULL);
-    SSF_REQUIRE(outStrSize > 0u);
-    SSF_REQUIRE(outStrLenOut != NULL);
-    SSF_REQUIRE(_SSFURIIsApart(in, inLen, outStr, outStrSize));
+    SSF_REQUIRE(bin != NULL);
+    SSF_REQUIRE(pctStrOut != NULL);
+    SSF_REQUIRE(pctStrSize > 0u);
+    SSF_REQUIRE(pctStrLenOut != NULL);
+    SSF_REQUIRE(_SSFURIIsApart(bin, binLen, pctStrOut, pctStrSize));
 
-    outStr[0] = '\0';
-    *outStrLenOut = 0;
+    pctStrOut[0] = '\0';
+    *pctStrLenOut = 0;
 
-    /* Measure first, NUL included, stopping at outStrSize so the sum cannot wrap */
-    for (i = 0; i < inLen; i++)
+    /* Measure first, NUL included, stopping at pctStrSize so the sum cannot wrap */
+    for (i = 0; i < binLen; i++)
     {
-        need += (_SSFURICharClass(in[i]) == _SSF_URI_CC_UNRESERVED) ? 1u : 3u;
-        if (need > outStrSize) return false;
+        need += (_SSFURICharClass(bin[i]) == _SSF_URI_CC_UNRESERVED) ? 1u : 3u;
+        if (need > pctStrSize) return false;
     }
 
     /* Unreserved bytes as they are, all others as "%XX" in upper case (RFC 3986 2.1, 2.3) */
-    for (i = 0; i < inLen; i++)
+    for (i = 0; i < binLen; i++)
     {
         /* Is the byte unreserved? */
-        if (_SSFURICharClass(in[i]) == _SSF_URI_CC_UNRESERVED)
+        if (_SSFURICharClass(bin[i]) == _SSF_URI_CC_UNRESERVED)
         {
             /* Yes */
-            outStr[len] = (char)in[i];
+            pctStrOut[len] = (char)bin[i];
             len++;
         }
         else
         {
             /* No, escape it */
-            outStr[len] = '%';
-            SSF_ENSURE(SSFHexBinToByte(in[i], &outStr[len + 1u], 2u, SSF_HEX_CASE_UPPER));
+            pctStrOut[len] = '%';
+            SSF_ENSURE(SSFHexBinToByte(bin[i], &pctStrOut[len + 1u], 2u, SSF_HEX_CASE_UPPER));
             len += 3u;
         }
     }
-    outStr[len] = '\0';
+    pctStrOut[len] = '\0';
     SSF_ENSURE((len + 1u) == need);
-    *outStrLenOut = len;
+    *pctStrLenOut = len;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with inStr percent-decoded into out, else false.                                 */
+/* Returns true with pctStr percent-decoded into binOut, else false.                             */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFURIPctDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t outSize,
-                     size_t *outLenOut)
+bool SSFURIPctDecode(SSFCStrIn_t pctStr, size_t pctStrLen, uint8_t *binOut, size_t binSize,
+                     size_t *binLenOut)
 {
     size_t r;
     size_t w = 0;
     size_t len = 0;
     uint8_t b;
 
-    SSF_REQUIRE(inStr != NULL);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outLenOut != NULL);
-    SSF_REQUIRE(((const void *)inStr == (const void *)out) ||
-                _SSFURIIsApart(inStr, inStrLen, out, outSize));
+    SSF_REQUIRE(pctStr != NULL);
+    SSF_REQUIRE(binOut != NULL);
+    SSF_REQUIRE(binLenOut != NULL);
+    SSF_REQUIRE(((const void *)pctStr == (const void *)binOut) ||
+                _SSFURIIsApart(pctStr, pctStrLen, binOut, binSize));
 
-    *outLenOut = 0;
+    *binLenOut = 0;
 
     /* Validate and measure first, so a failure writes nothing (RFC 3986 2.1) */
-    for (r = 0; r < inStrLen; r++)
+    for (r = 0; r < pctStrLen; r++)
     {
         /* Is it a '%' not followed by two hex digits? */
-        if ((inStr[r] == '%') &&
-            (((r + 2u) >= inStrLen) || (SSFHexByteToBin(&inStr[r + 1u], &b) == false)))
+        if ((pctStr[r] == '%') &&
+            (((r + 2u) >= pctStrLen) || (SSFHexByteToBin(&pctStr[r + 1u], &b) == false)))
         {
             /* Yes */
             return false;
         }
-        if (inStr[r] == '%') r += 2u;
+        if (pctStr[r] == '%') r += 2u;
         len++;
     }
-    if (len > outSize) return false;
+    if (len > binSize) return false;
 
-    /* Decode; the write index never passes the read index, so out may be inStr */
-    for (r = 0; r < inStrLen; r++)
+    /* Decode; the write index never passes the read index, so out may be pctStr */
+    for (r = 0; r < pctStrLen; r++)
     {
         /* Is it an escape? */
-        if (inStr[r] == '%')
+        if (pctStr[r] == '%')
         {
             /* Yes */
-            SSF_ENSURE(SSFHexByteToBin(&inStr[r + 1u], &out[w]));
+            SSF_ENSURE(SSFHexByteToBin(&pctStr[r + 1u], &binOut[w]));
             r += 2u;
         }
-        else { out[w] = (uint8_t)inStr[r]; }
+        else { binOut[w] = (uint8_t)pctStr[r]; }
         w++;
     }
     SSF_ENSURE(w == len);
-    *outLenOut = len;
+    *binLenOut = len;
     return true;
 }

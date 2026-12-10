@@ -90,28 +90,28 @@ typedef struct
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 /* Parses a URI, or a URI-reference if isRelativeAllowed; false if not valid RFC 3986. */
-bool SSFURIParse(SSFCStrIn_t uriStr, size_t uriSize, bool isRelativeAllowed,
+bool SSFURIParse(SSFCStrIn_t uriStr, size_t uriStrSize, bool isRelativeAllowed,
                  SSFURIRef_t *refOut);
 
 /* Parses an absolute http or https URI into the TLS flag, host, port and request target. */
-bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
-                     SSFCStrOut_t hostStrOut, size_t hostStrOutSize, uint16_t *portOut,
-                     SSFCStrOut_t targetStrOut, size_t targetStrOutSize);
+bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriStrSize, bool *isTLSOut,
+                     SSFCStrOut_t hostStrOut, size_t hostStrSize, uint16_t *portOut,
+                     SSFCStrOut_t targetStrOut, size_t targetStrSize);
 
 /* Resolves refStr against the absolute baseStr (RFC 3986 5.2, strict) into outStr. */
-bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseSize, SSFCStrIn_t refStr, size_t refSize,
-                   SSFCStrOut_t outStr, size_t outStrSize, size_t *outStrLenOut);
+bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseStrSize, SSFCStrIn_t refStr, size_t refStrSize,
+                   SSFCStrOut_t uriStrOut, size_t uriStrSize, size_t *uriStrLenOut);
 
 /* Removes "." and ".." segments from pathStr in place (RFC 3986 5.2.4); returns the new length. */
-size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStr, size_t pathStrSize);
+size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStrInOut, size_t pathStrSize);
 
 /* Percent-encodes every byte except unreserved ones (RFC 3986 2.3) into outStr. */
-bool SSFURIPctEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_t outStrSize,
-                     size_t *outStrLenOut);
+bool SSFURIPctEncode(const uint8_t *bin, size_t binLen, SSFCStrOut_t pctStrOut, size_t pctStrSize,
+                     size_t *pctStrLenOut);
 
 /* Decodes %XX escapes from inStr[0..inStrLen) into out; out may be exactly inStr. */
-bool SSFURIPctDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t outSize,
-                     size_t *outLenOut);
+bool SSFURIPctDecode(SSFCStrIn_t pctStr, size_t pctStrLen, uint8_t *binOut, size_t binSize,
+                     size_t *binLenOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

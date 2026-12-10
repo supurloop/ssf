@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time, when their step comes up.
-Status  : F00 (eec3091), F01 (c3f8e1e); F02 done (uncommitted).
+Status  : F00 (eec3091), F01 (c3f8e1e), F02 (944c581); F03 done (uncommitted).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -18,6 +18,7 @@ Decisions (asked one at a time)
         (b) Mount: a header read that returns false (not a bad CRC) fails Mount with
             DEVICE; the app retries Mount.
         (c) (a) plus (b).
+        DECIDED 2026-12-10: (c). Code in F04, contract in F07.
   FD02  R01 / I01 crypto part: counter blocks that a rollback can bring back.
         (a) Random 8-byte nonce per sector header (SSFPortGetEntropy at each open), in the
             CTR block and the CMAC prefix. Format change; new port dependency; open fails
@@ -29,7 +30,10 @@ Decisions (asked one at a time)
         (a) Close the old head and set isSkipNext; the next open erases s again and
             writes sequence + 2.
         (b) Treat s as used: the next open targets s + 1 (window shrinks by one sector).
-        DECIDED 2026-12-10: (a).
+        DECIDED 2026-12-10: (a). Built as "close" only: the retry open targets the same
+        sector s and erases it before writing its header, and nothing was ever written
+        under the landed header's sequence, so the skip adds no safety (it would also need
+        +3 when isSkipNext is already set, which breaks the window walk).
   FD04  R04: mid-sector decay in the head's record headers.
         (a) After a torn head, the next open starts at the head's full logical end, so
             the lost range reads as one CORRUPT and offsets are never reused.
@@ -104,6 +108,15 @@ Steps
          CORRUPT (S29 a no longer "never seen").
   F03  R02 per FD03. Test: read FAIL on the verify read of the new header (the program
        lands), then a small Append, remount, record present (or Append refused).
+       DONE 2026-12-10. Result:
+       - Test: new _SSFFSRUTOpenLanded: read FAIL on the new header's verify read (the
+         header lands), DEVICE, head closed; a record that fits the old head goes to s
+         (with and without a remount first), RAM equals Mount, walker counts it, and it is
+         there after a remount. Failed on the old code (ssffsr_ut.c:3443, head still open).
+         Passes at PU 1 (ssffsr-p1, 6.3 s) and PU 16 (scratch, ASan + UBSan).
+       - Code: _SSFFSROpenSector closes the head when the header program fails.
+       - Existing tests changed: _SSFFSRUTAppendFail (header program fail, k == 1) and
+         _SSFFSRUTReset (c == 1) expect the closed head.
   F04  R01 transient per FD01. Test: p8 case.
   F05  R01 crypto per FD02. Test: p5 cases with _ssffsrCtrTestHook (no reuse).
   F06  R07 per FD05. Test: p3 cases.

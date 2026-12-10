@@ -953,7 +953,12 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     memcpy(hdr.salt, vol->salt, SSF_FSR_SALT_SIZE);
     _SSFFSRHeaderEncode(&hdr, buf, sizeof(buf));
     if (_SSFFSRProgramVerify(vol->ctx, SSF_FSR_SECTOR_OFFSET(s), buf, sizeof(buf)) == false)
-    { return SSF_FSR_OUTCOME_DEVICE; }
+    {
+        /* The header may have landed, making s the head for Mount: nothing more goes into */
+        /* the old head. The retry erases s first, so its sequence was never used (R02)     */
+        vol->isHeadClosed = true;
+        return SSF_FSR_OUTCOME_DEVICE;
+    }
 
     /* From the header program on, Mount takes s as the head: RAM follows */
     vol->head = s;

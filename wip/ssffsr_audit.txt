@@ -19,7 +19,7 @@ Method     : Whole-file read of ssffsr.c, then a probe program for each candidat
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept): p8 (R01), p5 (R01 variants), p2 (R02), p7 (R03),
              p6 (R04), p1 (R05), p4 (R06), p3 (R07).
-Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01), R04 (F02) FIXED.
+Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01), R04 (F02), R02 (F03) FIXED.
 
 Summary
 -------
@@ -35,7 +35,7 @@ Summary
   Id   Sev     Area             Short
   R01  high    mount / crypto   One failed read of the newest header: ring rolls back, newest
                                 sector's records lost, offsets and CTR counter blocks reused
-  R02  high    append           Header program reports failure but lands: a later Append
+  R02  high    append           FIXED. Header program reports failure but lands: a later Append
                                 returns OK into the old head and is lost at remount
   R03  medium  service          FIXED. Mount re-reads a verified service record's payload unverified:
                                 one read flip moves the cursor by 2^56, persisted
@@ -98,7 +98,7 @@ R01. One failed read of the newest header rolls the ring back               HIGH
              (b) closes the crypto part for every cause. (a) closes the transient-read data
              loss.
 
-R02. A header program that reports failure but lands                        HIGH PROVED
+R02. A header program that reports failure but lands                  HIGH PROVED FIXED
     Where  : ssffsr.c:903-905 (_SSFFSROpenSector returns DEVICE, RAM unchanged),
              Append / Service / Reset callers
     Defect : When the new sector's header program (or its verify) fails, OpenSector returns
@@ -122,6 +122,9 @@ R02. A header program that reports failure but lands                        HIGH
              sequence that may have landed. Better still: treat s as possibly written and
              open s + 1, or retry on s after an erase with sequence + 2. Same rule for
              Format's header program.
+    Fixed  : 2026-12-10 (plan F03, FD03). The failed open closes the old head; the retry
+             erases s and writes its header again (no sequence skip needed: nothing was
+             written under the landed one).
 
 R03. Service record payload re-read after verification              MEDIUM PROVED FIXED
     Where  : ssffsr.c:526-539 (_SSFFSRScanHead), 434-489 (_SSFFSRIsRecordGood)

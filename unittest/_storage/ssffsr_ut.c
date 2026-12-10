@@ -1506,7 +1506,14 @@ static void _SSFFSRUTAppendFail(void)
                        SSF_FSR_OUTCOME_DEVICE);
             SSF_ASSERT(vol.endOffset == before.endOffset);
             SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_NOT_BLANK);
-            if (k < 2u) SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
+            if (k == 0) SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
+            else if (k == 1u)
+            {
+                /* A failed header program may have landed: the old head closes (audit R02) */
+                SSF_ASSERT(vol.isHeadClosed);
+                before.isHeadClosed = true;
+                SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
+            }
             else
             {
                 /* A failed first program writes nothing here, so Mount finds the head open; */
@@ -1682,8 +1689,13 @@ static void _SSFFSRUTReset(void)
         SSF_ASSERT(SSFFSRReset(&vol, &outcome) == (c == 2u));
         if (c < 2u)
         {
+            /* A failed header program may have landed: the old head closes (audit R02); */
+            /* here nothing landed, so Mount finds it open                               */
             SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+            SSF_ASSERT(vol.isHeadClosed == (c == 1u));
+            before.isHeadClosed = vol.isHeadClosed;
             SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
+            vol.isHeadClosed = false;
         }
         else
         {
@@ -3412,6 +3424,55 @@ static void _SSFFSRUTTornGap(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a sector open whose header program lands but reports failure (its verify read      */
+/* fails): no later Append goes into the old head, and RAM matches Mount (ssffsr audit R02).     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTOpenLanded(void)
+{
+    SSFFSRVol_t vol;
+    uint32_t count;
+    uint16_t s;
+    uint8_t pass;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+        /* One open first, so the spare is known blank and the header verify is its first read */
+        _SSFFSRUTFreshVolume(&vol);
+        _SSFFSRUTFillHead(&vol, 0);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+        SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_BLANK);
+        _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE));
+        SSF_ASSERT((SSF_FSR_SECTOR_SIZE - vol.headPos) >=
+                   SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE));
+        count = _SSFFSRUTWalk(&vol);
+
+        /* The header lands; its verify read fails: DEVICE */
+        s = (uint16_t)((vol.head + 1u) % SSF_FSR_UT_SECTORS);
+        SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)s * SSF_FSR_SECTOR_SIZE, 0,
+                            SSF_FS_SIM_READ_FAULT_FAIL);
+        SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, false) ==
+                   SSF_FSR_OUTCOME_DEVICE);
+        SSF_ASSERT(vol.isHeadClosed);
+
+        /* A record that would fit the old head goes to a new sector; pass 1 remounts first */
+        if (pass == 1u)
+        {
+            SSFFSRUnmount(&vol);
+            SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        }
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+        SSF_ASSERT(vol.head == s);
+        _SSFFSRUTCheckSameAsMount(&vol);
+        SSF_ASSERT(_SSFFSRUTWalk(&vol) == (count + 1u));
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSRUTWalk(&vol) == (count + 1u));
+        SSFFSRUnmount(&vol);
+    }
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that offsets from CRC-valid but inconsistent headers never take a read outside its */
 /* sector or wrap the stream (ssffsr audit R05, R06).                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -4609,6 +4670,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTMountServiceRead();
     _SSFFSRUTMountOffsets();
     _SSFFSRUTTornGap();
+    _SSFFSRUTOpenLanded();
     _SSFFSRUTAppend();
     _SSFFSRUTAppendFail();
     _SSFFSRUTReset();

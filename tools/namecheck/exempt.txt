@@ -33,6 +33,10 @@ bEnd _crypto/ssfbn.c  # end of operand b (D3)
 bLtM _crypto/ssfbn.c  # b < m for operand b (D3)
 bInOut _crypto/ssfbn.c  # operand b, written (SSFBNCondSwap) (D3)
 
+# _crypto/ssfcms: D3 operand b; D4 member mirrors the SSFSHA2_64 API
+bOpt _crypto/ssfcms.c  # operand b (D3)
+sha2_64 _crypto/ssfcms.h  # D4
+
 # _crypto/ssfecdsa: RFC 6979 3.2 HMAC-DRBG state V / K / T; FIPS 186-5 6.4 points Q / R
 V _crypto/ssfecdsa.c  # RFC 6979 3.2
 K _crypto/ssfecdsa.c  # RFC 6979 3.2

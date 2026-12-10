@@ -60,18 +60,18 @@ bool SSFCryptCTMemEq(const void *a, const void *b, size_t n)
 /* --------------------------------------------------------------------------------------------- */
 /* Securely zeroizes n bytes at p, defeating dead-store elimination via volatile writes.         */
 /* --------------------------------------------------------------------------------------------- */
-void SSFCryptSecureZero(void *p, size_t n)
+void SSFCryptSecureZero(void *bufOut, size_t bufSize)
 {
     volatile uint8_t *v;
     size_t i;
 
-    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(bufOut != NULL);
 
-    v = (volatile uint8_t *)p;
+    v = (volatile uint8_t *)bufOut;
     i = 0u;
 
     /* Is the next byte inside the buffer and short of a word boundary? */
-    while ((i < n) && ((((uintptr_t)&v[i]) & (sizeof(uintptr_t) - 1u)) != 0u))
+    while ((i < bufSize) && ((((uintptr_t)&v[i]) & (sizeof(uintptr_t) - 1u)) != 0u))
     {
         /* Yes, clear it as a byte */
         v[i] = 0u;
@@ -79,7 +79,7 @@ void SSFCryptSecureZero(void *p, size_t n)
     }
 
     /* Does a whole aligned word remain? */
-    while ((n - i) >= sizeof(uintptr_t))
+    while ((bufSize - i) >= sizeof(uintptr_t))
     {
         /* Yes, one volatile word store; &v[i] is aligned here (void * cast for -Wcast-align) */
         *((volatile uintptr_t *)(volatile void *)&v[i]) = 0u;
@@ -87,7 +87,7 @@ void SSFCryptSecureZero(void *p, size_t n)
     }
 
     /* Is a tail byte left? */
-    while (i < n)
+    while (i < bufSize)
     {
         /* Yes, clear it as a byte */
         v[i] = 0u;

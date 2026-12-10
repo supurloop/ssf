@@ -74,7 +74,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | Function | Description |
 |----------|-------------|
 | [`bool SSFCryptCTMemEq(a, b, n)`](#ssfcryptctmemeq) | Constant-time buffer equality |
-| [`void SSFCryptSecureZero(p, n)`](#ssfcryptsecurezero) | Zero a buffer; never optimized away |
+| [`void SSFCryptSecureZero(bufOut, bufSize)`](#ssfcryptsecurezero) | Zero a buffer; never optimized away |
 
 <a id="function-reference"></a>
 
@@ -129,16 +129,16 @@ bool emptyEq = SSFCryptCTMemEq(expected, supplied, 0u);   /* true */
 ### [↑](#functions) [`void SSFCryptSecureZero()`](#functions)
 
 ```c
-void SSFCryptSecureZero(void *p, size_t n);
+void SSFCryptSecureZero(void *bufOut, size_t bufSize);
 ```
 
-Writes `n` zero bytes at `p` through `volatile` stores, which the compiler cannot remove.
+Writes `bufSize` zero bytes at `bufOut` through `volatile` stores, which the compiler cannot remove.
 Any alignment is accepted.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `p` | in-out | `void *` | Buffer. Non-`NULL`, even if `n` is `0`. |
-| `n` | in | `size_t` | Length. May be `0`. |
+| `bufOut` | out | `void *` | Buffer. Non-`NULL`, even if `bufSize` is `0`. |
+| `bufSize` | in | `size_t` | Length. May be `0`. |
 
 **Returns:** nothing.
 

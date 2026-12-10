@@ -149,7 +149,7 @@ static inline int64_t SSFCryptCTSMul32(int32_t a, int32_t b)
 #define SSF_CT_MUL32(a, b) ((uint64_t)(uint32_t)(a) * (uint64_t)(uint32_t)(b))
 #define SSF_CT_SMUL32(a, b) ((int64_t)(int32_t)(a) * (int64_t)(int32_t)(b))
 #endif
-void SSFCryptSecureZero(void *p, size_t n);
+void SSFCryptSecureZero(void *bufOut, size_t bufSize);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

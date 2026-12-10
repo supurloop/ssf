@@ -6,7 +6,7 @@ Function, type, enumerator and macro-parameter names are not checked.
 
 Rules (wip/naming_plan.txt section 1; findings fail the run):
   R1  lower camel case: first letter lower case, no '_' after any leading '_'. A file static
-      keeps its leading '_' (D2). A file-scope or global const variable is instead upper camel
+      keeps its leading '_' (D2); a local, parameter or field has none. A file-scope or global const variable is instead upper camel
       case with the module prefix: _SSFCRC16Table, SSFBNNistP256 (D14).
   R2  no Hungarian prefix (p, pp, sz, u8.., i8.., b, g_, m_). is/has/can/should and n ("number
       of") are allowed (D3); so are bLen, pLen, nLen and the like, the length of b, p or n.
@@ -274,6 +274,11 @@ def check_name(t):
     elif body[0].isupper() or "_" in body:
         rules.append("R1")
         sug = camel(sug)
+    # A leading '_' marks a file static (D2); a local, parameter or field doesn't take one
+    if kind not in ("variable", "externvar") and name.startswith("_"):
+        if "R1" not in rules:
+            rules.append("R1")
+        sug = sug.lstrip("_")
 
     # R2
     if not LENGTH_OF.match(body) and HUNGARIAN.match(body):

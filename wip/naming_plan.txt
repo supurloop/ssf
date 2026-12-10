@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal done. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time done. Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -332,3 +332,19 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
            columns. ssfsm, ssftrace, ssflptask had no const globals. Checks: namecheck on
            _edc _ecc _fsm _debug _osal clean; crc .text / .rodata identical; ssfrs .rodata
            identical, .text differs only in 25 __LINE__ constants (+1), GF_MUL_OPT 1 and 0.
+
+  _time    DONE 2026-12-10. ssfdtime: const tables -> _SSFDTimeDaysInMonth(Acc) (D14);
+           SSFDTimeUnixToStruct tsOut, SSFDTimeStructToUnix unixSysOut; StructInit ts is
+           the object (D5). ssfiso8601: UnixToISO isoStrOut / isoStrSize ('out' was a word,
+           not a qualifier, so the base became 'iso'); ISOToUnix unixSysOut /
+           zoneOffsetMinOut, inStr in-untrusted (kept: breaks no rule); local _fsecScale ->
+           fsecScale. ssfrtc: GetUnixNow unixSysOutOpt; _SSFRTCSimRead unixSecOut.
+           namecheck: a leading '_' on a local, parameter or field is now an R1 finding
+           (only _fsecScale in the library). Comments that say "unixSys time" mean the
+           time domain, not the parameter, and keep the word. Checks: namecheck clean;
+           Linux build 0 warnings; -O2 .rodata / .data identical, .text identical except 3
+           __LINE__ constants in ssfiso8601 (wraps); doccheck docs/_time + _time/README.md
+           and linkcheck pass. Noted, not naming: ssfiso8601.c has 6 lines over 100
+           columns that predate this pass (the rename lengthened them by 3).
+           Method: objcmp.sh (scratchpad) compiles old/new at -O2 with the ninja flags and
+           accepts only assert __LINE__ immediates as .text differences.

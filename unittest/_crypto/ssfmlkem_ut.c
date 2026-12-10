@@ -396,13 +396,13 @@ static void _UTScrubStart(void)
     _utScrubCount = 0;
     _utScrubLen = 0;
     _utScrubAllZero = true;
-    _SSFMLKEMScrubTestHook = _UTScrubHook;
+    _ssfmlkemScrubTestHook = _UTScrubHook;
 }
 
 /* Stops recording; asserts exactly one wipe of an all-zero workspace of at least minLen bytes. */
 static void _UTScrubCheck(size_t minLen)
 {
-    _SSFMLKEMScrubTestHook = NULL;
+    _ssfmlkemScrubTestHook = NULL;
     SSF_ASSERT(_utScrubCount == 1u);
     SSF_ASSERT(_utScrubLen >= minLen);
     SSF_ASSERT(_utScrubAllZero);
@@ -980,7 +980,7 @@ static void _UTPublicSet(const _UTSet_t *st)
     }
 
     /* Entropy failure: KeyGen and Encaps return false with their outputs zeroed */
-    _SSFMLKEMUTEntropyFail = true;
+    _ssfmlkemUTEntropyFail = true;
     memset(ek2, 0xA5, sizeof(ek2));
     memset(seed2, 0xA5, sizeof(seed2));
     SSF_ASSERT(SSFMLKEMKeyGen(st->p, ek2, sizeof(ek2), seed2) == false);
@@ -989,7 +989,7 @@ static void _UTPublicSet(const _UTSet_t *st)
     memset(k1, 0xA5, sizeof(k1));
     SSF_ASSERT(SSFMLKEMEncaps(st->p, _utEk, st->ekLen, _utC2, sizeof(_utC2), k1) == false);
     SSF_ASSERT(_UTIsZero(_utC2, st->cLen) && _UTIsZero(k1, sizeof(k1)));
-    _SSFMLKEMUTEntropyFail = false;
+    _ssfmlkemUTEntropyFail = false;
 
     /* ---- T14: FIPS 203 7.2 on a valid ek ---- */
     memcpy(ek2, _utEk, st->ekLen);

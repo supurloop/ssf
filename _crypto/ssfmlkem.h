@@ -78,16 +78,16 @@ typedef enum
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_MLKEM_ENABLE
-bool SSFMLKEMKeyGen(SSFMLKEMParam_t p, uint8_t *ek, size_t ekSize,
-                    uint8_t seed[SSF_MLKEM_SEED_SIZE]);
-void SSFMLKEMExpandKey(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE], uint8_t *ek,
-                       size_t ekSize, uint8_t *dk, size_t dkSize);
-bool SSFMLKEMEncaps(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen, uint8_t *c, size_t cSize,
-                    uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+bool SSFMLKEMKeyGen(SSFMLKEMParam_t p, uint8_t *ekOut, size_t ekSize,
+                    uint8_t seedOut[SSF_MLKEM_SEED_SIZE]);
+void SSFMLKEMExpandKey(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE], uint8_t *ekOut,
+                       size_t ekSize, uint8_t *dkOut, size_t dkSize);
+bool SSFMLKEMEncaps(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen, uint8_t *cOut,
+                    size_t cSize, uint8_t keyOut[SSF_MLKEM_SHARED_SIZE]);
 bool SSFMLKEMDecaps(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen, const uint8_t *c,
-                    size_t cLen, uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+                    size_t cLen, uint8_t keyOut[SSF_MLKEM_SHARED_SIZE]);
 bool SSFMLKEMDecapsFromSeed(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE],
-                            const uint8_t *c, size_t cLen, uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+                            const uint8_t *c, size_t cLen, uint8_t keyOut[SSF_MLKEM_SHARED_SIZE]);
 bool SSFMLKEMCheckEncapsKey(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen);
 bool SSFMLKEMCheckDecapsKey(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen);
 #endif /* SSF_MLKEM_ENABLE */
@@ -105,29 +105,29 @@ uint16_t _SSFMLKEMUTAdd(uint16_t a, uint16_t b);
 uint16_t _SSFMLKEMUTSub(uint16_t a, uint16_t b);
 uint16_t _SSFMLKEMUTMul(uint16_t a, uint16_t b);
 const uint16_t *_SSFMLKEMUTGetZetas(void);
-void _SSFMLKEMUTNTT(uint16_t f[SSF_MLKEM_N]);
-void _SSFMLKEMUTInvNTT(uint16_t f[SSF_MLKEM_N]);
-void _SSFMLKEMUTMultiplyNTTs(uint16_t h[SSF_MLKEM_N], const uint16_t f[SSF_MLKEM_N],
+void _SSFMLKEMUTNTT(uint16_t fInOut[SSF_MLKEM_N]);
+void _SSFMLKEMUTInvNTT(uint16_t fInOut[SSF_MLKEM_N]);
+void _SSFMLKEMUTMultiplyNTTs(uint16_t hOut[SSF_MLKEM_N], const uint16_t f[SSF_MLKEM_N],
                              const uint16_t g[SSF_MLKEM_N]);
-void _SSFMLKEMUTByteEncode(uint8_t *b, const uint16_t f[SSF_MLKEM_N], uint8_t d);
-void _SSFMLKEMUTByteDecode(uint16_t f[SSF_MLKEM_N], const uint8_t *b, uint8_t d);
+void _SSFMLKEMUTByteEncode(uint8_t *bytesOut, const uint16_t f[SSF_MLKEM_N], uint8_t d);
+void _SSFMLKEMUTByteDecode(uint16_t fOut[SSF_MLKEM_N], const uint8_t *b, uint8_t d);
 uint16_t _SSFMLKEMUTCompress(uint16_t x, uint8_t d);
 uint16_t _SSFMLKEMUTDecompress(uint16_t y, uint8_t d);
 
 /* Test-only hook fired after each public function or seam wipes its workspace. */
-extern void (*_SSFMLKEMScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfmlkemScrubTestHook)(const void *buf, size_t len);
 
-void _SSFMLKEMUTSampleNTT(uint16_t a[SSF_MLKEM_N], const uint8_t rho[32], uint8_t j, uint8_t i);
-void _SSFMLKEMUTSampleCBD(uint16_t f[SSF_MLKEM_N], const uint8_t s[32], uint8_t n, uint8_t eta);
+void _SSFMLKEMUTSampleNTT(uint16_t aOut[SSF_MLKEM_N], const uint8_t rho[32], uint8_t j, uint8_t i);
+void _SSFMLKEMUTSampleCBD(uint16_t fOut[SSF_MLKEM_N], const uint8_t s[32], uint8_t n, uint8_t eta);
 void _SSFMLKEMUTKeyGenInternal(SSFMLKEMParam_t p, const uint8_t d[32], const uint8_t z[32],
-                               uint8_t *ek, uint8_t *dk);
+                               uint8_t *ekOut, uint8_t *dkOut);
 void _SSFMLKEMUTEncapsInternal(SSFMLKEMParam_t p, const uint8_t *ek, const uint8_t m[32],
-                               uint8_t k[SSF_MLKEM_SHARED_SIZE], uint8_t *c);
+                               uint8_t kOut[SSF_MLKEM_SHARED_SIZE], uint8_t *cOut);
 void _SSFMLKEMUTDecapsInternal(SSFMLKEMParam_t p, const uint8_t *dk, const uint8_t *c,
-                               uint8_t k[SSF_MLKEM_SHARED_SIZE]);
+                               uint8_t kOut[SSF_MLKEM_SHARED_SIZE]);
 
 /* Test-only: true makes the module's entropy requests fail (KeyGen / Encaps error paths). */
-extern bool _SSFMLKEMUTEntropyFail;
+extern bool _ssfmlkemUTEntropyFail;
 #endif /* SSF_MLKEM_ENABLE */
 #endif /* SSF_CONFIG_MLKEM_UNIT_TEST */
 

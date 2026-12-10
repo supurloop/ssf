@@ -168,11 +168,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFMLKEMKeyGen(p, ek, ekSize, seed[64])`](#ssfmlkemkeygen) | New key pair: `ek` and the seed |
-| [`void SSFMLKEMExpandKey(p, seed[64], ek, ekSize, dk, dkSize)`](#ssfmlkemexpandkey) | Seed to `ek` and expanded `dk` |
-| [`bool SSFMLKEMEncaps(p, ek, ekLen, c, cSize, key[32])`](#ssfmlkemencaps) | Sender: shared secret and ciphertext |
-| [`bool SSFMLKEMDecaps(p, dk, dkLen, c, cLen, key[32])`](#ssfmlkemdecaps) | Receiver, with the expanded key |
-| [`bool SSFMLKEMDecapsFromSeed(p, seed[64], c, cLen, key[32])`](#ssfmlkemdecapsfromseed) | Receiver, with the seed |
+| [`bool SSFMLKEMKeyGen(p, ekOut, ekSize, seedOut[64])`](#ssfmlkemkeygen) | New key pair: `ekOut` and the seed |
+| [`void SSFMLKEMExpandKey(p, seed[64], ekOut, ekSize, dkOut, dkSize)`](#ssfmlkemexpandkey) | Seed to `ekOut` and expanded `dkOut` |
+| [`bool SSFMLKEMEncaps(p, ek, ekLen, cOut, cSize, keyOut[32])`](#ssfmlkemencaps) | Sender: shared secret and ciphertext |
+| [`bool SSFMLKEMDecaps(p, dk, dkLen, c, cLen, keyOut[32])`](#ssfmlkemdecaps) | Receiver, with the expanded key |
+| [`bool SSFMLKEMDecapsFromSeed(p, seed[64], c, cLen, keyOut[32])`](#ssfmlkemdecapsfromseed) | Receiver, with the seed |
 | [`bool SSFMLKEMCheckEncapsKey(p, ek, ekLen)`](#ssfmlkemcheckencapskey) | FIPS 203 7.2 check of `ek` |
 | [`bool SSFMLKEMCheckDecapsKey(p, dk, dkLen)`](#ssfmlkemcheckdecapskey) | FIPS 203 7.3 check of `dk` |
 
@@ -279,8 +279,8 @@ the function returns `false`.
 
 <!-- doccheck: skip the prototype from ssfmlkem.h, shown for reference -->
 ```c
-bool SSFMLKEMKeyGen(SSFMLKEMParam_t p, uint8_t *ek, size_t ekSize,
-                    uint8_t seed[SSF_MLKEM_SEED_SIZE]);
+bool SSFMLKEMKeyGen(SSFMLKEMParam_t p, uint8_t *ekOut, size_t ekSize,
+                    uint8_t seedOut[SSF_MLKEM_SEED_SIZE]);
 ```
 
 Generates a key pair (FIPS 203 Algorithm 19) from a seed drawn from `SSFPortGetEntropy()`. The
@@ -289,11 +289,11 @@ seed is the decapsulation key ([Key forms](#key-forms)).
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `p` | in | `SSFMLKEMParam_t` | Parameter set |
-| `ek` | out | `uint8_t *` | Encapsulation key. Public. |
-| `ekSize` | in | `size_t` | Size of `ek` |
-| `seed` | out | `uint8_t[64]` | Seed d \|\| z. Secret; wipe when done. |
+| `ekOut` | out | `uint8_t *` | Encapsulation key. Public. |
+| `ekSize` | in | `size_t` | Size of `ekOut` |
+| `seedOut` | out | `uint8_t[64]` | Seed d \|\| z. Secret; wipe when done. |
 
-**Returns:** `true`; `false`, with `ek` and `seed` zeroed, if the entropy source fails.
+**Returns:** `true`; `false`, with `ekOut` and `seedOut` zeroed, if the entropy source fails.
 
 **Example:**
 
@@ -320,22 +320,22 @@ else
 
 <!-- doccheck: skip the prototype from ssfmlkem.h, shown for reference -->
 ```c
-void SSFMLKEMExpandKey(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE], uint8_t *ek,
-                       size_t ekSize, uint8_t *dk, size_t dkSize);
+void SSFMLKEMExpandKey(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE], uint8_t *ekOut,
+                       size_t ekSize, uint8_t *dkOut, size_t dkSize);
 ```
 
-Deterministically expands a seed to `ek` and the FIPS 203 decapsulation key
-dkPKE \|\| ek \|\| H(ek) \|\| z (Algorithm 16), the form other implementations use. `ek` equals
+Deterministically expands a seed to `ekOut` and the FIPS 203 decapsulation key
+dkPKE \|\| ek \|\| H(ek) \|\| z (Algorithm 16), the form other implementations use. `ekOut` equals
 the one `KeyGen` returned.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `p` | in | `SSFMLKEMParam_t` | Parameter set |
 | `seed` | in | `const uint8_t[64]` | Seed d \|\| z |
-| `ek` | out | `uint8_t *` | Encapsulation key |
-| `ekSize` | in | `size_t` | Size of `ek` |
-| `dk` | out | `uint8_t *` | Expanded decapsulation key. Secret. |
-| `dkSize` | in | `size_t` | Size of `dk` |
+| `ekOut` | out | `uint8_t *` | Encapsulation key |
+| `ekSize` | in | `size_t` | Size of `ekOut` |
+| `dkOut` | out | `uint8_t *` | Expanded decapsulation key. Secret. |
+| `dkSize` | in | `size_t` | Size of `dkOut` |
 
 **Returns:** nothing; it cannot fail.
 
@@ -360,8 +360,8 @@ SSFCryptSecureZero(dk, sizeof(dk));
 
 <!-- doccheck: skip the prototype from ssfmlkem.h, shown for reference -->
 ```c
-bool SSFMLKEMEncaps(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen, uint8_t *c, size_t cSize,
-                    uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+bool SSFMLKEMEncaps(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen, uint8_t *cOut,
+                    size_t cSize, uint8_t keyOut[SSF_MLKEM_SHARED_SIZE]);
 ```
 
 Sender side (Algorithm 20): checks `ek` (7.2), draws 32 random bytes, and writes the shared
@@ -372,12 +372,12 @@ secret and the ciphertext for the owner of `ek`.
 | `p` | in | `SSFMLKEMParam_t` | Parameter set |
 | `ek` | in | `const uint8_t *` | Peer's encapsulation key |
 | `ekLen` | in | `size_t` | Length of `ek` |
-| `c` | out | `uint8_t *` | Ciphertext to send. Must not overlap `ek`. |
-| `cSize` | in | `size_t` | Size of `c` |
-| `key` | out | `uint8_t[32]` | Shared secret. Secret. |
+| `cOut` | out | `uint8_t *` | Ciphertext to send. Must not overlap `ek`. |
+| `cSize` | in | `size_t` | Size of `cOut` |
+| `keyOut` | out | `uint8_t[32]` | Shared secret. Secret. |
 
-**Returns:** `true`; `false`, with `c` and `key` zeroed, if `ek` fails the check or the entropy
-source fails.
+**Returns:** `true`; `false`, with `cOut` and `keyOut` zeroed, if `ek` fails the check or the
+entropy source fails.
 
 **Example:**
 
@@ -407,7 +407,7 @@ else
 <!-- doccheck: skip the prototype from ssfmlkem.h, shown for reference -->
 ```c
 bool SSFMLKEMDecaps(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen, const uint8_t *c,
-                    size_t cLen, uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+                    size_t cLen, uint8_t keyOut[SSF_MLKEM_SHARED_SIZE]);
 ```
 
 Receiver side with the expanded key (Algorithm 21), after the 7.3 checks (lengths and the H(ek)
@@ -421,9 +421,9 @@ in `dk`). A ciphertext not made for this key still returns `true`
 | `dkLen` | in | `size_t` | Length of `dk` |
 | `c` | in | `const uint8_t *` | Received ciphertext |
 | `cLen` | in | `size_t` | Length of `c` |
-| `key` | out | `uint8_t[32]` | Shared secret (or the rejection key). Secret. |
+| `keyOut` | out | `uint8_t[32]` | Shared secret (or the rejection key). Secret. |
 
-**Returns:** `true`; `false`, with `key` zeroed, if `c` or `dk` fails the 7.3 checks.
+**Returns:** `true`; `false`, with `keyOut` zeroed, if `c` or `dk` fails the 7.3 checks.
 
 **Example:** see also [Keeping the expanded key](#ex-expanded).
 
@@ -453,7 +453,7 @@ else
 <!-- doccheck: skip the prototype from ssfmlkem.h, shown for reference -->
 ```c
 bool SSFMLKEMDecapsFromSeed(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE],
-                            const uint8_t *c, size_t cLen, uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+                            const uint8_t *c, size_t cLen, uint8_t keyOut[SSF_MLKEM_SHARED_SIZE]);
 ```
 
 Receiver side with the seed: the same result as `Decaps` with the expanded key, without forming
@@ -466,9 +466,9 @@ checked.
 | `seed` | in | `const uint8_t[64]` | Seed from [`SSFMLKEMKeyGen()`](#ssfmlkemkeygen) |
 | `c` | in | `const uint8_t *` | Received ciphertext |
 | `cLen` | in | `size_t` | Length of `c` |
-| `key` | out | `uint8_t[32]` | Shared secret (or the rejection key). Secret. |
+| `keyOut` | out | `uint8_t[32]` | Shared secret (or the rejection key). Secret. |
 
-**Returns:** `true`; `false`, with `key` zeroed, if `cLen` is wrong.
+**Returns:** `true`; `false`, with `keyOut` zeroed, if `cLen` is wrong.
 
 **Example:** see also [A complete exchange](#ex-exchange).
 

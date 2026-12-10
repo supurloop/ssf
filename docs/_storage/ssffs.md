@@ -355,7 +355,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 11–12 KB | — | 0.8–2.5 KB | — |
+| 11.7–12.7 KB | — | 0.8–2.5 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 1 KB here plus its dependencies.

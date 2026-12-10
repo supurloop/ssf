@@ -1,0 +1,33 @@
+# Names exempt from tools/namecheck (wip/naming_plan.txt R1 exemptions: external API or header
+# names; symbols spelled as in the implemented standard). One per line:
+#   name [path-glob ...]  # reason
+# With no glob the name is exempt in every file; '*' as the name exempts every name in the globbed
+# files. Added during the NM-03 module passes, each with its reason; keep entries grouped by module.
+
+# Generated test-vector headers (unittest/tools/gen_*.py): names follow the source vector files
+* unittest/*/cavs_*.h unittest/*/wycheproof_*.h unittest/*/cctv_*.h unittest/*/acvp_*.h  # generated
+* unittest/_codec/ssfpkey_ut_mldsa.h  # generated
+* unittest/_codec/ssfx509_ut_hss.h  # generated
+* unittest/_codec/ssfx509_ut_mldsa.h  # generated
+* unittest/_codec/ssfx509_ut_slhdsa.h  # generated
+* unittest/_crypto/aessiv_oracle.h  # generated
+* unittest/_crypto/hkdf_sha3_kat.h  # generated
+* unittest/_crypto/hmac_sha3_kat.h  # generated
+* unittest/_crypto/ssfcms_ut_hss.h  # generated
+* unittest/_crypto/ssfcms_ut_mldsa.h  # generated
+* unittest/_crypto/ssfcms_ut_slhdsa.h  # generated
+* unittest/_crypto/ssflms_ut_acvp.h  # generated
+* unittest/_crypto/ssflms_ut_oneleaf.h  # generated
+* unittest/_crypto/ssflms_ut_oracle.h  # generated
+* unittest/_crypto/ssflms_ut_rfc8554.h  # generated
+* unittest/_crypto/ssflms_ut_rfc9858.h  # generated
+* unittest/_net/ssftlsc_ut_ecdhemlkem.h  # generated
+* unittest/_net/ssftlsc_ut_mldsa.h  # generated
+* unittest/_net/ssftlsc_ut_x25519mlkem768.h  # generated
+
+# _crypto/ssfx25519: RFC 7748 5 Montgomery ladder variables
+x_1 _crypto/ssfx25519.c  # RFC 7748 5
+x_2 _crypto/ssfx25519.c  # RFC 7748 5
+x_3 _crypto/ssfx25519.c  # RFC 7748 5
+z_2 _crypto/ssfx25519.c  # RFC 7748 5
+z_3 _crypto/ssfx25519.c  # RFC 7748 5

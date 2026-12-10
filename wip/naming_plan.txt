@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). Next: NM-01. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01 done 2026-12-10. Next: NM-02. Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -109,7 +109,7 @@ snake_case count and need an exemption pass before counting.
 NM-00  DONE (08a3e16). claude.ssf amendments for D2, D3, D5 (statics '_',
        UPPER_SNAKE constants, n-for-count, handle definition). Small
        separate commit.
-NM-01  (next) tools/namecheck: ctags extraction of params/locals/fields/statics,
+NM-01  DONE 2026-12-10 (see 6.1). tools/namecheck: ctags extraction of params/locals/fields/statics,
        checks R1-R4, R6 mechanically; R7 reported as candidates (writable
        pointer without Out/InOut, non-asserted pointer without Opt);
        exemption file tools/namecheck/exempt.txt (spec symbols, external
@@ -155,8 +155,9 @@ O4  Two params sharing a base name (keyIn/keyOut style) would give the same
 O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
 
 
-6. NM-01 build notes (ready to start)
--------------------------------------
+6. NM-01 build notes
+--------------------
+  (As planned before the build; 6.1 records what was built and where it differs.)
   Tool     : tools/namecheck/run.sh (sh + awk, like tools/optcheck), driving
              universal-ctags (6.2.1 here; exits 2 with a message if ctags is
              missing or is not universal-ctags). Kinds: z parameter, l local,
@@ -186,3 +187,43 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
   Checks for NM-01 itself: run on the tree; spot-check each rule on a
              hand-made file (one name per rule, plus each exemption kind);
              confirm the summary counts against the spot refresh above.
+
+6.1 NM-01 result (2026-12-10)
+  Built    : tools/namecheck/namecheck.py (Python 3, like tools/linkcheck; not sh + awk:
+             the qualifier parsing and combined suggestions are clumsy in awk) and
+             tools/namecheck/exempt.txt. Universal Ctags required (exit 2 otherwise).
+  Modes    : no args = Phase A; --phase b; MODULE (library file(s) and its unit test);
+             FILE; --candidates; --audit (writes wip/naming_audit.txt for the selection).
+  Output   : one line per name, all its rules and one suggestion that applies every
+             mechanical fix ("R4,R6 cstrDstOutSize -> dstStrSize"); '?' where R2 needs a
+             person. Exit 0 / 1 / 2.
+  Rules as built:
+    R1  leading capital or '_' after the leading underscores; UPPER_SNAKE allowed for
+        const file-scope data. Suggestion keeps acronyms (_ssfSHA2_32IV -> _ssfSHA232IV),
+        lowercases a leading acronym run (_SSFBNModCallCount -> _ssfbnModCallCount).
+    R2  p/pp/sz/u8../i8../b/g_/m_ followed by a capital or '_'; a digit after the prefix
+        is a numbered value, not a prefix (b0, p256, p384Pub, b24out); bLen/pLen/nLen
+        allowed (D3).
+    R3/R6  qualifiers peeled from the end (Str Size Len InOut Out Opt); R6 when a
+        Size/Len follows an Out/InOut/Opt, else R3 on order or repeats.
+    R4  a name starting cstr, or containing CStr (exact case; topicStr and
+        _ssfDecStrSizeLim are not hits). A leading cstr becomes the Str qualifier
+        (cstrDstOut -> dstStrOut).
+    OUT candidate: non-const pointer parameter without Out/InOut, except the first
+        parameter when its type has the module's prefix or it is named ctx/context, and
+        a void * ctx anywhere (D5).
+    OPT candidate: pointer parameter without Opt whose function has no
+        SSF_REQUIRE(name != NULL), or with Opt and such a REQUIRE.
+  Exempt   : '*' as the name exempts every name in the globbed files: the generated
+             test-vector headers (unittest/tools/gen_*.py output; cavs_, wycheproof_,
+             cctv_, acvp_ and 18 named headers). Seeded with ssfx25519 x_1..z_3 (RFC 7748).
+             Spec capitals (x25519 A, AA, DA; ed25519 X, Y, Z, T) are left as findings
+             for the NM-03 module pass to exempt with a reason.
+  Checks   : hand-made file with one name per rule and passing names (ctx, nLimbs, bLen,
+             isOk, resOut, keyOutOpt, blockSize, keyLenOut, const UPPER_SNAKE table): each
+             rule fires on its target only. Error paths: unknown module, bad flag, no
+             ctags, no git: exit 2 with a message. Runs in about 0.3 s.
+  Counts (5e73991 + NM-01): Phase A 216 files, 12166 names, 394 findings, 2006
+             candidates (OUT 1167, OPT 839). Phase B 122 findings after the generated
+             headers. Largest: ssfbn 56, ssfx509 51 (R6 47), ssfstr 30 (R4 29),
+             ssfed25519 34, ssfrs 31, ssfecdsa 28. Worklist: wip/naming_audit.txt.

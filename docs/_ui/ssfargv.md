@@ -99,8 +99,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFArgvInit(cmdLineStr, cmdLineSize, gobj, maxOpts, maxArgs)`](#ssfargvinit) | Parse a command line into a new tree |
-| [`void SSFArgvDeInit(gobj)`](#ssfargvdeinit) | Free the tree |
+| [`bool SSFArgvInit(cmdLineStr, cmdLineStrSize, gobjOut, maxOpts, maxArgs)`](#ssfargvinit) | Parse a command line into a new tree |
+| [`void SSFArgvDeInit(gobjInOut)`](#ssfargvdeinit) | Free the tree |
 
 <a id="definitions"></a>
 
@@ -121,8 +121,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#ssfargv--command-line-argv-parser) [`bool SSFArgvInit()`](#functions)
 
 ```c
-bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, uint8_t maxOpts,
-                 uint8_t maxArgs);
+bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineStrSize, SSFGObj_t **gobjOut,
+                 uint8_t maxOpts, uint8_t maxArgs);
 ```
 
 Parses `cmdLineStr` per the [grammar](#grammar) into a new [tree](#result-tree).
@@ -130,13 +130,13 @@ Parses `cmdLineStr` per the [grammar](#grammar) into a new [tree](#result-tree).
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `cmdLineStr` | in | `const char *` | Command line. Non-`NULL`. |
-| `cmdLineSize` | in | `size_t` | Size of `cmdLineStr`, including the terminator |
-| `gobj` | out | `SSFGObj_t **` | Receives the tree. Non-`NULL`; `*gobj` must be `NULL`. |
+| `cmdLineStrSize` | in | `size_t` | Size of `cmdLineStr`, including the terminator |
+| `gobjOut` | out | `SSFGObj_t **` | Receives the tree. Non-`NULL`; `*gobjOut` must be `NULL`. |
 | `maxOpts` | in | `uint8_t` | Most options allowed; may be `0` |
 | `maxArgs` | in | `uint8_t` | Most positional arguments allowed; may be `0` |
 
 **Returns:** `true` on success; `false` on a grammar error, too many options or arguments, or
-an allocation failure, with `*gobj` left `NULL`.
+an allocation failure, with `*gobjOut` left `NULL`.
 
 <!-- doccheck: body -->
 ```c
@@ -224,14 +224,14 @@ SSFArgvInit("cmd /path/to/file", ...); /* write \/path */
 ### [↑](#ssfargv--command-line-argv-parser) [`void SSFArgvDeInit()`](#functions)
 
 ```c
-void SSFArgvDeInit(SSFGObj_t **gobj);
+void SSFArgvDeInit(SSFGObj_t **gobjInOut);
 ```
 
-Frees a tree from [`SSFArgvInit()`](#ssfargvinit) and sets `*gobj` to `NULL`.
+Frees a tree from [`SSFArgvInit()`](#ssfargvinit) and sets `*gobjInOut` to `NULL`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `gobj` | in-out | `SSFGObj_t **` | Tree from `SSFArgvInit()`. Non-`NULL`, `*gobj` non-`NULL`. |
+| `gobjInOut` | in-out | `SSFGObj_t **` | Tree from `SSFArgvInit()`. Non-`NULL`, `*gobjInOut` non-`NULL`. |
 
 **Returns:** nothing.
 

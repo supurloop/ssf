@@ -138,8 +138,8 @@ static void _SSFCLIWriteCmds(SSFCLIContext_t *context)
 /* --------------------------------------------------------------------------------------------- */
 /* Inits a CLI context.                                                                          */
 /* --------------------------------------------------------------------------------------------- */
-void SSFCLIInit(SSFCLIContext_t *context, uint16_t maxCmds, uint8_t maxCmdHist, uint8_t *cmdHistBuf,
-                size_t cmdHistBufSize, SSFVTEdContext_t *vtEdCtx)
+void SSFCLIInit(SSFCLIContext_t *context, uint16_t maxCmds, uint8_t maxCmdHist,
+                uint8_t *cmdHistBufOpt, size_t cmdHistBufSize, SSFVTEdContext_t *vtEdCtx)
 {
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE(context->magic == 0);
@@ -149,12 +149,12 @@ void SSFCLIInit(SSFCLIContext_t *context, uint16_t maxCmds, uint8_t maxCmdHist, 
     SSF_REQUIRE(SSFVTEdIsInited(vtEdCtx));
     if (maxCmdHist == 0)
     {
-        SSF_REQUIRE(cmdHistBuf == NULL);
+        SSF_REQUIRE(cmdHistBufOpt == NULL);
         SSF_REQUIRE(cmdHistBufSize == 0);
     }
     else
     {
-        SSF_REQUIRE(cmdHistBuf != NULL);
+        SSF_REQUIRE(cmdHistBufOpt != NULL);
         SSF_REQUIRE(cmdHistBufSize >= (vtEdCtx->lineSize * maxCmdHist));
     }
 
@@ -163,7 +163,7 @@ void SSFCLIInit(SSFCLIContext_t *context, uint16_t maxCmds, uint8_t maxCmdHist, 
     context->vtEdCtx = vtEdCtx;
     context->numCmdHist = maxCmdHist;
     context->cmdHistBufSize = cmdHistBufSize;
-    context->cmdHistBuf = cmdHistBuf;
+    context->cmdHistBuf = cmdHistBufOpt;
     if (context->numCmdHist > 0)
     {
         memset(context->cmdHistBuf, 0, context->cmdHistBufSize);
@@ -411,10 +411,10 @@ void SSFCLIProcessChar(SSFCLIContext_t *context, uint8_t inChar)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if option with arg found and strOut, strLen set, else false.                     */
+/* Returns true if option with arg found and strOut, strLenOut set, else false.                  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFCLIGObjGetOptArgStrRef(SSFCStrOut_t optStr, SSFGObj_t *gobjOpts, SSFCStrOut_t *strOut,
-                               size_t *strLen)
+                               size_t *strLenOut)
 {
     SSFGObj_t *gobjParent = NULL;
     SSFGObj_t *gobjArg = NULL;
@@ -423,7 +423,7 @@ bool SSFCLIGObjGetOptArgStrRef(SSFCStrOut_t optStr, SSFGObj_t *gobjOpts, SSFCStr
     SSF_REQUIRE(optStr != NULL);
     SSF_REQUIRE(gobjOpts != NULL);
     SSF_REQUIRE(strOut != NULL);
-    SSF_REQUIRE(strLen != NULL);
+    SSF_REQUIRE(strLenOut != NULL);
 
     memset(path, 0, sizeof(path));
     SSF_GPATH_SET_KEY(path[0], optStr);
@@ -433,7 +433,7 @@ bool SSFCLIGObjGetOptArgStrRef(SSFCStrOut_t optStr, SSFGObj_t *gobjOpts, SSFCStr
     SSF_ASSERT(gobjArg->data != NULL);
     SSF_ASSERT(gobjArg->dataSize > 0);
     *strOut = gobjArg->data;
-    *strLen = gobjArg->dataSize - 1;
+    *strLenOut = gobjArg->dataSize - 1;
     return true;
 }
 
@@ -460,10 +460,10 @@ bool SSFCLIGObjGetIsOpt(SSFCStrOut_t optStr, SSFGObj_t *gobjOpts)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if arg found strOut, strLen set, else false.                                     */
+/* Returns true if arg found strOut, strLenOut set, else false.                                  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFCLIGObjGetArgStrRef(size_t argIndex, SSFGObj_t *gobjArgs, SSFCStrOut_t *strOut,
-                            size_t *strLen)
+                            size_t *strLenOut)
 {
     SSFGObj_t *gobjParent = NULL;
     SSFGObj_t *gobjArg = NULL;
@@ -472,7 +472,7 @@ bool SSFCLIGObjGetArgStrRef(size_t argIndex, SSFGObj_t *gobjArgs, SSFCStrOut_t *
     SSF_REQUIRE(argIndex < SSF_CLI_MAX_ARGS);
     SSF_REQUIRE(gobjArgs != NULL);
     SSF_REQUIRE(strOut != NULL);
-    SSF_REQUIRE(strLen != NULL);
+    SSF_REQUIRE(strLenOut != NULL);
 
     memset(path, 0, sizeof(path));
     SSF_GPATH_SET_INDEX(path[0], &argIndex);
@@ -482,7 +482,7 @@ bool SSFCLIGObjGetArgStrRef(size_t argIndex, SSFGObj_t *gobjArgs, SSFCStrOut_t *
     SSF_ASSERT(gobjArg->data != NULL);
     SSF_ASSERT(gobjArg->dataSize > 0);
     *strOut = gobjArg->data;
-    *strLen = gobjArg->dataSize - 1;
+    *strLenOut = gobjArg->dataSize - 1;
     return true;
 }
 

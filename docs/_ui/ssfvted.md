@@ -117,7 +117,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFVTEdInit(context, lineBuf, lineSize, writeStdoutFn)`](#ssfvtedinit) | Start an editor; prints the prompt |
+| [`void SSFVTEdInit(context, lineStr, lineStrSize, writeStdoutFn)`](#ssfvtedinit) | Start an editor; prints the prompt |
 | [`bool SSFVTEdProcessChar(context, inChar, escOut)`](#ssfvtedprocesschar) | Feed one input byte |
 | [`void SSFVTEdReset(context)`](#ssfvtedreset) | Clear the line; prints the prompt |
 | [`void SSFVTEdDeInit(context)`](#ssfvteddeinit) | Zero a context |
@@ -150,17 +150,17 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#ssfvted--vt100-terminal-line-editor) [`void SSFVTEdInit()`](#functions)
 
 ```c
-void SSFVTEdInit(SSFVTEdContext_t *context, SSFCStrOut_t lineBuf, size_t lineSize,
+void SSFVTEdInit(SSFVTEdContext_t *context, SSFCStrOut_t lineStr, size_t lineStrSize,
                  SSFVTEdWriteStdoutFn_t writeStdoutFn);
 ```
 
-Binds `context` to `lineBuf` and `writeStdoutFn`, clears the line and prints the prompt.
+Binds `context` to `lineStr` and `writeStdoutFn`, clears the line and prints the prompt.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFVTEdContext_t *` | Zeroed context. Non-`NULL`. |
-| `lineBuf` | in-out | `char *` | Line buffer, zeroed by `Init`. Non-`NULL`. |
-| `lineSize` | in | `size_t` | Size of `lineBuf`. `> 0`. |
+| `lineStr` | in-out | `char *` | Line buffer, zeroed by `Init`. Non-`NULL`. |
+| `lineStrSize` | in | `size_t` | Size of `lineStr`. `> 0`. |
 | `writeStdoutFn` | in | [`SSFVTEdWriteStdoutFn_t`](#type-writefn) | Terminal output. Non-`NULL`. |
 
 **Returns:** nothing.
@@ -275,7 +275,7 @@ if (SSFVTEdProcessChar(&ctx, in, &escCode) && escCode == SSF_VTED_ESC_CODE_ENTER
 void SSFVTEdDeInit(SSFVTEdContext_t *context);
 ```
 
-Zeroes the context so it may be passed to `Init` again. `lineBuf` is not touched.
+Zeroes the context so it may be passed to `Init` again. `lineStr` is not touched.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

@@ -70,14 +70,14 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFCLIInit(context, maxCmds, maxCmdHist, cmdHistBuf, cmdHistBufSize, vtEdCtx)`](#ssfcliinit) | Initialize a CLI context |
+| [`void SSFCLIInit(context, maxCmds, maxCmdHist, cmdHistBufOpt, cmdHistBufSize, vtEdCtx)`](#ssfcliinit) | Initialize a CLI context |
 | [`void SSFCLIDeInit(context)`](#ssfclideinit) | Deinitialize a CLI context |
 | [`void SSFCLIInitCmd(context, cmd)`](#ssfcliinitcmd) | Register a command |
 | [`void SSFCLIDeInitCmd(context, cmd)`](#ssfclideinitcmd) | Unregister a command |
 | [`void SSFCLIProcessChar(context, inChar)`](#ssfcliprocesschar) | Process one input byte |
-| [`bool SSFCLIGObjGetOptArgStrRef(optStr, gobjOpts, strOut, strLen)`](#ssfcligobjgetoptargstrref) | Get an option's argument string |
+| [`bool SSFCLIGObjGetOptArgStrRef(optStr, gobjOpts, strOut, strLenOut)`](#ssfcligobjgetoptargstrref) | Get an option's argument string |
 | [`bool SSFCLIGObjGetIsOpt(optStr, gobjOpts)`](#ssfcligobjgetisopt) | Is a value-less option present? |
-| [`bool SSFCLIGObjGetArgStrRef(argIndex, gobjArgs, strOut, strLen)`](#ssfcligobjgetargstrref) | Get a positional argument string |
+| [`bool SSFCLIGObjGetArgStrRef(argIndex, gobjArgs, strOut, strLenOut)`](#ssfcligobjgetargstrref) | Get a positional argument string |
 
 ### Definitions
 
@@ -97,7 +97,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ```c
 void SSFCLIInit(SSFCLIContext_t *context, uint16_t maxCmds, uint8_t maxCmdHist,
-                uint8_t *cmdHistBuf, size_t cmdHistBufSize, SSFVTEdContext_t *vtEdCtx);
+                uint8_t *cmdHistBufOpt, size_t cmdHistBufSize, SSFVTEdContext_t *vtEdCtx);
 ```
 
 Initializes a CLI context over an initialized editor. Zeroes the history buffer.
@@ -107,7 +107,7 @@ Initializes a CLI context over an initialized editor. Zeroes the history buffer.
 | `context` | in-out | [`SSFCLIContext_t *`](#type-context) | Zeroed context. Non-`NULL`. |
 | `maxCmds` | in | `uint16_t` | Most commands, 1..`SSF_CLI_MAX_CMDS` |
 | `maxCmdHist` | in | `uint8_t` | History entries, 0..`SSF_CLI_MAX_CMD_HIST`; `0` disables history. |
-| `cmdHistBuf` | in | `uint8_t *` | History buffer; `NULL` if `maxCmdHist` is `0`. |
+| `cmdHistBufOpt` | in | `uint8_t *` | History buffer; `NULL` if `maxCmdHist` is `0`. |
 | `cmdHistBufSize` | in | `size_t` | `0` if `maxCmdHist` is `0`, else at least `vtEdCtx->lineSize * maxCmdHist` |
 | `vtEdCtx` | in | `SSFVTEdContext_t *` | Editor after [`SSFVTEdInit()`](ssfvted.md#ssfvtedinit). Non-`NULL`. |
 
@@ -266,17 +266,17 @@ while (true)
 
 ```c
 bool SSFCLIGObjGetOptArgStrRef(SSFCStrOut_t optStr, SSFGObj_t *gobjOpts,
-                               SSFCStrOut_t *strOut, size_t *strLen);
+                               SSFCStrOut_t *strOut, size_t *strLenOut);
 ```
 
-Gets the argument of option `optStr`. A value-less option (`//opt`) gives `*strLen` `0`.
+Gets the argument of option `optStr`. A value-less option (`//opt`) gives `*strLenOut` `0`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `optStr` | in | `char *` | Option name. Non-`NULL`. |
 | `gobjOpts` | in | `SSFGObj_t *` | Handler's `gobjOpts`. Non-`NULL`. |
 | `strOut` | out | `char **` | Argument string, valid inside the handler. Non-`NULL`. |
-| `strLen` | out | `size_t *` | Its length. Non-`NULL`. |
+| `strLenOut` | out | `size_t *` | Its length. Non-`NULL`. |
 
 **Returns:** `true` if the option is present.
 
@@ -336,7 +336,7 @@ if (SSFCLIGObjGetIsOpt("verbose", gobjOpts))
 
 ```c
 bool SSFCLIGObjGetArgStrRef(size_t argIndex, SSFGObj_t *gobjArgs,
-                            SSFCStrOut_t *strOut, size_t *strLen);
+                            SSFCStrOut_t *strOut, size_t *strLenOut);
 ```
 
 Gets positional argument `argIndex` (zero-based).
@@ -346,7 +346,7 @@ Gets positional argument `argIndex` (zero-based).
 | `argIndex` | in | `size_t` | Index. `< SSF_CLI_MAX_ARGS`. |
 | `gobjArgs` | in | `SSFGObj_t *` | Handler's `gobjArgs`. Non-`NULL`. |
 | `strOut` | out | `char **` | Argument string, valid inside the handler. Non-`NULL`. |
-| `strLen` | out | `size_t *` | Its length. Non-`NULL`. |
+| `strLenOut` | out | `size_t *` | Its length. Non-`NULL`. |
 
 **Returns:** `true` if the argument exists.
 

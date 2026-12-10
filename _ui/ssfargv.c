@@ -76,17 +76,17 @@
 #define SSF_ARGV_IS_SEP(c) if ((*(c) != ' ') && (*(c) != 0)) goto SSFArgvInitError;
 #define SSF_ARGV_IS_PARSE_DONE(c) \
     if (*(c) == 0) { \
-        retVal = (gobjOptStrTmp == NULL); \
+        retVal = (gobjOptionStrTmp == NULL); \
         if (retVal) goto SSFArgvInitExit; \
         goto SSFArgvInitError; \
     }
 #define SSF_ARGV_OPT_CHAR '/'
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if command line valid and parsed into gobj, else false.                          */
+/* Returns true if command line valid and parsed into gobjOut, else false.                       */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, uint8_t maxOpts,
-                 uint8_t maxArgs)
+bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineStrSize, SSFGObj_t **gobjOut,
+                 uint8_t maxOpts, uint8_t maxArgs)
 {
     bool retVal = false;
     SSFGObj_t *gobjCmd = NULL;
@@ -95,8 +95,8 @@ bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, u
     SSFGObj_t *gobjCmdTmp = NULL;
     SSFGObj_t *gobjOptsTmp = NULL;
     SSFGObj_t *gobjArgsTmp = NULL;
-    SSFGObj_t *gobjOptStr = NULL;
-    SSFGObj_t *gobjOptStrTmp = NULL;
+    SSFGObj_t *gobjOptionStr = NULL;
+    SSFGObj_t *gobjOptionStrTmp = NULL;
     SSFGObj_t *gobjArgStr = NULL;
     SSFCStrOut_t cmdLineCopy = NULL;
     SSFCStrOut_t cursor;
@@ -106,11 +106,11 @@ bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, u
     bool isCursorOnSpace;
 
     SSF_REQUIRE(cmdLineStr != NULL);
-    SSF_REQUIRE(gobj != NULL);
-    SSF_REQUIRE(*gobj == NULL);
+    SSF_REQUIRE(gobjOut != NULL);
+    SSF_REQUIRE(*gobjOut == NULL);
 
     /* Allocate top level ARGV object */
-    if (SSFGObjInit(gobj, SSF_ARGV_ROOT_NUM_CHILDREN) == false) goto SSFArgvInitError;
+    if (SSFGObjInit(gobjOut, SSF_ARGV_ROOT_NUM_CHILDREN) == false) goto SSFArgvInitError;
 
     /* Allocate CMD object */
     if (SSFGObjInit(&gobjCmd, SSF_ARGV_CMD_NUM_CHILDREN) == false) goto SSFArgvInitError;
@@ -122,7 +122,7 @@ bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, u
     if (SSFGObjInit(&gobjArgs, maxArgs) == false) goto SSFArgvInitError;
 
     /* Init root obj */
-    if (SSFGObjSetObject(*gobj) == false) goto SSFArgvInitError;
+    if (SSFGObjSetObject(*gobjOut) == false) goto SSFArgvInitError;
 
     /* Init CMD string */
     if (SSFGObjSetLabel(gobjCmd, SSF_ARGV_CMD_STR) == false) goto SSFArgvInitError;
@@ -137,18 +137,18 @@ bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, u
     if (SSFGObjSetArray(gobjArgs) == false) goto SSFArgvInitError;
 
     /* Insert children into ARGV node */
-    if (SSFGObjInsertChild(*gobj, gobjCmd) == false) goto SSFArgvInitError;
+    if (SSFGObjInsertChild(*gobjOut, gobjCmd) == false) goto SSFArgvInitError;
     gobjCmdTmp = gobjCmd;
     gobjCmd = NULL;
-    if (SSFGObjInsertChild(*gobj, gobjOpts) == false) goto SSFArgvInitError;
+    if (SSFGObjInsertChild(*gobjOut, gobjOpts) == false) goto SSFArgvInitError;
     gobjOptsTmp = gobjOpts;
     gobjOpts = NULL;
-    if (SSFGObjInsertChild(*gobj, gobjArgs) == false) goto SSFArgvInitError;
+    if (SSFGObjInsertChild(*gobjOut, gobjArgs) == false) goto SSFArgvInitError;
     gobjArgsTmp = gobjArgs;
     gobjArgs = NULL;
 
     /* Copy the command line to make */
-    if (SSFStrLen(cmdLineStr, cmdLineSize, &len) == false) goto SSFArgvInitError;
+    if (SSFStrLen(cmdLineStr, cmdLineStrSize, &len) == false) goto SSFArgvInitError;
     cmdLineCopy = SSF_MALLOC(len + 1);
     if (cmdLineCopy == NULL) goto SSFArgvInitError;
     memcpy(cmdLineCopy, cmdLineStr, len + 1);
@@ -185,7 +185,7 @@ bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, u
             bool isOptWithNoArg = (*(cursor + 1) == SSF_ARGV_OPT_CHAR);
 
             /* Missing argument option? */
-            if (gobjOptStrTmp != NULL)  goto SSFArgvInitError;
+            if (gobjOptionStrTmp != NULL)  goto SSFArgvInitError;
 
             /* If option with no arg, advance cursor */
             cursor++;
@@ -201,12 +201,12 @@ bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, u
 
                 isCursorOnSpace = (*cursor == ' ');
                 *cursor = 0;
-                if (SSFGObjInit(&gobjOptStr, 0) == false) goto SSFArgvInitError;
-                if (SSFGObjSetLabel(gobjOptStr, marker) == false) goto SSFArgvInitError;
-                if (SSFGObjSetString(gobjOptStr, "") == false) goto SSFArgvInitError;
-                if (SSFGObjInsertChild(gobjOptsTmp, gobjOptStr) == false) goto SSFArgvInitError;
-                if (isOptWithNoArg == false) gobjOptStrTmp = gobjOptStr;
-                gobjOptStr = NULL;
+                if (SSFGObjInit(&gobjOptionStr, 0) == false) goto SSFArgvInitError;
+                if (SSFGObjSetLabel(gobjOptionStr, marker) == false) goto SSFArgvInitError;
+                if (SSFGObjSetString(gobjOptionStr, "") == false) goto SSFArgvInitError;
+                if (SSFGObjInsertChild(gobjOptsTmp, gobjOptionStr) == false) goto SSFArgvInitError;
+                if (isOptWithNoArg == false) gobjOptionStrTmp = gobjOptionStr;
+                gobjOptionStr = NULL;
                 if (isCursorOnSpace) cursor++;
                 SSF_ARGV_IS_PARSE_DONE(cursor);
             }
@@ -234,11 +234,11 @@ bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, u
                 }
 
                 /* Looking for opt arg? */
-                if (gobjOptStrTmp != NULL)
+                if (gobjOptionStrTmp != NULL)
                 {
                     /* Yes, set opt arg */
-                    if (SSFGObjSetString(gobjOptStrTmp, marker) == false) goto SSFArgvInitError;
-                    gobjOptStrTmp = NULL;
+                    if (SSFGObjSetString(gobjOptionStrTmp, marker) == false) goto SSFArgvInitError;
+                    gobjOptionStrTmp = NULL;
                 }
                 else
                 {
@@ -257,11 +257,11 @@ bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, u
 
 SSFArgvInitError:
     if (gobjArgStr != NULL) SSFGObjDeInit(&gobjArgStr);
-    if (gobjOptStr != NULL) SSFGObjDeInit(&gobjOptStr);
+    if (gobjOptionStr != NULL) SSFGObjDeInit(&gobjOptionStr);
     if (gobjArgs != NULL) SSFGObjDeInit(&gobjArgs);
     if (gobjOpts != NULL) SSFGObjDeInit(&gobjOpts);
     if (gobjCmd != NULL) SSFGObjDeInit(&gobjCmd);
-    if (*gobj != NULL) SSFGObjDeInit(gobj);
+    if (*gobjOut != NULL) SSFGObjDeInit(gobjOut);
 
 SSFArgvInitExit:
     if (cmdLineCopy != NULL)
@@ -275,11 +275,11 @@ SSFArgvInitExit:
 /* --------------------------------------------------------------------------------------------- */
 /* Deinits a gobj allocated by SSFArgvInit().                                                    */
 /* --------------------------------------------------------------------------------------------- */
-void SSFArgvDeInit(SSFGObj_t **gobj)
+void SSFArgvDeInit(SSFGObj_t **gobjInOut)
 {
-    SSF_REQUIRE(gobj != NULL);
-    SSF_REQUIRE(*gobj != NULL);
+    SSF_REQUIRE(gobjInOut != NULL);
+    SSF_REQUIRE(*gobjInOut != NULL);
 
-    SSFGObjDeInit(gobj);
+    SSFGObjDeInit(gobjInOut);
 }
 

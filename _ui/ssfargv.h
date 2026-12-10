@@ -56,9 +56,9 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, uint8_t maxOpts,
-                 uint8_t maxArgs);
-void SSFArgvDeInit(SSFGObj_t **gobj);
+bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineStrSize, SSFGObj_t **gobjOut,
+                 uint8_t maxOpts, uint8_t maxArgs);
+void SSFArgvDeInit(SSFGObj_t **gobjInOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

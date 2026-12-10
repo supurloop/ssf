@@ -87,7 +87,7 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFVTEdInit(SSFVTEdContext_t *context, SSFCStrOut_t lineBuf, size_t lineSize,
+void SSFVTEdInit(SSFVTEdContext_t *context, SSFCStrOut_t lineStr, size_t lineStrSize,
                  SSFVTEdWriteStdoutFn_t writeStdoutFn);
 void SSFVTEdDeInit(SSFVTEdContext_t *context);
 bool SSFVTEdIsInited(SSFVTEdContext_t *context);

@@ -58,27 +58,27 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Module Data                                                                                   */
 /* --------------------------------------------------------------------------------------------- */
-const uint8_t _ssfOutEscLeft[] = { '\x1b', '[', 'D' };
-const uint8_t _ssfOutEscRight[] = { '\x1b', '[', 'C' };
-const uint8_t _ssfOutEscBs[] = { '\x1b', '[', 'P' };
-const uint8_t _ssfOutEscIns[] = { '\x1b', '[', '@' };
-const uint8_t _ssfOutEscClrLine[] = { '\x1b', '[', '2', 'K', '\r'}; /* Resets cursor too */
+const uint8_t _SSFVTEdOutEscLeft[] = { '\x1b', '[', 'D' };
+const uint8_t _SSFVTEdOutEscRight[] = { '\x1b', '[', 'C' };
+const uint8_t _SSFVTEdOutEscBs[] = { '\x1b', '[', 'P' };
+const uint8_t _SSFVTEdOutEscIns[] = { '\x1b', '[', '@' };
+const uint8_t _SSFVTEdOutEscClrLine[] = { '\x1b', '[', '2', 'K', '\r'}; /* Resets cursor too */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Initializes a line editing context.                                                           */
 /* --------------------------------------------------------------------------------------------- */
-void SSFVTEdInit(SSFVTEdContext_t *context, SSFCStrOut_t lineBuf, size_t lineSize,
+void SSFVTEdInit(SSFVTEdContext_t *context, SSFCStrOut_t lineStr, size_t lineStrSize,
                  SSFVTEdWriteStdoutFn_t writeStdoutFn)
 {
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE(context->magic == 0);
-    SSF_REQUIRE(lineBuf != 0);
-    SSF_REQUIRE(lineSize > 0);
+    SSF_REQUIRE(lineStr != 0);
+    SSF_REQUIRE(lineStrSize > 0);
     SSF_REQUIRE(writeStdoutFn != NULL);
 
     memset(context, 0, sizeof(SSFVTEdContext_t));
-    context->line = lineBuf;
-    context->lineSize = lineSize;
+    context->line = lineStr;
+    context->lineSize = lineStrSize;
     context->writeStdoutFn = writeStdoutFn;
     context->magic = SSF_VTED_MAGIC;
     SSFVTEdReset(context);
@@ -114,7 +114,7 @@ static void _SSFVTEdHandleLeft(SSFVTEdContext_t *context)
     if (context->cursor > 0)
     {
         /* Yes, move cursor left */
-        context->writeStdoutFn(_ssfOutEscLeft, sizeof(_ssfOutEscLeft));
+        context->writeStdoutFn(_SSFVTEdOutEscLeft, sizeof(_SSFVTEdOutEscLeft));
         /* Trailing space? */
         if ((context->cursor == context->lineLen) &&
             (context->line[context->cursor - 1] == ' '))
@@ -139,7 +139,7 @@ static void _SSFVTEdHandleRight(SSFVTEdContext_t *context)
     if (context->cursor < (context->lineSize - 1))
     {
         /* Yes, move cursor right */
-        context->writeStdoutFn(_ssfOutEscRight, sizeof(_ssfOutEscRight));
+        context->writeStdoutFn(_SSFVTEdOutEscRight, sizeof(_SSFVTEdOutEscRight));
         /* Need to add a space? */
         if ((context->cursor >= context->lineLen) &&
             (context->line[context->cursor] == 0))
@@ -171,7 +171,7 @@ static void _SSFVTEdHandleBs(SSFVTEdContext_t *context)
                 (context->lineSize - 1) - context->cursor);
         context->lineLen = strlen(context->line);
         context->writeStdoutFn(&bsChar, sizeof(bsChar));
-        context->writeStdoutFn(_ssfOutEscBs, sizeof(_ssfOutEscBs));
+        context->writeStdoutFn(_SSFVTEdOutEscBs, sizeof(_SSFVTEdOutEscBs));
     }
 }
 
@@ -193,7 +193,7 @@ static void _SSFVTEdHandlePrintable(SSFVTEdContext_t *context, uint8_t inChar)
         context->line[context->cursor] = inChar;
         context->cursor++;
         context->lineLen = strlen(context->line);
-        context->writeStdoutFn(_ssfOutEscIns, sizeof(_ssfOutEscIns));
+        context->writeStdoutFn(_SSFVTEdOutEscIns, sizeof(_SSFVTEdOutEscIns));
         context->writeStdoutFn(&inChar, sizeof(inChar));
     }
 }
@@ -361,7 +361,7 @@ void SSFVTEdSet(SSFVTEdContext_t *context, SSFCStrIn_t cmdStr, size_t cmdStrSize
     /* Leave room for the terminator: line holds at most lineSize - 1 chars */
     SSF_REQUIRE(cmdStrSize < context->lineSize);
 
-    context->writeStdoutFn(_ssfOutEscClrLine, sizeof(_ssfOutEscClrLine));
+    context->writeStdoutFn(_SSFVTEdOutEscClrLine, sizeof(_SSFVTEdOutEscClrLine));
     context->writeStdoutFn((const uint8_t *)SSF_VTED_PROMPT_BASE_STR, SSF_VTED_PROMPT_BASE_STR_SIZE);
 
     memcpy(context->line, cmdStr, cmdStrSize);

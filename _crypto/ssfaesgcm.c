@@ -43,14 +43,14 @@
 
 #if SSF_CONFIG_AESGCM_UNIT_TEST == 1
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
-void (*_SSFAESGCMScrubTestHook)(const void *buf, size_t len) = NULL;
+void (*_ssfaesgcmScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_AESGCM_SCRUB_HOOK(b) \
-    do { if (_SSFAESGCMScrubTestHook != NULL) _SSFAESGCMScrubTestHook((b), sizeof(b)); } while (0)
+    do { if (_ssfaesgcmScrubTestHook != NULL) _ssfaesgcmScrubTestHook((b), sizeof(b)); } while (0)
 #define _SSF_AESGCM_SCRUB_HOOK_OBJ(o) \
-    do { if (_SSFAESGCMScrubTestHook != NULL) _SSFAESGCMScrubTestHook(&(o), sizeof(o)); } while (0)
+    do { if (_ssfaesgcmScrubTestHook != NULL) _ssfaesgcmScrubTestHook(&(o), sizeof(o)); } while (0)
 
 /* Test-only count of GHASH key (H) preparations: once per GHASH call */
-uint32_t _SSFAESGCMHPreps = 0u;
+uint32_t _ssfaesgcmHPreps = 0u;
 #define _SSF_AESGCM_COUNT(c) do { (c)++; } while (0)
 #else
 #define _SSF_AESGCM_COUNT(c) do { } while (0)
@@ -76,21 +76,22 @@ typedef char _ssf_aesgcm_sa_u64_is_64_bit[(sizeof(uint64_t) == 8) ? 1 : -1];
 /* --------------------------------------------------------------------------------------------- */
 /* Increments the low 32 bits of the counter block (GCM inc32, NIST SP 800-38D Sec. 6.2).        */
 /* --------------------------------------------------------------------------------------------- */
-static inline void _SSFAESGCMBlockInc32(uint8_t *in)
+static inline void _SSFAESGCMBlockInc32(uint8_t *blockInOut)
 {
     uint32_t x;
 
-    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(blockInOut != NULL);
 
-    x = SSF_GETU32BE(in + 12);
+    x = SSF_GETU32BE(blockInOut + 12);
     x += 1;
-    SSF_PUTU32BE(in + 12, x);
+    SSF_PUTU32BE(blockInOut + 12, x);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* 32-bit carryless multiply over GF(2); writes the 64-bit product into (l, r) low/high halves.  */
+/* 32-bit carryless multiply over GF(2); writes the 64-bit product's low / high halves.         */
 /* --------------------------------------------------------------------------------------------- */
-static inline void _SSFAESGCMCarryless32Mult(uint32_t a, uint32_t b, uint32_t *l, uint32_t *r)
+static inline void _SSFAESGCMCarryless32Mult(uint32_t a, uint32_t b, uint32_t *loOut,
+                                             uint32_t *hiOut)
 {
     uint32_t x[4];
     uint32_t y[4];
@@ -123,14 +124,14 @@ static inline void _SSFAESGCMCarryless32Mult(uint32_t a, uint32_t b, uint32_t *l
 
     res = z[0] ^ z[1] ^ z[2] ^ z[3];
 
-    *l = (uint32_t)res;
-    *r = (uint32_t)(res >> 32);
+    *loOut = (uint32_t)res;
+    *hiOut = (uint32_t)(res >> 32);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Reduces a 256-bit carryless product modulo the GCM polynomial x^128 + x^7 + x^2 + x + 1.      */
 /* --------------------------------------------------------------------------------------------- */
-static inline void _SSFAESGCMCarrylessReduce(uint32_t *in)
+static inline void _SSFAESGCMCarrylessReduce(uint32_t *xInOut)
 {
     uint64_t x0;
     uint64_t x1;
@@ -146,12 +147,12 @@ static inline void _SSFAESGCMCarrylessReduce(uint32_t *in)
     uint64_t g[2];
     uint64_t r[2];
 
-    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(xInOut != NULL);
 
-    x0 = ((uint64_t)in[6] << 32) ^ ((uint64_t)in[7]);
-    x1 = ((uint64_t)in[4] << 32) ^ ((uint64_t)in[5]);
-    x2 = ((uint64_t)in[2] << 32) ^ ((uint64_t)in[3]);
-    x3 = ((uint64_t)in[0] << 32) ^ ((uint64_t)in[1]);
+    x0 = ((uint64_t)xInOut[6] << 32) ^ ((uint64_t)xInOut[7]);
+    x1 = ((uint64_t)xInOut[4] << 32) ^ ((uint64_t)xInOut[5]);
+    x2 = ((uint64_t)xInOut[2] << 32) ^ ((uint64_t)xInOut[3]);
+    x3 = ((uint64_t)xInOut[0] << 32) ^ ((uint64_t)xInOut[1]);
 
     a = x3 >> 63;
     b = x3 >> 62;
@@ -171,10 +172,10 @@ static inline void _SSFAESGCMCarrylessReduce(uint32_t *in)
     r[1] = x3 ^ e[1] ^ f[1] ^ g[1] ^ x1;
 
     /* Explicit LE word layout so the result matches across LE and BE hosts. */
-    in[0] = (uint32_t)(r[0]);
-    in[1] = (uint32_t)(r[0] >> 32);
-    in[2] = (uint32_t)(r[1]);
-    in[3] = (uint32_t)(r[1] >> 32);
+    xInOut[0] = (uint32_t)(r[0]);
+    xInOut[1] = (uint32_t)(r[0] >> 32);
+    xInOut[2] = (uint32_t)(r[1]);
+    xInOut[3] = (uint32_t)(r[1] >> 32);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -217,28 +218,28 @@ typedef struct
     uint32_t res[8];
     uint32_t ac128[4];
     uint32_t bd128[4];
-    uint32_t ab_cd128[4];
+    uint32_t abCd128[4];
 } _SSFAESGCMWork_t;
 
 /* --------------------------------------------------------------------------------------------- */
 /* Prepares H for the multiply: words bit-reversed and Karatsuba operand sums.                   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESGCMPrepH(_SSFAESGCMHKey_t *hk, const uint8_t *h, size_t hLen)
+static void _SSFAESGCMPrepH(_SSFAESGCMHKey_t *hkOut, const uint8_t *h, size_t hLen)
 {
-    SSF_REQUIRE(hk != NULL);
+    SSF_REQUIRE(hkOut != NULL);
     SSF_REQUIRE(h != NULL);
     SSF_REQUIRE(hLen == 16u);
 
-    _SSF_AESGCM_COUNT(_SSFAESGCMHPreps);
-    hk->y[3] = _SSFAESGCMReverseBytes(SSF_GETU32LE(h));
-    hk->y[2] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&h[4]));
-    hk->y[1] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&h[8]));
-    hk->y[0] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&h[12]));
-    hk->y01 = hk->y[0] ^ hk->y[1];
-    hk->y23 = hk->y[2] ^ hk->y[3];
-    hk->y02 = hk->y[0] ^ hk->y[2];
-    hk->y13 = hk->y[1] ^ hk->y[3];
-    hk->y0123 = hk->y01 ^ hk->y23;
+    _SSF_AESGCM_COUNT(_ssfaesgcmHPreps);
+    hkOut->y[3] = _SSFAESGCMReverseBytes(SSF_GETU32LE(h));
+    hkOut->y[2] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&h[4]));
+    hkOut->y[1] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&h[8]));
+    hkOut->y[0] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&h[12]));
+    hkOut->y01 = hkOut->y[0] ^ hkOut->y[1];
+    hkOut->y23 = hkOut->y[2] ^ hkOut->y[3];
+    hkOut->y02 = hkOut->y[0] ^ hkOut->y[2];
+    hkOut->y13 = hkOut->y[1] ^ hkOut->y[3];
+    hkOut->y0123 = hkOut->y01 ^ hkOut->y23;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -248,7 +249,7 @@ static void _SSFAESGCMMulH(_SSFAESGCMWork_t *w, const _SSFAESGCMHKey_t *hk)
 {
     uint32_t ac64[2];
     uint32_t bd64[2];
-    uint32_t ab_cd64[2];
+    uint32_t abCd64[2];
     const uint32_t *x;
 
     /* No argument checks by design: only _SSFAESGCMAbsorb calls this, per block, after checking */
@@ -256,43 +257,43 @@ static void _SSFAESGCMMulH(_SSFAESGCMWork_t *w, const _SSFAESGCMHKey_t *hk)
     x = w->x;
     _SSFAESGCMCarryless32Mult(x[0], hk->y[0], &ac64[1], &ac64[0]);
     _SSFAESGCMCarryless32Mult(x[1], hk->y[1], &bd64[1], &bd64[0]);
-    _SSFAESGCMCarryless32Mult((x[0] ^ x[1]), hk->y01, &ab_cd64[1], &ab_cd64[0]);
-    ab_cd64[0] ^= ac64[0] ^ bd64[0];
-    ab_cd64[1] ^= ac64[1] ^ bd64[1];
+    _SSFAESGCMCarryless32Mult((x[0] ^ x[1]), hk->y01, &abCd64[1], &abCd64[0]);
+    abCd64[0] ^= ac64[0] ^ bd64[0];
+    abCd64[1] ^= ac64[1] ^ bd64[1];
 
     w->ac128[0] = ac64[0];
-    w->ac128[1] = ac64[1] ^ ab_cd64[0];
-    w->ac128[2] = ab_cd64[1] ^ bd64[0];
+    w->ac128[1] = ac64[1] ^ abCd64[0];
+    w->ac128[2] = abCd64[1] ^ bd64[0];
     w->ac128[3] = bd64[1];
 
     _SSFAESGCMCarryless32Mult(x[2], hk->y[2], &ac64[1], &ac64[0]);
     _SSFAESGCMCarryless32Mult(x[3], hk->y[3], &bd64[1], &bd64[0]);
-    _SSFAESGCMCarryless32Mult((x[2] ^ x[3]), hk->y23, &ab_cd64[1], &ab_cd64[0]);
-    ab_cd64[0] ^= ac64[0] ^ bd64[0];
-    ab_cd64[1] ^= ac64[1] ^ bd64[1];
+    _SSFAESGCMCarryless32Mult((x[2] ^ x[3]), hk->y23, &abCd64[1], &abCd64[0]);
+    abCd64[0] ^= ac64[0] ^ bd64[0];
+    abCd64[1] ^= ac64[1] ^ bd64[1];
 
     w->bd128[0] = ac64[0];
-    w->bd128[1] = ac64[1] ^ ab_cd64[0];
-    w->bd128[2] = ab_cd64[1] ^ bd64[0];
+    w->bd128[1] = ac64[1] ^ abCd64[0];
+    w->bd128[2] = abCd64[1] ^ bd64[0];
     w->bd128[3] = bd64[1];
 
     _SSFAESGCMCarryless32Mult((x[0] ^ x[2]), hk->y02, &ac64[1], &ac64[0]);
     _SSFAESGCMCarryless32Mult((x[1] ^ x[3]), hk->y13, &bd64[1], &bd64[0]);
-    _SSFAESGCMCarryless32Mult((x[0] ^ x[1] ^ x[2] ^ x[3]), hk->y0123, &ab_cd64[1], &ab_cd64[0]);
-    ab_cd64[0] ^= ac64[0] ^ bd64[0];
-    ab_cd64[1] ^= ac64[1] ^ bd64[1];
+    _SSFAESGCMCarryless32Mult((x[0] ^ x[1] ^ x[2] ^ x[3]), hk->y0123, &abCd64[1], &abCd64[0]);
+    abCd64[0] ^= ac64[0] ^ bd64[0];
+    abCd64[1] ^= ac64[1] ^ bd64[1];
 
-    w->ab_cd128[0] = ac64[0] ^ w->ac128[0] ^ w->bd128[0];
-    w->ab_cd128[1] = ac64[1] ^ ab_cd64[0] ^ w->ac128[1] ^ w->bd128[1];
-    w->ab_cd128[2] = ab_cd64[1] ^ bd64[0] ^ w->ac128[2] ^ w->bd128[2];
-    w->ab_cd128[3] = bd64[1] ^ w->ac128[3] ^ w->bd128[3];
+    w->abCd128[0] = ac64[0] ^ w->ac128[0] ^ w->bd128[0];
+    w->abCd128[1] = ac64[1] ^ abCd64[0] ^ w->ac128[1] ^ w->bd128[1];
+    w->abCd128[2] = abCd64[1] ^ bd64[0] ^ w->ac128[2] ^ w->bd128[2];
+    w->abCd128[3] = bd64[1] ^ w->ac128[3] ^ w->bd128[3];
 
     w->res[0] = w->ac128[0];
     w->res[1] = w->ac128[1];
-    w->res[2] = w->ac128[2] ^ w->ab_cd128[0];
-    w->res[3] = w->ac128[3] ^ w->ab_cd128[1];
-    w->res[4] = w->ab_cd128[2] ^ w->bd128[0];
-    w->res[5] = w->ab_cd128[3] ^ w->bd128[1];
+    w->res[2] = w->ac128[2] ^ w->abCd128[0];
+    w->res[3] = w->ac128[3] ^ w->abCd128[1];
+    w->res[4] = w->abCd128[2] ^ w->bd128[0];
+    w->res[5] = w->abCd128[3] ^ w->bd128[1];
     w->res[6] = w->bd128[2];
     w->res[7] = w->bd128[3];
 
@@ -302,31 +303,31 @@ static void _SSFAESGCMMulH(_SSFAESGCMWork_t *w, const _SSFAESGCMHKey_t *hk)
 /* --------------------------------------------------------------------------------------------- */
 /* acc = (acc XOR block) * H; acc is the bit-reversed accumulator in multiply word order.        */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESGCMAbsorb(uint32_t *acc, const uint8_t *block, const _SSFAESGCMHKey_t *hk,
+static void _SSFAESGCMAbsorb(uint32_t *accInOut, const uint8_t *block, const _SSFAESGCMHKey_t *hk,
                              _SSFAESGCMWork_t *w)
 {
-    SSF_REQUIRE(acc != NULL);
+    SSF_REQUIRE(accInOut != NULL);
     SSF_REQUIRE(block != NULL);
     SSF_REQUIRE(hk != NULL);
     SSF_REQUIRE(w != NULL);
 
     /* Bit reversal is linear over XOR, so only the incoming block needs reversing */
-    w->x[3] = acc[3] ^ _SSFAESGCMReverseBytes(SSF_GETU32LE(block));
-    w->x[2] = acc[2] ^ _SSFAESGCMReverseBytes(SSF_GETU32LE(&block[4]));
-    w->x[1] = acc[1] ^ _SSFAESGCMReverseBytes(SSF_GETU32LE(&block[8]));
-    w->x[0] = acc[0] ^ _SSFAESGCMReverseBytes(SSF_GETU32LE(&block[12]));
+    w->x[3] = accInOut[3] ^ _SSFAESGCMReverseBytes(SSF_GETU32LE(block));
+    w->x[2] = accInOut[2] ^ _SSFAESGCMReverseBytes(SSF_GETU32LE(&block[4]));
+    w->x[1] = accInOut[1] ^ _SSFAESGCMReverseBytes(SSF_GETU32LE(&block[8]));
+    w->x[0] = accInOut[0] ^ _SSFAESGCMReverseBytes(SSF_GETU32LE(&block[12]));
     _SSFAESGCMMulH(w, hk);
-    acc[3] = w->res[0];
-    acc[2] = w->res[1];
-    acc[1] = w->res[2];
-    acc[0] = w->res[3];
+    accInOut[3] = w->res[0];
+    accInOut[2] = w->res[1];
+    accInOut[1] = w->res[2];
+    accInOut[0] = w->res[3];
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Iterative GHASH update: out := (out XOR each 16-byte block of in) * h, in GF(2^128).          */
+/* Iterative GHASH update: yInOut := (yInOut XOR each 16-byte block of x) * h, in GF(2^128).     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESGCMGHASH(const uint8_t *in, size_t inLen, const uint8_t *h, size_t hLen,
-                            uint8_t *out, size_t outSize)
+static void _SSFAESGCMGHASH(const uint8_t *x, size_t xLen, const uint8_t *h, size_t hLen,
+                            uint8_t *yInOut, size_t ySize)
 {
     uint8_t buf[16];
     _SSFAESGCMHKey_t hk;
@@ -336,46 +337,46 @@ static void _SSFAESGCMGHASH(const uint8_t *in, size_t inLen, const uint8_t *h, s
     size_t iters;
     size_t i;
 
-    /* inLen == 0 is the legitimate empty-AAD / empty-plaintext (auth-only GCM) case. */
-    if (inLen == 0u) return;
+    /* xLen == 0 is the legitimate empty-AAD / empty-plaintext (auth-only GCM) case. */
+    if (xLen == 0u) return;
 
-    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(x != NULL);
     SSF_REQUIRE(h != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(yInOut != NULL);
 
     SSF_REQUIRE(hLen == 16);
-    SSF_REQUIRE(outSize == 16);
+    SSF_REQUIRE(ySize == 16);
 
     /* H and the accumulator enter the multiply's bit-reversed form once for the whole call */
     _SSFAESGCMPrepH(&hk, h, hLen);
-    acc[3] = _SSFAESGCMReverseBytes(SSF_GETU32LE(out));
-    acc[2] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&out[4]));
-    acc[1] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&out[8]));
-    acc[0] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&out[12]));
+    acc[3] = _SSFAESGCMReverseBytes(SSF_GETU32LE(yInOut));
+    acc[2] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&yInOut[4]));
+    acc[1] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&yInOut[8]));
+    acc[0] = _SSFAESGCMReverseBytes(SSF_GETU32LE(&yInOut[12]));
 
     pos = 0u;
-    iters = inLen >> 4;
+    iters = xLen >> 4;
     for (i = 0; i < iters; i++)
     {
-        _SSFAESGCMAbsorb(acc, &in[pos], &hk, &w);
+        _SSFAESGCMAbsorb(acc, &x[pos], &hk, &w);
         pos += 16u;
     }
 
     /* Is there a partial trailing block? */
     memset(buf, 0, sizeof(buf));
-    if (pos < inLen)
+    if (pos < xLen)
     {
         /* Yes, zero-pad it to 16 bytes and absorb. */
-        SSF_ASSERT((inLen - pos) <= sizeof(buf));
-        memcpy(buf, &in[pos], inLen - pos);
+        SSF_ASSERT((xLen - pos) <= sizeof(buf));
+        memcpy(buf, &x[pos], xLen - pos);
         _SSFAESGCMAbsorb(acc, buf, &hk, &w);
     }
 
     /* Symmetric inverse of the SSF_GETU32LE reads above (host-endian-safe). */
-    SSF_PUTU32LE(&out[0],  _SSFAESGCMReverseBytes(acc[3]));
-    SSF_PUTU32LE(&out[4],  _SSFAESGCMReverseBytes(acc[2]));
-    SSF_PUTU32LE(&out[8],  _SSFAESGCMReverseBytes(acc[1]));
-    SSF_PUTU32LE(&out[12], _SSFAESGCMReverseBytes(acc[0]));
+    SSF_PUTU32LE(&yInOut[0],  _SSFAESGCMReverseBytes(acc[3]));
+    SSF_PUTU32LE(&yInOut[4],  _SSFAESGCMReverseBytes(acc[2]));
+    SSF_PUTU32LE(&yInOut[8],  _SSFAESGCMReverseBytes(acc[1]));
+    SSF_PUTU32LE(&yInOut[12], _SSFAESGCMReverseBytes(acc[0]));
 
     /* Every block's intermediates, H and the accumulator are key / data derived: wipe once */
     SSFCryptSecureZero(&w, sizeof(w));
@@ -389,53 +390,53 @@ static void _SSFAESGCMGHASH(const uint8_t *in, size_t inLen, const uint8_t *h, s
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* GCTR mode: XORs in into out using AES-CTR keystream starting from initial counter block icb.  */
+/* GCTR mode: XORs x into yOut using AES-CTR keystream starting from initial counter block icb.  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESGCMGCTR(const uint8_t *in, size_t inLen, const SSFAESKeySchedule_t *ks,
-                           const uint8_t *icb, size_t icbLen, uint8_t *out, size_t outSize)
+static void _SSFAESGCMGCTR(const uint8_t *x, size_t xLen, const SSFAESKeySchedule_t *ks,
+                           const uint8_t *icb, size_t icbLen, uint8_t *yOut, size_t ySize)
 {
     uint8_t cb[16];
     uint8_t buf[16];
     size_t i;
     size_t n;
 
-    SSF_REQUIRE(in != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(x != NULL);
+    SSF_REQUIRE(yOut != NULL);
     SSF_REQUIRE(ks != NULL);
     SSF_REQUIRE(icb != NULL);
     SSF_REQUIRE(icbLen == 16);
-    SSF_REQUIRE(inLen > 0u);
-    SSF_REQUIRE(inLen <= outSize);
+    SSF_REQUIRE(xLen > 0u);
+    SSF_REQUIRE(xLen <= ySize);
 
     memcpy(cb, icb, sizeof(cb));
 
-    /* Are in and out different buffers? (memcpy with in == out is UB, C11 7.24.2.1) */
-    if (in != out)
+    /* Are x and yOut different buffers? (memcpy with x == yOut is UB, C11 7.24.2.1) */
+    if (x != yOut)
     {
-        /* Yes, copy the input to the output; the keystream is XORed into out below. */
-        memcpy(out, in, inLen);
+        /* Yes, copy the input to the output; the keystream is XORed into yOut below. */
+        memcpy(yOut, x, xLen);
     }
-    /* No, in place; out already holds the input. */
+    /* No, in place; yOut already holds the input. */
 
-    n = inLen & (~(size_t)0xFu);
+    n = xLen & (~(size_t)0xFu);
     /* Per-block encrypts skip the argument checks: ks was built by the caller, cb and buf are */
     /* 16-byte locals. See wip/dbc_hot_audit.txt item C before adding any back. */
     for (i = 0; i < n; i += 16u)
     {
         _SSFAESKSBlockEncryptNoCheck(ks, cb, buf);
-        BLOCK_XOR(&out[i], buf);
+        BLOCK_XOR(&yOut[i], buf);
         _SSFAESGCMBlockInc32(cb);
     }
 
     /* Is there a partial trailing block? */
-    if (i < inLen)
+    if (i < xLen)
     {
         /* Yes, encrypt one more keystream block and XOR only the leftover bytes. */
         _SSFAESKSBlockEncryptNoCheck(ks, cb, buf);
 
-        for (i = 0; i < (inLen & (size_t)0xFu); i++)
+        for (i = 0; i < (xLen & (size_t)0xFu); i++)
         {
-            out[n + i] ^= buf[i];
+            yOut[n + i] ^= buf[i];
         }
     }
     SSFCryptSecureZero(buf, sizeof(buf));
@@ -447,7 +448,7 @@ static void _SSFAESGCMGCTR(const uint8_t *in, size_t inLen, const SSFAESKeySched
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESGCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t ivLen,
                       const uint8_t *auth, size_t authLen, const uint8_t *key, size_t keyLen,
-                      uint8_t *tag, size_t tagSize, uint8_t *ct, size_t ctSize)
+                      uint8_t *tagOut, size_t tagSize, uint8_t *ctOut, size_t ctSize)
 {
     uint8_t h[16] = {0};
     uint8_t s[16] = {0};
@@ -459,9 +460,9 @@ void SSFAESGCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t
 
     SSF_REQUIRE(iv != NULL);
     SSF_REQUIRE(key != NULL);
-    SSF_REQUIRE(tag != NULL);
+    SSF_REQUIRE(tagOut != NULL);
     SSF_REQUIRE((pt != NULL) || (ptLen == 0u));
-    SSF_REQUIRE((ct != NULL) || (ptLen == 0u));
+    SSF_REQUIRE((ctOut != NULL) || (ptLen == 0u));
     SSF_REQUIRE((auth != NULL) || (authLen == 0u));
     SSF_REQUIRE(ptLen < ((uint32_t)512u * 1024u * 1024u));
     SSF_REQUIRE(ptLen <= ctSize);
@@ -496,7 +497,7 @@ void SSFAESGCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t
     if (ptLen > 0u)
     {
         /* Yes, encrypt under counter J_1. */
-        _SSFAESGCMGCTR(pt, ptLen, &ks, j1, sizeof(j1), ct, ptLen);
+        _SSFAESGCMGCTR(pt, ptLen, &ks, j1, sizeof(j1), ctOut, ptLen);
     }
 
     t = ((uint64_t)authLen) << 3;
@@ -505,12 +506,12 @@ void SSFAESGCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t
     SSF_PUTU64BE(&buf[8], t);
 
     _SSFAESGCMGHASH(auth, authLen, h, sizeof(h), s, sizeof(s));
-    _SSFAESGCMGHASH(ct, ptLen, h, sizeof(h), s, sizeof(s));
+    _SSFAESGCMGHASH(ctOut, ptLen, h, sizeof(h), s, sizeof(s));
     _SSFAESGCMGHASH(buf, sizeof(buf), h, sizeof(h), s, sizeof(s));
 
     _SSFAESGCMGCTR(s, sizeof(s), &ks, j0, sizeof(j0), s, sizeof(s));
 
-    memcpy(tag, s, tagSize);
+    memcpy(tagOut, s, tagSize);
     SSFAESKeyScheduleDeInit(&ks);
     SSFCryptSecureZero(h, sizeof(h));
     _SSF_AESGCM_SCRUB_HOOK(h);
@@ -523,7 +524,7 @@ void SSFAESGCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t
 /* --------------------------------------------------------------------------------------------- */
 bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t ivLen,
                       const uint8_t *auth, size_t authLen, const uint8_t *key, size_t keyLen,
-                      const uint8_t *tag, size_t tagLen, uint8_t *pt, size_t ptSize)
+                      const uint8_t *tag, size_t tagLen, uint8_t *ptOut, size_t ptSize)
 {
     uint8_t h[16] = { 0 };
     uint8_t s[16] = { 0 };
@@ -537,7 +538,7 @@ bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE(tag != NULL);
     SSF_REQUIRE((ct != NULL) || (ctLen == 0u));
-    SSF_REQUIRE((pt != NULL) || (ctLen == 0u));
+    SSF_REQUIRE((ptOut != NULL) || (ctLen == 0u));
     SSF_REQUIRE((auth != NULL) || (authLen == 0u));
 
     SSF_REQUIRE(ctLen < ((uint32_t)512u * 1024u * 1024u));
@@ -586,7 +587,7 @@ bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t
     {
         /* Yes, authentication failed; zero the plaintext. */
         SSFAESKeyScheduleDeInit(&ks);
-        if (ctLen > 0u) memset(pt, 0, ctLen);
+        if (ctLen > 0u) memset(ptOut, 0, ctLen);
         SSFCryptSecureZero(h, sizeof(h));
         _SSF_AESGCM_SCRUB_HOOK(h);
         SSFCryptSecureZero(s, sizeof(s));
@@ -600,7 +601,7 @@ bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t
     if (ctLen > 0u)
     {
         /* Yes, decrypt under counter J_1. */
-        _SSFAESGCMGCTR(ct, ctLen, &ks, j1, sizeof(j1), pt, ptSize);
+        _SSFAESGCMGCTR(ct, ctLen, &ks, j1, sizeof(j1), ptOut, ptSize);
     }
 
     SSFAESKeyScheduleDeInit(&ks);

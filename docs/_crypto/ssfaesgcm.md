@@ -58,8 +58,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFAESGCMEncrypt(pt, ptLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagSize, ct, ctSize)`](#ssfaesgcmencrypt) | Encrypt and tag |
-| [`bool SSFAESGCMDecrypt(ct, ctLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagLen, pt, ptSize)`](#ssfaesgcmdecrypt) | Verify tag and decrypt |
+| [`void SSFAESGCMEncrypt(pt, ptLen, iv, ivLen, auth, authLen, key, keyLen, tagOut, tagSize, ctOut, ctSize)`](#ssfaesgcmencrypt) | Encrypt and tag |
+| [`bool SSFAESGCMDecrypt(ct, ctLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagLen, ptOut, ptSize)`](#ssfaesgcmdecrypt) | Verify tag and decrypt |
 
 <a id="function-reference"></a>
 
@@ -72,11 +72,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ```c
 void SSFAESGCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t ivLen,
                       const uint8_t *auth, size_t authLen, const uint8_t *key, size_t keyLen,
-                      uint8_t *tag, size_t tagSize, uint8_t *ct, size_t ctSize);
+                      uint8_t *tagOut, size_t tagSize, uint8_t *ctOut, size_t ctSize);
 ```
 
-Encrypts `ptLen` bytes of `pt` into `ct` and writes a `tagSize`-byte tag over the AAD and
-ciphertext. With `ptLen` `0`, `pt` and `ct` may be `NULL` and only the tag is computed.
+Encrypts `ptLen` bytes of `pt` into `ctOut` and writes a `tagSize`-byte tag over the AAD and
+ciphertext. With `ptLen` `0`, `pt` and `ctOut` may be `NULL` and only the tag is computed.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -88,10 +88,10 @@ ciphertext. With `ptLen` `0`, `pt` and `ct` may be `NULL` and only the tag is co
 | `authLen` | in | `size_t` | AAD length |
 | `key` | in | `const uint8_t *` | AES key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | `16`, `24` or `32` |
-| `tag` | out | `uint8_t *` | Tag. Non-`NULL`. |
+| `tagOut` | out | `uint8_t *` | Tag. Non-`NULL`. |
 | `tagSize` | in | `size_t` | Tag length: `4`, `8` or `12`–`16` |
-| `ct` | out | `uint8_t *` | Ciphertext. May be `NULL` if `ptLen` is `0`. |
-| `ctSize` | in | `size_t` | Size of `ct`, `≥ ptLen` |
+| `ctOut` | out | `uint8_t *` | Ciphertext. May be `NULL` if `ptLen` is `0`. |
+| `ctSize` | in | `size_t` | Size of `ctOut`, `≥ ptLen` |
 
 **Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
 
@@ -139,10 +139,10 @@ SSFAESGCMEncrypt(pt, sizeof(pt), iv, sizeof(iv), auth, sizeof(auth),
 ```c
 bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t ivLen,
                       const uint8_t *auth, size_t authLen, const uint8_t *key, size_t keyLen,
-                      const uint8_t *tag, size_t tagLen, uint8_t *pt, size_t ptSize);
+                      const uint8_t *tag, size_t tagLen, uint8_t *ptOut, size_t ptSize);
 ```
 
-Verifies `tag` over the AAD and ciphertext, then decrypts `ct` into `pt`. Every input must match
+Verifies `tag` over the AAD and ciphertext, then decrypts `ct` into `ptOut`. Every input must match
 the encryption.
 
 | Parameter | Direction | Type | Description |
@@ -157,8 +157,8 @@ the encryption.
 | `keyLen` | in | `size_t` | `16`, `24` or `32` |
 | `tag` | in | `const uint8_t *` | Tag. Non-`NULL`. |
 | `tagLen` | in | `size_t` | Tag length: `4`, `8` or `12`–`16` |
-| `pt` | out | `uint8_t *` | Plaintext; zeroed on failure. May be `NULL` if `ctLen` is `0`. |
-| `ptSize` | in | `size_t` | Size of `pt`, `≥ ctLen` |
+| `ptOut` | out | `uint8_t *` | Plaintext; zeroed on failure. May be `NULL` if `ctLen` is `0`. |
+| `ptSize` | in | `size_t` | Size of `ptOut`, `≥ ctLen` |
 
 **Returns:** `true` if the tag verifies; `false` if not. Invalid arguments trap via
 `SSF_REQUIRE`.

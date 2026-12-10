@@ -31353,7 +31353,7 @@ void SSFAESGCMUnitTest(void)
         uint32_t calls;
 
         memset(wPt, 0x88, sizeof(wPt));
-        _SSFAESGCMScrubTestHook = _ScrubCheck;
+        _ssfaesgcmScrubTestHook = _ScrubCheck;
         SSFAESGCMEncrypt(wPt, sizeof(wPt), iv, sizeof(iv), NULL, 0, key, sizeof(key), wTag,
                          sizeof(wTag), wCt, sizeof(wCt));
         calls = _scrubCalls;
@@ -31365,7 +31365,7 @@ void SSFAESGCMUnitTest(void)
         wTag[0] ^= 1u;
         SSF_ASSERT(SSFAESGCMDecrypt(wCt, sizeof(wCt), iv, sizeof(iv), NULL, 0, key, sizeof(key),
                                     wTag, sizeof(wTag), out, sizeof(out)) == false);
-        _SSFAESGCMScrubTestHook = NULL;
+        _ssfaesgcmScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls > calls);
         SSF_ASSERT(_scrubDirty == 0u);
     }
@@ -31382,18 +31382,18 @@ void SSFAESGCMUnitTest(void)
         memset(aad, 0x3C, sizeof(aad));
         _scrubCalls = 0u;
         _scrubDirty = 0u;
-        _SSFAESGCMScrubTestHook = _ScrubCheck;
-        _SSFAESGCMHPreps = 0u;
+        _ssfaesgcmScrubTestHook = _ScrubCheck;
+        _ssfaesgcmHPreps = 0u;
         SSFAESGCMEncrypt(NULL, 0, iv, sizeof(iv), aad, 16u, key, sizeof(key), hTag, sizeof(hTag),
                          NULL, 0);
-        preps1 = _SSFAESGCMHPreps;
+        preps1 = _ssfaesgcmHPreps;
         wipes1 = _scrubCalls;
         _scrubCalls = 0u;
-        _SSFAESGCMHPreps = 0u;
+        _ssfaesgcmHPreps = 0u;
         SSFAESGCMEncrypt(NULL, 0, iv, sizeof(iv), aad, sizeof(aad), key, sizeof(key), hTag,
                          sizeof(hTag), NULL, 0);
-        _SSFAESGCMScrubTestHook = NULL;
-        SSF_ASSERT(_SSFAESGCMHPreps == preps1);
+        _ssfaesgcmScrubTestHook = NULL;
+        SSF_ASSERT(_ssfaesgcmHPreps == preps1);
         SSF_ASSERT(_scrubCalls == wipes1);
         SSF_ASSERT(_scrubDirty == 0u);
     }

@@ -48,11 +48,11 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESGCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t ivLen,
                       const uint8_t *auth, size_t authLen, const uint8_t *key, size_t keyLen,
-                      uint8_t *tag, size_t tagSize, uint8_t *ct, size_t ctSize);
+                      uint8_t *tagOut, size_t tagSize, uint8_t *ctOut, size_t ctSize);
 
 bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t ivLen,
                       const uint8_t *auth, size_t authLen, const uint8_t *key, size_t keyLen,
-                      const uint8_t *tag, size_t tagLen, uint8_t *pt, size_t ptSize);
+                      const uint8_t *tag, size_t tagLen, uint8_t *ptOut, size_t ptSize);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
@@ -61,10 +61,10 @@ bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t
 void SSFAESGCMUnitTest(void);
 
 /* Test-only hook fired after each secret local is wiped. */
-extern void (*_SSFAESGCMScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfaesgcmScrubTestHook)(const void *buf, size_t len);
 
 /* Test-only count of GHASH key (H) preparations: once per GHASH call */
-extern uint32_t _SSFAESGCMHPreps;
+extern uint32_t _ssfaesgcmHPreps;
 #endif /* SSF_CONFIG_AESGCM_UNIT_TEST */
 
 #ifdef __cplusplus

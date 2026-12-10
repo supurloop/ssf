@@ -69,10 +69,10 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 /* External interface: key generation                                                            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFECDSAKeyGen(SSFECCurve_t curve, uint8_t *privKey, size_t privKeySize, uint8_t *pubKey,
-                    size_t pubKeySize, size_t *pubKeyLen);
+bool SSFECDSAKeyGen(SSFECCurve_t curve, uint8_t *privKeyOut, size_t privKeySize,
+                    uint8_t *pubKeyOut, size_t pubKeySize, size_t *pubKeyLenOut);
 bool SSFECDSAPubKeyFromPrivKey(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
-                               uint8_t *pubKey, size_t pubKeySize, size_t *pubKeyLen);
+                               uint8_t *pubKeyOut, size_t pubKeySize, size_t *pubKeyLenOut);
 bool SSFECDSAPubKeyIsValid(SSFECCurve_t curve, const uint8_t *pubKey, size_t pubKeyLen);
 
 /* --------------------------------------------------------------------------------------------- */
@@ -80,8 +80,8 @@ bool SSFECDSAPubKeyIsValid(SSFECCurve_t curve, const uint8_t *pubKey, size_t pub
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_ECDSA_CONFIG_ENABLE_SIGN == 1
 bool SSFECDSASign(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
-                  const uint8_t *hash, size_t hashLen, uint8_t *sig, size_t sigSize,
-                  size_t *sigLen);
+                  const uint8_t *hash, size_t hashLen, uint8_t *sigOut, size_t sigSize,
+                  size_t *sigLenOut);
 #endif /* SSF_ECDSA_CONFIG_ENABLE_SIGN */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -94,8 +94,8 @@ bool SSFECDSAVerify(SSFECCurve_t curve, const uint8_t *pubKey, size_t pubKeyLen,
 /* External interface: ECDH key agreement                                                        */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFECDHComputeSecret(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
-                          const uint8_t *peerPubKey, size_t peerPubKeyLen, uint8_t *secret,
-                          size_t secretSize, size_t *secretLen);
+                          const uint8_t *peerPubKey, size_t peerPubKeyLen, uint8_t *secretOut,
+                          size_t secretSize, size_t *secretLenOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
@@ -107,35 +107,35 @@ bool _SSFECDSAVerifyCheckRForTest(SSFECCurve_t curve, const SSFECPoint_t *R, con
 void _SSFECDSABits2IntForTest(const SSFECCurveParams_t *c, const uint8_t *hash, size_t hashLen);
 
 /* Test-only exit hooks fired AFTER zeroization, BEFORE return; NULL in production. */
-extern void (*_SSFECDSASignTestExitHook)(void *ctx,
+extern void (*_ssfecdsaSignTestExitHook)(void *ctx,
                                          const SSFBN_t *d, const SSFBN_t *k, const SSFBN_t *e,
                                          const SSFBN_t *kInv, const SSFBN_t *tmp,
                                          const SSFECPoint_t *R,
                                          const SSFBN_t *Rx, const SSFBN_t *Ry);
-extern void *_SSFECDSASignTestExitHookCtx;
+extern void *_ssfecdsaSignTestExitHookCtx;
 
-extern void (*_SSFECDSAECDHTestExitHook)(void *ctx,
+extern void (*_ssfecdsaECDHTestExitHook)(void *ctx,
                                          const SSFBN_t *d,
                                          const SSFECPoint_t *S,
                                          const SSFBN_t *Sx, const SSFBN_t *Sy);
-extern void *_SSFECDSAECDHTestExitHookCtx;
+extern void *_ssfecdsaECDHTestExitHookCtx;
 
-extern void (*_SSFECDSAKeyGenTestExitHook)(void *ctx,
+extern void (*_ssfecdsaKeyGenTestExitHook)(void *ctx,
                                            const SSFBN_t *d,
                                            const SSFECPoint_t *Q,
                                            const uint8_t *entropy, size_t entropyLen);
-extern void *_SSFECDSAKeyGenTestExitHookCtx;
+extern void *_ssfecdsaKeyGenTestExitHookCtx;
 
-extern void (*_SSFECDSAPubKeyTestExitHook)(void *ctx,
+extern void (*_ssfecdsaPubKeyTestExitHook)(void *ctx,
                                            const SSFBN_t *d,
                                            const SSFECPoint_t *Q);
-extern void *_SSFECDSAPubKeyTestExitHookCtx;
+extern void *_ssfecdsaPubKeyTestExitHookCtx;
 
 /* Test-only fault injection: Sign treats its first N attempts as r == 0. */
-extern uint8_t _SSFECDSASignTestForcedRetries;
+extern uint8_t _ssfecdsaSignTestForcedRetries;
 
 /* Test-only fault injection: 1 flips r, 2 flips d, 3 flips e before s. */
-extern uint8_t _SSFECDSASignTestFault;
+extern uint8_t _ssfecdsaSignTestFault;
 #endif /* SSF_CONFIG_ECDSA_UNIT_TEST */
 
 #ifdef __cplusplus

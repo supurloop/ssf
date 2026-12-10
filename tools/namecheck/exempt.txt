@@ -33,6 +33,15 @@ bEnd _crypto/ssfbn.c  # end of operand b (D3)
 bLtM _crypto/ssfbn.c  # b < m for operand b (D3)
 bInOut _crypto/ssfbn.c  # operand b, written (SSFBNCondSwap) (D3)
 
+# _crypto/ssfecdsa: RFC 6979 3.2 HMAC-DRBG state V / K / T; FIPS 186-5 6.4 points Q / R
+V _crypto/ssfecdsa.c  # RFC 6979 3.2
+K _crypto/ssfecdsa.c  # RFC 6979 3.2
+T _crypto/ssfecdsa.c  # RFC 6979 3.2
+Q _crypto/ssfecdsa.c  # FIPS 186-5 6.4 public key
+QOut _crypto/ssfecdsa.c  # FIPS 186-5 Q, written
+R _crypto/ssfecdsa.c  # FIPS 186-5 6.4.2 R
+ROut _crypto/ssfecdsa.c  # FIPS 186-5 R, written
+
 # _crypto/ssfed25519: RFC 8032 notation (5.1.4 point formulas, 5.1.6 / 5.1.7 A, R, Q);
 # bBit / bInOut are operand b (D3)
 X _crypto/ssfed25519.c  # RFC 8032 5.1.4 extended coordinates

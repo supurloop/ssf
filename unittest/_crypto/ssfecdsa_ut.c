@@ -607,12 +607,12 @@ static void _ECDSAUTPubKeyAudit(SSFECCurve_t curve, const uint8_t *privKey, size
     SSF_REQUIRE(caseStr != NULL);
 
     memset(pubKey, 0xEE, sizeof(pubKey));
-    _SSFECDSAPubKeyTestExitHookCtx = &audit;
-    _SSFECDSAPubKeyTestExitHook = _ECDSAUTPubKeyHook;
+    _ssfecdsaPubKeyTestExitHookCtx = &audit;
+    _ssfecdsaPubKeyTestExitHook = _ECDSAUTPubKeyHook;
     SSF_ASSERT(SSFECDSAPubKeyFromPrivKey(curve, privKey, privKeyLen, pubKey, sizeof(pubKey),
                                          &pubKeyLen) == expectOk);
-    _SSFECDSAPubKeyTestExitHook = NULL;
-    _SSFECDSAPubKeyTestExitHookCtx = NULL;
+    _ssfecdsaPubKeyTestExitHook = NULL;
+    _ssfecdsaPubKeyTestExitHookCtx = NULL;
 
     SSF_ASSERT(audit.sawHook == true);
     if (audit.nonZero)
@@ -807,12 +807,12 @@ void SSFECDSAUnitTest(void)
 
         SSFSHA256((const uint8_t *)"audit-sign-success", 18, hash, sizeof(hash));
 
-        _SSFECDSASignTestExitHookCtx = &audit;
-        _SSFECDSASignTestExitHook = _ECDSAUTSignHook;
+        _ssfecdsaSignTestExitHookCtx = &audit;
+        _ssfecdsaSignTestExitHook = _ECDSAUTSignHook;
         SSF_ASSERT(SSFECDSASign(SSF_EC_CURVE_P256, privKey, sizeof(privKey),
                    hash, sizeof(hash), sig, sizeof(sig), &sigLen) == true);
-        _SSFECDSASignTestExitHook = NULL;
-        _SSFECDSASignTestExitHookCtx = NULL;
+        _ssfecdsaSignTestExitHook = NULL;
+        _ssfecdsaSignTestExitHookCtx = NULL;
 
         SSF_ASSERT(audit.sawHook == true);
         if (audit.nonZero)
@@ -836,12 +836,12 @@ void SSFECDSAUnitTest(void)
         SSFBNToBytes(&c->n, badPrivKey, sizeof(badPrivKey));
         SSFSHA256((const uint8_t *)"audit-sign-fail", 15, hash, sizeof(hash));
 
-        _SSFECDSASignTestExitHookCtx = &audit;
-        _SSFECDSASignTestExitHook = _ECDSAUTSignHook;
+        _ssfecdsaSignTestExitHookCtx = &audit;
+        _ssfecdsaSignTestExitHook = _ECDSAUTSignHook;
         SSF_ASSERT(SSFECDSASign(SSF_EC_CURVE_P256, badPrivKey, sizeof(badPrivKey),
                    hash, sizeof(hash), sig, sizeof(sig), &sigLen) == false);
-        _SSFECDSASignTestExitHook = NULL;
-        _SSFECDSASignTestExitHookCtx = NULL;
+        _ssfecdsaSignTestExitHook = NULL;
+        _ssfecdsaSignTestExitHookCtx = NULL;
 
         SSF_ASSERT(audit.sawHook == true);
         if (audit.nonZero)
@@ -869,12 +869,12 @@ void SSFECDSAUnitTest(void)
         SSF_ASSERT(SSFECDSAKeyGen(SSF_EC_CURVE_P256,
                    privB, sizeof(privB), pubB, sizeof(pubB), &pubBLen) == true);
 
-        _SSFECDSAECDHTestExitHookCtx = &audit;
-        _SSFECDSAECDHTestExitHook = _ECDSAUTECDHHook;
+        _ssfecdsaECDHTestExitHookCtx = &audit;
+        _ssfecdsaECDHTestExitHook = _ECDSAUTECDHHook;
         SSF_ASSERT(SSFECDHComputeSecret(SSF_EC_CURVE_P256, privA, 32u, pubB, pubBLen,
                    shared, sizeof(shared), &sharedLen) == true);
-        _SSFECDSAECDHTestExitHook = NULL;
-        _SSFECDSAECDHTestExitHookCtx = NULL;
+        _ssfecdsaECDHTestExitHook = NULL;
+        _ssfecdsaECDHTestExitHookCtx = NULL;
 
         SSF_ASSERT(audit.sawHook == true);
         if (audit.nonZero)
@@ -901,12 +901,12 @@ void SSFECDSAUnitTest(void)
         memset(badPub, 0, sizeof(badPub));
         badPub[0] = 0x04u; /* Identity-shaped -- rejected by SSFECPointDecode */
 
-        _SSFECDSAECDHTestExitHookCtx = &audit;
-        _SSFECDSAECDHTestExitHook = _ECDSAUTECDHHook;
+        _ssfecdsaECDHTestExitHookCtx = &audit;
+        _ssfecdsaECDHTestExitHook = _ECDSAUTECDHHook;
         SSF_ASSERT(SSFECDHComputeSecret(SSF_EC_CURVE_P256, privKey, 32u, badPub, sizeof(badPub),
                    shared, sizeof(shared), &sharedLen) == false);
-        _SSFECDSAECDHTestExitHook = NULL;
-        _SSFECDSAECDHTestExitHookCtx = NULL;
+        _ssfecdsaECDHTestExitHook = NULL;
+        _ssfecdsaECDHTestExitHookCtx = NULL;
 
         SSF_ASSERT(audit.sawHook == true);
         if (audit.nonZero)
@@ -924,13 +924,13 @@ void SSFECDSAUnitTest(void)
         size_t pubKeyLen;
         _SSFECDSAZeroAudit_t audit = { false, false, NULL };
 
-        _SSFECDSAKeyGenTestExitHookCtx = &audit;
-        _SSFECDSAKeyGenTestExitHook = _ECDSAUTKeyGenHook;
+        _ssfecdsaKeyGenTestExitHookCtx = &audit;
+        _ssfecdsaKeyGenTestExitHook = _ECDSAUTKeyGenHook;
         SSF_ASSERT(SSFECDSAKeyGen(SSF_EC_CURVE_P256,
                    privKey, sizeof(privKey),
                    pubKey,  sizeof(pubKey), &pubKeyLen) == true);
-        _SSFECDSAKeyGenTestExitHook = NULL;
-        _SSFECDSAKeyGenTestExitHookCtx = NULL;
+        _ssfecdsaKeyGenTestExitHook = NULL;
+        _ssfecdsaKeyGenTestExitHookCtx = NULL;
 
         SSF_ASSERT(audit.sawHook == true);
         if (audit.nonZero)
@@ -1055,31 +1055,31 @@ void SSFECDSAUnitTest(void)
         SSFSHA256((const uint8_t *)"sample", 6, hash, sizeof(hash));
 
         /* One forced rejection: the second RFC 6979 candidate signs. */
-        _SSFECDSASignTestForcedRetries = 1u;
+        _ssfecdsaSignTestForcedRetries = 1u;
         SSF_ASSERT(SSFECDSASign(SSF_EC_CURVE_P256, privKey, sizeof(privKey), hash, sizeof(hash),
                                 sig, sizeof(sig), &sigLen) == true);
-        _SSFECDSASignTestForcedRetries = 0u;
+        _ssfecdsaSignTestForcedRetries = 0u;
         SSF_ASSERT((sigLen == sizeof(sigK2)) && (memcmp(sig, sigK2, sizeof(sigK2)) == 0));
         SSF_ASSERT(SSFECDSAVerify(SSF_EC_CURVE_P256, pubKey, sizeof(pubKey), hash, sizeof(hash),
                                   sig, sigLen) == true);
 
         /* Two forced rejections: the third candidate signs. */
-        _SSFECDSASignTestForcedRetries = 2u;
+        _ssfecdsaSignTestForcedRetries = 2u;
         SSF_ASSERT(SSFECDSASign(SSF_EC_CURVE_P256, privKey, sizeof(privKey), hash, sizeof(hash),
                                 sig, sizeof(sig), &sigLen) == true);
-        _SSFECDSASignTestForcedRetries = 0u;
+        _ssfecdsaSignTestForcedRetries = 0u;
         SSF_ASSERT((sigLen == sizeof(sigK3)) && (memcmp(sig, sigK3, sizeof(sigK3)) == 0));
         SSF_ASSERT(SSFECDSAVerify(SSF_EC_CURVE_P256, pubKey, sizeof(pubKey), hash, sizeof(hash),
                                   sig, sigLen) == true);
 
         /* Every attempt rejected: Sign gives up after its bounded attempt count (8). */
-        _SSFECDSASignTestForcedRetries = 8u;
+        _ssfecdsaSignTestForcedRetries = 8u;
         SSF_ASSERT(SSFECDSASign(SSF_EC_CURVE_P256, privKey, sizeof(privKey), hash, sizeof(hash),
                                 sig, sizeof(sig), &sigLen) == false);
-        _SSFECDSASignTestForcedRetries = 7u;
+        _ssfecdsaSignTestForcedRetries = 7u;
         SSF_ASSERT(SSFECDSASign(SSF_EC_CURVE_P256, privKey, sizeof(privKey), hash, sizeof(hash),
                                 sig, sizeof(sig), &sigLen) == true);
-        _SSFECDSASignTestForcedRetries = 0u;
+        _ssfecdsaSignTestForcedRetries = 0u;
     }
 
     /* ---- AUDIT ECDSA-5: a faulted signature is never released (verify-after-sign) ---- */
@@ -1115,10 +1115,10 @@ void SSFECDSAUnitTest(void)
         {
             memset(sig, 0xA5, sizeof(sig));
             sigLen = 0x5A5Au;
-            _SSFECDSASignTestFault = mode;
+            _ssfecdsaSignTestFault = mode;
             SSF_ASSERT(SSFECDSASign(SSF_EC_CURVE_P256, privKey, sizeof(privKey), hash,
                                     sizeof(hash), sig, sizeof(sig), &sigLen) == false);
-            _SSFECDSASignTestFault = 0u;
+            _ssfecdsaSignTestFault = 0u;
             SSF_ASSERT(sigLen == 0x5A5Au);
             for (i = 0; i < sizeof(sig); i++) SSF_ASSERT(sig[i] == 0xA5u);
         }

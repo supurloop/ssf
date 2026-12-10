@@ -88,22 +88,22 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFECDSAKeyGen(curve, privKey, privKeySize, pubKey, pubKeySize, pubKeyLen)`](#ssfecdsakeygen) | Generate a key pair |
-| [`bool SSFECDSAPubKeyFromPrivKey(curve, privKey, privKeyLen, pubKey, pubKeySize, pubKeyLen)`](#ssfecdsapubkeyfromprivkey) | Public key from a private key |
+| [`bool SSFECDSAKeyGen(curve, privKeyOut, privKeySize, pubKeyOut, pubKeySize, pubKeyLenOut)`](#ssfecdsakeygen) | Generate a key pair |
+| [`bool SSFECDSAPubKeyFromPrivKey(curve, privKey, privKeyLen, pubKeyOut, pubKeySize, pubKeyLenOut)`](#ssfecdsapubkeyfromprivkey) | Public key from a private key |
 | [`bool SSFECDSAPubKeyIsValid(curve, pubKey, pubKeyLen)`](#ssfecdsapubkeyisvalid) | Validate a public key |
 
 **[ECDSA sign / verify](#sign-verify)**
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFECDSASign(curve, privKey, privKeyLen, hash, hashLen, sig, sigSize, sigLen)`](#ssfecdsasign) | Sign a hash (DER) |
+| [`bool SSFECDSASign(curve, privKey, privKeyLen, hash, hashLen, sigOut, sigSize, sigLenOut)`](#ssfecdsasign) | Sign a hash (DER) |
 | [`bool SSFECDSAVerify(curve, pubKey, pubKeyLen, hash, hashLen, sig, sigLen)`](#ssfecdsaverify) | Verify a signature |
 
 **[ECDH key agreement](#ecdh)**
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFECDHComputeSecret(curve, privKey, privKeyLen, peerPubKey, peerPubKeyLen, secret, secretSize, secretLen)`](#ssfecdhcomputesecret) | Raw ECDH shared secret |
+| [`bool SSFECDHComputeSecret(curve, privKey, privKeyLen, peerPubKey, peerPubKeyLen, secretOut, secretSize, secretLenOut)`](#ssfecdhcomputesecret) | Raw ECDH shared secret |
 
 ### Definitions
 
@@ -125,8 +125,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 <a id="ssfecdsakeygen"></a>
 ```c
 bool SSFECDSAKeyGen(SSFECCurve_t curve,
-                    uint8_t *privKey, size_t privKeySize,
-                    uint8_t *pubKey,  size_t pubKeySize, size_t *pubKeyLen);
+                    uint8_t *privKeyOut, size_t privKeySize,
+                    uint8_t *pubKeyOut,  size_t pubKeySize, size_t *pubKeyLenOut);
 ```
 Generates a private key in `[1, n−1]` from a PRNG seeded with
 [`SSF_PRNG_ENTROPY_SIZE`](ssfprng.md#ssf-prng-entropy-size) entropy bytes, and its public key.
@@ -134,11 +134,11 @@ Generates a private key in `[1, n−1]` from a PRNG seeded with
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `curve` | in | `SSFECCurve_t` | Curve |
-| `privKey` | out | `uint8_t *` | Private key. Non-`NULL`. |
+| `privKeyOut` | out | `uint8_t *` | Private key. Non-`NULL`. |
 | `privKeySize` | in | `size_t` | `≥ coordBytes`; exactly `coordBytes` are written |
-| `pubKey` | out | `uint8_t *` | Public key. Non-`NULL`. |
+| `pubKeyOut` | out | `uint8_t *` | Public key. Non-`NULL`. |
 | `pubKeySize` | in | `size_t` | `≥ 1 + 2·coordBytes` |
-| `pubKeyLen` | out | `size_t *` | Public key length. Non-`NULL`. |
+| `pubKeyLenOut` | out | `size_t *` | Public key length. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if entropy is unavailable. Undersized buffers trap via
 `SSF_REQUIRE`.
@@ -163,7 +163,7 @@ if (!SSFECDSAKeyGen(SSF_EC_CURVE_P256,
 ```c
 bool SSFECDSAPubKeyFromPrivKey(SSFECCurve_t curve,
                                const uint8_t *privKey, size_t privKeyLen,
-                               uint8_t *pubKey, size_t pubKeySize, size_t *pubKeyLen);
+                               uint8_t *pubKeyOut, size_t pubKeySize, size_t *pubKeyLenOut);
 ```
 Derives the public key from a private key, e.g. one provisioned at manufacture.
 
@@ -172,9 +172,9 @@ Derives the public key from a private key, e.g. one provisioned at manufacture.
 | `curve` | in | `SSFECCurve_t` | Curve |
 | `privKey` | in | `const uint8_t *` | Private key. Non-`NULL`. |
 | `privKeyLen` | in | `size_t` | Exactly `coordBytes` |
-| `pubKey` | out | `uint8_t *` | Public key. Non-`NULL`. |
+| `pubKeyOut` | out | `uint8_t *` | Public key. Non-`NULL`. |
 | `pubKeySize` | in | `size_t` | `≥ 1 + 2·coordBytes` |
-| `pubKeyLen` | out | `size_t *` | Public key length. Non-`NULL`. |
+| `pubKeyLenOut` | out | `size_t *` | Public key length. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if the key is not in `[1, n−1]`. Wrong lengths trap via
 `SSF_REQUIRE`.
@@ -220,7 +220,7 @@ identity). Use it before storing a key.
 bool SSFECDSASign(SSFECCurve_t curve,
                   const uint8_t *privKey, size_t privKeyLen,
                   const uint8_t *hash,    size_t hashLen,
-                  uint8_t *sig, size_t sigSize, size_t *sigLen);
+                  uint8_t *sigOut, size_t sigSize, size_t *sigLenOut);
 ```
 Signs `hash` with a deterministic RFC 6979 nonce ([Notes](#notes)). Present only when
 `SSF_ECDSA_CONFIG_ENABLE_SIGN` is `1`.
@@ -232,11 +232,11 @@ Signs `hash` with a deterministic RFC 6979 nonce ([Notes](#notes)). Present only
 | `privKeyLen` | in | `size_t` | Exactly `coordBytes` |
 | `hash` | in | `const uint8_t *` | Digest. Non-`NULL`. |
 | `hashLen` | in | `size_t` | `1`–`64`; see [hash per curve](#notes) |
-| `sig` | out | `uint8_t *` | DER signature. Non-`NULL`. |
-| `sigSize` | in | `size_t` | Size of `sig`; [`SSF_ECDSA_MAX_SIG_SIZE`](#ssf-ecdsa-max-sig-size) always fits |
-| `sigLen` | out | `size_t *` | Signature length. Non-`NULL`. |
+| `sigOut` | out | `uint8_t *` | DER signature. Non-`NULL`. |
+| `sigSize` | in | `size_t` | Size of `sigOut`; [`SSF_ECDSA_MAX_SIG_SIZE`](#ssf-ecdsa-max-sig-size) always fits |
+| `sigLenOut` | out | `size_t *` | Signature length. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if the private key is not in `[1, n−1]`, `sig` is too
+**Returns:** `true` on success; `false` if the private key is not in `[1, n−1]`, `sigOut` is too
 small, or the verify-after-sign check failed (nothing is written then).
 
 **Example:**
@@ -307,7 +307,7 @@ if (!SSFECDSAVerify(SSF_EC_CURVE_P256,
 bool SSFECDHComputeSecret(SSFECCurve_t curve,
                           const uint8_t *privKey,    size_t privKeyLen,
                           const uint8_t *peerPubKey, size_t peerPubKeyLen,
-                          uint8_t *secret, size_t secretSize, size_t *secretLen);
+                          uint8_t *secretOut, size_t secretSize, size_t *secretLenOut);
 ```
 Computes the X coordinate of `privKey · peerPubKey`, big-endian, after validating the peer key.
 
@@ -318,9 +318,9 @@ Computes the X coordinate of `privKey · peerPubKey`, big-endian, after validati
 | `privKeyLen` | in | `size_t` | Exactly `coordBytes` |
 | `peerPubKey` | in | `const uint8_t *` | Peer's public key. Non-`NULL`. |
 | `peerPubKeyLen` | in | `size_t` | Peer key length |
-| `secret` | out | `uint8_t *` | Shared secret. Non-`NULL`. |
+| `secretOut` | out | `uint8_t *` | Shared secret. Non-`NULL`. |
 | `secretSize` | in | `size_t` | `≥ coordBytes` |
-| `secretLen` | out | `size_t *` | `coordBytes`. Non-`NULL`. |
+| `secretLenOut` | out | `size_t *` | `coordBytes`. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if the peer key is invalid, the private key is not in
 `[1, n−1]`, or the shared point is the identity. Wrong lengths trap via `SSF_REQUIRE`. Derive

@@ -55,51 +55,51 @@
 
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
 /* Test-only exit hooks fired AFTER zeroization, BEFORE return; NULL in production. */
-void (*_SSFECDSASignTestExitHook)(void *ctx,
+void (*_ssfecdsaSignTestExitHook)(void *ctx,
                                   const SSFBN_t *d, const SSFBN_t *k, const SSFBN_t *e,
                                   const SSFBN_t *kInv, const SSFBN_t *tmp,
                                   const SSFECPoint_t *R,
                                   const SSFBN_t *Rx, const SSFBN_t *Ry) = NULL;
-void *_SSFECDSASignTestExitHookCtx = NULL;
+void *_ssfecdsaSignTestExitHookCtx = NULL;
 
-void (*_SSFECDSAECDHTestExitHook)(void *ctx,
+void (*_ssfecdsaECDHTestExitHook)(void *ctx,
                                   const SSFBN_t *d,
                                   const SSFECPoint_t *S,
                                   const SSFBN_t *Sx, const SSFBN_t *Sy) = NULL;
-void *_SSFECDSAECDHTestExitHookCtx = NULL;
+void *_ssfecdsaECDHTestExitHookCtx = NULL;
 
-void (*_SSFECDSAKeyGenTestExitHook)(void *ctx,
+void (*_ssfecdsaKeyGenTestExitHook)(void *ctx,
                                     const SSFBN_t *d,
                                     const SSFECPoint_t *Q,
                                     const uint8_t *entropy, size_t entropyLen) = NULL;
-void *_SSFECDSAKeyGenTestExitHookCtx = NULL;
+void *_ssfecdsaKeyGenTestExitHookCtx = NULL;
 
-void (*_SSFECDSAPubKeyTestExitHook)(void *ctx,
+void (*_ssfecdsaPubKeyTestExitHook)(void *ctx,
                                     const SSFBN_t *d,
                                     const SSFECPoint_t *Q) = NULL;
-void *_SSFECDSAPubKeyTestExitHookCtx = NULL;
+void *_ssfecdsaPubKeyTestExitHookCtx = NULL;
 
 /* Test-only fault injection: Sign treats its first N attempts as r == 0. */
-uint8_t _SSFECDSASignTestForcedRetries = 0u;
+uint8_t _ssfecdsaSignTestForcedRetries = 0u;
 
 /* Test-only fault injection: 1 flips r, 2 flips d, 3 flips e before s. */
-uint8_t _SSFECDSASignTestFault = 0u;
+uint8_t _ssfecdsaSignTestFault = 0u;
 #endif /* SSF_CONFIG_ECDSA_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: r = k * G via the fastest configured scalar mul (fixed-base comb when available).   */
+/* Internal: rOut = k * G via the fastest configured scalar mul (fixed-base comb if available).  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECDSAScalarMulBase(SSFECPoint_t *r, const SSFBN_t *k, SSFECCurve_t curve)
+static void _SSFECDSAScalarMulBase(SSFECPoint_t *rOut, const SSFBN_t *k, SSFECCurve_t curve)
 {
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(k != NULL);
     SSF_REQUIRE((curve > SSF_EC_CURVE_MIN) && (curve < SSF_EC_CURVE_MAX));
 
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
-    if (curve == SSF_EC_CURVE_P256) { SSFECScalarMulBaseP256(r, k); return; }
+    if (curve == SSF_EC_CURVE_P256) { SSFECScalarMulBaseP256(rOut, k); return; }
 #endif
 #if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
-    if (curve == SSF_EC_CURVE_P384) { SSFECScalarMulBaseP384(r, k); return; }
+    if (curve == SSF_EC_CURVE_P384) { SSFECScalarMulBaseP384(rOut, k); return; }
 #endif
     {
         const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
@@ -107,7 +107,7 @@ static void _SSFECDSAScalarMulBase(SSFECPoint_t *r, const SSFBN_t *k, SSFECCurve
 
         SSF_REQUIRE(c != NULL);
         SSFECPointFromAffine(&G, &c->gx, &c->gy, curve);
-        SSFECScalarMul(r, k, &G, curve);
+        SSFECScalarMul(rOut, k, &G, curve);
     }
 }
 
@@ -152,22 +152,22 @@ static size_t _SSFECDSAGetHashSize(SSFECCurve_t curve)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: RFC 6979 nonce HMAC = the digest's hash, inferred from hashLen (else the curve's).  */
 /* --------------------------------------------------------------------------------------------- */
-static SSFHMACHash_t _SSFECDSANonceHMACHash(SSFECCurve_t curve, size_t hashLen, size_t *hlen)
+static SSFHMACHash_t _SSFECDSANonceHMACHash(SSFECCurve_t curve, size_t hashLen, size_t *hLenOut)
 {
     SSF_REQUIRE((curve > SSF_EC_CURVE_MIN) && (curve < SSF_EC_CURVE_MAX));
     SSF_REQUIRE((hashLen > 0u) && (hashLen <= SSF_SHA2_512_BYTE_SIZE));
-    SSF_REQUIRE(hlen != NULL);
+    SSF_REQUIRE(hLenOut != NULL);
 
     /* RFC 6979 HMAC-DRBG uses the digest's hash, inferred from hashLen */
     switch (hashLen)
     {
-    case SSF_SHA1_HASH_SIZE: *hlen = SSF_SHA1_HASH_SIZE; return SSF_HMAC_HASH_SHA1;
-    case SSF_SHA2_256_BYTE_SIZE: *hlen = SSF_SHA2_256_BYTE_SIZE; return SSF_HMAC_HASH_SHA256;
-    case SSF_SHA2_384_BYTE_SIZE: *hlen = SSF_SHA2_384_BYTE_SIZE; return SSF_HMAC_HASH_SHA384;
-    case SSF_SHA2_512_BYTE_SIZE: *hlen = SSF_SHA2_512_BYTE_SIZE; return SSF_HMAC_HASH_SHA512;
+    case SSF_SHA1_HASH_SIZE: *hLenOut = SSF_SHA1_HASH_SIZE; return SSF_HMAC_HASH_SHA1;
+    case SSF_SHA2_256_BYTE_SIZE: *hLenOut = SSF_SHA2_256_BYTE_SIZE; return SSF_HMAC_HASH_SHA256;
+    case SSF_SHA2_384_BYTE_SIZE: *hLenOut = SSF_SHA2_384_BYTE_SIZE; return SSF_HMAC_HASH_SHA384;
+    case SSF_SHA2_512_BYTE_SIZE: *hLenOut = SSF_SHA2_512_BYTE_SIZE; return SSF_HMAC_HASH_SHA512;
     default:
         /* Not a SHA-1 / SHA-2 digest length: fall back to the curve's hash. */
-        *hlen = _SSFECDSAGetHashSize(curve);
+        *hLenOut = _SSFECDSAGetHashSize(curve);
         return _SSFECDSAGetHMACHash(curve);
     }
 }
@@ -175,12 +175,12 @@ static SSFHMACHash_t _SSFECDSANonceHMACHash(SSFECCurve_t curve, size_t hashLen, 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: bits2int per RFC 6979 Sec. 2.3.2: the leftmost qlen bits of the hash as an integer. */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECDSABits2Int(SSFBN_t *out, const uint8_t *hash, size_t hashLen,
+static void _SSFECDSABits2Int(SSFBN_t *intOut, const uint8_t *hash, size_t hashLen,
                               const SSFECCurveParams_t *c)
 {
     size_t useLen;
 
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(intOut != NULL);
     SSF_REQUIRE(hash != NULL);
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(((uint32_t)c->bytes * 8u) == SSFBNBitLen(&c->n));
@@ -192,18 +192,18 @@ static void _SSFECDSABits2Int(SSFBN_t *out, const uint8_t *hash, size_t hashLen,
         /* Yes, keep its leftmost c->bytes bytes. */
         useLen = c->bytes;
     }
-    SSF_ASSERT(SSFBNFromBytes(out, hash, useLen, c->limbs));
+    SSF_ASSERT(SSFBNFromBytes(intOut, hash, useLen, c->limbs));
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: bits2octets per RFC 6979 2.3.4 (hash to integer mod n, then BE bytes coordBytes).   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECDSABits2Octets(uint8_t *out, size_t outSize, const uint8_t *hash, size_t hashLen,
-                                 const SSFECCurveParams_t *c)
+static void _SSFECDSABits2Octets(uint8_t *octetsOut, size_t octetsSize, const uint8_t *hash,
+                                 size_t hashLen, const SSFECCurveParams_t *c)
 {
     SSFBN_DEFINE(z, SSF_EC_MAX_LIMBS);
 
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(octetsOut != NULL);
     SSF_REQUIRE(hash != NULL);
     SSF_REQUIRE(c != NULL);
 
@@ -216,15 +216,15 @@ static void _SSFECDSABits2Octets(uint8_t *out, size_t outSize, const uint8_t *ha
         SSFBNSub(&z, &z, &c->n);
     }
 
-    SSFBNToBytes(&z, out, outSize);
+    SSFBNToBytes(&z, octetsOut, octetsSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: RFC 6979 nonce generation (HMAC-DRBG); k = the (skip+1)-th candidate in [1, n-1].   */
+/* Internal: RFC 6979 nonce (HMAC-DRBG): kOut = the (skip+1)-th candidate in [1, n-1].           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFECDSAGenK(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
                           const uint8_t *hash, size_t hashLen, const SSFECCurveParams_t *c,
-                          uint8_t skip, SSFBN_t *k)
+                          uint8_t skip, SSFBN_t *kOut)
 {
     size_t hlen;
     SSFHMACHash_t hmacHash = _SSFECDSANonceHMACHash(curve, hashLen, &hlen);
@@ -240,7 +240,7 @@ static bool _SSFECDSAGenK(SSFECCurve_t curve, const uint8_t *privKey, size_t pri
     SSF_REQUIRE(privKey != NULL);
     SSF_REQUIRE(hash != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(k != NULL);
+    SSF_REQUIRE(kOut != NULL);
 
     /* Step a: h1 = H(m) -- already provided by caller as hash */
 
@@ -299,10 +299,10 @@ static bool _SSFECDSAGenK(SSFECCurve_t curve, const uint8_t *privKey, size_t pri
         }
 
         /* Step h.3: k = bits2int(T) */
-        _SSFECDSABits2Int(k, T, c->bytes, c);
+        _SSFECDSABits2Int(kOut, T, c->bytes, c);
 
         /* Is k in [1, n-1]? */
-        if ((!SSFBNIsZero(k)) && (SSFBNCmp(k, &c->n) < 0))
+        if ((!SSFBNIsZero(kOut)) && (SSFBNCmp(kOut, &c->n) < 0))
         {
             /* Yes. Is it the candidate the caller asked for? */
             if (skip == 0u)
@@ -335,27 +335,28 @@ static bool _SSFECDSAGenK(SSFECCurve_t curve, const uint8_t *privKey, size_t pri
     SSFCryptSecureZero(K, sizeof(K));
     SSFCryptSecureZero(h1Octets, sizeof(h1Octets));
     SSFCryptSecureZero(T, sizeof(T));
-    /* Wipe k so no rejected HMAC-DRBG candidate is left behind. */
-    SSFBNZeroize(k);
+    /* Wipe kOut so no rejected HMAC-DRBG candidate is left behind. */
+    SSFBNZeroize(kOut);
     return false; /* Should never reach here for valid inputs */
 }
 
 #if SSF_ECDSA_CONFIG_ENABLE_SIGN == 1
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: canonical DER INTEGER bytes of a BE integer in *outBuf (input or padBuf).           */
+/* Internal: canonical DER INTEGER bytes of a BE integer in *canonOut (input or padBufOut).      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECDSACanonicalizeInt(const uint8_t *intBuf, uint32_t intLen, uint8_t *padBuf,
-                                     uint32_t padBufSize, const uint8_t **outBuf, uint32_t *outLen)
+static void _SSFECDSACanonicalizeInt(const uint8_t *intBuf, uint32_t intLen, uint8_t *padBufOut,
+                                     uint32_t padBufSize, const uint8_t **canonOut,
+                                     uint32_t *canonLenOut)
 {
     const uint8_t *p = intBuf;
     uint32_t n = intLen;
 
     SSF_REQUIRE(intBuf != NULL);
     SSF_REQUIRE(intLen > 0u);
-    SSF_REQUIRE(padBuf != NULL);
-    SSF_REQUIRE(outBuf != NULL);
-    SSF_REQUIRE(outLen != NULL);
+    SSF_REQUIRE(padBufOut != NULL);
+    SSF_REQUIRE(canonOut != NULL);
+    SSF_REQUIRE(canonLenOut != NULL);
 
     /* Is there a leading zero byte to strip (keeping at least one byte)? */
     while ((n > 1u) && (*p == 0u))
@@ -370,16 +371,16 @@ static void _SSFECDSACanonicalizeInt(const uint8_t *intBuf, uint32_t intLen, uin
     {
         /* Yes, prepend one 0x00 sign-pad byte. */
         SSF_ASSERT(padBufSize >= (n + 1u));
-        padBuf[0] = 0u;
-        memcpy(&padBuf[1], p, (size_t)n);
-        *outBuf = padBuf;
-        *outLen = n + 1u;
+        padBufOut[0] = 0u;
+        memcpy(&padBufOut[1], p, (size_t)n);
+        *canonOut = padBufOut;
+        *canonLenOut = n + 1u;
     }
     else
     {
         /* No, use the stripped bytes in place. */
-        *outBuf = p;
-        *outLen = n;
+        *canonOut = p;
+        *canonLenOut = n;
     }
 }
 
@@ -387,7 +388,7 @@ static void _SSFECDSACanonicalizeInt(const uint8_t *intBuf, uint32_t intLen, uin
 /* Internal: DER-encode an ECDSA signature (r, s) as SEQUENCE { INTEGER, INTEGER }.              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFECDSASigEncode(const SSFBN_t *r, const SSFBN_t *s, const SSFECCurveParams_t *c,
-                               uint8_t *sig, size_t sigSize, size_t *sigLen)
+                               uint8_t *sigOut, size_t sigSize, size_t *sigLenOut)
 {
     uint8_t rBytes[SSF_EC_MAX_COORD_BYTES];
     uint8_t sBytes[SSF_EC_MAX_COORD_BYTES];
@@ -407,8 +408,8 @@ static bool _SSFECDSASigEncode(const SSFBN_t *r, const SSFBN_t *s, const SSFECCu
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(sig != NULL);
-    SSF_REQUIRE(sigLen != NULL);
+    SSF_REQUIRE(sigOut != NULL);
+    SSF_REQUIRE(sigLenOut != NULL);
 
     /* Export r, s as BE bytes and canonicalize for ASN.1 INTEGER encoding. */
     if (!SSFBNToBytes(r, rBytes, c->bytes)) return false;
@@ -429,24 +430,24 @@ static bool _SSFECDSASigEncode(const SSFBN_t *r, const SSFBN_t *s, const SSFECCu
     /* Encode: pass 2 */
     {
         uint32_t n;
-        if (!SSFASN1EncTagLen(sig, (uint32_t)sigSize, SSF_ASN1_TAG_SEQUENCE, contentLen, &n))
+        if (!SSFASN1EncTagLen(sigOut, (uint32_t)sigSize, SSF_ASN1_TAG_SEQUENCE, contentLen, &n))
         {
             return false;
         }
         offset = n;
-        if (!SSFASN1EncInt(&sig[offset], (uint32_t)(sigSize - offset), rCan, rCanLen, &n))
+        if (!SSFASN1EncInt(&sigOut[offset], (uint32_t)(sigSize - offset), rCan, rCanLen, &n))
         {
             return false;
         }
         offset += n;
-        if (!SSFASN1EncInt(&sig[offset], (uint32_t)(sigSize - offset), sCan, sCanLen, &n))
+        if (!SSFASN1EncInt(&sigOut[offset], (uint32_t)(sigSize - offset), sCan, sCanLen, &n))
         {
             return false;
         }
         offset += n;
     }
 
-    *sigLen = (size_t)offset;
+    *sigLenOut = (size_t)offset;
     return true;
 }
 
@@ -456,7 +457,8 @@ static bool _SSFECDSASigEncode(const SSFBN_t *r, const SSFBN_t *s, const SSFECCu
 /* Internal: strict byte-level DER parse of the signature; outputs r, s INTEGER content spans.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFECDSASigParseStrictDER(const uint8_t *sig, size_t sigLen, uint16_t coordBytes,
-                                       size_t *rOff, size_t *rLen, size_t *sOff, size_t *sLen)
+                                       size_t *rOffOut, size_t *rLenOut, size_t *sOffOut,
+                                       size_t *sLenOut)
 {
     size_t pos = 0u;
     size_t seqLen;
@@ -467,10 +469,10 @@ static bool _SSFECDSASigParseStrictDER(const uint8_t *sig, size_t sigLen, uint16
 
     SSF_REQUIRE(sig != NULL);
     SSF_REQUIRE(coordBytes > 0u);
-    SSF_REQUIRE(rOff != NULL);
-    SSF_REQUIRE(rLen != NULL);
-    SSF_REQUIRE(sOff != NULL);
-    SSF_REQUIRE(sLen != NULL);
+    SSF_REQUIRE(rOffOut != NULL);
+    SSF_REQUIRE(rLenOut != NULL);
+    SSF_REQUIRE(sOffOut != NULL);
+    SSF_REQUIRE(sLenOut != NULL);
 
     /* Smallest valid sig is 30 06 02 01 rr 02 01 ss = 8 bytes. */
     if (sigLen < 8u) return false;
@@ -535,18 +537,18 @@ static bool _SSFECDSASigParseStrictDER(const uint8_t *sig, size_t sigLen, uint16
     /* No trailing data after second INTEGER. */
     if (pos != sigLen) return false;
 
-    *rOff = outOff[0];
-    *rLen = outLen[0];
-    *sOff = outOff[1];
-    *sLen = outLen[1];
+    *rOffOut = outOff[0];
+    *rLenOut = outLen[0];
+    *sOffOut = outOff[1];
+    *sLenOut = outLen[1];
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: DER-decode an ECDSA signature from SEQUENCE { INTEGER, INTEGER } to (r, s).         */
+/* Internal: DER-decode an ECDSA signature from SEQUENCE { INTEGER, INTEGER } to (rOut, sOut).   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFECDSASigDecode(const uint8_t *sig, size_t sigLen, const SSFECCurveParams_t *c,
-                               SSFBN_t *r, SSFBN_t *s)
+                               SSFBN_t *rOut, SSFBN_t *sOut)
 {
     size_t rOff;
     size_t rLen;
@@ -555,8 +557,8 @@ static bool _SSFECDSASigDecode(const uint8_t *sig, size_t sigLen, const SSFECCur
 
     SSF_REQUIRE(sig != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(sOut != NULL);
 
     if (!_SSFECDSASigParseStrictDER(sig, sigLen, c->bytes, &rOff, &rLen, &sOff, &sLen))
     {
@@ -577,38 +579,38 @@ static bool _SSFECDSASigDecode(const uint8_t *sig, size_t sigLen, const SSFECCur
         sOff++;
         sLen--;
     }
-    if (!SSFBNFromBytes(r, &sig[rOff], rLen, c->limbs)) return false;
-    if (!SSFBNFromBytes(s, &sig[sOff], sLen, c->limbs)) return false;
+    if (!SSFBNFromBytes(rOut, &sig[rOff], rLen, c->limbs)) return false;
+    if (!SSFBNFromBytes(sOut, &sig[sOff], sLen, c->limbs)) return false;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: reduces affine x mod n constant-time (one trial subtract + masked commit).          */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECDSAReduceModN(SSFBN_t *r, const SSFBN_t *x, const SSFECCurveParams_t *c)
+static void _SSFECDSAReduceModN(SSFBN_t *rOut, const SSFBN_t *x, const SSFECCurveParams_t *c)
 {
     SSFBN_DEFINE(tmp, SSF_EC_MAX_LIMBS);
     SSFBNLimb_t borrow;
     SSFBNLimb_t mask;
     uint16_t i;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(x != NULL);
     SSF_REQUIRE(x->limbs != NULL);
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(x->len == c->n.len);
-    SSF_REQUIRE(c->n.len <= r->cap);
+    SSF_REQUIRE(c->n.len <= rOut->cap);
 
-    SSFBNCopy(r, x);
-    tmp.len = r->len;
-    /* tmp = r - n. If r >= n, borrow == 0 and we commit tmp; else keep r. */
-    borrow = SSFBNSub(&tmp, r, &c->n);
+    SSFBNCopy(rOut, x);
+    tmp.len = rOut->len;
+    /* tmp = rOut - n. If rOut >= n, borrow == 0 and we commit tmp; else keep rOut. */
+    borrow = SSFBNSub(&tmp, rOut, &c->n);
     mask = (SSFBNLimb_t)(borrow - 1u); /* all-ones if borrow == 0, else 0 */
     SSF_CT_VALUE_BARRIER(mask);
-    for (i = 0; i < r->len; i++)
+    for (i = 0; i < rOut->len; i++)
     {
-        r->limbs[i] = (tmp.limbs[i] & mask) | (r->limbs[i] & ~mask);
+        rOut->limbs[i] = (tmp.limbs[i] & mask) | (rOut->limbs[i] & ~mask);
     }
 }
 
@@ -628,8 +630,8 @@ static bool _SSFECDSAPrivKeyIsValid(const SSFBN_t *d, const SSFECCurveParams_t *
 /* --------------------------------------------------------------------------------------------- */
 /* Generate an ECDSA key pair.                                                                   */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFECDSAKeyGen(SSFECCurve_t curve, uint8_t *privKey, size_t privKeySize, uint8_t *pubKey,
-                    size_t pubKeySize, size_t *pubKeyLen)
+bool SSFECDSAKeyGen(SSFECCurve_t curve, uint8_t *privKeyOut, size_t privKeySize,
+                    uint8_t *pubKeyOut, size_t pubKeySize, size_t *pubKeyLenOut)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
     SSFPRNGContext_t prng;
@@ -640,9 +642,9 @@ bool SSFECDSAKeyGen(SSFECCurve_t curve, uint8_t *privKey, size_t privKeySize, ui
     bool prngInited = false;
     bool ok = false;
 
-    SSF_REQUIRE(privKey != NULL);
-    SSF_REQUIRE(pubKey != NULL);
-    SSF_REQUIRE(pubKeyLen != NULL);
+    SSF_REQUIRE(privKeyOut != NULL);
+    SSF_REQUIRE(pubKeyOut != NULL);
+    SSF_REQUIRE(pubKeyLenOut != NULL);
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(privKeySize >= c->bytes);
     SSF_REQUIRE(pubKeySize >= (1u + (2u * (size_t)c->bytes)));
@@ -673,13 +675,13 @@ bool SSFECDSAKeyGen(SSFECCurve_t curve, uint8_t *privKey, size_t privKeySize, ui
     if (attempts >= 100u) goto cleanup;
 
     /* Export private key */
-    if (!SSFBNToBytes(&d, privKey, c->bytes)) goto cleanup;
+    if (!SSFBNToBytes(&d, privKeyOut, c->bytes)) goto cleanup;
 
     /* Compute public key: Q = d * G */
     _SSFECDSAScalarMulBase(&Q, &d, curve);
 
     /* Encode public key in SEC 1 uncompressed format */
-    if (!SSFECPointEncode(&Q, curve, pubKey, pubKeySize, pubKeyLen)) goto cleanup;
+    if (!SSFECPointEncode(&Q, curve, pubKeyOut, pubKeySize, pubKeyLenOut)) goto cleanup;
 
     ok = true;
 
@@ -692,9 +694,9 @@ cleanup:
     if (prngInited) SSFPRNGDeInitContext(&prng);
     SSFCryptSecureZero(entropy, sizeof(entropy));
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
-    if (_SSFECDSAKeyGenTestExitHook != NULL)
+    if (_ssfecdsaKeyGenTestExitHook != NULL)
     {
-        _SSFECDSAKeyGenTestExitHook(_SSFECDSAKeyGenTestExitHookCtx,
+        _ssfecdsaKeyGenTestExitHook(_ssfecdsaKeyGenTestExitHookCtx,
                                     &d, &Q, entropy, sizeof(entropy));
     }
 #endif
@@ -705,7 +707,7 @@ cleanup:
 /* Compute the public key from a private key.                                                    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFECDSAPubKeyFromPrivKey(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
-                               uint8_t *pubKey, size_t pubKeySize, size_t *pubKeyLen)
+                               uint8_t *pubKeyOut, size_t pubKeySize, size_t *pubKeyLenOut)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
     SSFBN_DEFINE(d, SSF_EC_MAX_LIMBS);
@@ -713,8 +715,8 @@ bool SSFECDSAPubKeyFromPrivKey(SSFECCurve_t curve, const uint8_t *privKey, size_
     bool ok = false;
 
     SSF_REQUIRE(privKey != NULL);
-    SSF_REQUIRE(pubKey != NULL);
-    SSF_REQUIRE(pubKeyLen != NULL);
+    SSF_REQUIRE(pubKeyOut != NULL);
+    SSF_REQUIRE(pubKeyLenOut != NULL);
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(privKeyLen == c->bytes);
     SSF_REQUIRE(pubKeySize >= (1u + (2u * (size_t)c->bytes)));
@@ -727,7 +729,7 @@ bool SSFECDSAPubKeyFromPrivKey(SSFECCurve_t curve, const uint8_t *privKey, size_
     _SSFECDSAScalarMulBase(&Q, &d, curve);
 
     /* Encode */
-    ok = SSFECPointEncode(&Q, curve, pubKey, pubKeySize, pubKeyLen);
+    ok = SSFECPointEncode(&Q, curve, pubKeyOut, pubKeySize, pubKeyLenOut);
 
 cleanup:
     /* Wipe d and the projective Q. */
@@ -736,9 +738,9 @@ cleanup:
     SSFBNZeroize(&Q.y);
     SSFBNZeroize(&Q.z);
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
-    if (_SSFECDSAPubKeyTestExitHook != NULL)
+    if (_ssfecdsaPubKeyTestExitHook != NULL)
     {
-        _SSFECDSAPubKeyTestExitHook(_SSFECDSAPubKeyTestExitHookCtx, &d, &Q);
+        _ssfecdsaPubKeyTestExitHook(_ssfecdsaPubKeyTestExitHookCtx, &d, &Q);
     }
 #endif
     return ok;
@@ -768,7 +770,8 @@ static bool _SSFECDSASignSelfCheck(SSFECCurve_t curve, const SSFECCurveParams_t 
 /* Signs a message hash using ECDSA with deterministic nonce (RFC 6979 / FIPS 186-4 Sec. 6.4).   */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFECDSASign(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
-                  const uint8_t *hash, size_t hashLen, uint8_t *sig, size_t sigSize, size_t *sigLen)
+                  const uint8_t *hash, size_t hashLen, uint8_t *sigOut, size_t sigSize,
+                  size_t *sigLenOut)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
     SSFBN_DEFINE(d, SSF_EC_MAX_LIMBS);
@@ -787,8 +790,8 @@ bool SSFECDSASign(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
 
     SSF_REQUIRE(privKey != NULL);
     SSF_REQUIRE(hash != NULL);
-    SSF_REQUIRE(sig != NULL);
-    SSF_REQUIRE(sigLen != NULL);
+    SSF_REQUIRE(sigOut != NULL);
+    SSF_REQUIRE(sigLenOut != NULL);
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(privKeyLen == c->bytes);
     SSF_REQUIRE((hashLen > 0u) && (hashLen <= SSF_SHA2_512_BYTE_SIZE));
@@ -816,7 +819,7 @@ bool SSFECDSASign(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
 
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
         /* Is this attempt forced to fail (test-only fault injection)? */
-        if (attempt < _SSFECDSASignTestForcedRetries)
+        if (attempt < _ssfecdsaSignTestForcedRetries)
         {
             /* Yes, treat it as r == 0 */
             SSFBNSetZero(&r, c->limbs);
@@ -833,9 +836,9 @@ bool SSFECDSASign(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
 
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
         /* Test-only fault injection into r, d or e before s is computed */
-        if (_SSFECDSASignTestFault == 1u) r.limbs[0] ^= 1u;
-        if (_SSFECDSASignTestFault == 2u) d.limbs[0] ^= 1u;
-        if (_SSFECDSASignTestFault == 3u) e.limbs[0] ^= 1u;
+        if (_ssfecdsaSignTestFault == 1u) r.limbs[0] ^= 1u;
+        if (_ssfecdsaSignTestFault == 2u) d.limbs[0] ^= 1u;
+        if (_ssfecdsaSignTestFault == 3u) e.limbs[0] ^= 1u;
 #endif /* SSF_CONFIG_ECDSA_UNIT_TEST */
 
         /* No, s = k^(-1) * (e + r * d) mod n, all at curve width */
@@ -869,7 +872,7 @@ bool SSFECDSASign(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
 #endif /* SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN */
 
     /* DER-encode the signature. */
-    ok = _SSFECDSASigEncode(&r, &s, c, sig, sigSize, sigLen);
+    ok = _SSFECDSASigEncode(&r, &s, c, sigOut, sigSize, sigLenOut);
 
 cleanup:
     /* Wipe r and s. */
@@ -887,9 +890,9 @@ cleanup:
     SSFBNZeroize(&Rx);
     SSFBNZeroize(&Ry);
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
-    if (_SSFECDSASignTestExitHook != NULL)
+    if (_ssfecdsaSignTestExitHook != NULL)
     {
-        _SSFECDSASignTestExitHook(_SSFECDSASignTestExitHookCtx,
+        _ssfecdsaSignTestExitHook(_ssfecdsaSignTestExitHookCtx,
                                   &d, &k, &e, &kInv, &tmp, &R, &Rx, &Ry);
     }
 #endif
@@ -949,26 +952,26 @@ static bool _SSFECDSAVerifyInit(const SSFECCurveParams_t *c, SSFECCurve_t curve,
 /* Verify stage 2: R = u1 * G + u2 * Q (dispatches to fixed-base dual when configured).          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFECDSAVerifyGetR(const SSFECCurveParams_t *c, SSFECCurve_t curve, const SSFBN_t *u1,
-                                const SSFBN_t *u2, const SSFECPoint_t *Q, SSFECPoint_t *Rout)
+                                const SSFBN_t *u2, const SSFECPoint_t *Q, SSFECPoint_t *ROut)
 {
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE((curve > SSF_EC_CURVE_MIN) && (curve < SSF_EC_CURVE_MAX));
     SSF_REQUIRE(u1 != NULL);
     SSF_REQUIRE(u2 != NULL);
     SSF_REQUIRE(Q != NULL);
-    SSF_REQUIRE(Rout != NULL);
+    SSF_REQUIRE(ROut != NULL);
 
 #if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)
     (void)c;
-    SSFECScalarMulDualBase(Rout, u1, u2, Q, curve);
+    SSFECScalarMulDualBase(ROut, u1, u2, Q, curve);
 #else
     {
         SSFECPOINT_DEFINE(G, SSF_EC_MAX_LIMBS);
         SSFECPointFromAffine(&G, &c->gx, &c->gy, curve);
-        SSFECScalarMulDual(Rout, u1, &G, u2, Q, curve);
+        SSFECScalarMulDual(ROut, u1, &G, u2, Q, curve);
     }
 #endif
-    if (SSFECPointIsIdentity(Rout)) return false;
+    if (SSFECPointIsIdentity(ROut)) return false;
     return true;
 }
 
@@ -1127,8 +1130,8 @@ bool SSFECDSAVerify(SSFECCurve_t curve, const uint8_t *pubKey, size_t pubKeyLen,
 /* Computes an ECDH shared secret S = d * Q (NIST SP 800-56A Rev. 3); returns Sx.                */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFECDHComputeSecret(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
-                          const uint8_t *peerPubKey, size_t peerPubKeyLen, uint8_t *secret,
-                          size_t secretSize, size_t *secretLen)
+                          const uint8_t *peerPubKey, size_t peerPubKeyLen, uint8_t *secretOut,
+                          size_t secretSize, size_t *secretLenOut)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
     SSFBN_DEFINE(d, SSF_EC_MAX_LIMBS);
@@ -1140,8 +1143,8 @@ bool SSFECDHComputeSecret(SSFECCurve_t curve, const uint8_t *privKey, size_t pri
 
     SSF_REQUIRE(privKey != NULL);
     SSF_REQUIRE(peerPubKey != NULL);
-    SSF_REQUIRE(secret != NULL);
-    SSF_REQUIRE(secretLen != NULL);
+    SSF_REQUIRE(secretOut != NULL);
+    SSF_REQUIRE(secretLenOut != NULL);
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(privKeyLen == c->bytes);
     SSF_REQUIRE(secretSize >= c->bytes);
@@ -1161,9 +1164,9 @@ bool SSFECDHComputeSecret(SSFECCurve_t curve, const uint8_t *privKey, size_t pri
 
     /* Export x-coordinate of S as shared secret */
     if (!SSFECPointToAffine(&Sx, &Sy, &S, curve)) goto cleanup;
-    if (!SSFBNToBytes(&Sx, secret, c->bytes)) goto cleanup;
+    if (!SSFBNToBytes(&Sx, secretOut, c->bytes)) goto cleanup;
 
-    *secretLen = c->bytes;
+    *secretLenOut = c->bytes;
     ok = true;
 
 cleanup:
@@ -1175,9 +1178,9 @@ cleanup:
     SSFBNZeroize(&Sx);
     SSFBNZeroize(&Sy);
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
-    if (_SSFECDSAECDHTestExitHook != NULL)
+    if (_ssfecdsaECDHTestExitHook != NULL)
     {
-        _SSFECDSAECDHTestExitHook(_SSFECDSAECDHTestExitHookCtx, &d, &S, &Sx, &Sy);
+        _ssfecdsaECDHTestExitHook(_ssfecdsaECDHTestExitHookCtx, &d, &S, &Sx, &Sy);
     }
 #endif
     return ok;

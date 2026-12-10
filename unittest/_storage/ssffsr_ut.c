@@ -563,6 +563,7 @@ static void _SSFFSRUTFormat(void)
     _SSFFSRUTPutHeader(1, 3, 0xffffffffffffffffull - (2u * (uint64_t)ss));
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
     _SSFFSRUTCheckFormatted(2, 4, 0xffffffffffffffffull - ss);
+    memset(&vol, 0, sizeof(vol));
     SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, NULL));
     SSFFSRUnmount(&vol);
 
@@ -702,6 +703,7 @@ static void _SSFFSRUTCheckEmpty(void)
     {
         if (_SSFFSRUTGetHeader(i, &hdr)) SSF_ASSERT(hdr.sequence != 0xfffffffful);
     }
+    memset(&vol, 0, sizeof(vol));
     SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, NULL));
     SSF_ASSERT(vol.startOffset == vol.endOffset);
     SSFFSRUnmount(&vol);
@@ -827,6 +829,9 @@ static void _SSFFSRUTNextSeed(void)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRUTMountKeyed(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
 {
+    /* Mount requires an unmounted volume: a stack volume may hold a mounted one's bytes */
+    memset(vol, 0, sizeof(SSFFSRVol_t));
+
     /* A fresh seed per keyed Mount, as from a hardware RNG at each boot */
     if (_ssfFSRUTKeyOpt != NULL) _SSFFSRUTNextSeed();
     return SSFFSRMount(vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,

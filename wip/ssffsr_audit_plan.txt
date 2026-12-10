@@ -209,4 +209,11 @@ Steps
   F08  Full Linux suite (when asked); close the audit records.
        DONE 2026-12-10: unittest/ssf at e09f72e, 77 tests PASSED, 61 s (ssfmqttc broker
        round trips skipped: broker unreachable). Audit status: all 7 findings FIXED, I01
-       and I02 resolved. Not run: cross targets (--ssffsr all), if wanted.
+       and I02 resolved.
+       Cross (--ssffsr all, podman): first run failed on mipsel, mips64el, mipsn32el
+       (ssffsr16): Mount's REQUIRE vol->magic != INIT_MAGIC (ssffsr.c:1405), from
+       _SSFFSRUTFormat's Mount of an unzeroed stack volume (added in F01) that held a
+       mounted volume's bytes. Same latent fault in F06's _SSFFSRUTCheckRestarted /
+       _SSFFSRUTCheckEmpty and the older _SSFFSRUTDecayCase. Test-only fix:
+       _SSFFSRUTMountKeyed zeroes the volume; the two direct Mounts zero theirs. Rerun:
+       all 12 targets PASS; ssffsr-p1 and PU 16 ASan pass.

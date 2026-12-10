@@ -1028,6 +1028,65 @@ static void _SSFFSRUTMountService(void)
     _SSFFSRUTSimDeInit();
 }
 
+static void _SSFFSRUTFreshVolume(SSFFSRVol_t *vol);
+static SSFFSROutcome_t _SSFFSRUTAppendRec(SSFFSRVol_t *vol, size_t len, bool expect);
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that Mount's service cursors come only from checked bytes and never pass the end   */
+/* (ssffsr audit R03).                                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMountServiceRead(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRHeader_t hdr;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    uint64_t through;
+    uint32_t pos;
+    uint8_t pass;
+
+    /* A read that flips a bit after the record's check passed is not taken as the cursor */
+    for (pass = 0; pass < 2u; pass++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass == 0) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 0) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        _SSFFSRUTFreshVolume(&vol);
+        _SSFFSRUTAppendRec(&vol, 10u, true);
+        through = vol.endOffset;
+        pos = (uint32_t)(vol.head * SSF_FSR_SECTOR_SIZE) + vol.headPos;
+        SSF_ASSERT(SSFFSRService(&vol, 0, through, NULL));
+        _SSFFSRUTAppendRec(&vol, 10u, true);
+        SSFFSRUnmount(&vol);
+
+        /* Byte 7 is the cursor's top byte: a flip moves it by 2^56 */
+        SSFFSSimReadFaultAt(&_ssfFSRUTSim, pos + SSF_FSR_REC_HDR_SIZE + 7u, 1u,
+                            SSF_FS_SIM_READ_FAULT_FLIP);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == through);
+        SSFFSRUnmount(&vol);
+        _SSFFSRUTSimDeInit();
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+
+    /* Cursors past the end, from the head header or a good service record, stop at the end */
+    _SSFFSRUTSimInit();
+    _SSFFSRUTMakeHeader(&hdr, 0, 1, 0, 0);
+    hdr.cursor[0] = 50000u;
+    _SSFFSRUTProgramHeader(0, &hdr);
+    pos = _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 50u, 0x74u);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == vol.endOffset);
+    SSFFSRUnmount(&vol);
+    pos = _SSFFSRUTPutServiceRec(0, pos, 0, 0x0100000000000000ull, false);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(vol.endOffset == (pos - SSF_FSR_RECORD_AREA));
+    SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == vol.endOffset);
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
 /* Programs of a 10-byte record at the default 64-byte work buffer: one at P = 16 (header and    */
 /* payload share a unit), else header, payload, CRC. Other work buffers: measured (S39).         */
 #define SSF_FSR_UT_REC10_PROGRAMS_WB64 ((SSF_FSR_PROGRAM_UNIT == 16u) ? 1u : 3u)
@@ -1209,6 +1268,7 @@ static void _SSFFSRUTAppend(void)
     SSFFSRStat_t stat;
     SSFFSSimCounters_t counters;
     const uint32_t ra = SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA;
+    uint8_t junk[SSF_FSR_ROUND_UP_PU(16u)];
     uint64_t offset;
     uint32_t len;
     uint32_t pos;
@@ -1325,10 +1385,12 @@ static void _SSFFSRUTAppend(void)
     /* A sequence or start offset that cannot rise: MISMATCH with no flash activity */
     _SSFFSRUTSimInit();
     _SSFFSRUTMakeHeader(&hdr, 0, 0xfffffffful, 0, 0);
-    hdr.cursor[0] = 7u;                               /* So Reset has something to do */
     _SSFFSRUTProgramHeader(0, &hdr);
-    _SSFFSRUTPutData(0, SSF_FSR_ROUND_UP_PU(16u), 0x5au);
+    pos = _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 5u, 0x5bu);   /* So Reset has work */
+    memset(junk, 0x5au, sizeof(junk));                              /* Not blank: closed */
+    SSF_ASSERT(SSFFSSimProgram(&_ssfFSRUTSim, pos, junk, sizeof(junk)));
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(vol.isHeadClosed && (vol.endOffset > 0));
     SSFFSSimResetCounters(&_ssfFSRUTSim);
     SSF_ASSERT(_SSFFSRUTAppendRec(&vol, 1, false) == SSF_FSR_OUTCOME_MISMATCH);
     SSF_ASSERT(SSFFSRReset(&vol, NULL) == false);
@@ -4325,6 +4387,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTMount();
     _SSFFSRUTMountTorn();
     _SSFFSRUTMountService();
+    _SSFFSRUTMountServiceRead();
     _SSFFSRUTAppend();
     _SSFFSRUTAppendFail();
     _SSFFSRUTReset();

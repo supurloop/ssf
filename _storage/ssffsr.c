@@ -428,10 +428,29 @@ static uint32_t _SSFFSRPrevSequence(uint32_t seq, bool isSkip)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the check of the record at pos in the head sector (header rec) is good: its   */
-/* CRC-32, or its tag on an encrypted volume (streamed over the ciphertext on flash).            */
+/* Copies the payload bytes of a chunk read at record byte done into payloadOutOpt, if given.    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRecHdr_t *rec)
+static void _SSFFSRKeepPayload(uint8_t *payloadOutOpt, uint32_t done, const uint8_t *chunkBuf,
+                               size_t chunk)
+{
+    size_t i;
+
+    if (payloadOutOpt == NULL) return;
+    for (i = 0; i < chunk; i++)
+    {
+        if ((done + i) >= SSF_FSR_REC_HDR_SIZE)
+        { payloadOutOpt[done + i - SSF_FSR_REC_HDR_SIZE] = chunkBuf[i]; }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the check of the record at pos in the head sector (header rec) is good: its   */
+/* CRC-32, or its tag on an encrypted volume (streamed over the ciphertext on flash). With       */
+/* payloadOutOpt (rec->length bytes), the payload as checked is copied out: one read, so a read  */
+/* that differs later cannot change it (audit R03).                                              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRecHdr_t *rec,
+                                uint8_t *payloadOutOpt)
 {
     uint8_t work[SSF_FSR_WORK_BUF_SIZE];
     uint8_t stored[SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_CHECK_SIZE];  /* Any work buffer size */
@@ -467,6 +486,7 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint32_t pos, const SSFF
                 return false;
             }
             SSFAESCMACUpdate(&cmac, work, chunk);
+            _SSFFSRKeepPayload(payloadOutOpt, done, work, chunk);
         }
         SSFAESCMACEnd(&cmac, tag, sizeof(tag));
         if (SSF_FSR_PORT_READ(vol->ctx, offset + len, stored, SSF_FSR_TAG_SIZE))
@@ -481,6 +501,7 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint32_t pos, const SSFF
         chunk = SSF_MIN((size_t)(len - done), sizeof(work));
         if (SSF_FSR_PORT_READ(vol->ctx, offset + done, work, chunk) == false) return false;
         crc = SSFCRC32(work, chunk, crc);
+        _SSFFSRKeepPayload(payloadOutOpt, done, work, chunk);
     }
     if (SSF_FSR_PORT_READ(vol->ctx, offset + len, stored, SSF_FSR_REC_CRC_SIZE) == false)
     { return false; }
@@ -495,6 +516,7 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint32_t pos, const SSFF
 static void _SSFFSRScanHead(SSFFSRVol_t *vol)
 {
     uint8_t buf[SSF_FSR_REC_HDR_SIZE];
+    uint8_t payload[SSF_FSR_SERVICE_LEN];
     SSFFSRRecHdr_t rec;
     uint32_t base;
     uint32_t pos = SSF_FSR_RECORD_AREA;
@@ -525,15 +547,15 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
         /* A good service record raises its consumer's cursor (never lowers it) */
         if (rec.type == SSF_FSR_REC_TYPE_SERVICE)
         {
-            isLastGood = _SSFFSRIsRecordGood(vol, pos, &rec);
-            if (isLastGood && SSF_FSR_PORT_READ(vol->ctx, base + pos + SSF_FSR_REC_HDR_SIZE, buf,
-                                                SSF_FSR_SERVICE_LEN))
+            /* Checked and decoded from one read (audit R03); decode fixed its length */
+            isLastGood = _SSFFSRIsRecordGood(vol, pos, &rec, payload);
+            if (isLastGood)
             {
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
                 if (vol->encrypted)
-                { _SSFFSRDecrypt(vol, vol->headSequence, pos, buf, SSF_FSR_SERVICE_LEN); }
+                { _SSFFSRDecrypt(vol, vol->headSequence, pos, payload, SSF_FSR_SERVICE_LEN); }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
-                through = _SSFFSRGetU64(buf);
+                through = _SSFFSRGetU64(payload);
                 if (through > vol->serviceCursor[rec.consumer])
                 { vol->serviceCursor[rec.consumer] = through; }
             }
@@ -545,7 +567,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     if ((isTorn == false) && isLast)
     {
         if (rec.type == SSF_FSR_REC_TYPE_DATA)
-        { isLastGood = _SSFFSRIsRecordGood(vol, lastPos, &rec); }
+        { isLastGood = _SSFFSRIsRecordGood(vol, lastPos, &rec, NULL); }
         if (isLastGood == false) { isTorn = true; pos = lastPos; }
     }
 
@@ -666,6 +688,12 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     _SSFFSRScanHead(vol);
     vol->endOffset = vol->headStart + (vol->headPos - SSF_FSR_RECORD_AREA);
     vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
+
+    /* No consumer has serviced past the end; a cursor beyond it came from bad flash (R03) */
+    for (i = 0; i < SSF_FSR_CURSOR_SLOTS; i++)
+    {
+        if (vol->serviceCursor[i] > vol->endOffset) vol->serviceCursor[i] = vol->endOffset;
+    }
 
     /* A written sector after the head with no header may be a newer head that decayed: the */
     /* next open skips its sequence (S37) and the head is closed so that open comes first    */

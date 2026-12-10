@@ -1,0 +1,273 @@
+SSFFSR: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-10
+Scope      : _storage/ssffsr.c / .h, _opt/ssffsr_opt.h, against docs/_storage/ssffsr.md and
+             the decisions in wip/stream_plan.txt. Code at commit cd5f62b (branch mqtt).
+             ssffs and ssffssim are out of scope (ssffssim used only as the probe port).
+Threat     : Flash contents are untrusted input: power cuts, bit decay, failed programs and
+             failed or flipped reads at any point; on encrypted volumes, an attacker with
+             flash read/write access. Sector headers and plain records carry CRCs only, so a
+             CRC-valid header can be crafted. The app is trusted but can make mistakes.
+             An SSF_REQUIRE halting on an app mistake is by design; it is a finding when
+             flash content or a device fault can reach one, or when a missing check loses
+             acknowledged records, moves a cursor, or reuses a CTR counter block.
+Method     : Whole-file read of ssffsr.c, then a probe program for each candidate, built out
+             of tree against unmodified library sources (PU 1, 6 x 4 KB sectors,
+             SSF_FSR_MAX_RECORD 1024, encryption compiled in, ASan + UBSan; ssffssim, its
+             read faults, or a wrapper port that reports a landed program as failed).
+             Counter-block reuse is counted with the existing _ssffsrCtrTestHook.
+             PROVED = reproduced by a probe. No library, test or doc file was changed.
+             Probes (scratch, not kept): p8 (R01), p5 (R01 variants), p2 (R02), p7 (R03),
+             p6 (R04), p1 (R05), p4 (R06), p3 (R07).
+Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 FIXED (plan F00).
+
+Summary
+-------
+  Ordinary operation, power cuts and single-bit decay in old sectors behave as documented.
+  The defects come from three gaps:
+  - Mount takes the newest header it can read. One failed read rolls the ring back.
+  - A failed program is treated as "nothing written". When it actually landed, the
+    flash and RAM disagree.
+  - Values from flash (header offsets, service cursors) are used unbounded.
+  The worst: one transient read error at Mount (R01) silently drops the newest sector's
+  acknowledged records and, on an encrypted volume, reuses AES-CTR counter blocks.
+
+  Id   Sev     Area             Short
+  R01  high    mount / crypto   One failed read of the newest header: ring rolls back, newest
+                                sector's records lost, offsets and CTR counter blocks reused
+  R02  high    append           Header program reports failure but lands: a later Append
+                                returns OK into the old head and is lost at remount
+  R03  medium  service          FIXED. Mount re-reads a verified service record's payload unverified:
+                                one read flip moves the cursor by 2^56, persisted
+  R04  medium  mount            Decay in a head-sector record header silently truncates the
+                                head (doc says CORRUPT); offsets reused; cursors past the end
+  R05  medium  robustness       Crafted header sectorStart gap: reader position unbounded,
+                                port reads outside the sector / volume (REQUIRE in ssffssim)
+  R06  low     robustness       Crafted head sectorStart near 2^64: endOffset wraps inside
+                                the sector; Appends return OK but nothing is readable
+  R07  low     format           One crafted header (sequence 0xFFFFFFFF or start near 2^64)
+                                makes Format refuse for good, plain volumes included
+  I01  info    encryption       Rollback by an attacker reuses keystream (R01 with intent)
+  I02  info    doc              "Not reachable in practice" for MISMATCH is untrue on crafted
+                                flash
+  I03  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+R01. One failed read of the newest header rolls the ring back               HIGH PROVED
+    Where  : ssffsr.c:631-641 (_SSFFSRMountScan head search), 565-572 (_SSFFSRIsLostAfter),
+             878-900 (_SSFFSROpenSector: sequence = head + step, erase of the next sector),
+             758-763 / 383 (CTR block = sequence || position)
+    Defect : The head search treats a header read that *fails* the same as one that is
+             blank or bad: it skips the sector. The previous sector then becomes the head.
+             _SSFFSRIsLostAfter (S37) reads the skipped header again; the second read
+             succeeds and decodes, so no skip is set. Mount returns OK. The first sector open
+             then:
+             - erases the real head (it is the spare after the chosen head);
+             - writes the real head's sequence again at the same sector;
+             - starts at the old head's sectorStart, so the same logical offsets come back.
+             Encrypted: CTR counter block = sequence || position, so every new record in
+             that sector reuses the counter blocks of the erased records.
+    Effect : Acknowledged records in the newest sector are gone, and no outcome reports it.
+             Their logical offsets are reused for different records, so a saved
+             SSFFSRTell / Service offset now names a different record. Service cursors
+             already past the new end skip new records.
+             Encrypted: keystream reuse. Anyone who imaged the flash before (or who reads
+             it during a two-header-decay case, below) gets XOR of two plaintexts.
+    Case   : p8 (encrypted, 6 x 4 KB). 80 Appends, head = sector 2, end 9920.
+             Read FAIL armed on sector 2's header. Mount OK with head = sector 1, end 7936.
+             40 more Appends, then remount: 104 of 120 acknowledged records readable,
+             0 errors reported, 16 counter blocks reused.
+             p5 variants:
+             - B: bit decay in both the newest and the previous header. S37 skips only one
+               sequence, so 16 counter blocks are reused while the old ciphertext in
+               sector 2 is still on flash next to the new ciphertext in sector 0.
+             - A: attacker erases the newest sector. Same 16 counter blocks reused
+               (see I01).
+    Fix    : Pick one or combine:
+             - (a) Mount: a header read that returns false is DEVICE, not "no header".
+               This is the ssffs S02 / A06 analogue. It covers the transient case only.
+             - (b) Make CTR counter blocks independent of state that a rollback restores:
+               a per-sector random nonce in the header, from SSFPortGetEntropy at each
+               sector open, in the CTR block and the CMAC prefix. This is a format change,
+               allowed (never shipped).
+             - (c) Make the sequence skip cover a run of unreadable or non-blank sectors
+               after the head, not just one.
+             (b) closes the crypto part for every cause. (a) closes the transient-read data
+             loss.
+
+R02. A header program that reports failure but lands                        HIGH PROVED
+    Where  : ssffsr.c:903-905 (_SSFFSROpenSector returns DEVICE, RAM unchanged),
+             Append / Service / Reset callers
+    Defect : When the new sector's header program (or its verify) fails, OpenSector returns
+             DEVICE and leaves RAM on the old head: isHeadClosed stays false, so headPos and
+             headSequence are unchanged. A failed verify does not mean nothing was written.
+             A header that landed fully (a verify glitch) or decodes anyway is a valid,
+             newer head on flash. The next Append that fits the old head's remaining room
+             goes there and returns OK. At remount Mount takes the landed header as the head
+             (higher sequence, sectorStart = old endOffset), so the old head ends at that
+             sectorStart and the newer record is past its bound.
+    Effect : An Append that returned OK is lost at the next remount, with no error.
+             Encrypted: the next open after remount programs sequence + 1 into the sector
+             after the landed head. That is safe, but records written into the old head
+             after the failure are unreadable for good.
+    Case   : p2 (plain). 35 x 100-byte Appends, head 0, headPos 4016. Port wrapper programs
+             sector 1's header, then returns false. The 100-byte Append returns DEVICE; head
+             stays 0, still open. A 20-byte Append returns OK at end 3952. Remount: head 1,
+             end 3920. 35 records read; the acknowledged 20-byte record is LOST.
+    Fix    : On any failure after the erase of sector s, close the old head
+             (isHeadClosed = true) and set isSkipNext, so the next open moves past the
+             sequence that may have landed. Better still: treat s as possibly written and
+             open s + 1, or retry on s after an erase with sequence + 2. Same rule for
+             Format's header program.
+
+R03. Service record payload re-read after verification              MEDIUM PROVED FIXED
+    Where  : ssffsr.c:526-539 (_SSFFSRScanHead), 434-489 (_SSFFSRIsRecordGood)
+    Defect : _SSFFSRIsRecordGood streams the record from flash to check its CRC or tag, then
+             ScanHead reads the 8-byte payload again and uses it (encrypted: decrypts it
+             first). The second read is not checked, so a read flip or a read that differs
+             is taken as the cursor. The value is also not bounded to <= endOffset. The
+             ssffs S05 analogue.
+    Effect : The cursor can jump by any amount (bit 0 of the high byte = 2^56). The
+             consumer's records all look serviced: ReaderInit FROM_SERVICE reads END, and
+             Service(<= endOffset) returns UNCHANGED until the stream reaches the bogus
+             value. The next sector open copies the cursor into its header, so the damage
+             survives a clean remount.
+    Case   : p7. 10 Appends, Service through the first record, 3 Appends, unmount. Read
+             FLIP armed on the second read of payload byte 7. Remount: cursor[0] =
+             0x0100000000000070 (plain) / 0x010000000000007c (encrypted), end 0x5c4 /
+             0x66c. FROM_SERVICE reads END with 13 records unserviced. After a sector open
+             and a clean remount the cursor is the same.
+    Fix    : Read the record once into a buffer: check the CRC or tag over it, then decode
+             or decrypt from that buffer. A service record is 8 + 8 + 4/16 bytes, so this
+             fits the stack. Also clamp every cursor to endOffset after the scan, which
+             covers crafted CRC-valid headers and records (R04 too).
+    Fixed  : 2026-12-10 (plan F00). One read, checked and decoded from the same bytes;
+             cursors clamped to endOffset at Mount.
+
+R04. Decay in a head record header silently truncates the head            MEDIUM PROVED
+    Where  : ssffsr.c:519-523 (_SSFFSRScanHead: an undecodable header is a torn tail),
+             docs/_storage/ssffsr.md:59-61 ("Bit decay")
+    Defect : In the head sector, any undecodable record header ends the walk and closes the
+             head (S28). A decayed header in the middle is treated like a torn last record,
+             so endOffset is set to the decayed record. The doc says: "in a record header,
+             the rest of that sector reads as one CORRUPT".
+    Effect : All records after the decayed one in the newest sector are dropped. No CORRUPT
+             or other outcome is returned, so a reader cannot tell. Their offsets are reused
+             by the next sector (sectorStart = new endOffset). Saved offsets and service
+             cursors past the new end then point into the new records or skip them (see R03:
+             no clamp).
+    Case   : p6 (plain). 20 x 100-byte Appends in the head. One bit flipped in the 6th
+             record's header, then remount: end 560, head closed. A full read returns
+             5 records, 0 CORRUPT.
+    Fix    : Pick one:
+             - (a) When the head is closed on a tear, open the next sector at the head's
+               full logical end: headStart + (sector size - record area). The lost range
+               then reads as one CORRUPT (as the doc says) and offsets are never reused.
+               This costs no flash, because the sector is closed anyway.
+             - (b) Correct the doc for the head sector.
+             Either way, clamp cursors (R03).
+
+R05. Crafted header offsets: reader position not bounded to its sector    MEDIUM PROVED
+    Where  : ssffsr.c:579-616 (_SSFFSRScanWindow: checks only sectorStart <= next start),
+             974-1002 (_SSFFSRFindSector), 1572 (pos = RECORD_AREA + offset - start),
+             1576-1607 (ReadRecord bound is the next sector's start, not this sector's end)
+    Defect : Nothing checks that consecutive sectorStart values differ by at most a
+             sector's record area. With a CRC-valid header that leaves a gap, an offset in
+             the gap maps to a pos far past the sector end. The size check compares the
+             record against bound - offset (the logical gap), not against the physical
+             sector, so the port is asked to read other sectors or past the volume.
+    Effect : A port read outside the volume, from flash content alone. ssffssim halts on
+             its REQUIRE; a real port reads a neighbouring partition. On a plain volume a
+             CRC-valid record there is returned as data. Needs a crafted CRC-valid header,
+             or many decayed bits.
+    Case   : p1 (plain). 50 Appends, head 1. Head header rewritten with sectorStart += 10
+             sectors and cursor[0] in the gap, CRC fixed. Mount OK (window 2). ReaderInit
+             FROM_SERVICE + ReadRecord -> SSF_REQUIRE at ssffssim.c:288 (read past the
+             device).
+    Fix    : In ScanWindow (and for the head), stop the window when nextStart - sectorStart
+             > SECTOR_SIZE - RECORD_AREA. Also require streamStart <= sectorStart for the
+             head. In ReadRecord, treat pos + size > SECTOR_SIZE as CORRUPT and skip the
+             sector.
+
+R06. Crafted head sectorStart near 2^64 wraps endOffset                      LOW PROVED
+    Where  : ssffsr.c:651-656 (Mount trusts headStart), 878-881 (the wrap check only at
+             sector open), _SSFFSRAppendBody (endOffset += size, no check)
+    Defect : OpenSector refuses an endOffset within a sector of 2^64, but Mount accepts
+             a head whose sectorStart is already there. Appends into that head add to
+             endOffset, which wraps.
+    Effect : startOffset > endOffset. Appends return OK, but ReadRecord reads END (offset
+             >= endOffset), so the records cannot be read. Service(endOffset) returns
+             UNCHANGED. The next sector open starts at the wrapped offset, below
+             startOffset. Crafted flash only.
+    Case   : p4 (plain). Format, then header 0 rewritten with sectorStart = streamStart =
+             cursors = 0xffffffffffffff00. Mount OK. 5 Appends OK: start ffffffffffffff00,
+             end 0x130. Read from OLDEST gives END. Further Appends open sector 1 at
+             0xe50; window 1.
+    Fix    : Mount: the head (and each window sector) must have sectorStart <=
+             2^64 - 2 x SECTOR_SIZE, else MISMATCH (or not ours). This is the same bound
+             OpenSector and Format already use, applied at Mount.
+
+R07. One crafted header blocks Format for good                               LOW PROVED
+    Where  : ssffsr.c:1193-1225 (SSFFSRFormat: MISMATCH on sequence 0xFFFFFFFF or start
+             near 2^64), docs/_storage/ssffsr.md:84
+    Defect : Format keeps the sequence and offset rising so nonces stay unique under the same
+             key. A single CRC-valid header carrying the maximum value makes every Format
+             return MISMATCH. The refusal also applies to plain volumes, where nothing needs
+             a rising sequence across a Format.
+    Effect : The app cannot recover the volume through the API; it needs a raw erase outside
+             ssffsr. The doc says MISMATCH here is "not reachable in practice". Crafted
+             flash only: an attacker with write access could also erase the volume, but
+             here the device stays down until someone services it.
+    Case   : p3. Header 0 rewritten with sequence 0xFFFFFFFF: Mount OK, 35 Appends OK,
+             then MISMATCH; Format MISMATCH (plain and encrypted). With sectorStart
+             0xffffffffffffff00: Format MISMATCH.
+    Fix    : Pick one:
+             - Plain Format: when the counters are exhausted, erase all sectors and restart
+               at sequence 1 / offset 0 (no nonces).
+             - Encrypted Format: document that a fresh salt is required. A new salt makes
+               reuse impossible, so Format could also restart when the salt differs from
+               the one on flash.
+             In both cases, correct the doc row.
+
+===============================================================================
+INFO
+===============================================================================
+
+I01. Rollback by an attacker reuses keystream
+    ssffsr.md "Not protected" lists making records read as LOST or serviced. It does not say
+    that erasing (or damaging) the newest sector makes the next records reuse its CTR
+    counter blocks (p5 A: 16 reused). With an earlier image of the flash, an attacker gets
+    XOR of old and new plaintexts: a confidentiality loss, not only an availability one.
+    R01 fix (b) removes it. Without that fix, the doc should say it.
+
+I02. MISMATCH "not reachable in practice"
+    True for honest flash. A CRC-valid crafted header reaches it in Append, Service, Reset
+    and Format (R06, R07). Doc row should say "or crafted flash".
+
+I03. Looked at, nothing found
+    - ReadRecord: the data record is read once into bufOut; its CRC or tag is checked over
+      that buffer, and only then decrypted in place. A bad tag zeroes bufOut.
+      BUF_TOO_SMALL copies nothing and does not move the reader.
+    - Tag binding: CMAC covers sequence, logical offset, record header and ciphertext, so a
+      moved, reordered or replayed-at-another-offset record fails. Tag compare and KCV
+      compare are constant time.
+    - Keys: never stored; encKey / macKey wiped by Unmount and a failed Mount
+      (_SSFFSRZeroVol); a wrong key or salt in the head header gives KEY; window sectors
+      with another KCV or salt end the window.
+    - Encrypted flag: a header with the flag cleared on the head makes Mount with a key
+      return KEY; cleared on an older sector it ends the window (LOST), no downgrade to
+      reading ciphertext as plain.
+    - Readers: bound to vol and mountId; a reader from an earlier mount traps. LOST moves
+      the reader to the oldest record; the cached position is dropped once its sector
+      leaves the window.
+    - Service from the app: throughOffset <= endOffset and on a record boundary, checked
+      under the lock; only a raise is written; no-room case carries the cursor in the new
+      header (S33).
+    - Reset, Task, Stat: Reset writes nothing when there is nothing to drop (S32); Task
+      only finishes an erase; Stat's freeLen saturates at 32 bits.
+    - Sequence and offset exhaustion at OpenSector: refused before any flash activity.
+    - Record header decode rejects unknown types and lengths over SSF_FSR_MAX_RECORD; the
+      head walk checks each record fits the sector before using its length.

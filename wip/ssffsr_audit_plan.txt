@@ -1,0 +1,71 @@
+SSFFSR AUDIT FIX PLAN
+===============================================================================
+Date    : 2026-12-10
+Source  : wip/ssffsr_audit.txt (commit cd5f62b): R01..R07, I01..I03.
+Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffsr_ut.c that
+          fails on the current code, then the fix, then a spot check with the ssffsr-p1
+          binary (ssffsr unit test only, PU 1). Main build (PU 16) and full suites only
+          when asked. ssffsr never shipped: format changes need no compat or migration,
+          SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
+          in place. Decisions are asked one at a time, when their step comes up.
+Status  : F00 done (uncommitted).
+
+Decisions (asked one at a time)
+-------------------------------
+  FD01  R01 transient part: a header read that fails at Mount.
+        (a) Porting contract only (as ssffs AD01): READ retries transient errors and
+            returns false only for persistent ones. Doc only.
+        (b) Mount: a header read that returns false (not a bad CRC) fails Mount with
+            DEVICE; the app retries Mount.
+        (c) (a) plus (b).
+  FD02  R01 / I01 crypto part: counter blocks that a rollback can bring back.
+        (a) Random 8-byte nonce per sector header (SSFPortGetEntropy at each open), in the
+            CTR block and the CMAC prefix. Format change; new port dependency; open fails
+            DEVICE if entropy fails.
+        (b) Widen S37: skip as many sequences as there are unreadable or non-blank sectors
+            after the head. Closes decay cases, not an attacker's erase.
+        (c) Doc only (I01): rollback reuses keystream.
+  FD03  R02: a header program that fails may have landed.
+        (a) Close the old head and set isSkipNext; the next open erases s again and
+            writes sequence + 2.
+        (b) Treat s as used: the next open targets s + 1 (window shrinks by one sector).
+  FD04  R04: mid-sector decay in the head's record headers.
+        (a) After a torn head, the next open starts at the head's full logical end, so
+            the lost range reads as one CORRUPT and offsets are never reused.
+        (b) Doc only: in the newest sector, the records after a decayed header are lost.
+  FD05  R07: Format with exhausted counters.
+        (a) Plain Format restarts at sequence 1 / offset 0; encrypted Format restarts
+            too when the salt differs from the one on flash; else MISMATCH.
+        (b) Doc only: MISMATCH from Format means erase the volume outside ssffsr.
+
+Steps
+-----
+  F00  R03: service record read once. ScanHead reads the whole service record into one
+       buffer, checks CRC / tag over it, decodes (decrypts) from it. After the scan, clamp
+       every cursor to endOffset (also covers crafted headers, R04).
+       Test: read FLIP on the payload's second read (plain and encrypted) -> cursor
+       unchanged; crafted CRC-valid header with cursor > end -> cursor == end.
+       DONE 2026-12-10. Result:
+       - Test: new _SSFFSRUTMountServiceRead. Failed on the old code (ssffsr_ut.c:1067,
+         plain flip). Passes now at PU 1 / 64 KB (ssffsr-p1, 6.3 s) and PU 16 / 4 KB
+         (scratch build).
+       - Code: _SSFFSRIsRecordGood takes payloadOutOpt and copies the payload from the
+         same chunks it checks (_SSFFSRKeepPayload); ScanHead decodes / decrypts that copy.
+         MountScan clamps every cursor to endOffset after the head scan.
+       - Existing test changed: _SSFFSRUTAppend's MISMATCH case crafted cursor[0] = 7 past
+         an end of 0 so Reset had work; the clamp removes that, so it now has a real record
+         before the non-blank tail.
+  F01  R05 + R06: offsets from flash bounded. ScanWindow stops when a sector's logical
+       length (next start - start) exceeds SECTOR_SIZE - RECORD_AREA; Mount refuses a head
+       with streamStart > sectorStart or sectorStart > 2^64 - 2 x SECTOR_SIZE (MISMATCH);
+       ReadRecord treats pos + size > SECTOR_SIZE as CORRUPT.
+       Test: p1 and p4 cases crafted in the unit test.
+  F02  R04 per FD04.
+  F03  R02 per FD03. Test: read FAIL on the verify read of the new header (the program
+       lands), then a small Append, remount, record present (or Append refused).
+  F04  R01 transient per FD01. Test: p8 case.
+  F05  R01 crypto per FD02. Test: p5 cases with _ssffsrCtrTestHook (no reuse).
+  F06  R07 per FD05. Test: p3 cases.
+  F07  Docs: ssffsr.md bit decay, Not protected (I01), MISMATCH row (I02), porting
+       contract if FD01 (a)/(c); flash / stack figures (ranges.py) if code grew.
+  F08  Full Linux suite (when asked); close the audit records.

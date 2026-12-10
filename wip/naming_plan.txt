@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc done. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc done. Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -63,6 +63,12 @@ D5  Exempt "context or handle" = pointer to the module's own object type that
 D6  Work starts after FS-M13 and PQ follow-on work land (see start condition).
 D7  New tools/namecheck (ctags based, exemption file) plus a doccheck lint for
     Direction values; built first, used to generate worklists, kept as a gate.
+D9  2026-12-10 (ssfrs): a parameter that must equal the received byte count is a Len, not a
+    Size (R5). When the natural Len name is taken by an output, the buffer gets a distinct
+    base name (O4): SSFRSDecode(rxInOut, rxLen, msgLenOut, ...). As recommended.
+D10 2026-12-10 (ssfrs): a header / doc parameter name that differs from the .c takes the .c
+    name when that matches the module's other functions: SSFRSDecode chunkSyms ->
+    eccNumBytes. As recommended.
 D8  One commit per module (source + header + doc; its unit test in Phase B).
     Each commit: Linux build warning-free, namecheck clean for the module,
     tools/doccheck/run.sh on its doc, tools/linkcheck/linkcheck.py. Full ssf
@@ -257,3 +263,16 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
            library convention is SSF_REQUIRE. Phase B leftovers: bFF locals in
            ssfcrc16_ut.c / ssfcrc32_ut.c (R2). Checks: Linux build 0 warnings, namecheck
            _edc library clean, doccheck docs/_edc + _edc/README.md pass, linkcheck pass.
+
+  _ecc     DONE 2026-12-10 (ssfrs, its doc is _ecc/README.md). Public: SSFRSEncode
+           eccBufOut / eccBufLenOut; SSFRSDecode rxInOut (in-out-untrusted) / rxLen /
+           msgLenOut / eccNumBytes (D9, D10). Private _RS* helpers: 31 snake_case names
+           -> lower camel; written GFPoly_t pointers get Out; X, E, K, Xlength, Xi_inv ->
+           x, e, k, xLen, xiInv (no standard spells them; not exempted). Read-only
+           non-const pointers stay unmarked (adding const is not naming). No REQUIRE in
+           the private helpers: a DBC question, out of scope. Checks: namecheck clean;
+           Linux build 0 warnings; gcc -O2 .text and .rodata of ssfrs.o byte-identical
+           before / after; macro locals checked against the new names; doccheck
+           _ecc/README.md and linkcheck pass.
+           Method kept for later modules: compare -O2 .text / .rodata of the module's
+           object before and after; identical bytes prove the rename is behavior-free.

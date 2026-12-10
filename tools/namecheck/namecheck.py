@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Check variable, parameter, struct field and file-static names against claude.ssf.
+"""Check variable, parameter, struct field, file-static and #define names against claude.ssf.
 
-Names come from universal-ctags (kinds: parameter, local, member, variable, externvar).
-Function, macro, type and enumerator names are not checked.
+Names come from universal-ctags (kinds: parameter, local, member, variable, externvar, macro).
+Function, type, enumerator and macro-parameter names are not checked.
 
 Rules (wip/naming_plan.txt section 1; findings fail the run):
   R1  lower camel case: first letter lower case, no '_' after any leading '_'. A file static
-      keeps its leading '_' (D2). Const data in UPPER_SNAKE is allowed (D2).
+      keeps its leading '_' (D2). A file-scope or global const variable is instead upper camel
+      case with the module prefix: _SSFCRC16Table, SSFBNNistP256 (D14).
   R2  no Hungarian prefix (p, pp, sz, u8.., i8.., b, g_, m_). is/has/can/should and n ("number
       of") are allowed (D3); so are bLen, pLen, nLen and the like, the length of b, p or n.
   R3  qualifier suffixes in the order Str, Size, Len, Out|InOut, Opt, each at most once.
   R4  'cstr' / 'CStr' not used.
   R6  a Size or Len suffix does not carry the Out, InOut or Opt of the parameter it describes
       (macOutSize -> macSize).
+  R9  an object-like #define is UPPER_SNAKE, unless its value is a single function name it
+      aliases (#define SSFChaCha20Decrypt SSFChaCha20Encrypt). Function-like macros are not
+      checked (D14).
 Candidates (reported, never fail; R7 needs reading the function):
   OUT  a non-const pointer parameter without Out/InOut that is not the function's own object
        (D5: the first parameter, when its type belongs to the module or it is named ctx /
@@ -133,7 +137,7 @@ def run_ctags(files):
     if "Universal Ctags" not in ver:
         die("ctags is not universal-ctags")
     cmd = ["ctags", "--output-format=json", "--languages=C", "--language-force=C",
-           "--c-kinds=zlmvxf", "--fields=+{kind}{line}{scope}{scopeKind}{typeref}{end}{file}",
+           "--c-kinds=zlmvxfd", "--fields=+{kind}{line}{scope}{scopeKind}{typeref}{end}{file}{signature}",
            "-o", "-", *files]
     out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if out.returncode != 0:
@@ -261,10 +265,13 @@ def check_name(t):
     if rule:
         rules.append(rule)
 
-    # R1
-    upper_const = re.fullmatch(r"[A-Z][A-Z0-9_]*", body) and "const" in typeref and \
-        kind in ("variable", "externvar")
-    if not upper_const and (body[0].isupper() or "_" in body):
+    # R1: file-scope / global const is upper camel with the module prefix; the rest lower camel
+    if kind in ("variable", "externvar") and object_const(typeref):
+        if not (body.startswith("SSF") and body[3:4].isalnum() and "_" not in body and
+                not re.fullmatch(r"[A-Z0-9_]+", body)):
+            rules.append("R1")
+            sug = upper_camel(sug, module_of(t.get("path", "")))
+    elif body[0].isupper() or "_" in body:
         rules.append("R1")
         sug = camel(sug)
 
@@ -273,6 +280,73 @@ def check_name(t):
         rules.append("R2")
         sug = "?"
     return sorted(rules), sug
+
+
+def object_const(typeref):
+    """True when the declared object itself is const (const T x, T *const x), not a pointee."""
+    tr = typeref.replace("typename:", "").strip()
+    if "*" in tr:
+        return re.search(r"\*\s*const\s*$", tr) is not None
+    return "const" in tr.split()
+
+
+_PREFIX = {}
+
+
+def module_prefix(module):
+    """The module's own spelling of its prefix, from its header: ssfpkey -> SSFPKey."""
+    if module in _PREFIX:
+        return _PREFIX[module]
+    pre = "SSF" + module[3:].upper() if module.startswith("ssf") else "SSF"
+    hdrs = [f for f in git_files("*/" + module + ".h", module + ".h")]
+    counts = {}
+    for h in hdrs:
+        with open(os.path.join(ROOT, h), encoding="utf-8", errors="replace") as fh:
+            for tok in re.findall(r"\bSSF[A-Za-z0-9]+", fh.read()):
+                if tok.lower().startswith(module) and len(tok) > len(module):
+                    c = tok[:len(module)]
+                    counts[c] = counts.get(c, 0) + 1
+    if counts:
+        pre = max(counts, key=counts.get)
+    _PREFIX[module] = pre
+    return pre
+
+
+def upper_camel(name, module):
+    """_ssfcrc16Table -> _SSFCRC16Table; SSF_BN_NIST_P256 -> SSFBNNistP256; _derNull ->
+    _SSFCMSDerNull (module ssfcms)."""
+    lead = len(name) - len(name.lstrip("_"))
+    words = [w for w in name[lead:].split("_") if w]
+    allcaps = all(re.fullmatch(r"[A-Z0-9]+", w) for w in words)
+    parts = []
+    for w in words:
+        if allcaps:
+            w = w.lower()
+        parts.append(w)
+    body = "".join(p[0].upper() + p[1:] for p in parts)
+    pre = module_prefix(module)
+    if body.lower().startswith(pre.lower()):
+        body = pre + body[len(pre):]
+        if body[len(pre):len(pre) + 1].islower():
+            body = pre + body[len(pre)].upper() + body[len(pre) + 1:]
+    elif body.lower().startswith("ssf"):
+        body = "SSF" + body[3:]
+    else:
+        body = pre + body
+    return "_" * lead + body
+
+
+def check_define(t, lines_of):
+    """(rules, suggestion) for an object-like #define (R9)."""
+    name = t["name"]
+    if "signature" in t or re.fullmatch(r"_*[A-Z][A-Z0-9_]*", name):
+        return [], name
+    line = lines_of(t["path"])[t["line"] - 1]
+    m = re.match(r"\s*#\s*define\s+" + re.escape(name) + r"\s+([A-Za-z_][A-Za-z0-9_]*)\s*(/\*.*)?$",
+                 line)
+    if m and re.search(r"[a-z]", m.group(1)):
+        return [], name
+    return ["R9"], re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).upper()
 
 
 def pointerish(typeref):
@@ -366,7 +440,7 @@ def main():
     names = 0
     findings = []
     for t in tags:
-        if t["kind"] not in ("parameter", "local", "member", "variable", "externvar"):
+        if t["kind"] not in ("parameter", "local", "member", "variable", "externvar", "macro"):
             continue
         key = (t["path"], t["line"], t["name"])
         if key in seen:
@@ -375,7 +449,10 @@ def main():
         names += 1
         if is_exempt(ex, t["name"], t["path"]):
             continue
-        rules, sug = check_name(t)
+        if t["kind"] == "macro":
+            rules, sug = check_define(t, lines_of)
+        else:
+            rules, sug = check_name(t)
         if rules:
             findings.append((t, ",".join(rules), sug))
 

@@ -27,7 +27,8 @@ SSF shall following the coding and documentation style:
     - Exception: names defined by external APIs or headers keep their external spelling.
     - Exception: symbols named by the implemented standard (FIPS, RFC, etc.) may keep the standard's spelling.
     - Exception: file statics keep the leading '_' and module prefix (_ssfsmState); it marks private scope and is not a Hungarian prefix.
-    - Exception: const data used as a named constant may be UPPER_SNAKE (SSF_BN_NIST_P256).
+- File-scope and global const variables shall be upper camel case with the module prefix (_SSFCRC16Table, SSFBNNistP256). Const locals and const parameters follow the lower camel rule.
+- Object-like #defines shall be UPPER_SNAKE (SSF_RS_MAX_SYMBOLS). A function-like macro, or an object-like #define that aliases a function (SSFChaCha20Decrypt), may be named like the function it stands in for.
 - Names shall not use Hungarian type or scope prefixes (p, pp, sz, u8, b, g_, m_). Boolean prefixes is/has/can/should and 'n' meaning "number of" (nLimbs) are permitted.
 
 - Parameter qualifiers, appended to a parameter's base name in this order:

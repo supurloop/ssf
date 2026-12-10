@@ -1690,6 +1690,42 @@ static void _SSFFSUTMountSlotOverlap(void)
     SSFFSUnmount(&vol);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests ReadFile with the index pointing at the wrong slot (audit I05): another file's    */
+/* slot reads CORRUPT, not that file's data; the file's own older slot is not taken for the      */
+/* current version (CORRUPT, then the fallback reports OLDER_VERSION).                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTReadWrongSlot(void)
+{
+    SSFFSVol_t vol;
+    SSFFSEntry_t *ent;
+    SSFFSOutcome_t outcome;
+    size_t readLen;
+
+    /* Another file's slot, same length */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 100, 2, SSF_FS_OUTCOME_OK));
+    ent = (SSFFSEntry_t *)_SSFFSUTEntry(&vol, "a");
+    SSF_ASSERT((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) == 0);
+    ent->current.ext[0] = _SSFFSUTEntry(&vol, "b")->current.ext[0];
+    outcome = SSF_FS_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSReadFile(&vol, "a", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen,
+                             &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_CORRUPT);
+    SSFFSUnmount(&vol);
+
+    /* The file's own previous version's slot */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 3, SSF_FS_OUTCOME_OK));
+    ent = (SSFFSEntry_t *)_SSFFSUTEntry(&vol, "a");
+    SSF_ASSERT(ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS);
+    ent->current.ext[0] = ent->previous.ext[0];
+    _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OLDER_VERSION);
+    SSFFSUnmount(&vol);
+}
+
 #define SSF_FS_UT_UNDER_SECTORS (4u)
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5802,6 +5838,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTMountExtentBounds();
     _SSFFSUTUnderstatedLive();
     _SSFFSUTMountSlotOverlap();
+    _SSFFSUTReadWrongSlot();
 #endif
 #if SSF_FS_UT_SECTOR_4K && SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILE_12K
     _SSFFSUTMountCapacity();

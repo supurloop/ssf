@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. Full suites only when asked. The ssffs test budget may rise if a
           test needs it. Every fix except A00 keeps the on-flash format. Step numbers never change;
           done steps are marked in place.
-Status  : A00 (0f992f2), A01 (18fd65e), A02 (e8e1382), A03 (9ca86c5), A04 (815a014), A05 done. Next step: A06.
+Status  : A00 (0f992f2), A01 (18fd65e), A02 (e8e1382), A03 (9ca86c5), A00..A08 done. Next step: A09.
 
 Decisions (asked one at a time)
 -------------------------------
@@ -211,11 +211,20 @@ Steps
   A06  S02: transient read failures during Mount and tombstone release (MEDIUM).
        Per AD01 (contract only): no test, no code. The doc text lands with A09; the audit
        marks S02 "ADDRESSED BY CONTRACT", not FIXED.
+       DONE 2026-12-10: audit S02 marked CONTRACT (doc pending A09).
   A07  S07: sequence saturation (LOW).
        Done by A00 (AD02); this step only marks S07 FIXED in the audit.
+       DONE 2026-12-10: S07 marked FIXED with A00.
   A08  I05: _SSFFSReadVersion checks each re-read slot's name, sequence and extIndex
        (CORRUPT on mismatch). Test: index pointed at another file's slot (test hook or
        the A01 state on the old code) gives CORRUPT.
+       DONE 2026-12-10. Result:
+       - Test _SSFFSUTReadWrongSlot: index of "a" pointed at "b"'s slot -> CORRUPT (old
+         code: b's data, OK); at a's previous version's slot -> fallback, OLDER_VERSION.
+       - Fix: _SSFFSReadVersion requires each slot to be a non-tombstone with the
+         version's name, sequence, extent index and count.
+       - ssffs-p1 9.6 s, ASan + UBSan clean; namecheck ssffs clean. Not run: main binary,
+         cross.
   A09  Docs (ssffs.md): I01 fallback wording; I02 deletion not protected, never retry
        Mount without the key after KEY; I03 deterministic encryption shows equal
        versions; AD01 porting contract text; AD02 limit text.

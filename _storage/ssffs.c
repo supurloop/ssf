@@ -1933,8 +1933,9 @@ static bool _SSFFSReadStored(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, u
 /* --------------------------------------------------------------------------------------------- */
 /* Reads ver's plaintext into bufOut (at least its plaintext length): every extent CRC and the   */
 /* whole-file CRC over the stored bytes (D85), then on encrypted volumes the SIV tag with the    */
-/* name (D20, D92), decrypting in place. Returns OK, CORRUPT (CRC or read) or AUTH_FAIL; buf is */
-/* zeroed on failure.                                                                            */
+/* name (D20, D92), decrypting in place. Each slot must belong to ver (name, sequence, extent;  */
+/* audit I05), so an index error reads CORRUPT, never another record's data. Returns OK,        */
+/* CORRUPT (CRC, read or slot mismatch) or AUTH_FAIL; buf is zeroed on failure.                  */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameStr,
                                         const SSFFSVersion_t *ver, uint8_t *bufOut)
@@ -1962,7 +1963,9 @@ static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameS
     for (x = 0; (x < ver->extCount) && isOK; x++)
     {
         if ((_SSFFSReadSlot(vol, ver->ext[x].sector, ver->ext[x].slot, &slot) == false) ||
-            ((at + slot.length) > ver->length))
+            (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) || (strcmp(slot.name, nameStr) != 0) ||
+            (slot.sequence != ver->sequence) || (slot.extIndex != x) ||
+            (slot.extCount != ver->extCount) || ((at + slot.length) > ver->length))
         {
             isOK = false;
             break;

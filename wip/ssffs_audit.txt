@@ -17,7 +17,7 @@ Method     : Whole-file read of ssffs.c, then a probe program for each candidate
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept in the repo): probe1 (S01), probe6 (S02), probe7
              (S02 tombstone), probe4 (S03), probe5 (S04), probe8 (S05), probe23 (S06, S07).
-Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S03..S07 FIXED.
+Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S03..S07 FIXED; S02 by contract (A06/A09); I05 done.
 
 Summary
 -------
@@ -29,7 +29,7 @@ Summary
   Id   Sev     Area             Short
   S01  high    reclaim          FIXED. Program failure while relocating a file: index points at the
                                 failed copy; reads CORRUPT, next reclaim halts (assert)
-  S02  medium  read errors      One transient read failure during Mount drops a healthy file;
+  S02  medium  read errors      CONTRACT. One transient read failure during Mount drops a healthy file;
                                 later reclaim erases it for good
   S03  medium  memory           FIXED. Mount pass 2 trusts pass 1's extCount check: crafted slot +
                                 transient read -> heap write past SSFFSVol_t
@@ -45,7 +45,7 @@ Summary
   I02  info    encryption       Metadata unauthenticated: deletion and keyless downgrade
   I03  info    encryption       SIV is deterministic: equal versions are visible
   I04  info    mount            Crafted flash can make Mount quadratic in slot count
-  I05  info    hardening        _SSFFSReadVersion does not check that a re-read slot belongs to
+  I05  info    hardening        DONE. _SSFFSReadVersion does not check that a re-read slot belongs to
                                 the version
   I06  info    checked          Areas reviewed with nothing found
 
@@ -90,7 +90,7 @@ S01. Program failure during relocation leaves the index on the failed copy  HIGH
              op of the write that relocates "a"), _SSFFSUTFaultSweep (each op of 40 writes and
              removes over 4 files, 6 sectors). Each failed before its fix.
 
-S02. A transient read failure during Mount drops a healthy file for good       MEDIUM PROVED
+S02. A transient read failure during Mount drops a healthy file  MEDIUM PROVED CONTRACT
     Where  : _SSFFSMountIndex 1092, _SSFFSMountResolve 988-1033, _SSFFSIsVersionComplete
              892; same pattern in _SSFFSReleaseTombs 2078-2084
     Defect : Mount reads each slot several times (layout, name scan, tombstone pass,
@@ -118,6 +118,9 @@ S02. A transient read failure during Mount drops a healthy file for good       M
              sector with an unread slot, and reclaim copies everything readable from it and
              keeps it until a clean rescan. (a)+(b) is cheap. (c) is the only one that also
              covers persistent-then-recovered reads.
+    Status : 2026-12-10 (plan A06, AD01): addressed by contract, not code. The port's READ
+             must retry internally and return false only for data that stays unreadable;
+             the porting text lands in ssffs.md with A09.
 
 S03. Mount pass 2 indexes ver->ext[] with an unchecked flash extIndex    MEDIUM PROVED FIXED
     Where  : ssffs.c:1019-1031 (extent pass), relying on 1002 and 1006 (candidate pass)
@@ -268,6 +271,9 @@ I05. _SSFFSReadVersion trusts the location
     name, sequence and extIndex match the version. Checking them (as _SSFFSCheckVersion in
     the test build does) would turn S01-type index errors into CORRUPT instead of a
     possible cross-file read. Cheap defense in depth.
+    Done   : 2026-12-10 (plan A08). Name, sequence, extent index and count are checked, and
+             a tombstone is refused. Test _SSFFSUTReadWrongSlot: on the old code ReadFile("a")
+             returned "b"'s data as OK.
 
 I06. Looked at, nothing found
     - Buffer bounds: ReadVersion (at + slot.length <= ver->length, ver->length - tag <=

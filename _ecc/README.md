@@ -70,8 +70,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFRSEncode(msg, msgLen, eccBuf, eccBufSize, eccBufLen, eccNumBytes, chunkSize)`](#ssfrsencode) | Write the ECC bytes for a message |
-| [`bool SSFRSDecode(msg, msgSize, msgLen, chunkSyms, chunkSize)`](#ssfrsdecode) | Correct message + ECC in place |
+| [`void SSFRSEncode(msg, msgLen, eccBufOut, eccBufSize, eccBufLenOut, eccNumBytes, chunkSize)`](#ssfrsencode) | Write the ECC bytes for a message |
+| [`bool SSFRSDecode(rxInOut, rxLen, msgLenOut, eccNumBytes, chunkSize)`](#ssfrsdecode) | Correct message + ECC in place |
 
 <a id="function-reference"></a>
 
@@ -82,20 +82,20 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 ### [↑](#functions) [`void SSFRSEncode()`](#functions)
 
 ```c
-void SSFRSEncode(const uint8_t *msg, uint16_t msgLen, uint8_t *eccBuf, uint16_t eccBufSize,
-                 uint16_t *eccBufLen, uint8_t eccNumBytes, uint8_t chunkSize);
+void SSFRSEncode(const uint8_t *msg, uint16_t msgLen, uint8_t *eccBufOut, uint16_t eccBufSize,
+                 uint16_t *eccBufLenOut, uint8_t eccNumBytes, uint8_t chunkSize);
 ```
 
 Writes `eccNumBytes` ECC bytes for each `chunkSize`-byte chunk of `msg` (the last chunk may be
-shorter). Send `msg`, then `eccBuf[0..*eccBufLen-1]`.
+shorter). Send `msg`, then `eccBufOut[0..*eccBufLenOut-1]`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `msg` | in | `const uint8_t *` | Message. Non-`NULL`. |
 | `msgLen` | in | `uint16_t` | Message length. `> 0`. |
-| `eccBuf` | out | `uint8_t *` | ECC bytes. Non-`NULL`. |
-| `eccBufSize` | in | `uint16_t` | Size of `eccBuf`. `>= eccNumBytes` × chunk count, else traps; `SSF_RS_MAX_SYMBOLS * SSF_RS_MAX_CHUNKS` always fits. |
-| `eccBufLen` | out | `uint16_t *` | ECC bytes written. Non-`NULL`. |
+| `eccBufOut` | out | `uint8_t *` | ECC bytes. Non-`NULL`. |
+| `eccBufSize` | in | `uint16_t` | Size of `eccBufOut`. `>= eccNumBytes` × chunk count, else traps; `SSF_RS_MAX_SYMBOLS * SSF_RS_MAX_CHUNKS` always fits. |
+| `eccBufLenOut` | out | `uint16_t *` | ECC bytes written. Non-`NULL`. |
 | `eccNumBytes` | in | `uint8_t` | ECC bytes per chunk. Even, 2 to `SSF_RS_MAX_SYMBOLS`. |
 | `chunkSize` | in | `uint8_t` | Message bytes per chunk. 1 to `SSF_RS_MAX_CHUNK_SIZE`. |
 
@@ -123,23 +123,23 @@ SSFRSEncode(msg, (uint16_t)sizeof(msg), ecc, (uint16_t)sizeof(ecc), &eccLen,
 ### [↑](#functions) [`bool SSFRSDecode()`](#functions)
 
 ```c
-bool SSFRSDecode(uint8_t *msg, uint16_t msgSize, uint16_t *msgLen, uint8_t chunkSyms,
+bool SSFRSDecode(uint8_t *rxInOut, uint16_t rxLen, uint16_t *msgLenOut, uint8_t eccNumBytes,
                  uint8_t chunkSize);
 ```
 
-Corrects the message part of `msg` (message then ECC) in place. `chunkSyms` and `chunkSize`
+Corrects the message part of `rxInOut` (message then ECC) in place. `eccNumBytes` and `chunkSize`
 must match the encode call. A `true` return still needs a CRC check ([Notes](#notes)).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `msg` | in-out | `uint8_t *` | Message then ECC; corrected in place. Non-`NULL`. |
-| `msgSize` | in | `uint16_t` | Message length + `*eccBufLen` from encode, exactly |
-| `msgLen` | out | `uint16_t *` | Message length, without ECC; valid on `true`. Non-`NULL`. |
-| `chunkSyms` | in | `uint8_t` | `eccNumBytes` used to encode |
+| `rxInOut` | in-out-untrusted | `uint8_t *` | Message then ECC; corrected in place. Non-`NULL`. |
+| `rxLen` | in | `uint16_t` | Message length + `*eccBufLenOut` from encode, exactly |
+| `msgLenOut` | out | `uint16_t *` | Message length, without ECC; valid on `true`. Non-`NULL`. |
+| `eccNumBytes` | in | `uint8_t` | `eccNumBytes` used to encode |
 | `chunkSize` | in | `uint8_t` | `chunkSize` used to encode |
 
-**Returns:** `false` if a chunk has more than `chunkSyms / 2` errors or `msgSize` does not fit the
-chunk layout; `msg` is then partly corrected and unusable.
+**Returns:** `false` if a chunk has more than `eccNumBytes / 2` errors or `rxLen` does not fit the
+chunk layout; `rxInOut` is then partly corrected and unusable.
 
 **Example:**
 

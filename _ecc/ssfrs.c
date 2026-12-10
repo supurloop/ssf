@@ -286,18 +286,18 @@ static uint8_t _GFPolyEval(const GFPoly_t *p, uint8_t x)
 /* --------------------------------------------------------------------------------------------- */
 #define _GFPolyDiv(dividend, divisor, quotient, remainder) { \
     uint8_t coef; \
-    GFPoly_t tmp_out; \
+    GFPoly_t tmpOut; \
     uint16_t m; \
     uint16_t n; \
-    _GFPolyCopy((dividend), &tmp_out); \
+    _GFPolyCopy((dividend), &tmpOut); \
     for (m = 0; m <= ((dividend)->len - (divisor)->len); m++) { \
-        coef = tmp_out.array[m]; \
+        coef = tmpOut.array[m]; \
         if (coef != 0) { \
             for (n = 1; n < (divisor)->len; n++) { \
                 if ((divisor)->array[n] != 0) { \
-                    tmp_out.array[m + n] ^= GF_MUL((divisor)->array[n], coef); } } } } \
-    (quotient)->len = tmp_out.len - ((divisor)->len - 1); \
-    memcpy((remainder)->array, &tmp_out.array[(quotient)->len], (divisor)->len - 1); \
+                    tmpOut.array[m + n] ^= GF_MUL((divisor)->array[n], coef); } } } } \
+    (quotient)->len = tmpOut.len - ((divisor)->len - 1); \
+    memcpy((remainder)->array, &tmpOut.array[(quotient)->len], (divisor)->len - 1); \
     (remainder)->len = ((divisor)->len - 1); \
 }
 
@@ -327,16 +327,16 @@ static uint8_t _GFPolyEval(const GFPoly_t *p, uint8_t x)
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes a message by returning the "checksum" to attach to the message                        */
 /* --------------------------------------------------------------------------------------------- */
-void _RSEncodeMsg(GFPoly_t *msg_in, uint8_t nsym, GFPoly_t *msg_out)
+void _RSEncodeMsg(GFPoly_t *msgInOut, uint8_t nsym, GFPoly_t *msgOut)
 {
     GFPoly_t gen;
     GFPoly_t quot;
 
     _RSGeneratorPoly(nsym, &gen);
 
-    memset(&msg_in->array[msg_in->len], 0, gen.len - 1);
-    msg_in->len += gen.len - 1;
-    _GFPolyDiv(msg_in, &gen, &quot, msg_out);
+    memset(&msgInOut->array[msgInOut->len], 0, gen.len - 1);
+    msgInOut->len += gen.len - 1;
+    _GFPolyDiv(msgInOut, &gen, &quot, msgOut);
 }
 #endif /* SSF_RS_ENABLE_ENCODING */
 
@@ -371,93 +371,93 @@ static bool _RSCheck(const GFPoly_t *msg, uint8_t nsym)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if syndromes match, else false.                                                  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _RSCheckSynd(const GFPoly_t *msg, uint8_t nsym, GFPoly_t *synd)
+static bool _RSCheckSynd(const GFPoly_t *msg, uint8_t nsym, GFPoly_t *syndOut)
 {
     uint16_t i;
 
-    _RSCalcSyndromes(msg, nsym, synd);
-    for (i = 1; i <= nsym; i++) { if (synd->array[i] != 0) return false; }
+    _RSCalcSyndromes(msg, nsym, syndOut);
+    for (i = 1; i <= nsym; i++) { if (syndOut->array[i] != 0) return false; }
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Evaluates for errors.                                                                         */
 /* --------------------------------------------------------------------------------------------- */
-static void _RSFindErrorEvaluator(GFPoly_t *synd, GFPoly_t *err_loc, uint8_t nsym,
-                                  GFPoly_t *remainder)
+static void _RSFindErrorEvaluator(GFPoly_t *synd, GFPoly_t *errLoc, uint8_t nsym,
+                                  GFPoly_t *remainderOut)
 {
     GFPoly_t tmp;
     GFPoly_t tmp2;
     GFPoly_t quotient;
 
-    _GFPolyMul(synd, err_loc, &tmp);
+    _GFPolyMul(synd, errLoc, &tmp);
     tmp2.len = ((size_t) nsym) + 2;
     tmp2.array[0] = 1;
     memset(&tmp2.array[1], 0, tmp2.len - 1);
-    _GFPolyDiv(&tmp, &tmp2, &quotient, remainder);
+    _GFPolyDiv(&tmp, &tmp2, &quotient, remainderOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if errors located and fixed, else false.                                         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _RSFindErrorLocator(const GFPoly_t *synd, uint8_t nsym, GFPoly_t *err_loc)
+static bool _RSFindErrorLocator(const GFPoly_t *synd, uint8_t nsym, GFPoly_t *errLocOut)
 {
-    GFPoly_t old_loc;
-    GFPoly_t new_loc;
+    GFPoly_t oldLoc;
+    GFPoly_t newLoc;
     GFPoly_t tmp;
     GFPoly_t tmp2;
-    size_t synd_shift;
+    size_t syndShift;
     uint16_t i;
     uint16_t j;
-    uint16_t K;
+    uint16_t k;
     uint8_t delta;
     size_t errs;
 
-    err_loc->array[0] = 1;
-    err_loc->len = 1;
-    old_loc.array[0] = 1;
-    old_loc.len = 1;
+    errLocOut->array[0] = 1;
+    errLocOut->len = 1;
+    oldLoc.array[0] = 1;
+    oldLoc.len = 1;
 
-    synd_shift = synd->len - nsym;
+    syndShift = synd->len - nsym;
 
     for (i = 0; i < nsym; i++)
     {
-        K = (uint16_t) (i + synd_shift);
+        k = (uint16_t) (i + syndShift);
 
-        delta = synd->array[K];
-        for (j = 1; j < err_loc->len; j++)
+        delta = synd->array[k];
+        for (j = 1; j < errLocOut->len; j++)
         {
-            delta ^= GF_MUL(err_loc->array[err_loc->len - 1 - j], synd->array[K - j]);
+            delta ^= GF_MUL(errLocOut->array[errLocOut->len - 1 - j], synd->array[k - j]);
         }
 
         /* Shift polynomials to compute the next degree */
-        old_loc.array[old_loc.len] = 0;
-        old_loc.len++;
+        oldLoc.array[oldLoc.len] = 0;
+        oldLoc.len++;
 
         /* Iteratively estimate the errata locator and evaluator polynomials */
         if (delta != 0)
         {
-            if (old_loc.len > err_loc->len)
+            if (oldLoc.len > errLocOut->len)
             {
-                _GFPolyScale(&old_loc, delta, &new_loc);
-                _GFPolyScale(err_loc, GF_INV(delta), &old_loc);
-                _GFPolyCopy(&new_loc, err_loc);
+                _GFPolyScale(&oldLoc, delta, &newLoc);
+                _GFPolyScale(errLocOut, GF_INV(delta), &oldLoc);
+                _GFPolyCopy(&newLoc, errLocOut);
             }
 
             /* Update with the discrepancy */
-            _GFPolyScale(&old_loc, delta, &tmp);
-            _GFPolyCopy(err_loc, &tmp2);
-            _GFPolyAdd(&tmp2, &tmp, err_loc);
+            _GFPolyScale(&oldLoc, delta, &tmp);
+            _GFPolyCopy(errLocOut, &tmp2);
+            _GFPolyAdd(&tmp2, &tmp, errLocOut);
         }
     }
 
     /* Check if the result is correct, that there's not too many errors to correct */
-    while ((err_loc->len) && (err_loc->array[0] == 0))
+    while ((errLocOut->len) && (errLocOut->array[0] == 0))
     {
-        err_loc->len--;
-        memmove(&err_loc->array[0], &err_loc->array[1], err_loc->len);
+        errLocOut->len--;
+        memmove(&errLocOut->array[0], &errLocOut->array[1], errLocOut->len);
     }
-    errs = err_loc->len - 1;
+    errs = errLocOut->len - 1;
     if ((errs << 1) > nsym)
     {
         /* Too many errors to correct */
@@ -469,23 +469,23 @@ static bool _RSFindErrorLocator(const GFPoly_t *synd, uint8_t nsym, GFPoly_t *er
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if number of errors are correctable, else false.                                 */
 /* --------------------------------------------------------------------------------------------- */
-static bool _RSFindErrors(const GFPoly_t *err_loc, uint8_t nmess, GFPoly_t *err_pos)
+static bool _RSFindErrors(const GFPoly_t *errLoc, uint8_t nmess, GFPoly_t *errPosOut)
 {
-    uint8_t errs = (uint8_t) (err_loc->len - 1);
+    uint8_t errs = (uint8_t) (errLoc->len - 1);
     uint16_t i;
 
-    err_pos->len = 0;
+    errPosOut->len = 0;
 
     for (i = 0; i < nmess; i++)
     {
-        if (_GFPolyEval(err_loc, GF_POW(2, i)) == 0)
+        if (_GFPolyEval(errLoc, GF_POW(2, i)) == 0)
         {
-            err_pos->array[err_pos->len] = (uint8_t) (nmess - 1 - i);
-            err_pos->len++;
+            errPosOut->array[errPosOut->len] = (uint8_t) (nmess - 1 - i);
+            errPosOut->len++;
         }
     }
 
-    if (err_pos->len != errs)
+    if (errPosOut->len != errs)
     {
         /* Too many (or few) errors found by Chien Search for the errata locator polynomial */
         return false;
@@ -496,7 +496,7 @@ static bool _RSFindErrors(const GFPoly_t *err_loc, uint8_t nmess, GFPoly_t *err_
 /* --------------------------------------------------------------------------------------------- */
 /* Finds the location of the errors.                                                             */
 /* --------------------------------------------------------------------------------------------- */
-static void _RSFindErrataLocator(const GFPoly_t *e_pos, GFPoly_t *e_loc)
+static void _RSFindErrataLocator(const GFPoly_t *ePos, GFPoly_t *eLocOut)
 {
     GFPoly_t tmp;
     GFPoly_t tmp2;
@@ -504,8 +504,8 @@ static void _RSFindErrataLocator(const GFPoly_t *e_pos, GFPoly_t *e_loc)
     GFPoly_t one;
     uint16_t i;
 
-    e_loc->array[0] = 1;
-    e_loc->len = 1;
+    eLocOut->array[0] = 1;
+    eLocOut->len = 1;
 
     tmp2.len = 0;
     one.array[0] = 1;
@@ -513,160 +513,160 @@ static void _RSFindErrataLocator(const GFPoly_t *e_pos, GFPoly_t *e_loc)
     tmp3.array[1] = 0;
     tmp3.len = 2;
 
-    for (i = 0; i < e_pos->len; i++)
+    for (i = 0; i < ePos->len; i++)
     {
-        tmp3.array[0] = GF_POW(2, e_pos->array[i]);
+        tmp3.array[0] = GF_POW(2, ePos->array[i]);
         _GFPolyAdd(&one, &tmp3, &tmp);
-        if ((i & 0x01) == 0) { _GFPolyMul(e_loc, &tmp, &tmp2); }
-        else { _GFPolyMul(&tmp2, &tmp, e_loc); }
+        if ((i & 0x01) == 0) { _GFPolyMul(eLocOut, &tmp, &tmp2); }
+        else { _GFPolyMul(&tmp2, &tmp, eLocOut); }
     }
-    if ((i & 0x01) != 0) _GFPolyCopy(&tmp2, e_loc);
+    if ((i & 0x01) != 0) _GFPolyCopy(&tmp2, eLocOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true is errata corrected else false.                                                  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _RSCorrectErrata(GFPoly_t *msg_in, GFPoly_t *synd, GFPoly_t *err_pos, GFPoly_t *msg_out)
+static bool _RSCorrectErrata(GFPoly_t *msgIn, GFPoly_t *synd, GFPoly_t *errPos, GFPoly_t *msgOut)
 {
-    GFPoly_t coef_pos;
-    GFPoly_t err_loc;
-    GFPoly_t synd_rev;
-    GFPoly_t err_eval;
-    GFPoly_t err_eval_rev;
-    GFPoly_t X;
-    GFPoly_t E;
-    GFPoly_t err_loc_prime_tmp;
+    GFPoly_t coefPos;
+    GFPoly_t errLoc;
+    GFPoly_t syndRev;
+    GFPoly_t errEval;
+    GFPoly_t errEvalRev;
+    GFPoly_t x;
+    GFPoly_t e;
+    GFPoly_t errLocPrimeTmp;
     uint16_t i;
     uint16_t j;
-    size_t Xlength;
-    uint8_t Xi_inv;
-    uint8_t err_loc_prime;
+    size_t xLen;
+    uint8_t xiInv;
+    uint8_t errLocPrime;
     uint8_t y;
     uint8_t magnitude;
 
-    for (i = 0; i < err_pos->len; i++)
+    for (i = 0; i < errPos->len; i++)
     {
-        coef_pos.array[i] = (uint8_t) (msg_in->len - 1 - err_pos->array[i]);
+        coefPos.array[i] = (uint8_t) (msgIn->len - 1 - errPos->array[i]);
     }
-    coef_pos.len = err_pos->len;
+    coefPos.len = errPos->len;
 
-    _RSFindErrataLocator(&coef_pos, &err_loc);
-    _GFPolyCopyRev(synd, &synd_rev);
-    _RSFindErrorEvaluator(&synd_rev, &err_loc, (uint8_t) (err_loc.len - 1), &err_eval_rev);
-    _GFPolyCopyRev(&err_eval_rev, &err_eval);
+    _RSFindErrataLocator(&coefPos, &errLoc);
+    _GFPolyCopyRev(synd, &syndRev);
+    _RSFindErrorEvaluator(&syndRev, &errLoc, (uint8_t) (errLoc.len - 1), &errEvalRev);
+    _GFPolyCopyRev(&errEvalRev, &errEval);
 
-    X.len = 0;
-    for (i = 0; i < coef_pos.len; i++)
+    x.len = 0;
+    for (i = 0; i < coefPos.len; i++)
     {
-        X.array[i] = GF_POW(2, coef_pos.array[i]);
-        X.len++;
+        x.array[i] = GF_POW(2, coefPos.array[i]);
+        x.len++;
     }
 
-    memset(E.array, 0, msg_in->len);
-    E.len = msg_in->len;
-    Xlength = X.len;
-    for (i = 0; i < X.len; i++)
+    memset(e.array, 0, msgIn->len);
+    e.len = msgIn->len;
+    xLen = x.len;
+    for (i = 0; i < x.len; i++)
     {
-        Xi_inv = GF_INV(X.array[i]);
+        xiInv = GF_INV(x.array[i]);
 
-        err_loc_prime_tmp.len = 0;
+        errLocPrimeTmp.len = 0;
 
-        for (j = 0; j < Xlength; j++)
+        for (j = 0; j < xLen; j++)
         {
             if (j != i)
             {
-                err_loc_prime_tmp.array[err_loc_prime_tmp.len] =
-                    GF_SUB(1, GF_MUL(Xi_inv, X.array[j]));
-                err_loc_prime_tmp.len++;
+                errLocPrimeTmp.array[errLocPrimeTmp.len] =
+                    GF_SUB(1, GF_MUL(xiInv, x.array[j]));
+                errLocPrimeTmp.len++;
             }
         }
-        err_loc_prime = 1;
+        errLocPrime = 1;
 
-        for (j = 0; j < err_loc_prime_tmp.len; j++)
+        for (j = 0; j < errLocPrimeTmp.len; j++)
         {
-            err_loc_prime = GF_MUL(err_loc_prime, err_loc_prime_tmp.array[j]);
+            errLocPrime = GF_MUL(errLocPrime, errLocPrimeTmp.array[j]);
         }
 
-        _GFPolyCopyRev(&err_eval, &err_eval_rev);
-        y = _GFPolyEval(&err_eval_rev, Xi_inv);
-        y = GF_MUL(GF_POW(X.array[i], 1), y);
+        _GFPolyCopyRev(&errEval, &errEvalRev);
+        y = _GFPolyEval(&errEvalRev, xiInv);
+        y = GF_MUL(GF_POW(x.array[i], 1), y);
 
-        if (err_loc_prime == 0)
+        if (errLocPrime == 0)
             return false;
 
-        magnitude = GF_DIV(y, err_loc_prime);
-        E.array[err_pos->array[i]] = magnitude;
+        magnitude = GF_DIV(y, errLocPrime);
+        e.array[errPos->array[i]] = magnitude;
     }
 
-    _GFPolyAdd(msg_in, &E, msg_out);
+    _GFPolyAdd(msgIn, &e, msgOut);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Computes Forney syndromes.                                                                    */
 /* --------------------------------------------------------------------------------------------- */
-static void _RSForneySyndromes(const GFPoly_t *synd, GFPoly_t *fsynd)
+static void _RSForneySyndromes(const GFPoly_t *synd, GFPoly_t *fsyndOut)
 {
     SSF_REQUIRE(synd != NULL);
-    SSF_REQUIRE(fsynd != NULL);
+    SSF_REQUIRE(fsyndOut != NULL);
     SSF_REQUIRE(synd->len > 0);
 
-    memcpy(&fsynd->array, &synd->array[1], synd->len - 1);
-    fsynd->len = synd->len - 1;
+    memcpy(&fsyndOut->array, &synd->array[1], synd->len - 1);
+    fsyndOut->len = synd->len - 1;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Corrects a message.                                                                           */
 /* --------------------------------------------------------------------------------------------- */
-static bool _RSCorrectMsg(GFPoly_t *msg_in, uint8_t nsym, GFPoly_t *msg_out)
+static bool _RSCorrectMsg(GFPoly_t *msgIn, uint8_t nsym, GFPoly_t *msgOut)
 {
-    GFPoly_t err_loc;
-    GFPoly_t err_loc_rev;
+    GFPoly_t errLoc;
+    GFPoly_t errLocRev;
     GFPoly_t synd;
     GFPoly_t fsynd;
     GFPoly_t tmp;
-    GFPoly_t err_pos;
+    GFPoly_t errPos;
 
     /* Is message too long? */
-    if (msg_in->len > 255) return false;
+    if (msgIn->len > 255) return false;
 
     /* No, any errors? */
-    _GFPolyCopy(msg_in, msg_out);
-    if (_RSCheckSynd(msg_in, nsym, &synd))
+    _GFPolyCopy(msgIn, msgOut);
+    if (_RSCheckSynd(msgIn, nsym, &synd))
     {
         /* No Errors */
         return true;
     }
 
     _RSForneySyndromes(&synd, &fsynd);
-    _RSFindErrorLocator(&fsynd, nsym, &err_loc);
-    _GFPolyCopyRev(&err_loc, &err_loc_rev);
-    _RSFindErrors(&err_loc_rev, (uint8_t) msg_out->len, &err_pos);
+    _RSFindErrorLocator(&fsynd, nsym, &errLoc);
+    _GFPolyCopyRev(&errLoc, &errLocRev);
+    _RSFindErrors(&errLocRev, (uint8_t) msgOut->len, &errPos);
 
     /* Unable to locate error? */
-    if (err_pos.len == 0) return false;
+    if (errPos.len == 0) return false;
 
-    _GFPolyCopy(msg_out, &tmp);
-    _RSCorrectErrata(&tmp, &synd, &err_pos, msg_out);
+    _GFPolyCopy(msgOut, &tmp);
+    _RSCorrectErrata(&tmp, &synd, &errPos, msgOut);
 
-    return _RSCheck(msg_out, nsym);
+    return _RSCheck(msgOut, nsym);
 }
 #endif /* SSF_RS_ENABLE_DECODING */
 
 #if SSF_RS_ENABLE_ENCODING == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Encodes msg as a series of 1 or more eccNumBytes sized ECC blocks contiguously in eccBuf.     */
+/* Encodes msg as 1 or more eccNumBytes sized ECC blocks contiguously in eccBufOut.              */
 /* --------------------------------------------------------------------------------------------- */
-void SSFRSEncode(const uint8_t *msg, uint16_t msgLen, uint8_t *eccBuf, uint16_t eccBufSize,
-                 uint16_t *eccBufLen, uint8_t eccNumBytes, uint8_t chunkSize)
+void SSFRSEncode(const uint8_t *msg, uint16_t msgLen, uint8_t *eccBufOut, uint16_t eccBufSize,
+                 uint16_t *eccBufLenOut, uint8_t eccNumBytes, uint8_t chunkSize)
 {
     GFPoly_t chunk;
     GFPoly_t ecc;
 
     SSF_REQUIRE(msg != NULL);
     SSF_REQUIRE(msgLen > 0);
-    SSF_REQUIRE(eccBuf != NULL);
-    SSF_REQUIRE(eccBufLen != NULL);
+    SSF_REQUIRE(eccBufOut != NULL);
+    SSF_REQUIRE(eccBufLenOut != NULL);
     SSF_REQUIRE(eccNumBytes <= SSF_RS_MAX_SYMBOLS);
     SSF_REQUIRE(eccNumBytes > 0);
     SSF_REQUIRE((eccNumBytes & 0x01) == 0);
@@ -674,7 +674,7 @@ void SSFRSEncode(const uint8_t *msg, uint16_t msgLen, uint8_t *eccBuf, uint16_t 
     SSF_REQUIRE(chunkSize > 0);
 
     /* Iterate over msg and encode chunks up to chunkSize with eccChunkBytes symbols */
-    *eccBufLen = 0;
+    *eccBufLenOut = 0;
     while (msgLen)
     {
         SSF_ASSERT(eccBufSize >= eccNumBytes);
@@ -693,19 +693,19 @@ void SSFRSEncode(const uint8_t *msg, uint16_t msgLen, uint8_t *eccBuf, uint16_t 
 
         /* Save ECC and advance to next ecc block */
         SSF_ASSERT(ecc.len == eccNumBytes);
-        memcpy(eccBuf, ecc.array, eccNumBytes);
+        memcpy(eccBufOut, ecc.array, eccNumBytes);
         eccBufSize -= eccNumBytes;
-        eccBuf += eccNumBytes;
-        *eccBufLen += eccNumBytes;
+        eccBufOut += eccNumBytes;
+        *eccBufLenOut += eccNumBytes;
     }
 }
 #endif /* SSF_RS_ENABLE_ENCODING */
 
 #if SSF_RS_ENABLE_DECODING == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true and msgLen if decoding was successful, else false.                               */
+/* Returns true and msgLenOut if decoding was successful, else false.                            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFRSDecode(uint8_t *msg, uint16_t msgSize, uint16_t *msgLen, uint8_t eccNumBytes,
+bool SSFRSDecode(uint8_t *rxInOut, uint16_t rxLen, uint16_t *msgLenOut, uint8_t eccNumBytes,
                  uint8_t chunkSize)
 {
     uint16_t tmpSize;
@@ -715,9 +715,9 @@ bool SSFRSDecode(uint8_t *msg, uint16_t msgSize, uint16_t *msgLen, uint8_t eccNu
     GFPoly_t chunkIn;
     GFPoly_t chunkOut;
 
-    SSF_REQUIRE(msg != NULL);
-    SSF_REQUIRE(msgSize > 0);
-    SSF_REQUIRE(msgLen != NULL);
+    SSF_REQUIRE(rxInOut != NULL);
+    SSF_REQUIRE(rxLen > 0);
+    SSF_REQUIRE(msgLenOut != NULL);
     SSF_REQUIRE(eccNumBytes <= SSF_RS_MAX_SYMBOLS);
     SSF_REQUIRE(eccNumBytes > 0);
     SSF_REQUIRE((eccNumBytes & 0x01) == 0);
@@ -726,7 +726,7 @@ bool SSFRSDecode(uint8_t *msg, uint16_t msgSize, uint16_t *msgLen, uint8_t eccNu
 
     /* Determine start of the ECC blocks */
     eccBlockBytes = 0;
-    tmpSize = msgSize;
+    tmpSize = rxLen;
     tmpChunkSize = chunkSize;
     while (tmpSize)
     {
@@ -742,29 +742,29 @@ bool SSFRSDecode(uint8_t *msg, uint16_t msgSize, uint16_t *msgLen, uint8_t eccNu
 
         eccBlockBytes += eccNumBytes;
     }
-    ecc = &msg[msgSize - eccBlockBytes];
+    ecc = &rxInOut[rxLen - eccBlockBytes];
 
-    /* Decode msg chunk by chunk correcting the msg buffer along the way */
-    msgSize -= eccBlockBytes;
-    *msgLen = 0;
-    while (msgSize)
+    /* Decode chunk by chunk, correcting rxInOut in place */
+    rxLen -= eccBlockBytes;
+    *msgLenOut = 0;
+    while (rxLen)
     {
         /* Last chunk? If yes update chunkSize */
-        if (msgSize < chunkSize) chunkSize = (uint8_t) msgSize;
+        if (rxLen < chunkSize) chunkSize = (uint8_t) rxLen;
 
         /* Attempt correction, if it fails return false */
-        memcpy(chunkIn.array, msg, chunkSize);
+        memcpy(chunkIn.array, rxInOut, chunkSize);
         memcpy(&chunkIn.array[chunkSize], ecc, eccNumBytes);
         chunkIn.len = ((size_t) chunkSize) + eccNumBytes;
         if (_RSCorrectMsg(&chunkIn, eccNumBytes, &chunkOut) == false)
         { return false; }
         SSF_ASSERT(chunkOut.len == (((size_t)chunkSize) + eccNumBytes));
-        memcpy(msg, chunkOut.array, chunkSize);
+        memcpy(rxInOut, chunkOut.array, chunkSize);
 
-        /* Advance to next msg block */
-        msg += chunkSize;
-        msgSize -= chunkSize;
-        *msgLen += chunkSize;
+        /* Advance to next message chunk */
+        rxInOut += chunkSize;
+        rxLen -= chunkSize;
+        *msgLenOut += chunkSize;
 
         /* Advance to next ECC block */
         ecc += eccNumBytes;

@@ -91,8 +91,8 @@ typedef struct
 } SSFLMSTreeParams_t;
 
 /* p and ls by n (32, 24) and width index (W1, W2, W4, W8) */
-static const uint16_t _ssfLMSP[2][4] = { { 265u, 133u, 67u, 34u }, { 200u, 101u, 51u, 26u } };
-static const uint8_t _ssfLMSLs[2][4] = { { 7u, 6u, 4u, 0u }, { 8u, 6u, 4u, 0u } };
+static const uint16_t _SSFLMSOtsP[2][4] = { { 265u, 133u, 67u, 34u }, { 200u, 101u, 51u, 26u } };
+static const uint8_t _SSFLMSOtsLs[2][4] = { { 7u, 6u, 4u, 0u }, { 8u, 6u, 4u, 0u } };
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: reads a big-endian u32.                                                             */
@@ -106,10 +106,10 @@ static uint32_t _SSFLMSGet32(const uint8_t *b)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: writes a big-endian u32.                                                            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFLMSPut32(uint8_t *b, uint32_t v)
+static void _SSFLMSPut32(uint8_t *bytesOut, uint32_t v)
 {
-    b[0] = (uint8_t)(v >> 24); b[1] = (uint8_t)(v >> 16); b[2] = (uint8_t)(v >> 8);
-    b[3] = (uint8_t)v;
+    bytesOut[0] = (uint8_t)(v >> 24); bytesOut[1] = (uint8_t)(v >> 16);
+    bytesOut[2] = (uint8_t)(v >> 8); bytesOut[3] = (uint8_t)v;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -129,40 +129,40 @@ static bool _SSFLMSFamilyOn(uint8_t family)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns true and the parameters if otsType is an enabled LM-OTS typecode.           */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFLMSOtsParams(uint32_t otsType, SSFLMSOtsParams_t *op)
+static bool _SSFLMSOtsParams(uint32_t otsType, SSFLMSOtsParams_t *opOut)
 {
     uint8_t idx;
 
-    SSF_REQUIRE(op != NULL);
+    SSF_REQUIRE(opOut != NULL);
 
     /* Is it one of the 16 codes 1..16 (four families of four widths)? */
     if ((otsType < SSF_LMOTS_SHA256_N32_W1) || (otsType > SSF_LMOTS_SHAKE_N24_W8)) return false;
     idx = (uint8_t)(otsType - SSF_LMOTS_SHA256_N32_W1);
-    op->family = (uint8_t)(idx / 4u);
-    if (!_SSFLMSFamilyOn(op->family)) return false;
-    op->n = ((op->family & 1u) == 1u) ? 24u : 32u;
-    op->w = (uint8_t)(1u << (idx % 4u));
-    op->p = _ssfLMSP[op->family & 1u][idx % 4u];
-    op->ls = _ssfLMSLs[op->family & 1u][idx % 4u];
+    opOut->family = (uint8_t)(idx / 4u);
+    if (!_SSFLMSFamilyOn(opOut->family)) return false;
+    opOut->n = ((opOut->family & 1u) == 1u) ? 24u : 32u;
+    opOut->w = (uint8_t)(1u << (idx % 4u));
+    opOut->p = _SSFLMSOtsP[opOut->family & 1u][idx % 4u];
+    opOut->ls = _SSFLMSOtsLs[opOut->family & 1u][idx % 4u];
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns true and the parameters if lmsType is an enabled LMS typecode.              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFLMSTreeParams(uint32_t lmsType, SSFLMSTreeParams_t *tp)
+static bool _SSFLMSTreeParams(uint32_t lmsType, SSFLMSTreeParams_t *tpOut)
 {
     uint8_t idx;
 
-    SSF_REQUIRE(tp != NULL);
+    SSF_REQUIRE(tpOut != NULL);
 
     /* Is it one of the 20 codes 5..24 (four families of five heights)? */
     if ((lmsType < SSF_LMS_SHA256_M32_H5) || (lmsType > SSF_LMS_SHAKE_M24_H25)) return false;
     idx = (uint8_t)(lmsType - SSF_LMS_SHA256_M32_H5);
-    tp->family = (uint8_t)(idx / 5u);
-    if (!_SSFLMSFamilyOn(tp->family)) return false;
-    tp->m = ((tp->family & 1u) == 1u) ? 24u : 32u;
-    tp->h = (uint8_t)(5u * ((idx % 5u) + 1u));
+    tpOut->family = (uint8_t)(idx / 5u);
+    if (!_SSFLMSFamilyOn(tpOut->family)) return false;
+    tpOut->m = ((tpOut->family & 1u) == 1u) ? 24u : 32u;
+    tpOut->h = (uint8_t)(5u * ((idx % 5u) + 1u));
     return true;
 }
 
@@ -206,24 +206,24 @@ static size_t _SSFLMSSigLen(const uint8_t *sig, size_t avail)
 /* Internal: returns the length of the LMS public key at pub[0..avail) and its parameters, or 0 */
 /* if it is not well formed or its two types use different hash functions (SP 800-208 4).        */
 /* --------------------------------------------------------------------------------------------- */
-static size_t _SSFLMSPubLen(const uint8_t *pub, size_t avail, SSFLMSOtsParams_t *op,
-                            SSFLMSTreeParams_t *tp)
+static size_t _SSFLMSPubLen(const uint8_t *pub, size_t avail, SSFLMSOtsParams_t *opOut,
+                            SSFLMSTreeParams_t *tpOut)
 {
     size_t len;
 
     SSF_REQUIRE(pub != NULL);
-    SSF_REQUIRE(op != NULL);
-    SSF_REQUIRE(tp != NULL);
+    SSF_REQUIRE(opOut != NULL);
+    SSF_REQUIRE(tpOut != NULL);
 
     /* Are both types there, known and of one hash family? */
-    if ((avail < 8u) || (!_SSFLMSTreeParams(_SSFLMSGet32(pub), tp)) ||
-        (!_SSFLMSOtsParams(_SSFLMSGet32(&pub[4]), op)) || (op->family != tp->family))
+    if ((avail < 8u) || (!_SSFLMSTreeParams(_SSFLMSGet32(pub), tpOut)) ||
+        (!_SSFLMSOtsParams(_SSFLMSGet32(&pub[4]), opOut)) || (opOut->family != tpOut->family))
     {
         /* No */
         return 0;
     }
     /* Yes, does the whole key fit? */
-    len = 8u + SSF_LMS_I_SIZE + tp->m;
+    len = 8u + SSF_LMS_I_SIZE + tpOut->m;
     return (len <= avail) ? len : 0u;
 }
 
@@ -286,22 +286,22 @@ static void _SSFLMSHashUpdate(SSFLMSContext_t *ctx, uint8_t family, const uint8_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: finishes the family's hash in the context into out[0..n).                           */
+/* Internal: finishes the family's hash in the context into hashOut[0..n).                       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFLMSHashEnd(SSFLMSContext_t *ctx, uint8_t family, uint8_t *out, uint8_t n)
+static void _SSFLMSHashEnd(SSFLMSContext_t *ctx, uint8_t family, uint8_t *hashOut, uint8_t n)
 {
 #if SSF_LMS_ENABLE_SHA256
     uint8_t full[32];
 #endif
 
     SSF_REQUIRE(ctx != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(hashOut != NULL);
 
 #if SSF_LMS_ENABLE_SHAKE
     /* Is it a SHAKE256 family? Yes, SHAKE256/256 or SHAKE256/192 */
     if (family >= SSF_LMS_FAMILY_SHAKE_M32)
     {
-        SSFSHAKESqueeze(&ctx->hash.sha3, out, n);
+        SSFSHAKESqueeze(&ctx->hash.sha3, hashOut, n);
         SSFSHAKEDeInit(&ctx->hash.sha3);
         return;
     }
@@ -309,32 +309,33 @@ static void _SSFLMSHashEnd(SSFLMSContext_t *ctx, uint8_t family, uint8_t *out, u
 #if SSF_LMS_ENABLE_SHA256
     /* SHA-256, or SHA-256/192: its leftmost 24 bytes (RFC 9858 2.1) */
     SSFSHA256End(&ctx->hash.sha2, full, sizeof(full));
-    memcpy(out, full, n);
+    memcpy(hashOut, full, n);
 #endif
     (void)family;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: out[0..n) = the family's hash of in[0..len) (len > 0). out may lie inside in: the   */
-/* callers hash a buffer into its own tail. SHA-256 goes through a local; SSFSHAKE256 absorbs    */
-/* all of in before it writes out, which this depends on (see ssfsha3.md).                       */
+/* Internal: hashOut[0..n) = the family's hash of msg[0..msgLen) (msgLen > 0). hashOut may lie   */
+/* inside msg: callers hash a buffer into its own tail. SHA-256 goes through a local;            */
+/* SSFSHAKE256 absorbs all of msg before it writes hashOut, which this depends on (ssfsha3.md).  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFLMSHash(uint8_t family, const uint8_t *in, size_t len, uint8_t *out, uint8_t n)
+static void _SSFLMSHash(uint8_t family, const uint8_t *msg, size_t msgLen, uint8_t *hashOut,
+                        uint8_t n)
 {
 #if SSF_LMS_ENABLE_SHA256
     uint8_t full[32];
 #endif
 
-    SSF_REQUIRE(in != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(msg != NULL);
+    SSF_REQUIRE(hashOut != NULL);
 
 #if SSF_LMS_ENABLE_SHAKE
     /* Is it a SHAKE256 family? */
-    if (family >= SSF_LMS_FAMILY_SHAKE_M32) { SSFSHAKE256(in, len, out, n); return; }
+    if (family >= SSF_LMS_FAMILY_SHAKE_M32) { SSFSHAKE256(msg, msgLen, hashOut, n); return; }
 #endif
 #if SSF_LMS_ENABLE_SHA256
-    SSFSHA256(in, (uint32_t)len, full, sizeof(full));
-    memcpy(out, full, n);
+    SSFSHA256(msg, (uint32_t)msgLen, full, sizeof(full));
+    memcpy(hashOut, full, n);
 #endif
     (void)family;
 }
@@ -343,29 +344,29 @@ static void _SSFLMSHash(uint8_t family, const uint8_t *in, size_t len, uint8_t *
 /* Internal: true if sig is exactly an LMS signature of the LMS key's types with a leaf q.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFLMSPrepare(const uint8_t *key, size_t keyLen, const uint8_t *sig, size_t sigLen,
-                           SSFLMSOtsParams_t *op, SSFLMSTreeParams_t *tp)
+                           SSFLMSOtsParams_t *opOut, SSFLMSTreeParams_t *tpOut)
 {
     size_t otsLen;
 
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE(sig != NULL);
-    SSF_REQUIRE(op != NULL);
-    SSF_REQUIRE(tp != NULL);
+    SSF_REQUIRE(opOut != NULL);
+    SSF_REQUIRE(tpOut != NULL);
 
     /* Is the public key well formed, with its exact length (Algorithm 6 steps 1, 2)? */
-    if ((keyLen == 0u) || (_SSFLMSPubLen(key, keyLen, op, tp) != keyLen)) return false;
-    otsLen = _SSFLMSOtsSigLen(op);
+    if ((keyLen == 0u) || (_SSFLMSPubLen(key, keyLen, opOut, tpOut) != keyLen)) return false;
+    otsLen = _SSFLMSOtsSigLen(opOut);
 
     /* Is the signature exactly an LMS signature of the key's types (Algorithm 6a step 2)? */
     if ((sigLen < (SSF_LMS_SIG_FIXED + (otsLen - 4u))) ||
         (memcmp(&sig[4], &key[4], 4u) != 0) || (memcmp(&sig[4u + otsLen], key, 4u) != 0) ||
-        (sigLen != (SSF_LMS_SIG_FIXED + (otsLen - 4u) + ((size_t)tp->m * tp->h))))
+        (sigLen != (SSF_LMS_SIG_FIXED + (otsLen - 4u) + ((size_t)tpOut->m * tpOut->h))))
     {
         /* No */
         return false;
     }
     /* Is q a leaf of the tree? */
-    return (_SSFLMSGet32(sig) < (1ul << tp->h));
+    return (_SSFLMSGet32(sig) < (1ul << tpOut->h));
 }
 
 /* --------------------------------------------------------------------------------------------- */

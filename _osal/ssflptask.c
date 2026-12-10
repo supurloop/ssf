@@ -276,8 +276,8 @@ bool SSFLPTaskIsInited(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Queues a work item for execution by the background thread.                                    */
 /* --------------------------------------------------------------------------------------------- */
-SSFLPTaskHandle_t SSFLPTaskQueue(SSFLPTaskWorkFn_t workFn, SSFLPTaskCompleteFn_t completeFn,
-                                 void *ctx, const char *description)
+SSFLPTaskHandle_t SSFLPTaskQueue(SSFLPTaskWorkFn_t workFn, SSFLPTaskCompleteFn_t completeFnOpt,
+                                 void *ctxOpt, const char *descriptionStrOpt)
 {
     SSFLPTaskEntry_t *entry = NULL;
     SSFLPTaskHandle_t handle;
@@ -302,10 +302,10 @@ SSFLPTaskHandle_t SSFLPTaskQueue(SSFLPTaskWorkFn_t workFn, SSFLPTaskCompleteFn_t
 
     /* Fill entry */
     entry->workFn = workFn;
-    entry->completeFn = completeFn;
-    entry->ctx = ctx;
+    entry->completeFn = completeFnOpt;
+    entry->ctx = ctxOpt;
     entry->handle = handle;
-    entry->description = description;
+    entry->description = descriptionStrOpt;
 
     /* Push to work queue (FIFO: push to head, pop from tail) */
     SSF_LL_FIFO_PUSH(&_workQueue, entry);
@@ -314,9 +314,9 @@ SSFLPTaskHandle_t SSFLPTaskQueue(SSFLPTaskWorkFn_t workFn, SSFLPTaskCompleteFn_t
     SSF_LPTASK_THREAD_SYNC_RELEASE();
 
 #if SSF_LPTASK_CONFIG_ENABLE_TRACE == 1
-    if (description != NULL)
+    if (descriptionStrOpt != NULL)
     {
-        fprintf(stdout, "[LPTask] QUEUED: %s (handle=%u)\n", description, (unsigned)handle);
+        fprintf(stdout, "[LPTask] QUEUED: %s (handle=%u)\n", descriptionStrOpt, (unsigned)handle);
         fflush(stdout);
     }
 #endif
@@ -390,10 +390,14 @@ bool SSFLPTaskGetStatus(SSFLPTaskStatus_t *statusOut)
 void SSFLPTaskInit(void) { SSF_ERROR(); }
 void SSFLPTaskDeInit(void) { SSF_ERROR(); }
 bool SSFLPTaskIsInited(void) { return false; }
-SSFLPTaskHandle_t SSFLPTaskQueue(SSFLPTaskWorkFn_t w, SSFLPTaskCompleteFn_t c, void *x,
-                                 const char *d)
-{ (void)w; (void)c; (void)x; (void)d; SSF_ERROR(); return SSF_LPTASK_HANDLE_INVALID; }
-bool SSFLPTaskCancel(SSFLPTaskHandle_t h) { (void)h; return false; }
-bool SSFLPTaskGetStatus(SSFLPTaskStatus_t *s) { (void)s; return false; }
+SSFLPTaskHandle_t SSFLPTaskQueue(SSFLPTaskWorkFn_t workFn, SSFLPTaskCompleteFn_t completeFnOpt,
+                                 void *ctxOpt, const char *descriptionStrOpt)
+{
+    (void)workFn; (void)completeFnOpt; (void)ctxOpt; (void)descriptionStrOpt;
+    SSF_ERROR();
+    return SSF_LPTASK_HANDLE_INVALID;
+}
+bool SSFLPTaskCancel(SSFLPTaskHandle_t handle) { (void)handle; return false; }
+bool SSFLPTaskGetStatus(SSFLPTaskStatus_t *statusOut) { (void)statusOut; return false; }
 
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */

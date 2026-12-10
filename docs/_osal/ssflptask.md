@@ -26,7 +26,7 @@ thread, then calls an optional completion callback on that thread.
   `DeInit` and `Queue` trap via `SSF_ERROR()` and the others return `false`; leave
   `ssflptask.c` out of single-threaded builds.
 - **Singleton:** `Init` traps if already initialized, `DeInit` if not.
-- **Do not touch `*ctx` after `Queue` until its completion callback runs** (or `Cancel` returns
+- **Do not touch `*ctxOpt` after `Queue` until its completion callback runs** (or `Cancel` returns
   `true`); the worker reads and writes it. Without a callback you have no signal that the work
   is done.
 - **Callbacks run on the worker thread**, not the main loop. The worker posts
@@ -52,7 +52,7 @@ Options live in [`_opt/ssflptask_opt.h`](../../_opt/ssflptask_opt.h). The thread
 | Macro | Default | Description |
 |-------|---------|-------------|
 | <a id="cfg-max-queue"></a>`SSF_LPTASK_CONFIG_MAX_QUEUE_DEPTH` | `8` | Most items waiting at once. The running item does not count: its slot is freed when the worker takes it. |
-| <a id="cfg-enable-trace"></a>`SSF_LPTASK_CONFIG_ENABLE_TRACE` | `1` | `1` prints `[LPTask] QUEUED` / `START` / `DONE` lines to `stdout` for items with a `description`; `0` removes the trace code. |
+| <a id="cfg-enable-trace"></a>`SSF_LPTASK_CONFIG_ENABLE_TRACE` | `1` | `1` prints `[LPTask] QUEUED` / `START` / `DONE` lines to `stdout` for items with a `descriptionStrOpt`; `0` removes the trace code. |
 
 The unit-test entry point is gated by `SSF_CONFIG_LPTASK_UNIT_TEST` in `ssfport.h`.
 
@@ -82,7 +82,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFLPTaskInit(void)`](#ssflptaskinit) | Start the worker |
 | [`void SSFLPTaskDeInit(void)`](#ssflptaskdeinit) | Stop the worker |
 | [`bool SSFLPTaskIsInited(void)`](#ssflptaskisinited) | Initialized and running? |
-| [`SSFLPTaskHandle_t SSFLPTaskQueue(workFn, completeFn, ctx, description)`](#ssflptaskqueue) | Queue a work item |
+| [`SSFLPTaskHandle_t SSFLPTaskQueue(workFn, completeFnOpt, ctxOpt, descriptionStrOpt)`](#ssflptaskqueue) | Queue a work item |
 | [`bool SSFLPTaskCancel(handle)`](#ssflptaskcancel) | Remove a queued item |
 | [`bool SSFLPTaskGetStatus(statusOut)`](#ssflptaskgetstatus) | Queue depth and counters |
 
@@ -177,19 +177,19 @@ SSFLPTaskIsInited();   /* false */
 ### [↑](#functions) [`SSFLPTaskHandle_t SSFLPTaskQueue()`](#functions)
 
 ```c
-SSFLPTaskHandle_t SSFLPTaskQueue(SSFLPTaskWorkFn_t workFn, SSFLPTaskCompleteFn_t completeFn,
-                                 void *ctx, const char *description);
+SSFLPTaskHandle_t SSFLPTaskQueue(SSFLPTaskWorkFn_t workFn, SSFLPTaskCompleteFn_t completeFnOpt,
+                                 void *ctxOpt, const char *descriptionStrOpt);
 ```
 
-Queues `workFn(ctx)`, then `completeFn(ctx)` if non-`NULL`, to run on the worker thread. Do not
-touch `*ctx` until the completion callback runs ([Notes](#notes)).
+Queues `workFn(ctxOpt)`, then `completeFnOpt(ctxOpt)` if non-`NULL`, to run on the worker thread.
+Do not touch `*ctxOpt` until the completion callback runs ([Notes](#notes)).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `workFn` | in | [`SSFLPTaskWorkFn_t`](#type-workfn) | Work function. Non-`NULL`. |
-| `completeFn` | in | [`SSFLPTaskCompleteFn_t`](#type-completefn) | Completion callback. May be `NULL`. |
-| `ctx` | in-out | `void *` | Passed to both functions; must stay valid until the item is done. May be `NULL`. |
-| `description` | in | `const char *` | [Trace](#cfg-enable-trace) label, stored by pointer; must stay valid until the item is done. `NULL` for no trace. |
+| `completeFnOpt` | in | [`SSFLPTaskCompleteFn_t`](#type-completefn) | Completion callback. May be `NULL`. |
+| `ctxOpt` | in-out | `void *` | Passed to both functions; must stay valid until the item is done. May be `NULL`. |
+| `descriptionStrOpt` | in | `const char *` | [Trace](#cfg-enable-trace) label, stored by pointer; must stay valid until the item is done. `NULL` for no trace. |
 
 **Returns:** the item's [handle](#type-handle); [`SSF_LPTASK_HANDLE_INVALID`](#ssf-lptask-handle-invalid) if the queue is full.
 

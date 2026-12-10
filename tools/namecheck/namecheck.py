@@ -17,8 +17,8 @@ Candidates (reported, never fail; R7 needs reading the function):
   OUT  a non-const pointer parameter without Out/InOut that is not the function's own object
        (D5: the first parameter, when its type belongs to the module or it is named ctx /
        context; a void * ctx anywhere).
-  OPT  a pointer parameter whose function never asserts it non-NULL but has no Opt, or one
-       with Opt that the function asserts non-NULL.
+  OPT  a pointer parameter whose function never asserts it non-NULL (SSF_REQUIRE or SSF_ASSERT)
+       but has no Opt, or one with Opt that the function asserts non-NULL.
 
 Exemptions: tools/namecheck/exempt.txt, one per line: "name [path-glob ...] # reason". With no
 glob the name is exempt everywhere; name '*' exempts every name in the globbed files. A blank
@@ -328,7 +328,8 @@ def candidates(tags, lines_of, ex):
             # D5: a callback's opaque context, or a first parameter named as a context
             own = own or (re.fullmatch(r"(ctx|context)(Opt)?", name, re.I) is not None and
                           (idx == 0 or bt == "void"))
-            req = re.search(r"SSF_REQUIRE\([^;]*\b" + re.escape(name) + r"\s*!=\s*NULL", body)
+            req = re.search(r"SSF_(REQUIRE|ASSERT)\([^;]*\b" + re.escape(name) + r"\s*!=\s*NULL",
+                            body)
             if not pointee_const(tr) and not own and not ({"Out", "InOut"} & set(quals)):
                 b, q = split_quals(name)
                 sug = [b + "".join(sorted(q + [w], key=lambda x: RANK[x])) for w in ("Out", "InOut")]

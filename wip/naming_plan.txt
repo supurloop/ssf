@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. Next: NM-03. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc done. Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -246,3 +246,14 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
   Checks   : doccheck on all 93 files: 986 compiled, 0 failed, 176 skipped, pass; linkcheck
              93 files, 0 broken. Negative test (scratch doc): "inout" fails with exit 1;
              in-untrusted, in-out-untrusted and the cross-reference row pass.
+
+6.3 NM-03 progress
+  _edc     DONE 2026-12-10. ssfcrc16 / ssfcrc32 tables -> _ssfcrc16Table /
+           _ssfcrc32Table (R1). ssffcsum: OPT candidate 'in' is asserted non-NULL with
+           SSF_ASSERT (not SSF_REQUIRE) and documented Non-NULL: no Opt, no change.
+           namecheck now accepts SSF_ASSERT(x != NULL) as well as SSF_REQUIRE for the
+           OPT candidate (31 library sites; library candidates 2006 -> 1986). Noted, out of
+           scope (not naming): ssffcsum checks its parameter with SSF_ASSERT where the
+           library convention is SSF_REQUIRE. Phase B leftovers: bFF locals in
+           ssfcrc16_ut.c / ssfcrc32_ut.c (R2). Checks: Linux build 0 warnings, namecheck
+           _edc library clean, doccheck docs/_edc + _edc/README.md pass, linkcheck pass.

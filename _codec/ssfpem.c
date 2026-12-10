@@ -91,11 +91,11 @@ static size_t _SSFPEMEndLineEnd(const char *pem, size_t pemLen, size_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decodes the next PEM block at or after *pos; see ssfpem.h.                                    */
+/* Decodes the next PEM block at or after *posInOut; see ssfpem.h.                               */
 /* --------------------------------------------------------------------------------------------- */
-SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
+SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *posInOut,
                                 const char **labelOut, size_t *labelLenOut,
-                                uint8_t *derOpt, size_t derSize, size_t *derLenOut)
+                                uint8_t *derOutOpt, size_t derSize, size_t *derLenOut)
 {
     SSFPEMResult_t result = SSF_PEM_ERR;
     size_t i;
@@ -109,16 +109,16 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
     bool padded = false;
 
     SSF_REQUIRE(pem != NULL);
-    SSF_REQUIRE(pos != NULL);
-    SSF_REQUIRE(*pos <= pemLen);
+    SSF_REQUIRE(posInOut != NULL);
+    SSF_REQUIRE(*posInOut <= pemLen);
     SSF_REQUIRE(labelOut != NULL);
     SSF_REQUIRE(labelLenOut != NULL);
     SSF_REQUIRE(derLenOut != NULL);
 
-    /* Find the next BEGIN: "-----BEGIN " at *pos, at the start of input or of a line */
-    for (i = *pos; i < pemLen; i++)
+    /* Find the next BEGIN: "-----BEGIN " at *posInOut, at the start of input or of a line */
+    for (i = *posInOut; i < pemLen; i++)
     {
-        if (((i == *pos) || (_SSFPEMIsEol(pem[i - 1u]))) &&
+        if (((i == *posInOut) || (_SSFPEMIsEol(pem[i - 1u]))) &&
             _SSFPEMAt(pem, pemLen, i, SSF_PEM_BEGIN, SSF_PEM_BEGIN_LEN)) break;
     }
     /* Is there no BEGIN line? */
@@ -158,7 +158,7 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
             i = _SSFPEMEndLineEnd(pem, pemLen, (i + SSF_PEM_DASHES_LEN));
             if (i == 0u) goto fail;
 
-            *pos = i;
+            *posInOut = i;
             *labelOut = &pem[label];
             *labelLenOut = labelLen;
             *derLenOut = written;
@@ -179,18 +179,18 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
         }
         if (triLen < 3u) padded = true;
         /* Is output requested? */
-        if (derOpt != NULL)
+        if (derOutOpt != NULL)
         {
             /* Yes, fail if the group does not fit */
             if ((derSize - written) < triLen) { result = SSF_PEM_ERR_SIZE; goto fail; }
-            memcpy(&derOpt[written], tri, triLen);
+            memcpy(&derOutOpt[written], tri, triLen);
         }
         written += triLen;
     }
     /* No END line */
 
 fail:
-    if ((derOpt != NULL) && (derSize > 0u)) SSFCryptSecureZero(derOpt, derSize);
+    if ((derOutOpt != NULL) && (derSize > 0u)) SSFCryptSecureZero(derOutOpt, derSize);
 out:
     /* The scratch holds key bytes (Base64 and decoded): wipe it on every return */
     SSFCryptSecureZero(quad, sizeof(quad));
@@ -249,7 +249,7 @@ static bool _SSFPEMLabelIsValid(const char *labelStr, size_t *labelLenOut)
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes one PEM block; see ssfpem.h.                                                          */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFPEMEncode(const char *labelStr, const uint8_t *derOpt, size_t derLen, char *pemOpt,
+bool SSFPEMEncode(const char *labelStr, const uint8_t *derOpt, size_t derLen, char *pemOutOpt,
                   size_t pemSize, size_t *pemLenOut)
 {
     size_t labelLen = 0;
@@ -265,52 +265,52 @@ bool SSFPEMEncode(const char *labelStr, const uint8_t *derOpt, size_t derLen, ch
     SSF_REQUIRE(derLen <= (SIZE_MAX / 2u));
     isValid = _SSFPEMLabelIsValid(labelStr, &labelLen);
     SSF_REQUIRE(isValid);
-    SSF_REQUIRE((pemOpt == NULL) || (pemSize == 0u) || (derLen == 0u) ||
-                ((((uintptr_t)pemOpt) + pemSize) <= ((uintptr_t)derOpt)) ||
-                ((((uintptr_t)derOpt) + derLen) <= ((uintptr_t)pemOpt)));
-    SSF_REQUIRE((pemOpt == NULL) || (pemSize == 0u) ||
-                ((((uintptr_t)pemOpt) + pemSize) <= ((uintptr_t)labelStr)) ||
-                ((((uintptr_t)labelStr) + labelLen) <= ((uintptr_t)pemOpt)));
+    SSF_REQUIRE((pemOutOpt == NULL) || (pemSize == 0u) || (derLen == 0u) ||
+                ((((uintptr_t)pemOutOpt) + pemSize) <= ((uintptr_t)derOpt)) ||
+                ((((uintptr_t)derOpt) + derLen) <= ((uintptr_t)pemOutOpt)));
+    SSF_REQUIRE((pemOutOpt == NULL) || (pemSize == 0u) ||
+                ((((uintptr_t)pemOutOpt) + pemSize) <= ((uintptr_t)labelStr)) ||
+                ((((uintptr_t)labelStr) + labelLen) <= ((uintptr_t)pemOutOpt)));
 
     need = (SSF_PEM_ENCODE_SIZE(labelLen, derLen) - 1u);
     *pemLenOut = need;
     /* Is this only a measure? */
-    if (pemOpt == NULL) return true;
+    if (pemOutOpt == NULL) return true;
     /* Is the buffer too small for the block and its NUL? */
     if (pemSize <= need)
     {
         /* Yes, zero the buffer and fail */
-        if (pemSize > 0u) SSFCryptSecureZero(pemOpt, pemSize);
+        if (pemSize > 0u) SSFCryptSecureZero(pemOutOpt, pemSize);
         return false;
     }
 
     /* BEGIN line */
-    memcpy(pemOpt, SSF_PEM_BEGIN, SSF_PEM_BEGIN_LEN);
+    memcpy(pemOutOpt, SSF_PEM_BEGIN, SSF_PEM_BEGIN_LEN);
     w = SSF_PEM_BEGIN_LEN;
-    memcpy(&pemOpt[w], labelStr, labelLen);
+    memcpy(&pemOutOpt[w], labelStr, labelLen);
     w += labelLen;
-    memcpy(&pemOpt[w], SSF_PEM_DASHES "\n", (SSF_PEM_DASHES_LEN + 1u));
+    memcpy(&pemOutOpt[w], SSF_PEM_DASHES "\n", (SSF_PEM_DASHES_LEN + 1u));
     w += (SSF_PEM_DASHES_LEN + 1u);
 
     /* Body: 48 bytes per 64-character line; each line's NUL from SSFBase64Encode() becomes LF */
     while (derLen > 0u)
     {
         chunk = ((derLen > 48u) ? 48u : derLen);
-        isValid = SSFBase64Encode(derOpt, chunk, &pemOpt[w], (pemSize - w), &lineLen);
+        isValid = SSFBase64Encode(derOpt, chunk, &pemOutOpt[w], (pemSize - w), &lineLen);
         SSF_ASSERT((isValid) && (lineLen == (4u * ((chunk + 2u) / 3u))));
         w += lineLen;
-        pemOpt[w] = '\n';
+        pemOutOpt[w] = '\n';
         w++;
         derOpt += chunk;
         derLen -= chunk;
     }
 
     /* END line and NUL */
-    memcpy(&pemOpt[w], SSF_PEM_END_TAG, SSF_PEM_END_LEN);
+    memcpy(&pemOutOpt[w], SSF_PEM_END_TAG, SSF_PEM_END_LEN);
     w += SSF_PEM_END_LEN;
-    memcpy(&pemOpt[w], labelStr, labelLen);
+    memcpy(&pemOutOpt[w], labelStr, labelLen);
     w += labelLen;
-    memcpy(&pemOpt[w], SSF_PEM_DASHES "\n", (SSF_PEM_DASHES_LEN + 2u));
+    memcpy(&pemOutOpt[w], SSF_PEM_DASHES "\n", (SSF_PEM_DASHES_LEN + 2u));
     w += (SSF_PEM_DASHES_LEN + 1u);
     SSF_ENSURE(w == need);
     return true;

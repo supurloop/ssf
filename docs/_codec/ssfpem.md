@@ -25,7 +25,7 @@ Decodes and encodes RFC 7468 ("PEM") blocks (`-----BEGIN <label>-----`, Base64,
   `SSF_PEM_END` to walk a buffer of several blocks (a CA bundle, an `EC PARAMETERS` block
   before a key).
 - **Decoder accepts:** any text before, between and after blocks; LF, CR or CRLF; a
-  `-----BEGIN ` only at the start of the input, of a line, or at `*pos` (not indented);
+  `-----BEGIN ` only at the start of the input, of a line, or at `*posInOut` (not indented);
   whitespace anywhere in the Base64, and no line breaks at all, so a block flattened onto one
   line (as in an environment variable or JSON value) decodes. After the END's dashes: blanks,
   then a line end, the end of input, or the next `-----BEGIN `.
@@ -34,11 +34,11 @@ Decodes and encodes RFC 7468 ("PEM") blocks (`-----BEGIN <label>-----`, Base64,
   incomplete group; data after padding; non-canonical padding; an empty, over-long or
   non-printable label; a block cut off by `pemLen`.
 - **On decode failure** all `derSize` output bytes are zeroed (a block may hold a private key)
-  and `*pos` is unchanged.
+  and `*posInOut` is unchanged.
 - **The encoder** writes OpenSSL's layout: BEGIN line, Base64 in 64-character lines, END line,
   each ending in LF, then a NUL. Any label it accepts the decoder accepts, and vice versa.
 - **On encode failure** (`pemSize` too small) all `pemSize` bytes are zeroed.
-- **Measure first:** pass `derOpt == NULL` / `pemOpt == NULL` to get the length only, or size
+- **Measure first:** pass `derOutOpt == NULL` / `pemOutOpt == NULL` to get the length only, or size
   the encode buffer with [`SSF_PEM_ENCODE_SIZE()`](#ssf-pem-encode-size).
 - Encoding and Base64 decoding are constant-time in the data; the decoder's timing depends only
   on the text layout and length, so both are safe for private keys.
@@ -69,9 +69,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function / Macro | Description |
 |-----------------|-------------|
-| [`SSFPEMResult_t SSFPEMDecodeNext(pem, pemLen, pos, labelOut, labelLenOut, derOpt, derSize, derLenOut)`](#ssfpemdecodenext) | Decode the next block |
+| [`SSFPEMResult_t SSFPEMDecodeNext(pem, pemLen, posInOut, labelOut, labelLenOut, derOutOpt, derSize, derLenOut)`](#ssfpemdecodenext) | Decode the next block |
 | [`bool SSFPEMLabelIs(label, labelLen, cmpStr)`](#ssfpemlabelis) | Compare a label with a C string |
-| [`bool SSFPEMEncode(labelStr, derOpt, derLen, pemOpt, pemSize, pemLenOut)`](#ssfpemencode) | Encode one block |
+| [`bool SSFPEMEncode(labelStr, derOpt, derLen, pemOutOpt, pemSize, pemLenOut)`](#ssfpemencode) | Encode one block |
 
 ### Definitions
 
@@ -90,22 +90,22 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#ssfpem--pem-block-codec) [`SSFPEMResult_t SSFPEMDecodeNext()`](#functions)
 
 ```c
-SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
+SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *posInOut,
                                 const char **labelOut, size_t *labelLenOut,
-                                uint8_t *derOpt, size_t derSize, size_t *derLenOut);
+                                uint8_t *derOutOpt, size_t derSize, size_t *derLenOut);
 ```
 
-Finds the next block at or after `*pos`, decodes it and advances `*pos` past it.
+Finds the next block at or after `*posInOut`, decodes it and advances `*posInOut` past it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `pem` | in | `const char *` | Input text; need not be NUL-terminated. Non-`NULL`. |
 | `pemLen` | in | `size_t` | Input length |
-| `pos` | in-out | `size_t *` | Search offset, start at `0`; advanced on `SSF_PEM_BLOCK`. Non-`NULL`, `<= pemLen`. |
+| `posInOut` | in-out | `size_t *` | Search offset, start at `0`; advanced on `SSF_PEM_BLOCK`. Non-`NULL`, `<= pemLen`. |
 | `labelOut` | out | `const char **` | Label, pointing into `pem`, not NUL-terminated; compare with [`SSFPEMLabelIs()`](#ssfpemlabelis). Non-`NULL`. |
 | `labelLenOut` | out | `size_t *` | Label length. Non-`NULL`. |
-| `derOpt` | out | `uint8_t *` | Decoded bytes, or `NULL` to check and measure only. Must not overlap `pem`. |
-| `derSize` | in | `size_t` | Size of `derOpt` |
+| `derOutOpt` | out | `uint8_t *` | Decoded bytes, or `NULL` to check and measure only. Must not overlap `pem`. |
+| `derSize` | in | `size_t` | Size of `derOutOpt` |
 | `derLenOut` | out | `size_t *` | Decoded length. Non-`NULL`. |
 
 **Returns:** a [`SSFPEMResult_t`](#definitions); outputs are set only on `SSF_PEM_BLOCK`.
@@ -156,7 +156,7 @@ Compares a decoded label with a C string.
 ### [↑](#ssfpem--pem-block-codec) [`bool SSFPEMEncode()`](#functions)
 
 ```c
-bool SSFPEMEncode(const char *labelStr, const uint8_t *derOpt, size_t derLen, char *pemOpt,
+bool SSFPEMEncode(const char *labelStr, const uint8_t *derOpt, size_t derLen, char *pemOutOpt,
                   size_t pemSize, size_t *pemLenOut);
 ```
 
@@ -167,8 +167,8 @@ Encodes `derOpt` as one block.
 | `labelStr` | in | `const char *` | NUL-terminated label, e.g. `"CERTIFICATE REQUEST"`: 1..`SSF_PEM_MAX_LABEL_LEN` characters 0x20..0x7E, no `-----`, not ending in `-`; otherwise traps. Non-`NULL`. |
 | `derOpt` | in | `const uint8_t *` | Data. May be `NULL` if `derLen` is `0`. |
 | `derLen` | in | `size_t` | Data length, `<= SIZE_MAX / 2` |
-| `pemOpt` | out | `char *` | Block and NUL, or `NULL` to measure only. Must not overlap `derOpt` or `labelStr`. |
-| `pemSize` | in | `size_t` | Size of `pemOpt`; `SSF_PEM_ENCODE_SIZE(strlen(labelStr), derLen)` is enough |
+| `pemOutOpt` | out | `char *` | Block and NUL, or `NULL` to measure only. Must not overlap `derOpt` or `labelStr`. |
+| `pemSize` | in | `size_t` | Size of `pemOutOpt`; `SSF_PEM_ENCODE_SIZE(strlen(labelStr), derLen)` is enough |
 | `pemLenOut` | out | `size_t *` | Block length without the NUL; set even on failure. Non-`NULL`. |
 
 **Returns:** `true` if written or measured; `false` if `pemSize` is too small.

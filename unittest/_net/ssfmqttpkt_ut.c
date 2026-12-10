@@ -144,7 +144,7 @@ static void _SSFMQTTPktUTFrame(void)
         static const uint8_t wrapPub[] = { 0x30, 0x8C, 0x80, 0x04, 0x00, 0x01, 'x',
                                            0x30, 0x07, 0x00, 0x03, 'c', 'm', 'd', 'O', 'N' };
 
-        _SSFMQTTPktSizeMaxForTest = 0xFFFFu;
+        _ssfmqttpktSizeMaxForTest = 0xFFFFu;
         SSF_ASSERT(SSFMQTTPktFrame(fit16, sizeof(fit16), &pktLen) == SSF_MQTT_PKT_FRAME_INCOMPLETE);
         SSF_ASSERT(pktLen == 0xFFFFu);
         pktLen = 99;
@@ -156,7 +156,7 @@ static void _SSFMQTTPktUTFrame(void)
         SSF_ASSERT(SSFMQTTPktFrame(wrapPub, sizeof(wrapPub), &pktLen) ==
                    SSF_MQTT_PKT_FRAME_MALFORMED);
         SSF_ASSERT(pktLen == 0);
-        _SSFMQTTPktSizeMaxForTest = UINT32_MAX;
+        _ssfmqttpktSizeMaxForTest = UINT32_MAX;
     }
 
     /* P03: a length encoded in more bytes than needed (a final 0x00 after a continuation) */
@@ -396,12 +396,12 @@ static void _SSFMQTTPktUTEncodeConnect(void)
 
         SSF_ASSERT(SSFMQTTPktConnectLen(id, sizeof(id), NULL, 0, user, sizeof(user), bigPass,
                                         sizeof(bigPass)) > 0xFFFFu);
-        _SSFMQTTPktSizeMaxForTest = 0xFFFFu;
+        _ssfmqttpktSizeMaxForTest = 0xFFFFu;
         SSF_ASSERT(SSFMQTTPktConnectLen(id, sizeof(id), NULL, 0, user, sizeof(user), bigPass,
                                         sizeof(bigPass)) == 0);
         SSF_ASSERT(SSFMQTTPktConnectLen(id, sizeof(id), NULL, 0, user, sizeof(user), pass,
                                         sizeof(pass)) > 0);
-        _SSFMQTTPktSizeMaxForTest = UINT32_MAX;
+        _ssfmqttpktSizeMaxForTest = UINT32_MAX;
     }
 }
 
@@ -567,11 +567,11 @@ static void _SSFMQTTPktUTEncodePublish(void)
     SSF_ASSERT(SSFMQTTPktPublishLen(5, SIZE_MAX - 3, SSF_MQTTC_QOS_1) == 0);
     SSF_ASSERT(SSFMQTTPktPublishLen(1, SIZE_MAX, SSF_MQTTC_QOS_0) == 0);
     /* With a 16-bit size_t, a packet longer than it is refused */
-    _SSFMQTTPktSizeMaxForTest = 0xFFFFu;
+    _ssfmqttpktSizeMaxForTest = 0xFFFFu;
     SSF_ASSERT(SSFMQTTPktPublishLen(3, 65526u, SSF_MQTTC_QOS_0) == 0xFFFFu);   /* 4 + 65531 */
     SSF_ASSERT(SSFMQTTPktPublishLen(3, 65527u, SSF_MQTTC_QOS_0) == 0);
     SSF_ASSERT(SSFMQTTPktPublishLen(3, 65534u, SSF_MQTTC_QOS_0) == 0);
-    _SSFMQTTPktSizeMaxForTest = UINT32_MAX;
+    _ssfmqttpktSizeMaxForTest = UINT32_MAX;
     /* And the encoder flags the overflow instead of copying past the buffer */
     SSF_ASSERT_TEST(SSFMQTTPktEncodePublish(_utBuf, 64, &_utLen, "a/b", 4, _utBuf, SIZE_MAX - 3,
                                             SSF_MQTTC_QOS_1, false, 1));

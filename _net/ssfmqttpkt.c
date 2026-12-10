@@ -40,7 +40,7 @@
 #include "ssfmqttpkt.h"
 
 #if SSF_CONFIG_MQTTPKT_UNIT_TEST == 1
-uint32_t _SSFMQTTPktSizeMaxForTest = UINT32_MAX;          /* Emulates a narrower size_t */
+uint32_t _ssfmqttpktSizeMaxForTest = UINT32_MAX;          /* Emulates a narrower size_t */
 #endif /* SSF_CONFIG_MQTTPKT_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -49,7 +49,7 @@ uint32_t _SSFMQTTPktSizeMaxForTest = UINT32_MAX;          /* Emulates a narrower
 static bool _SSFMQTTPktFitsSize(uint32_t n)
 {
 #if SSF_CONFIG_MQTTPKT_UNIT_TEST == 1
-    if (n > _SSFMQTTPktSizeMaxForTest) return false;
+    if (n > _ssfmqttpktSizeMaxForTest) return false;
 #endif
     return (((uint32_t)(size_t)n) == n);
 }
@@ -219,24 +219,24 @@ static size_t _SSFMQTTPktFixedHeaderLen(uint32_t remaining)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the fixed header length after writing it at p.                                        */
+/* Returns the fixed header length after writing it at hdrOut.                                   */
 /* --------------------------------------------------------------------------------------------- */
-static size_t _SSFMQTTPktWriteFixedHeader(uint8_t *p, SSFMQTTPktType_t type, uint8_t flags,
+static size_t _SSFMQTTPktWriteFixedHeader(uint8_t *hdrOut, SSFMQTTPktType_t type, uint8_t flags,
                                           uint32_t remaining)
 {
     size_t n = 0;
 
-    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(hdrOut != NULL);
     SSF_REQUIRE((type > SSF_MQTT_PKT_RESERVED_0) && (type < SSF_MQTT_PKT_RESERVED_15));
     SSF_REQUIRE(remaining <= SSF_MQTT_PKT_MAX_REMAINING_LEN);
 
-    p[n++] = (uint8_t)(((uint8_t)type << 4) | (flags & SSF_MQTT_FLAGS_MASK));
+    hdrOut[n++] = (uint8_t)(((uint8_t)type << 4) | (flags & SSF_MQTT_FLAGS_MASK));
     do
     {
         uint8_t b = (uint8_t)(remaining & SSF_MQTT_VLI_VALUE_MASK);
         remaining >>= SSF_MQTT_VLI_BITS;
         if (remaining > 0) b |= SSF_MQTT_VLI_CONTINUE;
-        p[n++] = b;
+        hdrOut[n++] = b;
     } while (remaining > 0);
     return n;
 }
@@ -452,17 +452,17 @@ static void _SSFMQTTPktConnectRequire(SSFCStrIn_t clientIdStr, size_t clientIdSi
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes a CONNECT packet.                                                                     */
 /* --------------------------------------------------------------------------------------------- */
-void SSFMQTTPktEncodeConnect(uint8_t *buf, size_t size, size_t *lenOut, SSFCStrIn_t clientIdStr,
-                             size_t clientIdSize, const SSFMQTTPktWill_t *willOpt,
-                             size_t willTopicSize, SSFCStrIn_t usernameStrOpt, size_t usernameSize,
-                             const uint8_t *passwordOpt, size_t passwordLen,
-                             uint16_t keepAliveSec)
+void SSFMQTTPktEncodeConnect(uint8_t *bufOut, size_t bufSize, size_t *lenOut,
+                             SSFCStrIn_t clientIdStr, size_t clientIdSize,
+                             const SSFMQTTPktWill_t *willOpt, size_t willTopicSize,
+                             SSFCStrIn_t usernameStrOpt, size_t usernameSize,
+                             const uint8_t *passwordOpt, size_t passwordLen, uint16_t keepAliveSec)
 {
     SSFMQTTPktWriter_t w;
     uint8_t flags = SSF_MQTT_CONNECT_FLAG_CLEAN;
 
-    SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(size > 0);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(bufSize > 0);
     SSF_REQUIRE(lenOut != NULL);
     _SSFMQTTPktConnectRequire(clientIdStr, clientIdSize, willOpt, willTopicSize, usernameStrOpt,
                               usernameSize, passwordOpt, passwordLen);
@@ -478,7 +478,7 @@ void SSFMQTTPktEncodeConnect(uint8_t *buf, size_t size, size_t *lenOut, SSFCStrI
     if (usernameStrOpt != NULL) flags |= SSF_MQTT_CONNECT_FLAG_USERNAME;
     if (passwordOpt != NULL) flags |= SSF_MQTT_CONNECT_FLAG_PASSWORD;
 
-    _SSFMQTTPktWriterInit(&w, buf, size);
+    _SSFMQTTPktWriterInit(&w, bufOut, bufSize);
     _SSFMQTTPktPutField(&w, (const uint8_t *)SSF_MQTT_PROTOCOL_NAME,
                         (sizeof(SSF_MQTT_PROTOCOL_NAME) - 1u));
     _SSFMQTTPktPutU8(&w, SSF_MQTT_PROTOCOL_LEVEL);
@@ -574,15 +574,15 @@ size_t SSFMQTTPktPublishLen(size_t topicLen, size_t payloadLen, SSFMQTTCQoS_t qo
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes a PUBLISH packet.                                                                     */
 /* --------------------------------------------------------------------------------------------- */
-void SSFMQTTPktEncodePublish(uint8_t *buf, size_t size, size_t *lenOut, SSFCStrIn_t topicStr,
+void SSFMQTTPktEncodePublish(uint8_t *bufOut, size_t bufSize, size_t *lenOut, SSFCStrIn_t topicStr,
                              size_t topicSize, const uint8_t *payload, size_t payloadLen,
                              SSFMQTTCQoS_t qos, bool retain, uint16_t packetId)
 {
     SSFMQTTPktWriter_t w;
     uint8_t flags;
 
-    SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(size > 0);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(bufSize > 0);
     SSF_REQUIRE(lenOut != NULL);
     SSF_REQUIRE(topicStr != NULL);
     SSF_REQUIRE((payload != NULL) || (payloadLen == 0));
@@ -592,7 +592,7 @@ void SSFMQTTPktEncodePublish(uint8_t *buf, size_t size, size_t *lenOut, SSFCStrI
 
     flags = (uint8_t)((uint8_t)qos << SSF_MQTT_PUBLISH_QOS_SHIFT);
     if (retain) flags |= SSF_MQTT_PUBLISH_FLAG_RETAIN;
-    _SSFMQTTPktWriterInit(&w, buf, size);
+    _SSFMQTTPktWriterInit(&w, bufOut, bufSize);
     _SSFMQTTPktPutField(&w, (const uint8_t *)topicStr, _SSFMQTTPktFieldLen(topicStr, topicSize));
     if (qos != SSF_MQTTC_QOS_0) _SSFMQTTPktPutU16(&w, packetId);
     _SSFMQTTPktPutBytes(&w, payload, payloadLen);
@@ -602,21 +602,21 @@ void SSFMQTTPktEncodePublish(uint8_t *buf, size_t size, size_t *lenOut, SSFCStrI
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes a SUBSCRIBE packet.                                                                   */
 /* --------------------------------------------------------------------------------------------- */
-void SSFMQTTPktEncodeSubscribe(uint8_t *buf, size_t size, size_t *lenOut, uint16_t packetId,
+void SSFMQTTPktEncodeSubscribe(uint8_t *bufOut, size_t bufSize, size_t *lenOut, uint16_t packetId,
                                const SSFMQTTPktSub_t *subs, uint32_t count, size_t filterSize)
 {
     SSFMQTTPktWriter_t w;
     uint32_t i;
 
-    SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(size > 0);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(bufSize > 0);
     SSF_REQUIRE(lenOut != NULL);
     SSF_REQUIRE(packetId != 0);
     SSF_REQUIRE(subs != NULL);
     SSF_REQUIRE(count >= 1);
     SSF_REQUIRE(filterSize > 0);
 
-    _SSFMQTTPktWriterInit(&w, buf, size);
+    _SSFMQTTPktWriterInit(&w, bufOut, bufSize);
     _SSFMQTTPktPutU16(&w, packetId);
     for (i = 0; i < count; i++)
     {
@@ -632,16 +632,16 @@ void SSFMQTTPktEncodeSubscribe(uint8_t *buf, size_t size, size_t *lenOut, uint16
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes a PUBACK packet.                                                                      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFMQTTPktEncodePubAck(uint8_t *buf, size_t size, size_t *lenOut, uint16_t packetId)
+void SSFMQTTPktEncodePubAck(uint8_t *bufOut, size_t bufSize, size_t *lenOut, uint16_t packetId)
 {
     SSFMQTTPktWriter_t w;
 
-    SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(size > 0);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(bufSize > 0);
     SSF_REQUIRE(lenOut != NULL);
     SSF_REQUIRE(packetId != 0);
 
-    _SSFMQTTPktWriterInit(&w, buf, size);
+    _SSFMQTTPktWriterInit(&w, bufOut, bufSize);
     _SSFMQTTPktPutU16(&w, packetId);
     _SSFMQTTPktWriterFinish(&w, SSF_MQTT_PKT_PUBACK, 0, lenOut);
 }
@@ -649,30 +649,30 @@ void SSFMQTTPktEncodePubAck(uint8_t *buf, size_t size, size_t *lenOut, uint16_t 
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes a PINGREQ packet.                                                                     */
 /* --------------------------------------------------------------------------------------------- */
-void SSFMQTTPktEncodePingReq(uint8_t *buf, size_t size, size_t *lenOut)
+void SSFMQTTPktEncodePingReq(uint8_t *bufOut, size_t bufSize, size_t *lenOut)
 {
     SSFMQTTPktWriter_t w;
 
-    SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(size > 0);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(bufSize > 0);
     SSF_REQUIRE(lenOut != NULL);
 
-    _SSFMQTTPktWriterInit(&w, buf, size);
+    _SSFMQTTPktWriterInit(&w, bufOut, bufSize);
     _SSFMQTTPktWriterFinish(&w, SSF_MQTT_PKT_PINGREQ, 0, lenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes a DISCONNECT packet.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
-void SSFMQTTPktEncodeDisconnect(uint8_t *buf, size_t size, size_t *lenOut)
+void SSFMQTTPktEncodeDisconnect(uint8_t *bufOut, size_t bufSize, size_t *lenOut)
 {
     SSFMQTTPktWriter_t w;
 
-    SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(size > 0);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(bufSize > 0);
     SSF_REQUIRE(lenOut != NULL);
 
-    _SSFMQTTPktWriterInit(&w, buf, size);
+    _SSFMQTTPktWriterInit(&w, bufOut, bufSize);
     _SSFMQTTPktWriterFinish(&w, SSF_MQTT_PKT_DISCONNECT, 0, lenOut);
 }
 
@@ -708,7 +708,7 @@ bool SSFMQTTPktDecodeConnAck(const uint8_t *pkt, size_t pktLen, bool *sessionPre
 /* Returns true if pkt is a well formed SUBACK and outputs its fields, else false.               */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMQTTPktDecodeSubAck(const uint8_t *pkt, size_t pktLen, uint16_t *packetIdOut,
-                            uint8_t *codes, size_t codesSize, uint32_t *countOut)
+                            uint8_t *codesOut, size_t codesSize, uint32_t *countOut)
 {
     size_t body;
     size_t remaining;
@@ -718,7 +718,7 @@ bool SSFMQTTPktDecodeSubAck(const uint8_t *pkt, size_t pktLen, uint16_t *packetI
     SSF_REQUIRE(pkt != NULL);
     SSF_REQUIRE(pktLen > 0);
     SSF_REQUIRE(packetIdOut != NULL);
-    SSF_REQUIRE(codes != NULL);
+    SSF_REQUIRE(codesOut != NULL);
     SSF_REQUIRE(countOut != NULL);
 
     if (_SSFMQTTPktCheckPacket(pkt, pktLen, SSF_MQTT_PKT_SUBACK, 0, SSF_MQTT_FLAGS_MASK, &body,
@@ -736,7 +736,7 @@ bool SSFMQTTPktDecodeSubAck(const uint8_t *pkt, size_t pktLen, uint16_t *packetI
         if ((c != (uint8_t)SSF_MQTTC_QOS_0) && (c != (uint8_t)SSF_MQTTC_QOS_1) &&
             (c != (uint8_t)SSF_MQTTC_QOS_2) && (c != SSF_MQTT_PKT_SUBACK_FAILURE))
         { return false; }
-        codes[i] = c;
+        codesOut[i] = c;
     }
     *countOut = (uint32_t)count;
     return true;

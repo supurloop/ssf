@@ -127,19 +127,20 @@ typedef struct
 SSFMQTTPktFrame_t SSFMQTTPktFrame(const uint8_t *buf, size_t bufLen, size_t *pktLenOut);
 
 /* Encoders. Each asserts if the packet does not fit or an argument is not encodable. */
-void SSFMQTTPktEncodeConnect(uint8_t *buf, size_t size, size_t *lenOut, SSFCStrIn_t clientIdStr,
-                             size_t clientIdSize, const SSFMQTTPktWill_t *willOpt,
-                             size_t willTopicSize, SSFCStrIn_t usernameStrOpt, size_t usernameSize,
+void SSFMQTTPktEncodeConnect(uint8_t *bufOut, size_t bufSize, size_t *lenOut,
+                             SSFCStrIn_t clientIdStr, size_t clientIdSize,
+                             const SSFMQTTPktWill_t *willOpt, size_t willTopicSize,
+                             SSFCStrIn_t usernameStrOpt, size_t usernameSize,
                              const uint8_t *passwordOpt, size_t passwordLen,
                              uint16_t keepAliveSec);
-void SSFMQTTPktEncodePublish(uint8_t *buf, size_t size, size_t *lenOut, SSFCStrIn_t topicStr,
+void SSFMQTTPktEncodePublish(uint8_t *bufOut, size_t bufSize, size_t *lenOut, SSFCStrIn_t topicStr,
                              size_t topicSize, const uint8_t *payload, size_t payloadLen,
                              SSFMQTTCQoS_t qos, bool retain, uint16_t packetId);
-void SSFMQTTPktEncodeSubscribe(uint8_t *buf, size_t size, size_t *lenOut, uint16_t packetId,
+void SSFMQTTPktEncodeSubscribe(uint8_t *bufOut, size_t bufSize, size_t *lenOut, uint16_t packetId,
                                const SSFMQTTPktSub_t *subs, uint32_t count, size_t filterSize);
-void SSFMQTTPktEncodePubAck(uint8_t *buf, size_t size, size_t *lenOut, uint16_t packetId);
-void SSFMQTTPktEncodePingReq(uint8_t *buf, size_t size, size_t *lenOut);
-void SSFMQTTPktEncodeDisconnect(uint8_t *buf, size_t size, size_t *lenOut);
+void SSFMQTTPktEncodePubAck(uint8_t *bufOut, size_t bufSize, size_t *lenOut, uint16_t packetId);
+void SSFMQTTPktEncodePingReq(uint8_t *bufOut, size_t bufSize, size_t *lenOut);
+void SSFMQTTPktEncodeDisconnect(uint8_t *bufOut, size_t bufSize, size_t *lenOut);
 
 /* Encoded PUBLISH length for a valid topic of topicLen bytes, or 0 if over the protocol max */
 /* or a size_t; payloadLen may be any value, no sum wraps.                                     */
@@ -156,7 +157,7 @@ size_t SSFMQTTPktConnectLen(SSFCStrIn_t clientIdStr, size_t clientIdSize,
 bool SSFMQTTPktDecodeConnAck(const uint8_t *pkt, size_t pktLen, bool *sessionPresentOut,
                              uint8_t *codeOut);
 bool SSFMQTTPktDecodeSubAck(const uint8_t *pkt, size_t pktLen, uint16_t *packetIdOut,
-                            uint8_t *codes, size_t codesSize, uint32_t *countOut);
+                            uint8_t *codesOut, size_t codesSize, uint32_t *countOut);
 bool SSFMQTTPktDecodePubAck(const uint8_t *pkt, size_t pktLen, uint16_t *packetIdOut);
 bool SSFMQTTPktDecodePublish(const uint8_t *pkt, size_t pktLen, SSFMQTTPktPublish_t *pubOut);
 bool SSFMQTTPktDecodePingResp(const uint8_t *pkt, size_t pktLen);
@@ -168,7 +169,7 @@ bool SSFMQTTPktIsValidFilter(SSFCStrIn_t filterStr, size_t filterSize);
 
 #if SSF_CONFIG_MQTTPKT_UNIT_TEST == 1
 void SSFMQTTPktUnitTest(void);
-extern uint32_t _SSFMQTTPktSizeMaxForTest;
+extern uint32_t _ssfmqttpktSizeMaxForTest;
 #endif /* SSF_CONFIG_MQTTPKT_UNIT_TEST */
 
 #ifdef __cplusplus

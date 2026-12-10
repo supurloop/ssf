@@ -2074,10 +2074,10 @@ static void _SSFMQTTCUTScenarioRxLen16(void)
     _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
     _SSFMQTTCUTOptsInit(&opts);
     _SSFMQTTCUTGoReady(&opts);
-    _SSFMQTTPktSizeMaxForTest = 0xFFFFu;
+    _ssfmqttpktSizeMaxForTest = 0xFFFFu;
     _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(wrap0));
     _SSFMQTTCUTPump();
-    _SSFMQTTPktSizeMaxForTest = UINT32_MAX;
+    _ssfmqttpktSizeMaxForTest = UINT32_MAX;
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
     _SSFMQTTCUTExpectEvents(expected, 1);
     _SSFMQTTCUTEnd();
@@ -2086,10 +2086,10 @@ static void _SSFMQTTCUTScenarioRxLen16(void)
     _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
     _SSFMQTTCUTOptsInit(&opts);
     _SSFMQTTCUTGoReady(&opts);
-    _SSFMQTTPktSizeMaxForTest = 0xFFFFu;
+    _ssfmqttpktSizeMaxForTest = 0xFFFFu;
     _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(wrapPub));
     _SSFMQTTCUTPump();
-    _SSFMQTTPktSizeMaxForTest = UINT32_MAX;
+    _ssfmqttpktSizeMaxForTest = UINT32_MAX;
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
     SSF_ASSERT(_utRxPublishCount == 0);
     _SSFMQTTCUTExpectEvents(expected, 1);

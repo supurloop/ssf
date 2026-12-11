@@ -3127,6 +3127,65 @@ static void _SSFFSRUTHeaderNeverReads(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a record that fails its check leaves nothing in bufOut: a flipped payload bit */
+/* and a payload read failing twice, plain and encrypted (ssffsr audit 5 R02).                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTFailWipes(void)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    const size_t len = SSF_FSR_UT_LEN(40u);
+    uint32_t payload;
+    size_t got;
+    size_t j;
+    uint8_t pass;
+    uint8_t k;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass == 0) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 0) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        for (k = 0; k < 2u; k++)
+        {
+            _SSFFSRUTFreshVolume(&vol);
+            payload = ((uint32_t)vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA +
+                      SSF_FSR_REC_HDR_SIZE + 4u;
+            _SSFFSRUTAppendRec(&vol, len, true);
+            if (k == 0) SSFFSSimFlipBit(&_ssfFSRUTSim, payload, 3u);
+            else SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, payload));
+            SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+            if (k == 1u)
+            {
+                /* The first failure is DEVICE, the same read failing again is damage */
+                memset(buf, 0xa5, sizeof(buf));
+                outcome = SSF_FSR_OUTCOME_MAX;
+                SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &got,
+                                            &outcome) == false);
+                SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+            }
+            memset(buf, 0xa5, sizeof(buf));
+            outcome = SSF_FSR_OUTCOME_MAX;
+            SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &got, &outcome) ==
+                       false);
+            SSF_ASSERT(outcome == (((k == 0) && (_ssfFSRUTKeyOpt != NULL)) ?
+                                   SSF_FSR_OUTCOME_AUTH_FAIL : SSF_FSR_OUTCOME_CORRUPT));
+            SSF_ASSERT(got == 0);
+            for (j = 0; j < len; j++) SSF_ASSERT(buf[j] == 0);
+            _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+            SSFFSRUnmount(&vol);
+            _SSFFSRUTSimDeInit();
+        }
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Formats with the helpers' key and a fresh salt and asserts the outcome.                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTFormatAs(SSFFSROutcome_t expect)
@@ -6074,6 +6133,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTHeaderNeverReads();
     _SSFFSRUTReadQuery();
     _SSFFSRUTNoAnswer();
+    _SSFFSRUTFailWipes();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */

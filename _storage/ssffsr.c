@@ -2147,6 +2147,8 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         reader->pos += size;
         if (isGood == false)
         {
+            /* Nothing that failed its check is left in bufOut (audit 5 R02) */
+            memset(bufOut, 0, rec.length);
             _SSFFSRSetOutcome(outcomeOutOpt, outcome);
             return false;
         }

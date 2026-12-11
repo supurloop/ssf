@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : K00 (COMMIT).
+Status  : K00 (10d9063), K01 (COMMIT).
 
 Decisions
 ---------
@@ -43,6 +43,12 @@ Steps
   K01  R02: the plain path clears bufOut (rec.length bytes) on CORRUPT, as encrypted and
        DEVICE do. Test (red): a plain record with a payload bit flipped: CORRUPT, bufOut
        all zero; a payload read failing twice (CORRUPT): bufOut all zero.
+       DONE 2026-12-11: _SSFFSRReadRecordBody zeroes bufOut (rec.length bytes) on every
+       check failure, plain or encrypted (the encrypted path's SecureZero stays). Test
+       _SSFFSRUTFailWipes (plain and encrypted, buffer prefilled 0xA5): a flipped payload
+       bit (CORRUPT plain, AUTH_FAIL encrypted) and a payload read failing twice (DEVICE,
+       then CORRUPT): recordLen 0, bufOut zero, then END. Red without the fix (plain bytes
+       left). Probe pI: 0 of 40 bytes left. Spot check ssffsr-p1 PASS.
   K02  Docs: Mount Returns gains DEVICE (the flash did not answer: mount again; never
        format on it); the DEVICE row lists Mount again; the "Mount or format" examples
        format only on NOT_FORMATTED (already so) and the note says why; Format Returns:

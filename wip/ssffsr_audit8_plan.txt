@@ -1,0 +1,23 @@
+SSFFSR EIGHTH AUDIT FIX PLAN
+===============================================================================
+Date    : 2026-12-11
+Source  : wip/ssffsr_audit8.txt (commit 34d96e1): R01, I01, I02.
+Rules   : One step at a time, test first; spot check with ssffsr-p1 (PU 1) and the PU 16
+          scratch build (the ssffsr objects recompiled with the main build's ssffsr flags,
+          as in the audit). Main build and full suites only when asked. Step numbers never
+          change; done steps are marked in place. Decisions are asked one at a time.
+Status  : Not started.
+
+Decisions
+---------
+  None open.
+
+Steps
+-----
+  N00  R01 (test only): _SSFFSRUTReadQuery and _SSFFSRUTFailWipes mark r2's last payload
+       byte (header + 8 + len - 1) instead of header + 12, and assert its unit holds no
+       header byte (8 + len > SSF_FSR_PROGRAM_UNIT). Red: the PU 16 scratch build fails at
+       the length query (ssffsr_ut.c:3289) before; green: PASS at PU 16 and with
+       ssffsr-p1.
+  N01  Spot checks: ssffsr-p1 and the PU 16 scratch build; main build and cross only when
+       asked.

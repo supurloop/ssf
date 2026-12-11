@@ -1,0 +1,78 @@
+SSFFSR: SECURITY AND CORRECTNESS AUDIT (EIGHTH)
+===============================================================================
+Audit date : 2026-12-11
+Scope      : _storage/ssffsr.c / .h and the ssffsr unit test at 34d96e1 (branch mqtt). No
+             library change since the sixth audit (a607abe, per-record nonce); this pass
+             checks that change, and the tests added by audits 3 to 7, at the layout the
+             main build uses (SSF_FSR_PROGRAM_UNIT 16, 4 KB sectors, 1024-byte records),
+             which the per-step spot checks (ssffsr-p1: PU 1, 64 KB) never ran.
+Threat     : As the first seven audits.
+Method     : A scratch build of the ssffsr unit test with the main build's ssffsr flags
+             (the ssffsr-p1 compile commands from ninja -t commands, cflags swapped, objects
+             under the job's tmp; nothing in the tree changed), run, then debugged with gdb.
+             A scratch copy of the test file for the candidate fix. No library, test or doc
+             file in the tree was changed.
+Status     : 1 finding (medium, unit test), plus info items. None fixed.
+
+Summary
+-------
+  The library is right at PU 16: with the test fix below, every ssffsr test passes there,
+  the sixth audit's per-record nonce and rollback test included. The tests are not: two
+  tests added by audits 4 and 5 make "a payload byte" unreadable at record header + 12,
+  which at PU 16 lies in the same program unit as the record header (ssffssim marks whole
+  units). The header read fails first, so the main build's ssffsr test fails, and the two
+  tests do not test what they claim there.
+
+  Id   Sev     Area             Short
+  R01  medium  unit test        _SSFFSRUTReadQuery (audit 4 J00) and _SSFFSRUTFailWipes
+                                (audit 5 K01) mark the unit holding the record header at
+                                PU 16: the main build's ssffsr test fails
+  I01  info    process          The per-step spot checks run PU 1 only; the PU 16 layout went
+                                unrun from audit 3 to now
+  I02  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+R01. Two tests make the record header unreadable at PU 16                  MEDIUM PROVED
+    Where  : unittest/_storage/ssffsr_ut.c _SSFFSRUTReadQuery and _SSFFSRUTFailWipes:
+             "payload = ... + SSF_FSR_REC_HDR_SIZE + 4u", then SSFFSSimSetUnreadable(payload)
+             (and SSFFSSimReadFaultAt, FlipBit) on r2.
+    Defect : ssffssim marks a whole program unit unreadable. At PU 1 that is the payload byte;
+             at PU 16 the unit at header + 12 also holds the 8-byte record header (records
+             start on unit boundaries). The first read of r2 is then its header, not its
+             payload.
+    Effect : The main build (PU 16) fails: _SSFFSRUTReadQuery's length query gets DEVICE
+             where BUF_TOO_SMALL is expected (ssffsr_ut.c:3289 via 3329, pass 0, k 0).
+             _SSFFSRUTFailWipes would fail next: the header failing twice skips the rest of
+             the head, bufOut is never touched, and its "bufOut zeroed" assert fails. At PU
+             16 neither test exercises the payload-read path it was written for.
+    Case   : Scratch build at PU 16 / 4 KB / 1024: "SSF Assertion: _storage/ssffsr_ut.c:3289",
+             gdb: _SSFFSRUTReadSized(bufSize 0, expect BUF_TOO_SMALL) got DEVICE, payload
+             188 = 112 (record area) + 64 (r1) + 12, r2's header at 176..183, unit 176..191.
+             With the fix below in a scratch copy: "ssffsr, SSF_FSR_PROGRAM_UNIT 16,
+             SSF_FSR_SECTOR_SIZE 4096: PASS".
+    Fix    : Mark the payload's last byte (header + 8 + len - 1). Its unit holds no header
+             byte when 8 + len > SSF_FSR_PROGRAM_UNIT, true for every configured row (len is
+             40 except fsrrec1, 1-byte records, which runs at PU 1); assert that in the
+             tests. Run the ssffsr test at PU 16 (the scratch build above) as well as
+             ssffsr-p1 when checking.
+
+===============================================================================
+INFO
+===============================================================================
+
+I01. PU 16 went unrun
+    Each fix step since audit 3 was spot-checked with ssffsr-p1 (PU 1, 64 KB, 4096-byte
+    records) only; the main build, the only standard run at PU 16 / 4 KB, last ran before
+    audit 3. A scratch build like this audit's (the three ssffsr objects recompiled with the
+    main build's flags, linked with the existing ones) takes seconds and would have caught
+    R01 at J00.
+
+I02. Looked at, nothing found
+    - At PU 16 / 4 KB / 1024 with the R01 fix, every ssffsr test passes, among them the
+      per-record nonce tests (_SSFFSRUTRollbackHead, the strict counter-block hook, the
+      section 19.2 record check), the no-answer tests (audit 5 K00) and the query retry
+      (audit 4 J00).
+    - Library code unchanged since the sixth audit; its review (audit 7 I01) stands.

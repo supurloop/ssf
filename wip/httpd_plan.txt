@@ -1,0 +1,624 @@
+SSF HTTP/1.1 SERVER MODULE PLAN: ssfhttpd
+=========================================
+Plan date  : 2026-12-11
+Scope      : A non-blocking, multi-connection HTTP/1.1 origin server that lets an app publish a
+             web service (REST/JSON endpoints, Server-Sent Events, and optionally the
+             app's own static HTML/JS/CSS) for an AJAX-style browser app. Initial pass is
+             plaintext TCP only (no TLS). Built on ssfnet (new listener interface), ssfnetsock
+             (or ssfnettreck), ssfhttphdr, ssfmatch, ssfuri, ssfstr, ssfbase64, ssfcrypt,
+             ssfdtime and ssfrtc. Code at commit 29bacd9 (branch mqtt).
+Sources    : [9110] RFC 9110 HTTP Semantics
+             [9112] RFC 9112 HTTP/1.1
+             [3986] RFC 3986 URI Generic Syntax
+             [7617] RFC 7617 Basic authentication
+             [6750] RFC 6750 Bearer token usage
+             [9111] RFC 9111 HTTP Caching (validators only, for static content)
+             [FETCH] WHATWG Fetch Standard, CORS protocol section
+             [SSE]   WHATWG HTML Standard, Server-sent events section
+             Section numbers below are from these documents. They were not re-fetched for this
+             draft: each citation is to be checked against the text when its task starts.
+Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not the draft's
+             deferred ones). Approved 2026-12-11 to modify ONLY these existing modules, as their
+             gap tasks describe: ssfnet.h (G01), ssfnetsock (G02), ssfhttphdr (G04, G05).
+             G03 (ssfnettreck) deferred until a Treck user needs the server. Any other module
+             change needs new approval.
+             Initial pass excludes TLS (user, 2026-12-11).
+
+Layout
+  Section 1  Requirements and the RFC rules that shape the design.
+  Section 2  Design decisions (D01..). A recommendation is given for each.
+  Section 3  Gaps in existing SSF modules. Tasks HTTPD-Gnn. Do these first; each needs approval.
+  Section 4  The new module: API sketch, connection states, buffers, behavior. Tasks HTTPD-Mnn.
+  Section 5  Validation: unit, fuzz, config matrix, live interop. Tasks HTTPD-Vnn.
+  Section 6  Out of scope / deferred.
+  Section 7  Order and dependencies.
+
+Every task lists Change, Test and Done-when. Each task is one commit that builds, passes its
+spot checks, and leaves every other module unchanged in behavior. Changes are made TDD.
+
+
+=====================================================================================================
+1. REQUIREMENTS AND RFC RULES
+=====================================================================================================
+
+1.1 REQUIREMENTS
+  R1  HTTP/1.1 origin server, fully non-blocking, driven by a task pump (as ssfhttpc).
+  R2  Up to SSF_HTTPD_CONFIG_MAX_CONNS simultaneous client connections (compile time).
+  R3  Listens on one or more ports through a new ssfnet listener interface (G01); no socket or
+      stack code in ssfhttpd itself (no target-specific code in SSF).
+  R4  Aimed at AJAX apps: method + path routing with path parameters, query parameters,
+      JSON request/response bodies, CORS, responses started inside the handler (D04),
+      streamed responses for SSE and downloads, streamed request bodies for uploads.
+  R5  Plaintext only in the initial pass. The listener layering lets a future TLS server
+      transport plug in under ssfhttpd unchanged (section 6).
+  R6  Bounded memory: no input from a client can make the server allocate or overrun.
+  R7  Follows the applicable RFCs (list above); deviations recorded as decisions.
+  R8  ssfhttpc's conventions are the reference (callbacks with ctx, back-pressure, results).
+
+1.2 REQUEST PARSING RULES THE SERVER MUST IMPLEMENT
+  - A server SHOULD ignore at least one empty line (CRLF) received before the request-line
+    [9112 2.2]. Plan: ignore up to SSF_HTTPD_CONFIG_MAX_LEADING_CRLF (default 4), then 400.
+  - Request-line: method SP request-target SP HTTP-version CRLF [9112 3]. Bare CR, bare LF,
+    extra whitespace, or an invalid version: 400. A request-line longer than the server
+    accepts: 414 URI Too Long [9112 3, 9110 15.5.15].
+  - Major version other than 1: 505 HTTP Version Not Supported [9110 15.6.6]. HTTP/1.0 is
+    accepted and answered as HTTP/1.1 [9110 6.2] with 1.0-safe framing (1.4).
+  - Whitespace between the start-line and the first field: MUST reject or ignore those lines
+    [9112 2.2]. Plan: reject, 400.
+  - Whitespace between a field name and the colon: MUST respond 400 [9112 5.1].
+  - obs-fold in a request: MUST reject with 400 or replace with SP [9112 5.2]. Plan: 400.
+  - Field section too large: 431 Request Header Fields Too Large (RFC 6585 5); the head must
+    fit the connection's rx buffer and SSF_HTTP_CONFIG_MAX_FIELDS.
+  - Host: an HTTP/1.1 request with no Host, more than one Host, or an invalid Host value:
+    MUST respond 400 [9112 3.2]. An absolute-form target overrides Host [9112 3.2.2] and a
+    server MUST accept absolute-form [9112 3.2.2]: its authority is checked like Host and its
+    path+query become the target the router sees.
+  - Request-target forms [9112 3.2]: origin-form (routed), absolute-form (normalized to origin
+    form, above), asterisk-form only with OPTIONS (server-wide OPTIONS, 204 with Allow),
+    authority-form only with CONNECT (CONNECT is refused: 501, section 6).
+  - Methods: a general-purpose server MUST support GET and HEAD [9110 9.1]. Unknown method:
+    501 [9110 9.1]. Known method with no route accepting it on a matched path: 405 with an
+    Allow field listing the path's methods [9110 15.5.6]. HEAD on any GET route is answered
+    automatically: the handler runs as for GET and the body is suppressed but its framing
+    fields kept [9110 9.3.2].
+  - Request body length [9112 6.3], server side:
+      1. Transfer-Encoding present, chunked final: chunked. With Content-Length too: the
+         server MAY reject or process with chunked ignoring CL, and MUST close after the
+         response [9112 6.3 #3]. Plan: reject 400 and close (smuggling defense).
+      2. Transfer-Encoding present, chunked not final: MUST respond 400 and close [9112 6.3 #4].
+      3. Unknown transfer coding: 501 [9112 6.1].
+      4. Content-Length invalid, or several differing values: MUST respond 400 and close
+         [9112 6.3 #5]. "42, 42" is valid [9110 8.6].
+      5. Valid Content-Length: exactly that many bytes.
+      6. Neither: no body (length 0) [9112 6.3 #6].
+    A recipient MUST be able to parse chunked [9112 7.1]; ssfhttphdr's decoder does this.
+    Transfer-Encoding in an HTTP/1.0 request: MUST treat as faulty framing, 400 and close
+    [9112 6.1].
+  - Body larger than the route's limit: 413 Content Too Large [9110 15.5.14], then close
+    (the rest of the body cannot be skipped safely if it is not read; see M09).
+  - Content-Length required but absent is NOT used: chunked is always parsed, so 411 is never
+    needed.
+  - Expect [9110 10.1.1]: "100-continue" is the only expectation; any other value: 417. For
+    100-continue in an HTTP/1.1 request the server MUST either send a final status before
+    reading the body, or send 100 Continue when it starts reading it. Plan: 100 Continue is
+    sent when the route accepts the body (after authFn, D11); a refusal (401, 404, 405, 413,
+    415) is sent without it and the connection closes unless the body is known empty.
+    100-continue in an HTTP/1.0 request is ignored [9110 10.1.1].
+
+1.3 RESPONSE RULES
+  - Status line "HTTP/1.1 SP 3DIGIT SP reason CRLF" [9112 4]; reason phrase from a table,
+    may be empty for unlisted codes.
+  - Date: an origin server with a clock MUST generate Date (IMF-fixdate) [9110 6.6.1]; one
+    without a clock MUST NOT. Plan: send Date only when SSFRTCGetUnixNow() succeeds (the RTC
+    has been set); formatter is gap G05.
+  - Body framing chosen by the server:
+      - 1xx, 204, 304 responses and any response to HEAD carry no body [9110 6.4.1]; the
+        server MUST NOT send Content-Length in 1xx or 204 [9110 8.6], and a 304 or HEAD
+        response may carry the length the GET body would have had.
+      - Known length: Content-Length.
+      - Unknown length, HTTP/1.1 client: Transfer-Encoding: chunked.
+      - Unknown length, HTTP/1.0 client: close-delimited (no framing field) and
+        Connection: close [9112 6.1: MUST NOT send chunked to a 1.0 recipient].
+  - Server field: optional, from options (SHOULD NOT be overly detailed [9110 10.2.4]).
+  - Allow with 405 [9110 15.5.6]; WWW-Authenticate with 401 [9110 15.5.2].
+  - Content-Type on every response with content [9110 8.3] (the app supplies it; error
+    bodies the server generates are text/plain; charset=utf-8).
+  - Content-Encoding: never applied by the server. Precompressed static content (D13) is the
+    only coded content, chosen with Accept-Encoding [9110 12.5.3], with Vary: Accept-Encoding.
+
+1.4 CONNECTION MANAGEMENT RULES
+  - HTTP/1.1 connections are persistent by default [9112 9.3]. Connection: close in the
+    request: the server MUST close after the response and SHOULD send Connection: close
+    [9112 9.6]. HTTP/1.0 request: persistent only with Connection: keep-alive [9112 9.3,
+    appendix C.2.2]; otherwise close after the response.
+  - Pipelining: a server MAY process pipelined requests in parallel only for safe methods,
+    and MUST send responses in request order [9112 9.3.2]. Plan: process one request at a
+    time per connection; bytes of the next request already in the rx buffer are kept and
+    parsed after the current response completes (never discarded).
+  - Graceful close [9112 9.6]: a server that closes SHOULD half-close (shutdown) first, then
+    keep reading (and discarding) until the client closes or a linger time passes, so a TCP
+    reset does not destroy a response the client has not yet read. Plan: LINGER state with
+    SSF_HTTPD_CONFIG_LINGER_TICKS.
+  - Idle persistent connections: servers SHOULD close idle connections gracefully [9112 9.5];
+    keepAliveIdle timeout, and the oldest idle connection is closed to admit a new one when
+    all slots are taken (D08).
+  - Error responses that leave the stream state unknown (framing errors, unread bodies,
+    timeouts mid-body) always add Connection: close and close.
+
+1.5 SECURITY RULES
+  - Strict request parsing (no bare LF/CR, no obs-fold, no whitespace before colon) defeats
+    request smuggling and response splitting [9112 11.1, 11.2].
+  - TE + CL, conflicting CL, unknown TE: refused and closed (1.2).
+  - Header injection: response fields from the app go through ssfhttphdr's field validator
+    (CR/LF/NUL refused). Server-owned fields are refused from the app: Content-Length,
+    Transfer-Encoding, Connection, Date, Keep-Alive, Upgrade, and the CORS fields when the
+    CORS policy (D12) is enabled.
+  - Slowloris and slow-reader limits: headTimeout (whole head), bodyIdleTimeout (gap between
+    body bytes), sendIdleTimeout (client not reading the response), keepAliveIdle, and a
+    per-connection request cap (maxRequestsPerConn).
+  - Path handling: the router matches the raw (still percent-encoded) path, so "%2F" never
+    becomes a segment separator; path parameters are percent-decoded only when the app asks
+    (SSFHTTPDPathParam). Static content (D13) matches exact table paths only, with no file
+    system access, so traversal ("..") cannot reach anything outside the table; the target
+    is run through SSFURIRemoveDotSegments before static lookup.
+  - Credentials: Basic/Bearer helpers compare with SSFCryptCTMemEq (constant time). Basic
+    over plaintext sends the password in clear: documented, not prevented (no TLS yet).
+  - CORS: off by default; when on, Access-Control-Allow-Origin echoes only an origin in the
+    configured allow-list (never "*" together with credentials [FETCH]), and Vary: Origin is
+    added.
+  - DNS rebinding: a browser page from an attacker's domain can reach a LAN device by name.
+    Optional allowedHostsOpt list in options: a request whose Host is not in it gets 421
+    Misdirected Request [9110 15.5.20]. Documented as recommended for devices on a LAN.
+
+1.6 LIMITS INHERITED FROM SSF
+  - IPv4 only (ssfnet).
+  - No TLS in this pass (R5).
+  - ssfhttphdr limits: SSF_HTTP_HDR_MAX_HEAD_SIZE 65535 and SSF_HTTP_CONFIG_MAX_FIELDS
+    (default 48, shared with ssfhttpc). Browsers send 10..20 request fields.
+
+
+=====================================================================================================
+2. DESIGN DECISIONS
+=====================================================================================================
+
+D01 Module name and files.                                                 [APPROVED 2026-12-11]
+    Decision: ssfhttpd. _net/ssfhttpd.{h,c}, docs/_net/ssfhttpd.md,
+    unittest/_net/ssfhttpd_ut.c, _opt/ssfhttpd_opt.h. Unit test switch
+    SSF_CONFIG_HTTPD_UNIT_TEST. Prefix SSFHTTPD / _SSFHTTPD.
+    Pros: Unix convention for an HTTP daemon, pairs with ssfhttpc, cannot be read as HTTPS.
+    Alternative A: ssfhttps ("server"): reads as HTTPS, confusing once TLS is added. Rejected.
+    Alternative B: ssfhttp: generic; collides in spirit with _opt/ssfhttp_opt.h, which holds
+    ssfhttphdr's shared options.
+    Alternative C: ssfhttpsrv: unambiguous but longer prefix (SSFHTTPSRV) on every symbol.
+
+D02 How connections arrive: a new ssfnet listener interface.              [APPROVED 2026-12-11]
+    Decision: ssfnet.h gains SSFNetListener_t, a table like SSFNetTransport_t:
+        listen(l, bindAddrOpt, port, backlog)  -> bool
+        accept(l, SSFNetTransport_t *child)    -> SUCCESS (child now connected) / WANT_READ /
+                                                  ERROR
+        close(l)
+    The app hands ssfhttpd one or more listeners and a pool of MAX_CONNS idle child
+    transports it owns (e.g. an SSFNetSock_t array). accept() adopts the new connection into
+    a child; after that the child is an ordinary connected transport (send, recv, shutdown,
+    close). ssfhttpd never instantiates a socket.
+    Pros: no target code in ssfhttpd; ssfnetsock and ssfnettreck each implement it; a future
+    TLS server is a listener that wraps another listener and yields TLS child transports, so
+    ssfhttpd needs no change for TLS (R5).
+    Alternative A: accept callback registered by the app (app polls its own sockets and calls
+    SSFHTTPDAdopt(transport)). Fewer ssfnet changes, but every app repeats listen/accept code
+    for each stack.
+    Alternative B: ssfhttpd opens sockets itself through ssfnetsock. Simplest, but target
+    specific and excludes ssfnettreck. Rejected (no-more-target-specific-code rule).
+
+D03 Request dispatch: a route table with path parameters.                 [APPROVED 2026-12-11]
+    Decision: the app passes a const array of SSFHTTPDRoute_t at Start:
+        { method ("GET", "POST", ... or NULL = any), pattern ("/api/led/:id"), handler,
+          bodyMode (D05), maxBodyLen, authFnOpt (D11), ctx }
+    Patterns use SSFMatchPath (":name" parameters, existing module). First match wins; the
+    path match and the method check are separate so 404 vs 405 + Allow come out right.
+    An optional fallbackFnOpt handles anything unrouted (else 404 / 405). Static content
+    (D13), if enabled, is consulted after the routes.
+    Alternative: a single request callback; the app parses everything. Smaller, but every
+    app re-implements 404/405/Allow/HEAD rules and parameter extraction.
+
+D04 The response starts before the handler returns.                        [APPROVED 2026-12-11]
+    Decision: the handler (STREAMED routes: the body end call) must call SSFHTTPDRespond,
+    RespondStream, RespondError or SSEBegin before it returns. A handler that returns without
+    starting a response gets 500 Internal Server Error and Connection: close. No deferred
+    (asynchronous) responses, so no long-poll and no response timeout.
+    A started response may still run after the return: RespondStream's bodyOutFn is pulled on
+    later Tasks and an SSE stream accepts SSFHTTPDSSESend later (D14), so the request handle
+    lives until doneFn reports how the response ended (SENT, CLIENT_CLOSED, TIMEOUT, ABORTED,
+    STOPPED). A per-request generation number makes a stale handle (one used after doneFn)
+    return false from SSESend rather than act on a later request on the same slot.
+    Slow work (flash, LP tasks) is answered by streaming: RespondStream with bodyOutFn
+    returning "not ready" until the data exists, or a 202 Accepted with a status resource the
+    browser polls.
+    Rejected alternative: deferred responses from any later callback (long-poll), with a
+    response timeout and 503.
+
+D05 Request bodies: buffered by default, streamed per route.              [APPROVED 2026-12-11]
+    Decision: per-route bodyMode:
+      BUFFERED  The whole body is collected into the connection's rx buffer (after the head)
+                before the handler runs; handler sees (body, bodyLen). Limit is
+                min(route maxBodyLen, rx buffer room); over it: 413 + close. The usual
+                AJAX JSON POST. NUL-terminated for convenience (one spare byte), so
+                SSFJson* can parse it in place.
+      STREAMED  The handler runs after the head; the app gets body bytes through
+                bodyInFn(ctx, req, data, dataLen, &takenOut) with back-pressure exactly as
+                ssfhttpc's D07 (untaken bytes re-offered; TCP flow control holds the
+                client), then an end call. For firmware/file uploads to flash.
+      NONE      Any non-empty body: 413 (e.g. GET routes).
+    Chunked and Content-Length bodies look the same to the app.
+    Alternative: streamed only, with a collect-to-buffer helper (like SSFHTTPCBodyToBuf).
+    One code path, but each JSON route needs an app buffer and more ceremony.
+
+D06 Response API.                                                          [APPROVED 2026-12-11]
+    Decision: three forms, all on a request handle:
+      SSFHTTPDRespond(req, status, contentTypeOpt, fieldsOpt, fieldCount, body, bodyLen)
+          Whole response copied into the tx buffer at the call (stack bodies are fine).
+          Returns false if it does not fit (app then streams it). Content-Length framing.
+      SSFHTTPDRespondStream(req, status, contentTypeOpt, fieldsOpt, fieldCount, bodyLen or
+          SSF_HTTPD_LEN_UNKNOWN, bodyOutFn)
+          Pull model like ssfhttpc's bodyOutFn: called when the tx buffer has room; "0 bytes,
+          not end" means not ready yet (asked again next Task). Unknown length is chunked to
+          1.1 clients and close-delimited to 1.0 clients (1.3).
+      SSFHTTPDRespondError(req, status) — short text/plain body with the reason phrase.
+    Plus SSFHTTPDRespondJSON as a thin wrapper setting application/json (optional; could be
+    left to the app).
+    Alternative: push model (app calls Write(req, data) repeatedly). Familiar, but needs a
+    "would block" result and app-side buffering; pull matches ssfhttpc and back-pressure.
+
+D07 Memory: fixed, compile-time per-slot buffers.                         [APPROVED 2026-12-11]
+    Decision: static slot table of SSF_HTTPD_CONFIG_MAX_CONNS, each with
+    uint8_t rx[SSF_HTTPD_CONFIG_RX_BUF_SIZE] and tx[SSF_HTTPD_CONFIG_TX_BUF_SIZE] (defaults
+    2048 / 1024). No heap. A server is long-lived and its worst case is known at build time
+    (claude.ssf: prefer fixed memory); no request can fail for memory at run time.
+    Alternative: allocate per slot at Start (as ssfhttpc at Open). Allows per-listener sizes
+    but adds a run-time failure mode and fragmentation for no gain in a fixed server.
+
+D08 Connection admission when all slots are busy.                         [APPROVED 2026-12-11]
+    Decision: stop calling accept() (new connections wait in the listener's backlog), but
+    first close the longest-idle keep-alive connection if there is one, so a browser's idle
+    persistent connections never lock out new clients. Browsers open up to 6 connections
+    per origin, so the docs advise MAX_CONNS >= 6 for a single browser tab.
+    Alternative: accept and answer 503 + close immediately. Tells the client sooner, but
+    needs a spare slot-free tx path and invites accept floods.
+
+D09 Persistence and pipelining.                                           [APPROVED 2026-12-11]
+    Decision: keep-alive per 1.4; sequential processing; pipelined bytes preserved;
+    maxRequestsPerConn (0 = unlimited) after which the response carries Connection: close.
+    No parallel processing of pipelined requests (allowed by [9112 9.3.2], not required).
+
+D10 Timers: tick deadlines in the pump, no ssfsm.                         [APPROVED 2026-12-11]
+    Decision: each slot holds one deadline (SSFPortTick_t) for its current phase; Task
+    checks deadlines, lowers *nextTimeoutInOutOpt, and changes state directly. Phases:
+    headTimeout, bodyIdleTimeout, sendIdleTimeout, keepAliveIdle,
+    linger.
+    Pros: a server slot has one live timer at a time and a short linear life (READ_HEAD ->
+    READ_BODY -> HANDLER -> SEND -> IDLE/LINGER); no ssfsm id block, no shared event/timer
+    pool sizing, no G07-style ssfsm change.
+    Cons: differs from ssfhttpc/ssfmqttc (which use ssfsm).
+    Alternative: one ssfsm machine per slot like ssfhttpc D03 (reserved id block
+    SSF_SM_HTTPD..SSF_SM_HTTPD_LAST in _opt/ssfsm_opt.h, pool sizing rules). Consistent with
+    the clients; more wiring and pool pressure (SSFSMId_t caps all ids at 127).
+
+D11 Authentication.                                                       [APPROVED 2026-12-11]
+    Decision: per-route authFnOpt(ctx, req) -> bool, called after the head and before any
+    body is read (so unauthenticated uploads are never read). false: 401 with the
+    WWW-Authenticate value from options, connection kept if the body is empty or still
+    unread with 100-continue, else closed. Helpers:
+      SSFHTTPDBasicCredentials(req, userOut, userSize, passOut, passSize)  [7617]
+      SSFHTTPDBearerToken(req, tokenOut, tokenSize)                         [6750]
+    Apps compare with SSFCryptCTMemEq. Cookies/sessions: app reads Cookie and sets
+    Set-Cookie as ordinary fields (no built-in session store).
+    Alternative: no auth support; apps check in each handler. Works, but uploads would be
+    read before rejection.
+
+D12 CORS.                                                                 [APPROVED 2026-12-11]
+    Decision: optional policy in options (NULL = no CORS fields, same-origin only):
+      allowedOrigins[] (exact "scheme://host[:port]" strings), allowCredentials,
+      allowHeaders, exposeHeadersOpt, maxAgeSec.
+    The server answers preflights itself (OPTIONS with Origin and
+    Access-Control-Request-Method on a routed path: 204 with Access-Control-Allow-Origin,
+    -Methods (from the path's routes), -Headers, -Max-Age, Vary: Origin) and adds
+    Access-Control-Allow-Origin / -Credentials / -Expose-Headers + Vary: Origin to every
+    response to an allowed Origin [FETCH].
+    Pros: the AJAX focus makes this the most common thing an embedded web service gets wrong;
+    a dev server on a laptop (another origin) talking to the device needs it.
+    Alternative: leave CORS to the app (route OPTIONS and add fields itself).
+
+D13 Static content (the app's own HTML/JS/CSS).                           [APPROVED 2026-12-11]
+    Decision: optional (SSF_HTTPD_CONFIG_ENABLE_STATIC), a const table the app supplies:
+        { path, contentType, data, dataLen, isGzip, etag, cacheControlOpt }
+    GET/HEAD only; ETag + If-None-Match -> 304 [9110 13.1.2, 8.8.3]; gzip entries served with
+    Content-Encoding: gzip and Vary: Accept-Encoding when Accept-Encoding allows gzip, else
+    406 (SSF has no inflate). Data is streamed from the table (no copy into tx beyond a
+    window), so large bundles in flash are fine. Table generation (e.g. a tools/ script that
+    turns a build directory into a C array with ETags) is a separate tools task (HTTPD-T01).
+    Alternative: out of scope; the app serves its page from a route with RespondStream.
+
+D14 Server push to the browser.                                           [APPROVED 2026-12-11]
+    Decision: Server-Sent Events in the initial pass (no long-poll, D04); WebSocket server
+    deferred (section 6).
+    SSE: SSFHTTPDSSEBegin(req) sends 200, Content-Type: text/event-stream,
+    Cache-Control: no-cache, chunked (1.1 only), and makes the request a long-lived stream;
+    SSFHTTPDSSESend(req, eventOpt, idOpt, data, dataLen) queues one event (data split into
+    "data:" lines; CR/LF rules per [SSE]); returns false if the tx buffer has no room
+    (caller retries; a "can send" callback reports room). A periodic comment keep-alive
+    (":\n\n") per SSF_HTTPD_CONFIG_SSE_KEEPALIVE_TICKS stops proxies and browsers timing out.
+    Pros: SSE is a plain HTTP response, so it costs little on top of D06 and browsers'
+    EventSource reconnects automatically. A WebSocket server needs a server mode in ssfnetws
+    (masking rules reversed, Upgrade handling) — a separate plan.
+    Alternative: include a WebSocket server now (bidirectional, more code, ssfnetws change).
+
+D15 Listener count.                                                       [APPROVED 2026-12-11]
+    Decision: up to SSF_HTTPD_CONFIG_MAX_LISTENERS (default 2) listeners sharing one
+    route table and slot pool; a request records which listener it came from
+    (SSFHTTPDGetListener) so an app can serve, e.g., a LAN port and a localhost-only port.
+    The server itself is a singleton: one route table and slot pool per build
+    (Init/Start/Stop module-level state). A later https listener (section 6) joins the same
+    server as another listener.
+    Alternative: exactly one listener. Simpler; a second port later is an API change.
+
+D16 Request accessors.                                                    [APPROVED 2026-12-11]
+    Decision: handle-based accessors, all bounded and view-based (no copies unless asked):
+      SSFHTTPDGetMethod, GetPath (raw), GetQuery (raw),
+      SSFHTTPDPathParam(req, nameStr, out, outSize, &lenOut)  percent-decoded (ssfuri),
+      SSFHTTPDQueryParam(req, nameStr, out, outSize, &lenOut) form-urlencoded: '+' -> SP,
+                                                              then percent-decoded,
+      SSFHTTPDFindField(req, nameStr, &index, &value, &valueLen) (ssfhttphdr),
+      SSFHTTPDGetBody(req, &body, &bodyLen) (BUFFERED routes),
+      SSFHTTPDGetPeer(req, ipOut[4], &portOut) (needs the listener to report it; G01).
+    Views are valid until the response is complete (the rx buffer is not reused before).
+
+
+=====================================================================================================
+3. GAPS IN EXISTING MODULES (DO FIRST; EACH NEEDS APPROVAL TO MODIFY)
+=====================================================================================================
+
+HTTPD-G01 ssfnet.h: listener interface (D02).
+  Change: add SSFNetListener_t (listen, accept, close) and SSFNetListenFn_t etc., plus an
+          optional peer-address query on the transport side (getPeer, may be NULL). Document
+          adoption semantics in _net/README.md (a child must be idle/closed before accept;
+          after SUCCESS it is connected; pollOpen() is not used on it).
+  Test:   header-only; exercised by G02/G03 tests and an in-memory mock listener in
+          ssfhttpd_ut.c.
+  Done-when: doccheck/linkcheck pass; no existing transport behavior changes.
+
+HTTPD-G02 ssfnetsock: TCP listener (POSIX + Winsock, already in this file).
+  Change: SSFNetSockListener_t with SSFNetSockListenerInit/DeInit; listen() = socket,
+          SO_REUSEADDR, bind (INADDR_ANY or given IPv4), listen, non-blocking; accept() =
+          non-blocking accept into a CLOSED SSFNetSock_t child, set non-blocking, state
+          CONNECTED, magic checked. EAGAIN/EWOULDBLOCK -> WANT_READ. EMFILE/ENFILE -> ERROR
+          (server backs off one Task). Peer address recorded in the child.
+  Test:   ssfnetsock_ut: listen on 127.0.0.1 ephemeral port, connect a client SSFNetSock_t,
+          accept, exchange bytes both ways, shutdown/close both sides; accept with nothing
+          pending is WANT_READ; double listen on a used port fails; child not CLOSED asserts.
+  Done-when: Linux, macOS, Windows builds; namecheck passes.
+
+HTTPD-G03 ssfnettreck: TCP listener for Treck (tfSocket / bind / listen / accept).
+  Change: same shape as G02. Testable only against ssfnettreck_stub.
+  Note: can be deferred until a Treck user needs the server; ssfhttpd does not depend on it.
+
+HTTPD-G04 ssfhttphdr: request head parser.
+  Change: SSFHTTPHdrRequest_t { headLen, methodOff/Len, targetOff/Len, versionMajor/Minor,
+          fieldCount, fields[SSF_HTTP_CONFIG_MAX_FIELDS] } and
+          SSFHTTPHdrParseRequest(buf, bufLen, &reqOut) -> COMPLETE / INCOMPLETE / MALFORMED
+          with a reason output so the server can pick 400 / 414 / 431 / 505
+          (MALFORMED_LINE, TARGET_TOO_LONG, FIELDS_TOO_LARGE, BAD_VERSION). Leading-CRLF skip
+          count reported. Shares the existing strict field-line parser.
+          Field accessors (FindField, FieldCount, FieldIsOnly, FieldHasToken,
+          ContentLength, TransferEncoding) are typed on SSFHTTPHdrResponse_t today. Proposed:
+          add Req variants (SSFHTTPHdrReqFindField, ...) as thin wrappers over the same static
+          helpers taking (fields, fieldCount); the existing API is unchanged, so ssfhttpc is
+          untouched. (Alternative: a shared SSFHTTPHdrFields_t view type, changing every
+          accessor's signature and ssfhttpc: rejected here as a wider change.)
+  Test:   request vectors from [9112] examples; every 1.2 rejection case; fuzz-style random
+          truncation (INCOMPLETE never becomes MALFORMED for a valid prefix).
+  Done-when: ssfhttphdr spot check passes; size delta recorded.
+
+HTTPD-G05 ssfhttphdr: response head builder and HTTP-date.
+  Change: SSFHTTPHdrRespBegin(buf, size, &len, status, reasonOpt) (reasonOpt NULL = standard
+          phrase from a table [9110 15]); SSFHTTPHdrReasonPhrase(status);
+          SSFHTTPHdrDate(unixSec, out, outSize) -> IMF-fixdate
+          "Sun, 06 Nov 1994 08:49:37 GMT" [9110 5.6.7] using SSFDTimeUnixToStruct (wday is
+          available). Field lines and the end use the existing ReqAddField / ReqEnd, which
+          are not request specific; doc notes they serve both directions.
+  Test:   RFC example date; epoch; leap day; year 9999 bound; every table status code.
+  Done-when: ssfhttphdr spot check passes.
+
+(HTTPD-G06 dropped: D10 chose pump deadlines, so no ssfsm id block is needed.)
+
+
+=====================================================================================================
+4. THE MODULE: _net/ssfhttpd.{h,c}, docs/_net/ssfhttpd.md, unittest/_net/ssfhttpd_ut.c,
+   _opt/ssfhttpd_opt.h
+=====================================================================================================
+
+4.1 API SKETCH (assumes the recommended decisions)
+
+    typedef struct SSFHTTPDReq SSFHTTPDReq_t;      /* Request handle; private fields */
+
+    typedef enum { SSF_HTTPD_BODY_NONE, SSF_HTTPD_BODY_BUFFERED, SSF_HTTPD_BODY_STREAMED }
+        SSFHTTPDBodyMode_t;
+
+    typedef enum { SSF_HTTPD_DONE_SENT, SSF_HTTPD_DONE_CLIENT_CLOSED,
+                   SSF_HTTPD_DONE_TIMEOUT, SSF_HTTPD_DONE_ABORTED, SSF_HTTPD_DONE_STOPPED }
+        SSFHTTPDDone_t;
+
+    typedef void (*SSFHTTPDHandlerFn_t)(void *ctx, SSFHTTPDReq_t *req);
+    typedef bool (*SSFHTTPDAuthFn_t)(void *ctx, SSFHTTPDReq_t *req);
+    typedef bool (*SSFHTTPDBodyInFn_t)(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data,
+                                       size_t dataLen, size_t *takenOut, bool isEnd);
+    typedef bool (*SSFHTTPDBodyOutFn_t)(void *ctx, SSFHTTPDReq_t *req, uint8_t *bufOut,
+                                        size_t bufSize, size_t *lenOut, bool *isEndOut);
+    typedef void (*SSFHTTPDDoneFn_t)(void *ctx, SSFHTTPDReq_t *req, SSFHTTPDDone_t done);
+
+    typedef struct {
+        SSFCStrIn_t methodOpt;              /* NULL => any method */
+        SSFCStrIn_t pattern;                /* SSFMatchPath pattern, e.g. "/api/led/:id" */
+        SSFHTTPDHandlerFn_t handler;
+        SSFHTTPDBodyMode_t bodyMode;
+        uint64_t maxBodyLen;                /* 0 => buffer room (BUFFERED) / no cap */
+        SSFHTTPDAuthFn_t authFnOpt;
+        SSFHTTPDBodyInFn_t bodyInFnOpt;     /* STREAMED only */
+        void *ctxOpt;
+    } SSFHTTPDRoute_t;
+
+    typedef struct {                        /* D12 */
+        const SSFCStrIn_t *allowedOrigins; uint8_t allowedOriginCount;
+        bool allowCredentials; SSFCStrIn_t allowHeadersOpt; SSFCStrIn_t exposeHeadersOpt;
+        uint32_t maxAgeSec;
+    } SSFHTTPDCORS_t;
+
+    typedef struct {
+        SSFNetListener_t *listeners[SSF_HTTPD_CONFIG_MAX_LISTENERS]; uint8_t listenerCount;
+        uint16_t ports[SSF_HTTPD_CONFIG_MAX_LISTENERS];
+        SSFNetTransport_t *children[SSF_HTTPD_CONFIG_MAX_CONNS];   /* App-owned, idle */
+        const SSFHTTPDRoute_t *routes; uint16_t routeCount;
+        SSFHTTPDHandlerFn_t fallbackFnOpt; void *fallbackCtxOpt;
+        const SSFHTTPDStatic_t *staticOpt; uint16_t staticCount;  /* D13 */
+        const SSFHTTPDCORS_t *corsOpt;
+        const SSFCStrIn_t *allowedHostsOpt; uint8_t allowedHostCount;
+        SSFCStrIn_t serverNameOpt;          /* Server field; NULL => none */
+        SSFCStrIn_t authChallengeOpt;       /* WWW-Authenticate value for 401 */
+        SSFPortTick_t headTimeout, bodyIdleTimeout, sendIdleTimeout, keepAliveIdle;
+        uint16_t maxRequestsPerConn;        /* 0 => unlimited */
+        SSFHTTPDDoneFn_t doneFnOpt; void *doneCtxOpt;
+    } SSFHTTPDOpts_t;
+
+    void SSFHTTPDInit(void);
+    void SSFHTTPDDeInit(void);
+    bool SSFHTTPDStart(const SSFHTTPDOpts_t *opts);     /* Listens; false if any listen fails */
+    void SSFHTTPDStop(void);                            /* Ends every request (STOPPED), closes */
+    bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt);
+
+    /* Accessors (D16) */
+    SSFCStrIn_t ... SSFHTTPDGetMethod / GetPath / GetQuery (views with lengths)
+    bool SSFHTTPDPathParam(...); bool SSFHTTPDQueryParam(...); bool SSFHTTPDFindField(...);
+    bool SSFHTTPDGetBody(...); bool SSFHTTPDGetPeer(...); uint8_t SSFHTTPDGetListener(...);
+
+    /* Responses (D06, D14) */
+    bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
+                         const SSFHTTPHdrField_t *fieldsOpt, uint32_t fieldCount,
+                         const uint8_t *bodyOpt, size_t bodyLen);
+    bool SSFHTTPDRespondStream(... uint64_t bodyLen /* or SSF_HTTPD_LEN_UNKNOWN */,
+                               SSFHTTPDBodyOutFn_t bodyOutFn);
+    bool SSFHTTPDRespondError(SSFHTTPDReq_t *req, uint16_t status);
+    bool SSFHTTPDSSEBegin(SSFHTTPDReq_t *req, const SSFHTTPHdrField_t *fieldsOpt,
+                          uint32_t fieldCount);
+    bool SSFHTTPDSSESend(SSFHTTPDReq_t *req, SSFCStrIn_t eventOpt, SSFCStrIn_t idOpt,
+                         const uint8_t *data, size_t dataLen);
+    bool SSFHTTPDSSEEnd(SSFHTTPDReq_t *req);
+    bool SSFHTTPDBasicCredentials(...); bool SSFHTTPDBearerToken(...);
+
+  Handle validity: a request handle is checked by DBC (inside the slot table, aligned,
+  magic, and a per-request generation number so a stale handle from an earlier request on
+  the same slot is detected, unlike ssfhttpc's D04 trade-off: an SSE sender holding an
+  old handle is the expected failure mode here). Responding with a stale handle returns false
+  (not an assertion), since a client close can legitimately race the app's late response.
+
+4.2 CONNECTION STATES (per slot)
+  FREE -> READ_HEAD (accepted; headTimeout) -> [100 Continue] -> READ_BODY (BUFFERED; body
+  idle) -> HANDLER (app called synchronously; no timer) -> SEND (sendIdle; STREAMED bodies
+  continue to be read while handler runs) -> IDLE (keep-alive; keepAliveIdle) -> READ_HEAD
+  ... or -> LINGER (shutdown sent; drain reads; linger ticks) -> FREE.
+  STREAM state for SSE: SEND that never ends until SSEEnd, client close or Stop.
+
+4.3 RECEIVE PATH
+  rx buffer holds the head; parse only when new bytes contain an LF (ssfhttpc D10 rule).
+  On COMPLETE: validate (1.2) -> route (404/405/501) -> Host/allowedHosts (400/421) -> CORS
+  preflight (204) -> authFn (401) -> body framing (400/413/417/501) -> 100 Continue if
+  expected -> BUFFERED collect or STREAMED delivery. Bytes past the request stay in rx for the
+  next request. Chunked decode in place (decoded data compacted behind the head).
+
+4.4 SEND PATH
+  Head built into tx with ssfhttphdr (G05) plus server fields (Date, Server, framing,
+  Connection, CORS, Vary). Body from Respond copy, bodyOutFn pulls, or static table window.
+  Chunk framing with SSFHTTPHdrChunkBegin/End/Last. HEAD and 304: head only.
+
+4.5 FAIRNESS
+  Task makes one bounded pass over slots (each slot gets at most one recv and one send per
+  Task) and one accept per listener per Task, then returns true if work remains.
+
+4.6 OPTIONS (_opt/ssfhttpd_opt.h)
+  SSF_HTTPD_CONFIG_MAX_CONNS (6), _MAX_LISTENERS (2), _RX_BUF_SIZE (2048), _TX_BUF_SIZE (1024),
+  _MAX_LEADING_CRLF (4), _LINGER_TICKS (2 s),
+  _SSE_KEEPALIVE_TICKS (15 s), _ENABLE_STATIC (1), _ENABLE_SSE (1), _ENABLE_CORS (1),
+  _MAX_ROUTE_PARAMS (4). Each read by the library (optcheck).
+
+4.7 TASKS
+  HTTPD-M01 Skeleton: files, options, wiring (ssfoptions.h, unittest main.c, build files,
+            vcxproj, _net/README.md), Init/DeInit/Start/Stop with DBC, mock listener and mock
+            transport in the unit test.
+            Test: Start with bad opts asserts; Start/Stop leaves no listener open.
+  HTTPD-M02 Accept and admission (D08): children adopted, slot full behavior, idle eviction.
+  HTTPD-M03 Head receive and parse: 400/414/431/505, leading CRLF, headTimeout, client close.
+  HTTPD-M04 Routing: 404, 405 + Allow, 501, HEAD-for-GET, OPTIONS * and fallback; path and
+            query params (D16).
+  HTTPD-M05 Respond (whole body), Date/Server/Connection, keep-alive, maxRequestsPerConn,
+            pipelined bytes preserved, LINGER close.
+  HTTPD-M06 Request body framing: Content-Length and chunked, BUFFERED mode, 413, TE+CL,
+            unknown TE, conflicting CL, bodyIdleTimeout.
+  HTTPD-M07 Expect: 100-continue and 417.
+  HTTPD-M08 Response contract (D04): handler that returns without responding -> 500 + close,
+            double response refused, stale-handle generation check, doneFn results.
+  HTTPD-M09 STREAMED request bodies with back-pressure; refusal mid-body closes.
+  HTTPD-M10 RespondStream: known length, chunked for 1.1, close-delimited for 1.0,
+            sendIdleTimeout.
+  HTTPD-M11 Auth (D11): authFn before body, 401 + WWW-Authenticate, Basic/Bearer helpers.
+  HTTPD-M12 CORS (D12): preflight and simple-request fields, Vary, allow-list, credentials.
+  HTTPD-M13 allowedHosts / 421.
+  HTTPD-M14 SSE (D14): Begin/Send/End, line splitting, keep-alive comments, 1.0 client
+            refused (406) since chunked is not allowed and close-delimited SSE is still valid
+            (decide in task: close-delimited is acceptable for SSE).
+  HTTPD-M15 Static content (D13): table lookup, ETag/304, gzip/406, HEAD, streamed window.
+  HTTPD-M16 Example in ssfhttpd.md: a JSON GET/POST device API + SSE + a static index.html,
+            compiled by doccheck.
+  HTTPD-T01 tools/: static table generator (directory -> C source with gzip and ETags).
+
+
+=====================================================================================================
+5. VALIDATION
+=====================================================================================================
+  HTTPD-V01 Unit tests over the mock listener/transport: every 1.2/1.3/1.4 rule has a test;
+            byte-at-a-time delivery of every vector; send WANT_WRITE storms.
+  HTTPD-V02 Fuzz: random/mutated request streams against the parser and pump under ASan
+            (as ssfhttpc M13); invariants: no assert, no overrun, every slot returns to FREE.
+  HTTPD-V03 Live interop on Linux (loopback, real ssfnetsock listener): curl (keep-alive,
+            chunked upload, Expect: 100-continue, HTTP/1.0 mode), ssfhttpc against ssfhttpd,
+            Python http.client, a headless browser (fetch with CORS preflight, EventSource
+            reconnect, static page load with 6 parallel connections), h2spec-style request
+            smuggling probes (e.g. smuggler.py-style CL.TE / TE.CL cases), slowloris script.
+  HTTPD-V04 Config matrix and cross targets (features.sh rows; timing failures on emulated
+            targets ignored), stack and code size in ssfhttpd.md (tools/stack-usage).
+
+
+=====================================================================================================
+6. OUT OF SCOPE / DEFERRED
+=====================================================================================================
+  - TLS (https). Future ssftlss (TLS 1.3 server: certificate + key, server handshake) exposed
+    as an SSFNetListener_t wrapping a TCP listener (D02), so ssfhttpd is unchanged.
+  - Deferred responses / long-poll (D04).
+  - WebSocket server (needs a server mode in ssfnetws or a new module; D14).
+  - HTTP/2, HTTP/3, CONNECT (501), proxies, Upgrade (ignored, never honored).
+  - Content-Encoding on the fly (no deflate in SSF); only precompressed static (D13).
+  - Range requests [9110 14] (Accept-Ranges: none is not sent; Range is ignored, as allowed).
+  - Caching beyond ETag/If-None-Match on static content; Last-Modified / If-Modified-Since.
+  - Digest auth, sessions/cookie store, multipart/form-data parsing (STREAMED body lets an
+    app do it).
+  - Parallel processing of pipelined requests.
+  - IPv6 (SSF limitation).
+
+
+=====================================================================================================
+7. ORDER AND DEPENDENCIES
+=====================================================================================================
+  Decisions D01..D16 approved 2026-12-11. G01, G02, G04, G05 approved 2026-12-11; G03 deferred.
+  G01 -> G02 (G03 optional, any time after G01)
+  G04, G05 (ssfhttphdr) independent of G01/G02
+  M01 (needs G01 for types) -> M02 -> M03 (needs G04) -> M04 -> M05 (needs G05) -> M06
+      -> M07 -> M08 -> M09 -> M10 -> M11 -> M12 -> M13 -> M14 -> M15 -> M16
+  V01 grows with each M task; V02 after M10; V03 after M05 (partial) and after M15 (full);
+  V04 last. T01 any time after M15.

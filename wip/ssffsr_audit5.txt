@@ -67,6 +67,7 @@ R01. A flash that does not answer reads as an unformatted one              HIGH 
              header never reads back) still formats instead of bricking. Alternative: DEVICE
              whenever no header decodes and any header read failed: safer for the log, but
              brings back R03's brick on that fresh-volume case.
+    Decided: KD01 (a), 2026-12-11: DEVICE only when every header read failed (plan K00).
 
 R02. A plain record that fails its check leaves its bytes in bufOut         LOW PROVED
     Where  : ssffsr.c _SSFFSRReadRecordBody: the plain path computes the CRC over bufOut and

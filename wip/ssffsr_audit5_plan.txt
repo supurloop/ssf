@@ -19,7 +19,7 @@ Decisions
            so audit 3 R03's fresh volume whose only header never reads back still formats.
        (b) Any header read failed twice: never formats over a header that might hold the
            log, but that fresh-volume case is DEVICE forever (audit 3 R03's brick back).
-       Open.
+       Decided: (a), 2026-12-11.
 
 Steps
 -----

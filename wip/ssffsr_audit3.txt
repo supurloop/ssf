@@ -17,7 +17,7 @@ Method     : Read of the changed code (_SSFFSROpenWindow, _SSFFSRWalkWindow, Mou
              (unittest/build/audit-probe/, git-ignored) from unmodified library sources: PU 1,
              4 x 64 KB sectors, ASan + UBSan, ssffssim as the port. PROVED = reproduced.
              Probes: pE (R02), pF (R01). No library, test or doc file was changed.
-Status     : 2 findings (1 medium, 1 low), plus info items. None fixed.
+Status     : 3 findings (2 medium, 1 low; R03 found during the fix of R01), plus info items.
 
 Summary
 -------
@@ -33,6 +33,8 @@ Summary
                                 opens, service cursors roll back for good, a sector given up
   R02  low     reader           After a DEVICE, any read that fails in the next call is
                                 damage, even another read: two transient faults skip a sector
+  R03  medium  mount / format   A sector header that never reads back (ECC cut in a header
+                                program or erase) makes Mount and Format DEVICE forever
   I01  info    sector open      A window that grows is not checked against flash: a header
                                 that decayed since Mount stays in RAM's window
   I02  info    doc              ssffsr.md "Failed reads" says Mount fails on a failed read;
@@ -89,6 +91,28 @@ R02. The retry rule covers the whole next call, not the read that failed  LOW PR
              has the 4 bytes of padding, it stays 56 B on 64-bit) and a failure is damage only
              when it is that same offset again; any other failure is DEVICE again. Doc: "if
              the same read fails again on the next call".
+
+R03. A sector header that never reads back: Mount and Format fail forever  MEDIUM
+    Where  : ssffsr.c _SSFFSRMountScan head search (any failed header read: DEVICE, audit
+             R01 / F04), _SSFFSRWalkWindow at Mount (audit 2 G02), SSFFSRFormat (a failed
+             header read: DEVICE, "could hide the salt")
+    Defect : Found while fixing R01 (HD01). The first audit made a failed header read fail
+             Mount so a transient fault never rolls the ring back, and the port contract
+             says the port retries. But ssffsr.md also says "a cut can leave a unit with bad
+             ECC that Mount must read past", and the header area is such a unit: a cut while
+             the header of a new sector is programmed, or while a sector is erased (the
+             erase-ahead), leaves it unreadable on MCU flash with ECC.
+    Effect : Mount returns DEVICE on every boot (the doc says "mount again"), and Format
+             returns DEVICE too, so the volume cannot be recovered even by losing its data.
+             One power cut at the wrong moment on an ECC target bricks the log.
+    Case   : Existing tests assert it: _SSFFSRUTFormat ("One that cannot be read at all:
+             DEVICE") and _SSFFSRUTMountTorn's unreadable newest header. ssffssim models a
+             unit that never reads back with SSFFSSimSetUnreadable; its cuts do not.
+    Fix    : Decision (HD02). Options to weigh: a header that fails twice in a row taken as
+             one that does not decode (as decay: an S37-style skip, the sector's records
+             lost), with the crypto reasons of the first audit's R01 rechecked now that
+             sector nonces are random (F05); Format erasing a sector whose header never reads
+             back after taking the highest sequence it can read plus a margin; or doc only.
 
 ===============================================================================
 INFO

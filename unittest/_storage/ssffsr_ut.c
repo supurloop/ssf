@@ -2583,8 +2583,8 @@ static void _SSFFSRUTFromLastWalk(void)
         _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
         SSFFSRUnmount(&vol);
 
-        /* B's sector header fails on the walk's read (Mount read it twice before: the head */
-        /* search and the window walk): older offsets cannot be reached, END                */
+        /* B's sector header fails once on the walk's read (Mount read it twice before: the */
+        /* head search and the window walk): read again, the newest in B (audit 3 HD01 a)   */
         _SSFFSRUTLastSetup(&vol, &lastB, &startB, &through);
         _SSFFSRUTServiceUntil(&vol, &through, lastB + size, (uint16_t)((b + 2u) %
                               SSF_FSR_UT_SECTORS), 1u);
@@ -2593,8 +2593,7 @@ static void _SSFFSRUTFromLastWalk(void)
                             SSF_FS_SIM_READ_FAULT_FAIL);
         SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
         SSF_ASSERT(vol.windowCount == 3u);
-        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
-        SSF_ASSERT(SSFFSRTell(&reader) == vol.endOffset);
+        _SSFFSRUTCheckLast(&vol, lastB, 1u);
         SSFFSRUnmount(&vol);
         _SSFFSRUTSimDeInit();
     }
@@ -2928,6 +2927,107 @@ static void _SSFFSRUTReadDevice(void)
         _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
         SSF_ASSERT(SSFFSRTell(&reader) > (vol.startOffset + (4u * size)));
         SSFFSRUnmount(&vol);
+        _SSFFSRUTSimDeInit();
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Mounts with a one-shot read fault at flash offset at (readIndex skip): the read is tried      */
+/* again, so Mount must match ref (end, tear, cursor 0, FROM_LAST, window), nothing written.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMountFailOnce(const SSFFSRVol_t *ref, uint32_t at, uint32_t skip)
+{
+    SSFFSRVol_t vol;
+    SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_MAX;
+    SSFFSSimCounters_t counters;
+
+    SSFFSSimResetCounters(&_ssfFSRUTSim);
+    SSFFSSimReadFaultAt(&_ssfFSRUTSim, at, skip, SSF_FS_SIM_READ_FAULT_FAIL);
+    memset(&vol, 0, sizeof(vol));
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, &outcome));
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_OK);
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+    SSF_ASSERT((counters.readFaults == 1u) && (counters.programs == 0) && (counters.erases == 0));
+    SSF_ASSERT((vol.endOffset == ref->endOffset) && (vol.headPos == ref->headPos) &&
+               (vol.isHeadTorn == ref->isHeadTorn) && (vol.lastOffset == ref->lastOffset) &&
+               (vol.serviceCursor[0] == ref->serviceCursor[0]) &&
+               (vol.windowCount == ref->windowCount));
+    SSFFSRUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a read that fails once while Mount scans the head or walks back for the       */
+/* newest data record is read again, not taken as a tear (ssffsr audit 3 R01, HD01 a, plan H01). */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMountReadFail(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRVol_t ref;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    uint32_t size;
+    uint32_t svcSize;
+    uint32_t h;
+    uint32_t a;
+    uint32_t last;
+    uint8_t pass;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass == 0) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 0) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        size = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(100u), _SSFFSRUTCheckSize());
+        svcSize = SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, _SSFFSRUTCheckSize());
+
+        /* Head: r1 r2 r3, a service record through r3, r4 */
+        _SSFFSRUTFreshVolume(&vol);
+        h = ((uint32_t)vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA;
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+        SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        memcpy(&ref, &vol, sizeof(ref));       /* Unmount zeroes vol */
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT((ref.serviceCursor[0] == (ref.startOffset + (3u * size))) &&
+                   (ref.isHeadTorn == false));
+        last = h + (3u * size) + svcSize;
+
+        /* r2's header, the service record's payload, r4's payload and check, the blank tail */
+        _SSFFSRUTMountFailOnce(&ref, h + size, 0);
+        _SSFFSRUTMountFailOnce(&ref, h + (3u * size) + SSF_FSR_REC_HDR_SIZE + 1u, 0);
+        _SSFFSRUTMountFailOnce(&ref, last + SSF_FSR_REC_HDR_SIZE + 1u, 0);
+        _SSFFSRUTMountFailOnce(&ref, last + SSF_FSR_REC_HDR_SIZE + SSF_FSR_UT_LEN(100u), 0);
+        _SSFFSRUTMountFailOnce(&ref, last + size + 16u, 0);
+
+        /* A head with no data record (S33): Mount walks back to A for the newest one */
+        _SSFFSRUTFreshVolume(&vol);
+        a = (uint32_t)vol.head * SSF_FSR_SECTOR_SIZE;
+        _SSFFSRUTFillToOpen(&vol);
+        while ((SSF_FSR_SECTOR_SIZE - vol.headPos) >=
+               SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize()))
+        { _SSFFSRUTAppendRec(&vol, 1u, true); }
+        last = a + vol.headPos - SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize());
+        SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
+        SSF_ASSERT(vol.headPos == SSF_FSR_RECORD_AREA);
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        memcpy(&ref, &vol, sizeof(ref));       /* Unmount zeroes vol */
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(ref.lastOffset == (ref.endOffset - SSF_FSR_RECORD_SIZE(1u,
+                                                                       _SSFFSRUTCheckSize())));
+
+        /* A's header (third read: head search, window walk, the walk back), a record header */
+        /* in A, the newest record's payload and check                                       */
+        _SSFFSRUTMountFailOnce(&ref, a, 2u);
+        _SSFFSRUTMountFailOnce(&ref, a + SSF_FSR_RECORD_AREA, 0);
+        _SSFFSRUTMountFailOnce(&ref, last + SSF_FSR_REC_HDR_SIZE, 0);
+        _SSFFSRUTMountFailOnce(&ref, last + SSF_FSR_REC_HDR_SIZE + 1u, 0);
         _SSFFSRUTSimDeInit();
     }
     _ssfFSRUTKeyOpt = keyOpt;
@@ -5718,6 +5818,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTServiceCrafted();
     _SSFFSRUTOpenWindow();
     _SSFFSRUTReadDevice();
+    _SSFFSRUTMountReadFail();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */

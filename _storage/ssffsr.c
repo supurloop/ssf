@@ -265,6 +265,16 @@ static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads len bytes at offset into buf, once more if the read fails: only the same read failing   */
+/* twice in a row is taken as damage, as for readers (audit 3 R01, HD01 a). Returns false then.  */
+/* For reads where false means a tear or damage, not DEVICE (Mount's record scan, blank checks). */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReadAgain(void *ctx, uint32_t offset, uint8_t *buf, size_t len)
+{
+    return SSF_FSR_PORT_READ(ctx, offset, buf, len) || SSF_FSR_PORT_READ(ctx, offset, buf, len);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if len bytes at offset read back erased.                                         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRIsBlank(void *ctx, uint32_t offset, uint32_t len)
@@ -276,7 +286,7 @@ static bool _SSFFSRIsBlank(void *ctx, uint32_t offset, uint32_t len)
     for (done = 0; done < len; done += (uint32_t)chunk)
     {
         chunk = SSF_MIN((size_t)(len - done), sizeof(work));
-        if (SSF_FSR_PORT_READ(ctx, offset + done, work, chunk) == false) return false;
+        if (_SSFFSRReadAgain(ctx, offset + done, work, chunk) == false) return false;
         if (_SSFFSRIsErased(work, chunk) == false) return false;
     }
     return true;
@@ -494,13 +504,13 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq
         bool isGood = false;
 
         /* The tag binds the sector's sequence and nonce and the record's logical offset */
-        if (SSF_FSR_PORT_READ(vol->ctx, offset, stored, SSF_FSR_REC_HDR_SIZE) == false)
+        if (_SSFFSRReadAgain(vol->ctx, offset, stored, SSF_FSR_REC_HDR_SIZE) == false)
         { return false; }
         _SSFFSRTagBegin(vol, &cmac, seq, nonce, start + (pos - SSF_FSR_RECORD_AREA), stored);
         for (done = SSF_FSR_REC_HDR_SIZE; done < len; done += (uint32_t)chunk)
         {
             chunk = SSF_MIN((size_t)(len - done), sizeof(work));
-            if (SSF_FSR_PORT_READ(vol->ctx, offset + done, work, chunk) == false)
+            if (_SSFFSRReadAgain(vol->ctx, offset + done, work, chunk) == false)
             {
                 SSFAESCMACDeInit(&cmac);
                 return false;
@@ -509,7 +519,7 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq
             _SSFFSRKeepPayload(payloadOutOpt, done, work, chunk);
         }
         SSFAESCMACEnd(&cmac, tag, sizeof(tag));
-        if (SSF_FSR_PORT_READ(vol->ctx, offset + len, stored, SSF_FSR_TAG_SIZE))
+        if (_SSFFSRReadAgain(vol->ctx, offset + len, stored, SSF_FSR_TAG_SIZE))
         { isGood = SSFCryptCTMemEq(stored, tag, SSF_FSR_TAG_SIZE); }
         return isGood;
     }
@@ -519,11 +529,11 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq
     for (done = 0; done < len; done += (uint32_t)chunk)
     {
         chunk = SSF_MIN((size_t)(len - done), sizeof(work));
-        if (SSF_FSR_PORT_READ(vol->ctx, offset + done, work, chunk) == false) return false;
+        if (_SSFFSRReadAgain(vol->ctx, offset + done, work, chunk) == false) return false;
         crc = SSFCRC32(work, chunk, crc);
         _SSFFSRKeepPayload(payloadOutOpt, done, work, chunk);
     }
-    if (SSF_FSR_PORT_READ(vol->ctx, offset + len, stored, SSF_FSR_REC_CRC_SIZE) == false)
+    if (_SSFFSRReadAgain(vol->ctx, offset + len, stored, SSF_FSR_REC_CRC_SIZE) == false)
     { return false; }
     return SSF_GETU32LE(stored) == crc;
 }
@@ -557,7 +567,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     while ((SSF_FSR_SECTOR_SIZE - pos) >= SSF_FSR_REC_HDR_SIZE)
     {
         /* Erased header: the end; anything else must be a record that fits the sector */
-        if (SSF_FSR_PORT_READ(vol->ctx, base + pos, buf, sizeof(buf)) == false)
+        if (_SSFFSRReadAgain(vol->ctx, base + pos, buf, sizeof(buf)) == false)
         { isTorn = true; break; }
         if (_SSFFSRIsErased(buf, sizeof(buf))) break;
         if (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false) { isTorn = true; break; }
@@ -759,7 +769,8 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
     for (k = 1; (k < vol->windowCount) && (isFound == false); k++)
     {
         j = (uint16_t)((vol->head + vol->sectorCount - k) % vol->sectorCount);
-        if (_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false) return;
+        if ((_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false) &&
+            (_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false)) return;
         offset = hdr.sectorStart;
         pos = SSF_FSR_RECORD_AREA;
         dataOffset = 0;
@@ -770,8 +781,8 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
         memset(&dataRec, 0, sizeof(dataRec));
         while ((offset < bound) && (pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)))
         {
-            if ((SSF_FSR_PORT_READ(vol->ctx, SSF_FSR_SECTOR_OFFSET(j) + pos, buf,
-                                   sizeof(buf)) == false) ||
+            if ((_SSFFSRReadAgain(vol->ctx, SSF_FSR_SECTOR_OFFSET(j) + pos, buf,
+                                  sizeof(buf)) == false) ||
                 (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) break;
             size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
             if ((size > (bound - offset)) || (size > (SSF_FSR_SECTOR_SIZE - pos))) break;

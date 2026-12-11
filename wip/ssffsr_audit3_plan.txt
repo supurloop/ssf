@@ -8,14 +8,21 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : H00 (COMMIT).
+Status  : H00 (0ec0fe1), H01 (COMMIT).
 
 Decisions
 ---------
-  None open. Both fixes follow decisions already made: a read that failed is DEVICE with
-  nothing changed (audit 2 GD01 a, GD02 c), and only the same read failing again on the next
-  call is damage (audit 2 GD04 a, as it was meant). A new decision is asked if a step finds
-  one.
+  At the start none: both fixes followed decisions already made (audit 2 GD01 a, GD02 c,
+  GD04 a). Found during the steps:
+  HD01  (H01) Plain "DEVICE on a failed record read at Mount" bricks ECC flash: a cut can
+        leave a unit that never reads back, which Mount must read past as a tear.
+        (a) Mount re-reads a failed record read once; failing twice in a row is persistent:
+            a tear, as now. (b) Doc only: Mount takes a failed record read as a tear; the
+            port must retry. (c) DEVICE always (an ECC-torn record: never mounts again).
+        DECIDED 2026-12-11: (a).
+  HD02  (H01, audit 3 R03) Mount and Format give DEVICE on a sector header read that
+        fails, forever when the unit never reads back (ECC cut in a header program or an
+        erase). Asked at H04.
 
 Steps
 -----
@@ -47,7 +54,20 @@ Steps
        and a FindLastData read: Mount DEVICE, then a clean Mount with end, cursor and
        FROM_LAST as with no fault); the existing unreadable-at-Mount tests move to DEVICE
        where they model a failed read, or to bit damage where they model a tear.
+       CHANGED by HD01 a: no DEVICE; the read is tried again.
+       DONE 2026-12-11: _SSFFSRReadAgain (read, once more on failure) for the reads where
+       false means a tear or damage: _SSFFSRIsRecordGood (every read), the head scan's
+       record headers, _SSFFSRIsBlank, and _SSFFSRFindLastData's record and sector headers.
+       Sector header reads in the head search and the window walk stay DEVICE (HD02).
+       Test _SSFFSRUTMountReadFail (plain and encrypted): a one-shot fault on a head record
+       header, a service record payload, the last record's payload and check, the blank
+       tail, and on the walk back (A's header, a record header in A, the newest record's
+       payload and check): Mount OK, nothing written, equal to a clean Mount (red: state
+       differed). The FROM_LAST walk's one-shot header fault test now finds the newest in
+       B. Permanent unreadable spots (the tear tests, kinds 4 and 5) still mount as torn.
+       Probe pF: same end, cursor, no tear. Spot check ssffsr-p1 PASS.
   H02  Docs: the "Failed reads" note (I02) and Mount's Returns (DEVICE: any read failed);
        ReadRecord text ("the same read fails again"); figures (ranges.py, stack.py) if the
        code grew.
   H03  Spot check ssffsr-p1; main build and cross only when asked.
+  H04  R03 per HD02 (sector header that never reads back at Mount and Format).

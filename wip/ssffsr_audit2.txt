@@ -23,7 +23,9 @@ Method     : Whole-file read of ssffsr.c, then a probe program for each candidat
              memory edited directly for crafted headers). PROVED = reproduced by a probe.
              No library, test or doc file was changed.
              Probes: pA (R03), pB (R04), pC (R02), pD (R01).
-Status     : 4 findings (2 medium, 2 low), plus info items. None fixed.
+Status     : 4 findings (2 medium, 2 low), plus info items. R04 + I04 (G00, a77b784), R03
+             (G01, 7df619a), R01 (G02, 4b0b3c6), R02 (G03, d4cc18f), I01 I02 I03 I05 (G04
+             docs) FIXED: all findings closed (wip/ssffsr_audit2_plan.txt, 2026-12-11).
 
 Summary
 -------
@@ -37,27 +39,27 @@ Summary
   but that sentence is not in ssffsr.md.
 
   Id   Sev     Area             Short
-  R01  medium  sector open      One transient read failure in the window walk of an Append,
+  R01  medium  sector open      FIXED. One transient read failure in the window walk of an Append,
                                 Service or Reset that opens a sector shrinks the window for
                                 the mount: readers LOST, uploaders service past records they
                                 never got. The call returns OK
-  R02  medium  reader           One transient read failure in ReadRecord skips the rest of
+  R02  medium  reader           FIXED. One transient read failure in ReadRecord skips the rest of
                                 the sector (or the whole head, or the record) for that reader
-  R03  low     FROM_LAST        After a tear and a Service-only sector open, Mount's walk
+  R03  low     FROM_LAST        FIXED. After a tear and a Service-only sector open, Mount's walk
                                 picks the torn record that the earlier Mount had dropped:
                                 FROM_LAST reads CORRUPT, RAM and Mount disagree
-  R04  low     service          A crafted CRC-valid cursor inside a record makes a no-op
+  R04  low     service          FIXED. A crafted CRC-valid cursor inside a record makes a no-op
                                 Service (the app's own cursor or unread reader) halt in
                                 SSF_REQUIRE
-  I01  info    doc              Port contract: "READ retries transient errors" (FD01 c, F07)
+  I01  info    doc              FIXED. Port contract: "READ retries transient errors" (FD01 c, F07)
                                 never reached ssffsr.md
-  I02  info    api / doc        Mount traps on a struct that is not zeroed but holds the magic
+  I02  info    api / doc        FIXED. Mount traps on a struct that is not zeroed but holds the magic
                                 (stack reuse); doc says only "not mounted"
-  I03  info    threads          _ssffsrMountCount is written without a lock; two volumes may
+  I03  info    threads          FIXED. _ssffsrMountCount is written without a lock; two volumes may
                                 mount at once (allowed). Data race, no wrong result
-  I04  info    service          IsBoundary may read past the sector (past the volume on the
+  I04  info    service          FIXED. IsBoundary may read past the sector (past the volume on the
                                 last sector) for a non-boundary offset before the REQUIRE
-  I05  info    append           DEVICE from Append does not mean the record is absent: a
+  I05  info    append           FIXED. DEVICE from Append does not mean the record is absent: a
                                 program that failed its verify but landed is visible after a
                                 remount if no sector was opened since
   I06  info    checked          Areas reviewed with nothing found
@@ -66,7 +68,7 @@ Summary
 FINDINGS
 ===============================================================================
 
-R01. A transient read failure in a sector open shrinks the window      MEDIUM PROVED
+R01. A transient read failure in a sector open shrinks the window      MEDIUM PROVED FIXED
     Where  : ssffsr.c:1096 (_SSFFSROpenSector -> _SSFFSRScanWindow), 642-679
              (_SSFFSRScanWindow: a header read that fails ends the window like a sector with
              no header)
@@ -103,7 +105,7 @@ R01. A transient read failure in a sector open shrinks the window      MEDIUM PR
                  only for damage that will not read back. Doc only.
              (a) or (b) should come with (c) for the reader paths (R02).
 
-R02. A transient read failure in ReadRecord skips records for good     MEDIUM PROVED
+R02. A transient read failure in ReadRecord skips records for good     MEDIUM PROVED FIXED
     Where  : ssffsr.c ReadRecordBody: record header read (isGood = ... PORT_READ, then the
              "skip the sector (S26 b)" branch: head -> offset = endOffset, else
              _SSFFSRReaderSkipSector), payload / check read (outcome CORRUPT, reader moved
@@ -131,7 +133,7 @@ R02. A transient read failure in ReadRecord skips records for good     MEDIUM PR
                  that will not read back, and CORRUPT is right for it. Doc only.
              (c) Both.
 
-R03. FROM_LAST after a tear and a Service-only open reads CORRUPT       LOW PROVED
+R03. FROM_LAST after a tear and a Service-only open reads CORRUPT       LOW PROVED FIXED
     Where  : ssffsr.c:702-744 (_SSFFSRFindLastData), 597-608 (_SSFFSRScanHead S29), 1013-
              1019 (_SSFFSRNextStart: after a tear the next sector starts at the head's full
              end)
@@ -157,7 +159,7 @@ R03. FROM_LAST after a tear and a Service-only open reads CORRUPT       LOW PROV
              instead of using the head's. A test: pA as a unit test, plain and encrypted;
              CheckSameAsMount after it. Records damaged in the middle of a sector stay LD04 a.
 
-R04. A crafted cursor inside a record makes a no-op Service halt      LOW PROVED
+R04. A crafted cursor inside a record makes a no-op Service halt      LOW PROVED FIXED
     Where  : ssffsr.c:2006-2009 (SSFFSRService: IsBoundary before the "nothing new" check),
              1232-1255 (_SSFFSRIsBoundary), 800 / 589-591 (cursors from the head header and
              service records, clamped only to the end)

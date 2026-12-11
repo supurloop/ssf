@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : G00 (a77b784), G01 (7df619a), G02 (4b0b3c6), G03 (COMMIT).
+Status  : G00 (a77b784), G01 (7df619a), G02 (4b0b3c6), G03 (d4cc18f), G04 + G05 (COMMIT).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -34,7 +34,7 @@ Decisions (asked one at a time)
         (a) Doc only: mount volumes one at a time (or from one thread).
         (b) Code: a module-level mutex (with thread support) around the counter, set up
             on first use or by an init call. More code for a race with no wrong result.
-        Asked at G04.
+        DECIDED 2026-12-11: (a).
   GD04  (Found in G03.) With GD02, a spot that never reads back gives DEVICE forever: the
         reader is stuck and nothing after it can be read.
         (a) The first failed read at a position is DEVICE, reader not moved; a read that
@@ -111,4 +111,19 @@ Steps
        per GD03, I05 DEVICE from Append means not confirmed; outcome table and ReadRecord
        if GD02 (a)/(c); upload example if ReadRecord gains DEVICE. Flash / stack figures
        (ranges.py) if the code grew.
+       DONE 2026-12-11: ssffsr.md: a "Failed reads" note (DEVICE changes nothing; a reader's
+       second failure in a row is damage); DEVICE row gains ReadRecord, read failures with
+       nothing written, Append not confirmed; "after DEVICE it retries"; Threads: Mounts of
+       different volumes may not overlap (GD03 a); upload and dump examples say DEVICE
+       retries (no code change: both loops already call again); Porting: retry transient
+       errors in the port, false = did not read back (I01); Mount vol "zeroed or
+       unmounted" (I02), "Mount one volume at a time"; Append: DEVICE may still appear
+       after a remount, a retry can duplicate (I05); ReaderInit: a torn newest record is
+       passed over (G01); ReadRecord text and Returns gain DEVICE (not moved). Figures
+       (ranges.py, HEAD d4cc18f, Cortex-M4): flash 7408 / 8983 B -> 7.2-8.8 KB (was
+       6.6-8.0); own stack (stack.py, port calls pruned) unencrypted peak Mount 760 B (the
+       window walk's frame), Service opening a sector 736 B -> 0.7-2.8 KB (was 0.6); with
+       ssffssim 1120 / 2904 B -> 1.1-2.8 KB; README row and footnote 70. Structs
+       unchanged (the reader flag sits in padding). doccheck 24 blocks pass.
   G05  Spot check ssffsr-p1; main build and cross only when asked.
+       DONE 2026-12-11: ssffsr-p1 PASS after each of G00-G03 (G04 is docs only).

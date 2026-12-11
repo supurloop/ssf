@@ -23,9 +23,14 @@ extern "C" {
 #define SSF_HTTPD_CONFIG_RX_BUF_SIZE            (2048u)
 #endif
 
-/* Send buffer per connection: a response head plus a copied body, 256..65535 */
+/* Send buffer per connection: a response head plus a copied body, 512..65535 */
 #ifndef SSF_HTTPD_CONFIG_TX_BUF_SIZE
 #define SSF_HTTPD_CONFIG_TX_BUF_SIZE            (1024u)
+#endif
+
+/* Most {name} parameters in one route pattern, 1..16 */
+#ifndef SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS
+#define SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS       (4u)
 #endif
 
 /* Most ticks between Task calls while running: transports signal no readiness, so the */
@@ -43,8 +48,11 @@ extern "C" {
 #if (SSF_HTTPD_CONFIG_RX_BUF_SIZE < 256) || (SSF_HTTPD_CONFIG_RX_BUF_SIZE > 65535)
 #error SSF_HTTPD_CONFIG_RX_BUF_SIZE must be 256..65535.
 #endif
-#if (SSF_HTTPD_CONFIG_TX_BUF_SIZE < 256) || (SSF_HTTPD_CONFIG_TX_BUF_SIZE > 65535)
-#error SSF_HTTPD_CONFIG_TX_BUF_SIZE must be 256..65535.
+#if (SSF_HTTPD_CONFIG_TX_BUF_SIZE < 512) || (SSF_HTTPD_CONFIG_TX_BUF_SIZE > 65535)
+#error SSF_HTTPD_CONFIG_TX_BUF_SIZE must be 512..65535.
+#endif
+#if (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS < 1) || (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS > 16)
+#error SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS must be 1..16.
 #endif
 #if (SSF_HTTPD_CONFIG_POLL_TICKS < 1)
 #error SSF_HTTPD_CONFIG_POLL_TICKS must be at least 1.

@@ -51,6 +51,7 @@ extern "C" {
 /* Defines and typedefs                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_HTTPD_SERVER_NAME_MAX_LEN (64u)  /* Longest serverNameOpt */
+#define SSF_HTTPD_ALLOW_MAX_LEN (128u)       /* Longest Allow list of every route method */
 
 typedef struct SSFHTTPDReq SSFHTTPDReq_t;
 
@@ -77,8 +78,8 @@ typedef bool (*SSFHTTPDBodyInFn_t)(void *ctx, SSFHTTPDReq_t *req, const uint8_t 
 /* One route; app owned, must outlive SSFHTTPDStop() */
 typedef struct
 {
-    SSFCStrIn_t methodOpt;               /* A method token; NULL => any method */
-    SSFCStrIn_t pattern;                 /* SSFMatchPath() pattern starting '/', e.g. "/led/:id" */
+    SSFCStrIn_t methodOpt;               /* A method token, not CONNECT; NULL => any method */
+    SSFCStrIn_t pattern;                 /* SSFMatchPath() pattern starting '/', e.g. "/led/{id}" */
     SSFHTTPDHandlerFn_t handler;
     SSFHTTPDBodyMode_t bodyMode;
     uint64_t maxBodyLen;                 /* 0 => the rx buffer room (BUFFERED) or no cap */
@@ -128,6 +129,34 @@ bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt);
 
 /* Returns the number of open connections. */
 uint8_t SSFHTTPDConnCount(void);
+
+/* Request accessors: valid only while the request's handler runs. */
+/* Returns the request method, NUL-terminated. */
+SSFCStrIn_t SSFHTTPDGetMethod(const SSFHTTPDReq_t *req);
+
+/* Gives the raw path: up to '?' or '#', not decoded nor NUL-terminated. */
+void SSFHTTPDGetPath(const SSFHTTPDReq_t *req, const char **pathOut, size_t *pathLenOut);
+
+/* Gives the raw query after '?'; false, with "" and 0, if the target has none. */
+bool SSFHTTPDGetQuery(const SSFHTTPDReq_t *req, const char **queryOut, size_t *queryLenOut);
+
+/* Copies path parameter nameStr, percent-decoded and NUL-terminated; false if absent or bad. */
+bool SSFHTTPDPathParam(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, SSFCStrOut_t valueStrOut,
+                       size_t valueStrSize, size_t *valueLenOutOpt);
+
+/* Copies query parameter nameStr, form-decoded, NUL-terminated; false if absent or bad. */
+bool SSFHTTPDQueryParam(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, SSFCStrOut_t valueStrOut,
+                        size_t valueStrSize, size_t *valueLenOutOpt);
+
+/* Finds request field nameStr from *indexInOut on; see SSFHTTPHdrReqFindField(). */
+bool SSFHTTPDFindField(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, uint16_t *indexInOut,
+                       const uint8_t **valueOut, size_t *valueLenOut);
+
+/* Gives the client's address. */
+void SSFHTTPDGetPeer(const SSFHTTPDReq_t *req, SSFNetAddr_t *peerOut);
+
+/* Returns the index of the listener that accepted the request's connection. */
+uint8_t SSFHTTPDGetListener(const SSFHTTPDReq_t *req);
 
 /* Returns true while the server is started. */
 bool SSFHTTPDIsRunning(void);

@@ -39,6 +39,9 @@
 #include "ssfhttpd.h"
 #include "ssfhttphdr.h"
 #include "ssfdec.h"
+#include "ssfhex.h"
+#include "ssfmatch.h"
+#include "ssfuri.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */
@@ -48,12 +51,24 @@ typedef enum
 {
     SSF_HTTPD_CONN_FREE,             /* Child idle, ready to accept into */
     SSF_HTTPD_CONN_READ_HEAD,        /* Receiving a request head; deadline is headTimeout's */
+    SSF_HTTPD_CONN_HANDLER,          /* The app's handler is running */
     SSF_HTTPD_CONN_SEND,             /* Sending tx; deadline is sendIdleTimeout's */
     SSF_HTTPD_CONN_SHUTDOWN          /* Ending the stream before close; sendIdleTimeout's */
 } SSFHTTPDConnState_t;
 
+#define SSF_HTTPD_REQ_MAGIC (0x48545251ul)
+
+typedef struct SSFHTTPDConn SSFHTTPDConn_t;
+
+/* The handle a handler gets; one per slot */
+struct SSFHTTPDReq
+{
+    uint32_t magic;
+    SSFHTTPDConn_t *conn;
+};
+
 /* One connection slot; its buffers are fixed in size and never allocated */
-typedef struct
+struct SSFHTTPDConn
 {
     SSFNetTransport_t *transport;    /* The child it accepts into, from the options */
     SSFHTTPDConnState_t state;
@@ -62,10 +77,18 @@ typedef struct
     size_t rxLen;
     size_t txLen;
     size_t txOff;                    /* tx bytes already sent */
+    SSFNetAddr_t peer;
     SSFHTTPHdrRequest_t head;        /* The parsed request head, in rx */
+    SSFHTTPDReq_t req;
+    const char *path;                /* NUL-terminated after the query; ends at '?' or '#' */
+    size_t pathLen;
+    const char *queryOpt;            /* After '?', NUL-terminated; NULL => no query */
+    size_t queryLen;
+    SSFMatchParam_t params[SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS];  /* Of the route run */
+    uint32_t paramCount;
     uint8_t rx[SSF_HTTPD_CONFIG_RX_BUF_SIZE];
     uint8_t tx[SSF_HTTPD_CONFIG_TX_BUF_SIZE];
-} SSFHTTPDConn_t;
+};
 
 typedef struct
 {
@@ -80,16 +103,105 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 static SSFHTTPDServer_t _ssfhttpd;
 
+/* Methods the server knows without a route naming them (RFC 9110 9); CONNECT is refused */
+static const char *const _ssfhttpdStdMethods[] =
+{ "GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS" };
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if str is a token (RFC 9110 5.6.2).                                              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsToken(SSFCStrIn_t str)
+{
+    SSF_REQUIRE(str != NULL);
+
+    if (str[0] == 0) return false;
+    for (; *str != 0; str++)
+    {
+        char c = *str;
+
+        if (((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) ||
+            ((c >= '0') && (c <= '9')) || (strchr("!#$%&'*+-.^_`|~", c) != NULL)) continue;
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Appends method to the comma list allowStrOut unless there; false if it does not fit.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDAllowAdd(SSFCStrOut_t allowStrOut, size_t allowStrSize, SSFCStrIn_t method)
+{
+    size_t len = strlen(allowStrOut);
+    size_t mLen = strlen(method);
+    const char *p = allowStrOut;
+
+    SSF_REQUIRE(allowStrOut != NULL);
+    SSF_REQUIRE(method != NULL);
+
+    /* Is method already in the list? */
+    while (*p != 0)
+    {
+        const char *end = strchr(p, ',');
+        size_t tLen = (end == NULL) ? strlen(p) : (size_t)(end - p);
+
+        if ((tLen == mLen) && (memcmp(p, method, mLen) == 0)) return true;
+        p += tLen;
+        if (*p == ',') p += 2u;
+    }
+    /* No, append it */
+    if ((len + ((len == 0) ? 0 : 2u) + mLen + 1u) > allowStrSize) return false;
+    if (len != 0) { memcpy(&allowStrOut[len], ", ", 2u); len += 2u; }
+    memcpy(&allowStrOut[len], method, mLen + 1u);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds the Allow list of routes matching pathStrOpt (NULL => all); false if it does not fit.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDBuildAllow(const SSFHTTPDOpts_t *opts, SSFCStrIn_t pathStrOpt,
+                                SSFCStrOut_t allowStrOut, size_t allowStrSize)
+{
+    uint32_t i;
+    uint32_t n;
+    bool isGet = false;
+
+    SSF_REQUIRE(opts != NULL);
+    SSF_REQUIRE(allowStrOut != NULL);
+    SSF_REQUIRE(allowStrSize > 0);
+
+    allowStrOut[0] = 0;
+    for (i = 0; i < opts->routeCount; i++)
+    {
+        const SSFHTTPDRoute_t *r = &opts->routesOpt[i];
+
+        if (r->methodOpt == NULL) continue;
+        if ((pathStrOpt != NULL) && (SSFMatchPath(r->pattern, pathStrOpt, NULL, 0, &n) == false))
+        { continue; }
+        if (strcmp(r->methodOpt, "GET") == 0) isGet = true;
+        if (_SSFHTTPDAllowAdd(allowStrOut, allowStrSize, r->methodOpt) == false) return false;
+    }
+    /* HEAD is answered by GET routes, and OPTIONS by the server; repeats are not added */
+    if (isGet &&
+        (_SSFHTTPDAllowAdd(allowStrOut, allowStrSize, "HEAD") == false)) return false;
+    return _SSFHTTPDAllowAdd(allowStrOut, allowStrSize, "OPTIONS");
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Asserts that route r meets its contract.                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPDCheckRoute(const SSFHTTPDRoute_t *r)
 {
+    const char *p;
+    uint32_t braces = 0;
+
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(r->handler != NULL);
     SSF_REQUIRE(r->pattern != NULL);
     SSF_REQUIRE(r->pattern[0] == '/');
-    SSF_REQUIRE((r->methodOpt == NULL) || (r->methodOpt[0] != 0));
+    for (p = r->pattern; *p != 0; p++) { if (*p == '{') braces++; }
+    SSF_REQUIRE(braces <= SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS);
+    SSF_REQUIRE((r->methodOpt == NULL) || _SSFHTTPDIsToken(r->methodOpt));
+    SSF_REQUIRE((r->methodOpt == NULL) || (strcmp(r->methodOpt, "CONNECT") != 0));
     SSF_REQUIRE((r->bodyMode > SSF_HTTPD_BODY_MIN) && (r->bodyMode < SSF_HTTPD_BODY_MAX));
     SSF_REQUIRE((r->bodyMode == SSF_HTTPD_BODY_STREAMED) == (r->bodyInFnOpt != NULL));
 }
@@ -117,6 +229,11 @@ static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
     }
     SSF_REQUIRE((opts->routesOpt != NULL) || (opts->routeCount == 0));
     for (i = 0; i < opts->routeCount; i++) _SSFHTTPDCheckRoute(&opts->routesOpt[i]);
+    {
+        char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
+
+        SSF_REQUIRE(_SSFHTTPDBuildAllow(opts, NULL, allow, sizeof(allow)));
+    }
     SSF_REQUIRE(opts->headTimeout > 0);
     SSF_REQUIRE(opts->bodyIdleTimeout > 0);
     SSF_REQUIRE(opts->sendIdleTimeout > 0);
@@ -195,7 +312,7 @@ static bool _SSFHTTPDAccept(uint8_t index)
     }
     /* No, adopt one if one is pending */
     l = _ssfhttpd.opts.listeners[index];
-    if (l->accept(l, conn->transport, NULL) != SSF_NET_IO_SUCCESS) return false;
+    if (l->accept(l, conn->transport, &conn->peer) != SSF_NET_IO_SUCCESS) return false;
     conn->state = SSF_HTTPD_CONN_READ_HEAD;
     conn->listenerIndex = index;
     conn->deadline = SSFPortGetTick64() + _ssfhttpd.opts.headTimeout;
@@ -217,34 +334,221 @@ static void _SSFHTTPDAddField(SSFHTTPDConn_t *conn, SSFCStrIn_t nameStr, SSFCStr
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Queues an error response with a text body and Connection: close, then the connection ends.    */
+/* Queues a server-made response, then close; 204 has no body, others the reason as text.        */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFHTTPDRespondError(SSFHTTPDConn_t *conn, uint16_t status, SSFPortTick_t now)
+static void _SSFHTTPDRespondPlain(SSFHTTPDConn_t *conn, uint16_t status, SSFCStrIn_t allowStrOpt,
+                                  SSFPortTick_t now)
 {
     SSFCStrIn_t reason = SSFHTTPHdrReasonPhrase(status);
     size_t reasonLen = strlen(reason);
     char lenStr[8];
 
     SSF_REQUIRE(conn != NULL);
-    SSF_REQUIRE((status >= 400u) && (status <= 599u));
+    SSF_REQUIRE((status == 204u) || ((status >= 400u) && (status <= 599u)));
     SSF_REQUIRE(reasonLen > 0);
+    SSF_REQUIRE((allowStrOpt == NULL) || (strlen(allowStrOpt) <= SSF_HTTPD_ALLOW_MAX_LEN));
 
-    /* Body is the reason phrase and LF; head and body fit since TX_BUF_SIZE >= 256 */
+    /* Head and body fit: TX_BUF_SIZE >= 512, and Server and Allow are bounded */
     SSF_ASSERT(SSFHTTPHdrRespBegin(conn->tx, sizeof(conn->tx), &conn->txLen, status, NULL));
     if (_ssfhttpd.opts.serverNameOpt != NULL)
     { _SSFHTTPDAddField(conn, "Server", _ssfhttpd.opts.serverNameOpt); }
     _SSFHTTPDAddField(conn, "Connection", "close");
-    _SSFHTTPDAddField(conn, "Content-Type", "text/plain; charset=utf-8");
-    SSF_ASSERT(SSFDecUIntToStr((uint64_t)reasonLen + 1u, lenStr, sizeof(lenStr)) > 0);
-    _SSFHTTPDAddField(conn, "Content-Length", lenStr);
+    if (allowStrOpt != NULL) _SSFHTTPDAddField(conn, "Allow", allowStrOpt);
+    /* Does the response carry a body? */
+    if (status != 204u)
+    {
+        /* Yes, the reason phrase */
+        _SSFHTTPDAddField(conn, "Content-Type", "text/plain; charset=utf-8");
+        SSF_ASSERT(SSFDecUIntToStr((uint64_t)reasonLen + 1u, lenStr, sizeof(lenStr)) > 0);
+        _SSFHTTPDAddField(conn, "Content-Length", lenStr);
+    }
     SSF_ASSERT(SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), &conn->txLen));
-    SSF_ASSERT((conn->txLen + reasonLen + 1u) <= sizeof(conn->tx));
-    memcpy(&conn->tx[conn->txLen], reason, reasonLen);
-    conn->txLen += reasonLen;
-    conn->tx[conn->txLen++] = '\n';
+    if (status != 204u)
+    {
+        SSF_ASSERT((conn->txLen + reasonLen + 1u) <= sizeof(conn->tx));
+        memcpy(&conn->tx[conn->txLen], reason, reasonLen);
+        conn->txLen += reasonLen;
+        conn->tx[conn->txLen++] = '\n';
+    }
     conn->txOff = 0;
     conn->state = SSF_HTTPD_CONN_SEND;
     conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if method is standard or named by a route.                                       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsKnownMethod(SSFCStrIn_t method)
+{
+    uint32_t i;
+
+    SSF_REQUIRE(method != NULL);
+
+    for (i = 0; i < (sizeof(_ssfhttpdStdMethods) / sizeof(_ssfhttpdStdMethods[0])); i++)
+    { if (strcmp(method, _ssfhttpdStdMethods[i]) == 0) return true; }
+    for (i = 0; i < _ssfhttpd.opts.routeCount; i++)
+    {
+        SSFCStrIn_t m = _ssfhttpd.opts.routesOpt[i].methodOpt;
+
+        if ((m != NULL) && (strcmp(method, m) == 0)) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets conn's path and query from the NUL-terminated target; false if its form is not routable. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDSplitTarget(SSFHTTPDConn_t *conn, const char *target)
+{
+    const char *end;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(target != NULL);
+
+    /* Is it absolute-form (RFC 9112 3.2.2)? */
+    if (SSFMatchStrNI(target, "http://", 7u) || SSFMatchStrNI(target, "https://", 8u))
+    {
+        /* Yes, route its path; Host-like checks of the authority are the app's (M13) */
+        target = strchr(target, ':') + 3;
+        end = strpbrk(target, "/?#");
+        if (end == NULL) end = &target[strlen(target)];
+        if (end == target) return false;
+        target = end;
+        /* Is the path empty? */
+        if (*target != '/')
+        {
+            /* Yes, it is "/" (RFC 9110 4.2.3) */
+            conn->path = "/";
+            conn->pathLen = 1u;
+            conn->queryOpt = (*target == '?') ? &target[1] : NULL;
+            conn->queryLen = (conn->queryOpt == NULL) ? 0 : strlen(conn->queryOpt);
+            return true;
+        }
+    }
+    /* No, is it origin-form? */
+    else if (target[0] != '/') return false;
+
+    end = strpbrk(target, "?#");
+    conn->path = target;
+    conn->pathLen = (end == NULL) ? strlen(target) : (size_t)(end - target);
+    conn->queryOpt = ((end != NULL) && (*end == '?')) ? &end[1] : NULL;
+    conn->queryLen = (conn->queryOpt == NULL) ? 0 : strlen(conn->queryOpt);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs handler for conn's request; 500 and close if it starts no response (D04).                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDCallHandler(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handler, void *ctx,
+                                 SSFPortTick_t now)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(handler != NULL);
+
+    conn->state = SSF_HTTPD_CONN_HANDLER;
+    handler(ctx, &conn->req);
+    /* Did the handler return without starting a response? */
+    if (conn->state == SSF_HTTPD_CONN_HANDLER)
+    {
+        /* Yes */
+        _SSFHTTPDRespondPlain(conn, 500u, NULL, now);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Routes conn's checked request: a route, the fallback, or an automatic answer.                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+{
+    char *method;
+    char *target;
+    const SSFHTTPDRoute_t *sel = NULL;
+    bool isPathMatch = false;
+    uint32_t i;
+    uint32_t pass;
+    char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
+
+    SSF_REQUIRE(conn != NULL);
+
+    /* The method and target are each followed by SP: end them in place */
+    method = (char *)&conn->rx[conn->head.methodOff];
+    method[conn->head.methodLen] = 0;
+    target = (char *)&conn->rx[conn->head.targetOff];
+    target[conn->head.targetLen] = 0;
+    conn->paramCount = 0;
+
+    /* Is it CONNECT, which needs a tunnel (RFC 9110 9.3.6)? */
+    if (strcmp(method, "CONNECT") == 0)
+    {
+        /* Yes, not implemented */
+        _SSFHTTPDRespondPlain(conn, 501u, NULL, now);
+        return;
+    }
+    /* No, is it a server-wide OPTIONS (RFC 9110 9.3.7)? */
+    if (strcmp(target, "*") == 0)
+    {
+        /* Yes, the only method asterisk-form allows */
+        _SSFHTTPDRespondPlain(conn, (strcmp(method, "OPTIONS") == 0) ? 204u : 400u, NULL, now);
+        return;
+    }
+    if (_SSFHTTPDSplitTarget(conn, target) == false)
+    {
+        _SSFHTTPDRespondPlain(conn, 400u, NULL, now);
+        return;
+    }
+
+    /* First route matching path and method; then, for HEAD, the first matching GET route (a */
+    /* route for any method would have matched on the first pass)                            */
+    for (pass = 0; (pass < 2u) && (sel == NULL); pass++)
+    {
+        SSFCStrIn_t want = (pass == 0) ? method : "GET";
+
+        if ((pass == 1u) && (strcmp(method, "HEAD") != 0)) break;
+        for (i = 0; i < _ssfhttpd.opts.routeCount; i++)
+        {
+            const SSFHTTPDRoute_t *r = &_ssfhttpd.opts.routesOpt[i];
+
+            if (SSFMatchPath(r->pattern, conn->path, conn->params,
+                             SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS, &conn->paramCount) == false)
+            { continue; }
+            isPathMatch = true;
+            if ((r->methodOpt == NULL) || (strcmp(r->methodOpt, want) == 0))
+            {
+                sel = r;
+                break;
+            }
+        }
+    }
+    if (sel != NULL)
+    {
+        SSF_ASSERT(conn->paramCount <= SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS);
+        _SSFHTTPDCallHandler(conn, sel->handler, sel->ctxOpt, now);
+        return;
+    }
+    conn->paramCount = 0;
+    /* Is the method neither standard nor named by a route (RFC 9110 9.1)? */
+    if (_SSFHTTPDIsKnownMethod(method) == false)
+    {
+        /* Yes, only a route for any method could have taken it */
+        _SSFHTTPDRespondPlain(conn, 501u, NULL, now);
+        return;
+    }
+    if (_ssfhttpd.opts.fallbackFnOpt != NULL)
+    {
+        _SSFHTTPDCallHandler(conn, _ssfhttpd.opts.fallbackFnOpt, _ssfhttpd.opts.fallbackCtxOpt,
+                             now);
+        return;
+    }
+    /* Is the path unknown? */
+    if (isPathMatch == false)
+    {
+        /* Yes */
+        _SSFHTTPDRespondPlain(conn, 404u, NULL, now);
+        return;
+    }
+    /* No, the method is not allowed there; OPTIONS asks which are (RFC 9110 9.3.7, 15.5.6) */
+    SSF_ASSERT(_SSFHTTPDBuildAllow(&_ssfhttpd.opts, conn->path, allow, sizeof(allow)));
+    _SSFHTTPDRespondPlain(conn, (strcmp(method, "OPTIONS") == 0) ? 204u : 405u, allow, now);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -262,18 +566,17 @@ static void _SSFHTTPDOnHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (h->versionMajor != 1u)
     {
         /* Yes, not supported */
-        _SSFHTTPDRespondError(conn, 505u, now);
+        _SSFHTTPDRespondPlain(conn, 505u, NULL, now);
         return;
     }
     /* No, HTTP/1.1 and later need exactly one Host, HTTP/1.0 at most one (RFC 9112 3.2) */
     hostCount = SSFHTTPHdrReqFieldCount(conn->rx, h, "host");
     if ((hostCount > 1u) || ((h->versionMinor >= 1u) && (hostCount == 0)))
     {
-        _SSFHTTPDRespondError(conn, 400u, now);
+        _SSFHTTPDRespondPlain(conn, 400u, NULL, now);
         return;
     }
-    /* No routing yet */
-    _SSFHTTPDRespondError(conn, 404u, now);
+    _SSFHTTPDDispatch(conn, now);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -312,20 +615,20 @@ static void _SSFHTTPDParseHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         if (conn->rxLen == sizeof(conn->rx))
         {
             /* Yes, 414 if the request line has not ended, else 431 */
-            _SSFHTTPDRespondError(conn, (conn->head.lineLen == 0) ? 414u : 431u, now);
+            _SSFHTTPDRespondPlain(conn, (conn->head.lineLen == 0) ? 414u : 431u, NULL, now);
         }
         break;
     case SSF_HTTP_HDR_MALFORMED:
         switch (conn->head.error)
         {
         case SSF_HTTP_HDR_REQ_ERR_TOO_MANY_FIELDS:
-            _SSFHTTPDRespondError(conn, 431u, now);
+            _SSFHTTPDRespondPlain(conn, 431u, NULL, now);
             break;
         case SSF_HTTP_HDR_REQ_ERR_TOO_LARGE:
-            _SSFHTTPDRespondError(conn, (conn->head.lineLen == 0) ? 414u : 431u, now);
+            _SSFHTTPDRespondPlain(conn, (conn->head.lineLen == 0) ? 414u : 431u, NULL, now);
             break;
         default:
-            _SSFHTTPDRespondError(conn, 400u, now);
+            _SSFHTTPDRespondPlain(conn, 400u, NULL, now);
             break;
         }
         break;
@@ -351,7 +654,7 @@ static bool _SSFHTTPDPumpReadHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     {
         /* Yes, close at once if nothing came, else tell the client */
         if (conn->rxLen == 0) _SSFHTTPDConnClose(conn);
-        else _SSFHTTPDRespondError(conn, 408u, now);
+        else _SSFHTTPDRespondPlain(conn, 408u, NULL, now);
         return true;
     }
     res = conn->transport->recv(conn->transport, &conn->rx[conn->rxLen],
@@ -473,7 +776,11 @@ bool SSFHTTPDStart(const SSFHTTPDOpts_t *opts)
         }
     }
     for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
-    { _ssfhttpd.conns[i].transport = _ssfhttpd.opts.children[i]; }
+    {
+        _ssfhttpd.conns[i].transport = _ssfhttpd.opts.children[i];
+        _ssfhttpd.conns[i].req.magic = SSF_HTTPD_REQ_MAGIC;
+        _ssfhttpd.conns[i].req.conn = &_ssfhttpd.conns[i];
+    }
     _ssfhttpd.isRunning = true;
     return true;
 }
@@ -532,6 +839,7 @@ bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt)
         case SSF_HTTPD_CONN_SHUTDOWN:
             isProgress = _SSFHTTPDPumpShutdown(conn, now);
             break;
+        case SSF_HTTPD_CONN_HANDLER:                /* Only while Task calls a handler */
         default:
             SSF_ERROR();
         }
@@ -592,4 +900,237 @@ void SSFHTTPDGetLocal(uint8_t index, SSFNetAddr_t *localOut)
     SSF_REQUIRE(localOut != NULL);
 
     *localOut = _ssfhttpd.opts.locals[index];
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the connection of req, a handle whose handler is running.                             */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPDConn_t *_SSFHTTPDReqConn(const SSFHTTPDReq_t *req)
+{
+    uint32_t i;
+
+    SSF_REQUIRE(_ssfhttpd.isInit);
+    SSF_REQUIRE(req != NULL);
+
+    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
+    {
+        SSFHTTPDConn_t *conn = &_ssfhttpd.conns[i];
+
+        if (req != &conn->req) continue;
+        SSF_REQUIRE(req->magic == SSF_HTTPD_REQ_MAGIC);
+        SSF_REQUIRE(req->conn == conn);
+        SSF_REQUIRE(conn->state == SSF_HTTPD_CONN_HANDLER);
+        return conn;
+    }
+    SSF_ERROR();
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the request method, NUL-terminated.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+SSFCStrIn_t SSFHTTPDGetMethod(const SSFHTTPDReq_t *req)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConn(req);
+
+    return (SSFCStrIn_t)&conn->rx[conn->head.methodOff];
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Gives the raw path: up to '?' or '#', not decoded nor NUL-terminated.                         */
+/* --------------------------------------------------------------------------------------------- */
+void SSFHTTPDGetPath(const SSFHTTPDReq_t *req, const char **pathOut, size_t *pathLenOut)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConn(req);
+
+    SSF_REQUIRE(pathOut != NULL);
+    SSF_REQUIRE(pathLenOut != NULL);
+
+    *pathOut = conn->path;
+    *pathLenOut = conn->pathLen;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Gives the raw query after '?'; false, with "" and 0, if the target has none.                  */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDGetQuery(const SSFHTTPDReq_t *req, const char **queryOut, size_t *queryLenOut)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConn(req);
+
+    SSF_REQUIRE(queryOut != NULL);
+    SSF_REQUIRE(queryLenOut != NULL);
+
+    *queryOut = (conn->queryOpt == NULL) ? "" : conn->queryOpt;
+    *queryLenOut = conn->queryLen;
+    return conn->queryOpt != NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends valueStrOut at valueLen if it holds no NUL; else empties it. Returns true if kept.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDEndValue(SSFCStrOut_t valueStrOut, size_t valueLen, size_t *valueLenOutOpt)
+{
+    SSF_REQUIRE(valueStrOut != NULL);
+
+    /* Does the decoded value hold a NUL, so it cannot be a string? */
+    if (memchr(valueStrOut, 0, valueLen) != NULL)
+    {
+        /* Yes */
+        valueLen = 0;
+        valueStrOut[0] = 0;
+        if (valueLenOutOpt != NULL) *valueLenOutOpt = 0;
+        return false;
+    }
+    valueStrOut[valueLen] = 0;
+    if (valueLenOutOpt != NULL) *valueLenOutOpt = valueLen;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies path parameter nameStr, percent-decoded and NUL-terminated; false if absent or bad.    */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDPathParam(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, SSFCStrOut_t valueStrOut,
+                       size_t valueStrSize, size_t *valueLenOutOpt)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConn(req);
+    size_t nameLen;
+    size_t len;
+    uint32_t i;
+
+    SSF_REQUIRE(nameStr != NULL);
+    SSF_REQUIRE(valueStrOut != NULL);
+    SSF_REQUIRE(valueStrSize > 0);
+
+    valueStrOut[0] = 0;
+    if (valueLenOutOpt != NULL) *valueLenOutOpt = 0;
+    nameLen = strlen(nameStr);
+    for (i = 0; i < conn->paramCount; i++)
+    {
+        const SSFMatchParam_t *p = &conn->params[i];
+
+        if ((p->nameLen != nameLen) || (memcmp(p->name, nameStr, nameLen) != 0)) continue;
+        if (SSFURIPctDecode(p->value, p->valueLen, (uint8_t *)valueStrOut, valueStrSize - 1u,
+                            &len) == false) return false;
+        return _SSFHTTPDEndValue(valueStrOut, len, valueLenOutOpt);
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Decodes the form-urlencoded byte at src[*iInOut] ('+' => SP, %XX); false if a bad escape.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDFormByte(const char *src, size_t srcLen, size_t *iInOut, uint8_t *byteOut)
+{
+    size_t i;
+
+    SSF_REQUIRE(src != NULL);
+    SSF_REQUIRE(iInOut != NULL);
+    SSF_REQUIRE(byteOut != NULL);
+    SSF_REQUIRE(*iInOut < srcLen);
+
+    i = *iInOut;
+    if (src[i] == '%')
+    {
+        if (((i + 2u) >= srcLen) || (SSFHexByteToBin(&src[i + 1u], byteOut) == false))
+        { return false; }
+        *iInOut = i + 3u;
+        return true;
+    }
+    *byteOut = (src[i] == '+') ? (uint8_t)' ' : (uint8_t)src[i];
+    *iInOut = i + 1u;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies query parameter nameStr, form-decoded, NUL-terminated; false if absent or bad.         */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDQueryParam(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, SSFCStrOut_t valueStrOut,
+                        size_t valueStrSize, size_t *valueLenOutOpt)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConn(req);
+    const char *q;
+    const char *frag;
+    size_t qLen;
+    size_t pos = 0;
+
+    SSF_REQUIRE(nameStr != NULL);
+    SSF_REQUIRE(valueStrOut != NULL);
+    SSF_REQUIRE(valueStrSize > 0);
+
+    valueStrOut[0] = 0;
+    if (valueLenOutOpt != NULL) *valueLenOutOpt = 0;
+    if (conn->queryOpt == NULL) return false;
+    q = conn->queryOpt;
+    frag = strchr(q, '#');
+    qLen = (frag == NULL) ? conn->queryLen : (size_t)(frag - q);
+
+    /* Each pair is name[=value], separated by '&' */
+    while (pos < qLen)
+    {
+        const char *amp = memchr(&q[pos], '&', qLen - pos);
+        size_t pairEnd = (amp == NULL) ? qLen : (size_t)(amp - q);
+        const char *eq = memchr(&q[pos], '=', pairEnd - pos);
+        size_t nameEnd = (eq == NULL) ? pairEnd : (size_t)(eq - q);
+        size_t i = pos;
+        size_t n = 0;
+        uint8_t b;
+        bool isMatch = true;
+
+        /* Does the decoded name equal nameStr? */
+        while (isMatch && (i < nameEnd))
+        {
+            if ((_SSFHTTPDFormByte(q, nameEnd, &i, &b) == false) || (nameStr[n] == 0) ||
+                ((uint8_t)nameStr[n] != b)) isMatch = false;
+            n++;
+        }
+        if (isMatch && (nameStr[n] == 0) && (nameEnd > pos))
+        {
+            /* Yes, decode the value */
+            size_t w = 0;
+
+            i = (eq == NULL) ? pairEnd : (nameEnd + 1u);
+            while (i < pairEnd)
+            {
+                if ((w + 1u) >= valueStrSize) { valueStrOut[0] = 0; return false; }
+                if (_SSFHTTPDFormByte(q, pairEnd, &i, &b) == false)
+                { valueStrOut[0] = 0; return false; }
+                valueStrOut[w++] = (char)b;
+            }
+            return _SSFHTTPDEndValue(valueStrOut, w, valueLenOutOpt);
+        }
+        pos = pairEnd + 1u;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Finds request field nameStr from *indexInOut on; see SSFHTTPHdrReqFindField().                */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDFindField(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, uint16_t *indexInOut,
+                       const uint8_t **valueOut, size_t *valueLenOut)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConn(req);
+
+    return SSFHTTPHdrReqFindField(conn->rx, &conn->head, nameStr, indexInOut, valueOut,
+                                  valueLenOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Gives the client's address.                                                                   */
+/* --------------------------------------------------------------------------------------------- */
+void SSFHTTPDGetPeer(const SSFHTTPDReq_t *req, SSFNetAddr_t *peerOut)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConn(req);
+
+    SSF_REQUIRE(peerOut != NULL);
+
+    *peerOut = conn->peer;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the index of the listener that accepted the request's connection.                     */
+/* --------------------------------------------------------------------------------------------- */
+uint8_t SSFHTTPDGetListener(const SSFHTTPDReq_t *req)
+{
+    return _SSFHTTPDReqConn(req)->listenerIndex;
 }

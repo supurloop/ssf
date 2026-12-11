@@ -34,7 +34,14 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              1/4/8 builds pass). TX_BUF_SIZE minimum raised to 256 (largest error response
              with a 64-char Server name); serverNameOpt checked by DBC. sendIdleTimeout and the
              shutdown step were pulled forward from M10/M05 so no slot can stall. A valid head
-             answers 404 + close until M04/M05. Next: M04.
+             answers 404 + close until M04/M05.
+             M04 committed (spot check, ASan, 20 mutations; MAX_ROUTE_PARAMS 1/2/16, TX 512/RX
+             256, MAX_FIELDS 8 builds pass). Patterns are ssfmatch {name} (not :name). A
+             NULL-method route takes any method, even unknown; 501 for unknown methods comes
+             after routing. OPTIONS on a routed path: automatic 204 + Allow. TRACE is 501 unless
+             routed. Absolute-form authority is not checked (M13). TX_BUF_SIZE minimum 512
+             (405 with a 128-char Allow). Handlers that do not respond get 500 until M05.
+             Next: M05.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

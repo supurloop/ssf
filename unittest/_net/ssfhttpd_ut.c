@@ -281,7 +281,7 @@ static bool _SSFHTTPDUTBodyIn(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data
 static const SSFHTTPDRoute_t _utRoutes[] =
 {
     { "GET", "/a", _SSFHTTPDUTHandler, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL },
-    { NULL, "/b/:id", _SSFHTTPDUTHandler, SSF_HTTPD_BODY_BUFFERED, 100u, NULL, NULL, NULL },
+    { NULL, "/b/{id}", _SSFHTTPDUTHandler, SSF_HTTPD_BODY_BUFFERED, 100u, NULL, NULL, NULL },
     { "PUT", "/c", _SSFHTTPDUTHandler, SSF_HTTPD_BODY_STREAMED, 0, NULL, _SSFHTTPDUTBodyIn, NULL }
 };
 
@@ -472,10 +472,42 @@ static void _SSFHTTPDUTLifecycle(void)
     bad[0] = _utRoutes[0]; bad[0].pattern = "a"; _SSFHTTPDUTStartAsserts();
     bad[0] = _utRoutes[0]; bad[0].pattern = ""; _SSFHTTPDUTStartAsserts();
     bad[0] = _utRoutes[0]; bad[0].methodOpt = ""; _SSFHTTPDUTStartAsserts();
+    bad[0] = _utRoutes[0]; bad[0].methodOpt = "G T"; _SSFHTTPDUTStartAsserts();
+    bad[0] = _utRoutes[0]; bad[0].methodOpt = "G:"; _SSFHTTPDUTStartAsserts();
+    bad[0] = _utRoutes[0]; bad[0].methodOpt = "CONNECT"; _SSFHTTPDUTStartAsserts();
+    bad[0] = _utRoutes[0];
+    bad[0].pattern = (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS == 1u) ? "/{a}/{b}" :
+                     (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS == 2u) ? "/{a}/{b}/{c}" :
+                     (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS == 3u) ? "/{a}/{b}/{c}/{d}" :
+                     "/{a}/{b}/{c}/{d}/{e}";
+    if (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS <= 4u) _SSFHTTPDUTStartAsserts();
     bad[0] = _utRoutes[0]; bad[0].bodyMode = SSF_HTTPD_BODY_MAX; _SSFHTTPDUTStartAsserts();
     bad[0] = _utRoutes[0]; bad[0].bodyMode = SSF_HTTPD_BODY_MIN; _SSFHTTPDUTStartAsserts();
     bad[0] = _utRoutes[2]; bad[0].bodyInFnOpt = NULL; _SSFHTTPDUTStartAsserts();
     bad[0] = _utRoutes[1]; bad[0].bodyInFnOpt = _SSFHTTPDUTBodyIn; _SSFHTTPDUTStartAsserts();
+    {
+        /* Methods whose Allow list would not fit SSF_HTTPD_ALLOW_MAX_LEN */
+        static SSFHTTPDRoute_t many[12];
+        static const char *names[12] =
+        { "METHOD00A", "METHOD01A", "METHOD02A", "METHOD03A", "METHOD04A", "METHOD05A",
+          "METHOD06A", "METHOD07A", "METHOD08A", "METHOD09A", "METHOD10A", "METHOD11A" };
+
+        for (i = 0; i < 12u; i++) { many[i] = _utRoutes[0]; many[i].methodOpt = names[i]; }
+        _utOpts.routesOpt = many;
+        _utOpts.routeCount = 12u;                   /* 12 * 11 + "OPTIONS" > 128 */
+        _SSFHTTPDUTStartAsserts();
+        _utOpts.routeCount = 10u;                   /* 10 * 11 + "OPTIONS" fits */
+        SSF_ASSERT(SSFHTTPDStart(&_utOpts));
+        SSFHTTPDStop();
+        many[9].methodOpt = names[0];               /* Repeats count once */
+        _utOpts.routeCount = 12u;
+        many[10].methodOpt = names[1];
+        many[11].methodOpt = names[2];
+        SSF_ASSERT(SSFHTTPDStart(&_utOpts));
+        SSFHTTPDStop();
+        _utOpts.routesOpt = bad;
+        _utOpts.routeCount = 1u;
+    }
     bad[0] = _utRoutes[2];
     SSF_ASSERT(SSFHTTPDStart(&_utOpts));
     SSFHTTPDStop();
@@ -687,7 +719,7 @@ static size_t _SSFHTTPDUTBig(char *buf, size_t bufSize, size_t targetLen, size_t
     SSF_REQUIRE(bufSize > (targetLen + 64u + ((fieldLen + 16u) * fieldCount)));
 
     memcpy(&buf[n], "GET /", 5u); n += 5u;
-    memset(&buf[n], 'a', targetLen); n += targetLen;
+    memset(&buf[n], 'z', targetLen); n += targetLen;
     memcpy(&buf[n], " HTTP/1.1\r\nHost: h\r\n", 20u); n += 20u;
     for (i = 0; i < fieldCount; i++)
     {
@@ -885,6 +917,368 @@ static void _SSFHTTPDUTTimeouts(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* What a routing test handler saw                                                               */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    uint32_t calls;
+    int32_t route;                   /* ctxOpt of the route run; -1 => the fallback */
+    char method[16];
+    char path[64];
+    char query[64];
+    bool hasQuery;
+    SSFNetAddr_t peer;
+    uint8_t listener;
+    SSFHTTPDReq_t *req;              /* Kept to show it is refused after the handler returns */
+} SSFHTTPDUTSeen_t;
+
+static SSFHTTPDUTSeen_t _utSeen;
+static const char *_utParamName;     /* Param the handler looks up, and what it got */
+static char _utParam[16];
+static size_t _utParamSize;
+static bool _utParamOk;
+static size_t _utParamLen;
+static const char *_utQueryName;
+static char _utQuery[16];
+static bool _utQueryOk;
+static size_t _utQueryLen;
+static const char *_utFieldName;
+static char _utField[32];
+static bool _utFieldOk;
+static int32_t _utCtx[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+static int32_t _utCtxFallback = -1;
+
+/* --------------------------------------------------------------------------------------------- */
+/* A handler that records the request through every accessor.                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTRecord(void *ctx, SSFHTTPDReq_t *req)
+{
+    const char *v;
+    size_t vLen;
+    const uint8_t *f;
+    size_t fLen;
+    uint16_t index = 0;
+
+    SSF_ASSERT(ctx != NULL);
+    SSF_ASSERT(req != NULL);
+
+    _utSeen.calls++;
+    _utSeen.route = *(const int32_t *)ctx;
+    _utSeen.req = req;
+    SSF_ASSERT(strlen(SSFHTTPDGetMethod(req)) < sizeof(_utSeen.method));
+    strcpy(_utSeen.method, SSFHTTPDGetMethod(req));
+    SSFHTTPDGetPath(req, &v, &vLen);
+    SSF_ASSERT(vLen < sizeof(_utSeen.path));
+    memcpy(_utSeen.path, v, vLen);
+    _utSeen.path[vLen] = 0;
+    _utSeen.hasQuery = SSFHTTPDGetQuery(req, &v, &vLen);
+    SSF_ASSERT(vLen < sizeof(_utSeen.query));
+    SSF_ASSERT(_utSeen.hasQuery || (vLen == 0));
+    memcpy(_utSeen.query, v, vLen);
+    _utSeen.query[vLen] = 0;
+    SSFHTTPDGetPeer(req, &_utSeen.peer);
+    _utSeen.listener = SSFHTTPDGetListener(req);
+    if (_utParamName != NULL)
+    {
+        memset(_utParam, 0x55, sizeof(_utParam));
+        _utParamOk = SSFHTTPDPathParam(req, _utParamName, _utParam, _utParamSize, &_utParamLen);
+    }
+    if (_utQueryName != NULL)
+    {
+        memset(_utQuery, 0x55, sizeof(_utQuery));
+        _utQueryOk = SSFHTTPDQueryParam(req, _utQueryName, _utQuery, sizeof(_utQuery),
+                                        &_utQueryLen);
+    }
+    if (_utFieldName != NULL)
+    {
+        _utFieldOk = SSFHTTPDFindField(req, _utFieldName, &index, &f, &fLen);
+        if (_utFieldOk)
+        {
+            SSF_ASSERT(fLen < sizeof(_utField));
+            memcpy(_utField, f, fLen);
+            _utField[fLen] = 0;
+        }
+    }
+}
+
+static const SSFHTTPDRoute_t _utRouteTable[] =
+{
+    { "GET", "/a", _SSFHTTPDUTRecord, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, &_utCtx[0] },
+    { "POST", "/a", _SSFHTTPDUTRecord, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, &_utCtx[1] },
+    { "GET", "/led/{id}", _SSFHTTPDUTRecord, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, &_utCtx[2] },
+    { "HEAD", "/h", _SSFHTTPDUTRecord, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, &_utCtx[3] },
+    { "GET", "/h", _SSFHTTPDUTRecord, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, &_utCtx[4] },
+    { NULL, "/any", _SSFHTTPDUTRecord, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, &_utCtx[5] },
+    { "PROPFIND", "/dav", _SSFHTTPDUTRecord, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, &_utCtx[6] },
+    { "DELETE", "/led/{id}/x/{k}", _SSFHTTPDUTRecord, SSF_HTTPD_BODY_NONE, 0, NULL, NULL,
+      &_utCtx[7] }
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets up n listeners with the routing test table, and the fallback if isFallback.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSetupRoutes(uint8_t n, bool isFallback)
+{
+    memset(&_utSeen, 0, sizeof(_utSeen));
+    _SSFHTTPDUTSetup(n);
+    _utOpts.routesOpt = _utRouteTable;
+    _utOpts.routeCount = (uint16_t)(sizeof(_utRouteTable) / sizeof(_utRouteTable[0]));
+    if (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS < 2u) _utOpts.routeCount--;   /* Last has 2 params */
+    if (isFallback)
+    {
+        _utOpts.fallbackFnOpt = _SSFHTTPDUTRecord;
+        _utOpts.fallbackCtxOpt = &_utCtxFallback;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends request; returns the status answered (0 if none), and Allow's value in allowOut.        */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFHTTPDUTRoute(const char *request, bool isFallback, char *allowOut,
+                                 size_t allowSize)
+{
+    SSFHTTPDUTChild_t *uc;
+    SSFHTTPHdrResponse_t resp;
+    const uint8_t *v;
+    size_t vLen;
+    uint16_t index = 0;
+    uint64_t bodyLen;
+
+    SSF_REQUIRE(allowOut != NULL);
+    SSF_REQUIRE(allowSize > 0);
+
+    allowOut[0] = 0;
+    _SSFHTTPDUTSetupRoutes(1u, isFallback);
+    _SSFHTTPDUTOpen(request, strlen(request));
+    uc = _SSFHTTPDUTRun(2000u);
+    SSF_ASSERT((uc != NULL) && (uc->isOpen == false));
+    if (SSFHTTPHdrParseResponse(uc->tx, uc->txLen, &resp) != SSF_HTTP_HDR_COMPLETE)
+    {
+        SSFHTTPDDeInit();
+        return 0;
+    }
+    SSF_ASSERT(SSFHTTPHdrFieldIsOnly(uc->tx, &resp, "connection", "close", true));
+    if (SSFHTTPHdrFindField(uc->tx, &resp, "allow", &index, &v, &vLen))
+    {
+        SSF_ASSERT(vLen < allowSize);
+        memcpy(allowOut, v, vLen);
+        allowOut[vLen] = 0;
+        SSF_ASSERT(SSFHTTPHdrFindField(uc->tx, &resp, "allow", &index, &v, &vLen) == false);
+    }
+    if (resp.status == 204u)
+    {
+        /* No body, and no Content-Length or Content-Type (RFC 9110 8.6) */
+        SSF_ASSERT(resp.headLen == uc->txLen);
+        SSF_ASSERT(SSFHTTPHdrFieldCount(uc->tx, &resp, "content-length") == 0);
+        SSF_ASSERT(SSFHTTPHdrFieldCount(uc->tx, &resp, "content-type") == 0);
+    }
+    else
+    {
+        SSF_ASSERT(SSFHTTPHdrContentLength(uc->tx, &resp, &bodyLen) == SSF_HTTP_HDR_CL_VALID);
+        SSF_ASSERT((resp.headLen + bodyLen) == uc->txLen);
+    }
+    SSFHTTPDDeInit();
+    return resp.status;
+}
+
+#define SSF_HTTPD_UT_ROUTE(r, f, status, routeNum) do { \
+    SSF_ASSERT(_SSFHTTPDUTRoute((r), (f), allow, sizeof(allow)) == (status)); \
+    SSF_ASSERT((_utSeen.calls == 1u) && (_utSeen.route == (routeNum))); } while (0)
+#define SSF_HTTPD_UT_NOROUTE(r, f, status) do { \
+    SSF_ASSERT(_SSFHTTPDUTRoute((r), (f), allow, sizeof(allow)) == (status)); \
+    SSF_ASSERT(_utSeen.calls == 0); } while (0)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests routing, the automatic answers, and the request accessors.                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTRouting(void)
+{
+    char allow[160];
+
+    /* Routes run in table order; a handler that does not respond gets 500 (D04) */
+    SSF_HTTPD_UT_ROUTE("GET /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(strcmp(_utSeen.method, "GET") == 0);
+    SSF_ASSERT(strcmp(_utSeen.path, "/a") == 0);
+    SSF_ASSERT((_utSeen.hasQuery == false) && (_utSeen.query[0] == 0));
+    SSF_ASSERT((_utSeen.peer.ip[0] == 10u) && (_utSeen.peer.port == 40001u));
+    SSF_ASSERT(_utSeen.listener == 0);
+    SSF_HTTPD_UT_ROUTE("POST /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 1);
+    SSF_HTTPD_UT_ROUTE("GET /led/42 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 2);
+    SSF_HTTPD_UT_ROUTE("PROPFIND /dav HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 6);
+    SSF_HTTPD_UT_ROUTE("BREW /any HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 5);
+    SSF_ASSERT(strcmp(_utSeen.method, "BREW") == 0);       /* Any method, even unknown */
+    SSF_HTTPD_UT_ROUTE("OPTIONS /any HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 5);
+
+    /* A handle is refused once its handler has returned, and a pointer that is not one */
+    _SSFHTTPDUTSetupRoutes(1u, false);
+    _SSFHTTPDUTOpen("GET /a HTTP/1.1\r\nHost: h\r\n\r\n", 28u);
+    (void)_SSFHTTPDUTRun(2000u);
+    SSF_ASSERT(_utSeen.calls == 1u);
+    SSF_ASSERT_TEST(SSFHTTPDGetMethod(_utSeen.req));
+    SSF_ASSERT_TEST(SSFHTTPDGetMethod(NULL));
+    SSF_ASSERT_TEST(SSFHTTPDGetMethod((SSFHTTPDReq_t *)&_utSeen));
+    SSFHTTPDDeInit();
+
+    /* HEAD: an explicit HEAD route first, else the GET route */
+    SSF_HTTPD_UT_ROUTE("HEAD /h HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 3);
+    SSF_HTTPD_UT_ROUTE("GET /h HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 4);
+    SSF_HTTPD_UT_ROUTE("HEAD /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(strcmp(_utSeen.method, "HEAD") == 0);
+
+    /* 404 for no path; 405 with Allow for no method; the fallback takes both */
+    SSF_HTTPD_UT_NOROUTE("GET /nope HTTP/1.1\r\nHost: h\r\n\r\n", false, 404u);
+    SSF_ASSERT(allow[0] == 0);
+    SSF_HTTPD_UT_NOROUTE("GET /led/ HTTP/1.1\r\nHost: h\r\n\r\n", false, 404u);
+    SSF_HTTPD_UT_NOROUTE("PUT /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 405u);
+    SSF_ASSERT(strcmp(allow, "GET, POST, HEAD, OPTIONS") == 0);
+    SSF_HTTPD_UT_NOROUTE("PROPFIND /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 405u);
+    SSF_HTTPD_UT_NOROUTE("POST /h HTTP/1.1\r\nHost: h\r\n\r\n", false, 405u);
+    SSF_ASSERT(strcmp(allow, "HEAD, GET, OPTIONS") == 0);
+    if (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS >= 2u)
+    {
+        SSF_HTTPD_UT_NOROUTE("GET /led/1/x/2 HTTP/1.1\r\nHost: h\r\n\r\n", false, 405u);
+        SSF_ASSERT(strcmp(allow, "DELETE, OPTIONS") == 0);
+    }
+    SSF_HTTPD_UT_ROUTE("GET /nope HTTP/1.1\r\nHost: h\r\n\r\n", true, 500u, -1);
+    SSF_ASSERT(strcmp(_utSeen.path, "/nope") == 0);
+    SSF_HTTPD_UT_ROUTE("PUT /a HTTP/1.1\r\nHost: h\r\n\r\n", true, 500u, -1);
+
+    /* OPTIONS: answered with 204 and Allow for a known path; 404 for others; "*" is 204 */
+    SSF_HTTPD_UT_NOROUTE("OPTIONS /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 204u);
+    SSF_ASSERT(strcmp(allow, "GET, POST, HEAD, OPTIONS") == 0);
+    SSF_HTTPD_UT_NOROUTE("OPTIONS /nope HTTP/1.1\r\nHost: h\r\n\r\n", false, 404u);
+    SSF_HTTPD_UT_NOROUTE("OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n", false, 204u);
+    SSF_ASSERT(allow[0] == 0);
+    SSF_HTTPD_UT_NOROUTE("OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n", true, 204u);
+    SSF_HTTPD_UT_NOROUTE("GET * HTTP/1.1\r\nHost: h\r\n\r\n", true, 400u);
+
+    /* 501: methods neither standard nor in a route; CONNECT always */
+    SSF_HTTPD_UT_NOROUTE("BREW /a HTTP/1.1\r\nHost: h\r\n\r\n", true, 501u);
+    SSF_HTTPD_UT_NOROUTE("get /a HTTP/1.1\r\nHost: h\r\n\r\n", true, 501u);
+    SSF_HTTPD_UT_NOROUTE("CONNECT h:80 HTTP/1.1\r\nHost: h:80\r\n\r\n", true, 501u);
+    SSF_HTTPD_UT_NOROUTE("TRACE /a HTTP/1.1\r\nHost: h\r\n\r\n", true, 501u);
+    SSF_HTTPD_UT_NOROUTE("PATCH /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 405u);
+    SSF_HTTPD_UT_NOROUTE("DELETE /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 405u);
+    SSF_HTTPD_UT_NOROUTE("PUT /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 405u);
+
+    /* Request targets: absolute-form is routed by its path; others are 400 */
+    SSF_HTTPD_UT_ROUTE("GET http://h/a?x=1 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(strcmp(_utSeen.path, "/a") == 0);
+    SSF_ASSERT(_utSeen.hasQuery && (strcmp(_utSeen.query, "x=1") == 0));
+    SSF_HTTPD_UT_ROUTE("GET HTTPS://h:8/a HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_HTTPD_UT_ROUTE("GET http://h HTTP/1.1\r\nHost: h\r\n\r\n", true, 500u, -1);
+    SSF_ASSERT(strcmp(_utSeen.path, "/") == 0);
+    SSF_ASSERT(_utSeen.hasQuery == false);
+    SSF_HTTPD_UT_ROUTE("GET http://h?q HTTP/1.1\r\nHost: h\r\n\r\n", true, 500u, -1);
+    SSF_ASSERT((strcmp(_utSeen.path, "/") == 0) && (strcmp(_utSeen.query, "q") == 0));
+    SSF_HTTPD_UT_NOROUTE("GET ftp://h/a HTTP/1.1\r\nHost: h\r\n\r\n", true, 400u);
+    SSF_HTTPD_UT_NOROUTE("GET http:/a HTTP/1.1\r\nHost: h\r\n\r\n", true, 400u);
+    SSF_HTTPD_UT_NOROUTE("GET http:// HTTP/1.1\r\nHost: h\r\n\r\n", true, 400u);
+    SSF_HTTPD_UT_NOROUTE("GET a HTTP/1.1\r\nHost: h\r\n\r\n", true, 400u);
+    SSF_HTTPD_UT_NOROUTE("GET h:80 HTTP/1.1\r\nHost: h\r\n\r\n", true, 400u);
+
+    /* Query views: raw, after '?'; an empty query is still present */
+    SSF_HTTPD_UT_ROUTE("GET /a? HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utSeen.hasQuery && (_utSeen.query[0] == 0));
+    SSF_HTTPD_UT_ROUTE("GET /a?b=%41+c#f HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(strcmp(_utSeen.query, "b=%41+c#f") == 0);
+
+    /* Path parameters: percent-decoded, NUL-terminated, bounded */
+    _utParamName = "id";
+    _utParamSize = sizeof(_utParam);
+    SSF_HTTPD_UT_ROUTE("GET /led/42 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 2);
+    SSF_ASSERT(_utParamOk && (_utParamLen == 2u) && (strcmp(_utParam, "42") == 0));
+    SSF_HTTPD_UT_ROUTE("GET /led/a%20b+c?x HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 2);
+    SSF_ASSERT(_utParamOk && (strcmp(_utParam, "a b+c") == 0));      /* '+' kept in a path */
+    SSF_HTTPD_UT_ROUTE("GET /led/a%2Fb HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 2);
+    SSF_ASSERT(_utParamOk && (strcmp(_utParam, "a/b") == 0));
+    SSF_HTTPD_UT_ROUTE("GET /led/%00 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 2);
+    SSF_ASSERT((_utParamOk == false) && (_utParam[0] == 0) && (_utParamLen == 0));
+    SSF_HTTPD_UT_ROUTE("GET /led/%zz HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 2);
+    SSF_ASSERT((_utParamOk == false) && (_utParam[0] == 0));
+    SSF_HTTPD_UT_ROUTE("GET /led/%4 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 2);
+    SSF_ASSERT(_utParamOk == false);
+    _utParamSize = 3u;
+    SSF_HTTPD_UT_ROUTE("GET /led/123 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 2);
+    SSF_ASSERT((_utParamOk == false) && (_utParam[0] == 0));          /* No room for NUL */
+    SSF_HTTPD_UT_ROUTE("GET /led/12 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 2);
+    SSF_ASSERT(_utParamOk && (strcmp(_utParam, "12") == 0));
+    _utParamSize = sizeof(_utParam);
+    if (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS >= 2u)
+    {
+        _utParamName = "k";
+        SSF_HTTPD_UT_ROUTE("DELETE /led/7/x/9 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 7);
+        SSF_ASSERT(_utParamOk && (strcmp(_utParam, "9") == 0));
+        _utParamName = "i";
+        SSF_HTTPD_UT_ROUTE("DELETE /led/7/x/9 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 7);
+        SSF_ASSERT((_utParamOk == false) && (_utParam[0] == 0));      /* Not a prefix match */
+    }
+    SSF_HTTPD_UT_ROUTE("GET /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utParamOk == false);                                  /* No params at all */
+    _utParamName = NULL;
+
+    /* Query parameters: form-urlencoded, first match, names decoded too */
+    _utQueryName = "x";
+    SSF_HTTPD_UT_ROUTE("GET /a?x=1&x=2 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk && (_utQueryLen == 1u) && (strcmp(_utQuery, "1") == 0));
+    _utQueryName = "y";
+    SSF_HTTPD_UT_ROUTE("GET /a?x=1&y=a+b%21 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk && (strcmp(_utQuery, "a b!") == 0));
+    _utQueryName = "z";
+    SSF_HTTPD_UT_ROUTE("GET /a?z&y=1 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk && (_utQueryLen == 0) && (_utQuery[0] == 0));
+    SSF_HTTPD_UT_ROUTE("GET /a?y=1&z= HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk && (_utQuery[0] == 0));
+    SSF_HTTPD_UT_ROUTE("GET /a?zz=1&&=2&z%=3 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT((_utQueryOk == false) && (_utQuery[0] == 0));          /* zz, "", bad name */
+    SSF_HTTPD_UT_ROUTE("GET /a?z=%G1 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk == false);
+    SSF_HTTPD_UT_ROUTE("GET /a?z=%00 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk == false);
+    SSF_HTTPD_UT_ROUTE("GET /a?z=0123456789abcdef HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT((_utQueryOk == false) && (_utQuery[0] == 0));          /* 16 + NUL > 16 */
+    SSF_HTTPD_UT_ROUTE("GET /a?z=0123456789abcde HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk && (_utQueryLen == 15u));
+    SSF_HTTPD_UT_ROUTE("GET /a?a=1&%7a=ok#z=no HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk && (strcmp(_utQuery, "ok") == 0));
+    SSF_HTTPD_UT_ROUTE("GET /a?a=1#z=no HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk == false);                                  /* Not after '#' */
+    SSF_HTTPD_UT_ROUTE("GET /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk == false);
+    _utQueryName = "zz";
+    SSF_HTTPD_UT_ROUTE("GET /a?z=1 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk == false);                                  /* Name is a prefix */
+    _utQueryName = "z=";
+    SSF_HTTPD_UT_ROUTE("GET /a?z%3D=1 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utQueryOk && (strcmp(_utQuery, "1") == 0));
+    _utQueryName = NULL;
+
+    /* Fields */
+    _utFieldName = "x-thing";
+    SSF_HTTPD_UT_ROUTE("GET /a HTTP/1.1\r\nHost: h\r\nX-Thing:  v 1 \r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utFieldOk && (strcmp(_utField, "v 1") == 0));
+    SSF_HTTPD_UT_ROUTE("GET /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(_utFieldOk == false);
+    _utFieldName = NULL;
+
+    /* The listener that accepted the connection */
+    if (SSF_HTTPD_CONFIG_MAX_LISTENERS > 1u)
+    {
+        SSFHTTPDUTChild_t *uc;
+
+        _SSFHTTPDUTSetupRoutes(2u, false);
+        _utScript.rxData = (const uint8_t *)"GET /a HTTP/1.1\r\nHost: h\r\n\r\n";
+        _utScript.rxDataLen = strlen((const char *)_utScript.rxData);
+        _utListeners[1].pending = 1u;
+        SSFHTTPDInit();
+        SSF_ASSERT(SSFHTTPDStart(&_utOpts));
+        uc = _SSFHTTPDUTRun(2000u);
+        SSF_ASSERT((uc != NULL) && (_utSeen.calls == 1u) && (_utSeen.listener == 1u));
+        SSFHTTPDDeInit();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfhttpd unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHTTPDUnitTest(void)
@@ -896,6 +1290,7 @@ void SSFHTTPDUnitTest(void)
     {
         _SSFHTTPDUTHeads();
         _SSFHTTPDUTTimeouts();
+        _SSFHTTPDUTRouting();
     }
 }
 #endif /* SSF_CONFIG_HTTPD_UNIT_TEST */

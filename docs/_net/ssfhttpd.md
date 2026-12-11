@@ -8,13 +8,14 @@ A non-blocking HTTP/1.1 origin server (RFC 9110, RFC 9112) for web services that
 and serves up to `SSF_HTTPD_CONFIG_MAX_CONNS` connections from fixed buffers, with no heap use.
 
 This module is being built in steps. This page describes what exists now: starting and stopping
-the server, accepting connections, and receiving and checking request heads. No route is called
-yet: a valid request is answered 404 and the connection is closed. Routing, keep-alive and
-request bodies come next.
+the server, accepting connections, receiving and checking request heads, and routing them to
+handlers, which can read the request. Handlers cannot respond yet, so every request a handler
+takes is answered 500 (see [Routing](#routing)), and every connection closes after one response.
+Responses, keep-alive and request bodies come next.
 
 <!-- doccheck: include ssfhttpd.h ssfnetsock.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -24,6 +25,8 @@ request bodies come next.
 - [`ssfnet.h`](../../_net/ssfnet.h): listeners and transports
 - [`ssfhttphdr`](ssfhttphdr.md): request and response heads
 - [`ssfdec`](../_codec/ssfdec.md): decimal numbers in fields
+- [`ssfmatch`](../_codec/ssfmatch.md): route patterns
+- [`ssfuri`](../_codec/ssfuri.md), [`ssfhex`](../_codec/ssfhex.md): decoding parameters
 
 <a id="design"></a>
 
@@ -50,8 +53,40 @@ request bodies come next.
 - **Closing:** after its last response a connection sends everything, ends its stream with
   `shutdown()`, then is closed. A client that closes or fails is closed at once.
 - **Routes** pair a method and an [`SSFMatchPath`](../_codec/ssfmatch.md) pattern with a
-  handler and say how a request body reaches it (`SSFHTTPDBodyMode_t`). The first route that
-  matches wins.
+  handler and say how a request body reaches it (`SSFHTTPDBodyMode_t`); see
+  [Routing](#routing).
+- **Views:** the request [accessors](#functions) point into the connection's receive buffer;
+  they are valid only while the handler runs.
+
+<a id="routing"></a>
+
+## [↑](#ssfhttpd--http11-server) Routing
+
+A checked request is answered by the first rule that applies:
+
+| # | Request | Answer |
+|---|---------|--------|
+| 1 | `CONNECT` | 501 |
+| 2 | Target `*` | `OPTIONS`: 204. Others: 400. |
+| 3 | Target not origin-form (`/...`) nor absolute-form (`http://` or `https://`, case ignored, with a host) | 400 |
+| 4 | A route whose pattern matches the path and whose method is the request's, or `NULL` (any) | That route's handler |
+| 5 | `HEAD`, and a `GET` route whose pattern matches | That route's handler |
+| 6 | A method that is neither standard (`GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`) nor any route's | 501 |
+| 7 | `fallbackFnOpt` is set | The fallback handler |
+| 8 | No pattern matches the path | 404 |
+| 9 | `OPTIONS` | 204 with `Allow` |
+| 10 | Any other method | 405 with `Allow` |
+
+- Routes are tried in table order; the first that matches wins.
+- Patterns match the path only, never the query. Method names are case-sensitive.
+- An absolute-form target is routed by its path (`/` if empty). Its host is not checked
+  against `Host`.
+- `Allow` lists, in table order, the method of every route whose pattern matches, then `HEAD`
+  if a `GET` route matched, then `OPTIONS`, each once. [`Start`](#ssfhttpdstart) checks that the
+  list of every route's method fits in `SSF_HTTPD_ALLOW_MAX_LEN` (128) characters.
+- `TRACE` is not standard here, so it gets 501 unless a route names it.
+- A handler must start a response before it returns (D04). Until responses are added, every
+  handler's request is answered 500 Internal Server Error.
 
 <a id="errors"></a>
 
@@ -67,6 +102,8 @@ Errors the server answers itself carry `Connection: close`, `Server` if set, a
 | 414 URI Too Long | The request line does not fit the receive buffer |
 | 431 Request Header Fields Too Large | The head does not fit the receive buffer, or has more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields |
 | 505 HTTP Version Not Supported | The major version is not 1. HTTP/1.x with x of 1 or more is answered as HTTP/1.1. |
+| 404, 405, 501, 204 | Routing; see [Routing](#routing). 204 has no body, `Content-Type` or `Content-Length`. |
+| 500 Internal Server Error | A handler returned without starting a response |
 
 | Timeout | Starts | Ends the connection when |
 |---------|--------|--------------------------|
@@ -84,15 +121,17 @@ Options are in [`ssfhttpd_opt.h`](../../_opt/ssfhttpd_opt.h).
 | `SSF_HTTPD_CONFIG_MAX_CONNS` | `6` | Connections at once, 1..64. A browser opens up to 6 to one origin, so fewer can make page loads wait. |
 | `SSF_HTTPD_CONFIG_MAX_LISTENERS` | `2` | Listening ports, 1..8 |
 | `SSF_HTTPD_CONFIG_RX_BUF_SIZE` | `2048` | Receive buffer per connection, 256..65535: holds the largest request head plus a buffered body |
-| `SSF_HTTPD_CONFIG_TX_BUF_SIZE` | `1024` | Send buffer per connection, 256..65535: holds a response head plus a copied body. 256 fits the largest error response. |
+| `SSF_HTTPD_CONFIG_TX_BUF_SIZE` | `1024` | Send buffer per connection, 512..65535: holds a response head plus a copied body. 512 fits the largest response the server makes itself. |
+| `SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS` | `4` | Most `{name}` parameters in one route pattern, 1..16 |
 | `SSF_HTTPD_CONFIG_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Most ticks between [`Task`](#ssfhttpdtask) calls while running, at least 1 |
 
 <a id="resources"></a>
 
 ## [↑](#ssfhttpd--http11-server) Resources
 
-Static RAM is about `SSF_HTTPD_CONFIG_MAX_CONNS × (RX_BUF_SIZE + TX_BUF_SIZE)` plus the copied
-options: about 18.5 KB with the defaults.
+Static RAM is about `SSF_HTTPD_CONFIG_MAX_CONNS × (RX_BUF_SIZE + TX_BUF_SIZE + 600)` plus the
+copied options, where 600 is mostly the parsed head (`SSF_HTTP_CONFIG_MAX_FIELDS` × 8 bytes):
+22.0 KB with the defaults on x86-64.
 
 <a id="api-summary"></a>
 
@@ -110,6 +149,14 @@ options: about 18.5 KB with the defaults.
 | [`void SSFHTTPDStop()`](#ssfhttpdstop) | Close every connection and listener |
 | [`bool SSFHTTPDTask(nextTimeoutInOutOpt)`](#ssfhttpdtask) | Run the server |
 | [`uint8_t SSFHTTPDConnCount()`](#ssfhttpdconncount) | Open connections |
+| [`SSFCStrIn_t SSFHTTPDGetMethod(req)`](#ssfhttpdgetmethod) | Request method |
+| [`void SSFHTTPDGetPath(req, pathOut, pathLenOut)`](#ssfhttpdgetpath) | Raw path |
+| [`bool SSFHTTPDGetQuery(req, queryOut, queryLenOut)`](#ssfhttpdgetquery) | Raw query |
+| [`bool SSFHTTPDPathParam(req, nameStr, valueStrOut, valueStrSize, valueLenOutOpt)`](#ssfhttpdpathparam) | Decoded path parameter |
+| [`bool SSFHTTPDQueryParam(req, nameStr, valueStrOut, valueStrSize, valueLenOutOpt)`](#ssfhttpdqueryparam) | Decoded query parameter |
+| [`bool SSFHTTPDFindField(req, nameStr, indexInOut, valueOut, valueLenOut)`](#ssfhttpdfindfield) | Request field |
+| [`void SSFHTTPDGetPeer(req, peerOut)`](#ssfhttpdgetpeer) | Client address |
+| [`uint8_t SSFHTTPDGetListener(req)`](#ssfhttpdgetlistener) | Listener that accepted it |
 | [`bool SSFHTTPDIsRunning()`](#ssfhttpdisrunning) | Is the server started |
 | [`void SSFHTTPDGetLocal(index, localOut)`](#ssfhttpdgetlocal) | Where a listener listens |
 
@@ -120,6 +167,7 @@ options: about 18.5 KB with the defaults.
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | `SSF_HTTPD_SERVER_NAME_MAX_LEN` | Constant | `64` — longest `serverNameOpt` |
+| `SSF_HTTPD_ALLOW_MAX_LEN` | Constant | `128` — longest `Allow` list of every route method |
 | `SSFHTTPDOpts_t` | Struct | Server options; see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDRoute_t` | Struct | One route; see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDBodyMode_t` | Enum | `SSF_HTTPD_BODY_NONE`, `_BUFFERED`, `_STREAMED` |
@@ -189,8 +237,8 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 
 | `SSFHTTPDRoute_t` field | Description |
 |-------|-------------|
-| `methodOpt` | Method token, compared exactly (`"GET"`); `NULL` for any method; not `""` |
-| `pattern` | [`SSFMatchPath`](../_codec/ssfmatch.md) pattern starting with `/`, such as `/api/led/:id` |
+| `methodOpt` | Method token, compared exactly (`"GET"`), not `"CONNECT"`; `NULL` for any method, even one not standard |
+| `pattern` | [`SSFMatchPath`](../_codec/ssfmatch.md) pattern starting with `/`, such as `/api/led/{id}`, with at most `SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS` parameters |
 | `handler` | Non-`NULL` |
 | `bodyMode` | `SSF_HTTPD_BODY_NONE`, `_BUFFERED` or `_STREAMED` |
 | `maxBodyLen` | Largest body; 0 for the receive buffer's room (`BUFFERED`) or no limit (`STREAMED`) |
@@ -321,3 +369,200 @@ The server must be running.
 |-----------|-----------|------|-------------|
 | `index` | in | `uint8_t` | Listener index, `< listenerCount` |
 | `localOut` | out | `SSFNetAddr_t *` | The address. Non-`NULL`. |
+
+---
+
+<a id="ssfhttpdgetmethod"></a>
+
+### [↑](#functions) [`SSFCStrIn_t SSFHTTPDGetMethod()`](#functions)
+
+```c
+SSFCStrIn_t SSFHTTPDGetMethod(const SSFHTTPDReq_t *req);
+```
+
+The request accessors below take the handle a handler received, and only while that handler
+runs; any other pointer is a contract violation.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The handler's request. Non-`NULL`. |
+
+**Returns:** the method, NUL-terminated, such as `"GET"`.
+
+---
+
+<a id="ssfhttpdgetpath"></a>
+
+### [↑](#functions) [`void SSFHTTPDGetPath()`](#functions)
+
+```c
+void SSFHTTPDGetPath(const SSFHTTPDReq_t *req, const char **pathOut, size_t *pathLenOut);
+```
+
+Gives the path as received: from `/` up to `?`, `#` or the end, still percent-encoded and not
+NUL-terminated. For an absolute-form target it is the part after the host, or `"/"`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The handler's request. Non-`NULL`. |
+| `pathOut` | out | `const char **` | The path. Non-`NULL`. |
+| `pathLenOut` | out | `size_t *` | Its length, at least 1. Non-`NULL`. |
+
+---
+
+<a id="ssfhttpdgetquery"></a>
+
+### [↑](#functions) [`bool SSFHTTPDGetQuery()`](#functions)
+
+```c
+bool SSFHTTPDGetQuery(const SSFHTTPDReq_t *req, const char **queryOut, size_t *queryLenOut);
+```
+
+Gives the query as received: everything after the first `?` (a `#` and what follows it are
+kept), still encoded. It is NUL-terminated.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The handler's request. Non-`NULL`. |
+| `queryOut` | out | `const char **` | The query; `""` if none. Non-`NULL`. |
+| `queryLenOut` | out | `size_t *` | Its length; 0 if none or empty. Non-`NULL`. |
+
+**Returns:** `true` if the target has a `?`, even with nothing after it.
+
+---
+
+<a id="ssfhttpdpathparam"></a>
+
+### [↑](#functions) [`bool SSFHTTPDPathParam()`](#functions)
+
+```c
+bool SSFHTTPDPathParam(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, SSFCStrOut_t valueStrOut,
+                       size_t valueStrSize, size_t *valueLenOutOpt);
+```
+
+Copies the value of the route pattern's `{nameStr}` parameter, percent-decoded (`+` is kept).
+The value is untrusted: `%2F` decodes to `/` and `..` is passed as is.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The handler's request. Non-`NULL`. |
+| `nameStr` | in | `SSFCStrIn_t` | Parameter name, as in the pattern without braces. Non-`NULL`. |
+| `valueStrOut` | out | `SSFCStrOut_t` | The value, NUL-terminated; `""` on `false`. Non-`NULL`. |
+| `valueStrSize` | in | `size_t` | Size of `valueStrOut`, at least 1 |
+| `valueLenOutOpt` | out | `size_t *` | If not `NULL`, the value's length; 0 on `false` |
+
+**Returns:** `true` if copied; `false` if the route has no such parameter (the fallback has
+none), it has a bad `%` escape or decodes to a NUL, or it does not fit with its NUL.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+/* Route { "GET", "/api/led/{id}", ... }, request GET /api/led/2 */
+SSFHTTPDReq_t *req = NULL;     /* the handler's req */
+char id[8];
+
+if ((req != NULL) && SSFHTTPDPathParam(req, "id", id, sizeof(id), NULL))
+{
+    /* id is "2" */
+}
+```
+
+---
+
+<a id="ssfhttpdqueryparam"></a>
+
+### [↑](#functions) [`bool SSFHTTPDQueryParam()`](#functions)
+
+```c
+bool SSFHTTPDQueryParam(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, SSFCStrOut_t valueStrOut,
+                        size_t valueStrSize, size_t *valueLenOutOpt);
+```
+
+Copies the value of the first query parameter named `nameStr`. The query is read as
+`application/x-www-form-urlencoded`: `name=value` pairs split by `&`, ending at `#`, with `+`
+for space and `%XX` escapes in names and values. A pair with no `=` has the value `""`. A pair
+whose name has a bad escape never matches.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The handler's request. Non-`NULL`. |
+| `nameStr` | in | `SSFCStrIn_t` | Decoded name to find, compared exactly. Non-`NULL`. |
+| `valueStrOut` | out | `SSFCStrOut_t` | The decoded value, NUL-terminated; `""` on `false`. Non-`NULL`. |
+| `valueStrSize` | in | `size_t` | Size of `valueStrOut`, at least 1 |
+| `valueLenOutOpt` | out | `size_t *` | If not `NULL`, the value's length; 0 on `false` |
+
+**Returns:** `true` if copied; `false` if there is no query or no such name, or the first
+value with that name has a bad escape, decodes to a NUL or does not fit with its NUL.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+/* Request GET /api/led?id=2&name=hall+light */
+SSFHTTPDReq_t *req = NULL;     /* the handler's req */
+char name[16];
+
+if ((req != NULL) && SSFHTTPDQueryParam(req, "name", name, sizeof(name), NULL))
+{
+    /* name is "hall light" */
+}
+```
+
+---
+
+<a id="ssfhttpdfindfield"></a>
+
+### [↑](#functions) [`bool SSFHTTPDFindField()`](#functions)
+
+```c
+bool SSFHTTPDFindField(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, uint16_t *indexInOut,
+                       const uint8_t **valueOut, size_t *valueLenOut);
+```
+
+[`SSFHTTPHdrReqFindField()`](ssfhttphdr.md#ssfhttphdrreqfindfield) on the request head: finds
+the next field named `nameStr` (case ignored), with its value trimmed of spaces and tabs.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The handler's request. Non-`NULL`. |
+| `nameStr` | in | `SSFCStrIn_t` | Field name. Non-`NULL`. |
+| `indexInOut` | in-out | `uint16_t *` | Field index to start at (0 first); set past the match. Non-`NULL`. |
+| `valueOut` | out | `const uint8_t **` | The value, not NUL-terminated. Non-`NULL`. |
+| `valueLenOut` | out | `size_t *` | Its length. Non-`NULL`. |
+
+**Returns:** `true` if found.
+
+---
+
+<a id="ssfhttpdgetpeer"></a>
+
+### [↑](#functions) [`void SSFHTTPDGetPeer()`](#functions)
+
+```c
+void SSFHTTPDGetPeer(const SSFHTTPDReq_t *req, SSFNetAddr_t *peerOut);
+```
+
+Gives the client's address, as the listener reported it.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The handler's request. Non-`NULL`. |
+| `peerOut` | out | `SSFNetAddr_t *` | Client IPv4 address and port. Non-`NULL`. |
+
+---
+
+<a id="ssfhttpdgetlistener"></a>
+
+### [↑](#functions) [`uint8_t SSFHTTPDGetListener()`](#functions)
+
+```c
+uint8_t SSFHTTPDGetListener(const SSFHTTPDReq_t *req);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The handler's request. Non-`NULL`. |
+
+**Returns:** the index in `listeners[]` of the listener that accepted the connection, such as
+0 for a plain port and 1 for an admin port.

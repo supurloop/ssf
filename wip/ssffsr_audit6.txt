@@ -13,7 +13,8 @@ Method     : Code read, then probes built out of tree (unittest/build/audit-prob
              git-ignored) from unmodified library sources: PU 1, 4 x 64 KB sectors, ASan +
              UBSan, ssffssim as the port. PROVED = reproduced. Probe: pK (R01). pA-pF, pH,
              pI, pJ re-run: all right. No library, test or doc file was changed.
-Status     : 1 finding (high), plus info items. None fixed.
+Status     : 1 finding (high), plus info items. R01 (L00, a607abe; docs L01) FIXED: all
+             findings closed (wip/ssffsr_audit6_plan.txt, 2026-12-11).
 
 Summary
 -------
@@ -26,7 +27,7 @@ Summary
   after the rollback, not for the head the rollback restores.
 
   Id   Sev     Area             Short
-  R01  high    encryption       After a rollback to an older image, Appends continue in the
+  R01  high    encryption       FIXED. After a rollback to an older image, Appends continue in the
                                 restored head at the same positions, sequence and nonce: the
                                 keystream repeats and a removed record's plaintext leaks
   I01  info    mount            Mount ids come from an unlocked global counter: two Mounts
@@ -37,7 +38,7 @@ Summary
 FINDINGS
 ===============================================================================
 
-R01. A rollback makes the next Append reuse a removed record's keystream   HIGH PROVED
+R01. A rollback makes the next Append reuse a removed record's keystream   HIGH PROVED FIXED
     Where  : ssffsr.c _SSFFSRMountScan / _SSFFSRScanHead (the head sector stays open when its
              tail reads blank: isHeadClosed false, headNonce from the head's header),
              _SSFFSRAppendBody (appends into an open head without opening a sector),

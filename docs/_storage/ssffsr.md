@@ -42,7 +42,8 @@ encryption. No heap.
   - On SPI NOR with defaults a 4 KB record takes about 12 ms typical, 50 ms max; each erase
     a call waits for adds a 64 KB block erase, about 150 ms typical, 2 s max.
 - **Records** are read back exactly as appended, oldest first; no update or delete. Each has an
-  8-byte header and a CRC-32 (16-byte tag when encrypted) and is padded to `SSF_FSR_PROGRAM_UNIT`.
+  8-byte header and a CRC-32 (a 16-byte tag and an 8-byte nonce when encrypted) and is padded to
+  `SSF_FSR_PROGRAM_UNIT`.
 - **Offsets:** each record has a 64-bit logical offset that only increases, even across Reset and
   Format. Offsets count flash bytes (overhead included), not payload. The one exception: Format
   restarts them at 0 on a volume whose counters cannot rise (crafted flash only).
@@ -240,7 +241,7 @@ bool AppLogLatest(SSFFSRVol_t *vol, uint8_t *rec, size_t recSize, size_t *lenOut
 <a id="ex-sizing"></a>
 
 **Sizing and lifetime.** A record takes `RECORD_SIZE = roundup(12 + len, P)` bytes
-(`roundup(24 + len, P)` encrypted), `P` being `SSF_FSR_PROGRAM_UNIT`; a sector holds
+(`roundup(32 + len, P)` encrypted), `P` being `SSF_FSR_PROGRAM_UNIT`; a sector holds
 `A = SSF_FSR_SECTOR_SIZE - roundup(104, P)` bytes of records (the sector header). With `N`
 sectors:
 
@@ -265,9 +266,10 @@ With `SSF_FSR_ENABLE_ENCRYPTION` `1`, a volume formatted with a key encrypts and
 every record; the choice is per volume.
 
 - **Construction:** AES-256-CTR, then a 16-byte AES-CMAC tag over the sector sequence, the
-  record's offset, the sector's nonce, the record header and the ciphertext, so a moved or
-  reordered record fails. Each sector opened gets a random 8-byte nonce in its header, part of
-  every counter block in it.
+  record's offset, the sector's nonce, the record's nonce, the record header and the
+  ciphertext, so a moved or reordered record fails. Each record gets a random 8-byte nonce,
+  stored after its tag and part of every counter block in it; each sector opened gets one in
+  its header too.
 - **Keys:** the 32-byte key goes to Format and Mount, 16 random salt bytes to Format, and
   `SSF_FSR_SEED_SIZE` random seed bytes to Mount.
   HKDF-SHA256 derives the CTR and CMAC keys and a key check value stored with the salt in each
@@ -277,16 +279,17 @@ every record; the choice is per volume.
   [`ssfprng`](../_crypto/ssfprng.md)): it keeps nonces unique when a volume is erased outside
   ssffsr and reformatted with the same key, or one key serves several volumes.
 - **Take the seed from a random source at each Mount**, fresh at every boot: it seeds the
-  volume's own `ssfprng` for the sector nonces. When the newest sectors are lost (erased by an
-  attacker, or headers decayed), their sequences come back; the new nonces keep the keystream
-  from repeating. A seed reused across boots repeats the nonces, and with them the keystream.
+  volume's own `ssfprng` for the record and sector nonces. When flash goes back to an older
+  state (an attacker restores an image, or headers decay), sequences and positions come back;
+  the new nonces keep the keystream from repeating. A seed reused across boots repeats the
+  nonces, and with them the keystream.
 - **Reads** verify the tag before decrypting into the caller's buffer; on `AUTH_FAIL` the buffer
   is zeroed.
-- **Sizes:** lengths are plaintext lengths; each record takes 12 more bytes of flash.
+- **Sizes:** lengths are plaintext lengths; each record takes 20 more bytes of flash.
 - **Not protected:** record lengths, count and timing; sector headers (window start and cursors,
   CRC only), so an attacker with flash access can make records read as `LOST` or serviced but
-  cannot forge them; rollback to an older image; removal of the newest records (records
-  appended after a rollback use new nonces, so no keystream repeats). No secure delete and no
+  cannot forge them; rollback to an older image; removal of the newest records. Records
+  appended after a rollback draw new nonces, so no keystream repeats. No secure delete and no
   key rotation (format with the new key).
 
 <!-- doccheck: include ssffsr.h -->
@@ -444,13 +447,13 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 7.4–8.9 KB | 4 B | 0.8–2.8 KB | — |
+| 7.4–9.0 KB | 4 B | 0.8–2.6 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4. The
   4 B of static RAM ties readers to their mount.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
-  Mount (776 B), then a Service that opens a sector (768 B); with it, Mount and Format deriving
-  keys (2.8 KB and 2.5 KB). With `ssffssim` as the port the measured peak is 1.1–2.8 KB.
+  Mount (784 B), then a Service that opens a sector (768 B); with it, Mount and Format deriving
+  keys (2.6 KB and 2.5 KB). With `ssffssim` as the port the measured peak is 1.1–2.6 KB.
 - `SSFFSRVol_t` is 152 bytes (264 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
   56. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
 
@@ -485,6 +488,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_FSR_SALT_SIZE` | Constant | `16`, the random salt a keyed Format takes |
 | `SSF_FSR_SEED_SIZE` | Constant | `SSF_PRNG_ENTROPY_SIZE` (16 by default), the random seed a keyed Mount takes |
 | `SSF_FSR_TAG_SIZE` | Constant | `16`, the tag stored with each encrypted record |
+| `SSF_FSR_ENC_CHECK_SIZE` | Constant | `24`, the tag and the 8-byte nonce after each encrypted record's payload |
 | `SSF_FSR_MIN_SECTORS` | Constant | `3`, the smallest volume |
 | `SSFFSROutcome_t` | Enum | Call outcome; see the table in [Notes](#notes) |
 | `SSFFSRFrom_t` | Enum | Where a reader starts: `SSF_FSR_FROM_OLDEST`, `SSF_FSR_FROM_END`, `SSF_FSR_FROM_SERVICE`, `SSF_FSR_FROM_LAST` |

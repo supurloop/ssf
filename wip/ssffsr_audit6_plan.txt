@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : L00 (COMMIT).
+Status  : L00 (a607abe), L01 + L02 (COMMIT).
 
 Decisions
 ---------
@@ -52,4 +52,15 @@ Steps
   L01  Docs: Encryption section: construction (with (a): the record nonce, 20 bytes of
        overhead); "Not protected": the rollback sentence made true; Sizes; record layout
        figures; README if the figures move. Measure flash and stack (ranges.py, stack.py).
+       DONE 2026-12-11: Records note (tag and 8-byte nonce when encrypted); sizing formula
+       roundup(32 + len, P) encrypted (was 24); Construction (record nonce in the tag and
+       every counter block; sector nonce in the tag); seed bullet (record and sector
+       nonces; image restore named); Sizes 20 more bytes (was 12); "Not protected": the
+       rollback sentence now true; Definitions gain SSF_FSR_ENC_CHECK_SIZE. Figures
+       (ranges.py and stack.py, HEAD a607abe): flash 7548 / 9187 B -> 7.4-9.0 KB (was
+       8.9); own stack unencrypted Mount 784 B, Service 768 B; encrypted Mount 2712 B,
+       Format 2544 B -> 0.8-2.6 KB (was 2.8: the head scan no longer decrypts in its own
+       frame); with ssffssim 1128 / 2712 B -> 1.1-2.6 KB; README row and note 70.
+       doccheck 24 blocks pass.
   L02  Spot check ssffsr-p1; main build and cross only when asked.
+       DONE 2026-12-11: ssffsr-p1 PASS after L00 (L01 is docs only).

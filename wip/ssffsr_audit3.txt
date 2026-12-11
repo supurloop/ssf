@@ -1,0 +1,125 @@
+SSFFSR: SECURITY AND CORRECTNESS AUDIT (THIRD)
+===============================================================================
+Audit date : 2026-12-11
+Scope      : _storage/ssffsr.c / .h and docs/_storage/ssffsr.md at a4aa8fc (branch mqtt),
+             after the second audit's fixes (wip/ssffsr_audit2_plan.txt G00-G04): no-op
+             Service, IsBoundary bound, FROM_LAST torn check in older sectors, window worked
+             out before a sector open, ReadRecord DEVICE with the reader not moved (GD04 a:
+             a failure on the next call is damage). Focus on those changes and on the
+             promise the G04 docs now make: "a read the port reports as failed is DEVICE and
+             changes nothing".
+Threat     : As the first two audits: flash contents are untrusted; a port READ that returns
+             false once and then succeeds is in scope (the docs now ask the port to retry,
+             but ssffsr's answer to a false return is what is audited).
+Method     : Read of the changed code (_SSFFSROpenWindow, _SSFFSRWalkWindow, Mount,
+             _SSFFSRScanHead, _SSFFSRFindLastData, _SSFFSRReadRecordBody and its helpers,
+             SSFFSRService, _SSFFSRIsBoundary), then probes built out of tree
+             (unittest/build/audit-probe/, git-ignored) from unmodified library sources: PU 1,
+             4 x 64 KB sectors, ASan + UBSan, ssffssim as the port. PROVED = reproduced.
+             Probes: pE (R02), pF (R01). No library, test or doc file was changed.
+Status     : 2 findings (1 medium, 1 low), plus info items. None fixed.
+
+Summary
+-------
+  The G00-G03 fixes hold: pA-pD now pass. Two places still take a read that failed as
+  damage. Mount's head scan treats one as a tear: the newest records hide, cursors from service
+  records are dropped and then written into the next sector header, and the head sector is
+  given up. And ReadRecord's "second failure is damage" rule covers the whole next call,
+  not the read that failed, so a second transient fault elsewhere skips intact records.
+
+  Id   Sev     Area             Short
+  R01  medium  mount            A failed record read in the head scan (or the FROM_LAST walk)
+                                is a tear, not DEVICE: records after it hidden until a sector
+                                opens, service cursors roll back for good, a sector given up
+  R02  low     reader           After a DEVICE, any read that fails in the next call is
+                                damage, even another read: two transient faults skip a sector
+  I01  info    sector open      A window that grows is not checked against flash: a header
+                                that decayed since Mount stays in RAM's window
+  I02  info    doc              ssffsr.md "Failed reads" says Mount fails on a failed read;
+                                true only for sector headers until R01 is fixed
+  I03  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+R01. Mount takes a failed record read in the head as a tear            MEDIUM PROVED
+    Where  : ssffsr.c _SSFFSRScanHead (a record header read that fails ends the walk as
+             torn; _SSFFSRIsRecordGood false on a failed read: S29 tear), _SSFFSRFindLastData
+             (a failed read ends the walk or makes the last record "torn"), Mount (cursors
+             clamped to the shortened end)
+    Defect : The head scan cannot tell a read that failed from content that is torn or
+             damaged. Mount returns OK with the head torn and closed at the failure point.
+             Since audit 2 R01/R02 every other read failure is DEVICE with nothing changed,
+             and ssffsr.md now says Mount fails on one.
+    Effect : For that mount:
+               - records after the failure point are invisible (END before them) until a
+                 sector opens;
+               - service records after it are not applied, so cursors fall back;
+               - FROM_LAST points older;
+               - the head is closed: the next Append or Service opens a sector, which gives
+                 up the rest of the head and drops the oldest sector one sector early (history
+                 lost, LOST for an uploader that was behind);
+               - the new sector header carries the fallen-back cursors (S33), so they persist:
+                 serviced records are delivered again after every later Mount.
+             Nothing intact is deleted (the old head stays readable to its full end), but
+             a one-off glitch at boot costs history and duplicates.
+    Case   : pF. Head r1..r4, consumer 0 serviced through r3 (cursor 336). Mount with one
+             failed read of r2's header: OK, end 112, torn and closed, cursor 0. Append opens
+             sector 1. Clean remount: cursor 0, 5 unserviced records (r1-r3 delivered again).
+    Fix    : Mount returns DEVICE (nothing changes; mount again) when a port read fails in
+             _SSFFSRScanHead (record headers, service record payloads, the S29 check) or in
+             _SSFFSRFindLastData; content that reads but fails stays a tear or damage as now.
+             Needs _SSFFSRIsRecordGood to say "read failed" apart from "check failed".
+
+R02. The retry rule covers the whole next call, not the read that failed  LOW PROVED
+    Where  : ssffsr.c _SSFFSRReadRecordBody (isRetry from reader->isReadFailed applies to every
+             read in the call), _SSFFSRReaderSkipSector (isFailSkipped)
+    Defect : GD04 a was meant as "the same read fails again". The flag only says "the last
+             call gave DEVICE", so in the retry call every failing read is damage: a sector
+             search that failed, then a record header that fails, or a header then a payload.
+    Effect : Two transient faults in a row at different reads on one reader skip the rest
+             of a sector (or of the head, or one record), records that are intact. Needs two
+             faults back to back, so rarer than audit 2 R02, with the same kind of loss.
+    Case   : pE. 587 records. 1. A's header read fails once: DEVICE, Tell 0; on the retry the
+             first record header read fails once: CORRUPT, Tell 65408 (the head): 3 of 587
+             delivered. 2. A head record's header read fails once: DEVICE; on the retry its
+             payload read fails once: CORRUPT, that record skipped.
+    Fix    : The reader keeps the flash offset of the read that failed (a uint32_t: the struct
+             has the 4 bytes of padding, it stays 56 B on 64-bit) and a failure is damage only
+             when it is that same offset again; any other failure is DEVICE again. Doc: "if
+             the same read fails again on the next call".
+
+===============================================================================
+INFO
+===============================================================================
+
+I01. A growing window is not checked against flash
+    _SSFFSROpenWindow adds the new sector to RAM's window without reading anything (by
+    design, GD01 a). If the old head's header decayed after Mount, a fresh Mount would stop
+    there (window 1); RAM keeps the older sectors. Readers that go back find the bad header in
+    _SSFFSRFindSector and get CORRUPT and move to the sector after it, where a fresh Mount
+    would have given LOST: the same records are reached. Only Stat and the outcome differ.
+    No change proposed.
+
+I02. The "Failed reads" doc note promises more than Mount does
+    "Mount fails, a sector open writes nothing, and ReadRecord leaves the reader where it
+    was". Mount fails only for sector header reads (head search, window walk). Fixed with
+    R01; otherwise the note should say record reads at Mount count as a tear.
+
+I03. Looked at, nothing found
+    - _SSFFSROpenWindow: Reset past the head, growth, the full window (n = 3 included: the
+      next-oldest is the head, read and accepted), the decode fallback walk (capped at n - 2),
+      read failures before any erase or program; the window is set only after the header
+      program, so a failed erase or program leaves RAM's window as it was.
+    - Mount: a failed window walk read is DEVICE; IsLostAfter (S37) on a failed read only
+      skips a sequence (harmless).
+    - ReadRecord: DEVICE never moves the reader or leaves partial payload in bufOut; any
+      other outcome clears the flag; two DEVICE in a row from one reader are not possible;
+      LOST and END return before any read; BUF_TOO_SMALL reads no payload.
+    - SSFFSRService: the no-op shortcut is under the lock and writes nothing; IsBoundary's
+      sector bound holds for every real boundary (a reader's Tell after a sector's last
+      record ends the walk before the check).
+    - _SSFFSRFindLastData: the tag of an older sector's record is checked with that sector's
+      sequence, nonce and start.
+    - The first two audits' probes pA-pD: all now give the correct result.

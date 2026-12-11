@@ -1,0 +1,42 @@
+SSFFSR THIRD AUDIT FIX PLAN
+===============================================================================
+Date    : 2026-12-11
+Source  : wip/ssffsr_audit3.txt (commit a4aa8fc): R01, R02, I01..I03.
+Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffsr_ut.c that
+          fails on the current code, then the fix, then a spot check with the ssffsr-p1
+          binary (ssffsr unit test only, PU 1). Main build (PU 16) and full suites only
+          when asked. ssffsr never shipped: format changes need no compat or migration,
+          SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
+          in place. Decisions are asked one at a time.
+Status  : Not started.
+
+Decisions
+---------
+  None open. Both fixes follow decisions already made: a read that failed is DEVICE with
+  nothing changed (audit 2 GD01 a, GD02 c), and only the same read failing again on the next
+  call is damage (audit 2 GD04 a, as it was meant). A new decision is asked if a step finds
+  one.
+
+Steps
+-----
+  H00  R02: SSFFSRReader_t keeps the flash offset of the read that failed (uint32_t
+       readFailAt, in the struct's padding: 56 B on 64-bit) with isReadFailed. In the next
+       call a failed read is damage only at that offset; any other failed read is DEVICE
+       again (and records its own offset). _SSFFSRReaderSkipSector damage mode applies only
+       to the header read at that offset. Test: pE as a unit test (plain and encrypted):
+       a sector search fault then a record header fault; a record header fault then a
+       payload fault: each DEVICE, DEVICE, then OK and every record read; the existing
+       "never reads back" cases still DEVICE then CORRUPT.
+  H01  R01: Mount returns DEVICE (vol zeroed, nothing written) when a port read fails in
+       _SSFFSRScanHead (record headers, service record payloads, the S29 check) or in
+       _SSFFSRFindLastData (sector headers, record headers, the torn check).
+       _SSFFSRIsRecordGood reports a failed read apart from a failed check. Content that
+       reads but fails stays a tear or damage as now. Test: pF as a unit test (a one-shot
+       fault on a head record header, a service record payload, the last record's check,
+       and a FindLastData read: Mount DEVICE, then a clean Mount with end, cursor and
+       FROM_LAST as with no fault); the existing unreadable-at-Mount tests move to DEVICE
+       where they model a failed read, or to bit damage where they model a tear.
+  H02  Docs: the "Failed reads" note (I02) and Mount's Returns (DEVICE: any read failed);
+       ReadRecord text ("the same read fails again"); figures (ranges.py, stack.py) if the
+       code grew.
+  H03  Spot check ssffsr-p1; main build and cross only when asked.

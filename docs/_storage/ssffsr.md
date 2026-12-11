@@ -3,8 +3,9 @@
 [SSF](../../README.md) | [Storage](../../_storage/README.md)
 
 Power-fail-safe record log for SPI NOR or MCU flash: atomic, durable appends of 1 to
-`SSF_FSR_MAX_RECORD` bytes in a ring with even wear, readers from the oldest record, the end or a
-consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC encryption. No heap.
+`SSF_FSR_MAX_RECORD` bytes in a ring with even wear, readers from the oldest record, the end, the
+newest record or a consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC
+encryption. No heap.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Usage](#usage) | [Encryption](#encryption) | [Porting](#porting) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -46,7 +47,8 @@ consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC encryptio
   Format. Offsets count flash bytes (overhead included), not payload. The one exception: Format
   restarts them at 0 on a volume whose counters cannot rise (crafted flash only).
 - **Readers** are caller-owned positions, not registered with the volume: any number, no deinit.
-  A reader is valid only for the mount it was initialized on.
+  A reader is valid only for the mount it was initialized on. `SSF_FSR_FROM_LAST` starts one at
+  the newest record, so the latest value is one read after boot ([example](#ex-latest)).
 - **Service cursors:** each of `SSF_FSR_MAX_CONSUMERS` consumers has a persistent cursor; records
   before it are serviced. Reading services nothing: call `SSFFSRService()` with the reader's
   `SSFFSRTell()` once the records are handled. A cut in between delivers them again (at least
@@ -58,6 +60,8 @@ consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC encryptio
   The erase-ahead a call started may still be running: Unmount does not wait for it, and the
   next open erases a spare that a cut left unfinished.
 - **Mount only reads**, so a reboot loop cannot wear the flash. Damaged records never fail Mount.
+  It walks the record headers of the newest sector, and of older ones only when the newest holds
+  no data record (only service records): back to the sector with the newest data record.
 - **Bit decay** is never returned as data. A flip in a record reads as `CORRUPT` (`AUTH_FAIL`
   encrypted); in a record header, the rest of that sector reads as one `CORRUPT`; in a sector
   header in the window, that sector and older ones become `LOST`; in the newest sector header,
@@ -202,6 +206,23 @@ void AppLogDump(SSFFSRVol_t *vol)
         { AppPrintRecord(rec, len); }
         else if (outcome == SSF_FSR_OUTCOME_END) break;
     }
+}
+```
+
+<a id="ex-latest"></a>
+
+**Read the newest record (the latest setting or sample after boot):**
+
+<!-- doccheck: include ssffsr.h -->
+```c
+/* True with the newest record in rec. A newest record that fails its check reads CORRUPT */
+/* (AUTH_FAIL encrypted): the older ones stay readable from SSF_FSR_FROM_OLDEST.          */
+bool AppLogLatest(SSFFSRVol_t *vol, uint8_t *rec, size_t recSize, size_t *lenOut)
+{
+    SSFFSRReader_t reader;
+
+    SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_LAST, 0);
+    return SSFFSRReadRecord(vol, &reader, rec, recSize, lenOut, NULL);
 }
 ```
 
@@ -411,14 +432,14 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 6.2–7.6 KB | 4 B | 0.6–2.8 KB | — |
+| 6.6–8.0 KB | 4 B | 0.6–2.8 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4. The
   4 B of static RAM ties readers to their mount.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is a
   Service that opens a sector (648 B); with it, Mount and Format deriving keys (2.8 KB and
   2.5 KB). With `ssffssim` as the port the measured peak is 1.0–2.8 KB.
-- `SSFFSRVol_t` is 144 bytes (256 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
+- `SSFFSRVol_t` is 152 bytes (264 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
   56. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
 
 <a id="api-summary"></a>
@@ -454,7 +475,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_FSR_TAG_SIZE` | Constant | `16`, the tag stored with each encrypted record |
 | `SSF_FSR_MIN_SECTORS` | Constant | `3`, the smallest volume |
 | `SSFFSROutcome_t` | Enum | Call outcome; see the table in [Notes](#notes) |
-| `SSFFSRFrom_t` | Enum | Where a reader starts: `SSF_FSR_FROM_OLDEST`, `SSF_FSR_FROM_END`, `SSF_FSR_FROM_SERVICE` |
+| `SSFFSRFrom_t` | Enum | Where a reader starts: `SSF_FSR_FROM_OLDEST`, `SSF_FSR_FROM_END`, `SSF_FSR_FROM_SERVICE`, `SSF_FSR_FROM_LAST` |
 | `SSFFSRStat_t` | Struct | Window and free space from `SSFFSRStat()` |
 | `SSFFSRVol_t` | Struct | A mounted volume; caller-owned, fields private |
 | `SSFFSRReader_t` | Struct | A reader; caller-owned, fields private, no deinit |
@@ -666,13 +687,17 @@ void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t fro
                       uint8_t consumer);
 ```
 
-Starts or restarts `*reader`. Reads no flash.
+Starts or restarts `*reader`. Reads no flash. With `_LAST` the next read returns the newest data
+record (`END` if none is left): its offset is found at Mount and kept by every Append. A newest
+record that fails its check reads `CORRUPT` (`AUTH_FAIL` encrypted) and the reader moves on to
+`END`; one after a damaged record header in an older sector is unreachable, so the newest before
+it counts.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSRVol_t *` | Mounted volume |
 | `reader` | out | `SSFFSRReader_t *` | Reader. Non-`NULL`. |
-| `from` | in | `SSFFSRFrom_t` | `SSF_FSR_FROM_OLDEST`, `_END` (only later records) or `_SERVICE` (oldest unserviced) |
+| `from` | in | `SSFFSRFrom_t` | `SSF_FSR_FROM_OLDEST`, `_END` (only later records), `_SERVICE` (oldest unserviced) or `_LAST` (newest record) |
 | `consumer` | in | `uint8_t` | With `_SERVICE`, 0 to `SSF_FSR_MAX_CONSUMERS - 1`; else ignored |
 
 **Returns:** nothing.

@@ -12,8 +12,8 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. No on-flash format change (SSF_FSR_FORMAT_VERSION stays 1). Step
           numbers never change; done steps are marked in place. Decisions are asked one at
           a time, when their step comes up.
-Status  : L01 (99b79cf), L02 (59c0076), L03 (d364215), L04 (849b9e9), L05 (ede8916);
-          L06 (COMMIT).
+Status  : L01 (99b79cf), L02 (59c0076), L03 (d364215), L04 (849b9e9), L05 (ede8916),
+          L06 (113c2cf), L07 and L08 (COMMIT). All steps complete.
 
 Background (current code)
 -------------------------
@@ -82,6 +82,7 @@ Decisions (asked one at a time)
   LD03  Expose the newest record's offset in SSFFSRStat_t (lastOffset field)?
         (a) No: FROM_LAST is enough.
         (b) Yes: lets an app compare with SSFFSRTell() without a reader.
+        DECIDED 2026-12-11: (a).
   LD04  Newest data record whose header decodes but whose check fails (decay in the
         middle of the head; only the last record's check is tested at Mount).
         (a) FROM_LAST points at it; ReadRecord returns CORRUPT / AUTH_FAIL then END.
@@ -158,4 +159,17 @@ Steps
   L07  Docs: docs/_storage/ssffsr.md SSFFSRFrom_t row (line ~457), ReaderInit param
        table (line ~675), a FROM_LAST usage example, Mount cost note per LD01; LD03 Stat
        field if chosen.
+       DONE 2026-12-11: ssffsr.md intro, Readers note (with a link to the example), Mount
+       note (older sectors walked only when the newest holds no data record), example
+       AppLogLatest (#ex-latest), SSFFSRFrom_t row, ReaderInit text (LD02, LD04) and from
+       row; LD03 (a): no Stat field. Resources re-measured with tools/stack-usage/ranges.py
+       --only min,max: before (61eef64) flash 6308-7817 B, stack 1056-2832 B; after (HEAD
+       113c2cf) 6708-8221 B, 1056-2856 B. Flash 6.2-7.6 KB -> 6.6-8.0 KB in ssffsr.md and
+       README.md; stack unchanged after rounding. SSFFSRVol_t 144/256 -> 152/264 B
+       (checked with _Static_assert on Cortex-M4); reader still 56 B. doccheck: 24
+       compiled, pass.
   L08  Spot check ssffsr-p1; full suite and cross only when asked.
+       DONE 2026-12-11: ssffsr-p1 PASS at every step. Asked for: main build (PU 16, 4 KB)
+       full suite, exit 0, 77 PASSED, no build warnings (mqttc broker round trips skipped:
+       no network); cross --ssffsr mipsel, PU 16 / 4 KB and PU 1 / 64 KB PASS, no
+       warnings.

@@ -55,6 +55,10 @@ void SSFPRNGUnitTest(void)
     SSF_ASSERT_TEST(SSFPRNGInitContext(&context, entropy, 0));
 
     SSF_ASSERT_TEST(SSFPRNGDeInitContext(NULL));
+    /* ReInit needs a seeded context: it mixes the old key in */
+    memset(&context, 0, sizeof(context));
+    SSF_ASSERT_TEST(SSFPRNGReInitContext(&context, entropy, sizeof(entropy)));
+    SSF_ASSERT_TEST(SSFPRNGReInitContext(NULL, entropy, sizeof(entropy)));
     memset(&context, 0, sizeof(context));
     SSF_ASSERT_TEST(SSFPRNGDeInitContext(&context));
 
@@ -185,6 +189,10 @@ void SSFPRNGUnitTest(void)
             0x86u, 0x9Cu, 0xE1u, 0xC4u, 0xDCu, 0xB5u, 0x47u, 0x8Du,
             0xD8u, 0x31u, 0xDBu, 0x73u, 0xC7u, 0xB2u, 0xF2u, 0x0Du
         };
+        static const uint8_t reseedKnown[SSF_PRNG_RANDOM_MAX_SIZE] = {
+            0xE9u, 0xCCu, 0x57u, 0xD0u, 0x38u, 0x61u, 0xD6u, 0x6Eu,
+            0xD7u, 0x22u, 0x6Eu, 0x03u, 0xE4u, 0x3Cu, 0x79u, 0x5Fu
+        };
 #else
         static const uint32_t expectBits = 128u;
         static const uint8_t out1Known[SSF_PRNG_RANDOM_MAX_SIZE] = {
@@ -194,6 +202,10 @@ void SSFPRNGUnitTest(void)
         static const uint8_t out2Known[SSF_PRNG_RANDOM_MAX_SIZE] = {
             0xB6u, 0xD3u, 0x90u, 0x3Fu, 0xA2u, 0xA8u, 0x7Au, 0x2Du,
             0x49u, 0x75u, 0x8Cu, 0x7Fu, 0xACu, 0x67u, 0x91u, 0xF7u
+        };
+        static const uint8_t reseedKnown[SSF_PRNG_RANDOM_MAX_SIZE] = {
+            0x6Eu, 0x72u, 0xBDu, 0x89u, 0xC5u, 0xE4u, 0x13u, 0x0Bu,
+            0x0Au, 0xFBu, 0x0Cu, 0x03u, 0xCEu, 0x7Du, 0x51u, 0x0Bu
         };
 #endif
         SSFPRNGContext_t ctx;
@@ -217,10 +229,15 @@ void SSFPRNGUnitTest(void)
         SSF_ASSERT(memcmp(knownRandom, out2Known, sizeof(knownRandom)) == 0);
         SSF_ASSERT(ctx.count == 2u);
 
-        /* ReInit on a used context resets the counter and restarts the documented stream. */
+        /* HASH-06: ReInit mixes: key_i = AES_key(BE count || 0x03 + i || 0) XOR seed_i, count */
+        /* 0 (reseedKnown: Python cryptography AES as oracle, model checked on out1/out2). */
         SSFPRNGReInitContext(&ctx, otherSeed, sizeof(otherSeed));
         SSF_ASSERT(ctx.count == 0u);
-        SSFPRNGReInitContext(&ctx, entropyKnown, sizeof(entropyKnown));
+        SSFPRNGGetRandom(&ctx, knownRandom, sizeof(knownRandom));
+        SSF_ASSERT(memcmp(knownRandom, reseedKnown, sizeof(knownRandom)) == 0);
+
+        /* Init still replaces the state: the documented stream restarts. */
+        SSFPRNGInitContext(&ctx, entropyKnown, sizeof(entropyKnown));
         SSFPRNGGetRandom(&ctx, knownRandom, sizeof(knownRandom));
         SSF_ASSERT(memcmp(knownRandom, out1Known, sizeof(knownRandom)) == 0);
 

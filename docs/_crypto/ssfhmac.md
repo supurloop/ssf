@@ -30,7 +30,7 @@ One-shot and incremental interfaces; the hash is chosen at run time.
 - **`keyLen == 0` traps**, since an empty key is almost always a bug. For the RFC 2104
   empty-key MAC, pass `hashSize` zero bytes; the result is identical.
 - **Context lifecycle:** zero it before the first `Begin` (`SSFHMACContext_t ctx = {0};`).
-  After `End`, the context holds secret state and only `DeInit` is valid; call it before
+  `End` wipes the key-derived state, but only `DeInit` is valid afterwards; call it before
   reusing or discarding the storage.
 - Prefer SHA-256 or stronger; SHA-1 is for legacy interop. Use HMAC-SHA3 where a protocol
   names it (KMAC is not provided).
@@ -180,7 +180,8 @@ void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macSize);
 ```
 
 `Begin` once, `Update` zero or more times, `End` once. Same result as [`SSFHMAC()`](#ssfhmac).
-`End` does not wipe the context; see [`SSFHMACDeInit()`](#ssfhmacdeinit).
+`End` wipes the key-derived state but leaves the context marked in use; see
+[`SSFHMACDeInit()`](#ssfhmacdeinit).
 
 **`SSFHMACBegin()` parameters:**
 

@@ -2,9 +2,9 @@
 
 [SSF](../../README.md) | [Cryptography](../../_crypto/README.md)
 
-Deterministic AES-based PRNG in a NIST SP 800-90A CTR_DRBG style, with a 128- or 256-bit seed.
-Each call re-keys after output, so a later compromise of the context cannot recover earlier output
-(backtracking resistance).
+Fast-key-erasure AES generator with a 128- or 256-bit seed. It is not an SP 800-90A DRBG: the
+seed must be full entropy, as there is no derivation function. Each call re-keys after output, so
+a later compromise of the context cannot recover earlier output (backtracking resistance).
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -25,10 +25,10 @@ Each call re-keys after output, so a later compromise of the context cannot reco
 - **Not timing-safe.** [`ssfaes`](ssfaes.md) is not constant time and its key is the PRNG state:
   an attacker who recovers it by timing predicts all later output. Do not use where execution time
   can be measured precisely.
-- **Re-seeding replaces the state; it does not mix** (unlike an SP 800-90A reseed).
-  [`SSFPRNGReInitContext()`](#ssfprngreinitcontext) makes the new entropy the key and restarts the
-  counter, so check the entropy source's health before reseeding. Reseed when fresh entropy is
-  available or the 64-bit counter nears its end.
+- **Re-seeding mixes.** [`SSFPRNGReInitContext()`](#ssfprngreinitcontext) keys from both the old
+  key and the new entropy, so output stays unpredictable if either is secret; it restarts the
+  counter. [`SSFPRNGInitContext()`](#ssfprnginitcontext) instead replaces the state. Reseed when
+  fresh entropy is available or the 64-bit counter nears its end.
 - Each call encrypts the counter (big-endian 64 bits, zero-padded) under the key, returns the
   first `randomSize` bytes, then replaces the key with one AES block per 16 key bytes under the
   old key (separator byte `0x01`, then `0x02`, in place of the first padding byte), and advances
@@ -71,7 +71,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | Function | Description |
 |----------|-------------|
 | [`void SSFPRNGInitContext(context, entropy, entropyLen)`](#ssfprnginitcontext) | Seed a context |
-| [`void SSFPRNGReInitContext(context, entropy, entropyLen)`](#ssfprngreinitcontext) | Re-seed a context (alias of Init) |
+| [`void SSFPRNGReInitContext(context, entropy, entropyLen)`](#ssfprngreinitcontext) | Re-seed a context, mixing in the old key |
 | [`void SSFPRNGDeInitContext(context)`](#ssfprngdeinitcontext) | Wipe a context |
 | [`void SSFPRNGGetRandom(context, randomOut, randomSize)`](#ssfprnggetrandom) | Get 1–16 random bytes |
 
@@ -96,7 +96,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 void SSFPRNGInitContext(SSFPRNGContext_t *context, const uint8_t *entropy, size_t entropyLen);
 ```
 
-Makes `entropy` the AES key and sets the counter to zero. May be called again to re-seed.
+Makes `entropy` the AES key and sets the counter to zero. Called again, it discards the old
+state; to keep it, use [`SSFPRNGReInitContext()`](#ssfprngreinitcontext).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -124,15 +125,16 @@ SSFPRNGInitContext(&ctx, entropy, sizeof(entropy));
 ### [↑](#functions) [`void SSFPRNGReInitContext()`](#functions)
 
 ```c
-#define SSFPRNGReInitContext SSFPRNGInitContext
+void SSFPRNGReInitContext(SSFPRNGContext_t *context, const uint8_t *entropy, size_t entropyLen);
 ```
 
-Alias of [`SSFPRNGInitContext()`](#ssfprnginitcontext), for re-seed call sites. The old state is
-discarded, not mixed in.
+Re-seeds an initialized context: each 16-byte key block becomes AES under the old key of
+(big-endian counter, separator `0x03` then `0x04`, zeros) XOR the matching block of `entropy`.
+The counter restarts at zero.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `context` | in-out | `SSFPRNGContext_t *` | Context. Non-`NULL`. |
+| `context` | in-out | `SSFPRNGContext_t *` | Initialized context. Non-`NULL`. |
 | `entropy` | in | `const uint8_t *` | Fresh seed. Non-`NULL`. |
 | `entropyLen` | in | `size_t` | Must equal [`SSF_PRNG_ENTROPY_SIZE`](#ssf-prng-entropy-size) |
 

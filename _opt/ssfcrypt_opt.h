@@ -8,9 +8,10 @@
 extern "C" {
 #endif
 
-#define SSF_CRYPT_PROFILE_MIN_MEMORY  (0u)
-#define SSF_CRYPT_PROFILE_CUSTOM      (1u)
-#define SSF_CRYPT_PROFILE_MAX_PERF    (2u)
+/* Numbered from 1: a misspelled name evaluates to 0 in #if and so hits the #error below */
+#define SSF_CRYPT_PROFILE_MIN_MEMORY  (1u)
+#define SSF_CRYPT_PROFILE_CUSTOM      (2u)
+#define SSF_CRYPT_PROFILE_MAX_PERF    (3u)
 
 #ifndef SSF_CRYPT_CONFIG_PROFILE
 #define SSF_CRYPT_CONFIG_PROFILE  SSF_CRYPT_PROFILE_CUSTOM

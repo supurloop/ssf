@@ -260,7 +260,7 @@ void SSFHMACBegin(SSFHMACContext_t *ctx, SSFHMACHash_t hash, const uint8_t *key,
     _SSFHMACHashBegin(ctx);
     _SSFHMACHashUpdate(ctx, iKeyPad, blockSize);
 
-    /* Zeroize key-derived stack state. oKeyPad lives in ctx until SSFHMACDeInit. */
+    /* Zeroize key-derived stack state. oKeyPad lives in ctx until SSFHMACEnd. */
     SSFCryptSecureZero(keyPrime, sizeof(keyPrime));
     SSFCryptSecureZero(iKeyPad, sizeof(iKeyPad));
 
@@ -310,8 +310,9 @@ void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macSize)
     /* Step 7: Finalize the outer hash */
     _SSFHMACHashEnd(ctx, macOut, macSize);
 
-    /* innerHash is derived from the key -- clear before going out of scope. */
+    /* innerHash and oKeyPad are derived from the key: clear them now, not at DeInit (HASH-05) */
     SSFCryptSecureZero(innerHash, sizeof(innerHash));
+    SSFCryptSecureZero(ctx->oKeyPad, sizeof(ctx->oKeyPad));
 }
 
 /* --------------------------------------------------------------------------------------------- */

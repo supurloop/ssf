@@ -14,6 +14,10 @@ extern "C" {
 #define SSF_HMAC_CONFIG_ENABLE_SHA3 (0u)
 #endif
 
+#if (SSF_HMAC_CONFIG_ENABLE_SHA3 != 0u) && (SSF_HMAC_CONFIG_ENABLE_SHA3 != 1u)
+#error SSF_HMAC_CONFIG_ENABLE_SHA3 must be 0 or 1
+#endif
+
 #ifdef __cplusplus
 }
 #endif

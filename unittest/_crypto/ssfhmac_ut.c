@@ -711,6 +711,16 @@ void SSFHMACUnitTest(void)
         SSFHMACUpdate(&ctx, (const uint8_t *)"There", 5);
         SSFHMACEnd(&ctx, mac, 32u);
         SSF_ASSERT(memcmp(mac, expected, 32) == 0);
+
+        /* HASH-05: End wipes oKeyPad (equivalent to the key) without waiting for DeInit */
+        {
+            size_t k;
+            uint8_t any = 0u;
+
+            for (k = 0u; k < sizeof(ctx.oKeyPad); k++) any |= ctx.oKeyPad[k];
+            SSF_ASSERT(any == 0u);
+        }
+        SSFHMACDeInit(&ctx);
     }
 
     /* ---- Empty message ---- */

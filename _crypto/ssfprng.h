@@ -68,7 +68,7 @@ typedef struct
 /* External Interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFPRNGInitContext(SSFPRNGContext_t *context, const uint8_t *entropy, size_t entropyLen);
-#define SSFPRNGReInitContext SSFPRNGInitContext
+void SSFPRNGReInitContext(SSFPRNGContext_t *context, const uint8_t *entropy, size_t entropyLen);
 void SSFPRNGDeInitContext(SSFPRNGContext_t *context);
 void SSFPRNGGetRandom(SSFPRNGContext_t *context, uint8_t *randomOut, size_t randomSize);
 

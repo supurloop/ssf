@@ -49,7 +49,7 @@
 /* ssfhmac.c/h             - HMAC keyed-hash message authentication.                             */
 /* ssfmlkem.c/h            - ML-KEM post-quantum key encapsulation.                              */
 /* ssfpoly1305.c/h         - Poly1305 message authentication.                                    */
-/* ssfprng.c/h             - Cryptographically secure PRNG.                                      */
+/* ssfprng.c/h             - Fast-key-erasure AES PRNG (not an SP 800-90A DRBG).                 */
 /* ssfrsa.c/h              - RSA digital signature and key generation.                           */
 /* ssfsha1.c/h             - SHA-1 hash.                                                         */
 /* ssfsha2.c/h             - SHA-2 hash.                                                         */

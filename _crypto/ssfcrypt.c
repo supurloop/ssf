@@ -58,8 +58,10 @@ bool SSFCryptCTMemEq(const void *a, const void *b, size_t n)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Securely zeroizes n bytes at p, defeating dead-store elimination via volatile writes.         */
+/* Securely zeroizes n bytes at p, defeating dead-store elimination via volatile writes. Never   */
+/* inlined: its word stores alias any object type, which only an opaque call makes safe (LTO).  */
 /* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
 void SSFCryptSecureZero(void *bufOut, size_t bufSize)
 {
     volatile uint8_t *v;

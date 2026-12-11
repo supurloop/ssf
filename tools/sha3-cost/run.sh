@@ -54,7 +54,7 @@ acc=${ARM_CC:-arm-none-eabi-gcc}; qemu=${QEMU:-qemu-arm}; hcc=${CC:-gcc}; jobs=$
 # Config headers that shadow the tree's: unit tests off, the form taken from -DFASTSEL, every
 # ML-KEM set on.
 mkdir -p "$B/inc"
-sed 's/^\(#define SSF_CONFIG_[A-Z0-9_]*_UNIT_TEST  *\)(1u)/\1(0u)/' "$R/ssfport.h" > "$B/inc/ssfport.h"
+sed 's/^\(#define SSF_CONFIG_ENABLE_UNIT_TESTS  *\)(1u)/\1(0u)/' "$R/ssfport.h" > "$B/inc/ssfport.h"
 sed 's/^\(#define SSF_SHA3_CONFIG_FAST_PERMUTATION  *\)([01]u)/\1(FASTSEL)/' \
     "$R/_opt/ssfsha3_opt.h" > "$B/inc/ssfsha3_opt.h"
 sed 's/^\(#define SSF_MLKEM_CONFIG_ENABLE_[0-9]*  *\)([01]u)/\1(1u)/' \
@@ -152,7 +152,8 @@ SLHSETS="0:sha2-128s 1:sha2-128f 2:sha2-192s 3:sha2-192f 4:sha2-256s 5:sha2-256f
 # find: the host program with the unit-test seams of ssfmldsa on; its lines in $B/mldsa.txt
 find_msgs() {
     mkdir -p "$B/inc_ut"
-    sed 's/^\(#define SSF_CONFIG_MLDSA_UNIT_TEST  *\)(0u)/\1(1u)/' "$B/inc/ssfport.h" \
+    sed 's/^\(#define SSF_CONFIG_MLDSA_UNIT_TEST  *\)(SSF_CONFIG_ENABLE_UNIT_TESTS)/\1(1u)/' \
+        "$B/inc/ssfport.h" \
         > "$B/inc_ut/ssfport.h"
     "$hcc" -O2 $DEF -DFASTSEL=1u $DSAALL -DFIND -I"$B/inc_ut" $INC "$T/x86_mldsa.c" \
         "$R/_crypto/ssfmldsa.c" "$R/_crypto/ssfsha3.c" "$R/_crypto/ssfcrypt.c" "$R/ssfport.c" \

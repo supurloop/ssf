@@ -32,7 +32,9 @@ None.
   endian; set `SSF_CONFIG_LITTLE_ENDIAN` to `0` in the option file on such a big-endian target.
 - `SSF_CONFIG_ENABLE_THREAD_SUPPORT` lets ssfsm events and ssfcfg calls come from several
   contexts; it needs the [mutex macros](#ssf-mutex-declaration).
-- Set every `SSF_CONFIG_*_UNIT_TEST` to `0` in production builds.
+- Set `SSF_CONFIG_ENABLE_UNIT_TESTS` to `0` in production builds. It is the default for every
+  `SSF_CONFIG_*_UNIT_TEST`, `SSF_CONFIG_HAVE_OPENSSL` and `SSF_CONFIG_MQTTC_UNIT_TEST_BROKER`;
+  a module's own setting still overrides it.
 - `SSF_NOINLINE` gives a function its own frame (stack-scrub and side-channel helpers).
 - `SSF_OPTIMIZER_BARRIER(p)` makes the compiler materialize `p` and fences memory, so scrub
   helpers are not elided; `volatile` alone is not enough on MSVC.
@@ -58,8 +60,8 @@ includes first.
 | `SSF_CONFIG_BYTE_ORDER_MACROS` | `1` (`0` on Apple) | `1`: `ssfport.h` defines `htons`/`htonl`/`htonll`. `0`: include the platform header. |
 | `SSF_CONFIG_LITTLE_ENDIAN` | detected | Used only when the macros are defined here |
 | `SSF_CONFIG_ENABLE_THREAD_SUPPORT` | `1` | `1` compiles in and requires the `SSF_MUTEX_*` macros |
-| `SSF_CONFIG_HAVE_OPENSSL` | `1` | `1` cross-checks against linked libcrypto in the unit tests; cross builds pass `0` |
-| `SSF_CONFIG_MQTTC_UNIT_TEST_BROKER` | `1` | `1` adds a round trip to a public broker (needs internet; an unreachable broker is skipped, other failures assert) |
+| `SSF_CONFIG_HAVE_OPENSSL` | master | `1` cross-checks against linked libcrypto in the unit tests; cross builds pass `0` |
+| `SSF_CONFIG_MQTTC_UNIT_TEST_BROKER` | master | `1` adds a round trip to a public broker (needs internet; an unreachable broker is skipped, other failures assert) |
 | `SSF_CONFIG_UT_VERBOSE` | `0` | `1` prints unit-test diagnostics through `SSF_UT_PRINTF()`; `0` compiles them out |
 | `SSF_CONFIG_USER_FILE` | not defined | Quoted header name, set with `-D`: the application's option file |
 
@@ -67,7 +69,8 @@ includes first.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `SSF_CONFIG_<MODULE>_UNIT_TEST` | `1` | Include that module's unit test |
+| `SSF_CONFIG_ENABLE_UNIT_TESTS` | `1` | Master: the default of every row marked "master"; set `0` in production |
+| `SSF_CONFIG_<MODULE>_UNIT_TEST` | master | Include that module's unit test |
 | `SSF_CONFIG_UNIT_TEST` | derived | `1` if any is enabled; do not set |
 
 ### Mutex Macros

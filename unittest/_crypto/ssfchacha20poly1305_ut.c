@@ -905,6 +905,21 @@ void SSFChaCha20Poly1305UnitTest(void)
                                          scratchKey, sizeof(scratchKey),
                                          scratchTag, sizeof(scratchTag),
                                          NULL, 0u);
+
+        /* SYM-05: ptOut NULL with ctLen > 0 traps at entry, also when the tag is wrong */
+        SSF_ASSERT_TEST(SSFChaCha20Poly1305Decrypt(scratchCt, sizeof(scratchCt),
+                                                   scratchNonce, sizeof(scratchNonce),
+                                                   NULL, 0u,
+                                                   scratchKey, sizeof(scratchKey),
+                                                   scratchTag, sizeof(scratchTag),
+                                                   NULL, sizeof(scratchPt)));
+        /* ct NULL with ctLen > 0 traps before the tag is computed over it */
+        SSF_ASSERT_TEST(SSFChaCha20Poly1305Decrypt(NULL, sizeof(scratchCt),
+                                                   scratchNonce, sizeof(scratchNonce),
+                                                   NULL, 0u,
+                                                   scratchKey, sizeof(scratchKey),
+                                                   scratchTag, sizeof(scratchTag),
+                                                   scratchPt, sizeof(scratchPt)));
     }
 
 #if SSF_CCP_OSSL_VERIFY == 1

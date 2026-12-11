@@ -118,7 +118,7 @@ void SSFChaCha20Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *key, siz
     SSF_REQUIRE(ptLen <= ctSize);
     SSF_REQUIRE(ptLen < ((uint32_t)512u * 1024u * 1024u));
     /* Refuse a counter that would wrap past 2^32 blocks (undefined by RFC 8439). */
-    SSF_REQUIRE(((uint64_t)counter + ((ptLen + 63u) / 64u)) <= 0x100000000ull);
+    SSF_REQUIRE(((uint64_t)counter + (((uint64_t)ptLen + 63u) / 64u)) <= 0x100000000ull);
 
     if (ptLen == 0) return;
 

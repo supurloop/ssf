@@ -21,14 +21,16 @@ plaintext it computes a tag over the AAD alone (GMAC).
 ## [↑](#ssfaesgcm--aes-gcm-authenticated-encryption) Notes
 
 - **Not for hosts where an attacker can time execution precisely:** the [`ssfaes`](ssfaes.md)
-  block cipher is not constant-time. GHASH is constant-time.
+  block cipher is not constant-time. GHASH is constant-time where the 32 × 32 → 64-bit multiply
+  is; see [`SSF_CRYPT_CONFIG_CT_MUL32`](ssfcrypt.md#ssf-crypt-config-ct-mul32) for the cores
+  that need its branch-free form.
 - **Never reuse an IV with the same key**; it breaks both confidentiality and authenticity. Use
   12-byte IVs (the fast path), e.g. an 8-byte device EUI-64 plus a 4-byte frame counter.
 - Tags of 4 or 8 bytes are for protocols that mandate them (SP 800-38D Appendix C); prefer 16.
 - Decrypt checks the tag before writing any plaintext; on failure it zeroes `pt[0..ctLen-1]`
   and returns `false`.
 - In place (`ct == pt`) is supported; other overlap is not.
-- Key schedule and intermediate values are wiped before return.
+- Key schedule and intermediate values, J0 and J1 included, are wiped before return.
 
 <a id="configuration"></a>
 

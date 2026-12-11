@@ -259,6 +259,13 @@ void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tagOut, size_t tagSize)
 
     /* Zeroise key-derived state. Poly1305 is a one-time MAC -- the context must not be reused. */
     SSFCryptSecureZero(ctx, sizeof(*ctx));
+    /* The final reduction's locals hold h and h + s too (SYM-02) */
+    SSFCryptSecureZero(&g0, sizeof(g0));
+    SSFCryptSecureZero(&g1, sizeof(g1));
+    SSFCryptSecureZero(&g2, sizeof(g2));
+    SSFCryptSecureZero(&g3, sizeof(g3));
+    SSFCryptSecureZero(&g4, sizeof(g4));
+    SSFCryptSecureZero(&f, sizeof(f));
 }
 
 /* --------------------------------------------------------------------------------------------- */

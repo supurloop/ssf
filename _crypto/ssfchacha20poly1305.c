@@ -94,6 +94,8 @@ void SSFChaCha20Poly1305Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *
     SSF_REQUIRE(ptLen <= ctSize);
     SSF_REQUIRE(ptLen < ((uint32_t)512u * 1024u * 1024u));
     SSF_REQUIRE((auth != NULL) || (authLen == 0u));
+    SSF_REQUIRE((pt != NULL) || (ptLen == 0u));
+    SSF_REQUIRE((ctOut != NULL) || (ptLen == 0u));
 
     /* Generate Poly1305 one-time key using counter=0 */
     memset(zeros, 0, sizeof(zeros));
@@ -102,8 +104,6 @@ void SSFChaCha20Poly1305Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *
     /* Encrypt plaintext using counter=1 */
     if (ptLen > 0)
     {
-        SSF_REQUIRE(pt != NULL);
-        SSF_REQUIRE(ctOut != NULL);
         SSFChaCha20Encrypt(pt, ptLen, key, keyLen, iv, ivLen, 1, ctOut, ctSize);
     }
 
@@ -135,6 +135,9 @@ bool SSFChaCha20Poly1305Decrypt(const uint8_t *ct, size_t ctLen, const uint8_t *
     SSF_REQUIRE(ctLen <= ptSize);
     SSF_REQUIRE(ctLen < ((uint32_t)512u * 1024u * 1024u));
     SSF_REQUIRE((auth != NULL) || (authLen == 0u));
+    /* Checked here, not after the tag: a caller bug must trap on a forged packet too */
+    SSF_REQUIRE((ct != NULL) || (ctLen == 0u));
+    SSF_REQUIRE((ptOut != NULL) || (ctLen == 0u));
 
     /* Generate Poly1305 one-time key using counter=0 */
     memset(zeros, 0, sizeof(zeros));
@@ -157,8 +160,6 @@ bool SSFChaCha20Poly1305Decrypt(const uint8_t *ct, size_t ctLen, const uint8_t *
     /* Tag verified: decrypt */
     if (ctLen > 0)
     {
-        SSF_REQUIRE(ct != NULL);
-        SSF_REQUIRE(ptOut != NULL);
         SSFChaCha20Encrypt(ct, ctLen, key, keyLen, iv, ivLen, 1, ptOut, ptSize);
     }
 

@@ -248,6 +248,9 @@ static void _SSFAESKeyExpansion(uint32_t *wOut, size_t wSize, const uint8_t *key
         }
         wOut[i] = wOut[i - nk] ^ t;
     }
+
+    /* t holds a transformed round-key word: wipe it with the schedule's other copies (SYM-02) */
+    SSFCryptSecureZero(&t, sizeof(t));
 }
 
 /* --------------------------------------------------------------------------------------------- */

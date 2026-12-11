@@ -31059,7 +31059,6 @@ void SSFAESGCMUnitTest(void)
     uint8_t ct[100];
     uint8_t tag[100];
     uint32_t i;
-    uint32_t j;
 
     SSF_ASSERT_TEST(SSFAESGCMEncrypt(_AESGCMUT[0].pt, _AESGCMUT[0].ptLen, NULL,
                                      _AESGCMUT[0].ivLen, _AESGCMUT[0].auth, _AESGCMUT[0].authLen,
@@ -31136,36 +31135,33 @@ void SSFAESGCMUnitTest(void)
                                     emptyTag, 16u, NULL, 0u) == true);
     }
 
-    for (j = 0; j < 10; j++)
+    for (i = 0; i < sizeof(_AESGCMUT) / sizeof(SSFAESGCMUT_t); i++)
     {
-        for (i = 7; i < sizeof(_AESGCMUT) / sizeof(SSFAESGCMUT_t); i++)
+        memset(pt, 0, sizeof(pt));
+        memset(ct, 0, sizeof(ct));
+        memset(tag, 0, sizeof(tag));
+
+        if (_AESGCMUT[i].pf == 0)
         {
-            memset(pt, 0, sizeof(pt));
-            memset(ct, 0, sizeof(ct));
-            memset(tag, 0, sizeof(tag));
+            SSFAESGCMEncrypt(_AESGCMUT[i].pt, _AESGCMUT[i].ptLen, _AESGCMUT[i].iv,
+                             _AESGCMUT[i].ivLen, _AESGCMUT[i].auth, _AESGCMUT[i].authLen,
+                             _AESGCMUT[i].key, _AESGCMUT[i].keyLen, tag, _AESGCMUT[i].tagLen,
+                             ct, _AESGCMUT[i].ctLen);
 
-            if (_AESGCMUT[i].pf == 0)
-            {
-                SSFAESGCMEncrypt(_AESGCMUT[i].pt, _AESGCMUT[i].ptLen, _AESGCMUT[i].iv,
-                                 _AESGCMUT[i].ivLen, _AESGCMUT[i].auth, _AESGCMUT[i].authLen,
-                                 _AESGCMUT[i].key, _AESGCMUT[i].keyLen, tag, _AESGCMUT[i].tagLen,
-                                 ct, _AESGCMUT[i].ctLen);
-
-                SSF_ASSERT(memcmp(tag, _AESGCMUT[i].tag, _AESGCMUT[i].tagLen) == 0);
-                SSF_ASSERT((_AESGCMUT[i].ctLen == 0u) ||
-                           (memcmp(ct, _AESGCMUT[i].ct, _AESGCMUT[i].ctLen) == 0));
-            }
-
-            bool pf = SSFAESGCMDecrypt(_AESGCMUT[i].ct, _AESGCMUT[i].ctLen, _AESGCMUT[i].iv,
-                                       _AESGCMUT[i].ivLen, _AESGCMUT[i].auth,
-                                       _AESGCMUT[i].authLen, _AESGCMUT[i].key,
-                                       _AESGCMUT[i].keyLen, _AESGCMUT[i].tag,
-                                       _AESGCMUT[i].tagLen, pt, _AESGCMUT[i].ptLen);
-
-            SSF_ASSERT((pf) == (_AESGCMUT[i].pf == 0));
-            SSF_ASSERT((_AESGCMUT[i].pf != 0) || (_AESGCMUT[i].ptLen == 0u) ||
-                       (memcmp(pt, _AESGCMUT[i].pt, _AESGCMUT[i].ptLen) == 0));
+            SSF_ASSERT(memcmp(tag, _AESGCMUT[i].tag, _AESGCMUT[i].tagLen) == 0);
+            SSF_ASSERT((_AESGCMUT[i].ctLen == 0u) ||
+                       (memcmp(ct, _AESGCMUT[i].ct, _AESGCMUT[i].ctLen) == 0));
         }
+
+        bool pf = SSFAESGCMDecrypt(_AESGCMUT[i].ct, _AESGCMUT[i].ctLen, _AESGCMUT[i].iv,
+                                   _AESGCMUT[i].ivLen, _AESGCMUT[i].auth,
+                                   _AESGCMUT[i].authLen, _AESGCMUT[i].key,
+                                   _AESGCMUT[i].keyLen, _AESGCMUT[i].tag,
+                                   _AESGCMUT[i].tagLen, pt, _AESGCMUT[i].ptLen);
+
+        SSF_ASSERT((pf) == (_AESGCMUT[i].pf == 0));
+        SSF_ASSERT((_AESGCMUT[i].pf != 0) || (_AESGCMUT[i].ptLen == 0u) ||
+                   (memcmp(pt, _AESGCMUT[i].pt, _AESGCMUT[i].ptLen) == 0));
     }
 
     /* Encrypt-then-decrypt round-trip with AES-128 */
@@ -31356,17 +31352,21 @@ void SSFAESGCMUnitTest(void)
         _ssfaesgcmScrubTestHook = _ScrubCheck;
         SSFAESGCMEncrypt(wPt, sizeof(wPt), iv, sizeof(iv), NULL, 0, key, sizeof(key), wTag,
                          sizeof(wTag), wCt, sizeof(wCt));
+        /* SYM-01: every 16-byte local is wiped, J0 and J1 too (J0 = GHASH_H(IV) for a */
+        /* non-96-bit IV discloses H). Encrypt: 2 GHASH x 4 (w, hk, acc, buf), 2 GCTR x 2 */
+        /* (cb, buf), then h, s, j0, j1, buf: 17                                          */
         calls = _scrubCalls;
-        SSF_ASSERT(calls > 0u);
+        SSF_ASSERT(calls == 17u);
         SSF_ASSERT(SSFAESGCMDecrypt(wCt, sizeof(wCt), iv, sizeof(iv), NULL, 0, key, sizeof(key),
                                     wTag, sizeof(wTag), out, sizeof(out)) == true);
-        SSF_ASSERT(_scrubCalls > calls);
+        SSF_ASSERT((_scrubCalls - calls) == 17u);
         calls = _scrubCalls;
         wTag[0] ^= 1u;
+        /* A failed tag: 2 GHASH x 4, 1 GCTR x 2, then h, s, j0, j1, buf: 15 */
         SSF_ASSERT(SSFAESGCMDecrypt(wCt, sizeof(wCt), iv, sizeof(iv), NULL, 0, key, sizeof(key),
                                     wTag, sizeof(wTag), out, sizeof(out)) == false);
         _ssfaesgcmScrubTestHook = NULL;
-        SSF_ASSERT(_scrubCalls > calls);
+        SSF_ASSERT((_scrubCalls - calls) == 15u);
         SSF_ASSERT(_scrubDirty == 0u);
     }
 

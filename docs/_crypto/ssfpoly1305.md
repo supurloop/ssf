@@ -28,8 +28,9 @@ derives a fresh key per message.
 - **Context lifecycle:** zero it before the first `Begin` (`SSFPoly1305Context_t ctx = {0};`).
   `End` wipes it, so it can be reused with `Begin` directly.
 - Timing does not depend on the key or message, provided the 32 × 32 → 64-bit multiply is
-  constant time: true on Cortex-M4/M7 and common 64-bit hosts; not on the Cortex-M3 (early-out
-  multiply) or Cortex-M0/M0+ (runtime-library multiply).
+  constant time. Cortex-M0 / M0+ / M23 get a branch-free helper by default; for other cores
+  whose multiply is a library call or finishes early (Cortex-M3), see
+  [`SSF_CRYPT_CONFIG_CT_MUL32`](ssfcrypt.md#ssf-crypt-config-ct-mul32).
 
 <a id="configuration"></a>
 

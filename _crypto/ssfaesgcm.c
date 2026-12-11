@@ -59,7 +59,6 @@ uint32_t _ssfaesgcmHPreps = 0u;
 #endif /* SSF_CONFIG_AESGCM_UNIT_TEST */
 
 /* Compile-time bounds checks via typedef-array idiom (size becomes -1 on failure). */
-typedef char _ssf_aesgcm_sa_size_at_least_32[(sizeof(size_t) >= 4) ? 1 : -1];
 typedef char _ssf_aesgcm_sa_u64_is_64_bit[(sizeof(uint64_t) == 8) ? 1 : -1];
 
 /* --------------------------------------------------------------------------------------------- */
@@ -219,6 +218,9 @@ typedef struct
     uint32_t ac128[4];
     uint32_t bd128[4];
     uint32_t abCd128[4];
+    uint32_t ac64[2];    /* The multiply's 64-bit partial products: here, not on MulH's frame, */
+    uint32_t bd64[2];    /* so the once-per-call wipe of the work struct covers them (SYM-02)  */
+    uint32_t abCd64[2];
 } _SSFAESGCMWork_t;
 
 /* --------------------------------------------------------------------------------------------- */
@@ -247,9 +249,9 @@ static void _SSFAESGCMPrepH(_SSFAESGCMHKey_t *hkOut, const uint8_t *h, size_t hL
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAESGCMMulH(_SSFAESGCMWork_t *w, const _SSFAESGCMHKey_t *hk)
 {
-    uint32_t ac64[2];
-    uint32_t bd64[2];
-    uint32_t abCd64[2];
+    uint32_t *ac64 = w->ac64;
+    uint32_t *bd64 = w->bd64;
+    uint32_t *abCd64 = w->abCd64;
     const uint32_t *x;
 
     /* No argument checks by design: only _SSFAESGCMAbsorb calls this, per block, after checking */
@@ -439,9 +441,23 @@ static void _SSFAESGCMGCTR(const uint8_t *x, size_t xLen, const SSFAESKeySchedul
             yOut[n + i] ^= buf[i];
         }
     }
+    SSFCryptSecureZero(cb, sizeof(cb));
+    _SSF_AESGCM_SCRUB_HOOK(cb);
     SSFCryptSecureZero(buf, sizeof(buf));
     _SSF_AESGCM_SCRUB_HOOK(buf);
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Wipes the 16-byte locals every GCM entry point holds; J0 = GHASH_H(IV) for a non-96-bit IV    */
+/* discloses H, so J0 and J1 are as secret as h and s.                                           */
+/* --------------------------------------------------------------------------------------------- */
+#define _SSF_AESGCM_WIPE_LOCALS() do { \
+    SSFCryptSecureZero(h, sizeof(h)); _SSF_AESGCM_SCRUB_HOOK(h); \
+    SSFCryptSecureZero(s, sizeof(s)); _SSF_AESGCM_SCRUB_HOOK(s); \
+    SSFCryptSecureZero(j0, sizeof(j0)); _SSF_AESGCM_SCRUB_HOOK(j0); \
+    SSFCryptSecureZero(j1, sizeof(j1)); _SSF_AESGCM_SCRUB_HOOK(j1); \
+    SSFCryptSecureZero(buf, sizeof(buf)); _SSF_AESGCM_SCRUB_HOOK(buf); \
+} while (0)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Performs AES-GCM encryption.                                                                  */
@@ -513,10 +529,7 @@ void SSFAESGCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t
 
     memcpy(tagOut, s, tagSize);
     SSFAESKeyScheduleDeInit(&ks);
-    SSFCryptSecureZero(h, sizeof(h));
-    _SSF_AESGCM_SCRUB_HOOK(h);
-    SSFCryptSecureZero(s, sizeof(s));
-    _SSF_AESGCM_SCRUB_HOOK(s);
+    _SSF_AESGCM_WIPE_LOCALS();
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -588,10 +601,7 @@ bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t
         /* Yes, authentication failed; zero the plaintext. */
         SSFAESKeyScheduleDeInit(&ks);
         if (ctLen > 0u) memset(ptOut, 0, ctLen);
-        SSFCryptSecureZero(h, sizeof(h));
-        _SSF_AESGCM_SCRUB_HOOK(h);
-        SSFCryptSecureZero(s, sizeof(s));
-        _SSF_AESGCM_SCRUB_HOOK(s);
+        _SSF_AESGCM_WIPE_LOCALS();
         return false;
     }
 
@@ -605,10 +615,7 @@ bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t
     }
 
     SSFAESKeyScheduleDeInit(&ks);
-    SSFCryptSecureZero(h, sizeof(h));
-    _SSF_AESGCM_SCRUB_HOOK(h);
-    SSFCryptSecureZero(s, sizeof(s));
-    _SSF_AESGCM_SCRUB_HOOK(s);
+    _SSF_AESGCM_WIPE_LOCALS();
     return true;
 }
 

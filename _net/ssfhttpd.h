@@ -50,6 +50,8 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */
 /* --------------------------------------------------------------------------------------------- */
+#define SSF_HTTPD_SERVER_NAME_MAX_LEN (64u)  /* Longest serverNameOpt */
+
 typedef struct SSFHTTPDReq SSFHTTPDReq_t;
 
 /* How a route receives a request body */
@@ -97,7 +99,7 @@ typedef struct
     uint16_t routeCount;
     SSFHTTPDHandlerFn_t fallbackFnOpt;   /* Unrouted requests; NULL => 404 or 405 */
     void *fallbackCtxOpt;
-    SSFCStrIn_t serverNameOpt;           /* Server field value; NULL => none */
+    SSFCStrIn_t serverNameOpt;           /* Server field; 1..64 of ' '..'~', no edge spaces */
     SSFPortTick_t headTimeout;           /* > 0. Connection accepted or idle -> head complete */
     SSFPortTick_t bodyIdleTimeout;       /* > 0. Most time between request body bytes */
     SSFPortTick_t sendIdleTimeout;       /* > 0. Most time the client takes no response bytes */
@@ -120,8 +122,8 @@ bool SSFHTTPDStart(const SSFHTTPDOpts_t *opts);
 /* Closes every connection and listener. */
 void SSFHTTPDStop(void);
 
-/* Accepts connections; true if more work is ready now. Lowers *nextTimeoutInOutOpt to the */
-/* most ticks until the next call is due.                                                   */
+/* Accepts and serves connections; true if more work is ready now. Lowers */
+/* *nextTimeoutInOutOpt to the most ticks until the next call is due.      */
 bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt);
 
 /* Returns the number of open connections. */

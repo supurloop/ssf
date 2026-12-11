@@ -8,11 +8,13 @@ A non-blocking HTTP/1.1 origin server (RFC 9110, RFC 9112) for web services that
 and serves up to `SSF_HTTPD_CONFIG_MAX_CONNS` connections from fixed buffers, with no heap use.
 
 This module is being built in steps. This page describes what exists now: starting and stopping
-the server and accepting connections. Serving requests comes next.
+the server, accepting connections, and receiving and checking request heads. No route is called
+yet: a valid request is answered 404 and the connection is closed. Routing, keep-alive and
+request bodies come next.
 
 <!-- doccheck: include ssfhttpd.h ssfnetsock.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Design](#design) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -21,6 +23,7 @@ the server and accepting connections. Serving requests comes next.
 - [`ssfport.h`](../../ssfport.h), [`ssf.h`](../../ssf.h), [`ssfassert.h`](../../ssfassert.h)
 - [`ssfnet.h`](../../_net/ssfnet.h): listeners and transports
 - [`ssfhttphdr`](ssfhttphdr.md): request and response heads
+- [`ssfdec`](../_codec/ssfdec.md): decimal numbers in fields
 
 <a id="design"></a>
 
@@ -39,9 +42,36 @@ the server and accepting connections. Serving requests comes next.
 - **Admission:** each [`Task`](#ssfhttpdtask) accepts at most one connection per listener, so
   one busy port cannot starve another. While every slot is busy the server does not call
   `accept()`, and new connections wait in the listener's backlog (sized by `backlog`).
+- **Request heads:** each connection receives its head into its receive buffer, which bounds
+  the head's size. Empty lines before a request are dropped however many arrive (RFC 9112
+  2.2). The head is parsed with [`SSFHTTPHdrParseRequest`](ssfhttphdr.md#ssfhttphdrparserequest)
+  when a line may have ended. A head that breaks a rule is answered with an error, below, and
+  the connection is closed.
+- **Closing:** after its last response a connection sends everything, ends its stream with
+  `shutdown()`, then is closed. A client that closes or fails is closed at once.
 - **Routes** pair a method and an [`SSFMatchPath`](../_codec/ssfmatch.md) pattern with a
   handler and say how a request body reaches it (`SSFHTTPDBodyMode_t`). The first route that
   matches wins.
+
+<a id="errors"></a>
+
+## [↑](#ssfhttpd--http11-server) Errors and Timeouts
+
+Errors the server answers itself carry `Connection: close`, `Server` if set, a
+`text/plain; charset=utf-8` body of the reason phrase and LF, and close the connection.
+
+| Status | When |
+|--------|------|
+| 400 Bad Request | A request line or field line that breaks RFC 9112: extra or missing spaces, bare LF or CR, whitespace before a colon, a folded line, a control character. An HTTP/1.1 request without exactly one `Host`, or an HTTP/1.0 request with more than one. |
+| 408 Request Timeout | Part of a head has arrived but not all of it within `headTimeout` |
+| 414 URI Too Long | The request line does not fit the receive buffer |
+| 431 Request Header Fields Too Large | The head does not fit the receive buffer, or has more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields |
+| 505 HTTP Version Not Supported | The major version is not 1. HTTP/1.x with x of 1 or more is answered as HTTP/1.1. |
+
+| Timeout | Starts | Ends the connection when |
+|---------|--------|--------------------------|
+| `headTimeout` | When the connection is accepted. Bytes arriving do not restart it. | It passes before the head is complete: closed at once if nothing arrived, else 408 |
+| `sendIdleTimeout` | When a response starts, and again whenever the client takes a byte | It passes while the client takes nothing, or while `shutdown()` has not finished |
 
 <a id="configuration"></a>
 
@@ -54,7 +84,7 @@ Options are in [`ssfhttpd_opt.h`](../../_opt/ssfhttpd_opt.h).
 | `SSF_HTTPD_CONFIG_MAX_CONNS` | `6` | Connections at once, 1..64. A browser opens up to 6 to one origin, so fewer can make page loads wait. |
 | `SSF_HTTPD_CONFIG_MAX_LISTENERS` | `2` | Listening ports, 1..8 |
 | `SSF_HTTPD_CONFIG_RX_BUF_SIZE` | `2048` | Receive buffer per connection, 256..65535: holds the largest request head plus a buffered body |
-| `SSF_HTTPD_CONFIG_TX_BUF_SIZE` | `1024` | Send buffer per connection, 128..65535: holds a response head plus a copied body |
+| `SSF_HTTPD_CONFIG_TX_BUF_SIZE` | `1024` | Send buffer per connection, 256..65535: holds a response head plus a copied body. 256 fits the largest error response. |
 | `SSF_HTTPD_CONFIG_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Most ticks between [`Task`](#ssfhttpdtask) calls while running, at least 1 |
 
 <a id="resources"></a>
@@ -89,6 +119,7 @@ options: about 18.5 KB with the defaults.
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
+| `SSF_HTTPD_SERVER_NAME_MAX_LEN` | Constant | `64` — longest `serverNameOpt` |
 | `SSFHTTPDOpts_t` | Struct | Server options; see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDRoute_t` | Struct | One route; see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDBodyMode_t` | Enum | `SSF_HTTPD_BODY_NONE`, `_BUFFERED`, `_STREAMED` |
@@ -149,10 +180,10 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `children[]` | `SSF_HTTPD_CONFIG_MAX_CONNS` idle transports, non-`NULL`, distinct, of the listeners' kind (a TCP `SSFNetSock_t` for an `SSFNetSockListener_t`) |
 | `routesOpt`, `routeCount` | The routes; `routesOpt` may be `NULL` only if `routeCount` is 0 |
 | `fallbackFnOpt`, `fallbackCtxOpt` | Handler for requests no route matches; `NULL` to answer 404 or 405 |
-| `serverNameOpt` | `Server` field value; `NULL` for none |
-| `headTimeout` | `> 0`. Ticks from a connection's acceptance, or its last response, to a complete request head |
+| `serverNameOpt` | `Server` field value: 1..`SSF_HTTPD_SERVER_NAME_MAX_LEN` (64) characters `' '`..`'~'`, not starting or ending with a space; `NULL` for none |
+| `headTimeout` | `> 0`. Ticks from a connection's acceptance to a complete request head (see [Errors and Timeouts](#errors)) |
 | `bodyIdleTimeout` | `> 0`. Most ticks between request body bytes |
-| `sendIdleTimeout` | `> 0`. Most ticks the client may take no response bytes |
+| `sendIdleTimeout` | `> 0`. Most ticks the client may take no response bytes, or the stream may take to end |
 | `keepAliveIdle` | Ticks an idle connection is kept; 0 to close after each response |
 | `maxRequestsPerConn` | Requests a connection serves before it closes; 0 for no limit |
 
@@ -225,7 +256,8 @@ running.
 bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt);
 ```
 
-Runs the server: accepts at most one pending connection per listener into a free slot. Call it
+Runs the server: gives each connection at most one receive, send or shutdown step, checks its
+timeout, then accepts at most one pending connection per listener into a free slot. Call it
 from the app's loop. Does nothing if the server is not running.
 
 | Parameter | Direction | Type | Description |

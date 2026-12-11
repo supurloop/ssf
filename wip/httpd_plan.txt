@@ -29,7 +29,12 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              M01 committed 58d8a88 (ssfhttpd spot check, ASan and two mutations pass; doccheck,
              linkcheck, optcheck, namecheck pass). Full ./ssf not run.
              M02 committed (see git log; spot check, ASan, 4 mutations, MAX_CONNS 1..3 and
-             MAX_LISTENERS 1..8 builds pass). New option POLL_TICKS. Next: M03.
+             MAX_LISTENERS 1..8 builds pass). New option POLL_TICKS.
+             M03 committed (spot check, ASan, 11 mutations; RX/TX 256, RX 65535, MAX_FIELDS
+             1/4/8 builds pass). TX_BUF_SIZE minimum raised to 256 (largest error response
+             with a 64-char Server name); serverNameOpt checked by DBC. sendIdleTimeout and the
+             shutdown step were pulled forward from M10/M05 so no slot can stall. A valid head
+             answers 404 + close until M04/M05. Next: M04.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

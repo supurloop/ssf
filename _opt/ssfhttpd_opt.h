@@ -23,7 +23,7 @@ extern "C" {
 #define SSF_HTTPD_CONFIG_RX_BUF_SIZE            (2048u)
 #endif
 
-/* Send buffer per connection: a response head plus a copied body, 128..65535 */
+/* Send buffer per connection: a response head plus a copied body, 256..65535 */
 #ifndef SSF_HTTPD_CONFIG_TX_BUF_SIZE
 #define SSF_HTTPD_CONFIG_TX_BUF_SIZE            (1024u)
 #endif
@@ -43,8 +43,8 @@ extern "C" {
 #if (SSF_HTTPD_CONFIG_RX_BUF_SIZE < 256) || (SSF_HTTPD_CONFIG_RX_BUF_SIZE > 65535)
 #error SSF_HTTPD_CONFIG_RX_BUF_SIZE must be 256..65535.
 #endif
-#if (SSF_HTTPD_CONFIG_TX_BUF_SIZE < 128) || (SSF_HTTPD_CONFIG_TX_BUF_SIZE > 65535)
-#error SSF_HTTPD_CONFIG_TX_BUF_SIZE must be 128..65535.
+#if (SSF_HTTPD_CONFIG_TX_BUF_SIZE < 256) || (SSF_HTTPD_CONFIG_TX_BUF_SIZE > 65535)
+#error SSF_HTTPD_CONFIG_TX_BUF_SIZE must be 256..65535.
 #endif
 #if (SSF_HTTPD_CONFIG_POLL_TICKS < 1)
 #error SSF_HTTPD_CONFIG_POLL_TICKS must be at least 1.

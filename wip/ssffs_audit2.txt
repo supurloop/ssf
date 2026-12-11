@@ -16,7 +16,8 @@ Method     : Whole-file read of ssffs.c and ssffs.h, then a probe for each candi
              Probes (scratch, not kept in the repo): probe1 (S08), probe2 (S09), probe3 (S10).
 Status     : 3 findings (1 high, 1 medium, 1 low), plus info items. S08 and I07 FIXED (plan B00,
              3ec077a); S09 FIXED (plan B01, d81676c); S10 FIXED (plan
-             B02, not committed).
+             B02, 8060160). Closed 2026-12-11 (plan B03): ssffs-p1 and ssffs-p1-asan pass;
+             main binary (PU 16, full suite) and cross builds not run.
 
 Summary
 -------
@@ -77,7 +78,7 @@ S08. Tombstone released while an excluded sector holds the removed record   HIGH
              to reclaim, and an excluded sector cannot be reclaimed.
              Test: probe1's case through SSFFSSimSetUnreadable: on the old code, "r" returns
              after the remount; once fixed, it stays NOT_FOUND.
-    Fixed  : 2026-12-11 (plan B00, BD01 (a)). _SSFFSReleaseTombs counts older records in data
+    Fixed  : 2026-12-11 (plan B00, BD01 (a), 3ec077a). _SSFFSReleaseTombs counts older records in data
              sectors and in needs-erase or excluded sectors that still have slots and are
              not obsolete. Tests _SSFFSUTExcludedTomb (this case) and
              _SSFFSUTObsoleteFailTomb (I07): both fail on the old code and pass now.
@@ -103,7 +104,7 @@ S09. Small SSF_FS_WORK_BUF_SIZE with encryption: stack overflow in WriteFile   M
              #error. The local costs 16 bytes of stack on a path that already holds two work
              buffers. Test: a build at SSF_FS_WORK_BUF_SIZE 8 with encryption (the PU 1 p1
              binary could take it) under ASan.
-    Fixed  : 2026-12-11 (plan B01, BD02 (a)). _SSFFSIsSame reads the tag into its own
+    Fixed  : 2026-12-11 (plan B01, BD02 (a), d81676c). _SSFFSIsSame reads the tag into its own
              16-byte buffer. Both ssffs p1 builds now run at SSF_FS_WORK_BUF_SIZE 8. Under
              ASan, the existing encrypted power-cut test overflowed on the old code and is
              clean now.
@@ -132,7 +133,7 @@ S10. Lowering SSF_FS_MAX_FILE_SIZE silently loses larger files                LO
              CRC, so this grows SSF_FS_HEADER_SIZE. (c) Mount keeps over-limit versions
              indexed and readable only into a large enough buffer. That is complex and goes
              against D77. (a) is cheap; (b) makes the hazard impossible to miss.
-    Fixed  : 2026-12-11 (plan B02, BD03 (b), BD04 (b)). The header stores the formatting
+    Fixed  : 2026-12-11 (plan B02, BD03 (b), BD04 (b), 8060160). The header stores the formatting
              build's max file size. Mount fails MISMATCH if it is above the build's or if
              headers disagree. WriteFile above it fails with the new outcome TOO_LARGE, so a
              rollback to the formatting build never drops a file. Test
@@ -152,7 +153,7 @@ I07. S08's second path: obsolete program fails, then the erase fails
     S08's sequence applies, and the victim is DATA at the next Mount. Two faults on one
     sector, which is plausible for a worn sector. S08's fix (scan NEEDS_ERASE and EXCLUDED
     sectors with slots) covers this too. From code, not probed.
-    Done : 2026-12-11 (plan B00). Reproduced by _SSFFSUTObsoleteFailTomb and fixed with S08.
+    Done : 2026-12-11 (plan B00, 3ec077a). Reproduced by _SSFFSUTObsoleteFailTomb and fixed with S08.
 
 I08. Looked at, nothing found
     - Audit 1 fixes re-read: CopyRecord assigns *locOut only on success (S01); the extent

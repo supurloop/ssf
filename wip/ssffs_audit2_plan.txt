@@ -11,7 +11,9 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           version stays 1. Step numbers never change; done steps are marked in place.
 Status  : Plan written; BD01..BD03 decided 2026-12-11 (all (a)/(a)/(b), as recommended);
           BD04 decided 2026-12-11 (b).
-          B00 (3ec077a). B01 (d81676c). B02 done 2026-12-11 (not committed).
+          B00 (3ec077a). B01 (d81676c). B02 (8060160). COMPLETE 2026-12-11:
+          B00..B03 done; main binary (PU 16, full suite) and cross runs not done
+          (only if asked).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -146,7 +148,7 @@ Steps
              true). Stack: the local adds 16 B to WriteFile's frame (inlined IsSame); the
              resources stack range is re-checked only if the max moves.
   B02  S10: smaller SSF_FS_MAX_FILE_SIZE loses files (LOW).
-       DONE 2026-12-11 (not committed), BD03 (b) + BD04 (b). Result:
+       DONE 2026-12-11 (8060160), BD03 (b) + BD04 (b). Result:
        - Tests:
          - Pinned 40-byte header image (maxFileSize 0x31323334 at 32..35). The CRC was
            derived with zlib CRC-32, which also reproduces the old pin (0xd2557a66).
@@ -206,3 +208,4 @@ Steps
              only if asked.
   B03  Close: audit2 Status line and each finding's Fixed / Done line with commit ids;
        this plan's Status. Full Linux suite and cross runs only if asked.
+       DONE 2026-12-11: audit 2 Status closed, Fixed lines carry commit ids. Status above.

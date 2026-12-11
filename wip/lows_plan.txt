@@ -133,3 +133,24 @@ B2  Done: 0e89fbc.
     off, per-module override wins. features.sh userfile, prof-min, prof-max OK. PRNG, HMAC,
     Crypt, HKDF, ECDSA, SHA2: native pass; PRNG, HMAC, Crypt, HKDF ASan pass. optcheck,
     doccheck, linkcheck pass.
+B3  Done: 65693f0.
+    DSA-03: MuEnd returns bool (API change), false + zeroed mu on bad Begin inputs.
+    RSA-02: COV-7's 2049-bit key can no longer sign; it now verifies an OpenSSL-made PSS
+    signature (emLen = keyBytes - 1 verify path kept); the sign-side odd-limb and
+    bitLen = 1 mod 8 paths are unreachable with enabled sizes (left in place).
+    RSA-04: +44; ssftlsc's scratch and leaf-key buffers (>= 768) unaffected.
+    RSA-06: FIPS 186-4 Table C.3 floor; #error checked in four configurations.
+    Drivers RSA, BN, MLDSA, Base64, CMS, X509, PKey, TLS, TLSC, Json, UBJson, PEM native;
+    RSA, BN, MLDSA, Base64 ASan; features rsa2048 OK.
+B4  Done: 92eaa1d.
+    BN-02: ECDSA/ECDH scrubs sized from measured depth (sign 3975, ECDH 6121 bytes on
+    x86-64); PrivKeyIsValid reuses the sign scrub (4.7 KB chain below its 4.2 KB frame);
+    ModExp wipes its Montgomery context (stack probe found the modulus before).
+    BN-04: scratch build with MAX_BITS 1024 / MAX_MOD_LIMBS 32: HEAD traps, fix correct.
+    BN-05: SMALL_MAX_LIMBS 8 in a P-256-only build.
+    Drivers BN, EC, ECDSA, RSA, TLSC, AWSProv native; BN, EC, ECDSA, RSA ASan. features
+    embmin and ecc-p256 OK in a clean worktree (the working tree's in-progress ssfhttpd
+    from the other session does not build).
+B5  Done: 16f39e1.
+    EC-05: the old sentinel test could not see this (the base multiply overwrites the whole
+    probe); the new test counts residue below the entry frames: 588 -> 0.

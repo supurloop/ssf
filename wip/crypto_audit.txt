@@ -593,6 +593,7 @@ DSA-02  Low  security/doc  [experiment for instruction use; core behaviour from 
   Fix:    with HASH-04; name Cortex-M3 in ssfmldsa.md.
   Partly: 414b7f3 adds the option and ssfcrypt.md names Cortex-M3; ssfmldsa.md links to it
           but does not yet name M3 (step 7).
+  Done:   65693f0. ssfmldsa.md names Cortex-M3; ssfmlkem.md says why M3 is fine.
 
 DSA-03  Low  correctness / API  [reading] [recheck]
   Where:  _crypto/ssfmldsa.c:994-1002 (SSFMLDSAMuEnd), 928-936, 1655-1664
@@ -600,6 +601,7 @@ DSA-03  Low  correctness / API  [reading] [recheck]
           length or ctxLen > 255 it still emits a mu, and SSFMLDSASignMu then returns true
           with a signature that verifies nowhere. Fails safe; documented.
   Fix:    return bool; zero muOut and return false when inputsOk is 0.
+  Done:   65693f0. MuEnd returns bool; false and zeroed mu on bad Begin inputs.
 
 DSA-04  Info  security hygiene  [reading]
   Where:  _crypto/ssfmldsa.c:1366, 1387, 1422/1452
@@ -684,6 +686,7 @@ RSA-02  Low  security/completeness  [experiment]
           e = 1); d is never looked at. The doc says sign returns false "for a bad key".
   Fix:    cheap checks in sign (enabled size, e odd >= 65537), or state that
           SSFRSAPrivKeyIsValid is required before sign.
+  Done:   65693f0. Sign refuses non-enabled sizes and e even or < 3.
 
 RSA-03  Low  correctness/docs  [experiment] [recheck]
   Where:  _crypto/ssfrsa.c:1010, 1041, 1618, 1673, 1769, 1917
@@ -703,6 +706,7 @@ KEY-02  Low  correctness (malleability)  [experiment] [recheck]
           ssfbase64.md ("rejects non-canonical encodings") and RFC 4648. ssfpem and
           ssfbase64url are not affected; direct callers are ssfjson.c:766, ssfubjson.c:758.
   Fix:    after a block yields fewer than 3 bytes require it to be the last block.
+  Done:   65693f0.
 
 RSA-04  Low  correctness  [experiment] [recheck]
   Where:  _crypto/ssfrsa.h:105
@@ -711,6 +715,7 @@ RSA-04  Low  correctness  [experiment] [recheck]
           SSFRSAPubKeyIsValid returns TRUE for it. The constant also sizes the TLS
           handshake scratch (_net/ssftlsc.c:77). Impact on ssftlsc not examined.
   Fix:    key bytes + 44 or more, or cap e at 4 or 8 bytes.
+  Done:   65693f0. + 44.
 
 RSA-05  Low  security (side channel)  [reading] [recheck]
   Where:  _crypto/ssfrsa.c:1355-1368 (also 897, 1145)
@@ -727,6 +732,7 @@ RSA-06  Low  completeness (missing option guard)  [reading] [recheck]
   What:   SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS has no compile-time lower bound; 0 leaves only
           the base-2 pretest. The default of 5 plus base 2 meets FIPS 186-5.
   Fix:    #error below 5 (4 when 2048 is disabled).
+  Done:   65693f0.
 
 RSA-07  Info  security hygiene  [reading]
   Public helpers SSFRSAFipsPrimeDistanceOK and SSFRSAFipsECoprimeOK (:886-909, :931-961) do
@@ -1172,12 +1178,14 @@ EC-02  Low  correctness (latent, public API)  [experiment]
           returns a wrong point; SSFECScalarMulDual is correct. Not reachable from
           SSFECDSAVerify (u2 < n always).
   Fix:    SSF_REQUIRE(u2 < n) in the wNAF and document it, or give the copy one more limb.
+  Done:   16f39e1.
 
 EC-03  Low  completeness (docs)  [experiment] [recheck]
   Where:  docs/_crypto/ssfecdsa.md:47-48
   What:   the doc says Verify accepts only strict DER and r, s in [1, n-1], "so signatures
           are not malleable". (r, n-s) also verifies on both curves: there is no low-S rule.
   Fix:    say the encoding is not malleable and (r, n-s) is also valid, or add a low-S mode.
+  Done:   16f39e1. Doc only.
 
 EC-04  Low  security (hardening inconsistency)  [reading] [recheck]
   Where:  _crypto/ssfec.c:1015 (SSFECScalarMul, the ECDH secret-scalar path)
@@ -1194,6 +1202,7 @@ EC-05  Low  security (residue)  [reading] [recheck]
           the stack. Only Sign calls _SSFEd25519StackScrub() (:908, :920); PubKeyFromSeed and
           KeyGen wipe only h and a. All three X25519 entry points scrub.
   Fix:    call the scrub at the end of PubKeyFromSeed, or wipe inside the scalar multiply.
+  Done:   16f39e1.
 
 EC-06  Low  completeness (tests)  [recheck]
   Where:  unittest/_crypto/ssfx25519_ut.c:632-660
@@ -1303,6 +1312,8 @@ BN-02  Low  security (zeroization)  [experiment]
           the modulus copy (ModExp) and aLo+aHi (64-limb Mul).
   Fix:    wipe these locals, or state which functions leave residue and need a caller scrub;
           add a scrub to SSFRSAPrivKeyIsValid and the ECDH / ECDSA-sign entry points.
+  Done:   92eaa1d. ECDSA/ECDH and PrivKeyIsValid scrub; ModExp wipes its context;
+          ssfbn.md lists the residue functions.
 
 BN-03  Low  correctness / missing validation  [experiment] [recheck]
   Where:  _crypto/ssfbn.c:4711, 4790-4798, 4880-4905
@@ -1311,6 +1322,7 @@ BN-03  Low  correctness / missing validation  [experiment] [recheck]
           pseudoprimes. Reachable through an RSA option override (RSA-06).
   Doc:    "Use >= 5" suits random candidates; for attacker-chosen n say 40-64 rounds.
   Fix:    SSF_REQUIRE(rounds >= 1u); static check on the RSA option.
+  Done:   65693f0.
 
 BN-04  Low  completeness (contract stricter than the algorithm)  [experiment] [recheck]
   Where:  _crypto/ssfbn.c:1849, 1892
@@ -1321,6 +1333,7 @@ BN-04  Low  completeness (contract stricter than the algorithm)  [experiment] [r
           Hits ssfbn.md's own override example (MAX_BITS 1024, MAX_MOD_LIMBS 32). Not
           reachable in the default derived configurations.
   Fix:    require only m->len <= SSF_BN_MAX_MOD_LIMBS on the odd paths.
+  Done:   92eaa1d.
 
 BN-05  Low  completeness  [experiment] [recheck]
   Where:  _crypto/ssfbn.h:83-87
@@ -1328,6 +1341,7 @@ BN-05  Low  completeness  [experiment] [recheck]
           In a P-256-only build it is 12 while Montgomery init traps above 8
           (ssfbn.c:3480), and the frames are sized 12 limbs where 8 would do.
   Fix:    derive it from SSF_BN_MAX_MOD_LIMBS.
+  Done:   92eaa1d.
 
 BN-06  Info  docs versus code
   a) SSFBNModExp "Builds and wipes its own Montgomery context": no wipe (BN-02).

@@ -136,6 +136,7 @@ typedef size_t SSFNetSockIOLen_t;
 #endif /* _WIN32 */
 
 #define SSF_NETSOCK_INIT_MAGIC       (0x4e534f43ul)   /* 'NSOC' */
+#define SSF_NETSOCK_LISTEN_MAGIC     (0x4e534c53ul)   /* 'NSLS' */
 #define SSF_NETSOCK_DNSSD_MAX_READS  (8u)             /* Replies handled per pollOpen()        */
 
 /* SSF_NETSOCK_ADDR_SIZE in the header is exactly an IPv4 address (struct in_addr).              */
@@ -205,6 +206,10 @@ static SSFNetIOResult_t _SSFNetSockRecv(SSFNetTransport_t *t, uint8_t *bufOut, s
                                         size_t *gotOut);
 static SSFNetIOResult_t _SSFNetSockShutdown(SSFNetTransport_t *t);
 static void _SSFNetSockClose(SSFNetTransport_t *t);
+static bool _SSFNetSockListen(SSFNetListener_t *l, SSFNetAddr_t *localInOut, uint16_t backlog);
+static SSFNetIOResult_t _SSFNetSockAccept(SSFNetListener_t *l, SSFNetTransport_t *child,
+                                          SSFNetAddr_t *peerOutOpt);
+static void _SSFNetSockListenerClose(SSFNetListener_t *l);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the instance that owns transport t.                                                   */
@@ -760,6 +765,38 @@ static void _SSFNetSockLookupReap(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Counts an instance or listener, starting Winsock for the first, and reaps finished lookups.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockUserAdd(void)
+{
+#ifdef _WIN32
+    /* Is Winsock stopped? */
+    if (_wsaIsStarted == false)
+    {
+        WSADATA wsa;
+
+        /* Yes, start it */
+        SSF_ASSERT(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+        _wsaIsStarted = true;
+    }
+    _wsaUsers++;
+#endif
+    _SSFNetSockLookupReap();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Uncounts an instance or listener and reaps finished lookups, stopping Winsock once idle.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockUserRemove(void)
+{
+#ifdef _WIN32
+    SSF_ASSERT(_wsaUsers > 0);
+    _wsaUsers--;
+#endif
+    _SSFNetSockLookupReap();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns a free lookup slot index after reaping, else SSF_NETSOCK_NO_LOOKUP.                   */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFNetSockLookupAlloc(void)
@@ -1081,19 +1118,7 @@ void SSFNetSockInit(SSFNetSock_t *s, SSFNetSockType_t type)
     SSF_REQUIRE(s->magic != SSF_NETSOCK_INIT_MAGIC);
     SSF_REQUIRE((type > SSF_NETSOCK_TYPE_MIN) && (type < SSF_NETSOCK_TYPE_MAX));
 
-#ifdef _WIN32
-    /* Is Winsock stopped? */
-    if (_wsaIsStarted == false)
-    {
-        WSADATA wsa;
-
-        /* Yes, start it */
-        SSF_ASSERT(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
-        _wsaIsStarted = true;
-    }
-    _wsaUsers++;
-#endif
-    _SSFNetSockLookupReap();
+    _SSFNetSockUserAdd();
 
     memset(s, 0, sizeof(*s));
     s->transport.open = _SSFNetSockOpen;
@@ -1119,10 +1144,175 @@ void SSFNetSockDeInit(SSFNetSock_t *s)
 
     _SSFNetSockRelease(s);
     memset(s, 0, sizeof(*s));
+    _SSFNetSockUserRemove();
+}
 
-#ifdef _WIN32
-    SSF_ASSERT(_wsaUsers > 0);
-    _wsaUsers--;
+/* --------------------------------------------------------------------------------------------- */
+/* Listener operations                                                                           */
+/* --------------------------------------------------------------------------------------------- */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the listener that owns l.                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetSockListener_t *_SSFNetSockListenerSelf(SSFNetListener_t *l)
+{
+    SSFNetSockListener_t *ls;
+
+    SSF_REQUIRE(l != NULL);
+    ls = (SSFNetSockListener_t *)l;
+    SSF_REQUIRE(ls->magic == SSF_NETSOCK_LISTEN_MAGIC);
+    return ls;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if listening at *localInOut, whose port 0 is replaced by the bound port.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNetSockListen(SSFNetListener_t *l, SSFNetAddr_t *localInOut, uint16_t backlog)
+{
+    SSFNetSockListener_t *ls;
+    struct sockaddr_in sin;
+    SSFNetSockLen_t len = (SSFNetSockLen_t)sizeof(sin);
+    SSFNetSockHandle_t sock;
+    uint8_t *portBytes;
+    int on = 1;
+
+    SSF_REQUIRE(l != NULL);
+    SSF_REQUIRE(localInOut != NULL);
+    ls = _SSFNetSockListenerSelf(l);
+
+    if (ls->sock != SSF_NETSOCK_INVALID) return false;
+
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+#ifdef __APPLE__
+    sin.sin_len = (uint8_t)sizeof(sin);
 #endif
-    _SSFNetSockLookupReap();                   /* Also stops Winsock once idle */
+    memcpy(&sin.sin_addr, localInOut->ip, SSF_NET_IPV4_ADDR_SIZE);
+    portBytes = (uint8_t *)&sin.sin_port;
+    portBytes[0] = (uint8_t)(localInOut->port >> 8);   /* Network byte order */
+    portBytes[1] = (uint8_t)(localInOut->port & 0xffu);
+
+    sock = (SSFNetSockHandle_t)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (sock == SSF_NETSOCK_INVALID) return false;
+#ifdef _WIN32
+    /* Winsock's SO_REUSEADDR lets another socket take the port; exclusive use prevents that */
+    (void)setsockopt((SOCKET)sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&on,
+                     (SSFNetSockLen_t)sizeof(on));
+#else
+    /* A restarted server may bind while its old connections are still in TIME_WAIT */
+    (void)setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char *)&on,
+                     (SSFNetSockLen_t)sizeof(on));
+#endif
+    /* Can the socket be bound, made non-blocking and set listening? */
+    if ((bind(SSF_NETSOCK_FD(sock), (struct sockaddr *)&sin, (SSFNetSockLen_t)sizeof(sin)) != 0) ||
+        (_SSFNetSockSetNonBlocking(sock) == false) ||
+        (listen(SSF_NETSOCK_FD(sock), (backlog == 0) ? SOMAXCONN : (int)backlog) != 0) ||
+        (getsockname(SSF_NETSOCK_FD(sock), (struct sockaddr *)&sin, &len) != 0))
+    {
+        /* No, nothing is left open */
+        (void)SSF_NETSOCK_CLOSE(sock);
+        return false;
+    }
+    /* Yes, report the bound port */
+    localInOut->port = (uint16_t)(((uint16_t)portBytes[0] << 8) | portBytes[1]);
+    ls->sock = sock;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns SUCCESS with a connection adopted into child, WANT_READ if none pending, else ERROR.  */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetIOResult_t _SSFNetSockAccept(SSFNetListener_t *l, SSFNetTransport_t *child,
+                                          SSFNetAddr_t *peerOutOpt)
+{
+    SSFNetSockListener_t *ls;
+    SSFNetSock_t *s;
+    struct sockaddr_in sin;
+    SSFNetSockLen_t len = (SSFNetSockLen_t)sizeof(sin);
+    SSFNetSockHandle_t sock;
+    const uint8_t *portBytes;
+    int err;
+
+    SSF_REQUIRE(l != NULL);
+    SSF_REQUIRE(child != NULL);
+    ls = _SSFNetSockListenerSelf(l);
+    s = _SSFNetSockSelf(child);
+    SSF_REQUIRE(s->type == SSF_NETSOCK_TYPE_TCP);
+    SSF_REQUIRE(s->state == SSF_NETSOCK_STATE_CLOSED);
+
+    if (ls->sock == SSF_NETSOCK_INVALID) return SSF_NET_IO_ERROR;
+
+    memset(&sin, 0, sizeof(sin));
+    sock = (SSFNetSockHandle_t)accept(SSF_NETSOCK_FD(ls->sock), (struct sockaddr *)&sin, &len);
+    /* Was no connection taken? */
+    if (sock == SSF_NETSOCK_INVALID)
+    {
+        /* No, nothing pending, or one the client abandoned before it was taken, is not a failure */
+        err = SSF_NETSOCK_ERRNO();
+        if ((err == SSF_NETSOCK_EWOULDBLOCK) || (err == SSF_NETSOCK_ECONNABORTED) ||
+            (err == SSF_NETSOCK_ECONNRESET)) return SSF_NET_IO_WANT_READ;
+#ifndef _WIN32
+        if ((err == EAGAIN) || (err == EINTR) || (err == EPROTO)) return SSF_NET_IO_WANT_READ;
+#endif
+        return SSF_NET_IO_ERROR;
+    }
+    if (_SSFNetSockSetNonBlocking(sock) == false)
+    { (void)SSF_NETSOCK_CLOSE(sock); return SSF_NET_IO_ERROR; }
+
+    portBytes = (const uint8_t *)&sin.sin_port;
+    s->sock = sock;
+    s->state = SSF_NETSOCK_STATE_CONNECTED;
+    s->port = (uint16_t)(((uint16_t)portBytes[0] << 8) | portBytes[1]);
+    s->addrCount = 0;
+    s->addrNext = 0;
+    if (peerOutOpt != NULL)
+    {
+        memcpy(peerOutOpt->ip, &sin.sin_addr, SSF_NET_IPV4_ADDR_SIZE);
+        peerOutOpt->port = s->port;
+    }
+    return SSF_NET_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Stops listening; accepted children are unaffected.                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockListenerClose(SSFNetListener_t *l)
+{
+    SSFNetSockListener_t *ls;
+
+    SSF_REQUIRE(l != NULL);
+    ls = _SSFNetSockListenerSelf(l);
+
+    if (ls->sock != SSF_NETSOCK_INVALID) (void)SSF_NETSOCK_CLOSE(ls->sock);
+    ls->sock = SSF_NETSOCK_INVALID;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Initializes a TCP listener.                                                                   */
+/* --------------------------------------------------------------------------------------------- */
+void SSFNetSockListenerInit(SSFNetSockListener_t *ls)
+{
+    SSF_REQUIRE(ls != NULL);
+    SSF_REQUIRE(ls->magic != SSF_NETSOCK_LISTEN_MAGIC);
+
+    _SSFNetSockUserAdd();
+    memset(ls, 0, sizeof(*ls));
+    ls->listener.listen = _SSFNetSockListen;
+    ls->listener.accept = _SSFNetSockAccept;
+    ls->listener.close = _SSFNetSockListenerClose;
+    ls->sock = SSF_NETSOCK_INVALID;
+    ls->magic = SSF_NETSOCK_LISTEN_MAGIC;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Deinitializes a TCP listener, closing its socket. Never blocks.                               */
+/* --------------------------------------------------------------------------------------------- */
+void SSFNetSockListenerDeInit(SSFNetSockListener_t *ls)
+{
+    SSF_REQUIRE(ls != NULL);
+    SSF_REQUIRE(ls->magic == SSF_NETSOCK_LISTEN_MAGIC);
+
+    _SSFNetSockListenerClose(&ls->listener);
+    memset(ls, 0, sizeof(*ls));
+    _SSFNetSockUserRemove();
 }

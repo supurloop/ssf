@@ -621,6 +621,190 @@ static void _SSFNetSockUTDgram(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns a test-side TCP socket connected to 127.0.0.1:port; *localPortOut is its port.        */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetSockUTFd_t _SSFNetSockUTConnect(uint16_t port, uint16_t *localPortOut)
+{
+    struct sockaddr_in sin;
+    socklen_t len = (socklen_t)sizeof(sin);
+    SSFNetSockUTFd_t fd;
+
+    SSF_REQUIRE(localPortOut != NULL);
+
+    fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SSF_ASSERT(fd != SSF_NETSOCK_UT_INVALID);
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    SSF_ASSERT(inet_pton(AF_INET, "127.0.0.1", &sin.sin_addr) == 1);
+    ((uint8_t *)&sin.sin_port)[0] = (uint8_t)(port >> 8);
+    ((uint8_t *)&sin.sin_port)[1] = (uint8_t)(port & 0xffu);
+    SSF_ASSERT(connect(fd, (struct sockaddr *)&sin, (socklen_t)sizeof(sin)) == 0);
+    SSF_ASSERT(getsockname(fd, (struct sockaddr *)&sin, &len) == 0);
+    *localPortOut = _SSFNetSockUTPort(&sin);
+    return fd;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the first accept() result other than WANT_READ, polling for up to 5 s.                */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetIOResult_t _SSFNetSockUTAcceptWait(SSFNetSockListener_t *ls, SSFNetSock_t *child,
+                                                SSFNetAddr_t *peerOutOpt)
+{
+    SSFPortTick_t end;
+    SSFNetIOResult_t r;
+
+    SSF_REQUIRE(ls != NULL);
+    SSF_REQUIRE(child != NULL);
+
+    end = (SSFPortGetTick64() + SSF_NETSOCK_UT_WAIT_TICKS);
+    do
+    {
+        r = ls->listener.accept(&ls->listener, &child->transport, peerOutOpt);
+        if (r != SSF_NET_IO_WANT_READ) return r;
+        SSF_ASSERT(child->state == SSF_NETSOCK_STATE_CLOSED);
+    } while (SSFPortGetTick64() < end);
+    return r;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Verifies an accepted child carries bytes both ways with fd, then reports fd's close.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockUTChildEcho(SSFNetSock_t *child, SSFNetSockUTFd_t fd)
+{
+    static const uint8_t ping[] = { 'p', 'o', 'n', 'g' };
+    uint8_t buf[sizeof(ping)];
+    size_t sent = 0;
+    size_t got = 0;
+    SSFNetTransport_t *t;
+
+    SSF_REQUIRE(child != NULL);
+    t = &child->transport;
+
+    SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(send(fd, (const char *)ping, (int)sizeof(ping), 0) == (int)sizeof(ping));
+    while (got < sizeof(buf))
+    {
+        size_t n = 0;
+
+        SSF_ASSERT(_SSFNetSockUTRecvWait(child, (buf + got), (sizeof(buf) - got), &n) ==
+                   SSF_NET_IO_SUCCESS);
+        got += n;
+    }
+    SSF_ASSERT(memcmp(buf, ping, sizeof(ping)) == 0);
+    SSF_ASSERT(t->send(t, ping, sizeof(ping), &sent) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(sent == sizeof(ping));
+    memset(buf, 0, sizeof(buf));
+    SSF_ASSERT(recv(fd, (char *)buf, (int)sizeof(buf), MSG_WAITALL) == (int)sizeof(buf));
+    SSF_ASSERT(memcmp(buf, ping, sizeof(ping)) == 0);
+    SSF_ASSERT(t->shutdown(t) == SSF_NET_IO_SUCCESS);
+
+    (void)SSF_NETSOCK_UT_CLOSE(fd);
+    SSF_ASSERT(_SSFNetSockUTRecvWait(child, buf, sizeof(buf), &got) == SSF_NET_IO_CLOSED);
+    t->close(t);
+    SSF_ASSERT(child->state == SSF_NETSOCK_STATE_CLOSED);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests the TCP listener.                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockUTListener(void)
+{
+    static SSFNetSockListener_t ls;
+    static SSFNetSockListener_t ls2;
+    static SSFNetSock_t childSock;
+    static SSFNetSock_t udpSock;
+    SSFNetListener_t *l = &ls.listener;
+    SSFNetSock_t *child = &childSock;
+    SSFNetSock_t *udp = &udpSock;
+    SSFNetAddr_t local;
+    SSFNetAddr_t peer;
+    SSFNetSockUTFd_t fd;
+    SSFNetSockUTFd_t fd2;
+    uint16_t clientPort;
+    uint16_t port;
+    static const uint8_t loop[SSF_NET_IPV4_ADDR_SIZE] = { 127u, 0u, 0u, 1u };
+    static const uint8_t anyIP[SSF_NET_IPV4_ADDR_SIZE] = { 0u, 0u, 0u, 0u };
+
+    SSFNetSockListenerInit(&ls);
+    SSF_ASSERT_TEST(SSFNetSockListenerInit(&ls));              /* Already initialized */
+    SSFNetSockInit(child, SSF_NETSOCK_TYPE_TCP);
+    SSFNetSockInit(udp, SSF_NETSOCK_TYPE_UDP);
+
+    /* Not listening: accept() fails, close() is harmless */
+    SSF_ASSERT(l->accept(l, &child->transport, NULL) == SSF_NET_IO_ERROR);
+    l->close(l);
+    SSF_ASSERT_TEST(l->listen(l, NULL, 0));
+
+    /* Port 0 picks a port and writes it back */
+    memcpy(local.ip, loop, sizeof(local.ip));
+    local.port = 0;
+    SSF_ASSERT(l->listen(l, &local, 4));
+    SSF_ASSERT(local.port != 0);
+    port = local.port;
+    SSF_ASSERT(l->listen(l, &local, 4) == false);              /* Already listening */
+    SSF_ASSERT(local.port == port);
+
+    /* Nothing pending */
+    SSF_ASSERT(l->accept(l, &child->transport, &peer) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(child->state == SSF_NETSOCK_STATE_CLOSED);
+
+    /* A connection is adopted with its peer address, carries bytes both ways, then CLOSED */
+    fd = _SSFNetSockUTConnect(port, &clientPort);
+    memset(&peer, 0, sizeof(peer));
+    SSF_ASSERT(_SSFNetSockUTAcceptWait(&ls, child, &peer) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(child->state == SSF_NETSOCK_STATE_CONNECTED);
+    SSF_ASSERT(memcmp(peer.ip, loop, sizeof(loop)) == 0);
+    SSF_ASSERT(peer.port == clientPort);
+    SSF_ASSERT_TEST(l->accept(l, &child->transport, NULL));   /* Child not idle */
+    SSF_ASSERT_TEST(l->accept(l, &udp->transport, NULL));     /* Child not TCP */
+    SSF_ASSERT_TEST(l->accept(l, NULL, NULL));
+    _SSFNetSockUTChildEcho(child, fd);
+
+    /* The closed child is reused for the next connection; the peer output is optional */
+    fd = _SSFNetSockUTConnect(port, &clientPort);
+    SSF_ASSERT(_SSFNetSockUTAcceptWait(&ls, child, NULL) == SSF_NET_IO_SUCCESS);
+    _SSFNetSockUTChildEcho(child, fd);
+
+    /* A second listener cannot take a port in use */
+    SSFNetSockListenerInit(&ls2);
+    local.port = port;
+    SSF_ASSERT(ls2.listener.listen(&ls2.listener, &local, 0) == false);
+    SSF_ASSERT(local.port == port);
+
+    /* Closing the listener leaves an accepted child connected */
+    fd = _SSFNetSockUTConnect(port, &clientPort);
+    SSF_ASSERT(_SSFNetSockUTAcceptWait(&ls, child, NULL) == SSF_NET_IO_SUCCESS);
+    l->close(l);
+    _SSFNetSockUTChildEcho(child, fd);
+    SSF_ASSERT(l->accept(l, &child->transport, NULL) == SSF_NET_IO_ERROR);
+
+    /* Listening again on every local address; 127.0.0.1 reaches it */
+    memcpy(local.ip, anyIP, sizeof(local.ip));
+    local.port = 0;
+    SSF_ASSERT(l->listen(l, &local, 0));
+    SSF_ASSERT(local.port != 0);
+    fd = _SSFNetSockUTConnect(local.port, &clientPort);
+    fd2 = _SSFNetSockUTConnect(local.port, &clientPort);       /* Waits in the backlog */
+    SSF_ASSERT(_SSFNetSockUTAcceptWait(&ls, child, NULL) == SSF_NET_IO_SUCCESS);
+    _SSFNetSockUTChildEcho(child, fd);
+    SSF_ASSERT(_SSFNetSockUTAcceptWait(&ls, child, &peer) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(peer.port == clientPort);
+    _SSFNetSockUTChildEcho(child, fd2);
+
+    /* DeInit closes the listener; the port is free again */
+    port = local.port;
+    SSFNetSockListenerDeInit(&ls);
+    SSF_ASSERT(ls.magic == 0);
+    SSF_ASSERT_TEST(SSFNetSockListenerDeInit(&ls));            /* Not initialized */
+    local.port = port;
+    SSF_ASSERT(ls2.listener.listen(&ls2.listener, &local, 0));
+    SSFNetSockListenerDeInit(&ls2);
+
+    SSFNetSockDeInit(udp);
+    SSFNetSockDeInit(child);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfnetsock unit test.                                                            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNetSockUnitTest(void)
@@ -825,6 +1009,9 @@ void SSFNetSockUnitTest(void)
 
     /* UDP (datagram) instances */
     _SSFNetSockUTDgram();
+
+    /* TCP listener */
+    _SSFNetSockUTListener();
 
     _SSFNetSockUTUnlisten(&l);
     SSFNetSockDeInit(s);

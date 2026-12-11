@@ -2,8 +2,8 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfnetsock.h                                                                                  */
-/* Provides a plaintext TCP or UDP implementation of the ssfnet transport over BSD sockets or    */
-/* Winsock.                                                                                      */
+/* Provides a plaintext TCP or UDP implementation of the ssfnet transport, and a TCP listener,   */
+/* over BSD sockets or Winsock.                                                                  */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -84,6 +84,13 @@ typedef struct
     uint32_t magic;
 } SSFNetSock_t;
 
+typedef struct
+{
+    SSFNetListener_t listener;       /* Must be first; this is what a server is handed */
+    SSFNetSockHandle_t sock;         /* Listening socket, or invalid when not listening */
+    uint32_t magic;
+} SSFNetSockListener_t;
+
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -92,6 +99,12 @@ void SSFNetSockInit(SSFNetSock_t *s, SSFNetSockType_t type);
 
 /* Closes any open connection and releases the instance. */
 void SSFNetSockDeInit(SSFNetSock_t *s);
+
+/* Prepares a TCP listener; pass &ls->listener to the server. Its children are TCP SSFNetSock_t. */
+void SSFNetSockListenerInit(SSFNetSockListener_t *ls);
+
+/* Stops any listening and releases the listener. */
+void SSFNetSockListenerDeInit(SSFNetSockListener_t *ls);
 
 #if SSF_CONFIG_NETSOCK_UNIT_TEST == 1
 void SSFNetSockUnitTest(void);

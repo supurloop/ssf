@@ -13,7 +13,7 @@ Network protocol clients and servers, and the byte stream transport and listener
 | ssfsntpc | SNTPv4 client (RFC 5905 section 14) over a UDP transport: up to 3 servers by IPv4 address or DNS name; sticky failover, retry backoff, Kiss-o'-Death; tested against chronyd and public servers | ssfsntpc.c, ssfsntpc.h | [ssfsntpc.md](../docs/_net/ssfsntpc.md) |
 | ssfmqttpkt | MQTT 3.1.1 control packet framing, encoding and decoding | ssfmqttpkt.c, ssfmqttpkt.h | — |
 | ssfnet | Non-blocking byte stream transport and listener interfaces | ssfnet.h | [below](#ssfnet-transport-interface) |
-| ssfnetsock | Plaintext TCP or UDP transport over BSD sockets or Winsock, with non-blocking name resolution | ssfnetsock.c, ssfnetsock.h | [below](#ssfnetsock-tcp-and-udp-transport) |
+| ssfnetsock | Plaintext TCP or UDP transport and TCP listener over BSD sockets or Winsock, with non-blocking name resolution | ssfnetsock.c, ssfnetsock.h | [below](#ssfnetsock-tcp-and-udp-transport) |
 | ssftlsc | TLS 1.3 client transport (RFC 8446) over another transport; carries MQTT over TLS | ssftlsc.c, ssftlsc.h | [below](#ssftlsc-tls-13-client) |
 | ssfnetws | WebSocket client transport (RFC 6455) over another transport: ws:// on ssfnetsock, wss:// on ssftlsc; carries MQTT over WebSockets | ssfnetws.c, ssfnetws.h | [ssfnetws.md](../docs/_net/ssfnetws.md) |
 
@@ -107,8 +107,16 @@ Network protocol clients and servers, and the byte stream transport and listener
   finishes and is reclaimed by a later call.
 - One socket per instance. The instance must outlive the client that holds its transport.
 - `close()` of a UDP instance discards any queued datagrams; the drain below is TCP only.
-- On Windows, Winsock is started by the first `SSFNetSockInit()` and stopped once the last instance
-  is deinitialized and no abandoned lookup remains.
+- On Windows, Winsock is started by the first `SSFNetSockInit()` or `SSFNetSockListenerInit()` and
+  stopped once the last instance and listener are deinitialized and no abandoned lookup remains.
+- TCP listener: `SSFNetSockListenerInit(ls)` prepares an `SSFNetSockListener_t`; pass
+  `&ls->listener` to a server. Its children are TCP `SSFNetSock_t` instances in the closed state
+  (initialized, not open). `listen()` sets `SO_REUSEADDR` on POSIX, so a restarted server can bind
+  while old connections are in TIME_WAIT, and `SO_EXCLUSIVEADDRUSE` on Windows, so no other socket
+  can take the port. `accept()` treats a connection the client abandoned before it was taken as
+  nothing pending (`WANT_READ`); running out of descriptors is `ERROR`. An accepted child is
+  non-blocking and closes like any connected instance (including the close drain below).
+  `SSFNetSockListenerDeInit()` closes the listening socket; accepted children stay connected.
 
 ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
 

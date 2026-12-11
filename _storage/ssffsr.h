@@ -60,6 +60,8 @@ extern "C" {
     ((((n) + SSF_FSR_PROGRAM_UNIT - 1u) / SSF_FSR_PROGRAM_UNIT) * SSF_FSR_PROGRAM_UNIT)
 #define SSF_FSR_HEADER_SIZE (104u)              /* Encoded sector header, CRC included */
 #define SSF_FSR_NONCE_SIZE (8u)                 /* Random per sector open (encrypted, R01) */
+#define SSF_FSR_REC_NONCE_SIZE (8u)             /* Random per encrypted record (audit 6 R01) */
+#define SSF_FSR_ENC_CHECK_SIZE (SSF_FSR_TAG_SIZE + SSF_FSR_REC_NONCE_SIZE)  /* Tag, record nonce */
 #define SSF_FSR_RECORD_AREA SSF_FSR_ROUND_UP_PU(SSF_FSR_HEADER_SIZE)  /* First record byte */
 #define SSF_FSR_HEADER_FLAG_ENCRYPTED (0x01u)
 #define SSF_FSR_HEADER_FLAG_SKIP (0x02u)        /* Sequence - 2 before this sector (S37) */
@@ -75,7 +77,7 @@ extern "C" {
 #define SSF_FSR_RECORD_SIZE(len, checkSize) \
     SSF_FSR_ROUND_UP_PU(SSF_FSR_REC_HDR_SIZE + (len) + (checkSize))
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
-#define SSF_FSR_MAX_CHECK_SIZE SSF_FSR_TAG_SIZE
+#define SSF_FSR_MAX_CHECK_SIZE SSF_FSR_ENC_CHECK_SIZE
 #else
 #define SSF_FSR_MAX_CHECK_SIZE SSF_FSR_REC_CRC_SIZE
 #endif

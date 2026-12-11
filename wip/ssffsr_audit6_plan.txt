@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : Not started.
+Status  : L00 (COMMIT).
 
 Decisions
 ---------
@@ -34,6 +34,21 @@ Steps
        (a): the counter-block hook (_ssffsrCtrTestHook) sees no block twice across the
        attack; the existing encryption tests (tamper, nonce, rollback, decay) updated to
        the new record size.
+       DONE 2026-12-11: each encrypted record stores 8 random bytes after its tag
+       (SSF_FSR_REC_NONCE_SIZE; the check is SSF_FSR_ENC_CHECK_SIZE, 24 bytes: tag then
+       nonce, so the payload offset is unchanged), drawn from the volume's PRNG (seeded at
+       each Mount) by _SSFFSRPutEncrypted. Counter block: sequence || position || record
+       nonce (the sector nonce leaves it); tag prefix: sequence || offset || sector nonce
+       || record nonce (28 bytes). Readers and the head scan read the nonce with the tag;
+       _SSFFSRIsRecordGood decrypts the payload it returns (the head scan's own decrypt
+       went). Test _SSFFSRUTRollbackHead: the attack on a data record in the Format head
+       and on a service record after one record: keystreams independent (red before:
+       identical). Tests changed to the new layout: check size helper, the section 19.2
+       known-answer check (_SSFFSRUTCheckEncRecord: record nonce from flash), record sizes,
+       the same-salt test resets the seed so the nonce repeats; the counter-block hook is
+       strict now (no block ever repeats, even a retry after a cut that wrote nothing:
+       _SSFFSRUTEncryptNonce expected one such reuse before). Probe pK: 0 of 64 bytes.
+       Spot check ssffsr-p1 PASS.
   L01  Docs: Encryption section: construction (with (a): the record nonce, 20 bytes of
        overhead); "Not protected": the rollback sentence made true; Sizes; record layout
        figures; README if the figures move. Measure flash and stack (ranges.py, stack.py).

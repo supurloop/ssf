@@ -371,46 +371,49 @@ static void _SSFFSRDeriveKeys(const uint8_t *key, const uint8_t *salt, uint8_t *
 
 /* --------------------------------------------------------------------------------------------- */
 /* Fills block with the first counter block of the record at pos of the sector with sequence     */
-/* seq and nonce: sequence || position || nonce, big endian; the 128-bit counter then counts up   */
-/* from it (section 19.2). A rolled-back sequence has a new random nonce (R01).                  */
+/* seq, whose own random nonce is recNonce: sequence || position || record nonce, big endian;    */
+/* the 128-bit counter then counts up from it (section 19.2). A record written at a position     */
+/* that a rollback emptied draws a new nonce, so no keystream repeats (audit 6 R01).             */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRCtrBlock(uint32_t seq, uint64_t nonce, uint32_t pos,
+static void _SSFFSRCtrBlock(uint32_t seq, uint64_t recNonce, uint32_t pos,
                             uint8_t block[SSF_AESCTR_BLOCK_SIZE])
 {
     SSF_PUTU32BE(&block[0], seq);
     SSF_PUTU32BE(&block[4], pos);
-    SSF_PUTU32BE(&block[8], (uint32_t)(nonce >> 32));
-    SSF_PUTU32BE(&block[12], (uint32_t)nonce);
+    SSF_PUTU32BE(&block[8], (uint32_t)(recNonce >> 32));
+    SSF_PUTU32BE(&block[12], (uint32_t)recNonce);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Starts ctrOut on the record at pos of the sector with sequence seq.                           */
+/* Starts ctrOut on the record at pos of the sector with sequence seq, record nonce recNonce.    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRCtrBegin(const SSFFSRVol_t *vol, SSFAESCTRContext_t *ctrOut, uint32_t seq,
-                            uint64_t nonce, uint32_t pos)
+                            uint64_t recNonce, uint32_t pos)
 {
     uint8_t block[SSF_AESCTR_BLOCK_SIZE];
 
     SSF_REQUIRE((vol != NULL) && (ctrOut != NULL));
 
-    _SSFFSRCtrBlock(seq, nonce, pos, block);
+    _SSFFSRCtrBlock(seq, recNonce, pos, block);
     SSFAESCTRBegin(ctrOut, vol->encKey, SSF_FSR_KEY_SIZE, block);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Starts cmacOut on a record's tag: sequence (4) || logical offset (8) || sector nonce (8) ||   */
-/* record header (8), then the caller adds the ciphertext (section 19.2).                        */
+/* record nonce (8) || record header (8), then the caller adds the ciphertext (section 19.2).    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRTagBegin(const SSFFSRVol_t *vol, SSFAESCMACContext_t *cmacOut, uint32_t seq,
-                            uint64_t nonce, uint64_t offset, const uint8_t *recHdr)
+                            uint64_t nonce, uint64_t offset, uint64_t recNonce,
+                            const uint8_t *recHdr)
 {
-    uint8_t prefix[20];
+    uint8_t prefix[28];
 
     SSF_REQUIRE((vol != NULL) && (cmacOut != NULL) && (recHdr != NULL));
 
     SSF_PUTU32LE(&prefix[0], seq);
     _SSFFSRPutU64(&prefix[4], offset);
     _SSFFSRPutU64(&prefix[12], nonce);
+    _SSFFSRPutU64(&prefix[20], recNonce);
     SSFAESCMACBegin(cmacOut, vol->macKey, SSF_FSR_KEY_SIZE);
     SSFAESCMACUpdate(cmacOut, prefix, sizeof(prefix));
     SSFAESCMACUpdate(cmacOut, recHdr, SSF_FSR_REC_HDR_SIZE);
@@ -418,14 +421,14 @@ static void _SSFFSRTagBegin(const SSFFSRVol_t *vol, SSFAESCMACContext_t *cmacOut
 
 /* --------------------------------------------------------------------------------------------- */
 /* Decrypts len bytes of bufInOut in place: the record at pos of the sector with sequence seq    */
-/* and nonce.                                                                                    */
+/* and record nonce recNonce.                                                                    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRDecrypt(const SSFFSRVol_t *vol, uint32_t seq, uint64_t nonce, uint32_t pos,
+static void _SSFFSRDecrypt(const SSFFSRVol_t *vol, uint32_t seq, uint64_t recNonce, uint32_t pos,
                            uint8_t *bufInOut, size_t len)
 {
     SSFAESCTRContext_t ctr;
 
-    _SSFFSRCtrBegin(vol, &ctr, seq, nonce, pos);
+    _SSFFSRCtrBegin(vol, &ctr, seq, recNonce, pos);
     SSFAESCTRCrypt(&ctr, bufInOut, bufInOut, len);
     SSFAESCTRDeInit(&ctr);
 }
@@ -438,7 +441,7 @@ static uint32_t _SSFFSRCheckSize(const SSFFSRVol_t *vol)
 {
     SSF_REQUIRE(vol != NULL);
 
-    return vol->encrypted ? SSF_FSR_TAG_SIZE : SSF_FSR_REC_CRC_SIZE;
+    return vol->encrypted ? SSF_FSR_ENC_CHECK_SIZE : SSF_FSR_REC_CRC_SIZE;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -487,7 +490,8 @@ static void _SSFFSRKeepPayload(uint8_t *payloadOutOpt, uint32_t done, const uint
 /* Returns true if the check of the record at pos in sector i (sequence seq, nonce, logical      */
 /* start; header rec) is good: its CRC-32, or its tag on an encrypted volume (streamed over the  */
 /* ciphertext on flash). With payloadOutOpt (rec->length bytes), the payload as checked is       */
-/* copied out: one read, so a read that differs later cannot change it (audit R03).              */
+/* copied out, decrypted if the check is good: one read, so a read that differs later cannot     */
+/* change it (audit R03).                                                                        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint64_t nonce,
                                 uint64_t start, uint32_t pos, const SSFFSRRecHdr_t *rec,
@@ -511,12 +515,18 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq
     {
         SSFAESCMACContext_t cmac;
         uint8_t tag[SSF_FSR_TAG_SIZE];
-        bool isGood = false;
+        uint64_t recNonce;
+        bool isGood;
 
-        /* The tag binds the sector's sequence and nonce and the record's logical offset */
-        if (_SSFFSRReadAgain(vol->ctx, offset, stored, SSF_FSR_REC_HDR_SIZE) == false)
+        /* The tag binds the sector's sequence and nonce, the record's logical offset and its */
+        /* own nonce, stored after the tag (audit 6 R01)                                      */
+        if ((_SSFFSRReadAgain(vol->ctx, offset, stored, SSF_FSR_REC_HDR_SIZE) == false) ||
+            (_SSFFSRReadAgain(vol->ctx, offset + len, &stored[SSF_FSR_REC_HDR_SIZE],
+                              SSF_FSR_ENC_CHECK_SIZE) == false))
         { return false; }
-        _SSFFSRTagBegin(vol, &cmac, seq, nonce, start + (pos - SSF_FSR_RECORD_AREA), stored);
+        recNonce = _SSFFSRGetU64(&stored[SSF_FSR_REC_HDR_SIZE + SSF_FSR_TAG_SIZE]);
+        _SSFFSRTagBegin(vol, &cmac, seq, nonce, start + (pos - SSF_FSR_RECORD_AREA), recNonce,
+                        stored);
         for (done = SSF_FSR_REC_HDR_SIZE; done < len; done += (uint32_t)chunk)
         {
             chunk = SSF_MIN((size_t)(len - done), sizeof(work));
@@ -529,8 +539,9 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq
             _SSFFSRKeepPayload(payloadOutOpt, done, work, chunk);
         }
         SSFAESCMACEnd(&cmac, tag, sizeof(tag));
-        if (_SSFFSRReadAgain(vol->ctx, offset + len, stored, SSF_FSR_TAG_SIZE))
-        { isGood = SSFCryptCTMemEq(stored, tag, SSF_FSR_TAG_SIZE); }
+        isGood = SSFCryptCTMemEq(&stored[SSF_FSR_REC_HDR_SIZE], tag, SSF_FSR_TAG_SIZE);
+        if (isGood && (payloadOutOpt != NULL))
+        { _SSFFSRDecrypt(vol, seq, recNonce, pos, payloadOutOpt, rec->length); }
         return isGood;
     }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
@@ -595,18 +606,11 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
         /* A good service record raises its consumer's cursor (never lowers it) */
         if (rec.type == SSF_FSR_REC_TYPE_SERVICE)
         {
-            /* Checked and decoded from one read (audit R03); decode fixed its length */
+            /* Checked, decrypted and decoded from one read (audit R03); decode fixed its length */
             isLastGood = _SSFFSRIsRecordGood(vol, vol->head, vol->headSequence, vol->headNonce,
                                              vol->headStart, pos, &rec, payload);
             if (isLastGood)
             {
-#if SSF_FSR_ENABLE_ENCRYPTION == 1
-                if (vol->encrypted)
-                {
-                    _SSFFSRDecrypt(vol, vol->headSequence, vol->headNonce, pos, payload,
-                                   SSF_FSR_SERVICE_LEN);
-                }
-#endif /* SSF_FSR_ENABLE_ENCRYPTION */
                 through = _SSFFSRGetU64(payload);
                 if (through > vol->serviceCursor[rec.consumer])
                 { vol->serviceCursor[rec.consumer] = through; }
@@ -969,8 +973,9 @@ static bool _SSFFSRWriterPut(SSFFSRRecWriter_t *wr, const uint8_t *src, size_t n
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Adds the encrypted payload and its tag to the record (section 19.2): chunks of data are       */
-/* encrypted into a work buffer, added to the tag and programmed. False on a device failure.     */
+/* Adds the encrypted payload, its tag and its nonce to the record (section 19.2): chunks of     */
+/* data are encrypted into a work buffer, added to the tag and programmed. False on a device     */
+/* failure.                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
 static bool _SSFFSRPutEncrypted(SSFFSRVol_t *vol, SSFFSRRecWriter_t *wr, const uint8_t *hdr,
@@ -979,23 +984,29 @@ static bool _SSFFSRPutEncrypted(SSFFSRVol_t *vol, SSFFSRRecWriter_t *wr, const u
     SSFAESCTRContext_t ctr;
     SSFAESCMACContext_t cmac;
     uint8_t ct[SSF_FSR_WORK_BUF_SIZE];
-    uint8_t tag[SSF_FSR_TAG_SIZE];
+    uint8_t check[SSF_FSR_ENC_CHECK_SIZE];
+    uint64_t recNonce;
     size_t done;
     size_t chunk;
     bool isOK = true;
 
+    /* A fresh nonce per record: no flash state brought back (a rollback of the head to an */
+    /* older image) can make a record reuse a keystream (audit 6 R01, LD01 a)               */
+    SSFPRNGGetRandom(&vol->prng, &check[SSF_FSR_TAG_SIZE], SSF_FSR_REC_NONCE_SIZE);
+    recNonce = _SSFFSRGetU64(&check[SSF_FSR_TAG_SIZE]);
 #if SSF_CONFIG_FSR_UNIT_TEST == 1
     if (_ssffsrCtrTestHook != NULL)
     {
         uint8_t block[SSF_AESCTR_BLOCK_SIZE];
 
-        _SSFFSRCtrBlock(vol->headSequence, vol->headNonce, vol->headPos, block);
+        _SSFFSRCtrBlock(vol->headSequence, recNonce, vol->headPos, block);
         _ssffsrCtrTestHook(block, SSF_FSR_SECTOR_OFFSET(vol->head) + vol->headPos,
-                           SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_TAG_SIZE));
+                           SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_ENC_CHECK_SIZE));
     }
 #endif /* SSF_CONFIG_FSR_UNIT_TEST */
-    _SSFFSRCtrBegin(vol, &ctr, vol->headSequence, vol->headNonce, vol->headPos);
-    _SSFFSRTagBegin(vol, &cmac, vol->headSequence, vol->headNonce, vol->endOffset, hdr);
+    _SSFFSRCtrBegin(vol, &ctr, vol->headSequence, recNonce, vol->headPos);
+    _SSFFSRTagBegin(vol, &cmac, vol->headSequence, vol->headNonce, vol->endOffset, recNonce,
+                    hdr);
     for (done = 0; isOK && (done < len); done += chunk)
     {
         chunk = SSF_MIN((size_t)len - done, sizeof(ct));
@@ -1003,8 +1014,8 @@ static bool _SSFFSRPutEncrypted(SSFFSRVol_t *vol, SSFFSRRecWriter_t *wr, const u
         SSFAESCMACUpdate(&cmac, ct, chunk);
         isOK = _SSFFSRWriterPut(wr, ct, chunk, false);
     }
-    SSFAESCMACEnd(&cmac, tag, sizeof(tag));
-    if (isOK) isOK = _SSFFSRWriterPut(wr, tag, sizeof(tag), false);
+    SSFAESCMACEnd(&cmac, check, SSF_FSR_TAG_SIZE);
+    if (isOK) isOK = _SSFFSRWriterPut(wr, check, sizeof(check), false);
     SSFAESCTRDeInit(&ctr);
     SSFCryptSecureZero(ct, sizeof(ct));
     return isOK;
@@ -1968,6 +1979,9 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     bool isGood;
     bool isFail;
     bool isRetry;
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    uint64_t recNonce = 0;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
     /* Only the read that failed in the last call is damage if it fails again (no read starts */
     /* at 0xffffffff); a read that fails sets the flag again, a move clears it, END and       */
@@ -2123,15 +2137,16 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
                 SSFAESCMACContext_t cmac;
                 uint8_t tag[SSF_FSR_TAG_SIZE];
 
+                recNonce = _SSFFSRGetU64(&work[SSF_FSR_REC_HDR_SIZE + SSF_FSR_TAG_SIZE]);
                 _SSFFSRTagBegin(vol, &cmac, reader->sequence, reader->nonce, reader->offset,
-                                work);
+                                recNonce, work);
                 SSFAESCMACUpdate(&cmac, bufOut, rec.length);
                 SSFAESCMACEnd(&cmac, tag, sizeof(tag));
                 isGood = SSFCryptCTMemEq(tag, &work[SSF_FSR_REC_HDR_SIZE], SSF_FSR_TAG_SIZE);
             }
             if (isGood)
             {
-                _SSFFSRDecrypt(vol, reader->sequence, reader->nonce, reader->pos, bufOut,
+                _SSFFSRDecrypt(vol, reader->sequence, recNonce, reader->pos, bufOut,
                                rec.length);
             }
             else SSFCryptSecureZero(bufOut, rec.length);

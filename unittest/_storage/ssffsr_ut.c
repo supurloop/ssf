@@ -848,7 +848,7 @@ static bool _SSFFSRUTMountKeyed(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFFSRUTCheckSize(void)
 {
-    return (_ssfFSRUTKeyOpt == NULL) ? SSF_FSR_REC_CRC_SIZE : SSF_FSR_TAG_SIZE;
+    return (_ssfFSRUTKeyOpt == NULL) ? SSF_FSR_REC_CRC_SIZE : SSF_FSR_ENC_CHECK_SIZE;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4806,12 +4806,9 @@ static void _SSFFSRUTMountOffsets(void)
 typedef struct
 {
     uint8_t block[16];
-    uint32_t offset;
-    uint32_t eraseCount;
 } SSFFSRUTCtrUse_t;
 static SSFFSRUTCtrUse_t _ssfFSRUTCtrUse[SSF_FSR_UT_CTR_MAX];
 static uint32_t _ssfFSRUTCtrUseCount;
-static uint32_t _ssfFSRUTCtrReuses;
 
 /* --------------------------------------------------------------------------------------------- */
 /* Derives subkeys and key check value as section 19.2 specifies, independently of ssffsr.       */
@@ -4829,23 +4826,27 @@ static void _SSFFSRUTSubkeys(const uint8_t *key, const uint8_t *salt, uint8_t *e
 
 /* --------------------------------------------------------------------------------------------- */
 /* Asserts the record at pos of sector i is exactly the section 19.2 encoding of pt (sector      */
-/* sequence seq, logical offset) under vol's subkeys: header, ciphertext, tag, zero padding.     */
+/* sequence seq, logical offset) under vol's subkeys: header, ciphertext, tag, record nonce (as  */
+/* stored: it is random), zero padding.                                                          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTCheckEncRecord(const SSFFSRVol_t *vol, uint16_t i, uint32_t pos, uint32_t seq,
                                     uint64_t offset, uint8_t type, uint8_t consumer,
                                     const uint8_t *pt, size_t len)
 {
     /* Data or service records (a service record exceeds a tiny maximum, S39) */
-    static uint8_t msg[20u + SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN];
+    static uint8_t msg[28u + SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN];
     static uint8_t exp[SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN,
-                                           SSF_FSR_TAG_SIZE)];
+                                           SSF_FSR_ENC_CHECK_SIZE)];
     SSFFSRRecHdr_t rec;
     SSFFSRHeader_t hdr;
     uint8_t block[16];
-    uint32_t size = SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_TAG_SIZE);
+    const uint8_t *stored = &_ssfFSRUTMem[((size_t)i * SSF_FSR_SECTOR_SIZE) + pos];
+    const uint8_t *recNonce = &stored[SSF_FSR_REC_HDR_SIZE + len + SSF_FSR_TAG_SIZE];
+    uint32_t size = SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_ENC_CHECK_SIZE);
     uint32_t j;
 
-    /* The sector's nonce: counter block bytes 8..15 (big endian) and tag input (audit R01) */
+    /* The sector's nonce is a tag input (audit R01); the record's nonce (little endian after */
+    /* the tag) is counter block bytes 8..15 (big endian) and a tag input (audit 6 R01)      */
     SSF_ASSERT(_SSFFSRUTGetHeader(i, &hdr));
     memset(exp, 0, sizeof(exp));
     rec.length = (uint16_t)len;
@@ -4858,41 +4859,38 @@ static void _SSFFSRUTCheckEncRecord(const SSFFSRVol_t *vol, uint16_t i, uint32_t
         block[j] = (uint8_t)(seq >> (24u - (8u * j)));
         block[4u + j] = (uint8_t)(pos >> (24u - (8u * j)));
     }
-    for (j = 0; j < 8u; j++) block[8u + j] = (uint8_t)(hdr.nonce >> (56u - (8u * j)));
+    for (j = 0; j < 8u; j++) block[8u + j] = recNonce[7u - j];
     SSFAESCTR(vol->encKey, SSF_FSR_KEY_SIZE, block, pt, &exp[SSF_FSR_REC_HDR_SIZE], len);
     for (j = 0; j < 4u; j++) msg[j] = (uint8_t)(seq >> (8u * j));
     for (j = 0; j < 8u; j++) msg[4u + j] = (uint8_t)(offset >> (8u * j));
     for (j = 0; j < 8u; j++) msg[12u + j] = (uint8_t)(hdr.nonce >> (8u * j));
-    memcpy(&msg[20], exp, SSF_FSR_REC_HDR_SIZE + len);
-    SSFAESCMAC(vol->macKey, SSF_FSR_KEY_SIZE, msg, 20u + SSF_FSR_REC_HDR_SIZE + len,
+    memcpy(&msg[20], recNonce, SSF_FSR_REC_NONCE_SIZE);
+    memcpy(&msg[28], exp, SSF_FSR_REC_HDR_SIZE + len);
+    SSFAESCMAC(vol->macKey, SSF_FSR_KEY_SIZE, msg, 28u + SSF_FSR_REC_HDR_SIZE + len,
                &exp[SSF_FSR_REC_HDR_SIZE + len], SSF_FSR_TAG_SIZE);
-    SSF_ASSERT(memcmp(&_ssfFSRUTMem[((size_t)i * SSF_FSR_SECTOR_SIZE) + pos], exp, size) == 0);
+    memcpy(&exp[SSF_FSR_REC_HDR_SIZE + len + SSF_FSR_TAG_SIZE], recNonce, SSF_FSR_REC_NONCE_SIZE);
+    SSF_ASSERT(memcmp(stored, exp, size) == 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Counter block hook: a block may repeat only at the same place, with no erase of its sector    */
-/* since and the place still blank (the earlier attempt put nothing on flash).                   */
+/* Counter block hook: a record's first counter block never repeats, not even a retry after a    */
+/* cut that left nothing on flash (each record draws its own nonce, audit 6 R01).                */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTCtrHook(const uint8_t *ctrBlock, uint32_t offset, uint32_t len)
 {
     SSFFSRUTCtrUse_t *use;
-    uint32_t sector = offset / SSF_FSR_SECTOR_SIZE;
     uint32_t k;
 
+    (void)offset;
+    (void)len;
     for (k = 0; k < _ssfFSRUTCtrUseCount; k++)
     {
         use = &_ssfFSRUTCtrUse[k];
-        if (memcmp(use->block, ctrBlock, sizeof(use->block)) != 0) continue;
-        SSF_ASSERT(use->offset == offset);
-        SSF_ASSERT(use->eraseCount == _ssfFSRUTEraseCounts[sector]);
-        SSF_ASSERT(_SSFFSRUTIsBlank(&_ssfFSRUTMem[offset], len));
-        _ssfFSRUTCtrReuses++;
+        SSF_ASSERT(memcmp(use->block, ctrBlock, sizeof(use->block)) != 0);
     }
     SSF_ASSERT(_ssfFSRUTCtrUseCount < SSF_FSR_UT_CTR_MAX);
     use = &_ssfFSRUTCtrUse[_ssfFSRUTCtrUseCount++];
     memcpy(use->block, ctrBlock, sizeof(use->block));
-    use->offset = offset;
-    use->eraseCount = _ssfFSRUTEraseCounts[sector];
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4943,10 +4941,10 @@ static void _SSFFSRUTEncrypt(void)
     static uint8_t pt[SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN];   /* A service payload too */
     /* The largest record that fits the head with the others and a service record (S39) */
 #define SSF_FSR_UT_ENC_ROOM ((SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA) - \
-                             SSF_FSR_RECORD_SIZE(1u, SSF_FSR_TAG_SIZE) - \
-                             SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(37u), SSF_FSR_TAG_SIZE) - \
-                             SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_TAG_SIZE) - \
-                             (SSF_FSR_REC_HDR_SIZE + SSF_FSR_TAG_SIZE))
+                             SSF_FSR_RECORD_SIZE(1u, SSF_FSR_ENC_CHECK_SIZE) - \
+                             SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(37u), SSF_FSR_ENC_CHECK_SIZE) - \
+                             SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_ENC_CHECK_SIZE) - \
+                             (SSF_FSR_REC_HDR_SIZE + SSF_FSR_ENC_CHECK_SIZE))
     static const size_t lens[] = { 1u, SSF_FSR_UT_LEN(37u),
                                    SSF_MIN(SSF_FSR_MAX_RECORD, SSF_FSR_UT_ENC_ROOM) };
     static const uint8_t wrong[SSF_FSR_KEY_SIZE] = { 0x02u };
@@ -4990,7 +4988,8 @@ static void _SSFFSRUTEncrypt(void)
         for (j = 0; j < lens[k]; j++) pt[j] = _SSFFSRUTPattern(offset, lens[k], j);
         _SSFFSRUTCheckEncRecord(&vol, head, pos, seq, offset, SSF_FSR_REC_TYPE_DATA, 0, pt,
                                 lens[k]);
-        SSF_ASSERT(vol.endOffset == (offset + SSF_FSR_RECORD_SIZE(lens[k], SSF_FSR_TAG_SIZE)));
+        SSF_ASSERT(vol.endOffset ==
+                   (offset + SSF_FSR_RECORD_SIZE(lens[k], SSF_FSR_ENC_CHECK_SIZE)));
     }
     pos = vol.headPos;
     offset = vol.endOffset;
@@ -5024,10 +5023,11 @@ static void _SSFFSRUTEncrypt(void)
     SSF_ASSERT((outcome == SSF_FSR_OUTCOME_KEY) && _SSFFSRUTIsVolZero(&vol));
 
     /* The same key with another salt: another key check value, other ciphertext; the same */
-    /* salt again: the same bytes (so the salt is what changed them)                       */
+    /* salt again: the same bytes (so the salt is what changed them). Each Mount gets the   */
+    /* same seed, so the record nonce repeats too                                           */
     for (k = 0; k < 3u; k++)
     {
-        static uint8_t first[SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_TAG_SIZE)];
+        static uint8_t first[SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_ENC_CHECK_SIZE)];
         uint8_t salt[SSF_FSR_SALT_SIZE];
         uint8_t *rec = &_ssfFSRUTMem[SSF_FSR_RECORD_AREA];
 
@@ -5036,6 +5036,7 @@ static void _SSFFSRUTEncrypt(void)
         _SSFFSRUTSimInit();
         SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKey,
                                 SSF_FSR_KEY_SIZE, salt, NULL));
+        _ssfFSRUTSeedCount = 0;
         SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK) && (vol.head == 0));
         _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
         if (k == 0) memcpy(first, rec, sizeof(first));
@@ -5067,12 +5068,12 @@ static void _SSFFSRUTEncrypt(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTEncryptTamper(void)
 {
-    static uint8_t tmp[SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_TAG_SIZE)];
+    static uint8_t tmp[SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_ENC_CHECK_SIZE)];
     SSFFSRVol_t vol;
     SSFFSRReader_t reader;
     SSFFSRHeader_t hdr;
     SSFFSRRecHdr_t rec;
-    uint32_t rs = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_TAG_SIZE);
+    uint32_t rs = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_ENC_CHECK_SIZE);
     uint32_t base;
     uint32_t svc;
     uint32_t k;
@@ -5081,7 +5082,7 @@ static void _SSFFSRUTEncryptTamper(void)
     /* The layout below needs 40-byte records, 9 of them and a service record in one sector   */
     /* (S39: not at 512-byte sectors or small maximums; the other encryption tests run there) */
     if ((SSF_FSR_MAX_RECORD < 40u) ||
-        (((9u * rs) + SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_TAG_SIZE)) >
+        (((9u * rs) + SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_ENC_CHECK_SIZE)) >
          (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA))) return;
     _ssfFSRUTKeyOpt = _ssfFSRUTKey;
 
@@ -5107,7 +5108,7 @@ static void _SSFFSRUTEncryptTamper(void)
     rec.consumer = 0;
     _SSFFSRRecHdrEncodeForTest(&rec, &_ssfFSRUTMem[svc], SSF_FSR_REC_HDR_SIZE);
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, svc + SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN,
-                                     SSF_FSR_TAG_SIZE) + rs + 32u));   /* Payload only */
+                                     SSF_FSR_ENC_CHECK_SIZE) + rs + 32u));   /* Payload only */
 
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
     _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_OK);
@@ -5158,7 +5159,7 @@ static void _SSFFSRUTEncryptTamper(void)
     /* Service with room for a plain service record but not an encrypted one: the cursor goes */
     /* in the next sector's header (S33)                                                      */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_TAG_SIZE) - 1u);
+    _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_ENC_CHECK_SIZE) - 1u);
     first = vol.head;
     SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
     SSF_ASSERT((vol.head != first) && (vol.headPos == SSF_FSR_RECORD_AREA));
@@ -5226,12 +5227,10 @@ static void _SSFFSRUTEncryptNonce(void)
     _ssfFSRUTKeyOpt = _ssfFSRUTKey;
     _SSFFSRUTFreshVolume(&vol);
     _ssfFSRUTCtrUseCount = 0;
-    _ssfFSRUTCtrReuses = 0;
     _ssffsrCtrTestHook = _SSFFSRUTCtrHook;
 
-    /* A clean cut at a record's first program leaves nothing: the retry may reuse its block. */
-    /* With a work buffer larger than a record header the payload is encrypted before the     */
-    /* first program, else the header's program is cut first and nothing was encrypted        */
+    /* A clean cut at a record's first program leaves nothing; the retry draws a new record   */
+    /* nonce, so even that block is not used again (audit 6 R01)                              */
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), true);
     SSFFSSimCutAt(&_ssfFSRUTSim, 0, SSF_FS_SIM_CUT_CLEAN);
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), false);
@@ -5239,7 +5238,6 @@ static void _SSFFSRUTEncryptNonce(void)
     SSFFSSimPowerOn(&_ssfFSRUTSim);
     SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL) && (vol.isHeadClosed == false));
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), true);
-    SSF_ASSERT(_ssfFSRUTCtrReuses == ((SSF_FSR_WORK_BUF_SIZE > SSF_FSR_REC_HDR_SIZE) ? 1u : 0));
 
     for (op = 0; op < 1500u; op++)
     {
@@ -5342,6 +5340,78 @@ static void _SSFFSRUTRollbackCase(bool isErase)
     _ssffsrCtrTestHook = NULL;
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
+    _ssfFSRUTKeyOpt = NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes a record (service with isService: consumer 0 through the end, else len bytes of fill)  */
+/* and puts its keystream (ciphertext XOR plaintext) in ksOut. Returns its payload's offset.     */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRUTKeystream(SSFFSRVol_t *vol, bool isService, size_t len, uint8_t fill,
+                                   uint8_t *ksOut)
+{
+    uint8_t pt[SSF_FSR_MAX_RECORD];
+    uint32_t at;
+    size_t j;
+
+    at = ((uint32_t)vol->head * SSF_FSR_SECTOR_SIZE) + vol->headPos + SSF_FSR_REC_HDR_SIZE;
+    if (isService)
+    {
+        len = SSF_FSR_SERVICE_LEN;
+        for (j = 0; j < len; j++) pt[j] = (uint8_t)(vol->endOffset >> (8u * j));
+        SSF_ASSERT(SSFFSRService(vol, 0, vol->endOffset, NULL));
+    }
+    else
+    {
+        memset(pt, fill, len);
+        SSF_ASSERT(SSFFSRAppend(vol, pt, len, NULL));
+    }
+    for (j = 0; j < len; j++) ksOut[j] = (uint8_t)(_ssfFSRUTMem[at + j] ^ pt[j]);
+    return at;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a rollback of the head sector to an older image never repeats a keystream: a  */
+/* record written after it at a removed record's position, from the Format head (nonce 0) or a   */
+/* later one, data or service (ssffsr audit 6 R01, LD01 a).                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTRollbackHead(void)
+{
+    static uint8_t ksB[SSF_FSR_MAX_RECORD];
+    static uint8_t ksC[SSF_FSR_MAX_RECORD];
+    SSFFSRVol_t vol;
+    const size_t len = SSF_FSR_UT_LEN(64u);
+    uint32_t atB;
+    uint32_t same;
+    size_t n;
+    size_t j;
+    uint8_t k;
+
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+    for (k = 0; k < 2u; k++)
+    {
+        /* The attacker's image: just after Format (k 0), or after one record (k 1) */
+        _SSFFSRUTFreshVolume(&vol);
+        if (k == 1u) _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+        SSFFSRUnmount(&vol);
+        memcpy(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap));
+
+        /* B, removed by restoring the image; then C at B's position after a new Mount */
+        SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+        atB = _SSFFSRUTKeystream(&vol, k == 1u, len, 0x42u, ksB);
+        SSFFSRUnmount(&vol);
+        memcpy(_ssfFSRUTMem, _ssfFSRUTSnap, sizeof(_ssfFSRUTMem));
+        SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+        SSF_ASSERT(_SSFFSRUTKeystream(&vol, k == 1u, len, 0x00u, ksC) == atB);
+
+        /* Independent keystreams agree on about 1 byte in 256 */
+        n = (k == 1u) ? SSF_FSR_SERVICE_LEN : len;
+        same = 0;
+        for (j = 0; j < n; j++) if (ksB[j] == ksC[j]) same++;
+        SSF_ASSERT(same <= (n / 4u));
+        SSFFSRUnmount(&vol);
+        _SSFFSRUTSimDeInit();
+    }
     _ssfFSRUTKeyOpt = NULL;
 }
 
@@ -6160,6 +6230,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTEncryptTamper();
     _SSFFSRUTEncryptNonce();
     _SSFFSRUTRollbackNonce();
+    _SSFFSRUTRollbackHead();
 
     /* The reader model and the threaded test again on an encrypted volume */
     _ssfFSRUTKeyOpt = _ssfFSRUTKey;

@@ -1198,6 +1198,9 @@ bool SSFASN1EncBitString(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *bi
     SSF_REQUIRE((bits != NULL) || (bitsLen == 0u));
     SSF_REQUIRE(unusedBits <= 7u);
     SSF_REQUIRE(!((bitsLen == 0u) && (unusedBits != 0u)));
+    /* DER: the unused (padding) bits are zero, checked in both passes (bitsLen != 0 here) */
+    SSF_REQUIRE((unusedBits == 0u) ||
+                ((bits[bitsLen - 1u] & (uint8_t)((1u << unusedBits) - 1u)) == 0u));
     SSF_REQUIRE(derLenOut != NULL);
 
     *derLenOut = 0;
@@ -1213,8 +1216,6 @@ bool SSFASN1EncBitString(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *bi
         return true;
     }
     if (derSize < total) return false;
-    SSF_REQUIRE((bitsLen == 0u) ||
-                ((bits[bitsLen - 1u] & (uint8_t)((1u << unusedBits) - 1u)) == 0u));
 
     derOutOpt[0] = SSF_ASN1_TAG_BIT_STRING;
     _SSFASN1WriteLenField(&derOutOpt[1], contentLen);

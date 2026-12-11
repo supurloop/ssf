@@ -508,7 +508,9 @@ bool SSFASN1DecGetString(const SSFASN1Cursor_t *cursor, const uint8_t **strOut,
                          SSFASN1Cursor_t *nextOut);
 ```
 Decodes any RFC 5280 DirectoryString type: UTF8, Printable, IA5, BMP, T61 or Universal. The
-body is returned in its own encoding; character sets and UTF-8 validity are not checked.
+body is returned in its own encoding; character sets and UTF-8 validity are not checked. A NUL
+byte fails only the 8-bit types: a `BMPString` or `UniversalString` may carry U+0000, so a
+caller that turns one into a C string must check for it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -709,7 +711,7 @@ bool SSFASN1EncBitString(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *bi
 | `derSize` | in | `uint32_t` | Size of `derOutOpt`; ignored when measuring |
 | `bits` | in | `const uint8_t *` | Payload. May be `NULL` if `bitsLen` is `0`. |
 | `bitsLen` | in | `uint32_t` | Payload length in bytes |
-| `unusedBits` | in | `uint8_t` | Unused bits at the end of the last byte, `0`–`7`; `0` if `bitsLen` is `0`. Those bits must be zero; set ones trap when writing, not when measuring. |
+| `unusedBits` | in | `uint8_t` | Unused bits at the end of the last byte, `0`–`7`; `0` if `bitsLen` is `0`. Those bits must be zero; set ones trap, measuring included. |
 | `derLenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if `derOutOpt` is too small or the length overflows

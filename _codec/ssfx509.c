@@ -679,6 +679,12 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 }
                 /* No */
             }
+            /* Is the body unreadable in a critical extension (RFC 5280 4.2: must be processed)? */
+            else if (critical)
+            {
+                /* Yes, a critical extension must not be read with fallback values */
+                return false;
+            }
         }
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidKeyUsage,
                                   sizeof(_SSFX509OidKeyUsage)))
@@ -704,6 +710,12 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     return false;
                 }
                 /* No */
+            }
+            /* Is the body unreadable in a critical extension (RFC 5280 4.2: must be processed)? */
+            else if (critical)
+            {
+                /* Yes, a critical extension must not be read with fallback values */
+                return false;
             }
         }
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSAN, sizeof(_SSFX509OidSAN)))
@@ -775,6 +787,12 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 }
                 /* No */
             }
+            /* Is the body unreadable in a critical extension (RFC 5280 4.2: must be processed)? */
+            else if (critical)
+            {
+                /* Yes, a critical extension must not be read with fallback values */
+                return false;
+            }
         }
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSKID, sizeof(_SSFX509OidSKID)))
         {
@@ -787,6 +805,13 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 /* No, the decoder fills its outputs before checking the tag, so read as absent */
                 certInOut->skid = NULL;
                 certInOut->skidLen = 0;
+
+                /* Is the extension critical (RFC 5280 4.2: must be processed)? */
+                if (critical)
+                {
+                    /* Yes, a critical extension must not be read with fallback values */
+                    return false;
+                }
             }
             /* Yes, is anything left after it? */
             else if (!SSFASN1DecIsEmpty(&skidCursor))
@@ -852,6 +877,12 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 }
                 /* No */
             }
+            /* Is the body unreadable in a critical extension (RFC 5280 4.2: must be processed)? */
+            else if (critical)
+            {
+                /* Yes, a critical extension must not be read with fallback values */
+                return false;
+            }
         }
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidEKU, sizeof(_SSFX509OidEKU)))
         {
@@ -908,6 +939,12 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     return false;
                 }
                 /* No */
+            }
+            /* Is the body unreadable in a critical extension (RFC 5280 4.2: must be processed)? */
+            else if (critical)
+            {
+                /* Yes, a critical extension must not be read with fallback values */
+                return false;
             }
         }
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidNameConstraints,

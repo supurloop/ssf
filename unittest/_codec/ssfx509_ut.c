@@ -2590,6 +2590,97 @@ static void _UTLeafKeyPolicy(void)
 #endif /* _UT_RSA_PKCS1_VERIFY || _UT_RSA_PSS_VERIFY */
 
 /* --------------------------------------------------------------------------------------------- */
+/* X509-13: a valid root / intermediate / leaf chain with one bit flipped in any byte, or a sent */
+/* certificate cut short at any length, never verifies (and never faults).                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTChainMutations(void)
+{
+    static const char *sanX[] = { "x", NULL };
+    static uint8_t rootDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t interDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t leafDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static SSFX509GenParams_t p;
+    uint8_t rPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t rPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t iPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t iPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t lPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t lPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t serial[] = { 0x33u };
+    uint8_t *certs[2];
+    const uint8_t *chain[2];
+    uint32_t chainLen[2];
+    const uint8_t *trust[1];
+    uint32_t trustLen[1];
+    uint32_t rootLen;
+    uint32_t fullLen;
+    uint32_t i;
+    uint32_t c;
+    size_t iPubLen;
+    size_t lPubLen;
+    size_t rPubLen;
+
+    SSF_ASSERT(_utMakeCA("root", serial, rPriv, rPub, &rPubLen, rootDer, sizeof(rootDer),
+                         &rootLen) == true);
+    SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, iPriv, sizeof(iPriv), iPub, sizeof(iPub), &iPubLen));
+    SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, lPriv, sizeof(lPriv), lPub, sizeof(lPub), &lPubLen));
+    _utGenBaseParams(&p, serial, lPub, (uint32_t)lPubLen);
+    p.issuer.cn = "inter";
+    p.subject.cn = "leaf";
+    p.sanDNSNames = sanX;
+    chainLen[0] = _utSignCert(&p, iPriv, leafDer, sizeof(leafDer));
+    SSF_ASSERT(chainLen[0] != 0u);
+
+    /* The root issues the intermediate */
+    _utGenBaseParams(&p, serial, iPub, (uint32_t)iPubLen);
+    p.issuer.cn = "root";
+    p.subject.cn = "inter";
+    p.addBasicConstraints = true;
+    p.isCA = true;
+    p.addKeyUsage = true;
+    p.keyUsageBits = SSF_X509_KU_KEY_CERT_SIGN;
+    chainLen[1] = _utSignCert(&p, rPriv, interDer, sizeof(interDer));
+    SSF_ASSERT(chainLen[1] != 0u);
+
+    certs[0] = leafDer;
+    certs[1] = interDer;
+    chain[0] = leafDer;
+    chain[1] = interDer;
+    trust[0] = rootDer;
+    trustLen[0] = rootLen;
+    SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "x", 1800000000ull,
+                                  &_utVErr) == true); _UT_VERR(OK, 0u);
+
+    for (c = 0; c < 2u; c++)
+    {
+        fullLen = chainLen[c];
+
+        /* One bit flipped, a different bit position in each byte */
+        for (i = 0; i < fullLen; i++)
+        {
+            certs[c][i] ^= (uint8_t)(1u << (i & 7u));
+            SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "x",
+                                          1800000000ull, &_utVErr) == false);
+            SSF_ASSERT(_utVErr.code != SSF_X509_VERIFY_OK);
+            certs[c][i] ^= (uint8_t)(1u << (i & 7u));
+        }
+
+        /* Cut short at every length */
+        for (i = 1; i < fullLen; i++)
+        {
+            chainLen[c] = i;
+            SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "x",
+                                          1800000000ull, &_utVErr) == false);
+        }
+        chainLen[c] = fullLen;
+    }
+
+    /* Restored, the chain verifies again */
+    SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "x", 1800000000ull,
+                                  &_utVErr) == true); _UT_VERR(OK, 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* X509-02: a v3 trust anchor that issues another certificate must be a CA allowed to sign one.  */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTAnchorIsCA(void)
@@ -8235,13 +8326,19 @@ void SSFX509UnitTest(void)
                                          &n) == true);
             SSF_ASSERT(SSFX509Parse(caOut, n, &parsed) == true);
             SSF_ASSERT(parsed.keyUsageBits == SSF_X509_KU_DIGITAL_SIGNATURE);
-            /* Padding bits set: not DER, so keyUsage keeps its fail-closed default of no usages */
+            /* Padding bits set: not DER. Critical, the parse fails (X509-09); non-critical, */
+            /* keyUsage keeps its fail-closed default of no usages                            */
             p.rawExtValue = kuPadSet;
             p.rawExtValueLen = sizeof(kuPadSet);
             SSF_ASSERT(SSFX509EncodeCert(caOut, sizeof(caOut), &p, fakeSig, sizeof(fakeSig),
                                          &n) == true);
+            SSF_ASSERT(SSFX509Parse(caOut, n, &parsed) == false);
+            p.rawExtCritical = false;
+            SSF_ASSERT(SSFX509EncodeCert(caOut, sizeof(caOut), &p, fakeSig, sizeof(fakeSig),
+                                         &n) == true);
             SSF_ASSERT(SSFX509Parse(caOut, n, &parsed) == true);
             SSF_ASSERT((parsed.hasKeyUsage == true) && (parsed.keyUsageBits == 0u));
+            p.rawExtCritical = true;
 
             /* Public key BIT STRING with one unused bit (padding bit itself zero) */
             _utGenBaseParams(&p, serial, caPub, (uint32_t)caPubLen);
@@ -8855,15 +8952,39 @@ void SSFX509UnitTest(void)
             SSF_ASSERT(parsed.extsLen == 1u); \
         } while (0)
 
+        /* Helper: the same extension marked critical fails the parse (X509-09): a critical */
+        /* extension this parser recognizes must also be one it can read                   */
+        #define _RAW_EXT_REFUSE_CRITICAL(_oid, _body) do { \
+            _utGenBaseParams(&p, serial, pubKey, 65u); \
+            p.addRawExt = true; \
+            p.rawExtOid = (_oid); p.rawExtOidLen = sizeof(_oid); \
+            p.rawExtValue = (_body); p.rawExtValueLen = sizeof(_body); \
+            p.rawExtCritical = true; \
+            (void)SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n); \
+            SSF_ASSERT(n != 0u); \
+            SSF_ASSERT(SSFX509Parse(out, n, &parsed) == false); \
+        } while (0)
+
+        /* Non-critical bodies of the wrong type parse with fail-closed values (below);  */
+        /* critical ones fail the parse                                                   */
+        _RAW_EXT_REFUSE_CRITICAL(bcOid, notSeq);
+        _RAW_EXT_REFUSE_CRITICAL(bcOid, seqOverrun);
+        _RAW_EXT_REFUSE_CRITICAL(kuOid, kuNotBits);
+        _RAW_EXT_REFUSE_CRITICAL(ekuOid, ekuTruncOid);
+        _RAW_EXT_REFUSE_CRITICAL(sanOid, sanNotSeq);
+        _RAW_EXT_REFUSE_CRITICAL(skidOid, skidNotOctets);
+        _RAW_EXT_REFUSE_CRITICAL(akidOid, akidNotSeq);
+        #undef _RAW_EXT_REFUSE_CRITICAL
+
         /* BC body not a SEQUENCE or overrunning: flag recorded, cA FALSE, pathLen absent */
-        _RAW_EXT_PARSE(bcOid, notSeq, true);
+        _RAW_EXT_PARSE(bcOid, notSeq, false);
         SSF_ASSERT((parsed.hasBasicConstraints == true) && (parsed.isCA == false));
         SSF_ASSERT(parsed.pathLenConstraint == -1);
-        _RAW_EXT_PARSE(bcOid, seqOverrun, true);
+        _RAW_EXT_PARSE(bcOid, seqOverrun, false);
         SSF_ASSERT((parsed.hasBasicConstraints == true) && (parsed.isCA == false));
 
         /* Key Usage body that is not a BIT STRING: present with no bits, so never keyCertSign */
-        _RAW_EXT_PARSE(kuOid, kuNotBits, true);
+        _RAW_EXT_PARSE(kuOid, kuNotBits, false);
         SSF_ASSERT((parsed.hasKeyUsage == true) && (parsed.keyUsageBits == 0u));
 
         /* EKU with a truncated OID: present with no purposes, so a leaf is rejected */
@@ -8897,7 +9018,7 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(n != 0u);
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == false);
 
-        /* A CA with a malformed Basic Constraints body below a root cannot issue */
+        /* A CA with a malformed non-critical Basic Constraints body below a root cannot issue */
         SSF_ASSERT(_utMakeCA("root", serial, bcRootPriv, bcRootPub, &bcRootPubLen, bcRootOut,
                              sizeof(bcRootOut), &bcRootLen) == true);
         SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, caPriv, sizeof(caPriv), caPub, sizeof(caPub),
@@ -8910,7 +9031,7 @@ void SSFX509UnitTest(void)
         p.rawExtOidLen = sizeof(bcOid);
         p.rawExtValue = notSeq;
         p.rawExtValueLen = sizeof(notSeq);
-        p.rawExtCritical = true;
+        p.rawExtCritical = false;
         caLen = _utSignCert(&p, bcRootPriv, caOut, sizeof(caOut));
         SSF_ASSERT(caLen != 0u);
         _utGenBaseParams(&p, serial, pubKey, 65u);
@@ -12095,6 +12216,9 @@ void SSFX509UnitTest(void)
 
     /* ---- Trust anchors that issue are CAs ---- */
     _UTAnchorIsCA();
+
+    /* ---- Any one-bit flip or truncation of a valid chain fails ---- */
+    _UTChainMutations();
 
     /* ---- The leaf's own RSA key meets the key policy ---- */
 #if (_UT_RSA_PKCS1_VERIFY == 1) || (_UT_RSA_PSS_VERIFY == 1)

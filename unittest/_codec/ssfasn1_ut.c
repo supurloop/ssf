@@ -130,6 +130,9 @@ void SSFASN1UnitTest(void)
         static const uint8_t utf8Ok[] = { 0x0Cu, 0x02u, 'a', 'b' };
         static const uint8_t bmpOk[] = { 0x1Eu, 0x02u, 0x00u, 'A' };
         static const uint8_t univOk[] = { 0x1Cu, 0x04u, 0x00u, 0x00u, 0x00u, 'A' };
+        /* ASN-02: U+0000 is accepted in the wide types; only 8-bit types refuse a NUL byte */
+        static const uint8_t bmpU0[] = { 0x1Eu, 0x02u, 0x00u, 0x00u };
+        static const uint8_t univU0[] = { 0x1Cu, 0x04u, 0x00u, 0x00u, 0x00u, 0x00u };
         static const struct
         {
             const uint8_t *der;
@@ -144,7 +147,8 @@ void SSFASN1UnitTest(void)
             const uint8_t *der;
             uint32_t len;
         } good[] = {
-            { utf8Ok, sizeof(utf8Ok) }, { bmpOk, sizeof(bmpOk) }, { univOk, sizeof(univOk) }
+            { utf8Ok, sizeof(utf8Ok) }, { bmpOk, sizeof(bmpOk) }, { univOk, sizeof(univOk) },
+            { bmpU0, sizeof(bmpU0) }, { univU0, sizeof(univU0) }
         };
         const uint8_t *str;
         uint32_t strLen;
@@ -180,6 +184,10 @@ void SSFASN1UnitTest(void)
         SSF_ASSERT(SSFASN1EncBitString(buf, sizeof(buf), bits80, 1u, 7u, &len) == true);
         SSF_ASSERT_TEST(SSFASN1EncBitString(buf, sizeof(buf), bitsFF, 1u, 7u, &len));
         SSF_ASSERT_TEST(SSFASN1EncBitString(buf, sizeof(buf), bits80, 1u, 8u, &len));
+        /* ASN-03: the size-only pass checks the padding bits too */
+        SSF_ASSERT(SSFASN1EncBitString(NULL, 0u, bits80, 1u, 7u, &len) == true);
+        SSF_ASSERT(len == 4u);
+        SSF_ASSERT_TEST(SSFASN1EncBitString(NULL, 0u, bitsFF, 1u, 7u, &len));
 
         /* ASN1-12: EncWrap may wrap content already placed in buf (in place, overlapping) */
         memset(wrapBuf, 0, sizeof(wrapBuf));

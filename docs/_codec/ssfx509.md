@@ -41,13 +41,20 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   through. Values are `UTF8String`, except `countryName` (`PrintableString`). The parser has no
   size limit and does not check UTF-8.
 - **Distinguished Names.** Only CN, O, OU, C, ST and L are extracted; a repeated attribute keeps
-  the last; a value that is not a DirectoryString is skipped. `raw` / `rawLen` keep the whole
-  Name, and the verifier compares names byte for byte on it.
+  the last; a value that is not a DirectoryString is skipped. The string type is not kept: a
+  `BMPString` (UTF-16) or `UniversalString` (UTF-32) value comes back as its raw bytes, which a
+  caller cannot tell from UTF-8. `raw` / `rawLen` keep the whole Name, and the verifier compares
+  names byte for byte on it.
 - **Subject Alternative Names.** Up to [`SSF_X509_CONFIG_MAX_SAN_ENTRIES`](#cfg-max-san-entries)
   of any type are kept with their tag in `type`; more fails the parse. Only `dNSName` and IPv4
   `iPAddress` are used for hostname matching and Name Constraints.
 - **Extensions.** Up to [`SSF_X509_CONFIG_MAX_EXTENSIONS`](#cfg-max-extensions) raw extensions
-  are kept; more fails the parse. AKID is read only in its `keyIdentifier [0]` form. Extended Key
+  are kept; more fails the parse.
+- **The limits suit device PKI, not the public web.** Certificates for large public sites often
+  carry dozens of SANs (CDN certificates over 100) and 10 to 20 extensions, so at the defaults
+  they fail to parse. Raise the two limits for such servers: each SAN entry costs 24 bytes and
+  each extension 32 bytes of every parsed certificate (64-bit host; 12 / 20 on 32-bit), and
+  chain verification holds several certificates on the stack at once. AKID is read only in its `keyIdentifier [0]` form. Extended Key
   Usage is reduced to `serverAuth`, `clientAuth`, `codeSigning` and `anyExtendedKeyUsage` (which
   satisfies any purpose, RFC 5280 §4.2.1.12).
 - **Name Constraints** are enforced only from intermediates and the trust anchor, only for
@@ -88,10 +95,17 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   is not a GeneralName `[0]`..`[8]`, and Name Constraints that are not well-formed (no fail-closed
   default exists for them).
 - **It is lenient about content.** Unknown extensions and SAN types are kept uninterpreted and
-  left to the verifier. A recognized extension whose body has the wrong structure only sets its
+  left to the verifier. A recognized extension (Basic Constraints, Key Usage, Extended Key Usage,
+  SAN, SKID, AKID) whose body has the wrong structure fails the parse if it is critical, since
+  RFC 5280 §4.2 requires a critical extension to be processed. A non-critical one only sets its
   `has*` flag and keeps fail-closed defaults: not a CA, no key usage or key purposes, no SANs, no
-  key identifier. A Key Usage with padding bits set carries no bits. An empty or NUL-containing
-  `dNSName` is dropped, and `pathLenConstraint` above 127 is clamped to 127.
+  key identifier. A non-critical Key Usage with padding bits set carries no bits. An empty or
+  NUL-containing `dNSName` is dropped, and `pathLenConstraint` above 127 is clamped to 127.
+- **Also accepted, though not DER or RFC 5280:** unique identifiers in a v1 certificate, repeated
+  or in either order; an explicit `BOOLEAN FALSE` for `critical` or `cA`; an empty Extensions,
+  SAN or RDN `SET`; a Key Usage with no bits; `pathLenConstraint` without `cA`; `UTCTime` or
+  `GeneralizedTime` for any year; `notBefore` after `notAfter` (no time is then valid, so
+  verification fails). All of it is inside the signed TBS, so only the issuer can produce it.
 - **Signature algorithms must agree.** The verifier rejects a certificate whose TBS and outer
   AlgorithmIdentifiers (OID or parameters) differ, and a signature whose algorithm does not fit
   the key: ECDSA needs `id-ecPublicKey`, RSA PKCS#1 v1.5 `rsaEncryption`, RSA-PSS `rsaEncryption`
@@ -808,8 +822,10 @@ accepted.
 bool SSFX509VerifyCertSignature(const SSFX509Cert_t *cert, const SSFX509Cert_t *issuer);
 ```
 
-Verifies `cert`'s signature over `cert->tbsRaw` with `issuer`'s key. No validity, name or
-constraint checks; use [`SSFX509VerifyChain()`](#ssfx509verifychain) for those.
+Verifies `cert`'s signature over `cert->tbsRaw` with `issuer`'s key: the signature math only. It
+does not check that the TBS and outer algorithm identifiers agree, the version, validity, names,
+constraints, or that `issuer` is a CA allowed to sign; use
+[`SSFX509VerifyChain()`](#ssfx509verifychain) for those.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -984,7 +1000,7 @@ that, as [`ssftlsc`](../../_net/README.md) does after `SSFTLSCSetValidityPolicy(
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `nowUnixSecOpt` | in | `const uint64_t *` | Time, Unix seconds, or `NULL` to check no dates |
+| `nowUnixSecOpt` | in | `const uint64_t *` | Time, Unix seconds, or `NULL` to check no dates at all, the trust anchor's included |
 | others | | | As [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) |
 
 **Returns:** as [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose).

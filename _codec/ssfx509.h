@@ -420,6 +420,12 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
                           const char *hostnameStrOpt, const uint64_t *nowUnixSecOpt,
                           SSFX509VerifyErr_t *errOut);
 
+/* Match an IPv4 address string against a SAN iPAddress entry (4-byte raw). */
+bool SSFX509MatchIPAddress(const char *hostnameStr, const uint8_t *sanIP, uint32_t sanIPLen);
+
+/* Returns true if cert's AKID and issuer's SKID match or either is absent, else false. */
+bool SSFX509CheckSKIDAKID(const SSFX509Cert_t *cert, const SSFX509Cert_t *issuer);
+
 /* Set trace callback for chain verification; fnOpt is a SSFTLSTraceFn_t, NULL disables. */
 #if SSF_TLS_CONFIG_ENABLE_TRACE == 1
 void SSFX509SetTraceCtx(void (*fnOpt)(int, int, const char *, void *), void *userCtxOpt);
@@ -431,12 +437,6 @@ void SSFX509SetTraceCtx(void (*fnOpt)(int, int, const char *, void *), void *use
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
-/* Match an IPv4 address string against a SAN iPAddress entry (4-byte raw). */
-bool SSFX509MatchIPAddress(const char *hostnameStr, const uint8_t *sanIP, uint32_t sanIPLen);
-
-/* Returns true if cert's AKID and issuer's SKID match or either is absent, else false. */
-bool SSFX509CheckSKIDAKID(const SSFX509Cert_t *cert, const SSFX509Cert_t *issuer);
-
 #if SSF_CONFIG_X509_UNIT_TEST == 1
 void SSFX509UnitTest(void);
 #endif /* SSF_CONFIG_X509_UNIT_TEST */

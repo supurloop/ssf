@@ -5833,6 +5833,154 @@ static void _SSFFSUTFaultSweep(void)
     SSF_ASSERT(failed > 100u);
 }
 
+#define SSF_FS_UT_EXCL_SECTORS (6u)
+#define SSF_FS_UT_EXCL_WRITES (300u)
+#define SSF_FS_UT_EXCL_MAX_OPS (400u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds the audit 2 S08 volume: "r" and "x" (100 B) in sector *aOut, "p" (1500 B) rewritten    */
+/* until the active sector leaves it, then "r" removed: its tombstone is in sector *bOut != a.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTExclSetup(SSFFSVol_t *vol, uint16_t *aOut, uint16_t *bOut)
+{
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_MAX;
+    uint16_t j;
+
+    _SSFFSUTFresh(vol, SSF_FS_UT_EXCL_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(vol, "r", 100, 1, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(vol, "x", 100, 2, SSF_FS_OUTCOME_OK));
+    *aOut = _SSFFSUTEntry(vol, "x")->current.ext[0].sector;
+    SSF_ASSERT(_SSFFSUTEntry(vol, "r")->current.ext[0].sector == *aOut);
+    for (j = 0; (vol->activeSector == *aOut) && (j < 20u); j++)
+    { SSF_ASSERT(_SSFFSUTWrite(vol, "p", 1500, (uint8_t)j, SSF_FS_OUTCOME_OK)); }
+    SSF_ASSERT(vol->activeSector != *aOut);
+    SSF_ASSERT(SSFFSRemove(vol, "r", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    *bOut = _SSFFSUTEntry(vol, "r")->tomb.sector;
+    SSF_ASSERT(*bOut != *aOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Rewrites "p" until sector a is excluded and sector b has since been erased (asserted), then   */
+/* remounts: removed "r" must stay removed. A write may fail DEVICE only as it excludes a.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTExclDrive(SSFFSVol_t *vol, uint16_t a, uint16_t b)
+{
+    SSFFSOutcome_t outcome;
+    uint32_t bErase = 0;
+    size_t len;
+    uint16_t j;
+    uint8_t seed = 0;
+    bool isExcluded = (vol->sector[a].state == SSF_FS_SECTOR_EXCLUDED);
+    bool isBErased = false;
+
+    if (isExcluded) bErase = vol->sector[b].eraseCount;
+    for (j = 0; (j < SSF_FS_UT_EXCL_WRITES) && (isBErased == false); j++)
+    {
+        seed = (uint8_t)(50u + j);
+        outcome = SSF_FS_OUTCOME_MAX;
+        if (SSFFSWriteFile(vol, "p", _SSFFSUTPattern(1500, seed), 1500, &outcome) == false)
+        {
+            SSF_ASSERT((isExcluded == false) && (outcome == SSF_FS_OUTCOME_DEVICE) &&
+                       (vol->sector[a].state == SSF_FS_SECTOR_EXCLUDED));
+            seed = 0;
+        }
+        else SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+        if ((isExcluded == false) && (vol->sector[a].state == SSF_FS_SECTOR_EXCLUDED))
+        {
+            isExcluded = true;
+            bErase = vol->sector[b].eraseCount;
+        }
+        if (isExcluded && (vol->sector[b].eraseCount > bErase)) isBErased = true;
+    }
+    SSF_ASSERT(isExcluded && isBErased);
+    SSF_ASSERT(SSFFSSize(vol, "r", &len, &outcome) == false);
+
+    /* The excluded sector is a data sector again at Mount: its old "r" must stay removed */
+    _SSFFSUTRemount(vol);
+    outcome = SSF_FS_OUTCOME_MAX;
+    SSF_ASSERT((SSFFSSize(vol, "r", &len, &outcome) == false) &&
+               (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+    if (seed != 0) _SSFFSUTCheckRead(vol, "p", 1500, seed, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests tombstone release with a sector excluded at runtime (audit 2 S08): a live record's */
+/* data unreadable during relocation excludes its sector, which still holds removed "r"'s old   */
+/* record; the tombstone must outlive it, so "r" stays removed after a remount.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTExcludedTomb(void)
+{
+    SSFFSVol_t vol;
+    uint16_t a;
+    uint16_t b;
+
+    _SSFFSUTExclSetup(&vol, &a, &b);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, _SSFFSUTDataAt(&vol, "x") + 10u));
+    _SSFFSUTExclDrive(&vol, a, b);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests tombstone release after a failed obsolete-unit program and a failed erase start  */
+/* (audit 2 I07): the victim stays not obsolete, is excluded with its records, and must keep  */
+/* removed "r"'s tombstone needed.                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTObsoleteFailTomb(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    const uint8_t *unit;
+    uint32_t aErase;
+    uint32_t k;
+    uint16_t a;
+    uint16_t b;
+    uint16_t w;
+    uint16_t j;
+    bool isFound = false;
+
+    /* The write that first reclaims a, while "r"'s tombstone is still needed */
+    _SSFFSUTExclSetup(&vol, &a, &b);
+    aErase = vol.sector[a].eraseCount;
+    for (w = 0; (w < SSF_FS_UT_EXCL_WRITES) && (vol.sector[a].eraseCount == aErase) &&
+                (vol.sector[a].state == SSF_FS_SECTOR_DATA); w++)
+    {
+        SSF_ASSERT(_SSFFSUTEntry(&vol, "r")->flags & SSF_FS_ENTRY_TOMB_NEEDED);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "p", 1500, (uint8_t)(100u + w), SSF_FS_OUTCOME_OK));
+    }
+    SSF_ASSERT((w > 0) && (w < SSF_FS_UT_EXCL_WRITES));
+    w--;
+    SSFFSUnmount(&vol);
+
+    /* Fail each op of that write until a's obsolete-unit program is the one */
+    for (k = 0; (k < SSF_FS_UT_EXCL_MAX_OPS) && (isFound == false); k++)
+    {
+        _SSFFSUTExclSetup(&vol, &a, &b);
+        for (j = 0; j < w; j++)
+        { SSF_ASSERT(_SSFFSUTWrite(&vol, "p", 1500, (uint8_t)(100u + j), SSF_FS_OUTCOME_OK)); }
+        SSFFSSimFailAt(&_ssfFSUTSim, k);
+        (void)SSFFSWriteFile(&vol, "p", _SSFFSUTPattern(1500, (uint8_t)(100u + w)), 1500,
+                             &outcome);
+        SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
+        unit = &_ssfFSUTMem[((uint32_t)a * SSF_FS_SECTOR_SIZE) + SSF_FS_OBSOLETE_OFFSET(0)];
+        if ((vol.sector[a].state == SSF_FS_SECTOR_NEEDS_ERASE) && (vol.sector[a].slotCount > 0) &&
+            _SSFFSUTAllEqual(unit, SSF_FS_PROGRAM_UNIT, 0xffu))
+        {
+            isFound = true;
+            break;
+        }
+        SSFFSUnmount(&vol);
+    }
+    SSF_ASSERT(isFound);
+
+    /* Its erase start fails next: a is excluded, not obsolete, records intact */
+    SSFFSSimFailAt(&_ssfFSUTSim, 0);
+    SSF_ASSERT(SSFFSReclaim(&vol, NULL, &outcome) == false);
+    SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
+    SSF_ASSERT((outcome == SSF_FS_OUTCOME_DEVICE) &&
+               (vol.sector[a].state == SSF_FS_SECTOR_EXCLUDED));
+    _SSFFSUTExclDrive(&vol, a, b);
+}
+
 #define SSF_FS_UT_SEQ_MAX (0xffffffffffffffffull)
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5977,6 +6125,8 @@ void SSFFSUnitTest(void)
     _SSFFSUTRelocateFaults();
     _SSFFSUTRelocateFlip();
     _SSFFSUTFaultSweep();
+    _SSFFSUTExcludedTomb();
+    _SSFFSUTObsoleteFailTomb();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
     _SSFFSUTReclaimCuts();

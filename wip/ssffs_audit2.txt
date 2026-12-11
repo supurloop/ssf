@@ -1,0 +1,176 @@
+SSFFS: SECURITY AND CORRECTNESS AUDIT 2
+===============================================================================
+Audit date : 2026-12-11
+Scope      : _storage/ssffs.c / .h, _opt/ssffs_opt.h, against docs/_storage/ssffs.md. Code at
+             commit fe9d294 (branch mqtt), which includes the audit 1 fixes (S01..S07, I05),
+             64 KB sectors (327ce6f) and the 24-bit index length (6cfbe3e). ssffsr and ssffssim
+             are out of scope (ssffssim used only as the probe port).
+Threat     : As audit 1 (wip/ssffs_audit.txt): flash contents are untrusted (power cuts, decay,
+             worn cells, failed programs and reads; on encrypted volumes an attacker with flash
+             access); CRCs are not authentication; the app is trusted but can make mistakes.
+             The port's READ follows the S02 contract: it returns false only for data that
+             stays unreadable.
+Method     : Whole-file read of ssffs.c and ssffs.h, then a probe for each candidate, built out of
+             tree against unmodified library sources (PU 1, 4 KB sectors, ssffssim, ASan +
+             UBSan). PROVED = reproduced by a probe. No library, test or doc file was changed.
+             Probes (scratch, not kept in the repo): probe1 (S08), probe2 (S09), probe3 (S10).
+Status     : 3 findings (1 high, 1 medium, 1 low), plus info items. S08 and I07 FIXED (plan B00,
+             not committed); S09, S10 open.
+
+Summary
+-------
+  The audit 1 fixes hold, and the 64 KB sector and 24-bit length changes are sound (I08).
+  The worst new defect: one worn cell can bring back a file the app removed (S08).
+  A stack overflow needs a non-default option (S09). The third is a silent data loss
+  when a firmware update lowers SSF_FS_MAX_FILE_SIZE (S10).
+
+  Id   Sev     Area             Short
+  S08  high    tombstones       A tombstone is released while a runtime-excluded sector still holds the
+                                removed file's record; the file comes back at the next Mount
+  S09  medium  memory           SSF_FS_WORK_BUF_SIZE < 16 with encryption: WriteFile overflows a stack
+                                buffer reading the SIV tag (_SSFFSIsSame)
+  S10  low     configuration    A volume mounted by a build with a smaller SSF_FS_MAX_FILE_SIZE: larger
+                                files silently vanish, then reclaim erases them (no MISMATCH)
+  I07  info    tombstones       S08's second path: obsolete program fails, then the erase fails
+  I08  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+S08. Tombstone released while an excluded sector holds the removed record   HIGH PROVED
+    Where  : _SSFFSReleaseTombs 2138-2172 (scans with _SSFFSNextSlot, 705-728, DATA sectors
+             only); _SSFFSReclaimSector 2307 and 2325 (CopyRecord CORRUPT -> EXCLUDED);
+             _SSFFSMountSectors 849-851 (an excluded sector is DATA again at the next Mount)
+    Defect : A tombstone stays needed while an older record of its name is on flash (D25,
+             D79). _SSFFSReleaseTombs decides that by scanning only DATA sectors. When reclaim
+             cannot read a live record's source (_SSFFSCopyRecord returns CORRUPT), the victim
+             becomes EXCLUDED with its header intact and its obsolete units unprogrammed: its
+             records are still on flash and Mount will read them, but the scan skips them.
+             The next erase anywhere runs _SSFFSReleaseTombs, which releases the tombstone. The
+             next reclaim of the tombstone's sector drops it (no longer needed) and erases it.
+             At the next Mount the excluded sector is a DATA sector again, its old record of
+             the removed name has no tombstone above it, and the file is indexed.
+    Effect : A removed file comes back after a reset, with OK (not OLDER_VERSION). For
+             configuration files that is a security problem: a revoked credential, a cleared
+             pairing or a disabled feature returns. One persistent unreadable unit in another
+             file's record is enough. The S02 contract allows this, and worn cells do it. Every
+             write and remove reports OK, except the write whose reclaim met the unreadable
+             unit (DEVICE).
+    Case   : probe1: 6 x 4 KB sectors. "r" and "x" (100 B each) in sector 0; "p" (1500 B)
+             written until the active sector moves; Remove("r") puts the tombstone in sector 1.
+             SSFFSSimSetUnreadable on one byte of x's data. 300 rewrites of "p": sector 0
+             excluded at write 14, r's tombstone released at 15, sector 1 erased at 23.
+             ReadFile("r") before remount: NOT_FOUND. After Unmount and Mount: OK, 100 B of
+             'r'.
+    Tests  : _SSFFSUTRelocateFaults and _SSFFSUTFaultSweep fail programs, not source reads.
+             No test removes a file whose old record is in a sector excluded at runtime.
+    Fix    : Release a tombstone only when its older records are physically gone. Make the
+             _SSFFSReleaseTombs scan include every sector that still has slots and is not yet
+             erasing: DATA, NEEDS_ERASE and EXCLUDED with slotCount > 0. _SSFFSEraseStart
+             zeroes slotCount only once the erase starts, so a sector whose erase start failed
+             keeps its count. Releases then wait for the erase that removes the record, which
+             only delays them. Alternative: release nothing while any sector is EXCLUDED with
+             slotCount > 0. That is simpler, but a sector that stays bad blocks every release
+             until remount. _SSFFSReleaseVictim can stay on DATA sectors: it picks sectors
+             to reclaim, and an excluded sector cannot be reclaimed.
+             Test: probe1's case through SSFFSSimSetUnreadable: on the old code, "r" returns
+             after the remount; once fixed, it stays NOT_FOUND.
+    Fixed  : 2026-12-11 (plan B00, BD01 (a)). _SSFFSReleaseTombs counts older records in data
+             sectors and in needs-erase or excluded sectors that still have slots and are
+             not obsolete. Tests _SSFFSUTExcludedTomb (this case) and
+             _SSFFSUTObsoleteFailTomb (I07): both fail on the old code and pass now.
+
+S09. Small SSF_FS_WORK_BUF_SIZE with encryption: stack overflow in WriteFile   MEDIUM PROVED
+    Where  : _SSFFSIsSame 2058, 2078-2079; option checks ssffs_opt.h:106-109
+    Defect : _SSFFSIsSame reads the stored SIV tag (SSF_FS_TAG_SIZE = 16 bytes) into
+             work[SSF_FS_WORK_BUF_SIZE] and memcmps 16 bytes. The option checks only require
+             a multiple of the program unit, so 1, 2, 4 or 8 pass at PU 1, and 8 at PU 8. The
+             docs present a smaller buffer as only slower ("larger is faster"), so a stack
+             budget can lead someone to shrink it.
+    Effect : On an encrypted volume, every WriteFile of an existing name of the same length
+             (the UNCHANGED check) writes 16 - SSF_FS_WORK_BUF_SIZE bytes past work[] on
+             WriteFile's stack frame (inlined), where tag, n and other locals live. The bytes
+             written are the stored tag, read from flash: with flash write access an attacker
+             chooses them.
+    Case   : probe2 (-DSSF_FS_WORK_BUF_SIZE=8, ASan): encrypted format, WriteFile("a", 40 B)
+             twice: "stack-buffer-overflow WRITE of size 16 ... in _SSFFSReadStored
+             ssffs.c:1953 / _SSFFSIsSame ssffs.c:2078 ... 'work' (line 2740)".
+    Fix    : Read the tag into a local uint8_t stored[SSF_FS_TAG_SIZE] in _SSFFSIsSame, so no
+             option combination is unsafe; or add
+             #if (SSF_FS_ENABLE_ENCRYPTION == 1) && (SSF_FS_WORK_BUF_SIZE < SSF_FS_TAG_SIZE)
+             #error. The local costs 16 bytes of stack on a path that already holds two work
+             buffers. Test: a build at SSF_FS_WORK_BUF_SIZE 8 with encryption (the PU 1 p1
+             binary could take it) under ASan.
+
+S10. Lowering SSF_FS_MAX_FILE_SIZE silently loses larger files                LOW PROVED
+    Where  : _SSFFSIsVersionComplete 956 (length > SSF_FS_MAX_FILE_SIZE + tag -> incomplete);
+             _SSFFSMountResolve 1058 (extCount > SSF_FS_MAX_EXTENTS -> bad); ssffs.md
+             Configuration ("Changing SSF_FS_SECTOR_SIZE or SSF_FS_PROGRAM_UNIT makes existing
+             volumes fail Mount with MISMATCH")
+    Defect : The header records geometry, not SSF_FS_MAX_FILE_SIZE (or SSF_FS_MAX_EXTENTS,
+             which is derived from it). A build with a smaller limit treats every larger
+             version as incomplete. If no smaller version exists, the name is dropped from
+             the index, its records become dead space, and reclaim erases them.
+    Effect : After a firmware update that lowers the option, Mount returns OK and a file
+             reads NOT_FOUND. If an older, smaller version exists, it reads OLDER_VERSION
+             instead. The data is then destroyed by normal writes, so the update cannot be
+             rolled back to recover it. The docs name only sector size and program unit as
+             incompatible.
+    Case   : probe3: a build at 12288 writes "big" (6000 B) on 6 x 4 KB sectors; a build at
+             4096 mounts it: OK; Size("big") NOT_FOUND; after 40 writes of another file, 2 of
+             the 6000 'b' bytes are left on flash.
+    Fix    : Decision needed. (a) Document it in Configuration: lowering SSF_FS_MAX_FILE_SIZE
+             loses files larger than the new limit. (b) Store the build's max file size in
+             the header and fail Mount with MISMATCH when the stored size is larger. The
+             format has never shipped, so version 1 can change. Header bytes 32..35 hold the
+             CRC, so this grows SSF_FS_HEADER_SIZE. (c) Mount keeps over-limit versions
+             indexed and readable only into a large enough buffer. That is complex and goes
+             against D77. (a) is cheap; (b) makes the hazard impossible to miss.
+
+===============================================================================
+INFO
+===============================================================================
+
+I07. S08's second path: obsolete program fails, then the erase fails
+    _SSFFSReclaimSector 2346-2355: if programming an obsolete unit fails, the step returns
+    DEVICE with the victim NEEDS_ERASE and not obsolete (a unit still reads erased), and
+    its records still on flash. _SSFFSReleaseTombs skips NEEDS_ERASE sectors. A
+    needs-erase sector is always erased before any data sector is reclaimed
+    (_SSFFSChooseStep), so the tombstone's sector cannot be erased first. That stops
+    being true if the victim's erase then fails (EXCLUDED, slotCount kept). After that,
+    S08's sequence applies, and the victim is DATA at the next Mount. Two faults on one
+    sector, which is plausible for a worn sector. S08's fix (scan NEEDS_ERASE and EXCLUDED
+    sectors with slots) covers this too. From code, not probed.
+    Done : 2026-12-11 (plan B00). Reproduced by _SSFFSUTObsoleteFailTomb and fixed with S08.
+
+I08. Looked at, nothing found
+    - Audit 1 fixes re-read: CopyRecord assigns *locOut only on success (S01); the extent
+      pass re-applies extCount / fileCRC before extIndex (S03); WriteExtent room check
+      (S04) and copy CRC (S05); _SSFFSIsDataPlaced in MountLayout and ReadSlot (S06);
+      64-bit sequence with the ceiling refused in WriteFile and Remove (S07); ReadVersion
+      checks name, sequence, extIndex, extCount and tombstone flag (I05).
+    - 64 KB sectors: offset 65536 is stored as 0 only for a zero-length, non-tombstone
+      slot; decode maps it back, and any smaller sector rejects it (offset + length >
+      sector size). Every consumer of such a slot reads 0 bytes. SSF_FS_SECTOR_OFFSET(i)
+      + 65536 wraps to 0 for the last sector of a 65535 x 64 KB volume, but it is never
+      dereferenced. Address arithmetic otherwise stays below 2^32. _SSFFSKeyOf: active
+      room + 1 < 2^16 and _SSFFSFreeOf < 2^32, so the three fields do not overlap.
+      _SSFFSFreeOf, Stat totalBytes and reclaimableBytes stay below 2^32 (65534 x 65418
+      max) on 32-bit size_t.
+    - 24-bit length: SSF_FS_VER_LENGTH_MAX compile check; IsVersionComplete bounds the
+      summed length before _SSFFSVerSetLength's REQUIRE; extCount <= 32 fits bits 24..31;
+      the candidate pass's SetExtCount of an unchecked extCount (<= 255) is masked by isBad.
+      _SSFFSPlan's uint16_t piece lengths: the active piece is <= room < 65536 and empty
+      pieces are <= SSF_FS_EXTENT_MAX_LEN, even with large SSF_FS_MAX_FILE_SIZE.
+    - ReadVersion buffer indexing when the tag spans extents; ReadStored bounds;
+      BUF_TOO_SMALL before any copy; AUTH_FAIL / CORRUPT wipe.
+    - Reclaim accounting: tombstone pair moves (one SLOT_REGION each, the pair's share on a
+      failed second copy); the previous version is dropped only when v is reclaimed;
+      SSF_ASSERT(liveBytes == 0) is not reachable from flash content: each extent's
+      MoveLive uses the slot read at copy time, and an unreadable one excludes v first.
+    - WriteFile / Remove entry handling across FinishIdle and MakeRoom: a tombstone-only
+      entry released mid-write is rebuilt (2867); Remove's entry has a current, so it is
+      never freed by ReleaseTombs.
+    - Mount: ResolveTarget marks TOMB_NEEDED in the first candidate pass, before any entry
+      is done; MountIndex eviction only evicts names above the round's kept ones.

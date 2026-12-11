@@ -973,6 +973,10 @@ D25  How Remove is recorded.
      slots otherwise still read valid, a removed file comes back. With (b), stale bits
      are only ever hints: whatever resurfaces is outranked by a higher sequence (newer
      version or tombstone). Cost: one slot per removed file until reclaim catches up.
+     Amended 2026-12-11 (audit 2 S08, I07): "older record" includes records in a
+     needs-erase or excluded sector that still has slots and is not obsolete (a reclaim
+     that could not read a source, or a failed obsolete program then a failed erase):
+     Mount reads such a sector as a data sector again, so its records count.
 
 6.6 Mount
 
@@ -2346,6 +2350,9 @@ D79  Tombstones in RAM.
          is kept for a tombstone only while older records of the name exist. Mount fails
          TOO_MANY_FILES only if live files + needed tombstones > SSF_FS_MAX_FILES; names
          with nothing to keep (D78 a, unneeded tombstones) never count.
+         Amended 2026-12-11 (audit 2 S08): release scans every sector a later Mount reads
+         (data, and needs-erase / excluded with slots and not obsolete), not only data
+         sectors.
      (b) Separate table, option SSF_FS_MAX_TOMBSTONES (default 8): live files never compete
          with tombstones; more RAM and a second limit.
      (c) Not in RAM: reclaim rescans every slot area to decide; lookups still need the

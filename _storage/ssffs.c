@@ -2133,18 +2133,37 @@ static void _SSFFSMoveLive(SSFFSVol_t *vol, uint16_t from, uint16_t to, uint32_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* After an erase: frees tombstones whose older records are all gone (D25, D79). Reads only.     */
+/* Returns true if sector i may still hold records a later Mount reads: a data sector, or a      */
+/* needs-erase or excluded one with slots that is not obsolete (a failed obsolete program, or a  */
+/* reclaim that could not read a source; audit 2 S08, I07).                                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMayHoldRecords(const SSFFSVol_t *vol, uint16_t i)
+{
+    const SSFFSSector_t *sec;
+
+    SSF_REQUIRE(vol != NULL);
+
+    sec = &vol->sector[i];
+    if (sec->slotCount == 0) return false;
+    if (sec->state == SSF_FS_SECTOR_DATA) return true;
+    if ((sec->state != SSF_FS_SECTOR_NEEDS_ERASE) && (sec->state != SSF_FS_SECTOR_EXCLUDED))
+    { return false; }
+    return (_SSFFSIsObsolete(vol->ctx, i) == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* After an erase: frees tombstones whose older records are all gone (D25, D79), counting those  */
+/* in any sector a later Mount reads, not only data sectors (audit 2 S08). Reads only.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
 {
     bool needed[SSF_FS_MAX_FILES];
     SSFFSSlot_t slot;
     SSFFSEntry_t *ent;
-    uint16_t i = 0;
-    uint16_t k = 0;
+    uint16_t i;
+    uint16_t k;
     uint16_t e;
     int16_t f;
-    bool isFirst = true;
     bool isAny = false;
 
     SSF_REQUIRE(vol != NULL);
@@ -2154,12 +2173,17 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
     if (isAny == false) return;
 
     memset(needed, 0, sizeof(needed));
-    while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
+    for (i = 0; i < vol->sectorCount; i++)
     {
-        if (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) continue;
-        f = _SSFFSFind(vol, slot.name);
-        if ((f >= 0) && (vol->entry[f].flags & SSF_FS_ENTRY_TOMB_NEEDED) &&
-            (slot.sequence < vol->entry[f].tombSequence)) needed[f] = true;
+        if (_SSFFSMayHoldRecords(vol, i) == false) continue;
+        for (k = 0; k < vol->sector[i].slotCount; k++)
+        {
+            if ((_SSFFSReadSlot(vol, i, k, &slot) == false) ||
+                (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE)) continue;
+            f = _SSFFSFind(vol, slot.name);
+            if ((f >= 0) && (vol->entry[f].flags & SSF_FS_ENTRY_TOMB_NEEDED) &&
+                (slot.sequence < vol->entry[f].tombSequence)) needed[f] = true;
+        }
     }
     for (e = 0; e < SSF_FS_MAX_FILES; e++)
     {

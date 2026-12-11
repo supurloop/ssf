@@ -1,0 +1,146 @@
+SSFFS AUDIT 2 FIX PLAN
+===============================================================================
+Date    : 2026-12-11
+Source  : wip/ssffs_audit2.txt (commit fe9d294): S08..S10, I07, I08.
+Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs_ut.c that
+          fails on the current code, then the fix, then a spot check with the ssffs-p1
+          binary (ssffs unit test only, PU 1). The main build's ssffs at PU 16 and full
+          suites run only when asked. The ssffs test budget may rise if a test needs it.
+          Every fix except B02 (BD03 (b)) keeps the on-flash format.
+          ssffs never shipped: a format change needs no compatibility, and the format
+          version stays 1. Step numbers never change; done steps are marked in place.
+Status  : Plan written; BD01..BD03 decided 2026-12-11 (all (a)/(a)/(b), as recommended).
+          B00 done 2026-12-11 (not committed).
+
+Decisions (asked one at a time)
+-------------------------------
+  BD01  S08 + I07: how tombstone release accounts for records outside DATA sectors.
+        (a) _SSFFSReleaseTombs scans every sector with slotCount > 0 that is DATA,
+            NEEDS_ERASE or EXCLUDED. A tombstone is released only once its older records
+            are erased. Releases that would happen today with a needs-erase sector
+            pending wait one erase longer.
+        (b) Release nothing while any sector is EXCLUDED with slotCount > 0, otherwise as
+            today. Smaller change, but it does not cover I07 (NEEDS_ERASE, not obsolete),
+            and one sector that stays bad blocks every release until remount, which can
+            then fill the index with tombstone-only entries (TOO_MANY_FILES).
+        Recommended: (a).
+        DECIDED 2026-12-11: (a), scan DATA, NEEDS_ERASE and EXCLUDED sectors with slots.
+  BD02  S09: fix and test for the small work buffer.
+        (a) _SSFFSIsSame reads the tag into a local uint8_t stored[SSF_FS_TAG_SIZE]; every
+            option value is then safe. Test: build ssffs-p1 (PU 1) with
+            -DSSF_FS_WORK_BUF_SIZE=8. Then the whole ssffs unit test runs with a buffer
+            smaller than the tag, and 8 is also the smallest buffer for PU 8. ssffs-p1
+            and ssffs-p1-asan in build-linux.ninja and build-asan.ninja.
+        (b) The local of (a), plus an #error if a future change needs
+            SSF_FS_WORK_BUF_SIZE >= 16: not needed today.
+        (c) #error when encryption is on and SSF_FS_WORK_BUF_SIZE < SSF_FS_TAG_SIZE; no
+            code change. The option rule then depends on another option, and builds that
+            pass today stop compiling.
+        Recommended: (a). Cost: p1 does more, smaller reads, so it is slower (measured in
+        B01; the budget may rise).
+        DECIDED 2026-12-11: (a), local tag buffer; ssffs-p1 built at
+        SSF_FS_WORK_BUF_SIZE 8.
+  BD03  S10: lowering SSF_FS_MAX_FILE_SIZE loses larger files silently.
+        (a) Document only: Configuration says lowering SSF_FS_MAX_FILE_SIZE loses files
+            larger than the new limit, and changing the sector size or program unit gives
+            MISMATCH. No code, no format change.
+        (b) Record the volume's max file size in the header (u32 after the KCV, before the
+            CRC; SSF_FS_HEADER_SIZE 36 -> 40). Format writes the build's value. Mount
+            fails MISMATCH if a current-generation header holds a value above the build's,
+            or if headers disagree. Later headers (WriteHeader) keep the volume's value,
+            not the build's, so a larger build mounting a smaller volume keeps the volume
+            as formatted. Raising the option stays allowed. Costs: the header grows 4 B
+            (header region at PU 1 74 -> 82, so SSF_FS_EXTENT_MAX_LEN drops 8 B); the
+            pinned header image and offsets in the tests change; fs_plan.txt D73 is
+            amended.
+        Recommended: (b). It turns a silent loss into MISMATCH, which the docs already
+        tell apps never to format on. (a) is enough if the max file size is fixed for the
+        life of each product.
+        DECIDED 2026-12-11: (b), the volume's max file size in the header; MISMATCH when
+        it is above the build's.
+
+Steps
+-----
+  B00  S08 (+ I07 under BD01 (a)): tombstone released while an excluded sector holds the
+       removed record (HIGH).
+       DONE 2026-12-11 (not committed). Result:
+       - Tests: _SSFFSUTExcludedTomb (B00.1) and _SSFFSUTObsoleteFailTomb (B00.2, which
+         does reach I07: a fault on op 3 of the write that first reclaims A fails its
+         obsolete unit 0, then a failed erase start from SSFFSReclaim excludes A), run
+         after _SSFFSUTFaultSweep with a shared setup and drive. On the old code both fail
+         at the remount check (ssffs_ut.c:5901, "r" back with OK); each was run alone.
+         First try of B00.2 passed on the old code: it found a later reclaim of A, after
+         A had been erased and reused within one write, so "r"'s record was already gone.
+         It now finds the first write that raises A's erase count while "r"'s tombstone
+         is still needed.
+       - Fix: _SSFFSReleaseTombs scans every sector _SSFFSMayHoldRecords accepts: DATA
+         with slots, or NEEDS_ERASE / EXCLUDED with slots and not obsolete
+         (_SSFFSIsObsolete, which matches Mount). The obsolete test is a refinement of
+         BD01 (a): a sector that was retired cleanly, then failed its erase, cannot come
+         back at Mount, so it does not hold tombstones until remount. _SSFFSReleaseVictim
+         and the Mount scans are unchanged.
+       - ssffs-p1 9.6 s (was 9.5 s); ssffs-p1-asan clean (22 s).
+       - fs_plan.txt D25 and D79 amended. ssffs.md unchanged (it says nothing about
+         release timing).
+       - Not run: main binary (PU 16, full suite), cross builds. Flash and stack were not
+         remeasured (one small helper).
+       B00.1 Test first, _SSFFSUTExcludedTomb (probe1's case): 6 x 4 KB sectors (PU 16
+             build: the same logic, at the main binary's geometry). Write "r" and "x"
+             (100 B) into one sector A. Rewrite "p" (1500 B) until the active sector
+             leaves A. Remove("r"); the tombstone is in sector B != A. Use
+             SSFFSSimSetUnreadable on one byte of x's data. Rewrite "p" until A is
+             EXCLUDED, then until B has been erased (bounded loop; assert both happened).
+             Then remount: Size("r") must be NOT_FOUND, and _SSFFSCheckForTest passes
+             before and after. Fails today (OK, 100 B).
+       B00.2 Test, I07 path (if BD01 (a)): fail the first obsolete-unit program of a
+             reclaim of A (SSFFSSimFailAt on that op; find it with the sim counters), then
+             fail A's erase start, then drive B's reclaim and remount as B00.1. If no op
+             index reaches it reliably, record that and keep B00.1 only.
+       B00.3 Fix: in _SSFFSReleaseTombs, scan slots of sectors in state DATA, NEEDS_ERASE or
+             EXCLUDED with slotCount > 0. Use a scan helper beside _SSFFSNextSlot, or a
+             state-mask argument. _SSFFSReleaseVictim and the Mount passes keep
+             DATA-only scans. Check that _SSFFSEraseStart and _SSFFSFinishErase keep
+             slotCount where the records stay (erase start failed) and zero it where they
+             go (erase started). Under BD01 (b): an early return when any sector is
+             EXCLUDED with slotCount > 0.
+       B00.4 Check: ssffs-p1. Docs: ssffs.md says nothing about release timing; fs_plan.txt
+             D25 / D79 get one line ("older records" includes those in excluded and
+             needs-erase sectors).
+  B01  S09: work buffer smaller than the SIV tag (MEDIUM).
+       B01.1 Test first (BD02 (a)): add -DSSF_FS_WORK_BUF_SIZE=8 to the ssffs-p1 objects in
+             build-linux.ninja (cflags_p1 is shared with ssffsr-p1: add the define only to
+             the ssffs p1 objects, or give ssffs p1 its own cflags) and the ASan
+             equivalent. Run ssffs-p1-asan: it must report the overflow at _SSFFSIsSame on
+             the current code. If no current test rewrites an encrypted file of the same
+             length, add one (_SSFFSUTEncryptedUnchanged).
+       B01.2 Fix: _SSFFSIsSame reads the tag into uint8_t stored[SSF_FS_TAG_SIZE] and
+             compares that; work keeps the chunked compare.
+       B01.3 Check: ssffs-p1 and ssffs-p1-asan clean. Time ssffs-p1 before and after the
+             define; if it grows well past 9.5 s, note it (budget may rise). Docs: ssffs.md
+             SSF_FS_WORK_BUF_SIZE row unchanged ("any multiple of the program unit" stays
+             true). Stack: the local adds 16 B to WriteFile's frame (inlined IsSame); the
+             resources stack range is re-checked only if the max moves.
+  B02  S10: smaller SSF_FS_MAX_FILE_SIZE loses files (LOW).
+       Under BD03 (a): ssffs.md Configuration paragraph, plus a sentence on the
+       SSF_FS_MAX_FILE_SIZE row. No test.
+       Under BD03 (b):
+       B02.1 Tests first: the pinned header image rebuilt at 40 bytes, with bytes and CRC
+             derived by hand from the layout as in A00, not by running the encoder. The
+             codec round trip and the bit-flip loop over 40 bytes. Mount with a crafted
+             header whose stored max is SSF_FS_MAX_FILE_SIZE + 1: MISMATCH. Headers that
+             disagree: MISMATCH. A stored max below the build's: OK, and after a reclaim
+             the new headers keep the stored value (read back raw). Format writes the
+             build's value. Fails today (header size, no field).
+       B02.2 Code: SSFFSHeader_t.maxFileSize (u32); encode and decode at 32..35, CRC at
+             36..39 over 0..35; SSF_FS_HEADER_SIZE 40. Format sets it; MountSectors checks
+             it with the geometry and keeps the volume's value in SSFFSVol_t, which
+             WriteHeader and FormatSector use. Fix the test helpers that poke header bytes
+             at fixed offsets.
+       B02.3 Check: ssffs-p1 (PU 1, where the header region changes). At PU 16 the header
+             program size stays 48, so it does not change there.
+       B02.4 Docs: ssffs.md MISMATCH row ("geometry, max file size or format version"),
+             Configuration paragraph, the on-flash layout if documented there, and the
+             SSFFSVol_t size if it changes. fs_plan.txt D73 amended. Resources remeasured
+             only if asked.
+  B03  Close: audit2 Status line and each finding's Fixed / Done line with commit ids;
+       this plan's Status. Full Linux suite and cross runs only if asked.

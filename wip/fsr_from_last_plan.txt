@@ -13,7 +13,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           numbers never change; done steps are marked in place. Decisions are asked one at
           a time, when their step comes up.
 Status  : L01 (99b79cf), L02 (59c0076), L03 (d364215), L04 (849b9e9), L05 (ede8916),
-          L06 (113c2cf), L07 and L08 (COMMIT). All steps complete.
+          L06 (113c2cf), L07 and L08 (47ba5f5). All steps complete.
 
 Background (current code)
 -------------------------

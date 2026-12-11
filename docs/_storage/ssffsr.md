@@ -70,7 +70,8 @@ encryption. No heap.
   twice in a row counts as damage. At Mount and in a sector open a record then counts as torn
   and a sector header as decayed, so a unit that never reads back (ECC after a cut) never stops
   the volume. `ReadRecord` returns `DEVICE` with the reader not moved; the same read failing
-  on the next call is `CORRUPT`, moved on.
+  again on that reader (a length query in between does not count) is `CORRUPT`, moved on.
+  Retry with the same reader: a new one starts over.
 - **Wear:** strict rotation wears a volume's sectors equally; volumes are not levelled against
   each other. The first sector open after each Mount erases the spare again (one extra erase per
   boot at most).
@@ -441,7 +442,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 7.3–8.9 KB | 4 B | 0.8–2.8 KB | — |
+| 7.4–8.9 KB | 4 B | 0.8–2.8 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4. The
   4 B of static RAM ties readers to their mount.
@@ -725,8 +726,8 @@ bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *bufOut,
 
 Reads and checks the next record and moves past it. With `bufSize` 0 it only reports the
 length (`BUF_TOO_SMALL`). A failed port read is `DEVICE` with the reader not moved; the same read
-failing again on the next call is `CORRUPT` and moves on. Bytes skipped by `LOST` or `CORRUPT`
-show as the change in `SSFFSRTell()`.
+failing again on the next read of the record (after `END` or `BUF_TOO_SMALL` too) is `CORRUPT`
+and moves on. Bytes skipped by `LOST` or `CORRUPT` show as the change in `SSFFSRTell()`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

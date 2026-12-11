@@ -15,7 +15,8 @@ Method     : Read of the changed code (_SSFFSRReadRecordBody and its helpers, th
              (unittest/build/audit-probe/, git-ignored) from unmodified library sources: PU 1,
              4 x 64 KB sectors, ASan + UBSan, ssffssim as the port. PROVED = reproduced.
              Probe: pH (R01). No library, test or doc file was changed.
-Status     : 1 finding (medium), plus info items. None fixed.
+Status     : 1 finding (medium), plus info items. R01 (J00, 516df4e; docs J01) FIXED: all
+             findings closed (wip/ssffsr_audit4_plan.txt, 2026-12-11).
 
 Summary
 -------
@@ -26,7 +27,7 @@ Summary
   consequence of HD02 (a), accepted then, or needs several headers that never read back.
 
   Id   Sev     Area             Short
-  R01  medium  reader           BUF_TOO_SMALL (and a new reader) clears the retry flag: on a
+  R01  medium  reader           FIXED. BUF_TOO_SMALL (and a new reader) clears the retry flag: on a
                                 payload that never reads back, query-then-read is DEVICE
                                 forever and the uploader stalls until the ring drops the sector
   I01  info    format           Format numbers above every readable header only: with three or
@@ -40,7 +41,7 @@ Summary
 FINDINGS
 ===============================================================================
 
-R01. A length query clears the retry flag: DEVICE forever              MEDIUM PROVED
+R01. A length query clears the retry flag: DEVICE forever              MEDIUM PROVED FIXED
     Where  : ssffsr.c _SSFFSRReadRecordBody ("reader->isReadFailed = false" on entry; set
              again only by a failed read, so BUF_TOO_SMALL and END leave it clear),
              _SSFFSRReaderInitBody (memset: a new reader has it clear)

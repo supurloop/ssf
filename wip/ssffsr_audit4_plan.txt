@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : J00 (COMMIT).
+Status  : J00 (516df4e), J01 + J02 (COMMIT).
 
 Decisions
 ---------
@@ -33,4 +33,10 @@ Steps
        1 DEVICE, r2 CORRUPT, END reached. Spot check ssffsr-p1 PASS.
   J01  Docs: ReadRecord: a query or BUF_TOO_SMALL keeps the retry; keep the same reader to
        retry (a new reader starts over). Figures only if the code grew measurably.
+       DONE 2026-12-11: "Failed reads" note: a length query in between does not count;
+       retry with the same reader. ReadRecord text: the same read failing again on the
+       next read of the record, after END or BUF_TOO_SMALL too. Figures (ranges.py, HEAD
+       516df4e): flash 7530 / 9107 B -> 7.4-8.9 KB (was 7.3-8.9); stack unchanged
+       (1128 / 2904 B with ssffssim); README row. doccheck 24 blocks pass.
   J02  Spot check ssffsr-p1; main build and cross only when asked.
+       DONE 2026-12-11: ssffsr-p1 PASS after J00 (J01 is docs only).

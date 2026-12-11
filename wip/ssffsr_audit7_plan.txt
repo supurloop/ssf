@@ -7,7 +7,7 @@ Rules   : One step at a time; a code change is test first (a unit test that fail
           unit test only, PU 1). Main build (PU 16) and full suites only when asked. Step
           numbers never change; done steps are marked in place. Decisions are asked one at a
           time.
-Status  : M00 (e5bfd74), M01 + M02 (COMMIT).
+Status  : M00 (e5bfd74), M01 + M02 (34d96e1); all steps done.
 
 Decisions
 ---------

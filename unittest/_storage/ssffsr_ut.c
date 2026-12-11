@@ -2238,6 +2238,9 @@ static void _SSFFSRUTFromLast(void)
     SSFFSRVol_t vol;
     SSFFSRReader_t reader;
     uint64_t last;
+    uint64_t through;
+    uint32_t size;
+    uint16_t first;
 
     /* No data record: as FROM_END; consumer is ignored */
     _SSFFSRUTFreshVolume(&vol);
@@ -2262,6 +2265,54 @@ static void _SSFFSRUTFromLast(void)
     /* The reader then follows later Appends */
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(3u), true);
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(3u));
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+
+    /* Service records after the newest data record are not data (L02) */
+    last = vol.endOffset - SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(3u), _SSFFSRUTCheckSize());
+    through = vol.endOffset;
+    SSF_ASSERT(SSFFSRService(&vol, 0, through, NULL));
+    SSF_ASSERT(vol.endOffset > through);
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+    SSF_ASSERT(SSFFSRTell(&reader) == last);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(3u));
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+
+    /* A failed Append leaves the newest; the next one opens a sector and is the newest */
+    SSFFSSimFailAt(&_ssfFSRUTSim, 0);
+    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(9u), false) == SSF_FSR_OUTCOME_DEVICE);
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+    SSF_ASSERT(SSFFSRTell(&reader) == last);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(3u));
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+    first = vol.head;
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(11u), true);
+    SSF_ASSERT(vol.head != first);
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+    SSF_ASSERT(SSFFSRTell(&reader) == vol.headStart);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(11u));
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+
+    /* After Reset: no data, END (not LOST) */
+    SSF_ASSERT(SSFFSRReset(&vol, NULL));
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+    SSF_ASSERT(SSFFSRTell(&reader) == vol.endOffset);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+    SSFFSRUnmount(&vol);
+
+    /* Data in two sectors, then one service record per record boundary until the ring drops */
+    /* the newest data record: no data left, END (not LOST)                                  */
+    _SSFFSRUTFreshVolume(&vol);
+    size = SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize());
+    first = vol.head;
+    while ((vol.head == first) || ((SSF_FSR_SECTOR_SIZE - vol.headPos) >= size))
+    { _SSFFSRUTAppendRec(&vol, 1u, true); }
+    SSF_ASSERT(vol.head == ((first + 1u) % SSF_FSR_UT_SECTORS));
+    last = vol.endOffset - size;
+    for (through = size; (through <= (last + size)) && (vol.startOffset <= last); through += size)
+    { SSF_ASSERT(SSFFSRService(&vol, 0, through, NULL)); }
+    SSF_ASSERT(vol.startOffset > last);
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+    SSF_ASSERT(SSFFSRTell(&reader) == vol.startOffset);
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();

@@ -1638,7 +1638,13 @@ static void _SSFFSRReaderInitBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFF
     reader->mountId = vol->mountId;
     if (from == SSF_FSR_FROM_OLDEST) reader->offset = vol->startOffset;
     else if (from == SSF_FSR_FROM_END) reader->offset = vol->endOffset;
-    else if (from == SSF_FSR_FROM_LAST) reader->offset = vol->lastOffset;
+    else if (from == SSF_FSR_FROM_LAST)
+    {
+        /* Dropped by the ring or a Reset: no data is left; from the oldest, only service */
+        /* records remain before the end                                                   */
+        reader->offset = (vol->lastOffset < vol->startOffset) ? vol->startOffset :
+                         vol->lastOffset;
+    }
     else reader->offset = vol->serviceCursor[consumer];
     reader->magic = SSF_FSR_READER_MAGIC;
 }

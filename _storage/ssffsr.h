@@ -156,7 +156,7 @@ typedef struct
     void *ctx;
     uint64_t startOffset;              /* Logical offset of the oldest record */
     uint64_t endOffset;                /* Logical offset after the newest record */
-    uint64_t lastOffset;               /* Newest data record, else endOffset (FROM_LAST) */
+    uint64_t lastOffset;               /* Newest data record (FROM_LAST); none if < startOffset */
     uint64_t streamStart;              /* Head header's stream start (carried to new sectors) */
     uint64_t headStart;                /* Head sector's start offset */
     uint64_t serviceCursor[SSF_FSR_CURSOR_SLOTS];  /* Every slot, carried to new sectors */

@@ -12,7 +12,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. No on-flash format change (SSF_FSR_FORMAT_VERSION stays 1). Step
           numbers never change; done steps are marked in place. Decisions are asked one at
           a time, when their step comes up.
-Status  : L01 (COMMIT).
+Status  : L01 (99b79cf), L02 (COMMIT).
 
 Background (current code)
 -------------------------
@@ -39,7 +39,8 @@ Design
       Append failure      : unchanged.
       Service             : unchanged (service records are never data).
       OpenSector          : unchanged (the newest data stays in the old head).
-      Reset               : lastOffset = new endOffset (no data).
+      Reset               : unchanged; Reset moves startOffset past it, so the clamp
+                            below gives END (L02: one mechanism for Reset and the ring).
       Mount               : from _SSFFSRScanHead (newest data record before headPos),
                             else per LD01 (older sectors).
   - ReaderInit(FROM_LAST): reader->offset = lastOffset, clamped up to startOffset (a
@@ -94,6 +95,12 @@ Steps
        after Reset reads END (not LOST); after Service calls still reads the newest data
        record; after a roll-over that opens a new sector; a failed Append (DEVICE) leaves
        the newest unchanged.
+       DONE 2026-12-11: _SSFFSRUTFromLast extended: Service after the newest; failed
+       Append then an Append that opens a sector; Reset reads END; data in two sectors
+       then one service record per boundary until the ring drops the newest (END, Tell
+       = startOffset). Red at Reset; the ring case checked red separately (clamp narrowed
+       to start == end fails at the ring Tell). ReaderInit clamps lastOffset up to
+       startOffset; Reset needs no code. Spot check ssffsr-p1 PASS.
   L03  Mount, head with data: _SSFFSRScanHead tracks the newest data record position.
        Tests: remount reads the newest; torn tail (last data record bad, S29) reads the
        one before it; head whose last record is a service record.

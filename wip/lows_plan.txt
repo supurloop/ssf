@@ -1,0 +1,135 @@
+STEP 7 FIX PLAN: THE LOW FINDINGS
+==================================
+Audit:   wip/crypto_audit.txt step 7 ("the Low items by module; doc and test items last").
+Status:  decided (L1..L8); not started.
+Scope:   the 37 open Lows outside ssffsr (USE-05, USE-06 are the other session's area).
+         Infos are not in this step.
+Rules:   TDD per item where a test can see it (RED, GREEN), else a doc or build check.
+         No speed loss on hot paths; least code. No new target-keyed code. One commit per
+         batch (per finding where a batch has an API change), pathspec only. No full suite.
+
+------------------------------------------------------------------------------------------
+DECISIONS (asked one at a time)
+------------------------------------------------------------------------------------------
+L1  HASH-03  master switch SSF_CONFIG_UNIT_TEST, default 1 (user choice); every per-module
+             *_UNIT_TEST, HAVE_OPENSSL and the MQTT test-broker default take their value
+             from it; ssfport.md tells integrators to set it to 0. No test-build changes.
+             Rejected: default 0 (touches every test build), doc only.
+L2  HASH-06  mix on reseed + reword (user choice): ReInit keys from old state and new seed;
+             docs and export notice: "fast-key-erasure AES generator, not an SP 800-90A
+             DRBG; the seed must be full entropy". Fixed-vector tests update.
+L3  RSA-02   checks in sign (user choice): enabled key size, e odd and >= 3 (verify's rule).
+L4  EC-03    doc only (user choice): encoding not malleable; (r, n-s) is equally valid.
+L5  X509-04  strict params, PSS doc (user choice): rsaEncryption NULL or absent; Ed25519,
+             HSS, ML-DSA, SLH-DSA absent; id-RSASSA-PSS key limits documented as unchecked.
+L6  CMS-02   refuse attached content (user choice): VerifyDigest returns false when
+             eContent is attached.
+L7  BN-02    entry-point scrubs (user choice): stack scrub in ECDH, ECDSA sign and
+             SSFRSAPrivKeyIsValid; ModExp wipes its context as documented; ssfbn.md lists
+             the functions that leave residue for the caller to scrub.
+L8  scope    all four (user choice): SYM-13 test gaps; X509-12 NULL RSA parameter, critical
+             SAN with an empty subject, refuse extensions with version 0; issuer name copied
+             from the CA certificate (generator API change); GeneralizedTime from 2050.
+
+------------------------------------------------------------------------------------------
+BATCHES (proposed fix; the decision it waits on, if any)
+------------------------------------------------------------------------------------------
+B1  Symmetric
+  SYM-01  GCM: SecureZero j0, j1, buf on every exit, cb in GCTR; scrub-hook test sees them.
+  SYM-02  GHASH temporaries into the wiped work struct; wipe t (AES key expansion),
+          d0..d4 / g0..g4 / f (Poly1305).
+  SYM-03  ChaCha20 guard: ((uint64_t)ptLen + 63u) / 64u.
+  SYM-04  GCM: drop the sizeof(size_t) >= 4 static assert (lengths are widened already);
+          check with a 16-bit size_t compile (scratch, msp430 or -m16 is not available:
+          read-through plus the cross targets).
+  SYM-05  ChaCha20-Poly1305: ptOut / ct checks at entry in Decrypt and Encrypt.
+  SYM-09  GCM test: loop from 0, drop the j loop.
+  SYM-10  ssfaesgcm.md / ssfpoly1305.md: the shared multiply caveat, linking
+          SSF_CRYPT_CONFIG_CT_MUL32.
+  SYM-13  per L8.
+
+B2  Hash, crypt, PRNG
+  HASH-01 SSFCryptSecureZero: SSF_NOINLINE (no speed cost that matters; it is a wipe).
+  HASH-02 profiles numbered 1/2/3 so a misspelled name (0) hits the #error;
+          SSF_HMAC_CONFIG_ENABLE_SHA3 0/1 #error.
+  HASH-03 per L1.
+  HASH-05 HMAC: End wipes oKeyPad and clears magic; drop the magic == 0 precondition on
+          Begin (Begin overwrites the whole context). keyLen 0 stays documented.
+  HASH-06 per L2; either way the docs and export notice say "fast-key-erasure AES
+          generator, not an SP 800-90A DRBG; the seed must be full entropy".
+
+B3  ML-DSA, RSA, key codecs, primality
+  DSA-02  ssfmldsa.md names Cortex-M3; ML-KEM doc's M3 note says why ML-KEM is fine.
+  DSA-03  SSFMLDSAMuEnd returns bool; false and zeroed mu when inputsOk is 0 (API change:
+          callers and docs updated).
+  RSA-02  per L3.
+  RSA-04  SSF_RSA_MAX_PUB_KEY_DER_SIZE = key bytes + 44 (covers a 256-bit e); check the
+          ssftlsc scratch it sizes.
+  RSA-06  #error when SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS < 5 (4 when 2048 is disabled).
+  BN-03   SSF_REQUIRE(rounds >= 1u) in IsProbablePrime / GenPrime; doc 40-64 rounds for
+          attacker-chosen n.
+  KEY-02  Base64 decode: a short block must be the last.
+
+B4  Big numbers
+  BN-02   per L7.
+  BN-04   odd ModMulCT paths require only m->len <= SSF_BN_MAX_MOD_LIMBS.
+  BN-05   SSF_BN_SMALL_MAX_LIMBS from SSF_BN_MAX_MOD_LIMBS.
+
+B5  Elliptic curves
+  EC-02   wNAF scalar copy one limb wider (no REQUIRE that a public caller could trip).
+  EC-03   per L4.
+  EC-05   Ed25519 PubKeyFromSeed / KeyGen call the existing stack scrub.
+
+B6  ASN.1 and X.509
+  ASN-01  one sub-identifier scan shared by GetOID and GetOIDRaw.
+  X509-04 per L5.
+  X509-05 compare the CA count unsigned (no new limit).
+  X509-06 #error unless 1 <= MAX_EXTENSIONS, MAX_SAN_ENTRIES, MAX_NAME_CONSTRAINTS <= 255.
+  X509-12 per L8.
+
+B7  TLS
+  TLS-03  SSFTLSRecordDecrypt reports "all-zero plaintext" apart from a bad tag; ssftlsc
+          sends unexpected_message for it.
+  TLS-04  EncryptedExtensions server_name without SNI sent: unsupported_extension.
+  TLS-05  uint24 lengths range-checked as uint32_t before narrowing (4 sites).
+
+B8  CMS
+  CMS-02  per L6.
+  CMS-03  keep searching the embedded certificates after a candidate's chain fails.
+  CMS-04  SignedData.version checked against the content (RFC 5652 5.1).
+  CMS-05  Attribute empty after its SET; skip-walk unknown value sets; empty OIDs refused
+          (follows from ASN-01).
+
+------------------------------------------------------------------------------------------
+SPOT CHECK (no full suite until asked)
+------------------------------------------------------------------------------------------
+Each batch: its modules' drivers natively, then under ASan+UBSan; config-matrix rows the
+batch's options touch, in one invocation; doccheck, linkcheck, optcheck when docs or
+options change.
+
+------------------------------------------------------------------------------------------
+NOT IN THIS STEP
+------------------------------------------------------------------------------------------
+  - USE-05, USE-06 (ssffsr); the open Highs USE-01..04 (other session).
+  - Info findings.
+  - HASH-01's "add an LTO build to the matrix" (a build-system change; noted for later).
+
+------------------------------------------------------------------------------------------
+RESULTS
+------------------------------------------------------------------------------------------
+B1  Done: 8bd9b51 (SYM-01..05, 09, 10) and 3850f83 (SYM-13 tests).
+    SYM-02: GHASH partial products in the work struct, x86-64 -O3 GCM unchanged
+    (64 B 0.62 us, 16 KB 83-84 us). Poly1305 per-block d0..d4 stay register locals:
+    a per-block wipe costs speed; End's g0..g4 / f are wiped.
+    SYM-13: CCM Example 4 skipped (2^16-byte AAD > aadLen < 0xFF00); AES-192 / 256 CCM
+    answers from Python cryptography instead. ChaCha20-Poly1305 leaves pt untouched on
+    failure (documented), so its tamper tests check "unchanged", not "zeroed".
+    Drivers AES, GCM, CCM, CTR, ChaCha20, Poly1305, ChaCha20-Poly1305: native and ASan pass.
+B2  Done: 0e89fbc.
+    HASH-05 deviates from the plan: End wipes oKeyPad, but magic and Begin's zeroed-context
+    precondition stay (ECDSA and HKDF call DeInit after End; misuse tests kept).
+    HASH-03: SSF_CONFIG_ENABLE_UNIT_TESTS; the stack-usage tools' regex already covers it.
+    Checks: profile misspelling and HMAC SHA3=2 hit #error (RED before); master 0 turns all
+    off, per-module override wins. features.sh userfile, prof-min, prof-max OK. PRNG, HMAC,
+    Crypt, HKDF, ECDSA, SHA2: native pass; PRNG, HMAC, Crypt, HKDF ASan pass. optcheck,
+    doccheck, linkcheck pass.

@@ -270,6 +270,7 @@ SYM-01  Low  security (zeroization)  [experiment] [recheck]
   Doc:    ssfaesgcm.md:31 says "Key schedule and intermediate values are wiped before return."
   Fix:    SecureZero j0, j1, buf on all exit paths and cb in _SSFAESGCMGCTR; add them to the
           scrub-hook test.
+  Done:   8bd9b51.
 
 SYM-02  Low  security (zeroization)  [reading]
   Where:  _crypto/ssfaesgcm.c:93-129, 134-179, 250-252; ssfaes.c:214; ssfpoly1305.c:185-192
@@ -278,6 +279,8 @@ SYM-02  Low  security (zeroization)  [reading]
           is. Same class: t in _SSFAESKeyExpansion (last round-key word), d0..d4 in
           _SSFPoly1305MulR, g0..g4 and f in SSFPoly1305End.
   Fix:    move the GHASH temporaries into the already-wiped work struct; wipe the others.
+  Done:   8bd9b51. GHASH temporaries in the wiped work struct; Poly1305
+          per-block d0..d4 left in registers (a per-block wipe costs speed).
 
 SYM-03  Low  correctness/portability  [reading] [recheck]
   Where:  _crypto/ssfchacha20.c:121
@@ -286,6 +289,7 @@ SYM-03  Low  correctness/portability  [reading] [recheck]
           the block count becomes 0 and the counter-wrap guard passes; state[12] can then
           wrap and repeat keystream inside one message.
   Fix:    (((uint64_t)ptLen + 63u) / 64u).
+  Done:   8bd9b51.
 
 SYM-04  Low  completeness/portability  [reading] [recheck]
   Where:  _crypto/ssfaesgcm.c:62
@@ -293,6 +297,7 @@ SYM-04  Low  completeness/portability  [reading] [recheck]
           16-bit size_t. No other module in this group has the restriction, the doc does not
           mention it, and the code does not need it (lengths are widened before << 3).
   Fix:    drop the assert or document it.
+  Done:   8bd9b51.
 
 SYM-05  Low  contract ordering  [reading] [recheck]
   Where:  _crypto/ssfchacha20poly1305.c:158-162
@@ -300,6 +305,7 @@ SYM-05  Low  contract ordering  [reading] [recheck]
           caller bug is hidden on every forged packet and traps only on a valid one. GCM,
           CCM and SIV check up front. The ct != NULL check at :160 is dead.
   Fix:    move both checks to the entry; do the same in Encrypt (:105-106).
+  Done:   8bd9b51.
 
 SYM-06  Info  security (failure semantics differ across the AEADs)  [reading]
   - Over-limit ciphertext length: CCM Decrypt returns false and leaves ptOut untouched
@@ -326,6 +332,7 @@ SYM-09  Low  completeness (test defect)  [recheck]
   What:   for (i = 7; ...) skips the first 7 vector-table entries, and the enclosing
           for (j = 0; j < 10; j++) re-runs the identical set 10 times.
   Fix:    start at 0; drop the j loop.
+  Done:   8bd9b51.
 
 SYM-10  Low  doc  [reading]
   Where:  docs/_crypto/ssfaesgcm.md:24; docs/_crypto/ssfpoly1305.md:32-34
@@ -334,6 +341,7 @@ SYM-10  Low  doc  [reading]
           (see HASH-04). ssfpoly1305.md says Cortex-M0/M0+ are not constant time, which is
           stale: those cores use the branch-free helper.
   Fix:    one shared multiply caveat in both docs.
+  Done:   8bd9b51.
 
 SYM-11  Info  doc
   docs/_crypto/ssfaes.md:209, 236 say the one-shot block output "must not overlap" the input.
@@ -364,6 +372,8 @@ SYM-13  Low  completeness (unit-test gaps; survey, not verified line by line)
   - ChaCha20-Poly1305: no in-place test; tamper tests only under OpenSSL; no nonce-tamper
     test; no zeroization test.
   - CMAC and SIV: no significant gap.
+  Done:   3850f83. CCM Example 4 not runnable (2^16-byte AAD); AES-192/256 CCM vectors
+          instead.
 
 Checked and found sound (symmetric)
   AES: S-boxes, key expansion for Nk 4/6/8, round order, MixColumns forms; explicit
@@ -407,6 +417,7 @@ HASH-01  Low (latent)  correctness/UB  [experiment on a reduction] [recheck]
   Fix:    keep SSFCryptSecureZero out of line (SSF_NOINLINE exists), or end it with
           SSF_OPTIMIZER_BARRIER(bufOut), or drop the word path. Add an LTO build to the
           test matrix.
+  Done:   0e89fbc. SSF_NOINLINE; the LTO matrix build is left for later.
 
 HASH-02  Low  completeness (missing compile-time check)  [experiment] [recheck]
   Where:  _opt/ssfcrypt_opt.h:11-23
@@ -416,6 +427,7 @@ HASH-02  Low  completeness (missing compile-time check)  [experiment] [recheck]
           signing compiled out, comb tables off and a 3-bit ModExp window.
   Fix:    number the profiles 1/2/3.
   Also:   SSF_HMAC_CONFIG_ENABLE_SHA3 has no 0/1 range #error; 2 silently means off.
+  Done:   0e89fbc.
 
 HASH-03  Low  security (unsafe defaults)  [reading]
   Where:  ssfport.h:59-330, 422
@@ -427,6 +439,7 @@ HASH-03  Low  security (unsafe defaults)  [reading]
           says to set them to 0 but there is no master switch and no build-time warning.
   Fix:    one master option that the per-module defaults take their value from, default 0;
           the test build sets it to 1.
+  Done:   0e89fbc. SSF_CONFIG_ENABLE_UNIT_TESTS master switch, default 1.
 
 HASH-04  Low  security (constant-time claim keyed on the toolchain)  [reading] [recheck]
   Where:  _crypto/ssfcrypt.h:140-151; docs/_crypto/ssfcrypt.md
@@ -452,6 +465,7 @@ HASH-05  Low  completeness / API contract (HMAC)  [reading]
           pass fixed non-zero lengths.
   Fix:    have End wipe oKeyPad and clear magic; drop the magic == 0 precondition or add an
           Init.
+  Done:   0e89fbc. End wipes oKeyPad; lifecycle (DeInit after End) unchanged.
 
 HASH-06  Low  security (PRNG design and claims)  [reading]
   Where:  _crypto/ssfprng.c:56-117; docs/_crypto/ssfprng.md; _crypto/ssfusexport.h:52
@@ -472,6 +486,7 @@ HASH-06  Low  security (PRNG design and claims)  [reading]
              consumer above 128-bit strength must extend the #if.
   Fix:    mix on reseed; reword the docs and export notice to "fast-key-erasure AES
           generator, not an SP 800-90A DRBG; the seed must be full entropy".
+  Done:   0e89fbc. ReInit mixes old key and seed; docs and export notice reworded.
 
 HASH-07  Info  security hygiene  [reading]
   SHA-1, SHA-2 and Keccak wipe the message schedule / temp struct but not the working

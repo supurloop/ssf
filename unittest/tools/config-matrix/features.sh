@@ -16,6 +16,8 @@
 #   rsamin1024   SSF_RSA_CONFIG_VERIFY_MIN_BITS 1024 (the RSA verify floor at its lowest: the
 #                RFC 8448 traces, with their 1024-bit server key, run to the end; also runs
 #                the HTTP tests)
+#   ctmul32      SSF_CRYPT_CONFIG_CT_MUL32 1 (the branch-free 32 x 32 -> 64 multiply on the host;
+#                runs the tests of every module that uses SSF_CT_MUL32 / SSF_CT_SMUL32)
 #
 # SHA-3 in HMAC / HKDF (wip/sha3_plan.txt 15.12); these rows run only the SHA-3, HMAC, HKDF, TLS
 # and ECDSA tests:
@@ -242,6 +244,7 @@ signoff|SSF_ECDSA_CONFIG_ENABLE_SIGN=0
 fb256off|SSF_EC_CONFIG_FIXED_BASE_P256=0
 fb384off|SSF_EC_CONFIG_FIXED_BASE_P384=0
 rsamin1024|SSF_RSA_CONFIG_VERIFY_MIN_BITS=1024
+ctmul32|SSF_CRYPT_CONFIG_CT_MUL32=1
 hmacsha3|SSF_HMAC_CONFIG_ENABLE_SHA3=1
 sha3off|SSF_SHA3_CONFIG_ENABLE=0 $MLKEM_OFF $MLDSA_OFF $LMS_SHAKE_OFF $SLHDSA_SHAKE_OFF
 sha3fast|SSF_SHA3_CONFIG_FAST_PERMUTATION=1
@@ -466,6 +469,9 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         slhdsa*) vt="SSFSLHDSAUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         p256off|rsamin1024) vt="$TESTS $HTTP_TESTS" ;;
+        ctmul32) vt="SSFCryptUnitTest SSFBNUnitTest SSFRSAUnitTest SSFMLDSAUnitTest"
+                 vt="$vt SSFPoly1305UnitTest SSFAESGCMUnitTest SSFFE25519UnitTest"
+                 vt="$vt SSFX25519UnitTest SSFEd25519UnitTest" ;;
         tlsc*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;

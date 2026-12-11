@@ -138,11 +138,14 @@ static inline int64_t SSFCryptCTSMul32(int32_t a, int32_t b)
 }
 
 /* SSF_CT_MUL32(a, b) / SSF_CT_SMUL32(a, b): the full 64-bit product of two 32-bit values for */
-/* constant-time code. Cores with no 32 x 32 -> 64 multiply instruction (ARMv6-M: Cortex-M0 / */
-/* M0+; ARMv8-M Baseline: M23) would otherwise call libgcc's __aeabi_lmul / __muldi3, which   */
-/* branches on the operands; there the branch-free helpers above are used. Everywhere else    */
-/* the plain C product is kept, which compiles to the native widening multiply.               */
-#if defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_8M_BASE__)
+/* constant-time code. SSF_CRYPT_CONFIG_CT_MUL32 picks the branch-free helpers above or the    */
+/* plain C product. AUTO picks the helpers on ARMv6-M (Cortex-M0 / M0+) and ARMv8-M Baseline  */
+/* (M23), which would otherwise call libgcc's __aeabi_lmul / __muldi3 (it branches on the     */
+/* operands), and the C product elsewhere; set HELPER for any other core whose multiply is a  */
+/* library call or takes data-dependent time (ssfcrypt.md lists the known ones).              */
+#if (SSF_CRYPT_CONFIG_CT_MUL32 == SSF_CRYPT_CT_MUL32_HELPER) || \
+    ((SSF_CRYPT_CONFIG_CT_MUL32 == SSF_CRYPT_CT_MUL32_AUTO) && \
+     (defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_8M_BASE__)))
 #define SSF_CT_MUL32(a, b) SSFCryptCTMul32((uint32_t)(a), (uint32_t)(b))
 #define SSF_CT_SMUL32(a, b) SSFCryptCTSMul32((int32_t)(a), (int32_t)(b))
 #else

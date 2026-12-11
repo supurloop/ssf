@@ -77,7 +77,8 @@ deterministic signing, and verification of pure ML-DSA with a context string, in
   samplers discarded, the challenge positions, and where a passing candidate's hints were
   stored. Verification handles only public data and is not constant time. This assumes a
   32 × 32 → 64-bit multiply whose time does not depend on its operands: true of those cores
-  and common hosts, not of cores whose multiply finishes early for small operands.
+  and common hosts, not of cores whose multiply finishes early for small operands: set
+  [`SSF_CRYPT_CONFIG_CT_MUL32`](ssfcrypt.md#ssf-crypt-config-ct-mul32) to `HELPER` there.
 - Every function, verification included, wipes its intermediate values on every path (FIPS 204
   section 3.6.3); End functions and [`SSFMLDSADeInit()`](#ssfmldsadeinit) zero the context.
 - The signing stack is set by the largest *enabled* set, so enable only the sets you need

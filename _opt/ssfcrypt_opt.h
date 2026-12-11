@@ -22,6 +22,22 @@ extern "C" {
 #error SSF_CRYPT_CONFIG_PROFILE must be SSF_CRYPT_PROFILE_MIN_MEMORY / CUSTOM / MAX_PERF
 #endif
 
+/* SSF_CT_MUL32 / SSF_CT_SMUL32, the 32 x 32 -> 64 multiply of constant-time code (ssfcrypt.md) */
+#define SSF_CRYPT_CT_MUL32_NATIVE     (0u)  /* The C product: the core's widening multiply */
+#define SSF_CRYPT_CT_MUL32_HELPER     (1u)  /* Branch-free 16 x 16 pieces, no library call */
+#define SSF_CRYPT_CT_MUL32_AUTO       (2u)  /* HELPER on ARMv6-M / ARMv8-M Baseline, else NATIVE */
+
+/* Set HELPER where the multiply is a library call or takes data-dependent time (ssfcrypt.md) */
+#ifndef SSF_CRYPT_CONFIG_CT_MUL32
+#define SSF_CRYPT_CONFIG_CT_MUL32  SSF_CRYPT_CT_MUL32_AUTO
+#endif
+
+#if (SSF_CRYPT_CONFIG_CT_MUL32 != SSF_CRYPT_CT_MUL32_NATIVE) && \
+    (SSF_CRYPT_CONFIG_CT_MUL32 != SSF_CRYPT_CT_MUL32_HELPER) && \
+    (SSF_CRYPT_CONFIG_CT_MUL32 != SSF_CRYPT_CT_MUL32_AUTO)
+#error SSF_CRYPT_CONFIG_CT_MUL32 must be SSF_CRYPT_CT_MUL32_NATIVE / HELPER / AUTO
+#endif
+
 /* Profile-driven defaults; each #ifndef guard lets an individual override win */
 
 #if SSF_CRYPT_CONFIG_PROFILE == SSF_CRYPT_PROFILE_MIN_MEMORY

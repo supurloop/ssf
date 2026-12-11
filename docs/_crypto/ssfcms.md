@@ -64,7 +64,8 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   digest parameters other than absent or `NULL` (absent only for `id-shake256` and
   `id-shake128`), `signedAttrs` missing `content-type` or `message-digest`, a repeated or
   multi-valued `content-type`, `message-digest`, `signing-time` or `CMSAlgorithmProtection`, or
-  a `CMSAlgorithmProtection` without `signatureAlgorithm`, anything after an attribute's value
+  a `CMSAlgorithmProtection` without `signatureAlgorithm` or with `macAlgorithm` as well (RFC
+  6211 allows exactly one), anything after an attribute's value
   `SET`, or an empty OID returns `false`. Unknown attributes are not interpreted, but each of
   their values must be one whole TLV; non-certificate entries in `certificates` are skipped.
   Neither can change what the signature covers or which certificates are trusted.

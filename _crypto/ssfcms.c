@@ -445,6 +445,13 @@ static bool _SSFCMSParseAlgProtection(SSFASN1Cursor_t *posInOut, SSFCMSSignerInf
     {
         return false;
     }
+    /* Is anything after signatureAlgorithm, such as macAlgorithm [2] (exactly one is allowed)? */
+    if (!SSFASN1DecIsEmpty(&inner))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No */
     siOut->apSigAlgParams = (sigInner.bufLen > 0u) ? sigInner.buf : NULL;
     siOut->apSigAlgParamsLen = sigInner.bufLen;
     siOut->hasAlgProtection = true;

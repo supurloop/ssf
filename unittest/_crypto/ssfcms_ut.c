@@ -4915,14 +4915,12 @@ void SSFCMSUnitTest(void)
         _BUILD();
         SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
 
-        /* A trailing [2] macAlgorithm inside the protection attribute is tolerated unread */
+        /* Both signatureAlgorithm [1] and macAlgorithm [2]: RFC 6211 allows one (CMS-06) */
         _SPEC_RESET();
         s.algProt = true;
         s.apMac = true;
         _BUILD();
-        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
-        SSF_ASSERT(sd.signers[0].hasAlgProtection == true);
-        SSF_ASSERT(_VERIFY256() == true);
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
 
         /* Exactly the maximum length parses, one byte more does not (Ed25519: fixed sig length) */
         {

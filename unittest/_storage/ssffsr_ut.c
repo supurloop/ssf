@@ -2210,8 +2210,9 @@ static void _SSFFSRUTReadEdges(void)
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(12u));
     SSFFSRUnmount(&vol);
 
-    /* An unreadable sector header while a new reader locates its sector: CORRUPT, moved to */
-    /* the start of the sector after it; while moving on: the same                         */
+    /* An unreadable sector header while a new reader locates its sector: DEVICE, not moved, */
+    /* then CORRUPT, moved to the start of the sector after it; while moving on: the same    */
+    /* (audit 2 GD04)                                                                        */
     _SSFFSRUTFreshVolume(&vol);
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     _SSFFSRUTFillHead(&vol, 0);
@@ -2229,9 +2230,13 @@ static void _SSFFSRUTReadEdges(void)
         { _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, len); }
         else break;
     }
-    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_CORRUPT) && (SSFFSRTell(&reader) == vol.headStart));
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_DEVICE) && (SSFFSRTell(&reader) < vol.headStart));
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
+    SSF_ASSERT(SSFFSRTell(&reader) == vol.headStart);
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(30u));
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_DEVICE, 0);
+    SSF_ASSERT(SSFFSRTell(&reader) == vol.startOffset);
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
     SSF_ASSERT(SSFFSRTell(&reader) == vol.headStart);
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(30u));
@@ -2786,6 +2791,124 @@ static void _SSFFSRUTOpenWindow(void)
     SSF_ASSERT(vol.windowCount == (SSF_FSR_UT_SECTORS - 1u));
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads every record from the oldest with a new reader; a DEVICE leaves the reader where it was */
+/* and the read is tried again. Returns the records read; *devicesOut counts the DEVICEs.        */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRUTReadAllRetry(SSFFSRVol_t *vol, uint32_t *devicesOut)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint64_t at;
+    uint32_t count = 0;
+    size_t len;
+
+    *devicesOut = 0;
+    SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    for (;;)
+    {
+        at = SSFFSRTell(&reader);
+        outcome = SSF_FSR_OUTCOME_MAX;
+        if (SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome))
+        {
+            SSF_ASSERT(len == SSF_FSR_UT_LEN(100u));
+            count++;
+            continue;
+        }
+        if (outcome == SSF_FSR_OUTCOME_END) break;
+        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+        SSF_ASSERT(SSFFSRTell(&reader) == at);
+        (*devicesOut)++;
+    }
+    return count;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a port read that fails in ReadRecord gives DEVICE with the reader not moved,  */
+/* wherever it fails (ssffsr audit 2 R02, plan G03).                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTReadDevice(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    uint32_t size;
+    uint32_t at[8];
+    uint32_t skip[8];
+    uint32_t total;
+    uint32_t devices;
+    uint16_t a;
+    uint16_t b;
+    uint8_t pass;
+    uint8_t k;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass == 0) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 0) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+
+        /* Window A, B full, head C with three records */
+        size = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(100u), _SSFFSRUTCheckSize());
+        _SSFFSRUTFreshVolume(&vol);
+        a = vol.head;
+        _SSFFSRUTFillToOpen(&vol);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+        b = vol.head;
+        _SSFFSRUTFillToOpen(&vol);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+        SSF_ASSERT(vol.windowCount == 3u);
+        total = _SSFFSRUTReadAllRetry(&vol, &devices);
+        SSF_ASSERT((total == (uint32_t)((vol.endOffset - vol.startOffset) / size)) &&
+                   (devices == 0));
+
+        /* A's header (the sector search), B's header (A's end, then the move to B), a record */
+        /* header, payload and check in A, a record header and payload in the head           */
+        at[0] = (uint32_t)a * SSF_FSR_SECTOR_SIZE; skip[0] = 0;
+        at[1] = (uint32_t)b * SSF_FSR_SECTOR_SIZE; skip[1] = 1u;
+        at[2] = (uint32_t)b * SSF_FSR_SECTOR_SIZE; skip[2] = 2u;
+        at[3] = at[0] + SSF_FSR_RECORD_AREA + (2u * size); skip[3] = 0;
+        at[4] = at[3] + SSF_FSR_REC_HDR_SIZE + 1u; skip[4] = 0;
+        at[5] = at[3] + SSF_FSR_REC_HDR_SIZE + SSF_FSR_UT_LEN(100u); skip[5] = 0;
+        at[6] = ((uint32_t)vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA + size;
+        skip[6] = 0;
+        at[7] = at[6] + SSF_FSR_REC_HDR_SIZE + 3u; skip[7] = 0;
+        for (k = 0; k < 8u; k++)
+        {
+            SSFFSSimReadFaultAt(&_ssfFSRUTSim, at[k], skip[k], SSF_FS_SIM_READ_FAULT_FAIL);
+            SSF_ASSERT(_SSFFSRUTReadAllRetry(&vol, &devices) == total);
+            SSF_ASSERT(devices == 1u);
+        }
+
+        /* A read that succeeds clears the retry: the next failure is DEVICE again (GD04) */
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(100u));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(100u));
+        SSFFSSimReadFaultAt(&_ssfFSRUTSim, at[3], 0, SSF_FS_SIM_READ_FAULT_FAIL);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_DEVICE, 0);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(100u));
+        SSFFSSimReadFaultAt(&_ssfFSRUTSim, at[3] + size, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_DEVICE, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == (vol.startOffset + (3u * size)));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(100u));
+
+        /* A record header that never reads back: DEVICE, then CORRUPT and A's rest skipped */
+        SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, at[3] + (2u * size)));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_DEVICE, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == (vol.startOffset + (4u * size)));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) > (vol.startOffset + (4u * size)));
+        SSFFSRUnmount(&vol);
+        _SSFFSRUTSimDeInit();
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4539,7 +4662,8 @@ static void _SSFFSRUTEncryptTamper(void)
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
 
     /* A payload bit, a tag bit, two records swapped; a service record made a data record */
-    /* with a good header CRC; record 7 unreadable (CORRUPT: not an authentication result) */
+    /* with a good header CRC; record 7 unreadable (DEVICE, then CORRUPT: not an          */
+    /* authentication result)                                                             */
     SSFFSSimFlipBit(&_ssfFSRUTSim, base + rs + SSF_FSR_REC_HDR_SIZE + 3u, 2);
     SSFFSSimFlipBit(&_ssfFSRUTSim, base + (2u * rs) + SSF_FSR_REC_HDR_SIZE + 40u + 5u, 0);
     memcpy(tmp, &_ssfFSRUTMem[base + (3u * rs)], rs);
@@ -4558,6 +4682,7 @@ static void _SSFFSRUTEncryptTamper(void)
     _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_OK);
     _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_AUTH_FAIL);   /* The service record */
     _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_OK);
+    _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_DEVICE);
     _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT);
     _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_END);
     SSFFSRUnmount(&vol);
@@ -5570,6 +5695,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTService();
     _SSFFSRUTServiceCrafted();
     _SSFFSRUTOpenWindow();
+    _SSFFSRUTReadDevice();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */

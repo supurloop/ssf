@@ -1255,15 +1255,17 @@ static void _SSFFSREraseAhead(SSFFSRVol_t *vol)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Reads the header of sector i into hdrOut and returns true if it is ours and follows a sector  */
-/* with sequence prev: prev + 1, or prev + 2 with SSF_FSR_HEADER_FLAG_SKIP (S37).                */
+/* with sequence prev: prev + 1, or prev + 2 with SSF_FSR_HEADER_FLAG_SKIP (S37). *isFailOut is  */
+/* true if the port read failed.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRReadNextHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t prev,
-                                  SSFFSRHeader_t *hdrOut)
+                                  SSFFSRHeader_t *hdrOut, bool *isFailOut)
 {
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(hdrOut != NULL);
+    SSF_REQUIRE(isFailOut != NULL);
 
-    return _SSFFSRReadHeader(vol->ctx, i, hdrOut) &&
+    return _SSFFSRReadHeaderOrFail(vol->ctx, i, hdrOut, isFailOut) &&
            _SSFFSRIsHeaderOurs(hdrOut, i, vol->sectorCount) &&
            (_SSFFSRPrevSequence(hdrOut->sequence,
                                 (hdrOut->flags & SSF_FSR_HEADER_FLAG_SKIP) != 0) == prev);
@@ -1271,18 +1273,20 @@ static bool _SSFFSRReadNextHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t p
 
 /* --------------------------------------------------------------------------------------------- */
 /* Finds the window sector holding offset (start <= offset < end): the newest sector starting at */
-/* or before it, searched back from the head. Returns true with its index, sequence, nonce and   */
-/* start. False if a header on the way cannot be read: the outputs then describe the sector      */
-/* after it.                                                                                     */
+/* or before it, searched back from the head. Returns OK with its index, sequence, nonce and     */
+/* start; CORRUPT if a header on the way is not ours, DEVICE if its read failed: the outputs     */
+/* then describe the sector after it.                                                            */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset, uint16_t *sectorOut,
-                              uint32_t *seqOut, uint64_t *nonceOut, uint64_t *startOut)
+static SSFFSROutcome_t _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset,
+                                         uint16_t *sectorOut, uint32_t *seqOut, uint64_t *nonceOut,
+                                         uint64_t *startOut)
 {
     SSFFSRHeader_t hdr;
     uint32_t expect;
     uint16_t n;
     uint16_t k;
     uint16_t j;
+    bool isFail;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE((offset >= vol->startOffset) && (offset < vol->endOffset));
@@ -1298,14 +1302,16 @@ static bool _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset, uint16_t 
     for (k = 1; (k < vol->windowCount) && (*startOut > offset); k++)
     {
         j = (uint16_t)((vol->head + n - k) % n);
-        if (_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false) return false;
+        if ((_SSFFSRReadHeaderOrFail(vol->ctx, j, &hdr, &isFail) == false) ||
+            (_SSFFSRIsHeaderOurs(&hdr, j, n) == false) || (hdr.sequence != expect))
+        { return isFail ? SSF_FSR_OUTCOME_DEVICE : SSF_FSR_OUTCOME_CORRUPT; }
         *sectorOut = j;
         *seqOut = expect;
         *nonceOut = hdr.nonce;
         *startOut = hdr.sectorStart;
         expect = _SSFFSRPrevSequence(hdr.sequence, (hdr.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0);
     }
-    return true;
+    return SSF_FSR_OUTCOME_OK;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1327,14 +1333,19 @@ static void _SSFFSRReaderAt(SSFFSRReader_t *reader, uint16_t i, uint32_t seq, ui
 
 /* --------------------------------------------------------------------------------------------- */
 /* Moves reader to the start of the first readable window sector after its own (the head's start */
-/* is in RAM, so the head always qualifies). Returns false if a sector was skipped on the way.   */
+/* is in RAM, so the head always qualifies). Returns OK if it is the next sector, CORRUPT if a   */
+/* sector was skipped on the way. A header read that fails is DEVICE with the reader not moved,  */
+/* or with isFailSkipped a sector not ours (audit 2 R02, GD04).                                  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReaderSkipSector(const SSFFSRVol_t *vol, SSFFSRReader_t *reader)
+static SSFFSROutcome_t _SSFFSRReaderSkipSector(const SSFFSRVol_t *vol, SSFFSRReader_t *reader,
+                                               bool isFailSkipped)
 {
     SSFFSRHeader_t hdr;
     uint16_t i = reader->sector;
     uint32_t seq = reader->sequence;
     bool isNext = true;
+    bool isFail = false;
+    bool isOurs;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(reader != NULL);
@@ -1351,17 +1362,19 @@ static bool _SSFFSRReaderSkipSector(const SSFFSRVol_t *vol, SSFFSRReader_t *read
 
         /* Right after the reader's sector its successor exactly; after an unreadable sector */
         /* (decay after Mount) any newer header of ours: sectors between are all in the window */
-        if (isNext ? _SSFFSRReadNextHeader(vol, i, seq, &hdr) :
-            (_SSFFSRReadHeader(vol->ctx, i, &hdr) &&
-             _SSFFSRIsHeaderOurs(&hdr, i, vol->sectorCount) && (hdr.sequence > seq) &&
-             (hdr.sequence < vol->headSequence)))
+        isOurs = isNext ? _SSFFSRReadNextHeader(vol, i, seq, &hdr, &isFail) :
+                 (_SSFFSRReadHeaderOrFail(vol->ctx, i, &hdr, &isFail) &&
+                  _SSFFSRIsHeaderOurs(&hdr, i, vol->sectorCount) && (hdr.sequence > seq) &&
+                  (hdr.sequence < vol->headSequence));
+        if (isFail && (isFailSkipped == false)) return SSF_FSR_OUTCOME_DEVICE;
+        if (isOurs)
         {
             _SSFFSRReaderAt(reader, i, hdr.sequence, hdr.nonce, hdr.sectorStart);
             break;
         }
         isNext = false;
     }
-    return isNext;
+    return isNext ? SSF_FSR_OUTCOME_OK : SSF_FSR_OUTCOME_CORRUPT;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1383,7 +1396,8 @@ static bool _SSFFSRIsBoundary(const SSFFSRVol_t *vol, uint64_t throughOffset)
     SSF_REQUIRE(vol != NULL);
 
     if ((throughOffset < vol->startOffset) || (throughOffset >= vol->endOffset)) return true;
-    if (_SSFFSRFindSector(vol, throughOffset, &i, &seq, &nonce, &start) == false) return true;
+    if (_SSFFSRFindSector(vol, throughOffset, &i, &seq, &nonce, &start) != SSF_FSR_OUTCOME_OK)
+    { return true; }
     for (cur = start; cur < throughOffset;)
     {
         /* No header fits before the sector end: throughOffset is inside the end (audit 2 I04) */
@@ -1876,8 +1890,22 @@ void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t fro
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Marks a port read that failed with the reader not moved (audit 2 R02): DEVICE. Returns false. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReadFailed(SSFFSRReader_t *reader, SSFFSROutcome_t *outcomeOutOpt)
+{
+    SSF_REQUIRE(reader != NULL);
+
+    reader->isReadFailed = true;
+    _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true with the next whole record in bufOut, else false with the reason in              */
-/* *outcomeOutOpt. bufSize 0 (bufOut may then be NULL) asks the next record's length.            */
+/* *outcomeOutOpt. bufSize 0 (bufOut may then be NULL) asks the next record's length. A port     */
+/* read that fails gives DEVICE with the reader not moved, so a retry reads the same record      */
+/* (audit 2 R02); failing again on the next call, it is damage: CORRUPT and moved on (GD04).     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *bufOut,
                                   size_t bufSize, size_t *recordLenOut,
@@ -1897,7 +1925,11 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     uint16_t next;
     SSFFSROutcome_t outcome;
     bool isGood;
+    bool isFail;
+    bool isRetry = reader->isReadFailed;
 
+    /* A read that fails sets it again; any other outcome leaves it clear */
+    reader->isReadFailed = false;
     *recordLenOut = 0;
     for (;;)
     {
@@ -1919,7 +1951,10 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         if ((reader->isPosValid == false) ||
             (reader->sequence < vol->oldestSequence))
         {
-            if (_SSFFSRFindSector(vol, reader->offset, &i, &seq, &nonce, &start) == false)
+            outcome = _SSFFSRFindSector(vol, reader->offset, &i, &seq, &nonce, &start);
+            if ((outcome == SSF_FSR_OUTCOME_DEVICE) && (isRetry == false))
+            { return _SSFFSRReadFailed(reader, outcomeOutOpt); }
+            if (outcome != SSF_FSR_OUTCOME_OK)
             {
                 _SSFFSRReaderAt(reader, i, seq, nonce, start);
                 _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
@@ -1940,11 +1975,14 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
             {
                 next = (uint16_t)((reader->sector + 1u) % vol->sectorCount);
                 if (next == vol->head) reader->sectorEnd = vol->headStart;
-                else if (_SSFFSRReadNextHeader(vol, next, reader->sequence, &hdr))
+                else if (_SSFFSRReadNextHeader(vol, next, reader->sequence, &hdr, &isFail))
                 { reader->sectorEnd = hdr.sectorStart; }
                 else
                 {
-                    (void)_SSFFSRReaderSkipSector(vol, reader);
+                    if (isFail && (isRetry == false))
+                    { return _SSFFSRReadFailed(reader, outcomeOutOpt); }
+                    if (_SSFFSRReaderSkipSector(vol, reader, isRetry) == SSF_FSR_OUTCOME_DEVICE)
+                    { return _SSFFSRReadFailed(reader, outcomeOutOpt); }
                     _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
                     return false;
                 }
@@ -1953,9 +1991,11 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         }
         if (reader->offset >= bound)
         {
-            /* The next sector; a sector skipped because its header is unreadable: CORRUPT */
-            if (_SSFFSRReaderSkipSector(vol, reader)) continue;
-            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
+            /* The next sector; a sector skipped because its header is not ours: CORRUPT */
+            outcome = _SSFFSRReaderSkipSector(vol, reader, isRetry);
+            if (outcome == SSF_FSR_OUTCOME_OK) continue;
+            if (outcome == SSF_FSR_OUTCOME_DEVICE) return _SSFFSRReadFailed(reader, outcomeOutOpt);
+            _SSFFSRSetOutcome(outcomeOutOpt, outcome);
             return false;
         }
 
@@ -1964,6 +2004,8 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         base = SSF_FSR_SECTOR_OFFSET(reader->sector) + reader->pos;
         isGood = (reader->pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
                  SSF_FSR_PORT_READ(vol->ctx, base, work, SSF_FSR_REC_HDR_SIZE);
+        if ((isGood == false) && (reader->pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
+            (isRetry == false)) return _SSFFSRReadFailed(reader, outcomeOutOpt);
         if ((isGood == false) ||
             (_SSFFSRRecHdrDecode(work, SSF_FSR_REC_HDR_SIZE, &rec) == false) ||
             ((size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol))) >
@@ -1979,7 +2021,10 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
             {
                 /* Erased: the rest of a sector torn at Mount was never written (R04) */
                 isGood = isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE);
-                if (_SSFFSRReaderSkipSector(vol, reader) && isGood) continue;
+                outcome = _SSFFSRReaderSkipSector(vol, reader, isRetry);
+                if ((outcome == SSF_FSR_OUTCOME_OK) && isGood) continue;
+                if (outcome == SSF_FSR_OUTCOME_DEVICE)
+                { return _SSFFSRReadFailed(reader, outcomeOutOpt); }
             }
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
             return false;
@@ -2003,6 +2048,12 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         isGood = SSF_FSR_PORT_READ(vol->ctx, base + SSF_FSR_REC_HDR_SIZE, bufOut, rec.length) &&
                  SSF_FSR_PORT_READ(vol->ctx, base + SSF_FSR_REC_HDR_SIZE + rec.length,
                                    &work[SSF_FSR_REC_HDR_SIZE], _SSFFSRCheckSize(vol));
+        if ((isGood == false) && (isRetry == false))
+        {
+            /* Nothing partly read is left in bufOut */
+            if (rec.length > 0) memset(bufOut, 0, rec.length);
+            return _SSFFSRReadFailed(reader, outcomeOutOpt);
+        }
         outcome = SSF_FSR_OUTCOME_CORRUPT;
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
         if (vol->encrypted)

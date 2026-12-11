@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : G00 (a77b784), G01 (7df619a), G02 (COMMIT).
+Status  : G00 (a77b784), G01 (7df619a), G02 (4b0b3c6), G03 (COMMIT).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -35,6 +35,14 @@ Decisions (asked one at a time)
         (b) Code: a module-level mutex (with thread support) around the counter, set up
             on first use or by an init call. More code for a race with no wrong result.
         Asked at G04.
+  GD04  (Found in G03.) With GD02, a spot that never reads back gives DEVICE forever: the
+        reader is stuck and nothing after it can be read.
+        (a) The first failed read at a position is DEVICE, reader not moved; a read that
+            fails on the very next call is damage: CORRUPT and moved on, as before. One
+            reader flag (fits the struct's padding).
+        (b) Always DEVICE; a new SSFFSRReaderSkip() moves past when the app gives up.
+        (c) Always DEVICE; the only way past is a new reader from another start point.
+        DECIDED 2026-12-11: (a).
 
 Steps
 -----
@@ -83,6 +91,22 @@ Steps
   G03  R02 per GD02 (c). Test: pC cases (header read failure in an older sector and in
        the head, payload / check read failure, FindSector and next-header read failures):
        DEVICE, the reader not moved, and the next read returns the record.
+       DONE 2026-12-11: SSFFSRReader_t gains isReadFailed (reader still 56 B on 64-bit).
+       ReadRecord: a port read that fails (sector search, the sector's end, the move to the
+       next sector, record header, payload or check) gives DEVICE with the reader not moved
+       and the flag set (payload buffer zeroed); with the flag set from the previous call
+       it is damage as before (CORRUPT, moved on; GD04 a); any other outcome clears it.
+       _SSFFSRFindSector returns OK / CORRUPT / DEVICE; _SSFFSRReaderSkipSector returns
+       OK / CORRUPT / DEVICE and takes isFailSkipped; _SSFFSRReadNextHeader reports a
+       failed read. Test _SSFFSRUTReadDevice (plain and encrypted): a 3-sector window; a
+       one-shot read fault on A's header (sector search), B's header (A's end; the move to
+       B), a record header, payload and check in A, a record header and payload in the
+       head: each read-all-with-retry gets every record with exactly one DEVICE (red:
+       CORRUPT); DEVICE, OK, then a new fault is DEVICE again; a record header that never
+       reads back: DEVICE, then CORRUPT and moved on. Updated for GD04: the unreadable
+       sector header test and the encrypted unreadable record 7 (DEVICE, then CORRUPT).
+       Probe pC: every record delivered. Spot check ssffsr-p1 PASS. G04: DEVICE row of
+       the outcome table, ReadRecord text, upload / dump examples (retry DEVICE).
   G04  Docs: I01 port contract (per GD01 / GD02), I02 Mount "zeroed, or unmounted", I03
        per GD03, I05 DEVICE from Append means not confirmed; outcome table and ReadRecord
        if GD02 (a)/(c); upload example if ReadRecord gains DEVICE. Flash / stack figures

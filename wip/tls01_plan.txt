@@ -1,0 +1,109 @@
+TLS-01 FIX PLAN: HANDSHAKE RECORDS THAT YIELD NOTHING
+======================================================
+Audit:   wip/crypto_audit.txt TLS-01 (Medium, denial of service); step 5 of its order.
+Status:  done; see RESULTS.
+
+------------------------------------------------------------------------------------------
+THE BUG
+------------------------------------------------------------------------------------------
+_SSFTLSCRecvHandshakeOnce (_net/ssftlsc.c:570) loops for (;;) until a whole handshake
+message is buffered. Two kinds of record add nothing to hsBuf and go round again without a
+count or a return to the caller:
+
+  A. A plaintext change_cipher_spec (14 03 03 00 01 01): dropped with continue (:629-631).
+     RFC 8446 5 says drop it "without further processing", any time between the first
+     ClientHello and the peer's Finished; it does not bound how many.
+  B. (found while planning, not in the audit) A handshake record with no content: a
+     plaintext 16 03 03 00 00 before the handshake keys, or after them a protected record
+     whose inner plaintext is only the content type. _SSFTLSCRecvRecordOnce returns SUCCESS
+     with ptLen 0, hsBufLen += 0, loop. RFC 8446 5.1: "Implementations MUST NOT send
+     zero-length fragments of Handshake types". Nothing on the receive side refuses one.
+
+While the transport has bytes, pollOpen() does not return: the caller's connect timeout
+(the handshake has no timer of its own) is never evaluated, and a superloop or watchdog
+starves. A is reachable by anyone on path before any authentication; B's plaintext form
+too; B's protected form needs the server's handshake keys (a malicious server).
+
+Post-handshake, _SSFTLSCRecv already bounds non-application records at
+SSF_TLSC_RECV_MAX_RECORDS (4) per call and a CCS is refused once connected (:386-388), so
+the change is handshake-only.
+
+------------------------------------------------------------------------------------------
+DECISIONS
+------------------------------------------------------------------------------------------
+D1  CCS per handshake: no cap (user choice "No cap, yield only"). Every CCS between the
+    first ClientHello and the server Finished is dropped, as RFC 8446 5 says; a flood is
+    ended by the caller's connect timeout, which the yield (D3) lets run.
+    Rejected: a cap of 4 (arbitrary), exactly one (interop with nonconforming servers).
+D2  Zero-length handshake records: refuse (user choice). Any handshake record that adds no
+    bytes, plaintext or protected, fails the handshake with unexpected_message.
+    Rejected: drop and yield (flood lasts to the timeout), leave out (second pre-auth hang).
+D3  Yield: _SSFTLSCRecvHandshakeOnce returns WANT_READ after SSF_TLSC_RECV_MAX_RECORDS (4)
+    CCS records in one call (user choice "Fixed 4, internal"); no new option. A
+    compatibility-mode handshake (one CCS) never yields for it. The constant moves above
+    its first use.
+    Rejected: 1 (an extra poll per handshake), a config option (no need to tune).
+
+------------------------------------------------------------------------------------------
+SPOT CHECK (no full suite until asked)
+------------------------------------------------------------------------------------------
+Drivers: scratchpad ra/mk.sh and mka.sh. Modules: SSFTLSCUnitTest, SSFHTTPCUnitTest,
+SSFMQTTCUnitTest, SSFAWSProvUnitTest (they run handshakes over a fake transport).
+
+------------------------------------------------------------------------------------------
+STEPS
+------------------------------------------------------------------------------------------
+Step 0  Drivers on current code; all pass. Experiment for B: a fake transport fed
+        ServerHello then 100,000 plaintext empty handshake records; record whether
+        pollOpen() returns (expected: it does not, as A in the audit).
+
+Step 1  TLS-01 (A) and B, per D1..D3
+  RED  ssftlsc_ut.c, a new _SSFTLSCUTEmptyRecordFlood on the fake transport:
+       - after the ClientHello, 1000 CCS records then nothing: each pollOpen() returns
+         WANT_READ having consumed at most 4 of them (fake transport read position checked),
+         and after enough polls all are consumed and the session is still waiting for the
+         ServerHello (D1: no failure); then the RFC 8448 ServerHello and flight complete;
+       - after the ClientHello, one zero-length plaintext handshake record: the handshake
+         fails with unexpected_message (D2);
+       - after ServerHello, one protected handshake record with no content under the
+         trace's server handshake key: fails with unexpected_message (D2);
+       - controls: the RFC 8448 7 compatibility trace (one CCS after ServerHello) and the
+         5 HRR trace still complete; a CCS split across reads still drops.
+       To bound the test itself, the fake transport serves the flood in one buffer and the
+       test counts pollOpen() calls with a cap; RED is the cap firing (or, if one call never
+       returns, a guard: the fake transport's read counter asserts past a ceiling).
+  GREEN ssftlsc.c _SSFTLSCRecvHandshakeOnce: a local count of CCS records dropped in this
+       call, returning SSF_TLS_IO_WANT_READ when it reaches SSF_TLSC_RECV_MAX_RECORDS; for
+       a handshake record with ptLen == 0, alert unexpected_message and return ERROR.
+       No session field, no option.
+  DOCS ssftlsc has no module doc (docs/_net has none; the header is its reference): the
+       rule goes in the comment at the loop and on the pollOpen() handshake-state note in
+       ssftlsc.h. Callers' docs (ssfhttpc.md, ssfmqttc.md) already say their connect
+       timeout bounds the handshake; check and leave them unless they say otherwise.
+
+Step 2  Regression: the four drivers, then under ASan+UBSan.
+
+Step 3  Book-keeping: TLS-01 "Done:" in the audit (finding and Summary); this plan's
+        results; one commit for the fix, one for wip, pathspec only.
+
+------------------------------------------------------------------------------------------
+NOT IN THIS CHANGE
+------------------------------------------------------------------------------------------
+  - A handshake timer of its own (the caller's connect timeout is the design).
+  - Post-handshake limits (already bounded per call).
+
+------------------------------------------------------------------------------------------
+RESULTS
+------------------------------------------------------------------------------------------
+Step 0  The four drivers passed at ce7200d.
+Step 1  RED at _SSFTLSCUTEmptyRecordFlood: one pollOpen() consumed all 1000 CCS records.
+        B WAS NOT A BUG: _SSFTLSCRecvRecordOnce already refuses an empty handshake record,
+        plaintext or protected, with decode_error (ssftlsc.c, "RecvRecord: empty handshake
+        record"); the planning read missed it. The ptLen == 0 check added for D2 was
+        redundant and was removed; the two empty-record cases stay in the test as
+        regression coverage, expecting decode_error.
+        GREEN: a local ccsDropped count in _SSFTLSCRecvHandshakeOnce returns WANT_READ at
+        SSF_TLSC_RECV_MAX_RECORDS (moved above it, comment widened to cover both uses).
+        The flood case then completes the handshake with the re-signed RFC 8448 flight.
+        DOCS: ssftlsc.h, on the handshake states (no module doc exists).
+Step 2  TLSC, HTTPC, MQTTC, AWSProv pass natively and under ASan+UBSan.

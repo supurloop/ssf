@@ -39,6 +39,7 @@ Medium
   KEY-01   an RSA key file with an empty body trips an assert in ssfpkey. Part 5.
            Done: e00919a.
   TLS-01   unbounded change_cipher_spec records keep pollOpen() from returning. Part 7.
+           Done: 9758848.
   CMS-01   a certs-only CMS blob trips an assert in the documented verify flow. Part 10.
            Done: 65775cc.
   DSA-01   ML-DSA masked selects become secret-dependent branches under clang for
@@ -1001,6 +1002,8 @@ TLS-01  Medium  security (denial of service)  [experiment] [recheck]
   Fix:    count CCS records per handshake and fail with unexpected_message after a small
           number, and return WANT_READ after N records per pollOpen() call
           (_SSFTLSCRecv already bounds non-application records at 4 per call).
+  Done:   9758848. No per-handshake cap (RFC 8446 5 drops them, user choice); pollOpen()
+          returns WANT_READ after 4 per call, so the caller's connect timeout ends a flood.
 
 TLS-02  Low  security (peer-reachable assert)  [experiment in two parts] [recheck]
   Where:  _net/ssftlsc.c:3347-3368 (_SSFTLSCSaveLeafKey), 1982-1997 -> _crypto/ssfrsa.c:1917

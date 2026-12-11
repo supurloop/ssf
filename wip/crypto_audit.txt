@@ -36,8 +36,10 @@ Medium
            key. Part 6 (with RSA-01).
   RSA-01   RSA verify applies no key policy: e = 1 and sub-2048 keys verify. Part 5.
   KEY-01   an RSA key file with an empty body trips an assert in ssfpkey. Part 5.
+           Done: e00919a.
   TLS-01   unbounded change_cipher_spec records keep pollOpen() from returning. Part 7.
   CMS-01   a certs-only CMS blob trips an assert in the documented verify flow. Part 10.
+           Done: 65775cc.
   DSA-01   ML-DSA masked selects become secret-dependent branches under clang for
            Cortex-M0/M0+/M23. Part 4.
   BN-01    variable-time Gcd / DivMod / even-modulus Mod run on RSA secrets in key
@@ -631,6 +633,7 @@ KEY-01  Medium  security/correctness  [experiment] [recheck]
   Result: both print "SSF Assertion: .../ssfrsa.c:1041". Empty "PRIVATE KEY" and
           "EC PRIVATE KEY" bodies return false correctly.
   Fix:    return false in _SSFPKeyDecodePKCS1 when derLen == 0, and fix RSA-03.
+  Done:   e00919a. Both scenarios (and the PKCS#8 PEM form) return false.
 
 RSA-01  Medium  security (documented design; fail-open API)  [experiment] [recheck]
   Where:  _crypto/ssfrsa.c:1661-1697, 1861-1892, 370-437
@@ -661,6 +664,8 @@ RSA-03  Low  correctness/docs  [experiment] [recheck]
           never trap". A length that comes from parsing is runtime data (root of KEY-01).
   Fix:    return false for length 0.
   See also X509 part for whether an empty SPKI reaches the same REQUIRE at ssfx509.c:3327.
+  Done:   e00919a. All six return false after their other preconditions; Sign outputs
+          untouched; ssfrsa.md rows updated.
 
 KEY-02  Low  correctness (malleability)  [experiment] [recheck]
   Where:  _codec/ssfbase64.c:221-236
@@ -993,6 +998,7 @@ TLS-02  Low  security (peer-reachable assert)  [experiment in two parts] [rechec
   Reach:  with trust anchors the chain is verified first, so the certificate must be issued
           under a trusted anchor. In unauthenticated mode (opt-in) any peer can do it.
   Fix:    reject a zero-length leaf key in _SSFTLSCSaveLeafKey; fix RSA-03.
+  Done:   d278bb7 (and RSA-03 in e00919a).
 
 TLS-03  Low  correctness (wrong alert)  [reading] [recheck]
   Where:  _crypto/ssftls.c:568; _net/ssftlsc.c:496-500
@@ -1354,6 +1360,8 @@ CMS-01  Medium  security (availability) / docs  [experiment] [recheck]
           SSFCMSVerifyStreamBegin returns false for the same condition.
   Fix:    return false from SSFCMSGetDigestAlg when signerIndex >= signersLen, or have Parse
           reject zero signers; fix the doc example.
+  Done:   65775cc. GetDigestAlg returns false when there are no signers; an index past a
+          nonzero count still asserts; Parse unchanged (certs-only blobs still parse).
 
 X-01  Low  correctness / API consistency  [reading] [recheck]
   Where:  _crypto/ssflms.c:573-575; _crypto/ssfslhdsa.c:829-834
@@ -1364,6 +1372,8 @@ X-01  Low  correctness / API consistency  [reading] [recheck]
           documented and tested, but a caller who ports one pattern to the other asserts on
           a malformed signature.
   Fix:    make SLH-DSA follow LMS/CMS (failed flag, magic set, End returns false).
+  Done:   01bd346. SLH-DSA follows LMS/CMS, and in all three Begin also accepts a context left
+          by a failed Begin, so neither caller pattern traps.
 
 CMS-02  Low  security (API hazard, documented)  [experiment]
   Where:  _crypto/ssfcms.c:1251-1263 versus 1308-1321 and 1631

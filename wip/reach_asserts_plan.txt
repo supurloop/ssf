@@ -1,0 +1,147 @@
+REACHABLE-ASSERT FIX PLAN (TDD): audit step 3, theme T1
+=======================================================
+Date:    2026-12-11
+Source:  wip/crypto_audit.txt: RSA-03 (Low), KEY-01 (Medium), TLS-02 (Low), CMS-01 (Medium),
+         X-01 (Low). All five rechecked against the code on 2026-12-11: still present.
+Scope:   the five findings above. No other T1 item.
+Decided: CMS-01: GetDigestAlg returns false when there are no signers, but still asserts on
+           an index past a nonzero count (a caller bug). Parse keeps accepting certs-only
+           .p7b blobs.
+         X-01: SLH-DSA takes the LMS/CMS failed-Begin form, and in all three modules Begin
+           also accepts a context left by a failed Begin.
+Tests:   public API, plus the existing test hooks (_SSFTLSCSaveLeafKeyForTest). No new hook.
+Status:  in progress.
+
+------------------------------------------------------------------------------------------
+THE BUGS
+------------------------------------------------------------------------------------------
+Each is an input from outside (a key file, a peer's certificate, a signature blob) that
+reaches an SSF_REQUIRE instead of a false return. The docs promise false for such input.
+
+A  RSA-03 (root of KEY-01 and TLS-02). _crypto/ssfrsa.c: six public functions start with
+   SSF_REQUIRE(<key>DerLen > 0u):
+     1010 SSFRSAPubKeyIsValid      1041 SSFRSAPrivKeyIsValid    1618 SSFRSASignPKCS1
+     1673 SSFRSAVerifyPKCS1        1769 SSFRSASignPSS           1917 SSFRSAVerifyPSS
+   The doc Notes say malformed or hostile DER makes every function return false. A length
+   of 0 is DER of length 0: return false. The pointer stays a contract (non-NULL).
+
+B  KEY-01. _codec/ssfpkey.c:201: _SSFPKeyDecodePKCS1 passes derLen 0 to
+   SSFRSAPrivKeyIsValid. Reached by
+     PEM "-----BEGIN RSA PRIVATE KEY-----\n-----END RSA PRIVATE KEY-----\n", and
+     PKCS#8 SEQ{INT 0, SEQ{rsaEncryption, NULL}, OCTET STRING ""} (DER or PEM).
+   Fixed at the root by A; also return false for derLen 0 in _SSFPKeyDecodePKCS1.
+
+C  TLS-02. _net/ssftlsc.c:3347 _SSFTLSCSaveLeafKey stores an RSA leaf key of length 0 (an
+   empty subjectPublicKey BIT STRING parses), and the handshake later calls
+   SSFRSAVerifyPSS(key, 0, ...). Reachable by any peer in unauthenticated mode, otherwise
+   by a certificate issued under a trusted anchor. After A the verify returns false; also
+   reject pubKeyLen 0 when the leaf is saved. (ssfx509.c:3327 has the same REQUIRE but the
+   audit found it unreachable from a certificate: no change.)
+
+D  CMS-01. _crypto/ssfcms.c:783: SSFCMSGetDigestAlg does SSF_REQUIRE(signerIndex <
+   sd->signersLen). SSFCMSParse accepts an empty signerInfos SET (a certs-only .p7b), and
+   the documented flow (docs/_crypto/ssfcms.md:296) calls GetDigestAlg(&sd, 0) without
+   checking the count. unittest/_crypto/ssfcms_ut.c:4731 pins the assert.
+
+E  X-01. After a false Begin (wrong length or type code: attacker-chosen):
+     LMS (_crypto/ssflms.c:525-575), CMS stream (ssfcms.c:1589-1730): context live with
+       failed = true; Update ignored, End returns false, DeInit fine; Begin again without
+       End asserts (Begin requires magic unset).
+     SLH-DSA (_crypto/ssfslhdsa.c:819-841): context zeroed; Update, End and DeInit assert.
+   So each module traps one of the two natural caller patterns. Also: CMS's SLH-DSA path
+   (ssfcms.c:1544-1582) sets direct/slhdsa only after a true inner Begin; its LMS path
+   (1475) sets direct before the inner Begin.
+
+------------------------------------------------------------------------------------------
+SPOT CHECK (no full suite until asked)
+------------------------------------------------------------------------------------------
+One single-module driver per touched module, built from unittest/ like the EC-01 driver
+(wip/ec01_plan.txt): a main() that calls the module's unit test, linked with the module, its
+_ut.c and its dependencies. Modules: ssfrsa, ssfpkey, ssftlsc, ssfcms, ssflms, ssfslhdsa.
+Also -fsanitize=address,undefined once at the end.
+
+Recipe (step 0): /tmp/claude-1000/s/994626861016/scratchpad/ra/mk.sh <UnitTestFn> <ut .o>
+  - runs ninja -f build-linux.ninja on every object of the native build (the list is
+    scratchpad/objs, from the "build $builddir/....o" lines), then links a three-line
+    main() that calls <UnitTestFn> with the module's _ut.o and every non-test object except
+    main.o and build/p1/ (the PU-1 copies of ssffs/ssffsr), using the native cflags, and
+    runs it. Extra args go to gcc (e.g. -fsanitize=address,undefined).
+  - SSFRSAUnitTest build/_crypto/ssfrsa_ut.o (8.5 s), SSFPKeyUnitTest
+    build/_codec/ssfpkey_ut.o (0.6 s), SSFCMSUnitTest build/_crypto/ssfcms_ut.o (4.2 s),
+    SSFLMSUnitTest build/_crypto/ssflms_ut.o (1.6 s), SSFSLHDSAUnitTest
+    build/_crypto/ssfslhdsa_ut.o (23 s), SSFTLSCUnitTest build/_net/ssftlsc_ut.o (1.0 s).
+
+------------------------------------------------------------------------------------------
+STEPS
+------------------------------------------------------------------------------------------
+Step 0  Drivers
+  - Build the six drivers on current code; all pass. Record the commands above.
+  Done: all six pass on 6cfbe3e (recipe above).
+
+Step 1  RSA-03, KEY-01
+  RED  unittest/_crypto/ssfrsa_ut.c:3833-3896 (and the PSS pair): the six
+       SSF_ASSERT_TEST(<fn>(der, 0u, ...)) become SSF_ASSERT(<fn>(der, 0u, ...) == false);
+       for the Sign functions also check the signature output is untouched or zeroed, as for
+       their other false returns. unittest/_codec/ssfpkey_ut.c: the two KEY-01 scenarios
+       through SSFPKeyDecodePEM and SSFPKeyDecodeDER return false.
+       Expect: ssfrsa and ssfpkey drivers stop with SSF Assertion at ssfrsa.c:1010 / 1041.
+  GREEN ssfrsa.c: in each of the six, replace the length REQUIRE with an early
+       "if (<len> == 0u) return false;" after the remaining REQUIREs, filling outputs as
+       that function's other false paths do. ssfpkey.c: _SSFPKeyDecodePKCS1 returns false
+       for derLen 0 before calling ssfrsa.
+  DOCS docs/_crypto/ssfrsa.md parameter tables: the length row says 0 returns false.
+
+Step 2  TLS-02
+  RED  unittest/_net/ssftlsc_ut.c near 1491-1513: a leaf certificate with rsaEncryption and
+       an empty subjectPublicKey BIT STRING (made from an existing RSA test leaf by
+       re-encoding the SPKI with Python; the bytes go in the test as an array, with a
+       comment saying how they were made). Assert _SSFTLSCSaveLeafKeyForTest returns false.
+       Expect: red (it returns true today).
+  GREEN ssftlsc.c _SSFTLSCSaveLeafKey: return false when leaf.pubKeyLen is 0.
+
+Step 3  CMS-01
+  RED  ssfcms_ut.c:4731: SSF_ASSERT_TEST(SSFCMSGetDigestAlg(&sd, 0u, &alg)) becomes
+       SSF_ASSERT(... == false), with alg unchanged. Keep an SSF_ASSERT_TEST for index 1 of
+       a one-signer SignedData (still a contract).
+       Expect: the driver stops with SSF Assertion at ssfcms.c:783.
+  GREEN ssfcms.c SSFCMSGetDigestAlg: "if (sd->signersLen == 0u) return false;" before the
+       index REQUIRE.
+  DOCS ssfcms.md: the GetDigestAlg row and the example note that a certs-only blob
+       (zero signers) parses and GetDigestAlg returns false for it.
+
+Step 4  X-01, SLH-DSA failed-Begin form
+  RED  ssfslhdsa_ut.c ~1483-1497: after a false Begin (wrong pkLen; then wrong sigLen),
+       Update is ignored, End returns false and leaves the context reusable, DeInit works
+       (replacing the SSF_ASSERT_TESTs that pin the asserts today).
+       Expect: SSF Assertion at ssfslhdsa.c:871 or 887.
+  GREEN ssfslhdsa.h: add "bool failed;" to SSFSLHDSAContext_t. ssfslhdsa.c: a false Begin
+       sets failed and the magic; Update skips when failed; End returns false when failed
+       and clears the context as its other paths do; DeInit unchanged. VerifyOneShot is
+       unaffected (check).
+
+Step 5  X-01, Begin accepts a failed context (LMS, CMS stream, SLH-DSA)
+  RED  In each module's test: false Begin, then a second Begin on the same context with
+       valid inputs, then a full verify passes. Begin on a live (true-Begin) context still
+       asserts (keep or add that SSF_ASSERT_TEST).
+       Expect: SSF Assertion at ssflms.c:525, ssfcms.c:1607, ssfslhdsa.c:825.
+  GREEN Each Begin: REQUIRE((magic != MAGIC) || failed), then clear the context as today.
+       CMS: also set direct/slhdsa before the inner SLH-DSA Begin, as the LMS path does, so
+       End/DeInit release a failed inner context the same way in both paths.
+  DOCS ssflms.md, ssfslhdsa.md, ssfcms.md: one sentence each, same wording: after a false
+       Begin, End returns false; Update is ignored; DeInit, End, or a new Begin may follow.
+
+Step 6  Regression
+  - The six drivers, then all six under ASan+UBSan.
+  - Line widths (99), param tables intact.
+  - Not run: full suite and cross targets (on request).
+
+Step 7  Book-keeping
+  - wip/crypto_audit.txt: "Done: <commit>" on RSA-03, KEY-01, TLS-02, CMS-01, X-01 in
+    place, and on the Summary lines for KEY-01 and CMS-01.
+  - Commit with pathspec, one commit per step or one per finding group (1-3, 4-5).
+
+------------------------------------------------------------------------------------------
+NOT IN THIS CHANGE
+------------------------------------------------------------------------------------------
+  - ML-DSA streaming (void Begin with inputsOk) already has no failed-Begin trap.
+  - Other T1-like REQUIREs not listed in the audit.

@@ -68,7 +68,10 @@ typedef enum
     SSF_TLSC_TRUST_ERR_EMPTY,   /* No certificate in the input */
 } SSFTLSCTrustResult_t;
 
-/* TLS client handshake states, advanced by pollOpen() */
+/* TLS client handshake states, advanced by pollOpen(). The handshake has no timer of its own:  */
+/* the caller's connect timeout bounds it. Compatibility change_cipher_spec records are dropped */
+/* in any number (RFC 8446 5), at most 4 per pollOpen() call, so a flood of them cannot keep    */
+/* pollOpen() from returning to that timeout.                                                   */
 typedef enum
 {
     SSF_TLSC_HS_IDLE,

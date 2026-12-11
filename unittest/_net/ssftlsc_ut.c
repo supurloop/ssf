@@ -4569,6 +4569,123 @@ static void _SSFTLSCUTServerFlightNegative(void)
 }
 #endif /* _UT_TLSC_TRACES */
 
+#if _UT_TLSC_TRACES && !_UT_TLSC_PQ_ONLY
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the alert the client sent after its ClientHello (and CCS), plaintext or protected.    */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _UTR8SentAlert(bool isProtected)
+{
+    SSFTLSRecordState_t st;
+    uint8_t pt[16];
+    size_t off = 0;
+    size_t at;
+    size_t n = 0;
+    uint8_t ct = 0;
+
+    (void)_UTR8NextOut(&off);
+    at = _UTR8NextOut(&off);
+    SSF_ASSERT(off == _utFakeOutLen);
+    /* Was the alert sent under the client handshake key? */
+    if (isProtected)
+    {
+        /* Yes */
+        memset(&st, 0, sizeof(st));
+        _UTStateFrom(&st, _utR8CHsTraffic);
+        SSF_ASSERT(SSFTLSRecordDecrypt(&st, &_utFakeOut[at], &_utFakeOut[at + 5u],
+                                       (_UTOutRecordLen(at) - 5u), pt, sizeof(pt), &n, &ct));
+        SSFTLSRecordStateDeInit(&st);
+    }
+    else
+    {
+        /* No, in the clear */
+        ct = _utFakeOut[at];
+        n = _UTOutRecordLen(at) - 5u;
+        SSF_ASSERT(n <= sizeof(pt));
+        memcpy(pt, &_utFakeOut[at + 5u], n);
+    }
+    SSF_ASSERT((ct == SSF_TLS_CT_ALERT) && (n == 2u) && (pt[0] == 2u));
+    return pt[1];
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* TLS-01: change_cipher_spec records are dropped without limit but at most                     */
+/* SSF_TLSC_RECV_MAX_RECORDS per pollOpen() call; a handshake record with no content fails.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTEmptyRecordFlood(void)
+{
+    static const uint8_t ccs[6] = { 0x14u, 0x03u, 0x03u, 0x00u, 0x01u, 0x01u };
+    static const uint8_t emptyHs[5] = { 0x16u, 0x03u, 0x03u, 0x00u, 0x00u };
+    SSFTLSCSession_t *s = &_utSession2;
+    SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
+    SSFTLSRecordState_t st;
+    uint8_t none = 0;
+    size_t before;
+    size_t n = 0;
+    uint32_t k;
+    uint16_t i;
+
+    if (!SSF_TLSC_UT_RECORD_FITS(SSF_TLSC_UT_R8_FLIGHT_RECORD_LEN)) return;
+
+    /* ---- 1000 CCS records before the ServerHello: 4 per call at most, none fatal ---- */
+    _UTR8Start(s, _utR8ClientHello, sizeof(_utR8ClientHello), _utR8ClientPriv, NULL, 0u, NULL);
+    for (i = 0; i < 1000u; i++) _UTQueueRecord(ccs, sizeof(ccs));
+    for (k = 0; _utFakeInPos < _utFakeInLen; k++)
+    {
+        SSF_ASSERT(k < 1000u);
+        before = _utFakeInPos;
+        r = s->transport.pollOpen(&s->transport);
+        SSF_ASSERT(r == SSF_NET_IO_WANT_READ);
+        SSF_ASSERT((_utFakeInPos - before) <= (4u * sizeof(ccs)));
+    }
+    SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_RECV_SH);
+    /* ... and the handshake then completes */
+    _UTQueueRecord(_utR8ShRecord, sizeof(_utR8ShRecord));
+    _utFakeInLen += _UTR8FlightRecord(&_utFakeIn[_utFakeInLen], sizeof(_utFakeIn) - _utFakeInLen);
+    for (k = 0; (k < 60u) && ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)); k++)
+    {
+        r = s->transport.pollOpen(&s->transport);
+    }
+    SSF_ASSERT((r == SSF_NET_IO_SUCCESS) &&
+               (SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_COMPLETE));
+    s->transport.close(&s->transport);
+    SSFTLSCDeInit(s);
+
+    /* ---- A zero-length plaintext handshake record (RFC 8446 5.1): decode_error ---- */
+    _UTR8Start(s, _utR8ClientHello, sizeof(_utR8ClientHello), _utR8ClientPriv, NULL, 0u, NULL);
+    _UTQueueRecord(emptyHs, sizeof(emptyHs));
+    _UTQueueRecord(_utR8ShRecord, sizeof(_utR8ShRecord));
+    r = SSF_NET_IO_WANT_READ;
+    for (k = 0; (k < 60u) && ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)); k++)
+    {
+        r = s->transport.pollOpen(&s->transport);
+    }
+    SSF_ASSERT(r == SSF_NET_IO_ERROR);
+    SSF_ASSERT(_UTR8SentAlert(false) == SSF_TLS_ALERT_DECODE_ERROR);
+    s->transport.close(&s->transport);
+    SSFTLSCDeInit(s);
+
+    /* ---- A protected handshake record with no content, after the ServerHello: the same ---- */
+    _UTR8Start(s, _utR8ClientHello, sizeof(_utR8ClientHello), _utR8ClientPriv, NULL, 0u, NULL);
+    _UTQueueRecord(_utR8ShRecord, sizeof(_utR8ShRecord));
+    memset(&st, 0, sizeof(st));
+    _UTStateFrom(&st, _utR8SHsTraffic);
+    SSF_ASSERT(SSFTLSRecordEncrypt(&st, SSF_TLS_CT_HANDSHAKE, &none, 0u, &_utFakeIn[_utFakeInLen],
+                                   sizeof(_utFakeIn) - _utFakeInLen, &n));
+    SSFTLSRecordStateDeInit(&st);
+    _utFakeInLen += n;
+    _utFakeInLen += _UTR8FlightRecord(&_utFakeIn[_utFakeInLen], sizeof(_utFakeIn) - _utFakeInLen);
+    r = SSF_NET_IO_WANT_READ;
+    for (k = 0; (k < 60u) && ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)); k++)
+    {
+        r = s->transport.pollOpen(&s->transport);
+    }
+    SSF_ASSERT(r == SSF_NET_IO_ERROR);
+    SSF_ASSERT(_UTR8SentAlert(true) == SSF_TLS_ALERT_DECODE_ERROR);
+    s->transport.close(&s->transport);
+    SSFTLSCDeInit(s);
+}
+#endif /* _UT_TLSC_TRACES */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Sets up a session mid-handshake: handshake keys active, waiting for EncryptedExtensions.      */
 /* --------------------------------------------------------------------------------------------- */
@@ -7838,6 +7955,7 @@ void SSFTLSCUnitTest(void)
     _SSFTLSCUTRfc8448ClientAuth();
     _SSFTLSCUTServerFlightNegative();
     _SSFTLSCUTOneRecvBuffer();
+    _SSFTLSCUTEmptyRecordFlood();
 #endif /* _UT_TLSC_TRACES */
 #if _UT_TLSC_P256_CLIENT && _UT_TLSC_RSA_CLIENT
     _SSFTLSCUTClientChain();                           /* Also chooses RSA-PSS for an RSA key */

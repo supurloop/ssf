@@ -564,6 +564,10 @@ static SSFTLSIOResult_t _SSFTLSCRecvRecordOnce(SSFTLSCSession_t *s, uint8_t *ptO
     }
 }
 
+/* Records consumed per call that give the caller nothing: non-application records in recv(), */
+/* change_cipher_spec records while a handshake message is awaited (TLS-01)                   */
+#define SSF_TLSC_RECV_MAX_RECORDS    (4u)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: receives one handshake message, reassembled in place in hsBuf; resumable            */
 /* --------------------------------------------------------------------------------------------- */
@@ -571,6 +575,8 @@ static SSFTLSIOResult_t _SSFTLSCRecvHandshakeOnce(SSFTLSCSession_t *s, const uin
                                                   size_t *bodyLenOut, uint8_t *hsTypeOut,
                                                   bool addToTranscript)
 {
+    uint32_t ccsDropped = 0;
+
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(msgOut != NULL);
     SSF_REQUIRE(bodyLenOut != NULL);
@@ -628,7 +634,14 @@ static SSFTLSIOResult_t _SSFTLSCRecvHandshakeOnce(SSFTLSCSession_t *s, const uin
         /* Is it a compatibility CCS, never allowed inside a fragmented message (RFC 8446 5.1)? */
         if (ct == SSF_TLS_CT_CHANGE_CIPHER)
         {
-            if (avail == 0u) continue;
+            /* Between messages it is dropped (RFC 8446 5), any number of them, but a run of */
+            /* them returns to the caller now and then so its connect timeout runs (TLS-01) */
+            if (avail == 0u)
+            {
+                ccsDropped++;
+                if (ccsDropped >= SSF_TLSC_RECV_MAX_RECORDS) return SSF_TLS_IO_WANT_READ;
+                continue;
+            }
             SSF_TLS_TRACE_HS_ERROR(&s->trace, "Record interleaved in a fragmented handshake "
                                    "message");
             _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_UNEXPECTED_MSG);
@@ -3945,7 +3958,6 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvFinSendFin(SSFTLSCSession_t *session)
 /* Session lifecycle and the SSFNetTransport_t operations                                        */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_TLSC_MAGIC               (0x544c5343ul)   /* 'TLSC' */
-#define SSF_TLSC_RECV_MAX_RECORDS    (4u)   /* Non-application records consumed per recv() call */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns the session that owns transport t, its first member                         */

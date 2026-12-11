@@ -1,0 +1,58 @@
+SSFFSR SECOND AUDIT FIX PLAN
+===============================================================================
+Date    : 2026-12-11
+Source  : wip/ssffsr_audit2.txt (commit 85917bc): R01..R04, I01..I05.
+Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffsr_ut.c that
+          fails on the current code, then the fix, then a spot check with the ssffsr-p1
+          binary (ssffsr unit test only, PU 1). Main build (PU 16) and full suites only
+          when asked. ssffsr never shipped: format changes need no compat or migration,
+          SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
+          in place. Decisions are asked one at a time.
+Status  : Not started.
+
+Decisions (asked one at a time)
+-------------------------------
+  GD01  R01: a read that fails in the window walk of a sector open.
+        (a) Incremental window, no walk: Reset -> window of 1; windowCount <
+            sectorCount - 1 -> + 1, oldest unchanged; else the oldest leaves: read the
+            next-oldest's header before programming the new one; a failed read -> DEVICE,
+            no flash activity; a header that does not decode -> the window ends there (as
+            Mount). At most one header read per open (today up to sectorCount - 2).
+        (b) Keep the full walk, moved before the header program; a failed read -> DEVICE,
+            no flash activity. Same read count as today.
+        (c) Port contract only (READ retries transient errors; false = damage that will not
+            read back). Doc only.
+        DECIDED 2026-12-11: (a).
+  GD02  R02: a read that fails in ReadRecord.
+        (a) ReadRecord returns DEVICE (new for it) without moving the reader when a port
+            READ returns false; CORRUPT / AUTH_FAIL stay for content that reads but fails
+            its checks. API, example and doc change.
+        (b) Port contract only. Doc only.
+        (c) Both.
+        DECIDED 2026-12-11: (c). The contract sentence goes in with G04.
+  GD03  I03: mount id counter written without a lock.
+        (a) Doc only: mount volumes one at a time (or from one thread).
+        (b) Code: a module-level mutex (with thread support) around the counter, set up
+            on first use or by an init call. More code for a race with no wrong result.
+        Asked at G04.
+
+Steps
+-----
+  G00  R04: SSFFSRService answers UNCHANGED for throughOffset <= the cursor before the
+       boundary check; I04: _SSFFSRIsBoundary stops (false) when the next header would not
+       fit the sector. Test: pB as a unit test (crafted header cursor 5: Service(0, Tell)
+       of an unread FROM_SERVICE reader and Service(0, ServiceTell) return UNCHANGED).
+  G01  R03: _SSFFSRFindLastData checks the newest data record it found when it is the
+       last record before the walk stopped; if the check fails, the data record before it
+       in that sector (else walk on). _SSFFSRIsRecordGood takes sector, sequence, nonce and
+       start. Test: pA as a unit test, plain and encrypted, with CheckSameAsMount.
+  G02  R01 per GD01 (a). Test: pD as a unit test (one failed header read during the open:
+       today the window shrinks and the call returns OK).
+  G03  R02 per GD02 (c). Test: pC cases (header read failure in an older sector and in
+       the head, payload / check read failure, FindSector and next-header read failures):
+       DEVICE, the reader not moved, and the next read returns the record.
+  G04  Docs: I01 port contract (per GD01 / GD02), I02 Mount "zeroed, or unmounted", I03
+       per GD03, I05 DEVICE from Append means not confirmed; outcome table and ReadRecord
+       if GD02 (a)/(c); upload example if ReadRecord gains DEVICE. Flash / stack figures
+       (ranges.py) if the code grew.
+  G05  Spot check ssffsr-p1; main build and cross only when asked.

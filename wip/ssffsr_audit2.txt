@@ -1,0 +1,258 @@
+SSFFSR: SECURITY AND CORRECTNESS AUDIT (SECOND)
+===============================================================================
+Audit date : 2026-12-11
+Scope      : _storage/ssffsr.c / .h, against docs/_storage/ssffsr.md and the decisions in
+             wip/stream_plan.txt, wip/ssffsr_audit_plan.txt and wip/fsr_from_last_plan.txt.
+             Code at commit 85917bc (branch mqtt): the first audit's fixes (F00-F08: sector
+             nonces, ssfprng seed, Format restart, torn-head offset jump, Mount DEVICE on a
+             failed header read) and SSF_FSR_FROM_LAST (L01-L08) included.
+             ssffs and ssffssim are out of scope (ssffssim used only as the probe port).
+Threat     : As the first audit (wip/ssffsr_audit.txt): flash contents are untrusted (power
+             cuts, decay, failed programs, failed or flipped reads); on encrypted volumes an
+             attacker with flash read/write access; the app is trusted but can make
+             mistakes. An SSF_REQUIRE on an app mistake is by design; it is a finding when
+             flash content or a device fault can reach one, or when a missing check loses
+             acknowledged records, moves a cursor, or reuses a CTR counter block.
+             Port contract as documented today (ssffsr.md Porting): READ "must return false
+             on any failed read", and Notes say a transient fault at Mount gives DEVICE. So
+             a READ that returns false once and then succeeds is in scope.
+Method     : Whole-file read of ssffsr.c, then a probe program for each candidate, built out
+             of tree (unittest/build/audit-probe/, git-ignored) from unmodified library
+             sources: PU 1, 4 x 64 KB sectors, SSF_FSR_MAX_RECORD 4096, encryption compiled
+             in, ASan + UBSan, ssffssim as the port (its read faults and bit flips, and its
+             memory edited directly for crafted headers). PROVED = reproduced by a probe.
+             No library, test or doc file was changed.
+             Probes: pA (R03), pB (R04), pC (R02), pD (R01).
+Status     : 4 findings (2 medium, 2 low), plus info items. None fixed.
+
+Summary
+-------
+  Mount, Format, the head scan and the crypto hold up: the first audit's fixes are in place
+  and nothing new was found in the on-flash format, the counter blocks or the tags.
+  The two medium findings share one root. A port READ that returns false is handled as
+  permanent damage everywhere except Mount and Format. Readers skip what they could not
+  read, and a sector open shrinks the window. Uploaders then service past records they
+  never received. The documented port contract allows such transient failures. The
+  first audit's plan (FD01 c, F07) meant to add "READ retries transient errors" to it,
+  but that sentence is not in ssffsr.md.
+
+  Id   Sev     Area             Short
+  R01  medium  sector open      One transient read failure in the window walk of an Append,
+                                Service or Reset that opens a sector shrinks the window for
+                                the mount: readers LOST, uploaders service past records they
+                                never got. The call returns OK
+  R02  medium  reader           One transient read failure in ReadRecord skips the rest of
+                                the sector (or the whole head, or the record) for that reader
+  R03  low     FROM_LAST        After a tear and a Service-only sector open, Mount's walk
+                                picks the torn record that the earlier Mount had dropped:
+                                FROM_LAST reads CORRUPT, RAM and Mount disagree
+  R04  low     service          A crafted CRC-valid cursor inside a record makes a no-op
+                                Service (the app's own cursor or unread reader) halt in
+                                SSF_REQUIRE
+  I01  info    doc              Port contract: "READ retries transient errors" (FD01 c, F07)
+                                never reached ssffsr.md
+  I02  info    api / doc        Mount traps on a struct that is not zeroed but holds the magic
+                                (stack reuse); doc says only "not mounted"
+  I03  info    threads          _ssffsrMountCount is written without a lock; two volumes may
+                                mount at once (allowed). Data race, no wrong result
+  I04  info    service          IsBoundary may read past the sector (past the volume on the
+                                last sector) for a non-boundary offset before the REQUIRE
+  I05  info    append           DEVICE from Append does not mean the record is absent: a
+                                program that failed its verify but landed is visible after a
+                                remount if no sector was opened since
+  I06  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+R01. A transient read failure in a sector open shrinks the window      MEDIUM PROVED
+    Where  : ssffsr.c:1096 (_SSFFSROpenSector -> _SSFFSRScanWindow), 642-679
+             (_SSFFSRScanWindow: a header read that fails ends the window like a sector with
+             no header)
+    Defect : Every sector open (Append that needs room, Service with no room (S33), Reset)
+             walks the whole window again from flash after programming the new header. A
+             header read that fails is taken as "no header": the window ends there and
+             startOffset jumps forward. The call already committed the open, so it returns
+             OK. The first audit made Mount and Format return DEVICE on a failed header read
+             (R01, FD01); this walk was left as is ("loses nothing on flash"), and that holds
+             for the flash, not for the consumers.
+    Effect : For the rest of the mount, every reader behind the new start gets LOST and
+             moves to it; Stat shows the shrunken window. An uploader that reads from its
+             cursor and services through its reader's position (the documented pattern)
+             moves its cursor past every record of the lost sectors. After the next Mount
+             the window is whole again, but the cursor is already past them: acknowledged
+             records count as serviced without having been delivered (at-least-once broken).
+             Each open also reads up to sectorCount - 2 headers, so the exposure grows with
+             the volume.
+    Case   : pD. A full and B nearly full (2 sectors, end 130816). One READ failure armed
+             on B's header; the next Append opens C and returns OK; window 1 sector, start
+             130816. Uploader from cursor 0: LOST, moved to 130816, reads 1 record, Services:
+             cursor 130928. Remount: window 3 sectors, start 0, cursor 130928: about 1,160
+             records never delivered.
+    Fix    : Pick one (decision):
+             (a) Incremental window, no walk: Reset -> window of 1; else if windowCount <
+                 sectorCount - 1 -> windowCount + 1, oldest unchanged; else the oldest
+                 leaves: read the next-oldest's header BEFORE programming the new one; a
+                 read that fails -> DEVICE with no flash activity (the app retries); a
+                 header that does not decode -> the window ends there (as Mount). One read
+                 per open at most, instead of up to sectorCount - 2.
+             (b) Keep the walk, but run it before programming the header and return DEVICE
+                 on a failed read (as Mount). Same read count as today.
+             (c) Port contract only (I01): READ retries transient errors and returns false
+                 only for damage that will not read back. Doc only.
+             (a) or (b) should come with (c) for the reader paths (R02).
+
+R02. A transient read failure in ReadRecord skips records for good     MEDIUM PROVED
+    Where  : ssffsr.c ReadRecordBody: record header read (isGood = ... PORT_READ, then the
+             "skip the sector (S26 b)" branch: head -> offset = endOffset, else
+             _SSFFSRReaderSkipSector), payload / check read (outcome CORRUPT, reader moved
+             past); _SSFFSRFindSector / _SSFFSRReadNextHeader read failures (CORRUPT, sector
+             skipped)
+    Defect : ReadRecord cannot tell a read that failed from content that is damaged. Both
+             give CORRUPT and move the reader on: past the record, past the rest of a non-head
+             sector, or to the end of the head. There is no outcome that says "try again,
+             nothing moved".
+    Effect : One failed read costs a reader up to a whole sector of records (the whole head,
+             when it is in the head). The documented uploader keeps reading after CORRUPT
+             and then services through its position: the skipped records are never
+             delivered, though they are intact on flash.
+    Case   : pC. 587 records, A full, 3 in the head B.
+             1. One header read fails in A at the third record: CORRUPT, Tell 224 -> 65408
+                (B's start); the reader delivers 5 of 587. A fresh reader reads all 587.
+             2. One header read fails at the head's first record: CORRUPT, Tell = end; next
+                END (3 head records skipped).
+             3. One payload read fails: CORRUPT, that record skipped.
+    Fix    : Pick one (decision):
+             (a) ReadRecord returns DEVICE (new for ReadRecord) without moving the reader
+                 when a port READ returns false; CORRUPT / AUTH_FAIL stay for content that
+                 reads but fails its checks. The app retries or gives up. API and doc change.
+             (b) Port contract only (I01): READ retries transient errors; false means damage
+                 that will not read back, and CORRUPT is right for it. Doc only.
+             (c) Both.
+
+R03. FROM_LAST after a tear and a Service-only open reads CORRUPT       LOW PROVED
+    Where  : ssffsr.c:702-744 (_SSFFSRFindLastData), 597-608 (_SSFFSRScanHead S29), 1013-
+             1019 (_SSFFSRNextStart: after a tear the next sector starts at the head's full
+             end)
+    Defect : _SSFFSRScanHead drops a torn last data record (bad check, S29) and FROM_LAST
+             uses the one before it. After a tear the next open starts at the old head's
+             full end (audit R04), so the torn record is inside the old head's logical range.
+             When that next open is a Service with no room (S33) and nothing is appended
+             before the next Mount, the head holds no data record and _SSFFSRFindLastData
+             walks the old head: it checks headers only, so it takes the torn record as the
+             newest.
+    Effect : After Mount 2, FROM_LAST reads CORRUPT then END; the newest good record (which
+             Mount 1 returned) is not returned. RAM after Mount 1 and a fresh Mount disagree
+             on where FROM_LAST starts (the L06 CheckSameAsMount property). Needs a power
+             cut during an Append, then only Service calls until the next reboot.
+    Case   : pA. r1, r2, r3; r3's payload bit cleared (a tear). Mount 1: torn, FROM_LAST at
+             r2 (22), read OK. Service through the end: S33 open, empty head; RAM FROM_LAST
+             still 22. Mount 2: FROM_LAST at r3 (44): CORRUPT, END.
+    Fix    : _SSFFSRFindLastData checks the newest data record it found when it is the last
+             record before the walk stopped (the one a cut could have torn), as
+             _SSFFSRScanHead does: CRC-32, or the tag with that sector's sequence, nonce and
+             start. If it fails, take the data record before it in that sector (else walk on
+             back). Needs _SSFFSRIsRecordGood to take the sector, sequence, nonce and start
+             instead of using the head's. A test: pA as a unit test, plain and encrypted;
+             CheckSameAsMount after it. Records damaged in the middle of a sector stay LD04 a.
+
+R04. A crafted cursor inside a record makes a no-op Service halt      LOW PROVED
+    Where  : ssffsr.c:2006-2009 (SSFFSRService: IsBoundary before the "nothing new" check),
+             1232-1255 (_SSFFSRIsBoundary), 800 / 589-591 (cursors from the head header and
+             service records, clamped only to the end)
+    Defect : Mount takes service cursors from the head header (CRC only, also on encrypted
+             volumes) and from service records (CRC on plain volumes), and only clamps them
+             to the end. A crafted cursor can sit inside a record. Service checks that its
+             offset is a record boundary before it checks for "nothing new", so servicing
+             the consumer's own cursor halts in SSF_REQUIRE.
+    Effect : Crafted flash makes the device halt on a call that should write nothing: e.g.
+             Service(c, Tell) on a reader just started FROM_SERVICE that has not read yet,
+             or Service(c, ServiceTell(c)). The documented uploader example is not hit (it
+             services only after reading something, and reads resync to a boundary). The
+             attacker can already make records read as serviced (documented); the halt is
+             the new part.
+    Case   : pB. Two 10-byte records (22 bytes each); header cursor rewritten to 5 with a
+             good CRC. Mount OK, ServiceTell 5. FROM_SERVICE reader, Tell 5;
+             Service(0, 5): "SSF Assertion: ssffsr.c:2009".
+    Fix    : In SSFFSRService, answer UNCHANGED for throughOffset <= the cursor before the
+             boundary check (it writes nothing, so nothing needs checking), plus I04's
+             bound in IsBoundary. Checking every cursor against the record boundaries at
+             Mount would need a walk of the cursor's sector: not proposed.
+
+===============================================================================
+INFO
+===============================================================================
+
+I01. Port contract for transient read failures
+    The first audit's plan says FD01 was decided (c): Mount DEVICE (done, F04) plus the
+    contract "READ retries transient errors and returns false only for persistent ones"
+    (F04 notes: "Docs (F07): porting contract (READ retries transient errors)"). ssffsr.md
+    Porting says only "READ must return false on any failed read, never stale or partial
+    data as success", and Notes say "A header read the port reports as failed fails Mount
+    with DEVICE instead, so a transient fault loses nothing", which reads as if transient
+    false returns are expected. Without the retry sentence, R01 and R02 are reachable
+    under the documented contract. The fix choices of R01 and R02 decide what it says.
+
+I02. Mount traps on a stale struct that holds the magic
+    SSFFSRMount requires vol->magic != SSF_FSR_INIT_MAGIC. A volume struct on the stack,
+    reused from an earlier frame that mounted a volume and returned without Unmount, traps
+    (the cross test hit this on mipsel, fixed in the test by 2869f59). The Mount table says
+    "Volume, not mounted". Doc: "zeroed, or unmounted". Same pattern as other SSF modules,
+    so a doc change, not a code one.
+
+I03. Mount id counter without a lock
+    _ssffsrMountCount++ (ssffsr.c:1498) runs outside any lock; with thread support two
+    different volumes may mount at the same time (allowed: only a volume's own calls may
+    not overlap its Mount). Two mounts can then get the same id. Readers also check the
+    volume pointer, so no reader of one volume passes for another; a stale reader of the
+    same volume still has an older id. No wrong result, but a C data race. Fix if wanted:
+    take the id under a lock (none exists at module level), or document "mount volumes one
+    at a time".
+
+I04. IsBoundary may read past the sector for an offset that is not a boundary
+    The walk reads 8-byte record headers until it reaches or passes throughOffset, with no
+    check that pos + 8 fits the sector. For a valid boundary it always fits. For a
+    non-boundary offset within 4 bytes of a torn sector's full end, it reads across the
+    sector end (past the volume on the last sector) before Service traps. App error path
+    only (or R04 with crafted flash). Hardening: stop (return false) when pos >
+    SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE.
+
+I05. DEVICE from Append may still leave the record on flash
+    A program that lands but fails its read-back verify (or whose verify read fails) gives
+    DEVICE and closes the head in RAM; the record stays out of endOffset. If a sector opens
+    before the next Mount, the record is outside the old head's range and never read. If
+    not, Mount's head scan finds it whole and it is read like any other. Not probed (needs
+    a port that reports a landed program as failed, as the first audit's p2). Doc: DEVICE
+    from Append means "not confirmed", and an app that retries can get a duplicate.
+
+I06. Looked at, nothing found
+    - On-flash decode: sector header (magic, CRC, version / geometry / index checked before
+      use for the head; window headers need sequence chain, flags, KCV, salt, start range);
+      record header (CRC, type, length, consumer); service consumer < 4 slots.
+    - Mount: failed header read -> DEVICE; head limits (stream start, start near 2^64);
+      cursors clamped to the end; S37 skip; head scan sizes checked against the sector;
+      service records checked and decoded from one read (first audit R03).
+    - Counter blocks: sequence || position || nonce, 128-bit increment. A carry out of the
+      nonce lands on position + 1, never another record's start (records are at least 25
+      bytes apart encrypted). Sequences rise on every open; nonces random per open from a
+      per-mount ssfprng (no output limit, no reseed needed); Format's head has nonce 0 and
+      relies on a fresh salt per Format (documented).
+    - Tags: sequence, logical offset, nonce, record header, ciphertext; checked in constant
+      time before decrypting; AUTH_FAIL zeroes the buffer. KCV compare constant time; keys
+      and PRNG state wiped at Unmount and failed Mount.
+    - Format: failed read -> DEVICE; exhausted counters restart only with a salt not on
+      flash; new start past every header's sector end; erase order (others, then head).
+    - Sector open: exhaustion refused before any flash activity; header program failure
+      closes the head and the retry erases first (first audit R02); erase-ahead never
+      touches a window sector (the window holds at most sectorCount - 1).
+    - Readers: mount id and volume pointer; cached position dropped when its sector leaves
+      the window; LOST below the start; positions past the sector never read (first audit
+      R05); ReaderSkipSector only ever moves forward.
+    - Service: offset <= end and boundary under the lock, REQUIRE after release; only
+      raises are written; S33 carries the cursor in the new header.
+    - FROM_LAST (L01-L08): Append, Reset (clamp), ring drop (clamp to the end), head scan
+      with S29, walk across service-only sectors, unreadable headers (LD02 a), check
+      failures (LD04 a). Only R03 found.
+    - Locking: every public call but Format, Unmount and Tell holds the volume lock; Tell
+      reads only the caller's reader.

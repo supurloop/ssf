@@ -621,6 +621,7 @@ DSA-04  Info  security hygiene  [reading]
           candidates are in caller memory during the call (always overwritten or zeroed
           before return). Matters only if sigOut is observable during the call.
   Fix:    one doc sentence: sigOut must be private memory until the call returns.
+  Done:   6b186e4 (doc).
 
 DSA-05  Info  build hygiene  [reading]
   Instance of HASH-03: with the unit-test flags at default 1, _ssfmldsaUTAttempts /
@@ -634,6 +635,7 @@ KEM-01  Info  completeness
 KEM-02  Info  completeness
   The default options leave ML-KEM-512 and ML-DSA-44 disabled, so the default unit-test
   build never runs them; only the config-matrix rows do. Both passed the differential test.
+  Done:   6b186e4 (doc).
 
 KEM-03  Info  API notes (all documented)
   No FIPS 203 7.1 pairwise-consistency function; Encaps returns false for a bad ek and for
@@ -752,48 +754,58 @@ RSA-07  Info  security hygiene  [reading]
   Public helpers SSFRSAFipsPrimeDistanceOK and SSFRSAFipsECoprimeOK (:886-909, :931-961) do
   not zeroize locals that hold |p-q|, p-1, q-1. Inside SSFRSAKeyGen the trailing stack scrub
   covers them; external callers get no wipe.
+  Done:   6b186e4.
 
 RSA-08  Info  correctness
   ssfrsa.c:908, 923: both FIPS bounds are implemented as >= where FIPS and the docs say >.
   Only the exact power of two differs.
+  Done:   6b186e4.
 
 RSA-09  Info  completeness (FIPS 186-5)
   Headers and docs cite FIPS 186-4 (withdrawn). Generation conforms to 186-5 A.1.3 in
   substance. Deviations: no pairwise consistency test after generation; candidate budget is
   50000 per prime instead of 5*nlen / 10*nlen; a failed check regenerates both primes;
   SSFRSAPrivKeyIsValid does no primality or |p-q| test.
+  Done:   6b186e4: pairwise consistency test; deviations documented.
 
 RSA-10  Info  completeness
   PSS sign salt is fixed at hLen; verify traps on saltLen > hLen (x509 pre-checks at :4070)
   and has no auto-detect, so signatures with a salt longer than the hash cannot be verified.
   No OAEP / PKCS#1 v1.5 encryption (consistent with the docs); no SHA-1, SHA-224 or SHA-3
   DigestInfos; no id-RSASSA-PSS keys.
+  Done:   6b186e4: doc (sLen <= hLen, decision I3); x509 / CMS return false, already tested.
 
 RSA-11  Info  correctness  [experiment]
   ssfrsa.c:617-629: a private key is refused unless p's limb count is ceil(nLimbs/2) and q
   fits it. A valid 2049-bit key with a 1009-bit p is refused. Undocumented.
+  Done:   6b186e4: doc (decision I4).
 
 RSA-12  Info  correctness
   ssfrsa.c:393, 584: cursor.bufLen = (uint32_t)derLen truncates for derLen > 4 GiB on 64-bit
   hosts; ssfpkey guards this, ssfrsa does not.
+  Done:   6b186e4.
 
 RSA-13  Info  docs
   The dependency list names ssfprng for the PSS salt (it comes from SSFPortGetEntropy,
   :1796) and ssfcrypt for a constant-time compare (used for SecureZero and CTLt).
   "privKeyDer must not overlap sigOut" has no REQUIRE.
+  Done:   6b186e4.
 
 KEY-03  Info  hygiene
   ssfbase64.c: SSFBase64Decode returns false before writing *binLenOut when the length is
   not a multiple of 4, and on a mid-stream failure leaves decoded bytes in binOut. The
   base64url and PEM wrappers wipe; direct callers do not get a wipe.
+  Done:   6b186e4.
 
 KEY-04  Info  side channel
   ssfhex.c:42, 63-77 branch on each nibble or character class. No constant-time claim is
   made. base64, base64url and PEM are mask-based with no table lookup.
+  Done:   6b186e4 (doc).
 
 KEY-05  Info  correctness  [experiment]
   ssfpkey.c:170-171: a short SEC 1 scalar is left-padded (documented), so a 32-byte scalar
   under a P-384 OID with no public key is accepted as a P-384 key.
+  Done:   6b186e4 (exact length, decision I5).
 
 KEY-06  Info  correctness  [experiment]
   ssfpem.c:139-167: the decoder is laxer than strict RFC 7468 (body may start on the BEGIN
@@ -803,11 +815,13 @@ KEY-06  Info  correctness  [experiment]
 KEY-07  Info  robustness
   ssfpkey.c:805: SSF_ASSERT(SSFASN1EncBitString(...&bitLen)) has a required side effect
   inside an assert (see USE-09).
+  Done:   6b186e4.
 
 KEY-08  Info  completeness (tests)
   No CAVP/ACVP SigVer, SigGen or KeyGen vectors for RSA (Wycheproof verify vectors are
   present). No test pins verify behaviour for e = 1 or sub-2048 keys (RSA-01), an empty RSA
   PEM body (KEY-01), or interior base64 padding (KEY-02).
+  Done:   tests already present (step 7: floor, e = 1, empty RSA PEM). CAVP/ACVP RSA sets: not done.
 
 Checked and found sound (RSA and codecs)
   PKCS#1 v1.5 verify: full encode-then-compare; sigLen == modulus length; s < n; PS >= 8;

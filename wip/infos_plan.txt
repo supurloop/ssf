@@ -208,3 +208,15 @@ C1  Done: 561458e (SYM-06, 08, 11, 12; HASH-07..10, 12, 13). HASH-11 already doc
     Checks: AEAD, AES, Poly1305, SHA-2/3, HKDF, ML-KEM, ML-DSA, heap, SM, LPTask, TLS native;
     ChaCha20-Poly1305, GCM, CCM, Poly1305, SHA-2/3, HKDF, AES, heap ASan+UBSan; features
     thread0, embmin, sha3off OK (clean worktree); doccheck and linkcheck pass.
+C2  Done: 6b186e4 (DSA-04, KEM-02, RSA-07..13, KEY-03..05, KEY-07). KEY-08 tests already in.
+    RSA-08: RED on the exact powers (an old test asserted d = 2^1024 passes; flipped).
+    RSA-09: the private operation already verifies result^e == c, so the test is one private
+    operation on c = 2. In KeyGen's own frame it raised the Cortex-M4 peak 9192 -> 11.7 KB;
+    split into a non-inlined core plus the test, the peak is 9616 B (+424). A test hook
+    flips qInv's low bit: false, both buffers zero, lengths 0. Guard of the private op now
+    includes KEYGEN (keygen-only build checked by hand: PKCS1_V15 = PSS = 0).
+    RSA-13: two tests that overlapped sig and key expecting false now expect the trap.
+    KEY-03: bounded wipe (decoded + 2) as the base64url wrapper had; wrapper wipe removed.
+    Checks: RSA, Base64, Base64URL, PEM, PKey, JSON, UBJSON, ML-KEM, ML-DSA, X509, CMS, TLSC,
+    ECDSA native; RSA, Base64, Base64URL, PKey, PEM ASan+UBSan; features pkcs1off, pssoff,
+    keygenoff, rsa2048, mlkem512, mldsa44, embmin OK (clean worktree); doccheck, linkcheck.

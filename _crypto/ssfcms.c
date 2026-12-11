@@ -472,6 +472,8 @@ static bool _SSFCMSParseSignedAttrs(const SSFASN1Cursor_t *attrs, SSFCMSSignerIn
         if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &attr, &pos)) return false;
         if (!SSFASN1DecGetOIDRaw(&attr, &typeOid, &typeOidLen, &attr)) return false;
         if (!SSFASN1DecOpenConstructed(&attr, SSF_ASN1_TAG_SET, &vals, &attr)) return false;
+        /* Does anything follow the value SET (CMS-05)? */
+        if (!SSFASN1DecIsEmpty(&attr)) return false;
 
         /* content-type: exactly one OID, at most one instance (RFC 5652 Sec. 11.1) */
         if (_SSFCMSSpanEquals(typeOid, typeOidLen, _SSFCMSOidAttrContentType,
@@ -508,7 +510,15 @@ static bool _SSFCMSParseSignedAttrs(const SSFASN1Cursor_t *attrs, SSFCMSSignerIn
             if (!_SSFCMSParseAlgProtection(&vals, siInOut)) return false;
             if (!SSFASN1DecIsEmpty(&vals)) return false;
         }
-        /* Anything else, such as S/MIME capabilities, is left unread */
+        /* Anything else, such as S/MIME capabilities, is not interpreted, but each of its */
+        /* values must be one whole TLV (CMS-05)                                           */
+        else
+        {
+            while (!SSFASN1DecIsEmpty(&vals))
+            {
+                if (!SSFASN1DecSkip(&vals, &vals)) return false;
+            }
+        }
     }
 
     /* Is either mandatory attribute missing (Sec. 5.3)? */
@@ -619,7 +629,8 @@ static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *posInOut, SSFCMSSignerInfo_t
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the CertificateSet at certs is read into sdInOut, else false.                 */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFCMSParseCertificates(const SSFASN1Cursor_t *certs, SSFCMSSignedData_t *sdInOut)
+static bool _SSFCMSParseCertificates(const SSFASN1Cursor_t *certs, SSFCMSSignedData_t *sdInOut,
+                                     bool *hasV1AttrCertOut)
 {
     SSFASN1Cursor_t pos;
     const uint8_t *start;
@@ -629,6 +640,7 @@ static bool _SSFCMSParseCertificates(const SSFASN1Cursor_t *certs, SSFCMSSignedD
 
     SSF_REQUIRE(certs != NULL);
     SSF_REQUIRE(sdInOut != NULL);
+    SSF_REQUIRE(hasV1AttrCertOut != NULL);
 
     pos = *certs;
     while (!SSFASN1DecIsEmpty(&pos))
@@ -638,7 +650,8 @@ static bool _SSFCMSParseCertificates(const SSFASN1Cursor_t *certs, SSFCMSSignedD
         /* Is this CertificateChoices entry other than an X.509 certificate SEQUENCE? */
         if (tag != SSF_ASN1_TAG_SEQUENCE)
         {
-            /* Yes, skip it */
+            /* Yes, skip it; a v1AttrCert [1] requires SignedData version 3 (RFC 5652 5.1) */
+            if (tag == _TAG_CTX1_CONSTRUCTED) *hasV1AttrCertOut = true;
             if (!SSFASN1DecSkip(&pos, &pos)) return false;
             continue;
         }
@@ -675,6 +688,7 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
     const uint8_t *params;
     uint32_t paramsLen;
     uint64_t version;
+    bool needV3 = false;
     uint16_t tag;
 
     SSF_REQUIRE(der != NULL);
@@ -706,7 +720,8 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
 
     if (!SSFASN1DecGetIntU64(&sd, &version, &sd)) return false;
 
-    /* Is the version other than 1 or 3, the values this profile accepts (Sec. 5.1)? */
+    /* Is the version other than 1 or 3, the values this profile accepts (Sec. 5.1)? Which */
+    /* of the two the content requires is checked at the end (CMS-04)                      */
     if ((version != 1u) && (version != 3u))
     {
         /* Yes */
@@ -752,7 +767,7 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
     {
         /* Yes */
         if (!SSFASN1DecOpenConstructed(&sd, _TAG_CTX0_CONSTRUCTED, &set, &sd)) return false;
-        if (!_SSFCMSParseCertificates(&set, sdOut)) return false;
+        if (!_SSFCMSParseCertificates(&set, sdOut, &needV3)) return false;
     }
 
     /* Is crls [1] IMPLICIT RevocationInfoChoices present? */
@@ -768,9 +783,22 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
     {
         if (sdOut->signersLen >= SSF_CMS_CONFIG_MAX_SIGNERS) return false;
         if (!_SSFCMSParseSignerInfo(&set, &sdOut->signers[sdOut->signersLen])) return false;
+        if (sdOut->signers[sdOut->signersLen].version == 3u) needV3 = true;
         sdOut->signersLen++;
     }
-    return SSFASN1DecIsEmpty(&sd);
+    if (!SSFASN1DecIsEmpty(&sd)) return false;
+
+    /* Is the version other than RFC 5652 5.1 gives this content: 3 with a version 3        */
+    /* SignerInfo, an eContentType other than id-data or a v1AttrCert, else 1 (CMS-04)?     */
+    if (!_SSFCMSSpanEquals(sdOut->eContentTypeOidRaw, sdOut->eContentTypeOidRawLen,
+                           _SSFCMSOidData, sizeof(_SSFCMSOidData))) needV3 = true;
+    if (sdOut->version != (needV3 ? 3u : 1u))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No */
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -812,47 +840,53 @@ static bool _SSFCMSCertMatchesSigner(const SSFX509Cert_t *cert, const SSFCMSSign
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if si's certificate is found in sd or the anchors, parsed with its DER span.     */
+/* Returns true if a certificate of si is found in sd's certificates, then the anchors, at or    */
+/* after *posInOut (an index over both lists in that order), parsed with its DER span; *posInOut */
+/* is left at it, so the search resumes after it from *posInOut + 1 (CMS-03).                    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSFindSignerCert(const SSFCMSSignedData_t *sd, const SSFCMSSignerInfo_t *si,
                                   const uint8_t **trustDer, const uint32_t *trustDerLen,
-                                  uint8_t trustCount, SSFX509Cert_t *certOut,
+                                  uint8_t trustCount, uint16_t *posInOut, SSFX509Cert_t *certOut,
                                   const uint8_t **derOut, uint32_t *derLenOut)
 {
-    uint8_t i;
+    uint16_t pos;
+    const uint8_t *der;
+    uint32_t derLen;
 
     SSF_REQUIRE(sd != NULL);
     SSF_REQUIRE(si != NULL);
     SSF_REQUIRE(trustDer != NULL);
     SSF_REQUIRE(trustDerLen != NULL);
+    SSF_REQUIRE(posInOut != NULL);
     SSF_REQUIRE(certOut != NULL);
     SSF_REQUIRE(derOut != NULL);
     SSF_REQUIRE(derLenOut != NULL);
 
-    for (i = 0; i < sd->certsLen; i++)
+    for (pos = *posInOut; pos < ((uint16_t)sd->certsLen + (uint16_t)trustCount); pos++)
     {
-        if (!SSFX509Parse(sd->certs[i].der, sd->certs[i].derLen, certOut)) continue;
-
-        /* Is this embedded certificate the signer's? */
-        if (_SSFCMSCertMatchesSigner(certOut, si))
+        /* Is it an embedded certificate? */
+        if (pos < (uint16_t)sd->certsLen)
         {
             /* Yes */
-            *derOut = sd->certs[i].der;
-            *derLenOut = sd->certs[i].derLen;
-            return true;
+            der = sd->certs[pos].der;
+            derLen = sd->certs[pos].derLen;
         }
-    }
-    for (i = 0; i < trustCount; i++)
-    {
-        SSF_REQUIRE(trustDer[i] != NULL);
-        if (!SSFX509Parse(trustDer[i], trustDerLen[i], certOut)) continue;
+        else
+        {
+            /* No, a trust anchor */
+            der = trustDer[pos - (uint16_t)sd->certsLen];
+            derLen = trustDerLen[pos - (uint16_t)sd->certsLen];
+            SSF_REQUIRE(der != NULL);
+        }
+        if (!SSFX509Parse(der, derLen, certOut)) continue;
 
-        /* Is this trust anchor the signer's certificate? */
+        /* Is this certificate the signer's? */
         if (_SSFCMSCertMatchesSigner(certOut, si))
         {
             /* Yes */
-            *derOut = trustDer[i];
-            *derLenOut = trustDerLen[i];
+            *posInOut = pos;
+            *derOut = der;
+            *derLenOut = derLen;
             return true;
         }
     }
@@ -865,7 +899,8 @@ static bool _SSFCMSFindSignerCert(const SSFCMSSignedData_t *sd, const SSFCMSSign
 SSF_NOINLINE
 static bool _SSFCMSFindSignerDer(const SSFCMSSignedData_t *sd, const SSFCMSSignerInfo_t *si,
                                  const uint8_t **trustDer, const uint32_t *trustDerLen,
-                                 uint8_t trustCount, const uint8_t **derOut, uint32_t *derLenOut)
+                                 uint8_t trustCount, uint16_t *posInOut, const uint8_t **derOut,
+                                 uint32_t *derLenOut)
 {
     SSFX509Cert_t cert;
 
@@ -873,12 +908,13 @@ static bool _SSFCMSFindSignerDer(const SSFCMSSignedData_t *sd, const SSFCMSSigne
     SSF_REQUIRE(si != NULL);
     SSF_REQUIRE(trustDer != NULL);
     SSF_REQUIRE(trustDerLen != NULL);
+    SSF_REQUIRE(posInOut != NULL);
     SSF_REQUIRE(derOut != NULL);
     SSF_REQUIRE(derLenOut != NULL);
 
     /* Parsed certificate lives only in this frame, not across chain verification */
-    return _SSFCMSFindSignerCert(sd, si, trustDer, trustDerLen, trustCount, &cert, derOut,
-                                 derLenOut);
+    return _SSFCMSFindSignerCert(sd, si, trustDer, trustDerLen, trustCount, posInOut, &cert,
+                                 derOut, derLenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1174,6 +1210,8 @@ static bool _SSFCMSSignerChain(const SSFCMSSignedData_t *sd, uint8_t idx, const 
     uint32_t chainLen[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
     uint8_t chainN;
     SSFX509VerifyErr_t verifyErr;
+    uint16_t pos = 0;
+    bool found = false;
     uint8_t i;
 
     SSF_REQUIRE(sd != NULL);
@@ -1183,37 +1221,46 @@ static bool _SSFCMSSignerChain(const SSFCMSSignedData_t *sd, uint8_t idx, const 
     SSF_REQUIRE(signerDerOut != NULL);
     SSF_REQUIRE(signerDerLenOut != NULL);
 
-    /* Is the signer certificate missing? */
-    if (!_SSFCMSFindSignerDer(sd, &sd->signers[idx], trustDer, trustDerLen, trustCount,
-                              signerDerOut, signerDerLenOut))
+    /* Each certificate matching the signer in turn, until one chains (CMS-03) */
+    while (_SSFCMSFindSignerDer(sd, &sd->signers[idx], trustDer, trustDerLen, trustCount, &pos,
+                                signerDerOut, signerDerLenOut))
     {
-        /* Yes */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: signer[%u] certificate not found", idx);
-        return false;
-    }
+        found = true;
 
-    /* Signer first, then every other embedded certificate in any order for path building */
-    chain[0] = *signerDerOut;
-    chainLen[0] = *signerDerLenOut;
-    chainN = 1u;
-    for (i = 0; i < sd->certsLen; i++)
-    {
-        if (sd->certs[i].der == *signerDerOut) continue;
-        chain[chainN] = sd->certs[i].der;
-        chainLen[chainN] = sd->certs[i].derLen;
-        chainN++;
-    }
-    /* Is the signer chain untrusted (checked before the signer key is used)? */
-    if (!SSFX509VerifyChainPurpose(chain, chainLen, chainN, trustDer, trustDerLen, trustCount,
-                                   SSF_X509_PURPOSE_CODE_SIGNING, NULL, nowUnixSec, &verifyErr))
-    {
-        /* Yes */
+        /* Signer first, then every other embedded certificate in any order for path building */
+        chain[0] = *signerDerOut;
+        chainLen[0] = *signerDerLenOut;
+        chainN = 1u;
+        for (i = 0; i < sd->certsLen; i++)
+        {
+            if (sd->certs[i].der == *signerDerOut) continue;
+            chain[chainN] = sd->certs[i].der;
+            chainLen[chainN] = sd->certs[i].derLen;
+            chainN++;
+        }
+        /* Is this candidate's chain trusted (checked before the signer key is used)? */
+        if (SSFX509VerifyChainPurpose(chain, chainLen, chainN, trustDer, trustDerLen, trustCount,
+                                      SSF_X509_PURPOSE_CODE_SIGNING, NULL, nowUnixSec,
+                                      &verifyErr))
+        {
+            /* Yes */
+            return true;
+        }
+        /* No, try the next candidate */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
                                  "CMS: signer[%u] certificate chain FAILED (code %d, cert[%u])",
                                  idx, (int)verifyErr.code, verifyErr.certIdx);
-        return false;
+        pos++;
     }
-    return true;
+    /* Was no certificate of the signer found at all? */
+    if (!found)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: signer[%u] certificate not found", idx);
+    }
+    *signerDerOut = NULL;
+    *signerDerLenOut = 0u;
+    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1306,22 +1353,8 @@ static bool _SSFCMSVerifySigner(const SSFCMSSignedData_t *sd, uint8_t idx,
                 "CMS: signer[%u] has no signedAttrs and the content is not attached id-data", idx);
             return false;
         }
-
-        /* Was a digest supplied as well? */
-        if (digestOpt != NULL)
-        {
-            /* Yes, it must match the attached content */
-            _SSFCMSDigest(alg, sd->eContent, sd->eContentLen, computed, sizeof(computed));
-
-            /* Does the supplied digest differ from the attached content's (constant time)? */
-            if (!SSFCryptCTMemEq(digestOpt, computed, hashLen))
-            {
-                /* Yes */
-                SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
-                    "CMS: signer[%u] supplied digest does not match the attached content", idx);
-                return false;
-            }
-        }
+        /* No; a supplied digest never reaches here, as VerifyDigest refuses attached content */
+        SSF_ASSERT(digestOpt == NULL);
     }
 
     /* Is the signer certificate missing or its chain untrusted? */
@@ -1356,6 +1389,17 @@ bool SSFCMSVerifyDigest(const SSFCMSSignedData_t *sd, const uint8_t *digest, uin
     SSF_REQUIRE(resultOut != NULL);
 
     memset(resultOut, 0, sizeof(*resultOut));
+
+    /* Is the content attached? With signed attributes only message-digest would be compared */
+    /* with digest, so the attached bytes could be swapped under a valid signature (CMS-02)  */
+    if (sd->hasEContent)
+    {
+        /* Yes, refuse: attached content verifies through SSFCMSVerifyAttached() */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                 "CMS: content is attached, use SSFCMSVerifyAttached()");
+        return false;
+    }
+    /* No */
     for (i = 0; i < sd->signersLen; i++)
     {
         if (_SSFCMSVerifySigner(sd, i, digest, digestLen, digestAlg, trustDer, trustDerLen,

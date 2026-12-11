@@ -42,8 +42,10 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   `sha256/384/512WithRSAEncryption` (parameters `NULL` or absent); `id-RSASSA-PSS` (RFC 4056);
   `id-Ed25519` with SHA-512 (RFC 8419); [HSS / LMS](#hss-lms); [ML-DSA](#ml-dsa);
   [SLH-DSA](#slh-dsa).
-- **Versions:** `SignedData` 1 or 3; `SignerInfo` 1 with `issuerAndSerialNumber` or 3 with
-  `subjectKeyIdentifier`. A mismatch fails the parse.
+- **Versions:** `SignerInfo` 1 with `issuerAndSerialNumber` or 3 with `subjectKeyIdentifier`;
+  `SignedData` 3 when a `SignerInfo` is version 3, `eContentType` is not `id-data` or
+  `certificates` holds a version 1 attribute certificate, else 1 (RFC 5652 §5.1; 4 and 5 are
+  not supported). A mismatch fails the parse.
 - **Not implemented:** revocation (`crls` skipped), countersignatures and timestamps in
   `unsignedAttrs` (skipped), other `CertificateChoices` (skipped), and verifying a signer
   without signed attributes from a bare digest.
@@ -62,24 +64,26 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   digest parameters other than absent or `NULL` (absent only for `id-shake256` and
   `id-shake128`), `signedAttrs` missing `content-type` or `message-digest`, a repeated or
   multi-valued `content-type`, `message-digest`, `signing-time` or `CMSAlgorithmProtection`, or
-  a `CMSAlgorithmProtection` without `signatureAlgorithm` returns `false`. Unknown attributes
-  and non-certificate entries in `certificates` are left unchecked; they cannot change what the
-  signature covers or which certificates are trusted.
+  a `CMSAlgorithmProtection` without `signatureAlgorithm`, anything after an attribute's value
+  `SET`, or an empty OID returns `false`. Unknown attributes are not interpreted, but each of
+  their values must be one whole TLV; non-certificate entries in `certificates` are skipped.
+  Neither can change what the signature covers or which certificates are trusted.
 - **Which verify to call:** for a detached file, parse, read the algorithm with
   [`SSFCMSGetDigestAlg()`](#ssfcmsgetdigestalg), hash the file, then
   [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest); or stream it ([below](#streaming)). For
   content in the message use [`SSFCMSVerifyAttached()`](#ssfcmsverifyattached).
-  `SSFCMSVerifyDigest()` on a message with attached content checks the given digest, not the
-  attached copy.
+  `SSFCMSVerifyDigest()` refuses a message with attached content: with signed attributes it
+  would check only the given digest, so the attached copy could be replaced under a valid
+  signature.
 - **Verification order, per signer:** digest algorithm supported and listed in
   `digestAlgorithms`; digest matches; `CMSAlgorithmProtection`, if present, equals the
   SignerInfo's algorithms (RFC 6211); with signed attributes, `content-type` equals
   `eContentType` and `message-digest` equals the digest (constant time), and the signature
   covers the attributes; without them it covers the content, which must be attached `id-data`;
   the signer certificate is found by issuer and serial or SKID among the embedded certificates,
-  then the anchors; its chain passes `SSFX509VerifyChainPurpose()` for
-  `SSF_X509_PURPOSE_CODE_SIGNING` at `nowUnixSec` (see [`ssfx509`](../_codec/ssfx509.md#notes));
-  only then is the signature verified with its key. The first signer that passes wins.
+  then the anchors, and each match is tried in that order until one's chain passes
+  `SSFX509VerifyChainPurpose()` for `SSF_X509_PURPOSE_CODE_SIGNING` at `nowUnixSec` (see
+  [`ssfx509`](../_codec/ssfx509.md#notes)); only then is the signature verified with its key. The first signer that passes wins.
 - **Accept only the form your signer issues.** A signature over signed attributes also verifies
   as a signature over content equal to those attributes (RFC 5652 §5.4). After a verify returns
   `true`, check `hasSignedAttrs` in the [result](#type-result) (for a stream, check
@@ -278,7 +282,8 @@ Verifies against a content digest the caller computed, trying each signer in the
 | `nowUnixSec` | in | `uint64_t` | Time at which certificates must be valid |
 | `resultOut` | out | `SSFCMSVerifyResult_t *` | Signer that verified; zeroed on `false`. Non-`NULL`. |
 
-**Returns:** `true` if some signer verifies; `false` otherwise (reason via the trace callback).
+**Returns:** `true` if some signer verifies; `false` otherwise, including whenever the content
+is attached (reason via the trace callback).
 
 <a id="ex-verify"></a>
 

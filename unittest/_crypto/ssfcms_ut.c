@@ -93,6 +93,34 @@ static const uint8_t _utOidRsaPss[] = {
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the span a is byte-identical to the span b, else false.                       */
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the offset in der of the SignedData version's one value byte (CMS-04 tests).          */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _utSdVersionAt(const uint8_t *der, uint32_t derLen)
+{
+    SSFASN1Cursor_t c;
+    SSFASN1Cursor_t ci;
+    SSFASN1Cursor_t wrap;
+    SSFASN1Cursor_t sdc;
+    const uint8_t *oid;
+    const uint8_t *v;
+    uint32_t oidLen;
+    uint32_t vLen;
+    uint16_t tag;
+
+    SSF_REQUIRE(der != NULL);
+
+    c.buf = der;
+    c.bufLen = derLen;
+    SSF_ASSERT(SSFASN1DecOpenConstructed(&c, SSF_ASN1_TAG_SEQUENCE, &ci, &c));
+    SSF_ASSERT(SSFASN1DecGetOIDRaw(&ci, &oid, &oidLen, &ci));
+    SSF_ASSERT(SSFASN1DecOpenConstructed(&ci, (uint16_t)0xA0u, &wrap, &ci));
+    SSF_ASSERT(SSFASN1DecOpenConstructed(&wrap, SSF_ASN1_TAG_SEQUENCE, &sdc, &wrap));
+    SSF_ASSERT(SSFASN1DecGetTLV(&sdc, &tag, &v, &vLen, &sdc));
+    SSF_ASSERT((tag == SSF_ASN1_TAG_INTEGER) && (vLen == 1u));
+    return (uint32_t)(v - der);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 static bool _utSpanEq(const uint8_t *a, uint32_t aLen, const uint8_t *b, uint32_t bLen)
 {
     SSF_REQUIRE((a != NULL) || (aLen == 0u));
@@ -303,6 +331,8 @@ typedef struct
     uint32_t apDigestParamsLen;
     bool apOmitSig;                     /* leave out the [1] signatureAlgorithm */
     uint32_t padAttrLen;                /* add an unknown attribute carrying this many bytes */
+    bool padAttrBadValue;               /* the unknown attribute's value a truncated TLV */
+    const uint8_t *junkAfterAttrOid;    /* a NULL after this attribute's value SET */
     bool unsignedAttrs;
     uint8_t signerCopies;               /* zero means 1 */
     uint8_t trailingSi;                 /* junk bytes appended inside the SignerInfo */
@@ -360,6 +390,7 @@ static bool _utEncAlgId(uint8_t *out, uint32_t outSize, const uint8_t *oid, uint
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if Attribute { type, SET { value } } is written to out with *wOut set.           */
 /* --------------------------------------------------------------------------------------------- */
+static const uint8_t *_utAttrJunkOid;   /* _utEncAttr appends a NULL to this attribute */
 static bool _utEncAttr(uint8_t *out, uint32_t outSize, const uint8_t *typeOid, uint32_t typeOidLen,
                        const uint8_t *val, uint32_t valLen, uint32_t *wOut)
 {
@@ -376,6 +407,14 @@ static bool _utEncAttr(uint8_t *out, uint32_t outSize, const uint8_t *typeOid, u
     n = w;
     if (!SSFASN1EncWrap(&tmp[n], sizeof(tmp) - n, SSF_ASN1_TAG_SET, val, valLen, &w)) return false;
     n += w;
+    /* Junk wanted after this attribute's value SET (CMS-05)? */
+    if (typeOid == _utAttrJunkOid)
+    {
+        /* Yes */
+        if ((n + 2u) > sizeof(tmp)) return false;
+        tmp[n++] = 0x05u;
+        tmp[n++] = 0x00u;
+    }
     return SSFASN1EncWrap(out, outSize, SSF_ASN1_TAG_SEQUENCE, tmp, n, wOut);
 }
 
@@ -449,6 +488,8 @@ static bool _utEncAttrsContent(const _utCmsSpec_t *s, const uint8_t *digest, uin
     SSF_REQUIRE(digest != NULL);
     SSF_REQUIRE(out != NULL);
     SSF_REQUIRE(wOut != NULL);
+
+    _utAttrJunkOid = s->junkAfterAttrOid;
 
     /* content-type */
     ct = (s->attrContentType != NULL) ? s->attrContentType :
@@ -576,10 +617,17 @@ static bool _utEncAttrsContent(const _utCmsSpec_t *s, const uint8_t *digest, uin
         if (s->padAttrLen > sizeof(pad)) return false;
         memset(pad, 0x41u, s->padAttrLen);
         if (!SSFASN1EncOctetString(val, sizeof(val), pad, s->padAttrLen, &w)) return false;
+        /* A value that is not one whole TLV: its length claims one byte more (CMS-05) */
+        if (s->padAttrBadValue)
+        {
+            SSF_ASSERT((s->padAttrLen < 0x80u) && (w == (2u + s->padAttrLen)));
+            val[1] = (uint8_t)(val[1] + 1u);
+        }
         if (!_utEncAttr(&out[pos], outSize - pos, _utOidAttrUnknown, sizeof(_utOidAttrUnknown),
                         val, w, &w)) return false;
         pos += w;
     }
+    _utAttrJunkOid = NULL;
     *wOut = pos;
     return true;
 }
@@ -794,10 +842,20 @@ static bool _utBuildCms(const _utCmsSpec_t *s, uint8_t *out, uint32_t outSize, u
         n += w;
     }
 
-    /* SignedData content */
+    /* SignedData content; version per RFC 5652 5.1 unless overridden: 3 with a version 3   */
+    /* SignerInfo or an eContentType other than id-data, else 1                            */
     pos = 0;
-    if (!SSFASN1EncIntU64(&sd[pos], sizeof(sd) - pos, (s->sdVersion == 0u) ? 1u : s->sdVersion,
-                          &w)) return false;
+    {
+        uint8_t ver = s->sdVersion;
+        uint8_t siVer = (s->siVersionOverride != 0u) ? s->siVersionOverride :
+                        (s->useSkid ? 3u : 1u);
+        bool isData = (s->eContentType == NULL) ||
+                      ((s->eContentTypeLen == sizeof(_utOidData)) &&
+                       (memcmp(s->eContentType, _utOidData, sizeof(_utOidData)) == 0));
+
+        if (ver == 0u) ver = ((siVer == 3u) || (!isData)) ? 3u : 1u;
+        if (!SSFASN1EncIntU64(&sd[pos], sizeof(sd) - pos, ver, &w)) return false;
+    }
     pos += w;
     {
         static uint8_t algs[200];
@@ -2349,6 +2407,11 @@ static void _utHssTest(void)
         SSF_ASSERT(SSFCMSParse(buf, fam->mLen[0], &sd) == true);
         at = (uint32_t)(sd.eContentTypeOidRaw - buf) + sd.eContentTypeOidRawLen - 1u;
         buf[at] = 0x02u;
+        /* CMS-04: not id-data needs SignedData version 3; with it, the mismatch is reached */
+        at = _utSdVersionAt(buf, fam->mLen[0]);
+        SSF_ASSERT(buf[at] == 1u);
+        SSF_ASSERT(SSFCMSParse(buf, fam->mLen[0], &sd) == false);
+        buf[at] = 3u;
         SSF_ASSERT(SSFCMSParse(buf, fam->mLen[0], &sd) == true);
         SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == false);
         SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, dLen, alg, trust, trustLen, 1u, now, &res) ==
@@ -2364,6 +2427,10 @@ static void _utHssTest(void)
         SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, now, &res) == true);
         SSF_ASSERT(res.hasSigningTime == true);
         SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == false);
+        /* CMS-02: with signed attributes VerifyDigest would check only message-digest, so    */
+        /* eContent could be swapped under a valid signature: attached content is refused    */
+        SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, dLen, alg, trust, trustLen, 1u, now, &res) ==
+                   false);
         memcpy(buf, fam->m[1], fam->mLen[1]);
         at = (uint32_t)(sd.eContent - fam->m[1]);
         buf[at + 9u] ^= 0x01u;
@@ -2473,8 +2540,9 @@ static void _utHssTest(void)
         SSF_ASSERT(SSFCMSParse(fam->m[3], fam->mLen[3], &sd) == true);
         SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, now, &res) == true);
         SSF_ASSERT(res.hasSigningTime == false);
+        /* CMS-02: VerifyDigest refuses attached content, even with the matching digest */
         SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, dLen, alg, trust, trustLen, 1u, now, &res) ==
-                   true);
+                   false);
         SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == false);
         memcpy(buf, fam->m[3], fam->mLen[3]);
         at = (uint32_t)(sd.eContent - fam->m[3]);
@@ -2611,9 +2679,10 @@ static void _utMldsaRfc(const uint8_t *msg, uint32_t msgLen, const uint8_t *cert
     SSF_ASSERT((SSFCMSGetDigestAlg(&sd, 0u, &alg) == true) && (alg == SSF_CMS_DIGEST_SHA512));
     SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, _UT_MLDSA_NOW, &res) == enabled);
     SSF_ASSERT(res.hasSignedAttrs == enabled);
+    /* CMS-02: attached content is refused by VerifyDigest, even with its digest */
     SSFSHA512(sd.eContent, sd.eContentLen, digest, sizeof(digest));
     SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, sizeof(digest), SSF_CMS_DIGEST_SHA512, trust,
-                                  trustLen, 1u, _UT_MLDSA_NOW, &res) == enabled);
+                                  trustLen, 1u, _UT_MLDSA_NOW, &res) == false);
     SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, _UT_MLDSA_NOW) == false);
 
     /* A changed content byte, a changed signature byte */
@@ -2711,12 +2780,9 @@ static void _utMldsaSet(const _utMldsaMsgs_t *m)
                (memcmp(res.signerSubject.cn, "SSF ML-DSA-", 11u) == 0) &&
                (memcmp(&res.signerSubject.cn[13], " Signer", 7u) == 0));
     SSF_ASSERT((SSFCMSGetDigestAlg(&sd, 0u, &alg) == true) && (alg == SSF_CMS_DIGEST_SHA512));
+    /* CMS-02: attached content is refused by VerifyDigest, even with its digest; the digest */
+    /* mismatches are checked on the detached message K below                               */
     SSFSHA512(content, cLen, digest, sizeof(digest));
-    SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, sizeof(digest), SSF_CMS_DIGEST_SHA512, trust,
-                                  trustLen, 1u, _UT_MLDSA_NOW, &res) == true);
-    SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, sizeof(digest), SSF_CMS_DIGEST_SHAKE256, trust,
-                                  trustLen, 1u, _UT_MLDSA_NOW, &res) == false);
-    digest[0] ^= 0x01u;
     SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, sizeof(digest), SSF_CMS_DIGEST_SHA512, trust,
                                   trustLen, 1u, _UT_MLDSA_NOW, &res) == false);
     /* Another anchor; after the certificates expire; the content is attached, not streamed */
@@ -2749,6 +2815,13 @@ static void _utMldsaSet(const _utMldsaMsgs_t *m)
     SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, sizeof(digest), SSF_CMS_DIGEST_SHAKE256, trust,
                                   trustLen, 2u, _UT_MLDSA_NOW, &res) == true);
     SSF_ASSERT(res.hasSignedAttrs == true);
+    /* The digest under another algorithm's name, or with one bit changed */
+    SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, sizeof(digest), SSF_CMS_DIGEST_SHA512, trust,
+                                  trustLen, 2u, _UT_MLDSA_NOW, &res) == false);
+    digest[0] ^= 0x01u;
+    SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, sizeof(digest), SSF_CMS_DIGEST_SHAKE256, trust,
+                                  trustLen, 2u, _UT_MLDSA_NOW, &res) == false);
+    digest[0] ^= 0x01u;
     SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_MLDSA_NOW, &res) == false);
     for (c = 0; c < (sizeof(chunks) / sizeof(chunks[0])); c++)
     {
@@ -2790,7 +2863,7 @@ static void _utMldsaSet(const _utMldsaMsgs_t *m)
     SSF_ASSERT(res.signerSubject.cnLen == 20u);
     SSFSHA512(content, cLen, digest, sizeof(digest));
     SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, sizeof(digest), SSF_CMS_DIGEST_SHA512, trust,
-                                  trustLen, 2u, _UT_MLDSA_NOW, &res) == true);
+                                  trustLen, 2u, _UT_MLDSA_NOW, &res) == false); /* CMS-02 */
     SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 2u, _UT_MLDSA_NOW) == false);
     /* C5: NULL signature parameters (RFC 9882 3.3: absent) */
     sd.signers[0].sigAlgParams = nullParams;
@@ -3144,11 +3217,6 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
     memcpy(content, _utCmsSlhdsaContent, sizeof(content));
     other[0] = _utFixRootDer;
     otherLen[0] = sizeof(_utFixRootDer);
-    /* The digest of the set's own one's length: SHA-256 <-> SHAKE128, SHA-512 <-> SHAKE256 */
-    if (m->alg == SSF_CMS_DIGEST_SHA256) same = SSF_CMS_DIGEST_SHAKE128;
-    else if (m->alg == SSF_CMS_DIGEST_SHAKE128) same = SSF_CMS_DIGEST_SHA256;
-    else if (m->alg == SSF_CMS_DIGEST_SHA512) same = SSF_CMS_DIGEST_SHAKE256;
-    else same = SSF_CMS_DIGEST_SHA512;
 
     /* ---- AC: signed attributes, the set's digest, attached, the leaf and its root embedded ---- */
     /* Z5: larger than the 24576-byte limit of before SLH-DSA                                     */
@@ -3172,12 +3240,9 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
                (memcmp(res.signerSubject.cn, "SSF SLH-DSA-", 12u) == 0) &&
                (memcmp(&res.signerSubject.cn[res.signerSubject.cnLen - 7u], " Signer", 7u) == 0));
     SSF_ASSERT((SSFCMSGetDigestAlg(&sd, 0u, &alg) == true) && (alg == m->alg));
+    /* CMS-02: attached content is refused by VerifyDigest, even with its digest; the digest */
+    /* mismatches are checked on the detached messages below                                */
     digestLen = _utSlhdsaDigest(m->alg, content, cLen, digest);
-    SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, digestLen, m->alg, trust, trustLen, 1u,
-                                  _UT_SLHDSA_NOW, &res) == true);
-    SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, digestLen, same, trust, trustLen, 1u,
-                                  _UT_SLHDSA_NOW, &res) == false);
-    digest[0] ^= 0x01u;
     SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, digestLen, m->alg, trust, trustLen, 1u,
                                   _UT_SLHDSA_NOW, &res) == false);
     /* Another anchor; after the certificates expire; the content is attached, not streamed */
@@ -3223,6 +3288,18 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
         digestLen = _utSlhdsaDigest(m->dAlg[j], content, cLen, digest);
         SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, digestLen, m->dAlg[j], trust, trustLen, 2u,
                                       _UT_SLHDSA_NOW, &res) == ok);
+        /* The digest under the name of another algorithm of its length (SHA-256 <-> SHAKE128, */
+        /* SHA-512 <-> SHAKE256), or with one bit changed                                      */
+        if (m->dAlg[j] == SSF_CMS_DIGEST_SHA256) same = SSF_CMS_DIGEST_SHAKE128;
+        else if (m->dAlg[j] == SSF_CMS_DIGEST_SHAKE128) same = SSF_CMS_DIGEST_SHA256;
+        else if (m->dAlg[j] == SSF_CMS_DIGEST_SHA512) same = SSF_CMS_DIGEST_SHAKE256;
+        else same = SSF_CMS_DIGEST_SHA512;
+        SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, digestLen, same, trust, trustLen, 2u,
+                                      _UT_SLHDSA_NOW, &res) == false);
+        digest[0] ^= 0x01u;
+        SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, digestLen, m->dAlg[j], trust, trustLen, 2u,
+                                      _UT_SLHDSA_NOW, &res) == false);
+        digest[0] ^= 0x01u;
         SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_SLHDSA_NOW, &res) == false);
         /* B03: a digest too short for the set is refused before any content */
         SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 2u, _UT_SLHDSA_NOW) == ok);
@@ -3917,19 +3994,18 @@ void SSFCMSUnitTest(void)
         break;
     }
 
-    /* SignedData version: 1 and 3 parse, anything else does not; it is unsigned so verify holds */
+    /* SignedData version: only the one RFC 5652 5.1 gives this content (1: id-data, a */
+    /* version 1 SignerInfo) parses; 3 no longer does (CMS-04), nor anything else       */
     {
-        static const uint8_t ver1[] = { 0x02u, 0x01u, 0x01u };
-        SSF_ASSERT(_utFind(buf, n, ver1, sizeof(ver1), &at) == true);
+        at = _utSdVersionAt(buf, n);
+        SSF_ASSERT(buf[at] == 0x01u);
+        at -= 2u;
         buf[at + 2u] = 0x02u;
         SSF_ASSERT(SSFCMSParse(buf, n, &sd) == false);
         buf[at + 2u] = 0x04u;
         SSF_ASSERT(SSFCMSParse(buf, n, &sd) == false);
         buf[at + 2u] = 0x03u;
-        SSF_ASSERT(SSFCMSParse(buf, n, &sd) == true);
-        SSF_ASSERT(sd.version == 3u);
-        SSF_ASSERT(SSFCMSVerifyDigest(&sd, sha256, sizeof(sha256), SSF_CMS_DIGEST_SHA256, trust,
-                                      trustLen, 1u, now, &res) == true);
+        SSF_ASSERT(SSFCMSParse(buf, n, &sd) == false);
         buf[at + 2u] = 0x01u;
     }
 
@@ -4021,7 +4097,7 @@ void SSFCMSUnitTest(void)
     SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, now, &res) == true);
     SSF_ASSERT(res.signerSubject.cnLen == 15u);
     SSF_ASSERT(SSFCMSVerifyDigest(&sd, sha256, sizeof(sha256), SSF_CMS_DIGEST_SHA256, trust,
-                                  trustLen, 1u, now, &res) == true);
+                                  trustLen, 1u, now, &res) == false); /* CMS-02: attached */
     trust[0] = _utFixOtherDer;
     trustLen[0] = sizeof(_utFixOtherDer);
     SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, now, &res) == false);
@@ -4111,13 +4187,11 @@ void SSFCMSUnitTest(void)
     SSF_ASSERT(res.hasSigningTime == false);
     /* cms_audit A01: the result says the signature covered the content, not attributes */
     SSF_ASSERT(res.hasSignedAttrs == false);
-    /* A supplied digest must agree with the attached content the signature actually covers */
+    /* CMS-02: VerifyDigest refuses attached content, even with its digest; res is zeroed */
     memset(&res, 0xA5, sizeof(res));
     SSF_ASSERT(SSFCMSVerifyDigest(&sd, sha256, sizeof(sha256), SSF_CMS_DIGEST_SHA256, trust,
-                                  trustLen, 1u, now, &res) == true);
-    SSF_ASSERT(res.hasSignedAttrs == false);
-    SSF_ASSERT(SSFCMSVerifyDigest(&sd, bad, sizeof(bad), SSF_CMS_DIGEST_SHA256, trust, trustLen,
-                                  1u, now, &res) == false);
+                                  trustLen, 1u, now, &res) == false);
+    SSF_ASSERT((res.hasSignedAttrs == false) && (res.signerIndex == 0u));
     trust[0] = _utFixRootDer;
     trustLen[0] = sizeof(_utFixRootDer);
 
@@ -4263,6 +4337,10 @@ void SSFCMSUnitTest(void)
         static uint8_t caAPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
         static uint8_t caBPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
         static uint8_t issPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+        static uint8_t decoyCert[SSF_X509_CONFIG_MAX_CERT_SIZE];
+        static uint8_t decoyPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+        static uint8_t decoyPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+        uint32_t decoyLen;
         static const uint8_t sha1Oid[] = { 0x2Bu, 0x0Eu, 0x03u, 0x02u, 0x1Au };
         static const uint8_t bogusCert[] = { 0x30u, 0x03u, 0x02u, 0x01u, 0x01u };
         uint32_t caALen;
@@ -4661,6 +4739,22 @@ void SSFCMSUnitTest(void)
         SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
         SSF_ASSERT(sd.certsLen == 1u);
         SSF_ASSERT(_VERIFY256() == true);
+        /* CMS-04: retagged [1], a v1AttrCert, it requires SignedData version 3 (RFC 5652 5.1) */
+        {
+            static const uint8_t entry[] = { 0xA0u, 0x02u, 0x05u, 0x00u };
+            uint32_t entryAt;
+            uint32_t verAt;
+
+            SSF_ASSERT(_utFind(msg, len, entry, sizeof(entry), &entryAt) == true);
+            msg[entryAt] = 0xA1u;
+            SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+            verAt = _utSdVersionAt(msg, len);
+            SSF_ASSERT(msg[verAt] == 1u);
+            msg[verAt] = 3u;
+            SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+            SSF_ASSERT((sd.version == 3u) && (sd.certsLen == 1u));
+            SSF_ASSERT(_VERIFY256() == true);
+        }
 
         /* A BER constructed OCTET STRING for eContent is rejected */
         _SPEC_RESET();
@@ -4690,13 +4784,24 @@ void SSFCMSUnitTest(void)
         trustLen[0] = edCertLen;
         SSF_ASSERT(_VERIFY256() == false);
 
-        /* SignedData version 3 is accepted alongside version 1 */
+        /* CMS-04: SignedData.version must be the one RFC 5652 5.1 gives the content: 1 for */
+        /* id-data with version 1 SignerInfos, 3 with a version 3 SignerInfo                */
         _SPEC_RESET();
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+        SSF_ASSERT(sd.version == 1u);
         s.sdVersion = 3u;
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+        _SPEC_RESET();
+        s.useSkid = true;
         _BUILD();
         SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
         SSF_ASSERT(sd.version == 3u);
         SSF_ASSERT(_VERIFY256() == true);
+        s.sdVersion = 1u;
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
 
         /* A ContentInfo whose contentType is not id-signedData */
         _SPEC_RESET();
@@ -4763,6 +4868,36 @@ void SSFCMSUnitTest(void)
         s.emptySig = true;
         _BUILD();
         SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+
+        /* CMS-05: nothing may follow an Attribute's value SET, known or unknown */
+        {
+            static const uint8_t *const junkOids[] = {
+                _utOidAttrContentType, _utOidAttrMessageDigest, _utOidAttrSigningTime,
+                _utOidAttrAlgProt, _utOidAttrUnknown
+            };
+            uint8_t j;
+
+            for (j = 0; j < (sizeof(junkOids) / sizeof(junkOids[0])); j++)
+            {
+                _SPEC_RESET();
+                s.signingTime = true;
+                s.algProt = true;
+                s.padAttrLen = 4u;
+                _BUILD();
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+                SSF_ASSERT(_VERIFY256() == true);
+                s.junkAfterAttrOid = junkOids[j];
+                _BUILD();
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+            }
+        }
+        /* CMS-05: an unknown attribute's values must each be one whole TLV */
+        _SPEC_RESET();
+        s.padAttrLen = 4u;
+        s.padAttrBadValue = true;
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+        /* (Empty OIDs, as eContentType or content-type, fail in SSFASN1DecGetOIDRaw: ASN-01) */
 
         /* Exactly one value per attribute and at most one instance of each (Sec. 11) */
         _SPEC_RESET();
@@ -4834,15 +4969,18 @@ void SSFCMSUnitTest(void)
         SSF_ASSERT(sd.signers[0].messageDigestLen == 20u);
         SSF_ASSERT(_VERIFY256() == false);
 
-        /* With signedAttrs a matching supplied digest verifies even if the attached copy changed */
+        /* CMS-02: with signedAttrs a matching supplied digest used to verify even when the */
+        /* attached copy had changed; VerifyDigest now refuses attached content             */
         _SPEC_RESET();
         s.attached = true;
         _BUILD();
         SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+        SSF_ASSERT(_VERIFY256() == false);
+        SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, now, &res) == true);
         at = (uint32_t)(sd.eContent - msg);
         msg[at] ^= 0x01u;
         SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
-        SSF_ASSERT(_VERIFY256() == true);
+        SSF_ASSERT(_VERIFY256() == false);
         SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, now, &res) == false);
 
         /* Both verify functions zero the result on failure */
@@ -4995,6 +5133,33 @@ void SSFCMSUnitTest(void)
         trustLen[0] = caALen;
         SSF_ASSERT(_VERIFY256() == false);
 
+        /* CMS-03: two embedded certificates match the SID (these all share one SKID); the */
+        /* first, a self-signed decoy, does not chain, so the search goes on to the signer's */
+        SSF_ASSERT(_utMakeSigner(false, "decoy", decoyPriv, decoyPub, decoyCert,
+                                 sizeof(decoyCert), &decoyLen) == true);
+        _SPEC_RESET();
+        s.priv = issPriv;
+        s.certDer = issCert;
+        s.certDerLen = issLen;
+        s.useSkid = true;
+        s.extraDer[0] = decoyCert;
+        s.extraDerLen[0] = decoyLen;
+        s.extraCount = 1u;
+        s.extraFirst = true;
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+        SSF_ASSERT((sd.certsLen == 2u) && (sd.certs[0].der != NULL));
+        SSF_ASSERT(memcmp(&msg[(uint32_t)(sd.certs[0].der - msg)], decoyCert, decoyLen) == 0);
+        trust[0] = caBCert;
+        trustLen[0] = caBLen;
+        SSF_ASSERT(_VERIFY256() == true);
+        SSF_ASSERT(memcmp(res.signerSubject.cn, "issued signer", 13u) == 0);
+        SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == true);
+        /* No candidate chains: still refused */
+        trust[0] = caACert;
+        trustLen[0] = caALen;
+        SSF_ASSERT(_VERIFY256() == false);
+
         /* Empty attached content digests the empty string */
         _SPEC_RESET();
         s.contentLen = 0u;
@@ -5005,7 +5170,7 @@ void SSFCMSUnitTest(void)
         SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, now, &res) == true);
         SSFSHA256(content, 0u, bad, sizeof(bad));
         SSF_ASSERT(SSFCMSVerifyDigest(&sd, bad, sizeof(bad), SSF_CMS_DIGEST_SHA256, trust, trustLen,
-                                      1u, now, &res) == true);
+                                      1u, now, &res) == false); /* CMS-02: attached */
         memcpy(bad, sha256, sizeof(bad));
         bad[0] ^= 0x01u;
 
@@ -5059,7 +5224,7 @@ void SSFCMSUnitTest(void)
         SSF_ASSERT(sd.signers[0].messageDigestLen == SSF_SHA2_384_BYTE_SIZE);
         SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, now, &res) == true);
         SSF_ASSERT(SSFCMSVerifyDigest(&sd, sha384, sizeof(sha384), SSF_CMS_DIGEST_SHA384, trust,
-                                      trustLen, 1u, now, &res) == true);
+                                      trustLen, 1u, now, &res) == false); /* CMS-02: attached */
         _SPEC_RESET();
         s.ed25519 = true;
         s.priv = edSeed;
@@ -5156,6 +5321,16 @@ void SSFCMSUnitTest(void)
         SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
         SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, now, &res) == true);
         SSF_ASSERT(res.signerIndex == 1u);
+        SSF_ASSERT(_VERIFY256() == false);                  /* CMS-02: attached */
+        /* The same, detached: VerifyDigest also goes on to the second signer */
+        _SPEC_RESET();
+        s.signerCopies = 2u;
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+        SSF_ASSERT((sd.signersLen == 2u) && (sd.hasEContent == false));
+        msg[(uint32_t)(sd.signers[0].signature - msg) + (sd.signers[0].signatureLen / 2u)] ^=
+            0x01u;
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
         SSF_ASSERT(_VERIFY256() == true);
         SSF_ASSERT(res.signerIndex == 1u);
 #endif /* SSF_CMS_CONFIG_MAX_SIGNERS >= 2 */

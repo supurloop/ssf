@@ -1,0 +1,159 @@
+EC-01 FIX PLAN (TDD): X25519 multiply-by-121665 drops a carry
+=============================================================
+Date:    2026-12-11
+Source:  wip/crypto_audit.txt, EC-01 (High) and EC-06 (Low)
+Scope:   EC-01 and EC-06 only. EC-07 (single-fold FeAdd in ssfx25519.c and ssfed25519.c,
+         safe at every current call site) is out of scope.
+Tests:   reach the bug through the public API (SSFX25519ComputeSecret) only; no new
+         unit-test seam in shipped code.
+Status:  steps 1-4 done in c5561b2; step 5 (this file and the audit) in the commit after.
+         Full suite and cross targets pending the batch run.
+
+------------------------------------------------------------------------------------------
+THE BUG
+------------------------------------------------------------------------------------------
+_crypto/ssfx25519.c:110-134, _SSFX25519FeMulSmall(rOut, a, c), called once per ladder step
+with c = 121665 (ssfx25519.c:256: t = a24 * E).
+
+  1. 8-limb pass: a * c = lo + hi * 2^256, with hi < c (a < 2^256).
+  2. Fold: lo + 38 * hi, one 8-limb pass. The final carry-out c2 is discarded.
+  3. SSFFE25519Reduce.
+
+When lo + 38*hi >= 2^256 the carry-out is 1 and the result is short by 2^256, that is, it
+is off by 38 mod p. SSFFE25519Mul (ssffe25519.c:80-89) does the second fold; MulSmall does
+not.
+
+Bound that makes two passes enough: if the first fold carries out, the wrapped value is
+lo + 38*hi - 2^256 < 38*hi < 38 * 121665 < 2^23, so adding 38 * 1 cannot carry again.
+The result of the second pass is below 2^256, which is what SSFFE25519Reduce accepts.
+
+------------------------------------------------------------------------------------------
+TEST VECTORS
+------------------------------------------------------------------------------------------
+Built by solving for a peer key u whose first or second ladder step feeds MulSmall an E at
+the boundary. Expected secrets come from an RFC 7748 ladder written from the RFC (Python
+integers) and agree with OpenSSL used as a black box. "Now" is current code.
+
+Private key K1 = 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
+
+V1  first ladder step, lo + 38*hi = 2^256 - 1 (largest value with no carry-out; control)
+    k = K1
+    u = 2cc77310353d9f2155b51d99fffedb1690410991ff4d73b1124c46bfe86ac72a
+    s = 45a2f630cc78857eb74b106521b017e2259fe3400097749eca801b0b8e703e55
+    now: correct
+
+V2  first ladder step, lo + 38*hi = 2^256 exactly (smallest value that carries out)
+    k = K1
+    u = 1b49015d9700279849607f8859890494b6cd9a5dbac5ade681d8103a344ba31a
+    s = d52d365aeb7fb3efa593946bde538890c228be717c5cee2d19e17609b6aa0548
+    now: WRONG
+
+V3  first ladder step, smallest hi that carries out (hi = 70)
+    k = K1
+    u = 77df4be5d2bb505fcdbcbf0c15ec79a87baff978ea36cd47b411a220ab8f0960
+    s = db952ad3a8cc16a2090c5e96541c46c78b0dcc0a72604d488bb23b68a4385b2d
+    now: WRONG
+
+V4  first ladder step, largest hi that carries out (hi = 60830)
+    k = K1
+    u = 18864fdecae2f8f4388364a7be4fb5a7a866ab8d3f04dd711ebbdfe749ccff1f
+    s = 7fb3b876dc07a6d90bb6059beb94210f159160abcd3327cbeec2c39256edcc2f
+    now: WRONG
+
+V5  second ladder step hits the boundary only when scalar bit 253 is 0 (key-dependent case)
+    k = 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f1f
+        (clamped top byte 0x5f: bit 253 clear)
+    u = 64cef51c1e1461e93cee1f0fe3165161b9ff7a3bb92ccf067c2896bf81792409
+    s = 213b062ae95f2d3b0e7a0a6bfdd73dc0aae94b6b317b4b114c91c176aa5b1b53
+    now: WRONG
+
+V6  same u as V5, scalar bit 253 set (control for V5)
+    k = 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f3f
+        (clamped top byte 0x7f: bit 253 set)
+    u = 64cef51c1e1461e93cee1f0fe3165161b9ff7a3bb92ccf067c2896bf81792409
+    s = 6bf3729d246ea85fe0708a1d73a51cdbe1df67ab39b51803d3746af2e74cc33b
+    now: correct
+
+All six peer keys have bit 255 clear and are canonical (u < p), so no masking or
+non-canonical handling is involved. None of the secrets is all zero.
+
+------------------------------------------------------------------------------------------
+SPOT CHECK (no full suite until asked)
+------------------------------------------------------------------------------------------
+Single-module driver, about 1 s; already builds and passes on current code. From unittest/:
+
+  D=/tmp/claude-1000/s/994626861016/scratchpad/ec01
+  INC="-I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fsm -I../_debug \
+       -I../_storage -I../_struct -I../_ui -I../_osal -I../_opt -I../_net -I_codec -I_crypto \
+       -I_net"
+  gcc -O2 $INC $D/drv.c _crypto/ssfx25519_ut.c ../_crypto/ssfx25519.c \
+      ../_crypto/ssffe25519.c ../_crypto/ssfcrypt.c ../_crypto/ssfsha2.c ../ssfport.c \
+      -o $D/drv -lcrypto && $D/drv
+
+$D/drv.c calls SSFX25519UnitTest() and prints "X25519 UNIT TEST PASSED". The scratchpad is
+session-scoped: if it is gone, recreate the three-line driver.
+
+------------------------------------------------------------------------------------------
+STEPS
+------------------------------------------------------------------------------------------
+Step 1  RED: add the boundary vectors
+  File: unittest/_crypto/ssfx25519_ut.c, in SSFX25519UnitTest, after the existing fixed
+        known-answer blocks and before _X25519SelfFuzz.
+  - One table of { k, u, s } for V1..V6 as uint8_t[32] arrays, and a loop asserting
+    SSFX25519ComputeSecret(k, u, out) == true and memcmp(out, s, 32) == 0.
+  - Comment: what the block covers in self-contained words (the a24 * E multiply whose
+    carry fold reaches 2^256; V5/V6 differ only in scalar bit 253). No wip/ reference.
+  Expect: the driver stops with an SSF assertion on the V2 row (first WRONG vector).
+  Record the assertion line. If V1 or V6 fail instead, the vectors are wrong: stop.
+  Done: driver stopped with SSF Assertion at ssfx25519_ut.c:774 (the secret compare).
+
+Step 2  GREEN: second fold in _SSFX25519FeMulSmall
+  File: _crypto/ssfx25519.c:122-131.
+  - After the existing fold loop, fold its carry-out again, unconditionally (constant time),
+    exactly as SSFFE25519Mul does:
+        c2 = SSF_CT_MUL32(c2, 38u);
+        for (i = 0; i < 8u; i++) { c2 += rOut->v[i]; rOut->v[i] = (uint32_t)c2; c2 >>= 32; }
+  - Update the comment: the first fold can carry out once; the second cannot (bound above).
+  - No change to the function's interface, the ladder, or ssffe25519.
+  Expect: the driver passes, all six vectors included.
+  Done: passes.
+
+Step 3  EC-06: compare secrets for Wycheproof "acceptable" vectors
+  File: unittest/_crypto/ssfx25519_ut.c:632-680.
+  - For an acceptable vector, accept "rejected" or "accepted with the matching shared
+    secret"; "accepted with a different secret" counts as a mismatch and is printed like the
+    valid cases. Update the block's header comment and summary line accordingly.
+  - This step is green from the start: measured on current code, 223 acceptable vectors are
+    accepted with the right secret and 31 are rejected (the all-zero output check). None of
+    them reaches the EC-01 boundary, so it would not have caught EC-01; it closes the gap
+    for the other field-arithmetic edge cases (twist points, non-canonical u).
+  Expect: the driver passes; the summary shows 223 accepted, 31 rejected, 0 mismatches.
+  Done: "264 pass, 223 acceptable-accepted, 31 acceptable-rejected, 0 mismatches".
+
+Step 4  Regression spot check
+  - The driver from the section above (includes RFC 7748 vectors, the 1000-iteration test,
+    small-order inputs, Wycheproof, the stack-scrub checks and the OpenSSL cross-check).
+  - Constant time: the fix adds only an unconditional multiply and add loop, the same shape
+    as the existing fold. Check the object for a new branch on c2:
+      gcc -O2 ... -c ../_crypto/ssfx25519.c and objdump the MulSmall body (or its inlined
+      site in the ladder) for a conditional jump on the carry.
+  - Not run: ssftlsc and Ed25519 unit tests (X25519 is a leaf dependency of ssftlsc; Ed25519
+    does not use this function). The full suite and cross targets wait for the user's batch
+    run.
+  Done: driver passes at -O2, -O3 and under ASan+UBSan. _SSFX25519FeMulSmall has no
+    conditional branch other than its three loop counters with gcc -O2 on x86-64, and with
+    arm-none-eabi-gcc and clang at -Os and -O2 for Cortex-M0+; the second fold goes through
+    the branch-free SSFCryptCTMul32 there.
+
+Step 5  Book-keeping
+  - wip/crypto_audit.txt: mark EC-01 and EC-06 done in place (keep their IDs and text; add a
+    "Done:" line with the commit), and update the Summary counts line only if wanted.
+  - Commit with pathspec: _crypto/ssfx25519.c, unittest/_crypto/ssfx25519_ut.c, and the
+    audit file if it is to be committed. Message names EC-01 and EC-06.
+
+------------------------------------------------------------------------------------------
+NOT IN THIS CHANGE
+------------------------------------------------------------------------------------------
+  - EC-07: _SSFX25519FeAdd and _SSFEd25519FeAdd keep their single fold; their tighter input
+    bound (a + b < 2^257 - 38) stays undocumented. Candidate for a follow-on.
+  - docs/_crypto/ssfx25519.md: no statement there depends on this fix; no doc change.

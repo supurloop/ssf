@@ -1,0 +1,1505 @@
+SSF CRYPTO AUDIT: SECURITY, CORRECTNESS, COMPLETENESS
+======================================================
+Date:    2026-12-11
+Branch:  mqtt at 2869f59
+Scope:   every module in _crypto/, the interfaces they build on (ssfport, ssf.h, ssfassert,
+         _opt/ crypto options, _codec/ssfasn1) and the interfaces that depend on them
+         (_codec/ssfx509, ssfpkey, ssfpem, ssfbase64, ssfbase64url, ssfhex; _net/ssftlsc,
+         ssfawsprov, ssfnetws, ssfsntpc, ssfhttpc, ssfmqttc; _storage/ssffsr, ssffs).
+
+------------------------------------------------------------------------------------------
+SUMMARY
+------------------------------------------------------------------------------------------
+125 findings: 0 Critical, 4 High, 10 Medium, 49 Low, 62 Info.
+
+The primitives are in good shape. Every hash, MAC, KDF, cipher and AEAD, the big-number
+arithmetic, P-256/P-384, ECDSA, ECDH, RSA sign and verify, ML-KEM, ML-DSA, LMS and SLH-DSA
+matched independent oracles, and no memory-safety bug was found anywhere in scope. The one
+arithmetic bug is in X25519 (EC-01). The other serious findings are in how crypto is
+composed (ssffsr), in policy that falls between modules (RSA key policy, trust anchors, name
+constraints), and in asserts that parsed data can reach.
+
+High
+  EC-01    X25519 multiply-by-121665 drops a carry: crafted peer keys give a wrong,
+           key-dependent shared secret. Part 8. Done: c5561b2.
+  USE-01   ssffsr: CTR keystream repeats after the head sector is rolled back. Part 1.
+  USE-02   ssffsr: crafted flash trips an assert in SSFFSRService on every boot. Part 1.
+  USE-03   ssffsr: records slid within a sector authenticate but decrypt to garbage. Part 1.
+
+Medium
+  USE-04   ssffsr: fake service records hide deleted records from readers. Part 1.
+  X509-01  excluded dNSName name constraint bypassed by a wildcard or trailing-dot SAN.
+           Part 6.
+  X509-02  trust anchors are not required to be CAs: a pinned leaf can issue for any name.
+           Part 6.
+  X509-08  RSA key policy is not applied to the leaf key; TLS accepts a weak server RSA
+           key. Part 6 (with RSA-01).
+  RSA-01   RSA verify applies no key policy: e = 1 and sub-2048 keys verify. Part 5.
+  KEY-01   an RSA key file with an empty body trips an assert in ssfpkey. Part 5.
+  TLS-01   unbounded change_cipher_spec records keep pollOpen() from returning. Part 7.
+  CMS-01   a certs-only CMS blob trips an assert in the documented verify flow. Part 10.
+  DSA-01   ML-DSA masked selects become secret-dependent branches under clang for
+           Cortex-M0/M0+/M23. Part 4.
+  BN-01    variable-time Gcd / DivMod / even-modulus Mod run on RSA secrets in key
+           generation and SSFRSAPrivKeyIsValid. Part 9.
+
+Suggested order of work
+  1. EC-01. A two-line fix plus regression vectors, and EC-06 so the Wycheproof edge vectors
+     are compared.
+  2. ssffsr USE-01..04 together: authenticate the sector header, bind the counter block to
+     authenticated data, never append into a head found at Mount, check service-record tags
+     on read, and make Service return an outcome. The format has not shipped, so this can be
+     a format change.
+  3. Reachable asserts (theme T1): RSA-03 fixes KEY-01 and TLS-02 at the root; CMS-01; X-01.
+  4. Key and name policy (T4): RSA-01, X509-08, X509-02, X509-01, then X509-03, X509-07.
+  5. TLS-01.
+  6. Constant time (T2, T3): DSA-01 and EC-04 barriers; BN-01; decide HASH-04.
+  7. The Low items by module; doc and test items last.
+
+Parts
+   1  Storage consumers: ssffsr, ssffs (and the non-TLS network consumers)   USE-
+   2  Symmetric primitives                                                   SYM-
+   3  Hashes, HMAC, HKDF, PRNG, ssfcrypt, port layer, profile                HASH-
+   4  ML-KEM, ML-DSA                                                         KEM- DSA-
+   5  RSA and key codecs                                                     RSA- KEY-
+   6  ASN.1 and X.509                                                        ASN- X509-
+   7  TLS 1.3                                                                TLS-
+   8  Elliptic curves                                                        EC-
+   9  Big numbers                                                            BN-
+  10  LMS, SLH-DSA, CMS                                                      LMS- SLH- CMS- X-
+  11  Cross-cutting themes                                                   T1..T10
+  12  Limits of this audit
+
+------------------------------------------------------------------------------------------
+HOW TO READ THIS FILE
+------------------------------------------------------------------------------------------
+Finding IDs are stable: an item keeps its ID when it is fixed; mark it done in place.
+
+Severity
+  Critical  remote compromise or key recovery with no unusual precondition
+  High      a stated security property is broken for a realistic attacker
+  Medium    a security property is weakened, or a wrong result is returned, under a
+            precondition
+  Low       hardening, latent defect, portability trap, or a contract that is easy to misuse
+  Info      documentation, test coverage, hygiene
+
+Evidence
+  [experiment]  reproduced with a harness built from the repo sources
+  [reading]     found by reading the code; not reproduced
+  [recheck]     the cited lines were read again during the merge and agree with the finding
+
+Method: each slice was read line by line by a separate reviewer that had not seen any earlier
+audit or plan in wip/. Arithmetic and cipher modules were also differential-tested against
+independent oracles (Python integers, hashlib, the `cryptography` package, openssl as a black
+box). The full unit-test binary was not run. No repo file other than this one was changed.
+
+==========================================================================================
+PART 1. STORAGE CONSUMERS: ssffsr, ssffs
+==========================================================================================
+
+ssffsr construction as implemented (for reference by the findings)
+  - Keys: HKDF-SHA256(salt = 16-byte salt in the sector header, ikm = caller key), labels
+    "ssffsr v1 enc" -> encKey(32), "ssffsr v1 mac" -> macKey(32), "ssffsr v1 kcv" -> KCV(8).
+  - Sector header (104 bytes): magic, version, flags, geometry, sectorIndex, sequence,
+    sectorStart (logical offset), streamStart, cursor[4], kcv, salt, nonce, CRC-32.
+    CRC only: nothing in the header is under the MAC.
+  - Record: 8-byte header (length, type, consumer, CRC-32), AES-256-CTR ciphertext, 16-byte
+    AES-256-CMAC tag.
+  - Counter block (ssffsr.c:357): BE32(sequence) || BE32(pos in sector) || BE64(sector nonce).
+  - Tag input (ssffsr.c:384): LE32(sequence) || LE64(logical offset) || LE64(sector nonce) ||
+    record header || ciphertext.
+  - Sector nonce: 8 random bytes drawn when a sector is opened, from an ssfprng seeded with
+    the Mount seed. The head written by Format has nonce 0.
+
+USE-01  High  security  [experiment] [recheck]
+  Where:  _storage/ssffsr.c:1414-1425 (Mount), :830 and :987 (nonce drawn per sector open
+          only); docs/_storage/ssffsr.md:247-258
+  What:   CTR keystream repeats after a rollback of the head sector. Mount continues
+          appending in the head found on flash with the same (sequence, nonce) at the first
+          blank position. The nonce is only redrawn when a new sector is opened.
+  Scenario: head at position P. Attacker snapshots the flash. Device appends X at P. Attacker
+          restores the snapshot; device reboots (a fresh Mount seed does not help) and
+          appends Y at P. C_X xor C_Y = X xor Y. Both ciphertexts carry valid tags for the
+          same (sequence, offset, nonce), so either can be substituted later.
+  Result: harness recovered X ("SECRET-X: the launch code is 123") from the two ciphertexts
+          and known Y.
+  Doc:    ssffsr.md says "records appended after a rollback use new nonces, so no keystream
+          repeats". True only when a whole sector is lost.
+  Related: Format's head has nonce 0 (header memset at :1361), so the first sector after a
+          Format relies on salt freshness alone. The salt-already-used guard of a Format
+          restart (:1310, :1338) reads unauthenticated headers.
+  Fix:    on an encrypted volume never write into a head found at Mount (close it so the
+          first append opens a new sector with a fresh nonce), or draw a nonce per record, or
+          use a SIV-style synthetic IV (ssfaessiv is in the library). Give Format's head a
+          random nonce. Correct the doc claim.
+
+USE-02  High  security/correctness  [experiment] [recheck]
+  Where:  _storage/ssffsr.c:1927-1930 (SSFFSRService), :718/:730 (cursor from header)
+  What:   flash content can trip an assert. SSFFSRService does SSF_REQUIRE(isValid) where
+          isValid comes from walking record headers on flash. The service cursor is loaded
+          from the CRC-only sector header and only clamped to endOffset, so crafted flash
+          can put it inside a record; a reader started FROM_SERVICE then reports Tell()
+          values that are not record boundaries, and the app's Service(Tell()) asserts.
+  Scenario: attacker sets cursor[0] to an offset inside a record's ciphertext, plants a
+          CRC-valid record header there and fixes the header CRC. Mount succeeds, ReadRecord
+          returns AUTH_FAIL and advances, the app services through Tell() and hits the
+          assert at :1930 on every boot until the flash is reformatted.
+  Result: harness printed "svc cursor 48", "read 0 oc 6 tell 80", then the assertion. Also
+          works on an unencrypted volume.
+  Also [reading, low confidence]: _SSFFSRIsBoundary's walk (:1178-1184) has no
+          pos <= SECTOR_SIZE - REC_HDR_SIZE guard like ReadRecord (:1744); with a misaligned
+          start near a sector end it could read up to 7 bytes past the sector.
+  Fix:    at Mount snap or validate each header cursor to a record boundary; make Service
+          return an outcome instead of asserting when the check depends on flash content;
+          add the position bound to IsBoundary.
+
+USE-03  High  security (integrity)  [experiment] [recheck]
+  Where:  _storage/ssffsr.c:384-397 (tag prefix), :357-364 (counter block), :1710-1711, :1807
+  What:   an authenticated read can return wrong plaintext. The tag binds sequence, logical
+          offset and nonce; the counter block uses the physical position. The two are linked
+          only through sectorStart in the unauthenticated header.
+  Scenario: attacker rewrites a sector with its records slid by d bytes and sectorStart
+          adjusted by d (CRC fixed). Every tag still verifies; decryption runs with the
+          wrong counter block; ReadRecord returns true/OK with garbage.
+  Result: harness removed record one, slid the rest down 56 bytes, set sectorStart to 56.
+          Mount OK; both remaining records read OK with 32 bytes of garbage each.
+  Fix:    build the counter block from the authenticated logical offset, or put pos (or the
+          whole counter block) in the tag prefix. Putting the sector header under the MAC
+          also closes USE-02 and USE-06.
+
+USE-04  Medium  security (undetected deletion)  [experiment] [recheck]
+  Where:  _storage/ssffsr.c:1767-1773
+  What:   ReadRecord skips any record whose CRC-only header says type SERVICE without
+          checking its tag. An attacker can overwrite a run of data records whose programmed
+          size is a multiple of the service-record size with fake service records; readers
+          pass over the span with no AUTH_FAIL or CORRUPT.
+  Result: harness replaced a 40-byte record with two fake service records; the reader
+          returned record one then record three, both OK.
+  Fix:    verify the tag of service records in ReadRecord on encrypted volumes
+          (_SSFFSRIsRecordGood already does at Mount).
+
+USE-05  Low  security  [reading]
+  Where:  _storage/ssffsr.c:1425; docs/_storage/ssffsr.md:247-250
+  What:   nonce uniqueness after an erase-type rollback rests on the caller passing a fresh
+          seed at every Mount; a constant seed gives the same nonces every boot. Documented.
+  Fix:    have Mount draw from SSFPortGetEntropy itself (as ssfnetws and ssfsntpc do), or
+          remove the dependency with the USE-01 fix.
+
+USE-06  Low  security, documented design limit  [reading]
+  Where:  _storage/ssffsr.c:158-186, :718; docs/_storage/ssffsr.md:254-258
+  What:   sector headers are CRC-only: an attacker can set service cursors, streamStart and
+          window membership, and can write sequence 0xffffffff to force MISMATCH and a
+          Format. Root cause of USE-02 and USE-03. BUF_TOO_SMALL also reports a length from
+          the unauthenticated record header (:1776-1780).
+  Fix:    MAC the sector header under macKey (Mount has the key before it trusts anything
+          but the salt).
+
+USE-07  Info  completeness (tests)
+  unittest/_storage/ssffsr_ut.c has no test that restores an earlier image of the head
+  sector (USE-01), slides records with an adjusted sectorStart (USE-03), plants fake service
+  records (USE-04), or mounts a misaligned header cursor and calls Service(Tell) (USE-02).
+
+USE-08  Info  security, doc  [reading]
+  Where:  _storage/ssffs.c:462-476, :1887-1897; docs/_storage/ssffs.md:197-212
+  What:   ssffs HKDF has no salt and the SIV associated data is the file name only. Two
+          volumes under one key have the same KCV, store identical bytes for the same
+          (name, content), and a stored file from one authenticates on the other. The doc
+          covers same-volume determinism but not this.
+  Fix:    document it, or add a per-volume random id as a second associated-data component.
+
+USE-09  Info  hygiene  [reading]
+  - ssffsr and ssffs pass uninitialized stack contexts to SSFAESCTRBegin / SSFAESCMACBegin /
+    SSFAESSIVCTRBegin, which first read ctx->magic (ssfaesctr.c:84, ssfaescmac.c:118): an
+    indeterminate read that could assert spuriously. Zero-initialize them (see also HASH-05,
+    SYM-12).
+  - ssfawsprov wipes its work set, token and rx buffers with memset, not SSFCryptSecureZero
+    (:351-354, :539, :1554, :1619, :2001). The private key goes through SSFPKeyWipe.
+  - SSF_ASSERT(SSFHKDF(...)) and SSF_ASSERT(SSFBase64Encode(...)) put side effects inside
+    asserts. Safe today because ssfassert.h has no compile-out variant.
+
+Checked and found sound (storage and non-TLS network consumers)
+  ssffsr: key separation by HKDF label; caller key not retained; subkeys and PRNG zeroed at
+    Unmount and every failed Mount; full 16-byte tag, constant-time compare, tag checked
+    before decrypt, caller buffer zeroed on failure; tag input unambiguous; counter blocks
+    do not overlap inside a sector; CTR/CMAC contexts released on all paths; lengths read
+    before authentication are bounded before use; ENCRYPTED flag mismatch returns KEY;
+    honest power-loss cases keep nonces unique; counter exhaustion returns MISMATCH.
+  ssffs: AES-SIV per RFC 5297 with the name as associated data; tag verified inside Decrypt,
+    buffer wiped on failure; stored length below the tag size rejected before use; KCV
+    compared in constant time; key zeroed on Unmount and failed Mount; docs state the limits.
+  ssfawsprov: no key generation (device key is caller-supplied); CSR hashed with the
+    curve-matched hash and OID, every return checked; issued certificate's public key must
+    equal the device key; ownership token bounded and wiped; no secrets logged; TLS
+    verification never disabled.
+  ssfnetws: 16-byte key and per-frame mask from an ssfprng seeded per connection by
+    SSFPortGetEntropy, failure fails open(); Accept = base64(SHA-1(key || GUID)) compared
+    whole; session wiped.
+  ssfsntpc: 64-bit random transmit timestamp per query, reply origin must match; seeded from
+    SSFPortGetEntropy; docs state time is unauthenticated.
+  ssfhttpc: no silent plaintext when TLS is requested; no downgrade or redirect path;
+    credentials zeroed on release.
+  ssfmqttc: CONNECT buffer (password) zeroed on free and DeInit; no crypto of its own.
+  Everywhere: no rand()/srand()/time seeds; no memcmp on MACs or secrets; no PRNG use before
+    seeding.
+  Not checked: ssffsr at program units other than 1 and sector sizes other than 4096; ssffs
+    index and reclaim logic; protocol parsing in ssfmqttc/ssfhttpc/ssfawsprov.
+
+==========================================================================================
+PART 2. SYMMETRIC PRIMITIVES: ssfaes, ssfaesgcm, ssfaesccm, ssfaesctr, ssfaescmac,
+        ssfaessiv, ssfchacha20, ssfpoly1305, ssfchacha20poly1305
+==========================================================================================
+No Critical, High or Medium finding. No memory-safety bug, spec deviation or wrong output.
+Differential test: 3000 random cases per module against an independent oracle under ASan and
+UBSan (AES-ECB all key sizes; GCM IV 1..200 bytes, tags 4/8/12..16; CCM nonce 7..13, AAD up
+to 65279; CTR including all-FF counters; CMAC; SIV with 0..3 AD components; ChaCha20 at the
+2^32 counter boundary; ChaCha20-Poly1305), plus 20000 edge-biased Poly1305 cases. All match.
+
+SYM-01  Low  security (zeroization)  [experiment] [recheck]
+  Where:  _crypto/ssfaesgcm.c:453-459, 515-519, 529-535, 589-612, 398-399/442
+  What:   SSFAESGCMEncrypt/Decrypt wipe ks, h and s but not j0, j1, buf, nor GCTR's counter
+          block. For a 96-bit IV these are public. For any other IV length J0 = GHASH_H(IV),
+          and with the IV public a leaked J0 is a polynomial equation in H: it discloses
+          the hash subkey and so allows forgery.
+  Result: a dead-stack scan after SSFAESGCMEncrypt finds J0 and J0+1 at -O0, -O2 and -O3.
+  Doc:    ssfaesgcm.md:31 says "Key schedule and intermediate values are wiped before return."
+  Fix:    SecureZero j0, j1, buf on all exit paths and cb in _SSFAESGCMGCTR; add them to the
+          scrub-hook test.
+
+SYM-02  Low  security (zeroization)  [reading]
+  Where:  _crypto/ssfaesgcm.c:93-129, 134-179, 250-252; ssfaes.c:214; ssfpoly1305.c:185-192
+  What:   GHASH multiply and reduce temporaries (x/y/z/res, x0..x3, ac64/bd64/abCd64) hold
+          masked H and are not wiped, although the comment at :381 says every intermediate
+          is. Same class: t in _SSFAESKeyExpansion (last round-key word), d0..d4 in
+          _SSFPoly1305MulR, g0..g4 and f in SSFPoly1305End.
+  Fix:    move the GHASH temporaries into the already-wiped work struct; wipe the others.
+
+SYM-03  Low  correctness/portability  [reading] [recheck]
+  Where:  _crypto/ssfchacha20.c:121
+  What:   SSF_REQUIRE(((uint64_t)counter + ((ptLen + 63u) / 64u)) <= 0x100000000ull)
+          computes ptLen + 63u in size_t. With a 16-bit size_t, ptLen 65473..65535 wraps,
+          the block count becomes 0 and the counter-wrap guard passes; state[12] can then
+          wrap and repeat keystream inside one message.
+  Fix:    (((uint64_t)ptLen + 63u) / 64u).
+
+SYM-04  Low  completeness/portability  [reading] [recheck]
+  Where:  _crypto/ssfaesgcm.c:62
+  What:   a static assert requires sizeof(size_t) >= 4, so AES-GCM does not build with a
+          16-bit size_t. No other module in this group has the restriction, the doc does not
+          mention it, and the code does not need it (lengths are widened before << 3).
+  Fix:    drop the assert or document it.
+
+SYM-05  Low  contract ordering  [reading] [recheck]
+  Where:  _crypto/ssfchacha20poly1305.c:158-162
+  What:   in Decrypt, SSF_REQUIRE(ptOut != NULL) runs only after the tag verifies, so a
+          caller bug is hidden on every forged packet and traps only on a valid one. GCM,
+          CCM and SIV check up front. The ct != NULL check at :160 is dead.
+  Fix:    move both checks to the entry; do the same in Encrypt (:105-106).
+
+SYM-06  Info  security (failure semantics differ across the AEADs)  [reading]
+  - Over-limit ciphertext length: CCM Decrypt returns false and leaves ptOut untouched
+    (ssfaesccm.c:334-338); GCM (:544) and ChaCha20-Poly1305 (:136) trap at >= 512 MiB.
+    Traps on tagLen and aadLen fire on values a receiver might take from the wire.
+  - On authentication failure: GCM and CCM zero ptOut with memset, SIV with SecureZero,
+    ChaCha20-Poly1305 leaves ptOut untouched (documented).
+  Fix:    state one rule per module for which decrypt arguments may be attacker-controlled
+          without trapping.
+
+SYM-07  Info  security (default configuration)  [reading]
+  See HASH-03: with the *_UNIT_TEST switches at their default of 1 a build ships writable
+  global scrub-hook function pointers in the gcm/ccm/cmac/siv/chacha20 code and a non-atomic
+  global counter (_ssfaesgcmHPreps++) on every GHASH call (a data race with two threads).
+
+SYM-08  Info  hygiene  [reading]
+  - Shipped sources and a public header cite a wip/ file: ssfaes.h:100, ssfaes.c:355,
+    ssfaesccm.c:64, ssfaesctr.c:72, ssfaesgcm.c:256 and :423.
+  - SSF_AESCTR_KEY_MAX_SIZE (ssfaesctr.h:50) is unused; pos in _SSFAESCCMComputeTag
+    (ssfaesccm.c:150, 174, 180) is effectively dead.
+
+SYM-09  Low  completeness (test defect)  [recheck]
+  Where:  unittest/_crypto/ssfaesgcm_ut.c:31141
+  What:   for (i = 7; ...) skips the first 7 vector-table entries, and the enclosing
+          for (j = 0; j < 10; j++) re-runs the identical set 10 times.
+  Fix:    start at 0; drop the j loop.
+
+SYM-10  Low  doc  [reading]
+  Where:  docs/_crypto/ssfaesgcm.md:24; docs/_crypto/ssfpoly1305.md:32-34
+  What:   ssfaesgcm.md says GHASH is constant time without condition, but it uses
+          SSF_CT_MUL32, which is the plain C multiply outside ARMv6-M / ARMv8-M Baseline
+          (see HASH-04). ssfpoly1305.md says Cortex-M0/M0+ are not constant time, which is
+          stale: those cores use the branch-free helper.
+  Fix:    one shared multiply caveat in both docs.
+
+SYM-11  Info  doc
+  docs/_crypto/ssfaes.md:209, 236 say the one-shot block output "must not overlap" the input.
+  Exact in-place is safe and ssfaesgcm.c:475 relies on it. Say "may be the same buffer".
+
+SYM-12  Info  completeness (API)
+  - Poly1305 has no DeInit; an abandoned context (holding r and s) can only be wiped by
+    End into a dummy buffer.
+  - CMAC has no Verify helper; Poly1305 has one.
+  - ChaCha20 chunking must be block-aligned with a caller-advanced counter; the doc does not
+    say so. No streaming GCM, CCM or ChaCha20-Poly1305.
+  - Lifecycle checks read the caller's context before it is initialized
+    (SSF_REQUIRE(ks->magic != MAGIC)); sound only because the docs require = {0}.
+
+SYM-13  Low  completeness (unit-test gaps; survey, not verified line by line)
+  - AES: key-schedule API not tested with AES-192; no in-place block test; KS contract
+    checks not exercised; no FIPS 197 Appendix C vectors (CAVS KAT/MCT cover the cipher).
+  - GCM: output zeroing on failure checked for one case only; no contract tests for
+    ivLen 0, bad keyLen, bad tagLen; the scrub test asserts only "calls > 0" so it cannot
+    see SYM-01.
+  - CCM: without OpenSSL only SP 800-38C examples 1-3 (AES-128); no in-place test; the
+    tamper case does not check zeroing; almost no contract tests.
+  - CTR: the "two-part split" test at ssfaesctr_ut.c:378-423 makes a single Crypt call; no
+    keystream vector across a full 128-bit counter wrap.
+  - ChaCha20: in-place tested only under OpenSSL; output at counter 0xFFFFFFFF unchecked.
+  - Poly1305: RFC 8439 A.3 vectors #2, #4, #8, #10, #11 missing (these edge classes passed
+    the differential harness); no zeroization test.
+  - ChaCha20-Poly1305: no in-place test; tamper tests only under OpenSSL; no nonce-tamper
+    test; no zeroization test.
+  - CMAC and SIV: no significant gap.
+
+Checked and found sound (symmetric)
+  AES: S-boxes, key expansion for Nk 4/6/8, round order, MixColumns forms; explicit
+    shift-pack load/store (no endian, alignment or aliasing dependence); 16-bit int safe;
+    state and one-shot schedules wiped. Secret-indexed S-box lookups are not constant time:
+    a documented limitation (ssfaes.md:22), not a finding.
+  GCM: H, J0 for 96-bit and other IV lengths, inc32, GHASH padding and length block,
+    carry-less multiply headroom and reduction; tag verified before any plaintext is
+    written, constant-time compare, ptOut zeroed on failure; in-place both ways.
+  CCM: B0 flags, nonce placement, length encoding for L 2..8, AAD length encoding, 64-bit
+    counter, tag encrypted with S_0; parameter limits enforced; constant-time compare.
+  CTR: 128-bit big-endian increment with full carry; chunking invariant; lifecycle.
+  CMAC: K1/K2 doubling branch-free; last-block rules; truncation limits; wipes.
+  SIV: S2V per RFC 5297 including empty plaintext and zero AD; Q bit clearing; AD limit 126.
+  ChaCha20: constants, layout, quarter round, serialization; counter-wrap trap on 32/64-bit.
+  Poly1305: clamp, limb headroom, final carry and constant-time conditional subtract.
+  ChaCha20-Poly1305: one-time key from block 0, MAC input layout and padding, verify before
+    decrypt, constant-time compare, wipes on both paths.
+  Not checked: big-endian and 8/16-bit execution (reading only); generated-code constant
+    time; GCM inc32 wrap for a non-96-bit IV with J0 low word near 0xFFFFFFFF (reading only).
+
+==========================================================================================
+PART 3. HASHES, HMAC, HKDF, PRNG, ssfcrypt, PORT LAYER, CRYPTO PROFILE
+==========================================================================================
+No Critical, High or Medium finding. SHA-1, all six SHA-2 variants, SHA3-224/256/384/512,
+SHAKE128/256 (both Keccak forms), HMAC over 8 hashes and HKDF matched Python hashlib/hmac on
+15529 differential cases, including random splits and the 255*HashLen HKDF maximum.
+
+HASH-01  Low (latent)  correctness/UB  [experiment on a reduction] [recheck]
+  Where:  _crypto/ssfcrypt.c:82-87
+  What:   SSFCryptSecureZero stores words through a volatile uintptr_t * into objects of
+          other effective types: a strict-aliasing violation. volatile keeps the stores, but
+          the compiler may assume they cannot change a uint32_t field.
+  Scenario: if the body is inlined (LTO or unity build) into code that reads a field after
+          the wipe, the read can be forwarded from before the wipe. Every "wipe then check
+          magic" pattern depends on that read: use-after-End checks would pass and hash on a
+          zero state; SSFHMACBegin after DeInit would trap spuriously.
+  Result: in a reduction with the function body copied verbatim as static inline, gcc 16.2
+          -O2/-O3 returns the stale value. Not reproduced in the real tree with -O3 -flto or
+          a unity build. The default per-TU build is not affected.
+  Fix:    keep SSFCryptSecureZero out of line (SSF_NOINLINE exists), or end it with
+          SSF_OPTIMIZER_BARRIER(bufOut), or drop the word path. Add an LTO build to the
+          test matrix.
+
+HASH-02  Low  completeness (missing compile-time check)  [experiment] [recheck]
+  Where:  _opt/ssfcrypt_opt.h:11-23
+  What:   SSF_CRYPT_PROFILE_MIN_MEMORY is 0. A misspelled profile name evaluates to 0 in #if,
+          passes the range #error and silently selects MIN_MEMORY.
+  Result: -DSSF_CRYPT_CONFIG_PROFILE=SSF_CRYPT_PROFILE_MAXPERF builds clean and gives ECDSA
+          signing compiled out, comb tables off and a 3-bit ModExp window.
+  Fix:    number the profiles 1/2/3.
+  Also:   SSF_HMAC_CONFIG_ENABLE_SHA3 has no 0/1 range #error; 2 silently means off.
+
+HASH-03  Low  security (unsafe defaults)  [reading]
+  Where:  ssfport.h:59-330, 422
+  What:   every SSF_CONFIG_*_UNIT_TEST defaults to 1, as do SSF_CONFIG_HAVE_OPENSSL and
+          SSF_CONFIG_MQTTC_UNIT_TEST_BROKER. An integrator who does not override about 80
+          macros ships unit-test mode: writable global scrub-hook function pointers called
+          from every compression function and permutation, both Keccak forms linked,
+          SSFPortAssert on its setjmp/longjmp path, test hooks exported. docs/ssfport.md:35
+          says to set them to 0 but there is no master switch and no build-time warning.
+  Fix:    one master option that the per-module defaults take their value from, default 0;
+          the test build sets it to 1.
+
+HASH-04  Low  security (constant-time claim keyed on the toolchain)  [reading] [recheck]
+  Where:  _crypto/ssfcrypt.h:140-151; docs/_crypto/ssfcrypt.md
+  What:   the branch-free 32x32->64 multiply is selected only when __ARM_ARCH_6M__ or
+          __ARM_ARCH_8M_BASE__ is defined. Elsewhere the plain C product is used and the
+          comment says it compiles to the native widening multiply. Not true for (a) cores
+          with no widening multiply that are not ARMv6-M (RV32I/E without M, MSP430, AVR:
+          a runtime helper is called), (b) cores whose multiply time depends on the data
+          (Cortex-M3 UMULL), (c) ARM compilers that do not define the ACLE macro.
+  Fix:    per the standing rule against new target-keyed code: make it an integration
+          option (auto / 0 / 1, auto being today's test) and list in ssfcrypt.md the cores
+          where the integrator must set 1.
+
+HASH-05  Low  completeness / API contract (HMAC)  [reading]
+  Where:  _crypto/ssfhmac.c:218-221, 286-315
+  What:   (a) SSFHMACBegin requires ctx->magic == 0, so the caller must pre-zero the context
+          (no hash Begin needs this); a forgotten = {0} reads an indeterminate value.
+          (b) SSFHMACEnd leaves oKeyPad (equivalent to the key) in the context until
+          SSFHMACDeInit. Documented; in-tree callers call DeInit.
+          (c) keyLen == 0 traps: a documented deviation from RFC 2104. All in-tree callers
+          pass fixed non-zero lengths.
+  Fix:    have End wipe oKeyPad and clear magic; drop the magic == 0 precondition or add an
+          Init.
+
+HASH-06  Low  security (PRNG design and claims)  [reading]
+  Where:  _crypto/ssfprng.c:56-117; docs/_crypto/ssfprng.md; _crypto/ssfusexport.h:52
+  What:   the generator is a fast-key-erasure AES construction: out = AES_K(count || 00),
+          K' = AES_K(count || 01) [|| AES_K(count || 02)], count++. Sound and
+          backtracking-resistant given a full-entropy seed. Gaps against the "SP 800-90A
+          CTR_DRBG style" wording:
+          1. not an SP 800-90A DRBG: no derivation function (the seed is the AES key, so a
+             biased raw source weakens the key directly), no reseed counter, no prediction
+             resistance, no personalization, no health tests;
+          2. reseed replaces the state instead of mixing (ReInit is Init): a reseed from a
+             degraded source discards good state. Documented;
+          3. the state is the key of a table-based AES (documented "not timing-safe"), and
+             this PRNG feeds ECDSA and RSA key generation and blinding;
+          4. the module never calls SSFPortGetEntropy: an all-zero or repeated seed is
+             accepted. In-tree callers check the entropy return before seeding;
+          5. key size is forced to 256 only by P-384 or RSA-4096 (ssfprng.h:49); a future
+             consumer above 128-bit strength must extend the #if.
+  Fix:    mix on reseed; reword the docs and export notice to "fast-key-erasure AES
+          generator, not an SP 800-90A DRBG; the seed must be full entropy".
+
+HASH-07  Info  security hygiene  [reading]
+  SHA-1, SHA-2 and Keccak wipe the message schedule / temp struct but not the working
+  variables (a..h, temps, lanes), which may spill to the stack on register-poor targets and
+  hold keyed-hash state. ssfsha3.md says so; ssfsha1.md and ssfsha2.md do not.
+
+HASH-08  Info  robustness (barrier fallbacks)  [reading]
+  Where:  ssfport.h:583-602
+  - The non-GCC fallback of SSF_CT_VALUE_BARRIER copies through a volatile uint32_t and so
+    truncates a wider operand, with no size guard. All current uses are 32-bit. Add a
+    sizeof(x) <= 4 static assert in the fallback.
+  - The fallback of SSF_OPTIMIZER_BARRIER for compilers other than GCC/clang/MSVC is a no-op.
+  - docs/ssfport.md:37 says "volatile alone is not enough on MSVC", yet SSFCryptSecureZero
+    relies on volatile stores alone. Reconcile (see HASH-01).
+
+HASH-09  Info  completeness  [reading]
+  One-shots SSFSHA2_32, SSFSHA2_64, SSFSHA3, SSFSHA3Shake trap on msg == NULL with length 0;
+  SSFSHA1 and every Update accept (NULL, 0). SSFHKDFExtract traps on ikm == NULL with
+  length 0. Documented, but a runtime-empty buffer passed as (NULL, 0) traps.
+  Fix:    use (msg != NULL) || (msgLen == 0) uniformly.
+
+HASH-10  Info  API hazard  [reading]
+  Where:  ssfport.h:623; _crypto/ssfmlkem.c:926; _crypto/ssfmldsa.c:1053
+  SSFPortGetEntropy takes a uint16_t length; two wrappers cast size_t to uint16_t with no
+  range check. Current callers pass small constants.
+  Fix:    SSF_REQUIRE(len <= UINT16_MAX) in the wrappers.
+
+HASH-11  Info  portability  [reading]
+  ssfport.h:479-489: a compiler without __BYTE_ORDER__ is assumed little-endian with no
+  #error. No crypto impact: _crypto uses the shift-based SSF_GET/PUT helpers only.
+
+HASH-12  Info  completeness (unit-test gaps; by grep and partial reading)
+  - SHA-1 and SHA-2 have no CAVP ShortMsg/LongMsg/Monte sets (SHA-3 has them); the random
+    cross-check needs OpenSSL, so cross and big-endian targets run static KATs only.
+  - HKDF: no trap tests for prkLen < HashLen or NULL prk/okm/ikm.
+  - PRNG: no test that DeInit zeroes the context.
+  - No LTO or unity-build configuration (HASH-01).
+
+HASH-13  Info  docs
+  - _crypto/ssfusexport.h:35-58 omits ssfmldsa, ssfslhdsa, ssflms, ssfcms, ssffe25519 and
+    has the typo "ssfed25519.c/hh" (line 47).
+  - SSFHMAC, SSFHKDF, SSFHKDFExtract, SSFHKDFExpand return bool but can only return true;
+    ssfhkdf.c:165-169 is dead.
+  - ssf.h has SSF_PUTU64LE but no SSF_GETU64LE (ssfsha3.c:376-379 hand-rolls it).
+  - ssfport.h:535-565 mutex macros are bare { } blocks and SSF_MUTEX_INIT never destroys
+    its pthread_mutexattr_t. No _crypto file uses them.
+
+Checked and found sound (hashes and foundations)
+  SHA-1/SHA-2: constants, schedule, padding incl. the two-block case, length counters
+    (SHA-512 128-bit carry; overflow traps), truncations for 224, 512/224, 512/256, 384,
+    buffer index bounds, lifecycle, 16-bit int safety.
+  SHA-3/SHAKE: RC/rho/pi tables, both round forms, absorb and squeeze state machine, padding
+    and domain bytes, rates, multi-call squeeze, absorb-after-squeeze traps, endian-neutral.
+  HMAC: RFC 2104 construction, long-key hashing, SHA-3 block sizes, wipes, > 4 GiB chunking.
+  HKDF: empty-salt handling, T(i) chaining, N <= 255, wipes on every iteration.
+  PRNG: construction as in HASH-06; option range checks; wipes; host-independent output.
+  ssfcrypt: CTMemEq full scan with volatile accumulator; CT predicates; CT multiply
+    arithmetic; SecureZero index arithmetic for every alignment and length.
+  Port: the default SSFPortGetEntropy is not a stub (BCryptGenRandom / unbuffered
+    /dev/urandom) and fails closed; every in-tree caller checks its return; SSF_ASSERT and
+    SSF_REQUIRE are always compiled in; option precedence is user, profile, module default.
+  Not checked: non-GCC compilers; 8/16-bit and big-endian execution; emitted-code wipes.
+
+==========================================================================================
+PART 4. LATTICE POST-QUANTUM: ssfmlkem (FIPS 203), ssfmldsa (FIPS 204)
+==========================================================================================
+No functional, memory-safety or FIPS-conformance defect. No input (key, ciphertext,
+signature) reaches an assert. One toolchain-dependent side channel in ML-DSA.
+Differential test against OpenSSL as a black box, all six parameter sets, under ASan/UBSan:
+  - ML-KEM: 60 seeds per set; ek and dk byte-identical from the seed; Decaps equal on valid,
+    bit-flipped and random ciphertexts (implicit-rejection values match); every FIPS 203 7.2
+    and 7.3 input check refuses.
+  - ML-DSA: 40 keys per set; pk, sk and deterministic signatures byte-identical; hedged
+    signatures verify; 16000 mutated signatures per set weighted to the hint block give the
+    same verdict, none accepted.
+  - Exhaustive: ML-KEM DivQ for every x < 2^24, Compress/Decompress for d 1..11, both zeta
+    tables; ML-DSA Decompose, UseHint and Power2Round for every r in [0, q) and both gamma2.
+
+DSA-01  Medium  security (timing side channel, toolchain-dependent)  [experiment] [recheck]
+  Where:  _crypto/ssfmldsa.c:249-257 (Freeze), 263-266 (Centre), 370-372 (Decompose), 414
+          (MakeHint); claim at docs/_crypto/ssfmldsa.md:73-74
+  What:   ML-DSA's masked selects are plain arithmetic-shift idioms with no
+          SSF_CT_VALUE_BARRIER (ssfmldsa.c has none; ssfmlkem.c:149 and :779 use it for the
+          same idiom). clang for Cortex-M0/M0+/M23 turns them back into conditional branches
+          on secret coefficients: signing branches on the sign of w, w - c*s2, c*s1, c*s2,
+          c*t0 and on r0 > gamma2; key generation branches on A*s1 + s2.
+  Result: clang 23, thumbv6m, cortex-m0plus: 20 sign-test branches in the signing function
+          at -Os and 68 at -O2; 2 and 12 in ComputeT. gcc for the same core: none. clang
+          Cortex-M3 and x86-64 (gcc, clang): none. Timing itself was not measured.
+  Doc:    "checked in the compiled code for Cortex-M0+, Cortex-M4 and x86-64" holds for gcc.
+  Fix:    pass the sign masks in Freeze, Centre, Decompose, MakeHint, NormExceeds and hint
+          placement through SSF_CT_VALUE_BARRIER (not target-keyed). Name the compilers in
+          the doc claim.
+
+DSA-02  Low  security/doc  [experiment for instruction use; core behaviour from knowledge]
+  Where:  _crypto/ssfmldsa.c:218-232; _crypto/ssfcrypt.h:146-151; docs/_crypto/ssfmldsa.md:77
+  What:   same root as HASH-04. On Cortex-M3 every Montgomery product in signing (secret
+          operands) compiles to SMULL/UMULL, which terminate early on that core. The doc's
+          caveat does not name Cortex-M3, and the ML-KEM doc lists M3 as fine (true for
+          ML-KEM, which has no long multiply).
+  Fix:    with HASH-04; name Cortex-M3 in ssfmldsa.md.
+
+DSA-03  Low  correctness / API  [reading] [recheck]
+  Where:  _crypto/ssfmldsa.c:994-1002 (SSFMLDSAMuEnd), 928-936, 1655-1664
+  What:   MuEnd returns void and ignores context->inputsOk. After a Begin with a wrong key
+          length or ctxLen > 255 it still emits a mu, and SSFMLDSASignMu then returns true
+          with a signature that verifies nowhere. Fails safe; documented.
+  Fix:    return bool; zero muOut and return false when inputsOk is 0.
+
+DSA-04  Info  security hygiene  [reading]
+  Where:  _crypto/ssfmldsa.c:1366, 1387, 1422/1452
+  What:   sigOut is the scratch area for every rejected attempt, so c~ and z of rejected
+          candidates are in caller memory during the call (always overwritten or zeroed
+          before return). Matters only if sigOut is observable during the call.
+  Fix:    one doc sentence: sigOut must be private memory until the call returns.
+
+DSA-05  Info  build hygiene  [reading]
+  Instance of HASH-03: with the unit-test flags at default 1, _ssfmldsaUTAttempts /
+  _ssfmldsaUTRejects are written on every signature, which contradicts the doc's
+  "Reentrant: no static state", and seams such as _SSFMLDSAUTSignMuRnd are exported.
+
+KEM-01  Info  completeness
+  No ML-KEM fuzz harness in unittest/tools/fuzz/ (ML-DSA has one).
+
+KEM-02  Info  completeness
+  The default options leave ML-KEM-512 and ML-DSA-44 disabled, so the default unit-test
+  build never runs them; only the config-matrix rows do. Both passed the differential test.
+
+KEM-03  Info  API notes (all documented)
+  No FIPS 203 7.1 pairwise-consistency function; Encaps returns false for a bad ek and for
+  entropy failure alike; no HashML-DSA; SignFromSeed only hedged and one-shot; no
+  verify-after-sign fault countermeasure.
+
+Checked and found sound (lattice)
+  ML-KEM: G/H/J usage and PRF counters; NTT, invNTT, base multiply; FO transform with K-bar
+    always computed, OR-accumulated ciphertext compare and barriered select; no "/" or "%"
+    on a secret (no division instruction or libgcc helper in the object on M0/M3/M4); message
+    encode/decode branch-free; all scratch sizes; one workspace wiped on every return path;
+    entropy failure fails closed.
+  ML-DSA: KeyGen_internal; mu and ctx <= 255 in every entry form; rho'' and hedging;
+    ExpandMask widths; rejection bounds; hint clamp; verify strictness (hint ordering,
+    counts, zero padding, z norm, c~ length); streaming lifecycle; wipes on all paths;
+    reduction bounds with no signed overflow; verify-only build contains no private code;
+    frame sizes agree with the documented stack tables.
+  Not checked: 16-bit int and big-endian execution; cycle-level timing; compilers other than
+    gcc and clang.
+
+==========================================================================================
+PART 5. RSA AND KEY CODECS: ssfrsa, ssfpkey, ssfpem, ssfbase64, ssfbase64url, ssfhex
+==========================================================================================
+No forgery, memory-safety or key-leak bug in the core RSA paths. One reachable assert on
+key-file content. Experiments: Python integers and the openssl CLI as oracles; 3000 key and
+6000 signature mutations against verify (no assert, no false accept); about 110 structured
+hostile private keys plus 1500 mutations against sign; 30000 mutations per seed over EC and
+Ed25519 DER, 20000 per PEM seed, 3000-4000 per RSA seed against ssfpkey.
+
+KEY-01  Medium  security/correctness  [experiment] [recheck]
+  Where:  _codec/ssfpkey.c:201 (via 425, 497, 550) -> _crypto/ssfrsa.c:1041
+  What:   an RSA key with a zero-length body reaches SSFRSAPrivKeyIsValid(der, 0), which
+          traps on SSF_REQUIRE(privKeyDerLen > 0u). Key-file content trips an assert.
+  Scenario A: SSFPKeyDecodePEM on
+          "-----BEGIN RSA PRIVATE KEY-----\n-----END RSA PRIVATE KEY-----\n".
+  Scenario B: SSFPKeyDecodeDER/PEM on PKCS#8 SEQ{INT 0, SEQ{rsaEncryption, NULL},
+          OCTET STRING ""}.
+  Result: both print "SSF Assertion: .../ssfrsa.c:1041". Empty "PRIVATE KEY" and
+          "EC PRIVATE KEY" bodies return false correctly.
+  Fix:    return false in _SSFPKeyDecodePKCS1 when derLen == 0, and fix RSA-03.
+
+RSA-01  Medium  security (documented design; fail-open API)  [experiment] [recheck]
+  Where:  _crypto/ssfrsa.c:1661-1697, 1861-1892, 370-437
+  What:   SSFRSAVerifyPKCS1 / SSFRSAVerifyPSS apply no key policy. The decoder checks only
+          n odd, n width up to the maximum, e <= 256 bits.
+  Result: (n, e = 1) with sig = the EM encoding itself verifies TRUE. Correctly signed
+          512-, 768-, 1024- and 1536-bit keys verify TRUE although SSFRSAPubKeyIsValid
+          rejects them. SSF_RSA_CONFIG_ENABLE_* does not restrict verify.
+  In place: ssfrsa.md says verify "checks structure and e < 2^256 only ... Check keys
+          yourself"; ssfx509 applies _SSFX509RSAKeyPolicyOK before both verify calls
+          (ssfx509.c:4012, 4079). Any other caller that takes a public key from a peer or
+          file and calls verify directly accepts e = 1 or a factorable modulus.
+  Fix:    have verify run _SSFRSAValidatePubFields (at least e odd >= 3 and n at an enabled
+          size); if lax parsing is wanted give it a separately named entry point.
+
+RSA-02  Low  security/completeness  [experiment]
+  Where:  _crypto/ssfrsa.c:1599-1656, 1743-1853, 557-657
+  What:   signing applies no key policy either: consistent 512- to 1536-bit keys sign; a key
+          with e = 1, dp = dq = 1 "signs" by returning EM (verify-after-sign is vacuous for
+          e = 1); d is never looked at. The doc says sign returns false "for a bad key".
+  Fix:    cheap checks in sign (enabled size, e odd >= 65537), or state that
+          SSFRSAPrivKeyIsValid is required before sign.
+
+RSA-03  Low  correctness/docs  [experiment] [recheck]
+  Where:  _crypto/ssfrsa.c:1010, 1041, 1618, 1673, 1769, 1917
+  What:   every key-consuming API traps on a zero-length DER. The doc Notes say "Untrusted
+          keys are safe to pass: malformed or hostile DER makes every function return false,
+          never trap". A length that comes from parsing is runtime data (root of KEY-01).
+  Fix:    return false for length 0.
+  See also X509 part for whether an empty SPKI reaches the same REQUIRE at ssfx509.c:3327.
+
+KEY-02  Low  correctness (malleability)  [experiment] [recheck]
+  Where:  _codec/ssfbase64.c:221-236
+  What:   SSFBase64Decode accepts '=' padding in interior groups: the loop decodes each quad
+          independently and does not stop after a short block.
+  Result: "QQ==QUJD" decodes to 41 41 42 43; "QUI=QUJD" decodes to 5 bytes. Contradicts
+          ssfbase64.md ("rejects non-canonical encodings") and RFC 4648. ssfpem and
+          ssfbase64url are not affected; direct callers are ssfjson.c:766, ssfubjson.c:758.
+  Fix:    after a block yields fewer than 3 bytes require it to be the last block.
+
+RSA-04  Low  correctness  [experiment] [recheck]
+  Where:  _crypto/ssfrsa.h:105
+  What:   SSF_RSA_MAX_PUB_KEY_DER_SIZE (key bytes + 40 = 552 at 4096) is smaller than the
+          largest key the module accepts: a 4096-bit n with a 256-bit e is 556 bytes, and
+          SSFRSAPubKeyIsValid returns TRUE for it. The constant also sizes the TLS
+          handshake scratch (_net/ssftlsc.c:77). Impact on ssftlsc not examined.
+  Fix:    key bytes + 44 or more, or cap e at 4 or 8 bytes.
+
+RSA-05  Low  security (side channel)  [reading] [recheck]
+  Where:  _crypto/ssfrsa.c:1355-1368 (also 897, 1145)
+  What:   key generation runs variable-time code on the secret primes: SSFBNGcd on p-1, q-1
+          (branchy binary GCD), SSFBNDivMod for the lcm, SSFBNCmp on p, q. The neighbouring
+          steps were made constant time on purpose, so the lcm step is the outlier.
+  Fix:    a constant-time gcd/lcm (the safegcd machinery exists), or document key generation
+          as not side-channel hardened.
+  Also:   if (SSFBNIsOne(&g)) at :1359 is dead: p-1 and q-1 are both even, so g >= 2.
+
+RSA-06  Low  completeness (missing option guard)  [reading] [recheck]
+  Where:  _opt/ssfrsa_opt.h:35-37
+  What:   SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS has no compile-time lower bound; 0 leaves only
+          the base-2 pretest. The default of 5 plus base 2 meets FIPS 186-5.
+  Fix:    #error below 5 (4 when 2048 is disabled).
+
+RSA-07  Info  security hygiene  [reading]
+  Public helpers SSFRSAFipsPrimeDistanceOK and SSFRSAFipsECoprimeOK (:886-909, :931-961) do
+  not zeroize locals that hold |p-q|, p-1, q-1. Inside SSFRSAKeyGen the trailing stack scrub
+  covers them; external callers get no wipe.
+
+RSA-08  Info  correctness
+  ssfrsa.c:908, 923: both FIPS bounds are implemented as >= where FIPS and the docs say >.
+  Only the exact power of two differs.
+
+RSA-09  Info  completeness (FIPS 186-5)
+  Headers and docs cite FIPS 186-4 (withdrawn). Generation conforms to 186-5 A.1.3 in
+  substance. Deviations: no pairwise consistency test after generation; candidate budget is
+  50000 per prime instead of 5*nlen / 10*nlen; a failed check regenerates both primes;
+  SSFRSAPrivKeyIsValid does no primality or |p-q| test.
+
+RSA-10  Info  completeness
+  PSS sign salt is fixed at hLen; verify traps on saltLen > hLen (x509 pre-checks at :4070)
+  and has no auto-detect, so signatures with a salt longer than the hash cannot be verified.
+  No OAEP / PKCS#1 v1.5 encryption (consistent with the docs); no SHA-1, SHA-224 or SHA-3
+  DigestInfos; no id-RSASSA-PSS keys.
+
+RSA-11  Info  correctness  [experiment]
+  ssfrsa.c:617-629: a private key is refused unless p's limb count is ceil(nLimbs/2) and q
+  fits it. A valid 2049-bit key with a 1009-bit p is refused. Undocumented.
+
+RSA-12  Info  correctness
+  ssfrsa.c:393, 584: cursor.bufLen = (uint32_t)derLen truncates for derLen > 4 GiB on 64-bit
+  hosts; ssfpkey guards this, ssfrsa does not.
+
+RSA-13  Info  docs
+  The dependency list names ssfprng for the PSS salt (it comes from SSFPortGetEntropy,
+  :1796) and ssfcrypt for a constant-time compare (used for SecureZero and CTLt).
+  "privKeyDer must not overlap sigOut" has no REQUIRE.
+
+KEY-03  Info  hygiene
+  ssfbase64.c: SSFBase64Decode returns false before writing *binLenOut when the length is
+  not a multiple of 4, and on a mid-stream failure leaves decoded bytes in binOut. The
+  base64url and PEM wrappers wipe; direct callers do not get a wipe.
+
+KEY-04  Info  side channel
+  ssfhex.c:42, 63-77 branch on each nibble or character class. No constant-time claim is
+  made. base64, base64url and PEM are mask-based with no table lookup.
+
+KEY-05  Info  correctness  [experiment]
+  ssfpkey.c:170-171: a short SEC 1 scalar is left-padded (documented), so a 32-byte scalar
+  under a P-384 OID with no public key is accepted as a P-384 key.
+
+KEY-06  Info  correctness  [experiment]
+  ssfpem.c:139-167: the decoder is laxer than strict RFC 7468 (body may start on the BEGIN
+  line, whitespace anywhere). Documented. Encrypted PEM is refused.
+
+KEY-07  Info  robustness
+  ssfpkey.c:805: SSF_ASSERT(SSFASN1EncBitString(...&bitLen)) has a required side effect
+  inside an assert (see USE-09).
+
+KEY-08  Info  completeness (tests)
+  No CAVP/ACVP SigVer, SigGen or KeyGen vectors for RSA (Wycheproof verify vectors are
+  present). No test pins verify behaviour for e = 1 or sub-2048 keys (RSA-01), an empty RSA
+  PEM body (KEY-01), or interior base64 padding (KEY-02).
+
+Checked and found sound (RSA and codecs)
+  PKCS#1 v1.5 verify: full encode-then-compare; sigLen == modulus length; s < n; PS >= 8;
+    every classic forgery shape rejected.
+  PSS verify: leading bits, 0xBC, PS zeros, 0x01, exact salt length, MGF1; emBits for odd
+    sizes; interoperates with openssl both ways.
+  Signing: CRT with base and exponent blinding; verify-after-sign before any output; output
+    equals Python pow() and verifies in openssl; entropy failure returns false; secrets
+    wiped; hostile private keys return false with no trap (except RSA-02 and RSA-03).
+  Key decode/encode: strict DER; widths capped before buffer use; encoders byte-identical
+    to openssl. SSFRSAPrivKeyIsValid checks n = p*q, the CRT relations and e policy.
+  Key generation: 2048 and 3072 keys verified against Python and "openssl rsa -check".
+  ssfpkey: PKCS#8 v1/v2, SEC 1 and Ed25519 rules; public key compared to the derived key;
+    encrypted and unsupported types refused; outputs wiped on failure; encoders
+    byte-identical to openssl.
+  ssfpem: no out-of-bounds read; exact label match; NUL and bad characters rejected; size
+    macro exact. base64/base64url: mask-based maps, trailing-bit and padding checks, output
+    bounds. ssfhex: bounds and rejection.
+  Not checked: 4096-bit sign/verify/keygen by experiment (2048 and 3072 were); stack-scrub
+    size formulas; ML-DSA keys through ssfpkey.
+
+==========================================================================================
+PART 6. CERTIFICATE LAYER: ssfasn1, ssfx509
+==========================================================================================
+No memory-safety bug, no certificate-reachable assert, no signature or basicConstraints
+bypass. Experiments under ASan/UBSan: 3,000,000 random buffers through every ASN.1 decoder
+on exact-size heap buffers; 3,200,000 mutated or truncated certificates through
+SSFX509Parse; 210,690 crafted leaf/issuer pairs (13 signature algorithms x 11 key algorithms
+x key and signature lengths) all rejected with no assert; single-byte mutation and every
+truncation of openssl-made EC, RSA, RSA-PSS and Ed25519 chains: 0 of about 29,500 accepted.
+
+X509-01  Medium  security  [experiment] [recheck]
+  Where:  _codec/ssfx509.c:4421-4452 (_SSFX509NCDNSMatch), used at 4576-4581; hostname
+          match at 3150-3191
+  What:   an excluded dNSName name constraint is bypassed by a wildcard SAN or a
+          trailing-dot SAN. The excluded-subtree test is a suffix compare of the SAN text;
+          the hostname matcher later expands "*." and matches a SAN ending in ".".
+  Result: intermediate with critical nameConstraints excluded;DNS:internal.example.com.
+          Leaf SAN internal.example.com: rejected (correct). Leaf SAN *.example.com with
+          host internal.example.com: ACCEPT. Leaf SAN "internal.example.com." with host
+          "internal.example.com.": ACCEPT.
+  Doc:    ssfx509.md:164 says a trailing dot "matches nothing"; a trailing-dot host does
+          match a trailing-dot SAN.
+  Fix:    for excluded subtrees treat a wildcard SAN as matching when any expansion of the
+          "*" label could fall in the subtree; strip one trailing dot from SAN and hostname
+          before matching, or reject dNSName SANs ending in "." at parse.
+
+X509-02  Medium  security (design, partly documented)  [experiment] [recheck]
+  Where:  _codec/ssfx509.c:4694-4715 (_SSFX509FindAnchor); CA checks at 4888-4927 cover
+          path[1..] only
+  What:   a trust anchor is never required to be a CA: its basicConstraints cA and keyUsage
+          keyCertSign are not checked. ssfx509.md:137 says "put only CA certificates in the
+          trust store", but :144-145 also says to put a self-signed leaf there to pin it.
+  Result: trust store = self-signed device certificate with critical CA:FALSE and keyUsage
+          digitalSignature. Its key signs a leaf with SAN bank.example.org.
+          SSFX509VerifyChain(host "bank.example.org") returns ACCEPT. One compromised
+          pinned server key becomes a CA for every name.
+  Fix:    when the anchor acts as an issuer (the certificate it anchors is not byte-identical
+          to it) require cA when basicConstraints is present on a v3 anchor, and keyCertSign
+          when keyUsage is present. Keep "leaf == anchor bytes" as the pinning case.
+
+X509-08  Medium  security (policy gap across three modules)  [reading] [recheck]
+  Where:  _codec/ssfx509.c:3314-3366 (called only at 4012, 4079); _net/ssftlsc.c:1985-1996;
+          _crypto/ssfrsa.c:1861 (RSA-01)
+  What:   the X.509 RSA key policy (modulus >= SSF_X509_CONFIG_RSA_MIN_BITS, e odd >= 3) is
+          applied to keys that verify a certificate signature: issuers. The leaf's own RSA
+          key is never policy-checked. ssftlsc verifies CertificateVerify by calling
+          SSFRSAVerifyPSS directly, and that function has no key policy (RSA-01). Nothing in
+          ssftlsc.c references the policy.
+  Scenario: a server leaf with a 512- or 1024-bit RSA key, issued under a trusted CA, is
+          accepted in TLS. ssfx509.md:135-136 claims the policy holds "for every
+          certificate, chain and CMS verification".
+  Fix:    apply _SSFX509RSAKeyPolicyOK to the leaf key in VerifyChainEx (closes it for every
+          consumer), or fix RSA-01.
+
+X509-03  Low  correctness / hardening  [reading] [recheck]
+  Where:  _codec/ssfx509.c:1341-1346, 3001-3006; consumer _net/ssftlsc.c:800-807
+  What:   SSFX509IsKeyP256 / IsKeyP384 test only the curve parameter OID, not that the
+          algorithm is id-ecPublicKey. _SSFX509ParseSPKI (1046-1050) stores any OID-typed
+          parameter as the curve whatever the algorithm is, so a leaf with id-ecDH (or an
+          unknown algorithm) and parameter prime256v1 is classified by TLS as a P-256
+          signing key. The chain verifier itself checks id-ecPublicKey (:3872).
+  Fix:    require pubKeyAlgOidRaw == id-ecPublicKey in both, or populate ecCurveOidRaw only
+          for id-ecPublicKey.
+
+X509-04  Low  correctness (strictness)  [reading]
+  Where:  _codec/ssfx509.c:1042-1072
+  What:   SubjectPublicKeyInfo algorithm parameters are parsed and discarded for every key
+          type. rsaEncryption keys are accepted with absent or arbitrary parameters; for
+          id-RSASSA-PSS keys the hash / MGF / minimum-salt restrictions in the key are not
+          enforced against the signature parameters; Ed25519, HSS, ML-DSA and SLH-DSA keys
+          with spurious parameters are accepted (documented for those four only).
+  Fix:    keep the raw parameter TLV in the key struct and check it in _SSFX509VerifySigKey.
+
+X509-05  Low  security (latent, non-default configuration)  [reading] [recheck]
+  Where:  _codec/ssfx509.c:4918, 4933
+  What:   the pathLenConstraint comparisons cast the CA count to int8_t.
+          SSF_X509_CONFIG_MAX_CHAIN_DEPTH is allowed up to 255; from 128 the cast is negative
+          and the constraint never fails. Unreachable at the default depth of 6.
+  Fix:    compare unsigned after the >= 0 test, or cap the depth at 127 in the #error.
+
+X509-06  Low  completeness (missing option guards)  [reading]
+  Where:  _codec/ssfx509.c:46-51; uint8_t counters at ssfx509.h:141, 156, 167, 169
+  What:   no compile-time bounds on SSF_X509_CONFIG_MAX_EXTENSIONS, MAX_SAN_ENTRIES,
+          MAX_NAME_CONSTRAINTS. Above 255 the "table full" tests never fire, the uint8_t
+          count wraps and earlier entries are overwritten (no out-of-bounds write): an
+          unknown critical extension listed first is forgotten, a SAN escapes name
+          constraints. A limit of 0 gives zero-length arrays.
+  Fix:    #error unless 1 <= each <= 255.
+
+X509-07  Low  security policy (documented)  [reading]
+  Where:  _codec/ssfx509.c:4976-4987; ssfx509.md:916
+  What:   server-auth leaf keyUsage is not checked. A server leaf with keyUsage
+          keyEncipherment only, or keyCertSign only, is accepted for a TLS 1.3
+          CertificateVerify (RFC 8446 4.4.2.2 requires digitalSignature when keyUsage is
+          present).
+  Fix:    require digitalSignature in the SERVER_AUTH purposes when keyUsage is present.
+
+X509-09  Info  correctness (leniency inside the signed TBS)  [reading]
+  Accepted by SSFX509Parse although not DER / RFC 5280: unique IDs in v1 certificates,
+  repeated, or in either order; explicit BOOLEAN FALSE for critical and cA; empty Extensions,
+  SAN or RDN SET; keyUsage with no bits; pathLenConstraint without cA; UTCTime versus
+  GeneralizedTime not chosen by year; notBefore > notAfter. A recognized extension with a
+  wrong-typed body is accepted with fail-closed defaults (documented), so a critical SAN /
+  AKID / SKID with a garbage body counts as understood.
+
+X509-10  Info  API hazards  [reading]
+  - SSFX509VerifyCertSignature alone checks signature math only (no algorithm agreement,
+    version, validity or CA flags).
+  - SSFX509VerifyChainEx with nowUnixSecOpt == NULL skips all validity checks, the anchor's
+    included (explicit opt-in).
+  - With CODE_SIGNING a non-NULL hostname is silently ignored.
+  - SSFX509Name_t drops the string tag: a BMPString CN is indistinguishable from UTF-8.
+  - SSFX509MatchIPAddress and SSFX509CheckSKIDAKID sit under a "Unit test" banner in
+    ssfx509.h:428-435 but are always public.
+
+X509-11  Info  robustness (documented)
+  Path building is greedy with no backtracking (fails closed); an anchor that matches by
+  name but fails signature or validity is reported UNKNOWN_CA; more than 8 SANs or 16
+  extensions fails the parse, which rejects many public-web leaf certificates at the default
+  limits; at MAX_CHAIN_DEPTH 255 the candidate search is a CPU lever.
+
+X509-12  Low  completeness (certificate generator)  [reading]
+  Names are always re-encoded from strings as UTF8String in fixed attribute order, so a
+  certificate generated under an existing CA whose subject uses another string type or order
+  will not chain (the verifier compares names byte for byte). RSA SubjectPublicKeyInfo is
+  emitted without the NULL parameter (:2111-2116; RFC 3279 2.3.1 requires it). Validity is
+  UTCTime only (documented; fails from 2050). SAN is never critical even with an empty
+  subject. Extensions requested with version 0 are silently dropped.
+
+ASN-01  Low  correctness  [experiment] [recheck]
+  Where:  _codec/ssfasn1.c:505-520
+  What:   SSFASN1DecGetOIDRaw does not validate OID content: it accepts 06 00, an
+          unterminated last sub-identifier (06 02 2A 86) and a leading 0x80. SSFASN1DecGetOID
+          rejects all three. Every OID in ssfx509 goes through the Raw form. No security
+          impact found (all comparisons are exact-length against constants), but ssfasn1.md
+          says decoders "return false on any non-DER input".
+  Fix:    share the sub-identifier scan between both functions.
+
+ASN-02  Info  correctness and test gap  [reading]
+  SSFASN1DecGetString (:621-653) does not check the PrintableString / IA5String repertoire
+  or UTF-8 well-formedness (documented), and BMP/Universal strings may carry U+0000. The
+  odd-length BMP and non-multiple-of-4 Universal rules have no unit test.
+
+ASN-03  Info  consistency
+  SSFASN1EncBitString asserts zero padding bits only in the write pass (:1208), after the
+  size-only return; SSFASN1EncInt asserts in both passes.
+
+ASN-04  Info  documented
+  UTCTime years 50-69 and any pre-1970 GeneralizedTime fail to decode (ssfdtime floor), so a
+  certificate with a pre-1970 notBefore cannot be parsed.
+
+RFC 5280 section 6 steps not implemented
+  - revocation (CRL/OCSP): absent, documented;
+  - name chaining by 7.1 normalized comparison: byte compare instead (stricter, documented);
+  - name constraints on directoryName, rfc822Name, URI, otherName, IPv6: not evaluated; a
+    subordinate carrying one is rejected (stricter); self-issued exemption not applied;
+  - all policy processing (certificatePolicies, policyMappings, policyConstraints,
+    inhibitAnyPolicy): critical instances are rejected as unknown-critical;
+  - self-issued certificates are counted against pathLen (stricter);
+  - trust-anchor cA / keyUsage / critical extensions not examined (X509-02);
+  - EKU chaining through intermediates not enforced (documented).
+
+X509-13  Info  completeness (tests; by grep)
+  Not present in ssfx509_ut.c / ssfasn1_ut.c: wildcard SAN versus excluded subtree;
+  trailing-dot names versus name constraints; non-CA trust anchor signing a leaf; SPKI with
+  id-ecDH plus a curve; RSA / RSA-PSS key parameters; BMP/Universal length rules; a mutation
+  or truncation loop over a valid chain; chain depth near the int8_t limit.
+
+Checked and found sound (certificate layer)
+  ASN.1: length decoding (long form up to 4 octets, minimality, indefinite rejected, no
+    overflow in the remaining-length test); tags; BOOLEAN 00/FF; INTEGER minimality and
+    sign; BIT STRING unused bits and padding; DecGetOID overflow guard; time formats and
+    ranges; nextOut written only on success; encoder size guards; no recursion.
+  Parse: trailing data rejected at every level; version rules; serial 1..20 octets;
+    duplicate extensions; over-limit counts fail the parse; NUL or empty dNSName never
+    retained; tbsRaw is the received bytes.
+  Signature: scheme from the signed TBS AlgorithmIdentifier; key algorithm must fit the
+    scheme; PSS parameters fully parsed (SHA-2 only, same MGF hash, saltLen <= hLen); no
+    MD5 or SHA-1 path; empty key rejected before any verifier (so the REQUIRE at
+    ssfx509.c:3327 is not reachable from a certificate); PQ sizes checked before the call.
+  Chain: non-CA intermediate, missing keyCertSign, pathLen, unknown critical extension, EKU,
+    expiry, wrong anchor and name-constraint violations each give their own error code;
+    TBS and outer algorithm compared; every issuer verified by key; validity checked for
+    every certificate; time 0 fails closed.
+  Hostname: no CN fallback; case-insensitive; wildcard only as the whole leftmost label and
+    one label deep; IPv4 literal hosts match only iPAddress SANs; a chain can be validated
+    without a name only through the explicit ANY_NAME / CODE_SIGNING purposes.
+  Not checked: valid PQ chains end to end (ML-DSA-87 and SLH-DSA certificates exceed
+    SSF_X509_CONFIG_MAX_CERT_SIZE); v1/v2 certificates in a chain by experiment; X509-05 and
+    X509-06 by experiment.
+
+==========================================================================================
+PART 7. TLS 1.3: ssftls, ssftlsc
+==========================================================================================
+No Critical or High finding. The handshake state machine, key schedule and record layer are
+strict and match RFC 8446 on every point checked.
+
+TLS-01  Medium  security (denial of service)  [experiment] [recheck]
+  Where:  _net/ssftlsc.c:629-631 (_SSFTLSCRecvHandshakeOnce)
+  What:   plaintext change_cipher_spec records are dropped with continue inside a for (;;),
+          with no count limit and no return to the caller. While the transport has bytes,
+          pollOpen() does not return.
+  Scenario: the peer, or an on-path attacker before any authentication, answers the
+          ClientHello with an endless stream of 14 03 03 00 01 01. The caller's connect
+          timeout (the handshake has no timer of its own) is never evaluated; a superloop or
+          watchdog starves.
+  Result: a fake transport fed 5,000,000 CCS records and pollOpen() had not returned.
+  Fix:    count CCS records per handshake and fail with unexpected_message after a small
+          number, and return WANT_READ after N records per pollOpen() call
+          (_SSFTLSCRecv already bounds non-application records at 4 per call).
+
+TLS-02  Low  security (peer-reachable assert)  [experiment in two parts] [recheck]
+  Where:  _net/ssftlsc.c:3347-3368 (_SSFTLSCSaveLeafKey), 1982-1997 -> _crypto/ssfrsa.c:1917
+  What:   a leaf with rsaEncryption and an empty subjectPublicKey BIT STRING parses
+          (pubKeyLen 0). ssftlsc stores length 0 with key type RSA, accepts an rsa_pss_rsae
+          scheme, and calls SSFRSAVerifyPSS(key, 0, ...), which asserts (RSA-03).
+  Reach:  with trust anchors the chain is verified first, so the certificate must be issued
+          under a trusted anchor. In unauthenticated mode (opt-in) any peer can do it.
+  Fix:    reject a zero-length leaf key in _SSFTLSCSaveLeafKey; fix RSA-03.
+
+TLS-03  Low  correctness (wrong alert)  [reading] [recheck]
+  Where:  _crypto/ssftls.c:568; _net/ssftlsc.c:496-500
+  What:   a record that authenticates but whose plaintext is all zero makes
+          SSFTLSRecordDecrypt return false, and the caller maps every false to
+          bad_record_mac. RFC 8446 5.4 requires unexpected_message. The connection still
+          closes.
+  Fix:    a distinct result so the caller can send unexpected_message.
+
+TLS-04  Low  correctness (extension strictness)  [reading]
+  Where:  _net/ssftlsc.c:2533-2538
+  What:   EncryptedExtensions server_name is accepted whether or not the ClientHello carried
+          SNI (none is sent for an IPv4 literal). RFC 8446 4.2 requires
+          unsupported_extension.
+  Fix:    pass an "SNI sent" flag, as is done for ALPN.
+
+TLS-05  Low  correctness (16-bit size_t)  [reading] [recheck]
+  Where:  _net/ssftlsc.c:590, 3283 (also 2763, 4999)
+  What:   uint24 wire lengths are cast to size_t before the range check. With a 16-bit size_t
+          0x010010 becomes 0x0010, the "too large" check is bypassed and the message is
+          mis-framed. No out-of-bounds access; the handshake then fails closed.
+  Fix:    compare the uint32_t value against the limit before narrowing.
+
+TLS-06  Info  security hygiene  [reading]
+  Where:  _net/ssftlsc.c:2081-2085
+  ClientHello random, legacy_session_id (both public) and the X25519 private key are three
+  consecutive raw draws from SSFPortGetEntropy. If a port's source is a raw TRNG, 64 bytes of
+  its output are published next to each private key. Draw the public values through ssfprng,
+  or document that SSFPortGetEntropy must be CSPRNG quality. #include "ssfprng.h" in
+  ssftlsc.c is unused.
+
+TLS-07  Info  correctness
+  If entropy or key generation fails before the ClientHello, _SSFTLSCFail sends a plaintext
+  internal_error alert as the first bytes on the connection (:4082-4099).
+
+TLS-08  Info  correctness
+  A plaintext close_notify before handshake keys exist sets peerCloseNotify (:526-556), so
+  SSFTLSCIsPeerCloseNotify() is true for a handshake that never completed. No impact today:
+  ssfhttpc consults it only after a connected recv().
+
+TLS-09  Info  RFC strictness, not exploitable
+  ServerHello legacy_version is not checked to be 0x0303 (supported_versions is enforced);
+  a cookie-only HelloRetryRequest is rejected; KeyUpdate(update_requested) is answered only
+  at the next send(); recv() returns WANT_READ after 4 non-application records even when
+  more is buffered.
+
+TLS-10  Info  completeness (absent features)
+  Documented: no PSK, resumption, 0-RTT, IPv6, handshake timer. Absent and not stated in
+  _net/README.md: revocation (no status_request), post-handshake client auth, rsa_pss_pss
+  schemes, Ed448/X448/P-521/FFDHE, record padding on send. RFC 8446 9.1 mandatory items
+  exist only when built: secp256r1 needs the P-256 option and is reached only through a
+  HelloRetryRequest; rsa_pss_rsae_sha256 and rsa_pkcs1_sha256 need the RSA options.
+  TLS_AES_128_CCM_8_SHA256 is in ssftls.c but never offered.
+
+TLS-11  Info  docs and option guards
+  - _crypto/ssftls.h:5 and ssftls.c:5 say "handshake message codec"; there is none.
+  - docs/_net/ssftlsc.md does not exist; ssftlsc is documented in _net/README.md.
+  - ssftlsc.c:993 and :3783 cite wip/mldsa_plan.txt in shipped comments.
+  - SSF_TLSC_CONFIG_MAX_RECV_RECORD accepts 64..16384, but a classical ServerHello is 122
+    bytes and must fit whole, so values below about 127 can never complete a handshake.
+
+TLS-12  Info  completeness (tests; by grep)
+  No test for unbounded CCS records (TLS-01), a leaf with an empty public key reaching the
+  signature step (TLS-02), the alert for an all-zero inner plaintext (TLS-03), server_name
+  when SNI was not sent (TLS-04). No unit-level full handshake found on the SHA-384
+  transcript rebuild or an HRR selecting a SHA-384 suite (the interop matrix covers them).
+
+Checked and found sound (TLS)
+  Key schedule: HKDF-Expand-Label encoding and every label; Early/Handshake/Master secret
+    derivation with correct salt and IKM order; transcript points for every secret and both
+    Finished messages; SHA-384 only for 0x1302; HRR message_hash; exporter; KeyUpdate;
+    every secret wiped on success, failure, close and DeInit; traces hold no key material.
+  Record layer: nonce = IV xor sequence number; refusal at sequence overflow; AAD; size
+    limits and record_size_limit; all receive paths stay inside the buffer; decrypt failure
+    fatal with no plaintext released; CCS only before connected, exact bytes, never inside a
+    fragmented message; plaintext after keys rejected; a record is encrypted once and
+    resumed byte-exact after WANT_WRITE (no nonce reuse).
+  Handshake: strict message order, no path skips Certificate or CertificateVerify, no PSK
+    path; ServerHello and HRR validation (suite and group were offered, one HRR, cookie);
+    X25519 all-zero output and ECDH identity rejected; hybrid concatenation orders; every
+    parser length checked against its enclosing length; CertificateVerify content, scheme
+    offered and matched to the leaf key type and curve, verified with chain[0]'s key;
+    Finished compared in constant time; no trust anchors or no trusted time fails closed
+    unless both a compile-time and a run-time opt-in are set; the SNI sent is the name
+    verified; post-handshake messages restricted to NewSessionTicket and KeyUpdate.
+  RSA-04 cross-check: a leaf key larger than the scratch buffer is rejected as "too large"
+    (:3360), so the undersized constant fails closed.
+  Not checked: the hybrid-group and ML-DSA-in-TLS document references cited in the code;
+    16-bit targets by experiment; TLS-02 end to end through a fake server.
+
+==========================================================================================
+PART 8. ELLIPTIC CURVES: ssfec, ssfecdsa, ssfx25519, ssfed25519, ssffe25519
+==========================================================================================
+One real bug (EC-01, X25519). The P-256/P-384, ECDSA, ECDH and Ed25519 code held up under
+reading and experiment: all six comb tables recomputed from G (0 bad entries); scalar
+multiplication matched Python for edge and random scalars on both curves at comb h 4, 5, 6;
+ECDSA signing byte-identical to an independent RFC 6979 for 16 cases; 40 negative verify and
+ECDH cases per curve gave the expected result with no assert.
+
+EC-01  High  correctness / security  [experiment, reproduced again during the merge]
+  Where:  _crypto/ssfx25519.c:110-134 (_SSFX25519FeMulSmall, used at :256)
+  What:   the multiply-by-121665 step folds the high carry back with one pass and drops that
+          pass's carry-out (the final c2). When low + 38*carry >= 2^256 the result is short
+          by 2^256, that is, off by 38 mod p. SSFFE25519Mul has the second fold; MulSmall
+          does not. About 2^19 values of E out of 2^255 trigger it: never by chance, easily
+          crafted.
+  Scenario 1 (any key): the peer sends u = E/4 mod p for a bad E. SSFX25519ComputeSecret
+          returns true with a secret that differs from RFC 7748.
+          k = 01 02 .. 20,
+          u = 23922252458f86b2d37e4da2714bb1dc8bda870b98bc62f3aae3583b134c854a:
+          RFC 7748 gives 53736633d86293e2..., SSF returns 513307e9bb8049ed...
+          (The RFC 7748 base-point case with the same k matches.)
+  Scenario 2 (key-dependent): u = 64cef51c1e1461e93cee1f0fe3165161b9ff7a3bb92ccf067c2896bf
+          81792409 hits a bad E at the second ladder step only when scalar bit 253 is 0:
+          0 of 40 keys with that bit clear were correct, 40 of 40 with it set. Whether the
+          output is right therefore depends on a secret key bit.
+  Impact: wrong, attacker-triggered, key-dependent shared secrets and RFC 7748
+          non-conformance. Using it to recover a static key needs a way to learn whether
+          the victim's secret was the correct one. With ephemeral keys (ssftlsc) the effect
+          is a handshake the peer can make fail.
+  Fix:    fold the carry-out once more (c2 = 38*c2, second pass) as SSFFE25519Mul does. Add
+          the two u values above as regression vectors.
+  Done:   c5561b2. Second fold added; six boundary vectors in ssfx25519_ut.c (plan
+          wip/ec01_plan.txt). X25519 spot check passes; full suite pending.
+
+EC-02  Low  correctness (latent, public API)  [experiment]
+  Where:  _crypto/ssfec.c:1486-1525 (_SSFECScalarMulVTwNAF), via SSFECScalarMulDualBase
+  What:   the wNAF recoding adds |d| to the scalar copy at curve width and discards the
+          carry. For odd k >= 2^bits - 15 with low 5 bits >= 16 (for example 2^256 - 1) the
+          add wraps to 0 and the result is wrong. SSFECScalarMulDualBase(1, 2^256 - 1, Q)
+          returns a wrong point; SSFECScalarMulDual is correct. Not reachable from
+          SSFECDSAVerify (u2 < n always).
+  Fix:    SSF_REQUIRE(u2 < n) in the wNAF and document it, or give the copy one more limb.
+
+EC-03  Low  completeness (docs)  [experiment] [recheck]
+  Where:  docs/_crypto/ssfecdsa.md:47-48
+  What:   the doc says Verify accepts only strict DER and r, s in [1, n-1], "so signatures
+          are not malleable". (r, n-s) also verifies on both curves: there is no low-S rule.
+  Fix:    say the encoding is not malleable and (r, n-s) is also valid, or add a low-S mode.
+
+EC-04  Low  security (hardening inconsistency)  [reading] [recheck]
+  Where:  _crypto/ssfec.c:1015 (SSFECScalarMul, the ECDH secret-scalar path)
+  What:   the window select mask is built with a plain C equality on the secret window
+          value: sel = (SSFBNLimb_t)((uint32_t)i == w). The comb select (:1161-1167) uses
+          SSFCryptCTEq plus SSF_CT_VALUE_BARRIER for this purpose. A compiler may turn == on
+          a secret into a branch (compare DSA-01). Generated code was not inspected.
+  Fix:    SSFCryptCTEq(i, w) and a value barrier.
+
+EC-05  Low  security (residue)  [reading] [recheck]
+  Where:  _crypto/ssfed25519.c:821-845 (SSFEd25519PubKeyFromSeed, also via KeyGen), :491-510
+  What:   the constant-time scalar multiply leaves partial multiples of the secret scalar on
+          the stack. Only Sign calls _SSFEd25519StackScrub() (:908, :920); PubKeyFromSeed and
+          KeyGen wipe only h and a. All three X25519 entry points scrub.
+  Fix:    call the scrub at the end of PubKeyFromSeed, or wipe inside the scalar multiply.
+
+EC-06  Low  completeness (tests)  [recheck]
+  Where:  unittest/_crypto/ssfx25519_ut.c:632-660
+  What:   the 254 Wycheproof X25519 "acceptable" vectors (twist points, non-canonical u, low
+          order) are only counted; their expected shared secrets are never compared. These
+          are the field-arithmetic edge cases. No test targets MulSmall's fold (EC-01).
+  Fix:    for acceptable vectors require "rejected, or accepted with the matching secret".
+  Done:   c5561b2. 223 acceptable vectors accepted with the matching secret, 31 rejected.
+
+EC-07  Info  correctness (latent precondition)  [reading]
+  ssfed25519.c:49-70 (_SSFEd25519FeAdd) and ssfx25519.c:50 (_SSFX25519FeAdd) use a single
+  38*carry fold, the EC-01 pattern. Correct only for a + b < 2^257 - 38. Every current call
+  site satisfies that; ssffe25519.md says inputs "may be any value below 2^256" and nothing
+  asserts the tighter bound. Document the bound or add the second fold.
+
+EC-08  Info  completeness (API contract)  [experiment]
+  ssfec.c:759-795: SSFECPointValidate range-checks the reduced affine values, so unreduced
+  Jacobian input (Gx, Gy, Z = p+1) validates true. Wire input always arrives affine through
+  the strict SSFECPointDecode, so there is no attack path.
+
+EC-09  Info  completeness (option guards)
+  - With SSF_ECDSA_CONFIG_ENABLE_SIGN = 0, _SSFECDSAGenK, _SSFECDSABits2Octets and
+    _SSFECDSAReduceModN are still compiled, and ssfhmac.h / ssfsha1.h are still included.
+  - With both FIXED_BASE options 0, #if _SSF_EC_COMB_H == 4u tests an undefined macro.
+  - ssfec.h declares _SSFECScalarMulVTwNAFForTest under UNIT_TEST even when it is not defined.
+
+EC-10  Info  docs / portability
+  - ssfed25519.c:559 says "SUPERCOP ref10 24-limb signed representation"; the code is a
+    64 x int64 byte-limb reduction. Under the spec-only rule the comment should describe
+    the algorithm, not name another implementation.
+  - ssfed25519.c:593, :607, :616 right-shift negative int64_t values (implementation-
+    defined; arithmetic shift assumed). One line in the porting notes.
+  - ssfecdsa.c:195 has a conversion inside SSF_ASSERT (see USE-09).
+  - ssfec.[ch] and ssfecdsa.c cite FIPS 186-4; current is FIPS 186-5 / SP 800-186.
+  - ssfed25519.md does not say that verification is cofactorless.
+  - No scalar blinding or projective randomization; ECDSA signing is deterministic only;
+    SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN defaults to 0 while Ed25519 always verifies after
+    signing. Documented for ECDSA.
+  - SSFECDSAKeyGen writes privKeyOut before the public key is derived.
+
+Checked and found sound (elliptic curves)
+  ssfec: curve constants; comb tables; proof that the mixed add never sees R = +/-table
+    entry for k < n; double and add formulas with a complete constant-time override cascade;
+    variable-time paths used only with public scalars; SSFECPointDecode (0x04 only, exact
+    length, coordinates < p, on curve); constant-time safegcd inverse in ToAffine.
+  ssfecdsa/ECDH: RFC 6979 exact (SHA-224 digests fall back to the curve hash: documented);
+    k, kInv, d wiped on every path; sign rejects d = 0 and d >= n; verify validates the key,
+    r and s ranges, hash truncation, R = identity, the r + n < p case; strict DER parser
+    bounds; ECDH validates the peer point, rejects the identity; key generation by unbiased
+    rejection sampling.
+  ssffe25519: Mul/Sqr with both folds; Reduce canonical for any input < 2^256; CSwap masked
+    with a barrier; inversion chain.
+  ssfx25519: clamping, bit-255 masking, ladder, all-zero output rejected (OR-accumulated),
+    wipes and stack scrub. Exception: EC-01.
+  ssfed25519: formulas complete; decode rejects y >= p, non-square, x = 0 with sign bit;
+    verify requires S < L and rejects low-order A; a mismatched pubKey passed to Sign makes
+    the mandatory verify-after-sign fail and the signature is wiped (no key-substitution
+    leak); mod-L reduction.
+  Not checked: generated code for constant time; Ed25519 by an independent harness (rests on
+    reading plus the RFC 8032 / Wycheproof unit tests); stack-scrub size adequacy.
+
+==========================================================================================
+PART 9. BIG NUMBERS: ssfbn
+==========================================================================================
+No arithmetic, memory-safety or UB bug. 1,584,503 differential checks against Python integers
+over 12 builds (default 4096 cap; ASan+UBSan; the ARMv6-M kernel forced on x86; ModExp
+window 1/3/5/8; Karatsuba threshold 4 and 16; EC-only, P-256-only, 480-bit and 256-bit
+caps), limb lengths 1 to 64 (to 128 for Montgomery), edge values and documented aliasing.
+Includes 275,804 NIST fast reductions per build (all 65,536 0/FFFFFFFF limb patterns for
+P-256), every inverse against pow(a, -1, m), and RandomBelow uniformity.
+
+BN-01  Medium  security (side channel; bn plus RSA callers)  [reading] [recheck]
+  Where:  _crypto/ssfbn.c:1601-1613 (_SSFBNModShift), 1966-1980 (SSFBNGcd), 2038-2050
+          (SSFBNDivMod); callers _crypto/ssfrsa.c:1355, 1367, 1377-1378, 1080-1091
+  What:   SSFBNMod's even-modulus path is shift-and-subtract with a branch on each step's
+          borrow; SSFBNGcd and SSFBNDivMod are variable-time too. ssfbn.md lists all three
+          as "public data only", but RSA passes secrets to them:
+            :1355       SSFBNGcd(&g, &pm1, &qm1)
+            :1367       SSFBNDivMod(&pm1Div, &rem, &pm1, &g)
+            :1377-1378  SSFBNMod(dpOut, dOut, &pm1), SSFBNMod(dqOut, dOut, &qm1)
+            :1080-1091  the same reductions in SSFRSAPrivKeyIsValid
+  Scenario: one power/EM or branch trace of key generation or of SSFRSAPrivKeyIsValid reads
+          the add-back pattern of _SSFBNModShift, which is the bit string of
+          floor(d / (p-1)). With d = (1 + k*lambda)/e, k < 65537, that gives q to within a
+          few tens of bits, and n factors. Total run time alone leaks only a Hamming weight.
+          No trace was captured. This supersedes and includes RSA-05.
+  Fix:    a fixed-iteration masked reduction for even moduli (the masked subtract exists in
+          _SSFBNModMulCTShift); derive dp/dq without a variable-time division; replace
+          SSFBNGcd(p-1, q-1) with a constant-time gcd.
+
+BN-02  Low  security (zeroization)  [experiment]
+  Where:  _crypto/ssfbn.c:1230-1232, 1714, 1910, 3117-3119, 2808/2914, 4045-4061, 1570-1571,
+          1742-1744, 1932-1933, 1994, 2059-2066
+  What:   locals holding secret-derived values are not wiped: the double-width product in
+          SSFBNModMulNISTPrime (ssfec.c calls it 54 times on secret-dependent coordinates,
+          and ssfec/ssfecdsa have no stack scrub), Karatsuba sums and middle product (RSA
+          uses it on p and q), SSFBNModExp's own Montgomery context (ssfbn.md says it
+          "Builds and wipes" it; there is no wipe), ModShift / ModMulCTShift / Gcd / DivMod
+          work. RSA sign and keygen scrub the stack, which hides this there;
+          SSFRSAPrivKeyIsValid (:1019-1125) does not.
+  Result: a stack probe after return found the 16-limb product (ModMulNISTPrime, ModMul),
+          the modulus copy (ModExp) and aLo+aHi (64-limb Mul).
+  Fix:    wipe these locals, or state which functions leave residue and need a caller scrub;
+          add a scrub to SSFRSAPrivKeyIsValid and the ECDH / ECDSA-sign entry points.
+
+BN-03  Low  correctness / missing validation  [experiment] [recheck]
+  Where:  _crypto/ssfbn.c:4711, 4790-4798, 4880-4905
+  What:   rounds == 0 is accepted: SSFBNIsProbablePrime(n, 0) returns true for every odd
+          n >= 5 (9, 25, 2047 confirmed), and GenPrime with 0 rounds accepts base-2 strong
+          pseudoprimes. Reachable through an RSA option override (RSA-06).
+  Doc:    "Use >= 5" suits random candidates; for attacker-chosen n say 40-64 rounds.
+  Fix:    SSF_REQUIRE(rounds >= 1u); static check on the RSA option.
+
+BN-04  Low  completeness (contract stricter than the algorithm)  [experiment] [recheck]
+  Where:  _crypto/ssfbn.c:1849, 1892
+  What:   SSFBNModMulCTOdd and the odd branch of SSFBNModMulCT require
+          2*len <= SSF_BN_MAX_LIMBS although they never form a 2N-limb product. ModInvCT,
+          ModInv, ModInvOdd and ModInvExt (odd m) call ModMulCTOdd, so they trap for any
+          modulus wider than MAX_LIMBS/2 although documented up to SSF_BN_MAX_MOD_LIMBS.
+          Hits ssfbn.md's own override example (MAX_BITS 1024, MAX_MOD_LIMBS 32). Not
+          reachable in the default derived configurations.
+  Fix:    require only m->len <= SSF_BN_MAX_MOD_LIMBS on the odd paths.
+
+BN-05  Low  completeness  [experiment] [recheck]
+  Where:  _crypto/ssfbn.h:83-87
+  What:   SSF_BN_SMALL_MAX_LIMBS is min(12, SSF_BN_MAX_LIMBS), not min(12, MAX_MOD_LIMBS).
+          In a P-256-only build it is 12 while Montgomery init traps above 8
+          (ssfbn.c:3480), and the frames are sized 12 limbs where 8 would do.
+  Fix:    derive it from SSF_BN_MAX_MOD_LIMBS.
+
+BN-06  Info  docs versus code
+  a) SSFBNModExp "Builds and wipes its own Montgomery context": no wipe (BN-02).
+  b) SSFBNModInv / ModInvExt parameter tables say rOut must not alias a or m; the prose says
+     it may, and aliasing works.
+  c) Timing table: IsProbablePrime and GenPrime are listed "public data only" although
+     GenPrime handles secret primes and is deliberately constant time for accepted
+     candidates; ShiftLeft1 / ShiftRight1 are listed variable-time but are branch-free and
+     used on secrets.
+  d) Missing from the timing table: CmpUint32, AddUint32, SubUint32, MulUint32, Random,
+     RandomBelow, FromBytes / ToBytes, Copy, GetBit.
+  e) ssfbn.c:603 says SSFBNCmpUint32 is constant time; it branches (:615-629).
+  f) SSFBNMontInit is documented constant time but its path and doubling count depend on
+     the modulus bit length (:3507-3570).
+  g) ssfbn.c:1102, 1310, 3123 cite wip/dbc_hot_audit.txt.
+  h) SSFBNRandom fills limb storage as a byte stream (:4453-4466), so seeded key generation
+     differs by host endianness; ssfbn.md does not say so.
+
+BN-07  Info  correctness (truncating redundant checks)
+  ssfbn.c:1729, 1849, 1892, 1920, 2107 compute length sums in uint16_t, which wrap for
+  len >= 32768. Each is backed by a correct 32-bit check further down. Unreachable with
+  library-made descriptors.
+
+BN-08  Info  robustness
+  ssfbn.c:4717-4747: if all 100 Miller-Rabin witness draws are rejected the last
+  out-of-range draw is used with no flag. Probability at most 2^-100, zero for GenPrime
+  candidates.
+
+BN-09  Info  resource use
+  ssfbn.c:1230-1232: Karatsuba buffers are declared at twice what the precondition allows,
+  about 1 KB of extra stack at the 4096 cap.
+
+BN-10  Info  UB hygiene
+  - ssfbn.c:3502 negates through int32_t (safe only because x is odd); 0u - x avoids it.
+  - SSFBNCopy(x, x) is a memcpy with identical source and destination.
+  - ssfbn.c:144, 155 cast away const on the flash NIST primes; passing one as an output
+    writes to read-only data.
+
+Checked and found sound (big numbers)
+  By differential test: Add/Sub and the Uint32 forms, Cmp, shifts incl. CT forms, CondSwap,
+    CondCopy, byte import/export both endians, Mul/Square/Karatsuba, ModAdd/ModSub, Mod (odd
+    and even), ModMul/ModSquare, ModMulCT and its documented trap, Gcd, DivMod, every
+    inverse (result untouched on failure), Montgomery init/convert/mul/square, ModExp,
+    ModExpPub, ModExpHalf, NIST P-256/P-384 reductions, trial division, IsProbablePrime on
+    Carmichael numbers and strong pseudoprimes, GenPrime.
+  By reading: constant time of the raw add/sub/cmp, modular add/sub masks, Montgomery CIOS
+    and SOS, the row kernels, the ModExp table select (all entries read, table wiped), the
+    safegcd inverse (branch-free divsteps, iteration count from the length alone, limb
+    bounds, result checked before output, work arrays wiped), Miller-Rabin on accepted
+    candidates; no shift >= 32, no signed overflow, no out-of-bounds index; no 16-bit int
+    promotion defect. Spot disassembly on x86-64 shows no data-dependent branch in the
+    constant-time helpers.
+  Not checked: compiled-code constant time on real targets; the ARM UMAAL kernel; big-endian
+    and 16-bit execution; the Miller-Rabin s > 64 fallback.
+
+==========================================================================================
+PART 10. HASH-BASED SIGNATURES AND CMS: ssflms, ssfslhdsa, ssfcms
+==========================================================================================
+No out-of-bounds read, UB, wrong acceptance or internal assert reachable from message bytes.
+No LMS or SLH-DSA security or correctness defect. Experiments under ASan/UBSan: 22,606
+LMS/HSS trials over the RFC 8554 and RFC 9858 vectors (truncations, trailing bytes, byte
+mutations, typecode sweeps): 0 accepts; SLH-DSA all twelve sets against the ACVP pure
+vectors plus 468 negative trials: 0 mismatches; 21,430 CMS trials over three openssl-made
+messages through every verify path: 0 asserts; option matrix of 8 combinations compiles
+clean with -Wall -Wextra -pedantic -Wconversion.
+
+CMS-01  Medium  security (availability) / docs  [experiment] [recheck]
+  Where:  _crypto/ssfcms.c:783; docs/_crypto/ssfcms.md:296
+  What:   SSFCMSParse accepts a SignedData with an empty signerInfos SET (the certs-only
+          .p7b form), leaving signersLen == 0. SSFCMSGetDigestAlg then does
+          SSF_REQUIRE(signerIndex < sd->signersLen). The documented flow,
+          "if (SSFCMSParse(...) && SSFCMSGetDigestAlg(&sd, 0u, &alg))", never checks the
+          count, so a certs-only blob sent as the "signature" asserts.
+  Result: openssl crl2pkcs7 -nocrl output: "parse=1 signers=0 certs=1" then the assertion.
+          The unit test (ssfcms_ut.c:4731) asserts this behaviour, so it is by design;
+          SSFCMSVerifyStreamBegin returns false for the same condition.
+  Fix:    return false from SSFCMSGetDigestAlg when signerIndex >= signersLen, or have Parse
+          reject zero signers; fix the doc example.
+
+X-01  Low  correctness / API consistency  [reading] [recheck]
+  Where:  _crypto/ssflms.c:573-575; _crypto/ssfslhdsa.c:829-834
+  What:   the streaming APIs have opposite contracts after a false Begin, and a false Begin
+          is attacker-triggerable (wrong length or typecode). LMS: the context is live and
+          the caller must call End or DeInit, or the next Begin asserts. SLH-DSA: the
+          context is zero and Update, End or DeInit assert. CMS: either is fine. Both are
+          documented and tested, but a caller who ports one pattern to the other asserts on
+          a malformed signature.
+  Fix:    make SLH-DSA follow LMS/CMS (failed flag, magic set, End returns false).
+
+CMS-02  Low  security (API hazard, documented)  [experiment]
+  Where:  _crypto/ssfcms.c:1251-1263 versus 1308-1321 and 1631
+  What:   with signed attributes present SSFCMSVerifyDigest compares message-digest with
+          the caller's digest only and never looks at an attached eContent. An attacker can
+          insert arbitrary eContent into a valid detached signature; VerifyDigest still
+          returns true, and code that then reads sd.eContent uses unauthenticated bytes.
+          The no-attributes branch does compare, and StreamBegin refuses attached content.
+  Fix:    when eContent is attached and a digest is supplied, return false or digest the
+          eContent and require equality.
+
+CMS-03  Low  correctness (robustness)  [experiment]
+  Where:  _crypto/ssfcms.c:829-841 (_SSFCMSFindSignerCert)
+  What:   the signer certificate is the first embedded certificate matching the SID; if its
+          chain fails no further candidate is tried. Two certificates sharing a key and SKID
+          with the untrusted one first: rejected. OpenSSL behaves the same.
+  Fix:    continue the search, or document.
+
+CMS-04  Low  correctness (RFC 5652 5.1 strictness)  [experiment]
+  Where:  _crypto/ssfcms.c:707-715
+  What:   SignedData.version is only checked to be 1 or 3, not against the content. The
+          field is unsigned; no security impact. The docs' "A mismatch fails the parse" can
+          be read as claiming the check.
+
+CMS-05  Low  correctness (strictness inside signedAttrs)  [experiment]
+  Where:  _crypto/ssfcms.c:472-474, 511
+  What:   trailing elements after the attrValues SET are accepted; the value SET of unknown
+          attributes is not walked (documented); a zero-length OID is accepted for
+          eContentType and content-type and the two compare equal (ASN-01). The attributes
+          are signed, so only the legitimate signer can produce these.
+  Fix:    require the Attribute to be empty after the SET; skip-walk unknown value sets;
+          reject empty OIDs.
+
+CMS-06  Info  correctness (RFC 6211)
+  ssfcms.c:437-451: a CMSAlgorithmProtection carrying both [1] and [2] is accepted; RFC 6211
+  requires exactly one. The unit test asserts acceptance.
+
+CMS-07  Info  completeness (API gap)
+  ssfcms.c:1204-1205: chain validation is fixed to the code-signing purpose. The doc intro
+  advertises S/MIME and PKCS#7, but a signer certificate whose EKU is only emailProtection
+  or timeStamping can never verify.
+
+CMS-08  Info  completeness (fuzzing)
+  No fuzz harness for ssfcms, ssflms, ssfasn1 or ssfx509 parse, although they take fully
+  attacker-controlled input. fuzz_slhdsa and fuzz_mldsa exist.
+
+CMS-09  Info  hygiene
+  ssfcms.c:1405, ssflms.c:547 and :567 cite wip/ audit files and item ids in shipped
+  comments.
+
+LMS-01  Info  consistency
+  ssflms.c:294, 326, 401-403, 497, 616: stack scratch is not wiped (all public verification
+  data), whereas ssfslhdsa wipes every workspace.
+
+SLH-01  Info  completeness
+  The default ACVP subset has 2 must-accept pure vectors per set; the full 672 need
+  SSF_SLHDSA_UT_ACVP_FULL, so cross-target runs exercise few accept paths. HashSLH-DSA is
+  not implemented (documented).
+
+Checked and found sound (hash-based signatures and CMS)
+  LMS/HSS: parameter tables for all 16 LM-OTS and 20 LMS codes; lengths derived and checked
+    before reads; exact key and signature length; typecodes of signature and key must
+    match; q < 2^h; L and Nspk bounds; per-level chain with one family; checksum and coef
+    for w 1/2/4/8; domain separators; node numbering; full root compare; streaming copies
+    the last-level key into the context.
+  SLH-DSA: all twelve parameter rows; ADRS full and compressed; hash instantiations per
+    category; H_msg and digest split incl. the 64-bit tree index guard (no shift by 64);
+    WOTS+, XMSS, FORS, hypertree; lengths before reads; ctx <= 255; streaming absorbs R and
+    the key first and End rechecks them; every path wipes.
+  CMS: DER only, every cursor bounded by its parent, trailing bytes rejected at each level,
+    counts bounded, no recursion; SID rules by SignerInfo version; signedAttrs re-tagged
+    0x31 into a bounded copy, content-type and message-digest required once and checked in
+    constant time against the signer's own digest; without signedAttrs the content must be
+    attached id-data; digest algorithm must be listed; CMSAlgorithmProtection enforced when
+    present; key type must match the signature OID and the digest must agree with it for
+    every algorithm; chain validated before the signer key is used; outputs zeroed on
+    failure; stream checks done in Begin and re-bound at End.
+  Not checked: CMS with RSA, PSS, Ed25519, HSS, ML-DSA or SLH-DSA signers by experiment
+    (ECDSA P-256 only); the digest tables of the ML-DSA and SLH-DSA CMS profiles against
+    their text.
+
+==========================================================================================
+PART 11. CROSS-CUTTING THEMES
+==========================================================================================
+T1  Asserts reachable from runtime data. The library's contract is that untrusted input
+    returns false. Exceptions found: USE-02 (flash), KEY-01 and RSA-03 (empty RSA key),
+    TLS-02 (empty leaf key), CMS-01 (no signers), X-01 (false Begin). A grep-level rule
+    would catch the class: a length or count that came from a parser must not reach an
+    SSF_REQUIRE(x > 0) or an index REQUIRE.
+
+T2  Constant time depends on the compiler, not the target. DSA-01 and EC-04 are masked
+    selects with no value barrier; ML-KEM, the EC comb and ssfbn use the barrier. The CI
+    check of compiled code ran with gcc for most modules; DSA-01 shows clang differs.
+    HASH-04 / DSA-02 / SYM-10: the long multiply is assumed constant time off ARMv6-M.
+
+T3  Variable-time big-number functions on RSA secrets (BN-01, RSA-05): Gcd, DivMod and the
+    even-modulus Mod in key generation and SSFRSAPrivKeyIsValid.
+
+T4  Key policy lives in the caller. RSA verify and sign accept any structurally valid key
+    (RSA-01, RSA-02); ssfx509 applies policy to issuer keys only (X509-08); the TLS leaf key
+    falls between. X509-03 and X509-07 are the same pattern for EC and keyUsage.
+
+T5  Zeroization is thorough at module entry points and thin below them: GHASH and GCM
+    locals (SYM-01, SYM-02), hash working variables (HASH-07), ssfbn temporaries (BN-02),
+    Ed25519 PubKeyFromSeed (EC-05). Modules with an entry-point stack scrub (RSA sign and
+    keygen, X25519, Ed25519 sign) hide it; ECDH, ECDSA sign and SSFRSAPrivKeyIsValid do not
+    scrub.
+
+T6  Unit-test switches default to 1 (HASH-03, SYM-07, DSA-05): writable hook pointers,
+    global counters and exported seams ship unless about 80 macros are overridden.
+
+T7  Shipped sources cite wip/ files (SYM-08, BN-06g, CMS-09, TLS-11) and a few standards
+    citations are stale (FIPS 186-4 in ssfrsa, ssfec, ssfecdsa).
+
+T8  16-bit size_t: SYM-03 (ChaCha20 counter guard), SYM-04 (GCM does not build), TLS-05
+    (uint24 narrowed before the range check).
+
+T9  Side effects inside SSF_ASSERT (USE-09, KEY-07, EC-10): safe while asserts cannot be
+    compiled out.
+
+T10 Test coverage: differential and randomized coverage largely depends on OpenSSL being
+    linked, so cross and big-endian targets run fixed vectors only (HASH-12, BN, SYM-13).
+    No fuzz harness for the DER parsers (CMS-08). No LTO configuration (HASH-01).
+
+==========================================================================================
+PART 12. LIMITS OF THIS AUDIT
+==========================================================================================
+  - All experiments ran on x86-64 little-endian with gcc 16 and clang 23; ARM objects were
+    disassembled for ML-KEM and ML-DSA only. Big-endian, 8/16-bit and 16-bit-int behaviour
+    was judged by reading.
+  - No timing, power or EM measurement was made. Side-channel findings rest on source and,
+    where stated, disassembly.
+  - The full unit-test binary and the interop suites were not run.
+  - Unit-test coverage statements come from grep and partial reading of the *_ut.c files.
+  - Findings marked [reading] without [recheck] were not independently re-read at merge.
+  - Not audited: general protocol logic of ssfmqttc, ssfhttpc, ssfawsprov, ssfsntpc; ssffs
+    index and reclaim logic; ssfjson/ssfubjson use of base64.
+  - Harnesses are in the session scratchpad (subdirectories consumers, sym, hash, bn, ec,
+    rsa, pq, hbs, x509, tls) and are not kept with the repo.

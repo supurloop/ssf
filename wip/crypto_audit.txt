@@ -1270,17 +1270,20 @@ EC-07  Info  correctness (latent precondition)  [reading]
   38*carry fold, the EC-01 pattern. Correct only for a + b < 2^257 - 38. Every current call
   site satisfies that; ssffe25519.md says inputs "may be any value below 2^256" and nothing
   asserts the tighter bound. Document the bound or add the second fold.
+  Done:   744b7af (doc).
 
 EC-08  Info  completeness (API contract)  [experiment]
   ssfec.c:759-795: SSFECPointValidate range-checks the reduced affine values, so unreduced
   Jacobian input (Gx, Gy, Z = p+1) validates true. Wire input always arrives affine through
   the strict SSFECPointDecode, so there is no attack path.
+  Done:   744b7af (doc).
 
 EC-09  Info  completeness (option guards)
   - With SSF_ECDSA_CONFIG_ENABLE_SIGN = 0, _SSFECDSAGenK, _SSFECDSABits2Octets and
     _SSFECDSAReduceModN are still compiled, and ssfhmac.h / ssfsha1.h are still included.
   - With both FIXED_BASE options 0, #if _SSF_EC_COMB_H == 4u tests an undefined macro.
   - ssfec.h declares _SSFECScalarMulVTwNAFForTest under UNIT_TEST even when it is not defined.
+  Done:   744b7af.
 
 EC-10  Info  docs / portability
   - ssfed25519.c:559 says "SUPERCOP ref10 24-limb signed representation"; the code is a
@@ -1295,6 +1298,7 @@ EC-10  Info  docs / portability
     SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN defaults to 0 while Ed25519 always verifies after
     signing. Documented for ECDSA.
   - SSFECDSAKeyGen writes privKeyOut before the public key is derived.
+  Done:   744b7af (FIPS 186-5 citations: C7).
 
 Checked and found sound (elliptic curves)
   ssfec: curve constants; comb tables; proof that the mixed add never sees R = +/-table
@@ -1412,26 +1416,31 @@ BN-06  Info  docs versus code
   g) ssfbn.c:1102, 1310, 3123 cite wip/dbc_hot_audit.txt.
   h) SSFBNRandom fills limb storage as a byte stream (:4453-4466), so seeded key generation
      differs by host endianness; ssfbn.md does not say so.
+  Done:   744b7af (b-f, h; a was BN-02). g: C7.
 
 BN-07  Info  correctness (truncating redundant checks)
   ssfbn.c:1729, 1849, 1892, 1920, 2107 compute length sums in uint16_t, which wrap for
   len >= 32768. Each is backed by a correct 32-bit check further down. Unreachable with
   library-made descriptors.
+  Done:   744b7af.
 
 BN-08  Info  robustness
   ssfbn.c:4717-4747: if all 100 Miller-Rabin witness draws are rejected the last
   out-of-range draw is used with no flag. Probability at most 2^-100, zero for GenPrime
   candidates.
+  Done:   744b7af.
 
 BN-09  Info  resource use
   ssfbn.c:1230-1232: Karatsuba buffers are declared at twice what the precondition allows,
   about 1 KB of extra stack at the 4096 cap.
+  Done:   744b7af (SSFBNMul peak 2244 -> 1220 B).
 
 BN-10  Info  UB hygiene
   - ssfbn.c:3502 negates through int32_t (safe only because x is odd); 0u - x avoids it.
   - SSFBNCopy(x, x) is a memcpy with identical source and destination.
   - ssfbn.c:144, 155 cast away const on the flash NIST primes; passing one as an output
     writes to read-only data.
+  Done:   744b7af.
 
 Checked and found sound (big numbers)
   By differential test: Add/Sub and the Uint32 forms, Cmp, shifts incl. CT forms, CondSwap,

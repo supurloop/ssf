@@ -243,3 +243,15 @@ C4  Done: 8364690 (TLS-06..12).
     Checks: TLSC native + ASan+UBSan; TLS, HTTPC, MQTTC native; features tlscpq0, tlscpqxm,
     tlscpq256, tlscpq384, tlscpqhrr, tlscmldsa0, tlscmldsa1, embmin OK (clean worktree);
     doccheck, linkcheck on _net/README.md.
+C5  Done: 744b7af (EC-07..10, BN-06 b-f/h, BN-07..10).
+    EC-09: checked by compiling ssfec.c / ssfecdsa.c with -Wundef -Werror (default, both
+    fixed-base 0, sign 0, sign 0 without unit tests); HEAD failed -Wundef with both off.
+    EC-10 KeyGen: reorder only; no test can fail the encode after the export (sizes are
+    REQUIREd).
+    BN-07 / BN-08: no RED test possible (the 32-bit check behind each wrapped one traps
+    anyway; the witness exhaustion is 2^-100 with no PRNG seam).
+    BN-09: SSFBNMul 2244 -> 1220 B; RSA sign / keygen peaks unchanged (9064 / 9616 B).
+    BN-10: RED by segfault (writing the read-only prime), GREEN with the REQUIRE.
+    Checks: BN, EC, ECDSA, Ed25519, X25519, RSA native; BN, EC, ECDSA, Ed25519 ASan+UBSan;
+    features p256off, p384off, signoff, fb256off, fb384off, rsamin1024, rsa4096, embmin OK
+    (clean worktree); doccheck, linkcheck.

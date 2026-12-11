@@ -1,0 +1,112 @@
+SSFFSR: SECURITY AND CORRECTNESS AUDIT (FIFTH)
+===============================================================================
+Audit date : 2026-12-11
+Scope      : _storage/ssffsr.c / .h and docs/_storage/ssffsr.md at 3483f75 (branch mqtt),
+             after the fourth audit's fix (J00: END and BUF_TOO_SMALL keep the reader's retry
+             flag). Whole module read again, with weight on what audits 3 and 4 changed: the
+             retry flag, _SSFFSRReadAgain at Mount, sector headers that never read back taken
+             as decay (H04), and how the documented app patterns meet them.
+Threat     : As the first four audits: flash contents are untrusted; a port READ that returns
+             false, once, for good, or for every read (a flash not answering), is in scope.
+Method     : Code read, then probes built out of tree (unittest/build/audit-probe/,
+             git-ignored) from unmodified library sources: PU 1, 4 x 64 KB sectors, ASan +
+             UBSan, ssffssim as the port. PROVED = reproduced. Probes: pI (R02), pJ (R01; also
+             built against 5c3325e, the commit before H04, for comparison). pA-pF, pH re-run:
+             all right. No library, test or doc file was changed.
+Status     : 2 findings (1 high, 1 low), plus info items. None fixed.
+
+Summary
+-------
+  H04 made a header read that fails twice count as "no header". When every read fails (a
+  flash that does not answer at boot), Mount now finds no header at all and returns
+  NOT_FORMATTED, and the docs' own Mount-or-Format pattern then formats: the whole log is
+  gone once the flash answers. Before H04 the same Mount was DEVICE and nothing was lost.
+  Format has the same blind spot in a smaller way. Second, a plain record that fails its
+  CRC leaves its unchecked bytes in the caller's buffer, unlike every other failure path.
+  Audit 4 I02 overstated the HD02 rollback; corrected below.
+
+  Id   Sev     Area             Short
+  R01  high    mount / format   Every header read failing reads as a blank flash: Mount is
+                                NOT_FORMATTED, the documented pattern formats, the log is lost
+                                (regression from audit 3 H04)
+  R02  low     reader           A plain record that fails its CRC (or whose reads fail twice)
+                                leaves unchecked bytes in bufOut; encrypted and DEVICE wipe
+  I01  info    correction       Audit 4 I02: the head is closed after an unreadable newest
+                                header, so no Append is stranded; only the accepted loss stays
+  I02  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+R01. A flash that does not answer reads as an unformatted one              HIGH PROVED
+    Where  : ssffsr.c _SSFFSRMountScan (head search: _SSFFSRReadHeader false for a read that
+             fails twice, same as an erased header; "if (isAny == false) return
+             NOT_FORMATTED"), SSFFSRFormat (an unreadable header is skipped; with none
+             readable it formats sector 0 at sequence 1, offset 0)
+    Defect : Since H04 (audit 3 HD02 a), a header read that fails twice is "no header", so
+             Mount cannot tell a blank flash from one whose every read fails. HD02 meant an
+             unreadable header among readable ones (an ECC unit after a cut), not a device
+             that answers nothing.
+    Effect : ssffsr.md's "Mount or format" examples (plain and keyed) format on
+             NOT_FORMATTED. A serial NOR still in deep power-down, a bus not yet up, a
+             chip-select or clock fault at boot: every read fails, Mount says NOT_FORMATTED,
+             and the app formats. If the flash answers by then, Format numbers above the old
+             volume and starts a new stream: every record and service cursor is lost. If it
+             still does not answer, Format's erase of sector 0 may still land (an erase that
+             reports success while reads fail), losing that sector, and its verify fails:
+             DEVICE. Before H04 Mount was DEVICE ("mount again") and nothing was erased.
+    Case   : pJ. Format, 5 records, Unmount. Every read fails (sim powered off). Mount:
+             NOT_FORMATTED. The flash answers again; doc pattern: Format OK, Mount OK, 0 of 5
+             records readable. Same probe against 5c3325e (before H04): Mount DEVICE, then 5
+             of 5 readable.
+    Fix    : (decision) Mount: no header decodes and every sector's header read failed
+             twice: DEVICE (the device, not the volume). Format: the same case refuses with
+             DEVICE before any erase (there is nothing to number above). A mix of unreadable
+             and erased headers stays NOT_FORMATTED, so audit 3 R03 (a fresh volume whose only
+             header never reads back) still formats instead of bricking. Alternative: DEVICE
+             whenever no header decodes and any header read failed: safer for the log, but
+             brings back R03's brick on that fresh-volume case.
+
+R02. A plain record that fails its check leaves its bytes in bufOut         LOW PROVED
+    Where  : ssffsr.c _SSFFSRReadRecordBody: the plain path computes the CRC over bufOut and
+             returns CORRUPT without clearing it; a payload or check read that fails at the
+             retried offset (damage) also returns CORRUPT with bufOut partly read. The
+             encrypted path wipes bufOut on any failure (SSFCryptSecureZero), and DEVICE
+             clears it ("Nothing partly read is left in bufOut").
+    Effect : The call returns false with *recordLen 0, so a careful app never uses the bytes;
+             one that logs or forwards the buffer on CORRUPT handles data that failed its
+             check, contrary to "bit decay is never returned as data". Plain volumes are not
+             a security boundary, so this is consistency, not a leak.
+    Case   : pI. A 40-byte plain record with one bit flipped in its payload: CORRUPT,
+             recordLen 0, 40 of 40 bytes left in bufOut.
+    Fix    : Clear bufOut (rec.length bytes) on every CORRUPT from the payload path; doc row
+             for CORRUPT: "the buffer is zeroed", as for AUTH_FAIL.
+
+===============================================================================
+INFO
+===============================================================================
+
+I01. Correction to audit 4 I02
+    Audit 4 I02 said Appends go to the sector before an unreadable newest header until a
+    sector opens, and could be stranded if that header read again. They cannot: Mount's
+    _SSFFSRIsLostAfter finds the unreadable sector after the head (not blank, no header),
+    sets isSkipNext and closes the head, so the first Append or Service opens that sector
+    (erasing it, sequence skipped). What remains is HD02 (a)'s accepted loss: the
+    unreadable sector's own records. The H04 test _SSFFSRUTHeaderNeverReads (case "C
+    unreadable") covers this.
+
+I02. Looked at, nothing found
+    - Retry flag after J00: END after DEVICE needs the reader below the end, which only a
+      LOST (flag cleared) changes; BUF_TOO_SMALL keeps it at the same record; LOST and a new
+      reader clear it before any read.
+    - _SSFFSRIsBoundary (Service's check): permissive on any read or decode failure; Tell
+      values after CORRUPT, LOST and sector skips are sector or record starts.
+    - Mount: cursors from flash capped at the end; service records raised from one checked
+      read; the head search takes the highest decodable sequence, then the geometry,
+      offset and key checks.
+    - _SSFFSROpenSector: sequence and offset overflow refused before flash activity; fresh
+      nonce per open; the window worked out before the erase.
+    - Encrypted reads: tag over the ciphertext before decrypting; constant-time compare;
+      bufOut wiped on a bad tag; the record header bound into the tag.
+    - Probes pA-pF and pH re-run against 3483f75: all right.

@@ -1007,8 +1007,9 @@ bool SSFRSAPubKeyIsValid(const uint8_t *pubKeyDer, size_t pubKeyDerLen)
     uint16_t keyLimbs;
 
     SSF_REQUIRE(pubKeyDer != NULL);
-    SSF_REQUIRE(pubKeyDerLen > 0u);
 
+    /* An empty key is malformed DER, not a contract failure */
+    if (pubKeyDerLen == 0u) return false;
     if (!_SSFRSAPubKeyDecode(pubKeyDer, pubKeyDerLen, &n, &e, &keyLimbs)) return false;
     return _SSFRSAValidatePubFields(&n, &e);
 }
@@ -1038,8 +1039,9 @@ bool SSFRSAPrivKeyIsValid(const uint8_t *privKeyDer, size_t privKeyDerLen)
     bool ok = false;
 
     SSF_REQUIRE(privKeyDer != NULL);
-    SSF_REQUIRE(privKeyDerLen > 0u);
 
+    /* An empty key is malformed DER, not a contract failure */
+    if (privKeyDerLen == 0u) return false;
     if (!_SSFRSAPrivKeyDecode(privKeyDer, privKeyDerLen, &n, &e, &d,
                               &p, &q, &dpRef, &dqRef, &qInvRef, &nLimbs)) goto cleanup;
 
@@ -1615,7 +1617,6 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
     bool ok = false;
 
     SSF_REQUIRE(privKeyDer != NULL);
-    SSF_REQUIRE(privKeyDerLen > 0u);
     SSF_REQUIRE(hashVal != NULL);
     SSF_REQUIRE(sigOut != NULL);
     SSF_REQUIRE(sigLenOut != NULL);
@@ -1623,6 +1624,9 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
 
     hLen = _SSFRSAGetHashSize(hash);
     SSF_REQUIRE(hashLen == hLen);
+
+    /* An empty key is malformed DER, not a contract failure */
+    if (privKeyDerLen == 0u) return false;
 
     /* d is not imported: the CRT private operation does not use it. dp, dq and qInv are */
     /* width-checked here and read from privKeyDer by the private operation.              */
@@ -1670,13 +1674,15 @@ bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash
     uint8_t em[SSF_RSA_MAX_KEY_BYTES];
 
     SSF_REQUIRE(pubKeyDer != NULL);
-    SSF_REQUIRE(pubKeyDerLen > 0u);
     SSF_REQUIRE(hashVal != NULL);
     SSF_REQUIRE(sig != NULL);
     SSF_REQUIRE((hash > SSF_RSA_HASH_MIN) && (hash < SSF_RSA_HASH_MAX));
 
     hLen = _SSFRSAGetHashSize(hash);
     SSF_REQUIRE(hashLen == hLen);
+
+    /* An empty key is malformed DER, not a contract failure */
+    if (pubKeyDerLen == 0u) return false;
 
     /* The modulus is decoded straight into the Montgomery context */
     if (!_SSFRSAPubKeyDecode(pubKeyDer, pubKeyDerLen, &ctx.mod, &e, &keyLimbs)) return false;
@@ -1766,7 +1772,6 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
     bool ok = false;
 
     SSF_REQUIRE(privKeyDer != NULL);
-    SSF_REQUIRE(privKeyDerLen > 0u);
     SSF_REQUIRE(hashVal != NULL);
     SSF_REQUIRE(sigOut != NULL);
     SSF_REQUIRE(sigLenOut != NULL);
@@ -1774,6 +1779,9 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
 
     hLen = _SSFRSAGetHashSize(hash);
     SSF_REQUIRE(hashLen == hLen);
+
+    /* An empty key is malformed DER, not a contract failure */
+    if (privKeyDerLen == 0u) return false;
 
     /* The salt is as long as the hash */
     sLen = hLen;
@@ -1914,7 +1922,6 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
     uint8_t diff;
 
     SSF_REQUIRE(pubKeyDer != NULL);
-    SSF_REQUIRE(pubKeyDerLen > 0u);
     SSF_REQUIRE(hashVal != NULL);
     SSF_REQUIRE(sig != NULL);
     SSF_REQUIRE((hash > SSF_RSA_HASH_MIN) && (hash < SSF_RSA_HASH_MAX));
@@ -1922,6 +1929,10 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
     hLen = _SSFRSAGetHashSize(hash);
     SSF_REQUIRE(hashLen == hLen);
     SSF_REQUIRE(saltLen <= hLen);
+
+    /* An empty key is malformed DER, not a contract failure */
+    if (pubKeyDerLen == 0u) return false;
+
     sLen = saltLen;
 
     /* Public-key operation: EM = sig^e mod n as keyBytes bytes in emFull. Its failures depend */

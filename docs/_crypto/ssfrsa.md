@@ -228,7 +228,7 @@ check that `n` has no small factor.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `pubKeyDer` | in | `const uint8_t *` | `RSAPublicKey` DER. Non-`NULL`. |
-| `pubKeyDerLen` | in | `size_t` | Exact DER length, `> 0` |
+| `pubKeyDerLen` | in | `size_t` | Exact DER length; `0` returns `false` |
 
 **Returns:** `true` if valid.
 
@@ -247,7 +247,7 @@ either order. Not constant-time: call once at load.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `privKeyDer` | in | `const uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`. |
-| `privKeyDerLen` | in | `size_t` | Exact DER length, `> 0` |
+| `privKeyDerLen` | in | `size_t` | Exact DER length; `0` returns `false` |
 
 **Returns:** `true` if valid.
 
@@ -306,7 +306,7 @@ blinding.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `privKeyDer` | in | `const uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`; must not change during the call or overlap `sigOut`. |
-| `privKeyDerLen` | in | `size_t` | Exact DER length, `> 0` |
+| `privKeyDerLen` | in | `size_t` | Exact DER length; `0` returns `false` |
 | `hash` | in | `SSFRSAHash_t` | Hash used for `hashVal` |
 | `hashVal` | in | `const uint8_t *` | Hash of the message; may lie in `sigOut`. Non-`NULL`. |
 | `hashLen` | in | `size_t` | Must match `hash` (32, 48, 64) |
@@ -332,7 +332,7 @@ Verifies a signature over a hash.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `pubKeyDer` | in | `const uint8_t *` | `RSAPublicKey` DER. Non-`NULL`. |
-| `pubKeyDerLen` | in | `size_t` | Exact DER length, `> 0` |
+| `pubKeyDerLen` | in | `size_t` | Exact DER length; `0` returns `false` |
 | `hash` | in | `SSFRSAHash_t` | Hash used for `hashVal` |
 | `hashVal` | in | `const uint8_t *` | Hash of the message. Non-`NULL`. |
 | `hashLen` | in | `size_t` | Must match `hash` |
@@ -391,7 +391,7 @@ different valid signature.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `privKeyDer` | in | `const uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`; must not change during the call or overlap `sigOut`. |
-| `privKeyDerLen` | in | `size_t` | Exact DER length, `> 0` |
+| `privKeyDerLen` | in | `size_t` | Exact DER length; `0` returns `false` |
 | `hash` | in | `SSFRSAHash_t` | Hash used for `hashVal` |
 | `hashVal` | in | `const uint8_t *` | Hash of the message; may lie in `sigOut`. Non-`NULL`. |
 | `hashLen` | in | `size_t` | Must match `hash` |
@@ -416,7 +416,7 @@ Verifies a PSS signature over a hash, in constant time.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `pubKeyDer` | in | `const uint8_t *` | `RSAPublicKey` DER. Non-`NULL`. |
-| `pubKeyDerLen` | in | `size_t` | Exact DER length, `> 0` |
+| `pubKeyDerLen` | in | `size_t` | Exact DER length; `0` returns `false` |
 | `hash` | in | `SSFRSAHash_t` | Hash used for `hashVal` |
 | `hashVal` | in | `const uint8_t *` | Hash of the message. Non-`NULL`. |
 | `hashLen` | in | `size_t` | Must match `hash` |

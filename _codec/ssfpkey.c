@@ -198,6 +198,8 @@ static bool _SSFPKeyDecodePKCS1(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     (void)keyOut;
     return false;
 #else
+    /* An empty RSA key body (PKCS#1, or a PKCS#8 OCTET STRING) is malformed, not a key */
+    if (derLen == 0u) return false;
     if (!SSFRSAPrivKeyIsValid(der, derLen)) return false;
     keyOut->type = SSF_PKEY_TYPE_RSA;
     keyOut->rsaDer = der;

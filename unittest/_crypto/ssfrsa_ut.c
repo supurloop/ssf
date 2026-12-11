@@ -3830,11 +3830,12 @@ void SSFRSAUnitTest(void)
 
         /* ---- SSFRSAPubKeyIsValid ---- */
         SSF_ASSERT_TEST(SSFRSAPubKeyIsValid(NULL, 16u));
-        SSF_ASSERT_TEST(SSFRSAPubKeyIsValid(dbcPubBuf, 0u));
+        /* An empty key is DER like any other: false, not a contract failure */
+        SSF_ASSERT(SSFRSAPubKeyIsValid(dbcPubBuf, 0u) == false);
 
         /* ---- SSFRSAPrivKeyIsValid ---- */
         SSF_ASSERT_TEST(SSFRSAPrivKeyIsValid(NULL, 16u));
-        SSF_ASSERT_TEST(SSFRSAPrivKeyIsValid(dbcDerBuf, 0u));
+        SSF_ASSERT(SSFRSAPrivKeyIsValid(dbcDerBuf, 0u) == false);
 
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
         /* Use the smallest enabled size so the bits check does not mask the tested REQUIRE. */
@@ -3877,8 +3878,12 @@ void SSFRSAUnitTest(void)
                                         NULL, sizeof(dbcSigBuf), &dbcLenA));
         SSF_ASSERT_TEST(SSFRSASignPKCS1(dbcDerBuf, 16u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u,
                                         dbcSigBuf, sizeof(dbcSigBuf), NULL));
-        SSF_ASSERT_TEST(SSFRSASignPKCS1(dbcDerBuf, 0u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u,
-                                        dbcSigBuf, sizeof(dbcSigBuf), &dbcLenA));
+        memset(dbcSigBuf, 0x5a, sizeof(dbcSigBuf));
+        dbcLenA = 0x5a5au;
+        SSF_ASSERT(SSFRSASignPKCS1(dbcDerBuf, 0u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u, dbcSigBuf,
+                                   sizeof(dbcSigBuf), &dbcLenA) == false);
+        SSF_ASSERT((dbcLenA == 0x5a5au) && (dbcSigBuf[0] == 0x5au) &&
+                   (dbcSigBuf[sizeof(dbcSigBuf) - 1u] == 0x5au));
         SSF_ASSERT_TEST(SSFRSASignPKCS1(dbcDerBuf, 16u, SSF_RSA_HASH_MIN, dbcHashBuf, 32u,
                                         dbcSigBuf, sizeof(dbcSigBuf), &dbcLenA));
         SSF_ASSERT_TEST(SSFRSASignPKCS1(dbcDerBuf, 16u, SSF_RSA_HASH_MAX, dbcHashBuf, 32u,
@@ -3893,8 +3898,8 @@ void SSFRSAUnitTest(void)
                                           dbcSigBuf, 256u));
         SSF_ASSERT_TEST(SSFRSAVerifyPKCS1(dbcPubBuf, 16u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u,
                                           NULL, 256u));
-        SSF_ASSERT_TEST(SSFRSAVerifyPKCS1(dbcPubBuf, 0u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u,
-                                          dbcSigBuf, 256u));
+        SSF_ASSERT(SSFRSAVerifyPKCS1(dbcPubBuf, 0u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u,
+                                     dbcSigBuf, 256u) == false);
         SSF_ASSERT_TEST(SSFRSAVerifyPKCS1(dbcPubBuf, 16u, SSF_RSA_HASH_MIN, dbcHashBuf, 32u,
                                           dbcSigBuf, 256u));
         SSF_ASSERT_TEST(SSFRSAVerifyPKCS1(dbcPubBuf, 16u, SSF_RSA_HASH_MAX, dbcHashBuf, 32u,
@@ -3913,8 +3918,12 @@ void SSFRSAUnitTest(void)
                                       NULL, sizeof(dbcSigBuf), &dbcLenA));
         SSF_ASSERT_TEST(SSFRSASignPSS(dbcDerBuf, 16u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u,
                                       dbcSigBuf, sizeof(dbcSigBuf), NULL));
-        SSF_ASSERT_TEST(SSFRSASignPSS(dbcDerBuf, 0u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u,
-                                      dbcSigBuf, sizeof(dbcSigBuf), &dbcLenA));
+        memset(dbcSigBuf, 0x5a, sizeof(dbcSigBuf));
+        dbcLenA = 0x5a5au;
+        SSF_ASSERT(SSFRSASignPSS(dbcDerBuf, 0u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u, dbcSigBuf,
+                                 sizeof(dbcSigBuf), &dbcLenA) == false);
+        SSF_ASSERT((dbcLenA == 0x5a5au) && (dbcSigBuf[0] == 0x5au) &&
+                   (dbcSigBuf[sizeof(dbcSigBuf) - 1u] == 0x5au));
         SSF_ASSERT_TEST(SSFRSASignPSS(dbcDerBuf, 16u, SSF_RSA_HASH_MIN, dbcHashBuf, 32u,
                                       dbcSigBuf, sizeof(dbcSigBuf), &dbcLenA));
         SSF_ASSERT_TEST(SSFRSASignPSS(dbcDerBuf, 16u, SSF_RSA_HASH_MAX, dbcHashBuf, 32u,
@@ -3929,8 +3938,8 @@ void SSFRSAUnitTest(void)
                                         dbcSigBuf, 256u));
         SSF_ASSERT_TEST(SSFRSAVerifyPSS(dbcPubBuf, 16u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u, 32u,
                                         NULL, 256u));
-        SSF_ASSERT_TEST(SSFRSAVerifyPSS(dbcPubBuf, 0u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u, 32u,
-                                        dbcSigBuf, 256u));
+        SSF_ASSERT(SSFRSAVerifyPSS(dbcPubBuf, 0u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u, 32u,
+                                   dbcSigBuf, 256u) == false);
         SSF_ASSERT_TEST(SSFRSAVerifyPSS(dbcPubBuf, 16u, SSF_RSA_HASH_MIN, dbcHashBuf, 32u, 32u,
                                         dbcSigBuf, 256u));
         SSF_ASSERT_TEST(SSFRSAVerifyPSS(dbcPubBuf, 16u, SSF_RSA_HASH_MAX, dbcHashBuf, 32u, 32u,

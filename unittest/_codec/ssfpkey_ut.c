@@ -1398,6 +1398,14 @@ void SSFPKeyUnitTest(void)
     _UTRefuseDER(d.b, d.len);                                              /* version 2 */
     _UTSEC1(&d, 1u, _pkP256Priv, 32u, NULL, 0, _pkP256Pub, 65u);
     _UTRefuseDER(d.b, d.len);                          /* standalone SEC 1 needs the curve */
+
+    /* An RSA key with an empty body, PKCS#1 (PEM) and PKCS#8 (DER and PEM) */
+    _UTRefusePEM("-----BEGIN RSA PRIVATE KEY-----\n-----END RSA PRIVATE KEY-----\n",
+                 strlen("-----BEGIN RSA PRIVATE KEY-----\n-----END RSA PRIVATE KEY-----\n"));
+    _UTPKCS8(&d, 0u, _utOidRSA, sizeof(_utOidRSA), 0x05u, NULL, 0, buf, 0, NULL, 0);
+    _UTRefuseDER(d.b, d.len);
+    SSF_ASSERT(SSFPEMEncode("PRIVATE KEY", d.b, d.len, pem, sizeof(pem), &n));
+    _UTRefusePEM(pem, n);
     {
         static const uint8_t unk[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x08 };
         _UTSEC1(&d, 1u, _pkP256Priv, 32u, unk, sizeof(unk), NULL, 0);

@@ -1,0 +1,105 @@
+SSFFSR: SECURITY AND CORRECTNESS AUDIT (SIXTH)
+===============================================================================
+Audit date : 2026-12-11
+Scope      : _storage/ssffsr.c / .h and docs/_storage/ssffsr.md at cce9576 (branch mqtt),
+             after the fifth audit's fixes (K00: a flash that does not answer is DEVICE at
+             Mount and Format; K01: a check failure zeroes bufOut). Those changes, then the
+             encryption against the docs' own threat list (ssffsr.md "Encryption"), Mount and
+             Unmount key handling, the writer, Stat.
+Threat     : As the first five audits; for encrypted volumes, an attacker who can read and
+             write the flash between boots (the docs' "attacker with flash access"), but not
+             the key or the RAM.
+Method     : Code read, then probes built out of tree (unittest/build/audit-probe/,
+             git-ignored) from unmodified library sources: PU 1, 4 x 64 KB sectors, ASan +
+             UBSan, ssffssim as the port. PROVED = reproduced. Probe: pK (R01). pA-pF, pH,
+             pI, pJ re-run: all right. No library, test or doc file was changed.
+Status     : 1 finding (high), plus info items. None fixed.
+
+Summary
+-------
+  K00 and K01 hold. The encryption has one gap the docs say it does not have: an attacker
+  who rolls the flash back to an older image makes the next Append reuse the keystream of
+  the record the rollback removed, because Mount keeps appending into the head sector with
+  the nonce from its header. Two ciphertexts under one keystream give away the plaintext
+  XOR; with one known plaintext, the other. The docs state "records appended after a
+  rollback use new nonces, so no keystream repeats"; that holds only for sectors that open
+  after the rollback, not for the head the rollback restores.
+
+  Id   Sev     Area             Short
+  R01  high    encryption       After a rollback to an older image, Appends continue in the
+                                restored head at the same positions, sequence and nonce: the
+                                keystream repeats and a removed record's plaintext leaks
+  I01  info    mount            Mount ids come from an unlocked global counter: two Mounts
+                                at once may share an id (documented: one Mount at a time)
+  I02  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+R01. A rollback makes the next Append reuse a removed record's keystream   HIGH PROVED
+    Where  : ssffsr.c _SSFFSRMountScan / _SSFFSRScanHead (the head sector stays open when its
+             tail reads blank: isHeadClosed false, headNonce from the head's header),
+             _SSFFSRAppendBody (appends into an open head without opening a sector),
+             _SSFFSRPutEncrypted (counter block sequence || head position || head nonce),
+             SSFFSRFormat (the Format head's nonce is 0).
+    Defect : A record's keystream depends only on the sector sequence, the position in the
+             sector and the sector nonce, all of which come from flash at Mount. Restoring an
+             older image of the head sector restores all three, and the sector's end moves
+             back to where it was in the image. The next Append then encrypts at a position
+             that already carried a record, with the same counter blocks.
+    Effect : An attacker images the flash, waits for the device to log more (record B),
+             reads B's ciphertext, writes the old image back and lets the device log again
+             (record C at B's position). ctB ^ ctC = ptB ^ ptC: B's plaintext leaks wherever
+             C's is known or guessable (fixed formats, counters, sensor values). It needs no
+             key, only flash access between boots, which the docs name as in scope. ssffsr.md
+             "Not protected" lists rollback but says new records after one "use new nonces,
+             so no keystream repeats", which is true only for sectors opened after it. The
+             same holds for the Format head (nonce 0) rolled back to just after Format.
+             Service records (cursor values) repeat keystream the same way. Tags stay sound:
+             CMAC is deterministic, so a repeated input gives no forgery, only the rollback
+             already listed.
+    Case   : pK. Keyed Format, Mount (seed 1), Append A; image the flash. Mount (seed 2),
+             Append B (64 bytes of 0x42). Restore the image, Mount (seed 3), Append C (64
+             zero bytes): C lands at B's flash offset, and ctB ^ ctC ^ ptC recovers 64 of 64
+             bytes of B.
+    Fix    : (decision)
+             (a) Per-record nonce: each encrypted record carries 8 random bytes from the
+                 volume's PRNG (fresh at every Mount from the app's seed), used in its counter
+                 blocks and bound by its tag. No position or flash state can repeat a
+                 keystream. Cost: 8 more bytes per record (12 -> 20), one PRNG draw per
+                 Append; on-flash format change (ssffsr never shipped, version stays 1).
+             (b) Encrypted Mount closes the head it finds: the first Append or Service after
+                 Mount opens a new sector with a fresh nonce. Small code change, no format
+                 change. Cost: each boot that writes starts a sector (the rest of the old one
+                 is wasted, so frequent reboots shorten the history the ring holds) and
+                 erases two sectors (the open and the erase-ahead).
+             (c) Doc only: correct the claim; keystream repeats after a rollback of the head;
+                 anti-rollback (monotonic counter, secure element) is the app's job.
+
+===============================================================================
+INFO
+===============================================================================
+
+I01. Mount ids
+    _ssffsrMountCount is a file-scope counter incremented without a lock. Two Mounts at
+    once (different volumes, different threads) may give both volumes one id; a reader
+    of one could then pass _SSFFSRIsReaderOf only if it also names the other volume
+    (reader->vol must match), so the effect is nil in practice. ssffsr.md already says
+    "Mount one volume at a time". No change.
+
+I02. Looked at, nothing found
+    - K00: Mount counts header reads failing twice; DEVICE only when all failed and none
+      decoded; Format refuses the same case before any erase; one unreadable header among
+      erased ones stays NOT_FORMATTED (audit 3 R03 kept).
+    - K01: bufOut zeroed on every check failure; bufOut is non-NULL there (bufSize >=
+      rec.length > 0).
+    - Keys: derived keys and PRNG zeroed at Unmount and at a failed Mount; CMAC and CTR
+      contexts zeroed after use (SSFAESCMACEnd, SSFAESCMACDeInit, SSFAESCTRDeInit); the
+      ciphertext work buffer zeroed; plaintext is never copied off the caller's buffer.
+    - Counter blocks inside one record: the 128-bit counter carries from the nonce into
+      the position field at most once (a record is under 2^12 blocks); records are at
+      least 13 bytes apart, so a carried block never meets another record's.
+    - Tag: sequence, logical offset, nonce and record header bound; verified in constant
+      time before decrypting.
+    - Stat: freeLen saturates; the writer's direct programs stay on unit boundaries.

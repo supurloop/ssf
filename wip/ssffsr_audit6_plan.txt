@@ -1,0 +1,40 @@
+SSFFSR SIXTH AUDIT FIX PLAN
+===============================================================================
+Date    : 2026-12-11
+Source  : wip/ssffsr_audit6.txt (commit cce9576): R01, I01, I02.
+Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffsr_ut.c that
+          fails on the current code, then the fix, then a spot check with the ssffsr-p1
+          binary (ssffsr unit test only, PU 1). Main build (PU 16) and full suites only
+          when asked. ssffsr never shipped: format changes need no compat or migration,
+          SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
+          in place. Decisions are asked one at a time.
+Status  : Not started.
+
+Decisions
+---------
+  LD01 (R01) How do encrypted Appends avoid reusing a keystream after a rollback?
+       (a) Per-record nonce (recommended): 8 random bytes per encrypted record from the
+           volume's PRNG, in its counter blocks and bound by its tag. Pros: no flash state
+           can repeat a keystream (head rollback, Format head, any future path); no extra
+           erases or sector opens. Cons: 8 more bytes per record (overhead 12 -> 20); one
+           PRNG draw per Append; on-flash format change (allowed: never shipped).
+       (b) Encrypted Mount closes the head: the first write after Mount opens a sector.
+           Pros: small change, no format change. Cons: each boot that writes wastes the
+           rest of a sector (frequent reboots shorten the ring's history) and costs two
+           erases; the guarantee rests on every path that could reopen a head.
+       (c) Doc only. Pros: no code. Cons: the leak stays.
+       Open.
+
+Steps
+-----
+  L00  R01, per LD01. Test (red on the current code): the pK attack as a unit test: keyed
+       volume, image, Append B, restore the image, Mount with a new seed, Append C at B's
+       position: ctB ^ ctC != ptB ^ ptC (no keystream byte repeats over the record); the
+       same for a service record; the Format head rolled back to just after Format. With
+       (a): the counter-block hook (_ssffsrCtrTestHook) sees no block twice across the
+       attack; the existing encryption tests (tamper, nonce, rollback, decay) updated to
+       the new record size.
+  L01  Docs: Encryption section: construction (with (a): the record nonce, 20 bytes of
+       overhead); "Not protected": the rollback sentence made true; Sizes; record layout
+       figures; README if the figures move. Measure flash and stack (ranges.py, stack.py).
+  L02  Spot check ssffsr-p1; main build and cross only when asked.

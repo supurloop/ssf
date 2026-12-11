@@ -294,8 +294,9 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   SecP256r1MLKEM768 and 1,755 for SecP384r1MLKEM1024; record_size_limit does not apply
   to them); and every record it sends, unless it honors record_size_limit (GnuTLS does; OpenSSL
   s_server was seen sending larger records). Too small, the handshake fails with internal_error
-  and a trace ("fragment too large", "do not fit"). The build stops below the largest ServerHello it can
-  receive: 121 bytes (X25519), 154 with P-256, 186 with P-384, and the hybrid minimums below.
+  and a trace ("fragment too large", "do not fit"). The build stops below the largest
+  ServerHello it can receive: 121 bytes (X25519), 154 with P-256, 186 with P-384, and the hybrid
+  minimums below.
 - `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG` (default 0; else `SSF_TLSC_CONFIG_MAX_RECV_RECORD` to
   65536) is the largest handshake message taken, when that is to be more than a record: the
   receive buffer becomes this + `SSF_TLSC_CONFIG_MAX_RECV_RECORD` + 17 bytes, and a message of
@@ -511,12 +512,12 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
   `_SEND_CV_FIN` send the client flight.
 - `SSFTLSCIsPeerCloseNotify(session)` returns true if the server's close_notify ended this
   connection (RFC 8446 6.1); a plaintext close_notify, before the handshake keys, is a failed
-  handshake and leaves it false. After `recv()` returns `CLOSED`, true is an orderly closure and false
-  an incomplete close: the connection ended without close_notify, which RFC 8446 6.1 warns can be
-  a truncation attack, and after which RFC 9112 9.8 counts a response as complete only if its
-  Content-Length or final chunk arrived. Only close_notify counts: a fatal alert or user_canceled
-  makes `recv()` return `ERROR` and leaves it false. Read it before `close()`: like all connection
-  state it is reset by `close()` and by `open()`.
+  handshake and leaves it false. After `recv()` returns `CLOSED`, true is an orderly closure
+  and false an incomplete close: the connection ended without close_notify, which RFC 8446 6.1
+  warns can be a truncation attack, and after which RFC 9112 9.8 counts a response as complete
+  only if its Content-Length or final chunk arrived. Only close_notify counts: a fatal alert or
+  user_canceled makes `recv()` return `ERROR` and leaves it false. Read it before `close()`: like
+  all connection state it is reset by `close()` and by `open()`.
 
 ## See Also
 

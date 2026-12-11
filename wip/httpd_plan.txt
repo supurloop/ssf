@@ -67,7 +67,15 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              id. doneFn is (ctx, id, result) rather than (ctx, req, result). SSFHTTPDIsReqLive
              added. A second Respond returns false. Handlers and doneFn may not call Start,
              Stop, DeInit or Task (DBC). Server-made answers get no id and no doneFn.
-             Next: M09.
+             M09 committed (spot check, ASan, 38 mutations; RX 256/65535, MAX_CONNS 1,
+             MAX_FIELDS 8 builds pass). STREAMED: handler after the head (may refuse; then no
+             body read, no 100 Continue, close if a body), then bodyInFn data calls (isEnd
+             false, dataLen > 0, untaken bytes re-offered first, no recv meanwhile, app time
+             not idle), then one end call (no data) that must respond, else 500. A response
+             in a data call ends the body unread (close); false without a response: 500.
+             Body failures after the handler (400 chunk, 408, 413 chunked over maxBodyLen) end
+             the request ABORTED; client close: CLIENT_CLOSED. GetBody refused on STREAMED.
+             Next: M10.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

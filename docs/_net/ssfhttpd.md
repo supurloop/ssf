@@ -10,12 +10,13 @@ and serves up to `SSF_HTTPD_CONFIG_MAX_CONNS` connections from fixed buffers, wi
 This module is being built in steps. This page describes what exists now: accepting
 connections, checking request heads, routing them to handlers that read the request and
 answer with [`SSFHTTPDRespond`](#ssfhttpdrespond), keeping connections alive, and reading
-request bodies whole ([`BUFFERED`](#bodies)), with `Expect: 100-continue`. Streamed bodies and
-responses, authentication, CORS, SSE and static content come next.
+request bodies whole ([`BUFFERED`](#bodies)) or as they arrive ([`STREAMED`](#streamed)), with
+`Expect: 100-continue`. Streamed responses, authentication, CORS, SSE and static content come
+next.
 
 <!-- doccheck: include ssfhttpd.h ssfnetsock.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -91,7 +92,7 @@ responses, authentication, CORS, SSE and static content come next.
   | `SSF_HTTPD_DONE_SENT` | The response's last byte went to the transport |
   | `SSF_HTTPD_DONE_CLIENT_CLOSED` | The client closed or failed before that |
   | `SSF_HTTPD_DONE_TIMEOUT` | The client took nothing for `sendIdleTimeout` |
-  | `SSF_HTTPD_DONE_ABORTED` | The handler returned without a response; the client gets 500 |
+  | `SSF_HTTPD_DONE_ABORTED` | It ended without the app's response: the client gets 500, or a [streamed body](#streamed) broke off (400, 408, 413) |
   | `SSF_HTTPD_DONE_STOPPED` | [`Stop`](#ssfhttpdstop) or [`DeInit`](#ssfhttpddeinit) ended it |
 - **Views:** the request [accessors](#functions) point into the connection's receive buffer;
   they are valid only while the handler runs and before it responds.
@@ -143,13 +144,14 @@ and its connection closed:
 | `Content-Length` not a number, or two different values (repeats of one value are one) | 400 |
 | A chunked body that breaks RFC 9112 7.1 | 400 |
 
-The route then says how much it takes. A `BUFFERED` route, and the fallback, take up to the
-receive buffer's room after the head, less one byte, or `maxBodyLen` if that is smaller; a
+The route then says how much it takes. A `STREAMED` route takes up to `maxBodyLen`, or any
+length if it is 0; see [Streamed Bodies](#streamed). A `BUFFERED` route, and the fallback, take
+up to the receive buffer's room after the head, less one byte, or `maxBodyLen` if that is smaller; a
 `NONE` route takes none. A larger body is answered 413 Content Too Large and its connection
 closed; a `Content-Length` is refused before any of the body is read. The body is collected
 in the receive buffer, chunked framing removed (extensions and trailers are discarded), and
 the handler gets it from [`SSFHTTPDGetBody`](#ssfhttpdgetbody) with a NUL after it. Bytes after
-the body are kept for the next request. `STREAMED` routes take no body until streaming is added.
+the body are kept for the next request.
 
 A client that sends `Expect: 100-continue` waits before sending the body (RFC 9110 10.1.1). Once
 the route takes the body, the server sends `HTTP/1.1 100 Continue` and then reads it; a request
@@ -157,6 +159,66 @@ refused without reading its body (by [Routing](#routing) or 413) gets only the f
 and its connection closes. The expectation is ignored without a body or in HTTP/1.0. Any other
 expectation, in any `Expect` field, is answered 417 Expectation Failed before routing; that
 closes the connection only if the request has a body.
+
+<a id="streamed"></a>
+
+## [↑](#ssfhttpd--http11-server) Streamed Bodies
+
+A `STREAMED` route gets its body in pieces, as it arrives, so it may be larger than the receive
+buffer, such as a firmware image written to flash (D05). Chunked and `Content-Length` bodies
+look the same. For each request:
+
+1. The route's `handler` runs once the head is checked, before any body is read. It may read
+   the head and refuse the request by responding; then nothing of the body is read, no
+   `100 Continue` is sent, and the connection closes after the response unless there is no
+   body. If it does not respond, `100 Continue` is sent if expected, and the body is read.
+2. `bodyInFnOpt(ctx, req, data, dataLen, &taken, false)` is offered the body received so far,
+   `dataLen > 0`. It sets `taken` to the bytes it took, 0..`dataLen`, and returns `true`. Bytes
+   not taken are offered again, first, on a later [`Task`](#ssfhttpdtask), and nothing more is
+   read meanwhile, so TCP holds the client back. Time the app takes does not count toward
+   `bodyIdleTimeout`.
+3. Once all of the body is taken, `bodyInFnOpt(ctx, req, "", 0, &taken, true)` is called once,
+   and must respond (D04); otherwise the client gets 500.
+
+In a call with `isEnd` false the app may respond, for instance to refuse the body; the rest of
+the body is then not read, and the connection closes after the response. Returning `false`
+without a response answers 500 and closes. The request accessors work in every call until the
+app responds; [`GetBody`](#ssfhttpdgetbody) is refused. A request that ends without the app's
+response is reported `SSF_HTTPD_DONE_ABORTED`: 500 as above, or a body that breaks off (400
+for a bad chunk, 408, 413 when a chunked body grows past `maxBodyLen`). A `Content-Length` over
+`maxBodyLen` is answered 413 before the handler runs.
+
+```c
+/* PUT /fw: a firmware image of up to 512 KB, written a page at a time */
+static bool _FwBodyIn(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data, size_t dataLen,
+                      size_t *takenOut, bool isEnd)
+{
+    (void)ctx;
+    if (isEnd)
+    {
+        /* Whole image taken: check it, then answer */
+        (void)SSFHTTPDRespond(req, 204u, NULL, NULL, 0, NULL, 0);
+        *takenOut = 0;
+        return true;
+    }
+    /* Take what the flash can take now: 0 while it is busy, up to a page otherwise */
+    *takenOut = (dataLen < 256u) ? dataLen : 256u;
+    (void)data;
+    return true;
+}
+
+static void _FwHandler(void *ctx, SSFHTTPDReq_t *req)
+{
+    (void)ctx;
+    /* Refuse here, before the body, if the device cannot update now */
+    (void)req;
+}
+
+static const SSFHTTPDRoute_t fwRoutes[] =
+{
+    { "PUT", "/fw", _FwHandler, SSF_HTTPD_BODY_STREAMED, 512u * 1024u, NULL, _FwBodyIn, NULL }
+};
+```
 
 <a id="errors"></a>
 
@@ -211,7 +273,7 @@ Options are in [`ssfhttpd_opt.h`](../../_opt/ssfhttpd_opt.h).
 
 Static RAM is about `SSF_HTTPD_CONFIG_MAX_CONNS × (RX_BUF_SIZE + TX_BUF_SIZE + 750)` plus the
 copied options, where 750 is mostly the parsed head (`SSF_HTTP_CONFIG_MAX_FIELDS` × 8 bytes)
-and the chunked decoder: 22.6 KB with the defaults on x86-64.
+and the chunked decoder: 22.8 KB with the defaults on x86-64.
 
 <a id="api-summary"></a>
 
@@ -262,7 +324,7 @@ and the chunked decoder: 22.6 KB with the defaults on x86-64.
 | `SSFHTTPDReq_t` | Opaque struct | A request, as handlers receive it |
 | `SSFHTTPDHandlerFn_t` | Callback | `void (*)(void *ctx, SSFHTTPDReq_t *req)`: handles a request; must start a response before it returns |
 | `SSFHTTPDAuthFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReq_t *req)`: checks credentials before any body is read; `false` answers 401 |
-| `SSFHTTPDBodyInFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data, size_t dataLen, size_t *takenOut, bool isEnd)`: body bytes of a `STREAMED` route |
+| `SSFHTTPDBodyInFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data, size_t dataLen, size_t *takenOut, bool isEnd)`: body bytes of a `STREAMED` route; see [Streamed Bodies](#streamed) |
 
 <a id="function-reference"></a>
 
@@ -331,7 +393,7 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `methodOpt` | Method token, compared exactly (`"GET"`), not `"CONNECT"`; `NULL` for any method, even one not standard |
 | `pattern` | [`SSFMatchPath`](../_codec/ssfmatch.md) pattern starting with `/`, such as `/api/led/{id}`, with at most `SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS` parameters |
 | `handler` | Non-`NULL` |
-| `bodyMode` | `SSF_HTTPD_BODY_NONE`, `_BUFFERED` or `_STREAMED` |
+| `bodyMode` | `SSF_HTTPD_BODY_NONE`, `_BUFFERED` or [`_STREAMED`](#streamed) |
 | `maxBodyLen` | Largest body; 0 for the receive buffer's room (`BUFFERED`) or no limit (`STREAMED`); see [Request Bodies](#bodies) |
 | `authFnOpt` | Credential check, or `NULL` |
 | `bodyInFnOpt` | Required for `STREAMED`, `NULL` otherwise |
@@ -753,8 +815,8 @@ the next field named `nameStr` (case ignored), with its value trimmed of spaces 
 void SSFHTTPDGetBody(const SSFHTTPDReq_t *req, const uint8_t **bodyOut, size_t *bodyLenOut);
 ```
 
-Gives the request body, read whole and with chunked framing removed (see
-[Request Bodies](#bodies)). A NUL follows it, so a text body can be read as a C string if it
+Gives the request body of a route that is not `STREAMED`, read whole and with chunked framing
+removed (see [Request Bodies](#bodies)). A NUL follows it, so a text body can be read as a C string if it
 has no NUL of its own.
 
 | Parameter | Direction | Type | Description |

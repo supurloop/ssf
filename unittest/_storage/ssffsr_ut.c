@@ -2410,7 +2410,12 @@ static void _SSFFSRUTLastSetup(SSFFSRVol_t *vol, uint64_t *lastBOut, uint64_t *s
     _SSFFSRUTFreshVolume(vol);
     first = vol->head;
     while ((vol->head == first) || ((SSF_FSR_SECTOR_SIZE - vol->headPos) >= size))
-    { _SSFFSRUTAppendRec(vol, 1u, true); }
+    {
+        /* Fills the first sector and stops in the next: a size that is not the library's */
+        /* fails here rather than turning the ring forever (audit 7 R02)                   */
+        SSF_ASSERT((vol->head == first) || (vol->head == ((first + 1u) % SSF_FSR_UT_SECTORS)));
+        _SSFFSRUTAppendRec(vol, 1u, true);
+    }
     SSF_ASSERT(vol->head == ((first + 1u) % SSF_FSR_UT_SECTORS));
     *lastBOut = vol->endOffset - size;
     *startBOut = vol->headStart;

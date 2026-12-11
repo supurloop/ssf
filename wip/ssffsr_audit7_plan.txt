@@ -7,7 +7,7 @@ Rules   : One step at a time; a code change is test first (a unit test that fail
           unit test only, PU 1). Main build (PU 16) and full suites only when asked. Step
           numbers never change; done steps are marked in place. Decisions are asked one at a
           time.
-Status  : Not started.
+Status  : M00 (COMMIT).
 
 Decisions
 ---------
@@ -20,6 +20,12 @@ Steps
        sector or the one after it, so a record size the test gets wrong fails at a line
        instead of spinning. Red check: with the helper's size deliberately wrong (a scratch
        edit, reverted), the run asserts instead of hanging.
+       DONE 2026-12-11: the assert is in the loop. Red check with the size L00 hung on
+       (RECORD_SIZE(1, 16) keyed, the old check size; scratch, reverted): without the
+       assert ssffsr-p1 hits the 60 s timeout; with it, SSF Assertion ssffsr_ut.c:2416 in
+       0.2 s. (A size 8 bytes short instead left the loop by chance and failed later in a
+       Service: a mismatch is caught only where room falls between the two sizes.) Spot
+       check ssffsr-p1 PASS.
   M01  R01 (docs): keyed "Mount or format" example: on KEY never retry without the key (the
        encrypted flag is not authenticated; a keyless Mount of a tampered volume logs in
        plaintext); KEY row: with the right key, the flash was altered: never mount without

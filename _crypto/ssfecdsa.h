@@ -131,6 +131,9 @@ extern void (*_ssfecdsaPubKeyTestExitHook)(void *ctx,
                                            const SSFECPoint_t *Q);
 extern void *_ssfecdsaPubKeyTestExitHookCtx;
 
+/* Test-only: called with each stack-scrub buffer after it is zeroed; NULL in production. */
+extern void (*_ssfecdsaStackScrubTestHook)(const void *buf, size_t len);
+
 /* Test-only fault injection: Sign treats its first N attempts as r == 0. */
 extern uint8_t _ssfecdsaSignTestForcedRetries;
 

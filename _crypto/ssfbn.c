@@ -1846,7 +1846,9 @@ void SSFBNModMulCT(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFB
     SSF_REQUIRE(b->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
     SSF_REQUIRE(SSFBNIsZero(m) == false);
-    SSF_REQUIRE((uint16_t)(2u * m->len) <= SSF_BN_MAX_LIMBS);
+    /* Odd m goes through Montgomery (no 2N-limb product); even m forms the full product (BN-04) */
+    SSF_REQUIRE(((m->limbs[0] & 1u) != 0u) ? (m->len <= SSF_BN_MAX_MOD_LIMBS) :
+                ((uint16_t)(2u * m->len) <= SSF_BN_MAX_LIMBS));
     SSF_REQUIRE(m->len <= rOut->cap);
 
     _SSF_BN_COUNT(_ssfbnFullWidthCalls);
@@ -1889,7 +1891,7 @@ void SSFBNModMulCTOdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const S
     SSF_REQUIRE(b->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
     SSF_REQUIRE((m->limbs[0] & 1u) != 0u);
-    SSF_REQUIRE((uint16_t)(2u * m->len) <= SSF_BN_MAX_LIMBS);
+    SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS); /* Montgomery: no 2N-limb product (BN-04) */
     SSF_REQUIRE(m->len <= rOut->cap);
 
     _SSF_BN_COUNT(_ssfbnFullWidthCalls);
@@ -4112,6 +4114,11 @@ void SSFBNModExp(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_
 
     SSFBNMontInit(&mont, m);
     SSFBNModExpMont(rOut, a, e, &mont);
+
+    /* The context holds m (an RSA CRT prime here) and R^2 mod m: wipe it (BN-02) */
+    SSFBNZeroize(&mont.mod);
+    SSFBNZeroize(&mont.rr);
+    SSFCryptSecureZero(&mont.mp, sizeof(mont.mp));
 }
 
 /* --------------------------------------------------------------------------------------------- */

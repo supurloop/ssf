@@ -63,6 +63,9 @@ Options are in [`_opt/ssfecdsa_opt.h`](../../_opt/ssfecdsa_opt.h). Curves are en
 |--------|---------|-------------|
 | `SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN` | `0` | `1`: `Sign` verifies each signature before releasing it, so a fault returns `false` instead of leaking the key ([Notes](#notes)). Makes signing about 5× slower. Ignored without `ENABLE_SIGN`. |
 | `SSF_ECDSA_CONFIG_ENABLE_SIGN` | `1` | `0` removes `SSFECDSASign()` and the module's only use of `ssfasn1`, for verify-only builds. [`SSF_CRYPT_PROFILE_MIN_MEMORY`](ssfcrypt.md#configuration) defaults it to `0`. |
+| `SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB` | `1` | `1`: `Sign`, `KeyGen`, `PubKeyFromPrivKey` and `SSFECDHComputeSecret` zero the freed stack below them before returning, where the ssfbn and ssfec calls left secret-dependent values. |
+| `SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE` | `4608` | Bytes `Sign`, `KeyGen` and `PubKeyFromPrivKey` zero below their frame; their peak stack is at least this plus that frame. Measured need on x86-64: about 4 KB. |
+| `SSF_ECDSA_CONFIG_ECDH_STACK_SCRUB_SIZE` | `6656` | Bytes `SSFECDHComputeSecret` zeroes. Measured need on x86-64: about 6.1 KB. |
 
 <a id="resources"></a>
 
@@ -74,7 +77,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 1.8–3.8 KB | — | 3.6–8.6 KB | — |
 
-- **Flash and Peak Stack:** `SSF_ECDSA_CONFIG_ENABLE_SIGN` (signing, RFC 6979 nonces), `SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN` and P-384 in ssfec. Verify and ECDH on P-256 only is the low end.
+- **Flash and Peak Stack:** `SSF_ECDSA_CONFIG_ENABLE_SIGN` (signing, RFC 6979 nonces), `SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN`, the stack scrub sizes and P-384 in ssfec. Verify and ECDH on P-256 only is the low end.
 
 <a id="api-summary"></a>
 

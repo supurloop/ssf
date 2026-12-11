@@ -79,11 +79,12 @@ typedef uint64_t SSFBNDLimb_t;
 #define SSF_BN_MAX_MOD_LIMBS       (((SSF_BN_MAX_LIMBS) + 1u) / 2u)
 #endif
 
-/* Largest modulus SSFBNModInvSmall / SSFBNModMulSmall accept: P-384 size, or the whole cap */
-#if ((SSF_BN_MAX_LIMBS) >= 12u)
+/* Largest modulus SSFBNModInvSmall / SSFBNModMulSmall accept: P-384 size, or the largest     */
+/* modulus the build allows (BN-05: a P-256-only build sizes these frames 8 limbs, not 12)      */
+#if ((SSF_BN_MAX_MOD_LIMBS) >= 12u)
 #define SSF_BN_SMALL_MAX_LIMBS     (12u)
 #else
-#define SSF_BN_SMALL_MAX_LIMBS     (SSF_BN_MAX_LIMBS)
+#define SSF_BN_SMALL_MAX_LIMBS     (SSF_BN_MAX_MOD_LIMBS)
 #endif
 
 /* Largest modulus SSFBNModExpHalf accepts: half of SSF_BN_MAX_MOD_LIMBS, an RSA CRT prime. */

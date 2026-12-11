@@ -40,6 +40,13 @@ a protocol SSF does not cover, such as a custom Diffie-Hellman group.
   | **Variable-time** (public data only) | [`ModInvExt`](#ssfbnmodinvext) with even `m`, [`ModExpPub`](#modexppub), [`ModExpMontPub`](#ssfbnmodexpmontpub), [`BitLen`](#bitlen), [`TrailingZeros`](#trailingzeros), [`ShiftLeft1`/`Right1`](#shift), [`ShiftLeft`/`Right`](#shift-multi), [`ModUint32`](#ssfbnmoduint32), [`IsProbablePrime`](#ssfbnisprobableprime), [`GenPrime`](#ssfbngenprime) |
 
 - [`SSFBNZeroize()`](#ssfbnzeroize) every number that held a secret before it goes out of scope.
+- **Stack residue.** For speed, some functions leave secret-dependent temporaries in freed stack
+  frames: [`Mul`](#ssfbnmul) / [`Square`](#ssfbnsquare) (Karatsuba sums and middle product),
+  [`ModMul`](#ssfbnmodmul), [`ModSquare`](#ssfbnmodsquare), [`ModMulNIST`](#modmulnist) (the
+  double-width product), [`Mod`](#ssfbnmod), [`DivMod`](#ssfbndivmod), [`Gcd`](#ssfbngcd) and
+  [`ModMulCT`](#ssfbnmodmulct) with even `m`. Where they run on secrets, scrub the stack before
+  returning to untrusted code, as ssfrsa, ssfecdsa, ssfed25519 and ssfx25519 do at their entry
+  points.
 - Byte conversion is big-endian ([`FromBytes`](#ssfbnfrombytes) / [`ToBytes`](#ssfbntobytes):
   ASN.1, PKCS#1, SEC1) or little-endian (the `LE` forms: RFC 7748 / 8032).
 
@@ -206,7 +213,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_BN_MAX_MOD_LIMBS` | Constant | Widest modulus in limbs ([Configuration](#configuration)) |
 | <a id="ssf-bn-half-mod-limbs"></a>`SSF_BN_HALF_MOD_LIMBS` | Constant | `(SSF_BN_MAX_MOD_LIMBS + 1) / 2` — widest modulus for the `*Half` functions (an RSA prime) |
 | `SSF_BN_MAX_BYTES` | Constant | Bytes of `SSF_BN_CONFIG_MAX_BITS` |
-| <a id="ssf-bn-small-max-limbs"></a>`SSF_BN_SMALL_MAX_LIMBS` | Constant | `12` (or `SSF_BN_MAX_LIMBS` if smaller) — widest modulus for [`ModInvSmall`](#modinvsmall) / [`ModMulSmall`](#ssfbnmodmulsmall) |
+| <a id="ssf-bn-small-max-limbs"></a>`SSF_BN_SMALL_MAX_LIMBS` | Constant | `12` (or [`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs) if smaller) — widest modulus for [`ModInvSmall`](#modinvsmall) / [`ModMulSmall`](#ssfbnmodmulsmall) |
 | `SSFBNLimb_t` | Typedef | `uint32_t` — one limb |
 | `SSFBNDLimb_t` | Typedef | `uint64_t` — two limbs |
 | <a id="ssfbn-t"></a>`SSFBN_t` | Struct | `{ SSFBNLimb_t *limbs; uint16_t len; uint16_t cap; }`: caller-owned limbs, least significant first; `len` limbs in use (`1 ≤ len ≤ cap`) |

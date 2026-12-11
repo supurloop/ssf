@@ -1162,6 +1162,9 @@ cleanup:
     _SSF_RSA_SCRUB_HOOK(check.limbs, (size_t)check.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&eRed);
     _SSF_RSA_SCRUB_HOOK(eRed.limbs, (size_t)eRed.cap * sizeof(SSFBNLimb_t));
+    /* The ssfbn calls above left private-key-derived products in freed frames (BN-02); the */
+    /* sign-sized scrub covers them (measured 4.7 KB below this frame on x86-64)            */
+    _SSFRSAStackScrub();
     return ok;
 }
 

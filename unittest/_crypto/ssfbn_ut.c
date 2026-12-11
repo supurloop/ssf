@@ -5849,6 +5849,30 @@ void SSFBNUnitTest(void)
         }
     }
 
+    /* ---- BN-02: SSFBNModExp wipes its Montgomery context (the modulus copy, R^2 mod m) ---- */
+    {
+        SSFBN_DEFINE(xm, 16u);
+        SSFBN_DEFINE(xa, 16u);
+        SSFBN_DEFINE(xe, 1u);
+        SSFBN_DEFINE(xr, 16u);
+        uint16_t i;
+
+        SSFBNSetZero(&xm, 16u);
+        SSFBNSetZero(&xa, 16u);
+        for (i = 0u; i < 16u; i++)
+        {
+            xm.limbs[i] = (0x9E3779B9u * (uint32_t)(i + 1u)) ^ 0x5A5A0000u;
+            xa.limbs[i] = 0x01020304u + i;
+        }
+        xm.limbs[15] |= 0x80000000u;
+        xm.limbs[0] |= 1u;
+        SSFBNSetUint32(&xe, 65537u, 1u);
+        _SSFBNUTPolluteStack();
+        SSFBNModExp(&xr, &xa, &xe, &xm);
+        SSF_ASSERT(_SSFBNUTScanStack((const uint8_t *)&xm.limbs[4], (const uint8_t *)&xm.limbs[8],
+                                     16u) == 0u);
+    }
+
     /* ---- OPTIMIZE RSA-STK: SSFBNMontInit refuses a modulus over SSF_BN_MAX_MOD_LIMBS ---- */
     {
         SSFBNMONT_DEFINE(wideMont, SSF_BN_MAX_LIMBS);

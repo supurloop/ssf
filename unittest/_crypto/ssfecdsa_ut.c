@@ -688,6 +688,29 @@ static void _ECDSAUTPubKeyAuditCurve(SSFECCurve_t curve)
 }
 #endif /* (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1) && (SSF_EC_CONFIG_ENABLE_P256 == 1) */
 
+/* BN-02: the stack-scrub hook records each scrub's size and whether its buffer was zero. */
+static uint32_t _ecdsaUTScrubCalls;
+static size_t _ecdsaUTScrubLen;
+static uint32_t _ecdsaUTScrubDirty;
+static void _ECDSAUTScrubCheck(const void *buf, size_t bufSize)
+{
+    const uint8_t *b = (const uint8_t *)buf;
+    size_t i;
+
+    _ecdsaUTScrubCalls++;
+    _ecdsaUTScrubLen = bufSize;
+    for (i = 0; i < bufSize; i++)
+    {
+        if (b[i] != 0u) { _ecdsaUTScrubDirty++; break; }
+    }
+}
+static void _ECDSAUTScrubReset(void)
+{
+    _ecdsaUTScrubCalls = 0u;
+    _ecdsaUTScrubLen = 0u;
+    _ecdsaUTScrubDirty = 0u;
+}
+
 void SSFECDSAUnitTest(void)
 {
     /* ---- (Hardening) _SSFECDSABits2Int: (1) long hashLen truncates; (2) bitlen(n) assert ---- */
@@ -916,6 +939,63 @@ void SSFECDSAUnitTest(void)
         }
         SSF_ASSERT(audit.nonZero == false);
     }
+
+#if SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB == 1
+    /* ---- BN-02: Sign, KeyGen, PubKeyFromPrivKey and ECDH scrub the stack on every exit ---- */
+    {
+        uint8_t privKey[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+        uint8_t pubKey[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+        uint8_t secret[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+        uint8_t hash[32];
+        uint8_t sig[SSF_ECDSA_MAX_SIG_SIZE];
+        size_t pubKeyLen;
+        size_t outLen;
+        static const uint8_t zeroKey[32] = { 0 };
+
+        memset(hash, 0x5Au, sizeof(hash));
+        _ssfecdsaStackScrubTestHook = _ECDSAUTScrubCheck;
+
+        _ECDSAUTScrubReset();
+        SSF_ASSERT(SSFECDSAKeyGen(SSF_EC_CURVE_P256, privKey, 32u, pubKey, sizeof(pubKey),
+                                  &pubKeyLen));
+        SSF_ASSERT((_ecdsaUTScrubCalls == 1u) && (_ecdsaUTScrubDirty == 0u));
+        SSF_ASSERT(_ecdsaUTScrubLen == SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE);
+
+        _ECDSAUTScrubReset();
+        SSF_ASSERT(SSFECDSAPubKeyFromPrivKey(SSF_EC_CURVE_P256, privKey, 32u, pubKey,
+                                             sizeof(pubKey), &pubKeyLen));
+        SSF_ASSERT((_ecdsaUTScrubCalls == 1u) && (_ecdsaUTScrubDirty == 0u));
+        SSF_ASSERT(_ecdsaUTScrubLen == SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE);
+
+#if SSF_ECDSA_CONFIG_ENABLE_SIGN == 1
+        _ECDSAUTScrubReset();
+        SSF_ASSERT(SSFECDSASign(SSF_EC_CURVE_P256, privKey, 32u, hash, sizeof(hash), sig,
+                                sizeof(sig), &outLen));
+        SSF_ASSERT((_ecdsaUTScrubCalls == 1u) && (_ecdsaUTScrubDirty == 0u));
+        SSF_ASSERT(_ecdsaUTScrubLen == SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE);
+
+        /* A failing sign (private key 0) scrubs too */
+        _ECDSAUTScrubReset();
+        SSF_ASSERT(SSFECDSASign(SSF_EC_CURVE_P256, zeroKey, 32u, hash, sizeof(hash), sig,
+                                sizeof(sig), &outLen) == false);
+        SSF_ASSERT((_ecdsaUTScrubCalls == 1u) && (_ecdsaUTScrubDirty == 0u));
+#endif /* SSF_ECDSA_CONFIG_ENABLE_SIGN == 1 */
+
+        _ECDSAUTScrubReset();
+        SSF_ASSERT(SSFECDHComputeSecret(SSF_EC_CURVE_P256, privKey, 32u, pubKey, pubKeyLen,
+                                        secret, sizeof(secret), &outLen));
+        SSF_ASSERT((_ecdsaUTScrubCalls == 1u) && (_ecdsaUTScrubDirty == 0u));
+        SSF_ASSERT(_ecdsaUTScrubLen == SSF_ECDSA_CONFIG_ECDH_STACK_SCRUB_SIZE);
+
+        /* A failing ECDH (private key 0) scrubs too */
+        _ECDSAUTScrubReset();
+        SSF_ASSERT(SSFECDHComputeSecret(SSF_EC_CURVE_P256, zeroKey, 32u, pubKey, pubKeyLen,
+                                        secret, sizeof(secret), &outLen) == false);
+        SSF_ASSERT((_ecdsaUTScrubCalls == 1u) && (_ecdsaUTScrubDirty == 0u));
+
+        _ssfecdsaStackScrubTestHook = NULL;
+    }
+#endif /* SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB == 1 */
 
     /* ---- Zeroization audit: KeyGen wipes d, the projective Q and the entropy seed buffer ---- */
     {

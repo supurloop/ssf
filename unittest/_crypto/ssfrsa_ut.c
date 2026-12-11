@@ -1623,7 +1623,24 @@ void SSFRSAUnitTest(void)
         /* hook): n = p * q is made there and its multiply leaves key-equivalent scratch below */
         SSF_ASSERT(_scrubSeq == 1u);
         SSF_ASSERT(_stackScrubSeq == 2u);
+
+        /* BN-02: PrivKeyIsValid scrubs the stack its checks (ModExp, Gcd, DivMod) ran in, */
+        /* on success and on a malformed key alike                                          */
+        _StackScrubReset();
+        _ssfrsaStackScrubTestHook = _StackScrubCheck;
         SSF_ASSERT(SSFRSAPrivKeyIsValid(privDer, privLen) == true);
+        SSF_ASSERT(_stackScrubCalls == 1u);
+        SSF_ASSERT(_stackScrubLen == SSF_RSA_SIGN_STACK_SCRUB_BYTES);
+        SSF_ASSERT(_stackScrubDirty == 0u);
+        {
+            static const uint8_t badDer[] = { 0x30u, 0x00u };
+
+            _StackScrubReset();
+            SSF_ASSERT(SSFRSAPrivKeyIsValid(badDer, sizeof(badDer)) == false);
+            SSF_ASSERT(_stackScrubCalls == 1u);
+            SSF_ASSERT(_stackScrubDirty == 0u);
+        }
+        _ssfrsaStackScrubTestHook = NULL;
     }
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN && SSF_RSA_CONFIG_ENABLE_2048 */
 

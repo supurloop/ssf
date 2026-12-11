@@ -52,6 +52,54 @@
 #if (SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN != 0u) && (SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN != 1u)
 #error SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN must be 0 or 1.
 #endif
+#if (SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB != 0u) && (SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB != 1u)
+#error SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB must be 0 or 1.
+#endif
+
+#if SSF_CONFIG_ECDSA_UNIT_TEST == 1
+void (*_ssfecdsaStackScrubTestHook)(const void *buf, size_t len) = NULL;
+#define _SSF_ECDSA_STACK_SCRUB_HOOK(p, n) \
+    do { if (_ssfecdsaStackScrubTestHook != NULL) { _ssfecdsaStackScrubTestHook((p), (n)); } } \
+    while (0)
+#else
+#define _SSF_ECDSA_STACK_SCRUB_HOOK(p, n) do { } while (0)
+#endif
+
+#if SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB == 1
+#if (SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE < 1) || (SSF_ECDSA_CONFIG_ECDH_STACK_SCRUB_SIZE < 1)
+#error The ssfecdsa stack scrub sizes must be > 0 when the stack scrub is enabled.
+#endif
+
+/* --------------------------------------------------------------------------------------------- */
+/* Zeroes the freed stack below Sign, KeyGen and PubKeyFromPrivKey (BN-02).                      */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static void _SSFECDSAStackScrub(void)
+{
+    volatile uint8_t scratch[SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE];
+    size_t i;
+    for (i = 0; i < sizeof(scratch); i++) scratch[i] = 0u;
+    SSF_OPTIMIZER_BARRIER(scratch);
+    _SSF_ECDSA_STACK_SCRUB_HOOK((const void *)scratch, sizeof(scratch));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Zeroes the freed stack below SSFECDHComputeSecret, whose call chain is the deepest (BN-02).   */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static void _SSFECDHStackScrub(void)
+{
+    volatile uint8_t scratch[SSF_ECDSA_CONFIG_ECDH_STACK_SCRUB_SIZE];
+    size_t i;
+    for (i = 0; i < sizeof(scratch); i++) scratch[i] = 0u;
+    SSF_OPTIMIZER_BARRIER(scratch);
+    _SSF_ECDSA_STACK_SCRUB_HOOK((const void *)scratch, sizeof(scratch));
+}
+#else /* SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB */
+/* Stack scrub disabled by configuration; call sites compile to nothing. */
+#define _SSFECDSAStackScrub() do { } while (0)
+#define _SSFECDHStackScrub() do { } while (0)
+#endif /* SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB */
 
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
 /* Test-only exit hooks fired AFTER zeroization, BEFORE return; NULL in production. */
@@ -700,6 +748,7 @@ cleanup:
                                     &d, &Q, entropy, sizeof(entropy));
     }
 #endif
+    _SSFECDSAStackScrub();
     return ok;
 }
 
@@ -743,6 +792,7 @@ cleanup:
         _ssfecdsaPubKeyTestExitHook(_ssfecdsaPubKeyTestExitHookCtx, &d, &Q);
     }
 #endif
+    _SSFECDSAStackScrub();
     return ok;
 }
 
@@ -896,6 +946,7 @@ cleanup:
                                   &d, &k, &e, &kInv, &tmp, &R, &Rx, &Ry);
     }
 #endif
+    _SSFECDSAStackScrub();
     return ok;
 }
 #endif /* SSF_ECDSA_CONFIG_ENABLE_SIGN */
@@ -1183,5 +1234,6 @@ cleanup:
         _ssfecdsaECDHTestExitHook(_ssfecdsaECDHTestExitHookCtx, &d, &S, &Sx, &Sy);
     }
 #endif
+    _SSFECDHStackScrub();
     return ok;
 }

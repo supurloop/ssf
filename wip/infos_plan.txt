@@ -220,3 +220,14 @@ C2  Done: 6b186e4 (DSA-04, KEM-02, RSA-07..13, KEY-03..05, KEY-07). KEY-08 tests
     Checks: RSA, Base64, Base64URL, PEM, PKey, JSON, UBJSON, ML-KEM, ML-DSA, X509, CMS, TLSC,
     ECDSA native; RSA, Base64, Base64URL, PKey, PEM ASan+UBSan; features pkcs1off, pssoff,
     keygenoff, rsa2048, mlkem512, mldsa44, embmin OK (clean worktree); doccheck, linkcheck.
+C3  Done: 721975f (X509-09, X509-10, X509-11, ASN-02, ASN-03, X509-13).
+    X509-09: RED on critical malformed BC/KU/EKU/SAN/SKID/AKID. Existing tests that relied on
+    critical malformed bodies switched to non-critical; a critical KU with set padding bits
+    now fails the parse (test updated to check both forms).
+    ASN-03: moving the check before the size return read bits[bitsLen - 1] in the overflow
+    tests (1-byte stub, length ~4 GiB): segfault. The read now needs unusedBits != 0.
+    X509-11: per-entry sizes measured (SAN 24 / ext 32 B on x86-64; 12 / 20 on Cortex-M4).
+    X509-13: most cases already tested in step 7; added the mutation / truncation loop
+    (leaf and intermediate, every byte, every length).
+    Checks: ASN1, X509 native + ASan+UBSan; PKey, CMS, TLSC, AWSProv native; doccheck,
+    linkcheck.

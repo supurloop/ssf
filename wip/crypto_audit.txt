@@ -961,6 +961,7 @@ X509-09  Info  correctness (leniency inside the signed TBS)  [reading]
   GeneralizedTime not chosen by year; notBefore > notAfter. A recognized extension with a
   wrong-typed body is accepted with fail-closed defaults (documented), so a critical SAN /
   AKID / SKID with a garbage body counts as understood.
+  Done:   721975f (critical unreadable body fails the parse, decision I6; rest documented).
 
 X509-10  Info  API hazards  [reading]
   - SSFX509VerifyCertSignature alone checks signature math only (no algorithm agreement,
@@ -971,12 +972,14 @@ X509-10  Info  API hazards  [reading]
   - SSFX509Name_t drops the string tag: a BMPString CN is indistinguishable from UTF-8.
   - SSFX509MatchIPAddress and SSFX509CheckSKIDAKID sit under a "Unit test" banner in
     ssfx509.h:428-435 but are always public.
+  Done:   721975f (declarations moved; docs).
 
 X509-11  Info  robustness (documented)
   Path building is greedy with no backtracking (fails closed); an anchor that matches by
   name but fails signature or validity is reported UNKNOWN_CA; more than 8 SANs or 16
   extensions fails the parse, which rejects many public-web leaf certificates at the default
   limits; at MAX_CHAIN_DEPTH 255 the candidate search is a CPU lever.
+  Done:   721975f (doc, decision I7).
 
 X509-12  Low  completeness (certificate generator)  [reading]
   Names are always re-encoded from strings as UTF8String in fixed attribute order, so a
@@ -1001,10 +1004,12 @@ ASN-02  Info  correctness and test gap  [reading]
   SSFASN1DecGetString (:621-653) does not check the PrintableString / IA5String repertoire
   or UTF-8 well-formedness (documented), and BMP/Universal strings may carry U+0000. The
   odd-length BMP and non-multiple-of-4 Universal rules have no unit test.
+  Done:   721975f (doc + U+0000 pin; length-rule tests already present).
 
 ASN-03  Info  consistency
   SSFASN1EncBitString asserts zero padding bits only in the write pass (:1208), after the
   size-only return; SSFASN1EncInt asserts in both passes.
+  Done:   721975f.
 
 ASN-04  Info  documented
   UTCTime years 50-69 and any pre-1970 GeneralizedTime fail to decode (ssfdtime floor), so a
@@ -1027,6 +1032,7 @@ X509-13  Info  completeness (tests; by grep)
   trailing-dot names versus name constraints; non-CA trust anchor signing a leaf; SPKI with
   id-ecDH plus a curve; RSA / RSA-PSS key parameters; BMP/Universal length rules; a mutation
   or truncation loop over a valid chain; chain depth near the int8_t limit.
+  Done:   721975f: bit-flip / truncation chain loop. Wildcard, trailing dot, non-CA anchor, id-ecDH, RSA params, BMP/Universal lengths were already tested (step 7). Depth near int8_t: not done (chain length is bounded far below).
 
 Checked and found sound (certificate layer)
   ASN.1: length decoding (long form up to 4 octets, minimality, indefinite rejected, no

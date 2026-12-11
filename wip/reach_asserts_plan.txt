@@ -10,7 +10,8 @@ Decided: CMS-01: GetDigestAlg returns false when there are no signers, but still
          X-01: SLH-DSA takes the LMS/CMS failed-Begin form, and in all three modules Begin
            also accepts a context left by a failed Begin.
 Tests:   public API, plus the existing test hooks (_SSFTLSCSaveLeafKeyForTest). No new hook.
-Status:  in progress.
+Status:  steps 0-7 done: e00919a (step 1), d278bb7 (2), 65775cc (3), 01bd346 (4, 5).
+         Full suite and cross targets not run (on request).
 
 ------------------------------------------------------------------------------------------
 THE BUGS
@@ -90,6 +91,8 @@ Step 1  RSA-03, KEY-01
        that function's other false paths do. ssfpkey.c: _SSFPKeyDecodePKCS1 returns false
        for derLen 0 before calling ssfrsa.
   DOCS docs/_crypto/ssfrsa.md parameter tables: the length row says 0 returns false.
+  Done: e00919a. Red at ssfrsa.c:1010 (rsa) and :1041 (pkey); the check sits after the
+    hashLen and saltLen preconditions so every contract is still checked first.
 
 Step 2  TLS-02
   RED  unittest/_net/ssftlsc_ut.c near 1491-1513: a leaf certificate with rsaEncryption and
@@ -98,6 +101,8 @@ Step 2  TLS-02
        comment saying how they were made). Assert _SSFTLSCSaveLeafKeyForTest returns false.
        Expect: red (it returns true today).
   GREEN ssftlsc.c _SSFTLSCSaveLeafKey: return false when leaf.pubKeyLen is 0.
+  Done: d278bb7. Leaf made from _utLeafP256Der (SPKI swapped, lengths re-encoded); red at
+    ssftlsc_ut.c:1533.
 
 Step 3  CMS-01
   RED  ssfcms_ut.c:4731: SSF_ASSERT_TEST(SSFCMSGetDigestAlg(&sd, 0u, &alg)) becomes
@@ -108,6 +113,7 @@ Step 3  CMS-01
        index REQUIRE.
   DOCS ssfcms.md: the GetDigestAlg row and the example note that a certs-only blob
        (zero signers) parses and GetDigestAlg returns false for it.
+  Done: 65775cc. Red at ssfcms.c:783.
 
 Step 4  X-01, SLH-DSA failed-Begin form
   RED  ssfslhdsa_ut.c ~1483-1497: after a false Begin (wrong pkLen; then wrong sigLen),
@@ -118,6 +124,8 @@ Step 4  X-01, SLH-DSA failed-Begin form
        sets failed and the magic; Update skips when failed; End returns false when failed
        and clears the context as its other paths do; DeInit unchanged. VerifyOneShot is
        unaffected (check).
+  Done: 01bd346 (with step 5, since the rewritten tests also begin again after a refusal).
+    Red at ssfslhdsa.c:871.
 
 Step 5  X-01, Begin accepts a failed context (LMS, CMS stream, SLH-DSA)
   RED  In each module's test: false Begin, then a second Begin on the same context with
@@ -129,11 +137,15 @@ Step 5  X-01, Begin accepts a failed context (LMS, CMS stream, SLH-DSA)
        End/DeInit release a failed inner context the same way in both paths.
   DOCS ssflms.md, ssfslhdsa.md, ssfcms.md: one sentence each, same wording: after a false
        Begin, End returns false; Update is ignored; DeInit, End, or a new Begin may follow.
+  Done: 01bd346. Red at ssflms.c:525 and ssfcms.c:1610. LMS's "context in use" test now
+    uses a live context (it used one a refused Begin left).
 
 Step 6  Regression
   - The six drivers, then all six under ASan+UBSan.
   - Line widths (99), param tables intact.
   - Not run: full suite and cross targets (on request).
+  Done: six drivers pass; all six pass under ASan+UBSan (build-asan.ninja objects, script
+    scratchpad/ra/mka.sh); doccheck passes on ssflms, ssfslhdsa, ssfcms and ssfrsa docs.
 
 Step 7  Book-keeping
   - wip/crypto_audit.txt: "Done: <commit>" on RSA-03, KEY-01, TLS-02, CMS-01, X-01 in

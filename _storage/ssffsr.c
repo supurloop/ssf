@@ -1246,6 +1246,8 @@ static bool _SSFFSRIsBoundary(const SSFFSRVol_t *vol, uint64_t throughOffset)
     if (_SSFFSRFindSector(vol, throughOffset, &i, &seq, &nonce, &start) == false) return true;
     for (cur = start; cur < throughOffset;)
     {
+        /* No header fits before the sector end: throughOffset is inside the end (audit 2 I04) */
+        if (pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) return false;
         if ((SSF_FSR_PORT_READ(vol->ctx, SSF_FSR_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) ==
              false) || (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) return true;
         pos += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
@@ -2001,9 +2003,12 @@ bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
     SSF_REQUIRE(consumer < SSF_FSR_MAX_CONSUMERS);
 
-    /* The offset checks read state Append changes: under the lock, released before asserting */
+    /* The offset checks read state Append changes: under the lock, released before asserting. */
+    /* An offset at or below the cursor writes nothing and is not checked: a cursor from flash  */
+    /* may be off a boundary (crafted, audit 2 R04)                                             */
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
-    isValid = (throughOffset <= vol->endOffset) && _SSFFSRIsBoundary(vol, throughOffset);
+    isValid = (throughOffset <= vol->serviceCursor[consumer]) ||
+              ((throughOffset <= vol->endOffset) && _SSFFSRIsBoundary(vol, throughOffset));
     if (isValid) result = _SSFFSRServiceBody(vol, consumer, throughOffset, outcomeOutOpt);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
     SSF_REQUIRE(isValid);

@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : Not started.
+Status  : G00 (COMMIT).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -42,6 +42,14 @@ Steps
        boundary check; I04: _SSFFSRIsBoundary stops (false) when the next header would not
        fit the sector. Test: pB as a unit test (crafted header cursor 5: Service(0, Tell)
        of an unread FROM_SERVICE reader and Service(0, ServiceTell) return UNCHANGED).
+       DONE 2026-12-11: SSFFSRService accepts an offset at or below the consumer's cursor
+       without the boundary check (the body answers UNCHANGED, nothing written);
+       _SSFFSRIsBoundary returns false when no header fits before the sector end. Test
+       _SSFFSRUTServiceCrafted: pB (both no-op Services UNCHANGED; red: ssffsr.c:2009);
+       at PU 1 only (at PU 8 and 16 a header always fits the gap), records ending 4 bytes
+       before a torn sector's end, a read fault armed on the next sector's first bytes,
+       Service of an offset in those 4 bytes must trap (red: the faulted read made the
+       check give up and Service accepted it). Spot check ssffsr-p1 PASS.
   G01  R03: _SSFFSRFindLastData checks the newest data record it found when it is the
        last record before the walk stopped; if the check fails, the data record before it
        in that sector (else walk on). _SSFFSRIsRecordGood takes sector, sequence, nonce and

@@ -2566,6 +2566,80 @@ static void _SSFFSRUTFromLastWalk(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a Service that changes nothing never traps, even on a crafted cursor inside a */
+/* record (ssffsr audit 2 R04, plan G00).                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTServiceCrafted(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSRHeader_t hdr;
+    SSFFSROutcome_t outcome;
+    uint8_t *p;
+
+    /* A CRC-valid head header whose cursor 0 is inside the first record */
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+    p = &_ssfFSRUTMem[(size_t)vol.head * SSF_FSR_SECTOR_SIZE];
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(_SSFFSRHeaderDecodeForTest(p, SSF_FSR_HEADER_SIZE, &hdr));
+    hdr.cursor[0] = 5u;
+    _SSFFSRHeaderEncodeForTest(&hdr, p, SSF_FSR_RECORD_AREA);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == 5u);
+
+    /* The consumer services its own cursor, or an unread reader's position: UNCHANGED */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_SERVICE, 0);
+    outcome = SSF_FSR_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSRService(&vol, 0, SSFFSRTell(&reader), &outcome));
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_UNCHANGED);
+    outcome = SSF_FSR_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSRService(&vol, 0, SSFFSRServiceTell(&vol, 0), &outcome));
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_UNCHANGED);
+    SSFFSRUnmount(&vol);
+
+#if SSF_FSR_PROGRAM_UNIT == 1
+    {
+        uint8_t junk[4] = { 0 };
+        uint64_t cur;
+        uint32_t rem;
+        uint32_t len;
+        uint16_t old;
+
+        /* I04: records end 4 bytes before the sector end, then junk (a tear: the next sector */
+        /* starts at the full end). An offset inside those 4 bytes is no boundary, and the   */
+        /* check must not read across the sector end (a fault armed there would hide it)     */
+        _SSFFSRUTFreshVolume(&vol);
+        for (;;)
+        {
+            rem = (SSF_FSR_SECTOR_SIZE - 4u) - vol.headPos;
+            if (rem == 0) break;
+            len = rem - 12u;
+            if (len > SSF_FSR_MAX_RECORD)
+            { len = ((rem - 12u - SSF_FSR_MAX_RECORD) >= 13u) ? SSF_FSR_MAX_RECORD :
+                    (SSF_FSR_MAX_RECORD - 13u); }
+            _SSFFSRUTAppendRec(&vol, len, true);
+        }
+        old = vol.head;
+        cur = vol.endOffset;
+        SSF_ASSERT(SSFFSSimProgram(&_ssfFSRUTSim, ((uint32_t)old * SSF_FSR_SECTOR_SIZE) +
+                                   SSF_FSR_SECTOR_SIZE - sizeof(junk), junk, sizeof(junk)));
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSF_ASSERT(vol.isHeadTorn);
+        _SSFFSRUTAppendRec(&vol, 1u, true);
+        SSF_ASSERT((vol.head != old) && (vol.headStart == (cur + 4u)));
+        SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)vol.head * SSF_FSR_SECTOR_SIZE, 0,
+                            SSF_FS_SIM_READ_FAULT_FAIL);
+        SSF_ASSERT_TEST(SSFFSRService(&vol, 0, cur + 2u, NULL));
+        SSFFSRUnmount(&vol);
+    }
+#endif /* SSF_FSR_PROGRAM_UNIT */
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFFSRService(): records, the no-room path (S33), failures and cuts, the boundary  */
 /* check (S34).                                                                                  */
 /* --------------------------------------------------------------------------------------------- */
@@ -5345,6 +5419,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTFromLast();
     _SSFFSRUTFromLastWalk();
     _SSFFSRUTService();
+    _SSFFSRUTServiceCrafted();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */

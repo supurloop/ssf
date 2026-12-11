@@ -57,6 +57,8 @@
 #endif
 
 #if SSF_LMS_ENABLE
+/* Verification only: every stack and context buffer below holds public data (key, signature,   */
+/* message digest and the values computed from them), so none is wiped after use.               */
 #define SSF_LMS_CONTEXT_MAGIC (0x4C4D5331ul)    /* Streaming context validity marker */
 
 /* --------------------------------------------------------------------------------------------- */

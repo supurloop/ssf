@@ -98,8 +98,10 @@ flash in ssfsha3) halves their cost.
 - FIPS 205 spec-derived checks written out again in the test: the set table, ADRS, base_2b,
   F / H / T_l / H_msg of each family and category, the chain function and wots_pkFromSig.
 - NIST ACVP SLH-DSA-sigVer-FIPS205 and sigGen-FIPS205-tr1, 9 tests per set
-  ([`acvp_slhdsa.h`](../../unittest/_crypto/acvp_slhdsa.h)); all 672 pure and internal tests
-  with `SSF_SLHDSA_UT_ACVP_FULL`.
+  ([`acvp_slhdsa.h`](../../unittest/_crypto/acvp_slhdsa.h)), of which only 2 per set are
+  must-accept signatures. All 672 pure and internal tests run with `SSF_SLHDSA_UT_ACVP_FULL`;
+  they are opt-in for their run time, so run them natively after a change to the signing or
+  verification path.
 - With OpenSSL 3.5 or later linked: fresh OpenSSL keys and signatures for every enabled set,
   context strings of 0, 1 and 255 bytes, messages up to 1 MB, each also with one bit flipped.
 - Refusals for a change to each signature part and every key byte, wrong lengths and sets, six

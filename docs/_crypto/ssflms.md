@@ -50,7 +50,8 @@ X.509 certificates with HSS keys (RFC 9802) are verified through
 - **Keep `sig` readable and unchanged until `End` or `DeInit`;** `End` reads the last level from
   it. A change makes a genuine message fail (it cannot make a forged one pass). Do not reuse the
   signature buffer for image chunks. `pub` is copied and not needed after `Begin`.
-- Verification is not constant-time; signatures and keys are public.
+- Verification is not constant-time and its scratch is not wiped: signatures, keys and the
+  values computed from them are public.
 - Cost rises with the Winternitz width (up to 2^w - 1 hashes per chain): W8 gives the smallest
   signatures and slowest verification, and SHAKE is about 13× slower than SHA-256 ([Cost](#cost)).
 - The LMS base patent (US 5,432,852) has expired. Using this module does not make a product FIPS

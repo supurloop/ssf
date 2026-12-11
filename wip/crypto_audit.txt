@@ -894,6 +894,9 @@ X509-04  Low  correctness (strictness)  [reading]
           enforced against the signature parameters; Ed25519, HSS, ML-DSA and SLH-DSA keys
           with spurious parameters are accepted (documented for those four only).
   Fix:    keep the raw parameter TLV in the key struct and check it in _SSFX509VerifySigKey.
+  Done:   64c7d4b. Strict per L5, checked when the SPKI is parsed (certificates and the
+          standalone key decoders) rather than at verify; RSA-PSS key parameters
+          documented as unchecked.
 
 X509-05  Low  security (latent, non-default configuration)  [reading] [recheck]
   Where:  _codec/ssfx509.c:4918, 4933
@@ -901,6 +904,7 @@ X509-05  Low  security (latent, non-default configuration)  [reading] [recheck]
           SSF_X509_CONFIG_MAX_CHAIN_DEPTH is allowed up to 255; from 128 the cast is negative
           and the constraint never fails. Unreachable at the default depth of 6.
   Fix:    compare unsigned after the >= 0 test, or cap the depth at 127 in the #error.
+  Done:   64c7d4b.
 
 X509-06  Low  completeness (missing option guards)  [reading]
   Where:  _codec/ssfx509.c:46-51; uint8_t counters at ssfx509.h:141, 156, 167, 169
@@ -910,6 +914,7 @@ X509-06  Low  completeness (missing option guards)  [reading]
           unknown critical extension listed first is forgotten, a SAN escapes name
           constraints. A limit of 0 gives zero-length arrays.
   Fix:    #error unless 1 <= each <= 255.
+  Done:   64c7d4b.
 
 X509-07  Low  security policy (documented)  [reading]
   Where:  _codec/ssfx509.c:4976-4987; ssfx509.md:916
@@ -951,6 +956,7 @@ X509-12  Low  completeness (certificate generator)  [reading]
   emitted without the NULL parameter (:2111-2116; RFC 3279 2.3.1 requires it). Validity is
   UTCTime only (documented; fails from 2050). SAN is never critical even with an empty
   subject. Extensions requested with version 0 are silently dropped.
+  Done:   64c7d4b. All five parts per L8; issuer via new issuerRaw / issuerRawLen.
 
 ASN-01  Low  correctness  [experiment] [recheck]
   Where:  _codec/ssfasn1.c:505-520
@@ -960,6 +966,7 @@ ASN-01  Low  correctness  [experiment] [recheck]
           impact found (all comparisons are exact-length against constants), but ssfasn1.md
           says decoders "return false on any non-DER input".
   Fix:    share the sub-identifier scan between both functions.
+  Done:   64c7d4b.
 
 ASN-02  Info  correctness and test gap  [reading]
   SSFASN1DecGetString (:621-653) does not check the PrintableString / IA5String repertoire

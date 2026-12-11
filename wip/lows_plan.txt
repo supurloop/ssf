@@ -154,3 +154,14 @@ B4  Done: 92eaa1d.
 B5  Done: 16f39e1.
     EC-05: the old sentinel test could not see this (the base multiply overwrites the whole
     probe); the new test counts residue below the entry frames: 588 -> 0.
+B6  Done: 64c7d4b.
+    ASN-01: GetOID now relies on Raw's structure check (its own 0x80 checks removed); arcs
+    wider than 32 bits still pass Raw.
+    X509-04: the X509-11 test (EC key labelled rsaEncryption) is now refused at parse
+    because of its curve parameter; without it, it still fails at verify.
+    X509-12: issuerRaw / issuerRawLen added to SSFX509GenParams_t (API addition); version
+    0 with an extension is an SSF_REQUIRE, matching the generator's other parameter rules;
+    the old test that pinned "no date past 2049" now checks 2050 encodes and 10000 fails.
+    Drivers ASN1, X509, PKey, PEM, CMS, TLS, TLSC, AWSProv native; ASN1, X509 ASan.
+    features embmin, ecc-p384 OK; mldsaall, mldsaoff, lmssha256, lmsoff, slhdsashake,
+    slhdsaoff OK in a clean worktree (the other session's ssfhttpd_ut.c does not build).

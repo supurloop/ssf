@@ -1121,21 +1121,25 @@ TLS-06  Info  security hygiene  [reading]
   its output are published next to each private key. Draw the public values through ssfprng,
   or document that SSFPortGetEntropy must be CSPRNG quality. #include "ssfprng.h" in
   ssftlsc.c is unused.
+  Done:   8364690 (ssfprng for the public values, decision I8).
 
 TLS-07  Info  correctness
   If entropy or key generation fails before the ClientHello, _SSFTLSCFail sends a plaintext
   internal_error alert as the first bytes on the connection (:4082-4099).
+  Done:   8364690.
 
 TLS-08  Info  correctness
   A plaintext close_notify before handshake keys exist sets peerCloseNotify (:526-556), so
   SSFTLSCIsPeerCloseNotify() is true for a handshake that never completed. No impact today:
   ssfhttpc consults it only after a connected recv().
+  Done:   8364690.
 
 TLS-09  Info  RFC strictness, not exploitable
   ServerHello legacy_version is not checked to be 0x0303 (supported_versions is enforced);
   a cookie-only HelloRetryRequest is rejected; KeyUpdate(update_requested) is answered only
   at the next send(); recv() returns WANT_READ after 4 non-application records even when
   more is buffered.
+  Done:   8364690 (legacy_version enforced; the rest documented).
 
 TLS-10  Info  completeness (absent features)
   Documented: no PSK, resumption, 0-RTT, IPv6, handshake timer. Absent and not stated in
@@ -1144,6 +1148,7 @@ TLS-10  Info  completeness (absent features)
   exist only when built: secp256r1 needs the P-256 option and is reached only through a
   HelloRetryRequest; rsa_pss_rsae_sha256 and rsa_pkcs1_sha256 need the RSA options.
   TLS_AES_128_CCM_8_SHA256 is in ssftls.c but never offered.
+  Done:   8364690 (doc).
 
 TLS-11  Info  docs and option guards
   - _crypto/ssftls.h:5 and ssftls.c:5 say "handshake message codec"; there is none.
@@ -1151,12 +1156,14 @@ TLS-11  Info  docs and option guards
   - ssftlsc.c:993 and :3783 cite wip/mldsa_plan.txt in shipped comments.
   - SSF_TLSC_CONFIG_MAX_RECV_RECORD accepts 64..16384, but a classical ServerHello is 122
     bytes and must fit whole, so values below about 127 can never complete a handshake.
+  Done:   8364690 (header lines; receive-record minimum 121 / 154 / 186). wip/ citations: C7.
 
 TLS-12  Info  completeness (tests; by grep)
   No test for unbounded CCS records (TLS-01), a leaf with an empty public key reaching the
   signature step (TLS-02), the alert for an all-zero inner plaintext (TLS-03), server_name
   when SNI was not sent (TLS-04). No unit-level full handshake found on the SHA-384
   transcript rebuild or an HRR selecting a SHA-384 suite (the interop matrix covers them).
+  Done:   already pinned (TLS-01..04 tests from step 7; SHA-384 suite in the PQ trace and hybrid HRR handshakes).
 
 Checked and found sound (TLS)
   Key schedule: HKDF-Expand-Label encoding and every label; Early/Handshake/Master secret

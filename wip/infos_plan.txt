@@ -231,3 +231,15 @@ C3  Done: 721975f (X509-09, X509-10, X509-11, ASN-02, ASN-03, X509-13).
     (leaf and intermediate, every byte, every length).
     Checks: ASN1, X509 native + ASan+UBSan; PKey, CMS, TLSC, AWSProv native; doccheck,
     linkcheck.
+C4  Done: 8364690 (TLS-06..12).
+    TLS-06: entropy hook in _SSFTLSCGetEntropy (unit test only; returns bool so a test can
+    fail a draw). RED: the first draw was 32 bytes and the random was in it.
+    TLS-07: RED via the failing hook (an alert was the first bytes sent).
+    TLS-08: RED (IsPeerCloseNotify true after a plaintext close_notify in RECV_SH).
+    TLS-09: RED (0x0304 / 0x0301 / HRR 0x0203 accepted).
+    TLS-11: minimum range 64 -> 121 plus P-256 154 / P-384 186 guards; the 185 / 186
+    boundary checked by compiling, and the TLSC tests pass at 186 with hybrids and ML-DSA
+    off (the ML-DSA trace replay needs larger records, as its option guard already says).
+    Checks: TLSC native + ASan+UBSan; TLS, HTTPC, MQTTC native; features tlscpq0, tlscpqxm,
+    tlscpq256, tlscpq384, tlscpqhrr, tlscmldsa0, tlscmldsa1, embmin OK (clean worktree);
+    doccheck, linkcheck on _net/README.md.

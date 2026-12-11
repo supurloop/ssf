@@ -39,12 +39,14 @@
 #include "ssfhttphdr.h"
 #include "ssfdec.h"
 #include "ssfhex.h"
+#include "ssfdtime.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_HTTP_HDR_VERSION_TEXT        " HTTP/1.1\r\n"
 #define SSF_HTTP_HDR_HOST_TEXT           "Host: "
+#define SSF_HTTP_HDR_STATUS_PREFIX_TEXT  "HTTP/1.1 "
 #define SSF_HTTP_HDR_STATUS_LINE_MIN     (12u)          /* "HTTP/x.y nnn" */
 #define SSF_HTTP_HDR_VERSION_LEN         (8u)           /* "HTTP/x.y" */
 #define SSF_HTTP_HDR_PORT_TEXT_MAX       (6u)           /* ":65535" */
@@ -419,6 +421,145 @@ bool SSFHTTPHdrReqEnd(uint8_t *bufOut, size_t bufSize, size_t *lenInOut)
     pos = *lenInOut;
     _SSFHTTPHdrPut(bufOut, &pos, "\r\n", 2);
     *lenInOut = pos;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Standard reason phrases (RFC 9110 15, RFC 6585), in status order                              */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    uint16_t status;
+    const char *reason;
+} SSFHTTPHdrReason_t;
+
+static const SSFHTTPHdrReason_t _SSFHTTPHdrReasons[] =
+{
+    { 100u, "Continue" }, { 101u, "Switching Protocols" },
+    { 200u, "OK" }, { 201u, "Created" }, { 202u, "Accepted" },
+    { 203u, "Non-Authoritative Information" }, { 204u, "No Content" },
+    { 205u, "Reset Content" }, { 206u, "Partial Content" },
+    { 300u, "Multiple Choices" }, { 301u, "Moved Permanently" }, { 302u, "Found" },
+    { 303u, "See Other" }, { 304u, "Not Modified" }, { 305u, "Use Proxy" },
+    { 307u, "Temporary Redirect" }, { 308u, "Permanent Redirect" },
+    { 400u, "Bad Request" }, { 401u, "Unauthorized" }, { 402u, "Payment Required" },
+    { 403u, "Forbidden" }, { 404u, "Not Found" }, { 405u, "Method Not Allowed" },
+    { 406u, "Not Acceptable" }, { 407u, "Proxy Authentication Required" },
+    { 408u, "Request Timeout" }, { 409u, "Conflict" }, { 410u, "Gone" },
+    { 411u, "Length Required" }, { 412u, "Precondition Failed" },
+    { 413u, "Content Too Large" }, { 414u, "URI Too Long" },
+    { 415u, "Unsupported Media Type" }, { 416u, "Range Not Satisfiable" },
+    { 417u, "Expectation Failed" }, { 421u, "Misdirected Request" },
+    { 422u, "Unprocessable Content" }, { 426u, "Upgrade Required" },
+    { 428u, "Precondition Required" }, { 429u, "Too Many Requests" },
+    { 431u, "Request Header Fields Too Large" },
+    { 500u, "Internal Server Error" }, { 501u, "Not Implemented" }, { 502u, "Bad Gateway" },
+    { 503u, "Service Unavailable" }, { 504u, "Gateway Timeout" },
+    { 505u, "HTTP Version Not Supported" }
+};
+
+static const char _SSFHTTPHdrWdays[] = "SunMonTueWedThuFriSat";
+static const char _SSFHTTPHdrMonths[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the standard reason phrase of status, or "" if it has none.                           */
+/* --------------------------------------------------------------------------------------------- */
+SSFCStrIn_t SSFHTTPHdrReasonPhrase(uint16_t status)
+{
+    size_t i;
+
+    for (i = 0; i < (sizeof(_SSFHTTPHdrReasons) / sizeof(_SSFHTTPHdrReasons[0])); i++)
+    {
+        if (_SSFHTTPHdrReasons[i].status == status) return _SSFHTTPHdrReasons[i].reason;
+    }
+    return "";
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the status line written at bufOut[0], else false with *lenOut 0.            */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPHdrRespBegin(uint8_t *bufOut, size_t bufSize, size_t *lenOut, uint16_t status,
+                         SSFCStrIn_t reasonStrOpt)
+{
+    SSFCStrIn_t reasonStr;
+    size_t reasonLen;
+    size_t pos = 0;
+    size_t i;
+    char code[3];
+
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE((status >= 100u) && (status <= 599u));
+
+    *lenOut = 0;
+    reasonStr = (reasonStrOpt == NULL) ? SSFHTTPHdrReasonPhrase(status) : reasonStrOpt;
+    if (_SSFHTTPHdrLen(reasonStr, _SSFHTTPHdrScanMax(bufSize), &reasonLen) == false) return false;
+    /* reason-phrase = 1*( HTAB / SP / VCHAR / obs-text ) (RFC 9112 4) */
+    for (i = 0; i < reasonLen; i++)
+    { if (_SSFHTTPHdrIsValueChar((uint8_t)reasonStr[i]) == false) return false; }
+    /* "HTTP/1.1 " 3DIGIT SP reason CRLF; summed in 64 bits so it cannot wrap */
+    if (((sizeof(SSF_HTTP_HDR_STATUS_PREFIX_TEXT) - 1u) + 4u + (uint64_t)reasonLen + 2u) >
+        (uint64_t)bufSize) return false;
+
+    code[0] = (char)('0' + (status / 100u));
+    code[1] = (char)('0' + ((status / 10u) % 10u));
+    code[2] = (char)('0' + (status % 10u));
+    _SSFHTTPHdrPut(bufOut, &pos, SSF_HTTP_HDR_STATUS_PREFIX_TEXT,
+                   sizeof(SSF_HTTP_HDR_STATUS_PREFIX_TEXT) - 1u);
+    _SSFHTTPHdrPut(bufOut, &pos, code, sizeof(code));
+    _SSFHTTPHdrPut(bufOut, &pos, " ", 1);
+    _SSFHTTPHdrPut(bufOut, &pos, reasonStr, reasonLen);
+    _SSFHTTPHdrPut(bufOut, &pos, "\r\n", 2);
+    *lenOut = pos;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes two decimal digits of v at out.                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrPut2(char *out, uint32_t v)
+{
+    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(v < 100u);
+
+    out[0] = (char)('0' + (v / 10u));
+    out[1] = (char)('0' + (v % 10u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with unixSys written as an IMF-fixdate, else false with dateStrOut "".           */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPHdrDate(SSFPortTick_t unixSys, SSFCStrOut_t dateStrOut, size_t dateStrSize)
+{
+    SSFDTimeStruct_t ts;
+    uint32_t year;
+
+    SSF_REQUIRE(dateStrOut != NULL);
+    SSF_REQUIRE(dateStrSize > 0);
+
+    dateStrOut[0] = 0;
+    if (dateStrSize < SSF_HTTP_HDR_DATE_SIZE) return false;
+    /* Whole seconds only: IMF-fixdate has no fraction */
+    unixSys -= (unixSys % SSF_TICKS_PER_SEC);
+    if (SSFDTimeUnixToStruct(unixSys, &ts, sizeof(ts)) == false) return false;
+
+    /* day-name "," SP 2DIGIT SP month SP 4DIGIT SP hh ":" mm ":" ss SP "GMT" */
+    year = (uint32_t)ts.year + SSFDTIME_EPOCH_YEAR;
+    memcpy(&dateStrOut[0], &_SSFHTTPHdrWdays[ts.wday * 3u], 3u);
+    memcpy(&dateStrOut[3], ", ", 2u);
+    _SSFHTTPHdrPut2(&dateStrOut[5], (uint32_t)ts.day + 1u);
+    dateStrOut[7] = ' ';
+    memcpy(&dateStrOut[8], &_SSFHTTPHdrMonths[ts.month * 3u], 3u);
+    dateStrOut[11] = ' ';
+    _SSFHTTPHdrPut2(&dateStrOut[12], year / 100u);
+    _SSFHTTPHdrPut2(&dateStrOut[14], year % 100u);
+    dateStrOut[16] = ' ';
+    _SSFHTTPHdrPut2(&dateStrOut[17], ts.hour);
+    dateStrOut[19] = ':';
+    _SSFHTTPHdrPut2(&dateStrOut[20], ts.min);
+    dateStrOut[22] = ':';
+    _SSFHTTPHdrPut2(&dateStrOut[23], ts.sec);
+    memcpy(&dateStrOut[25], " GMT", 5u);
     return true;
 }
 

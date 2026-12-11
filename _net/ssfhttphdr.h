@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfhttphdr.h                                                                                  */
-/* Builds HTTP/1.1 request heads and parses request and response heads (RFC 9112); no I/O.       */
+/* Builds and parses HTTP/1.1 request and response heads (RFC 9112); no I/O.                     */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -45,6 +45,7 @@ extern "C" {
 /* Defines and typedefs                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_HTTP_HDR_MAX_HEAD_SIZE (65535u)
+#define SSF_HTTP_HDR_DATE_SIZE (30u)      /* IMF-fixdate "Sun, 06 Nov 1994 08:49:37 GMT" + NUL */
 
 /* A field to send: name and value, both NUL terminated and app owned */
 typedef struct
@@ -162,6 +163,16 @@ bool SSFHTTPHdrReqAddField(uint8_t *bufOut, size_t bufSize, size_t *lenInOut, SS
 
 /* Appends the empty line that ends the head */
 bool SSFHTTPHdrReqEnd(uint8_t *bufOut, size_t bufSize, size_t *lenInOut);
+
+/* Writes the status line "HTTP/1.1 status reason" CRLF at bufOut[0]; false if invalid or no fit */
+bool SSFHTTPHdrRespBegin(uint8_t *bufOut, size_t bufSize, size_t *lenOut, uint16_t status,
+                         SSFCStrIn_t reasonStrOpt);
+
+/* Returns the standard reason phrase of status (RFC 9110 15), or "" if it has none */
+SSFCStrIn_t SSFHTTPHdrReasonPhrase(uint16_t status);
+
+/* Writes unixSys as an IMF-fixdate (RFC 9110 5.6.7); false with "" if out of range or no fit */
+bool SSFHTTPHdrDate(SSFPortTick_t unixSys, SSFCStrOut_t dateStrOut, size_t dateStrSize);
 
 /* Parses a response head at the start of buf; COMPLETE, INCOMPLETE or MALFORMED */
 SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,

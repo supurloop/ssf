@@ -2,9 +2,9 @@
 
 [SSF](../../README.md) | [Network](../../_net/README.md)
 
-HTTP/1.1 (RFC 9112) message head codec: builds request heads, parses request and response
-heads, judges body framing, and decodes and encodes chunked bodies. No I/O, allocation or state
-of its own.
+HTTP/1.1 (RFC 9112) message head codec: builds and parses request and response heads, formats
+HTTP-dates, judges body framing, and decodes and encodes chunked bodies. No I/O, allocation or
+state of its own.
 Used by [`ssfnetws`](ssfnetws.md) and [`ssfhttpc`](ssfhttpc.md).
 
 [Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
@@ -17,7 +17,7 @@ Used by [`ssfnetws`](ssfnetws.md) and [`ssfhttpc`](ssfhttpc.md).
 
 - [`ssfport.h`](../../ssfport.h), [`ssf.h`](../../ssf.h), [`ssfassert.h`](../../ssfassert.h)
 - [`_codec/ssfstr.h`](../../_codec/ssfstr.h), [`ssfdec`](../_codec/ssfdec.md),
-  [`ssfhex`](../_codec/ssfhex.md)
+  [`ssfhex`](../_codec/ssfhex.md), [`ssfdtime`](../_time/ssfdtime.md)
 
 <a id="design"></a>
 
@@ -26,6 +26,9 @@ Used by [`ssfnetws`](ssfnetws.md) and [`ssfhttpc`](ssfhttpc.md).
 - **Building is injection-safe:** every string is checked for its place, so app strings can
   never inject CR, LF or NUL (header injection, request splitting). `Host` is written only by
   `ReqBegin`; `ReqAddField` refuses a field named `Host`.
+- **Response heads** are built the same way: [`RespBegin`](#ssfhttphdrrespbegin) writes the
+  status line, then `ReqAddField` and `ReqEnd`, which are not request specific, add the fields
+  and the empty line. [`Date`](#ssfhttphdrdate) formats the `Date` field's value.
 - **Parsing is strict:** a bare CR or LF, obs-fold, whitespace before a colon, a non-token
   name, control characters in a value, or more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields make a
   head `MALFORMED`, since lenient parsing enables request smuggling.
@@ -89,6 +92,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFHTTPHdrReqBegin(bufOut, bufSize, lenOut, methodStr, targetStr, hostStr, portOpt)`](#ssfhttphdrreqbegin) | Write the request line and `Host` |
 | [`bool SSFHTTPHdrReqAddField(bufOut, bufSize, lenInOut, nameStr, valueStr)`](#ssfhttphdrreqaddfield) | Append one field line |
 | [`bool SSFHTTPHdrReqEnd(bufOut, bufSize, lenInOut)`](#ssfhttphdrreqend) | Append the empty line |
+| [`bool SSFHTTPHdrRespBegin(bufOut, bufSize, lenOut, status, reasonStrOpt)`](#ssfhttphdrrespbegin) | Write a status line |
+| [`SSFCStrIn_t SSFHTTPHdrReasonPhrase(status)`](#ssfhttphdrreasonphrase) | Standard reason phrase of a status |
+| [`bool SSFHTTPHdrDate(unixSys, dateStrOut, dateStrSize)`](#ssfhttphdrdate) | Format an HTTP-date |
 | [`SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(buf, bufLen, respOut)`](#ssfhttphdrparseresponse) | Parse a response head |
 | [`bool SSFHTTPHdrFindField(buf, resp, nameStr, indexInOut, valueOut, valueLenOut)`](#ssfhttphdrfindfield) | Find the next field with a name |
 | [`uint16_t SSFHTTPHdrFieldCount(buf, resp, nameStr)`](#ssfhttphdrfieldcount) | Count fields with a name |
@@ -116,6 +122,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | `SSF_HTTP_HDR_MAX_HEAD_SIZE` | Constant | `65535` — longest head |
+| `SSF_HTTP_HDR_DATE_SIZE` | Constant | `30` — an IMF-fixdate and its NUL |
 | `SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN` | Constant | `18` — longest chunk-size line written |
 | `SSFHTTPHdrResponse_t` | Struct | Parsed head: `headLen`, `status`, `versionMajor`/`Minor`, `reasonOff`/`Len`, `fieldCount`, `fields[]` |
 | `SSFHTTPHdrRequest_t` | Struct | Parsed request head: `headLen`, `lineOff`/`Len`, `methodOff`/`Len`, `targetOff`/`Len`, `versionMajor`/`Minor`, `error`, `fieldCount`, `fields[]` |
@@ -207,6 +214,86 @@ ok = ok && SSFHTTPHdrReqEnd(req, sizeof(req), &len);
 /* ok == true; req[0..len) == "GET /status HTTP/1.1\r\nHost: device.example:8080\r\n"
                               "Accept: application/json\r\n\r\n" */
 ```
+
+---
+
+<a id="ssfhttphdrrespbegin"></a>
+
+### [↑](#functions) [`bool SSFHTTPHdrRespBegin()`](#functions)
+
+```c
+bool SSFHTTPHdrRespBegin(uint8_t *bufOut, size_t bufSize, size_t *lenOut, uint16_t status,
+                         SSFCStrIn_t reasonStrOpt);
+```
+
+Writes the status line `HTTP/1.1 SP status SP reason CRLF` at `bufOut[0]` (RFC 9112 4). The
+space after the code is written even when the reason is empty.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `bufOut` | out | `uint8_t *` | Output. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `bufOut` |
+| `lenOut` | out | `size_t *` | Bytes written; 0 on failure. Non-`NULL`. |
+| `status` | in | `uint16_t` | 100..599 |
+| `reasonStrOpt` | in | `SSFCStrIn_t` | Reason phrase: tabs, spaces, visible characters, 0x80..0xFF; may be empty. `NULL` for the [standard phrase](#ssfhttphdrreasonphrase). |
+
+**Returns:** `true` on success; `false` if the reason has another byte (CR, LF, a control) or
+the line does not fit.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+uint8_t rsp[128];
+size_t len;
+char date[SSF_HTTP_HDR_DATE_SIZE];
+bool ok;
+
+ok = SSFHTTPHdrRespBegin(rsp, sizeof(rsp), &len, 404, NULL);
+ok = ok && SSFHTTPHdrDate(784111777ull * SSF_TICKS_PER_SEC, date, sizeof(date));
+ok = ok && SSFHTTPHdrReqAddField(rsp, sizeof(rsp), &len, "Date", date);
+ok = ok && SSFHTTPHdrReqAddField(rsp, sizeof(rsp), &len, "Content-Length", "0");
+ok = ok && SSFHTTPHdrReqEnd(rsp, sizeof(rsp), &len);
+/* rsp[0..len) == "HTTP/1.1 404 Not Found\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n"
+                  "Content-Length: 0\r\n\r\n" */
+```
+
+<a id="ssfhttphdrreasonphrase"></a>
+
+### [↑](#functions) [`SSFCStrIn_t SSFHTTPHdrReasonPhrase()`](#functions)
+
+```c
+SSFCStrIn_t SSFHTTPHdrReasonPhrase(uint16_t status);
+```
+
+Returns the reason phrase RFC 9110 15 (and RFC 6585 for 428, 429, 431) gives `status`, e.g.
+`"Not Found"` for 404.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `status` | in | `uint16_t` | Any value |
+
+**Returns:** the phrase, a static string; `""` for a status with none.
+
+<a id="ssfhttphdrdate"></a>
+
+### [↑](#functions) [`bool SSFHTTPHdrDate()`](#functions)
+
+```c
+bool SSFHTTPHdrDate(SSFPortTick_t unixSys, SSFCStrOut_t dateStrOut, size_t dateStrSize);
+```
+
+Formats a time as an IMF-fixdate, e.g. `Sun, 06 Nov 1994 08:49:37 GMT` (RFC 9110 5.6.7), the
+form a `Date` field must use. Fractions of a second are dropped.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `unixSys` | in | `SSFPortTick_t` | Time since the Unix epoch in system ticks (`SSF_TICKS_PER_SEC`), as `SSFRTCGetUnixNow()` gives |
+| `dateStrOut` | out | `SSFCStrOut_t` | The date, NUL-terminated; `""` on failure. Non-`NULL`. |
+| `dateStrSize` | in | `size_t` | Size of `dateStrOut`; at least `SSF_HTTP_HDR_DATE_SIZE` to succeed. `> 0`. |
+
+**Returns:** `true` on success; `false` if `dateStrSize` is too small or the time is past what
+[`ssfdtime`](../_time/ssfdtime.md) holds (2199-12-31T23:59:59Z).
 
 ---
 

@@ -2302,6 +2302,143 @@ static void _SSFHTTPHdrUTRequestFields(void)
     SSF_ASSERT_TEST(SSFHTTPHdrReqTransferEncoding(b, NULL));
 }
 
+/* Status codes and reason phrases written out from RFC 9110 15 and RFC 6585 */
+typedef struct
+{
+    uint16_t status;
+    const char *reason;
+} SSFHTTPHdrUTReason_t;
+
+static const SSFHTTPHdrUTReason_t _utReasons[] =
+{
+    { 100u, "Continue" }, { 101u, "Switching Protocols" },
+    { 200u, "OK" }, { 201u, "Created" }, { 202u, "Accepted" },
+    { 203u, "Non-Authoritative Information" }, { 204u, "No Content" },
+    { 205u, "Reset Content" }, { 206u, "Partial Content" },
+    { 300u, "Multiple Choices" }, { 301u, "Moved Permanently" }, { 302u, "Found" },
+    { 303u, "See Other" }, { 304u, "Not Modified" }, { 305u, "Use Proxy" },
+    { 307u, "Temporary Redirect" }, { 308u, "Permanent Redirect" },
+    { 400u, "Bad Request" }, { 401u, "Unauthorized" }, { 402u, "Payment Required" },
+    { 403u, "Forbidden" }, { 404u, "Not Found" }, { 405u, "Method Not Allowed" },
+    { 406u, "Not Acceptable" }, { 407u, "Proxy Authentication Required" },
+    { 408u, "Request Timeout" }, { 409u, "Conflict" }, { 410u, "Gone" },
+    { 411u, "Length Required" }, { 412u, "Precondition Failed" },
+    { 413u, "Content Too Large" }, { 414u, "URI Too Long" },
+    { 415u, "Unsupported Media Type" }, { 416u, "Range Not Satisfiable" },
+    { 417u, "Expectation Failed" }, { 421u, "Misdirected Request" },
+    { 422u, "Unprocessable Content" }, { 426u, "Upgrade Required" },
+    { 428u, "Precondition Required" }, { 429u, "Too Many Requests" },
+    { 431u, "Request Header Fields Too Large" },
+    { 500u, "Internal Server Error" }, { 501u, "Not Implemented" }, { 502u, "Bad Gateway" },
+    { 503u, "Service Unavailable" }, { 504u, "Gateway Timeout" },
+    { 505u, "HTTP Version Not Supported" }
+};
+
+/* IMF-fixdate vectors (RFC 9110 5.6.7); the first is the RFC's own example */
+typedef struct
+{
+    uint64_t unixSec;
+    const char *date;
+} SSFHTTPHdrUTDate_t;
+
+static const SSFHTTPHdrUTDate_t _utDates[] =
+{
+    { 784111777ull, "Sun, 06 Nov 1994 08:49:37 GMT" },
+    { 0ull, "Thu, 01 Jan 1970 00:00:00 GMT" },
+    { 951782400ull, "Tue, 29 Feb 2000 00:00:00 GMT" },
+    { 1709208000ull, "Thu, 29 Feb 2024 12:00:00 GMT" },
+    { 7258118399ull, "Tue, 31 Dec 2199 23:59:59 GMT" }
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests the response head builder, reason phrases and HTTP-date.                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTRespBuild(void)
+{
+    static const char ok[] = "HTTP/1.1 200 OK\r\n";
+    char date[SSF_HTTP_HDR_DATE_SIZE];
+    char text[64];
+    size_t len;
+    uint32_t i;
+    uint32_t s;
+
+    /* Every status in the table has its phrase; every other has an empty one */
+    for (s = 100u; s <= 599u; s++)
+    {
+        const char *expect = "";
+
+        for (i = 0; i < (sizeof(_utReasons) / sizeof(_utReasons[0])); i++)
+        { if (_utReasons[i].status == s) expect = _utReasons[i].reason; }
+        SSF_ASSERT(strcmp(SSFHTTPHdrReasonPhrase((uint16_t)s), expect) == 0);
+    }
+    SSF_ASSERT(strcmp(SSFHTTPHdrReasonPhrase(0), "") == 0);
+    SSF_ASSERT(strcmp(SSFHTTPHdrReasonPhrase(65535u), "") == 0);
+
+    /* Status line with the standard phrase, a custom one, an empty one */
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 200u, NULL));
+    SSF_ASSERT((len == (sizeof(ok) - 1u)) && (memcmp(_utBuf, ok, len) == 0));
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 299u, NULL));
+    SSF_ASSERT((len == 15u) && (memcmp(_utBuf, "HTTP/1.1 299 \r\n", len) == 0));
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 404u, "Gone\tFishing \x80"));
+    SSF_ASSERT((len == 29u) && (memcmp(_utBuf, "HTTP/1.1 404 Gone\tFishing \x80\r\n", len) == 0));
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 100u, ""));
+    SSF_ASSERT((len == 15u) && (memcmp(_utBuf, "HTTP/1.1 100 \r\n", len) == 0));
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 599u, NULL));
+    SSF_ASSERT((len == 15u) && (memcmp(_utBuf, "HTTP/1.1 599 \r\n", len) == 0));
+
+    /* A reason that could inject a line, or a control byte, is refused */
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 200u, "OK\r\nX: y") == false);
+    SSF_ASSERT(len == 0);
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 200u, "O\nK") == false);
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 200u, "O\x7fK") == false);
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 200u, "O\x01K") == false);
+
+    /* Exact fit, and one byte short */
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(ok) - 1u, &len, 200u, NULL));
+    SSF_ASSERT(len == (sizeof(ok) - 1u));
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(ok) - 2u, &len, 200u, NULL) == false);
+    SSF_ASSERT(len == 0);
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, 0, &len, 200u, NULL) == false);
+
+    /* A whole response head, then parsed back */
+    SSF_ASSERT(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 204u, NULL));
+    SSF_ASSERT(SSFHTTPHdrReqAddField(_utBuf, sizeof(_utBuf), &len, "Allow", "GET, HEAD"));
+    SSF_ASSERT(SSFHTTPHdrReqEnd(_utBuf, sizeof(_utBuf), &len));
+    SSF_ASSERT(SSFHTTPHdrParseResponse(_utBuf, len, &_utResp) == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT((_utResp.status == 204u) && (_utResp.headLen == len));
+    SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "allow", "GET, HEAD"));
+
+    /* DBC */
+    SSF_ASSERT_TEST(SSFHTTPHdrRespBegin(NULL, 1, &len, 200u, NULL));
+    SSF_ASSERT_TEST(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), NULL, 200u, NULL));
+    SSF_ASSERT_TEST(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 99u, NULL));
+    SSF_ASSERT_TEST(SSFHTTPHdrRespBegin(_utBuf, sizeof(_utBuf), &len, 600u, NULL));
+
+    /* HTTP-date: vectors, fractions of a second dropped */
+    for (i = 0; i < (sizeof(_utDates) / sizeof(_utDates[0])); i++)
+    {
+        SSFPortTick_t sys = (SSFPortTick_t)(_utDates[i].unixSec * SSF_TICKS_PER_SEC);
+
+        memset(date, 'x', sizeof(date));
+        SSF_ASSERT(SSFHTTPHdrDate(sys, date, sizeof(date)));
+        SSF_ASSERT(strcmp(date, _utDates[i].date) == 0);
+        SSF_ASSERT(SSFHTTPHdrDate(sys + (SSF_TICKS_PER_SEC - 1u), date, sizeof(date)));
+        SSF_ASSERT(strcmp(date, _utDates[i].date) == 0);
+    }
+
+    /* Too small a buffer, or a time past what ssfdtime holds, is refused with "" */
+    memset(text, 'x', sizeof(text));
+    SSF_ASSERT(SSFHTTPHdrDate(0, text, SSF_HTTP_HDR_DATE_SIZE - 1u) == false);
+    SSF_ASSERT(text[0] == 0);
+    SSF_ASSERT(SSFHTTPHdrDate(0, text, sizeof(text)));
+    SSF_ASSERT(strlen(text) == (SSF_HTTP_HDR_DATE_SIZE - 1u));
+    SSF_ASSERT(SSFHTTPHdrDate((SSFPortTick_t)((7258118399ull + 1u) * SSF_TICKS_PER_SEC), text,
+                              sizeof(text)) == false);
+    SSF_ASSERT(text[0] == 0);
+    SSF_ASSERT_TEST(SSFHTTPHdrDate(0, NULL, sizeof(date)));
+    SSF_ASSERT_TEST(SSFHTTPHdrDate(0, date, 0));
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssfhttphdr external interface.                                          */
 /* --------------------------------------------------------------------------------------------- */
@@ -2321,6 +2458,7 @@ void SSFHTTPHdrUnitTest(void)
         _SSFHTTPHdrUTRequestFields();
     }
     _SSFHTTPHdrUTParseRequest();
+    _SSFHTTPHdrUTRespBuild();
     _SSFHTTPHdrUTChunked();
     _SSFHTTPHdrUTChunkEncode();
 }

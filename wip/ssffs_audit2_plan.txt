@@ -9,8 +9,9 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           Every fix except B02 (BD03 (b)) keeps the on-flash format.
           ssffs never shipped: a format change needs no compatibility, and the format
           version stays 1. Step numbers never change; done steps are marked in place.
-Status  : Plan written; BD01..BD03 decided 2026-12-11 (all (a)/(a)/(b), as recommended).
-          B00 (3ec077a). B01 done 2026-12-11 (not committed).
+Status  : Plan written; BD01..BD03 decided 2026-12-11 (all (a)/(a)/(b), as recommended);
+          BD04 decided 2026-12-11 (b).
+          B00 (3ec077a). B01 (d81676c). B02 done 2026-12-11 (not committed).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -60,6 +61,17 @@ Decisions (asked one at a time)
         DECIDED 2026-12-11: (b), the volume's max file size in the header; MISMATCH when
         it is above the build's.
 
+  BD04  S10, found while starting B02: a build with a larger SSF_FS_MAX_FILE_SIZE mounting a
+        volume formatted with a smaller one. Without a cap it writes files above the stored
+        size, and a rollback to the formatting build drops them silently (S10 again).
+        (a) Cap WriteFile at the volume's stored size, outcome FULL.
+        (b) Cap it with a new outcome, TOO_LARGE.
+        (c) No cap.
+        DECIDED 2026-12-11: (b). WriteFile with dataLen above the volume's max file size
+        (and at most SSF_FS_MAX_FILE_SIZE, still a REQUIRE) fails TOO_LARGE with no flash
+        activity; Stat's maxWriteBytes is capped at the volume's size. TOO_LARGE is added
+        before SSF_FS_OUTCOME_MAX, so no existing value changes.
+
 Steps
 -----
   B00  S08 (+ I07 under BD01 (a)): tombstone released while an excluded sector holds the
@@ -108,7 +120,7 @@ Steps
              D25 / D79 get one line ("older records" includes those in excluded and
              needs-erase sectors).
   B01  S09: work buffer smaller than the SIV tag (MEDIUM).
-       DONE 2026-12-11 (not committed). Result:
+       DONE 2026-12-11 (d81676c). Result:
        - Test: -DSSF_FS_WORK_BUF_SIZE=8 on the ssffs p1 objects in build-linux.ninja and
          build-asan.ninja (own lines; ssffsr p1 untouched). On the old code
          ssffs-p1-asan reports "stack-buffer-overflow WRITE of size 16" at _SSFFSIsSame
@@ -134,6 +146,43 @@ Steps
              true). Stack: the local adds 16 B to WriteFile's frame (inlined IsSame); the
              resources stack range is re-checked only if the max moves.
   B02  S10: smaller SSF_FS_MAX_FILE_SIZE loses files (LOW).
+       DONE 2026-12-11 (not committed), BD03 (b) + BD04 (b). Result:
+       - Tests:
+         - Pinned 40-byte header image (maxFileSize 0x31323334 at 32..35). The CRC was
+           derived with zlib CRC-32, which also reproduces the old pin (0xd2557a66).
+         - _SSFFSUTCheckSector: Format writes SSF_FS_MAX_FILE_SIZE.
+         - _SSFFSUTPutHeader writes it too.
+         - MISMATCH loop: case 9, one header above the build's; case 10, one header that
+           differs.
+         - New _SSFFSUTVolumeMaxSize:
+           - Every header above the build's: MISMATCH.
+           - Every header at 100: Mount OK; Stat maxWriteBytes 100.
+           - A 101-byte write: TOO_LARGE, with no program or erase (sim counters).
+           - 600 writes, then every header still holds 100 and reclaim has erased.
+           - Remount, read, and TOO_LARGE again.
+         The tests could not compile on the old code (new field and outcome), so they were
+         mutation-checked. Without the WriteFile cap: assertion. Without the Mount
+         "above the build's" check: case 9 still passed, because the disagreement rule
+         caught it. So the all-headers case was added, and with it the mutation fails.
+       - Code: SSFFSHeader_t.maxFileSize, and SSFFSVol_t.maxFileSize (+4 B);
+         SSF_FS_HEADER_SIZE 40; encode / decode at 32, CRC at 36 over 0..35.
+         - FormatSector writes the build's value; WriteHeader writes the volume's.
+         - MountSectors: MISMATCH above the build's, or on disagreement.
+         - SSF_FS_OUTCOME_TOO_LARGE before MAX. WriteFile checks it first, before any
+           flash access.
+         - Stat maxWriteBytes is capped at the volume's value.
+         - _SSFFSCheckForTest compares every header's value with the volume's.
+         - IsVersionComplete keeps the build limit (a file above the volume's value can
+           only be crafted; dropping it is not needed).
+       - Header program size grows at P = 1, 2 and 4, not only 1 as B02.3 said (36 is a
+         multiple of 4). Region 82 / 84 / 88 / 96 / 128 at P = 1 / 2 / 4 / 8 / 16.
+       - ssffs-p1 61 s (60 s before). ssffs-p1-asan clean (2 m 44 s). doccheck ssffs.md pass
+         (20 blocks); namecheck ssffs pass.
+       - Docs: ssffs.md outcome table (MISMATCH text, TOO_LARGE row), Configuration
+         paragraph, SSF_FS_MAX_FILE_SIZE row, WriteFile dataLen and Returns, SSFFSVol_t
+         44 + ... fs_plan.txt D73 amended (layout, region sizes).
+       - Not run: main binary (PU 16, full suite), cross builds. Flash and stack were not
+         remeasured.
        Under BD03 (a): ssffs.md Configuration paragraph, plus a sentence on the
        SSF_FS_MAX_FILE_SIZE row. No test.
        Under BD03 (b):

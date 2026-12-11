@@ -56,7 +56,7 @@ extern "C" {
 #define SSF_FS_SIV_KEY_SIZE (64u)               /* AES-256-SIV key derived from the key (D91) */
 #define SSF_FS_ROUND_UP_PU(n) \
     ((((n) + SSF_FS_PROGRAM_UNIT - 1u) / SSF_FS_PROGRAM_UNIT) * SSF_FS_PROGRAM_UNIT)
-#define SSF_FS_HEADER_SIZE (36u)                /* Encoded header, CRC included */
+#define SSF_FS_HEADER_SIZE (40u)                /* Encoded header, CRC included */
 #define SSF_FS_HEADER_PROG_SIZE SSF_FS_ROUND_UP_PU(SSF_FS_HEADER_SIZE)
 /* Header region (D96): two header copies, then two obsolete units */
 #define SSF_FS_HEADER_COPY_OFFSET(c) ((uint32_t)(c) * SSF_FS_HEADER_PROG_SIZE)
@@ -95,6 +95,7 @@ typedef enum
     SSF_FS_OUTCOME_NOT_FORMATTED,
     SSF_FS_OUTCOME_MISMATCH,           /* Volume geometry or format version differs from build */
     SSF_FS_OUTCOME_KEY,                /* Key missing, wrong, or given for an unencrypted volume */
+    SSF_FS_OUTCOME_TOO_LARGE,          /* File larger than the volume was formatted for */
     SSF_FS_OUTCOME_MAX
 } SSFFSOutcome_t;
 
@@ -126,6 +127,7 @@ typedef struct
     uint32_t generation;
     uint32_t eraseCount;
     uint8_t kcv[SSF_FS_KCV_SIZE];
+    uint32_t maxFileSize;              /* SSF_FS_MAX_FILE_SIZE of the build that formatted it */
 } SSFFSHeader_t;
 
 /* RAM form of a slot (D74) */
@@ -207,6 +209,7 @@ typedef struct
     void *ctx;
     uint64_t nextSequence;             /* 2^64 - 1: no write or remove possible (S07) */
     uint32_t generation;
+    uint32_t maxFileSize;              /* Largest file the volume takes, from its headers */
     uint16_t sectorCount;
     uint16_t activeSector;
     bool encrypted;

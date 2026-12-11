@@ -229,7 +229,8 @@ static void _SSFFSHeaderEncode(const SSFFSHeader_t *hdr, uint8_t *bufOut, size_t
     SSF_PUTU32LE(&bufOut[16], hdr->generation);
     SSF_PUTU32LE(&bufOut[20], hdr->eraseCount);
     memcpy(&bufOut[24], hdr->kcv, SSF_FS_KCV_SIZE);
-    SSF_PUTU32LE(&bufOut[32], SSFCRC32(bufOut, 32u, SSF_CRC32_INITIAL));
+    SSF_PUTU32LE(&bufOut[32], hdr->maxFileSize);
+    SSF_PUTU32LE(&bufOut[36], SSFCRC32(bufOut, 36u, SSF_CRC32_INITIAL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -243,7 +244,7 @@ static bool _SSFFSHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSHeader_t 
     SSF_REQUIRE(hdrOut != NULL);
 
     if (SSF_GETU32LE(&buf[0]) != SSF_FS_HEADER_MAGIC) return false;
-    if (SSF_GETU32LE(&buf[32]) != SSFCRC32(buf, 32u, SSF_CRC32_INITIAL)) return false;
+    if (SSF_GETU32LE(&buf[36]) != SSFCRC32(buf, 36u, SSF_CRC32_INITIAL)) return false;
     memset(hdrOut, 0, sizeof(SSFFSHeader_t));
     hdrOut->version = buf[4];
     hdrOut->flags = buf[5];
@@ -255,6 +256,7 @@ static bool _SSFFSHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSHeader_t 
     hdrOut->generation = SSF_GETU32LE(&buf[16]);
     hdrOut->eraseCount = SSF_GETU32LE(&buf[20]);
     memcpy(hdrOut->kcv, &buf[24], SSF_FS_KCV_SIZE);
+    hdrOut->maxFileSize = SSF_GETU32LE(&buf[32]);
     return true;
 }
 
@@ -531,6 +533,7 @@ static bool _SSFFSFormatSector(void *ctx, uint16_t i, uint16_t sectorCount, uint
     hdr.sectorIndex = i;
     hdr.generation = generation;
     hdr.eraseCount = eraseCount;
+    hdr.maxFileSize = SSF_FS_MAX_FILE_SIZE;
     if (kcvOpt != NULL)
     {
         hdr.flags = SSF_FS_HEADER_FLAG_ENCRYPTED;
@@ -798,6 +801,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
     uint32_t maxErase = 0;
     bool isAny = false;
     bool isEncSet = false;
+    bool isMaxSet = false;
     bool isKCVBad = false;
     uint16_t i;
 
@@ -834,6 +838,16 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
             (hdr.programUnit != SSF_FS_PROGRAM_UNIT) || (hdr.sectorSize != SSF_FS_SECTOR_SIZE) ||
             (hdr.nameMaxLen != SSF_FS_NAME_MAX_LEN) || (hdr.sectorCount != vol->sectorCount) ||
             (hdr.sectorIndex != i)) return SSF_FS_OUTCOME_MISMATCH;
+
+        /* Files up to the max file size it was formatted with: no larger than this build's, */
+        /* the same in every header (audit 2 S10)                                           */
+        if (hdr.maxFileSize > SSF_FS_MAX_FILE_SIZE) return SSF_FS_OUTCOME_MISMATCH;
+        if (isMaxSet == false)
+        {
+            vol->maxFileSize = hdr.maxFileSize;
+            isMaxSet = true;
+        }
+        else if (vol->maxFileSize != hdr.maxFileSize) return SSF_FS_OUTCOME_MISMATCH;
         if (isEncSet == false)
         {
             vol->encrypted = ((hdr.flags & SSF_FS_HEADER_FLAG_ENCRYPTED) != 0);
@@ -1643,6 +1657,7 @@ static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
     hdr.sectorIndex = i;
     hdr.generation = vol->generation;
     hdr.eraseCount = sec->eraseCount;
+    hdr.maxFileSize = vol->maxFileSize;
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     if (vol->encrypted) memcpy(hdr.kcv, vol->kcv, SSF_FS_KCV_SIZE);
 #endif
@@ -2663,7 +2678,7 @@ static void _SSFFSStatBody(SSFFSVol_t *vol, SSFFSStat_t *statOut)
     room = _SSFFSFreeOf(_SSFFSEmptiesOf(model, vol->sectorCount),
                         _SSFFSActiveRoom(model, active));
     if (vol->encrypted) room = (room > SSF_FS_TAG_SIZE) ? (room - SSF_FS_TAG_SIZE) : 0;
-    statOut->maxWriteBytes = SSF_MIN(room, SSF_FS_MAX_FILE_SIZE);
+    statOut->maxWriteBytes = SSF_MIN(room, vol->maxFileSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2780,6 +2795,13 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     uint8_t n;
     uint8_t x;
     bool isNew = false;
+
+    /* No larger than the volume was formatted for, so its formatting build reads it (S10) */
+    if (dataLen > vol->maxFileSize)
+    {
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_TOO_LARGE);
+        return false;
+    }
 
     /* Stored bytes: the data, or the SIV tag and the ciphertext (D16, D19, D92) */
     storedLen = (uint32_t)dataLen;
@@ -3324,7 +3346,7 @@ bool _SSFFSCheckForTest(SSFFSVol_t *vol)
         /* programmed by an interrupted reclaim)                                                */
         if ((_SSFFSReadHeader(vol->ctx, i, &hdr) == false) ||
             (hdr.generation != vol->generation) || (hdr.sectorIndex != i) ||
-            (hdr.sectorCount != vol->sectorCount) ||
+            (hdr.sectorCount != vol->sectorCount) || (hdr.maxFileSize != vol->maxFileSize) ||
             (((hdr.flags & SSF_FS_HEADER_FLAG_ENCRYPTED) != 0) != vol->encrypted)) return false;
         if (_SSFFSCheckHeaderCopies(vol, i) == false) return false;
         if (_SSFFSCheckErased(vol, base + SSF_FS_OBSOLETE_OFFSET(1), SSF_FS_PROGRAM_UNIT) == false)

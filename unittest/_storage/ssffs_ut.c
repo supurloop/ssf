@@ -91,7 +91,8 @@ static const uint8_t _ssfFSUTHeaderImage[SSF_FS_HEADER_SIZE] =
 {
     0x53u, 0x46u, 0x53u, 0x53u, 0x01u, 0x00u, 0x10u, 0x0fu, 0x00u, 0x10u, 0x00u, 0x00u,
     0x04u, 0x00u, 0x02u, 0x00u, 0x04u, 0x03u, 0x02u, 0x01u, 0x0du, 0x0cu, 0x0bu, 0x0au,
-    0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u, 0x18u, 0x66u, 0x7au, 0x55u, 0xd2u
+    0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u, 0x18u, 0x34u, 0x33u, 0x32u, 0x31u,
+    0xd8u, 0xe0u, 0xb4u, 0x2cu
 };
 static const uint8_t _ssfFSUTSlotImage[] =
 {
@@ -127,6 +128,7 @@ static void _SSFFSUTKnownHeader(SSFFSHeader_t *hdr)
     hdr->generation = 0x01020304ul;
     hdr->eraseCount = 0x0a0b0c0dul;
     for (i = 0; i < SSF_FS_KCV_SIZE; i++) hdr->kcv[i] = (uint8_t)(0x11u + i);
+    hdr->maxFileSize = 0x31323334ul;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -462,6 +464,7 @@ static void _SSFFSUTPutHeader(uint16_t i, uint32_t generation, uint32_t eraseCou
     hdr.sectorIndex = i;
     hdr.generation = generation;
     hdr.eraseCount = eraseCount;
+    hdr.maxFileSize = SSF_FS_MAX_FILE_SIZE;
     _SSFFSUTEncodeHeaders(i, &hdr);
 }
 
@@ -501,6 +504,7 @@ static void _SSFFSUTCheckSector(uint16_t i, uint16_t count, uint32_t generation)
     SSF_ASSERT((hdr.sectorSize == SSF_FS_SECTOR_SIZE) && (hdr.sectorCount == count));
     SSF_ASSERT((hdr.sectorIndex == i) && (hdr.generation == generation));
     SSF_ASSERT(_SSFFSUTAllEqual(hdr.kcv, sizeof(hdr.kcv), 0));
+    SSF_ASSERT(hdr.maxFileSize == SSF_FS_MAX_FILE_SIZE);
     SSF_ASSERT(memcmp(&sector[SSF_FS_HEADER_COPY_OFFSET(1)], sector,
                       SSF_FS_HEADER_PROG_SIZE) == 0);
     SSF_ASSERT(_SSFFSUTAllEqual(&sector[SSF_FS_OBSOLETE_OFFSET(0)],
@@ -1422,8 +1426,9 @@ static void _SSFFSUTMountSectors(void)
                                   (2u * SSF_FS_SLOT_REGION)));
     SSFFSUnmount(&vol);
 
-    /* MISMATCH for each header field of the volume's generation, and for any version 2 */
-    for (k = 0; k < 9u; k++)
+    /* MISMATCH for each header field of the volume's generation, and for any version 2; a max */
+    /* file size above the build's, or one that differs between headers (audit 2 S10)       */
+    for (k = 0; k < 11u; k++)
     {
         _SSFFSUTFormatted();
         SSF_ASSERT(_SSFFSUTGetHeader(1, &hdr));
@@ -1438,6 +1443,8 @@ static void _SSFFSUTMountSectors(void)
         case 5: mod.sectorCount = SSF_FS_UT_SECTORS + 1u; break;
         case 6: mod.sectorIndex = 0; break;
         case 7: mod.flags = SSF_FS_HEADER_FLAG_ENCRYPTED; break;
+        case 9: mod.maxFileSize = SSF_FS_MAX_FILE_SIZE + 1u; break;
+        case 10: mod.maxFileSize = SSF_FS_MAX_FILE_SIZE - 1u; break;
         default: break;
         }
         _SSFFSUTSetHeader(1, &mod);
@@ -5981,6 +5988,83 @@ static void _SSFFSUTObsoleteFailTomb(void)
     _SSFFSUTExclDrive(&vol, a, b);
 }
 
+#define SSF_FS_UT_VOL_MAX (100u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the volume's max file size (audit 2 S10, BD04): larger than the build's is         */
+/* MISMATCH; smaller, Mount works, a larger file fails TOO_LARGE with no flash activity, Stat    */
+/* reports the cap, and headers written later keep the volume's value.                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTVolumeMaxSize(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSHeader_t hdr;
+    SSFFSStat_t stat;
+    SSFFSSimCounters_t before;
+    SSFFSSimCounters_t after;
+    uint32_t erases = 0;
+    uint16_t i;
+    uint16_t j;
+
+    /* Formatted by a build with a larger max file size, every header agreeing: MISMATCH */
+    _SSFFSUTFormatted();
+    for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+    {
+        SSF_ASSERT(_SSFFSUTGetHeader(i, &hdr));
+        hdr.maxFileSize = SSF_FS_MAX_FILE_SIZE + 1u;
+        _SSFFSUTSetHeader(i, &hdr);
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_MISMATCH);
+
+    /* Formatted by a build with a smaller one */
+    _SSFFSUTFormatted();
+    for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+    {
+        SSF_ASSERT(_SSFFSUTGetHeader(i, &hdr));
+        hdr.maxFileSize = SSF_FS_UT_VOL_MAX;
+        _SSFFSUTSetHeader(i, &hdr);
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT(stat.maxWriteBytes == SSF_FS_UT_VOL_MAX);
+
+    /* Above the volume's size: TOO_LARGE, nothing programmed or erased */
+    SSFFSSimGetCounters(&_ssfFSUTSim, &before);
+    outcome = SSF_FS_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(SSF_FS_UT_VOL_MAX + 1u, 1),
+                              SSF_FS_UT_VOL_MAX + 1u, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_TOO_LARGE);
+    SSFFSSimGetCounters(&_ssfFSUTSim, &after);
+    SSF_ASSERT((after.programs == before.programs) && (after.erases == before.erases));
+    _SSFFSUTCheckAbsent(&vol, "a");
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", SSF_FS_UT_VOL_MAX, 1, SSF_FS_OUTCOME_OK));
+
+    /* Reclaim writes new headers: they keep the volume's value */
+    for (j = 0; j < 600u; j++)
+    {
+        SSF_ASSERT(_SSFFSUTWrite(&vol, (j & 1u) ? "b" : "c", SSF_FS_UT_VOL_MAX, (uint8_t)j,
+                                 SSF_FS_OUTCOME_OK));
+    }
+    SSF_ASSERT(_SSFFSCheckForTest(&vol));
+    for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+    {
+        if (_SSFFSUTGetHeader(i, &hdr) == false) continue;
+        SSF_ASSERT(hdr.maxFileSize == SSF_FS_UT_VOL_MAX);
+        erases += hdr.eraseCount;
+    }
+    SSF_ASSERT(erases > 0);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckRead(&vol, "a", SSF_FS_UT_VOL_MAX, 1, SSF_FS_OUTCOME_OK);
+    outcome = SSF_FS_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(SSF_FS_UT_VOL_MAX + 1u, 1),
+                              SSF_FS_UT_VOL_MAX + 1u, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_TOO_LARGE);
+    _SSFFSUTCheckRead(&vol, "a", SSF_FS_UT_VOL_MAX, 1, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
 #define SSF_FS_UT_SEQ_MAX (0xffffffffffffffffull)
 
 /* --------------------------------------------------------------------------------------------- */
@@ -6109,6 +6193,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTRemove();
     _SSFFSUTRemoveSmallRoom();
     _SSFFSUTSpace();
+    _SSFFSUTVolumeMaxSize();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
     _SSFFSUTWriteFaults();

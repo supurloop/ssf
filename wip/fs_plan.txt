@@ -2154,6 +2154,17 @@ D73  Sector header layout (byte offsets; little endian).
      MISMATCH test in Mount (FS-M04), not judged by the decoder.
      Recommend as listed. Choices inside: KCV 8 bytes (a wrong key passes with probability
      2^-64; 16 bytes would grow the header at P = 2..8), and the sector index field.
+     Amended 2026-12-11 (audit 2 S10, BD03 (b), BD04 (b)): a max file size field.
+       32  max file size     4   SSF_FS_MAX_FILE_SIZE of the formatting build; later headers
+                                 keep the volume's value. Mount: MISMATCH if above the
+                                 build's or not the same in every header of generation G.
+                                 WriteFile above it: TOO_LARGE, nothing written.
+       36  header CRC-32     4   over bytes 0..35
+       40  zero padding to a multiple of P
+     Encoded header 36 -> 40 bytes; the header program size grows at P = 1, 2 and 4 (36 ->
+     40) and is unchanged at P = 8 and 16 (40, 48). The header region (two copies, two
+     obsolete units, D96) is 82 / 84 / 88 / 96 / 128 bytes at P = 1 / 2 / 4 / 8 / 16 (was
+     74 / 76 / 80 / 96 / 128). Format version stays 1 (never shipped).
 
 D74  Slot layout (byte offsets; little endian).
      APPROVED 2026-12-04: as listed.

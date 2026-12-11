@@ -77,9 +77,10 @@ encryption; no heap.
   | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |
   | `DEVICE` | `Format`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included); `WriteFile`, `Remove`: or the 64-bit write counter is used up (nothing written; read the files, format) |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header |
-  | `MISMATCH` | `Mount` (false) | Formatted with another geometry or format version |
+  | `MISMATCH` | `Mount` (false) | Formatted with another geometry or format version, or with a larger `SSF_FS_MAX_FILE_SIZE` than this build's |
   | `MISMATCH` | `Format` (false) | Format generation counter exhausted |
   | `KEY` | `Mount` (false) | Key missing, wrong, or given for an unencrypted volume |
+  | `TOO_LARGE` | `WriteFile` (false) | File larger than the volume was formatted for (a build with a smaller `SSF_FS_MAX_FILE_SIZE`); nothing written |
 
 - **Threads** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`): each mounted volume has its own mutex,
   held for the whole call, so one volume can be used from several threads.
@@ -330,7 +331,11 @@ bool AppFSPortIsBusy(void *ctx)
 ## [↑](#ssffs--power-fail-safe-flash-file-system) Configuration
 
 Options are in [`_opt/ssffs_opt.h`](../../_opt/ssffs_opt.h). Changing `SSF_FS_SECTOR_SIZE` or
-`SSF_FS_PROGRAM_UNIT` makes existing volumes fail Mount with `MISMATCH`.
+`SSF_FS_PROGRAM_UNIT` makes existing volumes fail Mount with `MISMATCH`. A volume keeps the
+`SSF_FS_MAX_FILE_SIZE` it was formatted with. A build with a smaller value fails Mount with
+`MISMATCH`, so it never drops larger files. A build with a larger value mounts it, but
+`WriteFile` above the volume's size returns `TOO_LARGE` until the volume is formatted again,
+so the formatting build can still read every file.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -338,7 +343,7 @@ Options are in [`_opt/ssffs_opt.h`](../../_opt/ssffs_opt.h). Changing `SSF_FS_SE
 | `SSF_FS_PROGRAM_UNIT` | `1` | Smallest program unit: 1, 2, 4, 8 or 16 bytes |
 | `SSF_FS_MAX_SECTORS` | `32` | Most sectors in a volume; 16 bytes each in `SSFFSVol_t` and on `SSFFSStat()`'s stack |
 | `SSF_FS_MAX_FILES` | `32` | Most files in a volume; sizes the RAM index in `SSFFSVol_t` |
-| `SSF_FS_MAX_FILE_SIZE` | `12288` | Largest file in bytes; also sizes each index entry |
+| `SSF_FS_MAX_FILE_SIZE` | `12288` | Largest file in bytes; also sizes each index entry. Stored by Format (see above). |
 | `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector |
 | `SSF_FS_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
 | `SSF_FS_ENABLE_ENCRYPTION` | `0` | `1` compiles in [encryption](#encryption) (`1` in the unit-test build) |
@@ -360,7 +365,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 1 KB here plus its dependencies.
 - Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.3–2.5 KB.
-- `SSFFSVol_t` is caller-owned: about 40 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
+- `SSFFSVol_t` is caller-owned: about 44 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
   bytes with default sizes, plus 72 with encryption and a mutex with thread support (870 B to
   3.7 KB).
 
@@ -545,10 +550,11 @@ nothing, unless the file is in fallback. On `false` the file keeps its previous 
 | `vol` | in | `SSFFSVol_t *` | Mounted volume |
 | `nameStr` | in | `const char *` | Valid file name |
 | `data` | in | `const uint8_t *` | Content. Non-`NULL`, even when `dataLen` is `0`. |
-| `dataLen` | in | `size_t` | `0` to `SSF_FS_MAX_FILE_SIZE` |
+| `dataLen` | in | `size_t` | `0` to `SSF_FS_MAX_FILE_SIZE`. Above the size the volume was formatted for: `TOO_LARGE`. |
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` (`OK` or `UNCHANGED`); `false` with `FULL`, `TOO_MANY_FILES` or `DEVICE`.
+**Returns:** `true` (`OK` or `UNCHANGED`); `false` with `FULL`, `TOO_MANY_FILES`, `TOO_LARGE` or
+`DEVICE`.
 
 <a id="ssffssize"></a>
 

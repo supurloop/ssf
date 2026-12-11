@@ -15,7 +15,8 @@ Method     : Whole-file read of ssffs.c and ssffs.h, then a probe for each candi
              UBSan). PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept in the repo): probe1 (S08), probe2 (S09), probe3 (S10).
 Status     : 3 findings (1 high, 1 medium, 1 low), plus info items. S08 and I07 FIXED (plan B00,
-             3ec077a); S09 FIXED (plan B01, not committed); S10 open.
+             3ec077a); S09 FIXED (plan B01, d81676c); S10 FIXED (plan
+             B02, not committed).
 
 Summary
 -------
@@ -131,6 +132,11 @@ S10. Lowering SSF_FS_MAX_FILE_SIZE silently loses larger files                LO
              CRC, so this grows SSF_FS_HEADER_SIZE. (c) Mount keeps over-limit versions
              indexed and readable only into a large enough buffer. That is complex and goes
              against D77. (a) is cheap; (b) makes the hazard impossible to miss.
+    Fixed  : 2026-12-11 (plan B02, BD03 (b), BD04 (b)). The header stores the formatting
+             build's max file size. Mount fails MISMATCH if it is above the build's or if
+             headers disagree. WriteFile above it fails with the new outcome TOO_LARGE, so a
+             rollback to the formatting build never drops a file. Test
+             _SSFFSUTVolumeMaxSize (probe3's case is the all-headers MISMATCH).
 
 ===============================================================================
 INFO

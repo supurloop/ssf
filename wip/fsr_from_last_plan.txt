@@ -1,0 +1,109 @@
+SSFFSR SSF_FSR_FROM_LAST PLAN
+===============================================================================
+Date    : 2026-12-11
+Goal    : A fourth SSFFSRFrom_t value, SSF_FSR_FROM_LAST: SSFFSRReaderInit() starts the
+          reader at the newest data record, so the next SSFFSRReadRecord() returns that
+          record and the one after returns END. On a volume with no data record it acts as
+          SSF_FSR_FROM_END. Use: read back the latest sample or state after boot without
+          walking the whole log.
+Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffsr_ut.c that
+          fails on the current code, then the code, then a spot check with the ssffsr-p1
+          binary (ssffsr unit test only, PU 1). Main build (PU 16) and full suites only
+          when asked. No on-flash format change (SSF_FSR_FORMAT_VERSION stays 1). Step
+          numbers never change; done steps are marked in place. Decisions are asked one at
+          a time, when their step comes up.
+Status  : L01 (COMMIT).
+
+Background (current code)
+-------------------------
+  - The log is forward only: a record header (8 bytes, plaintext even on encrypted
+    volumes) gives the length, so the only way to find the newest record is to walk a
+    sector's records from SSF_FSR_RECORD_AREA.
+  - _SSFFSRScanHead() (Mount) already walks every record of the head; it keeps lastPos
+    (newest record of any type) but not the newest DATA record. Only the last record's
+    check is tested; a bad last data record ends the head before it (S29).
+  - Append programs at endOffset (_SSFFSRProgramRecord); service records also go to the
+    head, so the head can hold service records after (or instead of) the newest data.
+  - A head that holds no data record is possible: a fresh sector opened by Append of a
+    record that did not fit (then it holds data at once), by Reset (no data anywhere),
+    or a head filled only by service records (many Service calls after the last
+    Append). In the last case the newest data record is in an older window sector, and
+    in the worst case several sectors back.
+  - SSFFSRReaderInit() is void and cannot fail; it holds the volume lock.
+
+Design
+------
+  - New RAM field SSFFSRVol_t.lastOffset: logical offset of the newest data record's
+    header, or endOffset when there is none known. Set:
+      Append success      : lastOffset = endOffset before the program (record start).
+      Append failure      : unchanged.
+      Service             : unchanged (service records are never data).
+      OpenSector          : unchanged (the newest data stays in the old head).
+      Reset               : lastOffset = new endOffset (no data).
+      Mount               : from _SSFFSRScanHead (newest data record before headPos),
+                            else per LD01 (older sectors).
+  - ReaderInit(FROM_LAST): reader->offset = lastOffset, clamped up to startOffset (a
+    lastOffset dropped by the ring means no data is left in the window: reading from
+    startOffset only skips service records to END). consumer is ignored.
+  - ReadRecord needs no change: it finds the sector, reads the record, and reports
+    CORRUPT / AUTH_FAIL / BUF_TOO_SMALL as for any other record.
+  - Enum value appended after SSF_FSR_FROM_SERVICE (existing values unchanged).
+  - Stat: not extended (optional, see LD03).
+
+Decisions (asked one at a time)
+-------------------------------
+  LD01  Mount with no data record in the head (head holds only service records, or is
+        empty but older window sectors hold data): how is lastOffset found?
+        (a) Eager at Mount: walk back window sector by sector, each walked forward over
+            its record headers (bound: next sector's start), until one holds a data
+            record. Mount cost grows only in this case; ReaderInit stays O(1).
+        (b) Lazy at ReaderInit(FROM_LAST): Mount sets lastOffset "unknown"; the first
+            FROM_LAST init does the walk of (a) and caches it. Mount cost unchanged;
+            the first FROM_LAST init does flash reads under the lock.
+        (c) Approximate: lastOffset = headStart of the head (or startOffset of the
+            previous sector); the reader may return some older records before the
+            newest. No walk; weaker contract ("at or before the newest").
+        DECIDED 2026-12-11: (a).
+  LD02  A sector header or record header on the back walk cannot be read (decay).
+        (a) Fall back to the start of the sector that could not be walked: the reader
+            returns the newest record after some older ones (and maybe CORRUPT first).
+        (b) Fall back to endOffset: FROM_LAST then reads END, as if there were no data.
+  LD03  Expose the newest record's offset in SSFFSRStat_t (lastOffset field)?
+        (a) No: FROM_LAST is enough.
+        (b) Yes: lets an app compare with SSFFSRTell() without a reader.
+  LD04  Newest data record whose header decodes but whose check fails (decay in the
+        middle of the head; only the last record's check is tested at Mount).
+        (a) FROM_LAST points at it; ReadRecord returns CORRUPT / AUTH_FAIL then END.
+            Documented. No extra reads.
+        (b) Mount checks the newest data record too and, if bad, steps back to the
+            previous good one (one more record check per Mount; may need the walk of
+            LD01 again).
+
+Steps
+-----
+  L01  Header and enum: SSF_FSR_FROM_LAST in ssffsr.h after SSF_FSR_FROM_SERVICE with
+       its comment; lastOffset field in SSFFSRVol_t; Append sets it; ReaderInit uses it.
+       Test first: ReaderInit(FROM_LAST) on a volume with records, ReadRecord returns the
+       newest, then END.
+       DONE 2026-12-11: _SSFFSRUTFromLast (empty volume reads END with consumer ignored;
+       newest after 1 and 3 Appends; the reader follows a later Append) and a FROM_LAST
+       Tell check in _SSFFSRUTRecordDBC. Red at runtime (Tell != last) with the enum
+       alone. Mount sets lastOffset = endOffset as a placeholder until L03. Spot check
+       ssffsr-p1 PASS.
+  L02  RAM upkeep: Reset clears lastOffset; ReaderInit clamps to startOffset. Tests:
+       after Reset reads END (not LOST); after Service calls still reads the newest data
+       record; after a roll-over that opens a new sector; a failed Append (DEVICE) leaves
+       the newest unchanged.
+  L03  Mount, head with data: _SSFFSRScanHead tracks the newest data record position.
+       Tests: remount reads the newest; torn tail (last data record bad, S29) reads the
+       one before it; head whose last record is a service record.
+  L04  Mount, head without data (per LD01, LD02): tests: head filled by service records
+       only, newest data one and two sectors back; after Reset then remount (END); a
+       decayed header on the walk (per LD02); encrypted volume variant.
+  L05  LD04 behaviour and its test (decayed newest data record mid-head).
+  L06  Unit test model (_SSFFSRUTReadModel, ssffsr_ut.c ~1989, 2041): the from cycle
+       becomes % 4u and the model knows FROM_LAST; thread test readers may use it too.
+  L07  Docs: docs/_storage/ssffsr.md SSFFSRFrom_t row (line ~457), ReaderInit param
+       table (line ~675), a FROM_LAST usage example, Mount cost note per LD01; LD03 Stat
+       field if chosen.
+  L08  Spot check ssffsr-p1; full suite and cross only when asked.

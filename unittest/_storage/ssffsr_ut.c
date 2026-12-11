@@ -2231,6 +2231,43 @@ static void _SSFFSRUTReadEdges(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSF_FSR_FROM_LAST: the reader starts at the newest data record (fsr_from_last L01). */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTFromLast(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    uint64_t last;
+
+    /* No data record: as FROM_END; consumer is ignored */
+    _SSFFSRUTFreshVolume(&vol);
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, SSF_FSR_MAX_CONSUMERS);
+    SSF_ASSERT(SSFFSRTell(&reader) == vol.endOffset);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+
+    /* Each Append makes its record the newest: read it, then END */
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+    SSF_ASSERT(SSFFSRTell(&reader) == 0);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(10u));
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+    last = vol.endOffset;
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(7u), true);
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+    SSF_ASSERT(SSFFSRTell(&reader) == last);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(7u));
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+
+    /* The reader then follows later Appends */
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(3u), true);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(3u));
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFFSRService(): records, the no-room path (S33), failures and cuts, the boundary  */
 /* check (S34).                                                                                  */
 /* --------------------------------------------------------------------------------------------- */
@@ -4633,6 +4670,8 @@ static void _SSFFSRUTRecordDBC(void)
     SSF_ASSERT(SSFFSRTell(&reader) == 0);
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_END, 0);
     SSF_ASSERT(SSFFSRTell(&reader) == 0);
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, SSF_FSR_MAX_CONSUMERS);
+    SSF_ASSERT(SSFFSRTell(&reader) == 0);
     for (c = 0; c < SSF_FSR_MAX_CONSUMERS; c++)
     {
         SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_SERVICE, c);
@@ -4995,6 +5034,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTReadModel();   /* With erases busy, pump calls and idle devices (FS-V05) */
     _ssfFSRUTBusy = 0;
     _SSFFSRUTReadEdges();
+    _SSFFSRUTFromLast();
     _SSFFSRUTService();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();

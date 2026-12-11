@@ -722,6 +722,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     /* Head sector: end, torn tail, service records */
     _SSFFSRScanHead(vol);
     vol->endOffset = vol->headStart + (vol->headPos - SSF_FSR_RECORD_AREA);
+    vol->lastOffset = vol->endOffset;
     vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
 
     /* No consumer has serviced past the end; a cursor beyond it came from bad flash (R03) */
@@ -1455,6 +1456,7 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
                               SSFFSROutcome_t *outcomeOutOpt)
 {
     SSFFSROutcome_t outcome;
+    uint64_t start;
     uint32_t size;
     bool isOpened = false;
 
@@ -1471,11 +1473,13 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
         isOpened = true;
     }
 
+    start = vol->endOffset;
     if (_SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_DATA, 0, data, (uint16_t)dataLen) == false)
     {
         _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
         return false;
     }
+    vol->lastOffset = start;
 
     /* Erase-ahead after the record, so the record is durable first (S31) */
     if (isOpened) _SSFFSREraseAhead(vol);
@@ -1623,7 +1627,8 @@ void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *statOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Initializes reader on vol at the oldest record, the end, or consumer's service cursor.        */
+/* Initializes reader on vol at the oldest record, the end, consumer's service cursor, or the    */
+/* newest data record.                                                                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRReaderInitBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t from,
                                   uint8_t consumer)
@@ -1633,6 +1638,7 @@ static void _SSFFSRReaderInitBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFF
     reader->mountId = vol->mountId;
     if (from == SSF_FSR_FROM_OLDEST) reader->offset = vol->startOffset;
     else if (from == SSF_FSR_FROM_END) reader->offset = vol->endOffset;
+    else if (from == SSF_FSR_FROM_LAST) reader->offset = vol->lastOffset;
     else reader->offset = vol->serviceCursor[consumer];
     reader->magic = SSF_FSR_READER_MAGIC;
 }

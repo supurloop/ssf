@@ -111,6 +111,7 @@ typedef enum
     SSF_FSR_FROM_OLDEST,               /* The oldest record on the volume */
     SSF_FSR_FROM_END,                  /* After the newest record: only records appended later */
     SSF_FSR_FROM_SERVICE,              /* A consumer's service cursor: its oldest unserviced */
+    SSF_FSR_FROM_LAST,                 /* The newest data record; as FROM_END if there is none */
     SSF_FSR_FROM_MAX
 } SSFFSRFrom_t;
 
@@ -155,6 +156,7 @@ typedef struct
     void *ctx;
     uint64_t startOffset;              /* Logical offset of the oldest record */
     uint64_t endOffset;                /* Logical offset after the newest record */
+    uint64_t lastOffset;               /* Newest data record, else endOffset (FROM_LAST) */
     uint64_t streamStart;              /* Head header's stream start (carried to new sectors) */
     uint64_t headStart;                /* Head sector's start offset */
     uint64_t serviceCursor[SSF_FSR_CURSOR_SLOTS];  /* Every slot, carried to new sectors */

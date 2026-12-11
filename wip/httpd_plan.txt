@@ -23,6 +23,10 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              G03 (ssfnettreck) deferred until a Treck user needs the server. Any other module
              change needs new approval.
              Initial pass excludes TLS (user, 2026-12-11).
+             G01 committed a05e1f1. G02 committed 14ee485 (ssfnetsock spot check and ASan pass on
+             Linux; Windows/macOS not built here). G04 committed 57f9ad8 (ssfhttphdr spot check,
+             ASan, MAX_FIELDS=1; ssfhttpc and ssfnetws spot checks pass). G05 committed 827d43f.
+             Full ./ssf not run. Next: M01.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -57,7 +61,8 @@ spot checks, and leaves every other module unchanged in behavior. Changes are ma
 
 1.2 REQUEST PARSING RULES THE SERVER MUST IMPLEMENT
   - A server SHOULD ignore at least one empty line (CRLF) received before the request-line
-    [9112 2.2]. Plan: ignore up to SSF_HTTPD_CONFIG_MAX_LEADING_CRLF (default 4), then 400.
+    [9112 2.2]. As built (G04): SSFHTTPHdrParseRequest skips any number, bounded by the head
+    buffer; no ssfhttpd option.
   - Request-line: method SP request-target SP HTTP-version CRLF [9112 3]. Bare CR, bare LF,
     extra whitespace, or an invalid version: 400. A request-line longer than the server
     accepts: 414 URI Too Long [9112 3, 9110 15.5.15].
@@ -378,8 +383,10 @@ D16 Request accessors.                                                    [APPRO
 =====================================================================================================
 
 HTTPD-G01 ssfnet.h: listener interface (D02).
-  Change: add SSFNetListener_t (listen, accept, close) and SSFNetListenFn_t etc., plus an
-          optional peer-address query on the transport side (getPeer, may be NULL). Document
+  Change: add SSFNetListener_t (listen, accept, close), SSFNetListenFn_t etc. and
+          SSFNetAddr_t. As built: accept() reports the peer address (peerOutOpt), so
+          SSFNetTransport_t is unchanged and no transport gains a getPeer; listen() takes
+          SSFNetAddr_t *localInOut and writes back the port chosen for port 0. Document
           adoption semantics in _net/README.md (a child must be idle/closed before accept;
           after SUCCESS it is connected; pollOpen() is not used on it).
   Test:   header-only; exercised by G02/G03 tests and an in-memory mock listener in
@@ -421,7 +428,7 @@ HTTPD-G04 ssfhttphdr: request head parser.
 HTTPD-G05 ssfhttphdr: response head builder and HTTP-date.
   Change: SSFHTTPHdrRespBegin(buf, size, &len, status, reasonOpt) (reasonOpt NULL = standard
           phrase from a table [9110 15]); SSFHTTPHdrReasonPhrase(status);
-          SSFHTTPHdrDate(unixSec, out, outSize) -> IMF-fixdate
+          SSFHTTPHdrDate(unixSys, out, outSize) (ticks, as SSFRTCGetUnixNow) -> IMF-fixdate
           "Sun, 06 Nov 1994 08:49:37 GMT" [9110 5.6.7] using SSFDTimeUnixToStruct (wday is
           available). Field lines and the end use the existing ReqAddField / ReqEnd, which
           are not request specific; doc notes they serve both directions.
@@ -544,7 +551,7 @@ HTTPD-G05 ssfhttphdr: response head builder and HTTP-date.
 
 4.6 OPTIONS (_opt/ssfhttpd_opt.h)
   SSF_HTTPD_CONFIG_MAX_CONNS (6), _MAX_LISTENERS (2), _RX_BUF_SIZE (2048), _TX_BUF_SIZE (1024),
-  _MAX_LEADING_CRLF (4), _LINGER_TICKS (2 s),
+  _LINGER_TICKS (2 s),
   _SSE_KEEPALIVE_TICKS (15 s), _ENABLE_STATIC (1), _ENABLE_SSE (1), _ENABLE_CORS (1),
   _MAX_ROUTE_PARAMS (4). Each read by the library (optcheck).
 

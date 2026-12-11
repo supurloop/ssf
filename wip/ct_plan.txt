@@ -1,0 +1,141 @@
+STEP 6 FIX PLAN: CONSTANT TIME (DSA-01, EC-04, BN-01, HASH-04)
+================================================================
+Audit:   wip/crypto_audit.txt step 6 (themes T2, T3).
+Status:  done; see RESULTS.
+
+------------------------------------------------------------------------------------------
+THE FINDINGS
+------------------------------------------------------------------------------------------
+DSA-01 (Medium) ssfmldsa.c masked selects (Freeze :254-255, Centre :265, Decompose :370/376,
+       MakeHint :414/416, UseHint :429/433-434, NormExceeds :497/705-710, hint placement
+       :1448/1457) have no SSF_CT_VALUE_BARRIER. clang for Cortex-M0/M0+/M23 turns them
+       into branches on secret coefficients (audit: 20 in signing at -Os, 68 at -O2).
+EC-04  (Low) ssfec.c:1015, the ECDH window select: sel = ((uint32_t)i == w) on the secret
+       window. The comb select already uses SSFCryptCTEq + barrier.
+BN-01  (Medium) variable-time ssfbn on RSA secrets:
+         _SSFRSAKeyGenDerive  SSFBNGcd(p-1, q-1); SSFBNDivMod(p-1, g); SSFBNMod(d, p-1),
+                              SSFBNMod(d, q-1) (even modulus: _SSFBNModShift, branch per
+                              borrow, iteration count from BitLen)
+         SSFRSAPrivKeyIsValid SSFBNMod(d, p-1), SSFBNMod(e, p-1), SSFBNModMul(e, dp, p-1)
+                              (ModMul reduces through SSFBNMod), same for q
+         SSFRSAFipsECoprimeOK SSFBNGcd(e, p-1), SSFBNGcd(e, q-1) (public API; tests only)
+       _SSFBNModMulCTShift already has the fixed-iteration masked subtract to build from.
+HASH-04 (Low) ssfcrypt.h:140-151 picks the branch-free 32x32->64 multiply only on
+       __ARM_ARCH_6M__ / __ARM_ARCH_8M_BASE__; other cores with no or data-dependent
+       widening multiply (RV32 without M, MSP430, AVR, Cortex-M3 UMULL) and ARM compilers
+       without the ACLE macro get the plain C product.
+
+------------------------------------------------------------------------------------------
+DECISIONS
+------------------------------------------------------------------------------------------
+D1  BN-01: full fix in place, no new API, no measurable speed loss (user choice, after
+    "no speed loss, no more code" and asking the cost of a full fix: ~65 lines of C).
+      - An internal fixed-width masked shift-and-subtract division (quotient optional,
+        step count from the operand widths only, masked add-back, no branch on a borrow).
+        It backs SSFBNMod's even-modulus path and RSA key generation's (p-1)/gcd, so the
+        gcd's bit length is not revealed either.
+      - SSFBNDivMod keeps its bit-length step count (public data; ModInvExt's Euclid loop
+        stays fast) but its step becomes masked too.
+      - SSFBNGcd becomes a fixed-iteration binary gcd (its only callers are RSA secrets).
+      - RSA: KeyGenDerive's division goes through the fixed-width path; nothing else in
+        ssfrsa.c changes.
+    Cost (estimated, measure in Step 3): the one gcd and the one division per key
+    generation get slower, well under 1 ms on x86, against seconds of prime search.
+    Rejected: new *CT API functions (more code), RSA restructuring (still needs a CT gcd),
+    doc-only (a single trace of key generation can leak the key).
+D2  HASH-04: integration option (user choice). SSF_CRYPT_CONFIG_CT_MUL32 in ssfcrypt_opt.h
+    (or the existing crypt opt header): auto (default, today's __ARM_ARCH_6M__ /
+    __ARM_ARCH_8M_BASE__ test), 0 native product, 1 branch-free helper; #error outside
+    those values. ssfcrypt.md: the option row and the cores that should set 1 (RV32
+    without M, MSP430, AVR, Cortex-M3, ARM compilers without the ACLE macros).
+    features.sh: a row forcing 1 so the helper runs in the native suite.
+    Rejected: doc only (no switch), always the helper (speed loss everywhere).
+D3  DSA-01/EC-04 evidence: scratch disassembly check only (user choice); the counts go in
+    this plan's results. Rejected: a repo tool (toolchain dependency, upkeep).
+
+------------------------------------------------------------------------------------------
+SPOT CHECK (no full suite until asked)
+------------------------------------------------------------------------------------------
+Drivers: scratchpad ra/mk.sh and mka.sh. Modules: SSFBNUnitTest, SSFRSAUnitTest,
+SSFMLDSAUnitTest, SSFECUnitTest (+ ECDH/ECDSA), SSFCryptUnitTest; TLSC as a consumer.
+Disassembly: clang 23 --target=thumbv6m-none-eabi -mcpu=cortex-m0plus at -Os and -O2,
+arm-none-eabi-objdump; count conditional branches in the named functions.
+
+------------------------------------------------------------------------------------------
+STEPS
+------------------------------------------------------------------------------------------
+Step 0  Baseline: the drivers pass. Reproduce the audit's branch counts for ML-DSA
+        (signing, ComputeT) and count the EC window loop.
+
+Step 1  DSA-01
+  RED  the disassembly check shows sign-test branches (Step 0).
+  GREEN SSF_CT_VALUE_BARRIER on every sign mask listed above (not target-keyed).
+       Check: zero sign-test branches at -Os and -O2; ML-DSA driver passes (KATs).
+  DOCS ssfmldsa.md: name the compilers and cores the claim was checked with.
+
+Step 2  EC-04
+  GREEN sel = SSFCryptCTEq((uint32_t)i, w) with a barrier, as the comb select.
+       Check: disassembly of the loop; EC, ECDH, ECDSA drivers pass.
+
+Step 3  BN-01, per D1
+  RED  ssfbn_ut.c: the new or changed constant-time routines against the variable-time
+       ones on random and edge operands (zero, one, equal, a < m, a = k*m, top-bit set,
+       widths 1..max, even and odd m). ssfrsa_ut.c: with the BN unit-test counters,
+       KeyGen and PrivKeyIsValid make no call to _SSFBNModShift, SSFBNGcd or SSFBNDivMod
+       (counter for each added where missing).
+  GREEN ssfbn.c: a fixed-iteration masked shift-and-subtract division (quotient and
+       remainder, iterations from the operand widths only) backing SSFBNMod's even path
+       and a constant-time DivMod; a fixed-iteration constant-time binary gcd (common
+       twos stripped with TrailingZerosCT / ShiftRightCT, 2 * bits masked steps).
+       ssfrsa.c: KeyGenDerive, PrivKeyIsValid, FipsECoprimeOK use them.
+  DOCS ssfbn.md constant-time table and the function entries; ssfrsa.md if it mentions
+       timing of key generation or the check.
+
+Step 4  HASH-04, per D2
+  RED  the new features.sh row (option = 1) does not build/exist yet; an #error check
+       for an out-of-range value.
+  GREEN the option, the selection in ssfcrypt.h, the matrix row; optcheck passes.
+  DOCS ssfcrypt.md option row and core list; the ssfcrypt.h comment.
+
+Step 5  Regression: the drivers natively and under ASan+UBSan; features.sh rows that
+        change ssfbn limb width (if any) in one invocation; doccheck, linkcheck, optcheck.
+
+Step 6  Book-keeping: audit Done lines (DSA-01, EC-04, BN-01, RSA-05 superseded, HASH-04
+        and the T2/T3 summary); this plan's results; one commit per finding plus one wip
+        commit, pathspec only.
+
+------------------------------------------------------------------------------------------
+NOT IN THIS CHANGE
+------------------------------------------------------------------------------------------
+  - Timing or power measurement (no hardware in the loop).
+  - DSA-02 / SYM-10 beyond what HASH-04's decision covers.
+
+------------------------------------------------------------------------------------------
+RESULTS
+------------------------------------------------------------------------------------------
+Step 0  clang 23 thumbv6m cortex-m0plus reproduced the audit: signing 20 sign-test branches
+        at -Os, 68 at -O2; ComputeT 2 and 12.
+Step 1  DSA-01, 8fea6ee. A barrier on the mask alone left 2 / 10: clang folded
+        (c - r) >> 31 into a compare before the barrier, so _SSFMLDSASignMask barriers the
+        input as well. After: 0 at -Os; at -O2 the 4 left are _SSFMLDSAPack's public
+        have >= 8 loop. ComputeT and KeyGenInternal 0. x86-64 ML-DSA-65 signing 1.23-1.33
+        ms before and after (noise). ML-DSA driver passes.
+Step 2  EC-04, b3309e8. Branch counts identical before and after at -Os and -O2 (clang
+        already compiled == without a branch there): hardening. EC, ECDSA drivers pass.
+Step 3  BN-01, 40649ae. RED: _ssfbnCTSteps stayed 0. GREEN: _SSFBNDivModCT (bit-serial
+        restoring division, width-only step count) for even-m Mod and DivMod, Euclid on
+        a private _SSFBNDivModVar, fixed-step Stein Gcd with a private _SSFBNShiftLeftCT;
+        ssfrsa drops the dead gcd == 1 branch and FipsECoprimeOK's MAX_LIMBS widening.
+        +52 net lines of C (estimate ~65). x86-64 -O3, 1024-bit: Gcd 50 -> 92 us, DivMod
+        58 -> 23 us, even Mod 62 -> 46 us; derivation ~232 -> ~207 us.
+        The plan's "DivMod keeps its bit-length step count" was dropped: the width-only
+        division came out faster than the old one, so public DivMod uses it too.
+Step 4  HASH-04, 414b7f3. RED: features.sh ctmul32 "option edit did not apply". GREEN:
+        the option, #error on other values (checked with 7), preprocessor check of 0 / 1 /
+        2 and AUTO on cortex-m0plus; ctmul32 row: 9 modules ok.
+Step 5  Native: BN, RSA, EC, ECDSA, X509, CMS, PKey, TLSC, MLDSA, Crypt pass. ASan+UBSan:
+        BN, RSA, MLDSA, EC, ECDSA, Crypt, TLSC pass. features.sh rsa2048 keygenoff embmin
+        ctmul32 ok (3 warnings, the old ssflms_ut.c -Wclobbered). doccheck, linkcheck,
+        optcheck pass.
+Open    DSA-02 (name Cortex-M3 in ssfmldsa.md) and SYM-10 (GCM / Poly1305 multiply
+        caveat) are doc items for step 7.

@@ -44,8 +44,10 @@ Medium
            Done: 65775cc.
   DSA-01   ML-DSA masked selects become secret-dependent branches under clang for
            Cortex-M0/M0+/M23. Part 4.
+           Done: 8fea6ee.
   BN-01    variable-time Gcd / DivMod / even-modulus Mod run on RSA secrets in key
            generation and SSFRSAPrivKeyIsValid. Part 9.
+           Done: 40649ae.
 
 Suggested order of work
   1. EC-01. A two-line fix plus regression vectors, and EC-06 so the Wycheproof edge vectors
@@ -437,6 +439,8 @@ HASH-04  Low  security (constant-time claim keyed on the toolchain)  [reading] [
   Fix:    per the standing rule against new target-keyed code: make it an integration
           option (auto / 0 / 1, auto being today's test) and list in ssfcrypt.md the cores
           where the integrator must set 1.
+  Done:   414b7f3. SSF_CRYPT_CONFIG_CT_MUL32 NATIVE / HELPER / AUTO (default, today's
+          test); config-matrix row ctmul32 runs the users with HELPER.
 
 HASH-05  Low  completeness / API contract (HMAC)  [reading]
   Where:  _crypto/ssfhmac.c:218-221, 286-315
@@ -561,6 +565,9 @@ DSA-01  Medium  security (timing side channel, toolchain-dependent)  [experiment
   Fix:    pass the sign masks in Freeze, Centre, Decompose, MakeHint, NormExceeds and hint
           placement through SSF_CT_VALUE_BARRIER (not target-keyed). Name the compilers in
           the doc claim.
+  Done:   8fea6ee. _SSFMLDSASignMask barriers input and result (the input too: clang folded
+          (c - r) >> 31 into a compare); 0 secret sign-test branches at -Os and -O2 (clang
+          23, cortex-m0plus); x86-64 signing speed unchanged. Doc names the compilers.
 
 DSA-02  Low  security/doc  [experiment for instruction use; core behaviour from knowledge]
   Where:  _crypto/ssfmldsa.c:218-232; _crypto/ssfcrypt.h:146-151; docs/_crypto/ssfmldsa.md:77
@@ -569,6 +576,8 @@ DSA-02  Low  security/doc  [experiment for instruction use; core behaviour from 
           caveat does not name Cortex-M3, and the ML-KEM doc lists M3 as fine (true for
           ML-KEM, which has no long multiply).
   Fix:    with HASH-04; name Cortex-M3 in ssfmldsa.md.
+  Partly: 414b7f3 adds the option and ssfcrypt.md names Cortex-M3; ssfmldsa.md links to it
+          but does not yet name M3 (step 7).
 
 DSA-03  Low  correctness / API  [reading] [recheck]
   Where:  _crypto/ssfmldsa.c:994-1002 (SSFMLDSAMuEnd), 928-936, 1655-1664
@@ -696,6 +705,7 @@ RSA-05  Low  security (side channel)  [reading] [recheck]
   Fix:    a constant-time gcd/lcm (the safegcd machinery exists), or document key generation
           as not side-channel hardened.
   Also:   if (SSFBNIsOne(&g)) at :1359 is dead: p-1 and q-1 are both even, so g >= 2.
+  Done:   40649ae, with BN-01 (Gcd and DivMod constant time; the dead branch removed).
 
 RSA-06  Low  completeness (missing option guard)  [reading] [recheck]
   Where:  _opt/ssfrsa_opt.h:35-37
@@ -1161,6 +1171,7 @@ EC-04  Low  security (hardening inconsistency)  [reading] [recheck]
           SSFCryptCTEq plus SSF_CT_VALUE_BARRIER for this purpose. A compiler may turn == on
           a secret into a branch (compare DSA-01). Generated code was not inspected.
   Fix:    SSFCryptCTEq(i, w) and a value barrier.
+  Done:   b3309e8. clang 23 cortex-m0plus had no branch there before or after (hardening).
 
 EC-05  Low  security (residue)  [reading] [recheck]
   Where:  _crypto/ssfed25519.c:821-845 (SSFEd25519PubKeyFromSeed, also via KeyGen), :491-510
@@ -1257,6 +1268,11 @@ BN-01  Medium  security (side channel; bn plus RSA callers)  [reading] [recheck]
   Fix:    a fixed-iteration masked reduction for even moduli (the masked subtract exists in
           _SSFBNModMulCTShift); derive dp/dq without a variable-time division; replace
           SSFBNGcd(p-1, q-1) with a constant-time gcd.
+  Done:   40649ae. In place, no new API: a bit-serial restoring division (steps from the
+          widths, no bit length measured) backs even-m Mod and DivMod; Gcd is a fixed
+          64 * len-step binary gcd; Euclid keeps the variable division privately. x86-64,
+          1024-bit: Gcd 50 -> 92 us, DivMod 58 -> 23 us, even Mod 62 -> 46 us; key
+          generation's derivation and SSFRSAPrivKeyIsValid get faster.
 
 BN-02  Low  security (zeroization)  [experiment]
   Where:  _crypto/ssfbn.c:1230-1232, 1714, 1910, 3117-3119, 2808/2914, 4045-4061, 1570-1571,
@@ -1483,9 +1499,11 @@ T2  Constant time depends on the compiler, not the target. DSA-01 and EC-04 are 
     selects with no value barrier; ML-KEM, the EC comb and ssfbn use the barrier. The CI
     check of compiled code ran with gcc for most modules; DSA-01 shows clang differs.
     HASH-04 / DSA-02 / SYM-10: the long multiply is assumed constant time off ARMv6-M.
+    Done: DSA-01 8fea6ee, EC-04 b3309e8, HASH-04 414b7f3 (DSA-02, SYM-10 docs: step 7).
 
 T3  Variable-time big-number functions on RSA secrets (BN-01, RSA-05): Gcd, DivMod and the
     even-modulus Mod in key generation and SSFRSAPrivKeyIsValid.
+    Done: 40649ae.
 
 T4  Key policy lives in the caller. RSA verify and sign accept any structurally valid key
     (RSA-01, RSA-02); ssfx509 applies policy to issuer keys only (X509-08); the TLS leaf key

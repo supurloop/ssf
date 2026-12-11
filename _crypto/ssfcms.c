@@ -1569,6 +1569,9 @@ static bool _SSFCMSStreamBeginSLHDSA(SSFCMSStreamContext_t *ctx)
         return false;
     }
 
+    /* ctx->u.slhdsa needs End or DeInit from here on, after a false Begin too */
+    ctx->direct = true;
+    ctx->slhdsa = true;
     /* Are the key or the signature not of the set's size (ssfslhdsa checks both)? */
     if (!SSFSLHDSAVerifyBegin(&ctx->u.slhdsa, p, cert.pubKey, (size_t)cert.pubKeyLen, NULL, 0,
                               si->signature, (size_t)si->signatureLen))
@@ -1578,10 +1581,6 @@ static bool _SSFCMSStreamBeginSLHDSA(SSFCMSStreamContext_t *ctx)
                                  ctx->signerIndex);
         return false;
     }
-
-    /* ctx->u.slhdsa needs End or DeInit from here on */
-    ctx->direct = true;
-    ctx->slhdsa = true;
     return true;
 }
 #endif /* SSF_SLHDSA_ENABLE */
@@ -1607,7 +1606,8 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
 #endif /* SSF_SLHDSA_ENABLE */
 
     SSF_REQUIRE(ctx != NULL);
-    SSF_REQUIRE(ctx->magic != _SSF_CMS_STREAM_MAGIC);
+    /* A context left by a false Begin holds nothing to release and may be begun again */
+    SSF_REQUIRE((ctx->magic != _SSF_CMS_STREAM_MAGIC) || ctx->failed);
     SSF_REQUIRE(sd != NULL);
     SSF_REQUIRE(trustDer != NULL);
     SSF_REQUIRE(trustDerLen != NULL);

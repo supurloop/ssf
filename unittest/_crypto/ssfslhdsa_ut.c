@@ -778,7 +778,10 @@ static bool _UTStream(SSFSLHDSAParam_t p, const uint8_t *pk, size_t pkLen, const
     memset(&c, 0, sizeof(c));
     if (!SSFSLHDSAVerifyBegin(&c, p, pk, pkLen, ctx, ctxLen, sig, sigLen))
     {
-        /* A refused Begin leaves the context zeroed */
+        /* A refused Begin leaves a failed context: Update is ignored, End returns false and */
+        /* wipes it                                                                          */
+        SSFSLHDSAVerifyUpdate(&c, msg, msgLen);
+        SSF_ASSERT(SSFSLHDSAVerifyEnd(&c, pk, pkLen, sig, sigLen) == false);
         for (i = 0; i < sizeof(c); i++) SSF_ASSERT(((const uint8_t *)&c)[i] == 0u);
         return false;
     }
@@ -955,13 +958,12 @@ static void _UTB4Refuse(void)
         SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
                                    t->sig, t->sigLen) == true);
         /* A context string over 255 bytes is refused (FIPS 205 Algorithm 24 lines 1..3), the */
-        /* context left zeroed and startable */
+        /* context left failed, and a new Begin may follow                                     */
         SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, _utCtx,
                                    SSF_SLHDSA_CTX_MAX_SIZE + 1u, t->sig, t->sigLen) == false);
         memset(&c, 0xA5, sizeof(c));
         SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, _utCtx,
                                         SSF_SLHDSA_CTX_MAX_SIZE + 1u, t->sig, t->sigLen) == false);
-        for (i = 0; i < sizeof(c); i++) SSF_ASSERT(((const uint8_t *)&c)[i] == 0u);
         SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, _utCtx, SSF_SLHDSA_CTX_MAX_SIZE,
                                         t->sig, t->sigLen) == true);
         SSFSLHDSADeInit(&c);
@@ -1134,15 +1136,22 @@ static void _UTB5Stream(void)
         SSFSLHDSAVerifyUpdate(&c, t->msg, t->msgLen);
         SSF_ASSERT(SSFSLHDSAVerifyEnd(&c, t->pk, row->pkSize, t->sig, t->sigLen - 1u) == false);
 
-        /* A refused Begin leaves the context zero and a new Begin can follow; DeInit wipes */
+        /* After a refused Begin (wrong sigLen, then wrong pkLen) any of DeInit, End or a new */
+        /* Begin may follow; Update is ignored; DeInit wipes                                  */
         memset(&c, 0, sizeof(c));
         SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, t->ctx, t->ctxLen, t->sig,
                                         t->sigLen + 1u) == false);
+        SSFSLHDSAVerifyUpdate(&c, t->msg, t->msgLen);
+        SSFSLHDSADeInit(&c);
         for (i = 0; i < sizeof(c); i++) SSF_ASSERT(((const uint8_t *)&c)[i] == 0u);
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize - 1u, t->ctx, t->ctxLen,
+                                        t->sig, t->sigLen) == false);
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, t->ctx, t->ctxLen, t->sig,
+                                        t->sigLen + 1u) == false);
         SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, t->ctx, t->ctxLen, t->sig,
                                         t->sigLen) == true);
-        SSFSLHDSAVerifyUpdate(&c, t->msg, 1u);
-        SSFSLHDSADeInit(&c);
+        SSFSLHDSAVerifyUpdate(&c, t->msg, t->msgLen);
+        SSF_ASSERT(SSFSLHDSAVerifyEnd(&c, t->pk, row->pkSize, t->sig, t->sigLen) == true);
         for (i = 0; i < sizeof(c); i++) SSF_ASSERT(((const uint8_t *)&c)[i] == 0u);
     }
 }

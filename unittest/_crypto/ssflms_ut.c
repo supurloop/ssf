@@ -567,6 +567,13 @@ static void _SSFLMSUTStream(void)
     SSF_ASSERT(SSFLMSVerifyEnd(&ctx) == false);
     SSF_ASSERT(memcmp(&ctx, &zero, sizeof(ctx)) == 0);
 
+    /* After a false Begin a new Begin may follow without End or DeInit */
+    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen - 1u) == false);
+    SSF_ASSERT(SSFLMSVerifyTreeBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen) == false);
+    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen));
+    SSFLMSVerifyUpdate(&ctx, c->msg, c->msgLen);
+    SSF_ASSERT(SSFLMSVerifyEnd(&ctx));
+
     /* DeInit abandons a stream and wipes the context */
     SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen));
     SSFLMSVerifyUpdate(&ctx, c->msg, 1u);
@@ -596,7 +603,7 @@ static void _SSFLMSUTStream(void)
     SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(NULL, &one, 1u, &one, 1u));
     SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(&ctx, NULL, 1u, &one, 1u));
     SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(&ctx, &one, 1u, NULL, 1u));
-    (void)SSFLMSVerifyBegin(&ctx, &one, 1u, &one, 1u);
+    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen));
     SSF_ASSERT_TEST(SSFLMSVerifyBegin(&ctx, &one, 1u, &one, 1u));       /* Context in use */
     SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(&ctx, &one, 1u, &one, 1u));
     SSF_ASSERT_TEST(SSFLMSVerifyUpdate(&ctx, NULL, 1u));

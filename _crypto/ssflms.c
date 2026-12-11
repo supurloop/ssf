@@ -522,7 +522,8 @@ static bool _SSFLMSBegin(SSFLMSContext_t *ctx, bool hss, const uint8_t *pub, siz
     uint32_t i;
 
     SSF_REQUIRE(ctx != NULL);
-    SSF_REQUIRE(ctx->magic != SSF_LMS_CONTEXT_MAGIC);
+    /* A context left by a false Begin holds nothing and may be begun again */
+    SSF_REQUIRE((ctx->magic != SSF_LMS_CONTEXT_MAGIC) || ctx->failed);
     SSF_REQUIRE(pub != NULL);
     SSF_REQUIRE(sig != NULL);
 

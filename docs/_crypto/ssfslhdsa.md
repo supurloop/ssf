@@ -172,7 +172,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFSLHDSAVerifyBegin(context, p, pk, pkLen, ctxOpt, ctxLen, sig, sigLen)`](#ssfslhdsaverifybegin) | Start a streamed verification |
 | [`void SSFSLHDSAVerifyUpdate(context, msgOpt, msgLen)`](#ssfslhdsaverifyupdate) | Add a piece of the message |
 | [`bool SSFSLHDSAVerifyEnd(context, pk, pkLen, sig, sigLen)`](#ssfslhdsaverifyend) | Verdict of a streamed verification |
-| [`void SSFSLHDSADeInit(context)`](#ssfslhdsadeinit) | Abandon a started context |
+| [`void SSFSLHDSADeInit(context)`](#ssfslhdsadeinit) | Abandon a begun context |
 | [`bool SSFSLHDSACheckPublicKey(p, pk, pkLen)`](#ssfslhdsacheckpublickey) | Check a public key's length |
 | [`size_t SSFSLHDSAGetPKSize(p)`](#ssfslhdsagetpksize) | Public-key size of a set |
 | [`size_t SSFSLHDSAGetSigSize(p)`](#ssfslhdsagetsigsize) | Signature size of a set |
@@ -284,12 +284,12 @@ bool SSFSLHDSAVerifyBegin(SSFSLHDSAContext_t *context, SSFSLHDSAParam_t p, const
                           const uint8_t *sig, size_t sigLen);
 ```
 
-Starts a streamed verification; copies the key and R into the context. After `true`, call
-`Update` any number of times, then exactly one of `End` or `DeInit`.
+Starts a streamed verification; copies the key and R into the context. Whatever it returns,
+call `Update` any number of times, then exactly one of `End` or `DeInit`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `context` | out | `SSFSLHDSAContext_t *` | Zeroed, ended or abandoned context. Non-`NULL`. |
+| `context` | out | `SSFSLHDSAContext_t *` | Zeroed, ended or abandoned context, or one a `false` Begin left. Non-`NULL`. |
 | `p` | in | `SSFSLHDSAParam_t` | Set of an [enabled](#configuration) family |
 | `pk` | in | `const uint8_t *` | Public key. Non-`NULL`. |
 | `pkLen` | in | `size_t` | Key length; must be the set's |
@@ -298,8 +298,9 @@ Starts a streamed verification; copies the key and R into the context. After `tr
 | `sig` | in | `const uint8_t *` | Signature. Non-`NULL`. |
 | `sigLen` | in | `size_t` | Signature length; must be the set's |
 
-**Returns:** `true` if started; `false` for a wrong `pkLen` or `sigLen` or a `ctxLen` over 255,
-leaving the context zeroed and not started (do not call `Update`, `End` or `DeInit`).
+**Returns:** `true` if started; `false` for a wrong `pkLen` or `sigLen` or a `ctxLen` over 255.
+After a `false` Begin, `Update` ignores its data, `End` returns `false`, and `DeInit` or another
+`Begin` may follow in place of `End`.
 
 **Example:**
 
@@ -337,11 +338,11 @@ if (SSFSLHDSAVerifyBegin(&context, SSF_SLHDSA_PARAM_SHA2_192S, pk, sizeof(pk), N
 void SSFSLHDSAVerifyUpdate(SSFSLHDSAContext_t *context, const uint8_t *msgOpt, size_t msgLen);
 ```
 
-Adds the next piece of the message. Pieces may be cut anywhere.
+Adds the next piece of the message. Pieces may be cut anywhere. Ignored after a `false` `Begin`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `context` | in-out | `SSFSLHDSAContext_t *` | Started context. Non-`NULL`. |
+| `context` | in-out | `SSFSLHDSAContext_t *` | Begun context. Non-`NULL`. |
 | `msgOpt` | in | `const uint8_t *` | Piece. May be `NULL` if `msgLen` is `0`. |
 | `msgLen` | in | `size_t` | Piece length |
 
@@ -365,7 +366,7 @@ Returns the verdict and zeroes the context.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `context` | in-out | `SSFSLHDSAContext_t *` | Started context; zeroed on return. Non-`NULL`. |
+| `context` | in-out | `SSFSLHDSAContext_t *` | Begun context; zeroed on return. Non-`NULL`. |
 | `pk` | in | `const uint8_t *` | The key given to `Begin`. Non-`NULL`. |
 | `pkLen` | in | `size_t` | Key length |
 | `sig` | in | `const uint8_t *` | The signature given to `Begin`. Non-`NULL`. |
@@ -387,11 +388,11 @@ than `Begin`'s.
 void SSFSLHDSADeInit(SSFSLHDSAContext_t *context);
 ```
 
-Abandons a started context and zeroes it, for example when the message stops arriving.
+Abandons a begun context and zeroes it, for example when the message stops arriving.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `context` | in-out | `SSFSLHDSAContext_t *` | Started context; zeroed on return. Non-`NULL`. |
+| `context` | in-out | `SSFSLHDSAContext_t *` | Begun context; zeroed on return. Non-`NULL`. |
 
 **Returns:** nothing.
 

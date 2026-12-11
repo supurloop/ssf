@@ -126,6 +126,7 @@ typedef struct
     uint8_t r[SSF_SLHDSA_PK_SIZE_MAX / 2u];     /* R of the signature given at Begin */
     uint8_t pk[SSF_SLHDSA_PK_SIZE_MAX];         /* Public key given at Begin */
     uint8_t param;                              /* SSFSLHDSAParam_t given at Begin */
+    bool failed;                                /* Begin returned false; End will too */
     uint32_t magic;                             /* Context validity marker */
 } SSFSLHDSAContext_t;
 

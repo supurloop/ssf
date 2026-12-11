@@ -814,7 +814,7 @@ static bool _SSFSLHDSAFinish(const SSFSLHDSASet_t *st, SSFSLHDSAHashState_t *hms
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: checks the lengths, copies pk and R and starts H_msg; on false the context is zero. */
+/* Internal: checks the lengths, copies pk and R and starts H_msg; on false the context failed. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFSLHDSABegin(SSFSLHDSAContext_t *context, SSFSLHDSAParam_t p, const uint8_t *pk,
                             size_t pkLen, size_t ctxLen, const uint8_t *sig, size_t sigLen)
@@ -822,7 +822,7 @@ static bool _SSFSLHDSABegin(SSFSLHDSAContext_t *context, SSFSLHDSAParam_t p, con
     SSFSLHDSASet_t st;
 
     SSF_REQUIRE(context != NULL);
-    SSF_REQUIRE(context->magic != SSF_SLHDSA_CONTEXT_MAGIC);
+    SSF_REQUIRE((context->magic != SSF_SLHDSA_CONTEXT_MAGIC) || context->failed);
     SSF_REQUIRE(pk != NULL);
     SSF_REQUIRE(sig != NULL);
 
@@ -831,7 +831,14 @@ static bool _SSFSLHDSABegin(SSFSLHDSAContext_t *context, SSFSLHDSAParam_t p, con
     /* Are the key and signature of the set's lengths (FIPS 205 3.1, Algorithm 20 line 1) and */
     /* the context string at most 255 bytes (Algorithm 24 lines 1..3)? */
     if ((pkLen != (2u * (size_t)st.prm->n)) || (sigLen != st.prm->sigSize) ||
-        (ctxLen > SSF_SLHDSA_CTX_MAX_SIZE)) return false;
+        (ctxLen > SSF_SLHDSA_CTX_MAX_SIZE))
+    {
+        /* No: a failed context. Update ignores it, End returns false; DeInit or Begin may */
+        /* follow                                                                         */
+        context->failed = true;
+        context->magic = SSF_SLHDSA_CONTEXT_MAGIC;
+        return false;
+    }
     /* Yes, keep copies: End checks the key and R it is given against them */
     memcpy(context->pk, pk, pkLen);
     memcpy(context->r, sig, st.prm->n);
@@ -871,7 +878,7 @@ void SSFSLHDSAVerifyUpdate(SSFSLHDSAContext_t *context, const uint8_t *msgOpt, s
     SSF_REQUIRE(context->magic == SSF_SLHDSA_CONTEXT_MAGIC);
     SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
 
-    _SSFSLHDSAThUpdate(&context->hmsg, msgOpt, msgLen);
+    if (!context->failed) _SSFSLHDSAThUpdate(&context->hmsg, msgOpt, msgLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -888,15 +895,18 @@ bool SSFSLHDSAVerifyEnd(SSFSLHDSAContext_t *context, const uint8_t *pk, size_t p
     SSF_REQUIRE(pk != NULL);
     SSF_REQUIRE(sig != NULL);
 
-    _SSFSLHDSASetInit(&st, (SSFSLHDSAParam_t)context->param, context->pk);
-    /* Are pk and R the ones Begin was given? The rest of sig is read only here */
-    if ((pkLen == (2u * (size_t)st.prm->n)) && (sigLen == st.prm->sigSize) &&
-        (memcmp(pk, context->pk, pkLen) == 0) && (memcmp(sig, context->r, st.prm->n) == 0))
+    /* Did Begin succeed? */
+    if (!context->failed)
     {
-        /* Yes */
-        /* R from the copy just compared, so the caller's buffer is read for it only once */
-        valid = _SSFSLHDSAFinish(&st, &context->hmsg, context->r, &context->pk[st.prm->n],
-                                 sig);
+        /* Yes, are pk and R the ones Begin was given? The rest of sig is read only here */
+        _SSFSLHDSASetInit(&st, (SSFSLHDSAParam_t)context->param, context->pk);
+        if ((pkLen == (2u * (size_t)st.prm->n)) && (sigLen == st.prm->sigSize) &&
+            (memcmp(pk, context->pk, pkLen) == 0) && (memcmp(sig, context->r, st.prm->n) == 0))
+        {
+            /* Yes, R from the copy just compared, so the caller's buffer is read for it once */
+            valid = _SSFSLHDSAFinish(&st, &context->hmsg, context->r, &context->pk[st.prm->n],
+                                     sig);
+        }
     }
     _SSF_SLHDSA_SCRUB(*context);
     return valid;

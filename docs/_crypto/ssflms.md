@@ -208,14 +208,15 @@ returns, follow it with `Update` calls and exactly one `End` or `DeInit`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | out | `SSFLMSContext_t *` | Zeroed, ended or abandoned context. Non-`NULL`. |
+| `ctx` | out | `SSFLMSContext_t *` | Zeroed, ended or abandoned context, or one a `false` Begin left. Non-`NULL`. |
 | `pub` | in | `const uint8_t *` | HSS public key; copied. Non-`NULL`. |
 | `pubLen` | in | `size_t` | Key length |
 | `sig` | in | `const uint8_t *` | HSS signature; unchanged until `End` or `DeInit` ([Notes](#notes)). Non-`NULL`. |
 | `sigLen` | in | `size_t` | Signature length |
 
-**Returns:** `true` if the stream can verify; `false` for a key or signature that cannot, after
-which `Update` ignores its data and `End` returns `false`.
+**Returns:** `true` if the stream can verify; `false` for a key or signature that cannot. After a
+`false` Begin, `Update` ignores its data, `End` returns `false`, and `DeInit` or another `Begin`
+may follow in place of `End`.
 
 **Example:**
 
@@ -258,7 +259,7 @@ bool SSFLMSVerifyTreeBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubL
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | out | `SSFLMSContext_t *` | Zeroed, ended or abandoned context. Non-`NULL`. |
+| `ctx` | out | `SSFLMSContext_t *` | Zeroed, ended or abandoned context, or one a `false` Begin left. Non-`NULL`. |
 | `pub` | in | `const uint8_t *` | LMS public key; copied. Non-`NULL`. |
 | `pubLen` | in | `size_t` | Key length |
 | `sig` | in | `const uint8_t *` | LMS signature; unchanged until `End` or `DeInit` ([Notes](#notes)). Non-`NULL`. |

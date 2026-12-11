@@ -350,7 +350,7 @@ Starts verifying detached content through one signer; runs every check that need
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | out | `SSFCMSStreamContext_t *` | Zeroed, or after End or DeInit. Non-`NULL`. |
+| `ctx` | out | `SSFCMSStreamContext_t *` | Zeroed, after End or DeInit, or one a `false` Begin left. Non-`NULL`. |
 | `sd` | in | `const SSFCMSSignedData_t *` | Parsed message, detached content. Non-`NULL`; unmodified until End. |
 | `signerIndex` | in | `uint8_t` | Signer; out of range returns `false` |
 | `trustDer` | in | `const uint8_t **` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest) |
@@ -358,8 +358,9 @@ Starts verifying detached content through one signer; runs every check that need
 | `trustCount` | in | `uint8_t` | Number of anchors. `>= 1`. |
 | `nowUnixSec` | in | `uint64_t` | Time at which certificates must be valid |
 
-**Returns:** `true` if the content may be streamed; `false` if the signer cannot verify. Either
-way, finish with End or DeInit.
+**Returns:** `true` if the content may be streamed; `false` if the signer cannot verify. After a
+`false` Begin, `Update` ignores its data, `End` returns `false`, and `DeInit` or another `Begin`
+may follow in place of `End`.
 
 ---
 

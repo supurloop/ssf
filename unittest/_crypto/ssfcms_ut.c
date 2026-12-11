@@ -2560,6 +2560,12 @@ static void _utHssTest(void)
     SSFCMSVerifyStreamUpdate(&ctx, content, 1u);
     SSF_ASSERT(SSFCMSVerifyStreamEnd(&ctx, &res) == false);
     SSF_ASSERT(ctx.magic == 0u);
+    /* After a refused Begin a new Begin may follow without End or DeInit */
+    SSF_ASSERT(SSFCMSVerifyStreamBegin(&ctx, &sd, 1u, trust, trustLen, 1u, now) == false);
+    SSF_ASSERT(SSFCMSVerifyStreamBegin(&ctx, &sd, 1u, trust, trustLen, 1u, now) == false);
+    SSF_ASSERT(SSFCMSVerifyStreamBegin(&ctx, &sd, 0u, trust, trustLen, 1u, now) == true);
+    SSFCMSVerifyStreamDeInit(&ctx);
+    SSF_ASSERT(ctx.magic == 0u);
 #else
     (void)ctx;
 #endif /* SSF_LMS_CONFIG_ENABLE_SHA256_M32 */

@@ -3356,6 +3356,12 @@ static bool _SSFTLSCSaveLeafKey(SSFTLSCSession_t *session, const uint8_t *der, u
         SSF_TLS_TRACE_CERT_ERROR(&session->trace, "Failed to parse leaf certificate");
         return false;
     }
+    /* Is the server's key empty (it parses, but nothing can verify with it)? */
+    if (leaf.pubKeyLen == 0u)
+    {
+        SSF_TLS_TRACE_CERT_ERROR(&session->trace, "Leaf public key empty");
+        return false;
+    }
     /* Is the server's key larger than any supported? */
     if (leaf.pubKeyLen > sizeof(session->hsScratch.leafPubKey))
     {

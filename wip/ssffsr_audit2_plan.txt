@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : G00 (a77b784), G01 (7df619a), G02 (4b0b3c6), G03 (d4cc18f), G04 + G05 (COMMIT).
+Status  : G00 (a77b784), G01 (7df619a), G02 (4b0b3c6), G03 (d4cc18f), G04 + G05 (90db4bb); all steps done.
 
 Decisions (asked one at a time)
 -------------------------------

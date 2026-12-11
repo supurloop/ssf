@@ -83,8 +83,9 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   covers the attributes; without them it covers the content, which must be attached `id-data`;
   the signer certificate is found by issuer and serial or SKID among the embedded certificates,
   then the anchors, and each match is tried in that order until one's chain passes
-  `SSFX509VerifyChainPurpose()` for `SSF_X509_PURPOSE_CODE_SIGNING` at `nowUnixSec` (see
-  [`ssfx509`](../_codec/ssfx509.md#notes)); only then is the signature verified with its key. The first signer that passes wins.
+  `SSFX509VerifyChainPurpose()` for the caller's `purpose` at `nowUnixSec` (see
+  [`ssfx509`](../_codec/ssfx509.md#notes)); only then is the signature verified with its key. The
+  first signer that passes wins.
 - **Accept only the form your signer issues.** A signature over signed attributes also verifies
   as a signature over content equal to those attributes (RFC 5652 §5.4). After a verify returns
   `true`, check `hasSignedAttrs` in the [result](#type-result) (for a stream, check
@@ -190,9 +191,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`bool SSFCMSParse(der, derLen, sdOut)`](#ssfcmsparse) | Parse a `SignedData` message |
 | [`bool SSFCMSGetDigestAlg(sd, signerIndex, algOut)`](#ssfcmsgetdigestalg) | A signer's digest algorithm |
-| [`bool SSFCMSVerifyDigest(sd, digest, digestLen, digestAlg, trustDer, trustDerLen, trustCount, nowUnixSec, resultOut)`](#ssfcmsverifydigest) | Verify against the caller's content digest |
-| [`bool SSFCMSVerifyAttached(sd, trustDer, trustDerLen, trustCount, nowUnixSec, resultOut)`](#ssfcmsverifyattached) | Verify attached content |
-| [`bool SSFCMSVerifyStreamBegin(ctx, sd, signerIndex, trustDer, trustDerLen, trustCount, nowUnixSec)`](#ssfcmsverifystreambegin) | Start streaming detached content through one signer |
+| [`bool SSFCMSVerifyDigest(sd, digest, digestLen, digestAlg, trustDer, trustDerLen, trustCount, purpose, nowUnixSec, resultOut)`](#ssfcmsverifydigest) | Verify against the caller's content digest |
+| [`bool SSFCMSVerifyAttached(sd, trustDer, trustDerLen, trustCount, purpose, nowUnixSec, resultOut)`](#ssfcmsverifyattached) | Verify attached content |
+| [`bool SSFCMSVerifyStreamBegin(ctx, sd, signerIndex, trustDer, trustDerLen, trustCount, purpose, nowUnixSec)`](#ssfcmsverifystreambegin) | Start streaming detached content through one signer |
 | [`void SSFCMSVerifyStreamUpdate(ctx, dataOpt, dataLen)`](#ssfcmsverifystreamupdate) | Feed a chunk |
 | [`bool SSFCMSVerifyStreamEnd(ctx, resultOut)`](#ssfcmsverifystreamend) | Finish and verify |
 | [`void SSFCMSVerifyStreamDeInit(ctx)`](#ssfcmsverifystreamdeinit) | Abandon a stream |
@@ -264,8 +265,8 @@ or if `sd` has no signers (a certs-only blob parses with `signersLen` 0).
 ```c
 bool SSFCMSVerifyDigest(const SSFCMSSignedData_t *sd, const uint8_t *digest, uint32_t digestLen,
                         SSFCMSDigestAlg_t digestAlg, const uint8_t **trustDer,
-                        const uint32_t *trustDerLen, uint8_t trustCount, uint64_t nowUnixSec,
-                        SSFCMSVerifyResult_t *resultOut);
+                        const uint32_t *trustDerLen, uint8_t trustCount, SSFX509Purpose_t purpose,
+                        uint64_t nowUnixSec, SSFCMSVerifyResult_t *resultOut);
 ```
 
 Verifies against a content digest the caller computed, trying each signer in the
@@ -280,6 +281,7 @@ Verifies against a content digest the caller computed, trying each signer in the
 | `trustDer` | in | `const uint8_t **` | Trust-anchor certificates (DER). Non-`NULL`, no `NULL` entries. |
 | `trustDerLen` | in | `const uint32_t *` | Length of each anchor. Non-`NULL`. |
 | `trustCount` | in | `uint8_t` | Number of anchors. `>= 1`. |
+| `purpose` | in | `SSFX509Purpose_t` | What the signer's certificate must be issued for: `SSF_X509_PURPOSE_CODE_SIGNING` (firmware, signed data) or `SSF_X509_PURPOSE_EMAIL_PROTECTION` (S/MIME), else traps; see [`SSFX509VerifyChainPurpose()`](../_codec/ssfx509.md#ssfx509verifychainpurpose) |
 | `nowUnixSec` | in | `uint64_t` | Time at which certificates must be valid |
 | `resultOut` | out | `SSFCMSVerifyResult_t *` | Signer that verified; zeroed on `false`. Non-`NULL`. |
 
@@ -304,8 +306,8 @@ void VerifyFile(const uint8_t *sigDer, uint32_t sigDerLen, const uint8_t *rootDe
     if (SSFCMSParse(sigDer, sigDerLen, &sd) && SSFCMSGetDigestAlg(&sd, 0u, &alg))
     {
         /* Hash the file with alg into digest; set digestLen (SHAKE256: 64, SHAKE128: 32) */
-        if (SSFCMSVerifyDigest(&sd, digest, digestLen, alg, trust, trustLen, 1u, nowUnixSec,
-                               &res))
+        if (SSFCMSVerifyDigest(&sd, digest, digestLen, alg, trust, trustLen, 1u,
+                               SSF_X509_PURPOSE_CODE_SIGNING, nowUnixSec, &res))
         {
             /* Signed by res.signerSubject; also check res.hasSignedAttrs */
         }
@@ -321,7 +323,8 @@ void VerifyFile(const uint8_t *sigDer, uint32_t sigDerLen, const uint8_t *rootDe
 
 ```c
 bool SSFCMSVerifyAttached(const SSFCMSSignedData_t *sd, const uint8_t **trustDer,
-                          const uint32_t *trustDerLen, uint8_t trustCount, uint64_t nowUnixSec,
+                          const uint32_t *trustDerLen, uint8_t trustCount,
+                          SSFX509Purpose_t purpose, uint64_t nowUnixSec,
                           SSFCMSVerifyResult_t *resultOut);
 ```
 
@@ -333,6 +336,7 @@ Verifies content carried in `eContent`, digesting it with each signer's algorith
 | `trustDer` | in | `const uint8_t **` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest) |
 | `trustDerLen` | in | `const uint32_t *` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest) |
 | `trustCount` | in | `uint8_t` | Number of anchors. `>= 1`. |
+| `purpose` | in | `SSFX509Purpose_t` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest) |
 | `nowUnixSec` | in | `uint64_t` | Time at which certificates must be valid |
 | `resultOut` | out | `SSFCMSVerifyResult_t *` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest) |
 
@@ -348,7 +352,7 @@ Verifies content carried in `eContent`, digesting it with each signer's algorith
 bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_t *sd,
                              uint8_t signerIndex, const uint8_t **trustDer,
                              const uint32_t *trustDerLen, uint8_t trustCount,
-                             uint64_t nowUnixSec);
+                             SSFX509Purpose_t purpose, uint64_t nowUnixSec);
 ```
 
 Starts verifying detached content through one signer; runs every check that needs no content
@@ -362,6 +366,7 @@ Starts verifying detached content through one signer; runs every check that need
 | `trustDer` | in | `const uint8_t **` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest) |
 | `trustDerLen` | in | `const uint32_t *` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest) |
 | `trustCount` | in | `uint8_t` | Number of anchors. `>= 1`. |
+| `purpose` | in | `SSFX509Purpose_t` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest) |
 | `nowUnixSec` | in | `uint64_t` | Time at which certificates must be valid |
 
 **Returns:** `true` if the content may be streamed; `false` if the signer cannot verify. After a
@@ -425,7 +430,8 @@ void VerifyImage(const uint8_t *sigDer, uint32_t sigDerLen, const uint8_t *rootD
 
     if (!SSFCMSParse(sigDer, sigDerLen, &sd)) return;
     memset(&ctx, 0, sizeof(ctx));
-    if (SSFCMSVerifyStreamBegin(&ctx, &sd, 0u, trust, trustLen, 1u, nowUnixSec))
+    if (SSFCMSVerifyStreamBegin(&ctx, &sd, 0u, trust, trustLen, 1u,
+                                SSF_X509_PURPOSE_CODE_SIGNING, nowUnixSec))
     {
         while ((n = ReadImage(chunk, sizeof(chunk))) > 0u)
         {

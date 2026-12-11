@@ -150,6 +150,7 @@ typedef struct SSFX509Cert
     bool ekuServerAuth;            /* 1.3.6.1.5.5.7.3.1 */
     bool ekuClientAuth;            /* 1.3.6.1.5.5.7.3.2 */
     bool ekuCodeSigning;           /* 1.3.6.1.5.5.7.3.3 */
+    bool ekuEmailProtection;       /* 1.3.6.1.5.5.7.3.4 */
     bool ekuAnyPurpose;            /* 2.5.29.37.0 anyExtendedKeyUsage */
 
     SSFX509SAN_t san[SSF_X509_CONFIG_MAX_SAN_ENTRIES];
@@ -320,6 +321,7 @@ typedef enum SSFX509Purpose
     SSF_X509_PURPOSE_SERVER_AUTH,   /* TLS server: hostname must match a SAN, EKU serverAuth */
     SSF_X509_PURPOSE_CODE_SIGNING,  /* Signed data: no hostname, EKU codeSigning, KU digitalSig */
     SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, /* TLS server, no hostname: EKU serverAuth, no SAN */
+    SSF_X509_PURPOSE_EMAIL_PROTECTION, /* S/MIME: no hostname, EKU emailProtection, KU digitalSig */
     SSF_X509_PURPOSE_MAX
 } SSFX509Purpose_t;
 

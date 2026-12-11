@@ -176,15 +176,16 @@ bool SSFCMSGetDigestAlg(const SSFCMSSignedData_t *sd, uint8_t signerIndex,
                         SSFCMSDigestAlg_t *algOut);
 bool SSFCMSVerifyDigest(const SSFCMSSignedData_t *sd, const uint8_t *digest, uint32_t digestLen,
                         SSFCMSDigestAlg_t digestAlg, const uint8_t **trustDer,
-                        const uint32_t *trustDerLen, uint8_t trustCount, uint64_t nowUnixSec,
-                        SSFCMSVerifyResult_t *resultOut);
+                        const uint32_t *trustDerLen, uint8_t trustCount, SSFX509Purpose_t purpose,
+                        uint64_t nowUnixSec, SSFCMSVerifyResult_t *resultOut);
 bool SSFCMSVerifyAttached(const SSFCMSSignedData_t *sd, const uint8_t **trustDer,
-                          const uint32_t *trustDerLen, uint8_t trustCount, uint64_t nowUnixSec,
+                          const uint32_t *trustDerLen, uint8_t trustCount,
+                          SSFX509Purpose_t purpose, uint64_t nowUnixSec,
                           SSFCMSVerifyResult_t *resultOut);
 bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_t *sd,
                              uint8_t signerIndex, const uint8_t **trustDer,
                              const uint32_t *trustDerLen, uint8_t trustCount,
-                             uint64_t nowUnixSec);
+                             SSFX509Purpose_t purpose, uint64_t nowUnixSec);
 void SSFCMSVerifyStreamUpdate(SSFCMSStreamContext_t *ctx, const uint8_t *dataOpt,
                               uint32_t dataLen);
 bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *resultOut);

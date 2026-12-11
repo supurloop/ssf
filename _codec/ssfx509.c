@@ -239,6 +239,10 @@ static const uint8_t _SSFX509OidEkuClientAuth[] = {
 static const uint8_t _SSFX509OidEkuCodeSigning[] = {
     0x2Bu, 0x06u, 0x01u, 0x05u, 0x05u, 0x07u, 0x03u, 0x03u
 };
+/* id-kp-emailProtection: 1.3.6.1.5.5.7.3.4 */
+static const uint8_t _SSFX509OidEkuEmailProtection[] = {
+    0x2Bu, 0x06u, 0x01u, 0x05u, 0x05u, 0x07u, 0x03u, 0x04u
+};
 /* anyExtendedKeyUsage: 2.5.29.37.0 */
 static const uint8_t _SSFX509OidEkuAny[] = { 0x55u, 0x1Du, 0x25u, 0x00u };
 
@@ -923,6 +927,12 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     {
                         /* Yes, codeSigning */
                         certInOut->ekuCodeSigning = true;
+                    }
+                    else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuEmailProtection,
+                                              sizeof(_SSFX509OidEkuEmailProtection)))
+                    {
+                        /* Yes, emailProtection */
+                        certInOut->ekuEmailProtection = true;
                     }
                     else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuAny,
                                               sizeof(_SSFX509OidEkuAny)))
@@ -5252,18 +5262,21 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
     if ((subj->hasExtKeyUsage) && (!subj->ekuAnyPurpose) &&
         ((((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
            (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME)) && (!subj->ekuServerAuth)) ||
-         ((purpose == SSF_X509_PURPOSE_CODE_SIGNING) && (!subj->ekuCodeSigning))))
+         ((purpose == SSF_X509_PURPOSE_CODE_SIGNING) && (!subj->ekuCodeSigning)) ||
+         ((purpose == SSF_X509_PURPOSE_EMAIL_PROTECTION) && (!subj->ekuEmailProtection))))
     {
         /* No */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-            "Chain: leaf EKU lacks the purpose %d (serverAuth=%d clientAuth=%d codeSigning=%d)",
-            purpose, subj->ekuServerAuth, subj->ekuClientAuth, subj->ekuCodeSigning);
+            "Chain: leaf EKU lacks the purpose %d (serverAuth=%d clientAuth=%d codeSigning=%d "
+            "emailProtection=%d)", purpose, subj->ekuServerAuth, subj->ekuClientAuth,
+            subj->ekuCodeSigning, subj->ekuEmailProtection);
         _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_EKU, 0u);
         return false;
     }
 
-    /* Code signing: does leaf KU, when present, include digitalSignature or nonRepudiation? */
-    if ((purpose == SSF_X509_PURPOSE_CODE_SIGNING) && (subj->hasKeyUsage) &&
+    /* Signed data: does leaf KU, when present, include digitalSignature or nonRepudiation? */
+    if (((purpose == SSF_X509_PURPOSE_CODE_SIGNING) ||
+         (purpose == SSF_X509_PURPOSE_EMAIL_PROTECTION)) && (subj->hasKeyUsage) &&
         ((subj->keyUsageBits &
           (SSF_X509_KU_DIGITAL_SIGNATURE | SSF_X509_KU_NON_REPUDIATION)) == 0u))
     {

@@ -49,14 +49,14 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   of any type are kept with their tag in `type`; more fails the parse. Only `dNSName` and IPv4
   `iPAddress` are used for hostname matching and Name Constraints.
 - **Extensions.** Up to [`SSF_X509_CONFIG_MAX_EXTENSIONS`](#cfg-max-extensions) raw extensions
-  are kept; more fails the parse.
+  are kept; more fails the parse. AKID is read only in its `keyIdentifier [0]` form. Extended Key
+  Usage is reduced to `serverAuth`, `clientAuth`, `codeSigning`, `emailProtection` and
+  `anyExtendedKeyUsage` (which satisfies any purpose, RFC 5280 §4.2.1.12).
 - **The limits suit device PKI, not the public web.** Certificates for large public sites often
   carry dozens of SANs (CDN certificates over 100) and 10 to 20 extensions, so at the defaults
   they fail to parse. Raise the two limits for such servers: each SAN entry costs 24 bytes and
   each extension 32 bytes of every parsed certificate (64-bit host; 12 / 20 on 32-bit), and
-  chain verification holds several certificates on the stack at once. AKID is read only in its `keyIdentifier [0]` form. Extended Key
-  Usage is reduced to `serverAuth`, `clientAuth`, `codeSigning` and `anyExtendedKeyUsage` (which
-  satisfies any purpose, RFC 5280 §4.2.1.12).
+  chain verification holds several certificates on the stack at once.
 - **Name Constraints** are enforced only from intermediates and the trust anchor, only for
   `dNSName` and IPv4 `iPAddress` (8-byte address and mask), up to
   [`SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS`](#cfg-max-name-constraints) permitted and as many
@@ -338,7 +338,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="type-ext"></a>`SSFX509Ext_t` | Struct | Raw extension: `oidRaw` / `oidRawLen`, `critical`, `value` / `valueLen` (OCTET STRING contents) |
 | <a id="type-san"></a>`SSFX509SAN_t` | Struct | SAN: `type` (GeneralName tag), `val` / `valLen` (not NUL-terminated) |
 | <a id="type-nc"></a>`SSFX509NameConstraint_t` | Struct | Name Constraints subtree: `type` `SSF_X509_SAN_DNS` (`val` a DNS suffix) or `SSF_X509_SAN_IP` (`val` IPv4 address then mask; 16 / 32-byte values as in [Limitations](#limitations)) |
-| <a id="type-cert"></a>`SSFX509Cert_t` | Struct | Parsed certificate, all pointers into the DER: `version` (`0` v1, `2` v3); `serial`; TBS and outer signature OIDs and parameters (`sigAlgParams`, `outerSigAlgParams`); `issuer` / `subject`; `notBefore` / `notAfter` (Unix s); `pubKeyAlgOidRaw`, `pubKey` / `pubKeyLen` / `pubKeyUnusedBits`, `ecCurveOidRaw`; `exts[]` / `extsLen`; `hasBasicConstraints`, `isCA`, `pathLenConstraint` (`-1` absent), `hasKeyUsage`, `keyUsageBits`, `hasExtKeyUsage`, `ekuServerAuth`, `ekuClientAuth`, `ekuCodeSigning`, `ekuAnyPurpose`; `san[]` / `sanLen`; `skid`, `akid`; `hasNameConstraints`, `permittedSubtrees[]`, `excludedSubtrees[]`; `tbsRaw` / `tbsRawLen` (the signed bytes); `signature` / `signatureLen` / `signatureUnusedBits` |
+| <a id="type-cert"></a>`SSFX509Cert_t` | Struct | Parsed certificate, all pointers into the DER: `version` (`0` v1, `2` v3); `serial`; TBS and outer signature OIDs and parameters (`sigAlgParams`, `outerSigAlgParams`); `issuer` / `subject`; `notBefore` / `notAfter` (Unix s); `pubKeyAlgOidRaw`, `pubKey` / `pubKeyLen` / `pubKeyUnusedBits`, `ecCurveOidRaw`; `exts[]` / `extsLen`; `hasBasicConstraints`, `isCA`, `pathLenConstraint` (`-1` absent), `hasKeyUsage`, `keyUsageBits`, `hasExtKeyUsage`, `ekuServerAuth`, `ekuClientAuth`, `ekuCodeSigning`, `ekuEmailProtection`, `ekuAnyPurpose`; `san[]` / `sanLen`; `skid`, `akid`; `hasNameConstraints`, `permittedSubtrees[]`, `excludedSubtrees[]`; `tbsRaw` / `tbsRawLen` (the signed bytes); `signature` / `signatureLen` / `signatureUnusedBits` |
 | <a id="type-pubkey"></a>`SSFX509PubKey_t` | Struct | Bare public key, pointers into the DER: `algOidRaw` / `algOidRawLen`, `ecCurveOidRaw` / `ecCurveOidRawLen` (`NULL` / `0` if not EC), `pubKey` / `pubKeyLen` |
 | <a id="type-genname"></a>`SSFX509GenName_t` | Struct | Name for generation: NUL-terminated `cn`, `o`, `ou`, `c`, `st`, `l`; `NULL` omits |
 | <a id="type-csrparams"></a>`SSFX509CSRParams_t` | Struct | CSR input, all required: `subject`, `sigAlgOidRaw` / `Len`, `pubKeyAlgOidRaw` / `Len`, `ecCurveOidRaw` / `Len`, uncompressed point `pubKey` / `pubKeyLen` |
@@ -955,9 +955,11 @@ and hostname) chosen by `purpose`:
 | `SSF_X509_PURPOSE_SERVER_AUTH` | must include `serverAuth` or `anyExtendedKeyUsage` | must include `digitalSignature` | `hostnameStrOpt` required and matched against the leaf's SANs |
 | `SSF_X509_PURPOSE_CODE_SIGNING` | must include `codeSigning` or `anyExtendedKeyUsage` | must include `digitalSignature` or `nonRepudiation` | ignored; may be `NULL` |
 | `SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME` | must include `serverAuth` or `anyExtendedKeyUsage` | must include `digitalSignature` | `hostnameStrOpt` must be `NULL`; the leaf's SANs are not matched |
+| `SSF_X509_PURPOSE_EMAIL_PROTECTION` | must include `emailProtection` or `anyExtendedKeyUsage` | must include `digitalSignature` or `nonRepudiation` | ignored; may be `NULL` |
 
 [`SSFX509VerifyChain()`](#ssfx509verifychain) is `SSF_X509_PURPOSE_SERVER_AUTH`;
-[`ssfcms`](../_crypto/ssfcms.md) uses `SSF_X509_PURPOSE_CODE_SIGNING`.
+[`ssfcms`](../_crypto/ssfcms.md) takes the purpose from its caller: `SSF_X509_PURPOSE_CODE_SIGNING`
+for firmware and other signed data, `SSF_X509_PURPOSE_EMAIL_PROTECTION` for S/MIME.
 
 **`SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME` accepts any server certificate that chains to
 `trustDer`**: use it only with anchors dedicated to that server (a private RADIUS CA for EAP-TLS),

@@ -2590,6 +2590,85 @@ static void _UTLeafKeyPolicy(void)
 #endif /* _UT_RSA_PKCS1_VERIFY || _UT_RSA_PSS_VERIFY */
 
 /* --------------------------------------------------------------------------------------------- */
+/* CMS-07: SSF_X509_PURPOSE_EMAIL_PROTECTION wants EKU emailProtection (or none, or any) and, if  */
+/* Key Usage is present, digitalSignature or nonRepudiation; codeSigning does not stand in.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTEmailProtection(void)
+{
+    static const uint8_t ekuOid[] = { 0x55u, 0x1Du, 0x25u };
+    static const uint8_t ekuEmail[] = { 0x30u, 0x0Au, 0x06u, 0x08u, 0x2Bu, 0x06u, 0x01u, 0x05u,
+                                        0x05u, 0x07u, 0x03u, 0x04u };
+    static const uint8_t ekuCode[] = { 0x30u, 0x0Au, 0x06u, 0x08u, 0x2Bu, 0x06u, 0x01u, 0x05u,
+                                       0x05u, 0x07u, 0x03u, 0x03u };
+    static const struct
+    {
+        const uint8_t *eku;            /* NULL: no EKU extension */
+        uint16_t ku;                   /* 0: no Key Usage extension */
+        SSFX509VerifyCode_t email;
+        SSFX509VerifyCode_t code;
+    } cases[] =
+    {
+        { ekuEmail, 0u, SSF_X509_VERIFY_OK, SSF_X509_VERIFY_ERR_EKU },
+        { ekuCode, 0u, SSF_X509_VERIFY_ERR_EKU, SSF_X509_VERIFY_OK },
+        { NULL, 0u, SSF_X509_VERIFY_OK, SSF_X509_VERIFY_OK },
+        { ekuEmail, SSF_X509_KU_NON_REPUDIATION, SSF_X509_VERIFY_OK, SSF_X509_VERIFY_ERR_EKU },
+        { ekuEmail, SSF_X509_KU_KEY_ENCIPHERMENT, SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE,
+          SSF_X509_VERIFY_ERR_EKU },
+    };
+    static uint8_t rootDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t leafDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static SSFX509GenParams_t p;
+    static SSFX509Cert_t parsed;
+    uint8_t rPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t rPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t lPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t lPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t serial[] = { 0x34u };
+    const uint8_t *chain[1];
+    uint32_t chainLen[1];
+    const uint8_t *trust[1];
+    uint32_t trustLen[1];
+    size_t rPubLen;
+    size_t lPubLen;
+    size_t i;
+
+    SSF_ASSERT(_utMakeCA("root", serial, rPriv, rPub, &rPubLen, rootDer, sizeof(rootDer),
+                         &trustLen[0]) == true);
+    trust[0] = rootDer;
+    SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, lPriv, sizeof(lPriv), lPub, sizeof(lPub), &lPubLen));
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        _utGenBaseParams(&p, serial, lPub, (uint32_t)lPubLen);
+        p.issuer.cn = "root";
+        p.subject.cn = "signer";
+        p.addKeyUsage = (cases[i].ku != 0u);
+        p.keyUsageBits = cases[i].ku;
+        p.addRawExt = (cases[i].eku != NULL);
+        p.rawExtOid = ekuOid;
+        p.rawExtOidLen = sizeof(ekuOid);
+        p.rawExtValue = cases[i].eku;
+        p.rawExtValueLen = sizeof(ekuEmail);
+        chainLen[0] = _utSignCert(&p, rPriv, leafDer, sizeof(leafDer));
+        SSF_ASSERT(chainLen[0] != 0u);
+        chain[0] = leafDer;
+        SSF_ASSERT(SSFX509Parse(leafDer, chainLen[0], &parsed) == true);
+        SSF_ASSERT(parsed.ekuEmailProtection == (cases[i].eku == ekuEmail));
+        SSF_ASSERT(parsed.ekuCodeSigning == (cases[i].eku == ekuCode));
+
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_EMAIL_PROTECTION, NULL,
+                                             1800000000ull, &_utVErr) ==
+                   (cases[i].email == SSF_X509_VERIFY_OK));
+        SSF_ASSERT(_utVErr.code == cases[i].email);
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_CODE_SIGNING, NULL,
+                                             1800000000ull, &_utVErr) ==
+                   (cases[i].code == SSF_X509_VERIFY_OK));
+        SSF_ASSERT(_utVErr.code == cases[i].code);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* X509-13: a valid root / intermediate / leaf chain with one bit flipped in any byte, or a sent */
 /* certificate cut short at any length, never verifies (and never faults).                       */
 /* --------------------------------------------------------------------------------------------- */
@@ -12219,6 +12298,9 @@ void SSFX509UnitTest(void)
 
     /* ---- Any one-bit flip or truncation of a valid chain fails ---- */
     _UTChainMutations();
+
+    /* ---- S/MIME signers: the emailProtection purpose ---- */
+    _UTEmailProtection();
 
     /* ---- The leaf's own RSA key meets the key policy ---- */
 #if (_UT_RSA_PKCS1_VERIFY == 1) || (_UT_RSA_PSS_VERIFY == 1)

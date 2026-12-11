@@ -201,7 +201,8 @@ typedef struct
     uint32_t mountId;
     uint16_t sector;                   /* Cached sector index */
     bool isPosValid;                   /* sector, pos and sequence describe offset */
-    bool isReadFailed;                 /* The last read gave DEVICE at offset (audit 2 GD04) */
+    bool isReadFailed;                 /* The last read gave DEVICE (audit 2 GD04) */
+    uint32_t readFailAt;               /* With isReadFailed: the flash offset that failed */
     uint32_t magic;
 } SSFFSRReader_t;
 

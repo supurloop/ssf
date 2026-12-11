@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : Not started.
+Status  : H00 (COMMIT).
 
 Decisions
 ---------
@@ -27,6 +27,17 @@ Steps
        a sector search fault then a record header fault; a record header fault then a
        payload fault: each DEVICE, DEVICE, then OK and every record read; the existing
        "never reads back" cases still DEVICE then CORRUPT.
+       DONE 2026-12-11: SSFFSRReader_t gains readFailAt (56 B on host gcc and Cortex-M4,
+       checked with _Static_assert). ReadRecord takes damageAt = readFailAt when the flag
+       is set (else 0xffffffff, which no read starts at); each failure point compares its
+       own flash offset: sector search (_SSFFSRFindSector reports the header's offset),
+       the sector's end, _SSFFSRReaderSkipSector (takes damageAt, reports failAt), record
+       header, payload and check (now two separate reads, so the failing one is known).
+       Test in _SSFFSRUTReadDevice (plain and encrypted): sector search fault then first
+       record header fault -> DEVICE, DEVICE, OK, every record; head record header fault
+       then its payload fault -> DEVICE, DEVICE, OK, OK, END (red: CORRUPT on the second).
+       Existing permanent-damage cases unchanged and passing. Probe pE: 587 of 587, 3 of 3.
+       Spot check ssffsr-p1 PASS.
   H01  R01: Mount returns DEVICE (vol zeroed, nothing written) when a port read fails in
        _SSFFSRScanHead (record headers, service record payloads, the S29 check) or in
        _SSFFSRFindLastData (sector headers, record headers, the torn check).

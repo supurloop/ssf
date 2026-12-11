@@ -2887,6 +2887,28 @@ static void _SSFFSRUTReadDevice(void)
             SSF_ASSERT(devices == 1u);
         }
 
+        /* A second failure in the retry at another read is DEVICE again, not damage: a  */
+        /* sector search then a record header; a head record header then its payload      */
+        /* (audit 3 R02)                                                                  */
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        SSFFSSimReadFaultAt(&_ssfFSRUTSim, at[0], 0, SSF_FS_SIM_READ_FAULT_FAIL);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_DEVICE, 0);
+        SSFFSSimReadFaultAt(&_ssfFSRUTSim, at[0] + SSF_FSR_RECORD_AREA, 0,
+                            SSF_FS_SIM_READ_FAULT_FAIL);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_DEVICE, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == vol.startOffset);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(100u));
+        while (SSFFSRTell(&reader) < (vol.headStart + size))
+        { _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(100u)); }
+        SSFFSSimReadFaultAt(&_ssfFSRUTSim, at[6], 0, SSF_FS_SIM_READ_FAULT_FAIL);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_DEVICE, 0);
+        SSFFSSimReadFaultAt(&_ssfFSRUTSim, at[7], 0, SSF_FS_SIM_READ_FAULT_FAIL);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_DEVICE, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == (vol.headStart + size));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(100u));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(100u));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+
         /* A read that succeeds clears the retry: the next failure is DEVICE again (GD04) */
         SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
         _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(100u));

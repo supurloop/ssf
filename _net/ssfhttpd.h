@@ -75,6 +75,9 @@ typedef bool (*SSFHTTPDAuthFn_t)(void *ctx, SSFHTTPDReq_t *req);
 typedef bool (*SSFHTTPDBodyInFn_t)(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data,
                                    size_t dataLen, size_t *takenOut, bool isEnd);
 
+/* Gives the Unix time in ticks; false if the clock is not set. SSFRTCGetUnixNow() fits. */
+typedef bool (*SSFHTTPDUnixNowFn_t)(SSFPortTick_t *unixSysOutOpt);
+
 /* One route; app owned, must outlive SSFHTTPDStop() */
 typedef struct
 {
@@ -95,12 +98,13 @@ typedef struct
     SSFNetAddr_t locals[SSF_HTTPD_CONFIG_MAX_LISTENERS];    /* Where each listener listens */
     uint8_t listenerCount;               /* 1..SSF_HTTPD_CONFIG_MAX_LISTENERS */
     uint16_t backlog;                    /* Pending connections per listener; 0 => stack's */
-    SSFNetTransport_t *children[SSF_HTTPD_CONFIG_MAX_CONNS];  /* Idle, of the listeners' kind */
+    SSFNetTransport_t *children[SSF_HTTPD_CONFIG_MAX_CONNS + 1u];  /* Idle; one is the spare */
     const SSFHTTPDRoute_t *routesOpt;    /* First match wins */
     uint16_t routeCount;
     SSFHTTPDHandlerFn_t fallbackFnOpt;   /* Unrouted requests; NULL => 404 or 405 */
     void *fallbackCtxOpt;
     SSFCStrIn_t serverNameOpt;           /* Server field; 1..64 of ' '..'~', no edge spaces */
+    SSFHTTPDUnixNowFn_t unixNowFnOpt;    /* Clock for the Date field; NULL => no Date */
     SSFPortTick_t headTimeout;           /* > 0. Connection accepted or idle -> head complete */
     SSFPortTick_t bodyIdleTimeout;       /* > 0. Most time between request body bytes */
     SSFPortTick_t sendIdleTimeout;       /* > 0. Most time the client takes no response bytes */
@@ -129,6 +133,11 @@ bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt);
 
 /* Returns the number of open connections. */
 uint8_t SSFHTTPDConnCount(void);
+
+/* Sends a whole response with a copied body; false, with nothing sent, if it does not fit. */
+bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
+                     const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
+                     const uint8_t *bodyOpt, size_t bodyLen);
 
 /* Request accessors: valid only while the request's handler runs. */
 /* Returns the request method, NUL-terminated. */

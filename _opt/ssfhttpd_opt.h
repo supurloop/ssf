@@ -33,6 +33,12 @@ extern "C" {
 #define SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS       (4u)
 #endif
 
+/* Most ticks a closing connection keeps reading, after its stream ended, for the client to */
+/* close first, so unread request bytes cannot reset the response (RFC 9112 9.6)            */
+#ifndef SSF_HTTPD_CONFIG_LINGER_TICKS
+#define SSF_HTTPD_CONFIG_LINGER_TICKS           (SSF_TICKS_PER_SEC * 2u)
+#endif
+
 /* Most ticks between Task calls while running: transports signal no readiness, so the */
 /* listeners and connections are polled                                                */
 #ifndef SSF_HTTPD_CONFIG_POLL_TICKS
@@ -53,6 +59,9 @@ extern "C" {
 #endif
 #if (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS < 1) || (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS > 16)
 #error SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS must be 1..16.
+#endif
+#if (SSF_HTTPD_CONFIG_LINGER_TICKS < 1)
+#error SSF_HTTPD_CONFIG_LINGER_TICKS must be at least 1.
 #endif
 #if (SSF_HTTPD_CONFIG_POLL_TICKS < 1)
 #error SSF_HTTPD_CONFIG_POLL_TICKS must be at least 1.

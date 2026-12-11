@@ -50,10 +50,12 @@
 typedef enum
 {
     SSF_HTTPD_CONN_FREE,             /* Child idle, ready to accept into */
+    SSF_HTTPD_CONN_IDLE,             /* Kept alive, no request begun; keepAliveIdle's deadline */
     SSF_HTTPD_CONN_READ_HEAD,        /* Receiving a request head; deadline is headTimeout's */
     SSF_HTTPD_CONN_HANDLER,          /* The app's handler is running */
     SSF_HTTPD_CONN_SEND,             /* Sending tx; deadline is sendIdleTimeout's */
-    SSF_HTTPD_CONN_SHUTDOWN          /* Ending the stream before close; sendIdleTimeout's */
+    SSF_HTTPD_CONN_SHUTDOWN,         /* Ending the stream before close; sendIdleTimeout's */
+    SSF_HTTPD_CONN_LINGER            /* Reading and discarding until the client closes */
 } SSFHTTPDConnState_t;
 
 #define SSF_HTTPD_REQ_MAGIC (0x48545251ul)
@@ -78,6 +80,10 @@ struct SSFHTTPDConn
     size_t txLen;
     size_t txOff;                    /* tx bytes already sent */
     SSFNetAddr_t peer;
+    uint16_t requestCount;           /* Requests begun on this connection */
+    bool isHead;                     /* The request is HEAD: no body is sent */
+    bool isClose;                    /* Close after this response */
+    bool isKeepAlive10;              /* An HTTP/1.0 request asked to be kept alive */
     SSFHTTPHdrRequest_t head;        /* The parsed request head, in rx */
     SSFHTTPDReq_t req;
     const char *path;                /* NUL-terminated after the query; ends at '?' or '#' */
@@ -96,6 +102,7 @@ typedef struct
     bool isRunning;
     SSFHTTPDOpts_t opts;             /* Copy; locals hold the bound addresses */
     SSFHTTPDConn_t conns[SSF_HTTPD_CONFIG_MAX_CONNS];
+    SSFNetTransport_t *spare;        /* Idle child that lets a waiting connection evict one */
 } SSFHTTPDServer_t;
 
 /* --------------------------------------------------------------------------------------------- */
@@ -222,7 +229,7 @@ static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
         SSF_REQUIRE(opts->listeners[i] != NULL);
         for (j = 0; j < i; j++) SSF_REQUIRE(opts->listeners[j] != opts->listeners[i]);
     }
-    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
+    for (i = 0; i < (SSF_HTTPD_CONFIG_MAX_CONNS + 1u); i++)
     {
         SSF_REQUIRE(opts->children[i] != NULL);
         for (j = 0; j < i; j++) SSF_REQUIRE(opts->children[j] != opts->children[i]);
@@ -294,29 +301,110 @@ static SSFHTTPDConn_t *_SSFHTTPDFreeConn(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if listener index adopted a pending connection into a free slot.                 */
+/* Returns the kept-alive slot idle longest, or NULL if no slot is idle.                         */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPDConn_t *_SSFHTTPDOldestIdle(void)
+{
+    SSFHTTPDConn_t *oldest = NULL;
+    uint32_t i;
+
+    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
+    {
+        SSFHTTPDConn_t *conn = &_ssfhttpd.conns[i];
+
+        /* Every idle deadline is keepAliveIdle after going idle, so the earliest is the oldest */
+        if ((conn->state == SSF_HTTPD_CONN_IDLE) &&
+            ((oldest == NULL) || (conn->deadline < oldest->deadline))) oldest = conn;
+    }
+    return oldest;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if listener index adopted a pending connection into a slot.                      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDAccept(uint8_t index)
 {
     SSFNetListener_t *l;
     SSFHTTPDConn_t *conn;
+    SSFNetTransport_t *t;
+    SSFNetAddr_t peer;
 
     SSF_REQUIRE(index < _ssfhttpd.opts.listenerCount);
 
-    /* Is every slot busy? */
+    l = _ssfhttpd.opts.listeners[index];
     conn = _SSFHTTPDFreeConn();
+    /* Is every slot busy? */
     if (conn == NULL)
     {
-        /* Yes, leave new connections waiting in the listener's backlog */
-        return false;
+        /* Yes, is one only kept alive? */
+        conn = _SSFHTTPDOldestIdle();
+        if (conn == NULL)
+        {
+            /* No, leave new connections waiting in the listener's backlog */
+            return false;
+        }
+        /* Yes, if a connection is waiting, it replaces the one idle longest (D08) */
+        if (l->accept(l, _ssfhttpd.spare, &peer) != SSF_NET_IO_SUCCESS) return false;
+        _SSFHTTPDConnClose(conn);
+        t = conn->transport;
+        conn->transport = _ssfhttpd.spare;
+        _ssfhttpd.spare = t;
+        conn->peer = peer;
     }
     /* No, adopt one if one is pending */
-    l = _ssfhttpd.opts.listeners[index];
-    if (l->accept(l, conn->transport, &conn->peer) != SSF_NET_IO_SUCCESS) return false;
+    else if (l->accept(l, conn->transport, &conn->peer) != SSF_NET_IO_SUCCESS) return false;
     conn->state = SSF_HTTPD_CONN_READ_HEAD;
     conn->listenerIndex = index;
     conn->deadline = SSFPortGetTick64() + _ssfhttpd.opts.headTimeout;
     conn->rxLen = 0;
+    conn->requestCount = 0;
+    conn->isClose = false;
+    conn->isKeepAlive10 = false;
+    conn->isHead = false;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts sending conn's tx.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDSendStart(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->txLen > 0);
+
+    conn->txOff = 0;
+    conn->state = SSF_HTTPD_CONN_SEND;
+    conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes conn's status line, Date, Server and Connection to tx; false if they do not fit.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDHeadBegin(SSFHTTPDConn_t *conn, uint16_t status)
+{
+    SSFPortTick_t unixSys;
+    char date[SSF_HTTP_HDR_DATE_SIZE];
+    size_t *len;
+
+    SSF_REQUIRE(conn != NULL);
+
+    len = &conn->txLen;
+    if (SSFHTTPHdrRespBegin(conn->tx, sizeof(conn->tx), len, status, NULL) == false) return false;
+    /* Does the server have a clock that is set (RFC 9110 6.6.1)? */
+    if ((_ssfhttpd.opts.unixNowFnOpt != NULL) && _ssfhttpd.opts.unixNowFnOpt(&unixSys) &&
+        SSFHTTPHdrDate(unixSys, date, sizeof(date)))
+    {
+        /* Yes */
+        if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Date", date) == false)
+        { return false; }
+    }
+    if ((_ssfhttpd.opts.serverNameOpt != NULL) &&
+        (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Server",
+                               _ssfhttpd.opts.serverNameOpt) == false)) return false;
+    if (conn->isClose)
+    { return SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Connection", "close"); }
+    if (conn->isKeepAlive10)
+    { return SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Connection", "keep-alive"); }
     return true;
 }
 
@@ -334,10 +422,10 @@ static void _SSFHTTPDAddField(SSFHTTPDConn_t *conn, SSFCStrIn_t nameStr, SSFCStr
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Queues a server-made response, then close; 204 has no body, others the reason as text.        */
+/* Queues a server-made response; 204 has no body, others the reason. isClose forces close.      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPDRespondPlain(SSFHTTPDConn_t *conn, uint16_t status, SSFCStrIn_t allowStrOpt,
-                                  SSFPortTick_t now)
+                                  bool isClose, SSFPortTick_t now)
 {
     SSFCStrIn_t reason = SSFHTTPHdrReasonPhrase(status);
     size_t reasonLen = strlen(reason);
@@ -348,11 +436,9 @@ static void _SSFHTTPDRespondPlain(SSFHTTPDConn_t *conn, uint16_t status, SSFCStr
     SSF_REQUIRE(reasonLen > 0);
     SSF_REQUIRE((allowStrOpt == NULL) || (strlen(allowStrOpt) <= SSF_HTTPD_ALLOW_MAX_LEN));
 
-    /* Head and body fit: TX_BUF_SIZE >= 512, and Server and Allow are bounded */
-    SSF_ASSERT(SSFHTTPHdrRespBegin(conn->tx, sizeof(conn->tx), &conn->txLen, status, NULL));
-    if (_ssfhttpd.opts.serverNameOpt != NULL)
-    { _SSFHTTPDAddField(conn, "Server", _ssfhttpd.opts.serverNameOpt); }
-    _SSFHTTPDAddField(conn, "Connection", "close");
+    /* Head and body fit: TX_BUF_SIZE >= 512, and Date, Server and Allow are bounded */
+    if (isClose) conn->isClose = true;
+    SSF_ASSERT(_SSFHTTPDHeadBegin(conn, status));
     if (allowStrOpt != NULL) _SSFHTTPDAddField(conn, "Allow", allowStrOpt);
     /* Does the response carry a body? */
     if (status != 204u)
@@ -370,9 +456,7 @@ static void _SSFHTTPDRespondPlain(SSFHTTPDConn_t *conn, uint16_t status, SSFCStr
         conn->txLen += reasonLen;
         conn->tx[conn->txLen++] = '\n';
     }
-    conn->txOff = 0;
-    conn->state = SSF_HTTPD_CONN_SEND;
-    conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
+    _SSFHTTPDSendStart(conn, now);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -451,7 +535,7 @@ static void _SSFHTTPDCallHandler(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handl
     if (conn->state == SSF_HTTPD_CONN_HANDLER)
     {
         /* Yes */
-        _SSFHTTPDRespondPlain(conn, 500u, NULL, now);
+        _SSFHTTPDRespondPlain(conn, 500u, NULL, true, now);
     }
 }
 
@@ -476,24 +560,26 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     target = (char *)&conn->rx[conn->head.targetOff];
     target[conn->head.targetLen] = 0;
     conn->paramCount = 0;
+    conn->isHead = (strcmp(method, "HEAD") == 0);
 
     /* Is it CONNECT, which needs a tunnel (RFC 9110 9.3.6)? */
     if (strcmp(method, "CONNECT") == 0)
     {
         /* Yes, not implemented */
-        _SSFHTTPDRespondPlain(conn, 501u, NULL, now);
+        _SSFHTTPDRespondPlain(conn, 501u, NULL, false, now);
         return;
     }
     /* No, is it a server-wide OPTIONS (RFC 9110 9.3.7)? */
     if (strcmp(target, "*") == 0)
     {
         /* Yes, the only method asterisk-form allows */
-        _SSFHTTPDRespondPlain(conn, (strcmp(method, "OPTIONS") == 0) ? 204u : 400u, NULL, now);
+        _SSFHTTPDRespondPlain(conn, (strcmp(method, "OPTIONS") == 0) ? 204u : 400u, NULL, false,
+                              now);
         return;
     }
     if (_SSFHTTPDSplitTarget(conn, target) == false)
     {
-        _SSFHTTPDRespondPlain(conn, 400u, NULL, now);
+        _SSFHTTPDRespondPlain(conn, 400u, NULL, false, now);
         return;
     }
 
@@ -530,7 +616,7 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (_SSFHTTPDIsKnownMethod(method) == false)
     {
         /* Yes, only a route for any method could have taken it */
-        _SSFHTTPDRespondPlain(conn, 501u, NULL, now);
+        _SSFHTTPDRespondPlain(conn, 501u, NULL, false, now);
         return;
     }
     if (_ssfhttpd.opts.fallbackFnOpt != NULL)
@@ -543,12 +629,41 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (isPathMatch == false)
     {
         /* Yes */
-        _SSFHTTPDRespondPlain(conn, 404u, NULL, now);
+        _SSFHTTPDRespondPlain(conn, 404u, NULL, false, now);
         return;
     }
     /* No, the method is not allowed there; OPTIONS asks which are (RFC 9110 9.3.7, 15.5.6) */
     SSF_ASSERT(_SSFHTTPDBuildAllow(&_ssfhttpd.opts, conn->path, allow, sizeof(allow)));
-    _SSFHTTPDRespondPlain(conn, (strcmp(method, "OPTIONS") == 0) ? 204u : 405u, allow, now);
+    _SSFHTTPDRespondPlain(conn, (strcmp(method, "OPTIONS") == 0) ? 204u : 405u, allow, false, now);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets whether conn closes after answering its checked request (RFC 9112 9.3, D09).             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDDecidePersistence(SSFHTTPDConn_t *conn)
+{
+    const SSFHTTPHdrRequest_t *h;
+    uint64_t len = 0;
+    bool is11;
+    bool isBody;
+
+    SSF_REQUIRE(conn != NULL);
+
+    h = &conn->head;
+    is11 = (h->versionMinor >= 1u);
+    conn->requestCount++;
+    /* Bodies are not read yet, so a request that may have one leaves the stream unknown */
+    isBody = (SSFHTTPHdrReqTransferEncoding(conn->rx, h) != SSF_HTTP_HDR_TE_NONE) ||
+             (SSFHTTPHdrReqContentLength(conn->rx, h, &len) == SSF_HTTP_HDR_CL_INVALID) ||
+             (len != 0);
+    conn->isClose = (_ssfhttpd.opts.keepAliveIdle == 0) || isBody ||
+                    SSFHTTPHdrReqFieldHasToken(conn->rx, h, "connection", "close") ||
+                    ((is11 == false) &&
+                     (SSFHTTPHdrReqFieldHasToken(conn->rx, h, "connection", "keep-alive") ==
+                      false)) ||
+                    ((_ssfhttpd.opts.maxRequestsPerConn != 0) &&
+                     (conn->requestCount >= _ssfhttpd.opts.maxRequestsPerConn));
+    conn->isKeepAlive10 = (is11 == false) && (conn->isClose == false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -566,16 +681,17 @@ static void _SSFHTTPDOnHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (h->versionMajor != 1u)
     {
         /* Yes, not supported */
-        _SSFHTTPDRespondPlain(conn, 505u, NULL, now);
+        _SSFHTTPDRespondPlain(conn, 505u, NULL, true, now);
         return;
     }
     /* No, HTTP/1.1 and later need exactly one Host, HTTP/1.0 at most one (RFC 9112 3.2) */
     hostCount = SSFHTTPHdrReqFieldCount(conn->rx, h, "host");
     if ((hostCount > 1u) || ((h->versionMinor >= 1u) && (hostCount == 0)))
     {
-        _SSFHTTPDRespondPlain(conn, 400u, NULL, now);
+        _SSFHTTPDRespondPlain(conn, 400u, NULL, true, now);
         return;
     }
+    _SSFHTTPDDecidePersistence(conn);
     _SSFHTTPDDispatch(conn, now);
 }
 
@@ -615,20 +731,20 @@ static void _SSFHTTPDParseHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         if (conn->rxLen == sizeof(conn->rx))
         {
             /* Yes, 414 if the request line has not ended, else 431 */
-            _SSFHTTPDRespondPlain(conn, (conn->head.lineLen == 0) ? 414u : 431u, NULL, now);
+            _SSFHTTPDRespondPlain(conn, (conn->head.lineLen == 0) ? 414u : 431u, NULL, true, now);
         }
         break;
     case SSF_HTTP_HDR_MALFORMED:
         switch (conn->head.error)
         {
         case SSF_HTTP_HDR_REQ_ERR_TOO_MANY_FIELDS:
-            _SSFHTTPDRespondPlain(conn, 431u, NULL, now);
+            _SSFHTTPDRespondPlain(conn, 431u, NULL, true, now);
             break;
         case SSF_HTTP_HDR_REQ_ERR_TOO_LARGE:
-            _SSFHTTPDRespondPlain(conn, (conn->head.lineLen == 0) ? 414u : 431u, NULL, now);
+            _SSFHTTPDRespondPlain(conn, (conn->head.lineLen == 0) ? 414u : 431u, NULL, true, now);
             break;
         default:
-            _SSFHTTPDRespondPlain(conn, 400u, NULL, now);
+            _SSFHTTPDRespondPlain(conn, 400u, NULL, true, now);
             break;
         }
         break;
@@ -648,13 +764,22 @@ static bool _SSFHTTPDPumpReadHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(conn->rxLen < sizeof(conn->rx));
+    SSF_REQUIRE((conn->state == SSF_HTTPD_CONN_IDLE) || (conn->state == SSF_HTTPD_CONN_READ_HEAD));
 
+    /* Has the connection been idle too long? */
+    if ((conn->state == SSF_HTTPD_CONN_IDLE) && (now >= conn->deadline))
+    {
+        /* Yes, end it gracefully (RFC 9112 9.5) */
+        conn->state = SSF_HTTPD_CONN_SHUTDOWN;
+        conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
+        return true;
+    }
     /* Has the head taken too long? Bytes arriving do not extend it. */
     if (now >= conn->deadline)
     {
         /* Yes, close at once if nothing came, else tell the client */
         if (conn->rxLen == 0) _SSFHTTPDConnClose(conn);
-        else _SSFHTTPDRespondPlain(conn, 408u, NULL, now);
+        else _SSFHTTPDRespondPlain(conn, 408u, NULL, true, now);
         return true;
     }
     res = conn->transport->recv(conn->transport, &conn->rx[conn->rxLen],
@@ -666,6 +791,13 @@ static bool _SSFHTTPDPumpReadHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     }
     if ((res != SSF_NET_IO_SUCCESS) || (got == 0)) return false;
     SSF_ASSERT(got <= (sizeof(conn->rx) - conn->rxLen));
+    /* Is this the first byte of the next request? */
+    if (conn->state == SSF_HTTPD_CONN_IDLE)
+    {
+        /* Yes, its head has headTimeout from now */
+        conn->state = SSF_HTTPD_CONN_READ_HEAD;
+        conn->deadline = now + _ssfhttpd.opts.headTimeout;
+    }
 
     /* Parse only when a line may have ended or the buffer is full */
     hasLF = (memchr(&conn->rx[conn->rxLen], '\n', got) != NULL);
@@ -673,6 +805,35 @@ static bool _SSFHTTPDPumpReadHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     _SSFHTTPDSkipEmptyLines(conn);
     if (hasLF || (conn->rxLen == sizeof(conn->rx))) _SSFHTTPDParseHead(conn, now);
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Drops conn's answered request and starts on the next, which may have arrived already.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDNextRequest(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->head.headLen <= conn->rxLen);
+
+    /* Keep pipelined bytes (RFC 9112 9.3.2) */
+    conn->rxLen -= conn->head.headLen;
+    memmove(conn->rx, &conn->rx[conn->head.headLen], conn->rxLen);
+    conn->isClose = false;
+    conn->isKeepAlive10 = false;
+    conn->isHead = false;
+    _SSFHTTPDSkipEmptyLines(conn);
+    /* Has the next request begun? */
+    if (conn->rxLen == 0)
+    {
+        /* No, wait for it */
+        conn->state = SSF_HTTPD_CONN_IDLE;
+        conn->deadline = now + _ssfhttpd.opts.keepAliveIdle;
+        return;
+    }
+    /* Yes */
+    conn->state = SSF_HTTPD_CONN_READ_HEAD;
+    conn->deadline = now + _ssfhttpd.opts.headTimeout;
+    _SSFHTTPDParseHead(conn, now);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -693,7 +854,13 @@ static bool _SSFHTTPDPumpSend(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         SSF_ASSERT(sent <= (conn->txLen - conn->txOff));
         conn->txOff += sent;
         conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
-        if (conn->txOff == conn->txLen) conn->state = SSF_HTTPD_CONN_SHUTDOWN;
+        /* Is the response sent? */
+        if (conn->txOff == conn->txLen)
+        {
+            /* Yes, end the connection or begin the next request */
+            if (conn->isClose) conn->state = SSF_HTTPD_CONN_SHUTDOWN;
+            else _SSFHTTPDNextRequest(conn, now);
+        }
         return true;
     }
     /* Did the client go away or stop taking bytes for too long? */
@@ -724,9 +891,39 @@ static bool _SSFHTTPDPumpShutdown(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         /* Yes, try again later */
         return false;
     }
-    /* No, done or failed */
+    /* No, did it end? */
+    if (res == SSF_NET_IO_SUCCESS)
+    {
+        /* Yes, read until the client closes so it sees all of the response (RFC 9112 9.6) */
+        conn->state = SSF_HTTPD_CONN_LINGER;
+        conn->deadline = now + SSF_HTTPD_CONFIG_LINGER_TICKS;
+        return true;
+    }
+    /* No, it failed */
     _SSFHTTPDConnClose(conn);
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Discards what the client still sends until it closes or the linger ends; true if progress.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDPumpLinger(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+{
+    SSFNetIOResult_t res;
+    size_t got = 0;
+
+    SSF_REQUIRE(conn != NULL);
+
+    res = conn->transport->recv(conn->transport, conn->rx, sizeof(conn->rx), &got);
+    if ((res == SSF_NET_IO_SUCCESS) && (got > 0)) return true;
+    /* Did the client close, or the linger end? */
+    if ((res == SSF_NET_IO_CLOSED) || (res == SSF_NET_IO_ERROR) || (now >= conn->deadline))
+    {
+        /* Yes */
+        _SSFHTTPDConnClose(conn);
+        return true;
+    }
+    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -781,6 +978,7 @@ bool SSFHTTPDStart(const SSFHTTPDOpts_t *opts)
         _ssfhttpd.conns[i].req.magic = SSF_HTTPD_REQ_MAGIC;
         _ssfhttpd.conns[i].req.conn = &_ssfhttpd.conns[i];
     }
+    _ssfhttpd.spare = _ssfhttpd.opts.children[SSF_HTTPD_CONFIG_MAX_CONNS];
     _ssfhttpd.isRunning = true;
     return true;
 }
@@ -830,6 +1028,7 @@ bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt)
         case SSF_HTTPD_CONN_FREE:
             isProgress = false;
             break;
+        case SSF_HTTPD_CONN_IDLE:
         case SSF_HTTPD_CONN_READ_HEAD:
             isProgress = _SSFHTTPDPumpReadHead(conn, now);
             break;
@@ -838,6 +1037,9 @@ bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt)
             break;
         case SSF_HTTPD_CONN_SHUTDOWN:
             isProgress = _SSFHTTPDPumpShutdown(conn, now);
+            break;
+        case SSF_HTTPD_CONN_LINGER:
+            isProgress = _SSFHTTPDPumpLinger(conn, now);
             break;
         case SSF_HTTPD_CONN_HANDLER:                /* Only while Task calls a handler */
         default:
@@ -924,6 +1126,104 @@ static SSFHTTPDConn_t *_SSFHTTPDReqConn(const SSFHTTPDReq_t *req)
     }
     SSF_ERROR();
     return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if str is a field value: ' '..'~' and HTAB, no space or tab at either end.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsFieldValue(SSFCStrIn_t str)
+{
+    size_t len;
+    size_t i;
+
+    SSF_REQUIRE(str != NULL);
+
+    len = strlen(str);
+    if ((len > 0) && ((str[0] == ' ') || (str[0] == '\t') || (str[len - 1u] == ' ') ||
+                      (str[len - 1u] == '\t'))) return false;
+    for (i = 0; i < len; i++)
+    {
+        if (((str[i] < ' ') || (str[i] > '~')) && (str[i] != '\t')) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if nameStr is a field the server writes itself.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsServerField(SSFCStrIn_t nameStr)
+{
+    static const char *const names[] = { "content-length", "transfer-encoding", "connection",
+                                         "keep-alive", "date", "server", "content-type" };
+    uint32_t i;
+
+    SSF_REQUIRE(nameStr != NULL);
+
+    for (i = 0; i < (sizeof(names) / sizeof(names[0])); i++)
+    { if (SSFMatchStrI(nameStr, names[i])) return true; }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends a whole response with a copied body; false, with nothing sent, if it does not fit.      */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
+                     const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
+                     const uint8_t *bodyOpt, size_t bodyLen)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConn(req);
+    size_t *len = &conn->txLen;
+    char lenStr[24];
+    bool isNoLength = (status == 204u) || (status == 304u);
+    uint16_t i;
+
+    SSF_REQUIRE((status >= 200u) && (status <= 599u));
+    SSF_REQUIRE((isNoLength == false) || (bodyLen == 0));
+    SSF_REQUIRE((bodyOpt != NULL) || (bodyLen == 0));
+    SSF_REQUIRE((fieldsOpt != NULL) || (fieldCount == 0));
+    SSF_REQUIRE((contentTypeOpt == NULL) ||
+                ((contentTypeOpt[0] != 0) && _SSFHTTPDIsFieldValue(contentTypeOpt)));
+    for (i = 0; i < fieldCount; i++)
+    {
+        SSF_REQUIRE(fieldsOpt[i].name != NULL);
+        SSF_REQUIRE(fieldsOpt[i].value != NULL);
+        SSF_REQUIRE(_SSFHTTPDIsToken(fieldsOpt[i].name));
+        SSF_REQUIRE(_SSFHTTPDIsServerField(fieldsOpt[i].name) == false);
+        SSF_REQUIRE(_SSFHTTPDIsFieldValue(fieldsOpt[i].value));
+    }
+
+    /* Head: status line, Date, Server, Connection, Content-Type, app fields, Content-Length */
+    if (_SSFHTTPDHeadBegin(conn, status) == false) goto fail;
+    if ((contentTypeOpt != NULL) &&
+        (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Content-Type",
+                               contentTypeOpt) == false)) goto fail;
+    for (i = 0; i < fieldCount; i++)
+    {
+        if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, fieldsOpt[i].name,
+                                  fieldsOpt[i].value) == false) goto fail;
+    }
+    /* Does the status allow a Content-Length (RFC 9110 8.6)? */
+    if (isNoLength == false)
+    {
+        /* Yes, the body's length, even for HEAD (RFC 9110 9.3.2) */
+        SSF_ASSERT(SSFDecUIntToStr((uint64_t)bodyLen, lenStr, sizeof(lenStr)) > 0);
+        if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Content-Length", lenStr) ==
+            false) goto fail;
+    }
+    if (SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), len) == false) goto fail;
+
+    /* Body, unless the request is HEAD */
+    if (conn->isHead == false)
+    {
+        if (bodyLen > (sizeof(conn->tx) - *len)) goto fail;
+        if (bodyLen > 0) memcpy(&conn->tx[*len], bodyOpt, bodyLen);
+        *len += bodyLen;
+    }
+    _SSFHTTPDSendStart(conn, SSFPortGetTick64());
+    return true;
+fail:
+    *len = 0;
+    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */

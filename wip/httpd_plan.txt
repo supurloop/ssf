@@ -41,7 +41,13 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              after routing. OPTIONS on a routed path: automatic 204 + Allow. TRACE is 501 unless
              routed. Absolute-form authority is not checked (M13). TX_BUF_SIZE minimum 512
              (405 with a 128-char Allow). Handlers that do not respond get 500 until M05.
-             Next: M05.
+             M05 committed (spot check, ASan, 26 mutations; MAX_CONNS 1/2, TX 512 + RX 256,
+             LINGER 100 builds pass). Changes from the plan: Date comes from an opts callback
+             unixNowFnOpt (SSFRTCGetUnixNow fits) because SSFRTCGetUnixNow asserts unless the
+             app ran SSFRTCInit; eviction (D08) uses a spare child, children[MAX_CONNS + 1],
+             accepted into first so an idle connection is closed only when one is really
+             waiting. A request that may have a body is answered then closed until M06.
+             Next: M06.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

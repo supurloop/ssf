@@ -7,11 +7,11 @@ A non-blocking HTTP/1.1 origin server (RFC 9110, RFC 9112) for web services that
 `SSF_HTTPD_CONFIG_MAX_LISTENERS` [ssfnet listeners](../../_net/README.md#ssfnet-listener-interface)
 and serves up to `SSF_HTTPD_CONFIG_MAX_CONNS` connections from fixed buffers, with no heap use.
 
-This module is being built in steps. This page describes what exists now: starting and stopping
-the server, accepting connections, receiving and checking request heads, and routing them to
-handlers, which can read the request. Handlers cannot respond yet, so every request a handler
-takes is answered 500 (see [Routing](#routing)), and every connection closes after one response.
-Responses, keep-alive and request bodies come next.
+This module is being built in steps. This page describes what exists now: accepting
+connections, checking request heads, routing them to handlers that read the request and
+answer with [`SSFHTTPDRespond`](#ssfhttpdrespond), and keeping connections alive. Request bodies
+are not read yet: a request that has one is answered and its connection closed. Bodies,
+streamed responses, authentication, CORS, SSE and static content come next.
 
 <!-- doccheck: include ssfhttpd.h ssfnetsock.h -->
 
@@ -50,13 +50,34 @@ Responses, keep-alive and request bodies come next.
   2.2). The head is parsed with [`SSFHTTPHdrParseRequest`](ssfhttphdr.md#ssfhttphdrparserequest)
   when a line may have ended. A head that breaks a rule is answered with an error, below, and
   the connection is closed.
-- **Closing:** after its last response a connection sends everything, ends its stream with
-  `shutdown()`, then is closed. A client that closes or fails is closed at once.
+- **Keep-alive** (RFC 9112 9.3): a connection serves requests one at a time, each answered
+  in order. Bytes of later requests that arrive early (pipelining) are kept and parsed next.
+  After a response the connection closes if any of these hold, and the response says
+  `Connection: close`:
+  - `keepAliveIdle` is 0, or `maxRequestsPerConn` requests have been served;
+  - the request said `Connection: close`, or is HTTP/1.0 without `Connection: keep-alive`
+    (one with it is answered `Connection: keep-alive`);
+  - the request may have a body (`Content-Length` not 0, or `Transfer-Encoding`), which is not
+    read yet;
+  - the server answered an error that leaves the stream unknown (400 for the head, 408, 414,
+    431, 505) or a handler did not respond (500).
+
+  A kept connection with no request begun for `keepAliveIdle` is closed.
+- **Closing:** a closing connection sends everything, ends its stream with `shutdown()`, then
+  lingers: it reads and discards until the client closes or `SSF_HTTPD_CONFIG_LINGER_TICKS`
+  pass, so request bytes it never read cannot reset the response (RFC 9112 9.6). A client that
+  closes or fails is closed at once.
+- **Eviction** (D08): when every slot is busy and at least one connection is only kept alive,
+  the server accepts into the spare child. If a connection was waiting, the connection idle
+  longest is closed at once and its slot takes the newcomer; its child becomes the spare. A
+  kept connection is never closed unless a new one is really waiting.
+- **Date:** responses carry `Date` only when `unixNowFnOpt` gives the time (RFC 9110 6.6.1);
+  `SSFRTCGetUnixNow` fits it.
 - **Routes** pair a method and an [`SSFMatchPath`](../_codec/ssfmatch.md) pattern with a
   handler and say how a request body reaches it (`SSFHTTPDBodyMode_t`); see
   [Routing](#routing).
 - **Views:** the request [accessors](#functions) point into the connection's receive buffer;
-  they are valid only while the handler runs.
+  they are valid only while the handler runs and before it responds.
 
 <a id="routing"></a>
 
@@ -85,15 +106,17 @@ A checked request is answered by the first rule that applies:
   if a `GET` route matched, then `OPTIONS`, each once. [`Start`](#ssfhttpdstart) checks that the
   list of every route's method fits in `SSF_HTTPD_ALLOW_MAX_LEN` (128) characters.
 - `TRACE` is not standard here, so it gets 501 unless a route names it.
-- A handler must start a response before it returns (D04). Until responses are added, every
-  handler's request is answered 500 Internal Server Error.
+- A handler must start a response before it returns (D04); one that does not is answered
+  500 Internal Server Error and the connection closes.
 
 <a id="errors"></a>
 
 ## [↑](#ssfhttpd--http11-server) Errors and Timeouts
 
-Errors the server answers itself carry `Connection: close`, `Server` if set, a
-`text/plain; charset=utf-8` body of the reason phrase and LF, and close the connection.
+Answers the server makes itself carry `Date` and `Server` if set and a `text/plain;
+charset=utf-8` body of the reason phrase and LF (none for 204). Those that leave the stream
+unknown (400 for the head, 408, 414, 431, 505, 500) say `Connection: close` and close; the
+routing answers (400 for the target, 404, 405, 501, 204) keep the connection like any response.
 
 | Status | When |
 |--------|------|
@@ -107,8 +130,10 @@ Errors the server answers itself carry `Connection: close`, `Server` if set, a
 
 | Timeout | Starts | Ends the connection when |
 |---------|--------|--------------------------|
-| `headTimeout` | When the connection is accepted. Bytes arriving do not restart it. | It passes before the head is complete: closed at once if nothing arrived, else 408 |
+| `headTimeout` | When the connection is accepted, or a kept connection gets the next request's first byte. Bytes arriving do not restart it. | It passes before the head is complete: closed at once if nothing arrived, else 408 |
 | `sendIdleTimeout` | When a response starts, and again whenever the client takes a byte | It passes while the client takes nothing, or while `shutdown()` has not finished |
+| `keepAliveIdle` | When a kept connection's response is sent | It passes before the next request's first byte: closed gracefully, nothing sent |
+| `SSF_HTTPD_CONFIG_LINGER_TICKS` | When a closing connection's stream has ended | It passes before the client closes |
 
 <a id="configuration"></a>
 
@@ -123,6 +148,7 @@ Options are in [`ssfhttpd_opt.h`](../../_opt/ssfhttpd_opt.h).
 | `SSF_HTTPD_CONFIG_RX_BUF_SIZE` | `2048` | Receive buffer per connection, 256..65535: holds the largest request head plus a buffered body |
 | `SSF_HTTPD_CONFIG_TX_BUF_SIZE` | `1024` | Send buffer per connection, 512..65535: holds a response head plus a copied body. 512 fits the largest response the server makes itself. |
 | `SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS` | `4` | Most `{name}` parameters in one route pattern, 1..16 |
+| `SSF_HTTPD_CONFIG_LINGER_TICKS` | `SSF_TICKS_PER_SEC * 2` | Most ticks a closing connection reads after its stream ended, for the client to close first; at least 1 |
 | `SSF_HTTPD_CONFIG_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Most ticks between [`Task`](#ssfhttpdtask) calls while running, at least 1 |
 
 <a id="resources"></a>
@@ -148,6 +174,7 @@ copied options, where 600 is mostly the parsed head (`SSF_HTTP_CONFIG_MAX_FIELDS
 | [`bool SSFHTTPDStart(opts)`](#ssfhttpdstart) | Start listening |
 | [`void SSFHTTPDStop()`](#ssfhttpdstop) | Close every connection and listener |
 | [`bool SSFHTTPDTask(nextTimeoutInOutOpt)`](#ssfhttpdtask) | Run the server |
+| [`bool SSFHTTPDRespond(req, status, contentTypeOpt, fieldsOpt, fieldCount, bodyOpt, bodyLen)`](#ssfhttpdrespond) | Send a whole response |
 | [`uint8_t SSFHTTPDConnCount()`](#ssfhttpdconncount) | Open connections |
 | [`SSFCStrIn_t SSFHTTPDGetMethod(req)`](#ssfhttpdgetmethod) | Request method |
 | [`void SSFHTTPDGetPath(req, pathOut, pathLenOut)`](#ssfhttpdgetpath) | Raw path |
@@ -170,6 +197,7 @@ copied options, where 600 is mostly the parsed head (`SSF_HTTP_CONFIG_MAX_FIELDS
 | `SSF_HTTPD_ALLOW_MAX_LEN` | Constant | `128` — longest `Allow` list of every route method |
 | `SSFHTTPDOpts_t` | Struct | Server options; see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDRoute_t` | Struct | One route; see [`Start`](#ssfhttpdstart) |
+| `SSFHTTPDUnixNowFn_t` | Callback | `bool (*)(SSFPortTick_t *unixSysOutOpt)`: the Unix time in ticks; `false` if the clock is not set |
 | `SSFHTTPDBodyMode_t` | Enum | `SSF_HTTPD_BODY_NONE`, `_BUFFERED`, `_STREAMED` |
 | `SSFHTTPDReq_t` | Opaque struct | A request, as handlers receive it |
 | `SSFHTTPDHandlerFn_t` | Callback | `void (*)(void *ctx, SSFHTTPDReq_t *req)`: handles a request; must start a response before it returns |
@@ -225,15 +253,16 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `locals[]` | Address of each listener; IP 0.0.0.0 for every local address, port 0 to let the stack choose (see [`GetLocal`](#ssfhttpdgetlocal)) |
 | `listenerCount` | 1..`SSF_HTTPD_CONFIG_MAX_LISTENERS` |
 | `backlog` | Pending connections each listener holds; 0 for the stack's default |
-| `children[]` | `SSF_HTTPD_CONFIG_MAX_CONNS` idle transports, non-`NULL`, distinct, of the listeners' kind (a TCP `SSFNetSock_t` for an `SSFNetSockListener_t`) |
+| `children[]` | `SSF_HTTPD_CONFIG_MAX_CONNS + 1` idle transports, non-`NULL`, distinct, of the listeners' kind (a TCP `SSFNetSock_t` for an `SSFNetSockListener_t`). The extra one is the spare used for [eviction](#design). |
 | `routesOpt`, `routeCount` | The routes; `routesOpt` may be `NULL` only if `routeCount` is 0 |
 | `fallbackFnOpt`, `fallbackCtxOpt` | Handler for requests no route matches; `NULL` to answer 404 or 405 |
+| `unixNowFnOpt` | Gives the Unix time in ticks, `false` if the clock is not set; `NULL` for no `Date` field. [`SSFRTCGetUnixNow`](../_time/ssfrtc.md) fits. |
 | `serverNameOpt` | `Server` field value: 1..`SSF_HTTPD_SERVER_NAME_MAX_LEN` (64) characters `' '`..`'~'`, not starting or ending with a space; `NULL` for none |
 | `headTimeout` | `> 0`. Ticks from a connection's acceptance to a complete request head (see [Errors and Timeouts](#errors)) |
 | `bodyIdleTimeout` | `> 0`. Most ticks between request body bytes |
 | `sendIdleTimeout` | `> 0`. Most ticks the client may take no response bytes, or the stream may take to end |
-| `keepAliveIdle` | Ticks an idle connection is kept; 0 to close after each response |
-| `maxRequestsPerConn` | Requests a connection serves before it closes; 0 for no limit |
+| `keepAliveIdle` | Ticks a connection is kept waiting for its next request; 0 to close after each response |
+| `maxRequestsPerConn` | Requests a connection serves; the last says `Connection: close`. 0 for no limit. |
 
 | `SSFHTTPDRoute_t` field | Description |
 |-------|-------------|
@@ -254,12 +283,12 @@ listening. Starting a server that is running is a contract violation.
 <!-- doccheck: body -->
 ```c
 static SSFNetSockListener_t listener;
-static SSFNetSock_t socks[SSF_HTTPD_CONFIG_MAX_CONNS];
+static SSFNetSock_t socks[SSF_HTTPD_CONFIG_MAX_CONNS + 1u];
 static SSFHTTPDOpts_t opts;
 uint32_t i;
 
 SSFNetSockListenerInit(&listener);
-for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
+for (i = 0; i < (SSF_HTTPD_CONFIG_MAX_CONNS + 1u); i++)
 {
     SSFNetSockInit(&socks[i], SSF_NETSOCK_TYPE_TCP);
     opts.children[i] = &socks[i].transport;
@@ -369,6 +398,56 @@ The server must be running.
 |-----------|-----------|------|-------------|
 | `index` | in | `uint8_t` | Listener index, `< listenerCount` |
 | `localOut` | out | `SSFNetAddr_t *` | The address. Non-`NULL`. |
+
+---
+
+<a id="ssfhttpdrespond"></a>
+
+### [↑](#functions) [`bool SSFHTTPDRespond()`](#functions)
+
+```c
+bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
+                     const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
+                     const uint8_t *bodyOpt, size_t bodyLen);
+```
+
+Builds a whole response in the connection's send buffer, copying the body, and starts sending
+it after the handler returns. The head is the status line with the standard reason phrase,
+`Date`, `Server`, `Connection` as [keep-alive](#design) needs, `Content-Type`, the app's
+fields in order, then `Content-Length` (none for 204 and 304). A HEAD request gets the same
+head, with the body's length, and no body. Call it once, from the handler; the request
+accessors are refused after it.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `SSFHTTPDReq_t *` | The handler's request, not yet answered. Non-`NULL`. |
+| `status` | in | `uint16_t` | 200..599 |
+| `contentTypeOpt` | in | `SSFCStrIn_t` | `Content-Type` value, such as `"application/json"`; `NULL` for none |
+| `fieldsOpt` | in | `const SSFHTTPHdrField_t *` | More fields: each name a token and not one the server writes (`Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Date`, `Server`, `Content-Type`, case ignored); each value `' '`..`'~'` and tabs, no space or tab at either end, may be `""`. May be `NULL` if `fieldCount` is 0. |
+| `fieldCount` | in | `uint16_t` | Fields in `fieldsOpt` |
+| `bodyOpt` | in | `const uint8_t *` | Body, copied. May be `NULL` if `bodyLen` is 0. |
+| `bodyLen` | in | `size_t` | Body length; 0 for 204 and 304 |
+
+**Returns:** `true` if the response is queued; `false`, with nothing queued, if the head and
+body do not fit `SSF_HTTPD_CONFIG_TX_BUF_SIZE`. The handler may then respond again; if it
+returns without a response the request is answered 500.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+/* A handler for { "GET", "/api/led/{id}", ... } */
+SSFHTTPDReq_t *req = NULL;     /* the handler's req */
+static const SSFHTTPHdrField_t noStore[] = { { "Cache-Control", "no-store" } };
+static const char json[] = "{\"on\":true}";
+
+if ((req != NULL) &&
+    (SSFHTTPDRespond(req, 200u, "application/json", noStore, 1u, (const uint8_t *)json,
+                     sizeof(json) - 1u) == false))
+{
+    /* did not fit: respond with an error, or return and the request gets 500 */
+}
+```
 
 ---
 

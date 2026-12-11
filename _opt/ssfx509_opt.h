@@ -33,7 +33,8 @@ extern "C" {
 #define SSF_X509_CONFIG_MAX_SAN_ENTRIES      (8u)
 #endif
 
-/* Minimum RSA modulus size in bits for any RSA key used to verify a signature, >= 1024 */
+/* Minimum RSA modulus size in bits for any RSA key used to verify a signature, >= 1024 and   */
+/* >= SSF_RSA_CONFIG_VERIFY_MIN_BITS (ssfrsa_opt.h), below which RSA verify refuses any key    */
 #ifndef SSF_X509_CONFIG_RSA_MIN_BITS
 #define SSF_X509_CONFIG_RSA_MIN_BITS         (2048u)
 #endif

@@ -4051,6 +4051,37 @@ void SSFRSAUnitTest(void)
     }
 #endif /* SSF_CONFIG_BN_UNIT_TEST && SSF_RSA_CONFIG_ENABLE_2048 && KEYGEN */
 
+#if SSF_RSA_CONFIG_ENABLE_2048 == 1
+    /* === Verify key floor: a short modulus or an exponent of 1 never verifies, e = 3 does === */
+    {
+        #include "ssfrsa_ut_floor.h"
+#if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
+        SSF_ASSERT(SSFRSAVerifyPKCS1(_utFloorPub2048E3, sizeof(_utFloorPub2048E3),
+                                     SSF_RSA_HASH_SHA256, _utFloorHash, sizeof(_utFloorHash),
+                                     _utFloorSigP1_2048E3, sizeof(_utFloorSigP1_2048E3)));
+        SSF_ASSERT(SSFRSAVerifyPKCS1(_utFloorPub1024, sizeof(_utFloorPub1024),
+                                     SSF_RSA_HASH_SHA256, _utFloorHash, sizeof(_utFloorHash),
+                                     _utFloorSigP1_1024, sizeof(_utFloorSigP1_1024)) ==
+                   (SSF_RSA_CONFIG_VERIFY_MIN_BITS <= 1024u));
+        SSF_ASSERT(SSFRSAVerifyPKCS1(_utFloorPubE1, sizeof(_utFloorPubE1), SSF_RSA_HASH_SHA256,
+                                     _utFloorHash, sizeof(_utFloorHash), _utFloorSigP1_E1,
+                                     sizeof(_utFloorSigP1_E1)) == false);
+#endif /* SSF_RSA_CONFIG_ENABLE_PKCS1_V15 */
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+        SSF_ASSERT(SSFRSAVerifyPSS(_utFloorPub2048E3, sizeof(_utFloorPub2048E3),
+                                   SSF_RSA_HASH_SHA256, _utFloorHash, sizeof(_utFloorHash), 32u,
+                                   _utFloorSigPss2048E3, sizeof(_utFloorSigPss2048E3)));
+        SSF_ASSERT(SSFRSAVerifyPSS(_utFloorPub1024, sizeof(_utFloorPub1024), SSF_RSA_HASH_SHA256,
+                                   _utFloorHash, sizeof(_utFloorHash), 32u, _utFloorSigPss1024,
+                                   sizeof(_utFloorSigPss1024)) ==
+                   (SSF_RSA_CONFIG_VERIFY_MIN_BITS <= 1024u));
+        SSF_ASSERT(SSFRSAVerifyPSS(_utFloorPubE1, sizeof(_utFloorPubE1), SSF_RSA_HASH_SHA256,
+                                   _utFloorHash, sizeof(_utFloorHash), 32u, _utFloorSigPssE1,
+                                   sizeof(_utFloorSigPssE1)) == false);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS */
+    }
+#endif /* SSF_RSA_CONFIG_ENABLE_2048 */
+
     /* === Wycheproof RSA PKCS#1 v1.5 and PSS verify vectors (counts mismatches, no abort) === */
     {
         #include "wycheproof_rsa.h"

@@ -49,6 +49,7 @@
 #define _UT_HTTPC_CLIENT_KEY _utClientEd25519Key
 #endif
 #include "ssftlsc_ut_rfc8448.h"
+#include "ssftlsc_ut_r8flight.h"
 #endif
 
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
@@ -1887,15 +1888,20 @@ static void _SSFHTTPCUTTls(void)
 
 /* The trace's ClientHello offers X25519, a group with no ClientHello1 share when PQ-only */
 #if (SSF_CONFIG_TLSC_UNIT_TEST == 1) && (SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED == 1) && \
-    (SSF_TLSC_CONFIG_PQ_ONLY != 1u)
-    /* RFC 8448 3 replayed: handshake (U37), close_notify vs close, reuse (M07), resend (M08) */
-    for (i = 0; (i < 4u) && SSF_TLSC_UT_RECORD_FITS(sizeof(_utR8FlightRecord)) &&
+    (SSF_TLSC_CONFIG_PQ_ONLY != 1u) && SSF_TLSC_UT_R8_FLIGHT
+    /* RFC 8448 3 replayed, its flight re-signed (ssftlsc_ut_r8flight.h): handshake (U37),      */
+    /* close_notify vs close, reuse (M07), resend (M08)                                        */
+    for (i = 0; (i < 4u) && SSF_TLSC_UT_RECORD_FITS(SSF_TLSC_UT_R8_FLIGHT_RECORD_LEN) &&
                 (SSF_HTTPC_CONFIG_MAX_HOST_SIZE > 6u); i++)
     {
         static const char respHead[] = "HTTP/1.1 200 OK\r\n\r\nok";
         static const char respKept[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
         SSFTLSRecordState_t cst;
         static const uint8_t closeNotify[] = { 1u, 0u };
+        static uint8_t flightRec[SSF_TLSC_UT_R8_FLIGHT_RECORD_LEN];
+        static uint8_t cAp[32];                    /* The client's application traffic secret */
+        static uint8_t sAp[32];                    /* The server's, both set by the handshake */
+        const size_t flightRecLen = _UTR8FlightRecord(flightRec, sizeof(flightRec));
         size_t chRecLen = 5u + sizeof(_utR8ClientHello);
         SSFTLSRecordState_t st;
         uint8_t key16[16];
@@ -1925,15 +1931,17 @@ static void _SSFHTTPCUTTls(void)
         SSF_ASSERT(memcmp(&_utMock[0].out[5], _utR8ClientHello, sizeof(_utR8ClientHello)) == 0);
         SSF_ASSERT(_utMock[0].out[chRecLen] == SSF_TLS_CT_CHANGE_CIPHER);
         _SSFHTTPCUTMockIn(0, _utR8ShRecord, sizeof(_utR8ShRecord));
-        _SSFHTTPCUTMockIn(0, _utR8FlightRecord, sizeof(_utR8FlightRecord));
+        _SSFHTTPCUTMockIn(0, flightRec, flightRecLen);
         for (k = 0; (k < 50u) && (rec.len == 0u); k++) _SSFHTTPCUTPump();
         SSF_ASSERT((strcmp(rec.log, "C") == 0) && (rec.reason == SSF_HTTPC_REASON_NONE));
         SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_SENDING);
         SSF_ASSERT(_utMock[0].outLen == (chRecLen + 6u + sizeof(_utR8ClientFinRecord)));
-        SSF_ASSERT(memcmp(&_utMock[0].out[chRecLen + 6u], _utR8ClientFinRecord,
-                          sizeof(_utR8ClientFinRecord)) == 0);
+        _UTR8CheckClientFinished(&_utMock[0].out[chRecLen + 6u], sizeof(_utR8ClientFinRecord));
+        /* The flight is not the trace's, so neither are the application secrets: the session's */
+        memcpy(cAp, conn->tls->clientAppTrafficSecret, sizeof(cAp));
+        memcpy(sAp, conn->tls->serverAppTrafficSecret, sizeof(sAp));
 
-        /* The request goes out as one application_data record under the RFC's client keys */
+        /* The request goes out as one application_data record under the client's app keys */
         _SSFHTTPCUTPump();
         SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_RECV_HEAD);
         at = chRecLen + 6u + sizeof(_utR8ClientFinRecord);
@@ -1941,7 +1949,7 @@ static void _SSFHTTPCUTTls(void)
                    (_utMock[0].out[at] == SSF_TLS_CT_APPLICATION));
         recLen = ((size_t)_utMock[0].out[at + 3u] << 8) | _utMock[0].out[at + 4u];
         SSF_ASSERT(_utMock[0].outLen == (at + 5u + recLen));
-        SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, _utR8CApTraffic, sizeof(_utR8CApTraffic),
+        SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, cAp, sizeof(cAp),
                                 key16, sizeof(key16), iv, sizeof(iv));
         memset(&st, 0, sizeof(st));
         SSFTLSRecordStateInit(&st, SSF_TLS_CS_AES_128_GCM_SHA256, key16, sizeof(key16), iv,
@@ -1953,8 +1961,8 @@ static void _SSFHTTPCUTTls(void)
         SSF_ASSERT(memcmp(pt, "GET / HTTP/1.1\r\nHost: server\r\n"
                               "Accept-Encoding: identity\r\n\r\n", ptLen) == 0);
 
-        /* A response under the RFC's server keys reaches headFn and bodyInFn, then ends or drops */
-        SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, _utR8SApTraffic, sizeof(_utR8SApTraffic),
+        /* A response under the server's app keys reaches headFn and bodyInFn, ends or drops */
+        SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, sAp, sizeof(sAp),
                                 key16, sizeof(key16), iv, sizeof(iv));
         memset(&st, 0, sizeof(st));
         SSFTLSRecordStateInit(&st, SSF_TLS_CS_AES_128_GCM_SHA256, key16, sizeof(key16), iv,
@@ -2011,7 +2019,7 @@ static void _SSFHTTPCUTTls(void)
             SSF_ASSERT((conn->state == SSF_HTTPC_STATE_CONNECTING) &&
                        (_utMock[0].closeCount == 1u) && (_utMock[0].openCount == 2u));
 
-            /* A new handshake (the RFC's again), then the request sent once more */
+            /* A new handshake (the same again), then the request sent once more */
             _utMock[0].isInClosed = false;
             _utMock[0].inLen = 0;
             _utMock[0].inPos = 0;
@@ -2021,7 +2029,7 @@ static void _SSFHTTPCUTTls(void)
             SSF_ASSERT(memcmp(&_utMock[0].out[at3 + 5u], _utR8ClientHello,
                               sizeof(_utR8ClientHello)) == 0);
             _SSFHTTPCUTMockIn(0, _utR8ShRecord, sizeof(_utR8ShRecord));
-            _SSFHTTPCUTMockIn(0, _utR8FlightRecord, sizeof(_utR8FlightRecord));
+            _SSFHTTPCUTMockIn(0, flightRec, flightRecLen);
             _SSFHTTPCUTPumpUntil(&rec, 'C');
             for (k = 0; (k < 5u) && (conn->state != SSF_HTTPC_STATE_RECV_HEAD); k++)
             {
@@ -2030,8 +2038,8 @@ static void _SSFHTTPCUTTls(void)
             at3 += chRecLen + 6u + sizeof(_utR8ClientFinRecord);
             recLen3 = ((size_t)_utMock[0].out[at3 + 3u] << 8) | _utMock[0].out[at3 + 4u];
             recLen3x = recLen3;
-            SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, _utR8CApTraffic,
-                                    sizeof(_utR8CApTraffic), key16, sizeof(key16), iv,
+            SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, cAp,
+                                    sizeof(cAp), key16, sizeof(key16), iv,
                                     sizeof(iv));
             memset(&cst, 0, sizeof(cst));
             SSFTLSRecordStateInit(&cst, SSF_TLS_CS_AES_128_GCM_SHA256, key16, sizeof(key16), iv,
@@ -2044,8 +2052,8 @@ static void _SSFHTTPCUTTls(void)
 
             /* The response, under the new session's first server keys */
             SSFTLSRecordStateDeInit(&st);
-            SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, _utR8SApTraffic,
-                                    sizeof(_utR8SApTraffic), key16, sizeof(key16), iv,
+            SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, sAp,
+                                    sizeof(sAp), key16, sizeof(key16), iv,
                                     sizeof(iv));
             memset(&st, 0, sizeof(st));
             SSFTLSRecordStateInit(&st, SSF_TLS_CS_AES_128_GCM_SHA256, key16, sizeof(key16), iv,
@@ -2065,8 +2073,8 @@ static void _SSFHTTPCUTTls(void)
             _SSFHTTPCUTDrain();
             SSF_ASSERT((strcmp(rec.log, "XCHDX") == 0) && (conn->magic == 0u));
             SSF_ASSERT(_utMock[0].outLen > at2);
-            SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, _utR8CApTraffic,
-                                    sizeof(_utR8CApTraffic), key16, sizeof(key16), iv,
+            SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, cAp,
+                                    sizeof(cAp), key16, sizeof(key16), iv,
                                     sizeof(iv));
             memset(&cst, 0, sizeof(cst));
             SSFTLSRecordStateInit(&cst, SSF_TLS_CS_AES_128_GCM_SHA256, key16, sizeof(key16), iv,
@@ -2101,8 +2109,8 @@ static void _SSFHTTPCUTTls(void)
             SSF_ASSERT((conn->state == SSF_HTTPC_STATE_RECV_HEAD) && (_utMock[0].openCount == 1u));
             recLen2 = ((size_t)_utMock[0].out[at2 + 3u] << 8) | _utMock[0].out[at2 + 4u];
             SSF_ASSERT(_utMock[0].outLen == (at2 + 5u + recLen2));
-            SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, _utR8CApTraffic,
-                                    sizeof(_utR8CApTraffic), key16, sizeof(key16), iv,
+            SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, cAp,
+                                    sizeof(cAp), key16, sizeof(key16), iv,
                                     sizeof(iv));
             memset(&cst, 0, sizeof(cst));
             SSFTLSRecordStateInit(&cst, SSF_TLS_CS_AES_128_GCM_SHA256, key16, sizeof(key16), iv,

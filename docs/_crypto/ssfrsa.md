@@ -38,10 +38,11 @@ RSA signatures (RSASSA-PSS and PKCS#1 v1.5, RFC 8017) and key generation (FIPS 1
   PEM ([`ssfpkey`](../_codec/ssfpkey.md) unwraps those). Pass the exact DER length: trailing
   bytes are refused.
 - **Untrusted keys are safe to pass:** malformed or hostile DER makes every function return
-  `false`, never trap. Verify checks structure and `e < 2^256` only; size and exponent policy
-  (an enabled size, odd `e >= 65537`) is in [`SSFRSAPubKeyIsValid()`](#ssfrsapubkeyisvalid).
-  Check keys yourself before calling verify directly ([`ssfx509`](../_codec/ssfx509.md#ssfx509verifysignature)
-  applies its own rule).
+  `false`, never trap. Verify refuses a modulus below
+  [`SSF_RSA_CONFIG_VERIFY_MIN_BITS`](#configuration) (default 2048) and an even `e` or one
+  below 3, and checks `e < 2^256`. The stricter policy (an enabled size, odd `e >= 65537`) is
+  in [`SSFRSAPubKeyIsValid()`](#ssfrsapubkeyisvalid); [`ssfx509`](../_codec/ssfx509.md#ssfx509verifysignature)
+  applies its own rule.
 - Key generation always uses `e = 65537`.
 - **Hash size:** `hashLen` must match the `SSFRSAHash_t` selector (traps otherwise). Key size is
   not cross-checked; SP 800-57 pairs SHA-256 with RSA-2048, SHA-256/384 with RSA-3072, and any
@@ -82,6 +83,7 @@ Options are in [`ssfrsa_opt.h`](../../_opt/ssfrsa_opt.h).
 | `SSF_RSA_CONFIG_ENABLE_PKCS1_V15` | `1` | `SSFRSASignPKCS1()` / `SSFRSAVerifyPKCS1()` |
 | `SSF_RSA_CONFIG_ENABLE_PSS` | `1` | `SSFRSASignPSS()` / `SSFRSAVerifyPSS()` |
 | `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the stack scrub, and to peak stack. Set it when not using Cortex-M4 GCC `-Os`: up to 96 B (sign) / 216 B (keygen) on Cortex-M0+, up to 648 B with `-flto`. |
+| `SSF_RSA_CONFIG_VERIFY_MIN_BITS` | `2048` | Smallest modulus the verify functions accept, `1024` to the largest enabled size; lower it only to check trusted legacy signatures. `SSF_X509_CONFIG_RSA_MIN_BITS` must not be below it. |
 | `SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS` | `5` | Miller-Rabin rounds per prime candidate; 5 meets FIPS 186-4 Table C.3 for every size. More only slows key generation. |
 
 <a id="resources"></a>
@@ -339,7 +341,8 @@ Verifies a signature over a hash.
 | `sig` | in | `const uint8_t *` | Signature. Non-`NULL`. |
 | `sigLen` | in | `size_t` | Signature length |
 
-**Returns:** `true` if the signature is valid; `false` for any failure, all alike.
+**Returns:** `true` if the signature is valid; `false` for any failure, a key below
+`SSF_RSA_CONFIG_VERIFY_MIN_BITS` or with an even or too small `e` included, all alike.
 
 **Example:**
 
@@ -424,7 +427,8 @@ Verifies a PSS signature over a hash, in constant time.
 | `sig` | in | `const uint8_t *` | Signature. Non-`NULL`. |
 | `sigLen` | in | `size_t` | Signature length |
 
-**Returns:** `true` if the signature is valid; `false` for any failure, all alike.
+**Returns:** `true` if the signature is valid; `false` for any failure, a key below
+`SSF_RSA_CONFIG_VERIFY_MIN_BITS` or with an even or too small `e` included, all alike.
 
 **Example:**
 

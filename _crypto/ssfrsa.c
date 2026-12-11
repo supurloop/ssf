@@ -960,6 +960,22 @@ bool SSFRSAFipsECoprimeOK(const SSFBN_t *e, const SSFBN_t *pMinus1, const SSFBN_
     return true;
 }
 
+#if (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1)
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: returns true if a decoded verify key meets the floor: n of at least                 */
+/* SSF_RSA_CONFIG_VERIFY_MIN_BITS bits, e odd and at least 3 (e = 1 makes the encoded message    */
+/* its own signature). Public data only.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSAVerifyKeyOK(const SSFBN_t *n, const SSFBN_t *e)
+{
+    SSF_REQUIRE(n != NULL);
+    SSF_REQUIRE(e != NULL);
+
+    if (SSFBNBitLen(n) < SSF_RSA_CONFIG_VERIFY_MIN_BITS) return false;
+    return (!SSFBNIsEven(e)) && (SSFBNBitLen(e) >= 2u);
+}
+#endif /* (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1) */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: validate decoded (n, e); shared by SSFRSAPubKeyIsValid and SSFRSAPrivKeyIsValid.    */
 /* --------------------------------------------------------------------------------------------- */
@@ -1686,6 +1702,7 @@ bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash
 
     /* The modulus is decoded straight into the Montgomery context */
     if (!_SSFRSAPubKeyDecode(pubKeyDer, pubKeyDerLen, &ctx.mod, &e, &keyLimbs)) return false;
+    if (!_SSFRSAVerifyKeyOK(&ctx.mod, &e)) return false;
 
     keyBytes = (SSFBNBitLen(&ctx.mod) + 7u) / 8u;
     if (sigLen != keyBytes) return false;
@@ -1884,6 +1901,7 @@ static bool _SSFRSAPSSRecoverEM(const uint8_t *pubKeyDer, size_t pubKeyDerLen, c
     /* Early failures below depend only on public values (pubKey contents, sigLen). */
     /* The modulus is decoded straight into the Montgomery context */
     if (!_SSFRSAPubKeyDecode(pubKeyDer, pubKeyDerLen, &ctx.mod, &e, &keyLimbs)) return false;
+    if (!_SSFRSAVerifyKeyOK(&ctx.mod, &e)) return false;
 
     *emBitsOut = (size_t)SSFBNBitLen(&ctx.mod) - 1u;
     *keyBytesOut = ((size_t)SSFBNBitLen(&ctx.mod) + 7u) / 8u;

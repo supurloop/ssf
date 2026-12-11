@@ -201,7 +201,7 @@ Options are in [`ssfx509_opt.h`](../../_opt/ssfx509_opt.h).
 | <a id="cfg-max-extensions"></a>`SSF_X509_CONFIG_MAX_EXTENSIONS` | `16` | Extensions kept per certificate; more fails the parse |
 | <a id="cfg-max-name-constraints"></a>`SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS` | `8` | Permitted, and separately excluded, `dNSName` / `iPAddress` subtrees kept per CA; more fails the parse |
 | <a id="cfg-max-san-entries"></a>`SSF_X509_CONFIG_MAX_SAN_ENTRIES` | `8` | SANs kept per certificate; more fails the parse |
-| <a id="cfg-rsa-min-bits"></a>`SSF_X509_CONFIG_RSA_MIN_BITS` | `2048` | Smallest RSA modulus accepted for verification, `≥ 1024`; lower to `1024` only for trusted legacy certificates |
+| <a id="cfg-rsa-min-bits"></a>`SSF_X509_CONFIG_RSA_MIN_BITS` | `2048` | Smallest RSA modulus accepted for verification, `≥ 1024` and `≥ SSF_RSA_CONFIG_VERIFY_MIN_BITS`; lower to `1024` (both) only for trusted legacy certificates |
 
 <a id="resources"></a>
 

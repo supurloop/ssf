@@ -76,6 +76,7 @@
 #include "ssfbase64.h"
 #include "ssftlsc_ut_client.h"
 #include "ssftlsc_ut_rfc8448.h"
+#include "ssftlsc_ut_r8flight.h"
 #include "ssfmlkem.h"
 #if SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 2u
 #include "ssftlsc_ut_x25519mlkem768.h"
@@ -3203,6 +3204,10 @@ static const uint8_t _utR8ExpNoContext[32] = {
     0xbc, 0xf4, 0xd2, 0xb8, 0xb6, 0x41, 0xfd, 0x88
 };
 
+/* RFC 8448's RSA server key is 1024 bits: those traces complete only when the RSA verify floor */
+/* allows it; otherwise each replay checks up to CertificateVerify and that it is refused.     */
+#define _UT_R8_FULL (SSF_RSA_CONFIG_VERIFY_MIN_BITS <= 1024u)
+
 /* --------------------------------------------------------------------------------------------- */
 /* RFC 8448 3 Simple 1-RTT Handshake replay.                                                     */
 /* --------------------------------------------------------------------------------------------- */
@@ -3254,6 +3259,14 @@ static void _SSFTLSCUTRfc8448Simple(void)
         }
     }
     SSF_ASSERT(hsChecked);
+#if _UT_R8_FULL == 0
+    /* The trace's server key is 1024-bit RSA, below the verify floor: CertificateVerify fails */
+    SSF_ASSERT(r == SSF_NET_IO_ERROR);
+    SSF_ASSERT(SSFTLSCGetHandshakeState(s) != SSF_TLSC_HS_COMPLETE);
+    t->close(t);
+    SSFTLSCDeInit(s);
+    return;
+#endif /* _UT_R8_FULL */
     SSF_ASSERT(r == SSF_NET_IO_SUCCESS);
     SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_COMPLETE);
     SSF_ASSERT((s->cipherSuite == SSF_TLS_CS_AES_128_GCM_SHA256) && (s->hashLen == 32u));
@@ -3850,10 +3863,13 @@ static void _UTR8Start(SSFTLSCSession_t *s, const uint8_t *ch1, size_t ch1Len,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Polls to handshake end, checking handshake and then application traffic secrets.              */
+/* Polls to handshake end, checking handshake and then application traffic secrets. Returns     */
+/* false, the session ended, when rsa1024 (the trace's server key is RFC 8448's 1024-bit RSA)   */
+/* and the RSA verify floor is above it: the handshake secrets still match the trace and        */
+/* CertificateVerify is refused.                                                                */
 /* --------------------------------------------------------------------------------------------- */
-static void _UTR8Finish(SSFTLSCSession_t *s, const uint8_t *cHs, const uint8_t *sHs,
-                        const uint8_t *cAp, const uint8_t *sAp)
+static bool _UTR8Finish(SSFTLSCSession_t *s, const uint8_t *cHs, const uint8_t *sHs,
+                        const uint8_t *cAp, const uint8_t *sAp, bool rsa1024)
 {
     SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
     bool hsChecked = false;
@@ -3878,10 +3894,22 @@ static void _UTR8Finish(SSFTLSCSession_t *s, const uint8_t *cHs, const uint8_t *
         }
     }
     _SSFTLSCInjectClientHello2ForTest(NULL, 0u, NULL);
+    /* Is the trace's server key below the RSA verify floor? */
+    if (rsa1024 && (!_UT_R8_FULL))
+    {
+        /* Yes, CertificateVerify is refused and the session ends */
+        SSF_ASSERT((hsChecked) && (r == SSF_NET_IO_ERROR));
+        SSF_ASSERT(SSFTLSCGetHandshakeState(s) != SSF_TLSC_HS_COMPLETE);
+        s->transport.close(&s->transport);
+        SSFTLSCDeInit(s);
+        return false;
+    }
+    /* No */
     SSF_ASSERT((hsChecked) && (r == SSF_NET_IO_SUCCESS));
     SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_COMPLETE);
     SSF_ASSERT(memcmp(s->clientAppTrafficSecret, cAp, 32u) == 0);
     SSF_ASSERT(memcmp(s->serverAppTrafficSecret, sAp, 32u) == 0);
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3946,7 +3974,7 @@ static void _SSFTLSCUTRfc8448Compat(void)
     _UTQueueRecord(_utR8s7ShRecord, sizeof(_utR8s7ShRecord));
     _UTQueueRecord(_utR8s7CcsRecord, sizeof(_utR8s7CcsRecord));
     _UTQueueRecord(_utR8s7FlightRecord, sizeof(_utR8s7FlightRecord));
-    _UTR8Finish(s, _utR8s7CHs, _utR8s7SHs, _utR8s7CAp, _utR8s7SAp);
+    if (!_UTR8Finish(s, _utR8s7CHs, _utR8s7SHs, _utR8s7CAp, _utR8s7SAp, true)) return;
     (void)_UTR8NextOut(&off);                                     /* ClientHello */
     at = _UTR8NextOut(&off);
     SSF_ASSERT(_UTOutRecordLen(at) == sizeof(_utR8s7ClientFinRecord));
@@ -3971,7 +3999,7 @@ static void _SSFTLSCUTRfc8448Hrr(void)
     _UTQueueRecord(_utR8s5HrrRecord, sizeof(_utR8s5HrrRecord));
     _UTQueueRecord(_utR8s5ShRecord, sizeof(_utR8s5ShRecord));
     _UTQueueRecord(_utR8s5FlightRecord, sizeof(_utR8s5FlightRecord));
-    _UTR8Finish(s, _utR8s5CHs, _utR8s5SHs, _utR8s5CAp, _utR8s5SAp);
+    if (!_UTR8Finish(s, _utR8s5CHs, _utR8s5SHs, _utR8s5CAp, _utR8s5SAp, true)) return;
     (void)_UTR8NextOut(&off);                                     /* ClientHello1 */
     at = _UTR8NextOut(&off);                                      /* ClientHello2, as given */
     SSF_ASSERT(_UTOutRecordLen(at) == (5u + sizeof(_utR8s5ClientHello2)));
@@ -4018,7 +4046,7 @@ static void _SSFTLSCUTRfc8448ClientAuth(void)
     s->hsState = SSF_TLSC_HS_RECV_SH;
     _UTQueueRecord(_utR8s6ShRecord, sizeof(_utR8s6ShRecord));
     _UTQueueRecord(_utR8s6FlightRecord, sizeof(_utR8s6FlightRecord));
-    _UTR8Finish(s, _utR8s6CHs, _utR8s6SHs, _utR8s6CAp, _utR8s6SAp);
+    if (!_UTR8Finish(s, _utR8s6CHs, _utR8s6SHs, _utR8s6CAp, _utR8s6SAp, false)) return;
     SSF_ASSERT(s->clientScheme == SSF_TLS_SIG_RSA_PSS_RSAE_SHA256);
 
     /* The client's protected flight under the trace's client handshake key, joined */
@@ -4078,75 +4106,9 @@ static void _SSFTLSCUTRfc8448ClientAuth(void)
 #endif /* _UT_TLSC_HAS_PSS */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Negative tests on the RFC 8448 3 server flight: modified, re-encrypted, alert checked.        */
+/* Negative tests on the RFC 8448 3 server flight, re-signed (ssftlsc_ut_r8flight.h): modified, */
+/* re-encrypted, alert checked.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
-/* RFC 8448 3 server flight plaintext: EE (40), Certificate (445), CV (136), Finished (36)       */
-static const uint8_t _utR8FlightPayload[657] = {
-    0x08, 0x00, 0x00, 0x24, 0x00, 0x22, 0x00, 0x0a, 0x00, 0x14, 0x00, 0x12,
-    0x00, 0x1d, 0x00, 0x17, 0x00, 0x18, 0x00, 0x19, 0x01, 0x00, 0x01, 0x01,
-    0x01, 0x02, 0x01, 0x03, 0x01, 0x04, 0x00, 0x1c, 0x00, 0x02, 0x40, 0x01,
-    0x00, 0x00, 0x00, 0x00, 0x0b, 0x00, 0x01, 0xb9, 0x00, 0x00, 0x01, 0xb5,
-    0x00, 0x01, 0xb0, 0x30, 0x82, 0x01, 0xac, 0x30, 0x82, 0x01, 0x15, 0xa0,
-    0x03, 0x02, 0x01, 0x02, 0x02, 0x01, 0x02, 0x30, 0x0d, 0x06, 0x09, 0x2a,
-    0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b, 0x05, 0x00, 0x30, 0x0e,
-    0x31, 0x0c, 0x30, 0x0a, 0x06, 0x03, 0x55, 0x04, 0x03, 0x13, 0x03, 0x72,
-    0x73, 0x61, 0x30, 0x1e, 0x17, 0x0d, 0x31, 0x36, 0x30, 0x37, 0x33, 0x30,
-    0x30, 0x31, 0x32, 0x33, 0x35, 0x39, 0x5a, 0x17, 0x0d, 0x32, 0x36, 0x30,
-    0x37, 0x33, 0x30, 0x30, 0x31, 0x32, 0x33, 0x35, 0x39, 0x5a, 0x30, 0x0e,
-    0x31, 0x0c, 0x30, 0x0a, 0x06, 0x03, 0x55, 0x04, 0x03, 0x13, 0x03, 0x72,
-    0x73, 0x61, 0x30, 0x81, 0x9f, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48,
-    0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00, 0x03, 0x81, 0x8d, 0x00,
-    0x30, 0x81, 0x89, 0x02, 0x81, 0x81, 0x00, 0xb4, 0xbb, 0x49, 0x8f, 0x82,
-    0x79, 0x30, 0x3d, 0x98, 0x08, 0x36, 0x39, 0x9b, 0x36, 0xc6, 0x98, 0x8c,
-    0x0c, 0x68, 0xde, 0x55, 0xe1, 0xbd, 0xb8, 0x26, 0xd3, 0x90, 0x1a, 0x24,
-    0x61, 0xea, 0xfd, 0x2d, 0xe4, 0x9a, 0x91, 0xd0, 0x15, 0xab, 0xbc, 0x9a,
-    0x95, 0x13, 0x7a, 0xce, 0x6c, 0x1a, 0xf1, 0x9e, 0xaa, 0x6a, 0xf9, 0x8c,
-    0x7c, 0xed, 0x43, 0x12, 0x09, 0x98, 0xe1, 0x87, 0xa8, 0x0e, 0xe0, 0xcc,
-    0xb0, 0x52, 0x4b, 0x1b, 0x01, 0x8c, 0x3e, 0x0b, 0x63, 0x26, 0x4d, 0x44,
-    0x9a, 0x6d, 0x38, 0xe2, 0x2a, 0x5f, 0xda, 0x43, 0x08, 0x46, 0x74, 0x80,
-    0x30, 0x53, 0x0e, 0xf0, 0x46, 0x1c, 0x8c, 0xa9, 0xd9, 0xef, 0xbf, 0xae,
-    0x8e, 0xa6, 0xd1, 0xd0, 0x3e, 0x2b, 0xd1, 0x93, 0xef, 0xf0, 0xab, 0x9a,
-    0x80, 0x02, 0xc4, 0x74, 0x28, 0xa6, 0xd3, 0x5a, 0x8d, 0x88, 0xd7, 0x9f,
-    0x7f, 0x1e, 0x3f, 0x02, 0x03, 0x01, 0x00, 0x01, 0xa3, 0x1a, 0x30, 0x18,
-    0x30, 0x09, 0x06, 0x03, 0x55, 0x1d, 0x13, 0x04, 0x02, 0x30, 0x00, 0x30,
-    0x0b, 0x06, 0x03, 0x55, 0x1d, 0x0f, 0x04, 0x04, 0x03, 0x02, 0x05, 0xa0,
-    0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01,
-    0x0b, 0x05, 0x00, 0x03, 0x81, 0x81, 0x00, 0x85, 0xaa, 0xd2, 0xa0, 0xe5,
-    0xb9, 0x27, 0x6b, 0x90, 0x8c, 0x65, 0xf7, 0x3a, 0x72, 0x67, 0x17, 0x06,
-    0x18, 0xa5, 0x4c, 0x5f, 0x8a, 0x7b, 0x33, 0x7d, 0x2d, 0xf7, 0xa5, 0x94,
-    0x36, 0x54, 0x17, 0xf2, 0xea, 0xe8, 0xf8, 0xa5, 0x8c, 0x8f, 0x81, 0x72,
-    0xf9, 0x31, 0x9c, 0xf3, 0x6b, 0x7f, 0xd6, 0xc5, 0x5b, 0x80, 0xf2, 0x1a,
-    0x03, 0x01, 0x51, 0x56, 0x72, 0x60, 0x96, 0xfd, 0x33, 0x5e, 0x5e, 0x67,
-    0xf2, 0xdb, 0xf1, 0x02, 0x70, 0x2e, 0x60, 0x8c, 0xca, 0xe6, 0xbe, 0xc1,
-    0xfc, 0x63, 0xa4, 0x2a, 0x99, 0xbe, 0x5c, 0x3e, 0xb7, 0x10, 0x7c, 0x3c,
-    0x54, 0xe9, 0xb9, 0xeb, 0x2b, 0xd5, 0x20, 0x3b, 0x1c, 0x3b, 0x84, 0xe0,
-    0xa8, 0xb2, 0xf7, 0x59, 0x40, 0x9b, 0xa3, 0xea, 0xc9, 0xd9, 0x1d, 0x40,
-    0x2d, 0xcc, 0x0c, 0xc8, 0xf8, 0x96, 0x12, 0x29, 0xac, 0x91, 0x87, 0xb4,
-    0x2b, 0x4d, 0xe1, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x84, 0x08, 0x04, 0x00,
-    0x80, 0x5a, 0x74, 0x7c, 0x5d, 0x88, 0xfa, 0x9b, 0xd2, 0xe5, 0x5a, 0xb0,
-    0x85, 0xa6, 0x10, 0x15, 0xb7, 0x21, 0x1f, 0x82, 0x4c, 0xd4, 0x84, 0x14,
-    0x5a, 0xb3, 0xff, 0x52, 0xf1, 0xfd, 0xa8, 0x47, 0x7b, 0x0b, 0x7a, 0xbc,
-    0x90, 0xdb, 0x78, 0xe2, 0xd3, 0x3a, 0x5c, 0x14, 0x1a, 0x07, 0x86, 0x53,
-    0xfa, 0x6b, 0xef, 0x78, 0x0c, 0x5e, 0xa2, 0x48, 0xee, 0xaa, 0xa7, 0x85,
-    0xc4, 0xf3, 0x94, 0xca, 0xb6, 0xd3, 0x0b, 0xbe, 0x8d, 0x48, 0x59, 0xee,
-    0x51, 0x1f, 0x60, 0x29, 0x57, 0xb1, 0x54, 0x11, 0xac, 0x02, 0x76, 0x71,
-    0x45, 0x9e, 0x46, 0x44, 0x5c, 0x9e, 0xa5, 0x8c, 0x18, 0x1e, 0x81, 0x8e,
-    0x95, 0xb8, 0xc3, 0xfb, 0x0b, 0xf3, 0x27, 0x84, 0x09, 0xd3, 0xbe, 0x15,
-    0x2a, 0x3d, 0xa5, 0x04, 0x3e, 0x06, 0x3d, 0xda, 0x65, 0xcd, 0xf5, 0xae,
-    0xa2, 0x0d, 0x53, 0xdf, 0xac, 0xd4, 0x2f, 0x74, 0xf3, 0x14, 0x00, 0x00,
-    0x20, 0x9b, 0x9b, 0x14, 0x1d, 0x90, 0x63, 0x37, 0xfb, 0xd2, 0xcb, 0xdc,
-    0xe7, 0x1d, 0xf4, 0xde, 0xda, 0x4a, 0xb4, 0x2c, 0x30, 0x95, 0x72, 0xcb,
-    0x7f, 0xff, 0xee, 0x54, 0x54, 0xb7, 0x8f, 0x07, 0x18
-};
-#define SSF_TLSC_UT_R8_EE_LEN (40u)
-#define SSF_TLSC_UT_R8_CERT_LEN (445u)
-#define SSF_TLSC_UT_R8_CV_LEN (136u)
-
-/* Offsets of the flight's messages */
-#define SSF_TLSC_UT_R8_CERT_AT (SSF_TLSC_UT_R8_EE_LEN)
-#define SSF_TLSC_UT_R8_CV_AT (SSF_TLSC_UT_R8_CERT_AT + SSF_TLSC_UT_R8_CERT_LEN)
-#define SSF_TLSC_UT_R8_FIN_AT (SSF_TLSC_UT_R8_CV_AT + SSF_TLSC_UT_R8_CV_LEN)
-
 /* Scrub hook: counts the wipes reported by name and checks each buffer is zero when reported. */
 #define SSF_TLSC_UT_MAX_SCRUBS (64u)
 static const char *_utScrubWhat[SSF_TLSC_UT_MAX_SCRUBS];
@@ -4299,26 +4261,6 @@ static uint8_t _UTR8FlightAlert(const uint8_t *flight, size_t len, bool corruptR
     return _UTR8FlightAlertEx(flight, len, NULL, 0u, ((corruptRecord) ? 0u : 0xFFu), 0u);
 }
 
-/* --------------------------------------------------------------------------------------------- */
-/* Recomputes the server Finished at f[finAt..] over the trace ClientHello, ServerHello, f.      */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTR8FixFinished(uint8_t *f, size_t finAt)
-{
-    static uint8_t th[1024];
-    size_t n = 0;
-    uint8_t h[32];
-
-    SSF_REQUIRE(f != NULL);
-
-    memcpy(&th[n], _utR8ClientHello, sizeof(_utR8ClientHello));
-    n += sizeof(_utR8ClientHello);
-    memcpy(&th[n], &_utR8ShRecord[5], (sizeof(_utR8ShRecord) - 5u));
-    n += (sizeof(_utR8ShRecord) - 5u);
-    SSF_ASSERT((n + finAt) <= sizeof(th));
-    memcpy(&th[n], f, finAt); n += finAt;
-    SSFSHA256(th, (uint32_t)n, h, sizeof(h));
-    SSFTLSComputeFinished(SSF_HMAC_HASH_SHA256, _utR8SHsTraffic, 32u, h, 32u, &f[finAt + 4u], 32u);
-}
 
 #if SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG == 0u
 /* --------------------------------------------------------------------------------------------- */
@@ -4367,12 +4309,13 @@ static uint8_t _UTPreKeySplitAlert(size_t n)
 }
 #endif /* SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG */
 
+#if _UT_TLSC_TRACES && !_UT_TLSC_PQ_ONLY
 /* --------------------------------------------------------------------------------------------- */
 /* One receive buffer: fragments decrypt in hsBuf and never overwrite buffered bytes.            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSCUTOneRecvBuffer(void)
 {
-    const size_t L = sizeof(_utR8FlightPayload);
+    const size_t L = SSF_TLSC_UT_R8_FLIGHT_LEN;
 
     /* Beyond hsBuf, the send record and the handshake scratch, nothing record-sized */
 #if SSF_TLSC_CONFIG_MAX_RECV_RECORD >= 2048u
@@ -4381,18 +4324,19 @@ static void _SSFTLSCUTOneRecvBuffer(void)
                SSF_TLSC_CONFIG_MAX_RECV_RECORD);
 #endif
 
-    if (SSF_TLSC_UT_RECORD_FITS(sizeof(_utR8FlightRecord)))
+    if (SSF_TLSC_UT_RECORD_FITS(SSF_TLSC_UT_R8_FLIGHT_RECORD_LEN))
     {
         /* Cut inside EE's header, the certificate, and before the Finished */
         const size_t cuts[3] = { 3u, SSF_TLSC_UT_R8_CERT_AT + 100u, SSF_TLSC_UT_R8_FIN_AT };
 
-        SSF_ASSERT(_UTR8FlightAlertEx(_utR8FlightPayload, L, cuts, 3u, 0xFFu, 0u) == 0u);
+        _UTR8BuildFlight();
+        SSF_ASSERT(_UTR8FlightAlertEx(_utR8Flight, L, cuts, 3u, 0xFFu, 0u) == 0u);
         /* The same, a byte per read with a stall between reads */
-        SSF_ASSERT(_UTR8FlightAlertEx(_utR8FlightPayload, L, cuts, 3u, 0xFFu, 1u) == 0u);
+        SSF_ASSERT(_UTR8FlightAlertEx(_utR8Flight, L, cuts, 3u, 0xFFu, 1u) == 0u);
         /* A bad ciphertext byte in a later piece: bad_record_mac, also a byte at a time */
-        SSF_ASSERT(_UTR8FlightAlertEx(_utR8FlightPayload, L, cuts, 3u, 1u, 0u) ==
+        SSF_ASSERT(_UTR8FlightAlertEx(_utR8Flight, L, cuts, 3u, 1u, 0u) ==
                    SSF_TLS_ALERT_BAD_RECORD_MAC);
-        SSF_ASSERT(_UTR8FlightAlertEx(_utR8FlightPayload, L, cuts, 3u, 2u, 1u) ==
+        SSF_ASSERT(_UTR8FlightAlertEx(_utR8Flight, L, cuts, 3u, 2u, 1u) ==
                    SSF_TLS_ALERT_BAD_RECORD_MAC);
     }
 
@@ -4503,25 +4447,28 @@ static void _SSFTLSCUTOneRecvBuffer(void)
 #endif
     }
 }
+#endif /* _UT_TLSC_TRACES */
 
+#if _UT_TLSC_TRACES && !_UT_TLSC_PQ_ONLY
 /* --------------------------------------------------------------------------------------------- */
 /* Negative tests on the RFC 8448 3 server flight.                                               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSCUTServerFlightNegative(void)
 {
-    static uint8_t f[sizeof(_utR8FlightPayload) + 16u];
-    const size_t L = sizeof(_utR8FlightPayload);
+    static uint8_t f[SSF_TLSC_UT_R8_FLIGHT_LEN + 16u];
+    const size_t L = SSF_TLSC_UT_R8_FLIGHT_LEN;
     const size_t cv = SSF_TLSC_UT_R8_CV_AT;
     const size_t fin = SSF_TLSC_UT_R8_FIN_AT;
     const size_t cert = SSF_TLSC_UT_R8_CERT_AT;
 
     /* The trace's flight, re-encrypted, a few bytes longer in some cases */
-    if (!SSF_TLSC_UT_RECORD_FITS(sizeof(_utR8FlightRecord) + 16u)) return;
+    if (!SSF_TLSC_UT_RECORD_FITS(SSF_TLSC_UT_R8_FLIGHT_RECORD_LEN + 16u)) return;
+    _UTR8BuildFlight();
 
     /* ---- Control: the flight unchanged completes, with the trace's secrets wiped as used ---- */
     _utScrubCount = 0;
     _ssftlscScrubTestHook = _UTScrubRecord;
-    SSF_ASSERT(_UTR8FlightAlert(_utR8FlightPayload, L, false) == 0u);
+    SSF_ASSERT(_UTR8FlightAlert(_utR8Flight, L, false) == 0u);
     _ssftlscScrubTestHook = NULL;
     SSF_ASSERT((_UTScrubbed("ephemeralPrivKey")) && (_UTScrubbed("sharedSecret")) &&
                (_UTScrubbed("ecdhSecret")) && (_UTScrubbed("earlySecret")) &&
@@ -4531,34 +4478,34 @@ static void _SSFTLSCUTServerFlightNegative(void)
                (_UTScrubbed("key")) && (_UTScrubbed("iv")));
 
     /* ---- Finished: one bit of verify_data; one byte too long ---- */
-    memcpy(f, _utR8FlightPayload, L); f[fin + 4u + 7u] ^= 0x01u;
+    memcpy(f, _utR8Flight, L); f[fin + 4u + 7u] ^= 0x01u;
     SSF_ASSERT(_UTR8FlightAlert(f, L, false) == SSF_TLS_ALERT_DECRYPT_ERROR);
-    memcpy(f, _utR8FlightPayload, L); f[fin + 3u] = 0x21u; f[L] = 0x00u;
+    memcpy(f, _utR8Flight, L); f[fin + 3u] = 0x21u; f[L] = 0x00u;
     SSF_ASSERT(_UTR8FlightAlert(f, L + 1u, false) == SSF_TLS_ALERT_DECODE_ERROR);
 
     /* ---- CertificateVerify: bad signature bit; PKCS#1; ECDSA with the RSA certificate ---- */
-    memcpy(f, _utR8FlightPayload, L);
+    memcpy(f, _utR8Flight, L);
     _UTR8FixFinished(f, fin);                                     /* Unchanged: still valid */
-    SSF_ASSERT(memcmp(f, _utR8FlightPayload, L) == 0);
+    SSF_ASSERT(memcmp(f, _utR8Flight, L) == 0);
     f[cv + 8u + 20u] ^= 0x01u;
     _UTR8FixFinished(f, fin);                  /* A Finished that agrees: only the signature is bad */
     SSF_ASSERT(_UTR8FlightAlert(f, L, false) == SSF_TLS_ALERT_DECRYPT_ERROR);
-    memcpy(f, _utR8FlightPayload, L); f[cv + 4u] = 0x04u; f[cv + 5u] = 0x01u;
+    memcpy(f, _utR8Flight, L); f[cv + 4u] = 0x04u; f[cv + 5u] = 0x01u;
     SSF_ASSERT(_UTR8FlightAlert(f, L, false) == SSF_TLS_ALERT_ILLEGAL_PARAMETER);
-    memcpy(f, _utR8FlightPayload, L); f[cv + 4u] = 0x04u; f[cv + 5u] = 0x03u;
+    memcpy(f, _utR8Flight, L); f[cv + 4u] = 0x04u; f[cv + 5u] = 0x03u;
     SSF_ASSERT(_UTR8FlightAlert(f, L, false) == SSF_TLS_ALERT_ILLEGAL_PARAMETER);
 
     /* ---- Certificate: DER that does not parse; an empty list (RFC 8446 4.4.2.4) ---- */
-    memcpy(f, _utR8FlightPayload, L); f[cert + 11u] = 0x31u;      /* Not a SEQUENCE */
+    memcpy(f, _utR8Flight, L); f[cert + 11u] = 0x31u;      /* Not a SEQUENCE */
     SSF_ASSERT(_UTR8FlightAlert(f, L, false) == SSF_TLS_ALERT_BAD_CERTIFICATE);
     {
         static const uint8_t empty[] = { SSF_TLS_HS_CERTIFICATE, 0x00, 0x00, 0x04,
                                          0x00, 0x00, 0x00, 0x00 };
         size_t n = 0;
 
-        memcpy(&f[n], _utR8FlightPayload, cert); n += cert;
+        memcpy(&f[n], _utR8Flight, cert); n += cert;
         memcpy(&f[n], empty, sizeof(empty)); n += sizeof(empty);
-        memcpy(&f[n], &_utR8FlightPayload[cv], L - cv); n += L - cv;
+        memcpy(&f[n], &_utR8Flight[cv], L - cv); n += L - cv;
         SSF_ASSERT(_UTR8FlightAlert(f, n, false) == SSF_TLS_ALERT_DECODE_ERROR);
     }
 
@@ -4567,10 +4514,10 @@ static void _SSFTLSCUTServerFlightNegative(void)
         size_t n = 0;
 
         f[n++] = SSF_TLS_HS_ENCRYPTED_EXTENSIONS; f[n++] = 0x00;
-        f[n++] = _utR8FlightPayload[2]; f[n++] = (uint8_t)(_utR8FlightPayload[3] + 4u);
-        f[n++] = _utR8FlightPayload[4]; f[n++] = (uint8_t)(_utR8FlightPayload[5] + 4u);
+        f[n++] = _utR8Flight[2]; f[n++] = (uint8_t)(_utR8Flight[3] + 4u);
+        f[n++] = _utR8Flight[4]; f[n++] = (uint8_t)(_utR8Flight[5] + 4u);
         f[n++] = 0xfa; f[n++] = 0xfa; f[n++] = 0x00; f[n++] = 0x00;
-        memcpy(&f[n], &_utR8FlightPayload[6], L - 6u); n += L - 6u;
+        memcpy(&f[n], &_utR8Flight[6], L - 6u); n += L - 6u;
         SSF_ASSERT(_UTR8FlightAlert(f, n, false) == SSF_TLS_ALERT_UNSUPPORTED_EXT);
     }
 
@@ -4578,31 +4525,31 @@ static void _SSFTLSCUTServerFlightNegative(void)
     {
         size_t n = 0;
 
-        memcpy(&f[n], _utR8FlightPayload, cert); n += cert;
-        memcpy(&f[n], &_utR8FlightPayload[cv], SSF_TLSC_UT_R8_CV_LEN); n += SSF_TLSC_UT_R8_CV_LEN;
-        memcpy(&f[n], &_utR8FlightPayload[cert], SSF_TLSC_UT_R8_CERT_LEN);
+        memcpy(&f[n], _utR8Flight, cert); n += cert;
+        memcpy(&f[n], &_utR8Flight[cv], SSF_TLSC_UT_R8_CV_LEN); n += SSF_TLSC_UT_R8_CV_LEN;
+        memcpy(&f[n], &_utR8Flight[cert], SSF_TLSC_UT_R8_CERT_LEN);
         n += SSF_TLSC_UT_R8_CERT_LEN;
-        memcpy(&f[n], &_utR8FlightPayload[fin], L - fin); n += L - fin;
+        memcpy(&f[n], &_utR8Flight[fin], L - fin); n += L - fin;
         SSF_ASSERT(_UTR8FlightAlert(f, n, false) == SSF_TLS_ALERT_UNEXPECTED_MSG);
     }
-    memcpy(f, _utR8FlightPayload, L);
+    memcpy(f, _utR8Flight, L);
     f[L] = 0x04u; f[L + 1u] = 0x00u; f[L + 2u] = 0x00u; f[L + 3u] = 0x00u;
     SSF_ASSERT(_UTR8FlightAlert(f, L + 4u, false) == SSF_TLS_ALERT_UNEXPECTED_MSG);
 
     /* ---- The record itself: one bit of the ciphertext ---- */
-    SSF_ASSERT(_UTR8FlightAlert(_utR8FlightPayload, L, true) == SSF_TLS_ALERT_BAD_RECORD_MAC);
+    SSF_ASSERT(_UTR8FlightAlert(_utR8Flight, L, true) == SSF_TLS_ALERT_BAD_RECORD_MAC);
 
     /* ---- After a completed handshake and close(), nothing of the session remains ---- */
     {
         SSFTLSCSession_t *s = &_utSession2;
         SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
-        SSFTLSRecordState_t st;
         uint16_t k;
 
         _UTR8Start(s, _utR8ClientHello, sizeof(_utR8ClientHello), _utR8ClientPriv, NULL, 0u,
                    NULL);
         _UTQueueRecord(_utR8ShRecord, sizeof(_utR8ShRecord));
-        _UTQueueRecord(_utR8FlightRecord, sizeof(_utR8FlightRecord));
+        _utFakeInLen += _UTR8FlightRecord(&_utFakeIn[_utFakeInLen],
+                                          (sizeof(_utFakeIn) - _utFakeInLen));
         for (k = 0; (k < 60u) && ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)); k++)
         {
             r = s->transport.pollOpen(&s->transport);
@@ -4614,12 +4561,12 @@ static void _SSFTLSCUTServerFlightNegative(void)
         SSF_ASSERT(_UTZero(s->savedHandshakeSecret, sizeof(s->savedHandshakeSecret)));
         SSF_ASSERT(_UTZero(s->ephemeralPrivKey, sizeof(s->ephemeralPrivKey)));
         SSF_ASSERT(!_UTZero(s->clientAppTrafficSecret, sizeof(s->clientAppTrafficSecret)));
-        (void)st;
         s->transport.close(&s->transport);
         _UTSessionWiped(s);
         SSFTLSCDeInit(s);
     }
 }
+#endif /* _UT_TLSC_TRACES */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Sets up a session mid-handshake: handshake keys active, waiting for EncryptedExtensions.      */

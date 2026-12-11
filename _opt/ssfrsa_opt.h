@@ -32,6 +32,11 @@ extern "C" {
 #ifndef SSF_RSA_CONFIG_ENABLE_PSS
 #define SSF_RSA_CONFIG_ENABLE_PSS            (1u)
 #endif
+/* Smallest modulus, in bits, the verify functions accept a key with (they also refuse an even */
+/* exponent or one below 3). At least 1024; lower it only to check trusted legacy signatures.  */
+#ifndef SSF_RSA_CONFIG_VERIFY_MIN_BITS
+#define SSF_RSA_CONFIG_VERIFY_MIN_BITS       (2048u)
+#endif
 #ifndef SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS
 #define SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS   (5u)
 #endif

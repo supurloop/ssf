@@ -98,6 +98,11 @@ typedef enum
 /* Maximum key size in bytes. */
 #define SSF_RSA_MAX_KEY_BYTES (SSF_RSA_MAX_KEY_BITS / 8u)
 
+#if (SSF_RSA_CONFIG_VERIFY_MIN_BITS < 1024u) || \
+    (SSF_RSA_CONFIG_VERIFY_MIN_BITS > SSF_RSA_MAX_KEY_BITS)
+#error SSF_RSA_CONFIG_VERIFY_MIN_BITS must be 1024..SSF_RSA_MAX_KEY_BITS.
+#endif
+
 /* Maximum signature size in bytes (equal to key size). */
 #define SSF_RSA_MAX_SIG_SIZE SSF_RSA_MAX_KEY_BYTES
 

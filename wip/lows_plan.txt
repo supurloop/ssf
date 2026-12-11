@@ -165,3 +165,13 @@ B6  Done: 64c7d4b.
     Drivers ASN1, X509, PKey, PEM, CMS, TLS, TLSC, AWSProv native; ASN1, X509 ASan.
     features embmin, ecc-p384 OK; mldsaall, mldsaoff, lmssha256, lmsoff, slhdsashake,
     slhdsaoff OK in a clean worktree (the other session's ssfhttpd_ut.c does not build).
+B7  Done: f053561.
+    TLS-03: no API change: Decrypt returns true with content type 0 (invalid, RFC 8446
+    5.1) and no payload; ssftlsc's existing unknown-inner-type check sends
+    unexpected_message. Tested end to end with a hand-sealed all-zero record.
+    TLS-04: the SNI rule now lives in one helper shared by the ClientHello and the check.
+    TLS-05: three sites (handshake header, certificate_list, client chain total in
+    SSFTLSCSetClientCert); the fourth cited (phRemain) was already uint32_t. No RED on a
+    64-bit host; 32/64-bit behaviour unchanged.
+    Drivers TLS, TLSC, AWSProv native; TLS, TLSC ASan. features tlscpq0, tlscmldsa0,
+    tlschsmsg, embmin OK in a clean worktree.

@@ -1060,6 +1060,7 @@ TLS-03  Low  correctness (wrong alert)  [reading] [recheck]
           bad_record_mac. RFC 8446 5.4 requires unexpected_message. The connection still
           closes.
   Fix:    a distinct result so the caller can send unexpected_message.
+  Done:   f053561. Reported as content type 0 from a true return (no API change).
 
 TLS-04  Low  correctness (extension strictness)  [reading]
   Where:  _net/ssftlsc.c:2533-2538
@@ -1067,6 +1068,7 @@ TLS-04  Low  correctness (extension strictness)  [reading]
           SNI (none is sent for an IPv4 literal). RFC 8446 4.2 requires
           unsupported_extension.
   Fix:    pass an "SNI sent" flag, as is done for ALPN.
+  Done:   f053561.
 
 TLS-05  Low  correctness (16-bit size_t)  [reading] [recheck]
   Where:  _net/ssftlsc.c:590, 3283 (also 2763, 4999)
@@ -1074,6 +1076,7 @@ TLS-05  Low  correctness (16-bit size_t)  [reading] [recheck]
           0x010010 becomes 0x0010, the "too large" check is bypassed and the message is
           mis-framed. No out-of-bounds access; the handshake then fails closed.
   Fix:    compare the uint32_t value against the limit before narrowing.
+  Done:   f053561. phRemain was already uint32_t; the other three fixed.
 
 TLS-06  Info  security hygiene  [reading]
   Where:  _net/ssftlsc.c:2081-2085

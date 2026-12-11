@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : G00 (a77b784), G01 (COMMIT).
+Status  : G00 (a77b784), G01 (7df619a), G02 (COMMIT).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -65,6 +65,21 @@ Steps
        doc text can say a torn newest record is skipped.
   G02  R01 per GD01 (a). Test: pD as a unit test (one failed header read during the open:
        today the window shrinks and the call returns OK).
+       DONE 2026-12-11: _SSFFSRScanWindow became _SSFFSRWalkWindow (from any sector, any
+       stream start, a count cap; false on a failed header read) and _SSFFSRSetWindow.
+       _SSFFSROpenSector works out the new window before any flash activity with
+       _SSFFSROpenWindow: a Reset past the head's start -> s alone; a window with room ->
+       + 1, no read; a full one -> the next-oldest's header (read failure -> DEVICE); a
+       header that no longer decodes, or a Reset at an empty head (S33) -> a walk from
+       the head, capped at sectorCount - 2 (read failure -> DEVICE). Mount: a failed read
+       in its window walk is DEVICE too (as its head search, audit R01). Test
+       _SSFFSRUTOpenWindow: growth reads nothing (fault armed, not fired; red: window 1);
+       full window, next-oldest read fails -> DEVICE, no program / erase, RAM unchanged,
+       retry OK; next-oldest decayed -> window sectorCount - 2; Reset at an empty head
+       with a failed walk read -> DEVICE, nothing changed, retry window 2; Mount with a
+       failed window read -> DEVICE, then OK. CheckSameAsMount after each. Probe pD now
+       keeps the window (its fault then hits the reader: R02, G03). Spot check ssffsr-p1
+       PASS.
   G03  R02 per GD02 (c). Test: pC cases (header read failure in an older sector and in
        the head, payload / check read failure, FindSector and next-header read failures):
        DEVICE, the reader not moved, and the next read returns the record.

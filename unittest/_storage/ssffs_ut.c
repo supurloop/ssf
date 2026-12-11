@@ -4813,15 +4813,18 @@ static void _SSFFSUTPowerCutsBusy(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests a device failure (D86) and a power cut (R01) at every op of a replace and remove.  */
+/* Unit tests a device failure (D86) and a power cut (R01) at every op of a replace and remove;  */
+/* after a failure RAM reads as the next Mount does (audit 3 S11).                               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTWriteFaults(void)
 {
     SSFFSVol_t vol;
     SSFFSOutcome_t outcome;
+    SSFFSOutcome_t older;
     SSFFSSimCut_t kind;
     size_t readLen;
     uint32_t k;
+    uint32_t olders = 0;
     bool result;
     const size_t big = 5000;
 
@@ -4841,7 +4844,16 @@ static void _SSFFSUTWriteFaults(void)
         result = SSFFSWriteFile(&vol, "f", _SSFFSUTPattern(big, 2), big, &outcome);
         if (result) { SSFFSUnmount(&vol); break; }
         SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
-        _SSFFSUTCheckRead(&vol, "f", big, 1, SSF_FS_OUTCOME_OK);
+
+        /* Old data; OLDER_VERSION once a slot of the new version is on flash, exactly as */
+        /* Mount reads it (audit 3 S11)                                                     */
+        SSF_ASSERT(SSFFSReadFile(&vol, "f", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen,
+                                 &older));
+        SSF_ASSERT((older == SSF_FS_OUTCOME_OK) || (older == SSF_FS_OUTCOME_OLDER_VERSION));
+        if (older == SSF_FS_OUTCOME_OLDER_VERSION) olders++;
+        _SSFFSUTCheckRead(&vol, "f", big, 1, older);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "f", big, 1, older);
         SSF_ASSERT(_SSFFSUTWrite(&vol, "f", big, 2, SSF_FS_OUTCOME_OK));
         _SSFFSUTCheckRead(&vol, "f", big, 2, SSF_FS_OUTCOME_OK);
         _SSFFSUTRemount(&vol);
@@ -4850,6 +4862,7 @@ static void _SSFFSUTWriteFaults(void)
         SSFFSUnmount(&vol);
     }
     SSF_ASSERT(k > 3u);                    /* Two extents: slot and data each (D110) */
+    SSF_ASSERT(olders > 0u);
 
     /* Power cut at op k of a replace: after Mount "f" is old or new, "o" unchanged, and the */
     /* volume still takes writes */
@@ -5622,6 +5635,7 @@ static void _SSFFSUTRelocateFaults(void)
 {
     SSFFSVol_t vol;
     SSFFSOutcome_t outcome;
+    SSFFSOutcome_t older;
     uint32_t ops;
     uint32_t k;
     uint32_t failed = 0;
@@ -5642,7 +5656,12 @@ static void _SSFFSUTRelocateFaults(void)
             failed++;
             SSF_ASSERT(_SSFFSCheckForTest(&vol));
             _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
-            _SSFFSUTCheckRead(&vol, "b", 600, (uint8_t)(j - 1u), SSF_FS_OUTCOME_OK);
+
+            /* The old "b"; OLDER_VERSION if a slot of the new one is on flash (audit 3 S11, */
+            /* where _SSFFSUTFaultSweep checks the outcome against a remount)                 */
+            older = (_SSFFSUTEntry(&vol, "b")->flags & SSF_FS_ENTRY_OLDER_VERSION) ?
+                    SSF_FS_OUTCOME_OLDER_VERSION : SSF_FS_OUTCOME_OK;
+            _SSFFSUTCheckRead(&vol, "b", 600, (uint8_t)(j - 1u), older);
             SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 600, j, SSF_FS_OUTCOME_OK));
         }
         else SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
@@ -5776,9 +5795,71 @@ static bool _SSFFSUTSweepStep(SSFFSVol_t *vol, uint8_t s, SSFFSUTSweepModel_t *m
     return result;
 }
 
+/* What ReadFile gives for one sweep file: outcome, length and a CRC of the bytes read */
+typedef struct
+{
+    SSFFSOutcome_t outcome[SSF_FS_UT_SWEEP_FILES];
+    size_t len[SSF_FS_UT_SWEEP_FILES];
+    uint32_t crc[SSF_FS_UT_SWEEP_FILES];
+} SSFFSUTSweepView_t;
+
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests a device failure at every op of every step of a write/remove workload (AD04): on  */
-/* failure the volume is consistent and unchanged, the step retried succeeds, Mount agrees.       */
+/* Fills viewOut with what ReadFile gives for every sweep file now.                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSweepView(SSFFSVol_t *vol, SSFFSUTSweepView_t *viewOut)
+{
+    char name[3] = { 's', '0', 0 };
+    size_t readLen;
+    uint8_t f;
+
+    memset(viewOut, 0, sizeof(SSFFSUTSweepView_t));
+    for (f = 0; f < SSF_FS_UT_SWEEP_FILES; f++)
+    {
+        name[1] = (char)('0' + f);
+        readLen = 0;
+        memset(_ssfFSUTRead, 0xa5, sizeof(_ssfFSUTRead));
+        (void)SSFFSReadFile(vol, name, _ssfFSUTRead, SSF_FS_MAX_FILE_SIZE, &readLen,
+                            &viewOut->outcome[f]);
+        viewOut->len[f] = readLen;
+        viewOut->crc[f] = SSFCRC32(_ssfFSUTRead, (uint32_t)readLen, SSF_CRC32_INITIAL);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* After a failed sweep step (audit 3 S11): every file reads its content in m, the file the step */
+/* wrote possibly as OLDER_VERSION; and a remount gives exactly the same answers (RAM matches    */
+/* flash).                                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSweepFailed(SSFFSVol_t *vol, const SSFFSUTSweepModel_t *m)
+{
+    SSFFSUTSweepView_t before;
+    SSFFSUTSweepView_t afterMount;
+    uint8_t f;
+
+    SSF_ASSERT(_SSFFSCheckForTest(vol));
+    _SSFFSUTSweepView(vol, &before);
+    for (f = 0; f < SSF_FS_UT_SWEEP_FILES; f++)
+    {
+        if (m->isPresent[f] == false)
+        {
+            SSF_ASSERT(before.outcome[f] == SSF_FS_OUTCOME_NOT_FOUND);
+            continue;
+        }
+        SSF_ASSERT((before.outcome[f] == SSF_FS_OUTCOME_OK) ||
+                   (before.outcome[f] == SSF_FS_OUTCOME_OLDER_VERSION));
+        SSF_ASSERT(before.len[f] == m->len[f]);
+        SSF_ASSERT(before.crc[f] == SSFCRC32(_SSFFSUTPattern(m->len[f], m->seed[f]),
+                                             m->len[f], SSF_CRC32_INITIAL));
+    }
+    _SSFFSUTRemount(vol);
+    _SSFFSUTSweepView(vol, &afterMount);
+    SSF_ASSERT(memcmp(&before, &afterMount, sizeof(before)) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a device failure of every kind (clean, late, silent) at every op of every step of */
+/* a write/remove workload (AD04, audit 3 S11): on failure the volume is consistent, files keep */
+/* their content and read as a remount reads them; the step retried succeeds, Mount agrees.     */
 /* Covers relocation of current extents and tombstone pairs, release steps and erases.           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTFaultSweep(void)
@@ -5795,6 +5876,8 @@ static void _SSFFSUTFaultSweep(void)
     uint32_t k;
     uint32_t failed = 0;
     uint8_t s;
+    SSFFSSimFail_t kind;
+    bool result;
 
     memset(&m, 0, sizeof(m));
     _SSFFSUTFresh(&vol, SSF_FS_UT_SWEEP_SECTORS);
@@ -5811,24 +5894,30 @@ static void _SSFFSUTFaultSweep(void)
         ops = (uint32_t)((programs2 - programs) + (erases2 - erases));
         SSFFSUnmount(&vol);
 
-        /* A failure at each of them */
-        for (k = 0; k < ops; k++)
+        /* A failure of each kind at each of them: a failed step leaves RAM as the next Mount */
+        /* builds it (audit 3 S11); a LATE failure whose record is complete succeeds            */
+        for (kind = SSF_FS_SIM_FAIL_CLEAN; kind < SSF_FS_SIM_FAIL_MAX;
+             kind = (SSFFSSimFail_t)(kind + 1))
         {
-            _SSFFSUTRestoreN(&vol, SSF_FS_UT_SWEEP_SECTORS);
-            SSFFSSimFailAt(&_ssfFSUTSim, k);
-            after = m;
-            if (_SSFFSUTSweepStep(&vol, s, &after, &outcome) == false)
+            for (k = 0; k < ops; k++)
             {
-                SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
-                failed++;
-                _SSFFSUTSweepCheck(&vol, &m);
-                SSF_ASSERT(_SSFFSUTSweepStep(&vol, s, &after, &outcome));
+                _SSFFSUTRestoreN(&vol, SSF_FS_UT_SWEEP_SECTORS);
+                SSFFSSimFailKindAt(&_ssfFSUTSim, k, kind);
+                after = m;
+                result = _SSFFSUTSweepStep(&vol, s, &after, &outcome);
+                SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
+                if (result == false)
+                {
+                    SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+                    failed++;
+                    _SSFFSUTSweepFailed(&vol, &m);
+                    SSF_ASSERT(_SSFFSUTSweepStep(&vol, s, &after, &outcome));
+                }
+                _SSFFSUTSweepCheck(&vol, &after);
+                _SSFFSUTRemount(&vol);
+                _SSFFSUTSweepCheck(&vol, &after);
+                SSFFSUnmount(&vol);
             }
-            SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
-            _SSFFSUTSweepCheck(&vol, &after);
-            _SSFFSUTRemount(&vol);
-            _SSFFSUTSweepCheck(&vol, &after);
-            SSFFSUnmount(&vol);
         }
 
         /* Then the step for real */
@@ -5838,6 +5927,129 @@ static void _SSFFSUTFaultSweep(void)
     }
     SSFFSUnmount(&vol);
     SSF_ASSERT(failed > 100u);
+}
+
+#define SSF_FS_UT_LAND_SECTORS (6u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the program + erase ops of WriteFile (isRemove false: len pattern bytes, seed) or     */
+/* Remove of nameStr from the snapshot, which is left mounted in vol unchanged.                  */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSUTLandOps(SSFFSVol_t *vol, const char *nameStr, bool isRemove, size_t len,
+                                uint8_t seed)
+{
+    SSFFSOutcome_t outcome;
+    uint64_t programs;
+    uint64_t erases;
+    uint64_t programs2;
+    uint64_t erases2;
+
+    _SSFFSUTRestoreN(vol, SSF_FS_UT_LAND_SECTORS);
+    _SSFFSUTOps(&programs, &erases);
+    if (isRemove) SSF_ASSERT(SSFFSRemove(vol, nameStr, &outcome));
+    else SSF_ASSERT(SSFFSWriteFile(vol, nameStr, _SSFFSUTPattern(len, seed), len, &outcome));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+    _SSFFSUTOps(&programs2, &erases2);
+    SSFFSUnmount(vol);
+    _SSFFSUTRestoreN(vol, SSF_FS_UT_LAND_SECTORS);
+    return (uint32_t)((programs2 - programs) + (erases2 - erases));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests device failures where the record lands or does not (audit 3 S11, CD01 (b)): a      */
+/* write or remove is OK exactly when Mount accepts what is on flash; after a failed write that */
+/* left a newer incomplete version, the file reads OLDER_VERSION before and after a remount and */
+/* rewriting the old content programs (never UNCHANGED).                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTDeviceLanded(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint32_t ops;
+    uint64_t programs;
+    uint64_t erases;
+    uint64_t programs2;
+    uint64_t erases2;
+    SSFFSSimFail_t kind;
+    uint8_t pass;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        _ssfFSUTKeyOpt = (pass == 0u) ? NULL : _ssfFSUTKey;
+#else
+        if (pass > 0u) break;
+#endif
+        _SSFFSUTFresh(&vol, SSF_FS_UT_LAND_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "cfg", 100, 1, SSF_FS_OUTCOME_OK));
+        SSFFSUnmount(&vol);
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+        /* The write's last op (the data tail) lands, then reports failure: OK, B everywhere */
+        ops = _SSFFSUTLandOps(&vol, "cfg", false, 100, 2);
+        SSF_ASSERT(ops >= 2u);
+        SSFFSSimFailKindAt(&_ssfFSUTSim, ops - 1u, SSF_FS_SIM_FAIL_LATE);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "cfg", 100, 2, SSF_FS_OUTCOME_OK));
+        _SSFFSUTCheckRead(&vol, "cfg", 100, 2, SSF_FS_OUTCOME_OK);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "cfg", 100, 2, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+
+        /* Its slot (first op) lands, then reports failure: the data still goes; OK */
+        _SSFFSUTRestoreN(&vol, SSF_FS_UT_LAND_SECTORS);
+        SSFFSSimFailKindAt(&_ssfFSUTSim, 0, SSF_FS_SIM_FAIL_LATE);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "cfg", 100, 2, SSF_FS_OUTCOME_OK));
+        _SSFFSUTCheckRead(&vol, "cfg", 100, 2, SSF_FS_OUTCOME_OK);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "cfg", 100, 2, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+
+        /* The data tail does not land (CLEAN, then SILENT): DEVICE; the old content reads   */
+        /* OLDER_VERSION now and after a remount; rewriting it programs, then reads OK     */
+        for (kind = SSF_FS_SIM_FAIL_CLEAN; kind <= SSF_FS_SIM_FAIL_SILENT;
+             kind = (SSFFSSimFail_t)(kind + 2))
+        {
+            _SSFFSUTRestoreN(&vol, SSF_FS_UT_LAND_SECTORS);
+            SSFFSSimFailKindAt(&_ssfFSUTSim, ops - 1u, kind);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "cfg", 100, 2, SSF_FS_OUTCOME_DEVICE) == false);
+            SSF_ASSERT(_SSFFSCheckForTest(&vol));
+            _SSFFSUTCheckRead(&vol, "cfg", 100, 1, SSF_FS_OUTCOME_OLDER_VERSION);
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTCheckRead(&vol, "cfg", 100, 1, SSF_FS_OUTCOME_OLDER_VERSION);
+            _SSFFSUTOps(&programs, &erases);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "cfg", 100, 1, SSF_FS_OUTCOME_OK));
+            _SSFFSUTOps(&programs2, &erases2);
+            SSF_ASSERT(programs2 > programs);
+            _SSFFSUTCheckRead(&vol, "cfg", 100, 1, SSF_FS_OUTCOME_OK);
+            SSFFSUnmount(&vol);
+        }
+
+        /* Remove's tombstone lands, then reports failure: OK, removed everywhere */
+        (void)_SSFFSUTLandOps(&vol, "cfg", true, 0, 0);
+        SSFFSSimFailKindAt(&_ssfFSUTSim, 0, SSF_FS_SIM_FAIL_LATE);
+        outcome = SSF_FS_OUTCOME_MAX;
+        SSF_ASSERT(SSFFSRemove(&vol, "cfg", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        _SSFFSUTCheckAbsent(&vol, "cfg");
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckAbsent(&vol, "cfg");
+        SSFFSUnmount(&vol);
+
+        /* A new name: lands -> OK and present after a remount; does not -> absent everywhere */
+        ops = _SSFFSUTLandOps(&vol, "n", false, 50, 3);
+        SSFFSSimFailKindAt(&_ssfFSUTSim, ops - 1u, SSF_FS_SIM_FAIL_LATE);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "n", 50, 3, SSF_FS_OUTCOME_OK));
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "n", 50, 3, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+        _SSFFSUTRestoreN(&vol, SSF_FS_UT_LAND_SECTORS);
+        SSFFSSimFailKindAt(&_ssfFSUTSim, ops - 1u, SSF_FS_SIM_FAIL_SILENT);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "n", 50, 3, SSF_FS_OUTCOME_DEVICE) == false);
+        _SSFFSUTCheckAbsent(&vol, "n");
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckAbsent(&vol, "n");
+        SSFFSUnmount(&vol);
+    }
+    _ssfFSUTKeyOpt = NULL;
 }
 
 #define SSF_FS_UT_EXCL_SECTORS (6u)
@@ -6215,6 +6427,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTRelocateFaults();
     _SSFFSUTRelocateFlip();
     _SSFFSUTFaultSweep();
+    _SSFFSUTDeviceLanded();
     _SSFFSUTExcludedTomb();
     _SSFFSUTObsoleteFailTomb();
 #endif

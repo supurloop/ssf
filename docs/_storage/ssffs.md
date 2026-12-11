@@ -75,7 +75,7 @@ encryption; no heap.
   | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size |
   | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected |
   | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |
-  | `DEVICE` | `Format`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included); `WriteFile`, `Remove`: or the 64-bit write counter is used up (nothing written; read the files, format) |
+  | `DEVICE` | `Format`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header |
   | `MISMATCH` | `Mount` (false) | Formatted with another geometry or format version, or with a larger `SSF_FS_MAX_FILE_SIZE` than this build's |
   | `MISMATCH` | `Format` (false) | Format generation counter exhausted |

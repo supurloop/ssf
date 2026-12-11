@@ -2555,6 +2555,13 @@ D86  Program or verify failure during a write or remove.
          is likely worn or faulty.
      (b) Keep using the sector; a retry may succeed.
      Recommend (a).
+     AMENDED 2026-12-11 (ssffs audit 3 S11, CD01 (b)): "written" is judged as Mount judges
+     it. A slot whose verify fails still counts if its SSF_FS_SLOT_SIZE encoded bytes read
+     back equal; an extent whose data verify fails is programmed in full anyway and counts
+     if the data read back matches its extent CRC. So OK means the next Mount sees the
+     change, and DEVICE means it does not. A failed WriteFile that left a slot of its version
+     on flash sets OLDER_VERSION on the entry (if it has a current), exactly as Mount does
+     for an incomplete newest version; IsSame then never reports UNCHANGED for it (4.7).
 
 21.3 Behavior sketch
   WriteFile(name, data, len):

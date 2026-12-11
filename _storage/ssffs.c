@@ -1831,20 +1831,41 @@ static bool _SSFFSIsSlotErased(const SSFFSVol_t *vol, uint16_t i, uint16_t k)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if slot (and its len data bytes, padded with 0x00 to the program unit) were     */
-/* programmed and verified in the open sector i (_SSFFSOpenSector, called first so this frame is */
-/* not live under a header write, D108), slot first (D23); *locOut receives its location. The    */
-/* space is consumed in RAM before programming, so a failure never reuses it (D86), except a     */
-/* slot that still reads fully erased: Mount would end the slot area there, so it is given back  */
-/* with its                                                                                      */
-/* (unwritten) data space. Bytes come from srcOpt, or verbatim from flash at srcAddr; plain     */
-/* srcOpt bytes are programmed straight from the caller's buffer up to the last whole unit, only */
-/* the padded tail through work (D110). False with nothing programmed if the record does not fit */
-/* above the slot table (S04); false if bytes copied from srcAddr do not match the slot's extent */
-/* CRC (a bit read wrong, S05), so a bad copy never replaces its source.                         */
+/* Returns true if the SSF_FS_SLOT_SIZE bytes of slot k of sector i read back equal to encoded:  */
+/* the slot is on flash as Mount reads it, whatever its padding holds (audit 3 S11).             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsSlotAsEncoded(const SSFFSVol_t *vol, uint16_t i, uint16_t k,
+                                  const uint8_t *encoded)
+{
+    uint8_t buf[SSF_FS_SLOT_SIZE];
+
+    SSF_REQUIRE((vol != NULL) && (encoded != NULL));
+
+    if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false)
+    { return false; }
+    return (memcmp(buf, encoded, sizeof(buf)) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if slot (and its len data bytes, padded with 0x00 to the program unit) are on    */
+/* flash as Mount accepts them, in the open sector i (_SSFFSOpenSector, called first so this     */
+/* frame is not live under a header write, D108), slot first (D23); *locOut receives its         */
+/* location. A program that fails its verify still counts if the record reads back as Mount     */
+/* reads it (audit 3 S11, CD01 (b)): the slot's encoded bytes equal, and the data, programmed in */
+/* full anyway, matching the extent CRC; so true means the next Mount sees the record and false */
+/* that it does not. *isSlotOutOpt is set if the slot is on flash, even when its data is not    */
+/* (Mount then sees an incomplete version). The space is consumed in RAM before programming, so */
+/* a failure never reuses it (D86), except a slot that still reads fully erased: Mount would end */
+/* the slot area there, so it is given back with its (unwritten) data space. Bytes come from    */
+/* srcOpt, or verbatim from flash at srcAddr; plain srcOpt bytes are programmed straight from   */
+/* the caller's buffer up to the last whole unit, only the padded tail through work (D110).     */
+/* False with nothing programmed if the record does not fit above the slot table (S04); false   */
+/* if bytes copied from srcAddr do not match the slot's extent CRC (a bit read wrong, S05), so a */
+/* bad copy never replaces its source.                                                           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOut,
-                              SSFFSSrc_t *srcOpt, uint32_t srcAddr, SSFFSLoc_t *locOut)
+                              SSFFSSrc_t *srcOpt, uint32_t srcAddr, SSFFSLoc_t *locOut,
+                              bool *isSlotOutOpt)
 {
     uint8_t buf[SSF_FS_SLOT_PROG_SIZE];
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
@@ -1855,10 +1876,12 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
     uint32_t chunk;
     uint32_t copy;
     uint32_t crc = SSF_CRC32_INITIAL;
+    bool isVerified = true;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE((slotInOut != NULL) && (locOut != NULL));
 
+    if (isSlotOutOpt != NULL) *isSlotOutOpt = false;
     sec = &vol->sector[i];
     SSF_REQUIRE(sec->state == SSF_FS_SECTOR_DATA);
     padded = SSF_FS_ROUND_UP_PU((uint32_t)slotInOut->length);
@@ -1876,8 +1899,9 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
     sec->slotCount++;
 
     _SSFFSSlotEncode(slotInOut, buf, sizeof(buf));
-    if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SLOT_OFFSET(i, locOut->slot), buf,
-                            sizeof(buf)) == false)
+    if ((_SSFFSProgramVerify(vol->ctx, SSF_FS_SLOT_OFFSET(i, locOut->slot), buf,
+                             sizeof(buf)) == false) &&
+        (_SSFFSIsSlotAsEncoded(vol, i, locOut->slot, buf) == false))
     {
         if (_SSFFSIsSlotErased(vol, i, locOut->slot))
         {
@@ -1886,13 +1910,16 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
         }
         return false;
     }
+    if (isSlotOutOpt != NULL) *isSlotOutOpt = true;
+
+    /* Data: a failed verify does not stop the rest, which may complete the extent anyway */
     if (srcOpt != NULL) plain = _SSFFSSrcPlain(srcOpt);
     if (plain != NULL)
     {
         done = (uint32_t)slotInOut->length - ((uint32_t)slotInOut->length % SSF_FS_PROGRAM_UNIT);
         if ((done > 0) &&
             (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + slotInOut->offset, plain,
-                                 done) == false)) return false;
+                                 done) == false)) isVerified = false;
         srcOpt->pos += done;
     }
     for (; done < padded; done += chunk)
@@ -1907,11 +1934,20 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
             crc = SSFCRC32(work, copy, crc);
         }
         if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + slotInOut->offset + done, work,
-                                chunk) == false) return false;
+                                chunk) == false) isVerified = false;
     }
+    if ((slotInOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) != 0) return true;
+
+    /* Not verified: the extent counts if its data reads back matching its CRC, as at Mount */
+    if (isVerified == false)
+    {
+        crc = SSF_CRC32_INITIAL;
+        return _SSFFSCRCData(vol, i, slotInOut->offset, slotInOut->length, &crc) &&
+               (crc == slotInOut->extCRC);
+    }
+
     /* A verbatim copy is checked as copied: program verify only compares with what was read */
-    return (srcOpt != NULL) || (slotInOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
-           (crc == slotInOut->extCRC);
+    return (srcOpt != NULL) || (crc == slotInOut->extCRC);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2299,7 +2335,7 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
                            ((slot.flags + SSF_FS_SLOT_FLAG_GEN_ONE) & SSF_FS_SLOT_FLAG_GEN_MASK));
     if ((_SSFFSOpenSector(vol, dest) == false) ||
         (_SSFFSWriteExtent(vol, dest, &slot, NULL, SSF_FS_SECTOR_OFFSET(v) + slot.offset,
-                           &copyLoc) == false)) return SSF_FS_OUTCOME_DEVICE;
+                           &copyLoc, NULL) == false)) return SSF_FS_OUTCOME_DEVICE;
     *locOut = copyLoc;
     _SSFFSMoveLive(vol, v, dest, SSF_FS_SLOT_REGION +
                    (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) ?
@@ -2795,6 +2831,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     uint8_t n;
     uint8_t x;
     bool isNew = false;
+    bool isSlot;
 
     /* No larger than the volume was formatted for, so its formatting build reads it (S10) */
     if (dataLen > vol->maxFileSize)
@@ -2900,9 +2937,15 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
         slot.length = pieces[x].length;
         slot.extCRC = extCRC[x];
         vol->activeSector = pieces[x].sector;
+        isSlot = false;
         if ((_SSFFSOpenSector(vol, pieces[x].sector) == false) ||
-            (_SSFFSWriteExtent(vol, pieces[x].sector, &slot, &src, 0, &ver.ext[x]) == false))
+            (_SSFFSWriteExtent(vol, pieces[x].sector, &slot, &src, 0, &ver.ext[x], &isSlot) ==
+             false))
         {
+            /* A slot of this version on flash makes it Mount's newest, incomplete candidate:  */
+            /* the file reads OLDER_VERSION, as after a remount, and is never UNCHANGED (S11)   */
+            if (((x > 0u) || isSlot) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT))
+            { ent->flags |= SSF_FS_ENTRY_OLDER_VERSION; }
             _SSFFSSrcEnd(&src);
             _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
             return false;
@@ -3040,7 +3083,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     vol->nextSequence++;
     vol->activeSector = pieces[0].sector;
     if ((_SSFFSOpenSector(vol, pieces[0].sector) == false) ||
-        (_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &loc) == false))
+        (_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &loc, NULL) == false))
     {
         _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
         return false;
@@ -3048,7 +3091,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
 
     /* Its copy in the next slot (D97); once the first is written the file is removed, so a */
     /* failed copy only loses the redundancy until the next reclaim of this sector          */
-    (void)_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &copyLoc);
+    (void)_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &copyLoc, NULL);
 
     /* Commit in RAM: tombstone-only entry, kept while the removed records exist (D79) */
     _SSFFSAdjustLive(vol, &ent->current, false);

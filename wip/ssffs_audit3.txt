@@ -94,6 +94,10 @@ S11. A DEVICE write or remove can be complete on flash; RAM and UNCHANGED disagr
              then fails verify (for example, a stuck-bit offset). Today they show NOT_FOUND
              and 'B' after the remount. With (a), the rewrite is not UNCHANGED, and the
              remount shows 'A'.
+    Fixed  : 2026-12-11 (plan C01, CD01 (b)), uncommitted. A record counts as written when it
+             reads back as Mount reads it. A failed write that leaves a slot on flash reads
+             OLDER_VERSION, as after a remount. Tests: _SSFFSUTDeviceLanded, and
+             _SSFFSUTFaultSweep with LATE and SILENT failures and a RAM-vs-Mount comparison.
 
 S12. Erase that fails its blank check: tombstone released, removed file returns   LOW PROVED
     Where  : _SSFFSEraseStart 2266-2269 (slotCount zeroed when the erase starts);

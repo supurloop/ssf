@@ -111,6 +111,47 @@ Steps
        C00.3 Docs: docs/_storage/ssffssim.md (API and table). Check: ssffssim unit test
              through ssffs-p1 if it runs there; otherwise the smallest binary that runs it.
   C01  S11: a DEVICE write or remove can be complete on flash (MEDIUM). Per CD01 (b).
+       DONE 2026-12-11 (uncommitted). Result:
+       - Tests:
+         - _SSFFSUTFaultSweep now runs each of CLEAN, LATE and SILENT at every op of every
+           step. After a failed step, _SSFFSUTSweepFailed checks the volume, checks that
+           each file reads its old content (OK or OLDER_VERSION), and checks that a remount
+           gives exactly the same ReadFile answers.
+         - New _SSFFSUTDeviceLanded, unencrypted and encrypted:
+           - A LATE fail on a write's slot or data tail -> OK, with the new content before
+             and after a remount.
+           - A CLEAN or SILENT fail on the data tail -> DEVICE; the old content reads
+             OLDER_VERSION before and after a remount; a rewrite of it programs.
+           - A LATE fail on Remove's tombstone -> OK, absent everywhere.
+           - A new name -> present if it landed, absent if not.
+         - On the old code the sweep fails at its remount comparison, and
+           _SSFFSUTDeviceLanded alone (sweep skipped, scratch build) fails at its first
+           LATE case (DEVICE, not OK).
+         - Changed by design: _SSFFSUTWriteFaults and _SSFFSUTRelocateFaults expected OK for
+           the old version after a failed write. They now accept OLDER_VERSION when a slot
+           of the new one landed. WriteFaults also checks that a remount gives the same
+           outcome, and asserts that the OLDER_VERSION case happened.
+       - Fix:
+         - _SSFFSWriteExtent: a failed slot verify counts if the encoded SSF_FS_SLOT_SIZE
+           bytes read back equal (new _SSFFSIsSlotAsEncoded).
+         - A failed data verify no longer stops the extent: the rest is programmed, then the
+           extent counts if the data's CRC read from flash equals extCRC.
+         - New out parameter isSlotOutOpt.
+         - _SSFFSWriteFileBody sets OLDER_VERSION on failure once a slot of the version is
+           on flash and the entry has a current.
+         - Remove and CopyRecord pass NULL, with no other change.
+       - Checks:
+         - ssffs-p1 PASS (60 s, unchanged); ssffs-p1-asan PASS (142 s); scratch PU 16 build
+           of ssffs_p1_main.c PASS (9 s).
+         - probeA and probeB (stuck padding cell, PU 16) on the fixed library: Remove OK,
+           then the rewrite persists; Write B OK, then the rewrite of A persists across the
+           remount.
+         - doccheck, linkcheck and namecheck pass on ssffs.
+       - Docs: ssffs.md DEVICE row (the change is not made, now or after Mount; landed means
+         OK; OLDER_VERSION is possible). Lines 31, 546 and 607 are true as written now, so
+         they are unchanged. fs_plan.txt D86 amended.
+       - Not run: main binary, cross builds. Flash and stack were not remeasured
+         (WriteExtent grew by one helper and a CRC path).
        C01.1 Tests first, _SSFFSUTDeviceLanded (C00's late fail: the bytes land, PROGRAM
              returns false):
              (1) WriteFile("cfg", A) OK. WriteFile("cfg", B), late fail on its last data

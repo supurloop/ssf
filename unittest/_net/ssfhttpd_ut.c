@@ -71,6 +71,7 @@ typedef struct
     size_t txChunk;                  /* Most bytes per send(); 0 => no limit */
     bool isSendStall;                /* Every send() is WANT_WRITE */
     bool isSendAlternate;            /* Every other send() is WANT_WRITE */
+    size_t txStallAt;                /* send() is WANT_WRITE once this many are taken; 0 => no */
     SSFPortTick_t sendGap;           /* send() is WANT_WRITE until this long after the last */
     SSFNetIOResult_t sendFailResult; /* If not SUCCESS, every send() returns it */
     uint32_t shutdownWaits;          /* WANT_WRITE results before shutdown() ends */
@@ -211,6 +212,8 @@ static SSFNetIOResult_t _SSFHTTPDUTSend(SSFNetTransport_t *t, const uint8_t *buf
     *sentOut = 0;
     if (uc->script.sendFailResult != SSF_NET_IO_SUCCESS) return uc->script.sendFailResult;
     if (uc->script.isSendStall) return SSF_NET_IO_WANT_WRITE;
+    if ((uc->script.txStallAt != 0) && (uc->txLen >= uc->script.txStallAt))
+    { return SSF_NET_IO_WANT_WRITE; }
     if (uc->script.isSendAlternate && ((uc->sendCount & 1u) == 1u)) return SSF_NET_IO_WANT_WRITE;
     if ((SSFPortGetTick64() - uc->lastSend) < uc->script.sendGap) return SSF_NET_IO_WANT_WRITE;
     uc->lastSend = SSFPortGetTick64();
@@ -1375,7 +1378,7 @@ static void _SSFHTTPDUTProbe(void *ctx, SSFHTTPDReq_t *req)
     f.value = "";                                              /* An empty value is valid */
     _utRsp.result = SSFHTTPDRespond(req, 200u, NULL, &f, 1u, NULL, 0);
     SSF_ASSERT(_utRsp.result);
-    SSF_ASSERT_TEST(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, NULL, 0));  /* Only once */
+    SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, NULL, 0) == false);   /* Only once */
     SSF_ASSERT_TEST(SSFHTTPDGetMethod(req));                   /* Request is done with */
 }
 
@@ -2329,6 +2332,309 @@ static void _SSFHTTPDUTExpect(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* What the done test handler does, and what it and doneFn saw                                   */
+/* --------------------------------------------------------------------------------------------- */
+typedef enum
+{
+    SSF_HTTPD_UT_DONE_RESPOND,       /* Respond 200 */
+    SSF_HTTPD_UT_DONE_NONE,          /* Return without responding */
+    SSF_HTTPD_UT_DONE_TOO_BIG,       /* Respond with a body that does not fit, then return */
+    SSF_HTTPD_UT_DONE_TWICE,         /* Respond, then try again */
+    SSF_HTTPD_UT_DONE_BIG,           /* Respond with a body as large as fits */
+    SSF_HTTPD_UT_DONE_REENTER        /* Respond, after checking lifecycle calls are refused */
+} SSFHTTPDUTDoneMode_t;
+
+#define SSF_HTTPD_UT_DONE_MAX (8u)
+typedef struct
+{
+    SSFHTTPDUTDoneMode_t mode;
+    uint32_t calls;
+    SSFHTTPDReqId_t ids[SSF_HTTPD_UT_DONE_MAX];      /* Each handler call's request id */
+    uint32_t doneCount;
+    SSFHTTPDReqId_t doneIds[SSF_HTTPD_UT_DONE_MAX];
+    SSFHTTPDDone_t results[SSF_HTTPD_UT_DONE_MAX];
+    bool isLiveInDone;               /* IsReqLive(id) was true inside doneFn */
+    bool isSecondRespond;            /* What the second Respond returned (TWICE) */
+    bool isReenter;                  /* doneFn checks that lifecycle calls are refused */
+    SSFHTTPDReq_t *lastReq;          /* The last handler call's req, kept to check it is refused */
+    void *ctx;
+} SSFHTTPDUTDone_t;
+static SSFHTTPDUTDone_t _utDone;
+static uint8_t _utDoneBig[SSF_HTTPD_CONFIG_TX_BUF_SIZE + 1u];
+
+/* --------------------------------------------------------------------------------------------- */
+/* A handler that records its request id and responds as _utDone.mode says.                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTDoneHandler(void *ctx, SSFHTTPDReq_t *req)
+{
+    static SSFHTTPDReqId_t id;       /* static: kept across the assertion longjmps */
+    static SSFPortTick_t tick;
+
+    (void)ctx;
+    id = SSFHTTPDGetReqId(req);
+    SSF_ASSERT((id != SSF_HTTPD_REQ_ID_NONE) && SSFHTTPDIsReqLive(id));
+    SSF_ASSERT(_utDone.calls < SSF_HTTPD_UT_DONE_MAX);
+    _utDone.ids[_utDone.calls] = id;
+    /* The slot's earlier request is not live, though this one is */
+    SSF_ASSERT((_utDone.calls == 0) || (SSFHTTPDIsReqLive(_utDone.ids[_utDone.calls - 1u]) ==
+                                        false));
+    _utDone.calls++;
+    _utDone.lastReq = req;
+    SSF_ASSERT_TEST(SSFHTTPDGetReqId(NULL));
+    switch (_utDone.mode)
+    {
+    case SSF_HTTPD_UT_DONE_RESPOND:
+        SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, (const uint8_t *)"ok", 2u));
+        SSF_ASSERT(SSFHTTPDGetReqId(req) == id);            /* Still the request's id */
+        SSF_ASSERT(SSFHTTPDIsReqLive(id));
+        SSF_ASSERT_TEST(SSFHTTPDGetMethod(req));            /* Views end with the response */
+        break;
+    case SSF_HTTPD_UT_DONE_NONE:
+        break;
+    case SSF_HTTPD_UT_DONE_TOO_BIG:
+        SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, _utDoneBig,
+                                   sizeof(_utDoneBig)) == false);
+        SSF_ASSERT(SSFHTTPDGetMethod(req) != NULL);         /* No response, so views still work */
+        break;
+    case SSF_HTTPD_UT_DONE_TWICE:
+        SSF_ASSERT(SSFHTTPDRespond(req, 201u, NULL, NULL, 0, NULL, 0));
+        _utDone.isSecondRespond = SSFHTTPDRespond(req, 202u, NULL, NULL, 0, NULL, 0);
+        break;
+    case SSF_HTTPD_UT_DONE_BIG:
+        SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, _utDoneBig, 256u));
+        break;
+    case SSF_HTTPD_UT_DONE_REENTER:
+        tick = 0;
+        SSF_ASSERT_TEST(SSFHTTPDTask(&tick));
+        SSF_ASSERT_TEST(SSFHTTPDStop());
+        SSF_ASSERT_TEST(SSFHTTPDDeInit());
+        SSF_ASSERT_TEST(SSFHTTPDStart(&_utOpts));
+        SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, NULL, 0));
+        break;
+    default:
+        SSF_ERROR();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* A doneFn that records the result.                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTDoneFn(void *ctx, SSFHTTPDReqId_t id, SSFHTTPDDone_t result)
+{
+    static SSFPortTick_t tick;
+
+    SSF_ASSERT(ctx == _utDone.ctx);
+    SSF_ASSERT(_utDone.doneCount < SSF_HTTPD_UT_DONE_MAX);
+    SSF_ASSERT((result > SSF_HTTPD_DONE_MIN) && (result < SSF_HTTPD_DONE_MAX));
+    _utDone.doneIds[_utDone.doneCount] = id;
+    _utDone.results[_utDone.doneCount] = result;
+    _utDone.doneCount++;
+    if (SSFHTTPDIsReqLive(id)) _utDone.isLiveInDone = true;
+    /* The handler's req is refused once its handler has returned */
+    SSF_ASSERT(_utDone.lastReq != NULL);
+    SSF_ASSERT_TEST(SSFHTTPDGetReqId(_utDone.lastReq));
+    SSF_ASSERT_TEST(SSFHTTPDRespond(_utDone.lastReq, 200u, NULL, NULL, 0, NULL, 0));
+    SSF_ASSERT_TEST(SSFHTTPDGetMethod(_utDone.lastReq));
+    if (_utDone.isReenter)
+    {
+        tick = 0;
+        SSF_ASSERT_TEST(SSFHTTPDTask(&tick));
+        SSF_ASSERT_TEST(SSFHTTPDStop());
+        SSF_ASSERT_TEST(SSFHTTPDDeInit());
+    }
+}
+
+static const SSFHTTPDRoute_t _utDoneRoutes[] =
+{
+    { NULL, "/d", _SSFHTTPDUTDoneHandler, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL }
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets up one listener with the done route, doneFn, and handler mode.                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSetupDone(SSFHTTPDUTDoneMode_t mode)
+{
+    static uint8_t ctx;
+
+    _SSFHTTPDUTSetup(1u);
+    _utOpts.routesOpt = _utDoneRoutes;
+    _utOpts.routeCount = 1u;
+    _utOpts.keepAliveIdle = (SSF_TICKS_PER_SEC * 20u) / 1000u;
+    _utOpts.doneFnOpt = _SSFHTTPDUTDoneFn;
+    _utOpts.doneCtxOpt = &ctx;
+    memset(&_utDone, 0, sizeof(_utDone));
+    _utDone.mode = mode;
+    _utDone.ctx = &ctx;
+}
+
+#define SSF_HTTPD_UT_D SSF_HTTPD_UT_REQ("/d")
+#define SSF_HTTPD_UT_D_CLOSE SSF_HTTPD_UT_REQ_CLOSE("/d")
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests the response contract: request ids, doneFn results, refused second responses.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTDone(void)
+{
+    SSFHTTPDUTChild_t *uc;
+    size_t off;
+    uint32_t i;
+    SSFPortTick_t start;
+    SSFPortTick_t took;
+    SSFPortTick_t t50 = (SSF_TICKS_PER_SEC * 50u) / 1000u;
+
+    /* Ids nothing has: none, past the slots, never issued */
+    SSFHTTPDInit();
+    SSF_ASSERT(SSFHTTPDIsReqLive(SSF_HTTPD_REQ_ID_NONE) == false);
+    SSF_ASSERT(SSFHTTPDIsReqLive(0x101u) == false);
+    SSF_ASSERT(SSFHTTPDIsReqLive(0xFFFFFFFFul) == false);
+    SSF_ASSERT(SSFHTTPDIsReqLive((1ul << 8) | SSF_HTTPD_CONFIG_MAX_CONNS) == false);
+    SSFHTTPDDeInit();
+    SSF_ASSERT_TEST(SSFHTTPDIsReqLive(0x101u));                 /* Not initialized */
+
+    /* Sent responses: one SENT per handled request, in order; each request a new id */
+    _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_RESPOND);
+    _SSFHTTPDUTOpen(SSF_HTTPD_UT_D SSF_HTTPD_UT_D SSF_HTTPD_UT_D_CLOSE,
+                    3u * (sizeof(SSF_HTTPD_UT_D) - 1u) + 19u);
+    uc = _SSFHTTPDUTRun(2000u);
+    off = 0;
+    (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, false);
+    (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, false);
+    (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, true);
+    SSF_ASSERT((off == uc->txLen) && (_utDone.calls == 3u) && (_utDone.doneCount == 3u));
+    for (i = 0; i < 3u; i++)
+    {
+        SSF_ASSERT(_utDone.doneIds[i] == _utDone.ids[i]);
+        SSF_ASSERT(_utDone.results[i] == SSF_HTTPD_DONE_SENT);
+        SSF_ASSERT(SSFHTTPDIsReqLive(_utDone.ids[i]) == false);
+        SSF_ASSERT((i == 0) || (_utDone.ids[i] != _utDone.ids[i - 1u]));
+        SSF_ASSERT((i == 0) || ((_utDone.ids[i] & 0xFFu) == (_utDone.ids[i - 1u] & 0xFFu)));
+    }
+    SSF_ASSERT(_utDone.isLiveInDone == false);
+    SSFHTTPDDeInit();
+
+    /* No response, or one that does not fit: ABORTED at once, then 500 and close */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFHTTPDUTSetupDone((i == 0) ? SSF_HTTPD_UT_DONE_NONE : SSF_HTTPD_UT_DONE_TOO_BIG);
+        _SSFHTTPDUTOpen(SSF_HTTPD_UT_D SSF_HTTPD_UT_D, 2u * (sizeof(SSF_HTTPD_UT_D) - 1u));
+        uc = _SSFHTTPDUTRun(2000u);
+        off = 0;
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 500u, true);
+        SSF_ASSERT((off == uc->txLen) && (_utDone.calls == 1u) && (_utDone.doneCount == 1u));
+        SSF_ASSERT((_utDone.results[0] == SSF_HTTPD_DONE_ABORTED) &&
+                   (_utDone.doneIds[0] == _utDone.ids[0]));
+        SSFHTTPDDeInit();
+    }
+
+    /* A second response is refused; the first is sent */
+    _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_TWICE);
+    _utDone.isSecondRespond = true;
+    _SSFHTTPDUTOpen(SSF_HTTPD_UT_D_CLOSE, sizeof(SSF_HTTPD_UT_D_CLOSE) - 1u);
+    uc = _SSFHTTPDUTRun(2000u);
+    off = 0;
+    (void)_SSFHTTPDUTBodyResp(uc, &off, 201u, true);
+    SSF_ASSERT((off == uc->txLen) && (_utDone.isSecondRespond == false));
+    SSF_ASSERT((_utDone.doneCount == 1u) && (_utDone.results[0] == SSF_HTTPD_DONE_SENT));
+    SSFHTTPDDeInit();
+
+    /* Requests the server answers itself are not the app's: no doneFn */
+    _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_RESPOND);
+    _SSFHTTPDUTOpen(SSF_HTTPD_UT_REQ("/nope") "BAD\r\n\r\n",
+                    sizeof(SSF_HTTPD_UT_REQ("/nope")) + 6u);
+    uc = _SSFHTTPDUTRun(2000u);
+    off = 0;
+    (void)_SSFHTTPDUTBodyResp(uc, &off, 404u, false);
+    (void)_SSFHTTPDUTBodyResp(uc, &off, 400u, true);
+    SSF_ASSERT((_utDone.calls == 0) && (_utDone.doneCount == 0));
+    SSFHTTPDDeInit();
+
+    /* The client goes away, or fails, while the response is sent: CLIENT_CLOSED at once */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_RESPOND);
+        _utScript.sendFailResult = (i == 0) ? SSF_NET_IO_CLOSED : SSF_NET_IO_ERROR;
+        _SSFHTTPDUTOpen(SSF_HTTPD_UT_D, sizeof(SSF_HTTPD_UT_D) - 1u);
+        start = SSFPortGetTick64();
+        uc = _SSFHTTPDUTRun(2000u);
+        took = SSFPortGetTick64() - start;
+        SSF_ASSERT(took < (_utOpts.sendIdleTimeout / 2u));
+        SSF_ASSERT((uc->isOpen == false) && (_utDone.doneCount == 1u));
+        SSF_ASSERT((_utDone.results[0] == SSF_HTTPD_DONE_CLIENT_CLOSED) &&
+                   (_utDone.doneIds[0] == _utDone.ids[0]));
+        SSFHTTPDDeInit();
+    }
+
+    /* The client takes nothing for sendIdleTimeout: TIMEOUT */
+    _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_RESPOND);
+    _utOpts.sendIdleTimeout = t50;
+    _utScript.isSendStall = true;
+    _SSFHTTPDUTOpen(SSF_HTTPD_UT_D, sizeof(SSF_HTTPD_UT_D) - 1u);
+    uc = _SSFHTTPDUTRun(2000u);
+    SSF_ASSERT((uc->isOpen == false) && (_utDone.doneCount == 1u));
+    SSF_ASSERT(_utDone.results[0] == SSF_HTTPD_DONE_TIMEOUT);
+    SSFHTTPDDeInit();
+
+    /* Partly sent, the client takes no more for sendIdleTimeout: TIMEOUT, not SENT */
+    _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_BIG);
+    _utOpts.sendIdleTimeout = t50;
+    _utScript.txChunk = 16u;
+    _utScript.txStallAt = 32u;
+    _SSFHTTPDUTOpen(SSF_HTTPD_UT_D, sizeof(SSF_HTTPD_UT_D) - 1u);
+    uc = _SSFHTTPDUTRun(2000u);
+    SSF_ASSERT((uc->isOpen == false) && (uc->txLen == 32u) && (_utDone.doneCount == 1u));
+    SSF_ASSERT(_utDone.results[0] == SSF_HTTPD_DONE_TIMEOUT);
+    SSFHTTPDDeInit();
+
+    /* Stop, or DeInit, while a response is being sent: STOPPED; then the id is not live */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_RESPOND);
+        _utScript.isSendStall = true;
+        _SSFHTTPDUTOpen(SSF_HTTPD_UT_D, sizeof(SSF_HTTPD_UT_D) - 1u);
+        _SSFHTTPDUTRunFor(30u);
+        SSF_ASSERT((_utDone.calls == 1u) && (_utDone.doneCount == 0));
+        SSF_ASSERT(SSFHTTPDIsReqLive(_utDone.ids[0]));
+        if (i == 0)
+        {
+            SSFHTTPDStop();
+            SSF_ASSERT(SSFHTTPDIsReqLive(_utDone.ids[0]) == false);
+        }
+        SSFHTTPDDeInit();
+        SSF_ASSERT((_utDone.doneCount == 1u) && (_utDone.results[0] == SSF_HTTPD_DONE_STOPPED));
+        SSF_ASSERT(_utDone.doneIds[0] == _utDone.ids[0]);
+    }
+
+    /* Without doneFn requests end the same way */
+    _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_RESPOND);
+    _utOpts.doneFnOpt = NULL;
+    _SSFHTTPDUTOpen(SSF_HTTPD_UT_D_CLOSE, sizeof(SSF_HTTPD_UT_D_CLOSE) - 1u);
+    uc = _SSFHTTPDUTRun(2000u);
+    off = 0;
+    (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, true);
+    SSF_ASSERT((_utDone.calls == 1u) && (_utDone.doneCount == 0));
+    SSF_ASSERT(SSFHTTPDIsReqLive(_utDone.ids[0]) == false);
+    SSFHTTPDDeInit();
+
+    /* Lifecycle calls from a handler or doneFn are refused */
+    _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_REENTER);
+    _utDone.isReenter = true;
+    _SSFHTTPDUTOpen(SSF_HTTPD_UT_D_CLOSE, sizeof(SSF_HTTPD_UT_D_CLOSE) - 1u);
+    uc = _SSFHTTPDUTRun(2000u);
+    off = 0;
+    (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, true);
+    SSF_ASSERT((_utDone.calls == 1u) && (_utDone.doneCount == 1u));
+    SSFHTTPDDeInit();
+    _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_RESPOND);
+    _utDone.isReenter = true;
+    _utScript.isSendStall = true;
+    _SSFHTTPDUTOpen(SSF_HTTPD_UT_D, sizeof(SSF_HTTPD_UT_D) - 1u);
+    _SSFHTTPDUTRunFor(30u);
+    SSFHTTPDStop();                              /* doneFn refuses Stop from inside Stop */
+    SSF_ASSERT(_utDone.doneCount == 1u);
+    SSFHTTPDDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfhttpd unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHTTPDUnitTest(void)
@@ -2345,6 +2651,7 @@ void SSFHTTPDUnitTest(void)
         _SSFHTTPDUTEviction();
         _SSFHTTPDUTBodies();
         _SSFHTTPDUTExpect();
+        _SSFHTTPDUTDone();
     }
 }
 #endif /* SSF_CONFIG_HTTPD_UNIT_TEST */

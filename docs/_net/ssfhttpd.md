@@ -78,6 +78,21 @@ responses, authentication, CORS, SSE and static content come next.
   [Routing](#routing).
 - **Bodies** are read whole into the receive buffer before the handler runs; see
   [Request Bodies](#bodies).
+- **Requests and ids:** a handler's `SSFHTTPDReq_t *` is valid only while the handler runs;
+  the same slot's next request reuses it. A request the app has been given is named for longer
+  by its id ([`SSFHTTPDGetReqId`](#ssfhttpdgetreqid)), live from the handler call until the
+  request ends; then `doneFnOpt` reports how (`SSFHTTPDDone_t`), and the id is never live again
+  while the module stays initialized, until its 24-bit generation wraps per slot. Requests the
+  server answers itself (routing, errors) are not given to the app, so they have no id and no
+  `doneFnOpt` call. A handler or `doneFnOpt` may not call `Start`, `Stop`, `DeInit` or `Task`.
+
+  | Result | When |
+  |--------|------|
+  | `SSF_HTTPD_DONE_SENT` | The response's last byte went to the transport |
+  | `SSF_HTTPD_DONE_CLIENT_CLOSED` | The client closed or failed before that |
+  | `SSF_HTTPD_DONE_TIMEOUT` | The client took nothing for `sendIdleTimeout` |
+  | `SSF_HTTPD_DONE_ABORTED` | The handler returned without a response; the client gets 500 |
+  | `SSF_HTTPD_DONE_STOPPED` | [`Stop`](#ssfhttpdstop) or [`DeInit`](#ssfhttpddeinit) ended it |
 - **Views:** the request [accessors](#functions) point into the connection's receive buffer;
   they are valid only while the handler runs and before it responds.
 
@@ -109,7 +124,8 @@ A checked request is answered by the first rule that applies:
   list of every route's method fits in `SSF_HTTPD_ALLOW_MAX_LEN` (128) characters.
 - `TRACE` is not standard here, so it gets 501 unless a route names it.
 - A handler must start a response before it returns (D04); one that does not is answered
-  500 Internal Server Error and the connection closes.
+  500 Internal Server Error, the connection closes, and `doneFnOpt` reports
+  `SSF_HTTPD_DONE_ABORTED`.
 
 <a id="bodies"></a>
 
@@ -214,6 +230,8 @@ and the chunked decoder: 22.6 KB with the defaults on x86-64.
 | [`bool SSFHTTPDTask(nextTimeoutInOutOpt)`](#ssfhttpdtask) | Run the server |
 | [`bool SSFHTTPDRespond(req, status, contentTypeOpt, fieldsOpt, fieldCount, bodyOpt, bodyLen)`](#ssfhttpdrespond) | Send a whole response |
 | [`uint8_t SSFHTTPDConnCount()`](#ssfhttpdconncount) | Open connections |
+| [`SSFHTTPDReqId_t SSFHTTPDGetReqId(req)`](#ssfhttpdgetreqid) | Request id |
+| [`bool SSFHTTPDIsReqLive(id)`](#ssfhttpdisreqlive) | Has the request not ended? |
 | [`SSFCStrIn_t SSFHTTPDGetMethod(req)`](#ssfhttpdgetmethod) | Request method |
 | [`void SSFHTTPDGetPath(req, pathOut, pathLenOut)`](#ssfhttpdgetpath) | Raw path |
 | [`bool SSFHTTPDGetQuery(req, queryOut, queryLenOut)`](#ssfhttpdgetquery) | Raw query |
@@ -237,6 +255,9 @@ and the chunked decoder: 22.6 KB with the defaults on x86-64.
 | `SSFHTTPDOpts_t` | Struct | Server options; see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDRoute_t` | Struct | One route; see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDUnixNowFn_t` | Callback | `bool (*)(SSFPortTick_t *unixSysOutOpt)`: the Unix time in ticks; `false` if the clock is not set |
+| `SSFHTTPDReqId_t` | `uint32_t` | Names a request after its handler returns; `SSF_HTTPD_REQ_ID_NONE` (0) is never one |
+| `SSFHTTPDDone_t` | Enum | How a request ended; see [Design](#design) |
+| `SSFHTTPDDoneFn_t` | Callback | `void (*)(void *ctx, SSFHTTPDReqId_t id, SSFHTTPDDone_t result)`: request `id` ended with `result`; the id is no longer live |
 | `SSFHTTPDBodyMode_t` | Enum | `SSF_HTTPD_BODY_NONE`, `_BUFFERED`, `_STREAMED` |
 | `SSFHTTPDReq_t` | Opaque struct | A request, as handlers receive it |
 | `SSFHTTPDHandlerFn_t` | Callback | `void (*)(void *ctx, SSFHTTPDReq_t *req)`: handles a request; must start a response before it returns |
@@ -268,6 +289,7 @@ void SSFHTTPDDeInit(void);
 ```
 
 Stops the server if it is running (see [`Stop`](#ssfhttpdstop)) and deinitializes the module.
+Not from a handler or `doneFnOpt`.
 
 ---
 
@@ -302,6 +324,7 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `sendIdleTimeout` | `> 0`. Most ticks the client may take no response bytes, or the stream may take to end |
 | `keepAliveIdle` | Ticks a connection is kept waiting for its next request; 0 to close after each response |
 | `maxRequestsPerConn` | Requests a connection serves; the last says `Connection: close`. 0 for no limit. |
+| `doneFnOpt`, `doneCtxOpt` | Told how each request given to a handler ended; `NULL` for not told |
 
 | `SSFHTTPDRoute_t` field | Description |
 |-------|-------------|
@@ -359,8 +382,9 @@ SSFHTTPDDeInit();
 void SSFHTTPDStop(void);
 ```
 
-Closes every connection at once, then every listener. Does nothing if the server is not
-running.
+Closes every connection at once, then every listener; requests still being answered end with
+`SSF_HTTPD_DONE_STOPPED`. Does nothing if the server is not running. Not from a handler or
+`doneFnOpt`.
 
 ---
 
@@ -374,7 +398,8 @@ bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt);
 
 Runs the server: gives each connection at most one receive, send or shutdown step, checks its
 timeout, then accepts at most one pending connection per listener into a free slot. Call it
-from the app's loop. Does nothing if the server is not running.
+from the app's loop, not from a handler or `doneFnOpt`. Does nothing if the server is not
+running.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -454,12 +479,12 @@ Builds a whole response in the connection's send buffer, copying the body, and s
 it after the handler returns. The head is the status line with the standard reason phrase,
 `Date`, `Server`, `Connection` as [keep-alive](#design) needs, `Content-Type`, the app's
 fields in order, then `Content-Length` (none for 204 and 304). A HEAD request gets the same
-head, with the body's length, and no body. Call it once, from the handler; the request
-accessors are refused after it.
+head, with the body's length, and no body. Call it from the handler; the request accessors,
+except [`GetReqId`](#ssfhttpdgetreqid), are refused after it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `req` | in | `SSFHTTPDReq_t *` | The handler's request, not yet answered. Non-`NULL`. |
+| `req` | in | `SSFHTTPDReq_t *` | The running handler's request. Non-`NULL`. |
 | `status` | in | `uint16_t` | 200..599 |
 | `contentTypeOpt` | in | `SSFCStrIn_t` | `Content-Type` value, such as `"application/json"`; `NULL` for none |
 | `fieldsOpt` | in | `const SSFHTTPHdrField_t *` | More fields: each name a token and not one the server writes (`Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Date`, `Server`, `Content-Type`, case ignored); each value `' '`..`'~'` and tabs, no space or tab at either end, may be `""`. May be `NULL` if `fieldCount` is 0. |
@@ -467,9 +492,10 @@ accessors are refused after it.
 | `bodyOpt` | in | `const uint8_t *` | Body, copied. May be `NULL` if `bodyLen` is 0. |
 | `bodyLen` | in | `size_t` | Body length; 0 for 204 and 304 |
 
-**Returns:** `true` if the response is queued; `false`, with nothing queued, if the head and
-body do not fit `SSF_HTTPD_CONFIG_TX_BUF_SIZE`. The handler may then respond again; if it
-returns without a response the request is answered 500.
+**Returns:** `true` if the response is queued; `false`, with nothing queued, if the request
+already has a response, or if the head and body do not fit `SSF_HTTPD_CONFIG_TX_BUF_SIZE`. In
+the second case the handler may respond again; if it returns without a response the request
+is answered 500.
 
 **Example:**
 
@@ -486,6 +512,72 @@ if ((req != NULL) &&
 {
     /* did not fit: respond with an error, or return and the request gets 500 */
 }
+```
+
+---
+
+<a id="ssfhttpdgetreqid"></a>
+
+### [↑](#functions) [`SSFHTTPDReqId_t SSFHTTPDGetReqId()`](#functions)
+
+```c
+SSFHTTPDReqId_t SSFHTTPDGetReqId(const SSFHTTPDReq_t *req);
+```
+
+Returns the request's id, which names it after the handler returns (see [Design](#design)).
+Valid from the handler also after it responds.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The running handler's request. Non-`NULL`. |
+
+**Returns:** the id, never `SSF_HTTPD_REQ_ID_NONE`.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+/* In a handler */
+SSFHTTPDReq_t *req = NULL;     /* the handler's req */
+static SSFHTTPDReqId_t lastId = SSF_HTTPD_REQ_ID_NONE;
+
+if (req != NULL) lastId = SSFHTTPDGetReqId(req);
+/* doneFnOpt is later called with lastId */
+```
+
+---
+
+<a id="ssfhttpdisreqlive"></a>
+
+### [↑](#functions) [`bool SSFHTTPDIsReqLive()`](#functions)
+
+```c
+bool SSFHTTPDIsReqLive(SSFHTTPDReqId_t id);
+```
+
+Checks whether a request has not ended: true from its handler call until `doneFnOpt` would
+report its result, also when `doneFnOpt` is `NULL`. Safe with any id while the module is
+initialized.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `id` | in | `SSFHTTPDReqId_t` | A request id, or any value |
+
+**Returns:** `true` if the request is live; `false` for an ended, unknown or
+`SSF_HTTPD_REQ_ID_NONE` id.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+SSFHTTPDReqId_t id = SSF_HTTPD_REQ_ID_NONE;     /* from SSFHTTPDGetReqId() */
+
+SSFHTTPDInit();
+if (SSFHTTPDIsReqLive(id) == false)
+{
+    /* nothing more can be sent for it */
+}
+SSFHTTPDDeInit();
 ```
 
 ---

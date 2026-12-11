@@ -55,6 +55,22 @@ extern "C" {
 
 typedef struct SSFHTTPDReq SSFHTTPDReq_t;
 
+/* Names one request for as long as the module stays initialized; see SSFHTTPDGetReqId() */
+typedef uint32_t SSFHTTPDReqId_t;
+#define SSF_HTTPD_REQ_ID_NONE (0ul)          /* No request has this id */
+
+/* How a request given to the app ended */
+typedef enum
+{
+    SSF_HTTPD_DONE_MIN = -1,
+    SSF_HTTPD_DONE_SENT,                 /* The whole response went to the transport */
+    SSF_HTTPD_DONE_CLIENT_CLOSED,        /* The client closed or failed before that */
+    SSF_HTTPD_DONE_TIMEOUT,              /* The client took nothing for sendIdleTimeout */
+    SSF_HTTPD_DONE_ABORTED,              /* The handler started no response; 500 was sent */
+    SSF_HTTPD_DONE_STOPPED,              /* SSFHTTPDStop() or SSFHTTPDDeInit() ended it */
+    SSF_HTTPD_DONE_MAX
+} SSFHTTPDDone_t;
+
 /* How a route receives a request body */
 typedef enum
 {
@@ -77,6 +93,9 @@ typedef bool (*SSFHTTPDBodyInFn_t)(void *ctx, SSFHTTPDReq_t *req, const uint8_t 
 
 /* Gives the Unix time in ticks; false if the clock is not set. SSFRTCGetUnixNow() fits. */
 typedef bool (*SSFHTTPDUnixNowFn_t)(SSFPortTick_t *unixSysOutOpt);
+
+/* Reports how the request id ended; the id is no longer live. */
+typedef void (*SSFHTTPDDoneFn_t)(void *ctx, SSFHTTPDReqId_t id, SSFHTTPDDone_t result);
 
 /* One route; app owned, must outlive SSFHTTPDStop() */
 typedef struct
@@ -110,6 +129,8 @@ typedef struct
     SSFPortTick_t sendIdleTimeout;       /* > 0. Most time the client takes no response bytes */
     SSFPortTick_t keepAliveIdle;         /* Close an idle connection after this; 0 => no reuse */
     uint16_t maxRequestsPerConn;         /* 0 => no limit */
+    SSFHTTPDDoneFn_t doneFnOpt;          /* Told how each handled request ended; NULL => not */
+    void *doneCtxOpt;                    /* Passed to doneFnOpt */
 } SSFHTTPDOpts_t;
 
 /* --------------------------------------------------------------------------------------------- */
@@ -134,12 +155,19 @@ bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt);
 /* Returns the number of open connections. */
 uint8_t SSFHTTPDConnCount(void);
 
-/* Sends a whole response with a copied body; false, with nothing sent, if it does not fit. */
+/* Sends a whole response with a copied body; false, with nothing sent, if it does not fit or */
+/* the request already has a response.                                                       */
 bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
                      const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
                      const uint8_t *bodyOpt, size_t bodyLen);
 
-/* Request accessors: valid only while the request's handler runs. */
+/* Returns the request's id, also after the handler has responded. */
+SSFHTTPDReqId_t SSFHTTPDGetReqId(const SSFHTTPDReq_t *req);
+
+/* Returns true from the id's handler call until doneFn reports how it ended. */
+bool SSFHTTPDIsReqLive(SSFHTTPDReqId_t id);
+
+/* Request accessors: valid only while the request's handler runs, until it responds. */
 /* Returns the request method, NUL-terminated. */
 SSFCStrIn_t SSFHTTPDGetMethod(const SSFHTTPDReq_t *req);
 

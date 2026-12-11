@@ -60,6 +60,8 @@ typedef enum
 } SSFHTTPDConnState_t;
 
 #define SSF_HTTPD_REQ_MAGIC (0x48545251ul)
+#define SSF_HTTPD_REQ_SLOT_BITS (8u)                 /* A request id is generation, slot */
+#define SSF_HTTPD_REQ_GEN_MASK (0xFFFFFFul)
 
 /* How the request body is framed */
 typedef enum
@@ -101,6 +103,9 @@ struct SSFHTTPDConn
     size_t rawOff;                   /* CHUNKED: next undecoded byte in rx */
     size_t consumeLen;               /* rx bytes of this request, once its body is read */
     bool isExpect100;                /* The client waits for 100 Continue before its body */
+    bool isInHandler;                /* The request's handler is running */
+    bool isReqLive;                  /* The app has the request and doneFn has not ended it */
+    uint32_t reqGen;                 /* The request's generation, 1..SSF_HTTPD_REQ_GEN_MASK */
     SSFHTTPHdrChunked_t dec;
     SSFHTTPDHandlerFn_t handler;     /* Runs once the body is read */
     void *handlerCtx;
@@ -122,6 +127,7 @@ typedef struct
     SSFHTTPDOpts_t opts;             /* Copy; locals hold the bound addresses */
     SSFHTTPDConn_t conns[SSF_HTTPD_CONFIG_MAX_CONNS];
     SSFNetTransport_t *spare;        /* Idle child that lets a waiting connection evict one */
+    uint8_t callbackDepth;           /* > 0 while a handler or doneFn runs */
 } SSFHTTPDServer_t;
 
 /* --------------------------------------------------------------------------------------------- */
@@ -300,6 +306,7 @@ static void _SSFHTTPDConnClose(SSFHTTPDConn_t *conn)
 {
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(conn->state != SSF_HTTPD_CONN_FREE);
+    SSF_REQUIRE(conn->isReqLive == false);
 
     conn->transport->close(conn->transport);
     conn->state = SSF_HTTPD_CONN_FREE;
@@ -540,6 +547,42 @@ static bool _SSFHTTPDSplitTarget(SSFHTTPDConn_t *conn, const char *target)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns conn's live request's id.                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPDReqId_t _SSFHTTPDReqIdOf(const SSFHTTPDConn_t *conn)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE((conn->reqGen > 0) && (conn->reqGen <= SSF_HTTPD_REQ_GEN_MASK));
+
+    return (SSFHTTPDReqId_t)((conn->reqGen << SSF_HTTPD_REQ_SLOT_BITS) |
+                             (uint32_t)(conn - _ssfhttpd.conns));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends conn's live request, if any, with result: its id is retired, then doneFn is told.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDReqEnd(SSFHTTPDConn_t *conn, SSFHTTPDDone_t result)
+{
+    SSFHTTPDReqId_t id;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE((result > SSF_HTTPD_DONE_MIN) && (result < SSF_HTTPD_DONE_MAX));
+
+    if (conn->isReqLive == false) return;
+    id = _SSFHTTPDReqIdOf(conn);
+    conn->isReqLive = false;
+    /* The next request on this slot gets a new id; 0 is never a generation */
+    conn->reqGen = (conn->reqGen + 1u) & SSF_HTTPD_REQ_GEN_MASK;
+    if (conn->reqGen == 0) conn->reqGen = 1u;
+    if (_ssfhttpd.opts.doneFnOpt != NULL)
+    {
+        _ssfhttpd.callbackDepth++;
+        _ssfhttpd.opts.doneFnOpt(_ssfhttpd.opts.doneCtxOpt, id, result);
+        _ssfhttpd.callbackDepth--;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs handler for conn's request; 500 and close if it starts no response (D04).                */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPDCallHandler(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handler, void *ctx,
@@ -549,6 +592,9 @@ static void _SSFHTTPDCallHandler(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handl
     SSF_REQUIRE(handler != NULL);
 
     conn->state = SSF_HTTPD_CONN_HANDLER;
+    conn->isReqLive = true;
+    conn->isInHandler = true;
+    _ssfhttpd.callbackDepth++;
     /* Is there a body? */
     if (conn->bodyLen > 0)
     {
@@ -563,10 +609,13 @@ static void _SSFHTTPDCallHandler(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handl
         conn->rx[end] = save;
     }
     else handler(ctx, &conn->req);
+    _ssfhttpd.callbackDepth--;
+    conn->isInHandler = false;
     /* Did the handler return without starting a response? */
     if (conn->state == SSF_HTTPD_CONN_HANDLER)
     {
-        /* Yes */
+        /* Yes, the request ends here; the client gets 500 */
+        _SSFHTTPDReqEnd(conn, SSF_HTTPD_DONE_ABORTED);
         _SSFHTTPDRespondPlain(conn, 500u, NULL, true, now);
     }
 }
@@ -1219,15 +1268,25 @@ static bool _SSFHTTPDPumpSend(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         if (conn->txOff == conn->txLen)
         {
             /* Yes, end the connection or begin the next request */
+            _SSFHTTPDReqEnd(conn, SSF_HTTPD_DONE_SENT);
             if (conn->isClose) conn->state = SSF_HTTPD_CONN_SHUTDOWN;
             else _SSFHTTPDNextRequest(conn, now);
         }
         return true;
     }
-    /* Did the client go away or stop taking bytes for too long? */
-    if ((res == SSF_NET_IO_CLOSED) || (res == SSF_NET_IO_ERROR) || (now >= conn->deadline))
+    /* Did the client go away? */
+    if ((res == SSF_NET_IO_CLOSED) || (res == SSF_NET_IO_ERROR))
     {
         /* Yes, nothing more can be sent */
+        _SSFHTTPDReqEnd(conn, SSF_HTTPD_DONE_CLIENT_CLOSED);
+        _SSFHTTPDConnClose(conn);
+        return true;
+    }
+    /* No, has it taken nothing for too long? */
+    if (now >= conn->deadline)
+    {
+        /* Yes */
+        _SSFHTTPDReqEnd(conn, SSF_HTTPD_DONE_TIMEOUT);
         _SSFHTTPDConnClose(conn);
         return true;
     }
@@ -1338,6 +1397,8 @@ bool SSFHTTPDStart(const SSFHTTPDOpts_t *opts)
         _ssfhttpd.conns[i].transport = _ssfhttpd.opts.children[i];
         _ssfhttpd.conns[i].req.magic = SSF_HTTPD_REQ_MAGIC;
         _ssfhttpd.conns[i].req.conn = &_ssfhttpd.conns[i];
+        /* Generations go on across Stop and Start, so old ids stay retired */
+        if (_ssfhttpd.conns[i].reqGen == 0) _ssfhttpd.conns[i].reqGen = 1u;
     }
     _ssfhttpd.spare = _ssfhttpd.opts.children[SSF_HTTPD_CONFIG_MAX_CONNS];
     _ssfhttpd.isRunning = true;
@@ -1352,12 +1413,14 @@ void SSFHTTPDStop(void)
     uint32_t i;
 
     SSF_REQUIRE(_ssfhttpd.isInit);
+    SSF_REQUIRE(_ssfhttpd.callbackDepth == 0);
 
     if (_ssfhttpd.isRunning == false) return;
     for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
     {
         SSFHTTPDConn_t *conn = &_ssfhttpd.conns[i];
 
+        _SSFHTTPDReqEnd(conn, SSF_HTTPD_DONE_STOPPED);
         if (conn->state != SSF_HTTPD_CONN_FREE) _SSFHTTPDConnClose(conn);
     }
     _SSFHTTPDCloseListeners(_ssfhttpd.opts.listenerCount);
@@ -1374,6 +1437,7 @@ bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt)
     uint8_t i;
 
     SSF_REQUIRE(_ssfhttpd.isInit);
+    SSF_REQUIRE(_ssfhttpd.callbackDepth == 0);
 
     if (_ssfhttpd.isRunning == false) return false;
 
@@ -1471,7 +1535,7 @@ void SSFHTTPDGetLocal(uint8_t index, SSFNetAddr_t *localOut)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the connection of req, a handle whose handler is running.                             */
 /* --------------------------------------------------------------------------------------------- */
-static SSFHTTPDConn_t *_SSFHTTPDReqConn(const SSFHTTPDReq_t *req)
+static SSFHTTPDConn_t *_SSFHTTPDReqConnAny(const SSFHTTPDReq_t *req)
 {
     uint32_t i;
 
@@ -1485,11 +1549,45 @@ static SSFHTTPDConn_t *_SSFHTTPDReqConn(const SSFHTTPDReq_t *req)
         if (req != &conn->req) continue;
         SSF_REQUIRE(req->magic == SSF_HTTPD_REQ_MAGIC);
         SSF_REQUIRE(req->conn == conn);
-        SSF_REQUIRE(conn->state == SSF_HTTPD_CONN_HANDLER);
+        SSF_REQUIRE(conn->isInHandler);
         return conn;
     }
     SSF_ERROR();
     return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns req's connection; req must be a running handler's that has not responded.             */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPDConn_t *_SSFHTTPDReqConn(const SSFHTTPDReq_t *req)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConnAny(req);
+
+    SSF_REQUIRE(conn->state == SSF_HTTPD_CONN_HANDLER);
+    return conn;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the request's id, also after the handler has responded.                               */
+/* --------------------------------------------------------------------------------------------- */
+SSFHTTPDReqId_t SSFHTTPDGetReqId(const SSFHTTPDReq_t *req)
+{
+    return _SSFHTTPDReqIdOf(_SSFHTTPDReqConnAny(req));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true from the id's handler call until doneFn reports how it ended.                    */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDIsReqLive(SSFHTTPDReqId_t id)
+{
+    uint32_t slot = id & ((1ul << SSF_HTTPD_REQ_SLOT_BITS) - 1u);
+    const SSFHTTPDConn_t *conn;
+
+    SSF_REQUIRE(_ssfhttpd.isInit);
+
+    if (slot >= SSF_HTTPD_CONFIG_MAX_CONNS) return false;
+    conn = &_ssfhttpd.conns[slot];
+    return conn->isReqLive && (conn->reqGen == (id >> SSF_HTTPD_REQ_SLOT_BITS));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1535,7 +1633,7 @@ bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTyp
                      const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
                      const uint8_t *bodyOpt, size_t bodyLen)
 {
-    SSFHTTPDConn_t *conn = _SSFHTTPDReqConn(req);
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConnAny(req);
     size_t *len = &conn->txLen;
     char lenStr[24];
     bool isNoLength = (status == 204u) || (status == 304u);
@@ -1555,6 +1653,8 @@ bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTyp
         SSF_REQUIRE(_SSFHTTPDIsServerField(fieldsOpt[i].name) == false);
         SSF_REQUIRE(_SSFHTTPDIsFieldValue(fieldsOpt[i].value));
     }
+    /* Does the request have a response already? */
+    if (conn->state != SSF_HTTPD_CONN_HANDLER) return false;
 
     /* Head: status line, Date, Server, Connection, Content-Type, app fields, Content-Length */
     if (_SSFHTTPDHeadBegin(conn, status) == false) goto fail;

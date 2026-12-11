@@ -266,3 +266,13 @@ C6  Done: 6bac3ef (CMS-06), dce31ee (CMS-07), 977c10b (LMS-01, SLH-01).
     linkcheck on ssfcms, ssfx509, ssflms, ssfslhdsa.
     Also: the X509-11 doc note (C3) had split the Extensions bullet; repaired in dce31ee.
     Three overlong doc lines from C2 / C4 reflowed (1e47c51).
+C7  Done: 1ef9c06 (SYM-08, BN-06g, CMS-09, TLS-11 wip/ citations; RSA-09 / EC-10 standards).
+    16 wip/ citations replaced (the 17th, _opt/ssffsr_opt.h, is the other session's file).
+    Section numbers checked against the NIST PDFs (FIPS 186-5, Feb 2023; SP 800-186, Feb
+    2023). Two existing citations were wrong: A.1.3 step 5.4 (is 5.5) and SP 800-186
+    D.2.1 / D.2.2 (are G.1.2 / G.1.3). FIPS 186-5 has no pairwise-consistency text, so the
+    RSA PCT comment no longer cites it. Table B.1 (M-R only, 2^-112 / 2^-128 / 2^-144)
+    gives 5 / 4 / 4 rounds: the existing floor stands.
+    Checks: grep finds no wip/ or 186-4 in shipped sources and docs (bar the ssffsr file);
+    edited objects compile warning-free; doccheck, linkcheck on ssfrsa, ssfec, ssfecdsa,
+    ssfbn. Comment-only in C sources, so no test run.

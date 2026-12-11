@@ -328,7 +328,7 @@ SYM-08  Info  hygiene  [reading]
     ssfaesccm.c:64, ssfaesctr.c:72, ssfaesgcm.c:256 and :423.
   - SSF_AESCTR_KEY_MAX_SIZE (ssfaesctr.h:50) is unused; pos in _SSFAESCCMComputeTag
     (ssfaesccm.c:150, 174, 180) is effectively dead.
-  Done:   561458e. SSF_AESCTR_KEY_MAX_SIZE kept: a documented public constant.
+  Done:   561458e. SSF_AESCTR_KEY_MAX_SIZE kept: a documented public constant. wip/ citations: 1ef9c06.
 
 SYM-09  Low  completeness (test defect)  [recheck]
   Where:  unittest/_crypto/ssfaesgcm_ut.c:31141
@@ -766,7 +766,7 @@ RSA-09  Info  completeness (FIPS 186-5)
   substance. Deviations: no pairwise consistency test after generation; candidate budget is
   50000 per prime instead of 5*nlen / 10*nlen; a failed check regenerates both primes;
   SSFRSAPrivKeyIsValid does no primality or |p-q| test.
-  Done:   6b186e4: pairwise consistency test; deviations documented.
+  Done:   6b186e4: pairwise consistency test; deviations documented. 186-5 citations: 1ef9c06.
 
 RSA-10  Info  completeness
   PSS sign salt is fixed at hLen; verify traps on saltLen > hLen (x509 pre-checks at :4070)
@@ -1156,7 +1156,7 @@ TLS-11  Info  docs and option guards
   - ssftlsc.c:993 and :3783 cite wip/mldsa_plan.txt in shipped comments.
   - SSF_TLSC_CONFIG_MAX_RECV_RECORD accepts 64..16384, but a classical ServerHello is 122
     bytes and must fit whole, so values below about 127 can never complete a handshake.
-  Done:   8364690 (header lines; receive-record minimum 121 / 154 / 186). wip/ citations: C7.
+  Done:   8364690 (header lines; receive-record minimum 121 / 154 / 186). wip/ citations: 1ef9c06.
 
 TLS-12  Info  completeness (tests; by grep)
   No test for unbounded CCS records (TLS-01), a leaf with an empty public key reaching the
@@ -1298,7 +1298,7 @@ EC-10  Info  docs / portability
     SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN defaults to 0 while Ed25519 always verifies after
     signing. Documented for ECDSA.
   - SSFECDSAKeyGen writes privKeyOut before the public key is derived.
-  Done:   744b7af (FIPS 186-5 citations: C7).
+  Done:   744b7af; FIPS 186-5 / SP 800-186 citations 1ef9c06.
 
 Checked and found sound (elliptic curves)
   ssfec: curve constants; comb tables; proof that the mixed add never sees R = +/-table
@@ -1416,7 +1416,7 @@ BN-06  Info  docs versus code
   g) ssfbn.c:1102, 1310, 3123 cite wip/dbc_hot_audit.txt.
   h) SSFBNRandom fills limb storage as a byte stream (:4453-4466), so seeded key generation
      differs by host endianness; ssfbn.md does not say so.
-  Done:   744b7af (b-f, h; a was BN-02). g: C7.
+  Done:   744b7af (b-f, h; a was BN-02). g: 1ef9c06.
 
 BN-07  Info  correctness (truncating redundant checks)
   ssfbn.c:1729, 1849, 1892, 1920, 2107 compute length sums in uint16_t, which wrap for
@@ -1551,6 +1551,7 @@ CMS-08  Info  completeness (fuzzing)
 CMS-09  Info  hygiene
   ssfcms.c:1405, ssflms.c:547 and :567 cite wip/ audit files and item ids in shipped
   comments.
+  Done:   1ef9c06 (ssflms.c's were already gone).
 
 LMS-01  Info  consistency
   ssflms.c:294, 326, 401-403, 497, 616: stack scratch is not wiped (all public verification

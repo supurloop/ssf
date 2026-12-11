@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfnet.h                                                                                      */
-/* Defines the non-blocking byte stream transport interface used by the network client modules.  */
+/* Defines the non-blocking transport and listener interfaces used by the network modules.       */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -96,6 +96,35 @@ struct SSFNetTransport
     SSFNetRecvFn_t recv;
     SSFNetShutdownFn_t shutdown;
     SSFNetCloseFn_t close;
+};
+
+#define SSF_NET_IPV4_ADDR_SIZE (4u)
+
+/* An IPv4 endpoint */
+typedef struct
+{
+    uint8_t ip[SSF_NET_IPV4_ADDR_SIZE];  /* Network byte order; 0.0.0.0 => any local address */
+    uint16_t port;                       /* Host byte order; 0 => chosen by the stack */
+} SSFNetAddr_t;
+
+/* A listener accepts byte stream connections into transports of its own implementation. */
+typedef struct SSFNetListener SSFNetListener_t;
+
+/* Starts listening at *localInOut; writes back the port chosen for port 0. true if listening. */
+typedef bool (*SSFNetListenFn_t)(SSFNetListener_t *l, SSFNetAddr_t *localInOut, uint16_t backlog);
+
+/* Adopts one pending connection into the idle child; SUCCESS when child is connected. */
+typedef SSFNetIOResult_t (*SSFNetAcceptFn_t)(SSFNetListener_t *l, SSFNetTransport_t *child,
+                                             SSFNetAddr_t *peerOutOpt);
+
+/* Stops listening and releases the listener's resources; accepted children are not affected. */
+typedef void (*SSFNetListenerCloseFn_t)(SSFNetListener_t *l);
+
+struct SSFNetListener
+{
+    SSFNetListenFn_t listen;
+    SSFNetAcceptFn_t accept;
+    SSFNetListenerCloseFn_t close;
 };
 
 #ifdef __cplusplus

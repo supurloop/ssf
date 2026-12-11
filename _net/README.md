@@ -2,7 +2,7 @@
 
 [SSF](../README.md)
 
-Network protocol clients and the byte stream transport interface they run on.
+Network protocol clients and servers, and the byte stream transport and listener interfaces they run on.
 
 | Module | Description | Source Files | Documentation |
 |--------|-------------|--------------|---------------|
@@ -12,7 +12,7 @@ Network protocol clients and the byte stream transport interface they run on.
 | ssfmqttc | MQTT 3.1.1 client, QoS 0 and 1, single connection | ssfmqttc.c, ssfmqttc.h | [ssfmqttc.md](../docs/_net/ssfmqttc.md) |
 | ssfsntpc | SNTPv4 client (RFC 5905 section 14) over a UDP transport: up to 3 servers by IPv4 address or DNS name; sticky failover, retry backoff, Kiss-o'-Death; tested against chronyd and public servers | ssfsntpc.c, ssfsntpc.h | [ssfsntpc.md](../docs/_net/ssfsntpc.md) |
 | ssfmqttpkt | MQTT 3.1.1 control packet framing, encoding and decoding | ssfmqttpkt.c, ssfmqttpkt.h | — |
-| ssfnet | Non-blocking byte stream transport interface | ssfnet.h | [below](#ssfnet-transport-interface) |
+| ssfnet | Non-blocking byte stream transport and listener interfaces | ssfnet.h | [below](#ssfnet-transport-interface) |
 | ssfnetsock | Plaintext TCP or UDP transport over BSD sockets or Winsock, with non-blocking name resolution | ssfnetsock.c, ssfnetsock.h | [below](#ssfnetsock-tcp-and-udp-transport) |
 | ssftlsc | TLS 1.3 client transport (RFC 8446) over another transport; carries MQTT over TLS | ssftlsc.c, ssftlsc.h | [below](#ssftlsc-tls-13-client) |
 | ssfnetws | WebSocket client transport (RFC 6455) over another transport: ws:// on ssfnetsock, wss:// on ssftlsc; carries MQTT over WebSockets | ssfnetws.c, ssfnetws.h | [ssfnetws.md](../docs/_net/ssfnetws.md) |
@@ -68,6 +68,25 @@ Network protocol clients and the byte stream transport interface they run on.
 | `recv(t, buf, bufSize, gotOut)` | `SUCCESS` with `*gotOut >= 1` bytes received; `WANT_READ` with `*gotOut == 0` when none are available; `CLOSED` when the peer has finished sending. |
 | `shutdown(t)` | Delivers every byte `send()` accepted and ends this side of the stream (for TLS, close_notify). `SUCCESS` when done; `WANT_WRITE` while bytes remain (retry when writable); `CLOSED` or `ERROR` if they cannot be delivered. A transport whose accepted bytes are already committed (a socket) returns `SUCCESS` at once. Repeating it after `SUCCESS` returns `SUCCESS`. |
 | `close(t)` | Ends the connection or attempt and releases its resources. Never waits; see `shutdown()`. |
+
+### ssfnet Listener Interface
+
+- A listener is a table of three non-blocking operations, embedded first in its implementation's
+  struct like a transport. It accepts byte stream connections for a server.
+- `accept()` adopts a connection into a child transport the caller supplies. The child must be an
+  idle (initialized, not open) instance of the listener's own implementation, such as a TCP
+  `SSFNetSock_t` for an ssfnetsock listener. After `SUCCESS` the child is connected: `send()`,
+  `recv()`, `shutdown()` and `close()` work as for an opened transport, and `pollOpen()` is not
+  called. After the child's `close()` it may be used for another `accept()` or an `open()`.
+- A layered listener (a future TLS server) wraps another listener and yields its own children, so
+  a server above it is unchanged.
+- IPv4 only, as for transports. All calls come from one thread.
+
+| Operation | Results |
+|-----------|---------|
+| `listen(l, localInOut, backlog)` | Binds `localInOut->ip` (0.0.0.0 for every local address) and `localInOut->port` (0 lets the stack choose; the chosen port is written back) and starts listening with up to `backlog` pending connections (0 means the stack's default). Returns false if the address cannot be bound or the listener is already listening. |
+| `accept(l, child, peerOutOpt)` | `SUCCESS` when one pending connection was adopted into `child`, with the peer's address in `*peerOutOpt` if given; `WANT_READ` when none is pending (`child` unchanged); `ERROR` when the listener failed or a connection could not be adopted (out of descriptors); `child` is unchanged and the caller retries later. |
+| `close(l)` | Stops listening and releases the listener. Accepted children stay connected. The listener may listen again. |
 
 ## ssfnetsock TCP and UDP Transport
 

@@ -1,0 +1,96 @@
+SSFFSR: SECURITY AND CORRECTNESS AUDIT (SEVENTH)
+===============================================================================
+Audit date : 2026-12-11
+Scope      : _storage/ssffsr.c / .h, docs/_storage/ssffsr.md and the ssffsr unit test at
+             8475370 (branch mqtt), after the sixth audit's fix (L00: a random nonce per
+             encrypted record). The new record layout and nonce handling first, then the
+             encryption's trust boundary as the docs present it, compared with ssffs's.
+Threat     : As the first six audits; for encrypted volumes, an attacker who can read and
+             write the flash between boots, not the key or the RAM.
+Method     : Code read, then probes built out of tree (unittest/build/audit-probe/,
+             git-ignored) from unmodified library sources: PU 1, 4 x 64 KB sectors, ASan +
+             UBSan, ssffssim as the port. PROVED = reproduced. Probe: pL (R01). pA-pF, pH-pK
+             re-run: all right. No library, test or doc file was changed.
+Status     : 2 findings (1 medium, 1 low), plus info items. None fixed.
+
+Summary
+-------
+  L00 holds: every encrypted record draws its own nonce, the tag binds it, readers and Mount
+  read it with the tag, and no counter block repeats (pK: 0 of 64 bytes). The encryption's
+  remaining gap is outside the crypto: the encrypted flag in a sector header is protected by
+  a CRC only. An attacker who clears it makes a keyed Mount fail with KEY, and an app that
+  answers KEY with a keyless Mount then logs in plaintext. ssffs's docs warn about exactly
+  this; ssffsr's do not. Second, a unit-test helper loops without bound, so a test that
+  disagrees with the library spins forever instead of failing (seen during L00).
+
+  Id   Sev     Area             Short
+  R01  medium  encryption doc   Clearing the encrypted flag (CRC only) makes a keyed Mount KEY;
+                                a keyless retry mounts and new records go to flash in
+                                plaintext; the docs neither warn nor list the flag as
+                                unprotected
+  R02  low     unit test        _SSFFSRUTLastSetup loops without a bound: a size mismatch
+                                spins forever instead of asserting
+  I01  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+R01. A keyless retry after KEY writes plaintext                           MEDIUM PROVED
+    Where  : docs/_storage/ssffsr.md (Encryption: "Not protected" names sector headers' window
+             start and cursors, not the encrypted flag; the keyed "Mount or format" example
+             returns on KEY with no word on why); ssffsr.c _SSFFSRMountScan ("vol->encrypted
+             != (keyOpt != NULL)": KEY both ways, as designed).
+    Defect : The encrypted flag, like the rest of a sector header, has only a CRC; nothing
+             without the key can authenticate it, and the key check value can be rewritten
+             with it. KEY therefore means "the flash says encrypted does not match the call",
+             and a tampered volume reaches it with the right key. ssffs's docs say "On KEY
+             never retry without the key: the encrypted flag is not authenticated"; ssffsr's
+             docs say neither.
+    Effect : An app that treats KEY as "maybe the volume is not encrypted" and mounts without
+             the key (a natural fallback, e.g. for devices that shipped both ways) mounts the
+             tampered volume, and every record it appends from then on is written in
+             plaintext: the attacker removes the encryption without the key. Existing records
+             stay safe (their tags fail the plain CRC check: CORRUPT, never returned).
+    Case   : pL. Keyed Format, one record. In every written header, clear flag bit 0 and
+             recompute the CRC. Keyed Mount: KEY. Keyless Mount: OK. A 32-byte Append is found
+             in plaintext on flash.
+    Fix    : Docs. The keyed example: a comment like ssffs's ("on KEY never retry without
+             the key: the encrypted flag is not authenticated; a keyless Mount of a tampered
+             volume would log in plaintext"); KEY row: "with the right key, the flash was
+             altered: do not mount without it"; "Not protected": add the encrypted flag. A
+             code check (a keyless Mount refusing headers with a non-zero key check value or
+             salt) would not help: the attacker zeroes those too.
+
+R02. An unbounded loop in a test helper                                    LOW
+    Where  : unittest/_storage/ssffsr_ut.c _SSFFSRUTLastSetup ("while ((vol->head == first)
+             || (room >= size)) append 1 byte").
+    Defect : It computes a record size itself and appends until the head has less room than
+             that size. When the library's size is larger (a layout change not mirrored in
+             the test), the library opens a sector first and the condition never holds: the
+             ring rotates forever. (_SSFFSRUTServiceUntil, its companion, asserts its bound
+             on every pass.)
+    Effect : During L00, with the library changed and the test not yet, ssffsr-p1 spun at
+             full CPU for minutes (a backtrace was needed to find it) instead of failing at
+             an assert line. No effect on the library.
+    Fix    : Assert the head stays within the first two sectors on each pass (the loop
+             means to fill one sector and stop in the next), so a mismatch fails at a line.
+
+===============================================================================
+INFO
+===============================================================================
+
+I01. Looked at, nothing found
+    - Record nonce: drawn from ssfprng under the volume lock before any program of the
+      record; ssfprng's counter is 64-bit and it rekeys after each output, so the nonce
+      stored in clear reveals nothing of later ones; a retry after a cut draws a new one.
+    - Counter blocks: sequence || position || record nonce; within a record the 128-bit
+      counter carries into the position field at most once (under 2^12 blocks), and records
+      are at least 33 bytes apart, so a carried block never meets another record's.
+    - Tag: sequence, logical offset, sector nonce, record nonce and record header bound, so
+      a nonce edited on flash fails AUTH_FAIL; compare in constant time before decrypting.
+    - Layout: tag then nonce after the payload, so payload offsets are unchanged; every size
+      goes through _SSFFSRCheckSize; the configuration #error covers the 24-byte check (the
+      smallest supported sector, 512 bytes with 100-byte records, still fits).
+    - Head scan: service records checked and decrypted from one read inside
+      _SSFFSRIsRecordGood; FROM_LAST and readers use the same layout.

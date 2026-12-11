@@ -1,0 +1,27 @@
+SSFFSR SEVENTH AUDIT FIX PLAN
+===============================================================================
+Date    : 2026-12-11
+Source  : wip/ssffsr_audit7.txt (commit 8475370): R01, R02, I01.
+Rules   : One step at a time; a code change is test first (a unit test that fails on the
+          current code, then the fix), then a spot check with the ssffsr-p1 binary (ssffsr
+          unit test only, PU 1). Main build (PU 16) and full suites only when asked. Step
+          numbers never change; done steps are marked in place. Decisions are asked one at a
+          time.
+Status  : Not started.
+
+Decisions
+---------
+  None open. R01 is docs only: a code check cannot authenticate the flag without the key
+  (the attacker rewrites the key check value and salt with it).
+
+Steps
+-----
+  M00  R02 (test only): _SSFFSRUTLastSetup asserts on each pass that the head is the first
+       sector or the one after it, so a record size the test gets wrong fails at a line
+       instead of spinning. Red check: with the helper's size deliberately wrong (a scratch
+       edit, reverted), the run asserts instead of hanging.
+  M01  R01 (docs): keyed "Mount or format" example: on KEY never retry without the key (the
+       encrypted flag is not authenticated; a keyless Mount of a tampered volume logs in
+       plaintext); KEY row: with the right key, the flash was altered: never mount without
+       it; "Not protected": the encrypted flag joins the header fields. doccheck.
+  M02  Spot check ssffsr-p1; main build and cross only when asked.

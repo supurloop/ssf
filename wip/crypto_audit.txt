@@ -315,17 +315,20 @@ SYM-06  Info  security (failure semantics differ across the AEADs)  [reading]
     ChaCha20-Poly1305 leaves ptOut untouched (documented).
   Fix:    state one rule per module for which decrypt arguments may be attacker-controlled
           without trapping.
+  Done:   561458e.
 
 SYM-07  Info  security (default configuration)  [reading]
   See HASH-03: with the *_UNIT_TEST switches at their default of 1 a build ships writable
   global scrub-hook function pointers in the gcm/ccm/cmac/siv/chacha20 code and a non-atomic
   global counter (_ssfaesgcmHPreps++) on every GHASH call (a data race with two threads).
+  Done:   0e89fbc (HASH-03 master switch; default 1 by decision L1).
 
 SYM-08  Info  hygiene  [reading]
   - Shipped sources and a public header cite a wip/ file: ssfaes.h:100, ssfaes.c:355,
     ssfaesccm.c:64, ssfaesctr.c:72, ssfaesgcm.c:256 and :423.
   - SSF_AESCTR_KEY_MAX_SIZE (ssfaesctr.h:50) is unused; pos in _SSFAESCCMComputeTag
     (ssfaesccm.c:150, 174, 180) is effectively dead.
+  Done:   561458e. SSF_AESCTR_KEY_MAX_SIZE kept: a documented public constant.
 
 SYM-09  Low  completeness (test defect)  [recheck]
   Where:  unittest/_crypto/ssfaesgcm_ut.c:31141
@@ -346,6 +349,7 @@ SYM-10  Low  doc  [reading]
 SYM-11  Info  doc
   docs/_crypto/ssfaes.md:209, 236 say the one-shot block output "must not overlap" the input.
   Exact in-place is safe and ssfaesgcm.c:475 relies on it. Say "may be the same buffer".
+  Done:   561458e.
 
 SYM-12  Info  completeness (API)
   - Poly1305 has no DeInit; an abandoned context (holding r and s) can only be wiped by
@@ -355,6 +359,7 @@ SYM-12  Info  completeness (API)
     say so. No streaming GCM, CCM or ChaCha20-Poly1305.
   - Lifecycle checks read the caller's context before it is initialized
     (SSF_REQUIRE(ks->magic != MAGIC)); sound only because the docs require = {0}.
+  Done:   561458e. CMAC Verify and streaming AEADs: not added (no request).
 
 SYM-13  Low  completeness (unit-test gaps; survey, not verified line by line)
   - AES: key-schedule API not tested with AES-192; no in-place block test; KS contract
@@ -492,6 +497,7 @@ HASH-07  Info  security hygiene  [reading]
   SHA-1, SHA-2 and Keccak wipe the message schedule / temp struct but not the working
   variables (a..h, temps, lanes), which may spill to the stack on register-poor targets and
   hold keyed-hash state. ssfsha3.md says so; ssfsha1.md and ssfsha2.md do not.
+  Done:   561458e.
 
 HASH-08  Info  robustness (barrier fallbacks)  [reading]
   Where:  ssfport.h:583-602
@@ -501,22 +507,26 @@ HASH-08  Info  robustness (barrier fallbacks)  [reading]
   - The fallback of SSF_OPTIMIZER_BARRIER for compilers other than GCC/clang/MSVC is a no-op.
   - docs/ssfport.md:37 says "volatile alone is not enough on MSVC", yet SSFCryptSecureZero
     relies on volatile stores alone. Reconcile (see HASH-01).
+  Done:   561458e.
 
 HASH-09  Info  completeness  [reading]
   One-shots SSFSHA2_32, SSFSHA2_64, SSFSHA3, SSFSHA3Shake trap on msg == NULL with length 0;
   SSFSHA1 and every Update accept (NULL, 0). SSFHKDFExtract traps on ikm == NULL with
   length 0. Documented, but a runtime-empty buffer passed as (NULL, 0) traps.
   Fix:    use (msg != NULL) || (msgLen == 0) uniformly.
+  Done:   561458e.
 
 HASH-10  Info  API hazard  [reading]
   Where:  ssfport.h:623; _crypto/ssfmlkem.c:926; _crypto/ssfmldsa.c:1053
   SSFPortGetEntropy takes a uint16_t length; two wrappers cast size_t to uint16_t with no
   range check. Current callers pass small constants.
   Fix:    SSF_REQUIRE(len <= UINT16_MAX) in the wrappers.
+  Done:   561458e.
 
 HASH-11  Info  portability  [reading]
   ssfport.h:479-489: a compiler without __BYTE_ORDER__ is assumed little-endian with no
   #error. No crypto impact: _crypto uses the shift-based SSF_GET/PUT helpers only.
+  Done:   already documented in ssfport.md (no __BYTE_ORDER__: set SSF_CONFIG_LITTLE_ENDIAN).
 
 HASH-12  Info  completeness (unit-test gaps; by grep and partial reading)
   - SHA-1 and SHA-2 have no CAVP ShortMsg/LongMsg/Monte sets (SHA-3 has them); the random
@@ -524,6 +534,7 @@ HASH-12  Info  completeness (unit-test gaps; by grep and partial reading)
   - HKDF: no trap tests for prkLen < HashLen or NULL prk/okm/ikm.
   - PRNG: no test that DeInit zeroes the context.
   - No LTO or unity-build configuration (HASH-01).
+  Done:   561458e (HKDF traps; PRNG DeInit already tested). CAVP SHA-1/2 sets and LTO: not done.
 
 HASH-13  Info  docs
   - _crypto/ssfusexport.h:35-58 omits ssfmldsa, ssfslhdsa, ssflms, ssfcms, ssffe25519 and
@@ -533,6 +544,7 @@ HASH-13  Info  docs
   - ssf.h has SSF_PUTU64LE but no SSF_GETU64LE (ssfsha3.c:376-379 hand-rolls it).
   - ssfport.h:535-565 mutex macros are bare { } blocks and SSF_MUTEX_INIT never destroys
     its pthread_mutexattr_t. No _crypto file uses them.
+  Done:   561458e.
 
 Checked and found sound (hashes and foundations)
   SHA-1/SHA-2: constants, schedule, padding incl. the two-block case, length counters
@@ -614,6 +626,7 @@ DSA-05  Info  build hygiene  [reading]
   Instance of HASH-03: with the unit-test flags at default 1, _ssfmldsaUTAttempts /
   _ssfmldsaUTRejects are written on every signature, which contradicts the doc's
   "Reentrant: no static state", and seams such as _SSFMLDSAUTSignMuRnd are exported.
+  Done:   0e89fbc (HASH-03 master switch).
 
 KEM-01  Info  completeness
   No ML-KEM fuzz harness in unittest/tools/fuzz/ (ML-DSA has one).
@@ -626,6 +639,7 @@ KEM-03  Info  API notes (all documented)
   No FIPS 203 7.1 pairwise-consistency function; Encaps returns false for a bad ek and for
   entropy failure alike; no HashML-DSA; SignFromSeed only hedged and one-shot; no
   verify-after-sign fault countermeasure.
+  Done:   documented; no change.
 
 Checked and found sound (lattice)
   ML-KEM: G/H/J usage and PRF counters; NTT, invNTT, base multiply; FO transform with K-bar
@@ -784,6 +798,7 @@ KEY-05  Info  correctness  [experiment]
 KEY-06  Info  correctness  [experiment]
   ssfpem.c:139-167: the decoder is laxer than strict RFC 7468 (body may start on the BEGIN
   line, whitespace anywhere). Documented. Encrypted PEM is refused.
+  Done:   documented; no change.
 
 KEY-07  Info  robustness
   ssfpkey.c:805: SSF_ASSERT(SSFASN1EncBitString(...&bitLen)) has a required side effect
@@ -980,6 +995,7 @@ ASN-03  Info  consistency
 ASN-04  Info  documented
   UTCTime years 50-69 and any pre-1970 GeneralizedTime fail to decode (ssfdtime floor), so a
   certificate with a pre-1970 notBefore cannot be parsed.
+  Done:   documented; no change.
 
 RFC 5280 section 6 steps not implemented
   - revocation (CRL/OCSP): absent, documented;

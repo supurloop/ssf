@@ -195,3 +195,16 @@ NOT IN THIS STEP
 ------------------------------------------------------------------------------------------
 RESULTS
 ------------------------------------------------------------------------------------------
+C1  Done: 561458e (SYM-06, 08, 11, 12; HASH-07..10, 12, 13). HASH-11 already documented.
+    SYM-06: GCM / ChaCha20-Poly1305 ctLen >= 512 MiB and CCM aadLen >= 0xFF00 return false
+    with nothing written; ChaCha20-Poly1305 zeroes ptOut on a tag mismatch (two tests
+    flipped from "untouched"). Callers: ssftls only, which drops the record either way.
+    SYM-08: SSF_AESCTR_KEY_MAX_SIZE kept (documented public constant); dead pos removed.
+    HASH-08: RED/GREEN by compiling the extracted fallback alone (64-bit operand now refused).
+    HASH-10: static wrappers called with 32 / 64 only; no RED possible.
+    HASH-13: SHA-3 with SSF_GETU64LE is smaller (x86-64 -O2 4255 -> 4140 B, Cortex-M4 -Os
+    2264 -> 2232 B). Mutex macros: POSIX checked in an unbraced if/else; no mingw here, so
+    the Windows branch is not compiled.
+    Checks: AEAD, AES, Poly1305, SHA-2/3, HKDF, ML-KEM, ML-DSA, heap, SM, LPTask, TLS native;
+    ChaCha20-Poly1305, GCM, CCM, Poly1305, SHA-2/3, HKDF, AES, heap ASan+UBSan; features
+    thread0, embmin, sha3off OK (clean worktree); doccheck and linkcheck pass.

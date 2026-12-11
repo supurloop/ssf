@@ -77,7 +77,8 @@ deterministic signing, and verification of pure ML-DSA with a context string, in
   samplers discarded, the challenge positions, and where a passing candidate's hints were
   stored. Verification handles only public data and is not constant time. This assumes a
   32 × 32 → 64-bit multiply whose time does not depend on its operands: true of those cores
-  and common hosts, not of cores whose multiply finishes early for small operands: set
+  and common hosts, not of cores whose multiply finishes early for small operands, such as
+  Cortex-M3 (its 64-bit `UMULL` / `SMULL`): set
   [`SSF_CRYPT_CONFIG_CT_MUL32`](ssfcrypt.md#ssf-crypt-config-ct-mul32) to `HELPER` there.
 - Every function, verification included, wipes its intermediate values on every path (FIPS 204
   section 3.6.3); End functions and [`SSFMLDSADeInit()`](#ssfmldsadeinit) zero the context.
@@ -231,7 +232,7 @@ Always built:
 | [`void SSFMLDSAVerifyBegin(context, p, pk, pkLen, ctxOpt, ctxLen)`](#ssfmldsaverifybegin) | Start verifying a message in pieces |
 | [`void SSFMLDSAUpdate(context, dataOpt, dataLen)`](#ssfmldsaupdate) | Add a piece (verifying or signing) |
 | [`bool SSFMLDSAVerifyEnd(context, pk, pkLen, sig, sigLen)`](#ssfmldsaverifyend) | End a verification |
-| [`void SSFMLDSAMuEnd(context, muOut[64])`](#ssfmldsamuend) | End a context by returning mu |
+| [`bool SSFMLDSAMuEnd(context, muOut[64])`](#ssfmldsamuend) | End a context by returning mu |
 | [`bool SSFMLDSAVerifyMu(p, pk, pkLen, mu[64], sig, sigLen)`](#ssfmldsaverifymu) | Verify given mu |
 | [`bool SSFMLDSACheckPublicKey(p, pk, pkLen)`](#ssfmldsacheckpublickey) | Check a public key's length |
 | [`void SSFMLDSADeInit(context)`](#ssfmldsadeinit) | Abandon a begun context |
@@ -346,8 +347,8 @@ non-`NULL` (`SSF_REQUIRE`), except an `Opt` pointer, which may be `NULL` when it
 A buffer the function writes comes with its `Size`, at least the set's size (`SSF_REQUIRE`;
 only that many bytes are written). A key or signature it reads comes with its `Len`, which must
 equal the set's size, else the function returns `false`. A `ctxLen` over 255 also gives
-`false`; a Begin function notes it, so its End returns `false` and a mu from
-[`SSFMLDSAMuEnd()`](#ssfmldsamuend) belongs to no key.
+`false`; a Begin function notes it, so its End and [`SSFMLDSAMuEnd()`](#ssfmldsamuend) return
+`false`.
 
 <a id="ssfmldsaverify"></a>
 
@@ -497,11 +498,11 @@ the one given at Begin.
 
 <a id="ssfmldsamuend"></a>
 
-### [↑](#functions) [`void SSFMLDSAMuEnd()`](#functions)
+### [↑](#functions) [`bool SSFMLDSAMuEnd()`](#functions)
 
 <!-- doccheck: skip the prototype from ssfmldsa.h, shown for reference -->
 ```c
-void SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t muOut[SSF_MLDSA_MU_SIZE]);
+bool SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t muOut[SSF_MLDSA_MU_SIZE]);
 ```
 
 Ends a context begun for verifying or signing by returning mu, and zeroes the context. Give mu
@@ -511,9 +512,10 @@ on another device, with the key given at Begin.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFMLDSAContext_t *` | Begun context; zeroed on return |
-| `muOut` | out | `uint8_t[64]` | Message representative |
+| `muOut` | out | `uint8_t[64]` | Message representative; zeroed on `false` |
 
-**Returns:** nothing.
+**Returns:** `true` with mu; `false` if Begin was given a key of the wrong length or a
+`ctxLen` over 255.
 
 **Example:**
 
@@ -527,9 +529,9 @@ uint8_t mu[SSF_MLDSA_MU_SIZE];
 
 SSFMLDSAVerifyBegin(&context, SSF_MLDSA_PARAM_65, pk, sizeof(pk), NULL, 0);
 SSFMLDSAUpdate(&context, msg, sizeof(msg) - 1u);
-SSFMLDSAMuEnd(&context, mu);
 
-if (SSFMLDSAVerifyMu(SSF_MLDSA_PARAM_65, pk, sizeof(pk), mu, sig, sizeof(sig)))
+if (SSFMLDSAMuEnd(&context, mu) &&
+    SSFMLDSAVerifyMu(SSF_MLDSA_PARAM_65, pk, sizeof(pk), mu, sig, sizeof(sig)))
 {
     /* Valid */
 }
@@ -900,8 +902,7 @@ void SSFMLDSASignBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint
 Starts signing a message in pieces; reads only the public-key hash stored in `sk`. Follow with
 [`SSFMLDSAUpdate()`](#ssfmldsaupdate) calls, then [`SSFMLDSASignEnd()`](#ssfmldsasignend),
 [`SSFMLDSASignEndDeterministic()`](#ssfmldsasignenddeterministic),
-[`SSFMLDSAMuEnd()`](#ssfmldsamuend) or [`SSFMLDSADeInit()`](#ssfmldsadeinit). Check the lengths
-first if you take the `MuEnd` path.
+[`SSFMLDSAMuEnd()`](#ssfmldsamuend) or [`SSFMLDSADeInit()`](#ssfmldsadeinit).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -1035,10 +1036,10 @@ uint8_t sig[SSF_MLDSA_65_SIG_SIZE];
 /* Anyone with the public key can compute mu ... */
 SSFMLDSAVerifyBegin(&context, SSF_MLDSA_PARAM_65, pk, sizeof(pk), NULL, 0);
 SSFMLDSAUpdate(&context, msg, sizeof(msg) - 1u);
-SSFMLDSAMuEnd(&context, mu);
 
 /* ... and the holder of the secret key signs it */
-if (SSFMLDSASignMu(SSF_MLDSA_PARAM_65, sk, sizeof(sk), mu, sig, sizeof(sig)))
+if (SSFMLDSAMuEnd(&context, mu) &&
+    SSFMLDSASignMu(SSF_MLDSA_PARAM_65, sk, sizeof(sk), mu, sig, sizeof(sig)))
 {
     /* sig verifies with SSFMLDSAVerify() over msg */
 }

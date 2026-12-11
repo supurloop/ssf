@@ -225,6 +225,12 @@ bool SSFBase64Decode(SSFCStrIn_t b64Str, size_t b64StrLenLim, uint8_t *binOut, s
         /* Yes, decode the next block */
         if ((len = SSFBase64Dec32To24(b64Str, binOut, binSize)) == 0) return false;
         b64StrLenLim -= 4;
+        /* Is a padded (short) block followed by more input (RFC 4648: padding ends the data)? */
+        if ((len < 3u) && (b64StrLenLim != 0u))
+        {
+            /* Yes, not canonical */
+            return false;
+        }
         b64Str += 4;
         binOut += len;
         *binLenOut += len;

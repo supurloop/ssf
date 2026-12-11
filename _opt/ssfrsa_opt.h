@@ -40,6 +40,13 @@ extern "C" {
 #ifndef SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS
 #define SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS   (5u)
 #endif
+/* Floor from FIPS 186-4 Table C.3: 5 rounds for the 1024-bit primes of 2048-bit keys, 4 for   */
+/* the larger primes of 3072- and 4096-bit keys */
+#if (SSF_RSA_CONFIG_ENABLE_2048 == 1) && (SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS < 5u)
+#error SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS must be at least 5 with 2048-bit keys enabled
+#elif SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS < 4u
+#error SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS must be at least 4
+#endif
 
 /* Bytes added to the stack scrub at the end of each sign / keygen entry point. The            */
 /* scrub is sized to the stack the ssfbn calls below the entry point use, as measured with      */

@@ -4847,6 +4847,7 @@ bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *p
 
     SSF_REQUIRE(n != NULL);
     SSF_REQUIRE(prngInOut != NULL);
+    SSF_REQUIRE(rounds >= 1u);
 
     return _SSFBNMillerRabinCore(n, rounds, prngInOut, false, work, SSF_BN_MAX_MOD_LIMBS);
 }
@@ -4938,6 +4939,7 @@ bool SSFBNGenPrime(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,
 
     SSF_REQUIRE(primeOut != NULL);
     SSF_REQUIRE(prngInOut != NULL);
+    SSF_REQUIRE(rounds >= 1u);
 
     return _SSFBNGenPrimeCore(primeOut, bitLen, rounds, prngInOut, work, SSF_BN_MAX_MOD_LIMBS);
 }
@@ -4954,6 +4956,7 @@ bool SSFBNGenPrimeHalf(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,
 
     SSF_REQUIRE(primeOut != NULL);
     SSF_REQUIRE(prngInOut != NULL);
+    SSF_REQUIRE(rounds >= 1u);
 
     return _SSFBNGenPrimeCore(primeOut, bitLen, rounds, prngInOut, work, SSF_BN_HALF_MOD_LIMBS);
 }

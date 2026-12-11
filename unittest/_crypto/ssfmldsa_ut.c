@@ -1167,7 +1167,11 @@ static bool _UTVerifyViaMu(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
 
     SSFMLDSAVerifyBegin(&context, p, pk, pkLen, ctx, ctxLen);
     SSFMLDSAUpdate(&context, msg, msgLen);
-    SSFMLDSAMuEnd(&context, mu);
+    /* DSA-03: MuEnd is false exactly when Begin noted a bad key length or context string */
+    if (SSFMLDSAMuEnd(&context, mu) != (SSFMLDSACheckPublicKey(p, pk, pkLen) && (ctxLen <= 255u)))
+    {
+        SSF_ASSERT(false);
+    }
     return SSFMLDSAVerifyMu(p, pk, pkLen, mu, sig, sigLen);
 }
 
@@ -1367,12 +1371,21 @@ static void _UTContextTooLong(const _UTSet_t *set, const SSFMLDSAWycheproofVerif
     /* context string and a message starting with them (the length byte cannot encode 256+) */
     SSFMLDSAVerifyBegin(&context, set->p, t->pk, t->pkLen, t->ctx, t->ctxLen);
     SSFMLDSAUpdate(&context, t->msg, t->msgLen);
-    SSFMLDSAMuEnd(&context, mu);
+    /* DSA-03: MuEnd refuses such a context and zeroes mu */
+    memset(mu, 0xA5, sizeof(mu));
+    SSF_ASSERT(SSFMLDSAMuEnd(&context, mu) == false);
+    {
+        size_t k;
+        uint8_t any = 0u;
+
+        for (k = 0u; k < sizeof(mu); k++) any |= mu[k];
+        SSF_ASSERT(any == 0u);
+    }
     SSF_ASSERT(SSFMLDSAVerifyMu(set->p, t->pk, t->pkLen, mu, t->sig, t->sigLen) == false);
     SSFMLDSAVerifyBegin(&context, set->p, t->pk, t->pkLen, NULL, 0);
     SSFMLDSAUpdate(&context, t->ctx, t->ctxLen);
     SSFMLDSAUpdate(&context, t->msg, t->msgLen);
-    SSFMLDSAMuEnd(&context, alias);
+    SSF_ASSERT(SSFMLDSAMuEnd(&context, alias));
     SSF_ASSERT(memcmp(mu, alias, sizeof(mu)) != 0);
 }
 

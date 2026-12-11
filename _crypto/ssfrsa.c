@@ -964,7 +964,39 @@ bool SSFRSAFipsECoprimeOK(const SSFBN_t *e, const SSFBN_t *pMinus1, const SSFBN_
     return true;
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: returns true if nBits is one of the build-enabled key sizes.                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSAEnabledBits(uint32_t nBits)
+{
+    bool sizeOk = false;
+
+#if SSF_RSA_CONFIG_ENABLE_2048 == 1
+    if (nBits == 2048u) sizeOk = true;
+#endif
+#if SSF_RSA_CONFIG_ENABLE_3072 == 1
+    if (nBits == 3072u) sizeOk = true;
+#endif
+#if SSF_RSA_CONFIG_ENABLE_4096 == 1
+    if (nBits == 4096u) sizeOk = true;
+#endif
+    return sizeOk && (nBits <= SSF_BN_CONFIG_MAX_BITS);
+}
+
 #if (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1)
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: returns true if a decoded signing key has an enabled size and e odd and at least 3  */
+/* (RSA-02: with e = 1 and dp = dq = 1 "signing" returns EM). Cheap: no private value is read.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSASignKeyOK(const SSFBN_t *n, const SSFBN_t *e)
+{
+    SSF_REQUIRE(n != NULL);
+    SSF_REQUIRE(e != NULL);
+
+    if (!_SSFRSAEnabledBits(SSFBNBitLen(n))) return false;
+    return (!SSFBNIsEven(e)) && (SSFBNBitLen(e) >= 2u);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns true if a decoded verify key meets the floor: n of at least                 */
 /* SSF_RSA_CONFIG_VERIFY_MIN_BITS bits, e odd and at least 3 (e = 1 makes the encoded message    */
@@ -994,20 +1026,7 @@ static bool _SSFRSAValidatePubFields(const SSFBN_t *n, const SSFBN_t *e)
     if (SSFBNIsEven(n)) return false;
     if (SSFBNIsOne(n)) return false;
     nBits = SSFBNBitLen(n);
-    {
-        bool sizeOk = false;
-#if SSF_RSA_CONFIG_ENABLE_2048 == 1
-        if (nBits == 2048u) sizeOk = true;
-#endif
-#if SSF_RSA_CONFIG_ENABLE_3072 == 1
-        if (nBits == 3072u) sizeOk = true;
-#endif
-#if SSF_RSA_CONFIG_ENABLE_4096 == 1
-        if (nBits == 4096u) sizeOk = true;
-#endif
-        if (sizeOk == false) return false;
-    }
-    if (nBits > SSF_BN_CONFIG_MAX_BITS) return false;
+    if (!_SSFRSAEnabledBits(nBits)) return false;
 
     /* e: odd, >= 65537 (FIPS 186-4 Sec. B.3.1 rejects small-exponent classes); the decoders */
     /* hold it to 256 bits, so it is below n at every supported key size                     */
@@ -1643,6 +1662,7 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
     /* width-checked here and read from privKeyDer by the private operation.              */
     if (!_SSFRSAPrivKeyDecode(privKeyDer, privKeyDerLen, &n, &e, NULL,
                               &p, &q, &dp, &dq, &qInv, &nLimbs)) goto cleanup;
+    if (!_SSFRSASignKeyOK(&n, &e)) goto cleanup;
 
     keyBytes = (SSFBNBitLen(&n) + 7u) / 8u;
     if (sigSize < keyBytes) goto cleanup;
@@ -1802,6 +1822,7 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
     /* width-checked here and read from privKeyDer by the private operation.              */
     if (!_SSFRSAPrivKeyDecode(privKeyDer, privKeyDerLen, &n, &e, NULL,
                               &p, &q, &dp, &dq, &qInv, &nLimbs)) goto cleanup;
+    if (!_SSFRSASignKeyOK(&n, &e)) goto cleanup;
 
     emBits = SSFBNBitLen(&n) - 1u;
     emLen = (emBits + 7u) / 8u;

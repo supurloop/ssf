@@ -106,8 +106,9 @@ typedef enum
 /* Maximum signature size in bytes (equal to key size). */
 #define SSF_RSA_MAX_SIG_SIZE SSF_RSA_MAX_KEY_BYTES
 
-/* Maximum DER-encoded public key size. */
-#define SSF_RSA_MAX_PUB_KEY_DER_SIZE (SSF_RSA_MAX_KEY_BYTES + 40u)
+/* Maximum DER-encoded public key size: SEQUENCE header 4, n 4 + 1 + key bytes, e up to 2 + 33 */
+/* (the decoders accept a 256-bit e) */
+#define SSF_RSA_MAX_PUB_KEY_DER_SIZE (SSF_RSA_MAX_KEY_BYTES + 44u)
 
 /* Maximum DER-encoded private key size. */
 #define SSF_RSA_MAX_PRIV_KEY_DER_SIZE ((5u * SSF_RSA_MAX_KEY_BYTES) + 200u)

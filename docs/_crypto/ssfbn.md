@@ -1583,7 +1583,7 @@ Values derived from `n` are wiped.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `n` | in | `const SSFBN_t *` | Candidate. Non-`NULL`; `len ≤ SSF_BN_MAX_MOD_LIMBS`. |
-| `rounds` | in | `uint16_t` | Witnesses. Use `≥ 5`. |
+| `rounds` | in | `uint16_t` | Witnesses. `≥ 1` (traps). `≥ 5` for a random candidate; 40 to 64 when `n` may be chosen by an attacker. |
 | `prngInOut` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
 
 **Returns:** `true` if `n` is probably prime.
@@ -1614,7 +1614,7 @@ uses it).
 |-----------|-----------|------|-------------|
 | `primeOut` | out | `SSFBN_t *` | Prime, `⌈bitLen / 32⌉` limbs. Non-`NULL`; `cap` at least that. |
 | `bitLen` | in | `uint16_t` | Bits. `≥ 16`, `≤ SSF_BN_MAX_MOD_LIMBS × 32`, `≤ SSF_BN_CONFIG_MAX_BITS / 2` (traps). |
-| `rounds` | in | `uint16_t` | Miller-Rabin rounds |
+| `rounds` | in | `uint16_t` | Miller-Rabin rounds. `≥ 1` (traps); 5 meets FIPS 186-4 for RSA primes. |
 | `prngInOut` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
 
 **`SSFBNGenPrimeHalf()` parameters:**
@@ -1623,7 +1623,7 @@ uses it).
 |-----------|-----------|------|-------------|
 | `primeOut` | out | `SSFBN_t *` | Prime, `⌈bitLen / 32⌉` limbs. Non-`NULL`; `cap` at least that. |
 | `bitLen` | in | `uint16_t` | Bits. `≥ 16`, `≤ SSF_BN_HALF_MOD_LIMBS × 32`, `≤ SSF_BN_CONFIG_MAX_BITS / 2` (traps). |
-| `rounds` | in | `uint16_t` | Miller-Rabin rounds |
+| `rounds` | in | `uint16_t` | Miller-Rabin rounds. `≥ 1` (traps); 5 meets FIPS 186-4 for RSA primes. |
 | `prngInOut` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
 
 **Returns:** `true`; `false` after 50,000 candidates, with `primeOut` zeroed.

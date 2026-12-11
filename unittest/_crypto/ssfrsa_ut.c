@@ -1801,7 +1801,7 @@ void SSFRSAUnitTest(void)
     }
 #endif /* SSF_RSA_CONFIG_ENABLE_PSS && SSF_RSA_MAX_KEY_BYTES >= 257 */
 
-    /* ---- COV-7: PSS sign when bitLen(n) = 1 mod 8 (emLen = keyBytes - 1, EM left-padded) ---- */
+    /* ---- COV-7: PSS verify when bitLen(n) = 1 mod 8 (emLen = keyBytes - 1, EM left-padded) -- */
     /* 2049-bit key (p 1025 bits, q 1024 bits) built offline, checked with openssl rsa -check */
 #if (SSF_RSA_CONFIG_ENABLE_PSS == 1) && (SSF_RSA_MAX_KEY_BYTES >= 257u)
     {
@@ -1932,14 +1932,42 @@ void SSFRSAUnitTest(void)
             0xA8u, 0x68u, 0xC8u, 0x48u, 0x10u, 0xD4u, 0x5Bu, 0xCBu, 0xF1u, 0xA7u, 0x8Au, 0x5Bu,
             0x53u, 0x02u, 0x03u, 0x01u, 0x00u, 0x01u
         };
+        /* PSS over "COV-7 2049-bit PSS", SHA-256, salt 32: made by openssl dgst -sign */
+        static const uint8_t rsa2049PssSig[257] = {
+            0x00u, 0xA9u, 0x88u, 0x53u, 0x3Fu, 0x64u, 0xB7u, 0xCDu, 0x99u, 0xBCu, 0x67u, 0x08u,
+            0x34u, 0x30u, 0x3Au, 0xA2u, 0x76u, 0x3Bu, 0x22u, 0xF5u, 0xB6u, 0xB0u, 0xFCu, 0x3Cu,
+            0x00u, 0x19u, 0xCCu, 0xABu, 0x3Eu, 0xA0u, 0xCAu, 0x19u, 0x83u, 0x87u, 0x79u, 0xCEu,
+            0x86u, 0xABu, 0x49u, 0xF8u, 0xAEu, 0x7Cu, 0x0Au, 0xD2u, 0x75u, 0x28u, 0xD8u, 0x19u,
+            0xA5u, 0xC0u, 0x5Fu, 0xD7u, 0xA7u, 0xA6u, 0x5Fu, 0x0Au, 0x2Eu, 0xC1u, 0x27u, 0x70u,
+            0xD5u, 0xEBu, 0xEDu, 0xB3u, 0xA3u, 0x39u, 0x51u, 0x82u, 0x85u, 0xA3u, 0xBCu, 0x95u,
+            0xC8u, 0xBAu, 0x8Cu, 0xEEu, 0x84u, 0x61u, 0xD7u, 0xB6u, 0x35u, 0x4Eu, 0x4Cu, 0x9Eu,
+            0xE7u, 0xC1u, 0x81u, 0x85u, 0x3Au, 0xE4u, 0xF2u, 0x2Au, 0x5Eu, 0xA3u, 0x45u, 0x88u,
+            0x59u, 0xADu, 0xF6u, 0xFBu, 0xA4u, 0x4Au, 0x06u, 0x6Au, 0x8Du, 0x51u, 0x6Au, 0x25u,
+            0x37u, 0x25u, 0x00u, 0xEDu, 0xA5u, 0x14u, 0x46u, 0xFCu, 0x86u, 0x7Fu, 0x9Bu, 0xAEu,
+            0xBDu, 0x03u, 0x66u, 0x19u, 0x04u, 0xA6u, 0x3Eu, 0x75u, 0xF7u, 0x92u, 0x1Bu, 0x35u,
+            0x14u, 0x86u, 0x79u, 0x97u, 0xCBu, 0xC6u, 0xFCu, 0x03u, 0x2Au, 0x9Fu, 0x74u, 0x4Fu,
+            0x43u, 0x4Fu, 0x1Bu, 0xE9u, 0xA8u, 0xD4u, 0xEFu, 0x91u, 0x29u, 0x7Bu, 0x0Du, 0xF0u,
+            0xDFu, 0x6Bu, 0x2Cu, 0xB7u, 0x27u, 0x6Du, 0x3Du, 0xE7u, 0x5Au, 0xEAu, 0x2Du, 0xB4u,
+            0x60u, 0xC8u, 0x4Cu, 0xF1u, 0xD7u, 0x15u, 0xBDu, 0x9Fu, 0x11u, 0xEBu, 0xEEu, 0xDDu,
+            0x5Au, 0x0Cu, 0x69u, 0x84u, 0x40u, 0x85u, 0x34u, 0x3Au, 0x01u, 0xBEu, 0x50u, 0x66u,
+            0x60u, 0x63u, 0xDBu, 0x0Eu, 0x8Du, 0x56u, 0xFCu, 0xBCu, 0xB8u, 0x71u, 0x5Cu, 0x88u,
+            0x35u, 0xF6u, 0x7Au, 0x47u, 0xBFu, 0x8Fu, 0x7Du, 0x26u, 0xB6u, 0x9Cu, 0x3Au, 0xE9u,
+            0x77u, 0x9Au, 0x22u, 0x26u, 0x33u, 0x03u, 0xCCu, 0x20u, 0x98u, 0x58u, 0xDEu, 0xD8u,
+            0x0Au, 0x22u, 0xFCu, 0x25u, 0xCCu, 0x24u, 0xB3u, 0xEBu, 0x4Au, 0xB0u, 0x50u, 0xA3u,
+            0xC7u, 0x5Eu, 0x67u, 0x4Cu, 0x61u, 0xF3u, 0xAEu, 0xCBu, 0xADu, 0x3Eu, 0x39u, 0x14u,
+            0xAFu, 0x52u, 0xF1u, 0x2Bu, 0x42u
+        };
         uint8_t hash[32];
         static uint8_t sig[SSF_RSA_MAX_SIG_SIZE];
-        size_t sigLen = 0u;
+        size_t sigLen = 0x5A5Au;
 
         SSFSHA256((const uint8_t *)"COV-7 2049-bit PSS", 18u, hash, sizeof(hash));
+        /* RSA-02: sign refuses a key size the build does not enable; verify still takes it */
         SSF_ASSERT(SSFRSASignPSS(rsa2049Priv, sizeof(rsa2049Priv), SSF_RSA_HASH_SHA256, hash,
-                                 sizeof(hash), sig, sizeof(sig), &sigLen) == true);
-        SSF_ASSERT(sigLen == 257u);
+                                 sizeof(hash), sig, sizeof(sig), &sigLen) == false);
+        SSF_ASSERT(sigLen == 0x5A5Au);
+        memcpy(sig, rsa2049PssSig, sizeof(rsa2049PssSig));
+        sigLen = sizeof(rsa2049PssSig);
         SSF_ASSERT(SSFRSAVerifyPSS(rsa2049Pub, sizeof(rsa2049Pub), SSF_RSA_HASH_SHA256, hash,
                                    sizeof(hash), sizeof(hash), sig, sigLen) == true);
         sig[100] ^= 0x01u;
@@ -1947,27 +1975,8 @@ void SSFRSAUnitTest(void)
                                    sizeof(hash), sizeof(hash), sig, sigLen) == false);
 
 #if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
-        /* T3: 65 limbs is an odd limb count, so h * q is one limb longer than n (hl = 33) */
-        sigLen = 0u;
         SSF_ASSERT(SSFRSASignPKCS1(rsa2049Priv, sizeof(rsa2049Priv), SSF_RSA_HASH_SHA256, hash,
-                                   sizeof(hash), sig, sizeof(sig), &sigLen) == true);
-        SSF_ASSERT(sigLen == 257u);
-        SSF_ASSERT(SSFRSAVerifyPKCS1(rsa2049Pub, sizeof(rsa2049Pub), SSF_RSA_HASH_SHA256, hash,
-                                     sizeof(hash), sig, sigLen) == true);
-#if SSF_RSA_OSSL_VERIFY == 1
-        {
-            EVP_PKEY *pkey = _OSSLLoadPubKey(rsa2049Pub, sizeof(rsa2049Pub));
-
-            SSF_ASSERT(pkey != NULL);
-            SSF_ASSERT(_OSSLVerifyPKCS1(pkey, EVP_sha256(),
-                                        (const uint8_t *)"COV-7 2049-bit PSS", 18u, sig,
-                                        sigLen) == true);
-            EVP_PKEY_free(pkey);
-        }
-#endif /* SSF_RSA_OSSL_VERIFY */
-        sig[100] ^= 0x01u;
-        SSF_ASSERT(SSFRSAVerifyPKCS1(rsa2049Pub, sizeof(rsa2049Pub), SSF_RSA_HASH_SHA256, hash,
-                                     sizeof(hash), sig, sigLen) == false);
+                                   sizeof(hash), sig, sizeof(sig), &sigLen) == false);
 #if SSF_RSA_CONFIG_ENABLE_2048 == 1
         {
             /* T6: 257 bytes is not a whole number of limbs; raw-signed right and wrong EMs */
@@ -3496,6 +3505,8 @@ void SSFRSAUnitTest(void)
                                       sizeof(privE), &privELen, pubE, sizeof(pubE), &pubELen));
             SSF_ASSERT(SSFRSAPubKeyIsValid(pubE, pubELen) == true);
             SSF_ASSERT(SSFRSAPrivKeyIsValid(privE, privELen) == true);
+            /* RSA-04: the same exponent on the largest enabled key still fits the constant */
+            SSF_ASSERT((pubELen + (SSF_RSA_MAX_KEY_BYTES - kb)) <= SSF_RSA_MAX_PUB_KEY_DER_SIZE);
             SSF_ASSERT(_SSFRSAUTRawSign(privE, privELen, em, kb, sigR));
             SSF_ASSERT(SSFRSAVerifyPKCS1(pubE, pubELen, SSF_RSA_HASH_SHA256, hashVal,
                        sizeof(hashVal), sigR, kb) == true);
@@ -3536,6 +3547,33 @@ void SSFRSAUnitTest(void)
 #endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
             SSF_ASSERT(sigELen == 0x5A5Au);
             for (i = 0; i < sizeof(sigE); i++) SSF_ASSERT(sigE[i] == 0xA5u);
+
+            /* RSA-02: e = 1 (d = 1) would "sign" by returning EM; sign refuses it, as verify */
+            SSFBNSetZero(&eBig, 9u);
+            eBig.limbs[0] = 1u;
+            SSF_ASSERT(_SSFRSAUTRekey(foreignPriv, sizeof(foreignPriv), &eBig, privE,
+                                      sizeof(privE), &privELen, pubE, sizeof(pubE), &pubELen));
+            SSF_ASSERT(SSFRSASignPKCS1(privE, privELen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigE, sizeof(sigE), &sigELen) == false);
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+            SSF_ASSERT(SSFRSASignPSS(privE, privELen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigE, sizeof(sigE), &sigELen) == false);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
+
+            /* RSA-02: an even e (65536 spliced over 65537) is refused by sign too */
+            {
+                static const uint8_t eEven[] = { 0x02u, 0x03u, 0x01u, 0x00u, 0x00u };
+
+                privELen = _SSFRSAUTReplaceInt(foreignPriv, sizeof(foreignPriv), 2u, eEven,
+                                               sizeof(eEven), privE, sizeof(privE));
+                SSF_ASSERT(privELen > 0u);
+                SSF_ASSERT(SSFRSASignPKCS1(privE, privELen, SSF_RSA_HASH_SHA256, hashVal,
+                           sizeof(hashVal), sigE, sizeof(sigE), &sigELen) == false);
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+                SSF_ASSERT(SSFRSASignPSS(privE, privELen, SSF_RSA_HASH_SHA256, hashVal,
+                           sizeof(hashVal), sigE, sizeof(sigE), &sigELen) == false);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
+            }
         }
 
 #if SSF_RSA_CONFIG_ENABLE_PSS == 1

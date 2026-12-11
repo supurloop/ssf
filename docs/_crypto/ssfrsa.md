@@ -85,7 +85,7 @@ Options are in [`ssfrsa_opt.h`](../../_opt/ssfrsa_opt.h).
 | `SSF_RSA_CONFIG_ENABLE_PSS` | `1` | `SSFRSASignPSS()` / `SSFRSAVerifyPSS()` |
 | `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the stack scrub, and to peak stack. Set it when not using Cortex-M4 GCC `-Os`: up to 96 B (sign) / 216 B (keygen) on Cortex-M0+, up to 648 B with `-flto`. |
 | `SSF_RSA_CONFIG_VERIFY_MIN_BITS` | `2048` | Smallest modulus the verify functions accept, `1024` to the largest enabled size; lower it only to check trusted legacy signatures. `SSF_X509_CONFIG_RSA_MIN_BITS` must not be below it. |
-| `SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS` | `5` | Miller-Rabin rounds per prime candidate; 5 meets FIPS 186-4 Table C.3 for every size. More only slows key generation. |
+| `SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS` | `5` | Miller-Rabin rounds per prime candidate; 5 meets FIPS 186-4 Table C.3 for every size. More only slows key generation. Below 5 (4 with 2048 disabled) is a build error. |
 
 <a id="resources"></a>
 
@@ -319,7 +319,9 @@ blinding.
 | `sigLenOut` | out | `size_t *` | Signature length (the key size), set only on success. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` for a bad key, a small `sigOut`, no entropy, or a failed
-self-check, with `sig[0..keyBytes)` zeroed if it was written.
+self-check, with `sig[0..keyBytes)` zeroed if it was written. Sign checks only what is cheap:
+malformed DER, a key size the build does not enable, and `e` even or below 3. Check a key from
+outside with [`SSFRSAPrivKeyIsValid()`](#ssfrsaprivkeyisvalid) once, when it is loaded.
 
 <a id="ssfrsaverifypkcs1"></a>
 

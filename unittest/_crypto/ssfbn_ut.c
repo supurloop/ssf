@@ -3792,6 +3792,7 @@ void SSFBNUnitTest(void)
         SSF_ASSERT(SSFBNIsProbablePrime(&pHalf, 5u, &prng) == true);
 #endif
         SSF_ASSERT_TEST(SSFBNGenPrimeHalf(&pHalf, 15u, 5u, &prng));
+        SSF_ASSERT_TEST(SSFBNGenPrimeHalf(&pHalf, 64u, 0u, &prng)); /* BN-03 */
         SSF_ASSERT_TEST(SSFBNGenPrimeHalf(&pHalf,
                         (uint16_t)((SSF_BN_HALF_MOD_LIMBS * SSF_BN_LIMB_BITS) + 1u), 5u, &prng));
         SSFPRNGDeInitContext(&prng);
@@ -3819,6 +3820,9 @@ void SSFBNUnitTest(void)
 
         /* Below the minimum and above MAX_BITS / 2 must trap at the entry precondition. */
         SSF_ASSERT_TEST(SSFBNGenPrime(&p, 15u, 5u, &prng));
+        /* BN-03: zero rounds would leave only the pretests */
+        SSF_ASSERT_TEST(SSFBNGenPrime(&p, 64u, 0u, &prng));
+        SSF_ASSERT_TEST(SSFBNIsProbablePrime(&p, 0u, &prng));
         SSF_ASSERT_TEST(SSFBNGenPrime(&p, (uint16_t)((SSF_BN_CONFIG_MAX_BITS / 2u) + 1u), 5u,
                                       &prng));
 

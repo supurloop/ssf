@@ -941,8 +941,7 @@ void SSFMLDSAVerifyBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const ui
 
     /* A key of the wrong length is hashed as given and noted. A context string over 255 bytes */
     /* is noted and tr left zero, the hash of no key (its length byte would not encode it).    */
-    /* Either way SSFMLDSAVerifyEnd then returns false, and a mu from SSFMLDSAMuEnd belongs to  */
-    /* no key.                                                                                 */
+    /* Either way SSFMLDSAVerifyEnd and SSFMLDSAMuEnd then return false.                       */
     memset(context->tr, 0, sizeof(context->tr));
     if (ctxLen <= SSF_MLDSA_CTX_MAX_SIZE) SSFSHAKE256(pk, pkLen, context->tr, sizeof(context->tr));
     _SSFMLDSAMuBegin(&context->shake, context->tr, ctxOpt, ctxLen);
@@ -1003,16 +1002,31 @@ bool SSFMLDSAVerifyEnd(SSFMLDSAContext_t *context, const uint8_t *pk, size_t pkL
 /* --------------------------------------------------------------------------------------------- */
 /* Ends a context started by a Begin call by writing the message representative mu, for          */
 /* SSFMLDSAVerifyMu or a signer that takes mu. The context is wiped. Nothing ties mu to the key  */
-/* later used with it: the caller must use the key given at Begin.                               */
+/* later used with it: the caller must use the key given at Begin. Returns false, with mu        */
+/* zeroed, when Begin noted a key of the wrong length or a context string over 255 bytes.        */
 /* --------------------------------------------------------------------------------------------- */
-void SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t muOut[SSF_MLDSA_MU_SIZE])
+bool SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t muOut[SSF_MLDSA_MU_SIZE])
 {
+    bool ok;
+
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE(context->magic == SSF_MLDSA_CONTEXT_MAGIC);
     SSF_REQUIRE(muOut != NULL);
 
-    SSFSHAKESqueeze(&context->shake, muOut, SSF_MLDSA_MU_SIZE);
+    ok = (context->inputsOk != 0u);
+    /* Are the Begin inputs valid? */
+    if (ok)
+    {
+        /* Yes, squeeze mu */
+        SSFSHAKESqueeze(&context->shake, muOut, SSF_MLDSA_MU_SIZE);
+    }
+    else
+    {
+        /* No, a mu of no key: give none */
+        memset(muOut, 0, SSF_MLDSA_MU_SIZE);
+    }
     SSFMLDSADeInit(context);
+    return ok;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1672,8 +1686,7 @@ void SSFMLDSASignBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint
     SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
 
     /* A key of the wrong length or a context string over 255 bytes is noted and tr left zero, */
-    /* the hash of no key: SSFMLDSASignEnd then returns false, and a mu from SSFMLDSAMuEnd     */
-    /* belongs to no key                                                                       */
+    /* the hash of no key: SSFMLDSASignEnd and SSFMLDSAMuEnd then return false                 */
     memset(context->tr, 0, sizeof(context->tr));
     context->inputsOk = (uint8_t)((skLen == ps->skSize) && (ctxLen <= SSF_MLDSA_CTX_MAX_SIZE));
     if (context->inputsOk != 0u)

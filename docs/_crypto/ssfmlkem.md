@@ -57,7 +57,8 @@ section 7 input checks. The receiver publishes an encapsulation key `ek`; the se
   `c` over `ek` returns `true` with an unusable ciphertext.
 - Constant time: no branch or division depends on secret data. This assumes a 32 × 32-bit
   multiply whose time does not depend on its operands: true of Cortex-M0+/M3/M4/M23/M33 and
-  common hosts, not of ARM7TDMI/ARM9-class cores, the 68000 or some PowerPC cores.
+  common hosts, not of ARM7TDMI/ARM9-class cores, the 68000 or some PowerPC cores. Cortex-M3 is
+  safe here because ML-KEM needs no 64-bit product, the one whose time varies on that core.
 - Each function wipes its stack workspace before returning. The stack needed is set by the
   largest *enabled* set, so enable only the sets you need ([Resources](#resources)).
 - Reentrant: no static state.

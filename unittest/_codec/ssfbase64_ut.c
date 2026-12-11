@@ -358,6 +358,15 @@ void SSFBase64UnitTest(void)
     SSF_ASSERT_TEST(SSFBase64Encode((uint8_t *)"abc", 0, encodedStr, 0, &outLen));
     SSF_ASSERT(SSFBase64Decode("abcd", 4, decodedBin, 2, &outLen) == false);
 
+    /* KEY-02: a padded (short) block must be the last; RFC 4648 has no interior padding */
+    SSF_ASSERT(SSFBase64Decode("QQ==QUJD", 8, decodedBigBin, sizeof(decodedBigBin), &outLen) ==
+               false);
+    SSF_ASSERT(SSFBase64Decode("QUI=QUJD", 8, decodedBigBin, sizeof(decodedBigBin), &outLen) ==
+               false);
+    SSF_ASSERT(SSFBase64Decode("QUJDQUI=", 8, decodedBigBin, sizeof(decodedBigBin), &outLen) ==
+               true);
+    SSF_ASSERT(outLen == 5u);
+
     /* Exactly-sized output for padded input: "YQ==" decodes to "a" (1 byte), outSize=1 succeeds */
     SSF_ASSERT(SSFBase64Decode("YQ==", 4, decodedBigBin, 1, &outLen) == true);
     SSF_ASSERT(outLen == 1);

@@ -12,7 +12,8 @@ Method     : A scratch build of the ssffsr unit test with the main build's ssffs
              under the job's tmp; nothing in the tree changed), run, then debugged with gdb.
              A scratch copy of the test file for the candidate fix. No library, test or doc
              file in the tree was changed.
-Status     : 1 finding (medium, unit test), plus info items. None fixed.
+Status     : 1 finding (medium, unit test), plus info items. R01 (N00) FIXED; I01 acted on:
+             the PU 16 scratch build joins every ssffsr spot check (2026-12-11).
 
 Summary
 -------
@@ -24,7 +25,7 @@ Summary
   tests do not test what they claim there.
 
   Id   Sev     Area             Short
-  R01  medium  unit test        _SSFFSRUTReadQuery (audit 4 J00) and _SSFFSRUTFailWipes
+  R01  medium  unit test        FIXED. _SSFFSRUTReadQuery (audit 4 J00) and _SSFFSRUTFailWipes
                                 (audit 5 K01) mark the unit holding the record header at
                                 PU 16: the main build's ssffsr test fails
   I01  info    process          The per-step spot checks run PU 1 only; the PU 16 layout went
@@ -35,7 +36,7 @@ Summary
 FINDINGS
 ===============================================================================
 
-R01. Two tests make the record header unreadable at PU 16                  MEDIUM PROVED
+R01. Two tests make the record header unreadable at PU 16                  MEDIUM PROVED FIXED
     Where  : unittest/_storage/ssffsr_ut.c _SSFFSRUTReadQuery and _SSFFSRUTFailWipes:
              "payload = ... + SSF_FSR_REC_HDR_SIZE + 4u", then SSFFSSimSetUnreadable(payload)
              (and SSFFSSimReadFaultAt, FlipBit) on r2.

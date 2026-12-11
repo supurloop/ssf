@@ -3158,9 +3158,12 @@ static void _SSFFSRUTFailWipes(void)
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
         for (k = 0; k < 2u; k++)
         {
+            /* The payload's last byte: its program unit holds no header byte (8 + len > PU), */
+            /* as the simulator marks whole units unreadable (audit 8 R01)                    */
+            SSF_ASSERT((SSF_FSR_REC_HDR_SIZE + len) > SSF_FSR_PROGRAM_UNIT);
             _SSFFSRUTFreshVolume(&vol);
             payload = ((uint32_t)vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA +
-                      SSF_FSR_REC_HDR_SIZE + 4u;
+                      SSF_FSR_REC_HDR_SIZE + (uint32_t)len - 1u;
             _SSFFSRUTAppendRec(&vol, len, true);
             if (k == 0) SSFFSSimFlipBit(&_ssfFSRUTSim, payload, 3u);
             else SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, payload));
@@ -3312,11 +3315,13 @@ static void _SSFFSRUTReadQuery(void)
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
         for (k = 0; k < 3u; k++)
         {
-            /* r1 r2 r3; r2's payload never reads back (k 0, 1) or fails once (k 2) */
+            /* r1 r2 r3; r2's payload never reads back (k 0, 1) or fails once (k 2): its last */
+            /* byte, whose program unit holds no header byte (8 + len > PU, audit 8 R01)       */
+            SSF_ASSERT((SSF_FSR_REC_HDR_SIZE + len) > SSF_FSR_PROGRAM_UNIT);
             _SSFFSRUTFreshVolume(&vol);
             payload = ((uint32_t)vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA +
                       SSF_FSR_RECORD_SIZE((uint32_t)len, _SSFFSRUTCheckSize()) +
-                      SSF_FSR_REC_HDR_SIZE + 4u;
+                      SSF_FSR_REC_HDR_SIZE + (uint32_t)len - 1u;
             _SSFFSRUTAppendRec(&vol, len, true);
             _SSFFSRUTAppendRec(&vol, len, true);
             _SSFFSRUTAppendRec(&vol, len, true);

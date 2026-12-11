@@ -6,7 +6,7 @@ Rules   : One step at a time, test first; spot check with ssffsr-p1 (PU 1) and t
           scratch build (the ssffsr objects recompiled with the main build's ssffsr flags,
           as in the audit). Main build and full suites only when asked. Step numbers never
           change; done steps are marked in place. Decisions are asked one at a time.
-Status  : Not started.
+Status  : N00 + N01 (COMMIT); all steps done.
 
 Decisions
 ---------
@@ -19,5 +19,10 @@ Steps
        header byte (8 + len > SSF_FSR_PROGRAM_UNIT). Red: the PU 16 scratch build fails at
        the length query (ssffsr_ut.c:3289) before; green: PASS at PU 16 and with
        ssffsr-p1.
+       DONE 2026-12-11: both tests mark header + 8 + len - 1 and assert 8 + len > PU. Red:
+       PU 16 scratch build, SSF Assertion ssffsr_ut.c:3289. Green: "SSF_FSR_PROGRAM_UNIT 16,
+       SSF_FSR_SECTOR_SIZE 4096: PASS" and ssffsr-p1 PASS.
   N01  Spot checks: ssffsr-p1 and the PU 16 scratch build; main build and cross only when
        asked.
+       DONE 2026-12-11: both PASS (above). The PU 16 scratch build is now part of every
+       ssffsr spot check (user, 2026-12-11).

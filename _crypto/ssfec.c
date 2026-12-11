@@ -1006,13 +1006,14 @@ void SSFECScalarMul(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECPoint_t *p,
             w = (w << 1) | (uint32_t)SSFBNGetBit(k, bp);
         }
 
-        /* Constant-time table lookup: scan all 16 entries, mask-select the one matching w. */
+        /* Constant-time table lookup: scan all 16 entries, mask-select the one matching w; the */
+        /* match is SSFCryptCTEq, not ==, so no compiler can compare or branch on w (EC-04)     */
         SSFBNSetZero(&picked.x, c->limbs);
         SSFBNSetOne(&picked.y, c->limbs);
         SSFBNSetZero(&picked.z, c->limbs);
         for (i = 0; i < (int32_t)_SSF_EC_VAR_TABLE_N; i++)
         {
-            SSFBNLimb_t sel = (SSFBNLimb_t)((uint32_t)i == w);
+            SSFBNLimb_t sel = (SSFBNLimb_t)SSFCryptCTEq((uint32_t)i, w);
             SSFBNCondCopy(&picked.x, &table[i].x, sel);
             SSFBNCondCopy(&picked.y, &table[i].y, sel);
             SSFBNCondCopy(&picked.z, &table[i].z, sel);

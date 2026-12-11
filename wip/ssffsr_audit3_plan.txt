@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : H00 (0ec0fe1), H01 (COMMIT).
+Status  : H00 (0ec0fe1), H01 (5c3325e), H04 (COMMIT).
 
 Decisions
 ---------
@@ -23,6 +23,14 @@ Decisions
   HD02  (H01, audit 3 R03) Mount and Format give DEVICE on a sector header read that
         fails, forever when the unit never reads back (ECC cut in a header program or an
         erase). Asked at H04.
+        (a) Mount and Format re-read a failed header once; failing twice, it counts as a
+            header that does not decode (as decay): Mount skips its sequence (S37) and the
+            next open erases it; Format numbers above every readable header and refuses
+            only the exhausted-counter restart, which needs every salt read.
+        (b) Mount keeps DEVICE; Format skips such a header, so Format is the way out.
+        (c) Doc only.
+        DECIDED 2026-12-11: (a). (First answered "no change, NOR has no ECC"; asked again
+        once the docs' ECC support claim was pointed out.)
 
 Steps
 -----
@@ -70,4 +78,23 @@ Steps
        ReadRecord text ("the same read fails again"); figures (ranges.py, stack.py) if the
        code grew.
   H03  Spot check ssffsr-p1; main build and cross only when asked.
-  H04  R03 per HD02 (sector header that never reads back at Mount and Format).
+  H04  R03 per HD02 (a): Mount's head search and window walk, IsLostAfter, Format's header
+       scan and the sector open's next-oldest read use one re-read; a header that fails
+       twice is taken as one that does not decode. Format with exhausted counters and an
+       unreadable header: DEVICE (the salt check). Test: SetUnreadable on a sector header
+       (the spare, an older window sector, the newest): Mount OK as with a decayed header;
+       Format OK, all erased, numbers above every readable header; one-shot faults on
+       header reads: Mount equal to a clean Mount. The tests asserting DEVICE for an
+       unreadable header change. Done before H02, so the docs cover it.
+       DONE 2026-12-11: _SSFFSRReadHeader re-reads once and counts a header that fails
+       twice as one that does not decode; Mount's head search, _SSFFSRWalkWindow (now void),
+       _SSFFSROpenWindow (now void: a sector open no longer fails on a read), IsLostAfter
+       and the FROM_LAST walk use it. Format re-reads once and notes a header that never
+       reads back; it refuses (DEVICE) only the exhausted-counter restart. Mount can no
+       longer return DEVICE (H02: docs). The reader paths keep GD04. Test
+       _SSFFSRUTHeaderNeverReads (unreadable spare, older window sector, newest, Format;
+       red: Mount DEVICE). Changed to the new rule: Format and Mount unreadable-header
+       cases (now as decay, plus a one-shot fault read again), the audit 1 R01 one-shot
+       newest-header test (Mount and Format find the real head), and _SSFFSRUTOpenWindow
+       (one-shot next-oldest, Reset walk and Mount window faults read again; an unreadable
+       next-oldest as decay). Spot check ssffsr-p1 PASS.

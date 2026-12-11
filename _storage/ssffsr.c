@@ -324,11 +324,16 @@ static bool _SSFFSRReadHeaderOrFail(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOu
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i's header reads and decodes into hdrOut (any version).                */
+/* Reads the header of sector i into hdrOut; returns true if it decodes. A read that fails is    */
+/* tried once more; failing twice it counts as a header that does not decode: a unit that never  */
+/* reads back (ECC after a cut) must not stop Mount or a sector open (audit 3 R03, HD02).        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOut)
 {
-    return _SSFFSRReadHeaderOrFail(ctx, i, hdrOut, NULL);
+    bool isFail;
+
+    if (_SSFFSRReadHeaderOrFail(ctx, i, hdrOut, &isFail)) return true;
+    return isFail && _SSFFSRReadHeaderOrFail(ctx, i, hdrOut, NULL);
 }
 
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -663,9 +668,9 @@ typedef struct
 /* Sets winOut to the window of at most maxCount sectors that ends at sector i (sequence seq,    */
 /* skip flag isSkip, start sectorStart): walking back while each sector continues the ring       */
 /* under the same key and salt and starts at or after streamStart (S30 b: stop at a sector with  */
-/* no header). Returns false, with winOut as far as the walk got, if a header read fails.        */
+/* no header; one that never reads back counts as none, HD02).                                   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRWalkWindow(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, bool isSkip,
+static void _SSFFSRWalkWindow(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, bool isSkip,
                               uint64_t sectorStart, uint64_t streamStart, uint16_t maxCount,
                               SSFFSRWindow_t *winOut)
 {
@@ -674,7 +679,6 @@ static bool _SSFFSRWalkWindow(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, 
     uint8_t flags;
     uint16_t n;
     uint16_t j;
-    bool isFail = false;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(winOut != NULL);
@@ -689,7 +693,7 @@ static bool _SSFFSRWalkWindow(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, 
     while ((winOut->count < maxCount) && (expect != 0))
     {
         j = (uint16_t)((winOut->oldest + n - 1u) % n);
-        if ((_SSFFSRReadHeaderOrFail(vol->ctx, j, &h, &isFail) == false) ||
+        if ((_SSFFSRReadHeader(vol->ctx, j, &h) == false) ||
             (_SSFFSRIsHeaderOurs(&h, j, n) == false) ||
             ((h.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != flags) ||
             (h.sequence != expect) || (h.sectorStart < streamStart) ||
@@ -703,7 +707,6 @@ static bool _SSFFSRWalkWindow(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, 
         winOut->startOffset = h.sectorStart;
         expect = _SSFFSRPrevSequence(h.sequence, (h.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0);
     }
-    return (isFail == false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -769,8 +772,7 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
     for (k = 1; (k < vol->windowCount) && (isFound == false); k++)
     {
         j = (uint16_t)((vol->head + vol->sectorCount - k) % vol->sectorCount);
-        if ((_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false) &&
-            (_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false)) return;
+        if (_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false) return;
         offset = hdr.sectorStart;
         pos = SSF_FSR_RECORD_AREA;
         dataOffset = 0;
@@ -825,20 +827,16 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     uint16_t n;
     uint16_t i;
     bool isAny = false;
-    bool isOk;
-    bool isFail;
 
     SSF_REQUIRE(vol != NULL);
 
-    /* The head is the newest decodable header of any version; a read that fails could hide */
-    /* the newest, so Mount fails rather than roll back (R01)                               */
+    /* The head is the newest decodable header of any version. A read that fails once is read */
+    /* again (R01); one that never reads back counts as no header, as decay (audit 3 HD02)    */
     n = vol->sectorCount;
     memset(&hdr, 0, sizeof(hdr));
     for (i = 0; i < n; i++)
     {
-        isOk = _SSFFSRReadHeaderOrFail(vol->ctx, i, &h, &isFail);
-        if (isFail) return SSF_FSR_OUTCOME_DEVICE;
-        if (isOk && ((isAny == false) || (h.sequence > hdr.sequence)))
+        if (_SSFFSRReadHeader(vol->ctx, i, &h) && ((isAny == false) || (h.sequence > hdr.sequence)))
         {
             memcpy(&hdr, &h, sizeof(hdr));
             vol->head = i;
@@ -871,10 +869,9 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     vol->streamStart = hdr.streamStart;
     memcpy(vol->serviceCursor, hdr.cursor, sizeof(vol->serviceCursor));
 
-    /* The window back from the head; a header read that fails is DEVICE, as above (R01) */
-    if (_SSFFSRWalkWindow(vol, vol->head, vol->headSequence, vol->isHeadSkip, vol->headStart,
-                          vol->streamStart, (uint16_t)(vol->sectorCount - 1u), &win) == false)
-    { return SSF_FSR_OUTCOME_DEVICE; }
+    /* The window back from the head */
+    _SSFFSRWalkWindow(vol, vol->head, vol->headSequence, vol->isHeadSkip, vol->headStart,
+                      vol->streamStart, (uint16_t)(vol->sectorCount - 1u), &win);
     _SSFFSRSetWindow(vol, &win);
 
     /* Head sector: end, torn tail, service records */
@@ -1099,16 +1096,15 @@ static uint64_t _SSFFSRNextStart(const SSFFSRVol_t *vol)
 /* isSkip, start offset start and stream start streamStart, as Mount will walk it once s holds   */
 /* that header: s and the part of the window at or after streamStart, at most sectorCount - 1.   */
 /* Worked out from RAM where it can be (audit 2 R01): one header read when the oldest leaves,    */
-/* a walk from the head only for a header that no longer decodes or a Reset at an empty head.    */
-/* Called before s is programmed: returns false, with nothing changed, if a header read fails.   */
+/* a walk from the head only for a header that no longer decodes (or never reads back) or a      */
+/* Reset at an empty head. Called before s is programmed.                                        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSROpenWindow(const SSFFSRVol_t *vol, uint16_t s, uint32_t seq, bool isSkip,
+static void _SSFFSROpenWindow(const SSFFSRVol_t *vol, uint16_t s, uint32_t seq, bool isSkip,
                               uint64_t start, uint64_t streamStart, SSFFSRWindow_t *winOut)
 {
     SSFFSRHeader_t h;
     uint16_t n;
     uint16_t next;
-    bool isFail = false;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(winOut != NULL);
@@ -1120,7 +1116,7 @@ static bool _SSFFSROpenWindow(const SSFFSRVol_t *vol, uint16_t s, uint32_t seq, 
     winOut->startOffset = start;
 
     /* A Reset past the head's start: s alone */
-    if (streamStart > vol->headStart) return true;
+    if (streamStart > vol->headStart) return;
 
     if (streamStart <= vol->startOffset)
     {
@@ -1131,14 +1127,13 @@ static bool _SSFFSROpenWindow(const SSFFSRVol_t *vol, uint16_t s, uint32_t seq, 
             winOut->oldestSequence = vol->oldestSequence;
             winOut->count = (uint16_t)(vol->windowCount + 1u);
             winOut->startOffset = vol->startOffset;
-            return true;
+            return;
         }
 
         /* Else the oldest leaves (s takes its place in the ring count): the next-oldest's */
         /* header gives the new oldest                                                     */
         next = (uint16_t)((vol->oldest + 1u) % n);
-        if (_SSFFSRReadHeaderOrFail(vol->ctx, next, &h, &isFail) &&
-            _SSFFSRIsHeaderOurs(&h, next, n) &&
+        if (_SSFFSRReadHeader(vol->ctx, next, &h) && _SSFFSRIsHeaderOurs(&h, next, n) &&
             ((h.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) ==
              (vol->encrypted ? SSF_FSR_HEADER_FLAG_ENCRYPTED : 0)) &&
             (_SSFFSRPrevSequence(h.sequence, (h.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0) ==
@@ -1151,22 +1146,20 @@ static bool _SSFFSROpenWindow(const SSFFSRVol_t *vol, uint16_t s, uint32_t seq, 
             winOut->oldestSequence = h.sequence;
             winOut->count = (uint16_t)(n - 1u);
             winOut->startOffset = h.sectorStart;
-            return true;
+            return;
         }
-        if (isFail) return false;
     }
 
     /* A header that no longer decodes, or a Reset at an empty head: walk from the head */
-    if (_SSFFSRWalkWindow(vol, vol->head, vol->headSequence, vol->isHeadSkip, vol->headStart,
-                          streamStart, (uint16_t)(n - 2u), winOut) == false) return false;
+    _SSFFSRWalkWindow(vol, vol->head, vol->headSequence, vol->isHeadSkip, vol->headStart,
+                      streamStart, (uint16_t)(n - 2u), winOut);
     winOut->count++;
-    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Opens the sector after the head with the given stream start and cursors (section 16.2): work  */
-/* out the new window, erase the sector unless known blank, program its header. A header read    */
-/* that fails gives DEVICE before any flash activity. The new spare is not erased.               */
+/* out the new window, erase the sector unless known blank, program its header. The new spare is */
+/* not erased.                                                                                   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
                                          const uint64_t *cursors)
@@ -1190,8 +1183,7 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
 
     /* The window after the open, before any flash activity */
     s = (uint16_t)((vol->head + 1u) % vol->sectorCount);
-    if (_SSFFSROpenWindow(vol, s, vol->headSequence + step, vol->isSkipNext, start, streamStart,
-                          &win) == false) return SSF_FSR_OUTCOME_DEVICE;
+    _SSFFSROpenWindow(vol, s, vol->headSequence + step, vol->isSkipNext, start, streamStart, &win);
 
     /* An erase-ahead still unfinished is finished first; a spare not blank is erased now */
     if (vol->spareState == SSF_FSR_SPARE_ERASING) (void)_SSFFSRFinishErase(vol);
@@ -1534,6 +1526,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     bool isAnyValid = false;
     bool isExhausted = false;
     bool isSaltUsed = false;
+    bool isUnreadable = false;
     bool isOk;
     bool isFail;
 
@@ -1545,13 +1538,11 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     /* Read only: the newest sequence, where it is, and an offset beyond every old record */
     for (i = 0; i < sectorCount; i++)
     {
-        /* A read that fails could hide the newest sequence: no flash activity (R01) */
+        /* A read that fails once is read again (R01); one that never reads back (ECC after a */
+        /* cut) hides only what Format then numbers above (audit 3 HD02)                      */
         isOk = _SSFFSRReadHeaderOrFail(ctxOpt, i, &hdr, &isFail);
-        if (isFail)
-        {
-            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
-            return false;
-        }
+        if (isFail) isOk = _SSFFSRReadHeaderOrFail(ctxOpt, i, &hdr, &isFail);
+        if (isFail) isUnreadable = true;
         if ((isOk == false) || (hdr.version != SSF_FSR_FORMAT_VERSION)) continue;
         if ((saltOpt != NULL) && ((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0) &&
             (memcmp(hdr.salt, saltOpt, SSF_FSR_SALT_SIZE) == 0))
@@ -1580,10 +1571,16 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     {
         /* Counters that cannot rise (R07): restart the volume at sequence 1, offset 0. Keyed,  */
         /* only with a salt not on flash, as the same keys would reuse counter blocks and tag   */
-        /* inputs; else refuse with no flash activity                                          */
+        /* inputs; else refuse with no flash activity. A header that never reads back may hold */
+        /* the salt: DEVICE                                                                    */
         if (isSaltUsed)
         {
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
+            return false;
+        }
+        if (isUnreadable)
+        {
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
             return false;
         }
 

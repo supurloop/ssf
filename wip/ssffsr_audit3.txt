@@ -108,6 +108,7 @@ R03. A sector header that never reads back: Mount and Format fail forever  MEDIU
     Case   : Existing tests assert it: _SSFFSRUTFormat ("One that cannot be read at all:
              DEVICE") and _SSFFSRUTMountTorn's unreadable newest header. ssffssim models a
              unit that never reads back with SSFFSSimSetUnreadable; its cuts do not.
+    Decided: HD02 (a), 2026-12-11: re-read once, then as decay (plan H04, done).
     Fix    : Decision (HD02). Options to weigh: a header that fails twice in a row taken as
              one that does not decode (as decay: an S37-style skip, the sector's records
              lost), with the crypto reasons of the first audit's R01 rechecked now that

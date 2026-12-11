@@ -576,16 +576,20 @@ static void _SSFFSRUTFormat(void)
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
     _SSFFSRUTCheckFormatted(1, 6, ss);
 
-    /* One that cannot be read at all: DEVICE, no flash activity (audit R01) */
+    /* One that never reads back (ECC after a cut) counts as one that does not decode; one */
+    /* that fails once is read again (audit R01; audit 3 R03, HD02)                         */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 4, 0);
     _SSFFSRUTPutHeader(1, 5, 200u);
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)ss));
-    SSFFSSimResetCounters(&_ssfFSRUTSim);
-    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
-    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
-    SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
-    SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+    _SSFFSRUTCheckFormatted(1, 6, ss);
+    _SSFFSRUTSimInit();
+    _SSFFSRUTPutHeader(0, 4, 0);
+    _SSFFSRUTPutHeader(1, 5, 200u);
+    SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)ss, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+    _SSFFSRUTCheckFormatted(2, 6, ss + 200u);
 
     /* Device failure at each erase/program op */
     for (k = 0; k < 3u; k++)
@@ -1019,9 +1023,16 @@ static void _SSFFSRUTMount(void)
     SSFFSSimFlipBit(&_ssfFSRUTSim, ss + 40u, 2u);                /* Decayed: does not decode */
     _SSFFSRUTCheckMount(2u * ra, 2u * ra, 3u * ra);
 
-    /* A header that cannot be read at all fails Mount: it may be the newest (audit R01) */
+    /* A header that never reads back stops the window as decay does; one that fails once */
+    /* is read again (audit R01; audit 3 R03, HD02)                                        */
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, ss));
-    _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_DEVICE);
+    _SSFFSRUTCheckMount(2u * ra, 2u * ra, 3u * ra);
+    _SSFFSRUTSimInit();
+    _SSFFSRUTPutHeader(0, 5, 0);
+    _SSFFSRUTPutHeader(1, 6, ra);
+    _SSFFSRUTPutHeader(2, 7, 2u * ra);
+    SSFFSSimReadFaultAt(&_ssfFSRUTSim, ss, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    _SSFFSRUTCheckMount(0, 2u * ra, ra);
 
     /* The newest header decides: another version, geometry, index or flags is MISMATCH */
     for (i = 0; i < 7u; i++)
@@ -2692,9 +2703,7 @@ static void _SSFFSRUTFillToOpen(SSFFSRVol_t *vol)
 static void _SSFFSRUTOpenWindow(void)
 {
     SSFFSRVol_t vol;
-    SSFFSRVol_t before;
     SSFFSSimCounters_t counters;
-    SSFFSROutcome_t outcome;
     uint8_t buf[SSF_FSR_HEADER_SIZE];
     uint16_t next;
 
@@ -2712,8 +2721,8 @@ static void _SSFFSRUTOpenWindow(void)
                             sizeof(buf)) == false);   /* The fault was still armed */
     _SSFFSRUTCheckSameAsMount(&vol);
 
-    /* A full window: the open reads the next-oldest header first; a failed read is DEVICE */
-    /* with no flash activity, and the retry opens                                          */
+    /* A full window: the open reads the next-oldest header first; a read that fails once */
+    /* is read again                                                                       */
     while (vol.windowCount < (SSF_FSR_UT_SECTORS - 1u))
     {
         _SSFFSRUTFillToOpen(&vol);
@@ -2723,17 +2732,27 @@ static void _SSFFSRUTOpenWindow(void)
     while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
     if (vol.spareState == SSF_FSR_SPARE_ERASING) SSF_ASSERT(SSFFSRTask(&vol, NULL, NULL));
     next = (uint16_t)((vol.oldest + 1u) % SSF_FSR_UT_SECTORS);
-    memcpy(&before, &vol, sizeof(vol));
     SSFFSSimResetCounters(&_ssfFSRUTSim);
     SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)next * SSF_FSR_SECTOR_SIZE, 0,
                         SSF_FS_SIM_READ_FAULT_FAIL);
-    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), false) == SSF_FSR_OUTCOME_DEVICE);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);   /* Read again (audit 3 HD02) */
     SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
-    SSF_ASSERT((counters.programs == 0) && (counters.erases == 0) && (counters.readFaults == 1u));
-    SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
-    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+    SSF_ASSERT(counters.readFaults == 1u);
     SSF_ASSERT((vol.windowCount == (SSF_FSR_UT_SECTORS - 1u)) && (vol.oldest == next));
     _SSFFSRUTCheckSameAsMount(&vol);
+
+    /* The next-oldest header never reads back: as one that decayed (below) */
+    _SSFFSRUTFillToOpen(&vol);
+    next = (uint16_t)((vol.oldest + 1u) % SSF_FSR_UT_SECTORS);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)next * SSF_FSR_SECTOR_SIZE));
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+    SSF_ASSERT(vol.windowCount == (SSF_FSR_UT_SECTORS - 2u));
+    _SSFFSRUTCheckSameAsMount(&vol);
+    while (vol.windowCount < (SSF_FSR_UT_SECTORS - 1u))
+    {
+        _SSFFSRUTFillToOpen(&vol);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+    }
 
     /* The next-oldest header decayed: the window ends after it, as Mount finds it */
     _SSFFSRUTFillToOpen(&vol);
@@ -2744,7 +2763,7 @@ static void _SSFFSRUTOpenWindow(void)
     _SSFFSRUTCheckSameAsMount(&vol);
 
     /* A Reset at an empty head (S33) keeps it: the window comes from a walk, before any flash */
-    /* activity; a header read that fails there is DEVICE, and the retry resets                */
+    /* activity; a header read that fails once there is read again (audit 3 HD02)              */
     _SSFFSRUTFreshVolume(&vol);
     _SSFFSRUTFillToOpen(&vol);
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
@@ -2757,22 +2776,17 @@ static void _SSFFSRUTOpenWindow(void)
                (vol.windowCount == 3u));
     while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
     if (vol.spareState == SSF_FSR_SPARE_ERASING) SSF_ASSERT(SSFFSRTask(&vol, NULL, NULL));
-    memcpy(&before, &vol, sizeof(vol));
     SSFFSSimResetCounters(&_ssfFSRUTSim);
     SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)next * SSF_FSR_SECTOR_SIZE, 0,
                         SSF_FS_SIM_READ_FAULT_FAIL);
-    outcome = SSF_FSR_OUTCOME_MAX;
-    SSF_ASSERT(SSFFSRReset(&vol, &outcome) == false);
-    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
-    SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
-    SSF_ASSERT((counters.programs == 0) && (counters.erases == 0) && (counters.readFaults == 1u));
-    SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
     SSF_ASSERT(SSFFSRReset(&vol, NULL));
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+    SSF_ASSERT(counters.readFaults == 1u);
     SSF_ASSERT((vol.windowCount == 2u) && (vol.startOffset == vol.endOffset));
     _SSFFSRUTCheckSameAsMount(&vol);
     SSFFSRUnmount(&vol);
 
-    /* Mount: a window header read that fails is DEVICE, as the head search's (R01) */
+    /* Mount: a window header read that fails once is read again (audit 3 HD02) */
     _SSFFSRUTFreshVolume(&vol);
     while (vol.windowCount < (SSF_FSR_UT_SECTORS - 1u))
     {
@@ -2783,9 +2797,6 @@ static void _SSFFSRUTOpenWindow(void)
     SSFFSRUnmount(&vol);
     SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)next * SSF_FSR_SECTOR_SIZE, 1u,
                         SSF_FS_SIM_READ_FAULT_FAIL);
-    memset(&vol, 0, sizeof(vol));
-    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, &outcome) == false);
-    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
     SSF_ASSERT(vol.windowCount == (SSF_FSR_UT_SECTORS - 1u));
     SSFFSRUnmount(&vol);
@@ -3031,6 +3042,88 @@ static void _SSFFSRUTMountReadFail(void)
         _SSFFSRUTSimDeInit();
     }
     _ssfFSRUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets up window A, B full and head C with records, then unmounts; sector indexes out.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTThreeSectors(uint16_t *aOut, uint16_t *bOut, uint16_t *cOut)
+{
+    SSFFSRVol_t vol;
+
+    _SSFFSRUTFreshVolume(&vol);
+    *aOut = vol.head;
+    _SSFFSRUTFillToOpen(&vol);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+    *bOut = vol.head;
+    _SSFFSRUTFillToOpen(&vol);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+    *cOut = vol.head;
+    SSF_ASSERT(vol.windowCount == 3u);
+    SSFFSRUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a sector header that never reads back (ECC after a cut): taken as one that does    */
+/* not decode, never DEVICE for good; one that fails once is read again (audit 3 R03, HD02 a).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTHeaderNeverReads(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSROutcome_t outcome;
+    uint8_t salt[SSF_FSR_SALT_SIZE];
+    uint16_t a;
+    uint16_t b;
+    uint16_t c;
+    uint16_t d;
+
+    /* The spare's header: Mount as usual; the next open erases it */
+    _SSFFSRUTThreeSectors(&a, &b, &c);
+    d = (uint16_t)((c + 1u) % SSF_FSR_UT_SECTORS);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)d * SSF_FSR_SECTOR_SIZE));
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.head == c) && (vol.windowCount == 3u));
+    _SSFFSRUTFillToOpen(&vol);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+    SSF_ASSERT(vol.head == d);
+    _SSFFSRUTCheckSameAsMount(&vol);
+    SSFFSRUnmount(&vol);
+
+    /* An older window sector's header: the window ends after it, as for decay */
+    _SSFFSRUTThreeSectors(&a, &b, &c);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)b * SSF_FSR_SECTOR_SIZE));
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.head == c) && (vol.windowCount == 1u) && (vol.startOffset == vol.headStart));
+    _SSFFSRUTFillToOpen(&vol);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+    _SSFFSRUTCheckSameAsMount(&vol);
+    SSFFSRUnmount(&vol);
+
+    /* The newest header: the sector before it is the head, its sequence skipped (S37); the */
+    /* next open erases it                                                                  */
+    _SSFFSRUTThreeSectors(&a, &b, &c);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)c * SSF_FSR_SECTOR_SIZE));
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.head == b) && vol.isSkipNext);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+    SSF_ASSERT(vol.head == c);
+    _SSFFSRUTCheckSameAsMount(&vol);
+    SSFFSRUnmount(&vol);
+
+    /* Format: numbers above every readable header and erases the new head and spare */
+    _SSFFSRUTThreeSectors(&a, &b, &c);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)a * SSF_FSR_SECTOR_SIZE));
+    memcpy(salt, _ssfFSRUTSalt, sizeof(salt));
+    salt[5] ^= 0x33u;                                   /* A fresh salt */
+    outcome = SSF_FSR_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
+                            (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                            (_ssfFSRUTKeyOpt == NULL) ? NULL : salt, &outcome));
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_OK);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.endOffset == vol.startOffset) && (vol.windowCount == 1u));
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4391,25 +4484,25 @@ static void _SSFFSRUTHeaderReadFail(void)
     SSFFSRUnmount(&vol);
     SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)head * SSF_FSR_SECTOR_SIZE, 0,
                         SSF_FS_SIM_READ_FAULT_FAIL);
-    _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_DEVICE);
 
-    /* The retry mounts the real head; nothing was lost */
+    /* It is read again (audit 3 HD02): the real head; nothing was lost */
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
     SSF_ASSERT((vol.head == head) && (vol.endOffset == end));
     SSF_ASSERT(_SSFFSRUTWalk(&vol) == count);
     SSFFSRUnmount(&vol);
 
-    /* Format: the same, before any flash activity */
+    /* Format: the same; the new head follows the real head */
     SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)head * SSF_FSR_SECTOR_SIZE, 0,
                         SSF_FS_SIM_READ_FAULT_FAIL);
     SSFFSSimResetCounters(&_ssfFSRUTSim);
-    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) ==
-               false);
-    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+    outcome = SSF_FSR_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_OK);
     SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
-    SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
+    SSF_ASSERT(counters.readFaults == 1u);
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
-    SSF_ASSERT((vol.head == head) && (vol.endOffset == end));
+    SSF_ASSERT((vol.head == ((head + 1u) % SSF_FSR_UT_SECTORS)) &&
+               (vol.endOffset == vol.startOffset) && (vol.startOffset >= end));
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
 }
@@ -5819,6 +5912,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTOpenWindow();
     _SSFFSRUTReadDevice();
     _SSFFSRUTMountReadFail();
+    _SSFFSRUTHeaderNeverReads();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */

@@ -39,6 +39,7 @@ extern "C" {
 #include <stdint.h>
 #include <stdbool.h>
 #include "ssfport.h"
+#include "ssfdtime.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */

@@ -908,6 +908,59 @@ static SSFTLSCUTFd_t _SSFTLSCUTSendHrr(SSFTLSCUTFd_t l, uint16_t port, uint8_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* TLS-06: records every platform entropy draw, in order.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _utEntropyLog[4096];
+static size_t _utEntropyLogLen;
+static size_t _utEntropyDrawLens[16];
+static uint8_t _utEntropyDraws;
+static bool _UTEntropyRecord(const uint8_t *buf, size_t len)
+{
+    SSF_REQUIRE(buf != NULL);
+
+    if (_utEntropyDraws < (uint8_t)(sizeof(_utEntropyDrawLens) / sizeof(_utEntropyDrawLens[0])))
+    { _utEntropyDrawLens[_utEntropyDraws] = len; }
+    _utEntropyDraws++;
+    if ((_utEntropyLogLen + len) <= sizeof(_utEntropyLog))
+    {
+        memcpy(&_utEntropyLog[_utEntropyLogLen], buf, len);
+        _utEntropyLogLen += len;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* TLS-07: fails every platform entropy draw.                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTEntropyFail(const uint8_t *buf, size_t len)
+{
+    SSF_REQUIRE(buf != NULL);
+    (void)len;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if any 8-byte window of pat appears in the recorded entropy, else false.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTEntropyLogHas(const uint8_t *pat, size_t patLen)
+{
+    size_t i;
+    size_t j;
+
+    SSF_REQUIRE(pat != NULL);
+    SSF_REQUIRE(patLen >= 8u);
+
+    for (j = 0; (j + 8u) <= patLen; j++)
+    {
+        for (i = 0; (i + 8u) <= _utEntropyLogLen; i++)
+        {
+            if (memcmp(&_utEntropyLog[i], &pat[j], 8u) == 0) return true;
+        }
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* ClientHello2 is ClientHello1 with key_share replaced and the cookie added (RFC 8446 4.1.2).   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSCUTClientHelloRetry(SSFTLSCUTFd_t l, uint16_t port)
@@ -932,8 +985,20 @@ static void _SSFTLSCUTClientHelloRetry(SSFTLSCUTFd_t l, uint16_t port)
 
     /* ---- Small cookie: ClientHello2 matches ClientHello1 field for field, ALPN included ---- */
     SSF_ASSERT(SSFTLSCSetALPN(&_utSession, alpnBoth, 2u));
+    _utEntropyLogLen = 0;
+    _utEntropyDraws = 0;
+    _ssftlscEntropyTestHook = _UTEntropyRecord;
     peer = _SSFTLSCUTSendHrr(l, port, ch1Rec, sizeof(ch1Rec), &ch1,
                              SSF_TLS_CS_AES_128_GCM_SHA256, 16u, hrrRec, sizeof(hrrRec), &hrrLen);
+    _ssftlscEntropyTestHook = NULL;
+    /* TLS-06: the public random and session id come from a PRNG seeded by the first draw, */
+    /* so no platform entropy is published; the X25519 private key is the next draw        */
+    SSF_ASSERT(_utEntropyDraws >= 2u);
+    SSF_ASSERT(_utEntropyDrawLens[0] == SSF_PRNG_ENTROPY_SIZE);
+    SSF_ASSERT(_utEntropyDrawLens[1] == 32u);
+    SSF_ASSERT(_UTEntropyLogHas(ch1.random, 32u) == false);
+    SSF_ASSERT(ch1.sidLen == 32u);
+    SSF_ASSERT(_UTEntropyLogHas(ch1.sid, 32u) == false);
     /* Suite preference: ChaCha20-Poly1305, AES-128-GCM, AES-256-GCM, AES-128-CCM */
     {
         static const uint8_t wantSuites[] = { 0x00, 0x08, 0x13, 0x03, 0x13, 0x01,
@@ -2115,6 +2180,8 @@ static void _SSFTLSCUTPeerCloseNotify(void)
     }
 }
 
+static void _UTPlainRecord(uint8_t ct, const uint8_t *data, size_t len);
+
 /* --------------------------------------------------------------------------------------------- */
 /* SSFTLSCIsClientHelloSent(): set once the ClientHello is fully out, kept after a failure and   */
 /* after close(), cleared by the next open() (HTTPC-G08).                                        */
@@ -2162,6 +2229,39 @@ static void _SSFTLSCUTClientHelloSent(void)
     SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
     t->close(t);                                    /* Abandoned once the server has seen it */
     SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
+
+    /* ---- TLS-08: a plaintext close_notify before handshake keys fails the handshake, and ---- */
+    /* ---- is not reported as the peer's orderly close                                    ---- */
+    {
+        static const uint8_t closeNotify[] = { 0x01u, 0x00u };
+
+        _utFakeInLen = 0;
+        _utFakeInPos = 0;
+        _utFakeOutLen = 0;
+        SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+        SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_WANT_READ);
+        SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
+        _UTPlainRecord(SSF_TLS_CT_ALERT, closeNotify, sizeof(closeNotify));
+        r = t->pollOpen(t);
+        SSF_ASSERT((r == SSF_NET_IO_ERROR) || (r == SSF_NET_IO_CLOSED));
+        SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_ERROR);
+        SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
+        t->close(t);
+        SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
+    }
+
+    /* ---- TLS-07: entropy fails before the ClientHello: error, and nothing at all is sent ---- */
+    _utFakeInLen = 0;
+    _utFakeInPos = 0;
+    _utFakeOutLen = 0;
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+    _ssftlscEntropyTestHook = _UTEntropyFail;
+    r = t->pollOpen(t);
+    _ssftlscEntropyTestHook = NULL;
+    SSF_ASSERT((r == SSF_NET_IO_ERROR) && (_utFakeOutLen == 0u));
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s) == false);
+    t->close(t);
+    SSF_ASSERT(_utFakeOutLen == 0u);
 
     /* ---- The inner open() refuses: false ---- */
     _utFakeOpenFail = true;
@@ -5391,6 +5491,20 @@ static void _SSFTLSCUTServerHelloExts(void)
     sh[35] ^= 0x01u;                                              /* First session id byte */
     SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
     SSF_ASSERT(a == SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+
+    /* ---- TLS-09: legacy_version must be 0x0303 (RFC 8446 4.1.3), even with supported_versions */
+    n = _UTShBody(sh, false, _utShNone, 0u);
+    SSF_ASSERT(_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
+    sh[1] = 0x04u;                                                        /* 0x0304 */
+    SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
+    SSF_ASSERT(a == SSF_TLS_ALERT_PROTOCOL_VERSION);
+    sh[1] = 0x01u;                                                        /* 0x0301 */
+    SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
+    SSF_ASSERT(a == SSF_TLS_ALERT_PROTOCOL_VERSION);
+    n = _UTShBody(sh, true, _utShNone, 0u);
+    sh[0] = 0x02u;                                                        /* HRR 0x0203 */
+    SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, true, &a));
+    SSF_ASSERT(a == SSF_TLS_ALERT_PROTOCOL_VERSION);
 
     /* ---- ServerHello ---- */
     SSF_TLSC_UT_SH(false, _utShSni, SSF_TLS_ALERT_ILLEGAL_PARAMETER);

@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssftls.h                                                                                      */
-/* Provides TLS 1.3 core: key schedule, record layer, and handshake message codec (RFC 8446).    */
+/* Provides TLS 1.3 core: key schedule, Finished, transcript hash, record protection (RFC 8446). */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */

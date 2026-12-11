@@ -35,7 +35,7 @@ extern "C" {
 #endif
 #endif
 
-/* Largest record plaintext received in bytes, advertised as record_size_limit, 64..16384 */
+/* Largest record plaintext received in bytes, advertised as record_size_limit, 121..16384 */
 #ifndef SSF_TLSC_CONFIG_MAX_RECV_RECORD
 #define SSF_TLSC_CONFIG_MAX_RECV_RECORD (16384u)
 #endif
@@ -46,8 +46,8 @@ extern "C" {
 #define SSF_TLSC_CONFIG_MAX_SEND_RECORD (8192u)
 #endif
 
-#if (SSF_TLSC_CONFIG_MAX_RECV_RECORD < 64u) || (SSF_TLSC_CONFIG_MAX_RECV_RECORD > 16384u)
-#error SSF_TLSC_CONFIG_MAX_RECV_RECORD must be 64..16384.
+#if (SSF_TLSC_CONFIG_MAX_RECV_RECORD < 121u) || (SSF_TLSC_CONFIG_MAX_RECV_RECORD > 16384u)
+#error SSF_TLSC_CONFIG_MAX_RECV_RECORD must be 121..16384 (121: an X25519 ServerHello, below).
 #endif
 #if (SSF_TLSC_CONFIG_MAX_SEND_RECORD < 768u) || (SSF_TLSC_CONFIG_MAX_SEND_RECORD > 16384u)
 #error SSF_TLSC_CONFIG_MAX_SEND_RECORD must be 768..16384.
@@ -129,6 +129,13 @@ extern "C" {
 #endif
 #if (SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 != 0u) && (SSF_TLSC_CONFIG_MAX_RECV_RECORD < 1754u)
 #error SSF_TLSC_CONFIG_MAX_RECV_RECORD must be at least 1754 with SecP384r1MLKEM1024.
+#endif
+/* So is a classical one, the same share + 89: X25519 (always offered) 32, P-256 65, P-384 97 */
+#if (SSF_EC_CONFIG_ENABLE_P256 == 1) && (SSF_TLSC_CONFIG_MAX_RECV_RECORD < 154u)
+#error SSF_TLSC_CONFIG_MAX_RECV_RECORD must be at least 154 with P-256.
+#endif
+#if (SSF_EC_CONFIG_ENABLE_P384 == 1) && (SSF_TLSC_CONFIG_MAX_RECV_RECORD < 186u)
+#error SSF_TLSC_CONFIG_MAX_RECV_RECORD must be at least 186 with P-384.
 #endif
 
 /* Largest handshake message received in bytes, its 4-byte header included. 0 keeps the      */

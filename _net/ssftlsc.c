@@ -168,12 +168,48 @@ static uint32_t _SSFTLSCGet24(const uint8_t *bufOut)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: platform entropy                                                                    */
 /* --------------------------------------------------------------------------------------------- */
+#if SSF_CONFIG_TLSC_UNIT_TEST == 1
+/* Unit-test builds report each successful draw to this hook; false fails the draw */
+bool (*_ssftlscEntropyTestHook)(const uint8_t *buf, size_t bufLen) = NULL;
+#endif
+
 static bool _SSFTLSCGetEntropy(uint8_t *bufOut, size_t bufLen)
 {
     SSF_REQUIRE(bufOut != NULL);
 
     if (bufLen > 0xffffu) return false;
-    return SSFPortGetEntropy(bufOut, (uint16_t)bufLen);
+    if (!SSFPortGetEntropy(bufOut, (uint16_t)bufLen)) return false;
+#if SSF_CONFIG_TLSC_UNIT_TEST == 1
+    if ((_ssftlscEntropyTestHook != NULL) && (!_ssftlscEntropyTestHook(bufOut, bufLen)))
+    { return false; }
+#endif
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: public random values (ClientHello random, legacy_session_id) from ssfprng seeded by */
+/* one entropy draw, so raw platform entropy is never published; false if the draw fails.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCGetPublicRandom(uint8_t *bufOut, size_t bufLen)
+{
+    SSFPRNGContext_t prng;
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+    size_t n;
+
+    SSF_REQUIRE(bufOut != NULL);
+
+    if (!_SSFTLSCGetEntropy(seed, sizeof(seed))) return false;
+    SSFPRNGInitContext(&prng, seed, sizeof(seed));
+    _SSF_TLSC_SCRUB(seed);
+    while (bufLen > 0u)
+    {
+        n = SSF_MIN(bufLen, (size_t)SSF_PRNG_RANDOM_MAX_SIZE);
+        SSFPRNGGetRandom(&prng, bufOut, n);
+        bufOut += n;
+        bufLen -= n;
+    }
+    SSFPRNGDeInitContext(&prng);
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -547,11 +583,18 @@ static SSFTLSIOResult_t _SSFTLSCRecvRecordOnce(SSFTLSCSession_t *s, uint8_t *ptO
                 SSF_TLS_TRACE_HS_ERROR(&s->trace, "Server requires an ALPN protocol the client "
                                        "did not offer (no_application_protocol)");
             }
-            /* Is it close_notify (RFC 8446 6.1, 6.2)? */
-            if (ptOut[1] == SSF_TLS_ALERT_CLOSE_NOTIFY)
+            /* Is it close_notify (RFC 8446 6.1, 6.2) under the handshake or traffic keys? */
+            if ((ptOut[1] == SSF_TLS_ALERT_CLOSE_NOTIFY) && (s->recvEncrypted))
             {
                 /* Yes, it is answered with close_notify */
                 s->peerCloseNotify = true;
+                s->peerClosed = true;
+            }
+            /* No, is it a plaintext close_notify, before the server could sign anything? */
+            else if (ptOut[1] == SSF_TLS_ALERT_CLOSE_NOTIFY)
+            {
+                /* Yes, the handshake failed; not an orderly close, so not answered */
+                s->peerAlerted = true;
                 s->peerClosed = true;
             }
             else
@@ -1338,7 +1381,7 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
     if (cookieLenOut != NULL) *cookieLenOut = 0;
     *serverGroupOut = 0;
 
-    /* legacy_version (ignored when supported_versions is present, 4.2.1) + random */
+    /* legacy_version (0x0303; the version is in supported_versions, 4.2.1) + random */
     if (bodyLen < (2u + 32u + 1u))
     { _SSF_TLSC_SH_REJECT(s, "too short", SSF_TLS_ALERT_DECODE_ERROR); }
     pos = 2u + 32u;
@@ -1348,6 +1391,11 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
     {
         _SSF_TLSC_SH_REJECT(s, "the server negotiated TLS 1.2 or earlier; TLS 1.3 is required",
                             SSF_TLS_ALERT_PROTOCOL_VERSION);
+    }
+    /* Is legacy_version other than 0x0303, the value TLS 1.3 requires (4.1.3)? */
+    if ((body[0] != 0x03u) || (body[1] != 0x03u))
+    {
+        _SSF_TLSC_SH_REJECT(s, "legacy_version is not 0x0303", SSF_TLS_ALERT_PROTOCOL_VERSION);
     }
 
     /* legacy_session_id_echo MUST equal the ClientHello legacy_session_id (4.1.3) */
@@ -2094,8 +2142,9 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
         case 1:
         {
             /* Build ClientHello1 once: fresh random, session id and ephemeral keys */
-            uint8_t random[32];
-            uint8_t sid[32];
+            uint8_t randomSid[64];
+            uint8_t *random = &randomSid[0];
+            uint8_t *sid = &randomSid[32];
             uint8_t x25519Pub[32];
 #if _SSF_TLSC_P384 && !_SSF_TLSC_PQ_ONLY
             uint8_t ecPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
@@ -2106,8 +2155,8 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             uint8_t shareCount = 0;
 
             SSF_TLS_TRACE_HS_INFO(&session->trace, "Sending ClientHello to %.200s", session->host);
-            if (!_SSFTLSCGetEntropy(random, sizeof(random)) ||
-                !_SSFTLSCGetEntropy(sid, sizeof(sid)) ||
+            /* The public values come through ssfprng; the private key is a raw draw */
+            if (!_SSFTLSCGetPublicRandom(randomSid, sizeof(randomSid)) ||
                 !_SSFTLSCGetEntropy(session->ephemeralPrivKey, 32))
             { return SSF_TLS_IO_ERROR; }
             SSFX25519PubKeyFromPrivKey(session->ephemeralPrivKey, x25519Pub);
@@ -2137,7 +2186,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             shareCount++;
 #endif
 #endif
-            if (!_SSFTLSCBuildClientHello(session, random, sid, (uint8_t)sizeof(sid), shares,
+            if (!_SSFTLSCBuildClientHello(session, random, sid, 32u, shares,
                                           shareCount, NULL, 0u))
             {
                 SSF_TLS_TRACE_HS_ERROR(&session->trace,
@@ -4130,6 +4179,10 @@ static SSFNetIOResult_t _SSFTLSCFail(SSFTLSCSession_t *s)
     {
         /* No, answer close_notify with close_notify */
         _SSFTLSCSendAlert(s, 1u, SSF_TLS_ALERT_CLOSE_NOTIFY);
+    }
+    else if (!s->clientHelloSent)
+    {
+        /* No, and the peer has seen nothing yet: an alert would be the connection's first bytes */
     }
     else if (s->peerAlerted == false)
     {

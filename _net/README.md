@@ -225,12 +225,25 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   set, both ways, in the [interop set](../unittest/tools/tlsc-interop/README.md#ml-dsa-rows-and-handshake-sizes),
   which also gives the handshake sizes and the instruction counts of each ML-DSA step.
 - Client mode, full handshake only (no PSK resumption or 0-RTT). One connection per session.
+  A HelloRetryRequest must select a group; one that sends only a cookie is refused with
+  illegal_parameter. The ServerHello's legacy_version must be 0x0303 (RFC 8446 4.1.3).
+- Not implemented: certificate revocation (no OCSP stapling or status_request, no CRLs),
+  post-handshake client authentication, the rsa_pss_pss signature schemes, Ed448, X448, P-521,
+  FFDHE groups, and record padding on send. Of the RFC 8446 9.1 mandatory-to-implement items,
+  secp256r1 needs `SSF_EC_CONFIG_ENABLE_P256` and is reached only through a HelloRetryRequest
+  (ClientHello1 does not carry its share), and rsa_pss_rsae_sha256 and rsa_pkcs1_sha256 need the
+  RSA options. `TLS_AES_128_CCM_8_SHA256` is in ssftls but never offered.
+- Randomness: the ClientHello random and legacy_session_id come from an ssfprng instance seeded
+  by one `SSFPortGetEntropy()` draw, so no raw platform entropy is sent; the ephemeral private
+  keys are drawn from `SSFPortGetEntropy()` directly, which must be fit for keys. A failure
+  before the ClientHello is sent ends the attempt without sending anything.
 - After the handshake, `recv()` parses handshake records: NewSessionTicket is checked only for its
   minimum length and skipped, its contents unparsed (no resumption, so no ticket is used);
   KeyUpdate (RFC 8446 4.6.3) moves receiving to the server's next key, and when the server asks,
   the client's own KeyUpdate goes out at the start of the next `send()`, before any data. The
   client also updates its key every `SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS` records (default 2^24,
-  under the AES-GCM limit of 5.5). Anything else is unexpected_message.
+  under the AES-GCM limit of 5.5). Anything else is unexpected_message. One `recv()` call reads
+  at most 4 such records, then returns `WANT_READ` even if more are buffered; call it again.
 - Client certificate (mutual TLS) is optional: `SSFTLSCSetClientCert()` with a chain and its
   ssfpkey key. When a server sends a CertificateRequest, the client signs with the first scheme in
   the server's signature_algorithms its key can make (P-256 / P-384 ECDSA, Ed25519, RSA-PSS rsae
@@ -270,7 +283,7 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   time that is not valid, or before `SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC` (the simulated RTC reads
   1970 until `SSFRTCSet()`), fails the handshake with internal_error rather than checking
   certificates against it, unless `SSFTLSCSetValidityPolicy()` relaxes that.
-- `SSF_TLSC_CONFIG_MAX_RECV_RECORD` (default 16384, 64..16384) is the largest record plaintext
+- `SSF_TLSC_CONFIG_MAX_RECV_RECORD` (default 16384, 121..16384) is the largest record plaintext
   received and is advertised to the server as record_size_limit (RFC 8449); it sizes the
   session's receive buffer (this + 17 bytes). RFC 8446 5.1 lets a peer send up to 2^14 unless a
   smaller limit is negotiated, so keep 16384 unless the server and its certificate chain are
@@ -281,7 +294,8 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   SecP256r1MLKEM768 and 1,755 for SecP384r1MLKEM1024; record_size_limit does not apply
   to them); and every record it sends, unless it honors record_size_limit (GnuTLS does; OpenSSL
   s_server was seen sending larger records). Too small, the handshake fails with internal_error
-  and a trace ("fragment too large", "do not fit").
+  and a trace ("fragment too large", "do not fit"). The build stops below the largest ServerHello it can
+  receive: 121 bytes (X25519), 154 with P-256, 186 with P-384, and the hybrid minimums below.
 - `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG` (default 0; else `SSF_TLSC_CONFIG_MAX_RECV_RECORD` to
   65536) is the largest handshake message taken, when that is to be more than a record: the
   receive buffer becomes this + `SSF_TLSC_CONFIG_MAX_RECV_RECORD` + 17 bytes, and a message of
@@ -496,7 +510,8 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
   the client Finished when there is no client authentication; with it, `_SEND_CLIENT_CERT` and
   `_SEND_CV_FIN` send the client flight.
 - `SSFTLSCIsPeerCloseNotify(session)` returns true if the server's close_notify ended this
-  connection (RFC 8446 6.1). After `recv()` returns `CLOSED`, true is an orderly closure and false
+  connection (RFC 8446 6.1); a plaintext close_notify, before the handshake keys, is a failed
+  handshake and leaves it false. After `recv()` returns `CLOSED`, true is an orderly closure and false
   an incomplete close: the connection ended without close_notify, which RFC 8446 6.1 warns can be
   a truncation attack, and after which RFC 9112 9.8 counts a response as complete only if its
   Content-Length or final chunk arrived. Only close_notify counts: a fatal alert or user_canceled

@@ -453,6 +453,7 @@ bool _SSFTLSCParseCertificateSeenForTest(const uint8_t *body, size_t bodyLen,
 extern void (*_ssftlscScrubTestHook)(void *ctx, const char *whatStr, const void *buf,
                                      size_t bufLen);
 extern void *_ssftlscScrubTestHookCtx;
+extern bool (*_ssftlscEntropyTestHook)(const uint8_t *buf, size_t bufLen);
 bool _SSFTLSCIsIPLiteralForTest(const char *hostStr);
 bool _SSFTLSCSchemeMatchesKeyForTest(uint16_t scheme, SSFTLSCLeafKey_t key);
 bool _SSFTLSCSaveLeafKeyForTest(SSFTLSCSession_t *session, const uint8_t *der, uint32_t derLen);

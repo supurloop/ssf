@@ -51,8 +51,9 @@ RSA signatures (RSASSA-PSS and PKCS#1 v1.5, RFC 8017) and key generation (FIPS 1
 - **Side channels:** private-key operations use CRT with constant-time recombination and
   constant-time blinding inverse, plus message and exponent blinding. Every signature is
   verified before it is returned, defeating CRT fault attacks. PSS and PKCS#1 v1.5 verify are
-  constant-time in the padding check. [`SSFRSAPrivKeyIsValid()`](#ssfrsaprivkeyisvalid) is not
-  constant-time: call it once at load.
+  constant-time in the padding check. Key generation's derivation of `d`, `dp`, `dq` and
+  [`SSFRSAPrivKeyIsValid()`](#ssfrsaprivkeyisvalid) use only constant-time arithmetic; the
+  check's timing shows which test failed and the DER field lengths.
 - **Secrets are wiped** on every return path of sign and key generation, including a stack
   scrub below the call ([`SSF_RSA_SIGN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes)),
   sized for Cortex-M4 GCC `-Os`; other compilers or flags need
@@ -244,7 +245,8 @@ bool SSFRSAPrivKeyIsValid(const uint8_t *privKeyDer, size_t privKeyDerLen);
 
 Checks a private key as [`SSFRSAPubKeyIsValid()`](#ssfrsapubkeyisvalid) does, and that
 `n = p·q`, `dp`, `dq` and `qInv` (reduced, below `p`) are consistent; `p` and `q` may be in
-either order. Not constant-time: call once at load.
+either order. Its arithmetic is constant-time; timing shows which test failed and the DER field
+lengths.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

@@ -34,10 +34,10 @@ a protocol SSF does not cover, such as a custom Diffie-Hellman group.
 
   | Timing | Functions |
   |---|---|
-  | **Constant-time** | [`Cmp`](#ssfbncmp), [`IsZero`/`IsOne`](#ssfbniszero), [`IsEven`/`IsOdd`](#ssfbniseven) (the result is one bit), [`TrailingZerosCT`](#trailingzeros), [`ShiftRightCT`](#ssfbnshiftrightct), [`Add`/`Sub`](#ssfbnadd), [`Mul`](#ssfbnmul), [`Square`](#ssfbnsquare), [`ModAdd`/`ModSub`](#modaddsub), [`ModMulCT`/`ModMulCTOdd`](#ssfbnmodmulct), [`ModMulNISTPrime`](#modmulnist), [`ModInvCT`](#modinvct), [`ModInvSmall`](#modinvsmall), [`ModMulSmall`](#ssfbnmodmulsmall), [`ModInvOdd`](#ssfbnmodinvodd), [`Mont*`](#mont), [`ModExp`](#modexp), [`ModExpMont`](#ssfbnmodexpmont), [`ModExpHalf`](#ssfbnmodexphalf), [`ModSmallCT`](#ssfbnmodsmallct), [`CondSwap`](#condswap), [`CondCopy`](#ssfbncondcopy) |
-  | **Constant-time for odd `m` of at most [`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs) limbs** | [`Mod`](#ssfbnmod), [`ModMul`](#ssfbnmodmul), [`ModSquare`](#ssfbnmodsquare), [`ModInvExt`](#ssfbnmodinvext) (odd `m` only), [`ModMulNIST`](#modmulnist) (the NIST primes, or the fallback) |
+  | **Constant-time** | [`Cmp`](#ssfbncmp), [`IsZero`/`IsOne`](#ssfbniszero), [`IsEven`/`IsOdd`](#ssfbniseven) (the result is one bit), [`TrailingZerosCT`](#trailingzeros), [`ShiftRightCT`](#ssfbnshiftrightct), [`Add`/`Sub`](#ssfbnadd), [`Mul`](#ssfbnmul), [`Square`](#ssfbnsquare), [`ModAdd`/`ModSub`](#modaddsub), [`ModMulCT`/`ModMulCTOdd`](#ssfbnmodmulct), [`ModMulNISTPrime`](#modmulnist), [`ModInvCT`](#modinvct), [`ModInvSmall`](#modinvsmall), [`ModMulSmall`](#ssfbnmodmulsmall), [`ModInvOdd`](#ssfbnmodinvodd), [`Mont*`](#mont), [`ModExp`](#modexp), [`ModExpMont`](#ssfbnmodexpmont), [`ModExpHalf`](#ssfbnmodexphalf), [`ModSmallCT`](#ssfbnmodsmallct), [`CondSwap`](#condswap), [`CondCopy`](#ssfbncondcopy), [`Mod`](#ssfbnmod), [`ModMul`](#ssfbnmodmul), [`ModSquare`](#ssfbnmodsquare), [`DivMod`](#ssfbndivmod), [`Gcd`](#ssfbngcd) (whether an operand is zero shows) |
+  | **Constant-time for odd `m` of at most [`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs) limbs** | [`ModInvExt`](#ssfbnmodinvext) (odd `m` only), [`ModMulNIST`](#modmulnist) (the NIST primes, or the fallback) |
   | **Constant-time for prime `m`** | [`ModInv`](#modinv) (Fermat) |
-  | **Variable-time** (public data only) | [`DivMod`](#ssfbndivmod), [`Gcd`](#ssfbngcd), [`ModInvExt`](#ssfbnmodinvext) with even `m`, [`ModExpPub`](#modexppub), [`ModExpMontPub`](#ssfbnmodexpmontpub), [`BitLen`](#bitlen), [`TrailingZeros`](#trailingzeros), [`ShiftLeft1`/`Right1`](#shift), [`ShiftLeft`/`Right`](#shift-multi), [`ModUint32`](#ssfbnmoduint32), [`IsProbablePrime`](#ssfbnisprobableprime), [`GenPrime`](#ssfbngenprime) |
+  | **Variable-time** (public data only) | [`ModInvExt`](#ssfbnmodinvext) with even `m`, [`ModExpPub`](#modexppub), [`ModExpMontPub`](#ssfbnmodexpmontpub), [`BitLen`](#bitlen), [`TrailingZeros`](#trailingzeros), [`ShiftLeft1`/`Right1`](#shift), [`ShiftLeft`/`Right`](#shift-multi), [`ModUint32`](#ssfbnmoduint32), [`IsProbablePrime`](#ssfbnisprobableprime), [`GenPrime`](#ssfbngenprime) |
 
 - [`SSFBNZeroize()`](#ssfbnzeroize) every number that held a secret before it goes out of scope.
 - Byte conversion is big-endian ([`FromBytes`](#ssfbnfrombytes) / [`ToBytes`](#ssfbntobytes):
@@ -839,8 +839,9 @@ void SSFBNMod(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
 ```
 
 `rOut = a mod m`, with `rOut->len = m->len`; `a` may be up to twice as long (a product).
-Constant-time (Montgomery reduction) for odd `m` of at most
-[`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs) limbs; otherwise shift-and-subtract, variable-time.
+Constant-time: Montgomery reduction for odd `m` of at most
+[`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs) limbs, otherwise shift-and-subtract with one
+masked step per bit of `a`'s width.
 `rOut` may alias `a`.
 
 | Parameter | Direction | Type | Description |
@@ -863,7 +864,8 @@ void SSFBNDivMod(SSFBN_t *qOut, SSFBN_t *remOut, const SSFBN_t *a, const SSFBN_t
 ```
 
 `qOut = a / b` and `remOut = a mod b`, both `max(a->len, b->len)` limbs; the lengths may differ.
-Variable-time.
+Constant-time: one masked shift-and-subtract step per bit of `a`'s width, in `b`'s width, so
+neither operand's bit length shows.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -922,8 +924,8 @@ void SSFBNModMul(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_
 ```
 
 `rOut = a × b mod m` (`Mul`, then `Mod`) for any modulus and any operand values, with `Mod`'s
-timing. For secrets use [`ModMulCT`](#ssfbnmodmulct) or the [Montgomery functions](#mont). `rOut`
-may alias `a` or `b`.
+timing (constant-time). For speed on secrets with odd `m` prefer
+[`ModMulCTOdd`](#ssfbnmodmulct) or the [Montgomery functions](#mont). `rOut` may alias `a` or `b`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -1202,8 +1204,8 @@ working values wiped. `rOut` may alias `a` or `b`.
 void SSFBNGcd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b);
 ```
 
-`rOut = gcd(a, b)` (binary GCD). Variable-time; its working copies are not wiped. `rOut` may alias
-either operand.
+`rOut = gcd(a, b)` (binary GCD). Constant-time but for whether `a` or `b` is zero: a fixed
+`64 × a->len` masked steps; its working copies are wiped. `rOut` may alias either operand.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

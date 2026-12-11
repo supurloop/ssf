@@ -108,8 +108,11 @@ uint32_t _ssfbnFullWidthCalls = 0u;
 /* Test-only count of the slow ModMulCT / ModInvExt algorithms (shift-subtract, Euclid) */
 uint32_t _ssfbnSlowPathCalls = 0u;
 
-/* Test-only count of SSFBNMod's variable-time shift-and-subtract reductions */
+/* Test-only count of SSFBNMod's shift-and-subtract (even modulus) reductions */
 uint32_t _ssfbnModShiftCalls = 0u;
+
+/* Test-only count of the constant-time division and gcd steps (fixed by the operand widths) */
+uint32_t _ssfbnCTSteps = 0u;
 
 /* Test-only count of SSFBNModInvCT's 30-divstep batches (fixed by the modulus width) */
 uint32_t _ssfbnModInvCTBatches = 0u;
@@ -1563,58 +1566,54 @@ void SSFBNModSub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a mod m by shift-and-subtract: any nonzero m; branches on each step's borrow.             */
+/* q = a / b (when qOutOpt) and rem = a mod b, at outLen limbs, constant time: one restoring    */
+/* step per bit of a's width, the partial remainder below 2b in b's width plus a carry bit. The  */
+/* step count and every index come from the widths; no bit length is measured.                   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNModShift(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
+static void _SSFBNDivModCT(SSFBN_t *qOutOpt, SSFBN_t *remOut, const SSFBN_t *a, const SSFBN_t *b,
+                           uint16_t outLen)
 {
-    SSFBN_DEFINE(rem, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(shifted, SSF_BN_MAX_LIMBS);
-    uint32_t aBits;
-    uint32_t mBits;
-    int32_t shift;
+    SSFBN_DEFINE(r, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(t, SSF_BN_MAX_LIMBS);
+    uint16_t n = b->len;
+    uint32_t bit;
+    uint16_t j;
 
-    _SSF_BN_COUNT(_ssfbnModShiftCalls);
+    SSF_REQUIRE((n <= outLen) && (outLen <= remOut->cap));
+    SSF_REQUIRE((qOutOpt == NULL) || ((a->len <= outLen) && (outLen <= qOutOpt->cap)));
 
-    /* Copy a into working remainder at the larger length */
-    SSFBNSetZero(&rem, (a->len > m->len) ? a->len : m->len);
-    memcpy(rem.limbs, a->limbs, (size_t)a->len * sizeof(SSFBNLimb_t));
+    SSFBNSetZero(&r, n);
+    t.len = n;
+    if (qOutOpt != NULL) SSFBNSetZero(qOutOpt, outLen);
 
-    aBits = SSFBNBitLen(&rem);
-    mBits = SSFBNBitLen(m);
-
-    if (mBits == 0u) return;
-
-    /* Shift-and-subtract division */
-    shift = (int32_t)(aBits - mBits);
-
-    /* Prepare shifted modulus: zero-extend m into rem's width, then left-shift by `shift`. */
-    SSFBNSetZero(&shifted, rem.len);
+    for (bit = (uint32_t)a->len * SSF_BN_LIMB_BITS; bit > 0u; )
     {
-        uint16_t i;
-        for (i = 0; i < m->len; i++)
+        SSFBNLimb_t carry = r.limbs[n - 1u] >> (SSF_BN_LIMB_BITS - 1u);
+        SSFBNLimb_t mask;
+
+        _SSF_BN_COUNT(_ssfbnCTSteps);
+        bit--;
+
+        /* r = 2r + the next bit of a; r was below b, so 2r + 1 < 2b and carry is its top bit */
+        SSFBNShiftLeft1(&r);
+        r.limbs[0] |= (a->limbs[bit / SSF_BN_LIMB_BITS] >> (bit % SSF_BN_LIMB_BITS)) & 1u;
+
+        /* Take b off where carry:r >= b, that is where carry is set or r - b does not borrow */
+        mask = 0u - (carry | (_SSFBNRawSub(t.limbs, r.limbs, b->limbs, n) ^ 1u));
+        SSF_CT_VALUE_BARRIER(mask);
+        for (j = 0u; j < n; j++) r.limbs[j] = (t.limbs[j] & mask) | (r.limbs[j] & ~mask);
+        if (qOutOpt != NULL)
         {
-            shifted.limbs[i] = m->limbs[i];
+            qOutOpt->limbs[bit / SSF_BN_LIMB_BITS] |= (mask & 1u) << (bit % SSF_BN_LIMB_BITS);
         }
     }
-    SSFBNShiftLeft(&shifted, (uint32_t)shift);
 
-    while (shift >= 0)
-    {
-        SSFBNLimb_t borrow = _SSFBNRawSub(rem.limbs, rem.limbs, shifted.limbs, rem.len);
-
-        /* Did the subtraction borrow? */
-        if (borrow != 0u)
-        {
-            /* Yes, undo it by adding shifted back */
-            _SSFBNRawAdd(rem.limbs, rem.limbs, shifted.limbs, rem.len);
-        }
-        SSFBNShiftRight1(&shifted);
-        shift--;
-    }
-
-    /* Copy result into r at m's limb count */
-    rOut->len = m->len;
-    memcpy(rOut->limbs, rem.limbs, (size_t)m->len * sizeof(SSFBNLimb_t));
+    SSFBNSetZero(remOut, outLen);
+    memcpy(remOut->limbs, r.limbs, (size_t)n * sizeof(SSFBNLimb_t));
+    SSFBNZeroize(&r);
+    _SSF_BN_SCRUB_HOOK(r.limbs, (size_t)r.cap * sizeof(SSFBNLimb_t));
+    SSFBNZeroize(&t);
+    _SSF_BN_SCRUB_HOOK(t.limbs, (size_t)t.cap * sizeof(SSFBNLimb_t));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1673,7 +1672,7 @@ static void _SSFBNModMont(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a mod m. a->len may be up to 2 * m->len. Constant-time for odd m.                         */
+/* r = a mod m. a->len may be up to 2 * m->len. Constant-time.                                   */
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNMod(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 {
@@ -1701,8 +1700,9 @@ void SSFBNMod(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
     }
     else
     {
-        /* No, Montgomery needs an odd modulus: shift-and-subtract */
-        _SSFBNModShift(rOut, a, m);
+        /* No, Montgomery needs an odd modulus: constant-time shift-and-subtract */
+        _SSF_BN_COUNT(_ssfbnModShiftCalls);
+        _SSFBNDivModCT(NULL, rOut, a, m, m->len);
     }
 }
 
@@ -1925,15 +1925,59 @@ void SSFBNModSquare(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = gcd(a, b) via binary GCD (Stein's algorithm).                                             */
+/* Shifts a left by nBits (< 32 * len) in place, constant time in nBits and in a's value.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFBNShiftLeftCT(SSFBN_t *aInOut, uint32_t nBits)
+{
+    uint32_t width = (uint32_t)aInOut->len * SSF_BN_LIMB_BITS;
+    uint32_t sh;
+    uint32_t b;
+    uint16_t i;
+
+    SSF_REQUIRE(nBits < width);
+
+    /* One pass per bit b of nBits, as SSFBNShiftRightCT; top-down, so every source is unread */
+    for (b = 0u, sh = 1u; sh < width; b++, sh <<= 1)
+    {
+        uint32_t m = 0u - ((nBits >> b) & 1u);
+
+        SSF_CT_VALUE_BARRIER(m);
+        for (i = aInOut->len; i > 0u; )
+        {
+            SSFBNLimb_t v;
+
+            i--;
+            /* Is this pass a shift within limbs? (public) */
+            if (sh < SSF_BN_LIMB_BITS)
+            {
+                /* Yes, combine this limb with the high bits of the one below */
+                SSFBNLimb_t lo = (i > 0u) ? aInOut->limbs[i - 1u] : 0u;
+                v = (aInOut->limbs[i] << sh) | (lo >> (SSF_BN_LIMB_BITS - sh));
+            }
+            else
+            {
+                /* No, move whole limbs up by sh / 32 */
+                uint32_t d = sh / SSF_BN_LIMB_BITS;
+                v = ((uint32_t)i >= d) ? aInOut->limbs[(uint32_t)i - d] : 0u;
+            }
+            aInOut->limbs[i] = (v & m) | (aInOut->limbs[i] & ~m);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* r = gcd(a, b), constant time but for whether a or b is zero: the common twos are taken out,  */
+/* then a binary gcd runs a fixed 2 * 32 * len steps (each takes a bit off u + v at least).      */
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNGcd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b)
 {
-    SSFBN_DEFINE(ub, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(vb, SSF_BN_MAX_LIMBS);
-    SSFBN_t *u = &ub;
-    SSFBN_t *v = &vb;
-    uint32_t shift = 0;
+    SSFBN_DEFINE(u, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(v, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(t, SSF_BN_MAX_LIMBS);
+    uint32_t tzA;
+    uint32_t tzB;
+    uint32_t k;
+    uint32_t i;
 
     SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(rOut->limbs != NULL);
@@ -1948,53 +1992,45 @@ void SSFBNGcd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b)
     if (SSFBNIsZero(a)) { SSFBNCopy(rOut, b); return; }
     if (SSFBNIsZero(b)) { SSFBNCopy(rOut, a); return; }
 
-    SSFBNCopy(u, a);
-    SSFBNCopy(v, b);
+    SSFBNCopy(&u, a);
+    SSFBNCopy(&v, b);
+    t.len = u.len;
 
-    /* Strip common 2-factors via min(tz(u), tz(v)); leaves at least one of u, v odd. */
+    /* k = min(tz(a), tz(b)); taking 2^k out leaves u or v odd; make u the odd one */
+    tzA = SSFBNTrailingZerosCT(&u);
+    tzB = SSFBNTrailingZerosCT(&v);
+    k = tzA ^ ((tzA ^ tzB) & (0u - SSFCryptCTLt(tzB, tzA)));
+    SSFBNShiftRightCT(&u, k);
+    SSFBNShiftRightCT(&v, k);
+    SSFBNCondSwap(&u, &v, (u.limbs[0] & 1u) ^ 1u);
+
+    /* u stays odd: where v is odd, swap so that v >= u and take u off v; then halve v */
+    for (i = 0u; i < (2u * SSF_BN_LIMB_BITS * (uint32_t)u.len); i++)
     {
-        uint32_t tzU = SSFBNTrailingZeros(u);
-        uint32_t tzV = SSFBNTrailingZeros(v);
-        shift = (tzU < tzV) ? tzU : tzV;
-        SSFBNShiftRight(u, shift);
-        SSFBNShiftRight(v, shift);
+        SSFBNLimb_t odd = v.limbs[0] & 1u;
+
+        _SSF_BN_COUNT(_ssfbnCTSteps);
+        SSFBNCondSwap(&u, &v, odd & _SSFBNRawSub(t.limbs, v.limbs, u.limbs, u.len));
+        (void)_SSFBNRawSub(t.limbs, v.limbs, u.limbs, u.len);
+        SSFBNCondCopy(&v, &t, odd);
+        SSFBNShiftRight1(&v);
     }
 
-    /* Strip any remaining factors of 2 from u so u is odd going into the main loop. */
-    SSFBNShiftRight(u, SSFBNTrailingZeros(u));
-
-    while (SSFBNIsZero(v) == false)
-    {
-        /* Reduce v to its odd part in one shot. */
-        SSFBNShiftRight(v, SSFBNTrailingZeros(v));
-
-        /* Is u greater than v? */
-        if (SSFBNCmp(u, v) > 0)
-        {
-            /* Yes, swap the roles, not the limbs */
-            SSFBN_t *t = u;
-            u = v;
-            v = t;
-        }
-        SSFBNSub(v, v, u);
-    }
-
-    /* Restore common factors of 2 */
-    SSFBNCopy(rOut, u);
-    SSFBNShiftLeft(rOut, shift);
+    /* v is zero and u the odd part of the gcd: put the common twos back */
+    _SSFBNShiftLeftCT(&u, k);
+    SSFBNCopy(rOut, &u);
+    SSFBNZeroize(&u);
+    SSFBNZeroize(&v);
+    SSFBNZeroize(&t);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Computes q = a / b and rem = a mod b via shift-subtract long division.                        */
+/* Computes q = a / b and rem = a mod b, constant time (_SSFBNDivModCT).                         */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so LTO keeps its frame off SSFRSAKeyGen's frame (the stack peak) */
 SSF_NOINLINE
 void SSFBNDivMod(SSFBN_t *qOut, SSFBN_t *remOut, const SSFBN_t *a, const SSFBN_t *b)
 {
-    SSFBN_DEFINE(shifted, SSF_BN_MAX_LIMBS);
-    uint32_t aBits;
-    uint32_t bBits;
-    int32_t shift;
     uint16_t workLen;
 
     SSF_REQUIRE(qOut != NULL);
@@ -2013,6 +2049,24 @@ void SSFBNDivMod(SSFBN_t *qOut, SSFBN_t *remOut, const SSFBN_t *a, const SSFBN_t
     SSF_REQUIRE(a->len >= 1u);
     SSF_REQUIRE(b->len >= 1u);
     SSF_REQUIRE(SSFBNIsZero(b) == false);
+
+    workLen = (a->len > b->len) ? a->len : b->len;
+    SSF_REQUIRE(workLen <= qOut->cap);
+    SSF_REQUIRE(workLen <= remOut->cap);
+
+    _SSFBNDivModCT(qOut, remOut, a, b, workLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Variable-time q = a / b and rem = a mod b by shift-subtract, for Euclid's public operands.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFBNDivModVar(SSFBN_t *qOut, SSFBN_t *remOut, const SSFBN_t *a, const SSFBN_t *b)
+{
+    SSFBN_DEFINE(shifted, SSF_BN_MAX_LIMBS);
+    uint32_t aBits;
+    uint32_t bBits;
+    int32_t shift;
+    uint16_t workLen;
 
     workLen = (a->len > b->len) ? a->len : b->len;
     SSF_REQUIRE(workLen <= qOut->cap);
@@ -2099,7 +2153,7 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t
     {
         bool tmpNeg;
 
-        SSFBNDivMod(&quotient, &tmp_r, &old_r, &cur_r);
+        _SSFBNDivModVar(&quotient, &tmp_r, &old_r, &cur_r);
 
         /* tmp_s = old_s - quotient * cur_s with sign tracking; reduce mod m to bound product. */
         {

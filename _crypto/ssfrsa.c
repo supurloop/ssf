@@ -933,6 +933,7 @@ bool SSFRSAFipsECoprimeOK(const SSFBN_t *e, const SSFBN_t *pMinus1, const SSFBN_
     SSFBN_DEFINE(eW, SSF_BN_MAX_LIMBS);
     SSFBN_DEFINE(xW, SSF_BN_MAX_LIMBS);
     SSFBN_DEFINE(g, SSF_BN_MAX_LIMBS);
+    uint16_t w;
 
     SSF_REQUIRE(e != NULL);
     SSF_REQUIRE(e->limbs != NULL);
@@ -944,16 +945,19 @@ bool SSFRSAFipsECoprimeOK(const SSFBN_t *e, const SSFBN_t *pMinus1, const SSFBN_
     SSF_REQUIRE(pMinus1->len <= SSF_BN_MAX_LIMBS);
     SSF_REQUIRE(qMinus1->len <= SSF_BN_MAX_LIMBS);
 
-    /* SSFBNGcd requires equal-len operands; widen e and (p-1)/(q-1) into MAX_LIMBS scratch. */
-    SSFBNSetZero(&eW, SSF_BN_MAX_LIMBS);
+    /* SSFBNGcd requires equal-len operands and takes steps by their width (constant time): */
+    /* widen e and (p-1)/(q-1) to the widest of the three, no further                         */
+    w = (e->len > pMinus1->len) ? e->len : pMinus1->len;
+    w = (w > qMinus1->len) ? w : qMinus1->len;
+    SSFBNSetZero(&eW, w);
     memcpy(eW.limbs, e->limbs, (size_t)e->len * sizeof(SSFBNLimb_t));
 
-    SSFBNSetZero(&xW, SSF_BN_MAX_LIMBS);
+    SSFBNSetZero(&xW, w);
     memcpy(xW.limbs, pMinus1->limbs, (size_t)pMinus1->len * sizeof(SSFBNLimb_t));
     SSFBNGcd(&g, &eW, &xW);
     if (!SSFBNIsOne(&g)) return false;
 
-    SSFBNSetZero(&xW, SSF_BN_MAX_LIMBS);
+    SSFBNSetZero(&xW, w);
     memcpy(xW.limbs, qMinus1->limbs, (size_t)qMinus1->len * sizeof(SSFBNLimb_t));
     SSFBNGcd(&g, &eW, &xW);
     if (!SSFBNIsOne(&g)) return false;
@@ -1373,17 +1377,8 @@ static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t
     SSFBNGcd(&g, &pm1, &qm1);
 
     /* lambda = lcm(pm1, qm1) = (pm1 / gcd) * qm1 (avoids needing pm1*qm1 to fit in SSFBN_t). */
-    /* Is gcd(p - 1, q - 1) one? */
-    if (SSFBNIsOne(&g))
-    {
-        /* Yes, skip the divide; lambda = pm1 * qm1 directly */
-        SSFBNCopy(&pm1Div, &pm1);
-    }
-    else
-    {
-        /* No, divide the gcd out of pm1 */
-        SSFBNDivMod(&pm1Div, &rem, &pm1, &g);
-    }
+    /* The gcd is at least 2 (both are even); Gcd and DivMod are constant time (BN-01).       */
+    SSFBNDivMod(&pm1Div, &rem, &pm1, &g);
     SSFBNMul(&prod, &pm1Div, &qm1);
     lambda.len = nLimbs;
     memcpy(lambda.limbs, prod.limbs, (size_t)nLimbs * sizeof(SSFBNLimb_t));

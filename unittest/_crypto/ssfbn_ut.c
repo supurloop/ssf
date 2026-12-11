@@ -5741,6 +5741,64 @@ void SSFBNUnitTest(void)
         SSF_ASSERT(_ssfbnModShiftCalls == 1u);
     }
 
+    /* ---- BN-01: Mod (even m), DivMod and Gcd take a step count set by the widths alone ---- */
+    {
+        SSFBN_DEFINE(ba, 8u);
+        SSFBN_DEFINE(bb, 8u);
+        SSFBN_DEFINE(bq, 8u);
+        SSFBN_DEFINE(br, 8u);
+        uint32_t steps0;
+        uint16_t k;
+
+        /* Mod by an even modulus: a = 0 against a = all ones */
+        SSFBNSetZero(&ba, 8u);
+        SSFBNSetUint32(&bb, 1000u, 4u);
+        _ssfbnCTSteps = 0u;
+        SSFBNMod(&br, &ba, &bb);
+        steps0 = _ssfbnCTSteps;
+        SSF_ASSERT((steps0 > 0u) && SSFBNIsZero(&br));
+        for (k = 0u; k < 8u; k++) ba.limbs[k] = 0xFFFFFFFFu;
+        bb.limbs[3] = 0x80000000u;
+        _ssfbnCTSteps = 0u;
+        SSFBNMod(&br, &ba, &bb);
+        SSF_ASSERT(_ssfbnCTSteps == steps0);
+
+        /* DivMod: a small divisor (6) against a full-width one, a = 1 against a = all ones */
+        SSFBNSetUint32(&ba, 1u, 4u);
+        SSFBNSetUint32(&bb, 6u, 4u);
+        _ssfbnCTSteps = 0u;
+        SSFBNDivMod(&bq, &br, &ba, &bb);
+        steps0 = _ssfbnCTSteps;
+        SSF_ASSERT((steps0 > 0u) && SSFBNIsZero(&bq) && SSFBNIsOne(&br));
+        for (k = 0u; k < 4u; k++) { ba.limbs[k] = 0xFFFFFFFFu; bb.limbs[k] = 0x12345679u; }
+        _ssfbnCTSteps = 0u;
+        SSFBNDivMod(&bq, &br, &ba, &bb);
+        SSF_ASSERT(_ssfbnCTSteps == steps0);
+        /* (2^128 - 1) / 0x12345679 12345679 12345679 12345679 is 14 (Python); q * b + r == a */
+        SSF_ASSERT((bq.limbs[0] == 14u) && (bq.limbs[1] == 0u));
+        {
+            SSFBN_DEFINE(chk, 8u);
+
+            SSFBNMul(&chk, &bq, &bb);
+            chk.len = 4u;
+            (void)SSFBNAdd(&chk, &chk, &br);
+            SSF_ASSERT(SSFBNCmp(&chk, &ba) == 0);
+            SSF_ASSERT(SSFBNCmp(&br, &bb) < 0);
+        }
+
+        /* Gcd: (12, 18) = 6 against two full-width values sharing 2^5 */
+        SSFBNSetUint32(&ba, 12u, 4u);
+        SSFBNSetUint32(&bb, 18u, 4u);
+        _ssfbnCTSteps = 0u;
+        SSFBNGcd(&br, &ba, &bb);
+        steps0 = _ssfbnCTSteps;
+        SSF_ASSERT((steps0 > 0u) && (SSFBNCmpUint32(&br, 6u) == 0));
+        for (k = 0u; k < 4u; k++) { ba.limbs[k] = 0xF00DF00Du; bb.limbs[k] = 0xFFFFFFE0u; }
+        _ssfbnCTSteps = 0u;
+        SSFBNGcd(&br, &ba, &bb);
+        SSF_ASSERT(_ssfbnCTSteps == steps0);
+    }
+
     /* ---- OPTIMIZE RSA-STK: MontMul / MontSquare leave no product in their freed scratch ---- */
     {
         SSFBNMONT_DEFINE(hm, 8u);

@@ -403,8 +403,11 @@ extern uint32_t _ssfbnFullWidthCalls;
 /* Test-only count of the slow ModMulCT / ModInvExt algorithms (shift-subtract, Euclid) */
 extern uint32_t _ssfbnSlowPathCalls;
 
-/* Test-only count of SSFBNMod's variable-time shift-and-subtract reductions */
+/* Test-only count of SSFBNMod's shift-and-subtract (even modulus) reductions */
 extern uint32_t _ssfbnModShiftCalls;
+
+/* Test-only count of the constant-time division and gcd steps (fixed by the operand widths) */
+extern uint32_t _ssfbnCTSteps;
 
 /* Test-only count of SSFBNModInvCT's 30-divstep batches (fixed by the modulus width) */
 extern uint32_t _ssfbnModInvCTBatches;

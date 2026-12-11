@@ -52,6 +52,7 @@ typedef enum
     SSF_HTTPD_CONN_FREE,             /* Child idle, ready to accept into */
     SSF_HTTPD_CONN_IDLE,             /* Kept alive, no request begun; keepAliveIdle's deadline */
     SSF_HTTPD_CONN_READ_HEAD,        /* Receiving a request head; deadline is headTimeout's */
+    SSF_HTTPD_CONN_READ_BODY,        /* Receiving a request body; bodyIdleTimeout's deadline */
     SSF_HTTPD_CONN_HANDLER,          /* The app's handler is running */
     SSF_HTTPD_CONN_SEND,             /* Sending tx; deadline is sendIdleTimeout's */
     SSF_HTTPD_CONN_SHUTDOWN,         /* Ending the stream before close; sendIdleTimeout's */
@@ -59,6 +60,14 @@ typedef enum
 } SSFHTTPDConnState_t;
 
 #define SSF_HTTPD_REQ_MAGIC (0x48545251ul)
+
+/* How the request body is framed */
+typedef enum
+{
+    SSF_HTTPD_FRAME_NONE,            /* No body */
+    SSF_HTTPD_FRAME_LENGTH,          /* Content-Length bytes, more than 0 */
+    SSF_HTTPD_FRAME_CHUNKED          /* Transfer-Encoding: chunked */
+} SSFHTTPDFrame_t;
 
 typedef struct SSFHTTPDConn SSFHTTPDConn_t;
 
@@ -85,6 +94,15 @@ struct SSFHTTPDConn
     bool isClose;                    /* Close after this response */
     bool isKeepAlive10;              /* An HTTP/1.0 request asked to be kept alive */
     SSFHTTPHdrRequest_t head;        /* The parsed request head, in rx */
+    SSFHTTPDFrame_t frame;
+    uint64_t contentLength;          /* LENGTH: the body's length */
+    size_t bodyLen;                  /* Body bytes in rx right after the head */
+    size_t bodyCap;                  /* Most body bytes the route takes */
+    size_t rawOff;                   /* CHUNKED: next undecoded byte in rx */
+    size_t consumeLen;               /* rx bytes of this request, once its body is read */
+    SSFHTTPHdrChunked_t dec;
+    SSFHTTPDHandlerFn_t handler;     /* Runs once the body is read */
+    void *handlerCtx;
     SSFHTTPDReq_t req;
     const char *path;                /* NUL-terminated after the query; ends at '?' or '#' */
     size_t pathLen;
@@ -530,13 +548,159 @@ static void _SSFHTTPDCallHandler(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handl
     SSF_REQUIRE(handler != NULL);
 
     conn->state = SSF_HTTPD_CONN_HANDLER;
-    handler(ctx, &conn->req);
+    /* Is there a body? */
+    if (conn->bodyLen > 0)
+    {
+        /* Yes, NUL-terminate it for the handler, then restore what may be the next request */
+        size_t end = conn->head.headLen + conn->bodyLen;
+        uint8_t save;
+
+        SSF_ASSERT(end < sizeof(conn->rx));
+        save = conn->rx[end];
+        conn->rx[end] = 0;
+        handler(ctx, &conn->req);
+        conn->rx[end] = save;
+    }
+    else handler(ctx, &conn->req);
     /* Did the handler return without starting a response? */
     if (conn->state == SSF_HTTPD_CONN_HANDLER)
     {
         /* Yes */
         _SSFHTTPDRespondPlain(conn, 500u, NULL, true, now);
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the most body bytes route r (NULL => the fallback) takes for conn's request.          */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFHTTPDBodyCap(const SSFHTTPDConn_t *conn, const SSFHTTPDRoute_t *r)
+{
+    size_t room;
+
+    SSF_REQUIRE(conn != NULL);
+
+    /* The body must fit after the head with a byte to spare for its NUL */
+    room = ((conn->head.headLen + 1u) < sizeof(conn->rx)) ?
+           (sizeof(conn->rx) - conn->head.headLen - 1u) : 0;
+    if (r == NULL) return room;
+    /* STREAMED routes take no body until streaming is built (M09) */
+    if (r->bodyMode != SSF_HTTPD_BODY_BUFFERED) return 0;
+    if ((r->maxBodyLen != 0) && (r->maxBodyLen < (uint64_t)room)) return (size_t)r->maxBodyLen;
+    return room;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs conn's handler once its body is in rx, ending at rx index end.                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDBodyDone(SSFHTTPDConn_t *conn, size_t end, SSFPortTick_t now)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(end <= conn->rxLen);
+
+    conn->consumeLen = end;
+    _SSFHTTPDCallHandler(conn, conn->handler, conn->handlerCtx, now);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes what conn's rx holds of the body; runs the handler or answers an error when it can.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDBodyProgress(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+{
+    size_t headLen;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->state == SSF_HTTPD_CONN_READ_BODY);
+
+    headLen = conn->head.headLen;
+    /* Is the length known? */
+    if (conn->frame == SSF_HTTPD_FRAME_LENGTH)
+    {
+        /* Yes, the body is the next contentLength bytes */
+        if ((conn->rxLen - headLen) < conn->contentLength) return;
+        conn->bodyLen = (size_t)conn->contentLength;
+        _SSFHTTPDBodyDone(conn, headLen + conn->bodyLen, now);
+        return;
+    }
+    /* No, decode chunks, moving their data to right after the body so far */
+    while (conn->rawOff < conn->rxLen)
+    {
+        SSFHTTPHdrChunk_t res;
+        size_t used = 0;
+        const uint8_t *data = NULL;
+        size_t dataLen = 0;
+
+        res = SSFHTTPHdrChunkedDecode(&conn->dec, &conn->rx[conn->rawOff],
+                                      conn->rxLen - conn->rawOff, &used, &data, &dataLen);
+        conn->rawOff += used;
+        if (res == SSF_HTTP_HDR_CHUNK_MALFORMED)
+        {
+            _SSFHTTPDRespondPlain(conn, 400u, NULL, true, now);
+            return;
+        }
+        if (dataLen > 0)
+        {
+            /* Is the body larger than the route takes (RFC 9110 15.5.14)? */
+            if (dataLen > (conn->bodyCap - conn->bodyLen))
+            {
+                /* Yes */
+                _SSFHTTPDRespondPlain(conn, 413u, NULL, true, now);
+                return;
+            }
+            memmove(&conn->rx[headLen + conn->bodyLen], data, dataLen);
+            conn->bodyLen += dataLen;
+        }
+        if (res == SSF_HTTP_HDR_CHUNK_DONE)
+        {
+            _SSFHTTPDBodyDone(conn, conn->rawOff, now);
+            return;
+        }
+        SSF_ASSERT(used > 0);
+    }
+    /* Drop the framing consumed so the buffer has room for what comes next */
+    SSF_ASSERT(conn->rawOff >= (headLen + conn->bodyLen));
+    memmove(&conn->rx[headLen + conn->bodyLen], &conn->rx[conn->rawOff],
+            conn->rxLen - conn->rawOff);
+    conn->rxLen -= conn->rawOff - (headLen + conn->bodyLen);
+    conn->rawOff = headLen + conn->bodyLen;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads conn's body, at most bodyCap bytes, then runs handler with ctx; 413 if it is larger.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDBeginBody(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handler, void *ctx,
+                               size_t bodyCap, SSFPortTick_t now)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(handler != NULL);
+
+    conn->handler = handler;
+    conn->handlerCtx = ctx;
+    conn->bodyCap = bodyCap;
+    conn->bodyLen = 0;
+    switch (conn->frame)
+    {
+    case SSF_HTTPD_FRAME_NONE:
+        _SSFHTTPDBodyDone(conn, conn->head.headLen, now);
+        return;
+    case SSF_HTTPD_FRAME_LENGTH:
+        /* Is the body larger than the route takes? */
+        if (conn->contentLength > (uint64_t)bodyCap)
+        {
+            /* Yes, refuse it unread */
+            _SSFHTTPDRespondPlain(conn, 413u, NULL, true, now);
+            return;
+        }
+        break;
+    case SSF_HTTPD_FRAME_CHUNKED:
+        SSFHTTPHdrChunkedInit(&conn->dec);
+        conn->rawOff = conn->head.headLen;
+        break;
+    default:
+        SSF_ERROR();
+    }
+    conn->state = SSF_HTTPD_CONN_READ_BODY;
+    conn->deadline = now + _ssfhttpd.opts.bodyIdleTimeout;
+    _SSFHTTPDBodyProgress(conn, now);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -551,8 +715,12 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     uint32_t i;
     uint32_t pass;
     char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
+    bool isUnread;
 
     SSF_REQUIRE(conn != NULL);
+
+    /* An answer made without reading a body leaves the stream unknown, so it closes */
+    isUnread = (conn->frame != SSF_HTTPD_FRAME_NONE);
 
     /* The method and target are each followed by SP: end them in place */
     method = (char *)&conn->rx[conn->head.methodOff];
@@ -566,20 +734,20 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (strcmp(method, "CONNECT") == 0)
     {
         /* Yes, not implemented */
-        _SSFHTTPDRespondPlain(conn, 501u, NULL, false, now);
+        _SSFHTTPDRespondPlain(conn, 501u, NULL, isUnread, now);
         return;
     }
     /* No, is it a server-wide OPTIONS (RFC 9110 9.3.7)? */
     if (strcmp(target, "*") == 0)
     {
         /* Yes, the only method asterisk-form allows */
-        _SSFHTTPDRespondPlain(conn, (strcmp(method, "OPTIONS") == 0) ? 204u : 400u, NULL, false,
-                              now);
+        _SSFHTTPDRespondPlain(conn, (strcmp(method, "OPTIONS") == 0) ? 204u : 400u, NULL,
+                              isUnread, now);
         return;
     }
     if (_SSFHTTPDSplitTarget(conn, target) == false)
     {
-        _SSFHTTPDRespondPlain(conn, 400u, NULL, false, now);
+        _SSFHTTPDRespondPlain(conn, 400u, NULL, isUnread, now);
         return;
     }
 
@@ -608,7 +776,7 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (sel != NULL)
     {
         SSF_ASSERT(conn->paramCount <= SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS);
-        _SSFHTTPDCallHandler(conn, sel->handler, sel->ctxOpt, now);
+        _SSFHTTPDBeginBody(conn, sel->handler, sel->ctxOpt, _SSFHTTPDBodyCap(conn, sel), now);
         return;
     }
     conn->paramCount = 0;
@@ -616,25 +784,76 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (_SSFHTTPDIsKnownMethod(method) == false)
     {
         /* Yes, only a route for any method could have taken it */
-        _SSFHTTPDRespondPlain(conn, 501u, NULL, false, now);
+        _SSFHTTPDRespondPlain(conn, 501u, NULL, isUnread, now);
         return;
     }
     if (_ssfhttpd.opts.fallbackFnOpt != NULL)
     {
-        _SSFHTTPDCallHandler(conn, _ssfhttpd.opts.fallbackFnOpt, _ssfhttpd.opts.fallbackCtxOpt,
-                             now);
+        _SSFHTTPDBeginBody(conn, _ssfhttpd.opts.fallbackFnOpt, _ssfhttpd.opts.fallbackCtxOpt,
+                           _SSFHTTPDBodyCap(conn, NULL), now);
         return;
     }
     /* Is the path unknown? */
     if (isPathMatch == false)
     {
         /* Yes */
-        _SSFHTTPDRespondPlain(conn, 404u, NULL, false, now);
+        _SSFHTTPDRespondPlain(conn, 404u, NULL, isUnread, now);
         return;
     }
     /* No, the method is not allowed there; OPTIONS asks which are (RFC 9110 9.3.7, 15.5.6) */
     SSF_ASSERT(_SSFHTTPDBuildAllow(&_ssfhttpd.opts, conn->path, allow, sizeof(allow)));
-    _SSFHTTPDRespondPlain(conn, (strcmp(method, "OPTIONS") == 0) ? 204u : 405u, allow, false, now);
+    _SSFHTTPDRespondPlain(conn, (strcmp(method, "OPTIONS") == 0) ? 204u : 405u, allow, isUnread,
+                          now);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets conn's body framing (RFC 9112 6); false if it answered a framing error.                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDCheckFraming(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+{
+    const SSFHTTPHdrRequest_t *h;
+    SSFHTTPHdrTE_t te;
+    SSFHTTPHdrCL_t cl;
+    uint64_t len = 0;
+
+    SSF_REQUIRE(conn != NULL);
+
+    h = &conn->head;
+    te = SSFHTTPHdrReqTransferEncoding(conn->rx, h);
+    cl = SSFHTTPHdrReqContentLength(conn->rx, h, &len);
+    /* Is there a Transfer-Encoding? */
+    if (te != SSF_HTTP_HDR_TE_NONE)
+    {
+        /* Yes, refuse it in HTTP/1.0 (9112 6.1), with Content-Length (smuggling, 9112 6.3 #3), */
+        /* or not ending in chunked (9112 6.3 #4)                                               */
+        if ((h->versionMinor == 0) || (cl != SSF_HTTP_HDR_CL_NONE) ||
+            (te != SSF_HTTP_HDR_TE_CHUNKED))
+        {
+            _SSFHTTPDRespondPlain(conn, 400u, NULL, true, now);
+            return false;
+        }
+        /* Any coding but chunked is not implemented (RFC 9112 6.1) */
+        if (SSFHTTPHdrReqFieldIsOnly(conn->rx, h, "transfer-encoding", "chunked", true) == false)
+        {
+            _SSFHTTPDRespondPlain(conn, 501u, NULL, true, now);
+            return false;
+        }
+        conn->frame = SSF_HTTPD_FRAME_CHUNKED;
+        return true;
+    }
+    /* No, is the Content-Length invalid or conflicting (RFC 9112 6.3 #5)? */
+    if (cl == SSF_HTTP_HDR_CL_INVALID)
+    {
+        /* Yes */
+        _SSFHTTPDRespondPlain(conn, 400u, NULL, true, now);
+        return false;
+    }
+    if ((cl == SSF_HTTP_HDR_CL_VALID) && (len > 0))
+    {
+        conn->frame = SSF_HTTPD_FRAME_LENGTH;
+        conn->contentLength = len;
+    }
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -643,20 +862,14 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 static void _SSFHTTPDDecidePersistence(SSFHTTPDConn_t *conn)
 {
     const SSFHTTPHdrRequest_t *h;
-    uint64_t len = 0;
     bool is11;
-    bool isBody;
 
     SSF_REQUIRE(conn != NULL);
 
     h = &conn->head;
     is11 = (h->versionMinor >= 1u);
     conn->requestCount++;
-    /* Bodies are not read yet, so a request that may have one leaves the stream unknown */
-    isBody = (SSFHTTPHdrReqTransferEncoding(conn->rx, h) != SSF_HTTP_HDR_TE_NONE) ||
-             (SSFHTTPHdrReqContentLength(conn->rx, h, &len) == SSF_HTTP_HDR_CL_INVALID) ||
-             (len != 0);
-    conn->isClose = (_ssfhttpd.opts.keepAliveIdle == 0) || isBody ||
+    conn->isClose = (_ssfhttpd.opts.keepAliveIdle == 0) ||
                     SSFHTTPHdrReqFieldHasToken(conn->rx, h, "connection", "close") ||
                     ((is11 == false) &&
                      (SSFHTTPHdrReqFieldHasToken(conn->rx, h, "connection", "keep-alive") ==
@@ -677,6 +890,9 @@ static void _SSFHTTPDOnHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     SSF_REQUIRE(conn != NULL);
 
     h = &conn->head;
+    conn->frame = SSF_HTTPD_FRAME_NONE;
+    conn->consumeLen = h->headLen;
+    conn->bodyLen = 0;
     /* Is the major version not 1? */
     if (h->versionMajor != 1u)
     {
@@ -691,6 +907,7 @@ static void _SSFHTTPDOnHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         _SSFHTTPDRespondPlain(conn, 400u, NULL, true, now);
         return;
     }
+    if (_SSFHTTPDCheckFraming(conn, now) == false) return;
     _SSFHTTPDDecidePersistence(conn);
     _SSFHTTPDDispatch(conn, now);
 }
@@ -808,16 +1025,49 @@ static bool _SSFHTTPDPumpReadHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Receives conn's request body; true if it made progress.                                       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDPumpReadBody(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+{
+    SSFNetIOResult_t res;
+    size_t got = 0;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->rxLen < sizeof(conn->rx));
+
+    /* Has the client sent nothing for too long? */
+    if (now >= conn->deadline)
+    {
+        /* Yes */
+        _SSFHTTPDRespondPlain(conn, 408u, NULL, true, now);
+        return true;
+    }
+    res = conn->transport->recv(conn->transport, &conn->rx[conn->rxLen],
+                                sizeof(conn->rx) - conn->rxLen, &got);
+    if ((res == SSF_NET_IO_CLOSED) || (res == SSF_NET_IO_ERROR))
+    {
+        _SSFHTTPDConnClose(conn);
+        return true;
+    }
+    if ((res != SSF_NET_IO_SUCCESS) || (got == 0)) return false;
+    SSF_ASSERT(got <= (sizeof(conn->rx) - conn->rxLen));
+    conn->rxLen += got;
+    conn->deadline = now + _ssfhttpd.opts.bodyIdleTimeout;
+    _SSFHTTPDBodyProgress(conn, now);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Drops conn's answered request and starts on the next, which may have arrived already.         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPDNextRequest(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 {
     SSF_REQUIRE(conn != NULL);
-    SSF_REQUIRE(conn->head.headLen <= conn->rxLen);
+    SSF_REQUIRE(conn->consumeLen <= conn->rxLen);
 
     /* Keep pipelined bytes (RFC 9112 9.3.2) */
-    conn->rxLen -= conn->head.headLen;
-    memmove(conn->rx, &conn->rx[conn->head.headLen], conn->rxLen);
+    conn->rxLen -= conn->consumeLen;
+    memmove(conn->rx, &conn->rx[conn->consumeLen], conn->rxLen);
     conn->isClose = false;
     conn->isKeepAlive10 = false;
     conn->isHead = false;
@@ -1040,6 +1290,9 @@ bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt)
             break;
         case SSF_HTTPD_CONN_LINGER:
             isProgress = _SSFHTTPDPumpLinger(conn, now);
+            break;
+        case SSF_HTTPD_CONN_READ_BODY:
+            isProgress = _SSFHTTPDPumpReadBody(conn, now);
             break;
         case SSF_HTTPD_CONN_HANDLER:                /* Only while Task calls a handler */
         default:
@@ -1413,6 +1666,20 @@ bool SSFHTTPDFindField(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, uint16_t *
 
     return SSFHTTPHdrReqFindField(conn->rx, &conn->head, nameStr, indexInOut, valueOut,
                                   valueLenOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Gives the request body, NUL-terminated; "" and 0 if there is none.                            */
+/* --------------------------------------------------------------------------------------------- */
+void SSFHTTPDGetBody(const SSFHTTPDReq_t *req, const uint8_t **bodyOut, size_t *bodyLenOut)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConn(req);
+
+    SSF_REQUIRE(bodyOut != NULL);
+    SSF_REQUIRE(bodyLenOut != NULL);
+
+    *bodyOut = (conn->bodyLen == 0) ? (const uint8_t *)"" : &conn->rx[conn->head.headLen];
+    *bodyLenOut = conn->bodyLen;
 }
 
 /* --------------------------------------------------------------------------------------------- */

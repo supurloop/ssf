@@ -47,7 +47,14 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              app ran SSFRTCInit; eviction (D08) uses a spare child, children[MAX_CONNS + 1],
              accepted into first so an idle connection is closed only when one is really
              waiting. A request that may have a body is answered then closed until M06.
-             Next: M06.
+             M06 committed (spot check, ASan, 21 mutations; RX 256 and 65535, MAX_CONNS 1,
+             MAX_FIELDS 8 builds pass). SSFHTTPDGetBody gives the body NUL-terminated. Change
+             from 4.3: body framing (TE+CL, TE in 1.0, TE not ending chunked: 400; codings
+             before chunked: 501; bad CL: 400) is checked before routing, since RFC 9112 6.3
+             makes it a 400-and-close whatever the target; 413 stays after routing. Routing
+             answers to a request with an unread body close. STREAMED routes take no body
+             (cap 0, 413) until M09.
+             Next: M07.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

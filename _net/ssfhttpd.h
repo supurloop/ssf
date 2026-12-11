@@ -161,6 +161,9 @@ bool SSFHTTPDQueryParam(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, SSFCStrOu
 bool SSFHTTPDFindField(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, uint16_t *indexInOut,
                        const uint8_t **valueOut, size_t *valueLenOut);
 
+/* Gives the request body, NUL-terminated; "" and 0 if there is none. */
+void SSFHTTPDGetBody(const SSFHTTPDReq_t *req, const uint8_t **bodyOut, size_t *bodyLenOut);
+
 /* Gives the client's address. */
 void SSFHTTPDGetPeer(const SSFHTTPDReq_t *req, SSFNetAddr_t *peerOut);
 

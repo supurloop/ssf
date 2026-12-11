@@ -67,6 +67,7 @@ typedef struct
     size_t rxDataLen;
     size_t rxChunk;                  /* Most bytes per recv(); 0 => no limit */
     SSFNetIOResult_t rxEndResult;    /* recv() once rxData is used up */
+    SSFPortTick_t rxGap;             /* recv() is WANT_READ until this long after the last */
     size_t txChunk;                  /* Most bytes per send(); 0 => no limit */
     bool isSendStall;                /* Every send() is WANT_WRITE */
     bool isSendAlternate;            /* Every other send() is WANT_WRITE */
@@ -87,6 +88,7 @@ typedef struct
     uint32_t closeCount;
     SSFHTTPDUTScript_t script;
     SSFPortTick_t lastSend;
+    SSFPortTick_t lastRecv;
     size_t rxPos;
     uint32_t recvCount;
     uint32_t sendCount;
@@ -148,6 +150,7 @@ static SSFNetIOResult_t _SSFHTTPDUTAccept(SSFNetListener_t *l, SSFNetTransport_t
     uc->sendCount = 0;
     uc->shutdownCount = 0;
     uc->lastSend = SSFPortGetTick64();
+    uc->lastRecv = uc->lastSend;
     if (peerOutOpt != NULL)
     {
         memset(peerOutOpt, 0, sizeof(*peerOutOpt));
@@ -178,6 +181,8 @@ static SSFNetIOResult_t _SSFHTTPDUTRecv(SSFNetTransport_t *t, uint8_t *bufOut, s
     if ((n == 0) && (uc->shutdownCount > 0) && (uc->script.isLingerHold == false))
     { return SSF_NET_IO_CLOSED; }                  /* The client sees FIN and closes */
     if (n == 0) return uc->script.rxEndResult;
+    if ((SSFPortGetTick64() - uc->lastRecv) < uc->script.rxGap) return SSF_NET_IO_WANT_READ;
+    uc->lastRecv = SSFPortGetTick64();
     if ((uc->script.rxChunk != 0) && (n > uc->script.rxChunk)) n = uc->script.rxChunk;
     if (n > bufSize) n = bufSize;
     memcpy(bufOut, &uc->script.rxData[uc->rxPos], n);
@@ -1643,23 +1648,6 @@ static void _SSFHTTPDUTRespond(void)
         SSFHTTPDDeInit();
     }
 
-    /* A request body the route does not read: answered, then closed (bodies are not framed yet) */
-    for (i = 0; i < 2u; i++)
-    {
-        static const char *bodies[] =
-        { "POST /r HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabc" SSF_HTTPD_UT_REQ("/r"),
-          "POST /r HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n" };
-
-        _SSFHTTPDUTSetupRsp(SSF_TICKS_PER_SEC);
-        _SSFHTTPDUTOpen(bodies[i], strlen(bodies[i]));
-        uc = _SSFHTTPDUTRun(2000u);
-        off = 0;
-        SSF_ASSERT(_SSFHTTPDUTNextResp(uc, &off, false, &resp, &h, &body, &bodyLen) == 200u);
-        SSF_ASSERT(_SSFHTTPDUTHas(h, &resp, "connection", "close"));
-        SSF_ASSERT((off == uc->txLen) && (_utRsp.calls == 1u));
-        SSFHTTPDDeInit();
-    }
-
     /* Linger: after a closing response, reads are discarded until the client closes or */
     /* SSF_HTTPD_CONFIG_LINGER_TICKS pass                                                */
     _SSFHTTPDUTSetupRsp(SSF_TICKS_PER_SEC);
@@ -1794,6 +1782,342 @@ static void _SSFHTTPDUTEviction(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* What the body test handler saw                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _utBodyCalls;
+static uint8_t _utBody[SSF_HTTPD_CONFIG_RX_BUF_SIZE];
+static size_t _utBodyLen;
+
+/* --------------------------------------------------------------------------------------------- */
+/* A handler that records the request body, checks its NUL, and responds 200 "ok".               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTBodyRecord(void *ctx, SSFHTTPDReq_t *req)
+{
+    static const uint8_t *b;         /* static: kept across the assertion longjmps */
+    static size_t bLen;
+
+    (void)ctx;
+    _utBodyCalls++;
+    SSFHTTPDGetBody(req, &b, &bLen);
+    SSF_ASSERT((b != NULL) && (bLen < sizeof(_utBody)) && (b[bLen] == 0));
+    memcpy(_utBody, b, bLen);
+    _utBodyLen = bLen;
+    SSF_ASSERT_TEST(SSFHTTPDGetBody(req, NULL, &bLen));
+    SSF_ASSERT_TEST(SSFHTTPDGetBody(req, &b, NULL));
+    SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, (const uint8_t *)"ok", 2u));
+}
+
+static const SSFHTTPDRoute_t _utBodyRoutes[] =
+{
+    { "POST", "/buf", _SSFHTTPDUTBodyRecord, SSF_HTTPD_BODY_BUFFERED, 0, NULL, NULL, NULL },
+    { "POST", "/cap8", _SSFHTTPDUTBodyRecord, SSF_HTTPD_BODY_BUFFERED, 8u, NULL, NULL, NULL },
+    { NULL, "/none", _SSFHTTPDUTBodyRecord, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL },
+    { "POST", "/big", _SSFHTTPDUTBodyRecord, SSF_HTTPD_BODY_BUFFERED, 1000000u, NULL, NULL, NULL }
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets up one listener with the body routes, the fallback if isFallback, and rx chunk size.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSetupBody(size_t chunk, bool isFallback)
+{
+    _SSFHTTPDUTSetup(1u);
+    _utOpts.routesOpt = _utBodyRoutes;
+    _utOpts.routeCount = (uint16_t)(sizeof(_utBodyRoutes) / sizeof(_utBodyRoutes[0]));
+    _utOpts.keepAliveIdle = (SSF_TICKS_PER_SEC * 20u) / 1000u;
+    if (isFallback) _utOpts.fallbackFnOpt = _SSFHTTPDUTBodyRecord;
+    _utScript.rxChunk = chunk;
+    _utBodyCalls = 0;
+    _utBodyLen = 0;
+    memset(_utBody, 0, sizeof(_utBody));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends data in chunks of chunk bytes; returns the child once the server is done with it.       */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPDUTChild_t *_SSFHTTPDUTBodyRun(const char *data, size_t dataLen, size_t chunk,
+                                             bool isFallback)
+{
+    _SSFHTTPDUTSetupBody(chunk, isFallback);
+    _SSFHTTPDUTOpen(data, dataLen);
+    return _SSFHTTPDUTRun(2000u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the next response is status, closing if isClose; returns its body length.              */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFHTTPDUTBodyResp(const SSFHTTPDUTChild_t *uc, size_t *offInOut, uint16_t status,
+                                  bool isClose)
+{
+    SSFHTTPHdrResponse_t resp;
+    const uint8_t *h = NULL;
+    const uint8_t *body = NULL;
+    size_t bodyLen = 0;
+
+    SSF_ASSERT(_SSFHTTPDUTNextResp(uc, offInOut, false, &resp, &h, &body, &bodyLen) == status);
+    SSF_ASSERT((SSFHTTPHdrFieldIsOnly(h, &resp, "connection", "close", true)) == isClose);
+    return bodyLen;
+}
+
+#define SSF_HTTPD_UT_POST(path, fields) "POST " path " HTTP/1.1\r\nHost: h\r\n" fields "\r\n"
+#define SSF_HTTPD_UT_CL(n) "Content-Length: " #n "\r\n"
+#define SSF_HTTPD_UT_TE "Transfer-Encoding: chunked\r\n"
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests request bodies: framing, buffering, limits, errors and timeouts.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTBodies(void)
+{
+    static const char cl[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_CL(5)) "hello"
+                             SSF_HTTPD_UT_REQ_CLOSE("/none");
+    static const char one[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_TE)
+                              "5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-T: 1\r\n\r\n";
+    static const char ch[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_TE)
+                             "5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-T: 1\r\n\r\n"
+                             SSF_HTTPD_UT_REQ_CLOSE("/none");
+    static char big[SSF_HTTPD_CONFIG_RX_BUF_SIZE * 8u];
+    static const size_t chunks[] = { 0, 1u, 7u, 64u };
+    SSFHTTPDUTChild_t *uc;
+    size_t off;
+    size_t n;
+    size_t room;
+    size_t headLen;
+    uint32_t i;
+    SSFPortTick_t start;
+    SSFPortTick_t took;
+    SSFPortTick_t t50 = (SSF_TICKS_PER_SEC * 50u) / 1000u;
+
+    /* Content-Length and chunked bodies, delivered any way; the next request still parses */
+    for (i = 0; i < (sizeof(chunks) / sizeof(chunks[0])); i++)
+    {
+        uc = _SSFHTTPDUTBodyRun(cl, sizeof(cl) - 1u, chunks[i], false);
+        off = 0;
+        SSF_ASSERT(_SSFHTTPDUTBodyResp(uc, &off, 200u, false) == 2u);
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, true);
+        SSF_ASSERT((off == uc->txLen) && (_utBodyCalls == 2u) && (_utBodyLen == 0));
+        SSFHTTPDDeInit();
+
+        uc = _SSFHTTPDUTBodyRun(one, sizeof(one) - 1u, chunks[i], false);
+        SSF_ASSERT((_utBodyLen == 11u) && (memcmp(_utBody, "hello world", 11u) == 0));
+        SSFHTTPDDeInit();
+
+        uc = _SSFHTTPDUTBodyRun(ch, sizeof(ch) - 1u, chunks[i], false);
+        off = 0;
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, false);
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, true);
+        SSF_ASSERT((off == uc->txLen) && (_utBodyCalls == 2u));
+        SSFHTTPDDeInit();
+    }
+    {
+        static const char cl1[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_CL(5)) "hello";
+
+        uc = _SSFHTTPDUTBodyRun(cl1, sizeof(cl1) - 1u, 0, false);
+        SSF_ASSERT((_utBodyLen == 5u) && (memcmp(_utBody, "hello", 5u) == 0));
+        SSFHTTPDDeInit();
+    }
+
+    /* Empty bodies: Content-Length 0, and a chunked body with no data, even on a NONE route */
+    {
+        static const char empty[] = SSF_HTTPD_UT_POST("/none", SSF_HTTPD_UT_CL(0))
+                                    SSF_HTTPD_UT_POST("/none", SSF_HTTPD_UT_TE) "0\r\n\r\n"
+                                    SSF_HTTPD_UT_REQ_CLOSE("/none");
+
+        uc = _SSFHTTPDUTBodyRun(empty, sizeof(empty) - 1u, 0, false);
+        off = 0;
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, false);
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, false);
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, true);
+        SSF_ASSERT((_utBodyCalls == 3u) && (_utBodyLen == 0));
+        SSFHTTPDDeInit();
+    }
+
+    /* 413: over maxBodyLen, over the buffer, or any body on a NONE route; then closed */
+    {
+        static const char *over[] =
+        { SSF_HTTPD_UT_POST("/cap8", SSF_HTTPD_UT_CL(9)) "123456789",
+          SSF_HTTPD_UT_POST("/cap8", SSF_HTTPD_UT_TE) "5\r\n12345\r\n4\r\n6789\r\n0\r\n\r\n",
+          SSF_HTTPD_UT_POST("/none", SSF_HTTPD_UT_CL(1)) "1",
+          SSF_HTTPD_UT_POST("/none", SSF_HTTPD_UT_TE) "1\r\n1\r\n0\r\n\r\n",
+          SSF_HTTPD_UT_POST("/cap8", SSF_HTTPD_UT_CL(18446744073709551615)) };
+        static const char ok8[] = SSF_HTTPD_UT_POST("/cap8", SSF_HTTPD_UT_CL(8)) "12345678";
+        static const char ok8c[] = SSF_HTTPD_UT_POST("/cap8", SSF_HTTPD_UT_TE)
+                                   "5\r\n12345\r\n3\r\n678\r\n0\r\n\r\n";
+
+        for (i = 0; i < (sizeof(over) / sizeof(over[0])); i++)
+        {
+            uc = _SSFHTTPDUTBodyRun(over[i], strlen(over[i]), 0, false);
+            off = 0;
+            (void)_SSFHTTPDUTBodyResp(uc, &off, 413u, true);
+            SSF_ASSERT((off == uc->txLen) && (_utBodyCalls == 0) && (uc->isOpen == false));
+            SSFHTTPDDeInit();
+        }
+        uc = _SSFHTTPDUTBodyRun(ok8, sizeof(ok8) - 1u, 0, false);
+        SSF_ASSERT((_utBodyCalls == 1u) && (_utBodyLen == 8u));
+        SSFHTTPDDeInit();
+        uc = _SSFHTTPDUTBodyRun(ok8c, sizeof(ok8c) - 1u, 1u, false);
+        SSF_ASSERT((_utBodyCalls == 1u) && (_utBodyLen == 8u));
+        SSFHTTPDDeInit();
+    }
+
+    /* The buffer's room after the head, less one for the NUL, is the most a body can be */
+    for (i = 0; i < 4u; i++)
+    {
+        bool isChunked = (i >= 2u);
+        bool isOver = ((i & 1u) == 1u);
+
+        n = (size_t)snprintf(big, sizeof(big), "POST /big HTTP/1.1\r\nHost: h\r\n%s\r\n",
+                             isChunked ? SSF_HTTPD_UT_TE : "Content-Length: 00000\r\n");
+        headLen = n;
+        room = SSF_HTTPD_CONFIG_RX_BUF_SIZE - headLen - 1u + (isOver ? 1u : 0);
+        if (isChunked)
+        {
+            /* Chunks of 1 byte, so the framing is larger than the buffer */
+            size_t k;
+
+            for (k = 0; (k < room) && ((n + 16u) < sizeof(big)); k++)
+            {
+                memcpy(&big[n], "1\r\nx\r\n", 6u);
+                n += 6u;
+            }
+            SSF_ASSERT(k == room);
+            memcpy(&big[n], "0\r\n\r\n", 5u);
+            n += 5u;
+        }
+        else
+        {
+            char num[6];
+
+            SSF_ASSERT(snprintf(num, sizeof(num), "%05u", (unsigned)room) == 5);
+            memcpy(&big[headLen - 9u], num, 5u);
+            memset(&big[n], 'x', room);
+            n += room;
+        }
+        uc = _SSFHTTPDUTBodyRun(big, n, 0, false);
+        off = 0;
+        (void)_SSFHTTPDUTBodyResp(uc, &off, isOver ? 413u : 200u, isOver);
+        SSF_ASSERT(_utBodyCalls == (isOver ? 0 : 1u));
+        if (isOver == false) SSF_ASSERT((_utBodyLen == room) && (_utBody[room - 1u] == 'x'));
+        SSFHTTPDDeInit();
+    }
+
+    /* Framing errors: 400 or 501, then closed */
+    {
+        static const struct { const char *req; uint16_t status; } bad[] =
+        {
+            { SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_TE SSF_HTTPD_UT_CL(5)) "0\r\n\r\n", 400u },
+            { SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_CL(5) SSF_HTTPD_UT_TE) "0\r\n\r\n", 400u },
+            { "POST /buf HTTP/1.0\r\n" SSF_HTTPD_UT_TE "\r\n0\r\n\r\n", 400u },
+            { SSF_HTTPD_UT_POST("/buf", "Transfer-Encoding: gzip\r\n") "x", 400u },
+            { SSF_HTTPD_UT_POST("/buf", "Transfer-Encoding: chunked, chunked\r\n") "x", 400u },
+            { SSF_HTTPD_UT_POST("/buf", "Transfer-Encoding: gzip, chunked\r\n") "0\r\n\r\n",
+              501u },
+            { SSF_HTTPD_UT_POST("/buf", "Transfer-Encoding: gzip\r\n" SSF_HTTPD_UT_TE)
+              "0\r\n\r\n", 501u },
+            { SSF_HTTPD_UT_POST("/buf", "Content-Length: abc\r\n") "x", 400u },
+            { SSF_HTTPD_UT_POST("/buf", "Content-Length: 5, 6\r\n") "hello", 400u },
+            { SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_CL(5) SSF_HTTPD_UT_CL(6)) "hello", 400u },
+            { SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_TE) "zz\r\nhello\r\n0\r\n\r\n", 400u },
+            { SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_TE) "5\r\nhelloX\r\n0\r\n\r\n", 400u },
+            { SSF_HTTPD_UT_POST("/nope", SSF_HTTPD_UT_TE SSF_HTTPD_UT_CL(5)) "", 400u }
+        };
+
+        for (i = 0; i < (sizeof(bad) / sizeof(bad[0])); i++)
+        {
+            uc = _SSFHTTPDUTBodyRun(bad[i].req, strlen(bad[i].req), 0, false);
+            off = 0;
+            (void)_SSFHTTPDUTBodyResp(uc, &off, bad[i].status, true);
+            SSF_ASSERT((off == uc->txLen) && (_utBodyCalls == 0) && (uc->isOpen == false));
+            SSFHTTPDDeInit();
+        }
+    }
+    {
+        static const char rep[] = SSF_HTTPD_UT_POST("/buf", "Content-Length: 5, 5\r\n") "hello";
+
+        uc = _SSFHTTPDUTBodyRun(rep, sizeof(rep) - 1u, 0, false);
+        SSF_ASSERT((_utBodyCalls == 1u) && (_utBodyLen == 5u));     /* Repeats of one value */
+        SSFHTTPDDeInit();
+    }
+
+    /* Answers made without reading a body close the connection unless it is empty */
+    {
+        static const char nope[] = SSF_HTTPD_UT_POST("/nope", SSF_HTTPD_UT_CL(3)) "abc"
+                                   SSF_HTTPD_UT_REQ("/none");
+        static const char nope0[] = SSF_HTTPD_UT_POST("/nope", SSF_HTTPD_UT_CL(0))
+                                    "PUT /buf HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_CL(1) "\r\nx"
+                                    SSF_HTTPD_UT_REQ_CLOSE("/none");
+
+        uc = _SSFHTTPDUTBodyRun(nope, sizeof(nope) - 1u, 0, false);
+        off = 0;
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 404u, true);
+        SSF_ASSERT((off == uc->txLen) && (_utBodyCalls == 0));
+        SSFHTTPDDeInit();
+        uc = _SSFHTTPDUTBodyRun(nope0, sizeof(nope0) - 1u, 0, false);
+        off = 0;
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 404u, false);
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 405u, true);              /* Body unread */
+        SSF_ASSERT((off == uc->txLen) && (_utBodyCalls == 0));
+        SSFHTTPDDeInit();
+    }
+
+    /* The fallback gets the body, buffered */
+    {
+        static const char other[] = SSF_HTTPD_UT_POST("/other", SSF_HTTPD_UT_CL(3)) "abc";
+
+        uc = _SSFHTTPDUTBodyRun(other, sizeof(other) - 1u, 0, true);
+        SSF_ASSERT((_utBodyCalls == 1u) && (_utBodyLen == 3u) &&
+                   (memcmp(_utBody, "abc", 3u) == 0));
+        SSFHTTPDDeInit();
+    }
+
+    /* bodyIdleTimeout: the body stalls; 408 and close */
+    for (i = 0; i < 2u; i++)
+    {
+        static const char *stall[] = { SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_CL(10)) "abc",
+                                       SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_TE) "a\r\nabc" };
+
+        _SSFHTTPDUTSetupBody(0, false);
+        _utOpts.bodyIdleTimeout = t50;
+        _SSFHTTPDUTOpen(stall[i], strlen(stall[i]));
+        start = SSFPortGetTick64();
+        uc = _SSFHTTPDUTRun(2000u);
+        took = SSFPortGetTick64() - start;
+        SSF_ASSERT((took >= t50) && (took < (t50 * 10u)));
+        off = 0;
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 408u, true);
+        SSF_ASSERT(_utBodyCalls == 0);
+        SSFHTTPDDeInit();
+    }
+
+    /* Bytes arriving restart it: a slow body, each byte in time, is read */
+    {
+        static const char slow[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_CL(10)) "0123456789";
+
+        _SSFHTTPDUTSetupBody(1u, false);
+        _utOpts.bodyIdleTimeout = t50;
+        _utScript.rxGap = t50 / 3u;
+        _SSFHTTPDUTOpen(slow, sizeof(slow) - 1u);
+        start = SSFPortGetTick64();
+        (void)_SSFHTTPDUTRun(5000u);
+        SSF_ASSERT((SSFPortGetTick64() - start) > (t50 * 2u));
+        SSF_ASSERT((_utBodyCalls == 1u) && (_utBodyLen == 10u));
+        SSFHTTPDDeInit();
+    }
+
+    /* The client closes mid-body: closed, nothing sent */
+    for (i = 0; i < 2u; i++)
+    {
+        static const char *cut[] = { SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_CL(10)) "abc",
+                                     SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_TE) "a\r\nabc" };
+
+        _SSFHTTPDUTSetupBody(0, false);
+        _utScript.rxEndResult = SSF_NET_IO_CLOSED;
+        _SSFHTTPDUTOpen(cut[i], strlen(cut[i]));
+        uc = _SSFHTTPDUTRun(2000u);
+        SSF_ASSERT((uc->isOpen == false) && (uc->txLen == 0) && (_utBodyCalls == 0));
+        SSFHTTPDDeInit();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfhttpd unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHTTPDUnitTest(void)
@@ -1808,6 +2132,7 @@ void SSFHTTPDUnitTest(void)
         _SSFHTTPDUTRouting();
         _SSFHTTPDUTRespond();
         _SSFHTTPDUTEviction();
+        _SSFHTTPDUTBodies();
     }
 }
 #endif /* SSF_CONFIG_HTTPD_UNIT_TEST */

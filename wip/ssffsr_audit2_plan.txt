@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : G00 (COMMIT).
+Status  : G00 (a77b784), G01 (COMMIT).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -54,6 +54,15 @@ Steps
        last record before the walk stopped; if the check fails, the data record before it
        in that sector (else walk on). _SSFFSRIsRecordGood takes sector, sequence, nonce and
        start. Test: pA as a unit test, plain and encrypted, with CheckSameAsMount.
+       DONE 2026-12-11: _SSFFSRIsRecordGood takes the sector, sequence, nonce and start
+       (the head scan passes the head's). _SSFFSRFindLastData checks the newest data
+       record of a sector when it is the last record the walk reached; if it fails, the
+       data record before it in that sector, else the walk goes on. Test in
+       _SSFFSRUTFromLastWalk (plain and encrypted): three records, the last torn; Mount
+       (FROM_LAST at the second); Service opens an empty head (S33); CheckSameAsMount
+       (red: RAM 2nd, Mount 3rd); Mount: FROM_LAST at the second, OK, then the torn one
+       once (CORRUPT / AUTH_FAIL), END. Spot check ssffsr-p1 PASS. G04: the ReaderInit
+       doc text can say a torn newest record is skipped.
   G02  R01 per GD01 (a). Test: pD as a unit test (one failed header read during the open:
        today the window shrinks and the call returns OK).
   G03  R02 per GD02 (c). Test: pC cases (header read failure in an older sector and in

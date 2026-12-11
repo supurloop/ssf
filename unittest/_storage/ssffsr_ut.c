@@ -2484,6 +2484,37 @@ static void _SSFFSRUTFromLastWalk(void)
         _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
         SSFFSRUnmount(&vol);
 
+        /* Audit 2 R03: the last data record torn (S29), then only a Service (an empty head, */
+        /* S33): Mount's walk must drop the torn record as the head scan did              */
+        _SSFFSRUTFreshVolume(&vol);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+        lastB = vol.endOffset;
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+        pos = (uint32_t)(vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA +
+              (uint32_t)(vol.endOffset - vol.headStart) + SSF_FSR_REC_HDR_SIZE;
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+        while (_ssfFSRUTMem[pos] == 0) pos++;     /* A payload or check byte with a 1 bit */
+        bit = 0;
+        while ((_ssfFSRUTMem[pos] & (1u << bit)) == 0) bit++;
+        SSFFSSimFlipBit(&_ssfFSRUTSim, pos, bit);
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSF_ASSERT(vol.isHeadTorn);
+        _SSFFSRUTCheckLast(&vol, lastB, SSF_FSR_UT_LEN(10u));
+        b = vol.head;
+        SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
+        SSF_ASSERT((vol.head != b) && (vol.headPos == SSF_FSR_RECORD_AREA));
+        _SSFFSRUTCheckSameAsMount(&vol);
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == lastB);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(10u));
+        _SSFFSRUTRead(&vol, &reader, (_ssfFSRUTKeyOpt == NULL) ? SSF_FSR_OUTCOME_CORRUPT :
+                      SSF_FSR_OUTCOME_AUTH_FAIL, 0);   /* The torn record, once */
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+        SSFFSRUnmount(&vol);
+
         /* Head C empty (header only, S33), then holding a service record: newest in B */
         _SSFFSRUTLastSetup(&vol, &lastB, &startB, &through);
         b = vol.head;

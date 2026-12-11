@@ -464,12 +464,13 @@ static void _SSFFSRKeepPayload(uint8_t *payloadOutOpt, uint32_t done, const uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the check of the record at pos in the head sector (header rec) is good: its   */
-/* CRC-32, or its tag on an encrypted volume (streamed over the ciphertext on flash). With       */
-/* payloadOutOpt (rec->length bytes), the payload as checked is copied out: one read, so a read  */
-/* that differs later cannot change it (audit R03).                                              */
+/* Returns true if the check of the record at pos in sector i (sequence seq, nonce, logical      */
+/* start; header rec) is good: its CRC-32, or its tag on an encrypted volume (streamed over the  */
+/* ciphertext on flash). With payloadOutOpt (rec->length bytes), the payload as checked is       */
+/* copied out: one read, so a read that differs later cannot change it (audit R03).              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRecHdr_t *rec,
+static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint64_t nonce,
+                                uint64_t start, uint32_t pos, const SSFFSRRecHdr_t *rec,
                                 uint8_t *payloadOutOpt)
 {
     uint8_t work[SSF_FSR_WORK_BUF_SIZE];
@@ -483,7 +484,7 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint32_t pos, const SSFF
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(rec != NULL);
 
-    offset = SSF_FSR_SECTOR_OFFSET(vol->head) + pos;
+    offset = SSF_FSR_SECTOR_OFFSET(i) + pos;
     len = SSF_FSR_REC_HDR_SIZE + rec->length;
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     if (vol->encrypted)
@@ -492,11 +493,10 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint32_t pos, const SSFF
         uint8_t tag[SSF_FSR_TAG_SIZE];
         bool isGood = false;
 
-        /* The tag binds the head's sequence and the record's logical offset */
+        /* The tag binds the sector's sequence and nonce and the record's logical offset */
         if (SSF_FSR_PORT_READ(vol->ctx, offset, stored, SSF_FSR_REC_HDR_SIZE) == false)
         { return false; }
-        _SSFFSRTagBegin(vol, &cmac, vol->headSequence, vol->headNonce,
-                        vol->headStart + (pos - SSF_FSR_RECORD_AREA), stored);
+        _SSFFSRTagBegin(vol, &cmac, seq, nonce, start + (pos - SSF_FSR_RECORD_AREA), stored);
         for (done = SSF_FSR_REC_HDR_SIZE; done < len; done += (uint32_t)chunk)
         {
             chunk = SSF_MIN((size_t)(len - done), sizeof(work));
@@ -576,7 +576,8 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
         if (rec.type == SSF_FSR_REC_TYPE_SERVICE)
         {
             /* Checked and decoded from one read (audit R03); decode fixed its length */
-            isLastGood = _SSFFSRIsRecordGood(vol, pos, &rec, payload);
+            isLastGood = _SSFFSRIsRecordGood(vol, vol->head, vol->headSequence, vol->headNonce,
+                                             vol->headStart, pos, &rec, payload);
             if (isLastGood)
             {
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -598,7 +599,10 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     if ((isTorn == false) && isLast)
     {
         if (rec.type == SSF_FSR_REC_TYPE_DATA)
-        { isLastGood = _SSFFSRIsRecordGood(vol, lastPos, &rec, NULL); }
+        {
+            isLastGood = _SSFFSRIsRecordGood(vol, vol->head, vol->headSequence, vol->headNonce,
+                                             vol->headStart, lastPos, &rec, NULL);
+        }
         if (isLastGood == false)
         {
             isTorn = true;
@@ -696,22 +700,29 @@ static bool _SSFFSRReadWindowHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t
 /* With no data record in the head, sets lastOffset to the newest data record of the window      */
 /* sectors before it (fsr_from_last LD01 a). In each sector the walk stops at a record header    */
 /* that cannot be read or does not fit, as readers do: the newest data record before it counts   */
-/* (LD02 a). A sector header that cannot be read ends the walk: readers cannot find offsets      */
-/* older than it.                                                                                */
+/* (LD02 a). When that record is the last one reached, its check is tested as the head scan      */
+/* does (S29): a cut may have torn it, so the data record before it counts (audit 2 R03). A      */
+/* sector header that cannot be read ends the walk: readers cannot find offsets older than it.   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
 {
     uint8_t buf[SSF_FSR_REC_HDR_SIZE];
     SSFFSRHeader_t hdr;
     SSFFSRRecHdr_t rec;
+    SSFFSRRecHdr_t dataRec;
     uint64_t bound;
     uint64_t offset;
+    uint64_t dataOffset;
+    uint64_t prevOffset;
     uint32_t expect;
     uint32_t pos;
+    uint32_t dataPos;
     uint32_t size;
     uint16_t k;
     uint16_t j;
     bool isFound = false;
+    bool isPrev;
+    bool isLastData;
 
     SSF_REQUIRE(vol != NULL);
 
@@ -723,6 +734,12 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
         if (_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false) return;
         offset = hdr.sectorStart;
         pos = SSF_FSR_RECORD_AREA;
+        dataOffset = 0;
+        prevOffset = 0;
+        dataPos = 0;
+        isPrev = false;
+        isLastData = false;
+        memset(&dataRec, 0, sizeof(dataRec));
         while ((offset < bound) && (pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)))
         {
             if ((SSF_FSR_PORT_READ(vol->ctx, SSF_FSR_SECTOR_OFFSET(j) + pos, buf,
@@ -730,14 +747,29 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
                 (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) break;
             size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
             if ((size > (bound - offset)) || (size > (SSF_FSR_SECTOR_SIZE - pos))) break;
-            if (rec.type == SSF_FSR_REC_TYPE_DATA)
+            isLastData = (rec.type == SSF_FSR_REC_TYPE_DATA);
+            if (isLastData)
             {
-                vol->lastOffset = offset;
+                isPrev = isFound;
+                prevOffset = dataOffset;
+                dataOffset = offset;
+                dataPos = pos;
+                memcpy(&dataRec, &rec, sizeof(dataRec));
                 isFound = true;
             }
             offset += size;
             pos += size;
         }
+
+        /* The last record reached, if it is the newest data record, may be torn */
+        if (isLastData &&
+            (_SSFFSRIsRecordGood(vol, j, hdr.sequence, hdr.nonce, hdr.sectorStart, dataPos,
+                                 &dataRec, NULL) == false))
+        {
+            isFound = isPrev;
+            dataOffset = prevOffset;
+        }
+        if (isFound) vol->lastOffset = dataOffset;
         bound = hdr.sectorStart;
         expect = _SSFFSRPrevSequence(hdr.sequence, (hdr.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0);
     }

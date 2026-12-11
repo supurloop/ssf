@@ -119,9 +119,18 @@ static void _SSFX25519FeMulSmall(SSFFE25519_t *rOut, const SSFFE25519_t *a, uint
         carry >>= 32;
     }
 
-    /* Fold carry back: carry * 38 mod p. Unconditional -- carry == 0 leaves rOut unchanged. */
+    /* Fold carry back: carry * 38 mod p (2^256 = 38 mod p). Unconditional -- carry == 0         */
+    /* leaves rOut unchanged. The fold can carry out once more; that carry is folded again.      */
+    /* The second fold cannot carry: after a carry-out the low part is below 38 * carry < 2^23.  */
     {
         uint64_t c2 = SSF_CT_MUL32(carry, 38u);
+        for (i = 0; i < 8u; i++)
+        {
+            c2 += (uint64_t)rOut->v[i];
+            rOut->v[i] = (uint32_t)c2;
+            c2 >>= 32;
+        }
+        c2 = SSF_CT_MUL32(c2, 38u);
         for (i = 0; i < 8u; i++)
         {
             c2 += (uint64_t)rOut->v[i];

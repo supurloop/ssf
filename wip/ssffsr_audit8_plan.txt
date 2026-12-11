@@ -6,7 +6,7 @@ Rules   : One step at a time, test first; spot check with ssffsr-p1 (PU 1) and t
           scratch build (the ssffsr objects recompiled with the main build's ssffsr flags,
           as in the audit). Main build and full suites only when asked. Step numbers never
           change; done steps are marked in place. Decisions are asked one at a time.
-Status  : N00 + N01 (COMMIT); all steps done.
+Status  : N00 + N01 (433d587); all steps done.
 
 Decisions
 ---------

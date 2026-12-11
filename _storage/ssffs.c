@@ -61,8 +61,9 @@
 #if SSF_FS_MAX_EXTENTS > 32u
 #error SSF_FS_MAX_EXTENTS (derived from the options) must be at most 32.
 #endif
-#if (SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE) > 65535u
-#error SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE must fit the 16-bit stored length.
+
+#if (SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE) > SSF_FS_VER_LENGTH_MAX
+#error SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE must fit the 24-bit RAM index length.
 #endif
 
 /* One planned extent of a write: sector and stored bytes */
@@ -173,6 +174,27 @@ static uint16_t _SSFFSGetU16(const uint8_t *p)
 static uint64_t _SSFFSGetU64(const uint8_t *p)
 {
     return (uint64_t)SSF_GETU32LE(p) | ((uint64_t)SSF_GETU32LE(&p[4]) << 32);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets the stored byte count of ver, keeping its extent count.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSVerSetLength(SSFFSVersion_t *ver, uint32_t length)
+{
+    SSF_REQUIRE(ver != NULL);
+    SSF_REQUIRE(length <= SSF_FS_VER_LENGTH_MAX);
+
+    ver->lenCount = (ver->lenCount & ~SSF_FS_VER_LENGTH_MAX) | length;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets the extent count of ver, keeping its stored byte count.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSVerSetExtCount(SSFFSVersion_t *ver, uint8_t extCount)
+{
+    SSF_REQUIRE(ver != NULL);
+
+    ver->lenCount = (ver->lenCount & SSF_FS_VER_LENGTH_MAX) | ((uint32_t)extCount << 24);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -905,7 +927,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the candidate version is complete (D77): every extent present, whole-file     */
-/* CRC good, length in range; sets ver->length. A one-extent version's file CRC is its extent    */
+/* CRC good, length in range; sets its length. A one-extent version 's file CRC is its extent    */
 /* CRC, already checked over the data (D111), so its data is not read again.                     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
@@ -920,12 +942,12 @@ static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
     SSF_REQUIRE((ver != NULL) && (scr != NULL));
 
     if (scr->isBad) return false;
-    if (scr->mask != (uint32_t)((1ull << ver->extCount) - 1u)) return false;
-    for (e = 0; e < ver->extCount; e++)
+    if (scr->mask != (uint32_t)((1ull << SSF_FS_VER_EXT_COUNT(ver)) - 1u)) return false;
+    for (e = 0; e < SSF_FS_VER_EXT_COUNT(ver); e++)
     {
         if (_SSFFSReadSlot(vol, ver->ext[e].sector, ver->ext[e].slot, &slot) == false)
         { return false; }
-        if (ver->extCount == 1u) crc = slot.extCRC;
+        if (SSF_FS_VER_EXT_COUNT(ver) == 1u) crc = slot.extCRC;
         else if (_SSFFSCRCData(vol, ver->ext[e].sector, slot.offset, slot.length, &crc) == false)
         { return false; }
         length += slot.length;
@@ -933,7 +955,7 @@ static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
     if (crc != scr->fileCRC) return false;
     if (length > (SSF_FS_MAX_FILE_SIZE + (vol->encrypted ? SSF_FS_TAG_SIZE : 0u))) return false;
     if (vol->encrypted && (length < SSF_FS_TAG_SIZE)) return false;
-    ver->length = (uint16_t)length;
+    _SSFFSVerSetLength(ver, length);
     return true;
 }
 
@@ -1030,14 +1052,14 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
             {
                 memset(ver, 0, sizeof(SSFFSVersion_t));
                 ver->sequence = slot.sequence;
-                ver->extCount = slot.extCount;
+                _SSFFSVerSetExtCount(ver, slot.extCount);
                 sc->fileCRC = slot.fileCRC;
                 sc->mask = 0;
                 sc->isBad = (slot.extCount > SSF_FS_MAX_EXTENTS);
                 sc->hasCandidate = true;
             }
             else if (slot.sequence < ver->sequence) continue;
-            if ((slot.extCount != ver->extCount) || (slot.fileCRC != sc->fileCRC))
+            if ((slot.extCount != SSF_FS_VER_EXT_COUNT(ver)) || (slot.fileCRC != sc->fileCRC))
             { sc->isBad = true; }
         }
 
@@ -1054,7 +1076,8 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
             { continue; }
             /* The candidate pass's rule again: a slot it could not read was never checked, and */
             /* extIndex < extCount <= SSF_FS_MAX_EXTENTS only holds for one that passes (S03)  */
-            if ((slot.extCount != ver->extCount) || (slot.fileCRC != sc->fileCRC)) continue;
+            if ((slot.extCount != SSF_FS_VER_EXT_COUNT(ver)) || (slot.fileCRC != sc->fileCRC))
+            { continue; }
 
             /* Any copy whose extent CRC passes (duplicates from relocation, D27); of two, the */
             /* relocation source (D105)                                                         */
@@ -1203,7 +1226,7 @@ static void _SSFFSAdjustLive(SSFFSVol_t *vol, const SSFFSVersion_t *ver, bool is
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(ver != NULL);
 
-    for (x = 0; x < ver->extCount; x++)
+    for (x = 0; x < SSF_FS_VER_EXT_COUNT(ver); x++)
     {
         sec = &vol->sector[ver->ext[x].sector];
         bytes = SSF_FS_SLOT_REGION;
@@ -1919,7 +1942,7 @@ static bool _SSFFSReadStored(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, u
 
     SSF_REQUIRE((vol != NULL) && (ver != NULL) && (dataOut != NULL));
 
-    for (x = 0; (x < ver->extCount) && (n > 0); x++)
+    for (x = 0; (x < SSF_FS_VER_EXT_COUNT(ver)) && (n > 0); x++)
     {
         if (_SSFFSReadSlot(vol, ver->ext[x].sector, ver->ext[x].slot, &slot) == false)
         { return false; }
@@ -1967,13 +1990,14 @@ static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameS
     SSF_REQUIRE((nameStr != NULL) && (ver != NULL) && (bufOut != NULL));
 
     if (vol->encrypted) skip = SSF_FS_TAG_SIZE;
-    SSF_REQUIRE(ver->length >= skip);
-    for (x = 0; (x < ver->extCount) && isOK; x++)
+    SSF_REQUIRE(SSF_FS_VER_LENGTH(ver) >= skip);
+    for (x = 0; (x < SSF_FS_VER_EXT_COUNT(ver)) && isOK; x++)
     {
         if ((_SSFFSReadSlot(vol, ver->ext[x].sector, ver->ext[x].slot, &slot) == false) ||
             (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) || (strcmp(slot.name, nameStr) != 0) ||
             (slot.sequence != ver->sequence) || (slot.extIndex != x) ||
-            (slot.extCount != ver->extCount) || ((at + slot.length) > ver->length))
+            (slot.extCount != SSF_FS_VER_EXT_COUNT(ver)) ||
+            ((at + slot.length) > SSF_FS_VER_LENGTH(ver)))
         {
             isOK = false;
             break;
@@ -2000,9 +2024,9 @@ static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameS
         expect = slot.fileCRC;
         at += slot.length;
     }
-    if ((isOK == false) || (at != ver->length) || (fileCRC != expect))
+    if ((isOK == false) || (at != SSF_FS_VER_LENGTH(ver)) || (fileCRC != expect))
     {
-        _SSFFSWipe(bufOut, ver->length - skip);
+        _SSFFSWipe(bufOut, SSF_FS_VER_LENGTH(ver) - skip);
         return SSF_FS_OUTCOME_CORRUPT;
     }
 
@@ -2011,10 +2035,11 @@ static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameS
     {
         ad.data = (const uint8_t *)nameStr;
         ad.dataLen = strlen(nameStr);
-        if (SSFAESSIVDecrypt(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, bufOut, ver->length - skip,
-                             tag, bufOut, ver->length - skip) == false)
+        if (SSFAESSIVDecrypt(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, bufOut,
+                             SSF_FS_VER_LENGTH(ver) - skip, tag, bufOut,
+                             SSF_FS_VER_LENGTH(ver) - skip) == false)
         {
-            _SSFFSWipe(bufOut, ver->length - skip);
+            _SSFFSWipe(bufOut, SSF_FS_VER_LENGTH(ver) - skip);
             return SSF_FS_OUTCOME_AUTH_FAIL;
         }
     }
@@ -2047,7 +2072,7 @@ static bool _SSFFSIsSame(const SSFFSVol_t *vol, const SSFFSEntry_t *ent, const u
     if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) return false;
     if (ent->flags & SSF_FS_ENTRY_OLDER_VERSION) return false;
     if (tagOpt != NULL) storedLen += SSF_FS_TAG_SIZE;
-    if (ent->current.length != storedLen) return false;
+    if (SSF_FS_VER_LENGTH(&ent->current) != storedLen) return false;
     if (tagOpt != NULL)
     {
         if (_SSFFSReadStored(vol, &ent->current, 0, work, SSF_FS_TAG_SIZE) == false) return false;
@@ -2061,7 +2086,7 @@ static bool _SSFFSIsSame(const SSFFSVol_t *vol, const SSFFSEntry_t *ent, const u
     }
 
     _SSFFSSrcBegin(&src, vol, data, tagOpt);
-    for (x = 0; (x < ent->current.extCount) && isSame; x++)
+    for (x = 0; (x < SSF_FS_VER_EXT_COUNT(&ent->current)) && isSame; x++)
     {
         if (_SSFFSReadSlot(vol, ent->current.ext[x].sector, ent->current.ext[x].slot, &slot) ==
             false) { isSame = false; break; }
@@ -2274,7 +2299,7 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
             ent = &vol->entry[e];
             if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
             {
-                for (x = 0; x < ent->current.extCount; x++)
+                for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->current); x++)
                 {
                     if (ent->current.ext[x].sector != v) continue;
                     result = _SSFFSCopyRecord(vol, v, ent->current.ext[x].slot, step.dest,
@@ -2304,7 +2329,7 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
             /* A previous version held here is dropped (D87) */
             if (ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS)
             {
-                for (x = 0; x < ent->previous.extCount; x++)
+                for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->previous); x++)
                 {
                     if (ent->previous.ext[x].sector != v) continue;
                     ent->flags &= (uint8_t)~SSF_FS_ENTRY_HAS_PREVIOUS;
@@ -2652,17 +2677,17 @@ static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bu
     skip = vol->encrypted ? SSF_FS_TAG_SIZE : 0u;
     for (attempt = 0; ; attempt++)
     {
-        if ((ent->current.length - skip) > bufSize)
+        if ((SSF_FS_VER_LENGTH(&ent->current) - skip) > bufSize)
         {
             /* Nothing copied; the caller can size its buffer (D46) */
-            *readLenOut = ent->current.length - skip;
+            *readLenOut = SSF_FS_VER_LENGTH(&ent->current) - skip;
             _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_BUF_TOO_SMALL);
             return false;
         }
         result = _SSFFSReadVersion(vol, ent->name, &ent->current, bufOut);
         if (result == SSF_FS_OUTCOME_OK)
         {
-            *readLenOut = ent->current.length - skip;
+            *readLenOut = SSF_FS_VER_LENGTH(&ent->current) - skip;
             _SSFFSSetOutcome(outcomeOutOpt, (ent->flags & SSF_FS_ENTRY_OLDER_VERSION) ?
                              SSF_FS_OUTCOME_OLDER_VERSION : SSF_FS_OUTCOME_OK);
             return true;
@@ -2818,8 +2843,8 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     slot.extCount = n;
     slot.fileCRC = fileCRC;
     ver.sequence = slot.sequence;
-    ver.length = (uint16_t)storedLen;
-    ver.extCount = n;
+    _SSFFSVerSetLength(&ver, storedLen);
+    _SSFFSVerSetExtCount(&ver, n);
     _SSFFSSrcBegin(&src, vol, data, tagOpt);
     for (x = 0; x < n; x++)
     {
@@ -2895,7 +2920,8 @@ static bool _SSFFSSizeBody(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen
         _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_NOT_FOUND);
         return false;
     }
-    *fileLenOut = (size_t)vol->entry[f].current.length - (vol->encrypted ? SSF_FS_TAG_SIZE : 0u);
+    *fileLenOut = (size_t)SSF_FS_VER_LENGTH(&vol->entry[f].current) -
+                  (vol->encrypted ? SSF_FS_TAG_SIZE : 0u);
     _SSFFSSetOutcome(outcomeOutOpt, (vol->entry[f].flags & SSF_FS_ENTRY_OLDER_VERSION) ?
                      SSF_FS_OUTCOME_OLDER_VERSION : SSF_FS_OUTCOME_OK);
     return true;
@@ -3033,7 +3059,7 @@ static bool _SSFFSListNextBody(SSFFSVol_t *vol, char *nameStrInOut, size_t *file
     memcpy(nameStrInOut, vol->entry[next].name, SSF_FS_NAME_MAX_LEN + 1u);
     if (fileLenOutOpt != NULL)
     {
-        *fileLenOutOpt = (size_t)vol->entry[next].current.length -
+        *fileLenOutOpt = (size_t)SSF_FS_VER_LENGTH(&vol->entry[next].current) -
                       (vol->encrypted ? SSF_FS_TAG_SIZE : 0u);
     }
     _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
@@ -3204,8 +3230,9 @@ static bool _SSFFSCheckVersion(const SSFFSVol_t *vol, const char *nameStr,
     uint32_t total = 0;
     uint8_t x;
 
-    if ((ver->extCount == 0) || (ver->extCount > SSF_FS_MAX_EXTENTS)) return false;
-    for (x = 0; x < ver->extCount; x++)
+    if ((SSF_FS_VER_EXT_COUNT(ver) == 0) || (SSF_FS_VER_EXT_COUNT(ver) > SSF_FS_MAX_EXTENTS))
+    { return false; }
+    for (x = 0; x < SSF_FS_VER_EXT_COUNT(ver); x++)
     {
         if (ver->ext[x].sector >= vol->sectorCount) return false;
         if (vol->sector[ver->ext[x].sector].state != SSF_FS_SECTOR_DATA) return false;
@@ -3213,11 +3240,11 @@ static bool _SSFFSCheckVersion(const SSFFSVol_t *vol, const char *nameStr,
         if (_SSFFSReadSlot(vol, ver->ext[x].sector, ver->ext[x].slot, &slot) == false)
         { return false; }
         if ((strcmp(slot.name, nameStr) != 0) || (slot.sequence != ver->sequence) ||
-            (slot.extIndex != x) || (slot.extCount != ver->extCount) ||
+            (slot.extIndex != x) || (slot.extCount != SSF_FS_VER_EXT_COUNT(ver)) ||
             (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE)) return false;
         total += slot.length;
     }
-    return (total == ver->length);
+    return (total == SSF_FS_VER_LENGTH(ver));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3307,7 +3334,7 @@ bool _SSFFSCheckForTest(SSFFSVol_t *vol)
         if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
         {
             if (_SSFFSCheckVersion(vol, ent->name, &ent->current) == false) return false;
-            for (x = 0; x < ent->current.extCount; x++)
+            for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->current); x++)
             {
                 SSF_ASSERT(_SSFFSReadSlot(vol, ent->current.ext[x].sector,
                                           ent->current.ext[x].slot, &slot));

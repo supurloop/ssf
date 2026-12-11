@@ -1107,7 +1107,7 @@ static void _SSFFSUTMountBasic(void)
     _SSFFSUTCheckSize(&vol, "z", 0, SSF_FS_OUTCOME_OK);
     _SSFFSUTCheckSize(&vol, "Az09._-Az09._-z", 5, SSF_FS_OUTCOME_OK);
     _SSFFSUTCheckAbsent(&vol, "c");
-    SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->current.extCount == 3);
+    SSF_ASSERT(SSF_FS_VER_EXT_COUNT(&_SSFFSUTEntry(&vol, "a")->current) == 3);
     SSF_ASSERT((vol.nextSequence == 5) && (vol.activeSector == 1));
 
     /* ListNext: byte order, cursor need not exist, length optional, end NOT_FOUND */
@@ -1155,7 +1155,7 @@ static void _SSFFSUTMountVersions(void)
     _SSFFSUTCheckSize(&vol, "f", 20, SSF_FS_OUTCOME_OK);
     ent = _SSFFSUTEntry(&vol, "f");
     SSF_ASSERT((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) && (ent->previous.sequence == 1));
-    SSF_ASSERT(ent->previous.length == 10);
+    SSF_ASSERT(SSF_FS_VER_LENGTH(&ent->previous) == 10);
     SSFFSStat(&vol, &stat);
     SSF_ASSERT(stat.reclaimableBytes == (SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU(10u) +
                                       _SSFFSUTDeadGaps(&vol)));
@@ -1867,7 +1867,8 @@ static void _SSFFSUTMountExtentBounds(void)
         if (_SSFFSUTEntry(vol, SSF_FS_UT_LAST_NAME) != NULL)
         {
             kept++;
-            SSF_ASSERT(_SSFFSUTEntry(vol, SSF_FS_UT_LAST_NAME)->current.extCount == 1u);
+            SSF_ASSERT(SSF_FS_VER_EXT_COUNT(&_SSFFSUTEntry(vol, SSF_FS_UT_LAST_NAME)->current) ==
+                       1u);
             _SSFFSUTCheckRead(vol, SSF_FS_UT_LAST_NAME, 100, 0xa0u, SSF_FS_OUTCOME_OK);
         }
         for (f = 0; f < (SSF_FS_MAX_FILES - 1u); f++)
@@ -1981,7 +1982,7 @@ static void _SSFFSUTWriteRead(void)
         SSF_ASSERT(_SSFFSUTWrite(&vol, name, sizes[k], k, SSF_FS_OUTCOME_OK));
         _SSFFSUTCheckRead(&vol, name, sizes[k], k, SSF_FS_OUTCOME_OK);
     }
-    SSF_ASSERT(_SSFFSUTEntry(&vol, "s06")->current.extCount >= 4u);
+    SSF_ASSERT(SSF_FS_VER_EXT_COUNT(&_SSFFSUTEntry(&vol, "s06")->current) >= 4u);
 
     /* The data tail is padded with 0x00 to the program unit */
     at = _SSFFSUTDataAt(&vol, "s01");
@@ -2001,14 +2002,16 @@ static void _SSFFSUTWriteRead(void)
     SSF_ASSERT(_SSFFSUTWrite(&vol, "f", 200, 2, SSF_FS_OUTCOME_OK));
     _SSFFSUTCheckRead(&vol, "f", 200, 2, SSF_FS_OUTCOME_OK);
     ent = _SSFFSUTEntry(&vol, "f");
-    SSF_ASSERT((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) && (ent->previous.length == 100));
+    SSF_ASSERT((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) &&
+               (SSF_FS_VER_LENGTH(&ent->previous) == 100));
     SSFFSStat(&vol, &stat);
     SSF_ASSERT(stat.reclaimableBytes == (SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU(100u) +
                                       _SSFFSUTDeadGaps(&vol)));
     _SSFFSUTRemount(&vol);
     _SSFFSUTCheckRead(&vol, "f", 200, 2, SSF_FS_OUTCOME_OK);
     ent = _SSFFSUTEntry(&vol, "f");
-    SSF_ASSERT((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) && (ent->previous.length == 100));
+    SSF_ASSERT((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) &&
+               (SSF_FS_VER_LENGTH(&ent->previous) == 100));
     SSFFSUnmount(&vol);
 
     /* A final extent goes in a small active gap (D83); a larger one opens a new sector */
@@ -2484,7 +2487,7 @@ static void _SSFFSUTReclaimStep(void)
     {
         ent = _SSFFSUTEntry(&vol, mixNames[k]);
         SSF_ASSERT(ent->current.sequence == seq[k]);
-        for (i = 0; i < ent->current.extCount; i++)
+        for (i = 0; i < SSF_FS_VER_EXT_COUNT(&ent->current); i++)
         { SSF_ASSERT(ent->current.ext[i].sector != victim); }
     }
     if (prevSector == victim)
@@ -2710,7 +2713,7 @@ static void _SSFFSUTReclaimFaults(void)
     {
         ent = &vol.entry[e];
         if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) continue;
-        for (x = 0; x < ent->current.extCount; x++)
+        for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->current); x++)
         {
             if (ent->current.ext[x].sector != victim) continue;
             SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(victim, ent->current.ext[x].slot),
@@ -3044,6 +3047,59 @@ static void _SSFFSUTEmptyAtTop(void)
     SSFFSUnmount(&vol);
     _ssfFSUTKeyOpt = keyOpt;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the packed RAM version: no larger than a 16-bit length layout, and the length and  */
+/* extent count share one word.                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTVersionPack(void)
+{
+    SSFFSVersion_t ver;
+
+    SSF_ASSERT(sizeof(SSFFSVersion_t) <= ((12u + (4u * SSF_FS_MAX_EXTENTS) + 7u) & ~7u));
+    memset(&ver, 0, sizeof(ver));
+    ver.lenCount = 0xfe123456ul;
+    SSF_ASSERT((SSF_FS_VER_LENGTH(&ver) == 0x123456ul) && (SSF_FS_VER_EXT_COUNT(&ver) == 0xfeu));
+    SSF_ASSERT(SSF_FS_VER_LENGTH_MAX >= (SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes, reads and remounts a file of SSF_FS_MAX_FILE_SIZE bytes, plain and encrypted; its     */
+/* stored length may pass 65535 (64 KB sectors).                                                 */
+/* --------------------------------------------------------------------------------------------- */
+#if (SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE) <= ((SSF_FS_UT_SECTORS - 2u) * SSF_FS_EXTENT_MAX_LEN)
+#define SSF_FS_UT_MAX_FILE_FITS (1u)
+static void _SSFFSUTMaxFile(void)
+{
+    static const uint8_t *const keys[] =
+    {
+        NULL,
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        _ssfFSUTKey,
+#endif
+    };
+    SSFFSVol_t vol;
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    size_t k;
+
+    for (k = 0; k < (sizeof(keys) / sizeof(keys[0])); k++)
+    {
+        _ssfFSUTKeyOpt = keys[k];
+        _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "max", SSF_FS_MAX_FILE_SIZE, 3, SSF_FS_OUTCOME_OK));
+        _SSFFSUTCheckRead(&vol, "max", SSF_FS_MAX_FILE_SIZE, 3, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckSize(&vol, "max", SSF_FS_MAX_FILE_SIZE, SSF_FS_OUTCOME_OK);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "max", SSF_FS_MAX_FILE_SIZE, 3, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckSize(&vol, "max", SSF_FS_MAX_FILE_SIZE, SSF_FS_OUTCOME_OK);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "max", SSF_FS_MAX_FILE_SIZE, 3, SSF_FS_OUTCOME_UNCHANGED));
+        SSFFSUnmount(&vol);
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+}
+#else
+#define SSF_FS_UT_MAX_FILE_FITS (0u)
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the copy generation of the slot at loc (D105).                                        */
@@ -4082,7 +4138,7 @@ static void _SSFFSUTRestamp(const SSFFSVol_t *vol, const char *nameStr)
     uint8_t x;
 
     SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT));
-    for (x = 0; x < ent->current.extCount; x++)
+    for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->current); x++)
     {
         ptr = _SSFFSUTSlotPtr(ent->current.ext[x].sector, ent->current.ext[x].slot);
         SSF_ASSERT(_SSFFSSlotDecodeForTest(ptr, SSF_FS_SLOT_SIZE, &slot));
@@ -4090,7 +4146,7 @@ static void _SSFFSUTRestamp(const SSFFSVol_t *vol, const char *nameStr)
                             slot.offset];
         fileCRC = SSFCRC32(data, slot.length, fileCRC);
     }
-    for (x = 0; x < ent->current.extCount; x++)
+    for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->current); x++)
     {
         ptr = _SSFFSUTSlotPtr(ent->current.ext[x].sector, ent->current.ext[x].slot);
         SSF_ASSERT(_SSFFSSlotDecodeForTest(ptr, SSF_FS_SLOT_SIZE, &slot));
@@ -4194,7 +4250,8 @@ static void _SSFFSUTEncrypt(void)
         SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
         _SSFFSUTCheckRead(&vol, name, lens[k], k, SSF_FS_OUTCOME_OK);
         SSF_ASSERT(SSFFSSize(&vol, name, &len, &outcome) && (len == lens[k]));
-        SSF_ASSERT(_SSFFSUTEntry(&vol, name)->current.length == (lens[k] + SSF_FS_TAG_SIZE));
+        SSF_ASSERT(SSF_FS_VER_LENGTH(&_SSFFSUTEntry(&vol, name)->current) ==
+                   (lens[k] + SSF_FS_TAG_SIZE));
         at = _SSFFSUTDataAt(&vol, name);
         if (k == 2u)
         {
@@ -4971,7 +5028,8 @@ static void _SSFFSUTEndColdSectors(const SSFFSVol_t *vol, uint8_t coldFiles, boo
         _SSFFSUTName(name, 'c', f);
         ent = _SSFFSUTEntry(vol, name);
         SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT));
-        for (x = 0; x < ent->current.extCount; x++) sec[ent->current.ext[x].sector] = true;
+        for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->current); x++)
+        { sec[ent->current.ext[x].sector] = true; }
     }
 }
 
@@ -4988,7 +5046,7 @@ static uint32_t _SSFFSUTEndFileBytes(const SSFFSVol_t *vol, const char *nameStr)
     uint8_t x;
 
     SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT));
-    for (x = 0; x < ent->current.extCount; x++)
+    for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->current); x++)
     {
         SSF_ASSERT(SSFFSSimRead(&_ssfFSUTEndSim,
                                 ((uint32_t)ent->current.ext[x].sector * SSF_FS_SECTOR_SIZE) +
@@ -5966,7 +6024,11 @@ void SSFFSUnitTest(void)
     _SSFFSUTThreads();
 #endif
 #endif /* SSF_FS_UT_STD */
+    _SSFFSUTVersionPack();
     _SSFFSUTEmptyAtTop();
+#if SSF_FS_UT_MAX_FILE_FITS == 1
+    _SSFFSUTMaxFile();
+#endif
     _SSFFSUTModel();
 #if SSF_FS_UT_SECTORS_12
     _SSFFSUTFileDBC();

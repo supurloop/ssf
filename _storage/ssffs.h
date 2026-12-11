@@ -164,14 +164,19 @@ typedef struct
     uint16_t slot;
 } SSFFSLoc_t;
 
-/* One complete file version in the RAM index (D48) */
+/* One complete file version in the RAM index (D48); lenCount packs the stored bytes (SIV tag */
+/* included when encrypted, bits 0..23) and the extent count (bits 24..31), so a version is no  */
+/* larger than with a 16-bit length; read them with SSF_FS_VER_LENGTH and SSF_FS_VER_EXT_COUNT */
 typedef struct
 {
     uint64_t sequence;
-    uint16_t length;                   /* Stored bytes, SIV tag included when encrypted */
-    uint8_t extCount;
+    uint32_t lenCount;
     SSFFSLoc_t ext[SSF_FS_MAX_EXTENTS];
 } SSFFSVersion_t;
+
+#define SSF_FS_VER_LENGTH_MAX (0x00ffffffu)
+#define SSF_FS_VER_LENGTH(ver) ((uint32_t)((ver)->lenCount & SSF_FS_VER_LENGTH_MAX))
+#define SSF_FS_VER_EXT_COUNT(ver) ((uint8_t)((ver)->lenCount >> 24))
 
 /* RAM index entry: a live file and/or a tombstone still needed (D79); 64-bit fields first so */
 /* alignment adds no padding                                                                  */

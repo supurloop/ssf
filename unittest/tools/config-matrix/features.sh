@@ -152,6 +152,7 @@
 #                default file size and extent do not fit 512-byte sectors)
 #   fssec32k     SSF_FS_SECTOR_SIZE 32768
 #   fssec64k     SSF_FS_SECTOR_SIZE 65536, the largest
+#   fsfsize100k  SSF_FS_MAX_FILE_SIZE 100000 in 64 KB sectors (stored length past 16 bits)
 #   fsmaxsec2    SSF_FS_MAX_SECTORS 2, the smallest
 #   fsfiles1     SSF_FS_MAX_FILES 1
 #   fsfsize1     SSF_FS_MAX_FILE_SIZE 1
@@ -286,6 +287,7 @@ fsenc0|SSF_FS_ENABLE_ENCRYPTION=0
 fssec512|SSF_FS_SECTOR_SIZE=512 SSF_FS_MAX_FILE_SIZE=1536 SSF_FS_MIN_EXTENT=32
 fssec32k|SSF_FS_SECTOR_SIZE=32768
 fssec64k|SSF_FS_SECTOR_SIZE=65536
+fsfsize100k|SSF_FS_SECTOR_SIZE=65536 SSF_FS_MAX_FILE_SIZE=100000 SSF_FS_MIN_EXTENT=1024
 fsmaxsec2|SSF_FS_MAX_SECTORS=2
 fsfiles1|SSF_FS_MAX_FILES=1
 fsfsize1|SSF_FS_MAX_FILE_SIZE=1

@@ -1454,6 +1454,7 @@ CMS-02  Low  security (API hazard, documented)  [experiment]
           The no-attributes branch does compare, and StreamBegin refuses attached content.
   Fix:    when eContent is attached and a digest is supplied, return false or digest the
           eContent and require equality.
+  Done:   fae4272. Per L6: VerifyDigest refuses attached content.
 
 CMS-03  Low  correctness (robustness)  [experiment]
   Where:  _crypto/ssfcms.c:829-841 (_SSFCMSFindSignerCert)
@@ -1461,12 +1462,14 @@ CMS-03  Low  correctness (robustness)  [experiment]
           chain fails no further candidate is tried. Two certificates sharing a key and SKID
           with the untrusted one first: rejected. OpenSSL behaves the same.
   Fix:    continue the search, or document.
+  Done:   fae4272. Search continues after a candidate's chain fails.
 
 CMS-04  Low  correctness (RFC 5652 5.1 strictness)  [experiment]
   Where:  _crypto/ssfcms.c:707-715
   What:   SignedData.version is only checked to be 1 or 3, not against the content. The
           field is unsigned; no security impact. The docs' "A mismatch fails the parse" can
           be read as claiming the check.
+  Done:   fae4272.
 
 CMS-05  Low  correctness (strictness inside signedAttrs)  [experiment]
   Where:  _crypto/ssfcms.c:472-474, 511
@@ -1476,6 +1479,7 @@ CMS-05  Low  correctness (strictness inside signedAttrs)  [experiment]
           are signed, so only the legitimate signer can produce these.
   Fix:    require the Attribute to be empty after the SET; skip-walk unknown value sets;
           reject empty OIDs.
+  Done:   fae4272. Empty OIDs via ASN-01 (64c7d4b).
 
 CMS-06  Info  correctness (RFC 6211)
   ssfcms.c:437-451: a CMSAlgorithmProtection carrying both [1] and [2] is accepted; RFC 6211

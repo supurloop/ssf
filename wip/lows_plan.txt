@@ -175,3 +175,15 @@ B7  Done: f053561.
     64-bit host; 32/64-bit behaviour unchanged.
     Drivers TLS, TLSC, AWSProv native; TLS, TLSC ASan. features tlscpq0, tlscmldsa0,
     tlschsmsg, embmin OK in a clean worktree.
+B8  Done: fae4272.
+    CMS-02: refused at the VerifyDigest entry (both signedAttrs branches); twelve existing
+    expectations flipped, including one that pinned the hazard itself. Wrong-algorithm and
+    flipped-digest checks moved onto detached ML-DSA / SLH-DSA messages; a detached
+    two-signer case keeps VerifyDigest's own signer loop covered.
+    CMS-03: retries on chain failure only; a candidate that chains but whose key does not
+    verify the signature is not followed by others (no such case was found).
+    CMS-04: includes the v1AttrCert [1] rule; RED checked by disabling it.
+    CMS-05: no CMS-level empty-OID test (the ASN.1 encoder cannot write one and a hand
+    splice fails other rules first); covered by the ASN-01 tests.
+    Drivers CMS native and ASan. features embmin, lmsoff, slhdsaoff, mldsaoff, mldsaall,
+    sha3off OK in a clean worktree.

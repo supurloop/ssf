@@ -1,0 +1,40 @@
+SSFFSR: SECURITY AND CORRECTNESS AUDIT (NINTH)
+===============================================================================
+Audit date : 2026-12-11
+Scope      : _storage/ssffsr.c / .h, docs/_storage/ssffsr.md and the ssffsr unit test at
+             37bdad6 (branch mqtt). The library is unchanged since the sixth audit
+             (a607abe); the code review of audits 6 and 7 stands. This pass covers what no
+             earlier pass ran: big-endian targets and strict-alignment layouts, the docs'
+             struct sizes, and the probes against the final code.
+Threat     : As the first eight audits.
+Method     : The cross-test container (podman, label=disable): run.sh --ssffsr on mips
+             (MIPS32 big-endian) and m68k (big-endian, 2-byte alignment of 32-bit fields),
+             each at PU 16 / 4 KB and PU 1 / 64 KB. arm-none-eabi-gcc -mcpu=cortex-m4 for
+             sizeof(SSFFSRVol_t) and sizeof(SSFFSRReader_t), plain and encrypted. Probes
+             pA-pF, pH-pL rebuilt from unmodified sources and run. No file in the tree was
+             changed.
+Status     : No findings.
+
+Summary
+-------
+  Nothing new. The on-flash encoding is explicit little endian (byte-wise put/get helpers),
+  and the section 19.2 known-answer test checks the exact bytes of an encrypted record on
+  each target, so a big-endian or misaligned build that encoded differently would fail
+  there; it does not. Struct sizes match the docs. Every probe gives the expected result.
+
+  Id   Sev     Area             Short
+  I01  info    checked          Runs and checks with nothing found
+
+===============================================================================
+INFO
+===============================================================================
+
+I01. Looked at, nothing found
+    - Cross, big-endian: mips (MIPS32 BE) PASS at PU 16 / 4 KB and PU 1 / 64 KB; m68k PASS
+      at both. Earlier today: mipsel PASS at both; main build (PU 16 / 4 KB, full suite, 77
+      passed, mqttc broker round trips skipped for no network) PASS.
+    - Struct sizes on Cortex-M4 (one consumer): SSFFSRVol_t 152 B plain, 264 B encrypted;
+      SSFFSRReader_t 56 B, as ssffsr.md states.
+    - Probes: pA-pF, pH-pK as fixed by audits 1-6; pI (bufOut zeroed), pJ (no-answer DEVICE),
+      pK (no keystream reuse after a head rollback). pL still writes plaintext after a
+      keyless retry: by design, audit 7 R01 is the app's to avoid, now documented.

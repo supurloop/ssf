@@ -466,8 +466,11 @@ void SSFAESCCMUnitTest(void)
 
         /* Tamper with ciphertext */
         ct[0] ^= 0xFFu;
+        memset(dec, 0xEEu, sizeof(dec));
         SSF_ASSERT(SSFAESCCMDecrypt(ct, sizeof(ct), nonce, sizeof(nonce), NULL, 0,
                    key, sizeof(key), tag, sizeof(tag), dec, sizeof(dec)) == false);
+        /* Plaintext should be zeroed on failure */
+        SSF_ASSERT(dec[0] == 0 && dec[1] == 0 && dec[2] == 0 && dec[3] == 0);
     }
 
     /* ---- No AAD (plaintext only) ---- */
@@ -567,6 +570,194 @@ void SSFAESCCMUnitTest(void)
         SSF_ASSERT(SSFAESCCMDecrypt(ct, sizeof(ct), nonce, sizeof(nonce), NULL, 0,
                    key, sizeof(key), tag, sizeof(tag), dec, sizeof(dec)) == true);
         SSF_ASSERT(memcmp(dec, pt, sizeof(pt)) == 0);
+    }
+
+    /* AES-192 and AES-256 known answers (no OpenSSL needed); expected values from Python */
+    /* `cryptography` AESCCM used as a black-box oracle (SP 800-38C examples are AES-128 only) */
+    {
+        static const uint8_t pt[24] = {
+            0x20u, 0x21u, 0x22u, 0x23u, 0x24u, 0x25u, 0x26u, 0x27u,
+            0x28u, 0x29u, 0x2Au, 0x2Bu, 0x2Cu, 0x2Du, 0x2Eu, 0x2Fu,
+            0x30u, 0x31u, 0x32u, 0x33u, 0x34u, 0x35u, 0x36u, 0x37u
+        };
+        static const uint8_t aad[8] = {
+            0x00u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u
+        };
+        /* key = 40 41 ... 57, nonce = 10 11 ... 1A (11 bytes), tag 10 bytes */
+        static const uint8_t ct192[24] = {
+            0x22u, 0x4Fu, 0xC6u, 0xE6u, 0x3Du, 0xF4u, 0xE6u, 0x66u,
+            0xFEu, 0x85u, 0xEBu, 0xA9u, 0xACu, 0xF8u, 0x3Au, 0xF7u,
+            0x13u, 0x91u, 0xC7u, 0xDFu, 0xCAu, 0xA1u, 0x7Eu, 0x62u
+        };
+        static const uint8_t tag192[10] = {
+            0x26u, 0xD8u, 0xEBu, 0x95u, 0x44u, 0xF0u, 0x9Au, 0xA2u,
+            0xA1u, 0x4Bu
+        };
+        /* key = 40 41 ... 5F, nonce = 10 11 ... 1C (13 bytes), tag 16 bytes */
+        static const uint8_t ct256[24] = {
+            0x40u, 0x52u, 0x7Du, 0xBFu, 0x45u, 0x71u, 0x97u, 0xDCu,
+            0xF6u, 0xB4u, 0x7Bu, 0x20u, 0xE9u, 0x74u, 0xD1u, 0x74u,
+            0x1Cu, 0x6Au, 0xD6u, 0x94u, 0x8Fu, 0x9Fu, 0x0Eu, 0x50u
+        };
+        static const uint8_t tag256[16] = {
+            0xCEu, 0x2Eu, 0xD3u, 0xFBu, 0x16u, 0xE0u, 0xF5u, 0x04u,
+            0x51u, 0x25u, 0x9Du, 0x63u, 0xAAu, 0x7Au, 0x9Cu, 0xE7u
+        };
+        const uint8_t *wantCt[2] = { ct192, ct256 };
+        const uint8_t *wantTag[2] = { tag192, tag256 };
+        static const size_t keyLens[2] = { 24u, 32u };
+        static const size_t nonceLens[2] = { 11u, 13u };
+        static const size_t tagLens[2] = { 10u, 16u };
+        uint8_t key[32];
+        uint8_t nonce[13];
+        uint8_t ct[24];
+        uint8_t dec[24];
+        uint8_t tag[16];
+        uint8_t zero[24];
+        uint8_t k;
+        uint8_t c;
+
+        for (k = 0; k < (uint8_t)sizeof(key); k++) key[k] = (uint8_t)(0x40u + k);
+        for (k = 0; k < (uint8_t)sizeof(nonce); k++) nonce[k] = (uint8_t)(0x10u + k);
+        memset(zero, 0, sizeof(zero));
+
+        for (c = 0; c < 2u; c++)
+        {
+            /* Known answer, separate buffers */
+            SSFAESCCMEncrypt(pt, sizeof(pt), nonce, nonceLens[c], aad, sizeof(aad), key,
+                             keyLens[c], tag, tagLens[c], ct, sizeof(ct));
+            SSF_ASSERT(memcmp(ct, wantCt[c], sizeof(ct)) == 0);
+            SSF_ASSERT(memcmp(tag, wantTag[c], tagLens[c]) == 0);
+            SSF_ASSERT(SSFAESCCMDecrypt(wantCt[c], sizeof(ct), nonce, nonceLens[c], aad,
+                                        sizeof(aad), key, keyLens[c], wantTag[c], tagLens[c],
+                                        dec, sizeof(dec)) == true);
+            SSF_ASSERT(memcmp(dec, pt, sizeof(pt)) == 0);
+
+            /* In place (ct == pt): same ciphertext and tag, then decrypt in place */
+            memcpy(dec, pt, sizeof(dec));
+            memset(tag, 0, sizeof(tag));
+            SSFAESCCMEncrypt(dec, sizeof(dec), nonce, nonceLens[c], aad, sizeof(aad), key,
+                             keyLens[c], tag, tagLens[c], dec, sizeof(dec));
+            SSF_ASSERT(memcmp(dec, wantCt[c], sizeof(dec)) == 0);
+            SSF_ASSERT(memcmp(tag, wantTag[c], tagLens[c]) == 0);
+            SSF_ASSERT(SSFAESCCMDecrypt(dec, sizeof(dec), nonce, nonceLens[c], aad, sizeof(aad),
+                                        key, keyLens[c], tag, tagLens[c], dec,
+                                        sizeof(dec)) == true);
+            SSF_ASSERT(memcmp(dec, pt, sizeof(pt)) == 0);
+
+            /* In place with a tampered tag: false and the buffer is zeroed */
+            memcpy(dec, wantCt[c], sizeof(dec));
+            tag[tagLens[c] - 1u] ^= 0x01u;
+            SSF_ASSERT(SSFAESCCMDecrypt(dec, sizeof(dec), nonce, nonceLens[c], aad, sizeof(aad),
+                                        key, keyLens[c], tag, tagLens[c], dec,
+                                        sizeof(dec)) == false);
+            SSF_ASSERT(memcmp(dec, zero, sizeof(dec)) == 0);
+            tag[tagLens[c] - 1u] ^= 0x01u;
+
+            /* Tampered AAD and tampered nonce: false and pt is zeroed */
+            {
+                uint8_t badAad[8];
+                uint8_t badNonce[13];
+
+                memcpy(badAad, aad, sizeof(badAad));
+                badAad[7] ^= 0x01u;
+                memset(dec, 0xEEu, sizeof(dec));
+                SSF_ASSERT(SSFAESCCMDecrypt(wantCt[c], sizeof(ct), nonce, nonceLens[c], badAad,
+                                            sizeof(badAad), key, keyLens[c], wantTag[c],
+                                            tagLens[c], dec, sizeof(dec)) == false);
+                SSF_ASSERT(memcmp(dec, zero, sizeof(dec)) == 0);
+
+                memcpy(badNonce, nonce, sizeof(badNonce));
+                badNonce[0] ^= 0x01u;
+                memset(dec, 0xEEu, sizeof(dec));
+                SSF_ASSERT(SSFAESCCMDecrypt(wantCt[c], sizeof(ct), badNonce, nonceLens[c], aad,
+                                            sizeof(aad), key, keyLens[c], wantTag[c],
+                                            tagLens[c], dec, sizeof(dec)) == false);
+                SSF_ASSERT(memcmp(dec, zero, sizeof(dec)) == 0);
+            }
+        }
+    }
+
+    /* Contract: bad nonceLen, keyLen, tagLen, NULL pointers and short outputs trap. */
+    {
+        uint8_t cBuf[16] = { 0 };
+        uint8_t cNonce[14] = { 0 };
+        uint8_t cKey[32] = { 0 };
+        uint8_t cTag[18] = { 0 };
+
+        /* nonceLen outside 7..13 */
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 6u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 14u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 6u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 14u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        /* keyLen not 16, 24 or 32 */
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 0u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 15u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 20u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 33u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 0u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 15u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 20u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 33u, cTag, 8u,
+                                         cBuf, 16u));
+        /* tagLen odd, below 4 or above 16 */
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 2u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 5u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 15u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 18u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 2u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 5u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 15u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 18u,
+                                         cBuf, 16u));
+
+        /* NULL pointers with non-zero lengths, and NULL nonce/key/tag */
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(NULL, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, NULL, 12u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 4u, cKey, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, NULL, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, NULL, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         NULL, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMEncrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         cBuf, 15u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(NULL, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, NULL, 12u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 4u, cKey, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, NULL, 16u, cTag, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, NULL, 8u,
+                                         cBuf, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         NULL, 16u));
+        SSF_ASSERT_TEST(SSFAESCCMDecrypt(cBuf, 16u, cNonce, 12u, NULL, 0u, cKey, 16u, cTag, 8u,
+                                         cBuf, 15u));
     }
 
 #if SSF_AESCCM_OSSL_VERIFY == 1

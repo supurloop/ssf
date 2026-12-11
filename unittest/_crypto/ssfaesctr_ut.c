@@ -419,6 +419,25 @@ void SSFAESCTRUnitTest(void)
             SSFAESCTRCrypt(&ctx, pt, inc, L);
             SSFAESCTRDeInit(&ctx);
             SSF_ASSERT(memcmp(ref, inc, L) == 0);
+
+            /* Real two-part splits: Crypt(pt[0..s)) then Crypt(pt[s..L)) must equal one call. */
+            {
+                const size_t splits[] = { 0u, 1u, 15u, 16u, 17u, L / 2u, L - 1u, L };
+                size_t j;
+
+                for (j = 0; j < (sizeof(splits) / sizeof(splits[0])); j++)
+                {
+                    size_t sp = splits[j];
+
+                    if (sp > L) continue; /* split past the end (or L - 1u wrapped at L == 0) */
+                    memset(inc, 0, sizeof(inc));
+                    SSFAESCTRBegin(&ctx, key, sizeof(key), _nistIv);
+                    SSFAESCTRCrypt(&ctx, pt, inc, sp);
+                    SSFAESCTRCrypt(&ctx, &pt[sp], &inc[sp], L - sp);
+                    SSFAESCTRDeInit(&ctx);
+                    SSF_ASSERT(memcmp(ref, inc, L) == 0);
+                }
+            }
         }
     }
 
@@ -553,6 +572,52 @@ void SSFAESCTRUnitTest(void)
         SSFAESCTRCrypt(&ctx, pt, ct, sizeof(pt));
         for (i = 0; i < 16u; i++) SSF_ASSERT(ctx.counter[i] == 0u);
         SSFAESCTRDeInit(&ctx);
+    }
+
+    /* Keystream across the full 128-bit counter wrap: counter blocks ff..ff, 00..00, 00..01. */
+    {
+        /* Expected = AES-128-ECB(key 000102..0f) of those three counter blocks, first 40 bytes; */
+        /* computed with Python `cryptography` (ECB per block) as a black-box oracle.            */
+        static const uint8_t key[16] = {
+            0x00u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u,
+            0x08u, 0x09u, 0x0Au, 0x0Bu, 0x0Cu, 0x0Du, 0x0Eu, 0x0Fu
+        };
+        static const uint8_t iv[16] = {
+            0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
+            0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu
+        };
+        static const uint8_t want[40] = {
+            0x3Cu, 0x44u, 0x1Fu, 0x32u, 0xCEu, 0x07u, 0x82u, 0x23u,
+            0x64u, 0xD7u, 0xA2u, 0x99u, 0x0Eu, 0x50u, 0xBBu, 0x13u,
+            0xC6u, 0xA1u, 0x3Bu, 0x37u, 0x87u, 0x8Fu, 0x5Bu, 0x82u,
+            0x6Fu, 0x4Fu, 0x81u, 0x62u, 0xA1u, 0xC8u, 0xD8u, 0x79u,
+            0x73u, 0x46u, 0x13u, 0x95u, 0x95u, 0xC0u, 0xB4u, 0x1Eu
+        };
+        uint8_t zeros[40];
+        uint8_t ks[40];
+        uint8_t blk[16];
+        SSFAESCTRContext_t ctx = {0};
+
+        memset(zeros, 0, sizeof(zeros));
+
+        /* Cross-check the oracle bytes with two separate single-block AES encryptions. */
+        SSFAES128BlockEncrypt(iv, 16, blk, 16, key, sizeof(key));
+        SSF_ASSERT(memcmp(blk, want, 16) == 0);
+        SSFAES128BlockEncrypt(zeros, 16, blk, 16, key, sizeof(key));
+        SSF_ASSERT(memcmp(blk, &want[16], 16) == 0);
+
+        /* One-shot: keystream (ct of an all-zero pt) spans the wrap. */
+        SSFAESCTR(key, sizeof(key), iv, zeros, ks, sizeof(ks));
+        SSF_ASSERT(memcmp(ks, want, sizeof(want)) == 0);
+
+        /* Incremental, split unevenly across the wrap point. */
+        memset(ks, 0, sizeof(ks));
+        SSFAESCTRBegin(&ctx, key, sizeof(key), iv);
+        SSFAESCTRCrypt(&ctx, zeros, ks, 13u);
+        SSFAESCTRCrypt(&ctx, &zeros[13], &ks[13], 7u);
+        SSFAESCTRCrypt(&ctx, &zeros[20], &ks[20], 20u);
+        SSFAESCTRDeInit(&ctx);
+        SSF_ASSERT(memcmp(ks, want, sizeof(want)) == 0);
     }
 
     /* Empty input is a no-op: 0-byte Crypt does not advance the counter or keystream buffer. */

@@ -724,6 +724,105 @@ void SSFAESUnitTest(void)
         }
     }
 
+    /* FIPS 197 Appendix C.1-C.3 examples via one-shot and key-schedule APIs (incl. AES-192). */
+    {
+        static const uint8_t pt[16] = {
+            0x00u, 0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u, 0x77u,
+            0x88u, 0x99u, 0xaau, 0xbbu, 0xccu, 0xddu, 0xeeu, 0xffu
+        };
+        static const uint8_t ctC1[16] = {
+            0x69u, 0xc4u, 0xe0u, 0xd8u, 0x6au, 0x7bu, 0x04u, 0x30u,
+            0xd8u, 0xcdu, 0xb7u, 0x80u, 0x70u, 0xb4u, 0xc5u, 0x5au
+        };
+        static const uint8_t ctC2[16] = {
+            0xddu, 0xa9u, 0x7cu, 0xa4u, 0x86u, 0x4cu, 0xdfu, 0xe0u,
+            0x6eu, 0xafu, 0x70u, 0xa0u, 0xecu, 0x0du, 0x71u, 0x91u
+        };
+        static const uint8_t ctC3[16] = {
+            0x8eu, 0xa2u, 0xb7u, 0xcau, 0x51u, 0x67u, 0x45u, 0xbfu,
+            0xeau, 0xfcu, 0x49u, 0x90u, 0x4bu, 0x49u, 0x60u, 0x89u
+        };
+        const uint8_t *cts[3] = { ctC1, ctC2, ctC3 };
+        SSFAESKeySchedule_t sched = {0};
+        uint8_t fk[32];
+        uint8_t ct[16];
+        uint8_t dt[16];
+        uint8_t c;
+
+        /* Key 000102...1f, truncated to the key size */
+        for (c = 0u; c < 32u; c++)
+        {
+            fk[c] = c;
+        }
+        for (c = 0u; c < 3u; c++)
+        {
+            size_t kl = (size_t)16u + ((size_t)c * 8u);
+            uint8_t nk = (uint8_t)(kl >> 2);
+            uint8_t nr = (uint8_t)(nk + 6u);
+
+            SSFAESBlockEncrypt(pt, 16, ct, 16, fk, kl, nr, nk);
+            SSF_ASSERT(memcmp(ct, cts[c], 16) == 0);
+            SSFAESBlockDecrypt(cts[c], 16, dt, 16, fk, kl, nr, nk);
+            SSF_ASSERT(memcmp(dt, pt, 16) == 0);
+
+            SSFAESKeyScheduleInit(&sched, fk, kl);
+            SSFAESKSBlockEncrypt(&sched, pt, 16, ct, 16);
+            SSF_ASSERT(memcmp(ct, cts[c], 16) == 0);
+            SSFAESKSBlockDecrypt(&sched, cts[c], 16, dt, 16);
+            SSF_ASSERT(memcmp(dt, pt, 16) == 0);
+
+            /* In place (input == output) with the key-schedule API; its doc does not forbid it */
+            memcpy(dt, pt, 16);
+            SSFAESKSBlockEncrypt(&sched, dt, 16, dt, 16);
+            SSF_ASSERT(memcmp(dt, cts[c], 16) == 0);
+            SSFAESKSBlockDecrypt(&sched, dt, 16, dt, 16);
+            SSF_ASSERT(memcmp(dt, pt, 16) == 0);
+            SSFAESKeyScheduleDeInit(&sched);
+        }
+    }
+
+    /* Key-schedule API contract checks trap via SSF_REQUIRE. */
+    {
+        SSFAESKeySchedule_t sched = {0};
+        SSFAESKeySchedule_t fresh = {0};
+        uint8_t k[32] = {0};
+        uint8_t b[16] = {0};
+        uint8_t o[16];
+
+        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(NULL, k, 16));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, NULL, 16));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, k, 0));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, k, 15));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, k, 20));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, k, 33));
+
+        /* A schedule that was never initialized is rejected by every user. */
+        SSF_ASSERT_TEST(SSFAESKeyScheduleDeInit(NULL));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleDeInit(&fresh));
+        SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(&fresh, b, 16, o, 16));
+        SSF_ASSERT_TEST(SSFAESKSBlockDecrypt(&fresh, b, 16, o, 16));
+
+        SSFAESKeyScheduleInit(&sched, k, 24);
+        SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(NULL, b, 16, o, 16));
+        SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(&sched, NULL, 16, o, 16));
+        SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(&sched, b, 16, NULL, 16));
+        SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(&sched, b, 15, o, 16));
+        SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(&sched, b, 16, o, 15));
+        SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(&sched, b, 16, o, 17));
+        SSF_ASSERT_TEST(SSFAESKSBlockDecrypt(NULL, b, 16, o, 16));
+        SSF_ASSERT_TEST(SSFAESKSBlockDecrypt(&sched, NULL, 16, o, 16));
+        SSF_ASSERT_TEST(SSFAESKSBlockDecrypt(&sched, b, 16, NULL, 16));
+        SSF_ASSERT_TEST(SSFAESKSBlockDecrypt(&sched, b, 15, o, 16));
+        SSF_ASSERT_TEST(SSFAESKSBlockDecrypt(&sched, b, 16, o, 15));
+        SSF_ASSERT_TEST(SSFAESKSBlockDecrypt(&sched, b, 16, o, 17));
+        SSFAESKeyScheduleDeInit(&sched);
+
+        /* After DeInit the schedule is dead: use and a second DeInit trap. */
+        SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(&sched, b, 16, o, 16));
+        SSF_ASSERT_TEST(SSFAESKSBlockDecrypt(&sched, b, 16, o, 16));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleDeInit(&sched));
+    }
+
     SSF_ASSERT_TEST(SSFAES128BlockEncrypt(NULL, 16, out, 16, _SSFAES128BlockEncryptMonteUT[0].key,
                                           16));
     SSF_ASSERT_TEST(SSFAES128BlockEncrypt(_SSFAES128BlockEncryptMonteUT[0].in, 16, NULL, 16,

@@ -31330,6 +31330,84 @@ void SSFAESGCMUnitTest(void)
                                     ipKey, sizeof(ipKey), ipTag, sizeof(ipTag), sep,
                                     sizeof(sep)) == false);
         SSF_ASSERT(memcmp(sep, zero, sizeof(sep)) == 0);
+        ipTag[0] ^= 0x01u;
+
+        /* Tampered AAD, separate buffers: false and pt is zeroed. */
+        ipAad[3] ^= 0x80u;
+        memset(sep, 0xEEu, sizeof(sep));
+        SSF_ASSERT(SSFAESGCMDecrypt(buf, sizeof(buf), ipIv, sizeof(ipIv), ipAad, sizeof(ipAad),
+                                    ipKey, sizeof(ipKey), ipTag, sizeof(ipTag), sep,
+                                    sizeof(sep)) == false);
+        SSF_ASSERT(memcmp(sep, zero, sizeof(sep)) == 0);
+        ipAad[3] ^= 0x80u;
+
+        /* Tampered ciphertext (last byte), separate buffers: false and pt is zeroed. */
+        buf[sizeof(buf) - 1u] ^= 0x01u;
+        memset(sep, 0xEEu, sizeof(sep));
+        SSF_ASSERT(SSFAESGCMDecrypt(buf, sizeof(buf), ipIv, sizeof(ipIv), ipAad, sizeof(ipAad),
+                                    ipKey, sizeof(ipKey), ipTag, sizeof(ipTag), sep,
+                                    sizeof(sep)) == false);
+        SSF_ASSERT(memcmp(sep, zero, sizeof(sep)) == 0);
+        buf[sizeof(buf) - 1u] ^= 0x01u;
+
+        /* Control: the untampered inputs still verify, so the failures above were the tampers. */
+        SSF_ASSERT(SSFAESGCMDecrypt(buf, sizeof(buf), ipIv, sizeof(ipIv), ipAad, sizeof(ipAad),
+                                    ipKey, sizeof(ipKey), ipTag, sizeof(ipTag), sep,
+                                    sizeof(sep)) == true);
+        SSF_ASSERT(memcmp(sep, ref, sizeof(sep)) == 0);
+    }
+
+    /* Contract: ivLen 0, bad keyLen and bad tag length trap via SSF_REQUIRE. */
+    {
+        uint8_t cBuf[16] = {0};
+        uint8_t cIv[12] = {0};
+        uint8_t cKey[32] = {0};
+        uint8_t cTag[17] = {0};
+
+        /* ivLen 0 */
+        SSF_ASSERT_TEST(SSFAESGCMEncrypt(cBuf, 16u, cIv, 0u, NULL, 0u, cKey, 16u, cTag, 16u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMDecrypt(cBuf, 16u, cIv, 0u, NULL, 0u, cKey, 16u, cTag, 16u, cBuf,
+                                         16u));
+        /* keyLen not 16, 24 or 32 */
+        SSF_ASSERT_TEST(SSFAESGCMEncrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 0u, cTag, 16u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMEncrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 15u, cTag, 16u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMEncrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 20u, cTag, 16u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMEncrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 33u, cTag, 16u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMDecrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 0u, cTag, 16u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMDecrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 15u, cTag, 16u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMDecrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 20u, cTag, 16u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMDecrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 33u, cTag, 16u, cBuf,
+                                         16u));
+        /* tag length not in {4, 8, 12..16} */
+        SSF_ASSERT_TEST(SSFAESGCMEncrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 16u, cTag, 0u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMEncrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 16u, cTag, 6u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMEncrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 16u, cTag, 11u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMEncrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 16u, cTag, 17u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMDecrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 16u, cTag, 0u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMDecrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 16u, cTag, 6u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMDecrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 16u, cTag, 11u, cBuf,
+                                         16u));
+        SSF_ASSERT_TEST(SSFAESGCMDecrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 16u, cTag, 17u, cBuf,
+                                         16u));
+        /* ctSize / ptSize smaller than the length trap too. */
+        SSF_ASSERT_TEST(SSFAESGCMEncrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 16u, cTag, 16u,
+                                         cBuf, 15u));
+        SSF_ASSERT_TEST(SSFAESGCMDecrypt(cBuf, 16u, cIv, 12u, NULL, 0u, cKey, 16u, cTag, 16u,
+                                         cBuf, 15u));
     }
 
 #if SSF_AESGCM_OSSL_VERIFY == 1

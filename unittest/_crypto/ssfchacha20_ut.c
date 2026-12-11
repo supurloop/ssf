@@ -546,6 +546,63 @@ void SSFChaCha20UnitTest(void)
         SSFChaCha20Encrypt(plaintext, sizeof(plaintext), keyJ, sizeof(keyJ),
                            nonce2, sizeof(nonce2), 42u, ct, sizeof(ct));
         SSF_ASSERT(memcmp(ct, expectedCt, sizeof(expectedCt)) == 0);
+
+        /* In place (ct == pt), no OpenSSL needed: same RFC ciphertext, then decrypts back. */
+        {
+            uint8_t buf[sizeof(plaintext)];
+
+            memcpy(buf, plaintext, sizeof(buf));
+            SSFChaCha20Encrypt(buf, sizeof(buf), keyJ, sizeof(keyJ), nonce2, sizeof(nonce2),
+                               42u, buf, sizeof(buf));
+            SSF_ASSERT(memcmp(buf, expectedCt, sizeof(buf)) == 0);
+            SSF_ASSERT(memcmp(buf, ct, sizeof(buf)) == 0);
+            SSFChaCha20Decrypt(buf, sizeof(buf), keyJ, sizeof(keyJ), nonce2, sizeof(nonce2),
+                               42u, buf, sizeof(buf));
+            SSF_ASSERT(memcmp(buf, plaintext, sizeof(buf)) == 0);
+        }
+    }
+
+    /* Output at the last counter 0xFFFFFFFF: key 00..1f, nonce 00 00 00 00 00 00 00 4a 00.., */
+    /* zero plaintext exposes the block. Expected from Python `cryptography` ChaCha20 (oracle). */
+    {
+        static const uint8_t nonceM[12] = {
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x4Au,
+            0x00u, 0x00u, 0x00u, 0x00u
+        };
+        static const uint8_t want[64] = {
+            0x6Du, 0x29u, 0xDAu, 0x5Bu, 0xD1u, 0x6Au, 0x47u, 0x29u,
+            0x10u, 0xE8u, 0xC0u, 0xBDu, 0xB4u, 0x7Eu, 0xDFu, 0xC8u,
+            0x49u, 0x9Cu, 0x32u, 0x22u, 0xCCu, 0x16u, 0x8Du, 0x37u,
+            0x21u, 0x74u, 0x7Fu, 0xC2u, 0xB2u, 0x12u, 0x66u, 0xD9u,
+            0xF1u, 0x5Cu, 0x83u, 0x39u, 0xF1u, 0x0Fu, 0x35u, 0x4Du,
+            0x16u, 0xCCu, 0x9Bu, 0x8Eu, 0x11u, 0x8Eu, 0xB1u, 0x82u,
+            0xBFu, 0x85u, 0x8Cu, 0xE5u, 0x71u, 0x8Fu, 0xA4u, 0xE7u,
+            0x63u, 0x89u, 0xEAu, 0x4Eu, 0xB5u, 0x0Au, 0x94u, 0x75u
+        };
+        uint8_t keyM[32];
+        uint8_t zeros[128];
+        uint8_t blk[128];
+        uint8_t k;
+
+        for (k = 0; k < (uint8_t)sizeof(keyM); k++) keyM[k] = k;
+        memset(zeros, 0, sizeof(zeros));
+
+        /* Exactly one block at counter 0xFFFFFFFF. */
+        SSFChaCha20Encrypt(zeros, 64u, keyM, sizeof(keyM), nonceM, sizeof(nonceM), 0xFFFFFFFFu,
+                           blk, sizeof(blk));
+        SSF_ASSERT(memcmp(blk, want, sizeof(want)) == 0);
+
+        /* Two blocks from 0xFFFFFFFE: the second is the same 0xFFFFFFFF block. */
+        SSFChaCha20Encrypt(zeros, 128u, keyM, sizeof(keyM), nonceM, sizeof(nonceM),
+                           0xFFFFFFFEu, blk, sizeof(blk));
+        SSF_ASSERT(memcmp(&blk[64], want, sizeof(want)) == 0);
+
+        /* A partial block at 0xFFFFFFFF is a prefix of it. */
+        memset(blk, 0, sizeof(blk));
+        SSFChaCha20Encrypt(zeros, 17u, keyM, sizeof(keyM), nonceM, sizeof(nonceM), 0xFFFFFFFFu,
+                           blk, sizeof(blk));
+        SSF_ASSERT(memcmp(blk, want, 17u) == 0);
+        SSF_ASSERT(blk[17] == 0u);
     }
 
     /* SSFChaCha20Encrypt DBC: every SSF_REQUIRE hit with a boundary or NULL violation. */

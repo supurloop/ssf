@@ -285,6 +285,25 @@ void SSFPoly1305UnitTest(void)
 
         SSFPoly1305Mac(text, sizeof(text), tv3Key, sizeof(tv3Key), tv3Tag, sizeof(tv3Tag));
         SSF_ASSERT(memcmp(tv3Tag, expectedTag, sizeof(expectedTag)) == 0);
+
+        /* RFC 8439 Sec. A.3 TV2: same 375-byte text, r = 0, s = 36 e5..3e -> tag = s. */
+        {
+            static const uint8_t tv2Key[32] = {
+                0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+                0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+                0x36u, 0xE5u, 0xF6u, 0xB5u, 0xC5u, 0xE0u, 0x60u, 0x70u,
+                0xF0u, 0xEFu, 0xCAu, 0x96u, 0x22u, 0x7Au, 0x86u, 0x3Eu
+            };
+            static const uint8_t tv2Tag[16] = {
+                0x36u, 0xE5u, 0xF6u, 0xB5u, 0xC5u, 0xE0u, 0x60u, 0x70u,
+                0xF0u, 0xEFu, 0xCAu, 0x96u, 0x22u, 0x7Au, 0x86u, 0x3Eu
+            };
+
+            SSF_ASSERT(sizeof(text) == 375u);
+            SSFPoly1305Mac(text, sizeof(text), tv2Key, sizeof(tv2Key), tv3Tag, sizeof(tv3Tag));
+            SSF_ASSERT(memcmp(tv3Tag, tv2Tag, sizeof(tv2Tag)) == 0);
+            SSF_ASSERT(SSFPoly1305Verify(text, sizeof(text), tv2Key, sizeof(tv2Key), tv2Tag));
+        }
     }
 
     /* RFC 8439 Sec. A.3 TV6: r=2, s=ff x 16 -- s-addition carry through all four words. */
@@ -355,6 +374,183 @@ void SSFPoly1305UnitTest(void)
 
         SSFPoly1305Mac(text, sizeof(text), tv9Key, sizeof(tv9Key), tv9Tag, sizeof(tv9Tag));
         SSF_ASSERT(memcmp(tv9Tag, expectedTag, sizeof(expectedTag)) == 0);
+    }
+
+    /* RFC 8439 Sec. A.3 TV4: 127-byte Jabberwocky text, full random-looking key. */
+    {
+        static const uint8_t tv4Key[32] = {
+            0x1Cu, 0x92u, 0x40u, 0xA5u, 0xEBu, 0x55u, 0xD3u, 0x8Au,
+            0xF3u, 0x33u, 0x88u, 0x86u, 0x04u, 0xF6u, 0xB5u, 0xF0u,
+            0x47u, 0x39u, 0x17u, 0xC1u, 0x40u, 0x2Bu, 0x80u, 0x09u,
+            0x9Du, 0xCAu, 0x5Cu, 0xBCu, 0x20u, 0x70u, 0x75u, 0xC0u
+        };
+        static const uint8_t text[] = {
+            0x27u, 0x54u, 0x77u, 0x61u, 0x73u, 0x20u, 0x62u, 0x72u,
+            0x69u, 0x6Cu, 0x6Cu, 0x69u, 0x67u, 0x2Cu, 0x20u, 0x61u,
+            0x6Eu, 0x64u, 0x20u, 0x74u, 0x68u, 0x65u, 0x20u, 0x73u,
+            0x6Cu, 0x69u, 0x74u, 0x68u, 0x79u, 0x20u, 0x74u, 0x6Fu,
+            0x76u, 0x65u, 0x73u, 0x0Au, 0x44u, 0x69u, 0x64u, 0x20u,
+            0x67u, 0x79u, 0x72u, 0x65u, 0x20u, 0x61u, 0x6Eu, 0x64u,
+            0x20u, 0x67u, 0x69u, 0x6Du, 0x62u, 0x6Cu, 0x65u, 0x20u,
+            0x69u, 0x6Eu, 0x20u, 0x74u, 0x68u, 0x65u, 0x20u, 0x77u,
+            0x61u, 0x62u, 0x65u, 0x3Au, 0x0Au, 0x41u, 0x6Cu, 0x6Cu,
+            0x20u, 0x6Du, 0x69u, 0x6Du, 0x73u, 0x79u, 0x20u, 0x77u,
+            0x65u, 0x72u, 0x65u, 0x20u, 0x74u, 0x68u, 0x65u, 0x20u,
+            0x62u, 0x6Fu, 0x72u, 0x6Fu, 0x67u, 0x6Fu, 0x76u, 0x65u,
+            0x73u, 0x2Cu, 0x0Au, 0x41u, 0x6Eu, 0x64u, 0x20u, 0x74u,
+            0x68u, 0x65u, 0x20u, 0x6Du, 0x6Fu, 0x6Du, 0x65u, 0x20u,
+            0x72u, 0x61u, 0x74u, 0x68u, 0x73u, 0x20u, 0x6Fu, 0x75u,
+            0x74u, 0x67u, 0x72u, 0x61u, 0x62u, 0x65u, 0x2Eu
+        };
+        static const uint8_t expectedTag[16] = {
+            0x45u, 0x41u, 0x66u, 0x9Au, 0x7Eu, 0xAAu, 0xEEu, 0x61u,
+            0xE7u, 0x08u, 0xDCu, 0x7Cu, 0xBCu, 0xC5u, 0xEBu, 0x62u
+        };
+        uint8_t tv4Tag[16];
+        SSFPoly1305Context_t ctx = {0};
+
+        SSFPoly1305Mac(text, sizeof(text), tv4Key, sizeof(tv4Key), tv4Tag, sizeof(tv4Tag));
+        SSF_ASSERT(memcmp(tv4Tag, expectedTag, sizeof(expectedTag)) == 0);
+        SSF_ASSERT(SSFPoly1305Verify(text, sizeof(text), tv4Key, sizeof(tv4Key), expectedTag));
+
+        /* Streaming with an odd first chunk gives the same tag. */
+        memset(tv4Tag, 0, sizeof(tv4Tag));
+        SSFPoly1305Begin(&ctx, tv4Key, sizeof(tv4Key));
+        SSFPoly1305Update(&ctx, text, 7u);
+        SSFPoly1305Update(&ctx, &text[7], sizeof(text) - 7u);
+        SSFPoly1305End(&ctx, tv4Tag, sizeof(tv4Tag));
+        SSF_ASSERT(memcmp(tv4Tag, expectedTag, sizeof(expectedTag)) == 0);
+    }
+
+    /* RFC 8439 Sec. A.3 TV8: r=1, s=0, polynomial result exactly 2^130 - 5 -> zero tag. */
+    {
+        static const uint8_t tv8Key[32] = {
+            0x01u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+        };
+        static const uint8_t text[] = {
+            0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
+            0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
+            0xFBu, 0xFEu, 0xFEu, 0xFEu, 0xFEu, 0xFEu, 0xFEu, 0xFEu,
+            0xFEu, 0xFEu, 0xFEu, 0xFEu, 0xFEu, 0xFEu, 0xFEu, 0xFEu,
+            0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u,
+            0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u
+        };
+        static const uint8_t expectedTag[16] = {
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+        };
+        uint8_t tv8Tag[16];
+        SSFPoly1305Context_t ctx = {0};
+
+        SSFPoly1305Mac(text, sizeof(text), tv8Key, sizeof(tv8Key), tv8Tag, sizeof(tv8Tag));
+        SSF_ASSERT(memcmp(tv8Tag, expectedTag, sizeof(expectedTag)) == 0);
+        SSF_ASSERT(SSFPoly1305Verify(text, sizeof(text), tv8Key, sizeof(tv8Key), expectedTag));
+
+        /* Streaming with an odd first chunk gives the same tag. */
+        memset(tv8Tag, 0, sizeof(tv8Tag));
+        SSFPoly1305Begin(&ctx, tv8Key, sizeof(tv8Key));
+        SSFPoly1305Update(&ctx, text, 7u);
+        SSFPoly1305Update(&ctx, &text[7], sizeof(text) - 7u);
+        SSFPoly1305End(&ctx, tv8Tag, sizeof(tv8Tag));
+        SSF_ASSERT(memcmp(tv8Tag, expectedTag, sizeof(expectedTag)) == 0);
+    }
+
+    /* RFC 8439 Sec. A.3 TV10: 5*H+L-type reduction gives a 131-bit intermediate result. */
+    {
+        static const uint8_t tv10Key[32] = {
+            0x01u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x04u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+        };
+        static const uint8_t text[] = {
+            0xE3u, 0x35u, 0x94u, 0xD7u, 0x50u, 0x5Eu, 0x43u, 0xB9u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x33u, 0x94u, 0xD7u, 0x50u, 0x5Eu, 0x43u, 0x79u, 0xCDu,
+            0x01u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x01u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+        };
+        static const uint8_t expectedTag[16] = {
+            0x14u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x55u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+        };
+        uint8_t tv10Tag[16];
+        SSFPoly1305Context_t ctx = {0};
+
+        SSFPoly1305Mac(text, sizeof(text), tv10Key, sizeof(tv10Key), tv10Tag, sizeof(tv10Tag));
+        SSF_ASSERT(memcmp(tv10Tag, expectedTag, sizeof(expectedTag)) == 0);
+        SSF_ASSERT(SSFPoly1305Verify(text, sizeof(text), tv10Key, sizeof(tv10Key), expectedTag));
+
+        /* Streaming with an odd first chunk gives the same tag. */
+        memset(tv10Tag, 0, sizeof(tv10Tag));
+        SSFPoly1305Begin(&ctx, tv10Key, sizeof(tv10Key));
+        SSFPoly1305Update(&ctx, text, 7u);
+        SSFPoly1305Update(&ctx, &text[7], sizeof(text) - 7u);
+        SSFPoly1305End(&ctx, tv10Tag, sizeof(tv10Tag));
+        SSF_ASSERT(memcmp(tv10Tag, expectedTag, sizeof(expectedTag)) == 0);
+    }
+
+    /* RFC 8439 Sec. A.3 TV11: 5*H+L-type reduction gives a 131-bit final result. */
+    {
+        static const uint8_t tv11Key[32] = {
+            0x01u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x04u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+        };
+        static const uint8_t text[] = {
+            0xE3u, 0x35u, 0x94u, 0xD7u, 0x50u, 0x5Eu, 0x43u, 0xB9u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x33u, 0x94u, 0xD7u, 0x50u, 0x5Eu, 0x43u, 0x79u, 0xCDu,
+            0x01u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+        };
+        static const uint8_t expectedTag[16] = {
+            0x13u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+        };
+        uint8_t tv11Tag[16];
+        SSFPoly1305Context_t ctx = {0};
+
+        SSFPoly1305Mac(text, sizeof(text), tv11Key, sizeof(tv11Key), tv11Tag, sizeof(tv11Tag));
+        SSF_ASSERT(memcmp(tv11Tag, expectedTag, sizeof(expectedTag)) == 0);
+        SSF_ASSERT(SSFPoly1305Verify(text, sizeof(text), tv11Key, sizeof(tv11Key), expectedTag));
+
+        /* Streaming with an odd first chunk gives the same tag. */
+        memset(tv11Tag, 0, sizeof(tv11Tag));
+        SSFPoly1305Begin(&ctx, tv11Key, sizeof(tv11Key));
+        SSFPoly1305Update(&ctx, text, 7u);
+        SSFPoly1305Update(&ctx, &text[7], sizeof(text) - 7u);
+        SSFPoly1305End(&ctx, tv11Tag, sizeof(tv11Tag));
+        SSF_ASSERT(memcmp(tv11Tag, expectedTag, sizeof(expectedTag)) == 0);
+    }
+
+    /* End zeroizes the whole context (key-derived r, s, accumulator, buffer and magic). */
+    {
+        SSFPoly1305Context_t ctx;
+        uint8_t zeros[sizeof(SSFPoly1305Context_t)];
+        uint8_t zTag[16];
+
+        memset(zeros, 0, sizeof(zeros));
+        memset(&ctx, 0, sizeof(ctx));
+        SSFPoly1305Begin(&ctx, key, sizeof(key));
+        SSFPoly1305Update(&ctx, msg, 5u); /* leave a partial block buffered */
+        SSF_ASSERT(memcmp(&ctx, zeros, sizeof(ctx)) != 0);
+        SSFPoly1305End(&ctx, zTag, sizeof(zTag));
+        SSF_ASSERT(memcmp(&ctx, zeros, sizeof(ctx)) == 0);
+
+        /* Same after a block-aligned message (no partial block at End). */
+        SSFPoly1305Begin(&ctx, key, sizeof(key));
+        SSFPoly1305Update(&ctx, msg, 32u);
+        SSFPoly1305End(&ctx, zTag, sizeof(zTag));
+        SSF_ASSERT(memcmp(&ctx, zeros, sizeof(ctx)) == 0);
     }
 
     /* Streaming Begin/Update/End must match one-shot Mac for several chunkings. */

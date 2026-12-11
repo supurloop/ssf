@@ -661,6 +661,120 @@ void SSFChaCha20Poly1305UnitTest(void)
         SSF_ASSERT(memcmp(recovered, scratchPt, sizeof(scratchPt)) == 0);
     }
 
+    /* In place (ct == pt) on the RFC 7539 Sec. 2.8.2 vector: same ct and tag, then decrypts. */
+    {
+        uint8_t buf[sizeof(pt)];
+        uint8_t ipTag[16];
+
+        memcpy(buf, pt, sizeof(buf));
+        SSFChaCha20Poly1305Encrypt(buf, sizeof(buf), nonce, sizeof(nonce), aad, sizeof(aad),
+                                   key, sizeof(key), ipTag, sizeof(ipTag), buf, sizeof(buf));
+        SSF_ASSERT(memcmp(buf, expected_ct, sizeof(buf)) == 0);
+        SSF_ASSERT(memcmp(ipTag, expected_tag, sizeof(ipTag)) == 0);
+        ok = SSFChaCha20Poly1305Decrypt(buf, sizeof(buf), nonce, sizeof(nonce), aad,
+                                        sizeof(aad), key, sizeof(key), ipTag, sizeof(ipTag),
+                                        buf, sizeof(buf));
+        SSF_ASSERT(ok);
+        SSF_ASSERT(memcmp(buf, pt, sizeof(buf)) == 0);
+
+        /* In place with a bad tag: false and the buffer is not written (still ciphertext). */
+        memcpy(buf, expected_ct, sizeof(buf));
+        ipTag[15] ^= 0x80u;
+        ok = SSFChaCha20Poly1305Decrypt(buf, sizeof(buf), nonce, sizeof(nonce), aad,
+                                        sizeof(aad), key, sizeof(key), ipTag, sizeof(ipTag),
+                                        buf, sizeof(buf));
+        SSF_ASSERT(ok == false);
+        SSF_ASSERT(memcmp(buf, expected_ct, sizeof(buf)) == 0);
+    }
+
+    /* Tampered ct, AAD, tag or nonce (no OpenSSL needed): false and ptOut is not written. */
+    {
+        uint8_t tCt[sizeof(expected_ct)];
+        uint8_t tAad[sizeof(aad)];
+        uint8_t tTag[sizeof(expected_tag)];
+        uint8_t tNonce[sizeof(nonce)];
+        uint8_t tOut[sizeof(pt)];
+        uint8_t sentinel[sizeof(pt)];
+
+        memset(sentinel, 0xEEu, sizeof(sentinel));
+        memcpy(tCt, expected_ct, sizeof(tCt));
+        memcpy(tAad, aad, sizeof(tAad));
+        memcpy(tTag, expected_tag, sizeof(tTag));
+        memcpy(tNonce, nonce, sizeof(tNonce));
+
+        /* Control: the untampered RFC inputs verify. */
+        ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
+                                        sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
+                                        tOut, sizeof(tOut));
+        SSF_ASSERT(ok);
+        SSF_ASSERT(memcmp(tOut, pt, sizeof(pt)) == 0);
+
+        /* Ciphertext: first and last byte. */
+        tCt[0] ^= 0x01u;
+        memset(tOut, 0xEEu, sizeof(tOut));
+        ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
+                                        sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
+                                        tOut, sizeof(tOut));
+        SSF_ASSERT(ok == false);
+        SSF_ASSERT(memcmp(tOut, sentinel, sizeof(tOut)) == 0);
+        tCt[0] ^= 0x01u;
+        tCt[sizeof(tCt) - 1u] ^= 0x40u;
+        ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
+                                        sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
+                                        tOut, sizeof(tOut));
+        SSF_ASSERT(ok == false);
+        SSF_ASSERT(memcmp(tOut, sentinel, sizeof(tOut)) == 0);
+        tCt[sizeof(tCt) - 1u] ^= 0x40u;
+
+        /* AAD: last byte. */
+        tAad[sizeof(tAad) - 1u] ^= 0x01u;
+        ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
+                                        sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
+                                        tOut, sizeof(tOut));
+        SSF_ASSERT(ok == false);
+        SSF_ASSERT(memcmp(tOut, sentinel, sizeof(tOut)) == 0);
+        tAad[sizeof(tAad) - 1u] ^= 0x01u;
+
+        /* AAD: dropped last byte (length is authenticated too). */
+        ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
+                                        sizeof(tAad) - 1u, key, sizeof(key), tTag,
+                                        sizeof(tTag), tOut, sizeof(tOut));
+        SSF_ASSERT(ok == false);
+        SSF_ASSERT(memcmp(tOut, sentinel, sizeof(tOut)) == 0);
+
+        /* Tag: last byte. */
+        tTag[sizeof(tTag) - 1u] ^= 0x01u;
+        ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
+                                        sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
+                                        tOut, sizeof(tOut));
+        SSF_ASSERT(ok == false);
+        SSF_ASSERT(memcmp(tOut, sentinel, sizeof(tOut)) == 0);
+        tTag[sizeof(tTag) - 1u] ^= 0x01u;
+
+        /* Nonce: first byte (constant-field part) and last byte. */
+        tNonce[0] ^= 0x01u;
+        ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
+                                        sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
+                                        tOut, sizeof(tOut));
+        SSF_ASSERT(ok == false);
+        SSF_ASSERT(memcmp(tOut, sentinel, sizeof(tOut)) == 0);
+        tNonce[0] ^= 0x01u;
+        tNonce[sizeof(tNonce) - 1u] ^= 0x80u;
+        ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
+                                        sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
+                                        tOut, sizeof(tOut));
+        SSF_ASSERT(ok == false);
+        SSF_ASSERT(memcmp(tOut, sentinel, sizeof(tOut)) == 0);
+        tNonce[sizeof(tNonce) - 1u] ^= 0x80u;
+
+        /* Control again after all restores: still verifies. */
+        ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
+                                        sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
+                                        tOut, sizeof(tOut));
+        SSF_ASSERT(ok);
+        SSF_ASSERT(memcmp(tOut, pt, sizeof(pt)) == 0);
+    }
+
     /* SSFChaCha20Poly1305Encrypt DBC: every SSF_REQUIRE hit with a boundary or NULL. */
     {
         static const uint8_t scratchKey[SSF_CCP_KEY_SIZE] = {0};

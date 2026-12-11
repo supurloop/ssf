@@ -10,7 +10,7 @@ and serves up to `SSF_HTTPD_CONFIG_MAX_CONNS` connections from fixed buffers, wi
 This module is being built in steps. This page describes what exists now: accepting
 connections, checking request heads, routing them to handlers that read the request and
 answer with [`SSFHTTPDRespond`](#ssfhttpdrespond), keeping connections alive, and reading
-request bodies whole ([`BUFFERED`](#bodies)). `Expect: 100-continue`, streamed bodies and
+request bodies whole ([`BUFFERED`](#bodies)), with `Expect: 100-continue`. Streamed bodies and
 responses, authentication, CORS, SSE and static content come next.
 
 <!-- doccheck: include ssfhttpd.h ssfnetsock.h -->
@@ -135,6 +135,13 @@ in the receive buffer, chunked framing removed (extensions and trailers are disc
 the handler gets it from [`SSFHTTPDGetBody`](#ssfhttpdgetbody) with a NUL after it. Bytes after
 the body are kept for the next request. `STREAMED` routes take no body until streaming is added.
 
+A client that sends `Expect: 100-continue` waits before sending the body (RFC 9110 10.1.1). Once
+the route takes the body, the server sends `HTTP/1.1 100 Continue` and then reads it; a request
+refused without reading its body (by [Routing](#routing) or 413) gets only the final answer,
+and its connection closes. The expectation is ignored without a body or in HTTP/1.0. Any other
+expectation, in any `Expect` field, is answered 417 Expectation Failed before routing; that
+closes the connection only if the request has a body.
+
 <a id="errors"></a>
 
 ## [↑](#ssfhttpd--http11-server) Errors and Timeouts
@@ -143,13 +150,15 @@ Answers the server makes itself carry `Date` and `Server` if set and a `text/pla
 charset=utf-8` body of the reason phrase and LF (none for 204). Those that leave the stream
 unknown (400 for the head or body framing, 408, 413, 414, 431, 505, 500, 501 for a coding) say
 `Connection: close` and close; the routing answers (400 for the target, 404, 405, 501, 204)
-keep the connection like any response unless the request has a body, which they do not read.
+and 417 keep the connection like any response unless the request has a body, which they do not
+read.
 
 | Status | When |
 |--------|------|
 | 400 Bad Request | A request line or field line that breaks RFC 9112: extra or missing spaces, bare LF or CR, whitespace before a colon, a folded line, a control character. An HTTP/1.1 request without exactly one `Host`, or an HTTP/1.0 request with more than one. |
 | 408 Request Timeout | Part of a head has arrived but not all of it within `headTimeout`, or the body stalled for `bodyIdleTimeout` |
 | 400, 413, 501 | A request body's framing or size; see [Request Bodies](#bodies) |
+| 417 Expectation Failed | An `Expect` member other than `100-continue`; see [Request Bodies](#bodies) |
 | 414 URI Too Long | The request line does not fit the receive buffer |
 | 431 Request Header Fields Too Large | The head does not fit the receive buffer, or has more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields |
 | 505 HTTP Version Not Supported | The major version is not 1. HTTP/1.x with x of 1 or more is answered as HTTP/1.1. |
@@ -159,8 +168,8 @@ keep the connection like any response unless the request has a body, which they 
 | Timeout | Starts | Ends the connection when |
 |---------|--------|--------------------------|
 | `headTimeout` | When the connection is accepted, or a kept connection gets the next request's first byte. Bytes arriving do not restart it. | It passes before the head is complete: closed at once if nothing arrived, else 408 |
-| `sendIdleTimeout` | When a response starts, and again whenever the client takes a byte | It passes while the client takes nothing, or while `shutdown()` has not finished |
-| `bodyIdleTimeout` | When a routed request's body is to be read, and again whenever body bytes arrive | It passes with no bytes: 408 |
+| `sendIdleTimeout` | When a response or `100 Continue` starts, and again whenever the client takes a byte | It passes while the client takes nothing, or while `shutdown()` has not finished |
+| `bodyIdleTimeout` | When a routed request's body is to be read (after `100 Continue` is sent, if expected), and again whenever body bytes arrive | It passes with no bytes: 408 |
 | `keepAliveIdle` | When a kept connection's response is sent | It passes before the next request's first byte: closed gracefully, nothing sent |
 | `SSF_HTTPD_CONFIG_LINGER_TICKS` | When a closing connection's stream has ended | It passes before the client closes |
 

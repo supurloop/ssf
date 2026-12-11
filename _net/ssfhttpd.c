@@ -100,6 +100,7 @@ struct SSFHTTPDConn
     size_t bodyCap;                  /* Most body bytes the route takes */
     size_t rawOff;                   /* CHUNKED: next undecoded byte in rx */
     size_t consumeLen;               /* rx bytes of this request, once its body is read */
+    bool isExpect100;                /* The client waits for 100 Continue before its body */
     SSFHTTPHdrChunked_t dec;
     SSFHTTPDHandlerFn_t handler;     /* Runs once the body is read */
     void *handlerCtx;
@@ -699,8 +700,63 @@ static void _SSFHTTPDBeginBody(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handler
         SSF_ERROR();
     }
     conn->state = SSF_HTTPD_CONN_READ_BODY;
+    conn->txLen = 0;
+    conn->txOff = 0;
+    /* Does the client wait to be told to send the body? */
+    if (conn->isExpect100)
+    {
+        /* Yes, send 100 Continue first; the body is read once it is sent */
+        static const char cont[] = "HTTP/1.1 100 Continue\r\n\r\n";
+
+        SSF_ASSERT(sizeof(cont) <= sizeof(conn->tx));
+        memcpy(conn->tx, cont, sizeof(cont) - 1u);
+        conn->txLen = sizeof(cont) - 1u;
+        conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
+        return;
+    }
     conn->deadline = now + _ssfhttpd.opts.bodyIdleTimeout;
     _SSFHTTPDBodyProgress(conn, now);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if every member of conn's Expect fields is 100-continue, case ignored.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsOnly100Continue(const SSFHTTPDConn_t *conn)
+{
+    static const char want[] = "100-continue";
+    uint16_t index = 0;
+    const uint8_t *v;
+    size_t vLen;
+    size_t i;
+    size_t start;
+    size_t end;
+    size_t k;
+
+    SSF_REQUIRE(conn != NULL);
+
+    while (SSFHTTPHdrReqFindField(conn->rx, &conn->head, "expect", &index, &v, &vLen))
+    {
+        /* Check each comma-separated member; empty ones are ignored (RFC 9110 5.6.1) */
+        i = 0;
+        while (i < vLen)
+        {
+            start = i;
+            while ((i < vLen) && (v[i] != ',')) i++;
+            end = i;
+            i++;
+            while ((start < end) && ((v[start] == ' ') || (v[start] == '\t'))) start++;
+            while ((end > start) && ((v[end - 1u] == ' ') || (v[end - 1u] == '\t'))) end--;
+            if (start == end) continue;
+            if ((end - start) != (sizeof(want) - 1u)) return false;
+            for (k = 0; k < (sizeof(want) - 1u); k++)
+            {
+                /* Setting bit 5 folds letters; the bytes it maps onto '0', '1' and '-' are */
+                /* controls, which the head parser has refused                                */
+                if ((v[start + k] | 0x20u) != (uint8_t)want[k]) return false;
+            }
+        }
+    }
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -721,6 +777,20 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 
     /* An answer made without reading a body leaves the stream unknown, so it closes */
     isUnread = (conn->frame != SSF_HTTPD_FRAME_NONE);
+
+    /* Is there an expectation (RFC 9110 10.1.1)? */
+    if (SSFHTTPHdrReqFieldCount(conn->rx, &conn->head, "expect") > 0)
+    {
+        /* Yes, is it other than 100-continue? */
+        if (_SSFHTTPDIsOnly100Continue(conn) == false)
+        {
+            /* Yes, it cannot be met */
+            _SSFHTTPDRespondPlain(conn, 417u, NULL, isUnread, now);
+            return;
+        }
+        /* No, an HTTP/1.0 client cannot expect it, so it is ignored */
+        conn->isExpect100 = (conn->head.versionMinor >= 1u);
+    }
 
     /* The method and target are each followed by SP: end them in place */
     method = (char *)&conn->rx[conn->head.methodOff];
@@ -893,6 +963,7 @@ static void _SSFHTTPDOnHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     conn->frame = SSF_HTTPD_FRAME_NONE;
     conn->consumeLen = h->headLen;
     conn->bodyLen = 0;
+    conn->isExpect100 = false;
     /* Is the major version not 1? */
     if (h->versionMajor != 1u)
     {
@@ -1025,6 +1096,43 @@ static bool _SSFHTTPDPumpReadHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Sends conn's 100 Continue, then starts reading the body; true if it made progress.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDPumpContinue(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+{
+    SSFNetIOResult_t res;
+    size_t sent = 0;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->txOff < conn->txLen);
+
+    res = conn->transport->send(conn->transport, &conn->tx[conn->txOff],
+                                conn->txLen - conn->txOff, &sent);
+    if ((res == SSF_NET_IO_SUCCESS) && (sent > 0))
+    {
+        SSF_ASSERT(sent <= (conn->txLen - conn->txOff));
+        conn->txOff += sent;
+        conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
+        /* Is it sent? */
+        if (conn->txOff == conn->txLen)
+        {
+            /* Yes, the body may come now, and may be here already */
+            conn->deadline = now + _ssfhttpd.opts.bodyIdleTimeout;
+            _SSFHTTPDBodyProgress(conn, now);
+        }
+        return true;
+    }
+    /* Did the client go away or stop taking bytes for too long? */
+    if ((res == SSF_NET_IO_CLOSED) || (res == SSF_NET_IO_ERROR) || (now >= conn->deadline))
+    {
+        /* Yes */
+        _SSFHTTPDConnClose(conn);
+        return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Receives conn's request body; true if it made progress.                                       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDPumpReadBody(SSFHTTPDConn_t *conn, SSFPortTick_t now)
@@ -1034,6 +1142,9 @@ static bool _SSFHTTPDPumpReadBody(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(conn->rxLen < sizeof(conn->rx));
+
+    /* Is 100 Continue still being sent? */
+    if (conn->txOff < conn->txLen) return _SSFHTTPDPumpContinue(conn, now);
 
     /* Has the client sent nothing for too long? */
     if (now >= conn->deadline)

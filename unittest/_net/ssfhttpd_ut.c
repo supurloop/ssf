@@ -2117,6 +2117,217 @@ static void _SSFHTTPDUTBodies(void)
     }
 }
 
+#define SSF_HTTPD_UT_100 "HTTP/1.1 100 Continue\r\n\r\n"
+#define SSF_HTTPD_UT_EXPECT "Expect: 100-continue\r\n"
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if uc's sent bytes at *offInOut are 100 Continue, and steps past it.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDUTIs100(const SSFHTTPDUTChild_t *uc, size_t *offInOut)
+{
+    size_t len = sizeof(SSF_HTTPD_UT_100) - 1u;
+
+    if (((uc->txLen - *offInOut) < len) ||
+        (memcmp(&uc->tx[*offInOut], SSF_HTTPD_UT_100, len) != 0)) return false;
+    *offInOut += len;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests Expect: 100 Continue before an accepted body, none before a refusal, 417 otherwise.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTExpect(void)
+{
+    static const size_t chunks[] = { 0, 1u, 5u };
+    SSFHTTPDUTChild_t *uc;
+    size_t off;
+    uint32_t i;
+    uint32_t j;
+    SSFPortTick_t t50 = (SSF_TICKS_PER_SEC * 50u) / 1000u;
+
+    /* An accepted body gets 100 Continue first, however it is framed or the interim is sent */
+    for (i = 0; i < 5u; i++)
+    {
+        static const char *ok[] =
+        {
+            SSF_HTTPD_UT_POST("/buf", "Expect: ,100-CONTINUE ,\t100-continue\t,\t,\r\n"
+                              SSF_HTTPD_UT_CL(5)) "hello" SSF_HTTPD_UT_REQ_CLOSE("/none"),
+            SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(5)) "hello"
+            SSF_HTTPD_UT_REQ_CLOSE("/none"),
+            SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_TE)
+            "5\r\nhello\r\n0\r\n\r\n" SSF_HTTPD_UT_REQ_CLOSE("/none"),
+            SSF_HTTPD_UT_POST("/buf", "Expect: 100-Continue\r\n" SSF_HTTPD_UT_CL(5)) "hello"
+            SSF_HTTPD_UT_REQ_CLOSE("/none"),
+            SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_EXPECT
+                              SSF_HTTPD_UT_CL(5)) "hello" SSF_HTTPD_UT_REQ_CLOSE("/none")
+        };
+
+        for (j = 0; j < (sizeof(chunks) / sizeof(chunks[0])); j++)
+        {
+            _SSFHTTPDUTSetupBody(chunks[j], false);
+            _utScript.txChunk = chunks[j];
+            _SSFHTTPDUTOpen(ok[i], strlen(ok[i]));
+            uc = _SSFHTTPDUTRun(2000u);
+            off = 0;
+            SSF_ASSERT(_SSFHTTPDUTIs100(uc, &off));
+            (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, false);
+            SSF_ASSERT((_utBodyLen == 0) && (_utBodyCalls == 2u));
+            (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, true);
+            SSF_ASSERT(off == uc->txLen);
+            SSFHTTPDDeInit();
+        }
+        uc = _SSFHTTPDUTBodyRun(ok[i], (size_t)(strstr(ok[i], "GET ") - ok[i]), 0, false);
+        SSF_ASSERT((_utBodyLen == 5u) && (memcmp(_utBody, "hello", 5u) == 0));
+        SSFHTTPDDeInit();
+    }
+
+    /* Each request of a connection gets its own: after a response, then not for the next */
+    {
+        static const char seq[] = SSF_HTTPD_UT_REQ("/none")
+                                  SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(1))
+                                  "x" SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_CL(1)) "y"
+                                  SSF_HTTPD_UT_REQ_CLOSE("/none");
+
+        uc = _SSFHTTPDUTBodyRun(seq, sizeof(seq) - 1u, 0, false);
+        off = 0;
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, false);
+        SSF_ASSERT(_SSFHTTPDUTIs100(uc, &off));
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, false);
+        SSF_ASSERT(_SSFHTTPDUTIs100(uc, &off) == false);
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, false);
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, true);
+        SSF_ASSERT((off == uc->txLen) && (_utBodyCalls == 4u));
+        SSFHTTPDDeInit();
+    }
+
+    /* No 100 Continue: no body, HTTP/1.0, or a refusal (413, 404), which also closes */
+    {
+        static const struct { const char *req; uint16_t status; bool isClose; } no[] =
+        {
+            { SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_EXPECT) SSF_HTTPD_UT_REQ("/none"), 200u,
+              false },
+            { SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(0))
+              SSF_HTTPD_UT_REQ("/none"), 200u, false },
+            { "POST /buf HTTP/1.0\r\n" SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(5) "\r\nhello", 200u,
+              true },
+            { SSF_HTTPD_UT_POST("/cap8", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(9)), 413u, true },
+            { SSF_HTTPD_UT_POST("/none", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(1)), 413u, true },
+            { SSF_HTTPD_UT_POST("/nope", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(1)), 404u, true },
+            { SSF_HTTPD_UT_POST("/nope", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_TE), 404u, true }
+        };
+
+        for (i = 0; i < (sizeof(no) / sizeof(no[0])); i++)
+        {
+            uc = _SSFHTTPDUTBodyRun(no[i].req, strlen(no[i].req), 0, false);
+            off = 0;
+            SSF_ASSERT(_SSFHTTPDUTIs100(uc, &off) == false);
+            (void)_SSFHTTPDUTBodyResp(uc, &off, no[i].status, no[i].isClose);
+            SSF_ASSERT((no[i].status != 200u) || (_utBodyCalls >= 1u));
+            SSF_ASSERT((no[i].status == 200u) || (_utBodyCalls == 0));
+            SSFHTTPDDeInit();
+        }
+    }
+
+    /* Any other expectation: 417, before routing; closed only if a body is left unread */
+    {
+        static const struct { const char *req; bool isClose; } other[] =
+        {
+            { SSF_HTTPD_UT_POST("/buf", "Expect: foo\r\n" SSF_HTTPD_UT_CL(5)) "hello", true },
+            { SSF_HTTPD_UT_POST("/buf", "Expect: 100-continu\r\n" SSF_HTTPD_UT_CL(5)) "hello",
+              true },
+            { SSF_HTTPD_UT_POST("/buf", "Expect: 100-continuee\r\n" SSF_HTTPD_UT_CL(5)) "hello",
+              true },
+            { SSF_HTTPD_UT_POST("/buf", "Expect: 100-continue;a=b\r\n" SSF_HTTPD_UT_CL(5))
+              "hello", true },
+            { SSF_HTTPD_UT_POST("/buf", "Expect: 100 continue\r\n" SSF_HTTPD_UT_CL(5)) "hello",
+              true },
+            { SSF_HTTPD_UT_POST("/buf", "Expect: 200-continue\r\n" SSF_HTTPD_UT_CL(5)) "hello",
+              true },
+            { SSF_HTTPD_UT_POST("/buf", "Expect: 100-continue, foo\r\n" SSF_HTTPD_UT_CL(5))
+              "hello", true },
+            { SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_EXPECT "Expect: foo\r\n" SSF_HTTPD_UT_TE)
+              "0\r\n\r\n", true },
+            { SSF_HTTPD_UT_POST("/nope", "Expect: foo\r\n") SSF_HTTPD_UT_REQ_CLOSE("/none"),
+              false },
+            { "GET /none HTTP/1.0\r\nExpect: foo\r\nConnection: keep-alive\r\n\r\n"
+              SSF_HTTPD_UT_REQ_CLOSE("/none"), false }
+        };
+
+        for (i = 0; i < (sizeof(other) / sizeof(other[0])); i++)
+        {
+            uc = _SSFHTTPDUTBodyRun(other[i].req, strlen(other[i].req), 0, false);
+            off = 0;
+            (void)_SSFHTTPDUTBodyResp(uc, &off, 417u, other[i].isClose);
+            if (other[i].isClose == false) (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, true);
+            SSF_ASSERT((off == uc->txLen) && (_utBodyCalls == (other[i].isClose ? 0 : 1u)));
+            SSFHTTPDDeInit();
+        }
+    }
+
+    /* The client takes no bytes of 100 Continue for sendIdleTimeout: closed, body never read */
+    {
+        static const char stall[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_EXPECT
+                                                      SSF_HTTPD_UT_CL(5)) "hello";
+        SSFPortTick_t start;
+        SSFPortTick_t took;
+
+        _SSFHTTPDUTSetupBody(0, false);
+        _utOpts.sendIdleTimeout = t50;
+        _utScript.isSendStall = true;
+        _SSFHTTPDUTOpen(stall, sizeof(stall) - 1u);
+        start = SSFPortGetTick64();
+        uc = _SSFHTTPDUTRun(2000u);
+        took = SSFPortGetTick64() - start;
+        SSF_ASSERT((took >= t50) && (took < (t50 * 10u)));
+        SSF_ASSERT((uc->isOpen == false) && (uc->txLen == 0) && (_utBodyCalls == 0));
+        SSFHTTPDDeInit();
+
+        /* The client goes away instead */
+        _SSFHTTPDUTSetupBody(0, false);
+        _utScript.sendFailResult = SSF_NET_IO_CLOSED;
+        _SSFHTTPDUTOpen(stall, sizeof(stall) - 1u);
+        start = SSFPortGetTick64();
+        uc = _SSFHTTPDUTRun(2000u);
+        took = SSFPortGetTick64() - start;
+        SSF_ASSERT(took < (_utOpts.sendIdleTimeout / 2u));          /* At once, not timed out */
+        SSF_ASSERT((uc->isOpen == false) && (uc->txLen == 0) && (_utBodyCalls == 0));
+        SSFHTTPDDeInit();
+
+        /* After 100 Continue, bodyIdleTimeout applies to the body, not sendIdleTimeout */
+        _SSFHTTPDUTSetupBody(0, false);
+        _utOpts.bodyIdleTimeout = t50;
+        _SSFHTTPDUTOpen(stall, sizeof(stall) - 3u);
+        start = SSFPortGetTick64();
+        uc = _SSFHTTPDUTRun(2000u);
+        took = SSFPortGetTick64() - start;
+        SSF_ASSERT((took >= t50) && (took < (t50 * 10u)));
+        off = 0;
+        SSF_ASSERT(_SSFHTTPDUTIs100(uc, &off));
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 408u, true);
+        SSF_ASSERT(_utBodyCalls == 0);
+        SSFHTTPDDeInit();
+    }
+
+    /* A slow client: bodyIdleTimeout starts once 100 Continue is sent */
+    {
+        static const char slow[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_EXPECT
+                                                     SSF_HTTPD_UT_CL(5)) "hello";
+
+        _SSFHTTPDUTSetupBody(0, false);
+        _utOpts.bodyIdleTimeout = t50;
+        _utOpts.sendIdleTimeout = t50;          /* Each byte taken restarts it */
+        _utScript.txChunk = 8u;
+        _utScript.sendGap = t50 / 2u;                         /* 100 Continue takes 4 sends */
+        _SSFHTTPDUTOpen(slow, sizeof(slow) - 1u);
+        uc = _SSFHTTPDUTRun(5000u);
+        off = 0;
+        SSF_ASSERT(_SSFHTTPDUTIs100(uc, &off));
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, false);
+        SSF_ASSERT((_utBodyCalls == 1u) && (_utBodyLen == 5u));
+        SSFHTTPDDeInit();
+    }
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfhttpd unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
@@ -2133,6 +2344,7 @@ void SSFHTTPDUnitTest(void)
         _SSFHTTPDUTRespond();
         _SSFHTTPDUTEviction();
         _SSFHTTPDUTBodies();
+        _SSFHTTPDUTExpect();
     }
 }
 #endif /* SSF_CONFIG_HTTPD_UNIT_TEST */

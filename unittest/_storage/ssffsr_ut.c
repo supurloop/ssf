@@ -2358,6 +2358,165 @@ static void _SSFFSRUTFromLast(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Fresh volume with 1-byte data records filling sectors A (the first head) and B; *lastBOut is  */
+/* the newest record, *startBOut B's start, *throughOut the first record boundary to service.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTLastSetup(SSFFSRVol_t *vol, uint64_t *lastBOut, uint64_t *startBOut,
+                               uint64_t *throughOut)
+{
+    const uint32_t size = SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize());
+    uint16_t first;
+
+    _SSFFSRUTFreshVolume(vol);
+    first = vol->head;
+    while ((vol->head == first) || ((SSF_FSR_SECTOR_SIZE - vol->headPos) >= size))
+    { _SSFFSRUTAppendRec(vol, 1u, true); }
+    SSF_ASSERT(vol->head == ((first + 1u) % SSF_FSR_UT_SECTORS));
+    *lastBOut = vol->endOffset - size;
+    *startBOut = vol->headStart;
+    *throughOut = size;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Services one record boundary at a time (from *through) until head is sector i, then extra     */
+/* more; every boundary is at or before dataEnd.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTServiceUntil(SSFFSRVol_t *vol, uint64_t *through, uint64_t dataEnd,
+                                  uint16_t i, uint32_t extra)
+{
+    const uint32_t size = SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize());
+
+    while (vol->head != i)
+    {
+        SSF_ASSERT(*through <= dataEnd);
+        SSF_ASSERT(SSFFSRService(vol, 0, *through, NULL));
+        *through += size;
+    }
+    for (; extra > 0; extra--)
+    {
+        SSF_ASSERT(*through <= dataEnd);
+        SSF_ASSERT(SSFFSRService(vol, 0, *through, NULL));
+        *through += size;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Breaks the record header at logical offset in sector i (logical start start).                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTBreakRecHdr(uint16_t i, uint64_t start, uint64_t offset)
+{
+    /* Bit 0 of the type byte (0xa5): the header no longer decodes */
+    SSFFSSimFlipBit(&_ssfFSRUTSim, (uint32_t)(i * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA +
+                    (uint32_t)(offset - start) + 2u, 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests FROM_LAST after Mount when the head holds no data record: the walk back through    */
+/* older window sectors (fsr_from_last L04, LD01 a, LD02 a).                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTFromLastWalk(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    uint64_t lastB;
+    uint64_t startB;
+    uint64_t through;
+    uint32_t size;
+    uint16_t b;
+    uint8_t pass;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass == 0) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 0) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        size = SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize());
+
+        /* Head C empty (header only, S33), then holding a service record: newest in B */
+        _SSFFSRUTLastSetup(&vol, &lastB, &startB, &through);
+        b = vol.head;
+        _SSFFSRUTServiceUntil(&vol, &through, lastB + size, (uint16_t)((b + 1u) %
+                              SSF_FSR_UT_SECTORS), 0);
+        SSF_ASSERT(vol.headPos == SSF_FSR_RECORD_AREA);
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        _SSFFSRUTCheckLast(&vol, lastB, 1u);
+        _SSFFSRUTServiceUntil(&vol, &through, lastB + size, vol.head, 1u);
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        _SSFFSRUTCheckLast(&vol, lastB, 1u);
+
+        /* Two sectors back: head D, C holds only service records, A has left the window */
+        _SSFFSRUTServiceUntil(&vol, &through, lastB + size, (uint16_t)((b + 2u) %
+                              SSF_FSR_UT_SECTORS), 1u);
+        SSF_ASSERT((vol.windowCount == 3u) && (vol.startOffset == startB));
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        _SSFFSRUTCheckLast(&vol, lastB, 1u);
+
+        /* LD02: a broken header after the newest record before it: that record, CORRUPT */
+        _SSFFSRUTBreakRecHdr(b, startB, lastB);
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == (lastB - size));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 1u);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+
+        /* No data record before the break in B and none older in the window: END */
+        _SSFFSRUTBreakRecHdr(b, startB, startB);
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == vol.endOffset);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+
+        /* After Reset and Mount: no data, END */
+        SSF_ASSERT(SSFFSRReset(&vol, NULL));
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == vol.endOffset);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+        SSFFSRUnmount(&vol);
+
+        /* B's first record header broken, head C: the walk goes on to A's newest record */
+        _SSFFSRUTLastSetup(&vol, &lastB, &startB, &through);
+        _SSFFSRUTServiceUntil(&vol, &through, lastB + size, (uint16_t)((b + 1u) %
+                              SSF_FSR_UT_SECTORS), 1u);
+        _SSFFSRUTBreakRecHdr(b, startB, startB);
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == (startB - size));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 1u);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+        SSFFSRUnmount(&vol);
+
+        /* B's sector header fails on the walk's read (Mount read it twice before: the head */
+        /* search and the window walk): older offsets cannot be reached, END                */
+        _SSFFSRUTLastSetup(&vol, &lastB, &startB, &through);
+        _SSFFSRUTServiceUntil(&vol, &through, lastB + size, (uint16_t)((b + 2u) %
+                              SSF_FSR_UT_SECTORS), 1u);
+        SSFFSRUnmount(&vol);
+        SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)(b * SSF_FSR_SECTOR_SIZE), 2u,
+                            SSF_FS_SIM_READ_FAULT_FAIL);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSF_ASSERT(vol.windowCount == 3u);
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == vol.endOffset);
+        SSFFSRUnmount(&vol);
+        _SSFFSRUTSimDeInit();
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFFSRService(): records, the no-room path (S33), failures and cuts, the boundary  */
 /* check (S34).                                                                                  */
 /* --------------------------------------------------------------------------------------------- */
@@ -5125,6 +5284,7 @@ void SSFFSRUnitTest(void)
     _ssfFSRUTBusy = 0;
     _SSFFSRUTReadEdges();
     _SSFFSRUTFromLast();
+    _SSFFSRUTFromLastWalk();
     _SSFFSRUTService();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();

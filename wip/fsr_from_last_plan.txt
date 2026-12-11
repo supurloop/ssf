@@ -12,7 +12,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. No on-flash format change (SSF_FSR_FORMAT_VERSION stays 1). Step
           numbers never change; done steps are marked in place. Decisions are asked one at
           a time, when their step comes up.
-Status  : L01 (99b79cf), L02 (59c0076); L03 (COMMIT).
+Status  : L01 (99b79cf), L02 (59c0076), L03 (d364215), L04 (COMMIT).
 
 Background (current code)
 -------------------------
@@ -69,6 +69,14 @@ Decisions (asked one at a time)
         (a) Fall back to the start of the sector that could not be walked: the reader
             returns the newest record after some older ones (and maybe CORRUPT first).
         (b) Fall back to endOffset: FROM_LAST then reads END, as if there were no data.
+        Asked as: (a) newest data record before the bad record header in that sector,
+        else keep walking back; (b) that sector's start; (c) END; (d) Mount fails DEVICE
+        on a port read that returns false.
+        DECIDED 2026-12-11: (a) newest before the bad spot (ReadRecord skips the rest of a
+        non-head sector after a bad record header, so nothing after it is reachable).
+        Consequence, not a new choice: a SECTOR header that cannot be read on the walk
+        ends it with no data (END). Mount's window walk read it moments before, so this
+        is transient, and _SSFFSRFindSector cannot reach offsets older than it.
   LD03  Expose the newest record's offset in SSFFSRStat_t (lastOffset field)?
         (a) No: FROM_LAST is enough.
         (b) Yes: lets an app compare with SSFFSRTell() without a reader.
@@ -114,6 +122,16 @@ Steps
   L04  Mount, head without data (per LD01, LD02): tests: head filled by service records
        only, newest data one and two sectors back; after Reset then remount (END); a
        decayed header on the walk (per LD02); encrypted volume variant.
+       DONE 2026-12-11: _SSFFSRFindLastData, called by _SSFFSRMountScan when the head has
+       no data record; _SSFFSRReadWindowHeader moved above it (no prototypes in the
+       file). Tests: _SSFFSRUTFromLastWalk, plain and encrypted: head empty (S33) and
+       with a service record, newest one back; two back across a service-only sector;
+       a broken header after the newest (that record, CORRUPT, END); none before the
+       break and none older (END); Reset then Mount (END); B's first header broken
+       (walk on to A's newest, then CORRUPT, END); B's sector header read fails on the
+       walk's read (window still 3, END). Helpers _SSFFSRUTLastSetup,
+       _SSFFSRUTServiceUntil, _SSFFSRUTBreakRecHdr. Red at the first remount. Spot
+       check ssffsr-p1 PASS.
   L05  LD04 behaviour and its test (decayed newest data record mid-head).
   L06  Unit test model (_SSFFSRUTReadModel, ssffsr_ut.c ~1989, 2041): the from cycle
        becomes % 4u and the model knows FROM_LAST; thread test readers may use it too.

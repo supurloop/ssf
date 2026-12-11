@@ -615,7 +615,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     vol->isHeadClosed = isTorn;
     vol->isHeadTorn = isTorn;
 
-    /* No data record in the head: none known (fsr_from_last L04 looks in older sectors) */
+    /* No data record in the head: the end (Mount then looks in older sectors) */
     if (dataPos == 0) dataPos = pos;
     vol->lastOffset = vol->headStart + (dataPos - SSF_FSR_RECORD_AREA);
 }
@@ -679,6 +679,71 @@ static void _SSFFSRScanWindow(SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads the header of window sector i into hdrOut and returns true if it is ours with sequence  */
+/* seq.                                                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReadWindowHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq,
+                                    SSFFSRHeader_t *hdrOut)
+{
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(hdrOut != NULL);
+
+    return _SSFFSRReadHeader(vol->ctx, i, hdrOut) &&
+           _SSFFSRIsHeaderOurs(hdrOut, i, vol->sectorCount) && (hdrOut->sequence == seq);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* With no data record in the head, sets lastOffset to the newest data record of the window      */
+/* sectors before it (fsr_from_last LD01 a). In each sector the walk stops at a record header    */
+/* that cannot be read or does not fit, as readers do: the newest data record before it counts   */
+/* (LD02 a). A sector header that cannot be read ends the walk: readers cannot find offsets      */
+/* older than it.                                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
+{
+    uint8_t buf[SSF_FSR_REC_HDR_SIZE];
+    SSFFSRHeader_t hdr;
+    SSFFSRRecHdr_t rec;
+    uint64_t bound;
+    uint64_t offset;
+    uint32_t expect;
+    uint32_t pos;
+    uint32_t size;
+    uint16_t k;
+    uint16_t j;
+    bool isFound = false;
+
+    SSF_REQUIRE(vol != NULL);
+
+    bound = vol->headStart;
+    expect = _SSFFSRPrevSequence(vol->headSequence, vol->isHeadSkip);
+    for (k = 1; (k < vol->windowCount) && (isFound == false); k++)
+    {
+        j = (uint16_t)((vol->head + vol->sectorCount - k) % vol->sectorCount);
+        if (_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false) return;
+        offset = hdr.sectorStart;
+        pos = SSF_FSR_RECORD_AREA;
+        while ((offset < bound) && (pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)))
+        {
+            if ((SSF_FSR_PORT_READ(vol->ctx, SSF_FSR_SECTOR_OFFSET(j) + pos, buf,
+                                   sizeof(buf)) == false) ||
+                (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) break;
+            size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
+            if ((size > (bound - offset)) || (size > (SSF_FSR_SECTOR_SIZE - pos))) break;
+            if (rec.type == SSF_FSR_REC_TYPE_DATA)
+            {
+                vol->lastOffset = offset;
+                isFound = true;
+            }
+            offset += size;
+            pos += size;
+        }
+        bound = hdr.sectorStart;
+        expect = _SSFFSRPrevSequence(hdr.sequence, (hdr.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Rebuilds vol's ring from flash: head, window and head sector (section 15.2). Writes nothing.  */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
@@ -739,6 +804,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     /* Head sector: end, torn tail, service records */
     _SSFFSRScanHead(vol);
     vol->endOffset = vol->headStart + (vol->headPos - SSF_FSR_RECORD_AREA);
+    if (vol->lastOffset == vol->endOffset) _SSFFSRFindLastData(vol);
     vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
 
     /* No consumer has serviced past the end; a cursor beyond it came from bad flash (R03) */
@@ -1045,20 +1111,6 @@ static void _SSFFSREraseAhead(SSFFSRVol_t *vol)
     { return; }
     vol->spareState = SSF_FSR_SPARE_ERASING;
     if (SSF_FSR_PORT_IS_BUSY(vol->ctx) == false) (void)_SSFFSRFinishErase(vol);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Reads the header of window sector i into hdrOut and returns true if it is ours with sequence  */
-/* seq.                                                                                          */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadWindowHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq,
-                                    SSFFSRHeader_t *hdrOut)
-{
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(hdrOut != NULL);
-
-    return _SSFFSRReadHeader(vol->ctx, i, hdrOut) &&
-           _SSFFSRIsHeaderOurs(hdrOut, i, vol->sectorCount) && (hdrOut->sequence == seq);
 }
 
 /* --------------------------------------------------------------------------------------------- */

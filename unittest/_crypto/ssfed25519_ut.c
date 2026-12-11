@@ -113,6 +113,23 @@ static size_t _SSFEd25519UTCountSentinel(uint8_t pattern)
     }
     return hits;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the bytes neither pattern nor zero (residue) in that frame, below its top 512 bytes   */
+/* (the entry point's own live frame sits there, above any scrub it runs).                       */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static size_t _SSFEd25519UTCountDeepDirty(uint8_t pattern)
+{
+    volatile uint8_t buf[_SSFED25519_UT_STACK_PROBE_SIZE];
+    size_t hits = 0;
+    size_t i;
+    for (i = 0; (i + 512u) < sizeof(buf); i++)
+    {
+        if ((buf[i] != pattern) && (buf[i] != 0u)) hits++;
+    }
+    return hits;
+}
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
@@ -906,6 +923,39 @@ void SSFEd25519UnitTest(void)
 
         /* No scrub leaves thousands; allow frame-layout residue (more on MSVC /RTC1 + /GS) */
         SSF_UT_PRINTF("--- ssfed25519 Sign scrub residue %u bytes ---\n", (unsigned)hitsAfter);
+#if _SSFED25519_UT_STACK_BOUNDS == 1
+#if defined(_MSC_VER)
+        SSF_ASSERT(hitsAfter < 512u);
+#else
+        SSF_ASSERT(hitsAfter < 64u);
+#endif
+#endif /* _SSFED25519_UT_STACK_BOUNDS */
+    }
+
+    /* ---- EC-05: PubKeyFromSeed (and so KeyGen) scrub the scalar multiply's stack too ---- */
+    /* (unscrubbed, about 590 residue bytes lie below the entry frames)                     */
+    {
+        uint8_t seed[32];
+        uint8_t pubKey[32];
+        size_t hitsAfter;
+
+        _SSFEd25519UTPolluteStack(_SSFED25519_UT_SENTINEL);
+        SSF_ASSERT(SSFEd25519KeyGen(seed, pubKey) == true);
+        hitsAfter = _SSFEd25519UTCountDeepDirty(_SSFED25519_UT_SENTINEL);
+        SSF_UT_PRINTF("--- ssfed25519 KeyGen deep residue %u bytes ---\n", (unsigned)hitsAfter);
+#if _SSFED25519_UT_STACK_BOUNDS == 1
+#if defined(_MSC_VER)
+        SSF_ASSERT(hitsAfter < 512u);
+#else
+        SSF_ASSERT(hitsAfter < 64u);
+#endif
+#endif /* _SSFED25519_UT_STACK_BOUNDS */
+
+        _SSFEd25519UTPolluteStack(_SSFED25519_UT_SENTINEL);
+        SSFEd25519PubKeyFromSeed(seed, pubKey);
+        hitsAfter = _SSFEd25519UTCountDeepDirty(_SSFED25519_UT_SENTINEL);
+        SSF_UT_PRINTF("--- ssfed25519 PubKeyFromSeed deep residue %u bytes ---\n",
+                      (unsigned)hitsAfter);
 #if _SSFED25519_UT_STACK_BOUNDS == 1
 #if defined(_MSC_VER)
         SSF_ASSERT(hitsAfter < 512u);

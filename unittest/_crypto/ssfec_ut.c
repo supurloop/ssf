@@ -1832,6 +1832,30 @@ void SSFECUnitTest(void)
                 SSF_ASSERT(SSFBNCmp(&sx, &dx) == 0);
                 SSF_ASSERT(SSFBNCmp(&sy, &dy) == 0);
             }
+
+            /* EC-02: wNAF recoding of u2 = 2^256 - 1 carries out of the curve width; also a */
+            /* u2 shorter than the curve (len 1) whose copy must not pick up stale limbs     */
+            {
+                uint16_t k;
+
+                SSFBNSetUint32(&u1, 1u, c->limbs);
+                SSFBNSetZero(&u2, c->limbs);
+                for (k = 0; k < c->limbs; k++) u2.limbs[k] = 0xFFFFFFFFu;
+                SSFECScalarMulDual(&viaShamir, &u1, &G, &u2, &Q, SSF_EC_CURVE_P256);
+                SSFECScalarMulDualBase(&viaDualBase, &u1, &u2, &Q, SSF_EC_CURVE_P256);
+                SSF_ASSERT(SSFECPointToAffine(&sx, &sy, &viaShamir,   SSF_EC_CURVE_P256) == true);
+                SSF_ASSERT(SSFECPointToAffine(&dx, &dy, &viaDualBase, SSF_EC_CURVE_P256) == true);
+                SSF_ASSERT(SSFBNCmp(&sx, &dx) == 0);
+                SSF_ASSERT(SSFBNCmp(&sy, &dy) == 0);
+
+                SSFBNSetUint32(&u2, 0x1234567u, 1u);
+                SSFECScalarMulDual(&viaShamir, &u1, &G, &u2, &Q, SSF_EC_CURVE_P256);
+                SSFECScalarMulDualBase(&viaDualBase, &u1, &u2, &Q, SSF_EC_CURVE_P256);
+                SSF_ASSERT(SSFECPointToAffine(&sx, &sy, &viaShamir,   SSF_EC_CURVE_P256) == true);
+                SSF_ASSERT(SSFECPointToAffine(&dx, &dy, &viaDualBase, SSF_EC_CURVE_P256) == true);
+                SSF_ASSERT(SSFBNCmp(&sx, &dx) == 0);
+                SSF_ASSERT(SSFBNCmp(&sy, &dy) == 0);
+            }
         }
 #endif /* SSF_EC_CONFIG_FIXED_BASE_P256 */
 

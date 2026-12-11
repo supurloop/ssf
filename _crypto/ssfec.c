@@ -1422,7 +1422,7 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *rOut, const SSFBN_t *k, const SS
     SSFECPoint_t table[_SSF_EC_VTWNAF_TABLE_SIZE]; /* table[i] = [(2i+1)] P */
     SSFECPOINT_DEFINE(twoP, SSF_EC_MAX_LIMBS);
     SSFECPOINT_DEFINE(neg, SSF_EC_MAX_LIMBS);
-    SSFBN_DEFINE(kCopy, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(kCopy, SSF_EC_MAX_LIMBS + 1u); /* + 1: a negative digit's add may carry out */
     int8_t digits[_SSF_EC_VTWNAF_MAX_DIGITS];
     size_t nDigits = 0;
     size_t i;
@@ -1484,8 +1484,9 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *rOut, const SSFBN_t *k, const SS
     }
 
     /* Compute wNAF digits (emitted LSB-first, processed MSB-first below). */
-    SSFBNCopy(&kCopy, k);
-    kCopy.len = c->limbs;
+    /* k zero-extended one limb past the curve width: recoding 2^bits - 1 carries into it (EC-02) */
+    SSFBNSetZero(&kCopy, (uint16_t)(c->limbs + 1u));
+    memcpy(kCopy.limbs, k->limbs, (size_t)k->len * sizeof(SSFBNLimb_t));
     while (!SSFBNIsZero(&kCopy))
     {
         int8_t d;

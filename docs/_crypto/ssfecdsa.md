@@ -45,7 +45,9 @@ ECDSA signatures (FIPS 186-4) with deterministic RFC 6979 nonces, and ECDH key a
   compressed keys are rejected. Signature is DER `SEQUENCE { INTEGER r, INTEGER s }`, 39–72
   bytes for P-256 and 71–104 for P-384.
 - **`Verify` accepts only strict DER** (canonical lengths, minimal positive integers, no
-  trailing data) and `r`, `s` in `[1, n−1]`, so signatures are not malleable.
+  trailing data) and `r`, `s` in `[1, n−1]`, so the encoding is not malleable. The value is, as
+  in any ECDSA: `(r, n − s)` also verifies (there is no low-S rule). Do not use a signature's
+  bytes as a unique identifier for the message.
 - **ECDH output is not a key.** Derive keys from it with [`ssfhkdf`](ssfhkdf.md).
 - `Verify` and `ECDHComputeSecret` validate the peer public key (on curve, in range, not
   identity) before any arithmetic, which blocks invalid-curve attacks.

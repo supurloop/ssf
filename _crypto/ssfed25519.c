@@ -840,9 +840,10 @@ void SSFEd25519PubKeyFromSeed(const uint8_t seed[SSF_ED25519_SEED_SIZE],
     _SSFEd25519GeScalarMultBase(&A, a);
     _SSFEd25519GeEncode(pubKeyOut, &A);
 
-    /* Zeroize sensitive data */
+    /* Zeroize sensitive data, and the scalar multiply's partial multiples of a below (EC-05) */
     SSFCryptSecureZero(h, sizeof(h));
     SSFCryptSecureZero(a, sizeof(a));
+    _SSFEd25519StackScrub();
 }
 
 /* --------------------------------------------------------------------------------------------- */

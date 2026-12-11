@@ -11,7 +11,8 @@ Method     : Code read, then probes built out of tree (unittest/build/audit-prob
              git-ignored) from unmodified library sources: PU 1, 4 x 64 KB sectors, ASan +
              UBSan, ssffssim as the port. PROVED = reproduced. Probe: pL (R01). pA-pF, pH-pK
              re-run: all right. No library, test or doc file was changed.
-Status     : 2 findings (1 medium, 1 low), plus info items. None fixed.
+Status     : 2 findings (1 medium, 1 low), plus info items. R02 (M00, e5bfd74), R01 (M01
+             docs) FIXED: all findings closed (wip/ssffsr_audit7_plan.txt, 2026-12-11).
 
 Summary
 -------
@@ -24,11 +25,11 @@ Summary
   disagrees with the library spins forever instead of failing (seen during L00).
 
   Id   Sev     Area             Short
-  R01  medium  encryption doc   Clearing the encrypted flag (CRC only) makes a keyed Mount KEY;
+  R01  medium  encryption doc   FIXED. Clearing the encrypted flag (CRC only) makes a keyed Mount KEY;
                                 a keyless retry mounts and new records go to flash in
                                 plaintext; the docs neither warn nor list the flag as
                                 unprotected
-  R02  low     unit test        _SSFFSRUTLastSetup loops without a bound: a size mismatch
+  R02  low     unit test        FIXED. _SSFFSRUTLastSetup loops without a bound: a size mismatch
                                 spins forever instead of asserting
   I01  info    checked          Areas reviewed with nothing found
 
@@ -36,7 +37,7 @@ Summary
 FINDINGS
 ===============================================================================
 
-R01. A keyless retry after KEY writes plaintext                           MEDIUM PROVED
+R01. A keyless retry after KEY writes plaintext                           MEDIUM PROVED FIXED
     Where  : docs/_storage/ssffsr.md (Encryption: "Not protected" names sector headers' window
              start and cursors, not the encrypted flag; the keyed "Mount or format" example
              returns on KEY with no word on why); ssffsr.c _SSFFSRMountScan ("vol->encrypted
@@ -62,7 +63,7 @@ R01. A keyless retry after KEY writes plaintext                           MEDIUM
              code check (a keyless Mount refusing headers with a non-zero key check value or
              salt) would not help: the attacker zeroes those too.
 
-R02. An unbounded loop in a test helper                                    LOW
+R02. An unbounded loop in a test helper                                    LOW FIXED
     Where  : unittest/_storage/ssffsr_ut.c _SSFFSRUTLastSetup ("while ((vol->head == first)
              || (room >= size)) append 1 byte").
     Defect : It computes a record size itself and appends until the head has less room than

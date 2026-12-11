@@ -96,7 +96,7 @@ encryption. No heap.
   | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again. `Mount`, `Format`: no sector header read back (the flash is not answering); nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the reader did not move. `Format`: also a header that never reads back while counters restart. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
-  | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. |
+  | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. With the right key, the flash was altered: never mount without the key. |
 
   After `LOST`, `CORRUPT` or `AUTH_FAIL` the reader has moved on, and after `DEVICE` it retries
   the same record: call again. Two `DEVICE` in a row never come from one reader.
@@ -286,11 +286,12 @@ every record; the choice is per volume.
 - **Reads** verify the tag before decrypting into the caller's buffer; on `AUTH_FAIL` the buffer
   is zeroed.
 - **Sizes:** lengths are plaintext lengths; each record takes 20 more bytes of flash.
-- **Not protected:** record lengths, count and timing; sector headers (window start and cursors,
-  CRC only), so an attacker with flash access can make records read as `LOST` or serviced but
-  cannot forge them; rollback to an older image; removal of the newest records. Records
-  appended after a rollback draw new nonces, so no keystream repeats. No secure delete and no
-  key rotation (format with the new key).
+- **Not protected:** record lengths, count and timing; sector headers (window start, cursors
+  and the encrypted flag, CRC only), so an attacker with flash access can make records read as
+  `LOST` or serviced, or a keyed Mount fail with `KEY`, but cannot forge them; rollback to an
+  older image; removal of the newest records. Records appended after a rollback draw new
+  nonces, so no keystream repeats. No secure delete and no key rotation (format with the new
+  key).
 
 <!-- doccheck: include ssffsr.h -->
 ```c
@@ -306,6 +307,9 @@ bool AppSecureLogStart(SSFFSRVol_t *vol, void *flashCtx, const uint8_t key[SSF_F
 
     if (AppRandom(seed, sizeof(seed)) == false) return false;
     if (SSFFSRMount(vol, flashCtx, 16u, key, SSF_FSR_KEY_SIZE, seed, &outcome)) return true;
+
+    /* On KEY never retry without the key: the encrypted flag is not authenticated, and a  */
+    /* keyless Mount of a tampered volume would log every new record in plaintext.         */
     if (outcome != SSF_FSR_OUTCOME_NOT_FORMATTED) return false;
     if (AppRandom(salt, sizeof(salt)) == false) return false;
     if (SSFFSRFormat(flashCtx, 16u, key, SSF_FSR_KEY_SIZE, salt, &outcome) == false) return false;

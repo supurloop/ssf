@@ -7,7 +7,7 @@ Rules   : One step at a time; a code change is test first (a unit test that fail
           unit test only, PU 1). Main build (PU 16) and full suites only when asked. Step
           numbers never change; done steps are marked in place. Decisions are asked one at a
           time.
-Status  : M00 (COMMIT).
+Status  : M00 (e5bfd74), M01 + M02 (COMMIT).
 
 Decisions
 ---------
@@ -30,4 +30,10 @@ Steps
        encrypted flag is not authenticated; a keyless Mount of a tampered volume logs in
        plaintext); KEY row: with the right key, the flash was altered: never mount without
        it; "Not protected": the encrypted flag joins the header fields. doccheck.
+       DONE 2026-12-11: the keyed example comments the KEY return (never retry without
+       the key: the flag is not authenticated, a keyless Mount of a tampered volume logs in
+       plaintext); KEY row: with the right key the flash was altered, never mount without
+       it; "Not protected": the encrypted flag joins the CRC-only header fields, which can
+       make a keyed Mount fail with KEY. No code change, no figures. doccheck 24 pass.
   M02  Spot check ssffsr-p1; main build and cross only when asked.
+       DONE 2026-12-11: ssffsr-p1 PASS after M00 (M01 is docs only).

@@ -235,10 +235,14 @@ bool SSFECPointValidate(const SSFECPoint_t *pt, SSFECCurve_t curve);
 ```
 
 Full check for untrusted points: not the identity, `x` and `y` in `[0, p-1]`, on the curve.
+The range check is on the affine values after reduction, so it expects reduced coordinates:
+Jacobian input with a coordinate at or above `p` (for example `Z = p + 1`) can pass. Points from
+[`SSFECPointDecode()`](#serialization) and [`SSFECPointFromAffine()`](#ssfecpointfromaffine)
+with `x`, `y` below `p` meet this.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `pt` | in | `const SSFECPoint_t *` | Point. Non-`NULL`. |
+| `pt` | in | `const SSFECPoint_t *` | Point, coordinates below `p`. Non-`NULL`. |
 | `curve` | in | `SSFECCurve_t` | Curve |
 
 **Returns:** `true` if all three checks pass.

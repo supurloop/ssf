@@ -42,8 +42,9 @@
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* rOut = a + b mod p, fully reduced; the carry fold is unconditional (constant time).           */
-
+/* rOut = a + b mod p, fully reduced; the carry fold is unconditional (constant time). Needs     */
+/* a + b below 2^257 - 38, as the single fold must not carry again: the ladder adds Mul / Sqr    */
+/* outputs (below p) to each other, to the input u (below 2^255) or to FeMulSmall (below p).     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFX25519FeAdd(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSFFE25519_t *b)
 {

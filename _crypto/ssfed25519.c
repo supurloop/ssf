@@ -44,7 +44,10 @@
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* rOut = a + b, lazily reduced below 2^256 (up to 2p if both inputs < p).                       */
+/* rOut = a + b, lazily reduced below 2^256 (up to 2p if both inputs < p). Needs a + b below     */
+/* 2^257 - 38: the carry past 2^256 is folded once, as 38, and that fold must not carry again.   */
+/* Every caller adds two values below 2p (Mul, Sqr, Sub or Neg outputs, decoded coordinates, or  */
+/* a sum of two values below p), so a + b < 4p = 2^257 - 76. A second fold would cost speed.     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFEd25519FeAdd(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSFFE25519_t *b)
 {
@@ -556,7 +559,9 @@ static void _SSFEd25519GeDoubleScalarMult(_ge_t *rOut, const uint8_t a[32], cons
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Scalar arithmetic modulo L (group order, SUPERCOP ref10 24-limb signed representation).       */
+/* Scalar arithmetic modulo L (group order): 64 signed int64 limbs of radix 2^8, folded down     */
+/* with 2^252 == -(L - 2^252) mod L, then one quotient subtracted. Right shifts of negative      */
+/* limbs assume an arithmetic shift (two's complement), as every supported compiler does.        */
 /* --------------------------------------------------------------------------------------------- */
 
 /* Multiply operands in the scalar arithmetic are int64 but fit int32 (checked under unit test). */

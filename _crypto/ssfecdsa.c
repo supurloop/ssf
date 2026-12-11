@@ -36,10 +36,10 @@
 /* --------------------------------------------------------------------------------------------- */
 #include "ssfassert.h"
 #include "ssfecdsa.h"
-#include "ssfhmac.h"
-#include "ssfsha1.h"
 #include "ssfsha2.h"
 #if SSF_ECDSA_CONFIG_ENABLE_SIGN == 1
+#include "ssfhmac.h"
+#include "ssfsha1.h"
 #include "ssfasn1.h"
 #endif
 #include "ssfprng.h"
@@ -159,6 +159,7 @@ static void _SSFECDSAScalarMulBase(SSFECPoint_t *rOut, const SSFBN_t *k, SSFECCu
     }
 }
 
+#if SSF_ECDSA_CONFIG_ENABLE_SIGN == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: select HMAC hash type for the curve.                                                */
 /* --------------------------------------------------------------------------------------------- */
@@ -220,6 +221,8 @@ static SSFHMACHash_t _SSFECDSANonceHMACHash(SSFECCurve_t curve, size_t hashLen, 
     }
 }
 
+#endif /* SSF_ECDSA_CONFIG_ENABLE_SIGN */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: bits2int per RFC 6979 Sec. 2.3.2: the leftmost qlen bits of the hash as an integer. */
 /* --------------------------------------------------------------------------------------------- */
@@ -227,6 +230,7 @@ static void _SSFECDSABits2Int(SSFBN_t *intOut, const uint8_t *hash, size_t hashL
                               const SSFECCurveParams_t *c)
 {
     size_t useLen;
+    bool isOk;
 
     SSF_REQUIRE(intOut != NULL);
     SSF_REQUIRE(hash != NULL);
@@ -240,9 +244,12 @@ static void _SSFECDSABits2Int(SSFBN_t *intOut, const uint8_t *hash, size_t hashL
         /* Yes, keep its leftmost c->bytes bytes. */
         useLen = c->bytes;
     }
-    SSF_ASSERT(SSFBNFromBytes(intOut, hash, useLen, c->limbs));
+    /* At most c->bytes bytes always fit c->limbs limbs */
+    isOk = SSFBNFromBytes(intOut, hash, useLen, c->limbs);
+    SSF_ASSERT(isOk);
 }
 
+#if SSF_ECDSA_CONFIG_ENABLE_SIGN == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: bits2octets per RFC 6979 2.3.4 (hash to integer mod n, then BE bytes coordBytes).   */
 /* --------------------------------------------------------------------------------------------- */
@@ -387,8 +394,6 @@ static bool _SSFECDSAGenK(SSFECCurve_t curve, const uint8_t *privKey, size_t pri
     SSFBNZeroize(kOut);
     return false; /* Should never reach here for valid inputs */
 }
-
-#if SSF_ECDSA_CONFIG_ENABLE_SIGN == 1
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: canonical DER INTEGER bytes of a BE integer in *canonOut (input or padBufOut).      */
@@ -632,6 +637,7 @@ static bool _SSFECDSASigDecode(const uint8_t *sig, size_t sigLen, const SSFECCur
     return true;
 }
 
+#if SSF_ECDSA_CONFIG_ENABLE_SIGN == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: reduces affine x mod n constant-time (one trial subtract + masked commit).          */
 /* --------------------------------------------------------------------------------------------- */
@@ -661,6 +667,7 @@ static void _SSFECDSAReduceModN(SSFBN_t *rOut, const SSFBN_t *x, const SSFECCurv
         rOut->limbs[i] = (tmp.limbs[i] & mask) | (rOut->limbs[i] & ~mask);
     }
 }
+#endif /* SSF_ECDSA_CONFIG_ENABLE_SIGN */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: validate a private key d is in [1, n-1].                                            */
@@ -722,14 +729,14 @@ bool SSFECDSAKeyGen(SSFECCurve_t curve, uint8_t *privKeyOut, size_t privKeySize,
     /* Did we fall out of the loop without finding a valid d? */
     if (attempts >= 100u) goto cleanup;
 
-    /* Export private key */
-    if (!SSFBNToBytes(&d, privKeyOut, c->bytes)) goto cleanup;
-
     /* Compute public key: Q = d * G */
     _SSFECDSAScalarMulBase(&Q, &d, curve);
 
     /* Encode public key in SEC 1 uncompressed format */
     if (!SSFECPointEncode(&Q, curve, pubKeyOut, pubKeySize, pubKeyLenOut)) goto cleanup;
+
+    /* Export the private key only once its public key exists */
+    if (!SSFBNToBytes(&d, privKeyOut, c->bytes)) goto cleanup;
 
     ok = true;
 

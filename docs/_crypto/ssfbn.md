@@ -34,10 +34,11 @@ a protocol SSF does not cover, such as a custom Diffie-Hellman group.
 
   | Timing | Functions |
   |---|---|
-  | **Constant-time** | [`Cmp`](#ssfbncmp), [`IsZero`/`IsOne`](#ssfbniszero), [`IsEven`/`IsOdd`](#ssfbniseven) (the result is one bit), [`TrailingZerosCT`](#trailingzeros), [`ShiftRightCT`](#ssfbnshiftrightct), [`Add`/`Sub`](#ssfbnadd), [`Mul`](#ssfbnmul), [`Square`](#ssfbnsquare), [`ModAdd`/`ModSub`](#modaddsub), [`ModMulCT`/`ModMulCTOdd`](#ssfbnmodmulct), [`ModMulNISTPrime`](#modmulnist), [`ModInvCT`](#modinvct), [`ModInvSmall`](#modinvsmall), [`ModMulSmall`](#ssfbnmodmulsmall), [`ModInvOdd`](#ssfbnmodinvodd), [`Mont*`](#mont), [`ModExp`](#modexp), [`ModExpMont`](#ssfbnmodexpmont), [`ModExpHalf`](#ssfbnmodexphalf), [`ModSmallCT`](#ssfbnmodsmallct), [`CondSwap`](#condswap), [`CondCopy`](#ssfbncondcopy), [`Mod`](#ssfbnmod), [`ModMul`](#ssfbnmodmul), [`ModSquare`](#ssfbnmodsquare), [`DivMod`](#ssfbndivmod), [`Gcd`](#ssfbngcd) (whether an operand is zero shows) |
+  | **Constant-time** | [`Copy`](#ssfbncopy), [`FromBytes`](#ssfbnfrombytes), [`ToBytes`](#ssfbntobytes) into at least `a->len × 4` bytes, [`GetBit`](#getbit) (for a public `pos`), [`Random`](#ssfbnrandom), [`Cmp`](#ssfbncmp), [`IsZero`/`IsOne`](#ssfbniszero), [`IsEven`/`IsOdd`](#ssfbniseven) (the result is one bit), [`TrailingZerosCT`](#trailingzeros), [`ShiftRightCT`](#ssfbnshiftrightct), [`ShiftLeft1`/`Right1`](#shift), [`Add`/`Sub`](#ssfbnadd), [`AddUint32`/`SubUint32`](#ssfbnaddsubuint32), [`MulUint32`](#ssfbnmuluint32), [`Mul`](#ssfbnmul), [`Square`](#ssfbnsquare), [`ModAdd`/`ModSub`](#modaddsub), [`ModMulCT`/`ModMulCTOdd`](#ssfbnmodmulct), [`ModMulNISTPrime`](#modmulnist), [`ModInvCT`](#modinvct), [`ModInvSmall`](#modinvsmall), [`ModMulSmall`](#ssfbnmodmulsmall), [`ModInvOdd`](#ssfbnmodinvodd), [`Mont*`](#mont) ([`MontInit`](#montinit): except `m`'s bit length), [`ModExp`](#modexp), [`ModExpMont`](#ssfbnmodexpmont), [`ModExpHalf`](#ssfbnmodexphalf), [`ModSmallCT`](#ssfbnmodsmallct), [`CondSwap`](#condswap), [`CondCopy`](#ssfbncondcopy), [`Mod`](#ssfbnmod), [`ModMul`](#ssfbnmodmul), [`ModSquare`](#ssfbnmodsquare), [`DivMod`](#ssfbndivmod), [`Gcd`](#ssfbngcd) (whether an operand is zero shows) |
   | **Constant-time for odd `m` of at most [`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs) limbs** | [`ModInvExt`](#ssfbnmodinvext) (odd `m` only), [`ModMulNIST`](#modmulnist) (the NIST primes, or the fallback) |
   | **Constant-time for prime `m`** | [`ModInv`](#modinv) (Fermat) |
-  | **Variable-time** (public data only) | [`ModInvExt`](#ssfbnmodinvext) with even `m`, [`ModExpPub`](#modexppub), [`ModExpMontPub`](#ssfbnmodexpmontpub), [`BitLen`](#bitlen), [`TrailingZeros`](#trailingzeros), [`ShiftLeft1`/`Right1`](#shift), [`ShiftLeft`/`Right`](#shift-multi), [`ModUint32`](#ssfbnmoduint32), [`IsProbablePrime`](#ssfbnisprobableprime), [`GenPrime`](#ssfbngenprime) |
+  | **Constant-time for what is kept** (rejected draws and composites, which are discarded, show) | [`RandomBelow`](#ssfbnrandombelow), [`IsProbablePrime`](#ssfbnisprobableprime) and [`GenPrime`](#ssfbngenprime) for a candidate that passes (only the verdict is branched on) |
+  | **Variable-time** (public data only) | [`ModInvExt`](#ssfbnmodinvext) with even `m`, [`ModExpPub`](#modexppub), [`ModExpMontPub`](#ssfbnmodexpmontpub), [`BitLen`](#bitlen), [`TrailingZeros`](#trailingzeros), [`ShiftLeft`/`Right`](#shift-multi), [`ModUint32`](#ssfbnmoduint32), [`CmpUint32`](#ssfbncmpuint32), [`ToBytes`](#ssfbntobytes) into fewer than `a->len × 4` bytes |
 
 - [`SSFBNZeroize()`](#ssfbnzeroize) every number that held a secret before it goes out of scope.
 - **Stack residue.** For speed, some functions leave secret-dependent temporaries in freed stack
@@ -220,7 +221,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssfbnmont-t"></a>`SSFBNMont_t` | Struct | Montgomery context (`mod`, `rr` = `R² mod m`, `mp`, `len`); opaque. Declare with [`SSFBNMONT_DEFINE`](#ssfbnmont-define), set up with [`SSFBNMontInit()`](#montinit). |
 | <a id="ssfbn-define"></a>`SSFBN_DEFINE(name, nlimbs)` | Macro | Declares `SSFBN_t name` with uninitialized storage of `nlimbs` limbs (`len` 0). Two declarations, so only where declarations may go. Size it for the widest value, e.g. `SSF_BN_MAX_LIMBS` for RSA. |
 | <a id="ssfbnmont-define"></a>`SSFBNMONT_DEFINE(name, nlimbs)` | Macro | The same for an `SSFBNMont_t` |
-| <a id="nist-constants"></a>`SSFBNNistP256`, `SSFBNNistP384` | `extern const SSFBN_t` | The P-256 and P-384 primes, for [`SSFBNModMulNIST()`](#modmulnist); defined when `SSF_BN_CONFIG_MAX_BITS` is at least 512 / 768 |
+| <a id="nist-constants"></a>`SSFBNNistP256`, `SSFBNNistP384` | `extern const SSFBN_t` | The P-256 and P-384 primes, for [`SSFBNModMulNIST()`](#modmulnist); defined when `SSF_BN_CONFIG_MAX_BITS` is at least 512 / 768. Read-only (flash): `Copy`, `FromBytes`, `SetZero`, `SetUint32`, `SetOne` and `Zeroize` trap on one as the output. |
 | `SSFBNNistP256Limbs`, `SSFBNNistP384Limbs` | `extern const SSFBNLimb_t[8]` / `[12]` | Their limbs. A modulus pointing here is recognized without a full compare. |
 
 <a id="function-reference"></a>
@@ -1070,7 +1071,7 @@ written only on success.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `rOut` | out | `SSFBN_t *` | Inverse. Non-`NULL`; not `a` or `m` (the check then fails); `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Inverse. Non-`NULL`; may be `a` or `m`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus, prime. Non-`NULL`; `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`. |
 
@@ -1093,7 +1094,7 @@ with even `m` it is written only on success.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `rOut` | out | `SSFBN_t *` | Inverse. Non-`NULL`; not `a` or `m` for even `m`; `cap ≥ m->len`. |
+| `rOut` | out | `SSFBN_t *` | Inverse. Non-`NULL`; may be `a` or `m`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`. |
 
@@ -1236,8 +1237,9 @@ void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m);
 
 Sets up a Montgomery context for `m`. Montgomery form holds `aR mod m` (`R = 2^(32 × len)`),
 making repeated multiplies under one modulus cheap; operands in that form have `ctx->len` limbs
-(checked). Constant-time; costs about three Montgomery squarings when `m`'s top bit is set, about
-six otherwise. `m == 1` gives `rr == 0`.
+(checked). Constant-time in `m`'s value, but not its bit length (public for RSA and the curves),
+which sets the path: about three Montgomery squarings when `m`'s top bit is set, about six
+otherwise. `m == 1` gives `rr == 0`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -1542,7 +1544,9 @@ Computes `a mod d` in constant time, for secret values (trial division uses it).
 void SSFBNRandom(SSFBN_t *aOut, uint16_t numLimbs, SSFPRNGContext_t *prngInOut);
 ```
 
-Fills `numLimbs` limbs of `aOut` from `prngInOut` and sets `aOut->len = numLimbs`.
+Fills `numLimbs` limbs of `aOut` from `prngInOut` and sets `aOut->len = numLimbs`. The PRNG
+output is copied into the limb storage as bytes, so the same seed gives different numbers on
+little- and big-endian hosts (and so different keys from seeded key generation).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -1593,7 +1597,8 @@ Values derived from `n` are wiped.
 | `rounds` | in | `uint16_t` | Witnesses. `≥ 1` (traps). `≥ 5` for a random candidate; 40 to 64 when `n` may be chosen by an attacker. |
 | `prngInOut` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
 
-**Returns:** `true` if `n` is probably prime.
+**Returns:** `true` if `n` is probably prime; `false` if it is composite, or (chance at most
+2⁻¹⁰⁰) if no witness in range was drawn in 100 tries.
 
 ---
 

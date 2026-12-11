@@ -172,9 +172,11 @@ void _SSFECCombSelectForTest(SSFECPoint_t *pickedOut, SSFECPoint_t *expectOut, S
                              uint32_t mask);
 #endif
 
+#if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)
 /* Test wrapper for the variable-time wNAF scalar mul (PUBLIC-INPUT ONLY). */
 void _SSFECScalarMulVTwNAFForTest(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECPoint_t *p,
                                   SSFECCurve_t curve);
+#endif
 
 /* Test-only exit hook fired AFTER zeroization, BEFORE return; NULL in production. */
 extern void (*_ssfecToAffineTestExitHook)(void *ctx, const SSFBN_t *zInv, const SSFBN_t *zInv2,

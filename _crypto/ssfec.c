@@ -1268,7 +1268,6 @@ static void _SSFECScalarMulComb(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFE
     SSFBNZeroize(&rSaved.z);
 }
 
-#endif /* SSF_EC_CONFIG_FIXED_BASE_P256 || SSF_EC_CONFIG_FIXED_BASE_P384 */
 
 /* Per-curve strip width d = ceil(nbits / h). Multiplied by h it covers >= nbits. */
 #define _SSF_EC_P256_COMB_D (((256u + _SSF_EC_COMB_H) - 1u) / _SSF_EC_COMB_H)
@@ -1294,6 +1293,7 @@ static void _SSFECScalarMulComb(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFE
 #elif _SSF_EC_COMB_H == 6u
 #define _SSF_EC_LIST_NTABLE(M) _SSF_EC_LIST_64(M)
 #endif
+#endif /* SSF_EC_CONFIG_FIXED_BASE_P256 || SSF_EC_CONFIG_FIXED_BASE_P384 */
 
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
 

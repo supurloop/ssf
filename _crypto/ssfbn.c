@@ -158,6 +158,18 @@ const SSFBNLimb_t SSFBNNistP384Limbs[12] =
 const SSFBN_t SSFBNNistP384 = { (SSFBNLimb_t *)SSFBNNistP384Limbs, 12, 12 };
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 768 */
 
+/* The descriptors above cast away const: the assignment functions trap on one as an output */
+#if SSF_BN_CONFIG_MAX_BITS >= 768
+#define _SSF_BN_REQUIRE_WRITABLE(x) \
+    SSF_REQUIRE(((const SSFBNLimb_t *)(x)->limbs != SSFBNNistP256Limbs) && \
+                ((const SSFBNLimb_t *)(x)->limbs != SSFBNNistP384Limbs))
+#elif SSF_BN_CONFIG_MAX_BITS >= 512
+#define _SSF_BN_REQUIRE_WRITABLE(x) \
+    SSF_REQUIRE((const SSFBNLimb_t *)(x)->limbs != SSFBNNistP256Limbs)
+#else
+#define _SSF_BN_REQUIRE_WRITABLE(x) do { } while (0)
+#endif
+
 /* The 254 odd primes 3 to 1613 for trial division, each as half its gap from the prior (from 1) */
 static const uint8_t _SSFBNSmallPrimeHalfGaps[] = {
      1,  1,  1,  2,  1,  2,  1,  2,  3,  1,  3,  2,  1,  2,  3,  3,  1,  3,  2,  1,  3,  2,  3,  4,
@@ -253,6 +265,7 @@ void SSFBNSetZero(SSFBN_t *aOut, uint16_t numLimbs)
 {
     SSF_REQUIRE(aOut != NULL);
     SSF_REQUIRE(aOut->limbs != NULL);
+    _SSF_BN_REQUIRE_WRITABLE(aOut);
     SSF_REQUIRE(numLimbs >= 1u);
     SSF_REQUIRE(numLimbs <= SSF_BN_MAX_LIMBS);
     SSF_REQUIRE(numLimbs <= aOut->cap);
@@ -268,6 +281,7 @@ void SSFBNSetUint32(SSFBN_t *aOut, uint32_t val, uint16_t numLimbs)
 {
     SSF_REQUIRE(aOut != NULL);
     SSF_REQUIRE(aOut->limbs != NULL);
+    _SSF_BN_REQUIRE_WRITABLE(aOut);
     SSF_REQUIRE(numLimbs >= 1u);
     SSF_REQUIRE(numLimbs <= SSF_BN_MAX_LIMBS);
     SSF_REQUIRE(numLimbs <= aOut->cap);
@@ -284,6 +298,7 @@ void SSFBNSetOne(SSFBN_t *aOut, uint16_t numLimbs)
 {
     SSF_REQUIRE(aOut != NULL);
     SSF_REQUIRE(aOut->limbs != NULL);
+    _SSF_BN_REQUIRE_WRITABLE(aOut);
     SSF_REQUIRE(numLimbs >= 1u);
     SSF_REQUIRE(numLimbs <= SSF_BN_MAX_LIMBS);
     SSF_REQUIRE(numLimbs <= aOut->cap);
@@ -300,10 +315,17 @@ void SSFBNCopy(SSFBN_t *dstOut, const SSFBN_t *src)
     SSF_REQUIRE(dstOut->limbs != NULL);
     SSF_REQUIRE(src != NULL);
     SSF_REQUIRE(src->limbs != NULL);
+    _SSF_BN_REQUIRE_WRITABLE(dstOut);
     SSF_REQUIRE(src->len <= dstOut->cap);
     SSF_ASSUME(src->len <= dstOut->cap);
 
-    memcpy(dstOut->limbs, src->limbs, (size_t)src->len * sizeof(SSFBNLimb_t));
+    /* Are source and destination distinct storage (memcpy must not copy onto itself)? */
+    if (dstOut->limbs != src->limbs)
+    {
+        /* Yes */
+        memcpy(dstOut->limbs, src->limbs, (size_t)src->len * sizeof(SSFBNLimb_t));
+    }
+    /* No, only the length can change */
     dstOut->len = src->len;
 }
 
@@ -321,6 +343,7 @@ bool SSFBNFromBytes(SSFBN_t *aOut, const uint8_t *data, size_t dataLen, uint16_t
 
     SSF_REQUIRE(aOut != NULL);
     SSF_REQUIRE(aOut->limbs != NULL);
+    _SSF_BN_REQUIRE_WRITABLE(aOut);
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
     SSF_REQUIRE(numLimbs >= 1u);
     SSF_REQUIRE(numLimbs <= SSF_BN_MAX_LIMBS);
@@ -603,7 +626,8 @@ int8_t SSFBNCmp(const SSFBN_t *a, const SSFBN_t *b)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns 0 if a equals val, -1 if a < val, +1 if a > val; constant-time over a->len.           */
+/* Returns 0 if a equals val, -1 if a < val, +1 if a > val. Reads every limb, but branches on   */
+/* whether a has high limbs and on limb 0 against val: not constant time.                        */
 /* --------------------------------------------------------------------------------------------- */
 int8_t SSFBNCmpUint32(const SSFBN_t *a, uint32_t val)
 {
@@ -1229,10 +1253,11 @@ static void _SSFBNSchoolbookMulRaw(SSFBNLimb_t *rOut, const SSFBNLimb_t *a, uint
 static void _SSFBNKaratsubaMul(SSFBNLimb_t *rOut, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
                                uint16_t n)
 {
-    /* half+1-limb sum buffers and n+2-limb mid product. Sized for the largest allowed n. */
-    SSFBNLimb_t sumA[(SSF_BN_MAX_LIMBS / 2u) + 1u];
-    SSFBNLimb_t sumB[(SSF_BN_MAX_LIMBS / 2u) + 1u];
-    SSFBNLimb_t mid[SSF_BN_MAX_LIMBS + 2u];
+    /* half+1-limb sum buffers and n+2-limb mid product, sized for the largest allowed n: */
+    /* 2n <= SSF_BN_MAX_LIMBS, so half <= SSF_BN_MAX_LIMBS / 4                            */
+    SSFBNLimb_t sumA[(SSF_BN_MAX_LIMBS / 4u) + 1u];
+    SSFBNLimb_t sumB[(SSF_BN_MAX_LIMBS / 4u) + 1u];
+    SSFBNLimb_t mid[(SSF_BN_MAX_LIMBS / 2u) + 2u];
     uint16_t half;
     uint16_t i;
     SSFBNLimb_t borrow;
@@ -1392,8 +1417,8 @@ void SSFBNMulUint32(SSFBN_t *rOut, const SSFBN_t *a, uint32_t b)
     SSF_REQUIRE(rOut != a);
     SSF_REQUIRE(a->len >= 1u);
 
+    SSF_REQUIRE(((uint32_t)a->len + 1u) <= (uint32_t)SSF_BN_MAX_LIMBS);
     rLen = (uint16_t)(a->len + 1u);
-    SSF_REQUIRE(rLen <= SSF_BN_MAX_LIMBS);
     SSF_REQUIRE(rLen <= rOut->cap);
 
     carry = 0;
@@ -1726,7 +1751,7 @@ void SSFBNModMul(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(b->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE((uint16_t)(a->len + b->len) <= SSF_BN_MAX_LIMBS);
+    SSF_REQUIRE(((uint32_t)a->len + (uint32_t)b->len) <= (uint32_t)SSF_BN_MAX_LIMBS);
     SSF_REQUIRE(m->len <= rOut->cap);
 
     SSFBNMul(&prod, a, b);
@@ -1848,7 +1873,7 @@ void SSFBNModMulCT(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFB
     SSF_REQUIRE(SSFBNIsZero(m) == false);
     /* Odd m goes through Montgomery (no 2N-limb product); even m forms the full product (BN-04) */
     SSF_REQUIRE(((m->limbs[0] & 1u) != 0u) ? (m->len <= SSF_BN_MAX_MOD_LIMBS) :
-                ((uint16_t)(2u * m->len) <= SSF_BN_MAX_LIMBS));
+                ((2u * (uint32_t)m->len) <= (uint32_t)SSF_BN_MAX_LIMBS));
     SSF_REQUIRE(m->len <= rOut->cap);
 
     _SSF_BN_COUNT(_ssfbnFullWidthCalls);
@@ -1919,7 +1944,7 @@ void SSFBNModSquare(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
     SSF_REQUIRE(m->limbs != NULL);
     SSF_REQUIRE(a->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
-    SSF_REQUIRE((uint16_t)(a->len * 2u) <= SSF_BN_MAX_LIMBS);
+    SSF_REQUIRE(((uint32_t)a->len * 2u) <= (uint32_t)SSF_BN_MAX_LIMBS);
     SSF_REQUIRE(m->len <= rOut->cap);
 
     SSFBNSquare(&prod, a);
@@ -2160,7 +2185,8 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t
         /* tmp_s = old_s - quotient * cur_s with sign tracking; reduce mod m to bound product. */
         {
             SSFBN_DEFINE(qxs, SSF_BN_MAX_MOD_LIMBS);
-            SSF_ENSURE((uint16_t)(quotient.len + cur_s.len) <= SSF_BN_MAX_LIMBS);
+            SSF_ENSURE(((uint32_t)quotient.len + (uint32_t)cur_s.len) <=
+                       (uint32_t)SSF_BN_MAX_LIMBS);
             SSFBNMul(&prod, &quotient, &cur_s);
             SSFBNMod(&qxs, &prod, m);
 
@@ -3555,7 +3581,7 @@ void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m)
         {
             x = x * (2u - (m0 * x));
         }
-        ctx->mp = (SSFBNLimb_t)(-(int32_t)x);
+        ctx->mp = (SSFBNLimb_t)(0u - x);
     }
 
     /* R^2 mod m for R = 2^w, w = 32 * len = j * 2^s; w can exceed 16 bits */
@@ -4385,6 +4411,7 @@ void SSFBNZeroize(SSFBN_t *aOut)
 
     SSF_REQUIRE(aOut != NULL);
     SSF_REQUIRE(aOut->limbs != NULL);
+    _SSF_BN_REQUIRE_WRITABLE(aOut);
 
     /* Volatile write defeats dead-store elimination; struct fields stay so a remains usable. */
     p = (volatile SSFBNLimb_t *)aOut->limbs;
@@ -4803,8 +4830,14 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
                 }
                 /* No, re-draw. */
             }
+            /* Was every draw out of range (chance at most 2^-100)? */
+            if (attempts >= 100u)
+            {
+                /* Yes, no witness was tested: report not proven prime */
+                goto cleanup;
+            }
 
-            /* Take 1 back: the witness is the draw + 2, in [2, n-2]. */
+            /* No, take 1 back: the witness is the draw + 2, in [2, n-2]. */
             (void)SSFBNSubUint32(&x, &x, 1u);
 #if SSF_CONFIG_BN_UNIT_TEST == 1
             if (x.limbs[0] < _ssfbnMRWitnessMin) _ssfbnMRWitnessMin = x.limbs[0];

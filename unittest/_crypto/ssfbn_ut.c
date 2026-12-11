@@ -2242,6 +2242,27 @@ void SSFBNUnitTest(void)
         }
     }
 
+    /* ---- BN-10: the flash NIST primes are never an output; Copy onto itself is a no-op ---- */
+    {
+        SSFBN_DEFINE(a, SSF_BN_MAX_LIMBS);
+        static const uint8_t v[] = { 0x01u, 0x02u, 0x03u, 0x04u, 0x05u };
+
+        SSF_ASSERT(SSFBNFromBytes(&a, v, sizeof(v), 4u));
+        SSFBNCopy(&a, &a);
+        SSF_ASSERT((a.len == 4u) && (a.limbs[0] == 0x02030405u) && (a.limbs[1] == 0x01u));
+#if SSF_BN_CONFIG_MAX_BITS >= 512
+        SSF_ASSERT_TEST(SSFBNCopy((SSFBN_t *)&SSFBNNistP256, &a));
+        SSF_ASSERT_TEST(SSFBNSetZero((SSFBN_t *)&SSFBNNistP256, 8u));
+        SSF_ASSERT_TEST(SSFBNSetUint32((SSFBN_t *)&SSFBNNistP256, 1u, 8u));
+        SSF_ASSERT_TEST(SSFBNSetOne((SSFBN_t *)&SSFBNNistP256, 8u));
+        SSF_ASSERT_TEST(SSFBNFromBytes((SSFBN_t *)&SSFBNNistP256, v, sizeof(v), 8u));
+        SSF_ASSERT_TEST(SSFBNZeroize((SSFBN_t *)&SSFBNNistP256));
+#endif
+#if SSF_BN_CONFIG_MAX_BITS >= 768
+        SSF_ASSERT_TEST(SSFBNCopy((SSFBN_t *)&SSFBNNistP384, &a));
+#endif
+    }
+
     /* ---- SetZero, SetUint32, IsZero, IsOne ---- */
     {
         SSFBN_DEFINE(a, SSF_BN_MAX_LIMBS);

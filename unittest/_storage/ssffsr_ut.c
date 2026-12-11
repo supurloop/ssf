@@ -3127,6 +3127,82 @@ static void _SSFFSRUTHeaderNeverReads(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads with reader into a buffer of bufSize bytes (bufSize 0: a length query) and asserts the  */
+/* outcome.                                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTReadSized(SSFFSRVol_t *vol, SSFFSRReader_t *reader, size_t bufSize,
+                               SSFFSROutcome_t expect)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_MAX;
+    size_t len;
+
+    SSF_ASSERT(SSFFSRReadRecord(vol, reader, (bufSize == 0) ? NULL : buf, bufSize, &len,
+                                &outcome) == (expect == SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(outcome == expect);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a length query or BUF_TOO_SMALL keeps the retry: the payload read after it is */
+/* the same read again (ssffsr audit 4 R01, plan J00).                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTReadQuery(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    const size_t len = SSF_FSR_UT_LEN(40u);
+    uint32_t payload;
+    uint8_t pass;
+    uint8_t k;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass == 0) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 0) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        for (k = 0; k < 3u; k++)
+        {
+            /* r1 r2 r3; r2's payload never reads back (k 0, 1) or fails once (k 2) */
+            _SSFFSRUTFreshVolume(&vol);
+            payload = ((uint32_t)vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA +
+                      SSF_FSR_RECORD_SIZE((uint32_t)len, _SSFFSRUTCheckSize()) +
+                      SSF_FSR_REC_HDR_SIZE + 4u;
+            _SSFFSRUTAppendRec(&vol, len, true);
+            _SSFFSRUTAppendRec(&vol, len, true);
+            _SSFFSRUTAppendRec(&vol, len, true);
+            if (k < 2u) SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, payload));
+            else SSFFSSimReadFaultAt(&_ssfFSRUTSim, payload, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+            SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+            _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, len);
+
+            /* A length query (k 0, 2) or a buffer one byte short (k 1) before each read */
+            _SSFFSRUTReadSized(&vol, &reader, (k == 1u) ? (len - 1u) : 0,
+                               SSF_FSR_OUTCOME_BUF_TOO_SMALL);
+            _SSFFSRUTReadSized(&vol, &reader, len, SSF_FSR_OUTCOME_DEVICE);
+            _SSFFSRUTReadSized(&vol, &reader, (k == 1u) ? (len - 1u) : 0,
+                               SSF_FSR_OUTCOME_BUF_TOO_SMALL);
+            if (k < 2u)
+            {
+                _SSFFSRUTReadSized(&vol, &reader, len, SSF_FSR_OUTCOME_CORRUPT);
+                _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, len);
+            }
+            else
+            {
+                _SSFFSRUTReadSized(&vol, &reader, len, SSF_FSR_OUTCOME_OK);
+                _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, len);
+            }
+            _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+            SSFFSRUnmount(&vol);
+            _SSFFSRUTSimDeInit();
+        }
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFFSRService(): records, the no-room path (S33), failures and cuts, the boundary  */
 /* check (S34).                                                                                  */
 /* --------------------------------------------------------------------------------------------- */
@@ -5913,6 +5989,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTReadDevice();
     _SSFFSRUTMountReadFail();
     _SSFFSRUTHeaderNeverReads();
+    _SSFFSRUTReadQuery();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */

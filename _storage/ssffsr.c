@@ -1949,10 +1949,13 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     uint32_t damageAt;
     bool isGood;
     bool isFail;
+    bool isRetry;
 
     /* Only the read that failed in the last call is damage if it fails again (no read starts */
-    /* at 0xffffffff); a read that fails sets the flag again, any other outcome clears it      */
-    damageAt = reader->isReadFailed ? reader->readFailAt : 0xfffffffful;
+    /* at 0xffffffff); a read that fails sets the flag again, a move clears it, END and       */
+    /* BUF_TOO_SMALL keep it (a length query must not start the retry over, audit 4 R01)      */
+    isRetry = reader->isReadFailed;
+    damageAt = isRetry ? reader->readFailAt : 0xfffffffful;
     reader->isReadFailed = false;
     *recordLenOut = 0;
     for (;;)
@@ -1967,6 +1970,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         }
         if (reader->offset >= vol->endOffset)
         {
+            reader->isReadFailed = isRetry;
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_END);
             return false;
         }
@@ -2068,6 +2072,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         /* Data record: report its length if bufOut is too small, else read and check it */
         if (bufSize < rec.length)
         {
+            reader->isReadFailed = isRetry;
             *recordLenOut = rec.length;
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_BUF_TOO_SMALL);
             return false;

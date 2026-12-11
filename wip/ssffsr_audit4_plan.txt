@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : Not started.
+Status  : J00 (COMMIT).
 
 Decisions
 ---------
@@ -24,6 +24,13 @@ Steps
        read: BUF_TOO_SMALL, DEVICE, BUF_TOO_SMALL, CORRUPT (moved on), then the next
        record; the same with a buffer one byte short, then a big enough one; a one-shot
        payload fault with a query in between: DEVICE, then OK.
+       DONE 2026-12-11: _SSFFSRReadRecordBody keeps the flag it found (isRetry) and puts it
+       back on END and BUF_TOO_SMALL; a failed read sets it, every other outcome (the
+       reader moved) leaves it clear. Test _SSFFSRUTReadQuery (plain and encrypted): r2's
+       payload never reads back, a length query before each read: BUF_TOO_SMALL, DEVICE,
+       BUF_TOO_SMALL, CORRUPT, then r3, END (red: DEVICE again); the same with a buffer one
+       byte short; a one-shot fault with a query in between: DEVICE, then OK. Probe pH:
+       1 DEVICE, r2 CORRUPT, END reached. Spot check ssffsr-p1 PASS.
   J01  Docs: ReadRecord: a query or BUF_TOO_SMALL keeps the retry; keep the same reader to
        retry (a new reader starts over). Figures only if the code grew measurably.
   J02  Spot check ssffsr-p1; main build and cross only when asked.

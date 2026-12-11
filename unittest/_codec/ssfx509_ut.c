@@ -2659,12 +2659,17 @@ static void _UTAnchorIsCA(void)
         SSF_ASSERT(_utVErr.code == cases[i].code);
         SSF_ASSERT(_utVErr.certIdx == ((cases[i].code == SSF_X509_VERIFY_OK) ? 0u : 1u));
 
-        /* Pinned: the v3 anchor sent as the whole chain is the same bytes, so not an issuer */
+        /* Pinned: the v3 anchor sent as the whole chain is the same bytes, so not an issuer; */
+        /* as a server leaf, its Key Usage, if any, must allow signing (X509-07)              */
         if (cases[i].version == 2u)
         {
+            const bool kuSigns = ((!cases[i].addKU) ||
+                                  ((cases[i].ku & SSF_X509_KU_DIGITAL_SIGNATURE) != 0u));
+
             SSF_ASSERT(SSFX509VerifyChain(trust, trustLen, 1u, trust, trustLen, 1u, "x",
-                                          1800000000ull, &_utVErr));
-            _UT_VERR(OK, 0u);
+                                          1800000000ull, &_utVErr) == kuSigns);
+            if (kuSigns) { _UT_VERR(OK, 0u); }
+            else { _UT_VERR(ERR_LEAF_KEY_USAGE, 0u); }
         }
     }
 }
@@ -2759,6 +2764,73 @@ static void _UTExcludedWildcard(void)
                    (cases[i].code == SSF_X509_VERIFY_OK));
         SSF_ASSERT(_utVErr.code == cases[i].code);
         SSF_ASSERT(_utVErr.certIdx == 0u);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* X509-07: a server leaf's Key Usage, when present, must include digitalSignature (TLS 1.3    */
+/* signs CertificateVerify with it, RFC 8446 4.4.2.2).                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTServerLeafKU(void)
+{
+    static const char *sanX[] = { "x", NULL };
+    static const struct
+    {
+        bool addKU;
+        uint16_t ku;
+        bool ok;
+    } cases[] =
+    {
+        { true, SSF_X509_KU_KEY_ENCIPHERMENT, false },
+        { true, SSF_X509_KU_KEY_CERT_SIGN, false },
+        { true, SSF_X509_KU_KEY_AGREEMENT, false },
+        { true, SSF_X509_KU_DIGITAL_SIGNATURE, true },
+        { true, SSF_X509_KU_DIGITAL_SIGNATURE | SSF_X509_KU_KEY_ENCIPHERMENT, true },
+        { false, 0u, true },
+    };
+    static uint8_t caDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t leafDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static SSFX509GenParams_t p;
+    uint8_t caPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t caPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t lPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t lPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t serial[] = { 0x35u };
+    const uint8_t *chain[2];
+    uint32_t chainLen[2];
+    size_t caPubLen;
+    size_t lPubLen;
+    uint32_t caLen;
+    size_t i;
+    uint8_t purp;
+
+    SSF_ASSERT(_utMakeCA("ca", serial, caPriv, caPub, &caPubLen, caDer, sizeof(caDer), &caLen));
+    chain[1] = caDer;
+    chainLen[1] = caLen;
+    SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, lPriv, sizeof(lPriv), lPub, sizeof(lPub), &lPubLen));
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        _utGenBaseParams(&p, serial, lPub, (uint32_t)lPubLen);
+        p.issuer.cn = "ca";
+        p.subject.cn = "leaf";
+        p.sanDNSNames = sanX;
+        p.addKeyUsage = cases[i].addKU;
+        p.keyUsageBits = cases[i].ku;
+        chainLen[0] = _utSignCert(&p, caPriv, leafDer, sizeof(leafDer));
+        SSF_ASSERT(chainLen[0] != 0u);
+        chain[0] = leafDer;
+        for (purp = 0; purp < 2u; purp++)
+        {
+            const uint64_t now = 1800000000ull;
+
+            SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, &chain[1], &chainLen[1], 1u,
+                                            (purp == 0u) ? SSF_X509_PURPOSE_SERVER_AUTH :
+                                                           SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME,
+                                            (purp == 0u) ? "x" : NULL, &now, &_utVErr) ==
+                       cases[i].ok);
+            if (cases[i].ok) { _UT_VERR(OK, 0u); }
+            else { _UT_VERR(ERR_LEAF_KEY_USAGE, 0u); }
+        }
     }
 }
 
@@ -9555,7 +9627,7 @@ void SSFX509UnitTest(void)
         _UT_PATH(false, ERR_NAME_CONSTRAINTS, 3u, R_LEAF, R_INT1NC2, R_OTHER, R_INT2SAN);
         _UT_PATH(false, ERR_CRITICAL_EXT, 3u, R_LEAF, R_OTHER, R_INT1, R_INT2J);
         _UT_PATH(false, ERR_EKU, 0u, R_LEAFE, R_OTHER, R_INT1, R_INT2);
-        _UT_PATH(true, OK, 0u, R_LEAFKU, R_OTHER, R_INT1, R_INT2);          /* KU: server auth */
+        _UT_PATH(false, ERR_LEAF_KEY_USAGE, 0u, R_LEAFKU, R_OTHER, R_INT1, R_INT2); /* X509-07 */
 
         /* The same chains for code signing: the leaf's Key Usage now counts, and no hostname */
         #define _UT_PATH_CS(_ok, _c, _i, ...) do { \
@@ -11806,6 +11878,9 @@ void SSFX509UnitTest(void)
     /* ---- ML-DSA keys and signatures ---- */
     _UTMldsa();
     _UTSlhdsa();
+
+    /* ---- A server leaf's Key Usage allows signing ---- */
+    _UTServerLeafKU();
 
     /* ---- Excluded names against wildcard SANs; trailing dots ---- */
     _UTExcludedWildcard();

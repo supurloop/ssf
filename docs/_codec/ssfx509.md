@@ -159,8 +159,9 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   3. Every intermediate has `cA = TRUE`, `keyCertSign` if Key Usage is present, and its path
      length; the path is within the anchor's path length.
   4. The anchor's Name Constraints hold for every path certificate.
-  5. The leaf's EKU, if present, includes the purpose or `anyExtendedKeyUsage`; for code signing
-     a leaf Key Usage, if present, includes `digitalSignature` or `nonRepudiation`.
+  5. The leaf's EKU, if present, includes the purpose or `anyExtendedKeyUsage`; a leaf Key Usage,
+     if present, includes `digitalSignature` (server authentication) or `digitalSignature` or
+     `nonRepudiation` (code signing); the leaf's RSA key meets the key policy.
   6. Each intermediate's Name Constraints hold for its subordinates.
   7. No path certificate has an unrecognized critical extension (recognized: Basic Constraints,
      Key Usage, SAN, SKID, AKID, EKU, Name Constraints).
@@ -874,7 +875,7 @@ candidate), else `ERR_SIGNATURE`, else `ERR_KEY_ID_MISMATCH`, else `ERR_UNKNOWN_
 | `ERR_PATH_LEN` | the CA, or `chainLen` | A pathLenConstraint is exceeded; `chainLen` means the trust anchor's own. |
 | `ERR_NAME_CONSTRAINTS` | the violating certificate | Its names violate the Name Constraints of the anchor or of an intermediate. |
 | `ERR_EKU` | `0` | The leaf's Extended Key Usage lacks the purpose. |
-| `ERR_LEAF_KEY_USAGE` | `0` | Code signing: the leaf's Key Usage has neither digitalSignature nor nonRepudiation. |
+| `ERR_LEAF_KEY_USAGE` | `0` | The leaf's Key Usage lacks digitalSignature (server authentication) or has neither digitalSignature nor nonRepudiation (code signing). |
 | `ERR_CRITICAL_EXT` | the certificate | It has a critical extension this verifier does not recognize. |
 | `ERR_HOSTNAME` | `0` | Server authentication: the leaf's SANs do not name `hostnameStr`. |
 | `ERR_LEAF_KEY` | `0` | The leaf's RSA key is below `SSF_X509_CONFIG_RSA_MIN_BITS` or has an even exponent or one below 3. |
@@ -923,9 +924,9 @@ and hostname) chosen by `purpose`:
 
 | `purpose` | Extended Key Usage, when present | Key Usage, when present | Hostname |
 |-----------|----------------------------------|--------------------------|----------|
-| `SSF_X509_PURPOSE_SERVER_AUTH` | must include `serverAuth` or `anyExtendedKeyUsage` | not checked on the leaf | `hostnameStrOpt` required and matched against the leaf's SANs |
+| `SSF_X509_PURPOSE_SERVER_AUTH` | must include `serverAuth` or `anyExtendedKeyUsage` | must include `digitalSignature` | `hostnameStrOpt` required and matched against the leaf's SANs |
 | `SSF_X509_PURPOSE_CODE_SIGNING` | must include `codeSigning` or `anyExtendedKeyUsage` | must include `digitalSignature` or `nonRepudiation` | ignored; may be `NULL` |
-| `SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME` | must include `serverAuth` or `anyExtendedKeyUsage` | not checked on the leaf | `hostnameStrOpt` must be `NULL`; the leaf's SANs are not matched |
+| `SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME` | must include `serverAuth` or `anyExtendedKeyUsage` | must include `digitalSignature` | `hostnameStrOpt` must be `NULL`; the leaf's SANs are not matched |
 
 [`SSFX509VerifyChain()`](#ssfx509verifychain) is `SSF_X509_PURPOSE_SERVER_AUTH`;
 [`ssfcms`](../_crypto/ssfcms.md) uses `SSF_X509_PURPOSE_CODE_SIGNING`.

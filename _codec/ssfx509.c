@@ -5114,6 +5114,19 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         return false;
     }
 
+    /* TLS server: does leaf KU, when present, include digitalSignature (RFC 8446 4.4.2.2)? */
+    if (((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
+         (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME)) && (subj->hasKeyUsage) &&
+        ((subj->keyUsageBits & SSF_X509_KU_DIGITAL_SIGNATURE) == 0u))
+    {
+        /* No, the key cannot sign CertificateVerify */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "Chain: server leaf Key Usage lacks digitalSignature (KU=0x%04X)",
+            subj->keyUsageBits);
+        _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE, 0u);
+        return false;
+    }
+
 #if (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1)
     /* Is the leaf's key RSA, and outside the size and exponent policy its issuers met? */
     if ((_SSFX509OIDMatch(subj->pubKeyAlgOidRaw, subj->pubKeyAlgOidRawLen, _SSFX509OidRSA,

@@ -1,0 +1,211 @@
+STEP 8 FIX PLAN: THE INFO FINDINGS
+==================================
+Audit:   wip/crypto_audit.txt (the Info items, parts 1-10; themes T6-T10).
+Status:  draft; decisions I1..I11 open (to be asked one at a time).
+Scope:   the 59 Info findings outside ssffsr (USE-07..09 are the other session's area).
+Rules:   as step 7: TDD where a test can see it (RED, GREEN), else a doc or build check.
+         No speed loss on hot paths; least code. No new target-keyed code. One commit per
+         batch (per finding where a batch has an API change), pathspec only. No full suite.
+         Not touched: README.md (root), the ninja files, ssffs / ssffsr / ssfhttpd files.
+
+Triage key:  FIX  code change with a test      DOC  docs or comments only
+             TEST test added, code unchanged   NONE no action (reason given)
+             DEC  waits on a decision below
+
+------------------------------------------------------------------------------------------
+ALREADY CLOSED BY EARLIER STEPS (NONE; Done lines point at the commit)
+------------------------------------------------------------------------------------------
+  SYM-07, DSA-05  unit-test hooks ship by default: HASH-03 master switch
+                  SSF_CONFIG_ENABLE_UNIT_TESTS (0e89fbc); default 1 is decision L1, and
+                  ssfport.md tells integrators to set 0.
+  BN-06 a)        ModExp wipes its Montgomery context (92eaa1d, BN-02).
+  KEY-06, ASN-04, KEM-03   documented limits; nothing to change.
+  Partly closed (rest below): TLS-12 (TLS-03/04 tests in f053561), X509-13 (RSA key
+  parameters 64c7d4b, depth compare 64c7d4b), KEY-08 (e = 1 and interior padding, 65693f0).
+
+------------------------------------------------------------------------------------------
+DECISIONS (to ask one at a time; recommendation first)
+------------------------------------------------------------------------------------------
+I1  SYM-06   AEAD decrypt failure semantics.
+             a) Rule per module in the docs only (Recommended): which arguments may come
+                from the wire without trapping; ChaCha20-Poly1305 keeps ptOut untouched.
+             b) Also make GCM / ChaCha20-Poly1305 return false (not trap) for over-limit
+                lengths, and zero ptOut on failure in ChaCha20-Poly1305 like the others.
+I2  RSA-09   FIPS 186-5 pairwise consistency test after SSFRSAKeyGen.
+             a) Add it: sign and verify one fixed message before returning (Recommended;
+                one private op, small next to prime generation).
+             b) Document its absence.
+I3  RSA-10   PSS verify with a salt longer than the hash.
+             a) Document (Recommended): salt = hLen only, as TLS 1.3 and X.509 here use.
+             b) Accept any salt length the encoding allows (verify computes it).
+I4  RSA-11   keys whose p is shorter than half the modulus limbs (a valid 2049-bit key
+             with a 1009-bit p is refused).
+             a) Document the refusal (Recommended): CRT limb layout stays fixed.
+             b) Accept them (CRT sized per prime; more code in the hot path's setup).
+I5  KEY-05   SEC 1 private scalar shorter than the curve's size.
+             a) Exact length required (RFC 5915 3 says ceiling(log2(n)/8) octets).
+             b) Keep left-padding, but refuse a scalar that fits a smaller enabled curve
+                when no public key confirms the curve (Recommended: keeps lenient
+                encoders working, closes the P-256-under-P-384 case).
+I6  X509-09  leniency inside the signed TBS (v1 unique IDs, explicit FALSE, empty SETs,
+             UTCTime/GeneralizedTime by year, wrong-typed critical extension bodies, ...).
+             a) Tighten only the one with a security edge: a critical recognized extension
+                whose body does not parse fails the parse (Recommended); document the rest.
+             b) Tighten all to DER / RFC 5280 (risks refusing certificates in the field).
+             c) Document only.
+I7  X509-11  default limits (8 SANs, 16 extensions) refuse many public-web leaf
+             certificates.
+             a) Document, with the RAM cost per step (Recommended: embedded default).
+             b) Raise the defaults (e.g. 32 SANs, 24 extensions; RAM cost per parsed cert).
+I8  TLS-06   ClientHello random and session id are raw SSFPortGetEntropy draws next to the
+             key share.
+             a) Document that SSFPortGetEntropy must be CSPRNG quality (Recommended; the
+                port contract already implies it); drop the unused ssfprng.h include.
+             b) Draw the public values through ssfprng seeded once per handshake.
+I9  CMS-07   chain purpose is fixed to code signing.
+             a) Add a purpose argument (API change to the three verify entry points).
+             b) Add a session-wide setter, default code signing (Recommended: no signature
+                change).
+             c) Document only.
+I10 KEM-01, CMS-08  fuzz harnesses for the attacker-facing parsers.
+             a) Add harnesses for ssfasn1, ssfx509 (Parse, DecodePubKeyDER), ssfcms (Parse
+                plus Verify on a fixed anchor), ssflms and ssfmlkem decaps, in the existing
+                unittest/tools/fuzz layout; short runs only (Recommended).
+             b) Defer to a separate step.
+I11 BN-06 h) SSFBNRandom fills limbs as a byte stream, so seeded key generation differs by
+             host endianness.
+             a) Document (Recommended: KATs and existing seeded outputs stay valid on
+                little-endian; nothing promises cross-host determinism).
+             b) Fill in a fixed byte order (seeded outputs change on big-endian only).
+
+------------------------------------------------------------------------------------------
+BATCHES (proposed fix; decision it waits on, if any)
+------------------------------------------------------------------------------------------
+C1  Symmetric and hash
+  SYM-06   DEC I1.
+  SYM-08   FIX: drop unused SSF_AESCTR_KEY_MAX_SIZE and the dead pos in
+           _SSFAESCCMComputeTag (wip/ citations: batch C7).
+  SYM-11   DOC: one-shot block output "may be the same buffer as the input".
+  SYM-12   FIX: SSFPoly1305DeInit (wipes r, s, accumulator). DOC: ChaCha20 chunking must
+           be block-aligned with a caller-advanced counter; contexts must start = {0}.
+           NONE: CMAC Verify helper and streaming AEADs (no request; out of scope).
+  HASH-07  DOC: ssfsha1.md / ssfsha2.md say working variables are not wiped (as ssfsha3.md).
+  HASH-08  FIX: static assert sizeof(x) <= 4 in the non-GCC SSF_CT_VALUE_BARRIER fallback.
+           DOC: no-op SSF_OPTIMIZER_BARRIER fallback; reconcile ssfport.md "volatile alone
+           is not enough on MSVC" with SecureZero (now SSF_NOINLINE, HASH-01).
+  HASH-09  FIX: (msg != NULL) || (msgLen == 0) in SHA2_32/64, SHA3, SHAKE one-shots and
+           HKDFExtract; trap tests become accept tests.
+  HASH-10  FIX: SSF_REQUIRE(len <= UINT16_MAX) in the ML-KEM / ML-DSA entropy wrappers.
+  HASH-11  DOC: porting note: no __BYTE_ORDER__ means little-endian assumed.
+  HASH-12  TEST: HKDF traps (prkLen < HashLen, NULL prk/okm/ikm); PRNG DeInit zeroes.
+           NONE: CAVP SHA-1/2 sets (OpenSSL cross-check and KATs cover; large vectors);
+           LTO build (build-system change, noted in step 7).
+  HASH-13  DOC: ssfusexport.h module list and "ssfed25519.c/hh" typo; HMAC / HKDF "always
+           true". FIX: drop dead ssfhkdf.c:165-169; add SSF_GETU64LE and use it in ssfsha3;
+           mutex macros as do { } while (0), SSF_MUTEX_INIT destroys its attr.
+
+C2  ML-DSA, ML-KEM, RSA, key formats
+  DSA-04   DOC: sigOut must be private memory until Sign returns.
+  KEM-02   DOC: ML-KEM-512 / ML-DSA-44 run only in the config-matrix rows (unit-test build
+           options are the ninja files' owner's; not changed here).
+  RSA-07   FIX: SecureZero the |p-q|, p-1, q-1 locals in the two public FIPS helpers.
+  RSA-08   FIX: strict > for both FIPS bounds; test at the exact power of two.
+  RSA-09   DEC I2; DOC: cite FIPS 186-5 A.1.3 and list the remaining deviations.
+  RSA-10   DEC I3.
+  RSA-11   DEC I4.
+  RSA-12   FIX: refuse derLen > UINT32_MAX before narrowing (as ssfpkey does).
+  RSA-13   DOC: dependency list (entropy, not ssfprng; ssfcrypt for SecureZero / CTLt).
+           FIX: SSF_REQUIRE privKeyDer does not overlap sigOut.
+  KEY-03   FIX: SSFBase64Decode wipes binOut on a mid-stream failure; *binLenOut set to 0
+           on every false.
+  KEY-04   DOC: ssfhex is not constant time.
+  KEY-05   DEC I5.
+  KEY-07   FIX: move the side effect out of SSF_ASSERT (ssfpkey.c:805).
+  KEY-08   TEST: RSA verify with a sub-2048 key and an empty RSA PEM body (KEY-01).
+           NONE: CAVP/ACVP RSA sets (Wycheproof present; large vectors).
+
+C3  ASN.1 and X.509
+  X509-09  DEC I6.
+  X509-10  DOC: VerifyCertSignature is signature math only; NULL time skips validity;
+           hostname ignored under CODE_SIGNING; BMPString CN not distinguished.
+           FIX: move SSFX509MatchIPAddress / CheckSKIDAKID out of the "Unit test" banner.
+  X509-11  DEC I7.
+  ASN-02   TEST: odd-length BMPString, non-multiple-of-4 UniversalString. DOC: U+0000 may
+           appear in BMP / Universal strings.
+  ASN-03   FIX: SSFASN1EncBitString checks the padding bits in the size pass too.
+  X509-13  TEST: wildcard SAN versus an excluded subtree; trailing-dot names versus name
+           constraints; non-CA anchor signing a leaf; id-ecDH SPKI; BMP/Universal lengths
+           (with ASN-02); a mutation and truncation loop over a valid chain.
+
+C4  TLS
+  TLS-06   DEC I8.
+  TLS-07   FIX: no alert before the ClientHello is on the wire (nothing to alert yet).
+  TLS-08   FIX: a close_notify before handshake keys fails the handshake without setting
+           peerCloseNotify.
+  TLS-09   FIX: ServerHello legacy_version must be 0x0303 (protocol_version alert).
+           DOC: cookie-only HRR refused; KeyUpdate answered at the next send; recv yields
+           after 4 non-application records.
+  TLS-10   DOC: _net/README.md lists the absent features (revocation, post-handshake auth,
+           rsa_pss_pss, Ed448/X448/P-521/FFDHE, send padding) and which RFC 8446 9.1
+           mandatory items need which options; CCM_8 present but never offered.
+  TLS-11   DOC: ssftls.[ch] header lines. FIX: #error when
+           SSF_TLSC_CONFIG_MAX_RECV_RECORD is below the largest ServerHello the build can
+           receive (computed from the enabled key shares; ML-KEM hybrids need ~1.2 KB).
+           wip/ citations: batch C7.
+  TLS-12   TEST: a leaf with an empty public key (TLS-02) if no test pins it yet; a
+           unit-level SHA-384 suite handshake if the RFC 8448 harness can drive one, else
+           NONE (the interop matrix covers it).
+
+C5  Elliptic curves and big numbers
+  EC-07    DOC: the 2^257 - 38 input bound on the two FeAdd helpers, with a comment at each
+           call site class (a second fold costs speed on a hot path).
+  EC-08    DOC: SSFECPointValidate expects reduced coordinates.
+  EC-09    FIX: compile the ECDSA signing helpers and their includes only with
+           ENABLE_SIGN; guard the comb #if; declare the wNAF test hook only when defined.
+  EC-10    DOC: replace the "SUPERCOP ref10" comment with the algorithm; porting note on
+           arithmetic right shift; ssfed25519.md says verification is cofactorless.
+           FIX: conversion out of SSF_ASSERT (ssfecdsa.c:195); KeyGen writes privKeyOut
+           only after the public key is derived. FIPS 186-5 citations: batch C7.
+  BN-06    DOC b-f: aliasing rows, timing table (GenPrime, ShiftLeft1/Right1, the missing
+           functions), CmpUint32 comment, MontInit timing. h: DEC I11. g: batch C7.
+  BN-07    FIX: length sums in uint32_t (five sites).
+  BN-08    FIX: IsProbablePrime returns false if every witness draw is rejected.
+  BN-09    FIX: Karatsuba buffers sized to the precondition (about 1 KB less stack).
+  BN-10    FIX: 0u - x instead of the int32_t negation; SSFBNCopy(x, x) returns early;
+           SSF_REQUIRE that an output is not one of the flash NIST primes.
+
+C6  CMS, LMS, SLH-DSA
+  CMS-06   FIX: a CMSAlgorithmProtection with both [1] and [2] fails the parse; the test
+           that asserts acceptance flips.
+  CMS-07   DEC I9.
+  LMS-01   NONE: the scratch holds public verification data only; one comment says so.
+  SLH-01   NONE: full ACVP set stays opt-in (run time); documented.
+
+C7  Cross-cutting text (T7)
+  wip/ citations in shipped sources: ssfaes.[ch], ssfaesccm.c, ssfaesctr.c, ssfaesgcm.c,
+  ssffe25519.[ch], ssfbn.c, ssfcms.c, ssftlsc.c (17 sites; ssflms.c's are already gone):
+  replace each with the reasoning it points to, in one or two lines.
+  FIPS 186-4 -> FIPS 186-5 / SP 800-186: ssfrsa.[ch], ssfec.[ch], ssfecdsa.[ch] and their
+  docs, plus ssfbn.md, checking each cited section number against the new text.
+
+C8  Fuzz harnesses (DEC I10)
+  KEM-01, CMS-08.
+
+------------------------------------------------------------------------------------------
+SPOT CHECK (no full suite until asked)
+------------------------------------------------------------------------------------------
+Each batch: its modules' drivers natively, then under ASan+UBSan; config-matrix rows the
+batch's options touch, in one invocation (in a clean worktree while the other session's
+ssfhttpd work does not build); doccheck, linkcheck, optcheck when docs or options change.
+C7: grep shows no wip/ and no "186-4" left in shipped sources and docs.
+
+------------------------------------------------------------------------------------------
+NOT IN THIS STEP
+------------------------------------------------------------------------------------------
+  - USE-07..09 and the open USE-01..06 (ssffsr, other session).
+  - Unit-test build option changes in the ninja files (other session's files).
+  - CAVP / ACVP bulk vector sets for SHA-1/2 and RSA; LTO build.
+
+------------------------------------------------------------------------------------------
+RESULTS
+------------------------------------------------------------------------------------------

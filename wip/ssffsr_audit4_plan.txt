@@ -1,0 +1,29 @@
+SSFFSR FOURTH AUDIT FIX PLAN
+===============================================================================
+Date    : 2026-12-11
+Source  : wip/ssffsr_audit4.txt (commit ee1886c): R01, I01..I03.
+Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffsr_ut.c that
+          fails on the current code, then the fix, then a spot check with the ssffsr-p1
+          binary (ssffsr unit test only, PU 1). Main build (PU 16) and full suites only
+          when asked. ssffsr never shipped: format changes need no compat or migration,
+          SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
+          in place. Decisions are asked one at a time.
+Status  : Not started.
+
+Decisions
+---------
+  None open. The fix keeps audit 2 GD04 a and audit 3 R02 as meant: the same read failing
+  again at the same reader position is damage. I01 and I02 are not planned (I01 only if
+  asked; I02 was accepted in audit 3 HD02 a).
+
+Steps
+-----
+  J00  R01: the retry flag is cleared only when the reader moves (OK, CORRUPT, AUTH_FAIL,
+       LOST); END and BUF_TOO_SMALL keep it, with readFailAt. Test: pH as a unit test
+       (plain and encrypted): a payload that never reads back; query (bufSize 0) then
+       read: BUF_TOO_SMALL, DEVICE, BUF_TOO_SMALL, CORRUPT (moved on), then the next
+       record; the same with a buffer one byte short, then a big enough one; a one-shot
+       payload fault with a query in between: DEVICE, then OK.
+  J01  Docs: ReadRecord: a query or BUF_TOO_SMALL keeps the retry; keep the same reader to
+       retry (a new reader starts over). Figures only if the code grew measurably.
+  J02  Spot check ssffsr-p1; main build and cross only when asked.

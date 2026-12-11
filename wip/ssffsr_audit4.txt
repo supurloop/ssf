@@ -1,0 +1,101 @@
+SSFFSR: SECURITY AND CORRECTNESS AUDIT (FOURTH)
+===============================================================================
+Audit date : 2026-12-11
+Scope      : _storage/ssffsr.c / .h and docs/_storage/ssffsr.md at ee1886c (branch mqtt),
+             after the third audit's fixes (wip/ssffsr_audit3_plan.txt H00-H04): the
+             reader's retry flag scoped to the read that failed (readFailAt), Mount's
+             record reads retried once (_SSFFSRReadAgain), sector headers that never read
+             back taken as decay (_SSFFSRReadHeader re-reads; Mount no longer DEVICE; a
+             sector open no longer fails on a read; Format refuses only the exhausted
+             restart). Focus on those changes and how apps meet them through the API.
+Threat     : As the first three audits: flash contents are untrusted; a port READ that
+             returns false, once or for good, is in scope.
+Method     : Read of the changed code (_SSFFSRReadRecordBody and its helpers, the Mount scan,
+             _SSFFSRReadHeader and its callers, SSFFSRFormat), then a probe built out of tree
+             (unittest/build/audit-probe/, git-ignored) from unmodified library sources: PU 1,
+             4 x 64 KB sectors, ASan + UBSan, ssffssim as the port. PROVED = reproduced.
+             Probe: pH (R01). No library, test or doc file was changed.
+Status     : 1 finding (medium), plus info items. None fixed.
+
+Summary
+-------
+  The third audit's fixes hold (pE, pF give the right result). One gap remains in the retry
+  rule: the flag that makes a second failure count as damage is cleared by outcomes that do
+  not move the reader. A length query (bufSize 0, documented) clears it, so query-then-read
+  on a payload that never reads back gives DEVICE forever. Everything else found is a
+  consequence of HD02 (a), accepted then, or needs several headers that never read back.
+
+  Id   Sev     Area             Short
+  R01  medium  reader           BUF_TOO_SMALL (and a new reader) clears the retry flag: on a
+                                payload that never reads back, query-then-read is DEVICE
+                                forever and the uploader stalls until the ring drops the sector
+  I01  info    format           Format numbers above every readable header only: with three or
+                                more newest headers that never read back, one survives above
+                                the new head's sequence and offsets
+  I02  info    mount            HD02 (a) rollback, as accepted: a newest header that fails
+                                twice and reads again later undoes Appends made in between
+  I03  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+R01. A length query clears the retry flag: DEVICE forever              MEDIUM PROVED
+    Where  : ssffsr.c _SSFFSRReadRecordBody ("reader->isReadFailed = false" on entry; set
+             again only by a failed read, so BUF_TOO_SMALL and END leave it clear),
+             _SSFFSRReaderInitBody (memset: a new reader has it clear)
+    Defect : The flag is meant to say "the read at readFailAt failed on the last attempt at
+             this position". Any call that does not fail a read clears it, including a
+             length query (bufSize 0: reads the record header only, never the payload) and
+             BUF_TOO_SMALL from a buffer that is too small. The reader did not move in
+             either case.
+    Effect : An app that asks the length first (ssffsr.md: "bufSize 0 asks the next
+             record's length"), or that grows its buffer after BUF_TOO_SMALL, alternates
+             BUF_TOO_SMALL / DEVICE on a payload unit that never reads back (a decayed unit,
+             ECC after a cut) and never passes it. An uploader stalls there: nothing behind
+             the record is delivered until the ring drops the sector and the reader gets
+             LOST, so the stalled records are lost unserviced. The same happens to an app
+             that makes a new reader on each poll (as the upload example does) and stops at
+             DEVICE: every attempt is a first failure.
+    Case   : pH. Three 40-byte records, r2's payload unreadable for good. Plain reads: OK,
+             DEVICE, CORRUPT, OK, END. Query then read, 1000 rounds: 1 OK, 999 DEVICE, never
+             END, Tell stays at r2.
+    Fix    : Clear the flag only when the reader moves (OK, CORRUPT, AUTH_FAIL, LOST): END
+             and BUF_TOO_SMALL keep it, so the payload read after a query is the "same read
+             again". Doc: keep the reader across a retry (a new reader starts over), and the
+             upload example's loop already does (it keeps reading after DEVICE).
+
+===============================================================================
+INFO
+===============================================================================
+
+I01. Format over headers that never read back
+    Format numbers above every header it can read (HD02 a). Format erases the new head and
+    the spare, the two sectors after the newest readable header, so a header that never
+    reads back survives only past them: the three or more newest headers must all fail. One
+    that survives keeps a higher sequence and sector start than the new head. If it ever
+    reads again, Mount takes it as the head (the old volume comes back over the new one), and
+    offsets after the Format may be lower than ones before it ("offsets only increase, even
+    across Format"). Keyed with a salt reused against the docs, the new head's nonce-0
+    counter blocks may repeat an old Format head's. Fix if wanted: Format also erases every
+    sector whose header did not read back (cheap, rare). Not proposed unless asked.
+
+I02. The rollback HD02 (a) accepted
+    A newest header that fails at both reads makes the sector before it the head; Appends
+    go there until a sector opens, which erases the unreadable one. If that header reads
+    again at a later Mount first, it is the head again, and the records appended to the
+    sector before it lie past that sector's logical end: not reachable. This is the trade
+    taken in HD02 (a) for not bricking on a header that never reads back; listed so it is
+    on record, no change proposed.
+
+I03. Looked at, nothing found
+    - readFailAt: offsets compared per read (sector search, sector end, the skip's header
+      reads, record header, payload, check); 0xffffffff never starts a read; LOST and a new
+      reader clear the flag before any read.
+    - Mount: _SSFFSRReadAgain on every record read and blank check; a read that fails twice
+      is a tear, as before; the CMAC stream re-reads a chunk before it is fed.
+    - _SSFFSRReadHeader re-read: head search, window walk, sector open's next-oldest,
+      IsLostAfter, the FROM_LAST walk; the readers keep _SSFFSRReadHeaderOrFail (GD04).
+    - Format: an unreadable header with exhausted counters is DEVICE (the salt check), else
+      numbered above (I01); an unreadable sector picked as the new head or spare is erased.
+    - Probes pA-pF: all give the right result.

@@ -8,7 +8,7 @@ A non-blocking HTTP/1.1 origin server (RFC 9110, RFC 9112) for web services that
 and serves up to `SSF_HTTPD_CONFIG_MAX_CONNS` connections from fixed buffers, with no heap use.
 
 This module is being built in steps. This page describes what exists now: starting and stopping
-the server. Accepting connections and serving requests come next.
+the server and accepting connections. Serving requests comes next.
 
 <!-- doccheck: include ssfhttpd.h ssfnetsock.h -->
 
@@ -34,6 +34,11 @@ the server. Accepting connections and serving requests come next.
   and an `SSF_HTTPD_CONFIG_TX_BUF_SIZE` send buffer in static memory.
 - **One server per build:** the module holds one server; it may listen on several ports, which
   share the routes and the connection slots.
+- **Polled:** a transport cannot signal that it is ready, so while the server runs
+  [`SSFHTTPDTask`](#ssfhttpdtask) asks to be called again within `SSF_HTTPD_CONFIG_POLL_TICKS`.
+- **Admission:** each [`Task`](#ssfhttpdtask) accepts at most one connection per listener, so
+  one busy port cannot starve another. While every slot is busy the server does not call
+  `accept()`, and new connections wait in the listener's backlog (sized by `backlog`).
 - **Routes** pair a method and an [`SSFMatchPath`](../_codec/ssfmatch.md) pattern with a
   handler and say how a request body reaches it (`SSFHTTPDBodyMode_t`). The first route that
   matches wins.
@@ -50,6 +55,7 @@ Options are in [`ssfhttpd_opt.h`](../../_opt/ssfhttpd_opt.h).
 | `SSF_HTTPD_CONFIG_MAX_LISTENERS` | `2` | Listening ports, 1..8 |
 | `SSF_HTTPD_CONFIG_RX_BUF_SIZE` | `2048` | Receive buffer per connection, 256..65535: holds the largest request head plus a buffered body |
 | `SSF_HTTPD_CONFIG_TX_BUF_SIZE` | `1024` | Send buffer per connection, 128..65535: holds a response head plus a copied body |
+| `SSF_HTTPD_CONFIG_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Most ticks between [`Task`](#ssfhttpdtask) calls while running, at least 1 |
 
 <a id="resources"></a>
 
@@ -72,6 +78,8 @@ options: about 18.5 KB with the defaults.
 | [`void SSFHTTPDDeInit()`](#ssfhttpddeinit) | Stop the server and deinitialize |
 | [`bool SSFHTTPDStart(opts)`](#ssfhttpdstart) | Start listening |
 | [`void SSFHTTPDStop()`](#ssfhttpdstop) | Close every connection and listener |
+| [`bool SSFHTTPDTask(nextTimeoutInOutOpt)`](#ssfhttpdtask) | Run the server |
+| [`uint8_t SSFHTTPDConnCount()`](#ssfhttpdconncount) | Open connections |
 | [`bool SSFHTTPDIsRunning()`](#ssfhttpdisrunning) | Is the server started |
 | [`void SSFHTTPDGetLocal(index, localOut)`](#ssfhttpdgetlocal) | Where a listener listens |
 
@@ -204,7 +212,53 @@ SSFHTTPDDeInit();
 void SSFHTTPDStop(void);
 ```
 
-Closes every listener. Does nothing if the server is not running.
+Closes every connection at once, then every listener. Does nothing if the server is not
+running.
+
+---
+
+<a id="ssfhttpdtask"></a>
+
+### [↑](#functions) [`bool SSFHTTPDTask()`](#functions)
+
+```c
+bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt);
+```
+
+Runs the server: accepts at most one pending connection per listener into a free slot. Call it
+from the app's loop. Does nothing if the server is not running.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `nextTimeoutInOutOpt` | in-out | `SSFPortTick_t *` | If not `NULL`: set it to the longest the app could wait first, and `Task` lowers it to `SSF_HTTPD_CONFIG_POLL_TICKS` while the server runs. It is never raised. |
+
+**Returns:** `true` if more work is ready now (call again without waiting), else `false`.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+SSFPortTick_t wait = SSF_TICKS_PER_SEC;
+
+SSFHTTPDInit();
+/* ... SSFHTTPDStart() as above ... */
+while (SSFHTTPDTask(&wait)) { }
+/* sleep or wait on other events for at most wait ticks, then call SSFHTTPDTask() again */
+SSFHTTPDDeInit();
+```
+
+---
+
+<a id="ssfhttpdconncount"></a>
+
+### [↑](#functions) [`uint8_t SSFHTTPDConnCount()`](#functions)
+
+```c
+uint8_t SSFHTTPDConnCount(void);
+```
+
+**Returns:** the number of open connections, 0..`SSF_HTTPD_CONFIG_MAX_CONNS`; 0 when the
+server is not running.
 
 ---
 

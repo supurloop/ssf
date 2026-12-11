@@ -41,7 +41,8 @@
 #if SSF_CONFIG_HTTPD_UNIT_TEST == 1
 
 /* --------------------------------------------------------------------------------------------- */
-/* Mock listener: records calls; listen() may be told to fail, and picks port 8000 + n for 0.    */
+/* Mock listener: listen() may be told to fail and picks port 8000 + n for 0; accept() takes     */
+/* one of pending connections, or returns acceptResult if that is not SUCCESS.                   */
 /* --------------------------------------------------------------------------------------------- */
 typedef struct
 {
@@ -52,12 +53,17 @@ typedef struct
     uint32_t closeCount;
     uint16_t backlog;
     SSFNetAddr_t local;
+    uint32_t pending;                /* Connections waiting in the backlog */
+    uint32_t acceptCount;
+    SSFNetIOResult_t acceptResult;
 } SSFHTTPDUTListener_t;
 
 /* Mock child transport */
 typedef struct
 {
     SSFNetTransport_t transport;     /* Must be first */
+    bool isOpen;
+    uint32_t closeCount;
 } SSFHTTPDUTChild_t;
 
 static SSFHTTPDUTListener_t _utListeners[SSF_HTTPD_CONFIG_MAX_LISTENERS + 1u];
@@ -85,16 +91,44 @@ static bool _SSFHTTPDUTListen(SSFNetListener_t *l, SSFNetAddr_t *localInOut, uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Mock accept(): nothing is ever pending.                                                       */
+/* Mock accept().                                                                                */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFHTTPDUTAccept(SSFNetListener_t *l, SSFNetTransport_t *child,
                                           SSFNetAddr_t *peerOutOpt)
 {
+    SSFHTTPDUTListener_t *ul = (SSFHTTPDUTListener_t *)l;
+    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)child;
+
     SSF_REQUIRE(l != NULL);
     SSF_REQUIRE(child != NULL);
+    SSF_REQUIRE(uc->isOpen == false);
 
-    (void)peerOutOpt;
-    return (((SSFHTTPDUTListener_t *)l)->isListening) ? SSF_NET_IO_WANT_READ : SSF_NET_IO_ERROR;
+    ul->acceptCount++;
+    if (ul->isListening == false) return SSF_NET_IO_ERROR;
+    if (ul->acceptResult != SSF_NET_IO_SUCCESS) return ul->acceptResult;
+    if (ul->pending == 0) return SSF_NET_IO_WANT_READ;
+    ul->pending--;
+    uc->isOpen = true;
+    if (peerOutOpt != NULL)
+    {
+        memset(peerOutOpt, 0, sizeof(*peerOutOpt));
+        peerOutOpt->ip[0] = 10u;
+        peerOutOpt->port = (uint16_t)(40000u + ul->acceptCount);
+    }
+    return SSF_NET_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Mock child close().                                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTChildClose(SSFNetTransport_t *t)
+{
+    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)t;
+
+    SSF_REQUIRE(t != NULL);
+
+    uc->closeCount++;
+    uc->isOpen = false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -151,6 +185,7 @@ static void _SSFHTTPDUTSetup(uint8_t n)
     SSF_REQUIRE((n >= 1u) && (n <= (SSF_HTTPD_CONFIG_MAX_LISTENERS + 1u)));
 
     memset(_utListeners, 0, sizeof(_utListeners));
+    memset(_utChildren, 0, sizeof(_utChildren));
     memset(&_utOpts, 0, sizeof(_utOpts));
     for (i = 0; i < (sizeof(_utListeners) / sizeof(_utListeners[0])); i++)
     {
@@ -166,7 +201,10 @@ static void _SSFHTTPDUTSetup(uint8_t n)
     }
     _utOpts.listenerCount = n;
     for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
-    { _utOpts.children[i] = &_utChildren[i].transport; }
+    {
+        _utChildren[i].transport.close = _SSFHTTPDUTChildClose;
+        _utOpts.children[i] = &_utChildren[i].transport;
+    }
     _utOpts.routesOpt = _utRoutes;
     _utOpts.routeCount = (uint16_t)(sizeof(_utRoutes) / sizeof(_utRoutes[0]));
     _utOpts.headTimeout = SSF_TICKS_PER_SEC;
@@ -185,6 +223,18 @@ static bool _SSFHTTPDUTNoneListening(void)
     for (i = 0; i < (sizeof(_utListeners) / sizeof(_utListeners[0])); i++)
     { if (_utListeners[i].isListening) return false; }
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the number of open mock children.                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFHTTPDUTOpenChildren(void)
+{
+    uint32_t i;
+    uint32_t n = 0;
+
+    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++) { if (_utChildren[i].isOpen) n++; }
+    return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -316,10 +366,112 @@ static void _SSFHTTPDUTLifecycle(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests Task() admission: one accept per listener per call, and none while every slot is busy.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTAdmission(void)
+{
+    SSFPortTick_t next;
+    uint32_t i;
+    uint8_t last = (uint8_t)(SSF_HTTPD_CONFIG_MAX_LISTENERS - 1u);
+
+    /* Not initialized; not running */
+    SSF_ASSERT_TEST(SSFHTTPDTask(NULL));
+    SSF_ASSERT_TEST(SSFHTTPDConnCount());
+    SSFHTTPDInit();
+    next = 12345u;
+    SSF_ASSERT(SSFHTTPDTask(&next) == false);
+    SSF_ASSERT(next == 12345u);                                   /* Nothing to poll */
+    SSF_ASSERT(SSFHTTPDConnCount() == 0);
+
+    /* Nothing pending: no work, but the listeners must be polled again soon */
+    _SSFHTTPDUTSetup(SSF_HTTPD_CONFIG_MAX_LISTENERS);
+    SSF_ASSERT(SSFHTTPDStart(&_utOpts));
+    next = SSF_TICKS_PER_SEC * 60u;
+    SSF_ASSERT(SSFHTTPDTask(&next) == false);
+    SSF_ASSERT(next == SSF_HTTPD_CONFIG_POLL_TICKS);
+    next = 0;
+    SSF_ASSERT(SSFHTTPDTask(&next) == false);
+    SSF_ASSERT(next == 0);                                        /* Never raised */
+    SSF_ASSERT(SSFHTTPDTask(NULL) == false);
+    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_LISTENERS; i++)
+    { SSF_ASSERT(_utListeners[i].acceptCount == 3u); }
+    SSF_ASSERT(SSFHTTPDConnCount() == 0);
+
+    /* One accept per listener per Task */
+    if (SSF_HTTPD_CONFIG_MAX_CONNS > SSF_HTTPD_CONFIG_MAX_LISTENERS)
+    {
+        for (i = 0; i < SSF_HTTPD_CONFIG_MAX_LISTENERS; i++) _utListeners[i].pending = 1u;
+        _utListeners[last].pending = 2u;
+        SSF_ASSERT(SSFHTTPDTask(NULL));
+        SSF_ASSERT(SSFHTTPDConnCount() == SSF_HTTPD_CONFIG_MAX_LISTENERS);
+        SSF_ASSERT(_SSFHTTPDUTOpenChildren() == SSF_HTTPD_CONFIG_MAX_LISTENERS);
+        SSF_ASSERT(_utListeners[last].pending == 1u);
+        SSF_ASSERT(SSFHTTPDTask(NULL));
+        SSF_ASSERT(SSFHTTPDConnCount() == (SSF_HTTPD_CONFIG_MAX_LISTENERS + 1u));
+        SSF_ASSERT(_utListeners[last].pending == 0);
+        SSF_ASSERT(SSFHTTPDTask(NULL) == false);
+    }
+
+    /* Accept failures use no slot, and the other listeners still get their turn */
+    if (SSF_HTTPD_CONFIG_MAX_LISTENERS > 1u)
+    {
+        SSFNetIOResult_t fails[] = { SSF_NET_IO_ERROR, SSF_NET_IO_CLOSED, SSF_NET_IO_WANT_WRITE };
+
+        for (i = 0; i < (sizeof(fails) / sizeof(fails[0])); i++)
+        {
+            uint8_t before = SSFHTTPDConnCount();
+
+            if ((before + 1u) >= SSF_HTTPD_CONFIG_MAX_CONNS) break;
+            _utListeners[0].acceptResult = fails[i];
+            _utListeners[0].pending = 1u;
+            _utListeners[last].pending = 1u;
+            SSF_ASSERT(SSFHTTPDTask(NULL));
+            SSF_ASSERT(SSFHTTPDConnCount() == (before + 1u));
+            SSF_ASSERT(_utListeners[0].pending == 1u);
+            SSF_ASSERT(_SSFHTTPDUTOpenChildren() == SSFHTTPDConnCount());
+            _utListeners[0].acceptResult = SSF_NET_IO_SUCCESS;
+            _utListeners[0].pending = 0;
+        }
+    }
+
+    /* Every slot busy: accept() is not called, so new connections wait in the backlog */
+    _utListeners[0].pending = SSF_HTTPD_CONFIG_MAX_CONNS + 2u;
+    for (i = 0; i < (SSF_HTTPD_CONFIG_MAX_CONNS * 2u); i++) (void)SSFHTTPDTask(NULL);
+    SSF_ASSERT(SSFHTTPDConnCount() == SSF_HTTPD_CONFIG_MAX_CONNS);
+    SSF_ASSERT(_SSFHTTPDUTOpenChildren() == SSF_HTTPD_CONFIG_MAX_CONNS);
+    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_LISTENERS; i++) _utListeners[i].acceptCount = 0;
+    next = SSF_TICKS_PER_SEC;
+    SSF_ASSERT(SSFHTTPDTask(&next) == false);
+    SSF_ASSERT(next == SSF_HTTPD_CONFIG_POLL_TICKS);
+    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_LISTENERS; i++)
+    { SSF_ASSERT(_utListeners[i].acceptCount == 0); }
+    SSF_ASSERT(_utListeners[0].pending > 0);
+
+    /* Stop closes every connection; a new Start reuses the children */
+    SSFHTTPDStop();
+    SSF_ASSERT(SSFHTTPDConnCount() == 0);
+    SSF_ASSERT(_SSFHTTPDUTOpenChildren() == 0);
+    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
+    { SSF_ASSERT(_utChildren[i].closeCount == 1u); }
+    SSF_ASSERT(SSFHTTPDTask(NULL) == false);
+    _SSFHTTPDUTSetup(1u);
+    _utListeners[0].pending = SSF_HTTPD_CONFIG_MAX_CONNS;
+    SSF_ASSERT(SSFHTTPDStart(&_utOpts));
+    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++) SSF_ASSERT(SSFHTTPDTask(NULL));
+    SSF_ASSERT(SSFHTTPDConnCount() == SSF_HTTPD_CONFIG_MAX_CONNS);
+
+    /* DeInit closes them too */
+    SSFHTTPDDeInit();
+    SSF_ASSERT(_SSFHTTPDUTOpenChildren() == 0);
+    SSF_ASSERT(_SSFHTTPDUTNoneListening());
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfhttpd unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHTTPDUnitTest(void)
 {
     _SSFHTTPDUTLifecycle();
+    _SSFHTTPDUTAdmission();
 }
 #endif /* SSF_CONFIG_HTTPD_UNIT_TEST */

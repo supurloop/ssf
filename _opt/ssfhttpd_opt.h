@@ -28,6 +28,12 @@ extern "C" {
 #define SSF_HTTPD_CONFIG_TX_BUF_SIZE            (1024u)
 #endif
 
+/* Most ticks between Task calls while running: transports signal no readiness, so the */
+/* listeners and connections are polled                                                */
+#ifndef SSF_HTTPD_CONFIG_POLL_TICKS
+#define SSF_HTTPD_CONFIG_POLL_TICKS             (SSF_TICKS_PER_SEC / 100u)
+#endif
+
 #if (SSF_HTTPD_CONFIG_MAX_CONNS < 1) || (SSF_HTTPD_CONFIG_MAX_CONNS > 64)
 #error SSF_HTTPD_CONFIG_MAX_CONNS must be 1..64.
 #endif
@@ -39,6 +45,9 @@ extern "C" {
 #endif
 #if (SSF_HTTPD_CONFIG_TX_BUF_SIZE < 128) || (SSF_HTTPD_CONFIG_TX_BUF_SIZE > 65535)
 #error SSF_HTTPD_CONFIG_TX_BUF_SIZE must be 128..65535.
+#endif
+#if (SSF_HTTPD_CONFIG_POLL_TICKS < 1)
+#error SSF_HTTPD_CONFIG_POLL_TICKS must be at least 1.
 #endif
 
 #ifdef __cplusplus

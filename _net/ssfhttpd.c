@@ -41,10 +41,19 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */
 /* --------------------------------------------------------------------------------------------- */
+/* Connection slot states                                                                        */
+typedef enum
+{
+    SSF_HTTPD_CONN_FREE,             /* Child idle, ready to accept into */
+    SSF_HTTPD_CONN_READ_HEAD         /* Accepted; receiving a request head */
+} SSFHTTPDConnState_t;
+
 /* One connection slot; its buffers are fixed in size and never allocated */
 typedef struct
 {
     SSFNetTransport_t *transport;    /* The child it accepts into, from the options */
+    SSFHTTPDConnState_t state;
+    uint8_t listenerIndex;           /* The listener that accepted it */
     uint8_t rx[SSF_HTTPD_CONFIG_RX_BUF_SIZE];
     uint8_t tx[SSF_HTTPD_CONFIG_TX_BUF_SIZE];
 } SSFHTTPDConn_t;
@@ -122,6 +131,57 @@ static void _SSFHTTPDCloseListeners(uint8_t count)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Closes the connection in conn at once and frees its slot.                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDConnClose(SSFHTTPDConn_t *conn)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->state != SSF_HTTPD_CONN_FREE);
+
+    conn->transport->close(conn->transport);
+    conn->state = SSF_HTTPD_CONN_FREE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns a free slot, or NULL if every slot is busy.                                           */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPDConn_t *_SSFHTTPDFreeConn(void)
+{
+    uint32_t i;
+
+    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
+    {
+        if (_ssfhttpd.conns[i].state == SSF_HTTPD_CONN_FREE) return &_ssfhttpd.conns[i];
+    }
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if listener index adopted a pending connection into a free slot.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDAccept(uint8_t index)
+{
+    SSFNetListener_t *l;
+    SSFHTTPDConn_t *conn;
+
+    SSF_REQUIRE(index < _ssfhttpd.opts.listenerCount);
+
+    /* Is every slot busy? */
+    conn = _SSFHTTPDFreeConn();
+    if (conn == NULL)
+    {
+        /* Yes, leave new connections waiting in the listener's backlog */
+        return false;
+    }
+    /* No, adopt one if one is pending */
+    l = _ssfhttpd.opts.listeners[index];
+    if (l->accept(l, conn->transport, NULL) != SSF_NET_IO_SUCCESS) return false;
+    conn->state = SSF_HTTPD_CONN_READ_HEAD;
+    conn->listenerIndex = index;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Initializes the server module.                                                                */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHTTPDInit(void)
@@ -178,11 +238,64 @@ bool SSFHTTPDStart(const SSFHTTPDOpts_t *opts)
 /* --------------------------------------------------------------------------------------------- */
 void SSFHTTPDStop(void)
 {
+    uint32_t i;
+
     SSF_REQUIRE(_ssfhttpd.isInit);
 
     if (_ssfhttpd.isRunning == false) return;
+    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
+    {
+        SSFHTTPDConn_t *conn = &_ssfhttpd.conns[i];
+
+        if (conn->state != SSF_HTTPD_CONN_FREE) _SSFHTTPDConnClose(conn);
+    }
     _SSFHTTPDCloseListeners(_ssfhttpd.opts.listenerCount);
     _ssfhttpd.isRunning = false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if more work is ready now; lowers *nextTimeoutInOutOpt to the poll interval.     */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt)
+{
+    bool isMore = false;
+    uint8_t i;
+
+    SSF_REQUIRE(_ssfhttpd.isInit);
+
+    if (_ssfhttpd.isRunning == false) return false;
+
+    /* One accept per listener per call, so one busy listener cannot starve the others */
+    for (i = 0; i < _ssfhttpd.opts.listenerCount; i++)
+    {
+        if (_SSFHTTPDAccept(i)) isMore = true;
+    }
+
+    /* Is the next poll due sooner than the caller planned? */
+    if ((nextTimeoutInOutOpt != NULL) &&
+        (*nextTimeoutInOutOpt > (SSFPortTick_t)SSF_HTTPD_CONFIG_POLL_TICKS))
+    {
+        /* Yes, lower it */
+        *nextTimeoutInOutOpt = (SSFPortTick_t)SSF_HTTPD_CONFIG_POLL_TICKS;
+    }
+    return isMore;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the number of open connections.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+uint8_t SSFHTTPDConnCount(void)
+{
+    uint8_t n = 0;
+    uint32_t i;
+
+    SSF_REQUIRE(_ssfhttpd.isInit);
+
+    for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
+    {
+        if (_ssfhttpd.conns[i].state != SSF_HTTPD_CONN_FREE) n++;
+    }
+    return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */

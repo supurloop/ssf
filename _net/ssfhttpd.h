@@ -120,6 +120,13 @@ bool SSFHTTPDStart(const SSFHTTPDOpts_t *opts);
 /* Closes every connection and listener. */
 void SSFHTTPDStop(void);
 
+/* Accepts connections; true if more work is ready now. Lowers *nextTimeoutInOutOpt to the */
+/* most ticks until the next call is due.                                                   */
+bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt);
+
+/* Returns the number of open connections. */
+uint8_t SSFHTTPDConnCount(void);
+
 /* Returns true while the server is started. */
 bool SSFHTTPDIsRunning(void);
 

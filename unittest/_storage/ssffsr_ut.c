@@ -2411,8 +2411,9 @@ static void _SSFFSRUTBreakRecHdr(uint16_t i, uint64_t start, uint64_t offset)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests FROM_LAST after Mount when the head holds no data record: the walk back through    */
-/* older window sectors (fsr_from_last L04, LD01 a, LD02 a).                                     */
+/* Unit tests FROM_LAST after Mount: a newest data record that fails its check (fsr_from_last    */
+/* L05, LD04 a); with no data record in the head, the walk back through older window sectors     */
+/* (L04, LD01 a, LD02 a).                                                                        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTFromLastWalk(void)
 {
@@ -2423,8 +2424,10 @@ static void _SSFFSRUTFromLastWalk(void)
     uint64_t startB;
     uint64_t through;
     uint32_t size;
+    uint32_t pos;
     uint16_t b;
     uint8_t pass;
+    uint8_t bit;
 
     for (pass = 0; pass < 2u; pass++)
     {
@@ -2434,6 +2437,28 @@ static void _SSFFSRUTFromLastWalk(void)
         if (pass > 0) break;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
         size = SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize());
+
+        /* LD04: the newest data record fails its check (a service record follows, so Mount */
+        /* does not check it): FROM_LAST still starts there, CORRUPT or AUTH_FAIL, then END  */
+        _SSFFSRUTFreshVolume(&vol);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(12u), true);
+        lastB = vol.endOffset;
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(12u), true);
+        SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
+        pos = (uint32_t)(vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA +
+              (uint32_t)(lastB - vol.headStart) + SSF_FSR_REC_HDR_SIZE;
+        while (_ssfFSRUTMem[pos] == 0) pos++;     /* A payload or check byte with a 1 bit */
+        bit = 0;
+        while ((_ssfFSRUTMem[pos] & (1u << bit)) == 0) bit++;
+        SSFFSSimFlipBit(&_ssfFSRUTSim, pos, bit);
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == lastB);
+        _SSFFSRUTRead(&vol, &reader, (_ssfFSRUTKeyOpt == NULL) ? SSF_FSR_OUTCOME_CORRUPT :
+                      SSF_FSR_OUTCOME_AUTH_FAIL, 0);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+        SSFFSRUnmount(&vol);
 
         /* Head C empty (header only, S33), then holding a service record: newest in B */
         _SSFFSRUTLastSetup(&vol, &lastB, &startB, &through);

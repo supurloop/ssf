@@ -12,7 +12,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. No on-flash format change (SSF_FSR_FORMAT_VERSION stays 1). Step
           numbers never change; done steps are marked in place. Decisions are asked one at
           a time, when their step comes up.
-Status  : L01 (99b79cf), L02 (59c0076), L03 (d364215), L04 (COMMIT).
+Status  : L01 (99b79cf), L02 (59c0076), L03 (d364215), L04 (849b9e9), L05 (COMMIT).
 
 Background (current code)
 -------------------------
@@ -87,6 +87,9 @@ Decisions (asked one at a time)
         (b) Mount checks the newest data record too and, if bad, steps back to the
             previous good one (one more record check per Mount; may need the walk of
             LD01 again).
+        Also offered: (c) Mount checks the newest only; if bad, FROM_LAST starts at that
+        sector's start.
+        DECIDED 2026-12-11: (a). The app rereads from OLDEST if it needs the last good one.
 
 Steps
 -----
@@ -133,6 +136,12 @@ Steps
        _SSFFSRUTServiceUntil, _SSFFSRUTBreakRecHdr. Red at the first remount. Spot
        check ssffsr-p1 PASS.
   L05  LD04 behaviour and its test (decayed newest data record mid-head).
+       DONE 2026-12-11: no code (LD04 a is today's behaviour). Test in
+       _SSFFSRUTFromLastWalk, plain and encrypted: newest data record with a service
+       record after it, one payload or check bit cleared; Mount, FROM_LAST Tell at it,
+       CORRUPT (AUTH_FAIL encrypted), END. A pin test: it passes on the L04 code (it
+       would fail if the bit flip missed, as the read would be OK). Docs in L07. Spot
+       check ssffsr-p1 PASS.
   L06  Unit test model (_SSFFSRUTReadModel, ssffsr_ut.c ~1989, 2041): the from cycle
        becomes % 4u and the model knows FROM_LAST; thread test readers may use it too.
   L07  Docs: docs/_storage/ssffsr.md SSFFSRFrom_t row (line ~457), ReaderInit param

@@ -133,7 +133,8 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   length), optional `trailerField` 1, nothing else. Absent parameters, or a missing hash or
   MGF field (which default to SHA-1), fail.
 - **RSA keys** must have a modulus of at least [`SSF_X509_CONFIG_RSA_MIN_BITS`](#cfg-rsa-min-bits)
-  and an odd exponent of at least 3, for every certificate, chain and CMS verification.
+  and an odd exponent of at least 3, for every certificate, chain and CMS verification, the
+  chain's leaf key included (`ERR_LEAF_KEY`).
 - **Trust anchors.** Their own Basic Constraints and Key Usage are not checked, so put only CA
   certificates in the trust store. A copy of an anchor sent in the chain is never on the path.
 - **Path building.** `chainDer[0]` is the leaf; the rest are candidate issuers in any order, and
@@ -868,6 +869,7 @@ candidate), else `ERR_SIGNATURE`, else `ERR_KEY_ID_MISMATCH`, else `ERR_UNKNOWN_
 | `ERR_LEAF_KEY_USAGE` | `0` | Code signing: the leaf's Key Usage has neither digitalSignature nor nonRepudiation. |
 | `ERR_CRITICAL_EXT` | the certificate | It has a critical extension this verifier does not recognize. |
 | `ERR_HOSTNAME` | `0` | Server authentication: the leaf's SANs do not name `hostnameStr`. |
+| `ERR_LEAF_KEY` | `0` | The leaf's RSA key is below `SSF_X509_CONFIG_RSA_MIN_BITS` or has an even exponent or one below 3. |
 
 ```c
 void CheckServer(const uint8_t *leafDer, uint32_t leafDerLen, const uint8_t *intermediateDer,

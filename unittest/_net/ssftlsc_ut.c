@@ -2730,6 +2730,7 @@ static void _SSFTLSCUTChainAlert(void)
         { SSF_X509_VERIFY_ERR_HOSTNAME,         42u },  /* As OpenSSL and GnuTLS send */
         { SSF_X509_VERIFY_ERR_VERSION,          43u },  /* unsupported_certificate */
         { SSF_X509_VERIFY_ERR_CRITICAL_EXT,     43u },
+        { SSF_X509_VERIFY_ERR_LEAF_KEY,         43u },
         { SSF_X509_VERIFY_ERR_NOT_YET_VALID,    45u },  /* certificate_expired */
         { SSF_X509_VERIFY_ERR_EXPIRED,          45u },
         { SSF_X509_VERIFY_ERR_NOT_CA,           46u },  /* certificate_unknown */

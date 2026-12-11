@@ -4989,6 +4989,23 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         return false;
     }
 
+#if (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1)
+    /* Is the leaf's key RSA, and outside the size and exponent policy its issuers met? */
+    if ((_SSFX509OIDMatch(subj->pubKeyAlgOidRaw, subj->pubKeyAlgOidRawLen, _SSFX509OidRSA,
+                          sizeof(_SSFX509OidRSA)) ||
+         _SSFX509OIDMatch(subj->pubKeyAlgOidRaw, subj->pubKeyAlgOidRawLen, _SSFX509OidRSAPSS,
+                          sizeof(_SSFX509OidRSAPSS))) &&
+        ((subj->pubKeyLen == 0u) || (!_SSFX509RSAKeyPolicyOK(subj->pubKey, subj->pubKeyLen))))
+    {
+        /* Yes, a peer could not rely on what it signs */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "Chain: leaf RSA key below policy (min %u bits, odd e >= 3)",
+            (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS);
+        _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_LEAF_KEY, 0u);
+        return false;
+    }
+#endif /* (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1) */
+
     /* Every subordinate of a constrained intermediate satisfies its Name Constraints (6.1.4 (g)) */
     for (i = 1; i < pathLen; i++)
     {

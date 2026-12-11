@@ -43,6 +43,7 @@
 
 #if SSF_CONFIG_X509_UNIT_TEST == 1
 #include "ssfx509_ut_csr.h"
+#include "ssfrsa_ut_floor.h"                   /* RSA keys below the floor, e = 3, e = 1 */
 
 /* RSA schemes ssfx509 verifies in this build (as in ssfx509.c) */
 #if (SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1)
@@ -2525,6 +2526,68 @@ static void _UTSlhdsa(void)
     }
 #endif
 }
+
+#if (_UT_RSA_PKCS1_VERIFY == 1) || (_UT_RSA_PSS_VERIFY == 1)
+/* --------------------------------------------------------------------------------------------- */
+/* X509-08: the RSA key policy (size, odd e >= 3) applies to the leaf's own key too.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTLeafKeyPolicy(void)
+{
+    static const uint8_t rsaKeyOid[] = {
+        0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x01u       /* rsaEncryption */
+    };
+    static const uint8_t pssKeyOid[] = {
+        0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Au       /* id-RSASSA-PSS */
+    };
+    static const char *sanX[] = { "x", NULL };
+    static const struct
+    {
+        const uint8_t *key;
+        uint32_t keyLen;
+        bool pssOid;
+        bool ok;
+    } cases[] =
+    {
+        { _utFloorPub1024, sizeof(_utFloorPub1024), false, false },        /* Below the size */
+        { _utFloorPub1024, sizeof(_utFloorPub1024), true, false },         /* ... as RSA-PSS */
+        { _utFloorPubE1, sizeof(_utFloorPubE1), false, false },            /* e = 1 */
+        { _utFloorPub2048E3, sizeof(_utFloorPub2048E3), false, true },     /* e = 3, 2048 */
+    };
+    static uint8_t caDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t leafDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static SSFX509GenParams_t p;
+    uint8_t caPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t caPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t serial[] = { 0x31u };
+    const uint8_t *chain[2];
+    uint32_t chainLen[2];
+    size_t caPubLen;
+    uint32_t caLen;
+    size_t i;
+
+    SSF_ASSERT(_utMakeCA("ca", serial, caPriv, caPub, &caPubLen, caDer, sizeof(caDer), &caLen));
+    chain[1] = caDer;
+    chainLen[1] = caLen;
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        _utGenBaseParams(&p, serial, cases[i].key, cases[i].keyLen);
+        p.issuer.cn = "ca";
+        p.subject.cn = "leaf";
+        p.sanDNSNames = sanX;
+        p.ecCurveOidRaw = NULL;
+        p.ecCurveOidRawLen = 0u;
+        p.pubKeyAlgOidRaw = (cases[i].pssOid) ? pssKeyOid : rsaKeyOid;
+        p.pubKeyAlgOidRawLen = (cases[i].pssOid) ? sizeof(pssKeyOid) : sizeof(rsaKeyOid);
+        chainLen[0] = _utSignCert(&p, caPriv, leafDer, sizeof(leafDer));
+        SSF_ASSERT(chainLen[0] != 0u);
+        chain[0] = leafDer;
+        SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, &chain[1], &chainLen[1], 1u, "x",
+                                      1800000000ull, &_utVErr) == cases[i].ok);
+        if (cases[i].ok) { _UT_VERR(OK, 0u); }
+        else { _UT_VERR(ERR_LEAF_KEY, 0u); }
+    }
+}
+#endif /* _UT_RSA_PKCS1_VERIFY || _UT_RSA_PSS_VERIFY */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfx509 unit tests.                                                                  */
@@ -11531,5 +11594,10 @@ void SSFX509UnitTest(void)
     /* ---- ML-DSA keys and signatures ---- */
     _UTMldsa();
     _UTSlhdsa();
+
+    /* ---- The leaf's own RSA key meets the key policy ---- */
+#if (_UT_RSA_PKCS1_VERIFY == 1) || (_UT_RSA_PSS_VERIFY == 1)
+    _UTLeafKeyPolicy();
+#endif
 }
 #endif /* SSF_CONFIG_X509_UNIT_TEST */

@@ -461,7 +461,7 @@ bool _SSFTLSCVerifyChainForTest(SSFTLSCSession_t *session, const uint8_t **chain
                                 const uint32_t *chainDerLen, uint8_t chainLen,
                                 bool nowValid, uint64_t nowUnixSec,
                                 SSFX509VerifyErr_t *errOut);
-bool _SSFTLSCParseEncryptedExtensionsForTest(const uint8_t *body, size_t bodyLen,
+bool _SSFTLSCParseEncryptedExtensionsForTest(const uint8_t *body, size_t bodyLen, bool sniSent,
                                              uint8_t *alertOut);
 void _SSFTLSCInjectClientHelloForTest(const uint8_t *chOpt, size_t chLen,
                                       const uint8_t *x25519PrivOpt);

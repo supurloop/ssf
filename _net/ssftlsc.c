@@ -593,20 +593,23 @@ static SSFTLSIOResult_t _SSFTLSCRecvHandshakeOnce(SSFTLSCSession_t *s, const uin
         if (avail >= 4u)
         {
             /* Yes, a protected record's inner content type leaves one byte less for a message */
-            size_t msgLen = (size_t)_SSFTLSCGet24(&s->hsBuf[s->hsBufPos + 1u]);
+            uint32_t msgLen24 = _SSFTLSCGet24(&s->hsBuf[s->hsBufPos + 1u]);
+            size_t msgLen;
             size_t msgMax = (SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG != 0u) ?
                             ((size_t)SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG) :
                             (SSF_TLSC_HSBUF_SIZE - (s->recvEncrypted ? 1u : 0u));
 
-            /* Is the message larger than this build's buffer? */
-            if ((4u + msgLen) > msgMax)
+            /* Is the message larger than this build's buffer? Compared before narrowing to */
+            /* size_t, which may be 16 bits (TLS-05)                                         */
+            if ((4u + msgLen24) > (uint32_t)msgMax)
             {
                 SSF_TLS_TRACE_HS_ERROR(&s->trace, "Handshake message of %lu bytes exceeds the "
-                                       "%lu-byte buffer", (unsigned long)(4u + msgLen),
+                                       "%lu-byte buffer", (unsigned long)(4u + msgLen24),
                                        (unsigned long)msgMax);
                 _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_INTERNAL_ERROR);
                 return SSF_TLS_IO_ERROR;
             }
+            msgLen = (size_t)msgLen24;
             /* Is the whole message buffered? */
             if (avail >= (4u + msgLen))
             {
@@ -725,6 +728,17 @@ static bool _SSFTLSCIsIPLiteral(const char *hostStr)
         }
     }
     return (parts == 4u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: returns true if the ClientHello carries server_name: a host that is not an IP       */
+/* literal (RFC 6066 3).                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCSendsSni(const SSFTLSCSession_t *s)
+{
+    SSF_REQUIRE(s != NULL);
+
+    return (s->host[0] != '\0') && !_SSFTLSCIsIPLiteral(s->host);
 }
 
 #if _SSF_TLSC_MLDSA
@@ -1070,7 +1084,7 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
     }
 
     /* Is the host a name, as server_name may not carry an IP literal (RFC 6066 3)? */
-    if ((hostLen > 0u) && !_SSFTLSCIsIPLiteral(s->host))
+    if (_SSFTLSCSendsSni(s))
     {
         _SSFTLSCW16(&w, SSF_TLS_EXT_SERVER_NAME);
         _SSFTLSCW16(&w, (uint16_t)(5u + hostLen)); _SSFTLSCW16(&w, (uint16_t)(3u + hostLen));
@@ -2503,7 +2517,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: validates an EncryptedExtensions body (RFC 8446 4.3.1, 4.2)                         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCParseEncryptedExtensions(const uint8_t *body, size_t bodyLen,
+static bool _SSFTLSCParseEncryptedExtensions(const uint8_t *body, size_t bodyLen, bool sniSent,
                                              uint8_t *alertOut, uint16_t *recordLimitOut,
                                              const char *const *alpnOpt, uint8_t alpnCount,
                                              uint8_t *alpnChosenOut)
@@ -2545,7 +2559,9 @@ static bool _SSFTLSCParseEncryptedExtensions(const uint8_t *body, size_t bodyLen
         switch (eType)
         {
         case SSF_TLS_EXT_SERVER_NAME:
-            /* Acknowledges the SNI sent, with empty extension_data (RFC 6066 3) */
+            /* Acknowledges the SNI sent, with empty extension_data (RFC 6066 3); none sent: */
+            /* unsupported_extension (RFC 8446 4.2) (TLS-04)                                */
+            if (!sniSent) { *alertOut = SSF_TLS_ALERT_UNSUPPORTED_EXT; return false; }
             if (hasSni) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
             hasSni = true;
             if (eLen != 0u) return false;
@@ -2612,13 +2628,14 @@ static bool _SSFTLSCParseEncryptedExtensions(const uint8_t *body, size_t bodyLen
 }
 
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
-bool _SSFTLSCParseEncryptedExtensionsForTest(const uint8_t *body, size_t bodyLen,
+bool _SSFTLSCParseEncryptedExtensionsForTest(const uint8_t *body, size_t bodyLen, bool sniSent,
                                              uint8_t *alertOut)
 {
     uint16_t limit;
     uint8_t chosen;
 
-    return _SSFTLSCParseEncryptedExtensions(body, bodyLen, alertOut, &limit, NULL, 0u, &chosen);
+    return _SSFTLSCParseEncryptedExtensions(body, bodyLen, sniSent, alertOut, &limit, NULL, 0u,
+                                            &chosen);
 }
 
 bool _SSFTLSCParseEncryptedExtensionsAlpnForTest(SSFTLSCSession_t *session, const uint8_t *body,
@@ -2626,8 +2643,9 @@ bool _SSFTLSCParseEncryptedExtensionsAlpnForTest(SSFTLSCSession_t *session, cons
 {
     uint16_t limit;
 
-    return _SSFTLSCParseEncryptedExtensions(body, bodyLen, alertOut, &limit, session->alpnProtos,
-                                            session->alpnCount, &session->alpnChosen);
+    return _SSFTLSCParseEncryptedExtensions(body, bodyLen, true, alertOut, &limit,
+                                            session->alpnProtos, session->alpnCount,
+                                            &session->alpnChosen);
 }
 
 bool _SSFTLSCParseEncryptedExtensionsRslForTest(const uint8_t *body, size_t bodyLen,
@@ -2635,8 +2653,8 @@ bool _SSFTLSCParseEncryptedExtensionsRslForTest(const uint8_t *body, size_t body
 {
     uint8_t chosen;
 
-    return _SSFTLSCParseEncryptedExtensions(body, bodyLen, alertOut, recordLimitOut, NULL, 0u,
-                                            &chosen);
+    return _SSFTLSCParseEncryptedExtensions(body, bodyLen, true, alertOut, recordLimitOut, NULL,
+                                            0u, &chosen);
 }
 #endif /* SSF_CONFIG_TLSC_UNIT_TEST */
 
@@ -3293,10 +3311,12 @@ static bool _SSFTLSCParseCertificate(const uint8_t *body, size_t bodyLen,
     if (body[0] != 0u) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
     pos = 1;
 
-    /* certificate_list fills the message exactly; an empty one MUST be rejected (4.4.2.4) */
-    listEnd = (pos + 3u) + ((size_t)_SSFTLSCGet24(&body[pos]));
+    /* certificate_list fills the message exactly; an empty one MUST be rejected (4.4.2.4). */
+    /* Compared as uint32_t, before narrowing to size_t (TLS-05)                            */
+    if (_SSFTLSCGet24(&body[pos]) != (uint32_t)(bodyLen - (pos + 3u))) return false;
+    listEnd = bodyLen;
     pos += 3;
-    if ((listEnd != bodyLen) || (pos == listEnd)) return false;
+    if (pos == listEnd) return false;
 
     /* Validate every entry, keep the first SSF_X509_CONFIG_MAX_CHAIN_DEPTH; no wrap below */
     while (pos < listEnd)
@@ -3420,8 +3440,9 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvEECert(SSFTLSCSession_t *session)
         {
             uint8_t alert;
 
-            if (!_SSFTLSCParseEncryptedExtensions(&buf[4], bodyLen, &alert,
-                                                  &session->peerRecordLimit, session->alpnProtos,
+            if (!_SSFTLSCParseEncryptedExtensions(&buf[4], bodyLen, _SSFTLSCSendsSni(session),
+                                                  &alert, &session->peerRecordLimit,
+                                                  session->alpnProtos,
                                                   session->alpnCount, &session->alpnChosen))
             {
                 SSF_TLS_TRACE_HS_ERROR(&session->trace, "EncryptedExtensions rejected");
@@ -4987,7 +5008,7 @@ bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chain
                           const uint32_t *chainLensOpt, uint8_t chainCount,
                           const SSFPKey_t *keyOpt)
 {
-    size_t total = 4u;
+    uint32_t total = 4u;
     uint8_t i;
 
     SSF_REQUIRE(session != NULL);
@@ -5015,9 +5036,12 @@ bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chain
         {
             return false;
         }
-        total += ((3u + ((size_t)chainLensOpt[i])) + 2u);
+        /* Summed as uint32_t, which cannot wrap here, not size_t (TLS-05) */
+        total += ((3u + chainLensOpt[i]) + 2u);
         if (total > 0xFFFFFFu) return false;
     }
+    /* Does the message length fit size_t, as _SSFTLSCClientCertMsgLen() computes it there? */
+    if ((uint32_t)((size_t)total) != total) return false;
     /* Is the key one this build cannot sign with (ECDSA or RSA-PSS signing compiled out)? */
     if (!_SSFTLSCCanSignWithKey(keyOpt->type))
     {

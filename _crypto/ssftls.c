@@ -565,7 +565,15 @@ bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const u
             i--;
         }
         /* Is the plaintext all padding with no content type? */
-        if (i == 0u) return false;
+        if (i == 0u)
+        {
+            /* Yes, it authenticated: report type 0, invalid (RFC 8446 5.1), apart from a bad */
+            /* tag, so the caller can send unexpected_message (RFC 8446 5.4) (TLS-03)         */
+            *contentTypeOut = 0u;
+            *ptLenOut = 0u;
+            return true;
+        }
+        /* No */
         i--;
         *contentTypeOut = ptOut[i];
         *ptLenOut = i;

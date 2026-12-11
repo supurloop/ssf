@@ -440,11 +440,13 @@ header and fragment need not be adjacent. On failure no unauthenticated plaintex
 | `ptOut` | out | `uint8_t *` | Payload. Non-`NULL`. Either `frag` (decrypted in place) or not overlapping `frag`; never overlapping `hdr`. |
 | `ptSize` | in | `size_t` | Size of `ptOut`. `>= fragLen -` [tag](#suites). |
 | `ptLenOut` | out | `size_t *` | Payload length, content type stripped. Non-`NULL`. |
-| `contentTypeOut` | out | `uint8_t *` | Inner content type. Non-`NULL`. |
+| `contentTypeOut` | out | `uint8_t *` | Inner content type; `0` (invalid) when the plaintext was all padding. Non-`NULL`. |
 
-**Returns:** `true` and advances the sequence number; `false` on a bad header, size, tag or
-padding, or an exhausted sequence number. Treat every `false` alike: reject the record and close
-(a size failure warrants `record_overflow`). Invalid arguments trap via `SSF_REQUIRE`.
+**Returns:** `true` and advances the sequence number; `false` on a bad header, size or tag, or
+an exhausted sequence number. Treat every `false` alike: reject the record and close (a size
+failure warrants `record_overflow`). A record that authenticates but is all zero padding returns
+`true` with content type `0` and no payload; refuse it with `unexpected_message` (RFC 8446 5.4),
+as for any content type the caller does not expect. Invalid arguments trap via `SSF_REQUIRE`.
 
 **Example:**
 

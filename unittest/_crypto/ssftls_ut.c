@@ -502,10 +502,14 @@ void SSFTLSUnitTest(void)
             }
             else
             {
-                /* No, a record with no content type is rejected */
+                /* No, TLS-03: it authenticates, so it is reported apart from a bad tag: type */
+                /* 0 (invalid), no content, the sequence number consumed                       */
+                ct = 0xEEu;
+                decLen = 99u;
                 SSF_ASSERT(SSFTLSRecordDecrypt(&decState, hdr, frag,
                                                innerLen + SSF_TLS_AEAD_TAG_SIZE, decrypted,
-                                               sizeof(decrypted), &decLen, &ct) == false);
+                                               sizeof(decrypted), &decLen, &ct) == true);
+                SSF_ASSERT((ct == 0u) && (decLen == 0u) && (decState.seqNum == 1u));
             }
         }
     }

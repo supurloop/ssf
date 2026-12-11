@@ -72,6 +72,7 @@
 #include "ssfx25519.h"
 #include "ssfrsa.h"
 #include "ssfsha2.h"
+#include "ssfaesgcm.h"
 #include "ssfhkdf.h"
 #include "ssfbase64.h"
 #include "ssftlsc_ut_client.h"
@@ -406,7 +407,7 @@ static void _SSFTLSCUTParseCertificate(void)
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_TLSC_UT_EE(body, wantAlert) do { \
     uint8_t _a = 0xffu; \
-    bool _ok = _SSFTLSCParseEncryptedExtensionsForTest((body), sizeof(body), &_a); \
+    bool _ok = _SSFTLSCParseEncryptedExtensionsForTest((body), sizeof(body), true, &_a); \
     SSF_ASSERT(_ok == ((wantAlert) == 0u)); \
     SSF_ASSERT(_a == (wantAlert)); } while (0)
 
@@ -493,6 +494,23 @@ static void _SSFTLSCUTParseEncryptedExtensions(void)
     SSF_TLSC_UT_EE(_utEeSniAck, 0u);
     SSF_TLSC_UT_EE(_utEeGroups, 0u);
     SSF_TLSC_UT_EE(_utEeBoth, 0u);
+    /* TLS-04: server_name when no SNI was sent (an IP literal host): unsupported_extension */
+    /* (RFC 8446 4.2); the other extensions are unaffected                                 */
+    {
+        uint8_t a = 0xFFu;
+
+        SSF_ASSERT(_SSFTLSCParseEncryptedExtensionsForTest(_utEeSniAck, sizeof(_utEeSniAck),
+                                                           false, &a) == false);
+        SSF_ASSERT(a == SSF_TLS_ALERT_UNSUPPORTED_EXT);
+        a = 0xFFu;
+        SSF_ASSERT(_SSFTLSCParseEncryptedExtensionsForTest(_utEeBoth, sizeof(_utEeBoth), false,
+                                                           &a) == false);
+        SSF_ASSERT(a == SSF_TLS_ALERT_UNSUPPORTED_EXT);
+        a = 0xFFu;
+        SSF_ASSERT(_SSFTLSCParseEncryptedExtensionsForTest(_utEeGroups, sizeof(_utEeGroups),
+                                                           false, &a) == true);
+        SSF_ASSERT(a == 0u);
+    }
     SSF_TLSC_UT_EE(_utEeKeyShare, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_EE(_utEeVersions, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_EE(_utEeSigAlgs, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
@@ -4175,7 +4193,8 @@ static void _UTSessionWiped(const SSFTLSCSession_t *s)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Replays RFC 8448 3 with a cut, optionally corrupt, server flight; returns the alert.          */
+/* Replays RFC 8448 3 with a cut, optionally corrupt, server flight; returns the alert. A NULL   */
+/* flight sends one record whose inner plaintext is len zero bytes, with no content type.        */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _UTR8FlightAlertEx(const uint8_t *flight, size_t len, const size_t *cuts,
                                   uint8_t nCuts, uint8_t corrupt, size_t recvCap)
@@ -4192,14 +4211,29 @@ static uint8_t _UTR8FlightAlertEx(const uint8_t *flight, size_t len, const size_
     uint8_t i;
     uint32_t k;
 
-    SSF_REQUIRE(flight != NULL);
+    SSF_REQUIRE((flight != NULL) || ((nCuts == 0u) && (len > 0u) && (len <= 64u)));
     SSF_REQUIRE((cuts != NULL) || (nCuts == 0u));
 
     _UTR8Start(s, _utR8ClientHello, sizeof(_utR8ClientHello), _utR8ClientPriv, NULL, 0u, NULL);
     _UTQueueRecord(_utR8ShRecord, sizeof(_utR8ShRecord));
     memset(&st, 0, sizeof(st));
     _UTStateFrom(&st, _utR8SHsTraffic);
-    for (i = 0; i <= nCuts; i++)
+    /* All-zero inner plaintext? */
+    if (flight == NULL)
+    {
+        /* Yes, sealed by hand (RecordEncrypt always adds a type): sequence 0, nonce = IV */
+        static const uint8_t zeros[64];
+        uint8_t *rec = &_utFakeIn[_utFakeInLen];
+
+        SSF_ASSERT(st.cipherSuite == SSF_TLS_CS_AES_128_GCM_SHA256);
+        SSF_ASSERT((sizeof(_utFakeIn) - _utFakeInLen) >= (5u + len + 16u));
+        rec[0] = SSF_TLS_CT_APPLICATION; rec[1] = 0x03u; rec[2] = 0x03u;
+        rec[3] = (uint8_t)((len + 16u) >> 8); rec[4] = (uint8_t)(len + 16u);
+        SSFAESGCMEncrypt(zeros, len, st.iv, sizeof(st.iv), rec, 5u, st.key, st.keyLen,
+                         &rec[5u + len], 16u, &rec[5], len);
+        _utFakeInLen += 5u + len + 16u;
+    }
+    for (i = 0; (flight != NULL) && (i <= nCuts); i++)
     {
         size_t from = ((i == 0u) ? 0u : cuts[i - 1u]);
         size_t to = ((i == nCuts) ? len : cuts[i]);
@@ -4539,6 +4573,11 @@ static void _SSFTLSCUTServerFlightNegative(void)
 
     /* ---- The record itself: one bit of the ciphertext ---- */
     SSF_ASSERT(_UTR8FlightAlert(_utR8Flight, L, true) == SSF_TLS_ALERT_BAD_RECORD_MAC);
+    /* TLS-03: a record that authenticates but is all padding: unexpected_message (RFC 8446 */
+    /* 5.4), not bad_record_mac                                                               */
+    SSF_ASSERT(_UTR8FlightAlertEx(NULL, 1u, NULL, 0u, 0xFFu, 0u) == SSF_TLS_ALERT_UNEXPECTED_MSG);
+    SSF_ASSERT(_UTR8FlightAlertEx(NULL, 32u, NULL, 0u, 0xFFu, 0u) ==
+               SSF_TLS_ALERT_UNEXPECTED_MSG);
 
     /* ---- After a completed handshake and close(), nothing of the session remains ---- */
     {

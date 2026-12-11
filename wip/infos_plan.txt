@@ -255,3 +255,14 @@ C5  Done: 744b7af (EC-07..10, BN-06 b-f/h, BN-07..10).
     Checks: BN, EC, ECDSA, Ed25519, X25519, RSA native; BN, EC, ECDSA, Ed25519 ASan+UBSan;
     features p256off, p384off, signoff, fb256off, fb384off, rsamin1024, rsa4096, embmin OK
     (clean worktree); doccheck, linkcheck.
+C6  Done: 6bac3ef (CMS-06), dce31ee (CMS-07), 977c10b (LMS-01, SLH-01).
+    CMS-06: RED was the flipped test (a [1] + [2] attribute verified); GREEN refuses it.
+    CMS-07: API change. 204 test calls converted by script (purpose after trustCount).
+    RED: with the purpose not threaded through (CODE_SIGNING hard-coded), the
+    emailProtection-only signer failed for EMAIL_PROTECTION; GREEN passes all three entry
+    points both ways. TLS purposes trap.
+    Checks: CMS, X509, LMS native; CMS, X509 ASan+UBSan; features pkcs1off, signoff,
+    mldsaverify, mldsaoff, lmsoff, slhdsaoff, embmin OK (clean worktree); doccheck,
+    linkcheck on ssfcms, ssfx509, ssflms, ssfslhdsa.
+    Also: the X509-11 doc note (C3) had split the Extensions bullet; repaired in dce31ee.
+    Three overlong doc lines from C2 / C4 reflowed (1e47c51).

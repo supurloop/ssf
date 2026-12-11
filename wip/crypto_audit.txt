@@ -1536,11 +1536,13 @@ CMS-05  Low  correctness (strictness inside signedAttrs)  [experiment]
 CMS-06  Info  correctness (RFC 6211)
   ssfcms.c:437-451: a CMSAlgorithmProtection carrying both [1] and [2] is accepted; RFC 6211
   requires exactly one. The unit test asserts acceptance.
+  Done:   6bac3ef.
 
 CMS-07  Info  completeness (API gap)
   ssfcms.c:1204-1205: chain validation is fixed to the code-signing purpose. The doc intro
   advertises S/MIME and PKCS#7, but a signer certificate whose EKU is only emailProtection
   or timeStamping can never verify.
+  Done:   dce31ee (purpose argument; X.509 EMAIL_PROTECTION).
 
 CMS-08  Info  completeness (fuzzing)
   No fuzz harness for ssfcms, ssflms, ssfasn1 or ssfx509 parse, although they take fully
@@ -1553,11 +1555,13 @@ CMS-09  Info  hygiene
 LMS-01  Info  consistency
   ssflms.c:294, 326, 401-403, 497, 616: stack scratch is not wiped (all public verification
   data), whereas ssfslhdsa wipes every workspace.
+  Done:   977c10b (comment, doc).
 
 SLH-01  Info  completeness
   The default ACVP subset has 2 must-accept pure vectors per set; the full 672 need
   SSF_SLHDSA_UT_ACVP_FULL, so cross-target runs exercise few accept paths. HashSLH-DSA is
   not implemented (documented).
+  Done:   977c10b (doc).
 
 Checked and found sound (hash-based signatures and CMS)
   LMS/HSS: parameter tables for all 16 LM-OTS and 20 LMS codes; lengths derived and checked

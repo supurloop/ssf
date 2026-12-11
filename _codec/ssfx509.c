@@ -4692,18 +4692,24 @@ static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a trust anchor issued cert, with that anchor parsed into *anchor, else false. */
+/* Returns true if a trust anchor issued cert (certDer), parsed into *anchorOut, else false. An */
+/* anchor that signed cert but is a v3 certificate other than cert itself and not a CA allowed  */
+/* to sign certificates is no issuer: *refusedOut then names why (else it is unchanged).        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t **trustDer,
+static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t *certDer,
+                               uint32_t certDerLen, const uint8_t **trustDer,
                                const uint32_t *trustDerLen, uint8_t trustCount,
-                               const uint64_t *nowUnixSecOpt, SSFX509Cert_t *anchorOut)
+                               const uint64_t *nowUnixSecOpt, SSFX509Cert_t *anchorOut,
+                               SSFX509VerifyCode_t *refusedOut)
 {
     uint8_t j;
 
     SSF_REQUIRE(cert != NULL);
+    SSF_REQUIRE(certDer != NULL);
     SSF_REQUIRE(trustDer != NULL);
     SSF_REQUIRE(trustDerLen != NULL);
     SSF_REQUIRE(anchorOut != NULL);
+    SSF_REQUIRE(refusedOut != NULL);
 
     for (j = 0; j < trustCount; j++)
     {
@@ -4712,7 +4718,38 @@ static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t **trustD
         if (!_SSFX509NameEquals(&cert->issuer, &anchorOut->subject)) continue;
         if ((nowUnixSecOpt != NULL) && (!SSFX509IsValid(anchorOut, *nowUnixSecOpt))) continue;
         if (!SSFX509CheckSKIDAKID(cert, anchorOut)) continue;
-        if (SSFX509VerifyCertSignature(cert, anchorOut)) return true;
+        if (!SSFX509VerifyCertSignature(cert, anchorOut)) continue;
+
+        /* Is the anchor cert itself (pinned), or v1 or v2, whose CA status cannot be stated? */
+        if (((certDerLen == trustDerLen[j]) && (memcmp(certDer, trustDer[j], certDerLen) == 0)) ||
+            (anchorOut->version != 2u))
+        {
+            /* Yes, it is the issuer */
+            return true;
+        }
+        /* No, is it a v3 certificate without Basic Constraints cA TRUE (RFC 5280 4.2.1.9)? */
+        if ((!anchorOut->hasBasicConstraints) || (!anchorOut->isCA))
+        {
+            /* Yes, it cannot issue certificates */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "Chain: trust anchor[%u] issued a certificate but is not a CA (hasBC=%d isCA=%d)",
+                j, anchorOut->hasBasicConstraints, anchorOut->isCA);
+            *refusedOut = SSF_X509_VERIFY_ERR_NOT_CA;
+            continue;
+        }
+        /* No, does Key Usage, when present, lack keyCertSign (RFC 5280 4.2.1.3)? */
+        if ((anchorOut->hasKeyUsage) &&
+            ((anchorOut->keyUsageBits & SSF_X509_KU_KEY_CERT_SIGN) == 0u))
+        {
+            /* Yes */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "Chain: trust anchor[%u] Key Usage lacks keyCertSign (KU=0x%04X)", j,
+                anchorOut->keyUsageBits);
+            *refusedOut = SSF_X509_VERIFY_ERR_CA_KEY_USAGE;
+            continue;
+        }
+        /* No, it is the issuer */
+        return true;
     }
     return false;
 }
@@ -4806,9 +4843,11 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         uint8_t next = SSF_X509_CONFIG_MAX_CHAIN_DEPTH;
         uint8_t rank = 0u;              /* 0 none named it, 1 key id, 2 signature, 3 own checks */
         SSFX509VerifyErr_t best;
+        SSFX509VerifyCode_t refused = SSF_X509_VERIFY_OK;
 
         /* Did a trust anchor issue cur? */
-        if (_SSFX509FindAnchor(subj, trustDer, trustDerLen, trustCount, nowUnixSecOpt, iss))
+        if (_SSFX509FindAnchor(subj, chainDer[cur], chainDerLen[cur], trustDer, trustDerLen,
+                               trustCount, nowUnixSecOpt, iss, &refused))
         {
             /* Yes, the path is complete, and *iss holds the anchor from here on */
             break;
@@ -4817,6 +4856,14 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         /* No, look for its issuer among the certificates sent and not yet on the path */
         best.code = SSF_X509_VERIFY_ERR_UNKNOWN_CA;
         best.certIdx = cur;
+        /* Did an anchor sign cur but cannot issue (certIdx chainLen names an anchor)? */
+        if (refused != SSF_X509_VERIFY_OK)
+        {
+            /* Yes, that is the reason unless a certificate sent gives a more specific one */
+            rank = 1u;
+            best.code = refused;
+            best.certIdx = chainLen;
+        }
         for (j = 1u; (j < chainLen) && (next == SSF_X509_CONFIG_MAX_CHAIN_DEPTH); j++)
         {
             SSFX509VerifyErr_t err;

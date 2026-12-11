@@ -135,20 +135,25 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
 - **RSA keys** must have a modulus of at least [`SSF_X509_CONFIG_RSA_MIN_BITS`](#cfg-rsa-min-bits)
   and an odd exponent of at least 3, for every certificate, chain and CMS verification, the
   chain's leaf key included (`ERR_LEAF_KEY`).
-- **Trust anchors.** Their own Basic Constraints and Key Usage are not checked, so put only CA
-  certificates in the trust store. A copy of an anchor sent in the chain is never on the path.
+- **Trust anchors.** A v3 anchor that issues another certificate must have Basic Constraints
+  `cA = TRUE` (absent counts as not a CA) and, if Key Usage is present, `keyCertSign`
+  (`ERR_NOT_CA` / `ERR_CA_KEY_USAGE` with `certIdx` = `chainLen` when no other issuer is found).
+  v1 and v2 anchors cannot state either and are taken as CAs. A copy of an anchor sent in the
+  chain is never on the path.
 - **Path building.** `chainDer[0]` is the leaf; the rest are candidate issuers in any order, and
   extras are allowed (RFC 8446 §4.4.2). From the leaf, each step ends at a trust anchor that
   issued the current certificate, or else takes the first unused certificate whose subject is
   the issuer name, whose SKID agrees with the AKID, that passes its own checks, and whose key
   verifies the signature. Each certificate is used once. There is no backtracking: a chain that only another choice could
   complete fails. Certificates off the path are not checked. A self-signed leaf goes in as a
-  one-element chain **and** as a trust anchor.
+  one-element chain **and** as a trust anchor (pinning): an anchor with the same bytes as the
+  certificate it anchors needs no CA fields.
 - **Verification order** (stops at the first failure):
   1. The leaf parses, is v3, its signature AlgorithmIdentifiers agree, and it is valid at
      `nowUnixSec`.
   2. The path is built as above; each issuer passes the same checks. An anchor completes it when
-     its subject matches, it is valid, its SKID agrees, and its key verifies the signature.
+     its subject matches, it is valid, its SKID agrees, its key verifies the signature, and it
+     is pinned, v1/v2, or a CA allowed to sign certificates.
   3. Every intermediate has `cA = TRUE`, `keyCertSign` if Key Usage is present, and its path
      length; the path is within the anchor's path length.
   4. The anchor's Name Constraints hold for every path certificate.
@@ -861,8 +866,8 @@ candidate), else `ERR_SIGNATURE`, else `ERR_KEY_ID_MISMATCH`, else `ERR_UNKNOWN_
 | `ERR_SIGNATURE` | the certificate whose issuer was sought | Certificates were sent under its issuer's name with agreeing key identifiers, but no key verifies its signature. |
 | `ERR_KEY_ID_MISMATCH` | the certificate whose issuer was sought | Certificates were sent under its issuer's name, but none has an SKID matching its AKID. |
 | `ERR_UNKNOWN_CA` | the top of the path | No trust anchor issued it, and no certificate sent names its issuer. |
-| `ERR_NOT_CA` | the intermediate | It lacks Basic Constraints with cA TRUE. |
-| `ERR_CA_KEY_USAGE` | the intermediate | Its Key Usage lacks keyCertSign. |
+| `ERR_NOT_CA` | the intermediate, or `chainLen` | It lacks Basic Constraints with cA TRUE; `chainLen` means a v3 trust anchor that signed the top of the path. |
+| `ERR_CA_KEY_USAGE` | the intermediate, or `chainLen` | Its Key Usage lacks keyCertSign; `chainLen` as for `ERR_NOT_CA`. |
 | `ERR_PATH_LEN` | the CA, or `chainLen` | A pathLenConstraint is exceeded; `chainLen` means the trust anchor's own. |
 | `ERR_NAME_CONSTRAINTS` | the violating certificate | Its names violate the Name Constraints of the anchor or of an intermediate. |
 | `ERR_EKU` | `0` | The leaf's Extended Key Usage lacks the purpose. |

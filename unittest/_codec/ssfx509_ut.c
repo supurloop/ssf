@@ -2590,6 +2590,86 @@ static void _UTLeafKeyPolicy(void)
 #endif /* _UT_RSA_PKCS1_VERIFY || _UT_RSA_PSS_VERIFY */
 
 /* --------------------------------------------------------------------------------------------- */
+/* X509-02: a v3 trust anchor that issues another certificate must be a CA allowed to sign one.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTAnchorIsCA(void)
+{
+    static const char *sanX[] = { "x", NULL };
+    static const struct
+    {
+        uint8_t version;
+        bool addBC;
+        bool isCA;
+        bool addKU;
+        uint16_t ku;
+        SSFX509VerifyCode_t code;
+    } cases[] =
+    {
+        { 2u, true, false, true, SSF_X509_KU_DIGITAL_SIGNATURE, SSF_X509_VERIFY_ERR_NOT_CA },
+        { 2u, false, false, false, 0u, SSF_X509_VERIFY_ERR_NOT_CA },        /* No BC at all */
+        { 2u, true, true, true, SSF_X509_KU_DIGITAL_SIGNATURE,
+          SSF_X509_VERIFY_ERR_CA_KEY_USAGE },
+        { 2u, true, true, true, SSF_X509_KU_KEY_CERT_SIGN, SSF_X509_VERIFY_OK },
+        { 2u, true, true, false, 0u, SSF_X509_VERIFY_OK },                  /* No KU: any use */
+        { 0u, false, false, false, 0u, SSF_X509_VERIFY_OK },                /* v1: no fields */
+    };
+    static uint8_t anchorDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t leafDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static SSFX509GenParams_t p;
+    uint8_t aPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t aPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t lPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t lPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t serial[] = { 0x32u };
+    const uint8_t *chain[1];
+    uint32_t chainLen[1];
+    const uint8_t *trust[1];
+    uint32_t trustLen[1];
+    size_t aPubLen;
+    size_t lPubLen;
+    size_t i;
+
+    SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, aPriv, sizeof(aPriv), aPub, sizeof(aPub), &aPubLen));
+    SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, lPriv, sizeof(lPriv), lPub, sizeof(lPub), &lPubLen));
+    _utGenBaseParams(&p, serial, lPub, (uint32_t)lPubLen);
+    p.issuer.cn = "anchor";
+    p.subject.cn = "leaf";
+    p.sanDNSNames = sanX;
+    chainLen[0] = _utSignCert(&p, aPriv, leafDer, sizeof(leafDer));
+    SSF_ASSERT(chainLen[0] != 0u);
+    chain[0] = leafDer;
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        /* The anchor, self-signed, issues the leaf */
+        _utGenBaseParams(&p, serial, aPub, (uint32_t)aPubLen);
+        p.version = cases[i].version;
+        p.issuer.cn = "anchor";
+        p.subject.cn = "anchor";
+        p.sanDNSNames = (cases[i].version == 2u) ? sanX : NULL;
+        p.addBasicConstraints = cases[i].addBC;
+        p.isCA = cases[i].isCA;
+        p.addKeyUsage = cases[i].addKU;
+        p.keyUsageBits = cases[i].ku;
+        trustLen[0] = _utSignCert(&p, aPriv, anchorDer, sizeof(anchorDer));
+        SSF_ASSERT(trustLen[0] != 0u);
+        trust[0] = anchorDer;
+        SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 1u, trust, trustLen, 1u, "x",
+                                      1800000000ull, &_utVErr) ==
+                   (cases[i].code == SSF_X509_VERIFY_OK));
+        SSF_ASSERT(_utVErr.code == cases[i].code);
+        SSF_ASSERT(_utVErr.certIdx == ((cases[i].code == SSF_X509_VERIFY_OK) ? 0u : 1u));
+
+        /* Pinned: the v3 anchor sent as the whole chain is the same bytes, so not an issuer */
+        if (cases[i].version == 2u)
+        {
+            SSF_ASSERT(SSFX509VerifyChain(trust, trustLen, 1u, trust, trustLen, 1u, "x",
+                                          1800000000ull, &_utVErr));
+            _UT_VERR(OK, 0u);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfx509 unit tests.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
 void SSFX509UnitTest(void)
@@ -3040,10 +3120,15 @@ void SSFX509UnitTest(void)
             chain[0] = leafDer; chainLens[0] = leafDerLen;
             chain[1] = midDer;  chainLens[1] = midDerLen;
             trust[0] = midDer;  trustLens[0] = midDerLen;
-            /* Anchor mid.test's own BC is unchecked, so only the host name check fails (no SAN) */
+            /* Anchor mid.test is no CA, so it cannot issue the leaf (X509-02); its sent copy */
+            /* is then the leaf's issuer, anchored by itself (pinned), and is no CA either    */
             SSF_ASSERT(SSFX509VerifyChain(chain, chainLens, 2,
                        trust, trustLens, 1, "leaf2.test", nowTime, &_utVErr) == false);
-            _UT_VERR(ERR_HOSTNAME, 0u);
+            _UT_VERR(ERR_NOT_CA, 1u);
+            /* Without the sent copy, the anchor's refusal is the reason (certIdx: an anchor) */
+            SSF_ASSERT(SSFX509VerifyChain(chain, chainLens, 1,
+                       trust, trustLens, 1, "leaf2.test", nowTime, &_utVErr) == false);
+            _UT_VERR(ERR_NOT_CA, 1u);
 
             /* On the path below a real root, mid.test is NOT a CA: verification fails */
             {
@@ -11594,6 +11679,9 @@ void SSFX509UnitTest(void)
     /* ---- ML-DSA keys and signatures ---- */
     _UTMldsa();
     _UTSlhdsa();
+
+    /* ---- Trust anchors that issue are CAs ---- */
+    _UTAnchorIsCA();
 
     /* ---- The leaf's own RSA key meets the key policy ---- */
 #if (_UT_RSA_PKCS1_VERIFY == 1) || (_UT_RSA_PSS_VERIFY == 1)

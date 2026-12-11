@@ -1672,6 +1672,31 @@ void SSFASN1UnitTest(void)
             cur.buf = wrongTag; cur.bufLen = 3u;
             SSF_ASSERT(SSFASN1DecGetOIDRaw(&cur, &raw, &rawLen, &next) == false);
         }
+        /* ASN-01: the Raw form rejects what GetOID rejects structurally: an empty OID, an */
+        /* unterminated last sub-identifier, a sub-identifier led by 0x80; wide arcs pass  */
+        {
+            const uint8_t *raw;
+            uint32_t rawLen;
+            uint8_t empty[2] = { 0x06u, 0x00u };
+            uint8_t unterminated[4] = { 0x06u, 0x02u, 0x2Au, 0x86u };
+            uint8_t lead80First[4] = { 0x06u, 0x02u, 0x80u, 0x01u };
+            uint8_t lead80Later[5] = { 0x06u, 0x03u, 0x2Au, 0x80u, 0x01u };
+            uint8_t wideArc[9] = { 0x06u, 0x07u, 0x69u, 0x81u, 0x80u, 0x80u, 0x80u, 0x80u,
+                                   0x00u };
+
+            cur.buf = empty; cur.bufLen = sizeof(empty);
+            SSF_ASSERT(SSFASN1DecGetOIDRaw(&cur, &raw, &rawLen, &next) == false);
+            cur.buf = unterminated; cur.bufLen = sizeof(unterminated);
+            SSF_ASSERT(SSFASN1DecGetOIDRaw(&cur, &raw, &rawLen, &next) == false);
+            cur.buf = lead80First; cur.bufLen = sizeof(lead80First);
+            SSF_ASSERT(SSFASN1DecGetOIDRaw(&cur, &raw, &rawLen, &next) == false);
+            cur.buf = lead80Later; cur.bufLen = sizeof(lead80Later);
+            SSF_ASSERT(SSFASN1DecGetOIDRaw(&cur, &raw, &rawLen, &next) == false);
+            /* 2.25.2^35 (an arc wider than 32 bits) is valid DER: Raw takes it */
+            cur.buf = wideArc; cur.bufLen = sizeof(wideArc);
+            SSF_ASSERT(SSFASN1DecGetOIDRaw(&cur, &raw, &rawLen, &next) == true);
+            SSF_ASSERT(rawLen == 7u);
+        }
 
         /* lines 343, 347, 353-355, 378, 382-384, 389: DecGetOID malformed-OID rejects. */
         {

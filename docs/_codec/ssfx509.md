@@ -35,8 +35,8 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
 - **Generation is bounded.** The encoders return `false` from both passes for output over
   [`SSF_X509_CONFIG_MAX_CERT_SIZE`](#cfg-max-cert-size); a Name attribute over its RFC 5280
   Appendix A bound, counted in bytes (CN, O, OU 64; ST, L 128; C exactly 2); a `dNSName` over
-  253 octets; a key identifier over 64 octets; a time after `2049-12-31T23:59:59Z` (UTCTime
-  only); or a Name value that is not well-formed UTF-8 ([`SSFUTF8IsValid()`](ssfutf8.md#ssfutf8isvalid)).
+  253 octets; a key identifier over 64 octets; a time after `9999-12-31T23:59:59Z`; an
+  `issuerRaw` that is not exactly one `SEQUENCE`; or a Name value that is not well-formed UTF-8 ([`SSFUTF8IsValid()`](ssfutf8.md#ssfutf8isvalid)).
   Device data such as a serial number is therefore a data error to report, not a value to pass
   through. Values are `UTF8String`, except `countryName` (`PrintableString`). The parser has no
   size limit and does not check UTF-8.
@@ -124,8 +124,11 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
 
   Any other algorithm fails. A digest algorithm given with an algorithm that implies its hash
   must agree with it. Not checked: the key usage bits RFC 9802 / 9881 / 9909 allow for HSS,
-  ML-DSA and SLH-DSA keys, and the key AlgorithmIdentifier parameters of HSS, ML-DSA, SLH-DSA and
-  Ed25519 keys.
+  ML-DSA and SLH-DSA keys.
+- **Key parameters.** A SubjectPublicKeyInfo is refused when its AlgorithmIdentifier parameters
+  do not fit the algorithm: `rsaEncryption` takes `NULL` or none (RFC 3279 2.3.1); Ed25519, HSS,
+  ML-DSA and SLH-DSA take none, not even `NULL`. An `id-RSASSA-PSS` key's parameters (hash, MGF,
+  minimum salt) are not enforced against the signature's.
 - **TLS chains.** [`ssftlsc`](../../_net/ssftlsc.h) verifies a server chain through this module,
   so a certificate in it signed with HSS or SLH-DSA verifies though the client does not offer
   those schemes in `signature_algorithms_cert` (RFC 8446 4.4.2.2 allows this), if the chain
@@ -183,8 +186,16 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   complete encoding of `*derLenOut` bytes.
 - **Generation parameters.** `NULL` name fields are omitted. `sanDNSNames`, `sanIPAddrs` and the
   `nc*` arrays are `NULL`-terminated and may be `NULL`; `sanIPAddrs` entries are 4 bytes,
-  `ncPermittedIPs` / `ncExcludedIPs` 8 (address, mask). Name Constraints are always critical.
-  `pathLenConstraint = -1` omits it. Every Key Usage bit, `decipherOnly` included, round-trips.
+  `ncPermittedIPs` / `ncExcludedIPs` 8 (address, mask). Name Constraints are always critical;
+  SAN is critical when the subject is empty (RFC 5280 4.2.1.6). `pathLenConstraint = -1` omits
+  it. Every Key Usage bit, `decipherOnly` included, round-trips. An `rsaEncryption` key gets the
+  `NULL` parameter (RFC 3279 2.3.1). Validity is `UTCTime` through 2049 and `GeneralizedTime`
+  from 2050 (RFC 5280 4.1.2.5).
+- **Issuer name.** The verifier compares names byte for byte, so a certificate issued under an
+  existing CA should set `issuerRaw` / `issuerRawLen` to the CA certificate's parsed
+  `subject.raw` / `subject.rawLen`; those bytes are copied verbatim and `issuer` is ignored.
+  The string form `issuer` re-encodes as `UTF8String` (`countryName` `PrintableString`) in fixed
+  order, which matches only a CA whose name was made the same way.
 - **CSRs** match `openssl req -new` layout (subject in C, ST, L, O, OU, CN order, empty
   attributes); with RFC 6979 signing a CSR is byte-identical to
   `openssl req -new -sigopt nonce-type:1`. EC keys only. An empty subject is allowed. A Common
@@ -317,7 +328,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="type-pubkey"></a>`SSFX509PubKey_t` | Struct | Bare public key, pointers into the DER: `algOidRaw` / `algOidRawLen`, `ecCurveOidRaw` / `ecCurveOidRawLen` (`NULL` / `0` if not EC), `pubKey` / `pubKeyLen` |
 | <a id="type-genname"></a>`SSFX509GenName_t` | Struct | Name for generation: NUL-terminated `cn`, `o`, `ou`, `c`, `st`, `l`; `NULL` omits |
 | <a id="type-csrparams"></a>`SSFX509CSRParams_t` | Struct | CSR input, all required: `subject`, `sigAlgOidRaw` / `Len`, `pubKeyAlgOidRaw` / `Len`, `ecCurveOidRaw` / `Len`, uncompressed point `pubKey` / `pubKeyLen` |
-| <a id="type-genparams"></a>`SSFX509GenParams_t` | Struct | Certificate input: `version` (`0` or `2`), `serial` / `serialLen` (unsigned big-endian), signature OID and optional parameters, `issuer` / `subject`, `notBefore` / `notAfter`, key OID, optional curve OID, `pubKey` / `pubKeyLen`; `addBasicConstraints` / `isCA` / `pathLenConstraint`, `addKeyUsage` / `keyUsageBits`, `addExtKeyUsage` / `ekuServerAuth` / `ekuClientAuth` / `ekuCodeSigning`, `sanDNSNames` / `sanIPAddrs`, `skid` / `skidLen`, `akid` / `akidLen`, one raw extension (`addRawExt`, `rawExtOid*`, `rawExtValue*`, `rawExtCritical`), Name Constraints (`addNameConstraints`, `ncPermittedDNS`, `ncPermittedIPs`, `ncExcludedDNS`, `ncExcludedIPs`) |
+| <a id="type-genparams"></a>`SSFX509GenParams_t` | Struct | Certificate input: `version` (`0` or `2`), `serial` / `serialLen` (unsigned big-endian), signature OID and optional parameters, `issuer` (or `issuerRaw` / `issuerRawLen`, Name DER used verbatim) / `subject`, `notBefore` / `notAfter`, key OID, optional curve OID, `pubKey` / `pubKeyLen`; `addBasicConstraints` / `isCA` / `pathLenConstraint`, `addKeyUsage` / `keyUsageBits`, `addExtKeyUsage` / `ekuServerAuth` / `ekuClientAuth` / `ekuCodeSigning`, `sanDNSNames` / `sanIPAddrs`, `skid` / `skidLen`, `akid` / `akidLen`, one raw extension (`addRawExt`, `rawExtOid*`, `rawExtValue*`, `rawExtCritical`), Name Constraints (`addNameConstraints`, `ncPermittedDNS`, `ncPermittedIPs`, `ncExcludedDNS`, `ncExcludedIPs`) |
 | `SSFX509Purpose_t` | Enum | Chain purpose; values in [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) |
 | `SSFX509VerifyErr_t` | Struct | Chain failure: `code` and `certIdx` ([errors](#verify-errors)) |
 
@@ -446,10 +457,11 @@ bool SSFX509EncodeTBS(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenPara
 ```
 
 Encodes the TBSCertificate: version (omitted for v1), serial, signature algorithm, issuer,
-validity (UTCTime), subject, key, and for v3 the extensions `params` enables.
+validity, subject, key, and for v3 the extensions `params` enables.
 
 `params` must describe a certificate RFC 5280 allows, else `SSF_REQUIRE` traps; sanitize external
-values first. `version` is `0` or `2`; `skid` / `skidLen` and `akid` / `akidLen` are each both set
+values first. `version` is `0` or `2`, and `0` asks for no extension; `issuerRaw` /
+`issuerRawLen`, `skid` / `skidLen` and `akid` / `akidLen` are each both set
 or both absent; `addExtKeyUsage` needs a purpose; non-`NULL` SAN arrays hold at least one entry
 between them and no empty `dNSName`; `addNameConstraints` needs a non-empty subtree list; a
 `pathLenConstraint` `≥ 0` needs `addBasicConstraints` and `isCA`.

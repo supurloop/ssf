@@ -474,7 +474,9 @@ Returns the OID's DER body, for comparing with a known OID byte for byte.
 | `oidRawLenOut` | out | `uint32_t *` | Body length. Non-`NULL`. |
 | `nextOut` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` on a wrong tag or malformed DER.
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER, or a body that is not
+well-formed sub-identifiers (empty, one led by `0x80`, or the last unterminated). Arcs of any
+width pass.
 
 **Example (OID compare):**
 

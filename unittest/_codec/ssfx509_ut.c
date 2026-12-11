@@ -2837,6 +2837,38 @@ static void _UTServerLeafKU(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfx509 unit tests.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------------------------- */
+/* X509-04: builds SEQUENCE { SEQUENCE { OID oid, param }, BIT STRING 00 key[4] }; returns its   */
+/* length. param may be NULL (absent). Short forms only: every part is under 128 bytes.          */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _UTSpki(const uint8_t *oid, uint8_t oidLen, const uint8_t *param, uint8_t paramLen,
+                        uint8_t *out)
+{
+    static const uint8_t key[4] = { 0x01u, 0x02u, 0x03u, 0x04u };
+    uint8_t algLen = (uint8_t)(2u + oidLen + ((param != NULL) ? paramLen : 0u));
+    uint32_t n = 0;
+
+    out[n++] = 0x30u;
+    out[n++] = (uint8_t)(2u + algLen + 2u + 1u + sizeof(key));
+    out[n++] = 0x30u;
+    out[n++] = algLen;
+    out[n++] = 0x06u;
+    out[n++] = oidLen;
+    memcpy(&out[n], oid, oidLen);
+    n += oidLen;
+    if (param != NULL)
+    {
+        memcpy(&out[n], param, paramLen);
+        n += paramLen;
+    }
+    out[n++] = 0x03u;
+    out[n++] = (uint8_t)(1u + sizeof(key));
+    out[n++] = 0x00u;
+    memcpy(&out[n], key, sizeof(key));
+    n += (uint32_t)sizeof(key);
+    return n;
+}
+
 void SSFX509UnitTest(void)
 {
     static SSFX509Cert_t cert;
@@ -2846,6 +2878,54 @@ void SSFX509UnitTest(void)
     SSF_UT_PRINTF("%s skipped: needs SSF_ECDSA_CONFIG_ENABLE_SIGN or OpenSSL\n", __func__);
     return;
 #endif
+
+    /* ---- X509-04: key AlgorithmIdentifier parameters, per algorithm ---- */
+    {
+        static const uint8_t oidRsa[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u,
+                                          0x01u };
+        static const uint8_t oidEd[] = { 0x2Bu, 0x65u, 0x70u };
+        static const uint8_t oidMlDsa44[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
+                                              0x03u, 0x11u };
+        static const uint8_t oidSlhDsa[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
+                                             0x03u, 0x14u };
+        static const uint8_t oidHss[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u,
+                                          0x10u, 0x03u, 0x11u };
+        static const uint8_t pNull[] = { 0x05u, 0x00u };
+        static const uint8_t pInt[] = { 0x02u, 0x01u, 0x00u };
+        static const uint8_t pNullLong[] = { 0x05u, 0x01u, 0x00u };
+        uint8_t der[64];
+        uint32_t n;
+        SSFX509PubKey_t k;
+
+        /* rsaEncryption: NULL (RFC 3279 2.3.1) or absent; anything else fails */
+        n = _UTSpki(oidRsa, sizeof(oidRsa), pNull, sizeof(pNull), der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);
+        n = _UTSpki(oidRsa, sizeof(oidRsa), NULL, 0u, der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);
+        n = _UTSpki(oidRsa, sizeof(oidRsa), pInt, sizeof(pInt), der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
+        n = _UTSpki(oidRsa, sizeof(oidRsa), pNullLong, sizeof(pNullLong), der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
+
+        /* Ed25519, ML-DSA, SLH-DSA, HSS: parameters absent (RFC 8410 3, 9881 2, 9909 3, */
+        /* 9708 3); even NULL fails                                                     */
+        n = _UTSpki(oidEd, sizeof(oidEd), NULL, 0u, der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);
+        n = _UTSpki(oidEd, sizeof(oidEd), pNull, sizeof(pNull), der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
+        n = _UTSpki(oidMlDsa44, sizeof(oidMlDsa44), NULL, 0u, der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);
+        n = _UTSpki(oidMlDsa44, sizeof(oidMlDsa44), pNull, sizeof(pNull), der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
+        n = _UTSpki(oidSlhDsa, sizeof(oidSlhDsa), NULL, 0u, der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);
+        n = _UTSpki(oidSlhDsa, sizeof(oidSlhDsa), pNull, sizeof(pNull), der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
+        n = _UTSpki(oidHss, sizeof(oidHss), NULL, 0u, der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);
+        n = _UTSpki(oidHss, sizeof(oidHss), pNull, sizeof(pNull), der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
+    }
 
     /* ---- Parse the test certificate ---- */
     SSF_ASSERT(SSFX509Parse(_utTestCertDER, sizeof(_utTestCertDER), &cert) == true);
@@ -7993,6 +8073,12 @@ void SSFX509UnitTest(void)
             p.pubKeyAlgOidRaw = rsaOid11;
             p.pubKeyAlgOidRawLen = sizeof(rsaOid11);
             caLen = _utSignCert(&p, caPriv, caOut, sizeof(caOut));
+            /* X509-04: its curve-OID parameter is not rsaEncryption's NULL: refused at parse */
+            SSF_ASSERT((caLen != 0u) && (SSFX509Parse(caOut, caLen, &parsed) == false));
+            /* Without the curve parameter it parses, and is still not an RSA key at verify */
+            p.ecCurveOidRaw = NULL;
+            p.ecCurveOidRawLen = 0u;
+            caLen = _utSignCert(&p, caPriv, caOut, sizeof(caOut));
             SSF_ASSERT((caLen != 0u) && (SSFX509Parse(caOut, caLen, &parsed) == true));
             SSF_ASSERT(SSFX509VerifyCertSignature(&parsed, &parsed) == false);
             _utGenBaseParams(&p, serial, caPub, (uint32_t)caPubLen);
@@ -9215,9 +9301,11 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509IsValid(&parsed, _UT_GT_NOT_BEFORE - 1u) == false);
         SSF_ASSERT(SSFX509IsValid(&parsed, _UT_GT_NOT_AFTER + 1u) == false);
 
-        /* Generation emits UTCTime only, so a validity date past 2049 cannot be encoded */
+        /* Generation switches to GeneralizedTime in 2050 (X509-12); past 9999 is not encodable */
         _utGenBaseParams(&p, serial, leafPub, (uint32_t)leafPubLen);
         p.notAfter = _UT_GT_NOT_BEFORE;
+        SSF_ASSERT(SSFX509EncodeTBS(NULL, 0u, &p, &n) == true);
+        p.notAfter = 253402300800ull; /* 10000-01-01T00:00:00Z */
         SSF_ASSERT(SSFX509EncodeTBS(NULL, 0u, &p, &n) == false);
         SSF_ASSERT(n == 0u);
         SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n) == false);
@@ -10456,6 +10544,126 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
         SSF_ASSERT((parsed.subject.cLen == 2u) && (memcmp(parsed.subject.c, "US", 2u) == 0));
         SSF_ASSERT((parsed.issuer.cLen == 2u) && (memcmp(parsed.issuer.c, "GB", 2u) == 0));
+
+        /* X509-12: rsaEncryption keys carry the NULL parameter (RFC 3279 2.3.1) */
+        {
+            static const uint8_t rsaAlgNull[] = { 0x30u, 0x0Du, 0x06u, 0x09u, 0x2Au, 0x86u, 0x48u,
+                                                  0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x01u, 0x05u,
+                                                  0x00u };
+            static const uint8_t rsaOid[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u,
+                                              0x01u, 0x01u };
+            uint32_t at;
+
+            _utGenBaseParams(&p, serial, pubKey, 65u);
+            p.pubKeyAlgOidRaw = rsaOid;
+            p.pubKeyAlgOidRawLen = sizeof(rsaOid);
+            p.ecCurveOidRaw = NULL;
+            p.ecCurveOidRawLen = 0u;
+            SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig),
+                                         &n) == true);
+            SSF_ASSERT(_utFind(out, n, rsaAlgNull, sizeof(rsaAlgNull), &at) == true);
+            SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
+        }
+
+        /* X509-12: SAN is critical when the subject is empty (RFC 5280 4.2.1.6), else not */
+        {
+            static const char *dns[] = { "a.example", NULL };
+            static const uint8_t sanOid[] = { 0x55u, 0x1Du, 0x11u };
+            uint8_t i;
+            uint8_t found;
+
+            _utGenBaseParams(&p, serial, pubKey, 65u);
+            p.sanDNSNames = dns;
+            for (i = 0u; i < 2u; i++)
+            {
+                /* Pass 0: subject CN "ut"; pass 1: empty subject */
+                if (i == 1u) p.subject.cn = NULL;
+                SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig),
+                                             &n) == true);
+                SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
+                found = 0u;
+                for (n = 0u; n < parsed.extsLen; n++)
+                {
+                    if ((parsed.exts[n].oidRawLen == sizeof(sanOid)) &&
+                        (memcmp(parsed.exts[n].oidRaw, sanOid, sizeof(sanOid)) == 0))
+                    {
+                        found++;
+                        SSF_ASSERT(parsed.exts[n].critical == (i == 1u));
+                    }
+                }
+                SSF_ASSERT(found == 1u);
+            }
+        }
+
+        /* X509-12: extensions need v3; asking for one with version 0 traps */
+        _utGenBaseParams(&p, serial, pubKey, 65u);
+        p.version = 0u;
+        p.addKeyUsage = true;
+        p.keyUsageBits = 0x80u;
+        SSF_ASSERT_TEST(SSFX509EncodeTBS(NULL, 0u, &p, &n));
+        SSF_ASSERT_TEST(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n));
+
+        /* X509-12: issuerRaw is copied byte for byte (here CN as a PrintableString, which */
+        /* the string form writes as UTF8String), so a child names its CA as the CA does    */
+        {
+            static const uint8_t caName[] = { 0x30u, 0x0Fu, 0x31u, 0x0Du, 0x30u, 0x0Bu, 0x06u,
+                                              0x03u, 0x55u, 0x04u, 0x03u, 0x13u, 0x04u, 'T',
+                                              'e', 's', 't' };
+            static const uint8_t notSeq[] = { 0x31u, 0x00u };
+            static const uint8_t seqTrail[] = { 0x30u, 0x00u, 0x00u };
+            static const uint8_t seqShort[] = { 0x30u, 0x02u, 0x31u };
+
+            _utGenBaseParams(&p, serial, pubKey, 65u);
+            p.issuerRaw = caName;
+            p.issuerRawLen = sizeof(caName);
+            SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig),
+                                         &n) == true);
+            SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
+            SSF_ASSERT(parsed.issuer.rawLen == sizeof(caName));
+            SSF_ASSERT(memcmp(parsed.issuer.raw, caName, sizeof(caName)) == 0);
+            SSF_ASSERT((parsed.issuer.cnLen == 4u) && (memcmp(parsed.issuer.cn, "Test", 4u) == 0));
+            SSF_ASSERT(SSFX509EncodeTBS(NULL, 0u, &p, &n) == true);
+
+            /* Not exactly one SEQUENCE: refused from both passes */
+            p.issuerRaw = notSeq;
+            p.issuerRawLen = sizeof(notSeq);
+            SSF_ASSERT(SSFX509EncodeTBS(NULL, 0u, &p, &n) == false);
+            SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig),
+                                         &n) == false);
+            p.issuerRaw = seqTrail;
+            p.issuerRawLen = sizeof(seqTrail);
+            SSF_ASSERT(SSFX509EncodeTBS(NULL, 0u, &p, &n) == false);
+            p.issuerRaw = seqShort;
+            p.issuerRawLen = sizeof(seqShort);
+            SSF_ASSERT(SSFX509EncodeTBS(NULL, 0u, &p, &n) == false);
+            p.issuerRawLen = 0u;
+            SSF_ASSERT_TEST(SSFX509EncodeTBS(NULL, 0u, &p, &n));
+        }
+
+        /* X509-12: UTCTime through 2049, GeneralizedTime from 2050 (RFC 5280 4.1.2.5) */
+        {
+            static const uint8_t utcLast[] = { 0x17u, 0x0Du, '4', '9', '1', '2', '3', '1', '2',
+                                               '3', '5', '9', '5', '9', 'Z' };
+            static const uint8_t genFirst[] = { 0x18u, 0x0Fu, '2', '0', '5', '0', '0', '1', '0',
+                                                '1', '0', '0', '0', '0', '0', '0', 'Z' };
+            uint32_t at;
+
+            _utGenBaseParams(&p, serial, pubKey, 65u);
+            p.notBefore = 2524607999ull; /* 2049-12-31T23:59:59Z */
+            p.notAfter = 2524608000ull;  /* 2050-01-01T00:00:00Z */
+            SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig),
+                                         &n) == true);
+            SSF_ASSERT(_utFind(out, n, utcLast, sizeof(utcLast), &at) == true);
+            SSF_ASSERT(_utFind(out, n, genFirst, sizeof(genFirst), &at) == true);
+            SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
+            SSF_ASSERT((parsed.notBefore == 2524607999ull) && (parsed.notAfter == 2524608000ull));
+            p.notBefore = 4102444800ull; /* 2100-01-01T00:00:00Z */
+            p.notAfter = 4102444800ull;
+            SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig),
+                                         &n) == true);
+            SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
+            SSF_ASSERT(parsed.notAfter == 4102444800ull);
+        }
     }
 
     /* ---- SSFX509VerifySignature: a signature over arbitrary data, checked with a cert key ---- */

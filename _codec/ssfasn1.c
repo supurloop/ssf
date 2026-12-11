@@ -502,6 +502,26 @@ bool SSFASN1DecGetNull(const SSFASN1Cursor_t *cursor, SSFASN1Cursor_t *nextOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if raw is a well-formed sequence of base-128 sub-identifiers (X.690 8.19.2):     */
+/* non-empty, none led by 0x80, the last octet ending one. Arc width is not limited (ASN-01).    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFASN1OIDSubIdsValid(const uint8_t *raw, uint32_t rawLen)
+{
+    uint32_t pos;
+    bool atStart = true;
+
+    if (rawLen == 0u) return false;
+    for (pos = 0u; pos < rawLen; pos++)
+    {
+        /* Does a sub-identifier start with the padding octet 0x80? */
+        if (atStart && (raw[pos] == 0x80u)) return false;
+        atStart = ((raw[pos] & 0x80u) == 0u);
+    }
+    /* Did the last octet end a sub-identifier? */
+    return atStart;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 bool SSFASN1DecGetOIDRaw(const SSFASN1Cursor_t *cursor, const uint8_t **oidRawOut,
                          uint32_t *oidRawLenOut, SSFASN1Cursor_t *nextOut)
 {
@@ -515,6 +535,7 @@ bool SSFASN1DecGetOIDRaw(const SSFASN1Cursor_t *cursor, const uint8_t **oidRawOu
 
     if (!SSFASN1DecGetTLV(cursor, &tag, oidRawOut, oidRawLenOut, &after)) return false;
     if (tag != SSF_ASN1_TAG_OID) return false;
+    if (!_SSFASN1OIDSubIdsValid(*oidRawOut, *oidRawLenOut)) return false;
     *nextOut = after; /* Advance only on success */
     return true;
 }
@@ -537,16 +558,10 @@ bool SSFASN1DecGetOID(const SSFASN1Cursor_t *cursor, uint32_t *oidArcsOut, uint8
     SSF_REQUIRE(oidArcsLenOut != NULL);
     SSF_REQUIRE(nextOut != NULL);
 
+    /* Raw checks the sub-identifier structure: non-empty, no 0x80 lead, terminated */
     if (!SSFASN1DecGetOIDRaw(cursor, &raw, &rawLen, &after)) return false;
-    if (rawLen == 0) return false;
 
-    /* Is the first sub-identifier (arc0 * 40 + arc1) led by a non-canonical 0x80 octet? */
-    if (((raw[0] & 0x7Fu) == 0u) && ((raw[0] & 0x80u) != 0u))
-    {
-        /* Yes */
-        return false;
-    }
-    /* No, decode it base-128, capped at 5 bytes to fit uint32_t */
+    /* Decode the first sub-identifier (arc0 * 40 + arc1) base-128, capped at 5 bytes */
     firstSubId = 0;
     pos = 0;
     arcByteCount = 0;
@@ -585,13 +600,6 @@ bool SSFASN1DecGetOID(const SSFASN1Cursor_t *cursor, uint32_t *oidArcsOut, uint8
     {
         uint32_t arc = 0;
 
-        /* Is the arc led by a non-canonical 0x80 octet? */
-        if (((raw[pos] & 0x7Fu) == 0u) && ((raw[pos] & 0x80u) != 0u))
-        {
-            /* Yes */
-            return false;
-        }
-        /* No */
         arcByteCount = 0;
         do
         {

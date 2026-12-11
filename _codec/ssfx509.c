@@ -52,6 +52,16 @@
 #if (SSF_X509_CONFIG_MAX_CHAIN_DEPTH < 1u) || (SSF_X509_CONFIG_MAX_CHAIN_DEPTH > 255u)
 #error SSF_X509_CONFIG_MAX_CHAIN_DEPTH must be 1 to 255 (chain lengths are uint8_t).
 #endif
+/* The certificate struct counts these in uint8_t: above 255 a count wraps (X509-06) */
+#if (SSF_X509_CONFIG_MAX_EXTENSIONS < 1u) || (SSF_X509_CONFIG_MAX_EXTENSIONS > 255u)
+#error SSF_X509_CONFIG_MAX_EXTENSIONS must be 1 to 255.
+#endif
+#if (SSF_X509_CONFIG_MAX_SAN_ENTRIES < 1u) || (SSF_X509_CONFIG_MAX_SAN_ENTRIES > 255u)
+#error SSF_X509_CONFIG_MAX_SAN_ENTRIES must be 1 to 255.
+#endif
+#if (SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS < 1u) || (SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS > 255u)
+#error SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS must be 1 to 255.
+#endif
 
 /* RSA signature schemes this build verifies (each also needs an RSA key size enabled) */
 #if (SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1)
@@ -1016,15 +1026,18 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true and the key if a SubjectPublicKeyInfo SEQUENCE is at *cursor, else false.        */
 /* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509SLHDSAOid(const uint8_t *oid, uint32_t oidLen, SSFSLHDSAParam_t *paramOutOpt);
 static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *keyOut,
                               SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t spkiInner;
     SSFASN1Cursor_t pkAlgInner;
     const uint8_t *pkParam;
-    uint32_t pkParamLen;
+    uint32_t pkParamLen = 0u;
     uint8_t unusedBits;
-    uint16_t tag;
+    uint16_t tag = 0u;
+    bool hasParam = false;
+    bool noParamAlg;
 
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(keyOut != NULL);
@@ -1045,6 +1058,7 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
     /* Is there an algorithm parameter? */
     if (!SSFASN1DecIsEmpty(&pkAlgInner))
     {
+        hasParam = true;
         /* Yes, is it an EC curve OID? */
         if ((SSFASN1DecPeekTag(&pkAlgInner, &tag)) && (tag == SSF_ASN1_TAG_OID))
         {
@@ -1072,6 +1086,31 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
             return false;
         }
         /* No */
+    }
+
+    /* X509-04: rsaEncryption takes NULL or no parameters (RFC 3279 2.3.1); Ed25519, HSS,     */
+    /* ML-DSA and SLH-DSA take none (RFC 8410 3, 9708 3, 9881 2, 9909 3). id-RSASSA-PSS key   */
+    /* restrictions are not checked against the signature (documented).                       */
+    noParamAlg = _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidEd25519,
+                                  sizeof(_SSFX509OidEd25519)) ||
+                 _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidHSSLMS,
+                                  sizeof(_SSFX509OidHSSLMS)) ||
+                 _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidMLDSA44,
+                                  sizeof(_SSFX509OidMLDSA44)) ||
+                 _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidMLDSA65,
+                                  sizeof(_SSFX509OidMLDSA65)) ||
+                 _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidMLDSA87,
+                                  sizeof(_SSFX509OidMLDSA87)) ||
+                 _SSFX509SLHDSAOid(keyOut->algOidRaw, keyOut->algOidRawLen, NULL);
+    /* Are the key's algorithm parameters wrong for its algorithm? */
+    if ((hasParam && noParamAlg) ||
+        (hasParam && _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidRSA,
+                                      sizeof(_SSFX509OidRSA)) &&
+         ((tag != SSF_ASN1_TAG_NULL) || (pkParamLen != 0u))))
+    {
+        /* Yes */
+        memset(keyOut, 0, sizeof(*keyOut));
+        return false;
     }
 
     /* Is the public key BIT STRING last, in whole octets (no supported key format is not)? */
@@ -1571,15 +1610,27 @@ static uint32_t _SSFX509EncOctetString(uint8_t *derOutOpt, uint32_t derSize, con
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for a UTCTime, or bytes needed when derOutOpt is NULL, else 0.                  */
+/* Returns bytes for a Time, UTCTime through 2049 and GeneralizedTime from 2050 (RFC 5280        */
+/* 4.1.2.5), or bytes needed when derOutOpt is NULL, else 0.                                     */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncUTCTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec)
+#define _SSF_X509_GENERALIZED_TIME_FROM (2524608000ull) /* 2050-01-01T00:00:00Z */
+static uint32_t _SSFX509EncTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec)
 {
     uint32_t n;
 
     SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
 
-    if (!SSFASN1EncUTCTime(derOutOpt, derSize, unixSec, &n)) return 0;
+    /* Is it 2050 or later? */
+    if (unixSec >= _SSF_X509_GENERALIZED_TIME_FROM)
+    {
+        /* Yes */
+        if (!SSFASN1EncGeneralizedTime(derOutOpt, derSize, unixSec, &n)) return 0;
+    }
+    else
+    {
+        /* No */
+        if (!SSFASN1EncUTCTime(derOutOpt, derSize, unixSec, &n)) return 0;
+    }
     return n;
 }
 
@@ -1967,6 +2018,44 @@ static uint32_t _SSFX509EncDN(uint8_t *derOutOpt, uint32_t derSize, const SSFX50
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns bytes for a Name given as DER, copied verbatim, or bytes needed when derOutOpt is     */
+/* NULL; else 0 if raw is not exactly one SEQUENCE or does not fit.                              */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFX509EncRawName(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *raw,
+                                   uint32_t rawLen)
+{
+    SSFASN1Cursor_t c;
+    SSFASN1Cursor_t inner;
+
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
+    SSF_REQUIRE(raw != NULL);
+
+    /* Is it exactly one SEQUENCE TLV? */
+    c.buf = raw;
+    c.bufLen = rawLen;
+    if ((!SSFASN1DecOpenConstructed(&c, SSF_ASN1_TAG_SEQUENCE, &inner, &c)) ||
+        (!SSFASN1DecIsEmpty(&c))) return 0;
+    /* Yes, does it fit? */
+    if (derOutOpt != NULL)
+    {
+        if (rawLen > derSize) return 0;
+        memcpy(derOutOpt, raw, rawLen);
+    }
+    return rawLen;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the generator name has no attributes (encodes as an empty SEQUENCE).          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509GenNameIsEmpty(const SSFX509GenName_t *name)
+{
+    SSF_REQUIRE(name != NULL);
+
+    return (name->cn == NULL) && (name->o == NULL) && (name->ou == NULL) && (name->c == NULL) &&
+           (name->st == NULL) && (name->l == NULL);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Content: AlgorithmIdentifier { OID, params } with optional raw DER parameters.                */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509EncAlgIdContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
@@ -1989,6 +2078,9 @@ static bool _SSFX509EncAlgIdContent(uint8_t *derOutOpt, uint32_t derSize, const 
     *derLenOut = pos;
     return true;
 }
+
+/* An ASN.1 NULL TLV, the parameters of rsaEncryption */
+static const uint8_t _SSFX509AsnNull[] = { 0x05u, 0x00u };
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns bytes for AlgorithmIdentifier SEQUENCE { OID, params }, else 0 on failure.            */
@@ -2043,7 +2135,7 @@ static bool _SSFX509EncVersionContent(uint8_t *derOutOpt, uint32_t derSize, cons
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Content: Validity { notBefore UTCTime, notAfter UTCTime }.                                    */
+/* Content: Validity { notBefore Time, notAfter Time }.                                          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509EncValidityContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
                                        uint32_t *derLenOut)
@@ -2055,13 +2147,11 @@ static bool _SSFX509EncValidityContent(uint8_t *derOutOpt, uint32_t derSize, con
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(derLenOut != NULL);
 
-    if (!_SSFX509Add(&pos, _SSFX509EncUTCTime(_SSFX509At(derOutOpt, pos),
-                                              _SSFX509Rem(derOutOpt, derSize, pos),
-                                              p->notBefore)))
+    if (!_SSFX509Add(&pos, _SSFX509EncTime(_SSFX509At(derOutOpt, pos),
+                                           _SSFX509Rem(derOutOpt, derSize, pos), p->notBefore)))
         return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncUTCTime(_SSFX509At(derOutOpt, pos),
-                                              _SSFX509Rem(derOutOpt, derSize, pos),
-                                              p->notAfter)))
+    if (!_SSFX509Add(&pos, _SSFX509EncTime(_SSFX509At(derOutOpt, pos),
+                                           _SSFX509Rem(derOutOpt, derSize, pos), p->notAfter)))
         return false;
     *derLenOut = pos;
     return true;
@@ -2112,6 +2202,16 @@ static bool _SSFX509EncSPKIContent(uint8_t *derOutOpt, uint32_t derSize, const v
         /* Yes, the algorithm carries the named curve as its parameter */
         n = _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos), _SSFX509Rem(derOutOpt, derSize, pos),
                                    SSF_ASN1_TAG_SEQUENCE, _SSFX509EncECAlgContent, p);
+    }
+    /* No, is it rsaEncryption? */
+    else if (_SSFX509OIDMatch(p->pubKeyAlgOidRaw, p->pubKeyAlgOidRawLen, _SSFX509OidRSA,
+                              sizeof(_SSFX509OidRSA)))
+    {
+        /* Yes, its parameters are NULL (RFC 3279 2.3.1) */
+        n = _SSFX509EncAlgIdWithParams(_SSFX509At(derOutOpt, pos),
+                                       _SSFX509Rem(derOutOpt, derSize, pos), p->pubKeyAlgOidRaw,
+                                       p->pubKeyAlgOidRawLen, _SSFX509AsnNull,
+                                       sizeof(_SSFX509AsnNull));
     }
     else
     {
@@ -2564,7 +2664,9 @@ static bool _SSFX509EncExtListContent(uint8_t *derOutOpt, uint32_t derSize, cons
         /* Yes */
         seq.fn = _SSFX509EncSANSeqContent;
         e.oid = _SSFX509OidSAN; e.oidLen = sizeof(_SSFX509OidSAN);
-        e.critical = false; e.valueFn = _SSFX509EncNestedContent; e.valueArg = &seq;
+        /* Critical when the subject is empty (RFC 5280 4.2.1.6) */
+        e.critical = _SSFX509GenNameIsEmpty(&p->subject);
+        e.valueFn = _SSFX509EncNestedContent; e.valueArg = &seq;
         if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(derOutOpt, pos),
                                                     _SSFX509Rem(derOutOpt, derSize, pos),
                                                     &e))) return false;
@@ -2606,16 +2708,25 @@ static bool _SSFX509EncExtListContent(uint8_t *derOutOpt, uint32_t derSize, cons
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if p requests at least one extension in a v3 certificate, else false.            */
+/* Returns true if p asks for at least one extension, whatever its version, else false.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ExtensionsAsked(const SSFX509GenParams_t *p)
+{
+    SSF_REQUIRE(p != NULL);
+
+    return ((p->addBasicConstraints) || (p->addKeyUsage) || (p->addExtKeyUsage) ||
+            (p->addRawExt) || (p->sanDNSNames != NULL) || (p->sanIPAddrs != NULL) ||
+            (p->skid != NULL) || (p->akid != NULL) || (p->addNameConstraints));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the TBS carries an extensions field: v3 with at least one asked for.          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509HasExtensions(const SSFX509GenParams_t *p)
 {
     SSF_REQUIRE(p != NULL);
 
-    return ((p->version >= 2u) &&
-            ((p->addBasicConstraints) || (p->addKeyUsage) || (p->addExtKeyUsage) ||
-             (p->addRawExt) || (p->sanDNSNames != NULL) || (p->sanIPAddrs != NULL) ||
-             (p->skid != NULL) || (p->akid != NULL) || (p->addNameConstraints)));
+    return ((p->version >= 2u) && _SSFX509ExtensionsAsked(p));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2652,9 +2763,18 @@ static bool _SSFX509EncTBSContent(uint8_t *derOutOpt, uint32_t derSize, const vo
                                                       p->sigAlgOidRaw, p->sigAlgOidRawLen,
                                                       p->sigAlgParams, p->sigAlgParamsLen)))
         return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncDN(_SSFX509At(derOutOpt, pos),
-                                         _SSFX509Rem(derOutOpt, derSize, pos),
-                                         &p->issuer))) return false;
+    /* Is the issuer given as Name DER (the CA certificate's own subject bytes)? */
+    if (p->issuerRaw != NULL)
+    {
+        /* Yes, copy it verbatim so the names match byte for byte */
+        if (!_SSFX509Add(&pos, _SSFX509EncRawName(_SSFX509At(derOutOpt, pos),
+                                                  _SSFX509Rem(derOutOpt, derSize, pos),
+                                                  p->issuerRaw, p->issuerRawLen))) return false;
+    }
+    /* No, encode it from its strings */
+    else if (!_SSFX509Add(&pos, _SSFX509EncDN(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
+                                              &p->issuer))) return false;
     if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos),
                                                   _SSFX509Rem(derOutOpt, derSize, pos),
                                                   SSF_ASN1_TAG_SEQUENCE,
@@ -2693,6 +2813,8 @@ static void _SSFX509RequireGenParams(const SSFX509GenParams_t *p)
 
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE((p->version == 0u) || (p->version == 2u));
+    SSF_REQUIRE((p->version == 2u) || (!_SSFX509ExtensionsAsked(p))); /* Extensions need v3 */
+    SSF_REQUIRE((p->issuerRaw == NULL) == (p->issuerRawLen == 0u));
     SSF_REQUIRE((p->skid == NULL) == (p->skidLen == 0u));
     SSF_REQUIRE((p->akid == NULL) == (p->akidLen == 0u));
     SSF_REQUIRE((!p->addExtKeyUsage) || (p->ekuServerAuth) || (p->ekuClientAuth) ||
@@ -5043,7 +5165,8 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         }
 
         /* Is the subordinate CA count below it, (i - 1), within its pathLenConstraint? */
-        if ((ca->pathLenConstraint >= 0) && ((int8_t)(i - 1u) > ca->pathLenConstraint))
+        if ((ca->pathLenConstraint >= 0) &&
+            ((uint32_t)(i - 1u) > (uint32_t)ca->pathLenConstraint)) /* unsigned: X509-05 */
         {
             /* No */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -5058,7 +5181,8 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
     numSubCAs = (uint8_t)(pathLen - 1u);
 
     /* Are the path's subordinate CAs within the anchor's pathLenConstraint (Sec. 6.1.4 (k))? */
-    if ((iss->pathLenConstraint >= 0) && ((int8_t)numSubCAs > iss->pathLenConstraint))
+    if ((iss->pathLenConstraint >= 0) &&
+        ((uint32_t)numSubCAs > (uint32_t)iss->pathLenConstraint)) /* unsigned: X509-05 */
     {
         /* No */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,

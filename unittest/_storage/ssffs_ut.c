@@ -2992,6 +2992,60 @@ static void _SSFFSUTDirectProgram(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a zero-length file at the top of an empty sector: its slot offset is               */
+/* SSF_FS_SECTOR_SIZE, which a 65536-byte sector stores as 0 in the 16-bit field.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTEmptyAtTop(void)
+{
+    SSFFSSlot_t slot;
+    SSFFSSlot_t out;
+    SSFFSVol_t vol;
+    uint8_t buf[SSF_FS_SLOT_PROG_SIZE];
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+
+    /* Codec: a zero-length data slot at the sector's top round-trips */
+    _SSFFSUTKnownSlot(&slot);
+    slot.offset = SSF_FS_SECTOR_SIZE;
+    slot.length = 0;
+    _SSFFSSlotEncodeForTest(&slot, buf, sizeof(buf));
+    memset(&out, 0x5a, sizeof(out));
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(buf, sizeof(buf), &out));
+    SSF_ASSERT(memcmp(&slot, &out, sizeof(slot)) == 0);
+
+    /* A stored 0 with no data decodes as offset 65536: valid only in a 65536-byte sector */
+    buf[12] = 0;
+    buf[13] = 0;
+    _SSFFSUTFixCRC(buf, SSF_FS_SLOT_SIZE);
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(buf, sizeof(buf), &out) == (SSF_FS_SECTOR_SIZE == 65536u));
+    SSF_ASSERT((SSF_FS_SECTOR_SIZE != 65536u) || (out.offset == 65536ul));
+    buf[14] = (uint8_t)SSF_FS_PROGRAM_UNIT;
+    _SSFFSUTFixCRC(buf, SSF_FS_SLOT_SIZE);
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(buf, sizeof(buf), &out) == false);
+
+    /* A tombstone still stores offset 0 */
+    memset(&slot, 0, sizeof(slot));
+    slot.flags = SSF_FS_SLOT_FLAG_TOMBSTONE;
+    slot.extCount = 1;
+    memcpy(slot.name, "gone", 5);
+    _SSFFSSlotEncodeForTest(&slot, buf, sizeof(buf));
+    SSF_ASSERT((buf[12] == 0u) && (buf[13] == 0u));
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(buf, sizeof(buf), &out) && (out.offset == 0u));
+
+    /* Plain volume: the first file, empty, lands at the top of an empty sector; Mount keeps it */
+    _ssfFSUTKeyOpt = NULL;
+    _SSFFSUTFresh(&vol, 3);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "e", 0, 0, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTDataAt(&vol, "e") ==
+               ((uint32_t)(_SSFFSUTEntry(&vol, "e")->current.ext[0].sector + 1u) *
+                SSF_FS_SECTOR_SIZE));
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckRead(&vol, "e", 0, 0, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckSize(&vol, "e", 0, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the copy generation of the slot at loc (D105).                                        */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFFSUTGenAt(const SSFFSLoc_t *loc)
@@ -5912,6 +5966,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTThreads();
 #endif
 #endif /* SSF_FS_UT_STD */
+    _SSFFSUTEmptyAtTop();
     _SSFFSUTModel();
 #if SSF_FS_UT_SECTORS_12
     _SSFFSUTFileDBC();

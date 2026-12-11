@@ -135,7 +135,7 @@ typedef struct
     uint8_t extIndex;
     uint8_t extCount;
     uint64_t sequence;                 /* Never 2^64 - 1 when written (S07) */
-    uint16_t offset;
+    uint32_t offset;                   /* Up to SSF_FS_SECTOR_SIZE; 16 bits on flash */
     uint16_t length;
     uint32_t extCRC;
     uint32_t fileCRC;

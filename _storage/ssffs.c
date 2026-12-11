@@ -276,7 +276,8 @@ static void _SSFFSSlotEncode(const SSFFSSlot_t *slot, uint8_t *bufOut, size_t bu
     bufOut[2] = slot->extIndex;
     bufOut[3] = slot->extCount;
     SSF_PUTU64LE(&bufOut[4], slot->sequence);
-    _SSFFSPutU16(&bufOut[12], slot->offset);
+    /* Only a zero-length file at the top of a 65536-byte sector has offset 65536: stored as 0 */
+    _SSFFSPutU16(&bufOut[12], (uint16_t)slot->offset);
     _SSFFSPutU16(&bufOut[14], slot->length);
     SSF_PUTU32LE(&bufOut[16], slot->extCRC);
     SSF_PUTU32LE(&bufOut[20], slot->fileCRC);
@@ -314,6 +315,13 @@ static bool _SSFFSSlotDecode(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slo
     slotOut->sequence = _SSFFSGetU64(&buf[4]);
     slotOut->offset = _SSFFSGetU16(&buf[12]);
     slotOut->length = _SSFFSGetU16(&buf[14]);
+
+    /* A stored 0 with no data is offset 65536, not a tombstone; any smaller sector rejects it */
+    if ((slotOut->offset == 0u) && (slotOut->length == 0u) &&
+        ((slotOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0u))
+    {
+        slotOut->offset = 65536ul;
+    }
     slotOut->extCRC = SSF_GETU32LE(&buf[16]);
     slotOut->fileCRC = SSF_GETU32LE(&buf[20]);
     memcpy(slotOut->name, &buf[24], SSF_FS_NAME_MAX_LEN);
@@ -1823,7 +1831,7 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
     if ((slotInOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0)
     {
         sec->dataBottom -= padded;
-        slotInOut->offset = (uint16_t)sec->dataBottom;
+        slotInOut->offset = sec->dataBottom;
     }
     locOut->sector = i;
     locOut->slot = sec->slotCount;

@@ -66,9 +66,11 @@ encryption. No heap.
   encrypted); in a record header, the rest of that sector reads as one `CORRUPT`; in a sector
   header in the window, that sector and older ones become `LOST`; in the newest sector header,
   that sector's records are lost.
-- **Failed reads** are not damage: a read the port reports as failed is `DEVICE` and changes
-  nothing. Mount fails, a sector open writes nothing, and `ReadRecord` leaves the reader where
-  it was; if the next read on that reader fails again, that is damage: `CORRUPT`, moved on.
+- **Failed reads:** a read the port reports as failed is read again; only the same read failing
+  twice in a row counts as damage. At Mount and in a sector open a record then counts as torn
+  and a sector header as decayed, so a unit that never reads back (ECC after a cut) never stops
+  the volume. `ReadRecord` returns `DEVICE` with the reader not moved; the same read failing
+  on the next call is `CORRUPT`, moved on.
 - **Wear:** strict rotation wears a volume's sectors equally; volumes are not levelled against
   each other. The first sector open after each Mount erases the spare again (one extra erase per
   boot at most).
@@ -88,7 +90,7 @@ encryption. No heap.
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
   | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks and was skipped. |
   | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; the buffer is zeroed. |
-  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included), or a read failed and nothing was written: try again. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: the reader did not move. |
+  | `DEVICE` | `Format`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the reader did not move. `Format`: also a header that never reads back while counters restart. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
   | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. |
@@ -337,8 +339,7 @@ example in `_opt/ssffsr_opt.h`):
 - **`READ` must return `false` on any failed read**, never stale or partial data as success:
   a sector header read as data that is not there would lose records or reuse sequences.
   **Retry transient errors in the port**, so `false` means the data did not read back. ssffsr
-  then returns `DEVICE` without writing or moving the reader; a reader whose read fails twice in
-  a row takes it as damage.
+  reads once more and takes a second failure as damage ([Failed reads](#notes)).
 - The macros match [`ssffs`](ssffs.md#porting)'s, so one port can serve both, each volume on its
   own range and `ctx`. **Lock the bus in the port** if volumes or drivers share it.
 - `SSF_FSR_SECTOR_SIZE` must be the erase size, and `SSF_FSR_PROGRAM_UNIT` the smallest program
@@ -440,12 +441,12 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 7.2–8.8 KB | 4 B | 0.7–2.8 KB | — |
+| 7.3–8.9 KB | 4 B | 0.8–2.8 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4. The
   4 B of static RAM ties readers to their mount.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
-  Mount (760 B), then a Service that opens a sector (736 B); with it, Mount and Format deriving
+  Mount (776 B), then a Service that opens a sector (768 B); with it, Mount and Format deriving
   keys (2.8 KB and 2.5 KB). With `ssffssim` as the port the measured peak is 1.1–2.8 KB.
 - `SSFFSRVol_t` is 152 bytes (264 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
   56. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
@@ -516,8 +517,9 @@ leaves part of the old volume, and Format again completes.
 | `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SALT_SIZE` [random bytes](#encryption) |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`; `false` with `DEVICE` (format again) or `MISMATCH` (keyed, counters
-exhausted, salt already on flash: format with a new salt).
+**Returns:** `true` with `OK`; `false` with `DEVICE` (format again; with counters exhausted, a
+sector header that never reads back may hold the salt) or `MISMATCH` (keyed, counters exhausted,
+salt already on flash: format with a new salt).
 
 <a id="ssffsrmount"></a>
 
@@ -541,8 +543,8 @@ mounted again.
 | `seedOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SEED_SIZE` [random bytes](#encryption), fresh at every boot |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`; `false` with `NOT_FORMATTED`, `MISMATCH`, `KEY` or `DEVICE` (a header
-read failed: mount again). Mount one volume at a time.
+**Returns:** `true` with `OK`; `false` with `NOT_FORMATTED`, `MISMATCH` or `KEY`. Mount one volume
+at a time.
 
 <a id="ssffsrunmount"></a>
 
@@ -722,9 +724,9 @@ bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *bufOut,
 ```
 
 Reads and checks the next record and moves past it. With `bufSize` 0 it only reports the
-length (`BUF_TOO_SMALL`). A failed port read is `DEVICE` with the reader not moved; failing again
-on the next call, it is `CORRUPT` and moves on. Bytes skipped by `LOST` or `CORRUPT` show as the
-change in `SSFFSRTell()`.
+length (`BUF_TOO_SMALL`). A failed port read is `DEVICE` with the reader not moved; the same read
+failing again on the next call is `CORRUPT` and moves on. Bytes skipped by `LOST` or `CORRUPT`
+show as the change in `SSFFSRTell()`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

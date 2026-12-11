@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : H00 (0ec0fe1), H01 (5c3325e), H04 (COMMIT).
+Status  : H00 (0ec0fe1), H01 (5c3325e), H04 (768b4b4), H02 + H03 (COMMIT).
 
 Decisions
 ---------
@@ -77,7 +77,18 @@ Steps
   H02  Docs: the "Failed reads" note (I02) and Mount's Returns (DEVICE: any read failed);
        ReadRecord text ("the same read fails again"); figures (ranges.py, stack.py) if the
        code grew.
+       DONE 2026-12-11: "Failed reads" note rewritten (read again; the same read failing
+       twice is damage: a tear or decay at Mount and in a sector open, so a unit that never
+       reads back never stops the volume; ReadRecord DEVICE, then CORRUPT); DEVICE row: no
+       Mount, read failure only for ReadRecord, Format's exhausted restart with an
+       unreadable header; Porting READ bullet points at the note; Mount Returns without
+       DEVICE; Format Returns gain the unreadable-header case; ReadRecord "the same read".
+       Figures (ranges.py and stack.py, HEAD 768b4b4, Cortex-M4): flash 7514 / 9101 B ->
+       7.3-8.9 KB (was 7.2-8.8); own stack unencrypted Mount 776 B, Service 768 B ->
+       0.8-2.8 KB (was 0.7); with ssffssim 1128 / 2904 B, still 1.1-2.8 KB; README row.
+       doccheck 24 blocks pass.
   H03  Spot check ssffsr-p1; main build and cross only when asked.
+       DONE 2026-12-11: ssffsr-p1 PASS after H00, H01 and H04 (H02 is docs only).
   H04  R03 per HD02 (a): Mount's head search and window walk, IsLostAfter, Format's header
        scan and the sector open's next-oldest read use one re-read; a header that fails
        twice is taken as one that does not decode. Format with exhausted counters and an

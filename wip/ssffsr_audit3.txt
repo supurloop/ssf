@@ -18,6 +18,8 @@ Method     : Read of the changed code (_SSFFSROpenWindow, _SSFFSRWalkWindow, Mou
              4 x 64 KB sectors, ASan + UBSan, ssffssim as the port. PROVED = reproduced.
              Probes: pE (R02), pF (R01). No library, test or doc file was changed.
 Status     : 3 findings (2 medium, 1 low; R03 found during the fix of R01), plus info items.
+             R02 (H00, 0ec0fe1), R01 (H01, 5c3325e), R03 (H04, 768b4b4), I02 (H02 docs) FIXED:
+             all findings closed (wip/ssffsr_audit3_plan.txt, 2026-12-11).
 
 Summary
 -------
@@ -28,16 +30,16 @@ Summary
   not the read that failed, so a second transient fault elsewhere skips intact records.
 
   Id   Sev     Area             Short
-  R01  medium  mount            A failed record read in the head scan (or the FROM_LAST walk)
+  R01  medium  mount            FIXED. A failed record read in the head scan (or the FROM_LAST walk)
                                 is a tear, not DEVICE: records after it hidden until a sector
                                 opens, service cursors roll back for good, a sector given up
-  R02  low     reader           After a DEVICE, any read that fails in the next call is
+  R02  low     reader           FIXED. After a DEVICE, any read that fails in the next call is
                                 damage, even another read: two transient faults skip a sector
-  R03  medium  mount / format   A sector header that never reads back (ECC cut in a header
+  R03  medium  mount / format   FIXED. A sector header that never reads back (ECC cut in a header
                                 program or erase) makes Mount and Format DEVICE forever
   I01  info    sector open      A window that grows is not checked against flash: a header
                                 that decayed since Mount stays in RAM's window
-  I02  info    doc              ssffsr.md "Failed reads" says Mount fails on a failed read;
+  I02  info    doc              FIXED. ssffsr.md "Failed reads" says Mount fails on a failed read;
                                 true only for sector headers until R01 is fixed
   I03  info    checked          Areas reviewed with nothing found
 
@@ -45,7 +47,7 @@ Summary
 FINDINGS
 ===============================================================================
 
-R01. Mount takes a failed record read in the head as a tear            MEDIUM PROVED
+R01. Mount takes a failed record read in the head as a tear            MEDIUM PROVED FIXED
     Where  : ssffsr.c _SSFFSRScanHead (a record header read that fails ends the walk as
              torn; _SSFFSRIsRecordGood false on a failed read: S29 tear), _SSFFSRFindLastData
              (a failed read ends the walk or makes the last record "torn"), Mount (cursors
@@ -74,7 +76,7 @@ R01. Mount takes a failed record read in the head as a tear            MEDIUM PR
              _SSFFSRFindLastData; content that reads but fails stays a tear or damage as now.
              Needs _SSFFSRIsRecordGood to say "read failed" apart from "check failed".
 
-R02. The retry rule covers the whole next call, not the read that failed  LOW PROVED
+R02. The retry rule covers the whole next call, not the read that failed  LOW PROVED FIXED
     Where  : ssffsr.c _SSFFSRReadRecordBody (isRetry from reader->isReadFailed applies to every
              read in the call), _SSFFSRReaderSkipSector (isFailSkipped)
     Defect : GD04 a was meant as "the same read fails again". The flag only says "the last
@@ -92,7 +94,7 @@ R02. The retry rule covers the whole next call, not the read that failed  LOW PR
              when it is that same offset again; any other failure is DEVICE again. Doc: "if
              the same read fails again on the next call".
 
-R03. A sector header that never reads back: Mount and Format fail forever  MEDIUM
+R03. A sector header that never reads back: Mount and Format fail forever  MEDIUM FIXED
     Where  : ssffsr.c _SSFFSRMountScan head search (any failed header read: DEVICE, audit
              R01 / F04), _SSFFSRWalkWindow at Mount (audit 2 G02), SSFFSRFormat (a failed
              header read: DEVICE, "could hide the salt")

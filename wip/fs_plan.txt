@@ -4757,6 +4757,9 @@ D132 Where the new runs live (test time; budget may rise, user 2026-12-04).
      Recommend (a): the cut suites are what catch ordering bugs; the estimate is checked
      and recorded, and a run that grows past +4 s comes back for a decision.
      APPROVED 2026-12-09: (a). Measured past +4 s on ssffs; see D134.
+     Amended 2026-12-11 (audit 2 B01, user choice): both ssffs p1 builds run at
+     SSF_FS_WORK_BUF_SIZE 8 (small-buffer chunking; the S09 tag overflow). ssffs-p1
+     9.6 s -> 60 s, ssffs-p1-asan 22 s -> 2 m 44 s; the main binary keeps the default 64.
 
 D133 Wear bound of the busy endurance reruns (found while running, 36.6).
      At busy 2, P = 4, 8 and SSF_FS_MIN_EXTENT 64, the first short workload's spread

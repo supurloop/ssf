@@ -15,7 +15,7 @@ Method     : Whole-file read of ssffs.c and ssffs.h, then a probe for each candi
              UBSan). PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept in the repo): probe1 (S08), probe2 (S09), probe3 (S10).
 Status     : 3 findings (1 high, 1 medium, 1 low), plus info items. S08 and I07 FIXED (plan B00,
-             not committed); S09, S10 open.
+             3ec077a); S09 FIXED (plan B01, not committed); S10 open.
 
 Summary
 -------
@@ -102,6 +102,10 @@ S09. Small SSF_FS_WORK_BUF_SIZE with encryption: stack overflow in WriteFile   M
              #error. The local costs 16 bytes of stack on a path that already holds two work
              buffers. Test: a build at SSF_FS_WORK_BUF_SIZE 8 with encryption (the PU 1 p1
              binary could take it) under ASan.
+    Fixed  : 2026-12-11 (plan B01, BD02 (a)). _SSFFSIsSame reads the tag into its own
+             16-byte buffer. Both ssffs p1 builds now run at SSF_FS_WORK_BUF_SIZE 8. Under
+             ASan, the existing encrypted power-cut test overflowed on the old code and is
+             clean now.
 
 S10. Lowering SSF_FS_MAX_FILE_SIZE silently loses larger files                LOW PROVED
     Where  : _SSFFSIsVersionComplete 956 (length > SSF_FS_MAX_FILE_SIZE + tag -> incomplete);

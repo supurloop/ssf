@@ -319,13 +319,14 @@ build ssf-asan: link $builddir/main.o $builddir/ssfport.o $
     $builddir/_net/ssfsntpc.o       $builddir/_net/ssfsntpc_ut.o $
     $builddir/_net/ssftlsc.o        $builddir/_net/ssftlsc_ut.o
 
-# ssffs at SSF_FS_PROGRAM_UNIT 1 (D58); the main binary builds ssffs at 16
+# ssffs at SSF_FS_PROGRAM_UNIT 1 (D58); the main binary builds ssffs at 16. The work buffer is
+# 8 bytes, smaller than the SIV tag (audit 2 S09), so the main binary covers the default 64
 build $builddir/p1/ssffs.o:          cc_obj ../_storage/ssffs.c
-    cflags = $cflags_p1
+    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8
 build $builddir/p1/ssffs_ut.o:       cc_obj _storage/ssffs_ut.c
-    cflags = $cflags_p1
+    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8
 build $builddir/p1/ssffs_p1_main.o:  cc_obj _storage/ssffs_p1_main.c
-    cflags = $cflags_p1
+    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8
 build ssffs-p1-asan: link $builddir/p1/ssffs_p1_main.o $builddir/p1/ssffs.o $
     $builddir/p1/ssffs_ut.o $builddir/_storage/ssffssim.o $builddir/ssfport.o $
     $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $builddir/_crypto/ssfaes.o $

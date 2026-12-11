@@ -10,7 +10,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           ssffs never shipped: a format change needs no compatibility, and the format
           version stays 1. Step numbers never change; done steps are marked in place.
 Status  : Plan written; BD01..BD03 decided 2026-12-11 (all (a)/(a)/(b), as recommended).
-          B00 done 2026-12-11 (not committed).
+          B00 (3ec077a). B01 done 2026-12-11 (not committed).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -39,7 +39,8 @@ Decisions (asked one at a time)
         Recommended: (a). Cost: p1 does more, smaller reads, so it is slower (measured in
         B01; the budget may rise).
         DECIDED 2026-12-11: (a), local tag buffer; ssffs-p1 built at
-        SSF_FS_WORK_BUF_SIZE 8.
+        SSF_FS_WORK_BUF_SIZE 8. Cost measured in B01 and accepted (user, 2026-12-11): both
+        p1 builds keep 8.
   BD03  S10: lowering SSF_FS_MAX_FILE_SIZE loses larger files silently.
         (a) Document only: Configuration says lowering SSF_FS_MAX_FILE_SIZE loses files
             larger than the new limit, and changing the sector size or program unit gives
@@ -63,7 +64,7 @@ Steps
 -----
   B00  S08 (+ I07 under BD01 (a)): tombstone released while an excluded sector holds the
        removed record (HIGH).
-       DONE 2026-12-11 (not committed). Result:
+       DONE 2026-12-11 (3ec077a). Result:
        - Tests: _SSFFSUTExcludedTomb (B00.1) and _SSFFSUTObsoleteFailTomb (B00.2, which
          does reach I07: a fault on op 3 of the write that first reclaims A fails its
          obsolete unit 0, then a failed erase start from SSFFSReclaim excludes A), run
@@ -107,6 +108,18 @@ Steps
              D25 / D79 get one line ("older records" includes those in excluded and
              needs-erase sectors).
   B01  S09: work buffer smaller than the SIV tag (MEDIUM).
+       DONE 2026-12-11 (not committed). Result:
+       - Test: -DSSF_FS_WORK_BUF_SIZE=8 on the ssffs p1 objects in build-linux.ninja and
+         build-asan.ninja (own lines; ssffsr p1 untouched). On the old code
+         ssffs-p1-asan reports "stack-buffer-overflow WRITE of size 16" at _SSFFSIsSame
+         (ssffs.c:2078) from _SSFFSUTPowerCuts (encrypted pass), so no new test was
+         needed.
+       - Fix: _SSFFSIsSame reads the tag into storedTag[SSF_FS_TAG_SIZE].
+       - ssffs-p1 9.6 s -> 60 s; ssffs-p1-asan 22 s -> 2 m 44 s, clean. The slowdown
+         comes from the smaller buffer (more, smaller reads). The user chose to keep 8 in
+         both builds over moving it to ASan only; fs_plan.txt D132 amended.
+       - ssffs.md unchanged. Stack +16 B in WriteFile, not remeasured.
+       - Not run: main binary (PU 16, full suite), cross builds.
        B01.1 Test first (BD02 (a)): add -DSSF_FS_WORK_BUF_SIZE=8 to the ssffs-p1 objects in
              build-linux.ninja (cflags_p1 is shared with ssffsr-p1: add the define only to
              the ssffs p1 objects, or give ssffs p1 its own cflags) and the ASan

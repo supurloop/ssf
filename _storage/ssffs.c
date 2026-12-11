@@ -2057,6 +2057,7 @@ static bool _SSFFSIsSame(const SSFFSVol_t *vol, const SSFFSEntry_t *ent, const u
 {
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
     uint8_t want[SSF_FS_WORK_BUF_SIZE];
+    uint8_t storedTag[SSF_FS_TAG_SIZE];   /* Not work: it may be smaller than a tag (S09) */
     SSFFSSrc_t src;
     SSFFSSlot_t slot;
     uint32_t storedLen = (uint32_t)dataLen;
@@ -2075,8 +2076,9 @@ static bool _SSFFSIsSame(const SSFFSVol_t *vol, const SSFFSEntry_t *ent, const u
     if (SSF_FS_VER_LENGTH(&ent->current) != storedLen) return false;
     if (tagOpt != NULL)
     {
-        if (_SSFFSReadStored(vol, &ent->current, 0, work, SSF_FS_TAG_SIZE) == false) return false;
-        if (memcmp(work, tagOpt, SSF_FS_TAG_SIZE) != 0) return false;
+        if (_SSFFSReadStored(vol, &ent->current, 0, storedTag, SSF_FS_TAG_SIZE) == false)
+        { return false; }
+        if (memcmp(storedTag, tagOpt, SSF_FS_TAG_SIZE) != 0) return false;
     }
     else
     {

@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfhttphdr.h                                                                                  */
-/* Builds HTTP/1.1 request heads and parses response heads (RFC 9112); no I/O.                   */
+/* Builds HTTP/1.1 request heads and parses request and response heads (RFC 9112); no I/O.       */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -74,6 +74,33 @@ typedef struct
     uint16_t fieldCount;
     SSFHTTPHdrFieldRef_t fields[SSF_HTTP_CONFIG_MAX_FIELDS];
 } SSFHTTPHdrResponse_t;
+
+/* Why ParseRequest() returned MALFORMED */
+typedef enum
+{
+    SSF_HTTP_HDR_REQ_ERR_NONE,
+    SSF_HTTP_HDR_REQ_ERR_LINE,           /* Request line or a leading empty line not valid */
+    SSF_HTTP_HDR_REQ_ERR_FIELD,          /* A field line or the final empty line not valid */
+    SSF_HTTP_HDR_REQ_ERR_TOO_MANY_FIELDS, /* More than SSF_HTTP_CONFIG_MAX_FIELDS fields */
+    SSF_HTTP_HDR_REQ_ERR_TOO_LARGE       /* No end within SSF_HTTP_HDR_MAX_HEAD_SIZE bytes */
+} SSFHTTPHdrReqError_t;
+
+/* A parsed request head: offsets into the parsed buffer */
+typedef struct
+{
+    uint16_t headLen;                /* Leading empty lines through the final empty line */
+    uint16_t lineOff;                /* Start of the request line */
+    uint16_t lineLen;                /* Request line without CRLF; 0 until its LF is parsed */
+    uint16_t methodOff;
+    uint16_t methodLen;              /* >= 1 */
+    uint16_t targetOff;
+    uint16_t targetLen;              /* >= 1 */
+    uint8_t versionMajor;            /* Digits of "HTTP/x.y" */
+    uint8_t versionMinor;
+    SSFHTTPHdrReqError_t error;      /* Set when MALFORMED */
+    uint16_t fieldCount;
+    SSFHTTPHdrFieldRef_t fields[SSF_HTTP_CONFIG_MAX_FIELDS];
+} SSFHTTPHdrRequest_t;
 
 typedef enum
 {
@@ -162,6 +189,34 @@ SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrRespo
 
 /* Classifies the Transfer-Encoding fields of a parsed head */
 SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp);
+
+/* Parses a request head at the start of buf; COMPLETE, INCOMPLETE or MALFORMED (see error) */
+SSFHTTPHdrParse_t SSFHTTPHdrParseRequest(const uint8_t *buf, size_t bufLen,
+                                         SSFHTTPHdrRequest_t *reqOut);
+
+/* SSFHTTPHdrFindField() for a parsed request head */
+bool SSFHTTPHdrReqFindField(const uint8_t *buf, const SSFHTTPHdrRequest_t *req,
+                            SSFCStrIn_t nameStr, uint16_t *indexInOut, const uint8_t **valueOut,
+                            size_t *valueLenOut);
+
+/* SSFHTTPHdrFieldCount() for a parsed request head */
+uint16_t SSFHTTPHdrReqFieldCount(const uint8_t *buf, const SSFHTTPHdrRequest_t *req,
+                                 SSFCStrIn_t nameStr);
+
+/* SSFHTTPHdrFieldIsOnly() for a parsed request head */
+bool SSFHTTPHdrReqFieldIsOnly(const uint8_t *buf, const SSFHTTPHdrRequest_t *req,
+                              SSFCStrIn_t nameStr, SSFCStrIn_t valueStr, bool isCaseInsensitive);
+
+/* SSFHTTPHdrFieldHasToken() for a parsed request head */
+bool SSFHTTPHdrReqFieldHasToken(const uint8_t *buf, const SSFHTTPHdrRequest_t *req,
+                                SSFCStrIn_t nameStr, SSFCStrIn_t tokenStr);
+
+/* SSFHTTPHdrContentLength() for a parsed request head */
+SSFHTTPHdrCL_t SSFHTTPHdrReqContentLength(const uint8_t *buf, const SSFHTTPHdrRequest_t *req,
+                                          uint64_t *lenOut);
+
+/* SSFHTTPHdrTransferEncoding() for a parsed request head */
+SSFHTTPHdrTE_t SSFHTTPHdrReqTransferEncoding(const uint8_t *buf, const SSFHTTPHdrRequest_t *req);
 
 /* Prepares dec to decode one chunked body */
 void SSFHTTPHdrChunkedInit(SSFHTTPHdrChunked_t *dec);

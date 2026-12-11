@@ -46,6 +46,7 @@
 #define SSF_HTTP_HDR_VERSION_TEXT        " HTTP/1.1\r\n"
 #define SSF_HTTP_HDR_HOST_TEXT           "Host: "
 #define SSF_HTTP_HDR_STATUS_LINE_MIN     (12u)          /* "HTTP/x.y nnn" */
+#define SSF_HTTP_HDR_VERSION_LEN         (8u)           /* "HTTP/x.y" */
 #define SSF_HTTP_HDR_PORT_TEXT_MAX       (6u)           /* ":65535" */
 #define SSF_HTTP_HDR_CHUNKED_MAGIC       (0x43484e4bul)  /* "CHNK" */
 
@@ -59,8 +60,28 @@ typedef enum
     SSF_HTTP_HDR_ST_NAME,
     SSF_HTTP_HDR_ST_VALUE,
     SSF_HTTP_HDR_ST_LF,              /* CR seen; LF must follow */
-    SSF_HTTP_HDR_ST_END_LF           /* CR of the empty line seen */
+    SSF_HTTP_HDR_ST_END_LF,          /* CR of the empty line seen */
+    SSF_HTTP_HDR_ST_REQ_LEAD,        /* Request: an empty line, or the first method byte */
+    SSF_HTTP_HDR_ST_REQ_LEAD_LF,     /* Request: CR of a leading empty line seen */
+    SSF_HTTP_HDR_ST_REQ_METHOD,
+    SSF_HTTP_HDR_ST_REQ_TARGET_FIRST,
+    SSF_HTTP_HDR_ST_REQ_TARGET,
+    SSF_HTTP_HDR_ST_REQ_VERSION,     /* Fixed-position "HTTP/x.y" */
+    SSF_HTTP_HDR_ST_REQ_LINE_CR,
+    SSF_HTTP_HDR_ST_REQ_LINE_LF
 } SSFHTTPHdrState_t;
+
+/* Field section scanner shared by the response and request parsers */
+typedef struct
+{
+    SSFHTTPHdrState_t st;
+    size_t nameOff;
+    size_t nameLen;
+    size_t valueOff;
+    size_t valueEnd;
+    bool isValueStarted;
+    bool isFull;                     /* MALFORMED because the field cap was reached */
+} SSFHTTPHdrScan_t;
 
 /* Chunked decoder states */
 typedef enum
@@ -402,31 +423,129 @@ bool SSFHTTPHdrReqEnd(uint8_t *bufOut, size_t bufSize, size_t *lenInOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Takes byte c at index i of a field section; INCOMPLETE to go on, COMPLETE or MALFORMED.       */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPHdrParse_t _SSFHTTPHdrScanField(SSFHTTPHdrScan_t *sc, uint8_t c, size_t i,
+                                              SSFHTTPHdrFieldRef_t *fields,
+                                              uint16_t *fieldCountInOut, uint16_t *headLenOut)
+{
+    switch (sc->st)
+    {
+    case SSF_HTTP_HDR_ST_LF:
+        if (c != '\n') return SSF_HTTP_HDR_MALFORMED;
+        sc->st = SSF_HTTP_HDR_ST_LINE_START;
+        break;
+
+    case SSF_HTTP_HDR_ST_LINE_START:
+        /* Is it the empty line that ends the head? */
+        if (c == '\r')
+        {
+            /* Yes */
+            sc->st = SSF_HTTP_HDR_ST_END_LF;
+        }
+        /* No, does a field name start here? */
+        else if (_SSFHTTPHdrIsTChar(c))
+        {
+            /* Yes */
+            sc->nameOff = i;
+            sc->st = SSF_HTTP_HDR_ST_NAME;
+        }
+        else { /* No, a leading SP or HTAB would be obs-fold */ return SSF_HTTP_HDR_MALFORMED; }
+        break;
+
+    case SSF_HTTP_HDR_ST_NAME:
+        /* End of the field name? */
+        if (c == ':')
+        {
+            /* Yes, the value sets its offsets */
+            sc->nameLen = i - sc->nameOff;
+            sc->isValueStarted = false;
+            sc->st = SSF_HTTP_HDR_ST_VALUE;
+        }
+        /* No, it must be a name byte */
+        else if (_SSFHTTPHdrIsTChar(c) == false) return SSF_HTTP_HDR_MALFORMED;
+        else { /* No, more name */ }
+        break;
+
+    case SSF_HTTP_HDR_ST_VALUE:
+        /* End of the field line? */
+        if (c == '\r')
+        {
+            SSFHTTPHdrFieldRef_t *f;
+
+            /* Yes, record the field */
+            if (*fieldCountInOut >= SSF_HTTP_CONFIG_MAX_FIELDS)
+            {
+                sc->isFull = true;
+                return SSF_HTTP_HDR_MALFORMED;
+            }
+            f = &fields[*fieldCountInOut];
+            f->nameOff = (uint16_t)sc->nameOff;
+            f->nameLen = (uint16_t)sc->nameLen;
+            /* Is the value empty? */
+            if (sc->isValueStarted == false)
+            {
+                /* Yes */
+                sc->valueOff = i;
+                sc->valueEnd = i;
+            }
+            f->valueOff = (uint16_t)sc->valueOff;
+            f->valueLen = (uint16_t)(sc->valueEnd - sc->valueOff);
+            (*fieldCountInOut)++;
+            sc->st = SSF_HTTP_HDR_ST_LF;
+        }
+        /* No, it must be a field value byte */
+        else if (_SSFHTTPHdrIsValueChar(c) == false) return SSF_HTTP_HDR_MALFORMED;
+        /* Is it a byte of the value, not OWS around it? */
+        else if ((c != ' ') && (c != '\t'))
+        {
+            /* Yes, is it the first? */
+            if (sc->isValueStarted == false)
+            {
+                /* Yes */
+                sc->isValueStarted = true;
+                sc->valueOff = i;
+            }
+            sc->valueEnd = i + 1u;
+        }
+        else { /* No, OWS */ }
+        break;
+
+    case SSF_HTTP_HDR_ST_END_LF:
+        if (c != '\n') return SSF_HTTP_HDR_MALFORMED;
+        *headLenOut = (uint16_t)(i + 1u);
+        return SSF_HTTP_HDR_COMPLETE;
+
+    default:
+        SSF_ERROR();
+    }
+    return SSF_HTTP_HDR_INCOMPLETE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns COMPLETE with *respOut filled, INCOMPLETE if valid so far, else MALFORMED.            */
 /* --------------------------------------------------------------------------------------------- */
 SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
                                           SSFHTTPHdrResponse_t *respOut)
 {
     static const char statusPrefix[] = "HTTP/";
-    SSFHTTPHdrState_t st = SSF_HTTP_HDR_ST_STATUS;
+    SSFHTTPHdrScan_t sc;
     size_t lim = (bufLen > SSF_HTTP_HDR_MAX_HEAD_SIZE) ? SSF_HTTP_HDR_MAX_HEAD_SIZE : bufLen;
     size_t i;
-    size_t nameOff = 0;
-    size_t nameLen = 0;
-    size_t valueOff = 0;
-    size_t valueEnd = 0;
-    bool isValueStarted = false;
     uint16_t status = 0;
+    SSFHTTPHdrParse_t r;
 
     SSF_REQUIRE((buf != NULL) || (bufLen == 0));
     SSF_REQUIRE(respOut != NULL);
 
     memset(respOut, 0, sizeof(*respOut));
+    memset(&sc, 0, sizeof(sc));
+    sc.st = SSF_HTTP_HDR_ST_STATUS;
     for (i = 0; i < lim; i++)
     {
         uint8_t c = buf[i];
 
-        switch (st)
+        switch (sc.st)
         {
         case SSF_HTTP_HDR_ST_STATUS:
             /* "HTTP/" DIGIT "." DIGIT SP 3DIGIT, each at a fixed position: a byte of "HTTP/"? */
@@ -455,7 +574,7 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
                 /* Yes */
                 if ((status < 100u) || (status > 599u)) return SSF_HTTP_HDR_MALFORMED;
                 respOut->status = status;
-                st = SSF_HTTP_HDR_ST_STATUS_END;
+                sc.st = SSF_HTTP_HDR_ST_STATUS_END;
             }
             break;
 
@@ -465,14 +584,14 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
             if (c == ' ')
             {
                 /* Yes */
-                st = SSF_HTTP_HDR_ST_REASON;
+                sc.st = SSF_HTTP_HDR_ST_REASON;
             }
             /* No, is it the end of the status line? */
             else if (c == '\r')
             {
                 /* Yes, with no reason phrase */
                 respOut->reasonOff = (uint16_t)i;
-                st = SSF_HTTP_HDR_ST_LF;
+                sc.st = SSF_HTTP_HDR_ST_LF;
             }
             else { /* No */ return SSF_HTTP_HDR_MALFORMED; }
             break;
@@ -483,141 +602,219 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
             {
                 /* Yes */
                 respOut->reasonLen = (uint16_t)(i - respOut->reasonOff);
-                st = SSF_HTTP_HDR_ST_LF;
+                sc.st = SSF_HTTP_HDR_ST_LF;
             }
             /* No, it must be a reason phrase byte */
             else if (_SSFHTTPHdrIsValueChar(c) == false) return SSF_HTTP_HDR_MALFORMED;
             else { /* No, more reason phrase */ }
             break;
 
-        case SSF_HTTP_HDR_ST_LF:
-            if (c != '\n') return SSF_HTTP_HDR_MALFORMED;
-            st = SSF_HTTP_HDR_ST_LINE_START;
-            break;
-
-        case SSF_HTTP_HDR_ST_LINE_START:
-            /* Is it the empty line that ends the head? */
-            if (c == '\r')
-            {
-                /* Yes */
-                st = SSF_HTTP_HDR_ST_END_LF;
-            }
-            /* No, does a field name start here? */
-            else if (_SSFHTTPHdrIsTChar(c))
-            {
-                /* Yes */
-                nameOff = i;
-                st = SSF_HTTP_HDR_ST_NAME;
-            }
-            else { /* No, a leading SP or HTAB would be obs-fold */ return SSF_HTTP_HDR_MALFORMED; }
-            break;
-
-        case SSF_HTTP_HDR_ST_NAME:
-            /* End of the field name? */
-            if (c == ':')
-            {
-                /* Yes, the value sets its offsets */
-                nameLen = i - nameOff;
-                isValueStarted = false;
-                st = SSF_HTTP_HDR_ST_VALUE;
-            }
-            /* No, it must be a name byte */
-            else if (_SSFHTTPHdrIsTChar(c) == false) return SSF_HTTP_HDR_MALFORMED;
-            else { /* No, more name */ }
-            break;
-
-        case SSF_HTTP_HDR_ST_VALUE:
-            /* End of the field line? */
-            if (c == '\r')
-            {
-                SSFHTTPHdrFieldRef_t *f;
-
-                /* Yes, record the field */
-                if (respOut->fieldCount >= SSF_HTTP_CONFIG_MAX_FIELDS)
-                { return SSF_HTTP_HDR_MALFORMED; }
-                f = &respOut->fields[respOut->fieldCount];
-                f->nameOff = (uint16_t)nameOff;
-                f->nameLen = (uint16_t)nameLen;
-                /* Is the value empty? */
-                if (isValueStarted == false)
-                {
-                    /* Yes */
-                    valueOff = i;
-                    valueEnd = i;
-                }
-                f->valueOff = (uint16_t)valueOff;
-                f->valueLen = (uint16_t)(valueEnd - valueOff);
-                respOut->fieldCount++;
-                st = SSF_HTTP_HDR_ST_LF;
-            }
-            /* No, it must be a field value byte */
-            else if (_SSFHTTPHdrIsValueChar(c) == false) return SSF_HTTP_HDR_MALFORMED;
-            /* Is it a byte of the value, not OWS around it? */
-            else if ((c != ' ') && (c != '\t'))
-            {
-                /* Yes, is it the first? */
-                if (isValueStarted == false)
-                {
-                    /* Yes */
-                    isValueStarted = true;
-                    valueOff = i;
-                }
-                valueEnd = i + 1u;
-            }
-            else { /* No, OWS */ }
-            break;
-
-        case SSF_HTTP_HDR_ST_END_LF:
-            if (c != '\n') return SSF_HTTP_HDR_MALFORMED;
-            respOut->headLen = (uint16_t)(i + 1u);
-            return SSF_HTTP_HDR_COMPLETE;
-
         default:
-            SSF_ERROR();
+            r = _SSFHTTPHdrScanField(&sc, c, i, respOut->fields, &respOut->fieldCount,
+                                     &respOut->headLen);
+            if (r != SSF_HTTP_HDR_INCOMPLETE) return r;
+            break;
         }
     }
     return (bufLen > lim) ? SSF_HTTP_HDR_MALFORMED : SSF_HTTP_HDR_INCOMPLETE;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if field i of resp is named nameStr, case-insensitively.                         */
+/* Takes request-line byte c at index i; false if it is not valid there.                         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPHdrIsNamed(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp, uint16_t i,
+static bool _SSFHTTPHdrScanReqLine(SSFHTTPHdrScan_t *sc, uint8_t c, size_t i,
+                                   SSFHTTPHdrRequest_t *reqOut)
+{
+    static const char versionPrefix[] = "HTTP/";
+    size_t v;
+
+    switch (sc->st)
+    {
+    case SSF_HTTP_HDR_ST_REQ_LEAD:
+        /* Is it a leading empty line (RFC 9112 2.2)? */
+        if (c == '\r')
+        {
+            /* Yes */
+            sc->st = SSF_HTTP_HDR_ST_REQ_LEAD_LF;
+        }
+        /* No, does the method start here? */
+        else if (_SSFHTTPHdrIsTChar(c))
+        {
+            /* Yes */
+            reqOut->lineOff = (uint16_t)i;
+            reqOut->methodOff = (uint16_t)i;
+            sc->st = SSF_HTTP_HDR_ST_REQ_METHOD;
+        }
+        else { /* No */ return false; }
+        break;
+
+    case SSF_HTTP_HDR_ST_REQ_LEAD_LF:
+        if (c != '\n') return false;
+        sc->st = SSF_HTTP_HDR_ST_REQ_LEAD;
+        break;
+
+    case SSF_HTTP_HDR_ST_REQ_METHOD:
+        /* End of the method? */
+        if (c == ' ')
+        {
+            /* Yes */
+            reqOut->methodLen = (uint16_t)(i - reqOut->methodOff);
+            sc->st = SSF_HTTP_HDR_ST_REQ_TARGET_FIRST;
+        }
+        /* No, it must be a method byte */
+        else if (_SSFHTTPHdrIsTChar(c) == false) return false;
+        else { /* No, more method */ }
+        break;
+
+    case SSF_HTTP_HDR_ST_REQ_TARGET_FIRST:
+        /* A target is visible ASCII; its form and escapes are the caller's to check */
+        if ((c <= 0x20u) || (c >= 0x7Fu)) return false;
+        reqOut->targetOff = (uint16_t)i;
+        sc->st = SSF_HTTP_HDR_ST_REQ_TARGET;
+        break;
+
+    case SSF_HTTP_HDR_ST_REQ_TARGET:
+        /* End of the target? */
+        if (c == ' ')
+        {
+            /* Yes */
+            reqOut->targetLen = (uint16_t)(i - reqOut->targetOff);
+            sc->st = SSF_HTTP_HDR_ST_REQ_VERSION;
+        }
+        /* No, it must be visible ASCII */
+        else if ((c < 0x21u) || (c >= 0x7Fu)) return false;
+        else { /* No, more target */ }
+        break;
+
+    case SSF_HTTP_HDR_ST_REQ_VERSION:
+        /* "HTTP/" DIGIT "." DIGIT, each at a fixed position after the target's SP */
+        v = i - ((size_t)reqOut->targetOff + reqOut->targetLen + 1u);
+        /* Is it a byte of "HTTP/"? */
+        if (v < 5u)
+        {
+            /* Yes */
+            if (c != (uint8_t)versionPrefix[v]) return false;
+        }
+        /* No, is it a version digit? */
+        else if ((v == 5u) || (v == 7u))
+        {
+            /* Yes */
+            if (SSFIsDigit(c) == false) return false;
+            if (v == 5u) reqOut->versionMajor = (uint8_t)(c - '0');
+            else reqOut->versionMinor = (uint8_t)(c - '0');
+        }
+        else { /* No, the "." */ if (c != '.') return false; }
+        if (v == (SSF_HTTP_HDR_VERSION_LEN - 1u)) sc->st = SSF_HTTP_HDR_ST_REQ_LINE_CR;
+        break;
+
+    case SSF_HTTP_HDR_ST_REQ_LINE_CR:
+        if (c != '\r') return false;
+        sc->st = SSF_HTTP_HDR_ST_REQ_LINE_LF;
+        break;
+
+    case SSF_HTTP_HDR_ST_REQ_LINE_LF:
+        if (c != '\n') return false;
+        reqOut->lineLen = (uint16_t)((i - 1u) - reqOut->lineOff);
+        sc->st = SSF_HTTP_HDR_ST_LINE_START;
+        break;
+
+    default:
+        SSF_ERROR();
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns COMPLETE with *reqOut filled, INCOMPLETE if valid so far, else MALFORMED.             */
+/* --------------------------------------------------------------------------------------------- */
+SSFHTTPHdrParse_t SSFHTTPHdrParseRequest(const uint8_t *buf, size_t bufLen,
+                                         SSFHTTPHdrRequest_t *reqOut)
+{
+    SSFHTTPHdrScan_t sc;
+    size_t lim = (bufLen > SSF_HTTP_HDR_MAX_HEAD_SIZE) ? SSF_HTTP_HDR_MAX_HEAD_SIZE : bufLen;
+    size_t i;
+    SSFHTTPHdrParse_t r;
+
+    SSF_REQUIRE((buf != NULL) || (bufLen == 0));
+    SSF_REQUIRE(reqOut != NULL);
+
+    memset(reqOut, 0, sizeof(*reqOut));
+    memset(&sc, 0, sizeof(sc));
+    sc.st = SSF_HTTP_HDR_ST_REQ_LEAD;
+    for (i = 0; i < lim; i++)
+    {
+        /* Is the request line still being parsed? */
+        if (sc.st >= SSF_HTTP_HDR_ST_REQ_LEAD)
+        {
+            /* Yes */
+            if (_SSFHTTPHdrScanReqLine(&sc, buf[i], i, reqOut) == false)
+            {
+                reqOut->error = SSF_HTTP_HDR_REQ_ERR_LINE;
+                return SSF_HTTP_HDR_MALFORMED;
+            }
+            continue;
+        }
+        /* No, a field line or the final empty line */
+        r = _SSFHTTPHdrScanField(&sc, buf[i], i, reqOut->fields, &reqOut->fieldCount,
+                                 &reqOut->headLen);
+        /* Did the field section end or fail? */
+        if (r == SSF_HTTP_HDR_MALFORMED)
+        {
+            /* Yes, failed */
+            reqOut->error = (sc.isFull) ? SSF_HTTP_HDR_REQ_ERR_TOO_MANY_FIELDS :
+                                          SSF_HTTP_HDR_REQ_ERR_FIELD;
+            return r;
+        }
+        if (r == SSF_HTTP_HDR_COMPLETE) return r;
+    }
+    /* Is there more than the largest head allows? */
+    if (bufLen > lim)
+    {
+        /* Yes */
+        reqOut->error = SSF_HTTP_HDR_REQ_ERR_TOO_LARGE;
+        return SSF_HTTP_HDR_MALFORMED;
+    }
+    return SSF_HTTP_HDR_INCOMPLETE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if field i of fields is named nameStr, case-insensitively.                       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrIsNamed(const uint8_t *buf, const SSFHTTPHdrFieldRef_t *fields, uint16_t i,
                                SSFCStrIn_t nameStr)
 {
     SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(resp != NULL);
-    SSF_REQUIRE(i < resp->fieldCount);
+    SSF_REQUIRE(fields != NULL);
     SSF_REQUIRE(nameStr != NULL);
 
-    return _SSFHTTPHdrEquals(&buf[resp->fields[i].nameOff], resp->fields[i].nameLen, nameStr,
-                             true);
+    return _SSFHTTPHdrEquals(&buf[fields[i].nameOff], fields[i].nameLen, nameStr, true);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true with the next field named nameStr at or after *indexInOut, else false.           */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPHdrFindField(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp, SSFCStrIn_t nameStr,
-                         uint16_t *indexInOut, const uint8_t **valueOut, size_t *valueLenOut)
+static bool _SSFHTTPHdrFind(const uint8_t *buf, const SSFHTTPHdrFieldRef_t *fields,
+                            uint16_t fieldCount, SSFCStrIn_t nameStr, uint16_t *indexInOut,
+                            const uint8_t **valueOut, size_t *valueLenOut)
 {
     uint16_t i;
 
     SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(resp != NULL);
-    SSF_REQUIRE(resp->fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS);
+    SSF_REQUIRE(fields != NULL);
+    SSF_REQUIRE(fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS);
     SSF_REQUIRE(nameStr != NULL);
     SSF_REQUIRE(indexInOut != NULL);
     SSF_REQUIRE(valueOut != NULL);
     SSF_REQUIRE(valueLenOut != NULL);
 
-    for (i = *indexInOut; i < resp->fieldCount; i++)
+    for (i = *indexInOut; i < fieldCount; i++)
     {
         /* Field has the wanted name? */
-        if (_SSFHTTPHdrIsNamed(buf, resp, i, nameStr))
+        if (_SSFHTTPHdrIsNamed(buf, fields, i, nameStr))
         {
             /* Yes, return its value and resume point */
-            *valueOut = &buf[resp->fields[i].valueOff];
-            *valueLenOut = resp->fields[i].valueLen;
+            *valueOut = &buf[fields[i].valueOff];
+            *valueLenOut = fields[i].valueLen;
             *indexInOut = (uint16_t)(i + 1u);
             return true;
         }
@@ -628,38 +825,39 @@ bool SSFHTTPHdrFindField(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp, S
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the number of fields named nameStr.                                                   */
 /* --------------------------------------------------------------------------------------------- */
-uint16_t SSFHTTPHdrFieldCount(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
-                              SSFCStrIn_t nameStr)
+static uint16_t _SSFHTTPHdrCount(const uint8_t *buf, const SSFHTTPHdrFieldRef_t *fields,
+                                 uint16_t fieldCount, SSFCStrIn_t nameStr)
 {
     uint16_t i;
     uint16_t n = 0;
 
     SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(resp != NULL);
-    SSF_REQUIRE(resp->fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS);
+    SSF_REQUIRE(fields != NULL);
+    SSF_REQUIRE(fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS);
     SSF_REQUIRE(nameStr != NULL);
 
-    for (i = 0; i < resp->fieldCount; i++) { if (_SSFHTTPHdrIsNamed(buf, resp, i, nameStr)) n++; }
+    for (i = 0; i < fieldCount; i++) { if (_SSFHTTPHdrIsNamed(buf, fields, i, nameStr)) n++; }
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if exactly one field is named nameStr and its value equals valueStr.             */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPHdrFieldIsOnly(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
-                           SSFCStrIn_t nameStr, SSFCStrIn_t valueStr, bool isCaseInsensitive)
+static bool _SSFHTTPHdrIsOnly(const uint8_t *buf, const SSFHTTPHdrFieldRef_t *fields,
+                              uint16_t fieldCount, SSFCStrIn_t nameStr, SSFCStrIn_t valueStr,
+                              bool isCaseInsensitive)
 {
     uint16_t idx = 0;
     const uint8_t *v;
     size_t vLen;
 
     SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(resp != NULL);
+    SSF_REQUIRE(fields != NULL);
     SSF_REQUIRE(nameStr != NULL);
     SSF_REQUIRE(valueStr != NULL);
 
-    if (SSFHTTPHdrFieldCount(buf, resp, nameStr) != 1u) return false;
-    if (SSFHTTPHdrFindField(buf, resp, nameStr, &idx, &v, &vLen) == false) return false;
+    if (_SSFHTTPHdrCount(buf, fields, fieldCount, nameStr) != 1u) return false;
+    if (_SSFHTTPHdrFind(buf, fields, fieldCount, nameStr, &idx, &v, &vLen) == false) return false;
     return _SSFHTTPHdrEquals(v, vLen, valueStr, isCaseInsensitive);
 }
 
@@ -713,20 +911,20 @@ static bool _SSFHTTPHdrNextElement(const uint8_t *v, size_t vLen, size_t *posInO
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if a list element of any field named nameStr equals tokenStr case-insensitively. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPHdrFieldHasToken(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
-                             SSFCStrIn_t nameStr, SSFCStrIn_t tokenStr)
+static bool _SSFHTTPHdrHasToken(const uint8_t *buf, const SSFHTTPHdrFieldRef_t *fields,
+                                uint16_t fieldCount, SSFCStrIn_t nameStr, SSFCStrIn_t tokenStr)
 {
     uint16_t idx = 0;
     const uint8_t *v;
     size_t vLen;
 
     SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(resp != NULL);
+    SSF_REQUIRE(fields != NULL);
     SSF_REQUIRE(nameStr != NULL);
     SSF_REQUIRE(tokenStr != NULL);
 
     if (tokenStr[0] == 0) return false;
-    while (SSFHTTPHdrFindField(buf, resp, nameStr, &idx, &v, &vLen))
+    while (_SSFHTTPHdrFind(buf, fields, fieldCount, nameStr, &idx, &v, &vLen))
     {
         size_t pos = 0;
         size_t start;
@@ -775,10 +973,10 @@ static bool _SSFHTTPHdrCLValue(const uint8_t *s, size_t sLen, uint64_t *valueOut
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns NONE, VALID with *lenOut set, or INVALID for the Content-Length fields of resp.       */
+/* Returns NONE, VALID with *lenOut set, or INVALID for the Content-Length fields.               */
 /* --------------------------------------------------------------------------------------------- */
-SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
-                                       uint64_t *lenOut)
+static SSFHTTPHdrCL_t _SSFHTTPHdrCL(const uint8_t *buf, const SSFHTTPHdrFieldRef_t *fields,
+                                    uint16_t fieldCount, uint64_t *lenOut)
 {
     uint16_t idx = 0;
     const uint8_t *v;
@@ -787,14 +985,14 @@ SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrRespo
     bool isSeen = false;
 
     SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(resp != NULL);
-    SSF_REQUIRE(resp->fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS);
+    SSF_REQUIRE(fields != NULL);
+    SSF_REQUIRE(fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS);
     SSF_REQUIRE(lenOut != NULL);
 
     *lenOut = 0;
 
     /* All Content-Length fields, in order, are read as one list */
-    while (SSFHTTPHdrFindField(buf, resp, "content-length", &idx, &v, &vLen))
+    while (_SSFHTTPHdrFind(buf, fields, fieldCount, "content-length", &idx, &v, &vLen))
     {
         size_t pos = 0;
         size_t start;
@@ -852,9 +1050,10 @@ static bool _SSFHTTPHdrCoding(const uint8_t *e, size_t eLen, size_t *tokenLenOut
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns NONE, CHUNKED, OTHER or INVALID for the Transfer-Encoding fields of resp.             */
+/* Returns NONE, CHUNKED, OTHER or INVALID for the Transfer-Encoding fields.                     */
 /* --------------------------------------------------------------------------------------------- */
-SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp)
+static SSFHTTPHdrTE_t _SSFHTTPHdrTE(const uint8_t *buf, const SSFHTTPHdrFieldRef_t *fields,
+                                    uint16_t fieldCount)
 {
     uint16_t idx = 0;
     const uint8_t *v;
@@ -865,11 +1064,11 @@ SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrRe
     bool isLastChunked = false;
 
     SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(resp != NULL);
-    SSF_REQUIRE(resp->fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS);
+    SSF_REQUIRE(fields != NULL);
+    SSF_REQUIRE(fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS);
 
     /* All Transfer-Encoding fields, in order, are one list of codings (RFC 9112 6.1) */
-    while (SSFHTTPHdrFindField(buf, resp, "transfer-encoding", &idx, &v, &vLen))
+    while (_SSFHTTPHdrFind(buf, fields, fieldCount, "transfer-encoding", &idx, &v, &vLen))
     {
         size_t pos = 0;
         size_t start;
@@ -910,6 +1109,140 @@ SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrRe
 
     /* No, other codings last: a response is then delimited by close (RFC 9112 6.3) */
     return SSF_HTTP_HDR_TE_OTHER;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the next field named nameStr in a response head, else false.                */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPHdrFindField(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp, SSFCStrIn_t nameStr,
+                         uint16_t *indexInOut, const uint8_t **valueOut, size_t *valueLenOut)
+{
+    SSF_REQUIRE(resp != NULL);
+
+    return _SSFHTTPHdrFind(buf, resp->fields, resp->fieldCount, nameStr, indexInOut, valueOut,
+                           valueLenOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the number of fields named nameStr in a response head.                                */
+/* --------------------------------------------------------------------------------------------- */
+uint16_t SSFHTTPHdrFieldCount(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
+                              SSFCStrIn_t nameStr)
+{
+    SSF_REQUIRE(resp != NULL);
+
+    return _SSFHTTPHdrCount(buf, resp->fields, resp->fieldCount, nameStr);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if one field of a response head is named nameStr and its value is valueStr.      */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPHdrFieldIsOnly(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
+                           SSFCStrIn_t nameStr, SSFCStrIn_t valueStr, bool isCaseInsensitive)
+{
+    SSF_REQUIRE(resp != NULL);
+
+    return _SSFHTTPHdrIsOnly(buf, resp->fields, resp->fieldCount, nameStr, valueStr,
+                             isCaseInsensitive);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a list element of a response field named nameStr equals tokenStr.             */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPHdrFieldHasToken(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
+                             SSFCStrIn_t nameStr, SSFCStrIn_t tokenStr)
+{
+    SSF_REQUIRE(resp != NULL);
+
+    return _SSFHTTPHdrHasToken(buf, resp->fields, resp->fieldCount, nameStr, tokenStr);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns NONE, VALID with *lenOut set, or INVALID for a response head's Content-Length.        */
+/* --------------------------------------------------------------------------------------------- */
+SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
+                                       uint64_t *lenOut)
+{
+    SSF_REQUIRE(resp != NULL);
+
+    return _SSFHTTPHdrCL(buf, resp->fields, resp->fieldCount, lenOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns NONE, CHUNKED, OTHER or INVALID for a response head's Transfer-Encoding.              */
+/* --------------------------------------------------------------------------------------------- */
+SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp)
+{
+    SSF_REQUIRE(resp != NULL);
+
+    return _SSFHTTPHdrTE(buf, resp->fields, resp->fieldCount);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the next field named nameStr in a request head, else false.                 */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPHdrReqFindField(const uint8_t *buf, const SSFHTTPHdrRequest_t *req, SSFCStrIn_t nameStr,
+                            uint16_t *indexInOut, const uint8_t **valueOut, size_t *valueLenOut)
+{
+    SSF_REQUIRE(req != NULL);
+
+    return _SSFHTTPHdrFind(buf, req->fields, req->fieldCount, nameStr, indexInOut, valueOut,
+                           valueLenOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the number of fields named nameStr in a request head.                                 */
+/* --------------------------------------------------------------------------------------------- */
+uint16_t SSFHTTPHdrReqFieldCount(const uint8_t *buf, const SSFHTTPHdrRequest_t *req,
+                                 SSFCStrIn_t nameStr)
+{
+    SSF_REQUIRE(req != NULL);
+
+    return _SSFHTTPHdrCount(buf, req->fields, req->fieldCount, nameStr);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if one field of a request head is named nameStr and its value is valueStr.       */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPHdrReqFieldIsOnly(const uint8_t *buf, const SSFHTTPHdrRequest_t *req,
+                              SSFCStrIn_t nameStr, SSFCStrIn_t valueStr, bool isCaseInsensitive)
+{
+    SSF_REQUIRE(req != NULL);
+
+    return _SSFHTTPHdrIsOnly(buf, req->fields, req->fieldCount, nameStr, valueStr,
+                             isCaseInsensitive);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a list element of a request field named nameStr equals tokenStr.              */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPHdrReqFieldHasToken(const uint8_t *buf, const SSFHTTPHdrRequest_t *req,
+                                SSFCStrIn_t nameStr, SSFCStrIn_t tokenStr)
+{
+    SSF_REQUIRE(req != NULL);
+
+    return _SSFHTTPHdrHasToken(buf, req->fields, req->fieldCount, nameStr, tokenStr);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns NONE, VALID with *lenOut set, or INVALID for a request head's Content-Length.         */
+/* --------------------------------------------------------------------------------------------- */
+SSFHTTPHdrCL_t SSFHTTPHdrReqContentLength(const uint8_t *buf, const SSFHTTPHdrRequest_t *req,
+                                          uint64_t *lenOut)
+{
+    SSF_REQUIRE(req != NULL);
+
+    return _SSFHTTPHdrCL(buf, req->fields, req->fieldCount, lenOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns NONE, CHUNKED, OTHER or INVALID for a request head's Transfer-Encoding.               */
+/* --------------------------------------------------------------------------------------------- */
+SSFHTTPHdrTE_t SSFHTTPHdrReqTransferEncoding(const uint8_t *buf, const SSFHTTPHdrRequest_t *req)
+{
+    SSF_REQUIRE(req != NULL);
+
+    return _SSFHTTPHdrTE(buf, req->fields, req->fieldCount);
 }
 
 /* --------------------------------------------------------------------------------------------- */

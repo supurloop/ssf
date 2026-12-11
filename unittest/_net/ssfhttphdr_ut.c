@@ -2044,6 +2044,264 @@ static void _SSFHTTPHdrUTListShapes(void)
     SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "d", "\"a\\"));
 }
 
+static SSFHTTPHdrRequest_t _utReq;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Parses request textStr, returning the result.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPHdrParse_t _SSFHTTPHdrUTReq(const char *textStr)
+{
+    SSF_REQUIRE(textStr != NULL);
+
+    return SSFHTTPHdrParseRequest((const uint8_t *)textStr, strlen(textStr), &_utReq);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if textStr parses MALFORMED with error err.                                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrUTReqBad(const char *textStr, SSFHTTPHdrReqError_t err)
+{
+    SSF_REQUIRE(textStr != NULL);
+
+    return ((_SSFHTTPHdrUTReq(textStr) == SSF_HTTP_HDR_MALFORMED) && (_utReq.error == err));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if buf[off..off+len) equals textStr.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrUTSpanIs(const char *buf, uint16_t off, uint16_t len, const char *textStr)
+{
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(textStr != NULL);
+
+    return ((len == strlen(textStr)) && (memcmp(&buf[off], textStr, len) == 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests the request head parser.                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTParseRequest(void)
+{
+    static const char get[] = "GET /a/b?c=1 HTTP/1.1\r\nHost: x.example\r\n\r\n";
+    static const char lead[] = "\r\n\r\nPOST * HTTP/1.0\r\n\r\n";
+    size_t i;
+    size_t n;
+
+    /* A complete head */
+    SSF_ASSERT(_SSFHTTPHdrUTReq(get) == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(_utReq.error == SSF_HTTP_HDR_REQ_ERR_NONE);
+    SSF_ASSERT(_utReq.headLen == (sizeof(get) - 1u));
+    SSF_ASSERT(_utReq.lineOff == 0);
+    SSF_ASSERT(_utReq.lineLen == 21u);
+    SSF_ASSERT(_SSFHTTPHdrUTSpanIs(get, _utReq.methodOff, _utReq.methodLen, "GET"));
+    SSF_ASSERT(_SSFHTTPHdrUTSpanIs(get, _utReq.targetOff, _utReq.targetLen, "/a/b?c=1"));
+    SSF_ASSERT((_utReq.versionMajor == 1u) && (_utReq.versionMinor == 1u));
+    SSF_ASSERT(_utReq.fieldCount == 1u);
+    SSF_ASSERT(_SSFHTTPHdrUTSpanIs(get, _utReq.fields[0].nameOff, _utReq.fields[0].nameLen,
+                                   "Host"));
+    SSF_ASSERT(_SSFHTTPHdrUTSpanIs(get, _utReq.fields[0].valueOff, _utReq.fields[0].valueLen,
+                                   "x.example"));
+
+    /* Bytes after the head (a body or the next request) are not part of it */
+    {
+        char more[sizeof(get) + 8u];
+
+        memcpy(more, get, sizeof(get) - 1u);
+        memcpy(&more[sizeof(get) - 1u], "GET / HT", 9u);
+        SSF_ASSERT(_SSFHTTPHdrUTReq(more) == SSF_HTTP_HDR_COMPLETE);
+        SSF_ASSERT(_utReq.headLen == (sizeof(get) - 1u));
+    }
+
+    /* Every proper prefix is INCOMPLETE; lineLen is set once the request line has ended */
+    for (n = 0; n < (sizeof(get) - 1u); n++)
+    {
+        SSF_ASSERT(SSFHTTPHdrParseRequest((const uint8_t *)get, n, &_utReq) ==
+                   SSF_HTTP_HDR_INCOMPLETE);
+        SSF_ASSERT(_utReq.lineLen == ((n >= 23u) ? 21u : 0u));
+    }
+
+    /* Empty lines before the request line are skipped (RFC 9112 2.2) */
+    SSF_ASSERT(_SSFHTTPHdrUTReq(lead) == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(_utReq.lineOff == 4u);
+    SSF_ASSERT(_SSFHTTPHdrUTSpanIs(lead, _utReq.methodOff, _utReq.methodLen, "POST"));
+    SSF_ASSERT(_SSFHTTPHdrUTSpanIs(lead, _utReq.targetOff, _utReq.targetLen, "*"));
+    SSF_ASSERT((_utReq.versionMajor == 1u) && (_utReq.versionMinor == 0u));
+    SSF_ASSERT(_utReq.fieldCount == 0);
+    SSF_ASSERT(_utReq.headLen == (sizeof(lead) - 1u));
+    SSF_ASSERT(_SSFHTTPHdrUTReq("\r\n") == SSF_HTTP_HDR_INCOMPLETE);
+    SSF_ASSERT(_SSFHTTPHdrUTReq("") == SSF_HTTP_HDR_INCOMPLETE);
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("\nGET / HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("\r\rGET / HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+
+    /* Target forms (RFC 9112 3.2) and characters browsers leave unescaped in a query */
+    SSF_ASSERT(_SSFHTTPHdrUTReq("GET http://h.example:8080/p?q HTTP/1.1\r\n\r\n") ==
+               SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(_SSFHTTPHdrUTReq("CONNECT h.example:443 HTTP/1.1\r\n\r\n") ==
+               SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(_SSFHTTPHdrUTReq("GET /p?a={1}|^`\"<>\\ HTTP/1.1\r\n\r\n") ==
+               SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(_SSFHTTPHdrUTReq("get / HTTP/1.1\r\n\r\n") == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(_SSFHTTPHdrUTReq("M-SEARCH * HTTP/1.1\r\n\r\n") == SSF_HTTP_HDR_COMPLETE);
+
+    /* A syntactically valid version other than 1.x is left to the caller (505) */
+    SSF_ASSERT(_SSFHTTPHdrUTReq("GET / HTTP/2.0\r\n\r\n") == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT((_utReq.versionMajor == 2u) && (_utReq.versionMinor == 0u));
+
+    /* Malformed request lines (RFC 9112 3) */
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad(" GET / HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET  / HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET /  HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.1 \r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET /\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET\t/ HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("G@T / HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / http/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.10\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/a.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1,1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.1\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.1\rx\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.1\r\n\r\r", SSF_HTTP_HDR_REQ_ERR_FIELD));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET /\x7f HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET /\x80 HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET /\x01 HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET /\r HTTP/1.1\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_LINE));
+
+    /* Every byte other than a tchar or SP ends the method as malformed */
+    for (i = 1; i < 256u; i++)
+    {
+        char text[] = "G?T / HTTP/1.1\r\n\r\n";
+
+        text[1] = (char)i;
+        /* Is the byte a tchar? */
+        if (_SSFHTTPHdrUTIsTChar((uint32_t)i))
+        {
+            /* Yes, a longer method */
+            SSF_ASSERT(_SSFHTTPHdrUTReq(text) == SSF_HTTP_HDR_COMPLETE);
+        }
+        /* No, malformed; SP makes a method "G", a target "T", then no version */
+        else SSF_ASSERT(_SSFHTTPHdrUTReqBad(text, SSF_HTTP_HDR_REQ_ERR_LINE));
+    }
+
+    /* Malformed field lines (RFC 9112 2.2, 5.1, 5.2) */
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.1\r\nHost : x\r\n\r\n",
+                                   SSF_HTTP_HDR_REQ_ERR_FIELD));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.1\r\n Host: x\r\n\r\n",
+                                   SSF_HTTP_HDR_REQ_ERR_FIELD));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.1\r\nA: b\r\n c\r\n\r\n",
+                                   SSF_HTTP_HDR_REQ_ERR_FIELD));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.1\r\nA: b\n\r\n", SSF_HTTP_HDR_REQ_ERR_FIELD));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.1\r\nA: b\x7f\r\n\r\n",
+                                   SSF_HTTP_HDR_REQ_ERR_FIELD));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.1\r\n: b\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_FIELD));
+    SSF_ASSERT(_SSFHTTPHdrUTReqBad("GET / HTTP/1.1\r\nA\r\n\r\n", SSF_HTTP_HDR_REQ_ERR_FIELD));
+
+    /* Field values: OWS trimmed, empty allowed */
+    if (SSF_HTTPHDR_UT_HAS_FIELDS)
+    {
+        SSF_ASSERT(_SSFHTTPHdrUTReq("GET / HTTP/1.1\r\nA:\t b c \t\r\nB:\r\n\r\n") ==
+                   SSF_HTTP_HDR_COMPLETE);
+        SSF_ASSERT((_utReq.fieldCount == 2u) && (_utReq.fields[0].valueLen == 3u) &&
+                   (_utReq.fields[1].valueLen == 0));
+    }
+
+    /* Field cap: exactly the cap is accepted, one more is TOO_MANY_FIELDS (431) */
+    {
+        static char many[64u + ((SSF_HTTP_CONFIG_MAX_FIELDS + 1u) * 6u)];
+        size_t pos;
+        uint32_t f;
+
+        for (f = 0; f <= SSF_HTTP_CONFIG_MAX_FIELDS; f++)
+        {
+            pos = (size_t)snprintf(many, sizeof(many), "GET / HTTP/1.1\r\n");
+            for (i = 0; i < f; i++) { memcpy(&many[pos], "A: b\r\n", 6u); pos += 6u; }
+            memcpy(&many[pos], "\r\n", 3u);
+            SSF_ASSERT(_SSFHTTPHdrUTReq(many) == SSF_HTTP_HDR_COMPLETE);
+            SSF_ASSERT(_utReq.fieldCount == f);
+        }
+        pos = (size_t)snprintf(many, sizeof(many), "GET / HTTP/1.1\r\n");
+        for (i = 0; i <= SSF_HTTP_CONFIG_MAX_FIELDS; i++)
+        { memcpy(&many[pos], "A: b\r\n", 6u); pos += 6u; }
+        memcpy(&many[pos], "\r\n", 3u);
+        SSF_ASSERT(_SSFHTTPHdrUTReqBad(many, SSF_HTTP_HDR_REQ_ERR_TOO_MANY_FIELDS));
+    }
+
+    /* Head size: past SSF_HTTP_HDR_MAX_HEAD_SIZE is TOO_LARGE; lineLen tells 414 from 431 */
+    memset(_utBig, 'a', sizeof(_utBig));
+    memcpy(_utBig, "GET /", 5u);
+    SSF_ASSERT(SSFHTTPHdrParseRequest(_utBig, SSF_HTTP_HDR_MAX_HEAD_SIZE, &_utReq) ==
+               SSF_HTTP_HDR_INCOMPLETE);
+    SSF_ASSERT(_utReq.lineLen == 0);
+    SSF_ASSERT(SSFHTTPHdrParseRequest(_utBig, sizeof(_utBig), &_utReq) ==
+               SSF_HTTP_HDR_MALFORMED);
+    SSF_ASSERT(_utReq.error == SSF_HTTP_HDR_REQ_ERR_TOO_LARGE);
+    SSF_ASSERT(_utReq.lineLen == 0);
+    memcpy(_utBig, "GET / HTTP/1.1\r\nA: ", 19u);
+    SSF_ASSERT(SSFHTTPHdrParseRequest(_utBig, sizeof(_utBig), &_utReq) ==
+               SSF_HTTP_HDR_MALFORMED);
+    SSF_ASSERT(_utReq.error == SSF_HTTP_HDR_REQ_ERR_TOO_LARGE);
+    SSF_ASSERT(_utReq.lineLen == 14u);
+
+    /* DBC */
+    SSF_ASSERT_TEST(SSFHTTPHdrParseRequest(NULL, 1, &_utReq));
+    SSF_ASSERT_TEST(SSFHTTPHdrParseRequest((const uint8_t *)get, sizeof(get), NULL));
+    SSF_ASSERT(SSFHTTPHdrParseRequest(NULL, 0, &_utReq) == SSF_HTTP_HDR_INCOMPLETE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests the field accessors on a parsed request head.                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTRequestFields(void)
+{
+    static const char head[] = "POST /u HTTP/1.1\r\nHost: a\r\nHost: b\r\n"
+                               "Connection: keep-alive, Upgrade\r\nContent-Length: 42, 42\r\n"
+                               "Expect: 100-continue\r\n\r\n";
+    static const char te[] = "POST /u HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n";
+    static const char cl[] = "POST /u HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n";
+    const uint8_t *b = (const uint8_t *)head;
+    uint16_t idx = 0;
+    const uint8_t *v;
+    size_t vLen;
+    uint64_t len;
+
+    SSF_ASSERT(_SSFHTTPHdrUTReq(head) == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(SSFHTTPHdrReqFieldCount(b, &_utReq, "host") == 2u);
+    SSF_ASSERT(SSFHTTPHdrReqFieldCount(b, &_utReq, "x") == 0);
+    SSF_ASSERT(SSFHTTPHdrReqFindField(b, &_utReq, "HOST", &idx, &v, &vLen));
+    SSF_ASSERT((vLen == 1u) && (v[0] == 'a'));
+    SSF_ASSERT(SSFHTTPHdrReqFindField(b, &_utReq, "host", &idx, &v, &vLen));
+    SSF_ASSERT((vLen == 1u) && (v[0] == 'b'));
+    SSF_ASSERT(SSFHTTPHdrReqFindField(b, &_utReq, "host", &idx, &v, &vLen) == false);
+    SSF_ASSERT(SSFHTTPHdrReqFieldIsOnly(b, &_utReq, "host", "a", true) == false);
+    SSF_ASSERT(SSFHTTPHdrReqFieldIsOnly(b, &_utReq, "expect", "100-Continue", true));
+    SSF_ASSERT(SSFHTTPHdrReqFieldIsOnly(b, &_utReq, "expect", "100-Continue", false) == false);
+    SSF_ASSERT(SSFHTTPHdrReqFieldHasToken(b, &_utReq, "connection", "upgrade"));
+    SSF_ASSERT(SSFHTTPHdrReqFieldHasToken(b, &_utReq, "connection", "close") == false);
+    SSF_ASSERT(SSFHTTPHdrReqContentLength(b, &_utReq, &len) == SSF_HTTP_HDR_CL_VALID);
+    SSF_ASSERT(len == 42u);
+    SSF_ASSERT(SSFHTTPHdrReqTransferEncoding(b, &_utReq) == SSF_HTTP_HDR_TE_NONE);
+
+    SSF_ASSERT(_SSFHTTPHdrUTReq(te) == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(SSFHTTPHdrReqTransferEncoding((const uint8_t *)te, &_utReq) ==
+               SSF_HTTP_HDR_TE_CHUNKED);
+    SSF_ASSERT(SSFHTTPHdrReqContentLength((const uint8_t *)te, &_utReq, &len) ==
+               SSF_HTTP_HDR_CL_NONE);
+    SSF_ASSERT(_SSFHTTPHdrUTReq(cl) == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(SSFHTTPHdrReqContentLength((const uint8_t *)cl, &_utReq, &len) ==
+               SSF_HTTP_HDR_CL_INVALID);
+
+    /* DBC */
+    idx = 0;
+    SSF_ASSERT_TEST(SSFHTTPHdrReqFindField(NULL, &_utReq, "a", &idx, &v, &vLen));
+    SSF_ASSERT_TEST(SSFHTTPHdrReqFindField(b, NULL, "a", &idx, &v, &vLen));
+    SSF_ASSERT_TEST(SSFHTTPHdrReqFieldCount(b, &_utReq, NULL));
+    SSF_ASSERT_TEST(SSFHTTPHdrReqContentLength(b, &_utReq, NULL));
+    SSF_ASSERT_TEST(SSFHTTPHdrReqTransferEncoding(b, NULL));
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssfhttphdr external interface.                                          */
 /* --------------------------------------------------------------------------------------------- */
@@ -2060,7 +2318,9 @@ void SSFHTTPHdrUnitTest(void)
         _SSFHTTPHdrUTTransferEncoding();
         _SSFHTTPHdrUTTransferEncodingEdges();
         _SSFHTTPHdrUTListShapes();
+        _SSFHTTPHdrUTRequestFields();
     }
+    _SSFHTTPHdrUTParseRequest();
     _SSFHTTPHdrUTChunked();
     _SSFHTTPHdrUTChunkEncode();
 }

@@ -7,7 +7,7 @@ Network protocol clients and servers, and the byte stream transport and listener
 | Module | Description | Source Files | Documentation |
 |--------|-------------|--------------|---------------|
 | ssfawsprov | AWS IoT Core Fleet Provisioning over MQTT (CreateCertificateFromCsr, RegisterThing); not yet validated against a live AWS account | ssfawsprov.c, ssfawsprov.h | [ssfawsprov.md](../docs/_net/ssfawsprov.md) |
-| ssfhttphdr | HTTP/1.1 request head builder, strict response head parser (RFC 9112) and body framing checks (Transfer-Encoding, Content-Length) and a streaming chunked decoder and encoder; shared by HTTP users | ssfhttphdr.c, ssfhttphdr.h | [ssfhttphdr.md](../docs/_net/ssfhttphdr.md) |
+| ssfhttphdr | HTTP/1.1 request head builder, strict request and response head parsers (RFC 9112) and body framing checks (Transfer-Encoding, Content-Length) and a streaming chunked decoder and encoder; shared by HTTP users | ssfhttphdr.c, ssfhttphdr.h | [ssfhttphdr.md](../docs/_net/ssfhttphdr.md) |
 | ssfhttpc | HTTP/1.1 client: several connections, plaintext, TLS or mutual TLS; keep-alive and retry, streamed uploads and downloads with back-pressure, cancel, Basic auth and body-to-buffer helpers | ssfhttpc.c, ssfhttpc.h | [ssfhttpc.md](../docs/_net/ssfhttpc.md) |
 | ssfmqttc | MQTT 3.1.1 client, QoS 0 and 1, single connection | ssfmqttc.c, ssfmqttc.h | [ssfmqttc.md](../docs/_net/ssfmqttc.md) |
 | ssfsntpc | SNTPv4 client (RFC 5905 section 14) over a UDP transport: up to 3 servers by IPv4 address or DNS name; sticky failover, retry backoff, Kiss-o'-Death; tested against chronyd and public servers | ssfsntpc.c, ssfsntpc.h | [ssfsntpc.md](../docs/_net/ssfsntpc.md) |

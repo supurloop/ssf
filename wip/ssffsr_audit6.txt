@@ -76,6 +76,7 @@ R01. A rollback makes the next Append reuse a removed record's keystream   HIGH 
                  erases two sectors (the open and the erase-ahead).
              (c) Doc only: correct the claim; keystream repeats after a rollback of the head;
                  anti-rollback (monotonic counter, secure element) is the app's job.
+    Decided: LD01 (a), 2026-12-11: per-record nonce (plan L00).
 
 ===============================================================================
 INFO

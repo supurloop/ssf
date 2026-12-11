@@ -23,7 +23,7 @@ Decisions
            rest of a sector (frequent reboots shorten the ring's history) and costs two
            erases; the guarantee rests on every path that could reopen a head.
        (c) Doc only. Pros: no code. Cons: the leak stays.
-       Open.
+       Decided: (a), 2026-12-11.
 
 Steps
 -----

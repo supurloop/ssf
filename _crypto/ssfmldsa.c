@@ -244,6 +244,20 @@ static int32_t _SSFMLDSAReduce32(int32_t a)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns all ones if x is negative, else 0. x and the mask are hidden from the optimizer:      */
+/* otherwise clang for Cortex-M0/M0+/M23 folds (c - r) >> 31 into a compare and a branch on r.   */
+/* --------------------------------------------------------------------------------------------- */
+static int32_t _SSFMLDSASignMask(int32_t x)
+{
+    int32_t m;
+
+    SSF_CT_VALUE_BARRIER(x);
+    m = x >> 31;
+    SSF_CT_VALUE_BARRIER(m);
+    return m;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns a mod q in [0, q), for any a.                                                         */
 /* --------------------------------------------------------------------------------------------- */
 static int32_t _SSFMLDSAFreeze(int32_t a)
@@ -251,8 +265,8 @@ static int32_t _SSFMLDSAFreeze(int32_t a)
     int32_t r = _SSFMLDSAReduce32(a);
 
     /* r is in (-q, 2q): add q where negative, then take q off where not below q */
-    r += SSF_MLDSA_QI & (r >> 31);
-    r -= SSF_MLDSA_QI & ~((r - SSF_MLDSA_QI) >> 31);
+    r += SSF_MLDSA_QI & _SSFMLDSASignMask(r);
+    r -= SSF_MLDSA_QI & ~_SSFMLDSASignMask(r - SSF_MLDSA_QI);
     return r;
 }
 
@@ -262,7 +276,7 @@ static int32_t _SSFMLDSAFreeze(int32_t a)
 /* --------------------------------------------------------------------------------------------- */
 static int32_t _SSFMLDSACentre(int32_t r)
 {
-    return r - (SSF_MLDSA_QI & ((SSF_MLDSA_HALF_Q - r) >> 31));
+    return r - (SSF_MLDSA_QI & _SSFMLDSASignMask(SSF_MLDSA_HALF_Q - r));
 }
 
 #endif /* SSF_MLDSA_SIGN_PARTS */
@@ -367,13 +381,13 @@ static int32_t _SSFMLDSADecompose(int32_t r, int32_t gamma2, int32_t *r0Out)
     r0 = r - (r1 * alpha);
 
     /* r0 = r mod+- alpha: above gamma2, move alpha from r0 into r1 */
-    m = (gamma2 - r0) >> 31;
+    m = _SSFMLDSASignMask(gamma2 - r0);
     r0 -= alpha & m;
     r1 -= m;
 
     /* r - r0 = q - 1 is the wrap-around case: r1 = 0 and r0 one lower */
     d = (r - r0) ^ (SSF_MLDSA_QI - 1);
-    m = ~((d | -d) >> 31);
+    m = ~_SSFMLDSASignMask(d | -d);
     r1 &= ~m;
     r0 += m;
 
@@ -411,9 +425,9 @@ static uint32_t _SSFMLDSAMakeHint(int32_t z, int32_t r, int32_t gamma2)
     int32_t v = r + z;
     int32_t d;
 
-    v -= SSF_MLDSA_QI & ~((v - SSF_MLDSA_QI) >> 31);
+    v -= SSF_MLDSA_QI & ~_SSFMLDSASignMask(v - SSF_MLDSA_QI);
     d = _SSFMLDSAHighBits(r, gamma2) ^ _SSFMLDSAHighBits(v, gamma2);
-    return ((uint32_t)(d | -d)) >> 31;
+    return (uint32_t)(-_SSFMLDSASignMask(d | -d));
 }
 
 #endif /* SSF_MLDSA_SIGN_PARTS */
@@ -702,7 +716,7 @@ static bool _SSFMLDSANormExceeds(const int32_t w[SSF_MLDSA_N], int32_t bound)
 
     for (n = 0; n < SSF_MLDSA_N; n++)
     {
-        int32_t m = w[n] >> 31;
+        int32_t m = _SSFMLDSASignMask(w[n]);
         int32_t a = (w[n] ^ m) - m;             /* |w[n]| */
 
         bad |= (bound - 1 - a);                 /* Negative where a >= bound */
@@ -1445,16 +1459,21 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
                         /* are used (the attempt is then rejected if another one arrives), */
                         /* and is kept only where the hint is one                          */
                         const uint32_t last = (uint32_t)ps->omega - 1u;
-                        const uint32_t full = 0u - ((last - count) >> 31);
-                        const uint32_t pos = count ^ ((count ^ last) & full);
                         const uint8_t keep = (uint8_t)(0u - one);
+                        uint32_t full = 0u - ((last - count) >> 31);
+                        uint32_t pos;
+
+                        SSF_CT_VALUE_BARRIER(full);
+                        pos = count ^ ((count ^ last) & full);
 
                         h[pos] = (uint8_t)((h[pos] & (uint8_t)~keep) | ((uint8_t)n & keep));
                         count += one;
                     }
                     /* The count so far, held at omega when beyond it */
                     {
-                        const uint32_t over = 0u - (((uint32_t)ps->omega - count) >> 31);
+                        uint32_t over = 0u - (((uint32_t)ps->omega - count) >> 31);
+
+                        SSF_CT_VALUE_BARRIER(over);
                         h[(uint32_t)ps->omega + i] =
                             (uint8_t)(count ^ ((count ^ (uint32_t)ps->omega) & over));
                     }

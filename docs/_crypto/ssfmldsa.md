@@ -71,7 +71,8 @@ deterministic signing, and verification of pure ML-DSA with a context string, in
   below 2^-256, so in practice `false` means a bad key or no entropy. Allow for the tail in
   watchdogs and timeouts ([Cost](#cost)).
 - Constant time: no secret value is divided, used as a table index or branched on (checked in
-  the compiled code for Cortex-M0+, Cortex-M4 and x86-64). Timing shows only what the
+  the compiled code: gcc for Cortex-M0+, Cortex-M4 and x86-64; clang 23 for Cortex-M0+ at `-Os`
+  and `-O2`, and x86-64). Timing shows only what the
   algorithm makes public: the attempt count and which test rejected each, the bytes the
   samplers discarded, the challenge positions, and where a passing candidate's hints were
   stored. Verification handles only public data and is not constant time. This assumes a

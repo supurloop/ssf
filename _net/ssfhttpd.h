@@ -1,0 +1,140 @@
+/* --------------------------------------------------------------------------------------------- */
+/* Small System Framework                                                                        */
+/*                                                                                               */
+/* ssfhttpd.h                                                                                    */
+/* Provides a non-blocking HTTP/1.1 origin server for web services used by browser apps.         */
+/*                                                                                               */
+/* BSD-3-Clause License                                                                          */
+/* Copyright 2026 Supurloop Software LLC                                                         */
+/*                                                                                               */
+/* Redistribution and use in source and binary forms, with or without modification, are          */
+/* permitted provided that the following conditions are met:                                     */
+/*                                                                                               */
+/* 1. Redistributions of source code must retain the above copyright notice, this list of        */
+/* conditions and the following disclaimer.                                                      */
+/* 2. Redistributions in binary form must reproduce the above copyright notice, this list of     */
+/* conditions and the following disclaimer in the documentation and/or other materials provided  */
+/* with the distribution.                                                                        */
+/* 3. Neither the name of the copyright holder nor the names of its contributors may be used to  */
+/* endorse or promote products derived from this software without specific prior written         */
+/* permission.                                                                                   */
+/*                                                                                               */
+/* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS   */
+/* OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF               */
+/* MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE    */
+/* COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL      */
+/* EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE */
+/* GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED    */
+/* AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING     */
+/* NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED  */
+/* OF THE POSSIBILITY OF SUCH DAMAGE.                                                            */
+/* --------------------------------------------------------------------------------------------- */
+#ifndef SSF_HTTPD_H_INCLUDE
+#define SSF_HTTPD_H_INCLUDE
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#include <stdint.h>
+#include <stdbool.h>
+#include "ssfport.h"
+#include "ssfnet.h"
+#include "ssfhttphdr.h"
+
+/* --------------------------------------------------------------------------------------------- */
+/* Documentation                                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+/* See ssfhttpd.md for the connection model, routes, memory and option contracts. */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Defines and typedefs                                                                          */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct SSFHTTPDReq SSFHTTPDReq_t;
+
+/* How a route receives a request body */
+typedef enum
+{
+    SSF_HTTPD_BODY_MIN = -1,
+    SSF_HTTPD_BODY_NONE,                 /* A non-empty body is refused */
+    SSF_HTTPD_BODY_BUFFERED,             /* Collected whole before the handler runs */
+    SSF_HTTPD_BODY_STREAMED,             /* Offered to bodyInFn as it arrives */
+    SSF_HTTPD_BODY_MAX
+} SSFHTTPDBodyMode_t;
+
+/* Handles one request; must start a response before it returns. */
+typedef void (*SSFHTTPDHandlerFn_t)(void *ctx, SSFHTTPDReq_t *req);
+
+/* Accepts the request's credentials before any body is read; false answers 401. */
+typedef bool (*SSFHTTPDAuthFn_t)(void *ctx, SSFHTTPDReq_t *req);
+
+/* Body bytes of a STREAMED route; *takenOut 0..dataLen, the rest offered again. false aborts. */
+typedef bool (*SSFHTTPDBodyInFn_t)(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data,
+                                   size_t dataLen, size_t *takenOut, bool isEnd);
+
+/* One route; app owned, must outlive SSFHTTPDStop() */
+typedef struct
+{
+    SSFCStrIn_t methodOpt;               /* A method token; NULL => any method */
+    SSFCStrIn_t pattern;                 /* SSFMatchPath() pattern starting '/', e.g. "/led/:id" */
+    SSFHTTPDHandlerFn_t handler;
+    SSFHTTPDBodyMode_t bodyMode;
+    uint64_t maxBodyLen;                 /* 0 => the rx buffer room (BUFFERED) or no cap */
+    SSFHTTPDAuthFn_t authFnOpt;          /* NULL => no credential check */
+    SSFHTTPDBodyInFn_t bodyInFnOpt;      /* STREAMED only, then required */
+    void *ctxOpt;                        /* Passed to handler, authFnOpt and bodyInFnOpt */
+} SSFHTTPDRoute_t;
+
+/* Server options; copied by SSFHTTPDStart(), but what they point to is app owned */
+typedef struct
+{
+    SSFNetListener_t *listeners[SSF_HTTPD_CONFIG_MAX_LISTENERS];
+    SSFNetAddr_t locals[SSF_HTTPD_CONFIG_MAX_LISTENERS];    /* Where each listener listens */
+    uint8_t listenerCount;               /* 1..SSF_HTTPD_CONFIG_MAX_LISTENERS */
+    uint16_t backlog;                    /* Pending connections per listener; 0 => stack's */
+    SSFNetTransport_t *children[SSF_HTTPD_CONFIG_MAX_CONNS];  /* Idle, of the listeners' kind */
+    const SSFHTTPDRoute_t *routesOpt;    /* First match wins */
+    uint16_t routeCount;
+    SSFHTTPDHandlerFn_t fallbackFnOpt;   /* Unrouted requests; NULL => 404 or 405 */
+    void *fallbackCtxOpt;
+    SSFCStrIn_t serverNameOpt;           /* Server field value; NULL => none */
+    SSFPortTick_t headTimeout;           /* > 0. Connection accepted or idle -> head complete */
+    SSFPortTick_t bodyIdleTimeout;       /* > 0. Most time between request body bytes */
+    SSFPortTick_t sendIdleTimeout;       /* > 0. Most time the client takes no response bytes */
+    SSFPortTick_t keepAliveIdle;         /* Close an idle connection after this; 0 => no reuse */
+    uint16_t maxRequestsPerConn;         /* 0 => no limit */
+} SSFHTTPDOpts_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* External interface                                                                            */
+/* --------------------------------------------------------------------------------------------- */
+/* Initializes the server module. */
+void SSFHTTPDInit(void);
+
+/* Stops the server if it is running and deinitializes the module. */
+void SSFHTTPDDeInit(void);
+
+/* Starts listening on every listener; false, with none left listening, if one fails. */
+bool SSFHTTPDStart(const SSFHTTPDOpts_t *opts);
+
+/* Closes every connection and listener. */
+void SSFHTTPDStop(void);
+
+/* Returns true while the server is started. */
+bool SSFHTTPDIsRunning(void);
+
+/* Returns the address listener index is listening at, with the port chosen for port 0. */
+void SSFHTTPDGetLocal(uint8_t index, SSFNetAddr_t *localOut);
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit test                                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+#if SSF_CONFIG_HTTPD_UNIT_TEST == 1
+void SSFHTTPDUnitTest(void);
+#endif /* SSF_CONFIG_HTTPD_UNIT_TEST */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SSF_HTTPD_H_INCLUDE */

@@ -265,6 +265,8 @@
     <ClCompile Include="_net\ssfhttphdr_ut.c" />
     <ClCompile Include="..\_net\ssfhttpc.c" />
     <ClCompile Include="_net\ssfhttpc_ut.c" />
+    <ClCompile Include="..\_net\ssfhttpd.c" />
+    <ClCompile Include="_net\ssfhttpd_ut.c" />
     <ClCompile Include="..\_net\ssfmqttc.c" />
     <ClCompile Include="_net\ssfmqttc_ut.c" />
     <ClCompile Include="..\_net\ssfmqttpkt.c" />
@@ -440,6 +442,7 @@
     <ClInclude Include="_net\ssfawsprov_sim.h" />
     <ClInclude Include="..\_net\ssfhttphdr.h" />
     <ClInclude Include="..\_net\ssfhttpc.h" />
+    <ClInclude Include="..\_net\ssfhttpd.h" />
     <ClInclude Include="..\_net\ssfmqttc.h" />
     <ClInclude Include="..\_net\ssfmqttpkt.h" />
     <ClInclude Include="..\_net\ssfnet.h" />
@@ -479,6 +482,7 @@
     <ClInclude Include="..\_opt\ssfsntpc_opt.h" />
     <ClInclude Include="..\_opt\ssfhttp_opt.h" />
     <ClInclude Include="..\_opt\ssfhttpc_opt.h" />
+    <ClInclude Include="..\_opt\ssfhttpd_opt.h" />
     <ClInclude Include="..\_opt\ssftlsc_opt.h" />
     <ClInclude Include="..\_opt\ssfprng_opt.h" />
     <ClInclude Include="..\_opt\ssfrs_opt.h" />

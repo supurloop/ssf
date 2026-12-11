@@ -49,6 +49,7 @@
 #include "ssfsm.h"
 #include "ssfhttphdr.h"
 #include "ssfhttpc.h"
+#include "ssfhttpd.h"
 #include "ssfmqttpkt.h"
 #include "ssfmqttc.h"
 #include "ssfawsprov.h"
@@ -321,6 +322,9 @@ SSFUnitTest_t unitTests[] =
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
     { "ssfhttpc", "HTTP/1.1 Client", SSFHTTPCUnitTest },
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
+#if SSF_CONFIG_HTTPD_UNIT_TEST == 1
+    { "ssfhttpd", "HTTP/1.1 Server", SSFHTTPDUnitTest },
+#endif /* SSF_CONFIG_HTTPD_UNIT_TEST */
 #if SSF_CONFIG_MQTTC_UNIT_TEST == 1
     { "ssfmqttc", "MQTT 3.1.1 Client", SSFMQTTCUnitTest },
 #endif /* SSF_CONFIG_MQTTC_UNIT_TEST */

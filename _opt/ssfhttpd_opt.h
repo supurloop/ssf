@@ -1,0 +1,48 @@
+/* --------------------------------------------------------------------------------------------- */
+/* Small System Framework -- ssfhttpd configuration                                              */
+/* --------------------------------------------------------------------------------------------- */
+#ifndef SSF_HTTPD_OPT_H_INCLUDE
+#define SSF_HTTPD_OPT_H_INCLUDE
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Simultaneous client connections, 1..64; a browser opens up to 6 per origin, see ssfhttpd.md */
+#ifndef SSF_HTTPD_CONFIG_MAX_CONNS
+#define SSF_HTTPD_CONFIG_MAX_CONNS              (6u)
+#endif
+
+/* Listening ports, 1..8, sharing the routes and connections */
+#ifndef SSF_HTTPD_CONFIG_MAX_LISTENERS
+#define SSF_HTTPD_CONFIG_MAX_LISTENERS          (2u)
+#endif
+
+/* Receive buffer per connection: the largest request head plus a buffered body, 256..65535 */
+#ifndef SSF_HTTPD_CONFIG_RX_BUF_SIZE
+#define SSF_HTTPD_CONFIG_RX_BUF_SIZE            (2048u)
+#endif
+
+/* Send buffer per connection: a response head plus a copied body, 128..65535 */
+#ifndef SSF_HTTPD_CONFIG_TX_BUF_SIZE
+#define SSF_HTTPD_CONFIG_TX_BUF_SIZE            (1024u)
+#endif
+
+#if (SSF_HTTPD_CONFIG_MAX_CONNS < 1) || (SSF_HTTPD_CONFIG_MAX_CONNS > 64)
+#error SSF_HTTPD_CONFIG_MAX_CONNS must be 1..64.
+#endif
+#if (SSF_HTTPD_CONFIG_MAX_LISTENERS < 1) || (SSF_HTTPD_CONFIG_MAX_LISTENERS > 8)
+#error SSF_HTTPD_CONFIG_MAX_LISTENERS must be 1..8.
+#endif
+#if (SSF_HTTPD_CONFIG_RX_BUF_SIZE < 256) || (SSF_HTTPD_CONFIG_RX_BUF_SIZE > 65535)
+#error SSF_HTTPD_CONFIG_RX_BUF_SIZE must be 256..65535.
+#endif
+#if (SSF_HTTPD_CONFIG_TX_BUF_SIZE < 128) || (SSF_HTTPD_CONFIG_TX_BUF_SIZE > 65535)
+#error SSF_HTTPD_CONFIG_TX_BUF_SIZE must be 128..65535.
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SSF_HTTPD_OPT_H_INCLUDE */

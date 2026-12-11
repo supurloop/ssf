@@ -73,6 +73,7 @@ extern "C" {
 #include "ssfmpool_opt.h"
 #include "ssfhttp_opt.h"
 #include "ssfhttpc_opt.h"
+#include "ssfhttpd_opt.h"
 #include "ssfmqttc_opt.h"
 #include "ssfnetsock_opt.h"
 #include "ssfnetws_opt.h"

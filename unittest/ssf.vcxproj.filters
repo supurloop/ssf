@@ -165,6 +165,12 @@
     <ClCompile Include="_net\ssfhttpc_ut.c">
       <Filter>_net</Filter>
     </ClCompile>
+    <ClCompile Include="..\_net\ssfhttpd.c">
+      <Filter>_net</Filter>
+    </ClCompile>
+    <ClCompile Include="_net\ssfhttpd_ut.c">
+      <Filter>_net</Filter>
+    </ClCompile>
     <ClCompile Include="..\_net\ssfmqttc.c">
       <Filter>_net</Filter>
     </ClCompile>
@@ -637,6 +643,9 @@
     <ClInclude Include="..\_net\ssfhttpc.h">
       <Filter>_net</Filter>
     </ClInclude>
+    <ClInclude Include="..\_net\ssfhttpd.h">
+      <Filter>_net</Filter>
+    </ClInclude>
     <ClInclude Include="..\_net\ssfmqttc.h">
       <Filter>_net</Filter>
     </ClInclude>
@@ -746,6 +755,9 @@
       <Filter>_opt</Filter>
     </ClInclude>
     <ClInclude Include="..\_opt\ssfhttpc_opt.h">
+      <Filter>_opt</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_opt\ssfhttpd_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>
     <ClInclude Include="..\_opt\ssfnetsock_opt.h">

@@ -3127,6 +3127,89 @@ static void _SSFFSRUTHeaderNeverReads(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Formats with the helpers' key and a fresh salt and asserts the outcome.                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTFormatAs(SSFFSROutcome_t expect)
+{
+    SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_MAX;
+    uint8_t salt[SSF_FSR_SALT_SIZE];
+
+    memcpy(salt, _ssfFSRUTSalt, sizeof(salt));
+    salt[7] ^= 0x5au;                                   /* A fresh salt */
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
+                            (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                            (_ssfFSRUTKeyOpt == NULL) ? NULL : salt, &outcome) ==
+               (expect == SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(outcome == expect);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a flash that does not answer: every header read failing is DEVICE at Mount and     */
+/* Format, never NOT_FORMATTED, and Format erases nothing (ssffsr audit 5 R01, KD01 a), with the */
+/* helpers' key.                                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTNoAnswerOnce(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSSimCounters_t counters;
+    const size_t len = SSF_FSR_UT_LEN(40u);
+    uint16_t i;
+    uint8_t k;
+
+    /* Every read fails (the device is off): DEVICE; once it answers, every record is there */
+    _SSFFSRUTFreshVolume(&vol);
+    for (k = 0; k < 5u; k++) _SSFFSRUTAppendRec(&vol, len, true);
+    SSFFSRUnmount(&vol);
+    SSFFSSimCutNow(&_ssfFSRUTSim, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_DEVICE) == false);
+    _SSFFSRUTFormatAs(SSF_FSR_OUTCOME_DEVICE);
+    SSFFSSimPowerOn(&_ssfFSRUTSim);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    for (k = 0; k < 5u; k++) _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, len);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+    SSFFSRUnmount(&vol);
+
+    /* Every header never reads back, the rest of the device does: Format erases nothing */
+    for (i = 0; i < SSF_FSR_UT_SECTORS; i++)
+    { SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)i * SSF_FSR_SECTOR_SIZE)); }
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_DEVICE) == false);
+    SSFFSSimResetCounters(&_ssfFSRUTSim);
+    _SSFFSRUTFormatAs(SSF_FSR_OUTCOME_DEVICE);
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+    SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
+    _SSFFSRUTSimDeInit();
+
+    /* Only some headers never read back and the rest are erased: NOT_FORMATTED, and Format */
+    /* goes ahead (audit 3 R03: a fresh volume whose header was cut must not brick)         */
+    _SSFFSRUTFreshVolume(&vol);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)vol.head * SSF_FSR_SECTOR_SIZE));
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_NOT_FORMATTED) == false);
+    _SSFFSRUTFormatAs(SSF_FSR_OUTCOME_OK);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a flash that does not answer, plain and encrypted.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTNoAnswer(void)
+{
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+
+    _ssfFSRUTKeyOpt = NULL;
+    _SSFFSRUTNoAnswerOnce();
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+    _SSFFSRUTNoAnswerOnce();
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    _ssfFSRUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Reads with reader into a buffer of bufSize bytes (bufSize 0: a length query) and asserts the  */
 /* outcome.                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
@@ -5990,6 +6073,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTMountReadFail();
     _SSFFSRUTHeaderNeverReads();
     _SSFFSRUTReadQuery();
+    _SSFFSRUTNoAnswer();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */

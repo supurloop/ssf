@@ -327,13 +327,18 @@ static bool _SSFFSRReadHeaderOrFail(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOu
 /* Reads the header of sector i into hdrOut; returns true if it decodes. A read that fails is    */
 /* tried once more; failing twice it counts as a header that does not decode: a unit that never  */
 /* reads back (ECC after a cut) must not stop Mount or a sector open (audit 3 R03, HD02).        */
+/* *isFailOutOpt is true if both reads failed: every header so is a device that does not answer  */
+/* (audit 5 R01).                                                                                */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOut)
+static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOut, bool *isFailOutOpt)
 {
     bool isFail;
+    bool isOk;
 
-    if (_SSFFSRReadHeaderOrFail(ctx, i, hdrOut, &isFail)) return true;
-    return isFail && _SSFFSRReadHeaderOrFail(ctx, i, hdrOut, NULL);
+    isOk = _SSFFSRReadHeaderOrFail(ctx, i, hdrOut, &isFail);
+    if (isFail) isOk = _SSFFSRReadHeaderOrFail(ctx, i, hdrOut, &isFail);
+    if (isFailOutOpt != NULL) *isFailOutOpt = isFail;
+    return isOk;
 }
 
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -649,7 +654,7 @@ static bool _SSFFSRIsLostAfter(void *ctx, uint16_t i, uint16_t n)
     SSFFSRHeader_t h;
     uint16_t j = (uint16_t)((i + 1u) % n);
 
-    return (_SSFFSRReadHeader(ctx, j, &h) == false) &&
+    return (_SSFFSRReadHeader(ctx, j, &h, NULL) == false) &&
            (_SSFFSRIsBlank(ctx, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false);
 }
 
@@ -693,7 +698,7 @@ static void _SSFFSRWalkWindow(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, 
     while ((winOut->count < maxCount) && (expect != 0))
     {
         j = (uint16_t)((winOut->oldest + n - 1u) % n);
-        if ((_SSFFSRReadHeader(vol->ctx, j, &h) == false) ||
+        if ((_SSFFSRReadHeader(vol->ctx, j, &h, NULL) == false) ||
             (_SSFFSRIsHeaderOurs(&h, j, n) == false) ||
             ((h.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != flags) ||
             (h.sequence != expect) || (h.sectorStart < streamStart) ||
@@ -733,7 +738,7 @@ static bool _SSFFSRReadWindowHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(hdrOut != NULL);
 
-    return _SSFFSRReadHeader(vol->ctx, i, hdrOut) &&
+    return _SSFFSRReadHeader(vol->ctx, i, hdrOut, NULL) &&
            _SSFFSRIsHeaderOurs(hdrOut, i, vol->sectorCount) && (hdrOut->sequence == seq);
 }
 
@@ -826,24 +831,30 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     SSFFSRWindow_t win;
     uint16_t n;
     uint16_t i;
+    uint16_t fails = 0;
     bool isAny = false;
+    bool isFail;
 
     SSF_REQUIRE(vol != NULL);
 
     /* The head is the newest decodable header of any version. A read that fails once is read */
-    /* again (R01); one that never reads back counts as no header, as decay (audit 3 HD02)    */
+    /* again (R01); one that never reads back counts as no header, as decay (audit 3 HD02);   */
+    /* none that reads back is a device that does not answer, not a blank one (audit 5 R01)  */
     n = vol->sectorCount;
     memset(&hdr, 0, sizeof(hdr));
     for (i = 0; i < n; i++)
     {
-        if (_SSFFSRReadHeader(vol->ctx, i, &h) && ((isAny == false) || (h.sequence > hdr.sequence)))
+        if (_SSFFSRReadHeader(vol->ctx, i, &h, &isFail) &&
+            ((isAny == false) || (h.sequence > hdr.sequence)))
         {
             memcpy(&hdr, &h, sizeof(hdr));
             vol->head = i;
             isAny = true;
         }
+        if (isFail) fails++;
     }
-    if (isAny == false) return SSF_FSR_OUTCOME_NOT_FORMATTED;
+    if (isAny == false)
+    { return (fails == n) ? SSF_FSR_OUTCOME_DEVICE : SSF_FSR_OUTCOME_NOT_FORMATTED; }
     if (_SSFFSRIsHeaderOurs(&hdr, vol->head, n) == false) return SSF_FSR_OUTCOME_MISMATCH;
 
     /* Offsets no open writes: past the stream start, or too near 2^64 to fill (R05, R06) */
@@ -1133,7 +1144,7 @@ static void _SSFFSROpenWindow(const SSFFSRVol_t *vol, uint16_t s, uint32_t seq, 
         /* Else the oldest leaves (s takes its place in the ring count): the next-oldest's */
         /* header gives the new oldest                                                     */
         next = (uint16_t)((vol->oldest + 1u) % n);
-        if (_SSFFSRReadHeader(vol->ctx, next, &h) && _SSFFSRIsHeaderOurs(&h, next, n) &&
+        if (_SSFFSRReadHeader(vol->ctx, next, &h, NULL) && _SSFFSRIsHeaderOurs(&h, next, n) &&
             ((h.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) ==
              (vol->encrypted ? SSF_FSR_HEADER_FLAG_ENCRYPTED : 0)) &&
             (_SSFFSRPrevSequence(h.sequence, (h.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0) ==
@@ -1521,12 +1532,12 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     uint32_t maxSequence = 0;
     uint64_t newStart = 0;
     uint16_t head = 0;
+    uint16_t fails = 0;
     uint16_t i;
     uint8_t c;
     bool isAnyValid = false;
     bool isExhausted = false;
     bool isSaltUsed = false;
-    bool isUnreadable = false;
     bool isOk;
     bool isFail;
 
@@ -1540,9 +1551,8 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     {
         /* A read that fails once is read again (R01); one that never reads back (ECC after a */
         /* cut) hides only what Format then numbers above (audit 3 HD02)                      */
-        isOk = _SSFFSRReadHeaderOrFail(ctxOpt, i, &hdr, &isFail);
-        if (isFail) isOk = _SSFFSRReadHeaderOrFail(ctxOpt, i, &hdr, &isFail);
-        if (isFail) isUnreadable = true;
+        isOk = _SSFFSRReadHeader(ctxOpt, i, &hdr, &isFail);
+        if (isFail) fails++;
         if ((isOk == false) || (hdr.version != SSF_FSR_FORMAT_VERSION)) continue;
         if ((saltOpt != NULL) && ((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0) &&
             (memcmp(hdr.salt, saltOpt, SSF_FSR_SALT_SIZE) == 0))
@@ -1556,6 +1566,14 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
             head = i;
             isAnyValid = true;
         }
+    }
+
+    /* No header reads back: a device that does not answer; nothing to number above, and an  */
+    /* erase now could land on a volume (audit 5 R01)                                         */
+    if (fails == sectorCount)
+    {
+        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
+        return false;
     }
 
     /* A start Mount would refuse (R06) */
@@ -1578,7 +1596,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
             return false;
         }
-        if (isUnreadable)
+        if (fails > 0)
         {
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
             return false;

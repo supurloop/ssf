@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : Not started.
+Status  : K00 (COMMIT).
 
 Decisions
 ---------
@@ -30,6 +30,16 @@ Steps
        DEVICE with no erase or program; reads back: Mount OK with every record. With (a):
        one unreadable header and the rest erased: NOT_FORMATTED, Format OK (audit 3 R03
        kept).
+       DONE 2026-12-11: _SSFFSRReadHeader gains isFailOutOpt (both reads failed). Mount
+       counts those in the head search: no decodable header and every one failed is DEVICE,
+       else NOT_FORMATTED as before. Format counts them the same way: all failed refuses
+       with DEVICE before any erase; the exhausted-counter restart's "a header never reads
+       back" check now uses the count (was a flag). Test _SSFFSRUTNoAnswer (plain and
+       encrypted): every read failing (sim off): Mount DEVICE, Format DEVICE, then the
+       flash answers: Mount OK, 5 of 5 records; every header unreadable: Mount DEVICE,
+       Format DEVICE with no erase or program; one unreadable header, rest erased:
+       NOT_FORMATTED, Format OK. Red without the fix (Mount NOT_FORMATTED). Probe pJ:
+       Mount DEVICE, 5 of 5. Spot check ssffsr-p1 PASS.
   K01  R02: the plain path clears bufOut (rec.length bytes) on CORRUPT, as encrypted and
        DEVICE do. Test (red): a plain record with a payload bit flipped: CORRUPT, bufOut
        all zero; a payload read failing twice (CORRUPT): bufOut all zero.

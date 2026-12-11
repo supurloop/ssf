@@ -5867,8 +5867,11 @@ static void _SSFFSUTExclSetup(SSFFSVol_t *vol, uint16_t *aOut, uint16_t *bOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Rewrites "p" until sector a is excluded and sector b has since been erased (asserted), then   */
-/* remounts: removed "r" must stay removed. A write may fail DEVICE only as it excludes a.       */
+/* Rewrites "p" until sector a is excluded (asserted) and sector b, which holds "r"'s tombstone, */
+/* has since been erased, or a bounded count: "r"'s tombstone must stay needed while a holds its */
+/* record, and "r" stay removed after a remount. A write may fail DEVICE only as it excludes a.  */
+/* Whether b is erased depends on the geometry (reclaim may cycle other sectors); the old code   */
+/* released the tombstone at the first erase after a was excluded.                               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTExclDrive(SSFFSVol_t *vol, uint16_t a, uint16_t b)
 {
@@ -5899,7 +5902,9 @@ static void _SSFFSUTExclDrive(SSFFSVol_t *vol, uint16_t a, uint16_t b)
         }
         if (isExcluded && (vol->sector[b].eraseCount > bErase)) isBErased = true;
     }
-    SSF_ASSERT(isExcluded && isBErased);
+    SSF_ASSERT(isExcluded);
+    SSF_ASSERT((_SSFFSUTEntry(vol, "r") != NULL) &&
+               (_SSFFSUTEntry(vol, "r")->flags & SSF_FS_ENTRY_TOMB_NEEDED));
     SSF_ASSERT(SSFFSSize(vol, "r", &len, &outcome) == false);
 
     /* The excluded sector is a data sector again at Mount: its old "r" must stay removed */

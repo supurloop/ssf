@@ -16,8 +16,9 @@ Method     : Whole-file read of ssffs.c and ssffs.h, then a probe for each candi
              Probes (scratch, not kept in the repo): probe1 (S08), probe2 (S09), probe3 (S10).
 Status     : 3 findings (1 high, 1 medium, 1 low), plus info items. S08 and I07 FIXED (plan B00,
              3ec077a); S09 FIXED (plan B01, d81676c); S10 FIXED (plan
-             B02, 8060160). Closed 2026-12-11 (plan B03): ssffs-p1 and ssffs-p1-asan pass;
-             main binary (PU 16, full suite) and cross builds not run.
+             B02, 8060160). Closed 2026-12-11 (plan B03): ssffs-p1, ssffs-p1-asan and the
+             main binary (PU 16, full suite) pass; cross (--ssffs, 12 targets, PU 16
+             and 1) passes.
 
 Summary
 -------

@@ -12,8 +12,8 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
 Status  : Plan written; BD01..BD03 decided 2026-12-11 (all (a)/(a)/(b), as recommended);
           BD04 decided 2026-12-11 (b).
           B00 (3ec077a). B01 (d81676c). B02 (8060160). COMPLETE 2026-12-11:
-          B00..B03 done; main binary (PU 16, full suite) and cross runs not done
-          (only if asked).
+          B00..B03 done; main binary (PU 16, full suite) passes (B00 follow-up);
+          cross (run.sh --ssffs all, 12 targets x PU 16 and 1) passes, 2026-12-11.
 
 Decisions (asked one at a time)
 -------------------------------
@@ -99,6 +99,16 @@ Steps
          release timing).
        - Not run: main binary (PU 16, full suite), cross builds. Flash and stack were not
          remeasured (one small helper).
+       - Follow-up 2026-12-11 (main binary run): at PU 16, _SSFFSUTObsoleteFailTomb failed
+         on the fixed code. B (the tombstone's sector) was never erased in 300 writes,
+         because reclaim cycled the other sectors while B kept the needed tombstone, which
+         is correct behavior. The drive no longer requires B's erase. It asserts the
+         invariant instead: "r"'s tombstone stays needed while A holds its record. The
+         remount check stays. Checked in scratch builds at PU 1 and 16: both tests pass
+         with the fix, and each fails alone against the old scan (data sectors only, by
+         mutation) at the new assertion. Main binary (HEAD + this test change, in a
+         scratch worktree, because the tree's ssfhttpd_ut.c from other work did not
+         compile): 78 modules PASSED, ssffs PU 16 11 s.
        B00.1 Test first, _SSFFSUTExcludedTomb (probe1's case): 6 x 4 KB sectors (PU 16
              build: the same logic, at the main binary's geometry). Write "r" and "x"
              (100 B) into one sector A. Rewrite "p" (1500 B) until the active sector

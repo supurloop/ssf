@@ -4,7 +4,7 @@
 /* ssfecdsa.c                                                                                    */
 /* Provides ECDSA digital signature and ECDH key agreement implementation.                       */
 /*                                                                                               */
-/* FIPS 186-4: Digital Signature Standard (DSS)                                                  */
+/* FIPS 186-5: Digital Signature Standard (DSS)                                                  */
 /* RFC 6979: Deterministic Usage of the DSA and ECDSA                                            */
 /* NIST SP 800-56A Rev. 3: Pair-Wise Key-Establishment Using Discrete Logarithm Cryptography     */
 /* SEC 1 v2: Elliptic Curve Cryptography                                                         */
@@ -824,7 +824,7 @@ static bool _SSFECDSASignSelfCheck(SSFECCurve_t curve, const SSFECCurveParams_t 
 #endif /* SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Signs a message hash using ECDSA with deterministic nonce (RFC 6979 / FIPS 186-4 Sec. 6.4).   */
+/* Signs a message hash using ECDSA with deterministic nonce (RFC 6979 / FIPS 186-5 6.4.1).      */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFECDSASign(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
                   const uint8_t *hash, size_t hashLen, uint8_t *sigOut, size_t sigSize,

@@ -5,7 +5,7 @@
 /* Provides RSA digital signature (PKCS#1 v1.5, PSS) and key generation interface.               */
 /*                                                                                               */
 /* RFC 8017: PKCS #1: RSA Cryptography Specifications Version 2.2                                */
-/* FIPS 186-4: Digital Signature Standard (DSS)                                                  */
+/* FIPS 186-5: Digital Signature Standard (DSS)                                                  */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2024 Supurloop Software LLC                                                         */
@@ -161,7 +161,7 @@ bool SSFRSAPubKeyIsValid(const uint8_t *pubKeyDer, size_t pubKeyDerLen);
 bool SSFRSAPrivKeyIsValid(const uint8_t *privKeyDer, size_t privKeyDerLen);
 
 /* --------------------------------------------------------------------------------------------- */
-/* FIPS 186-4 Sec. B.3 keygen post-condition checks (halfBits = nlen / 2).                       */
+/* FIPS 186-5 A.1.1 key-pair criteria checked after keygen (halfBits = nlen / 2).                */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFRSAFipsPrimeDistanceOK(const SSFBN_t *p, const SSFBN_t *q, uint16_t halfBits);
 bool SSFRSAFipsDLowerBoundOK(const SSFBN_t *d, uint16_t halfBits);

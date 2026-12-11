@@ -1626,7 +1626,7 @@ uses it).
 |-----------|-----------|------|-------------|
 | `primeOut` | out | `SSFBN_t *` | Prime, `⌈bitLen / 32⌉` limbs. Non-`NULL`; `cap` at least that. |
 | `bitLen` | in | `uint16_t` | Bits. `≥ 16`, `≤ SSF_BN_MAX_MOD_LIMBS × 32`, `≤ SSF_BN_CONFIG_MAX_BITS / 2` (traps). |
-| `rounds` | in | `uint16_t` | Miller-Rabin rounds. `≥ 1` (traps); 5 meets FIPS 186-4 for RSA primes. |
+| `rounds` | in | `uint16_t` | Miller-Rabin rounds. `≥ 1` (traps); 5 meets FIPS 186-5 Table B.1 for RSA primes. |
 | `prngInOut` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
 
 **`SSFBNGenPrimeHalf()` parameters:**
@@ -1635,7 +1635,7 @@ uses it).
 |-----------|-----------|------|-------------|
 | `primeOut` | out | `SSFBN_t *` | Prime, `⌈bitLen / 32⌉` limbs. Non-`NULL`; `cap` at least that. |
 | `bitLen` | in | `uint16_t` | Bits. `≥ 16`, `≤ SSF_BN_HALF_MOD_LIMBS × 32`, `≤ SSF_BN_CONFIG_MAX_BITS / 2` (traps). |
-| `rounds` | in | `uint16_t` | Miller-Rabin rounds. `≥ 1` (traps); 5 meets FIPS 186-4 for RSA primes. |
+| `rounds` | in | `uint16_t` | Miller-Rabin rounds. `≥ 1` (traps); 5 meets FIPS 186-5 Table B.1 for RSA primes. |
 | `prngInOut` | in-out | `SSFPRNGContext_t *` | Initialized [`ssfprng`](ssfprng.md) context. Non-`NULL`. |
 
 **Returns:** `true`; `false` after 50,000 candidates, with `primeOut` zeroed.

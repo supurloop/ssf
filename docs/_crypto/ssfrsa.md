@@ -2,7 +2,7 @@
 
 [SSF](../../README.md) | [Cryptography](../../_crypto/README.md)
 
-RSA signatures (RSASSA-PSS and PKCS#1 v1.5, RFC 8017) and key generation (FIPS 186-4) for
+RSA signatures (RSASSA-PSS and PKCS#1 v1.5, RFC 8017) and key generation (FIPS 186-5) for
 2048-, 3072- and 4096-bit keys in PKCS#1 DER. Much larger and slower than
 [ECDSA](ssfecdsa.md) or [Ed25519](ssfed25519.md); use it where interop requires RSA.
 
@@ -94,7 +94,7 @@ Options are in [`ssfrsa_opt.h`](../../_opt/ssfrsa_opt.h).
 | `SSF_RSA_CONFIG_ENABLE_PSS` | `1` | `SSFRSASignPSS()` / `SSFRSAVerifyPSS()` |
 | `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the stack scrub, and to peak stack. Set it when not using Cortex-M4 GCC `-Os`: up to 96 B (sign) / 216 B (keygen) on Cortex-M0+, up to 648 B with `-flto`. |
 | `SSF_RSA_CONFIG_VERIFY_MIN_BITS` | `2048` | Smallest modulus the verify functions accept, `1024` to the largest enabled size; lower it only to check trusted legacy signatures. `SSF_X509_CONFIG_RSA_MIN_BITS` must not be below it. |
-| `SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS` | `5` | Miller-Rabin rounds per prime candidate; 5 meets FIPS 186-4 Table C.3 for every size. More only slows key generation. Below 5 (4 with 2048 disabled) is a build error. |
+| `SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS` | `5` | Miller-Rabin rounds per prime candidate; 5 meets FIPS 186-5 Table B.1 (Miller-Rabin only, the higher-strength column) for every size. More only slows key generation. Below 5 (4 with 2048 disabled) is a build error. |
 
 <a id="resources"></a>
 
@@ -126,7 +126,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFRSAPubKeyIsValid(pubKeyDer, pubKeyDerLen)`](#ssfrsapubkeyisvalid) | Validate a public key |
 | [`bool SSFRSAPrivKeyIsValid(privKeyDer, privKeyDerLen)`](#ssfrsaprivkeyisvalid) | Validate a private key |
 
-**[FIPS 186-4 keygen post-condition helpers](#fips-helpers)**
+**[FIPS 186-5 keygen post-condition helpers](#fips-helpers)**
 
 | Function | Description |
 |----------|-------------|
@@ -273,7 +273,7 @@ lengths. It does not test `p` and `q` for primality or for the FIPS 186-5 distan
 
 <a id="fips-helpers"></a>
 
-### [↑](#functions) FIPS 186-4 Keygen Post-Condition Helpers
+### [↑](#functions) FIPS 186-5 Keygen Post-Condition Helpers
 
 ```c
 bool SSFRSAFipsPrimeDistanceOK(const SSFBN_t *p, const SSFBN_t *q, uint16_t halfBits);
@@ -281,7 +281,7 @@ bool SSFRSAFipsDLowerBoundOK(const SSFBN_t *d, uint16_t halfBits);
 bool SSFRSAFipsECoprimeOK(const SSFBN_t *e, const SSFBN_t *pMinus1, const SSFBN_t *qMinus1);
 ```
 
-The FIPS 186-4 §B.3 post-condition checks [`SSFRSAKeyGen()`](#ssfrsakeygen) applies, exposed
+The FIPS 186-5 §A.1.1 key-pair criteria [`SSFRSAKeyGen()`](#ssfrsakeygen) applies, exposed
 for custom key generation on [`ssfbn`](ssfbn.md) and for compliance tests.
 
 | Function | Returns `true` if | Defends against |

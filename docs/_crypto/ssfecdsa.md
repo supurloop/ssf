@@ -2,7 +2,7 @@
 
 [SSF](../../README.md) | [Cryptography](../../_crypto/README.md)
 
-ECDSA signatures (FIPS 186-4) with deterministic RFC 6979 nonces, and ECDH key agreement
+ECDSA signatures (FIPS 186-5) with deterministic RFC 6979 nonces, and ECDH key agreement
 (SP 800-56A rev. 3, SEC 1), over NIST P-256 and P-384. The caller hashes the message.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
@@ -38,7 +38,7 @@ ECDSA signatures (FIPS 186-4) with deterministic RFC 6979 nonces, and ECDH key a
   twice, set [`SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN`](#configuration) `1`, or pass selected
   signatures to [`SSFECDSAVerify()`](#ssfecdsaverify) before releasing them.
 - **Hash per curve:** use SHA-256 with P-256 and SHA-384 with P-384. Any `hashLen` from 1 to 64
-  is accepted; a longer digest is truncated to the curve size (FIPS 186-4 §6.4), a shorter one
+  is accepted; a longer digest is truncated to the curve size (FIPS 186-5 §6.4.1 step 2), a shorter one
   lowers security. Sign and verify must use the same hash algorithm.
 - Formats ([sizes](#ssf-ecdsa-max-priv-key-size)): private key is a raw big-endian integer of
   exactly `coordBytes` (32 / 48); public key is SEC 1 uncompressed `0x04 ‖ X ‖ Y` (65 / 97);

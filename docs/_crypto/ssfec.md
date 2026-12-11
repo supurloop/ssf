@@ -2,7 +2,7 @@
 
 [SSF](../../README.md) | [Cryptography](../../_crypto/README.md)
 
-Point arithmetic on NIST P-256 and P-384 (FIPS 186-4, SP 800-186, SEC 1 v2): the primitives
+Point arithmetic on NIST P-256 and P-384 (FIPS 186-5, SP 800-186, SEC 1 v2): the primitives
 under [`ssfecdsa`](../../_crypto/ssfecdsa.h). Use it directly only for an EC protocol SSF does
 not already cover.
 

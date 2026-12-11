@@ -5,7 +5,7 @@
 /* Provides RSA digital signature (PKCS#1 v1.5, PSS) and key generation implementation.          */
 /*                                                                                               */
 /* RFC 8017: PKCS #1: RSA Cryptography Specifications Version 2.2                                */
-/* FIPS 186-4: Digital Signature Standard (DSS)                                                  */
+/* FIPS 186-5: Digital Signature Standard (DSS)                                                  */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -61,7 +61,7 @@ void (*_ssfrsaStackScrubTestHook)(const void *buf, size_t len) = NULL;
 #define SSF_RSA_MAX_N_LIMBS        SSF_BN_BITS_TO_LIMBS(SSF_RSA_MAX_KEY_BITS)
 #define SSF_RSA_MAX_HALF_LIMBS     ((SSF_RSA_MAX_N_LIMBS + 1u) / 2u)
 
-/* Width of the public exponent e: 256 bits, the FIPS 186-4 upper bound (e < 2^256) */
+/* Width of the public exponent e: 256 bits, the FIPS 186-5 A.1.1 bound (e < 2^256) */
 #define SSF_RSA_E_LIMBS            SSF_BN_BITS_TO_LIMBS(256u)
 
 /* The CRT primes fit SSFBNModExpHalf */
@@ -907,7 +907,7 @@ static bool _SSFRSAGreaterThanPow2(const SSFBN_t *x, uint32_t k)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* If |p - q| > 2^(halfBits - 100) returns true, else false (FIPS 186-5 A.1.3 step 5.4).         */
+/* If |p - q| > 2^(halfBits - 100) returns true, else false (FIPS 186-5 A.1.1, A.1.3 step 5.5).  */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so LTO keeps its frame off SSFRSAKeyGen's frame (the stack peak) */
 SSF_NOINLINE
@@ -1071,7 +1071,7 @@ static bool _SSFRSAValidatePubFields(const SSFBN_t *n, const SSFBN_t *e)
     nBits = SSFBNBitLen(n);
     if (!_SSFRSAEnabledBits(nBits)) return false;
 
-    /* e: odd, >= 65537 (FIPS 186-4 Sec. B.3.1 rejects small-exponent classes); the decoders */
+    /* e: odd, >= 65537 (FIPS 186-5 A.1.1 requires 2^16 < e < 2^256); the decoders           */
     /* hold it to 256 bits, so it is below n at every supported key size                     */
     if (SSFBNIsEven(e)) return false;
     if (SSFBNBitLen(e) < 17u) return false; /* 65537 has bitLen 17 */
@@ -1535,7 +1535,7 @@ void (*_ssfrsaKeyGenPCTTestHook)(uint8_t *privDer, size_t privDerLen) = NULL;
 #endif /* SSF_CONFIG_RSA_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: pairwise consistency test (FIPS 186-5 A.1.1, SP 800-56B 6.4.1.1) on the encoded    */
+/* Internal: pairwise consistency test (as SP 800-56B and FIPS 140-3 ask for) on the encoded     */
 /* key: the CRT private operation on c = 2, which is true only if its result^e mod n == c.       */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so its frame and the private operation's run below KeyGen's, scrubbed here */
@@ -1615,13 +1615,13 @@ static bool _SSFRSAKeyGenCore(uint16_t bits, uint8_t *privKeyDerOut, size_t priv
     halfBits = bits / 2u;
     ok = false;
 
-    /* FIPS 186-5 A.1.3 step 5: regenerate the full prime pair if any post-condition fails. */
+    /* FIPS 186-5 A.1.1: new p, q and d while any key-pair criterion below fails. */
     for (attempts = 0u; attempts < SSF_RSA_KEYGEN_FIPS_MAX_ATTEMPTS; attempts++)
     {
         /* Hard failure (no entropy, etc.) -- don't retry. */
         if (!_SSFRSAKeyGenPrimes(bits, &p, &q, &nLimbs)) goto cleanup;
 
-        /* A.1.3 step 5.4: |p - q| > 2^(halfBits - 100). */
+        /* A.1.3 step 5.5: |p - q| > 2^(halfBits - 100). */
         if (!SSFRSAFipsPrimeDistanceOK(&p, &q, halfBits)) continue;
 
         /* Soft failure inside Derive (retriable: fresh primes give a fresh lambda(n)). */

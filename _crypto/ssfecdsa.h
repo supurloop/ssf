@@ -4,7 +4,7 @@
 /* ssfecdsa.h                                                                                    */
 /* Provides ECDSA digital signature and ECDH key agreement interface.                            */
 /*                                                                                               */
-/* FIPS 186-4: Digital Signature Standard (DSS)                                                  */
+/* FIPS 186-5: Digital Signature Standard (DSS)                                                  */
 /* RFC 6979: Deterministic Usage of the DSA and ECDSA                                            */
 /* NIST SP 800-56A Rev. 3: Pair-Wise Key-Establishment Using Discrete Logarithm Cryptography     */
 /* SEC 1 v2: Elliptic Curve Cryptography                                                         */

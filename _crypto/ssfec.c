@@ -4,7 +4,7 @@
 /* ssfec.c                                                                                       */
 /* Provides elliptic curve point arithmetic over NIST prime curves P-256 and P-384.              */
 /*                                                                                               */
-/* FIPS 186-4: Digital Signature Standard (DSS)                                                  */
+/* FIPS 186-5: Digital Signature Standard (DSS)                                                  */
 /* NIST SP 800-186: Recommendations for Discrete Logarithm-based Cryptography                    */
 /* SEC 1 v2: Elliptic Curve Cryptography                                                         */
 /*                                                                                               */
@@ -46,7 +46,7 @@ void *_ssfecToAffineTestExitHookCtx = NULL;
 #endif /* SSF_CONFIG_EC_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* NIST curve parameters (FIPS 186-4, little-endian limb order)                                  */
+/* NIST curve parameters (SP 800-186 3.2.1.3 / 3.2.1.4, little-endian limb order)                */
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -101,25 +101,25 @@ static const SSFBNLimb_t _SSFECP384CoefA[12] = {
     0xFFFFFFFEul, 0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul,
     0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul
 };
-/* b = B3312FA7E23EE7E4...2A85C8EDD3EC2AEF (FIPS 186-4 D.1.2.4) */
+/* b = B3312FA7E23EE7E4...2A85C8EDD3EC2AEF (SP 800-186 3.2.1.4) */
 static const SSFBNLimb_t _SSFECP384CoefB[12] = {
     0xD3EC2AEFul, 0x2A85C8EDul, 0x8A2ED19Dul, 0xC656398Dul,
     0x5013875Aul, 0x0314088Ful, 0xFE814112ul, 0x181D9C6Eul,
     0xE3F82D19ul, 0x988E056Bul, 0xE23EE7E4ul, 0xB3312FA7ul
 };
-/* Gx = AA87CA22BE8B0537...3A545E3872760AB7 (FIPS 186-4 D.1.2.4) */
+/* Gx = AA87CA22BE8B0537...3A545E3872760AB7 (SP 800-186 3.2.1.4) */
 static const SSFBNLimb_t _SSFECP384Gx[12] = {
     0x72760AB7ul, 0x3A545E38ul, 0xBF55296Cul, 0x5502F25Dul,
     0x82542A38ul, 0x59F741E0ul, 0x8BA79B98ul, 0x6E1D3B62ul,
     0xF320AD74ul, 0x8EB1C71Eul, 0xBE8B0537ul, 0xAA87CA22ul
 };
-/* Gy = 3617DE4A96262C6F...7A431D7C90EA0E5F (FIPS 186-4 D.1.2.4) */
+/* Gy = 3617DE4A96262C6F...7A431D7C90EA0E5F (SP 800-186 3.2.1.4) */
 static const SSFBNLimb_t _SSFECP384Gy[12] = {
     0x90EA0E5Ful, 0x7A431D7Cul, 0x1D7E819Dul, 0x0A60B1CEul,
     0xB5F0B8C0ul, 0xE9DA3113ul, 0x289A147Cul, 0xF8F41DBDul,
     0x9292DC29ul, 0x5D9E98BFul, 0x96262C6Ful, 0x3617DE4Aul
 };
-/* n = FFFFFFFFFFFFFFFF...ECEC196ACCC52973 (FIPS 186-4 D.1.2.4) */
+/* n = FFFFFFFFFFFFFFFF...ECEC196ACCC52973 (SP 800-186 3.2.1.4) */
 static const SSFBNLimb_t _SSFECP384Order[12] = {
     0xCCC52973ul, 0xECEC196Aul, 0x48B0A77Aul, 0x581A0DB2ul,
     0xF4372DDFul, 0xC7634D81ul, 0xFFFFFFFFul, 0xFFFFFFFFul,

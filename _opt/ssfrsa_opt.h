@@ -40,8 +40,8 @@ extern "C" {
 #ifndef SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS
 #define SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS   (5u)
 #endif
-/* Floor from FIPS 186-4 Table C.3: 5 rounds for the 1024-bit primes of 2048-bit keys, 4 for   */
-/* the larger primes of 3072- and 4096-bit keys */
+/* Floor from FIPS 186-5 Table B.1 (Miller-Rabin only, error 2^-112 / 2^-128 / 2^-144): 5      */
+/* rounds for the 1024-bit primes of 2048-bit keys, 4 for those of 3072- and 4096-bit keys     */
 #if (SSF_RSA_CONFIG_ENABLE_2048 == 1) && (SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS < 5u)
 #error SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS must be at least 5 with 2048-bit keys enabled
 #elif SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS < 4u

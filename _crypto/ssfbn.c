@@ -1126,7 +1126,7 @@ static SSFBNLimb_t _SSFBNMulAddRow(SSFBNLimb_t *rOut, const SSFBNLimb_t *x, cons
 #endif
 
     /* No argument checks by design: innermost hot loop, callers pass checked limb arrays. */
-    /* See wip/dbc_hot_audit.txt before adding any. */
+    /* A check here runs once per limb product: measure before adding one. */
     /* a * b + x + carry <= 2^64 - 1, so it is exact. */
     /* Each x[j] is read before r[j] is written, so r == x - 1 shifts the result down safely. */
 
@@ -1335,7 +1335,7 @@ static void _SSFBNMulCore(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b)
     uint16_t i;
 
     /* No argument checks by design: SSFBNMul and _SSFBNModMulNISTFast check before calling. */
-    /* See wip/dbc_hot_audit.txt item B before adding any back. */
+    /* Removing them made P-256 / P-384 0.4 to 0.65% faster (measured). */
     rLen = (uint16_t)(a->len + b->len);
 
     /* Is this a same-size, even-length multiply at or above the Karatsuba threshold? */
@@ -2877,7 +2877,7 @@ static int32_t _SSFBNNistFold(SSFBNLimb_t *rInOut, const int8_t *coef, uint16_t 
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 512 */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reduces a 512-bit product (16 limbs) modulo NIST P-256 to 8 limbs. NIST SP 800-186 D.2.1.     */
+/* Reduces a 512-bit product (16 limbs) modulo NIST P-256 to 8 limbs. NIST SP 800-186 G.1.2.     */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_BN_CONFIG_MAX_BITS >= 512
 static void _SSFBNReduceP256(SSFBN_t *rOut, const SSFBN_t *t)
@@ -2984,7 +2984,7 @@ static void _SSFBNReduceP256(SSFBN_t *rOut, const SSFBN_t *t)
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 512 */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reduces a 768-bit product (24 limbs) modulo NIST P-384 to 12 limbs. NIST SP 800-186 D.2.2.    */
+/* Reduces a 768-bit product (24 limbs) modulo NIST P-384 to 12 limbs. NIST SP 800-186 G.1.3.    */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_BN_CONFIG_MAX_BITS >= 768
 static void _SSFBNReduceP384(SSFBN_t *rOut, const SSFBN_t *t)
@@ -3202,7 +3202,7 @@ static void _SSFBNModMulNISTFast(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t 
 #endif
 
     /* Callers checked pointers, limbs and a->len == b->len == p->len; prod holds 2 * p->len. */
-    /* Only len <= cap is not yet established. See wip/dbc_hot_audit.txt item B. */
+    /* Only len <= cap is not yet established, so only it is checked. */
     SSF_REQUIRE(a->len <= a->cap);
     SSF_REQUIRE(b->len <= b->cap);
     /* Is this a square (the same object twice: a property of the call site, not a value)? */

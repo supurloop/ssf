@@ -4,7 +4,7 @@
 /* ssfec.h                                                                                       */
 /* Provides elliptic curve point arithmetic over NIST prime curves P-256 and P-384.              */
 /*                                                                                               */
-/* FIPS 186-4: Digital Signature Standard (DSS)                                                  */
+/* FIPS 186-5: Digital Signature Standard (DSS)                                                  */
 /* NIST SP 800-186: Recommendations for Discrete Logarithm-based Cryptography                    */
 /* SEC 1 v2: Elliptic Curve Cryptography                                                         */
 /*                                                                                               */
@@ -104,7 +104,7 @@ typedef struct SSFECPoint
         { _SSF_BN_STORAGE(name##_z_storage, (nlimbs)), 0u, (uint16_t)(nlimbs) } \
     }
 
-/* Curve parameters (FIPS 186-4 / NIST SP 800-186). */
+/* Curve parameters (NIST SP 800-186 3.2.1.3 / 3.2.1.4). */
 typedef struct SSFECCurveParams
 {
     SSFBN_t p;       /* Field prime */

@@ -2670,6 +2670,99 @@ static void _UTAnchorIsCA(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* X509-01: an excluded dNSName subtree rejects a wildcard SAN one of whose expansions falls in  */
+/* it, and a SAN's trailing dot; a trailing dot on either side never matches a hostname.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTExcludedWildcard(void)
+{
+    static const char *exclInternal[] = { "internal.example.com", NULL };
+    static const char *exclDot[] = { ".example.com", NULL };
+    static const char *san[2] = { NULL, NULL };
+    static const struct
+    {
+        const char **excl;          /* NULL: no Name Constraints on the intermediate */
+        const char *san;
+        const char *host;
+        SSFX509VerifyCode_t code;
+    } cases[] =
+    {
+        { exclInternal, "*.example.com", "a.example.com", SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS },
+        { exclInternal, "internal.example.com.", "x", SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS },
+        { exclInternal, "internal.example.com", "internal.example.com",
+          SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS },
+        { exclDot, "*.example.com", "a.example.com", SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS },
+        { exclDot, "*.sub.example.com", "a.sub.example.com",
+          SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS },
+        { exclInternal, "*.other.com", "a.other.com", SSF_X509_VERIFY_OK },
+        { exclInternal, "*.sub.example.com", "a.sub.example.com", SSF_X509_VERIFY_OK },
+        { exclInternal, "*.internal.example.com", "a.internal.example.com",
+          SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS },
+        { exclDot, "*.com", "a.com", SSF_X509_VERIFY_ERR_HOSTNAME },     /* No dot in base */
+        { NULL, "a.example.com", "a.example.com", SSF_X509_VERIFY_OK },
+        { NULL, "a.example.com.", "a.example.com.", SSF_X509_VERIFY_ERR_HOSTNAME },
+        { NULL, "a.example.com.", "a.example.com", SSF_X509_VERIFY_ERR_HOSTNAME },
+        { NULL, "a.example.com", "a.example.com.", SSF_X509_VERIFY_ERR_HOSTNAME },
+        { NULL, "*.example.com", "a.example.com.", SSF_X509_VERIFY_ERR_HOSTNAME },
+    };
+    static uint8_t rootDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t midDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t leafDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static SSFX509GenParams_t p;
+    uint8_t rPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t rPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t mPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t mPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t lPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t lPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t serial[] = { 0x33u };
+    const uint8_t *chain[2];
+    uint32_t chainLen[2];
+    const uint8_t *trust[1];
+    uint32_t trustLen[1];
+    size_t rPubLen;
+    size_t mPubLen;
+    size_t lPubLen;
+    size_t i;
+
+    SSF_ASSERT(_utMakeCA("root", serial, rPriv, rPub, &rPubLen, rootDer, sizeof(rootDer),
+                         &trustLen[0]));
+    trust[0] = rootDer;
+    SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, mPriv, sizeof(mPriv), mPub, sizeof(mPub), &mPubLen));
+    SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, lPriv, sizeof(lPriv), lPub, sizeof(lPub), &lPubLen));
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        /* The intermediate, constrained or not */
+        _utGenBaseParams(&p, serial, mPub, (uint32_t)mPubLen);
+        p.issuer.cn = "root";
+        p.subject.cn = "mid";
+        p.addBasicConstraints = true;
+        p.isCA = true;
+        p.addKeyUsage = true;
+        p.keyUsageBits = SSF_X509_KU_KEY_CERT_SIGN;
+        p.addNameConstraints = (cases[i].excl != NULL);
+        p.ncExcludedDNS = cases[i].excl;
+        chainLen[1] = _utSignCert(&p, rPriv, midDer, sizeof(midDer));
+        SSF_ASSERT(chainLen[1] != 0u);
+        chain[1] = midDer;
+
+        /* The leaf it issues, with the one SAN */
+        san[0] = cases[i].san;
+        _utGenBaseParams(&p, serial, lPub, (uint32_t)lPubLen);
+        p.issuer.cn = "mid";
+        p.subject.cn = "leaf";
+        p.sanDNSNames = san;
+        chainLen[0] = _utSignCert(&p, mPriv, leafDer, sizeof(leafDer));
+        SSF_ASSERT(chainLen[0] != 0u);
+        chain[0] = leafDer;
+        SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, cases[i].host,
+                                      1800000000ull, &_utVErr) ==
+                   (cases[i].code == SSF_X509_VERIFY_OK));
+        SSF_ASSERT(_utVErr.code == cases[i].code);
+        SSF_ASSERT(_utVErr.certIdx == 0u);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfx509 unit tests.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
 void SSFX509UnitTest(void)
@@ -11679,6 +11772,9 @@ void SSFX509UnitTest(void)
     /* ---- ML-DSA keys and signatures ---- */
     _UTMldsa();
     _UTSlhdsa();
+
+    /* ---- Excluded names against wildcard SANs; trailing dots ---- */
+    _UTExcludedWildcard();
 
     /* ---- Trust anchors that issue are CAs ---- */
     _UTAnchorIsCA();

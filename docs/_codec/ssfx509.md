@@ -57,7 +57,9 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   is rejected (RFC 5280 §4.2.1.10): a non-empty subject DN is a `directoryName`, so a CA with a
   `directoryName` constraint cannot issue certificates that have a subject; an `rfc822Name` SAN
   or `emailAddress` attribute is an `rfc822Name`. A leading-dot `dNSName` (`.example.com`)
-  matches proper subdomains only. A 16-byte (IPv6) permitted subtree never matches an IPv4 SAN;
+  matches proper subdomains only. A SAN's one trailing dot is ignored here. An excluded subtree
+  also rejects a wildcard SAN any of whose one-label expansions it covers (excluded
+  `internal.example.com` rejects `*.example.com`). A 16-byte (IPv6) permitted subtree never matches an IPv4 SAN;
   an excluded subtree that cannot be evaluated rejects every `iPAddress` SAN it could cover.
 - **Not implemented:** revocation (CRL / OCSP), certificate policies and policy mappings,
   inhibit-anyPolicy, unique IDs (skipped), `otherName` / `rfc822Name` / URI and IPv6 SANs, IPv6
@@ -167,7 +169,8 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   A leading `*.` wildcard matches one non-empty label, and only when the rest has an interior dot
   (`*.example.com` matches `www.example.com`; `*.com` matches nothing). A dotted-decimal IPv4
   hostname matches only 4-byte `iPAddress` SANs (RFC 9525 §6.3). A leading-zero octet, any other
-  all-digits-and-dots string, a `:`, or a trailing dot matches nothing. A hostname over 253
+  all-digits-and-dots string, a `:`, or a trailing dot matches nothing; nor does a `dNSName`
+  with a trailing dot, nor a hostname with one (write it without). A hostname over 253
   characters never matches. The Common Name is never used.
 - **Public key files.** [`SSFX509DecodePubKeyDER()`](#ssfx509decodepubkeyder) /
   [`PEM()`](#ssfx509decodepubkeypem) read a SubjectPublicKeyInfo (`openssl pkey -pubout`) for

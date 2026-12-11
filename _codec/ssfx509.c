@@ -3149,7 +3149,16 @@ static bool _SSFX509HostnameMatch(const char *hostnameStr, const uint8_t *sanVal
     }
     hostLen = (uint32_t)hostLenSz;
 
-    /* Is it a wildcard SAN of the form "*.base"? */
+    /* Does the hostname or the SAN end in "." (absolute form, which RFC 6125 6.4.1 compares */
+    /* only after removing it; refused here so that one name has one spelling)?               */
+    if (((hostLen != 0u) && (hostnameStr[hostLen - 1u] == '.')) ||
+        ((sanValLen != 0u) && (sanVal[sanValLen - 1u] == (uint8_t)'.')))
+    {
+        /* Yes, it matches nothing */
+        return false;
+    }
+
+    /* No, is it a wildcard SAN of the form "*.base"? */
     if ((sanValLen >= 2u) && (sanVal[0] == (uint8_t)'*') && (sanVal[1] == (uint8_t)'.'))
     {
         /* Yes, the wildcard stands for exactly the leftmost hostname label */
@@ -4455,6 +4464,63 @@ static bool _SSFX509NCDNSMatch(const uint8_t *name, uint32_t nameLen, const uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if wildcard dNSName "*.R" has an expansion "L.R" (L one label) inside a dNSName */
+/* constraint, else false; for excluded subtrees, where the SAN as written may not match.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509NCDNSWildMatch(const uint8_t *name, uint32_t nameLen,
+                                   const uint8_t *constraint, uint32_t constraintLen)
+{
+    const uint8_t *r;
+    uint32_t rLen;
+    uint32_t lLen;
+    uint32_t i;
+
+    SSF_REQUIRE(name != NULL);
+    SSF_REQUIRE((constraint != NULL) || (constraintLen == 0u));
+
+    /* Is the name other than "*." followed by a non-empty base? */
+    if ((nameLen < 3u) || (name[0] != (uint8_t)'*') || (name[1] != (uint8_t)'.'))
+    {
+        /* Yes, no wildcard to expand */
+        return false;
+    }
+    /* No */
+    r = &name[2];
+    rLen = nameLen - 2u;
+
+    /* An empty constraint matches every name */
+    if (constraintLen == 0u) return true;
+
+    /* Is it the leading-dot form ".D", proper subdomains of D only? */
+    if (constraint[0] == (uint8_t)'.')
+    {
+        /* Yes, L.R is one exactly when R is D or ends with ".D" */
+        if ((rLen == (constraintLen - 1u)) && _SSFX509MemEqI(r, &constraint[1], rLen)) return true;
+        return ((rLen > constraintLen) &&
+                _SSFX509MemEqI(&r[rLen - constraintLen], constraint, constraintLen));
+    }
+
+    /* No, L.R is C or under it when R is C or under it, ... */
+    if (_SSFX509NCDNSMatch(r, rLen, constraint, constraintLen)) return true;
+
+    /* ... or when C is itself "L.R" for some one label L */
+    if (constraintLen <= (rLen + 1u)) return false;
+    lLen = constraintLen - rLen - 1u;
+    if (constraint[lLen] != (uint8_t)'.') return false;
+    if (!_SSFX509MemEqI(&constraint[lLen + 1u], r, rLen)) return false;
+    for (i = 0; i < lLen; i++)
+    {
+        /* Does the part before R hold a dot, so it is more than one label? */
+        if (constraint[i] == (uint8_t)'.')
+        {
+            /* Yes, a wildcard expansion cannot be it */
+            return false;
+        }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if a 4-byte IPv4 SAN lies within an 8-byte address plus mask constraint.         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509NCIPMatch(const uint8_t *ip, uint32_t ipLen, const uint8_t *constraint,
@@ -4480,10 +4546,14 @@ static bool _SSFX509NCIPMatch(const uint8_t *ip, uint32_t ipLen, const uint8_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if one SAN entry matches one Name Constraints subtree of the same type.          */
+/* Returns true if one SAN entry matches one Name Constraints subtree of the same type; for an   */
+/* excluded subtree, a wildcard dNSName also matches when one of its expansions would.           */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509NCSubtreeMatch(const SSFX509SAN_t *san, const SSFX509NameConstraint_t *subtree)
+static bool _SSFX509NCSubtreeMatch(const SSFX509SAN_t *san, const SSFX509NameConstraint_t *subtree,
+                                   bool excluded)
 {
+    uint32_t nameLen;
+
     SSF_REQUIRE(san != NULL);
     SSF_REQUIRE(subtree != NULL);
 
@@ -4492,8 +4562,12 @@ static bool _SSFX509NCSubtreeMatch(const SSFX509SAN_t *san, const SSFX509NameCon
     /* Is it a dNSName subtree? */
     if (subtree->type == SSF_X509_SAN_DNS)
     {
-        /* Yes */
-        return _SSFX509NCDNSMatch(san->val, san->valLen, subtree->val, subtree->valLen);
+        /* Yes, the name without one trailing "." (the absolute form of the same name) */
+        nameLen = san->valLen;
+        if ((nameLen != 0u) && (san->val[nameLen - 1u] == (uint8_t)'.')) nameLen--;
+        if (_SSFX509NCDNSMatch(san->val, nameLen, subtree->val, subtree->valLen)) return true;
+        return (excluded &&
+                _SSFX509NCDNSWildMatch(san->val, nameLen, subtree->val, subtree->valLen));
     }
     /* No, is it an iPAddress subtree? */
     if (subtree->type == SSF_X509_SAN_IP)
@@ -4578,7 +4652,7 @@ static bool _SSFX509NCValidateCert(const SSFX509Cert_t *subCert, const SSFX509Ce
         /* Any excluded subtree matching this SAN rejects the certificate */
         for (k = 0; k < ncCert->excludedLen; k++)
         {
-            if (_SSFX509NCSubtreeMatch(san, &ncCert->excludedSubtrees[k])) return false;
+            if (_SSFX509NCSubtreeMatch(san, &ncCert->excludedSubtrees[k], true)) return false;
             /* An exclusion that cannot be evaluated for this SAN rejects it */
             if (_SSFX509NCIPExclUnchecked(san, &ncCert->excludedSubtrees[k])) return false;
         }
@@ -4590,7 +4664,7 @@ static bool _SSFX509NCValidateCert(const SSFX509Cert_t *subCert, const SSFX509Ce
         {
             if (ncCert->permittedSubtrees[k].type != san->type) continue;
             typeHasPermitted = true;
-            if (_SSFX509NCSubtreeMatch(san, &ncCert->permittedSubtrees[k]))
+            if (_SSFX509NCSubtreeMatch(san, &ncCert->permittedSubtrees[k], false))
             {
                 typeMatched = true;
                 break;

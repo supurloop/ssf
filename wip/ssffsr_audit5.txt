@@ -13,7 +13,9 @@ Method     : Code read, then probes built out of tree (unittest/build/audit-prob
              UBSan, ssffssim as the port. PROVED = reproduced. Probes: pI (R02), pJ (R01; also
              built against 5c3325e, the commit before H04, for comparison). pA-pF, pH re-run:
              all right. No library, test or doc file was changed.
-Status     : 2 findings (1 high, 1 low), plus info items. None fixed.
+Status     : 2 findings (1 high, 1 low), plus info items. R01 (K00, 10d9063), R02 (K01,
+             4396d7a), docs (K02) FIXED: all findings closed (wip/ssffsr_audit5_plan.txt,
+             2026-12-11).
 
 Summary
 -------
@@ -26,10 +28,10 @@ Summary
   Audit 4 I02 overstated the HD02 rollback; corrected below.
 
   Id   Sev     Area             Short
-  R01  high    mount / format   Every header read failing reads as a blank flash: Mount is
+  R01  high    mount / format   FIXED. Every header read failing reads as a blank flash: Mount is
                                 NOT_FORMATTED, the documented pattern formats, the log is lost
                                 (regression from audit 3 H04)
-  R02  low     reader           A plain record that fails its CRC (or whose reads fail twice)
+  R02  low     reader           FIXED. A plain record that fails its CRC (or whose reads fail twice)
                                 leaves unchecked bytes in bufOut; encrypted and DEVICE wipe
   I01  info    correction       Audit 4 I02: the head is closed after an unreadable newest
                                 header, so no Append is stranded; only the accepted loss stays
@@ -39,7 +41,7 @@ Summary
 FINDINGS
 ===============================================================================
 
-R01. A flash that does not answer reads as an unformatted one              HIGH PROVED
+R01. A flash that does not answer reads as an unformatted one              HIGH PROVED FIXED
     Where  : ssffsr.c _SSFFSRMountScan (head search: _SSFFSRReadHeader false for a read that
              fails twice, same as an erased header; "if (isAny == false) return
              NOT_FORMATTED"), SSFFSRFormat (an unreadable header is skipped; with none
@@ -69,7 +71,7 @@ R01. A flash that does not answer reads as an unformatted one              HIGH 
              brings back R03's brick on that fresh-volume case.
     Decided: KD01 (a), 2026-12-11: DEVICE only when every header read failed (plan K00).
 
-R02. A plain record that fails its check leaves its bytes in bufOut         LOW PROVED
+R02. A plain record that fails its check leaves its bytes in bufOut         LOW PROVED FIXED
     Where  : ssffsr.c _SSFFSRReadRecordBody: the plain path computes the CRC over bufOut and
              returns CORRUPT without clearing it; a payload or check read that fails at the
              retried offset (damage) also returns CORRUPT with bufOut partly read. The

@@ -69,9 +69,10 @@ encryption. No heap.
 - **Failed reads:** a read the port reports as failed is read again; only the same read failing
   twice in a row counts as damage. At Mount and in a sector open a record then counts as torn
   and a sector header as decayed, so a unit that never reads back (ECC after a cut) never stops
-  the volume. `ReadRecord` returns `DEVICE` with the reader not moved; the same read failing
-  again on that reader (a length query in between does not count) is `CORRUPT`, moved on.
-  Retry with the same reader: a new one starts over.
+  the volume. If no sector header reads back at all, the flash is not answering: Mount and
+  `Format` return `DEVICE` and write nothing. `ReadRecord` returns `DEVICE` with the reader not
+  moved; the same read failing again on that reader (a length query in between does not count)
+  is `CORRUPT`, moved on. Retry with the same reader: a new one starts over.
 - **Wear:** strict rotation wears a volume's sectors equally; volumes are not levelled against
   each other. The first sector open after each Mount erases the spare again (one extra erase per
   boot at most).
@@ -89,9 +90,9 @@ encryption. No heap.
   | `END` | `ReadRecord` (false) | No record yet; the reader did not move. |
   | `BUF_TOO_SMALL` | `ReadRecord` (false) | Nothing copied, the reader did not move; `*recordLen` is the record's length. |
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
-  | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks and was skipped. |
+  | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks and was skipped; the buffer is zeroed. |
   | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; the buffer is zeroed. |
-  | `DEVICE` | `Format`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the reader did not move. `Format`: also a header that never reads back while counters restart. |
+  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again. `Mount`, `Format`: no sector header read back (the flash is not answering); nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the reader did not move. `Format`: also a header that never reads back while counters restart. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
   | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. |
@@ -117,7 +118,8 @@ encryption. No heap.
 
 static SSFFSRVol_t _appLog;
 
-/* Never format on MISMATCH or KEY: that would empty a log the build or key cannot read. */
+/* Format only on NOT_FORMATTED: on MISMATCH or KEY it would empty a log the build or key */
+/* cannot read, and DEVICE is a flash that did not answer.                                */
 bool AppLogStart(void *flashCtx)
 {
     SSFFSROutcome_t outcome;
@@ -518,8 +520,9 @@ leaves part of the old volume, and Format again completes.
 | `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SALT_SIZE` [random bytes](#encryption) |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`; `false` with `DEVICE` (format again; with counters exhausted, a
-sector header that never reads back may hold the salt) or `MISMATCH` (keyed, counters exhausted,
+**Returns:** `true` with `OK`; `false` with `DEVICE` (format again; no sector header read back,
+nothing erased; or, with counters exhausted, a sector header that never reads back may hold the
+salt) or `MISMATCH` (keyed, counters exhausted,
 salt already on flash: format with a new salt).
 
 <a id="ssffsrmount"></a>
@@ -544,8 +547,9 @@ mounted again.
 | `seedOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SEED_SIZE` [random bytes](#encryption), fresh at every boot |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`; `false` with `NOT_FORMATTED`, `MISMATCH` or `KEY`. Mount one volume
-at a time.
+**Returns:** `true` with `OK`; `false` with `NOT_FORMATTED`, `MISMATCH`, `KEY` or `DEVICE` (no
+sector header read back: the flash is not answering, mount again; never format on it). Mount
+one volume at a time.
 
 <a id="ssffsrunmount"></a>
 

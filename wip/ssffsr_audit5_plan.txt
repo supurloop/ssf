@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time.
-Status  : K00 (10d9063), K01 (COMMIT).
+Status  : K00 (10d9063), K01 (4396d7a), K02 + K03 (COMMIT).
 
 Decisions
 ---------
@@ -55,4 +55,13 @@ Steps
        DEVICE when no header reads back; CORRUPT row: the buffer is zeroed. Audit 4
        I02 corrected by audit 5 I01 (no doc change). Figures only if the code grew
        measurably.
+       DONE 2026-12-11: "Failed reads" note: no sector header reading back is a flash that
+       is not answering, Mount and Format DEVICE, nothing written; DEVICE row lists Mount
+       again (no header read back: try again, never format on it); CORRUPT row: the
+       buffer is zeroed; the plain example's comment: format only on NOT_FORMATTED (the
+       keyed example already formats only on it); Format Returns: DEVICE with no header
+       read back, nothing erased; Mount Returns gain DEVICE. Figures (ranges.py, HEAD
+       4396d7a): flash 7548 / 9133 B, still 7.4-8.9 KB; stack unchanged; no README change.
+       doccheck 24 blocks pass.
   K03  Spot check ssffsr-p1; main build and cross only when asked.
+       DONE 2026-12-11: ssffsr-p1 PASS after K00 and K01 (K02 is docs only).

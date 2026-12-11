@@ -1339,13 +1339,15 @@ bool SSFX509IsKeyRSA(const SSFX509Cert_t *cert)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the EC public key is on P-256, else false.                                    */
+/* Returns true if the key is id-ecPublicKey on P-256, else false.                               */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX509IsKeyP256(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->ecCurveOidRaw, cert->ecCurveOidRawLen,
-                            _SSFX509OidP256, sizeof(_SSFX509OidP256));
+    return (_SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
+                             _SSFX509OidEcPubKey, sizeof(_SSFX509OidEcPubKey)) &&
+            _SSFX509OIDMatch(cert->ecCurveOidRaw, cert->ecCurveOidRawLen,
+                             _SSFX509OidP256, sizeof(_SSFX509OidP256)));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2999,13 +3001,15 @@ bool SSFX509EncodeCSR(uint8_t *derOutOpt, uint32_t derSize, const SSFX509CSRPara
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the EC public key is on P-384, else false.                                    */
+/* Returns true if the key is id-ecPublicKey on P-384, else false.                               */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX509IsKeyP384(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->ecCurveOidRaw, cert->ecCurveOidRawLen,
-                            _SSFX509OidP384, sizeof(_SSFX509OidP384));
+    return (_SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
+                             _SSFX509OidEcPubKey, sizeof(_SSFX509OidEcPubKey)) &&
+            _SSFX509OIDMatch(cert->ecCurveOidRaw, cert->ecCurveOidRawLen,
+                             _SSFX509OidP384, sizeof(_SSFX509OidP384)));
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -386,8 +386,8 @@ bool SSFX509IsValid(const SSFX509Cert_t *cert, uint64_t nowUnixSec);
 ```c
 /* Subject public key: what the certificate certifies */
 bool SSFX509IsKeyRSA(const SSFX509Cert_t *cert);             /* pubKeyAlg == rsaEncryption         */
-bool SSFX509IsKeyP256(const SSFX509Cert_t *cert);            /* ecCurveOid == secp256r1            */
-bool SSFX509IsKeyP384(const SSFX509Cert_t *cert);            /* ecCurveOid == secp384r1            */
+bool SSFX509IsKeyP256(const SSFX509Cert_t *cert);            /* id-ecPublicKey on secp256r1        */
+bool SSFX509IsKeyP384(const SSFX509Cert_t *cert);            /* id-ecPublicKey on secp384r1        */
 bool SSFX509IsKeyEd25519(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-Ed25519            */
 bool SSFX509IsKeyHSSLMS(const SSFX509Cert_t *cert);          /* pubKeyAlg == id-alg-hss-lms-hashsig */
 bool SSFX509IsKeyMLDSA44(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-44          */

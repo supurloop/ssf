@@ -3295,6 +3295,40 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509IsKeyP256(&oc) == false);
 #endif /* SSF_EC_CONFIG_ENABLE_P256 */
 
+        /* 4c. X509-03: a curve named under another key algorithm (id-ecDH) is not an EC */
+        /* signing key on that curve; the same curve under id-ecPublicKey is              */
+        {
+            static const uint8_t ecdhOid[] = { 0x2Bu, 0x81u, 0x04u, 0x01u, 0x0Cu };
+            static const uint8_t p256Oid[] = {
+                0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x03u, 0x01u, 0x07u
+            };
+            static const uint8_t p384Oid[] = { 0x2Bu, 0x81u, 0x04u, 0x00u, 0x22u };
+            static const uint8_t fakeSig[64] = { 0xBBu };
+            static uint8_t pub[97] = { 0x04u };
+            static uint8_t der[1024];
+            static SSFX509GenParams_t gp;
+            static const uint8_t ser[] = { 0x34u };
+            uint32_t derLen;
+            uint8_t k;
+
+            for (k = 0; k < 4u; k++)
+            {
+                const bool is384 = ((k & 1u) != 0u);
+                const bool isEcdh = ((k & 2u) != 0u);
+
+                _utGenBaseParams(&gp, ser, pub, is384 ? 97u : 65u);
+                gp.pubKeyAlgOidRaw = isEcdh ? ecdhOid : _utPubKeyAlgOid;
+                gp.pubKeyAlgOidRawLen = isEcdh ? sizeof(ecdhOid) : sizeof(_utPubKeyAlgOid);
+                gp.ecCurveOidRaw = is384 ? p384Oid : p256Oid;
+                gp.ecCurveOidRawLen = is384 ? sizeof(p384Oid) : sizeof(p256Oid);
+                SSF_ASSERT(SSFX509EncodeCert(der, sizeof(der), &gp, fakeSig, sizeof(fakeSig),
+                                             &derLen));
+                SSF_ASSERT(SSFX509Parse(der, derLen, &oc));
+                SSF_ASSERT(SSFX509IsKeyP256(&oc) == ((!is384) && (!isEcdh)));
+                SSF_ASSERT(SSFX509IsKeyP384(&oc) == (is384 && (!isEcdh)));
+            }
+        }
+
         /* 4c. Negative: RSA-related OID helpers */
         SSF_ASSERT(SSFX509IsSigRSAPKCS1SHA256(&oc) == false);
         SSF_ASSERT(SSFX509IsSigRSAPKCS1SHA384(&oc) == false);

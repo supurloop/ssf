@@ -12,7 +12,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. No on-flash format change (SSF_FSR_FORMAT_VERSION stays 1). Step
           numbers never change; done steps are marked in place. Decisions are asked one at
           a time, when their step comes up.
-Status  : L01 (99b79cf), L02 (COMMIT).
+Status  : L01 (99b79cf), L02 (59c0076); L03 (COMMIT).
 
 Background (current code)
 -------------------------
@@ -104,6 +104,13 @@ Steps
   L03  Mount, head with data: _SSFFSRScanHead tracks the newest data record position.
        Tests: remount reads the newest; torn tail (last data record bad, S29) reads the
        one before it; head whose last record is a service record.
+       DONE 2026-12-11: _SSFFSRScanHead keeps the newest data record (and the one before
+       it, for an S29 tear of the last record) and sets lastOffset; with no data record
+       in the head it sets the end (L04 replaces that). The MountScan placeholder is gone.
+       Tests: _SSFFSRUTCheckLast helper; every _SSFFSRUTMountTorn kind checks FROM_LAST
+       (newest before the tear, or before an unreadable record); _SSFFSRUTFromLast remounts
+       with data last and with a service record last. Red at the Tell check (placeholder).
+       Spot check ssffsr-p1 PASS.
   L04  Mount, head without data (per LD01, LD02): tests: head filled by service records
        only, newest data one and two sectors back; after Reset then remount (END); a
        decayed header on the walk (per LD02); encrypted volume variant.

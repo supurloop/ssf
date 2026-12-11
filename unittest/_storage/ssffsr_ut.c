@@ -1058,6 +1058,21 @@ static void _SSFFSRUTMount(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Asserts that a FROM_LAST reader starts at offset and reads a record of len bytes, then END.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTRead(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSROutcome_t expect,
+                          size_t expectLen);
+static void _SSFFSRUTCheckLast(SSFFSRVol_t *vol, uint64_t offset, size_t len)
+{
+    SSFFSRReader_t reader;
+
+    SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_LAST, 0);
+    SSF_ASSERT(SSFFSRTell(&reader) == offset);
+    _SSFFSRUTRead(vol, &reader, SSF_FSR_OUTCOME_OK, len);
+    _SSFFSRUTRead(vol, &reader, SSF_FSR_OUTCOME_END, 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests Mount's head walk: torn tails close the head (S28, S29, S06 amended).              */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTMountTorn(void)
@@ -1071,6 +1086,8 @@ static void _SSFFSRUTMountTorn(void)
     uint32_t p2;
     uint32_t pos;
     uint32_t kind;
+    uint32_t lastPos;
+    uint32_t lastLen;
 
     for (kind = 0; kind < 7u; kind++)
     {
@@ -1080,6 +1097,8 @@ static void _SSFFSRUTMountTorn(void)
         p1 = _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 10u, 0x61u);
         p2 = _SSFFSRUTPutDataRec(0, p1, 20u, 0x62u);
         pos = p2;
+        lastPos = p1;                  /* The newest good data record: the second, else first */
+        lastLen = 20u;
         if (kind == 0)
         {
             /* Undecodable record header */
@@ -1110,19 +1129,27 @@ static void _SSFFSRUTMountTorn(void)
             /* Unreadable record header: the end is before it */
             SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, p1));
             pos = p1;
+            lastPos = SSF_FSR_RECORD_AREA;
+            lastLen = 10u;
         }
         else if (kind == 5)
         {
             /* Unreadable last record: its check cannot be verified */
             SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, p1 + SSF_FSR_REC_HDR_SIZE));
             pos = p1;
+            lastPos = SSF_FSR_RECORD_AREA;
+            lastLen = 10u;
         }
         else
         {
             /* A record header that runs past the sector end */
             pos = p2;
             while ((ss - pos) >= SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD, SSF_FSR_REC_CRC_SIZE))
-            { pos = _SSFFSRUTPutDataRec(0, pos, SSF_FSR_MAX_RECORD, 0x63u); }
+            {
+                lastPos = pos;
+                lastLen = SSF_FSR_MAX_RECORD;
+                pos = _SSFFSRUTPutDataRec(0, pos, SSF_FSR_MAX_RECORD, 0x63u);
+            }
 
             /* Not possible where maximum records fill the sector exactly (S39) */
             if ((ss - pos) < SSF_FSR_REC_HDR_SIZE) continue;
@@ -1132,6 +1159,7 @@ static void _SSFFSRUTMountTorn(void)
         _SSFFSRUTCheckMount(0, pos - SSF_FSR_RECORD_AREA, 2u * ra);
         SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
         SSF_ASSERT(vol.isHeadClosed);
+        _SSFFSRUTCheckLast(&vol, lastPos - SSF_FSR_RECORD_AREA, lastLen);   /* fsr_from_last L03 */
         SSFFSRUnmount(&vol);
     }
 
@@ -2267,6 +2295,12 @@ static void _SSFFSRUTFromLast(void)
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(3u));
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
 
+    /* Mount finds the newest data record in the head (L03) */
+    last = vol.endOffset - SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(3u), _SSFFSRUTCheckSize());
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    _SSFFSRUTCheckLast(&vol, last, SSF_FSR_UT_LEN(3u));
+
     /* Service records after the newest data record are not data (L02) */
     last = vol.endOffset - SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(3u), _SSFFSRUTCheckSize());
     through = vol.endOffset;
@@ -2276,6 +2310,11 @@ static void _SSFFSRUTFromLast(void)
     SSF_ASSERT(SSFFSRTell(&reader) == last);
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(3u));
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+
+    /* Mount: the head's last record is a service record, the newest data is before it (L03) */
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    _SSFFSRUTCheckLast(&vol, last, SSF_FSR_UT_LEN(3u));
 
     /* A failed Append leaves the newest; the next one opens a sector and is the newest */
     SSFFSSimFailAt(&_ssfFSRUTSim, 0);

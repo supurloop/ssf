@@ -529,9 +529,10 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint32_t pos, const SSFF
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Walks the head sector's records: sets headPos and isHeadClosed and raises the service         */
-/* cursors from good service records. A torn tail (undecodable header, record past the sector    */
-/* end, bad last check, or anything not blank after the last record) closes the head (S28, S29). */
+/* Walks the head sector's records: sets headPos, isHeadClosed and lastOffset and raises the     */
+/* service cursors from good service records. A torn tail (undecodable header, record past the   */
+/* sector end, bad last check, or anything not blank after the last record) closes the head      */
+/* (S28, S29).                                                                                   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRScanHead(SSFFSRVol_t *vol)
 {
@@ -541,6 +542,8 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     uint32_t base;
     uint32_t pos = SSF_FSR_RECORD_AREA;
     uint32_t lastPos = 0;
+    uint32_t dataPos = 0;              /* Newest data record, 0 if none */
+    uint32_t prevDataPos = 0;          /* The data record before it, 0 if none */
     uint32_t size;
     uint64_t through;
     bool isLast = false;
@@ -563,6 +566,11 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
         isLast = true;
         lastPos = pos;
         isLastGood = false;
+        if (rec.type == SSF_FSR_REC_TYPE_DATA)
+        {
+            prevDataPos = dataPos;
+            dataPos = pos;
+        }
 
         /* A good service record raises its consumer's cursor (never lowers it) */
         if (rec.type == SSF_FSR_REC_TYPE_SERVICE)
@@ -591,7 +599,12 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     {
         if (rec.type == SSF_FSR_REC_TYPE_DATA)
         { isLastGood = _SSFFSRIsRecordGood(vol, lastPos, &rec, NULL); }
-        if (isLastGood == false) { isTorn = true; pos = lastPos; }
+        if (isLastGood == false)
+        {
+            isTorn = true;
+            pos = lastPos;
+            if (dataPos == lastPos) dataPos = prevDataPos;
+        }
     }
 
     /* A torn program can clear bits after a header that still reads erased (S06 amended) */
@@ -601,6 +614,10 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     vol->headPos = pos;
     vol->isHeadClosed = isTorn;
     vol->isHeadTorn = isTorn;
+
+    /* No data record in the head: none known (fsr_from_last L04 looks in older sectors) */
+    if (dataPos == 0) dataPos = pos;
+    vol->lastOffset = vol->headStart + (dataPos - SSF_FSR_RECORD_AREA);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -722,7 +739,6 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     /* Head sector: end, torn tail, service records */
     _SSFFSRScanHead(vol);
     vol->endOffset = vol->headStart + (vol->headPos - SSF_FSR_RECORD_AREA);
-    vol->lastOffset = vol->endOffset;
     vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
 
     /* No consumer has serviced past the end; a cursor beyond it came from bad flash (R03) */

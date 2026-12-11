@@ -26,7 +26,8 @@ derives a fresh key per message.
   timing leak. For a truncated tag, compare with [`SSFCryptCTMemEq()`](ssfcrypt.md).
 - The key is the raw 32 bytes `r || s`; the module clamps `r`.
 - **Context lifecycle:** zero it before the first `Begin` (`SSFPoly1305Context_t ctx = {0};`).
-  `End` wipes it, so it can be reused with `Begin` directly.
+  `End` wipes it, so it can be reused with `Begin` directly. To abandon a MAC without a tag,
+  call [`SSFPoly1305DeInit()`](#ssfpoly1305deinit), which wipes the key from the context.
 - Timing does not depend on the key or message, provided the 32 × 32 → 64-bit multiply is
   constant time. Cortex-M0 / M0+ / M23 get a branch-free helper by default; for other cores
   whose multiply is a library call or finishes early (Cortex-M3), see
@@ -65,6 +66,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFPoly1305Begin(ctx, key, keyLen)`](#ssfpoly1305begin) | Incremental: start |
 | [`void SSFPoly1305Update(ctx, msg, msgLen)`](#ssfpoly1305update) | Incremental: add data |
 | [`void SSFPoly1305End(ctx, tagOut, tagSize)`](#ssfpoly1305end) | Incremental: write tag and wipe context |
+| [`void SSFPoly1305DeInit(ctx)`](#ssfpoly1305deinit) | Incremental: wipe context without a tag |
 
 ### Definitions
 
@@ -249,4 +251,35 @@ SSFPoly1305Update(&ctx, (const uint8_t *)"Cryptographic ", 14u);
 SSFPoly1305Update(&ctx, (const uint8_t *)"Forum Research Group", 20u);
 SSFPoly1305End(&ctx, tag, sizeof(tag));
 /* tag == a8 06 1d c1 30 51 36 c6 c2 2b 8b af 0c 01 27 a9, as in the one-shot example */
+```
+
+---
+
+<a id="ssfpoly1305deinit"></a>
+
+### [↑](#functions) [`void SSFPoly1305DeInit()`](#functions)
+
+```c
+void SSFPoly1305DeInit(SSFPoly1305Context_t *ctx);
+```
+
+Securely zeroes the context without writing a tag, for a MAC that is abandoned part way. Any
+state is accepted: begun, wiped by `End`, or never used.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in-out | `SSFPoly1305Context_t *` | Context. Non-`NULL`. |
+
+**Returns:** nothing.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+extern const uint8_t key[SSF_POLY1305_KEY_SIZE];
+SSFPoly1305Context_t ctx = {0};
+
+SSFPoly1305Begin(&ctx, key, sizeof(key));
+SSFPoly1305Update(&ctx, (const uint8_t *)"partial", 7u);
+SSFPoly1305DeInit(&ctx);                           /* abandoned: key and state wiped */
 ```

@@ -91,7 +91,7 @@ Extract then Expand, writing `okmLen` bytes of key to `okmOut`.
 | `hash` | in | `SSFHMACHash_t` | [Hash selector](ssfhmac.md#hashes) |
 | `salt` | in | `const uint8_t *` | Salt. May be `NULL` if `saltLen` is `0` (zero salt). |
 | `saltLen` | in | `size_t` | Salt length |
-| `ikm` | in | `const uint8_t *` | Input keying material. Non-`NULL`. |
+| `ikm` | in | `const uint8_t *` | Input keying material. May be `NULL` if `ikmLen` is `0`. |
 | `ikmLen` | in | `size_t` | IKM length |
 | `info` | in | `const uint8_t *` | Context. May be `NULL` if `infoLen` is `0`. |
 | `infoLen` | in | `size_t` | Context length |
@@ -157,7 +157,7 @@ without repeating Extract.
 | `hash` | in | `SSFHMACHash_t` | [Hash selector](ssfhmac.md#hashes) |
 | `salt` | in | `const uint8_t *` | Salt. May be `NULL` if `saltLen` is `0` (zero salt). |
 | `saltLen` | in | `size_t` | Salt length |
-| `ikm` | in | `const uint8_t *` | Input keying material. Non-`NULL`. |
+| `ikm` | in | `const uint8_t *` | Input keying material. May be `NULL` if `ikmLen` is `0`. |
 | `ikmLen` | in | `size_t` | IKM length |
 | `prkOut` | out | `uint8_t *` | PRK; the first `HashLen` bytes are written. Non-`NULL`. |
 | `prkSize` | in | `size_t` | Size of `prkOut`, `≥` [`SSFHMACGetHashSize(hash)`](ssfhmac.md#ssfhmacgethashsize) |

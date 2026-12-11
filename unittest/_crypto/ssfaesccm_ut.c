@@ -296,7 +296,8 @@ void SSFAESCCMUnitTest(void)
                                     out, sizeof(out)) == false);
     }
 
-    /* (Hardening) aadLen >= 0xFF00 needs the unsupported long length form; both APIs assert */
+    /* aadLen >= 0xFF00 needs the unsupported long length form: Encrypt traps, Decrypt (a */
+    /* length a receiver may take from the wire, SYM-06) returns false and writes nothing.   */
     {
         static uint8_t aadBig[0xFF00];
         static const uint8_t key[16] = { 0 };
@@ -314,10 +315,12 @@ void SSFAESCCMUnitTest(void)
         SSFAESCCMEncrypt(pt, sizeof(pt), nonce, sizeof(nonce), aadBig, sizeof(aadBig) - 1u,
                          key, sizeof(key), tag, sizeof(tag), ct, sizeof(ct));
 
-        /* Decrypt likewise rejects the oversized AAD. */
-        SSF_ASSERT_TEST(SSFAESCCMDecrypt(ct, sizeof(ct), nonce, sizeof(nonce),
-                                         aadBig, sizeof(aadBig), key, sizeof(key),
-                                         tag, sizeof(tag), pt, sizeof(pt)));
+        /* Decrypt refuses the oversized AAD without trapping. */
+        memset(pt, 0xEEu, sizeof(pt));
+        SSF_ASSERT(SSFAESCCMDecrypt(ct, sizeof(ct), nonce, sizeof(nonce),
+                                    aadBig, sizeof(aadBig), key, sizeof(key),
+                                    tag, sizeof(tag), pt, sizeof(pt)) == false);
+        SSF_ASSERT(pt[0] == 0xEEu);
     }
 
     /* ---- NIST SP 800-38C Example 1: AES-128, Nonce=7, Tag=4 ---- */

@@ -26,6 +26,9 @@ ChaCha20 stream cipher (RFC 8439, IETF 96-bit nonce). Not authenticated: for AEA
 - Constant time: only 32-bit add, XOR and rotate, no table lookups.
 - **`counter` must not wrap**: `counter + ⌈ptLen / 64⌉ ≤ 2³²` or the call traps (wrap behaviour is
   not interoperable). Past that, change the nonce.
+- **Long messages in pieces:** each call starts at the beginning of block `counter`, and the
+  module keeps no state between calls. Split the message into pieces that are a multiple of
+  64 bytes (except the last), and advance `counter` by `pieceLen / 64` for the next call.
 
 <a id="configuration"></a>
 

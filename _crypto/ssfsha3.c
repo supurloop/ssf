@@ -373,10 +373,7 @@ static void _SSFSHA3AbsorbBytes(SSFSHA3Context_t *context, const uint8_t *msg, s
     /* XOR in whole little-endian lanes; the position is on a lane boundary or no input is left */
     while (msgLen >= SSF_SHA3_LANE_BYTE_SIZE)
     {
-        state[pos >> 3] ^= ((uint64_t)msg[0]) | (((uint64_t)msg[1]) << 8) |
-                           (((uint64_t)msg[2]) << 16) | (((uint64_t)msg[3]) << 24) |
-                           (((uint64_t)msg[4]) << 32) | (((uint64_t)msg[5]) << 40) |
-                           (((uint64_t)msg[6]) << 48) | (((uint64_t)msg[7]) << 56);
+        state[pos >> 3] ^= SSF_GETU64LE(msg);
         pos = (uint8_t)(pos + SSF_SHA3_LANE_BYTE_SIZE);
         msg += SSF_SHA3_LANE_BYTE_SIZE;
         msgLen -= SSF_SHA3_LANE_BYTE_SIZE;
@@ -588,7 +585,7 @@ void SSFSHA3(const uint8_t *msg, size_t msgLen, uint8_t *hashOut, size_t hashSiz
 {
     SSFSHA3Context_t context;
 
-    SSF_REQUIRE(msg != NULL);
+    SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
     SSF_REQUIRE(hashOut != NULL);
     SSF_REQUIRE((hashBitSize == 224u) || (hashBitSize == 256u) || (hashBitSize == 384u) ||
                 (hashBitSize == 512u));
@@ -607,7 +604,7 @@ void SSFSHA3Shake(const uint8_t *msg, size_t msgLen, uint8_t *hashOut, size_t ha
 {
     SSFSHA3Context_t context;
 
-    SSF_REQUIRE(msg != NULL);
+    SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
     SSF_REQUIRE(hashOut != NULL);
     SSF_REQUIRE(hashLen > 0u);
     SSF_REQUIRE((securityBits == 128u) || (securityBits == 256u));

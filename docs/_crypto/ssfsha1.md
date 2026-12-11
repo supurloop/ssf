@@ -24,6 +24,9 @@ RFC 6455 WebSocket handshake; otherwise use [`ssfsha2`](ssfsha2.md).
 - **Context lifecycle:** `End` wipes the context; call `Begin` again before reuse. `Update` or
   `End` on a context not begun, or already ended, traps.
 - Total input is limited to 2⁶¹ − 1 bytes (FIPS 180-4); an `Update` past that traps.
+- The message schedule is wiped after each block; the working variables `a`..`e` and their
+  temporaries are not (best effort). On a register-poor target they may stay on the stack, so
+  wipe the stack after keyed use (HMAC, HKDF) if that matters.
 
 <a id="configuration"></a>
 

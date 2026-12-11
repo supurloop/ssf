@@ -178,6 +178,16 @@ void SSFPoly1305Update(SSFPoly1305Context_t *ctx, const uint8_t *msg, size_t msg
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Wipes ctx (key, accumulator and buffer) whether it is begun, ended or never used.             */
+/* --------------------------------------------------------------------------------------------- */
+void SSFPoly1305DeInit(SSFPoly1305Context_t *ctx)
+{
+    SSF_REQUIRE(ctx != NULL);
+
+    SSFCryptSecureZero(ctx, sizeof(*ctx));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Incremental API: finalize, emit the 16-byte tag, zeroise the context.                         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tagOut, size_t tagSize)

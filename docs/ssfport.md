@@ -36,11 +36,15 @@ None.
   `SSF_CONFIG_*_UNIT_TEST`, `SSF_CONFIG_HAVE_OPENSSL` and `SSF_CONFIG_MQTTC_UNIT_TEST_BROKER`;
   a module's own setting still overrides it.
 - `SSF_NOINLINE` gives a function its own frame (stack-scrub and side-channel helpers).
-- `SSF_OPTIMIZER_BARRIER(p)` makes the compiler materialize `p` and fences memory, so scrub
-  helpers are not elided; `volatile` alone is not enough on MSVC.
+- `SSF_OPTIMIZER_BARRIER(p)` makes the compiler materialize `p` and fences memory. The stack-scrub
+  helpers use it so their scratch array is not optimized away. `SSFCryptSecureZero` does not need
+  it: every store is through a `volatile` pointer, which no compiler, MSVC included, may drop.
+  On compilers other than GCC, clang and MSVC it does nothing; check the stack scrubs there.
 - `SSF_CT_VALUE_BARRIER(x)` hides a register-width value from the optimizer so a constant-time
   masked select is not turned into a branch (seen on Cortex-M0/M0+/M23). Used by the crypto
-  modules and the `SSFCryptCT*` predicates of [ssfcrypt](_crypto/ssfcrypt.md#notes).
+  modules and the `SSFCryptCT*` predicates of [ssfcrypt](_crypto/ssfcrypt.md#notes). On
+  compilers other than GCC and clang it copies through a 32-bit `volatile`, and a wider operand
+  fails to build.
 
 <a id="configuration"></a>
 

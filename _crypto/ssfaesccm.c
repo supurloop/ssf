@@ -147,7 +147,6 @@ static void _SSFAESCCMComputeTag(const SSFAESKeySchedule_t *ks, const uint8_t *n
 {
     uint8_t x[SSF_AESCCM_BLOCK_SIZE];
     uint8_t b[SSF_AESCCM_BLOCK_SIZE];
-    uint32_t pos;
     size_t chunk;
     size_t aadDone;
     size_t done = 0;
@@ -171,13 +170,11 @@ static void _SSFAESCCMComputeTag(const SSFAESKeySchedule_t *ks, const uint8_t *n
         memset(b, 0, SSF_AESCCM_BLOCK_SIZE);
         b[0] = (uint8_t)((aadLen >> 8) & 0xFFu);
         b[1] = (uint8_t)(aadLen & 0xFFu);
-        pos = 2;
 
         /* Fill the rest of the first block with AAD data */
         chunk = aadLen;
         if (chunk > (SSF_AESCCM_BLOCK_SIZE - 2u)) chunk = SSF_AESCCM_BLOCK_SIZE - 2u;
-        memcpy(&b[pos], aad, chunk);
-        pos = 0; /* reset for subsequent blocks */
+        memcpy(&b[2], aad, chunk);
         _SSFAESCCMXorBlock(x, b);
         _SSFAESCCMEncBlock(ks, x, x);
 
@@ -321,13 +318,19 @@ bool SSFAESCCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *nonce, siz
     SSF_REQUIRE(nonce != NULL);
     SSF_REQUIRE((nonceLen >= 7u) && (nonceLen <= 13u));
     SSF_REQUIRE((aad != NULL) || (aadLen == 0));
-    SSF_REQUIRE(aadLen < 0xFF00u);
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE((keyLen == 16u) || (keyLen == 24u) || (keyLen == 32u));
     SSF_REQUIRE(tag != NULL);
     SSF_REQUIRE((tagLen >= 4u) && (tagLen <= 16u) && ((tagLen & 1u) == 0));
     SSF_REQUIRE((ptOut != NULL) || (ctLen == 0));
     SSF_REQUIRE(ptSize >= ctLen);
+
+    /* Does aadLen, which may come from the wire, need the unsupported long length form? */
+    if (aadLen >= 0xFF00u)
+    {
+        /* Yes, refuse it without reading ct or writing ptOut */
+        return false;
+    }
     {
         uint32_t L = (uint32_t)(15u - nonceLen);
         /* Is ctLen too large for the L-byte length field? */

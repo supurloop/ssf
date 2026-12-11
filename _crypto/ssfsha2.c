@@ -117,7 +117,7 @@ void SSFSHA2_32(const uint8_t *msg, uint32_t msgLen, uint8_t *hashOut, uint32_t 
 {
     SSFSHA2_32Context_t context;
 
-    SSF_ASSERT(msg != NULL);
+    SSF_ASSERT((msg != NULL) || (msgLen == 0u));
     SSF_ASSERT(hashOut != NULL);
     SSF_ASSERT((hashBitSize == 256) || (hashBitSize == 224));
     SSF_ASSERT(hashSize >= (uint32_t)(hashBitSize >> 3));
@@ -135,7 +135,7 @@ void SSFSHA2_64(const uint8_t *msg, uint32_t msgLen, uint8_t *hashOut, uint32_t 
 {
     SSFSHA2_64Context_t context;
 
-    SSF_ASSERT(msg != NULL);
+    SSF_ASSERT((msg != NULL) || (msgLen == 0u));
     SSF_ASSERT(hashOut != NULL);
     SSF_ASSERT(((hashBitSize == 512) && ((truncationBitSize == 0) || (truncationBitSize == 256) ||
                                          (truncationBitSize == 224))) ||

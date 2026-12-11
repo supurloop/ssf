@@ -791,7 +791,17 @@ static void _UTDBC(void)
     SSF_ASSERT_TEST(_SSFSHA3UTKeccakF1600Form(lanes, 2u));
 
     /* One-shot */
-    SSF_ASSERT_TEST(SSFSHA3(NULL, 0, out, sizeof(out), 256));
+    /* (NULL, 0) is the empty message, as in Update (HASH-09) */
+    {
+        uint8_t e[64];
+
+        SSFSHA3(NULL, 0, out, sizeof(out), 256);
+        SSFSHA3((const uint8_t *)"", 0, e, sizeof(e), 256);
+        SSF_ASSERT(memcmp(out, e, 32u) == 0);
+        SSFSHA3Shake(NULL, 0, out, 32u, 128);
+        SSFSHA3Shake((const uint8_t *)"", 0, e, 32u, 128);
+        SSF_ASSERT(memcmp(out, e, 32u) == 0);
+    }
     SSF_ASSERT_TEST(SSFSHA3(NULL, 1, out, sizeof(out), 256));
     SSF_ASSERT_TEST(SSFSHA3(msg, sizeof(msg), NULL, sizeof(out), 256));
     SSF_ASSERT_TEST(SSFSHA3(msg, sizeof(msg), out, SSF_SHA3_256_BYTE_SIZE - 1u, 256));
@@ -862,7 +872,6 @@ static void _UTDBC(void)
     SSFSHA3SpongeDeInit(&ctx);
 
     /* SHAKE one-shot (U16: as SSFSHA3) */
-    SSF_ASSERT_TEST(SSFSHA3Shake(NULL, 0, out, 1, 128));
     SSF_ASSERT_TEST(SSFSHA3Shake(NULL, 1, out, 1, 128));
     SSF_ASSERT_TEST(SSFSHA3Shake(msg, sizeof(msg), NULL, 1, 128));
     SSF_ASSERT_TEST(SSFSHA3Shake(msg, sizeof(msg), NULL, 0, 128));

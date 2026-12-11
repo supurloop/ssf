@@ -43,10 +43,14 @@
 /* ssfchacha20poly1305.c/h - ChaCha20-Poly1305 AEAD.                                             */
 /* ssfcrypt.c/h            - Secure compare and zero.                                            */
 /* ssfec.c/h               - EC math over NIST curves.                                           */
+/* ssfcms.c/h              - CMS SignedData signature verification.                              */
 /* ssfecdsa.c/h            - ECDSA digital signatures and ECDH key agreement.                    */
-/* ssfed25519.c/hh         - Ed25519 digital signature.                                          */
+/* ssfed25519.c/h          - Ed25519 digital signature.                                          */
+/* ssffe25519.c/h          - Curve25519 field arithmetic.                                        */
 /* ssfhkdf.c/h             - HMAC-based key derivation.                                          */
 /* ssfhmac.c/h             - HMAC keyed-hash message authentication.                             */
+/* ssflms.c/h              - LMS / HSS hash-based signature verification.                        */
+/* ssfmldsa.c/h            - ML-DSA post-quantum digital signature.                              */
 /* ssfmlkem.c/h            - ML-KEM post-quantum key encapsulation.                              */
 /* ssfpoly1305.c/h         - Poly1305 message authentication.                                    */
 /* ssfprng.c/h             - Fast-key-erasure AES PRNG (not an SP 800-90A DRBG).                 */
@@ -54,7 +58,8 @@
 /* ssfsha1.c/h             - SHA-1 hash.                                                         */
 /* ssfsha2.c/h             - SHA-2 hash.                                                         */
 /* ssfsha3.c/h             - SHA-3 hash and SHAKE extendable-output functions.                   */
-/* ssftls.c/h              - TLS 1.3 core: key schedule, record layer, handshake message codec.  */
+/* ssfslhdsa.c/h           - SLH-DSA post-quantum hash-based digital signature.                  */
+/* ssftls.c/h              - TLS 1.3 core: key schedule and record layer.                        */
 /* ssfx25519.c/h           - X25519 Diffie-Hellman key exchange.                                 */
 /*                                                                                               */
 /* If you have any questions, please email me at xxx@xxx, or call me on (XXX) XXX-XXXX.          */

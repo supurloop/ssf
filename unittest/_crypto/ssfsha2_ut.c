@@ -465,11 +465,22 @@ void SSFSHA2UnitTest(void)
     SSFSHA2_32Context_t ctx32;
     SSFSHA2_64Context_t ctx64;
 
-    SSF_ASSERT_TEST(SSFSHA256(NULL, 0, out, sizeof(out)));
+    /* (NULL, 0) is the empty message, as in Update (HASH-09); NULL with a length traps */
+    {
+        uint8_t e[64];
+
+        SSFSHA256(NULL, 0, out, sizeof(out));
+        SSFSHA256((const uint8_t *)"", 0, e, sizeof(e));
+        SSF_ASSERT(memcmp(out, e, 32u) == 0);
+        SSFSHA512(NULL, 0, out, sizeof(out));
+        SSFSHA512((const uint8_t *)"", 0, e, sizeof(e));
+        SSF_ASSERT(memcmp(out, e, 64u) == 0);
+    }
+    SSF_ASSERT_TEST(SSFSHA256(NULL, 1, out, sizeof(out)));
     SSF_ASSERT_TEST(SSFSHA256((uint8_t *)"", 0, NULL, sizeof(out)));
     SSF_ASSERT_TEST(SSFSHA256((uint8_t *)"", 0, out, 0));
 
-    SSF_ASSERT_TEST(SSFSHA512(NULL, 0, out, sizeof(out)));
+    SSF_ASSERT_TEST(SSFSHA512(NULL, 1, out, sizeof(out)));
     SSF_ASSERT_TEST(SSFSHA512((uint8_t *)"", 0, NULL, sizeof(out)));
     SSF_ASSERT_TEST(SSFSHA512((uint8_t *)"", 0, out, 0));
 

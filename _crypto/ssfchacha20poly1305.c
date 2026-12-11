@@ -133,11 +133,17 @@ bool SSFChaCha20Poly1305Decrypt(const uint8_t *ct, size_t ctLen, const uint8_t *
     SSF_REQUIRE(ivLen == SSF_CCP_NONCE_SIZE);
     SSF_REQUIRE(tagLen == SSF_CCP_TAG_SIZE);
     SSF_REQUIRE(ctLen <= ptSize);
-    SSF_REQUIRE(ctLen < ((uint32_t)512u * 1024u * 1024u));
     SSF_REQUIRE((auth != NULL) || (authLen == 0u));
     /* Checked here, not after the tag: a caller bug must trap on a forged packet too */
     SSF_REQUIRE((ct != NULL) || (ctLen == 0u));
     SSF_REQUIRE((ptOut != NULL) || (ctLen == 0u));
+
+    /* Is ctLen, which may come from the wire, at or above the 512 MiB cap? */
+    if (ctLen >= ((uint32_t)512u * 1024u * 1024u))
+    {
+        /* Yes, refuse it without reading ct or writing ptOut */
+        return false;
+    }
 
     /* Generate Poly1305 one-time key using counter=0 */
     memset(zeros, 0, sizeof(zeros));
@@ -154,6 +160,8 @@ bool SSFChaCha20Poly1305Decrypt(const uint8_t *ct, size_t ctLen, const uint8_t *
     {
         /* Scrub computedTag: on failure it holds the correct tag a forger wants to recover. */
         SSFCryptSecureZero(computedTag, sizeof(computedTag));
+        /* Zero ptOut as GCM, CCM and SIV do, so every AEAD fails the same way */
+        if (ctLen > 0u) memset(ptOut, 0, ctLen);
         return false;
     }
 

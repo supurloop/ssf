@@ -718,6 +718,16 @@ void SSFHKDFUnitTest(void)
         static const uint8_t ikm[] = { 0x01u };
 
         SSF_ASSERT(SSFHKDFExtract(SSF_HMAC_HASH_SHA256, NULL, 0, ikm, 1, prk, sizeof(prk)) == true);
+        /* (NULL, 0) ikm is the empty IKM (HASH-09); NULL with a length traps */
+        {
+            uint8_t e[32];
+
+            SSF_ASSERT(SSFHKDFExtract(SSF_HMAC_HASH_SHA256, NULL, 0, NULL, 0, prk, sizeof(prk)));
+            SSF_ASSERT(SSFHKDFExtract(SSF_HMAC_HASH_SHA256, NULL, 0, ikm, 0, e, sizeof(e)));
+            SSF_ASSERT(memcmp(prk, e, sizeof(e)) == 0);
+            SSF_ASSERT_TEST(SSFHKDFExtract(SSF_HMAC_HASH_SHA256, NULL, 0, NULL, 1, prk,
+                                           sizeof(prk)));
+        }
         SSF_ASSERT(SSFHKDFExpand(SSF_HMAC_HASH_SHA256, prk, sizeof(prk), NULL, 0,
                    okm, 32) == true);
         {
@@ -756,6 +766,33 @@ void SSFHKDFUnitTest(void)
                                 sizeof(okm)));
         SSF_ASSERT(SSFHKDFExtract(SSF_HMAC_HASH_SHA256, NULL, 0u, ikm, sizeof(ikm), prk,
                                   sizeof(prk)) == true);
+    }
+
+    /* HASH-12: the remaining contract traps (short PRK, NULL PRK or output buffers) */
+    {
+        static const uint8_t ikm[22] = { 0x0Bu };
+        uint8_t prk[SSF_HMAC_MAX_HASH_SIZE];
+        uint8_t okm[42];
+
+        SSF_ASSERT(SSFHKDFExtract(SSF_HMAC_HASH_SHA256, NULL, 0u, ikm, sizeof(ikm), prk,
+                                  sizeof(prk)) == true);
+        SSF_ASSERT_TEST(SSFHKDFExtract(SSF_HMAC_HASH_SHA256, NULL, 0u, ikm, sizeof(ikm), NULL,
+                                       sizeof(prk)));
+        SSF_ASSERT_TEST(SSFHKDFExtract(SSF_HMAC_HASH_SHA256, NULL, 0u, ikm, sizeof(ikm), prk,
+                                       31u));
+        SSF_ASSERT_TEST(SSFHKDFExpand(SSF_HMAC_HASH_SHA256, prk, 31u, NULL, 0u, okm,
+                                      sizeof(okm)));
+        SSF_ASSERT_TEST(SSFHKDFExpand(SSF_HMAC_HASH_SHA256, NULL, 32u, NULL, 0u, okm,
+                                      sizeof(okm)));
+        SSF_ASSERT_TEST(SSFHKDFExpand(SSF_HMAC_HASH_SHA256, prk, 32u, NULL, 0u, NULL,
+                                      sizeof(okm)));
+        SSF_ASSERT_TEST(SSFHKDFExpand(SSF_HMAC_HASH_SHA256, prk, 32u, NULL, 1u, okm,
+                                      sizeof(okm)));
+        SSF_ASSERT_TEST(SSFHKDF(SSF_HMAC_HASH_SHA256, NULL, 0u, ikm, sizeof(ikm), NULL, 0u, NULL,
+                                sizeof(okm)));
+        SSF_ASSERT_TEST(SSFHKDF(SSF_HMAC_HASH_SHA256, NULL, 0u, NULL, 1u, NULL, 0u, okm,
+                                sizeof(okm)));
+        SSF_ASSERT(SSFHKDFExpand(SSF_HMAC_HASH_SHA256, prk, 32u, NULL, 0u, okm, sizeof(okm)));
     }
 }
 #endif /* SSF_CONFIG_HKDF_UNIT_TEST */

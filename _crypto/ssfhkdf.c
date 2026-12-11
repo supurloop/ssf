@@ -44,7 +44,7 @@ bool SSFHKDFExtract(SSFHMACHash_t hash, const uint8_t *salt, size_t saltLen, con
     uint8_t zeroSalt[SSF_HMAC_MAX_HASH_SIZE];
 
     SSF_REQUIRE((salt != NULL) || (saltLen == 0u));
-    SSF_REQUIRE(ikm != NULL);
+    SSF_REQUIRE((ikm != NULL) || (ikmLen == 0u));
     SSF_REQUIRE(prkOut != NULL);
     SSF_REQUIRE((hash > SSF_HMAC_HASH_MIN) && (hash < SSF_HMAC_HASH_MAX));
 
@@ -156,17 +156,9 @@ bool SSFHKDF(SSFHMACHash_t hash, const uint8_t *salt, size_t saltLen, const uint
     hashSize = SSFHMACGetHashSize(hash);
     SSF_REQUIRE(okmLen <= (255u * hashSize));
 
-    /* Did Extract succeed? */
-    if (SSFHKDFExtract(hash, salt, saltLen, ikm, ikmLen, prk, sizeof(prk)))
-    {
-        /* Yes, run Expand to produce the OKM. */
-        ok = SSFHKDFExpand(hash, prk, hashSize, info, infoLen, okmOut, okmLen);
-    }
-    else
-    {
-        /* No, fail; prk gets scrubbed below regardless. */
-        ok = false;
-    }
+    /* Extract then Expand; both always return true, so neither can skip the scrub below */
+    ok = SSFHKDFExtract(hash, salt, saltLen, ikm, ikmLen, prk, sizeof(prk));
+    ok = SSFHKDFExpand(hash, prk, hashSize, info, infoLen, okmOut, okmLen) && ok;
     SSFCryptSecureZero(prk, sizeof(prk));
     return ok;
 }

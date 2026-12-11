@@ -72,6 +72,11 @@ static inline void SSF_PUTU32LE(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)(v >> 24);
 }
 
+static inline uint64_t SSF_GETU64LE(const uint8_t *p)
+{
+    return  (uint64_t)SSF_GETU32LE(p) | ((uint64_t)SSF_GETU32LE(&p[4]) << 32);
+}
+
 static inline void SSF_PUTU64LE(uint8_t *p, uint64_t v)
 {
     p[0] = (uint8_t)(v      );

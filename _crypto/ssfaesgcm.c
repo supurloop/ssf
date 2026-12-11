@@ -554,11 +554,17 @@ bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t
     SSF_REQUIRE((ptOut != NULL) || (ctLen == 0u));
     SSF_REQUIRE((auth != NULL) || (authLen == 0u));
 
-    SSF_REQUIRE(ctLen < ((uint32_t)512u * 1024u * 1024u));
     SSF_REQUIRE(ctLen <= ptSize);
     SSF_REQUIRE(ivLen > 0);
     SSF_REQUIRE((keyLen == 16) || (keyLen == 24) || (keyLen == 32));
     SSF_REQUIRE(((tagLen >= 12) && (tagLen <= 16)) || (tagLen == 8) || (tagLen == 4));
+
+    /* Is ctLen, which may come from the wire, at or above the 512 MiB cap? */
+    if (ctLen >= ((uint32_t)512u * 1024u * 1024u))
+    {
+        /* Yes, refuse it without reading ct or writing ptOut */
+        return false;
+    }
 
     /* Expand the round keys once for the hash subkey H and every GCTR keystream block. */
     SSFAESKeyScheduleInit(&ks, key, keyLen);

@@ -545,19 +545,23 @@ typedef uint64_t SSFPortTick_t;
 #ifdef _WIN32
 typedef HANDLE SSFMutex_t;
 #define SSF_MUTEX_DECLARATION(mutex) HANDLE mutex
-#define SSF_MUTEX_INIT(mutex) { \
+#define SSF_MUTEX_INIT(mutex) do { \
     mutex = CreateMutex(NULL, FALSE, NULL); \
     SSF_ASSERT(mutex != NULL); \
-}
-#define SSF_MUTEX_DEINIT(mutex) { \
+} while (0)
+#define SSF_MUTEX_DEINIT(mutex) do { \
     SSF_ASSERT(mutex != NULL); \
     CloseHandle(mutex); \
     mutex = NULL; \
-}
-#define SSF_MUTEX_ACQUIRE(mutex) { \
-    SSF_ASSERT(WaitForSingleObject(mutex, INFINITE) == WAIT_OBJECT_0); \
-}
-#define SSF_MUTEX_RELEASE(mutex) { SSF_ASSERT(ReleaseMutex(mutex)); }
+} while (0)
+#define SSF_MUTEX_ACQUIRE(mutex) do { \
+    DWORD _ssfMxW = WaitForSingleObject(mutex, INFINITE); \
+    SSF_ASSERT(_ssfMxW == WAIT_OBJECT_0); \
+} while (0)
+#define SSF_MUTEX_RELEASE(mutex) do { \
+    BOOL _ssfMxOk = ReleaseMutex(mutex); \
+    SSF_ASSERT(_ssfMxOk); \
+} while (0)
 #else /* _WIN32 */
 #include <pthread.h>
 #include <errno.h>
@@ -565,17 +569,30 @@ typedef HANDLE SSFMutex_t;
 
 typedef pthread_mutex_t SSFMutex_t;
 #define SSF_MUTEX_DECLARATION(mutex) pthread_mutex_t mutex
-#define SSF_MUTEX_INIT(mutex) { \
-    pthread_mutexattr_t attr; \
-    SSF_ASSERT(pthread_mutexattr_init(&attr) == 0); \
-    SSF_ASSERT(pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE) == 0); \
-    SSF_ASSERT(pthread_mutex_init(&mutex, &attr) == 0); \
-}
-#define SSF_MUTEX_DEINIT(mutex) { \
-    SSF_ASSERT(pthread_mutex_destroy(&mutex) == 0); \
-}
-#define SSF_MUTEX_ACQUIRE(mutex) { SSF_ASSERT(pthread_mutex_lock(&mutex) == 0); }
-#define SSF_MUTEX_RELEASE(mutex) { SSF_ASSERT(pthread_mutex_unlock(&mutex) == 0); }
+/* The attribute object is only needed during init; it is destroyed before returning */
+#define SSF_MUTEX_INIT(mutex) do { \
+    pthread_mutexattr_t _ssfMxAttr; \
+    int _ssfMxRc = pthread_mutexattr_init(&_ssfMxAttr); \
+    SSF_ASSERT(_ssfMxRc == 0); \
+    _ssfMxRc = pthread_mutexattr_settype(&_ssfMxAttr, PTHREAD_MUTEX_RECURSIVE); \
+    SSF_ASSERT(_ssfMxRc == 0); \
+    _ssfMxRc = pthread_mutex_init(&(mutex), &_ssfMxAttr); \
+    SSF_ASSERT(_ssfMxRc == 0); \
+    _ssfMxRc = pthread_mutexattr_destroy(&_ssfMxAttr); \
+    SSF_ASSERT(_ssfMxRc == 0); \
+} while (0)
+#define SSF_MUTEX_DEINIT(mutex) do { \
+    int _ssfMxRc = pthread_mutex_destroy(&(mutex)); \
+    SSF_ASSERT(_ssfMxRc == 0); \
+} while (0)
+#define SSF_MUTEX_ACQUIRE(mutex) do { \
+    int _ssfMxRc = pthread_mutex_lock(&(mutex)); \
+    SSF_ASSERT(_ssfMxRc == 0); \
+} while (0)
+#define SSF_MUTEX_RELEASE(mutex) do { \
+    int _ssfMxRc = pthread_mutex_unlock(&(mutex)); \
+    SSF_ASSERT(_ssfMxRc == 0); \
+} while (0)
 #endif /* _WIN32 */
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT && !SSF_MUTEX_DECLARATION */
 
@@ -601,6 +618,7 @@ typedef pthread_mutex_t SSFMutex_t;
 #define SSF_OPTIMIZER_BARRIER(p) \
     do { _ReadWriteBarrier(); (void)(*(volatile uint8_t *)(p)); } while (0)
 #else
+/* No fence on other compilers: SecureZero and the constant-time code rely on volatile alone. */
 #define SSF_OPTIMIZER_BARRIER(p) ((void)(p))
 #endif
 
@@ -610,8 +628,10 @@ typedef pthread_mutex_t SSFMutex_t;
 #if defined(__GNUC__) || defined(__clang__)
 #define SSF_CT_VALUE_BARRIER(x) __asm__("" : "+r"(x))
 #else
+/* Copies through a 32-bit volatile; a wider operand would be truncated, so it fails to build. */
 #define SSF_CT_VALUE_BARRIER(x) \
-    do { volatile uint32_t _ssfCtV = (uint32_t)(x); (x) = _ssfCtV; } while (0)
+    do { (void)sizeof(char[(sizeof(x) <= 4u) ? 1 : -1]); \
+         { volatile uint32_t _ssfCtV = (uint32_t)(x); (x) = _ssfCtV; } } while (0)
 #endif
 
 /* --------------------------------------------------------------------------------------------- */

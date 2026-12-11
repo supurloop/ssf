@@ -46,8 +46,8 @@ Keccak-f[1600] permutation they are built on, for other Keccak-based functions. 
   SHAKE macros cannot tell a SHAKE sponge from one with another rate or domain.
 - **Sponge:** absorb, then squeeze; absorbing after the first squeeze traps. Output is a stream:
   any split of the squeeze gives the same bytes, and shorter output is a prefix of longer.
-- The one-shots need non-`NULL` `in` even when `inLen` is `0`; the incremental calls accept
-  `NULL` with length `0`. A one-shot's `out` may overlap its `in`.
+- Input may be `NULL` when its length is `0`, in the one-shots and the incremental calls. A
+  one-shot's `out` may overlap its `in`.
 - Input is whole bytes only.
 - Round temporaries are wiped after each permutation; a few 64-bit locals are not (best
   effort).
@@ -285,7 +285,7 @@ Computes a SHA-3 digest in one call. Prefer the named macros.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `msg` | in | `const uint8_t *` | Message. Non-`NULL`, even if `msgLen` is `0`. |
+| `msg` | in | `const uint8_t *` | Message. May be `NULL` if `msgLen` is `0`. |
 | `msgLen` | in | `size_t` | Message length |
 | `hashOut` | out | `uint8_t *` | Digest. Non-`NULL`. |
 | `hashSize` | in | `size_t` | `>=` the digest size (`SSF_SHA3_*_BYTE_SIZE`) |
@@ -394,7 +394,7 @@ Computes `hashLen` bytes of SHAKE in one call. Prefer the named macros.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `msg` | in | `const uint8_t *` | Message. Non-`NULL`, even if `msgLen` is `0`. |
+| `msg` | in | `const uint8_t *` | Message. May be `NULL` if `msgLen` is `0`. |
 | `msgLen` | in | `size_t` | Message length |
 | `hashOut` | out | `uint8_t *` | Output. Non-`NULL`. |
 | `hashLen` | in | `size_t` | Output length, `>= 1` |

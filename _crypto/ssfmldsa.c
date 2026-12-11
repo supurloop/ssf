@@ -1070,6 +1070,9 @@ void SSFMLDSADeInit(SSFMLDSAContext_t *context)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSAEntropy(uint8_t *bufOut, size_t len)
 {
+    /* The port takes a 16-bit length; refuse to truncate a larger request */
+    SSF_REQUIRE(len <= UINT16_MAX);
+
 #if SSF_CONFIG_MLDSA_UNIT_TEST == 1
     /* Is the unit test simulating an entropy failure? */
     if (_ssfmldsaUTEntropyFail)

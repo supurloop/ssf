@@ -93,6 +93,9 @@ void SSFPoly1305Update(SSFPoly1305Context_t *ctx, const uint8_t *msg, size_t msg
 /* Incremental: finalize, write the 16-byte tag and zeroise ctx (Begin again before reuse). */
 void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tagOut, size_t tagSize);
 
+/* Incremental: wipe ctx without a tag, e.g. to abandon a MAC; any state, wiped ones included. */
+void SSFPoly1305DeInit(SSFPoly1305Context_t *ctx);
+
 #if SSF_CONFIG_POLY1305_UNIT_TEST == 1
 void SSFPoly1305UnitTest(void);
 #endif /* SSF_CONFIG_POLY1305_UNIT_TEST */

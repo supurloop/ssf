@@ -28,7 +28,10 @@ plaintext it computes a tag over the AAD alone (GMAC).
   12-byte IVs (the fast path), e.g. an 8-byte device EUI-64 plus a 4-byte frame counter.
 - Tags of 4 or 8 bytes are for protocols that mandate them (SP 800-38D Appendix C); prefer 16.
 - Decrypt checks the tag before writing any plaintext; on failure it zeroes `pt[0..ctLen-1]`
-  and returns `false`.
+  and returns `false`, as in every SSF AEAD.
+- **Wire input does not trap.** Decrypt returns `false` for a `ctLen` of 512 MiB or more and
+  writes nothing. `NULL` pointers, `ptSize < ctLen` and wrong key, IV or tag lengths are caller
+  bugs and trap.
 - In place (`ct == pt`) is supported; other overlap is not.
 - Key schedule and intermediate values, J0 and J1 included, are wiped before return.
 
@@ -150,7 +153,7 @@ the encryption.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ct` | in | `const uint8_t *` | Ciphertext. May be `NULL` if `ctLen` is `0`. |
-| `ctLen` | in | `size_t` | Ciphertext length, `< 2²⁹` (512 MiB) |
+| `ctLen` | in | `size_t` | Ciphertext length; `2²⁹` (512 MiB) or more returns `false` |
 | `iv` | in | `const uint8_t *` | IV. Non-`NULL`. |
 | `ivLen` | in | `size_t` | IV length, `> 0` |
 | `auth` | in | `const uint8_t *` | AAD. May be `NULL` if `authLen` is `0`. |
@@ -159,11 +162,11 @@ the encryption.
 | `keyLen` | in | `size_t` | `16`, `24` or `32` |
 | `tag` | in | `const uint8_t *` | Tag. Non-`NULL`. |
 | `tagLen` | in | `size_t` | Tag length: `4`, `8` or `12`–`16` |
-| `ptOut` | out | `uint8_t *` | Plaintext; zeroed on failure. May be `NULL` if `ctLen` is `0`. |
+| `ptOut` | out | `uint8_t *` | Plaintext; zeroed on a tag mismatch. May be `NULL` if `ctLen` is `0`. |
 | `ptSize` | in | `size_t` | Size of `ptOut`, `≥ ctLen` |
 
-**Returns:** `true` if the tag verifies; `false` if not. Invalid arguments trap via
-`SSF_REQUIRE`.
+**Returns:** `true` if the tag verifies; `false` on a tag mismatch or a `ctLen` over the cap
+(nothing written). Other invalid arguments are caller bugs and trap via `SSF_REQUIRE`.
 
 **Example:**
 

@@ -422,6 +422,27 @@ void SSFPoly1305UnitTest(void)
         SSF_ASSERT(memcmp(tv4Tag, expectedTag, sizeof(expectedTag)) == 0);
     }
 
+    /* DeInit wipes an abandoned context (key r and s included) so it can Begin again; it */
+    /* also accepts a context already wiped by End or never begun (SYM-12).                */
+    {
+        static const uint8_t zero[sizeof(SSFPoly1305Context_t)] = {0};
+        SSFPoly1305Context_t ctx = {0};
+        uint8_t k[SSF_POLY1305_KEY_SIZE];
+        uint8_t t[SSF_POLY1305_TAG_SIZE];
+
+        memset(k, 0x5Au, sizeof(k));
+        SSFPoly1305Begin(&ctx, k, sizeof(k));
+        SSFPoly1305Update(&ctx, k, 5u);
+        SSFPoly1305DeInit(&ctx);
+        SSF_ASSERT(memcmp(&ctx, zero, sizeof(ctx)) == 0);
+        SSFPoly1305DeInit(&ctx);
+        SSF_ASSERT(memcmp(&ctx, zero, sizeof(ctx)) == 0);
+        SSFPoly1305Begin(&ctx, k, sizeof(k));
+        SSFPoly1305End(&ctx, t, sizeof(t));
+        SSFPoly1305DeInit(&ctx);
+        SSF_ASSERT_TEST(SSFPoly1305DeInit(NULL));
+    }
+
     /* RFC 8439 Sec. A.3 TV8: r=1, s=0, polynomial result exactly 2^130 - 5 -> zero tag. */
     {
         static const uint8_t tv8Key[32] = {

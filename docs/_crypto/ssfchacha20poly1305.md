@@ -23,7 +23,11 @@ ChaCha20-Poly1305 AEAD (RFC 8439 §2.8): authenticated encryption with associate
 
 - **Never reuse a `(key, nonce)` pair**; reuse leaks plaintext and lets an attacker forge tags.
   Use a counter, or a random nonce from [`ssfprng`](ssfprng.md).
-- **On a `false` decrypt, discard the message**; `pt` is not written.
+- **On a `false` decrypt, discard the message**; `pt[0..ctLen-1]` is zeroed on a tag mismatch,
+  as in every SSF AEAD.
+- **Wire input does not trap.** Decrypt returns `false` for a `ctLen` of 512 MiB or more and
+  writes nothing. `NULL` pointers, `ptSize < ctLen` and wrong key, nonce or tag lengths are
+  caller bugs and trap.
 - Only the IETF 96-bit nonce (`iv`) is supported.
 - The 16-byte tag is separate from the ciphertext, and only full tags are verified; truncate,
   or append the tag to the ciphertext, at the protocol layer.
@@ -157,7 +161,7 @@ Checks `tag` in constant time and, only if it matches, decrypts `ct` to `ptOut`.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ct` | in | `const uint8_t *` | Ciphertext. May be `NULL` if `ctLen` is `0`. |
-| `ctLen` | in | `size_t` | Ciphertext length. `< 512 MiB`. |
+| `ctLen` | in | `size_t` | Ciphertext length. 512 MiB or more returns `false`. |
 | `iv` | in | `const uint8_t *` | Nonce used to encrypt. Non-`NULL`. |
 | `ivLen` | in | `size_t` | [`SSF_CCP_NONCE_SIZE`](#ssf-ccp-nonce-size) |
 | `auth` | in | `const uint8_t *` | AAD used to encrypt. May be `NULL` if `authLen` is `0`. |
@@ -166,10 +170,11 @@ Checks `tag` in constant time and, only if it matches, decrypts `ct` to `ptOut`.
 | `keyLen` | in | `size_t` | [`SSF_CCP_KEY_SIZE`](#ssf-ccp-key-size) |
 | `tag` | in | `const uint8_t *` | Received tag. Non-`NULL`. |
 | `tagLen` | in | `size_t` | [`SSF_CCP_TAG_SIZE`](#ssf-ccp-tag-size) |
-| `ptOut` | out | `uint8_t *` | Plaintext; not written on failure. May alias `ct`; may be `NULL` if `ctLen` is `0`. |
+| `ptOut` | out | `uint8_t *` | Plaintext; zeroed on a tag mismatch. May alias `ct`; may be `NULL` if `ctLen` is `0`. |
 | `ptSize` | in | `size_t` | `≥ ctLen` |
 
-**Returns:** `true` if the tag is valid and `ptOut` is written; `false` otherwise.
+**Returns:** `true` if the tag is valid and `ptOut` is written; `false` on a tag mismatch or a
+`ctLen` over the cap.
 
 **Example:**
 

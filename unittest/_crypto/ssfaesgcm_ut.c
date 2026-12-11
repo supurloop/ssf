@@ -31112,14 +31112,17 @@ void SSFAESGCMUnitTest(void)
                                          okKey, 16u, okTag, 16u, okBuf, 16u));
 
 #if (SIZE_MAX > 0x1FFFFFFFu) /* AUDIT PORT-1: a 512 MiB length needs a >= 30-bit size_t. */
-        /* ptLen / ctLen >= 512 MiB must trip; the cap check fires before pt or ct is read. */
+        /* ptLen >= 512 MiB trips Encrypt; the cap check fires before pt or ct is read. */
         {
             size_t capLen = (size_t)((uint32_t)512u * 1024u * 1024u);
 
             SSF_ASSERT_TEST(SSFAESGCMEncrypt(okBuf, capLen, okIv, 12u, NULL, 0u,
                                              okKey, 16u, okTag, 16u, okBuf, capLen));
-            SSF_ASSERT_TEST(SSFAESGCMDecrypt(okBuf, capLen, okIv, 12u, NULL, 0u,
-                                             okKey, 16u, okTag, 16u, okBuf, capLen));
+            /* SYM-06: a decrypt length comes from the wire: false, not a trap. */
+            memset(okBuf, 0xEEu, 16u);
+            SSF_ASSERT(SSFAESGCMDecrypt(okBuf, capLen, okIv, 12u, NULL, 0u,
+                                        okKey, 16u, okTag, 16u, okBuf, capLen) == false);
+            SSF_ASSERT(okBuf[0] == 0xEEu);
         }
 #endif /* SIZE_MAX */
     }

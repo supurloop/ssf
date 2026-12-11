@@ -35,8 +35,11 @@ stored records.
   [threat model](#threat-model).
 - **In place:** `ct == pt` is allowed. Partial overlap, or `v` or AD overlapping `pt`/`ct`, is not
   detected and gives wrong results.
-- On a failed decryption the plaintext buffer is zeroed, so unauthenticated plaintext is never
-  released. Internal secrets are wiped; `V` is not secret.
+- On a failed decryption the plaintext buffer is zeroed, as in every SSF AEAD, so
+  unauthenticated plaintext is never released. Internal secrets are wiped; `V` is not secret.
+- Decrypt has no length cap, so no wire-supplied length traps. `NULL` pointers,
+  `ptSize < ctLen`, a wrong key length and more than `SSF_AESSIV_MAX_AD` components are caller
+  bugs and trap.
 
 <a id="streaming-usage"></a>
 

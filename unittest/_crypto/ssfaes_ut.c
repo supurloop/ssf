@@ -771,13 +771,20 @@ void SSFAESUnitTest(void)
             SSFAESKSBlockDecrypt(&sched, cts[c], 16, dt, 16);
             SSF_ASSERT(memcmp(dt, pt, 16) == 0);
 
-            /* In place (input == output) with the key-schedule API; its doc does not forbid it */
+            /* In place (input == output) with the key-schedule API */
             memcpy(dt, pt, 16);
             SSFAESKSBlockEncrypt(&sched, dt, 16, dt, 16);
             SSF_ASSERT(memcmp(dt, cts[c], 16) == 0);
             SSFAESKSBlockDecrypt(&sched, dt, 16, dt, 16);
             SSF_ASSERT(memcmp(dt, pt, 16) == 0);
             SSFAESKeyScheduleDeInit(&sched);
+
+            /* In place with the one-shot API too: the output may be the input (SYM-11) */
+            memcpy(dt, pt, 16);
+            SSFAESBlockEncrypt(dt, 16, dt, 16, fk, kl, nr, nk);
+            SSF_ASSERT(memcmp(dt, cts[c], 16) == 0);
+            SSFAESBlockDecrypt(dt, 16, dt, 16, fk, kl, nr, nk);
+            SSF_ASSERT(memcmp(dt, pt, 16) == 0);
         }
     }
 

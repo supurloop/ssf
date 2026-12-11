@@ -20,11 +20,13 @@ incremental. Two engines do the work; named macros select the variant.
 ## [↑](#ssfsha2--sha-2-hash) Notes
 
 - Prefer the [named macros](#variants) to calling the engines directly.
-- **One-shot `in` must be non-`NULL` even when `inLen` is `0`**; incremental `Update` accepts
-  `NULL` with `0`.
+- Input may be `NULL` when its length is `0`, in the one-shots and in `Update`.
 - **Context lifecycle:** `End` wipes the context; call `Begin` again before reuse. `Update` or
   `End` on a context not begun, or already ended, traps.
 - SHA-224/256 input is limited to fewer than 2⁶⁴ bits (FIPS 180-4); an `Update` past that traps.
+- The message schedule is wiped after each block; the working variables `a`..`h` and their
+  temporaries are not (best effort). On a register-poor target they may stay on the stack, so
+  wipe the stack after keyed use (HMAC, HKDF) if that matters.
 
 <a id="variants"></a>
 
@@ -100,7 +102,7 @@ Hashes `msg` with SHA-256 or SHA-224. Prefer [`SSFSHA256()` / `SSFSHA224()`](#va
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `msg` | in | `const uint8_t *` | Data. Non-`NULL`, even if `msgLen` is `0`. |
+| `msg` | in | `const uint8_t *` | Data. May be `NULL` if `msgLen` is `0`. |
 | `msgLen` | in | `uint32_t` | Data length |
 | `hashOut` | out | `uint8_t *` | Hash. Non-`NULL`. |
 | `hashSize` | in | `uint32_t` | At least the [output size](#variants) |
@@ -137,7 +139,7 @@ Hashes `msg` with SHA-512, SHA-384, SHA-512/256 or SHA-512/224. Prefer the
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `msg` | in | `const uint8_t *` | Data. Non-`NULL`, even if `msgLen` is `0`. |
+| `msg` | in | `const uint8_t *` | Data. May be `NULL` if `msgLen` is `0`. |
 | `msgLen` | in | `uint32_t` | Data length |
 | `hashOut` | out | `uint8_t *` | Hash. Non-`NULL`. |
 | `hashSize` | in | `uint32_t` | At least the [output size](#variants) |

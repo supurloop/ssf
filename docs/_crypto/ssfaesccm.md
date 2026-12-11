@@ -39,7 +39,10 @@ protocol mandate, prefer [`ssfaesgcm`](ssfaesgcm.md) or
   | 13 | 2 | 65 535 bytes (IEEE 802.15.4) |
 
 - AAD must be shorter than `0xFF00` bytes (only the 2-byte RFC 3610 length encoding is
-  implemented).
+  implemented). Encrypt traps on a longer `aadLen`; decrypt returns `false` and writes nothing.
+- **Wire input does not trap.** Decrypt returns `false` for a `ctLen` or `aadLen` over its cap.
+  `NULL` pointers, `ptSize < ctLen` and wrong key, nonce or tag lengths are caller bugs and
+  trap.
 - **[`ssfaes`](ssfaes.md) is not constant time**; do not use AES-CCM where an attacker can
   time per-block encryption.
 - The tag is separate from the ciphertext. In-place operation (`ct == pt`) is supported.
@@ -174,7 +177,7 @@ Decrypts `ct` to `ptOut` and checks `tag` in constant time; on a mismatch zeroes
 | `nonce` | in | `const uint8_t *` | Nonce used to encrypt. Non-`NULL`. |
 | `nonceLen` | in | `size_t` | 7 to 13, as used to encrypt |
 | `aad` | in | `const uint8_t *` | AAD used to encrypt. May be `NULL` if `aadLen` is `0`. |
-| `aadLen` | in | `size_t` | AAD length. `< 0xFF00`. |
+| `aadLen` | in | `size_t` | AAD length. `0xFF00` or more returns `false`. |
 | `key` | in | `const uint8_t *` | AES key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | `16`, `24` or `32` |
 | `tag` | in | `const uint8_t *` | Received tag. Non-`NULL`. |
@@ -182,7 +185,8 @@ Decrypts `ct` to `ptOut` and checks `tag` in constant time; on a mismatch zeroes
 | `ptOut` | out | `uint8_t *` | Plaintext; zeroed on a tag mismatch. May alias `ct`; may be `NULL` if `ctLen` is `0`. |
 | `ptSize` | in | `size_t` | `≥ ctLen` |
 
-**Returns:** `true` if the tag is valid; `false` on a tag mismatch or a `ctLen` over the cap.
+**Returns:** `true` if the tag is valid; `false` on a tag mismatch (`ptOut` zeroed) or a
+`ctLen` or `aadLen` over its cap (nothing written).
 
 **Example:**
 

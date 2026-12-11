@@ -573,12 +573,16 @@ void SSFChaCha20Poly1305UnitTest(void)
     /* Test wrong tag returns false */
     {
         uint8_t badTag[16];
+        size_t k;
         memcpy(badTag, tag, sizeof(badTag));
         badTag[0] ^= 0x01;
+        memset(dec, 0xEEu, sizeof(dec));
         ok = SSFChaCha20Poly1305Decrypt(ct, sizeof(ct), nonce, sizeof(nonce),
                                         aad, sizeof(aad), key, sizeof(key),
                                         badTag, sizeof(badTag), dec, sizeof(dec));
         SSF_ASSERT(!ok);
+        /* SYM-06: a failed tag zeroes ptOut, as in GCM, CCM and SIV. */
+        for (k = 0; k < sizeof(dec); k++) SSF_ASSERT(dec[k] == 0u);
     }
 
     /* Test encrypt/decrypt round-trip with no AAD */
@@ -665,6 +669,7 @@ void SSFChaCha20Poly1305UnitTest(void)
     {
         uint8_t buf[sizeof(pt)];
         uint8_t ipTag[16];
+        size_t k;
 
         memcpy(buf, pt, sizeof(buf));
         SSFChaCha20Poly1305Encrypt(buf, sizeof(buf), nonce, sizeof(nonce), aad, sizeof(aad),
@@ -677,17 +682,17 @@ void SSFChaCha20Poly1305UnitTest(void)
         SSF_ASSERT(ok);
         SSF_ASSERT(memcmp(buf, pt, sizeof(buf)) == 0);
 
-        /* In place with a bad tag: false and the buffer is not written (still ciphertext). */
+        /* In place with a bad tag: false and the buffer is zeroed (SYM-06). */
         memcpy(buf, expected_ct, sizeof(buf));
         ipTag[15] ^= 0x80u;
         ok = SSFChaCha20Poly1305Decrypt(buf, sizeof(buf), nonce, sizeof(nonce), aad,
                                         sizeof(aad), key, sizeof(key), ipTag, sizeof(ipTag),
                                         buf, sizeof(buf));
         SSF_ASSERT(ok == false);
-        SSF_ASSERT(memcmp(buf, expected_ct, sizeof(buf)) == 0);
+        for (k = 0; k < sizeof(buf); k++) SSF_ASSERT(buf[k] == 0u);
     }
 
-    /* Tampered ct, AAD, tag or nonce (no OpenSSL needed): false and ptOut is not written. */
+    /* Tampered ct, AAD, tag or nonce (no OpenSSL needed): false and ptOut is zeroed. */
     {
         uint8_t tCt[sizeof(expected_ct)];
         uint8_t tAad[sizeof(aad)];
@@ -696,7 +701,7 @@ void SSFChaCha20Poly1305UnitTest(void)
         uint8_t tOut[sizeof(pt)];
         uint8_t sentinel[sizeof(pt)];
 
-        memset(sentinel, 0xEEu, sizeof(sentinel));
+        memset(sentinel, 0u, sizeof(sentinel));
         memcpy(tCt, expected_ct, sizeof(tCt));
         memcpy(tAad, aad, sizeof(tAad));
         memcpy(tTag, expected_tag, sizeof(tTag));
@@ -719,6 +724,7 @@ void SSFChaCha20Poly1305UnitTest(void)
         SSF_ASSERT(memcmp(tOut, sentinel, sizeof(tOut)) == 0);
         tCt[0] ^= 0x01u;
         tCt[sizeof(tCt) - 1u] ^= 0x40u;
+        memset(tOut, 0xEEu, sizeof(tOut));
         ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
                                         sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
                                         tOut, sizeof(tOut));
@@ -728,6 +734,7 @@ void SSFChaCha20Poly1305UnitTest(void)
 
         /* AAD: last byte. */
         tAad[sizeof(tAad) - 1u] ^= 0x01u;
+        memset(tOut, 0xEEu, sizeof(tOut));
         ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
                                         sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
                                         tOut, sizeof(tOut));
@@ -736,6 +743,7 @@ void SSFChaCha20Poly1305UnitTest(void)
         tAad[sizeof(tAad) - 1u] ^= 0x01u;
 
         /* AAD: dropped last byte (length is authenticated too). */
+        memset(tOut, 0xEEu, sizeof(tOut));
         ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
                                         sizeof(tAad) - 1u, key, sizeof(key), tTag,
                                         sizeof(tTag), tOut, sizeof(tOut));
@@ -744,6 +752,7 @@ void SSFChaCha20Poly1305UnitTest(void)
 
         /* Tag: last byte. */
         tTag[sizeof(tTag) - 1u] ^= 0x01u;
+        memset(tOut, 0xEEu, sizeof(tOut));
         ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
                                         sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
                                         tOut, sizeof(tOut));
@@ -753,6 +762,7 @@ void SSFChaCha20Poly1305UnitTest(void)
 
         /* Nonce: first byte (constant-field part) and last byte. */
         tNonce[0] ^= 0x01u;
+        memset(tOut, 0xEEu, sizeof(tOut));
         ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
                                         sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
                                         tOut, sizeof(tOut));
@@ -760,6 +770,7 @@ void SSFChaCha20Poly1305UnitTest(void)
         SSF_ASSERT(memcmp(tOut, sentinel, sizeof(tOut)) == 0);
         tNonce[0] ^= 0x01u;
         tNonce[sizeof(tNonce) - 1u] ^= 0x80u;
+        memset(tOut, 0xEEu, sizeof(tOut));
         ok = SSFChaCha20Poly1305Decrypt(tCt, sizeof(tCt), tNonce, sizeof(tNonce), tAad,
                                         sizeof(tAad), key, sizeof(key), tTag, sizeof(tTag),
                                         tOut, sizeof(tOut));
@@ -996,13 +1007,16 @@ void SSFChaCha20Poly1305UnitTest(void)
                                                    scratchTag, sizeof(scratchTag),
                                                    scratchPt, sizeof(scratchCt) - 1u));
 #if (SIZE_MAX > 0x1FFFFFFFu) /* AUDIT PORT-1: a 512 MiB length needs a >= 30-bit size_t. */
-        /* ctLen >= 512 MiB */
-        SSF_ASSERT_TEST(SSFChaCha20Poly1305Decrypt(scratchCt, ((uint32_t)512u * 1024u * 1024u),
-                                                   scratchNonce, sizeof(scratchNonce),
-                                                   NULL, 0u,
-                                                   scratchKey, sizeof(scratchKey),
-                                                   scratchTag, sizeof(scratchTag),
-                                                   scratchPt, ((uint32_t)512u * 1024u * 1024u)));
+        /* ctLen >= 512 MiB comes from the wire: false, not a trap; nothing read or written. */
+        memset(scratchPt, 0xEEu, sizeof(scratchPt));
+        SSF_ASSERT(SSFChaCha20Poly1305Decrypt(scratchCt, ((uint32_t)512u * 1024u * 1024u),
+                                              scratchNonce, sizeof(scratchNonce),
+                                              NULL, 0u,
+                                              scratchKey, sizeof(scratchKey),
+                                              scratchTag, sizeof(scratchTag),
+                                              scratchPt, ((uint32_t)512u * 1024u * 1024u))
+                   == false);
+        SSF_ASSERT(scratchPt[0] == 0xEEu);
 #endif /* SIZE_MAX */
         /* AAD NULL with authLen > 0 */
         SSF_ASSERT_TEST(SSFChaCha20Poly1305Decrypt(scratchCt, sizeof(scratchCt),

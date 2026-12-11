@@ -206,7 +206,7 @@ Encrypts one block under `key`. The macros below are easier to use.
 |-----------|-----------|------|-------------|
 | `pt` | in | `const uint8_t *` | Input block. Non-`NULL`. |
 | `ptLen` | in | `size_t` | `16` |
-| `ctOut` | out | `uint8_t *` | Output block. Non-`NULL`; must not overlap `pt`. |
+| `ctOut` | out | `uint8_t *` | Output block. Non-`NULL`; may be `pt` itself, but must not partly overlap it. |
 | `ctSize` | in | `size_t` | `16` |
 | `key` | in | `const uint8_t *` | AES key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | 16, 24 or 32; must equal `4 * nk` |
@@ -233,7 +233,7 @@ Decrypts one block under `key`. The macros below are easier to use.
 |-----------|-----------|------|-------------|
 | `ct` | in | `const uint8_t *` | Input block. Non-`NULL`. |
 | `ctLen` | in | `size_t` | `16` |
-| `ptOut` | out | `uint8_t *` | Output block. Non-`NULL`; must not overlap `ct`. |
+| `ptOut` | out | `uint8_t *` | Output block. Non-`NULL`; may be `ct` itself, but must not partly overlap it. |
 | `ptSize` | in | `size_t` | `16` |
 | `key` | in | `const uint8_t *` | AES key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | 16, 24 or 32; must equal `4 * nk` |

@@ -148,6 +148,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFFSSimCutAt(sim, opIndex, kind)`](#ssffssimcutat) | Arm a power cut |
 | [`void SSFFSSimCutNow(sim, kind)`](#ssffssimcutnow) | Cut power now |
 | [`void SSFFSSimFailAt(sim, opIndex)`](#ssffssimfailat) | Arm a device failure |
+| [`void SSFFSSimFailKindAt(sim, opIndex, kind)`](#ssffssimfailkindat) | Arm a device failure of a given kind |
 | [`void SSFFSSimReadFaultAt(sim, offset, readIndex, kind)`](#ssffssimreadfaultat) | Arm a one-time read failure or bit flip |
 | [`void SSFFSSimPowerOn(sim)`](#ssffssimpoweron) | Restore power after a cut |
 | [`void SSFFSSimFlipBit(sim, offset, bit)`](#ssffssimflipbit) | Invert a stored bit |
@@ -162,6 +163,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |--------|------|-------------|
 | `SSFFSSim_t` | Struct | One simulated device; caller-owned, fields private |
 | `SSFFSSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
+| `SSFFSSimFail_t` | Enum | `SSF_FS_SIM_FAIL_CLEAN` (the op returns `false` with no effect), `SSF_FS_SIM_FAIL_LATE` (the op takes effect, then returns `false`), `SSF_FS_SIM_FAIL_SILENT` (the op returns `true` with no effect) |
 | `SSFFSSimReadFault_t` | Enum | `SSF_FS_SIM_READ_FAULT_FAIL` (the read returns `false`), `SSF_FS_SIM_READ_FAULT_FLIP` (the read returns the byte with bit 0 inverted) |
 | `SSFFSSimCounters_t` | Struct | `reads`, `bytesRead`, `programs`, `bytesProgrammed`, `erases`, `busyPolls` (busy answers), `busyWaits` (accesses that first completed an erase), `readFaults` (read faults that fired) |
 
@@ -245,7 +247,8 @@ Port program (`SSF_FS_PORT_PROGRAM`, `SSF_FSR_PORT_PROGRAM`), under the
 | `data` | in | `const uint8_t *` | Bytes to program. Non-`NULL`. |
 | `len` | in | `size_t` | At least 1 |
 
-**Returns:** `true` if programmed; `false` on a cut ([effect](#cuts)), a failure or while off.
+**Returns:** `true` if programmed (or an armed `SILENT` failure); `false` on a cut
+([effect](#cuts)), a failure or while off.
 
 <a id="ssffssimerasestart"></a>
 
@@ -264,8 +267,8 @@ busy polls set, when the erase completes.
 | `ctx` | in | `void *` | The `SSFFSSim_t *` |
 | `offset` | in | `uint32_t` | Sector-aligned byte offset |
 
-**Returns:** `true` if started; `false` on a cut ([effect](#cuts), at once), a failure or while
-off.
+**Returns:** `true` if started (or an armed `SILENT` failure); `false` on a cut
+([effect](#cuts), at once), a failure or while off.
 
 <a id="ssffssimisbusy"></a>
 
@@ -384,6 +387,30 @@ stays on.
 |-----------|-----------|------|-------------|
 | `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
 | `opIndex` | in | `uint32_t` | 0 = the next op |
+
+**Returns:** nothing.
+
+<a id="ssffssimfailkindat"></a>
+
+### [↑](#functions) [`void SSFFSSimFailKindAt()`](#functions)
+
+```c
+void SSFFSSimFailKindAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimFail_t kind);
+```
+
+Arms a device failure of `kind` at the `opIndex`-th op from now, replacing any armed failure;
+power stays on. `CLEAN` is [`SSFFSSimFailAt()`](#ssffssimfailat). `LATE` programs or erases
+(at once, even with busy polls set), then returns `false`: a port that reports an error after
+the bytes landed. `SILENT` returns `true` and changes nothing: a cell that will not program,
+or an erase that fails without a status. A silent erase with busy polls set is in flight as
+usual and completes, or is cut, with no effect. `LATE` and `SILENT` ops are counted like
+successful ones. A cut on the same op overrides the failure.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `opIndex` | in | `uint32_t` | 0 = the next op |
+| `kind` | in | `SSFFSSimFail_t` | `SSF_FS_SIM_FAIL_CLEAN`, `SSF_FS_SIM_FAIL_LATE` or `SSF_FS_SIM_FAIL_SILENT` |
 
 **Returns:** nothing.
 

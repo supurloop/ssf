@@ -635,6 +635,122 @@ static void _SSFFSSimUTBusy(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSFFSSimFailKindAt() (audit 3 C00): LATE takes the op's effect and returns false;  */
+/* SILENT returns true with no effect, also for an erase left in flight; CLEAN is FailAt.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTFailKinds(size_t pu)
+{
+    SSFFSSim_t sim;
+    SSFFSSimCounters_t counters;
+    uint8_t zeros[64];
+    uint8_t buf[64];
+
+    memset(zeros, 0, sizeof(zeros));
+
+    /* LATE program: the bytes land, the op returns false and counts; the next op is normal */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimFailKindAt(&sim, 1, SSF_FS_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, 16) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[64], 16, 0x00u));
+    SSF_ASSERT(SSFFSSimRead(&sim, 64, buf, 16) && _SSFFSSimUTAllEqual(buf, 16, 0x00u));
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.programs == 2u) && (counters.bytesProgrammed == 32u));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 128, zeros, 16));
+    SSFFSSimDeInit(&sim);
+
+    /* SILENT program: true, nothing changes; the next op is normal */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_SILENT);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, 16, 0xffu));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, 16, 0x00u));
+    SSFFSSimDeInit(&sim);
+
+    /* CLEAN through FailKindAt: false, no change, as SSFFSSimFailAt */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_CLEAN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, 16, 0xffu));
+    SSFFSSimDeInit(&sim);
+
+    /* LATE erase: the sector is erased at once (even with busy polls set), false, counted */
+    _SSFFSSimUTInit(&sim, pu);
+    _SSFFSSimUTZeroSector(&sim, 1);
+    SSFFSSimSetEraseBusy(&sim, 3);
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE) == false);
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[SSF_FS_SIM_UT_SECTOR_SIZE],
+                                   SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+    SSF_ASSERT(_ssfFSSimUTEraseCounts[1] == 1u);
+    SSFFSSimDeInit(&sim);
+
+    /* SILENT erase: true, the sector keeps its contents and unreadable marks, counted */
+    _SSFFSSimUTInit(&sim, pu);
+    _SSFFSSimUTZeroSector(&sim, 1);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_SILENT);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[SSF_FS_SIM_UT_SECTOR_SIZE],
+                                   SSF_FS_SIM_UT_SECTOR_SIZE, 0x00u));
+    SSF_ASSERT(SSFFSSimRead(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, buf, 1) == false);
+    SSF_ASSERT(_ssfFSSimUTEraseCounts[1] == 1u);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[SSF_FS_SIM_UT_SECTOR_SIZE],
+                                   SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+    SSFFSSimDeInit(&sim);
+
+    /* SILENT erase in flight: busy as usual, completes with no effect by poll or by wait */
+    _SSFFSSimUTInit(&sim, pu);
+    _SSFFSSimUTZeroSector(&sim, 1);
+    _SSFFSSimUTZeroSector(&sim, 2);
+    SSFFSSimSetEraseBusy(&sim, 2);
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_SILENT);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[SSF_FS_SIM_UT_SECTOR_SIZE],
+                                   SSF_FS_SIM_UT_SECTOR_SIZE, 0x00u));
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_SILENT);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 2u * SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(SSFFSSimRead(&sim, 2u * SSF_FS_SIM_UT_SECTOR_SIZE, buf, 16));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(buf, 16, 0x00u));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+
+    /* The next erase in flight is a real one again */
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(SSFFSSimRead(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, buf, 16));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(buf, 16, 0xffu));
+
+    /* A cut of a silent erase in flight has no effect: it was never erasing */
+    _SSFFSSimUTZeroSector(&sim, 3);
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_SILENT);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 3u * SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_TORN);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[3u * SSF_FS_SIM_UT_SECTOR_SIZE],
+                                   SSF_FS_SIM_UT_SECTOR_SIZE, 0x00u));
+    SSFFSSimPowerOn(&sim);
+    SSFFSSimDeInit(&sim);
+
+    /* A cut on the same op overrides the failure, as with SSFFSSimFailAt */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_SILENT);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, 16, 0xffu));
+    SSFFSSimPowerOn(&sim);
+
+    /* Argument contracts */
+    SSF_ASSERT_TEST(SSFFSSimFailKindAt(NULL, 0, SSF_FS_SIM_FAIL_LATE));
+    SSF_ASSERT_TEST(SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_MIN));
+    SSF_ASSERT_TEST(SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_MAX));
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the strict NOR flash simulator.                                                    */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimUnitTest(void)
@@ -648,5 +764,7 @@ void SSFFSSimUnitTest(void)
     _SSFFSSimUTReadFaults(16);
     _SSFFSSimUTBusy(1);
     _SSFFSSimUTBusy(16);
+    _SSFFSSimUTFailKinds(1);
+    _SSFFSSimUTFailKinds(16);
 }
 #endif /* SSF_CONFIG_FSSIM_UNIT_TEST */

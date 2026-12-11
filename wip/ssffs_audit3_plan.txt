@@ -1,0 +1,185 @@
+SSFFS AUDIT 3 FIX PLAN
+===============================================================================
+Date    : 2026-12-11
+Source  : wip/ssffs_audit3.txt (commit 01856e7): S11, S12, I09.
+Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs_ut.c that
+          fails on the current code, then the fix, then a spot check with the ssffs-p1
+          binary (ssffs unit test only, PU 1). Because S11's padding case needs PU >= 2,
+          also run a scratch build of ssffs_p1_main.c at PU 16 instead of the full suite.
+          The main build and full suites run only when asked. The ssffs test budget may
+          rise if a test needs it. ssffs never shipped: a format change needs no
+          compatibility, and the format version stays 1. Step numbers never change; done
+          steps are marked in place.
+Status  : Plan written; CD01 decided 2026-12-11 (b), replacing (a); CD02 settled by it;
+          CD03 (a) and CD04 (a) decided 2026-12-11. All decisions made; next step C00.
+
+Decisions (asked one at a time)
+-------------------------------
+  CD01  S11: how a failed program is judged, so RAM and outcomes match flash.
+        (a) A new entry flag, SSF_FS_ENTRY_UNSURE, after a DEVICE that may have left a
+            complete record, for every name (new and tombstone-only names get an entry).
+            _SSFFSIsSame refuses UNCHANGED while it is set, and Remove of an UNSURE name
+            with no current writes a tombstone. DEVICE stays ambiguous: the next Mount may
+            show either state.
+        (b) Written means "Mount would accept it". After a failed verify, judge the record
+            the way Mount does. A slot is written if the bytes read back equal the
+            encoded slot (SSF_FS_SLOT_SIZE bytes; padding not compared). An extent's data
+            is written if, after programming every chunk anyway, the CRC read from flash
+            equals extCRC (the S05 check reclaim copies already make). A WriteFile that
+            fails with at least one slot of its version written leaves an incomplete
+            newest version. RAM then sets OLDER_VERSION on the entry if it has a current,
+            as Mount would.
+            Result: OK means Mount will see it, and DEVICE means it will not. RAM equals
+            what the next Mount builds, so a reset changes nothing, and the docs'
+            "on false the file keeps its previous content" holds. No new flag, no new
+            entry kind, no Remove change, no format change. Costs: extra reads only after
+            a failed verify. After a write that failed partway, reads report
+            OLDER_VERSION in session, as they would after a reset. A record that passes
+            on a cell that just reported a fault may be weak, like any write on a worn
+            cell, and the fallback covers it.
+        DECIDED 2026-12-11: first (a). Then the user asked for the optimal choice with no
+        constraints, and (b) was adopted in place of (a) the same day.
+  CD02  S11: whether to also make the verify failure itself rarer.
+        (a) No further change.
+        (b) Pad with 0xFF instead of 0x00 (format change).
+        (c) A second judgment of "written" after a failed verify.
+        DECIDED 2026-12-11: settled by CD01 (b), which is (c) at record level. A stuck
+        padding cell no longer turns a written record into DEVICE, so 0xFF padding
+        adds nothing.
+  CD03  S12: how a sector keeps its records visible to tombstone release until an erase is
+        verified.
+        (a) _SSFFSEraseStart stops zeroing slotCount; _SSFFSFinishErase zeroes it only
+            when the blank check passes, so a failed blank check leaves EXCLUDED with its
+            count. _SSFFSMayHoldRecords also accepts ERASING. No new state. Cost: reads
+            in _SSFFSReleaseTombs over the slots of a sector that is ERASING or excluded
+            after a failed erase. They run only with the device idle, so they never wait.
+            _SSFFSCheckForTest's "ERASING has slotCount 0" rule changes. Check
+            _SSFFSIsEmpty, _SSFFSStepPlan, _SSFFSStepModel and the planners, which judge
+            ERASING by state, not count.
+        (b) A per-sector "may hold records" byte set at Mount and cleared only after a
+            blank check passes. slotCount keeps today's meaning. SSFFSSector_t has a
+            spare padding byte after state, so RAM does not grow. It is more explicit,
+            but it is a second field that must track slotCount on every path.
+        Recommended: (a). It is the smallest change, and it follows audit 2's choice
+        (BD01): the records stay counted until an erase is proven.
+        DECIDED 2026-12-11: (a), keep slotCount until the blank check passes.
+  CD04  I09: reclaim of a tombstone whose indexed copy is unreadable.
+        (a) Fall back to the redundant copy: on CORRUPT, read ent->tomb.slot + 1. If it
+            decodes as a tombstone of the same name and sequence, copy that pair instead.
+            The sector is then not excluded, and the write does not fail DEVICE. Test:
+            SSFFSSimSetUnreadable on the indexed tombstone slot, then drive a reclaim of
+            its sector.
+        (b) Leave it as info: no file is lost, and Mount already reads the readable copy.
+        Recommended: (a). The code is small, and it is the case D97's second slot exists
+        for.
+        DECIDED 2026-12-11: (a), fall back to the redundant copy.
+
+Steps
+-----
+  C00  ssffssim: fault kinds the S11 and S12 tests need. Today SSFFSSimFailAt only fails an
+       op with no effect.
+       DONE 2026-12-11 (uncommitted). Result:
+       - API: SSFFSSimFail_t (CLEAN, LATE, SILENT) and SSFFSSimFailKindAt(sim, opIndex,
+         kind). SSFFSSimFailAt is unchanged for its callers and now calls it with CLEAN.
+         - LATE: a program lands, or an erase applies at once (even with busy polls set),
+           then the op returns false.
+         - SILENT: the op returns true with no effect. A silent erase with busy polls is in
+           flight as usual and completes with no effect, whether by poll or by wait; a
+           CutNow leaves its sector as it was.
+         - LATE and SILENT are counted like successful ops, and a cut on the same op
+           overrides them.
+       - Tests: _SSFFSSimUTFailKinds at PU 1 and 16. On the old code it did not compile (new
+         API). It passes now under ASan + UBSan, in a scratch harness that runs
+         SSFFSSimUnitTest (ssffs-p1 does not run it).
+       - SSFFSSim_t: 256 B on Cortex-M4 before and after (the new fields fit in padding), so
+         the Resources note is unchanged.
+       - Spot checks: ssffs-p1 PASS (60 s); ssffsr-p1 PASS (7 s). doccheck, linkcheck and
+         namecheck pass on ssffssim.
+       - Docs: ssffssim.md has a SSFFSSimFailKindAt section, a summary row, the
+         SSFFSSimFail_t definition, and Program / EraseStart Returns that mention SILENT.
+       - Not run: main binary (it runs SSFFSSimUnitTest), cross builds.
+       C00.1 Add, to ssffssim's API, a way to make op n:
+             - program and then return false ("late fail": the bytes land), and
+             - for an erase start, return true and change nothing ("no effect": the blank
+               check later fails).
+             Shape: one SSFFSSimFaultAt(sim, opIndex, kind) with an enum, or two
+             functions beside SSFFSSimFailAt; the existing SSFFSSimFailAt stays.
+             Counters as today.
+       C00.2 Tests first in ssffssim_ut.c: a late-failed program's bytes read back; a
+             no-effect erase leaves the sector unchanged and is counted; neither changes
+             the existing kinds. Then the code.
+       C00.3 Docs: docs/_storage/ssffssim.md (API and table). Check: ssffssim unit test
+             through ssffs-p1 if it runs there; otherwise the smallest binary that runs it.
+  C01  S11: a DEVICE write or remove can be complete on flash (MEDIUM). Per CD01 (b).
+       C01.1 Tests first, _SSFFSUTDeviceLanded (C00's late fail: the bytes land, PROGRAM
+             returns false):
+             (1) WriteFile("cfg", A) OK. WriteFile("cfg", B), late fail on its last data
+                 program -> OK. ReadFile reads B; after remount, B. Today: DEVICE; a rewrite
+                 of A is UNCHANGED; B after remount (probeB).
+             (2) As (1), with Remove late-failing on the first tombstone slot -> OK; Size
+                 NOT_FOUND; after remount, NOT_FOUND. Today: DEVICE; a rewrite is
+                 UNCHANGED; NOT_FOUND after remount (probeA).
+             (3) Op sweep, the invariant. For each program op of a multi-extent WriteFile
+                 (a file with a current version, a new name, a tombstone-only name) and of
+                 Remove, try a late fail and a no-effect fail (SSFFSSimFailAt). After each
+                 one, record what RAM gives: outcome, ReadFile outcome and content, Size,
+                 ListNext. Remount, and the same calls must give the same answers.
+                 _SSFFSCheckForTest passes before and after the remount. Today a late fail
+                 breaks it.
+             (4) A write that fails partway with a slot written: ReadFile is OLDER_VERSION
+                 with the old content; a rewrite of the old content is not UNCHANGED (it
+                 programs, sim counters). Today: OK, then UNCHANGED.
+       C01.2 Fix, in _SSFFSWriteExtent:
+             - Slot verify failure: read SSF_FS_SLOT_SIZE bytes. If they equal the encoded
+               slot, the slot is written; continue. If the slot reads fully erased, give it
+               back as today. Otherwise fail.
+             - Data verify failure: keep programming the remaining chunks, then CRC the
+               extent from flash (for srcOpt too, not only for copies). If the CRC equals
+               extCRC, it succeeded.
+             - Report to the caller whether the slot was written (an out flag, or an
+               outcome in place of bool).
+             In _SSFFSWriteFileBody, on failure: if any slot of the version was written
+             and the entry has a current, set OLDER_VERSION (as Mount would; previous
+             unchanged). _SSFFSRemoveBody needs no change: its first tombstone succeeds
+             whenever it is written. _SSFFSCopyRecord and _SSFFSWriteHeader are unchanged
+             (they use WriteExtent or keep today's conservative verify).
+       C01.3 Docs: ssffs.md DEVICE row and WriteFile / Remove Returns. DEVICE means
+             nothing the next Mount reads as the new state was written. After a WriteFile
+             DEVICE the file may read OLDER_VERSION; rewrite it, as the Fallback bullet
+             says. Lines 31, 546 and 607 stay true; check their wording. fs_plan.txt: G07
+             / D86 amended (written = accepted as Mount accepts it).
+       C01.4 Check: ssffs-p1, plus a scratch build of ssffs_p1_main.c at PU 16 (padding
+             exists there; run probeA and probeB's stuck-padding cases once by hand: both
+             must return OK).
+  C02  S12: erase that fails its blank check releases a needed tombstone (LOW). Per CD03.
+       C02.1 Test first, _SSFFSUTEraseVerifyFailTomb (probeC's case). Reuse
+             _SSFFSUTExclSetup / _SSFFSUTExclDrive and _SSFFSUTObsoleteFailTomb's op
+             search to fail sector A's obsolete unit. Then the C00 no-effect erase on A's
+             erase start: A must end EXCLUDED, "r"'s tombstone stays needed, and after
+             remount "r" is NOT_FOUND. Today "r" returns with OK.
+             A second case: the ERASING window. With SSFFSSimSetEraseBusy, A's no-effect
+             erase is in flight while another sector's erase finishes idle; the tombstone
+             must stay needed through that release.
+       C02.2 Fix (CD03 (a)): _SSFFSEraseStart keeps slotCount; _SSFFSFinishErase zeroes
+             slotCount, dataBottom and liveBytes only after the blank check passes (on
+             failure: EXCLUDED, count kept); _SSFFSMayHoldRecords accepts ERASING;
+             _SSFFSCheckForTest drops "ERASING has slotCount 0". Check every slotCount
+             reader for an ERASING sector. Under CD03 (b): the new byte instead.
+       C02.3 Docs: ssffs.md unchanged (it says nothing about release timing). fs_plan.txt
+             D25 / D79: "older records" includes those in a sector whose erase is not yet
+             verified.
+       C02.4 Check: ssffs-p1 and the PU 16 scratch build (the audit 2 S08 tests ran
+             differently at PU 16; see B00's follow-up).
+  C03  I09: tombstone pair reclaim falls back to the redundant copy. Only under CD04 (a).
+       C03.1 Test first, _SSFFSUTTombCopyFallback: Remove("r") while older records of "r"
+             exist, SSFFSSimSetUnreadable on the indexed tombstone slot, then drive writes
+             until its sector is reclaimed. The sector must not be EXCLUDED, no write
+             fails DEVICE, the tombstone stays needed, and "r" is NOT_FOUND after remount.
+             Today the sector is excluded and a write fails DEVICE.
+       C03.2 Fix: in _SSFFSReclaimSector's tombstone branch, on CORRUPT, read
+             ent->tomb.slot + 1 (below slotCount); if it is a tombstone of the same name
+             and sequence, copy the pair from it. Otherwise exclude as today.
+       C03.3 Check: ssffs-p1. Docs: none (ssffs.md does not describe the pair); fs_plan.txt
+             D97 gets one line.
+  C04  Close: audit 3 Status line and each finding's Fixed / Done line with commit ids;
+       this plan's Status. Main binary, full Linux suite and cross runs only if asked.

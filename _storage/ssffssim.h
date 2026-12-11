@@ -63,6 +63,15 @@ typedef enum
     SSF_FS_SIM_READ_FAULT_MAX
 } SSFFSSimReadFault_t;
 
+typedef enum
+{
+    SSF_FS_SIM_FAIL_MIN = -1,
+    SSF_FS_SIM_FAIL_CLEAN,             /* The op returns false with no effect */
+    SSF_FS_SIM_FAIL_LATE,              /* The op takes effect, then returns false */
+    SSF_FS_SIM_FAIL_SILENT,            /* The op returns true with no effect */
+    SSF_FS_SIM_FAIL_MAX
+} SSFFSSimFail_t;
+
 /* Most bytes with a decayed erased bit (1 -> 0) one instance tracks between erases */
 #define SSF_FS_SIM_MAX_DECAYED (8u)
 
@@ -93,6 +102,7 @@ typedef struct
     SSFFSSimCut_t cutKind;
     bool isCutArmed;
     uint32_t failRemaining;
+    SSFFSSimFail_t failKind;
     bool isFailArmed;
     bool isPoweredOff;
     uint32_t readFaultOffset;
@@ -107,6 +117,7 @@ typedef struct
     uint32_t busyRemaining;
     uint32_t busyOffset;               /* Sector offset of the erase in flight */
     bool isErasing;
+    bool isEraseSilent;                /* The erase in flight completes with no effect */
     uint32_t magic;
 } SSFFSSim_t;
 
@@ -125,6 +136,7 @@ void SSFFSSimSetSeed(SSFFSSim_t *sim, const uint8_t *seed, size_t seedLen);
 void SSFFSSimCutAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimCut_t kind);
 void SSFFSSimCutNow(SSFFSSim_t *sim, SSFFSSimCut_t kind);
 void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex);
+void SSFFSSimFailKindAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimFail_t kind);
 void SSFFSSimReadFaultAt(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
                          SSFFSSimReadFault_t kind);
 void SSFFSSimPowerOn(SSFFSSim_t *sim);

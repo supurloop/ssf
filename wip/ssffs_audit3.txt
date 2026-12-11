@@ -1,0 +1,174 @@
+SSFFS: SECURITY AND CORRECTNESS AUDIT 3
+===============================================================================
+Audit date : 2026-12-11
+Scope      : _storage/ssffs.c / .h, _opt/ssffs_opt.h, against docs/_storage/ssffs.md. Code at
+             commit 01856e7 (branch mqtt); ssffs.c last changed in 8060160, so the audit 2
+             fixes (S08..S10, I07) are included. ssffsr and ssffssim are out of scope
+             (ssffssim used only under the probe port).
+Threat     : As audits 1 and 2: flash contents are untrusted (power cuts, decay, worn cells,
+             failed programs and reads; on encrypted volumes an attacker with flash access);
+             CRCs are not authentication; the app is trusted but can make mistakes. The port's
+             READ follows the S02 contract.
+Method     : Whole-file read of ssffs.c, ssffs.h and ssffs_opt.h, then a probe for each
+             candidate. Probes are built out of tree against unmodified library sources with
+             SSF_FS_ENABLE_STORAGE_SIM 0 and a wrapper port over ssffssim that injects three
+             faults: a cell that will not program (stuck at 1), a program that fails with no
+             effect, and an erase that starts but erases nothing. Builds use ASan + UBSan.
+             PROVED = reproduced by a probe. No library, test or doc file was changed.
+             Probes (scratch, not kept): probeA and probeB (S11, PU 16), probeC (S12, PU 1).
+Status     : 2 findings (1 medium, 1 low), plus info items. Open.
+
+Summary
+-------
+  The audit 2 fixes hold (I10). There are two new defects, and both come from failed
+  programs or erases on worn flash.
+  S11: a write or remove that returns DEVICE can still be complete on flash. RAM keeps the
+  old state, and a later rewrite of the old data returns UNCHANGED without writing anything.
+  After the next Mount the "failed" operation is in effect, which contradicts the docs.
+  S12: the S08/I07 fix covers a failed erase start, but not an erase that fails its blank
+  check. A removed file can come back.
+
+  Id   Sev     Area             Short
+  S11  medium  write failure    DEVICE from WriteFile/Remove with the record complete on flash; RAM
+                                keeps the old state, a rewrite is UNCHANGED, Mount applies the "failed" op
+  S12  low     tombstones       Erase that fails its blank check zeroes slotCount: the tombstone is
+                                released while the not-obsolete sector still holds the old record
+  I09  info    tombstones       Reclaim copies only the indexed tombstone of a pair, never its copy
+  I10  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+S11. A DEVICE write or remove can be complete on flash; RAM and UNCHANGED disagree   MEDIUM PROVED
+    Where  : _SSFFSProgramVerify 358-375 (any read-back mismatch is a failure);
+             _SSFFSWriteExtent 1878-1888 (slot), 1909-1910 (data, padded tail through work);
+             _SSFFSWriteFileBody 2903-2909 (DEVICE, RAM index unchanged); _SSFFSRemoveBody
+             3042-3047 (same); _SSFFSIsSame 2088-2091 (UNCHANGED judged from the RAM index);
+             ssffs.md:31 ("a device failure leaves it in place"), :546 ("On false the file
+             keeps its previous content"), :607 ("DEVICE, and the file is still there")
+    Defect : Verify compares every programmed byte, including the 0x00 padding to the program
+             unit, but no CRC covers that padding: slot bytes 43..SLOT_PROG_SIZE-1 (1 to 5
+             bytes at PU 2..16) and the data tail of an extent whose length is not a multiple
+             of the unit. A cell in that padding that will not program fails the verify, while
+             the record is still valid. A tombstone has no data, so its slot is the whole
+             record. For a file, the last extent's data is programmed last. In both cases
+             the operation is complete on flash when DEVICE is returned. The same happens at
+             any PU when the port's PROGRAM reports failure after the bytes landed (a status
+             error or timeout). The RAM index is not changed, so RAM and flash disagree until
+             the next Mount.
+    Effect : (1) The docs promise that a false return leaves the file as it was; after a reset
+             the "failed" write or remove is in effect. (2) Worse, the app cannot undo it.
+             _SSFFSIsSame compares with the RAM current version, so writing the old content
+             again returns UNCHANGED and programs nothing. An app that answers a failed
+             config update by restoring the old value is told the old value is stored. After
+             the next reset the update it rejected is live, or the file it kept is gone.
+             (3) Until the newer record is reclaimed (it counts as dead space), a reset
+             applies it; after that reclaim it is lost. So what the file holds after a reset
+             depends on reclaim timing.
+    Case   : probeA (PU 16, 4 x 4 KB): WriteFile("cfg", 20 x 'A'); stuck bit in byte 45 of the
+             next slot; Remove("cfg") -> DEVICE; WriteFile("cfg", same) -> UNCHANGED; ReadFile
+             -> OK; Unmount, Mount: ReadFile -> NOT_FOUND.
+             probeB (same volume): stuck bit in data padding byte 25 of the next 20-byte
+             extent; WriteFile("cfg", 20 x 'B') -> DEVICE; ReadFile -> 'A'; WriteFile("cfg",
+             20 x 'A') -> UNCHANGED; Unmount, Mount: ReadFile -> OK, 'B'.
+    Tests  : The fault tests (_SSFFSUTFaultSweep and others) fail programs with no effect
+             (SSFFSSimFailAt), so the record is never complete when DEVICE is returned. No
+             test programs the bytes and then fails the verify.
+    Fix    : Decision needed; (a) is the minimum, (b) and (c) add to it.
+             (a) After a DEVICE that may have left a newer record of the name (any slot of the
+             write or tombstone programmed, torn or whole), mark the entry uncertain. A new
+             entry flag makes _SSFFSIsSame return false, like OLDER_VERSION does now. The next
+             WriteFile then writes a version newer than whatever is on flash, and a repeated
+             Remove writes a newer tombstone. This is cheap, and it restores the app's ability
+             to decide the outcome.
+             (b) Correct the docs: after DEVICE, the old or the new state may be in effect
+             after the next Mount, as after a power cut, until the app writes or removes
+             the file again.
+             (c) Pad with 0xFF instead of 0x00 so padding is never programmed and a stuck
+             padding cell cannot fail a verify. This changes the on-flash format, which is
+             allowed (never shipped, still version 1). Check _SSFFSGapBottom and
+             _SSFFSCheckForTest, which assume padding is programmed. It does not cover a port
+             that reports failure after programming, so it is not enough alone.
+             Test: probeA and probeB as unit tests through a ssffssim hook that programs and
+             then fails verify (for example, a stuck-bit offset). Today they show NOT_FOUND
+             and 'B' after the remount. With (a), the rewrite is not UNCHANGED, and the
+             remount shows 'A'.
+
+S12. Erase that fails its blank check: tombstone released, removed file returns   LOW PROVED
+    Where  : _SSFFSEraseStart 2266-2269 (slotCount zeroed when the erase starts);
+             _SSFFSFinishErase 1688-1692 (blank check fails -> EXCLUDED, count already 0);
+             _SSFFSMayHoldRecords 2157-2169 (slotCount 0 -> holds nothing; ERASING never
+             counted); _SSFFSReleaseTombs 2175-2213
+    Defect : The audit 2 fix (3ec077a) keeps a tombstone needed while a needs-erase or
+             excluded sector with slots, not obsolete, may hold an older record. It relies on
+             slotCount surviving the failure. That holds when ERASE_START fails, but not when
+             the erase starts and then fails its blank check. _SSFFSEraseStart has already
+             zeroed slotCount, so the excluded sector looks empty. On a port with
+             background erase, ERASE_START usually cannot report an erase failure, so the
+             blank check is how a failed erase shows up. The same gap appears while a sector
+             is ERASING: _SSFFSEraseStart's idle path calls _SSFFSReleaseTombs while another
+             sector's completed erase is still unverified.
+    Effect : As audit 2 S08. If obsolete unit 1 fails to program (I07), and the erase then
+             fails without clearing the sector, the sector keeps its records and is a data
+             sector at the next Mount. Its old record of a removed name has no tombstone above
+             it, so the file comes back, with OK. It needs two faults on one sector, like
+             I07, which audit 2 rated worth fixing.
+    Case   : probeC (PU 1, 6 x 4 KB, the _SSFFSUTExclSetup volume: "r", "x" in sector 0, "r"
+             removed, tombstone in sector 1). Program of sector 0's obsolete unit 1 fails;
+             the erase of sector 0 starts and erases nothing. Write 14: DEVICE, sector 0
+             NEEDS_ERASE with 5 slots. Write 15: DEVICE, EXCLUDED with slotCount 0. Write 16:
+             r's tombstone released. Write 24: sector 1 erased. ReadFile("r") -> NOT_FOUND;
+             after Unmount and Mount -> OK, 100 B of 'r'.
+    Tests  : _SSFFSUTObsoleteFailTomb covers only an ERASE_START failure (SSFFSSimFailAt).
+             ssffssim has no way to start an erase that leaves the sector unchanged.
+    Fix    : Keep slotCount through ERASING, and zero it only when _SSFFSFinishErase's blank
+             check passes. A sector that then fails is EXCLUDED with its count. Make
+             _SSFFSMayHoldRecords count ERASING sectors as well. The scan reads each slot.
+             After a real erase the slots read erased and match nothing, so the only cost is
+             reads. _SSFFSReleaseTombs runs only with the device idle, so these reads never
+             wait. _SSFFSIsEmpty and the planners judge ERASING by state, not count. Check
+             _SSFFSCheckForTest (slotCount 0 for ERASING) and _SSFFSStepModel.
+             Test: add an "erase starts but does nothing" fault to ssffssim and run probeC's
+             case in the style of _SSFFSUTObsoleteFailTomb. Today "r" returns after the
+             remount; once fixed, it stays NOT_FOUND.
+
+===============================================================================
+INFO
+===============================================================================
+
+I09. Reclaim moves a tombstone pair from its indexed copy only
+    _SSFFSReclaimSector 2352-2368 copies ent->tomb twice and never reads the redundant copy
+    Remove wrote in the next slot (D97). If the indexed copy is unreadable, CopyRecord returns
+    CORRUPT, the sector is excluded until the next Mount, and the write that ran the
+    reclaim returns DEVICE, though an intact copy is one slot away. No file is lost (Mount
+    reads the readable copy), but the redundancy D97 pays for is used only at Mount. Fix if
+    wanted: on CORRUPT, try ent->tomb.slot + 1 when it decodes as a tombstone of the same
+    name and sequence. From code, not probed.
+
+I10. Looked at, nothing found
+    - Audit 2 fixes re-read: _SSFFSMayHoldRecords and _SSFFSReleaseTombs (S08, I07; gap in
+      S12); _SSFFSIsSame's own 16-byte tag buffer (S09); header max file size: Mount
+      MISMATCH above the build's or on disagreement, WriteFile TOO_LARGE, new headers
+      carry vol->maxFileSize, Stat maxWriteBytes clamped (S10).
+    - Mount: version resolution passes, extent bounds (extIndex < extCount <=
+      SSF_FS_MAX_EXTENTS before ext[] and 1ul << extIndex), mask shift for 32 extents,
+      tombstone-needed marking in the first candidate pass, entry eviction rounds.
+      _SSFFSIsVersionComplete bounds a version by the build's max file size, not the
+      volume's. A crafted larger version is still read safely (BUF_TOO_SMALL). Sequence reuse
+      after the newest records are erased is harmless, because ordering is per name and
+      only names with no surviving record can reuse a number.
+    - Reads: _SSFFSReadVersion indexing when the tag spans extents, the length bound
+      before any copy, the wipe on CORRUPT and AUTH_FAIL, no fallback on AUTH_FAIL.
+      _SSFFSReadStored bounds.
+    - Writes: _SSFFSPlan piece lengths and extent cap, tombstone allowance, reserve keep;
+      _SSFFSWriteExtent room check and give-back of a slot that reads erased; the
+      tombstone-only entry released during MakeRoom is rebuilt at commit.
+    - Reclaim: pair accounting on a failed second copy, previous versions dropped only when
+      in the victim, pointers into a sector excluded mid-reclaim stay readable (an excluded
+      sector is never erased in session).
+    - Format: generation ceiling. A crafted header at 0xFFFFFFFF makes Format fail MISMATCH
+      until the range is erased by other means. Only an attacker with flash write access
+      can do that, and such an attacker can already destroy the volume.
+    - Key handling: KCV compared in constant time; sivKey wiped on Unmount and on a failed
+      Mount; keystream and plaintext work buffers wiped.

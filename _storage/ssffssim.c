@@ -50,6 +50,8 @@ typedef enum
     SSF_FS_SIM_OP_NORMAL,
     SSF_FS_SIM_OP_CUT,
     SSF_FS_SIM_OP_FAIL,
+    SSF_FS_SIM_OP_FAIL_LATE,
+    SSF_FS_SIM_OP_FAIL_SILENT,
     SSF_FS_SIM_OP_OFF
 } SSFFSSimOp_t;
 
@@ -81,7 +83,13 @@ static SSFFSSimOp_t _SSFFSSimNextOp(SSFFSSim_t *sim)
     if (sim->isFailArmed)
     {
         /* Yes, does it fire on this op? */
-        if (sim->failRemaining == 0) { sim->isFailArmed = false; op = SSF_FS_SIM_OP_FAIL; }
+        if (sim->failRemaining == 0)
+        {
+            sim->isFailArmed = false;
+            if (sim->failKind == SSF_FS_SIM_FAIL_LATE) op = SSF_FS_SIM_OP_FAIL_LATE;
+            else if (sim->failKind == SSF_FS_SIM_FAIL_SILENT) op = SSF_FS_SIM_OP_FAIL_SILENT;
+            else op = SSF_FS_SIM_OP_FAIL;
+        }
         else sim->failRemaining--;
     }
 
@@ -185,6 +193,19 @@ static void _SSFFSSimEraseApply(SSFFSSim_t *sim, uint32_t offset)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Completes the erase in flight: erases its sector unless it was armed silent.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimEraseComplete(SSFFSSim_t *sim)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->isErasing);
+
+    if (sim->isEraseSilent == false) _SSFFSSimEraseApply(sim, sim->busyOffset);
+    sim->isErasing = false;
+    sim->isEraseSilent = false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Applies a cut of kind to an erase of the sector at offset: CLEAN no effect, else torn/sparse. */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimEraseTear(SSFFSSim_t *sim, uint32_t offset, SSFFSSimCut_t kind)
@@ -225,8 +246,7 @@ static void _SSFFSSimWait(SSFFSSim_t *sim)
     SSF_REQUIRE(sim != NULL);
 
     if (sim->isErasing == false) return;
-    _SSFFSSimEraseApply(sim, sim->busyOffset);
-    sim->isErasing = false;
+    _SSFFSSimEraseComplete(sim);
     sim->counters.busyWaits++;
 }
 
@@ -317,6 +337,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
 {
     SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
     uint8_t mask[SSF_PRNG_RANDOM_MAX_SIZE];
+    SSFFSSimOp_t op;
     size_t i;
     size_t k;
 
@@ -328,12 +349,17 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     for (i = 0; i < len; i++)
     { SSF_REQUIRE((sim->mem[offset + i] == 0xffu) || _SSFFSSimIsDecayed(sim, offset + i)); }
 
-    switch (_SSFFSSimNextOp(sim))
+    op = _SSFFSSimNextOp(sim);
+    switch (op)
     {
     case SSF_FS_SIM_OP_NORMAL:
+    case SSF_FS_SIM_OP_FAIL_LATE:
         /* A program only clears bits: a decayed 0 stays 0 */
         for (i = 0; i < len; i++) sim->mem[offset + i] &= data[i];
         _SSFFSSimForgetDecayed(sim, offset, len);
+        break;
+    case SSF_FS_SIM_OP_FAIL_SILENT:
+        /* Reported programmed, nothing changes */
         break;
     case SSF_FS_SIM_OP_CUT:
         sim->isPoweredOff = true;
@@ -366,7 +392,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     }
     sim->counters.programs++;
     sim->counters.bytesProgrammed += len;
-    return true;
+    return (op != SSF_FS_SIM_OP_FAIL_LATE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -375,6 +401,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
 bool SSFFSSimEraseStart(void *ctx, uint32_t offset)
 {
     SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
+    SSFFSSimOp_t op;
     uint32_t sector;
 
     SSF_REQUIRE(offset < sim->memSize);
@@ -382,17 +409,26 @@ bool SSFFSSimEraseStart(void *ctx, uint32_t offset)
     sector = (uint32_t)(offset / sim->sectorSize);
 
     _SSFFSSimWait(sim);
-    switch (_SSFFSSimNextOp(sim))
+    op = _SSFFSSimNextOp(sim);
+    switch (op)
     {
     case SSF_FS_SIM_OP_NORMAL:
-        /* Busy polls left: the erase stays in flight and memory changes at completion (D122) */
-        if (sim->eraseBusy == 0) _SSFFSSimEraseApply(sim, offset);
+    case SSF_FS_SIM_OP_FAIL_SILENT:
+        /* Busy polls left: the erase stays in flight and memory changes at completion (D122); */
+        /* a silent erase changes nothing, at once or at completion                            */
+        if (sim->eraseBusy == 0)
+        { if (op == SSF_FS_SIM_OP_NORMAL) _SSFFSSimEraseApply(sim, offset); }
         else
         {
             sim->isErasing = true;
+            sim->isEraseSilent = (op == SSF_FS_SIM_OP_FAIL_SILENT);
             sim->busyOffset = offset;
             sim->busyRemaining = sim->eraseBusy;
         }
+        break;
+    case SSF_FS_SIM_OP_FAIL_LATE:
+        /* Erased at once, then reported failed */
+        _SSFFSSimEraseApply(sim, offset);
         break;
     case SSF_FS_SIM_OP_CUT:
         sim->isPoweredOff = true;
@@ -406,7 +442,7 @@ bool SSFFSSimEraseStart(void *ctx, uint32_t offset)
     }
     sim->counters.erases++;
     if (sim->eraseCounts != NULL) sim->eraseCounts[sector]++;
-    return true;
+    return (op != SSF_FS_SIM_OP_FAIL_LATE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -423,8 +459,7 @@ bool SSFFSSimIsBusy(void *ctx)
         sim->counters.busyPolls++;
         return true;
     }
-    _SSFFSSimEraseApply(sim, sim->busyOffset);
-    sim->isErasing = false;
+    _SSFFSSimEraseComplete(sim);
     return false;
 }
 
@@ -478,8 +513,10 @@ void SSFFSSimCutNow(SSFFSSim_t *sim, SSFFSSimCut_t kind)
 
     if (sim->isErasing)
     {
-        _SSFFSSimEraseTear(sim, sim->busyOffset, kind);
+        /* A silent erase never erased: the cut leaves its sector as it was */
+        if (sim->isEraseSilent == false) _SSFFSSimEraseTear(sim, sim->busyOffset, kind);
         sim->isErasing = false;
+        sim->isEraseSilent = false;
     }
     sim->isPoweredOff = true;
 }
@@ -489,10 +526,21 @@ void SSFFSSimCutNow(SSFFSSim_t *sim, SSFFSSimCut_t kind)
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex)
 {
+    SSFFSSimFailKindAt(sim, opIndex, SSF_FS_SIM_FAIL_CLEAN);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Arms a device failure of kind at the opIndex-th program/erase op from now (0 = next op);      */
+/* replaces any armed failure.                                                                   */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimFailKindAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimFail_t kind)
+{
     SSF_REQUIRE(sim != NULL);
     SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE((kind > SSF_FS_SIM_FAIL_MIN) && (kind < SSF_FS_SIM_FAIL_MAX));
 
     sim->failRemaining = opIndex;
+    sim->failKind = kind;
     sim->isFailArmed = true;
 }
 

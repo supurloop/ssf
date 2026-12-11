@@ -12,7 +12,8 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. No on-flash format change (SSF_FSR_FORMAT_VERSION stays 1). Step
           numbers never change; done steps are marked in place. Decisions are asked one at
           a time, when their step comes up.
-Status  : L01 (99b79cf), L02 (59c0076), L03 (d364215), L04 (849b9e9), L05 (COMMIT).
+Status  : L01 (99b79cf), L02 (59c0076), L03 (d364215), L04 (849b9e9), L05 (ede8916);
+          L06 (COMMIT).
 
 Background (current code)
 -------------------------
@@ -43,9 +44,10 @@ Design
                             below gives END (L02: one mechanism for Reset and the ring).
       Mount               : from _SSFFSRScanHead (newest data record before headPos),
                             else per LD01 (older sectors).
-  - ReaderInit(FROM_LAST): reader->offset = lastOffset, clamped up to startOffset (a
-    lastOffset dropped by the ring means no data is left in the window: reading from
-    startOffset only skips service records to END). consumer is ignored.
+  - ReaderInit(FROM_LAST): reader->offset = lastOffset, or endOffset when lastOffset is
+    below startOffset (dropped by the ring or a Reset: no data is left in the window).
+    consumer is ignored. (L02 clamped to startOffset; L06 changed it to endOffset so RAM
+    matches what Mount finds, and FROM_LAST is "as FROM_END" whenever there is no data.)
   - ReadRecord needs no change: it finds the sector, reads the record, and reports
     CORRUPT / AUTH_FAIL / BUF_TOO_SMALL as for any other record.
   - Enum value appended after SSF_FSR_FROM_SERVICE (existing values unchanged).
@@ -112,6 +114,7 @@ Steps
        = startOffset). Red at Reset; the ring case checked red separately (clamp narrowed
        to start == end fails at the ring Tell). ReaderInit clamps lastOffset up to
        startOffset; Reset needs no code. Spot check ssffsr-p1 PASS.
+       (Superseded in L06: the clamp gives endOffset.)
   L03  Mount, head with data: _SSFFSRScanHead tracks the newest data record position.
        Tests: remount reads the newest; torn tail (last data record bad, S29) reads the
        one before it; head whose last record is a service record.
@@ -144,6 +147,14 @@ Steps
        check ssffsr-p1 PASS.
   L06  Unit test model (_SSFFSRUTReadModel, ssffsr_ut.c ~1989, 2041): the from cycle
        becomes % 4u and the model knows FROM_LAST; thread test readers may use it too.
+       DONE 2026-12-11: _SSFFSRUTCheckSameAsMount now compares where FROM_LAST starts
+       in RAM and after a fresh Mount. That exposed a mismatch after a ring drop (RAM
+       clamped to startOffset, Mount found none and used endOffset); the clamp now gives
+       endOffset (L02 ring test updated; red there first). Model: initial readers and
+       restarts use all four starts; _SSFFSRUTModelLast checks a FROM_LAST start against
+       the model's newest record in the window (else the end) after restarts and after
+       each remount. Threads: each reader thread now and then reads one record
+       FROM_LAST while the writer runs. Spot check ssffsr-p1 PASS.
   L07  Docs: docs/_storage/ssffsr.md SSFFSRFrom_t row (line ~457), ReaderInit param
        table (line ~675), a FROM_LAST usage example, Mount cost note per LD01; LD03 Stat
        field if chosen.

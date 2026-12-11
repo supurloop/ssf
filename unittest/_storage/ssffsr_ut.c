@@ -1390,6 +1390,10 @@ static void _SSFFSRUTCheckSameAsMount(const SSFFSRVol_t *vol)
     SSF_ASSERT(m.isSkipNext == vol->isSkipNext);
     SSF_ASSERT(memcmp(m.kcv, vol->kcv, sizeof(m.kcv)) == 0);
     SSF_ASSERT(memcmp(m.salt, vol->salt, sizeof(m.salt)) == 0);
+
+    /* Where FROM_LAST starts: the newest data record, else the end (fsr_from_last L06) */
+    SSF_ASSERT(((m.lastOffset < m.startOffset) ? m.endOffset : m.lastOffset) ==
+               ((vol->lastOffset < vol->startOffset) ? vol->endOffset : vol->lastOffset));
     SSFFSRUnmount(&m);
 }
 
@@ -1994,6 +1998,19 @@ static void _SSFFSRUTModelCursors(SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Asserts that reader, just started FROM_LAST, is at the model's newest data record still in    */
+/* the window, else at the end (fsr_from_last L06).                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTModelLast(const SSFFSRVol_t *vol, const SSFFSRReader_t *reader)
+{
+    uint32_t n = _ssfFSRUTModel.count;
+
+    if ((n > 0) && (_ssfFSRUTModel.offset[n - 1u] >= vol->startOffset))
+    { SSF_ASSERT(SSFFSRTell(reader) == _ssfFSRUTModel.offset[n - 1u]); }
+    else SSF_ASSERT(SSFFSRTell(reader) == vol->endOffset);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests readers and servicing against a model: random Appends, reads by several readers,   */
 /* Services, Resets, reader restarts and remounts (section 17.3).                                */
 /* --------------------------------------------------------------------------------------------- */
@@ -2001,7 +2018,9 @@ static void _SSFFSRUTReadModel(void)
 {
     SSFFSRVol_t vol;
     SSFFSRReader_t readers[4];
+    SSFFSRReader_t reader;
     SSFFSROutcome_t outcome;
+    SSFFSRFrom_t from;
     uint64_t through;
     uint32_t seed = 7;
     uint32_t pump = 11;
@@ -2014,7 +2033,7 @@ static void _SSFFSRUTReadModel(void)
     memset(&_ssfFSRUTModel, 0, sizeof(_ssfFSRUTModel));
     for (i = 0; i < 4u; i++)
     {
-        SSFFSRReaderInit(&vol, &readers[i], (SSFFSRFrom_t)(SSF_FSR_FROM_OLDEST + (i % 3u)),
+        SSFFSRReaderInit(&vol, &readers[i], (SSFFSRFrom_t)(SSF_FSR_FROM_OLDEST + (i % 4u)),
                          (uint8_t)(i % SSF_FSR_MAX_CONSUMERS));
     }
     for (op = 0; op < 6000u; op++)
@@ -2064,11 +2083,13 @@ static void _SSFFSRUTReadModel(void)
         }
         else if (pick < 97u)
         {
-            /* A reader restarts from the oldest record, the end or a service cursor */
+            /* A reader restarts from the oldest record, the end, a service cursor or the */
+            /* newest data record                                                      */
             i = (seed >> 16) % 4u;
-            SSFFSRReaderInit(&vol, &readers[i], (SSFFSRFrom_t)(SSF_FSR_FROM_OLDEST +
-                                                                ((seed >> 12) % 3u)),
+            from = (SSFFSRFrom_t)(SSF_FSR_FROM_OLDEST + ((seed >> 12) % 4u));
+            SSFFSRReaderInit(&vol, &readers[i], from,
                              (uint8_t)((seed >> 4) % SSF_FSR_MAX_CONSUMERS));
+            if (from == SSF_FSR_FROM_LAST) _SSFFSRUTModelLast(&vol, &readers[i]);
         }
         else
         {
@@ -2077,6 +2098,8 @@ static void _SSFFSRUTReadModel(void)
             SSFFSRUnmount(&vol);
             SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
             _SSFFSRUTModelCursors(&vol);
+            SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+            _SSFFSRUTModelLast(&vol, &reader);
             for (i = 0; i < 4u; i++)
             {
                 SSFFSRReaderInit(&vol, &readers[i], SSF_FSR_FROM_SERVICE,
@@ -2350,8 +2373,9 @@ static void _SSFFSRUTFromLast(void)
     for (through = size; (through <= (last + size)) && (vol.startOffset <= last); through += size)
     { SSF_ASSERT(SSFFSRService(&vol, 0, through, NULL)); }
     SSF_ASSERT(vol.startOffset > last);
+    SSF_ASSERT(vol.startOffset < vol.endOffset);   /* Service records remain: not the end */
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
-    SSF_ASSERT(SSFFSRTell(&reader) == vol.startOffset);
+    SSF_ASSERT(SSFFSRTell(&reader) == vol.endOffset);   /* As FROM_END (L06) */
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
@@ -4656,14 +4680,24 @@ static SSFFSROutcome_t _SSFFSRUTThreadRead(SSFFSRUTThread_t *t, SSFFSRReader_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reader: reads from the oldest record while the writer runs, then drains to the end.           */
+/* Reader: reads from the oldest record while the writer runs, now and then the newest one too   */
+/* (FROM_LAST, fsr_from_last L06), then drains to the end.                                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTReaderThread(SSFFSRUTThread_t *t)
 {
     SSFFSRReader_t reader;
+    SSFFSRReader_t latest;
 
     SSFFSRReaderInit(t->vol, &reader, SSF_FSR_FROM_OLDEST, 0);
-    while (_SSFFSRUTWriterDone(false) == false) (void)_SSFFSRUTThreadRead(t, &reader);
+    while (_SSFFSRUTWriterDone(false) == false)
+    {
+        (void)_SSFFSRUTThreadRead(t, &reader);
+        if ((_SSFFSRUTThreadRand(t) % 16u) == 0)
+        {
+            SSFFSRReaderInit(t->vol, &latest, SSF_FSR_FROM_LAST, 0);
+            (void)_SSFFSRUTThreadRead(t, &latest);
+        }
+    }
     while (_SSFFSRUTThreadRead(t, &reader) != SSF_FSR_OUTCOME_END) { }
 }
 

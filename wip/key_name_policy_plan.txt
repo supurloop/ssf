@@ -1,0 +1,234 @@
+KEY AND NAME POLICY FIX PLAN (TDD): audit step 4, theme T4
+==========================================================
+Date:    2026-12-11
+Source:  wip/crypto_audit.txt: RSA-01, X509-08, X509-02, X509-01 (Medium); X509-03, X509-07
+         (Low). The four Mediums rechecked against the code on 2026-12-11: still present.
+Scope:   the six findings above.
+Decided:
+  RSA-01: RSA verify itself refuses e even or < 3 and a modulus below a new option
+    SSF_RSA_CONFIG_VERIFY_MIN_BITS (default 2048, at least 1024); any size up to the build
+    maximum still verifies. A compile check keeps SSF_X509_CONFIG_RSA_MIN_BITS >= it.
+  X509-08: the X.509 RSA key policy is also applied to the leaf's key in chain verification.
+  X509-02: a trust anchor that issues a certificate other than itself must, when v3, carry
+    Basic Constraints with cA TRUE (absent counts as not a CA) and keyCertSign when Key Usage
+    is present. A v1 anchor is still accepted. Pinning (leaf byte-identical to the anchor) is
+    unaffected.
+  X509-01: an excluded dNSName subtree rejects a wildcard SAN when some expansion of "*"
+    falls in it. Trailing dot: a hostname or dNSName SAN ending in "." never matches in
+    hostname matching (as ssfx509.md already says); for name constraints a SAN's one trailing
+    dot is ignored, so a constraint cannot be dodged with it.
+Tests:   public API, and the existing generators in ssfx509_ut.c (SSFX509GenParams_t,
+         _GenTestCert, _GenSignedLeafCert) for crafted certificates. Fixed RSA vectors made
+         with the OpenSSL command line as a black box are committed as arrays (spec-only
+         rule: other code only as an oracle).
+Status:  not started.
+
+------------------------------------------------------------------------------------------
+THE BUGS
+------------------------------------------------------------------------------------------
+A  RSA-01. _crypto/ssfrsa.c SSFRSAVerifyPKCS1 (~1676) and SSFRSAVerifyPSS (~1925) decode the
+   key with _SSFRSAPubKeyDecode (370), which checks only n odd, n width <= maximum, and
+   e <= 256 bits. So (n, e = 1) verifies a "signature" equal to the encoded message, and
+   correctly signed 512..1536-bit keys verify, although SSFRSAPubKeyIsValid rejects them.
+   ssfrsa.md:40-44 documents this ("check keys yourself").
+
+B  X509-08. _codec/ssfx509.c:3314 _SSFX509RSAKeyPolicyOK (modulus >= SSF_X509_CONFIG_RSA_
+   MIN_BITS, e odd >= 3) runs only at 4012 and 4079, on keys that verify a signature: the
+   issuers. The leaf's own key is never checked, and ssftlsc verifies CertificateVerify by
+   calling SSFRSAVerifyPSS directly (ssftlsc.c ~1985). A 512- or 1024-bit server leaf under a
+   trusted CA is accepted. ssfx509.md:135-136 claims the rule holds for every certificate.
+
+C  X509-02. ssfx509.c:4694 _SSFX509FindAnchor accepts any parsed trust-store entry whose
+   subject, validity, SKID and key fit; the CA checks (~4888) cover path[1..] only. A pinned
+   self-signed device certificate (CA:FALSE, digitalSignature) can sign a leaf for any name
+   and the chain is accepted. ssfx509.md:137-138 asks the user to put only CAs there, but
+   :146-147 also tells them to put a self-signed leaf there to pin it.
+
+D  X509-01. ssfx509.c:4421 _SSFX509NCDNSMatch is a suffix compare of the SAN text (used at
+   4493, from the excluded loop ~4576). A SAN "*.example.com" does not end in
+   "internal.example.com", so excluded;DNS:internal.example.com lets it through, and the
+   hostname matcher (3127) then expands "*" to "internal". A SAN "internal.example.com."
+   does not suffix-match either, and today matches the hostname "internal.example.com."
+   (ssfx509.md:164 says a trailing dot matches nothing).
+   Wildcard rule (from RFC 5280 4.2.1.10 and RFC 6125 6.4.3; "*.R" stands for every
+   "x.R" with x one non-empty label):
+     constraint C (no leading dot): some x.R is C or ends with ".C"  <=>  R is C or ends
+       with ".C", or C is "L.R" with L one label (no ".").
+     constraint ".C": some x.R ends with ".C"  <=>  R is C or ends with ".C".
+   Permitted subtrees need no change: "*.R" passes only if R is inside the subtree, which
+   already holds every expansion.
+
+E  X509-03. ssfx509.c:1341 SSFX509IsKeyP256 and :3001 SSFX509IsKeyP384 test only the curve
+   OID; _SSFX509ParseSPKI stores an OID-typed parameter as the curve for any algorithm. A
+   leaf with id-ecDH (or an unknown algorithm) and prime256v1 is classed by ssftlsc (~800)
+   as a P-256 signing key.
+
+F  X509-07. ssfx509.c ~4960-4985: for SSF_X509_PURPOSE_SERVER_AUTH the leaf's Key Usage is
+   not checked. RFC 8446 4.4.2.2 requires digitalSignature when Key Usage is present (code
+   signing already has the analogous check just below).
+
+------------------------------------------------------------------------------------------
+SPOT CHECK (no full suite until asked)
+------------------------------------------------------------------------------------------
+Drivers from wip/reach_asserts_plan.txt: /tmp/claude-1000/s/994626861016/scratchpad/ra/mk.sh
+(native) and mka.sh (ASan+UBSan, build-asan.ninja objects). Modules: SSFRSAUnitTest,
+SSFX509UnitTest (build/_codec/ssfx509_ut.o), SSFTLSCUnitTest, SSFCMSUnitTest (RSA signers),
+SSFPKeyUnitTest. Step 0 records each one's time on current code. The config-matrix gets a
+row for the new option if one is wanted (it builds, it does not run every geometry).
+
+------------------------------------------------------------------------------------------
+STEPS
+------------------------------------------------------------------------------------------
+Step 0  Drivers
+  - Build and run the five drivers on current code; all pass. Note SSFX509UnitTest's time.
+  - List every test fixture with an RSA key under 2048 bits or e < 3 (ssfrsa_ut, ssfx509_ut,
+    ssfcms_ut, ssftlsc_ut and their headers): each either moves to a stronger key or becomes
+    a refusal test in step 1/2. Record the list here.
+  Result: all five pass (RSA 10.3 s, X509 2.3 s, TLSC 1.0 s, CMS 4.2 s, PKey 0.5 s). The only
+    key under the floor is RFC 8448's 1024-bit server key: ssftlsc_ut's 3, 5 and 7 replays
+    (6 has a P-256 server key), _SSFTLSCUTServerFlightNegative and _SSFTLSCUTOneRecvBuffer (re-encrypted 3 flight), and
+    ssfhttpc_ut's U37/M07/M08 replay. No X.509, CMS or PKey fixture is below 2048 bits.
+
+Step 1  RSA-01: verify floor
+  RED  ssfrsa_ut.c: for both PKCS1 and PSS verify, each must return false:
+       - e = 1 with a 2048-bit odd n and sig = the encoded message (the forgery itself);
+       - e = 2 and e = 4 (even), with a correctly shaped signature;
+       - a correctly signed 1024-bit key (fixed vector: key, hash, signature, from openssl);
+       And must still return true: a correct 2048-bit e = 3 signature (fixed vector), and the
+       existing e = 65537 vectors at every enabled size.
+       Expect: the e = 1 case returns true today; the assertion fires.
+  GREEN _opt/ssfrsa_opt.h: SSF_RSA_CONFIG_VERIFY_MIN_BITS (default 2048u), #error if < 1024
+       or above the largest enabled size. ssfrsa.c: a verify-key check after decode in both
+       verifies (shared helper, public data only, no constant-time concern): n bits >= the
+       option, e odd and >= 3. ssfx509.c: #error if SSF_X509_CONFIG_RSA_MIN_BITS <
+       SSF_RSA_CONFIG_VERIFY_MIN_BITS.
+  DOCS ssfrsa.md: the "Untrusted keys" note and both verify functions' Returns; option table
+       row. ssfx509.md: the RSA_MIN_BITS row notes the RSA floor (lowering one needs the
+       other).
+  Result: RED at ssfrsa_ut.c (the 1024-bit key verified). The fixed vectors come from
+    unittest/tools/gen_rsa_verify_floor.py (openssl as oracle) in ssfrsa_ut_floor.h: 1024-bit
+    and 2048-bit e = 3 keys with PKCS1 and PSS signatures, and e = 1 forgeries (sig = EM). The
+    even-e case was left out: a correctly shaped e = 2 signature cannot be made from the
+    public key alone, so it would pass for any reason.
+    RFC 8448 (user choice): the pure replays are split by the option, at the default checking
+    the handshake secrets and that CertificateVerify is refused, the whole trace when the floor
+    is 1024 (features.sh row rsamin1024). The negative-flight tests and the HTTPC replay
+    (user choice) use the 3 flight re-signed at run time, unittest/_net/ssftlsc_ut_r8flight.h:
+    the trace's EE, the RSA-2048 test certificate, an RSA-PSS CertificateVerify and the
+    Finished, over the trace's ClientHello and ServerHello; HTTPC checks the client Finished
+    against it and takes the application secrets from the session.
+    Spot check: RSA, X509, TLSC, HTTPC, CMS, PKey drivers pass; rsamin1024 builds and its 13
+    tests pass (its 3 warnings, ssflms_ut.c -Wclobbered, predate this); doccheck, linkcheck,
+    optcheck pass.
+
+Step 2  X509-08: leaf key policy
+  RED  ssfx509_ut.c: a chain whose leaf has a 1024-bit RSA key (or e = 3 accepted / e = 1
+       rejected as a control), issued under a test CA with a good key: SSFX509VerifyChain
+       must fail. A fixed 1024-bit SPKI is enough (the leaf's key signs nothing here).
+       Expect: accepted today.
+  GREEN ssfx509.c: in the leaf checks of VerifyChainEx (near _SSFX509PathCertCheck for
+       cert[0], or with the purpose checks), when the leaf key is rsaEncryption, run
+       _SSFX509RSAKeyPolicyOK; a new or existing error code (prefer an existing key-policy
+       code if there is one; else add SSF_X509_VERIFY_ERR_LEAF_KEY and document it).
+  DOCS ssfx509.md:135-136 is then true as written; add "the leaf's key included".
+  Result: RED at ssfx509_ut.c _UTLeafKeyPolicy (a 1024-bit rsaEncryption leaf under a P-256
+    CA verified). No key-policy code existed: SSF_X509_VERIFY_ERR_LEAF_KEY added at the end
+    of the enum (certIdx 0); ssftlsc maps it to unsupported_certificate (43), with
+    VERSION and CRITICAL_EXT. Cases: 1024 as rsaEncryption and as id-RSASSA-PSS, e = 1 fail;
+    2048 e = 3 passes. Spot check: X509, TLSC, CMS, HTTPC, AWSProv drivers pass; doccheck.
+
+Step 3  X509-02: anchors that issue must be CAs
+  RED  ssfx509_ut.c, using the generator:
+       a) self-signed v3 anchor with CA:FALSE and keyUsage digitalSignature signs a leaf for
+          bank.example.org: chain fails;
+       b) same with no Basic Constraints at all: fails;
+       c) v3 anchor CA:TRUE with keyUsage digitalSignature only (no keyCertSign): fails;
+       d) controls: v3 CA:TRUE + keyCertSign anchor issues: passes; the pinned case (a
+          self-signed CA:FALSE leaf sent as the one-element chain and present as the anchor)
+          passes; a v1 anchor issuing still passes (if the generator can emit v1; otherwise
+          use an existing v1 fixture or note it untested).
+       Expect: a), b), c) accepted today.
+  GREEN ssfx509.c _SSFX509FindAnchor: pass it the DER of the certificate being anchored.
+       When that DER is not byte-identical to the anchor's, and the anchor is v3, require
+       hasBasicConstraints && isCA, and keyCertSign when hasKeyUsage. Error: NOT_CA or the
+       existing key-usage code, with certIdx naming the anchored certificate.
+  DOCS ssfx509.md:137-138 "Trust anchors": replace "not checked" with the rule; keep the
+       pinning sentence (146-147) and say it is the byte-identical case.
+  Result: RED at _UTAnchorIsCA (a CA:FALSE v3 anchor issued a verifying leaf). An anchor that
+    signs but cannot issue is skipped, and its reason is kept: when no sent certificate gives
+    a more specific one, the error is NOT_CA / CA_KEY_USAGE with certIdx = chainLen (the
+    "an anchor" index PATH_LEN already uses), not the anchored certificate as planned: that
+    certificate is not the one at fault. Existing test 2g ("anchor BC unchecked") now expects
+    NOT_CA. Cases: CA:FALSE, no BC, CA:TRUE without keyCertSign fail; keyCertSign, no KU, v1
+    pass; each v3 anchor pinned as its own chain passes. Spot check: X509, TLSC, CMS, HTTPC,
+    AWSProv, MQTTC drivers pass; doccheck.
+
+Step 4  X509-01: excluded wildcard and trailing dot
+  RED  ssfx509_ut.c: an intermediate with critical nameConstraints
+       excluded;DNS:internal.example.com, and leaves:
+       - SAN *.example.com (host internal.example.com): chain fails (today ACCEPT);
+       - SAN internal.example.com. (host internal.example.com.): fails;
+       - SAN *.example.com under excluded .example.com (leading dot): fails;
+       - controls: SAN *.other.com passes; SAN *.sub.example.com under excluded
+         internal.example.com passes (no expansion is inside); SAN internal.example.com
+         still fails.
+       Hostname matching (no constraints): SAN "a.example.com." with host "a.example.com."
+       and with host "a.example.com" never match; SAN "a.example.com" with host
+       "a.example.com." never matches.
+  GREEN ssfx509.c: _SSFX509NCDNSMatch (or its caller for excluded subtrees) applies the
+       wildcard rule in THE BUGS D for SANs starting "*."; a SAN's one trailing "." is
+       dropped before both excluded and permitted compares. _SSFX509HostnameMatch returns
+       false when the hostname or the SAN ends in ".".
+  DOCS ssfx509.md: the Name Constraints note gets the wildcard rule; line 164 stays true.
+  Result: RED at _UTExcludedWildcard case 0 (*.example.com under excluded
+    internal.example.com verified). _SSFX509NCSubtreeMatch takes an excluded flag and drops
+    one trailing dot from a dNSName SAN; _SSFX509NCDNSWildMatch is the expansion rule.
+    14 cases incl. leading-dot exclusions, *.internal.example.com, *.com, and the four
+    trailing-dot hostname pairs. Spot check: X509, TLSC, HTTPC, MQTTC, AWSProv, CMS pass;
+    doccheck.
+
+Step 5  X509-03: EC key checks name the algorithm
+  RED  ssfx509_ut.c: a certificate whose SPKI algorithm is id-ecDH (1.3.132.1.12) with
+       parameter prime256v1 (generator or a patched fixture): SSFX509IsKeyP256 false; same
+       for P-384 with secp384r1. Controls: the existing EC leaves stay true.
+  GREEN IsKeyP256/IsKeyP384 also require the id-ecPublicKey algorithm OID.
+  Result: RED at ssfx509_ut.c 4c (generated id-ecDH certificates on P-256 / P-384 were
+    "P-256" / "P-384" keys). Callers: ssftlsc _SSFTLSCLeafKeyType, ssfawsprov. Spot check:
+    X509, TLSC, AWSProv pass; doccheck.
+
+Step 6  X509-07: server leaf Key Usage
+  RED  ssfx509_ut.c: a server leaf with keyUsage keyEncipherment only, and one with
+       keyCertSign only, under purpose SERVER_AUTH: chain fails; with digitalSignature
+       (alone or with others), or with no Key Usage: passes.
+       Expect: the first two accepted today.
+  GREEN ssfx509.c: next to the code-signing KU check, for SERVER_AUTH require
+       digitalSignature when hasKeyUsage (SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE).
+  DOCS ssfx509.md verification order / purposes list.
+  Result: RED at _UTServerLeafKU (keyEncipherment, keyCertSign, keyAgreement leaves passed
+    server auth). Both SERVER_AUTH purposes. Two tests stated the old rule and now expect
+    LEAF_KEY_USAGE: the path test's R_LEAFKU (keyAgreement) under server auth, and step 3's
+    pinned keyCertSign-only anchor. Spot check: X509, TLSC, HTTPC, MQTTC, AWSProv, CMS pass;
+    doccheck.
+
+Step 7  Regression
+  - The five drivers, then all five under ASan+UBSan; doccheck on the changed docs.
+  - Check fixtures from step 0's list once more (no test still relies on a weak key).
+  - Not run: full suite and cross targets (on request).
+  Result: RSA, X509, TLSC, CMS, PKey and HTTPC drivers pass natively (11, 2, 1, 4, 1, 10 s)
+    and under ASan+UBSan (52, 7, 2, 18, 1, 10 s). The only weak-key fixture (RFC 8448's
+    server key) is used only by the split replays and the rsamin1024 row.
+
+Step 8  Book-keeping
+  - wip/crypto_audit.txt: "Done: <commit>" on the six findings in place, and on the Summary
+    lines of the four Mediums.
+  - One commit per step, pathspec only.
+  Result: commits beeb986 (RSA-01), 9d9880a (X509-08), 6526572 (X509-02), b7dc68d
+    (X509-01), f63f292 (X509-03), ce7200d (X509-07); audit Done lines and this plan in the
+    book-keeping commit. Not pushed.
+
+------------------------------------------------------------------------------------------
+NOT IN THIS CHANGE
+------------------------------------------------------------------------------------------
+  - SSFRSAPubKeyIsValid stays as it is (exact enabled size, e >= 65537): it is the key
+    generation / own-key check, stricter than the verify floor on purpose.
+  - Other X.509 Lows not listed above.

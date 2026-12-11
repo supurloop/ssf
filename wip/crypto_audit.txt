@@ -29,12 +29,13 @@ High
 Medium
   USE-04   ssffsr: fake service records hide deleted records from readers. Part 1.
   X509-01  excluded dNSName name constraint bypassed by a wildcard or trailing-dot SAN.
-           Part 6.
+           Part 6. Done: b7dc68d.
   X509-02  trust anchors are not required to be CAs: a pinned leaf can issue for any name.
-           Part 6.
+           Part 6. Done: 6526572.
   X509-08  RSA key policy is not applied to the leaf key; TLS accepts a weak server RSA
-           key. Part 6 (with RSA-01).
+           key. Part 6 (with RSA-01). Done: 9d9880a.
   RSA-01   RSA verify applies no key policy: e = 1 and sub-2048 keys verify. Part 5.
+           Done: beeb986.
   KEY-01   an RSA key file with an empty body trips an assert in ssfpkey. Part 5.
            Done: e00919a.
   TLS-01   unbounded change_cipher_spec records keep pollOpen() from returning. Part 7.
@@ -648,6 +649,8 @@ RSA-01  Medium  security (documented design; fail-open API)  [experiment] [reche
           file and calls verify directly accepts e = 1 or a factorable modulus.
   Fix:    have verify run _SSFRSAValidatePubFields (at least e odd >= 3 and n at an enabled
           size); if lax parsing is wanted give it a separately named entry point.
+  Done:   beeb986. Verify refuses n below SSF_RSA_CONFIG_VERIFY_MIN_BITS (default 2048,
+          >= 1024) and an even e or e < 3; X509 RSA_MIN_BITS may not be below it.
 
 RSA-02  Low  security/completeness  [experiment]
   Where:  _crypto/ssfrsa.c:1599-1656, 1743-1853, 557-657
@@ -804,6 +807,8 @@ X509-01  Medium  security  [experiment] [recheck]
   Fix:    for excluded subtrees treat a wildcard SAN as matching when any expansion of the
           "*" label could fall in the subtree; strip one trailing dot from SAN and hostname
           before matching, or reject dNSName SANs ending in "." at parse.
+  Done:   b7dc68d. Excluded subtrees catch any one-label expansion of a wildcard SAN and
+          ignore a SAN's trailing dot; a trailing dot on host or SAN never matches a hostname.
 
 X509-02  Medium  security (design, partly documented)  [experiment] [recheck]
   Where:  _codec/ssfx509.c:4694-4715 (_SSFX509FindAnchor); CA checks at 4888-4927 cover
@@ -818,6 +823,9 @@ X509-02  Medium  security (design, partly documented)  [experiment] [recheck]
   Fix:    when the anchor acts as an issuer (the certificate it anchors is not byte-identical
           to it) require cA when basicConstraints is present on a v3 anchor, and keyCertSign
           when keyUsage is present. Keep "leaf == anchor bytes" as the pinning case.
+  Done:   6526572. A v3 anchor that issues needs cA TRUE (absent BC counts as not a CA) and
+          keyCertSign when KU is present (NOT_CA / CA_KEY_USAGE, certIdx chainLen); pinning
+          and v1/v2 anchors unchanged.
 
 X509-08  Medium  security (policy gap across three modules)  [reading] [recheck]
   Where:  _codec/ssfx509.c:3314-3366 (called only at 4012, 4079); _net/ssftlsc.c:1985-1996;
@@ -832,6 +840,8 @@ X509-08  Medium  security (policy gap across three modules)  [reading] [recheck]
           certificate, chain and CMS verification".
   Fix:    apply _SSFX509RSAKeyPolicyOK to the leaf key in VerifyChainEx (closes it for every
           consumer), or fix RSA-01.
+  Done:   9d9880a (and RSA-01 in beeb986). New SSF_X509_VERIFY_ERR_LEAF_KEY; ssftlsc sends
+          unsupported_certificate.
 
 X509-03  Low  correctness / hardening  [reading] [recheck]
   Where:  _codec/ssfx509.c:1341-1346, 3001-3006; consumer _net/ssftlsc.c:800-807
@@ -842,6 +852,7 @@ X509-03  Low  correctness / hardening  [reading] [recheck]
           signing key. The chain verifier itself checks id-ecPublicKey (:3872).
   Fix:    require pubKeyAlgOidRaw == id-ecPublicKey in both, or populate ecCurveOidRaw only
           for id-ecPublicKey.
+  Done:   f63f292. Both require id-ecPublicKey.
 
 X509-04  Low  correctness (strictness)  [reading]
   Where:  _codec/ssfx509.c:1042-1072
@@ -875,6 +886,7 @@ X509-07  Low  security policy (documented)  [reading]
           CertificateVerify (RFC 8446 4.4.2.2 requires digitalSignature when keyUsage is
           present).
   Fix:    require digitalSignature in the SERVER_AUTH purposes when keyUsage is present.
+  Done:   ce7200d. Both server purposes; SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE.
 
 X509-09  Info  correctness (leniency inside the signed TBS)  [reading]
   Accepted by SSFX509Parse although not DER / RFC 5280: unique IDs in v1 certificates,

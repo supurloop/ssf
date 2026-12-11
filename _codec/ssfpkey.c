@@ -164,11 +164,12 @@ static bool _SSFPKeyDecodeSEC1(const uint8_t *der, size_t derLen, SSFPKeyType_t 
     }
     if (!SSFASN1DecIsEmpty(&seq)) return false;
 
-    /* Is the scalar empty or longer than the curve size? */
+    /* Is the scalar not exactly the curve size (RFC 5915 section 3)? A short one could be a */
+    /* smaller curve's key under the wrong label, so it is not padded                       */
     curve = ((type == SSF_PKEY_TYPE_P256) ? SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384);
     size = ((type == SSF_PKEY_TYPE_P256) ? 32u : 48u);
-    if ((scalarLen == 0u) || (scalarLen > size)) return false;
-    memcpy(&keyOut->priv[size - scalarLen], scalar, scalarLen);
+    if (scalarLen != size) return false;
+    memcpy(keyOut->priv, scalar, scalarLen);
     keyOut->privLen = size;
 
     /* Derive the public key, which also checks 1 <= d <= n - 1 */
@@ -803,8 +804,9 @@ static void _SSFPKeyWSEC1Content(_SSFPKeyW_t *w, const SSFPKey_t *key, bool isWi
         _SSFPKeyWTL(w, SSF_PKEY_TAG_EC_CURVE, (uint32_t)(oidLen + 2u));
         _SSFPKeyWOID(w, oid, oidLen);
     }
-    /* publicKey [1] EXPLICIT BIT STRING, no unused bits */
-    SSF_ASSERT(SSFASN1EncBitString(NULL, 0, key->pub, (uint32_t)key->pubLen, 0u, &bitLen));
+    /* publicKey [1] EXPLICIT BIT STRING, no unused bits; sizing it cannot fail */
+    isOk = SSFASN1EncBitString(NULL, 0, key->pub, (uint32_t)key->pubLen, 0u, &bitLen);
+    SSF_ASSERT(isOk);
     _SSFPKeyWTL(w, SSF_PKEY_TAG_EC_PUB, bitLen);
     isOk = SSFASN1EncBitString(_SSFPKeyWAt(w), _SSFPKeyWRoom(w),
                                key->pub, (uint32_t)key->pubLen, 0u, &n);

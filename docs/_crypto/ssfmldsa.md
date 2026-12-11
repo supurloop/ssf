@@ -66,6 +66,9 @@ deterministic signing, and verification of pure ML-DSA with a context string, in
   left behind.
 - **Outputs must not overlap inputs or each other**; overlap is not detected.
   `SSFMLDSASignMu()` with `mu` inside `sig` returns `true` with a signature that does not verify.
+- **`sig` must be private memory until signing returns:** each rejected attempt is built there,
+  so other code or hardware that can read it during the call sees intermediate values. On
+  return it holds the signature, or zeros.
 - **Signing time varies:** 4.25 / 5.1 / 3.85 attempts on average (44 / 65 / 87). After 814
   attempts (FIPS 204 Appendix C) signing wipes its workspace and returns `false`; the chance is
   below 2^-256, so in practice `false` means a bad key or no entropy. Allow for the tail in
@@ -178,7 +181,8 @@ Options are in [`_opt/ssfmldsa_opt.h`](../../_opt/ssfmldsa_opt.h). Enabling any 
 
 `SSF_CONFIG_MLDSA_UNIT_TEST` in [`ssfport.h`](../../ssfport.h) enables the unit test. Define a
 switch when compiling `ssfmldsa_ut.c` to change a vector source. With the defaults the test
-takes about 5 s on a PC.
+takes about 5 s on a PC. Only enabled sets are tested: ML-DSA-44 is off by default, so the
+`mldsa44` row of [`features.sh`](../../unittest/tools/config-matrix/features.sh) runs it.
 
 | Option | Default | What it runs |
 |--------|---------|--------------|

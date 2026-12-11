@@ -389,6 +389,8 @@ static bool _SSFRSAPubKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *nOut
     SSF_REQUIRE(eOut != NULL);
     SSF_REQUIRE(keyLimbsOut != NULL);
 
+    /* Is derLen too long for the 32-bit ASN.1 cursor? */
+    if (derLen > 0xFFFFFFFFu) return false;
     cursor.buf = der;
     cursor.bufLen = (uint32_t)derLen;
 
@@ -580,6 +582,8 @@ static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *nOu
     SSF_REQUIRE(qInvOut != NULL);
     SSF_REQUIRE(nLimbsOut != NULL);
 
+    /* Is derLen too long for the 32-bit ASN.1 cursor? */
+    if (derLen > 0xFFFFFFFFu) return false;
     cursor.buf = der;
     cursor.bufLen = (uint32_t)derLen;
 
@@ -686,7 +690,8 @@ void (*_ssfrsaSignBlindTestHook)(void *ctx, const SSFBN_t *r, const SSFBN_t *rIn
 void *_ssfrsaSignBlindTestHookCtx = NULL;
 #endif /* SSF_CONFIG_RSA_UNIT_TEST */
 
-#if (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1)
+#if (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1) || \
+    (SSF_RSA_CONFIG_ENABLE_KEYGEN == 1)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: form a blinded CRT exponent d' = d + rBlind * (prime - 1), d read from the key DER. */
 /* resultOut also holds prime - 1 on the way, so the caller needs no buffer for it.              */
@@ -876,16 +881,40 @@ cleanup:
     _SSFRSASecureWipe(entropy, sizeof(entropy));
     return ok;
 }
-#endif /* (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1) */
+#endif /* PKCS1_V15 || PSS || KEYGEN */
 
 /* --------------------------------------------------------------------------------------------- */
-/* If |p - q| > 2^(halfBits - 100) returns true, else false (FIPS 186-4 Sec. B.3.3 step 5.4).    */
+/* Returns true if x > 2^k (strictly); reads every limb, so timing depends on x->len only.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSAGreaterThanPow2(const SSFBN_t *x, uint32_t k)
+{
+    uint32_t bitLen = SSFBNBitLen(x);
+    uint32_t kLimb = k / SSF_BN_LIMB_BITS;
+    SSFBNLimb_t kMask = (SSFBNLimb_t)((((SSFBNLimb_t)1u) << (k % SSF_BN_LIMB_BITS)) - 1u);
+    SSFBNLimb_t low = 0u;
+    uint16_t i;
+
+    /* OR together every bit below bit k */
+    for (i = 0u; i < x->len; i++)
+    {
+        SSFBNLimb_t below = (i < kLimb) ? (SSFBNLimb_t)~(SSFBNLimb_t)0u :
+                            ((i == kLimb) ? kMask : (SSFBNLimb_t)0u);
+        low |= (SSFBNLimb_t)(x->limbs[i] & below);
+    }
+
+    /* x > 2^k: longer than k + 1 bits, or exactly k + 1 bits with a lower bit set */
+    return (bitLen > (k + 1u)) || ((bitLen == (k + 1u)) && (low != 0u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* If |p - q| > 2^(halfBits - 100) returns true, else false (FIPS 186-5 A.1.3 step 5.4).         */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so LTO keeps its frame off SSFRSAKeyGen's frame (the stack peak) */
 SSF_NOINLINE
 bool SSFRSAFipsPrimeDistanceOK(const SSFBN_t *p, const SSFBN_t *q, uint16_t halfBits)
 {
     SSFBN_DEFINE(diff, SSF_BN_MAX_LIMBS);
+    bool ok;
 
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(p->limbs != NULL);
@@ -904,12 +933,16 @@ bool SSFRSAFipsPrimeDistanceOK(const SSFBN_t *p, const SSFBN_t *q, uint16_t half
         /* No, diff = q - p */
         (void)SSFBNSub(&diff, q, p);
     }
-    /* bitLen(diff) > halfBits - 100 <=> diff >= 2^(halfBits - 100). */
-    return (SSFBNBitLen(&diff) > (uint32_t)(halfBits - 100u));
+    /* Strictly greater: |p - q| == 2^(halfBits - 100) fails */
+    ok = _SSFRSAGreaterThanPow2(&diff, (uint32_t)(halfBits - 100u));
+
+    /* |p - q| reveals the primes to anyone who also knows n: wipe it for external callers */
+    SSFBNZeroize(&diff);
+    return ok;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* If d > 2^halfBits returns true, else false (FIPS 186-4 Sec. B.3.1 Wiener-attack lower bound). */
+/* If d > 2^halfBits returns true, else false (FIPS 186-5 A.1.1, the Wiener-attack bound).       */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so LTO keeps its frame off SSFRSAKeyGen's frame (the stack peak) */
 SSF_NOINLINE
@@ -919,8 +952,8 @@ bool SSFRSAFipsDLowerBoundOK(const SSFBN_t *d, uint16_t halfBits)
     SSF_REQUIRE(d->limbs != NULL);
     SSF_REQUIRE(halfBits > 0u);
 
-    /* bitLen(d) > halfBits <=> d >= 2^halfBits (strict-> per spec). */
-    return (SSFBNBitLen(d) > (uint32_t)halfBits);
+    /* Strictly greater: d == 2^halfBits fails */
+    return _SSFRSAGreaterThanPow2(d, (uint32_t)halfBits);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -934,6 +967,7 @@ bool SSFRSAFipsECoprimeOK(const SSFBN_t *e, const SSFBN_t *pMinus1, const SSFBN_
     SSFBN_DEFINE(xW, SSF_BN_MAX_LIMBS);
     SSFBN_DEFINE(g, SSF_BN_MAX_LIMBS);
     uint16_t w;
+    bool ok;
 
     SSF_REQUIRE(e != NULL);
     SSF_REQUIRE(e->limbs != NULL);
@@ -955,13 +989,22 @@ bool SSFRSAFipsECoprimeOK(const SSFBN_t *e, const SSFBN_t *pMinus1, const SSFBN_
     SSFBNSetZero(&xW, w);
     memcpy(xW.limbs, pMinus1->limbs, (size_t)pMinus1->len * sizeof(SSFBNLimb_t));
     SSFBNGcd(&g, &eW, &xW);
-    if (!SSFBNIsOne(&g)) return false;
+    ok = SSFBNIsOne(&g);
 
-    SSFBNSetZero(&xW, w);
-    memcpy(xW.limbs, qMinus1->limbs, (size_t)qMinus1->len * sizeof(SSFBNLimb_t));
-    SSFBNGcd(&g, &eW, &xW);
-    if (!SSFBNIsOne(&g)) return false;
-    return true;
+    /* Was e coprime to p - 1? */
+    if (ok)
+    {
+        /* Yes, check q - 1 too */
+        SSFBNSetZero(&xW, w);
+        memcpy(xW.limbs, qMinus1->limbs, (size_t)qMinus1->len * sizeof(SSFBNLimb_t));
+        SSFBNGcd(&g, &eW, &xW);
+        ok = SSFBNIsOne(&g);
+    }
+
+    /* xW held p - 1 or q - 1 and g a factor of one: wipe them for external callers */
+    SSFBNZeroize(&xW);
+    SSFBNZeroize(&g);
+    return ok;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1486,12 +1529,57 @@ static bool _SSFRSAKeyGenEncode(uint16_t nLimbs, const SSFBN_t *d, const SSFBN_t
 /* Cap on prime+derive retry budget (guards against pathological loops). */
 #define SSF_RSA_KEYGEN_FIPS_MAX_ATTEMPTS (8u)
 
+#if SSF_CONFIG_RSA_UNIT_TEST == 1
+/* Test-only hook: may alter the encoded private key before the pairwise consistency test */
+void (*_ssfrsaKeyGenPCTTestHook)(uint8_t *privDer, size_t privDerLen) = NULL;
+#endif /* SSF_CONFIG_RSA_UNIT_TEST */
+
 /* --------------------------------------------------------------------------------------------- */
-/* If keypair is generated, writes DER privKey and pubKey, returns true, else false.             */
+/* Internal: pairwise consistency test (FIPS 186-5 A.1.1, SP 800-56B 6.4.1.1) on the encoded    */
+/* key: the CRT private operation on c = 2, which is true only if its result^e mod n == c.       */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDerOut, size_t privKeyDerSize,
-                  size_t *privKeyDerLenOut, uint8_t *pubKeyDerOut, size_t pubKeyDerSize,
-                  size_t *pubKeyDerLenOut)
+/* Not inlined so its frame and the private operation's run below KeyGen's, scrubbed here */
+SSF_NOINLINE
+static bool _SSFRSAKeyGenPCT(const uint8_t *privDer, size_t privDerLen)
+{
+    SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
+    SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
+    SSFBN_DEFINE(p, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(q, SSF_RSA_MAX_HALF_LIMBS);
+    _SSFRSAIntRef_t dp;
+    _SSFRSAIntRef_t dq;
+    _SSFRSAIntRef_t qInv;
+    uint8_t io[SSF_RSA_MAX_KEY_BYTES];
+    uint16_t nLimbs;
+    size_t keyBytes;
+    bool ok = false;
+
+    /* Does the key decode as signing would decode it? */
+    if (_SSFRSAPrivKeyDecode(privDer, privDerLen, &n, &e, NULL, &p, &q, &dp, &dq, &qInv,
+                             &nLimbs))
+    {
+        /* Yes, c = 2 as a modulus-width big-endian value, then c^d mod n checked against e */
+        keyBytes = (SSFBNBitLen(&n) + 7u) / 8u;
+        memset(io, 0, keyBytes);
+        io[keyBytes - 1u] = 2u;
+        ok = _SSFRSAPrivateOpCRT(io, keyBytes, nLimbs, &n, &e, &p, &q, &dp, &dq, &qInv);
+    }
+
+    SSFBNZeroize(&p);
+    SSFBNZeroize(&q);
+    _SSFRSASecureWipe(io, sizeof(io));
+    _SSFRSAStackScrub();
+    return ok;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: generates and encodes a key pair (KeyGen without its consistency test).             */
+/* --------------------------------------------------------------------------------------------- */
+/* Not inlined so its frame (the key's bignums) is gone before the consistency test runs */
+SSF_NOINLINE
+static bool _SSFRSAKeyGenCore(uint16_t bits, uint8_t *privKeyDerOut, size_t privKeyDerSize,
+                              size_t *privKeyDerLenOut, uint8_t *pubKeyDerOut,
+                              size_t pubKeyDerSize, size_t *pubKeyDerLenOut)
 {
     SSFBN_DEFINE(p, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(q, SSF_RSA_MAX_HALF_LIMBS);
@@ -1527,13 +1615,13 @@ bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDerOut, size_t privKeyDerSize,
     halfBits = bits / 2u;
     ok = false;
 
-    /* FIPS 186-4 Sec. B.3.3 step 5: regenerate the full prime pair if any post-condition fails. */
+    /* FIPS 186-5 A.1.3 step 5: regenerate the full prime pair if any post-condition fails. */
     for (attempts = 0u; attempts < SSF_RSA_KEYGEN_FIPS_MAX_ATTEMPTS; attempts++)
     {
         /* Hard failure (no entropy, etc.) -- don't retry. */
         if (!_SSFRSAKeyGenPrimes(bits, &p, &q, &nLimbs)) goto cleanup;
 
-        /* Sec. B.3.3 step 5.4: |p - q| > 2^(halfBits - 100). */
+        /* A.1.3 step 5.4: |p - q| > 2^(halfBits - 100). */
         if (!SSFRSAFipsPrimeDistanceOK(&p, &q, halfBits)) continue;
 
         /* Soft failure inside Derive (retriable: fresh primes give a fresh lambda(n)). */
@@ -1544,7 +1632,7 @@ bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDerOut, size_t privKeyDerSize,
         /* stage's frame.                                                                    */
         if (!SSFBNModInvCT(&qInv, &q, &p)) continue;
 
-        /* Sec. B.3.1: d > 2^halfBits, defending against Wiener. */
+        /* A.1.1: d > 2^halfBits, defending against Wiener. */
         if (!SSFRSAFipsDLowerBoundOK(&d, halfBits)) continue;
 
         ok = true;
@@ -1571,7 +1659,57 @@ cleanup:
     _SSFRSAStackScrubKeyGen();
     return ok;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* If keypair is generated, writes DER privKey and pubKey, returns true, else false.             */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDerOut, size_t privKeyDerSize,
+                  size_t *privKeyDerLenOut, uint8_t *pubKeyDerOut, size_t pubKeyDerSize,
+                  size_t *pubKeyDerLenOut)
+{
+    /* Was no key pair generated? */
+    if (!_SSFRSAKeyGenCore(bits, privKeyDerOut, privKeyDerSize, privKeyDerLenOut, pubKeyDerOut,
+                           pubKeyDerSize, pubKeyDerLenOut))
+    {
+        /* Yes, nothing to test */
+        return false;
+    }
+
+#if SSF_CONFIG_RSA_UNIT_TEST == 1
+    /* Is a test injecting a fault into the encoded key? */
+    if (_ssfrsaKeyGenPCTTestHook != NULL)
+    {
+        /* Yes, let it */
+        _ssfrsaKeyGenPCTTestHook(privKeyDerOut, *privKeyDerLenOut);
+    }
+#endif
+
+    /* Does the encoded key fail the pairwise consistency test (a fault or a bug)? */
+    if (!_SSFRSAKeyGenPCT(privKeyDerOut, *privKeyDerLenOut))
+    {
+        /* Yes, return nothing usable */
+        _SSFRSASecureWipe(privKeyDerOut, privKeyDerSize);
+        _SSFRSASecureWipe(pubKeyDerOut, pubKeyDerSize);
+        *privKeyDerLenOut = 0u;
+        *pubKeyDerLenOut = 0u;
+        return false;
+    }
+    return true;
+}
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
+
+#if (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1)
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if [a, a + aLen) and [b, b + bLen) share no byte.                                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSANoOverlap(const uint8_t *a, size_t aLen, const uint8_t *b, size_t bLen)
+{
+    uintptr_t ua = (uintptr_t)a;
+    uintptr_t ub = (uintptr_t)b;
+
+    return ((ua + aLen) <= ub) || ((ub + bLen) <= ua);
+}
+#endif /* (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1) */
 
 #if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
 /* --------------------------------------------------------------------------------------------- */
@@ -1654,6 +1792,7 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
     SSF_REQUIRE(sigOut != NULL);
     SSF_REQUIRE(sigLenOut != NULL);
     SSF_REQUIRE((hash > SSF_RSA_HASH_MIN) && (hash < SSF_RSA_HASH_MAX));
+    SSF_REQUIRE(_SSFRSANoOverlap(privKeyDer, privKeyDerLen, sigOut, sigSize));
 
     hLen = _SSFRSAGetHashSize(hash);
     SSF_REQUIRE(hashLen == hLen);
@@ -1811,6 +1950,7 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
     SSF_REQUIRE(sigOut != NULL);
     SSF_REQUIRE(sigLenOut != NULL);
     SSF_REQUIRE((hash > SSF_RSA_HASH_MIN) && (hash < SSF_RSA_HASH_MAX));
+    SSF_REQUIRE(_SSFRSANoOverlap(privKeyDer, privKeyDerLen, sigOut, sigSize));
 
     hLen = _SSFRSAGetHashSize(hash);
     SSF_REQUIRE(hashLen == hLen);

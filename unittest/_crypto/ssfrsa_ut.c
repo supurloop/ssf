@@ -1284,6 +1284,22 @@ static void _ScrubCheck(const void *buf, size_t bufSize)
     }
 }
 
+#if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
+/* --------------------------------------------------------------------------------------------- */
+/* RSA-09 fault: flips the low bit of qInv (the DER's last field, so its last byte) before the  */
+/* pairwise consistency test.                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _pctHookCalls;
+static void _PCTCorruptQInv(uint8_t *privDer, size_t privDerLen)
+{
+    SSF_REQUIRE(privDer != NULL);
+    SSF_REQUIRE(privDerLen > 0u);
+
+    _pctHookCalls++;
+    privDer[privDerLen - 1u] ^= 0x01u;
+}
+#endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
+
 /* --------------------------------------------------------------------------------------------- */
 /* SAFE-05: stack-scrub hook callback; counts calls, keeps the size, counts non-zero buffers.    */
 /* --------------------------------------------------------------------------------------------- */
@@ -1611,18 +1627,20 @@ void SSFRSAUnitTest(void)
         SSF_ASSERT(_SSFRSAUTPIsAboveQ(privDer, privLen) == true);
         _ssfrsaScrubTestHook = NULL;
         _ssfrsaStackScrubTestHook = NULL;
-        SSF_ASSERT(_scrubCalls == 1u);
+        /* The encode stage's DER scratch wipe, then the pairwise consistency test's private */
+        /* operation wipes its three buffers (RSA-09)                                         */
+        SSF_ASSERT(_scrubCalls == 4u);
         SSF_ASSERT(_scrubDirty == 0u);
-        /* SAFE-05: KeyGen scrubs once, on its way out, at the keygen size: that covers the */
-        /* derive step's freed frame and everything the prime search and q^-1 ran below it */
-        SSF_ASSERT(_stackScrubCalls == 1u);
-        SSF_ASSERT(_stackScrubSizes == 1u);
-        SSF_ASSERT(_stackScrubLen == SSF_RSA_KEYGEN_STACK_SCRUB_BYTES);
+        /* SAFE-05: the key-generation core scrubs on its way out at the keygen size: that   */
+        /* covers the derive step's freed frame and the prime search and q^-1 below it. The  */
+        /* consistency test then scrubs below its own frame at the sign size (RSA-09)        */
+        SSF_ASSERT(_stackScrubCalls == 2u);
+        SSF_ASSERT(_stackScrubSizes == 2u);
+        SSF_ASSERT(_stackScrubLen == SSF_RSA_SIGN_STACK_SCRUB_BYTES);
         SSF_ASSERT(_stackScrubDirty == 0u);
-        /* The stack scrub runs after the encode stage (whose DER scratch wipe fired the other */
-        /* hook): n = p * q is made there and its multiply leaves key-equivalent scratch below */
-        SSF_ASSERT(_scrubSeq == 1u);
-        SSF_ASSERT(_stackScrubSeq == 2u);
+        /* The consistency test's stack scrub runs last, after its private operation's wipes */
+        SSF_ASSERT(_scrubSeq == 5u);
+        SSF_ASSERT(_stackScrubSeq == 6u);
 
         /* BN-02: PrivKeyIsValid scrubs the stack its checks (ModExp, Gcd, DivMod) ran in, */
         /* on success and on a malformed key alike                                          */
@@ -1641,6 +1659,36 @@ void SSFRSAUnitTest(void)
             SSF_ASSERT(_stackScrubDirty == 0u);
         }
         _ssfrsaStackScrubTestHook = NULL;
+
+        /* RSA-09: KeyGen's pairwise consistency test catches a key whose CRT values do not */
+        /* invert e (here qInv corrupted after encoding): false, both outputs wiped           */
+        {
+            size_t k;
+
+            _pctHookCalls = 0u;
+            _ssfrsaKeyGenPCTTestHook = _PCTCorruptQInv;
+            privLen = 0x5A5Au;
+            pubLen = 0x5A5Au;
+            SSF_ASSERT(SSFRSAKeyGen(2048u, privDer, sizeof(privDer), &privLen, pubDer,
+                                    sizeof(pubDer), &pubLen) == false);
+            _ssfrsaKeyGenPCTTestHook = NULL;
+            SSF_ASSERT(_pctHookCalls == 1u);
+            SSF_ASSERT((privLen == 0u) && (pubLen == 0u));
+            for (k = 0; k < sizeof(privDer); k++) SSF_ASSERT(privDer[k] == 0u);
+            for (k = 0; k < sizeof(pubDer); k++) SSF_ASSERT(pubDer[k] == 0u);
+
+            /* Without the fault the same call succeeds and the hook is not needed */
+            SSF_ASSERT(SSFRSAKeyGen(2048u, privDer, sizeof(privDer), &privLen, pubDer,
+                                    sizeof(pubDer), &pubLen) == true);
+            SSF_ASSERT(SSFRSAPrivKeyIsValid(privDer, privLen) == true);
+        }
+
+#if (SIZE_MAX > 0xFFFFFFFFu)
+        /* RSA-12: a length over 4 GiB is refused, not truncated to the 32-bit cursor (which */
+        /* here would land on the real length and accept); the bytes past it are not read   */
+        SSF_ASSERT(SSFRSAPrivKeyIsValid(privDer, privLen + ((size_t)1u << 32)) == false);
+        SSF_ASSERT(SSFRSAPubKeyIsValid(pubDer, pubLen + ((size_t)1u << 32)) == false);
+#endif /* SIZE_MAX */
     }
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN && SSF_RSA_CONFIG_ENABLE_2048 */
 
@@ -2389,7 +2437,7 @@ void SSFRSAUnitTest(void)
     }
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN && SSF_RSA_CONFIG_ENABLE_2048 && PKCS1_V15 */
 
-    /* ---- FIPS 186-4 Sec. B.3.3 step 5.4: |p - q| > 2^(halfBits - 100) (anti-Fermat) ---- */
+    /* ---- FIPS 186-5 A.1.3 step 5.4: |p - q| > 2^(halfBits - 100) (anti-Fermat) ---- */
     {
         SSFBN_DEFINE(p, SSF_BN_MAX_LIMBS);
         SSFBN_DEFINE(q, SSF_BN_MAX_LIMBS);
@@ -2410,9 +2458,26 @@ void SSFRSAUnitTest(void)
 
         /* Accept regardless of argument order (symmetric in |p - q|). */
         SSF_ASSERT(SSFRSAFipsPrimeDistanceOK(&q, &p, 1024u) == true);
+
+        /* RSA-08: the bound is strict, so |p - q| == 2^924 exactly is refused, +1 accepted. */
+        SSFBNSetZero(&p, SSF_BN_MAX_LIMBS);
+        SSFBNSetBit(&p, 1023u);
+        SSFBNCopy(&q, &p);
+        SSFBNSetBit(&q, 924u);
+        SSF_ASSERT(SSFRSAFipsPrimeDistanceOK(&p, &q, 1024u) == false);
+        SSF_ASSERT(SSFRSAFipsPrimeDistanceOK(&q, &p, 1024u) == false);
+        (void)SSFBNAddUint32(&q, &q, 1u);
+        SSF_ASSERT(SSFRSAFipsPrimeDistanceOK(&p, &q, 1024u) == true);
+        SSF_ASSERT(SSFRSAFipsPrimeDistanceOK(&q, &p, 1024u) == true);
+        /* 2^924 plus a bit in a higher limb than the low one also counts as greater */
+        SSFBNSetZero(&q, SSF_BN_MAX_LIMBS);
+        SSFBNSetBit(&q, 1023u);
+        SSFBNSetBit(&q, 924u);
+        SSFBNSetBit(&q, 900u);
+        SSF_ASSERT(SSFRSAFipsPrimeDistanceOK(&p, &q, 1024u) == true);
     }
 
-    /* ---- FIPS 186-4 Sec. B.3.1: d > 2^(nlen/2) (anti-Wiener) ---- */
+    /* ---- FIPS 186-5 A.1.1: d > 2^(nlen/2) (anti-Wiener) ---- */
     {
         SSFBN_DEFINE(d, SSF_BN_MAX_LIMBS);
 
@@ -2425,9 +2490,11 @@ void SSFRSAUnitTest(void)
         SSFBNSetUint32(&d, 1u, SSF_BN_MAX_LIMBS);
         SSF_ASSERT(SSFRSAFipsDLowerBoundOK(&d, 1024u) == false);
 
-        /* Accept: d = 2^1024 has bitLen 1025 -- strictly greater than halfBits. */
+        /* RSA-08: reject d = 2^1024 exactly (the bound is strict); accept 2^1024 + 1. */
         SSFBNSetZero(&d, SSF_BN_MAX_LIMBS);
         SSFBNSetBit(&d, 1024u);
+        SSF_ASSERT(SSFRSAFipsDLowerBoundOK(&d, 1024u) == false);
+        (void)SSFBNAddUint32(&d, &d, 1u);
         SSF_ASSERT(SSFRSAFipsDLowerBoundOK(&d, 1024u) == true);
 
         /* Accept: typical CRT-derived d at near full key width. */
@@ -3045,25 +3112,19 @@ void SSFRSAUnitTest(void)
 #endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
             }
 
-            /* The key DER is read during the private operation, so a sig buffer laid over its */
-            /* dp, dq and qInv fields gives no signature: false, the sig bytes wiped            */
+            /* A sig buffer laid over the key DER's dp, dq and qInv fields is a caller bug */
+            /* that traps (RSA-13), before the key is read                                */
             _SSFRSAUTGetInt(foreignPriv, sizeof(foreignPriv), 6u, &val, &valLen);
             off = (size_t)(val - foreignPriv);
             SSF_ASSERT((sizeof(keyAndSig) - off) >= keyBytes);
             memcpy(keyAndSig, foreignPriv, sizeof(keyAndSig));
-            sigTLen = 0x5A5Au;
-            SSF_ASSERT(SSFRSASignPKCS1(keyAndSig, sizeof(keyAndSig), SSF_RSA_HASH_SHA256,
-                       hashVal, sizeof(hashVal), &keyAndSig[off], sizeof(keyAndSig) - off,
-                       &sigTLen) == false);
-            SSF_ASSERT(sigTLen == 0x5A5Au);
-            for (i = 0; i < keyBytes; i++) SSF_ASSERT(keyAndSig[off + i] == 0u);
+            SSF_ASSERT_TEST(SSFRSASignPKCS1(keyAndSig, sizeof(keyAndSig), SSF_RSA_HASH_SHA256,
+                            hashVal, sizeof(hashVal), &keyAndSig[off], sizeof(keyAndSig) - off,
+                            &sigTLen));
 #if SSF_RSA_CONFIG_ENABLE_PSS == 1
-            memcpy(keyAndSig, foreignPriv, sizeof(keyAndSig));
-            SSF_ASSERT(SSFRSASignPSS(keyAndSig, sizeof(keyAndSig), SSF_RSA_HASH_SHA256,
-                       hashVal, sizeof(hashVal), &keyAndSig[off], sizeof(keyAndSig) - off,
-                       &sigTLen) == false);
-            SSF_ASSERT(sigTLen == 0x5A5Au);
-            for (i = 0; i < keyBytes; i++) SSF_ASSERT(keyAndSig[off + i] == 0u);
+            SSF_ASSERT_TEST(SSFRSASignPSS(keyAndSig, sizeof(keyAndSig), SSF_RSA_HASH_SHA256,
+                            hashVal, sizeof(hashVal), &keyAndSig[off], sizeof(keyAndSig) - off,
+                            &sigTLen));
 #endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
 
             /* A sign leaves no CRT field (INTEGER 4..8) on the stack: the low 16 bytes of */
@@ -3276,21 +3337,14 @@ void SSFRSAUnitTest(void)
                 SSF_ASSERT((sigBLen == sigALen) && (memcmp(sigA, sigB, sigALen) == 0));
             }
 
-            /* A sig buffer that puts EM's 0xFF padding over qInv (the DER's last field) makes */
-            /* qInv exceed p during the call: false with sig wiped, never an assert             */
+            /* A sig buffer over qInv (the DER's last field) traps (RSA-13) */
             _SSFRSAUTGetInt(rsaPltQPriv, sizeof(rsaPltQPriv), 8u, &val, &valLen);
             off = (size_t)(val - rsaPltQPriv) - 2u;
-            for (it = 0u; it < 16u; it++)
-            {
-                memset(keyAndSig, 0xA5, sizeof(keyAndSig));
-                memcpy(keyAndSig, rsaPltQPriv, sizeof(rsaPltQPriv));
-                sigBLen = 0x5A5Au;
-                SSF_ASSERT(SSFRSASignPKCS1(keyAndSig, sizeof(rsaPltQPriv), SSF_RSA_HASH_SHA256,
-                           hashVal, sizeof(hashVal), &keyAndSig[off], sizeof(keyAndSig) - off,
-                           &sigBLen) == false);
-                SSF_ASSERT(sigBLen == 0x5A5Au);
-                for (i = 0; i < sigALen; i++) SSF_ASSERT(keyAndSig[off + i] == 0u);
-            }
+            memset(keyAndSig, 0xA5, sizeof(keyAndSig));
+            memcpy(keyAndSig, rsaPltQPriv, sizeof(rsaPltQPriv));
+            SSF_ASSERT_TEST(SSFRSASignPKCS1(keyAndSig, sizeof(rsaPltQPriv), SSF_RSA_HASH_SHA256,
+                            hashVal, sizeof(hashVal), &keyAndSig[off], sizeof(keyAndSig) - off,
+                            &sigBLen));
         }
 
         /* ---- T6: verify rejects correctly signed wrong encodings (raw private op on EM) ---- */
@@ -3945,6 +3999,11 @@ void SSFRSAUnitTest(void)
                                         dbcSigBuf, sizeof(dbcSigBuf), &dbcLenA));
         SSF_ASSERT_TEST(SSFRSASignPKCS1(dbcDerBuf, 16u, SSF_RSA_HASH_SHA256, dbcHashBuf, 31u,
                                         dbcSigBuf, sizeof(dbcSigBuf), &dbcLenA));
+        /* RSA-13: sigOut overlapping privKeyDer (either side) traps */
+        SSF_ASSERT_TEST(SSFRSASignPKCS1(dbcDerBuf, 16u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u,
+                                        &dbcDerBuf[15], 16u, &dbcLenA));
+        SSF_ASSERT_TEST(SSFRSASignPKCS1(&dbcDerBuf[15], 16u, SSF_RSA_HASH_SHA256, dbcHashBuf,
+                                        32u, dbcDerBuf, 16u, &dbcLenA));
 
         /* ---- SSFRSAVerifyPKCS1 ---- */
         SSF_ASSERT_TEST(SSFRSAVerifyPKCS1(NULL, 16u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u,
@@ -3985,6 +4044,11 @@ void SSFRSAUnitTest(void)
                                       dbcSigBuf, sizeof(dbcSigBuf), &dbcLenA));
         SSF_ASSERT_TEST(SSFRSASignPSS(dbcDerBuf, 16u, SSF_RSA_HASH_SHA256, dbcHashBuf, 31u,
                                       dbcSigBuf, sizeof(dbcSigBuf), &dbcLenA));
+        /* RSA-13: sigOut overlapping privKeyDer (either side) traps */
+        SSF_ASSERT_TEST(SSFRSASignPSS(dbcDerBuf, 16u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u,
+                                      &dbcDerBuf[15], 16u, &dbcLenA));
+        SSF_ASSERT_TEST(SSFRSASignPSS(&dbcDerBuf[15], 16u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u,
+                                      dbcDerBuf, 16u, &dbcLenA));
 
         /* ---- SSFRSAVerifyPSS ---- */
         SSF_ASSERT_TEST(SSFRSAVerifyPSS(NULL, 16u, SSF_RSA_HASH_SHA256, dbcHashBuf, 32u, 32u,

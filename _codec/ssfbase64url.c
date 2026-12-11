@@ -154,14 +154,8 @@ bool SSFBase64URLDecode(SSFCStrIn_t b64UrlStr, size_t b64UrlStrLen, uint8_t *bin
     }
     padded[paddedLen] = '\0';
 
-    /* Standard Base64 decode succeeded? */
+    /* Standard Base64 decode; on false it has already zeroed its partial output */
     ok = SSFBase64Decode(padded, paddedLen, binOut, binSize, binLenOut);
-    if (!ok)
-    {
-        /* No, zero partial output: completed blocks plus up to 2 bytes of the rejected block */
-        SSFCryptSecureZero(binOut, SSF_MIN(*binLenOut + 2u, binSize));
-        *binLenOut = 0;
-    }
     SSF_ENSURE(*binLenOut <= binSize);
 
     /* Scrub the stack copy since Base64URL commonly carries key material */

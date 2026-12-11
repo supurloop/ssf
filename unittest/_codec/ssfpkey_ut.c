@@ -1433,14 +1433,16 @@ void SSFPKeyUnitTest(void)
         _UTSEC1(&d, 1u, s, 32u, _utOidP256, sizeof(_utOidP256), NULL, 0);
         SSF_ASSERT(SSFPKeyDecodeDER(d.b, d.len, &key));  /* n - 1 is the largest valid scalar */
         SSF_ASSERT((key.privLen == 32u) && (memcmp(key.priv, s, 32u) == 0) && (key.pubLen == 65u));
-        /* A scalar with its leading zero byte dropped is left-padded */
+        /* KEY-05: a scalar shorter than the curve is refused (RFC 5915 section 3 fixes its */
+        /* length), including one with its leading zero byte dropped                        */
         memset(s, 0, sizeof(s));
         memcpy(&s[1], &_pkP256Priv[1], 31u);
         s[0] = 0;
         _UTSEC1(&d, 1u, &s[1], 31u, _utOidP256, sizeof(_utOidP256), NULL, 0);
-        SSF_ASSERT(SSFPKeyDecodeDER(d.b, d.len, &key));
-        SSF_ASSERT((key.privLen == 32u) && (key.priv[0] == 0u) &&
-                   (memcmp(&key.priv[1], &_pkP256Priv[1], 31u) == 0));
+        _UTRefuseDER(d.b, d.len);
+        /* ... and a full P-256 scalar labelled P-384 (with no public key to say otherwise) */
+        _UTSEC1(&d, 1u, _pkP256Priv, 32u, _utOidP384, sizeof(_utOidP384), NULL, 0);
+        _UTRefuseDER(d.b, d.len);
         /* Longer than the curve is refused, even with a leading zero */
         s[0] = 0;
         memcpy(&s[1], _pkP256Priv, 32u);

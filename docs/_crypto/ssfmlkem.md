@@ -113,6 +113,9 @@ a third off every operation; prefer it where ML-KEM runs often.
 - Sweeps of the section 7 checks and a simulated entropy failure.
 - With OpenSSL linked: key generation, encapsulation and decapsulation against OpenSSL in both
   directions, 100 cases per set.
+- Only the enabled sets are tested. ML-KEM-512 is off by default, so the default unit-test build
+  does not run it; the `mlkem512` row of
+  [`features.sh`](../../unittest/tools/config-matrix/features.sh) does.
 
 <a id="configuration"></a>
 

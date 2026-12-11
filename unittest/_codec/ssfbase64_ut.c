@@ -295,6 +295,33 @@ void SSFBase64UnitTest(void)
                                     _b64BlockUT[1].encoded, sizeof(_b64BlockUT[1].encoded),
                                     &outLen));
 
+    /* KEY-03: every false leaves nothing behind: the bytes decoded (plus up to 2 of the   */
+    /* failing block) zeroed and *binLenOut 0, both part way through and for a bad length */
+    {
+        uint8_t kOut[8];
+        size_t kLen;
+        size_t k;
+
+        memset(kOut, 0xEEu, sizeof(kOut));
+        kLen = 0x5Au;
+        SSF_ASSERT(SSFBase64Decode("AQIDBA=x", 8u, kOut, sizeof(kOut), &kLen) == false);
+        SSF_ASSERT(kLen == 0u);
+        for (k = 0; k < 5u; k++) SSF_ASSERT(kOut[k] == 0u);
+        for (; k < sizeof(kOut); k++) SSF_ASSERT(kOut[k] == 0xEEu);
+
+        memset(kOut, 0xEEu, sizeof(kOut));
+        kLen = 0x5Au;
+        SSF_ASSERT(SSFBase64Decode("AQIDB", 5u, kOut, sizeof(kOut), &kLen) == false);
+        SSF_ASSERT(kLen == 0u);
+
+        memset(kOut, 0xEEu, sizeof(kOut));
+        kLen = 0x5Au;
+        SSF_ASSERT(SSFBase64Decode("AQIDBAUG", 8u, kOut, 4u, &kLen) == false);
+        SSF_ASSERT(kLen == 0u);
+        for (k = 0; k < 4u; k++) SSF_ASSERT(kOut[k] == 0u);
+        for (; k < sizeof(kOut); k++) SSF_ASSERT(kOut[k] == 0xEEu);
+    }
+
     SSF_ASSERT_TEST(SSFBase64Decode(NULL, strlen(_b64BlockUT[1].encoded),
                                    decodedBin, sizeof(decodedBin), &outLen));
     SSF_ASSERT_TEST(SSFBase64Decode(_b64BlockUT[1].encoded, strlen(_b64BlockUT[1].encoded),

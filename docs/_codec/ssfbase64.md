@@ -113,10 +113,11 @@ Decodes `b64StrLenLim` Base64 characters to bytes.
 | `b64StrLenLim` | in | `size_t` | Characters to decode. A multiple of `4`, else `false`. |
 | `binOut` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
 | `binSize` | in | `size_t` | Size of `binOut` |
-| `binLenOut` | out | `size_t *` | Bytes written. Non-`NULL`. |
+| `binLenOut` | out | `size_t *` | Bytes written; `0` on `false`. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if `b64StrLenLim` is not a multiple of `4`, the input is
-invalid or non-canonical, or `binSize` is too small.
+invalid or non-canonical, or `binSize` is too small. On `false`, `*binLenOut` is `0` and the bytes already decoded are zeroed
+(they may be key material).
 
 <!-- doccheck: body -->
 ```c

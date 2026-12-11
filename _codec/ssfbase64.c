@@ -210,26 +210,30 @@ bool SSFBase64Encode(const uint8_t *bin, size_t binLen, SSFCStrOut_t b64StrOut, 
 bool SSFBase64Decode(SSFCStrIn_t b64Str, size_t b64StrLenLim, uint8_t *binOut, size_t binSize,
                      size_t *binLenOut)
 {
+    uint8_t *binStart = binOut;
+    size_t binSizeStart = binSize;
     uint8_t len;
 
     SSF_REQUIRE(b64Str != NULL);
     SSF_REQUIRE(binOut != NULL);
     SSF_REQUIRE(binLenOut != NULL);
 
-    /* Is the input length not a multiple of 4? */
-    if ((b64StrLenLim & 0x03) != 0) return false;
     *binLenOut = 0;
+
+    /* Is the input length not a multiple of 4? */
+    if ((b64StrLenLim & 0x03) != 0) goto fail;
+
     /* Is there another input block and room for output? */
     while ((b64StrLenLim >= 4) && (binSize >= 1))
     {
         /* Yes, decode the next block */
-        if ((len = SSFBase64Dec32To24(b64Str, binOut, binSize)) == 0) return false;
+        if ((len = SSFBase64Dec32To24(b64Str, binOut, binSize)) == 0) goto fail;
         b64StrLenLim -= 4;
         /* Is a padded (short) block followed by more input (RFC 4648: padding ends the data)? */
         if ((len < 3u) && (b64StrLenLim != 0u))
         {
             /* Yes, not canonical */
-            return false;
+            goto fail;
         }
         b64Str += 4;
         binOut += len;
@@ -237,6 +241,15 @@ bool SSFBase64Decode(SSFCStrIn_t b64Str, size_t b64StrLenLim, uint8_t *binOut, s
         if (binSize >= len) binSize -= len;
         else binSize = 0;
     }
-    return (b64StrLenLim == 0);
+
+    /* Was all of the input decoded? */
+    if (b64StrLenLim == 0) return true;
+
+fail:
+    /* No, leave nothing behind (it may be key material): the whole blocks decoded, plus up */
+    /* to 2 bytes a rejected block wrote before it failed                                    */
+    SSFCryptSecureZero(binStart, SSF_MIN(*binLenOut + 2u, binSizeStart));
+    *binLenOut = 0;
+    return false;
 }
 

@@ -14,12 +14,13 @@ RSA signatures (RSASSA-PSS and PKCS#1 v1.5, RFC 8017) and key generation (FIPS 1
 
 ## [↑](#ssfrsa--rsa-signatures-and-key-generation) Dependencies
 
-- [`ssfport.h`](../../ssfport.h) — platform entropy (`SSFPortGetEntropy()`)
+- [`ssfport.h`](../../ssfport.h) — platform entropy (`SSFPortGetEntropy()`), which also gives
+  the PSS salt
 - [`ssfbn`](ssfbn.md) — big-number arithmetic
 - [`ssfasn1`](../../_codec/ssfasn1.h) — PKCS#1 DER
 - [`ssfsha2`](ssfsha2.md) — DigestInfo, MGF1, PSS
-- [`ssfprng`](ssfprng.md) — prime generation, PSS salt, blinding
-- [`ssfcrypt`](ssfcrypt.md) — constant-time comparison
+- [`ssfprng`](ssfprng.md) — prime generation, blinding
+- [`ssfcrypt`](ssfcrypt.md) — secure zeroing and constant-time compares
 
 <a id="notes"></a>
 
@@ -37,6 +38,9 @@ RSA signatures (RSASSA-PSS and PKCS#1 v1.5, RFC 8017) and key generation (FIPS 1
 - **Keys are PKCS#1 DER only** (`RSAPublicKey`, two-prime `RSAPrivateKey` v0), not PKCS#8 or
   PEM ([`ssfpkey`](../_codec/ssfpkey.md) unwraps those). Pass the exact DER length: trailing
   bytes are refused.
+- **Private keys need balanced primes:** `p` must fill half the modulus's 32-bit limbs
+  (rounded up) and `q` fit in as many. Every mainstream generator makes keys like that; a rare
+  unbalanced one (say a 2049-bit modulus with a 1009-bit `p`) is refused with `false`.
 - **Untrusted keys are safe to pass:** malformed or hostile DER makes every function return
   `false`, never trap. Verify refuses a modulus below
   [`SSF_RSA_CONFIG_VERIFY_MIN_BITS`](#configuration) (default 2048) and an even `e` or one
@@ -47,7 +51,12 @@ RSA signatures (RSASSA-PSS and PKCS#1 v1.5, RFC 8017) and key generation (FIPS 1
 - **Hash size:** `hashLen` must match the `SSFRSAHash_t` selector (traps otherwise). Key size is
   not cross-checked; SP 800-57 pairs SHA-256 with RSA-2048, SHA-256/384 with RSA-3072, and any
   with RSA-4096.
-- **PSS salt:** signing uses `sLen = hashLen`; verify accepts any signer's `0..hashLen`.
+- **PSS salt:** signing uses `sLen = hashLen`; verify accepts a salt of `0..hashLen` bytes, the
+  range TLS 1.3, X.509 and CMS signers use. A longer salt is not supported: OpenSSL before 3.1
+  (its default, the maximum) and Python `cryptography`'s `PSS.MAX_LENGTH` make such signatures.
+  Sign for SSF with `-sigopt rsa_pss_saltlen:digest` or `PSS.DIGEST_LENGTH`.
+  [`ssfx509`](../_codec/ssfx509.md) and [`ssfcms`](ssfcms.md) return `false` for a declared
+  `saltLength` above the hash length; passing one to `SSFRSAVerifyPSS()` directly traps.
 - **Side channels:** private-key operations use CRT with constant-time recombination and
   constant-time blinding inverse, plus message and exponent blinding. Every signature is
   verified before it is returned, defeating CRT fault attacks. PSS and PKCS#1 v1.5 verify are
@@ -80,7 +89,7 @@ Options are in [`ssfrsa_opt.h`](../../_opt/ssfrsa_opt.h).
 | `SSF_RSA_CONFIG_ENABLE_2048` | `1` | 2048-bit keys. Needs `SSF_BN_CONFIG_MAX_BITS ≥ 4096`. |
 | `SSF_RSA_CONFIG_ENABLE_3072` | `1` | 3072-bit keys. Needs `SSF_BN_CONFIG_MAX_BITS ≥ 6144`. |
 | `SSF_RSA_CONFIG_ENABLE_4096` | `1` | 4096-bit keys. Needs `SSF_BN_CONFIG_MAX_BITS ≥ 8192`. With all three sizes `0`, the module compiles to nothing but `SSFRSAHash_t`. |
-| `SSF_RSA_CONFIG_ENABLE_KEYGEN` | `1` | `SSFRSAKeyGen()`; ~3 KB of code. Its stack is about signing's. |
+| `SSF_RSA_CONFIG_ENABLE_KEYGEN` | `1` | `SSFRSAKeyGen()`; ~3 KB of code. Its peak stack is signing's plus ~0.5 KB (its consistency test runs a private operation one frame deeper): 9.6 KB at RSA-4096. |
 | `SSF_RSA_CONFIG_ENABLE_PKCS1_V15` | `1` | `SSFRSASignPKCS1()` / `SSFRSAVerifyPKCS1()` |
 | `SSF_RSA_CONFIG_ENABLE_PSS` | `1` | `SSFRSASignPSS()` / `SSFRSAVerifyPSS()` |
 | `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the stack scrub, and to peak stack. Set it when not using Cortex-M4 GCC `-Os`: up to 96 B (sign) / 216 B (keygen) on Cortex-M0+, up to 648 B with `-flto`. |
@@ -99,7 +108,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 - **Flash:** low end is PKCS#1 v1.5 at 2048 only, no key generation.
 - **Peak Stack:** signing at the largest enabled size: RSA-2048 4.8 KB, RSA-4096 9.1 KB (13 KB
-  with `SSF_BN_MODEXP_WIN_K` 5; see [ssfbn](ssfbn.md#resources)).
+  with `SSF_BN_MODEXP_WIN_K` 5; see [ssfbn](ssfbn.md#resources)). Key generation adds ~0.5 KB.
 
 <a id="api-summary"></a>
 
@@ -169,7 +178,10 @@ bool SSFRSAKeyGen(uint16_t bits,
                   uint8_t *pubKeyDerOut,  size_t pubKeyDerSize,  size_t *pubKeyDerLenOut);
 ```
 
-Generates a key pair with `e = 65537`. Slow: see [Notes](#notes).
+Generates a key pair with `e = 65537` by FIPS 186-5 A.1.3 (probable primes), then runs a
+pairwise consistency test: one private-key operation on the encoded key, checked with `e`. Slow:
+see [Notes](#notes). Differences from FIPS 186-5: each prime gets a fixed budget of 50,000
+candidates rather than `5·nlen` / `10·nlen`; a failed post-condition regenerates both primes.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -181,8 +193,9 @@ Generates a key pair with `e = 65537`. Slow: see [Notes](#notes).
 | `pubKeyDerSize` | in | `size_t` | `>=` [`SSF_RSA_MAX_PUB_KEY_DER_SIZE`](#ssf-rsa-max-pub-key-der-size), whatever `bits` is |
 | `pubKeyDerLenOut` | out | `size_t *` | Bytes written. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if entropy is unavailable or (vanishingly rarely) the
-bounded prime search fails.
+**Returns:** `true` on success; `false` if entropy is unavailable, (vanishingly rarely) the
+bounded prime search fails, or the consistency test fails (a fault or a bug). After a failed
+consistency test both buffers are zeroed and both lengths are `0`.
 
 ```c
 static bool AppRSAKeyGenBitsOK(uint16_t bits)
@@ -246,7 +259,8 @@ bool SSFRSAPrivKeyIsValid(const uint8_t *privKeyDer, size_t privKeyDerLen);
 Checks a private key as [`SSFRSAPubKeyIsValid()`](#ssfrsapubkeyisvalid) does, and that
 `n = p·q`, `dp`, `dq` and `qInv` (reduced, below `p`) are consistent; `p` and `q` may be in
 either order. Its arithmetic is constant-time; timing shows which test failed and the DER field
-lengths.
+lengths. It does not test `p` and `q` for primality or for the FIPS 186-5 distance and
+`d` bounds; use the [post-condition helpers](#fips-helpers) for those.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -272,8 +286,8 @@ for custom key generation on [`ssfbn`](ssfbn.md) and for compliance tests.
 
 | Function | Returns `true` if | Defends against |
 |----------|-------------------|-----------------|
-| `SSFRSAFipsPrimeDistanceOK` | `\|p − q\| > 2^(halfBits − 100)` | Fermat factoring |
-| `SSFRSAFipsDLowerBoundOK` | `d > 2^halfBits` | small-`d` lattice attacks |
+| `SSFRSAFipsPrimeDistanceOK` | `\|p − q\| > 2^(halfBits − 100)`, strictly: equal fails | Fermat factoring |
+| `SSFRSAFipsDLowerBoundOK` | `d > 2^halfBits`, strictly: equal fails | small-`d` lattice attacks |
 | `SSFRSAFipsECoprimeOK` | `gcd(e, λ(n)) == 1` | `d` not existing |
 
 | Parameter | Direction | Type | Description |
@@ -309,7 +323,7 @@ blinding.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `privKeyDer` | in | `const uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`; must not change during the call or overlap `sigOut`. |
+| `privKeyDer` | in | `const uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`; must not change during the call. Overlapping `sigOut` traps. |
 | `privKeyDerLen` | in | `size_t` | Exact DER length; `0` returns `false` |
 | `hash` | in | `SSFRSAHash_t` | Hash used for `hashVal` |
 | `hashVal` | in | `const uint8_t *` | Hash of the message; may lie in `sigOut`. Non-`NULL`. |
@@ -397,7 +411,7 @@ different valid signature.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `privKeyDer` | in | `const uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`; must not change during the call or overlap `sigOut`. |
+| `privKeyDer` | in | `const uint8_t *` | `RSAPrivateKey` DER. Non-`NULL`; must not change during the call. Overlapping `sigOut` traps. |
 | `privKeyDerLen` | in | `size_t` | Exact DER length; `0` returns `false` |
 | `hash` | in | `SSFRSAHash_t` | Hash used for `hashVal` |
 | `hashVal` | in | `const uint8_t *` | Hash of the message; may lie in `sigOut`. Non-`NULL`. |

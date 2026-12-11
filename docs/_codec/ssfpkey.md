@@ -40,7 +40,8 @@ or PEM in OpenSSL's layouts. Public key files are decoded by
   other curves, explicit curve parameters, multi-prime RSA, unknown versions; `id-RSASSA-PSS`
   keys (use an `rsaEncryption` key, which signs RSA-PSS too); compressed EC public keys; RSA
   PKCS#8 without NULL AlgorithmIdentifier parameters; any trailing bytes.
-- **Validation:** EC scalar in [1, n − 1] (a short one is left-padded); RSA by
+- **Validation:** EC scalar in [1, n − 1] and exactly the curve's size (32 / 48 bytes, RFC 5915
+  section 3; a shorter one is refused, since it could be a smaller curve's key); RSA by
   [`SSFRSAPrivKeyIsValid()`](../_crypto/ssfrsa.md); a SEC 1 key must name its curve, and the
   PKCS#8 curve, if also given, must agree. EC and Ed25519 keys always return their derived
   public key; one stored in the file must equal it. RSA PKCS#8 v2 with a public key is refused.

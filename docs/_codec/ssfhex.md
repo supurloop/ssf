@@ -20,6 +20,9 @@ Binary to hex ASCII and back, with optional byte-order reversal for little-endia
 
 - Decoding is case-insensitive; encoding case is set by [`SSFHexCase_t`](#type-ssfhexcase-t).
 - On a `false` return the output buffer may hold partial results.
+- **Not constant time:** encode and decode branch on each nibble and character, so their timing
+  shows the data. For secrets (keys, MACs) use [`ssfbase64`](ssfbase64.md), which is
+  branch-free, or a constant-time hex routine of your own.
 
 <a id="configuration"></a>
 

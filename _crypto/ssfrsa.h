@@ -217,6 +217,9 @@ bool _SSFRSAEmsaPkcs1EncodeTest(SSFRSAHash_t hash, const uint8_t *hashVal, size_
 #endif /* SSF_RSA_CONFIG_ENABLE_PKCS1_V15 */
 
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
+/* Test-only hook: may alter the encoded private key before KeyGen's consistency test. */
+extern void (*_ssfrsaKeyGenPCTTestHook)(uint8_t *privDer, size_t privDerLen);
+
 /* Test-only: keygen's d = 65537^(-1) mod lambda (t: nLimbs + 1 limbs of scratch). */
 void _SSFRSAInvE65537Test(SSFBN_t *dOut, const SSFBN_t *lambda, SSFBN_t *t, uint16_t nLimbs);
 

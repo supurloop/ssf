@@ -780,8 +780,11 @@ bool SSFCMSGetDigestAlg(const SSFCMSSignedData_t *sd, uint8_t signerIndex,
                         SSFCMSDigestAlg_t *algOut)
 {
     SSF_REQUIRE(sd != NULL);
-    SSF_REQUIRE(signerIndex < sd->signersLen);
     SSF_REQUIRE(algOut != NULL);
+
+    /* A certs-only blob (no signers) parses; there is no digest to name */
+    if (sd->signersLen == 0u) return false;
+    SSF_REQUIRE(signerIndex < sd->signersLen);
 
     return _SSFCMSDigestAlgFromOID(sd->signers[signerIndex].digestAlgOidRaw,
                                    sd->signers[signerIndex].digestAlgOidRawLen, algOut);

@@ -4721,14 +4721,21 @@ void SSFCMSUnitTest(void)
         SSF_ASSERT(sd.digestAlgsLen == 0u);
         SSF_ASSERT(_VERIFY256() == false);
 
-        /* An empty signerInfos set parses, and there is nothing to verify or to ask about */
+        /* An empty signerInfos set (a certs-only blob) parses; nothing verifies, and asking for */
+        /* signer 0's digest returns false; an index past a nonzero count is still a contract   */
         _SPEC_RESET();
         s.noSigners = true;
         _BUILD();
         SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
         SSF_ASSERT(sd.signersLen == 0u);
         SSF_ASSERT(_VERIFY256() == false);
-        SSF_ASSERT_TEST(SSFCMSGetDigestAlg(&sd, 0u, &alg));
+        alg = SSF_CMS_DIGEST_SHA384;
+        SSF_ASSERT(SSFCMSGetDigestAlg(&sd, 0u, &alg) == false);
+        SSF_ASSERT(alg == SSF_CMS_DIGEST_SHA384);
+        _SPEC_RESET();
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+        SSF_ASSERT_TEST(SSFCMSGetDigestAlg(&sd, sd.signersLen, &alg));
 
         /* INTEGER parameters on the digestAlgorithms entry, as already tested on the signer's */
         _SPEC_RESET();

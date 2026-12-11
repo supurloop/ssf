@@ -244,10 +244,11 @@ Reports a signer's digest algorithm, to hash the content for
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `sd` | in | `const SSFCMSSignedData_t *` | Parsed message. Non-`NULL`. |
-| `signerIndex` | in | `uint8_t` | Signer. `< sd->signersLen`. |
+| `signerIndex` | in | `uint8_t` | Signer. `< sd->signersLen` when there are signers. |
 | `algOut` | out | `SSFCMSDigestAlg_t *` | Algorithm. Non-`NULL`. |
 
-**Returns:** `true` if the algorithm is supported; `false` if not, and that signer cannot verify.
+**Returns:** `true` if the algorithm is supported; `false` if not, and that signer cannot verify,
+or if `sd` has no signers (a certs-only blob parses with `signersLen` 0).
 
 ---
 
@@ -293,6 +294,7 @@ void VerifyFile(const uint8_t *sigDer, uint32_t sigDerLen, const uint8_t *rootDe
     const uint8_t *trust[1] = { rootDer };
     uint32_t trustLen[1] = { rootDerLen };
 
+    /* A certs-only blob parses but has no signer: GetDigestAlg returns false */
     if (SSFCMSParse(sigDer, sigDerLen, &sd) && SSFCMSGetDigestAlg(&sd, 0u, &alg))
     {
         /* Hash the file with alg into digest; set digestLen (SHAKE256: 64, SHAKE128: 32) */

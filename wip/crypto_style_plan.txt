@@ -1,0 +1,73 @@
+CLAUDE.SSF RULES APPLIED TO THE CHANGED _CRYPTO AND _CODEC FILES
+================================================================
+Date:    2026-12-12
+Request: "apply claude.ssf rule to the changed _crypto and _codec files".
+Scope:   the 46 library .c/.h files under _crypto/ and _codec/ changed since 4896344 (naming
+         sweep complete, 2026-12-10), whole files, plus their docs for DBC exemption lists.
+         Unit tests and tools/ are not in scope. The last full style pass on these groups was
+         d46db4b (2026-11-20); ML-KEM, ML-DSA and SLH-DSA came after it.
+Rules:   claude.ssf. Phase 1 (comments) must leave the code token stream unchanged (comments
+         stripped with gcc -fpreprocessed, compared to HEAD). Phase 2 changes code: each group
+         compiles warning-free; the full native suite runs once at the end (46 files across
+         most crypto modules; the runner has no single-module mode). One commit per group per
+         phase, pathspec only. Same method as wip/fs_style_plan.txt.
+
+Groups (one agent each):
+  A  _codec/ssfx509.c, ssfx509.h
+  B  _crypto/ssfbn.c, ssfbn.h, ssfrsa.c, ssfrsa.h
+  C  _codec/ssfasn1.c, ssfbase64.c, ssfbase64url.c, ssfpkey.c; _crypto/ssfcms.c, ssfcms.h
+  D  _crypto/ssfmldsa.c, ssfmldsa.h, ssfmlkem.c, ssfslhdsa.c, ssfslhdsa.h
+  E  the other 26: ssfaes.c/.h, ssfaesccm.c, ssfaesctr.c, ssfaesgcm.c, ssfchacha20.c,
+     ssfchacha20poly1305.c, ssfcrypt.c/.h, ssfec.c/.h, ssfecdsa.c/.h, ssfed25519.c,
+     ssffe25519.c/.h, ssfhkdf.c, ssfhmac.c, ssflms.c, ssfpoly1305.c/.h, ssfprng.c/.h,
+     ssfsha2.c, ssfsha3.c, ssftls.c/.h, ssfusexport.h, ssfx25519.c
+
+------------------------------------------------------------------------------------------
+BASELINE (2026-12-12, scripted; multi-line header count includes the license block)
+------------------------------------------------------------------------------------------
+  Largest gaps: ssfmldsa.c 55 multi-line headers, 50 functions without DBC; ssfbn.c 48 extra
+  inline comment lines, 22 without DBC; ssfmlkem.c 44 without DBC; ssfslhdsa.c 25 without
+  DBC; ssfasn1.c 21 multi-line headers; ssfrsa.c 25 extra inline lines. Only ssfsha2.md says
+  anything of DBC; no doc lists exempt helpers.
+
+------------------------------------------------------------------------------------------
+STEPS
+------------------------------------------------------------------------------------------
+P1  Comments: one-line function headers and inline comments; no design/audit ids or history;
+    question before each non-trivial conditional, Yes/No on its clauses; caller content
+    checked against the module doc.
+P2  DBC on every function without it, except timing-critical inner helpers (per block, field,
+    coefficient, point operation or limb loop) whose callers validate: those are listed in
+    the module doc under "No DBC in ..." (as docs/_net/ssfhttphdr.md). Functions where every
+    input is valid (pure validators) need none. Existing checks are not removed
+    (wip/dbc_hot_audit.txt: several redundant checks make code faster). Parentheses on
+    mixed-operator expressions.
+P3  doccheck on changed docs, linkcheck, namecheck per module, full native suite.
+
+------------------------------------------------------------------------------------------
+STATUS
+------------------------------------------------------------------------------------------
+DONE 2026-12-12. P3: full native suite after all groups: build 0 warnings, 80 PASSED,
+exit 0. Per group: namecheck, doccheck (changed docs), linkcheck pass; each .c compiles
+with -Werror in the option sets that change which functions exist.
+       P1 (comments, code tokens unchanged)      P2 (DBC, parentheses, doc exempt lists)
+  A    b62cbdf                                   53c68ee  2 functions given DBC; no hot list
+  B    53cd11e                                   5dc6470  9 functions; ssfbn.md limb-loop list
+  C    afa4991                                   a7e1cf1  17 functions; ssfbase64.md list
+  D    fc9245c                                   4447561  69 (incl. UT seams); mldsa, mlkem,
+                                                          slhdsa lists
+  E    cc711e9                                   b3efc74  12 functions; 10 doc lists (AES,
+                                                          CCM, GCM, Ed25519, FE25519, LMS,
+                                                          Poly1305, SHA-2, SHA-3, X25519)
+  Notes:
+  - Many existing questions had Yes/No on the wrong clause (about 75 in ssfx509.c, 7 in
+    ssfbn.c, a few elsewhere): the questions were reworded to match their conditions.
+  - Hot groups A and B of wip/dbc_hot_audit.txt (ssffe25519, SSFBNMul NIST path) and the AES
+    block function (group C) stay without checks and are listed. No existing check removed.
+  - Comments directly above assertion blocks that only explained the assertions were removed.
+  - ML-DSA/ML-KEM locals initialized from guarded pointers moved below the assertions (some
+    lost const).
+  - Left as found: three declarations after statements in ssfbn.c (Karatsuba borrow loops,
+    _SSFBNModMulNISTFast); no claude.ssf rule covers them and the build allows them.
+  - style.py's header count is wrong for files whose public functions have a bare rule line
+    above them (ssfasn1.c, ssfmldsa.c); agents counted with their own scripts.

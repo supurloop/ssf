@@ -108,6 +108,9 @@ encryption. No heap.
   thread at a time; Format takes no lock (never format under a mounted volume); volumes sharing
   a device need the port to lock the bus. Never call from an interrupt: calls wait on flash
   programs, and on an erase the port is still running.
+- **No DBC in per-field and per-byte helpers:** `_SSFFSRPutU16`, `_SSFFSRGetU16`,
+  `_SSFFSRPutU64`, `_SSFFSRGetU64`, `_SSFFSRIsErased` and `_SSFFSRCtrBlock` run once per field,
+  byte or block for callers that have already checked their parameters.
 
 <a id="usage"></a>
 

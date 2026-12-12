@@ -4148,6 +4148,159 @@ static void _SSFHTTPDUTAuth(void)
     SSFHTTPDDeInit();
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Tests allowedHostsOpt: names, ports, addresses, absolute-form, HTTP/1.0 and the options.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTHosts(void)
+{
+    typedef struct
+    {
+        const char *req;             /* Request head */
+        uint16_t status;             /* 200 handled, 421 refused */
+    } SSFHTTPDUTHostCase_t;
+    static const SSFHTTPDUTHostCase_t cases[] =
+    {
+        { "GET /open HTTP/1.1\r\nHost: dev.local\r\n\r\n", 200u },
+        { "GET /open HTTP/1.1\r\nHost: DEV.Local:8080\r\n\r\n", 200u },
+        { "GET /open HTTP/1.1\r\nHost: dev.local:\r\n\r\n", 200u },
+        { "GET /open HTTP/1.1\r\nHost: my-dev_1\r\n\r\n", 200u },
+        { "GET /open HTTP/1.1\r\nHost: evil.com\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: dev.local.evil.com\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: dev.loca\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: xdev.local\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: dev.local:80a\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: dev.local:/\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: dev.local:80:80\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: user@dev.local\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: :80\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost:\r\n\r\n", 421u },
+        /* Addresses cannot be rebound, so any is taken */
+        { "GET /open HTTP/1.1\r\nHost: 192.168.1.9\r\n\r\n", 200u },
+        { "GET /open HTTP/1.1\r\nHost: 192.168.1.9:80\r\n\r\n", 200u },
+        { "GET /open HTTP/1.1\r\nHost: 0.0.0.255\r\n\r\n", 200u },
+        { "GET /open HTTP/1.1\r\nHost: 1.2.3.256\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: 1.2.3\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: 1.2.3.\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: 1.2.3.4.5\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: 1..3.4\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: 1.2.3.0004\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: 1.0002.3.4\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: 1-2.3.4\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: 1.2.3.4a\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: [::1]\r\n\r\n", 200u },
+        { "GET /open HTTP/1.1\r\nHost: [fe80::1]:80\r\n\r\n", 200u },
+        { "GET /open HTTP/1.1\r\nHost: [::1\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: [::1]x\r\n\r\n", 421u },
+        /* Absolute-form's authority overrides Host */
+        { "GET http://dev.local/open HTTP/1.1\r\nHost: evil.com\r\n\r\n", 200u },
+        { "GET HTTPS://dev.local:8/open?q=1 HTTP/1.1\r\nHost: evil.com\r\n\r\n", 200u },
+        { "GET http://evil.com/open HTTP/1.1\r\nHost: dev.local\r\n\r\n", 421u },
+        { "GET http://dev.local.evil.com/open HTTP/1.1\r\nHost: dev.local\r\n\r\n", 421u },
+        { "GET http://evil.com?x HTTP/1.1\r\nHost: dev.local\r\n\r\n", 421u },
+        { "GET http://dev.local?x HTTP/1.1\r\nHost: evil.com\r\n\r\n", 404u },
+        { "GET http://dev.local#x HTTP/1.1\r\nHost: evil.com\r\n\r\n", 404u },
+        /* HTTP/1.0 may leave Host out, and then names no allowed host */
+        { "GET /open HTTP/1.0\r\nHost: dev.local\r\n\r\n", 200u },
+        { "GET /open HTTP/1.0\r\n\r\n", 421u },
+        /* The check comes before everything else that is routed */
+        { "OPTIONS * HTTP/1.1\r\nHost: evil.com\r\n\r\n", 421u },
+        { "CONNECT dev.local:80 HTTP/1.1\r\nHost: evil.com\r\n\r\n", 421u },
+        { "GET /a HTTP/1.1\r\nHost: evil.com\r\n\r\n", 421u },
+        { "GET /nope HTTP/1.1\r\nHost: evil.com\r\n\r\n", 421u }
+    };
+    static SSFCStrIn_t hosts[] = { "dev.local", "My-Dev_1" };
+    static char longHost[SSF_HTTPD_HOST_MAX_LEN + 2u];
+    static char req[SSF_HTTPD_HOST_MAX_LEN + 64u];
+    static SSFCStrIn_t bad[1];
+    SSFHTTPHdrResponse_t resp;
+    const uint8_t *h;
+    const uint8_t *body;
+    size_t bodyLen;
+    SSFHTTPDUTChild_t *uc;
+    size_t off;
+    static uint32_t i;               /* static: kept across the assertion longjmps */
+
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        _SSFHTTPDUTSetupAuth();
+        _utOpts.allowedHostsOpt = hosts;
+        _utOpts.allowedHostCount = 2u;
+        uc = _SSFHTTPDUTAuthRun(cases[i].req);
+        SSF_ASSERT(_SSFHTTPDUTNextResp(uc, _SSFHTTPDUTZero(&off), false, &resp, &h, &body,
+                                       &bodyLen) == cases[i].status);
+        SSF_ASSERT(_utAuth.handlerCalls == ((cases[i].status == 200u) ? 1u : 0));
+        SSFHTTPDDeInit();
+    }
+
+    /* With no list any host is taken */
+    _SSFHTTPDUTSetupAuth();
+    uc = _SSFHTTPDUTAuthRun("GET /open HTTP/1.1\r\nHost: evil.com\r\n\r\n"
+                            "GET /open HTTP/1.0\r\n\r\n");
+    SSF_ASSERT(_SSFHTTPDUTNextResp(uc, _SSFHTTPDUTZero(&off), false, &resp, &h, &body,
+                                   &bodyLen) == 200u);
+    SSF_ASSERT(_SSFHTTPDUTNextResp(uc, &off, false, &resp, &h, &body, &bodyLen) == 200u);
+    SSFHTTPDDeInit();
+
+    /* A refused request keeps the connection, unless its body is unread */
+    _SSFHTTPDUTSetupAuth();
+    _utOpts.allowedHostsOpt = hosts;
+    _utOpts.allowedHostCount = 2u;
+    uc = _SSFHTTPDUTAuthRun("GET /open HTTP/1.1\r\nHost: evil.com\r\n\r\n"
+                            "GET /open HTTP/1.1\r\nHost: dev.local\r\n\r\n");
+    SSF_ASSERT(_SSFHTTPDUTNextResp(uc, _SSFHTTPDUTZero(&off), false, &resp, &h, &body,
+                                   &bodyLen) == 421u);
+    SSF_ASSERT(_SSFHTTPDUTNextResp(uc, &off, false, &resp, &h, &body, &bodyLen) == 200u);
+    SSFHTTPDDeInit();
+    _SSFHTTPDUTSetupAuth();
+    _utOpts.allowedHostsOpt = hosts;
+    _utOpts.allowedHostCount = 2u;
+    uc = _SSFHTTPDUTAuthRun("POST /a HTTP/1.1\r\nHost: evil.com\r\nContent-Length: 3\r\n\r\nabc");
+    _SSFHTTPDUTExpectClosed(uc, 421u);
+    SSF_ASSERT(_utAuth.authCalls == 0);
+    SSFHTTPDDeInit();
+
+    /* The longest name is taken, if its head fits */
+    memset(longHost, 'h', sizeof(longHost));
+    longHost[SSF_HTTPD_HOST_MAX_LEN] = 0;
+    longHost[SSF_HTTPD_HOST_MAX_LEN + 1u] = 0;
+    bad[0] = longHost;
+    (void)snprintf(req, sizeof(req), "GET /open HTTP/1.1\r\nHost: %s:65535\r\n\r\n", longHost);
+    if (strlen(req) <= SSF_HTTPD_CONFIG_RX_BUF_SIZE)
+    {
+        _SSFHTTPDUTSetupAuth();
+        _utOpts.allowedHostsOpt = bad;
+        _utOpts.allowedHostCount = 1u;
+        uc = _SSFHTTPDUTAuthRun(req);
+        SSF_ASSERT(_SSFHTTPDUTNextResp(uc, _SSFHTTPDUTZero(&off), false, &resp, &h, &body,
+                                       &bodyLen) == 200u);
+        SSFHTTPDDeInit();
+    }
+
+    /* The options are checked */
+    for (i = 0; i < 9u; i++)
+    {
+        _SSFHTTPDUTSetupAuth();
+        _utOpts.allowedHostsOpt = bad;
+        _utOpts.allowedHostCount = 1u;
+        switch (i)
+        {
+        case 0: _utOpts.allowedHostCount = 0; break;
+        case 1: _utOpts.allowedHostsOpt = NULL; break;
+        case 2: bad[0] = NULL; break;
+        case 3: bad[0] = ""; break;
+        case 4: longHost[SSF_HTTPD_HOST_MAX_LEN] = 'h'; bad[0] = longHost; break;
+        case 5: bad[0] = "dev.local:80"; break;
+        case 6: bad[0] = "dev local"; break;
+        case 7: bad[0] = "dev/"; break;
+        default: bad[0] = "d\x80"; break;
+        }
+        SSFHTTPDInit();
+        SSF_ASSERT_TEST(SSFHTTPDStart(&_utOpts));
+        SSFHTTPDDeInit();
+        longHost[SSF_HTTPD_HOST_MAX_LEN] = 0;
+    }
+}
+
 #if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
 /* --------------------------------------------------------------------------------------------- */
 /* The CORS test app                                                                             */
@@ -4585,6 +4738,7 @@ void SSFHTTPDUnitTest(void)
         _SSFHTTPDUTStreamed();
         _SSFHTTPDUTRespStream();
         _SSFHTTPDUTAuth();
+        _SSFHTTPDUTHosts();
 #if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
         /* CORS heads have up to 12 fields */
         if (SSF_HTTP_CONFIG_MAX_FIELDS >= 12u) _SSFHTTPDUTCors();

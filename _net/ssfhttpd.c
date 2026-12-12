@@ -271,6 +271,15 @@ static void _SSFHTTPDCheckRoute(const SSFHTTPDRoute_t *r)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if c may be in an allowedHostsOpt name.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsHostChar(char c)
+{
+    return (((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) ||
+            ((c >= '0') && (c <= '9')) || (c == '-') || (c == '.') || (c == '_'));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Asserts that opts meets its contract.                                                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
@@ -338,6 +347,22 @@ static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
 #else
     SSF_REQUIRE(opts->corsOpt == NULL);
 #endif
+    /* Allowed hosts are names: letters, digits, '-', '.', '_'; no port */
+    if (opts->allowedHostsOpt != NULL)
+    {
+        SSF_REQUIRE(opts->allowedHostCount >= 1u);
+        for (i = 0; i < opts->allowedHostCount; i++)
+        {
+            SSFCStrIn_t h = opts->allowedHostsOpt[i];
+            size_t len;
+
+            SSF_REQUIRE(h != NULL);
+            len = strlen(h);
+            SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_HOST_MAX_LEN));
+            for (j = 0; j < len; j++) SSF_REQUIRE(_SSFHTTPDIsHostChar(h[j]));
+        }
+    }
+    else SSF_REQUIRE(opts->allowedHostCount == 0);
     SSF_REQUIRE(opts->headTimeout > 0);
     SSF_REQUIRE(opts->bodyIdleTimeout > 0);
     SSF_REQUIRE(opts->sendIdleTimeout > 0);
@@ -698,6 +723,97 @@ static bool _SSFHTTPDIsKnownMethod(SSFCStrIn_t method)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the len bytes at s are an IPv4 address in dotted decimal.                     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsIPv4(const char *s, size_t len)
+{
+    size_t i = 0;
+    uint8_t part;
+
+    SSF_REQUIRE(s != NULL);
+
+    for (part = 0; part < 4u; part++)
+    {
+        uint16_t val = 0;
+        uint8_t digits = 0;
+
+        /* Does a part after the first lack its dot? */
+        if (part > 0)
+        {
+            /* Yes, not an address */
+            if ((i >= len) || (s[i] != '.')) return false;
+            /* No, skip it */
+            i++;
+        }
+        /* 1..3 digits, 0..255 */
+        while ((i < len) && (digits < 3u) && (s[i] >= '0') && (s[i] <= '9'))
+        {
+            val = (uint16_t)((val * 10u) + (uint16_t)(s[i] - '0'));
+            i++;
+            digits++;
+        }
+        if ((digits == 0) || (val > 255u)) return false;
+    }
+    return i == len;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if conn's request names a host allowedHostsOpt lets this server answer to.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsHostOk(const SSFHTTPDConn_t *conn, const char *target)
+{
+    const char *auth;
+    const uint8_t *v;
+    size_t len = 0;
+    size_t hostLen;
+    size_t i;
+    uint16_t index = 0;
+    uint8_t j;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(target != NULL);
+
+    /* Is any host allowed? */
+    if (_ssfhttpd.opts.allowedHostsOpt == NULL) return true;
+    /* No, an absolute-form target's authority overrides Host (RFC 9112 3.2.2) */
+    if (SSFMatchStrNI(target, "http://", 7u) || SSFMatchStrNI(target, "https://", 8u))
+    {
+        auth = strchr(target, ':') + 3;
+        len = strcspn(auth, "/?#");
+    }
+    else if (SSFHTTPHdrReqFindField(conn->rx, &conn->head, "host", &index, &v, &len))
+    { auth = (const char *)v; }
+    /* An HTTP/1.0 request with no Host names no host */
+    else return false;
+    /* Split off any port: host [ ":" *DIGIT ] (RFC 3986 3.2.2, 3.2.3) */
+    hostLen = 0;
+    if ((len > 0) && (auth[0] == '['))
+    {
+        /* An IP-literal runs to "]" */
+        while ((hostLen < len) && (auth[hostLen] != ']')) hostLen++;
+        if (hostLen == len) return false;
+        hostLen++;
+    }
+    else { while ((hostLen < len) && (auth[hostLen] != ':')) hostLen++; }
+    if ((hostLen == 0) || ((hostLen < len) && (auth[hostLen] != ':'))) return false;
+    for (i = hostLen + 1u; i < len; i++) { if ((auth[i] < '0') || (auth[i] > '9')) return false; }
+    /* Is the host an address? */
+    if ((auth[0] == '[') || _SSFHTTPDIsIPv4(auth, hostLen))
+    {
+        /* Yes, DNS cannot rebind an address the browser was given */
+        return true;
+    }
+    /* No, it must be a listed name, case ignored (RFC 3986 3.2.2) */
+    for (j = 0; j < _ssfhttpd.opts.allowedHostCount; j++)
+    {
+        SSFCStrIn_t name = _ssfhttpd.opts.allowedHostsOpt[j];
+
+        if ((strlen(name) == hostLen) && SSFMatchStrNI(auth, name, hostLen)) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Sets conn's path and query from the NUL-terminated target; false if its form is not routable. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDSplitTarget(SSFHTTPDConn_t *conn, const char *target)
@@ -710,7 +826,7 @@ static bool _SSFHTTPDSplitTarget(SSFHTTPDConn_t *conn, const char *target)
     /* Is it absolute-form (RFC 9112 3.2.2)? */
     if (SSFMatchStrNI(target, "http://", 7u) || SSFMatchStrNI(target, "https://", 8u))
     {
-        /* Yes, route its path; Host-like checks of the authority are the app's (M13) */
+        /* Yes, route its path; its authority was checked against allowedHostsOpt */
         target = strchr(target, ':') + 3;
         end = strpbrk(target, "/?#");
         if (end == NULL) end = &target[strlen(target)];
@@ -1194,7 +1310,14 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     conn->paramCount = 0;
     conn->isHead = (strcmp(method, "HEAD") == 0);
 
-    /* Is it CONNECT, which needs a tunnel (RFC 9110 9.3.6)? */
+    /* Does the request name a host this server does not answer to (DNS rebinding)? */
+    if (_SSFHTTPDIsHostOk(conn, target) == false)
+    {
+        /* Yes, misdirected (RFC 9110 15.5.20) */
+        _SSFHTTPDRespondPlain(conn, 421u, NULL, isUnread, now);
+        return;
+    }
+    /* No, is it CONNECT, which needs a tunnel (RFC 9110 9.3.6)? */
     if (strcmp(method, "CONNECT") == 0)
     {
         /* Yes, not implemented */

@@ -12,12 +12,13 @@ connections, checking request heads, routing them to handlers that read the requ
 answer whole with [`SSFHTTPDRespond`](#ssfhttpdrespond) or in pieces with
 [`SSFHTTPDRespondStream`](#ssfhttpdrespondstream), keeping connections alive, and reading
 request bodies whole ([`BUFFERED`](#bodies)) or as they arrive ([`STREAMED`](#streamed)), with
-`Expect: 100-continue`, [checking credentials](#auth) per route, and a [CORS](#cors) policy.
+`Expect: 100-continue`, [checking credentials](#auth) per route, a [CORS](#cors) policy, and
+[allowed host names](#hosts).
 SSE and static content come next.
 
 <!-- doccheck: include ssfhttpd.h ssfnetsock.h ssfcrypt.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Authentication](#auth) | [CORS](#cors) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Authentication](#auth) | [CORS](#cors) | [Allowed Hosts](#hosts) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -362,6 +363,30 @@ static const SSFHTTPDCORS_t devCors =
 /* opts.corsOpt = &devCors; */
 ```
 
+<a id="hosts"></a>
+
+## [↑](#ssfhttpd--http11-server) Allowed Hosts
+
+A page from an attacker's site can reach a device on the user's LAN through DNS rebinding: the
+attacker's name resolves to the device's address, so the browser sends the device requests
+that it treats as the attacker's own origin, CORS or not. The browser still names the
+attacker's host in `Host`. Set `opts.allowedHostsOpt` to the names the device answers to, and
+any other request gets **421 Misdirected Request** before it is routed, so no handler,
+`authFnOpt` or CORS preflight sees it. Recommended for any device on a LAN.
+
+- The host is the absolute-form target's authority if there is one ([RFC 9112] 3.2.2), else
+  `Host`. Any port is ignored; letter case too.
+- An IPv4 address (`192.168.1.9`) or IP literal in brackets (`[fe80::1]`) is always taken:
+  the browser was given the address, which DNS cannot rebind. Only names need listing.
+- An HTTP/1.0 request without `Host`, or a host that is not `name[:digits]`, gets 421.
+- Names are 1..`SSF_HTTPD_HOST_MAX_LEN` (253) letters, digits, `-`, `.` and `_`, with no port
+  and no trailing `.`; `dev.local.` does not match `dev.local`.
+
+```c
+static const SSFCStrIn_t hosts[] = { "thermostat.local", "thermostat" };
+/* opts.allowedHostsOpt = hosts; opts.allowedHostCount = 2u; */
+```
+
 <a id="errors"></a>
 
 ## [↑](#ssfhttpd--http11-server) Errors and Timeouts
@@ -370,8 +395,8 @@ Answers the server makes itself carry `Date` and `Server` if set and a `text/pla
 charset=utf-8` body of the reason phrase and LF (none for 204, nor to HEAD, which gets its
 length). Those that leave the stream
 unknown (400 for the head or body framing, 408, 413, 414, 431, 505, 500, 501 for a coding) say
-`Connection: close` and close; the routing answers (400 for the target, 404, 405, 501, 204)
-and 417 keep the connection like any response unless the request has a body, which they do not
+`Connection: close` and close; the routing answers (400 for the target, 404, 405, 501, 204),
+421 and 417 keep the connection like any response unless the request has a body, which they do not
 read.
 
 | Status | When |
@@ -384,6 +409,7 @@ read.
 | 431 Request Header Fields Too Large | The head does not fit the receive buffer, or has more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields |
 | 505 HTTP Version Not Supported | The major version is not 1. HTTP/1.x with x of 1 or more is answered as HTTP/1.1. |
 | 404, 405, 501, 204 | Routing; see [Routing](#routing). 204 has no body, `Content-Type` or `Content-Length`. |
+| 421 Misdirected Request | The request names a host not in [`allowedHostsOpt`](#hosts) |
 | 401 Unauthorized | A route's [`authFnOpt`](#auth) refused the request; with `WWW-Authenticate` |
 | 500 Internal Server Error | A handler returned without starting a response |
 
@@ -465,6 +491,7 @@ and the chunked decoder: 23.0 KB with the defaults on x86-64.
 | `SSF_HTTPD_CHALLENGE_MAX_LEN` | Constant | `128` — longest `authChallengeOpt` |
 | `SSF_HTTPD_ORIGIN_MAX_LEN` | Constant | `64` — longest allowed origin |
 | `SSF_HTTPD_CORS_LIST_MAX_LEN` | Constant | `128` — longest `allowHeadersOpt`, `exposeHeadersOpt` |
+| `SSF_HTTPD_HOST_MAX_LEN` | Constant | `253` — longest `allowedHostsOpt` name |
 | `SSFHTTPDCORS_t` | Struct | [CORS](#cors) policy; see [`Start`](#ssfhttpdstart) |
 | `SSF_HTTPD_LEN_UNKNOWN` | Constant | `UINT64_MAX` — [`RespondStream`](#ssfhttpdrespondstream) `bodyLen` not known |
 | `SSFHTTPDOpts_t` | Struct | Server options; see [`Start`](#ssfhttpdstart) |
@@ -536,6 +563,7 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `unixNowFnOpt` | Gives the Unix time in ticks, `false` if the clock is not set; `NULL` for no `Date` field. [`SSFRTCGetUnixNow`](../_time/ssfrtc.md) fits. |
 | `authChallengeOpt` | `WWW-Authenticate` value of a [401](#auth), such as `Basic realm="device", charset="UTF-8"`: 1..`SSF_HTTPD_CHALLENGE_MAX_LEN` (128) characters `' '`..`'~'` and tabs, no space or tab at either end. Required if any route has `authFnOpt`; else `NULL`. |
 | `corsOpt` | [CORS](#cors) policy; `NULL` for none (same-origin pages only). Must be `NULL` if `SSF_HTTPD_CONFIG_ENABLE_CORS` is 0. |
+| `allowedHostsOpt`, `allowedHostCount` | [Allowed host](#hosts) names, 1..255; any other names get 421. `NULL` and 0 take any host. |
 | `serverNameOpt` | `Server` field value: 1..`SSF_HTTPD_SERVER_NAME_MAX_LEN` (64) characters `' '`..`'~'`, not starting or ending with a space; `NULL` for none |
 | `headTimeout` | `> 0`. Ticks from a connection's acceptance to a complete request head (see [Errors and Timeouts](#errors)) |
 | `bodyIdleTimeout` | `> 0`. Most ticks between request body bytes |

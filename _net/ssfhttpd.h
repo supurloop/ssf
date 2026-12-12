@@ -56,6 +56,7 @@ extern "C" {
 #define SSF_HTTPD_LEN_UNKNOWN (UINT64_MAX)   /* SSFHTTPDRespondStream() bodyLen: not known */
 #define SSF_HTTPD_ORIGIN_MAX_LEN (64u)       /* Longest SSFHTTPDCORS_t allowed origin */
 #define SSF_HTTPD_CORS_LIST_MAX_LEN (128u)   /* Longest allowHeadersOpt, exposeHeadersOpt */
+#define SSF_HTTPD_HOST_MAX_LEN (253u)        /* Longest allowedHostsOpt name */
 
 typedef struct SSFHTTPDReq SSFHTTPDReq_t;
 
@@ -145,6 +146,8 @@ typedef struct
     SSFHTTPDUnixNowFn_t unixNowFnOpt;    /* Clock for the Date field; NULL => no Date */
     SSFCStrIn_t authChallengeOpt;        /* WWW-Authenticate of a 401, e.g. Basic realm="dev" */
     const SSFHTTPDCORS_t *corsOpt;       /* NULL => no CORS; needs SSF_HTTPD_CONFIG_ENABLE_CORS */
+    const SSFCStrIn_t *allowedHostsOpt;  /* Names Host may give, else 421; NULL => any Host */
+    uint8_t allowedHostCount;            /* 1..255 if allowedHostsOpt, else 0 */
     SSFPortTick_t headTimeout;           /* > 0. Connection accepted or idle -> head complete */
     SSFPortTick_t bodyIdleTimeout;       /* > 0. Most time between request body bytes */
     SSFPortTick_t sendIdleTimeout;       /* > 0. Most time the client takes no response bytes */

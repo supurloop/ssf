@@ -78,7 +78,7 @@ Steps
 -----
   C00  ssffssim: fault kinds the S11 and S12 tests need. Today SSFFSSimFailAt only fails an
        op with no effect.
-       DONE 2026-12-11 (uncommitted). Result:
+       DONE 2026-12-11 (e69fa45). Result:
        - API: SSFFSSimFail_t (CLEAN, LATE, SILENT) and SSFFSSimFailKindAt(sim, opIndex,
          kind). SSFFSSimFailAt is unchanged for its callers and now calls it with CLEAN.
          - LATE: a program lands, or an erase applies at once (even with busy polls set),
@@ -111,7 +111,7 @@ Steps
        C00.3 Docs: docs/_storage/ssffssim.md (API and table). Check: ssffssim unit test
              through ssffs-p1 if it runs there; otherwise the smallest binary that runs it.
   C01  S11: a DEVICE write or remove can be complete on flash (MEDIUM). Per CD01 (b).
-       DONE 2026-12-11 (uncommitted). Result:
+       DONE 2026-12-11 (15d429c). Result:
        - Tests:
          - _SSFFSUTFaultSweep now runs each of CLEAN, LATE and SILENT at every op of every
            step. After a failed step, _SSFFSUTSweepFailed checks the volume, checks that
@@ -193,6 +193,34 @@ Steps
              exists there; run probeA and probeB's stuck-padding cases once by hand: both
              must return OK).
   C02  S12: erase that fails its blank check releases a needed tombstone (LOW). Per CD03.
+       DONE 2026-12-11 (uncommitted). Result:
+       - Tests:
+         - _SSFFSUTObsoleteFailSetup is factored out of _SSFFSUTObsoleteFailTomb (no
+           change in behavior).
+         - New _SSFFSUTEraseVerifyFailTomb, case 1: after a's obsolete-unit failure, a
+           SILENT erase start from SSFFSReclaim -> DEVICE, a EXCLUDED. "r"'s tombstone stays
+           needed through _SSFFSUTExclDrive, and "r" is NOT_FOUND after the remount.
+         - Case 2 (the window): a's SILENT erase is left in flight (1000000 busy polls). A
+           write of Stat freeBytes + 1 then reclaims, and that reclaim's erase finishes at
+           once and releases tombstones while a is still ERASING in RAM. The tombstone stays
+           needed; then the drive. The first version of case 2 (plain drive) never reached
+           the window, which the mutation check showed, so it was rebuilt this way.
+         - Old code: case 1 fails at the drive's tombstone check.
+         - Mutation checks on the fixed code: without ERASING in _SSFFSMayHoldRecords, case 2
+           fails at its window check; zeroing slotCount on a failed blank check fails case 1.
+       - Fix:
+         - _SSFFSEraseStart keeps slotCount (it still zeroes dataBottom and liveBytes).
+         - _SSFFSFinishErase zeroes it only after the blank check passes; on failure the
+           sector is EXCLUDED with its count.
+         - _SSFFSMayHoldRecords accepts ERASING.
+         - _SSFFSCheckForTest no longer requires slotCount 0 for ERASING.
+         - Every other slotCount reader checks state DATA first, or uses _SSFFSIsEmpty,
+           which judges ERASING by state.
+       - Checks: ssffs-p1 PASS (62 s); ssffs-p1-asan PASS (133 s); PU 16 scratch PASS (9 s).
+         probeC on the fixed library: a is EXCLUDED with 5 slots, and "r" is NOT_FOUND
+         before and after the remount.
+       - Docs: ssffs.md unchanged. fs_plan.txt D25 and the D79 release note amended.
+       - Not run: main binary, cross builds.
        C02.1 Test first, _SSFFSUTEraseVerifyFailTomb (probeC's case). Reuse
              _SSFFSUTExclSetup / _SSFFSUTExclDrive and _SSFFSUTObsoleteFailTomb's op
              search to fail sector A's obsolete unit. Then the C00 no-effect erase on A's

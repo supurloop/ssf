@@ -977,6 +977,9 @@ D25  How Remove is recorded.
      needs-erase or excluded sector that still has slots and is not obsolete (a reclaim
      that could not read a source, or a failed obsolete program then a failed erase):
      Mount reads such a sector as a data sector again, so its records count.
+     Amended 2026-12-11 (audit 3 S12): also an erasing sector, and one whose erase failed
+     its blank check: an erase is not proven until the sector reads blank, so slotCount is
+     kept until then and those records count too.
 
 6.6 Mount
 
@@ -2364,6 +2367,8 @@ D79  Tombstones in RAM.
          Amended 2026-12-11 (audit 2 S08): release scans every sector a later Mount reads
          (data, and needs-erase / excluded with slots and not obsolete), not only data
          sectors.
+         Amended 2026-12-11 (audit 3 S12): erasing sectors too; slotCount is zeroed only
+         when the blank check passes.
      (b) Separate table, option SSF_FS_MAX_TOMBSTONES (default 8): live files never compete
          with tombstones; more RAM and a second limit.
      (c) Not in RAM: reclaim rescans every slot area to decide; lookups still need the

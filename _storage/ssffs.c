@@ -1684,7 +1684,8 @@ static bool _SSFFSFinishErase(SSFFSVol_t *vol, uint16_t i)
     sec = &vol->sector[i];
     SSF_REQUIRE(sec->state == SSF_FS_SECTOR_ERASING);
 
-    /* The blank check's reads wait in the port while the erase runs (D116) */
+    /* The blank check's reads wait in the port while the erase runs (D116); a failed one */
+    /* keeps slotCount: the records may still be there (audit 3 S12)                     */
     if (_SSFFSIsSectorBlank(vol->ctx, SSF_FS_SECTOR_OFFSET(i)) == false)
     {
         sec->state = SSF_FS_SECTOR_EXCLUDED;
@@ -2187,8 +2188,9 @@ static void _SSFFSMoveLive(SSFFSVol_t *vol, uint16_t from, uint16_t to, uint32_t
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if sector i may still hold records a later Mount reads: a data sector, or a      */
-/* needs-erase or excluded one with slots that is not obsolete (a failed obsolete program, or a  */
-/* reclaim that could not read a source; audit 2 S08, I07).                                      */
+/* needs-erase, erasing or excluded one with slots that is not obsolete (a failed obsolete       */
+/* program, a reclaim that could not read a source, or an erase not yet verified blank or that  */
+/* failed its blank check; audit 2 S08, I07, audit 3 S12).                                       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSMayHoldRecords(const SSFFSVol_t *vol, uint16_t i)
 {
@@ -2199,8 +2201,8 @@ static bool _SSFFSMayHoldRecords(const SSFFSVol_t *vol, uint16_t i)
     sec = &vol->sector[i];
     if (sec->slotCount == 0) return false;
     if (sec->state == SSF_FS_SECTOR_DATA) return true;
-    if ((sec->state != SSF_FS_SECTOR_NEEDS_ERASE) && (sec->state != SSF_FS_SECTOR_EXCLUDED))
-    { return false; }
+    if ((sec->state != SSF_FS_SECTOR_NEEDS_ERASE) && (sec->state != SSF_FS_SECTOR_ERASING) &&
+        (sec->state != SSF_FS_SECTOR_EXCLUDED)) return false;
     return (_SSFFSIsObsolete(vol->ctx, i) == false);
 }
 
@@ -2299,8 +2301,9 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
         sec->state = SSF_FS_SECTOR_EXCLUDED;
         return SSF_FS_OUTCOME_DEVICE;
     }
+    /* slotCount stays until the blank check passes: until then the sector may still hold its */
+    /* records, which keep tombstones needed (audit 3 S12)                                    */
     sec->state = SSF_FS_SECTOR_ERASING;
-    sec->slotCount = 0;
     sec->dataBottom = SSF_FS_SECTOR_SIZE;
     sec->liveBytes = 0;
 
@@ -3372,10 +3375,11 @@ bool _SSFFSCheckForTest(SSFFSVol_t *vol)
         sec = &vol->sector[i];
         base = SSF_FS_SECTOR_OFFSET(i);
 
-        /* An erase still running keeps old bytes until done (D122): RAM only */
+        /* An erase still running keeps old bytes until done (D122): RAM only; its slotCount */
+        /* stays until the blank check (audit 3 S12)                                         */
         if (sec->state == SSF_FS_SECTOR_ERASING)
         {
-            if ((sec->slotCount != 0) || (sec->liveBytes != 0)) return false;
+            if (sec->liveBytes != 0) return false;
             continue;
         }
         if (sec->state == SSF_FS_SECTOR_ERASED)

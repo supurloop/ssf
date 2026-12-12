@@ -7,9 +7,11 @@
 # the HTTP head codec (httphdr: response head parser, Content-Length and Transfer-Encoding against
 # independent oracles, chunked decoder against a reference at seeded splits), and the HTTP client
 # (httpc: a GET driven by a hostile server over a mock transport, checked against the client's
-# documented behaviour), and the SNTP client (sntpc: the reply parser against an exact reference,
-# and the client driven by hostile datagram sequences over a mock transport), the MQTT codec
-# (mqttpkt: framer and decoders against references from the spec, string rules, and the
+# documented behaviour), and the HTTP server (httpd: hostile clients on several connections over
+# mock transports, every response stream checked for RFC 9112 framing, every request id for one
+# doneFn call, and progress), and the SNTP client (sntpc: the reply parser against an exact
+# reference, and the client driven by hostile datagram sequences over a mock transport), the MQTT
+# codec (mqttpkt: framer and decoders against references from the spec, string rules, and the
 # PUBLISH, CONNECT and SUBSCRIBE encoders against reference encodings), and the MQTT client
 # (mqttc: a session driven by a hostile broker over a mock transport, checked against the
 # client's documented behaviour), and ML-DSA (mldsa: valid keys and signatures damaged by the
@@ -30,8 +32,9 @@
 # instrument both sides, so memory bugs and UB on adversarial inputs surface.
 #
 # Usage:  unittest/tools/fuzz/run.sh [<harness>] [<seconds>]
-#         <harness> ∈ aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | sntpc |
-#                     mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 | cms | all
+#         <harness> ∈ aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | httpd |
+#                     sntpc | mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 |
+#                     cms | all
 #                     (default: all)
 #         <seconds> — wall-clock budget per harness  (default: 60)
 #
@@ -51,12 +54,13 @@ seconds=${2:-60}
 
 if [ "$harness" != "all" ] && [ "$harness" != "aes_ctr" ] && [ "$harness" != "ecdsa_verify" ] &&
    [ "$harness" != "utf8" ] && [ "$harness" != "awsprov" ] && [ "$harness" != "uri" ] &&
-   [ "$harness" != "httphdr" ] && [ "$harness" != "httpc" ] && [ "$harness" != "sntpc" ] &&
+   [ "$harness" != "httphdr" ] && [ "$harness" != "httpc" ] && [ "$harness" != "httpd" ] &&
+   [ "$harness" != "sntpc" ] &&
    [ "$harness" != "mqttpkt" ] && [ "$harness" != "mqttc" ] && [ "$harness" != "mldsa" ] &&
    [ "$harness" != "slhdsa" ] && [ "$harness" != "mlkem" ] && [ "$harness" != "lms" ] &&
    [ "$harness" != "asn1" ] && [ "$harness" != "x509" ] && [ "$harness" != "cms" ]; then
-    echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | sntpc |" \
-         "mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 | cms | all]" \
+    echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | httpd |" \
+         "sntpc | mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 | cms | all]" \
          "[seconds]" >&2
     exit 64
 fi
@@ -67,7 +71,8 @@ repo_root=$(cd -- "$ut_dir/.." && pwd)
 cd "$ut_dir"
 
 mkdir -p build/fuzz/aes_ctr build/fuzz/ecdsa_verify build/fuzz/utf8 build/fuzz/awsprov build/fuzz/uri build/fuzz/httphdr \
-         build/fuzz/httpc build/fuzz/sntpc build/fuzz/mqttpkt build/fuzz/mqttc build/fuzz/mldsa \
+         build/fuzz/httpc build/fuzz/httpd build/fuzz/sntpc build/fuzz/mqttpkt build/fuzz/mqttc \
+         build/fuzz/mldsa \
          build/fuzz/slhdsa build/fuzz/mlkem build/fuzz/lms build/fuzz/asn1 build/fuzz/x509 \
          build/fuzz/cms
 mkdir -p tools/fuzz/seed_aes_ctr tools/fuzz/seed_ecdsa_verify tools/fuzz/seed_utf8
@@ -173,6 +178,10 @@ fi
 if [ "$harness" = "all" ] || [ "$harness" = "httpc" ]; then
     # Seeds are committed in tools/fuzz/seed_httpc/ (a 6-byte control header, then the stream)
     run_one httpc
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "httpd" ]; then
+    # Seeds are committed in tools/fuzz/seed_httpd/ (a 5-byte control header, then the streams)
+    run_one httpd
 fi
 if [ "$harness" = "all" ] || [ "$harness" = "sntpc" ]; then
     # Seeds are committed in tools/fuzz/seed_sntpc/ (p_*: parser, c_*: client; byte 0 = mode)

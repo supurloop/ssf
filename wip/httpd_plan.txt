@@ -184,7 +184,17 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              bare CR, request-line space/version variants at the server, Expect + 405, reason
              phrase in every server status line. Plan text fixed: OPTIONS * has no Allow, no
              415, helpers do not compare.
-             Next: V02 (fuzz).
+             V02 committed: unittest/tools/fuzz/fuzz_httpd.c + seed_httpd/ (27 seeds),
+             run.sh httpd, README entry. Up to 8 hostile clients over mock transports with
+             recv/send splits, stalls, CLOSED/ERROR, clients that stay open or vanish
+             mid-response; app patterns for every response kind (buffered, streamed,
+             chunked, SSE with readyFn, static, auth, silent). Oracle: every connection's
+             output is whole RFC 9112 responses (framing, 204/304, HEAD via X-Seq, close
+             rules, truncation only when the client went or the app aborted), doneFn once per
+             id, all slots FREE within bounded rounds, Stop leaves none open. No server
+             finding; 3 planted bugs caught in < 60 s; 600 s clean (1.55 M inputs); corpus
+             reaches 96% of ssfhttpd.c lines (rest: timeouts, listener failure, Date, getters).
+             Next: V03 (live interop).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

@@ -12,7 +12,8 @@ server (see `fuzz_httpc` below), and an eighth checks the SNTP client's reply
 parser against an exact reference and drives the client with hostile replies
 (see `fuzz_sntpc` below), a ninth checks the MQTT codec against references written
 from the specification (see `fuzz_mqttpkt` below), and a tenth drives the MQTT
-client with a hostile broker (see `fuzz_mqttc` below). The post-quantum and PKI harnesses
+client with a hostile broker (see `fuzz_mqttc` below), and an eleventh drives the HTTP server
+with hostile clients (see `fuzz_httpd` below). The post-quantum and PKI harnesses
 (`fuzz_mldsa`, `fuzz_slhdsa`, `fuzz_mlkem`, `fuzz_lms`, `fuzz_asn1`, `fuzz_x509`, `fuzz_cms`)
 start from valid keys, signatures and messages and let the fuzzer damage them. Any divergence
 (SSF accepts and OpenSSL rejects, or outputs differ on the same input) aborts
@@ -108,6 +109,28 @@ behavior either side hits on adversarial input also surfaces as an abort.
   `DeInit()`. Server bytes may not reach an SSF assertion. TLS and timeouts are
   out of scope (ssfsm's timers run on real ticks; the unit tests cover them).
   Build with `-DFUZZ_HTTPC_TRACE` to print each request's outcome.
+- `fuzz_httpd` — the [`ssfhttpd`](../../../docs/_net/ssfhttpd.md) server. An input is a
+  5-byte control header, then client byte streams split at `FF FE FD` (removed) into up to
+  8 connections, all accepted at once (more than `SSF_HTTPD_CONFIG_MAX_CONNS` evict idle
+  ones). The header chooses how `recv()` and `send()` split the bytes, WANT_READ and
+  WANT_WRITE stalls, a stalled `shutdown()`, CLOSED or ERROR at the end, how long a used-up
+  stream stays open (so SSE streams and idle connections run on) and whether `send()` then
+  fails; options (no keep-alive idle, 3 requests per connection, CORS, allowed hosts, auth,
+  a fallback, a server name and clock); and the app's pattern (how much `bodyInFn` takes,
+  never 0 twice in a row, refusals, streamed pieces and lengths, aborts, SSE event count and
+  size, waiting for `readyFn`). The app has buffered, streamed, chunked-out, SSE,
+  parameterised, authenticated and silent routes and five static files (a gzip pair, a
+  gzip-only file, a 3000-byte one, an authenticated one). Checked on each connection's
+  output: it is a sequence of whole responses (a `100 Continue` only as the exact bytes), never
+  both Content-Length and Transfer-Encoding, chunked bodies parse strictly, 204 and 304 have
+  no framing, a Content-Length body has that length, HEAD gets no body (each app response
+  carries `X-Seq`, which says whether it answers a HEAD), close-delimited only with
+  `Connection: close`, nothing after `Connection: close`, and a response cut short only when
+  the client went away or the app aborted. Checked per request: `doneFn` exactly once per id
+  taken. Also: all connections are freed within a bounded number of `Task` rounds, and Stop
+  leaves none open. Client bytes may not reach an SSF assertion. Timeouts are out of scope
+  (3600 s; the unit tests cover them). Build with `-DFUZZ_HTTPD_TRACE` to print each
+  connection's statuses.
 - `fuzz_sntpc` — the [`ssfsntpc`](../../../docs/_net/ssfsntpc.md) SNTP client. Bit 0 of
   byte 0 picks the mode. Mode P: a reply datagram (in a heap block of exactly
   its length), its send and receive ticks, and a nonce (or the packet's own
@@ -260,6 +283,7 @@ unittest/tools/fuzz/run.sh awsprov 1800          # AWS provisioning inputs for 3
 unittest/tools/fuzz/run.sh uri 300               # URI module for 5 min
 unittest/tools/fuzz/run.sh httphdr 300           # HTTP head codec for 5 min
 unittest/tools/fuzz/run.sh httpc 600             # HTTP client for 10 min
+unittest/tools/fuzz/run.sh httpd 600             # HTTP server for 10 min
 unittest/tools/fuzz/run.sh sntpc 600             # SNTP client for 10 min
 unittest/tools/fuzz/run.sh mqttpkt 300           # MQTT codec for 5 min
 unittest/tools/fuzz/run.sh mqttc 600             # MQTT client for 10 min
@@ -357,11 +381,26 @@ rest is outside the harness (TLS, timeouts, streamed uploads, cancel, the app
 closing mid-request, connect failures, blocked sends, the helpers), all unit
 tested.
 
+`fuzz_httpd` (2026-12-12; same host, clang 23 native): no server finding. The first
+runs showed only gaps in the harness. SSE streams sent nothing, because a used-up client
+stream ended at once, so the hold byte was added. `readyFn` was never reached, because the
+app retried every round, so the wait mode was added. A HEAD oracle that guessed from the
+bytes missed a body sent after HEAD, so `X-Seq` was added. Three deliberate breaks of
+ssfhttpd.c then each abort within 60 s: a Content-Length one too large, a body sent for
+HEAD, and no `doneFn` on CLIENT_CLOSED. A clean 600 s run: 1,552,339 inputs, 2,582 exec/s,
+10,108 new units, 0 aborts (peak RSS 473 MB). Through `run.sh` (podman, `gcc:latest`):
+60 s, 154,830 inputs, 0 aborts. Replaying the corpus reaches 96% of ssfhttpd.c's lines
+(assertions included). What it does not reach is outside the harness: timeouts (408, idle,
+send and shutdown deadlines, SSE keep-alive), a listener that fails to open, the Date field
+not fitting, `SSFHTTPDIsRunning`/`SSFHTTPDGetLocal` and the poll-interval clamp. The unit
+tests cover all of these.
+
 ## Seed corpus
 
 `unittest/tools/fuzz/seed_aes_ctr/`, `unittest/tools/fuzz/seed_ecdsa_verify/`,
 `unittest/tools/fuzz/seed_utf8/`, `unittest/tools/fuzz/seed_awsprov/`, `unittest/tools/fuzz/seed_uri/`,
-`unittest/tools/fuzz/seed_httphdr/`, `unittest/tools/fuzz/seed_httpc/`, `unittest/tools/fuzz/seed_mqttpkt/`,
+`unittest/tools/fuzz/seed_httphdr/`, `unittest/tools/fuzz/seed_httpc/`, `unittest/tools/fuzz/seed_httpd/`,
+`unittest/tools/fuzz/seed_mqttpkt/`,
 `unittest/tools/fuzz/seed_mqttc/`, `unittest/tools/fuzz/seed_mldsa/` (committed; `p_` patches, `r_` raw,
 `s_` signing, `k_` secret key) and `unittest/tools/fuzz/seed_slhdsa/` (committed; per set
 `p_` patches, `r_` raw, `s_` stream: chunked, `s_r_` R changed and `s_pk_` key
@@ -382,7 +421,12 @@ each state, mixed SUBACK results, and the inputs of the findings below. The http
 byte, then a response. The httpc seeds (committed) are the unit tests' response
 vectors (each framing, interim heads, an early 413, trailers, bad framing, a
 stale kept connection, bytes after a response, idling in READY) and the httphdr
-seeds, each behind a control header. The uri seeds (committed) are RFC 3986,
+seeds, each behind a control header. The httpd seeds (committed) cover a pipelined mix, a
+chunked upload, Expect, SSE (ending, large events, waiting for `readyFn`, the client going
+away), static files with gzip choice and If-None-Match, CORS preflights, Host checks,
+CONNECT and `OPTIONS *`, an oversized target and head, too many fields, parameters and
+auth, HEAD on each kind of response, HTTP/1.0, more connections than slots, refused uploads
+and malformed requests. The uri seeds (committed) are RFC 3986,
 RFC 2732 and RFC 9110 examples from `unittest/_codec/ssfuri_ut.c`, plus a mixed
 percent-encoding input and one with an embedded NUL. The awsprov seeds (committed) were built from the
 `unittest/_net/ssfawsprov_ut_fix.h` fixtures: for each function its valid inputs and a

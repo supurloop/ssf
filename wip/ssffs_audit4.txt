@@ -1,0 +1,126 @@
+SSFFS: SECURITY AND CORRECTNESS AUDIT 4
+===============================================================================
+Audit date : 2026-12-12
+Scope      : _storage/ssffs.c / .h, _opt/ssffs_opt.h, against docs/_storage/ssffs.md. Code at
+             commit 3f93690 (branch mqtt); ssffs.c last changed in d7d8cde, so the audit 3
+             fixes (S11, S12, I09) are included. ssffsr is out of scope; ssffssim is used only
+             as the probes' device.
+Threat     : As audits 1 to 3: flash contents are untrusted (power cuts, decay, worn cells,
+             failed programs and reads; on encrypted volumes an attacker with flash access);
+             CRCs are not authentication; the app is trusted but can make mistakes. The port's
+             READ follows the S02 contract.
+Method     : Whole-file read of ssffs.c, with the audit 3 changes read against Mount's rules,
+             then probe D (below). Probes are built out of tree against unmodified library
+             sources with ASan + UBSan. No library, test or doc file was changed.
+             Probe D (scratch, not kept): a 5-sector volume and a fixed workload of writes
+             (1..2900 bytes) and removes over 5 names. For every step s, every failure kind
+             (ssffssim CLEAN, LATE, SILENT) and every op k < 40 of that step, the run injects
+             one failure at (s, k) and then continues the workload. After each step from s on,
+             it compares three views of every name: the app's model (a call that returned OK
+             takes effect; DEVICE or FULL changes nothing), ReadFile on the RAM volume, and
+             ReadFile on a fresh Mount of the same flash. Variants:
+               PU 1, 70 steps;             PU 16, 120 steps;     PU 1 encrypted, 120 steps;
+               PU 1, 160 steps;            and with erases left in flight (SSFFSSimSetEraseBusy
+               2/5/3 polls) and an SSFFSReclaim call every third step, at PU 1, PU 16 and PU 1
+               encrypted (views compared only when no erase is in flight, since a Mount's
+               reads would finish it).
+             23 000+ failures fired in all. Content or presence mismatches: 0. Mount reports
+             OLDER_VERSION where RAM does not: 0. RAM reports OLDER_VERSION where Mount
+             reports OK: seen in every variant (I11).
+Status     : CLOSED 2026-12-12. No defects. 2 info items, plus I13 (checked, nothing found).
+             I11: (a) doc sentence added (ssffs.md outcome table, OLDER_VERSION row).
+             I12: no change (accepted). Since then ssffs gained a per-volume salt (crypto
+             audit USE-08, 3a89e05); the I13 encryption note predates it.
+
+Summary
+-------
+  The audit 3 fixes hold (I13). Probe D finds no case where a file's content or presence
+  differs between the app's model, RAM, and a fresh Mount after a single program or erase
+  failure of any kind, with or without erases left in flight.
+  I11: after a failed write leaves a slot on flash, RAM reports OLDER_VERSION. Once reclaim
+  erases that slot, a remount reports OK while RAM still reports OLDER_VERSION until the file
+  is rewritten. The same was already true of an OLDER_VERSION that Mount itself set. Safe
+  direction; at most a docs note.
+  I12: reclaim excludes a sector when a current extent's source is unreadable, even if a
+  duplicate of that extent from an interrupted earlier relocation (D105) is intact elsewhere.
+  This is the data-record analogue of I09. Rare; no fix recommended.
+
+  Id   Sev     Area             Short
+  I11  info    OLDER_VERSION    RAM keeps OLDER_VERSION after reclaim erases the failed write's slot;
+                                a remount then reports OK (pre-existing for Mount-set flags)
+  I12  info    reclaim          An unreadable data-extent source excludes its sector even if a
+                                D105 duplicate of the extent exists in another sector
+  I13  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+I11. OLDER_VERSION outlives the record that caused it, in RAM only
+    Where  : _SSFFSWriteFileBody 2985-2986 (sets OLDER_VERSION when a slot of the failed
+             version is on flash, audit 3 S11); _SSFFSMountResolve 1131-1134 (Mount sets it
+             for an incomplete newest candidate); _SSFFSReclaimSector (copies only indexed
+             records, so the failed version's slot is erased with its sector);
+             ssffs.md:71 ("Newest version unreadable; previous one used").
+    Note   : The flag is cleared only by a successful write or a Remove. When reclaim erases
+             the sector holding the failed version's slot, the next Mount has no incomplete
+             candidate and reports OK, while the running volume keeps reporting OLDER_VERSION.
+             Probe D sees it only in steps after a reclaim, never right after the failure
+             (e.g. PU 1: failure at step 11, op 5, RAM-only OLDER_VERSION at steps 18-21 until
+             the file is rewritten). An OLDER_VERSION that Mount set behaves the same way
+             today. Content is right in both views; only the flag differs. RAM's answer is the
+             more informative one: the newest write really was lost. The app is told to
+             rewrite the file either way.
+    Option : (a) Accept; add one sentence to ssffs.md that OLDER_VERSION can read OK after a
+             later Mount once the lost version's records are reclaimed. (b) Accept as is.
+             Recommend (a).
+
+I12. Reclaim does not fall back to a relocation duplicate of a data extent
+    Where  : _SSFFSReclaimSector current-extent loop (CopyRecord CORRUPT -> EXCLUDED, DEVICE);
+             _SSFFSMountResolve extent pass (any CRC-good copy; of two, the relocation source,
+             D105).
+    Note   : A relocation cut after the copy and before the victim's obsolete units leaves two
+             copies of an extent. Mount indexes the source. If the source later becomes
+             unreadable, reclaim of its sector returns CORRUPT, the sector is excluded until
+             the next Mount, and the write that ran the reclaim returns DEVICE. The next Mount
+             would use the intact duplicate. Unlike I09, no data is ever kept for this case,
+             and the scenario needs a cut followed by decay of the same record. Recommend no
+             change. From code, not probed.
+
+I13. Looked at, nothing found
+    - Audit 3 fixes re-read against Mount:
+      - _SSFFSWriteExtent: a slot counts iff its SSF_FS_SLOT_SIZE bytes read back as
+        encoded, which matches what Mount decodes (padding and status unit are not read).
+        Data verify failures program the rest, then judge by the extent CRC from flash; a
+        verbatim copy still checks the CRC of what it read (S05). A slot that reads erased
+        is given back with its data space; any other failed slot keeps its space (RAM's
+        data bottom is then below Mount's, the safe side).
+      - _SSFFSWriteFileBody OLDER_VERSION rule: a failed version's slot always has a
+        sequence above the current one, so Mount sees it as the newest incomplete
+        candidate; a new name or a tombstone-only entry gets no flag, as at Mount (no
+        current). OpenSector failing for piece x > 0 is covered by x > 0.
+      - S12: every slotCount reader either checks DATA first or (_SSFFSIsEmpty, StepModel)
+        judges ERASING by state. _SSFFSMayHoldRecords on an ERASING sector reads its
+        obsolete units only from _SSFFSReleaseTombs, which runs only with the device idle,
+        so no read waits on an erase. An erase that silently did nothing on a sector whose
+        obsolete units are programmed releases tombstones correctly: Mount never reads an
+        obsolete sector.
+      - I09: _SSFFSTombCopySlot only accepts a decodable tombstone of the same name and
+        sequence within slotCount; ent->tomb moves to it before the copy, so a later DEVICE
+        leaves the index on a readable copy; pair accounting is unchanged.
+    - Header and obsolete-unit programs with LATE or SILENT outcomes: a header that landed
+      but reported failure leaves a sector NEEDS_ERASE in RAM and DATA with no slots at
+      Mount (harmless); an obsolete unit that landed is skipped on retry; one that did not
+      is the audit 2 I07 path. Format: DEVICE already means "format again" (ssffs.md:432).
+    - Mount: tombstone selection between pair copies and relocation copies (IsSourceOf with
+      same-generation copies keeps the first); extent-count guards before every shift
+      (isBad checked first in _SSFFSIsVersionComplete); nextSequence from DATA sectors only
+      (records only in obsolete sectors are never read again).
+    - Reads and API: ReadVersion tag/buffer indexing, ListNext copy size, name validation on
+      every entry point and in slot decode (NUL padding enforced).
+    - Encryption: unchanged since audit 3 (KCV constant-time compare, key wipe on Unmount
+      and failed Mount, keystream and plaintext buffers wiped). Continuing to program an
+      extent after a verify failure writes only ciphertext.
+    - Coverage limit of probe D: only the first 40 ops of each step are failed (a step that
+      runs several reclaims has more), one failure per run, no read faults or cuts (those
+      are covered by the unit test suites from audits 1 to 3).

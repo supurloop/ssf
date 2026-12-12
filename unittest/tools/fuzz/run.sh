@@ -17,14 +17,21 @@
 # secret-key check against the fields that changed; needs OpenSSL 3.5 or later in the image),
 # and SLH-DSA (slhdsa: OpenSSL-made keys and signatures damaged by the fuzzer, verified by SSF's
 # one-shot and stream calls and by OpenSSL; the stream with fuzzed chunking and a key or R
-# changed at End; needs OpenSSL 3.5 or later).
+# changed at End; needs OpenSSL 3.5 or later), and ML-KEM (mlkem: damaged ciphertexts and keys
+# decapsulated and checked by SSF and OpenSSL and against the FIPS 203 key checks; needs OpenSSL
+# 3.5 or later), LMS / HSS (lms: the RFC 8554 / 9858 vectors damaged; one-shot and stream must
+# pass exactly the undamaged ones), the ASN.1 DER decoder (asn1: every element decoded by every
+# decoder and re-encoded to the same bytes), X.509 (x509: parsed certificates against OpenSSL;
+# a damaged chain verifies only with a genuine leaf and intermediate), and CMS (cms: damaged
+# SignedData verifies only with the genuine signer, signed attributes and content; the stream
+# agrees with VerifyDigest).
 # Each harness compares SSF against OpenSSL on the same input; any divergence
 # (one accepts, the other rejects, or outputs differ) aborts. ASan + UBSan also
 # instrument both sides, so memory bugs and UB on adversarial inputs surface.
 #
 # Usage:  unittest/tools/fuzz/run.sh [<harness>] [<seconds>]
 #         <harness> ∈ aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | sntpc |
-#                     mqttpkt | mqttc | mldsa | slhdsa | all
+#                     mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 | cms | all
 #                     (default: all)
 #         <seconds> — wall-clock budget per harness  (default: 60)
 #
@@ -46,9 +53,10 @@ if [ "$harness" != "all" ] && [ "$harness" != "aes_ctr" ] && [ "$harness" != "ec
    [ "$harness" != "utf8" ] && [ "$harness" != "awsprov" ] && [ "$harness" != "uri" ] &&
    [ "$harness" != "httphdr" ] && [ "$harness" != "httpc" ] && [ "$harness" != "sntpc" ] &&
    [ "$harness" != "mqttpkt" ] && [ "$harness" != "mqttc" ] && [ "$harness" != "mldsa" ] &&
-   [ "$harness" != "slhdsa" ]; then
+   [ "$harness" != "slhdsa" ] && [ "$harness" != "mlkem" ] && [ "$harness" != "lms" ] &&
+   [ "$harness" != "asn1" ] && [ "$harness" != "x509" ] && [ "$harness" != "cms" ]; then
     echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | sntpc |" \
-         "mqttpkt | mqttc | mldsa | slhdsa | all]" \
+         "mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 | cms | all]" \
          "[seconds]" >&2
     exit 64
 fi
@@ -60,7 +68,8 @@ cd "$ut_dir"
 
 mkdir -p build/fuzz/aes_ctr build/fuzz/ecdsa_verify build/fuzz/utf8 build/fuzz/awsprov build/fuzz/uri build/fuzz/httphdr \
          build/fuzz/httpc build/fuzz/sntpc build/fuzz/mqttpkt build/fuzz/mqttc build/fuzz/mldsa \
-         build/fuzz/slhdsa
+         build/fuzz/slhdsa build/fuzz/mlkem build/fuzz/lms build/fuzz/asn1 build/fuzz/x509 \
+         build/fuzz/cms
 mkdir -p tools/fuzz/seed_aes_ctr tools/fuzz/seed_ecdsa_verify tools/fuzz/seed_utf8
 
 # Fully qualified, so podman needn't ask which registry "gcc" means; FUZZ_IMAGE overrides
@@ -184,4 +193,24 @@ fi
 if [ "$harness" = "all" ] || [ "$harness" = "slhdsa" ]; then
     # Seeds are committed in tools/fuzz/seed_slhdsa/ (byte 0 modulo 3 = mode: p_, r_, s_)
     run_one slhdsa
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "mlkem" ]; then
+    # Seeds are committed in tools/fuzz/seed_mlkem/ (byte 0 bits 0..1 = mode, bits 2.. the set)
+    run_one mlkem
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "lms" ]; then
+    # Seeds are committed in tools/fuzz/seed_lms/ (byte 0 bit 0 = mode, bits 1.. the vector)
+    run_one lms
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "asn1" ]; then
+    # Seeds are committed in tools/fuzz/seed_asn1/ (the CMS fixtures' certificates and messages)
+    run_one asn1
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "x509" ]; then
+    # Seeds are committed in tools/fuzz/seed_x509/ (byte 0 modulo 3 = mode: p_, c_, l_)
+    run_one x509
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "cms" ]; then
+    # Seeds are committed in tools/fuzz/seed_cms/ (byte 0 bit 0 = mode p_ / r_, bits 1.. fix)
+    run_one cms
 fi

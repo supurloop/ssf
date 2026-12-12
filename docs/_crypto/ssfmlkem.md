@@ -111,6 +111,8 @@ a third off every operation; prefer it where ML-KEM runs often.
   `_semi_expanded_decaps_test` ([`wycheproof_mlkem.h`](../../unittest/_crypto/wycheproof_mlkem.h),
   [`cctv_mlkem.h`](../../unittest/_crypto/cctv_mlkem.h)).
 - Sweeps of the section 7 checks and a simulated entropy failure.
+- A libFuzzer harness ([`fuzz_mlkem`](../../unittest/tools/fuzz/README.md)): damaged ciphertexts
+  and keys decapsulated and checked against OpenSSL and the section 7 checks.
 - With OpenSSL linked: key generation, encapsulation and decapsulation against OpenSSL in both
   directions, 100 cases per set.
 - Only the enabled sets are tested. ML-KEM-512 is off by default, so the default unit-test build

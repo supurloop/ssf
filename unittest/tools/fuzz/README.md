@@ -12,7 +12,9 @@ server (see `fuzz_httpc` below), and an eighth checks the SNTP client's reply
 parser against an exact reference and drives the client with hostile replies
 (see `fuzz_sntpc` below), a ninth checks the MQTT codec against references written
 from the specification (see `fuzz_mqttpkt` below), and a tenth drives the MQTT
-client with a hostile broker (see `fuzz_mqttc` below). Any divergence
+client with a hostile broker (see `fuzz_mqttc` below). The post-quantum and PKI harnesses
+(`fuzz_mldsa`, `fuzz_slhdsa`, `fuzz_mlkem`, `fuzz_lms`, `fuzz_asn1`, `fuzz_x509`, `fuzz_cms`)
+start from valid keys, signatures and messages and let the fuzzer damage them. Any divergence
 (SSF accepts and OpenSSL rejects, or outputs differ on the same input) aborts
 immediately and writes the triggering input to disk for triage.
 
@@ -188,6 +190,52 @@ behavior either side hits on adversarial input also surfaces as an abort.
   verify on both sides. 3: 3-byte patch records change the expanded secret key;
   `SSFMLDSACheckSecretKey` must accept exactly when nothing outside K changed, a
   refused signature must be zero and an accepted key's signature must verify.
+- `fuzz_mlkem` — [`ssfmlkem`](../../../docs/_crypto/ssfmlkem.md) (ML-KEM, FIPS 203)
+  decapsulation and key checks against OpenSSL (3.5 or later) and against the
+  standard's checks written out in the harness. Per enabled set, SSF and OpenSSL
+  expand one fixed seed to the same key and OpenSSL encapsulates to it with a fixed
+  m. Byte 0 bits 0..1 pick the mode, the other bits the set. 0: 3-byte patch
+  records change the ciphertext; `SSFMLKEMDecaps`, `SSFMLKEMDecapsFromSeed` and
+  OpenSSL must return the same key, the encapsulated one exactly when nothing
+  changed. 1: the data, at any length, as the ciphertext; the set's length must
+  decapsulate as OpenSSL does, any other must be refused with a zero key. 2: patches
+  to the encapsulation key; `SSFMLKEMCheckEncapsKey`, `SSFMLKEMEncaps` and
+  OpenSSL's import must follow the 7.2 modulus check, and a refused Encaps leaves
+  zero outputs. 3: patches to the decapsulation key; `SSFMLKEMCheckDecapsKey` and
+  Decaps must accept exactly when ek and H(ek) are unchanged, an accepted key
+  decapsulates as OpenSSL does when OpenSSL imports it (OpenSSL also refuses an s
+  that no longer matches ek, which 7.3 does not ask for), and a change to z alone
+  keeps the genuine key.
+- `fuzz_lms` — [`ssflms`](../../../docs/_crypto/ssflms.md) (LMS / HSS verification,
+  RFC 8554 and RFC 9858) against its own contract. The RFC 8554 test cases (HSS, and
+  their levels as bare LMS trees) and the RFC 9858 vectors of the enabled families
+  are damaged; every byte of a key, signature and message is hashed, so a
+  verification must pass exactly when nothing changed, one-shot and through Begin /
+  Update / End (the message cut where byte 1 says) alike. Byte 0 bit 0: 4-byte
+  patch records, or the data at any length as the signature or the public key.
+- `fuzz_asn1` — the [`ssfasn1`](../../../docs/_codec/ssfasn1.md) DER decoder against
+  its own encoder. DER has one encoding per value, so the input is walked as TLVs
+  (into constructed ones) and every element's header must re-encode with
+  `SSFASN1EncTagLen` to the same bytes, every typed decoder must refuse it or give a
+  value its encoder turns back into exactly the element, and the cursors must stay
+  inside the input and agree across GetTLV, PeekTag, Skip and OpenConstructed.
+- `fuzz_x509` — the [`ssfx509`](../../../docs/_codec/ssfx509.md) parser and chain
+  verifier, starting from the CMS fixtures' ECDSA chain. Byte 0 modulo 3: 0 parses
+  the data; an accepted certificate must have every pointer inside it, and OpenSSL
+  must parse all of it to the same version, validity, public key and signature,
+  unless a field ssfx509 keeps raw is malformed (a Name value's string type,
+  character set or UTF-8, or a constructed value; signature algorithm parameters,
+  checked at verification; public key algorithm parameters other than an EC curve). 1: 4-byte patch records change the leaf, intermediate or
+  anchor; the chain must verify undamaged and never with a changed leaf or
+  intermediate. 2: the data as the leaf; it verifies only if it is the genuine one.
+- `fuzz_cms` — [`ssfcms`](../../../docs/_crypto/ssfcms.md) SignedData parsing and
+  verification, starting from four OpenSSL fixtures (ECDSA chain and RSA-PSS
+  detached, ECDSA attached with and without signed attributes). Some parts of a
+  SignedData are unsigned, so the oracle is what a verifier guarantees: a message
+  that verifies has the genuine signer, signed attributes and (attached) content,
+  and an undamaged one verifies; the stream agrees with `SSFCMSVerifyDigest` on a
+  single-signer detached message; every view lies inside the message. Byte 0 bit 0:
+  3-byte patch records, or the data at any length as the message.
 - `fuzz_slhdsa` — [`ssfslhdsa`](../../../docs/_crypto/ssfslhdsa.md) (SLH-DSA
   verification, FIPS 205) against OpenSSL (3.5 or later) and against its own
   contract. ssfslhdsa does not sign, so OpenSSL makes a key pair from a fixed seed
@@ -217,6 +265,8 @@ unittest/tools/fuzz/run.sh httpc 600             # HTTP client for 10 min
 unittest/tools/fuzz/run.sh sntpc 600             # SNTP client for 10 min
 unittest/tools/fuzz/run.sh mqttpkt 300           # MQTT codec for 5 min
 unittest/tools/fuzz/run.sh mqttc 600             # MQTT client for 10 min
+unittest/tools/fuzz/run.sh mlkem 600             # ML-KEM for 10 min (OpenSSL 3.5+)
+unittest/tools/fuzz/run.sh x509 600              # X.509 parser and chains for 10 min
 ```
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
@@ -317,7 +367,12 @@ tested.
 `unittest/tools/fuzz/seed_mqttc/`, `unittest/tools/fuzz/seed_mldsa/` (committed; `p_` patches, `r_` raw,
 `s_` signing, `k_` secret key) and `unittest/tools/fuzz/seed_slhdsa/` (committed; per set
 `p_` patches, `r_` raw, `s_` stream: chunked, `s_r_` R changed and `s_pk_` key
-changed at End) hold seed inputs the fuzzer mutates from. The mqttpkt
+changed at End), `unittest/tools/fuzz/seed_mlkem/` (`m0`..`m3` per mode, `s0` / `s1` per set),
+`unittest/tools/fuzz/seed_lms/` (no patches, per vector), `unittest/tools/fuzz/seed_asn1/` (the
+CMS fixtures' certificates and messages, and a row of primitives), `unittest/tools/fuzz/seed_x509/`
+(`p_` the fixture certificates to parse, `c_` no chain patch, `l_` an empty leaf) and
+`unittest/tools/fuzz/seed_cms/` (`p_` no patch and `r_` the raw message, per fixture) hold seed
+inputs the fuzzer mutates from. The mqttpkt
 seeds (committed) are named by mode: `f_` streams (a session's packets, UTF-8
 topics, a 2-byte length, a non-minimal length, malformed and partial headers),
 `s_` topics and filters, `c_` CONNECT and `u_` SUBSCRIBE argument sets. The mqttc
@@ -440,3 +495,16 @@ it through a seam). The unmodified code replays every seed clean. A clean 600 s 
 inputs, 17 exec/s (each input is two or three verifications on each side, under ASan), 201 new
 units, 0 aborts (peak RSS 367 MB). Not yet run through `run.sh` (the container image must carry
 OpenSSL 3.5 or later).
+
+`fuzz_mlkem`, `fuzz_lms`, `fuzz_asn1`, `fuzz_x509` and `fuzz_cms` (2026-12-11; x86-64 Linux,
+clang 23 native, OpenSSL 4.0.3; `wip/crypto_audit.txt` KEM-01, CMS-08). One deliberate break
+per harness aborts on its intended check: an ML-KEM decapsulation that never selects the
+rejection key, an LMS root compare that always passes, a DER long-form length that need not be
+minimal, a chain that skips the certificate signature check, and a CMS verify that skips the
+message-digest compare. The unmodified code then ran clean natively: mlkem 180 s (128,739
+inputs), lms 120 s (7,661; each input is two HSS verifications under ASan), asn1 120 s
+(2,278,576), x509 600 s (269,375) and cms 240 s (123,534), 0 aborts. Building the harnesses
+found two oracle errors, both fixed in the harnesses: OpenSSL refuses an ML-KEM decapsulation
+key whose s no longer matches ek, which FIPS 203 7.3 does not ask for; and OpenSSL decodes
+every ANY field of a certificate where ssfx509 keeps some raw (Name values, signature and
+public key algorithm parameters). Not yet run through `run.sh`.

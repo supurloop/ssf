@@ -753,6 +753,9 @@ static uint64_t _SSFSLHDSAToInt(const uint8_t *x, uint8_t len)
     uint64_t v = 0;
     uint8_t i;
 
+    SSF_REQUIRE(x != NULL);
+    SSF_REQUIRE(len <= 8u);
+
     for (i = 0; i < len; i++) v = (v << 8) | x[i];
     return v;
 }
@@ -951,6 +954,8 @@ size_t SSFSLHDSAGetPKSize(SSFSLHDSAParam_t p)
 {
     uint8_t shake;
 
+    SSF_REQUIRE((p > SSF_SLHDSA_PARAM_MIN) && (p < SSF_SLHDSA_PARAM_MAX));
+
     return 2u * (size_t)_SSFSLHDSAGetParams(p, &shake)->n;
 }
 
@@ -960,6 +965,8 @@ size_t SSFSLHDSAGetPKSize(SSFSLHDSAParam_t p)
 size_t SSFSLHDSAGetSigSize(SSFSLHDSAParam_t p)
 {
     uint8_t shake;
+
+    SSF_REQUIRE((p > SSF_SLHDSA_PARAM_MIN) && (p < SSF_SLHDSA_PARAM_MAX));
 
     return _SSFSLHDSAGetParams(p, &shake)->sigSize;
 }
@@ -1050,6 +1057,11 @@ void _SSFSLHDSAUTF(SSFSLHDSAParam_t p, const uint8_t *pkSeed,
     SSFSLHDSAHash_t hc;
     SSFSLHDSASet_t st;
 
+    SSF_REQUIRE(pkSeed != NULL);
+    SSF_REQUIRE(adrs != NULL);
+    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(hashOut != NULL);
+
     _SSFSLHDSASetInit(&st, p, pkSeed);
     _SSFSLHDSAHashInit(&hc, &st);
     _SSFSLHDSAF(&hc, adrs, in, hashOut);
@@ -1062,6 +1074,12 @@ void _SSFSLHDSAUTH(SSFSLHDSAParam_t p, const uint8_t *pkSeed,
 {
     SSFSLHDSAHash_t hc;
     SSFSLHDSASet_t st;
+
+    SSF_REQUIRE(pkSeed != NULL);
+    SSF_REQUIRE(adrs != NULL);
+    SSF_REQUIRE(left != NULL);
+    SSF_REQUIRE(right != NULL);
+    SSF_REQUIRE(hashOut != NULL);
 
     _SSFSLHDSASetInit(&st, p, pkSeed);
     _SSFSLHDSAHashInit(&hc, &st);
@@ -1095,6 +1113,12 @@ void _SSFSLHDSAUTT(SSFSLHDSAParam_t p, const uint8_t *pkSeed,
     SSFSLHDSAHash_t hc;
     SSFSLHDSASet_t st;
     SSFSLHDSAHashState_t th;
+
+    SSF_REQUIRE(pkSeed != NULL);
+    SSF_REQUIRE(adrs != NULL);
+    SSF_REQUIRE((in != NULL) || (inLen == 0u));
+    SSF_REQUIRE(piece >= 1u);
+    SSF_REQUIRE(hashOut != NULL);
 
     _SSFSLHDSASetInit(&st, p, pkSeed);
     _SSFSLHDSAHashInit(&hc, &st);
@@ -1150,6 +1174,12 @@ void _SSFSLHDSAUTWotsPkFromSig(SSFSLHDSAParam_t p, const uint8_t *pkSeed,
     SSFSLHDSASet_t st;
     uint8_t a[SSF_SLHDSA_ADRS_SIZE];
 
+    SSF_REQUIRE(pkSeed != NULL);
+    SSF_REQUIRE(adrs != NULL);
+    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(msg != NULL);
+    SSF_REQUIRE(pkOut != NULL);
+
     _SSFSLHDSASetInit(&st, p, pkSeed);
     _SSFSLHDSAHashInit(&hc, &st);
     memcpy(a, adrs, sizeof(a));
@@ -1165,6 +1195,10 @@ bool _SSFSLHDSAUTVerifyInternal(SSFSLHDSAParam_t p, const uint8_t *pk, size_t pk
     SSFSLHDSAContext_t context;
     SSFSLHDSASet_t st;
     bool valid;
+
+    SSF_REQUIRE(pk != NULL);
+    SSF_REQUIRE((mPrimeOpt != NULL) || (mPrimeLen == 0u));
+    SSF_REQUIRE(sig != NULL);
 
     memset(&context, 0, sizeof(context));
     if (!_SSFSLHDSABegin(&context, p, pk, pkLen, 0u, sig, sigLen)) return false;

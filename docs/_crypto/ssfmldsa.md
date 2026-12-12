@@ -91,6 +91,12 @@ deterministic signing, and verification of pure ML-DSA with a context string, in
 - `SSF_REQUIRE` traps `NULL` pointers, an unknown or disabled set, an output buffer too small,
   and a context not begun or begun for the other role. Wrong key or signature lengths and a
   context string over 255 bytes return `false` instead.
+- **No DBC in per-coefficient and per-polynomial helpers:** `_SSFMLDSAMontReduce`,
+  `_SSFMLDSAMontMul`, `_SSFMLDSAReduce32`, `_SSFMLDSASignMask`, `_SSFMLDSAFreeze`,
+  `_SSFMLDSACentre`, `_SSFMLDSAPower2Round`, `_SSFMLDSADecompose`, `_SSFMLDSAHighBits`,
+  `_SSFMLDSALowBits`, `_SSFMLDSAMakeHint`, `_SSFMLDSAUseHint`, `_SSFMLDSANTT`, `_SSFMLDSAInvNTT`,
+  `_SSFMLDSAPack`, `_SSFMLDSAUnpack` and `_SSFMLDSANormExceeds` run once per coefficient or
+  polynomial for callers that have already checked their parameters.
 - Portability: 32-bit coefficients, no division and no library calls on Cortex-M0+ / M4.
   Two's complement and an arithmetic right shift of negative values are required and checked
   at compile time.

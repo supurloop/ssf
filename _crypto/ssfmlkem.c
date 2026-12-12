@@ -402,6 +402,10 @@ static void _SSFMLKEMSampleNTT(_SSFMLKEMWork_t *w, uint16_t aOut[SSF_MLKEM_N], c
     uint8_t idx[2];
     uint32_t n = 0;
 
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(rho != NULL);
+
     idx[0] = j;
     idx[1] = i;
     SSFSHAKE128Begin(&w->hash);
@@ -447,6 +451,11 @@ static void _SSFMLKEMSampleCBD(_SSFMLKEMWork_t *w, uint16_t fOut[SSF_MLKEM_N], c
     uint32_t j;
     uint32_t bit = 0;
 
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(fOut != NULL);
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE((eta == 2u) || (eta == 3u));
+
     SSFSHAKE256Begin(&w->hash);
     SSFSHAKEAbsorb(&w->hash, s, SSF_MLKEM_SYM_BYTES);
     SSFSHAKEAbsorb(&w->hash, &n, 1u);
@@ -475,6 +484,11 @@ static void _SSFMLKEMSampleCBD(_SSFMLKEMWork_t *w, uint16_t fOut[SSF_MLKEM_N], c
 static void _SSFMLKEMG(_SSFMLKEMWork_t *w, uint8_t hashOut[2u * SSF_MLKEM_SYM_BYTES],
                        const uint8_t *a, size_t aLen, const uint8_t *b, size_t bLen)
 {
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(hashOut != NULL);
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(b != NULL);
+
     SSFSHA3_512Begin(&w->hash);
     SSFSHA3_512Update(&w->hash, a, aLen);
     SSFSHA3_512Update(&w->hash, b, bLen);
@@ -487,6 +501,10 @@ static void _SSFMLKEMG(_SSFMLKEMWork_t *w, uint8_t hashOut[2u * SSF_MLKEM_SYM_BY
 static void _SSFMLKEMH(_SSFMLKEMWork_t *w, uint8_t hashOut[SSF_MLKEM_SYM_BYTES],
                        const uint8_t *msg, size_t msgLen)
 {
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(hashOut != NULL);
+    SSF_REQUIRE(msg != NULL);
+
     SSFSHA3_256Begin(&w->hash);
     SSFSHA3_256Update(&w->hash, msg, msgLen);
     SSFSHA3_256End(&w->hash, hashOut, SSF_MLKEM_SYM_BYTES);
@@ -498,6 +516,11 @@ static void _SSFMLKEMH(_SSFMLKEMWork_t *w, uint8_t hashOut[SSF_MLKEM_SYM_BYTES],
 static void _SSFMLKEMJ(_SSFMLKEMWork_t *w, uint8_t hashOut[SSF_MLKEM_SYM_BYTES], const uint8_t *z,
                        const uint8_t *c, size_t cLen)
 {
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(hashOut != NULL);
+    SSF_REQUIRE(z != NULL);
+    SSF_REQUIRE(c != NULL);
+
     SSFSHAKE256Begin(&w->hash);
     SSFSHAKEAbsorb(&w->hash, z, SSF_MLKEM_SYM_BYTES);
     SSFSHAKEAbsorb(&w->hash, c, cLen);
@@ -512,6 +535,10 @@ static void _SSFMLKEMEmit(_SSFMLKEMWork_t *w, const uint8_t *row, uint8_t *cOutO
                           const uint8_t *cmpOpt, size_t off, size_t len)
 {
     size_t i;
+
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(row != NULL);
+    SSF_REQUIRE((cOutOpt == NULL) != (cmpOpt == NULL));
 
     /* Is the row to be compared rather than written? */
     if (cmpOpt != NULL)
@@ -533,13 +560,25 @@ static void _SSFMLKEMKPKEKeyGen(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm
                                 const uint8_t *d, uint8_t *ekOutOpt, uint8_t *dkPKEOutOpt,
                                 SSFSHA3Context_t *hekInOutOpt)
 {
-    uint8_t k = prm->k;
-    const uint8_t *rho = w->g;
-    const uint8_t *sigma = &w->g[SSF_MLKEM_SYM_BYTES];
-    uint16_t *acc = w->poly[k];
-    uint16_t *tmp = w->poly[k + 1u];
+    uint8_t k;
+    const uint8_t *rho;
+    const uint8_t *sigma;
+    uint16_t *acc;
+    uint16_t *tmp;
     uint8_t i;
     uint8_t j;
+
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE((prm->k >= 2u) && (prm->k <= SSF_MLKEM_KMAX));
+    SSF_REQUIRE(d != NULL);
+    SSF_REQUIRE((ekOutOpt != NULL) || (hekInOutOpt != NULL));
+
+    k = prm->k;
+    rho = w->g;
+    sigma = &w->g[SSF_MLKEM_SYM_BYTES];
+    acc = w->poly[k];
+    tmp = w->poly[k + 1u];
 
     /* (rho, sigma) = G(d || k) */
     _SSFMLKEMG(w, w->g, d, SSF_MLKEM_SYM_BYTES, &k, 1u);
@@ -602,8 +641,17 @@ static void _SSFMLKEMEncryptV(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm, 
                               uint16_t *tmp, const uint8_t *m, const uint8_t *r, uint8_t *cOutOpt,
                               const uint8_t *cmpOpt)
 {
-    size_t off = (32u * (size_t)prm->du) * prm->k;
+    size_t off;
 
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE(acc != NULL);
+    SSF_REQUIRE(tmp != NULL);
+    SSF_REQUIRE(m != NULL);
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE((cOutOpt == NULL) != (cmpOpt == NULL));
+
+    off = (32u * (size_t)prm->du) * prm->k;
     _SSFMLKEMInvNTT(acc);
     _SSFMLKEMSampleCBD(w, tmp, r, (uint8_t)(2u * prm->k), prm->eta2);
     _SSFMLKEMPolyAdd(acc, tmp);
@@ -623,6 +671,14 @@ static void _SSFMLKEMEncryptURowAcc(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t 
 {
     uint8_t j;
 
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE((prm->k >= 2u) && (prm->k <= SSF_MLKEM_KMAX));
+    SSF_REQUIRE(acc != NULL);
+    SSF_REQUIRE(tmp != NULL);
+    SSF_REQUIRE(rho != NULL);
+    SSF_REQUIRE(i < prm->k);
+
     memset(acc, 0, SSF_MLKEM_N * sizeof(uint16_t));
     for (j = 0; j < prm->k; j++)
     {
@@ -638,8 +694,17 @@ static void _SSFMLKEMEncryptURowEnd(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t 
                                     uint16_t *acc, uint16_t *tmp, const uint8_t *r, uint8_t i,
                                     uint8_t *cOutOpt, const uint8_t *cmpOpt)
 {
-    size_t rowLen = 32u * (size_t)prm->du;
+    size_t rowLen;
 
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE(acc != NULL);
+    SSF_REQUIRE(tmp != NULL);
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(i < prm->k);
+    SSF_REQUIRE((cOutOpt == NULL) != (cmpOpt == NULL));
+
+    rowLen = 32u * (size_t)prm->du;
     _SSFMLKEMInvNTT(acc);
     _SSFMLKEMSampleCBD(w, tmp, r, (uint8_t)(prm->k + i), prm->eta2);
     _SSFMLKEMPolyAdd(acc, tmp);
@@ -655,6 +720,11 @@ static void _SSFMLKEMEncryptY(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm, 
 {
     uint8_t j;
 
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE((prm->k >= 2u) && (prm->k <= SSF_MLKEM_KMAX));
+    SSF_REQUIRE(r != NULL);
+
     for (j = 0; j < prm->k; j++)
     {
         _SSFMLKEMSampleCBD(w, w->poly[j], r, j, prm->eta1);
@@ -669,11 +739,24 @@ static void _SSFMLKEMKPKEEncrypt(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *pr
                                  const uint8_t *ek, const uint8_t *m, const uint8_t *r,
                                  uint8_t *cOutOpt, const uint8_t *cmpOpt)
 {
-    uint8_t k = prm->k;
-    const uint8_t *rho = &ek[SSF_MLKEM_POLY_BYTES * k];
-    uint16_t *acc = w->poly[k];
-    uint16_t *tmp = w->poly[k + 1u];
+    uint8_t k;
+    const uint8_t *rho;
+    uint16_t *acc;
+    uint16_t *tmp;
     uint8_t i;
+
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE((prm->k >= 2u) && (prm->k <= SSF_MLKEM_KMAX));
+    SSF_REQUIRE(ek != NULL);
+    SSF_REQUIRE(m != NULL);
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE((cOutOpt == NULL) != (cmpOpt == NULL));
+
+    k = prm->k;
+    rho = &ek[SSF_MLKEM_POLY_BYTES * k];
+    acc = w->poly[k];
+    tmp = w->poly[k + 1u];
 
     _SSFMLKEMEncryptY(w, prm, r);
     for (i = 0; i < k; i++)
@@ -698,12 +781,23 @@ static void _SSFMLKEMKPKEEncrypt(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *pr
 static void _SSFMLKEMKPKEDecrypt(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm,
                                  const uint8_t *dkPKE, const uint8_t *c, uint8_t *mOut)
 {
-    uint8_t k = prm->k;
-    size_t rowLen = 32u * (size_t)prm->du;
-    uint16_t *acc = w->poly[k];
-    uint16_t *tmp = w->poly[k + 1u];
+    uint8_t k;
+    size_t rowLen;
+    uint16_t *acc;
+    uint16_t *tmp;
     uint8_t i;
     uint32_t n;
+
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE((prm->k >= 2u) && (prm->k <= SSF_MLKEM_KMAX));
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(mOut != NULL);
+
+    k = prm->k;
+    rowLen = 32u * (size_t)prm->du;
+    acc = w->poly[k];
+    tmp = w->poly[k + 1u];
 
     /* Is s-hat to be decoded from dkPKE? */
     if (dkPKE != NULL)
@@ -741,9 +835,18 @@ static void _SSFMLKEMKeyGenInternal(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t 
                                     const uint8_t *d, const uint8_t *z, uint8_t *ekOut,
                                     uint8_t *dkOut)
 {
-    size_t ekLen = (SSF_MLKEM_POLY_BYTES * (size_t)prm->k) + SSF_MLKEM_SYM_BYTES;
-    uint8_t *p = &dkOut[SSF_MLKEM_POLY_BYTES * (size_t)prm->k];
+    size_t ekLen;
+    uint8_t *p;
 
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE(d != NULL);
+    SSF_REQUIRE(z != NULL);
+    SSF_REQUIRE(ekOut != NULL);
+    SSF_REQUIRE(dkOut != NULL);
+
+    ekLen = (SSF_MLKEM_POLY_BYTES * (size_t)prm->k) + SSF_MLKEM_SYM_BYTES;
+    p = &dkOut[SSF_MLKEM_POLY_BYTES * (size_t)prm->k];
     _SSFMLKEMKPKEKeyGen(w, prm, d, ekOut, dkOut, NULL);
     memcpy(p, ekOut, ekLen);
     _SSFMLKEMH(w, &p[ekLen], ekOut, ekLen);
@@ -757,8 +860,16 @@ static void _SSFMLKEMEncapsInternal(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t 
                                     const uint8_t *ek, const uint8_t *m, uint8_t *keyOut,
                                     uint8_t *cOut)
 {
-    size_t ekLen = (SSF_MLKEM_POLY_BYTES * (size_t)prm->k) + SSF_MLKEM_SYM_BYTES;
+    size_t ekLen;
 
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE(ek != NULL);
+    SSF_REQUIRE(m != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+    SSF_REQUIRE(cOut != NULL);
+
+    ekLen = (SSF_MLKEM_POLY_BYTES * (size_t)prm->k) + SSF_MLKEM_SYM_BYTES;
     _SSFMLKEMH(w, w->h, ek, ekLen);
     _SSFMLKEMG(w, w->g, m, SSF_MLKEM_SYM_BYTES, w->h, sizeof(w->h));
     _SSFMLKEMKPKEEncrypt(w, prm, ek, m, &w->g[SSF_MLKEM_SYM_BYTES], cOut, NULL);
@@ -772,8 +883,12 @@ static void _SSFMLKEMSelectKey(_SSFMLKEMWork_t *w, uint8_t *keyOut)
 {
     uint32_t mask;
     size_t i;
-    uint32_t neg = 0u - w->diff;
+    uint32_t neg;
 
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+
+    neg = 0u - w->diff;
     /* All ones when c differs from the re-encryption; the barrier keeps the OR from folding */
     SSF_CT_VALUE_BARRIER(neg);
     mask = _SSFMLKEMSignMask(w->diff | neg);
@@ -789,11 +904,23 @@ static void _SSFMLKEMSelectKey(_SSFMLKEMWork_t *w, uint8_t *keyOut)
 static void _SSFMLKEMDecapsInternal(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm,
                                     const uint8_t *dk, const uint8_t *c, uint8_t *keyOut)
 {
-    size_t pkeLen = SSF_MLKEM_POLY_BYTES * (size_t)prm->k;
-    const uint8_t *ek = &dk[pkeLen];
-    const uint8_t *h = &ek[pkeLen + SSF_MLKEM_SYM_BYTES];
-    const uint8_t *z = &h[SSF_MLKEM_SYM_BYTES];
-    size_t cLen = 32u * (((size_t)prm->du * prm->k) + prm->dv);
+    size_t pkeLen;
+    const uint8_t *ek;
+    const uint8_t *h;
+    const uint8_t *z;
+    size_t cLen;
+
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE(dk != NULL);
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+
+    pkeLen = SSF_MLKEM_POLY_BYTES * (size_t)prm->k;
+    ek = &dk[pkeLen];
+    h = &ek[pkeLen + SSF_MLKEM_SYM_BYTES];
+    z = &h[SSF_MLKEM_SYM_BYTES];
+    cLen = 32u * (((size_t)prm->du * prm->k) + prm->dv);
 
     _SSFMLKEMKPKEDecrypt(w, prm, dk, c, w->m);
     _SSFMLKEMG(w, w->g, w->m, sizeof(w->m), h, SSF_MLKEM_SYM_BYTES);
@@ -820,15 +947,31 @@ typedef struct
 static void _SSFMLKEMDecapsFromSeedInternal(_SSFMLKEMSeedWork_t *sw, const _SSFMLKEMParams_t *prm,
                                             const uint8_t *seed, const uint8_t *c, uint8_t *keyOut)
 {
-    _SSFMLKEMWork_t *w = &sw->w;
-    uint8_t k = prm->k;
-    const uint8_t *rho = sw->rs;
-    const uint8_t *sigma = &sw->rs[SSF_MLKEM_SYM_BYTES];
-    const uint8_t *r = &w->g[SSF_MLKEM_SYM_BYTES];
-    uint16_t *acc = w->poly[k];
-    uint16_t *tmp = w->poly[k + 1u];
-    size_t cLen = 32u * (((size_t)prm->du * k) + prm->dv);
+    _SSFMLKEMWork_t *w;
+    uint8_t k;
+    const uint8_t *rho;
+    const uint8_t *sigma;
+    const uint8_t *r;
+    uint16_t *acc;
+    uint16_t *tmp;
+    size_t cLen;
     uint8_t i;
+
+    SSF_REQUIRE(sw != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE((prm->k >= 2u) && (prm->k <= SSF_MLKEM_KMAX));
+    SSF_REQUIRE(seed != NULL);
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+
+    w = &sw->w;
+    k = prm->k;
+    rho = sw->rs;
+    sigma = &sw->rs[SSF_MLKEM_SYM_BYTES];
+    r = &w->g[SSF_MLKEM_SYM_BYTES];
+    acc = w->poly[k];
+    tmp = w->poly[k + 1u];
+    cLen = 32u * (((size_t)prm->du * k) + prm->dv);
 
     /* Pass 1: s-hat into poly[0..k-1], H(ek) into w->h, (rho, sigma) kept */
     SSFSHA3_256Begin(&sw->hek);
@@ -870,6 +1013,9 @@ static bool _SSFMLKEMEkReduced(const _SSFMLKEMParams_t *prm, const uint8_t *ek)
 {
     size_t i;
 
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE(ek != NULL);
+
     for (i = 0; i < (SSF_MLKEM_POLY_BYTES * (size_t)prm->k); i += 3u)
     {
         uint16_t a = (uint16_t)(ek[i] | ((ek[i + 1u] & 0x0Fu) << 8));
@@ -891,10 +1037,16 @@ static bool _SSFMLKEMEkReduced(const _SSFMLKEMParams_t *prm, const uint8_t *ek)
 static bool _SSFMLKEMDkHashOk(SSFSHA3Context_t *ctx, const _SSFMLKEMParams_t *prm,
                               const uint8_t *dk)
 {
-    size_t pkeLen = SSF_MLKEM_POLY_BYTES * (size_t)prm->k;
-    size_t ekLen = pkeLen + SSF_MLKEM_SYM_BYTES;
+    size_t pkeLen;
+    size_t ekLen;
     uint8_t h[SSF_MLKEM_SYM_BYTES];
 
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(prm != NULL);
+    SSF_REQUIRE(dk != NULL);
+
+    pkeLen = SSF_MLKEM_POLY_BYTES * (size_t)prm->k;
+    ekLen = pkeLen + SSF_MLKEM_SYM_BYTES;
     SSFSHA3_256Begin(ctx);
     SSFSHA3_256Update(ctx, &dk[pkeLen], ekLen);
     SSFSHA3_256End(ctx, h, sizeof(h));
@@ -1120,20 +1272,40 @@ uint16_t _SSFMLKEMUTAdd(uint16_t a, uint16_t b) { return _SSFMLKEMAdd(a, b); }
 uint16_t _SSFMLKEMUTSub(uint16_t a, uint16_t b) { return _SSFMLKEMSub(a, b); }
 uint16_t _SSFMLKEMUTMul(uint16_t a, uint16_t b) { return _SSFMLKEMMul(a, b); }
 const uint16_t *_SSFMLKEMUTGetZetas(void) { return _SSFMLKEMZeta; }
-void _SSFMLKEMUTNTT(uint16_t fInOut[SSF_MLKEM_N]) { _SSFMLKEMNTT(fInOut); }
-void _SSFMLKEMUTInvNTT(uint16_t fInOut[SSF_MLKEM_N]) { _SSFMLKEMInvNTT(fInOut); }
+void _SSFMLKEMUTNTT(uint16_t fInOut[SSF_MLKEM_N])
+{
+    SSF_REQUIRE(fInOut != NULL);
+
+    _SSFMLKEMNTT(fInOut);
+}
+void _SSFMLKEMUTInvNTT(uint16_t fInOut[SSF_MLKEM_N])
+{
+    SSF_REQUIRE(fInOut != NULL);
+
+    _SSFMLKEMInvNTT(fInOut);
+}
 void _SSFMLKEMUTMultiplyNTTs(uint16_t hOut[SSF_MLKEM_N], const uint16_t f[SSF_MLKEM_N],
                              const uint16_t g[SSF_MLKEM_N])
 {
+    SSF_REQUIRE(hOut != NULL);
+    SSF_REQUIRE(f != NULL);
+    SSF_REQUIRE(g != NULL);
+
     memset(hOut, 0, SSF_MLKEM_N * sizeof(uint16_t));
     _SSFMLKEMMultiplyNTTsAcc(hOut, f, g);
 }
 void _SSFMLKEMUTByteEncode(uint8_t *bytesOut, const uint16_t f[SSF_MLKEM_N], uint8_t d)
 {
+    SSF_REQUIRE(bytesOut != NULL);
+    SSF_REQUIRE(f != NULL);
+
     _SSFMLKEMByteEncode(bytesOut, f, d);
 }
 void _SSFMLKEMUTByteDecode(uint16_t fOut[SSF_MLKEM_N], const uint8_t *b, uint8_t d)
 {
+    SSF_REQUIRE(fOut != NULL);
+    SSF_REQUIRE(b != NULL);
+
     _SSFMLKEMByteDecode(fOut, b, d);
 }
 uint16_t _SSFMLKEMUTCompress(uint16_t x, uint8_t d) { return _SSFMLKEMCompress(x, d); }
@@ -1142,6 +1314,9 @@ void _SSFMLKEMUTSampleNTT(uint16_t aOut[SSF_MLKEM_N], const uint8_t rho[32], uin
 {
     _SSFMLKEMWork_t w;
 
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(rho != NULL);
+
     _SSFMLKEMSampleNTT(&w, aOut, rho, j, i);
     SSFCryptSecureZero(&w, sizeof(w));
 }
@@ -1149,7 +1324,10 @@ void _SSFMLKEMUTSampleCBD(uint16_t fOut[SSF_MLKEM_N], const uint8_t s[32], uint8
 {
     _SSFMLKEMWork_t w;
 
+    SSF_REQUIRE(fOut != NULL);
+    SSF_REQUIRE(s != NULL);
     SSF_REQUIRE((eta == 2u) || (eta == 3u));
+
     _SSFMLKEMSampleCBD(&w, fOut, s, n, eta);
     SSFCryptSecureZero(&w, sizeof(w));
 }
@@ -1158,6 +1336,11 @@ void _SSFMLKEMUTKeyGenInternal(SSFMLKEMParam_t p, const uint8_t d[32], const uin
 {
     const _SSFMLKEMParams_t *prm = _SSFMLKEMGetParams(p);
     _SSFMLKEMWork_t w;
+
+    SSF_REQUIRE(d != NULL);
+    SSF_REQUIRE(z != NULL);
+    SSF_REQUIRE(ekOut != NULL);
+    SSF_REQUIRE(dkOut != NULL);
 
     _SSFMLKEMKeyGenInternal(&w, prm, d, z, ekOut, dkOut);
     SSFCryptSecureZero(&w, sizeof(w));
@@ -1169,6 +1352,11 @@ void _SSFMLKEMUTEncapsInternal(SSFMLKEMParam_t p, const uint8_t *ek, const uint8
     const _SSFMLKEMParams_t *prm = _SSFMLKEMGetParams(p);
     _SSFMLKEMWork_t w;
 
+    SSF_REQUIRE(ek != NULL);
+    SSF_REQUIRE(m != NULL);
+    SSF_REQUIRE(kOut != NULL);
+    SSF_REQUIRE(cOut != NULL);
+
     _SSFMLKEMEncapsInternal(&w, prm, ek, m, kOut, cOut);
     SSFCryptSecureZero(&w, sizeof(w));
     _SSF_MLKEM_SCRUB_HOOK(w);
@@ -1178,6 +1366,10 @@ void _SSFMLKEMUTDecapsInternal(SSFMLKEMParam_t p, const uint8_t *dk, const uint8
 {
     const _SSFMLKEMParams_t *prm = _SSFMLKEMGetParams(p);
     _SSFMLKEMWork_t w;
+
+    SSF_REQUIRE(dk != NULL);
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(kOut != NULL);
 
     _SSFMLKEMDecapsInternal(&w, prm, dk, c, kOut);
     SSFCryptSecureZero(&w, sizeof(w));

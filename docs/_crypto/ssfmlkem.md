@@ -62,6 +62,12 @@ section 7 input checks. The receiver publishes an encapsulation key `ek`; the se
 - Each function wipes its stack workspace before returning. The stack needed is set by the
   largest *enabled* set, so enable only the sets you need ([Resources](#resources)).
 - Reentrant: no static state.
+- **No DBC in per-coefficient and per-polynomial helpers:** `_SSFMLKEMSignMask`, `_SSFMLKEMDivQ`,
+  `_SSFMLKEMReduce`, `_SSFMLKEMAdd`, `_SSFMLKEMSub`, `_SSFMLKEMMul`, `_SSFMLKEMCompress`,
+  `_SSFMLKEMDecompress`, `_SSFMLKEMBaseCaseMultiplyAcc`, `_SSFMLKEMNTT`, `_SSFMLKEMInvNTT`,
+  `_SSFMLKEMMultiplyNTTsAcc`, `_SSFMLKEMPolyAdd`, `_SSFMLKEMPolyCompress`,
+  `_SSFMLKEMPolyDecompress`, `_SSFMLKEMByteEncode` and `_SSFMLKEMByteDecode` run once per
+  coefficient or polynomial for callers that have already checked their parameters.
 - Patents: NIST's 2022 license agreements cover FIPS 203 as standardized ([summary](https://csrc.nist.gov/csrc/media/Projects/post-quantum-cryptography/documents/selected-algos-2022/nist-pqc-license-summary-and-excerpts.pdf)),
   so this module implements it exactly, with no pre-standard Kyber variants. Not legal advice;
   not a FIPS (CMVP) validation.

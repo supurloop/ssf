@@ -48,6 +48,12 @@ context string (Algorithm 24); no key generation or signing.
   rest of the signature is read only at `End`.
 - Verification is not constant-time; its inputs are public. Every return path wipes the
   module's buffers, hash states and context (FIPS 205 section 3.1).
+- **No DBC in per-hash and per-word helpers:** `_SSFSLHDSAGet32`, `_SSFSLHDSAPut32`,
+  `_SSFSLHDSAAdrsSet32`, `_SSFSLHDSAAdrsSetTree`, `_SSFSLHDSAAdrsSetType`, `_SSFSLHDSAAdrsC`,
+  `_SSFSLHDSABase2b`, `_SSFSLHDSAWotsCsum`, `_SSFSLHDSAWotsDigit`, `_SSFSLHDSAThBegin`,
+  `_SSFSLHDSAThUpdate`, `_SSFSLHDSAThEnd`, `_SSFSLHDSAF`, `_SSFSLHDSAH`, `_SSFSLHDSATBegin` and
+  `_SSFSLHDSAChain` run once per tweakable-hash call, chain, digit or ADRS word for callers that
+  have already checked their parameters.
 - Not provided: HashSLH-DSA (pre-hash, section 10.2) and the SP 800-230 "-24" sets. The module
   implements FIPS 205 exactly, with no SPHINCS+ round-3 variants. Not legal advice; not a FIPS
   (CMVP) validation.

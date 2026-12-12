@@ -287,6 +287,8 @@
     <ClCompile Include="_storage\ssffs_ut.c" />
     <ClCompile Include="..\_storage\ssffssim.c" />
     <ClCompile Include="_storage\ssffssim_ut.c" />
+    <ClCompile Include="..\_storage\ssfnandsim.c" />
+    <ClCompile Include="_storage\ssfnandsim_ut.c" />
     <ClCompile Include="..\_storage\ssffsr.c" />
     <ClCompile Include="_storage\ssffsr_ut.c" />
     <ClCompile Include="..\_struct\ssfbfifo.c" />
@@ -459,6 +461,7 @@
     <ClInclude Include="..\_opt\ssfbn_opt.h" />
     <ClInclude Include="..\_opt\ssfcfg_opt.h" />
     <ClInclude Include="..\_opt\ssffs_opt.h" />
+    <ClInclude Include="..\_opt\ssfnand_opt.h" />
     <ClInclude Include="..\_opt\ssffsr_opt.h" />
     <ClInclude Include="..\_opt\ssfcli_opt.h" />
     <ClInclude Include="..\_opt\ssfcms_opt.h" />
@@ -504,6 +507,8 @@
     <ClInclude Include="..\_storage\ssfcfg.h" />
     <ClInclude Include="..\_storage\ssffs.h" />
     <ClInclude Include="..\_storage\ssffssim.h" />
+    <ClInclude Include="..\_storage\ssfnand.h" />
+    <ClInclude Include="..\_storage\ssfnandsim.h" />
     <ClInclude Include="..\_storage\ssffsr.h" />
     <ClInclude Include="..\_struct\ssfbfifo.h" />
     <ClInclude Include="..\_struct\ssfheap.h" />

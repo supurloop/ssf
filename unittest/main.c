@@ -100,6 +100,7 @@
 #include "ssfcfg.h"
 #include "ssffs.h"
 #include "ssffssim.h"
+#include "ssfnandsim.h"
 #include "ssffsr.h"
 #include "ssfprng.h"
 #include "ssfini.h"
@@ -357,6 +358,9 @@ SSFUnitTest_t unitTests[] =
 #if SSF_CONFIG_FSR_UNIT_TEST == 1
     { "ssffsr", "NOR Flash Record Log", SSFFSRUnitTest },
 #endif /* SSF_CONFIG_FSR_UNIT_TEST */
+#if SSF_CONFIG_NANDSIM_UNIT_TEST == 1
+    { "ssfnandsim", "SLC NAND Flash Simulator", SSFNANDSimUnitTest },
+#endif /* SSF_CONFIG_NANDSIM_UNIT_TEST */
 
     /* _struct */
 #if SSF_CONFIG_BFIFO_UNIT_TEST == 1

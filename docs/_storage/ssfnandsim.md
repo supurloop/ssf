@@ -1,0 +1,472 @@
+# ssfnandsim — Strict SLC NAND Flash Simulator
+
+[SSF](../../README.md) | [Storage](../../_storage/README.md)
+
+A RAM-backed SLC NAND flash simulator for host builds and tests of the NAND-to-NOR layer
+(`ssfnand`, in progress: [plan](../../wip/nand_layer_plan.txt)). It asserts on any page program
+SLC NAND forbids, models per-codeword ECC, and injects power cuts, device failures, bit errors,
+factory bad blocks and worn blocks.
+
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+
+<a id="dependencies"></a>
+
+## [↑](#ssfnandsim--strict-slc-nand-flash-simulator) Dependencies
+
+- [`ssfport.h`](../../ssfport.h), [`_opt/ssfnand_opt.h`](../../_opt/ssfnand_opt.h),
+  [`ssfnand.h`](../../_storage/ssfnand.h) (`SSFNANDEcc_t`)
+- [`ssfprng`](../_crypto/ssfprng.md): seeded patterns for torn pages and incomplete erases
+
+<a id="notes"></a>
+
+## [↑](#ssfnandsim--strict-slc-nand-flash-simulator) Notes
+
+- **Host only**, not a target port. SLC only: no paired pages, no multi-pass programming.
+- **Geometry** ([`SSFNANDSimGeometry_t`](#definitions)): blocks of pages, each page a data
+  area and a spare (OOB) area. ECC works per codeword. Codeword i covers data chunk i and spare
+  chunk i, each area split into `codewords` equal chunks, and corrects up to `eccBits` bit
+  errors.
+- **Strict rules (trap via `SSF_REQUIRE`):**
+  - A program writes one whole page (data, and spare or `NULL` for all `0xFF`).
+  - A page is programmed once between erases, and pages of a block go in ascending order;
+    skipping pages is allowed.
+  - No program into a block whose last erase did not finish.
+  - No program or erase of a factory bad block.
+  - No spare that clears the bad-block byte (`bbmOffset`).
+- **Op:** one `SSFNANDSimPageProgram()` or `SSFNANDSimBlockErase()` call. Fault hooks count
+  ops, not reads. Erases are synchronous: there is no busy state.
+- **Power cuts** ([`SSFNANDSimCutAt()`](#ssfnandsimcutat)), by kind:
+
+  <a id="cuts"></a>
+
+  | Kind | Program | Erase |
+  |------|---------|-------|
+  | `SSF_NAND_SIM_CUT_CLEAN` | No effect; the page may still be programmed | No effect |
+  | `SSF_NAND_SIM_CUT_TORN` | Part lands; the page reads uncorrectable | Each programmed page, seeded: kept, erased, or torn (uncorrectable) |
+  | `SSF_NAND_SIM_CUT_NEARLY_ERASED` | The page reads erased, with 1 bit corrected | Every page reads erased, with 1 bit corrected |
+  | `SSF_NAND_SIM_CUT_MARGINAL` | Lands and reads good until [`SSFNANDSimAge()`](#ssfnandsimage), then uncorrectable | As `NEARLY_ERASED` |
+
+  Every kind but `CLEAN` uses the page: it may not be programmed again until its block is
+  erased. Every erase kind but `CLEAN` leaves the erase incomplete: the block must be erased
+  again before any program. A page or block that reads erased can therefore still be unusable,
+  as on a real device.
+
+  The cut op returns `false` and the device stays off (every op and read returns `false`, no
+  effect) until `SSFNANDSimPowerOn()`; contents survive.
+- **Device failures** ([`SSFNANDSimFailAt()`](#ssfnandsimfailat)) and **worn blocks**
+  ([`SSFNANDSimSetWorn()`](#ssfnandsimsetworn)): see [`SSFNANDSimFail_t`](#definitions). A
+  failed program always uses its page.
+- **Armed faults persist:** a cut or failure nothing reaches keeps counting down through later
+  ops. A cut wins over a failure on the same op, and the failure is spent.
+- **Bit errors** ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): up to
+  `SSF_NAND_SIM_MAX_ERRORS`, kept until the page is programmed or its block erased. A read
+  returns corrected data while every codeword has at most `eccBits` errors, and the raw data
+  with the flips otherwise.
+- **Deterministic:** torn content comes from a PRNG seeded with zeros at init, or by
+  `SSFNANDSimSetSeed()`.
+- **Counters:** an op that changes the device counts; a clean cut, or an op while off, does not.
+- **Threads:** no lock; serialize the calls.
+
+<!-- doccheck: include ssfnandsim.h -->
+```c
+#define APP_BLOCKS (8u)
+#define APP_PAGES (16u)
+#define APP_MEM_SIZE ((APP_BLOCKS * APP_PAGES * (2048u + 64u + 1u)) + (APP_BLOCKS * 3u))
+
+static uint8_t _appMem[APP_MEM_SIZE];
+static uint8_t _appPage[2048];
+
+/* A page cut while it programs must not be programmed again, even if it reads erased. */
+bool AppCutTest(void)
+{
+    SSFNANDSim_t sim;
+    SSFNANDSimGeometry_t geo = { APP_BLOCKS, APP_PAGES, 2048, 64, 4, 8, 0, true };
+    SSFNANDEcc_t ecc;
+    uint8_t bits;
+
+    if (SSFNANDSimMemSize(&geo) > sizeof(_appMem)) return false;
+    memset(&sim, 0, sizeof(sim));
+    SSFNANDSimInit(&sim, _appMem, sizeof(_appMem), &geo, NULL);
+    memset(_appPage, 0x5a, sizeof(_appPage));
+
+    SSFNANDSimCutAt(&sim, 0, SSF_NAND_SIM_CUT_NEARLY_ERASED);
+    if (SSFNANDSimPageProgram(&sim, 0, 0, _appPage, NULL)) return false;
+    SSFNANDSimPowerOn(&sim);
+    if (SSFNANDSimPageRead(&sim, 0, 0, _appPage, NULL, &ecc, &bits) == false) return false;
+
+    /* Reads erased with a correction: the next program goes to page 1 */
+    if (ecc != SSF_NAND_ECC_CORRECTED) return false;
+    memset(_appPage, 0x5a, sizeof(_appPage));
+    if (SSFNANDSimPageProgram(&sim, 0, 1, _appPage, NULL) == false) return false;
+    SSFNANDSimDeInit(&sim);
+    return true;
+}
+```
+
+<a id="configuration"></a>
+
+## [↑](#ssfnandsim--strict-slc-nand-flash-simulator) Configuration
+
+Options are in [`_opt/ssfnand_opt.h`](../../_opt/ssfnand_opt.h).
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `SSF_NAND_SIM_MAX_ERRORS` | `16` | Bit errors one instance tracks at once, 1 to 65535 |
+| `SSF_NAND_SIM_MAX_CODEWORDS` | `16` | Most ECC codewords per page, 1 to 16 |
+
+<a id="resources"></a>
+
+## [↑](#ssfnandsim--strict-slc-nand-flash-simulator) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 2.8 KB | — | 632 B | — |
+
+- `SSFNANDSim_t` is caller-owned: 272 bytes at the defaults, plus the device memory
+  ([`SSFNANDSimMemSize()`](#ssfnandsimmemsize)) and the optional erase-count array (4 bytes per
+  block).
+
+<a id="api-summary"></a>
+
+## [↑](#ssfnandsim--strict-slc-nand-flash-simulator) API Summary
+
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`size_t SSFNANDSimMemSize(geo)`](#ssfnandsimmemsize) | Device memory a geometry needs |
+| [`void SSFNANDSimInit(sim, mem, memSize, geo, eraseCountsOpt)`](#ssfnandsiminit) | Create an erased device |
+| [`void SSFNANDSimDeInit(sim)`](#ssfnandsimdeinit) | Release the instance |
+| [`bool SSFNANDSimPageRead(ctx, block, page, dataOut, spareOut, eccOut, bitsOut)`](#ssfnandsimpageread) | Port page read |
+| [`bool SSFNANDSimPageProgram(ctx, block, page, data, spare)`](#ssfnandsimpageprogram) | Port page program |
+| [`bool SSFNANDSimBlockErase(ctx, block)`](#ssfnandsimblockerase) | Port block erase |
+| [`void SSFNANDSimSetSeed(sim, seed, seedLen)`](#ssfnandsimsetseed) | Choose the torn-content sequence |
+| [`void SSFNANDSimCutAt(sim, opIndex, kind)`](#ssfnandsimcutat) | Arm a power cut |
+| [`void SSFNANDSimFailAt(sim, opIndex, kind)`](#ssfnandsimfailat) | Arm a device failure |
+| [`void SSFNANDSimPowerOn(sim)`](#ssfnandsimpoweron) | Restore power after a cut |
+| [`bool SSFNANDSimFlipBit(sim, block, page, offset, bit)`](#ssfnandsimflipbit) | Add a bit error |
+| [`void SSFNANDSimAge(sim)`](#ssfnandsimage) | Make marginal pages fail |
+| [`void SSFNANDSimSetFactoryBad(sim, block)`](#ssfnandsimsetfactorybad) | Mark a block factory bad |
+| [`void SSFNANDSimSetWorn(sim, block)`](#ssfnandsimsetworn) | Make a block fail every op |
+| [`void SSFNANDSimGetGeometry(sim, geoOut)`](#ssfnandsimgetgeometry) | Read back the geometry |
+| [`void SSFNANDSimGetCounters(sim, countersOut)`](#ssfnandsimgetcounters) | Read the op counters |
+
+<a id="definitions"></a>
+
+### Definitions
+
+| Symbol | Kind | Description |
+|--------|------|-------------|
+| `SSFNANDEcc_t` | Enum | In [`ssfnand.h`](../../_storage/ssfnand.h): `SSF_NAND_ECC_OK` (no bit errors), `SSF_NAND_ECC_CORRECTED` (bit errors, all corrected), `SSF_NAND_ECC_UNCORRECTABLE` (the data is not good) |
+| `SSF_NAND_ECC_BITS_UNKNOWN` | Define | `0xFF`: a read's corrected-bit count is not known |
+| `SSFNANDSimGeometry_t` | Struct | `blockCount` (≥ 1), `pagesPerBlock` (≥ 1), `pageSize` (512 to 16384, a multiple of `codewords`), `spareSize` (a multiple of `codewords`, ≥ `codewords`), `codewords` (1 to `SSF_NAND_SIM_MAX_CODEWORDS`), `eccBits` (≥ 1), `bbmOffset` (spare byte of the bad-block mark, < `spareSize`), `isBitCountReported` (`false`: reads report `SSF_NAND_ECC_BITS_UNKNOWN`) |
+| `SSFNANDSim_t` | Struct | One simulated device; caller-owned, fields private |
+| `SSFNANDSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
+| `SSFNANDSimFail_t` | Enum | `SSF_NAND_SIM_FAIL_STATUS` (returns `false`; as a `TORN` cut of the op), `SSF_NAND_SIM_FAIL_LATE` (the op completes, then returns `false`), `SSF_NAND_SIM_FAIL_SILENT` (returns `true`; a program lands torn, an erase completes but later programs into the block land torn until it is erased again) |
+| `SSFNANDSimCounters_t` | Struct | `reads`, `programs`, `erases`, `corrected` (reads that reported `CORRECTED`), `uncorrectable` (reads that reported `UNCORRECTABLE`) |
+
+<a id="function-reference"></a>
+
+## [↑](#ssfnandsim--strict-slc-nand-flash-simulator) Function Reference
+
+<a id="ssfnandsimmemsize"></a>
+
+### [↑](#functions) [`size_t SSFNANDSimMemSize()`](#functions)
+
+```c
+size_t SSFNANDSimMemSize(const SSFNANDSimGeometry_t *geo);
+```
+
+Returns the device memory a geometry needs: per page its data, spare and 1 state byte, plus 3
+bytes per block.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `geo` | in | `const SSFNANDSimGeometry_t *` | Valid geometry. Non-`NULL`. |
+
+**Returns:** the size in bytes.
+
+<a id="ssfnandsiminit"></a>
+
+### [↑](#functions) [`void SSFNANDSimInit()`](#functions)
+
+```c
+void SSFNANDSimInit(SSFNANDSim_t *sim, uint8_t *mem, size_t memSize,
+                    const SSFNANDSimGeometry_t *geo, uint32_t *eraseCountsOpt);
+```
+
+Creates an erased device over `mem`: every page `0xFF` and programmable, no bad blocks, power
+on, no faults armed, counters zero.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | out | `SSFNANDSim_t *` | Instance. Non-`NULL`, not initialized. |
+| `mem` | in-out | `uint8_t *` | Device memory. Non-`NULL`. |
+| `memSize` | in | `size_t` | At least `SSFNANDSimMemSize(geo)` |
+| `geo` | in | `const SSFNANDSimGeometry_t *` | Valid geometry; copied. Non-`NULL`. |
+| `eraseCountsOpt` | in-out | `uint32_t *` | Per-block erase counts (`blockCount` entries, caller zeroes). May be `NULL`. |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimdeinit"></a>
+
+### [↑](#functions) [`void SSFNANDSimDeInit()`](#functions)
+
+```c
+void SSFNANDSimDeInit(SSFNANDSim_t *sim);
+```
+
+Deinitializes the instance; device memory is untouched.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimpageread"></a>
+
+### [↑](#functions) [`bool SSFNANDSimPageRead()`](#functions)
+
+```c
+bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataOut,
+                        uint8_t *spareOut, SSFNANDEcc_t *eccOut, uint8_t *bitsOut);
+```
+
+Port page read. Reads any page, including those of bad blocks (the layer reads the mark).
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in | `void *` | The `SSFNANDSim_t *` |
+| `block` | in | `uint16_t` | Less than `blockCount` |
+| `page` | in | `uint16_t` | Less than `pagesPerBlock` |
+| `dataOut` | out | `uint8_t *` | `pageSize` bytes of data. May be `NULL` if `spareOut` is not. |
+| `spareOut` | out | `uint8_t *` | `spareSize` bytes of spare. May be `NULL` if `dataOut` is not. |
+| `eccOut` | out | `SSFNANDEcc_t *` | ECC result. Non-`NULL`. |
+| `bitsOut` | out | `uint8_t *` | Bit errors corrected in the worst codeword: 0 when `OK`, `SSF_NAND_ECC_BITS_UNKNOWN` when `UNCORRECTABLE` or not reported. May be `NULL`. |
+
+**Returns:** `true` if read; `false`, nothing written, while off.
+
+<a id="ssfnandsimpageprogram"></a>
+
+### [↑](#functions) [`bool SSFNANDSimPageProgram()`](#functions)
+
+```c
+bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8_t *data,
+                           const uint8_t *spare);
+```
+
+Port page program, under the [strict rules](#notes). Programming the page clears its bit errors.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in | `void *` | The `SSFNANDSim_t *` |
+| `block` | in | `uint16_t` | Less than `blockCount`; not factory bad; last erase complete |
+| `page` | in | `uint16_t` | Less than `pagesPerBlock`; above every used page of the block |
+| `data` | in | `const uint8_t *` | `pageSize` bytes. Non-`NULL`. |
+| `spare` | in | `const uint8_t *` | `spareSize` bytes with `0xFF` at `bbmOffset`, or `NULL` for all `0xFF` |
+
+**Returns:** `true` if the device reports success (also on a `SILENT` failure); `false` on a
+cut, a `STATUS` or `LATE` failure, a worn block, or while off.
+
+<a id="ssfnandsimblockerase"></a>
+
+### [↑](#functions) [`bool SSFNANDSimBlockErase()`](#functions)
+
+```c
+bool SSFNANDSimBlockErase(void *ctx, uint16_t block);
+```
+
+Port block erase: every page `0xFF` and programmable from page 0, bit errors cleared, erase
+count incremented.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in | `void *` | The `SSFNANDSim_t *` |
+| `block` | in | `uint16_t` | Less than `blockCount`; not factory bad |
+
+**Returns:** `true` if the device reports success (also on a `SILENT` failure); `false` on a
+cut, a `STATUS` or `LATE` failure, a worn block, or while off.
+
+<a id="ssfnandsimsetseed"></a>
+
+### [↑](#functions) [`void SSFNANDSimSetSeed()`](#functions)
+
+```c
+void SSFNANDSimSetSeed(SSFNANDSim_t *sim, const uint8_t *seed, size_t seedLen);
+```
+
+Reseeds the generator behind torn content and incomplete erases.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+| `seed` | in | `const uint8_t *` | Seed. Non-`NULL`. |
+| `seedLen` | in | `size_t` | `SSF_PRNG_ENTROPY_SIZE` |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimcutat"></a>
+
+### [↑](#functions) [`void SSFNANDSimCutAt()`](#functions)
+
+```c
+void SSFNANDSimCutAt(SSFNANDSim_t *sim, uint32_t opIndex, SSFNANDSimCut_t kind);
+```
+
+Arms a power cut; it replaces any cut already armed.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+| `opIndex` | in | `uint32_t` | Ops to let through first; 0 cuts the next op |
+| `kind` | in | `SSFNANDSimCut_t` | Cut kind ([table](#cuts)) |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimfailat"></a>
+
+### [↑](#functions) [`void SSFNANDSimFailAt()`](#functions)
+
+```c
+void SSFNANDSimFailAt(SSFNANDSim_t *sim, uint32_t opIndex, SSFNANDSimFail_t kind);
+```
+
+Arms a one-time device failure; it replaces any failure already armed. The device stays on.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+| `opIndex` | in | `uint32_t` | Ops to let through first; 0 fails the next op |
+| `kind` | in | `SSFNANDSimFail_t` | Failure kind ([Definitions](#definitions)) |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimpoweron"></a>
+
+### [↑](#functions) [`void SSFNANDSimPowerOn()`](#functions)
+
+```c
+void SSFNANDSimPowerOn(SSFNANDSim_t *sim);
+```
+
+Restores power after a cut; contents are as the cut left them.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimflipbit"></a>
+
+### [↑](#functions) [`bool SSFNANDSimFlipBit()`](#functions)
+
+```c
+bool SSFNANDSimFlipBit(SSFNANDSim_t *sim, uint16_t block, uint16_t page, uint16_t offset,
+                       uint8_t bit);
+```
+
+Adds a bit error (read disturb, retention) that counts against its codeword on every read. The
+same bit again is still one error.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+| `block` | in | `uint16_t` | Less than `blockCount` |
+| `page` | in | `uint16_t` | Less than `pagesPerBlock` |
+| `offset` | in | `uint16_t` | Byte in the data (0 to `pageSize - 1`), then the spare |
+| `bit` | in | `uint8_t` | 0 to 7 |
+
+**Returns:** `true` if added or already there; `false` if `SSF_NAND_SIM_MAX_ERRORS` are
+tracked.
+
+<a id="ssfnandsimage"></a>
+
+### [↑](#functions) [`void SSFNANDSimAge()`](#functions)
+
+```c
+void SSFNANDSimAge(SSFNANDSim_t *sim);
+```
+
+Ages the device: every page a `MARGINAL` cut left now reads uncorrectable.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimsetfactorybad"></a>
+
+### [↑](#functions) [`void SSFNANDSimSetFactoryBad()`](#functions)
+
+```c
+void SSFNANDSimSetFactoryBad(SSFNANDSim_t *sim, uint16_t block);
+```
+
+Marks a block factory bad: `0x00` at `bbmOffset` in page 0's spare. A program or erase of it
+then asserts.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+| `block` | in | `uint16_t` | Less than `blockCount` |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimsetworn"></a>
+
+### [↑](#functions) [`void SSFNANDSimSetWorn()`](#functions)
+
+```c
+void SSFNANDSimSetWorn(SSFNANDSim_t *sim, uint16_t block);
+```
+
+Wears a block out: from now on every program lands torn and every erase is left incomplete,
+and both return `false`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+| `block` | in | `uint16_t` | Less than `blockCount` |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimgetgeometry"></a>
+
+### [↑](#functions) [`void SSFNANDSimGetGeometry()`](#functions)
+
+```c
+void SSFNANDSimGetGeometry(const SSFNANDSim_t *sim, SSFNANDSimGeometry_t *geoOut);
+```
+
+Copies the geometry.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in | `const SSFNANDSim_t *` | Initialized instance |
+| `geoOut` | out | `SSFNANDSimGeometry_t *` | Geometry. Non-`NULL`. |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimgetcounters"></a>
+
+### [↑](#functions) [`void SSFNANDSimGetCounters()`](#functions)
+
+```c
+void SSFNANDSimGetCounters(const SSFNANDSim_t *sim, SSFNANDSimCounters_t *countersOut);
+```
+
+Copies the op counters.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in | `const SSFNANDSim_t *` | Initialized instance |
+| `countersOut` | out | `SSFNANDSimCounters_t *` | Counters. Non-`NULL`. |
+
+**Returns:** nothing.

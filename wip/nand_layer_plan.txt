@@ -37,7 +37,8 @@ Status     : DECIDED 2026-12-12 (was DRAFT). Requirements, design rules, design 
              ND13 decided 2026-12-12 (b): one instance per device, partitions, shared pool.
              ND14 decided 2026-12-12 (a): erase-only format; DR08 (factory marks) added.
              ND15 decided 2026-12-12 (a): dynamic wear leveling only.
-             All decisions made 2026-12-12; next step N01 (NAND simulator, test first).
+             All decisions made 2026-12-12.
+             N01 done 2026-12-12 (ssfnandsim); next step N02 (layer core).
 
 1. WHY A LAYER, AND WHAT IT MUST PRESERVE
 -----------------------------------------
@@ -444,6 +445,15 @@ ND15 Wear leveling (added 2026-12-12 for 1.4).                DECIDED 2026-12-12
        read); bit flips within and beyond ECC; corrected-bit counts; erase busy. Its own unit
        tests. Test first. SLC behavior only: no paired pages, no word-line programming
        (constraint 3).
+       DONE 2026-12-12: _storage/ssfnandsim.c/.h, _storage/ssfnand.h (SSFNANDEcc_t, the ND03
+       port result), _opt/ssfnand_opt.h, docs/_storage/ssfnandsim.md, unit test ssfnandsim.
+       As built: whole-page port (data + spare, ND09); per-codeword ECC with worst-codeword
+       bit count or unknown (ND03); a cut or failure always uses the page; an incomplete erase
+       (cut or STATUS failure) traps any program until the block is erased again, so the
+       layer must re-erase free-looking blocks found at mount; FAIL kinds are STATUS, LATE,
+       SILENT (a silent erase leaves a weak block whose programs land torn, caught by ND08's
+       verify); factory bad and worn blocks; DR08 enforced. Erase busy is not simulated: the
+       layer erases synchronously from SSFNANDTask (ND11).
   N02  Layer core: geometry checks, Format (ND14), mount scan, READ, PROGRAM (log append),
        ERASE_START (virtual erase), RAM log index, page cache. Unit tests against the sim.
   N03  Compaction, free list, stale-block erase (ND11), bad-block retire (DR07), reserve

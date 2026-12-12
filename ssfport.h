@@ -255,6 +255,9 @@ extern "C" {
 #ifndef SSF_CONFIG_FSR_UNIT_TEST
 #define SSF_CONFIG_FSR_UNIT_TEST     (SSF_CONFIG_ENABLE_UNIT_TESTS)
 #endif
+#ifndef SSF_CONFIG_NANDSIM_UNIT_TEST
+#define SSF_CONFIG_NANDSIM_UNIT_TEST (SSF_CONFIG_ENABLE_UNIT_TESTS)
+#endif
 
 /* _debug */
 #ifndef SSF_CONFIG_TRACE_UNIT_TEST
@@ -414,6 +417,7 @@ extern "C" {
     (SSF_CONFIG_FS_UNIT_TEST == 1) || \
     (SSF_CONFIG_FSSIM_UNIT_TEST == 1) || \
     (SSF_CONFIG_FSR_UNIT_TEST == 1) || \
+    (SSF_CONFIG_NANDSIM_UNIT_TEST == 1) || \
     /* _debug */ \
     (SSF_CONFIG_TRACE_UNIT_TEST == 1) || \
     /* _struct */ \

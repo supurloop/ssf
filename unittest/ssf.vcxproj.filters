@@ -231,6 +231,12 @@
     <ClCompile Include="_storage\ssffssim_ut.c">
       <Filter>_storage</Filter>
     </ClCompile>
+    <ClCompile Include="..\_storage\ssfnandsim.c">
+      <Filter>_storage</Filter>
+    </ClCompile>
+    <ClCompile Include="_storage\ssfnandsim_ut.c">
+      <Filter>_storage</Filter>
+    </ClCompile>
     <ClCompile Include="..\_storage\ssffsr.c">
       <Filter>_storage</Filter>
     </ClCompile>
@@ -694,6 +700,9 @@
     <ClInclude Include="..\_opt\ssffs_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>
+    <ClInclude Include="..\_opt\ssfnand_opt.h">
+      <Filter>_opt</Filter>
+    </ClInclude>
     <ClInclude Include="..\_opt\ssffsr_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>
@@ -824,6 +833,12 @@
       <Filter>_storage</Filter>
     </ClInclude>
     <ClInclude Include="..\_storage\ssffssim.h">
+      <Filter>_storage</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_storage\ssfnand.h">
+      <Filter>_storage</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_storage\ssfnandsim.h">
       <Filter>_storage</Filter>
     </ClInclude>
     <ClInclude Include="..\_storage\ssffsr.h">

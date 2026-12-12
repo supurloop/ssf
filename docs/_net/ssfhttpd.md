@@ -9,14 +9,14 @@ and serves up to `SSF_HTTPD_CONFIG_MAX_CONNS` connections from fixed buffers, wi
 
 This module is being built in steps. This page describes what exists now: accepting
 connections, checking request heads, routing them to handlers that read the request and
-answer with [`SSFHTTPDRespond`](#ssfhttpdrespond), keeping connections alive, and reading
+answer whole with [`SSFHTTPDRespond`](#ssfhttpdrespond) or in pieces with
+[`SSFHTTPDRespondStream`](#ssfhttpdrespondstream), keeping connections alive, and reading
 request bodies whole ([`BUFFERED`](#bodies)) or as they arrive ([`STREAMED`](#streamed)), with
-`Expect: 100-continue`. Streamed responses, authentication, CORS, SSE and static content come
-next.
+`Expect: 100-continue`. Authentication, CORS, SSE and static content come next.
 
 <!-- doccheck: include ssfhttpd.h ssfnetsock.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -92,7 +92,7 @@ next.
   | `SSF_HTTPD_DONE_SENT` | The response's last byte went to the transport |
   | `SSF_HTTPD_DONE_CLIENT_CLOSED` | The client closed or failed before that |
   | `SSF_HTTPD_DONE_TIMEOUT` | The client took nothing for `sendIdleTimeout` |
-  | `SSF_HTTPD_DONE_ABORTED` | It ended without the app's response: the client gets 500, or a [streamed body](#streamed) broke off (400, 408, 413) |
+  | `SSF_HTTPD_DONE_ABORTED` | It ended without the app's response: the client gets 500, or a [streamed body](#streamed) broke off (400, 408, 413), or a [streamed response](#streamresp) broke off (closed) |
   | `SSF_HTTPD_DONE_STOPPED` | [`Stop`](#ssfhttpdstop) or [`DeInit`](#ssfhttpddeinit) ended it |
 - **Views:** the request [accessors](#functions) point into the connection's receive buffer;
   they are valid only while the handler runs and before it responds.
@@ -220,6 +220,65 @@ static const SSFHTTPDRoute_t fwRoutes[] =
 };
 ```
 
+<a id="streamresp"></a>
+
+## [↑](#ssfhttpd--http11-server) Streamed Responses
+
+[`SSFHTTPDRespondStream`](#ssfhttpdrespondstream) answers with a body larger than the send
+buffer, or one not ready when the handler returns, such as a log read from flash (D04, D06).
+The handler queues the head; then, on later [`Task`](#ssfhttpdtask) calls,
+`bodyOutFn(ctx, id, buf, bufSize, &len, &isEnd)` fills the room left in the send buffer. It
+sets `len`, 0..`bufSize`, sets `isEnd` once the body is done (it may give data in the same
+call), and returns `true`. `len` 0 without `isEnd` means nothing is ready: it is asked again
+next `Task`, which reports no pending work meanwhile, and that wait does not count toward
+`sendIdleTimeout`. The first call may come before the head is sent, so a small body goes in the
+same send.
+
+| `bodyLen` | Client | Framing |
+|-----------|--------|---------|
+| Known | Any | `Content-Length: bodyLen`. `bufSize` never exceeds the bytes still due, and the body ends when they are given, whatever `isEnd` says. |
+| `SSF_HTTPD_LEN_UNKNOWN` | HTTP/1.1 | `Transfer-Encoding: chunked`: each piece is a chunk; `isEnd` adds the last chunk. The connection is kept. |
+| `SSF_HTTPD_LEN_UNKNOWN` | HTTP/1.0 | None: `Connection: close`, and the close ends the body (RFC 9112 6.3) |
+
+A HEAD request gets the same head and no body; `bodyOutFn` is not called. Neither is it for a
+known length of 0. Returning `false`, or `isEnd` before a known length is given, ends the
+request `SSF_HTTPD_DONE_ABORTED` and closes the connection at once, without the shutdown an
+ended response gets, since no error response can follow a sent head. A client that goes or
+stalls ends it `SSF_HTTPD_DONE_CLIENT_CLOSED` or `SSF_HTTPD_DONE_TIMEOUT`; an HTTP/1.0 client
+cannot tell a close-delimited body cut short from a whole one. Once the body ends and is sent,
+`doneFnOpt` reports `SSF_HTTPD_DONE_SENT`. `bodyOutFn` gets the request id, not the request:
+the request accessors end when the handler responds.
+
+```c
+/* GET /log: a log kept in flash, read 256 bytes at a time */
+static uint32_t _logPos;
+static const uint32_t _logLen = 4000u;
+
+static bool _LogOut(void *ctx, SSFHTTPDReqId_t id, uint8_t *bufOut, size_t bufSize,
+                    size_t *lenOut, bool *isEndOut)
+{
+    size_t n = _logLen - _logPos;
+
+    (void)ctx;
+    (void)id;
+    if (n > bufSize) n = bufSize;
+    if (n > 256u) n = 256u;
+    memset(bufOut, 'x', n);              /* Read n log bytes here, or give 0 while flash is busy */
+    _logPos += (uint32_t)n;
+    *lenOut = n;
+    *isEndOut = (_logPos == _logLen);
+    return true;
+}
+
+static void _LogHandler(void *ctx, SSFHTTPDReq_t *req)
+{
+    (void)ctx;
+    _logPos = 0;
+    (void)SSFHTTPDRespondStream(req, 200u, "text/plain", NULL, 0, SSF_HTTPD_LEN_UNKNOWN,
+                                _LogOut, NULL);
+}
+```
+
 <a id="errors"></a>
 
 ## [↑](#ssfhttpd--http11-server) Errors and Timeouts
@@ -246,7 +305,7 @@ read.
 | Timeout | Starts | Ends the connection when |
 |---------|--------|--------------------------|
 | `headTimeout` | When the connection is accepted, or a kept connection gets the next request's first byte. Bytes arriving do not restart it. | It passes before the head is complete: closed at once if nothing arrived, else 408 |
-| `sendIdleTimeout` | When a response or `100 Continue` starts, and again whenever the client takes a byte | It passes while the client takes nothing, or while `shutdown()` has not finished |
+| `sendIdleTimeout` | When a response or `100 Continue` starts, again whenever the client takes a byte, and when a [streamed](#streamresp) piece goes into an empty send buffer | It passes while the client takes nothing, or while `shutdown()` has not finished |
 | `bodyIdleTimeout` | When a routed request's body is to be read (after `100 Continue` is sent, if expected), and again whenever body bytes arrive | It passes with no bytes: 408 |
 | `keepAliveIdle` | When a kept connection's response is sent | It passes before the next request's first byte: closed gracefully, nothing sent |
 | `SSF_HTTPD_CONFIG_LINGER_TICKS` | When a closing connection's stream has ended | It passes before the client closes |
@@ -271,9 +330,9 @@ Options are in [`ssfhttpd_opt.h`](../../_opt/ssfhttpd_opt.h).
 
 ## [↑](#ssfhttpd--http11-server) Resources
 
-Static RAM is about `SSF_HTTPD_CONFIG_MAX_CONNS × (RX_BUF_SIZE + TX_BUF_SIZE + 750)` plus the
-copied options, where 750 is mostly the parsed head (`SSF_HTTP_CONFIG_MAX_FIELDS` × 8 bytes)
-and the chunked decoder: 22.8 KB with the defaults on x86-64.
+Static RAM is about `SSF_HTTPD_CONFIG_MAX_CONNS × (RX_BUF_SIZE + TX_BUF_SIZE + 800)` plus the
+copied options, where 800 is mostly the parsed head (`SSF_HTTP_CONFIG_MAX_FIELDS` × 8 bytes)
+and the chunked decoder: 23.0 KB with the defaults on x86-64.
 
 <a id="api-summary"></a>
 
@@ -291,6 +350,7 @@ and the chunked decoder: 22.8 KB with the defaults on x86-64.
 | [`void SSFHTTPDStop()`](#ssfhttpdstop) | Close every connection and listener |
 | [`bool SSFHTTPDTask(nextTimeoutInOutOpt)`](#ssfhttpdtask) | Run the server |
 | [`bool SSFHTTPDRespond(req, status, contentTypeOpt, fieldsOpt, fieldCount, bodyOpt, bodyLen)`](#ssfhttpdrespond) | Send a whole response |
+| [`bool SSFHTTPDRespondStream(req, status, contentTypeOpt, fieldsOpt, fieldCount, bodyLen, bodyOutFn, ctxOpt)`](#ssfhttpdrespondstream) | Send a response whose body the app gives in pieces |
 | [`uint8_t SSFHTTPDConnCount()`](#ssfhttpdconncount) | Open connections |
 | [`SSFHTTPDReqId_t SSFHTTPDGetReqId(req)`](#ssfhttpdgetreqid) | Request id |
 | [`bool SSFHTTPDIsReqLive(id)`](#ssfhttpdisreqlive) | Has the request not ended? |
@@ -314,6 +374,7 @@ and the chunked decoder: 22.8 KB with the defaults on x86-64.
 |--------|------|-------------|
 | `SSF_HTTPD_SERVER_NAME_MAX_LEN` | Constant | `64` — longest `serverNameOpt` |
 | `SSF_HTTPD_ALLOW_MAX_LEN` | Constant | `128` — longest `Allow` list of every route method |
+| `SSF_HTTPD_LEN_UNKNOWN` | Constant | `UINT64_MAX` — [`RespondStream`](#ssfhttpdrespondstream) `bodyLen` not known |
 | `SSFHTTPDOpts_t` | Struct | Server options; see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDRoute_t` | Struct | One route; see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDUnixNowFn_t` | Callback | `bool (*)(SSFPortTick_t *unixSysOutOpt)`: the Unix time in ticks; `false` if the clock is not set |
@@ -325,6 +386,7 @@ and the chunked decoder: 22.8 KB with the defaults on x86-64.
 | `SSFHTTPDHandlerFn_t` | Callback | `void (*)(void *ctx, SSFHTTPDReq_t *req)`: handles a request; must start a response before it returns |
 | `SSFHTTPDAuthFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReq_t *req)`: checks credentials before any body is read; `false` answers 401 |
 | `SSFHTTPDBodyInFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data, size_t dataLen, size_t *takenOut, bool isEnd)`: body bytes of a `STREAMED` route; see [Streamed Bodies](#streamed) |
+| `SSFHTTPDBodyOutFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReqId_t id, uint8_t *bufOut, size_t bufSize, size_t *lenOut, bool *isEndOut)`: the next response body bytes; see [Streamed Responses](#streamresp) |
 
 <a id="function-reference"></a>
 
@@ -572,7 +634,55 @@ if ((req != NULL) &&
     (SSFHTTPDRespond(req, 200u, "application/json", noStore, 1u, (const uint8_t *)json,
                      sizeof(json) - 1u) == false))
 {
-    /* did not fit: respond with an error, or return and the request gets 500 */
+    /* did not fit: stream it with SSFHTTPDRespondStream(), or return and it gets 500 */
+}
+```
+
+---
+
+<a id="ssfhttpdrespondstream"></a>
+
+### [↑](#functions) [`bool SSFHTTPDRespondStream()`](#functions)
+
+```c
+bool SSFHTTPDRespondStream(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
+                           const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
+                           uint64_t bodyLen, SSFHTTPDBodyOutFn_t bodyOutFn, void *ctxOpt);
+```
+
+Queues a response head like [`Respond`](#ssfhttpdrespond), framed for `bodyLen`, whose body
+`bodyOutFn` gives on later [`Task`](#ssfhttpdtask) calls; see
+[Streamed Responses](#streamresp). Call it from the handler, or from a `STREAMED` route's
+`bodyInFnOpt`; the request accessors, except [`GetReqId`](#ssfhttpdgetreqid), are refused
+after it.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `SSFHTTPDReq_t *` | The running handler's request. Non-`NULL`. |
+| `status` | in | `uint16_t` | 200..599, not 204 or 304 (they have no body; use `Respond`) |
+| `contentTypeOpt` | in | `SSFCStrIn_t` | `Content-Type` value; `NULL` for none |
+| `fieldsOpt` | in | `const SSFHTTPHdrField_t *` | More fields, as for `Respond`. May be `NULL` if `fieldCount` is 0. |
+| `fieldCount` | in | `uint16_t` | Fields in `fieldsOpt` |
+| `bodyLen` | in | `uint64_t` | Body length, or `SSF_HTTPD_LEN_UNKNOWN` |
+| `bodyOutFn` | in | `SSFHTTPDBodyOutFn_t` | Gives the body. Non-`NULL`. |
+| `ctxOpt` | in | `void *` | Passed to `bodyOutFn` |
+
+**Returns:** `true` if the response is started; `false`, with nothing queued, if the request
+already has a response, or if the head does not fit `SSF_HTTPD_CONFIG_TX_BUF_SIZE`; then the
+handler may respond again.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+/* In a handler: 4000 bytes, given by a bodyOutFn such as _LogOut in Streamed Responses */
+SSFHTTPDReq_t *req = NULL;     /* the handler's req */
+SSFHTTPDBodyOutFn_t logOut = NULL;
+
+if ((req != NULL) && (logOut != NULL) &&
+    (SSFHTTPDRespondStream(req, 200u, "text/plain", NULL, 0, 4000u, logOut, NULL) == false))
+{
+    /* the head did not fit */
 }
 ```
 

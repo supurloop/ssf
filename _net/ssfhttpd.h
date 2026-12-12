@@ -52,6 +52,7 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_HTTPD_SERVER_NAME_MAX_LEN (64u)  /* Longest serverNameOpt */
 #define SSF_HTTPD_ALLOW_MAX_LEN (128u)       /* Longest Allow list of every route method */
+#define SSF_HTTPD_LEN_UNKNOWN (UINT64_MAX)   /* SSFHTTPDRespondStream() bodyLen: not known */
 
 typedef struct SSFHTTPDReq SSFHTTPDReq_t;
 
@@ -66,7 +67,7 @@ typedef enum
     SSF_HTTPD_DONE_SENT,                 /* The whole response went to the transport */
     SSF_HTTPD_DONE_CLIENT_CLOSED,        /* The client closed or failed before that */
     SSF_HTTPD_DONE_TIMEOUT,              /* The client took nothing for sendIdleTimeout */
-    SSF_HTTPD_DONE_ABORTED,              /* The handler started no response; 500 was sent */
+    SSF_HTTPD_DONE_ABORTED,              /* Ended early: 500, a body error, or a broken stream */
     SSF_HTTPD_DONE_STOPPED,              /* SSFHTTPDStop() or SSFHTTPDDeInit() ended it */
     SSF_HTTPD_DONE_MAX
 } SSFHTTPDDone_t;
@@ -90,6 +91,10 @@ typedef bool (*SSFHTTPDAuthFn_t)(void *ctx, SSFHTTPDReq_t *req);
 /* Body bytes of a STREAMED route; *takenOut 0..dataLen, the rest offered again. false aborts. */
 typedef bool (*SSFHTTPDBodyInFn_t)(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data,
                                    size_t dataLen, size_t *takenOut, bool isEnd);
+
+/* Next response body bytes into bufOut; *lenOut 0 and !*isEndOut means not ready. false aborts. */
+typedef bool (*SSFHTTPDBodyOutFn_t)(void *ctx, SSFHTTPDReqId_t id, uint8_t *bufOut,
+                                    size_t bufSize, size_t *lenOut, bool *isEndOut);
 
 /* Gives the Unix time in ticks; false if the clock is not set. SSFRTCGetUnixNow() fits. */
 typedef bool (*SSFHTTPDUnixNowFn_t)(SSFPortTick_t *unixSysOutOpt);
@@ -160,6 +165,12 @@ uint8_t SSFHTTPDConnCount(void);
 bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
                      const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
                      const uint8_t *bodyOpt, size_t bodyLen);
+
+/* Starts a response whose body bodyOutFn gives after the handler returns; false, with nothing */
+/* sent, if the head does not fit or the request already has a response.                      */
+bool SSFHTTPDRespondStream(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
+                           const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
+                           uint64_t bodyLen, SSFHTTPDBodyOutFn_t bodyOutFn, void *ctxOpt);
 
 /* Returns the request's id, also after the handler has responded. */
 SSFHTTPDReqId_t SSFHTTPDGetReqId(const SSFHTTPDReq_t *req);

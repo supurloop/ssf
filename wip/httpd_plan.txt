@@ -75,7 +75,15 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              in a data call ends the body unread (close); false without a response: 500.
              Body failures after the handler (400 chunk, 408, 413 chunked over maxBodyLen) end
              the request ABORTED; client close: CLIENT_CLOSED. GetBody refused on STREAMED.
-             Next: M10.
+             M10 committed (spot check, ASan, mutations; RX 256/65535, TX 512, MAX_CONNS 1,
+             MAX_FIELDS 8 builds pass). bodyOutFn takes the request id, not req (M08 rule),
+             and RespondStream takes a ctxOpt. A known length bounds bufSize and ends the
+             body when given; isEnd short of it, or false, aborts: ABORTED and an immediate
+             close (no shutdown), since no error can follow a sent head. Unknown length:
+             chunked to 1.1, close-delimited to 1.0 (Connection: close); HEAD and a known 0
+             never call bodyOutFn. Pulls fill tx's free room, the first after the head.
+             "Not ready" leaves Task idle and is not sendIdle time. 204/304 by DBC.
+             Next: M11.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

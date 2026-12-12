@@ -110,6 +110,10 @@ struct SSFHTTPDConn
     bool isReqLive;                  /* The app has the request and doneFn has not ended it */
     uint32_t reqGen;                 /* The request's generation, 1..SSF_HTTPD_REQ_GEN_MASK */
     SSFHTTPHdrChunked_t dec;
+    SSFHTTPDBodyOutFn_t bodyOutFn;   /* Streamed response body still to come; NULL => all in tx */
+    void *bodyOutCtx;
+    uint64_t outLeft;                /* Streamed body bytes still due, or SSF_HTTPD_LEN_UNKNOWN */
+    bool isOutChunked;               /* The streamed body is sent chunked */
     SSFHTTPDHandlerFn_t handler;     /* Runs once the body is read */
     void *handlerCtx;
     SSFHTTPDReq_t req;
@@ -313,6 +317,7 @@ static void _SSFHTTPDConnClose(SSFHTTPDConn_t *conn)
 
     conn->transport->close(conn->transport);
     conn->state = SSF_HTTPD_CONN_FREE;
+    conn->bodyOutFn = NULL;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1389,15 +1394,160 @@ static void _SSFHTTPDNextRequest(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sends conn's tx, then ends the stream; true if it made progress.                              */
+/* Ends conn's request whose response is wholly sent, then closes or reuses the connection.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDSendDone(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->bodyOutFn == NULL);
+
+    _SSFHTTPDReqEnd(conn, SSF_HTTPD_DONE_SENT);
+    if (conn->isClose) conn->state = SSF_HTTPD_CONN_SHUTDOWN;
+    else _SSFHTTPDNextRequest(conn, now);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends conn's streamed response early: the request is ABORTED and the connection closed.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDOutAbort(SSFHTTPDConn_t *conn)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    /* The head is out, so no error response can follow; a close shows the body is cut short */
+    _SSFHTTPDReqEnd(conn, SSF_HTTPD_DONE_ABORTED);
+    _SSFHTTPDConnClose(conn);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Pulls streamed body bytes into tx's free room; false if it aborted conn. *isPulledOut: any?   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDBodyOutPull(SSFHTTPDConn_t *conn, SSFPortTick_t now, bool *isPulledOut)
+{
+    uint8_t line[SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN];
+    size_t lineLen = 0;
+    size_t dataOff = 0;
+    size_t overhead = 0;
+    size_t room;
+    size_t bufSize;
+    size_t len = 0;
+    size_t end;
+    uint8_t *area;
+    bool isEnd = false;
+    bool isGiven;
+    bool wasEmpty;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->bodyOutFn != NULL);
+    SSF_REQUIRE(conn->outLeft > 0);
+    SSF_REQUIRE(isPulledOut != NULL);
+
+    *isPulledOut = false;
+    /* Is everything in tx sent? */
+    if (conn->txOff == conn->txLen)
+    {
+        /* Yes, start tx over */
+        conn->txOff = 0;
+        conn->txLen = 0;
+    }
+    wasEmpty = (conn->txLen == 0);
+    area = &conn->tx[conn->txLen];
+    room = sizeof(conn->tx) - conn->txLen;
+    /* A chunk needs its size line before (none longer than room's), CRLF after, and room for */
+    /* the last chunk                                                                          */
+    if (conn->isOutChunked && (room > 0))
+    {
+        SSF_ASSERT(SSFHTTPHdrChunkBegin(line, sizeof(line), &dataOff, room));
+        overhead = dataOff + 2u + 5u;
+    }
+    /* Is there too little room for a piece? */
+    if (room <= overhead)
+    {
+        /* Yes, wait until tx is sent; an empty tx always has room */
+        SSF_ASSERT(wasEmpty == false);
+        return true;
+    }
+    bufSize = room - overhead;
+    if (bufSize > conn->outLeft) bufSize = (size_t)conn->outLeft;
+
+    /* Does the app give a piece, nothing yet, or abort? */
+    _ssfhttpd.callbackDepth++;
+    isGiven = conn->bodyOutFn(conn->bodyOutCtx, _SSFHTTPDReqIdOf(conn), &area[dataOff], bufSize,
+                              &len, &isEnd);
+    _ssfhttpd.callbackDepth--;
+    SSF_ASSERT(len <= bufSize);
+    /* Did the app abort, or end a body of known length short? */
+    if ((isGiven == false) ||
+        (isEnd && (conn->outLeft != SSF_HTTPD_LEN_UNKNOWN) && (len < conn->outLeft)))
+    {
+        /* Yes */
+        _SSFHTTPDOutAbort(conn);
+        return false;
+    }
+    if (conn->outLeft != SSF_HTTPD_LEN_UNKNOWN)
+    {
+        conn->outLeft -= len;
+        if (conn->outLeft == 0) isEnd = true;
+    }
+
+    /* Frame the piece: as is, or chunked (RFC 9112 7.1) */
+    end = len;
+    if (conn->isOutChunked)
+    {
+        /* Any data? */
+        if (len > 0)
+        {
+            /* Yes, its size line right before it, CRLF after it */
+            SSF_ASSERT(SSFHTTPHdrChunkBegin(line, sizeof(line), &lineLen, len));
+            memmove(&area[lineLen], &area[dataOff], len);
+            memcpy(area, line, lineLen);
+            end = lineLen + len;
+            SSF_ASSERT(SSFHTTPHdrChunkEnd(area, room, &end));
+        }
+        if (isEnd) SSF_ASSERT(SSFHTTPHdrChunkLast(area, room, &end));
+    }
+    conn->txLen += end;
+    if (isEnd) conn->bodyOutFn = NULL;
+    *isPulledOut = (end > 0);
+    /* Was tx empty, so the client was not waited on until now? */
+    if (wasEmpty && (end > 0))
+    {
+        /* Yes, its time to take the bytes starts now */
+        conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends conn's tx, pulling any streamed body, then ends the stream; true if it made progress.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDPumpSend(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 {
     SSFNetIOResult_t res;
     size_t sent = 0;
+    bool isPulled = false;
 
     SSF_REQUIRE(conn != NULL);
-    SSF_REQUIRE(conn->txOff < conn->txLen);
+
+    /* Is a streamed body still to come? */
+    if (conn->bodyOutFn != NULL)
+    {
+        /* Yes, pull what fits */
+        if (_SSFHTTPDBodyOutPull(conn, now, &isPulled) == false) return true;
+        /* Is nothing waiting to be sent? */
+        if (conn->txOff == conn->txLen)
+        {
+            /* Yes, has the body ended? */
+            if (conn->bodyOutFn == NULL)
+            {
+                /* Yes, it ended with nothing more to send */
+                _SSFHTTPDSendDone(conn, now);
+                return true;
+            }
+            /* No, the app has nothing ready; its time is not the client's */
+            return false;
+        }
+    }
+    SSF_ASSERT(conn->txOff < conn->txLen);
 
     res = conn->transport->send(conn->transport, &conn->tx[conn->txOff],
                                 conn->txLen - conn->txOff, &sent);
@@ -1407,13 +1557,7 @@ static bool _SSFHTTPDPumpSend(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         conn->txOff += sent;
         conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
         /* Is the response sent? */
-        if (conn->txOff == conn->txLen)
-        {
-            /* Yes, end the connection or begin the next request */
-            _SSFHTTPDReqEnd(conn, SSF_HTTPD_DONE_SENT);
-            if (conn->isClose) conn->state = SSF_HTTPD_CONN_SHUTDOWN;
-            else _SSFHTTPDNextRequest(conn, now);
-        }
+        if ((conn->txOff == conn->txLen) && (conn->bodyOutFn == NULL)) _SSFHTTPDSendDone(conn, now);
         return true;
     }
     /* Did the client go away? */
@@ -1432,8 +1576,8 @@ static bool _SSFHTTPDPumpSend(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         _SSFHTTPDConnClose(conn);
         return true;
     }
-    /* No, try again later */
-    return false;
+    /* No, try again later; a pulled piece is progress */
+    return isPulled;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1769,21 +1913,16 @@ static bool _SSFHTTPDIsServerField(SSFCStrIn_t nameStr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sends a whole response with a copied body; false, with nothing sent, if it does not fit.      */
+/* Checks a response's arguments by DBC; returns req's connection.                               */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
-                     const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
-                     const uint8_t *bodyOpt, size_t bodyLen)
+static SSFHTTPDConn_t *_SSFHTTPDRespCheck(SSFHTTPDReq_t *req, uint16_t status,
+                                          SSFCStrIn_t contentTypeOpt,
+                                          const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount)
 {
     SSFHTTPDConn_t *conn = _SSFHTTPDReqConnAny(req);
-    size_t *len = &conn->txLen;
-    char lenStr[24];
-    bool isNoLength = (status == 204u) || (status == 304u);
     uint16_t i;
 
     SSF_REQUIRE((status >= 200u) && (status <= 599u));
-    SSF_REQUIRE((isNoLength == false) || (bodyLen == 0));
-    SSF_REQUIRE((bodyOpt != NULL) || (bodyLen == 0));
     SSF_REQUIRE((fieldsOpt != NULL) || (fieldCount == 0));
     SSF_REQUIRE((contentTypeOpt == NULL) ||
                 ((contentTypeOpt[0] != 0) && _SSFHTTPDIsFieldValue(contentTypeOpt)));
@@ -1795,41 +1934,120 @@ bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTyp
         SSF_REQUIRE(_SSFHTTPDIsServerField(fieldsOpt[i].name) == false);
         SSF_REQUIRE(_SSFHTTPDIsFieldValue(fieldsOpt[i].value));
     }
-    /* Does the request have a response already? */
-    if (conn->state != SSF_HTTPD_CONN_HANDLER) return false;
+    return conn;
+}
 
-    /* Head: status line, Date, Server, Connection, Content-Type, app fields, Content-Length */
-    if (_SSFHTTPDHeadBegin(conn, status) == false) goto fail;
+/* --------------------------------------------------------------------------------------------- */
+/* Writes conn's response head to tx, framed for bodyLen: SSF_HTTPD_LEN_UNKNOWN is chunked for */
+/* HTTP/1.1 and unframed for HTTP/1.0; false if it does not fit.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDRespHead(SSFHTTPDConn_t *conn, uint16_t status, SSFCStrIn_t contentTypeOpt,
+                              const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
+                              uint64_t bodyLen)
+{
+    size_t *len = &conn->txLen;
+    char lenStr[24];
+    uint16_t i;
+
+    SSF_REQUIRE(conn != NULL);
+
+    /* Status line, Date, Server, Connection, Content-Type, app fields, framing */
+    if (_SSFHTTPDHeadBegin(conn, status) == false) return false;
     if ((contentTypeOpt != NULL) &&
         (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Content-Type",
-                               contentTypeOpt) == false)) goto fail;
+                               contentTypeOpt) == false)) return false;
     for (i = 0; i < fieldCount; i++)
     {
         if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, fieldsOpt[i].name,
-                                  fieldsOpt[i].value) == false) goto fail;
+                                  fieldsOpt[i].value) == false) return false;
     }
-    /* Does the status allow a Content-Length (RFC 9110 8.6)? */
-    if (isNoLength == false)
+    /* Does the status allow framing (RFC 9110 8.6), and is the length known? */
+    if ((status == 204u) || (status == 304u)) { /* No framing */ }
+    else if (bodyLen != SSF_HTTPD_LEN_UNKNOWN)
     {
         /* Yes, the body's length, even for HEAD (RFC 9110 9.3.2) */
-        SSF_ASSERT(SSFDecUIntToStr((uint64_t)bodyLen, lenStr, sizeof(lenStr)) > 0);
+        SSF_ASSERT(SSFDecUIntToStr(bodyLen, lenStr, sizeof(lenStr)) > 0);
         if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Content-Length", lenStr) ==
-            false) goto fail;
+            false) return false;
     }
-    if (SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), len) == false) goto fail;
+    /* No, may the client get it chunked (RFC 9112 6.1)? */
+    else if (conn->head.versionMinor >= 1u)
+    {
+        /* Yes */
+        if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Transfer-Encoding",
+                                  "chunked") == false) return false;
+    }
+    /* No, the close ends the body (RFC 9112 6.3), so Connection: close went in above */
+    else { SSF_ASSERT(conn->isClose || conn->isHead); }
+    return SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), len);
+}
 
+/* --------------------------------------------------------------------------------------------- */
+/* Sends a whole response with a copied body; false, with nothing sent, if it does not fit.      */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
+                     const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
+                     const uint8_t *bodyOpt, size_t bodyLen)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDRespCheck(req, status, contentTypeOpt, fieldsOpt, fieldCount);
+
+    SSF_REQUIRE(((status != 204u) && (status != 304u)) || (bodyLen == 0));
+    SSF_REQUIRE((bodyOpt != NULL) || (bodyLen == 0));
+    SSF_REQUIRE((uint64_t)bodyLen != SSF_HTTPD_LEN_UNKNOWN);
+
+    /* Does the request have a response already? */
+    if (conn->state != SSF_HTTPD_CONN_HANDLER) return false;
+
+    if (_SSFHTTPDRespHead(conn, status, contentTypeOpt, fieldsOpt, fieldCount,
+                          (uint64_t)bodyLen) == false) return false;
     /* Body, unless the request is HEAD */
     if (conn->isHead == false)
     {
-        if (bodyLen > (sizeof(conn->tx) - *len)) goto fail;
-        if (bodyLen > 0) memcpy(&conn->tx[*len], bodyOpt, bodyLen);
-        *len += bodyLen;
+        if (bodyLen > (sizeof(conn->tx) - conn->txLen)) return false;
+        if (bodyLen > 0) memcpy(&conn->tx[conn->txLen], bodyOpt, bodyLen);
+        conn->txLen += bodyLen;
     }
     _SSFHTTPDSendStart(conn, SSFPortGetTick64());
     return true;
-fail:
-    *len = 0;
-    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts a response whose body bodyOutFn gives after the handler returns; false if no fit.      */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDRespondStream(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
+                           const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
+                           uint64_t bodyLen, SSFHTTPDBodyOutFn_t bodyOutFn, void *ctxOpt)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDRespCheck(req, status, contentTypeOpt, fieldsOpt, fieldCount);
+    bool isClose = conn->isClose;
+    bool isCloseDelimited;
+
+    SSF_REQUIRE((status != 204u) && (status != 304u));
+    SSF_REQUIRE(bodyOutFn != NULL);
+
+    /* Does the request have a response already? */
+    if (conn->state != SSF_HTTPD_CONN_HANDLER) return false;
+
+    /* Does only the close end a body for this HTTP/1.0 client (RFC 9112 6.3)? */
+    isCloseDelimited = (bodyLen == SSF_HTTPD_LEN_UNKNOWN) && (conn->head.versionMinor == 0) &&
+                       (conn->isHead == false);
+    if (isCloseDelimited) conn->isClose = true;
+    if (_SSFHTTPDRespHead(conn, status, contentTypeOpt, fieldsOpt, fieldCount, bodyLen) == false)
+    {
+        conn->isClose = isClose;
+        return false;
+    }
+    /* Does a body follow? */
+    if ((conn->isHead == false) && (bodyLen > 0))
+    {
+        /* Yes, the send pump pulls it */
+        conn->bodyOutFn = bodyOutFn;
+        conn->bodyOutCtx = ctxOpt;
+        conn->outLeft = bodyLen;
+        conn->isOutChunked = (bodyLen == SSF_HTTPD_LEN_UNKNOWN) && (isCloseDelimited == false);
+    }
+    _SSFHTTPDSendStart(conn, SSFPortGetTick64());
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

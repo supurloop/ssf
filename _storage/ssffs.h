@@ -48,18 +48,18 @@ extern "C" {
 #define SSF_FS_NAME_MAX_LEN (15u)      /* File name characters, excluding the NUL terminator */
 #define SSF_FS_KEY_SIZE     (32u)      /* AES-256 volume key */
 #define SSF_FS_TAG_SIZE     (16u)      /* AES-SIV tag stored with each encrypted file */
-#define SSF_FS_SALT_SIZE    (16u)      /* Random salt given to Format with a key (USE-08) */
+#define SSF_FS_SALT_SIZE    (16u)      /* Random salt given to Format with a key */
 #define SSF_FS_MIN_SECTORS  (2u)       /* One reserve sector plus at least one data sector */
 
-/* On-flash format (D72..D74): little endian, records padded to SSF_FS_PROGRAM_UNIT */
+/* On-flash format: little endian, records padded to SSF_FS_PROGRAM_UNIT */
 #define SSF_FS_FORMAT_VERSION (1u)
 #define SSF_FS_KCV_SIZE (8u)                    /* Key check value in each sector header */
-#define SSF_FS_SIV_KEY_SIZE (64u)               /* AES-256-SIV key derived from the key (D91) */
+#define SSF_FS_SIV_KEY_SIZE (64u)               /* AES-256-SIV key derived from the key */
 #define SSF_FS_ROUND_UP_PU(n) \
     ((((n) + SSF_FS_PROGRAM_UNIT - 1u) / SSF_FS_PROGRAM_UNIT) * SSF_FS_PROGRAM_UNIT)
 #define SSF_FS_HEADER_SIZE (56u)                /* Encoded header, CRC included */
 #define SSF_FS_HEADER_PROG_SIZE SSF_FS_ROUND_UP_PU(SSF_FS_HEADER_SIZE)
-/* Header region (D96): two header copies, then two obsolete units */
+/* Header region: two header copies, then two obsolete units */
 #define SSF_FS_HEADER_COPY_OFFSET(c) ((uint32_t)(c) * SSF_FS_HEADER_PROG_SIZE)
 #define SSF_FS_OBSOLETE_OFFSET(c) \
     ((2u * SSF_FS_HEADER_PROG_SIZE) + ((uint32_t)(c) * SSF_FS_PROGRAM_UNIT))
@@ -69,10 +69,10 @@ extern "C" {
 #define SSF_FS_SLOT_REGION (SSF_FS_SLOT_PROG_SIZE + SSF_FS_PROGRAM_UNIT)  /* + status unit */
 #define SSF_FS_HEADER_FLAG_ENCRYPTED (0x01u)
 #define SSF_FS_SLOT_FLAG_TOMBSTONE (0x01u)
-#define SSF_FS_SLOT_FLAG_GEN_MASK (0x06u)   /* Copy generation, + 1 mod 4 per relocation (D105) */
+#define SSF_FS_SLOT_FLAG_GEN_MASK (0x06u)   /* Copy generation, + 1 mod 4 per relocation */
 #define SSF_FS_SLOT_FLAG_GEN_ONE (0x02u)
 
-/* Most extents in one file version (section 20.2): relocation never splits an extent */
+/* Most extents in one file version: relocation never splits an extent */
 #define SSF_FS_EXTENT_MAX_LEN (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION - SSF_FS_SLOT_REGION)
 #define SSF_FS_MAX_EXTENTS \
     (((SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE) / SSF_FS_EXTENT_MAX_LEN) + 2u)
@@ -115,7 +115,7 @@ typedef struct
     bool encrypted;
 } SSFFSStat_t;
 
-/* RAM form of a sector header (D73); the decoder returns version and geometry as stored */
+/* RAM form of a sector header; the decoder returns version and geometry as stored */
 typedef struct
 {
     uint8_t version;
@@ -132,13 +132,13 @@ typedef struct
     uint8_t salt[SSF_FS_SALT_SIZE];    /* HKDF salt of an encrypted volume, else zero */
 } SSFFSHeader_t;
 
-/* RAM form of a slot (D74) */
+/* RAM form of a slot */
 typedef struct
 {
     uint8_t flags;
     uint8_t extIndex;
     uint8_t extCount;
-    uint64_t sequence;                 /* Never 2^64 - 1 when written (S07) */
+    uint64_t sequence;                 /* Never 2^64 - 1 when written */
     uint32_t offset;                   /* Up to SSF_FS_SECTOR_SIZE; 16 bits on flash */
     uint16_t length;
     uint32_t extCRC;
@@ -152,14 +152,14 @@ typedef struct
 #define SSF_FS_ENTRY_HAS_PREVIOUS (0x04u)
 #define SSF_FS_ENTRY_OLDER_VERSION (0x08u)  /* A newer version than current is incomplete */
 #define SSF_FS_ENTRY_HAS_TOMB (0x10u)
-#define SSF_FS_ENTRY_TOMB_NEEDED (0x20u)    /* Older records of the name exist (D25, D79) */
+#define SSF_FS_ENTRY_TOMB_NEEDED (0x20u)    /* Older records of the name exist */
 
 /* SSFFSSector_t states */
 #define SSF_FS_SECTOR_DATA (1u)              /* Valid header of the volume's generation */
 #define SSF_FS_SECTOR_ERASED (2u)            /* Blank, header not yet written */
 #define SSF_FS_SECTOR_NEEDS_ERASE (3u)
-#define SSF_FS_SECTOR_EXCLUDED (4u)         /* Erase failed; unused until the next Mount (D31) */
-#define SSF_FS_SECTOR_ERASING (5u)          /* Erase started, not yet checked (FS-M13); RAM only */
+#define SSF_FS_SECTOR_EXCLUDED (4u)         /* Erase failed; unused until the next Mount */
+#define SSF_FS_SECTOR_ERASING (5u)          /* Erase started, not yet checked; RAM only */
 
 /* Location of one extent: sector index and slot index within it */
 typedef struct
@@ -168,9 +168,7 @@ typedef struct
     uint16_t slot;
 } SSFFSLoc_t;
 
-/* One complete file version in the RAM index (D48); lenCount packs the stored bytes (SIV tag */
-/* included when encrypted, bits 0..23) and the extent count (bits 24..31), so a version is no  */
-/* larger than with a 16-bit length; read them with SSF_FS_VER_LENGTH and SSF_FS_VER_EXT_COUNT */
+/* One file version in the RAM index; lenCount: stored bytes (bits 0..23), extents (24..31) */
 typedef struct
 {
     uint64_t sequence;
@@ -182,8 +180,7 @@ typedef struct
 #define SSF_FS_VER_LENGTH(ver) ((uint32_t)((ver)->lenCount & SSF_FS_VER_LENGTH_MAX))
 #define SSF_FS_VER_EXT_COUNT(ver) ((uint8_t)((ver)->lenCount >> 24))
 
-/* RAM index entry: a live file and/or a tombstone still needed (D79); 64-bit fields first so */
-/* alignment adds no padding                                                                  */
+/* RAM index entry: a live file and/or a needed tombstone; 64-bit fields first to avoid padding */
 typedef struct
 {
     SSFFSVersion_t current;
@@ -199,8 +196,7 @@ typedef struct
 {
     uint32_t eraseCount;
     uint32_t dataBottom;               /* Lowest data offset described by a valid slot */
-    uint32_t liveBytes;                /* Slots and padded data of current versions and */
-                                       /* needed tombstones */
+    uint32_t liveBytes;                /* Slots and data of live versions and needed tombs */
     uint16_t slotCount;                /* Slots in use, torn ones included */
     uint8_t state;
 } SSFFSSector_t;
@@ -209,7 +205,7 @@ typedef struct
 typedef struct
 {
     void *ctx;
-    uint64_t nextSequence;             /* 2^64 - 1: no write or remove possible (S07) */
+    uint64_t nextSequence;             /* 2^64 - 1: no write or remove possible */
     uint32_t generation;
     uint32_t maxFileSize;              /* Largest file the volume takes, from its headers */
     uint16_t sectorCount;
@@ -218,24 +214,18 @@ typedef struct
     SSFFSEntry_t entry[SSF_FS_MAX_FILES];
     SSFFSSector_t sector[SSF_FS_MAX_SECTORS];
 #if SSF_FS_ENABLE_ENCRYPTION == 1
-    uint8_t sivKey[SSF_FS_SIV_KEY_SIZE];  /* Derived AES-256-SIV key (D91); zeroized at Unmount */
-    uint8_t kcv[SSF_FS_KCV_SIZE];         /* Key check value written to new headers (D17) */
+    uint8_t sivKey[SSF_FS_SIV_KEY_SIZE];  /* Derived AES-256-SIV key; zeroized at Unmount */
+    uint8_t kcv[SSF_FS_KCV_SIZE];         /* Key check value written to new headers */
     uint8_t salt[SSF_FS_SALT_SIZE];       /* The volume's salt, written to new headers */
 #endif
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
-    SSF_FS_THREAD_SYNC_DECLARATION;    /* Volume lock (D51) */
+    SSF_FS_THREAD_SYNC_DECLARATION;    /* Volume lock */
 #endif
     uint32_t magic;
 } SSFFSVol_t;
 
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
-/*                                                                                               */
-/* Threads (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1): every call on a mounted volume holds that    */
-/* volume's lock for the whole call, so calls from several threads are safe. No call on a       */
-/* volume may overlap its Mount or Unmount. Format takes no lock: never Format a device range    */
-/* while a volume is mounted on it. Two volumes on one device need the port to lock the bus.     */
-/* No call may be made from an interrupt handler (calls wait on flash programs).                 */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
                  const uint8_t *saltOpt, SSFFSOutcome_t *outcomeOutOpt);

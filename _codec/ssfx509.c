@@ -4674,6 +4674,11 @@ bool SSFX509CheckSignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgOi
     static const uint8_t none[1] = { 0u };   /* The hashes want a pointer, even to no data */
     SSFX509PubKey_t key;
 
+    SSF_REQUIRE(keyCert != NULL);
+    SSF_REQUIRE(sigAlgOidRaw != NULL);
+    SSF_REQUIRE((sigAlgParamsOpt != NULL) || (sigAlgParamsLen == 0u));
+    SSF_REQUIRE((digestAlgOidRawOpt != NULL) || (digestAlgOidRawLen == 0u));
+
     _SSFX509KeyOfCert(keyCert, &key);
     return _SSFX509VerifySigKey(&key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt,
                                 sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, none, 0u,
@@ -4817,7 +4822,7 @@ static bool _SSFX509NCDNSWildMatch(const uint8_t *name, uint32_t nameLen,
 
     /* ... or when C is itself "L.R" for some one label L */
     if (constraintLen <= (rLen + 1u)) return false;
-    lLen = constraintLen - rLen - 1u;
+    lLen = (constraintLen - rLen) - 1u;
     if (constraint[lLen] != (uint8_t)'.') return false;
     if (!_SSFX509MemEqI(&constraint[lLen + 1u], r, rLen)) return false;
     for (i = 0; i < lLen; i++)
@@ -5351,7 +5356,7 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
 
         /* Is the subordinate CA count below it, (i - 1), over its pathLenConstraint? */
         if ((ca->pathLenConstraint >= 0) &&
-            ((uint32_t)(i - 1u) > (uint32_t)ca->pathLenConstraint)) /* Compared unsigned */
+            ((uint32_t)(i - 1u) > (uint32_t)ca->pathLenConstraint))
         {
             /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -5367,7 +5372,7 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
 
     /* Do the path's subordinate CAs exceed the anchor's pathLenConstraint (Sec. 6.1.4 (k))? */
     if ((iss->pathLenConstraint >= 0) &&
-        ((uint32_t)numSubCAs > (uint32_t)iss->pathLenConstraint)) /* Compared unsigned */
+        ((uint32_t)numSubCAs > (uint32_t)iss->pathLenConstraint))
     {
         /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -5558,6 +5563,12 @@ bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDe
                                const char *hostnameStrOpt, uint64_t nowUnixSec,
                                SSFX509VerifyErr_t *errOut)
 {
+    SSF_REQUIRE(chainDer != NULL);
+    SSF_REQUIRE(chainDerLen != NULL);
+    SSF_REQUIRE(trustDer != NULL);
+    SSF_REQUIRE(trustDerLen != NULL);
+    SSF_REQUIRE(errOut != NULL);
+
     return SSFX509VerifyChainEx(chainDer, chainDerLen, chainLen, trustDer, trustDerLen,
                                 trustCount, purpose, hostnameStrOpt, &nowUnixSec, errOut);
 }

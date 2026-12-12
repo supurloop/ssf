@@ -50,6 +50,12 @@ a protocol SSF does not cover, such as a custom Diffie-Hellman group.
   points.
 - Byte conversion is big-endian ([`FromBytes`](#ssfbnfrombytes) / [`ToBytes`](#ssfbntobytes):
   ASN.1, PKCS#1, SEC1) or little-endian (the `LE` forms: RFC 7748 / 8032).
+- **No DBC in limb-loop helpers:** `_SSFBNMulAddRow`, `_SSFBNMulCore`,
+  `_SSFBNSquareDoubleAddDiag`, `_SSFBNMontFinish`, `_SSFBNModExpSelect`, `_SSFBNModSmallStep`,
+  `_SSFBNEqMask`, `_SSFBNS30Divsteps`, `_SSFBNS30UpdateFG`, `_SSFBNS30UpdateDE`,
+  `_SSFBNS30Carry`, `_SSFBNS30AddIfNeg`, `_SSFBNToS30` and `_SSFBNFromS30` run once per limb
+  row, multiply, window, digit, squaring or divstep batch for callers that have already checked
+  their parameters.
 
 <a id="configuration"></a>
 

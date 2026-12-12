@@ -1764,6 +1764,16 @@ static void _SSFBNModMulCTShift(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *
     SSFBNLimb_t mask;
     SSFBNLimb_t borrow;
 
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(b != NULL);
+    SSF_REQUIRE(m != NULL);
+    SSF_REQUIRE(a->len == m->len);
+    SSF_REQUIRE(b->len == m->len);
+    SSF_REQUIRE(m->len >= 1u);
+    SSF_REQUIRE((2u * (uint32_t)m->len) <= (uint32_t)SSF_BN_MAX_LIMBS);
+    SSF_REQUIRE(m->len <= rOut->cap);
+
     _SSF_BN_COUNT(_ssfbnSlowPathCalls);
 
     /* prod = a * b. SSFBNMul has no zero-limb shortcut so it is CT over (a, b). */
@@ -2321,10 +2331,10 @@ bool SSFBNModInvOdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 #define _SSF_BN_S30_MAX_LIMBS _SSF_BN_S30_LIMBS(SSF_BN_MAX_MOD_LIMBS)
 
 /* Signed limbs need two's complement, arithmetic >> of negatives, modular uint32_t narrowing */
-typedef char _SSFBNS30ArithShiftCheck_t[((((int32_t)-2) >> 1) == (int32_t)-1) &&
-                                        ((((int64_t)-2) >> 1) == (int64_t)-1) &&
-                                        (((int32_t)0xFFFFFFFEu) == (int32_t)-2) &&
-                                        (((int32_t)0x80000000u) == INT32_MIN) ? 1 : -1];
+typedef char _SSFBNS30ArithShiftCheck_t[(((((int32_t)-2) >> 1) == (int32_t)-1) &&
+                                         ((((int64_t)-2) >> 1) == (int64_t)-1) &&
+                                         (((int32_t)0xFFFFFFFEu) == (int32_t)-2) &&
+                                         (((int32_t)0x80000000u) == INT32_MIN)) ? 1 : -1];
 
 /* 2x2 transition matrix of 30 divsteps: 2^30 * (f', g') = (u * f + v * g, q * f + r * g) */
 typedef struct
@@ -2572,6 +2582,10 @@ static bool _SSFBNS30IsPos(const int32_t *x, int32_t k, const int32_t *y, int32_
     bool lowNonZero = false;
     uint16_t i;
 
+    SSF_REQUIRE(x != NULL);
+    SSF_REQUIRE(y != NULL);
+    SSF_REQUIRE(n >= 1u);
+
     for (i = 0u; i < n; i++)
     {
         acc += ((int64_t)x[i] * k) + ((int64_t)y[i] * j);
@@ -2592,6 +2606,11 @@ static bool _SSFBNS30IsPos(const int32_t *x, int32_t k, const int32_t *y, int32_
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFBNS30CheckRange(const int32_t *d, const int32_t *e, const int32_t *m, uint16_t n)
 {
+    SSF_REQUIRE(d != NULL);
+    SSF_REQUIRE(e != NULL);
+    SSF_REQUIRE(m != NULL);
+    SSF_REQUIRE(n >= 1u);
+
     /* Is d or e outside (-2m, m), i.e. is d + 2m, m - d, e + 2m or m - e not positive? */
     if (!(_SSFBNS30IsPos(d, 1, m, 2, n) && _SSFBNS30IsPos(m, 1, d, -1, n) &&
           _SSFBNS30IsPos(e, 1, m, 2, n) && _SSFBNS30IsPos(m, 1, e, -1, n)))
@@ -4216,7 +4235,12 @@ static void _SSFBNModExpMontPubAny(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_
     SSFBN_DEFINE(aM, SSF_BN_MAX_MOD_LIMBS); /* a residue: at ctx->len, never above it */
     uint32_t i;
 
-    /* No argument checks by design: SSFBNModExpMontPub checks before calling. */
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(e != NULL);
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(a->len <= ctx->len);
+    SSF_REQUIRE(eBits >= 1u);
 
     /* Convert a once; a and ctx->rr are not read again, so r may be either from here on */
     SSFBNMontConvertIn(&aM, a, ctx);
@@ -4602,6 +4626,12 @@ static bool _SSFBNMRRoundPasses(SSFBN_t *xInOut, const SSFBN_t *mOne, const SSFB
 {
     uint32_t r;
     bool cont;
+
+    SSF_REQUIRE(xInOut != NULL);
+    SSF_REQUIRE(mOne != NULL);
+    SSF_REQUIRE(mNm1 != NULL);
+    SSF_REQUIRE(mont != NULL);
+    SSF_REQUIRE(s >= 1u);
 
     /* Is s small enough for the fixed squaring count? (s > 64 has probability 2^-64) */
     if (s <= _SSF_BN_MR_CT_SQUARINGS)

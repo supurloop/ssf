@@ -884,11 +884,16 @@ cleanup:
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFRSAGreaterThanPow2(const SSFBN_t *x, uint32_t k)
 {
-    uint32_t bitLen = SSFBNBitLen(x);
+    uint32_t bitLen;
     uint32_t kLimb = k / SSF_BN_LIMB_BITS;
     SSFBNLimb_t kMask = (SSFBNLimb_t)((((SSFBNLimb_t)1u) << (k % SSF_BN_LIMB_BITS)) - 1u);
     SSFBNLimb_t low = 0u;
     uint16_t i;
+
+    SSF_REQUIRE(x != NULL);
+    SSF_REQUIRE(x->limbs != NULL);
+
+    bitLen = SSFBNBitLen(x);
 
     /* OR together every bit below bit k */
     for (i = 0u; i < x->len; i++)
@@ -1303,9 +1308,13 @@ static uint32_t _SSFRSAMod65537(uint32_t x)
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFRSAMulMod65537(uint32_t a, uint32_t b)
 {
-    uint64_t p = SSF_CT_MUL32(a, b);
+    uint64_t p;
     uint32_t r;
 
+    SSF_REQUIRE(a < 65537u);
+    SSF_REQUIRE(b < 65537u);
+
+    p = SSF_CT_MUL32(a, b);
     /* p <= 2^32 and 2^32 == 1 mod 65537, so fold the high word into the low */
     r = (_SSFRSAMod65537((uint32_t)p) + (uint32_t)(p >> 32));
 
@@ -1543,6 +1552,9 @@ static bool _SSFRSAKeyGenPCT(const uint8_t *privDer, size_t privDerLen)
     size_t keyBytes;
     bool ok = false;
 
+    SSF_REQUIRE(privDer != NULL);
+    SSF_REQUIRE(privDerLen > 0u);
+
     /* Does the key decode as signing would decode it? */
     if (_SSFRSAPrivKeyDecode(privDer, privDerLen, &n, &e, NULL, &p, &q, &dp, &dq, &qInv,
                              &nLimbs))
@@ -1657,6 +1669,13 @@ bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDerOut, size_t privKeyDerSize,
                   size_t *privKeyDerLenOut, uint8_t *pubKeyDerOut, size_t pubKeyDerSize,
                   size_t *pubKeyDerLenOut)
 {
+    SSF_REQUIRE(privKeyDerOut != NULL);
+    SSF_REQUIRE(privKeyDerLenOut != NULL);
+    SSF_REQUIRE(pubKeyDerOut != NULL);
+    SSF_REQUIRE(pubKeyDerLenOut != NULL);
+    SSF_REQUIRE(privKeyDerSize >= SSF_RSA_MAX_PRIV_KEY_DER_SIZE);
+    SSF_REQUIRE(pubKeyDerSize >= SSF_RSA_MAX_PUB_KEY_DER_SIZE);
+
     /* Was no key pair generated? */
     if (!_SSFRSAKeyGenCore(bits, privKeyDerOut, privKeyDerSize, privKeyDerLenOut, pubKeyDerOut,
                            pubKeyDerSize, pubKeyDerLenOut))

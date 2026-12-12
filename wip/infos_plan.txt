@@ -294,3 +294,12 @@ C8  Done: b0fffc4 (KEM-01, CMS-08): fuzz_mlkem, fuzz_lms, fuzz_asn1, fuzz_x509, 
     constructed value around bytes that are not elements), malformed signature-algorithm
     parameters (refused later at verification by the inner/outer compare), and malformed
     SPKI parameters (e.g. a zero-length INTEGER where rsaEncryption has NULL; never read).
+    User decision: tighten. Done: b25eb54. Name values must be a supported string type
+    valid for it (UTF-8, PrintableString / IA5String repertoire, BMP / Universal length,
+    no NUL in 8-bit types); signature and SPKI parameters must be one well-formed DER
+    element (depth <= 8; BOOLEAN, INTEGER, BIT STRING, NULL, OID content checked).
+    RED: _UTRawFieldsDER failed at its first refusal; existing "non-string DN value is
+    skipped" and PSS outer-junk tests flipped to parse failures. GREEN: X509, CMS, TLSC,
+    AWSProvSim native; X509 ASan; rows embmin, pkcs1off, signoff, mldsaoff, slhdsaoff,
+    lmsoff. fuzz_x509 tolerance removed: 300 s on the old corpus, 0 aborts; with the
+    string check disabled it aborts (SSF accepts, OpenSSL refuses). M4 -Os +307 B code.

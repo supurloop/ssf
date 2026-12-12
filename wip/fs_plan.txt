@@ -3330,6 +3330,9 @@ D97  Tombstone decay.
      (b) Accept: a decayed tombstone may bring back the removed file's previous version
          until that version's sector is erased. Amend Q02; document it.
      Recommend (a): it meets Q02 as approved; tombstones are few and short-lived.
+     Amended 2026-12-12 (audit 3 I09, CD04 (a)): reclaim reads the redundant copy (the slot
+     after or before, same name and sequence) when the indexed copy is unreadable, and
+     copies the pair from it; only with both unreadable is the sector excluded.
 
 27.4 Result (2026-12-04)
   Done. Changes:

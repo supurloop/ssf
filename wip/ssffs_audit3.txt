@@ -136,7 +136,7 @@ S12. Erase that fails its blank check: tombstone released, removed file returns 
              Test: add an "erase starts but does nothing" fault to ssffssim and run probeC's
              case in the style of _SSFFSUTObsoleteFailTomb. Today "r" returns after the
              remount; once fixed, it stays NOT_FOUND.
-    Fixed  : 2026-12-11 (plan C02, CD03 (a)), uncommitted. slotCount is kept until the blank
+    Fixed  : 2026-12-11 (plan C02, CD03 (a), 2e798e3). slotCount is kept until the blank
              check passes, and erasing sectors count in tombstone release. Test
              _SSFFSUTEraseVerifyFailTomb (failed blank check; a release while the erase is
              in flight).
@@ -153,6 +153,9 @@ I09. Reclaim moves a tombstone pair from its indexed copy only
     reads the readable copy), but the redundancy D97 pays for is used only at Mount. Fix if
     wanted: on CORRUPT, try ent->tomb.slot + 1 when it decodes as a tombstone of the same
     name and sequence. From code, not probed.
+    Fixed  : 2026-12-12 (plan C03, CD04 (a)), uncommitted. On CORRUPT, reclaim copies the
+             pair from the redundant copy beside the indexed one. Test
+             _SSFFSUTTombCopyFallback (confirmed: old code fails a write with DEVICE).
 
 I10. Looked at, nothing found
     - Audit 2 fixes re-read: _SSFFSMayHoldRecords and _SSFFSReleaseTombs (S08, I07; gap in

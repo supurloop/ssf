@@ -193,7 +193,7 @@ Steps
              exists there; run probeA and probeB's stuck-padding cases once by hand: both
              must return OK).
   C02  S12: erase that fails its blank check releases a needed tombstone (LOW). Per CD03.
-       DONE 2026-12-11 (uncommitted). Result:
+       DONE 2026-12-11 (2e798e3). Result:
        - Tests:
          - _SSFFSUTObsoleteFailSetup is factored out of _SSFFSUTObsoleteFailTomb (no
            change in behavior).
@@ -250,5 +250,28 @@ Steps
              and sequence, copy the pair from it. Otherwise exclude as today.
        C03.3 Check: ssffs-p1. Docs: none (ssffs.md does not describe the pair); fs_plan.txt
              D97 gets one line.
+       DONE 2026-12-12 (uncommitted). Result:
+       - Test _SSFFSUTTombCopyFallback, two cases:
+         - c 0: the indexed copy is unreadable. "x"'s data is also unreadable, so sector a
+           is excluded when reclaimed and keeps "r"'s record; this keeps the tombstone
+           needed in any reclaim order. Without it, at PU 16 a was reclaimed before b,
+           the tombstone was released first, and the case never ran. "p" is then
+           rewritten until b is reclaimed. Then: b is not excluded, only a's exclusion
+           fails a write, "r"'s tombstone stays needed and has moved off b, the moved
+           tombstone decodes, and "r" is NOT_FOUND after the remount.
+         - c 1: both copies are unreadable, so b is excluded as before.
+         - _SSFFSCheckForTest is not used: it rejects the unreadable "x".
+       - Old code, and the fallback disabled (mutation): c 0 fails at PU 1 and PU 16 (a
+         write fails DEVICE over b).
+       - Fix:
+         - New _SSFFSTombCopySlot: the slot after, then before, the indexed one, below
+           slotCount, that decodes as a tombstone of the same name and sequence.
+         - In _SSFFSReclaimSector, on CORRUPT from the indexed copy, ent->tomb.slot moves
+           to that copy, and the pair is copied from it.
+       - Checks: ssffs-p1 PASS (60 s); ssffs-p1-asan PASS; PU 16 scratch PASS.
+       - Not tested: the slot-before branch (Mount indexes the first copy of a pair
+         unless that one does not decode).
+       - Docs: ssffs.md unchanged; fs_plan.txt D97 amended.
+       - Not run: main binary, cross builds.
   C04  Close: audit 3 Status line and each finding's Fixed / Done line with commit ids;
        this plan's Status. Main binary, full Linux suite and cross runs only if asked.

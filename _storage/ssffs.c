@@ -2347,6 +2347,34 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if ent's indexed tombstone has a readable copy beside it (the slot after or     */
+/* before, D97): a tombstone of the same name and sequence, slot in *kOut.                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSTombCopySlot(SSFFSVol_t *vol, const SSFFSEntry_t *ent, uint16_t *kOut)
+{
+    SSFFSSlot_t slot;
+    uint16_t i = ent->tomb.sector;
+    uint16_t k;
+    uint8_t c;
+
+    SSF_REQUIRE((vol != NULL) && (ent != NULL) && (kOut != NULL));
+
+    for (c = 0; c < 2u; c++)
+    {
+        if (c == 0u) k = (uint16_t)(ent->tomb.slot + 1u);
+        else if (ent->tomb.slot == 0u) break;
+        else k = (uint16_t)(ent->tomb.slot - 1u);
+        if (k >= vol->sector[i].slotCount) continue;
+        if (_SSFFSReadSlot(vol, i, k, &slot) == false) continue;
+        if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) ||
+            (slot.sequence != ent->tombSequence) || (strcmp(slot.name, ent->name) != 0)) continue;
+        *kOut = k;
+        return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Reclaims sector v (D27, D87..D89): relocate live records, drop previous versions held there,  */
 /* obsolete unit, erase, verify, header with count + 1, release tombstones. Returns OK, FULL    */
 /* (no destination), or DEVICE (v excluded if its erase or a source read failed).               */
@@ -2362,6 +2390,7 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
     SSFFSLoc_t copyLoc;
     uint64_t after;
     uint16_t e;
+    uint16_t k;
     uint8_t x;
     uint8_t c;
 
@@ -2390,8 +2419,14 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
             }
             if ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) && (ent->tomb.sector == v))
             {
-                /* A tombstone moves as a pair (D97), restoring a decayed copy */
+                /* A tombstone moves as a pair (D97), restoring a decayed copy; an unreadable */
+                /* indexed copy falls back to the redundant one beside it (audit 3 I09)       */
                 result = _SSFFSCopyRecord(vol, v, ent->tomb.slot, step.dest, &tombLoc);
+                if ((result == SSF_FS_OUTCOME_CORRUPT) && _SSFFSTombCopySlot(vol, ent, &k))
+                {
+                    ent->tomb.slot = k;
+                    result = _SSFFSCopyRecord(vol, v, k, step.dest, &tombLoc);
+                }
                 if (result == SSF_FS_OUTCOME_OK)
                 {
                     /* The first copy is a whole tombstone: it takes the pair's accounting even */

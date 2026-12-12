@@ -6145,6 +6145,92 @@ static void _SSFFSUTExcludedTomb(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests reclaim of a tombstone pair whose indexed copy is unreadable (audit 3 I09): the    */
+/* redundant copy next to it is read instead, so the sector is reclaimed, not excluded, no write */
+/* fails over it, and "r" stays removed after a remount. With the redundant copy unreadable too the     */
+/* sector is excluded as before.                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTTombCopyFallback(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSLoc_t tomb;
+    SSFFSSlot_t slot;
+    uint8_t aState;
+    uint32_t bErase;
+    size_t len;
+    uint16_t a;
+    uint16_t b;
+    uint16_t j;
+    uint8_t c;
+
+    for (c = 0; c < 2u; c++)
+    {
+        /* Indexed copy unreadable; c == 1: its redundant copy too. "x"'s data unreadable    */
+        /* too, so a is excluded when reclaimed and keeps "r"'s record: the tombstone stays  */
+        /* needed whatever order the sectors are reclaimed in                                */
+        _SSFFSUTExclSetup(&vol, &a, &b);
+        SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, _SSFFSUTDataAt(&vol, "x") + 10u));
+        tomb = _SSFFSUTEntry(&vol, "r")->tomb;
+        SSF_ASSERT(tomb.slot + 1u < vol.sector[b].slotCount);
+        SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, (uint32_t)(_SSFFSUTSlotPtr(b, tomb.slot) - _ssfFSUTMem)));
+        if (c == 1u)
+        {
+            SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim,
+                                             (uint32_t)(_SSFFSUTSlotPtr(b, (uint16_t)(tomb.slot + 1u)) -
+                                                        _ssfFSUTMem)));
+        }
+        bErase = vol.sector[b].eraseCount;
+
+        /* Rewrite "p" until b is reclaimed (c == 0) or excluded (c == 1) */
+        for (j = 0; (j < SSF_FS_UT_EXCL_WRITES) && (vol.sector[b].eraseCount == bErase) &&
+                    (vol.sector[b].state != SSF_FS_SECTOR_EXCLUDED); j++)
+        {
+            outcome = SSF_FS_OUTCOME_MAX;
+            aState = vol.sector[a].state;
+            if (SSFFSWriteFile(&vol, "p", _SSFFSUTPattern(1500, (uint8_t)(60u + j)), 1500,
+                               &outcome) == false)
+            {
+                /* Only the write that excludes a, or (c == 1) b */
+                SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+                SSF_ASSERT(((aState != SSF_FS_SECTOR_EXCLUDED) &&
+                            (vol.sector[a].state == SSF_FS_SECTOR_EXCLUDED)) ||
+                           ((c == 1u) && (vol.sector[b].state == SSF_FS_SECTOR_EXCLUDED)));
+            }
+            else SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+        }
+        SSF_ASSERT(j < SSF_FS_UT_EXCL_WRITES);
+        if (c == 0u)
+        {
+            SSF_ASSERT((vol.sector[b].eraseCount > bErase) &&
+                       (vol.sector[b].state != SSF_FS_SECTOR_EXCLUDED));
+            /* The moved tombstone reads (the volume check would reject unreadable "x") */
+            tomb = _SSFFSUTEntry(&vol, "r")->tomb;
+            SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(tomb.sector, tomb.slot),
+                                               SSF_FS_SLOT_PROG_SIZE, &slot) &&
+                       (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) && (strcmp(slot.name, "r") == 0));
+        }
+        else SSF_ASSERT(vol.sector[b].state == SSF_FS_SECTOR_EXCLUDED);
+        SSF_ASSERT((_SSFFSUTEntry(&vol, "r") != NULL) &&
+                   (_SSFFSUTEntry(&vol, "r")->flags & SSF_FS_ENTRY_TOMB_NEEDED));
+        if (c == 0u) SSF_ASSERT(_SSFFSUTEntry(&vol, "r")->tomb.sector != b);
+
+        /* "r" stays removed (c == 1: both copies unreadable, so Mount may not see either) */
+        if (c == 1u)
+        {
+            SSF_ASSERT(SSFFSSize(&vol, "r", &len, &outcome) == false);
+            SSFFSUnmount(&vol);
+            continue;
+        }
+        _SSFFSUTRemount(&vol);
+        outcome = SSF_FS_OUTCOME_MAX;
+        SSF_ASSERT((SSFFSSize(&vol, "r", &len, &outcome) == false) &&
+                   (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Builds the audit 2 I07 state: _SSFFSUTExclSetup's volume, then the write that first reclaims  */
 /* sector *aOut with its obsolete-unit program failed, so a is NEEDS_ERASE, not obsolete, and    */
 /* still holds its records (removed "r"'s among them).                                           */
@@ -6494,6 +6580,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTExcludedTomb();
     _SSFFSUTObsoleteFailTomb();
     _SSFFSUTEraseVerifyFailTomb();
+    _SSFFSUTTombCopyFallback();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
     _SSFFSUTReclaimCuts();

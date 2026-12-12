@@ -44,6 +44,7 @@ Status     : DECIDED 2026-12-12 (was DRAFT). Requirements, design rules, design 
              N03 done 2026-12-12; next step N04 (torn/marginal pages, ECC scrubbing),
              design in 10; ND18 (a) decided 2026-12-12.
              N04 done 2026-12-12; next step N05 (refinement suite against a NOR model).
+             N05 done 2026-12-12; next step N06 (ssffs and ssffsr through the layer).
 
 1. WHY A LAYER, AND WHAT IT MUST PRESERVE
 -----------------------------------------
@@ -563,6 +564,17 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
        program/erase streams; after a cut at every NAND op the layer's virtual image must
        equal a state the NOR model could reach by one cut at the matching virtual op (U4),
        and never show a programmed region as erased (U6). Plus fault kinds and bad blocks.
+       DONE 2026-12-12: unit test ssfnand _SSFNANDUTRefine. A seeded stream of 160 virtual
+       ops (programs half small, half up to two pages; erases; task steps; a remount every
+       25) on a device with a factory bad and a worn block runs once per NAND op of the
+       stream (272) with a cut there, kinds in turn, and again with a failure there, kinds
+       in turn; about 12 compactions per run. After a cut: every other sector as before, the
+       op's sector exactly as before or after (no partial or erased-looking state), then the
+       op redone and a remounted check. After a failure: the op succeeded, reads match, the
+       op's bytes read exactly after a remount. As built: the reference is the unit test's
+       RAM model (same program/erase semantics as ssffssim, and stricter: whole before or
+       after, where U4 allows partial programs); replay from the start, not snapshots, so
+       the layer's RAM state at each fault is the real one. ~0.2 s at -O3.
   N06  Upper-module runs through the layer, without changing ssffs or ssffsr: a harness in
        the layer's own unit tests (like audit 4 probe D) that drives ssffs and ssffsr
        workloads over the layer with NAND cuts and failures, comparing the app model, the

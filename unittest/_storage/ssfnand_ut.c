@@ -1115,6 +1115,205 @@ static void _SSFNANDUTScrub(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Refinement suite (plan N05): a seeded stream of virtual programs, erases, task steps and      */
+/* remounts, replayed with one fault at NAND op at; the RAM model is the NOR reference.          */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_NAND_UT_REFINE_OPS (160u)
+#define SSF_NAND_UT_REFINE_CUT (0)
+#define SSF_NAND_UT_REFINE_FAIL (1)
+
+typedef struct
+{
+    uint8_t kind;                      /* 0 program, 1 erase, 2 task step, 3 remount */
+    uint16_t s;
+    uint32_t within;
+    uint32_t len;
+} SSFNANDUTOp_t;
+
+static uint32_t _ssfNANDUTRng;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the next pseudo-random number of the stream.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFNANDUTRand(void)
+{
+    _ssfNANDUTRng = (_ssfNANDUTRng * 1103515245u) + 12345u;
+    return _ssfNANDUTRng >> 8;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets *opOut to stream op i, chosen from the model: programs land on erased bytes (U2).        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTNextOp(uint32_t i, SSFNANDUTOp_t *opOut)
+{
+    uint32_t off;
+    uint32_t size;
+    uint32_t base;
+    uint32_t r = _SSFNANDUTRand();
+
+    memset(opOut, 0, sizeof(SSFNANDUTOp_t));
+    opOut->s = (uint16_t)((r >> 4) % SSF_NAND_UT_SECTORS);
+    (void)_SSFNANDUTPart(opOut->s, &off, &size, &base);
+    opOut->within = _ssfNANDUTCursor[opOut->s] + ((r >> 10) % 40u);
+    if ((i % 25u) == 24u) opOut->kind = 3;
+    else if ((r % 16u) < 2u) opOut->kind = 2;
+    else if (((r % 16u) == 2u) || (opOut->within >= size)) opOut->kind = 1;
+    else
+    {
+        /* Half small (logs fill and compact), half up to two pages */
+        opOut->len = 1u + (_SSFNANDUTRand() % SSF_MIN(size - opOut->within,
+                                                      ((r & 0x100u) != 0) ? 40u : 600u));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs op with tag; returns its result. Programs and erases update the model and cursor.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDUTRunOp(const SSFNANDUTOp_t *op, uint8_t tag)
+{
+    switch (op->kind)
+    {
+    case 0:
+        if (_SSFNANDUTProgram(op->s, op->within, op->len, tag) == false) return false;
+        _ssfNANDUTCursor[op->s] = (uint16_t)(op->within + op->len);
+        return true;
+    case 1: return _SSFNANDUTErase(op->s);
+    case 2: (void)SSFNANDTask(&_ssfNANDUTNand); return true;
+    default: return _SSFNANDUTMount();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the device after a cut during op (model and cursors as before it): after a remount     */
+/* every other sector reads as before, op's sector as before or after (U4, ND06; U6); then the   */
+/* layer redoes the op and keeps working.                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTRefineCut(const SSFNANDUTOp_t *op, uint8_t tag)
+{
+    uint32_t off;
+    uint32_t size;
+    uint32_t base;
+    uint16_t t;
+    bool isNew;
+
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    SSF_ASSERT(_SSFNANDUTMount());
+    memcpy(_ssfNANDUTNew, _ssfNANDUTModel, sizeof(_ssfNANDUTNew));
+    (void)_SSFNANDUTPart(op->s, &off, &size, &base);
+    if (op->kind == 0)
+    {
+        _SSFNANDUTFill(tag);
+        memcpy(&_ssfNANDUTNew[base + op->within], _ssfNANDUTData, op->len);
+    }
+    else if (op->kind == 1) memset(&_ssfNANDUTNew[base], 0xff, size);
+    for (t = 0; t < SSF_NAND_UT_SECTORS; t++)
+    { if (t != op->s) SSF_ASSERT(_SSFNANDUTSectorIs(t, _ssfNANDUTModel)); }
+    isNew = _SSFNANDUTSectorIs(op->s, _ssfNANDUTNew);
+    SSF_ASSERT(isNew || _SSFNANDUTSectorIs(op->s, _ssfNANDUTModel));
+
+    /* Redo what did not happen */
+    if (isNew && (op->kind == 0))
+    {
+        memcpy(_ssfNANDUTModel, _ssfNANDUTNew, sizeof(_ssfNANDUTModel));
+        _ssfNANDUTCursor[op->s] = (uint16_t)(op->within + op->len);
+    }
+    else SSF_ASSERT(_SSFNANDUTRunOp(op, tag));
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the device after a device failure during op, which still succeeded (ND08, DR07): the   */
+/* sector reads as the model; after a remount the others do, op's sector does or fails, and the  */
+/* bytes op programmed read exactly (U6). An erase then clears any doubt.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTRefineFail(const SSFNANDUTOp_t *op)
+{
+    SSFNANDPart_t *part;
+    uint32_t off;
+    uint32_t size;
+    uint32_t base;
+    uint16_t t;
+
+    SSF_ASSERT(_SSFNANDUTSectorIs(op->s, _ssfNANDUTModel));
+    SSF_ASSERT(_SSFNANDUTMount());
+    for (t = 0; t < SSF_NAND_UT_SECTORS; t++)
+    {
+        part = _SSFNANDUTPart(t, &off, &size, &base);
+        if (t != op->s) SSF_ASSERT(_SSFNANDUTSectorIs(t, _ssfNANDUTModel));
+        else if (SSFNANDRead(part, off, _ssfNANDUTBuf, size))
+        { SSF_ASSERT(memcmp(_ssfNANDUTBuf, &_ssfNANDUTModel[base], size) == 0); }
+    }
+    if (op->kind == 0) SSF_ASSERT(_SSFNANDUTReads(op->s, op->within, op->len));
+    SSF_ASSERT(_SSFNANDUTErase(op->s));
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs the stream on a fresh device (one factory bad, one worn block) with a fault of mode and  */
+/* kind armed at NAND op at; checks the fault's op as above. Returns true if the fault fired.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDUTRefineRun(uint8_t mode, uint32_t at, uint8_t kind)
+{
+    SSFNANDGeometry_t geo;
+    SSFNANDUTOp_t op;
+    uint32_t i;
+    uint8_t tag;
+    bool isOK;
+
+    _SSFNANDUTGeo(&geo, NULL);
+    if (_ssfNANDUTNand.magic != 0) SSFNANDUnmount(&_ssfNANDUTNand);
+    _SSFNANDUTSimInit();
+    SSFNANDSimSetFactoryBad(&_ssfNANDUTSim, 5);
+    SSFNANDSimSetWorn(&_ssfNANDUTSim, 9);
+    SSF_ASSERT(SSFNANDFormat(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 2));
+    SSF_ASSERT(_SSFNANDUTMount());
+    if (mode == SSF_NAND_UT_REFINE_CUT) SSFNANDSimCutAt(&_ssfNANDUTSim, at, (SSFNANDSimCut_t)kind);
+    else SSFNANDSimFailAt(&_ssfNANDUTSim, at, (SSFNANDSimFail_t)kind);
+
+    _ssfNANDUTRng = 2026u;
+    for (i = 0; i < SSF_NAND_UT_REFINE_OPS; i++)
+    {
+        _SSFNANDUTNextOp(i, &op);
+        tag = (uint8_t)i;
+        isOK = _SSFNANDUTRunOp(&op, tag);
+        if ((mode == SSF_NAND_UT_REFINE_CUT) && _ssfNANDUTSim.isPoweredOff)
+        {
+            SSF_ASSERT((isOK == false) || (op.kind == 2u));  /* A task step has no result */
+            _SSFNANDUTRefineCut(&op, tag);
+            return true;
+        }
+        SSF_ASSERT(isOK);
+        if ((mode == SSF_NAND_UT_REFINE_FAIL) && (_ssfNANDUTSim.isFailArmed == false))
+        {
+            _SSFNANDUTRefineFail(&op);
+            return true;
+        }
+    }
+
+    /* The fault was not reached: the stream ran whole */
+    SSFNANDSimCutAt(&_ssfNANDUTSim, UINT32_MAX, SSF_NAND_SIM_CUT_CLEAN);
+    SSFNANDSimFailAt(&_ssfNANDUTSim, UINT32_MAX, SSF_NAND_SIM_FAIL_STATUS);
+    _SSFNANDUTCheck();
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests refinement (plan N05): a cut of every kind and a failure of every kind at every    */
+/* NAND op of the stream, kinds taken in turn.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTRefine(void)
+{
+    uint32_t at;
+
+    for (at = 0; _SSFNANDUTRefineRun(SSF_NAND_UT_REFINE_CUT, at,
+                                     (uint8_t)(at % (uint32_t)SSF_NAND_SIM_CUT_MAX)); at++) { }
+    SSF_ASSERT(at > 100u);
+    for (at = 0; _SSFNANDUTRefineRun(SSF_NAND_UT_REFINE_FAIL, at,
+                                     (uint8_t)(at % (uint32_t)SSF_NAND_SIM_FAIL_MAX)); at++) { }
+    SSF_ASSERT(at > 100u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit tests for ssfnand's external interface.                                         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDUnitTest(void)
@@ -1136,6 +1335,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTTask();
     _SSFNANDUTSuspect();
     _SSFNANDUTScrub();
+    _SSFNANDUTRefine();
     if (_ssfNANDUTNand.magic != 0) SSFNANDUnmount(&_ssfNANDUTNand);
     SSFNANDSimDeInit(&_ssfNANDUTSim);
 }

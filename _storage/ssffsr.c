@@ -395,6 +395,7 @@ static void _SSFFSRCtrBegin(const SSFFSRVol_t *vol, SSFAESCTRContext_t *ctrOut, 
     SSF_REQUIRE((vol != NULL) && (ctrOut != NULL));
 
     _SSFFSRCtrBlock(seq, recNonce, pos, block);
+    memset(ctrOut, 0, sizeof(*ctrOut));   /* Begin reads the magic: never an indeterminate one */
     SSFAESCTRBegin(ctrOut, vol->encKey, SSF_FSR_KEY_SIZE, block);
 }
 
@@ -414,6 +415,7 @@ static void _SSFFSRTagBegin(const SSFFSRVol_t *vol, SSFAESCMACContext_t *cmacOut
     _SSFFSRPutU64(&prefix[4], offset);
     _SSFFSRPutU64(&prefix[12], nonce);
     _SSFFSRPutU64(&prefix[20], recNonce);
+    memset(cmacOut, 0, sizeof(*cmacOut));   /* Begin reads the magic: never an indeterminate one */
     SSFAESCMACBegin(cmacOut, vol->macKey, SSF_FSR_KEY_SIZE);
     SSFAESCMACUpdate(cmacOut, prefix, sizeof(prefix));
     SSFAESCMACUpdate(cmacOut, recHdr, SSF_FSR_REC_HDR_SIZE);

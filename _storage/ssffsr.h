@@ -57,7 +57,7 @@ extern "C" {
 #define SSF_FSR_KCV_SIZE (8u)                   /* Key check value in each sector header */
 #define SSF_FSR_CURSOR_SLOTS (4u)               /* Service cursors in each header (max consumers) */
 #define SSF_FSR_ROUND_UP_PU(n) \
-    ((((n) + SSF_FSR_PROGRAM_UNIT - 1u) / SSF_FSR_PROGRAM_UNIT) * SSF_FSR_PROGRAM_UNIT)
+    (((((n) + SSF_FSR_PROGRAM_UNIT) - 1u) / SSF_FSR_PROGRAM_UNIT) * SSF_FSR_PROGRAM_UNIT)
 #define SSF_FSR_HEADER_TAG_AT (104u)            /* Header tag offset, after the CRC */
 #define SSF_FSR_HEADER_SIZE (SSF_FSR_HEADER_TAG_AT + SSF_FSR_TAG_SIZE)  /* CRC and tag included */
 #define SSF_FSR_NONCE_SIZE (8u)                 /* Random per sector open of an encrypted volume */

@@ -542,7 +542,7 @@ static void _SSFFSRKeepPayload(uint8_t *payloadOutOpt, uint32_t done, const uint
     {
         /* Is the byte past the record header? */
         if ((done + i) >= SSF_FSR_REC_HDR_SIZE)
-        { payloadOutOpt[done + i - SSF_FSR_REC_HDR_SIZE] = chunkBuf[i]; }
+        { payloadOutOpt[(done + i) - SSF_FSR_REC_HDR_SIZE] = chunkBuf[i]; }
     }
 }
 
@@ -762,7 +762,7 @@ static void _SSFFSRWalkWindow(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, 
     expect = _SSFFSRPrevSequence(seq, isSkip);
     while ((winOut->count < maxCount) && (expect != 0))
     {
-        j = (uint16_t)((winOut->oldest + n - 1u) % n);
+        j = (uint16_t)(((winOut->oldest + n) - 1u) % n);
         /* Does sector j not continue the ring (header, sequence, start, key and salt)? */
         if ((_SSFFSRReadHeader(vol, vol->ctx, j, &h, NULL, NULL) == false) ||
             (_SSFFSRIsHeaderOurs(&h, j, n) == false) ||
@@ -836,7 +836,7 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
     expect = _SSFFSRPrevSequence(vol->headSequence, vol->isHeadSkip);
     for (k = 1; (k < vol->windowCount) && (isFound == false); k++)
     {
-        j = (uint16_t)((vol->head + vol->sectorCount - k) % vol->sectorCount);
+        j = (uint16_t)(((vol->head + vol->sectorCount) - k) % vol->sectorCount);
         if (_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false) return;
         offset = hdr.sectorStart;
         pos = SSF_FSR_RECORD_AREA;
@@ -1440,7 +1440,7 @@ static SSFFSROutcome_t _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset
     expect = _SSFFSRPrevSequence(vol->headSequence, vol->isHeadSkip);
     for (k = 1; (k < vol->windowCount) && (*startOut > offset); k++)
     {
-        j = (uint16_t)((vol->head + n - k) % n);
+        j = (uint16_t)(((vol->head + n) - k) % n);
         /* Is header j unreadable, not ours or out of sequence? */
         if ((_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, &hdr, NULL, &isFail) == false) ||
             (_SSFFSRIsHeaderOurs(&hdr, j, n) == false) || (hdr.sequence != expect))
@@ -2053,7 +2053,7 @@ static void _SSFFSRStatBody(SSFFSRVol_t *vol, SSFFSRStat_t *statOut)
 
     /* The head's room, plus whole sectors that can open before a roll-over drops data */
     freeLen = vol->isHeadClosed ? 0 : (uint64_t)(SSF_FSR_SECTOR_SIZE - vol->headPos);
-    freeLen += (uint64_t)(vol->sectorCount - 1u - vol->windowCount) *
+    freeLen += (uint64_t)((vol->sectorCount - 1u) - vol->windowCount) *
                (uint64_t)(SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA);
     memset(statOut, 0, sizeof(SSFFSRStat_t));
     statOut->startOffset = vol->startOffset;

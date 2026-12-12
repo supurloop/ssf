@@ -1,0 +1,4 @@
+/* Checked by app.js: the page's text color comes from here */
+body { color: rgb(1, 2, 3); font-family: monospace; margin: 2em; }
+h1 { font-size: 1.2em; }
+pre { white-space: pre-wrap; }

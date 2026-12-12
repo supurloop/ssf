@@ -212,6 +212,37 @@ static bool _SSFNetSockUTOpenRetry(SSFNetSock_t *s, const char *hostStr, uint16_
     return false;
 }
 
+static bool _SSFNetSockUTReadable(SSFNetSockUTFd_t fd, uint32_t ms);
+static SSFNetIOResult_t _SSFNetSockUTRecvWait(SSFNetSock_t *s, uint8_t *buf, size_t size,
+                                              size_t *gotOut);
+
+/* --------------------------------------------------------------------------------------------- */
+/* Verifies that after s's shutdown() peer reads end of stream, and s still gets peer's bytes.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockUTHalfClosed(SSFNetSock_t *s, SSFNetSockUTFd_t peer)
+{
+    static const uint8_t late[] = { 'l', 'a', 't', 'e' };
+    uint8_t buf[sizeof(late)];
+    size_t got = 0;
+
+    SSF_REQUIRE(s != NULL);
+
+    /* Has the peer got end of stream (FIN), not just silence? */
+    SSF_ASSERT(_SSFNetSockUTReadable(peer, 5000u));
+    SSF_ASSERT(recv(peer, (char *)buf, (int)sizeof(buf), 0) == 0);
+    /* Yes, and the other direction still carries bytes */
+    SSF_ASSERT(send(peer, (const char *)late, (int)sizeof(late), 0) == (int)sizeof(late));
+    while (got < sizeof(buf))
+    {
+        size_t n = 0;
+
+        SSF_ASSERT(_SSFNetSockUTRecvWait(s, (buf + got), (sizeof(buf) - got), &n) ==
+                   SSF_NET_IO_SUCCESS);
+        got += n;
+    }
+    SSF_ASSERT(memcmp(buf, late, sizeof(late)) == 0);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Verifies an open connection carries bytes both ways, then closes it.                          */
 /* --------------------------------------------------------------------------------------------- */
@@ -251,6 +282,7 @@ static void _SSFNetSockUTEcho(SSFNetSock_t *s, const SSFNetSockUTListener_t *l)
     /* shutdown() succeeds at once and on repeat, and recv() stays valid after it */
     SSF_ASSERT(s->transport.shutdown(&s->transport) == SSF_NET_IO_SUCCESS);
     SSF_ASSERT(s->transport.shutdown(&s->transport) == SSF_NET_IO_SUCCESS);
+    _SSFNetSockUTHalfClosed(s, peer);
 
     /* Peer close is reported as CLOSED */
     (void)SSF_NETSOCK_UT_CLOSE(peer);
@@ -697,6 +729,7 @@ static void _SSFNetSockUTChildEcho(SSFNetSock_t *child, SSFNetSockUTFd_t fd)
     SSF_ASSERT(recv(fd, (char *)buf, (int)sizeof(buf), MSG_WAITALL) == (int)sizeof(buf));
     SSF_ASSERT(memcmp(buf, ping, sizeof(ping)) == 0);
     SSF_ASSERT(t->shutdown(t) == SSF_NET_IO_SUCCESS);
+    _SSFNetSockUTHalfClosed(child, fd);
 
     (void)SSF_NETSOCK_UT_CLOSE(fd);
     SSF_ASSERT(_SSFNetSockUTRecvWait(child, buf, sizeof(buf), &got) == SSF_NET_IO_CLOSED);

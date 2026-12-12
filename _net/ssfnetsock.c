@@ -109,6 +109,7 @@
 #define SSF_NETSOCK_ESHUTDOWN        WSAESHUTDOWN
 #define SSF_NETSOCK_EMSGSIZE         WSAEMSGSIZE      /* recv() of an oversize datagram        */
 #define SSF_NETSOCK_CLOSE(s)         closesocket((SOCKET)(s))
+#define SSF_NETSOCK_SHUT_WR          SD_SEND          /* shutdown(): end the sending side      */
 #define SSF_NETSOCK_SEND_FLAGS       (0)
 #define SSF_NETSOCK_FD(s)            ((SOCKET)(s))    /* Handle as the API wants it            */
 #define SSF_NETSOCK_NFDS(s)          (0)              /* select() ignores nfds on Winsock      */
@@ -124,6 +125,7 @@ typedef int SSFNetSockIOLen_t;                        /* send()/recv() byte coun
 #define SSF_NETSOCK_ESHUTDOWN        EPIPE
 #define SSF_NETSOCK_EMSGSIZE         EMSGSIZE         /* Not returned by recv(); it truncates  */
 #define SSF_NETSOCK_CLOSE(s)         close(s)
+#define SSF_NETSOCK_SHUT_WR          SHUT_WR          /* shutdown(): end the sending side      */
 #ifdef MSG_NOSIGNAL
 #define SSF_NETSOCK_SEND_FLAGS       (MSG_NOSIGNAL)   /* No SIGPIPE on a reset peer */
 #else
@@ -1052,7 +1054,7 @@ static SSFNetIOResult_t _SSFNetSockSend(SSFNetTransport_t *t, const uint8_t *buf
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns SUCCESS when connected, else ERROR; accepted bytes are already in the kernel.         */
+/* Ends the sending side (TCP: FIN after the bytes already in the kernel); SUCCESS when done.    */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFNetSockShutdown(SSFNetTransport_t *t)
 {
@@ -1061,7 +1063,17 @@ static SSFNetIOResult_t _SSFNetSockShutdown(SSFNetTransport_t *t)
     SSF_REQUIRE(t != NULL);
     s = _SSFNetSockSelf(t);
 
-    return (s->state == SSF_NETSOCK_STATE_CONNECTED) ? SSF_NET_IO_SUCCESS : SSF_NET_IO_ERROR;
+    if (s->state != SSF_NETSOCK_STATE_CONNECTED) return SSF_NET_IO_ERROR;
+    /* Is this a TCP stream, whose end the peer must see? */
+    if (s->type == SSF_NETSOCK_TYPE_TCP)
+    {
+        /* Yes, end this side; receiving goes on, and a repeat call succeeds */
+        if (shutdown(SSF_NETSOCK_FD(s->sock), SSF_NETSOCK_SHUT_WR) != 0)
+        {
+            return _SSFNetSockMapIOError(SSF_NETSOCK_ERRNO(), SSF_NET_IO_WANT_WRITE, s->type);
+        }
+    }
+    return SSF_NET_IO_SUCCESS;
 }
 
 /* --------------------------------------------------------------------------------------------- */

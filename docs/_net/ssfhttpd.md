@@ -471,8 +471,9 @@ the table can be reached.
 - **gzip:** a path may have a plain file and a gzip-coded one (`isGzip`). The gzip file is sent
   with `Content-Encoding: gzip` if `Accept-Encoding` takes gzip ([RFC 9110] 12.5.3: no field,
   `gzip` or `x-gzip`, or `*`, with a weight not 0), else the plain one. A path with only a gzip
-  file gets 406 Not Acceptable from a client that refuses gzip. A path with a gzip file sends
-  `Vary: Accept-Encoding`, so a cache keeps the two apart.
+  file gets 406 Not Acceptable from a client that refuses gzip. A client that sends no
+  `Accept-Encoding`, such as curl without `--compressed`, gets the gzip file. A path with a gzip
+  file sends `Vary: Accept-Encoding`, so a cache keeps the two apart.
 - **Validation:** a file with `etagOpt` sends `ETag`; a request whose `If-None-Match` names it
   (weak comparison, or `*`) gets 304 Not Modified with `ETag`, `Cache-Control` and `Vary` only
   ([RFC 9110] 13.1.2, 15.4.5). Give each coding of a path its own tag.

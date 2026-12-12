@@ -194,7 +194,18 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              id, all slots FREE within bounded rounds, Stop leaves none open. No server
              finding; 3 planted bugs caught in < 60 s; 600 s clean (1.55 M inputs); corpus
              reaches 96% of ssfhttpd.c lines (rest: timeouts, listener failure, Date, getters).
-             Next: V03 (live interop).
+             V03 committed: unittest/tools/httpd-interop/ (run.sh, interop.py, httpd_interop.c,
+             www/ via tools/statictable --both, README). 49 rows, all pass (also --asan): curl
+             16, python http.client 1, ssfhttpc 5, raw 22 (pipelining, 20 smuggling probes),
+             slow 4 (slowloris, slow body, slow reader), headless Firefox 1 (6 parallel
+             connections, gzip, revalidation, CORS preflight, EventSource reconnect with
+             Last-Event-ID). Found and fixed: ssfnetsock TCP shutdown() was a no-op, so FIN
+             came only after the 2 s linger (close-delimited bodies and Connection: close
+             held back); now shutdown(SHUT_WR / SD_SEND), with a half-close test in
+             ssfnetsock_ut (httpc interop rows re-run: 54/54). Decided 2026-12-12 (user): no
+             Accept-Encoding keeps getting gzip (RFC 9110 12.5.3); ssfhttpd.md now says so.
+             Seen, not ours: httpc-interop docex.py no longer finds ex-open in ssfhttpc.md.
+             Next: V04 (config matrix, cross targets, stack and size).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

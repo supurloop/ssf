@@ -14,9 +14,8 @@ Constraints: (1) Never a partial page write: every NAND page is programmed exact
              the section says why.
              (3) SLC NAND only (user, 2026-12-12): raw SLC parallel or SPI NAND. MLC, TLC and
              QLC are out of scope, natively and in vendor pseudo-SLC modes (1.5).
-Status     : DECIDED 2026-12-12 (was DRAFT). Requirements, design rules, design sketch, decisions ND01..ND14
-             and steps N00..N08 written for review. No decision made; decisions are to be
-             asked one at a time.
+Status     : DECIDED 2026-12-12 (was DRAFT). Requirements, design rules, design sketch, decisions
+             ND01..ND15 and steps N00..N08; all decisions made (below).
              Revised 2026-12-12 for the user's usage guidance (1.4): ssffs holds config that
              changes rarely, so page-per-program inefficiency is acceptable; NAND is an order
              of magnitude larger than NOR, so space is spent on wear spreading. 3.1, 3.4, 5,
@@ -38,7 +37,9 @@ Status     : DECIDED 2026-12-12 (was DRAFT). Requirements, design rules, design 
              ND14 decided 2026-12-12 (a): erase-only format; DR08 (factory marks) added.
              ND15 decided 2026-12-12 (a): dynamic wear leveling only.
              All decisions made 2026-12-12.
-             N01 done 2026-12-12 (ssfnandsim); next step N02 (layer core).
+             N01 done 2026-12-12 (ssfnandsim); next step N02 (layer core, design in 8).
+             ND07 refined 2026-12-12 (user): both header copies in the data area.
+             N02 done 2026-12-12 (layer core); next step N03 (compaction, free list).
 
 1. WHY A LAYER, AND WHAT IT MUST PRESERVE
 -----------------------------------------
@@ -287,7 +288,11 @@ ND07 Redundant page headers (DR04, U6).                       DECIDED 2026-12-12
      Note (2026-12-12): with device ECC (ND03) a whole-page "uncorrectable" defeats copies in
      the same ECC codeword. On-die ECC usually works per codeword (e.g. 512 B data + its
      spare bytes), so the two copies go in different codewords (spare bytes of codeword 3,
-     start of codeword 0); the port states its codeword layout. If both copies are lost, the
+     start of codeword 0); the port states its codeword layout.
+     Refined 2026-12-12 (user): both copies in the DATA area, at the start of codeword 0 and
+     the start of the last codeword. Which spare bytes are free and ECC-protected differs per
+     part, so the layer never writes the spare area at all (it stays 0xFF: DR08 holds
+     trivially, and the port needs no spare layout). Costs ~2% of payload. If both copies are lost, the
      page is still known to be programmed (not clean erased), so in that virtual sector every
      byte not covered by a readable record or the image reads false instead of 0xFF until
      the sector is next erased (conservative, keeps U6).
@@ -456,6 +461,28 @@ ND15 Wear leveling (added 2026-12-12 for 1.4).                DECIDED 2026-12-12
        layer erases synchronously from SSFNANDTask (ND11).
   N02  Layer core: geometry checks, Format (ND14), mount scan, READ, PROGRAM (log append),
        ERASE_START (virtual erase), RAM log index, page cache. Unit tests against the sim.
+       DONE 2026-12-12: _storage/ssfnand.c, unit test ssfnand (DBC, Format, basic, 600-step
+       workload with remounts and a leveling check, cuts of every kind at every op of four
+       scenarios, failures of every kind, ECC: corrected, uncorrectable, both copies lost).
+       As built, beyond 8:
+       - Log pages carry a FIRST flag. A page continues a record only if it is not FIRST,
+         sits on the next page and starts at the record's next offset; without FIRST, a new
+         record written where a cut record's next segment would have gone could join it.
+       - A program's read-back goes through the same page classifier as the mount scan, so
+         the RAM index after a failed attempt is what the next mount will build (a LATE
+         page that landed is indexed; its retry is an identical duplicate).
+       - ERASE_START skips only a sector with no block, or whose block has no used log page
+         and is not LOST. A sector whose only log page was ignored at mount (a cut) is
+         erased for real: a later record above that page would make it LOST.
+       - Images ('I', commits without EMPTY) are not written or mounted yet (N03); mount
+         treats such a block as garbage.
+       Open for N03/N04: a program into a sector whose last used page was ignored at mount
+       (a cut log page) puts that page below the new record, so the next mount marks the
+       sector LOST (U6 kept, reads fail). ND04's first-write compaction removes it. A cheap
+       alternative to raise then: a header count of abandoned pages just below, written on
+       the next page, so mount skips them instead of setting LOST.
+       Known untested: an orphan continuation page, a foreign header in an active block, a
+       port read failing during the log scan.
   N03  Compaction, free list, stale-block erase (ND11), bad-block retire (DR07), reserve
        (ND10).
   N04  Torn/marginal page policy (ND04), ECC reporting and scrubbing (ND12).
@@ -470,3 +497,59 @@ ND15 Wear leveling (added 2026-12-12 for 1.4).                DECIDED 2026-12-12
   N07  Docs: docs/_storage/<name>.md (porting, geometry, sizing, the NAND profile for ssffs
        and ssffsr), sim doc, doccheck/linkcheck/namecheck; sizes measured on Cortex-M4.
   N08  Optional, only with authorization: section 6 items the user approves (A4 likely).
+
+8. N02 DESIGN (2026-12-12; refines 3.2..3.3, follows the decisions)
+--------------------------------------------------------------------
+8.1 Page format. The layer programs only the data area; the spare is passed as all 0xFF.
+  Header, 20 bytes LE, stored twice (ND07 refined): at data offset 0 and at the start of the
+  last codeword (S - 20 when the part has one codeword).
+    0 kind: 'H' commit, 'I' image, 'L' log     1 flags: MORE (log record continues), EMPTY,
+                                                  FIRST (first page of a log record)
+    2 virtual sector (device-wide index)        4 generation g
+    8 virtual offset (I, L) / block erase count (H)
+   12 payload length (I, L) / image page count I (H)
+   14 payload CRC-32                           18 header CRC-16 over bytes 0..17
+  Payload: the data area without the two copies, in order; Pp = S - 40 bytes per page.
+  A header copy is good when its CRC-16 passes, even on an UNCORRECTABLE page (ND07: the
+  page's range stays known); the payload is good when the page is not UNCORRECTABLE and
+  its CRC-32 passes.
+8.2 Block layout. Image pages 0..I-1 (I = ceil(V / Pp); 0 for an empty sector), then the
+  commit page 'H' at page I, then log pages. The commit is written after the image, so a
+  compaction cut before it leaves the new block uncommitted and the old one authoritative
+  (DR05; resolves 3.3's "header page first" against ND04). Commit page = the block's
+  authority: sector, g, erase count.
+8.3 Mount (reads only, DR03). Page 0 of each block: factory mark (spare byte != 0xFF) ->
+  BAD; clean erased -> FREE; 'H' with EMPTY, or 'I' at offset 0 whose page I is the
+  matching 'H' -> candidate; anything else -> GARBAGE. Per sector the candidate with the
+  highest g is active, the rest STALE; the next g is one above the highest g seen. Each
+  active block's log is read up to the first clean-erased page (DR02) into the RAM index
+  (ND05: per log page, offset and length, 6 B). Rules:
+  - A record (MORE pages then a last page) whose next page reads clean erased is
+    incomplete and ignored (ND06).
+  - The last used page, if not good (torn, header only, no header, nearly erased), is the
+    program a cut interrupted (U4): it and the rest of its record are ignored. ND04 makes
+    that page suspect even when it reads good (N04).
+  - Any other page with no good header sets the sector's LOST flag (ND07): bytes not
+    covered by a readable record read false until the sector is erased.
+  - A page with a good header but bad payload is indexed as unreadable; a byte it covers
+    reads false unless an identical good record (an ND08 retry) covers it.
+8.4 Allocation (N02). Erase before use: a block is erased right before it is allocated,
+  so a FREE block whose erase was cut (it may read erased) is never programmed unerased.
+  The candidate is the non-active, non-bad block with the lowest known erase count (STALE
+  blocks keep theirs in their commit page). N03 adds pre-erasing by SSFNANDTask (ND11),
+  keeping a few erased blocks only, so most free blocks keep their counts across reboots.
+  A block whose erase or commit fails is marked bad in RAM (N03 decides persistence, DR07).
+8.5 Operations. READ: 0xFF, overlaid with the image, overlaid with the log records. PROGRAM:
+  REQUIRE no overlap with indexed records (U2); allocate an empty block if the sector has
+  none; write the record as ceil(len / Pp) pages, each verified by reading it back (ND08);
+  a failed page stays used and the record restarts at the next page. Not enough log pages
+  left: N03's compaction (N02 returns false). ERASE_START: allocate a block, commit 'H'
+  EMPTY with g+1, verify; the old block becomes STALE; IS_BUSY is always false. An erase
+  of a sector with no block does nothing.
+8.6 API. SSFNANDFormat(nand, portCtx, geo, parts, partCount): erases every block except
+  factory bad ones (ND14) and checks ND10's reserve. SSFNANDMount / SSFNANDUnmount.
+  SSFNANDGetPart(nand, i) returns the ctx an upper volume passes to SSFNANDRead,
+  SSFNANDProgram, SSFNANDEraseStart, SSFNANDIsBusy, which match the upper port macros. Port
+  macros SSF_NAND_PORT_READ / PROGRAM / ERASE map to ssfnandsim when
+  SSF_NAND_ENABLE_STORAGE_SIM is 1. One lock per instance (ND13). Fixed-size arrays from
+  options (no heap, R04).

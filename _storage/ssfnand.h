@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfnand.h                                                                                     */
-/* Provides the NAND-to-NOR layer's port types (the layer itself follows in plan step N02).      */
+/* Provides a NAND-to-NOR layer: ssffs and ssffsr run on SLC NAND through it, unchanged.       */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -61,6 +61,96 @@ typedef enum
     SSF_NAND_ECC_UNCORRECTABLE,        /* Some codeword could not be corrected: the data is not */
     SSF_NAND_ECC_MAX
 } SSFNANDEcc_t;
+
+/* NAND device geometry, as the port states it */
+typedef struct
+{
+    uint16_t blockCount;               /* Blocks the layer owns, 2..SSF_NAND_MAX_BLOCKS */
+    uint16_t pagesPerBlock;            /* 3..SSF_NAND_MAX_PAGES_PER_BLOCK */
+    uint16_t pageSize;                 /* Data bytes, 512..SSF_NAND_MAX_PAGE_SIZE */
+    uint16_t spareSize;                /* Spare bytes, 1..SSF_NAND_MAX_SPARE_SIZE */
+    uint8_t codewords;                 /* ECC codewords per page; pageSize is a multiple */
+    uint8_t bbmOffset;                 /* Spare byte of page 0 holding the factory bad mark */
+} SSFNANDGeometry_t;
+
+/* One partition: an upper volume's virtual sectors */
+typedef struct
+{
+    uint16_t sectorCount;              /* >= 1 */
+    uint32_t sectorSize;               /* The upper volume's sector size, >= 1 */
+} SSFNANDPartConfig_t;
+
+struct SSFNAND;
+
+/* A partition handle: the ctx an upper volume's port passes to the layer; fields private */
+typedef struct
+{
+    struct SSFNAND *nand;
+    uint32_t sectorSize;
+    uint16_t firstSector;              /* Device-wide index of its first virtual sector */
+    uint16_t sectorCount;
+    uint16_t imagePages;               /* Pages of a compacted image of one sector */
+    uint32_t magic;
+} SSFNANDPart_t;
+
+/* Per virtual sector state; fields private */
+typedef struct
+{
+    uint32_t generation;               /* Of the active block */
+    uint32_t nextGeneration;           /* Above every generation seen for the sector */
+    uint16_t block;                    /* Active block, SSF_NAND_NONE if unmapped */
+    uint16_t commitPage;               /* Page of the active block's commit */
+    uint16_t nextPage;                 /* Next free page of the active block */
+    uint8_t flags;
+} SSFNANDSector_t;
+
+/* Caller allocated; fields are private to ssfnand */
+typedef struct SSFNAND
+{
+    void *portCtx;
+    SSFNANDGeometry_t geo;
+    uint16_t payloadSize;              /* Payload bytes per page */
+    uint16_t sectorCount;              /* Over all partitions */
+    uint8_t partCount;
+    SSFNANDPart_t part[SSF_NAND_MAX_PARTS];
+    SSFNANDSector_t sector[SSF_NAND_MAX_SECTORS];
+    uint32_t eraseCount[SSF_NAND_MAX_BLOCKS];
+    uint16_t blockSector[SSF_NAND_MAX_BLOCKS];
+    uint8_t blockState[SSF_NAND_MAX_BLOCKS];
+    uint32_t logOffset[SSF_NAND_MAX_SECTORS][SSF_NAND_MAX_PAGES_PER_BLOCK];
+    uint16_t logLen[SSF_NAND_MAX_SECTORS][SSF_NAND_MAX_PAGES_PER_BLOCK];
+    uint8_t writeBuf[SSF_NAND_MAX_PAGE_SIZE + SSF_NAND_MAX_SPARE_SIZE];
+    uint8_t readBuf[SSF_NAND_MAX_PAGE_SIZE + SSF_NAND_MAX_SPARE_SIZE];
+    uint16_t readBlock;                /* Page in readBuf, if isReadValid */
+    uint16_t readPage;
+    uint8_t readKind;                  /* What readBuf holds, SSF_NAND_PAGE_ */
+    bool isReadValid;
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    SSF_NAND_THREAD_SYNC_DECLARATION;  /* Instance lock (plan ND13) */
+#endif
+    uint32_t magic;
+} SSFNAND_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* External interface                                                                            */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFNANDFormat(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
+                   const SSFNANDPartConfig_t *parts, uint8_t partCount);
+bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
+                  const SSFNANDPartConfig_t *parts, uint8_t partCount);
+void SSFNANDUnmount(SSFNAND_t *nand);
+SSFNANDPart_t *SSFNANDGetPart(SSFNAND_t *nand, uint8_t index);
+bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len);
+bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
+bool SSFNANDEraseStart(void *ctx, uint32_t offset);
+bool SSFNANDIsBusy(void *ctx);
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit test                                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+#if SSF_CONFIG_NAND_UNIT_TEST == 1
+void SSFNANDUnitTest(void);
+#endif /* SSF_CONFIG_NAND_UNIT_TEST */
 
 #ifdef __cplusplus
 }

@@ -183,6 +183,8 @@ build $builddir/_storage/ssffssim.o:    cc_obj ../_storage/ssffssim.c
 build $builddir/_storage/ssffssim_ut.o: cc_obj _storage/ssffssim_ut.c
 build $builddir/_storage/ssfnandsim.o:    cc_obj ../_storage/ssfnandsim.c
 build $builddir/_storage/ssfnandsim_ut.o: cc_obj _storage/ssfnandsim_ut.c
+build $builddir/_storage/ssfnand.o:       cc_obj ../_storage/ssfnand.c
+build $builddir/_storage/ssfnand_ut.o:    cc_obj _storage/ssfnand_ut.c
 build $builddir/_storage/ssffsr.o:      cc_obj ../_storage/ssffsr.c
 build $builddir/_storage/ssffsr_ut.o:   cc_obj _storage/ssffsr_ut.c
 
@@ -301,6 +303,7 @@ build ssf-asan: link $builddir/main.o $builddir/ssfport.o $
     $builddir/_storage/ssffssim.o   $builddir/_storage/ssffssim_ut.o $
     $builddir/_storage/ssffsr.o     $builddir/_storage/ssffsr_ut.o $
     $builddir/_storage/ssfnandsim.o $builddir/_storage/ssfnandsim_ut.o $
+    $builddir/_storage/ssfnand.o    $builddir/_storage/ssfnand_ut.o $
     $builddir/_struct/ssfbfifo.o    $builddir/_struct/ssfbfifo_ut.o $
     $builddir/_struct/ssfheap.o     $builddir/_struct/ssfheap_ut.o $
     $builddir/_struct/ssfll.o       $builddir/_struct/ssfll_ut.o $

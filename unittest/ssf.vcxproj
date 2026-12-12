@@ -289,6 +289,8 @@
     <ClCompile Include="_storage\ssffssim_ut.c" />
     <ClCompile Include="..\_storage\ssfnandsim.c" />
     <ClCompile Include="_storage\ssfnandsim_ut.c" />
+    <ClCompile Include="..\_storage\ssfnand.c" />
+    <ClCompile Include="_storage\ssfnand_ut.c" />
     <ClCompile Include="..\_storage\ssffsr.c" />
     <ClCompile Include="_storage\ssffsr_ut.c" />
     <ClCompile Include="..\_struct\ssfbfifo.c" />

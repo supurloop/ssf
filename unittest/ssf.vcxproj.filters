@@ -237,6 +237,12 @@
     <ClCompile Include="_storage\ssfnandsim_ut.c">
       <Filter>_storage</Filter>
     </ClCompile>
+    <ClCompile Include="..\_storage\ssfnand.c">
+      <Filter>_storage</Filter>
+    </ClCompile>
+    <ClCompile Include="_storage\ssfnand_ut.c">
+      <Filter>_storage</Filter>
+    </ClCompile>
     <ClCompile Include="..\_storage\ssffsr.c">
       <Filter>_storage</Filter>
     </ClCompile>

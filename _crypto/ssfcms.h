@@ -49,8 +49,7 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */
 /* --------------------------------------------------------------------------------------------- */
-/* Digest algorithms a signer may use (RFC 5754; SHAKE256 / SHAKE128 RFC 8702, 64 / 32 bytes,    */
-/* need ssfsha3)                                                                                 */
+/* Digest algorithms a signer may use (RFC 5754; SHAKE256 / SHAKE128 RFC 8702, need ssfsha3) */
 typedef enum SSFCMSDigestAlg
 {
     SSF_CMS_DIGEST_MIN = -1,
@@ -128,14 +127,11 @@ typedef struct SSFCMSVerifyResult
     uint8_t signerIndex;
     SSFX509Name_t signerSubject;       /* views into the signer certificate DER */
     bool hasSigningTime;
-    bool hasSignedAttrs;               /* true: signature covers the signed attributes, which */
-                                       /* bind the content; false: it covers the content      */
+    bool hasSignedAttrs;               /* true: signature covers signed attrs; false: content */
     uint64_t signingTime;
 } SSFCMSVerifyResult_t;
 
-/* Streaming verification of detached content; caller owned, zero it before the first Begin.    */
-/* The SignedData, its DER, the trust anchors and the signer certificate must stay valid and     */
-/* unmodified to End: End returns false if the bytes Begin checked have changed (bind).          */
+/* Streaming verification of detached content; caller owned, zero it before the first Begin */
 typedef struct SSFCMSStreamContext
 {
     const SSFCMSSignedData_t *sd;

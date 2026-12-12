@@ -56,15 +56,15 @@ bool SSFBase64URLEncode(const uint8_t *bin, size_t binLen, SSFCStrOut_t b64UrlSt
     /* Every failure path reports an empty string */
     *b64UrlStrLenOut = 0;
 
-    /* Standard Base64 encode fits in b64UrlStrOut? */
+    /* Does the standard Base64 encoding fail to fit in b64UrlStrOut? */
     if (!SSFBase64Encode(bin, binLen, b64UrlStrOut, b64UrlStrSize, &b64Len))
     {
-        /* No, scrub the partial standard-alphabet encoding so nothing non-URL-safe remains */
+        /* Yes, scrub the partial standard-alphabet encoding so nothing non-URL-safe remains */
         SSFCryptSecureZero(b64UrlStrOut, b64UrlStrSize);
         return false;
     }
 
-    /* Yes, unpadded length from binLen alone: 4 per full group, then 2 or 3 for a partial one */
+    /* No, unpadded length from binLen alone: 4 per full group, then 2 or 3 for a partial one */
     urlLen = (binLen / 3u) * 4u;
     if ((binLen % 3u) != 0u) urlLen += (binLen % 3u) + 1u;
     SSF_ASSERT(urlLen <= b64Len);
@@ -78,8 +78,8 @@ bool SSFBase64URLEncode(const uint8_t *bin, size_t binLen, SSFCStrOut_t b64UrlSt
         c ^= (0u - SSFCryptCTEq(c, '/')) & (uint32_t)('/' ^ '_');
         b64UrlStrOut[i] = (char)c;
     }
-    /* Strip the padding */
     SSF_ENSURE(urlLen < b64UrlStrSize);
+    /* Strip the padding */
     b64UrlStrOut[urlLen] = '\0';
     *b64UrlStrLenOut = urlLen;
     return true;
@@ -105,14 +105,14 @@ bool SSFBase64URLDecode(SSFCStrIn_t b64UrlStr, size_t b64UrlStrLen, uint8_t *bin
 
     *binLenOut = 0;
 
-    /* Input, up to 3 pad chars, and terminator fit in padded? */
+    /* Are the input, up to 3 pad chars and the terminator too long for padded? */
     if (b64UrlStrLen >= (sizeof(padded) - 4u))
     {
-        /* No, input too long */
+        /* Yes, input too long */
         return false;
     }
 
-    /* Yes, validate before copying, with masks: no branch on a character, only on the verdict */
+    /* No, validate before copying, with masks: no branch on a character, only on the verdict */
     isBad = 0;
     isPadSeen = 0;
     padCount = 0;
@@ -121,14 +121,14 @@ bool SSFBase64URLDecode(SSFCStrIn_t b64UrlStr, size_t b64UrlStrLen, uint8_t *bin
         uint32_t c = (uint8_t)b64UrlStr[i];
         uint32_t isPad = SSFCryptCTEq(c, '=');
 
-        /* '+' or '/' (RFC 4648 Sec. 3.3: not in the URL-safe alphabet), or data after a pad */
+        /* Flag '+' or '/' (not URL-safe, RFC 4648 Sec. 3.3), or data after a pad */
         isBad |= SSFCryptCTEq(c, '+') | SSFCryptCTEq(c, '/') | (isPadSeen & (isPad ^ 1u));
         isPadSeen |= isPad;
         padCount += isPad;
     }
     if (isBad != 0u) return false;
 
-    /* Padding present? */
+    /* Is padding present? */
     if (padCount != 0u)
     {
         /* Yes, at most 2 pad chars and length already a multiple of 4 per RFC 4648 Sec. 3.2 */

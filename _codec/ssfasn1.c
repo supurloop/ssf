@@ -88,12 +88,12 @@ static uint32_t _SSFASN1ParseTL(const uint8_t *buf, uint32_t bufLen, uint16_t *t
         /* Yes, read the extension byte */
         if (pos >= bufLen) return 0;
         ext = buf[pos++];
-        /* A set high bit means another extension byte follows (tag number >= 128, unsupported) */
+        /* Does another extension byte follow (tag number >= 128, unsupported)? */
         if ((ext & 0x80u) != 0u) return 0;
-        /* X.690 8.1.2.4.2: numbers below 31 must use the single-byte form */
+        /* Is the number below 31, which must use the single-byte form (X.690 8.1.2.4.2)? */
         if (ext < 31u) return 0;
         tag = (uint16_t)(tag | ((uint16_t)ext << 8));
-        /* Still need at least one length byte after the two-byte tag. */
+        /* Is there no length byte after the two-byte tag? */
         if (pos >= bufLen) return 0;
     }
     /* Is it tag 0, end-of-contents, which exists only in BER indefinite form? */
@@ -105,22 +105,24 @@ static uint32_t _SSFASN1ParseTL(const uint8_t *buf, uint32_t bufLen, uint16_t *t
     /* No */
     *tagOut = tag;
 
-    /* Length byte(s) */
+    /* Is the length in the short form? */
     if (buf[pos] < 0x80u)
     {
-        /* Short form: single byte */
+        /* Yes, a single byte */
         len = buf[pos++];
     }
+    /* No, is it the indefinite form? */
     else if (buf[pos] == 0x80u)
     {
-        /* Indefinite length: not supported in DER */
+        /* Yes, not allowed in DER */
         return 0;
     }
     else
     {
-        /* Long form: first byte = 0x80 | numLenBytes */
+        /* No, long form: first byte = 0x80 | numLenBytes */
         uint8_t numLenBytes = buf[pos++] & 0x7Fu;
-        if (numLenBytes > 4u) return 0; /* Too large */
+        /* Is the length wider than 4 bytes? */
+        if (numLenBytes > 4u) return 0;
         if ((pos + numLenBytes) > bufLen) return 0;
 
         /* Is the long form longer than needed: a leading 0x00 octet? */
@@ -148,7 +150,7 @@ static uint32_t _SSFASN1ParseTL(const uint8_t *buf, uint32_t bufLen, uint16_t *t
     }
 
     *contentLenOut = len;
-    return pos; /* Total header size */
+    return pos;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -175,7 +177,7 @@ bool SSFASN1DecGetTLV(const SSFASN1Cursor_t *cursor, uint16_t *tagOut, const uin
 
     headerLen = _SSFASN1ParseTL(cursor->buf, cursor->bufLen, &tag, &contentLen);
     if (headerLen == 0) return false;
-    /* Overflow-safe: headerLen <= cursor->bufLen is guaranteed by _SSFASN1ParseTL. */
+    /* Does the content overrun the buffer? headerLen <= bufLen, so this cannot overflow */
     if (contentLen > (cursor->bufLen - headerLen)) return false;
 
     *tagOut = tag;
@@ -218,7 +220,7 @@ bool SSFASN1DecPeekTag(const SSFASN1Cursor_t *cursor, uint16_t *tagOut)
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(tagOut != NULL);
 
-    /* Delegate to _SSFASN1ParseTL so the multi-byte tag form decodes consistently. */
+    /* Use _SSFASN1ParseTL so the multi-byte tag form decodes consistently */
     if (_SSFASN1ParseTL(cursor->buf, cursor->bufLen, &tag, &contentLen) == 0) return false;
     *tagOut = tag;
     return true;
@@ -266,7 +268,7 @@ bool SSFASN1DecGetBool(const SSFASN1Cursor_t *cursor, bool *valOut, SSFASN1Curso
     /* No, is the value something other than DER FALSE (0x00) or TRUE (0xFF)? */
     if ((value[0] != 0x00u) && (value[0] != 0xFFu))
     {
-        /* Yes, X.690 11.1 */
+        /* Yes, not DER (X.690 11.1) */
         return false;
     }
     /* No */
@@ -373,7 +375,8 @@ bool SSFASN1DecGetIntU64(const SSFASN1Cursor_t *cursor, uint64_t *valOut, SSFASN
     /* No, skip the sign byte a value with its top bit set carries */
     start = (intBuf[0] == 0x00u) ? 1u : 0u;
 
-    if ((intLen - start) > 8u) return false; /* Too large for uint64_t */
+    /* Is the value too large for uint64_t? */
+    if ((intLen - start) > 8u) return false;
 
     *valOut = 0;
     for (i = start; i < intLen; i++)
@@ -502,8 +505,7 @@ bool SSFASN1DecGetNull(const SSFASN1Cursor_t *cursor, SSFASN1Cursor_t *nextOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if raw is a well-formed sequence of base-128 sub-identifiers (X.690 8.19.2):     */
-/* non-empty, none led by 0x80, the last octet ending one. Arc width is not limited (ASN-01).    */
+/* Returns true if raw is a well-formed base-128 sub-identifier sequence (X.690 8.19.2).         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFASN1OIDSubIdsValid(const uint8_t *raw, uint32_t rawLen)
 {
@@ -568,7 +570,7 @@ bool SSFASN1DecGetOID(const SSFASN1Cursor_t *cursor, uint32_t *oidArcsOut, uint8
     do
     {
         if (pos >= rawLen) return false;
-        if (arcByteCount >= 5u) return false; /* Would overflow uint32_t */
+        if (arcByteCount >= 5u) return false;
         /* Would a fifth byte overflow uint32_t? */
         if ((arcByteCount == 4u) && ((firstSubId >> 25) != 0u))
         {
@@ -595,7 +597,7 @@ bool SSFASN1DecGetOID(const SSFASN1Cursor_t *cursor, uint32_t *oidArcsOut, uint8
     }
     arcCount = 2;
 
-    /* Remaining sub-identifiers: base-128 encoded arcs */
+    /* Decode the remaining sub-identifiers, one base-128 arc each */
     while (pos < rawLen)
     {
         uint32_t arc = 0;
@@ -791,18 +793,20 @@ bool SSFASN1DecGetTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
 
     if (!SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, &after)) return false;
 
+    /* Is it a UTCTime? */
     if (tag == SSF_ASN1_TAG_UTC_TIME)
     {
-        /* DER X.509 profile requires exactly YYMMDDHHMMSSZ (13 bytes). */
+        /* Yes, the DER X.509 profile requires exactly YYMMDDHHMMSSZ (13 bytes) */
         uint32_t yy;
         if (valueLen != 13u) return false;
         if (!_SSFASN1Parse2Digit(&value[0], &yy)) return false;
         year = yy + ((yy >= 50u) ? 1900u : 2000u);
         pos = 2;
     }
+    /* No, is it a GeneralizedTime? */
     else if (tag == SSF_ASN1_TAG_GENERALIZED_TIME)
     {
-        /* DER X.509 profile requires exactly YYYYMMDDHHMMSSZ (15 bytes). */
+        /* Yes, the DER X.509 profile requires exactly YYYYMMDDHHMMSSZ (15 bytes) */
         uint32_t hi;
         uint32_t lo;
         if (valueLen != 15u) return false;
@@ -813,6 +817,7 @@ bool SSFASN1DecGetTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
     }
     else
     {
+        /* No, not a time type */
         return false;
     }
 
@@ -827,7 +832,7 @@ bool SSFASN1DecGetTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
     if (!_SSFASN1Parse2Digit(&value[pos], &second)) return false;
     pos += 2;
 
-    /* Trailing 'Z' required per DER X.509 profile (no offsets, no fractional seconds). */
+    /* Is the trailing 'Z' missing (DER X.509 profile: no offsets, no fractional seconds)? */
     if (value[pos] != (uint8_t)'Z') return false;
 
     /* Is the year past ssfdtime's range, as RFC 5280's 99991231235959Z is? */
@@ -859,7 +864,7 @@ static bool _SSFASN1ParseYMD(const uint8_t *p, uint32_t *yearOut, uint32_t *mont
     SSF_REQUIRE(monthOut != NULL);
     SSF_REQUIRE(dayOut != NULL);
 
-    /* "YYYY-MM-DD" layout: digits at [0-3], [5-6], [8-9]; dashes at [4] and [7]. */
+    /* "YYYY-MM-DD" layout: digits at [0-3], [5-6], [8-9]; dashes at [4] and [7] */
     if (!_SSFASN1Parse2Digit(&p[0], &yHi)) return false;
     if (!_SSFASN1Parse2Digit(&p[2], &yLo)) return false;
     if (p[4] != (uint8_t)'-') return false;
@@ -955,26 +960,34 @@ static uint32_t _SSFASN1WriteLenField(uint8_t *derOut, uint32_t contentLen)
 {
     SSF_REQUIRE(derOut != NULL);
 
+    /* Does the length fit the short form? */
     if (contentLen < 0x80u)
     {
+        /* Yes, one byte */
         derOut[0] = (uint8_t)contentLen;
         return 1;
     }
+    /* No, does it fit one length byte? */
     else if (contentLen <= 0xFFu)
     {
+        /* Yes */
         derOut[0] = 0x81u;
         derOut[1] = (uint8_t)contentLen;
         return 2;
     }
+    /* No, does it fit two length bytes? */
     else if (contentLen <= 0xFFFFu)
     {
+        /* Yes */
         derOut[0] = 0x82u;
         derOut[1] = (uint8_t)(contentLen >> 8);
         derOut[2] = (uint8_t)(contentLen);
         return 3;
     }
+    /* No, does it fit three length bytes? */
     else if (contentLen <= 0xFFFFFFu)
     {
+        /* Yes */
         derOut[0] = 0x83u;
         derOut[1] = (uint8_t)(contentLen >> 16);
         derOut[2] = (uint8_t)(contentLen >> 8);
@@ -983,6 +996,7 @@ static uint32_t _SSFASN1WriteLenField(uint8_t *derOut, uint32_t contentLen)
     }
     else
     {
+        /* No, four length bytes */
         derOut[0] = 0x84u;
         derOut[1] = (uint8_t)(contentLen >> 24);
         derOut[2] = (uint8_t)(contentLen >> 16);
@@ -1008,8 +1022,10 @@ static uint32_t _SSFASN1WriteTagField(uint8_t *derOut, uint16_t tag)
     SSF_REQUIRE(derOut != NULL);
 
     derOut[0] = (uint8_t)(tag & 0xFFu);
+    /* Is it the high-tag-number form? */
     if ((tag & 0x1Fu) == 0x1Fu)
     {
+        /* Yes, write the extension byte */
         derOut[1] = (uint8_t)((tag >> 8) & 0xFFu);
         return 2u;
     }
@@ -1030,8 +1046,10 @@ bool SSFASN1EncTagLen(uint8_t *derOutOpt, uint32_t derSize, uint16_t tag, uint32
     tagLen = _SSFASN1TagFieldSize(tag);
     headerLen = tagLen + _SSFASN1LenFieldSize(contentLen);
 
+    /* Is this the sizing pass? */
     if (derOutOpt == NULL)
     {
+        /* Yes, return the size only */
         *derLenOut = headerLen;
         return true;
     }
@@ -1051,8 +1069,10 @@ bool SSFASN1EncBool(uint8_t *derOutOpt, uint32_t derSize, bool val, uint32_t *de
     SSF_REQUIRE(derLenOut != NULL);
 
     *derLenOut = 0;
+    /* Is this the sizing pass? */
     if (derOutOpt == NULL)
     {
+        /* Yes, return the size only */
         *derLenOut = total;
         return true;
     }
@@ -1078,11 +1098,14 @@ bool SSFASN1EncInt(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *intBuf, 
 
     *derLenOut = 0;
     headerLen = 1u + _SSFASN1LenFieldSize(intLen);
-    if (intLen > (0xFFFFFFFFu - headerLen)) return false; /* Overflow guard */
+    /* Would the total length overflow? */
+    if (intLen > (0xFFFFFFFFu - headerLen)) return false;
     total = headerLen + intLen;
 
+    /* Is this the sizing pass? */
     if (derOutOpt == NULL)
     {
+        /* Yes, return the size only */
         SSF_REQUIRE(_SSFASN1IsMinimalSigned(intBuf, intLen));
         *derLenOut = total;
         return true;
@@ -1121,13 +1144,16 @@ bool SSFASN1EncUInt(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *magBuf,
     }
 
     pad = ((magBuf[0] & 0x80u) != 0u); /* top bit set: a 0x00 sign octet keeps it positive */
-    if (magLen > (0xFFFFFFFFu - 6u)) return false; /* Overflow guard */
+    /* Would the total length overflow? */
+    if (magLen > (0xFFFFFFFFu - 6u)) return false;
     contentLen = magLen + (pad ? 1u : 0u);
     headerLen = 1u + _SSFASN1LenFieldSize(contentLen);
     total = headerLen + contentLen;
 
+    /* Is this the sizing pass? */
     if (derOutOpt == NULL)
     {
+        /* Yes, return the size only */
         *derLenOut = total;
         return true;
     }
@@ -1156,14 +1182,16 @@ bool SSFASN1EncIntU64(uint8_t *derOutOpt, uint32_t derSize, uint64_t val, uint32
 
     SSF_REQUIRE(derLenOut != NULL);
 
-    /* Encode as big-endian with minimal length, adding leading zero if high bit set */
+    /* Is the value zero? */
     if (val == 0)
     {
+        /* Yes, a single 0x00 octet */
         intBuf[0] = 0x00u;
         intLen = 1;
     }
     else
     {
+        /* No, minimal big-endian: drop the leading zero bytes */
         intLen = 0;
         for (i = 0; i < 8u; i++)
         {
@@ -1176,8 +1204,10 @@ bool SSFASN1EncIntU64(uint8_t *derOutOpt, uint32_t derSize, uint64_t val, uint32
                 intBuf[intLen++] = b;
             }
         }
+        /* Is the top bit set? */
         if (intBuf[0] & 0x80u)
         {
+            /* Yes, prepend a 0x00 sign octet to keep the value positive */
             memmove(&intBuf[1], intBuf, intLen);
             intBuf[0] = 0x00u;
             intLen++;
@@ -1198,20 +1228,23 @@ bool SSFASN1EncBitString(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *bi
     SSF_REQUIRE((bits != NULL) || (bitsLen == 0u));
     SSF_REQUIRE(unusedBits <= 7u);
     SSF_REQUIRE(!((bitsLen == 0u) && (unusedBits != 0u)));
-    /* DER: the unused (padding) bits are zero, checked in both passes (bitsLen != 0 here) */
     SSF_REQUIRE((unusedBits == 0u) ||
                 ((bits[bitsLen - 1u] & (uint8_t)((1u << unusedBits) - 1u)) == 0u));
     SSF_REQUIRE(derLenOut != NULL);
 
     *derLenOut = 0;
-    if (bitsLen == 0xFFFFFFFFu) return false; /* Overflow guard on contentLen = 1 + bitsLen */
+    /* Would contentLen = 1 + bitsLen overflow? */
+    if (bitsLen == 0xFFFFFFFFu) return false;
     contentLen = 1u + bitsLen;
     headerLen = 1u + _SSFASN1LenFieldSize(contentLen);
-    if (contentLen > (0xFFFFFFFFu - headerLen)) return false; /* Overflow guard on total */
+    /* Would the total length overflow? */
+    if (contentLen > (0xFFFFFFFFu - headerLen)) return false;
     total = headerLen + contentLen;
 
+    /* Is this the sizing pass? */
     if (derOutOpt == NULL)
     {
+        /* Yes, return the size only */
         *derLenOut = total;
         return true;
     }
@@ -1242,8 +1275,10 @@ bool SSFASN1EncNull(uint8_t *derOutOpt, uint32_t derSize, uint32_t *derLenOut)
     SSF_REQUIRE(derLenOut != NULL);
 
     *derLenOut = 0;
+    /* Is this the sizing pass? */
     if (derOutOpt == NULL)
     {
+        /* Yes, return the size only */
         *derLenOut = total;
         return true;
     }
@@ -1317,8 +1352,8 @@ static bool _SSFASN1EncTimeFmt(uint8_t *derOutOpt, uint32_t derSize, uint64_t un
     *derLenOut = 0;
     if (!_SSFASN1UnixSecToStruct(unixSec, &ts)) return false;
 
-    /* Is the year beyond what this form can represent? */
     year = (uint32_t)ts.year + SSFDTIME_EPOCH_YEAR_MIN;
+    /* Is the year beyond what this form can represent? */
     if (year > yearMax) return false;
 
     /* No, render each field: Y/y 4/2-digit year, M, D, h, m, s, else a literal */
@@ -1369,9 +1404,9 @@ static bool _SSFASN1EncTimeFmt(uint8_t *derOutOpt, uint32_t derSize, uint64_t un
 bool SSFASN1EncUTCTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
                        uint32_t *derLenOut)
 {
-    /* YYMMDDHHMMSSZ; YY 00..49 is 2000..2049 (RFC 5280), and ssfdtime cannot go before 1970 */
     SSF_REQUIRE(derLenOut != NULL);
 
+    /* YYMMDDHHMMSSZ; YY 00..49 is 2000..2049 (RFC 5280), and ssfdtime cannot go before 1970 */
     return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "yMDhmsZ", 2049u, SSF_ASN1_TAG_UTC_TIME,
                               derLenOut);
 }
@@ -1380,9 +1415,9 @@ bool SSFASN1EncUTCTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
 bool SSFASN1EncGeneralizedTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
                                uint32_t *derLenOut)
 {
-    /* YYYYMMDDHHMMSSZ, 1970-2199 (the ssfdtime range) */
     SSF_REQUIRE(derLenOut != NULL);
 
+    /* YYYYMMDDHHMMSSZ, 1970-2199 (the ssfdtime range) */
     return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "YMDhmsZ", 9999u,
                               SSF_ASN1_TAG_GENERALIZED_TIME, derLenOut);
 }
@@ -1390,9 +1425,9 @@ bool SSFASN1EncGeneralizedTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t un
 /* --------------------------------------------------------------------------------------------- */
 bool SSFASN1EncDate(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec, uint32_t *derLenOut)
 {
-    /* YYYY-MM-DD, wrapped in multi-byte tag [UNIVERSAL 31] */
     SSF_REQUIRE(derLenOut != NULL);
 
+    /* YYYY-MM-DD, wrapped in multi-byte tag [UNIVERSAL 31] */
     return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "Y-M-D", 9999u, SSF_ASN1_TAG_DATE,
                               derLenOut);
 }
@@ -1401,9 +1436,9 @@ bool SSFASN1EncDate(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec, uint
 bool SSFASN1EncDateTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
                         uint32_t *derLenOut)
 {
-    /* YYYY-MM-DDTHH:MM:SS, wrapped in multi-byte tag [UNIVERSAL 33] */
     SSF_REQUIRE(derLenOut != NULL);
 
+    /* YYYY-MM-DDTHH:MM:SS, wrapped in multi-byte tag [UNIVERSAL 33] */
     return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "Y-M-DTh:m:s", 9999u,
                               SSF_ASN1_TAG_DATE_TIME, derLenOut);
 }
@@ -1423,11 +1458,14 @@ bool SSFASN1EncWrap(uint8_t *derOutOpt, uint32_t derSize, uint16_t tag, const ui
     *derLenOut = 0;
     tagLen = _SSFASN1TagFieldSize(tag);
     headerLen = tagLen + _SSFASN1LenFieldSize(contentLen);
-    if (contentLen > (0xFFFFFFFFu - headerLen)) return false; /* Overflow guard on total */
+    /* Would the total length overflow? */
+    if (contentLen > (0xFFFFFFFFu - headerLen)) return false;
     total = headerLen + contentLen;
 
+    /* Is this the sizing pass? */
     if (derOutOpt == NULL)
     {
+        /* Yes, return the size only */
         *derLenOut = total;
         return true;
     }

@@ -138,7 +138,7 @@ uint8_t SSFBase64Dec32To24(const char *b32, uint8_t *b24Out, size_t b24Size)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Encodes 24-bit input block as 32-bit output; constant time in the data, b24 copy wiped.      */
+/* Encodes 24-bit input block as 32-bit output; constant time in the data, b24 copy wiped.       */
 /* --------------------------------------------------------------------------------------------- */
 void SSFBase64Enc24To32(const uint8_t *bin, size_t binLen, char *b32Out, size_t b32Size)
 {
@@ -156,7 +156,7 @@ void SSFBase64Enc24To32(const uint8_t *bin, size_t binLen, char *b32Out, size_t 
     else b24[2] = 0;
     b32Out[0] = _SSFBase64EncChar((uint32_t)b24[0] >> 2);
     b32Out[1] = _SSFBase64EncChar((((uint32_t)b24[0] << 4) & 0x3fu) | ((uint32_t)b24[1] >> 4));
-    /* Padding depends only on the length */
+    /* Is there a second input byte (padding depends only on the length)? */
     if (binLen >= 2)
     {
         b32Out[2] = _SSFBase64EncChar((((uint32_t)b24[1] << 2) & 0x3fu) |
@@ -188,12 +188,14 @@ bool SSFBase64Encode(const uint8_t *bin, size_t binLen, SSFCStrOut_t b64StrOut, 
     {
         /* Yes, encode the next block */
         SSFBase64Enc24To32(bin, binLen, b64StrOut, b64StrSize);
-        /* A short block is the last: stop without moving in past the end of its buffer */
+        /* Is it a full block? */
         if (binLen >= 3)
         {
+            /* Yes, move to the next block */
             bin += 3;
             binLen -= 3;
         }
+        /* No, a short block is the last: stop without moving bin past its end */
         else binLen = 0;
         b64StrOut += 4;
         b64StrSize -= 4;
@@ -246,8 +248,7 @@ bool SSFBase64Decode(SSFCStrIn_t b64Str, size_t b64StrLenLim, uint8_t *binOut, s
     if (b64StrLenLim == 0) return true;
 
 fail:
-    /* No, leave nothing behind (it may be key material): the whole blocks decoded, plus up */
-    /* to 2 bytes a rejected block wrote before it failed                                    */
+    /* No, wipe the decoded blocks and up to 2 bytes of a rejected block (may be key material) */
     SSFCryptSecureZero(binStart, SSF_MIN(*binLenOut + 2u, binSizeStart));
     *binLenOut = 0;
     return false;

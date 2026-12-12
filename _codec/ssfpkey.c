@@ -43,10 +43,10 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Local defines                                                                                 */
 /* --------------------------------------------------------------------------------------------- */
-#define SSF_PKEY_TAG_ATTRS   ((uint16_t)0xA0u) /* PKCS#8 attributes [0] IMPLICIT SET             */
-#define SSF_PKEY_TAG_PKCS8PUB ((uint16_t)0x81u) /* OneAsymmetricKey publicKey [1] IMPLICIT BITS  */
-#define SSF_PKEY_TAG_EC_CURVE ((uint16_t)0xA0u) /* ECPrivateKey parameters [0] EXPLICIT          */
-#define SSF_PKEY_TAG_EC_PUB   ((uint16_t)0xA1u) /* ECPrivateKey publicKey [1] EXPLICIT           */
+#define SSF_PKEY_TAG_ATTRS   ((uint16_t)0xA0u) /* PKCS#8 attributes [0] IMPLICIT SET */
+#define SSF_PKEY_TAG_PKCS8PUB ((uint16_t)0x81u) /* OneAsymmetricKey publicKey [1] IMPLICIT BITS */
+#define SSF_PKEY_TAG_EC_CURVE ((uint16_t)0xA0u) /* ECPrivateKey parameters [0] EXPLICIT */
+#define SSF_PKEY_TAG_EC_PUB   ((uint16_t)0xA1u) /* ECPrivateKey publicKey [1] EXPLICIT */
 
 #define SSF_PKEY_TAG_MLDSA_SEED ((uint16_t)0x80u) /* ML-DSA-PrivateKey seed [0] IMPLICIT OCTETS */
 #define SSF_PKEY_MLDSA_TR_AT (64u) /* tr in an expanded key: rho || K || tr || ... (FIPS 204) */
@@ -164,10 +164,9 @@ static bool _SSFPKeyDecodeSEC1(const uint8_t *der, size_t derLen, SSFPKeyType_t 
     }
     if (!SSFASN1DecIsEmpty(&seq)) return false;
 
-    /* Is the scalar not exactly the curve size (RFC 5915 section 3)? A short one could be a */
-    /* smaller curve's key under the wrong label, so it is not padded                       */
     curve = ((type == SSF_PKEY_TYPE_P256) ? SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384);
     size = ((type == SSF_PKEY_TYPE_P256) ? 32u : 48u);
+    /* Is the scalar not the curve size (RFC 5915 3)? Not padded: may be a smaller curve's key */
     if (scalarLen != size) return false;
     memcpy(keyOut->priv, scalar, scalarLen);
     keyOut->privLen = size;
@@ -178,6 +177,7 @@ static bool _SSFPKeyDecodeSEC1(const uint8_t *der, size_t derLen, SSFPKeyType_t 
     /* Does a public key in the file differ from the derived one? */
     if ((pub != NULL) && ((pubLen != keyOut->pubLen) || (memcmp(pub, keyOut->pub, pubLen) != 0)))
     {
+        /* Yes, refuse the key */
         return false;
     }
     keyOut->type = type;
@@ -266,8 +266,10 @@ static bool _SSFPKeyMLDSASetKey(SSFPKeyType_t type, const uint8_t *seedOpt, cons
         SSFMLDSAExpandKey(p, seedOpt, NULL, 0, expanded, sizeof(expanded));
         ok = ((skOpt == NULL) ||
               ((skLen == skSize) && SSFCryptCTMemEq(expanded, skOpt, skSize)));
+        /* Is any expanded key the seed's own? */
         if (ok)
         {
+            /* Yes, keep the seed and tr */
             memcpy(keyOut->priv, seedOpt, SSF_MLDSA_SEED_SIZE);
             keyOut->privLen = SSF_MLDSA_SEED_SIZE;
             memcpy(keyOut->pub, &expanded[SSF_PKEY_MLDSA_TR_AT], SSF_PKEY_MLDSA_TR_SIZE);
@@ -278,15 +280,19 @@ static bool _SSFPKeyMLDSASetKey(SSFPKeyType_t type, const uint8_t *seedOpt, cons
     {
         /* No, the expanded key stays where it is once it is found consistent */
         ok = SSFMLDSACheckSecretKey(p, skOpt, skLen);
+        /* Is the expanded key consistent? */
         if (ok)
         {
+            /* Yes, point at it and keep tr */
             keyOut->mldsaSk = skOpt;
             keyOut->mldsaSkLen = skLen;
             memcpy(keyOut->pub, &skOpt[SSF_PKEY_MLDSA_TR_AT], SSF_PKEY_MLDSA_TR_SIZE);
         }
     }
+    /* Was the key accepted? */
     if (ok)
     {
+        /* Yes, tr is the public value */
         keyOut->pubLen = SSF_PKEY_MLDSA_TR_SIZE;
         keyOut->type = type;
     }
@@ -294,8 +300,7 @@ static bool _SSFPKeyMLDSASetKey(SSFPKeyType_t type, const uint8_t *seedOpt, cons
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decodes ML-DSA-PrivateKey: CHOICE of seed [0], expandedKey, or both in a SEQUENCE (RFC 9881   */
-/* 6); a seed and expanded key that disagree are refused.                                        */
+/* Decodes ML-DSA-PrivateKey: seed [0], expandedKey, or both if they agree (RFC 9881 6).         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPKeyDecodeMLDSA(const uint8_t *inner, uint32_t innerLen, SSFPKeyType_t type,
                                 SSFPKey_t *keyOut)
@@ -319,22 +324,27 @@ static bool _SSFPKeyDecodeMLDSA(const uint8_t *inner, uint32_t innerLen, SSFPKey
         /* Yes */
         if (!SSFASN1DecGetTLV(&c, &tag, &seed, &seedLen, &next)) return false;
     }
+    /* No, is it the expanded key form? */
     else if (tag == SSF_ASN1_TAG_OCTET_STRING)
     {
-        /* No, the expanded key form */
+        /* Yes */
         if (!SSFASN1DecGetOctetString(&c, &sk, &skLen, &next)) return false;
     }
+    /* No, is it both, in a SEQUENCE? */
     else if (tag == SSF_ASN1_TAG_SEQUENCE)
     {
-        /* No, both */
+        /* Yes */
         if ((!SSFASN1DecOpenConstructed(&c, SSF_ASN1_TAG_SEQUENCE, &both, &next)) ||
             (!SSFASN1DecGetOctetString(&both, &seed, &seedLen, &both)) ||
             (!SSFASN1DecGetOctetString(&both, &sk, &skLen, &both)) ||
             (!SSFASN1DecIsEmpty(&both))) return false;
     }
+    /* No, not an ML-DSA-PrivateKey */
     else return false;
+    /* Does anything follow, or is the seed the wrong size? */
     if ((!SSFASN1DecIsEmpty(&next)) || ((seed != NULL) && (seedLen != SSF_MLDSA_SEED_SIZE)))
     {
+        /* Yes */
         return false;
     }
     return _SSFPKeyMLDSASetKey(type, seed, sk, skLen, keyOut);
@@ -374,8 +384,7 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     /* Is the version missing or not v1 or v2? */
     if ((!SSFASN1DecGetIntU64(&seq, &version, &seq)) || (version > 1u)) return false;
 
-    /* AlgorithmIdentifier: RSA with NULL, EC with a named curve, Ed25519 and ML-DSA with */
-    /* nothing                                                                            */
+    /* AlgorithmIdentifier: RSA with NULL, EC with a named curve, Ed25519 and ML-DSA with none */
     if (!SSFASN1DecOpenConstructed(&seq, SSF_ASN1_TAG_SEQUENCE, &alg, &seq)) return false;
     if (!SSFASN1DecGetOIDRaw(&alg, &oid, &oidLen, &alg)) return false;
     isRSA = _SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidRSA, sizeof(_SSFPKeyOidRSA));
@@ -462,6 +471,7 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     /* Does a public key in the file differ from the derived one? */
     if ((pub != NULL) && ((pubLen != keyOut->pubLen) || (memcmp(pub, keyOut->pub, pubLen) != 0)))
     {
+        /* Yes, refuse the key */
         return false;
     }
     return true;
@@ -533,13 +543,16 @@ bool SSFPKeyDecodePEM(const char *pem, size_t pemLen, uint8_t *derBuf, size_t de
         r = SSFPEMDecodeNext(pem, pemLen, &pos, &label, &labelLen, NULL, 0, &derLen);
         if (r == SSF_PEM_END) break;
         if (r != SSF_PEM_BLOCK) goto done;
+        /* Is it an encrypted key, which is not supported? */
         if (SSFPEMLabelIs(label, labelLen, "ENCRYPTED PRIVATE KEY")) goto done;
+        /* Is it a key label? The format follows it; other blocks are skipped */
         if (SSFPEMLabelIs(label, labelLen, "PRIVATE KEY")) format = 1;
         else if (SSFPEMLabelIs(label, labelLen, "EC PRIVATE KEY")) format = 2;
         else if (SSFPEMLabelIs(label, labelLen, "RSA PRIVATE KEY")) format = 3;
         else continue;
         keyPos = start;
         keyBlocks++;
+        /* Is there more than one key block? */
         if (keyBlocks > 1u) goto done;
     }
     if (keyBlocks != 1u) goto done;
@@ -576,11 +589,11 @@ bool SSFPKeyFromECPriv(SSFPKeyType_t type, const uint8_t *priv, size_t privLen,
     SSF_REQUIRE(keyOut != NULL);
     SSF_REQUIRE((type == SSF_PKEY_TYPE_P256) || (type == SSF_PKEY_TYPE_P384));
 
-    /* Is the curve compiled out? */
+    /* Is the key's curve built? */
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
     if (type == SSF_PKEY_TYPE_P256)
     {
-        /* No, P-256 is built */
+        /* Yes, P-256 */
         curve = SSF_EC_CURVE_P256;
         size = 32u;
     }
@@ -589,14 +602,14 @@ bool SSFPKeyFromECPriv(SSFPKeyType_t type, const uint8_t *priv, size_t privLen,
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
     if (type == SSF_PKEY_TYPE_P384)
     {
-        /* No, P-384 is built */
+        /* Yes, P-384 */
         curve = SSF_EC_CURVE_P384;
         size = 48u;
     }
     else
 #endif
     {
-        /* Yes, refuse the key as the decoders do */
+        /* No, refuse the key as the decoders do */
         SSFPKeyWipe(keyOut);
         return false;
     }
@@ -657,10 +670,9 @@ void SSFPKeyWipe(SSFPKey_t *key)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Encoder (AWSPROV-G06)                                                                         */
+/* Encoder                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
-/* A DER writer: buf NULL only measures. Callers check the measured length fits before writing, */
-/* so the write pass cannot run out of room. Key bytes go straight into buf, never via a copy.   */
+/* DER writer, buf NULL only measures; writes are measured first and fit; no key byte copies */
 typedef struct
 {
     uint8_t *buf;
@@ -780,8 +792,7 @@ static const uint8_t *_SSFPKeyCurveOid(SSFPKeyType_t type, size_t *oidLenOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes the contents of a SEC 1 ECPrivateKey: version 1, the scalar, [0] curve if isWithCurve, */
-/* [1] public key.                                                                               */
+/* Writes SEC 1 ECPrivateKey contents: version 1, scalar, [0] curve if isWithCurve, [1] pub.     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFPKeyWSEC1Content(_SSFPKeyW_t *w, const SSFPKey_t *key, bool isWithCurve)
 {
@@ -795,7 +806,7 @@ static void _SSFPKeyWSEC1Content(_SSFPKeyW_t *w, const SSFPKey_t *key, bool isWi
 
     _SSFPKeyWInt(w, 1u);
     _SSFPKeyWOctets(w, key->priv, key->privLen);
-    /* Name the curve? */
+    /* Does the encoding name the curve? */
     if (isWithCurve)
     {
         /* Yes, parameters [0] EXPLICIT { namedCurve } */
@@ -868,16 +879,20 @@ static void _SSFPKeyWInner(_SSFPKeyW_t *w, const SSFPKey_t *key)
 {
     SSF_REQUIRE(key != NULL);
 
+    /* Is the key RSA? */
     if (key->type == SSF_PKEY_TYPE_RSA)
     {
+        /* Yes, its PKCS#1 DER as is */
         _SSFPKeyWAdd(w, true, (uint32_t)key->rsaDerLen);
         if (w->buf != NULL) memcpy(&w->buf[w->len - key->rsaDerLen], key->rsaDer, key->rsaDerLen);
     }
+    /* No, is it Ed25519? */
     else if (key->type == SSF_PKEY_TYPE_ED25519)
     {
-        /* CurvePrivateKey ::= OCTET STRING (RFC 8410) */
+        /* Yes, CurvePrivateKey ::= OCTET STRING (RFC 8410) */
         _SSFPKeyWOctets(w, key->priv, key->privLen);
     }
+    /* No, EC: SEC 1 without [0] */
     else _SSFPKeyWSEC1(w, key, false);
 }
 
@@ -907,14 +922,18 @@ static void _SSFPKeyWrite(_SSFPKeyW_t *w, const SSFPKey_t *key, SSFPKeyFormat_t 
 
     SSF_REQUIRE(key != NULL);
 
+    /* Is the format PKCS#8? */
     if (format == SSF_PKEY_FORMAT_PKCS8)
     {
+        /* Yes, measure the contents, then wrap them in a SEQUENCE */
         _SSFPKeyWPKCS8Content(&m, key);
         _SSFPKeyWTL(w, SSF_ASN1_TAG_SEQUENCE, m.len);
         _SSFPKeyWPKCS8Content(w, key);
     }
+    /* No, is it SEC 1? */
     else if (format == SSF_PKEY_FORMAT_SEC1) _SSFPKeyWSEC1(w, key, true);
-    else _SSFPKeyWInner(w, key);                                 /* PKCS#1: the key's own DER */
+    /* No, PKCS#1: the key's own DER */
+    else _SSFPKeyWInner(w, key);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -934,7 +953,7 @@ static bool _SSFPKeyIsEncodable(const SSFPKey_t *key, SSFPKeyFormat_t format)
                 (key->rsaDerLen > 0u) && (key->rsaDerLen <= 0xFFFFu) && (key->privLen == 0u) &&
                 (key->pubLen == 0u));
     }
-    /* Not RSA: no RSA fields; an ML-DSA key has no encoding here */
+    /* No, is an RSA field set, or is it ML-DSA, which has no encoding here? */
     if ((key->rsaDer != NULL) || (key->rsaDerLen != 0u) || (key->mldsaSk != NULL)) return false;
     /* Is the key Ed25519? */
     if (key->type == SSF_PKEY_TYPE_ED25519)
@@ -943,16 +962,21 @@ static bool _SSFPKeyIsEncodable(const SSFPKey_t *key, SSFPKeyFormat_t format)
         return ((format == SSF_PKEY_FORMAT_PKCS8) && (key->privLen == SSF_ED25519_SEED_SIZE) &&
                 (key->pubLen == SSF_ED25519_PUB_KEY_SIZE));
     }
-    /* No, EC: a built curve, curve-size scalar and uncompressed point, and not PKCS#1 */
+    /* No, EC: is the format PKCS#1 or the curve not built? */
     if ((format == SSF_PKEY_FORMAT_PKCS1) || (_SSFPKeyCurveOid(key->type, &oidLen) == NULL))
     {
+        /* Yes, no encoding */
         return false;
     }
+    /* No, is it P-256? */
     if (key->type == SSF_PKEY_TYPE_P256)
     {
+        /* Yes, a 32-byte scalar and a 65-byte point */
         if ((key->privLen != 32u) || (key->pubLen != 65u)) return false;
     }
+    /* No, P-384: a 48-byte scalar and a 97-byte point */
     else if ((key->privLen != 48u) || (key->pubLen != 97u)) return false;
+    /* Is the point uncompressed? */
     return (key->pub[0] == 0x04u);
 }
 
@@ -964,8 +988,9 @@ static bool _SSFPKeyIsApart(const void *a, size_t aLen, const void *b, size_t bL
     uintptr_t ua = (uintptr_t)a;
     uintptr_t ub = (uintptr_t)b;
 
-    /* Compare by distance, so a huge length cannot wrap the address arithmetic */
+    /* Is either range empty? */
     if ((a == NULL) || (b == NULL) || (aLen == 0u) || (bLen == 0u)) return true;
+    /* Compare by distance, so a huge length cannot wrap the address arithmetic */
     if (ua < ub) return (aLen <= (ub - ua));
     return (bLen <= (ua - ub));
 }
@@ -990,8 +1015,10 @@ bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *der
     /* Measure; a key with no encoding in this format needs 0 bytes */
     *derLenOut = 0;
     isOk = _SSFPKeyIsEncodable(key, format);
+    /* Has the key an encoding in this format? */
     if (isOk)
     {
+        /* Yes, measure it */
         _SSFPKeyWrite(&w, key, format);
         *derLenOut = w.len;
     }
@@ -1047,10 +1074,11 @@ bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *der
     /* Is this only a measure? */
     if (pemOutOpt == NULL)
     {
+        /* Yes, wipe any DER scratch given */
         if (derBufOpt != NULL) SSFCryptSecureZero(derBufOpt, derBufSize);
         return isOk;
     }
-    /* Is there an encoding with room for it, the DER in derBufOpt and the PEM with its NUL? */
+    /* Encode if there is room: the DER in derBufOpt and the PEM with its NUL */
     isOk = (isOk) && (pemSize > need) &&
            SSFPKeyEncodeDER(key, format, derBufOpt, derBufSize, &derLen) &&
            SSFPEMEncode(label, derBufOpt, derLen, pemOutOpt, pemSize, pemLenOut);

@@ -1,0 +1,386 @@
+SSF NAND-TO-NOR LAYER PLAN (working name ssfnand)
+=================================================
+Plan date  : 2026-12-12
+Scope      : A new _storage module that implements the four storage port operations ssffs and
+             ssffsr already call (READ, PROGRAM, ERASE_START, IS_BUSY) on top of raw NAND
+             flash, so both run on NAND with no change to their code, tests or on-flash format.
+             Code at commit 3f93690 (branch mqtt).
+Constraints: (1) Never a partial page write: every NAND page is programmed exactly once
+             between erases, whole (data area and spare area together), and pages are
+             programmed in ascending order within a block (DR01, DR02).
+             (2) ssffs and ssffsr (code, unit tests, docs, options defaults) are not changed
+             without the user's authorization. Options that would change them are listed in
+             section 6, each marked [AUTH], and are never the default recommendation unless
+             the section says why.
+             (3) SLC NAND only (user, 2026-12-12): raw SLC parallel or SPI NAND. MLC, TLC and
+             QLC are out of scope, natively and in vendor pseudo-SLC modes (1.5).
+Status     : DRAFT 2026-12-12. Requirements, design rules, design sketch, decisions ND01..ND14
+             and steps N00..N08 written for review. No decision made; decisions are to be
+             asked one at a time.
+             Revised 2026-12-12 for the user's usage guidance (1.4): ssffs holds config that
+             changes rarely, so page-per-program inefficiency is acceptable; NAND is an order
+             of magnitude larger than NOR, so space is spent on wear spreading. 3.1, 3.4, 5,
+             ND04, ND05, ND10 and section 6 updated; ND15 (wear leveling) added.
+             SLC only set by the user 2026-12-12 (constraint 3, 1.5): ND02 decided (a); DR06
+             and 1.2 updated.
+
+1. WHY A LAYER, AND WHAT IT MUST PRESERVE
+-----------------------------------------
+1.1 What the upper layers assume (ssffs.md Porting, ssffsr.md Porting, ssffssim's model)
+  U1  A PROGRAM that returned true is on the medium, durable across a cut, and reads back
+      exactly (both modules read back every program; ssffs audit 3 S11: "written" means the
+      next Mount accepts it).
+  U2  Each program unit is programmed at most once between erases of its sector, and only
+      while it reads erased (both modules guarantee this; ssffs.md:59, ssffsr.md:80).
+  U3  ERASE_START on a sector makes the whole sector read 0xFF once the erase is done; READ
+      and PROGRAM wait while an erase runs; IS_BUSY is true while one is in flight.
+  U4  A cut during a program affects only the units of that program: each reads erased, new,
+      partly programmed, or fails its read. A cut during an erase may leave that sector in
+      any state, and touches no other sector.
+  U5  READ returns false for data that cannot be read (after the port's own retries), never
+      stale or partial data as success (ssffsr.md; ssffs S02 contract).
+  U6  Data that was programmed and is not being changed does not turn into "erased" (0xFF).
+      Decay may flip bits (caught by CRC) or make a read fail, but a programmed region
+      reading cleanly as erased is outside the model: ssffs ends a sector's slot area at the
+      first fully erased slot, and ssffsr walks record headers the same way.
+  U7  Mount only reads (both modules), so a reboot loop cannot wear the device.
+  U8  Geometry is fixed at build time: sector size (ssffs 512..65536, ssffsr 512..16 MB) and
+      program unit 1..16.
+
+1.2 What raw NAND does instead
+  - Programs whole pages (2 KB or 4 KB data plus 64..256 B spare), a limited number of times
+    per page between erases (often once), in ascending page order within a block.
+  - Erases blocks of 64..256 pages (128 KB .. several MB).
+  - Needs ECC on every page; bits flip with reads (read disturb) and time (retention).
+  - Has factory bad blocks and grows more.
+  - MLC/TLC: a cut while programming one page can damage its already-written paired page
+    (out of scope, 1.5).
+  - A cut during a page program can leave a page that reads clean now and fails later
+    (marginal programming), or that reads almost erased.
+
+1.3 How the layer bridges them (one paragraph)
+  Each upper sector becomes a virtual sector. A virtual sector lives in one NAND block as an
+  image (pages holding the sector's bytes as of its last compaction) followed by a log: every
+  upper PROGRAM becomes one log record written as whole page(s) at the block's next free
+  page. A read takes each byte from the one log record that covers it (U2 guarantees at most
+  one), else from the image, else 0xFF. An upper erase points the virtual sector at a fresh
+  pre-erased block whose header page says "empty, generation g+1"; the old block is erased
+  later. When a block's log is full, the sector's current bytes are compacted into a fresh
+  block. Bad blocks, ECC and scrubbing stay inside the layer.
+
+1.4 Usage assumptions (user, 2026-12-12)
+  - ssffs holds configuration that changes rarely: write amplification and the page-per-
+    program cost of 3.4 are acceptable. Simplicity and cut safety come before efficiency.
+  - NAND capacity is an order of magnitude or more above the NOR it replaces: flash space is
+    cheap, so the layer spends it on log room per virtual sector and on a large free pool
+    that spreads erases, rather than on packing.
+  - ssffsr (a record log) writes more often than ssffs; its wear is stated separately (5),
+    and section 6 A2 stays relevant for it.
+
+1.5 SLC only (user, 2026-12-12)
+  The layer supports SLC NAND only. Reasons, from the 2026-12-12 discussion:
+  - Paired-page damage on MLC/TLC breaks U4 (a cut affects only the units being programmed);
+    containing it needs per-part pairing maps and word-line padding.
+  - MLC/TLC need much stronger ECC (24..72-bit BCH or LDPC) than MCU controllers or on-die
+    ECC provide, vendor read-retry (often under NDA), and scheduled retention refresh of
+    cold data, which config is.
+  - Vendor pseudo-SLC modes on raw MLC/TLC are not standardized (no common ONFI command)
+    and often under NDA; large MLC/TLC parts often need NV-DDR or Toggle interfaces most
+    MCUs lack.
+  - SLC SPI NAND (1..8 Gbit, on-die ECC) is cheap and common for MCUs.
+  Managed NAND (eMMC, UFS, SD, including eMMC pSLC areas) already has its own translation
+  layer and is not a target of this layer either.
+
+2. REQUIREMENTS AND DESIGN RULES
+--------------------------------
+  R01  ssffs and ssffsr run on the layer with no source change (constraint 2) and keep every
+       documented guarantee: atomic replace, durability of OK, Mount reads only, outcomes.
+  R02  The layer's virtual device satisfies U1..U8 under single cuts at every NAND
+       operation, failed programs and erases (CLEAN, LATE, SILENT as in ssffssim), bit flips
+       within and beyond ECC, factory and grown bad blocks.
+  R03  Portable C99, no target-specific code (memory rule): all NAND access through the
+       layer's own port macros, as ssffs does.
+  R04  RAM and stack budgets stated per configuration (section 5); no heap.
+
+  DR01 Never a partial page write. A page is programmed once, with every byte of its data and
+       spare area supplied (padding included), and never programmed again before its block
+       is erased. A page that reads anything but clean erased (any programmed bit, an ECC
+       event, a read failure) counts as used and is never programmed, even if the layer did
+       not write it (a cut, a SILENT failure that later landed).
+  DR02 Pages are programmed in ascending order within a block; the next free page of a block
+       is the one after its highest used page (not the first erased page after a gap).
+  DR03 The layer's own mount only reads (U7). Recovery work found at mount (a torn page, an
+       unfinished compaction, a stale block to erase) is done by the first operation that
+       writes anyway, never by mount itself.
+  DR04 Every page carries a self-describing header (kind, virtual sector, generation,
+       sequence, virtual offset, length, CRC) so a block can be understood from its own pages;
+       the header is stored redundantly (ND07) so one bad area cannot make programmed bytes
+       read as erased (U6).
+  DR05 A block becomes authoritative for a virtual sector only by a page whose CRC and ECC
+       pass and whose generation is the highest for that sector; an older block stays valid
+       until then (copy before erase, as ssffs reclaim D27).
+  DR06 SLC only (constraint 3, ND02 decided), so a cut never damages a page other than the
+       one being programmed (U4). The port documents that its device is SLC; the layer has
+       no pseudo-SLC or paired-page handling.
+  DR07 A NAND op that fails is retried at most by moving to another page or block; a block
+       whose program or erase fails is retired (grown bad) once its live data is copied out.
+
+3. DESIGN SKETCH
+----------------
+3.1 Geometry (build time)
+  NAND: page data size S (2048 or 4096), spare size O, pages per block P, block count B.
+  Virtual: sector size V (must equal the upper SSF_FS_SECTOR_SIZE / SSF_FSR_SECTOR_SIZE),
+  program unit 1..16 (the upper layer's PU), virtual sector count N.
+  Constraint: image pages I = ceil(V / S) plus at least L log pages fit one block: I + L <= P.
+  Example: S = 2048, P = 64 (128 KB blocks), V = 64 KB: I = 32, L = 31 (one header page).
+  With space cheap (1.4), prefer a small V for ssffs so most of the block is log: V = 4 KB
+  (ssffs default) gives I = 2, L = 61, i.e. 61 upper programs per compaction. Usable space
+  is then ~3% of the NAND used, which 1.4 accepts.
+
+3.2 Page kinds (header fields in DR04)
+  BLOCK HEADER  page 0 of an allocated block: virtual sector v, generation g, erase count of
+                this block, "empty" or "image follows (I pages)".
+  IMAGE         pages 1..I: V bytes of the sector as of compaction (erased bytes included).
+  LOG           one upper PROGRAM: virtual offset, length (up to S minus header), data. A
+                program longer than one page's payload is split into consecutive log pages
+                with a "continues" flag; the program counts as done only when its last page
+                is written (ND06 decides how reads treat a partial multi-page record).
+  FREE blocks are erased and carry no header; their erase counts live in RAM (from the
+  header page of their last use) and in ND10's free list.
+
+3.3 Operations
+  Mount (layer): read page 0 of every block; per virtual sector keep the block with the
+    highest valid generation (DR05); find each active block's next free page by binary search
+    for the first clean-erased page above the highest used one (DR02); build the RAM log index
+    (ND05). Blocks with lower generations are stale (to erase); blocks with factory or grown
+    bad marks are skipped. Writes nothing (DR03).
+  READ(off, len): per byte the newest log record covering it, else the image, else 0xFF.
+    A page whose ECC fails: return false for the bytes it covers (U5). With a page cache
+    (ND09), small reads of the same page cost one NAND page read.
+  PROGRAM(off, len): REQUIRE U2 (bytes erased in the virtual view). If the active block has
+    fewer free pages than the record needs, compact first (3.4). Write the record's page(s)
+    at the next free page(s), whole (DR01), then read back (or trust the device's verify,
+    ND08). Return true only when all its pages are on NAND and read back (U1).
+  ERASE_START(v): take a free block (lowest erase count), write its BLOCK HEADER "empty,
+    generation g+1": from that page on, v reads 0xFF. Mark the old block stale. Return true.
+    IS_BUSY stays false (the virtual erase is complete); stale blocks are erased later (ND11).
+  Compaction(v): take a free block, write BLOCK HEADER "image follows", then I image pages of
+    v's current bytes, then continue logging there. The old block stays authoritative until
+    the header page of the new one lands (DR05); if a cut comes mid-image, mount sees an
+    incomplete image (ND04) and keeps the old block.
+  Free-block supply: erasing stale blocks, retiring failed ones, keeping a reserve (ND10).
+
+3.4 Why durability costs a page per program (the core trade-off)
+  U1 forbids returning from PROGRAM before the bytes are on NAND, and DR01 forbids topping a
+  page up later. So every upper PROGRAM uses at least one whole page. Typical counts today:
+  - ssffs unencrypted write: slot (1) + whole data units straight from the caller (1) + the
+    padded tail (1) = 3 programs per extent; encrypted: the slot plus one program per
+    SSF_FS_WORK_BUF_SIZE bytes (64 by default), so a 1 KB file is ~17 programs.
+  - ssffsr: the record writer flushes its work buffer (64 B default) and programs whole
+    units straight from the caller: about 3 programs per unencrypted record; encrypted more.
+  - Reclaim/relocation, headers and obsolete units add programs.
+  Without any upper change, raising SSF_FS_WORK_BUF_SIZE / SSF_FSR_WORK_BUF_SIZE (an option
+  value, no code change; costs stack) to the NAND page size makes encrypted writes ~3
+  programs per extent too. Section 6 lists [AUTH] options that cut this further.
+  Rough wear example (S = 2048, P = 64, V = 64 KB, L = 31): one block absorbs ~31 programs,
+  ~10 small unencrypted ssffs writes, per compaction erase; on NOR the same 64 KB sector
+  absorbs ~1000 small writes per erase. With V = 4 KB (L = 61) it is ~20 writes per erase.
+  This is acceptable for config (1.4) because every compaction and virtual erase takes the
+  least-worn block of a large free pool (ND15), so erases spread over the whole device, not
+  over the volume's few sectors; section 5 gives the numbers.
+
+4. DECISIONS (to be asked one at a time)
+----------------------------------------
+ND01 Module name and prefix.
+     (a) ssfnand / SSFNAND (files _storage/ssfnand.c/.h, _opt/ssfnand_opt.h).
+     (b) ssfnor / SSFNOR (names the interface it provides).
+     (c) ssfnfl / SSFNFL ("NAND flash layer").
+     Recommend (a): matches ssffssim / ssffs naming by medium.
+
+ND02 Supported NAND types.                                    DECIDED 2026-12-12: (a)
+     (a) SLC only (raw parallel or SPI NAND).
+     (b) SLC, plus MLC/TLC only when the port puts the device in pSLC mode.
+     (c) Also native MLC/TLC with paired-page protection in the layer.
+     Set by the user ("plan for SLC compatibility only"); reasons in 1.5. (b) was dropped
+     because pSLC on raw parts is vendor-specific and often under NDA; (c) because of 1.5.
+
+ND03 Who provides ECC.
+     (a) The device or controller (SPI NAND on-die ECC, MCU NAND controller): the layer's
+         port reads report OK / corrected (with a bit count if available) / uncorrectable.
+     (b) The layer computes BCH in software into the spare area.
+     (c) Both, selected by an option.
+     Recommend (a) for the first release: nearly all SPI NAND has on-die ECC; (b) adds a
+     large, slow component. Keep the port interface able to carry a corrected-bit count for
+     scrubbing (ND12).
+
+ND04 How a torn or marginal page is handled (a cut during a page program).
+     (a) Trust CRC + ECC: a page that reads clean with a good CRC is valid.
+     (b) As (a), plus treat the last used page of each active block as suspect after a
+         layer mount: the first write after mount compacts that sector first (copying the
+         suspect page's data while it still reads), so it is never relied on for long; no
+         write at mount (DR03).
+     (c) Two-page commit: every log record is followed by a small commit page; a record
+         without its commit page is ignored. Doubles page use per program.
+     Recommend (b): handles marginal programming at one compaction per sector per boot that
+     writes, keeps Mount read-only. With 1.4, (c) is also affordable (it doubles page use,
+     which config can bear) and is simpler to prove; choose between (b) and (c) on proof
+     effort, not on wear.
+
+ND05 Log index in RAM.
+     (a) Full: per active block, a list of its log records (virtual offset, length, page),
+         about 6 bytes x L per virtual sector.
+     (b) None: each read scans the log page headers of its sector (spare area reads only).
+     (c) Per-sector bitmap of program units that are in the log (V / PU bits) plus a scan
+         only when the bit is set.
+     Recommend (a): with L = 31 it is ~190 B per virtual sector (6 KB for 32 sectors; ~370 B
+     per sector at L = 61); (b) makes ssffs Mount, which reads every slot, very slow. Read
+     speed, not wear, decides this one, so 1.4 does not change it.
+
+ND06 A multi-page log record cut between its pages.
+     (a) The record counts only when its last page is written; earlier pages of an
+         incomplete record read as erased (as if the program never happened: valid under U4).
+     (b) Each page stands alone (the bytes it covers read as programmed).
+     Recommend (a): (b) is also allowed by U4 (a partly programmed program), but (a) gives
+     the upper layers a simpler, cleaner failure; both are cut-safe.
+
+ND07 Redundant page headers (DR04, U6).
+     (a) Header in the spare area and a copy at the start of the data area.
+     (b) Header in the spare area only.
+     (c) Plus a per-block "used pages" summary in the next compaction's header page.
+     Recommend (a): if one copy is unreadable the layer still knows the page's virtual range
+     and returns false for it instead of 0xFF (U6); costs ~24 bytes of payload per page.
+
+ND08 Program verify.
+     (a) Read back every page programmed (as ssffs/ssffsr do one level up), and treat any
+         mismatch as a failed program: move to the next page, retire the block later.
+     (b) Trust the device's program status; the upper layers already read back.
+     Recommend (a): the upper read-back hits the layer's page cache, not the NAND page.
+
+ND09 Page cache.
+     (a) One page buffer (S + O bytes) shared by reads and writes.
+     (b) Two buffers (one read, one write) to avoid re-reading during compaction.
+     (c) Option-sized cache of k pages.
+     Recommend (a): 2-4 KB RAM; ssffs/ssffsr read patterns are mostly sequential.
+
+ND10 Free-block reserve and bad-block budget.
+     (a) Fixed option: SSF_NAND_SPARE_BLOCKS (default 2 for compaction in flight + 2% of B
+         for grown bad blocks), Format refuses a geometry that does not leave it.
+     (b) Dynamic: any block not mapped is spare; fail DEVICE when none is left.
+     Recommend (a) with (b)'s behavior once the reserve is exhausted. With 1.4, size the
+     layer's NAND range generously: every unmapped good block is in the free pool and takes
+     part in leveling (ND15), so a bigger range directly lowers wear.
+
+ND11 When stale blocks are erased (keeping IS_BUSY meaningful to the upper layer).
+     (a) Inside PROGRAM / ERASE_START when the free list is short, blocking.
+     (b) A layer task function (SSFNANDTask) the app pumps, as SSFFSReclaim / SSFFSRTask;
+         falls back to (a) when the free list runs dry.
+     (c) Non-blocking erase started from ERASE_START, reported through IS_BUSY.
+     Recommend (b): keeps writes short; the upper modules' own pump points (Reclaim, Task)
+     can call it from the app loop.
+
+ND12 Scrubbing (read disturb, retention).
+     (a) Compact a sector when a read reports corrected bits at or above a threshold option.
+     (b) Also a background patrol read of all blocks from the task (ND11 b).
+     (c) None.
+     Recommend (a) + (b), both optional and off when the port has no corrected-bit count.
+
+ND13 Volumes and partitioning.
+     (a) One layer instance per NAND range; each upper volume (ssffs or ssffsr) gets its own
+         instance and block range.
+     (b) One instance per device; upper volumes are ranges of virtual sectors in it, sharing
+         the free pool and bad-block reserve.
+     Recommend (b): one reserve for all volumes, better wear leveling; ctx carries the
+     volume's base virtual sector.
+
+ND14 Format of the layer.
+     (a) SSFNANDFormat erases the device range (skipping bad blocks) and writes nothing else;
+         upper Format then runs on an all-0xFF virtual device.
+     (b) Upper Format alone: the layer formats itself on first mount of a blank range.
+     Recommend (a): (b) would write at mount (DR03).
+
+ND15 Wear leveling (added 2026-12-12 for 1.4).
+     (a) Dynamic only: every virtual erase and compaction takes the free block with the
+         lowest erase count from the whole free pool; blocks of rarely written sectors keep
+         their low counts.
+     (b) Dynamic plus static: when the spread between the most and least worn blocks passes
+         an option threshold, compact a cold virtual sector into a worn block so its
+         lightly used block rejoins the pool.
+     (c) Dynamic, with static leveling run only from the task function (ND11 b) at a low
+         rate.
+     Recommend (a): with a large free pool and rarely changing config (1.4) the spread stays
+     small and wear is far below endurance (5); (b) adds a write path and its own cut
+     proof. Revisit (c) for ssffsr at high record rates.
+
+5. SIZING (to fill once ND05, ND09, ND10 are decided)
+-----------------------------------------------------
+  RAM  = page buffer (S + O) + block table (B x ~8 B: state, erase count, sector, generation)
+         + log index (N x L x 6 B, ND05 a) + per-sector state (N x ~12 B).
+         Example S = 2048, O = 64, B = 1024, N = 32, L = 31: ~2.1 + 8 + 6 + 0.4 = ~16.5 KB.
+  Flash per virtual sector: one block; plus the reserve (ND10). Usable fraction ~V / (S x P)
+        (50% in the 3.1 example).
+  Wear: device erases ~= upper programs / L + upper erases. With dynamic leveling over a
+        free pool of F blocks (ND15), each block's erase rate ~= device erases / (F + N).
+        ssffs example: 100 config writes a day x 3 programs, L = 61, plus ~1 upper erase a
+        day: ~6 erases a day. A 128 MB SLC part (1024 blocks of 128 KB) with N = 8 virtual
+        sectors: each block is erased about once every 170 days; at 50k cycles that is far
+        beyond product life. Even 100x more writes leaves each block at ~200 erases a year.
+        ssffsr: state from the app's record rate (records x ~3 programs / L); it is the
+        module where A2 or A1 (section 6) may matter.
+
+6. OPTIONS THAT WOULD CHANGE SSFFS OR SSFFSR  [AUTH: none is taken without approval]
+-------------------------------------------------------------------------------------
+  These reduce page use or remove the layer's hardest parts. The plan does not need any of
+  them; each says what it would change and why it might be worth it. Under 1.4, page use
+  is not a problem for ssffs, so A1 and A3 are not recommended for it; A1 and A2 remain
+  options for ssffsr if its record rate makes wear matter.
+
+  A1 [AUTH ssffs, ssffsr] Optional port SYNC hook. Add SSF_FS_PORT_SYNC(ctx) /
+     SSF_FSR_PORT_SYNC(ctx), default empty, called once at the end of every mutating call
+     before it returns OK. The layer could then pack many small PROGRAMs into one page and
+     write it at SYNC, cutting page use 3..20x. Cost: the upper modules must treat a failed
+     SYNC like a failed program of the whole call (RAM state rollback, the S11 rule that
+     OK means Mount sees it), and their read-back verify would read the layer's buffer, not
+     NAND, so verification moves into the layer. Largest gain; real change to both modules'
+     failure paths and tests. Not worth it for ssffs under 1.4; consider for ssffsr only.
+  A2 [AUTH ssffsr only] Program unit up to the NAND page size (today 1..16). ssffsr already
+     programs in ascending order, so with PU = S and its work buffer = S it would program
+     whole pages in order, and could run on NAND with only a thin bad-block/ECC layer (no
+     log, no compaction). Cost: every record pads to a page (same space cost as the log),
+     work buffer of S bytes on the stack, and the 16-byte cap is part of its format checks.
+     Worth it if ssffsr on NAND is the main use.
+  A3 [AUTH ssffs] Ascending-order layout for ssffs (slots and data both growing upward).
+     Would let ssffs use A2-style direct page writes. A format and allocator redesign; not
+     recommended.
+  A4 [AUTH ssffs, ssffsr] Configuration guidance only: document a NAND profile (work buffer
+     = page size, sector size = V). Doc-only change to their .md files; no code change.
+     Recommend asking for this one when the layer ships.
+  A5 [no AUTH needed] Set SSF_FS_WORK_BUF_SIZE / SSF_FSR_WORK_BUF_SIZE to the page size in
+     the application's options. Uses existing options; no module change.
+
+7. STEPS (numbers stay fixed; marked done in place)
+---------------------------------------------------
+  N00  Decisions ND01, ND03..ND15, one at a time (ND02 decided). Section 6 options only if the user raises them or
+       a decision depends on one.
+  N01  NAND simulator (_storage/<name>sim.c/.h, docs): pages with spare area; REQUIRE on any
+       partial or repeated page program and on out-of-order programs (enforces DR01, DR02);
+       factory bad blocks; program/erase failures CLEAN, LATE, SILENT; cuts at every op with
+       torn pages (clean-looking, ECC-fail, nearly erased, marginal that fails on a later
+       read); bit flips within and beyond ECC; corrected-bit counts; erase busy. Its own unit
+       tests. Test first. SLC behavior only: no paired pages, no word-line programming
+       (constraint 3).
+  N02  Layer core: geometry checks, Format (ND14), mount scan, READ, PROGRAM (log append),
+       ERASE_START (virtual erase), RAM log index, page cache. Unit tests against the sim.
+  N03  Compaction, free list, stale-block erase (ND11), bad-block retire (DR07), reserve
+       (ND10).
+  N04  Torn/marginal page policy (ND04), ECC reporting and scrubbing (ND12).
+  N05  Refinement suite: a reference NOR model (ssffssim) and the layer run the same random
+       program/erase streams; after a cut at every NAND op the layer's virtual image must
+       equal a state the NOR model could reach by one cut at the matching virtual op (U4),
+       and never show a programmed region as erased (U6). Plus fault kinds and bad blocks.
+  N06  Upper-module runs through the layer, without changing ssffs or ssffsr: a harness in
+       the layer's own unit tests (like audit 4 probe D) that drives ssffs and ssffsr
+       workloads over the layer with NAND cuts and failures, comparing the app model, the
+       running volume and a fresh mount, at ssffs PU 1 and 16, encrypted and not.
+  N07  Docs: docs/_storage/<name>.md (porting, geometry, sizing, the NAND profile for ssffs
+       and ssffsr), sim doc, doccheck/linkcheck/namecheck; sizes measured on Cortex-M4.
+  N08  Optional, only with authorization: section 6 items the user approves (A4 likely).

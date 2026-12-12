@@ -41,7 +41,9 @@ Status     : DECIDED 2026-12-12 (was DRAFT). Requirements, design rules, design 
              ND07 refined 2026-12-12 (user): both header copies in the data area.
              N02 done 2026-12-12 (layer core); next step N03 (compaction, free list),
              design in 9; ND16 (b) and ND17 (c) decided 2026-12-12.
-             N03 done 2026-12-12; next step N04 (torn/marginal pages, ECC scrubbing).
+             N03 done 2026-12-12; next step N04 (torn/marginal pages, ECC scrubbing),
+             design in 10; ND18 (a) decided 2026-12-12.
+             N04 done 2026-12-12; next step N05 (refinement suite against a NOR model).
 
 1. WHY A LAYER, AND WHAT IT MUST PRESERVE
 -----------------------------------------
@@ -424,6 +426,17 @@ ND17 Bytes that cannot be read when a sector is compacted (U5, U6; for N03).
      an unreadable region fails as it did before compaction (only more bytes around it
      fail too, which U5 allows since they are reported, never wrong).
 
+ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-12: (a)
+     After a mount each active sector's last used page is suspect (a cut may have left it
+     marginal); the first write to the sector compacts it (ND04 b).
+     (a) The task compacts a suspect sector only when its patrol read of the suspect page
+         reports any corrected bits.
+     (b) The task compacts every suspect sector after each mount: one erase per active
+         sector per boot, so a reboot loop wears the device.
+     (c) Never from the task: only the first write.
+     Recommended and chosen (a): no wear from reboots; catches marginal pages that show bit
+     errors; a page that reads clean until it fails waits for the next write.
+
 5. SIZING (to fill once ND05, ND09, ND10 are decided)
 -----------------------------------------------------
   RAM  = two page buffers 2 x (S + O) (ND09) + block table (B x ~8 B: state, erase count, sector, generation)
@@ -536,6 +549,16 @@ ND17 Bytes that cannot be read when a sector is compacted (U5, U6; for N03).
          the reserve; the block is retired, and persisted, at its first use.
        - The program REQUIRE (U2) checks the log index only, not the image.
   N04  Torn/marginal page policy (ND04), ECC reporting and scrubbing (ND12).
+       DONE 2026-12-12: SUSPECT after mount and first-write compaction (10.1, closing the
+       N02 open item), scrub threshold from geometry scrubBits (10.2), task patrol with the
+       ND18 rule (10.3). Unit tests: a marginal cut page compacted away before it ages, a
+       torn last page with later records (no LOST), the virtual erase of a suspect empty
+       sector, scrub by the task and by the next program, the patrol, ND18 on a suspect
+       page versus a page that is not. The cut test no longer remounts before each op (that
+       would make every op a compaction); scenario 6 covers the suspect compaction instead.
+       As built, beyond 10: a scrub compaction that fails clears the mark (a later read or
+       program sets it again), so pumping the task while true always ends. A read served
+       from the page cache reports no bits, so only reads that reach the device count.
   N05  Refinement suite: a reference NOR model (ssffssim) and the layer run the same random
        program/erase streams; after a cut at every NAND op the layer's virtual image must
        equal a state the NOR model could reach by one cut at the matching virtual op (U4),
@@ -628,3 +651,21 @@ ND17 Bytes that cannot be read when a sector is compacted (U5, U6; for N03).
   while any good unmapped block exists; Format checks sectors + SSF_NAND_SPARE_BLOCKS.
   The per-partition reserve of ND13 is not enforced: with one block per sector the
   sectors never compete for blocks, only for spares, and a missing spare fails the write.
+
+10. N04 DESIGN (2026-12-12; ND04 b, ND12 a+b, ND18 a)
+----------------------------------------------------
+10.1 Suspect (ND04 b). Mount marks every active sector SUSPECT: its last used page (the
+  commit when no log follows) may be marginal or was ignored as a cut (8.3). The first
+  PROGRAM to a SUSPECT sector compacts it, merging the program (9.2); ERASE_START of one
+  always commits a fresh block, even when its block is empty. Either clears the mark. This
+  also closes the N02 gap: an ignored page never ends up below a later record.
+10.2 Scrub threshold (ND12 a). The geometry states scrubBits: a page read that reports
+  CORRECTED with at least that many bits (any count when the port reports none) marks the
+  page's sector SCRUB; 0 turns scrubbing off. A read never writes: SSFNANDTask compacts a
+  SCRUB sector, and the next PROGRAM to it compacts first, as for SUSPECT.
+10.3 Patrol (ND12 b, ND18 a). When the task has nothing to erase or compact, it reads one
+  used page of an active block per call, bypassing the page cache, round robin. A read
+  over the threshold marks SCRUB as in 10.2; a SUSPECT sector's suspect page reading with
+  any correction marks SCRUB too.
+10.4 SSFNANDTask returns true if it erased or programmed, or its patrol read found work
+  for the next call; a plain patrol read returns false, so pumping it while true ends.

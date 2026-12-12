@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfnand.h                                                                                     */
-/* Provides a NAND-to-NOR layer: ssffs and ssffsr run on SLC NAND through it, unchanged.       */
+/* Provides a NAND-to-NOR layer: ssffs and ssffsr run on SLC NAND through it, unchanged.         */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -51,8 +51,8 @@ extern "C" {
 /* Typedefs                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 
-/* The ECC result of a page read, as the port reports it (plan ND03): each port maps its device */
-/* or controller status onto these                                                              */
+/* The ECC result of a page read, as the port reports it (plan ND03): each port maps its device  */
+/* or controller status onto these                                                               */
 typedef enum
 {
     SSF_NAND_ECC_MIN = -1,
@@ -71,6 +71,8 @@ typedef struct
     uint16_t spareSize;                /* Spare bytes, 1..SSF_NAND_MAX_SPARE_SIZE */
     uint8_t codewords;                 /* ECC codewords per page; pageSize is a multiple */
     uint8_t bbmOffset;                 /* Spare byte of page 0 holding the factory bad mark */
+    uint8_t scrubBits;                 /* Corrected bits that get a page's sector rewritten */
+                                       /* (any count if the port reports none); 0: never  */
 } SSFNANDGeometry_t;
 
 /* One partition: an upper volume's virtual sectors */
@@ -82,7 +84,7 @@ typedef struct
 
 struct SSFNAND;
 
-/* A partition handle: the ctx an upper volume's port passes to the layer; fields private */
+/* A partition handle: the ctx an upper volume's port passes to the layer; fields private        */
 typedef struct
 {
     struct SSFNAND *nand;
@@ -127,6 +129,9 @@ typedef struct SSFNAND
     uint8_t readKind;                  /* What readBuf holds, SSF_NAND_PAGE_ */
     bool isReadValid;
     bool isPortFailed;                 /* A port read failed since last cleared */
+    SSFNANDEcc_t readEcc;              /* ECC result of the last port read */
+    uint16_t patrolSector;             /* Next page the task's patrol reads (plan 10.3) */
+    uint16_t patrolPage;
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_NAND_THREAD_SYNC_DECLARATION;  /* Instance lock (plan ND13) */
 #endif

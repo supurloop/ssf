@@ -34,6 +34,9 @@ plaintext it computes a tag over the AAD alone (GMAC).
   bugs and trap.
 - In place (`ct == pt`) is supported; other overlap is not.
 - Key schedule and intermediate values, J0 and J1 included, are wiped before return.
+- **No DBC in per-block helpers:** `_SSFAESGCMCarryless32Mult`, `_SSFAESGCMReverseByte`,
+  `_SSFAESGCMReverseBytes` and `_SSFAESGCMMulH` run once per GHASH block or word for callers that
+  have already checked their parameters.
 
 <a id="configuration"></a>
 

@@ -27,6 +27,8 @@ incremental. Two engines do the work; named macros select the variant.
 - The message schedule is wiped after each block; the working variables `a`..`h` and their
   temporaries are not (best effort). On a register-poor target they may stay on the stack, so
   wipe the stack after keyed use (HMAC, HKDF) if that matters.
+- **No DBC in per-block helpers:** `_SSFSHA2_32Block` and `_SSFSHA2_64Block` run once per block for
+  callers that have already checked their parameters.
 
 <a id="variants"></a>
 

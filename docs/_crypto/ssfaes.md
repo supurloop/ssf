@@ -28,6 +28,9 @@ AES-128/192/256 (FIPS 197) single-block encryption and decryption, one-shot or w
 - **Key schedule lifecycle:** zero it before the first `Init` (`= {0}`); `Init` on a live
   schedule traps. It holds secret round keys: call `DeInit` to wipe it when done.
 - The one-shot functions and macros wipe their key schedule and working state before returning.
+- **No DBC in per-block helpers:** `_SSFAESEncryptRounds`, `_SSFAESDecryptRounds` and
+  `_SSFAESKSBlockEncryptNoCheck` run once per block for callers that have already checked their
+  parameters.
 
 <a id="configuration"></a>
 

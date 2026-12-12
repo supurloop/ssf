@@ -118,6 +118,8 @@ static void _SSFLMSPut32(uint8_t *bytesOut, uint32_t v)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFLMSFamilyOn(uint8_t family)
 {
+    SSF_REQUIRE(family <= 3u);
+
     switch (family)
     {
     case 0u: return (SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1);
@@ -557,7 +559,7 @@ static bool _SSFLMSBegin(SSFLMSContext_t *ctx, bool hss, const uint8_t *pub, siz
         sl = _SSFLMSSigLen(&sig[at], sigLen - at);
         /* Is this level's signature malformed? */
         if (sl == 0u) goto done;
-        pl = _SSFLMSPubLen(&sig[at + sl], sigLen - at - sl, &op, &tp);
+        pl = _SSFLMSPubLen(&sig[at + sl], (sigLen - at) - sl, &op, &tp);
         /* Is the next level's key malformed or of another family? */
         if ((pl == 0u) || (tp.family != ctx->family)) goto done;
         /* Does this level's signature over the next key fail? */
@@ -586,6 +588,10 @@ done:
 bool SSFLMSVerifyBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubLen,
                        const uint8_t *sig, size_t sigLen)
 {
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(pub != NULL);
+    SSF_REQUIRE(sig != NULL);
+
     return _SSFLMSBegin(ctx, true, pub, pubLen, sig, sigLen);
 }
 
@@ -595,6 +601,10 @@ bool SSFLMSVerifyBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubLen,
 bool SSFLMSVerifyTreeBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubLen,
                            const uint8_t *sig, size_t sigLen)
 {
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(pub != NULL);
+    SSF_REQUIRE(sig != NULL);
+
     return _SSFLMSBegin(ctx, false, pub, pubLen, sig, sigLen);
 }
 

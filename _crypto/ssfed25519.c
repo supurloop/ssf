@@ -114,6 +114,9 @@ static void _SSFEd25519FeFromBytes(SSFFE25519_t *aOut, const uint8_t *b)
 {
     uint8_t i;
 
+    SSF_REQUIRE(aOut != NULL);
+    SSF_REQUIRE(b != NULL);
+
     for (i = 0; i < 8u; i++)
     {
         aOut->v[i] = ((uint32_t)b[i * 4u]) |
@@ -133,6 +136,9 @@ static void _SSFEd25519FePow2523(SSFFE25519_t *rOut, const SSFFE25519_t *a)
     SSFFE25519_t t2;
     SSFFE25519_t t3;
     uint16_t i;
+
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(a != NULL);
 
     /* a^2 (SSFFE25519Inv() chain to a^(2^250 - 1), then 2 squarings and a multiply by a) */
 
@@ -189,6 +195,8 @@ static uint8_t _SSFEd25519FeIsNeg(const SSFFE25519_t *a)
 {
     SSFFE25519_t t;
 
+    SSF_REQUIRE(a != NULL);
+
     SSFFE25519Copy(&t, a);
     SSFFE25519Reduce(&t);
     return (uint8_t)(t.v[0] & 1u);
@@ -202,6 +210,8 @@ static uint8_t _SSFEd25519FeIsZero(const SSFFE25519_t *a)
     SSFFE25519_t t;
     uint32_t bits;
     uint8_t i;
+
+    SSF_REQUIRE(a != NULL);
 
     SSFFE25519Copy(&t, a);
     SSFFE25519Reduce(&t);
@@ -273,6 +283,8 @@ static const uint8_t _SSFEd25519L[32] = {
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFEd25519GeIdentity(_ge_t *rOut)
 {
+    SSF_REQUIRE(rOut != NULL);
+
     SSFFE25519SetZero(&rOut->X);
     SSFFE25519SetOne(&rOut->Y);
     SSFFE25519SetOne(&rOut->Z);

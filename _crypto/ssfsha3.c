@@ -620,6 +620,9 @@ void SSFSHA3Shake(const uint8_t *msg, size_t msgLen, uint8_t *hashOut, size_t ha
 /* --------------------------------------------------------------------------------------------- */
 void _SSFSHA3UTRound(uint64_t stateInOut[SSF_SHA3_STATE_LANES], uint8_t ir)
 {
+    SSF_REQUIRE(stateInOut != NULL);
+    SSF_REQUIRE(ir < SSF_SHA3_ROUNDS);
+
     _SSFSHA3UTRoundForm(stateInOut, ir, SSF_SHA3_CONFIG_FAST_PERMUTATION);
 }
 

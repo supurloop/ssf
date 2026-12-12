@@ -32,6 +32,8 @@ derives a fresh key per message.
   constant time. Cortex-M0 / M0+ / M23 get a branch-free helper by default; for other cores
   whose multiply is a library call or finishes early (Cortex-M3), see
   [`SSF_CRYPT_CONFIG_CT_MUL32`](ssfcrypt.md#ssf-crypt-config-ct-mul32).
+- **No DBC in per-block helpers:** `_SSFPoly1305MulR` and `_SSFPoly1305ProcessFullBlock` run once
+  per block for callers that have already checked their parameters.
 
 <a id="configuration"></a>
 

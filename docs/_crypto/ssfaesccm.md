@@ -46,6 +46,8 @@ protocol mandate, prefer [`ssfaesgcm`](ssfaesgcm.md) or
 - **[`ssfaes`](ssfaes.md) is not constant time**; do not use AES-CCM where an attacker can
   time per-block encryption.
 - The tag is separate from the ciphertext. In-place operation (`ct == pt`) is supported.
+- **No DBC in per-block helpers:** `_SSFAESCCMXorBlock` and `_SSFAESCCMEncBlock` run once per block
+  for callers that have already checked their parameters.
 
 <a id="configuration"></a>
 

@@ -56,6 +56,8 @@ X.509 certificates with HSS keys (RFC 9802) are verified through
   signatures and slowest verification, and SHAKE is about 13× slower than SHA-256 ([Cost](#cost)).
 - The LMS base patent (US 5,432,852) has expired. Using this module does not make a product FIPS
   validated; that needs CAVP / CMVP certification.
+- **No DBC in per-field helpers:** `_SSFLMSGet32` and `_SSFLMSPut32` run once per field for callers
+  that have already checked their parameters.
 
 <a id="cost"></a>
 

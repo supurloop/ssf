@@ -51,6 +51,10 @@ Keccak-f[1600] permutation they are built on, for other Keccak-based functions. 
 - Input is whole bytes only.
 - Round temporaries are wiped after each permutation; a few 64-bit locals are not (best
   effort).
+- **No DBC in per-round and sponge helpers:** `_SSFSHA3Round`, `_SSFSHA3KeccakF1600Compact`,
+  `_SSFSHA3FastRound`, `_SSFSHA3KeccakF1600Fast`, `_SSFSHA3AbsorbBytes`, `_SSFSHA3Pad`,
+  `_SSFSHA3SqueezeBytes` and `_SSFSHA3Wipe` run once per round, permutation or sponge call for
+  callers that have already checked their parameters.
 
 <a id="cost"></a>
 

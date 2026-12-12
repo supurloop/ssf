@@ -147,8 +147,9 @@ static void _SSFFSRUTHeaderCodec(void)
     SSF_ASSERT(memcmp(buf, exp, sizeof(exp)) == 0);
     for (i = SSF_FSR_HEADER_SIZE; i < sizeof(buf); i++) SSF_ASSERT(buf[i] == 0);
 
-    /* Every single-bit flip of the encoded header fails decode */
-    for (i = 0; i < (8u * SSF_FSR_HEADER_SIZE); i++)
+    /* Every single-bit flip of the encoded header before its tag fails decode (the tag is */
+    /* checked under the volume's header key, not by decode)                               */
+    for (i = 0; i < (8u * SSF_FSR_HEADER_TAG_AT); i++)
     {
         buf[i / 8u] ^= (uint8_t)(1u << (i % 8u));
         SSF_ASSERT(_SSFFSRHeaderDecodeForTest(buf, sizeof(buf), &out) == false);
@@ -2986,6 +2987,7 @@ static void _SSFFSRUTMountReadFail(void)
     uint32_t h;
     uint32_t a;
     uint32_t last;
+    uint64_t newest;
     uint8_t pass;
 
     for (pass = 0; pass < 2u; pass++)
@@ -3028,15 +3030,15 @@ static void _SSFFSRUTMountReadFail(void)
         while ((SSF_FSR_SECTOR_SIZE - vol.headPos) >=
                SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize()))
         { _SSFFSRUTAppendRec(&vol, 1u, true); }
-        last = a + vol.headPos - SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize());
+        newest = vol.lastOffset;   /* A 1-byte record, or a fill record if none fit */
+        last = a + SSF_FSR_RECORD_AREA + (uint32_t)(newest - vol.headStart);
         SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
         SSF_ASSERT(vol.headPos == SSF_FSR_RECORD_AREA);
         SSFFSRUnmount(&vol);
         SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
         memcpy(&ref, &vol, sizeof(ref));       /* Unmount zeroes vol */
         SSFFSRUnmount(&vol);
-        SSF_ASSERT(ref.lastOffset == (ref.endOffset - SSF_FSR_RECORD_SIZE(1u,
-                                                                       _SSFFSRUTCheckSize())));
+        SSF_ASSERT(ref.lastOffset == newest);
 
         /* A's header (third read: head search, window walk, the walk back), a record header */
         /* in A, the newest record's payload and check                                       */
@@ -5146,8 +5148,8 @@ static void _SSFFSRUTEncryptTamper(void)
     _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_AUTH_FAIL);
     SSFFSRUnmount(&vol);
 
-    /* The head's header given another sequence, or another start: its records fail; Mount */
-    /* finds the last one bad and closes the head before it                                 */
+    /* The only header given another sequence, or another start, its CRC good: its tag fails, */
+    /* so no header is authentic under the key and Mount refuses (crypto audit USE-06)        */
     for (k = 0; k < 2u; k++)
     {
         _SSFFSRUTFreshVolume(&vol);
@@ -5158,12 +5160,7 @@ static void _SSFFSRUTEncryptTamper(void)
         if (k == 0) hdr.sequence += 5u;
         else { hdr.sectorStart += 16u; hdr.streamStart += 16u; }
         _SSFFSRUTRewriteHeader(0, &hdr);
-        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
-        SSF_ASSERT(vol.isHeadClosed && (vol.endOffset == (vol.headStart + rs)));
-        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
-        _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_AUTH_FAIL);
-        _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_END);
-        SSFFSRUnmount(&vol);
+        _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_KEY);
     }
 
     /* Service with room for a plain service record but not an encrypted one: the cursor goes */
@@ -5279,6 +5276,76 @@ static void _SSFFSRUTFakeService(void)
         }
         _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_OK);
         _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_END);
+        SSFFSRUnmount(&vol);
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a sector header rewritten with a good CRC is not trusted on an encrypted      */
+/* volume (crypto audit USE-03, USE-06): records slid down over the first one with sectorStart   */
+/* raised to match, or only a cursor or the stream start changed. No read returns anything but  */
+/* the genuine records; the forged sector leaves the window.                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTForgedHeader(void)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    const uint32_t rs = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_ENC_CHECK_SIZE);
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSRHeader_t hdr;
+    SSFFSROutcome_t outcome;
+    uint64_t at;
+    uint32_t base;
+    uint32_t used;
+    size_t n;
+    uint16_t first;
+    uint8_t k;
+
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+    for (k = 0; k < 3u; k++)
+    {
+        /* A full first sector, then two records in the head */
+        _SSFFSRUTFreshVolume(&vol);
+        first = vol.head;
+        while (vol.head == first) _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+        SSF_ASSERT(vol.windowCount == 2u);
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTGetHeader(first, &hdr));
+        if (k == 0)
+        {
+            /* The first record dropped, the rest slid down onto it, sectorStart raised */
+            base = (uint32_t)(first * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA;
+            used = SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA;
+            used -= used % rs;
+            memmove(&_ssfFSRUTMem[base], &_ssfFSRUTMem[base + rs], used - rs);
+            memset(&_ssfFSRUTMem[base + used - rs], 0xffu, rs);
+            hdr.sectorStart += rs;
+            hdr.streamStart = hdr.sectorStart;
+        }
+        else if (k == 1u) hdr.cursor[0] = hdr.sectorStart + 8u;
+        else hdr.streamStart += rs;
+        _SSFFSRUTRewriteHeader(first, &hdr);
+
+        /* Only the head's records are in the window, and they read back genuine */
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSF_ASSERT((vol.windowCount == 1u) && (vol.oldest == vol.head));
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        for (;;)
+        {
+            at = SSFFSRTell(&reader);
+            outcome = SSF_FSR_OUTCOME_MAX;
+            if (SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &n, &outcome))
+            {
+                SSF_ASSERT((n == SSF_FSR_UT_LEN(40u)) &&
+                           (buf[n - 1u] == _SSFFSRUTPattern(at, n, n - 1u)) &&
+                           (buf[0] == _SSFFSRUTPattern(at, n, 0)));
+            }
+            else if (outcome == SSF_FSR_OUTCOME_END) break;
+        }
         SSFFSRUnmount(&vol);
     }
     _ssfFSRUTKeyOpt = keyOpt;
@@ -6303,6 +6370,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTEncrypt();
     _SSFFSRUTEncryptTamper();
     _SSFFSRUTFakeService();
+    _SSFFSRUTForgedHeader();
     _SSFFSRUTEncryptNonce();
     _SSFFSRUTRollbackNonce();
     _SSFFSRUTRollbackHead();

@@ -58,7 +58,8 @@ extern "C" {
 #define SSF_FSR_CURSOR_SLOTS (4u)               /* Service cursors in each header (S18 maximum) */
 #define SSF_FSR_ROUND_UP_PU(n) \
     ((((n) + SSF_FSR_PROGRAM_UNIT - 1u) / SSF_FSR_PROGRAM_UNIT) * SSF_FSR_PROGRAM_UNIT)
-#define SSF_FSR_HEADER_SIZE (104u)              /* Encoded sector header, CRC included */
+#define SSF_FSR_HEADER_TAG_AT (104u)            /* Header tag offset, after the CRC */
+#define SSF_FSR_HEADER_SIZE (SSF_FSR_HEADER_TAG_AT + SSF_FSR_TAG_SIZE)  /* CRC and tag included */
 #define SSF_FSR_NONCE_SIZE (8u)                 /* Random per sector open (encrypted, R01) */
 #define SSF_FSR_REC_NONCE_SIZE (8u)             /* Random per encrypted record (audit 6 R01) */
 #define SSF_FSR_ENC_CHECK_SIZE (SSF_FSR_TAG_SIZE + SSF_FSR_REC_NONCE_SIZE)  /* Tag, record nonce */
@@ -183,6 +184,7 @@ typedef struct
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     uint8_t encKey[SSF_FSR_KEY_SIZE];  /* AES-256 CTR subkey; zeroized at Unmount */
     uint8_t macKey[SSF_FSR_KEY_SIZE];  /* AES-256 CMAC subkey; zeroized at Unmount */
+    uint8_t hdrKey[SSF_FSR_KEY_SIZE];  /* AES-256 CMAC subkey for sector headers; zeroized */
     SSFPRNGContext_t prng;             /* Sector nonces, seeded at Mount; zeroized at Unmount */
 #endif
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1

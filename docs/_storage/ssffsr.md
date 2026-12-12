@@ -242,7 +242,7 @@ bool AppLogLatest(SSFFSRVol_t *vol, uint8_t *rec, size_t recSize, size_t *lenOut
 
 **Sizing and lifetime.** A record takes `RECORD_SIZE = roundup(12 + len, P)` bytes
 (`roundup(32 + len, P)` encrypted), `P` being `SSF_FSR_PROGRAM_UNIT`; a sector holds
-`A = SSF_FSR_SECTOR_SIZE - roundup(104, P)` bytes of records (the sector header). With `N`
+`A = SSF_FSR_SECTOR_SIZE - roundup(120, P)` bytes of records (the sector header). With `N`
 sectors:
 
 ```text
@@ -269,11 +269,13 @@ every record; the choice is per volume.
   record's offset, the sector's nonce, the record's nonce, the record header and the
   ciphertext, so a moved or reordered record fails. Each record gets a random 8-byte nonce,
   stored after its tag and part of every counter block in it; each sector opened gets one in
-  its header too.
+  its header too. Each sector header carries a 16-byte AES-CMAC tag over its other bytes, so a
+  header with a changed start, sequence or cursor does not count: Mount takes the newest
+  header that verifies as the head, and a sector whose header fails leaves the window.
 - **Keys:** the 32-byte key goes to Format and Mount, 16 random salt bytes to Format, and
   `SSF_FSR_SEED_SIZE` random seed bytes to Mount.
-  HKDF-SHA256 derives the CTR and CMAC keys and a key check value stored with the salt in each
-  sector header; a wrong key fails Mount with `KEY`. The key is never written; Unmount and a
+  HKDF-SHA256 derives the CTR, record CMAC and header CMAC keys and a key check value stored
+  with the salt in each sector header; a wrong key fails Mount with `KEY`. The key is never written; Unmount and a
   failed Mount zero the derived keys.
 - **Take the salt from a random source at each Format** (a hardware RNG or seeded
   [`ssfprng`](../_crypto/ssfprng.md)): it keeps nonces unique when a volume is erased outside
@@ -286,10 +288,10 @@ every record; the choice is per volume.
 - **Reads** verify the tag before decrypting into the caller's buffer; on `AUTH_FAIL` the buffer
   is zeroed.
 - **Sizes:** lengths are plaintext lengths; each record takes 20 more bytes of flash.
-- **Not protected:** record lengths, count and timing; sector headers (window start, cursors
-  and the encrypted flag, CRC only), so an attacker with flash access can make records read as
-  `LOST` or serviced, or a keyed Mount fail with `KEY`, but cannot forge them; rollback to an
-  older image; removal of the newest records. Records appended after a rollback draw new
+- **Not protected:** record lengths, count and timing; rollback to an older image, whole
+  sectors included; removal of the newest records or of whole sectors. An attacker with flash
+  access can make records read as `LOST` (by erasing or corrupting headers) or a keyed Mount
+  fail with `KEY`, but cannot forge records, cursors or window starts. Records appended after a rollback draw new
   nonces, so no keystream repeats. No secure delete and no key rotation (format with the new
   key).
 

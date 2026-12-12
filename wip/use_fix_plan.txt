@@ -24,6 +24,11 @@ Steps (each TDD: failing test first, then the fix, then spot checks: ssffsr-p1 a
       it; a bad one is AUTH_FAIL (reader moves past it, as for a data record). Mount's head
       scan already checks them. No decision.
   S3  USE-03 / USE-06 (and USE-02 on encrypted volumes): per D1.
+      DONE 2026-12-12: 16-byte tag at header bytes 104..119 under a separate HKDF key ("ssffsr
+      v1 hdr"); keyed Mount picks the newest header with the flag, KCV and tag good (none:
+      KEY); every header read on an encrypted volume verifies the tag. Test ForgedHeader.
+      Edge rows fsrsec512 / fsrp8 / fsrwb1 / fsrrec1 already FAIL at HEAD (broken since the
+      2026-12-10 audit R-fix series, between ef3b1d9 and 2869f59): not from this step.
   S4  USE-02 on any volume: per D2.
   S5  USE-05: per D3.
   S6  USE-08 (ssffs): per D4.

@@ -301,26 +301,76 @@ static bool _SSFFSREraseVerify(void *ctx, uint16_t i)
     return _SSFFSRIsBlank(ctx, SSF_FSR_SECTOR_OFFSET(i), SSF_FSR_SECTOR_SIZE);
 }
 
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Reads the header of sector i into hdrOut; returns true if it decodes. *isFailOutOpt is true   */
-/* when the read itself failed, as opposed to a header that is blank or does not decode.         */
+/* Writes the tag of the encoded header buf, AES-CMAC under hdrKey over the bytes before the     */
+/* tag (CRC included), into tagOut (crypto audit USE-03, USE-06).                                */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadHeaderOrFail(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOut,
+static void _SSFFSRHeaderTag(const uint8_t *hdrKey, const uint8_t *buf,
+                             uint8_t tagOut[SSF_FSR_TAG_SIZE])
+{
+    SSFAESCMACContext_t cmac;
+
+    SSF_REQUIRE((hdrKey != NULL) && (buf != NULL) && (tagOut != NULL));
+
+    memset(&cmac, 0, sizeof(cmac));   /* Begin reads the magic: never an indeterminate one */
+    SSFAESCMACBegin(&cmac, hdrKey, SSF_FSR_KEY_SIZE);
+    SSFAESCMACUpdate(&cmac, buf, SSF_FSR_HEADER_TAG_AT);
+    SSFAESCMACEnd(&cmac, tagOut, SSF_FSR_TAG_SIZE);
+}
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the encoded header buf may be trusted on volOpt: always without a volume or   */
+/* on an unencrypted one, else only if its tag verifies under the volume's header key.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsHeaderAuthentic(const SSFFSRVol_t *volOpt, const uint8_t *buf)
+{
+    SSF_REQUIRE(buf != NULL);
+
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    if ((volOpt != NULL) && volOpt->encrypted)
+    {
+        uint8_t tag[SSF_FSR_TAG_SIZE];
+
+        _SSFFSRHeaderTag(volOpt->hdrKey, buf, tag);
+        return SSFCryptCTMemEq(tag, &buf[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE);
+    }
+#else
+    SSF_UNUSED_PTR(volOpt);
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads the header of sector i into hdrOut (its bytes into rawOutOpt, SSF_FSR_HEADER_SIZE);     */
+/* returns true if it decodes and, on an encrypted volOpt, authenticates (one that does not      */
+/* counts as one that does not decode). *isFailOutOpt is true when the read itself failed, as    */
+/* opposed to a header that is blank or does not decode.                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReadHeaderOrFail(const SSFFSRVol_t *volOpt, void *ctx, uint16_t i,
+                                    SSFFSRHeader_t *hdrOut, uint8_t *rawOutOpt,
                                     bool *isFailOutOpt)
 {
-    uint8_t buf[SSF_FSR_HEADER_SIZE];
+    uint8_t raw[SSF_FSR_HEADER_SIZE];
+    uint8_t *buf = (rawOutOpt != NULL) ? rawOutOpt : raw;
     bool isRead;
 
     SSF_REQUIRE(hdrOut != NULL);
 
-    isRead = SSF_FSR_PORT_READ(ctx, SSF_FSR_SECTOR_OFFSET(i), buf, sizeof(buf));
+    isRead = SSF_FSR_PORT_READ(ctx, SSF_FSR_SECTOR_OFFSET(i), buf, SSF_FSR_HEADER_SIZE);
     if (isFailOutOpt != NULL) *isFailOutOpt = (isRead == false);
-    if (isRead == false)
+    if ((isRead == false) || (_SSFFSRHeaderDecode(buf, SSF_FSR_HEADER_SIZE, hdrOut) == false))
     {
         memset(hdrOut, 0, sizeof(SSFFSRHeader_t));
         return false;
     }
-    return _SSFFSRHeaderDecode(buf, sizeof(buf), hdrOut);
+    if (_SSFFSRIsHeaderAuthentic(volOpt, buf) == false)
+    {
+        memset(hdrOut, 0, sizeof(SSFFSRHeader_t));
+        return false;
+    }
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -330,13 +380,14 @@ static bool _SSFFSRReadHeaderOrFail(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOu
 /* *isFailOutOpt is true if both reads failed: every header so is a device that does not answer  */
 /* (audit 5 R01).                                                                                */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOut, bool *isFailOutOpt)
+static bool _SSFFSRReadHeader(const SSFFSRVol_t *volOpt, void *ctx, uint16_t i,
+                              SSFFSRHeader_t *hdrOut, uint8_t *rawOutOpt, bool *isFailOutOpt)
 {
     bool isFail;
     bool isOk;
 
-    isOk = _SSFFSRReadHeaderOrFail(ctx, i, hdrOut, &isFail);
-    if (isFail) isOk = _SSFFSRReadHeaderOrFail(ctx, i, hdrOut, &isFail);
+    isOk = _SSFFSRReadHeaderOrFail(volOpt, ctx, i, hdrOut, rawOutOpt, &isFail);
+    if (isFail) isOk = _SSFFSRReadHeaderOrFail(volOpt, ctx, i, hdrOut, rawOutOpt, &isFail);
     if (isFailOutOpt != NULL) *isFailOutOpt = isFail;
     return isOk;
 }
@@ -347,10 +398,11 @@ static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOut, boo
 /* HKDF-SHA256 with the salt, distinct info labels. Part of the on-flash format.                 */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRDeriveKeys(const uint8_t *key, const uint8_t *salt, uint8_t *encKeyOutOpt,
-                              uint8_t *macKeyOutOpt, uint8_t *kcvOut)
+                              uint8_t *macKeyOutOpt, uint8_t *hdrKeyOutOpt, uint8_t *kcvOut)
 {
     static const uint8_t encInfo[] = "ssffsr v1 enc";
     static const uint8_t macInfo[] = "ssffsr v1 mac";
+    static const uint8_t hdrInfo[] = "ssffsr v1 hdr";
     static const uint8_t kcvInfo[] = "ssffsr v1 kcv";
 
     SSF_REQUIRE((key != NULL) && (salt != NULL) && (kcvOut != NULL));
@@ -364,6 +416,11 @@ static void _SSFFSRDeriveKeys(const uint8_t *key, const uint8_t *salt, uint8_t *
     {
         SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
                            macInfo, sizeof(macInfo) - 1u, macKeyOutOpt, SSF_FSR_KEY_SIZE));
+    }
+    if (hdrKeyOutOpt != NULL)
+    {
+        SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
+                           hdrInfo, sizeof(hdrInfo) - 1u, hdrKeyOutOpt, SSF_FSR_KEY_SIZE));
     }
     SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
                        kcvInfo, sizeof(kcvInfo) - 1u, kcvOut, SSF_FSR_KCV_SIZE));
@@ -655,12 +712,12 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
 /* is not erased (or cannot be read): a head whose header decayed may have used the sequence     */
 /* after i's (S37). A torn header program or erase there also counts (the skip is harmless).     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRIsLostAfter(void *ctx, uint16_t i, uint16_t n)
+static bool _SSFFSRIsLostAfter(const SSFFSRVol_t *volOpt, void *ctx, uint16_t i, uint16_t n)
 {
     SSFFSRHeader_t h;
     uint16_t j = (uint16_t)((i + 1u) % n);
 
-    return (_SSFFSRReadHeader(ctx, j, &h, NULL) == false) &&
+    return (_SSFFSRReadHeader(volOpt, ctx, j, &h, NULL, NULL) == false) &&
            (_SSFFSRIsBlank(ctx, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false);
 }
 
@@ -704,7 +761,7 @@ static void _SSFFSRWalkWindow(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, 
     while ((winOut->count < maxCount) && (expect != 0))
     {
         j = (uint16_t)((winOut->oldest + n - 1u) % n);
-        if ((_SSFFSRReadHeader(vol->ctx, j, &h, NULL) == false) ||
+        if ((_SSFFSRReadHeader(vol, vol->ctx, j, &h, NULL, NULL) == false) ||
             (_SSFFSRIsHeaderOurs(&h, j, n) == false) ||
             ((h.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != flags) ||
             (h.sequence != expect) || (h.sectorStart < streamStart) ||
@@ -744,7 +801,7 @@ static bool _SSFFSRReadWindowHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(hdrOut != NULL);
 
-    return _SSFFSRReadHeader(vol->ctx, i, hdrOut, NULL) &&
+    return _SSFFSRReadHeader(vol, vol->ctx, i, hdrOut, NULL, NULL) &&
            _SSFFSRIsHeaderOurs(hdrOut, i, vol->sectorCount) && (hdrOut->sequence == seq);
 }
 
@@ -827,6 +884,35 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
     }
 }
 
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if header h (encoded as raw) can be the head of a volume mounted with keyOpt     */
+/* (always without a key): encrypted, its key check value right under its own salt, and its tag  */
+/* good under the header key of that salt (crypto audit USE-06). The salt's keys are derived     */
+/* into vol once per salt (*isDerivedInOut).                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsHeadCandidate(SSFFSRVol_t *vol, const uint8_t *keyOpt,
+                                   const SSFFSRHeader_t *h, const uint8_t *raw,
+                                   bool *isDerivedInOut)
+{
+    uint8_t tag[SSF_FSR_TAG_SIZE];
+
+    SSF_REQUIRE((vol != NULL) && (h != NULL) && (raw != NULL) && (isDerivedInOut != NULL));
+
+    if (keyOpt == NULL) return true;
+    if ((h->flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) == 0) return false;
+    if ((*isDerivedInOut == false) || (memcmp(vol->salt, h->salt, SSF_FSR_SALT_SIZE) != 0))
+    {
+        memcpy(vol->salt, h->salt, SSF_FSR_SALT_SIZE);
+        _SSFFSRDeriveKeys(keyOpt, vol->salt, NULL, NULL, vol->hdrKey, vol->kcv);
+        *isDerivedInOut = true;
+    }
+    if (SSFCryptCTMemEq(vol->kcv, h->kcv, SSF_FSR_KCV_SIZE) == false) return false;
+    _SSFFSRHeaderTag(vol->hdrKey, raw, tag);
+    return SSFCryptCTMemEq(tag, &raw[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE);
+}
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Rebuilds vol's ring from flash: head, window and head sector (section 15.2). Writes nothing.  */
 /* --------------------------------------------------------------------------------------------- */
@@ -835,48 +921,62 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     SSFFSRHeader_t hdr;
     SSFFSRHeader_t h;
     SSFFSRWindow_t win;
+    uint8_t raw[SSF_FSR_HEADER_SIZE];
     uint16_t n;
     uint16_t i;
     uint16_t fails = 0;
     bool isAny = false;
+    bool isAnyDecoded = false;
     bool isFail;
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    bool isDerived = false;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
     SSF_REQUIRE(vol != NULL);
 
-    /* The head is the newest decodable header of any version. A read that fails once is read */
-    /* again (R01); one that never reads back counts as no header, as decay (audit 3 HD02);   */
-    /* none that reads back is a device that does not answer, not a blank one (audit 5 R01)  */
+    /* The head is the newest decodable header of any version; with a key, the newest one that */
+    /* authenticates under it (USE-06). A read that fails once is read again (R01); one that   */
+    /* never reads back counts as no header, as decay (audit 3 HD02); none that reads back is  */
+    /* a device that does not answer, not a blank one (audit 5 R01)                            */
     n = vol->sectorCount;
     memset(&hdr, 0, sizeof(hdr));
     for (i = 0; i < n; i++)
     {
-        if (_SSFFSRReadHeader(vol->ctx, i, &h, &isFail) &&
-            ((isAny == false) || (h.sequence > hdr.sequence)))
+        if (_SSFFSRReadHeader(NULL, vol->ctx, i, &h, raw, &isFail))
         {
-            memcpy(&hdr, &h, sizeof(hdr));
-            vol->head = i;
-            isAny = true;
+            isAnyDecoded = true;
+            if (((isAny == false) || (h.sequence > hdr.sequence))
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+                && _SSFFSRIsHeadCandidate(vol, keyOpt, &h, raw, &isDerived)
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+               )
+            {
+                memcpy(&hdr, &h, sizeof(hdr));
+                vol->head = i;
+                isAny = true;
+            }
         }
         if (isFail) fails++;
     }
-    if (isAny == false)
+    if (isAnyDecoded == false)
     { return (fails == n) ? SSF_FSR_OUTCOME_DEVICE : SSF_FSR_OUTCOME_NOT_FORMATTED; }
+    if (isAny == false) return SSF_FSR_OUTCOME_KEY;   /* Headers, none authentic under the key */
     if (_SSFFSRIsHeaderOurs(&hdr, vol->head, n) == false) return SSF_FSR_OUTCOME_MISMATCH;
 
     /* Offsets no open writes: past the stream start, or too near 2^64 to fill (R05, R06) */
     if ((hdr.streamStart > hdr.sectorStart) ||
         (hdr.sectorStart > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE)))
     { return SSF_FSR_OUTCOME_MISMATCH; }
-    vol->encrypted = ((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0);
-    if (vol->encrypted != (keyOpt != NULL)) return SSF_FSR_OUTCOME_KEY;
+    if (((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0) != (keyOpt != NULL))
+    { return SSF_FSR_OUTCOME_KEY; }
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     if (keyOpt != NULL)
     {
-        /* The head's salt gives the subkeys; a key check value that differs is the wrong key */
+        /* The head's salt gives the subkeys (its key check value and tag already matched); */
+        /* every header read from here on must authenticate                                 */
         memcpy(vol->salt, hdr.salt, SSF_FSR_SALT_SIZE);
-        _SSFFSRDeriveKeys(keyOpt, vol->salt, vol->encKey, vol->macKey, vol->kcv);
-        if (SSFCryptCTMemEq(vol->kcv, hdr.kcv, SSF_FSR_KCV_SIZE) == false)
-        { return SSF_FSR_OUTCOME_KEY; }
+        _SSFFSRDeriveKeys(keyOpt, vol->salt, vol->encKey, vol->macKey, vol->hdrKey, vol->kcv);
+        vol->encrypted = true;
     }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     vol->headSequence = hdr.sequence;
@@ -905,7 +1005,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
 
     /* A written sector after the head with no header may be a newer head that decayed: the */
     /* next open skips its sequence (S37) and the head is closed so that open comes first    */
-    if (_SSFFSRIsLostAfter(vol->ctx, vol->head, n))
+    if (_SSFFSRIsLostAfter(vol, vol->ctx, vol->head, n))
     {
         vol->isSkipNext = true;
         vol->isHeadClosed = true;
@@ -1157,7 +1257,8 @@ static void _SSFFSROpenWindow(const SSFFSRVol_t *vol, uint16_t s, uint32_t seq, 
         /* Else the oldest leaves (s takes its place in the ring count): the next-oldest's */
         /* header gives the new oldest                                                     */
         next = (uint16_t)((vol->oldest + 1u) % n);
-        if (_SSFFSRReadHeader(vol->ctx, next, &h, NULL) && _SSFFSRIsHeaderOurs(&h, next, n) &&
+        if (_SSFFSRReadHeader(vol, vol->ctx, next, &h, NULL, NULL) &&
+            _SSFFSRIsHeaderOurs(&h, next, n) &&
             ((h.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) ==
              (vol->encrypted ? SSF_FSR_HEADER_FLAG_ENCRYPTED : 0)) &&
             (_SSFFSRPrevSequence(h.sequence, (h.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0) ==
@@ -1239,6 +1340,9 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     _SSFFSRHeaderEncode(&hdr, buf, sizeof(buf));
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    if (vol->encrypted) _SSFFSRHeaderTag(vol->hdrKey, buf, &buf[SSF_FSR_HEADER_TAG_AT]);
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
     if (_SSFFSRProgramVerify(vol->ctx, SSF_FSR_SECTOR_OFFSET(s), buf, sizeof(buf)) == false)
     {
         /* The header may have landed, making s the head for Mount: nothing more goes into */
@@ -1292,7 +1396,7 @@ static bool _SSFFSRReadNextHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t p
     SSF_REQUIRE(hdrOut != NULL);
     SSF_REQUIRE(isFailOut != NULL);
 
-    return _SSFFSRReadHeaderOrFail(vol->ctx, i, hdrOut, isFailOut) &&
+    return _SSFFSRReadHeaderOrFail(vol, vol->ctx, i, hdrOut, NULL, isFailOut) &&
            _SSFFSRIsHeaderOurs(hdrOut, i, vol->sectorCount) &&
            (_SSFFSRPrevSequence(hdrOut->sequence,
                                 (hdrOut->flags & SSF_FSR_HEADER_FLAG_SKIP) != 0) == prev);
@@ -1329,7 +1433,7 @@ static SSFFSROutcome_t _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset
     for (k = 1; (k < vol->windowCount) && (*startOut > offset); k++)
     {
         j = (uint16_t)((vol->head + n - k) % n);
-        if ((_SSFFSRReadHeaderOrFail(vol->ctx, j, &hdr, &isFail) == false) ||
+        if ((_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, &hdr, NULL, &isFail) == false) ||
             (_SSFFSRIsHeaderOurs(&hdr, j, n) == false) || (hdr.sequence != expect))
         {
             *failAtOut = SSF_FSR_SECTOR_OFFSET(j);
@@ -1394,7 +1498,7 @@ static SSFFSROutcome_t _SSFFSRReaderSkipSector(const SSFFSRVol_t *vol, SSFFSRRea
         /* Right after the reader's sector its successor exactly; after an unreadable sector */
         /* (decay after Mount) any newer header of ours: sectors between are all in the window */
         isOurs = isNext ? _SSFFSRReadNextHeader(vol, i, seq, &hdr, &isFail) :
-                 (_SSFFSRReadHeaderOrFail(vol->ctx, i, &hdr, &isFail) &&
+                 (_SSFFSRReadHeaderOrFail(vol, vol->ctx, i, &hdr, NULL, &isFail) &&
                   _SSFFSRIsHeaderOurs(&hdr, i, vol->sectorCount) && (hdr.sequence > seq) &&
                   (hdr.sequence < vol->headSequence));
         if (isFail && (SSF_FSR_SECTOR_OFFSET(i) != damageAt))
@@ -1529,6 +1633,7 @@ static void _SSFFSRZeroVol(SSFFSRVol_t *vol)
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     SSFCryptSecureZero(vol->encKey, sizeof(vol->encKey));
     SSFCryptSecureZero(vol->macKey, sizeof(vol->macKey));
+    SSFCryptSecureZero(vol->hdrKey, sizeof(vol->hdrKey));
     SSFCryptSecureZero(&vol->prng, sizeof(vol->prng));
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     memset(vol, 0, sizeof(SSFFSRVol_t));
@@ -1542,6 +1647,9 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 {
     SSFFSRHeader_t hdr;
     uint8_t buf[SSF_FSR_RECORD_AREA];
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    uint8_t hdrKey[SSF_FSR_KEY_SIZE];
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
     uint32_t maxSequence = 0;
     uint64_t newStart = 0;
     uint16_t head = 0;
@@ -1564,7 +1672,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     {
         /* A read that fails once is read again (R01); one that never reads back (ECC after a */
         /* cut) hides only what Format then numbers above (audit 3 HD02)                      */
-        isOk = _SSFFSRReadHeader(ctxOpt, i, &hdr, &isFail);
+        isOk = _SSFFSRReadHeader(NULL, ctxOpt, i, &hdr, NULL, &isFail);
         if (isFail) fails++;
         if ((isOk == false) || (hdr.version != SSF_FSR_FORMAT_VERSION)) continue;
         if ((saltOpt != NULL) && ((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0) &&
@@ -1594,7 +1702,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 
     /* A newer head whose header decayed may have used the next sequence: skip it (S37) */
     if (isAnyValid && (maxSequence < 0xfffffffful) &&
-        _SSFFSRIsLostAfter(ctxOpt, head, sectorCount))
+        _SSFFSRIsLostAfter(NULL, ctxOpt, head, sectorCount))
     { maxSequence++; }
     if (maxSequence == 0xfffffffful) isExhausted = true;
 
@@ -1648,10 +1756,18 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
         /* Encrypted: the app's salt and the key check value under key and salt (S36) */
         hdr.flags = SSF_FSR_HEADER_FLAG_ENCRYPTED;
         memcpy(hdr.salt, saltOpt, SSF_FSR_SALT_SIZE);
-        _SSFFSRDeriveKeys(keyOpt, hdr.salt, NULL, NULL, hdr.kcv);
+        _SSFFSRDeriveKeys(keyOpt, hdr.salt, NULL, NULL, hdrKey, hdr.kcv);
     }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     _SSFFSRHeaderEncode(&hdr, buf, sizeof(buf));
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    /* The tag under the header key (USE-06); the key is not kept */
+    if (keyOpt != NULL)
+    {
+        _SSFFSRHeaderTag(hdrKey, buf, &buf[SSF_FSR_HEADER_TAG_AT]);
+        SSFCryptSecureZero(hdrKey, sizeof(hdrKey));
+    }
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
     /* Erase and write the head, then erase the next sector as the erase-ahead spare (S07); a  */
     /* restart erased the spare already                                                        */

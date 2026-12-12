@@ -208,8 +208,7 @@ static void _SSFSLHDSAAdrsSetType(uint8_t *adrsInOut, uint32_t type)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: adrscOut = ADRS^c = ADRS[3] || ADRS[8:16] || ADRS[19] || ADRS[20:32]                */
-/* (FIPS 205 section 11.2).                                                                      */
+/* Internal: adrscOut = ADRS[3] || ADRS[8:16] || ADRS[19] || ADRS[20:32] (ADRS^c, FIPS 205 11.2) */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSLHDSAAdrsC(const uint8_t *adrs, uint8_t *adrscOut)
 {
@@ -277,8 +276,7 @@ static void _SSFSLHDSASetInit(SSFSLHDSASet_t *st, SSFSLHDSAParam_t p, const uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: prepares the hash state of a set and key; the SHA2 sets compress the padded         */
-/* PK.seed block here once, for every later call (FIPS 205 11.2).                                */
+/* Internal: prepares the hash state; SHA2 sets compress PK.seed's block once (FIPS 205 11.2).   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSLHDSAHashInit(SSFSLHDSAHash_t *hcOut, const SSFSLHDSASet_t *st)
 {
@@ -338,6 +336,7 @@ static void _SSFSLHDSAThUpdate(SSFSLHDSAHashState_t *th, const uint8_t *in, size
         chunk = (len > 0x80000000ul) ? 0x80000000ul : (uint32_t)len;
         /* Is it SHA-512? */
         if (th->kind == SSF_SLHDSA_KIND_SHA512) SSFSHA512Update(&th->u.s512, in, chunk);
+        /* No, SHA-256 */
         else SSFSHA256Update(&th->u.s256, in, chunk);
         in = &in[chunk];
         len -= chunk;
@@ -365,8 +364,9 @@ static void _SSFSLHDSAThEnd(SSFSLHDSAHashState_t *th, uint8_t *hashOut, size_t h
     }
 #endif
 #if SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1
-    /* No, Trunc of the full digest; End wipes the SHA-2 context */
+    /* No, Trunc of the full digest (End wipes the SHA-2 context): is it SHA-512? */
     if (th->kind == SSF_SLHDSA_KIND_SHA512) SSFSHA512End(&th->u.s512, full, sizeof(full));
+    /* No, SHA-256 */
     else SSFSHA256End(&th->u.s256, full, SSF_SHA2_256_BYTE_SIZE);
     memcpy(hashOut, full, hashLen);
     _SSF_SLHDSA_SCRUB(full);
@@ -374,8 +374,7 @@ static void _SSFSLHDSAThEnd(SSFSLHDSAHashState_t *th, uint8_t *hashOut, size_t h
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: opens a tweakable hash at adrs: SHA-x(PK.seed || toByte(0, bl - n) || ADRS^c || ..) */
-/* from the precomputed block, or SHAKE256(PK.seed || ADRS || ..); big selects SHA-512.          */
+/* Internal: opens a tweakable hash at adrs (FIPS 205 11.1, 11.2); big selects SHA-512.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSLHDSAThBegin(const SSFSLHDSAHash_t *hc, uint8_t big, const uint8_t *adrs,
                               SSFSLHDSAHashState_t *thOut)
@@ -456,8 +455,7 @@ static void _SSFSLHDSATBegin(const SSFSLHDSAHash_t *hc, const uint8_t *adrs,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: opens H_msg(R, PK.seed, PK.root, ..); the message follows through                   */
-/* _SSFSLHDSAThUpdate (FIPS 205 11.1, 11.2).                                                     */
+/* Internal: opens H_msg(R, PK.seed, PK.root, ..); the message follows (FIPS 205 11.1, 11.2).    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSLHDSAHmsgBegin(const SSFSLHDSASet_t *st, const uint8_t *r, const uint8_t *pkRoot,
                                 SSFSLHDSAHashState_t *thOut)
@@ -484,6 +482,7 @@ static void _SSFSLHDSAHmsgBegin(const SSFSLHDSASet_t *st, const uint8_t *r, cons
         thOut->kind = (st->big == 1u) ? SSF_SLHDSA_KIND_SHA512 : SSF_SLHDSA_KIND_SHA256;
         /* Is it SHA-512? */
         if (st->big == 1u) SSFSHA512Begin(&thOut->u.s512);
+        /* No, SHA-256 */
         else SSFSHA256Begin(&thOut->u.s256);
     }
 #endif
@@ -493,8 +492,7 @@ static void _SSFSLHDSAHmsgBegin(const SSFSLHDSASet_t *st, const uint8_t *r, cons
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: finishes H_msg into digestOut[0..m). SHA2: MGF1-SHA-x(R || PK.seed || SHA-x(..), m) */
-/* (FIPS 205 11.2, RFC 8017 B.2.1).                                                              */
+/* Internal: finishes H_msg into digestOut; SHA2: MGF1 (FIPS 205 11.2, RFC 8017 B.2.1).          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSLHDSAHmsgEnd(const SSFSLHDSASet_t *st, const uint8_t *r,
                               SSFSLHDSAHashState_t *thInOut, uint8_t *digestOut)
@@ -519,8 +517,7 @@ static void _SSFSLHDSAHmsgEnd(const SSFSLHDSASet_t *st, const uint8_t *r,
     if (st->shake == 1u) { _SSFSLHDSAThEnd(thInOut, digestOut, st->prm->m); return; }
 #endif
 #if SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1
-    /* No, the inner digest, then MGF1 over R || PK.seed || that digest, each MGF1 call in */
-    /* th (free once the inner digest is out) */
+    /* No, the inner digest, then MGF1 over R || PK.seed || that digest, each call reusing th */
     dl = (st->big == 1u) ? SSF_SHA2_512_BYTE_SIZE : SSF_SHA2_256_BYTE_SIZE;
     kind = thInOut->kind;
     _SSFSLHDSAThEnd(thInOut, inner, dl);
@@ -530,6 +527,7 @@ static void _SSFSLHDSAHmsgEnd(const SSFSLHDSASet_t *st, const uint8_t *r,
         thInOut->kind = kind;
         /* Is it SHA-512? */
         if (kind == SSF_SLHDSA_KIND_SHA512) SSFSHA512Begin(&thInOut->u.s512);
+        /* No, SHA-256 */
         else SSFSHA256Begin(&thInOut->u.s256);
         _SSFSLHDSAThUpdate(thInOut, r, st->prm->n);
         _SSFSLHDSAThUpdate(thInOut, st->pkSeed, st->prm->n);
@@ -561,8 +559,7 @@ static void _SSFSLHDSAChain(const SSFSLHDSAHash_t *hc, uint8_t *adrsInOut, uint8
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: pkOut = wots_pkFromSig(sig, msg, PK.seed, ADRS) (FIPS 205 Algorithm 8); each chain  */
-/* end goes into T_len as it is made. adrsInOut is a WOTS_HASH address; its chain, hash change.  */
+/* Internal: pkOut = wots_pkFromSig(sig, msg, PK.seed, ADRS) (FIPS 205 Algorithm 8).             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSLHDSAWotsPkFromSig(const SSFSLHDSAHash_t *hc, SSFSLHDSAHashState_t *th,
                                     uint8_t *adrsInOut, const uint8_t *sig, const uint8_t *msg,
@@ -604,8 +601,7 @@ static void _SSFSLHDSAWotsPkFromSig(const SSFSLHDSAHash_t *hc, SSFSLHDSAHashStat
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: nodeInOut = xmss_pkFromSig(idx, sigX, node, PK.seed, ADRS) in place (FIPS 205       */
-/* Algorithm 11); adrsInOut holds the layer and tree, and its other words change.                */
+/* Internal: nodeInOut = xmss_pkFromSig(idx, sigX, node, PK.seed, ADRS) (FIPS 205 Algorithm 11). */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSLHDSAXmssPkFromSig(const SSFSLHDSAHash_t *hc, SSFSLHDSAHashState_t *th,
                                     uint8_t *adrsInOut, uint32_t idx, const uint8_t *sigX,
@@ -650,8 +646,7 @@ static void _SSFSLHDSAXmssPkFromSig(const SSFSLHDSAHash_t *hc, SSFSLHDSAHashStat
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: true if ht_verify(nodeInOut, sigHt, PK.seed, idxTree, idxLeaf, pkRoot) (FIPS 205    */
-/* Algorithm 13); nodeInOut, the FORS public key, is overwritten.                                */
+/* Internal: true if ht_verify of nodeInOut reaches pkRoot (FIPS 205 Algorithm 13).              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFSLHDSAHtVerify(const SSFSLHDSAHash_t *hc, SSFSLHDSAHashState_t *th,
                                uint8_t *nodeInOut, const uint8_t *sigHt, uint64_t idxTree,
@@ -686,8 +681,7 @@ static bool _SSFSLHDSAHtVerify(const SSFSLHDSAHash_t *hc, SSFSLHDSAHashState_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: pkOut = fors_pkFromSig(sigFors, md, PK.seed, ADRS) (FIPS 205 Algorithm 17); each    */
-/* root goes into T_k as made. adrsInOut is a FORS_TREE address with its key pair; words change. */
+/* Internal: pkOut = fors_pkFromSig(sigFors, md, PK.seed, ADRS) (FIPS 205 Algorithm 17).         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSLHDSAForsPkFromSig(const SSFSLHDSAHash_t *hc, SSFSLHDSAHashState_t *th,
                                     uint8_t *adrsInOut, const uint8_t *sigFors, const uint8_t *md,
@@ -764,8 +758,7 @@ static uint64_t _SSFSLHDSAToInt(const uint8_t *x, uint8_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: finishes slh_verify_internal (FIPS 205 Algorithm 20 lines 6..16) for a signature    */
-/* of the set's length whose H_msg state holds R || PK.seed || PK.root || M'.                    */
+/* Internal: slh_verify_internal from H_msg's state on (FIPS 205 Algorithm 20 lines 6..16).      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFSLHDSAFinish(const SSFSLHDSASet_t *st, SSFSLHDSAHashState_t *hmsgInOut,
                              const uint8_t *r, const uint8_t *pkRoot, const uint8_t *sig)
@@ -828,18 +821,16 @@ static bool _SSFSLHDSABegin(SSFSLHDSAContext_t *context, SSFSLHDSAParam_t p, con
 
     memset(context, 0, sizeof(*context));
     _SSFSLHDSASetInit(&st, p, context->pk);
-    /* Are the key and signature of the set's lengths (FIPS 205 3.1, Algorithm 20 line 1) and */
-    /* the context string at most 255 bytes (Algorithm 24 lines 1..3)? */
+    /* Is pk or sig the wrong length or ctx over 255 bytes (FIPS 205 Algorithms 20, 24)? */
     if ((pkLen != (2u * (size_t)st.prm->n)) || (sigLen != st.prm->sigSize) ||
         (ctxLen > SSF_SLHDSA_CTX_MAX_SIZE))
     {
-        /* No: a failed context. Update ignores it, End returns false; DeInit or Begin may */
-        /* follow                                                                         */
+        /* Yes, mark it failed: Update ignores it, End returns false; DeInit or Begin may follow */
         context->failed = true;
         context->magic = SSF_SLHDSA_CONTEXT_MAGIC;
         return false;
     }
-    /* Yes, keep copies: End checks the key and R it is given against them */
+    /* No, keep copies: End checks the key and R it is given against them */
     memcpy(context->pk, pk, pkLen);
     memcpy(context->r, sig, st.prm->n);
     context->param = (uint8_t)p;
@@ -878,6 +869,7 @@ void SSFSLHDSAVerifyUpdate(SSFSLHDSAContext_t *context, const uint8_t *msgOpt, s
     SSF_REQUIRE(context->magic == SSF_SLHDSA_CONTEXT_MAGIC);
     SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
 
+    /* Did Begin succeed? */
     if (!context->failed) _SSFSLHDSAThUpdate(&context->hmsg, msgOpt, msgLen);
 }
 
@@ -1000,11 +992,14 @@ void _SSFSLHDSAUTAdrsSet(uint8_t adrsInOut[SSF_SLHDSA_UT_ADRS_SIZE], uint8_t fie
     SSF_REQUIRE(adrsInOut != NULL);
     SSF_REQUIRE(field <= SSF_SLHDSA_UT_ADRS_HASH);
 
+    /* Is it the tree address? */
     if (field == SSF_SLHDSA_UT_ADRS_TREE) _SSFSLHDSAAdrsSetTree(adrsInOut, v);
+    /* No, is it the type (and clear)? */
     else if (field == SSF_SLHDSA_UT_ADRS_TYPE_AND_CLEAR)
     {
         _SSFSLHDSAAdrsSetType(adrsInOut, (uint32_t)v);
     }
+    /* No, a 4-byte word */
     else _SSFSLHDSAAdrsSet32(adrsInOut, offs[field], (uint32_t)v);
 }
 
@@ -1174,6 +1169,7 @@ bool _SSFSLHDSAUTVerifyInternal(SSFSLHDSAParam_t p, const uint8_t *pk, size_t pk
     memset(&context, 0, sizeof(context));
     if (!_SSFSLHDSABegin(&context, p, pk, pkLen, 0u, sig, sigLen)) return false;
     SSFSLHDSAVerifyUpdate(&context, mPrimeOpt, mPrimeLen);
+    /* Is PK.root kept for the final check? */
     if (rootOpt == NULL) return SSFSLHDSAVerifyEnd(&context, pk, pkLen, sig, sigLen);
     _SSFSLHDSASetInit(&st, p, context.pk);
     valid = _SSFSLHDSAFinish(&st, &context.hmsg, context.r, rootOpt, sig);

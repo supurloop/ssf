@@ -527,8 +527,7 @@ static void _SSFMLKEMEmit(_SSFMLKEMWork_t *w, const uint8_t *row, uint8_t *cOutO
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* K-PKE.KeyGen(d) (FIPS 203 Algorithm 13); dkPKEOutOpt may be NULL, and so may ekOutOpt         */
-/* when hekInOutOpt is set.                                                                      */
+/* K-PKE.KeyGen(d) (FIPS 203 Algorithm 13); dkPKEOutOpt optional, ekOutOpt too if hekInOutOpt.   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMKPKEKeyGen(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm,
                                 const uint8_t *d, uint8_t *ekOutOpt, uint8_t *dkPKEOutOpt,
@@ -915,7 +914,6 @@ static bool _SSFMLKEMDkHashOk(SSFSHA3Context_t *ctx, const _SSFMLKEMParams_t *pr
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLKEMEntropy(uint8_t *bufOut, size_t len)
 {
-    /* The port takes a 16-bit length; refuse to truncate a larger request */
     SSF_REQUIRE(len <= UINT16_MAX);
 
 #if SSF_CONFIG_MLKEM_UNIT_TEST == 1

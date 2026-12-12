@@ -104,8 +104,6 @@ typedef struct
 
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
-/* No output buffer of any function may overlap any of its inputs, even partly (in particular    */
-/* mu and sig of the SignMu functions); an overlap is not detected.                              */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSAVerify(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen, const uint8_t *msgOpt,
                     size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, const uint8_t *sig,
@@ -209,9 +207,7 @@ bool _SSFMLDSAUTSignMuRnd(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
                           const uint8_t mu[SSF_MLDSA_MU_SIZE], const uint8_t rnd[32],
                           uint8_t *sigOut, size_t sigSize);
 
-/* Test-only: the signing loop's attempt limit (814 by default), the attempts the last     */
-/* signature took, and how many attempts were rejected by each test since the unit test   */
-/* last cleared them: ||z||, ||r0||, ||c t0||, more than omega hints.                      */
+/* Test-only: attempt limit (814), attempts of the last signature, rejects by z, r0, c t0, hints */
 extern uint32_t _ssfmldsaUTAttemptLimit;
 extern uint32_t _ssfmldsaUTAttempts;
 extern uint32_t _ssfmldsaUTRejects[4];

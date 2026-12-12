@@ -61,8 +61,7 @@ void (*_ssfmldsaScrubTestHook)(const void *buf, size_t len) = NULL;
 bool _ssfmldsaUTEntropyFail = false;
 
 #if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
-/* Test-only: the signing loop's attempt limit, the last signature's attempts, and the */
-/* attempts each test rejected.                                                         */
+/* Test-only: signing attempt limit, the last signature's attempts, and rejects by test */
 uint32_t _ssfmldsaUTAttemptLimit = 814u;
 uint32_t _ssfmldsaUTAttempts = 0;
 uint32_t _ssfmldsaUTRejects[4] = { 0u, 0u, 0u, 0u };
@@ -91,9 +90,7 @@ uint32_t _ssfmldsaUTRejects[4] = { 0u, 0u, 0u, 0u };
 #define SSF_MLDSA_GAMMA2_88 (95232)            /* (q - 1) / 88: ML-DSA-44 */
 #define SSF_MLDSA_GAMMA2_32 (261888)           /* (q - 1) / 32: ML-DSA-65 and ML-DSA-87 */
 
-/* Final factors of the inverse NTT, in Montgomery form (multiplied in by _SSFMLDSAMontMul):  */
-/* 2^64 / 256 mod q takes the transform of a Montgomery product (which carries 2^-32) to the  */
-/* plain result; 2^32 / 256 mod q is the plain inverse, used by the unit test only.           */
+/* Inverse NTT final factors (Montgomery form): 2^64 / 256 mod q; 2^32 / 256 mod q (test) */
 #define SSF_MLDSA_INVNTT_PRODUCT (41978)
 #define SSF_MLDSA_INVNTT_PLAIN (16382)
 
@@ -129,12 +126,10 @@ uint32_t _ssfmldsaUTRejects[4] = { 0u, 0u, 0u, 0u };
 #define SSF_MLDSA_SIGN_PARTS ((SSF_MLDSA_CONFIG_ENABLE_SIGN == 1) || \
                               (SSF_CONFIG_MLDSA_UNIT_TEST == 1))
 
-/* The masks below take the sign of a value with an arithmetic right shift, which C leaves */
-/* to the implementation for negative values; refuse to build where it is not arithmetic.  */
+/* The sign masks need an arithmetic right shift of negative values: refuse to build if not */
 typedef char _SSFMLDSAShiftCheck32[(((int32_t)-8) >> 1) == -4 ? 1 : -1];
 typedef char _SSFMLDSAShiftCheck64[((-((int64_t)1 << 40)) >> 32) == -256 ? 1 : -1];
-/* The Montgomery reduction converts a uint32_t above INT32_MAX to int32_t, which C also   */
-/* leaves to the implementation; refuse to build where it does not wrap.                   */
+/* Montgomery reduction needs uint32_t to int32_t conversion to wrap: refuse to build if not */
 typedef char _SSFMLDSAConvCheck32[((int32_t)0xFFFFFFFFu) == -1 ? 1 : -1];
 
 /* --------------------------------------------------------------------------------------------- */
@@ -170,8 +165,7 @@ static const _SSFMLDSAParams_t _SSFMLDSAParams[SSF_MLDSA_PARAM_MAX] =
       SSF_MLDSA_87_PK_SIZE, SSF_MLDSA_87_SK_SIZE, SSF_MLDSA_87_SIG_SIZE },   /* ML-DSA-87 */
 };
 
-/* zeta^BitRev8(i) * 2^32 mod q for i = 0..255, zeta = 1753 (FIPS 204 section 7.5, Appendix B, */
-/* scaled to Montgomery form); entry 0 is not used.                                             */
+/* zeta^BitRev8(i) 2^32 mod q, zeta = 1753 (FIPS 204 section 7.5, Appendix B); entry 0 unused */
 static const int32_t _SSFMLDSAZeta[SSF_MLDSA_N] =
 {
     4193792, 25847, 5771523, 7861508, 237124, 7602457, 7504169, 466468,
@@ -244,8 +238,7 @@ static int32_t _SSFMLDSAReduce32(int32_t a)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns all ones if x is negative, else 0. x and the mask are hidden from the optimizer:      */
-/* otherwise clang for Cortex-M0/M0+/M23 folds (c - r) >> 31 into a compare and a branch on r.   */
+/* Returns all ones if x is negative, else 0; barriers keep clang from using a branch.           */
 /* --------------------------------------------------------------------------------------------- */
 static int32_t _SSFMLDSASignMask(int32_t x)
 {
@@ -282,8 +275,7 @@ static int32_t _SSFMLDSACentre(int32_t r)
 #endif /* SSF_MLDSA_SIGN_PARTS */
 
 /* --------------------------------------------------------------------------------------------- */
-/* In-place NTT (FIPS 204 Algorithm 41). Inputs below q in magnitude; outputs below 9 q: each of */
-/* the eight layers adds a Montgomery product, itself below q in magnitude, to a coefficient.    */
+/* In-place NTT (FIPS 204 Algorithm 41); inputs below q in magnitude, outputs below 9 q.         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSANTT(int32_t wInOut[SSF_MLDSA_N])
 {
@@ -311,9 +303,7 @@ static void _SSFMLDSANTT(int32_t wInOut[SSF_MLDSA_N])
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* In-place inverse NTT (FIPS 204 Algorithm 42) with final factor f in Montgomery form. Inputs   */
-/* below q in magnitude: a sum doubles at most once per layer, so it stays below 256 q < 2^31,   */
-/* and each product is below q. Outputs below q in magnitude.                                    */
+/* In-place inverse NTT (FIPS 204 Algorithm 42) with final factor f; below q in magnitude.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSAInvNTT(int32_t wInOut[SSF_MLDSA_N], int32_t f)
 {
@@ -356,10 +346,7 @@ static int32_t _SSFMLDSAPower2Round(int32_t r, int32_t *r0Out)
 #endif /* SSF_MLDSA_SIGN_PARTS */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decompose (FIPS 204 Algorithm 36) for r in [0, q): returns r1, sets *r0. No division and no   */
-/* branch on r: 2 gamma2 is 186 * 2^10 or 1023 * 2^9, and the quotient by 186 or 1023 of a value */
-/* below 2^13 or 2^14 is a multiply and a shift (exact for every r in [0, q); the unit test      */
-/* compares all of them with the algorithm as written).                                          */
+/* Decompose (FIPS 204 Algorithm 36) for r in [0, q): returns r1, sets *r0Out; no div or branch. */
 /* --------------------------------------------------------------------------------------------- */
 static int32_t _SSFMLDSADecompose(int32_t r, int32_t gamma2, int32_t *r0Out)
 {
@@ -450,8 +437,7 @@ static int32_t _SSFMLDSAUseHint(uint32_t h, int32_t r, int32_t gamma2)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Packs n coefficients, least significant bit first (FIPS 204 Algorithms 16 and 17): each field */
-/* is bits wide (at most 20) and holds b - w where fromB, else w. n bits is a multiple of 8.     */
+/* Packs n fields of bits bits LSB first, b - w if fromB (FIPS 204 Algorithms 16 and 17).        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSAPack(uint8_t *bytesOut, const int32_t *w, uint32_t n, uint8_t bits, int32_t b,
                           bool fromB)
@@ -478,9 +464,7 @@ static void _SSFMLDSAPack(uint8_t *bytesOut, const int32_t *w, uint32_t n, uint8
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unpacks n coefficients (FIPS 204 Algorithms 18 and 19): wOut = b - field where fromB, else    */
-/* the field. Returns 0 if every field is at most maxField, else non-zero; the test of the       */
-/* fields does not branch on them.                                                               */
+/* Unpacks n fields (FIPS 204 Algorithms 18, 19); non-zero if a field exceeds maxField.          */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFMLDSAUnpack(int32_t *wOut, const uint8_t *in, uint32_t n, uint8_t bits,
                                 int32_t b, bool fromB, uint32_t maxField)
@@ -512,9 +496,7 @@ static uint32_t _SSFMLDSAUnpack(int32_t *wOut, const uint8_t *in, uint32_t n, ui
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* RejNTTPoly (FIPS 204 Algorithm 30) for matrix entry A[r][s], seed rho || s || r (Algorithm    */
-/* 32), consumed as it is sampled so that A is never stored: with b NULL, accInOut[n] = a[n];    */
-/* else accInOut[n] += a[n] b[n] 2^-32. rho and A are public.                                    */
+/* RejNTTPoly (FIPS 204 Algorithm 30) for A[r][s]: sets acc to it, or adds its product with b.   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSARejNTTMulAcc(int32_t accInOut[SSF_MLDSA_N],
                                   const uint8_t rho[SSF_MLDSA_RHO_SIZE], uint8_t s, uint8_t r,
@@ -540,8 +522,10 @@ static void _SSFMLDSARejNTTMulAcc(int32_t accInOut[SSF_MLDSA_N],
             int32_t a = (int32_t)(((uint32_t)(buf[i + 2u] & 0x7Fu) << 16) |
                                   ((uint32_t)buf[i + 1u] << 8) | (uint32_t)buf[i]);
 
+            /* Is the candidate below q? */
             if (a < SSF_MLDSA_QI)
             {
+                /* Is there no b to multiply by? */
                 if (b == NULL) accInOut[n] = a;
                 else accInOut[n] += _SSFMLDSAMontMul(a, b[n]);
                 n++;
@@ -553,8 +537,7 @@ static void _SSFMLDSARejNTTMulAcc(int32_t accInOut[SSF_MLDSA_N],
 
 #if SSF_MLDSA_SIGN_PARTS
 /* --------------------------------------------------------------------------------------------- */
-/* RejBoundedPoly (FIPS 204 Algorithm 31) with seed rho || IntegerToBytes(index, 2): in aOut, a  */
-/* secret polynomial with coefficients in [-eta, eta], eta 2 or 4.                               */
+/* RejBoundedPoly (FIPS 204 Algorithm 31): secret aOut in [-eta, eta] from rho || index.         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSARejBoundedPoly(int32_t aOut[SSF_MLDSA_N],
                                     const uint8_t rho[SSF_MLDSA_CRH_SIZE], uint16_t index,
@@ -580,9 +563,10 @@ static void _SSFMLDSARejBoundedPoly(int32_t aOut[SSF_MLDSA_N],
         {
             uint32_t h = ((uint32_t)buf[i >> 1] >> ((i & 1u) << 2)) & 0x0Fu;
 
-            /* CoeffFromHalfByte (Algorithm 15) */
+            /* Is eta 2 (CoeffFromHalfByte, FIPS 204 Algorithm 15)? */
             if (eta == 2u)
             {
+                /* Yes, is h below 15, so accepted? */
                 if (h < 15u)
                 {
                     /* h mod 5 without a division: (h 13) >> 6 is floor(h / 5) for h < 15 */
@@ -590,6 +574,7 @@ static void _SSFMLDSARejBoundedPoly(int32_t aOut[SSF_MLDSA_N],
                     n++;
                 }
             }
+            /* No, eta is 4: is h below 9, so accepted? */
             else if (h < 9u)
             {
                 aOut[n] = 4 - (int32_t)h;
@@ -602,9 +587,7 @@ static void _SSFMLDSARejBoundedPoly(int32_t aOut[SSF_MLDSA_N],
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* One polynomial of ExpandMask (FIPS 204 Algorithm 34): seed rho || IntegerToBytes(index, 2),   */
-/* index = mu + r; secret coefficients in (-gamma1, gamma1], gamma1 = 2^gamma1Bits (17 or 19).   */
-/* The polynomial is stored in yInOut, or with add true added to what yInOut holds.              */
+/* ExpandMask (FIPS 204 Algorithm 34) polynomial index into yInOut, or added to it if add.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSAExpandMask(int32_t yInOut[SSF_MLDSA_N], const uint8_t rho[SSF_MLDSA_CRH_SIZE],
                                 uint16_t index, uint8_t gamma1Bits, bool add)
@@ -642,8 +625,7 @@ static void _SSFMLDSAExpandMask(int32_t yInOut[SSF_MLDSA_N], const uint8_t rho[S
 #endif /* SSF_MLDSA_SIGN_PARTS */
 
 /* --------------------------------------------------------------------------------------------- */
-/* SampleInBall (FIPS 204 Algorithm 29): in cOut, the challenge polynomial with tau coefficients */
-/* of +-1 and the rest 0, from the commitment hash c~.                                           */
+/* SampleInBall (FIPS 204 Algorithm 29): challenge cOut with tau +-1 coefficients from c~.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSASampleInBall(int32_t cOut[SSF_MLDSA_N], const uint8_t *cTilde,
                                   size_t cTildeLen, uint8_t tau)
@@ -676,11 +658,7 @@ static void _SSFMLDSASampleInBall(int32_t cOut[SSF_MLDSA_N], const uint8_t *cTil
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if y, omega + k bytes, is a hint encoding that HintBitUnpack accepts (FIPS 204   */
-/* Algorithm 21): counts non-decreasing and at most omega, indices strictly increasing inside a  */
-/* polynomial, unused index bytes zero. Row i's indices are then the bytes of y from position    */
-/* y[omega + i - 1] (0 for row 0) up to, not including, position y[omega + i]. The signature is  */
-/* public.                                                                                       */
+/* Returns true if the omega + k hint bytes y pass HintBitUnpack (FIPS 204 Algorithm 21).        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSAHintCheck(const uint8_t *y, uint8_t omega, uint8_t k)
 {
@@ -692,22 +670,24 @@ static bool _SSFMLDSAHintCheck(const uint8_t *y, uint8_t omega, uint8_t k)
         uint32_t end = y[(uint32_t)omega + i];
         uint32_t first = index;
 
+        /* Is the count below the previous one or above omega? */
         if ((end < index) || (end > omega)) return false;
         for (; index < end; index++)
         {
+            /* Is this index not above the previous one in its polynomial? */
             if ((index > first) && (y[index - 1u] >= y[index])) return false;
         }
     }
     for (; index < omega; index++)
     {
+        /* Is an unused index byte non-zero? */
         if (y[index] != 0u) return false;
     }
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if any coefficient of w, each below q in magnitude, has magnitude >= bound; the  */
-/* test does not branch on the coefficients.                                                     */
+/* Returns true if any coefficient of w has magnitude >= bound, without branching on them.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSANormExceeds(const int32_t w[SSF_MLDSA_N], int32_t bound)
 {
@@ -743,8 +723,7 @@ static const _SSFMLDSAParams_t *_SSFMLDSAGetParams(SSFMLDSAParam_t p)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Starts mu = H(tr || M', 64) with M' = 0 || len(ctx) || ctx || M (FIPS 204 Algorithms 2, 3, 7  */
-/* and 8): absorbs everything before M.                                                          */
+/* Starts mu = H(tr || M', 64), absorbing M' up to M (FIPS 204 Algorithms 2, 3, 7 and 8).        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSAMuBegin(SSFSHA3Context_t *shakeOut, const uint8_t tr[SSF_MLDSA_CRH_SIZE],
                              const uint8_t *ctxOpt, size_t ctxLen)
@@ -760,8 +739,7 @@ static void _SSFMLDSAMuBegin(SSFSHA3Context_t *shakeOut, const uint8_t tr[SSF_ML
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* The rows of Verify_internal, after the hint and z checks: true if c~' equals c~. cHat, acc   */
-/* and work are the caller's three polynomials and buf its w1 buffer.                           */
+/* Verify_internal rows after the hint and z checks: returns true if c~' equals c~.              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSAVerifyRows(const _SSFMLDSAParams_t *ps, const uint8_t *pk,
                                 const uint8_t mu[SSF_MLDSA_CRH_SIZE], const uint8_t *sig,
@@ -832,9 +810,7 @@ static bool _SSFMLDSAVerifyRows(const _SSFMLDSAParams_t *ps, const uint8_t *pk,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Verify_internal (FIPS 204 Algorithm 8) from mu on; pk and sig have the set's lengths. Row by  */
-/* row with three polynomials: A is used as it is sampled and z is unpacked again for each row.  */
-/* The inputs are public; the intermediate values are still wiped (FIPS 204 section 3.6.3).      */
+/* Verify_internal (FIPS 204 Algorithm 8) from mu on, row by row; wipes intermediates.           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSAVerifyInternal(const _SSFMLDSAParams_t *ps, const uint8_t *pk,
                                     const uint8_t mu[SSF_MLDSA_CRH_SIZE], const uint8_t *sig)
@@ -859,8 +835,10 @@ static bool _SSFMLDSAVerifyInternal(const _SSFMLDSAParams_t *ps, const uint8_t *
     {
         (void)_SSFMLDSAUnpack(work, &z[j * zLen], SSF_MLDSA_N, zBits, gamma1, true,
                               ((uint32_t)1u << zBits) - 1u);
+        /* Is z[j] at or beyond its bound? */
         if (_SSFMLDSANormExceeds(work, gamma1 - (int32_t)ps->beta)) ok = false;
     }
+    /* Did the hint and z checks pass? */
     if (ok) ok = _SSFMLDSAVerifyRows(ps, pk, mu, sig, cHat, acc, work, buf);
 
     /* FIPS 204 section 3.6.3: a verifier's intermediate values are destroyed too */
@@ -872,10 +850,7 @@ static bool _SSFMLDSAVerifyInternal(const _SSFMLDSAParams_t *ps, const uint8_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sig is a valid ML-DSA signature of the message with representative mu under   */
-/* public key pk (FIPS 204 Algorithm 8 from mu on; "external mu"). False for a pk or sig of the  */
-/* wrong length, a malformed signature, or one that does not verify. The caller must have made   */
-/* mu with this same pk.                                                                         */
+/* Returns true if sig verifies for mu under pk (FIPS 204 Algorithm 8, external mu).             */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSAVerifyMu(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
                       const uint8_t mu[SSF_MLDSA_MU_SIZE], const uint8_t *sig, size_t sigLen)
@@ -886,14 +861,13 @@ bool SSFMLDSAVerifyMu(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
     SSF_REQUIRE(mu != NULL);
     SSF_REQUIRE(sig != NULL);
 
+    /* Is pk or sig the wrong length? */
     if ((pkLen != ps->pkSize) || (sigLen != ps->sigSize)) return false;
     return _SSFMLDSAVerifyInternal(ps, pk, mu, sig);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sig is a valid ML-DSA signature of msg with context string ctx (0 to 255      */
-/* bytes) under public key pk (FIPS 204 Algorithm 3). False for a pk or sig of the wrong length, */
-/* a longer context string, a malformed signature, or one that does not verify.                  */
+/* Returns true if sig is a valid signature of msg with context ctx (FIPS 204 Algorithm 3).      */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSAVerify(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen, const uint8_t *msgOpt,
                     size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, const uint8_t *sig,
@@ -912,7 +886,7 @@ bool SSFMLDSAVerify(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen, const ui
     /* Is a length wrong, or the context string over 255 bytes (FIPS 204 Algorithm 3 line 1)? */
     if ((pkLen != ps->pkSize) || (sigLen != ps->sigSize) || (ctxLen > SSF_MLDSA_CTX_MAX_SIZE))
     {
-        /* Yes */
+        /* Yes, fail */
         return false;
     }
 
@@ -928,8 +902,7 @@ bool SSFMLDSAVerify(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen, const ui
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Starts verifying a message given in pieces, with context string ctx (0 to 255 bytes), under   */
-/* public key pk. Follow with SSFMLDSAUpdate calls and SSFMLDSAVerifyEnd or SSFMLDSAMuEnd.       */
+/* Starts verifying a message given in pieces, with context ctx, under public key pk.            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFMLDSAVerifyBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint8_t *pk,
                          size_t pkLen, const uint8_t *ctxOpt, size_t ctxLen)
@@ -939,10 +912,9 @@ void SSFMLDSAVerifyBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const ui
     SSF_REQUIRE(pk != NULL);
     SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
 
-    /* A key of the wrong length is hashed as given and noted. A context string over 255 bytes */
-    /* is noted and tr left zero, the hash of no key (its length byte would not encode it).    */
-    /* Either way SSFMLDSAVerifyEnd and SSFMLDSAMuEnd then return false.                       */
+    /* A bad key length or a context over 255 bytes is noted (tr zero); the End calls then fail */
     memset(context->tr, 0, sizeof(context->tr));
+    /* Is the context string short enough for its length byte? */
     if (ctxLen <= SSF_MLDSA_CTX_MAX_SIZE) SSFSHAKE256(pk, pkLen, context->tr, sizeof(context->tr));
     _SSFMLDSAMuBegin(&context->shake, context->tr, ctxOpt, ctxLen);
     context->param = (uint8_t)p;
@@ -964,10 +936,7 @@ void SSFMLDSAUpdate(SSFMLDSAContext_t *context, const uint8_t *dataOpt, size_t d
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a verification started by SSFMLDSAVerifyBegin: returns true if sig is a valid signature  */
-/* of the message under pk. pk must be the key given at Begin: a key that hashes differently is  */
-/* refused, so a key buffer changed between the calls cannot make a signature verify. The        */
-/* context is wiped and must be begun again before reuse.                                        */
+/* Ends a SSFMLDSAVerifyBegin: true if sig is valid under pk, the Begin key; wipes context.      */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSAVerifyEnd(SSFMLDSAContext_t *context, const uint8_t *pk, size_t pkLen,
                        const uint8_t *sig, size_t sigLen)
@@ -986,13 +955,16 @@ bool SSFMLDSAVerifyEnd(SSFMLDSAContext_t *context, const uint8_t *pk, size_t pkL
     ps = _SSFMLDSAGetParams((SSFMLDSAParam_t)context->param);
     SSFSHAKESqueeze(&context->shake, mu, sizeof(mu));
     ok = (context->inputsOk != 0u) && (pkLen == ps->pkSize) && (sigLen == ps->sigSize);
+    /* Are the Begin inputs and the lengths valid? */
     if (ok)
     {
+        /* Yes, pk must hash to the tr noted at Begin */
         SSFSHAKE256(pk, pkLen, tr, sizeof(tr));
         ok = (memcmp(tr, context->tr, sizeof(tr)) == 0);
     }
     SSFMLDSADeInit(context);
 
+    /* Is pk valid and the key given at Begin? */
     if (ok) ok = _SSFMLDSAVerifyInternal(ps, pk, mu, sig);
     _SSF_MLDSA_SCRUB(mu);
     _SSF_MLDSA_SCRUB(tr);
@@ -1000,10 +972,7 @@ bool SSFMLDSAVerifyEnd(SSFMLDSAContext_t *context, const uint8_t *pk, size_t pkL
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a context started by a Begin call by writing the message representative mu, for          */
-/* SSFMLDSAVerifyMu or a signer that takes mu. The context is wiped. Nothing ties mu to the key  */
-/* later used with it: the caller must use the key given at Begin. Returns false, with mu        */
-/* zeroed, when Begin noted a key of the wrong length or a context string over 255 bytes.        */
+/* Ends a Begin context by writing mu; false, with mu zero, if Begin inputs were invalid.        */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t muOut[SSF_MLDSA_MU_SIZE])
 {
@@ -1030,8 +999,7 @@ bool SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t muOut[SSF_MLDSA_MU_SIZE])
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if pk has the length of parameter set p's public key. FIPS 204 defines no other  */
-/* public-key check: every bit pattern of that length decodes.                                   */
+/* Returns true if pk has the length of set p's public key; FIPS 204 has no other check.         */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSACheckPublicKey(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen)
 {
@@ -1070,7 +1038,6 @@ void SSFMLDSADeInit(SSFMLDSAContext_t *context)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSAEntropy(uint8_t *bufOut, size_t len)
 {
-    /* The port takes a 16-bit length; refuse to truncate a larger request */
     SSF_REQUIRE(len <= UINT16_MAX);
 
 #if SSF_CONFIG_MLDSA_UNIT_TEST == 1
@@ -1085,11 +1052,7 @@ static bool _SSFMLDSAEntropy(uint8_t *bufOut, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Row i of t = A s1 + s2, rounded (FIPS 204 Algorithm 6 lines 5 and 6): t1[i] in acc, t0[i] in  */
-/* work. s1 and s2 are sampled from rhoPrimeOpt (and, with skOutOpt, packed into that secret     */
-/* key as they are first sampled), or, with rhoPrimeOpt NULL, unpacked from secret key skInOpt.  */
-/* Returns non-zero if an unpacked coefficient was outside [-eta, eta]. s1 is sampled or         */
-/* unpacked again for every row, so only two polynomials are held.                               */
+/* Row i of t (FIPS 204 Algorithm 6 lines 5, 6): t1 in acc, t0 in work; non-zero if s bad.       */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFMLDSAComputeT(const _SSFMLDSAParams_t *ps, const uint8_t *rho,
                                   const uint8_t *rhoPrimeOpt, const uint8_t *skInOpt,
@@ -1109,16 +1072,21 @@ static uint32_t _SSFMLDSAComputeT(const _SSFMLDSAParams_t *ps, const uint8_t *rh
     {
         const size_t s1Off = SSF_MLDSA_SK_S1_OFFSET + (j * sLen);
 
+        /* Are s1 and s2 sampled from rho' rather than unpacked from a secret key? */
         if (rhoPrimeOpt != NULL)
         {
+            /* Yes, sample s1[j] */
             _SSFMLDSARejBoundedPoly(work, rhoPrimeOpt, (uint16_t)j, ps->eta);
+            /* Is a secret key written, and is this the first row? */
             if ((skOutOpt != NULL) && (i == 0u))
             {
+                /* Yes, pack s1[j] into it */
                 _SSFMLDSAPack(&skOutOpt[s1Off], work, SSF_MLDSA_N, sBits, ps->eta, true);
             }
         }
         else
         {
+            /* No, unpack s1[j] from the secret key */
             bad |= _SSFMLDSAUnpack(work, &skInOpt[s1Off], SSF_MLDSA_N, sBits, ps->eta, true,
                                    2u * (uint32_t)ps->eta);
         }
@@ -1128,17 +1096,21 @@ static uint32_t _SSFMLDSAComputeT(const _SSFMLDSAParams_t *ps, const uint8_t *rh
     for (n = 0; n < SSF_MLDSA_N; n++) acc[n] = _SSFMLDSAFreeze(acc[n]);
     _SSFMLDSAInvNTT(acc, SSF_MLDSA_INVNTT_PRODUCT);
 
-    /* work = s2[i] */
+    /* Is work = s2[i] sampled from rho'? */
     if (rhoPrimeOpt != NULL)
     {
+        /* Yes, sample it */
         _SSFMLDSARejBoundedPoly(work, rhoPrimeOpt, (uint16_t)(ps->l + i), ps->eta);
+        /* Is a secret key written? */
         if (skOutOpt != NULL)
         {
+            /* Yes, pack s2[i] into it */
             _SSFMLDSAPack(&skOutOpt[s2Off], work, SSF_MLDSA_N, sBits, ps->eta, true);
         }
     }
     else
     {
+        /* No, unpack it from the secret key */
         bad |= _SSFMLDSAUnpack(work, &skInOpt[s2Off], SSF_MLDSA_N, sBits, ps->eta, true,
                                2u * (uint32_t)ps->eta);
     }
@@ -1152,9 +1124,7 @@ static uint32_t _SSFMLDSAComputeT(const _SSFMLDSAParams_t *ps, const uint8_t *rh
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* ML-DSA.KeyGen_internal (FIPS 204 Algorithm 6): expands seed xi to the public key and / or the */
-/* secret key; either output may be NULL. One row of t at a time, tr hashed as the rows of t1    */
-/* are made.                                                                                     */
+/* ML-DSA.KeyGen_internal (FIPS 204 Algorithm 6): seed xi to pk and / or sk, a row at a time.    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSAKeyGenInternal(const _SSFMLDSAParams_t *ps,
                                     const uint8_t xi[SSF_MLDSA_SEED_SIZE], uint8_t *pkOutOpt,
@@ -1177,9 +1147,12 @@ static void _SSFMLDSAKeyGenInternal(const _SSFMLDSAParams_t *ps,
     SSFSHAKESqueeze(&hash, seeds, sizeof(seeds));
     SSFSHAKEDeInit(&hash);
 
+    /* Is a public key wanted? */
     if (pkOutOpt != NULL) memcpy(pkOutOpt, seeds, SSF_MLDSA_RHO_SIZE);
+    /* Is a secret key wanted? */
     if (skOutOpt != NULL)
     {
+        /* Yes, it starts with rho, then K */
         memcpy(skOutOpt, seeds, SSF_MLDSA_RHO_SIZE);
         memcpy(&skOutOpt[SSF_MLDSA_SK_K_OFFSET], &seeds[SSF_MLDSA_RHO_SIZE + SSF_MLDSA_CRH_SIZE],
                32u);
@@ -1194,12 +1167,16 @@ static void _SSFMLDSAKeyGenInternal(const _SSFMLDSAParams_t *ps,
                                 work);
         _SSFMLDSAPack(buf, acc, SSF_MLDSA_N, SSF_MLDSA_T1_BITS, 0, false);
         SSFSHAKEAbsorb(&hash, buf, sizeof(buf));
+        /* Is a public key wanted? */
         if (pkOutOpt != NULL)
         {
+            /* Yes, row i of t1 goes into it */
             memcpy(&pkOutOpt[SSF_MLDSA_RHO_SIZE + (i * SSF_MLDSA_T1_BYTES)], buf, sizeof(buf));
         }
+        /* Is a secret key wanted? */
         if (skOutOpt != NULL)
         {
+            /* Yes, row i of t0 goes into it */
             _SSFMLDSAPack(&skOutOpt[_SSF_MLDSA_SK_T0_OFFSET(ps) + (i * SSF_MLDSA_T0_BYTES)], work,
                           SSF_MLDSA_N, SSF_MLDSA_T0_BITS, (int32_t)1 << (SSF_MLDSA_D - 1),
                           true);
@@ -1207,6 +1184,7 @@ static void _SSFMLDSAKeyGenInternal(const _SSFMLDSAParams_t *ps,
     }
     SSFSHAKESqueeze(&hash, buf, SSF_MLDSA_CRH_SIZE);
     SSFSHAKEDeInit(&hash);
+    /* Is a secret key wanted? */
     if (skOutOpt != NULL) memcpy(&skOutOpt[SSF_MLDSA_SK_TR_OFFSET], buf, SSF_MLDSA_CRH_SIZE);
 
     _SSF_MLDSA_SCRUB(acc);
@@ -1215,9 +1193,7 @@ static void _SSFMLDSAKeyGenInternal(const _SSFMLDSAParams_t *ps,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Generates a key pair (FIPS 204 Algorithm 1) as the public key and the 32-byte seed xi, which  */
-/* is the private key: sign with it directly or expand it with SSFMLDSAExpandKey. False, with    */
-/* both outputs zero, if the entropy source fails.                                               */
+/* Generates a key pair (FIPS 204 Algorithm 1): public key and 32-byte private seed xi.          */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSAKeyGen(SSFMLDSAParam_t p, uint8_t *pkOut, size_t pkSize,
                     uint8_t seedOut[SSF_MLDSA_SEED_SIZE])
@@ -1257,10 +1233,7 @@ void SSFMLDSAExpandKey(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sk is a consistent expanded secret key of parameter set p: the right length,  */
-/* s1 and s2 in [-eta, eta], and t0 and tr equal to the values that rho, s1 and s2 give. K       */
-/* cannot be checked: any value is a valid K. The time taken does not depend on which check      */
-/* fails.                                                                                        */
+/* Returns true if sk is a consistent expanded secret key of set p; constant time.               */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSACheckSecretKey(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen)
 {
@@ -1274,6 +1247,7 @@ bool SSFMLDSACheckSecretKey(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen)
 
     SSF_REQUIRE(sk != NULL);
 
+    /* Is sk the wrong length? */
     if (skLen != ps->skSize) return false;
 
     SSFSHAKE256Begin(&hash);
@@ -1298,24 +1272,7 @@ bool SSFMLDSACheckSecretKey(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen)
     return bad == 0u;
 }
 /* --------------------------------------------------------------------------------------------- */
-/* ML-DSA.Sign_internal (FIPS 204 Algorithm 7) from mu on. sk has the set's length; sig receives */
-/* the signature. False, with sig zero, if s1 or s2 of sk is out of range or the attempt limit   */
-/* is reached.                                                                                   */
-/*                                                                                               */
-/* A is used as it is sampled and s1, s2, t0 are unpacked from sk when needed; the k polynomials */
-/* of w are kept between the passes of an attempt (k + 2 polynomials in all):                    */
-/*   A  column by column: y[j] is expanded and transformed once and every row adds               */
-/*      A[i][j] o NTT(y[j]) to w[i]; then w1 is hashed with mu into c~, and c follows.           */
-/*   B  z[j] = y[j] + c s1[j], with y[j] expanded again, tested and packed into sig.             */
-/*   C  r[i] = w[i] - c s2[i] replaces w[i] and its low bits are tested.                         */
-/*   D  c t0[i] is tested and the hints are made from it and r[i].                               */
-/* A rejected candidate is secret. Each test runs over its whole vector before the attempt is    */
-/* rejected, so which coefficient failed does not show; and sig, which holds parts of the last   */
-/* candidate, is wiped unless a signature is returned. What time and memory access do show, per  */
-/* attempt: which of the standard's tests rejected it; the bytes SampleInBall discarded and the  */
-/* positions it wrote (c is a function of y and public values only); and, for a candidate that   */
-/* passed the z and r0 tests, where pass D stored its hints (a function of z, c, the public key  */
-/* and t0).                                                                                      */
+/* ML-DSA.Sign_internal (FIPS 204 Algorithm 7) from mu on; false, with sig zero, on failure.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
                                   const uint8_t mu[SSF_MLDSA_CRH_SIZE],
@@ -1417,13 +1374,15 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
             bad |= _SSFMLDSANormExceeds(work, gamma1 - (int32_t)ps->beta) ? 1u : 0u;
             _SSFMLDSAPack(&z[j * zLen], work, SSF_MLDSA_N, zBits, gamma1, true);
         }
+        /* Did a coefficient of z reach its bound? */
         if (bad != 0u)
         {
+            /* Yes, reject the attempt */
             _SSF_MLDSA_UT_REJECT(0);
         }
         else
         {
-            /* C: r = w - c s2, kept in w; ||LowBits(r)|| < gamma2 - beta */
+            /* No, C: r = w - c s2, kept in w; ||LowBits(r)|| < gamma2 - beta */
             for (i = 0; i < ps->k; i++)
             {
                 (void)_SSFMLDSAUnpack(work, &s2[i * sLen], SSF_MLDSA_N, sBits, ps->eta, true,
@@ -1441,14 +1400,15 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
                 }
                 bad |= _SSFMLDSANormExceeds(work, ps->gamma2 - (int32_t)ps->beta) ? 1u : 0u;
             }
+            /* Did a low-bits coefficient of r reach its bound? */
             if (bad != 0u)
             {
+                /* Yes, reject the attempt */
                 _SSF_MLDSA_UT_REJECT(1);
             }
             else
             {
-                /* D: ||c t0|| < gamma2, and h = MakeHint(-c t0, r + c t0) with at most */
-                /* omega ones, written as HintBitPack does (Algorithm 20)               */
+                /* No, D: ||c t0|| < gamma2; h = MakeHint(-c t0, r + c t0) (Algorithms 39, 20) */
                 count = 0;
                 memset(h, 0, (size_t)ps->omega + ps->k);
                 for (i = 0; i < ps->k; i++)
@@ -1472,9 +1432,7 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
                         const uint32_t one = _SSFMLDSAMakeHint(
                             _SSFMLDSAFreeze(-work[n]), _SSFMLDSAFreeze(w[i][n] + work[n]),
                             ps->gamma2);
-                        /* The index goes to the next free place, the last place once all  */
-                        /* are used (the attempt is then rejected if another one arrives), */
-                        /* and is kept only where the hint is one                          */
+                        /* Next free place (last when full) gets the index where the hint is one */
                         const uint32_t last = (uint32_t)ps->omega - 1u;
                         const uint8_t keep = (uint8_t)(0u - one);
                         uint32_t full = 0u - ((last - count) >> 31);
@@ -1495,28 +1453,33 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
                             (uint8_t)(count ^ ((count ^ (uint32_t)ps->omega) & over));
                     }
                 }
+                /* Did a coefficient of c t0 reach its bound? */
                 if (bad != 0u)
                 {
+                    /* Yes, reject the attempt */
                     _SSF_MLDSA_UT_REJECT(2);
                 }
+                /* No, are there more than omega hints? */
                 else if (count > ps->omega)
                 {
+                    /* Yes, reject the attempt */
                     _SSF_MLDSA_UT_REJECT(3);
                     bad = 1u;
                 }
                 else
                 {
+                    /* No, the signature is made */
                     done = true;
                 }
             }
         }
 
-        /* A rejected attempt is forgotten; the next one writes over what it left in sig */
+        /* Was the attempt rejected? It is forgotten; the next writes over what it left in sig */
         if (done == false) bad = 0u;
     }
     _SSF_MLDSA_UT_ATTEMPTS(attempt);
 
-    /* A bad key, or the attempt limit: the same result, and nothing in the signature */
+    /* Was no signature made (a bad key or the attempt limit)? Leave nothing in sig */
     if (done == false) SSFCryptSecureZero(sigOut, ps->sigSize);
 
     _SSF_MLDSA_SCRUB(w);
@@ -1528,9 +1491,7 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Signs mu with secret key sk: hedged (rnd from the entropy source) or deterministic (rnd       */
-/* zero). False, with sig zero, for an sk of the wrong length or with s1 / s2 out of range, an   */
-/* entropy failure, or the attempt limit.                                                        */
+/* Signs mu with sk, hedged or deterministic (rnd zero); false, with sig zero, on failure.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSASignMuCommon(const _SSFMLDSAParams_t *ps, const uint8_t *sk, size_t skLen,
                                   const uint8_t mu[SSF_MLDSA_CRH_SIZE], bool hedged,
@@ -1540,16 +1501,18 @@ static bool _SSFMLDSASignMuCommon(const _SSFMLDSAParams_t *ps, const uint8_t *sk
     bool ok = (skLen == ps->skSize);
 
     memset(rnd, 0, sizeof(rnd));
+    /* Is the key length right and the signature hedged? */
     if (ok && hedged) ok = _SSFMLDSAEntropy(rnd, sizeof(rnd));
+    /* Is the key length right, with rnd ready? */
     if (ok) ok = _SSFMLDSASignInternal(ps, sk, mu, rnd, sigOut);
+    /* No, nothing in the signature */
     else SSFCryptSecureZero(sigOut, ps->sigSize);
     _SSF_MLDSA_SCRUB(rnd);
     return ok;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Signs a whole message: mu = H(tr || 0 || len(ctx) || ctx || M) with tr from sk, then          */
-/* _SSFMLDSASignMuCommon.                                                                        */
+/* Signs a message: mu = H(tr || 0 || len(ctx) || ctx || M), then _SSFMLDSASignMuCommon.         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSASignCommon(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
                                 const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
@@ -1566,8 +1529,10 @@ static bool _SSFMLDSASignCommon(SSFMLDSAParam_t p, const uint8_t *sk, size_t skL
     SSF_REQUIRE(sigOut != NULL);
     SSF_REQUIRE(sigSize >= ps->sigSize);
 
+    /* Is sk the wrong length or the context over 255 bytes (FIPS 204 Algorithm 2 line 1)? */
     if ((skLen != ps->skSize) || (ctxLen > SSF_MLDSA_CTX_MAX_SIZE))
     {
+        /* Yes, fail with sig zero */
         SSFCryptSecureZero(sigOut, ps->sigSize);
         return false;
     }
@@ -1581,10 +1546,7 @@ static bool _SSFMLDSASignCommon(SSFMLDSAParam_t p, const uint8_t *sk, size_t skL
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Signs msg with context string ctx (0 to 255 bytes) and expanded secret key sk, hedged: with   */
-/* fresh randomness as well as the key's (FIPS 204 Algorithm 2). sig receives the set's          */
-/* signature size. False, with sig zero, for an sk of the wrong length or with s1 / s2 out of    */
-/* range, a longer context string, an entropy failure, or (never in practice) the attempt limit. */
+/* Signs msg with context ctx and expanded secret key sk, hedged (FIPS 204 Algorithm 2).         */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASign(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen, const uint8_t *msgOpt,
                   size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, uint8_t *sigOut,
@@ -1594,8 +1556,7 @@ bool SSFMLDSASign(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen, const uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* As SSFMLDSASign, deterministic: the same key and message give the same signature, and no      */
-/* entropy is needed (FIPS 204 Algorithm 2 with rnd zero).                                       */
+/* As SSFMLDSASign, deterministic: rnd zero, no entropy (FIPS 204 Algorithm 2).                  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASignDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
                                const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
@@ -1606,8 +1567,7 @@ bool SSFMLDSASignDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLe
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* As SSFMLDSASign, from the 32-byte seed: the expanded key is made on the stack, used and       */
-/* wiped.                                                                                        */
+/* As SSFMLDSASign, from the 32-byte seed; the expanded key is made on the stack and wiped.      */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASignFromSeed(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE],
                           const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
@@ -1617,8 +1577,7 @@ bool SSFMLDSASignFromSeed(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_S
     uint8_t sk[SSF_MLDSA_MAX_SK_SIZE];
     bool ok;
 
-    /* Every argument is checked before the key is expanded, so that no contract failure */
-    /* leaves the key on the stack                                                       */
+    /* Check every argument before the key is expanded, so no failure leaves it on the stack */
     SSF_REQUIRE(seed != NULL);
     SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
     SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
@@ -1640,8 +1599,7 @@ bool SSFMLDSASignFromSeed(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_S
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Signs mu, the message representative made with this key's public key (by SSFMLDSAMuEnd or     */
-/* another module), hedged. Returns as SSFMLDSASign.                                             */
+/* Signs mu, made with this key's public key (SSFMLDSAMuEnd or another module), hedged.          */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASignMu(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
                     const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sigOut, size_t sigSize)
@@ -1674,10 +1632,7 @@ bool SSFMLDSASignMuDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t sk
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Starts signing a message given in pieces, with context string ctx (0 to 255 bytes) and        */
-/* expanded secret key sk. Follow with SSFMLDSAUpdate calls and SSFMLDSASignEnd,                 */
-/* SSFMLDSASignEndDeterministic or SSFMLDSAMuEnd. Only the public-key hash tr is read from sk    */
-/* here.                                                                                         */
+/* Starts signing a message given in pieces, with context ctx and expanded secret key sk.        */
 /* --------------------------------------------------------------------------------------------- */
 void SSFMLDSASignBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint8_t *sk,
                        size_t skLen, const uint8_t *ctxOpt, size_t ctxLen)
@@ -1688,12 +1643,13 @@ void SSFMLDSASignBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint
     SSF_REQUIRE(sk != NULL);
     SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
 
-    /* A key of the wrong length or a context string over 255 bytes is noted and tr left zero, */
-    /* the hash of no key: SSFMLDSASignEnd and SSFMLDSAMuEnd then return false                 */
+    /* A bad key length or a context over 255 bytes is noted (tr zero); the End calls then fail */
     memset(context->tr, 0, sizeof(context->tr));
     context->inputsOk = (uint8_t)((skLen == ps->skSize) && (ctxLen <= SSF_MLDSA_CTX_MAX_SIZE));
+    /* Are the Begin inputs valid? */
     if (context->inputsOk != 0u)
     {
+        /* Yes, keep the public-key hash tr from sk */
         memcpy(context->tr, &sk[SSF_MLDSA_SK_TR_OFFSET], sizeof(context->tr));
     }
     _SSFMLDSAMuBegin(&context->shake, context->tr, ctxOpt, ctxLen);
@@ -1703,8 +1659,7 @@ void SSFMLDSASignBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a signature started by SSFMLDSASignBegin. sk must be the key given at Begin: one with a  */
-/* different public-key hash is refused. The context is wiped.                                   */
+/* Ends a SSFMLDSASignBegin signature; refuses an sk not the Begin key; wipes the context.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSASignEndCommon(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen,
                                    bool hedged, uint8_t *sigOut, size_t sigSize)
@@ -1724,20 +1679,23 @@ static bool _SSFMLDSASignEndCommon(SSFMLDSAContext_t *context, const uint8_t *sk
 
     SSFSHAKESqueeze(&context->shake, mu, sizeof(mu));
     ok = (context->inputsOk != 0u) && (skLen == ps->skSize);
+    /* Are the Begin inputs and the key length valid? */
     if (ok)
     {
+        /* Yes, sk must carry the tr noted at Begin */
         ok = SSFCryptCTMemEq(&sk[SSF_MLDSA_SK_TR_OFFSET], context->tr, sizeof(context->tr));
     }
     SSFMLDSADeInit(context);
+    /* Is sk the key given at Begin? */
     if (ok) ok = _SSFMLDSASignMuCommon(ps, sk, skLen, mu, hedged, sigOut);
+    /* No, nothing in the signature */
     else SSFCryptSecureZero(sigOut, ps->sigSize);
     _SSF_MLDSA_SCRUB(mu);
     return ok;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a signature started by SSFMLDSASignBegin, hedged. Returns as SSFMLDSASign, and false     */
-/* also for a key that is not the one given at Begin. The context is wiped.                      */
+/* Ends a SSFMLDSASignBegin signature, hedged; false also for a key other than the Begin key.    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASignEnd(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen, uint8_t *sigOut,
                      size_t sigSize)
@@ -1848,6 +1806,7 @@ bool _SSFMLDSAUTVerifyInternal(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLe
     SSFSHA3Context_t shake;
     uint8_t mu[SSF_MLDSA_CRH_SIZE];
 
+    /* Is pk or sig the wrong length? */
     if ((pkLen != ps->pkSize) || (sigLen != ps->sigSize)) return false;
     SSFSHAKE256(pk, pkLen, mu, sizeof(mu));
     SSFSHAKE256Begin(&shake);

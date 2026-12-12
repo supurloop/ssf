@@ -492,6 +492,21 @@ A route at a file's path takes precedence for its method. Table entries need a `
 1..`SSF_HTTPD_STATIC_VALUE_MAX_LEN` (64) characters, and `etagOpt` an entity tag such as
 `"v3"` or `W/"v3"`.
 
+[`tools/statictable/statictable.py`](../../tools/statictable/statictable.py) writes the table
+from a directory, such as a web app's build output: each file at its relative path, an
+`index.html` also at its directory's path (`/`), gzip (reproducible) when that is at least 10%
+smaller else plain (`--both` keeps both), an ETag from the bytes' SHA-256, `Cache-Control:
+no-cache` unless a `--cache` glob says otherwise, and `isAuth` for `--auth` globs. Its comment
+gives every option.
+
+```sh
+python3 tools/statictable/statictable.py web/dist -o src/webfiles.c --name webFiles \
+    --cache 'assets/*=max-age=31536000, immutable'
+# opts.staticOpt = webFiles; opts.staticCount = webFilesCount;  (from webfiles.h)
+```
+
+Or write it by hand:
+
 ```c
 static const uint8_t indexHtml[] = "<!doctype html><script src=app.js></script>";
 static const uint8_t appJsGz[] = { 0x1fu, 0x8bu /* ... */ };

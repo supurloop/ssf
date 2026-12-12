@@ -157,7 +157,23 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              slot reused after a close. Headless Firefox renders the page (live updates in a
              browser are left to V03). PUT keeps the write behind CORS: no other site's page
              can send it without a preflight, which the device does not answer.
-             Next: T01 (static table generator), then V01..V04.
+             T01 committed: tools/statictable/statictable.py (stdlib Python), dir -> .c/.h
+             with NAME[] and NAMECount. Decided 2026-12-12 (user): one entry per file by
+             default, gzip if >= 10% (--min-gain) smaller else plain; --both keeps plain too,
+             --no-gzip never compresses. Own choices: gzip level 9 with mtime 0 (reproducible);
+             strong ETag = 16 base64url chars of SHA-256 of the stored bytes (codings differ);
+             Cache-Control no-cache unless the first matching --cache GLOB=VALUE; --auth GLOB
+             -> isAuth; index.html also at its directory path ("/", "/docs/") sharing the
+             bytes; "." names skipped; types from a built-in extension map ("; charset=utf-8"
+             for text/*, xml, svg; none for JSON), --type EXT=TYPE adds, unknown is an error;
+             paths limited to unreserved, sub-delims, ':' '@' (what browsers send unencoded),
+             else an error, and to 128 bytes; values checked against the 64-char rule; "?"
+             escaped in C strings (trigraphs). Checked: generated .c compiles with -std=c11
+             -pedantic -Werror; served live from a real listener, every file byte-identical
+             through curl (gzip decoded), 406 without gzip, 401/200 with auth, 304 on the tag,
+             404 for dotfiles and "/docs" without slash; output identical across runs; every
+             error path exits 1 with a message.
+             Next: V01..V04.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

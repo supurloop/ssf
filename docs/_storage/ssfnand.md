@@ -1,0 +1,501 @@
+# ssfnand — NAND-to-NOR Flash Layer
+
+[SSF](../../README.md) | [Storage](../../_storage/README.md)
+
+Runs [`ssffs`](ssffs.md) and [`ssffsr`](ssffsr.md) on raw SLC NAND, unchanged. The layer gives
+each upper volume the NOR-like device both modules expect (read, program once between erases,
+erase a sector). Underneath it writes whole pages in order, checks ECC, retires bad blocks,
+scrubs and spreads wear. A power cut at any point leaves each upper program done or not done;
+no heap.
+
+[Dependencies](#dependencies) | [Notes](#notes) | [Usage](#usage) | [Sizing](#sizing) | [Porting](#porting) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+
+<a id="dependencies"></a>
+
+## [↑](#ssfnand--nand-to-nor-flash-layer) Dependencies
+
+- [`ssfport.h`](../../ssfport.h), [`_opt/ssfnand_opt.h`](../../_opt/ssfnand_opt.h)
+- [`ssfcrc16`](../_edc/ssfcrc16.md), [`ssfcrc32`](../_edc/ssfcrc32.md)
+- [`ssfnandsim`](ssfnandsim.md) when `SSF_NAND_ENABLE_STORAGE_SIM` is `1` (the default)
+
+<a id="notes"></a>
+
+## [↑](#ssfnand--nand-to-nor-flash-layer) Notes
+
+- **SLC NAND only**, raw parallel or SPI, with ECC in the device or its controller: the
+  [port](#porting) reports each page read as `OK`, `CORRECTED` or `UNCORRECTABLE`. MLC, TLC and
+  QLC are not supported, nor are their pseudo-SLC modes. Managed NAND (eMMC, SD) has its own
+  translation layer and does not need this one.
+- **Instance:** one [`SSFNAND_t`](#definitions) per device (or per range of blocks given to the
+  layer). Its blocks hold one or more **partitions**, one per upper volume. Partition `i`'s
+  handle, [`SSFNANDGetPart()`](#ssfnandgetpart), is the `ctx` its volume passes to the four port
+  functions.
+- **Virtual sectors:** each upper sector maps to one NAND block. The block holds an image of
+  the sector as of its last compaction, a commit page, then a log: each upper program is one
+  log record of whole pages. When the log is full, or the sector needs a scrub, the sector is
+  compacted into a fresh block. An upper erase commits a fresh, empty block. The old block is
+  erased later, by [`SSFNANDTask()`](#ssfnandtask) or when a block is next needed.
+- **Never a partial page:** every page is programmed once between erases, whole, in ascending
+  order within its block, and read back. The spare area is never written. A page whose program
+  or read-back fails retires its block: the sector is compacted elsewhere, with the program
+  included.
+- **Power cuts:** an upper program is done once its last page lands, or once the commit of the
+  compaction that holds it lands; until then the old data stands. Mount marks each sector's
+  last used page suspect (a cut may have left it marginal), so the first program to each
+  sector after a mount compacts it. Mount only reads, so a reboot loop wears nothing.
+- **Bad blocks:** factory-marked blocks are never erased or programmed. A block whose erase,
+  program or read-back fails is retired. Every commit page carries the retired-block map, so
+  it persists across reboots with no extra writes.
+- **ECC and scrubbing:** a page read that corrects `scrubBits` or more bits (any count if the
+  port does not report one) marks its sector for a rewrite. The task does the rewrite, or the
+  sector's next program does. With nothing else to do the task patrols, reading one used page
+  per call. A read never writes.
+- **Unreadable data:** a read returns `false` for bytes that cannot be read, never wrong data.
+  If a compaction meets such bytes, the new block marks their image pages unreadable and
+  writes continue.
+- **Wear leveling:** dynamic. Every compaction and upper erase takes the least-erased free
+  block of the whole device. After a reboot, blocks that were erased and not yet used lose
+  their counts and go first.
+- **Erases:** [`SSFNANDEraseStart()`](#ssfnanderasestart) is done when it returns, and
+  [`SSFNANDIsBusy()`](#ssfnandisbusy) is always `false`. Pump the task in idle time so
+  compactions and upper erases find blocks erased ahead (`SSF_NAND_PRE_ERASED`). Without the
+  task they erase inline.
+- **Known limits:** a commit page that decays past ECC loses its sector's data. Scrubbing and
+  the patrol are the guard, so pump the task.
+- **Threads:** with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` each mounted instance has one lock,
+  held for each whole call, port calls included. Volumes on different partitions of one
+  instance need no other lock. The port must still lock a bus shared with other users.
+- **Format and Mount** take the same port context, geometry and partition list. Changing the
+  geometry or the partitions needs a new Format, which erases the device.
+
+<a id="usage"></a>
+
+## [↑](#ssfnand--nand-to-nor-flash-layer) Usage
+
+Mount the layer, then each upper volume on its partition. Format once, at manufacture or to
+wipe the device; then each upper module formats its own volume.
+
+<!-- doccheck: include ssfnand.h ssffs.h ssffsr.h -->
+```c
+/* A 1 Gbit SPI NAND: 1024 blocks of 64 pages of 2048 + 64 bytes, on-die ECC of 4 bits per */
+/* 512 bytes. ssffs gets 8 sectors of 4 KB, ssffsr 16 of 64 KB.                           */
+static const SSFNANDGeometry_t _appGeo = { 1024, 64, 2048, 64, 4, 0, 3 };
+static const SSFNANDPartConfig_t _appParts[2] = { { 8, 4096 }, { 16, 65536 } };
+
+static SSFNAND_t _appNand;
+static SSFFSVol_t _appFS;
+static SSFFSRVol_t _appFSR;
+
+/* The port's context, passed through to the SSF_NAND_PORT_ macros */
+extern void *appNandDev;
+
+bool AppStorageInit(void)
+{
+    if (SSFNANDMount(&_appNand, appNandDev, &_appGeo, _appParts, 2) == false) return false;
+    if (SSFFSMount(&_appFS, SSFNANDGetPart(&_appNand, 0), 8, NULL, 0, NULL) == false)
+    { return false; }
+    return SSFFSRMount(&_appFSR, SSFNANDGetPart(&_appNand, 1), 16, NULL, 0, NULL, NULL);
+}
+
+/* In the idle loop: erase ahead, scrub, patrol; one step per call */
+void AppStorageIdle(void)
+{
+    (void)SSFNANDTask(&_appNand);
+}
+```
+
+Each upper module calls the layer through its port macros, with its `_ENABLE_STORAGE_SIM`
+option set to `0`. The simplest build is one wrapper file per module, compiled in place of the
+module's `.c`. It sets the option before any SSF header, includes `ssfnand.h`, defines the
+macros, then includes the module. The unit tests build both modules this way
+([`ssfnand_ssffs.c`](../../unittest/_storage/ssfnand_ssffs.c)); ssffsr's is the same with
+`SSF_FSR_` and `ssffsr.c`.
+
+<!-- doccheck: skip a whole source file: the option must precede ssfport.h -->
+```c
+/* app_ssffs.c: build this instead of ssffs.c */
+#define SSF_FS_ENABLE_STORAGE_SIM (0u)
+#include "ssfnand.h"
+
+#define SSF_FS_PORT_READ(ctx, offset, buf, len) SSFNANDRead(ctx, offset, buf, len)
+#define SSF_FS_PORT_PROGRAM(ctx, offset, data, len) SSFNANDProgram(ctx, offset, data, len)
+#define SSF_FS_PORT_ERASE_START(ctx, offset) SSFNANDEraseStart(ctx, offset)
+#define SSF_FS_PORT_IS_BUSY(ctx) SSFNANDIsBusy(ctx)
+#include "ssffs.c"
+```
+
+<a id="sizing"></a>
+
+## [↑](#ssfnand--nand-to-nor-flash-layer) Sizing
+
+With page size `S`, `pagesPerBlock` `P` and upper sector size `V`:
+
+- **Payload per page:** `Pp = S - 40` (two 20-byte header copies).
+- **Image pages:** `I = ceil(V / Pp)`. `I` must be at most `P - 2` (else a REQUIRE traps), so
+  `V` is at most `(P - 2) x Pp`.
+- **Log pages per block:** `L = P - 1 - I`. An upper program of `n` bytes uses `ceil(n / Pp)`
+  log pages; a full log costs one compaction (a block erase and `I + 1` pages).
+- **Blocks:** one per upper sector, plus `SSF_NAND_SPARE_BLOCKS` (checked by Format), plus the
+  free pool that spreads wear. Usable space is about `V / (S x P)` of the blocks used.
+
+| `S` | `P` | `V` | `I` | `L` |
+|-----|-----|-----|-----|-----|
+| 2048 | 64 | 4 KB | 3 | 60 |
+| 2048 | 64 | 64 KB | 33 | 30 |
+| 2048 | 64 | 124496 (the largest) | 62 | 1 |
+| 512 | 16 | 4 KB | 9 | 6 |
+
+**Wear:** block erases are about (upper programs x pages each) / `L`, plus upper erases, plus
+one compaction for each sector first written after a mount. They spread over every good block
+not in use. Example: 300 small programs a day into 4 KB ssffs sectors (`L = 60`) is about 6
+erases a day. Spread over a 1024-block device, each block is erased about once every five
+months.
+
+<a id="ex-profile"></a>
+
+**NAND profile for ssffs and ssffsr** (their own options, in the application's build):
+
+| Option | On NAND |
+|--------|---------|
+| `SSF_FS_SECTOR_SIZE`, `SSF_FSR_SECTOR_SIZE` | Any size up to `(P - 2) x Pp`; it need not match the NAND block. Smaller sectors give a longer log per block (fewer compactions); ssffsr's 64 KB default fits 2 KB x 64 pages. |
+| `SSF_FS_PROGRAM_UNIT`, `SSF_FSR_PROGRAM_UNIT` | Any; the layer accepts every program unit. |
+| `SSF_FS_WORK_BUF_SIZE`, `SSF_FSR_WORK_BUF_SIZE` | Larger means fewer, larger programs, each costing at least one page, so fewer pages and compactions (encrypted writes gain most); costs stack. Up to `Pp` is useful. |
+| Volume `sectorCount` | Each sector is one block; give the partition the same count. |
+
+<a id="porting"></a>
+
+## [↑](#ssfnand--nand-to-nor-flash-layer) Porting
+
+By default the layer runs on [`ssfnandsim`](ssfnandsim.md), a RAM NAND simulator. On a target,
+set `SSF_NAND_ENABLE_STORAGE_SIM` to `0` and define three macros where `ssfnand.c` sees them (for
+example in `_opt/ssfnand_opt.h`):
+
+| Macro | Returns `false` when |
+|-------|----------------------|
+| `bool SSF_NAND_PORT_READ(void *ctx, uint16_t block, uint16_t page, uint8_t *dataOut, uint8_t *spareOut, SSFNANDEcc_t *eccOut, uint8_t *bitsOut)` | The page could not be read at all (bus, timeout) after the port's own retries. An ECC failure is not `false`: return `true` with `UNCORRECTABLE`. |
+| `bool SSF_NAND_PORT_PROGRAM(void *ctx, uint16_t block, uint16_t page, const uint8_t *data, const uint8_t *spare)` | The device reports a failed program |
+| `bool SSF_NAND_PORT_ERASE(void *ctx, uint16_t block)` | The device reports a failed erase |
+
+- **`ctx`** is the pointer given to `SSFNANDFormat()` and `SSFNANDMount()`. `block` counts from
+  the first block given to the layer; the port adds any base.
+- **`READ`:** fills `pageSize` bytes of data and `spareSize` bytes of spare, and sets
+  `*eccOut`. Set `*bitsOut` to the most bits corrected in one codeword, or
+  `SSF_NAND_ECC_BITS_UNKNOWN` if the device does not say; it may be `NULL`. An erased page must
+  read all `0xFF`, data and spare, with `OK`.
+- **`PROGRAM`:** one whole-page program of `pageSize` data bytes; `spare` is `NULL`, meaning
+  all `0xFF`. Never program a page in parts, and never write the spare separately.
+- **`ERASE`:** erases the block and returns when done; kick the watchdog while waiting.
+- **No verify needed:** the layer reads back every page it programs.
+- **Spare:** `spareSize` counts the spare bytes the port returns (the user bytes on parts whose
+  ECC hides the rest). `bbmOffset` is the spare byte of page 0 holding the factory bad-block
+  mark; check the part's datasheet for where it is.
+- **Geometry** ([`SSFNANDGeometry_t`](#definitions)): `codewords` is the number of ECC
+  codewords per page, so a header copy sits at the start of the first and of the last
+  codeword. Set `scrubBits` below the ECC strength, so a page is rewritten before it fails.
+
+<!-- doccheck: include ssfnand.h -->
+```c
+/* In the port: an SPI NAND whose page read loads the cache and reports ECC status. */
+bool AppSpiNandReadPage(uint32_t row, uint8_t *data, uint16_t dataLen, uint8_t *spare,
+                        uint16_t spareLen, uint8_t *eccStatus);
+bool AppSpiNandProgramPage(uint32_t row, const uint8_t *data, uint16_t dataLen);
+bool AppSpiNandEraseBlock(uint32_t row);
+
+#define APP_NAND_BASE_BLOCK (0u)
+#define APP_NAND_PAGES (64u)
+
+bool AppNandPortRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataOut,
+                     uint8_t *spareOut, SSFNANDEcc_t *eccOut, uint8_t *bitsOut)
+{
+    uint32_t row = ((APP_NAND_BASE_BLOCK + block) * APP_NAND_PAGES) + page;
+    uint8_t status;
+
+    (void)ctx;
+    if (AppSpiNandReadPage(row, dataOut, 2048, spareOut, 64, &status) == false) return false;
+    /* This part's status: 0 no errors, 1 corrected, 2 uncorrectable; no bit count */
+    if (status == 0) *eccOut = SSF_NAND_ECC_OK;
+    else if (status == 1) *eccOut = SSF_NAND_ECC_CORRECTED;
+    else *eccOut = SSF_NAND_ECC_UNCORRECTABLE;
+    if (bitsOut != NULL)
+    { *bitsOut = (status == 0) ? 0 : SSF_NAND_ECC_BITS_UNKNOWN; }
+    return true;
+}
+
+bool AppNandPortProgram(void *ctx, uint16_t block, uint16_t page, const uint8_t *data,
+                        const uint8_t *spare)
+{
+    (void)ctx;
+    (void)spare;  /* Always NULL: the spare stays 0xFF */
+    return AppSpiNandProgramPage(((APP_NAND_BASE_BLOCK + block) * APP_NAND_PAGES) + page,
+                                 data, 2048);
+}
+
+bool AppNandPortErase(void *ctx, uint16_t block)
+{
+    (void)ctx;
+    return AppSpiNandEraseBlock((APP_NAND_BASE_BLOCK + block) * APP_NAND_PAGES);
+}
+
+/* And where ssfnand.c sees them, with SSF_NAND_ENABLE_STORAGE_SIM set to 0:
+ *   #define SSF_NAND_PORT_READ(ctx, block, page, dataOut, spareOut, eccOut, bitsOut) \
+ *       AppNandPortRead(ctx, block, page, dataOut, spareOut, eccOut, bitsOut)
+ *   #define SSF_NAND_PORT_PROGRAM(ctx, block, page, data, spare) \
+ *       AppNandPortProgram(ctx, block, page, data, spare)
+ *   #define SSF_NAND_PORT_ERASE(ctx, block) AppNandPortErase(ctx, block)
+ */
+```
+
+<a id="configuration"></a>
+
+## [↑](#ssfnand--nand-to-nor-flash-layer) Configuration
+
+Options are in [`_opt/ssfnand_opt.h`](../../_opt/ssfnand_opt.h). The `MAX` options size
+`SSFNAND_t`; the geometry and partitions given at run time must fit them.
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `SSF_NAND_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssfnandsim`](ssfnandsim.md) as the port; `0` the [`SSF_NAND_PORT_*` macros](#porting) |
+| `SSF_NAND_MAX_BLOCKS` | `1024` | Most blocks one instance manages, 2 to 65534; 7 bytes each |
+| `SSF_NAND_MAX_PAGES_PER_BLOCK` | `64` | Most pages per block, 3 to 65535; 6 bytes per page per virtual sector (the log index) |
+| `SSF_NAND_MAX_PAGE_SIZE` | `2048` | Largest page data size, 512 to 16384; two page buffers |
+| `SSF_NAND_MAX_SPARE_SIZE` | `64` | Largest spare size, 1 to 2048; two page buffers |
+| `SSF_NAND_MAX_SECTORS` | `32` | Most virtual sectors over all partitions, 1 to 65534 |
+| `SSF_NAND_MAX_PARTS` | `2` | Most partitions, 1 to 255 |
+| `SSF_NAND_PRE_ERASED` | `2` | Blocks [`SSFNANDTask()`](#ssfnandtask) keeps erased ahead |
+| `SSF_NAND_SPARE_BLOCKS` | `4` | Good blocks Format requires beyond one per virtual sector |
+| `SSF_NAND_SIM_MAX_ERRORS`, `SSF_NAND_SIM_MAX_CODEWORDS` | | [`ssfnandsim`](ssfnandsim.md#configuration) only |
+
+<a id="resources"></a>
+
+## [↑](#ssfnand--nand-to-nor-flash-layer) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 6.1 KB | — | 440 B | — |
+
+- Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 944 B. An upper
+  volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds
+  `SSF_NAND_MAX_BLOCKS / 8` bytes of it.
+- `SSFNAND_t` is caller-owned: about 80 + 2 x (`SSF_NAND_MAX_PAGE_SIZE` +
+  `SSF_NAND_MAX_SPARE_SIZE`) + 7 x `SSF_NAND_MAX_BLOCKS` + `SSF_NAND_MAX_SECTORS` x (16 +
+  6.125 x `SSF_NAND_MAX_PAGES_PER_BLOCK`) bytes, plus a mutex with thread support: 24.0 KB at
+  the defaults, 7.8 KB with 64 blocks and 8 sectors.
+
+<a id="api-summary"></a>
+
+## [↑](#ssfnand--nand-to-nor-flash-layer) API Summary
+
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFNANDFormat(nand, portCtx, geo, parts, partCount)`](#ssfnandformat) | Erase the device for the layer |
+| [`bool SSFNANDMount(nand, portCtx, geo, parts, partCount)`](#ssfnandmount) | Mount the layer |
+| [`void SSFNANDUnmount(nand)`](#ssfnandunmount) | Unmount the layer |
+| [`SSFNANDPart_t *SSFNANDGetPart(nand, index)`](#ssfnandgetpart) | A partition's port context |
+| [`bool SSFNANDRead(ctx, offset, dataOut, len)`](#ssfnandread) | Upper port read |
+| [`bool SSFNANDProgram(ctx, offset, data, len)`](#ssfnandprogram) | Upper port program |
+| [`bool SSFNANDEraseStart(ctx, offset)`](#ssfnanderasestart) | Upper port sector erase |
+| [`bool SSFNANDIsBusy(ctx)`](#ssfnandisbusy) | Upper port busy check |
+| [`bool SSFNANDTask(nand)`](#ssfnandtask) | One background step |
+
+<a id="definitions"></a>
+
+### Definitions
+
+| Symbol | Kind | Description |
+|--------|------|-------------|
+| `SSFNANDEcc_t` | Enum | A page read's ECC result: `SSF_NAND_ECC_OK` (no bit errors), `SSF_NAND_ECC_CORRECTED` (bit errors, all corrected), `SSF_NAND_ECC_UNCORRECTABLE` (the data is not good) |
+| `SSF_NAND_ECC_BITS_UNKNOWN` | Define | `0xFF`: a read's corrected-bit count is not known |
+| `SSFNANDGeometry_t` | Struct | `blockCount` (2 to `SSF_NAND_MAX_BLOCKS`), `pagesPerBlock` (3 to `SSF_NAND_MAX_PAGES_PER_BLOCK`), `pageSize` (512 to `SSF_NAND_MAX_PAGE_SIZE`, a multiple of `codewords`), `spareSize` (1 to `SSF_NAND_MAX_SPARE_SIZE`), `codewords` (1 to 16), `bbmOffset` (spare byte of the factory bad mark, < `spareSize`), `scrubBits` (corrected bits that get a page's sector rewritten; `0` never) |
+| `SSFNANDPartConfig_t` | Struct | One partition: `sectorCount` (≥ 1) and `sectorSize` (the upper volume's sector size; its image fits a block, [Sizing](#sizing)) |
+| `SSFNANDPart_t` | Struct | A partition handle, the upper port's `ctx`; fields private |
+| `SSFNAND_t` | Struct | One layer instance; caller-owned, fields private |
+
+<a id="function-reference"></a>
+
+## [↑](#ssfnand--nand-to-nor-flash-layer) Function Reference
+
+<a id="ssfnandformat"></a>
+
+### [↑](#functions) [`bool SSFNANDFormat()`](#functions)
+
+```c
+bool SSFNANDFormat(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
+                   const SSFNANDPartConfig_t *parts, uint8_t partCount);
+```
+
+Erases every block except factory bad ones, after checking that the good blocks hold every
+virtual sector plus `SSF_NAND_SPARE_BLOCKS`. A block that does not erase is left out. All data
+is lost, retired-block records included. `nand` is left unmounted. Configuration a build cannot
+hold traps (`SSF_REQUIRE`).
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `nand` | scratch | `SSFNAND_t *` | Instance, not mounted. Non-`NULL`. |
+| `portCtx` | in | `void *` | Passed to the port macros |
+| `geo` | in | `const SSFNANDGeometry_t *` | Geometry. Non-`NULL`. |
+| `parts` | in | `const SSFNANDPartConfig_t *` | `partCount` partitions. Non-`NULL`. |
+| `partCount` | in | `uint8_t` | 1 to `SSF_NAND_MAX_PARTS` |
+
+**Returns:** `true` if the erased blocks hold the reserve; `false` if they do not, or a port
+read failed.
+
+<a id="ssfnandmount"></a>
+
+### [↑](#functions) [`bool SSFNANDMount()`](#functions)
+
+```c
+bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
+                  const SSFNANDPartConfig_t *parts, uint8_t partCount);
+```
+
+Mounts the layer: reads page 0 of every block (and the commit page of each block with an
+image) and the log of each sector's block. Writes nothing. A device never formatted mounts
+with every sector erased.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `nand` | out | `SSFNAND_t *` | Instance, not mounted. Non-`NULL`. |
+| `portCtx` | in | `void *` | Passed to the port macros |
+| `geo` | in | `const SSFNANDGeometry_t *` | As given to Format. Non-`NULL`. |
+| `parts` | in | `const SSFNANDPartConfig_t *` | As given to Format. Non-`NULL`. |
+| `partCount` | in | `uint8_t` | As given to Format |
+
+**Returns:** `true` if mounted; `false`, `nand` not mounted, if a port read failed.
+
+<a id="ssfnandunmount"></a>
+
+### [↑](#functions) [`void SSFNANDUnmount()`](#functions)
+
+```c
+void SSFNANDUnmount(SSFNAND_t *nand);
+```
+
+Unmounts the layer; its partition handles become invalid. Unmount the upper volumes first.
+Nothing is pending: every call completes on flash.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `nand` | in-out | `SSFNAND_t *` | Mounted instance |
+
+**Returns:** nothing.
+
+<a id="ssfnandgetpart"></a>
+
+### [↑](#functions) [`SSFNANDPart_t *SSFNANDGetPart()`](#functions)
+
+```c
+SSFNANDPart_t *SSFNANDGetPart(SSFNAND_t *nand, uint8_t index);
+```
+
+Returns a partition's handle: the `ctx` its upper volume's Format and Mount take, and its port
+passes to the four port functions.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `nand` | in | `SSFNAND_t *` | Mounted instance |
+| `index` | in | `uint8_t` | Less than the mount's `partCount` |
+
+**Returns:** the handle, valid until Unmount.
+
+<a id="ssfnandread"></a>
+
+### [↑](#functions) [`bool SSFNANDRead()`](#functions)
+
+```c
+bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len);
+```
+
+Upper port read: each byte comes from the log record that wrote it, else from the sector's
+image, else reads `0xFF`. May span sectors.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in | `void *` | A partition handle |
+| `offset` | in | `uint32_t` | Byte in the partition |
+| `dataOut` | out | `uint8_t *` | `len` bytes. Non-`NULL`. |
+| `len` | in | `size_t` | ≥ 1; `offset + len` within the partition |
+
+**Returns:** `true` if read; `false` if a byte cannot be read (uncorrectable, lost, or the port
+failed).
+
+<a id="ssfnandprogram"></a>
+
+### [↑](#functions) [`bool SSFNANDProgram()`](#functions)
+
+```c
+bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
+```
+
+Upper port program: writes the bytes as one log record, or by compacting the sector with them
+when the log is full, the sector is suspect after a mount, or a page fails. Returns once the
+data is on NAND and read back. The bytes must not have been programmed since the sector's last
+erase (`SSF_REQUIRE`).
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in | `void *` | A partition handle |
+| `offset` | in | `uint32_t` | Byte in the partition |
+| `data` | in | `const uint8_t *` | `len` bytes. Non-`NULL`. |
+| `len` | in | `size_t` | ≥ 1; the bytes within one sector |
+
+**Returns:** `true` if programmed; `false` if no block could take it (none left, or the port
+failed), with the old data still in place.
+
+<a id="ssfnanderasestart"></a>
+
+### [↑](#functions) [`bool SSFNANDEraseStart()`](#functions)
+
+```c
+bool SSFNANDEraseStart(void *ctx, uint32_t offset);
+```
+
+Upper port erase: commits a fresh, empty block for the sector, so it reads `0xFF`; done on
+return. A sector with nothing written since its last erase costs nothing.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in | `void *` | A partition handle |
+| `offset` | in | `uint32_t` | Start of a sector in the partition |
+
+**Returns:** `true` if erased; `false` if no block could be committed.
+
+<a id="ssfnandisbusy"></a>
+
+### [↑](#functions) [`bool SSFNANDIsBusy()`](#functions)
+
+```c
+bool SSFNANDIsBusy(void *ctx);
+```
+
+Upper port busy check.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in | `void *` | A partition handle |
+
+**Returns:** `false`: [`SSFNANDEraseStart()`](#ssfnanderasestart) completes its erase.
+
+<a id="ssfnandtask"></a>
+
+### [↑](#functions) [`bool SSFNANDTask()`](#functions)
+
+```c
+bool SSFNANDTask(SSFNAND_t *nand);
+```
+
+One background step, the first that applies: erase the least-erased unused block while fewer
+than `SSF_NAND_PRE_ERASED` are erased ahead; compact a sector marked for a scrub; read one used
+page on patrol. Pump it in idle time; it is never required for correctness.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `nand` | in-out | `SSFNAND_t *` | Mounted instance |
+
+**Returns:** `true` if it erased or programmed, or its patrol marked a sector for a scrub (more
+work may follow); `false` after a plain patrol read.

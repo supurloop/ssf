@@ -46,6 +46,7 @@ Status     : DECIDED 2026-12-12 (was DRAFT). Requirements, design rules, design 
              N04 done 2026-12-12; next step N05 (refinement suite against a NOR model).
              N05 done 2026-12-12; next step N06 (ssffs and ssffsr through the layer).
              N06 done 2026-12-12; next step N07 (docs).
+             N07 done 2026-12-12; next step N08 (optional, only with authorization).
 
 1. WHY A LAYER, AND WHAT IT MUST PRESERVE
 -----------------------------------------
@@ -616,6 +617,20 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
          does.
   N07  Docs: docs/_storage/<name>.md (porting, geometry, sizing, the NAND profile for ssffs
        and ssffsr), sim doc, doccheck/linkcheck/namecheck; sizes measured on Cortex-M4.
+       DONE 2026-12-12: docs/_storage/ssfnand.md (notes, usage with both upper modules,
+       the wrapper build, sizing with I/L table and wear, NAND profile for ssffs and ssffsr
+       as application options only (A5; their own .md files untouched, A4 is N08), porting
+       with an SPI NAND example, configuration, resources, API). README.md row with
+       footnotes 71 (stack) and 72 (lock); _storage/README.md row; ssfnandsim.md links the
+       layer doc instead of this plan. doccheck (one block skipped: the wrapper file must
+       set its option before ssfport.h), linkcheck, namecheck, optcheck pass.
+       - Cortex-M4 -Os (tools/stack-usage/run.sh, defaults): flash 6268 B, no static RAM;
+         peak stack 440 B without the port's calls (SSFNANDProgram > Compact > ReadSector >
+         ReadPage), 944 B with ssfnandsim. SSFNAND_t 24528 B at the defaults, 8016 B with
+         64 blocks and 8 sectors.
+       - ranges.py does not link at HEAD (any config): ssffsr.c uses SSF_UNUSED_PTR, whose
+         ssfUnusedPtr lives in ssfport.c, which ranges.py leaves out (since 89a5a16). Not
+         this plan's to fix; the figures above come from run.sh size/stack instead.
   N08  Optional, only with authorization: section 6 items the user approves (A4 likely).
 
 8. N02 DESIGN (2026-12-12; refines 3.2..3.3, follows the decisions)

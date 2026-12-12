@@ -3,7 +3,7 @@
 [SSF](../../README.md) | [Storage](../../_storage/README.md)
 
 A RAM-backed SLC NAND flash simulator for host builds and tests of the NAND-to-NOR layer
-(`ssfnand`, in progress: [plan](../../wip/nand_layer_plan.txt)). It asserts on any page program
+([`ssfnand`](ssfnand.md)). It asserts on any page program
 SLC NAND forbids, models per-codeword ECC, and injects power cuts, device failures, bit errors,
 factory bad blocks and worn blocks.
 

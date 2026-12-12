@@ -12,12 +12,12 @@ connections, checking request heads, routing them to handlers that read the requ
 answer whole with [`SSFHTTPDRespond`](#ssfhttpdrespond) or in pieces with
 [`SSFHTTPDRespondStream`](#ssfhttpdrespondstream), keeping connections alive, and reading
 request bodies whole ([`BUFFERED`](#bodies)) or as they arrive ([`STREAMED`](#streamed)), with
-`Expect: 100-continue`, and [checking credentials](#auth) per route. CORS, SSE and static
-content come next.
+`Expect: 100-continue`, [checking credentials](#auth) per route, and a [CORS](#cors) policy.
+SSE and static content come next.
 
 <!-- doccheck: include ssfhttpd.h ssfnetsock.h ssfcrypt.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Authentication](#auth) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Authentication](#auth) | [CORS](#cors) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -322,6 +322,46 @@ static bool _AdminAuth(void *ctx, SSFHTTPDReq_t *req)
 }
 ```
 
+<a id="cors"></a>
+
+## [↑](#ssfhttpd--http11-server) CORS
+
+A page served from another origin, such as a development server on a laptop, may call the
+device's API only if the device says so ([FETCH] CORS protocol, D12). With
+`opts.corsOpt` set (and `SSF_HTTPD_CONFIG_ENABLE_CORS` 1), the server does this itself:
+
+- **Allowed origin:** a request with exactly one `Origin` field equal, byte for byte, to one of
+  `allowedOrigins` (scheme, host and any port, no trailing `/`, such as
+  `http://192.168.1.9:5173`). Any other origin gets no CORS fields, so the browser keeps the
+  response from the page.
+- **Preflight:** `OPTIONS` with `Access-Control-Request-Method` from an allowed origin, for a
+  path some route takes, is answered by the server, before any `authFnOpt` (browsers send no
+  credentials with it): 204 with `Access-Control-Allow-Methods` (the path's methods as in
+  `Allow`; a route for any method adds the one asked for), `Access-Control-Allow-Headers` if
+  `allowHeadersOpt`, and `Access-Control-Max-Age` if `maxAgeSec` is not 0. No handler runs. A
+  preflight for a path no route takes is routed as usual (404, or the fallback).
+- **Every response** to an allowed origin, the server's own answers (401, 404, 500, ...)
+  included, carries `Access-Control-Allow-Origin` with that origin (never `*`),
+  `Access-Control-Allow-Credentials: true` if `allowCredentials`, and
+  `Access-Control-Expose-Headers` if `exposeHeadersOpt`. A page can so read a 401.
+- **Vary: Origin** is on every response while a policy is set, so a cache does not give one
+  origin's answer to another.
+- With a policy, the app may not write `Access-Control-` fields itself; without one it may,
+  and the server writes none.
+
+`allowHeadersOpt` must list every request field a page sends beyond the CORS-safelisted ones,
+such as `Content-Type` for JSON and `Authorization`; browsers do not let `*` stand for
+`Authorization`, nor anything once credentials are sent. Allowing the origin `null` lets in
+sandboxed and `file:` pages of any author, so avoid it. CORS fields add up to about 500 bytes
+to a head, so the option needs `SSF_HTTPD_CONFIG_TX_BUF_SIZE` of at least 1024.
+
+```c
+static const SSFCStrIn_t devOrigins[] = { "http://192.168.1.9:5173" };
+static const SSFHTTPDCORS_t devCors =
+{ devOrigins, 1u, false, "Content-Type", NULL, 600u };
+/* opts.corsOpt = &devCors; */
+```
+
 <a id="errors"></a>
 
 ## [↑](#ssfhttpd--http11-server) Errors and Timeouts
@@ -366,10 +406,11 @@ Options are in [`ssfhttpd_opt.h`](../../_opt/ssfhttpd_opt.h).
 | `SSF_HTTPD_CONFIG_MAX_CONNS` | `6` | Connections at once, 1..64. A browser opens up to 6 to one origin, so fewer can make page loads wait. |
 | `SSF_HTTPD_CONFIG_MAX_LISTENERS` | `2` | Listening ports, 1..8 |
 | `SSF_HTTPD_CONFIG_RX_BUF_SIZE` | `2048` | Receive buffer per connection, 256..65535: holds the largest request head plus a buffered body |
-| `SSF_HTTPD_CONFIG_TX_BUF_SIZE` | `1024` | Send buffer per connection, 512..65535: holds a response head plus a copied body. 512 fits the largest response the server makes itself. |
+| `SSF_HTTPD_CONFIG_TX_BUF_SIZE` | `1024` | Send buffer per connection, 512..65535: holds a response head plus a copied body. 512 fits the largest response the server makes itself without CORS; 1024 with it. |
 | `SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS` | `4` | Most `{name}` parameters in one route pattern, 1..16 |
 | `SSF_HTTPD_CONFIG_LINGER_TICKS` | `SSF_TICKS_PER_SEC * 2` | Most ticks a closing connection reads after its stream ended, for the client to close first; at least 1 |
 | `SSF_HTTPD_CONFIG_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Most ticks between [`Task`](#ssfhttpdtask) calls while running, at least 1 |
+| `SSF_HTTPD_CONFIG_ENABLE_CORS` | `1` | 1 to support `corsOpt` ([CORS](#cors)); needs `TX_BUF_SIZE` of at least 1024. 0 leaves the code out and requires `corsOpt` `NULL`. |
 
 <a id="resources"></a>
 
@@ -422,6 +463,9 @@ and the chunked decoder: 23.0 KB with the defaults on x86-64.
 | `SSF_HTTPD_SERVER_NAME_MAX_LEN` | Constant | `64` — longest `serverNameOpt` |
 | `SSF_HTTPD_ALLOW_MAX_LEN` | Constant | `128` — longest `Allow` list of every route method |
 | `SSF_HTTPD_CHALLENGE_MAX_LEN` | Constant | `128` — longest `authChallengeOpt` |
+| `SSF_HTTPD_ORIGIN_MAX_LEN` | Constant | `64` — longest allowed origin |
+| `SSF_HTTPD_CORS_LIST_MAX_LEN` | Constant | `128` — longest `allowHeadersOpt`, `exposeHeadersOpt` |
+| `SSFHTTPDCORS_t` | Struct | [CORS](#cors) policy; see [`Start`](#ssfhttpdstart) |
 | `SSF_HTTPD_LEN_UNKNOWN` | Constant | `UINT64_MAX` — [`RespondStream`](#ssfhttpdrespondstream) `bodyLen` not known |
 | `SSFHTTPDOpts_t` | Struct | Server options; see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDRoute_t` | Struct | One route; see [`Start`](#ssfhttpdstart) |
@@ -491,6 +535,7 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `fallbackFnOpt`, `fallbackCtxOpt` | Handler for requests no route matches; `NULL` to answer 404 or 405 |
 | `unixNowFnOpt` | Gives the Unix time in ticks, `false` if the clock is not set; `NULL` for no `Date` field. [`SSFRTCGetUnixNow`](../_time/ssfrtc.md) fits. |
 | `authChallengeOpt` | `WWW-Authenticate` value of a [401](#auth), such as `Basic realm="device", charset="UTF-8"`: 1..`SSF_HTTPD_CHALLENGE_MAX_LEN` (128) characters `' '`..`'~'` and tabs, no space or tab at either end. Required if any route has `authFnOpt`; else `NULL`. |
+| `corsOpt` | [CORS](#cors) policy; `NULL` for none (same-origin pages only). Must be `NULL` if `SSF_HTTPD_CONFIG_ENABLE_CORS` is 0. |
 | `serverNameOpt` | `Server` field value: 1..`SSF_HTTPD_SERVER_NAME_MAX_LEN` (64) characters `' '`..`'~'`, not starting or ending with a space; `NULL` for none |
 | `headTimeout` | `> 0`. Ticks from a connection's acceptance to a complete request head (see [Errors and Timeouts](#errors)) |
 | `bodyIdleTimeout` | `> 0`. Most ticks between request body bytes |
@@ -498,6 +543,14 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `keepAliveIdle` | Ticks a connection is kept waiting for its next request; 0 to close after each response |
 | `maxRequestsPerConn` | Requests a connection serves; the last says `Connection: close`. 0 for no limit. |
 | `doneFnOpt`, `doneCtxOpt` | Told how each request given to a handler ended; `NULL` for not told |
+
+| `SSFHTTPDCORS_t` field | Description |
+|-------|-------------|
+| `allowedOrigins`, `allowedOriginCount` | 1..254 origins, each 1..`SSF_HTTPD_ORIGIN_MAX_LEN` (64) characters `'!'`..`'~'`, not ending in `/` |
+| `allowCredentials` | Send `Access-Control-Allow-Credentials: true`, so pages may send cookies or `Authorization` |
+| `allowHeadersOpt` | Preflight `Access-Control-Allow-Headers`, such as `"Content-Type, Authorization"`: 1..`SSF_HTTPD_CORS_LIST_MAX_LEN` (128) characters of a field value; `NULL` for none |
+| `exposeHeadersOpt` | `Access-Control-Expose-Headers`: response fields a page may read beyond the safelisted ones; limits as above; `NULL` for none |
+| `maxAgeSec` | Preflight `Access-Control-Max-Age`, seconds a browser may reuse it; 0 for none (browsers then use 5 s) |
 
 | `SSFHTTPDRoute_t` field | Description |
 |-------|-------------|

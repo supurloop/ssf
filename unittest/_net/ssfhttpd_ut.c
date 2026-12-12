@@ -4148,6 +4148,422 @@ static void _SSFHTTPDUTAuth(void)
     SSFHTTPDDeInit();
 }
 
+#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
+/* --------------------------------------------------------------------------------------------- */
+/* The CORS test app                                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _utCorsCalls;
+static bool _utCorsIsStream;
+static bool _utCorsIsBadField;
+static bool _utCorsIsOwnField;           /* The app writes Access-Control-Allow-Origin: * */
+
+/* --------------------------------------------------------------------------------------------- */
+/* The CORS routes' handler: 200 "ok" with X-A, or a stream.                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTCorsHandler(void *ctx, SSFHTTPDReq_t *req)
+{
+    static const SSFHTTPHdrField_t f[] = { { "X-A", "1" }, { "Vary", "Accept-Encoding" } };
+    static const SSFHTTPHdrField_t bad[] = { { "access-control-allow-origin", "*" } };
+    static const SSFHTTPHdrField_t bad2[] = { { "Access-Control-X", "1" } };
+    static SSFHTTPDReq_t *r;         /* static: kept across the assertion longjmps */
+
+    (void)ctx;
+    r = req;
+    _utCorsCalls++;
+    _utDone.lastReq = req;
+    if (_utCorsIsBadField)
+    {
+        /* With a policy the server writes every Access-Control- field */
+        SSF_ASSERT_TEST(SSFHTTPDRespond(r, 200u, NULL, bad, 1u, NULL, 0));
+        SSF_ASSERT_TEST(SSFHTTPDRespond(r, 200u, NULL, bad2, 1u, NULL, 0));
+    }
+    if (_utCorsIsOwnField)
+    {
+        SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, bad, 1u, NULL, 0));
+        return;
+    }
+    if (_utCorsIsStream)
+    {
+        _utOut.id = SSFHTTPDGetReqId(req);
+        _utOut.handlerCalls = 1u;
+        SSF_ASSERT(SSFHTTPDRespondStream(req, 200u, NULL, NULL, 0, SSF_HTTPD_LEN_UNKNOWN,
+                                         _SSFHTTPDUTOutFn, &_utOut));
+        return;
+    }
+    SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, f, 2u, (const uint8_t *)"ok", 2u));
+}
+
+static const SSFHTTPDRoute_t _utCorsRoutes[] =
+{
+    { "GET", "/api", _SSFHTTPDUTCorsHandler, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL },
+    { "PUT", "/api", _SSFHTTPDUTCorsHandler, SSF_HTTPD_BODY_BUFFERED, 0, NULL, NULL, NULL },
+    { "GET", "/sec", _SSFHTTPDUTAuthHandler, SSF_HTTPD_BODY_NONE, 0, _SSFHTTPDUTAuthFn, NULL,
+      &_utAuth },
+    { NULL, "/any", _SSFHTTPDUTCorsHandler, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL },
+    { "OPTIONS", "/opt", _SSFHTTPDUTCorsHandler, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL }
+};
+static SSFCStrIn_t _utCorsOrigins[] = { "http://dev:5173", "null" };
+static SSFHTTPDCORS_t _utCors;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets up one listener with the CORS routes and a full policy.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSetupCors(void)
+{
+    _SSFHTTPDUTSetupAuth();
+    _utOpts.routesOpt = _utCorsRoutes;
+    _utOpts.routeCount = (uint16_t)(sizeof(_utCorsRoutes) / sizeof(_utCorsRoutes[0]));
+    memset(&_utCors, 0, sizeof(_utCors));
+    _utCors.allowedOrigins = _utCorsOrigins;
+    _utCors.allowedOriginCount = 2u;
+    _utCors.allowCredentials = true;
+    _utCors.allowHeadersOpt = "Content-Type, Authorization";
+    _utCors.exposeHeadersOpt = "X-A";
+    _utCors.maxAgeSec = 1u;
+    _utOpts.corsOpt = &_utCors;
+    _utCorsCalls = 0;
+    _utCorsIsStream = false;
+    _utCorsIsBadField = false;
+    _utCorsIsOwnField = false;
+    memset(&_utOut, 0, sizeof(_utOut));
+}
+
+/* What a response's CORS fields must be */
+typedef struct
+{
+    const char *origin;              /* Allow-Origin; NULL => none */
+    bool isCreds;
+    const char *expose;              /* NULL => none */
+    const char *methods;             /* Allow-Methods; NULL => none */
+    const char *headers;
+    const char *maxAge;
+    bool isVary;                     /* Vary: Origin */
+} SSFHTTPDUTCorsWant_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if head h has field name exactly as valueOpt says: once with it, or not at all.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDUTField(const uint8_t *h, const SSFHTTPHdrResponse_t *resp,
+                             SSFCStrIn_t name, SSFCStrIn_t valueOpt)
+{
+    if (valueOpt == NULL) return SSFHTTPHdrFieldCount(h, resp, name) == 0;
+    return SSFHTTPHdrFieldIsOnly(h, resp, name, valueOpt, false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the next response of uc at *offInOut: status, CORS fields as w says.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTCorsResp(const SSFHTTPDUTChild_t *uc, size_t *offInOut, bool isHead,
+                                uint16_t status, const SSFHTTPDUTCorsWant_t *w)
+{
+    SSFHTTPHdrResponse_t resp;
+    const uint8_t *h;
+    const uint8_t *body;
+    size_t bodyLen;
+    const uint8_t *v;
+    size_t vLen;
+    uint16_t index = 0;
+    uint16_t varyOrigin = 0;
+
+    SSF_ASSERT(_SSFHTTPDUTNextResp(uc, offInOut, isHead, &resp, &h, &body, &bodyLen) == status);
+    SSF_ASSERT(_SSFHTTPDUTField(h, &resp, "access-control-allow-origin", w->origin));
+    SSF_ASSERT(_SSFHTTPDUTField(h, &resp, "access-control-allow-credentials",
+                                w->isCreds ? "true" : NULL));
+    SSF_ASSERT(_SSFHTTPDUTField(h, &resp, "access-control-expose-headers", w->expose));
+    SSF_ASSERT(_SSFHTTPDUTField(h, &resp, "access-control-allow-methods", w->methods));
+    SSF_ASSERT(_SSFHTTPDUTField(h, &resp, "access-control-allow-headers", w->headers));
+    SSF_ASSERT(_SSFHTTPDUTField(h, &resp, "access-control-max-age", w->maxAge));
+    while (SSFHTTPHdrFindField(h, &resp, "vary", &index, &v, &vLen))
+    { if ((vLen == 6u) && (memcmp(v, "Origin", 6u) == 0)) varyOrigin++; }
+    SSF_ASSERT(varyOrigin == (w->isVary ? 1u : 0));
+}
+
+#define SSF_HTTPD_UT_ORIGIN "Origin: http://dev:5173\r\n"
+#define SSF_HTTPD_UT_PREFLIGHT(path, extra) "OPTIONS " path " HTTP/1.1\r\nHost: h\r\n" \
+    SSF_HTTPD_UT_ORIGIN "Access-Control-Request-Method: PUT\r\n" \
+    "Access-Control-Request-Headers: content-type\r\n" extra "\r\n"
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests the CORS policy: preflights, fields on every response, Vary, allow-list, credentials.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTCors(void)
+{
+    static const SSFHTTPDUTCorsWant_t pre =
+    { "http://dev:5173", true, "X-A", "GET, PUT, HEAD, OPTIONS", "Content-Type, Authorization", "1",
+      true };
+    static const SSFHTTPDUTCorsWant_t actual =
+    { "http://dev:5173", true, "X-A", NULL, NULL, NULL, true };
+    static const SSFHTTPDUTCorsWant_t varyOnly = { NULL, false, NULL, NULL, NULL, NULL, true };
+    static const SSFHTTPDUTCorsWant_t none = { NULL, false, NULL, NULL, NULL, NULL, false };
+    static char longStr[SSF_HTTPD_CORS_LIST_MAX_LEN + 2u];
+    static char origin[SSF_HTTPD_ORIGIN_MAX_LEN + 2u];
+    static SSFCStrIn_t origins[1];
+    SSFHTTPDUTCorsWant_t w;
+    SSFHTTPDUTChild_t *uc;
+    size_t off;
+    static uint32_t m;               /* static: kept across the assertion longjmps */
+
+    /* A preflight from an allowed origin is answered by the server, with no handler, credential */
+    /* check or body; then an actual request; then one with no Origin, which gets only Vary      */
+    _SSFHTTPDUTSetupCors();
+    _utAuth.isAllow = false;
+    uc = _SSFHTTPDUTAuthRun(SSF_HTTPD_UT_PREFLIGHT("/api", "")
+                            "GET /api HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n"
+                            SSF_HTTPD_UT_REQ("/api"));
+    _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, 204u, &pre);
+    _SSFHTTPDUTCorsResp(uc, &off, false, 200u, &actual);
+    _SSFHTTPDUTCorsResp(uc, &off, false, 200u, &varyOnly);
+    SSF_ASSERT((off == uc->txLen) && (_utCorsCalls == 2u));
+    SSFHTTPDDeInit();
+
+    /* The preflight skips authFnOpt; the refused request's 401 is readable by the page */
+    _SSFHTTPDUTSetupCors();
+    uc = _SSFHTTPDUTAuthRun(SSF_HTTPD_UT_PREFLIGHT("/sec", "")
+                            "GET /sec HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n");
+    w = pre;
+    w.methods = "GET, HEAD, OPTIONS";
+    _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, 204u, &w);
+    _SSFHTTPDUTCorsResp(uc, &off, false, 401u, &actual);
+    SSF_ASSERT((_utAuth.authCalls == 1u) && (_utAuth.handlerCalls == 0));
+    SSFHTTPDDeInit();
+
+    /* A route for any method takes the method asked for; one for OPTIONS is still bypassed */
+    _SSFHTTPDUTSetupCors();
+    uc = _SSFHTTPDUTAuthRun(SSF_HTTPD_UT_PREFLIGHT("/any", "") SSF_HTTPD_UT_PREFLIGHT("/opt", ""));
+    w.methods = "OPTIONS, PUT";
+    _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, 204u, &w);
+    w.methods = "OPTIONS";
+    _SSFHTTPDUTCorsResp(uc, &off, false, 204u, &w);
+    SSF_ASSERT((off == uc->txLen) && (_utCorsCalls == 0));
+    SSFHTTPDDeInit();
+
+    /* A method asked for that is not a token is not echoed */
+    _SSFHTTPDUTSetupCors();
+    uc = _SSFHTTPDUTAuthRun("OPTIONS /any HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN
+                            "Access-Control-Request-Method: P(T\r\n\r\n");
+    w.methods = "OPTIONS";
+    _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, 204u, &w);
+    SSFHTTPDDeInit();
+
+    /* The origin is the request's own: a head refused before it is read, on a fresh or a */
+    /* kept connection, gets no Allow-Origin                                             */
+    for (m = 0; m < 2u; m++)
+    {
+        _SSFHTTPDUTSetupCors();
+        uc = _SSFHTTPDUTAuthRun((m == 0) ?
+                                "GET /api HTTP/1.1\r\nHost : h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n" :
+                                "GET /api HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n"
+                                "GET /api HTTP/1.1\r\nHost : h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n");
+        off = 0;
+        if (m == 1u) _SSFHTTPDUTCorsResp(uc, &off, false, 200u, &actual);
+        _SSFHTTPDUTCorsResp(uc, &off, false, 400u, &varyOnly);
+        SSFHTTPDDeInit();
+    }
+
+    /* Not a preflight: another origin, no Request-Method, a path no route takes; the "null" */
+    /* origin when allowed; an OPTIONS with a body closes                                    */
+    for (m = 0; m < 6u; m++)
+    {
+        static const char *const reqs[] =
+        {
+            "OPTIONS /api HTTP/1.1\r\nHost: h\r\nOrigin: http://evil\r\n"
+            "Access-Control-Request-Method: PUT\r\n\r\n",
+            "OPTIONS /api HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n",
+            SSF_HTTPD_UT_PREFLIGHT("/nope", ""),
+            "GET /api HTTP/1.1\r\nHost: h\r\nOrigin: null\r\n\r\n",
+            SSF_HTTPD_UT_PREFLIGHT("/api", "Content-Length: 3\r\n"),
+            "OPTIONS * HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN
+            "Access-Control-Request-Method: PUT\r\n\r\n"
+        };
+        static const uint16_t status[] = { 204u, 204u, 404u, 200u, 204u, 204u };
+
+        _SSFHTTPDUTSetupCors();
+        uc = _SSFHTTPDUTAuthRun(reqs[m]);
+        w = (m == 0) ? varyOnly : actual;
+        if (m == 2u) w = actual;
+        if (m == 3u) w.origin = "null";
+        if (m == 4u) w = pre;
+        _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, status[m], &w);
+        SSF_ASSERT(_utCorsCalls == ((m == 3u) ? 1u : 0));
+        if (m == 4u)
+        {
+            SSFHTTPHdrResponse_t resp;
+
+            SSF_ASSERT(SSFHTTPHdrParseResponse(uc->tx, uc->txLen, &resp) ==
+                       SSF_HTTP_HDR_COMPLETE);
+            SSF_ASSERT(_SSFHTTPDUTField(uc->tx, &resp, "connection", "close"));
+        }
+        SSFHTTPDDeInit();
+    }
+
+    /* Only an exact, single Origin is allowed */
+    for (m = 0; m < 5u; m++)
+    {
+        static const char *const fields[] =
+        {
+            "Origin: HTTP://dev:5173\r\n", "Origin: http://dev:517\r\n",
+            "Origin: http://dev:51730\r\n", "Origin: http://dev:5173/\r\n",
+            SSF_HTTPD_UT_ORIGIN SSF_HTTPD_UT_ORIGIN
+        };
+        static char req[256];
+
+        _SSFHTTPDUTSetupCors();
+        (void)snprintf(req, sizeof(req), "GET /api HTTP/1.1\r\nHost: h\r\n%s\r\n", fields[m]);
+        uc = _SSFHTTPDUTAuthRun(req);
+        _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, 200u, &varyOnly);
+        SSFHTTPDDeInit();
+    }
+
+    /* Server-made answers, HEAD and streams carry the fields too */
+    _SSFHTTPDUTSetupCors();
+    _utCorsIsStream = true;
+    _utOut.bodyLen = SSF_HTTPD_LEN_UNKNOWN;
+    _utOut.total = 10u;
+    uc = _SSFHTTPDUTAuthRun("GET /nope HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n"
+                            "HEAD /nope HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n"
+                            "GET /api HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN
+                            "Connection: close\r\n\r\n");
+    _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, 404u, &actual);
+    _SSFHTTPDUTCorsResp(uc, &off, true, 404u, &actual);
+    {
+        SSFHTTPHdrResponse_t resp;
+
+        SSF_ASSERT(SSFHTTPHdrParseResponse(&uc->tx[off], uc->txLen - off, &resp) ==
+                   SSF_HTTP_HDR_COMPLETE);
+        SSF_ASSERT(_SSFHTTPDUTField(&uc->tx[off], &resp, "access-control-allow-origin",
+                                    "http://dev:5173"));
+        SSF_ASSERT(_SSFHTTPDUTField(&uc->tx[off], &resp, "transfer-encoding", "chunked"));
+    }
+    SSFHTTPDDeInit();
+
+    /* A plainer policy: no credentials, lists or max age */
+    _SSFHTTPDUTSetupCors();
+    _utCors.allowCredentials = false;
+    _utCors.allowHeadersOpt = NULL;
+    _utCors.exposeHeadersOpt = NULL;
+    _utCors.maxAgeSec = 0;
+    uc = _SSFHTTPDUTAuthRun(SSF_HTTPD_UT_PREFLIGHT("/api", "")
+                            "GET /api HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n");
+    w = varyOnly;
+    w.origin = "http://dev:5173";
+    w.methods = "GET, PUT, HEAD, OPTIONS";
+    _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, 204u, &w);
+    w.methods = NULL;
+    _SSFHTTPDUTCorsResp(uc, &off, false, 200u, &w);
+    SSFHTTPDDeInit();
+
+    /* No policy: no fields, no Vary: Origin, and a preflight is an ordinary OPTIONS */
+    _SSFHTTPDUTSetupCors();
+    _utOpts.corsOpt = NULL;
+    uc = _SSFHTTPDUTAuthRun(SSF_HTTPD_UT_PREFLIGHT("/api", "")
+                            "GET /api HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n");
+    _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, 204u, &none);
+    _SSFHTTPDUTCorsResp(uc, &off, false, 200u, &none);
+    SSFHTTPDDeInit();
+    /* Then Access-Control- fields are the app's to write */
+    _SSFHTTPDUTSetupCors();
+    _utOpts.corsOpt = NULL;
+    _utCorsIsOwnField = true;
+    uc = _SSFHTTPDUTAuthRun("GET /api HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n");
+    w = none;
+    w.origin = "*";
+    _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, 200u, &w);
+    SSFHTTPDDeInit();
+
+    /* Access-Control- fields are the server's with a policy, the app's without */
+    _SSFHTTPDUTSetupCors();
+    _utCorsIsBadField = true;
+    uc = _SSFHTTPDUTAuthRun("GET /api HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_ORIGIN "\r\n");
+    _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, 200u, &actual);
+    SSFHTTPDDeInit();
+
+    /* The largest preflight and error fit the send buffer: longest origin, lists, Server, */
+    /* Date, Allow                                                                          */
+    memset(origin, 'o', sizeof(origin));
+    origin[SSF_HTTPD_ORIGIN_MAX_LEN] = 0;
+    origin[SSF_HTTPD_ORIGIN_MAX_LEN + 1u] = 0;
+    memset(longStr, 'h', sizeof(longStr));
+    longStr[SSF_HTTPD_CORS_LIST_MAX_LEN] = 0;
+    longStr[SSF_HTTPD_CORS_LIST_MAX_LEN + 1u] = 0;
+    for (m = 0; m < 2u; m++)
+    {
+        static char req[512];
+        static char server[SSF_HTTPD_SERVER_NAME_MAX_LEN + 1u];
+
+        _SSFHTTPDUTSetupCors();
+        memset(server, 's', sizeof(server));
+        server[SSF_HTTPD_SERVER_NAME_MAX_LEN] = 0;
+        _utOpts.serverNameOpt = server;
+        _utOpts.unixNowFnOpt = _SSFHTTPDUTNow;
+        _utNowOk = true;
+        _utNow = 0;
+        origins[0] = origin;
+        _utCors.allowedOrigins = origins;
+        _utCors.allowedOriginCount = 1u;
+        _utCors.allowHeadersOpt = longStr;
+        _utCors.exposeHeadersOpt = longStr;
+        _utCors.maxAgeSec = UINT32_MAX;
+        (void)snprintf(req, sizeof(req), "%s /api HTTP/1.1\r\nHost: h\r\nOrigin: %s\r\n"
+                       "Access-Control-Request-Method: PUT\r\nConnection: close\r\n\r\n",
+                       (m == 0) ? "OPTIONS" : "DELETE", origin);
+        uc = _SSFHTTPDUTAuthRun(req);
+        w = pre;
+        w.origin = origin;
+        w.expose = longStr;
+        w.headers = (m == 0) ? longStr : NULL;
+        w.maxAge = (m == 0) ? "4294967295" : NULL;
+        w.methods = (m == 0) ? "GET, PUT, HEAD, OPTIONS" : NULL;
+        _SSFHTTPDUTCorsResp(uc, _SSFHTTPDUTZero(&off), false, (m == 0) ? 204u : 405u, &w);
+        SSFHTTPDDeInit();
+    }
+
+    /* The policy is checked */
+    for (m = 0; m < 14u; m++)
+    {
+        _SSFHTTPDUTSetupCors();
+        origins[0] = "http://a";
+        switch (m)
+        {
+        case 0: _utCors.allowedOrigins = NULL; break;
+        case 1: _utCors.allowedOriginCount = 0; break;
+        case 2: _utCors.allowedOriginCount = 255u; break;
+        case 3: origins[0] = NULL; break;
+        case 4: origins[0] = ""; break;
+        case 5: origins[0] = "http://a/"; break;
+        case 6: origins[0] = "http://a b"; break;
+        case 7: origin[SSF_HTTPD_ORIGIN_MAX_LEN] = 'o'; origins[0] = origin; break;
+        case 8: _utCors.allowHeadersOpt = ""; break;
+        case 9: _utCors.allowHeadersOpt = " a"; break;
+        case 10: longStr[SSF_HTTPD_CORS_LIST_MAX_LEN] = 'h'; _utCors.allowHeadersOpt = longStr;
+            break;
+        case 11: _utCors.exposeHeadersOpt = ""; break;
+        case 12: _utCors.exposeHeadersOpt = "a\x01"; break;
+        default: _utCors.exposeHeadersOpt = longStr; break;
+        }
+        if (m >= 3u)
+        {
+            _utCors.allowedOrigins = origins;
+            _utCors.allowedOriginCount = 1u;
+        }
+        SSFHTTPDInit();
+        SSF_ASSERT_TEST(SSFHTTPDStart(&_utOpts));
+        SSFHTTPDDeInit();
+        origin[SSF_HTTPD_ORIGIN_MAX_LEN] = 0;
+    }
+    longStr[SSF_HTTPD_CORS_LIST_MAX_LEN] = 0;
+    /* The limits themselves are taken */
+    _SSFHTTPDUTSetupCors();
+    origins[0] = origin;
+    _utCors.allowedOrigins = origins;
+    _utCors.allowedOriginCount = 1u;
+    _utCors.allowHeadersOpt = longStr;
+    _utCors.exposeHeadersOpt = longStr;
+    SSFHTTPDInit();
+    SSF_ASSERT(SSFHTTPDStart(&_utOpts));
+    SSFHTTPDDeInit();
+}
+#endif /* SSF_HTTPD_CONFIG_ENABLE_CORS */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfhttpd unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
@@ -4169,6 +4585,10 @@ void SSFHTTPDUnitTest(void)
         _SSFHTTPDUTStreamed();
         _SSFHTTPDUTRespStream();
         _SSFHTTPDUTAuth();
+#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
+        /* CORS heads have up to 12 fields */
+        if (SSF_HTTP_CONFIG_MAX_FIELDS >= 12u) _SSFHTTPDUTCors();
+#endif
     }
 }
 #endif /* SSF_CONFIG_HTTPD_UNIT_TEST */

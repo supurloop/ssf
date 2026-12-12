@@ -45,6 +45,11 @@ extern "C" {
 #define SSF_HTTPD_CONFIG_POLL_TICKS             (SSF_TICKS_PER_SEC / 100u)
 #endif
 
+/* 1 to answer CORS preflights and add CORS fields for opts corsOpt; needs TX_BUF_SIZE >= 1024 */
+#ifndef SSF_HTTPD_CONFIG_ENABLE_CORS
+#define SSF_HTTPD_CONFIG_ENABLE_CORS            (1u)
+#endif
+
 #if (SSF_HTTPD_CONFIG_MAX_CONNS < 1) || (SSF_HTTPD_CONFIG_MAX_CONNS > 64)
 #error SSF_HTTPD_CONFIG_MAX_CONNS must be 1..64.
 #endif
@@ -56,6 +61,12 @@ extern "C" {
 #endif
 #if (SSF_HTTPD_CONFIG_TX_BUF_SIZE < 512) || (SSF_HTTPD_CONFIG_TX_BUF_SIZE > 65535)
 #error SSF_HTTPD_CONFIG_TX_BUF_SIZE must be 512..65535.
+#endif
+#if (SSF_HTTPD_CONFIG_ENABLE_CORS != 0) && (SSF_HTTPD_CONFIG_ENABLE_CORS != 1)
+#error SSF_HTTPD_CONFIG_ENABLE_CORS must be 0 or 1.
+#endif
+#if (SSF_HTTPD_CONFIG_ENABLE_CORS == 1) && (SSF_HTTPD_CONFIG_TX_BUF_SIZE < 1024)
+#error SSF_HTTPD_CONFIG_ENABLE_CORS needs SSF_HTTPD_CONFIG_TX_BUF_SIZE of at least 1024.
 #endif
 #if (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS < 1) || (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS > 16)
 #error SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS must be 1..16.

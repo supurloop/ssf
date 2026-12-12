@@ -52,8 +52,10 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_HTTPD_SERVER_NAME_MAX_LEN (64u)  /* Longest serverNameOpt */
 #define SSF_HTTPD_ALLOW_MAX_LEN (128u)       /* Longest Allow list of every route method */
-#define SSF_HTTPD_CHALLENGE_MAX_LEN (128u) /* Longest authChallengeOpt */
+#define SSF_HTTPD_CHALLENGE_MAX_LEN (128u)   /* Longest authChallengeOpt */
 #define SSF_HTTPD_LEN_UNKNOWN (UINT64_MAX)   /* SSFHTTPDRespondStream() bodyLen: not known */
+#define SSF_HTTPD_ORIGIN_MAX_LEN (64u)       /* Longest SSFHTTPDCORS_t allowed origin */
+#define SSF_HTTPD_CORS_LIST_MAX_LEN (128u)   /* Longest allowHeadersOpt, exposeHeadersOpt */
 
 typedef struct SSFHTTPDReq SSFHTTPDReq_t;
 
@@ -116,6 +118,17 @@ typedef struct
     void *ctxOpt;                        /* Passed to handler, authFnOpt and bodyInFnOpt */
 } SSFHTTPDRoute_t;
 
+/* Cross-origin (CORS) policy; app owned, must outlive SSFHTTPDStop() */
+typedef struct
+{
+    const SSFCStrIn_t *allowedOrigins;   /* Exact origins, e.g. "http://192.168.1.9:5173" */
+    uint8_t allowedOriginCount;          /* 1..254 */
+    bool allowCredentials;               /* Access-Control-Allow-Credentials: true */
+    SSFCStrIn_t allowHeadersOpt;         /* Preflight Allow-Headers, e.g. "Content-Type" */
+    SSFCStrIn_t exposeHeadersOpt;        /* Expose-Headers on other responses */
+    uint32_t maxAgeSec;                  /* Preflight Max-Age; 0 => none */
+} SSFHTTPDCORS_t;
+
 /* Server options; copied by SSFHTTPDStart(), but what they point to is app owned */
 typedef struct
 {
@@ -131,6 +144,7 @@ typedef struct
     SSFCStrIn_t serverNameOpt;           /* Server field; 1..64 of ' '..'~', no edge spaces */
     SSFHTTPDUnixNowFn_t unixNowFnOpt;    /* Clock for the Date field; NULL => no Date */
     SSFCStrIn_t authChallengeOpt;        /* WWW-Authenticate of a 401, e.g. Basic realm="dev" */
+    const SSFHTTPDCORS_t *corsOpt;       /* NULL => no CORS; needs SSF_HTTPD_CONFIG_ENABLE_CORS */
     SSFPortTick_t headTimeout;           /* > 0. Connection accepted or idle -> head complete */
     SSFPortTick_t bodyIdleTimeout;       /* > 0. Most time between request body bytes */
     SSFPortTick_t sendIdleTimeout;       /* > 0. Most time the client takes no response bytes */

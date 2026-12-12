@@ -64,6 +64,7 @@ typedef enum
 #define SSF_HTTPD_REQ_MAGIC (0x48545251ul)
 #define SSF_HTTPD_REQ_SLOT_BITS (8u)                 /* A request id is generation, slot */
 #define SSF_HTTPD_REQ_GEN_MASK (0xFFFFFFul)
+#define SSF_HTTPD_CORS_NONE (0xFFu)                  /* No allowed origin */
 
 /* How the request body is framed */
 typedef enum
@@ -97,6 +98,7 @@ struct SSFHTTPDConn
     bool isHead;                     /* The request is HEAD: no body is sent */
     bool isClose;                    /* Close after this response */
     bool isKeepAlive10;              /* An HTTP/1.0 request asked to be kept alive */
+    uint8_t corsIdx;                 /* The request's allowed origin, or SSF_HTTPD_CORS_NONE */
     SSFHTTPHdrRequest_t head;        /* The parsed request head, in rx */
     SSFHTTPDFrame_t frame;
     uint64_t contentLength;          /* LENGTH: the body's length */
@@ -305,6 +307,37 @@ static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
         SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_CHALLENGE_MAX_LEN));
         SSF_REQUIRE(_SSFHTTPDIsFieldValue(opts->authChallengeOpt));
     }
+#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
+    if (opts->corsOpt != NULL)
+    {
+        const SSFHTTPDCORS_t *c = opts->corsOpt;
+
+        SSF_REQUIRE(c->allowedOrigins != NULL);
+        SSF_REQUIRE((c->allowedOriginCount >= 1u) &&
+                    (c->allowedOriginCount < SSF_HTTPD_CORS_NONE));
+        for (i = 0; i < c->allowedOriginCount; i++)
+        {
+            SSFCStrIn_t o = c->allowedOrigins[i];
+            size_t len;
+
+            /* A serialized origin: visible characters, no path, not even "/" */
+            SSF_REQUIRE(o != NULL);
+            len = strlen(o);
+            SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_ORIGIN_MAX_LEN));
+            SSF_REQUIRE(o[len - 1u] != '/');
+            for (j = 0; j < len; j++) SSF_REQUIRE((o[j] > ' ') && (o[j] <= '~'));
+        }
+        SSF_REQUIRE((c->allowHeadersOpt == NULL) ||
+                    ((c->allowHeadersOpt[0] != 0) && _SSFHTTPDIsFieldValue(c->allowHeadersOpt) &&
+                     (strlen(c->allowHeadersOpt) <= SSF_HTTPD_CORS_LIST_MAX_LEN)));
+        SSF_REQUIRE((c->exposeHeadersOpt == NULL) ||
+                    ((c->exposeHeadersOpt[0] != 0) &&
+                     _SSFHTTPDIsFieldValue(c->exposeHeadersOpt) &&
+                     (strlen(c->exposeHeadersOpt) <= SSF_HTTPD_CORS_LIST_MAX_LEN)));
+    }
+#else
+    SSF_REQUIRE(opts->corsOpt == NULL);
+#endif
     SSF_REQUIRE(opts->headTimeout > 0);
     SSF_REQUIRE(opts->bodyIdleTimeout > 0);
     SSF_REQUIRE(opts->sendIdleTimeout > 0);
@@ -427,6 +460,7 @@ static bool _SSFHTTPDAccept(uint8_t index)
     conn->isClose = false;
     conn->isKeepAlive10 = false;
     conn->isHead = false;
+    conn->corsIdx = SSF_HTTPD_CORS_NONE;
     return true;
 }
 
@@ -467,6 +501,33 @@ static bool _SSFHTTPDHeadBegin(SSFHTTPDConn_t *conn, uint16_t status)
     if ((_ssfhttpd.opts.serverNameOpt != NULL) &&
         (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Server",
                                _ssfhttpd.opts.serverNameOpt) == false)) return false;
+#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
+    /* Is there a CORS policy? */
+    if (_ssfhttpd.opts.corsOpt != NULL)
+    {
+        const SSFHTTPDCORS_t *c = _ssfhttpd.opts.corsOpt;
+
+        /* Yes, the fields depend on Origin, so caches must key on it ([FETCH] 3.3.6) */
+        if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Vary", "Origin") == false)
+        { return false; }
+        /* Is the origin allowed? */
+        if (conn->corsIdx != SSF_HTTPD_CORS_NONE)
+        {
+            /* Yes, name it, never "*" ([FETCH] 3.3.3) */
+            if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len,
+                                      "Access-Control-Allow-Origin",
+                                      c->allowedOrigins[conn->corsIdx]) == false) return false;
+            if (c->allowCredentials &&
+                (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len,
+                                       "Access-Control-Allow-Credentials", "true") == false))
+            { return false; }
+            if ((c->exposeHeadersOpt != NULL) &&
+                (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len,
+                                       "Access-Control-Expose-Headers",
+                                       c->exposeHeadersOpt) == false)) return false;
+        }
+    }
+#endif
     if (conn->isClose)
     { return SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Connection", "close"); }
     if (conn->isKeepAlive10)
@@ -502,7 +563,7 @@ static void _SSFHTTPDRespondPlain(SSFHTTPDConn_t *conn, uint16_t status, SSFCStr
     SSF_REQUIRE(reasonLen > 0);
     SSF_REQUIRE((allowStrOpt == NULL) || (strlen(allowStrOpt) <= SSF_HTTPD_ALLOW_MAX_LEN));
 
-    /* Head and body fit: TX_BUF_SIZE >= 512, and Date, Server and Allow are bounded */
+    /* Head and body fit: TX_BUF_SIZE >= 512 (1024 with CORS), and every field is bounded */
     if (isClose) conn->isClose = true;
     SSF_ASSERT(_SSFHTTPDHeadBegin(conn, status));
     if (allowStrOpt != NULL) _SSFHTTPDAddField(conn, "Allow", allowStrOpt);
@@ -528,6 +589,93 @@ static void _SSFHTTPDRespondPlain(SSFHTTPDConn_t *conn, uint16_t status, SSFCStr
     }
     _SSFHTTPDSendStart(conn, now);
 }
+
+#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the index of conn's request's allowed origin, or SSF_HTTPD_CORS_NONE.                 */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFHTTPDCorsOrigin(const SSFHTTPDConn_t *conn)
+{
+    const SSFHTTPDCORS_t *c = _ssfhttpd.opts.corsOpt;
+    const uint8_t *v;
+    size_t vLen;
+    uint16_t index = 0;
+    uint8_t i;
+
+    SSF_REQUIRE(conn != NULL);
+
+    /* One Origin, matching an allowed origin byte for byte ([FETCH] 3.2) */
+    if ((c == NULL) || (SSFHTTPHdrReqFieldCount(conn->rx, &conn->head, "origin") != 1u))
+    { return SSF_HTTPD_CORS_NONE; }
+    SSF_ASSERT(SSFHTTPHdrReqFindField(conn->rx, &conn->head, "origin", &index, &v, &vLen));
+    for (i = 0; i < c->allowedOriginCount; i++)
+    {
+        if ((strlen(c->allowedOrigins[i]) == vLen) &&
+            (memcmp(c->allowedOrigins[i], v, vLen) == 0)) return i;
+    }
+    return SSF_HTTPD_CORS_NONE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Answers conn's request if it is a CORS preflight from an allowed origin for a routed path;    */
+/* returns true if it did ([FETCH] 3.3.2, D12).                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDPreflight(SSFHTTPDConn_t *conn, SSFCStrIn_t method, bool isUnread,
+                               SSFPortTick_t now)
+{
+    const SSFHTTPDCORS_t *c = _ssfhttpd.opts.corsOpt;
+    char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
+    char want[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
+    char ageStr[12];
+    const uint8_t *v;
+    size_t vLen;
+    uint16_t index = 0;
+    bool isPath = false;
+    bool isAny = false;
+    uint32_t n;
+    uint32_t i;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(method != NULL);
+
+    /* Is it OPTIONS with Access-Control-Request-Method from an allowed origin? */
+    if ((conn->corsIdx == SSF_HTTPD_CORS_NONE) || (strcmp(method, "OPTIONS") != 0) ||
+        (SSFHTTPHdrReqFindField(conn->rx, &conn->head, "access-control-request-method", &index,
+                                &v, &vLen) == false)) return false;
+    /* Yes, does a route take the path? */
+    for (i = 0; i < _ssfhttpd.opts.routeCount; i++)
+    {
+        const SSFHTTPDRoute_t *r = &_ssfhttpd.opts.routesOpt[i];
+
+        if (SSFMatchPath(r->pattern, conn->path, NULL, 0, &n) == false) continue;
+        isPath = true;
+        if (r->methodOpt == NULL) isAny = true;
+    }
+    if (isPath == false) return false;
+
+    /* Yes, the path's methods; a route for any method takes the one asked for, if a token */
+    SSF_ASSERT(_SSFHTTPDBuildAllow(&_ssfhttpd.opts, conn->path, allow, sizeof(allow)));
+    if (isAny && (vLen < sizeof(want)))
+    {
+        memcpy(want, v, vLen);
+        want[vLen] = 0;
+        if (_SSFHTTPDIsToken(want)) (void)_SSFHTTPDAllowAdd(allow, sizeof(allow), want);
+    }
+    if (isUnread) conn->isClose = true;
+    SSF_ASSERT(_SSFHTTPDHeadBegin(conn, 204u));
+    _SSFHTTPDAddField(conn, "Access-Control-Allow-Methods", allow);
+    if (c->allowHeadersOpt != NULL)
+    { _SSFHTTPDAddField(conn, "Access-Control-Allow-Headers", c->allowHeadersOpt); }
+    if (c->maxAgeSec > 0)
+    {
+        SSF_ASSERT(SSFDecUIntToStr((uint64_t)c->maxAgeSec, ageStr, sizeof(ageStr)) > 0);
+        _SSFHTTPDAddField(conn, "Access-Control-Max-Age", ageStr);
+    }
+    SSF_ASSERT(SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), &conn->txLen));
+    _SSFHTTPDSendStart(conn, now);
+    return true;
+}
+#endif /* SSF_HTTPD_CONFIG_ENABLE_CORS */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if method is standard or named by a route.                                       */
@@ -1066,6 +1214,10 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         _SSFHTTPDRespondPlain(conn, 400u, NULL, isUnread, now);
         return;
     }
+#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
+    /* A CORS preflight is answered by the server, before credentials are checked (D12) */
+    if (_SSFHTTPDPreflight(conn, method, isUnread, now)) return;
+#endif
 
     /* First route matching path and method; then, for HEAD, the first matching GET route (a */
     /* route for any method would have matched on the first pass)                            */
@@ -1218,6 +1370,9 @@ static void _SSFHTTPDOnHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     conn->consumeLen = h->headLen;
     conn->bodyLen = 0;
     conn->isExpect100 = false;
+#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
+    conn->corsIdx = _SSFHTTPDCorsOrigin(conn);
+#endif
     /* Is the major version not 1? */
     if (h->versionMajor != 1u)
     {
@@ -1444,6 +1599,7 @@ static void _SSFHTTPDNextRequest(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     conn->isClose = false;
     conn->isKeepAlive10 = false;
     conn->isHead = false;
+    conn->corsIdx = SSF_HTTPD_CORS_NONE;
     _SSFHTTPDSkipEmptyLines(conn);
     /* Has the next request begun? */
     if (conn->rxLen == 0)
@@ -1952,13 +2108,21 @@ static bool _SSFHTTPDIsServerField(SSFCStrIn_t nameStr)
 {
     static const char *const names[] = { "content-length", "transfer-encoding", "connection",
                                          "keep-alive", "date", "server", "content-type" };
+    static const char cors[] = "access-control-";
     uint32_t i;
 
     SSF_REQUIRE(nameStr != NULL);
 
     for (i = 0; i < (sizeof(names) / sizeof(names[0])); i++)
     { if (SSFMatchStrI(nameStr, names[i])) return true; }
-    return false;
+    /* With a CORS policy the server writes every Access-Control- field */
+    if (_ssfhttpd.opts.corsOpt == NULL) return false;
+    for (i = 0; cors[i] != 0; i++)
+    {
+        if ((nameStr[i] == 0) || (((uint8_t)nameStr[i] | 0x20u) != (uint8_t)cors[i]))
+        { return false; }
+    }
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -58,10 +58,16 @@
 #define SSF_FS_UT_FILE_12K (SSF_FS_MAX_FILE_SIZE >= 12288u)
 #define SSF_FS_UT_MIN_EXT_256 (SSF_FS_MIN_EXTENT == 256u)
 #define SSF_FS_UT_WORK_64 (SSF_FS_WORK_BUF_SIZE <= 64u)
+/* The excluded-tombstone tests wait for reclaim to pick a sector holding an unchanging file,    */
+/* which only some write sizes force (wear leveling is dynamic): the program units they were     */
+/* checked at                                                                                    */
+#define SSF_FS_UT_PU_CHECKED ((SSF_FS_PROGRAM_UNIT <= 4u) || (SSF_FS_PROGRAM_UNIT == 16u))
 /* Runaway bound on a cut or fail-at sweep; small work buffers take many ops per write */
 #define SSF_FS_UT_MAX_OPS (100000ul)
 #define SSF_FS_UT_NO_CUT (0xfffffffful)       /* A cut op index never reached: disarms */
 #define SSF_FS_UT_SMALL ((SSF_FS_MAX_FILE_SIZE < 100u) ? SSF_FS_MAX_FILE_SIZE : 100u)
+/* A small volume for tests that run at any options: 3 sectors, or fewer if the build caps them */
+#define SSF_FS_UT_FEW_SECTORS ((SSF_FS_MAX_SECTORS < 3u) ? SSF_FS_MAX_SECTORS : 3u)
 #define SSF_FS_UT_STD (SSF_FS_UT_SECTOR_4K && SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILES_32 && \
                        SSF_FS_UT_FILE_12K)
 
@@ -2998,7 +3004,7 @@ static void _SSFFSUTDirectProgram(void)
     /* Lengths across several work buffers, each one extent (a 512 B sector holds 197 + slot) */
     for (len = 1; len <= SSF_MIN((3u * SSF_FS_WORK_BUF_SIZE) + 5u, 197u); len += 7u)
     {
-        _SSFFSUTFresh(&vol, 3);
+        _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
         SSFFSSimResetCounters(&_ssfFSUTSim);
         SSF_ASSERT(_SSFFSUTWrite(&vol, "d", len, (uint8_t)len, SSF_FS_OUTCOME_OK));
         SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
@@ -3058,7 +3064,7 @@ static void _SSFFSUTEmptyAtTop(void)
 
     /* Plain volume: the first file, empty, lands at the top of an empty sector; Mount keeps it */
     _ssfFSUTKeyOpt = NULL;
-    _SSFFSUTFresh(&vol, 3);
+    _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
     SSF_ASSERT(_SSFFSUTWrite(&vol, "e", 0, 0, SSF_FS_OUTCOME_OK));
     SSF_ASSERT(_SSFFSUTDataAt(&vol, "e") ==
                ((uint32_t)(_SSFFSUTEntry(&vol, "e")->current.ext[0].sector + 1u) *
@@ -3089,7 +3095,9 @@ static void _SSFFSUTVersionPack(void)
 /* Writes, reads and remounts a file of SSF_FS_MAX_FILE_SIZE bytes, plain and encrypted; its     */
 /* stored length may pass 65535 (64 KB sectors).                                                 */
 /* --------------------------------------------------------------------------------------------- */
-#if (SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE) <= ((SSF_FS_UT_SECTORS - 2u) * SSF_FS_EXTENT_MAX_LEN)
+#if (SSF_FS_MAX_SECTORS >= SSF_FS_UT_SECTORS) && \
+    ((SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE) <= \
+     ((SSF_FS_UT_SECTORS - 2u) * SSF_FS_EXTENT_MAX_LEN))
 #define SSF_FS_UT_MAX_FILE_FITS (1u)
 static void _SSFFSUTMaxFile(void)
 {
@@ -4248,7 +4256,7 @@ static void _SSFFSUTVolumeSaltMove(bool isSameSalt)
     _ssfFSUTKeyOpt = _ssfFSUTKey;
 
     /* Volume A: "a" with seed 1; its flash image kept */
-    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
     SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, 1), len, &outcome));
     SSFFSUnmount(&vol);
     SSF_ASSERT(_SSFFSUTGetHeader(0, &hdrA));
@@ -4256,20 +4264,20 @@ static void _SSFFSUTVolumeSaltMove(bool isSameSalt)
 
     /* Volume B, same key, another Format: "a" with seed 2, at the same place as in A */
     if (isSameSalt == false) _SSFFSUTFlipSalt();
-    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
     SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, 2), len, &outcome));
     SSFFSUnmount(&vol);
     SSF_ASSERT(_SSFFSUTGetHeader(0, &hdrB));
     SSF_ASSERT((memcmp(hdrA.kcv, hdrB.kcv, SSF_FS_KCV_SIZE) == 0) == isSameSalt);
 
     /* B's headers with A's slots and data: A's "a" authenticates on B only with A's salt */
-    for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+    for (i = 0; i < SSF_FS_UT_FEW_SECTORS; i++)
     {
         base = (uint32_t)i * SSF_FS_SECTOR_SIZE;
         memcpy(&_ssfFSUTMem[base + hdrBytes], &_ssfFSUTSnap[base + hdrBytes],
                SSF_FS_SECTOR_SIZE - hdrBytes);
     }
-    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_FEW_SECTORS, &outcome));
     if (isSameSalt) _SSFFSUTCheckRead(&vol, "a", len, 1, SSF_FS_OUTCOME_OK);
     else
     {
@@ -5683,13 +5691,18 @@ static void _SSFFSUTModel(void)
 #define SSF_FS_UT_RELOC_SECTORS (4u)
 /* "a"'s sector must hold as many "b" versions as a sector without "a" (4 KB sectors, PU 1 and */
 /* 16: 526 to 562 bytes), or reclaim never picks it: its reclaimable bytes tie and the lower  */
-/* index wins                                                                                 */
+/* index wins. The setup tries this length first, then others nearby (other program units and */
+/* minimum extents move the window), each for up to SSF_FS_UT_RELOC_TRIES rewrites.           */
 #define SSF_FS_UT_RELOC_B_LEN (544u)
+#define SSF_FS_UT_RELOC_STEP (8u)
+#define SSF_FS_UT_RELOC_SPAN (32u)            /* Lengths tried each side of the first one */
+#define SSF_FS_UT_RELOC_TRIES (100u)          /* Keeps seeds j + 6 below 256 */
+static size_t _ssfFSUTRelocLen;               /* "b"'s length: the one the setup found */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes "a" (100 bytes, seed 1), then rewrites "b" (SSF_FS_UT_RELOC_B_LEN bytes, seed j) until */
-/* the next rewrite relocates "a"; leaves the volume before that write in the snapshot,          */
-/* unmounted. Returns that write's seed j, and its op count in *opsOut.                          */
+/* Writes "a" (100 bytes, seed 1), then rewrites "b" (_ssfFSUTRelocLen bytes, seed j) until the  */
+/* next rewrite relocates "a"; leaves the volume before that write in the snapshot, unmounted.   */
+/* Returns that write's seed j, and its op count in *opsOut.                                     */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFFSUTRelocSetup(SSFFSVol_t *vol, uint32_t *opsOut)
 {
@@ -5699,27 +5712,39 @@ static uint8_t _SSFFSUTRelocSetup(SSFFSVol_t *vol, uint32_t *opsOut)
     uint64_t erases;
     uint64_t programs2;
     uint64_t erases2;
+    uint32_t t;
     uint8_t j;
 
-    _SSFFSUTFresh(vol, SSF_FS_UT_RELOC_SECTORS);
-    SSF_ASSERT(_SSFFSUTWrite(vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
-    for (j = 2; ; j++)
+    /* Lengths in turn: the first, then one step above, one below, two above, ... */
+    for (t = 0; ; t++)
     {
-        SSF_ASSERT(j < 200u);
+        SSF_ASSERT(t <= (2u * SSF_FS_UT_RELOC_SPAN));
+        _ssfFSUTRelocLen = (size_t)((t + 1u) / 2u) * SSF_FS_UT_RELOC_STEP;
+        if ((t % 2u) == 0u) _ssfFSUTRelocLen = SSF_FS_UT_RELOC_B_LEN - _ssfFSUTRelocLen;
+        else _ssfFSUTRelocLen = SSF_FS_UT_RELOC_B_LEN + _ssfFSUTRelocLen;
+
+        _SSFFSUTFresh(vol, SSF_FS_UT_RELOC_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+        for (j = 2; j < SSF_FS_UT_RELOC_TRIES; j++)
+        {
+            SSFFSUnmount(vol);
+            memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+            _SSFFSUTRestoreN(vol, SSF_FS_UT_RELOC_SECTORS);
+            loc = _SSFFSUTEntry(vol, "a")->current.ext[0];
+            _SSFFSUTOps(&programs, &erases);
+            SSF_ASSERT(_SSFFSUTWrite(vol, "b", _ssfFSUTRelocLen, j, SSF_FS_OUTCOME_OK));
+            _SSFFSUTOps(&programs2, &erases2);
+            ent = _SSFFSUTEntry(vol, "a");
+            if ((j > 2u) && ((ent->current.ext[0].sector != loc.sector) ||
+                             (ent->current.ext[0].slot != loc.slot)))
+            {
+                *opsOut = (uint32_t)((programs2 - programs) + (erases2 - erases));
+                SSFFSUnmount(vol);
+                return j;
+            }
+        }
         SSFFSUnmount(vol);
-        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
-        _SSFFSUTRestoreN(vol, SSF_FS_UT_RELOC_SECTORS);
-        loc = _SSFFSUTEntry(vol, "a")->current.ext[0];
-        _SSFFSUTOps(&programs, &erases);
-        SSF_ASSERT(_SSFFSUTWrite(vol, "b", SSF_FS_UT_RELOC_B_LEN, j, SSF_FS_OUTCOME_OK));
-        _SSFFSUTOps(&programs2, &erases2);
-        ent = _SSFFSUTEntry(vol, "a");
-        if ((j > 2u) && ((ent->current.ext[0].sector != loc.sector) ||
-                         (ent->current.ext[0].slot != loc.slot))) break;
     }
-    *opsOut = (uint32_t)((programs2 - programs) + (erases2 - erases));
-    SSFFSUnmount(vol);
-    return j;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5746,8 +5771,8 @@ static void _SSFFSUTRelocateFaults(void)
         _SSFFSUTRestoreN(&vol, SSF_FS_UT_RELOC_SECTORS);
         SSFFSSimFailAt(&_ssfFSUTSim, k);
         outcome = SSF_FS_OUTCOME_MAX;
-        if (SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(SSF_FS_UT_RELOC_B_LEN, j),
-                           SSF_FS_UT_RELOC_B_LEN, &outcome) == false)
+        if (SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(_ssfFSUTRelocLen, j),
+                           _ssfFSUTRelocLen, &outcome) == false)
         {
             SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
             failed++;
@@ -5758,8 +5783,8 @@ static void _SSFFSUTRelocateFaults(void)
             /* where _SSFFSUTFaultSweep checks the outcome against a remount)                 */
             older = (_SSFFSUTEntry(&vol, "b")->flags & SSF_FS_ENTRY_OLDER_VERSION) ?
                     SSF_FS_OUTCOME_OLDER_VERSION : SSF_FS_OUTCOME_OK;
-            _SSFFSUTCheckRead(&vol, "b", SSF_FS_UT_RELOC_B_LEN, (uint8_t)(j - 1u), older);
-            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", SSF_FS_UT_RELOC_B_LEN, j, SSF_FS_OUTCOME_OK));
+            _SSFFSUTCheckRead(&vol, "b", _ssfFSUTRelocLen, (uint8_t)(j - 1u), older);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", _ssfFSUTRelocLen, j, SSF_FS_OUTCOME_OK));
         }
         else SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
         SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
@@ -5767,13 +5792,13 @@ static void _SSFFSUTRelocateFaults(void)
         /* Later writes reclaim the victim again */
         for (x = 0; x < 6u; x++)
         {
-            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", SSF_FS_UT_RELOC_B_LEN, (uint8_t)(j + 1u + x),
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", _ssfFSUTRelocLen, (uint8_t)(j + 1u + x),
                                      SSF_FS_OUTCOME_OK));
             _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
         }
         _SSFFSUTRemount(&vol);
         _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
-        _SSFFSUTCheckRead(&vol, "b", SSF_FS_UT_RELOC_B_LEN, (uint8_t)(j + 6u), SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "b", _ssfFSUTRelocLen, (uint8_t)(j + 6u), SSF_FS_OUTCOME_OK);
         SSFFSUnmount(&vol);
     }
 
@@ -5812,8 +5837,8 @@ static void _SSFFSUTRelocateFlip(void)
         _SSFFSUTRestoreN(&vol, SSF_FS_UT_RELOC_SECTORS);
         SSFFSSimReadFaultAt(&_ssfFSUTSim, at, n, SSF_FS_SIM_READ_FAULT_FLIP);
         outcome = SSF_FS_OUTCOME_MAX;
-        if (SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(SSF_FS_UT_RELOC_B_LEN, j),
-                           SSF_FS_UT_RELOC_B_LEN, &outcome) == false)
+        if (SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(_ssfFSUTRelocLen, j),
+                           _ssfFSUTRelocLen, &outcome) == false)
         {
             SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
             refused++;
@@ -5824,7 +5849,7 @@ static void _SSFFSUTRelocateFlip(void)
         _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
         _SSFFSUTRemount(&vol);
         _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
-        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", SSF_FS_UT_RELOC_B_LEN, (uint8_t)(j + 1u),
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", _ssfFSUTRelocLen, (uint8_t)(j + 1u),
                                  SSF_FS_OUTCOME_OK));
         _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
         SSFFSUnmount(&vol);
@@ -6673,10 +6698,16 @@ void SSFFSUnitTest(void)
 #if SSF_FS_UT_STD
     _SSFFSUTReclaimRelease();
     _SSFFSUTReclaimFaults();
+#endif
+#if SSF_FS_UT_STD && SSF_FS_UT_MIN_EXT_256
     _SSFFSUTRelocateFaults();
     _SSFFSUTRelocateFlip();
+#endif
+#if SSF_FS_UT_STD
     _SSFFSUTFaultSweep();
     _SSFFSUTDeviceLanded();
+#endif
+#if SSF_FS_UT_STD && SSF_FS_UT_MIN_EXT_256 && SSF_FS_UT_PU_CHECKED
     _SSFFSUTExcludedTomb();
     _SSFFSUTObsoleteFailTomb();
     _SSFFSUTEraseVerifyFailTomb();

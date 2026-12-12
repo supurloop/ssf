@@ -1,0 +1,87 @@
+Plan: fix the open crypto-audit USE findings in ssffsr and ssffs (wip/crypto_audit.txt Part 1,
+recheck 2026-12-12 at 1792912). Neither format has shipped: on-flash changes need no migration,
+format version stays 1.
+
+Status: APPROVED 2026-12-12. D1 (a) MAC the header; D2 (a) snap cursors at Mount, Service
+keeps asserting; D3 (a) keep the caller seed; D4 (b) per-volume random id in ssffs.
+
+Open findings this plan covers
+  USE-02  High    crafted flash (header cursor inside a record) makes Service(Tell()) assert.
+  USE-03  High    records slid within a sector, sectorStart adjusted: tags verify, data garbage.
+  USE-04  Medium  fake service records hide data records from readers (no tag check on read).
+  USE-05  Low     nonce uniqueness after rollback rests on a fresh caller seed (documented).
+  USE-06  Low     sector headers CRC-only: cursors, window, streamStart, sequence forgeable.
+  USE-07  Info    no tests for USE-02/03/04.
+  USE-08  Info    ssffs: unsalted HKDF, AD = name only; volumes under one key interchangeable.
+  USE-09  Info    ssffsr passes uninitialized AES-CTR / AES-CMAC contexts to Begin.
+  Reproducer: scratchpad userecheck/use.c (modes 2, 3, 4); becomes the RED tests.
+
+Steps (each TDD: failing test first, then the fix, then spot checks: ssffsr-p1 and the PU 16 /
+4 KB / 1024 scratch build; ssffs p1 and its PU 16 build for S6)
+  S1  USE-09: zero every ssffsr CTR / CMAC context before Begin (ssffsr.c :429, :516,
+      :984-985, :2137). No decision.
+  S2  USE-04: ReadRecord checks a service record's tag on an encrypted volume before skipping
+      it; a bad one is AUTH_FAIL (reader moves past it, as for a data record). Mount's head
+      scan already checks them. No decision.
+  S3  USE-03 / USE-06 (and USE-02 on encrypted volumes): per D1.
+  S4  USE-02 on any volume: per D2.
+  S5  USE-05: per D3.
+  S6  USE-08 (ssffs): per D4.
+  S7  Docs: ssffsr.md Encryption (Construction, Not protected), Service contract if D2
+      changes it; ssffs.md per D4. crypto_audit.txt Done lines.
+
+D1  How to stop forged sector headers (USE-03, USE-06; USE-02 on encrypted volumes)
+  (a) MAC the header. A 16-byte AES-CMAC tag under the MAC key over the header bytes, stored
+      after the CRC (HEADER_SIZE 104 -> 120; RECORD_AREA stays 128 at PU 16, +16 B at PU 1).
+      Mount picks the head only among headers whose key check value matches under their own
+      salt and whose tag verifies; every later header read on an encrypted volume verifies the
+      tag, and one that fails counts as no header (as decay). Then sectorStart, streamStart,
+      cursors, sequence, skip flag and nonce are all authentic: sliding records needs a new
+      sectorStart (USE-03), a crafted cursor cannot be written (USE-02), the window cannot be
+      reshaped (USE-06).
+      + closes all three at the root; record tags then bind authentic positions.
+      - every header read path goes through the key (a vol-aware reader); one CMAC per header
+        read (16 B header blocks, cheap); Format derives the MAC key too; bigger change.
+      - still not protected: erasing or rolling back whole sectors, the encrypted flag (a
+        keyless Mount of an encrypted volume still fails KEY, as documented).
+  (b) Bind the physical position into each record's tag (USE-03 only) and validate cursors at
+      Mount (D2). Headers stay CRC-only.
+      + small change, no header layout change.
+      - USE-06 stays: window, streamStart and cursors forgeable (records made LOST or marked
+        serviced without any AUTH_FAIL).
+  Recommended: (a).
+
+D2  Service on an offset that is not a record boundary (USE-02 on any volume; unencrypted
+    volumes have no MAC, so crafted or decayed flash can still steer a cursor)
+  (a) Mount moves each header cursor down to the record boundary at or before it (walks the
+      sector it falls in, as IsBoundary does); Service keeps asserting on a non-boundary, which
+      can then only be an app error.
+      + keeps the contract strict; the fix is where the bad value enters.
+      - a reader that later walks decayed headers could still report a Tell that IsBoundary,
+        reading again, does not confirm (unlikely; still an assert from flash content).
+  (b) Service returns false with CORRUPT instead of asserting when the check fails.
+      + no flash content can ever assert in Service.
+      - an app passing a wrong offset is no longer caught loudly; contract change.
+  (c) Both.
+  Recommended: (a).
+
+D3  Rollback nonce uniqueness with a reused seed (USE-05)
+  (a) Keep: the caller's fresh seed is required and documented.
+      + no port dependency in a storage module.
+      - an app that reuses its seed repeats the keystream after a rollback.
+  (b) Mount also mixes SSFPortGetEntropy() output into the seed.
+      + a reused app seed no longer repeats nonces where the port has entropy.
+      - Mount then depends on the port hook; a port without entropy must still work (fall back
+        to the seed alone), so the guarantee varies by port.
+  Recommended: (a).
+
+D4  ssffs volumes sharing one key (USE-08)
+  (a) Document it in ssffs.md (Not protected): files and KCV are interchangeable between
+      volumes under one key; use a distinct key per volume.
+      + no format change.
+      - the property stays.
+  (b) Per-volume random id written at Format, added as a second SIV associated-data component
+      (and HKDF salt).
+      + closes it.
+      - format and API change (Format takes random bytes); more work for an Info finding.
+  Recommended: (a).

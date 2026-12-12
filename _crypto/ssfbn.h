@@ -79,8 +79,7 @@ typedef uint64_t SSFBNDLimb_t;
 #define SSF_BN_MAX_MOD_LIMBS       (((SSF_BN_MAX_LIMBS) + 1u) / 2u)
 #endif
 
-/* Largest modulus SSFBNModInvSmall / SSFBNModMulSmall accept: P-384 size, or the largest     */
-/* modulus the build allows (BN-05: a P-256-only build sizes these frames 8 limbs, not 12)      */
+/* Largest modulus SSFBNModInvSmall / SSFBNModMulSmall accept: P-384 size, or the build's max */
 #if ((SSF_BN_MAX_MOD_LIMBS) >= 12u)
 #define SSF_BN_SMALL_MAX_LIMBS     (12u)
 #else
@@ -425,8 +424,7 @@ uint32_t _SSFBNModInvCTStepsTest(uint32_t bits);
 /* Test-only: r = a^-1 mod m by extended Euclid (any m), the oracle for the safegcd tests */
 bool _SSFBNModInvEuclidTest(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m);
 
-/* Test-only: one SSFBNModInvCT d, e update from d = kd * m + cd, e = ke * m + ce and matrix */
-/* uvqr = { u, v, q, r }; returns 1 if the result leaves (-2m, m), else 0                    */
+/* Test-only: one ModInvCT d, e update (d = kd * m + cd, ...); 1 if it leaves (-2m, m), else 0 */
 uint32_t _SSFBNModInvCTUpdateDETest(const SSFBN_t *m, int32_t kd, int32_t cd, int32_t ke,
                                     int32_t ce, const int32_t uvqr[4]);
 #endif /* SSF_CONFIG_BN_UNIT_TEST */

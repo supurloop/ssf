@@ -41,10 +41,9 @@
 #error "SSF_BN_MAX_LIMBS must fit in int16_t to keep uint16_t sums safe in Mul/Square"
 #endif
 
-/* SSF_BN_KARATSUBA_THRESHOLD, SSF_BN_MODEXP_WIN_K and SSF_BN_CONFIG_ASM come from ssfbn_opt.h */
-/* or ssfcrypt_opt.h                                                                            */
+/* SSF_BN_KARATSUBA_THRESHOLD, SSF_BN_MODEXP_WIN_K, SSF_BN_CONFIG_ASM: ssfbn_opt.h/ssfcrypt_opt.h */
 
-/* Karatsuba step 7 stays inside the 2n-limb result only for n >= 4 */
+/* Karatsuba's middle-term add stays inside the 2n-limb result only for n >= 4 */
 #if (SSF_BN_KARATSUBA_THRESHOLD < 4)
 #error "SSF_BN_KARATSUBA_THRESHOLD must be >= 4 (Karatsuba step 7 overruns r for n < 4)"
 #endif
@@ -356,8 +355,7 @@ bool SSFBNFromBytes(SSFBN_t *aOut, const uint8_t *data, size_t dataLen, uint16_t
     l = aOut->limbs;
     lEnd = &aOut->limbs[numLimbs];
 
-    /* data[dataLen - 1] is the least significant byte: whole limbs are taken four bytes at a */
-    /* time from the end of data, most significant byte of each first                        */
+    /* Whole limbs come four bytes at a time from the end of data (data[dataLen - 1] is the LSB) */
     for (i = dataLen; i >= sizeof(SSFBNLimb_t); i -= sizeof(SSFBNLimb_t))
     {
         *l++ = ((SSFBNLimb_t)data[i - 4u] << 24) | ((SSFBNLimb_t)data[i - 3u] << 16) |
@@ -422,10 +420,10 @@ bool SSFBNToBytes(const SSFBN_t *a, uint8_t *bytesOut, size_t bytesSize)
                 actualBytes = 1u;
             }
 
-            /* Is the caller's buffer large enough to hold the significant bytes? */
+            /* Is the caller's buffer too small for the significant bytes? */
             if (bytesSize < actualBytes)
             {
-                /* No, report failure so the caller can grow the buffer. */
+                /* Yes, report failure so the caller can grow the buffer. */
                 return false;
             }
         }
@@ -441,22 +439,22 @@ bool SSFBNToBytes(const SSFBN_t *a, uint8_t *bytesOut, size_t bytesSize)
         size_t limbOffset = i * sizeof(SSFBNLimb_t);
         uint16_t b;
 
-        /* Does this limb's byte range reach into out[]? */
+        /* Does this limb start past the end of out? */
         if (limbOffset >= bytesSize)
         {
-            /* No, further limbs are entirely past the buffer -- stop. */
+            /* Yes, so do all further limbs -- stop. */
             break;
         }
 
         for (b = 0; b < sizeof(SSFBNLimb_t); b++)
         {
-            /* Does byte b of this limb fall inside the output buffer? */
+            /* Does byte b of this limb fall past the end of out? */
             if ((limbOffset + b) >= bytesSize)
             {
-                /* No, the remaining high bytes of this limb don't fit -- stop this limb. */
+                /* Yes, the remaining high bytes of this limb don't fit -- stop this limb. */
                 break;
             }
-            /* Yes, write the byte into its big-endian slot. */
+            /* No, write the byte into its big-endian slot. */
             bytesOut[((bytesSize - 1u) - limbOffset) - b] = (uint8_t)(limb & 0xFFu);
             limb >>= 8;
         }
@@ -482,10 +480,10 @@ bool SSFBNFromBytesLE(SSFBN_t *aOut, const uint8_t *data, size_t dataLen, uint16
 
     maxBytes = (size_t)numLimbs * sizeof(SSFBNLimb_t);
 
-    /* Does the input fit in numLimbs worth of bytes? */
+    /* Is the input longer than numLimbs limbs? */
     if (dataLen > maxBytes)
     {
-        /* No, the high bytes would be truncated -- reject. */
+        /* Yes, the high bytes would be truncated -- reject. */
         return false;
     }
 
@@ -547,10 +545,10 @@ bool SSFBNToBytesLE(const SSFBN_t *a, uint8_t *bytesOut, size_t bytesSize)
             actualBytes = 1u;
         }
 
-        /* Is the caller's buffer large enough for the significant bytes? */
+        /* Is the caller's buffer too small for the significant bytes? */
         if (bytesSize < actualBytes)
         {
-            /* No, report failure. */
+            /* Yes, report failure. */
             return false;
         }
     }
@@ -626,8 +624,7 @@ int8_t SSFBNCmp(const SSFBN_t *a, const SSFBN_t *b)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns 0 if a equals val, -1 if a < val, +1 if a > val. Reads every limb, but branches on   */
-/* whether a has high limbs and on limb 0 against val: not constant time.                        */
+/* Returns 0 if a equals val, -1 if a < val, +1 if a > val; not constant time.                   */
 /* --------------------------------------------------------------------------------------------- */
 int8_t SSFBNCmpUint32(const SSFBN_t *a, uint32_t val)
 {
@@ -668,8 +665,10 @@ uint32_t SSFBNBitLen(const SSFBN_t *a)
 
     for (i = (int16_t)(a->len - 1u); i >= 0; i--)
     {
+        /* Is this the top non-zero limb? */
         if (a->limbs[i] != 0u)
         {
+            /* Yes, its bit count plus the limbs below it is the bit length */
             SSFBNLimb_t limb = a->limbs[i];
             uint32_t bits = (uint32_t)i * SSF_BN_LIMB_BITS;
 
@@ -831,9 +830,10 @@ void SSFBNShiftLeft(SSFBN_t *aInOut, uint32_t nBits)
     limbShift = (uint16_t)(nBits / SSF_BN_LIMB_BITS);
     bitShift = nBits % SSF_BN_LIMB_BITS;
 
-    /* Limb-shift pass: move a[i - limbShift] to a[i], top-down to avoid overwriting sources. */
+    /* Does the shift move whole limbs? */
     if (limbShift > 0u)
     {
+        /* Yes, move a[i - limbShift] to a[i], top-down so no source is overwritten first */
         for (i = (int16_t)(n - 1u); i >= (int16_t)limbShift; i--)
         {
             aInOut->limbs[i] = aInOut->limbs[i - limbShift];
@@ -845,9 +845,10 @@ void SSFBNShiftLeft(SSFBN_t *aInOut, uint32_t nBits)
         }
     }
 
-    /* bitShift == 0 skipped to avoid `limb >> 32` UB on 32-bit limbs. */
+    /* Is there a shift within limbs? (0 is skipped: limb >> 32 is undefined) */
     if (bitShift != 0u)
     {
+        /* Yes, shift each limb carrying its high bits up */
         SSFBNLimb_t carry = 0u;
         for (i = (int16_t)limbShift; i < (int16_t)n; i++)
         {
@@ -891,9 +892,10 @@ void SSFBNShiftRight(SSFBN_t *aInOut, uint32_t nBits)
     limbShift = (uint16_t)(nBits / SSF_BN_LIMB_BITS);
     bitShift = nBits % SSF_BN_LIMB_BITS;
 
-    /* Limb-shift pass: move a[i + limbShift] to a[i], bottom-up to avoid overwriting sources. */
+    /* Does the shift move whole limbs? */
     if (limbShift > 0u)
     {
+        /* Yes, move a[i + limbShift] to a[i], bottom-up so no source is overwritten first */
         for (i = 0; (i + limbShift) < n; i++)
         {
             aInOut->limbs[i] = aInOut->limbs[i + limbShift];
@@ -905,9 +907,10 @@ void SSFBNShiftRight(SSFBN_t *aInOut, uint32_t nBits)
         }
     }
 
-    /* Bit-shift pass (0 < bitShift < 32). */
+    /* Is there a shift within limbs? (0 < bitShift < 32) */
     if (bitShift != 0u)
     {
+        /* Yes, shift each limb carrying its low bits down */
         SSFBNLimb_t carry = 0u;
         uint16_t top = (uint16_t)(n - limbShift);
         for (i = top; i > 0u; i--)
@@ -938,8 +941,7 @@ void SSFBNShiftRightCT(SSFBN_t *aInOut, uint32_t nBits)
     n = aInOut->len;
     width = (uint32_t)n * SSF_BN_LIMB_BITS;
 
-    /* One pass per bit b of nBits: shift by 2^b, keep the result only when bit b is set. */
-    /* The pass count and every index depend only on the public length.                    */
+    /* One pass per bit b of nBits: shift by 2^b, kept only if bit b is set; indices are public */
     for (b = 0u, sh = 1u; sh < width; b++, sh <<= 1)
     {
         uint32_t m = 0u - ((nBits >> b) & 1u);
@@ -1067,11 +1069,7 @@ SSFBNLimb_t SSFBNSubUint32(SSFBN_t *rOut, const SSFBN_t *a, uint32_t b)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* One row-kernel limb: r = low(a * b + x + c), c = high(...); exact since the sum <= 2^64 - 1.  */
-/* ARM UMAAL (ARMv7E-M, v8-M Mainline with DSP, AArch32 A/R v6+) does it in one instruction     */
-/* with fixed timing. Cores with no widening multiply (ARMv6-M, v8-M Baseline) build it from the */
-/* 16-bit halves of a and b in 32-bit arithmetic. Every other target, and SSF_BN_CONFIG_ASM 0   */
-/* on a UMAAL target, uses the 64-bit C expression in the caller's prod.                         */
+/* Row-kernel limb r = low(a * b + x + c), c = high: ARM UMAAL, 16-bit halves, or 64-bit C.      */
 /* --------------------------------------------------------------------------------------------- */
 #if (SSF_BN_CONFIG_ASM == 1) && defined(__GNUC__) && defined(__ARM_ARCH) && \
     !defined(__aarch64__) && \
@@ -1125,10 +1123,7 @@ static SSFBNLimb_t _SSFBNMulAddRow(SSFBNLimb_t *rOut, const SSFBNLimb_t *x, cons
     const SSFBNLimb_t aHi = a >> 16;
 #endif
 
-    /* No argument checks by design: innermost hot loop, callers pass checked limb arrays. */
-    /* A check here runs once per limb product: measure before adding one. */
-    /* a * b + x + carry <= 2^64 - 1, so it is exact. */
-    /* Each x[j] is read before r[j] is written, so r == x - 1 shifts the result down safely. */
+    /* Hot loop without DBC; each x[j] is read before r[j] is written, so r may be x or x - 1 */
 
     /* Is n odd? */
     if ((n & 1u) != 0u)
@@ -1253,8 +1248,7 @@ static void _SSFBNSchoolbookMulRaw(SSFBNLimb_t *rOut, const SSFBNLimb_t *a, uint
 static void _SSFBNKaratsubaMul(SSFBNLimb_t *rOut, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
                                uint16_t n)
 {
-    /* half+1-limb sum buffers and n+2-limb mid product, sized for the largest allowed n: */
-    /* 2n <= SSF_BN_MAX_LIMBS, so half <= SSF_BN_MAX_LIMBS / 4                            */
+    /* Sum buffers (half + 1 limbs) and mid product (n + 2 limbs), sized for 2n <= MAX_LIMBS */
     SSFBNLimb_t sumA[(SSF_BN_MAX_LIMBS / 4u) + 1u];
     SSFBNLimb_t sumB[(SSF_BN_MAX_LIMBS / 4u) + 1u];
     SSFBNLimb_t mid[(SSF_BN_MAX_LIMBS / 2u) + 2u];
@@ -1334,8 +1328,7 @@ static void _SSFBNMulCore(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b)
     uint16_t rLen;
     uint16_t i;
 
-    /* No argument checks by design: SSFBNMul and _SSFBNModMulNISTFast check before calling. */
-    /* Removing them made P-256 / P-384 0.4 to 0.65% faster (measured). */
+    /* Without DBC: SSFBNMul and _SSFBNModMulNISTFast check first; hot for P-256 / P-384 */
     rLen = (uint16_t)(a->len + b->len);
 
     /* Is this a same-size, even-length multiply at or above the Karatsuba threshold? */
@@ -1457,11 +1450,7 @@ static void _SSFBNSquareDoubleAddDiag(SSFBNLimb_t *t, const SSFBNLimb_t *a, uint
         const SSFBNLimb_t aHi = ai >> 16;
 #endif
 
-        /* Two limbs per step: shift them left one bit, add a[i]^2 and the running carry. */
-        /* Low limb: low(a[i]^2 + shifted + carry), exact as in the row kernel; carry takes */
-        /* the high word. High limb: the same step with a zero multiplicand adds that word  */
-        /* to the shifted high limb and leaves the carry out (0 or 1). Written as a 64-bit   */
-        /* sum of the two, clang for ARMv6-M tests the carry with a compare and a branch.    */
+        /* Two limbs per step: (t << 1) + a[i]^2 + carry; the zero-multiplicand MAC adds carry */
         lo = t[2u * i];
         hi = t[(2u * i) + 1u];
         _SSF_BN_MAC(t[2u * i], (SSFBNLimb_t)((lo << 1) | shiftCarry), ai, ai, carry);
@@ -1496,8 +1485,7 @@ void SSFBNSquare(SSFBN_t *rOut, const SSFBN_t *a)
     memset(rOut->limbs, 0, (size_t)rLen * sizeof(SSFBNLimb_t));
     rOut->len = rLen;
 
-    /* Step 1: strict upper triangle a[i]*a[j] (i<j); one row-kernel call per row, as in      */
-    /* SSFBNMontSquare. r[2n-1] stays 0 so step 2 fits. No zero-limb skip.                     */
+    /* Step 1: upper triangle a[i]*a[j] (i < j), one row per call; r[2n-1] stays 0 for step 2 */
     for (i = 0u; (i + 1u) < n; i++)
     {
         rOut->limbs[i + n] += _SSFBNMulAddRow(&rOut->limbs[(2u * i) + 1u],
@@ -1591,9 +1579,7 @@ void SSFBNModSub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* q = a / b (when qOutOpt) and rem = a mod b, at outLen limbs, constant time: one restoring    */
-/* step per bit of a's width, the partial remainder below 2b in b's width plus a carry bit. The  */
-/* step count and every index come from the widths; no bit length is measured.                   */
+/* q = a / b (when qOutOpt) and rem = a mod b at outLen limbs; constant-time restoring division  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFBNDivModCT(SSFBN_t *qOutOpt, SSFBN_t *remOut, const SSFBN_t *a, const SSFBN_t *b,
                            uint16_t outLen)
@@ -1609,6 +1595,7 @@ static void _SSFBNDivModCT(SSFBN_t *qOutOpt, SSFBN_t *remOut, const SSFBN_t *a, 
 
     SSFBNSetZero(&r, n);
     t.len = n;
+    /* Is a quotient wanted? */
     if (qOutOpt != NULL) SSFBNSetZero(qOutOpt, outLen);
 
     for (bit = (uint32_t)a->len * SSF_BN_LIMB_BITS; bit > 0u; )
@@ -1627,8 +1614,10 @@ static void _SSFBNDivModCT(SSFBN_t *qOutOpt, SSFBN_t *remOut, const SSFBN_t *a, 
         mask = 0u - (carry | (_SSFBNRawSub(t.limbs, r.limbs, b->limbs, n) ^ 1u));
         SSF_CT_VALUE_BARRIER(mask);
         for (j = 0u; j < n; j++) r.limbs[j] = (t.limbs[j] & mask) | (r.limbs[j] & ~mask);
+        /* Is a quotient wanted? */
         if (qOutOpt != NULL)
         {
+            /* Yes, this quotient bit is set where b was taken off */
             qOutOpt->limbs[bit / SSF_BN_LIMB_BITS] |= (mask & 1u) << (bit % SSF_BN_LIMB_BITS);
         }
     }
@@ -1827,9 +1816,7 @@ static void _SSFBNModMulCTMont(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
     SSF_REQUIRE((m->limbs[0] & 1u) != 0u);
 
-    /* The context's modulus is m itself, read where it lies; only R^2 is the context's own. */
-    /* r may still be m: r is written once, by the last SSFBNMontMul's final subtract, which */
-    /* reads each limb of m before it writes that limb of r. r may not overlap m otherwise.  */
+    /* ctx.mod is m in place; r may be m: the last MontMul reads each m limb before writing r */
     ctx.mod.limbs = m->limbs;
     ctx.mod.len = m->len;
     ctx.mod.cap = m->cap;
@@ -1871,7 +1858,6 @@ void SSFBNModMulCT(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const SSFB
     SSF_REQUIRE(b->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
     SSF_REQUIRE(SSFBNIsZero(m) == false);
-    /* Odd m goes through Montgomery (no 2N-limb product); even m forms the full product (BN-04) */
     SSF_REQUIRE(((m->limbs[0] & 1u) != 0u) ? (m->len <= SSF_BN_MAX_MOD_LIMBS) :
                 ((2u * (uint32_t)m->len) <= (uint32_t)SSF_BN_MAX_LIMBS));
     SSF_REQUIRE(m->len <= rOut->cap);
@@ -1916,7 +1902,7 @@ void SSFBNModMulCTOdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const S
     SSF_REQUIRE(b->len == m->len);
     SSF_REQUIRE(m->len >= 1u);
     SSF_REQUIRE((m->limbs[0] & 1u) != 0u);
-    SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS); /* Montgomery: no 2N-limb product (BN-04) */
+    SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
     SSF_REQUIRE(m->len <= rOut->cap);
 
     _SSF_BN_COUNT(_ssfbnFullWidthCalls);
@@ -1993,8 +1979,7 @@ static void _SSFBNShiftLeftCT(SSFBN_t *aInOut, uint32_t nBits)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = gcd(a, b), constant time but for whether a or b is zero: the common twos are taken out,  */
-/* then a binary gcd runs a fixed 2 * 32 * len steps (each takes a bit off u + v at least).      */
+/* r = gcd(a, b) by a fixed-step binary gcd; constant time but for whether a or b is zero.       */
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNGcd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b)
 {
@@ -2016,7 +2001,9 @@ void SSFBNGcd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b)
     SSF_REQUIRE(a->len >= 1u);
     SSF_REQUIRE(a->len <= rOut->cap);
 
+    /* Is a zero? */
     if (SSFBNIsZero(a)) { SSFBNCopy(rOut, b); return; }
+    /* Is b zero? */
     if (SSFBNIsZero(b)) { SSFBNCopy(rOut, a); return; }
 
     SSFBNCopy(&u, a);
@@ -2107,6 +2094,7 @@ static void _SSFBNDivModVar(SSFBN_t *qOut, SSFBN_t *remOut, const SSFBN_t *a, co
     bBits = SSFBNBitLen(b);
 
     shift = (int32_t)(aBits - bBits);
+    /* Is a already below b in bit length? */
     if (shift < 0) return;
 
     SSFBNSetZero(&shifted, workLen);
@@ -2158,6 +2146,7 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t
 
     len = m->len;
 
+    /* Is a zero (no inverse)? */
     if (SSFBNIsZero(a)) return false;
 
     /* old_r = m, cur_r = a (reduced mod m if needed) */
@@ -2170,6 +2159,7 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t
         /* Yes, reduce it */
         SSFBNMod(&cur_r, &cur_r, m);
     }
+    /* Is a a multiple of m (no inverse)? */
     if (SSFBNIsZero(&cur_r)) return false;
 
     /* old_s = 0, cur_s = 1 */
@@ -2227,8 +2217,7 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t
     /* Did the algorithm converge with gcd == 1? */
     if (SSFBNIsOne(&old_r) == false) return false;
 
-    /* Build the result in tmp_r (free after the loop): r may alias a or m, both still read */
-    /* Is old_s negative and non-zero? */
+    /* Is old_s negative and non-zero? (built in tmp_r, since r may alias a or m) */
     if ((oldSNeg) && (SSFBNIsZero(&old_s) == false))
     {
         /* Yes, normalize to the positive representative by computing m - old_s. */
@@ -2246,6 +2235,7 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t
     {
         SSFBN_DEFINE(check, SSF_BN_MAX_MOD_LIMBS);
         SSFBNModMul(&check, a, &tmp_r, m);
+        /* Is a * x mod m other than 1? */
         if (SSFBNIsOne(&check) == false) return false;
     }
 
@@ -2321,9 +2311,7 @@ bool SSFBNModInvOdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Constant-time modular inverse: Bernstein-Yang safegcd ("Fast constant-time gcd computation    */
-/* and modular inversion", TCHES 2019), with signed 30-bit limbs as described in libsecp256k1's  */
-/* doc/safegcd_implementation.md. Written from the paper and that description.                   */
+/* Constant-time modular inverse: Bernstein-Yang safegcd (TCHES 2019), signed 30-bit limbs.      */
 /* --------------------------------------------------------------------------------------------- */
 #define _SSF_BN_S30_BITS (30u)
 #define _SSF_BN_S30_MASK (0x3FFFFFFFul)
@@ -2332,9 +2320,7 @@ bool SSFBNModInvOdd(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
 #define _SSF_BN_S30_LIMBS(n) ((((32u * (uint32_t)(n)) + 2u) + 29u) / 30u)
 #define _SSF_BN_S30_MAX_LIMBS _SSF_BN_S30_LIMBS(SSF_BN_MAX_MOD_LIMBS)
 
-/* The signed-limb code needs two's complement, arithmetic right shifts of negative values, */
-/* and modular narrowing of uint32_t values above INT32_MAX to int32_t (all implementation-  */
-/* defined; every target compiler does all three)                                            */
+/* Signed limbs need two's complement, arithmetic >> of negatives, modular uint32_t narrowing */
 typedef char _SSFBNS30ArithShiftCheck_t[((((int32_t)-2) >> 1) == (int32_t)-1) &&
                                         ((((int64_t)-2) >> 1) == (int64_t)-1) &&
                                         (((int32_t)0xFFFFFFFEu) == (int32_t)-2) &&
@@ -2606,14 +2592,14 @@ static bool _SSFBNS30IsPos(const int32_t *x, int32_t k, const int32_t *y, int32_
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFBNS30CheckRange(const int32_t *d, const int32_t *e, const int32_t *m, uint16_t n)
 {
-    /* Is d + 2m > 0, m - d > 0, e + 2m > 0 and m - e > 0? */
+    /* Is d or e outside (-2m, m), i.e. is d + 2m, m - d, e + 2m or m - e not positive? */
     if (!(_SSFBNS30IsPos(d, 1, m, 2, n) && _SSFBNS30IsPos(m, 1, d, -1, n) &&
           _SSFBNS30IsPos(e, 1, m, 2, n) && _SSFBNS30IsPos(m, 1, e, -1, n)))
     {
-        /* No */
+        /* Yes, count a range error */
         _ssfbnModInvCTRangeErrs++;
     }
-    /* Yes */
+    /* No */
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2666,9 +2652,7 @@ uint32_t _SSFBNModInvCTUpdateDETest(const SSFBN_t *m, int32_t kd, int32_t cd, in
 #endif /* SSF_CONFIG_BN_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Divsteps that bring g to zero when f^2 + 4g^2 <= 5 * 2^(2 * bits): Bernstein-Yang Thm 11.2,   */
-/* floor((49d + 80) / 17) for d < 46 and floor((49d + 57) / 17) for d >= 46 (741 at 256 bits).    */
-/* Holds for odd f = m and any g = a below 2^bits, a >= m included.                              */
+/* Divsteps that zero g for odd f = m and any g below 2^bits (Bernstein-Yang Theorem 11.2).      */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFBNS30Steps(uint32_t bits)
 {
@@ -2764,7 +2748,7 @@ static bool _SSFBNModInvCTCore(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m
     _SSFBNS30AddIfNeg(d, ms, n);
 
 #if SSF_CONFIG_BN_UNIT_TEST == 1
-    /* Test-only fault injection: the a * r == 1 check in the callers must catch it */
+    /* Is a fault being simulated? (the callers' a * r == 1 check must catch it) */
     if (_ssfbnModInvCTFaultTest) d[0] ^= 1;
 #endif /* SSF_CONFIG_BN_UNIT_TEST */
 
@@ -2794,8 +2778,7 @@ static bool _SSFBNModInvCTCore(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* If gcd(a, m) == 1 writes r = a^(-1) mod m (odd m > 1, a < 2^(32 * m->len)), returns true;   */
-/* false for even m.                                                                             */
+/* If gcd(a, m) == 1 writes r = a^(-1) mod m (odd m > 1) and returns true; false for even m.     */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so LTO keeps its frame off the RSA private operation's frame (the stack peak) */
 SSF_NOINLINE
@@ -2833,10 +2816,10 @@ bool SSFBNModInvCT(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
     /* Was an inverse found? */
     if (ok)
     {
-        /* Yes, check a * x == 1 (mod m) in constant time (x < m), to catch a fault in the */
-        /* computation; r is written only when it holds (a is still intact if r aliases a) */
+        /* Yes, check a * x == 1 (mod m) in constant time to catch a computation fault */
         SSFBNModMulCTOdd(&t, a, &x, m);
         ok = SSFBNIsOne(&t);
+        /* Does the check hold? (r is written only now, so it may alias a) */
         if (ok) SSFBNCopy(rOut, &x);
     }
     /* No */
@@ -2898,10 +2881,7 @@ static void _SSFBNReduceP256(SSFBN_t *rOut, const SSFBN_t *t)
 
     c = t->limbs;
 
-    /* One pass: word j of the result is the signed sum, over the NIST SP 800-186 terms       */
-    /* (s1 + 2 s2 + ... - d1 - ...), of their words in column j, plus the carry from column   */
-    /* j - 1. w = sum + 2^35 + carry is never negative, so carry = (w >> 32) - 8 needs no      */
-    /* shift of a negative value; |carry| <= 8 throughout                                     */
+    /* Word j: signed sum of the SP 800-186 terms' column j plus carry; the bias keeps w >= 0 */
     rOut->len = 8u;
     /* Column 0 */
     w = ((uint64_t)c[0] + c[8] + c[9] + bias) -
@@ -3004,10 +2984,7 @@ static void _SSFBNReduceP384(SSFBN_t *rOut, const SSFBN_t *t)
 
     c = t->limbs;
 
-    /* One pass: word j of the result is the signed sum, over the NIST SP 800-186 terms       */
-    /* (s1 + 2 s2 + ... - d1 - ...), of their words in column j, plus the carry from column   */
-    /* j - 1. w = sum + 2^35 + carry is never negative, so carry = (w >> 32) - 8 needs no      */
-    /* shift of a negative value; |carry| <= 8 throughout                                     */
+    /* Word j: signed sum of the SP 800-186 terms' column j plus carry; the bias keeps w >= 0 */
     rOut->len = 12u;
     /* Column 0 */
     w = ((uint64_t)c[0] + c[12] + c[21] + c[20] + bias) -
@@ -3166,16 +3143,18 @@ static bool _SSFBNIsNistPrime(const SSFBN_t *m, const SSFBN_t *p)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns &SSFBNNistP256 or &SSFBNNistP384 if m is that prime, else NULL (one compare).   */
+/* Returns &SSFBNNistP256 or &SSFBNNistP384 if m is that prime, else NULL (one compare).         */
 /* --------------------------------------------------------------------------------------------- */
 static const SSFBN_t *_SSFBNNistPrimeOf(const SSFBN_t *m)
 {
     SSF_REQUIRE(m != NULL);
 
 #if SSF_BN_CONFIG_MAX_BITS >= 512
+    /* Is m the P-256 prime? */
     if (_SSFBNIsNistPrime(m, &SSFBNNistP256)) return &SSFBNNistP256;
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 512 */
 #if SSF_BN_CONFIG_MAX_BITS >= 768
+    /* Is m the P-384 prime? */
     if (_SSFBNIsNistPrime(m, &SSFBNNistP384)) return &SSFBNNistP384;
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 768 */
     (void)m;
@@ -3201,8 +3180,7 @@ static void _SSFBNModMulNISTFast(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t 
     SSFBN_DEFINE(prod, 16u);
 #endif
 
-    /* Callers checked pointers, limbs and a->len == b->len == p->len; prod holds 2 * p->len. */
-    /* Only len <= cap is not yet established, so only it is checked. */
+    /* Callers checked all but len <= cap; prod holds 2 * p->len limbs */
     SSF_REQUIRE(a->len <= a->cap);
     SSF_REQUIRE(b->len <= b->cap);
     /* Is this a square (the same object twice: a property of the call site, not a value)? */
@@ -3300,7 +3278,6 @@ void SSFBNModMulNISTPrime(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, con
 
 /* --------------------------------------------------------------------------------------------- */
 /* If a^(-1) mod m exists for prime m and is verified then writes r, returns true, else false.   */
-/* r may alias a or m: the inverse is built in a local and written to r only once verified.      */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so its frame stays off its caller's frame */
 SSF_NOINLINE
@@ -3321,6 +3298,7 @@ bool SSFBNModInv(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
     SSF_REQUIRE(m->len <= rOut->cap);
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
 
+    /* Is a zero (no inverse)? */
     if (SSFBNIsZero(a)) return false;
 
     /* Is m even? (m is public in every caller, so this branch leaks nothing secret.) */
@@ -3390,10 +3368,10 @@ bool SSFBNModInvSmall(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
     /* Was an inverse found? */
     if (ok)
     {
-        /* Yes, check a * x == 1 (mod m) in constant time, to catch a fault in the computation; */
-        /* r is written only when it holds (a is still intact if r aliases a)                 */
+        /* Yes, check a * x == 1 (mod m) in constant time to catch a computation fault */
         SSFBNModMulSmall(&t, a, &x, m);
         ok = SSFBNIsOne(&t);
+        /* Does the check hold? (r is written only now, so it may alias a) */
         if (ok) SSFBNCopy(rOut, &x);
         SSFBNZeroize(&t);
         _SSF_BN_SCRUB_HOOK(t.limbs, (size_t)t.cap * sizeof(SSFBNLimb_t));
@@ -3539,7 +3517,6 @@ void _SSFBNMontInitShiftLimbTest(SSFBNLimb_t *rInOut, const SSFBNLimb_t *m, uint
 
 /* --------------------------------------------------------------------------------------------- */
 /* Initializes Montgomery context for the given odd modulus m.                                   */
-
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m)
 {
@@ -3562,13 +3539,13 @@ void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m)
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
     SSF_REQUIRE((m->limbs[0] & 1u) != 0u);
 
-    /* Is m the context's own modulus buffer, already filled in by the caller? */
+    /* Is m outside the context's own modulus buffer? */
     if (m->limbs != ctx->mod.limbs)
     {
-        /* No, copy it in */
+        /* Yes, copy it in */
         SSFBNCopy(&ctx->mod, m);
     }
-    /* Yes, it is in place */
+    /* No, the caller filled it in place */
     ctx->mod.len = m->len;
     ctx->len = m->len;
 
@@ -3713,8 +3690,7 @@ static void _SSFBNMontFinish(SSFBN_t *rOut, const SSFBNLimb_t *t, const SSFBNMon
     rl = rOut->limbs;
     borrow = _SSFBNRawSub(rl, t, ctx->mod.limbs, (uint16_t)n);
 
-    /* If it borrowed and t had no top word then t < m: put t back. Constant time: every limb */
-    /* is read and rewritten, and the mask (not a branch) picks t's limb or the difference's. */
+    /* Borrowed with no top word means t < m: put t back, chosen per limb by a mask, not a branch */
     mask = (SSFBNLimb_t)(0u - (SSFCryptCTNonZero(borrow) & SSFCryptCTIsZero(t[n])));
     SSF_CT_VALUE_BARRIER(mask);
     for (i = 0u; i < n; i++)
@@ -3822,14 +3798,12 @@ void SSFBNMontSquare(SSFBN_t *rOut, const SSFBN_t *a, const SSFBNMont_t *ctx)
     SSF_REQUIRE(n <= a->cap);
     SSF_REQUIRE(a->len == n);
 
-    /* Only t[0 .. n) has to start at zero: row i reads t[2i+1 .. n+i), and what it reads at */
-    /* n and above are earlier rows' carries. The rows leave t[2n-1] and t[2n] unwritten.   */
+    /* Rows read t at n and above only after earlier rows wrote it; t[2n-1], t[2n] are unwritten */
     memset(t, 0, (size_t)n * sizeof(SSFBNLimb_t));
     t[(2u * n) - 1u] = 0u;
     t[2u * n] = 0u;
 
-    /* Strict upper triangle a[i] * a[j] (i < j): row i adds a[i] * a[i+1..n-1] at t[2i+1], */
-    /* and its carry is the first value written at t[i + n]                                 */
+    /* Upper triangle: row i adds a[i] * a[i+1..n-1] at t[2i+1]; its carry first sets t[i + n] */
     for (i = 0u; (i + 1u) < n; i++)
     {
         t[i + n] = _SSFBNMulAddRow(&t[(2u * i) + 1u], &t[(2u * i) + 1u], &a->limbs[i + 1u],
@@ -3911,8 +3885,7 @@ void SSFBNMontConvertOut(SSFBN_t *aOut, const SSFBN_t *aR, const SSFBNMont_t *ct
     SSF_REQUIRE(ctx->len <= aOut->cap);
     SSF_REQUIRE(aR->len == ctx->len);
 
-    /* a = aR * R^(-1) mod m: MontMul(aR, 1) without its multiply rows (b = 1 adds aR once, */
-    /* so start from t = aR and run only the n reduction rows)                              */
+    /* a = MontMul(aR, 1): start from t = aR and run only the n reduction rows */
     n = (uint32_t)ctx->len;
     memcpy(t, aR->limbs, (size_t)n * sizeof(SSFBNLimb_t));
     t[n] = 0u;
@@ -3950,9 +3923,7 @@ void SSFBNMontConvertOut(SSFBN_t *aOut, const SSFBN_t *aR, const SSFBNMont_t *ct
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* dst[j] = tbl[w * cap + j] for j < len (len >= 1): every one of the 2^K entries is read for    */
-/* every limb, in the same order whatever w is, and the masks are arithmetic (no compare to      */
-/* branch on). Two entries per pass over the limbs, each mask made once per pass.                */
+/* dst[j] = tbl[w * cap + j] for j < len: reads all 2^K entries per limb, masks not branches.    */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined: on its own (Thumb-2) the two table pointers, two masks and dst stay in registers */
 SSF_NOINLINE
@@ -3973,8 +3944,7 @@ static void _SSFBNModExpSelect(SSFBNLimb_t *dstOut, const SSFBNLimb_t *tbl, uint
     {
         p0 = &tbl[(size_t)i * cap];
         p1 = &p0[cap];
-        /* (i ^ w) - 1 has its top bit set iff i == w; the masks are all ones or zero, and */
-        /* stay opaque to the optimizer                                                    */
+        /* (i ^ w) - 1 has its top bit set iff i == w: masks are all ones or zero, kept opaque */
         m0 = 0u - (((i ^ w) - 1u) >> 31);
         m1 = 0u - ((((i + 1u) ^ w) - 1u) >> 31);
         SSF_CT_VALUE_BARRIER(m0);
@@ -4020,10 +3990,7 @@ void _SSFBNModExpSelectTest(SSFBNLimb_t *dstOut, const SSFBNLimb_t *tbl, uint16_
 #endif /* SSF_CONFIG_BN_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a^e mod ctx->mod, constant-time fixed-window over caller storage that is wiped after.     */
-/* store holds the table and the pick, (SSF_BN_MODEXP_TBL_N + 1) * cap limbs. The running value */
-/* is kept in r, so r may be neither e nor the context's modulus, both read throughout. r may   */
-/* be a: the base is read before the running value is first written.                            */
+/* r = a^e mod ctx->mod, constant-time fixed window over caller storage that is wiped after.     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFBNModExpMontCore(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e,
                                  const SSFBNMont_t *ctx, SSFBNLimb_t *store, uint16_t cap)
@@ -4141,7 +4108,7 @@ void SSFBNModExp(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_
     SSFBNMontInit(&mont, m);
     SSFBNModExpMont(rOut, a, e, &mont);
 
-    /* The context holds m (an RSA CRT prime here) and R^2 mod m: wipe it (BN-02) */
+    /* The context holds m (an RSA CRT prime here) and R^2 mod m: wipe it */
     SSFBNZeroize(&mont.mod);
     SSFBNZeroize(&mont.rr);
     SSFCryptSecureZero(&mont.mp, sizeof(mont.mp));
@@ -4164,9 +4131,7 @@ void SSFBNModExpMont(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SS
     SSF_REQUIRE(rOut->limbs != NULL);
     SSF_REQUIRE(ctx->len <= rOut->cap);
 
-    /* The core keeps its running value in its result, which may then be neither e nor the  */
-    /* modulus. Here r may be either, as it always could: the core gets a result of its own */
-    /* in the last slot of the storage, copied out and wiped after.                         */
+    /* The core's result can be neither e nor the modulus, so it gets its own slot, copied out */
     res.limbs = &store[(size_t)(SSF_BN_MODEXP_TBL_N + 1u) * SSF_BN_MAX_MOD_LIMBS];
     res.len = 0u;
     res.cap = SSF_BN_MAX_MOD_LIMBS;
@@ -4197,9 +4162,7 @@ void SSFBNModExpHalf(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SS
     SSF_REQUIRE(m->len <= rOut->cap);
     SSF_REQUIRE(m->len <= SSF_BN_HALF_MOD_LIMBS);
 
-    /* The context's modulus is m itself, read where it lies (SSFBNMontInit takes a modulus */
-    /* already in place); only R^2 is the context's own. r may then be neither m nor e: the  */
-    /* core, which keeps the running value in r, checks both.                               */
+    /* ctx.mod is m in place, only R^2 is the context's own; the core traps r being m or e */
     mont.mod.limbs = m->limbs;
     mont.mod.len = m->len;
     mont.mod.cap = m->cap;
@@ -4255,8 +4218,7 @@ static void _SSFBNModExpMontPubAny(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_
 
     /* No argument checks by design: SSFBNModExpMontPub checks before calling. */
 
-    /* Convert a to Montgomery form once; a and ctx->rr are not read again, so r may be */
-    /* either from here on.                                                              */
+    /* Convert a once; a and ctx->rr are not read again, so r may be either from here on */
     SSFBNMontConvertIn(&aM, a, ctx);
 
     /* The top bit of e is set, so start from aM and process the remaining bits */
@@ -4278,8 +4240,7 @@ static void _SSFBNModExpMontPubAny(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Variable-time ModExp with precomputed Montgomery context. r may be a or &ctx->rr (which then  */
-/* no longer holds R^2); r must not be e or the context's modulus.                               */
+/* Variable-time ModExp with precomputed Montgomery context; r must not be e or the modulus.     */
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNModExpMontPub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx)
 {
@@ -4323,18 +4284,18 @@ void SSFBNModExpMontPub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const
 
     SSF_REQUIRE(a->len <= ctx->len);
 
-    /* Is e = 2^k + 1 (3, 17, 65537: the top bit and bit 0 its only set bits), with r apart */
-    /* from a and a at the modulus length? (e, the lengths and the aliasing are public)     */
+    /* e = 2^k + 1 (3, 17, 65537), r apart from a, a at modulus length (all public)? */
     lastOnly = (eBits >= 2u) && (SSFBNGetBit(e, 0u) != 0u) && (rOut != a) &&
                (rOut->limbs != a->limbs) && (a->len == ctx->len);
     for (i = 1u; lastOnly && ((i + 1u) < eBits); i++)
     {
+        /* Is a middle bit of e set? */
         if (SSFBNGetBit(e, i) != 0u) lastOnly = false;
     }
+    /* Is e = 2^k + 1 with r apart from a and a at the modulus length? */
     if (lastOnly)
     {
-        /* Yes, the only multiply is the last one, and a stays intact for it. r = a * R: */
-        /* R^2 is read as an operand before r is written, so r may be &ctx->rr.           */
+        /* Yes, r = a * R; R^2 is read before r is written, so r may be &ctx->rr */
         SSFBNMontMul(rOut, a, &ctx->rr, ctx);
 
         /* k squarings: r = a^(2^k) * R */
@@ -4343,8 +4304,7 @@ void SSFBNModExpMontPub(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const
             SSFBNMontSquare(rOut, rOut, ctx);
         }
 
-        /* Multiply by a itself, not a * R: (a^(2^k) * R) * a * R^-1 = a^e, already out of */
-        /* Montgomery form. Exact, as r < m.                                               */
+        /* Multiply by a, not a * R: (a^(2^k) * R) * a * R^-1 = a^e, out of Montgomery form */
         SSFBNMontMul(rOut, rOut, a, ctx);
         return;
     }
@@ -4450,7 +4410,7 @@ static inline uint32_t _SSFBNModSmallStep(uint32_t x, uint32_t d, uint32_t m)
     uint32_t q = (uint32_t)(SSF_CT_MUL32(x, m) >> 32);
     uint32_t r = x - (q * d);
 
-    /* One masked subtract of d when r >= d, built without a compare (C1) */
+    /* One masked subtract of d when r >= d, built without a compare */
     r -= d & (0u - (1u ^ SSFCryptCTLt(r, d)));
     return r;
 }
@@ -4470,8 +4430,7 @@ uint32_t SSFBNModSmallCT(const SSFBN_t *a, uint32_t d)
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE((d >= 3u) && (d <= 0xFFFFu) && ((d & 1u) != 0u));
 
-    /* m = floor(2^32 / d), from the public d only (d odd, so 2^32 / d is not an integer and */
-    /* floor((2^32 - 1) / d) is the same value); the secret a never reaches a divide          */
+    /* m = floor(2^32 / d) (d odd, so (2^32 - 1) / d is equal); the secret a never meets a divide */
     m = 0xFFFFFFFFu / d;
 
     /* Two 16-bit digits per limb, most significant first: r < d keeps (r << 16) | h < d * 2^16 */
@@ -4484,7 +4443,7 @@ uint32_t SSFBNModSmallCT(const SSFBN_t *a, uint32_t d)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if no odd prime 3..1613 divides p, else false; exits at the first divisor.     */
+/* Returns true if no odd prime 3..1613 divides p, else false; exits at the first divisor.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFBNTrialDivPass(const SSFBN_t *p)
 {
@@ -4496,9 +4455,7 @@ static bool _SSFBNTrialDivPass(const SSFBN_t *p)
 
     for (i = 0; i < SSF_BN_NUM_SMALL_PRIMES; i++)
     {
-        /* Does the next small prime divide p? The remainder is constant time, so an accepted */
-        /* candidate (p or q: it runs all 254) leaks nothing; the early exit is taken only by  */
-        /* rejected candidates, which are discarded (each attempt draws a fresh one)          */
+        /* Does the next small prime divide p? (only discarded candidates take the early exit) */
         d += 2u * (uint32_t)_SSFBNSmallPrimeHalfGaps[i];
         if (SSFBNModSmallCT(p, d) == 0u)
         {
@@ -4646,12 +4603,10 @@ static bool _SSFBNMRRoundPasses(SSFBN_t *xInOut, const SSFBN_t *mOne, const SSFB
     uint32_t r;
     bool cont;
 
-    /* n passes this round iff x == 1, or x^(2^j) == n - 1 for some j in [0, s - 1]. Once */
-    /* x reaches 1 it stays 1 and never meets n - 1, so "1 before n - 1" needs no flag.   */
-    /* Is s small enough for the fixed squaring count? (s > 64 has probability 2^-64)     */
+    /* Is s small enough for the fixed squaring count? (s > 64 has probability 2^-64) */
     if (s <= _SSF_BN_MR_CT_SQUARINGS)
     {
-        /* Yes, square a fixed 63 times; the comparisons count only while j < s */
+        /* Yes, square a fixed 63 times, comparing only while j < s (1 squares to 1, not n - 1) */
         uint32_t pass = _SSFBNEqMask(xInOut, mOne) | _SSFBNEqMask(xInOut, mNm1);
 
         for (r = 1u; r < _SSF_BN_MR_CT_SQUARINGS; r++)
@@ -4690,10 +4645,7 @@ static bool _SSFBNMRRoundPasses(SSFBN_t *xInOut, const SSFBN_t *mOne, const SSFB
     return cont;
 }
 
-/* --------------------------------------------------------------------------------------------- */
-/* Limbs of zeroed work storage Miller-Rabin needs for a candidate of at most cap limbs: four  */
-/* residues, R^2 for the Montgomery context (its modulus is the candidate, where it lies) and  */
-/* the exponentiation's table and pick (its running value is kept in x)                       */
+/* Miller-Rabin work limbs: four residues, R^2, and the exponentiation's table and pick */
 #define _SSF_BN_MR_WORK_LIMBS(cap) ((5u + (SSF_BN_MODEXP_TBL_N + 1u)) * (cap))
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4720,10 +4672,7 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
     SSF_REQUIRE(n->len <= cap);
     SSF_REQUIRE(prngInOut != NULL);
 
-    /* Wire the working values over the caller's storage, cap limbs each. The context's modulus */
-    /* is the candidate itself (SSFBNMontInit takes a modulus already in place); it is read     */
-    /* only. tmp, the base-2 pretest's temporary, is the exponentiation's pick slot, which     */
-    /* the exponentiation overwrites before it reads it.                                       */
+    /* Wire values over the caller's storage; mont.mod is n in place; tmp shares the pick slot */
     d.limbs = &work[0];
     x.limbs = &work[(size_t)cap];
     mOne.limbs = &work[2u * (size_t)cap];
@@ -4749,9 +4698,11 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
     mont.mp = 0u;
     mont.len = 0u;
 
-    /* Small cases: the witness range [2, n-2] is empty for n <= 3, so handle 0..3 directly */
+    /* Is n 0 or 1? (the witness range [2, n-2] is empty for n <= 3) */
     if (SSFBNCmpUint32(n, 1u) <= 0) return false;
+    /* Is n 2 or 3? */
     if (SSFBNCmpUint32(n, 3u) <= 0) return true;
+    /* Is n even? */
     if (SSFBNIsEven(n)) return false;
     /* From here n >= 5 and odd; the witness range [2, n-2] is non-empty. */
 
@@ -4764,16 +4715,14 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
     (void)SSFBNSubUint32(&d, n, 1u);
     SSFBNMontConvertIn(&mNm1, &d, &mont);
 
-    /* Write n-1 = 2^s * d; n-1 is even (n odd, n > 3), so 1 <= s < bitLen(n). s is secret: */
-    /* the count and the shift are constant time.                                           */
+    /* n - 1 = 2^s * d, 1 <= s < bitLen(n); s is secret, so the count and shift are constant time */
     s = SSFBNTrailingZerosCT(&d);
     SSFBNShiftRightCT(&d, s);
 
     /* Run the base-2 pretest first? (SSFBNGenPrime: rejects most composites more cheaply) */
     if (base2)
     {
-        /* Yes, x = Mont(2^d): per bit of d, square, double mod n, keep the double if the bit */
-        /* is set. Every bit below bitLen(n) runs (d < 2^(bitLen(n) - 1); bitLen(n) public). */
+        /* Yes, x = Mont(2^d): per bit below bitLen(n), square, double, keep it if d's bit is set */
         uint32_t i;
 
         SSFBNCopy(&x, &mOne);
@@ -4845,8 +4794,7 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
 #endif
         }
 
-        /* x = x^d mod n in place (the base is read before the result is written), then into */
-        /* Montgomery form for the squarings.                                                 */
+        /* x = x^d mod n in place (base read before result written), then into Montgomery form */
         _SSFBNModExpMontCore(&x, &x, &d, &mont, store, cap);
         SSFBNMontConvertIn(&x, &x, &mont);
 
@@ -4986,8 +4934,8 @@ bool SSFBNGenPrime(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,
 
 /* --------------------------------------------------------------------------------------------- */
 /* SSFBNGenPrime for a prime of at most SSF_BN_HALF_MOD_LIMBS limbs, on about half the stack.    */
-/* Not inlined so LTO keeps its work storage off the caller's frame (RSA key generation's peak). */
 /* --------------------------------------------------------------------------------------------- */
+/* Not inlined so LTO keeps its work storage off the caller's frame (RSA key generation's peak) */
 SSF_NOINLINE
 bool SSFBNGenPrimeHalf(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,
                        SSFPRNGContext_t *prngInOut)

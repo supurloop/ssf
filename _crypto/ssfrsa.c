@@ -143,18 +143,24 @@ static size_t _SSFRSANormalizeMag(uint8_t *intBufInOut, size_t magLen)
     SSF_REQUIRE(intBufInOut != NULL);
 
     for (i = 0; (i < magLen) && (intBufInOut[i] == 0u); i++) {}
+    /* Is the magnitude zero? */
     if (i == magLen)
     {
+        /* Yes, a single 0x00 byte */
         intBufInOut[0] = 0x00u;
         return 1u;
     }
+    /* Are there leading zero bytes? */
     if (i > 0u)
     {
+        /* Yes, drop them */
         memmove(intBufInOut, &intBufInOut[i], magLen - i);
         magLen -= i;
     }
+    /* Is the top bit set? */
     if ((intBufInOut[0] & 0x80u) != 0u)
     {
+        /* Yes, prepend 0x00 so the INTEGER stays positive */
         memmove(&intBufInOut[1], intBufInOut, magLen);
         intBufInOut[0] = 0x00u;
         magLen += 1u;
@@ -226,13 +232,13 @@ static bool _SSFRSADecIntToBN(const SSFASN1Cursor_t *cursor, SSFBN_t *bnOutOpt, 
     if (!SSFASN1DecGetUInt(cursor, &buf, &bufLen, nextOut)) return false;
     /* Is there a leading zero byte left to strip? */
     while ((bufLen > 0u) && (*buf == 0u)) { buf++; bufLen--; }
-    /* Does the caller want the value? */
+    /* Does the caller want only a width check? */
     if (bnOutOpt == NULL)
     {
-        /* No, only check that it fits the requested width */
+        /* Yes, check that it fits the requested width */
         return (bufLen <= ((uint32_t)limbs * (uint32_t)sizeof(SSFBNLimb_t)));
     }
-    /* Yes, import it */
+    /* No, import it */
     return SSFBNFromBytes(bnOutOpt, buf, bufLen, limbs);
 }
 
@@ -337,6 +343,7 @@ static bool _SSFRSAPubKeyEncode(const SSFBN_t *n, const SSFBN_t *e, uint8_t *der
     contentLen = (nEncLen + eEncLen);
     if (!SSFASN1EncTagLen(NULL, 0, SSF_ASN1_TAG_SEQUENCE, contentLen, &seqHdrLen)) return false;
 
+    /* Is the encoding larger than derOut? */
     if ((size_t)(seqHdrLen + contentLen) > derSize) return false;
 
     {
@@ -486,6 +493,7 @@ static bool _SSFRSAPrivKeyEncodeBuf(const SSFBN_t *n, const SSFBN_t *e, const SS
     }
 
     if (!SSFASN1EncTagLen(NULL, 0, SSF_ASN1_TAG_SEQUENCE, contentLen, &seqHdrLen)) return false;
+    /* Is the encoding larger than derOut? */
     if ((size_t)(seqHdrLen + contentLen) > derSize) return false;
 
     /* Encode */
@@ -553,8 +561,7 @@ static bool _SSFRSAPrivKeyEncode(const SSFBN_t *n, const SSFBN_t *e, const SSFBN
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: DER-decode an RSA private key (PKCS#1 RSAPrivateKey) into n, e, d, p, q; dp, dq and */
-/* qInv are width-checked and returned as references into der, to import where they are used.   */
+/* Internal: DER-decode a PKCS#1 RSAPrivateKey into n, e, d, p, q; dp, dq, qInv as references.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *nOut, SSFBN_t *eOut,
                                  SSFBN_t *dOutOpt, SSFBN_t *pOut, SSFBN_t *qOut,
@@ -591,6 +598,7 @@ static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *nOu
 
     /* version */
     if (!SSFASN1DecGetIntU64(&inner, &version, &next)) return false;
+    /* Is it other than version 0 (two-prime)? */
     if (version != 0u) return false;
 
     /* n: peek to derive nl from the magnitude length, then import via the helper. */
@@ -662,8 +670,7 @@ static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *nOu
 
 #if (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1)
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: RSA public-key operation on a context whose mod already holds n: ctx->rr =        */
-/* m^e mod n (variable-time; all operands public). False if m >= n. m is left intact.           */
+/* Internal: ctx->rr = m^e mod n (variable-time, public) for n in ctx->mod; false if m >= n.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFRSAPublicOp(SSFBNMont_t *ctx, const SSFBN_t *m, const SSFBN_t *e)
 {
@@ -671,6 +678,7 @@ static bool _SSFRSAPublicOp(SSFBNMont_t *ctx, const SSFBN_t *m, const SSFBN_t *e
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(e != NULL);
 
+    /* Is m not below n? */
     if (SSFBNCmp(m, &ctx->mod) >= 0) return false;
 
     /* n is in place in the context, so nothing is copied; the result replaces R^2 mod n */
@@ -681,8 +689,7 @@ static bool _SSFRSAPublicOp(SSFBNMont_t *ctx, const SSFBN_t *m, const SSFBN_t *e
 #endif /* (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1) */
 
 #if SSF_CONFIG_RSA_UNIT_TEST == 1
-/* Test-only hook fired twice by the CRT private op, NULL in production: once with r and rInv  */
-/* (the other bignums NULL), then with the exponent blinds, cIn and cBlind (r, rInv NULL).      */
+/* Test-only CRT hook (NULL in production): fired with r, rInv, then the blinds, cIn, cBlind */
 void (*_ssfrsaSignBlindTestHook)(void *ctx, const SSFBN_t *r, const SSFBN_t *rInv,
                                  const SSFBN_t *expBlindP, const SSFBN_t *expBlindQ,
                                  const SSFBN_t *cIn, const SSFBN_t *cBlind,
@@ -693,8 +700,7 @@ void *_ssfrsaSignBlindTestHookCtx = NULL;
 #if (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1) || \
     (SSF_RSA_CONFIG_ENABLE_KEYGEN == 1)
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: form a blinded CRT exponent d' = d + rBlind * (prime - 1), d read from the key DER. */
-/* resultOut also holds prime - 1 on the way, so the caller needs no buffer for it.              */
+/* Internal: blinded CRT exponent d + rBlind * (prime - 1), d read from the key DER.             */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so its product buffer stays off _SSFRSAPrivateOpCRT's frame (the stack peak) */
 SSF_NOINLINE
@@ -710,8 +716,7 @@ static void _SSFRSABlindExp(SSFBN_t *resultOut, const _SSFRSAIntRef_t *d, const 
     SSF_REQUIRE(rBlind != NULL);
     SSF_REQUIRE(prime != NULL);
 
-    /* prime is odd, so prime - 1 does not borrow; d is at most prime wide (checked at */
-    /* decode), so it fits the product's width                                          */
+    /* prime is odd, so prime - 1 does not borrow; d (at most prime wide) fits the product */
     (void)SSFBNSubUint32(resultOut, prime, 1u);
     SSFBNMul(&prod, rBlind, resultOut);
     fits = SSFBNFromBytes(resultOut, d->buf, (size_t)d->len, prod.len);
@@ -721,9 +726,7 @@ static void _SSFRSABlindExp(SSFBN_t *resultOut, const _SSFRSAIntRef_t *d, const 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: blinded RSA-CRT private-key operation on the ioLen big-endian bytes c at ioInOut;   */
-/* writes c^d mod n over them, true only if that result^e mod n == c, else ioInOut is unchanged. */
-/* dp, dq and qInv are read from the key DER during the call.                                    */
+/* Internal: blinded RSA-CRT c^d mod n in place at ioInOut; true only if result^e mod n == c.    */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so LTO keeps its frame off the sign entry point's frame (the stack peak) */
 SSF_NOINLINE
@@ -732,13 +735,10 @@ static bool _SSFRSAPrivateOpCRT(uint8_t *ioInOut, size_t ioLen, uint16_t nLimbs,
                                 const _SSFRSAIntRef_t *dp, const _SSFRSAIntRef_t *dq,
                                 const _SSFRSAIntRef_t *qInv)
 {
-    /* Three modulus-width buffers; each holds the values listed beside it, one after the  */
-    /* other. cp and cq are the low and high halves of ta, in use from the reductions mod p */
-    /* and q until the recombination: nothing else may be in ta between those two points.   */
+    /* Each buffer holds its listed values in turn; cp, cq are ta's halves until recombination */
     SSFBN_DEFINE(ta, SSF_RSA_MAX_N_LIMBS);   /* r; c; cp and cq; m2 zero-extended; result^e */
     SSFBN_DEFINE(rInv, SSF_RSA_MAX_N_LIMBS); /* r^-1; the result c^d */
-    SSFBN_DEFINE(tb, SSF_RSA_MAX_N_LIMBS);   /* r^e; cB; blinded dp; blinded dq; m2 mod p; */
-                                             /* qInv; h * q + m2 (blinded result); c       */
+    SSFBN_DEFINE(tb, SSF_RSA_MAX_N_LIMBS);   /* r^e; cB; blinded dp, dq; m2 mod p; qInv; mB; c */
     SSFBN_DEFINE(eb1, 2u);
     SSFBN_DEFINE(eb2, 2u);
     SSFBN_t cp;                              /* cB mod p; m1; m1 - m2; h */
@@ -778,21 +778,23 @@ static bool _SSFRSAPrivateOpCRT(uint8_t *ioInOut, size_t ioLen, uint16_t nLimbs,
     SSFPRNGInitContext(&prng, entropy, sizeof(entropy));
     prngInited = true;
 
-    /* Message (base) blinding: pick random r in [1, n) coprime to n; rInv = r^-1 mod n, */
-    /* by the constant-time safegcd, so no step of signing depends on r's value in time   */
+    /* Base blinding: random r in [1, n) coprime to n; rInv = r^-1 mod n by constant-time safegcd */
     for (attempts = 0u; attempts < 16u; attempts++)
     {
         if (!SSFBNRandomBelow(&ta, n, &prng)) continue;
+        /* Is r zero? */
         if (SSFBNIsZero(&ta)) continue;
         /* Is r coprime to n (the inverse exists)? */
         if (SSFBNModInvCT(&rInv, &ta, n)) break;
     }
+    /* Was no usable r found? */
     if (attempts >= 16u) goto cleanup;
 
 #if SSF_CONFIG_RSA_UNIT_TEST == 1
-    /* First hook call: r and r^-1, while r is still in its buffer */
+    /* Is a test hook set? */
     if (_ssfrsaSignBlindTestHook != NULL)
     {
+        /* Yes, first call: r and r^-1, while r is still in its buffer */
         _ssfrsaSignBlindTestHook(_ssfrsaSignBlindTestHookCtx, &ta, &rInv, NULL, NULL, NULL,
                                  NULL, n);
     }
@@ -810,21 +812,20 @@ static bool _SSFRSAPrivateOpCRT(uint8_t *ioInOut, size_t ioLen, uint16_t nLimbs,
     eb2.limbs[1] |= 0x80000000u;
 
 #if SSF_CONFIG_RSA_UNIT_TEST == 1
-    /* Second hook call: the exponent blinds, c and cB, while c is still in its buffer */
+    /* Is a test hook set? */
     if (_ssfrsaSignBlindTestHook != NULL)
     {
+        /* Yes, second call: the exponent blinds, c and cB, while c is still in its buffer */
         _ssfrsaSignBlindTestHook(_ssfrsaSignBlindTestHookCtx, NULL, NULL, &eb1, &eb2, &ta,
                                  &tb, n);
     }
 #endif
 
-    /* cp = cB mod p, cq = cB mod q, over c in ta: c is not needed again until the check */
-    /* at the end, which takes it from ioInOut                                           */
+    /* cp = cB mod p, cq = cB mod q, over c in ta (the final check rereads c from ioInOut) */
     SSFBNMod(&cp, &tb, p);
     SSFBNMod(&cq, &tb, q);
 
-    /* m1 = cp^(dp + eb1 * (p - 1)) mod p (== cB^dp mod p by Fermat), in place in cp. The */
-    /* blinded exponent goes over cB in tb, which is not needed again                     */
+    /* m1 = cp^(dp + eb1 * (p - 1)) mod p (== cB^dp mod p by Fermat) in cp; exponent over cB */
     _SSFRSABlindExp(&tb, dp, &eb1, p);
     SSFBNModExpHalf(&cp, &cp, &tb, p);
 
@@ -832,19 +833,13 @@ static bool _SSFRSAPrivateOpCRT(uint8_t *ioInOut, size_t ioLen, uint16_t nLimbs,
     _SSFRSABlindExp(&tb, dq, &eb2, q);
     SSFBNModExpHalf(&cq, &cq, &tb, q);
 
-    /* h = qInv * (m1 - m2) mod p in cp, constant-time on the secret CRT intermediates.   */
-    /* m2 < q, and q may exceed p, so m2 is reduced mod p first (in tb, which is free      */
-    /* now): SSFBNModSub needs both operands below p. That leaves cp < p, so the multiply  */
-    /* is exact whatever qInv is; qInv is at most p wide (checked at decode), in tb next.  */
+    /* h = qInv * (m1 - m2) mod p in cp, constant time; m2 is first reduced mod p (q may be > p) */
     SSFBNMod(&tb, &cq, p);
     SSFBNModSub(&cp, &cp, &tb, p);
     if (!SSFBNFromBytes(&tb, qInv->buf, (size_t)qInv->len, hl)) goto cleanup;
     SSFBNModMulCTOdd(&cp, &tb, &cp, p);
 
-    /* Recombine: mB = (h * q) + m2 over 2 * hl limbs (still the blinded value c^d * r mod  */
-    /* n), in tb. h is done with once multiplied, so m2 then moves down from cq to the low  */
-    /* limbs of ta and is zero-extended there; the two ranges cannot overlap (hl is at most */
-    /* cq's offset in ta). After this ta is one modulus-width value again.                  */
+    /* Recombine mB = h * q + m2 in tb; m2 moves from cq to ta's low limbs, zero-extended */
     SSFBNMul(&tb, &cp, q);
     memcpy(ta.limbs, cq.limbs, (size_t)hl * sizeof(SSFBNLimb_t));
     memset(&ta.limbs[hl], 0, (size_t)hl * sizeof(SSFBNLimb_t));
@@ -857,10 +852,10 @@ static bool _SSFRSAPrivateOpCRT(uint8_t *ioInOut, size_t ioLen, uint16_t nLimbs,
     /* Unblind: mB * r^-1 mod n = c^d mod n, in place in rInv. */
     SSFBNModMulCTOdd(&rInv, &tb, &rInv, n);
 
-    /* Verify-after-sign defends against the Boneh-DeMillo-Lipton CRT fault attack; c is */
-    /* taken from ioInOut again, which still holds it                                     */
+    /* Verify-after-sign against the Boneh-DeMillo-Lipton CRT fault attack; c is reread */
     SSFBNModExpPub(&ta, &rInv, e, n);
     if (!SSFBNFromBytes(&tb, ioInOut, ioLen, nLimbs)) goto cleanup;
+    /* Does result^e differ from c? */
     if (SSFBNCmp(&ta, &tb) != 0) goto cleanup;
 
     /* The result is right: only now does it replace c in ioInOut */
@@ -877,6 +872,7 @@ cleanup:
     _SSF_RSA_SCRUB_HOOK(tb.limbs, (size_t)tb.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&eb1);
     SSFBNZeroize(&eb2);
+    /* Was the PRNG initialized? */
     if (prngInited) SSFPRNGDeInitContext(&prng);
     _SSFRSASecureWipe(entropy, sizeof(entropy));
     return ok;
@@ -979,8 +975,7 @@ bool SSFRSAFipsECoprimeOK(const SSFBN_t *e, const SSFBN_t *pMinus1, const SSFBN_
     SSF_REQUIRE(pMinus1->len <= SSF_BN_MAX_LIMBS);
     SSF_REQUIRE(qMinus1->len <= SSF_BN_MAX_LIMBS);
 
-    /* SSFBNGcd requires equal-len operands and takes steps by their width (constant time): */
-    /* widen e and (p-1)/(q-1) to the widest of the three, no further                         */
+    /* SSFBNGcd needs equal lengths and its steps grow with them: widen to the widest of three */
     w = (e->len > pMinus1->len) ? e->len : pMinus1->len;
     w = (w > qMinus1->len) ? w : qMinus1->len;
     SSFBNSetZero(&eW, w);
@@ -1028,8 +1023,7 @@ static bool _SSFRSAEnabledBits(uint32_t nBits)
 
 #if (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1)
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: returns true if a decoded signing key has an enabled size and e odd and at least 3  */
-/* (RSA-02: with e = 1 and dp = dq = 1 "signing" returns EM). Cheap: no private value is read.   */
+/* Internal: returns true if a decoded signing key has an enabled size and e odd and at least 3. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFRSASignKeyOK(const SSFBN_t *n, const SSFBN_t *e)
 {
@@ -1041,9 +1035,7 @@ static bool _SSFRSASignKeyOK(const SSFBN_t *n, const SSFBN_t *e)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: returns true if a decoded verify key meets the floor: n of at least                 */
-/* SSF_RSA_CONFIG_VERIFY_MIN_BITS bits, e odd and at least 3 (e = 1 makes the encoded message    */
-/* its own signature). Public data only.                                                         */
+/* Internal: returns true if a decoded verify key has n >= VERIFY_MIN_BITS bits and e odd, >= 3. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFRSAVerifyKeyOK(const SSFBN_t *n, const SSFBN_t *e)
 {
@@ -1071,8 +1063,7 @@ static bool _SSFRSAValidatePubFields(const SSFBN_t *n, const SSFBN_t *e)
     nBits = SSFBNBitLen(n);
     if (!_SSFRSAEnabledBits(nBits)) return false;
 
-    /* e: odd, >= 65537 (FIPS 186-5 A.1.1 requires 2^16 < e < 2^256); the decoders           */
-    /* hold it to 256 bits, so it is below n at every supported key size                     */
+    /* e: odd, >= 65537 (FIPS 186-5 A.1.1: 2^16 < e < 2^256; decoders cap it at 256 bits < n) */
     if (SSFBNIsEven(e)) return false;
     if (SSFBNBitLen(e) < 17u) return false; /* 65537 has bitLen 17 */
 
@@ -1156,28 +1147,35 @@ bool SSFRSAPrivKeyIsValid(const uint8_t *privKeyDer, size_t privKeyDerLen)
 
     /* n == p * q (both p and q have len = nLimbs/2). */
     SSFBNMul(&prod, &p, &q);
+    /* Is p * q a different width than n? */
     if (prod.len != n.len) goto cleanup;
+    /* Is p * q other than n? */
     if (SSFBNCmp(&prod, &n) != 0) goto cleanup;
 
     /* dp == d mod (p - 1) and e * dp == 1 mod (p - 1). */
     (void)SSFBNSubUint32(&pm1, &p, 1u);
     SSFBNMod(&check, &d, &pm1);
+    /* Is dp other than d mod (p - 1)? */
     if (SSFBNCmp(&check, &dp) != 0) goto cleanup;
     SSFBNMod(&eRed, &e, &pm1);
     SSFBNModMul(&check, &eRed, &dp, &pm1);
+    /* Is e * dp other than 1 mod (p - 1)? */
     if (!SSFBNIsOne(&check)) goto cleanup;
 
     /* dq == d mod (q - 1) and e * dq == 1 mod (q - 1). */
     (void)SSFBNSubUint32(&qm1, &q, 1u);
     SSFBNMod(&check, &d, &qm1);
+    /* Is dq other than d mod (q - 1)? */
     if (SSFBNCmp(&check, &dq) != 0) goto cleanup;
     SSFBNMod(&eRed, &e, &qm1);
     SSFBNModMul(&check, &eRed, &dq, &qm1);
+    /* Is e * dq other than 1 mod (q - 1)? */
     if (!SSFBNIsOne(&check)) goto cleanup;
 
-    /* qInv < p (RFC 8017 Section 3.2) and qInv * q == 1 (mod p). */
+    /* qInv < p (RFC 8017 Section 3.2) and qInv * q == 1 (mod p). Is qInv not below p? */
     if (SSFBNCmp(&qInv, &p) >= 0) goto cleanup;
     SSFBNModMul(&prod, &qInv, &q, &p);
+    /* Is qInv * q other than 1 mod p? */
     if (!SSFBNIsOne(&prod)) goto cleanup;
     ok = true;
 
@@ -1205,8 +1203,7 @@ cleanup:
     _SSF_RSA_SCRUB_HOOK(check.limbs, (size_t)check.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&eRed);
     _SSF_RSA_SCRUB_HOOK(eRed.limbs, (size_t)eRed.cap * sizeof(SSFBNLimb_t));
-    /* The ssfbn calls above left private-key-derived products in freed frames (BN-02); the */
-    /* sign-sized scrub covers them (measured 4.7 KB below this frame on x86-64)            */
+    /* Scrub the freed frames where the ssfbn calls left private-key-derived products */
     _SSFRSAStackScrub();
     return ok;
 }
@@ -1217,10 +1214,8 @@ cleanup:
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
 /* --------------------------------------------------------------------------------------------- */
 /* If p and q differ, orders them so p > q and returns true, else returns false.                 */
-/* Not inlined: SSFRSAKeyGen itself must not read a limb. With LTO the compare and swap would    */
-/* run in it, and the limbs they leave in its callee-saved registers are below its frame once    */
-/* the stack scrub's own prologue has pushed them, where the scrub does not reach.               */
 /* --------------------------------------------------------------------------------------------- */
+/* Not inlined: under LTO limbs left in SSFRSAKeyGen's saved registers escape the stack scrub */
 SSF_NOINLINE
 static bool _SSFRSAKeyGenOrderPrimes(SSFBN_t *pInOut, SSFBN_t *qInOut)
 {
@@ -1402,9 +1397,8 @@ void _SSFRSAInvE65537Test(SSFBN_t *dOut, const SSFBN_t *lambda, SSFBN_t *t, uint
 
 /* --------------------------------------------------------------------------------------------- */
 /* KeyGen stage 2: given p, q, derive d (private exponent) and dp, dq (CRT exponents).           */
-/* Not inlined: its locals are dead during the prime search and q^-1, so they stay off the      */
-/* frame those run below. The caller scrubs the stack this and the ssfbn calls below it used.    */
 /* --------------------------------------------------------------------------------------------- */
+/* Not inlined so its locals stay off the frame the prime search and q^-1 run below */
 SSF_NOINLINE
 static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t *q, SSFBN_t *dOut,
                                 SSFBN_t *dpOut, SSFBN_t *dqOut)
@@ -1431,18 +1425,16 @@ static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t
     (void)SSFBNSubUint32(&pm1, p, 1u);
     (void)SSFBNSubUint32(&qm1, q, 1u);
 
-    /* Explicit FIPS check: e _|_ (p-1) and e _|_ (q-1) (caller retries with fresh primes). */
-    /* e = 65537 is prime, so each holds exactly when the value is not a multiple of it; both */
-    /* sums are taken before either is tested.                                                */
+    /* FIPS check e _|_ (p - 1), (q - 1): e = 65537 is prime, so neither may be a multiple of it */
     eModP = _SSFRSABNMod65537(&pm1);
     eModQ = _SSFRSABNMod65537(&qm1);
+    /* Is p - 1 or q - 1 a multiple of e? (the caller retries with fresh primes) */
     if ((eModP == 0u) || (eModQ == 0u)) goto cleanup;
 
     /* g = gcd(pm1, qm1) */
     SSFBNGcd(&g, &pm1, &qm1);
 
-    /* lambda = lcm(pm1, qm1) = (pm1 / gcd) * qm1 (avoids needing pm1*qm1 to fit in SSFBN_t). */
-    /* The gcd is at least 2 (both are even); Gcd and DivMod are constant time (BN-01).       */
+    /* lambda = lcm(pm1, qm1) = (pm1 / g) * qm1, g >= 2; Gcd and DivMod are constant time */
     SSFBNDivMod(&pm1Div, &rem, &pm1, &g);
     SSFBNMul(&prod, &pm1Div, &qm1);
     lambda.len = nLimbs;
@@ -1488,10 +1480,8 @@ bool _SSFRSAKeyGenDeriveTest(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t *q
 
 /* --------------------------------------------------------------------------------------------- */
 /* KeyGen stage 3: n = p * q, then encode (n, e) and (n, e, d, p, q, dp, dq, qInv) as DER.       */
-/* Not inlined: n and the encoders' locals stay off the frame the prime search, the derive       */
-/* stage and q^-1 run below. n is public. The multiply does not wipe its scratch (sums and       */
-/* products of halves of p and q): the caller's stack scrub, which runs after this, clears it.   */
 /* --------------------------------------------------------------------------------------------- */
+/* Not inlined so its locals stay off the frame earlier stages run below; the caller scrubs it */
 SSF_NOINLINE
 static bool _SSFRSAKeyGenEncode(uint16_t nLimbs, const SSFBN_t *d, const SSFBN_t *p,
                                 const SSFBN_t *q, const SSFBN_t *dp, const SSFBN_t *dq,
@@ -1535,8 +1525,7 @@ void (*_ssfrsaKeyGenPCTTestHook)(uint8_t *privDer, size_t privDerLen) = NULL;
 #endif /* SSF_CONFIG_RSA_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: pairwise consistency test (as SP 800-56B and FIPS 140-3 ask for) on the encoded     */
-/* key: the CRT private operation on c = 2, which is true only if its result^e mod n == c.       */
+/* Internal: pairwise consistency test (SP 800-56B, FIPS 140-3): CRT private op on c = 2.        */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so its frame and the private operation's run below KeyGen's, scrubbed here */
 SSF_NOINLINE
@@ -1618,32 +1607,33 @@ static bool _SSFRSAKeyGenCore(uint16_t bits, uint8_t *privKeyDerOut, size_t priv
     /* FIPS 186-5 A.1.1: new p, q and d while any key-pair criterion below fails. */
     for (attempts = 0u; attempts < SSF_RSA_KEYGEN_FIPS_MAX_ATTEMPTS; attempts++)
     {
-        /* Hard failure (no entropy, etc.) -- don't retry. */
+        /* Did prime generation fail hard (no entropy, etc.)? (no retry) */
         if (!_SSFRSAKeyGenPrimes(bits, &p, &q, &nLimbs)) goto cleanup;
 
-        /* A.1.3 step 5.5: |p - q| > 2^(halfBits - 100). */
+        /* Is |p - q| <= 2^(halfBits - 100) (FIPS 186-5 A.1.3 step 5.5)? */
         if (!SSFRSAFipsPrimeDistanceOK(&p, &q, halfBits)) continue;
 
-        /* Soft failure inside Derive (retriable: fresh primes give a fresh lambda(n)). */
+        /* Did deriving d fail? (retriable: fresh primes give a fresh lambda(n)) */
         if (!_SSFRSAKeyGenDerive(nLimbs, &p, &q, &d, &dp, &dq)) continue;
 
-        /* qInv = q^(-1) mod p, by the constant-time safegcd (p is odd; q < p is coprime to */
-        /* it). Called from here, not from the derive stage, so it does not run below that  */
-        /* stage's frame.                                                                    */
+        /* Is q not invertible mod p? (constant-time safegcd, run here off Derive's frame) */
         if (!SSFBNModInvCT(&qInv, &q, &p)) continue;
 
-        /* A.1.1: d > 2^halfBits, defending against Wiener. */
+        /* Is d <= 2^halfBits (FIPS 186-5 A.1.1, the Wiener-attack bound)? */
         if (!SSFRSAFipsDLowerBoundOK(&d, halfBits)) continue;
 
         ok = true;
         break;
     }
+    /* Did every attempt fail? */
     if (!ok) goto cleanup;
 
+    /* Did the encoding fail? */
     if (!_SSFRSAKeyGenEncode(nLimbs, &d, &p, &q, &dp, &dq, &qInv,
                              privKeyDerOut, privKeyDerSize, privKeyDerLenOut,
                              pubKeyDerOut, pubKeyDerSize, pubKeyDerLenOut))
     {
+        /* Yes, report failure */
         ok = false;
         goto cleanup;
     }
@@ -1737,6 +1727,7 @@ static bool _SSFRSAEmsaPkcs1Encode(SSFRSAHash_t hash, const uint8_t *hashVal, si
 
     /* PS must be at least 8 bytes (RFC 8017 Section 9.2). */
     tLen = SSF_RSA_DIGEST_INFO_PREFIX_LEN + hashLen;
+    /* Is EM too short for T and 8 bytes of PS? */
     if (emLen < (tLen + 11u)) return false;
     psLen = (emLen - tLen) - 3u;
 
@@ -1800,16 +1791,16 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
     /* An empty key is malformed DER, not a contract failure */
     if (privKeyDerLen == 0u) return false;
 
-    /* d is not imported: the CRT private operation does not use it. dp, dq and qInv are */
-    /* width-checked here and read from privKeyDer by the private operation.              */
+    /* d is not imported (CRT); dp, dq, qInv are width-checked here, read later from privKeyDer */
     if (!_SSFRSAPrivKeyDecode(privKeyDer, privKeyDerLen, &n, &e, NULL,
                               &p, &q, &dp, &dq, &qInv, &nLimbs)) goto cleanup;
     if (!_SSFRSASignKeyOK(&n, &e)) goto cleanup;
 
     keyBytes = (SSFBNBitLen(&n) + 7u) / 8u;
+    /* Is sigOut smaller than the key? */
     if (sigSize < keyBytes) goto cleanup;
 
-    /* Build EM in sigOut (sigSize >= keyBytes); hashVal may lie inside sigOut.      */
+    /* Build EM in sigOut (sigSize >= keyBytes); hashVal may lie inside sigOut */
     if (!_SSFRSAEmsaPkcs1Encode(hash, hashVal, hLen, em, keyBytes)) goto cleanup;
     emBuilt = true;
 
@@ -1862,6 +1853,7 @@ bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash
     if (!_SSFRSAVerifyKeyOK(&ctx.mod, &e)) return false;
 
     keyBytes = (SSFBNBitLen(&ctx.mod) + 7u) / 8u;
+    /* Is the signature other than the key's length? */
     if (sigLen != keyBytes) return false;
 
     /* Import signature and perform public-key operation; the recovered EM is in ctx.rr */
@@ -1910,6 +1902,7 @@ static void _SSFRSAMGF1Xor(SSFRSAHash_t hash, const uint8_t *seed, size_t seedLe
         _SSFRSAHashBeginUpdateEnd(hash, seed, seedLen, cBuf, 4, hashOut, sizeof(hashOut));
 
         toCopy = bufLen - generated;
+        /* Is more than one hash output left to mask? */
         if (toCopy > hLen) toCopy = hLen;
         for (k = 0; k < toCopy; k++) bufInOut[generated + k] ^= hashOut[k];
         generated += toCopy;
@@ -1961,8 +1954,7 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
     /* The salt is as long as the hash */
     sLen = hLen;
 
-    /* d is not imported: the CRT private operation does not use it. dp, dq and qInv are */
-    /* width-checked here and read from privKeyDer by the private operation.              */
+    /* d is not imported (CRT); dp, dq, qInv are width-checked here, read later from privKeyDer */
     if (!_SSFRSAPrivKeyDecode(privKeyDer, privKeyDerLen, &n, &e, NULL,
                               &p, &q, &dp, &dq, &qInv, &nLimbs)) goto cleanup;
     if (!_SSFRSASignKeyOK(&n, &e)) goto cleanup;
@@ -1971,7 +1963,9 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
     emLen = (emBits + 7u) / 8u;
     keyBytes = (SSFBNBitLen(&n) + 7u) / 8u;
 
+    /* Is EM too short for H, the salt and two bytes (RFC 8017 9.1.1 step 3)? */
     if (emLen < ((hLen + sLen) + 2u)) goto cleanup;
+    /* Is sigOut smaller than the key? */
     if (sigSize < keyBytes) goto cleanup;
 
     dbLen = (emLen - hLen) - 1u;
@@ -2037,8 +2031,7 @@ cleanup:
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: decodes the public key, writes sig^e mod n to emOut as *keyBytesOut BE bytes;       */
-/* false if the key or sig is malformed or an emLenMin-byte EM cannot fit the modulus.           */
+/* Internal: sig^e mod n to emOut as *keyBytesOut BE bytes; false if malformed or EM cannot fit. */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so the bignums are off SSFRSAVerifyPSS's frame while it hashes (MGF1, H') */
 SSF_NOINLINE
@@ -2057,15 +2050,16 @@ static bool _SSFRSAPSSRecoverEM(const uint8_t *pubKeyDer, size_t pubKeyDerLen, c
     SSF_REQUIRE(keyBytesOut != NULL);
     SSF_REQUIRE(emBitsOut != NULL);
 
-    /* Early failures below depend only on public values (pubKey contents, sigLen). */
-    /* The modulus is decoded straight into the Montgomery context */
+    /* The modulus is decoded straight into the Montgomery context; failures here are public */
     if (!_SSFRSAPubKeyDecode(pubKeyDer, pubKeyDerLen, &ctx.mod, &e, &keyLimbs)) return false;
     if (!_SSFRSAVerifyKeyOK(&ctx.mod, &e)) return false;
 
     *emBitsOut = (size_t)SSFBNBitLen(&ctx.mod) - 1u;
     *keyBytesOut = ((size_t)SSFBNBitLen(&ctx.mod) + 7u) / 8u;
 
+    /* Is the signature other than the key's length? */
     if (sigLen != *keyBytesOut) return false;
+    /* Is the modulus too short for an emLenMin-byte EM? */
     if (((*emBitsOut + 7u) / 8u) < emLenMin) return false;
 
     /* Import signature and perform public-key operation; the recovered EM is in ctx.rr */
@@ -2112,8 +2106,7 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
 
     sLen = saltLen;
 
-    /* Public-key operation: EM = sig^e mod n as keyBytes bytes in emFull. Its failures depend */
-    /* only on public values (pubKey contents, sigLen, the lengths).                           */
+    /* EM = sig^e mod n as keyBytes bytes in emFull; its failures depend only on public values */
     if (!_SSFRSAPSSRecoverEM(pubKeyDer, pubKeyDerLen, sig, sigLen, (hLen + sLen) + 2u, emFull,
                              &keyBytes, &emBits)) return false;
     emLen = (emBits + 7u) / 8u;

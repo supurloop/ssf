@@ -106,8 +106,7 @@ typedef enum
 /* Maximum signature size in bytes (equal to key size). */
 #define SSF_RSA_MAX_SIG_SIZE SSF_RSA_MAX_KEY_BYTES
 
-/* Maximum DER-encoded public key size: SEQUENCE header 4, n 4 + 1 + key bytes, e up to 2 + 33 */
-/* (the decoders accept a 256-bit e) */
+/* Maximum DER public key size: SEQUENCE header 4, n 4 + 1 + key bytes, 256-bit e up to 2 + 33 */
 #define SSF_RSA_MAX_PUB_KEY_DER_SIZE (SSF_RSA_MAX_KEY_BYTES + 44u)
 
 /* Maximum DER-encoded private key size. */
@@ -128,9 +127,7 @@ typedef enum
     (((SSF_RSA_SIGN_STACK_SCRUB_EXP > SSF_RSA_SIGN_STACK_SCRUB_INV) ? \
       SSF_RSA_SIGN_STACK_SCRUB_EXP : SSF_RSA_SIGN_STACK_SCRUB_INV) + \
      (size_t)SSF_RSA_CONFIG_STACK_SCRUB_MARGIN)
-/* Key generation: the deepest of the prime-width Miller-Rabin chain, the q^-1 mod p chain (the */
-/* deepest for K < 4) and the derive stage (its own frame and the SSFBNMod below it; never the  */
-/* deepest of the three, kept so a change to that stage cannot leave the scrub short unseen)    */
+/* Key generation: the deepest of the Miller-Rabin, q^-1 mod p and derive-stage chains */
 #define SSF_RSA_KEYGEN_STACK_SCRUB_MR \
     ((SSF_RSA_STACK_SCRUB_L * (20u + (2u * SSF_RSA_STACK_SCRUB_T))) + 400u + \
      (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 32u) ? 8u : 0u))

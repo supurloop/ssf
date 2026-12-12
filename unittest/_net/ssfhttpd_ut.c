@@ -82,6 +82,11 @@ typedef struct
 
 #define SSF_HTTPD_UT_TX_CAP (32768u)
 
+/* true for the second pass: every recv() and send() of 1 byte and every other send()      */
+/* WANT_WRITE, where the test sets no size or stall of its own                             */
+static bool _utIsStress;
+#define SSF_HTTPD_UT_WHOLE (SIZE_MAX)        /* rxChunk/txChunk: whole, even under stress */
+
 /* Mock child transport */
 typedef struct
 {
@@ -186,6 +191,7 @@ static SSFNetIOResult_t _SSFHTTPDUTRecv(SSFNetTransport_t *t, uint8_t *bufOut, s
     if ((SSFPortGetTick64() - uc->lastRecv) < uc->script.rxGap) return SSF_NET_IO_WANT_READ;
     uc->lastRecv = SSFPortGetTick64();
     if ((uc->script.rxChunk != 0) && (n > uc->script.rxChunk)) n = uc->script.rxChunk;
+    if (_utIsStress && (uc->script.rxChunk == 0)) n = 1u;
     if (n > bufSize) n = bufSize;
     memcpy(bufOut, &uc->script.rxData[uc->rxPos], n);
     uc->rxPos += n;
@@ -216,9 +222,14 @@ static SSFNetIOResult_t _SSFHTTPDUTSend(SSFNetTransport_t *t, const uint8_t *buf
     if ((uc->script.txStallAt != 0) && (uc->txLen >= uc->script.txStallAt))
     { return SSF_NET_IO_WANT_WRITE; }
     if (uc->script.isSendAlternate && ((uc->sendCount & 1u) == 1u)) return SSF_NET_IO_WANT_WRITE;
+    if (_utIsStress && (uc->script.txChunk == 0) && (uc->script.txStallAt == 0) &&
+        (uc->script.sendGap == 0) && ((uc->sendCount & 1u) == 1u))
+    { return SSF_NET_IO_WANT_WRITE; }
     if ((SSFPortGetTick64() - uc->lastSend) < uc->script.sendGap) return SSF_NET_IO_WANT_WRITE;
     uc->lastSend = SSFPortGetTick64();
     if ((uc->script.txChunk != 0) && (n > uc->script.txChunk)) n = uc->script.txChunk;
+    if (_utIsStress && (uc->script.txChunk == 0) && (uc->script.txStallAt == 0) &&
+        (uc->script.sendGap == 0)) n = 1u;
     SSF_ASSERT((uc->txLen + n) <= sizeof(uc->tx));
     memcpy(&uc->tx[uc->txLen], buf, n);
     uc->txLen += n;
@@ -719,6 +730,9 @@ static void _SSFHTTPDUTExpectClosed(const SSFHTTPDUTChild_t *uc, uint16_t status
     SSF_ASSERT(SSFHTTPHdrParseResponse(uc->tx, uc->txLen, &resp) == SSF_HTTP_HDR_COMPLETE);
     SSF_ASSERT(resp.status == status);
     SSF_ASSERT((resp.versionMajor == 1u) && (resp.versionMinor == 1u));
+    /* The status line's reason phrase is the standard one (RFC 9112 4) */
+    SSF_ASSERT((resp.reasonLen == strlen(reason)) &&
+               (memcmp(&uc->tx[resp.reasonOff], reason, resp.reasonLen) == 0));
     SSF_ASSERT(SSFHTTPHdrFieldIsOnly(uc->tx, &resp, "connection", "close", true));
     SSF_ASSERT(SSFHTTPHdrFieldIsOnly(uc->tx, &resp, "content-type",
                                      "text/plain; charset=utf-8", false));
@@ -823,6 +837,63 @@ static void _SSFHTTPDUTHeads(void)
     SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h\r\nHost: h\r\n\r\n", 400u);  /* Two */
     SSF_HTTPD_UT_HEAD("GET / HTTP/1.0\r\nHost: h\r\nHost: g\r\n\r\n", 400u);
     SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h\0x\r\n\r\n", 400u);        /* NUL */
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\rHost: h\r\n\r\n", 400u);            /* Bare CR */
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h\rx\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h\r\n\r\r\n", 400u);
+    SSF_HTTPD_UT_HEAD(" GET / HTTP/1.1\r\nHost: h\r\n\r\n", 400u);          /* Spaces */
+    SSF_HTTPD_UT_HEAD("GET /  HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1 \r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET\t/ HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / http/1.1\r\nHost: h\r\n\r\n", 400u);           /* Versions */
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.10\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/a.1\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1,1\r\nHost: h\r\n\r\n", 400u);
+
+    /* Host must be uri-host [ ":" port ] (RFC 9112 3.2, RFC 9110 7.2) */
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: a b\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: a/b\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: u@h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h:8x\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h:1:2\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h%2\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h%zz\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h%4g\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h\"\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h\x80\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: [::1\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: [::1]x\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: [::1]:8x\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: [1::2::3]\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: [zz]\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: []\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: [1.2.3.4]\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: [v1.\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: [v1."
+                      "012345678901234567890123456789012345678901234567890123456789]\r\n\r\n",
+                      400u);                                /* IP-literal over 64 */
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: [v1."
+                      "01234567890123456789012345678901234567890123456789012345678]\r\n\r\n",
+                      404u);                                /* 64 */
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost:\r\n\r\n", 404u);            /* Empty */
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: :80\r\n\r\n", 404u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h:\r\n\r\n", 404u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: Az09-._~!$&'()*+,;=%4a\r\n\r\n", 404u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: 999.1.1.1:65536\r\n\r\n", 404u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: [::ffff:1.2.3.4]:443\r\n\r\n", 404u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: [V7.a:b]\r\n\r\n", 404u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.0\r\nHost: a b\r\n\r\n", 400u);       /* 1.0 too */
+
+    /* Absolute-form must be an http(s) absolute-URI with a host and no userinfo */
+    SSF_HTTPD_UT_HEAD("GET http://u@h/ HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET http://h:8x/ HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET http://h/#f HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET http:///p HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET http://:80/p HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET http://h/%zz HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET http://[::1/ HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET http://[::1]:8/z?b HTTP/1.1\r\nHost: h\r\n\r\n", 404u);
+    SSF_HTTPD_UT_HEAD("GET HTTPS://h HTTP/1.1\r\nHost: x\r\n\r\n", 404u);
 
     /* 505: major version not 1 */
     SSF_HTTPD_UT_HEAD("GET / HTTP/2.0\r\nHost: h\r\n\r\n", 505u);
@@ -1370,7 +1441,8 @@ static void _SSFHTTPDUTResponder(void *ctx, SSFHTTPDReq_t *req)
 static void _SSFHTTPDUTProbe(void *ctx, SSFHTTPDReq_t *req)
 {
     static const char *bad[] = { "Content-Length", "transfer-encoding", "CONNECTION", "Date",
-                                 "Server", "Keep-Alive", "Content-Type", "X A", "", "X:" };
+                                 "Server", "Keep-Alive", "Content-Type", "UPGRADE", "X A", "",
+                                 "X:" };
     static SSFHTTPHdrField_t f;          /* static: kept across the assertion longjmps */
     static uint32_t i;
     static const uint8_t b = 0;
@@ -2233,7 +2305,7 @@ static void _SSFHTTPDUTExpect(void)
         SSFHTTPDDeInit();
     }
 
-    /* No 100 Continue: no body, HTTP/1.0, or a refusal (413, 404), which also closes */
+    /* No 100 Continue: no body, HTTP/1.0, or a refusal (413, 404, 405), which also closes */
     {
         static const struct { const char *req; uint16_t status; bool isClose; } no[] =
         {
@@ -2246,7 +2318,9 @@ static void _SSFHTTPDUTExpect(void)
             { SSF_HTTPD_UT_POST("/cap8", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(9)), 413u, true },
             { SSF_HTTPD_UT_POST("/none", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(1)), 413u, true },
             { SSF_HTTPD_UT_POST("/nope", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(1)), 404u, true },
-            { SSF_HTTPD_UT_POST("/nope", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_TE), 404u, true }
+            { SSF_HTTPD_UT_POST("/nope", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_TE), 404u, true },
+            { "PUT /cap8 HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(1) "\r\n",
+              405u, true }
         };
 
         for (i = 0; i < (sizeof(no) / sizeof(no[0])); i++)
@@ -3164,6 +3238,7 @@ static void _SSFHTTPDUTStreamed(void)
     n = _SSFHTTPDUTUpReq(req, sizeof(req), "/up", 11u, 0, "", "");
     _SSFHTTPDUTSetupUp(0);
     _utUp.isOverTake = true;
+    _utScript.rxChunk = n;                        /* The body is there when the handler returns */
     _SSFHTTPDUTOpen(req, n);
     /* The handler checks with SSF_ASSERT_TEST, which does not nest, so it runs first */
     for (i = 0; (i < 1000u) && (_utUp.handlerCalls == 0); i++) (void)SSFHTTPDTask(NULL);
@@ -3512,6 +3587,7 @@ static void _SSFHTTPDUTRespStream(void)
         _SSFHTTPDUTSetupOut();
         _utOut.total = 100u;
         if (m == 0) _utOut.bodyLen = 100u;
+        _utScript.txChunk = SSF_HTTPD_UT_WHOLE;
         _SSFHTTPDUTOpen(SSF_HTTPD_UT_O, sizeof(SSF_HTTPD_UT_O) - 1u);
         uc = _SSFHTTPDUTRun(3000u);
         _SSFHTTPDUTOutCheck(uc, false, (m == 0) ? SSF_HTTPD_UT_FRAME_LENGTH :
@@ -3670,6 +3746,7 @@ static void _SSFHTTPDUTRespStream(void)
         _utOut.isBigHead = true;
         _utOut.bigHeadRoom = (m == 0) ? 10u : 0;
         _utOut.total = 100u;
+        _utScript.txChunk = SSF_HTTPD_UT_WHOLE;
         _SSFHTTPDUTOpen(SSF_HTTPD_UT_O, sizeof(SSF_HTTPD_UT_O) - 1u);
         uc = _SSFHTTPDUTRun(3000u);
         _SSFHTTPDUTOutCheck(uc, false, SSF_HTTPD_UT_FRAME_CHUNKED, false);
@@ -4183,7 +4260,7 @@ static void _SSFHTTPDUTHosts(void)
     typedef struct
     {
         const char *req;             /* Request head */
-        uint16_t status;             /* 200 handled, 421 refused */
+        uint16_t status;             /* 200 handled, 421 refused, 400 not a host */
     } SSFHTTPDUTHostCase_t;
     static const SSFHTTPDUTHostCase_t cases[] =
     {
@@ -4195,10 +4272,10 @@ static void _SSFHTTPDUTHosts(void)
         { "GET /open HTTP/1.1\r\nHost: dev.local.evil.com\r\n\r\n", 421u },
         { "GET /open HTTP/1.1\r\nHost: dev.loca\r\n\r\n", 421u },
         { "GET /open HTTP/1.1\r\nHost: xdev.local\r\n\r\n", 421u },
-        { "GET /open HTTP/1.1\r\nHost: dev.local:80a\r\n\r\n", 421u },
-        { "GET /open HTTP/1.1\r\nHost: dev.local:/\r\n\r\n", 421u },
-        { "GET /open HTTP/1.1\r\nHost: dev.local:80:80\r\n\r\n", 421u },
-        { "GET /open HTTP/1.1\r\nHost: user@dev.local\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: dev.local:80a\r\n\r\n", 400u },
+        { "GET /open HTTP/1.1\r\nHost: dev.local:/\r\n\r\n", 400u },
+        { "GET /open HTTP/1.1\r\nHost: dev.local:80:80\r\n\r\n", 400u },
+        { "GET /open HTTP/1.1\r\nHost: user@dev.local\r\n\r\n", 400u },
         { "GET /open HTTP/1.1\r\nHost: :80\r\n\r\n", 421u },
         { "GET /open HTTP/1.1\r\nHost:\r\n\r\n", 421u },
         /* Addresses cannot be rebound, so any is taken */
@@ -4216,8 +4293,8 @@ static void _SSFHTTPDUTHosts(void)
         { "GET /open HTTP/1.1\r\nHost: 1.2.3.4a\r\n\r\n", 421u },
         { "GET /open HTTP/1.1\r\nHost: [::1]\r\n\r\n", 200u },
         { "GET /open HTTP/1.1\r\nHost: [fe80::1]:80\r\n\r\n", 200u },
-        { "GET /open HTTP/1.1\r\nHost: [::1\r\n\r\n", 421u },
-        { "GET /open HTTP/1.1\r\nHost: [::1]x\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: [::1\r\n\r\n", 400u },
+        { "GET /open HTTP/1.1\r\nHost: [::1]x\r\n\r\n", 400u },
         /* Absolute-form's authority overrides Host */
         { "GET http://dev.local/open HTTP/1.1\r\nHost: evil.com\r\n\r\n", 200u },
         { "GET HTTPS://dev.local:8/open?q=1 HTTP/1.1\r\nHost: evil.com\r\n\r\n", 200u },
@@ -4225,7 +4302,7 @@ static void _SSFHTTPDUTHosts(void)
         { "GET http://dev.local.evil.com/open HTTP/1.1\r\nHost: dev.local\r\n\r\n", 421u },
         { "GET http://evil.com?x HTTP/1.1\r\nHost: dev.local\r\n\r\n", 421u },
         { "GET http://dev.local?x HTTP/1.1\r\nHost: evil.com\r\n\r\n", 404u },
-        { "GET http://dev.local#x HTTP/1.1\r\nHost: evil.com\r\n\r\n", 404u },
+        { "GET http://dev.local#x HTTP/1.1\r\nHost: evil.com\r\n\r\n", 400u },
         /* HTTP/1.0 may leave Host out, and then names no allowed host */
         { "GET /open HTTP/1.0\r\nHost: dev.local\r\n\r\n", 200u },
         { "GET /open HTTP/1.0\r\n\r\n", 421u },
@@ -4698,7 +4775,7 @@ static void _SSFHTTPDUTCors(void)
     }
 
     /* The policy is checked */
-    for (m = 0; m < 14u; m++)
+    for (m = 0; m < 15u; m++)
     {
         _SSFHTTPDUTSetupCors();
         origins[0] = "http://a";
@@ -4718,6 +4795,7 @@ static void _SSFHTTPDUTCors(void)
             break;
         case 11: _utCors.exposeHeadersOpt = ""; break;
         case 12: _utCors.exposeHeadersOpt = "a\x01"; break;
+        case 13: origins[0] = "*"; break;
         default: _utCors.exposeHeadersOpt = longStr; break;
         }
         if (m >= 3u)
@@ -6101,9 +6179,9 @@ static void _SSFHTTPDUTStatic(void)
 #endif /* SSF_HTTPD_CONFIG_ENABLE_STATIC */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Performs the ssfhttpd unit test.                                                              */
+/* Runs every test once.                                                                         */
 /* --------------------------------------------------------------------------------------------- */
-void SSFHTTPDUnitTest(void)
+static void _SSFHTTPDUTPass(void)
 {
     _SSFHTTPDUTLifecycle();
     _SSFHTTPDUTAdmission();
@@ -6135,3 +6213,16 @@ void SSFHTTPDUnitTest(void)
     }
 }
 #endif /* SSF_CONFIG_HTTPD_UNIT_TEST */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Performs the ssfhttpd unit test.                                                              */
+/* --------------------------------------------------------------------------------------------- */
+void SSFHTTPDUnitTest(void)
+{
+    /* Every test twice: as written, then with every byte in its own recv() and send() */
+    for (_utIsStress = false; ; _utIsStress = true)
+    {
+        _SSFHTTPDUTPass();
+        if (_utIsStress) break;
+    }
+}

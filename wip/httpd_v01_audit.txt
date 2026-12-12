@@ -1,0 +1,90 @@
+=====================================================================================================
+HTTPD V01 AUDIT: every rule of httpd_plan.txt 1.2-1.5 against unittest/_net/ssfhttpd_ut.c
+=====================================================================================================
+Date       : 2026-12-12
+Method     : each compound rule split into checkable claims; each mapped to a test that sends
+             the vector AND asserts the outcome (status, Connection: close / closed, fields).
+             A first map was made by a read-only agent; every gap it reported was verified
+             against the code before acting. References are test functions, not line numbers.
+Delivery   : the whole suite now runs twice (SSFHTTPDUnitTest): as written, then with every
+             recv() and send() 1 byte and every other send() WANT_WRITE, wherever a test sets no
+             size or stall of its own. So every vector is delivered a byte at a time and every
+             response is sent under a WANT_WRITE storm. Opt-outs (SSF_HTTPD_UT_WHOLE): three
+             cases that count sends or need the body present when the handler returns.
+             Stress pass found no server defect.
+
+-----------------------------------------------------------------------------------------------------
+RESULT BY RULE (C = covered, F = gap found and fixed in V01, N = not applicable / plan corrected)
+-----------------------------------------------------------------------------------------------------
+1.2 Request parsing
+  C  leading empty lines skipped, any count (Heads)
+  F  bare CR -> 400 (was only in ssfhttphdr_ut; Heads now: line end, field value, blank line)
+  C  bare LF -> 400 (Heads)
+  F  request-line spaces: leading, double, trailing SP, TAB -> 400 (Heads; was one vector)
+  F  invalid version: HTTX, http, 1.10, HTTP/1, a.1, 1,1 -> 400 (Heads; was one vector)
+  C  request line too long -> 414, whole and in pieces (Heads)
+  C  major 2 / 0 -> 505; 1.0 and 1.9 answered as 1.1 (Heads)
+  C  whitespace before first field, before colon, obs-fold -> 400 (Heads)
+  C  field section over rx / over MAX_FIELDS -> 431; exactly MAX_FIELDS fits (Heads)
+  C  1.1 without Host, two Hosts (1.1 and 1.0) -> 400 (Heads)
+  F  invalid Host value -> 400: NOT IMPLEMENTED before V01 (Host was only counted). Now
+     uri-host [":" port]: reg-name chars and %XX, or IP-literal via SSFURIParse (<= 64);
+     port digits. Checked before the 421 allowed-hosts test. 31 vectors (Heads), Hosts
+     table updated (6 malformed hosts now 400, not 421)
+  F  absolute-form must be valid: was routed if it had any authority. Now an http(s)
+     absolute-URI with a host, no userinfo (RFC 9110 4.2.4), no fragment (absolute-URI has
+     none) -> else 400 (Heads; Hosts: "http://dev.local#x" now 400, not 404)
+  C  absolute-form routed by path+query; authority overrides Host (Routing, Hosts)
+  C  OPTIONS * -> 204; * with other methods -> 400; CONNECT -> 501; authority-form -> 400
+  N  plan said "OPTIONS * 204 with Allow"; Allow describes a resource and * names none:
+     test asserts no Allow; plan text corrected
+  C  unknown method / lowercase / TRACE -> 501; 405 with Allow; HEAD on GET route (Routing)
+  C  body framing: chunked; TE+CL -> 400+close; chunked not last -> 400+close; unknown
+     coding -> 501+close; bad / differing CL -> 400+close; "5, 5" valid; exact CL bytes;
+     neither -> no body; TE in 1.0 -> 400+close (Bodies)
+  C  body over the route limit -> 413 + close (Bodies)
+  C  Expect: other -> 417; 100 sent on accept, after authFn; 1.0 ignored; empty body keeps
+     the connection (Expect, Auth)
+  F  Expect refusal with 405 (no 100, closes): vector added (Expect)
+  N  plan listed 415, which the server never sends: removed from the plan
+
+1.3 Responses
+  F  status line reason phrase: was checked only for 100; now every server-made answer
+     (ExpectClosed)
+  C  Date with a set clock, none without (Respond)
+  C  no Content-Length in 1xx / 204; 304 and HEAD bodiless, HEAD keeps the length
+  C  known length -> CL; unknown -> chunked (1.1) / close-delimited + close (1.0) (RespStream)
+  C  Server field from options; Allow with 405; WWW-Authenticate with 401
+  C  Content-Type on content; server bodies text/plain; charset=utf-8
+  C  no Content-Encoding by the server; static gzip with Vary (Static)
+
+1.4 Connections
+  C  1.1 persistent; Connection: close honored and echoed; 1.0 closes unless keep-alive
+  C  pipelining in order, next request bytes kept (Respond; also linger)
+  C  half-close then linger (Respond); keepAliveIdle; eviction of the oldest idle (Eviction)
+  C  framing errors, unread bodies, mid-head and mid-body timeouts close (Bodies, Timeouts)
+
+1.5 Security
+  C  strict parsing (1.2), TE/CL refusals (1.2)
+  C  app field values with CR/LF refused; server-owned names refused (Respond probe)
+  F  Upgrade refused from the app: listed in 1.5 but missing from the code; added
+  C  CORS fields refused from the app only with a policy (Cors)
+  C  headTimeout, bodyIdleTimeout, sendIdleTimeout, keepAliveIdle, maxRequestsPerConn
+  C  raw path routing (%2F not a separator); params decoded on request (Routing)
+  C  static: exact paths after dot-segment removal (Static)
+  N  plan said the helpers compare with SSFCryptCTMemEq; they only extract, and the docs tell
+     apps to compare with it: plan text corrected
+  C  CORS off by default; only allow-listed origins echoed; Vary: Origin
+  F  "*" as an allowed origin: would have been echoed (ACAO: * with credentials possible from a
+     non-browser client); now refused by Start
+  C  allowedHosts -> 421; no list takes any host (Hosts)
+
+-----------------------------------------------------------------------------------------------------
+CHECKS
+-----------------------------------------------------------------------------------------------------
+  Spot check (two passes, ~31 s), ASan, configs STATIC 0, SSE 0, TX 512 + CORS 0, MAX_CONNS 1,
+  RX 256, RX 65535, MAX_FIELDS 8: pass. 22 mutations of the new code: 3 hit the IP-literal
+  host-type check, since removed as redundant (a parsed "//[...]" is IPv6 or IPvFuture); of
+  the other 19, 15 killed and 4 equivalent, kept as read-past guards: an IP-literal without
+  "]", its 64-byte limit (the parse's size bound also catches it), "%" at the value's end,
+  and a failed parse (which also zeroes hostLen).

@@ -173,7 +173,18 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              through curl (gzip decoded), 406 without gzip, 401/200 with auth, 304 on the tag,
              404 for dotfiles and "/docs" without slash; output identical across runs; every
              error path exits 1 with a message.
-             Next: V01..V04.
+             V01 (audit wip/httpd_v01_audit.txt) committed. Decided 2026-12-12 (user): the
+             whole suite runs twice on every run, the second pass with 1-byte recv/send and
+             WANT_WRITE on every other send (_utIsStress; tests that count sends or need a
+             body present take SSF_HTTPD_UT_WHOLE); ~31 s. Found and fixed: Host values were
+             only counted, not checked (RFC 9112 3.2 MUST 400): now uri-host [":" port] with
+             IP-literals through SSFURIParse (<= 64 chars), before 421; absolute-form must be
+             an http(s) absolute-URI with a host, no userinfo, no fragment (was routed); app
+             Upgrade field refused (1.5 listed it); "*" refused as a CORS origin. Tests added:
+             bare CR, request-line space/version variants at the server, Expect + 405, reason
+             phrase in every server status line. Plan text fixed: OPTIONS * has no Allow, no
+             415, helpers do not compare.
+             Next: V02 (fuzz).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -226,7 +237,7 @@ spot checks, and leaves every other module unchanged in behavior. Changes are ma
     server MUST accept absolute-form [9112 3.2.2]: its authority is checked like Host and its
     path+query become the target the router sees.
   - Request-target forms [9112 3.2]: origin-form (routed), absolute-form (normalized to origin
-    form, above), asterisk-form only with OPTIONS (server-wide OPTIONS, 204 with Allow),
+    form, above), asterisk-form only with OPTIONS (server-wide OPTIONS, 204, no Allow: no resource),
     authority-form only with CONNECT (CONNECT is refused: 501, section 6).
   - Methods: a general-purpose server MUST support GET and HEAD [9110 9.1]. Unknown method:
     501 [9110 9.1]. Known method with no route accepting it on a matched path: 405 with an
@@ -253,8 +264,8 @@ spot checks, and leaves every other module unchanged in behavior. Changes are ma
   - Expect [9110 10.1.1]: "100-continue" is the only expectation; any other value: 417. For
     100-continue in an HTTP/1.1 request the server MUST either send a final status before
     reading the body, or send 100 Continue when it starts reading it. Plan: 100 Continue is
-    sent when the route accepts the body (after authFn, D11); a refusal (401, 404, 405, 413,
-    415) is sent without it and the connection closes unless the body is known empty.
+    sent when the route accepts the body (after authFn, D11); a refusal (401, 404, 405, 413)
+    is sent without it and the connection closes unless the body is known empty.
     100-continue in an HTTP/1.0 request is ignored [9110 10.1.1].
 
 1.3 RESPONSE RULES
@@ -313,7 +324,7 @@ spot checks, and leaves every other module unchanged in behavior. Changes are ma
     (SSFHTTPDPathParam). Static content (D13) matches exact table paths only, with no file
     system access, so traversal ("..") cannot reach anything outside the table; the target
     is run through SSFURIRemoveDotSegments before static lookup.
-  - Credentials: Basic/Bearer helpers compare with SSFCryptCTMemEq (constant time). Basic
+  - Credentials: Basic/Bearer helpers only extract; apps compare with SSFCryptCTMemEq. Basic
     over plaintext sends the password in clear: documented, not prevented (no TLS yet).
   - CORS: off by default; when on, Access-Control-Allow-Origin echoes only an origin in the
     configured allow-list (never "*" together with credentials [FETCH]), and Vary: Origin is

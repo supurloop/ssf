@@ -65,6 +65,7 @@ typedef enum
 #define SSF_HTTPD_REQ_SLOT_BITS (8u)                 /* A request id is generation, slot */
 #define SSF_HTTPD_REQ_GEN_MASK (0xFFFFFFul)
 #define SSF_HTTPD_CORS_NONE (0xFFu)                  /* No allowed origin */
+#define SSF_HTTPD_IP_LITERAL_MAX_LEN (64u)          /* Longest Host IP-literal; IPv6 is 47 */
 
 /* How the request body is framed */
 typedef enum
@@ -445,6 +446,8 @@ static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
             len = strlen(o);
             SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_ORIGIN_MAX_LEN));
             SSF_REQUIRE(o[len - 1u] != '/');
+            /* "*" is no origin, and never allowed with credentials ([FETCH] 3.2.5) */
+            SSF_REQUIRE(strcmp(o, "*") != 0);
             for (j = 0; j < len; j++) SSF_REQUIRE((o[j] > ' ') && (o[j] <= '~'));
         }
         SSF_REQUIRE((c->allowHeadersOpt == NULL) ||
@@ -926,6 +929,23 @@ static bool _SSFHTTPDIsHostOk(const SSFHTTPDConn_t *conn, const char *target)
         if ((strlen(name) == hostLen) && SSFMatchStrNI(auth, name, hostLen)) return true;
     }
     return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the NUL-terminated, len-byte target starts with http:// or https:// but is   */
+/* not an absolute-URI with a host and no userinfo; false for any other target.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsAbsoluteBad(const char *target, size_t len)
+{
+    SSFURIRef_t ref;
+
+    SSF_REQUIRE(target != NULL);
+
+    if ((SSFMatchStrNI(target, "http://", 7u) == false) &&
+        (SSFMatchStrNI(target, "https://", 8u) == false)) return false;
+    /* absolute-URI has no fragment; an http URI has a host and should not have userinfo */
+    return (SSFURIParse(target, len + 1u, false, &ref) == false) || ref.hasFragment ||
+           ref.hasUserinfo || (ref.hostLen == 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1678,7 +1698,14 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     conn->paramCount = 0;
     conn->isHead = (strcmp(method, "HEAD") == 0);
 
-    /* Does the request name a host this server does not answer to (DNS rebinding)? */
+    /* Is the target absolute-form, but not an http(s) absolute-URI with a host and no */
+    /* userinfo (RFC 9112 3.2.2, RFC 9110 4.2.1, 4.2.4)?                               */
+    if (_SSFHTTPDIsAbsoluteBad(target, conn->head.targetLen))
+    {
+        _SSFHTTPDRespondPlain(conn, 400u, NULL, isUnread, now);
+        return;
+    }
+    /* No, does the request name a host this server does not answer to (DNS rebinding)? */
     if (_SSFHTTPDIsHostOk(conn, target) == false)
     {
         /* Yes, misdirected (RFC 9110 15.5.20) */
@@ -1841,6 +1868,55 @@ static bool _SSFHTTPDCheckFraming(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the len bytes at v are a Host value: uri-host [ ":" port ] (RFC 9110 7.2).    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsHostValue(const uint8_t *v, size_t len)
+{
+    char lit[SSF_HTTPD_IP_LITERAL_MAX_LEN + 3u];   /* "//" IP-literal NUL */
+    SSFURIRef_t ref;
+    size_t i = 0;
+
+    SSF_REQUIRE((v != NULL) || (len == 0));
+
+    /* IP-literal = "[" ( IPv6address / IPvFuture ) "]" (RFC 3986 3.2.2)? */
+    if ((len > 0) && (v[0] == '['))
+    {
+        /* Yes, parsed as the authority of "//[...]", which is then IPv6 or IPvFuture */
+        while ((i < len) && (v[i] != ']')) i++;
+        if ((i == len) || ((i + 1u) > SSF_HTTPD_IP_LITERAL_MAX_LEN)) return false;
+        i++;
+        lit[0] = '/';
+        lit[1] = '/';
+        memcpy(&lit[2], v, i);
+        lit[i + 2u] = 0;
+        if (SSFURIParse(lit, sizeof(lit), true, &ref) == false) return false;
+    }
+    else
+    {
+        /* No, reg-name = *( unreserved / pct-encoded / sub-delims ), which IPv4address is too */
+        while ((i < len) && (v[i] != ':'))
+        {
+            if (v[i] == '%')
+            {
+                if (((i + 2u) >= len) || (SSFIsHex(v[i + 1u]) == false) ||
+                    (SSFIsHex(v[i + 2u]) == false)) return false;
+                i += 3u;
+                continue;
+            }
+            if ((((v[i] | 0x20u) < 'a') || ((v[i] | 0x20u) > 'z')) &&
+                ((v[i] < '0') || (v[i] > '9')) &&
+                ((v[i] == 0) || (strchr("-._~!$&'()*+,;=", v[i]) == NULL))) return false;
+            i++;
+        }
+    }
+    /* port = *DIGIT (RFC 3986 3.2.3) */
+    if (i == len) return true;
+    if (v[i] != ':') return false;
+    for (i++; i < len; i++) { if ((v[i] < '0') || (v[i] > '9')) return false; }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Sets whether conn closes after answering its checked request (RFC 9112 9.3, D09).             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPDDecidePersistence(SSFHTTPDConn_t *conn)
@@ -1861,6 +1937,21 @@ static void _SSFHTTPDDecidePersistence(SSFHTTPDConn_t *conn)
                     ((_ssfhttpd.opts.maxRequestsPerConn != 0) &&
                      (conn->requestCount >= _ssfhttpd.opts.maxRequestsPerConn));
     conn->isKeepAlive10 = (is11 == false) && (conn->isClose == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if conn's one Host field has a valid value (RFC 9112 3.2).                       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsHostFieldValid(const SSFHTTPDConn_t *conn)
+{
+    uint16_t index = 0;
+    const uint8_t *v;
+    size_t len;
+
+    SSF_REQUIRE(conn != NULL);
+
+    SSF_ASSERT(SSFHTTPHdrReqFindField(conn->rx, &conn->head, "host", &index, &v, &len));
+    return _SSFHTTPDIsHostValue(v, len);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1890,7 +1981,8 @@ static void _SSFHTTPDOnHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     }
     /* No, HTTP/1.1 and later need exactly one Host, HTTP/1.0 at most one (RFC 9112 3.2) */
     hostCount = SSFHTTPHdrReqFieldCount(conn->rx, h, "host");
-    if ((hostCount > 1u) || ((h->versionMinor >= 1u) && (hostCount == 0)))
+    if ((hostCount > 1u) || ((h->versionMinor >= 1u) && (hostCount == 0)) ||
+        ((hostCount == 1u) && (_SSFHTTPDIsHostFieldValid(conn) == false)))
     {
         _SSFHTTPDRespondPlain(conn, 400u, NULL, true, now);
         return;
@@ -2830,7 +2922,8 @@ bool SSFHTTPDIsReqLive(SSFHTTPDReqId_t id)
 static bool _SSFHTTPDIsServerField(SSFCStrIn_t nameStr)
 {
     static const char *const names[] = { "content-length", "transfer-encoding", "connection",
-                                         "keep-alive", "date", "server", "content-type" };
+                                         "keep-alive", "date", "server", "content-type",
+                                         "upgrade" };
     static const char cors[] = "access-control-";
     uint32_t i;
 

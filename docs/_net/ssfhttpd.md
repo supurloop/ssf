@@ -124,10 +124,12 @@ A checked request is answered by the first rule that applies:
 - Routes are tried in table order; the first that matches wins.
 - Patterns match the path only, never the query. Method names are case-sensitive.
 - An absolute-form target is routed by its path (`/` if empty). Its host is not checked
-  against `Host`.
+  against `Host`, but the target must be a valid URI with a host and no userinfo or fragment,
+  else 400.
 - `Allow` lists, in table order, the method of every route whose pattern matches, then `GET` if
-  a static file is at the path, then `HEAD` if either gave `GET`, then `OPTIONS`, each once. [`Start`](#ssfhttpdstart) checks that the
-  list of every route's method fits in `SSF_HTTPD_ALLOW_MAX_LEN` (128) characters.
+  a static file is at the path, then `HEAD` if either gave `GET`, then `OPTIONS`, each once.
+  [`Start`](#ssfhttpdstart) checks that the list of every route's method fits in
+  `SSF_HTTPD_ALLOW_MAX_LEN` (128) characters.
 - `TRACE` is not standard here, so it gets 501 unless a route names it.
 - A handler must start a response before it returns (D04); one that does not is answered
   500 Internal Server Error, the connection closes, and `doneFnOpt` reports
@@ -534,7 +536,7 @@ read.
 
 | Status | When |
 |--------|------|
-| 400 Bad Request | A request line or field line that breaks RFC 9112: extra or missing spaces, bare LF or CR, whitespace before a colon, a folded line, a control character. An HTTP/1.1 request without exactly one `Host`, or an HTTP/1.0 request with more than one. |
+| 400 Bad Request | A request line or field line that breaks RFC 9112: extra or missing spaces, bare LF or CR, whitespace before a colon, a folded line, a control character. An HTTP/1.1 request without exactly one `Host`, an HTTP/1.0 request with more than one, or a `Host` that is not `host[:port]` ([RFC 3986] 3.2.2: a name of letters, digits, `-._~!$&'()*+,;=` and `%XX`, or a bracketed IP literal of up to 64 characters; any IPv4 address is a name here). An absolute-form target that is not a valid `http`/`https` URI with a host, or that has userinfo (`user@`) or a fragment. |
 | 408 Request Timeout | Part of a head has arrived but not all of it within `headTimeout`, or the body stalled for `bodyIdleTimeout` |
 | 400, 413, 501 | A request body's framing or size; see [Request Bodies](#bodies) |
 | 417 Expectation Failed | An `Expect` member other than `100-continue`; see [Request Bodies](#bodies) |
@@ -925,7 +927,7 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 
 | `SSFHTTPDCORS_t` field | Description |
 |-------|-------------|
-| `allowedOrigins`, `allowedOriginCount` | 1..254 origins, each 1..`SSF_HTTPD_ORIGIN_MAX_LEN` (64) characters `'!'`..`'~'`, not ending in `/` |
+| `allowedOrigins`, `allowedOriginCount` | 1..254 origins, each 1..`SSF_HTTPD_ORIGIN_MAX_LEN` (64) characters `'!'`..`'~'`, not ending in `/`, and not `*` |
 | `allowCredentials` | Send `Access-Control-Allow-Credentials: true`, so pages may send cookies or `Authorization` |
 | `allowHeadersOpt` | Preflight `Access-Control-Allow-Headers`, such as `"Content-Type, Authorization"`: 1..`SSF_HTTPD_CORS_LIST_MAX_LEN` (128) characters of a field value; `NULL` for none |
 | `exposeHeadersOpt` | `Access-Control-Expose-Headers`: response fields a page may read beyond the safelisted ones; limits as above; `NULL` for none |
@@ -1102,7 +1104,7 @@ except [`GetReqId`](#ssfhttpdgetreqid), are refused after it.
 | `req` | in | `SSFHTTPDReq_t *` | The running handler's request. Non-`NULL`. |
 | `status` | in | `uint16_t` | 200..599 |
 | `contentTypeOpt` | in | `SSFCStrIn_t` | `Content-Type` value, such as `"application/json"`; `NULL` for none |
-| `fieldsOpt` | in | `const SSFHTTPHdrField_t *` | More fields: each name a token and not one the server writes (`Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Date`, `Server`, `Content-Type`, case ignored); each value `' '`..`'~'` and tabs, no space or tab at either end, may be `""`. May be `NULL` if `fieldCount` is 0. |
+| `fieldsOpt` | in | `const SSFHTTPHdrField_t *` | More fields: each name a token and not one the server writes (`Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Date`, `Server`, `Content-Type`, `Upgrade`, case ignored); each value `' '`..`'~'` and tabs, no space or tab at either end, may be `""`. May be `NULL` if `fieldCount` is 0. |
 | `fieldCount` | in | `uint16_t` | Fields in `fieldsOpt` |
 | `bodyOpt` | in | `const uint8_t *` | Body, copied. May be `NULL` if `bodyLen` is 0. |
 | `bodyLen` | in | `size_t` | Body length; 0 for 204 and 304 |

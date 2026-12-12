@@ -459,6 +459,9 @@ static void _SSFHTTPDUTLifecycle(void)
     _SSFHTTPDUTSetup(1u); _utOpts.headTimeout = 0; _SSFHTTPDUTStartAsserts();
     _SSFHTTPDUTSetup(1u); _utOpts.bodyIdleTimeout = 0; _SSFHTTPDUTStartAsserts();
     _SSFHTTPDUTSetup(1u); _utOpts.sendIdleTimeout = 0; _SSFHTTPDUTStartAsserts();
+#if SSF_HTTPD_CONFIG_ENABLE_SSE == 0
+    _SSFHTTPDUTSetup(1u); _utOpts.sseKeepAlive = 1u; _SSFHTTPDUTStartAsserts();
+#endif
     _SSFHTTPDUTSetup(1u); _utOpts.routesOpt = NULL; _SSFHTTPDUTStartAsserts();
     _SSFHTTPDUTSetup(1u); _utOpts.serverNameOpt = ""; _SSFHTTPDUTStartAsserts();
     _SSFHTTPDUTSetup(1u); _utOpts.serverNameOpt = " a"; _SSFHTTPDUTStartAsserts();
@@ -4717,6 +4720,835 @@ static void _SSFHTTPDUTCors(void)
 }
 #endif /* SSF_HTTPD_CONFIG_ENABLE_CORS */
 
+#if SSF_HTTPD_CONFIG_ENABLE_SSE == 1
+/* --------------------------------------------------------------------------------------------- */
+/* SSE: events the tests send, and what a client makes of them ([SSE] 9.2.6).                    */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    const char *event;
+    const char *id;
+    const char *data;
+    size_t dataLen;
+    const char *seen;                /* The data a client gets: line ends become LF */
+} SSFHTTPDUTSseEv_t;
+
+#define SSF_HTTPD_UT_SSE(event, id, data, seen) \
+    { (event), (id), (data), sizeof(data) - 1u, (seen) }
+static const SSFHTTPDUTSseEv_t _SSFHTTPDUtSseEv[] =
+{
+    SSF_HTTPD_UT_SSE(NULL, NULL, "hello", "hello"),
+    SSF_HTTPD_UT_SSE("up", "7", "a\r\nb\rc\nd", "a\nb\nc\nd"),
+    SSF_HTTPD_UT_SSE(NULL, "", "", ""),
+    SSF_HTTPD_UT_SSE("x", NULL, " lead", " lead"),
+    SSF_HTTPD_UT_SSE(NULL, NULL, "end\n", "end\n"),
+    SSF_HTTPD_UT_SSE(NULL, " 8", "\r\n\r\n", "\n\n"),
+    SSF_HTTPD_UT_SSE("", NULL, "\xc3\xa9t\xc3\xa9", "\xc3\xa9t\xc3\xa9"),
+    SSF_HTTPD_UT_SSE(NULL, NULL, "cr\r", "cr\n"),
+    SSF_HTTPD_UT_SSE("colon:", "i:d", "k: v", "k: v")
+};
+#define SSF_HTTPD_UT_SSE_EV (sizeof(_SSFHTTPDUtSseEv) / sizeof(_SSFHTTPDUtSseEv[0]))
+#define SSF_HTTPD_UT_SSE_MAX (256u)
+
+typedef struct
+{
+    uint32_t handlerCalls;
+    SSFHTTPDReqId_t id;
+    uint32_t handlerSends;           /* Events the handler sends after SSEBegin */
+    bool isHandlerEnd;               /* The handler ends the stream */
+    bool isRespondFirst;             /* The handler responds, then tries SSEBegin */
+    size_t bigLen;                   /* > 0: an X-Big field of this length, not X-A */
+    bool isBigRefused;               /* SSEBegin refuses the X-Big head; the handler responds */
+    bool isDbc;                      /* The handler checks SSEBegin's contract */
+    bool isNoReady;                  /* SSEBegin gets no readyFn */
+    uint32_t readyCalls;
+    uint32_t readySends;             /* Events readyFn sends */
+    bool isReadyEnd;                 /* readyFn ends the stream */
+    uint8_t sent[SSF_HTTPD_UT_SSE_MAX];   /* _SSFHTTPDUtSseEv index of each event queued */
+    uint32_t sentCount;
+    uint8_t body[SSF_HTTPD_UT_TX_CAP];    /* The response body the client got */
+    size_t bodyLen;
+} SSFHTTPDUTSse_t;
+static SSFHTTPDUTSse_t _utSse;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends _SSFHTTPDUtSseEv[k] on the stream, recording it if queued; returns what SSESend did.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDUTSseSend(uint32_t k)
+{
+    const SSFHTTPDUTSseEv_t *e = &_SSFHTTPDUtSseEv[k];
+
+    SSF_ASSERT(k < SSF_HTTPD_UT_SSE_EV);
+    if (SSFHTTPDSSESend(_utSse.id, e->event, e->id, (const uint8_t *)e->data, e->dataLen) ==
+        false) return false;
+    SSF_ASSERT(_utSse.sentCount < SSF_HTTPD_UT_SSE_MAX);
+    _utSse.sent[_utSse.sentCount++] = (uint8_t)k;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* An SSE readyFn: checks it may not reenter the server, then sends and ends as told.            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSseReady(void *ctx, SSFHTTPDReqId_t id)
+{
+    static SSFPortTick_t tick;
+    static uint32_t i;               /* static: kept across the assertion longjmps */
+
+    SSF_ASSERT(ctx == &_utSse);
+    SSF_ASSERT(id == _utSse.id);
+    SSF_ASSERT(SSFHTTPDIsReqLive(id));
+    _utSse.readyCalls++;
+    tick = 0;
+    SSF_ASSERT_TEST(SSFHTTPDTask(&tick));
+    SSF_ASSERT_TEST(SSFHTTPDStop());
+    for (i = 0; i < _utSse.readySends; i++)
+    { SSF_ASSERT(_SSFHTTPDUTSseSend(i % SSF_HTTPD_UT_SSE_EV)); }
+    if (_utSse.isReadyEnd) SSF_ASSERT(SSFHTTPDSSEEnd(id));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* The SSE route's handler.                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSseHandler(void *ctx, SSFHTTPDReq_t *req)
+{
+    static char big[SSF_HTTPD_CONFIG_TX_BUF_SIZE];
+    static SSFHTTPHdrField_t f;
+    static SSFHTTPDReq_t *r;         /* static: kept across the assertion longjmps */
+    static uint32_t i;
+    bool isHead;
+
+    SSF_ASSERT(ctx == &_utSse);
+    r = req;
+    _utSse.handlerCalls++;
+    _utSse.id = SSFHTTPDGetReqId(req);
+    _utDone.lastReq = req;
+    isHead = (strcmp(SSFHTTPDGetMethod(req), "HEAD") == 0);
+    if (_utSse.isDbc)
+    {
+        f.name = "Cache-Control";
+        f.value = "no-store";
+        SSF_ASSERT_TEST(SSFHTTPDSSEBegin(r, &f, 1u, NULL, NULL));
+        f.name = "cache-CONTROL";
+        SSF_ASSERT_TEST(SSFHTTPDSSEBegin(r, &f, 1u, NULL, NULL));
+        f.name = "Content-Type";
+        SSF_ASSERT_TEST(SSFHTTPDSSEBegin(r, &f, 1u, NULL, NULL));
+        f.name = "Transfer-Encoding";
+        SSF_ASSERT_TEST(SSFHTTPDSSEBegin(r, &f, 1u, NULL, NULL));
+        SSF_ASSERT_TEST(SSFHTTPDSSEBegin(r, NULL, 1u, NULL, NULL));
+        SSF_ASSERT_TEST(SSFHTTPDSSEBegin(NULL, NULL, 0, NULL, NULL));
+    }
+    f.name = "X-A";
+    f.value = "1";
+    if (_utSse.bigLen > 0)
+    {
+        SSF_ASSERT(_utSse.bigLen < sizeof(big));
+        memset(big, 'a', _utSse.bigLen);
+        big[_utSse.bigLen] = 0;
+        f.name = "X-Big";
+        f.value = big;
+    }
+    if (_utSse.isBigRefused)
+    {
+        SSF_ASSERT(SSFHTTPDSSEBegin(req, &f, 1u, NULL, NULL) == false);
+        SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, (const uint8_t *)"ok", 2u));
+        return;
+    }
+    if (_utSse.isRespondFirst)
+    {
+        SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, (const uint8_t *)"ok", 2u));
+        SSF_ASSERT(SSFHTTPDSSEBegin(req, NULL, 0, NULL, NULL) == false);
+        /* A live request that is not a stream */
+        SSF_ASSERT(SSFHTTPDIsReqLive(_utSse.id));
+        SSF_ASSERT(_SSFHTTPDUTSseSend(0) == false);
+        SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id) == false);
+        return;
+    }
+    SSF_ASSERT(_SSFHTTPDUTSseSend(0) == false);             /* Not a stream yet */
+    SSF_ASSERT(SSFHTTPDSSEBegin(req, &f, 1u, _utSse.isNoReady ? NULL : _SSFHTTPDUTSseReady,
+                                &_utSse));
+    /* Only one response */
+    SSF_ASSERT(SSFHTTPDSSEBegin(req, NULL, 0, NULL, NULL) == false);
+    SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, NULL, 0) == false);
+    SSF_ASSERT(SSFHTTPDRespondStream(req, 200u, NULL, NULL, 0, 1u, _SSFHTTPDUTOutFn,
+                                     NULL) == false);
+    SSF_ASSERT(SSFHTTPDGetReqId(req) == _utSse.id);
+    /* HEAD gets the head only, so there is no stream to send on */
+    for (i = 0; i < _utSse.handlerSends; i++)
+    { SSF_ASSERT(_SSFHTTPDUTSseSend(i % SSF_HTTPD_UT_SSE_EV) == (isHead == false)); }
+    if (_utSse.isHandlerEnd) SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id) == (isHead == false));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* A STREAMED route's handler: takes the body, which starts the stream.                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSseUpHandler(void *ctx, SSFHTTPDReq_t *req)
+{
+    SSF_ASSERT(ctx == &_utSse);
+    _utSse.handlerCalls++;
+    _utSse.id = SSFHTTPDGetReqId(req);
+    _utDone.lastReq = req;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* A STREAMED route's body sink: starts the stream from the first call, data or end.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDUTSseBodyIn(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data,
+                                 size_t dataLen, size_t *takenOut, bool isEnd)
+{
+    static const SSFHTTPHdrField_t f = { "X-A", "1" };
+
+    (void)data;
+    (void)isEnd;
+    SSF_ASSERT(ctx == &_utSse);
+    *takenOut = dataLen;
+    SSF_ASSERT(SSFHTTPDSSEBegin(req, &f, 1u, NULL, NULL));
+    return true;
+}
+
+static const SSFHTTPDRoute_t _SSFHTTPDUtSseRoutes[] =
+{
+    { "GET", "/s", _SSFHTTPDUTSseHandler, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, &_utSse },
+    { "PUT", "/su", _SSFHTTPDUTSseUpHandler, SSF_HTTPD_BODY_STREAMED, 0, NULL,
+      _SSFHTTPDUTSseBodyIn, &_utSse },
+    { NULL, "/d", _SSFHTTPDUTDoneHandler, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL }
+};
+
+#define SSF_HTTPD_UT_S SSF_HTTPD_UT_REQ("/s")
+#define SSF_HTTPD_UT_S10 "GET /s HTTP/1.0\r\n\r\n"
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets up one listener with the SSE routes and doneFn.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSetupSse(void)
+{
+    _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_RESPOND);
+    _utOpts.routesOpt = _SSFHTTPDUtSseRoutes;
+    _utOpts.routeCount =
+        (uint16_t)(sizeof(_SSFHTTPDUtSseRoutes) / sizeof(_SSFHTTPDUtSseRoutes[0]));
+    memset(&_utSse, 0, sizeof(_utSse));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Opens the server with request, runs it ms, and returns the child it accepted into.            */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPDUTChild_t *_SSFHTTPDUTSseOpen(const char *request, uint32_t ms)
+{
+    SSFHTTPDUTChild_t *uc;
+
+    _SSFHTTPDUTOpen(request, strlen(request));
+    uc = _SSFHTTPDUTRun(ms);
+    SSF_ASSERT(uc != NULL);
+    return uc;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks uc's SSE head and puts its body so far in _utSse.body; returns true if a chunked body  */
+/* has ended. is10: the request was HTTP/1.0, so the body is unframed.                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDUTSseBody(const SSFHTTPDUTChild_t *uc, bool is10)
+{
+    SSFHTTPHdrResponse_t resp;
+    SSFHTTPHdrChunked_t dec;
+    SSFHTTPHdrChunk_t r = SSF_HTTP_HDR_CHUNK_MORE;
+    size_t off;
+
+    SSF_ASSERT(uc != NULL);
+    SSF_ASSERT(SSFHTTPHdrParseResponse(uc->tx, uc->txLen, &resp) == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(resp.status == 200u);
+    SSF_ASSERT(_SSFHTTPDUTHas(uc->tx, &resp, "content-type", "text/event-stream"));
+    SSF_ASSERT(_SSFHTTPDUTHas(uc->tx, &resp, "cache-control", "no-cache"));
+    SSF_ASSERT((_utSse.bigLen > 0) || _SSFHTTPDUTHas(uc->tx, &resp, "x-a", "1"));
+    SSF_ASSERT(SSFHTTPHdrFieldIsOnly(uc->tx, &resp, "connection", "close", true));
+    SSF_ASSERT(SSFHTTPHdrFieldCount(uc->tx, &resp, "content-length") == 0);
+    off = resp.headLen;
+    _utSse.bodyLen = 0;
+    if (is10)
+    {
+        SSF_ASSERT(SSFHTTPHdrFieldCount(uc->tx, &resp, "transfer-encoding") == 0);
+        _utSse.bodyLen = uc->txLen - off;
+        memcpy(_utSse.body, &uc->tx[off], _utSse.bodyLen);
+        return false;
+    }
+    SSF_ASSERT(SSFHTTPHdrTransferEncoding(uc->tx, &resp) == SSF_HTTP_HDR_TE_CHUNKED);
+    SSFHTTPHdrChunkedInit(&dec);
+    while (r != SSF_HTTP_HDR_CHUNK_DONE)
+    {
+        size_t used = 0;
+        const uint8_t *data = NULL;
+        size_t dataLen = 0;
+
+        r = SSFHTTPHdrChunkedDecode(&dec, &uc->tx[off], uc->txLen - off, &used, &data, &dataLen);
+        SSF_ASSERT(r != SSF_HTTP_HDR_CHUNK_MALFORMED);
+        SSF_ASSERT((_utSse.bodyLen + dataLen) <= sizeof(_utSse.body));
+        if (dataLen > 0) memcpy(&_utSse.body[_utSse.bodyLen], data, dataLen);
+        _utSse.bodyLen += dataLen;
+        off += used;
+        if ((r == SSF_HTTP_HDR_CHUNK_MORE) && (used == 0) && (dataLen == 0)) break;
+    }
+    /* Nothing follows the stream */
+    SSF_ASSERT((r != SSF_HTTP_HDR_CHUNK_DONE) || (off == uc->txLen));
+    return r == SSF_HTTP_HDR_CHUNK_DONE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Parses _utSse.body as a client does ([SSE] 9.2.6) and checks it holds the events in           */
+/* _utSse.sent, in order; returns the number of comments.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFHTTPDUTSseCheck(void)
+{
+    static char type[32];
+    static char data[64];
+    static char lastId[32];
+    static char expectId[32];
+    size_t typeLen = 0;
+    size_t dataLen = 0;
+    size_t i = 0;
+    uint32_t comments = 0;
+    uint32_t events = 0;
+
+    lastId[0] = 0;
+    expectId[0] = 0;
+    while (i < _utSse.bodyLen)
+    {
+        const char *line = (const char *)&_utSse.body[i];
+        size_t lineLen = 0;
+        const char *colon;
+        size_t nameLen;
+        const char *value;
+        size_t valueLen;
+
+        /* A line ends with CRLF, LF or CR; an unended line is not processed */
+        while (((i + lineLen) < _utSse.bodyLen) && (line[lineLen] != '\r') &&
+               (line[lineLen] != '\n')) lineLen++;
+        if ((i + lineLen) == _utSse.bodyLen) break;
+        i += lineLen + 1u;
+        if ((line[lineLen] == '\r') && (i < _utSse.bodyLen) && (_utSse.body[i] == '\n')) i++;
+
+        /* A blank line dispatches the event */
+        if (lineLen == 0)
+        {
+            const SSFHTTPDUTSseEv_t *e;
+            size_t k;
+
+            if (dataLen == 0) { typeLen = 0; continue; }
+            dataLen--;                       /* The last LF */
+            SSF_ASSERT(events < _utSse.sentCount);
+            e = &_SSFHTTPDUtSseEv[_utSse.sent[events]];
+            if (e->id != NULL) { strcpy(expectId, e->id); }
+            k = ((e->event != NULL) && (e->event[0] != 0)) ? strlen(e->event) : 7u;
+            SSF_ASSERT(((typeLen == 0) ? 7u : typeLen) == k);
+            SSF_ASSERT(memcmp((typeLen == 0) ? "message" : type,
+                              ((e->event != NULL) && (e->event[0] != 0)) ? e->event : "message",
+                              k) == 0);
+            SSF_ASSERT((dataLen == strlen(e->seen)) && (memcmp(data, e->seen, dataLen) == 0));
+            SSF_ASSERT(strcmp(lastId, expectId) == 0);
+            events++;
+            typeLen = 0;
+            dataLen = 0;
+            continue;
+        }
+        /* A colon first: a comment */
+        if (line[0] == ':') { comments++; continue; }
+        /* name: value, one space after the colon dropped */
+        colon = memchr(line, ':', lineLen);
+        nameLen = (colon == NULL) ? lineLen : (size_t)(colon - line);
+        value = (colon == NULL) ? "" : (colon + 1);
+        valueLen = (colon == NULL) ? 0 : (lineLen - nameLen - 1u);
+        if ((valueLen > 0) && (value[0] == ' ')) { value++; valueLen--; }
+        if ((nameLen == 5u) && (memcmp(line, "event", 5u) == 0))
+        {
+            SSF_ASSERT(valueLen < sizeof(type));
+            memcpy(type, value, valueLen);
+            typeLen = valueLen;
+        }
+        else if ((nameLen == 4u) && (memcmp(line, "data", 4u) == 0))
+        {
+            SSF_ASSERT((dataLen + valueLen + 1u) <= sizeof(data));
+            memcpy(&data[dataLen], value, valueLen);
+            dataLen += valueLen;
+            data[dataLen++] = '\n';
+        }
+        else if ((nameLen == 2u) && (memcmp(line, "id", 2u) == 0))
+        {
+            SSF_ASSERT(valueLen < sizeof(lastId));
+            memcpy(lastId, value, valueLen);
+            lastId[valueLen] = 0;
+        }
+        else SSF_ERROR();                    /* The server writes no other field */
+    }
+    SSF_ASSERT(events == _utSse.sentCount);
+    return comments;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the stream on uc ended as result: done once, the id retired and the child closed.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSseEnded(const SSFHTTPDUTChild_t *uc, SSFHTTPDDone_t result)
+{
+    SSF_ASSERT(uc != NULL);
+    SSF_ASSERT((uc->isOpen == false) && (uc->closeCount == 1u));
+    SSF_ASSERT(uc->shutdownCount == ((result == SSF_HTTPD_DONE_SENT) ? 1u : 0));
+    SSF_ASSERT((_utDone.doneCount == 1u) && (_utDone.results[0] == result));
+    SSF_ASSERT(_utDone.doneIds[0] == _utSse.id);
+    SSF_ASSERT(SSFHTTPDIsReqLive(_utSse.id) == false);
+    SSF_ASSERT(_SSFHTTPDUTSseSend(0) == false);
+    SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id) == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests Server-Sent Events: the head, event encoding, room, readyFn, keep-alives and endings.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSse(void)
+{
+    static const char one[] = "event: up\nid: 7\ndata: a\ndata: b\ndata: c\ndata: d\n\n";
+    static uint8_t tooBig[SSF_HTTPD_CONFIG_TX_BUF_SIZE];
+    static const size_t txChunks[] = { 0, 1u, 7u };
+    SSFHTTPDUTChild_t *uc;
+    SSFPortTick_t t20 = (SSF_TICKS_PER_SEC * 20u) / 1000u;
+    uint32_t i;
+    uint32_t j;
+    uint32_t n;
+    static uint32_t k;               /* static: kept across the assertion longjmps */
+
+    /* Events from the handler and later reach the client as sent, chunked to HTTP/1.1, */
+    /* close-delimited to HTTP/1.0; SSEEnd ends the request SENT and closes              */
+    for (i = 0; i < 2u; i++)
+    {
+        for (j = 0; j < (sizeof(txChunks) / sizeof(txChunks[0])); j++)
+        {
+            _SSFHTTPDUTSetupSse();
+            _utScript.txChunk = txChunks[j];
+            _utSse.handlerSends = 2u;
+            uc = _SSFHTTPDUTSseOpen((i == 0) ? SSF_HTTPD_UT_S : SSF_HTTPD_UT_S10, 30u);
+            SSF_ASSERT(uc->isOpen && (_utSse.handlerCalls == 1u) && (_utDone.doneCount == 0));
+            SSF_ASSERT(SSFHTTPDIsReqLive(_utSse.id));
+            for (k = 0; k < (SSF_HTTPD_UT_SSE_EV * 3u); k++)
+            {
+                SSF_ASSERT(_SSFHTTPDUTSseSend(k % SSF_HTTPD_UT_SSE_EV));
+                if ((k % 4u) == 0) _SSFHTTPDUTRunFor(2u);
+            }
+            _SSFHTTPDUTRunFor(30u);
+            SSF_ASSERT(uc->isOpen);
+            /* All of it is out before the end */
+            SSF_ASSERT(_SSFHTTPDUTSseBody(uc, i == 1u) == false);
+            SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+            SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+            SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id) == false);
+            SSF_ASSERT(_SSFHTTPDUTSseSend(0) == false);
+            SSF_ASSERT(SSFHTTPDIsReqLive(_utSse.id));
+            (void)_SSFHTTPDUTRun(1000u);
+            SSF_ASSERT(_SSFHTTPDUTSseBody(uc, i == 1u) == (i == 0));
+            SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+            _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+            SSFHTTPDDeInit();
+        }
+    }
+
+    /* Each line of data is a data field, a space after every colon */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFHTTPDUTSetupSse();
+        uc = _SSFHTTPDUTSseOpen((i == 0) ? SSF_HTTPD_UT_S : SSF_HTTPD_UT_S10, 10u);
+        SSF_ASSERT(_SSFHTTPDUTSseSend(1u));
+        SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+        (void)_SSFHTTPDUTRun(1000u);
+        (void)_SSFHTTPDUTSseBody(uc, i == 1u);
+        SSF_ASSERT((_utSse.bodyLen == (sizeof(one) - 1u)) &&
+                   (memcmp(_utSse.body, one, _utSse.bodyLen) == 0));
+        SSFHTTPDDeInit();
+    }
+    for (k = 0; k < SSF_HTTPD_UT_SSE_EV; k++)
+    {
+        static const char *const exact[] =
+        {
+            "data: hello\n\n", NULL, "id: \ndata: \n\n", "event: x\ndata:  lead\n\n",
+            "data: end\ndata: \n\n", "id:  8\ndata: \ndata: \ndata: \n\n",
+            "event: \ndata: \xc3\xa9t\xc3\xa9\n\n", "data: cr\ndata: \n\n",
+            "event: colon:\nid: i:d\ndata: k: v\n\n"
+        };
+
+        SSF_ASSERT((sizeof(exact) / sizeof(exact[0])) == SSF_HTTPD_UT_SSE_EV);
+        if (exact[k] == NULL) continue;
+        _SSFHTTPDUTSetupSse();
+        uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S10, 10u);
+        SSF_ASSERT(_SSFHTTPDUTSseSend(k));
+        SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+        (void)_SSFHTTPDUTRun(1000u);
+        (void)_SSFHTTPDUTSseBody(uc, true);
+        SSF_ASSERT((_utSse.bodyLen == strlen(exact[k])) &&
+                   (memcmp(_utSse.body, exact[k], _utSse.bodyLen) == 0));
+        SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+        SSFHTTPDDeInit();
+    }
+
+    /* Ended in the handler, with or without events: HTTP/1.1 gets the last chunk */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFHTTPDUTSetupSse();
+        _utSse.handlerSends = i * 3u;
+        _utSse.isHandlerEnd = true;
+        uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 1000u);
+        SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false));
+        SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+        _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+        SSFHTTPDDeInit();
+    }
+    _SSFHTTPDUTSetupSse();
+    _utSse.isHandlerEnd = true;
+    uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S10, 1000u);
+    (void)_SSFHTTPDUTSseBody(uc, true);
+    SSF_ASSERT(_utSse.bodyLen == 0);
+    _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+    SSFHTTPDDeInit();
+
+    /* HEAD gets the head only and no stream; the request is done when it is sent */
+    _SSFHTTPDUTSetupSse();
+    _utSse.handlerSends = 1u;
+    _utSse.isHandlerEnd = true;
+    uc = _SSFHTTPDUTSseOpen("HEAD /s HTTP/1.1\r\nHost: h\r\n\r\n", 1000u);
+    {
+        SSFHTTPHdrResponse_t resp;
+
+        SSF_ASSERT(SSFHTTPHdrParseResponse(uc->tx, uc->txLen, &resp) == SSF_HTTP_HDR_COMPLETE);
+        SSF_ASSERT((resp.status == 200u) && (resp.headLen == uc->txLen));
+        SSF_ASSERT(_SSFHTTPDUTHas(uc->tx, &resp, "content-type", "text/event-stream"));
+    }
+    _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+    SSFHTTPDDeInit();
+
+    /* A request answered otherwise is not a stream; a head that does not fit is refused */
+    for (i = 0; i < 2u; i++)
+    {
+        size_t off;
+        SSFHTTPHdrResponse_t resp;
+        const uint8_t *h;
+        const uint8_t *body;
+        size_t bodyLen;
+
+        _SSFHTTPDUTSetupSse();
+        if (i == 0) _utSse.isRespondFirst = true;
+        else
+        {
+            _utSse.bigLen = SSF_HTTPD_CONFIG_TX_BUF_SIZE - 1u;
+            _utSse.isBigRefused = true;
+        }
+        uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 1000u);
+        SSF_ASSERT(_SSFHTTPDUTNextResp(uc, _SSFHTTPDUTZero(&off), false, &resp, &h, &body,
+                                       &bodyLen) == 200u);
+        SSF_ASSERT((bodyLen == 2u) && (memcmp(body, "ok", 2u) == 0));
+        /* The refused stream's Connection: close is not left behind */
+        SSF_ASSERT(SSFHTTPHdrFieldCount(h, &resp, "connection") == 0);
+        SSF_ASSERT((_utDone.doneCount == 1u) && (_utDone.results[0] == SSF_HTTPD_DONE_SENT));
+        SSFHTTPDDeInit();
+    }
+
+    /* SSEBegin's and SSESend's contracts */
+    _SSFHTTPDUTSetupSse();
+    _utSse.isDbc = true;
+    uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 10u);
+    SSF_ASSERT(uc->isOpen && SSFHTTPDIsReqLive(_utSse.id));
+    SSF_ASSERT_TEST(SSFHTTPDSSESend(_utSse.id, "a\nb", NULL, NULL, 0));
+    SSF_ASSERT_TEST(SSFHTTPDSSESend(_utSse.id, "a\r", NULL, NULL, 0));
+    SSF_ASSERT_TEST(SSFHTTPDSSESend(_utSse.id, NULL, "\n", NULL, 0));
+    SSF_ASSERT_TEST(SSFHTTPDSSESend(_utSse.id, NULL, "1\r2", NULL, 0));
+    SSF_ASSERT_TEST(SSFHTTPDSSESend(_utSse.id, NULL, NULL, NULL, 1u));
+    SSF_ASSERT(SSFHTTPDSSESend(_utSse.id, "", "", NULL, 0));
+    SSF_ASSERT(SSFHTTPDSSESend(SSF_HTTPD_REQ_ID_NONE, NULL, NULL, NULL, 0) == false);
+    SSF_ASSERT(SSFHTTPDSSESend(_utSse.id ^ (1ul << SSF_HTTPD_CONFIG_MAX_CONNS), NULL, NULL,
+                               NULL, 0) == false);
+    SSF_ASSERT(SSFHTTPDSSESend(0xFFFFFFFFul, NULL, NULL, NULL, 0) == false);
+    SSF_ASSERT(SSFHTTPDSSEEnd(0xFFFFFFFFul) == false);
+    SSFHTTPDStop();
+    SSF_ASSERT(SSFHTTPDIsReqLive(_utSse.id) == false);
+    SSF_ASSERT((_utDone.doneCount == 1u) && (_utDone.results[0] == SSF_HTTPD_DONE_STOPPED));
+    SSF_ASSERT(SSFHTTPDSSESend(_utSse.id, NULL, NULL, NULL, 0) == false);
+    SSFHTTPDDeInit();
+    SSF_ASSERT_TEST(SSFHTTPDSSESend(_utSse.id, NULL, NULL, NULL, 0));
+    SSF_ASSERT_TEST(SSFHTTPDSSEEnd(_utSse.id));
+
+    /* A full tx refuses an event whole; readyFn is told once, after tx is sent, and may send */
+    /* or end; with no readyFn nothing is told. Unsent bytes move up to make room.            */
+    for (i = 0; i < 4u; i++)
+    {
+        _SSFHTTPDUTSetupSse();
+        _utScript.isSendStall = true;
+        _utSse.isNoReady = (i == 3u);
+        _utSse.readySends = (i == 1u) ? 2u : 0;
+        _utSse.isReadyEnd = (i == 2u);
+        uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 10u);
+        for (n = 0; _SSFHTTPDUTSseSend(n % SSF_HTTPD_UT_SSE_EV); n++) { }
+        SSF_ASSERT(n >= 4u);
+        SSF_ASSERT(_SSFHTTPDUTSseSend(n % SSF_HTTPD_UT_SSE_EV) == false);
+        _SSFHTTPDUTRunFor(20u);
+        SSF_ASSERT(_utSse.readyCalls == 0);
+        /* One byte per Task frees the front of tx, enough for a short event */
+        uc->script.isSendStall = false;
+        uc->script.txChunk = 1u;
+        for (k = 0; k < 40u; k++) (void)SSFHTTPDTask(NULL);
+        SSF_ASSERT(_SSFHTTPDUTSseSend(0));
+        SSF_ASSERT(_utSse.readyCalls == 0);
+        uc->script.txChunk = 0;
+        _SSFHTTPDUTRunFor(30u);
+        SSF_ASSERT(_utSse.readyCalls == ((i == 3u) ? 0 : 1u));
+        SSF_ASSERT(uc->isOpen == (i != 2u));
+        if (i != 2u)
+        {
+            SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false) == false);
+            SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+            (void)_SSFHTTPDUTRun(1000u);
+        }
+        SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false));
+        SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+        _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+        SSFHTTPDDeInit();
+    }
+
+    /* An event that can never fit is refused, and readyFn is not told; the largest that fits */
+    /* an empty tx (with HTTP/1.1, its framing and the last chunk's reserve) is taken, then   */
+    /* refused while tx is full, and readyFn is told                                          */
+    memset(tooBig, 'a', sizeof(tooBig));
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFHTTPDUTSetupSse();
+        uc = _SSFHTTPDUTSseOpen((i == 0) ? SSF_HTTPD_UT_S : SSF_HTTPD_UT_S10, 10u);
+        SSF_ASSERT(SSFHTTPDSSESend(_utSse.id, NULL, NULL, tooBig, sizeof(tooBig) - 7u) == false);
+        _SSFHTTPDUTRunFor(20u);
+        SSF_ASSERT((_utSse.readyCalls == 0) && uc->isOpen);
+        for (n = SSF_HTTPD_CONFIG_TX_BUF_SIZE; n > 0; n--)
+        {
+            uint32_t digits = 0;
+
+            if (i == 1u) { if ((n + 8u) <= SSF_HTTPD_CONFIG_TX_BUF_SIZE) break; continue; }
+            for (k = n + 8u; k > 0; k >>= 8) digits += 2u;   /* Two hex digits a byte */
+            if ((digits + 2u + n + 8u + 2u + 5u) <= SSF_HTTPD_CONFIG_TX_BUF_SIZE) break;
+        }
+        SSF_ASSERT(SSFHTTPDSSESend(_utSse.id, NULL, NULL, tooBig, n + 1u) == false);
+        SSF_ASSERT(SSFHTTPDSSESend(_utSse.id, NULL, NULL, tooBig, n));
+        SSF_ASSERT(SSFHTTPDSSESend(_utSse.id, NULL, NULL, tooBig, n) == false);
+        _SSFHTTPDUTRunFor(20u);
+        SSF_ASSERT(_utSse.readyCalls == 1u);
+        SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+        (void)_SSFHTTPDUTRun(1000u);
+        SSF_ASSERT(_SSFHTTPDUTSseBody(uc, i == 1u) == (i == 0));
+        SSF_ASSERT(_utSse.bodyLen == (n + 8u));
+        _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+        SSFHTTPDDeInit();
+    }
+
+    /* Keep-alive comments go out only when nothing else has for sseKeepAlive */
+    for (i = 0; i < 3u; i++)
+    {
+        uint32_t comments;
+
+        _SSFHTTPDUTSetupSse();
+        _utOpts.sseKeepAlive = (i == 0) ? 0 : ((SSF_TICKS_PER_SEC * 30u) / 1000u);
+        _utOpts.sendIdleTimeout = t20;      /* An empty tx is not waiting on the client */
+        uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 10u);
+        /* The first is due sseKeepAlive after the head */
+        SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false) == false);
+        SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+        for (k = 0; k < 10u; k++)
+        {
+            /* i 2: an event every 10 ms leaves no gap for a comment */
+            if (i == 2u) SSF_ASSERT(_SSFHTTPDUTSseSend(k % SSF_HTTPD_UT_SSE_EV));
+            _SSFHTTPDUTRunFor(10u);
+        }
+        SSF_ASSERT(uc->isOpen && (_utDone.doneCount == 0));
+        SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false) == false);
+        comments = _SSFHTTPDUTSseCheck();
+        if (i == 1u) SSF_ASSERT((comments >= 2u) && (comments <= 4u));
+        else SSF_ASSERT(comments == 0);
+        SSFHTTPDDeInit();
+    }
+
+    /* The client closes, fails, or takes nothing for sendIdleTimeout; bytes it sends are */
+    /* dropped and no request after the stream is answered                                */
+    for (i = 0; i < 5u; i++)
+    {
+        static const char two[] = SSF_HTTPD_UT_S SSF_HTTPD_UT_D;
+
+        _SSFHTTPDUTSetupSse();
+        _utSse.handlerSends = 1u;
+        _utOpts.sendIdleTimeout = t20;
+        if (i == 0) _utScript.rxEndResult = SSF_NET_IO_CLOSED;
+        if (i == 1u) _utScript.rxEndResult = SSF_NET_IO_ERROR;
+        if (i == 2u) _utScript.sendFailResult = SSF_NET_IO_CLOSED;
+        if (i == 3u) _utScript.isSendStall = true;
+        if (i == 4u) _utScript.rxChunk = sizeof(SSF_HTTPD_UT_S) - 1u;
+        uc = _SSFHTTPDUTSseOpen(two, 100u);
+        SSF_ASSERT(_utDone.calls == 0);
+        if (i == 4u)
+        {
+            SSF_ASSERT(uc->isOpen && (uc->rxPos == (sizeof(two) - 1u)));
+            SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+            (void)_SSFHTTPDUTRun(1000u);
+            SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false));
+            SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+            _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+            SSF_ASSERT(_utDone.calls == 0);
+        }
+        else _SSFHTTPDUTSseEnded(uc, (i == 3u) ? SSF_HTTPD_DONE_TIMEOUT :
+                                 SSF_HTTPD_DONE_CLIENT_CLOSED);
+        SSFHTTPDDeInit();
+    }
+
+    /* A head is refused unless it leaves room for the last chunk */
+    {
+        size_t fixed;
+        SSFHTTPHdrResponse_t resp;
+
+        _SSFHTTPDUTSetupSse();
+        _utSse.bigLen = 1u;
+        uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 10u);
+        SSF_ASSERT(SSFHTTPHdrParseResponse(uc->tx, uc->txLen, &resp) == SSF_HTTP_HDR_COMPLETE);
+        fixed = resp.headLen - 1u;
+        SSFHTTPDDeInit();
+        for (i = 4u; i <= 5u; i++)
+        {
+            _SSFHTTPDUTSetupSse();
+            _utSse.bigLen = SSF_HTTPD_CONFIG_TX_BUF_SIZE - fixed - i;
+            _utSse.isBigRefused = (i == 4u);
+            _utSse.isHandlerEnd = true;
+            uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 1000u);
+            if (i == 4u)
+            {
+                size_t off;
+                const uint8_t *h;
+                const uint8_t *body;
+                size_t bodyLen;
+
+                SSF_ASSERT(_SSFHTTPDUTNextResp(uc, _SSFHTTPDUTZero(&off), false, &resp, &h,
+                                               &body, &bodyLen) == 200u);
+                SSF_ASSERT((bodyLen == 2u) && (memcmp(body, "ok", 2u) == 0));
+            }
+            else
+            {
+                SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false));
+                SSF_ASSERT(_utSse.bodyLen == 0);
+                _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+            }
+            SSFHTTPDDeInit();
+        }
+    }
+
+    /* After a quiet spell longer than sendIdleTimeout, an event or the end gets the full */
+    /* sendIdleTimeout for the client to start taking it                                 */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFHTTPDUTSetupSse();
+        _utOpts.sendIdleTimeout = t20;
+        uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 10u);
+        _SSFHTTPDUTRunFor(60u);
+        uc->script.isSendStall = true;
+        if (i == 0) SSF_ASSERT(_SSFHTTPDUTSseSend(1u));
+        else SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+        _SSFHTTPDUTRunFor(5u);
+        uc->script.isSendStall = false;
+        SSF_ASSERT(uc->isOpen && (_utDone.doneCount == 0));
+        _SSFHTTPDUTRunFor(10u);
+        if (i == 0) SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+        (void)_SSFHTTPDUTRun(1000u);
+        SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false));
+        SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+        _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+        SSFHTTPDDeInit();
+    }
+
+    /* A client taking a byte at a time is not timed out while it keeps taking */
+    _SSFHTTPDUTSetupSse();
+    _utOpts.sendIdleTimeout = t20;
+    uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 10u);
+    uc->script.txChunk = 1u;
+    uc->script.sendGap = (SSF_TICKS_PER_SEC * 2u) / 1000u;
+    SSF_ASSERT(_SSFHTTPDUTSseSend(1u));
+    SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+    (void)_SSFHTTPDUTRun(2000u);
+    SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false));
+    SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+    _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+    SSFHTTPDDeInit();
+
+    /* A stream ended while the app waits for room leaves nothing to the slot's next stream */
+    _SSFHTTPDUTSetupSse();
+    _utScript.isSendStall = true;
+    uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 10u);
+    for (n = 0; _SSFHTTPDUTSseSend(n % SSF_HTTPD_UT_SSE_EV); n++) { }
+    SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+    uc->script.isSendStall = false;
+    (void)_SSFHTTPDUTRun(1000u);
+    SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false));
+    SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+    _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+    _utScript.isSendStall = false;
+    _utListeners[0].pending = 1u;
+    _utSse.sentCount = 0;
+    SSF_ASSERT(_SSFHTTPDUTRun(30u) == uc);
+    SSF_ASSERT(uc->isOpen && (_utSse.handlerCalls == 2u) && (_utSse.readyCalls == 0));
+    SSF_ASSERT(_SSFHTTPDUTSseSend(0));
+    SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+    (void)_SSFHTTPDUTRun(1000u);
+    SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false));
+    SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+    SSF_ASSERT((_utSse.readyCalls == 0) && (_utDone.doneCount == 2u));
+    SSF_ASSERT(_utDone.results[1] == SSF_HTTPD_DONE_SENT);
+    SSFHTTPDDeInit();
+
+    /* A slot freed by a client's close serves the next connection as usual */
+    {
+        size_t off;
+        SSFHTTPHdrResponse_t resp;
+        const uint8_t *h;
+        const uint8_t *body;
+        size_t bodyLen;
+
+        _SSFHTTPDUTSetupSse();
+        _utScript.rxEndResult = SSF_NET_IO_CLOSED;
+        uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 100u);
+        _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_CLIENT_CLOSED);
+        _utScript.rxData = (const uint8_t *)SSF_HTTPD_UT_D_CLOSE;
+        _utScript.rxDataLen = sizeof(SSF_HTTPD_UT_D_CLOSE) - 1u;
+        _utScript.rxEndResult = SSF_NET_IO_WANT_READ;
+        _utListeners[0].pending = 1u;
+        SSF_ASSERT(_SSFHTTPDUTRun(1000u) == uc);
+        SSF_ASSERT(_SSFHTTPDUTNextResp(uc, _SSFHTTPDUTZero(&off), false, &resp, &h, &body,
+                                       &bodyLen) == 200u);
+        SSF_ASSERT((bodyLen == 2u) && (memcmp(body, "ok", 2u) == 0));
+        SSF_ASSERT((_utDone.doneCount == 2u) && (_utDone.results[1] == SSF_HTTPD_DONE_SENT));
+        SSFHTTPDDeInit();
+    }
+
+    /* A STREAMED route starts the stream from a body data call, or from the end call */
+    for (i = 0; i < 2u; i++)
+    {
+        static const char *const reqs[] =
+        {
+            "PUT /su HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabc",
+            "PUT /su HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n"
+        };
+
+        _SSFHTTPDUTSetupSse();
+        uc = _SSFHTTPDUTSseOpen(reqs[i], 20u);
+        SSF_ASSERT(uc->isOpen && (_utSse.handlerCalls == 1u) && SSFHTTPDIsReqLive(_utSse.id));
+        SSF_ASSERT(_SSFHTTPDUTSseSend(3u));
+        SSF_ASSERT(SSFHTTPDSSEEnd(_utSse.id));
+        (void)_SSFHTTPDUTRun(1000u);
+        SSF_ASSERT(_SSFHTTPDUTSseBody(uc, false));
+        SSF_ASSERT(_SSFHTTPDUTSseCheck() == 0);
+        _SSFHTTPDUTSseEnded(uc, SSF_HTTPD_DONE_SENT);
+        SSFHTTPDDeInit();
+    }
+
+    /* Stop ends an open stream */
+    _SSFHTTPDUTSetupSse();
+    uc = _SSFHTTPDUTSseOpen(SSF_HTTPD_UT_S, 10u);
+    SSFHTTPDStop();
+    SSF_ASSERT((uc->isOpen == false) && (_utDone.doneCount == 1u));
+    SSF_ASSERT(_utDone.results[0] == SSF_HTTPD_DONE_STOPPED);
+    SSF_ASSERT(_SSFHTTPDUTSseSend(0) == false);
+    SSFHTTPDDeInit();
+}
+#endif /* SSF_HTTPD_CONFIG_ENABLE_SSE */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfhttpd unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
@@ -4739,6 +5571,9 @@ void SSFHTTPDUnitTest(void)
         _SSFHTTPDUTRespStream();
         _SSFHTTPDUTAuth();
         _SSFHTTPDUTHosts();
+#if SSF_HTTPD_CONFIG_ENABLE_SSE == 1
+        _SSFHTTPDUTSse();
+#endif
 #if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
         /* CORS heads have up to 12 fields */
         if (SSF_HTTP_CONFIG_MAX_FIELDS >= 12u) _SSFHTTPDUTCors();

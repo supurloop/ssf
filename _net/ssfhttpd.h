@@ -103,6 +103,9 @@ typedef bool (*SSFHTTPDBodyOutFn_t)(void *ctx, SSFHTTPDReqId_t id, uint8_t *bufO
 /* Gives the Unix time in ticks; false if the clock is not set. SSFRTCGetUnixNow() fits. */
 typedef bool (*SSFHTTPDUnixNowFn_t)(SSFPortTick_t *unixSysOutOpt);
 
+/* Tells an SSE stream's app that tx has room again after SSFHTTPDSSESend() returned false. */
+typedef void (*SSFHTTPDSSEReadyFn_t)(void *ctx, SSFHTTPDReqId_t id);
+
 /* Reports how the request id ended; the id is no longer live. */
 typedef void (*SSFHTTPDDoneFn_t)(void *ctx, SSFHTTPDReqId_t id, SSFHTTPDDone_t result);
 
@@ -152,6 +155,7 @@ typedef struct
     SSFPortTick_t bodyIdleTimeout;       /* > 0. Most time between request body bytes */
     SSFPortTick_t sendIdleTimeout;       /* > 0. Most time the client takes no response bytes */
     SSFPortTick_t keepAliveIdle;         /* Close an idle connection after this; 0 => no reuse */
+    SSFPortTick_t sseKeepAlive;          /* SSE comment after this long unsent; 0 => none */
     uint16_t maxRequestsPerConn;         /* 0 => no limit */
     SSFHTTPDDoneFn_t doneFnOpt;          /* Told how each handled request ended; NULL => not */
     void *doneCtxOpt;                    /* Passed to doneFnOpt */
@@ -190,6 +194,21 @@ bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTyp
 bool SSFHTTPDRespondStream(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
                            const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
                            uint64_t bodyLen, SSFHTTPDBodyOutFn_t bodyOutFn, void *ctxOpt);
+
+#if SSF_HTTPD_CONFIG_ENABLE_SSE == 1
+/* Starts a Server-Sent Events stream (200, text/event-stream); false, with nothing sent, if */
+/* the head does not fit or the request already has a response.                             */
+bool SSFHTTPDSSEBegin(SSFHTTPDReq_t *req, const SSFHTTPHdrField_t *fieldsOpt,
+                      uint16_t fieldCount, SSFHTTPDSSEReadyFn_t readyFnOpt, void *ctxOpt);
+
+/* Queues one event whole on stream id; false, with nothing queued, if tx lacks room (then */
+/* readyFnOpt is called once tx is sent) or id is not an open stream.                     */
+bool SSFHTTPDSSESend(SSFHTTPDReqId_t id, SSFCStrIn_t eventOpt, SSFCStrIn_t idOpt,
+                     const uint8_t *dataOpt, size_t dataLen);
+
+/* Ends stream id once what is queued is sent; false if id is not an open stream. */
+bool SSFHTTPDSSEEnd(SSFHTTPDReqId_t id);
+#endif /* SSF_HTTPD_CONFIG_ENABLE_SSE */
 
 /* Returns the request's id, also after the handler has responded. */
 SSFHTTPDReqId_t SSFHTTPDGetReqId(const SSFHTTPDReq_t *req);

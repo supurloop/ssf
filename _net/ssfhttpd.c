@@ -119,6 +119,12 @@ struct SSFHTTPDConn
     void *bodyOutCtx;
     uint64_t outLeft;                /* Streamed body bytes still due, or SSF_HTTPD_LEN_UNKNOWN */
     bool isOutChunked;               /* The streamed body is sent chunked */
+    bool isSse;                      /* The response is an SSE stream for SSFHTTPDSSESend */
+    bool isSseEnd;                   /* SSE: SSFHTTPDSSEEnd was called; done once tx is sent */
+    bool isSseWant;                  /* SSE: a send found no room, so sseReadyFn is due */
+    SSFPortTick_t sseKeepAt;         /* SSE: when a keep-alive is due; set by each send */
+    SSFHTTPDSSEReadyFn_t sseReadyFn;
+    void *sseCtx;
     SSFHTTPDHandlerFn_t handler;     /* Runs once the body is read */
     void *handlerCtx;
     SSFHTTPDReq_t req;
@@ -366,6 +372,9 @@ static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
     SSF_REQUIRE(opts->headTimeout > 0);
     SSF_REQUIRE(opts->bodyIdleTimeout > 0);
     SSF_REQUIRE(opts->sendIdleTimeout > 0);
+#if SSF_HTTPD_CONFIG_ENABLE_SSE == 0
+    SSF_REQUIRE(opts->sseKeepAlive == 0);
+#endif
     if (opts->serverNameOpt != NULL)
     {
         size_t len = strlen(opts->serverNameOpt);
@@ -408,6 +417,7 @@ static void _SSFHTTPDConnClose(SSFHTTPDConn_t *conn)
     conn->transport->close(conn->transport);
     conn->state = SSF_HTTPD_CONN_FREE;
     conn->bodyOutFn = NULL;
+    conn->isSse = false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1862,6 +1872,217 @@ static bool _SSFHTTPDBodyOutPull(SSFHTTPDConn_t *conn, SSFPortTick_t now, bool *
     return true;
 }
 
+#if SSF_HTTPD_CONFIG_ENABLE_SSE == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Appends srcLen bytes of src to out at *lenInOut, or only counts them if out is NULL.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDSsePut(uint8_t *out, size_t *lenInOut, const void *src, size_t srcLen)
+{
+    SSF_REQUIRE(lenInOut != NULL);
+    SSF_REQUIRE(src != NULL);
+
+    if (out != NULL) memcpy(&out[*lenInOut], src, srcLen);
+    *lenInOut += srcLen;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes one event to out (NULL => only counts); returns its length. Each line of data, ended   */
+/* by CRLF, LF or CR, is a data field, so the client rejoins them with LF ([SSE] 9.2.6).         */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFHTTPDSseEncode(uint8_t *out, SSFCStrIn_t eventOpt, SSFCStrIn_t idOpt,
+                                 const uint8_t *dataOpt, size_t dataLen)
+{
+    size_t len = 0;
+    size_t i;
+
+    SSF_REQUIRE((dataOpt != NULL) || (dataLen == 0));
+
+    /* A space after each colon, so the one the client drops is never the value's */
+    if (eventOpt != NULL)
+    {
+        _SSFHTTPDSsePut(out, &len, "event: ", 7u);
+        _SSFHTTPDSsePut(out, &len, eventOpt, strlen(eventOpt));
+        _SSFHTTPDSsePut(out, &len, "\n", 1u);
+    }
+    if (idOpt != NULL)
+    {
+        _SSFHTTPDSsePut(out, &len, "id: ", 4u);
+        _SSFHTTPDSsePut(out, &len, idOpt, strlen(idOpt));
+        _SSFHTTPDSsePut(out, &len, "\n", 1u);
+    }
+    _SSFHTTPDSsePut(out, &len, "data: ", 6u);
+    for (i = 0; i < dataLen; i++)
+    {
+        /* Does a line end here? */
+        if ((dataOpt[i] == '\r') || (dataOpt[i] == '\n'))
+        {
+            /* Yes, CRLF is one line end */
+            if ((dataOpt[i] == '\r') && ((i + 1u) < dataLen) && (dataOpt[i + 1u] == '\n')) i++;
+            _SSFHTTPDSsePut(out, &len, "\ndata: ", 7u);
+        }
+        /* No */
+        else _SSFHTTPDSsePut(out, &len, &dataOpt[i], 1u);
+    }
+    /* The blank line dispatches the event */
+    _SSFHTTPDSsePut(out, &len, "\n\n", 2u);
+    return len;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the tx bytes an SSE piece of len bytes takes on conn, framing and reserve included.   */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFHTTPDSseNeed(const SSFHTTPDConn_t *conn, size_t len, size_t *lineLenOut)
+{
+    uint8_t line[SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN];
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(lineLenOut != NULL);
+
+    *lineLenOut = 0;
+    if (conn->isOutChunked == false) return len;
+    /* A chunk: its size line, the data and CRLF, with the last chunk's room kept for SSEEnd */
+    SSF_ASSERT(SSFHTTPHdrChunkBegin(line, sizeof(line), lineLenOut, len));
+    return *lineLenOut + len + 2u + 5u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Queues an event, or a keep-alive comment if isComment, whole on conn's tx; false if no room.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDSseQueue(SSFHTTPDConn_t *conn, SSFCStrIn_t eventOpt, SSFCStrIn_t idOpt,
+                              const uint8_t *dataOpt, size_t dataLen, bool isComment)
+{
+    size_t len;
+    size_t lineLen;
+    size_t need;
+    bool wasEmpty;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->isSse);
+
+    len = isComment ? 2u : _SSFHTTPDSseEncode(NULL, eventOpt, idOpt, dataOpt, dataLen);
+    need = _SSFHTTPDSseNeed(conn, len, &lineLen);
+    /* Is everything in tx sent? */
+    if (conn->txOff == conn->txLen)
+    {
+        /* Yes, start tx over */
+        conn->txOff = 0;
+        conn->txLen = 0;
+    }
+    /* Is there too little room after the unsent bytes? */
+    if (need > (sizeof(conn->tx) - conn->txLen))
+    {
+        /* Yes, move them to the front */
+        conn->txLen -= conn->txOff;
+        memmove(conn->tx, &conn->tx[conn->txOff], conn->txLen);
+        conn->txOff = 0;
+        if (need > (sizeof(conn->tx) - conn->txLen)) return false;
+    }
+    wasEmpty = (conn->txLen == 0);
+    /* Frame and write it */
+    if (conn->isOutChunked)
+    { SSF_ASSERT(SSFHTTPHdrChunkBegin(conn->tx, sizeof(conn->tx), &conn->txLen, len)); }
+    if (isComment) memcpy(&conn->tx[conn->txLen], ":\n", 2u);
+    else SSF_ASSERT(_SSFHTTPDSseEncode(&conn->tx[conn->txLen], eventOpt, idOpt, dataOpt,
+                                       dataLen) == len);
+    conn->txLen += len;
+    if (conn->isOutChunked)
+    { SSF_ASSERT(SSFHTTPHdrChunkEnd(conn->tx, sizeof(conn->tx), &conn->txLen)); }
+    /* Was tx empty, so the client was not waited on until now? */
+    if (wasEmpty)
+    {
+        /* Yes, its time to take the bytes starts now */
+        conn->deadline = SSFPortGetTick64() + _ssfhttpd.opts.sendIdleTimeout;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Serves conn's SSE stream: sends tx, sees client closes, calls readyFn, sends keep-alives, and */
+/* ends the request once SSEEnd's bytes are sent; true if it made progress.                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDPumpSse(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+{
+    SSFNetIOResult_t res;
+    size_t got = 0;
+    size_t sent = 0;
+    bool isProgress = false;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->isSse);
+
+    /* Did the client close? What else it sends is dropped: the stream ends with a close */
+    res = conn->transport->recv(conn->transport, conn->rx, sizeof(conn->rx), &got);
+    if ((res == SSF_NET_IO_CLOSED) || (res == SSF_NET_IO_ERROR))
+    {
+        /* Yes */
+        _SSFHTTPDReqEnd(conn, SSF_HTTPD_DONE_CLIENT_CLOSED);
+        _SSFHTTPDConnClose(conn);
+        return true;
+    }
+    if ((res == SSF_NET_IO_SUCCESS) && (got > 0)) isProgress = true;
+
+    /* No, is everything queued sent? */
+    if (conn->txOff == conn->txLen)
+    {
+        /* Yes, has the app ended the stream? */
+        if (conn->isSseEnd)
+        {
+            /* Yes, the request is done */
+            _SSFHTTPDSendDone(conn, now);
+            return true;
+        }
+        /* No, is the app waiting for room? */
+        if (conn->isSseWant)
+        {
+            /* Yes, tell it once; what it queues is sent below */
+            conn->isSseWant = false;
+            if (conn->sseReadyFn != NULL)
+            {
+                _ssfhttpd.callbackDepth++;
+                conn->sseReadyFn(conn->sseCtx, _SSFHTTPDReqIdOf(conn));
+                _ssfhttpd.callbackDepth--;
+            }
+        }
+    }
+    /* Is there still nothing to send? */
+    if (conn->txOff == conn->txLen)
+    {
+        /* Yes, has nothing been sent for so long that a proxy or client may give up? */
+        if ((_ssfhttpd.opts.sseKeepAlive == 0) || (now < conn->sseKeepAt)) return isProgress;
+        /* Yes, send a comment, which the client ignores ([SSE] 9.2.6) */
+        SSF_ASSERT(_SSFHTTPDSseQueue(conn, NULL, NULL, NULL, 0, true));
+    }
+
+    res = conn->transport->send(conn->transport, &conn->tx[conn->txOff],
+                                conn->txLen - conn->txOff, &sent);
+    if ((res == SSF_NET_IO_SUCCESS) && (sent > 0))
+    {
+        SSF_ASSERT(sent <= (conn->txLen - conn->txOff));
+        conn->txOff += sent;
+        conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
+        conn->sseKeepAt = now + _ssfhttpd.opts.sseKeepAlive;
+        return true;
+    }
+    /* Did the client go away? */
+    if ((res == SSF_NET_IO_CLOSED) || (res == SSF_NET_IO_ERROR))
+    {
+        /* Yes */
+        _SSFHTTPDReqEnd(conn, SSF_HTTPD_DONE_CLIENT_CLOSED);
+        _SSFHTTPDConnClose(conn);
+        return true;
+    }
+    /* No, has it taken nothing for too long? */
+    if (now >= conn->deadline)
+    {
+        /* Yes */
+        _SSFHTTPDReqEnd(conn, SSF_HTTPD_DONE_TIMEOUT);
+        _SSFHTTPDConnClose(conn);
+        return true;
+    }
+    return isProgress;
+}
+#endif /* SSF_HTTPD_CONFIG_ENABLE_SSE */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Sends conn's tx, pulling any streamed body, then ends the stream; true if it made progress.   */
 /* --------------------------------------------------------------------------------------------- */
@@ -1873,7 +2094,11 @@ static bool _SSFHTTPDPumpSend(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 
     SSF_REQUIRE(conn != NULL);
 
-    /* Is a streamed body still to come? */
+#if SSF_HTTPD_CONFIG_ENABLE_SSE == 1
+    /* Is the response an SSE stream? */
+    if (conn->isSse) return _SSFHTTPDPumpSse(conn, now);
+#endif
+    /* No, is a streamed body still to come? */
     if (conn->bodyOutFn != NULL)
     {
         /* Yes, pull what fits */
@@ -2279,8 +2504,8 @@ static SSFHTTPDConn_t *_SSFHTTPDRespCheck(SSFHTTPDReq_t *req, uint16_t status,
 /* HTTP/1.1 and unframed for HTTP/1.0; false if it does not fit.                                 */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDRespHead(SSFHTTPDConn_t *conn, uint16_t status, SSFCStrIn_t contentTypeOpt,
-                              const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
-                              uint64_t bodyLen)
+                              SSFCStrIn_t cacheControlOpt, const SSFHTTPHdrField_t *fieldsOpt,
+                              uint16_t fieldCount, uint64_t bodyLen)
 {
     size_t *len = &conn->txLen;
     char lenStr[24];
@@ -2293,6 +2518,9 @@ static bool _SSFHTTPDRespHead(SSFHTTPDConn_t *conn, uint16_t status, SSFCStrIn_t
     if ((contentTypeOpt != NULL) &&
         (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Content-Type",
                                contentTypeOpt) == false)) return false;
+    if ((cacheControlOpt != NULL) &&
+        (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Cache-Control",
+                               cacheControlOpt) == false)) return false;
     for (i = 0; i < fieldCount; i++)
     {
         if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, fieldsOpt[i].name,
@@ -2335,7 +2563,7 @@ bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTyp
     /* Does the request have a response already? */
     if (conn->state != SSF_HTTPD_CONN_HANDLER) return false;
 
-    if (_SSFHTTPDRespHead(conn, status, contentTypeOpt, fieldsOpt, fieldCount,
+    if (_SSFHTTPDRespHead(conn, status, contentTypeOpt, NULL, fieldsOpt, fieldCount,
                           (uint64_t)bodyLen) == false) return false;
     /* Body, unless the request is HEAD */
     if (conn->isHead == false)
@@ -2369,7 +2597,8 @@ bool SSFHTTPDRespondStream(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t cont
     isCloseDelimited = (bodyLen == SSF_HTTPD_LEN_UNKNOWN) && (conn->head.versionMinor == 0) &&
                        (conn->isHead == false);
     if (isCloseDelimited) conn->isClose = true;
-    if (_SSFHTTPDRespHead(conn, status, contentTypeOpt, fieldsOpt, fieldCount, bodyLen) == false)
+    if (_SSFHTTPDRespHead(conn, status, contentTypeOpt, NULL, fieldsOpt, fieldCount, bodyLen) ==
+        false)
     {
         conn->isClose = isClose;
         return false;
@@ -2386,6 +2615,119 @@ bool SSFHTTPDRespondStream(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t cont
     _SSFHTTPDSendStart(conn, SSFPortGetTick64());
     return true;
 }
+
+#if SSF_HTTPD_CONFIG_ENABLE_SSE == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Starts a Server-Sent Events stream; false, with nothing sent, if the head does not fit.       */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDSSEBegin(SSFHTTPDReq_t *req, const SSFHTTPHdrField_t *fieldsOpt,
+                      uint16_t fieldCount, SSFHTTPDSSEReadyFn_t readyFnOpt, void *ctxOpt)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDRespCheck(req, 200u, NULL, fieldsOpt, fieldCount);
+    bool isClose = conn->isClose;
+    uint16_t i;
+
+    /* The server says Cache-Control: no-cache ([SSE] 9.2.4) */
+    for (i = 0; i < fieldCount; i++) SSF_REQUIRE(SSFMatchStrI(fieldsOpt[i].name,
+                                                                "cache-control") == false);
+
+    /* Does the request have a response already? */
+    if (conn->state != SSF_HTTPD_CONN_HANDLER) return false;
+
+    /* The stream ends with the connection: an HTTP/1.0 client knows no other end (RFC 9112 */
+    /* 6.3), and the connection is not reused after a stream that may run for days          */
+    conn->isClose = true;
+    if ((_SSFHTTPDRespHead(conn, 200u, "text/event-stream", "no-cache", fieldsOpt, fieldCount,
+                           SSF_HTTPD_LEN_UNKNOWN) == false) ||
+        ((sizeof(conn->tx) - conn->txLen) < 5u))
+    {
+        /* A head that leaves no room for the last chunk does not fit either */
+        conn->isClose = isClose;
+        return false;
+    }
+    /* Does a body follow (RFC 9110 9.3.2)? */
+    if (conn->isHead == false)
+    {
+        /* Yes, the stream stays open for SSFHTTPDSSESend() */
+        conn->isSse = true;
+        conn->isSseEnd = false;
+        conn->isSseWant = false;
+        conn->isOutChunked = (conn->head.versionMinor >= 1u);
+        conn->sseReadyFn = readyFnOpt;
+        conn->sseCtx = ctxOpt;
+    }
+    _SSFHTTPDSendStart(conn, SSFPortGetTick64());
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the connection of id if it is an open SSE stream, else NULL.                          */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPDConn_t *_SSFHTTPDSseConn(SSFHTTPDReqId_t id)
+{
+    SSFHTTPDConn_t *conn;
+
+    if (SSFHTTPDIsReqLive(id) == false) return NULL;
+    conn = &_ssfhttpd.conns[id & ((1ul << SSF_HTTPD_REQ_SLOT_BITS) - 1u)];
+    if ((conn->isSse == false) || conn->isSseEnd) return NULL;
+    return conn;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Queues one event whole on stream id; false, with nothing queued, if tx lacks room or id is    */
+/* not an open stream.                                                                           */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDSSESend(SSFHTTPDReqId_t id, SSFCStrIn_t eventOpt, SSFCStrIn_t idOpt,
+                     const uint8_t *dataOpt, size_t dataLen)
+{
+    SSFHTTPDConn_t *conn;
+    size_t lineLen;
+
+    SSF_REQUIRE(_ssfhttpd.isInit);
+    SSF_REQUIRE((dataOpt != NULL) || (dataLen == 0));
+    /* A line end would end the field early */
+    SSF_REQUIRE((eventOpt == NULL) || (strpbrk(eventOpt, "\r\n") == NULL));
+    SSF_REQUIRE((idOpt == NULL) || (strpbrk(idOpt, "\r\n") == NULL));
+
+    conn = _SSFHTTPDSseConn(id);
+    if (conn == NULL) return false;
+    if (_SSFHTTPDSseQueue(conn, eventOpt, idOpt, dataOpt, dataLen, false)) return true;
+    /* Will the event fit once tx is sent? */
+    if (_SSFHTTPDSseNeed(conn, _SSFHTTPDSseEncode(NULL, eventOpt, idOpt, dataOpt, dataLen),
+                         &lineLen) <= sizeof(conn->tx))
+    {
+        /* Yes, tell the app then */
+        conn->isSseWant = true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends stream id once what is queued is sent; false if id is not an open stream.                */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDSSEEnd(SSFHTTPDReqId_t id)
+{
+    SSFHTTPDConn_t *conn;
+
+    SSF_REQUIRE(_ssfhttpd.isInit);
+
+    conn = _SSFHTTPDSseConn(id);
+    if (conn == NULL) return false;
+    conn->isSseEnd = true;
+    /* Does the stream end with the last chunk (RFC 9112 7.1)? */
+    if (conn->isOutChunked)
+    {
+        /* Yes, every queued piece left room for it; is tx newly waiting on the client? */
+        if (conn->txOff == conn->txLen)
+        {
+            /* Yes, its time to take the bytes starts now */
+            conn->deadline = SSFPortGetTick64() + _ssfhttpd.opts.sendIdleTimeout;
+        }
+        SSF_ASSERT(SSFHTTPHdrChunkLast(conn->tx, sizeof(conn->tx), &conn->txLen));
+    }
+    return true;
+}
+#endif /* SSF_HTTPD_CONFIG_ENABLE_SSE */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the request method, NUL-terminated.                                                   */

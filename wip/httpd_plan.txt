@@ -114,7 +114,24 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              an address; a device's DHCP address need not be listed). HTTP/1.0 without Host:
              421. Names: 1..253 of letters, digits, '-', '.', '_'. 421 keeps the connection
              unless a body is unread.
-             Next: M14.
+             M14 committed (spot check, ASan, 58 mutations: 2 equivalent kept, a CRLF read-past
+             guard and a 1-tick keep-alive boundary; ENABLE_SSE 0, TX 512 + CORS 0, RX 256,
+             MAX_CONNS 1, MAX_FIELDS 8 builds pass; TX 8192/65535 fail at HEAD too: the test
+             mock keeps 32 KB per connection, so V04 must raise it). Decided 2026-12-12 (user):
+             HTTP/1.0 clients get a close-delimited stream, not 406. SSEBegin(req, fields,
+             readyFnOpt, ctx) in the handler (or a STREAMED body call); SSESend(id, ...) and
+             SSEEnd(id) take the request id (M08 rule). Changes from the plan: the keep-alive
+             interval is opts.sseKeepAlive (0 => none), not _SSE_KEEPALIVE_TICKS, like the
+             other timeouts (and testable); the comment is ":\n". Every stream says
+             Connection: close and is never reused; bytes the client sends are read and
+             dropped, so a close is seen at once. An event goes into tx whole or not at all,
+             "data: " with the space, one data field per CRLF/LF/CR line; HTTP/1.1 chunks keep
+             5 bytes for the last chunk so SSEEnd never fails for room. A refused SSESend sets
+             a flag; readyFnOpt is called once from Task when tx is next empty (not for an
+             event too big for an empty tx). Unsent tx is compacted to make room. An empty tx
+             waits on no one (no TIMEOUT); queued bytes get sendIdleTimeout. HEAD: head only,
+             SENT, SSESend refused. Cache-Control is the server's (DBC on app fields).
+             Next: M15.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

@@ -12,13 +12,12 @@ connections, checking request heads, routing them to handlers that read the requ
 answer whole with [`SSFHTTPDRespond`](#ssfhttpdrespond) or in pieces with
 [`SSFHTTPDRespondStream`](#ssfhttpdrespondstream), keeping connections alive, and reading
 request bodies whole ([`BUFFERED`](#bodies)) or as they arrive ([`STREAMED`](#streamed)), with
-`Expect: 100-continue`, [checking credentials](#auth) per route, a [CORS](#cors) policy, and
-[allowed host names](#hosts).
-SSE and static content come next.
+`Expect: 100-continue`, [checking credentials](#auth) per route, a [CORS](#cors) policy,
+[allowed host names](#hosts), and [Server-Sent Events](#sse). Static content comes next.
 
 <!-- doccheck: include ssfhttpd.h ssfnetsock.h ssfcrypt.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Authentication](#auth) | [CORS](#cors) | [Allowed Hosts](#hosts) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Server-Sent Events](#sse) | [Authentication](#auth) | [CORS](#cors) | [Allowed Hosts](#hosts) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -283,6 +282,73 @@ static void _LogHandler(void *ctx, SSFHTTPDReq_t *req)
 }
 ```
 
+<a id="sse"></a>
+
+## [↑](#ssfhttpd--http11-server) Server-Sent Events
+
+A Server-Sent Events stream pushes events to a page's `EventSource` for as long as both ends
+keep it open (D14). The handler starts it with [`SSFHTTPDSSEBegin`](#ssfhttpdssebegin) and
+keeps the request id from [`GetReqId`](#ssfhttpdgetreqid); from then on, from the app or a
+server callback, [`SSFHTTPDSSESend`](#ssfhttpdssesend) queues one event and
+[`SSFHTTPDSSEEnd`](#ssfhttpdsseend) ends the stream.
+
+- The head is `200`, `Content-Type: text/event-stream`, `Cache-Control: no-cache` and
+  `Connection: close`: chunked to HTTP/1.1, close-delimited to HTTP/1.0. The connection is not
+  reused, and what the client sends meanwhile is read and dropped.
+- `SSESend` writes an event whole into the send buffer or not at all. Each line of the data
+  (ended by CRLF, LF or CR) becomes a `data:` field, so the page gets the lines joined by LF.
+  An event, with its framing, must fit in `SSF_HTTPD_CONFIG_TX_BUF_SIZE` less about 16 bytes;
+  a larger one is always refused.
+- When the buffer has no room, `SSESend` returns `false`. Once the buffer is sent,
+  `readyFnOpt(ctx, id)` is called, once, from [`Task`](#ssfhttpdtask); it may send or end.
+  Without it, try again later.
+- With `opts.sseKeepAlive`, a `:` comment, which pages ignore, goes out whenever nothing has
+  been sent for that long, so proxies and NAT do not drop a quiet stream. It also shows a
+  vanished client: its connection fails.
+- The stream ends `SSF_HTTPD_DONE_SENT` after `SSEEnd`'s bytes are sent, `_CLIENT_CLOSED`
+  when the page closes or goes, `_TIMEOUT` if queued bytes go untaken for `sendIdleTimeout`
+  (an empty buffer waits on no one), or `_STOPPED`. A HEAD request gets the head only and
+  ends `SENT`; `SSESend` refuses it.
+- Each open stream holds a connection. A browser shares about 6 per origin between a page's
+  streams and its requests, so keep to one stream per page and size `MAX_CONNS` for it.
+
+```c
+/* GET /events: pushes each new reading to one page; the latest wins if the client is slow */
+static SSFHTTPDReqId_t _evId = SSF_HTTPD_REQ_ID_NONE;
+static char _evLatest[32] = "{\"t\":0}";
+static bool _evIsDue;
+
+static void _EvTrySend(void)
+{
+    if (_evIsDue && SSFHTTPDSSESend(_evId, "reading", NULL, (const uint8_t *)_evLatest,
+                                    strlen(_evLatest))) _evIsDue = false;
+}
+
+static void _EvReady(void *ctx, SSFHTTPDReqId_t id)
+{
+    (void)ctx;
+    (void)id;
+    _EvTrySend();                        /* Room again: send the latest reading */
+}
+
+static void _EvHandler(void *ctx, SSFHTTPDReq_t *req)
+{
+    (void)ctx;
+    /* Is another page's stream open? */
+    if (SSFHTTPDIsReqLive(_evId)) (void)SSFHTTPDRespond(req, 503u, NULL, NULL, 0, NULL, 0);
+    else if (SSFHTTPDSSEBegin(req, NULL, 0, _EvReady, NULL)) _evId = SSFHTTPDGetReqId(req);
+    else (void)SSFHTTPDRespond(req, 500u, NULL, NULL, 0, NULL, 0);
+}
+
+/* Called by the app with each new reading, as JSON */
+static void _EvReading(const char *json)
+{
+    strncpy(_evLatest, json, sizeof(_evLatest) - 1u);
+    _evIsDue = true;
+    _EvTrySend();                        /* false while no stream is open, or no room */
+}
+```
+
 <a id="auth"></a>
 
 ## [↑](#ssfhttpd--http11-server) Authentication
@@ -437,6 +503,7 @@ Options are in [`ssfhttpd_opt.h`](../../_opt/ssfhttpd_opt.h).
 | `SSF_HTTPD_CONFIG_LINGER_TICKS` | `SSF_TICKS_PER_SEC * 2` | Most ticks a closing connection reads after its stream ended, for the client to close first; at least 1 |
 | `SSF_HTTPD_CONFIG_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Most ticks between [`Task`](#ssfhttpdtask) calls while running, at least 1 |
 | `SSF_HTTPD_CONFIG_ENABLE_CORS` | `1` | 1 to support `corsOpt` ([CORS](#cors)); needs `TX_BUF_SIZE` of at least 1024. 0 leaves the code out and requires `corsOpt` `NULL`. |
+| `SSF_HTTPD_CONFIG_ENABLE_SSE` | `1` | 1 for [Server-Sent Events](#sse). 0 leaves the code and the `SSE` functions out and requires `sseKeepAlive` 0. |
 
 <a id="resources"></a>
 
@@ -463,6 +530,9 @@ and the chunked decoder: 23.0 KB with the defaults on x86-64.
 | [`bool SSFHTTPDTask(nextTimeoutInOutOpt)`](#ssfhttpdtask) | Run the server |
 | [`bool SSFHTTPDRespond(req, status, contentTypeOpt, fieldsOpt, fieldCount, bodyOpt, bodyLen)`](#ssfhttpdrespond) | Send a whole response |
 | [`bool SSFHTTPDRespondStream(req, status, contentTypeOpt, fieldsOpt, fieldCount, bodyLen, bodyOutFn, ctxOpt)`](#ssfhttpdrespondstream) | Send a response whose body the app gives in pieces |
+| [`bool SSFHTTPDSSEBegin(req, fieldsOpt, fieldCount, readyFnOpt, ctxOpt)`](#ssfhttpdssebegin) | Start a Server-Sent Events stream |
+| [`bool SSFHTTPDSSESend(id, eventOpt, idOpt, dataOpt, dataLen)`](#ssfhttpdssesend) | Queue one event |
+| [`bool SSFHTTPDSSEEnd(id)`](#ssfhttpdsseend) | End a stream |
 | [`uint8_t SSFHTTPDConnCount()`](#ssfhttpdconncount) | Open connections |
 | [`SSFHTTPDReqId_t SSFHTTPDGetReqId(req)`](#ssfhttpdgetreqid) | Request id |
 | [`bool SSFHTTPDIsReqLive(id)`](#ssfhttpdisreqlive) | Has the request not ended? |
@@ -506,6 +576,7 @@ and the chunked decoder: 23.0 KB with the defaults on x86-64.
 | `SSFHTTPDAuthFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReq_t *req)`: checks credentials before any body is read; `false` answers 401; see [Authentication](#auth) |
 | `SSFHTTPDBodyInFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data, size_t dataLen, size_t *takenOut, bool isEnd)`: body bytes of a `STREAMED` route; see [Streamed Bodies](#streamed) |
 | `SSFHTTPDBodyOutFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReqId_t id, uint8_t *bufOut, size_t bufSize, size_t *lenOut, bool *isEndOut)`: the next response body bytes; see [Streamed Responses](#streamresp) |
+| `SSFHTTPDSSEReadyFn_t` | Callback | `void (*)(void *ctx, SSFHTTPDReqId_t id)`: stream `id`'s send buffer is sent after `SSESend` returned `false`; see [Server-Sent Events](#sse) |
 
 <a id="function-reference"></a>
 
@@ -569,6 +640,7 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `bodyIdleTimeout` | `> 0`. Most ticks between request body bytes |
 | `sendIdleTimeout` | `> 0`. Most ticks the client may take no response bytes, or the stream may take to end |
 | `keepAliveIdle` | Ticks a connection is kept waiting for its next request; 0 to close after each response |
+| `sseKeepAlive` | Ticks an [SSE stream](#sse) may send nothing before a `:` comment goes out, such as 15 s; 0 for none. Must be 0 if `SSF_HTTPD_CONFIG_ENABLE_SSE` is 0. |
 | `maxRequestsPerConn` | Requests a connection serves; the last says `Connection: close`. 0 for no limit. |
 | `doneFnOpt`, `doneCtxOpt` | Told how each request given to a handler ended; `NULL` for not told |
 
@@ -814,6 +886,124 @@ if ((req != NULL) && (logOut != NULL) &&
 {
     /* the head did not fit */
 }
+```
+
+---
+
+<a id="ssfhttpdssebegin"></a>
+
+### [↑](#functions) [`bool SSFHTTPDSSEBegin()`](#functions)
+
+```c
+bool SSFHTTPDSSEBegin(SSFHTTPDReq_t *req, const SSFHTTPHdrField_t *fieldsOpt,
+                      uint16_t fieldCount, SSFHTTPDSSEReadyFn_t readyFnOpt, void *ctxOpt);
+```
+
+Queues the head of a [Server-Sent Events](#sse) stream: `200`, `Content-Type:
+text/event-stream`, `Cache-Control: no-cache`, `Connection: close`, and chunked framing to
+HTTP/1.1. The request stays live, and accepts [`SSESend`](#ssfhttpdssesend), until the stream
+ends. Call it from the handler, or from a `STREAMED` route's `bodyInFnOpt`; the request
+accessors, except [`GetReqId`](#ssfhttpdgetreqid), are refused after it. Only with
+`SSF_HTTPD_CONFIG_ENABLE_SSE` 1.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `SSFHTTPDReq_t *` | The running handler's request. Non-`NULL`. |
+| `fieldsOpt` | in | `const SSFHTTPHdrField_t *` | More fields, as for [`Respond`](#ssfhttpdrespond), and not `Cache-Control`. May be `NULL` if `fieldCount` is 0. |
+| `fieldCount` | in | `uint16_t` | Fields in `fieldsOpt` |
+| `readyFnOpt` | in | `SSFHTTPDSSEReadyFn_t` | Called once the send buffer is sent after `SSESend` returned `false`; `NULL` for not called |
+| `ctxOpt` | in | `void *` | Passed to `readyFnOpt` |
+
+**Returns:** `true` if the stream is started; `false`, with nothing queued, if the request
+already has a response, or if the head does not fit `SSF_HTTPD_CONFIG_TX_BUF_SIZE` with 5
+bytes to spare for the stream's end; then the handler may respond again.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+/* In a handler */
+SSFHTTPDReq_t *req = NULL;     /* the handler's req */
+SSFHTTPDReqId_t streamId = SSF_HTTPD_REQ_ID_NONE;
+
+if ((req != NULL) && SSFHTTPDSSEBegin(req, NULL, 0, NULL, NULL))
+{
+    streamId = SSFHTTPDGetReqId(req);  /* keep it for SSFHTTPDSSESend() */
+}
+```
+
+---
+
+<a id="ssfhttpdssesend"></a>
+
+### [↑](#functions) [`bool SSFHTTPDSSESend()`](#functions)
+
+```c
+bool SSFHTTPDSSESend(SSFHTTPDReqId_t id, SSFCStrIn_t eventOpt, SSFCStrIn_t idOpt,
+                     const uint8_t *dataOpt, size_t dataLen);
+```
+
+Queues one event on stream `id`, whole, as `event:`, `id:` and one `data:` field per line of
+the data, then a blank line ([SSE](#sse)). It is sent on later [`Task`](#ssfhttpdtask) calls.
+Call it from the app, or from a server callback: the stream's handler after `SSEBegin`,
+`readyFnOpt`, another handler or `doneFnOpt`. Only with `SSF_HTTPD_CONFIG_ENABLE_SSE` 1.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `id` | in | `SSFHTTPDReqId_t` | The stream's request id, from [`GetReqId`](#ssfhttpdgetreqid). Any value is allowed. |
+| `eventOpt` | in | `SSFCStrIn_t` | Event type, dispatched to `addEventListener(type)`: no CR or LF. `NULL` or `""` for `message`. |
+| `idOpt` | in | `SSFCStrIn_t` | Event id, which the page sends back as `Last-Event-ID` when it reconnects: no CR or LF. `""` clears it; `NULL` leaves it. |
+| `dataOpt` | in | `const uint8_t *` | Event data, UTF-8. May be `NULL` if `dataLen` is 0. |
+| `dataLen` | in | `size_t` | Bytes of `dataOpt`; 0 sends an event with empty data |
+
+**Returns:** `true` if the event is queued; `false`, with nothing queued, if `id` is not an
+open stream (ended, ended by `SSEEnd`, a HEAD request, or not a stream), or if the send
+buffer lacks room. Then `readyFnOpt` is called once the buffer is sent, unless the event is
+too large to fit even an empty buffer.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+SSFHTTPDReqId_t streamId = SSF_HTTPD_REQ_ID_NONE;   /* from SSFHTTPDGetReqId() */
+static const char json[] = "{\"t\":21.5}";
+
+if (SSFHTTPDSSESend(streamId, "reading", NULL, (const uint8_t *)json, sizeof(json) - 1u) ==
+    false)
+{
+    /* no stream, or no room yet */
+}
+```
+
+---
+
+<a id="ssfhttpdsseend"></a>
+
+### [↑](#functions) [`bool SSFHTTPDSSEEnd()`](#functions)
+
+```c
+bool SSFHTTPDSSEEnd(SSFHTTPDReqId_t id);
+```
+
+Ends stream `id` once the events queued are sent: the request then ends
+`SSF_HTTPD_DONE_SENT` and the connection closes. `SSESend` refuses the stream from the call
+on. A page's `EventSource` reconnects after its retry delay unless the page closes it. Only
+with `SSF_HTTPD_CONFIG_ENABLE_SSE` 1.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `id` | in | `SSFHTTPDReqId_t` | The stream's request id. Any value is allowed. |
+
+**Returns:** `true` if the stream is ending; `false` if `id` is not an open stream, or
+`SSEEnd` was called for it already.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+SSFHTTPDReqId_t streamId = SSF_HTTPD_REQ_ID_NONE;   /* from SSFHTTPDGetReqId() */
+
+(void)SSFHTTPDSSEEnd(streamId);
 ```
 
 ---

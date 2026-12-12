@@ -1222,33 +1222,6 @@ static void _SSFNANDUTRefineCut(const SSFNANDUTOp_t *op, uint8_t tag)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Checks the device after a device failure during op, which still succeeded (ND08, DR07): the   */
-/* sector reads as the model; after a remount the others do, op's sector does or fails, and the  */
-/* bytes op programmed read exactly (U6). An erase then clears any doubt.                        */
-/* --------------------------------------------------------------------------------------------- */
-static void _SSFNANDUTRefineFail(const SSFNANDUTOp_t *op)
-{
-    SSFNANDPart_t *part;
-    uint32_t off;
-    uint32_t size;
-    uint32_t base;
-    uint16_t t;
-
-    SSF_ASSERT(_SSFNANDUTSectorIs(op->s, _ssfNANDUTModel));
-    SSF_ASSERT(_SSFNANDUTMount());
-    for (t = 0; t < SSF_NAND_UT_SECTORS; t++)
-    {
-        part = _SSFNANDUTPart(t, &off, &size, &base);
-        if (t != op->s) SSF_ASSERT(_SSFNANDUTSectorIs(t, _ssfNANDUTModel));
-        else if (SSFNANDRead(part, off, _ssfNANDUTBuf, size))
-        { SSF_ASSERT(memcmp(_ssfNANDUTBuf, &_ssfNANDUTModel[base], size) == 0); }
-    }
-    if (op->kind == 0) SSF_ASSERT(_SSFNANDUTReads(op->s, op->within, op->len));
-    SSF_ASSERT(_SSFNANDUTErase(op->s));
-    _SSFNANDUTCheck();
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Runs the stream on a fresh device (one factory bad, one worn block) with a fault of mode and  */
 /* kind armed at NAND op at; checks the fault's op as above. Returns true if the fault fired.    */
 /* --------------------------------------------------------------------------------------------- */
@@ -1283,9 +1256,11 @@ static bool _SSFNANDUTRefineRun(uint8_t mode, uint32_t at, uint8_t kind)
             return true;
         }
         SSF_ASSERT(isOK);
+        /* After a failure the op succeeded (ND08, DR07) and every sector reads as the model, */
+        /* also after a remount: a failed page never leaves a sector LOST                     */
         if ((mode == SSF_NAND_UT_REFINE_FAIL) && (_ssfNANDUTSim.isFailArmed == false))
         {
-            _SSFNANDUTRefineFail(&op);
+            _SSFNANDUTCheck();
             return true;
         }
     }

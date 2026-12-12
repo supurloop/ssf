@@ -627,10 +627,10 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
 8.5 Operations. READ: 0xFF, overlaid with the image, overlaid with the log records. PROGRAM:
   REQUIRE no overlap with indexed records (U2); allocate an empty block if the sector has
   none; write the record as ceil(len / Pp) pages, each verified by reading it back (ND08);
-  a failed page stays used and the record restarts at the next page. Not enough log pages
-  left: N03's compaction (N02 returns false). ERASE_START: allocate a block, commit 'H'
-  EMPTY with g+1, verify; the old block becomes STALE; IS_BUSY is always false. An erase
-  of a sector with no block does nothing.
+  a failed page retires its block: compaction with the program merged (9.5). Not enough
+  log pages left: N03's compaction (N02 returns false). ERASE_START: allocate a block,
+  commit 'H' EMPTY with g+1, verify; the old block becomes STALE; IS_BUSY is always false.
+  An erase of a sector with no block does nothing.
 8.6 API. SSFNANDFormat(nand, portCtx, geo, parts, partCount): erases every block except
   factory bad ones (ND14) and checks ND10's reserve. SSFNANDMount / SSFNANDUnmount.
   SSFNANDGetPart(nand, i) returns the ctx an upper volume passes to SSFNANDRead,
@@ -658,7 +658,11 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
   block (least worn first) while fewer than SSF_NAND_PRE_ERASED (option, default 2) are
   pre-erased. Returns true if it did work. Writes fall back to erase-before-use (ND11).
 9.5 Retire (DR07). A block whose erase or commit fails is FAILED for this mount and never
-  allocated; ND16 decides persistence. A failed log page only moves to the next page.
+  allocated; ND16 decides persistence. A failed log page (N05 as built) retires its block
+  too: it is marked FAILED, so the new commit's grown-bad map holds it, and the sector is
+  compacted with the program merged. Restarting the record at the next page (as first
+  built) left the failed page, often unreadable, below a later record: the next mount
+  then set the sector LOST. Found by N05's failure runs.
 9.6 Reserve (ND10, ND13). Allocation for a compaction or virtual erase always succeeds
   while any good unmapped block exists; Format checks sectors + SSF_NAND_SPARE_BLOCKS.
   The per-partition reserve of ND13 is not enforced: with one block per sector the

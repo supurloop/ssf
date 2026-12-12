@@ -102,6 +102,7 @@ typedef struct
     uint16_t commitPage;               /* Page of the active block's commit */
     uint16_t nextPage;                 /* Next free page of the active block */
     uint8_t flags;
+    uint8_t imageBad[(SSF_NAND_MAX_PAGES_PER_BLOCK + 7u) / 8u]; /* Marked image pages (ND17) */
 } SSFNANDSector_t;
 
 /* Caller allocated; fields are private to ssfnand */
@@ -125,6 +126,7 @@ typedef struct SSFNAND
     uint16_t readPage;
     uint8_t readKind;                  /* What readBuf holds, SSF_NAND_PAGE_ */
     bool isReadValid;
+    bool isPortFailed;                 /* A port read failed since last cleared */
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_NAND_THREAD_SYNC_DECLARATION;  /* Instance lock (plan ND13) */
 #endif
@@ -144,6 +146,7 @@ bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len);
 bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
 bool SSFNANDEraseStart(void *ctx, uint32_t offset);
 bool SSFNANDIsBusy(void *ctx);
+bool SSFNANDTask(SSFNAND_t *nand);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

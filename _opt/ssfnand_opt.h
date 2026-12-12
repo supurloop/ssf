@@ -48,6 +48,11 @@ extern "C" {
 #define SSF_NAND_MAX_PARTS          (2u)
 #endif
 
+/* Blocks SSFNANDTask keeps erased ahead of allocation (plan 9.3, 9.4) */
+#ifndef SSF_NAND_PRE_ERASED
+#define SSF_NAND_PRE_ERASED         (2u)
+#endif
+
 /* Good blocks Format requires beyond one per virtual sector (plan ND10) */
 #ifndef SSF_NAND_SPARE_BLOCKS
 #define SSF_NAND_SPARE_BLOCKS       (4u)
@@ -83,6 +88,9 @@ extern "C" {
 #endif
 #if (SSF_NAND_MAX_PARTS < 1u) || (SSF_NAND_MAX_PARTS > 255u)
 #error SSF_NAND_MAX_PARTS must be 1..255.
+#endif
+#if SSF_NAND_PRE_ERASED > 65534u
+#error SSF_NAND_PRE_ERASED must be 0..65534.
 #endif
 #if SSF_NAND_SPARE_BLOCKS > 65534u
 #error SSF_NAND_SPARE_BLOCKS must be 0..65534.

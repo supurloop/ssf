@@ -39,7 +39,9 @@ Status     : DECIDED 2026-12-12 (was DRAFT). Requirements, design rules, design 
              All decisions made 2026-12-12.
              N01 done 2026-12-12 (ssfnandsim); next step N02 (layer core, design in 8).
              ND07 refined 2026-12-12 (user): both header copies in the data area.
-             N02 done 2026-12-12 (layer core); next step N03 (compaction, free list).
+             N02 done 2026-12-12 (layer core); next step N03 (compaction, free list),
+             design in 9; ND16 (b) and ND17 (c) decided 2026-12-12.
+             N03 done 2026-12-12; next step N04 (torn/marginal pages, ECC scrubbing).
 
 1. WHY A LAYER, AND WHAT IT MUST PRESERVE
 -----------------------------------------
@@ -391,6 +393,37 @@ ND15 Wear leveling (added 2026-12-12 for 1.4).                DECIDED 2026-12-12
      small and wear is far below endurance (5); (b) adds a write path and its own cut
      proof. Revisit (c) for ssffsr at high record rates.
 
+ND16 Persisting grown bad blocks (DR07, DR08; for N03).       DECIDED 2026-12-12: (b)
+     A block whose erase fails may be unprogrammable until erased again (the sim traps
+     any program to it), so it cannot be marked by programming it.
+     (a) RAM only: retired for this mount. After a reboot it looks like garbage and is
+         tried again: one failed erase per bad block per boot, then retired again.
+     (b) Every commit page carries the grown-bad list in its payload (a bitmap, B / 8
+         bytes: 128 B at 1024 blocks; the commit page's payload is otherwise unused).
+         Mount takes the union over all readable commits. No extra programs; the list
+         survives as long as any commit written after the failure does, which is always
+         while the layer is in use. Needs B <= 8 x payload (3776 blocks at 512 B pages).
+     (c) A dedicated bad-block table block, rewritten on change. Extra wear, its own cut
+         safety and a second block kind.
+     Recommend (b): persistent at no write cost, keeps one block kind.
+
+ND17 Bytes that cannot be read when a sector is compacted (U5, U6; for N03).
+                                                              DECIDED 2026-12-12: (c)
+     Compaction copies the sector's current bytes into a new block's image. A byte may not
+     read (an uncorrectable page, a LOST sector); writing 0xFF for it would turn programmed
+     data into erased (U6).
+     (a) Compaction fails: the PROGRAM that needed it returns false, and so does every later
+         one in that sector until the upper layer erases it (ssffs reclaim and ssffsr's
+         sector reuse both erase eventually). Simplest; the failure is visible at once.
+     (b) The commit carries a list of unreadable byte ranges (up to an option count) and
+         reads of them keep failing after compaction; when the list overflows, (a).
+         Programs keep working; more format and test surface.
+     (c) As (b), but the whole image page holding an unreadable byte is marked unreadable
+         (one bit per image page in the commit): coarser, a fixed small size.
+     Recommend (c): programs keep working, the record is bounded (I bits), and a read of
+     an unreadable region fails as it did before compaction (only more bytes around it
+     fail too, which U5 allows since they are reported, never wrong).
+
 5. SIZING (to fill once ND05, ND09, ND10 are decided)
 -----------------------------------------------------
   RAM  = two page buffers 2 x (S + O) (ND09) + block table (B x ~8 B: state, erase count, sector, generation)
@@ -485,6 +518,23 @@ ND15 Wear leveling (added 2026-12-12 for 1.4).                DECIDED 2026-12-12
        port read failing during the log scan.
   N03  Compaction, free list, stale-block erase (ND11), bad-block retire (DR07), reserve
        (ND10).
+       DONE 2026-12-12: compaction that merges the program (9.2), SSFNANDTask pre-erasing
+       (9.3, 9.4), grown-bad map in every commit (ND16), marked image pages (ND17), option
+       SSF_NAND_PRE_ERASED. Unit tests: compaction of empty and image blocks in Basic, cuts
+       of every kind at every op and failures of every kind for both, ND17 with a LOST
+       sector over an image and a decayed image page, grown bad across remounts and Format,
+       the task. As built, beyond 9:
+       - Mount finds a block's commit at page 0 (empty) or at page I for each partition's I,
+         whatever page 0 holds, so a decayed first image page does not lose the block.
+       - A commit is valid only if it reads good (header and payload): its payload carries
+         the maps. A decayed commit page loses its block (N04 scrubbing is the guard).
+       - Reads need the image only for bytes no log record covers (those were erased in the
+         image, U2), so a decayed or marked image page fails only uncovered bytes. In a LOST
+         sector a byte fails if it reads 0xFF and no record covers it.
+       - A port read failure during compaction ends it (false) instead of marking the page.
+       - Format leaves out a block it cannot erase and succeeds while the erased blocks hold
+         the reserve; the block is retired, and persisted, at its first use.
+       - The program REQUIRE (U2) checks the log index only, not the image.
   N04  Torn/marginal page policy (ND04), ECC reporting and scrubbing (ND12).
   N05  Refinement suite: a reference NOR model (ssffssim) and the layer run the same random
        program/erase streams; after a cut at every NAND op the layer's virtual image must
@@ -553,3 +603,28 @@ ND15 Wear leveling (added 2026-12-12 for 1.4).                DECIDED 2026-12-12
   macros SSF_NAND_PORT_READ / PROGRAM / ERASE map to ssfnandsim when
   SSF_NAND_ENABLE_STORAGE_SIM is 1. One lock per instance (ND13). Fixed-size arrays from
   options (no heap, R04).
+
+9. N03 DESIGN (2026-12-12; follows 8, ND16 (b), ND17 (c))
+--------------------------------------------------------
+9.1 Image pages. 'I' pages 0..I-1 hold the sector's bytes [k x Pp, ...) as of compaction,
+  header offset k x Pp, length the bytes of that page; then the commit 'H' at page I
+  (flags without EMPTY, length I). Log pages follow. Mount: page 0 'I' at offset 0, page I
+  a good 'H' of the same sector and generation with length I -> candidate (8.3). An image
+  page whose payload does not read fails reads of its range; its range is known from its
+  position even with no header (U6).
+9.2 Compaction merges. When a PROGRAM does not fit the log, the new block's image is the
+  sector's current bytes overlaid with the program's bytes; the program is done when the
+  commit lands. A cut before that leaves the old block authoritative and the program not
+  done (U4). One page fewer than compacting then logging, and a program always fits after.
+9.3 Free blocks. A block erased this mount and not yet committed is PRE_ERASED in RAM;
+  allocation takes those first (no second erase), else erases before use as in 8.4. After
+  a reboot no block is trusted erased (a cut erase can read erased, 8.4).
+9.4 SSFNANDTask(nand): one step per call, under the lock: erase one stale or garbage
+  block (least worn first) while fewer than SSF_NAND_PRE_ERASED (option, default 2) are
+  pre-erased. Returns true if it did work. Writes fall back to erase-before-use (ND11).
+9.5 Retire (DR07). A block whose erase or commit fails is FAILED for this mount and never
+  allocated; ND16 decides persistence. A failed log page only moves to the next page.
+9.6 Reserve (ND10, ND13). Allocation for a compaction or virtual erase always succeeds
+  while any good unmapped block exists; Format checks sectors + SSF_NAND_SPARE_BLOCKS.
+  The per-partition reserve of ND13 is not enforced: with one block per sector the
+  sectors never compete for blocks, only for spares, and a missing spare fails the write.

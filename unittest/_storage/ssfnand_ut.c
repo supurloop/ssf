@@ -65,6 +65,10 @@
 /* A virtual sector's log room: every page after the commit at page 0 */
 #define SSF_NAND_UT_LOG_PAGES  (SSF_NAND_UT_PPB - 1u)
 
+/* Image pages of a compacted sector: ceil(size / payload) */
+#define SSF_NAND_UT_P0_IMAGE   (3u)
+#define SSF_NAND_UT_P1_IMAGE   (2u)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test data                                                                                */
 /* --------------------------------------------------------------------------------------------- */
@@ -78,7 +82,6 @@ static uint8_t _ssfNANDUTNew[SSF_NAND_UT_MODEL_SIZE];
 static uint8_t _ssfNANDUTBuf[SSF_NAND_UT_P0_SIZE * 2u];
 static uint8_t _ssfNANDUTData[SSF_NAND_UT_P0_SIZE];
 static uint16_t _ssfNANDUTCursor[SSF_NAND_UT_SECTORS];   /* Next erased byte per sector */
-static uint16_t _ssfNANDUTPages[SSF_NAND_UT_SECTORS];    /* Log pages used per sector */
 static const SSFNANDPartConfig_t _ssfNANDUTParts[2] =
 {
     { SSF_NAND_UT_P0_SECTORS, SSF_NAND_UT_P0_SIZE },
@@ -129,11 +132,10 @@ static void _SSFNANDUTSimInit(void)
                    _ssfNANDUTEraseCounts);
     memset(_ssfNANDUTModel, 0xff, sizeof(_ssfNANDUTModel));
     memset(_ssfNANDUTCursor, 0, sizeof(_ssfNANDUTCursor));
-    memset(_ssfNANDUTPages, 0, sizeof(_ssfNANDUTPages));
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unmounts the layer if mounted, then mounts it; returns Mount's result.                         */
+/* Unmounts the layer if mounted, then mounts it; returns Mount's result.                        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDUTMount(void)
 {
@@ -250,29 +252,24 @@ static bool _SSFNANDUTErase(uint16_t s)
     SSF_ASSERT(SSFNANDIsBusy(part) == false);
     memset(&_ssfNANDUTModel[base], 0xff, size);
     _ssfNANDUTCursor[s] = 0;
-    _ssfNANDUTPages[s] = 0;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Appends len bytes at sector s's cursor, erasing the sector first when its log or bytes run    */
-/* out; asserts success.                                                                         */
+/* Appends len bytes at sector s's cursor, erasing the sector first when its bytes run out; a    */
+/* full log is compacted by the layer (N03). Asserts success.                                    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTAppend(uint16_t s, size_t len, uint8_t tag)
 {
     uint32_t off;
     uint32_t size;
     uint32_t base;
-    uint16_t pages = (uint16_t)((len + SSF_NAND_UT_PAYLOAD - 1u) / SSF_NAND_UT_PAYLOAD);
 
     (void)_SSFNANDUTPart(s, &off, &size, &base);
     if (len > size) len = size;
-    if (((_ssfNANDUTCursor[s] + len) > size) ||
-        ((_ssfNANDUTPages[s] + pages) > SSF_NAND_UT_LOG_PAGES))
-    { SSF_ASSERT(_SSFNANDUTErase(s)); }
+    if ((_ssfNANDUTCursor[s] + len) > size) SSF_ASSERT(_SSFNANDUTErase(s));
     SSF_ASSERT(_SSFNANDUTProgram(s, _ssfNANDUTCursor[s], len, tag));
     _ssfNANDUTCursor[s] = (uint16_t)(_ssfNANDUTCursor[s] + len);
-    _ssfNANDUTPages[s] = (uint16_t)(_ssfNANDUTPages[s] + pages);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -368,6 +365,7 @@ static void _SSFNANDUTDBC(void)
     SSF_ASSERT_TEST(SSFNANDEraseStart(part, 1));
     SSF_ASSERT_TEST(SSFNANDEraseStart(part, 2u * SSF_NAND_UT_P1_SIZE));
     SSF_ASSERT_TEST(SSFNANDIsBusy(NULL));
+    SSF_ASSERT_TEST(SSFNANDTask(NULL));
     SSF_ASSERT(SSFNANDProgram(part, 10, _ssfNANDUTData, 20));
     SSF_ASSERT_TEST(SSFNANDProgram(part, 29, _ssfNANDUTData, 1));
     SSF_ASSERT_TEST(SSFNANDProgram(part, 0, _ssfNANDUTData, 11));
@@ -378,10 +376,11 @@ static void _SSFNANDUTDBC(void)
     SSF_ASSERT_TEST(SSFNANDProgram(part, 100, _ssfNANDUTData, 1));
     SSF_ASSERT_TEST(SSFNANDEraseStart(part, 0));
     SSF_ASSERT_TEST(SSFNANDIsBusy(part));
+    SSF_ASSERT_TEST(SSFNANDTask(nand));
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests a blank device, Format, and Format's reserve check (plan ND10, ND14).               */
+/* Unit tests a blank device, Format, and Format's reserve check (plan ND10, ND14).              */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTFormat(void)
 {
@@ -406,7 +405,6 @@ static void _SSFNANDUTFormat(void)
     SSF_ASSERT(_ssfNANDUTNand.magic == 0);
     memset(_ssfNANDUTModel, 0xff, sizeof(_ssfNANDUTModel));
     memset(_ssfNANDUTCursor, 0, sizeof(_ssfNANDUTCursor));
-    memset(_ssfNANDUTPages, 0, sizeof(_ssfNANDUTPages));
     SSF_ASSERT(_SSFNANDUTMount());
     _SSFNANDUTCheck();
 
@@ -492,17 +490,30 @@ static void _SSFNANDUTBasic(void)
     SSFNANDSimCutAt(&_ssfNANDUTSim, UINT32_MAX, SSF_NAND_SIM_CUT_CLEAN);
     _SSFNANDUTCheck();
 
-    /* The log fills: N02 has no compaction, so a program that does not fit fails (N03) */
+    /* The log fills: the next program compacts the sector into a block whose image holds  */
+    /* it (plan 9.2); the image block's log (pages after the commit at page I) fills and     */
+    /* compacts again; P1's smaller image too                                               */
     SSF_ASSERT(_SSFNANDUTErase(0));
     for (s = 0; s < SSF_NAND_UT_LOG_PAGES; s++)
     { SSF_ASSERT(_SSFNANDUTProgram(0, (uint32_t)s * 10u, 10, (uint8_t)s)); }
-    SSF_ASSERT(_SSFNANDUTProgram(0, 900, 10, 1) == false);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 900, 10, 1));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].commitPage == SSF_NAND_UT_P0_IMAGE);
+    _SSFNANDUTCheck();
+    for (s = 0; s < (SSF_NAND_UT_PPB - SSF_NAND_UT_P0_IMAGE - 1u); s++)
+    { SSF_ASSERT(_SSFNANDUTProgram(0, 100u + ((uint32_t)s * 10u), 10, (uint8_t)(s + 20u))); }
+    SSF_ASSERT(_SSFNANDUTProgram(0, 400, SSF_NAND_UT_PAYLOAD + 1u, 30));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].commitPage == SSF_NAND_UT_P0_IMAGE);
+    _SSFNANDUTCheck();
+    for (s = 0; s < SSF_NAND_UT_LOG_PAGES; s++)
+    { SSF_ASSERT(_SSFNANDUTProgram(4, (uint32_t)s * 3u, 3, (uint8_t)s)); }
+    SSF_ASSERT(_SSFNANDUTProgram(4, 300, 200, 31));
+    SSF_ASSERT(_ssfNANDUTNand.sector[4].commitPage == SSF_NAND_UT_P1_IMAGE);
     _SSFNANDUTCheck();
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests a long workload of appends and erases over every sector, checking the model and   */
-/* remounting as it goes; blocks are reused by erase-before-use allocation.                       */
+/* Unit tests a long workload of appends and erases over every sector, checking the model and    */
+/* remounting as it goes; blocks are reused by erase-before-use allocation.                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTCycles(void)
 {
@@ -522,6 +533,7 @@ static void _SSFNANDUTCycles(void)
         len = 1u + ((r >> 4) % 700u);
         if (((r >> 8) % 13u) == 0) SSF_ASSERT(_SSFNANDUTErase(s));
         else _SSFNANDUTAppend(s, len, (uint8_t)step);
+        if ((step % 7u) == 0) (void)SSFNANDTask(&_ssfNANDUTNand);
         if ((step % 50u) == 49u) _SSFNANDUTCheck();
     }
     _SSFNANDUTCheck();
@@ -536,8 +548,27 @@ static void _SSFNANDUTCycles(void)
     SSF_ASSERT((maxCount - minCount) <= ((maxCount / 2u) + 2u));
 }
 
+/* Scenario ops (_SSFNANDUTScenario): each programs sector 2 at within for len bytes with tag 9, */
+/* or erases it (len 0)                                                                          */
+#define SSF_NAND_UT_SCENARIOS (6u)
+static const uint16_t _ssfNANDUTScenarioWithin[SSF_NAND_UT_SCENARIOS] = { 300, 10, 0, 0, 100, 500 };
+static const uint16_t _ssfNANDUTScenarioLen[SSF_NAND_UT_SCENARIOS] = { 100, 1000, 0, 0, 300, 50 };
+
 /* --------------------------------------------------------------------------------------------- */
-/* Sets up scenario n's device, model and pending op; returns the op's sector.                    */
+/* Fills sector s's log to its last page with 10-byte records at at, at + 10, ...                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTFillLog(uint16_t s, uint32_t at, uint8_t tag)
+{
+    while (_ssfNANDUTNand.sector[s].nextPage < SSF_NAND_UT_PPB)
+    {
+        SSF_ASSERT(_SSFNANDUTProgram(s, at, 10, tag));
+        at += 10u;
+        tag++;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets up scenario n's device, model and pending op; returns the op's sector.                   */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFNANDUTScenario(uint8_t n)
 {
@@ -553,13 +584,21 @@ static uint16_t _SSFNANDUTScenario(uint8_t n)
         SSF_ASSERT(_SSFNANDUTProgram(2, 0, 10, 1));
         SSF_ASSERT(_SSFNANDUTProgram(2, 500, 300, 2));
         return 2;
-    default: /* Erase a sector after its block was reused: stale blocks of other sectors */
+    case 3: /* Erase a sector after its block was reused: stale blocks of other sectors */
         SSF_ASSERT(_SSFNANDUTProgram(2, 0, 10, 1));
         SSF_ASSERT(_SSFNANDUTErase(2));
         SSF_ASSERT(_SSFNANDUTProgram(2, 20, 10, 2));
         SSF_ASSERT(_SSFNANDUTProgram(4, 20, 10, 3));
         SSF_ASSERT(_SSFNANDUTErase(4));
         SSF_ASSERT(_SSFNANDUTProgram(4, 40, 10, 4));
+        return 2;
+    case 4: /* Program into a full log of an empty-commit block: compaction (plan 9.2) */
+        _SSFNANDUTFillLog(2, 0, 1);
+        return 2;
+    default: /* Program into a full log of an image block: compaction of an image */
+        _SSFNANDUTFillLog(2, 0, 1);
+        SSF_ASSERT(_SSFNANDUTProgram(2, 100, 300, 8));
+        _SSFNANDUTFillLog(2, 400, 20);
         return 2;
     }
 }
@@ -569,17 +608,13 @@ static uint16_t _SSFNANDUTScenario(uint8_t n)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDUTScenarioOp(uint8_t n)
 {
-    switch (n)
-    {
-    case 0: return _SSFNANDUTProgram(2, 300, 100, 9);
-    case 1: return _SSFNANDUTProgram(2, 10, 1000, 9);
-    default: return _SSFNANDUTErase(2);
-    }
+    if (_ssfNANDUTScenarioLen[n] == 0) return _SSFNANDUTErase(2);
+    return _SSFNANDUTProgram(2, _ssfNANDUTScenarioWithin[n], _ssfNANDUTScenarioLen[n], 9);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests a power cut of kind at every NAND op of every scenario: after a remount the       */
-/* op's sector reads as before or after the op (U4, ND06), every other sector as before, and    */
+/* Unit tests a power cut of kind at every NAND op of every scenario: after a remount the        */
+/* op's sector reads as before or after the op (U4, ND06), every other sector as before, and     */
 /* the layer keeps working.                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTCuts(SSFNANDSimCut_t kind)
@@ -590,7 +625,7 @@ static void _SSFNANDUTCuts(SSFNANDSimCut_t kind)
     uint16_t t;
     bool isDone;
 
-    for (n = 0; n < 4u; n++)
+    for (n = 0; n < SSF_NAND_UT_SCENARIOS; n++)
     {
         isDone = false;
         for (op = 0; isDone == false; op++)
@@ -617,20 +652,14 @@ static void _SSFNANDUTCuts(SSFNANDSimCut_t kind)
             SSF_ASSERT(_SSFNANDUTMount());
 
             /* Before or after; the redo of a not-done program computes the after image */
-            if (n < 2u)
+            memcpy(_ssfNANDUTNew, _ssfNANDUTOld, sizeof(_ssfNANDUTNew));
+            if (_ssfNANDUTScenarioLen[n] != 0)
             {
-                memcpy(_ssfNANDUTModel, _ssfNANDUTOld, sizeof(_ssfNANDUTModel));
                 _SSFNANDUTFill(9);
-                if (n == 0) memcpy(&_ssfNANDUTNew[(2u * SSF_NAND_UT_P0_SIZE) + 300u],
-                                   _ssfNANDUTData, 100);
-                else memcpy(&_ssfNANDUTNew[(2u * SSF_NAND_UT_P0_SIZE) + 10u],
-                            _ssfNANDUTData, 1000);
+                memcpy(&_ssfNANDUTNew[(2u * SSF_NAND_UT_P0_SIZE) + _ssfNANDUTScenarioWithin[n]],
+                       _ssfNANDUTData, _ssfNANDUTScenarioLen[n]);
             }
-            else
-            {
-                memcpy(_ssfNANDUTNew, _ssfNANDUTOld, sizeof(_ssfNANDUTNew));
-                memset(&_ssfNANDUTNew[2u * SSF_NAND_UT_P0_SIZE], 0xff, SSF_NAND_UT_P0_SIZE);
-            }
+            else memset(&_ssfNANDUTNew[2u * SSF_NAND_UT_P0_SIZE], 0xff, SSF_NAND_UT_P0_SIZE);
             for (t = 0; t < SSF_NAND_UT_SECTORS; t++)
             {
                 if (t == s) continue;
@@ -655,7 +684,7 @@ static void _SSFNANDUTCuts(SSFNANDSimCut_t kind)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests a device failure of kind at every NAND op of every scenario: the op still succeeds */
-/* (verify and retry, ND08; another block, DR07) or fails cleanly; data read is never wrong, and  */
+/* (verify and retry, ND08; another block, DR07) or fails cleanly; data read is never wrong, and */
 /* after a remount a programmed byte never reads erased.                                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTFailures(SSFNANDSimFail_t kind)
@@ -668,10 +697,13 @@ static void _SSFNANDUTFailures(SSFNANDSimFail_t kind)
     uint32_t off;
     uint32_t size;
     uint32_t base;
+    uint32_t within;
+    uint32_t len;
     uint32_t i;
 
-    for (n = 0; n < 3u; n++)
+    for (n = 0; n < SSF_NAND_UT_SCENARIOS; n++)
     {
+        if (n == 3u) continue;                 /* As scenario 2 for failures */
         for (op = 0; op < 8u; op++)
         {
             s = _SSFNANDUTScenario(n);
@@ -688,15 +720,12 @@ static void _SSFNANDUTFailures(SSFNANDSimFail_t kind)
             part = _SSFNANDUTPart(s, &off, &size, &base);
             if (SSFNANDRead(part, off, _ssfNANDUTBuf, size))
             { SSF_ASSERT(memcmp(_ssfNANDUTBuf, &_ssfNANDUTModel[base], size) == 0); }
-            if (n == 0)
+            within = _ssfNANDUTScenarioWithin[n];
+            len = _ssfNANDUTScenarioLen[n];
+            if (len != 0)
             {
-                SSF_ASSERT(SSFNANDRead(part, off + 300u, _ssfNANDUTBuf, 100));
-                SSF_ASSERT(memcmp(_ssfNANDUTBuf, &_ssfNANDUTModel[base + 300u], 100) == 0);
-            }
-            else if (n == 1)
-            {
-                SSF_ASSERT(SSFNANDRead(part, off + 10u, _ssfNANDUTBuf, 1000));
-                SSF_ASSERT(memcmp(_ssfNANDUTBuf, &_ssfNANDUTModel[base + 10u], 1000) == 0);
+                SSF_ASSERT(SSFNANDRead(part, off + within, _ssfNANDUTBuf, len));
+                SSF_ASSERT(memcmp(_ssfNANDUTBuf, &_ssfNANDUTModel[base + within], len) == 0);
             }
             else
             {
@@ -769,6 +798,178 @@ static void _SSFNANDUTEcc(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if bytes [within, within + len) of sector s read; asserts they equal the model.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDUTReads(uint16_t s, uint32_t within, uint32_t len)
+{
+    SSFNANDPart_t *part;
+    uint32_t off;
+    uint32_t size;
+    uint32_t base;
+
+    part = _SSFNANDUTPart(s, &off, &size, &base);
+    if (SSFNANDRead(part, off + within, _ssfNANDUTBuf, len) == false) return false;
+    SSF_ASSERT(memcmp(_ssfNANDUTBuf, &_ssfNANDUTModel[base + within], len) == 0);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests compaction over bytes that do not read (ND17): the image page holding them is      */
+/* marked and fails reads of its range; then a LOST sector over an image; then an image page     */
+/* that decays.                                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTCompactBad(void)
+{
+    uint16_t block;
+    uint32_t i;
+    uint8_t k;
+
+    for (k = 0; k < 2u; k++)
+    {
+        /* Page 2 of sector 0's log uncorrectable, then a compaction */
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));        /* Page 1 */
+        SSF_ASSERT(_SSFNANDUTProgram(0, 100, 100, 2));      /* Page 2 */
+        SSF_ASSERT(_SSFNANDUTProgram(0, 600, 100, 3));      /* Page 3 */
+        block = _ssfNANDUTNand.sector[0].block;
+        SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 2, 30, 0));
+        SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 2, 31, 0));
+        SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 2, 32, 0));
+        if (k == 1u) SSF_ASSERT(_SSFNANDUTMount());          /* Same from a mounted index */
+        _SSFNANDUTFillLog(0, 800, 10);
+        SSF_ASSERT(_SSFNANDUTProgram(0, 900, 10, 11));
+        SSF_ASSERT(_ssfNANDUTNand.sector[0].commitPage == SSF_NAND_UT_P0_IMAGE);
+
+        /* Image page 0 ([0, 472)) is marked: all its bytes fail; the rest reads */
+        for (i = 0; i < 2u; i++)
+        {
+            SSF_ASSERT(_SSFNANDUTReads(0, 0, 1) == false);
+            SSF_ASSERT(_SSFNANDUTReads(0, SSF_NAND_UT_PAYLOAD - 1u, 1) == false);
+            SSF_ASSERT(_SSFNANDUTReads(0, SSF_NAND_UT_PAYLOAD,
+                                       SSF_NAND_UT_P0_SIZE - SSF_NAND_UT_PAYLOAD));
+            SSF_ASSERT(_SSFNANDUTSectorIs(1, _ssfNANDUTModel));
+            SSF_ASSERT(_SSFNANDUTMount());
+        }
+    }
+
+    /* Log pages 4..6 after the image; page 5 loses both header copies: LOST after a mount. */
+    /* Bytes from the image or a readable record read; erased bytes no record covers fail   */
+    SSF_ASSERT(_SSFNANDUTProgram(0, 910, 10, 12));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 920, 10, 13));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 930, 10, 14));
+    block = _ssfNANDUTNand.sector[0].block;
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 5, 5, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 5, 6, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 5, 7, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 5, 256u + 5u, 0));
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTReads(0, 910, 10));
+    SSF_ASSERT(_SSFNANDUTReads(0, 930, 10));
+    SSF_ASSERT(_SSFNANDUTReads(0, 920, 1) == false);
+    SSF_ASSERT(_SSFNANDUTReads(0, 1000, 1) == false);
+    for (i = SSF_NAND_UT_PAYLOAD; _ssfNANDUTModel[i] == 0xffu; i++) { }
+    SSF_ASSERT(_SSFNANDUTReads(0, i, 1));
+
+    /* Image page 1 decays: its range fails; the log still reads */
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 40, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 41, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 42, 0));
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTReads(0, i, 1) == false);
+    SSF_ASSERT(_SSFNANDUTReads(0, 910, 10));
+
+    /* Other sectors are unaffected; an erase clears it */
+    SSF_ASSERT(_SSFNANDUTSectorIs(1, _ssfNANDUTModel));
+    SSF_ASSERT(_SSFNANDUTErase(0));
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs rounds of appends, erases, task steps and remounts over every sector.                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTWorkload(uint16_t rounds)
+{
+    uint16_t round;
+    uint16_t s;
+
+    for (round = 0; round < rounds; round++)
+    {
+        for (s = 0; s < SSF_NAND_UT_SECTORS; s++)
+        {
+            _SSFNANDUTAppend(s, 300, (uint8_t)(round + s));
+            if (((round + s) % 3u) == 0) SSF_ASSERT(_SSFNANDUTErase(s));
+            while (SSFNANDTask(&_ssfNANDUTNand)) { }
+        }
+        _SSFNANDUTCheck();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests grown bad blocks (DR07, ND16): a block whose erase fails is never tried again,     */
+/* across remounts too; Format skips a block it cannot erase while the reserve holds.            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTGrownBad(void)
+{
+    SSFNANDGeometry_t geo;
+    uint32_t count;
+
+    /* Block 0 is the first allocated: its erase fails, the next block is used */
+    _SSFNANDUTFresh();
+    SSFNANDSimSetWorn(&_ssfNANDUTSim, 0);
+    _SSFNANDUTAppend(0, 10, 1);
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block != 0);
+    count = _ssfNANDUTEraseCounts[0];
+    _SSFNANDUTWorkload(12);
+    SSF_ASSERT(_ssfNANDUTEraseCounts[0] == count);
+
+    /* Format cannot erase it either: it succeeds without it, the block is retired again */
+    _SSFNANDUTGeo(&geo, NULL);
+    SSFNANDUnmount(&_ssfNANDUTNand);
+    SSF_ASSERT(SSFNANDFormat(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 2));
+    memset(_ssfNANDUTModel, 0xff, sizeof(_ssfNANDUTModel));
+    memset(_ssfNANDUTCursor, 0, sizeof(_ssfNANDUTCursor));
+    SSF_ASSERT(_SSFNANDUTMount());
+    count = _ssfNANDUTEraseCounts[0];
+    _SSFNANDUTWorkload(12);
+    SSF_ASSERT(_ssfNANDUTEraseCounts[0] <= (count + 1u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSFNANDTask (ND11, plan 9.3, 9.4): it pre-erases up to SSF_NAND_PRE_ERASED blocks, */
+/* which allocation then uses without an erase; a remount forgets them.                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTTask(void)
+{
+    SSFNANDSimCounters_t c0;
+    SSFNANDSimCounters_t c1;
+    uint32_t steps = 0;
+
+    _SSFNANDUTFresh();
+    SSFNANDSimGetCounters(&_ssfNANDUTSim, &c0);
+    while (SSFNANDTask(&_ssfNANDUTNand)) steps++;
+    SSF_ASSERT(steps == SSF_NAND_PRE_ERASED);
+    SSF_ASSERT(SSFNANDTask(&_ssfNANDUTNand) == false);
+    SSFNANDSimGetCounters(&_ssfNANDUTSim, &c1);
+    SSF_ASSERT(c1.erases == (c0.erases + SSF_NAND_PRE_ERASED));
+
+    /* An allocation and a virtual erase take pre-erased blocks: no erase */
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 1));
+    SSF_ASSERT(_SSFNANDUTErase(1));
+    SSFNANDSimGetCounters(&_ssfNANDUTSim, &c0);
+    SSF_ASSERT((c0.erases == c1.erases) && (c0.programs == (c1.programs + 3u)));
+    _SSFNANDUTCheck();
+
+    /* After the remount none is trusted: the next allocation erases first */
+    SSF_ASSERT(_SSFNANDUTProgram(2, 0, 10, 2));
+    SSFNANDSimGetCounters(&_ssfNANDUTSim, &c1);
+    SSF_ASSERT(c1.erases == (c0.erases + 1u));
+    steps = 0;
+    while (SSFNANDTask(&_ssfNANDUTNand)) steps++;
+    SSF_ASSERT(steps == SSF_NAND_PRE_ERASED);
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit tests for ssfnand's external interface.                                         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDUnitTest(void)
@@ -785,6 +986,9 @@ void SSFNANDUnitTest(void)
     for (fail = SSF_NAND_SIM_FAIL_STATUS; fail < SSF_NAND_SIM_FAIL_MAX;
          fail = (SSFNANDSimFail_t)(fail + 1)) _SSFNANDUTFailures(fail);
     _SSFNANDUTEcc();
+    _SSFNANDUTCompactBad();
+    _SSFNANDUTGrownBad();
+    _SSFNANDUTTask();
     if (_ssfNANDUTNand.magic != 0) SSFNANDUnmount(&_ssfNANDUTNand);
     SSFNANDSimDeInit(&_ssfNANDUTSim);
 }

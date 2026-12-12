@@ -721,6 +721,8 @@ static void _SSFPKeyWTL(_SSFPKeyW_t *w, uint16_t tag, uint32_t contentLen)
     uint32_t n;
     bool isOk;
 
+    SSF_REQUIRE(w != NULL);
+
     isOk = SSFASN1EncTagLen(_SSFPKeyWAt(w), _SSFPKeyWRoom(w), tag, contentLen, &n);
     _SSFPKeyWAdd(w, isOk, n);
 }
@@ -732,6 +734,8 @@ static void _SSFPKeyWInt(_SSFPKeyW_t *w, uint64_t v)
 {
     uint32_t n;
     bool isOk;
+
+    SSF_REQUIRE(w != NULL);
 
     isOk = SSFASN1EncIntU64(_SSFPKeyWAt(w), _SSFPKeyWRoom(w), v, &n);
     _SSFPKeyWAdd(w, isOk, n);
@@ -745,6 +749,7 @@ static void _SSFPKeyWOID(_SSFPKeyW_t *w, const uint8_t *oid, size_t oidLen)
     uint32_t n;
     bool isOk;
 
+    SSF_REQUIRE(w != NULL);
     SSF_REQUIRE(oid != NULL);
 
     isOk = SSFASN1EncOIDRaw(_SSFPKeyWAt(w), _SSFPKeyWRoom(w), oid, (uint32_t)oidLen, &n);
@@ -759,6 +764,7 @@ static void _SSFPKeyWOctets(_SSFPKeyW_t *w, const uint8_t *p, size_t pLen)
     uint32_t n;
     bool isOk;
 
+    SSF_REQUIRE(w != NULL);
     SSF_REQUIRE(p != NULL);
 
     isOk = SSFASN1EncOctetString(_SSFPKeyWAt(w), _SSFPKeyWRoom(w), p, (uint32_t)pLen, &n);
@@ -802,6 +808,7 @@ static void _SSFPKeyWSEC1Content(_SSFPKeyW_t *w, const SSFPKey_t *key, bool isWi
     bool isOk;
     uint32_t bitLen;
 
+    SSF_REQUIRE(w != NULL);
     SSF_REQUIRE(key != NULL);
 
     _SSFPKeyWInt(w, 1u);
@@ -831,6 +838,9 @@ static void _SSFPKeyWSEC1(_SSFPKeyW_t *w, const SSFPKey_t *key, bool isWithCurve
 {
     _SSFPKeyW_t m = { NULL, 0, 0 };
 
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(key != NULL);
+
     _SSFPKeyWSEC1Content(&m, key, isWithCurve);
     _SSFPKeyWTL(w, SSF_ASN1_TAG_SEQUENCE, m.len);
     _SSFPKeyWSEC1Content(w, key, isWithCurve);
@@ -846,6 +856,7 @@ static void _SSFPKeyWAlgContent(_SSFPKeyW_t *w, const SSFPKey_t *key)
     uint32_t n;
     bool isOk;
 
+    SSF_REQUIRE(w != NULL);
     SSF_REQUIRE(key != NULL);
 
     /* Is the key RSA? */
@@ -877,6 +888,7 @@ static void _SSFPKeyWAlgContent(_SSFPKeyW_t *w, const SSFPKey_t *key)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFPKeyWInner(_SSFPKeyW_t *w, const SSFPKey_t *key)
 {
+    SSF_REQUIRE(w != NULL);
     SSF_REQUIRE(key != NULL);
 
     /* Is the key RSA? */
@@ -903,6 +915,9 @@ static void _SSFPKeyWPKCS8Content(_SSFPKeyW_t *w, const SSFPKey_t *key)
 {
     _SSFPKeyW_t m = { NULL, 0, 0 };
 
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(key != NULL);
+
     _SSFPKeyWInt(w, 0u);
     _SSFPKeyWAlgContent(&m, key);
     _SSFPKeyWTL(w, SSF_ASN1_TAG_SEQUENCE, m.len);
@@ -920,7 +935,9 @@ static void _SSFPKeyWrite(_SSFPKeyW_t *w, const SSFPKey_t *key, SSFPKeyFormat_t 
 {
     _SSFPKeyW_t m = { NULL, 0, 0 };
 
+    SSF_REQUIRE(w != NULL);
     SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE((format > SSF_PKEY_FORMAT_MIN) && (format < SSF_PKEY_FORMAT_MAX));
 
     /* Is the format PKCS#8? */
     if (format == SSF_PKEY_FORMAT_PKCS8)

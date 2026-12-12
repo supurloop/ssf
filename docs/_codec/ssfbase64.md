@@ -25,6 +25,8 @@ Base64 encoder and decoder (RFC 4648 standard alphabet, `=` padding).
   data, so private keys can pass through. Lengths, validity and padding position do affect
   timing.
 - Encode wipes its stack copy of each input block; decode keeps values only in scalars.
+- **No DBC in per-character helpers:** `_SSFBase64EncChar` and `_SSFBase64GetEncoding` run once
+  per character for callers that have already checked their parameters.
 
 <a id="configuration"></a>
 

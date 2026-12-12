@@ -184,7 +184,7 @@ bool SSFASN1DecGetTLV(const SSFASN1Cursor_t *cursor, uint16_t *tagOut, const uin
     *valueOut = &cursor->buf[headerLen];
     *valueLenOut = contentLen;
     nextOut->buf = &cursor->buf[headerLen + contentLen];
-    nextOut->bufLen = cursor->bufLen - headerLen - contentLen;
+    nextOut->bufLen = (cursor->bufLen - headerLen) - contentLen;
     return true;
 }
 
@@ -511,6 +511,8 @@ static bool _SSFASN1OIDSubIdsValid(const uint8_t *raw, uint32_t rawLen)
 {
     uint32_t pos;
     bool atStart = true;
+
+    SSF_REQUIRE((raw != NULL) || (rawLen == 0u));
 
     if (rawLen == 0u) return false;
     for (pos = 0u; pos < rawLen; pos++)

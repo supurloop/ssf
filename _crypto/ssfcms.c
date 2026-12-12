@@ -1344,7 +1344,8 @@ static bool _SSFCMSVerifySigner(const SSFCMSSignedData_t *sd, uint8_t idx,
     else
     {
         /* No, the content is detached, so there is nothing to digest */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: detached content with no digest supplied");
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                 "CMS: detached content with no digest supplied");
         return false;
     }
 
@@ -1483,6 +1484,8 @@ static void _SSFCMSStreamBind(const SSFCMSStreamContext_t *ctx, uint8_t *bindOut
     SSFSHA2_32Context_t hash;
 
     SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->sd != NULL);
+    SSF_REQUIRE(ctx->signerIndex < ctx->sd->signersLen);
     SSF_REQUIRE(ctx->signerDer != NULL);
     SSF_REQUIRE(bindOut != NULL);
     SSF_REQUIRE(bindSize >= SSF_SHA2_256_BYTE_SIZE);
@@ -1512,6 +1515,8 @@ static bool _SSFCMSStreamBeginDirect(SSFCMSStreamContext_t *ctx)
     uint32_t lmsType;
 
     SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->sd != NULL);
+    SSF_REQUIRE(ctx->signerIndex < ctx->sd->signersLen);
     SSF_REQUIRE(ctx->signerDer != NULL);
 
     si = &ctx->sd->signers[ctx->signerIndex];
@@ -1568,6 +1573,8 @@ static bool _SSFCMSStreamBeginMLDSA(SSFCMSStreamContext_t *ctx)
     uint32_t sigSize;
 
     SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->sd != NULL);
+    SSF_REQUIRE(ctx->signerIndex < ctx->sd->signersLen);
     SSF_REQUIRE(ctx->signerDer != NULL);
 
     si = &ctx->sd->signers[ctx->signerIndex];
@@ -1615,6 +1622,8 @@ static bool _SSFCMSStreamBeginSLHDSA(SSFCMSStreamContext_t *ctx)
     SSFSLHDSAParam_t p;
 
     SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->sd != NULL);
+    SSF_REQUIRE(ctx->signerIndex < ctx->sd->signersLen);
     SSF_REQUIRE(ctx->signerDer != NULL);
 
     si = &ctx->sd->signers[ctx->signerIndex];
@@ -1869,6 +1878,7 @@ static bool _SSFCMSStreamDirectResult(const SSFCMSStreamContext_t *ctx,
     SSFX509Cert_t cert;
 
     SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->signerDer != NULL);
     SSF_REQUIRE(resultOut != NULL);
     SSF_REQUIRE(keyOut != NULL);
     SSF_REQUIRE(keyLenOut != NULL);

@@ -60,8 +60,8 @@ static char _SSFBase64EncChar(uint32_t v)
     /* Hide v's range from the optimizer so it cannot turn a term below into a select */
     SSF_CT_VALUE_BARRIER(v);
     /* 'A' + v, then +6 past 25 ('a'), -75 past 51 ('0'), -15 past 61 ('+'), +3 past 62 ('/') */
-    c = v + 'A' + (((25u - v) >> 8) & 6u) - (((51u - v) >> 8) & 75u) -
-        (((61u - v) >> 8) & 15u) + (((62u - v) >> 8) & 3u);
+    c = ((((v + 'A') + (((25u - v) >> 8) & 6u)) - (((51u - v) >> 8) & 75u)) -
+         (((61u - v) >> 8) & 15u)) + (((62u - v) >> 8) & 3u);
     return (char)c;
 }
 

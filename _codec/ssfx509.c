@@ -52,7 +52,7 @@
 #if (SSF_X509_CONFIG_MAX_CHAIN_DEPTH < 1u) || (SSF_X509_CONFIG_MAX_CHAIN_DEPTH > 255u)
 #error SSF_X509_CONFIG_MAX_CHAIN_DEPTH must be 1 to 255 (chain lengths are uint8_t).
 #endif
-/* The certificate struct counts these in uint8_t: above 255 a count wraps (X509-06) */
+/* The certificate struct counts these in uint8_t: above 255 a count wraps */
 #if (SSF_X509_CONFIG_MAX_EXTENSIONS < 1u) || (SSF_X509_CONFIG_MAX_EXTENSIONS > 255u)
 #error SSF_X509_CONFIG_MAX_EXTENSIONS must be 1 to 255.
 #endif
@@ -304,15 +304,15 @@ static bool _SSFX509PSSHashAlgId(const SSFASN1Cursor_t *cursor, SSFRSAHash_t *ha
     SSF_REQUIRE(cursor != NULL);
     SSF_REQUIRE(hashOut != NULL);
 
-    /* Is it one AlgorithmIdentifier SEQUENCE starting with an OID, and nothing after it? */
+    /* Is it malformed: not one AlgorithmIdentifier SEQUENCE starting with an OID? */
     if ((!SSFASN1DecOpenConstructed(cursor, SSF_ASN1_TAG_SEQUENCE, &algIdInner, &after)) ||
         (!SSFASN1DecIsEmpty(&after)) ||
         (!SSFASN1DecGetOIDRaw(&algIdInner, &oidRaw, &oidRawLen, &algIdInner)))
     {
-        /* No */
+        /* Yes */
         return false;
     }
-    /* Yes, are parameters present that are anything other than a lone NULL? */
+    /* No, are parameters present that are anything other than a lone NULL? */
     if ((!SSFASN1DecIsEmpty(&algIdInner)) &&
         ((!SSFASN1DecGetNull(&algIdInner, &algIdInner)) || (!SSFASN1DecIsEmpty(&algIdInner))))
     {
@@ -370,27 +370,27 @@ static bool _SSFX509ParsePSSParams(const uint8_t *paramsOpt, uint32_t paramsLen,
         /* Yes, the RFC 4055 defaults select SHA-1, which is not supported */
         return false;
     }
-    /* No, are they exactly one SEQUENCE? */
+    /* No, are they anything but exactly one SEQUENCE? */
     cursor.buf = paramsOpt;
     cursor.bufLen = paramsLen;
     if ((!SSFASN1DecOpenConstructed(&cursor, SSF_ASN1_TAG_SEQUENCE, &seqInner, &after)) ||
         (!SSFASN1DecIsEmpty(&after)))
     {
-        /* No */
+        /* Yes */
         return false;
     }
-    /* Yes */
+    /* No */
 
-    /* Is [0] hashAlgorithm present and a supported SHA-2 hash (its default SHA-1 is not)? */
+    /* Is [0] hashAlgorithm absent or not a supported SHA-2 hash (its default SHA-1 is not)? */
     if ((!SSFASN1DecOpenConstructed(&seqInner, SSF_ASN1_CONTEXT_EXPLICIT(0), &fieldInner,
                                     &seqInner)) || (!_SSFX509PSSHashAlgId(&fieldInner, hashOut)))
     {
-        /* No */
+        /* Yes */
         return false;
     }
-    /* Yes */
+    /* No */
 
-    /* Is [1] maskGenAlgorithm present as MGF1 over that same hash (default MGF1-SHA-1 is not)? */
+    /* Is [1] maskGenAlgorithm absent or not MGF1 over that same hash (MGF1-SHA-1 default)? */
     if ((!SSFASN1DecOpenConstructed(&seqInner, SSF_ASN1_CONTEXT_EXPLICIT(1), &fieldInner,
                                     &seqInner)) ||
         (!SSFASN1DecOpenConstructed(&fieldInner, SSF_ASN1_TAG_SEQUENCE, &mgfInner, &after)) ||
@@ -399,26 +399,26 @@ static bool _SSFX509ParsePSSParams(const uint8_t *paramsOpt, uint32_t paramsLen,
         (!_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidMGF1, sizeof(_SSFX509OidMGF1))) ||
         (!_SSFX509PSSHashAlgId(&mgfInner, &mgfHash)) || (mgfHash != *hashOut))
     {
-        /* No */
+        /* Yes */
         return false;
     }
-    /* Yes */
+    /* No */
 
     *saltLenOut = 20u;
 
     /* Is [2] saltLength present? */
     if ((SSFASN1DecPeekTag(&seqInner, &tag)) && (tag == SSF_ASN1_CONTEXT_EXPLICIT(2)))
     {
-        /* Yes, is it exactly one valid unsigned INTEGER? */
+        /* Yes, is it anything but exactly one valid unsigned INTEGER? */
         if ((!SSFASN1DecOpenConstructed(&seqInner, SSF_ASN1_CONTEXT_EXPLICIT(2), &fieldInner,
                                         &seqInner)) ||
             (!SSFASN1DecGetIntU64(&fieldInner, &val, &fieldInner)) ||
             (!SSFASN1DecIsEmpty(&fieldInner)))
         {
-            /* No */
+            /* Yes */
             return false;
         }
-        /* Yes, oversize values are capped and rejected by the caller */
+        /* No, oversize values are capped and rejected by the caller */
         *saltLenOut = (val > 255u) ? 255u : (uint32_t)val;
     }
     /* No, the default 20 applies */
@@ -426,16 +426,16 @@ static bool _SSFX509ParsePSSParams(const uint8_t *paramsOpt, uint32_t paramsLen,
     /* Is [3] trailerField present? */
     if ((SSFASN1DecPeekTag(&seqInner, &tag)) && (tag == SSF_ASN1_CONTEXT_EXPLICIT(3)))
     {
-        /* Yes, it must be exactly INTEGER 1 (trailerFieldBC) */
+        /* Yes, is it anything but exactly INTEGER 1 (trailerFieldBC)? */
         if ((!SSFASN1DecOpenConstructed(&seqInner, SSF_ASN1_CONTEXT_EXPLICIT(3), &fieldInner,
                                         &seqInner)) ||
             (!SSFASN1DecGetIntU64(&fieldInner, &val, &fieldInner)) ||
             (!SSFASN1DecIsEmpty(&fieldInner)) || (val != 1u))
         {
-            /* No */
+            /* Yes */
             return false;
         }
-        /* Yes */
+        /* No */
     }
     /* No, the default 1 applies */
 
@@ -467,8 +467,7 @@ static bool _SSFX509IsPrintableChar(char ch)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if val is well formed for the string type strTag that SSFASN1DecGetString has    */
-/* accepted (UTF-8, PrintableString or IA5String repertoire; T61 is not checked), else false.    */
+/* Returns true if val is well formed for the accepted string type strTag, else false            */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509IsStringValue(uint16_t strTag, const uint8_t *val, uint32_t valLen)
 {
@@ -500,10 +499,7 @@ static bool _SSFX509IsStringValue(uint16_t strTag, const uint8_t *val, uint32_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if [buf, buf + len) is exactly one DER element, well formed throughout, else     */
-/* false: a constructed element is a SEQUENCE, a SET or of a non-universal class and holds whole */
-/* elements, at most _SSF_X509_DER_MAX_DEPTH deep; BOOLEAN, INTEGER, BIT STRING, NULL and OID    */
-/* content is valid for its type (X.690 8 and 11). Other primitive content is not interpreted.   */
+/* Returns true if [buf, buf + len) is exactly one well-formed DER element, else false           */
 /* --------------------------------------------------------------------------------------------- */
 #define _SSF_X509_DER_MAX_DEPTH (8u)
 static bool _SSFX509IsOneDER(const uint8_t *buf, uint32_t len)
@@ -632,15 +628,15 @@ static bool _SSFX509ParseDN(const SSFASN1Cursor_t *nameCursor, SSFX509Name_t *na
             }
             /* No */
 
-            /* Is the value a well-formed string of a supported type with nothing after it? */
+            /* Is the value malformed: not one well-formed string of a supported type? */
             if ((!SSFASN1DecGetString(&attrInner, &val, &valLen, &strTag, &attrInner)) ||
                 (!_SSFX509IsStringValue(strTag, val, valLen)) ||
                 (!SSFASN1DecIsEmpty(&attrInner)))
             {
-                /* No, malformed */
+                /* Yes */
                 return false;
             }
-            /* Yes */
+            /* No */
 
             /* Is the OID a DN field that is recorded? */
             if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidCN, sizeof(_SSFX509OidCN)))
@@ -726,18 +722,19 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
 
         /* critical BOOLEAN is optional (default false) */
         critical = false;
+        /* Is there a field after the OID? */
         if (!SSFASN1DecIsEmpty(&extInner))
         {
-            /* Is the next field the optional critical BOOLEAN? */
+            /* Yes, is it the optional critical BOOLEAN? */
             if ((SSFASN1DecPeekTag(&extInner, &tag)) && (tag == SSF_ASN1_TAG_BOOLEAN))
             {
-                /* Yes, does the critical flag decode? */
+                /* Yes, does the critical flag fail to decode? */
                 if (!SSFASN1DecGetBool(&extInner, &critical, &extInner))
                 {
-                    /* No, it must never silently read as non-critical */
+                    /* Yes, it must never silently read as non-critical */
                     return false;
                 }
-                /* Yes */
+                /* No */
             }
         }
 
@@ -751,14 +748,14 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
         }
         /* No */
 
-        /* Is there room to retain this extension? */
+        /* Is the extension table full? */
         if (certInOut->extsLen >= SSF_X509_CONFIG_MAX_EXTENSIONS)
         {
-            /* No, an unretained extension would escape the critical and duplicate checks */
+            /* Yes, an unretained extension would escape the critical and duplicate checks */
             return false;
         }
 
-        /* Yes, store in extension array */
+        /* No, store in extension array */
         {
             certInOut->exts[certInOut->extsLen].oidRaw = oidRaw;
             certInOut->exts[certInOut->extsLen].oidRawLen = oidRawLen;
@@ -768,7 +765,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
             certInOut->extsLen++;
         }
 
-        /* Parse known extensions */
+        /* Is it a known extension: basicConstraints? */
         if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidBasicConstraints,
                              sizeof(_SSFX509OidBasicConstraints)))
         {
@@ -787,26 +784,26 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     /* Is the next field the optional cA BOOLEAN? */
                     if ((SSFASN1DecPeekTag(&bcInner, &tag)) && (tag == SSF_ASN1_TAG_BOOLEAN))
                     {
-                        /* Yes, does the cA flag decode? */
+                        /* Yes, does the cA flag fail to decode? */
                         if (!SSFASN1DecGetBool(&bcInner, &certInOut->isCA, &bcInner))
                         {
-                            /* No, malformed */
+                            /* Yes, malformed */
                             return false;
                         }
-                        /* Yes */
+                        /* No */
                     }
                     /* Is a pathLenConstraint next? */
                     if (!SSFASN1DecIsEmpty(&bcInner))
                     {
                         uint64_t pl;
 
-                        /* Yes, is it a valid unsigned INTEGER? */
+                        /* Yes, is it not a valid unsigned INTEGER? */
                         if (!SSFASN1DecGetIntU64(&bcInner, &pl, &bcInner))
                         {
-                            /* No, a CA constraint that cannot be read must not become unlimited */
+                            /* Yes, a CA constraint that cannot be read must not become unlimited */
                             return false;
                         }
-                        /* Yes, clamp so a large value stays a constraint instead of wrapping */
+                        /* No, clamp so a large value stays a constraint instead of wrapping */
                         certInOut->pathLenConstraint = (pl > 127u) ? (int8_t)127 : (int8_t)pl;
                     }
                 }
@@ -819,13 +816,14 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 }
                 /* No */
             }
-            /* Is the body unreadable in a critical extension (RFC 5280 4.2: must be processed)? */
+            /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
             else if (critical)
             {
                 /* Yes, a critical extension must not be read with fallback values */
                 return false;
             }
         }
+        /* No, is it keyUsage? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidKeyUsage,
                                   sizeof(_SSFX509OidKeyUsage)))
         {
@@ -851,13 +849,14 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 }
                 /* No */
             }
-            /* Is the body unreadable in a critical extension (RFC 5280 4.2: must be processed)? */
+            /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
             else if (critical)
             {
                 /* Yes, a critical extension must not be read with fallback values */
                 return false;
             }
         }
+        /* No, is it subjectAltName? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSAN, sizeof(_SSFX509OidSAN)))
         {
             SSFASN1Cursor_t sanCursor = { extValue, extValueLen };
@@ -873,27 +872,27 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     uint32_t sanValLen;
                     uint8_t sanType;
 
-                    /* Is the GeneralName header readable with its content inside the SEQUENCE? */
+                    /* Is the GeneralName header unreadable or its content outside the SEQUENCE? */
                     if ((!SSFASN1DecPeekTag(&sanInner, &tag)) ||
                         (!SSFASN1DecGetTLV(&sanInner, &tag, &sanVal, &sanValLen, &sanInner)))
                     {
-                        /* No, structural DER error; the cursor could never advance past it */
+                        /* Yes, structural DER error; the cursor could never advance past it */
                         return false;
                     }
 
-                    /* Yes, the low tag bits are the GeneralName choice */
+                    /* No, the low tag bits are the GeneralName choice */
                     sanType = (uint8_t)(tag & 0x1Fu);
 
-                    /* Is it a GeneralName [0]..[8], constructed exactly for choices 0, 3, 4, 5? */
+                    /* Is it not a GeneralName [0]..[8] (constructed only for 0, 3, 4, 5)? */
                     if (((tag & 0xFFC0u) != 0x0080u) || (sanType > 8u) ||
                         (((tag & SSF_ASN1_CONSTRUCTED) != 0u) !=
                          ((sanType == 0u) || (sanType == 3u) || (sanType == 4u) ||
                           (sanType == 5u))))
                     {
-                        /* No, not a GeneralName */
+                        /* Yes */
                         return false;
                     }
-                    /* Yes */
+                    /* No */
 
                     /* Record every form present, kept or not, for Name Constraints */
                     if (sanType < 16u) certInOut->sanForms |= (uint16_t)(1u << sanType);
@@ -927,22 +926,23 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 }
                 /* No */
             }
-            /* Is the body unreadable in a critical extension (RFC 5280 4.2: must be processed)? */
+            /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
             else if (critical)
             {
                 /* Yes, a critical extension must not be read with fallback values */
                 return false;
             }
         }
+        /* No, is it subjectKeyIdentifier? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSKID, sizeof(_SSFX509OidSKID)))
         {
             SSFASN1Cursor_t skidCursor = { extValue, extValueLen };
 
-            /* Is the SubjectKeyIdentifier body an OCTET STRING? */
+            /* Is the SubjectKeyIdentifier body not an OCTET STRING? */
             if (!SSFASN1DecGetOctetString(&skidCursor, &certInOut->skid, &certInOut->skidLen,
                                           &skidCursor))
             {
-                /* No, the decoder fills its outputs before checking the tag, so read as absent */
+                /* Yes, the decoder fills its outputs before checking the tag, so read as absent */
                 certInOut->skid = NULL;
                 certInOut->skidLen = 0;
 
@@ -953,7 +953,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     return false;
                 }
             }
-            /* Yes, is anything left after it? */
+            /* No, is anything left after it? */
             else if (!SSFASN1DecIsEmpty(&skidCursor))
             {
                 /* Yes */
@@ -961,6 +961,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
             }
             /* No */
         }
+        /* No, is it authorityKeyIdentifier? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidAKID, sizeof(_SSFX509OidAKID)))
         {
             SSFASN1Cursor_t akidCursor = { extValue, extValueLen };
@@ -979,14 +980,14 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     /* Yes, is it keyIdentifier [0]? */
                     if (tag == SSF_ASN1_CONTEXT_IMPLICIT(0))
                     {
-                        /* Yes, does the keyIdentifier decode? */
+                        /* Yes, does the keyIdentifier fail to decode? */
                         if (!SSFASN1DecGetTLV(&akidInner, &tag, &certInOut->akid,
                                               &certInOut->akidLen, &akidInner))
                         {
-                            /* No, malformed */
+                            /* Yes, malformed */
                             return false;
                         }
-                        /* Yes */
+                        /* No */
                     }
                 }
                 /* Is the next field authorityCertIssuer [1]? */
@@ -996,7 +997,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     if (!SSFASN1DecGetTLV(&akidInner, &tag, &akidVal, &akidValLen, &akidInner))
                         return false;
                 }
-                /* No, is the next field authorityCertSerialNumber [2]? */
+                /* Is the next field authorityCertSerialNumber [2]? */
                 if ((SSFASN1DecPeekTag(&akidInner, &tag)) && (tag == 0x82u))
                 {
                     /* Yes, skip it */
@@ -1017,13 +1018,14 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 }
                 /* No */
             }
-            /* Is the body unreadable in a critical extension (RFC 5280 4.2: must be processed)? */
+            /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
             else if (critical)
             {
                 /* Yes, a critical extension must not be read with fallback values */
                 return false;
             }
         }
+        /* No, is it extKeyUsage? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidEKU, sizeof(_SSFX509OidEKU)))
         {
             /* Extended Key Usage: SEQUENCE OF OID (RFC 5280 Section 4.2.1.12) */
@@ -1086,13 +1088,14 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 }
                 /* No */
             }
-            /* Is the body unreadable in a critical extension (RFC 5280 4.2: must be processed)? */
+            /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
             else if (critical)
             {
                 /* Yes, a critical extension must not be read with fallback values */
                 return false;
             }
         }
+        /* No, is it nameConstraints? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidNameConstraints,
                                   sizeof(_SSFX509OidNameConstraints)))
         {
@@ -1104,15 +1107,15 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
 
             certInOut->hasNameConstraints = true;
 
-            /* Is the body exactly one non-empty SEQUENCE? */
+            /* Is the body anything but exactly one non-empty SEQUENCE? */
             if ((!SSFASN1DecOpenConstructed(&ncCursor, SSF_ASN1_TAG_SEQUENCE, &ncInner,
                                             &ncAfter)) || (!SSFASN1DecIsEmpty(&ncAfter)) ||
                 (SSFASN1DecIsEmpty(&ncInner)))
             {
-                /* No, constraints that cannot be read must not be ignored */
+                /* Yes, constraints that cannot be read must not be ignored */
                 return false;
             }
-            /* Yes, read permittedSubtrees [0] then excludedSubtrees [1] */
+            /* No, read permittedSubtrees [0] then excludedSubtrees [1] */
 
             for (subtreeIdx = 0; subtreeIdx < 2u; subtreeIdx++)
             {
@@ -1125,21 +1128,21 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 uint8_t *destLen = (subtreeIdx == 0u) ?
                     &certInOut->permittedLen : &certInOut->excludedLen;
 
-                /* Is this subtree list next? */
+                /* Is this subtree list absent? */
                 if ((SSFASN1DecIsEmpty(&ncInner)) || (!SSFASN1DecPeekTag(&ncInner, &tag)) ||
                     (tag != expectTag))
                 {
-                    /* No, it is absent; anything left over is rejected below */
+                    /* Yes, anything left over is rejected below */
                     continue;
                 }
-                /* Yes, is it a well-formed, non-empty GeneralSubtrees (SIZE (1..MAX))? */
+                /* No, is it a malformed or empty GeneralSubtrees (SIZE (1..MAX))? */
                 if ((!SSFASN1DecOpenConstructed(&ncInner, expectTag, &subtreesInner,
                                                 &ncInner)) || (SSFASN1DecIsEmpty(&subtreesInner)))
                 {
-                    /* No */
+                    /* Yes */
                     return false;
                 }
-                /* Yes */
+                /* No */
 
                 while (!SSFASN1DecIsEmpty(&subtreesInner))
                 {
@@ -1148,15 +1151,15 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     const uint8_t *gnVal;
                     uint32_t gnValLen;
 
-                    /* Is the GeneralSubtree a SEQUENCE that starts with a GeneralName? */
+                    /* Is the GeneralSubtree not a SEQUENCE that starts with a GeneralName? */
                     if ((!SSFASN1DecOpenConstructed(&subtreesInner, SSF_ASN1_TAG_SEQUENCE,
                                                     &gsInner, &subtreesInner)) ||
                         (!SSFASN1DecGetTLV(&gsInner, &gnTag, &gnVal, &gnValLen, &gsInner)))
                     {
-                        /* No, a subtree that cannot be read must not be dropped */
+                        /* Yes, a subtree that cannot be read must not be dropped */
                         return false;
                     }
-                    /* Yes, is minimum (DEFAULT 0) or maximum encoded? */
+                    /* No, is minimum (DEFAULT 0) or maximum encoded? */
                     if (!SSFASN1DecIsEmpty(&gsInner))
                     {
                         /* Yes, RFC 5280 forbids both, so the subtree is malformed */
@@ -1167,13 +1170,13 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     /* Is it a dNSName [2] or iPAddress [7], the forms that are enforced? */
                     if ((gnTag == 0x82u) || (gnTag == 0x87u))
                     {
-                        /* Yes, is there room to keep it? */
+                        /* Yes, is the subtree table full? */
                         if (*destLen >= SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS)
                         {
-                            /* No, dropping it would loosen the constraint */
+                            /* Yes, dropping it would loosen the constraint */
                             return false;
                         }
-                        /* Yes */
+                        /* No */
                         dest[*destLen].type = (gnTag == 0x82u) ? SSF_X509_SAN_DNS :
                                                                   SSF_X509_SAN_IP;
                         dest[*destLen].val = gnVal;
@@ -1229,11 +1232,12 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
     memset(keyOut, 0, sizeof(*keyOut));
     if (!SSFASN1DecOpenConstructed(cursor, SSF_ASN1_TAG_SEQUENCE, &spkiInner, nextOut))
         return false;
+    /* Is the AlgorithmIdentifier not a SEQUENCE starting with an OID? */
     if ((!SSFASN1DecOpenConstructed(&spkiInner, SSF_ASN1_TAG_SEQUENCE, &pkAlgInner,
                                     &spkiInner)) ||
         (!SSFASN1DecGetOIDRaw(&pkAlgInner, &keyOut->algOidRaw, &keyOut->algOidRawLen, &pkAlgInner)))
     {
-        /* Malformed */
+        /* Yes, malformed */
         memset(keyOut, 0, sizeof(*keyOut));
         return false;
     }
@@ -1253,28 +1257,26 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
         /* Is it an EC curve OID? */
         if ((SSFASN1DecPeekTag(&pkAlgInner, &tag)) && (tag == SSF_ASN1_TAG_OID))
         {
-            /* Yes, the curve */
+            /* Yes, does the curve OID fail to decode? */
             if (!SSFASN1DecGetOIDRaw(&pkAlgInner, &keyOut->ecCurveOidRaw, &keyOut->ecCurveOidRawLen,
                                      &pkAlgInner))
             {
-                /* Malformed */
+                /* Yes, malformed */
                 memset(keyOut, 0, sizeof(*keyOut));
                 return false;
             }
         }
-        /* No, it must be one other parameter TLV (RSA NULL, RSA-PSS SEQUENCE) */
+        /* No, does the one other parameter TLV (RSA NULL, RSA-PSS SEQUENCE) fail to decode? */
         else if (!SSFASN1DecGetTLV(&pkAlgInner, &tag, &pkParam, &pkParamLen, &pkAlgInner))
         {
-            /* Malformed */
+            /* Yes, malformed */
             memset(keyOut, 0, sizeof(*keyOut));
             return false;
         }
         /* Nothing is left after it: it was the one element */
     }
 
-    /* X509-04: rsaEncryption takes NULL or no parameters (RFC 3279 2.3.1); Ed25519, HSS,     */
-    /* ML-DSA and SLH-DSA take none (RFC 8410 3, 9708 3, 9881 2, 9909 3). id-RSASSA-PSS key   */
-    /* restrictions are not checked against the signature (documented).                       */
+    /* rsaEncryption takes NULL or no params (RFC 3279 2.3.1); Ed25519, HSS, ML/SLH-DSA none */
     noParamAlg = _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidEd25519,
                                   sizeof(_SSFX509OidEd25519)) ||
                  _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidHSSLMS,
@@ -1297,16 +1299,16 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
         return false;
     }
 
-    /* Is the public key BIT STRING last, in whole octets (no supported key format is not)? */
+    /* Is the public key BIT STRING missing, not last, or not in whole octets? */
     if ((!SSFASN1DecGetBitString(&spkiInner, &keyOut->pubKey, &keyOut->pubKeyLen, &unusedBits,
                                  &spkiInner)) ||
         (!SSFASN1DecIsEmpty(&spkiInner)) || (unusedBits != 0u))
     {
-        /* No, malformed */
+        /* Yes, malformed */
         memset(keyOut, 0, sizeof(*keyOut));
         return false;
     }
-    /* Yes */
+    /* No */
     return true;
 }
 
@@ -1360,13 +1362,13 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
             return false;
         if (!SSFASN1DecGetIntU64(&verInner, &ver, &verInner)) return false;
 
-        /* Is it v2 or v3 with nothing after it (DER omits the DEFAULT v1)? */
+        /* Is it anything but v2 or v3 with nothing after it (DER omits the DEFAULT v1)? */
         if ((ver == 0u) || (ver > 2u) || (!SSFASN1DecIsEmpty(&verInner)))
         {
-            /* No, malformed certificate */
+            /* Yes, malformed certificate */
             return false;
         }
-        /* Yes */
+        /* No */
         certOut->version = (uint8_t)ver;
     }
     /* No, v1 */
@@ -1374,14 +1376,14 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
     /* Serial number */
     if (!SSFASN1DecGetInt(&pos, &certOut->serial, &certOut->serialLen, &pos)) return false;
 
-    /* Serial 1 to 20 octets and non-negative as RFC 5280 Sec. 4.1.2.2 requires (zero allowed)? */
+    /* Is the serial empty, over 20 octets or negative (RFC 5280 Sec. 4.1.2.2; zero is allowed)? */
     if ((certOut->serialLen == 0u) || (certOut->serialLen > 20u) ||
         ((certOut->serial[0] & 0x80u) != 0u))
     {
-        /* No, malformed */
+        /* Yes, malformed */
         return false;
     }
-    /* Yes */
+    /* No */
 
     /* Signature algorithm (in TBS) - extract OID and optional parameters */
     if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &algInner, &pos)) return false;
@@ -1504,7 +1506,7 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
                               &certOut->outerSigAlgOidRawLen, &algInner))
         return false;
 
-    /* Outer algorithm parameters present? */
+    /* Are outer algorithm parameters present? */
     if (algInner.bufLen > 0u)
     {
         /* Yes, are they not one well-formed element? */
@@ -1806,8 +1808,7 @@ static uint32_t _SSFX509EncOctetString(uint8_t *derOutOpt, uint32_t derSize, con
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for a Time, UTCTime through 2049 and GeneralizedTime from 2050 (RFC 5280        */
-/* 4.1.2.5), or bytes needed when derOutOpt is NULL, else 0.                                     */
+/* Returns bytes for a Time (UTCTime to 2049), or bytes needed if derOutOpt is NULL, else 0      */
 /* --------------------------------------------------------------------------------------------- */
 #define _SSF_X509_GENERALIZED_TIME_FROM (2524608000ull) /* 2050-01-01T00:00:00Z */
 static uint32_t _SSFX509EncTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec)
@@ -1896,10 +1897,10 @@ static bool _SSFX509AddBytes(uint8_t *derOutOpt, uint32_t derSize, uint32_t *pos
         /* Yes, too large to encode */
         return false;
     }
-    /* Writing? */
+    /* Is it writing? */
     if (derOutOpt != NULL)
     {
-        /* Yes, the bytes must fit */
+        /* Yes, do the bytes not fit? */
         if (_SSFX509Rem(derOutOpt, derSize, *posInOut) < len) return false;
         if (len > 0u) memcpy(&derOutOpt[*posInOut], data, len);
     }
@@ -1921,10 +1922,10 @@ static uint32_t _SSFX509EncConstructed(uint8_t *derOutOpt, uint32_t derSize, uin
     SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(fn != NULL);
 
-    /* Is the content measurable? */
+    /* Is the content not measurable? */
     if (!fn(NULL, 0, ctx, &innerLen))
     {
-        /* No, propagate the failure */
+        /* Yes, propagate the failure */
         return 0;
     }
     hdrLen = _SSFX509EncTagLen(NULL, 0, tag, innerLen);
@@ -1937,17 +1938,17 @@ static uint32_t _SSFX509EncConstructed(uint8_t *derOutOpt, uint32_t derSize, uin
     }
     total = hdrLen + innerLen;
 
-    /* Only measuring? */
+    /* Is it only measuring? */
     if (derOutOpt == NULL) return total;
 
-    /* Do the header and content fit? */
+    /* Is the caller's buffer too small for the header and content? */
     if (derSize < total)
     {
-        /* No, caller's buffer too small */
+        /* Yes */
         return 0;
     }
 
-    /* Yes, header first since its length octets need the measured content size */
+    /* No, header first since its length octets need the measured content size */
     if (_SSFX509EncTagLen(derOutOpt, derSize, tag, innerLen) != hdrLen) return 0;
     if (!fn(&derOutOpt[hdrLen], derSize - hdrLen, ctx, &written)) return 0;
     SSF_ENSURE(written == innerLen);
@@ -2066,13 +2067,13 @@ static uint32_t _SSFX509EncDNAttr(uint8_t *derOutOpt, uint32_t derSize, const ui
     SSF_REQUIRE(oid != NULL);
     SSF_REQUIRE(valueStr != NULL);
 
-    /* Is the value terminated within the RFC 5280 upper bound for this attribute? */
+    /* Is the value unterminated within the RFC 5280 upper bound for this attribute? */
     if (!SSFStrLen(valueStr, upperBound + 1u, &valueLen))
     {
-        /* No, refuse to emit a non-conforming name */
+        /* Yes, refuse to emit a non-conforming name */
         return 0;
     }
-    /* Is the value ill-formed UTF-8? */
+    /* No, is the value ill-formed UTF-8? */
     if (!SSFUTF8IsValid((const uint8_t *)valueStr, valueLen, false))
     {
         /* Yes, refuse to emit a non-conforming name */
@@ -2198,8 +2199,7 @@ static uint32_t _SSFX509EncDN(uint8_t *derOutOpt, uint32_t derSize, const SSFX50
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for a Name given as DER, copied verbatim, or bytes needed when derOutOpt is     */
-/* NULL; else 0 if raw is not exactly one SEQUENCE or does not fit.                              */
+/* Returns bytes for a verbatim DER Name, or bytes needed if derOutOpt is NULL, else 0           */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFX509EncRawName(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *raw,
                                    uint32_t rawLen)
@@ -2210,14 +2210,15 @@ static uint32_t _SSFX509EncRawName(uint8_t *derOutOpt, uint32_t derSize, const u
     SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(raw != NULL);
 
-    /* Is it exactly one SEQUENCE TLV? */
     c.buf = raw;
     c.bufLen = rawLen;
+    /* Is it anything but exactly one SEQUENCE TLV? */
     if ((!SSFASN1DecOpenConstructed(&c, SSF_ASN1_TAG_SEQUENCE, &inner, &c)) ||
         (!SSFASN1DecIsEmpty(&c))) return 0;
-    /* Yes, does it fit? */
+    /* No, is it writing? */
     if (derOutOpt != NULL)
     {
+        /* Yes, is the buffer too small? */
         if (rawLen > derSize) return 0;
         memcpy(derOutOpt, raw, rawLen);
     }
@@ -2603,10 +2604,10 @@ static bool _SSFX509EncSANSeqContent(uint8_t *derOutOpt, uint32_t derSize, const
     /* Is there another dNSName to emit? */
     while ((dns != NULL) && (*dns != NULL))
     {
-        /* Yes, is it terminated within the DNS name length bound? */
+        /* Yes, is it unterminated within the DNS name length bound? */
         if (!SSFStrLen(*dns, _UB_DNS_NAME + 1u, &dnsLen))
         {
-            /* No, refuse to emit it */
+            /* Yes, refuse to emit it */
             return false;
         }
         if (!_SSFX509Add(&pos, _SSFX509EncWrap(_SSFX509At(derOutOpt, pos),
@@ -2706,10 +2707,10 @@ static bool _SSFX509EncSubtreesContent(uint8_t *derOutOpt, uint32_t derSize, con
     /* Is there another dNSName subtree to emit? */
     while ((dns != NULL) && (*dns != NULL))
     {
-        /* Yes, is it terminated within the DNS name length bound? */
+        /* Yes, is it unterminated within the DNS name length bound? */
         if (!SSFStrLen(*dns, _UB_DNS_NAME + 1u, &dnsLen))
         {
-            /* No, refuse to emit it */
+            /* Yes, refuse to emit it */
             return false;
         }
         gn.tag = 0x82u;
@@ -2993,7 +2994,7 @@ static void _SSFX509RequireGenParams(const SSFX509GenParams_t *p)
 
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE((p->version == 0u) || (p->version == 2u));
-    SSF_REQUIRE((p->version == 2u) || (!_SSFX509ExtensionsAsked(p))); /* Extensions need v3 */
+    SSF_REQUIRE((p->version == 2u) || (!_SSFX509ExtensionsAsked(p)));
     SSF_REQUIRE((p->issuerRaw == NULL) == (p->issuerRawLen == 0u));
     SSF_REQUIRE((p->skid == NULL) == (p->skidLen == 0u));
     SSF_REQUIRE((p->akid == NULL) == (p->akidLen == 0u));
@@ -3015,8 +3016,7 @@ static void _SSFX509RequireGenParams(const SSFX509GenParams_t *p)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if TBSCertificate encoded, or measured if derOutOpt is NULL, with *derLenOut     */
-/* set.                                                                                          */
+/* Returns true if TBSCertificate encoded (or measured if derOutOpt NULL), with *derLenOut set   */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX509EncodeTBS(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenParams_t *params,
                       uint32_t *derLenOut)
@@ -3038,7 +3038,7 @@ bool SSFX509EncodeTBS(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenPara
         return false;
     }
 
-    /* No, only measuring? */
+    /* No, is it only measuring? */
     if (derOutOpt == NULL)
     {
         /* Yes, report the size needed */
@@ -3113,7 +3113,7 @@ bool SSFX509EncodeCert(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenPar
         return false;
     }
 
-    /* No, only measuring? */
+    /* No, is it only measuring? */
     if (derOutOpt == NULL)
     {
         /* Yes, report the size needed */
@@ -3207,7 +3207,7 @@ bool SSFX509EncodeCSRInfo(uint8_t *derOutOpt, uint32_t derSize, const SSFX509CSR
         return false;
     }
 
-    /* No, only measuring? */
+    /* No, is it only measuring? */
     if (derOutOpt == NULL)
     {
         /* Yes, report the size needed */
@@ -3285,7 +3285,7 @@ bool SSFX509EncodeCSR(uint8_t *derOutOpt, uint32_t derSize, const SSFX509CSRPara
         return false;
     }
 
-    /* No, only measuring? */
+    /* No, is it only measuring? */
     if (derOutOpt == NULL)
     {
         /* Yes, report the size needed */
@@ -3337,23 +3337,23 @@ static bool _SSFX509IsRSAPSSHash(const SSFX509Cert_t *cert, SSFRSAHash_t hash)
     SSF_REQUIRE(cert != NULL);
     SSF_REQUIRE((hash > SSF_RSA_HASH_MIN) && (hash < SSF_RSA_HASH_MAX));
 
-    /* Is the signature algorithm id-RSASSA-PSS? */
+    /* Is the signature algorithm anything but id-RSASSA-PSS? */
     if (!_SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen, _SSFX509OidRSAPSS,
                           sizeof(_SSFX509OidRSAPSS)))
     {
-        /* No */
+        /* Yes */
         return false;
     }
 #if _SSF_X509_RSA_PSS == 1
-    /* Yes, do the PSS parameters parse and name this hash? */
+    /* No, do the PSS parameters fail to parse? */
     if (!_SSFX509ParsePSSParams(cert->sigAlgParams, cert->sigAlgParamsLen, &pssHash, &saltLen))
     {
-        /* No, the parameters are absent, malformed or unsupported */
+        /* Yes, the parameters are absent, malformed or unsupported */
         return false;
     }
     return (pssHash == hash);
 #else /* _SSF_X509_RSA_PSS == 1 */
-    /* Yes, PSS is compiled out so only the OID can be checked */
+    /* No, PSS is compiled out so only the OID can be checked */
     return true;
 #endif /* _SSF_X509_RSA_PSS == 1 */
 }
@@ -3447,16 +3447,15 @@ static bool _SSFX509HostnameMatch(const char *hostnameStr, const uint8_t *sanVal
     SSF_REQUIRE(hostnameStr != NULL);
     SSF_REQUIRE(sanVal != NULL);
 
-    /* Is the hostname terminated within the longest possible DNS name? */
+    /* Is the hostname unterminated within the longest possible DNS name? */
     if (!SSFStrLen(hostnameStr, _UB_DNS_NAME + 1u, &hostLenSz))
     {
-        /* No, nothing that long can match a dNSName */
+        /* Yes, nothing that long can match a dNSName */
         return false;
     }
     hostLen = (uint32_t)hostLenSz;
 
-    /* Does the hostname or the SAN end in "." (absolute form, which RFC 6125 6.4.1 compares */
-    /* only after removing it; refused here so that one name has one spelling)?               */
+    /* Does the hostname or the SAN end in "." (absolute form, refused: one name, one spelling)? */
     if (((hostLen != 0u) && (hostnameStr[hostLen - 1u] == '.')) ||
         ((sanValLen != 0u) && (sanVal[sanValLen - 1u] == (uint8_t)'.')))
     {
@@ -3477,10 +3476,10 @@ static bool _SSFX509HostnameMatch(const char *hostnameStr, const uint8_t *sanVal
             dot++;
         }
 
-        /* Is the leftmost label non-empty and followed by a dot? */
+        /* Is the leftmost label empty or not followed by a dot? */
         if ((*dot != '.') || (dot == hostnameStr))
         {
-            /* No, nothing for the wildcard to match */
+            /* Yes, nothing for the wildcard to match */
             return false;
         }
 
@@ -3588,7 +3587,7 @@ static bool _SSFX509IPAddressMatch(const char *hostnameStr, const uint8_t *sanIP
     SSF_REQUIRE(hostnameStr != NULL);
     SSF_REQUIRE(sanIP != NULL);
 
-    /* Only IPv4 SAN entries are supported */
+    /* Is the SAN entry not IPv4, the only form supported? */
     if (sanIPLen != 4u) return false;
     if (!_SSFX509ParseIPv4(hostnameStr, parsedIP)) return false;
     return (memcmp(parsedIP, sanIP, 4u) == 0);
@@ -3757,22 +3756,23 @@ static void _SSFX509Digest(SSFRSAHash_t hashId, const uint8_t *data, uint32_t da
     SSF_REQUIRE(hashSize >= SSF_SHA2_512_BYTE_SIZE);
     SSF_REQUIRE(hashLenOut != NULL);
 
-    /* Which SHA-2 hash is selected? */
+    /* Is SHA-384 selected? */
     if (hashId == SSF_RSA_HASH_SHA384)
     {
-        /* SHA-384 */
+        /* Yes */
         *hashLenOut = SSF_SHA2_384_BYTE_SIZE;
         SSFSHA384(data, dataLen, hashOut, SSF_SHA2_384_BYTE_SIZE);
     }
+    /* No, is SHA-512 selected? */
     else if (hashId == SSF_RSA_HASH_SHA512)
     {
-        /* SHA-512 */
+        /* Yes */
         *hashLenOut = SSF_SHA2_512_BYTE_SIZE;
         SSFSHA512(data, dataLen, hashOut, SSF_SHA2_512_BYTE_SIZE);
     }
     else
     {
-        /* SHA-256 */
+        /* No, SHA-256 */
         *hashLenOut = SSF_SHA2_256_BYTE_SIZE;
         SSFSHA256(data, dataLen, hashOut, SSF_SHA2_256_BYTE_SIZE);
     }
@@ -3859,8 +3859,7 @@ bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if oid is one of the twelve id-slh-dsa-* OIDs, with its set in paramOutOpt if    */
-/* given, else false. Whether the set's family is enabled is not considered.                     */
+/* Returns true if oid is an id-slh-dsa-* OID, with its set in paramOutOpt if given              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509SLHDSAOid(const uint8_t *oid, uint32_t oidLen, SSFSLHDSAParam_t *paramOutOpt)
 {
@@ -3868,24 +3867,24 @@ static bool _SSFX509SLHDSAOid(const uint8_t *oid, uint32_t oidLen, SSFSLHDSAPara
 
     SSF_REQUIRE((oid != NULL) || (oidLen == 0u));
 
-    /* Is it the SLH-DSA arc with a last byte in the pure range? */
+    /* Is it outside the SLH-DSA arc? */
     if ((oidLen != (uint32_t)_SSF_X509_SLHDSA_OID_LEN) ||
         (memcmp(oid, _SSFX509OidSLHDSAPrefix, sizeof(_SSFX509OidSLHDSAPrefix)) != 0)) return false;
     last = oid[sizeof(_SSFX509OidSLHDSAPrefix)];
+    /* No, is its last byte outside the pure range? */
     if ((last < _SSF_X509_SLHDSA_OID_FIRST) ||
         (last >= (uint8_t)(_SSF_X509_SLHDSA_OID_FIRST + (uint8_t)SSF_SLHDSA_PARAM_MAX)))
     {
-        /* No */
+        /* Yes */
         return false;
     }
-    /* Yes */
+    /* No */
     if (paramOutOpt != NULL) *paramOutOpt = (SSFSLHDSAParam_t)(last - _SSF_X509_SLHDSA_OID_FIRST);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the subject public key algorithm is an id-slh-dsa-* OID, with its set in      */
-/* paramOutOpt if given, else false.                                                             */
+/* Returns true if the public key algorithm is id-slh-dsa-*, with its set in paramOutOpt         */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt)
 {
@@ -3894,8 +3893,7 @@ bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is an id-slh-dsa-* OID, with its set in paramOutOpt   */
-/* if given, else false.                                                                         */
+/* Returns true if the signature algorithm is id-slh-dsa-*, with its set in paramOutOpt          */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt)
 {
@@ -3905,8 +3903,7 @@ bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt
 
 #if SSF_MLDSA_ENABLE
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if oid names an enabled ML-DSA parameter set, with the set in paramOut and the   */
-/* OID in oidOut, else false.                                                                    */
+/* Returns true if oid names an enabled ML-DSA set, with paramOut and oidOut set, else false     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509MLDSASet(const uint8_t *oid, uint32_t oidLen, SSFMLDSAParam_t *paramOut,
                              const uint8_t **oidOut)
@@ -3916,24 +3913,30 @@ static bool _SSFX509MLDSASet(const uint8_t *oid, uint32_t oidLen, SSFMLDSAParam_
     SSF_REQUIRE(oidOut != NULL);
 
 #if SSF_MLDSA_CONFIG_ENABLE_44 == 1
+    /* Is it id-ml-dsa-44? */
     if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidMLDSA44, sizeof(_SSFX509OidMLDSA44)))
     {
+        /* Yes */
         *paramOut = SSF_MLDSA_PARAM_44;
         *oidOut = _SSFX509OidMLDSA44;
         return true;
     }
 #endif /* SSF_MLDSA_CONFIG_ENABLE_44 */
 #if SSF_MLDSA_CONFIG_ENABLE_65 == 1
+    /* Is it id-ml-dsa-65? */
     if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidMLDSA65, sizeof(_SSFX509OidMLDSA65)))
     {
+        /* Yes */
         *paramOut = SSF_MLDSA_PARAM_65;
         *oidOut = _SSFX509OidMLDSA65;
         return true;
     }
 #endif /* SSF_MLDSA_CONFIG_ENABLE_65 */
 #if SSF_MLDSA_CONFIG_ENABLE_87 == 1
+    /* Is it id-ml-dsa-87? */
     if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidMLDSA87, sizeof(_SSFX509OidMLDSA87)))
     {
+        /* Yes */
         *paramOut = SSF_MLDSA_PARAM_87;
         *oidOut = _SSFX509OidMLDSA87;
         return true;
@@ -3943,8 +3946,7 @@ static bool _SSFX509MLDSASet(const uint8_t *oid, uint32_t oidLen, SSFMLDSAParam_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a CMS digest algorithm may accompany a signature of ML-DSA set p (RFC 9882    */
-/* 3.3 Table 1: a digest at least as strong as the set), or none is given, else false.           */
+/* Returns true if no digest or one allowed for ML-DSA set p (RFC 9882 3.3 Table 1) is given     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509MLDSADigestOk(SSFMLDSAParam_t p, const uint8_t *digestOidOpt,
                                   uint32_t digestOidLen)
@@ -3981,9 +3983,7 @@ static bool _SSFX509MLDSADigestOk(SSFMLDSAParam_t p, const uint8_t *digestOidOpt
 
 #if SSF_SLHDSA_ENABLE
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a CMS digest algorithm may accompany a signature of SLH-DSA set p, or none is */
-/* given, else false. RFC 9814 4: the digest must give at least twice the set's hash output n,   */
-/* that is at least the public key's size 2n.                                                    */
+/* Returns true if no digest or one allowed for SLH-DSA set p (RFC 9814 4) is given              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509SLHDSADigestOk(SSFSLHDSAParam_t p, const uint8_t *digestOidOpt,
                                    uint32_t digestOidLen)
@@ -4037,14 +4037,14 @@ bool SSFX509DecodePubKeyDER(const uint8_t *der, uint32_t derLen, SSFX509PubKey_t
 
     cursor.buf = der;
     cursor.bufLen = derLen;
-    /* Is der exactly one SubjectPublicKeyInfo? */
+    /* Is der anything but exactly one SubjectPublicKeyInfo? */
     if ((!_SSFX509ParseSPKI(&cursor, keyOut, &next)) || (!SSFASN1DecIsEmpty(&next)))
     {
-        /* No */
+        /* Yes */
         memset(keyOut, 0, sizeof(*keyOut));
         return false;
     }
-    /* Yes */
+    /* No */
     return true;
 }
 
@@ -4116,22 +4116,25 @@ static bool _SSFX509MLDSASizesOk(SSFMLDSAParam_t p, uint32_t pkLen, uint32_t sig
 {
     SSF_REQUIRE((p > SSF_MLDSA_PARAM_MIN) && (p < SSF_MLDSA_PARAM_MAX));
 
+    /* Is it ML-DSA-44? */
     if (p == SSF_MLDSA_PARAM_44)
     {
+        /* Yes */
         return (pkLen == SSF_MLDSA_44_PK_SIZE) && (sigLen == SSF_MLDSA_44_SIG_SIZE);
     }
+    /* No, is it ML-DSA-65? */
     if (p == SSF_MLDSA_PARAM_65)
     {
+        /* Yes */
         return (pkLen == SSF_MLDSA_65_PK_SIZE) && (sigLen == SSF_MLDSA_65_SIG_SIZE);
     }
+    /* No, ML-DSA-87 */
     return (pkLen == SSF_MLDSA_87_PK_SIZE) && (sigLen == SSF_MLDSA_87_SIG_SIZE);
 }
 #endif /* SSF_MLDSA_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sig over data verifies with key under sigAlg, else false. With sigOpt NULL    */
-/* (no extra argument, to keep the chain path's stack) data is not used: returns true if every   */
-/* check but the signature math passes for a signature of sigLen bytes.                          */
+/* Returns true if sig over data verifies with key; sigOpt NULL checks all but the math          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigAlgOidRaw,
                                  uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
@@ -4179,31 +4182,31 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
     }
     /* No, hand the key to the scheme the signature algorithm selects */
 
-    /* ECDSA with SHA-256 or SHA-384 (the OID selects the hash, the key its curve, RFC 5758)? */
+    /* Is it ECDSA with SHA-256 or SHA-384 (OID selects the hash, key the curve, RFC 5758)? */
     isEcdsa256 = _SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidEcdsaSHA256,
                                   sizeof(_SSFX509OidEcdsaSHA256));
     if ((isEcdsa256) ||
         (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidEcdsaSHA384,
                           sizeof(_SSFX509OidEcdsaSHA384))))
     {
-        /* Yes, is the key an EC key and are the parameters absent (RFC 5758 3.2)? */
+        /* Yes, is the key not an EC key or are parameters present (RFC 5758 3.2)? */
         if ((!_SSFX509KeyAlgIs(key, _SSFX509OidEcPubKey, sizeof(_SSFX509OidEcPubKey))) ||
             (sigAlgParamsLen != 0u))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: ECDSA needs an id-ecPublicKey key and absent parameters");
             return false;
         }
-        /* Yes */
+        /* No */
         hashId = isEcdsa256 ? SSF_RSA_HASH_SHA256 : SSF_RSA_HASH_SHA384;
 
-        /* Is the digest algorithm, when given, the one the signature algorithm implies? */
+        /* Does a given digest algorithm differ from the one the signature algorithm implies? */
         impliedOid = _SSFX509OIDForHash(hashId, &impliedOidLen);
         if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, impliedOid,
                                   impliedOidLen))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: digest algorithm disagrees with ECDSA signature algorithm");
             return false;
@@ -4238,7 +4241,7 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
             return false;
         }
 
-        /* Only the checks asked for? */
+        /* Is it only checking? */
         if (checkOnly) return true;
 
         /* No, key's pubKey is the SEC 1 point; ssfecdsa truncates a long digest (RFC 5758 3.2) */
@@ -4263,15 +4266,15 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
         (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA512,
                           sizeof(_SSFX509OidRSAPKCS1SHA512))))
     {
-        /* Yes, is the key an rsaEncryption key? */
+        /* Yes, is the key not an rsaEncryption key? */
         if (!_SSFX509KeyAlgIs(key, _SSFX509OidRSA, sizeof(_SSFX509OidRSA)))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: RSA PKCS#1 v1.5 needs an rsaEncryption key");
             return false;
         }
-        /* Yes, are the parameters something other than absent or NULL (RFC 4055 5)? */
+        /* No, are the parameters something other than absent or NULL (RFC 4055 5)? */
         if ((sigAlgParamsLen != 0u) &&
             ((sigAlgParamsLen != 2u) || (sigAlgParamsOpt[0] != 0x05u) ||
              (sigAlgParamsOpt[1] != 0x00u)))
@@ -4282,13 +4285,13 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
                 (unsigned long)sigAlgParamsLen);
             return false;
         }
-        /* No, plain rsaEncryption? */
+        /* No, is it plain rsaEncryption? */
         if (isRsaPlain)
         {
-            /* Yes, does the digest algorithm, which alone names the hash, name a supported one? */
+            /* Yes, does the digest algorithm, which alone names the hash, name none supported? */
             if (!_SSFX509HashFromOID(digestAlgOidRawOpt, digestAlgOidRawLen, &hashId))
             {
-                /* No */
+                /* Yes */
                 SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                     "VerifySig: rsaEncryption needs a SHA-2 digest algorithm (%lu bytes given)",
                     (unsigned long)digestAlgOidRawLen);
@@ -4297,28 +4300,32 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
         }
         else
         {
-            /* No, the OID names the hash and the digest algorithm, when given, must agree */
+            /* No, the OID names the hash; is it SHA-256? */
             if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA256,
                                  sizeof(_SSFX509OidRSAPKCS1SHA256)))
             {
+                /* Yes */
                 hashId = SSF_RSA_HASH_SHA256;
             }
+            /* No, is it SHA-384? */
             else if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA384,
                                       sizeof(_SSFX509OidRSAPKCS1SHA384)))
             {
+                /* Yes */
                 hashId = SSF_RSA_HASH_SHA384;
             }
             else
             {
+                /* No, SHA-512 */
                 hashId = SSF_RSA_HASH_SHA512;
             }
             impliedOid = _SSFX509OIDForHash(hashId, &impliedOidLen);
 
-            /* Does the digest algorithm, when given, agree with the OID's hash? */
+            /* Does a given digest algorithm differ from the OID's hash? */
             if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, impliedOid,
                                       impliedOidLen))
             {
-                /* No */
+                /* Yes */
                 SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                     "VerifySig: digest algorithm disagrees with RSA signature algorithm");
                 return false;
@@ -4326,16 +4333,16 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
         }
         _SSFX509Digest(hashId, data, dataLen, hash, sizeof(hash), &hashLen);
 
-        /* Does the RSA key meet the size and exponent policy? */
+        /* Does the RSA key fail the size and exponent policy? */
         if (!_SSFX509RSAKeyPolicyOK(key->pubKey, key->pubKeyLen))
         {
-            /* No, refuse it even if the signature would verify */
+            /* Yes, refuse it even if the signature would verify */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: RSA key below policy (min %u bits, odd e >= 3)",
                 (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS);
             return false;
         }
-        /* Yes, only the checks asked for? */
+        /* No, is it only checking? */
         if (checkOnly) return true;
 
         /* No, verify with key's pubKey, the DER RSAPublicKey from the SPKI BIT STRING */
@@ -4353,31 +4360,31 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
     if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPSS,
                          sizeof(_SSFX509OidRSAPSS)))
     {
-        /* Yes, is the key rsaEncryption or id-RSASSA-PSS (RFC 4055 1.2)? */
+        /* Yes, is the key neither rsaEncryption nor id-RSASSA-PSS (RFC 4055 1.2)? */
         if ((!_SSFX509KeyAlgIs(key, _SSFX509OidRSA, sizeof(_SSFX509OidRSA))) &&
             (!_SSFX509KeyAlgIs(key, _SSFX509OidRSAPSS, sizeof(_SSFX509OidRSAPSS))))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: RSA-PSS needs an rsaEncryption or id-RSASSA-PSS key");
             return false;
         }
-        /* Yes, are the RSASSA-PSS-params well formed and supported? */
+        /* No, are the RSASSA-PSS-params malformed or unsupported? */
         if (!_SSFX509ParsePSSParams(sigAlgParamsOpt, sigAlgParamsLen, &hashId, &saltLen))
         {
-            /* No, never verify under substituted defaults */
+            /* Yes, never verify under substituted defaults */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: RSA-PSS parameters absent, malformed or unsupported");
             return false;
         }
-        /* Yes */
+        /* No */
 
-        /* Is the digest algorithm, when given, the hash the parameters select? */
+        /* Does a given digest algorithm differ from the hash the parameters select? */
         impliedOid = _SSFX509OIDForHash(hashId, &impliedOidLen);
         if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, impliedOid,
                                   impliedOidLen))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: digest algorithm disagrees with RSA-PSS parameters");
             return false;
@@ -4393,16 +4400,16 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
                 (unsigned int)hashLen);
             return false;
         }
-        /* No, does the RSA key meet the size and exponent policy? */
+        /* No, does the RSA key fail the size and exponent policy? */
         if (!_SSFX509RSAKeyPolicyOK(key->pubKey, key->pubKeyLen))
         {
-            /* No, refuse it even if the signature would verify */
+            /* Yes, refuse it even if the signature would verify */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: RSA key below policy (min %u bits, odd e >= 3)",
                 (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS);
             return false;
         }
-        /* Yes, only the checks asked for? */
+        /* No, is it only checking? */
         if (checkOnly) return true;
 
         /* No, verify the signature */
@@ -4419,35 +4426,35 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
     if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidEd25519,
                          sizeof(_SSFX509OidEd25519)))
     {
-        /* Yes, is the key id-Ed25519 and are the parameters absent (RFC 8410 3)? */
+        /* Yes, is the key not id-Ed25519 or are parameters present (RFC 8410 3)? */
         if ((!_SSFX509KeyAlgIs(key, _SSFX509OidEd25519, sizeof(_SSFX509OidEd25519))) ||
             (sigAlgParamsLen != 0u))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: Ed25519 needs an id-Ed25519 key and absent parameters");
             return false;
         }
-        /* Yes; RFC 8419 pairs it only with SHA-512, so a given digest algorithm is SHA-512? */
+        /* No, is a given digest algorithm not SHA-512, its only pairing (RFC 8419)? */
         if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, _SSFX509OidSHA512,
                                   sizeof(_SSFX509OidSHA512)))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: Ed25519 requires the SHA-512 digest algorithm");
             return false;
         }
 
-        /* Are the key and signature the sizes Ed25519 defines? */
+        /* Is the key or signature not the size Ed25519 defines? */
         if ((key->pubKeyLen != SSF_ED25519_PUB_KEY_SIZE) || (sigLen != SSF_ED25519_SIG_SIZE))
         {
-            /* No, malformed */
+            /* Yes, malformed */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: Ed25519 bad key/sig size (pubKey=%lu sig=%lu)",
                 (unsigned long)key->pubKeyLen, (unsigned long)sigLen);
             return false;
         }
-        /* Yes, only the checks asked for? */
+        /* No, is it only checking? */
         if (checkOnly) return true;
 
         /* No, verify the signature */
@@ -4466,39 +4473,40 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
         const uint8_t *treeDigest;
         uint32_t treeDigestLen;
 
-        /* Yes, is the key HSS / LMS, with L and the top LMS type, and the parameters absent? */
+        /* Yes, is the key not HSS / LMS (with L and top LMS type) or are parameters present? */
         if ((!_SSFX509KeyAlgIs(key, _SSFX509OidHSSLMS, sizeof(_SSFX509OidHSSLMS))) ||
             (key->pubKeyLen < 8u) || (sigAlgParamsLen != 0u))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: HSS/LMS needs an HSS/LMS key and absent parameters");
             return false;
         }
-        /* Yes, the tree's hash is the digest a CMS signer must name (RFC 9708 5): SHAKE256 */
-        /* for the SHAKE families (LMS types from SHAKE_M32_H5 on), else SHA-256              */
+        /* No, is the tree's hash, the digest a CMS signer must name (RFC 9708 5), SHAKE256? */
         if ((((uint32_t)key->pubKey[4] << 24) | ((uint32_t)key->pubKey[5] << 16) |
              ((uint32_t)key->pubKey[6] << 8) | (uint32_t)key->pubKey[7]) >=
             SSF_LMS_SHAKE_M32_H5)
         {
+            /* Yes, a SHAKE family LMS type (SHAKE_M32_H5 on) */
             treeDigest = _SSFX509OidSHAKE256;
             treeDigestLen = (uint32_t)sizeof(_SSFX509OidSHAKE256);
         }
         else
         {
+            /* No, SHA-256 */
             treeDigest = _SSFX509OidSHA256;
             treeDigestLen = (uint32_t)sizeof(_SSFX509OidSHA256);
         }
-        /* Is the digest algorithm, when given, the tree's hash? */
+        /* Does a given digest algorithm differ from the tree's hash? */
         if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, treeDigest,
                                   treeDigestLen))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: digest algorithm is not the HSS/LMS tree's hash");
             return false;
         }
-        /* Yes, only the checks asked for (ssflms checks the types and lengths when verifying)? */
+        /* No, is it only checking (ssflms checks types and lengths when verifying)? */
         if (checkOnly) return true;
 
         /* No; ssflms checks every type, length and level of the key and signature */
@@ -4515,33 +4523,33 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
     /* Is it an enabled ML-DSA set, which signs the data itself (RFC 9881 3)? */
     if (_SSFX509MLDSASet(sigAlgOidRaw, sigAlgOidRawLen, &mldsaSet, &mldsaOid))
     {
-        /* Yes, is the key of the same set and are the parameters absent (RFC 9881 2)? */
+        /* Yes, is the key of another set or are parameters present (RFC 9881 2)? */
         if ((!_SSFX509KeyAlgIs(key, mldsaOid, (uint32_t)sizeof(_SSFX509OidMLDSA44))) ||
             (sigAlgParamsLen != 0u))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: ML-DSA needs a key of the same set and absent parameters");
             return false;
         }
-        /* Yes, is the digest algorithm, when given, suitable for the set (RFC 9882 3.3)? */
+        /* No, is a given digest algorithm unsuitable for the set (RFC 9882 3.3)? */
         if (!_SSFX509MLDSADigestOk(mldsaSet, digestAlgOidRawOpt, digestAlgOidRawLen))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: digest algorithm too weak for the ML-DSA set, or unknown");
             return false;
         }
-        /* Yes, are the key and signature the set's sizes? */
+        /* No, is the key or signature not the set's size? */
         if (!_SSFX509MLDSASizesOk(mldsaSet, key->pubKeyLen, sigLen))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: ML-DSA bad key/sig size (pubKey=%lu sig=%lu)",
                 (unsigned long)key->pubKeyLen, (unsigned long)sigLen);
             return false;
         }
-        /* Yes, only the checks asked for? */
+        /* No, is it only checking? */
         if (checkOnly) return true;
 
         /* No; pure ML-DSA with the empty context string */
@@ -4560,33 +4568,33 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
         (((slhdsaSet < SSF_SLHDSA_PARAM_SHAKE_128S) && (SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1)) ||
          ((slhdsaSet >= SSF_SLHDSA_PARAM_SHAKE_128S) && (SSF_SLHDSA_CONFIG_ENABLE_SHAKE == 1))))
     {
-        /* Yes, is the key of the same set and are the parameters absent (RFC 9909 3)? */
+        /* Yes, is the key of another set or are parameters present (RFC 9909 3)? */
         if ((!_SSFX509KeyAlgIs(key, sigAlgOidRaw, sigAlgOidRawLen)) || (sigAlgParamsLen != 0u))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: SLH-DSA needs a key of the same set and absent parameters");
             return false;
         }
-        /* Yes, is the digest algorithm, when given, long enough for the set (RFC 9814 4)? */
+        /* No, is a given digest algorithm too short for the set (RFC 9814 4)? */
         if (!_SSFX509SLHDSADigestOk(slhdsaSet, digestAlgOidRawOpt, digestAlgOidRawLen))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: digest algorithm too short for the SLH-DSA set, or unknown");
             return false;
         }
-        /* Yes, are the key and signature the set's sizes? */
+        /* No, is the key or signature not the set's size? */
         if ((key->pubKeyLen != SSFSLHDSAGetPKSize(slhdsaSet)) ||
             (sigLen != SSFSLHDSAGetSigSize(slhdsaSet)))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: SLH-DSA bad key/sig size (pubKey=%lu sig=%lu)",
                 (unsigned long)key->pubKeyLen, (unsigned long)sigLen);
             return false;
         }
-        /* Yes, only the checks asked for? */
+        /* No, is it only checking? */
         if (checkOnly) return true;
 
         /* No; pure SLH-DSA with the empty context string */
@@ -4656,8 +4664,7 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if SSFX509VerifySignature with these arguments passes every check but the        */
-/* signature math, for a signature of sigLen bytes, else false.                                  */
+/* Returns true if SSFX509VerifySignature would pass every check but the signature math          */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX509CheckSignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgOidRaw,
                            uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
@@ -4770,8 +4777,7 @@ static bool _SSFX509NCDNSMatch(const uint8_t *name, uint32_t nameLen, const uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if wildcard dNSName "*.R" has an expansion "L.R" (L one label) inside a dNSName */
-/* constraint, else false; for excluded subtrees, where the SAN as written may not match.       */
+/* Returns true if wildcard dNSName "*.R" has a one-label expansion inside a constraint          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509NCDNSWildMatch(const uint8_t *name, uint32_t nameLen,
                                    const uint8_t *constraint, uint32_t constraintLen)
@@ -4852,8 +4858,7 @@ static bool _SSFX509NCIPMatch(const uint8_t *ip, uint32_t ipLen, const uint8_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if one SAN entry matches one Name Constraints subtree of the same type; for an   */
-/* excluded subtree, a wildcard dNSName also matches when one of its expansions would.           */
+/* Returns true if one SAN entry matches one Name Constraints subtree of the same type           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509NCSubtreeMatch(const SSFX509SAN_t *san, const SSFX509NameConstraint_t *subtree,
                                    bool excluded)
@@ -4970,8 +4975,10 @@ static bool _SSFX509NCValidateCert(const SSFX509Cert_t *subCert, const SSFX509Ce
         {
             if (ncCert->permittedSubtrees[k].type != san->type) continue;
             typeHasPermitted = true;
+            /* Does this permitted subtree match? */
             if (_SSFX509NCSubtreeMatch(san, &ncCert->permittedSubtrees[k], false))
             {
+                /* Yes */
                 typeMatched = true;
                 break;
             }
@@ -5020,21 +5027,21 @@ static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx,
     SSF_REQUIRE(cert != NULL);
     SSF_REQUIRE(errOut != NULL);
 
-    /* Is it v3, as RFC 5280 Sec. 6.1.1 (c) requires of every chain certificate? */
+    /* Is it not v3, as RFC 5280 Sec. 6.1.1 (c) requires of every chain certificate? */
     if (cert->version != 2u)
     {
-        /* No, v1 and v2 certificates cannot carry the extensions this path relies on */
+        /* Yes, v1 and v2 certificates cannot carry the extensions this path relies on */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "Chain: cert[%u] is v%u (must be v3)", idx,
                                  cert->version + 1u);
         _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_VERSION, idx);
         return false;
     }
 
-    /* Does the TBS signature algorithm OID equal the outer one (Sec. 4.1.2.3)? */
+    /* Does the TBS signature algorithm OID differ from the outer one (Sec. 4.1.2.3)? */
     if ((cert->sigAlgOidRawLen != cert->outerSigAlgOidRawLen) ||
         (memcmp(cert->sigAlgOidRaw, cert->outerSigAlgOidRaw, cert->sigAlgOidRawLen) != 0))
     {
-        /* No, the unsigned outer copy disagrees with the signed one */
+        /* Yes, the unsigned outer copy disagrees with the signed one */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
             "Chain: cert[%u] TBS sigAlg OID (%lu bytes) != outer sigAlg OID (%lu bytes)", idx,
             (unsigned long)cert->sigAlgOidRawLen, (unsigned long)cert->outerSigAlgOidRawLen);
@@ -5042,12 +5049,12 @@ static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx,
         return false;
     }
 
-    /* Are the signature algorithm parameters identical as well (Sec. 4.1.1.2)? */
+    /* Do the TBS and outer signature algorithm parameters differ (Sec. 4.1.1.2)? */
     if ((cert->sigAlgParamsLen != cert->outerSigAlgParamsLen) ||
         ((cert->sigAlgParamsLen > 0u) &&
          (memcmp(cert->sigAlgParams, cert->outerSigAlgParams, cert->sigAlgParamsLen) != 0)))
     {
-        /* No */
+        /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
             "Chain: cert[%u] TBS sigAlg params (%lu bytes) != outer params (%lu bytes)", idx,
             (unsigned long)cert->sigAlgParamsLen, (unsigned long)cert->outerSigAlgParamsLen);
@@ -5072,9 +5079,7 @@ static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a trust anchor issued cert (certDer), parsed into *anchorOut, else false. An */
-/* anchor that signed cert but is a v3 certificate other than cert itself and not a CA allowed  */
-/* to sign certificates is no issuer: *refusedOut then names why (else it is unchanged).        */
+/* Returns true if a trust anchor issued cert, parsed into *anchorOut; *refusedOut says why not  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t *certDer,
                                uint32_t certDerLen, const uint8_t **trustDer,
@@ -5147,10 +5152,10 @@ static bool _SSFX509ParsePathCert(const uint8_t **chainDer, const uint32_t *chai
     SSF_REQUIRE(certOut != NULL);
     SSF_REQUIRE(errOut != NULL);
 
-    /* Does it parse? */
+    /* Does it fail to parse? */
     if (!SSFX509Parse(chainDer[idx], chainDerLen[idx], certOut))
     {
-        /* No, it parsed when the path was built, so fail closed */
+        /* Yes, it parsed when the path was built, so fail closed */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "Chain: re-parse cert[%u] failed", idx);
         _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_PARSE, idx);
         return false;
@@ -5202,10 +5207,10 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         onPath[i] = false;
     }
 
-    /* Does the leaf parse (a candidate issuer that does not is simply never on the path)? */
+    /* Does the leaf fail to parse (a candidate issuer that fails is never on the path)? */
     if (!SSFX509Parse(chainDer[0], chainDerLen[0], subj))
     {
-        /* No, malformed */
+        /* Yes, malformed */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "Chain: parse cert[0] failed (%lu bytes)",
                                  (unsigned long)chainDerLen[0]);
         _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_PARSE, 0u);
@@ -5292,10 +5297,10 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
             next = j;
         }
 
-        /* Was an issuer found? */
+        /* Was no issuer found? */
         if (next == SSF_X509_CONFIG_MAX_CHAIN_DEPTH)
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "Chain: no trust anchor or usable issuer for cert[%u] (code %d, cert[%u])", cur,
                 (int)best.code, best.certIdx);
@@ -5322,10 +5327,10 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
 
         if (!_SSFX509ParsePathCert(chainDer, chainDerLen, path[i], subj, errOut)) return false;
 
-        /* Are Basic Constraints present with cA TRUE? */
+        /* Are Basic Constraints absent or cA FALSE? */
         if ((!ca->hasBasicConstraints) || (!ca->isCA))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "Chain: cert[%u] not a CA (hasBC=%d isCA=%d)",
                 path[i], ca->hasBasicConstraints, ca->isCA);
@@ -5333,10 +5338,10 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
             return false;
         }
 
-        /* Does Key Usage, when present, include keyCertSign? */
+        /* Does Key Usage, when present, lack keyCertSign? */
         if ((ca->hasKeyUsage) && ((ca->keyUsageBits & SSF_X509_KU_KEY_CERT_SIGN) == 0u))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "Chain: cert[%u] is CA but Key Usage lacks keyCertSign (KU=0x%04X)", path[i],
                 ca->keyUsageBits);
@@ -5344,11 +5349,11 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
             return false;
         }
 
-        /* Is the subordinate CA count below it, (i - 1), within its pathLenConstraint? */
+        /* Is the subordinate CA count below it, (i - 1), over its pathLenConstraint? */
         if ((ca->pathLenConstraint >= 0) &&
-            ((uint32_t)(i - 1u) > (uint32_t)ca->pathLenConstraint)) /* unsigned: X509-05 */
+            ((uint32_t)(i - 1u) > (uint32_t)ca->pathLenConstraint)) /* Compared unsigned */
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "Chain: cert[%u] pathLenConstraint=%d but %u subordinate CAs present", path[i],
                 ca->pathLenConstraint, i - 1u);
@@ -5360,11 +5365,11 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
     /* Every path certificate after the leaf is a subordinate CA; the anchor is never on the path */
     numSubCAs = (uint8_t)(pathLen - 1u);
 
-    /* Are the path's subordinate CAs within the anchor's pathLenConstraint (Sec. 6.1.4 (k))? */
+    /* Do the path's subordinate CAs exceed the anchor's pathLenConstraint (Sec. 6.1.4 (k))? */
     if ((iss->pathLenConstraint >= 0) &&
-        ((uint32_t)numSubCAs > (uint32_t)iss->pathLenConstraint)) /* unsigned: X509-05 */
+        ((uint32_t)numSubCAs > (uint32_t)iss->pathLenConstraint)) /* Compared unsigned */
     {
-        /* No */
+        /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
             "Chain: trust anchor pathLenConstraint=%d but %u subordinate CAs in chain",
             iss->pathLenConstraint, numSubCAs);
@@ -5377,10 +5382,10 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
     {
         if (!_SSFX509ParsePathCert(chainDer, chainDerLen, path[i], subj, errOut)) return false;
 
-        /* Does it satisfy them? */
+        /* Does it violate them? */
         if (!_SSFX509NCValidateCert(subj, iss))
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "Chain: cert[%u] SAN violates nameConstraints of trust anchor", path[i]);
             _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS, path[i]);
@@ -5391,14 +5396,14 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
     /* The anchor is not needed after this: *subj takes the leaf for the leaf checks */
     if (!_SSFX509ParsePathCert(chainDer, chainDerLen, 0u, subj, errOut)) return false;
 
-    /* Does leaf EKU, when present, include the purpose or anyExtendedKeyUsage (Sec. 4.2.1.12)? */
+    /* Does leaf EKU, when present, lack the purpose and anyExtendedKeyUsage (Sec. 4.2.1.12)? */
     if ((subj->hasExtKeyUsage) && (!subj->ekuAnyPurpose) &&
         ((((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
            (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME)) && (!subj->ekuServerAuth)) ||
          ((purpose == SSF_X509_PURPOSE_CODE_SIGNING) && (!subj->ekuCodeSigning)) ||
          ((purpose == SSF_X509_PURPOSE_EMAIL_PROTECTION) && (!subj->ekuEmailProtection))))
     {
-        /* No */
+        /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
             "Chain: leaf EKU lacks the purpose %d (serverAuth=%d clientAuth=%d codeSigning=%d "
             "emailProtection=%d)", purpose, subj->ekuServerAuth, subj->ekuClientAuth,
@@ -5407,13 +5412,13 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         return false;
     }
 
-    /* Signed data: does leaf KU, when present, include digitalSignature or nonRepudiation? */
+    /* Signed data: does leaf KU, when present, lack digitalSignature and nonRepudiation? */
     if (((purpose == SSF_X509_PURPOSE_CODE_SIGNING) ||
          (purpose == SSF_X509_PURPOSE_EMAIL_PROTECTION)) && (subj->hasKeyUsage) &&
         ((subj->keyUsageBits &
           (SSF_X509_KU_DIGITAL_SIGNATURE | SSF_X509_KU_NON_REPUDIATION)) == 0u))
     {
-        /* No */
+        /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
             "Chain: leaf Key Usage lacks digitalSignature and nonRepudiation (KU=0x%04X)",
             subj->keyUsageBits);
@@ -5421,12 +5426,12 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         return false;
     }
 
-    /* TLS server: does leaf KU, when present, include digitalSignature (RFC 8446 4.4.2.2)? */
+    /* TLS server: does leaf KU, when present, lack digitalSignature (RFC 8446 4.4.2.2)? */
     if (((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
          (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME)) && (subj->hasKeyUsage) &&
         ((subj->keyUsageBits & SSF_X509_KU_DIGITAL_SIGNATURE) == 0u))
     {
-        /* No, the key cannot sign CertificateVerify */
+        /* Yes, the key cannot sign CertificateVerify */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
             "Chain: server leaf Key Usage lacks digitalSignature (KU=0x%04X)",
             subj->keyUsageBits);
@@ -5489,7 +5494,7 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         }
     }
 
-    /* Server authentication: the leaf names hostnameStrOpt in a dNSName or iPAddress SAN */
+    /* Is it server authentication, where the leaf must name hostnameStrOpt in a SAN? */
     if (purpose == SSF_X509_PURPOSE_SERVER_AUTH)
     {
         uint8_t hostIP[4];
@@ -5529,10 +5534,10 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
             /* No, the types differ, or an IPv6 literal, which is not supported, never matches */
         }
 
-        /* Was the hostname matched? */
+        /* Was the hostname not matched? */
         if (!matched)
         {
-            /* No */
+            /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "Chain: hostname '%s' not matched in SAN (sanLen=%u)", hostnameStrOpt,
                 subj->sanLen);

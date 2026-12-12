@@ -240,8 +240,8 @@ typedef struct SSFX509GenParams
     const uint8_t *sigAlgParams;  /* Optional algorithm parameters (e.g., PSS params) */
     uint32_t sigAlgParamsLen;
     SSFX509GenName_t issuer;
-    const uint8_t *issuerRaw;     /* Optional issuer Name DER, used verbatim in place of issuer */
-    uint32_t issuerRawLen;        /* (pass the CA certificate's subject.raw / subject.rawLen) */
+    const uint8_t *issuerRaw;     /* Optional issuer Name DER (CA's subject.raw), used verbatim */
+    uint32_t issuerRawLen;        /* Length of issuerRaw (CA's subject.rawLen) */
     SSFX509GenName_t subject;
     uint64_t notBefore;           /* Unix seconds */
     uint64_t notAfter;            /* Unix seconds */

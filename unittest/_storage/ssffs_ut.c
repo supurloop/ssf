@@ -5253,6 +5253,7 @@ static void _SSFFSUTEndRun(const SSFFSUTEndWork_t *w, uint8_t *mem, size_t memSi
     char name[SSF_FS_NAME_MAX_LEN + 1];
     static SSFFSUTEndModel_t m;
     bool coldEnd[SSF_FS_UT_END_MAX_SECTORS];
+    bool coldNow[SSF_FS_UT_END_MAX_SECTORS];
     SSFFSSimCounters_t c0;
     SSFFSSimCounters_t c1;
     SSFFSOutcome_t outcome;
@@ -5341,6 +5342,13 @@ static void _SSFFSUTEndRun(const SSFFSUTEndWork_t *w, uint8_t *mem, size_t memSi
             }
         }
         if (_ssfFSUTEndBusy > 0) _SSFFSUTPump(&vol);
+
+        /* Cold data moved if its sectors ever differ from the start: it may move back later */
+        if (isColdMoved == false)
+        {
+            _SSFFSUTEndColdSectors(&vol, w->coldFiles, coldNow);
+            isColdMoved = (memcmp(coldNow, m.coldStart, sizeof(coldNow)) != 0);
+        }
         if ((op % SSF_FS_UT_END_REMOUNT) == 0) _SSFFSUTEndRemount(&vol, w, &m);
     }
     _SSFFSUTEndRemount(&vol, w, &m);
@@ -5350,9 +5358,10 @@ static void _SSFFSUTEndRun(const SSFFSUTEndWork_t *w, uint8_t *mem, size_t memSi
     /* extent may have moved there when its sector was reclaimed), and there are no more of     */
     /* them than sectors that started with cold data. The long run (isReport) only reports      */
     /* D98 and D99 (D56): with cold data moving, its spread has no fixed bound. So too a busy   */
-    /* run whose cold data moved (FS-V05): D124 keeps a write out of the erasing sector, a hot  */
-    /* file may then span two sectors, and greedy reclaim may take a cold sector, which starts */
-    /* at erase count 0 and catches up while a hot sector waits.                                */
+    /* run whose cold data moved at any op (FS-V05): D124 keeps a write out of the erasing      */
+    /* sector, a hot file may then span two sectors, and greedy reclaim may take a cold sector, */
+    /* which starts behind and catches up while a hot sector waits; the cold data may move back */
+    /* before the run ends.                                                                     */
     _SSFFSUTEndColdSectors(&vol, w->coldFiles, coldEnd);
     for (i = 0; i < w->sectors; i++)
     {

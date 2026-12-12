@@ -38,6 +38,7 @@
 #include "ssfassert.h"
 #include "ssfnet.h"
 #include "ssfhttpd.h"
+#include "ssfcrypt.h"
 #include "ssfhttphdr.h"
 
 #if SSF_CONFIG_HTTPD_UNIT_TEST == 1
@@ -1091,6 +1092,8 @@ static uint16_t _SSFHTTPDUTRoute(const char *request, bool isFallback, char *all
     else
     {
         SSF_ASSERT(SSFHTTPHdrContentLength(uc->tx, &resp, &bodyLen) == SSF_HTTP_HDR_CL_VALID);
+        /* A HEAD request gets the body's length but not the body (RFC 9110 9.3.2) */
+        if (strncmp(request, "HEAD ", 5u) == 0) bodyLen = 0;
         SSF_ASSERT((resp.headLen + bodyLen) == uc->txLen);
     }
     SSFHTTPDDeInit();
@@ -3701,6 +3704,451 @@ static void _SSFHTTPDUTRespStream(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* What the authentication test app does, and what it saw                                        */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    /* What to do */
+    bool isAllow;                    /* authFnOpt's verdict, unless isCheckBasic */
+    bool isCheckBasic;               /* Allow only Basic user, pa:ss */
+    bool isDbc;                      /* authFnOpt checks the calls it may not make */
+    size_t userSize;                 /* Helper output sizes; 0 => the whole buffer */
+    size_t passSize;
+    size_t tokenSize;
+    /* What was seen */
+    uint32_t authCalls;
+    uint32_t handlerCalls;
+    uint32_t bodyInCalls;
+    bool isBasic;
+    bool isBearer;
+    bool isViewOk;                   /* The request accessors worked in authFnOpt */
+    SSFHTTPDReq_t *authReq;          /* authFnOpt's req, kept to check it is refused later */
+    char user[16];
+    char pass[16];
+    char token[48];
+} SSFHTTPDUTAuth_t;
+static SSFHTTPDUTAuth_t _utAuth;
+#define SSF_HTTPD_UT_CHALLENGE "Basic realm=\"dev\", charset=\"UTF-8\""
+
+/* --------------------------------------------------------------------------------------------- */
+/* The authentication routes' authFnOpt.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDUTAuthFn(void *ctx, SSFHTTPDReq_t *req)
+{
+    static SSFHTTPDReq_t *r;         /* static: kept across the assertion longjmps */
+    static SSFPortTick_t tick;
+    static const uint8_t *b;
+    static size_t bLen;
+    const char *path;
+    size_t pathLen;
+
+    SSF_ASSERT(ctx == &_utAuth);
+    r = req;
+    _utAuth.authCalls++;
+    _utAuth.authReq = req;
+    SSFHTTPDGetPath(req, &path, &pathLen);
+    _utAuth.isViewOk = (SSFHTTPDGetMethod(req) != NULL) && (pathLen == 2u) &&
+                       (memcmp(path, "/a", 2u) == 0);
+    memset(_utAuth.user, 'x', sizeof(_utAuth.user));
+    memset(_utAuth.pass, 'x', sizeof(_utAuth.pass));
+    memset(_utAuth.token, 'x', sizeof(_utAuth.token));
+    _utAuth.isBasic = SSFHTTPDBasicCredentials(req, _utAuth.user, (_utAuth.userSize == 0) ?
+                                               sizeof(_utAuth.user) : _utAuth.userSize,
+                                               _utAuth.pass, (_utAuth.passSize == 0) ?
+                                               sizeof(_utAuth.pass) : _utAuth.passSize);
+    _utAuth.isBearer = SSFHTTPDBearerToken(req, _utAuth.token, (_utAuth.tokenSize == 0) ?
+                                           sizeof(_utAuth.token) : _utAuth.tokenSize);
+    if (_utAuth.isDbc)
+    {
+        tick = 0;
+        SSF_ASSERT_TEST(SSFHTTPDRespond(r, 200u, NULL, NULL, 0, NULL, 0));
+        SSF_ASSERT_TEST(SSFHTTPDRespondStream(r, 200u, NULL, NULL, 0, 1u, _SSFHTTPDUTOutFn,
+                                              NULL));
+        SSF_ASSERT_TEST(SSFHTTPDGetReqId(r));
+        SSF_ASSERT_TEST(SSFHTTPDGetBody(r, &b, &bLen));
+        SSF_ASSERT_TEST(SSFHTTPDTask(&tick));
+        SSF_ASSERT_TEST(SSFHTTPDStop());
+        SSF_ASSERT_TEST(SSFHTTPDBasicCredentials(r, NULL, 1u, _utAuth.pass, 1u));
+        SSF_ASSERT_TEST(SSFHTTPDBasicCredentials(r, _utAuth.user, 0, _utAuth.pass, 1u));
+        SSF_ASSERT_TEST(SSFHTTPDBasicCredentials(r, _utAuth.user, 1u, NULL, 1u));
+        SSF_ASSERT_TEST(SSFHTTPDBasicCredentials(r, _utAuth.user, 1u, _utAuth.pass, 0));
+        SSF_ASSERT_TEST(SSFHTTPDBearerToken(r, NULL, 1u));
+        SSF_ASSERT_TEST(SSFHTTPDBearerToken(r, _utAuth.token, 0));
+        SSF_ASSERT_TEST(SSFHTTPDBasicCredentials(NULL, _utAuth.user, 1u, _utAuth.pass, 1u));
+    }
+    if (_utAuth.isCheckBasic)
+    {
+        return _utAuth.isBasic && (strlen(_utAuth.user) == 4u) && (strlen(_utAuth.pass) == 5u) &&
+               SSFCryptCTMemEq(_utAuth.user, "user", 4u) &&
+               SSFCryptCTMemEq(_utAuth.pass, "pa:ss", 5u);
+    }
+    return _utAuth.isAllow;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* The authentication routes' handler.                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTAuthHandler(void *ctx, SSFHTTPDReq_t *req)
+{
+    const char *path;
+    size_t pathLen;
+
+    SSF_ASSERT(ctx == &_utAuth);
+    _utAuth.handlerCalls++;
+    _utDone.lastReq = req;
+    SSFHTTPDGetPath(req, &path, &pathLen);
+    /* The helpers work in the handler too */
+    if (_utAuth.isCheckBasic && (pathLen == 2u))
+    {
+        SSF_ASSERT(SSFHTTPDBasicCredentials(req, _utAuth.user, sizeof(_utAuth.user),
+                                            _utAuth.pass, sizeof(_utAuth.pass)));
+    }
+    if (strcmp(SSFHTTPDGetMethod(req), "PUT") != 0)
+    { SSF_ASSERT(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, (const uint8_t *)"ok", 2u)); }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* The authentication PUT route's bodyInFn: takes all, answers 201 at the end.                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDUTAuthBodyIn(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data,
+                                  size_t dataLen, size_t *takenOut, bool isEnd)
+{
+    (void)data;
+    SSF_ASSERT(ctx == &_utAuth);
+    _utAuth.bodyInCalls++;
+    *takenOut = dataLen;
+    if (isEnd) SSF_ASSERT(SSFHTTPDRespond(req, 201u, NULL, NULL, 0, NULL, 0));
+    return true;
+}
+
+static const SSFHTTPDRoute_t _utAuthRoutes[] =
+{
+    { "GET", "/a", _SSFHTTPDUTAuthHandler, SSF_HTTPD_BODY_NONE, 0, _SSFHTTPDUTAuthFn, NULL,
+      &_utAuth },
+    { "POST", "/a", _SSFHTTPDUTAuthHandler, SSF_HTTPD_BODY_BUFFERED, 8u, _SSFHTTPDUTAuthFn, NULL,
+      &_utAuth },
+    { "PUT", "/a", _SSFHTTPDUTAuthHandler, SSF_HTTPD_BODY_STREAMED, 0, _SSFHTTPDUTAuthFn,
+      _SSFHTTPDUTAuthBodyIn, &_utAuth },
+    { "GET", "/open", _SSFHTTPDUTAuthHandler, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, &_utAuth }
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets up one listener with the authentication routes, the challenge and doneFn.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSetupAuth(void)
+{
+    _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_RESPOND);
+    _utOpts.routesOpt = _utAuthRoutes;
+    _utOpts.routeCount = (uint16_t)(sizeof(_utAuthRoutes) / sizeof(_utAuthRoutes[0]));
+    _utOpts.authChallengeOpt = SSF_HTTPD_UT_CHALLENGE;
+    memset(&_utAuth, 0, sizeof(_utAuth));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs request data; returns the child.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPDUTChild_t *_SSFHTTPDUTAuthRun(const char *data)
+{
+    _SSFHTTPDUTOpen(data, strlen(data));
+    return _SSFHTTPDUTRun(3000u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the response at *offInOut of uc is status; 401 must carry the challenge.               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTAuthResp(const SSFHTTPDUTChild_t *uc, size_t *offInOut, uint16_t status)
+{
+    SSFHTTPHdrResponse_t resp;
+    const uint8_t *h;
+    const uint8_t *body;
+    size_t bodyLen;
+
+    SSF_ASSERT(_SSFHTTPDUTNextResp(uc, offInOut, false, &resp, &h, &body, &bodyLen) == status);
+    SSF_ASSERT((status != 401u) ==
+               (SSFHTTPHdrFieldCount(h, &resp, "www-authenticate") == 0));
+    if (status == 401u) SSF_ASSERT(_SSFHTTPDUTHas(h, &resp, "www-authenticate",
+                                                  SSF_HTTPD_UT_CHALLENGE));
+}
+
+#define SSF_HTTPD_UT_GETA(auth) "GET /a HTTP/1.1\r\nHost: h\r\n" auth "\r\n"
+#define SSF_HTTPD_UT_AUTH(v) "Authorization: " v "\r\n"
+#define SSF_HTTPD_UT_GOOD SSF_HTTPD_UT_AUTH("Basic dXNlcjpwYTpzcw==")
+
+/* One Authorization case for the helpers */
+typedef struct
+{
+    const char *fields;              /* Authorization field lines */
+    size_t userSize;                 /* 0 => the whole buffer */
+    size_t passSize;
+    size_t tokenSize;
+    bool isBasic;
+    const char *user;
+    const char *pass;
+    bool isBearer;
+    const char *token;
+} SSFHTTPDUTAuthCase_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests authFnOpt, 401 and WWW-Authenticate, and the Basic and Bearer helpers.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTAuth(void)
+{
+    static const SSFHTTPDUTAuthCase_t cases[] =
+    {
+        { "", 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dXNlcjpwYTpzcw=="), 0, 0, 0, true, "user", "pa:ss", false,
+          "" },
+        { SSF_HTTPD_UT_AUTH("basic   dXNlcjpwYTpzcw=="), 0, 0, 0, true, "user", "pa:ss",
+          false, "" },
+        { SSF_HTTPD_UT_AUTH("BASIC dXNlcjpwYTpzcw=="), 0, 0, 0, true, "user", "pa:ss", false,
+          "" },
+        { SSF_HTTPD_UT_AUTH("Basic"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basicx dXNlcjpwYTpzcw=="), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basi dXNlcjpwYTpzcw=="), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic\tdXNlcjpwYTpzcw=="), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dXNlcg=="), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic OnB3"), 0, 0, 0, true, "", "pw", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dXNlcjo="), 0, 0, 0, true, "user", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dTrDqQ=="), 0, 0, 0, true, "u", "\xc3\xa9", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dXMBZXI6cHc="), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dXNlcjpwfw=="), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dXMfZXI6cHc="), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dXMgZXI6cHc="), 0, 0, 0, true, "us er", "pw", false, "" },
+        { SSF_HTTPD_UT_AUTH("BasicdXNlcjpwYTpzcw=="), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearerabc"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dXNlcjpwYTpzcw"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dXNlcjpw!TpzcwAA"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dQ==OnB3"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic ===="), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic YWJjZGVmZzp4"), 8u, 7u, 0, true, "abcdefg", "x", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic YWJjZGVmZ2g6eA=="), 8u, 7u, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic YWI6Y2RlZmdo"), 8u, 7u, 0, true, "ab", "cdefgh", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic YWI6Y2RlZmdoaQ=="), 8u, 7u, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dXNlcjpwYTpzcw==") SSF_HTTPD_UT_AUTH("Basic dXNlcjpwYTpzcw=="),
+          0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer abc.DEF-_~+/123=="), 0, 0, 0, false, "", "", true,
+          "abc.DEF-_~+/123==" },
+        { SSF_HTTPD_UT_AUTH("bearer  x"), 0, 0, 0, false, "", "", true, "x" },
+        { SSF_HTTPD_UT_AUTH("Bearer a=b"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer ="), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer a b"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer a,b"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer a\"b"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer 0123456"), 0, 0, 8u, false, "", "", true, "0123456" },
+        { SSF_HTTPD_UT_AUTH("Bearer 01234567"), 0, 0, 8u, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer zZ09"), 0, 0, 0, false, "", "", true, "zZ09" },
+        { SSF_HTTPD_UT_AUTH("Bearer a@b"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer a[b"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer a`b"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer a{b"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer a:b"), 0, 0, 0, false, "", "", false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer a/b"), 0, 0, 0, false, "", "", true, "a/b" },
+    };
+    static char req[512];
+    static char longChallenge[SSF_HTTPD_CHALLENGE_MAX_LEN + 2u];
+    SSFHTTPDUTChild_t *uc;
+    size_t off;
+    uint32_t i;
+    static uint32_t m;               /* static: kept across the assertion longjmps */
+
+    /* Each Authorization case, through authFnOpt, which may read the head; every output is */
+    /* NUL-terminated, "" when refused                                                       */
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        const SSFHTTPDUTAuthCase_t *c = &cases[i];
+
+        _SSFHTTPDUTSetupAuth();
+        _utAuth.isAllow = true;
+        _utAuth.userSize = c->userSize;
+        _utAuth.passSize = c->passSize;
+        _utAuth.tokenSize = c->tokenSize;
+        (void)snprintf(req, sizeof(req), "GET /a HTTP/1.1\r\nHost: h\r\n%s\r\n", c->fields);
+        uc = _SSFHTTPDUTAuthRun(req);
+        _SSFHTTPDUTAuthResp(uc, _SSFHTTPDUTZero(&off), 200u);
+        SSF_ASSERT((_utAuth.authCalls == 1u) && (_utAuth.handlerCalls == 1u) && _utAuth.isViewOk);
+        SSF_ASSERT(_utAuth.isBasic == c->isBasic);
+        SSF_ASSERT((strcmp(_utAuth.user, c->user) == 0) && (strcmp(_utAuth.pass, c->pass) == 0));
+        SSF_ASSERT(_utAuth.isBearer == c->isBearer);
+        SSF_ASSERT(strcmp(_utAuth.token, c->token) == 0);
+        /* A refused Basic leaves nothing of the secret anywhere in the outputs */
+        if (c->isBasic == false)
+        {
+            for (m = 0; m < ((c->userSize == 0) ? sizeof(_utAuth.user) : c->userSize); m++)
+            { SSF_ASSERT(_utAuth.user[m] == 0); }
+            for (m = 0; m < ((c->passSize == 0) ? sizeof(_utAuth.pass) : c->passSize); m++)
+            { SSF_ASSERT(_utAuth.pass[m] == 0); }
+        }
+        SSFHTTPDDeInit();
+    }
+
+    /* No or wrong credentials: 401 with the challenge, the handler not run, no id; the */
+    /* connection is kept; a route without authFnOpt is not checked                      */
+    for (m = 0; m < 3u; m++)
+    {
+        static const char *const reqs[] =
+        {
+            SSF_HTTPD_UT_GETA("") SSF_HTTPD_UT_REQ("/open"),
+            SSF_HTTPD_UT_GETA(SSF_HTTPD_UT_AUTH("Basic dXNlcjpwYTpzcQ=="))
+            SSF_HTTPD_UT_REQ("/open"),
+            "HEAD /a HTTP/1.1\r\nHost: h\r\n\r\n" SSF_HTTPD_UT_REQ("/open")
+        };
+
+        _SSFHTTPDUTSetupAuth();
+        _utAuth.isCheckBasic = true;
+        uc = _SSFHTTPDUTAuthRun(reqs[m]);
+        off = 0;
+        if (m == 2u)
+        {
+            SSFHTTPHdrResponse_t resp;
+            const uint8_t *h;
+            const uint8_t *body;
+            size_t bodyLen;
+
+            /* HEAD takes the GET route's check */
+            SSF_ASSERT(_SSFHTTPDUTNextResp(uc, &off, true, &resp, &h, &body, &bodyLen) == 401u);
+            SSF_ASSERT(_SSFHTTPDUTHas(h, &resp, "www-authenticate", SSF_HTTPD_UT_CHALLENGE));
+        }
+        else _SSFHTTPDUTAuthResp(uc, &off, 401u);
+        _SSFHTTPDUTAuthResp(uc, &off, 200u);
+        SSF_ASSERT(off == uc->txLen);
+        SSF_ASSERT((_utAuth.authCalls == 1u) && (_utAuth.handlerCalls == 1u));
+        SSF_ASSERT((_utDone.doneCount == 1u) && (_utDone.results[0] == SSF_HTTPD_DONE_SENT));
+        SSFHTTPDDeInit();
+    }
+
+    /* authFnOpt's req is refused once a refusal is answered */
+    _SSFHTTPDUTSetupAuth();
+    _SSFHTTPDUTOpen(SSF_HTTPD_UT_GETA(""), sizeof(SSF_HTTPD_UT_GETA("")) - 1u);
+    for (i = 0; (i < 1000u) && (_utChildren[0].txLen == 0); i++) (void)SSFHTTPDTask(NULL);
+    SSF_ASSERT((_utAuth.authCalls == 1u) && (_utAuth.authReq != NULL));
+    SSF_ASSERT_TEST(SSFHTTPDGetReqId(_utAuth.authReq));
+    SSF_ASSERT_TEST(SSFHTTPDGetMethod(_utAuth.authReq));
+    SSFHTTPDDeInit();
+
+    /* A server-made answer to HEAD has no body, so a kept connection stays in step */
+    _SSFHTTPDUTSetupAuth();
+    uc = _SSFHTTPDUTAuthRun("HEAD /nope HTTP/1.1\r\nHost: h\r\n\r\n" SSF_HTTPD_UT_REQ("/open"));
+    {
+        SSFHTTPHdrResponse_t resp;
+        const uint8_t *h;
+        const uint8_t *body;
+        size_t bodyLen;
+
+        off = 0;
+        SSF_ASSERT(_SSFHTTPDUTNextResp(uc, &off, true, &resp, &h, &body, &bodyLen) == 404u);
+        SSF_ASSERT(bodyLen == (strlen("Not Found") + 1u));
+    }
+    _SSFHTTPDUTAuthResp(uc, &off, 200u);
+    SSF_ASSERT(off == uc->txLen);
+    SSFHTTPDDeInit();
+
+    /* Right credentials run the handler; HEAD too */
+    for (m = 0; m < 2u; m++)
+    {
+        _SSFHTTPDUTSetupAuth();
+        _utAuth.isCheckBasic = true;
+        uc = _SSFHTTPDUTAuthRun((m == 0) ? SSF_HTTPD_UT_GETA(SSF_HTTPD_UT_GOOD) :
+                                "HEAD /a HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_GOOD "\r\n");
+        if (m == 0) _SSFHTTPDUTAuthResp(uc, _SSFHTTPDUTZero(&off), 200u);
+        SSF_ASSERT((_utAuth.authCalls == 1u) && (_utAuth.handlerCalls == 1u));
+        SSF_ASSERT((_utDone.doneCount == 1u) && (_utDone.results[0] == SSF_HTTPD_DONE_SENT));
+        SSFHTTPDDeInit();
+    }
+
+    /* A refused request with a body is answered before any of it is read, without 100     */
+    /* Continue, and closes; the check comes before 413                                    */
+    for (m = 0; m < 6u; m++)
+    {
+        static const char *const reqs[] =
+        {
+            "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhello",
+            "POST /a HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n",
+            "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 20\r\n\r\n",
+            "PUT /a HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n"
+            "5\r\nhello\r\n0\r\n\r\n",
+            "PUT /a HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n",
+            "POST /a HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_GOOD "Content-Length: 20\r\n\r\n"
+        };
+
+        _SSFHTTPDUTSetupAuth();
+        _utAuth.isCheckBasic = true;
+        uc = _SSFHTTPDUTAuthRun(reqs[m]);
+        _SSFHTTPDUTExpectClosed(uc, (m == 5u) ? 413u : 401u);
+        _SSFHTTPDUTAuthResp(uc, _SSFHTTPDUTZero(&off), (m == 5u) ? 413u : 401u);
+        SSF_ASSERT((_utAuth.authCalls == 1u) && (_utAuth.handlerCalls == 0));
+        SSF_ASSERT((_utAuth.bodyInCalls == 0) && (_utDone.doneCount == 0));
+        SSFHTTPDDeInit();
+    }
+
+    /* Accepted bodies are read as usual, after 100 Continue if expected */
+    for (m = 0; m < 2u; m++)
+    {
+        static const char *const reqs[] =
+        {
+            "POST /a HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_GOOD "Content-Length: 5\r\n\r\nhello",
+            "PUT /a HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_GOOD SSF_HTTPD_UT_EXPECT
+            "Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+        };
+
+        _SSFHTTPDUTSetupAuth();
+        _utAuth.isCheckBasic = true;
+        uc = _SSFHTTPDUTAuthRun(reqs[m]);
+        off = 0;
+        if (m == 1u) SSF_ASSERT(_SSFHTTPDUTIs100(uc, &off));
+        _SSFHTTPDUTAuthResp(uc, &off, (m == 0) ? 200u : 201u);
+        SSF_ASSERT((_utAuth.authCalls == 1u) && (_utAuth.handlerCalls == 1u));
+        SSF_ASSERT((_utAuth.bodyInCalls > 0) == (m == 1u));
+        SSFHTTPDDeInit();
+    }
+
+    /* authFnOpt may not answer, take the id or body, or run the lifecycle */
+    _SSFHTTPDUTSetupAuth();
+    _utAuth.isDbc = true;
+    _utAuth.isAllow = true;
+    uc = _SSFHTTPDUTAuthRun(SSF_HTTPD_UT_GETA(""));
+    _SSFHTTPDUTAuthResp(uc, _SSFHTTPDUTZero(&off), 200u);
+    SSF_ASSERT((_utAuth.authCalls == 1u) && (_utAuth.handlerCalls == 1u));
+    SSFHTTPDDeInit();
+
+    /* A route with authFnOpt needs a challenge: 1..128 bytes of a field value */
+    memset(longChallenge, 'a', sizeof(longChallenge));
+    longChallenge[SSF_HTTPD_CHALLENGE_MAX_LEN] = 0;
+    for (m = 0; m < 7u; m++)
+    {
+        static const char *const bad[] = { NULL, "", " x", "x ", "a\x01" "b", NULL };
+
+        _SSFHTTPDUTSetupAuth();
+        SSFHTTPDInit();
+        if (m == 5u)
+        {
+            longChallenge[SSF_HTTPD_CHALLENGE_MAX_LEN] = 'a';
+            longChallenge[SSF_HTTPD_CHALLENGE_MAX_LEN + 1u] = 0;
+            _utOpts.authChallengeOpt = longChallenge;
+        }
+        else if (m == 6u)
+        {
+            longChallenge[SSF_HTTPD_CHALLENGE_MAX_LEN] = 0;
+            _utOpts.authChallengeOpt = longChallenge;
+        }
+        else _utOpts.authChallengeOpt = bad[m];
+        if (m == 6u)
+        {
+            SSF_ASSERT(SSFHTTPDStart(&_utOpts));
+        }
+        else SSF_ASSERT_TEST(SSFHTTPDStart(&_utOpts));
+        SSFHTTPDDeInit();
+    }
+    /* Without an authFnOpt route no challenge is needed */
+    _SSFHTTPDUTSetupAuth();
+    _utOpts.routeCount = 0;
+    _utOpts.authChallengeOpt = NULL;
+    SSFHTTPDInit();
+    SSF_ASSERT(SSFHTTPDStart(&_utOpts));
+    SSFHTTPDDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfhttpd unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHTTPDUnitTest(void)
@@ -3720,6 +4168,7 @@ void SSFHTTPDUnitTest(void)
         _SSFHTTPDUTDone();
         _SSFHTTPDUTStreamed();
         _SSFHTTPDUTRespStream();
+        _SSFHTTPDUTAuth();
     }
 }
 #endif /* SSF_CONFIG_HTTPD_UNIT_TEST */

@@ -83,7 +83,17 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              chunked to 1.1, close-delimited to 1.0 (Connection: close); HEAD and a known 0
              never call bodyOutFn. Pulls fill tx's free room, the first after the head.
              "Not ready" leaves Task idle and is not sendIdle time. 204/304 by DBC.
-             Next: M11.
+             M11 committed (spot check, ASan, mutations; RX 256/65535, TX 512, MAX_CONNS 1,
+             MAX_FIELDS 8 builds pass). authFnOpt runs after routing (HEAD uses the GET
+             route's), before 413 and 100 Continue; it may read the head and the helpers but
+             not respond, take the id or body (DBC); a refusal gets no id and no doneFn.
+             Change from D11: a 401 to a request with an unread body closes even with
+             100-continue, as every answer that leaves a body unread does since M06/M07
+             (the client may send the body anyway). authChallengeOpt (1..128, field value)
+             is required by DBC when a route has authFnOpt. Basic: one Authorization field,
+             scheme case ignored, 1*SP, token68, no CTL in user or password; outputs wiped on
+             false. Also fixed: server-made answers to HEAD no longer carry the body.
+             Next: M12.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

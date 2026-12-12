@@ -52,6 +52,7 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_HTTPD_SERVER_NAME_MAX_LEN (64u)  /* Longest serverNameOpt */
 #define SSF_HTTPD_ALLOW_MAX_LEN (128u)       /* Longest Allow list of every route method */
+#define SSF_HTTPD_CHALLENGE_MAX_LEN (128u) /* Longest authChallengeOpt */
 #define SSF_HTTPD_LEN_UNKNOWN (UINT64_MAX)   /* SSFHTTPDRespondStream() bodyLen: not known */
 
 typedef struct SSFHTTPDReq SSFHTTPDReq_t;
@@ -110,7 +111,7 @@ typedef struct
     SSFHTTPDHandlerFn_t handler;
     SSFHTTPDBodyMode_t bodyMode;
     uint64_t maxBodyLen;                 /* 0 => the rx buffer room (BUFFERED) or no cap */
-    SSFHTTPDAuthFn_t authFnOpt;          /* NULL => no credential check */
+    SSFHTTPDAuthFn_t authFnOpt;          /* NULL => no check; else authChallengeOpt is required */
     SSFHTTPDBodyInFn_t bodyInFnOpt;      /* STREAMED only, then required */
     void *ctxOpt;                        /* Passed to handler, authFnOpt and bodyInFnOpt */
 } SSFHTTPDRoute_t;
@@ -129,6 +130,7 @@ typedef struct
     void *fallbackCtxOpt;
     SSFCStrIn_t serverNameOpt;           /* Server field; 1..64 of ' '..'~', no edge spaces */
     SSFHTTPDUnixNowFn_t unixNowFnOpt;    /* Clock for the Date field; NULL => no Date */
+    SSFCStrIn_t authChallengeOpt;        /* WWW-Authenticate of a 401, e.g. Basic realm="dev" */
     SSFPortTick_t headTimeout;           /* > 0. Connection accepted or idle -> head complete */
     SSFPortTick_t bodyIdleTimeout;       /* > 0. Most time between request body bytes */
     SSFPortTick_t sendIdleTimeout;       /* > 0. Most time the client takes no response bytes */
@@ -202,6 +204,16 @@ bool SSFHTTPDFindField(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, uint16_t *
 
 /* Gives the request body, NUL-terminated; "" and 0 if there is none. */
 void SSFHTTPDGetBody(const SSFHTTPDReq_t *req, const uint8_t **bodyOut, size_t *bodyLenOut);
+
+/* Copies the Basic credentials (RFC 7617) of the one Authorization field, NUL-terminated; */
+/* false, with "" in both, if absent, malformed or too long.                               */
+bool SSFHTTPDBasicCredentials(const SSFHTTPDReq_t *req, SSFCStrOut_t userStrOut,
+                              size_t userStrSize, SSFCStrOut_t passStrOut, size_t passStrSize);
+
+/* Copies the Bearer token (RFC 6750) of the one Authorization field, NUL-terminated; false, */
+/* with "", if absent, malformed or too long.                                                */
+bool SSFHTTPDBearerToken(const SSFHTTPDReq_t *req, SSFCStrOut_t tokenStrOut,
+                         size_t tokenStrSize);
 
 /* Gives the client's address. */
 void SSFHTTPDGetPeer(const SSFHTTPDReq_t *req, SSFNetAddr_t *peerOut);

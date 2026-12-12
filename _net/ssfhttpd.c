@@ -42,6 +42,8 @@
 #include "ssfhex.h"
 #include "ssfmatch.h"
 #include "ssfuri.h"
+#include "ssfbase64.h"
+#include "ssfcrypt.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */
@@ -106,7 +108,8 @@ struct SSFHTTPDConn
     size_t rawOff;                   /* CHUNKED: next undecoded byte in rx */
     size_t consumeLen;               /* rx bytes of this request, once its body is read */
     bool isExpect100;                /* The client waits for 100 Continue before its body */
-    bool isInHandler;                /* The request's handler is running */
+    bool isInHandler;                /* The request's handler or authFnOpt is running */
+    bool isInAuth;                   /* The route's authFnOpt is running */
     bool isReqLive;                  /* The app has the request and doneFn has not ended it */
     uint32_t reqGen;                 /* The request's generation, 1..SSF_HTTPD_REQ_GEN_MASK */
     SSFHTTPHdrChunked_t dec;
@@ -161,6 +164,26 @@ static bool _SSFHTTPDIsToken(SSFCStrIn_t str)
         if (((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) ||
             ((c >= '0') && (c <= '9')) || (strchr("!#$%&'*+-.^_`|~", c) != NULL)) continue;
         return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if str is a field value: ' '..'~' and HTAB, no space or tab at either end.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsFieldValue(SSFCStrIn_t str)
+{
+    size_t len;
+    size_t i;
+
+    SSF_REQUIRE(str != NULL);
+
+    len = strlen(str);
+    if ((len > 0) && ((str[0] == ' ') || (str[0] == '\t') || (str[len - 1u] == ' ') ||
+                      (str[len - 1u] == '\t'))) return false;
+    for (i = 0; i < len; i++)
+    {
+        if (((str[i] < ' ') || (str[i] > '~')) && (str[i] != '\t')) return false;
     }
     return true;
 }
@@ -272,6 +295,15 @@ static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
         char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
 
         SSF_REQUIRE(_SSFHTTPDBuildAllow(opts, NULL, allow, sizeof(allow)));
+    }
+    for (i = 0; i < opts->routeCount; i++)
+    { SSF_REQUIRE((opts->routesOpt[i].authFnOpt == NULL) || (opts->authChallengeOpt != NULL)); }
+    if (opts->authChallengeOpt != NULL)
+    {
+        size_t len = strlen(opts->authChallengeOpt);
+
+        SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_CHALLENGE_MAX_LEN));
+        SSF_REQUIRE(_SSFHTTPDIsFieldValue(opts->authChallengeOpt));
     }
     SSF_REQUIRE(opts->headTimeout > 0);
     SSF_REQUIRE(opts->bodyIdleTimeout > 0);
@@ -474,6 +506,9 @@ static void _SSFHTTPDRespondPlain(SSFHTTPDConn_t *conn, uint16_t status, SSFCStr
     if (isClose) conn->isClose = true;
     SSF_ASSERT(_SSFHTTPDHeadBegin(conn, status));
     if (allowStrOpt != NULL) _SSFHTTPDAddField(conn, "Allow", allowStrOpt);
+    /* A 401 says how to authenticate (RFC 9110 15.5.2) */
+    if (status == 401u)
+    { _SSFHTTPDAddField(conn, "WWW-Authenticate", _ssfhttpd.opts.authChallengeOpt); }
     /* Does the response carry a body? */
     if (status != 204u)
     {
@@ -483,7 +518,8 @@ static void _SSFHTTPDRespondPlain(SSFHTTPDConn_t *conn, uint16_t status, SSFCStr
         _SSFHTTPDAddField(conn, "Content-Length", lenStr);
     }
     SSF_ASSERT(SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), &conn->txLen));
-    if (status != 204u)
+    /* HEAD gets the head only (RFC 9110 9.3.2) */
+    if ((status != 204u) && (conn->isHead == false))
     {
         SSF_ASSERT((conn->txLen + reasonLen + 1u) <= sizeof(conn->tx));
         memcpy(&conn->tx[conn->txLen], reason, reasonLen);
@@ -906,6 +942,29 @@ static void _SSFHTTPDBeginBody(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handler
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Runs route r's authFnOpt for conn's request; returns its verdict.                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDCallAuth(SSFHTTPDConn_t *conn, const SSFHTTPDRoute_t *r)
+{
+    bool isOk;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE((r != NULL) && (r->authFnOpt != NULL));
+
+    /* The accessors work, but the request has no id and may not be answered yet; what */
+    /* follows sets the state                                                           */
+    conn->state = SSF_HTTPD_CONN_HANDLER;
+    conn->isInHandler = true;
+    conn->isInAuth = true;
+    _ssfhttpd.callbackDepth++;
+    isOk = r->authFnOpt(r->ctxOpt, &conn->req);
+    _ssfhttpd.callbackDepth--;
+    conn->isInAuth = false;
+    conn->isInHandler = false;
+    return isOk;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if every member of conn's Expect fields is 100-continue, case ignored.           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDIsOnly100Continue(const SSFHTTPDConn_t *conn)
@@ -1033,6 +1092,13 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (sel != NULL)
     {
         SSF_ASSERT(conn->paramCount <= SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS);
+        /* Does the route check credentials, and are they refused? */
+        if ((sel->authFnOpt != NULL) && (_SSFHTTPDCallAuth(conn, sel) == false))
+        {
+            /* Yes, before any body is read (D11) */
+            _SSFHTTPDRespondPlain(conn, 401u, NULL, isUnread, now);
+            return;
+        }
         _SSFHTTPDBeginBody(conn, sel->handler, sel->ctxOpt, sel->bodyInFnOpt,
                            _SSFHTTPDBodyCap(conn, sel), now);
         return;
@@ -1858,7 +1924,10 @@ static SSFHTTPDConn_t *_SSFHTTPDReqConn(const SSFHTTPDReq_t *req)
 /* --------------------------------------------------------------------------------------------- */
 SSFHTTPDReqId_t SSFHTTPDGetReqId(const SSFHTTPDReq_t *req)
 {
-    return _SSFHTTPDReqIdOf(_SSFHTTPDReqConnAny(req));
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConnAny(req);
+
+    SSF_REQUIRE(conn->isInAuth == false);
+    return _SSFHTTPDReqIdOf(conn);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1874,26 +1943,6 @@ bool SSFHTTPDIsReqLive(SSFHTTPDReqId_t id)
     if (slot >= SSF_HTTPD_CONFIG_MAX_CONNS) return false;
     conn = &_ssfhttpd.conns[slot];
     return conn->isReqLive && (conn->reqGen == (id >> SSF_HTTPD_REQ_SLOT_BITS));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if str is a field value: ' '..'~' and HTAB, no space or tab at either end.       */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPDIsFieldValue(SSFCStrIn_t str)
-{
-    size_t len;
-    size_t i;
-
-    SSF_REQUIRE(str != NULL);
-
-    len = strlen(str);
-    if ((len > 0) && ((str[0] == ' ') || (str[0] == '\t') || (str[len - 1u] == ' ') ||
-                      (str[len - 1u] == '\t'))) return false;
-    for (i = 0; i < len; i++)
-    {
-        if (((str[i] < ' ') || (str[i] > '~')) && (str[i] != '\t')) return false;
-    }
-    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1922,6 +1971,7 @@ static SSFHTTPDConn_t *_SSFHTTPDRespCheck(SSFHTTPDReq_t *req, uint16_t status,
     SSFHTTPDConn_t *conn = _SSFHTTPDReqConnAny(req);
     uint16_t i;
 
+    SSF_REQUIRE(conn->isInAuth == false);
     SSF_REQUIRE((status >= 200u) && (status <= 599u));
     SSF_REQUIRE((fieldsOpt != NULL) || (fieldCount == 0));
     SSF_REQUIRE((contentTypeOpt == NULL) ||
@@ -1938,7 +1988,7 @@ static SSFHTTPDConn_t *_SSFHTTPDRespCheck(SSFHTTPDReq_t *req, uint16_t status,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes conn's response head to tx, framed for bodyLen: SSF_HTTPD_LEN_UNKNOWN is chunked for */
+/* Writes conn's response head to tx, framed for bodyLen: SSF_HTTPD_LEN_UNKNOWN is chunked for   */
 /* HTTP/1.1 and unframed for HTTP/1.0; false if it does not fit.                                 */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDRespHead(SSFHTTPDConn_t *conn, uint16_t status, SSFCStrIn_t contentTypeOpt,
@@ -2248,10 +2298,134 @@ void SSFHTTPDGetBody(const SSFHTTPDReq_t *req, const uint8_t **bodyOut, size_t *
 
     SSF_REQUIRE(bodyOut != NULL);
     SSF_REQUIRE(bodyLenOut != NULL);
+    SSF_REQUIRE(conn->isInAuth == false);
     SSF_REQUIRE(conn->bodyInFn == NULL);
 
     *bodyOut = (conn->bodyLen == 0) ? (const uint8_t *)"" : &conn->rx[conn->head.headLen];
     *bodyLenOut = conn->bodyLen;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Finds the one Authorization field of req with scheme schemeStr; true with its token68 view.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDAuthToken(const SSFHTTPDReq_t *req, SSFCStrIn_t schemeStr,
+                               const uint8_t **tokenOut, size_t *tokenLenOut)
+{
+    SSFHTTPDConn_t *conn = _SSFHTTPDReqConn(req);
+    const uint8_t *v;
+    size_t vLen;
+    size_t schemeLen = strlen(schemeStr);
+    size_t i;
+    uint16_t index = 0;
+
+    SSF_REQUIRE(tokenOut != NULL);
+    SSF_REQUIRE(tokenLenOut != NULL);
+
+    /* credentials = auth-scheme 1*SP token68, the scheme's case ignored (RFC 9110 11.4) */
+    if (SSFHTTPHdrReqFieldCount(conn->rx, &conn->head, "authorization") != 1u) return false;
+    SSF_ASSERT(SSFHTTPHdrReqFindField(conn->rx, &conn->head, "authorization", &index, &v,
+                                      &vLen));
+    if (vLen <= schemeLen) return false;
+    for (i = 0; i < schemeLen; i++)
+    {
+        if ((v[i] | 0x20u) != (uint8_t)schemeStr[i]) return false;
+    }
+    if (v[i] != ' ') return false;
+    while ((i < vLen) && (v[i] == ' ')) i++;
+    /* token68 = 1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"=" */
+    *tokenOut = &v[i];
+    *tokenLenOut = vLen - i;
+    for (; (i < vLen) && (v[i] != '='); i++)
+    {
+        uint8_t c = v[i];
+
+        if (((c < 'a') || (c > 'z')) && ((c < 'A') || (c > 'Z')) && ((c < '0') || (c > '9')) &&
+            (strchr("-._~+/", c) == NULL)) return false;
+    }
+    if (&v[i] == *tokenOut) return false;
+    for (; i < vLen; i++) { if (v[i] != '=') return false; }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies the Basic credentials of req's Authorization field; false, with "" in both, if not.    */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDBasicCredentials(const SSFHTTPDReq_t *req, SSFCStrOut_t userStrOut,
+                              size_t userStrSize, SSFCStrOut_t passStrOut, size_t passStrSize)
+{
+    const uint8_t *tok;
+    size_t tokLen;
+    uint8_t bin[3];
+    size_t binLen = 0;
+    size_t userLen = 0;
+    size_t passLen = 0;
+    bool isPass = false;
+    size_t i;
+    size_t k;
+
+    SSF_REQUIRE(userStrOut != NULL);
+    SSF_REQUIRE(userStrSize > 0);
+    SSF_REQUIRE(passStrOut != NULL);
+    SSF_REQUIRE(passStrSize > 0);
+
+    if (_SSFHTTPDAuthToken(req, "basic", &tok, &tokLen) == false) goto fail;
+    if ((tokLen & 3u) != 0) goto fail;
+    /* user-pass = user-id ":" password, neither with a control character (RFC 7617 2); token68 */
+    /* has '=' only at its end, so only the last block can be short                            */
+    for (i = 0; i < tokLen; i += 4u)
+    {
+        if (SSFBase64Decode((SSFCStrIn_t)&tok[i], 4u, bin, sizeof(bin), &binLen) == false)
+        { goto fail; }
+        for (k = 0; k < binLen; k++)
+        {
+            uint8_t c = bin[k];
+
+            if ((c < 0x20u) || (c == 0x7Fu)) goto fail;
+            if ((isPass == false) && (c == ':')) { isPass = true; continue; }
+            if (isPass)
+            {
+                if ((passLen + 1u) >= passStrSize) goto fail;
+                passStrOut[passLen++] = (char)c;
+            }
+            else
+            {
+                if ((userLen + 1u) >= userStrSize) goto fail;
+                userStrOut[userLen++] = (char)c;
+            }
+        }
+    }
+    if (isPass == false) goto fail;
+    SSFCryptSecureZero(bin, sizeof(bin));
+    userStrOut[userLen] = 0;
+    passStrOut[passLen] = 0;
+    return true;
+fail:
+    /* Leave no part of a secret behind */
+    SSFCryptSecureZero(bin, sizeof(bin));
+    SSFCryptSecureZero(userStrOut, userStrSize);
+    SSFCryptSecureZero(passStrOut, passStrSize);
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies the Bearer token of req's Authorization field; false, with "", if not.                 */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPDBearerToken(const SSFHTTPDReq_t *req, SSFCStrOut_t tokenStrOut,
+                         size_t tokenStrSize)
+{
+    const uint8_t *tok;
+    size_t tokLen;
+
+    SSF_REQUIRE(tokenStrOut != NULL);
+    SSF_REQUIRE(tokenStrSize > 0);
+
+    tokenStrOut[0] = 0;
+    /* b64token is token68 (RFC 6750 2.1) */
+    if ((_SSFHTTPDAuthToken(req, "bearer", &tok, &tokLen) == false) || (tokLen >= tokenStrSize))
+    { return false; }
+    memcpy(tokenStrOut, tok, tokLen);
+    tokenStrOut[tokLen] = 0;
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

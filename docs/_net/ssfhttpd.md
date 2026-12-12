@@ -12,11 +12,12 @@ connections, checking request heads, routing them to handlers that read the requ
 answer whole with [`SSFHTTPDRespond`](#ssfhttpdrespond) or in pieces with
 [`SSFHTTPDRespondStream`](#ssfhttpdrespondstream), keeping connections alive, and reading
 request bodies whole ([`BUFFERED`](#bodies)) or as they arrive ([`STREAMED`](#streamed)), with
-`Expect: 100-continue`. Authentication, CORS, SSE and static content come next.
+`Expect: 100-continue`, and [checking credentials](#auth) per route. CORS, SSE and static
+content come next.
 
-<!-- doccheck: include ssfhttpd.h ssfnetsock.h -->
+<!-- doccheck: include ssfhttpd.h ssfnetsock.h ssfcrypt.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Authentication](#auth) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -28,6 +29,8 @@ request bodies whole ([`BUFFERED`](#bodies)) or as they arrive ([`STREAMED`](#st
 - [`ssfdec`](../_codec/ssfdec.md): decimal numbers in fields
 - [`ssfmatch`](../_codec/ssfmatch.md): route patterns
 - [`ssfuri`](../_codec/ssfuri.md), [`ssfhex`](../_codec/ssfhex.md): decoding parameters
+- [`ssfbase64`](../_codec/ssfbase64.md), [`ssfcrypt`](../_crypto/ssfcrypt.md): Basic
+  credentials, and wiping them
 
 <a id="design"></a>
 
@@ -108,8 +111,8 @@ A checked request is answered by the first rule that applies:
 | 1 | `CONNECT` | 501 |
 | 2 | Target `*` | `OPTIONS`: 204. Others: 400. |
 | 3 | Target not origin-form (`/...`) nor absolute-form (`http://` or `https://`, case ignored, with a host) | 400 |
-| 4 | A route whose pattern matches the path and whose method is the request's, or `NULL` (any) | That route's handler |
-| 5 | `HEAD`, and a `GET` route whose pattern matches | That route's handler |
+| 4 | A route whose pattern matches the path and whose method is the request's, or `NULL` (any) | That route's handler, after its [`authFnOpt`](#auth) accepts |
+| 5 | `HEAD`, and a `GET` route whose pattern matches | That route's handler, after its [`authFnOpt`](#auth) accepts |
 | 6 | A method that is neither standard (`GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`) nor any route's | 501 |
 | 7 | `fallbackFnOpt` is set | The fallback handler |
 | 8 | No pattern matches the path | 404 |
@@ -279,12 +282,53 @@ static void _LogHandler(void *ctx, SSFHTTPDReq_t *req)
 }
 ```
 
+<a id="auth"></a>
+
+## [↑](#ssfhttpd--http11-server) Authentication
+
+A route with `authFnOpt` has it called once its request is routed, before any body is read,
+so a refused upload is never read (D11). It may read the request with the
+[accessors](#functions), [`SSFHTTPDBasicCredentials`](#ssfhttpdbasiccredentials) and
+[`SSFHTTPDBearerToken`](#ssfhttpdbearertoken), and returns `true` to accept. It may not
+respond, take the request id or body, or call `Start`, `Stop`, `DeInit` or `Task`; the request
+is not yet the app's, so it has no id and a refusal gets no `doneFnOpt` call.
+
+`false` answers 401 Unauthorized with `WWW-Authenticate: authChallengeOpt` (RFC 9110 15.5.2),
+which [`Start`](#ssfhttpdstart) requires when any route has `authFnOpt`. The connection is kept
+unless the request has a body, which is not read: then it closes, without `100 Continue`. The
+check comes before 413, so an unauthenticated client learns nothing of the route's limits.
+
+Compare secrets with [`SSFCryptCTMemEq`](../_crypto/ssfcrypt.md), whose time does not depend
+on where they differ. Basic sends the password in clear: without TLS (not yet supported) any
+host on the path can read it. Cookies are ordinary fields: read `Cookie` with
+[`FindField`](#ssfhttpdfindfield) and set `Set-Cookie` in the response's fields.
+
+```c
+/* Basic user "admin", password "secret"; challenge Basic realm="device" */
+static bool _AdminAuth(void *ctx, SSFHTTPDReq_t *req)
+{
+    char user[16];
+    char pass[32];
+    bool isOk;
+
+    (void)ctx;
+    if (SSFHTTPDBasicCredentials(req, user, sizeof(user), pass, sizeof(pass)) == false)
+    { return false; }
+    /* Both compared, so the time does not tell which was wrong */
+    isOk = (strlen(user) == 5u) && (strlen(pass) == 6u);
+    isOk = (SSFCryptCTMemEq(user, "admin", 5u) & SSFCryptCTMemEq(pass, "secret", 6u) & isOk);
+    SSFCryptSecureZero(pass, sizeof(pass));
+    return isOk;
+}
+```
+
 <a id="errors"></a>
 
 ## [↑](#ssfhttpd--http11-server) Errors and Timeouts
 
 Answers the server makes itself carry `Date` and `Server` if set and a `text/plain;
-charset=utf-8` body of the reason phrase and LF (none for 204). Those that leave the stream
+charset=utf-8` body of the reason phrase and LF (none for 204, nor to HEAD, which gets its
+length). Those that leave the stream
 unknown (400 for the head or body framing, 408, 413, 414, 431, 505, 500, 501 for a coding) say
 `Connection: close` and close; the routing answers (400 for the target, 404, 405, 501, 204)
 and 417 keep the connection like any response unless the request has a body, which they do not
@@ -300,6 +344,7 @@ read.
 | 431 Request Header Fields Too Large | The head does not fit the receive buffer, or has more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields |
 | 505 HTTP Version Not Supported | The major version is not 1. HTTP/1.x with x of 1 or more is answered as HTTP/1.1. |
 | 404, 405, 501, 204 | Routing; see [Routing](#routing). 204 has no body, `Content-Type` or `Content-Length`. |
+| 401 Unauthorized | A route's [`authFnOpt`](#auth) refused the request; with `WWW-Authenticate` |
 | 500 Internal Server Error | A handler returned without starting a response |
 
 | Timeout | Starts | Ends the connection when |
@@ -361,6 +406,8 @@ and the chunked decoder: 23.0 KB with the defaults on x86-64.
 | [`bool SSFHTTPDQueryParam(req, nameStr, valueStrOut, valueStrSize, valueLenOutOpt)`](#ssfhttpdqueryparam) | Decoded query parameter |
 | [`bool SSFHTTPDFindField(req, nameStr, indexInOut, valueOut, valueLenOut)`](#ssfhttpdfindfield) | Request field |
 | [`void SSFHTTPDGetBody(req, bodyOut, bodyLenOut)`](#ssfhttpdgetbody) | Request body |
+| [`bool SSFHTTPDBasicCredentials(req, userStrOut, userStrSize, passStrOut, passStrSize)`](#ssfhttpdbasiccredentials) | Basic user and password |
+| [`bool SSFHTTPDBearerToken(req, tokenStrOut, tokenStrSize)`](#ssfhttpdbearertoken) | Bearer token |
 | [`void SSFHTTPDGetPeer(req, peerOut)`](#ssfhttpdgetpeer) | Client address |
 | [`uint8_t SSFHTTPDGetListener(req)`](#ssfhttpdgetlistener) | Listener that accepted it |
 | [`bool SSFHTTPDIsRunning()`](#ssfhttpdisrunning) | Is the server started |
@@ -374,6 +421,7 @@ and the chunked decoder: 23.0 KB with the defaults on x86-64.
 |--------|------|-------------|
 | `SSF_HTTPD_SERVER_NAME_MAX_LEN` | Constant | `64` — longest `serverNameOpt` |
 | `SSF_HTTPD_ALLOW_MAX_LEN` | Constant | `128` — longest `Allow` list of every route method |
+| `SSF_HTTPD_CHALLENGE_MAX_LEN` | Constant | `128` — longest `authChallengeOpt` |
 | `SSF_HTTPD_LEN_UNKNOWN` | Constant | `UINT64_MAX` — [`RespondStream`](#ssfhttpdrespondstream) `bodyLen` not known |
 | `SSFHTTPDOpts_t` | Struct | Server options; see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDRoute_t` | Struct | One route; see [`Start`](#ssfhttpdstart) |
@@ -384,7 +432,7 @@ and the chunked decoder: 23.0 KB with the defaults on x86-64.
 | `SSFHTTPDBodyMode_t` | Enum | `SSF_HTTPD_BODY_NONE`, `_BUFFERED`, `_STREAMED` |
 | `SSFHTTPDReq_t` | Opaque struct | A request, as handlers receive it |
 | `SSFHTTPDHandlerFn_t` | Callback | `void (*)(void *ctx, SSFHTTPDReq_t *req)`: handles a request; must start a response before it returns |
-| `SSFHTTPDAuthFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReq_t *req)`: checks credentials before any body is read; `false` answers 401 |
+| `SSFHTTPDAuthFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReq_t *req)`: checks credentials before any body is read; `false` answers 401; see [Authentication](#auth) |
 | `SSFHTTPDBodyInFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReq_t *req, const uint8_t *data, size_t dataLen, size_t *takenOut, bool isEnd)`: body bytes of a `STREAMED` route; see [Streamed Bodies](#streamed) |
 | `SSFHTTPDBodyOutFn_t` | Callback | `bool (*)(void *ctx, SSFHTTPDReqId_t id, uint8_t *bufOut, size_t bufSize, size_t *lenOut, bool *isEndOut)`: the next response body bytes; see [Streamed Responses](#streamresp) |
 
@@ -442,6 +490,7 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `routesOpt`, `routeCount` | The routes; `routesOpt` may be `NULL` only if `routeCount` is 0 |
 | `fallbackFnOpt`, `fallbackCtxOpt` | Handler for requests no route matches; `NULL` to answer 404 or 405 |
 | `unixNowFnOpt` | Gives the Unix time in ticks, `false` if the clock is not set; `NULL` for no `Date` field. [`SSFRTCGetUnixNow`](../_time/ssfrtc.md) fits. |
+| `authChallengeOpt` | `WWW-Authenticate` value of a [401](#auth), such as `Basic realm="device", charset="UTF-8"`: 1..`SSF_HTTPD_CHALLENGE_MAX_LEN` (128) characters `' '`..`'~'` and tabs, no space or tab at either end. Required if any route has `authFnOpt`; else `NULL`. |
 | `serverNameOpt` | `Server` field value: 1..`SSF_HTTPD_SERVER_NAME_MAX_LEN` (64) characters `' '`..`'~'`, not starting or ending with a space; `NULL` for none |
 | `headTimeout` | `> 0`. Ticks from a connection's acceptance to a complete request head (see [Errors and Timeouts](#errors)) |
 | `bodyIdleTimeout` | `> 0`. Most ticks between request body bytes |
@@ -457,7 +506,7 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `handler` | Non-`NULL` |
 | `bodyMode` | `SSF_HTTPD_BODY_NONE`, `_BUFFERED` or [`_STREAMED`](#streamed) |
 | `maxBodyLen` | Largest body; 0 for the receive buffer's room (`BUFFERED`) or no limit (`STREAMED`); see [Request Bodies](#bodies) |
-| `authFnOpt` | Credential check, or `NULL` |
+| `authFnOpt` | [Credential check](#auth) before any body is read, or `NULL` |
 | `bodyInFnOpt` | Required for `STREAMED`, `NULL` otherwise |
 | `ctxOpt` | Passed to `handler`, `authFnOpt` and `bodyInFnOpt` |
 
@@ -948,6 +997,88 @@ if (req != NULL)
 {
     SSFHTTPDGetBody(req, &body, &bodyLen);
     /* parse bodyLen bytes of JSON at body, then respond */
+}
+```
+
+---
+
+<a id="ssfhttpdbasiccredentials"></a>
+
+### [↑](#functions) [`bool SSFHTTPDBasicCredentials()`](#functions)
+
+```c
+bool SSFHTTPDBasicCredentials(const SSFHTTPDReq_t *req, SSFCStrOut_t userStrOut,
+                              size_t userStrSize, SSFCStrOut_t passStrOut, size_t passStrSize);
+```
+
+Decodes the Basic credentials (RFC 7617) of the request's `Authorization` field: the scheme
+`Basic`, case ignored, one or more spaces, then base64 of `user-id:password`. The user-id ends
+at the first `:`, so the password may hold more. Neither may hold a control character; other
+bytes, such as UTF-8, are copied as they are. From [`authFnOpt`](#auth) or a handler, before it
+responds.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The request. Non-`NULL`. |
+| `userStrOut` | out | `SSFCStrOut_t` | User-id, NUL-terminated. Non-`NULL`. |
+| `userStrSize` | in | `size_t` | Size of `userStrOut`, `> 0` |
+| `passStrOut` | out | `SSFCStrOut_t` | Password, NUL-terminated. Non-`NULL`. |
+| `passStrSize` | in | `size_t` | Size of `passStrOut`, `> 0` |
+
+**Returns:** `true` with both copied; `false` if there is not exactly one `Authorization`
+field, its scheme is not Basic, the base64 or text is malformed, or either part does not fit.
+Then both outputs are wiped to zeros, so no part of a secret is left in them.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+/* In authFnOpt or a handler */
+SSFHTTPDReq_t *req = NULL;     /* the request */
+char user[16];
+char pass[32];
+
+if ((req != NULL) && SSFHTTPDBasicCredentials(req, user, sizeof(user), pass, sizeof(pass)))
+{
+    /* compare with SSFCryptCTMemEq(), then wipe pass */
+}
+```
+
+---
+
+<a id="ssfhttpdbearertoken"></a>
+
+### [↑](#functions) [`bool SSFHTTPDBearerToken()`](#functions)
+
+```c
+bool SSFHTTPDBearerToken(const SSFHTTPDReq_t *req, SSFCStrOut_t tokenStrOut,
+                         size_t tokenStrSize);
+```
+
+Copies the Bearer token (RFC 6750 2.1) of the request's `Authorization` field: the scheme
+`Bearer`, case ignored, one or more spaces, then the token: letters, digits and `-._~+/`,
+then any `=`. From [`authFnOpt`](#auth) or a handler, before it responds.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The request. Non-`NULL`. |
+| `tokenStrOut` | out | `SSFCStrOut_t` | Token, NUL-terminated. Non-`NULL`. |
+| `tokenStrSize` | in | `size_t` | Size of `tokenStrOut`, `> 0` |
+
+**Returns:** `true` with the token copied; `false`, with `""`, if there is not exactly one
+`Authorization` field, its scheme is not Bearer, the token is malformed, or it does not fit.
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+/* In authFnOpt or a handler */
+SSFHTTPDReq_t *req = NULL;     /* the request */
+char token[64];
+
+if ((req != NULL) && SSFHTTPDBearerToken(req, token, sizeof(token)))
+{
+    /* look the token up; compare with SSFCryptCTMemEq() */
 }
 ```
 

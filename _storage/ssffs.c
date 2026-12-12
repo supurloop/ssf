@@ -1641,7 +1641,7 @@ static void _SSFFSStepModel(SSFFSSector_t *sectorInOut, uint16_t *activeOut,
 }
 
 /* Bound on the reclaim steps one write runs (and Stat's model runs) */
-#define SSF_FS_RECLAIM_MAX_STEPS(count) ((uint32_t)(count) * 2u + 2u)
+#define SSF_FS_RECLAIM_MAX_STEPS(count) (((uint32_t)(count) * 2u) + 2u)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the best empty sector not marked in used, or SSF_FS_NO_SECTOR.                        */
@@ -2196,10 +2196,10 @@ static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameS
         if (slot.length > k)
         {
             /* Yes, read them to the caller's buffer */
-            if (SSF_FS_PORT_READ(vol->ctx, addr + k, &bufOut[at + k - skip], slot.length - k) ==
+            if (SSF_FS_PORT_READ(vol->ctx, addr + k, &bufOut[(at + k) - skip], slot.length - k) ==
                 false) { isOK = false; break; }
-            extCRC = SSFCRC32(&bufOut[at + k - skip], slot.length - k, extCRC);
-            fileCRC = SSFCRC32(&bufOut[at + k - skip], slot.length - k, fileCRC);
+            extCRC = SSFCRC32(&bufOut[(at + k) - skip], slot.length - k, extCRC);
+            fileCRC = SSFCRC32(&bufOut[(at + k) - skip], slot.length - k, fileCRC);
         }
         if (extCRC != slot.extCRC) isOK = false;
         expect = slot.fileCRC;

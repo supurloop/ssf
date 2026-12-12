@@ -56,7 +56,7 @@ extern "C" {
 #define SSF_FS_KCV_SIZE (8u)                    /* Key check value in each sector header */
 #define SSF_FS_SIV_KEY_SIZE (64u)               /* AES-256-SIV key derived from the key */
 #define SSF_FS_ROUND_UP_PU(n) \
-    ((((n) + SSF_FS_PROGRAM_UNIT - 1u) / SSF_FS_PROGRAM_UNIT) * SSF_FS_PROGRAM_UNIT)
+    (((((n) + SSF_FS_PROGRAM_UNIT) - 1u) / SSF_FS_PROGRAM_UNIT) * SSF_FS_PROGRAM_UNIT)
 #define SSF_FS_HEADER_SIZE (56u)                /* Encoded header, CRC included */
 #define SSF_FS_HEADER_PROG_SIZE SSF_FS_ROUND_UP_PU(SSF_FS_HEADER_SIZE)
 /* Header region: two header copies, then two obsolete units */
@@ -73,7 +73,7 @@ extern "C" {
 #define SSF_FS_SLOT_FLAG_GEN_ONE (0x02u)
 
 /* Most extents in one file version: relocation never splits an extent */
-#define SSF_FS_EXTENT_MAX_LEN (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION - SSF_FS_SLOT_REGION)
+#define SSF_FS_EXTENT_MAX_LEN ((SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION) - SSF_FS_SLOT_REGION)
 #define SSF_FS_MAX_EXTENTS \
     (((SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE) / SSF_FS_EXTENT_MAX_LEN) + 2u)
 

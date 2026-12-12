@@ -89,6 +89,9 @@ encryption; no heap.
   - Two volumes on one device: the port must lock the bus ([Porting](#porting)).
   - Never call from an interrupt handler: calls wait on flash programs, and on an erase the
     port is still running.
+- **No DBC in per-field and per-byte helpers:** `_SSFFSPutU16`, `_SSFFSGetU16`, `_SSFFSGetU64`
+  and `_SSFFSIsErased` run once per field or byte for callers that have already checked their
+  parameters.
 
 <a id="usage"></a>
 

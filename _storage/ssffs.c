@@ -389,6 +389,8 @@ static bool _SSFFSIsSectorBlank(void *ctx, uint32_t offset)
     uint32_t done;
     size_t chunk;
 
+    SSF_REQUIRE(((uint64_t)offset + SSF_FS_SECTOR_SIZE) <= 0xfffffffful);
+
     for (done = 0; done < SSF_FS_SECTOR_SIZE; done += (uint32_t)chunk)
     {
         chunk = SSF_MIN((size_t)(SSF_FS_SECTOR_SIZE - done), sizeof(work));
@@ -403,6 +405,8 @@ static bool _SSFFSIsSectorBlank(void *ctx, uint32_t offset)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSEraseVerify(void *ctx, uint16_t i)
 {
+    SSF_REQUIRE(i < SSF_FS_MAX_SECTORS);
+
     if (SSF_FS_PORT_ERASE_START(ctx, SSF_FS_SECTOR_OFFSET(i)) == false) return false;
     return _SSFFSIsSectorBlank(ctx, SSF_FS_SECTOR_OFFSET(i));
 }
@@ -439,6 +443,9 @@ static bool _SSFFSReadAnyHeader(void *ctx, uint16_t i, SSFFSHeader_t *hdrOut,
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSReadHeader(void *ctx, uint16_t i, SSFFSHeader_t *hdrOut)
 {
+    SSF_REQUIRE(i < SSF_FS_MAX_SECTORS);
+    SSF_REQUIRE(hdrOut != NULL);
+
     if (_SSFFSReadAnyHeader(ctx, i, hdrOut, NULL) == false) return false;
     return (hdrOut->version == SSF_FS_FORMAT_VERSION);
 }
@@ -450,6 +457,8 @@ static bool _SSFFSIsObsolete(void *ctx, uint16_t i)
 {
     uint8_t unit[SSF_FS_PROGRAM_UNIT];
     uint8_t c;
+
+    SSF_REQUIRE(i < SSF_FS_MAX_SECTORS);
 
     for (c = 0; c < 2u; c++)
     {
@@ -467,6 +476,9 @@ static bool _SSFFSProgramHeaders(void *ctx, uint16_t i, const SSFFSHeader_t *hdr
 {
     uint8_t buf[2u * SSF_FS_HEADER_PROG_SIZE];
 
+    SSF_REQUIRE(i < SSF_FS_MAX_SECTORS);
+    SSF_REQUIRE(hdr != NULL);
+
     _SSFFSHeaderEncode(hdr, buf, SSF_FS_HEADER_PROG_SIZE);
     memcpy(&buf[SSF_FS_HEADER_PROG_SIZE], buf, SSF_FS_HEADER_PROG_SIZE);
     return _SSFFSProgramVerify(ctx, SSF_FS_SECTOR_OFFSET(i), buf, sizeof(buf));
@@ -480,6 +492,8 @@ static bool _SSFFSSectorHasFiles(void *ctx, uint16_t i, uint32_t oldGen)
     uint8_t slot[SSF_FS_SLOT_REGION];
     SSFFSHeader_t hdr;
     bool isReadErr;
+
+    SSF_REQUIRE(i < SSF_FS_MAX_SECTORS);
 
     /* Does no header copy decode? */
     if (_SSFFSReadAnyHeader(ctx, i, &hdr, &isReadErr) == false) return isReadErr;
@@ -526,6 +540,10 @@ static bool _SSFFSFormatSector(void *ctx, uint16_t i, uint16_t sectorCount, uint
 {
     SSFFSHeader_t hdr;
     uint32_t eraseCount = maxEraseCount;
+
+    SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && (sectorCount <= SSF_FS_MAX_SECTORS));
+    SSF_REQUIRE(i < sectorCount);
+    SSF_REQUIRE((kcvOpt == NULL) == (saltOpt == NULL));
 
     /* Does the sector have a valid header to keep its own erase count from? */
     if (_SSFFSReadHeader(ctx, i, &hdr)) eraseCount = hdr.eraseCount;
@@ -2060,6 +2078,8 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSWipe(void *bufOut, size_t n)
 {
+    SSF_REQUIRE((bufOut != NULL) || (n == 0));
+
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     SSFCryptSecureZero(bufOut, n);
 #else
@@ -2616,6 +2636,9 @@ static SSFFSOutcome_t _SSFFSReclaimVictim(SSFFSVol_t *vol, uint16_t v)
 {
     SSFFSOutcome_t result;
 
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(v < vol->sectorCount);
+
     result = _SSFFSReclaimSector(vol, v);
     return (result == SSF_FS_OUTCOME_FULL) ? SSF_FS_OUTCOME_UNCHANGED : result;
 }
@@ -2847,6 +2870,9 @@ static void _SSFFSStatBody(SSFFSVol_t *vol, SSFFSStat_t *statOut)
     uint16_t i;
     uint16_t e;
 
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(statOut != NULL);
+
     memset(statOut, 0, sizeof(SSFFSStat_t));
     statOut->minEraseCount = 0xfffffffful;
     for (i = 0; i < vol->sectorCount; i++)
@@ -2925,6 +2951,11 @@ static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bu
     size_t skip;
     int16_t f;
     uint8_t attempt;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(nameStr != NULL);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(readLenOut != NULL);
 
     f = _SSFFSFind(vol, nameStr);
     /* Is the file missing? */
@@ -3019,6 +3050,11 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     uint8_t x;
     bool isNew = false;
     bool isSlot;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(nameStr != NULL);
+    SSF_REQUIRE(data != NULL);
+    SSF_REQUIRE(dataLen <= SSF_FS_MAX_FILE_SIZE);
 
     /* Is it larger than the volume takes, so its formatting build could not read it? */
     if (dataLen > vol->maxFileSize)
@@ -3195,6 +3231,10 @@ static bool _SSFFSSizeBody(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen
 {
     int16_t f;
 
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(nameStr != NULL);
+    SSF_REQUIRE(fileLenOut != NULL);
+
     f = _SSFFSFind(vol, nameStr);
     /* Is the file missing? */
     if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_HAS_CURRENT) == 0))
@@ -3241,6 +3281,9 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     SSFFSLoc_t copyLoc;
     int16_t f;
     uint8_t n;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(nameStr != NULL);
 
     f = _SSFFSFind(vol, nameStr);
     /* Is the file missing? Nothing to do, no flash activity */
@@ -3325,6 +3368,9 @@ static bool _SSFFSListNextBody(SSFFSVol_t *vol, char *nameStrInOut, size_t *file
     int16_t next = -1;
     uint16_t e;
 
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(nameStrInOut != NULL);
+
     /* Smallest name greater than the cursor */
     for (e = 0; e < SSF_FS_MAX_FILES; e++)
     {
@@ -3377,6 +3423,8 @@ static bool _SSFFSReclaimBody(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcom
     SSFFSOutcome_t result;
     bool isErasing;
 
+    SSF_REQUIRE(vol != NULL);
+
     isErasing = _SSFFSIsAnyErasing(vol);
     /* Is an erase still running? Nothing touches the device */
     if (isErasing && SSF_FS_PORT_IS_BUSY(vol->ctx))
@@ -3427,21 +3475,33 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcome
 /* --------------------------------------------------------------------------------------------- */
 void _SSFFSHeaderEncodeForTest(const SSFFSHeader_t *hdr, uint8_t *bufOut, size_t bufSize)
 {
+    SSF_REQUIRE(hdr != NULL);
+    SSF_REQUIRE(bufOut != NULL);
+
     _SSFFSHeaderEncode(hdr, bufOut, bufSize);
 }
 
 bool _SSFFSHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *hdrOut)
 {
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(hdrOut != NULL);
+
     return _SSFFSHeaderDecode(buf, bufLen, hdrOut);
 }
 
 void _SSFFSSlotEncodeForTest(const SSFFSSlot_t *slot, uint8_t *bufOut, size_t bufSize)
 {
+    SSF_REQUIRE(slot != NULL);
+    SSF_REQUIRE(bufOut != NULL);
+
     _SSFFSSlotEncode(slot, bufOut, bufSize);
 }
 
 bool _SSFFSSlotDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slotOut)
 {
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(slotOut != NULL);
+
     return _SSFFSSlotDecode(buf, bufLen, slotOut);
 }
 
@@ -3482,6 +3542,8 @@ static bool _SSFFSCheckErased(const SSFFSVol_t *vol, uint32_t offset, uint32_t l
     uint32_t done;
     uint32_t chunk;
 
+    SSF_REQUIRE(vol != NULL);
+
     for (done = 0; done < len; done += chunk)
     {
         chunk = SSF_MIN(len - done, (uint32_t)sizeof(work));
@@ -3499,6 +3561,9 @@ static bool _SSFFSCheckHeaderCopies(SSFFSVol_t *vol, uint16_t i)
     uint8_t a[SSF_FS_HEADER_PROG_SIZE];
     uint8_t b[SSF_FS_HEADER_PROG_SIZE];
 
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(i < vol->sectorCount);
+
     if ((SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i), a, sizeof(a)) == false) ||
         (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(1), b,
                           sizeof(b)) == false)) return false;
@@ -3514,6 +3579,10 @@ static bool _SSFFSCheckVersion(const SSFFSVol_t *vol, const char *nameStr,
     SSFFSSlot_t slot;
     uint32_t total = 0;
     uint8_t x;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(nameStr != NULL);
+    SSF_REQUIRE(ver != NULL);
 
     if ((SSF_FS_VER_EXT_COUNT(ver) == 0) || (SSF_FS_VER_EXT_COUNT(ver) > SSF_FS_MAX_EXTENTS))
     { return false; }

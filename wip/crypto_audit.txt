@@ -223,6 +223,34 @@ USE-09  Info  hygiene  [reading]
   - SSF_ASSERT(SSFHKDF(...)) and SSF_ASSERT(SSFBase64Encode(...)) put side effects inside
     asserts. Safe today because ssfassert.h has no compile-out variant.
 
+USE recheck 2026-12-12 (HEAD 1792912, after 21 ssffsr / ssffs commits; experiments rerun with
+a scratch harness on the simulator, PU 16, 4 KB sectors; read only, nothing changed)
+  USE-01  FIXED under the documented contract (ssffsr audit 6 R01): every record draws its
+          own random nonce, in the counter block and the tag. Head rolled back, same
+          position reused: with a fresh Mount seed the keystream does not repeat. With the
+          boot's seed repeated it still does (that is USE-05).
+  USE-02  OPEN. Header cursor 0 set inside record one over a planted record header: reader
+          FROM_SERVICE reads AUTH_FAIL, Tell 80, Service(0, 80) asserts at ssffsr.c:2277.
+          Audit 2 R04 only stopped Service at or below the cursor from asserting. The
+          IsBoundary bound (the low-confidence part) is fixed (:1439).
+  USE-03  OPEN. Record one removed, the rest slid down 96 bytes, sectorStart +96: Mount OK,
+          both records read OK with garbage (counter block still uses the physical position;
+          tag binds the logical offset). ssffsr.md now says "a moved or reordered record
+          fails", which this contradicts.
+  USE-04  OPEN. Middle record replaced by two fake service records: reader returns record
+          one then record three, both OK (ReadRecord still skips SERVICE without its tag,
+          :2097).
+  USE-05  OPEN, documented (ssffsr.md: a seed reused across boots repeats the keystream).
+          Mount still takes the seed from the caller only.
+  USE-06  OPEN, documented: sector headers CRC-only; BUF_TOO_SMALL length from the
+          unauthenticated record header.
+  USE-07  PARTLY: rollback / record nonce tests exist (audit 6 R01); none for USE-02/03/04.
+  USE-08  OPEN: ssffs HKDF still unsalted, SIV associated data the name only; ssffs.md does
+          not mention volumes sharing a key.
+  USE-09  PARTLY: ssffs zeroes its SIV context (memset of SSFFSSrc_t). ssffsr still passes
+          uninitialized contexts (ssffsr.c:429, :516, :984-985, :2137). ssfawsprov still
+          wipes with memset (no SSFCryptSecureZero). Side effects in SSF_ASSERT unchanged.
+
 Checked and found sound (storage and non-TLS network consumers)
   ssffsr: key separation by HKDF label; caller key not retained; subkeys and PRNG zeroed at
     Unmount and every failed Mount; full 16-byte tag, constant-time compare, tag checked

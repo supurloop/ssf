@@ -631,6 +631,7 @@ DSA-05  Info  build hygiene  [reading]
 
 KEM-01  Info  completeness
   No ML-KEM fuzz harness in unittest/tools/fuzz/ (ML-DSA has one).
+  Done:   b0fffc4 (fuzz_mlkem).
 
 KEM-02  Info  completeness
   The default options leave ML-KEM-512 and ML-DSA-44 disabled, so the default unit-test
@@ -1547,6 +1548,7 @@ CMS-07  Info  completeness (API gap)
 CMS-08  Info  completeness (fuzzing)
   No fuzz harness for ssfcms, ssflms, ssfasn1 or ssfx509 parse, although they take fully
   attacker-controlled input. fuzz_slhdsa and fuzz_mldsa exist.
+  Done:   b0fffc4 (fuzz_cms, fuzz_lms, fuzz_asn1, fuzz_x509).
 
 CMS-09  Info  hygiene
   ssfcms.c:1405, ssflms.c:547 and :567 cite wip/ audit files and item ids in shipped

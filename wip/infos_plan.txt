@@ -276,3 +276,21 @@ C7  Done: 1ef9c06 (SYM-08, BN-06g, CMS-09, TLS-11 wip/ citations; RSA-09 / EC-10
     Checks: grep finds no wip/ or 186-4 in shipped sources and docs (bar the ssffsr file);
     edited objects compile warning-free; doccheck, linkcheck on ssfrsa, ssfec, ssfecdsa,
     ssfbn. Comment-only in C sources, so no test run.
+C8  Done: b0fffc4 (KEM-01, CMS-08): fuzz_mlkem, fuzz_lms, fuzz_asn1, fuzz_x509, fuzz_cms.
+    Oracles: OpenSSL for ML-KEM and X.509 parsing; FIPS 203 7.2 / 7.3 written out; exact
+    "verifies iff undamaged" for LMS; DER re-encode identity for ASN.1; "verifies only with
+    genuine leaf / intermediate" for chains; genuine signer, signed attributes and content
+    for CMS.
+    Mutation check: one deliberate defect per harness (ML-KEM rejection key never selected,
+    LMS root compare skipped, non-minimal DER length accepted, chain signature check skipped,
+    CMS message-digest compare skipped) each aborted on its intended check within 90 s.
+    Clean native runs: mlkem 180 s, lms 120 s, asn1 120 s, x509 600 s, cms 240 s; 0 aborts.
+    Not yet run through run.sh (container).
+    Oracle corrections found while building: OpenSSL refuses an ML-KEM dk whose s no longer
+    matches ek (beyond 7.3); OpenSSL decodes every ANY of a certificate where ssfx509 keeps
+    raw fields (Name values, signature and SPKI algorithm parameters).
+    OBSERVATION for the user (not acted on): SSFX509Parse accepts a certificate that is not
+    valid DER inside fields it keeps raw: a Name value of any tag (e.g. OCTET STRING, or a
+    constructed value around bytes that are not elements), malformed signature-algorithm
+    parameters (refused later at verification by the inner/outer compare), and malformed
+    SPKI parameters (e.g. a zero-length INTEGER where rsaEncryption has NULL; never read).

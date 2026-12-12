@@ -148,7 +148,16 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              so the head always fits TX 512 (asserted; tested at every maximum). Body sent
              from the table by the bodyOutFn pull; no id, no doneFn. Entries checked by
              Start: path 1..128 visible, '/', no ?/#, unchanged by dot removal; ETag syntax.
-             Next: M16.
+             M16 committed: Example section in ssfhttpd.md, a thermostat (static index.html
+             with fetch + EventSource, GET /api/state and PUT /api/setpoint JSON via ssfjson,
+             SSE to 2 pages with readyFn retry and 503 beyond, allowedHosts, sseKeepAlive).
+             doccheck compiles it; also built from the doc into a Linux program on a real
+             ssfnetsock listener and checked with curl: 200/304 page, state, PUT 200/400,
+             421 for another host, two streams receiving every change, 503 for a third, a
+             slot reused after a close. Headless Firefox renders the page (live updates in a
+             browser are left to V03). PUT keeps the write behind CORS: no other site's page
+             can send it without a preflight, which the device does not answer.
+             Next: T01 (static table generator), then V01..V04.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.

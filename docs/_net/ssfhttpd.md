@@ -14,11 +14,11 @@ answer whole with [`SSFHTTPDRespond`](#ssfhttpdrespond) or in pieces with
 request bodies whole ([`BUFFERED`](#bodies)) or as they arrive ([`STREAMED`](#streamed)), with
 `Expect: 100-continue`, [checking credentials](#auth) per route, a [CORS](#cors) policy,
 [allowed host names](#hosts), [Server-Sent Events](#sse), and [static files](#static) from a
-table.
+table. An [example](#example) puts them together.
 
-<!-- doccheck: include ssfhttpd.h ssfnetsock.h ssfcrypt.h -->
+<!-- doccheck: include ssfhttpd.h ssfnetsock.h ssfcrypt.h ssfjson.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Server-Sent Events](#sse) | [Authentication](#auth) | [CORS](#cors) | [Allowed Hosts](#hosts) | [Static Content](#static) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Server-Sent Events](#sse) | [Authentication](#auth) | [CORS](#cors) | [Allowed Hosts](#hosts) | [Static Content](#static) | [Errors and Timeouts](#errors) | [Example](#example) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -538,6 +538,212 @@ read.
 | `bodyIdleTimeout` | When a routed request's body is to be read (after `100 Continue` is sent, if expected), and again whenever body bytes arrive | It passes with no bytes: 408 |
 | `keepAliveIdle` | When a kept connection's response is sent | It passes before the next request's first byte: closed gracefully, nothing sent |
 | `SSF_HTTPD_CONFIG_LINGER_TICKS` | When a closing connection's stream has ended | It passes before the client closes |
+
+<a id="example"></a>
+
+## [↑](#ssfhttpd--http11-server) Example
+
+A thermostat with a page at `/`, its state as JSON at `GET /api/state`, a new setpoint by
+`PUT /api/setpoint`, and each change pushed to every open page by `GET /api/events`. The page
+is a [static file](#static); the API is three [routes](#routing). The host name is
+[checked](#hosts), and the page's write is a `PUT` with a JSON body, which no other site's page
+can send without a [CORS](#cors) preflight that the device does not answer.
+
+```c
+#define TS_STREAMS (2u)                      /* Pages pushed to at once */
+
+static double _tsTempC = 20.0;               /* Latest reading */
+static int64_t _tsSetpointC = 21;
+static SSFHTTPDReqId_t _tsStreams[TS_STREAMS];   /* SSF_HTTPD_REQ_ID_NONE (0) when free */
+static bool _tsIsDue[TS_STREAMS];            /* A change not yet sent to the page */
+
+static const uint8_t _tsIndex[] =
+    "<!doctype html><meta charset=utf-8><title>Thermostat</title>\n"
+    "<p>Temperature <b id=t>?</b> &deg;C <span id=h></span>\n"
+    "<p>Setpoint <input id=s type=number min=5 max=35> <button onclick=put()>Set</button>\n"
+    "<script>\n"
+    "function show(j){t.textContent=j.temp;s.value=j.setpoint;"
+    "h.textContent=j.heat?'heating':'';}\n"
+    "new EventSource('/api/events').addEventListener('state',e=>show(JSON.parse(e.data)));\n"
+    "function put(){fetch('/api/setpoint',{method:'PUT',"
+    "headers:{'Content-Type':'application/json'},body:JSON.stringify({setpoint:+s.value})})"
+    ".then(r=>r.ok?r.json().then(show):alert('Setpoint 5..35'));}\n"
+    "</script>\n";
+static const SSFHTTPDStatic_t _tsFiles[] =
+{
+    { "/", "text/html; charset=utf-8", _tsIndex, sizeof(_tsIndex) - 1u, false, "\"ts1\"",
+      "no-cache", false }
+};
+
+/* Writes the state's members: {"temp":20.5,"setpoint":21,"heat":true} */
+static bool _TsStateFn(char *js, size_t size, size_t start, size_t *end, void *ctx)
+{
+    bool comma = false;
+
+    (void)ctx;
+    if (!SSFJsonPrintLabel(js, size, start, &start, "temp", &comma)) return false;
+    if (!SSFJsonPrintDouble(js, size, start, &start, _tsTempC, SSF_JSON_FLT_FMT_PREC_1, NULL))
+    { return false; }
+    if (!SSFJsonPrintLabel(js, size, start, &start, "setpoint", &comma)) return false;
+    if (!SSFJsonPrintInt(js, size, start, &start, _tsSetpointC, NULL)) return false;
+    if (!SSFJsonPrintLabel(js, size, start, &start, "heat", &comma)) return false;
+    if (!SSFJsonPrintCString(js, size, start, &start,
+                             (_tsTempC < (double)_tsSetpointC) ? "true" : "false", NULL))
+    { return false; }
+    *end = start;
+    return true;
+}
+
+/* Writes the state as JSON to js; returns its length */
+static size_t _TsState(char *js, size_t jsSize)
+{
+    size_t len = 0;
+
+    SSF_ASSERT(SSFJsonPrintObject(js, jsSize, 0, &len, _TsStateFn, NULL, NULL));
+    return len;
+}
+
+/* Sends the state to page i if it is due and there is room; else readyFn retries */
+static void _TsPush(uint8_t i)
+{
+    char js[64];
+    size_t len = _TsState(js, sizeof(js));
+
+    if (_tsIsDue[i] && SSFHTTPDSSESend(_tsStreams[i], "state", NULL, (const uint8_t *)js, len))
+    { _tsIsDue[i] = false; }
+}
+
+static void _TsPushAll(void)
+{
+    uint8_t i;
+
+    for (i = 0; i < TS_STREAMS; i++) { _tsIsDue[i] = true; _TsPush(i); }
+}
+
+static void _TsReady(void *ctx, SSFHTTPDReqId_t id)
+{
+    uint8_t i;
+
+    (void)ctx;
+    for (i = 0; i < TS_STREAMS; i++) { if (_tsStreams[i] == id) _TsPush(i); }
+}
+
+static void _TsGetState(void *ctx, SSFHTTPDReq_t *req)
+{
+    char js[64];
+    size_t len = _TsState(js, sizeof(js));
+
+    (void)ctx;
+    (void)SSFHTTPDRespond(req, 200u, "application/json", NULL, 0, (const uint8_t *)js, len);
+}
+
+static void _TsPutSetpoint(void *ctx, SSFHTTPDReq_t *req)
+{
+    SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1u];
+    const uint8_t *body;
+    size_t bodyLen;
+    int64_t setpoint;
+
+    SSFHTTPDGetBody(req, &body, &bodyLen);   /* NUL-terminated */
+    memset(path, 0, sizeof(path));
+    SSF_GPATH_SET_KEY(path[0], "setpoint");
+    if ((SSFJsonIsValid((SSFCStrIn_t)body) == false) ||
+        (SSFJsonGetInt((SSFCStrIn_t)body, path, &setpoint) == false) || (setpoint < 5) ||
+        (setpoint > 35))
+    {
+        (void)SSFHTTPDRespond(req, 400u, NULL, NULL, 0, NULL, 0);
+        return;
+    }
+    _tsSetpointC = setpoint;
+    _TsGetState(ctx, req);                   /* Answer with the new state */
+    _TsPushAll();                            /* and tell every page */
+}
+
+static void _TsEvents(void *ctx, SSFHTTPDReq_t *req)
+{
+    uint8_t i;
+
+    (void)ctx;
+    for (i = 0; (i < TS_STREAMS) && SSFHTTPDIsReqLive(_tsStreams[i]); i++) { }
+    if (i == TS_STREAMS) (void)SSFHTTPDRespond(req, 503u, NULL, NULL, 0, NULL, 0);
+    else if (SSFHTTPDSSEBegin(req, NULL, 0, _TsReady, NULL))
+    {
+        _tsStreams[i] = SSFHTTPDGetReqId(req);
+        _tsIsDue[i] = true;
+        _TsPush(i);                          /* The state now; changes follow */
+    }
+    else (void)SSFHTTPDRespond(req, 500u, NULL, NULL, 0, NULL, 0);
+}
+
+static const SSFHTTPDRoute_t _tsRoutes[] =
+{
+    { "GET", "/api/state", _TsGetState, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL },
+    { "PUT", "/api/setpoint", _TsPutSetpoint, SSF_HTTPD_BODY_BUFFERED, 64u, NULL, NULL, NULL },
+    { "GET", "/api/events", _TsEvents, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL }
+};
+
+/* Starts the server on port, as http://thermostat.local or by address */
+bool ThermostatStart(uint16_t port)
+{
+    static const SSFCStrIn_t hosts[] = { "thermostat.local" };
+    static SSFNetSockListener_t listener;
+    static SSFNetSock_t socks[SSF_HTTPD_CONFIG_MAX_CONNS + 1u];
+    static SSFHTTPDOpts_t opts;
+    uint32_t i;
+
+    SSFNetSockListenerInit(&listener);
+    for (i = 0; i < (SSF_HTTPD_CONFIG_MAX_CONNS + 1u); i++)
+    {
+        SSFNetSockInit(&socks[i], SSF_NETSOCK_TYPE_TCP);
+        opts.children[i] = &socks[i].transport;
+    }
+    opts.listeners[0] = &listener.listener;
+    opts.locals[0].port = port;
+    opts.listenerCount = 1u;
+    opts.routesOpt = _tsRoutes;
+    opts.routeCount = (uint16_t)(sizeof(_tsRoutes) / sizeof(_tsRoutes[0]));
+    opts.staticOpt = _tsFiles;
+    opts.staticCount = 1u;
+    opts.allowedHostsOpt = hosts;
+    opts.allowedHostCount = 1u;
+    opts.headTimeout = SSF_TICKS_PER_SEC * 10u;
+    opts.bodyIdleTimeout = SSF_TICKS_PER_SEC * 10u;
+    opts.sendIdleTimeout = SSF_TICKS_PER_SEC * 10u;
+    opts.keepAliveIdle = SSF_TICKS_PER_SEC * 5u;
+    opts.sseKeepAlive = SSF_TICKS_PER_SEC * 15u;
+    SSFHTTPDInit();
+    return SSFHTTPDStart(&opts);
+}
+
+/* Called by the app with each new sensor reading */
+void ThermostatReading(double tempC)
+{
+    _tsTempC = tempC;
+    _TsPushAll();
+}
+```
+
+The app's loop runs the server and the sensor:
+
+<!-- doccheck: body -->
+```c
+extern bool ThermostatStart(uint16_t port);
+extern void ThermostatReading(double tempC);
+SSFPortTick_t wait;
+
+if (ThermostatStart(80u))
+{
+    for (;;)
+    {
+        wait = SSF_TICKS_PER_SEC;
+        while (SSFHTTPDTask(&wait)) { }
+        /* Read the sensor when due and call ThermostatReading(); sleep at most wait ticks */
+        break;                               /* (so this example ends) */
+    }
+    SSFHTTPDStop();
+}
+SSFHTTPDDeInit();
+```
 
 <a id="configuration"></a>
 

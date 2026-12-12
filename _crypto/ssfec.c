@@ -678,7 +678,7 @@ bool SSFECPointToAffine(SSFBN_t *xOut, SSFBN_t *yOut, const SSFECPoint_t *pt, SS
     SSF_REQUIRE(xOut->cap >= c->limbs);
     SSF_REQUIRE(yOut->cap >= c->limbs);
 
-    /* Reject identity (Z=0) -- undefined affine coordinate. */
+    /* Is it the identity (Z = 0, which has no affine coordinates)? */
     if (SSFBNIsZero(&pt->z)) goto cleanup;
 
     /* zInv = Z^(-1) mod p, constant-time at curve width */
@@ -699,8 +699,10 @@ cleanup:
     SSFBNZeroize(&zInv2);
     SSFBNZeroize(&zInv3);
 #if SSF_CONFIG_EC_UNIT_TEST == 1
+    /* Is a test exit hook installed? */
     if (_ssfecToAffineTestExitHook != NULL)
     {
+        /* Yes, let it check the inverses were wiped */
         _ssfecToAffineTestExitHook(_ssfecToAffineTestExitHookCtx, &zInv, &zInv2, &zInv3);
     }
 #endif
@@ -725,6 +727,7 @@ bool SSFECPointOnCurve(const SSFECPoint_t *pt, SSFECCurve_t curve)
     SSF_REQUIRE(pt->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
 
+    /* Is it the identity (Z = 0)? */
     if (SSFBNIsZero(&pt->z)) return false;
 
     /* Is the point already affine (Z = 1)? */
@@ -768,7 +771,7 @@ bool SSFECPointValidate(const SSFECPoint_t *pt, SSFECCurve_t curve)
     SSF_REQUIRE(pt->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
 
-    /* Must not be identity */
+    /* Is it the identity (Z = 0)? */
     if (SSFBNIsZero(&pt->z)) return false;
 
     /* Is the point already affine (Z = 1)? */
@@ -784,10 +787,10 @@ bool SSFECPointValidate(const SSFECPoint_t *pt, SSFECCurve_t curve)
         if (!SSFECPointToAffine(&ax, &ay, pt, curve)) return false;
     }
 
-    /* Check x in [0, p-1] */
+    /* Is x outside [0, p-1]? */
     if (SSFBNCmp(&ax, &c->p) >= 0) return false;
 
-    /* Check y in [0, p-1] */
+    /* Is y outside [0, p-1]? */
     if (SSFBNCmp(&ay, &c->p) >= 0) return false;
 
     /* Check on curve */
@@ -814,6 +817,7 @@ bool SSFECPointEncode(const SSFECPoint_t *pt, SSFECCurve_t curve, uint8_t *octet
     SSF_REQUIRE(c != NULL);
 
     encLen = 1u + (2u * (size_t)c->bytes);
+    /* Is octetsOut too small for the encoding? */
     if (octetsSize < encLen) return false;
 
     /* Convert to affine */
@@ -850,9 +854,10 @@ bool SSFECPointDecode(SSFECPoint_t *ptOut, SSFECCurve_t curve, const uint8_t *oc
     SSF_REQUIRE(ptOut->z.cap >= c->limbs);
 
     encLen = 1u + (2u * (size_t)c->bytes);
+    /* Is octets the wrong length for this curve? */
     if (octetsLen != encLen) return false;
 
-    /* Must be uncompressed format */
+    /* Is it not the uncompressed format? */
     if (octets[0] != 0x04u) return false;
 
     /* Import X and Y */
@@ -1006,8 +1011,7 @@ void SSFECScalarMul(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECPoint_t *p,
             w = (w << 1) | (uint32_t)SSFBNGetBit(k, bp);
         }
 
-        /* Constant-time table lookup: scan all 16 entries, mask-select the one matching w; the */
-        /* match is SSFCryptCTEq, not ==, so no compiler can compare or branch on w (EC-04)     */
+        /* Constant-time lookup: mask-select the entry matching w by SSFCryptCTEq, never by == */
         SSFBNSetZero(&picked.x, c->limbs);
         SSFBNSetOne(&picked.y, c->limbs);
         SSFBNSetZero(&picked.z, c->limbs);
@@ -1393,9 +1397,11 @@ void _SSFECCombSelectForTest(SSFECPoint_t *pickedOut, SSFECPoint_t *expectOut, S
     SSF_REQUIRE(expectOut != NULL);
     SSF_REQUIRE(mask < _SSF_EC_COMB_NTABLE);
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
+    /* Is the curve P-256? */
     if (curve == SSF_EC_CURVE_P256) table = _SSFECP256CombTable;
 #endif
 #if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
+    /* Is the curve P-384? */
     if (curve == SSF_EC_CURVE_P384) table = _SSFECP384CombTable;
 #endif
     SSF_REQUIRE(table != NULL);
@@ -1483,8 +1489,7 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *rOut, const SSFBN_t *k, const SS
         _SSFECPointAddFull(&table[i], &table[i - 1], &twoP, c);
     }
 
-    /* Compute wNAF digits (emitted LSB-first, processed MSB-first below). */
-    /* k zero-extended one limb past the curve width: recoding 2^bits - 1 carries into it (EC-02) */
+    /* wNAF digits, LSB-first; k gets a spare limb as recoding 2^bits - 1 carries into it */
     SSFBNSetZero(&kCopy, (uint16_t)(c->limbs + 1u));
     memcpy(kCopy.limbs, k->limbs, (size_t)k->len * sizeof(SSFBNLimb_t));
     while (!SSFBNIsZero(&kCopy))
@@ -1646,7 +1651,7 @@ void SSFECScalarMulDualBase(SSFECPoint_t *rOut, const SSFBN_t *u1, const SSFBN_t
     }
 #endif
 
-    /* Was a fixed-base comb unavailable for this curve? */
+    /* Is no fixed-base comb available for this curve? */
     if (!didFixedBase)
     {
         /* Yes, use the generic constant-time scalar mul on G. */

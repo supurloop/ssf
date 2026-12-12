@@ -49,8 +49,7 @@ void SSFFE25519Mul(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSFFE25519_t
     uint8_t i;
     uint8_t j;
 
-    /* No argument checks by design: hot path, callers pass validated or local operands. */
-    /* Removing them made Ed25519 0.8% and X25519 0.4% faster (measured). */
+    /* No checks: hot path, callers pass validated or local operands */
 
     /* Schoolbook multiply: a * b -> t[0..15] */
     memset(t, 0, sizeof(t));
@@ -104,8 +103,7 @@ void SSFFE25519Mul(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSFFE25519_t
 /* --------------------------------------------------------------------------------------------- */
 void SSFFE25519Sqr(SSFFE25519_t *rOut, const SSFFE25519_t *a)
 {
-    /* No argument checks by design: hot path, callers pass validated or local operands. */
-    /* Removing them made Ed25519 0.8% and X25519 0.4% faster (measured). */
+    /* No checks: hot path, callers pass validated or local operands */
     SSFFE25519Mul(rOut, a, a);
 }
 
@@ -121,8 +119,7 @@ void SSFFE25519Reduce(SSFFE25519_t *aInOut)
     uint32_t mask;
     uint8_t i;
 
-    /* No argument checks by design: hot path, callers pass validated or local operands. */
-    /* Removing them made Ed25519 0.8% and X25519 0.4% faster (measured). */
+    /* No checks: hot path, callers pass validated or local operands */
 
     /* If bit 255 is set, clear it and add 19 (since 2^255 = 19 mod p). */
     carry = SSF_CT_MUL32(aInOut->v[7] >> 31, 19u);
@@ -189,8 +186,7 @@ void SSFFE25519CSwap(SSFFE25519_t *aInOut, SSFFE25519_t *bInOut, uint32_t swap)
     uint32_t mask = (uint32_t)(0u - (swap & 1u));
     uint8_t i;
 
-    /* No argument checks by design: hot path, callers pass validated or local operands. */
-    /* Removing them made Ed25519 0.8% and X25519 0.4% faster (measured). */
+    /* No checks: hot path, callers pass validated or local operands */
 
     SSF_CT_VALUE_BARRIER(mask);
 

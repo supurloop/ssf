@@ -218,8 +218,8 @@ typedef struct
     uint32_t ac128[4];
     uint32_t bd128[4];
     uint32_t abCd128[4];
-    uint32_t ac64[2];    /* The multiply's 64-bit partial products: here, not on MulH's frame, */
-    uint32_t bd64[2];    /* so the once-per-call wipe of the work struct covers them (SYM-02)  */
+    uint32_t ac64[2];    /* Partial products kept here so the work struct wipe covers them */
+    uint32_t bd64[2];
     uint32_t abCd64[2];
 } _SSFAESGCMWork_t;
 
@@ -254,8 +254,7 @@ static void _SSFAESGCMMulH(_SSFAESGCMWork_t *w, const _SSFAESGCMHKey_t *hk)
     uint32_t *abCd64 = w->abCd64;
     const uint32_t *x;
 
-    /* No argument checks by design: only _SSFAESGCMAbsorb calls this, per block, after checking */
-    /* w and hk. Removing them made GCM 0.5% faster (measured). */
+    /* No checks: only _SSFAESGCMAbsorb calls this, per block, after checking w and hk */
     x = w->x;
     _SSFAESGCMCarryless32Mult(x[0], hk->y[0], &ac64[1], &ac64[0]);
     _SSFAESGCMCarryless32Mult(x[1], hk->y[1], &bd64[1], &bd64[0]);
@@ -339,7 +338,7 @@ static void _SSFAESGCMGHASH(const uint8_t *x, size_t xLen, const uint8_t *h, siz
     size_t iters;
     size_t i;
 
-    /* xLen == 0 is the legitimate empty-AAD / empty-plaintext (auth-only GCM) case. */
+    /* Is there nothing to hash (empty AAD or plaintext, as in auth-only GCM)? */
     if (xLen == 0u) return;
 
     SSF_REQUIRE(x != NULL);
@@ -412,17 +411,16 @@ static void _SSFAESGCMGCTR(const uint8_t *x, size_t xLen, const SSFAESKeySchedul
 
     memcpy(cb, icb, sizeof(cb));
 
-    /* Are x and yOut different buffers? (memcpy with x == yOut is UB, C11 7.24.2.1) */
+    /* Are x and yOut different buffers (memcpy with x == yOut is UB, C11 7.24.2.1)? */
     if (x != yOut)
     {
         /* Yes, copy the input to the output; the keystream is XORed into yOut below. */
         memcpy(yOut, x, xLen);
     }
-    /* No, in place; yOut already holds the input. */
+    /* In place, yOut already holds the input */
 
     n = xLen & (~(size_t)0xFu);
-    /* Per-block encrypts skip the argument checks: ks was built by the caller, cb and buf are */
-    /* 16-byte locals. Removing the checks made GCM 0.5% faster (measured). */
+    /* Per-block encrypts skip the checks: ks was built by the caller, cb and buf are locals */
     for (i = 0; i < n; i += 16u)
     {
         _SSFAESKSBlockEncryptNoCheck(ks, cb, buf);
@@ -448,8 +446,7 @@ static void _SSFAESGCMGCTR(const uint8_t *x, size_t xLen, const SSFAESKeySchedul
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Wipes the 16-byte locals every GCM entry point holds; J0 = GHASH_H(IV) for a non-96-bit IV    */
-/* discloses H, so J0 and J1 are as secret as h and s.                                           */
+/* Wipes every GCM entry point's 16-byte locals; J0 and J1 can disclose H, so are secret.        */
 /* --------------------------------------------------------------------------------------------- */
 #define _SSF_AESGCM_WIPE_LOCALS() do { \
     SSFCryptSecureZero(h, sizeof(h)); _SSF_AESGCM_SCRUB_HOOK(h); \
@@ -509,7 +506,7 @@ void SSFAESGCMEncrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t
     memcpy(j1, j0, sizeof(j1));
     _SSFAESGCMBlockInc32(j1);
 
-    /* Is there plaintext to encrypt? (skip the GCTR call when ptLen == 0 / GMAC-only use.) */
+    /* Is there plaintext to encrypt (none for GMAC-only use)? */
     if (ptLen > 0u)
     {
         /* Yes, encrypt under counter J_1. */
@@ -601,7 +598,7 @@ bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t
 
     _SSFAESGCMGCTR(s, sizeof(s), &ks, j0, sizeof(j0), s, sizeof(s));
 
-    /* Did the tags differ? (constant-time compare) */
+    /* Do the tags differ (constant-time compare)? */
     if (SSFCryptCTMemEq(s, tag, tagLen) == false)
     {
         /* Yes, authentication failed; zero the plaintext. */
@@ -613,7 +610,7 @@ bool SSFAESGCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t
 
     /* No, tags match. */
 
-    /* Is there ciphertext to decrypt? (skip GCTR when ctLen == 0 / GMAC-only use.) */
+    /* Is there ciphertext to decrypt (none for GMAC-only use)? */
     if (ctLen > 0u)
     {
         /* Yes, decrypt under counter J_1. */

@@ -66,10 +66,7 @@ void SSFPRNGInitContext(SSFPRNGContext_t *context, const uint8_t *entropy, size_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reseeds a PRNG context, mixing the old key with the new entropy (HASH-06).                    */
-/* key_i = AES_key(BE count || 0x03 + i || 0...) XOR entropy_i: the new key stays secret if      */
-/* either the old key or the new entropy is. 0x03 / 0x04 are separators never used before under  */
-/* this key (output 0x00, re-key 0x01 / 0x02), so a chosen seed cannot reuse a seen output.      */
+/* Reseeds context: key_i = AES_key(BE count || 0x03 + i || 0...) XOR entropy_i.                 */
 /* --------------------------------------------------------------------------------------------- */
 void SSFPRNGReInitContext(SSFPRNGContext_t *context, const uint8_t *entropy, size_t entropyLen)
 {
@@ -85,6 +82,7 @@ void SSFPRNGReInitContext(SSFPRNGContext_t *context, const uint8_t *entropy, siz
 
     SSF_PUTU64BE(pt, context->count);
     memset(&pt[sizeof(uint64_t)], 0, SSF_AES_BLOCK_SIZE - sizeof(uint64_t));
+    /* Separators 0x03 / 0x04 are unused by output (0x00) and re-key (0x01 / 0x02) under this key */
     for (i = 0; i < (uint8_t)(SSF_PRNG_ENTROPY_SIZE / SSF_AES_BLOCK_SIZE); i++)
     {
         pt[sizeof(uint64_t)] = (uint8_t)(0x03u + i);

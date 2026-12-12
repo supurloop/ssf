@@ -335,8 +335,10 @@ void SSFSHA2_32Update(SSFSHA2_32Context_t *context, const uint8_t *msg, uint32_t
         msg += copyLen;
         msgLen -= copyLen;
 
+        /* Is the buffer a full block? */
         if (context->bufLen == SSF_SHA256_BLOCK_SIZE_BYTES)
         {
+            /* Yes, compress it and empty the buffer */
             _SSFSHA2_32Block(context->h, context->buf);
             context->bufLen = 0;
         }
@@ -363,15 +365,17 @@ void SSFSHA2_32End(SSFSHA2_32Context_t *context, uint8_t *hashOut, uint32_t hash
     memcpy(pad, context->buf, context->bufLen);
     memset(&pad[context->bufLen], 0, sizeof(pad) - context->bufLen);
 
+    /* Does the length field no longer fit after the 0x80 byte in this block? */
     if (context->bufLen > SSF_SHA256_MIN_PADDABLE_SIZE_BYTES)
     {
-        /* Padding splits across two blocks */
+        /* Yes, padding splits across two blocks */
         pad[context->bufLen] = 0x80;
         _SSFSHA2_32Block(context->h, pad);
         memset(pad, 0, sizeof(pad));
     }
     else
     {
+        /* No, the 0x80 byte and length share this block */
         pad[context->bufLen] = 0x80;
     }
 
@@ -478,8 +482,10 @@ void SSFSHA2_64Update(SSFSHA2_64Context_t *context, const uint8_t *msg, uint32_t
         msg += copyLen;
         msgLen -= copyLen;
 
+        /* Is the buffer a full block? */
         if (context->bufLen == SSF_SHA512_BLOCK_SIZE_BYTES)
         {
+            /* Yes, compress it and empty the buffer */
             _SSFSHA2_64Block(context->h, context->buf);
             context->bufLen = 0;
         }
@@ -517,15 +523,17 @@ void SSFSHA2_64End(SSFSHA2_64Context_t *context, uint8_t *hashOut, uint32_t hash
     memcpy(pad, context->buf, context->bufLen);
     memset(&pad[context->bufLen], 0, sizeof(pad) - context->bufLen);
 
+    /* Does the length field no longer fit after the 0x80 byte in this block? */
     if (context->bufLen > SSF_SHA512_MIN_PADDABLE_SIZE_BYTES)
     {
-        /* Padding splits across two blocks */
+        /* Yes, padding splits across two blocks */
         pad[context->bufLen] = 0x80;
         _SSFSHA2_64Block(context->h, pad);
         memset(pad, 0, sizeof(pad));
     }
     else
     {
+        /* No, the 0x80 byte and length share this block */
         pad[context->bufLen] = 0x80;
     }
 

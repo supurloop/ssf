@@ -46,11 +46,7 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 bool SSFCryptCTMemEq(const void *a, const void *b, size_t n);
 
-/* Constant-time predicates on uint32_t values: 1 or 0, with no comparison operator. Value     */
-/* barriers sit on the intermediate whose top bit is the answer and on the returned bit, so   */
-/* the optimizer can neither match the expression back to a compare (clang turns (x | -x) >> */
-/* 31 into x != 0, and 1 ^ (t >> 31) into t >= 0) nor learn that the result is 0 or 1. On    */
-/* ARMv6-M either lets it branch on the secret. 0u - result is a mask it cannot reason about. */
+/* Constant-time predicates (1 or 0, no compare); barriers stop the optimizer rebuilding a branch */
 static inline uint32_t SSFCryptCTNonZero(uint32_t x)
 {
     uint32_t t = x | (0u - x);
@@ -85,12 +81,7 @@ static inline uint32_t SSFCryptCTLt(uint32_t a, uint32_t b)
     return t;
 }
 
-/* Unsigned 32 x 32 -> 64 multiply from four 32-bit products of 16-bit halves. The middle     */
-/* terms are summed in 16-bit pieces (t < 3 * 2^16), so no carry ever needs a compare: there  */
-/* is nothing for a compiler to branch on. For cores whose only multiply is 32 x 32 -> 32.    */
-/* The 16-bit halves pass through value barriers: clang otherwise recognizes the whole as a  */
-/* 64-bit multiply and calls __aeabi_lmul again. (Barriers on the four partial products also */
-/* stop that, but cost clang spills on ARMv6-M: P-256 sign +4% instead of -0.2% here.)        */
+/* Unsigned 32 x 32 -> 64 from 16-bit halves, no carry compare; barriers keep out __aeabi_lmul */
 static inline uint64_t SSFCryptCTMul32(uint32_t a, uint32_t b)
 {
     uint32_t al = a & 0xFFFFu;
@@ -119,8 +110,7 @@ static inline uint64_t SSFCryptCTMul32(uint32_t a, uint32_t b)
     return ((uint64_t)hi << 32) | (uint64_t)lo;
 }
 
-/* Signed 32 x 32 -> 64 multiply: the unsigned product of the two's-complement bit patterns,  */
-/* minus b * 2^32 when a < 0 and minus a * 2^32 when b < 0, with the sign masks barriered.    */
+/* Signed 32 x 32 -> 64: unsigned product minus b * 2^32 if a < 0 and a * 2^32 if b < 0 */
 static inline int64_t SSFCryptCTSMul32(int32_t a, int32_t b)
 {
     uint32_t ua = (uint32_t)a;
@@ -137,12 +127,7 @@ static inline int64_t SSFCryptCTSMul32(int32_t a, int32_t b)
     return (int64_t)(((uint64_t)hi << 32) | (p & 0xFFFFFFFFu));
 }
 
-/* SSF_CT_MUL32(a, b) / SSF_CT_SMUL32(a, b): the full 64-bit product of two 32-bit values for */
-/* constant-time code. SSF_CRYPT_CONFIG_CT_MUL32 picks the branch-free helpers above or the    */
-/* plain C product. AUTO picks the helpers on ARMv6-M (Cortex-M0 / M0+) and ARMv8-M Baseline  */
-/* (M23), which would otherwise call libgcc's __aeabi_lmul / __muldi3 (it branches on the     */
-/* operands), and the C product elsewhere; set HELPER for any other core whose multiply is a  */
-/* library call or takes data-dependent time (ssfcrypt.md lists the known ones).              */
+/* SSF_CT_MUL32 / SSF_CT_SMUL32: constant-time 64-bit product as SSF_CRYPT_CONFIG_CT_MUL32 picks */
 #if (SSF_CRYPT_CONFIG_CT_MUL32 == SSF_CRYPT_CT_MUL32_HELPER) || \
     ((SSF_CRYPT_CONFIG_CT_MUL32 == SSF_CRYPT_CT_MUL32_AUTO) && \
      (defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_8M_BASE__)))

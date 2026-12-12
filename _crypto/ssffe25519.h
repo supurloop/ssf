@@ -86,8 +86,7 @@ static inline void SSFFE25519SetOne(SSFFE25519_t *rOut)
 /* --------------------------------------------------------------------------------------------- */
 static inline void SSFFE25519Copy(SSFFE25519_t *rOut, const SSFFE25519_t *a)
 {
-    /* No argument checks by design: hot path, callers pass validated or local operands. */
-    /* Removing them made Ed25519 0.8% and X25519 0.4% faster (measured). */
+    /* No checks: hot path, callers pass validated or local operands */
 
     memcpy(rOut->v, a->v, sizeof(rOut->v));
 }

@@ -156,8 +156,10 @@ void SSFTLSComputeFinished(SSFHMACHash_t hash, const uint8_t *baseKey, size_t ba
 
     SSFCryptSecureZero(finishedKey, sizeof(finishedKey));
 #if SSF_CONFIG_TLS_UNIT_TEST == 1
+    /* Is a scrub test hook installed? */
     if (_ssftlsFinishedKeyScrubTestHook != NULL)
     {
+        /* Yes, let it check finishedKey was wiped */
         _ssftlsFinishedKeyScrubTestHook(_ssftlsFinishedKeyScrubTestHookCtx,
                                         finishedKey, sizeof(finishedKey));
     }
@@ -381,8 +383,8 @@ bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType, const 
     /* Is the sequence number at the RFC 8446 Sec. 5.5 wrap boundary where nonces would repeat? */
     if (state->seqNum == UINT64_MAX) return false;
 
-    /* Is the cipher suite without a supported AEAD tag size? */
     tagLen = _SSFTLSAeadTagSize(state->cipherSuite);
+    /* Is the cipher suite without a supported AEAD tag size? */
     if (tagLen == 0u) return false;
 
     /* Is ptLen over the RFC 8446 Sec. 5.1 limit (checked before ptLen + 1 is formed)? */
@@ -490,8 +492,8 @@ bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const u
     /* Is the sequence number at the RFC 8446 Sec. 5.5 wrap boundary where replays could pass? */
     if (state->seqNum == UINT64_MAX) return false;
 
-    /* Is the cipher suite without a supported AEAD tag size? */
     tagLen = _SSFTLSAeadTagSize(state->cipherSuite);
+    /* Is the cipher suite without a supported AEAD tag size? */
     if (tagLen == 0u) return false;
 
     /* Is the header type wrong, or its length not the fragment's length? */
@@ -509,7 +511,7 @@ bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const u
         /* Yes, record overflow */
         return false;
     }
-    /* No, length acceptable */
+    /* No, is ptOut too small for it? */
     if (ptSize < innerLen) return false;
 
     ct = frag;
@@ -567,8 +569,7 @@ bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const u
         /* Is the plaintext all padding with no content type? */
         if (i == 0u)
         {
-            /* Yes, it authenticated: report type 0, invalid (RFC 8446 5.1), apart from a bad */
-            /* tag, so the caller can send unexpected_message (RFC 8446 5.4) (TLS-03)         */
+            /* Yes, authentic but invalid (RFC 8446 5.1): report type 0 for unexpected_message */
             *contentTypeOut = 0u;
             *ptLenOut = 0u;
             return true;

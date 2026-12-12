@@ -42,9 +42,7 @@
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* rOut = a + b mod p, fully reduced; the carry fold is unconditional (constant time). Needs     */
-/* a + b below 2^257 - 38, as the single fold must not carry again: the ladder adds Mul / Sqr    */
-/* outputs (below p) to each other, to the input u (below 2^255) or to FeMulSmall (below p).     */
+/* rOut = a + b mod p, fully reduced, in constant time; needs a + b below 2^257 - 38.            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFX25519FeAdd(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSFFE25519_t *b)
 {
@@ -57,7 +55,7 @@ static void _SSFX25519FeAdd(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSF
         rOut->v[i] = (uint32_t)carry;
         carry >>= 32;
     }
-    /* 2^256 mod p = 2 * 19 = 38. carry is 0 or 1; multiply unconditionally. */
+    /* 2^256 mod p = 38; one fold suffices as the ladder's sums of reduced values stay in range */
     {
         uint64_t c = SSF_CT_MUL32(38u, carry);
         for (i = 0; i < 8u; i++)
@@ -120,9 +118,7 @@ static void _SSFX25519FeMulSmall(SSFFE25519_t *rOut, const SSFFE25519_t *a, uint
         carry >>= 32;
     }
 
-    /* Fold carry back: carry * 38 mod p (2^256 = 38 mod p). Unconditional -- carry == 0         */
-    /* leaves rOut unchanged. The fold can carry out once more; that carry is folded again.      */
-    /* The second fold cannot carry: after a carry-out the low part is below 38 * carry < 2^23.  */
+    /* Fold carry * 38 back unconditionally (2^256 = 38 mod p), twice; the second cannot carry */
     {
         uint64_t c2 = SSF_CT_MUL32(carry, 38u);
         for (i = 0; i < 8u; i++)
@@ -345,6 +341,7 @@ bool SSFX25519ComputeSecret(const uint8_t privKey[32], const uint8_t peerPubKey[
 
     /* Check for all-zero output (low-order point attack) */
     for (i = 0; i < 32u; i++) zero |= secretOut[i];
+    /* Is the shared secret all zero? */
     if (zero == 0u) return false;
 
     return true;

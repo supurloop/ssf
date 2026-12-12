@@ -101,9 +101,10 @@ void SSFChaCha20Poly1305Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *
     memset(zeros, 0, sizeof(zeros));
     SSFChaCha20Encrypt(zeros, sizeof(zeros), key, keyLen, iv, ivLen, 0, otk, sizeof(otk));
 
-    /* Encrypt plaintext using counter=1 */
+    /* Is there plaintext to encrypt? */
     if (ptLen > 0)
     {
+        /* Yes, encrypt it using counter=1 */
         SSFChaCha20Encrypt(pt, ptLen, key, keyLen, iv, ivLen, 1, ctOut, ctSize);
     }
 
@@ -134,7 +135,6 @@ bool SSFChaCha20Poly1305Decrypt(const uint8_t *ct, size_t ctLen, const uint8_t *
     SSF_REQUIRE(tagLen == SSF_CCP_TAG_SIZE);
     SSF_REQUIRE(ctLen <= ptSize);
     SSF_REQUIRE((auth != NULL) || (authLen == 0u));
-    /* Checked here, not after the tag: a caller bug must trap on a forged packet too */
     SSF_REQUIRE((ct != NULL) || (ctLen == 0u));
     SSF_REQUIRE((ptOut != NULL) || (ctLen == 0u));
 
@@ -155,19 +155,20 @@ bool SSFChaCha20Poly1305Decrypt(const uint8_t *ct, size_t ctLen, const uint8_t *
     /* Zeroize one-time key */
     SSFCryptSecureZero(otk, sizeof(otk));
 
-    /* Verify tag in constant time to avoid leaking the position of the first differing byte. */
+    /* Do the tags differ (constant-time compare, so no differing byte position leaks)? */
     if (SSFCryptCTMemEq(computedTag, tag, SSF_CCP_TAG_SIZE) == false)
     {
-        /* Scrub computedTag: on failure it holds the correct tag a forger wants to recover. */
+        /* Yes, scrub computedTag: it holds the correct tag a forger wants to recover */
         SSFCryptSecureZero(computedTag, sizeof(computedTag));
         /* Zero ptOut as GCM, CCM and SIV do, so every AEAD fails the same way */
         if (ctLen > 0u) memset(ptOut, 0, ctLen);
         return false;
     }
 
-    /* Tag verified: decrypt */
+    /* No, is there ciphertext to decrypt? */
     if (ctLen > 0)
     {
+        /* Yes, decrypt it using counter=1 */
         SSFChaCha20Encrypt(ct, ctLen, key, keyLen, iv, ivLen, 1, ptOut, ptSize);
     }
 

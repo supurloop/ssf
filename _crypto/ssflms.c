@@ -57,8 +57,7 @@
 #endif
 
 #if SSF_LMS_ENABLE
-/* Verification only: every stack and context buffer below holds public data (key, signature,   */
-/* message digest and the values computed from them), so none is wiped after use.               */
+/* Verification only: every buffer below holds public data, so none is wiped after use */
 #define SSF_LMS_CONTEXT_MAGIC (0x4C4D5331ul)    /* Streaming context validity marker */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -141,6 +140,7 @@ static bool _SSFLMSOtsParams(uint32_t otsType, SSFLMSOtsParams_t *opOut)
     if ((otsType < SSF_LMOTS_SHA256_N32_W1) || (otsType > SSF_LMOTS_SHAKE_N24_W8)) return false;
     idx = (uint8_t)(otsType - SSF_LMOTS_SHA256_N32_W1);
     opOut->family = (uint8_t)(idx / 4u);
+    /* Is its hash family disabled? */
     if (!_SSFLMSFamilyOn(opOut->family)) return false;
     opOut->n = ((opOut->family & 1u) == 1u) ? 24u : 32u;
     opOut->w = (uint8_t)(1u << (idx % 4u));
@@ -162,6 +162,7 @@ static bool _SSFLMSTreeParams(uint32_t lmsType, SSFLMSTreeParams_t *tpOut)
     if ((lmsType < SSF_LMS_SHA256_M32_H5) || (lmsType > SSF_LMS_SHAKE_M24_H25)) return false;
     idx = (uint8_t)(lmsType - SSF_LMS_SHA256_M32_H5);
     tpOut->family = (uint8_t)(idx / 5u);
+    /* Is its hash family disabled? */
     if (!_SSFLMSFamilyOn(tpOut->family)) return false;
     tpOut->m = ((tpOut->family & 1u) == 1u) ? 24u : 32u;
     tpOut->h = (uint8_t)(5u * ((idx % 5u) + 1u));
@@ -205,8 +206,7 @@ static size_t _SSFLMSSigLen(const uint8_t *sig, size_t avail)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: returns the length of the LMS public key at pub[0..avail) and its parameters, or 0 */
-/* if it is not well formed or its two types use different hash functions (SP 800-208 4).        */
+/* Internal: returns the public key's length and parameters, or 0 if malformed or mixed-family.  */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFLMSPubLen(const uint8_t *pub, size_t avail, SSFLMSOtsParams_t *opOut,
                             SSFLMSTreeParams_t *tpOut)
@@ -300,9 +300,10 @@ static void _SSFLMSHashEnd(SSFLMSContext_t *ctx, uint8_t family, uint8_t *hashOu
     SSF_REQUIRE(hashOut != NULL);
 
 #if SSF_LMS_ENABLE_SHAKE
-    /* Is it a SHAKE256 family? Yes, SHAKE256/256 or SHAKE256/192 */
+    /* Is it a SHAKE256 family? */
     if (family >= SSF_LMS_FAMILY_SHAKE_M32)
     {
+        /* Yes, SHAKE256/256 or SHAKE256/192 */
         SSFSHAKESqueeze(&ctx->hash.sha3, hashOut, n);
         SSFSHAKEDeInit(&ctx->hash.sha3);
         return;
@@ -317,9 +318,7 @@ static void _SSFLMSHashEnd(SSFLMSContext_t *ctx, uint8_t family, uint8_t *hashOu
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: hashOut[0..n) = the family's hash of msg[0..msgLen) (msgLen > 0). hashOut may lie   */
-/* inside msg: callers hash a buffer into its own tail. SHA-256 goes through a local;            */
-/* SSFSHAKE256 absorbs all of msg before it writes hashOut, which this depends on (ssfsha3.md).  */
+/* Internal: hashOut[0..n) = the family's hash of msg[0..msgLen); hashOut may lie inside msg.    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFLMSHash(uint8_t family, const uint8_t *msg, size_t msgLen, uint8_t *hashOut,
                         uint8_t n)
@@ -331,6 +330,7 @@ static void _SSFLMSHash(uint8_t family, const uint8_t *msg, size_t msgLen, uint8
     SSF_REQUIRE(msg != NULL);
     SSF_REQUIRE(hashOut != NULL);
 
+    /* Aliasing is safe: SHA-256 hashes into full, SSFSHAKE256 absorbs msg before writing */
 #if SSF_LMS_ENABLE_SHAKE
     /* Is it a SHAKE256 family? */
     if (family >= SSF_LMS_FAMILY_SHAKE_M32) { SSFSHAKE256(msg, msgLen, hashOut, n); return; }
@@ -524,7 +524,6 @@ static bool _SSFLMSBegin(SSFLMSContext_t *ctx, bool hss, const uint8_t *pub, siz
     uint32_t i;
 
     SSF_REQUIRE(ctx != NULL);
-    /* A context left by a false Begin holds nothing and may be begun again */
     SSF_REQUIRE((ctx->magic != SSF_LMS_CONTEXT_MAGIC) || ctx->failed);
     SSF_REQUIRE(pub != NULL);
     SSF_REQUIRE(sig != NULL);
@@ -534,20 +533,21 @@ static bool _SSFLMSBegin(SSFLMSContext_t *ctx, bool hss, const uint8_t *pub, siz
     /* Is it HSS? */
     if (hss)
     {
-        /* Yes, are L and Nspk there, L in 1..MAX_LEVELS, and Nspk = L - 1 (RFC 8554 6.3)? */
+        /* Yes, are L or Nspk missing? */
         if ((pubLen < 4u) || (sigLen < 4u)) goto done;
         levels = _SSFLMSGet32(pub);
+        /* Is L outside 1..MAX_LEVELS, or Nspk not L - 1 (RFC 8554 6.3)? */
         if ((levels < 1u) || (levels > SSF_LMS_CONFIG_MAX_LEVELS) ||
             (_SSFLMSGet32(sig) != (levels - 1u)))
         {
-            /* No */
+            /* Yes, reject it */
             goto done;
         }
         key = &pub[4];
         keyLen = pubLen - 4u;
         at = 4u;
     }
-    /* Is the top key well formed? Its family is every level's (U06, SP 800-208 4) */
+    /* Is the top key malformed (its family must be every level's, SP 800-208 4)? */
     if (_SSFLMSPubLen(key, keyLen, &op, &tp) == 0u) goto done;
     ctx->family = tp.family;
 
@@ -555,19 +555,21 @@ static bool _SSFLMSBegin(SSFLMSContext_t *ctx, bool hss, const uint8_t *pub, siz
     for (i = 0; i < (levels - 1u); i++)
     {
         sl = _SSFLMSSigLen(&sig[at], sigLen - at);
+        /* Is this level's signature malformed? */
         if (sl == 0u) goto done;
         pl = _SSFLMSPubLen(&sig[at + sl], sigLen - at - sl, &op, &tp);
+        /* Is the next level's key malformed or of another family? */
         if ((pl == 0u) || (tp.family != ctx->family)) goto done;
+        /* Does this level's signature over the next key fail? */
         if (!_SSFLMSVerifyLevel(ctx, key, keyLen, &sig[at], sl, &sig[at + sl], pl)) goto done;
         key = &sig[at + sl];
         keyLen = pl;
         at += (sl + pl);
     }
-    /* The last level's signature is the rest of the signature, exactly; start its Q */
+    /* Is the rest of sig not exactly the last level's signature? */
     if (!_SSFLMSPrepare(key, keyLen, &sig[at], sigLen - at, &op, &tp)) goto done;
     ctx->family = op.family;
-    /* End checks against this copy of the key, not the caller's memory: when L > 1 the key lies */
-    /* in sig, and whoever could write there after Begin would choose the key (lms_audit A01)    */
+    /* End checks against this copy of the key: when L > 1 the key lies in sig, which may change */
     SSF_ASSERT(keyLen <= sizeof(ctx->key));
     memcpy(ctx->key, key, keyLen);
     _SSFLMSQBegin(ctx, &op, ctx->key, &sig[at]);
@@ -626,9 +628,7 @@ bool SSFLMSVerifyEnd(SSFLMSContext_t *ctx)
     /* Did Begin succeed? */
     if (ctx->failed == false)
     {
-        /* Yes, finish Q and check the last level with the key Begin checked and kept. Every  */
-        /* length comes from that key: the signature memory is only read within the bounds    */
-        /* Begin checked, and a change to it can only make the result false                   */
+        /* Yes, finish Q and check the last level; lengths come from the key Begin kept */
         known = (_SSFLMSPubLen(ctx->key, sizeof(ctx->key), &op, &tp) != 0u);
         SSF_ASSERT(known);
         _SSFLMSHashEnd(ctx, ctx->family, q, op.n);

@@ -147,7 +147,6 @@ bool SSFHKDF(SSFHMACHash_t hash, const uint8_t *salt, size_t saltLen, const uint
     size_t hashSize;
     bool ok;
 
-    /* Pre-validate Expand's contract so a failure aborts before prk holds a live PRK. */
     SSF_REQUIRE((salt != NULL) || (saltLen == 0u));
     SSF_REQUIRE(okmOut != NULL);
     SSF_REQUIRE((info != NULL) || (infoLen == 0));

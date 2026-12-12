@@ -154,8 +154,10 @@ void SSFPoly1305Update(SSFPoly1305Context_t *ctx, const uint8_t *msg, size_t msg
         ctx->bufLen = (uint8_t)(ctx->bufLen + take);
         pos += take;
 
+        /* Is the partial buffer now a full block? */
         if (ctx->bufLen == 16u)
         {
+            /* Yes, process it and empty the buffer */
             _SSFPoly1305ProcessFullBlock(ctx, ctx->buf);
             ctx->bufLen = 0u;
         }
@@ -168,9 +170,10 @@ void SSFPoly1305Update(SSFPoly1305Context_t *ctx, const uint8_t *msg, size_t msg
         pos += 16u;
     }
 
-    /* Stash the < 16-byte tail. */
+    /* Is a tail of under 16 bytes left? */
     if (pos < msgLen)
     {
+        /* Yes, stash it in the partial buffer */
         take = msgLen - pos;
         memcpy(&ctx->buf[ctx->bufLen], &msg[pos], take);
         ctx->bufLen = (uint8_t)(ctx->bufLen + take);
@@ -207,9 +210,10 @@ void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tagOut, size_t tagSize)
     SSF_REQUIRE(tagSize >= SSF_POLY1305_TAG_SIZE);
     SSF_REQUIRE(ctx->bufLen < 16u);
 
-    /* Final partial block (if any): pad with 0x01 then zeros, then multiply by r. */
+    /* Is there a final partial block? */
     if (ctx->bufLen > 0u)
     {
+        /* Yes, pad it with 0x01 then zeros, then multiply by r */
         uint8_t partial[16];
 
         memset(partial, 0, sizeof(partial));
@@ -269,7 +273,7 @@ void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tagOut, size_t tagSize)
 
     /* Zeroise key-derived state. Poly1305 is a one-time MAC -- the context must not be reused. */
     SSFCryptSecureZero(ctx, sizeof(*ctx));
-    /* The final reduction's locals hold h and h + s too (SYM-02) */
+    /* The final reduction's locals hold h and h + s too */
     SSFCryptSecureZero(&g0, sizeof(g0));
     SSFCryptSecureZero(&g1, sizeof(g1));
     SSFCryptSecureZero(&g2, sizeof(g2));

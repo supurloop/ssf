@@ -44,10 +44,7 @@
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* rOut = a + b, lazily reduced below 2^256 (up to 2p if both inputs < p). Needs a + b below     */
-/* 2^257 - 38: the carry past 2^256 is folded once, as 38, and that fold must not carry again.   */
-/* Every caller adds two values below 2p (Mul, Sqr, Sub or Neg outputs, decoded coordinates, or  */
-/* a sum of two values below p), so a + b < 4p = 2^257 - 76. A second fold would cost speed.     */
+/* rOut = a + b, lazily reduced below 2^256; needs a + b below 2^257 - 38 (one carry fold).      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFEd25519FeAdd(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSFFE25519_t *b)
 {
@@ -60,7 +57,7 @@ static void _SSFEd25519FeAdd(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SS
         rOut->v[i] = (uint32_t)carry;
         carry >>= 32;
     }
-    /* Fold the overflow past 2^256 back in unconditionally (constant time) */
+    /* Fold the overflow past 2^256 back once; callers add values below 2p, so a + b < 4p */
     {
         uint64_t c = SSF_CT_MUL32(carry, 38u);
         for (i = 0; i < 8u; i++)
@@ -398,6 +395,7 @@ static bool _SSFEd25519GeDecode(_ge_t *pointOut, const uint8_t bytes[32])
             uint64_t diff = ((uint64_t)pointOut->Y.v[i] - (uint64_t)SSFFE25519Prime.v[i]) - borrow;
             borrow = (diff >> 63) & 1u;
         }
+        /* Is y at or above p? */
         if (borrow == 0u) return false;
     }
 
@@ -430,9 +428,11 @@ static bool _SSFEd25519GeDecode(_ge_t *pointOut, const uint8_t bytes[32])
     {
         /* Yes, x * sqrt(-1) is the root if v * x^2 == -u */
         _SSFEd25519FeAdd(&check, &vxx, &u);
+        /* Is v * x^2 != -u as well? */
         if (!_SSFEd25519FeIsZero(&check))
         {
-            return false; /* No square root exists */
+            /* Yes, no square root exists */
+            return false;
         }
         SSFFE25519Mul(&pointOut->X, &pointOut->X, &_SSFEd25519SqrtM1);
     }
@@ -471,7 +471,7 @@ static bool _SSFEd25519GeIsLowOrder(const _ge_t *p)
     _SSFEd25519GeDouble(&t, &t); /* [4]p */
     _SSFEd25519GeDouble(&t, &t); /* [8]p */
 
-    /* Identity has X = 0 and Y = Z; doubling keeps T * Z = X * Y, so T needs no check */
+    /* Is X nonzero (identity has X = 0, Y = Z; T * Z = X * Y holds, so T is not checked)? */
     if (_SSFEd25519FeIsZero(&t.X) == 0u) return false;
     _SSFEd25519FeSub(&diff, &t.Y, &t.Z);
     return (_SSFEd25519FeIsZero(&diff) != 0u);
@@ -559,15 +559,10 @@ static void _SSFEd25519GeDoubleScalarMult(_ge_t *rOut, const uint8_t a[32], cons
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Scalar arithmetic modulo L (group order): 64 signed int64 limbs of radix 2^8, folded down     */
-/* with 2^252 == -(L - 2^252) mod L, then one quotient subtracted. Right shifts of negative      */
-/* limbs assume an arithmetic shift (two's complement), as every supported compiler does.        */
+/* Scalar arithmetic mod L: 64 signed radix-2^8 limbs; negative >> must be arithmetic.           */
 /* --------------------------------------------------------------------------------------------- */
 
-/* Multiply operands in the scalar arithmetic are int64 but fit int32 (checked under unit test). */
-/* Interval bound over the code below, from inputs of at most 32 * 255^2 + 255 per limb          */
-/* (ScMulAdd; ScReduce's bytes are smaller): |16 * x[i]| <= 33,427,456 (2^25), q <= 9, the final  */
-/* carry is 0 or -1. Products are formed in full 64 bits by SSF_CT_SMUL32.                       */
+/* Multiply operands fit int32 (|16 * x[i]| < 2^25, q <= 9); checked under unit test */
 #if SSF_CONFIG_ED25519_UNIT_TEST == 1
 #define _SSF_ED_FITS32(v) SSF_ASSERT(((v) >= (int64_t)INT32_MIN) && ((v) <= (int64_t)INT32_MAX))
 #else
@@ -845,7 +840,7 @@ void SSFEd25519PubKeyFromSeed(const uint8_t seed[SSF_ED25519_SEED_SIZE],
     _SSFEd25519GeScalarMultBase(&A, a);
     _SSFEd25519GeEncode(pubKeyOut, &A);
 
-    /* Zeroize sensitive data, and the scalar multiply's partial multiples of a below (EC-05) */
+    /* Zeroize sensitive data, and the scalar multiply's partial multiples of a below */
     SSFCryptSecureZero(h, sizeof(h));
     SSFCryptSecureZero(a, sizeof(a));
     _SSFEd25519StackScrub();
@@ -900,9 +895,10 @@ bool SSFEd25519Sign(const uint8_t seed[SSF_ED25519_SEED_SIZE],
 
     _SSFEd25519ScMulAdd(&sigOut[32], hram, a, nonce); /* S = h*a + r mod L */
 
-    /* Verify-after-sign defeats differential-fault attacks and catches seed/pubKey mismatch. */
+    /* Does verify-after-sign fail (a fault, or seed and pubKey that do not match)? */
     if (!SSFEd25519Verify(pubKey, msg, msgLen, sigOut))
     {
+        /* Yes, wipe the signature and every secret */
         SSFCryptSecureZero(sigOut, SSF_ED25519_SIG_SIZE);
         SSFCryptSecureZero(h, sizeof(h));
         SSFCryptSecureZero(a, sizeof(a));
@@ -946,13 +942,13 @@ bool SSFEd25519Verify(const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE], const uint
     SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
     SSF_REQUIRE(sig != NULL);
 
-    /* Check S < L */
+    /* Is S at or above L? */
     if (!_SSFEd25519ScIsLtL(&sig[32])) return false;
 
     /* Decode public key */
     if (!_SSFEd25519GeDecode(&A, pubKey)) return false;
 
-    /* Reject low-order pubkeys ([8]A = identity -> trivial forgery for any message). */
+    /* Is A of low order ([8]A = identity allows a trivial forgery for any message)? */
     if (_SSFEd25519GeIsLowOrder(&A)) return false;
 
     /* Negate A: -A has coordinates (-X, Y, Z, -T) */

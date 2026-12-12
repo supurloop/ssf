@@ -60,8 +60,7 @@ static void _SSFAESCCMXorBlock(uint8_t *dstInOut, const uint8_t *src)
 static void _SSFAESCCMEncBlock(const SSFAESKeySchedule_t *ks, const uint8_t *block,
                                uint8_t *blockOut)
 {
-    /* No argument checks by design: ks is built by the caller and in / out are 16-byte blocks. */
-    /* Removing them made CCM 0.2% and GCM 0.5% faster (measured). */
+    /* No checks: runs per block; ks is built by the caller and in / out are 16-byte blocks */
     _SSFAESKSBlockEncryptNoCheck(ks, block, blockOut);
 }
 
@@ -163,10 +162,10 @@ static void _SSFAESCCMComputeTag(const SSFAESKeySchedule_t *ks, const uint8_t *n
     _SSFAESCCMFormatB0(b, nonce, nonceLen, aadLen, dataLen, tagLen);
     _SSFAESCCMEncBlock(ks, b, x);
 
-    /* Process AAD if present */
+    /* Is there AAD to authenticate? */
     if (aadLen > 0)
     {
-        /* Encode AAD length (only support aadLen < 0xFF00 = 65280) */
+        /* Yes, encode the AAD length (only aadLen < 0xFF00 = 65280 is supported) */
         memset(b, 0, SSF_AESCCM_BLOCK_SIZE);
         b[0] = (uint8_t)((aadLen >> 8) & 0xFFu);
         b[1] = (uint8_t)(aadLen & 0xFFu);
@@ -352,7 +351,7 @@ bool SSFAESCCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *nonce, siz
 
     SSFAESKeyScheduleDeInit(&ks);
 
-    /* Step 3: Did the tags differ? (constant-time compare) */
+    /* Step 3: Do the tags differ (constant-time compare)? */
     if (SSFCryptCTMemEq(cbcTag, decTag, tagLen) == false)
     {
         /* Yes, authentication failed; is there plaintext to zero (pt may be NULL)? */
@@ -361,7 +360,7 @@ bool SSFAESCCMDecrypt(const uint8_t *ct, size_t ctLen, const uint8_t *nonce, siz
             /* Yes, never release unauthenticated plaintext */
             memset(ptOut, 0, ctLen);
         }
-        /* No, nothing was decrypted */
+        /* Wipe both tags */
         SSFCryptSecureZero(decTag, sizeof(decTag));
         _SSF_AESCCM_SCRUB_HOOK(decTag);
         SSFCryptSecureZero(cbcTag, sizeof(cbcTag));

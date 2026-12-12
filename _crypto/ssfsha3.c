@@ -155,9 +155,7 @@ static void _SSFSHA3Round(uint64_t *aInOut, _SSFSHA3Temp_t *t, uint8_t ir)
         aInOut[x + 20u] ^= d;
     }
 
-    /* Rho and pi: move each lane along the single 24-lane pi cycle, rotating it as it moves. */
-    /* The lane is rotated as two 32-bit halves: a 64-bit rotate by an amount read from a    */
-    /* table is slow on 32-bit cores.                                                        */
+    /* Rho and pi: move each lane along the 24-lane pi cycle, rotated as two 32-bit halves */
     t->carry = aInOut[1];
     for (i = 0; i < SSF_SHA3_PI_CYCLE_LANES; i++)
     {

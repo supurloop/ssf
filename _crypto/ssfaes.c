@@ -249,7 +249,7 @@ static void _SSFAESKeyExpansion(uint32_t *wOut, size_t wSize, const uint8_t *key
         wOut[i] = wOut[i - nk] ^ t;
     }
 
-    /* t holds a transformed round-key word: wipe it with the schedule's other copies (SYM-02) */
+    /* t holds a transformed round-key word: wipe it with the schedule's other copies */
     SSFCryptSecureZero(&t, sizeof(t));
 }
 
@@ -354,8 +354,7 @@ void SSFAESKSBlockEncrypt(const SSFAESKeySchedule_t *ks, const uint8_t *pt, size
 /* --------------------------------------------------------------------------------------------- */
 void _SSFAESKSBlockEncryptNoCheck(const SSFAESKeySchedule_t *ks, const uint8_t *pt, uint8_t *ctOut)
 {
-    /* No argument checks by design: called per block by GCM, CCM and CTR with a schedule they */
-    /* just built or checked and 16-byte local buffers (0.5% of GCM's run time, measured). */
+    /* No checks: called per block by the modes with a checked schedule and 16-byte buffers */
     _SSFAESEncryptRounds(ks->w, ks->nr, pt, ctOut);
 }
 

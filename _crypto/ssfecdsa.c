@@ -71,7 +71,7 @@ void (*_ssfecdsaStackScrubTestHook)(const void *buf, size_t len) = NULL;
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
-/* Zeroes the freed stack below Sign, KeyGen and PubKeyFromPrivKey (BN-02).                      */
+/* Zeroes the freed stack below Sign, KeyGen and PubKeyFromPrivKey.                              */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static void _SSFECDSAStackScrub(void)
@@ -84,7 +84,7 @@ static void _SSFECDSAStackScrub(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Zeroes the freed stack below SSFECDHComputeSecret, whose call chain is the deepest (BN-02).   */
+/* Zeroes the freed stack below SSFECDHComputeSecret, whose call chain is the deepest.           */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static void _SSFECDHStackScrub(void)
@@ -144,9 +144,11 @@ static void _SSFECDSAScalarMulBase(SSFECPoint_t *rOut, const SSFBN_t *k, SSFECCu
     SSF_REQUIRE((curve > SSF_EC_CURVE_MIN) && (curve < SSF_EC_CURVE_MAX));
 
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
+    /* Is the curve P-256, which has a fixed-base comb? */
     if (curve == SSF_EC_CURVE_P256) { SSFECScalarMulBaseP256(rOut, k); return; }
 #endif
 #if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
+    /* Is the curve P-384, which has a fixed-base comb? */
     if (curve == SSF_EC_CURVE_P384) { SSFECScalarMulBaseP384(rOut, k); return; }
 #endif
     {
@@ -527,10 +529,10 @@ static bool _SSFECDSASigParseStrictDER(const uint8_t *sig, size_t sigLen, uint16
     SSF_REQUIRE(sOffOut != NULL);
     SSF_REQUIRE(sLenOut != NULL);
 
-    /* Smallest valid sig is 30 06 02 01 rr 02 01 ss = 8 bytes. */
+    /* Is it shorter than the smallest valid sig, 30 06 02 01 rr 02 01 ss (8 bytes)? */
     if (sigLen < 8u) return false;
 
-    /* Outer SEQUENCE tag. */
+    /* Is the outer tag not SEQUENCE? */
     if (sig[pos++] != 0x30u) return false;
 
     /* Is the SEQUENCE length in short form? */
@@ -544,9 +546,11 @@ static bool _SSFECDSASigParseStrictDER(const uint8_t *sig, size_t sigLen, uint16
     {
         /* Yes, take the single length byte. */
         pos++;
+        /* Is the length byte missing? */
         if (pos >= sigLen) return false;
         seqLen = sig[pos++];
-        if (seqLen < 0x80u) return false; /* must use short form when < 128 */
+        /* Is the length under 128, which must use the short form? */
+        if (seqLen < 0x80u) return false;
     }
     else
     {
@@ -554,17 +558,19 @@ static bool _SSFECDSASigParseStrictDER(const uint8_t *sig, size_t sigLen, uint16
         return false;
     }
 
-    /* Total bytes must match exactly: header (pos) + content (seqLen). */
+    /* Do header (pos) and content (seqLen) not total sigLen exactly? */
     if (sigLen != (pos + seqLen)) return false;
 
     /* Two INTEGERs: r then s. Same canonical-form requirements. */
     for (i = 0u; i < 2u; i++)
     {
+        /* Is the INTEGER tag, or its short-form length, missing or wrong? */
         if (pos >= sigLen) return false;
         if (sig[pos++] != 0x02u) return false; /* INTEGER tag */
         if (pos >= sigLen) return false;
         if (sig[pos] >= 0x80u) return false; /* INTEGER length must be short form */
         intLen = sig[pos++];
+        /* Is the INTEGER empty, past the end, or longer than the curve allows? */
         if (intLen == 0u) return false;
         if ((pos + intLen) > sigLen) return false;
         if (intLen > ((size_t)coordBytes + 1u)) return false; /* exceeds maximum for the curve */
@@ -579,7 +585,7 @@ static bool _SSFECDSASigParseStrictDER(const uint8_t *sig, size_t sigLen, uint16
                 return false;
             }
         }
-        /* MSB of first content byte must be 0 (positive INTEGER without canonical 0x00 pad). */
+        /* Is the first content byte's MSB set (a negative INTEGER)? */
         if (sig[pos] >= 0x80u) return false;
 
         outOff[i] = pos;
@@ -587,7 +593,7 @@ static bool _SSFECDSASigParseStrictDER(const uint8_t *sig, size_t sigLen, uint16
         pos += intLen;
     }
 
-    /* No trailing data after second INTEGER. */
+    /* Is there trailing data after the second INTEGER? */
     if (pos != sigLen) return false;
 
     *rOffOut = outOff[0];
@@ -677,6 +683,7 @@ static bool _SSFECDSAPrivKeyIsValid(const SSFBN_t *d, const SSFECCurveParams_t *
     SSF_REQUIRE(d != NULL);
     SSF_REQUIRE(c != NULL);
 
+    /* Is d outside [1, n-1]? */
     if (SSFBNIsZero(d)) return false;
     if (SSFBNCmp(d, &c->n) >= 0) return false;
     return true;
@@ -712,10 +719,10 @@ bool SSFECDSAKeyGen(SSFECCurve_t curve, uint8_t *privKeyOut, size_t privKeySize,
     /* Generate d in [1, n-1] via rejection sampling (guard against d == 0). */
     for (attempts = 0; attempts < 100u; attempts++)
     {
-        /* Did the underlying rejection sampler succeed? */
+        /* Did the rejection sampler fail (its retry cap exhausted)? */
         if (!SSFBNRandomBelow(&d, &c->n, &prng))
         {
-            /* No, retry cap exhausted. */
+            /* Yes, draw again */
             continue;
         }
         /* Is the draw non-zero (i.e. d in [1, n-1])? */
@@ -749,8 +756,10 @@ cleanup:
     if (prngInited) SSFPRNGDeInitContext(&prng);
     SSFCryptSecureZero(entropy, sizeof(entropy));
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
+    /* Is a test exit hook installed? */
     if (_ssfecdsaKeyGenTestExitHook != NULL)
     {
+        /* Yes, let it check the secrets were wiped */
         _ssfecdsaKeyGenTestExitHook(_ssfecdsaKeyGenTestExitHookCtx,
                                     &d, &Q, entropy, sizeof(entropy));
     }
@@ -794,8 +803,10 @@ cleanup:
     SSFBNZeroize(&Q.y);
     SSFBNZeroize(&Q.z);
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
+    /* Is a test exit hook installed? */
     if (_ssfecdsaPubKeyTestExitHook != NULL)
     {
+        /* Yes, let it check the secrets were wiped */
         _ssfecdsaPubKeyTestExitHook(_ssfecdsaPubKeyTestExitHookCtx, &d, &Q);
     }
 #endif
@@ -859,6 +870,7 @@ bool SSFECDSASign(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
 
     /* e = bits2int(hash) */
     _SSFECDSABits2Int(&e, hash, hashLen, c);
+    /* Is e at or above n? */
     if (SSFBNCmp(&e, &c->n) >= 0) SSFBNSub(&e, &e, &c->n);
 
     /* On r == 0 or s == 0 take the next RFC 6979 candidate k */
@@ -892,7 +904,7 @@ bool SSFECDSASign(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
         }
 
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
-        /* Test-only fault injection into r, d or e before s is computed */
+        /* Is a test fault injected into r (1), d (2) or e (3) before s is computed? */
         if (_ssfecdsaSignTestFault == 1u) r.limbs[0] ^= 1u;
         if (_ssfecdsaSignTestFault == 2u) d.limbs[0] ^= 1u;
         if (_ssfecdsaSignTestFault == 3u) e.limbs[0] ^= 1u;
@@ -919,13 +931,13 @@ bool SSFECDSASign(SSFECCurve_t curve, const uint8_t *privKey, size_t privKeyLen,
     if (!found) goto cleanup;
 
 #if SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN == 1
-    /* Does (r, s) verify under a fresh Q = d * G and e, ruling out a fault? */
+    /* Does (r, s) fail to verify under a fresh Q = d * G and e (a fault)? */
     if (!_SSFECDSASignSelfCheck(curve, c, privKey, privKeyLen, hash, hashLen, &r, &s))
     {
-        /* No, a fault corrupted the signature; release nothing */
+        /* Yes, a fault corrupted the signature; release nothing */
         goto cleanup;
     }
-    /* Yes, the signature is consistent with privKey and hash */
+    /* No, the signature is consistent with privKey and hash */
 #endif /* SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN */
 
     /* DER-encode the signature. */
@@ -947,8 +959,10 @@ cleanup:
     SSFBNZeroize(&Rx);
     SSFBNZeroize(&Ry);
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
+    /* Is a test exit hook installed? */
     if (_ssfecdsaSignTestExitHook != NULL)
     {
+        /* Yes, let it check the secrets were wiped */
         _ssfecdsaSignTestExitHook(_ssfecdsaSignTestExitHookCtx,
                                   &d, &k, &e, &kInv, &tmp, &R, &Rx, &Ry);
     }
@@ -996,6 +1010,7 @@ static bool _SSFECDSAVerifyInit(const SSFECCurveParams_t *c, SSFECCurve_t curve,
     }
 
     _SSFECDSABits2Int(&e, hash, hashLen, c);
+    /* Is e at or above n? */
     if (SSFBNCmp(&e, &c->n) >= 0) SSFBNSub(&e, &e, &c->n);
 
     /* Curve-width inverse and products; constant-time, though s, e and r are public */
@@ -1029,6 +1044,7 @@ static bool _SSFECDSAVerifyGetR(const SSFECCurveParams_t *c, SSFECCurve_t curve,
         SSFECScalarMulDual(ROut, u1, &G, u2, Q, curve);
     }
 #endif
+    /* Is R the identity? */
     if (SSFECPointIsIdentity(ROut)) return false;
     return true;
 }
@@ -1052,8 +1068,9 @@ static bool _SSFECDSAVerifyCheckR(const SSFECCurveParams_t *c, SSFECCurve_t curv
     /* z2 = R.z^2 mod p */
     SSFBNModMulNISTPrime(&z2, &R->z, &R->z, &c->p);
 
-    /* Case A: t = r * z2 mod p; accept if t == R.x */
+    /* Case A: t = r * z2 mod p */
     SSFBNModMulNISTPrime(&t, r, &z2, &c->p);
+    /* Is t == R.x? */
     if (SSFBNCmp(&t, &R->x) == 0) return true;
 
     SSFBNSub(&pMinusN, &c->p, &c->n);
@@ -1061,9 +1078,10 @@ static bool _SSFECDSAVerifyCheckR(const SSFECCurveParams_t *c, SSFECCurve_t curv
     /* Is r < p - n, so that r + n < p is a possible wrapped x? */
     if (SSFBNCmp(r, &pMinusN) < 0)
     {
-        /* Yes, case B: t = (r + n) * z2 mod p; accept if t == R.x */
+        /* Yes, case B: t = (r + n) * z2 mod p */
         (void)SSFBNAdd(&rPlusN, r, &c->n);
         SSFBNModMulNISTPrime(&t, &rPlusN, &z2, &c->p);
+        /* Is t == R.x? */
         if (SSFBNCmp(&t, &R->x) == 0) return true;
     }
     return false;
@@ -1105,6 +1123,7 @@ static bool _SSFECDSASignSelfCheck(SSFECCurve_t curve, const SSFECCurveParams_t 
 
     /* e recomputed from hash, independent of the e that signed */
     _SSFECDSABits2Int(&e, hash, hashLen, c);
+    /* Is e at or above n? */
     if (SSFBNCmp(&e, &c->n) >= 0) SSFBNSub(&e, &e, &c->n);
 
     /* Standard verify on the public (r, s): u1 = e / s, u2 = r / s, R = u1 * G + u2 * Q */
@@ -1217,7 +1236,7 @@ bool SSFECDHComputeSecret(SSFECCurve_t curve, const uint8_t *privKey, size_t pri
     /* S = d * Q (the shared point; affine coords wiped in the cleanup block). */
     SSFECScalarMul(&S, &d, &Q, curve);
 
-    /* S must not be identity */
+    /* Is S the identity? */
     if (SSFECPointIsIdentity(&S)) goto cleanup;
 
     /* Export x-coordinate of S as shared secret */
@@ -1236,8 +1255,10 @@ cleanup:
     SSFBNZeroize(&Sx);
     SSFBNZeroize(&Sy);
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
+    /* Is a test exit hook installed? */
     if (_ssfecdsaECDHTestExitHook != NULL)
     {
+        /* Yes, let it check the secrets were wiped */
         _ssfecdsaECDHTestExitHook(_ssfecdsaECDHTestExitHookCtx, &d, &S, &Sx, &Sy);
     }
 #endif

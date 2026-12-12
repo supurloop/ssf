@@ -163,8 +163,10 @@ static void _SSFHMACHashUpdate(SSFHMACContext_t *ctx, const uint8_t *data, size_
         dataLen -= (size_t)UINT32_MAX;
     }
 #endif
+    /* Is there data left to hash? */
     if (dataLen > 0u)
     {
+        /* Yes, hash the remainder in one chunk */
         _SSFHMACHashUpdateChunk(ctx, data, (uint32_t)dataLen);
     }
 }
@@ -225,11 +227,12 @@ void SSFHMACBegin(SSFHMACContext_t *ctx, SSFHMACHash_t hash, const uint8_t *key,
     blockSize = _SSFHMACGetBlockSize(hash);
     hashSize = SSFHMACGetHashSize(hash);
 
-    /* Step 1: If key > blockSize hash it to K' of length hashSize, else K' = zero-padded key. */
+    /* Step 1: K' is the zero-padded key, or its hash if the key is longer than blockSize */
     memset(keyPrime, 0, blockSize);
+    /* Is the key longer than the block size? */
     if (keyLen > blockSize)
     {
-        /* Hash the long key */
+        /* Yes, hash it to K' of length hashSize */
         SSFHMACContext_t tmpCtx;
         tmpCtx.hash = hash;
         _SSFHMACHashBegin(&tmpCtx);
@@ -238,6 +241,7 @@ void SSFHMACBegin(SSFHMACContext_t *ctx, SSFHMACHash_t hash, const uint8_t *key,
     }
     else
     {
+        /* No, K' is the key zero-padded */
         memcpy(keyPrime, key, keyLen);
     }
 
@@ -310,7 +314,7 @@ void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macSize)
     /* Step 7: Finalize the outer hash */
     _SSFHMACHashEnd(ctx, macOut, macSize);
 
-    /* innerHash and oKeyPad are derived from the key: clear them now, not at DeInit (HASH-05) */
+    /* innerHash and oKeyPad are derived from the key: clear them now, not at DeInit */
     SSFCryptSecureZero(innerHash, sizeof(innerHash));
     SSFCryptSecureZero(ctx->oKeyPad, sizeof(ctx->oKeyPad));
 }

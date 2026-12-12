@@ -10,13 +10,7 @@
  *
  *   0  Parse. The data is parsed. An accepted certificate has every pointer it returns inside
  *      the input, and OpenSSL must parse the same bytes, all of them, to the same version,
- *      validity period, public key and signature. Known difference: OpenSSL decodes every
- *      ANY field when it parses, while ssfx509 keeps some raw and checks them when used: Name
- *      values (their string type, character set and UTF-8 are not checked, documented; a
- *      constructed value is not read inside), the signature algorithms' parameters
- *      (compared inner to outer and checked at verification) and the public key algorithm's
- *      parameters (only an EC curve OID is read). So OpenSSL may refuse a certificate only
- *      when one of those raw fields is not well formed (checked here from the standards).
+ *      validity period, public key and signature.
  *   1  Chain patches. Records of 4 bytes (target, offset low, offset high, xor value) change
  *      bytes of the leaf (target 0), intermediate (1) or anchor (2, 3). The chain is verified
  *      for code signing at a time inside every validity period: it must verify when nothing
@@ -43,7 +37,6 @@
 #include "ssfasn1.h"
 #include "ssfx509.h"
 #include "ssfcms.h"
-#include "ssfutf8.h"
 #include "ssfcms_ut_fix.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "fuzz_x509: %s:%d: %s\n", __FILE__, \
@@ -120,106 +113,6 @@ static uint64_t _OSSLTime(const ASN1_TIME *t)
     return (uint64_t)timegm(&tm);
 }
 
-static bool _Elements(const uint8_t *v, uint32_t len, uint32_t depth);
-
-/* True if the SubjectPublicKeyInfo algorithm parameters in the TBS [tbs, tbs + len) are whole */
-/* elements; the TBS is one ssfx509 accepted, so its structure is known good                   */
-static bool _SpkiParamsOk(const uint8_t *tbs, uint32_t len)
-{
-    SSFASN1Cursor_t outer = { tbs, len };
-    SSFASN1Cursor_t cur;
-    SSFASN1Cursor_t spki;
-    SSFASN1Cursor_t alg;
-    SSFASN1Cursor_t next;
-    uint16_t tag;
-    uint8_t i;
-
-    CHECK(SSFASN1DecOpenConstructed(&outer, SSF_ASN1_TAG_SEQUENCE, &cur, &next));
-    CHECK(SSFASN1DecPeekTag(&cur, &tag));
-    if (tag == SSF_ASN1_CONTEXT_EXPLICIT(0)) CHECK(SSFASN1DecSkip(&cur, &cur));     /* version */
-    for (i = 0; i < 5u; i++) CHECK(SSFASN1DecSkip(&cur, &cur));   /* serial .. subject */
-    CHECK(SSFASN1DecOpenConstructed(&cur, SSF_ASN1_TAG_SEQUENCE, &spki, &next));
-    CHECK(SSFASN1DecOpenConstructed(&spki, SSF_ASN1_TAG_SEQUENCE, &alg, &next));
-    CHECK(SSFASN1DecSkip(&alg, &alg));                                              /* OID */
-    return _Elements(alg.buf, alg.bufLen, 0u);
-}
-
-/* PrintableString repertoire (X.680 41.4) */
-static bool _Printable(uint8_t ch)
-{
-    return ((ch >= 'A') && (ch <= 'Z')) || ((ch >= 'a') && (ch <= 'z')) ||
-           ((ch >= '0') && (ch <= '9')) || (strchr(" '()+,-./:=?", ch) != NULL);
-}
-
-/* True if [v, v + len) is a sequence of whole elements, each constructed one likewise */
-static bool _Elements(const uint8_t *v, uint32_t len, uint32_t depth)
-{
-    SSFASN1Cursor_t cur = { v, len };
-    const uint8_t *iv;
-    uint32_t ivLen;
-    uint16_t tag;
-
-    while (!SSFASN1DecIsEmpty(&cur))
-    {
-        if (!SSFASN1DecGetTLV(&cur, &tag, &iv, &ivLen, &cur)) return false;
-        if (((tag & SSF_ASN1_CONSTRUCTED) != 0u) && (depth < 16u) &&
-            (!_Elements(iv, ivLen, depth + 1u))) return false;
-    }
-    return true;
-}
-
-/* True if every value in the Name [name, name + len) is well formed for its string type and */
-/* every constructed value holds whole elements                                              */
-static bool _NameValuesOk(const uint8_t *name, uint32_t len)
-{
-    SSFASN1Cursor_t names = { name, len };
-    SSFASN1Cursor_t rdns;
-    SSFASN1Cursor_t set;
-    SSFASN1Cursor_t atv;
-    SSFASN1Cursor_t next;
-    const uint8_t *v;
-    uint32_t vLen;
-    uint32_t i;
-    uint16_t tag;
-
-    CHECK(SSFASN1DecOpenConstructed(&names, SSF_ASN1_TAG_SEQUENCE, &rdns, &next));
-    while (!SSFASN1DecIsEmpty(&rdns))
-    {
-        CHECK(SSFASN1DecOpenConstructed(&rdns, SSF_ASN1_TAG_SET, &set, &rdns));
-        while (!SSFASN1DecIsEmpty(&set))
-        {
-            CHECK(SSFASN1DecOpenConstructed(&set, SSF_ASN1_TAG_SEQUENCE, &atv, &set));
-            CHECK(SSFASN1DecSkip(&atv, &atv));                      /* type */
-            CHECK(SSFASN1DecGetTLV(&atv, &tag, &v, &vLen, &next));   /* value */
-            if (((tag & SSF_ASN1_CONSTRUCTED) != 0u) && (!_Elements(v, vLen, 0u))) return false;
-            switch (tag)
-            {
-            case SSF_ASN1_TAG_UTF8_STRING:
-                if (!SSFUTF8IsValid(v, vLen, true)) return false;
-                break;
-            case SSF_ASN1_TAG_PRINTABLE_STRING:
-                for (i = 0; i < vLen; i++) if (!_Printable(v[i])) return false;
-                break;
-            case SSF_ASN1_TAG_IA5_STRING:
-                for (i = 0; i < vLen; i++) if (v[i] > 0x7Fu) return false;
-                break;
-            case SSF_ASN1_TAG_BMP_STRING:
-                if ((vLen % 2u) != 0u) return false;
-                break;
-            case SSF_ASN1_TAG_UNIVERSAL_STRING:
-                if ((vLen % 4u) != 0u) return false;
-                break;
-            case SSF_ASN1_TAG_T61_STRING:
-                break;
-            default:
-                /* Not a string type (DirectoryString, X.520): read as such, SSF keeps it raw */
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 static void _Parse(const uint8_t *d, size_t n)
 {
     uint8_t *in = _Dup(d, n);
@@ -259,16 +152,6 @@ static void _Parse(const uint8_t *d, size_t n)
 
     /* OpenSSL reads the same certificate, every byte of it */
     x = d2i_X509(NULL, &pp, (long)n);
-    if ((x == NULL) && ((!_NameValuesOk(c.issuer.raw, c.issuer.rawLen)) ||
-                        (!_NameValuesOk(c.subject.raw, c.subject.rawLen)) ||
-                        (!_Elements(c.sigAlgParams, c.sigAlgParamsLen, 0u)) ||
-                        (!_Elements(c.outerSigAlgParams, c.outerSigAlgParamsLen, 0u)) ||
-                        (!_SpkiParamsOk(c.tbsRaw, c.tbsRawLen))))
-    {
-        /* The known difference: a field ssfx509 keeps raw that OpenSSL decodes and refuses */
-        free(in);
-        return;
-    }
     if (x == NULL) fprintf(stderr, "fuzz_x509: SSF accepts, OpenSSL refuses\n");
     CHECK(x != NULL);
     CHECK(pp == (in + n));

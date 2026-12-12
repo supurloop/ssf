@@ -451,6 +451,148 @@ static bool _SSFX509ParsePSSParams(const uint8_t *paramsOpt, uint32_t paramsLen,
 #endif /* _SSF_X509_RSA_PSS == 1 */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if ch is in the ASN.1 PrintableString character set, else false.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509IsPrintableChar(char ch)
+{
+    /* Is it a letter or a digit? */
+    if (((ch >= 'A') && (ch <= 'Z')) || ((ch >= 'a') && (ch <= 'z')) ||
+        ((ch >= '0') && (ch <= '9')))
+    {
+        /* Yes */
+        return true;
+    }
+    /* No, is it a PrintableString punctuation character? */
+    return ((ch != '\0') && (strchr(" '()+,-./:=?", ch) != NULL));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if val is well formed for the string type strTag that SSFASN1DecGetString has    */
+/* accepted (UTF-8, PrintableString or IA5String repertoire; T61 is not checked), else false.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509IsStringValue(uint16_t strTag, const uint8_t *val, uint32_t valLen)
+{
+    uint32_t i;
+
+    SSF_REQUIRE((val != NULL) || (valLen == 0u));
+
+    /* Is it a UTF8String that is not well-formed UTF-8 (X.680 41.16)? */
+    if ((strTag == SSF_ASN1_TAG_UTF8_STRING) && (valLen > 0u) &&
+        (!SSFUTF8IsValid(val, valLen, false)))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No */
+    for (i = 0; i < valLen; i++)
+    {
+        /* Is the character outside a PrintableString or IA5String repertoire (X.680 41.4)? */
+        if (((strTag == SSF_ASN1_TAG_PRINTABLE_STRING) &&
+             (!_SSFX509IsPrintableChar((char)val[i]))) ||
+            ((strTag == SSF_ASN1_TAG_IA5_STRING) && (val[i] > 0x7Fu)))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No */
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if [buf, buf + len) is exactly one DER element, well formed throughout, else     */
+/* false: a constructed element is a SEQUENCE, a SET or of a non-universal class and holds whole */
+/* elements, at most _SSF_X509_DER_MAX_DEPTH deep; BOOLEAN, INTEGER, BIT STRING, NULL and OID    */
+/* content is valid for its type (X.690 8 and 11). Other primitive content is not interpreted.   */
+/* --------------------------------------------------------------------------------------------- */
+#define _SSF_X509_DER_MAX_DEPTH (8u)
+static bool _SSFX509IsOneDER(const uint8_t *buf, uint32_t len)
+{
+    SSFASN1Cursor_t level[_SSF_X509_DER_MAX_DEPTH + 1u];
+    SSFASN1Cursor_t next;
+    const uint8_t *val;
+    uint32_t valLen;
+    uint32_t depth = 0u;
+    uint16_t tag;
+    uint8_t unusedBits;
+    bool ok;
+    bool b;
+
+    SSF_REQUIRE(buf != NULL);
+
+    level[0].buf = buf;
+    level[0].bufLen = len;
+    /* Is it not exactly one element? */
+    if ((!SSFASN1DecSkip(&level[0], &next)) || (!SSFASN1DecIsEmpty(&next)))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No, walk it depth first */
+    while (true)
+    {
+        /* Is this level done? */
+        if (SSFASN1DecIsEmpty(&level[depth]))
+        {
+            /* Yes, was it the outermost? */
+            if (depth == 0u)
+            {
+                /* Yes, every element was well formed */
+                return true;
+            }
+            /* No, resume the enclosing level */
+            depth--;
+            continue;
+        }
+        /* No, read the next element's tag */
+        if (!SSFASN1DecPeekTag(&level[depth], &tag)) return false;
+
+        /* Is it constructed? */
+        if ((tag & SSF_ASN1_CONSTRUCTED) != 0u)
+        {
+            /* Yes, is it a universal type DER encodes primitive, or nested too deep? */
+            if ((((tag & SSF_ASN1_CLASS_PRIVATE) == SSF_ASN1_CLASS_UNIVERSAL) &&
+                 (tag != SSF_ASN1_TAG_SEQUENCE) && (tag != SSF_ASN1_TAG_SET)) ||
+                (depth >= _SSF_X509_DER_MAX_DEPTH))
+            {
+                /* Yes */
+                return false;
+            }
+            /* No, descend into its content */
+            if (!SSFASN1DecGetTLV(&level[depth], &tag, &val, &valLen, &level[depth])) return false;
+            depth++;
+            level[depth].buf = val;
+            level[depth].bufLen = valLen;
+            continue;
+        }
+        /* No, is its content valid for its type? */
+        switch (tag)
+        {
+        case SSF_ASN1_TAG_BOOLEAN:
+            ok = SSFASN1DecGetBool(&level[depth], &b, &level[depth]);
+            break;
+        case SSF_ASN1_TAG_INTEGER:
+            ok = SSFASN1DecGetInt(&level[depth], &val, &valLen, &level[depth]);
+            break;
+        case SSF_ASN1_TAG_BIT_STRING:
+            ok = SSFASN1DecGetBitString(&level[depth], &val, &valLen, &unusedBits,
+                                        &level[depth]);
+            break;
+        case SSF_ASN1_TAG_NULL:
+            ok = SSFASN1DecGetNull(&level[depth], &level[depth]);
+            break;
+        case SSF_ASN1_TAG_OID:
+            ok = SSFASN1DecGetOIDRaw(&level[depth], &val, &valLen, &level[depth]);
+            break;
+        default:
+            ok = SSFASN1DecGetTLV(&level[depth], &tag, &val, &valLen, &level[depth]);
+            break;
+        }
+        if (!ok) return false;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if nameCursor holds a well-formed Name, setting name's attributes, else false.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509ParseDN(const SSFASN1Cursor_t *nameCursor, SSFX509Name_t *nameOut)
@@ -490,21 +632,15 @@ static bool _SSFX509ParseDN(const SSFASN1Cursor_t *nameCursor, SSFX509Name_t *na
             }
             /* No */
 
-            /* Is the attribute value one of the supported string types? */
-            if (!SSFASN1DecGetString(&attrInner, &val, &valLen, &strTag, &attrInner))
+            /* Is the value a well-formed string of a supported type with nothing after it? */
+            if ((!SSFASN1DecGetString(&attrInner, &val, &valLen, &strTag, &attrInner)) ||
+                (!_SSFX509IsStringValue(strTag, val, valLen)) ||
+                (!SSFASN1DecIsEmpty(&attrInner)))
             {
-                /* No, it must still be one TLV; leave it unnamed, the raw DN serves comparison */
-                if (!SSFASN1DecGetTLV(&attrInner, &strTag, &val, &valLen, &attrInner)) return false;
-                if (!SSFASN1DecIsEmpty(&attrInner)) return false;
-                continue;
-            }
-            /* Yes, is anything left after the attribute value? */
-            if (!SSFASN1DecIsEmpty(&attrInner))
-            {
-                /* Yes, malformed */
+                /* No, malformed */
                 return false;
             }
-            /* No */
+            /* Yes */
 
             /* Is the OID a DN field that is recorded? */
             if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidCN, sizeof(_SSFX509OidCN)))
@@ -1105,8 +1241,16 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
     /* Is there an algorithm parameter? */
     if (!SSFASN1DecIsEmpty(&pkAlgInner))
     {
+        /* Yes, is it not one well-formed element? */
+        if (!_SSFX509IsOneDER(pkAlgInner.buf, pkAlgInner.bufLen))
+        {
+            /* Yes */
+            memset(keyOut, 0, sizeof(*keyOut));
+            return false;
+        }
+        /* No */
         hasParam = true;
-        /* Yes, is it an EC curve OID? */
+        /* Is it an EC curve OID? */
         if ((SSFASN1DecPeekTag(&pkAlgInner, &tag)) && (tag == SSF_ASN1_TAG_OID))
         {
             /* Yes, the curve */
@@ -1125,14 +1269,7 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
             memset(keyOut, 0, sizeof(*keyOut));
             return false;
         }
-        /* Is anything left after the algorithm parameter? */
-        if (!SSFASN1DecIsEmpty(&pkAlgInner))
-        {
-            /* Yes, malformed */
-            memset(keyOut, 0, sizeof(*keyOut));
-            return false;
-        }
-        /* No */
+        /* Nothing is left after it: it was the one element */
     }
 
     /* X509-04: rsaEncryption takes NULL or no parameters (RFC 3279 2.3.1); Ed25519, HSS,     */
@@ -1254,7 +1391,13 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
     /* Are algorithm parameters (e.g., PSS params) left in algInner? */
     if (algInner.bufLen > 0u)
     {
-        /* Yes, keep them for the verifier */
+        /* Yes, are they not one well-formed element? */
+        if (!_SSFX509IsOneDER(algInner.buf, algInner.bufLen))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No, keep them for the verifier */
         certOut->sigAlgParams = algInner.buf;
         certOut->sigAlgParamsLen = algInner.bufLen;
     }
@@ -1364,7 +1507,13 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
     /* Outer algorithm parameters present? */
     if (algInner.bufLen > 0u)
     {
-        /* Yes, keep them so the verifier can compare against the signed TBS copy */
+        /* Yes, are they not one well-formed element? */
+        if (!_SSFX509IsOneDER(algInner.buf, algInner.bufLen))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No, keep them so the verifier can compare against the signed TBS copy */
         certOut->outerSigAlgParams = algInner.buf;
         certOut->outerSigAlgParamsLen = algInner.bufLen;
     }
@@ -1862,22 +2011,6 @@ static bool _SSFX509EncBytesContent(uint8_t *derOutOpt, uint32_t derSize, const 
     if (!_SSFX509AddBytes(derOutOpt, derSize, &pos, b->data, b->len)) return false;
     *derLenOut = pos;
     return true;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if ch is in the ASN.1 PrintableString character set, else false.                 */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509IsPrintableChar(char ch)
-{
-    /* Is it a letter or a digit? */
-    if (((ch >= 'A') && (ch <= 'Z')) || ((ch >= 'a') && (ch <= 'z')) ||
-        ((ch >= '0') && (ch <= '9')))
-    {
-        /* Yes */
-        return true;
-    }
-    /* No, is it a PrintableString punctuation character? */
-    return ((ch != '\0') && (strchr(" '()+,-./:=?", ch) != NULL));
 }
 
 /* --------------------------------------------------------------------------------------------- */

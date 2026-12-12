@@ -3005,9 +3005,6 @@ static void _UTServerLeafKU(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Runs the ssfx509 unit tests.                                                                  */
-/* --------------------------------------------------------------------------------------------- */
-/* --------------------------------------------------------------------------------------------- */
 /* X509-04: builds SEQUENCE { SEQUENCE { OID oid, param }, BIT STRING 00 key[4] }; returns its   */
 /* length. param may be NULL (absent). Short forms only: every part is under 128 bytes.          */
 /* --------------------------------------------------------------------------------------------- */
@@ -3039,6 +3036,152 @@ static uint32_t _UTSpki(const uint8_t *oid, uint8_t oidLen, const uint8_t *param
     return n;
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Returns SSFX509Parse of a self-signed certificate whose issuer is one commonName holding the  */
+/* attribute value TLV val (or the default when NULL) and whose signature AlgorithmIdentifiers   */
+/* carry the parameters prm (absent when NULL).                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTParseRawFields(const uint8_t *val, uint8_t valLen, const uint8_t *prm,
+                              uint8_t prmLen)
+{
+    static uint8_t out[1024];
+    static SSFX509Cert_t c;
+    uint8_t name[64];
+    uint8_t pub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t serial[] = { 0x01u };
+    SSFX509GenParams_t p;
+    uint32_t n;
+
+    SSF_REQUIRE((val == NULL) || (valLen <= 40u));
+
+    _utGenBaseParams(&p, serial, pub, 1u);
+    /* Is an issuer attribute value given? */
+    if (val != NULL)
+    {
+        /* Yes, SEQUENCE { SET { SEQUENCE { OID 2.5.4.3, val } } } */
+        name[0] = 0x30u;
+        name[1] = (uint8_t)(valLen + 9u);
+        name[2] = 0x31u;
+        name[3] = (uint8_t)(valLen + 7u);
+        name[4] = 0x30u;
+        name[5] = (uint8_t)(valLen + 5u);
+        name[6] = 0x06u;
+        name[7] = 0x03u;
+        name[8] = 0x55u;
+        name[9] = 0x04u;
+        name[10] = 0x03u;
+        memcpy(&name[11], val, valLen);
+        p.issuerRaw = name;
+        p.issuerRawLen = valLen + 11u;
+    }
+    /* No, the default issuer */
+    p.sigAlgParams = prm;
+    p.sigAlgParamsLen = prmLen;
+    n = _utSelfSign(&p, pub, sizeof(pub), out, sizeof(out));
+    SSF_ASSERT(n != 0u);
+    return SSFX509Parse(out, n, &c);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* X.509 raw fields: Parse refuses a Name value that is not a well-formed string of its type and */
+/* signature or key AlgorithmIdentifier parameters that are not one well-formed DER element.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTRawFieldsDER(void)
+{
+    /* Name values: one TLV each, refused then accepted */
+    static const uint8_t vOctet[] = { 0x04u, 0x01u, 0x41u };
+    static const uint8_t vInt[] = { 0x02u, 0x01u, 0x07u };
+    static const uint8_t vSeq[] = { 0x30u, 0x03u, 0x0Cu, 0x01u, 0x41u };
+    static const uint8_t vPrintAt[] = { 0x13u, 0x01u, 0x40u };
+    static const uint8_t vPrintStar[] = { 0x13u, 0x01u, 0x2Au };
+    static const uint8_t vIA5High[] = { 0x16u, 0x01u, 0x80u };
+    static const uint8_t vUtf8Long[] = { 0x0Cu, 0x02u, 0xC0u, 0x80u };
+    static const uint8_t vUtf8Nul[] = { 0x0Cu, 0x01u, 0x00u };
+    static const uint8_t vBmpOdd[] = { 0x1Eu, 0x01u, 0x41u };
+    static const uint8_t vUnivOdd[] = { 0x1Cu, 0x02u, 0x00u, 0x41u };
+    static const uint8_t vPrint[] = { 0x13u, 0x05u, 0x41u, 0x20u, 0x62u, 0x2Du, 0x3Fu };
+    static const uint8_t vIA5[] = { 0x16u, 0x03u, 0x61u, 0x40u, 0x62u };
+    static const uint8_t vUtf8[] = { 0x0Cu, 0x02u, 0xC3u, 0xA9u };
+    static const uint8_t vBmp[] = { 0x1Eu, 0x02u, 0x00u, 0x41u };
+    static const uint8_t vT61[] = { 0x14u, 0x01u, 0x41u };
+    static const uint8_t vUniv[] = { 0x1Cu, 0x04u, 0x00u, 0x00u, 0x00u, 0x41u };
+    /* AlgorithmIdentifier parameters, refused then accepted */
+    static const uint8_t pTwo[] = { 0x05u, 0x00u, 0x05u, 0x00u };
+    static const uint8_t pTrunc[] = { 0x30u, 0x01u, 0x05u };
+    static const uint8_t pIntEmpty[] = { 0x02u, 0x00u };
+    static const uint8_t pIntPad[] = { 0x02u, 0x02u, 0x00u, 0x01u };
+    static const uint8_t pNullLong[] = { 0x05u, 0x01u, 0x00u };
+    static const uint8_t pBool[] = { 0x01u, 0x01u, 0x01u };
+    static const uint8_t pOidBad[] = { 0x06u, 0x01u, 0x80u };
+    static const uint8_t pBits[] = { 0x03u, 0x01u, 0x08u };
+    static const uint8_t pOctetCons[] = { 0x24u, 0x03u, 0x04u, 0x01u, 0x41u };
+    static const uint8_t pInnerBad[] = { 0x30u, 0x04u, 0x02u, 0x00u, 0x05u, 0x00u };
+    static const uint8_t pDeep9[] = { 0x30u, 0x10u, 0x30u, 0x0Eu, 0x30u, 0x0Cu, 0x30u, 0x0Au,
+                                      0x30u, 0x08u, 0x30u, 0x06u, 0x30u, 0x04u, 0x30u, 0x02u,
+                                      0x30u, 0x00u };
+    static const uint8_t pDeep8[] = { 0x30u, 0x0Eu, 0x30u, 0x0Cu, 0x30u, 0x0Au, 0x30u, 0x08u,
+                                      0x30u, 0x06u, 0x30u, 0x04u, 0x30u, 0x02u, 0x30u, 0x00u };
+    static const uint8_t pNull[] = { 0x05u, 0x00u };
+    static const uint8_t pSeq[] = { 0x30u, 0x05u, 0x02u, 0x01u, 0x01u, 0x05u, 0x00u };
+    static const uint8_t pCtx[] = { 0xA0u, 0x03u, 0x02u, 0x01u, 0x05u };
+    static const uint8_t oidEc[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x02u, 0x01u };
+    uint8_t der[64];
+    uint32_t n;
+    SSFX509PubKey_t k;
+
+    /* A Name value must be a DirectoryString type, or IA5String, valid for that type */
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, NULL, 0u) == true);
+    SSF_ASSERT(_UTParseRawFields(vOctet, sizeof(vOctet), NULL, 0u) == false);
+    SSF_ASSERT(_UTParseRawFields(vInt, sizeof(vInt), NULL, 0u) == false);
+    SSF_ASSERT(_UTParseRawFields(vSeq, sizeof(vSeq), NULL, 0u) == false);
+    SSF_ASSERT(_UTParseRawFields(vPrintAt, sizeof(vPrintAt), NULL, 0u) == false);
+    SSF_ASSERT(_UTParseRawFields(vPrintStar, sizeof(vPrintStar), NULL, 0u) == false);
+    SSF_ASSERT(_UTParseRawFields(vIA5High, sizeof(vIA5High), NULL, 0u) == false);
+    SSF_ASSERT(_UTParseRawFields(vUtf8Long, sizeof(vUtf8Long), NULL, 0u) == false);
+    SSF_ASSERT(_UTParseRawFields(vUtf8Nul, sizeof(vUtf8Nul), NULL, 0u) == false);
+    SSF_ASSERT(_UTParseRawFields(vBmpOdd, sizeof(vBmpOdd), NULL, 0u) == false);
+    SSF_ASSERT(_UTParseRawFields(vUnivOdd, sizeof(vUnivOdd), NULL, 0u) == false);
+    SSF_ASSERT(_UTParseRawFields(vPrint, sizeof(vPrint), NULL, 0u) == true);
+    SSF_ASSERT(_UTParseRawFields(vIA5, sizeof(vIA5), NULL, 0u) == true);
+    SSF_ASSERT(_UTParseRawFields(vUtf8, sizeof(vUtf8), NULL, 0u) == true);
+    SSF_ASSERT(_UTParseRawFields(vBmp, sizeof(vBmp), NULL, 0u) == true);
+    SSF_ASSERT(_UTParseRawFields(vT61, sizeof(vT61), NULL, 0u) == true);
+    SSF_ASSERT(_UTParseRawFields(vUniv, sizeof(vUniv), NULL, 0u) == true);
+
+    /* Signature parameters must be one well-formed DER element; a fitting algorithm is checked */
+    /* at verification                                                                         */
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pTwo, sizeof(pTwo)) == false);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pTrunc, sizeof(pTrunc)) == false);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pIntEmpty, sizeof(pIntEmpty)) == false);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pIntPad, sizeof(pIntPad)) == false);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pNullLong, sizeof(pNullLong)) == false);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pBool, sizeof(pBool)) == false);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pOidBad, sizeof(pOidBad)) == false);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pBits, sizeof(pBits)) == false);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pOctetCons, sizeof(pOctetCons)) == false);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pInnerBad, sizeof(pInnerBad)) == false);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pDeep9, sizeof(pDeep9)) == false);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pDeep8, sizeof(pDeep8)) == true);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pNull, sizeof(pNull)) == true);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pSeq, sizeof(pSeq)) == true);
+    SSF_ASSERT(_UTParseRawFields(NULL, 0u, pCtx, sizeof(pCtx)) == true);
+
+    /* Key parameters other than a curve OID: likewise */
+    n = _UTSpki(oidEc, sizeof(oidEc), pTrunc, sizeof(pTrunc), der);
+    SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
+    n = _UTSpki(oidEc, sizeof(oidEc), pIntEmpty, sizeof(pIntEmpty), der);
+    SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
+    n = _UTSpki(oidEc, sizeof(oidEc), pInnerBad, sizeof(pInnerBad), der);
+    SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
+    n = _UTSpki(oidEc, sizeof(oidEc), pNull, sizeof(pNull), der);
+    SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);
+    n = _UTSpki(oidEc, sizeof(oidEc), pSeq, sizeof(pSeq), der);
+    SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs the ssfx509 unit tests.                                                                  */
+/* --------------------------------------------------------------------------------------------- */
 void SSFX509UnitTest(void)
 {
     static SSFX509Cert_t cert;
@@ -3048,6 +3191,9 @@ void SSFX509UnitTest(void)
     SSF_UT_PRINTF("%s skipped: needs SSF_ECDSA_CONFIG_ENABLE_SIGN or OpenSSL\n", __func__);
     return;
 #endif
+
+    /* ---- Raw fields: Name values and AlgorithmIdentifier parameters are strict DER ---- */
+    _UTRawFieldsDER();
 
     /* ---- X509-04: key AlgorithmIdentifier parameters, per algorithm ---- */
     {
@@ -7582,11 +7728,10 @@ void SSFX509UnitTest(void)
                                       1800000000ull, &_utVErr) == false);
         _UT_VERR(ERR_NAME_CONSTRAINTS, 0u);
 
-        /* A DN attribute with a non-string value is skipped and the rest of the name parses */
+        /* A DN attribute with a non-string value fails the parse */
         n = _utBuildCertExts(0u, -1, true, out, sizeof(out));
         SSF_ASSERT(n != 0u);
-        SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
-        SSF_ASSERT((parsed.subject.cnLen == 1u) && (parsed.subject.cn[0] == (uint8_t)'x'));
+        SSF_ASSERT(SSFX509Parse(out, n, &parsed) == false);
     }
 
     /* ---- RSA-PSS saltLength 20: OpenSSL self-signed cert with DEFAULT saltLength omitted ---- */
@@ -10272,7 +10417,8 @@ void SSFX509UnitTest(void)
                                 sizeof(rsaPub), &rsaPubLen) == true);
 
         /* Helper: self-sign an RSA-PSS SHA-256 cert carrying the given parameters */
-        #define _PSS_CERT(_params) do { \
+        #define _PSS_CERT(_params) _PSS_CERT_P(_params, true)
+        #define _PSS_CERT_P(_params, _parses) do { \
             _utGenBaseParams(&p, serial, rsaPub, (uint32_t)rsaPubLen); \
             p.ecCurveOidRaw = NULL; p.ecCurveOidRawLen = 0u; \
             p.pubKeyAlgOidRaw = rsaPubKeyOid; p.pubKeyAlgOidRawLen = sizeof(rsaPubKeyOid); \
@@ -10284,7 +10430,7 @@ void SSFX509UnitTest(void)
                                      sizeof(tbsHash), sig, sizeof(sig), &sigLen) == true); \
             SSF_ASSERT(SSFX509EncodeCert(certDer, sizeof(certDer), &p, sig, (uint32_t)sigLen, \
                                          &certLen) == true); \
-            SSF_ASSERT(SSFX509Parse(certDer, certLen, &rsaCert) == true); \
+            SSF_ASSERT(SSFX509Parse(certDer, certLen, &rsaCert) == (_parses)); \
         } while (0)
 
         /* Baseline: a correct PSS cert verifies against itself */
@@ -10510,8 +10656,8 @@ void SSFX509UnitTest(void)
             SSF_ASSERT(SSFX509VerifyCertSignature(&rsaCert, &rsaCert) == false);
             _PSS_CERT(pssOrder);
             SSF_ASSERT(SSFX509VerifyCertSignature(&rsaCert, &rsaCert) == false);
-            _PSS_CERT(pssOuterJunk);
-            SSF_ASSERT(SSFX509VerifyCertSignature(&rsaCert, &rsaCert) == false);
+            /* Parameters that are not one element fail the parse */
+            _PSS_CERT_P(pssOuterJunk, false);
         }
 
         /* AUDIT ASN1-1: a negative saltLength fails verification, never defaults to 20 */
@@ -10536,6 +10682,7 @@ void SSFX509UnitTest(void)
         SSF_ASSERT((rsaCert.sigAlgParams == NULL) && (rsaCert.sigAlgParamsLen == 0u));
         SSF_ASSERT(SSFX509VerifyCertSignature(&rsaCert, &rsaCert) == false);
         #undef _PSS_CERT
+        #undef _PSS_CERT_P
 #endif /* _UT_RSA_PSS_SIGN == 1 */
 
         /* Ed25519 with a 65-byte issuer key or a 63-byte signature is rejected on size alone */

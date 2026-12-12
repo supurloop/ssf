@@ -39,9 +39,13 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   `issuerRaw` that is not exactly one `SEQUENCE`; or a Name value that is not well-formed UTF-8 ([`SSFUTF8IsValid()`](ssfutf8.md#ssfutf8isvalid)).
   Device data such as a serial number is therefore a data error to report, not a value to pass
   through. Values are `UTF8String`, except `countryName` (`PrintableString`). The parser has no
-  size limit and does not check UTF-8.
-- **Distinguished Names.** Only CN, O, OU, C, ST and L are extracted; a repeated attribute keeps
-  the last; a value that is not a DirectoryString is skipped. The string type is not kept: a
+  size limit.
+- **Distinguished Names.** Every attribute value must be a `UTF8String` (well-formed UTF-8),
+  `PrintableString` or `IA5String` (within its X.680 §41.4 repertoire), `BMPString` (even
+  length), `UniversalString` (length a multiple of 4) or `T61String` (contents not checked); the
+  8-bit types may not hold a NUL. Anything else fails the parse, including the `*` or `&` some
+  old CAs put in a `PrintableString`. Only CN, O, OU, C, ST and L are extracted; a repeated
+  attribute keeps the last. The string type is not kept: a
   `BMPString` (UTF-16) or `UniversalString` (UTF-32) value comes back as its raw bytes, which a
   caller cannot tell from UTF-8. `raw` / `rawLen` keep the whole Name, and the verifier compares
   names byte for byte on it.
@@ -112,6 +116,11 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   or `id-RSASSA-PSS`, Ed25519 `id-Ed25519`, and HSS / ML-DSA / SLH-DSA the same OID as the
   signature. ECDSA, Ed25519, HSS, ML-DSA and SLH-DSA parameters must be absent (NULL fails); RSA
   PKCS#1 v1.5 parameters must be NULL or absent.
+- **Algorithm parameters are strict DER.** The parser refuses signature or key
+  AlgorithmIdentifier parameters that are not exactly one well-formed element: every constructed
+  element is a `SEQUENCE`, a `SET` or of a non-universal class, holds whole elements and nests at
+  most 8 deep; every `BOOLEAN`, `INTEGER`, `BIT STRING`, `NULL` and `OBJECT IDENTIFIER` in them
+  is valid DER. Whether they fit the algorithm is checked later, as above.
 - **Supported signatures.** The hash comes from the signature OID and the key type and curve
   from the issuer's key:
   - `ecdsa-with-SHA256` / `-SHA384` with P-256 or P-384 keys, in any pairing (a longer hash is

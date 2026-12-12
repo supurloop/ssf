@@ -222,12 +222,10 @@ behavior either side hits on adversarial input also surfaces as an abort.
 - `fuzz_x509` — the [`ssfx509`](../../../docs/_codec/ssfx509.md) parser and chain
   verifier, starting from the CMS fixtures' ECDSA chain. Byte 0 modulo 3: 0 parses
   the data; an accepted certificate must have every pointer inside it, and OpenSSL
-  must parse all of it to the same version, validity, public key and signature,
-  unless a field ssfx509 keeps raw is malformed (a Name value's string type,
-  character set or UTF-8, or a constructed value; signature algorithm parameters,
-  checked at verification; public key algorithm parameters other than an EC curve). 1: 4-byte patch records change the leaf, intermediate or
-  anchor; the chain must verify undamaged and never with a changed leaf or
-  intermediate. 2: the data as the leaf; it verifies only if it is the genuine one.
+  must parse all of it to the same version, validity, public key and signature.
+  1: 4-byte patch records change the leaf, intermediate or anchor; the chain must
+  verify undamaged and never with a changed leaf or intermediate. 2: the data as
+  the leaf; it verifies only if it is the genuine one.
 - `fuzz_cms` — [`ssfcms`](../../../docs/_crypto/ssfcms.md) SignedData parsing and
   verification, starting from four OpenSSL fixtures (ECDSA chain and RSA-PSS
   detached, ECDSA attached with and without signed attributes). Some parts of a

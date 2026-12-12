@@ -55,6 +55,11 @@ extern "C" {
 #define SSF_HTTPD_CONFIG_ENABLE_SSE             (1u)
 #endif
 
+/* 1 to serve the files of an opts staticOpt table */
+#ifndef SSF_HTTPD_CONFIG_ENABLE_STATIC
+#define SSF_HTTPD_CONFIG_ENABLE_STATIC          (1u)
+#endif
+
 #if (SSF_HTTPD_CONFIG_MAX_CONNS < 1) || (SSF_HTTPD_CONFIG_MAX_CONNS > 64)
 #error SSF_HTTPD_CONFIG_MAX_CONNS must be 1..64.
 #endif
@@ -75,6 +80,9 @@ extern "C" {
 #endif
 #if (SSF_HTTPD_CONFIG_ENABLE_SSE != 0) && (SSF_HTTPD_CONFIG_ENABLE_SSE != 1)
 #error SSF_HTTPD_CONFIG_ENABLE_SSE must be 0 or 1.
+#endif
+#if (SSF_HTTPD_CONFIG_ENABLE_STATIC != 0) && (SSF_HTTPD_CONFIG_ENABLE_STATIC != 1)
+#error SSF_HTTPD_CONFIG_ENABLE_STATIC must be 0 or 1.
 #endif
 #if (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS < 1) || (SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS > 16)
 #error SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS must be 1..16.

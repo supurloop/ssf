@@ -376,6 +376,18 @@ static void _SSFHTTPDUTStartAsserts(void)
     SSF_ASSERT(_SSFHTTPDUTNoneListening());
 }
 
+#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 0
+/* --------------------------------------------------------------------------------------------- */
+/* An authFn that accepts everything.                                                            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDUTAuthFnAny(void *ctx, SSFHTTPDReq_t *req)
+{
+    (void)ctx;
+    (void)req;
+    return true;
+}
+#endif
+
 /* --------------------------------------------------------------------------------------------- */
 /* Tests Init, DeInit, Start, Stop and option checks.                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -461,6 +473,18 @@ static void _SSFHTTPDUTLifecycle(void)
     _SSFHTTPDUTSetup(1u); _utOpts.sendIdleTimeout = 0; _SSFHTTPDUTStartAsserts();
 #if SSF_HTTPD_CONFIG_ENABLE_SSE == 0
     _SSFHTTPDUTSetup(1u); _utOpts.sseKeepAlive = 1u; _SSFHTTPDUTStartAsserts();
+#endif
+#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 0
+    {
+        static const SSFHTTPDStatic_t file = { "/", "text/plain", NULL, 0, false, NULL, NULL,
+                                               false };
+
+        _SSFHTTPDUTSetup(1u); _utOpts.staticOpt = &file; _utOpts.staticCount = 1u;
+        _SSFHTTPDUTStartAsserts();
+        _SSFHTTPDUTSetup(1u); _utOpts.staticCount = 1u; _SSFHTTPDUTStartAsserts();
+        _SSFHTTPDUTSetup(1u); _utOpts.staticAuthFnOpt = _SSFHTTPDUTAuthFnAny;
+        _SSFHTTPDUTStartAsserts();
+    }
 #endif
     _SSFHTTPDUTSetup(1u); _utOpts.routesOpt = NULL; _SSFHTTPDUTStartAsserts();
     _SSFHTTPDUTSetup(1u); _utOpts.serverNameOpt = ""; _SSFHTTPDUTStartAsserts();
@@ -5549,6 +5573,533 @@ static void _SSFHTTPDUTSse(void)
 }
 #endif /* SSF_HTTPD_CONFIG_ENABLE_SSE */
 
+#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Static files: their bytes, a gzip/plain pair, a gzip-only file, a guarded one, a big one.     */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_HTTPD_UT_STATIC_BIG ((SSF_HTTPD_CONFIG_TX_BUF_SIZE * 3u) + 5u)
+static uint8_t _utStaticBig[SSF_HTTPD_UT_STATIC_BIG];
+static const uint8_t _SSFHTTPDUtStaticHtml[] = "<html>hi</html>";
+static const uint8_t _SSFHTTPDUtStaticJs[] = "var a=1;";
+static const uint8_t _SSFHTTPDUtStaticJsGz[] = "\x1f\x8b gz js";
+static const uint8_t _SSFHTTPDUtStaticCss[] = "\x1f\x8b gz css";
+
+/* An array's bytes, as data and dataLen, without its terminator */
+#define SSF_HTTPD_UT_BYTES(a) (a), (sizeof(a) - 1u)
+static SSFHTTPDStatic_t _utStatic[] =
+{
+    { "/", "text/html; charset=utf-8", SSF_HTTPD_UT_BYTES(_SSFHTTPDUtStaticHtml), false,
+      "\"h1\"", "no-cache", false },
+    { "/app.js", "text/javascript", SSF_HTTPD_UT_BYTES(_SSFHTTPDUtStaticJsGz), true,
+      "\"jsgz\"", "max-age=60", false },
+    { "/app.js", "text/javascript", SSF_HTTPD_UT_BYTES(_SSFHTTPDUtStaticJs), false,
+      "W/\"js\"", "max-age=60", false },
+    { "/s.css", "text/css", SSF_HTTPD_UT_BYTES(_SSFHTTPDUtStaticCss), true, NULL, NULL,
+      false },
+    { "/big", "application/octet-stream", _utStaticBig, sizeof(_utStaticBig), false,
+      "\"a,b\"", NULL, false },
+    { "/empty", "text/plain", NULL, 0, false, NULL, NULL, false },
+    { "/priv.html", "text/html", SSF_HTTPD_UT_BYTES(_SSFHTTPDUtStaticHtml), false, NULL,
+      NULL, true },
+    { "/x", "text/plain", SSF_HTTPD_UT_BYTES(_SSFHTTPDUtStaticJs), false, NULL, NULL,
+      false },
+    { "/p", "text/plain", SSF_HTTPD_UT_BYTES(_SSFHTTPDUtStaticJs), false, NULL, NULL,
+      false }
+};
+#define SSF_HTTPD_UT_STATIC_COUNT ((uint16_t)(sizeof(_utStatic) / sizeof(_utStatic[0])))
+
+/* Routes beside the files: /x is a route's too, and /p only takes POST */
+static const SSFHTTPDRoute_t _SSFHTTPDUtStaticRoutes[] =
+{
+    { "GET", "/x", _SSFHTTPDUTDoneHandler, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL },
+    { "POST", "/p", _SSFHTTPDUTDoneHandler, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL },
+    { "POST", "/r", _SSFHTTPDUTDoneHandler, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL }
+};
+
+typedef struct
+{
+    uint32_t authCalls;
+    bool isAuthOk;
+    bool isAuthSawPath;              /* staticAuthFn could read the request */
+    uint32_t fallbackCalls;
+    SSFHTTPHdrResponse_t resp;       /* The first response */
+    const uint8_t *h;
+    const uint8_t *body;
+    size_t bodyLen;
+    SSFHTTPDUTChild_t *uc;
+} SSFHTTPDUTStatic_t;
+static SSFHTTPDUTStatic_t _utSt;
+
+/* --------------------------------------------------------------------------------------------- */
+/* staticAuthFnOpt: records the call and answers _utSt.isAuthOk.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDUTStaticAuth(void *ctx, SSFHTTPDReq_t *req)
+{
+    const char *path;
+    size_t pathLen;
+
+    SSF_ASSERT(ctx == &_utSt);
+    _utSt.authCalls++;
+    SSFHTTPDGetPath(req, &path, &pathLen);
+    _utSt.isAuthSawPath = (pathLen > 0) && (path[0] == '/');
+    return _utSt.isAuthOk;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* A fallback that counts its calls and answers 299.                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTStaticFallback(void *ctx, SSFHTTPDReq_t *req)
+{
+    (void)ctx;
+    _utSt.fallbackCalls++;
+    _utDone.lastReq = req;
+    SSF_ASSERT(SSFHTTPDRespond(req, 299u, NULL, NULL, 0, NULL, 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets up one listener with the files, their auth and the routes; no fallback.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTSetupStatic(void)
+{
+    _SSFHTTPDUTSetupDone(SSF_HTTPD_UT_DONE_RESPOND);
+    _utOpts.routesOpt = _SSFHTTPDUtStaticRoutes;
+    _utOpts.routeCount =
+        (uint16_t)(sizeof(_SSFHTTPDUtStaticRoutes) / sizeof(_SSFHTTPDUtStaticRoutes[0]));
+    _utOpts.staticOpt = _utStatic;
+    _utOpts.staticCount = SSF_HTTPD_UT_STATIC_COUNT;
+    _utOpts.staticAuthFnOpt = _SSFHTTPDUTStaticAuth;
+    _utOpts.staticAuthCtxOpt = &_utSt;
+    _utOpts.authChallengeOpt = SSF_HTTPD_UT_CHALLENGE;
+    memset(&_utSt, 0, sizeof(_utSt));
+    _utSt.isAuthOk = true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends request, runs the server, and parses the first response into _utSt; returns its status. */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFHTTPDUTStaticReq(const char *request)
+{
+    size_t off = 0;
+    uint16_t status;
+
+    _SSFHTTPDUTOpen(request, strlen(request));
+    _utSt.uc = _SSFHTTPDUTRun(1000u);
+    SSF_ASSERT(_utSt.uc != NULL);
+    status = _SSFHTTPDUTNextResp(_utSt.uc, &off, strncmp(request, "HEAD ", 5u) == 0, &_utSt.resp,
+                                 &_utSt.h, &_utSt.body, &_utSt.bodyLen);
+    /* Nothing follows it, not even a 304's or HEAD's body */
+    SSF_ASSERT(off == _utSt.uc->txLen);
+    return status;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if _utSt's response has a field name.                                            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDUTStaticHasField(SSFCStrIn_t name)
+{
+    return SSFHTTPHdrFieldCount(_utSt.h, &_utSt.resp, name) > 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks _utSt's response is a 200 of file e, its body unless isHead, with its fields.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTStaticIs(const SSFHTTPDStatic_t *e, bool isHead, bool isVary)
+{
+    SSF_ASSERT(_utSt.resp.status == 200u);
+    SSF_ASSERT(_SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "content-type", e->contentType));
+    SSF_ASSERT(_utSt.bodyLen == e->dataLen);
+    SSF_ASSERT(isHead || (e->dataLen == 0) || (memcmp(_utSt.body, e->data, e->dataLen) == 0));
+    if (isHead) SSF_ASSERT((_utSt.body - _utSt.uc->tx) == (ptrdiff_t)_utSt.uc->txLen);
+    SSF_ASSERT(e->isGzip ? _SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "content-encoding", "gzip") :
+               (_SSFHTTPDUTStaticHasField("content-encoding") == false));
+    SSF_ASSERT((e->etagOpt == NULL) ? (_SSFHTTPDUTStaticHasField("etag") == false) :
+               _SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "etag", e->etagOpt));
+    SSF_ASSERT((e->cacheControlOpt == NULL) ?
+               (_SSFHTTPDUTStaticHasField("cache-control") == false) :
+               _SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "cache-control", e->cacheControlOpt));
+    SSF_ASSERT(isVary ? _SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "vary", "Accept-Encoding") :
+               (_SSFHTTPDUTStaticHasField("vary") == false));
+    /* The server answers it: no handler, no request id, no doneFn */
+    SSF_ASSERT((_utDone.calls == 0) && (_utDone.doneCount == 0));
+}
+
+#define SSF_HTTPD_UT_GET(path, fields) "GET " path " HTTP/1.1\r\nHost: h\r\n" fields "\r\n"
+#define SSF_HTTPD_UT_AE(v) "Accept-Encoding: " v "\r\n"
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests static files: lookup, bodies, HEAD, gzip choice, 304, auth, methods and the contract.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTStatic(void)
+{
+    typedef struct
+    {
+        const char *req;
+        uint16_t status;
+        int8_t file;                 /* _utStatic index served, or -1 */
+        bool isVary;
+    } SSFHTTPDUTStaticCase_t;
+    static const SSFHTTPDUTStaticCase_t cases[] =
+    {
+        { SSF_HTTPD_UT_GET("/", ""), 200u, 0, false },
+        { "GET / HTTP/1.0\r\n\r\n", 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/?v=3", ""), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/a/../", ""), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/./app.js", SSF_HTTPD_UT_AE("identity")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/q/./../s.css", ""), 200u, 3, true },
+        { SSF_HTTPD_UT_GET("/empty", ""), 200u, 5, false },
+        { SSF_HTTPD_UT_GET("/big", ""), 200u, 4, false },
+        { SSF_HTTPD_UT_GET("/App.js", ""), 404u, -1, false },
+        { SSF_HTTPD_UT_GET("/app.js/", ""), 404u, -1, false },
+        { SSF_HTTPD_UT_GET("/app%2Ejs", ""), 404u, -1, false },
+        /* gzip is chosen when taken (RFC 9110 12.5.3) */
+        { SSF_HTTPD_UT_GET("/app.js", ""), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip, deflate, br")), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("GZIP;Q=1")), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("x-gzip")), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("br, gzip;q=0.5")), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip;q=0.001")), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("*")), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE(" , ,gzip ;  q=1 ,")), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("br") SSF_HTTPD_UT_AE("gzip")), 200u, 1,
+          true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip;level=9")), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip;q=0.9x")), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip;q")), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip;q=0x")), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip;q=0.0000")), 200u, 1, true },
+        /* else plain */
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip;q=0")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip;q=0.")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip;q=0.000")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip ; Q=0")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip;level=1;q=0")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("*;q=0")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("*, gzip;q=0")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzip;q=0, *")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("gzipx, gzi, xgzip, br")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("*x")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", SSF_HTTPD_UT_AE("deflate;q=0.5, gzip;q=0.0")), 200u, 2,
+          true },
+        /* gzip only: 406 when refused */
+        { SSF_HTTPD_UT_GET("/s.css", SSF_HTTPD_UT_AE("gzip")), 200u, 3, true },
+        { SSF_HTTPD_UT_GET("/s.css", SSF_HTTPD_UT_AE("identity")), 406u, -1, false },
+        { SSF_HTTPD_UT_GET("/s.css", SSF_HTTPD_UT_AE("gzip;q=0")), 406u, -1, false },
+        /* The client's copy is current: 304, weak comparison (RFC 9110 13.1.2) */
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: \"h1\"\r\n"), 304u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: W/\"h1\"\r\n"), 304u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: \"x\", \"h1\"\r\n"), 304u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: \"x\"\r\nIf-None-Match: \"h1\"\r\n"), 304u, 0,
+          false },
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: *\r\n"), 304u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: \"H1\"\r\n"), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: \"h1\r\n"), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: h1, \"h1\"\r\n"), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: W/\r\n"), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: a\"b\", \"h1\"\r\n"), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: \"h\", \"1\"\r\n"), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/app.js", "If-None-Match: \"js\"\r\n" SSF_HTTPD_UT_AE("identity")),
+          304u, 2, true },
+        { SSF_HTTPD_UT_GET("/app.js", "If-None-Match: \"js\"\r\n"), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/big", "If-None-Match: \"q\", \"a,b\"\r\n"), 304u, 4, false },
+        { SSF_HTTPD_UT_GET("/s.css", "If-None-Match: *\r\n"), 200u, 3, true },
+        /* Methods: a file is served to GET and HEAD only; a route comes first */
+        { "POST / HTTP/1.1\r\nHost: h\r\n\r\n", 405u, -1, false },
+        { "OPTIONS /app.js HTTP/1.1\r\nHost: h\r\n\r\n", 204u, -1, false },
+        { SSF_HTTPD_UT_GET("/x", ""), 200u, -2, false },
+        { SSF_HTTPD_UT_GET("/p", ""), 200u, 8, false },
+        { "POST /p HTTP/1.1\r\nHost: h\r\n\r\n", 200u, -2, false },
+        { "PUT /p HTTP/1.1\r\nHost: h\r\n\r\n", 405u, -1, false },
+        { "PUT /r HTTP/1.1\r\nHost: h\r\n\r\n", 405u, -1, false },
+        /* A file takes no body */
+        { "GET / HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\nab", 413u, -1, false },
+        { "GET / HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n", 200u, 0, false }
+    };
+    static char longPath[SSF_HTTPD_STATIC_PATH_MAX_LEN + 64u];
+    static SSFHTTPDStatic_t bad[2];
+    static char longValue[SSF_HTTPD_STATIC_VALUE_MAX_LEN + 2u];
+    static char etag65[SSF_HTTPD_STATIC_VALUE_MAX_LEN + 2u];   /* A tag one too long */
+    static uint32_t i;               /* static: kept across the assertion longjmps */
+    uint32_t j;
+
+    for (i = 0; i < sizeof(_utStaticBig); i++) _utStaticBig[i] = (uint8_t)((i * 11u) + (i >> 8));
+
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        bool isHead;
+
+        for (j = 0; j < 2u; j++)
+        {
+            /* j 1: the same as HEAD, where it is GET */
+            static char req[256];
+
+            if ((j == 1u) && (strncmp(cases[i].req, "GET ", 4u) != 0)) continue;
+            isHead = (j == 1u);
+            SSF_ASSERT(strlen(cases[i].req) < (sizeof(req) - 1u));
+            if (isHead) (void)snprintf(req, sizeof(req), "HEAD %s", &cases[i].req[4]);
+            else (void)snprintf(req, sizeof(req), "%s", cases[i].req);
+            _SSFHTTPDUTSetupStatic();
+            SSF_ASSERT(_SSFHTTPDUTStaticReq(req) == cases[i].status);
+            if (cases[i].status == 304u)
+            {
+                const SSFHTTPDStatic_t *e = &_utStatic[cases[i].file];
+
+                /* Validator and cache fields only (RFC 9110 15.4.5) */
+                SSF_ASSERT(_utSt.bodyLen == 0);
+                SSF_ASSERT(_SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "etag", e->etagOpt));
+                SSF_ASSERT((e->cacheControlOpt == NULL) ||
+                           _SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "cache-control",
+                                          e->cacheControlOpt));
+                SSF_ASSERT(_SSFHTTPDUTStaticHasField("content-type") == false);
+                SSF_ASSERT(_SSFHTTPDUTStaticHasField("content-encoding") == false);
+                SSF_ASSERT(cases[i].isVary ?
+                           _SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "vary", "Accept-Encoding") :
+                           (_SSFHTTPDUTStaticHasField("vary") == false));
+            }
+            else if (cases[i].file >= 0) _SSFHTTPDUTStaticIs(&_utStatic[cases[i].file], isHead,
+                                                             cases[i].isVary);
+            else if (cases[i].file == -2) SSF_ASSERT(_utDone.calls == 1u);
+            if ((cases[i].status == 405u) || (cases[i].status == 204u))
+            {
+                SSF_ASSERT(_SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "allow",
+                                          (strstr(cases[i].req, "/p ") != NULL) ?
+                                          "GET, POST, HEAD, OPTIONS" :
+                                          ((strstr(cases[i].req, "/r ") != NULL) ?
+                                           "POST, OPTIONS" : "GET, HEAD, OPTIONS")));
+            }
+            SSF_ASSERT(_utSt.authCalls == 0);
+            SSFHTTPDDeInit();
+        }
+    }
+
+    /* The connection is kept, and a big file is sent whole in any piece size */
+    for (j = 0; j < 3u; j++)
+    {
+        static const char two[] = SSF_HTTPD_UT_GET("/big", "") SSF_HTTPD_UT_GET("/", "");
+        static uint8_t got[SSF_HTTPD_UT_STATIC_BIG];
+        SSFHTTPDUTFrame_t f;
+        size_t gotLen;
+        size_t off = 0;
+
+        _SSFHTTPDUTSetupStatic();
+        _utScript.txChunk = (j == 0) ? 0 : ((j == 1u) ? 1u : 7u);
+        _SSFHTTPDUTOpen(two, sizeof(two) - 1u);
+        _utSt.uc = _SSFHTTPDUTRun(3000u);
+        SSF_ASSERT(_SSFHTTPDUTOutResp(_utSt.uc, &off, false, &_utSt.resp, &f, got, sizeof(got),
+                                      &gotLen) == 200u);
+        SSF_ASSERT((f == SSF_HTTPD_UT_FRAME_LENGTH) && (gotLen == sizeof(_utStaticBig)));
+        SSF_ASSERT(memcmp(got, _utStaticBig, gotLen) == 0);
+        SSF_ASSERT(_SSFHTTPDUTOutResp(_utSt.uc, &off, false, &_utSt.resp, &f, got, sizeof(got),
+                                      &gotLen) == 200u);
+        SSF_ASSERT((gotLen == (sizeof(_SSFHTTPDUtStaticHtml) - 1u)) &&
+                   (memcmp(got, _SSFHTTPDUtStaticHtml, gotLen) == 0));
+        SSF_ASSERT(off == _utSt.uc->txLen);
+        SSFHTTPDDeInit();
+    }
+
+    /* A guarded file asks staticAuthFnOpt first: 401 and WWW-Authenticate if refused */
+    for (j = 0; j < 4u; j++)
+    {
+        _SSFHTTPDUTSetupStatic();
+        _utSt.isAuthOk = ((j & 1u) == 1u);
+        SSF_ASSERT(_SSFHTTPDUTStaticReq((j < 2u) ? SSF_HTTPD_UT_GET("/priv.html", "") :
+                                        "HEAD /priv.html HTTP/1.1\r\nHost: h\r\n\r\n") ==
+                   (_utSt.isAuthOk ? 200u : 401u));
+        SSF_ASSERT((_utSt.authCalls == 1u) && _utSt.isAuthSawPath);
+        if (_utSt.isAuthOk) _SSFHTTPDUTStaticIs(&_utStatic[6], j >= 2u, false);
+        else SSF_ASSERT(_SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "www-authenticate",
+                                       SSF_HTTPD_UT_CHALLENGE));
+        SSFHTTPDDeInit();
+    }
+    /* Before a body is refused, which then closes */
+    _SSFHTTPDUTSetupStatic();
+    _utSt.isAuthOk = false;
+    SSF_ASSERT(_SSFHTTPDUTStaticReq("GET /priv.html HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\n"
+                                    "\r\na") == 401u);
+    SSF_ASSERT(_utSt.uc->isOpen == false);
+    SSFHTTPDDeInit();
+
+    /* Routes, then files, then the fallback, which also gets other methods at a file's path */
+    for (j = 0; j < 4u; j++)
+    {
+        static const char *const reqs[] =
+        {
+            SSF_HTTPD_UT_GET("/", ""), SSF_HTTPD_UT_GET("/nope", ""),
+            "POST / HTTP/1.1\r\nHost: h\r\n\r\n", SSF_HTTPD_UT_GET("/x", "")
+        };
+        static const uint16_t status[] = { 200u, 299u, 299u, 200u };
+
+        _SSFHTTPDUTSetupStatic();
+        _utOpts.fallbackFnOpt = _SSFHTTPDUTStaticFallback;
+        SSF_ASSERT(_SSFHTTPDUTStaticReq(reqs[j]) == status[j]);
+        SSF_ASSERT(_utSt.fallbackCalls == ((status[j] == 299u) ? 1u : 0));
+        SSF_ASSERT(_utDone.calls == ((j == 3u) ? 1u : 0));
+        SSFHTTPDDeInit();
+    }
+
+    /* A path longer than any file's is not looked up, even if dot segments would shorten */
+    /* it: "/" then "./"s, one byte over the longest, then the longest                     */
+    for (j = 0; j < 2u; j++)
+    {
+        size_t len = SSF_HTTPD_STATIC_PATH_MAX_LEN + 1u - j;
+        size_t k;
+
+        memset(longPath, 0, sizeof(longPath));
+        memcpy(longPath, "GET /", 5u);
+        for (k = 1u; k < len; k++) longPath[4u + k] = ((k & 1u) == 1u) ? '.' : '/';
+        (void)snprintf(&longPath[4u + len], sizeof(longPath) - 4u - len,
+                       " HTTP/1.1\r\nHost: h\r\n\r\n");
+        _SSFHTTPDUTSetupStatic();
+        SSF_ASSERT(_SSFHTTPDUTStaticReq(longPath) == ((j == 0) ? 404u : 200u));
+        if (j == 1u) _SSFHTTPDUTStaticIs(&_utStatic[0], false, false);
+        SSFHTTPDDeInit();
+    }
+
+    /* The largest head fits: every field at its longest, and CORS fields if built; the check */
+    /* parses its 13 fields                                                                   */
+    if (SSF_HTTP_CONFIG_MAX_FIELDS >= 13u)
+    {
+        static char server[SSF_HTTPD_SERVER_NAME_MAX_LEN + 1u];
+        static char reqBig[256];
+#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
+        static char origin[SSF_HTTPD_ORIGIN_MAX_LEN + 1u];
+        static char expose[SSF_HTTPD_CORS_LIST_MAX_LEN + 1u];
+        static SSFCStrIn_t origins[1];
+        static SSFHTTPDCORS_t cors;
+#endif
+
+        memset(server, 's', sizeof(server) - 1u);
+        memset(longValue, 'v', SSF_HTTPD_STATIC_VALUE_MAX_LEN);
+        longValue[0] = '"';
+        longValue[SSF_HTTPD_STATIC_VALUE_MAX_LEN - 1u] = '"';
+        longValue[SSF_HTTPD_STATIC_VALUE_MAX_LEN] = 0;
+        memset(bad, 0, sizeof(bad));
+        for (j = 0; j < 2u; j++)
+        {
+            bad[j].path = "/";
+            bad[j].contentType = longValue;
+            bad[j].data = _utStaticBig;
+            bad[j].dataLen = sizeof(_utStaticBig);
+            bad[j].isGzip = (j == 1u);
+            bad[j].etagOpt = longValue;
+            bad[j].cacheControlOpt = longValue;
+        }
+        _SSFHTTPDUTSetupStatic();
+        _utOpts.staticOpt = bad;
+        _utOpts.staticCount = 2u;
+        _utOpts.serverNameOpt = server;
+        _utOpts.unixNowFnOpt = _SSFHTTPDUTNow;
+        _utNowOk = true;
+        _utNow = SSF_TICKS_PER_SEC * 2000000000ull;
+#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
+        memset(origin, 'o', sizeof(origin) - 1u);
+        memcpy(origin, "http://", 7u);
+        memset(expose, 'e', sizeof(expose) - 1u);
+        origins[0] = origin;
+        memset(&cors, 0, sizeof(cors));
+        cors.allowedOrigins = origins;
+        cors.allowedOriginCount = 1u;
+        cors.allowCredentials = true;
+        cors.exposeHeadersOpt = expose;
+        _utOpts.corsOpt = &cors;
+        (void)snprintf(reqBig, sizeof(reqBig), "GET / HTTP/1.0\r\nOrigin: %s\r\n"
+                       "Connection: keep-alive\r\n\r\n", origin);
+#else
+        (void)snprintf(reqBig, sizeof(reqBig), "GET / HTTP/1.0\r\n"
+                       "Connection: keep-alive\r\n\r\n");
+#endif
+        SSF_ASSERT(_SSFHTTPDUTStaticReq(reqBig) == 200u);
+        SSF_ASSERT(_SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "content-encoding", "gzip"));
+        SSF_ASSERT(_SSFHTTPDUTStaticHasField("date"));
+#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
+        SSF_ASSERT(_SSFHTTPDUTStaticHasField("access-control-expose-headers"));
+#endif
+        SSFHTTPDDeInit();
+    }
+
+    /* The contract: each file, a path's pair, and the auth they need */
+    memset(longValue, 'v', sizeof(longValue) - 1u);
+    longValue[sizeof(longValue) - 1u] = 0;
+    memset(longPath, 'p', SSF_HTTPD_STATIC_PATH_MAX_LEN + 1u);
+    longPath[0] = '/';
+    longPath[SSF_HTTPD_STATIC_PATH_MAX_LEN + 1u] = 0;
+    memset(etag65, 'v', sizeof(etag65) - 1u);
+    etag65[0] = '"';
+    etag65[sizeof(etag65) - 2u] = '"';
+    for (i = 0; i < 33u; i++)
+    {
+        _SSFHTTPDUTSetupStatic();
+        bad[0] = _utStatic[0];
+        bad[1] = _utStatic[2];
+        _utOpts.staticOpt = bad;
+        _utOpts.staticCount = 1u;
+        switch (i)
+        {
+        case 0: bad[0].path = NULL; break;
+        case 1: bad[0].path = ""; break;
+        case 2: bad[0].path = "a"; break;
+        case 3: bad[0].path = "/a?b"; break;
+        case 4: bad[0].path = "/a#b"; break;
+        case 5: bad[0].path = "/a b"; break;
+        case 6: bad[0].path = "/a/../b"; break;
+        case 7: bad[0].path = "/./a"; break;
+        case 8: bad[0].path = "/a/."; break;
+        case 9: bad[0].path = longPath; break;
+        case 10: bad[0].contentType = NULL; break;
+        case 11: bad[0].contentType = ""; break;
+        case 12: bad[0].contentType = longValue; break;
+        case 13: bad[0].contentType = "text/html\r\nX: y"; break;
+        case 14: bad[0].data = NULL; break;
+        case 15: bad[0].etagOpt = "h1"; break;
+        case 16: bad[0].etagOpt = "\"h1"; break;
+        case 17: bad[0].etagOpt = "W/h1"; break;
+        case 18: bad[0].etagOpt = "\"a\"b\""; break;
+        case 19: bad[0].etagOpt = "\"a b\""; break;
+        case 20: bad[0].etagOpt = longValue; break;
+        case 21: bad[0].etagOpt = "w/\"a\""; break;
+        case 22: bad[0].etagOpt = "\""; break;
+        case 23: bad[0].cacheControlOpt = ""; break;
+        case 24: bad[0].cacheControlOpt = longValue; break;
+        case 25: _utOpts.staticCount = 2u; bad[1].path = "/"; bad[1].isGzip = false; break;
+        case 26: _utOpts.staticCount = 2u; bad[1].path = "/"; bad[1].isGzip = true;
+                 bad[1].isAuth = true; break;
+        case 27: bad[0].isAuth = true; _utOpts.staticAuthFnOpt = NULL; break;
+        case 28: bad[0].isAuth = true; _utOpts.authChallengeOpt = NULL; break;
+        case 29: _utOpts.staticOpt = NULL; break;
+        case 30: bad[0].etagOpt = "\"a\x7f\""; break;
+        case 31: bad[0].etagOpt = "h1\""; break;
+        case 32: bad[0].etagOpt = etag65; break;
+        default: SSF_ERROR();
+        }
+        SSFHTTPDInit();
+        _SSFHTTPDUTStartAsserts();
+        SSFHTTPDDeInit();
+    }
+    /* The longest values, an empty tag and a weak one are taken; a pair may share a path */
+    for (i = 0; i < 4u; i++)
+    {
+        _SSFHTTPDUTSetupStatic();
+        bad[0] = _utStatic[0];
+        bad[1] = _utStatic[2];
+        bad[1].path = "/";
+        bad[1].isGzip = true;
+        _utOpts.staticOpt = bad;
+        _utOpts.staticCount = 2u;
+        memset(longPath, 'p', sizeof(longPath));
+        longPath[0] = '/';
+        longPath[SSF_HTTPD_STATIC_PATH_MAX_LEN] = 0;
+        longValue[SSF_HTTPD_STATIC_VALUE_MAX_LEN] = 0;
+        if (i == 0) { bad[0].path = longPath; bad[1].path = longPath; }
+        if (i == 1u) { bad[0].contentType = longValue; bad[0].cacheControlOpt = longValue; }
+        if (i == 2u) bad[0].etagOpt = "\"\"";
+        if (i == 3u) bad[0].etagOpt = "W/\"!#~\"";
+        _SSFHTTPDUTOpen("", 0);
+        SSFHTTPDDeInit();
+        longValue[SSF_HTTPD_STATIC_VALUE_MAX_LEN] = 'v';
+    }
+}
+#endif /* SSF_HTTPD_CONFIG_ENABLE_STATIC */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfhttpd unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
@@ -5573,6 +6124,9 @@ void SSFHTTPDUnitTest(void)
         _SSFHTTPDUTHosts();
 #if SSF_HTTPD_CONFIG_ENABLE_SSE == 1
         _SSFHTTPDUTSse();
+#endif
+#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
+        _SSFHTTPDUTStatic();
 #endif
 #if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
         /* CORS heads have up to 12 fields */

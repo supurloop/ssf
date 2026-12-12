@@ -13,11 +13,12 @@ answer whole with [`SSFHTTPDRespond`](#ssfhttpdrespond) or in pieces with
 [`SSFHTTPDRespondStream`](#ssfhttpdrespondstream), keeping connections alive, and reading
 request bodies whole ([`BUFFERED`](#bodies)) or as they arrive ([`STREAMED`](#streamed)), with
 `Expect: 100-continue`, [checking credentials](#auth) per route, a [CORS](#cors) policy,
-[allowed host names](#hosts), and [Server-Sent Events](#sse). Static content comes next.
+[allowed host names](#hosts), [Server-Sent Events](#sse), and [static files](#static) from a
+table.
 
 <!-- doccheck: include ssfhttpd.h ssfnetsock.h ssfcrypt.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Server-Sent Events](#sse) | [Authentication](#auth) | [CORS](#cors) | [Allowed Hosts](#hosts) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Design](#design) | [Routing](#routing) | [Request Bodies](#bodies) | [Streamed Bodies](#streamed) | [Streamed Responses](#streamresp) | [Server-Sent Events](#sse) | [Authentication](#auth) | [CORS](#cors) | [Allowed Hosts](#hosts) | [Static Content](#static) | [Errors and Timeouts](#errors) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -113,18 +114,19 @@ A checked request is answered by the first rule that applies:
 | 3 | Target not origin-form (`/...`) nor absolute-form (`http://` or `https://`, case ignored, with a host) | 400 |
 | 4 | A route whose pattern matches the path and whose method is the request's, or `NULL` (any) | That route's handler, after its [`authFnOpt`](#auth) accepts |
 | 5 | `HEAD`, and a `GET` route whose pattern matches | That route's handler, after its [`authFnOpt`](#auth) accepts |
-| 6 | A method that is neither standard (`GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`) nor any route's | 501 |
-| 7 | `fallbackFnOpt` is set | The fallback handler |
-| 8 | No pattern matches the path | 404 |
-| 9 | `OPTIONS` | 204 with `Allow` |
-| 10 | Any other method | 405 with `Allow` |
+| 6 | `GET` or `HEAD`, and a [static file](#static) at the path | The file |
+| 7 | A method that is neither standard (`GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`) nor any route's | 501 |
+| 8 | `fallbackFnOpt` is set | The fallback handler |
+| 9 | No pattern matches the path, and no static file is there | 404 |
+| 10 | `OPTIONS` | 204 with `Allow` |
+| 11 | Any other method | 405 with `Allow` |
 
 - Routes are tried in table order; the first that matches wins.
 - Patterns match the path only, never the query. Method names are case-sensitive.
 - An absolute-form target is routed by its path (`/` if empty). Its host is not checked
   against `Host`.
-- `Allow` lists, in table order, the method of every route whose pattern matches, then `HEAD`
-  if a `GET` route matched, then `OPTIONS`, each once. [`Start`](#ssfhttpdstart) checks that the
+- `Allow` lists, in table order, the method of every route whose pattern matches, then `GET` if
+  a static file is at the path, then `HEAD` if either gave `GET`, then `OPTIONS`, each once. [`Start`](#ssfhttpdstart) checks that the
   list of every route's method fits in `SSF_HTTPD_ALLOW_MAX_LEN` (128) characters.
 - `TRACE` is not standard here, so it gets 501 unless a route names it.
 - A handler must start a response before it returns (D04); one that does not is answered
@@ -453,6 +455,56 @@ static const SSFCStrIn_t hosts[] = { "thermostat.local", "thermostat" };
 /* opts.allowedHostsOpt = hosts; opts.allowedHostCount = 2u; */
 ```
 
+<a id="static"></a>
+
+## [↑](#ssfhttpd--http11-server) Static Content
+
+A browser app's files (HTML, scripts, styles, icons) can be served from a table of
+`SSFHTTPDStatic_t` in flash, `opts.staticOpt` (D13). A request that no route takes, with `GET`
+or `HEAD`, whose path after removing dot segments ([RFC 3986] 5.2.4) equals an entry's `path`
+byte for byte, is answered by the server with that entry; the query is ignored. Paths are not
+percent-decoded, case-folded or mapped to `index.html`: `/` is its own entry. Nothing outside
+the table can be reached.
+
+- **gzip:** a path may have a plain file and a gzip-coded one (`isGzip`). The gzip file is sent
+  with `Content-Encoding: gzip` if `Accept-Encoding` takes gzip ([RFC 9110] 12.5.3: no field,
+  `gzip` or `x-gzip`, or `*`, with a weight not 0), else the plain one. A path with only a gzip
+  file gets 406 Not Acceptable from a client that refuses gzip. A path with a gzip file sends
+  `Vary: Accept-Encoding`, so a cache keeps the two apart.
+- **Validation:** a file with `etagOpt` sends `ETag`; a request whose `If-None-Match` names it
+  (weak comparison, or `*`) gets 304 Not Modified with `ETag`, `Cache-Control` and `Vary` only
+  ([RFC 9110] 13.1.2, 15.4.5). Give each coding of a path its own tag.
+- **Caching:** `cacheControlOpt` is sent as `Cache-Control`, such as `no-cache` for pages
+  (revalidate with the tag) and `max-age=31536000, immutable` for files whose names change
+  with their content.
+- **Credentials:** a file with `isAuth` is served only if `opts.staticAuthFnOpt` accepts the
+  request, as a route's [`authFnOpt`](#auth); else 401. A path's files share the flag.
+- **Other answers:** a request with a body gets 413 and the connection closes. Other methods
+  get 405 or `OPTIONS` 204 with `Allow: GET, HEAD, OPTIONS` (plus any route's methods), unless
+  the fallback takes them. A [CORS](#cors) preflight is answered for routes' paths only.
+- Responses carry `Content-Type`, `Content-Length` and, as every server answer, `Date` and
+  `Server` if set. The body is sent from the table as the send buffer empties, so a file may be
+  any size. No handler runs, no request id is made and `doneFnOpt` is not called.
+
+A route at a file's path takes precedence for its method. Table entries need a `path` of
+1..`SSF_HTTPD_STATIC_PATH_MAX_LEN` (128) visible characters starting with `/`, without `?`,
+`#` or dot segments; `contentType`, `etagOpt` and `cacheControlOpt` are field values of
+1..`SSF_HTTPD_STATIC_VALUE_MAX_LEN` (64) characters, and `etagOpt` an entity tag such as
+`"v3"` or `W/"v3"`.
+
+```c
+static const uint8_t indexHtml[] = "<!doctype html><script src=app.js></script>";
+static const uint8_t appJsGz[] = { 0x1fu, 0x8bu /* ... */ };
+static const SSFHTTPDStatic_t files[] =
+{
+    { "/", "text/html; charset=utf-8", indexHtml, sizeof(indexHtml) - 1u, false, "\"i7\"",
+      "no-cache", false },
+    { "/app.js", "text/javascript", appJsGz, sizeof(appJsGz), true, "\"a7gz\"",
+      "no-cache", false }
+};
+/* opts.staticOpt = files; opts.staticCount = 2u; */
+```
+
 <a id="errors"></a>
 
 ## [↑](#ssfhttpd--http11-server) Errors and Timeouts
@@ -504,6 +556,7 @@ Options are in [`ssfhttpd_opt.h`](../../_opt/ssfhttpd_opt.h).
 | `SSF_HTTPD_CONFIG_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Most ticks between [`Task`](#ssfhttpdtask) calls while running, at least 1 |
 | `SSF_HTTPD_CONFIG_ENABLE_CORS` | `1` | 1 to support `corsOpt` ([CORS](#cors)); needs `TX_BUF_SIZE` of at least 1024. 0 leaves the code out and requires `corsOpt` `NULL`. |
 | `SSF_HTTPD_CONFIG_ENABLE_SSE` | `1` | 1 for [Server-Sent Events](#sse). 0 leaves the code and the `SSE` functions out and requires `sseKeepAlive` 0. |
+| `SSF_HTTPD_CONFIG_ENABLE_STATIC` | `1` | 1 for [static content](#static). 0 leaves the code out and requires `staticOpt`, `staticCount` and `staticAuthFnOpt` `NULL` or 0. |
 
 <a id="resources"></a>
 
@@ -562,6 +615,9 @@ and the chunked decoder: 23.0 KB with the defaults on x86-64.
 | `SSF_HTTPD_ORIGIN_MAX_LEN` | Constant | `64` — longest allowed origin |
 | `SSF_HTTPD_CORS_LIST_MAX_LEN` | Constant | `128` — longest `allowHeadersOpt`, `exposeHeadersOpt` |
 | `SSF_HTTPD_HOST_MAX_LEN` | Constant | `253` — longest `allowedHostsOpt` name |
+| `SSF_HTTPD_STATIC_PATH_MAX_LEN` | Constant | `128` — longest static file `path` |
+| `SSF_HTTPD_STATIC_VALUE_MAX_LEN` | Constant | `64` — longest static `contentType`, `etagOpt`, `cacheControlOpt` |
+| `SSFHTTPDStatic_t` | Struct | One [static file](#static); see [`Start`](#ssfhttpdstart) |
 | `SSFHTTPDCORS_t` | Struct | [CORS](#cors) policy; see [`Start`](#ssfhttpdstart) |
 | `SSF_HTTPD_LEN_UNKNOWN` | Constant | `UINT64_MAX` — [`RespondStream`](#ssfhttpdrespondstream) `bodyLen` not known |
 | `SSFHTTPDOpts_t` | Struct | Server options; see [`Start`](#ssfhttpdstart) |
@@ -630,9 +686,11 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `backlog` | Pending connections each listener holds; 0 for the stack's default |
 | `children[]` | `SSF_HTTPD_CONFIG_MAX_CONNS + 1` idle transports, non-`NULL`, distinct, of the listeners' kind (a TCP `SSFNetSock_t` for an `SSFNetSockListener_t`). The extra one is the spare used for [eviction](#design). |
 | `routesOpt`, `routeCount` | The routes; `routesOpt` may be `NULL` only if `routeCount` is 0 |
+| `staticOpt`, `staticCount` | The [static files](#static), tried after the routes; `staticOpt` may be `NULL` only if `staticCount` is 0. A path has at most one plain and one gzip file. Must be `NULL` and 0 if `SSF_HTTPD_CONFIG_ENABLE_STATIC` is 0. |
+| `staticAuthFnOpt`, `staticAuthCtxOpt` | [Credential check](#auth) for `isAuth` files; required if any file has `isAuth`, else may be `NULL` |
 | `fallbackFnOpt`, `fallbackCtxOpt` | Handler for requests no route matches; `NULL` to answer 404 or 405 |
 | `unixNowFnOpt` | Gives the Unix time in ticks, `false` if the clock is not set; `NULL` for no `Date` field. [`SSFRTCGetUnixNow`](../_time/ssfrtc.md) fits. |
-| `authChallengeOpt` | `WWW-Authenticate` value of a [401](#auth), such as `Basic realm="device", charset="UTF-8"`: 1..`SSF_HTTPD_CHALLENGE_MAX_LEN` (128) characters `' '`..`'~'` and tabs, no space or tab at either end. Required if any route has `authFnOpt`; else `NULL`. |
+| `authChallengeOpt` | `WWW-Authenticate` value of a [401](#auth), such as `Basic realm="device", charset="UTF-8"`: 1..`SSF_HTTPD_CHALLENGE_MAX_LEN` (128) characters `' '`..`'~'` and tabs, no space or tab at either end. Required if any route has `authFnOpt` or any static file `isAuth`; else may be `NULL`. |
 | `corsOpt` | [CORS](#cors) policy; `NULL` for none (same-origin pages only). Must be `NULL` if `SSF_HTTPD_CONFIG_ENABLE_CORS` is 0. |
 | `allowedHostsOpt`, `allowedHostCount` | [Allowed host](#hosts) names, 1..255; any other names get 421. `NULL` and 0 take any host. |
 | `serverNameOpt` | `Server` field value: 1..`SSF_HTTPD_SERVER_NAME_MAX_LEN` (64) characters `' '`..`'~'`, not starting or ending with a space; `NULL` for none |
@@ -651,6 +709,16 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `allowHeadersOpt` | Preflight `Access-Control-Allow-Headers`, such as `"Content-Type, Authorization"`: 1..`SSF_HTTPD_CORS_LIST_MAX_LEN` (128) characters of a field value; `NULL` for none |
 | `exposeHeadersOpt` | `Access-Control-Expose-Headers`: response fields a page may read beyond the safelisted ones; limits as above; `NULL` for none |
 | `maxAgeSec` | Preflight `Access-Control-Max-Age`, seconds a browser may reuse it; 0 for none (browsers then use 5 s) |
+
+| `SSFHTTPDStatic_t` field | Description |
+|-------|-------------|
+| `path` | Exact path, such as `/` or `/app.js`: 1..128 characters `'!'`..`'~'` starting with `/`, without `?`, `#` or dot segments |
+| `contentType` | `Content-Type`, such as `text/html; charset=utf-8`: 1..64 characters of a field value |
+| `data`, `dataLen` | The bytes sent, gzip-coded if `isGzip`; `data` may be `NULL` only if `dataLen` is 0 |
+| `isGzip` | Sent with `Content-Encoding: gzip`, only to clients that take gzip |
+| `etagOpt` | `ETag`, an entity tag such as `"v3"` or `W/"v3"` of 2..64 characters, for 304 answers; `NULL` for none |
+| `cacheControlOpt` | `Cache-Control`, 1..64 characters of a field value; `NULL` for none |
+| `isAuth` | Served only if `staticAuthFnOpt` accepts the request; the same for a path's files |
 
 | `SSFHTTPDRoute_t` field | Description |
 |-------|-------------|

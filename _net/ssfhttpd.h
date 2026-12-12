@@ -57,6 +57,8 @@ extern "C" {
 #define SSF_HTTPD_ORIGIN_MAX_LEN (64u)       /* Longest SSFHTTPDCORS_t allowed origin */
 #define SSF_HTTPD_CORS_LIST_MAX_LEN (128u)   /* Longest allowHeadersOpt, exposeHeadersOpt */
 #define SSF_HTTPD_HOST_MAX_LEN (253u)        /* Longest allowedHostsOpt name */
+#define SSF_HTTPD_STATIC_PATH_MAX_LEN (128u) /* Longest SSFHTTPDStatic_t path */
+#define SSF_HTTPD_STATIC_VALUE_MAX_LEN (64u) /* Longest contentType, etagOpt, cacheControlOpt */
 
 typedef struct SSFHTTPDReq SSFHTTPDReq_t;
 
@@ -133,6 +135,19 @@ typedef struct
     uint32_t maxAgeSec;                  /* Preflight Max-Age; 0 => none */
 } SSFHTTPDCORS_t;
 
+/* One static file, served to GET and HEAD; app owned, must outlive SSFHTTPDStop() */
+typedef struct
+{
+    SSFCStrIn_t path;                    /* Exact path as sent, e.g. "/" or "/app.js" */
+    SSFCStrIn_t contentType;             /* e.g. "text/html; charset=utf-8" */
+    const uint8_t *data;                 /* The bytes served, gzip-coded if isGzip */
+    size_t dataLen;
+    bool isGzip;                         /* Served only to clients taking gzip */
+    SSFCStrIn_t etagOpt;                 /* Entity tag, e.g. "\"v12\""; NULL => none, no 304 */
+    SSFCStrIn_t cacheControlOpt;         /* e.g. "max-age=3600"; NULL => none */
+    bool isAuth;                         /* opts staticAuthFnOpt must accept the request */
+} SSFHTTPDStatic_t;
+
 /* Server options; copied by SSFHTTPDStart(), but what they point to is app owned */
 typedef struct
 {
@@ -143,6 +158,10 @@ typedef struct
     SSFNetTransport_t *children[SSF_HTTPD_CONFIG_MAX_CONNS + 1u];  /* Idle; one is the spare */
     const SSFHTTPDRoute_t *routesOpt;    /* First match wins */
     uint16_t routeCount;
+    const SSFHTTPDStatic_t *staticOpt;   /* Files, after the routes; needs ..._ENABLE_STATIC */
+    uint16_t staticCount;
+    SSFHTTPDAuthFn_t staticAuthFnOpt;    /* Checks isAuth files' requests; NULL if none */
+    void *staticAuthCtxOpt;              /* Passed to staticAuthFnOpt */
     SSFHTTPDHandlerFn_t fallbackFnOpt;   /* Unrouted requests; NULL => 404 or 405 */
     void *fallbackCtxOpt;
     SSFCStrIn_t serverNameOpt;           /* Server field; 1..64 of ' '..'~', no edge spaces */

@@ -119,6 +119,7 @@ struct SSFHTTPDConn
     void *bodyOutCtx;
     uint64_t outLeft;                /* Streamed body bytes still due, or SSF_HTTPD_LEN_UNKNOWN */
     bool isOutChunked;               /* The streamed body is sent chunked */
+    const uint8_t *outData;          /* Static file: the next bytes of the body to send */
     bool isSse;                      /* The response is an SSE stream for SSFHTTPDSSESend */
     bool isSseEnd;                   /* SSE: SSFHTTPDSSEEnd was called; done once tx is sent */
     bool isSseWant;                  /* SSE: a send found no room, so sseReadyFn is due */
@@ -226,10 +227,12 @@ static bool _SSFHTTPDAllowAdd(SSFCStrOut_t allowStrOut, size_t allowStrSize, SSF
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Builds the Allow list of routes matching pathStrOpt (NULL => all); false if it does not fit.  */
+/* Builds the Allow list of routes matching pathStrOpt (NULL => all), with GET if a static file */
+/* is at staticPathOpt (NULL => none; any if pathStrOpt is NULL); false if it does not fit.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDBuildAllow(const SSFHTTPDOpts_t *opts, SSFCStrIn_t pathStrOpt,
-                                SSFCStrOut_t allowStrOut, size_t allowStrSize)
+                                SSFCStrIn_t staticPathOpt, SSFCStrOut_t allowStrOut,
+                                size_t allowStrSize)
 {
     uint32_t i;
     uint32_t n;
@@ -240,6 +243,21 @@ static bool _SSFHTTPDBuildAllow(const SSFHTTPDOpts_t *opts, SSFCStrIn_t pathStrO
     SSF_REQUIRE(allowStrSize > 0);
 
     allowStrOut[0] = 0;
+#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
+    /* A static file is served to GET and HEAD */
+    for (i = 0; i < opts->staticCount; i++)
+    {
+        if ((pathStrOpt == NULL) ||
+            ((staticPathOpt != NULL) && (strcmp(opts->staticOpt[i].path, staticPathOpt) == 0)))
+        {
+            isGet = true;
+            if (_SSFHTTPDAllowAdd(allowStrOut, allowStrSize, "GET") == false) return false;
+            break;
+        }
+    }
+#else
+    (void)staticPathOpt;
+#endif
     for (i = 0; i < opts->routeCount; i++)
     {
         const SSFHTTPDRoute_t *r = &opts->routesOpt[i];
@@ -285,6 +303,71 @@ static bool _SSFHTTPDIsHostChar(char c)
             ((c >= '0') && (c <= '9')) || (c == '-') || (c == '.') || (c == '_'));
 }
 
+#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if str is NULL or a field value of 1..SSF_HTTPD_STATIC_VALUE_MAX_LEN characters. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsStaticValue(SSFCStrIn_t strOpt)
+{
+    size_t len;
+
+    if (strOpt == NULL) return true;
+    len = strlen(strOpt);
+    return (len >= 1u) && (len <= SSF_HTTPD_STATIC_VALUE_MAX_LEN) && _SSFHTTPDIsFieldValue(strOpt);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if str is an entity-tag: [W/] DQUOTE *etagc DQUOTE (RFC 9110 8.8.3).             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsETag(SSFCStrIn_t str)
+{
+    size_t len;
+    size_t i;
+
+    SSF_REQUIRE(str != NULL);
+
+    if ((str[0] == 'W') && (str[1] == '/')) str += 2;
+    len = strlen(str);
+    if ((len < 2u) || (str[0] != '"') || (str[len - 1u] != '"')) return false;
+    /* etagc is '!' or '#'..'~' (no more than a field value allows); obs-text is not taken */
+    for (i = 1u; i < (len - 1u); i++)
+    {
+        if ((str[i] < '!') || (str[i] == '"')) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that static file e meets its contract.                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDCheckStatic(const SSFHTTPDStatic_t *e)
+{
+    char path[SSF_HTTPD_STATIC_PATH_MAX_LEN + 1u];
+    size_t len;
+    size_t i;
+
+    SSF_REQUIRE(e != NULL);
+    SSF_REQUIRE(e->path != NULL);
+    len = strlen(e->path);
+    SSF_REQUIRE(len <= SSF_HTTPD_STATIC_PATH_MAX_LEN);
+    SSF_REQUIRE(e->path[0] == '/');
+    /* Visible characters, no query or fragment, and no dot segments to remove */
+    for (i = 0; i < len; i++)
+    {
+        SSF_REQUIRE((e->path[i] > ' ') && (e->path[i] <= '~'));
+        SSF_REQUIRE((e->path[i] != '?') && (e->path[i] != '#'));
+    }
+    /* Removing a dot segment always shortens a path */
+    memcpy(path, e->path, len + 1u);
+    SSF_REQUIRE(SSFURIRemoveDotSegments(path, sizeof(path)) == len);
+    SSF_REQUIRE((e->contentType != NULL) && _SSFHTTPDIsStaticValue(e->contentType));
+    SSF_REQUIRE((e->data != NULL) || (e->dataLen == 0));
+    SSF_REQUIRE(_SSFHTTPDIsStaticValue(e->etagOpt));
+    SSF_REQUIRE((e->etagOpt == NULL) || _SSFHTTPDIsETag(e->etagOpt));
+    SSF_REQUIRE(_SSFHTTPDIsStaticValue(e->cacheControlOpt));
+}
+#endif /* SSF_HTTPD_CONFIG_ENABLE_STATIC */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Asserts that opts meets its contract.                                                         */
 /* --------------------------------------------------------------------------------------------- */
@@ -308,10 +391,32 @@ static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
     }
     SSF_REQUIRE((opts->routesOpt != NULL) || (opts->routeCount == 0));
     for (i = 0; i < opts->routeCount; i++) _SSFHTTPDCheckRoute(&opts->routesOpt[i]);
+#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
+    SSF_REQUIRE((opts->staticOpt != NULL) || (opts->staticCount == 0));
+    for (i = 0; i < opts->staticCount; i++)
+    {
+        const SSFHTTPDStatic_t *e = &opts->staticOpt[i];
+
+        _SSFHTTPDCheckStatic(e);
+        SSF_REQUIRE((e->isAuth == false) ||
+                    ((opts->staticAuthFnOpt != NULL) && (opts->authChallengeOpt != NULL)));
+        /* A path has at most a plain and a gzip file, and one auth rule */
+        for (j = 0; j < i; j++)
+        {
+            const SSFHTTPDStatic_t *f = &opts->staticOpt[j];
+
+            if (strcmp(f->path, e->path) != 0) continue;
+            SSF_REQUIRE((f->isGzip != e->isGzip) && (f->isAuth == e->isAuth));
+        }
+    }
+#else
+    SSF_REQUIRE((opts->staticOpt == NULL) && (opts->staticCount == 0) &&
+                (opts->staticAuthFnOpt == NULL));
+#endif
     {
         char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
 
-        SSF_REQUIRE(_SSFHTTPDBuildAllow(opts, NULL, allow, sizeof(allow)));
+        SSF_REQUIRE(_SSFHTTPDBuildAllow(opts, NULL, NULL, allow, sizeof(allow)));
     }
     for (i = 0; i < opts->routeCount; i++)
     { SSF_REQUIRE((opts->routesOpt[i].authFnOpt == NULL) || (opts->authChallengeOpt != NULL)); }
@@ -689,7 +794,7 @@ static bool _SSFHTTPDPreflight(SSFHTTPDConn_t *conn, SSFCStrIn_t method, bool is
     if (isPath == false) return false;
 
     /* Yes, the path's methods; a route for any method takes the one asked for, if a token */
-    SSF_ASSERT(_SSFHTTPDBuildAllow(&_ssfhttpd.opts, conn->path, allow, sizeof(allow)));
+    SSF_ASSERT(_SSFHTTPDBuildAllow(&_ssfhttpd.opts, conn->path, NULL, allow, sizeof(allow)));
     if (isAny && (vLen < sizeof(want)))
     {
         memcpy(want, v, vLen);
@@ -1216,14 +1321,14 @@ static void _SSFHTTPDBeginBody(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handler
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Runs route r's authFnOpt for conn's request; returns its verdict.                             */
+/* Runs authFn with ctx for conn's request; returns its verdict.                                 */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPDCallAuth(SSFHTTPDConn_t *conn, const SSFHTTPDRoute_t *r)
+static bool _SSFHTTPDCallAuth(SSFHTTPDConn_t *conn, SSFHTTPDAuthFn_t authFn, void *ctx)
 {
     bool isOk;
 
     SSF_REQUIRE(conn != NULL);
-    SSF_REQUIRE((r != NULL) && (r->authFnOpt != NULL));
+    SSF_REQUIRE(authFn != NULL);
 
     /* The accessors work, but the request has no id and may not be answered yet; what */
     /* follows sets the state                                                           */
@@ -1231,7 +1336,7 @@ static bool _SSFHTTPDCallAuth(SSFHTTPDConn_t *conn, const SSFHTTPDRoute_t *r)
     conn->isInHandler = true;
     conn->isInAuth = true;
     _ssfhttpd.callbackDepth++;
-    isOk = r->authFnOpt(r->ctxOpt, &conn->req);
+    isOk = authFn(ctx, &conn->req);
     _ssfhttpd.callbackDepth--;
     conn->isInAuth = false;
     conn->isInHandler = false;
@@ -1282,6 +1387,255 @@ static bool _SSFHTTPDIsOnly100Continue(const SSFHTTPDConn_t *conn)
 /* --------------------------------------------------------------------------------------------- */
 /* Routes conn's checked request: a route, the fallback, or an automatic answer.                 */
 /* --------------------------------------------------------------------------------------------- */
+#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the len-byte weight value at w is 0: "0" or "0." and up to three zeros.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsQZero(const uint8_t *w, size_t len)
+{
+    size_t i;
+
+    SSF_REQUIRE(w != NULL);
+
+    /* qvalue = ( "0" [ "." 0*3DIGIT ] ) / ( "1" [ "." 0*3("0") ] ) (RFC 9110 12.4.2) */
+    if ((len == 0) || (w[0] != '0')) return false;
+    if (len == 1u) return true;
+    if ((w[1] != '.') || (len > 5u)) return false;
+    for (i = 2u; i < len; i++) { if (w[i] != '0') return false; }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if conn's request takes a gzip content coding (RFC 9110 12.5.3).                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDAcceptsGzip(const SSFHTTPDConn_t *conn)
+{
+    uint16_t index = 0;
+    const uint8_t *v;
+    size_t vLen;
+    int8_t gzip = -1;                /* -1 not named, 0 refused (q=0), 1 taken */
+    int8_t any = -1;                 /* The same for "*" */
+    bool isField = false;
+
+    SSF_REQUIRE(conn != NULL);
+
+    while (SSFHTTPHdrReqFindField(conn->rx, &conn->head, "accept-encoding", &index, &v, &vLen))
+    {
+        size_t i = 0;
+
+        isField = true;
+        /* Each member: coding *( OWS ";" OWS name "=" value ); empty ones are ignored */
+        while (i < vLen)
+        {
+            size_t start;
+            size_t len;
+            bool isZero = false;
+
+            while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t') || (v[i] == ','))) i++;
+            start = i;
+            while ((i < vLen) && (v[i] != ',') && (v[i] != ';') && (v[i] != ' ') &&
+                   (v[i] != '\t')) i++;
+            len = i - start;
+            /* Its parameters, of which only the weight matters */
+            while ((i < vLen) && (v[i] != ','))
+            {
+                size_t w;
+
+                if (v[i] != ';') { i++; continue; }
+                i++;
+                while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t'))) i++;
+                if (((i + 1u) >= vLen) || ((v[i] | 0x20u) != 'q') || (v[i + 1u] != '=')) continue;
+                i += 2u;
+                w = i;
+                while ((i < vLen) && (v[i] != ',') && (v[i] != ';') && (v[i] != ' ') &&
+                       (v[i] != '\t')) i++;
+                isZero = _SSFHTTPDIsQZero(&v[w], i - w);
+            }
+            /* x-gzip is gzip (RFC 9110 8.4.1.3) */
+            if (((len == 4u) && SSFMatchStrNI((const char *)&v[start], "gzip", 4u)) ||
+                ((len == 6u) && SSFMatchStrNI((const char *)&v[start], "x-gzip", 6u)))
+            { gzip = isZero ? 0 : 1; }
+            else if ((len == 1u) && (v[start] == '*')) any = isZero ? 0 : 1;
+        }
+    }
+    /* No field takes any coding; else gzip if named, or "*" if it is not */
+    if (isField == false) return true;
+    if (gzip >= 0) return gzip == 1;
+    return any == 1;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if conn's If-None-Match names etag, by weak comparison, or is "*" (RFC 9110      */
+/* 13.1.2): the client's copy is current.                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsNoneMatchHit(const SSFHTTPDConn_t *conn, SSFCStrIn_t etag)
+{
+    uint16_t index = 0;
+    const uint8_t *v;
+    size_t vLen;
+    size_t tagLen;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(etag != NULL);
+
+    /* Weak comparison ignores W/ (RFC 9110 8.8.3.2) */
+    if ((etag[0] == 'W') && (etag[1] == '/')) etag += 2;
+    tagLen = strlen(etag);
+    while (SSFHTTPHdrReqFindField(conn->rx, &conn->head, "if-none-match", &index, &v, &vLen))
+    {
+        size_t i = 0;
+
+        /* "*" / #entity-tag; a tag may hold commas, so each is read whole */
+        while (i < vLen)
+        {
+            size_t start;
+
+            while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t') || (v[i] == ','))) i++;
+            if (i == vLen) break;
+            if (v[i] == '*') return true;
+            if (((i + 1u) < vLen) && (v[i] == 'W') && (v[i + 1u] == '/')) i += 2u;
+            /* A field that is not a list of tags matches nothing more */
+            if ((i == vLen) || (v[i] != '"')) break;
+            start = i;
+            i++;
+            while ((i < vLen) && (v[i] != '"')) i++;
+            if (i == vLen) break;
+            i++;
+            if (((i - start) == tagLen) && (memcmp(&v[start], etag, tagLen) == 0)) return true;
+        }
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Gives the next bytes of conn's static file; bufSize never exceeds what is left.               */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDStaticOut(void *ctx, SSFHTTPDReqId_t id, uint8_t *bufOut, size_t bufSize,
+                               size_t *lenOut, bool *isEndOut)
+{
+    SSFHTTPDConn_t *conn = (SSFHTTPDConn_t *)ctx;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(isEndOut != NULL);
+    SSF_REQUIRE((uint64_t)bufSize <= conn->outLeft);
+    (void)id;
+
+    /* The pull ends the body when the length is given */
+    memcpy(bufOut, conn->outData, bufSize);
+    conn->outData += bufSize;
+    *lenOut = bufSize;
+    *isEndOut = false;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Gives conn's path with dot segments removed in buf, or NULL if there is no static file or     */
+/* it is too long to be one's.                                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static SSFCStrIn_t _SSFHTTPDStaticPath(const SSFHTTPDConn_t *conn, char *buf, size_t bufSize)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufSize > 0);
+
+    /* Removing dot segments never lengthens a path (RFC 3986 5.2.4) */
+    if ((_ssfhttpd.opts.staticCount == 0) || (conn->pathLen >= bufSize)) return NULL;
+    memcpy(buf, conn->path, conn->pathLen);
+    buf[conn->pathLen] = 0;
+    (void)SSFURIRemoveDotSegments(buf, bufSize);
+    return buf;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Answers conn's GET or HEAD with the static file at path, if one is there: 401, 413 for a      */
+/* body, 406 if no file's coding is taken, 304 if the client's copy is current, else 200.        */
+/* Returns false, having done nothing, if no file is at path.                                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDServeStatic(SSFHTTPDConn_t *conn, SSFCStrIn_t path, bool isUnread,
+                                 SSFPortTick_t now)
+{
+    const SSFHTTPDStatic_t *plain = NULL;
+    const SSFHTTPDStatic_t *gz = NULL;
+    const SSFHTTPDStatic_t *e;
+    char lenStr[24];
+    uint16_t status;
+    uint16_t i;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(path != NULL);
+
+    for (i = 0; i < _ssfhttpd.opts.staticCount; i++)
+    {
+        e = &_ssfhttpd.opts.staticOpt[i];
+        if (strcmp(e->path, path) != 0) continue;
+        if (e->isGzip) gz = e;
+        else plain = e;
+    }
+    if ((plain == NULL) && (gz == NULL)) return false;
+
+    /* Credentials first, as for a route (D11); a path's files share the rule */
+    e = (plain != NULL) ? plain : gz;
+    if (e->isAuth &&
+        (_SSFHTTPDCallAuth(conn, _ssfhttpd.opts.staticAuthFnOpt,
+                           _ssfhttpd.opts.staticAuthCtxOpt) == false))
+    {
+        _SSFHTTPDRespondPlain(conn, 401u, NULL, isUnread, now);
+        return true;
+    }
+    /* A file takes no body */
+    if (isUnread)
+    {
+        _SSFHTTPDRespondPlain(conn, 413u, NULL, true, now);
+        return true;
+    }
+    /* gzip if the client takes it, else plain; a client can always be sent no coding */
+    /* (RFC 9110 12.5.3)                                                              */
+    if ((gz != NULL) && _SSFHTTPDAcceptsGzip(conn)) e = gz;
+    else if (plain != NULL) e = plain;
+    else
+    {
+        /* Only gzip, which SSF cannot decode for the client */
+        _SSFHTTPDRespondPlain(conn, 406u, NULL, false, now);
+        return true;
+    }
+    /* Is the client's copy current (RFC 9110 13.1.2)? */
+    status = ((e->etagOpt != NULL) && _SSFHTTPDIsNoneMatchHit(conn, e->etagOpt)) ? 304u : 200u;
+
+    /* Every field is bounded, so the head fits TX_BUF_SIZE (512; 1024 with CORS) */
+    SSF_ASSERT(_SSFHTTPDHeadBegin(conn, status));
+    /* A 304 has the validator and cache fields only (RFC 9110 15.4.5) */
+    if (status == 200u)
+    {
+        _SSFHTTPDAddField(conn, "Content-Type", e->contentType);
+        if (e->isGzip) _SSFHTTPDAddField(conn, "Content-Encoding", "gzip");
+    }
+    if (e->etagOpt != NULL) _SSFHTTPDAddField(conn, "ETag", e->etagOpt);
+    if (e->cacheControlOpt != NULL) _SSFHTTPDAddField(conn, "Cache-Control", e->cacheControlOpt);
+    /* Which file is sent depends on Accept-Encoding (RFC 9110 12.5.5) */
+    if (gz != NULL) _SSFHTTPDAddField(conn, "Vary", "Accept-Encoding");
+    if (status == 200u)
+    {
+        SSF_ASSERT(SSFDecUIntToStr((uint64_t)e->dataLen, lenStr, sizeof(lenStr)) > 0);
+        _SSFHTTPDAddField(conn, "Content-Length", lenStr);
+    }
+    SSF_ASSERT(SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), &conn->txLen));
+    /* Does a body follow (RFC 9110 9.3.2)? */
+    if ((status == 200u) && (conn->isHead == false) && (e->dataLen > 0))
+    {
+        /* Yes, sent from the table as tx has room */
+        conn->bodyOutFn = _SSFHTTPDStaticOut;
+        conn->bodyOutCtx = conn;
+        conn->outLeft = (uint64_t)e->dataLen;
+        conn->isOutChunked = false;
+        conn->outData = e->data;
+    }
+    _SSFHTTPDSendStart(conn, now);
+    return true;
+}
+#endif /* SSF_HTTPD_CONFIG_ENABLE_STATIC */
+
 static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 {
     char *method;
@@ -1292,6 +1646,10 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     uint32_t pass;
     char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
     bool isUnread;
+    SSFCStrIn_t staticPath = NULL;
+#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
+    char staticBuf[SSF_HTTPD_STATIC_PATH_MAX_LEN + 1u];
+#endif
 
     SSF_REQUIRE(conn != NULL);
 
@@ -1378,7 +1736,8 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     {
         SSF_ASSERT(conn->paramCount <= SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS);
         /* Does the route check credentials, and are they refused? */
-        if ((sel->authFnOpt != NULL) && (_SSFHTTPDCallAuth(conn, sel) == false))
+        if ((sel->authFnOpt != NULL) &&
+            (_SSFHTTPDCallAuth(conn, sel->authFnOpt, sel->ctxOpt) == false))
         {
             /* Yes, before any body is read (D11) */
             _SSFHTTPDRespondPlain(conn, 401u, NULL, isUnread, now);
@@ -1389,6 +1748,21 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         return;
     }
     conn->paramCount = 0;
+#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
+    /* No route takes it; is a static file at the path? */
+    staticPath = _SSFHTTPDStaticPath(conn, staticBuf, sizeof(staticBuf));
+    if (staticPath != NULL)
+    {
+        /* Maybe; GET and HEAD get it */
+        if (((strcmp(method, "GET") == 0) || conn->isHead) &&
+            _SSFHTTPDServeStatic(conn, staticPath, isUnread, now)) return;
+        /* Other methods are not allowed there, unless the fallback takes them */
+        for (i = 0; i < _ssfhttpd.opts.staticCount; i++)
+        {
+            if (strcmp(_ssfhttpd.opts.staticOpt[i].path, staticPath) == 0) isPathMatch = true;
+        }
+    }
+#endif
     /* Is the method neither standard nor named by a route (RFC 9110 9.1)? */
     if (_SSFHTTPDIsKnownMethod(method) == false)
     {
@@ -1410,7 +1784,8 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         return;
     }
     /* No, the method is not allowed there; OPTIONS asks which are (RFC 9110 9.3.7, 15.5.6) */
-    SSF_ASSERT(_SSFHTTPDBuildAllow(&_ssfhttpd.opts, conn->path, allow, sizeof(allow)));
+    SSF_ASSERT(_SSFHTTPDBuildAllow(&_ssfhttpd.opts, conn->path, staticPath, allow,
+                                   sizeof(allow)));
     _SSFHTTPDRespondPlain(conn, (strcmp(method, "OPTIONS") == 0) ? 204u : 405u, allow, isUnread,
                           now);
 }

@@ -47,6 +47,7 @@ Status     : DECIDED 2026-12-12 (was DRAFT). Requirements, design rules, design 
              N05 done 2026-12-12; next step N06 (ssffs and ssffsr through the layer).
              N06 done 2026-12-12; next step N07 (docs).
              N07 done 2026-12-12; next step N08 (optional, only with authorization).
+             N08 done 2026-12-12 (A4 only, authorized by the user); plan complete.
 
 1. WHY A LAYER, AND WHAT IT MUST PRESERVE
 -----------------------------------------
@@ -632,6 +633,10 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
          ssfUnusedPtr lives in ssfport.c, which ranges.py leaves out (since 89a5a16). Not
          this plan's to fix; the figures above come from run.sh size/stack instead.
   N08  Optional, only with authorization: section 6 items the user approves (A4 likely).
+       DONE 2026-12-12: A4 authorized by the user ("continue" after the N07 report): one
+       "On SLC NAND" bullet in the Porting sections of ssffs.md and ssffsr.md, pointing to
+       ssfnand.md's NAND profile; doc only, no code, test or option change. A1, A2, A3 not
+       taken; A5 is in ssfnand.md (N07).
 
 8. N02 DESIGN (2026-12-12; refines 3.2..3.3, follows the decisions)
 --------------------------------------------------------------------

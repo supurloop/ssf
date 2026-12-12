@@ -272,6 +272,9 @@ example in `_opt/ssffs_opt.h`):
   it.
 - **Geometry:** `SSF_FS_SECTOR_SIZE` must equal the erase size, and `SSF_FS_PROGRAM_UNIT` the
   device's program unit (or a multiple, up to 16).
+- **On SLC NAND:** use [`ssfnand`](ssfnand.md) as the port. Each sector is a virtual sector of
+  the layer, so `SSF_FS_SECTOR_SIZE` need not match the NAND block; options for NAND are in its
+  [NAND profile](ssfnand.md#ex-profile).
 
 <!-- doccheck: include ssffs.h -->
 ```c

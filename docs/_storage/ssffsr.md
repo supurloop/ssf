@@ -358,6 +358,9 @@ example in `_opt/ssffsr_opt.h`):
   own range and `ctx`. **Lock the bus in the port** if volumes or drivers share it.
 - `SSF_FSR_SECTOR_SIZE` must be the erase size, and `SSF_FSR_PROGRAM_UNIT` the smallest program
   unit or a multiple up to 16.
+- **On SLC NAND:** use [`ssfnand`](ssfnand.md) as the port. Each sector is a virtual sector of
+  the layer, so `SSF_FSR_SECTOR_SIZE` need not match the NAND block; options for NAND are in its
+  [NAND profile](ssfnand.md#ex-profile).
 
 <!-- doccheck: include ssffsr.h -->
 ```c

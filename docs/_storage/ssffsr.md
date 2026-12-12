@@ -740,6 +740,9 @@ Reads and checks the next record and moves past it. With `bufSize` 0 it only rep
 length (`BUF_TOO_SMALL`). A failed port read is `DEVICE` with the reader not moved; the same read
 failing again on the next read of the record (after `END` or `BUF_TOO_SMALL` too) is `CORRUPT`
 and moves on. Bytes skipped by `LOST` or `CORRUPT` show as the change in `SSFFSRTell()`.
+Service records are never returned, but each one passed is checked like a data record (a length
+query too): one that fails is `CORRUPT` (`AUTH_FAIL` encrypted) with `bufOut` untouched, so
+service records written over data records cannot hide them.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

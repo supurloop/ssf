@@ -5222,6 +5222,70 @@ static void _SSFFSRUTEncryptTamper(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that service records written over data records do not hide them: a reader checks  */
+/* each service record as it does a data record, CORRUPT or AUTH_FAIL, and never copies it out   */
+/* (crypto audit USE-04).                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTFakeService(void)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSRRecHdr_t rec;
+    SSFFSROutcome_t outcome;
+    SSFFSROutcome_t expect;
+    size_t n;
+    uint32_t svc;
+    uint32_t len;
+    uint32_t base;
+    uint32_t k;
+    uint8_t pass;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+        _ssfFSRUTKeyOpt = (pass == 0) ? NULL : _ssfFSRUTKey;
+        expect = (_ssfFSRUTKeyOpt == NULL) ? SSF_FSR_OUTCOME_CORRUPT : SSF_FSR_OUTCOME_AUTH_FAIL;
+
+        /* Three data records each the size of two service records */
+        svc = SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, _SSFFSRUTCheckSize());
+        len = (2u * svc) - SSF_FSR_REC_HDR_SIZE - _SSFFSRUTCheckSize();
+        if ((len > SSF_FSR_MAX_RECORD) ||
+            ((6u * svc) > (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA))) continue;
+        _SSFFSRUTFreshVolume(&vol);
+        base = (uint32_t)(vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA;
+        for (k = 0; k < 3u; k++) _SSFFSRUTAppendRec(&vol, len, true);
+        SSFFSRUnmount(&vol);
+
+        /* The middle one overwritten by two service records with good header CRCs */
+        memset(&_ssfFSRUTMem[base + (2u * svc)], 0, 2u * svc);
+        rec.length = SSF_FSR_SERVICE_LEN;
+        rec.type = SSF_FSR_REC_TYPE_SERVICE;
+        rec.consumer = 0;
+        _SSFFSRRecHdrEncodeForTest(&rec, &_ssfFSRUTMem[base + (2u * svc)], SSF_FSR_REC_HDR_SIZE);
+        _SSFFSRRecHdrEncodeForTest(&rec, &_ssfFSRUTMem[base + (3u * svc)], SSF_FSR_REC_HDR_SIZE);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+
+        /* The first record, then each fake fails its check, then the third record */
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_OK);
+        for (k = 0; k < 2u; k++)
+        {
+            memset(buf, 0xeeu, sizeof(buf));
+            outcome = SSF_FSR_OUTCOME_MAX;
+            n = 12345u;
+            SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &n, &outcome) == false);
+            SSF_ASSERT((outcome == expect) && (n == 0) && (buf[0] == 0xeeu));
+        }
+        _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_OK);
+        _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_END);
+        SSFFSRUnmount(&vol);
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests nonce uniqueness: Appends, Services and Resets with power cuts and remounts; a     */
 /* counter block repeats only where the earlier attempt left nothing on flash (19.3).            */
 /* --------------------------------------------------------------------------------------------- */
@@ -6238,6 +6302,7 @@ void SSFFSRUnitTest(void)
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     _SSFFSRUTEncrypt();
     _SSFFSRUTEncryptTamper();
+    _SSFFSRUTFakeService();
     _SSFFSRUTEncryptNonce();
     _SSFFSRUTRollbackNonce();
     _SSFFSRUTRollbackHead();

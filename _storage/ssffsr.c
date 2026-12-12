@@ -1964,8 +1964,11 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
                                   SSFFSROutcome_t *outcomeOutOpt)
 {
     uint8_t work[SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_CHECK_SIZE];
+    uint8_t svc[SSF_FSR_SERVICE_LEN];
     SSFFSRHeader_t hdr;
     SSFFSRRecHdr_t rec;
+    uint8_t *dst;
+    bool isService;
     uint64_t offset;
     uint64_t start;
     uint64_t nonce;
@@ -2095,16 +2098,13 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
             return false;
         }
 
-        /* Service records are never returned (S14R) */
-        if (rec.type == SSF_FSR_REC_TYPE_SERVICE)
-        {
-            reader->offset += size;
-            reader->pos += size;
-            continue;
-        }
+        /* Service records are never returned (S14R) but are checked as data records are, into */
+        /* svc: forged ones must not hide the records they cover (crypto audit USE-04)        */
+        isService = (rec.type == SSF_FSR_REC_TYPE_SERVICE);
+        dst = isService ? svc : bufOut;
 
         /* Data record: report its length if bufOut is too small, else read and check it */
-        if (bufSize < rec.length)
+        if ((isService == false) && (bufSize < rec.length))
         {
             reader->isReadFailed = isRetry;
             *recordLenOut = rec.length;
@@ -2112,7 +2112,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
             return false;
         }
         failAt = base + SSF_FSR_REC_HDR_SIZE;
-        isGood = SSF_FSR_PORT_READ(vol->ctx, failAt, bufOut, rec.length);
+        isGood = SSF_FSR_PORT_READ(vol->ctx, failAt, dst, rec.length);
         if (isGood)
         {
             failAt += rec.length;
@@ -2121,8 +2121,8 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         }
         if ((isGood == false) && (failAt != damageAt))
         {
-            /* Nothing partly read is left in bufOut */
-            if (rec.length > 0) memset(bufOut, 0, rec.length);
+            /* Nothing partly read is left in dst */
+            if (rec.length > 0) memset(dst, 0, rec.length);
             return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt);
         }
         outcome = SSF_FSR_OUTCOME_CORRUPT;
@@ -2133,7 +2133,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
             /* is AUTH_FAIL                                                                  */
             if (isGood) outcome = SSF_FSR_OUTCOME_AUTH_FAIL;
 
-            /* Tag over the ciphertext in bufOut, then decrypt in place; a bad tag wipes bufOut */
+            /* Tag over the ciphertext in dst, then decrypt in place; a bad tag wipes dst */
             if (isGood)
             {
                 SSFAESCMACContext_t cmac;
@@ -2142,33 +2142,34 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
                 recNonce = _SSFFSRGetU64(&work[SSF_FSR_REC_HDR_SIZE + SSF_FSR_TAG_SIZE]);
                 _SSFFSRTagBegin(vol, &cmac, reader->sequence, reader->nonce, reader->offset,
                                 recNonce, work);
-                SSFAESCMACUpdate(&cmac, bufOut, rec.length);
+                SSFAESCMACUpdate(&cmac, dst, rec.length);
                 SSFAESCMACEnd(&cmac, tag, sizeof(tag));
                 isGood = SSFCryptCTMemEq(tag, &work[SSF_FSR_REC_HDR_SIZE], SSF_FSR_TAG_SIZE);
             }
             if (isGood)
             {
-                _SSFFSRDecrypt(vol, reader->sequence, recNonce, reader->pos, bufOut,
+                _SSFFSRDecrypt(vol, reader->sequence, recNonce, reader->pos, dst,
                                rec.length);
             }
-            else SSFCryptSecureZero(bufOut, rec.length);
+            else SSFCryptSecureZero(dst, rec.length);
         }
         else
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
         {
             isGood = isGood && (SSF_GETU32LE(&work[SSF_FSR_REC_HDR_SIZE]) ==
-                                SSFCRC32(bufOut, rec.length, SSFCRC32(work, SSF_FSR_REC_HDR_SIZE,
-                                                                   SSF_CRC32_INITIAL)));
+                                SSFCRC32(dst, rec.length, SSFCRC32(work, SSF_FSR_REC_HDR_SIZE,
+                                                                SSF_CRC32_INITIAL)));
         }
         reader->offset += size;
         reader->pos += size;
         if (isGood == false)
         {
-            /* Nothing that failed its check is left in bufOut (audit 5 R02) */
-            memset(bufOut, 0, rec.length);
+            /* Nothing that failed its check is left in dst (audit 5 R02) */
+            memset(dst, 0, rec.length);
             _SSFFSRSetOutcome(outcomeOutOpt, outcome);
             return false;
         }
+        if (isService) continue;
         *recordLenOut = rec.length;
         _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
         return true;

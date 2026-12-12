@@ -3026,7 +3026,10 @@ bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTyp
 
     SSF_REQUIRE(((status != 204u) && (status != 304u)) || (bodyLen == 0));
     SSF_REQUIRE((bodyOpt != NULL) || (bodyLen == 0));
+#if SIZE_MAX >= UINT64_MAX
+    /* Only a 64-bit size_t can be SSF_HTTPD_LEN_UNKNOWN (elsewhere the test is always true) */
     SSF_REQUIRE((uint64_t)bodyLen != SSF_HTTPD_LEN_UNKNOWN);
+#endif
 
     /* Does the request have a response already? */
     if (conn->state != SSF_HTTPD_CONN_HANDLER) return false;

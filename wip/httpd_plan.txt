@@ -222,6 +222,21 @@ Status     : D01..D16 approved 2026-12-11 (D04 chose synchronous responses, not 
              RX + TX + ~700 B (23 KB default, 2.1 KB min, 8.1 MB max), SSFHTTPDTask peak
              820 B-1.1 KB, callbacks on top of <= 1,024 B, API calls in them <= 320 B; no heap.
              _net/README no longer says "in development". HTTPD plan complete.
+             G03 done 2026-12-12 (ssfnettreck is local only, excluded from git, so nothing of it
+             is committed). Decided 2026-12-12 (user): port 0 refused (the Treck wiki documents
+             no stack-chosen port; TM_WILD_PORT means every port); shutdown() now
+             shutdown(sock, 1) for TCP (was a no-op, as ssfnetsock's was before V03),
+             TM_ESHUTDOWN counts as done; compile check only. SSFNetTreckListener_t: bind,
+             tfBlockingState off, listen (backlog 0 => SSF_NETTRECK_CONFIG_DEFAULT_BACKLOG, 4;
+             Treck documents no default); accept sets each child non-blocking (inheritance not
+             documented), TM_EWOULDBLOCK (and ECONNABORTED/RESET where defined) => WANT_READ.
+             Stub header gains bind/listen/accept/shutdown; app_check.c runs an ssfhttpd on a
+             Treck listener. gcc, XC32 v4.45 (PIC32MZ) and v6.00 compile clean in every
+             variant. Found on the way and fixed in ssfhttpd: SSFHTTPDRespond's LEN_UNKNOWN
+             check is always true on a 32-bit size_t (XC32 -Wtype-limits error), now compiled
+             only where size_t is 64-bit; ssfhttpd_ut's mock casts warned -Wcast-align on
+             Cortex-M4 (build-arm.sh), now through void *. XC16 v2.10 (16-bit size_t):
+             ssfhttpd.c and ssfhttphdr.c compile with no warnings.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -602,6 +617,7 @@ HTTPD-G02 ssfnetsock: TCP listener (POSIX + Winsock, already in this file).
 HTTPD-G03 ssfnettreck: TCP listener for Treck (tfSocket / bind / listen / accept).
   Change: same shape as G02. Testable only against ssfnettreck_stub.
   Note: can be deferred until a Treck user needs the server; ssfhttpd does not depend on it.
+  Done 2026-12-12: see the status entry (local files only).
 
 HTTPD-G04 ssfhttphdr: request head parser.
   Change: SSFHTTPHdrRequest_t { headLen, methodOff/Len, targetOff/Len, versionMajor/Minor,

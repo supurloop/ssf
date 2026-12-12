@@ -140,7 +140,7 @@ static SSFNetIOResult_t _SSFHTTPDUTAccept(SSFNetListener_t *l, SSFNetTransport_t
                                           SSFNetAddr_t *peerOutOpt)
 {
     SSFHTTPDUTListener_t *ul = (SSFHTTPDUTListener_t *)l;
-    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)child;
+    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)(void *)child;   /* child is its first member */
 
     SSF_REQUIRE(l != NULL);
     SSF_REQUIRE(child != NULL);
@@ -175,7 +175,7 @@ static SSFNetIOResult_t _SSFHTTPDUTAccept(SSFNetListener_t *l, SSFNetTransport_t
 static SSFNetIOResult_t _SSFHTTPDUTRecv(SSFNetTransport_t *t, uint8_t *bufOut, size_t bufSize,
                                         size_t *gotOut)
 {
-    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)t;
+    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)(void *)t;   /* t is its first member */
     size_t n;
 
     SSF_REQUIRE(t != NULL);
@@ -207,7 +207,7 @@ static SSFNetIOResult_t _SSFHTTPDUTRecv(SSFNetTransport_t *t, uint8_t *bufOut, s
 static SSFNetIOResult_t _SSFHTTPDUTSend(SSFNetTransport_t *t, const uint8_t *buf, size_t bufLen,
                                         size_t *sentOut)
 {
-    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)t;
+    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)(void *)t;   /* t is its first member */
     size_t n = bufLen;
 
     SSF_REQUIRE(t != NULL);
@@ -244,7 +244,7 @@ static SSFNetIOResult_t _SSFHTTPDUTSend(SSFNetTransport_t *t, const uint8_t *buf
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFHTTPDUTShutdown(SSFNetTransport_t *t)
 {
-    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)t;
+    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)(void *)t;   /* t is its first member */
 
     SSF_REQUIRE(t != NULL);
     SSF_REQUIRE(uc->isOpen);
@@ -259,7 +259,7 @@ static SSFNetIOResult_t _SSFHTTPDUTShutdown(SSFNetTransport_t *t)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPDUTChildClose(SSFNetTransport_t *t)
 {
-    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)t;
+    SSFHTTPDUTChild_t *uc = (SSFHTTPDUTChild_t *)(void *)t;   /* t is its first member */
 
     SSF_REQUIRE(t != NULL);
 

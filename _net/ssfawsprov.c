@@ -37,6 +37,7 @@
 #include "ssfjson.h"
 #include "ssfsm.h"
 #include "ssfcrc32.h"
+#include "ssfcrypt.h"
 #include "ssfawsprov.h"
 
 /* --------------------------------------------------------------------------------------------- */
@@ -346,12 +347,12 @@ bool SSFAWSProvParseCsrAccepted(const uint8_t *payload, size_t payloadLen, char 
               _SSFAWSProvCsrAcceptedFields(rxBuf, rxBufSize, payloadLen, curve, pubKey, pubKeyLen,
                                            acceptedOut));
     }
-    memset(rxBuf, 0, rxBufSize);
+    SSFCryptSecureZero(rxBuf, rxBufSize);
     /* Did any step fail? */
     if (ok == false)
     {
         /* Yes, leave nothing behind, the token included */
-        memset(acceptedOut, 0, sizeof(*acceptedOut));
+        SSFCryptSecureZero(acceptedOut, sizeof(*acceptedOut));
     }
     return ok;
 }
@@ -537,7 +538,7 @@ done:
     if (ok == false)
     {
         /* Yes, leave nothing of the token behind */
-        memset(reqStrOut, 0, reqStrSize);
+        SSFCryptSecureZero(reqStrOut, reqStrSize);
     }
     return ok;
 }
@@ -644,7 +645,7 @@ bool SSFAWSProvParseRegisterAccepted(const uint8_t *payload, size_t payloadLen, 
     ok = (_SSFAWSProvRxCopy(payload, payloadLen, rxBuf, rxBufSize) &&
           _SSFAWSProvRegAcceptedFields(rxBuf, thingNameOut, thingNameSize, cfgOutOpt, cfgSize,
                                        cfgLenOutOpt));
-    memset(rxBuf, 0, rxBufSize);
+    SSFCryptSecureZero(rxBuf, rxBufSize);
     /* Did any step fail? */
     if (ok == false)
     {
@@ -1105,7 +1106,7 @@ static void _SSFAWSProvFinish(SSFAWSProvReason_t reason)
     _awsprov.isStarted = false;
     _awsprov.doneFn(_awsprov.doneCtx, (reason == SSF_AWSPROV_REASON_NONE), &r);
     memset(&r, 0, sizeof(r));
-    memset(w, 0, sizeof(*w));
+    SSFCryptSecureZero(w, sizeof(*w));
     _awsprov.work = NULL;
 }
 
@@ -1264,8 +1265,8 @@ static void _SSFAWSProvTry(void)
         ((SSFPortGetTick64() - w->tokenTick) >= w->opts.tokenLifetime))
     {
         /* Yes, AWS deletes the unactivated certificate; ask for a new one with the same CSR */
-        memset(&w->acc, 0, sizeof(w->acc));
-        memset(w->regReq, 0, sizeof(w->regReq));
+        SSFCryptSecureZero(&w->acc, sizeof(w->acc));
+        SSFCryptSecureZero(w->regReq, sizeof(w->regReq));
         w->regReqLen = 0;
         _SSFAWSProvSetStep(w, SSF_AWSPROV_STEP_CSR);
     }
@@ -1551,7 +1552,7 @@ static bool _SSFAWSProvPrepare(SSFAWSProvWork_t *w)
     ok = SSFAWSProvBuildCsrRequest(w->opts.curve, w->opts.privKey, w->opts.privKeyLen,
                                    w->opts.subjectOpt, (uint8_t *)w->rx, sizeof(w->rx), w->csrReq,
                                    sizeof(w->csrReq), &w->csrReqLen);
-    memset(w->rx, 0, sizeof(w->rx));
+    SSFCryptSecureZero(w->rx, sizeof(w->rx));
     if (ok == false) return false;
 
     /* Jitter seed from the public key, unique per device; never zero */
@@ -1616,7 +1617,7 @@ void SSFAWSProvStop(void)
     SSF_REQUIRE(_awsprov.work != NULL);
 
     _awsprov.isStarted = false;
-    memset(_awsprov.work, 0, sizeof(*_awsprov.work));
+    SSFCryptSecureZero(_awsprov.work, sizeof(*_awsprov.work));
     _awsprov.work = NULL;
     SSFSMPutEvent(SSF_SM_AWSPROV, SSF_SM_EVENT_AWSPROV_STOP);
     SSFMQTTCStop();
@@ -1998,6 +1999,6 @@ void SSFAWSProvCredWipe(SSFAWSProvCred_t *cred)
     SSF_REQUIRE(cred != NULL);
 
     SSFPKeyWipe(&cred->key);
-    memset(cred, 0, sizeof(*cred));
+    SSFCryptSecureZero(cred, sizeof(*cred));
 }
 #endif /* SSF_ECDSA_CONFIG_ENABLE_SIGN */

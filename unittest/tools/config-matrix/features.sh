@@ -487,7 +487,8 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
                   vt="$vt SSFCryptUnitTest" ;;
     esac
     # One-test-per-process harness linked against the variant's own objects (build/p1/ holds
-    # the separate ssffs-p1 and ssffsr-p1 programs, with their own mains, ssffs and ssffsr)
+    # the separate ssffs-p1 and ssffsr-p1 programs, with their own mains, ssffs and ssffsr;
+    # build/nand/ the ssfnand-upper programs, likewise)
     {
         echo '#include <stdio.h>'
         echo '#include <string.h>'
@@ -497,7 +498,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         echo '    return 2; }'
     } > "$u/h.c"
     if ! (cd "$u" && gcc -O1 -c h.c -o h.o && \
-          gcc -o h h.o $(find build -name '*.o' ! -name main.o ! -path 'build/p1/*') \
+          gcc -o h h.o $(find build -name '*.o' ! -name main.o ! -path 'build/p1/*' ! -path 'build/nand/*') \
           -lm -lpthread -lcrypto) \
           >> "$u/build.log" 2>&1; then
         echo "[$name] harness link failed (see $u/build.log)"; fail=1; continue

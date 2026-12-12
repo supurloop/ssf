@@ -76,6 +76,13 @@ unit 16 with 4 KB sectors, `ssf-<arch>-ssffsr1` at its defaults):
 unittest/tools/cross-test/run.sh --docker --ssffsr all
 ```
 
+`--nand` does the same for ssffs and ssffsr running over the NAND layer with power cuts and
+device failures (`ssf-<arch>-nand16` at program unit 16, `ssf-<arch>-nand1` at the defaults):
+
+```sh
+unittest/tools/cross-test/run.sh --docker --nand all
+```
+
 ## Layout
 
 ```

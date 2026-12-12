@@ -8,6 +8,8 @@
 #         SSF_FS_PROGRAM_UNIT 16 and 1 (fs_plan D103; minutes instead of the whole suite)
 #         --ssffsr (in the same place) does the same for the ssffsr unit test, at program unit
 #         16 with 4 KB sectors and at its defaults (wip/stream_plan.txt 23)
+#         --nand (in the same place) does the same for ssffs and ssffsr over the NAND layer
+#         (wip/nand_layer_plan.txt N06), at the same two pairs of program units
 #
 # Exit:   matches the unit suite's exit code (0 on success, non-zero on any failure).
 #         In `all` mode, exits 0 only if every target passes.
@@ -25,13 +27,13 @@ if [ $# -ge 1 ] && [ "$1" = "--docker" ]; then
     shift
 fi
 ssffs_only=""
-if [ $# -ge 1 ] && { [ "$1" = "--ssffs" ] || [ "$1" = "--ssffsr" ]; }; then
+if [ $# -ge 1 ] && { [ "$1" = "--ssffs" ] || [ "$1" = "--ssffsr" ] || [ "$1" = "--nand" ]; }; then
     ssffs_only="$1"
     shift
 fi
 
 if [ $# -ne 1 ]; then
-    echo "usage: $0 [--docker] [--ssffs|--ssffsr] <arch|all>" >&2
+    echo "usage: $0 [--docker] [--ssffs|--ssffsr|--nand] <arch|all>" >&2
     exit 64
 fi
 

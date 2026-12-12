@@ -45,6 +45,7 @@ Status     : DECIDED 2026-12-12 (was DRAFT). Requirements, design rules, design 
              design in 10; ND18 (a) decided 2026-12-12.
              N04 done 2026-12-12; next step N05 (refinement suite against a NOR model).
              N05 done 2026-12-12; next step N06 (ssffs and ssffsr through the layer).
+             N06 done 2026-12-12; next step N07 (docs).
 
 1. WHY A LAYER, AND WHAT IT MUST PRESERVE
 -----------------------------------------
@@ -579,6 +580,40 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
        the layer's own unit tests (like audit 4 probe D) that drives ssffs and ssffsr
        workloads over the layer with NAND cuts and failures, comparing the app model, the
        running volume and a fresh mount, at ssffs PU 1 and 16, encrypted and not.
+       DONE 2026-12-12 (default build target, decided 2026-12-12). As built:
+       - Programs ssfnand-upper-p16 (the main binary's units: ssffs PU 16, ssffsr PU 16 with
+         4 KB sectors) and ssfnand-upper-p1 (ssffs-p1/ssffsr-p1 defaults: PU 1, ssffsr 64 KB
+         sectors) in build-linux, build-asan and the cross template (run.sh --nand); objects
+         under build/nand/, which features.sh's one-test harness leaves out like build/p1/.
+       - ssffs and ssffsr are not changed: unittest/_storage/ssfnand_ssffs.c and
+         ssfnand_ssffsr.c set STORAGE_SIM 0 and the four port macros to SSFNANDRead /
+         Program / EraseStart / IsBusy, then include the module's .c (portable, no compiler
+         flags). The part (SSFNANDGetPart) is the port context.
+       - One device holds both volumes: ssffs 5 x 4 KB in P0, ssffsr 3 sectors in P1, 16
+         blocks with one factory bad and one worn; 512 B x 16 pages at p16, 2 KB x 64 at p1.
+       - One seeded stream of 120 ops (writes 1..2900 B and removes over 5 names, Reclaim,
+         ssffsr appends, ssffsr Task, layer Task, a remount every 12), unkeyed and keyed. A
+         cut or failure goes at a NAND program/erase, kinds in turn; after a cut, power on
+         and remount: every file and record as the app model, the cut op's file or record as
+         before or after; then 6 more ops and a check of RAM and of a fresh mount. After a
+         failure: no DEVICE (the layer hides it), the same tail and check.
+       - Runs restart from the last remount: a remount builds RAM state from flash alone, so
+         flash plus the model saved there replays the run exactly (RAM state lives at most
+         12 ops; N05 covers long-lived layer state). Ops are counted by a cut armed never to
+         fire, since the sim's counters skip failed ops.
+       - Default: a fault at every 13th op (p16) or 61st (p1), ~1.5 s each at -O3, 2.5 s
+         with ASan. -DNUP_STRIDE=1 puts one at every op: passed 2026-12-12, 1294 + 3770
+         points (unkeyed + keyed) at p16 in 22 s, 827 + 3826 at p1 in 101 s, cuts and
+         failures each.
+       - Module behaviours the harness accepts, both documented: a cut ssffs write may
+         leave the file reading OLDER_VERSION with its old data (ssffs.md, DEVICE row)
+         until it is written or removed; a record a cut left torn reads CORRUPT (AUTH_FAIL
+         keyed) once (ssffsr.md). Anything else (DEVICE without a cut, LOST, other
+         CORRUPT) fails.
+       - Found: none in the layer beyond N05's (failed log page, fixed in 64344ab; this
+         harness also fails on the layer before that fix).
+       - Limit: at p1 the ssffsr ring does not wrap in 120 ops (64 KB sectors); at p16 it
+         does.
   N07  Docs: docs/_storage/<name>.md (porting, geometry, sizing, the NAND profile for ssffs
        and ssffsr), sim doc, doccheck/linkcheck/namecheck; sizes measured on Cortex-M4.
   N08  Optional, only with authorization: section 6 items the user approves (A4 likely).

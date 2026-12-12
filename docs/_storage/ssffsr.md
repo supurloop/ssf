@@ -53,7 +53,9 @@ encryption. No heap.
 - **Service cursors:** each of `SSF_FSR_MAX_CONSUMERS` consumers has a persistent cursor; records
   before it are serviced. Reading services nothing: call `SSFFSRService()` with the reader's
   `SSFFSRTell()` once the records are handled. A cut in between delivers them again (at least
-  once, never skipped). Each cursor move writes a small record, so service per batch. The ring
+  once, never skipped). A cursor that flash puts inside a record (crafted or damaged) is moved
+  down to that record's start at Mount, so every `SSFFSRTell()` is a valid `SSFFSRService()`
+  offset. Each cursor move writes a small record, so service per batch. The ring
   drops old sectors serviced or not; a consumer that falls behind reads `LOST`.
 - **Durability:** Append, Service and Reset are complete on flash when they return; power may be
   removed at any time and Unmount writes nothing. A cut during an Append loses at most that record;

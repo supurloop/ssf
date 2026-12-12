@@ -30,6 +30,11 @@ Steps (each TDD: failing test first, then the fix, then spot checks: ssffsr-p1 a
       Edge rows fsrsec512 / fsrp8 / fsrwb1 / fsrrec1 already FAIL at HEAD (broken since the
       2026-12-10 audit R-fix series, between ef3b1d9 and 2869f59): not from this step.
   S4  USE-02 on any volume: per D2.
+      DONE 2026-12-12: Mount moves each cursor (header or head service record) down to the
+      record boundary at or before it (_SSFFSRBoundaryAtOrBefore; left as is where it cannot
+      be checked, as IsBoundary). Test CraftedCursor (planted header in the app's payload,
+      cursor on it: reader + Service(Tell) through END, no assert); ServiceCrafted and
+      MountService now use boundary cursors or expect the move. ssffsr.md Service cursors.
   S5  USE-05: per D3.
   S6  USE-08 (ssffs): per D4.
   S7  Docs: ssffsr.md Encryption (Construction, Not protected), Service contract if D2

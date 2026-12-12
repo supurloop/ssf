@@ -913,6 +913,8 @@ static bool _SSFFSRIsHeadCandidate(SSFFSRVol_t *vol, const uint8_t *keyOpt,
 }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
+static uint64_t _SSFFSRBoundaryAtOrBefore(const SSFFSRVol_t *vol, uint64_t offset);
+
 /* --------------------------------------------------------------------------------------------- */
 /* Rebuilds vol's ring from flash: head, window and head sector (section 15.2). Writes nothing.  */
 /* --------------------------------------------------------------------------------------------- */
@@ -997,10 +999,12 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     if (vol->lastOffset == vol->endOffset) _SSFFSRFindLastData(vol);
     vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
 
-    /* No consumer has serviced past the end; a cursor beyond it came from bad flash (R03) */
+    /* No consumer has serviced past the end; a cursor beyond it came from bad flash (R03). */
+    /* One inside a record did too (crafted, or CRC-only bytes): down to a boundary (USE-02) */
     for (i = 0; i < SSF_FSR_CURSOR_SLOTS; i++)
     {
         if (vol->serviceCursor[i] > vol->endOffset) vol->serviceCursor[i] = vol->endOffset;
+        vol->serviceCursor[i] = _SSFFSRBoundaryAtOrBefore(vol, vol->serviceCursor[i]);
     }
 
     /* A written sector after the head with no header may be a newer head that decayed: the */
@@ -1549,6 +1553,42 @@ static bool _SSFFSRIsBoundary(const SSFFSRVol_t *vol, uint64_t throughOffset)
         cur = start + (pos - SSF_FSR_RECORD_AREA);
     }
     return cur == throughOffset;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the record boundary at or before offset, found by walking its sector's records; the   */
+/* offset unchanged when it cannot be checked (as _SSFFSRIsBoundary). A cursor from flash inside */
+/* a record would give readers Tell() values that Service rejects (crypto audit USE-02).         */
+/* --------------------------------------------------------------------------------------------- */
+static uint64_t _SSFFSRBoundaryAtOrBefore(const SSFFSRVol_t *vol, uint64_t offset)
+{
+    uint8_t buf[SSF_FSR_REC_HDR_SIZE];
+    SSFFSRRecHdr_t rec;
+    uint64_t start;
+    uint64_t nonce;
+    uint64_t cur;
+    uint64_t next;
+    uint32_t seq;
+    uint32_t pos = SSF_FSR_RECORD_AREA;
+    uint32_t failAt;
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    if ((offset < vol->startOffset) || (offset >= vol->endOffset)) return offset;
+    if (_SSFFSRFindSector(vol, offset, &i, &seq, &nonce, &start, &failAt) != SSF_FSR_OUTCOME_OK)
+    { return offset; }
+    for (cur = start; cur < offset; cur = next)
+    {
+        /* No header fits before the sector end: offset is in the sector's unused end */
+        if (pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) return cur;
+        if ((_SSFFSRReadAgain(vol->ctx, SSF_FSR_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) ==
+             false) || (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) return offset;
+        pos += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
+        next = start + (pos - SSF_FSR_RECORD_AREA);
+        if (next > offset) return cur;
+    }
+    return cur;
 }
 
 /* --------------------------------------------------------------------------------------------- */

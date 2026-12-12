@@ -1210,25 +1210,30 @@ static void _SSFFSRUTMountService(void)
     SSFFSRReader_t reader;
     SSFFSRHeader_t hdr;
     const uint32_t ra = SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA;
+    const uint32_t d = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(50u), SSF_FSR_REC_CRC_SIZE);
+    const uint32_t sv = SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_REC_CRC_SIZE);
     uint32_t pos;
     uint8_t c;
 
-    /* The head header's cursors, raised (never lowered) by good service records */
+    /* The head header's cursors, raised (never lowered) by good service records. Every     */
+    /* cursor is a record boundary (one inside a record is moved down, USE-02): b(k) is the */
+    /* end of the first data record and k service records after it                          */
+#define SSF_FSR_UT_B(k) (1000u + d + ((uint32_t)(k) * sv))
     _SSFFSRUTSimInit();
     _SSFFSRUTMakeHeader(&hdr, 0, 1, 1000u, 1000u);
-    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = 1000u + (30u * c);
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = SSF_FSR_UT_B(2u * c);
     _SSFFSRUTProgramHeader(0, &hdr);
     pos = _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 50u, 0x71u);
     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
-    { pos = _SSFFSRUTPutServiceRec(0, pos, c, 1040u + c, false); }
-    pos = _SSFFSRUTPutServiceRec(0, pos, 0, 1020u, false);            /* Lower: ignored */
-    pos = _SSFFSRUTPutServiceRec(0, pos, 0, 1090u, true);             /* Bad check: ignored */
+    { pos = _SSFFSRUTPutServiceRec(0, pos, c, SSF_FSR_UT_B(c + 1u), false); }
+    pos = _SSFFSRUTPutServiceRec(0, pos, 0, SSF_FSR_UT_B(0), false);   /* Lower: ignored */
+    pos = _SSFFSRUTPutServiceRec(0, pos, 0, SSF_FSR_UT_B(5), true);    /* Bad check: ignored */
     pos = _SSFFSRUTPutDataRec(0, pos, 50u, 0x72u);
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
     SSF_ASSERT(vol.endOffset == (1000u + pos - SSF_FSR_RECORD_AREA));
     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
     {
-        SSF_ASSERT(vol.serviceCursor[c] == SSF_MAX(1000u + (30u * c), 1040u + c));
+        SSF_ASSERT(vol.serviceCursor[c] == SSF_MAX(SSF_FSR_UT_B(2u * c), SSF_FSR_UT_B(c + 1u)));
         if (c < SSF_FSR_MAX_CONSUMERS)
         {
             SSF_ASSERT(SSFFSRServiceTell(&vol, c) == vol.serviceCursor[c]);
@@ -1258,6 +1263,7 @@ static void _SSFFSRUTMountService(void)
     SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == 0);
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
+#undef SSF_FSR_UT_B
 }
 
 static void _SSFFSRUTFreshVolume(SSFFSRVol_t *vol);
@@ -2639,7 +2645,7 @@ static void _SSFFSRUTServiceCrafted(void)
     hdr.cursor[0] = 5u;
     _SSFFSRHeaderEncodeForTest(&hdr, p, SSF_FSR_RECORD_AREA);
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
-    SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == 5u);
+    SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == 0);       /* Moved down to a boundary (USE-02) */
 
     /* The consumer services its own cursor, or an unread reader's position: UNCHANGED */
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_SERVICE, 0);
@@ -2688,6 +2694,88 @@ static void _SSFFSRUTServiceCrafted(void)
         SSFFSRUnmount(&vol);
     }
 #endif /* SSF_FSR_PROGRAM_UNIT */
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a header cursor crafted to point inside a record, at bytes of the app's own   */
+/* payload that decode as a record header, is moved down to a record boundary at Mount: a       */
+/* consumer that reads from its cursor and services each Tell() never asserts (crypto audit     */
+/* USE-02). Unencrypted volumes only: an encrypted volume's header is authenticated (USE-06).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCraftedCursor(void)
+{
+    static uint8_t data[SSF_FSR_MAX_RECORD];
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    const size_t len = SSF_FSR_UT_LEN(40u);
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSRHeader_t hdr;
+    SSFFSRRecHdr_t rec;
+    SSFFSROutcome_t outcome;
+    uint64_t start;
+    uint64_t tell;
+    size_t n;
+    uint8_t *p;
+    uint32_t k;
+
+    /* The planted record (1 byte of payload) must fit inside the real one's payload */
+    if (SSF_FSR_RECORD_SIZE(1u, SSF_FSR_REC_CRC_SIZE) > len) return;
+    _ssfFSRUTKeyOpt = NULL;
+
+    /* Two records; the first one's payload starts with a CRC-valid record header */
+    _SSFFSRUTFreshVolume(&vol);
+    memset(data, 0x5au, sizeof(data));
+    rec.length = 1u;
+    rec.type = SSF_FSR_REC_TYPE_DATA;
+    rec.consumer = 0;
+    _SSFFSRRecHdrEncodeForTest(&rec, data, SSF_FSR_REC_HDR_SIZE);
+    start = vol.endOffset;
+    SSF_ASSERT(SSFFSRAppend(&vol, data, len, NULL));
+    SSF_ASSERT(SSFFSRAppend(&vol, data, len, NULL));
+    p = &_ssfFSRUTMem[(size_t)vol.head * SSF_FSR_SECTOR_SIZE];
+    SSFFSRUnmount(&vol);
+
+    /* The head header's cursor 0 rewritten to the planted header, CRC fixed */
+    SSF_ASSERT(_SSFFSRHeaderDecodeForTest(p, SSF_FSR_HEADER_SIZE, &hdr));
+    hdr.cursor[0] = start + SSF_FSR_REC_HDR_SIZE;
+    _SSFFSRHeaderEncodeForTest(&hdr, p, SSF_FSR_RECORD_AREA);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == start);
+
+    /* The consumer reads from its cursor and services through each Tell(): no assert */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_SERVICE, 0);
+    for (k = 0; k < 2u; k++)
+    {
+        outcome = SSF_FSR_OUTCOME_MAX;
+        SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &n, &outcome));
+        SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (n == len) &&
+                   (memcmp(buf, data, len) == 0));
+        tell = SSFFSRTell(&reader);
+        SSF_ASSERT(SSFFSRService(&vol, 0, tell, NULL));
+        SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == tell);
+    }
+    outcome = SSF_FSR_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &n, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_END);
+    SSFFSRUnmount(&vol);
+
+    /* A cursor inside the second record's check moves to the second record's start */
+    _SSFFSRUTFreshVolume(&vol);
+    SSF_ASSERT(SSFFSRAppend(&vol, data, len, NULL));
+    tell = vol.endOffset;
+    SSF_ASSERT(SSFFSRAppend(&vol, data, len, NULL));
+    p = &_ssfFSRUTMem[(size_t)vol.head * SSF_FSR_SECTOR_SIZE];
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(_SSFFSRHeaderDecodeForTest(p, SSF_FSR_HEADER_SIZE, &hdr));
+    hdr.cursor[0] = tell + SSF_FSR_REC_HDR_SIZE + len + 1u;
+    _SSFFSRHeaderEncodeForTest(&hdr, p, SSF_FSR_RECORD_AREA);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == tell);
+    SSFFSRUnmount(&vol);
+
+    _ssfFSRUTKeyOpt = keyOpt;
     _SSFFSRUTSimDeInit();
 }
 
@@ -6338,6 +6426,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTFromLastWalk();
     _SSFFSRUTService();
     _SSFFSRUTServiceCrafted();
+    _SSFFSRUTCraftedCursor();
     _SSFFSRUTOpenWindow();
     _SSFFSRUTReadDevice();
     _SSFFSRUTMountReadFail();

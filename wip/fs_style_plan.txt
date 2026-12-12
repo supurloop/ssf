@@ -1,0 +1,60 @@
+CLAUDE.SSF RULES APPLIED TO SSFFS AND SSFFSR
+============================================
+Date:    2026-12-12
+Request: "apply claude.ssf rule to ssffs and ssffsr".
+Scope:   _storage/ssffs.c, ssffs.h, ssffsr.c, ssffsr.h and their docs (docs/_storage/ssffs.md,
+         ssffsr.md). Unit tests: only code that a step changes (claude.ssf: existing test names
+         are not renamed). ssffssim is a separate module: not in scope.
+Rules:   claude.ssf. Comment-only steps must leave the preprocessed token stream unchanged
+         (checked with gcc -fpreprocessed -E, comments stripped, before and after).
+         Spot checks per step (ssffs p1 + PU 16, ssffsr p1 + PU 16/4 KB), not the full suite.
+         One commit per step, pathspec only.
+
+------------------------------------------------------------------------------------------
+BASELINE (2026-12-12, scripted)
+------------------------------------------------------------------------------------------
+Clean already: namecheck (0 findings), tabs, trailing spaces, non-printable, lines <= 100,
+one declaration per line, return types (bool may-fail, void can't-fail), doc Direction values.
+
+                                   ssffs.c   ssffsr.c   ssffs.h   ssffsr.h
+Function headers over one line          39         38         2          2
+Extra lines of multi-line inline         25         26         -          -
+  comments
+Comments citing design/audit ids       140         70         ?          ?
+  (D75, S06, R01, ...)
+Conditionals: question comments           1          1
+  (ifs)                                 368        181
+Functions with no DBC                    32         33
+
+------------------------------------------------------------------------------------------
+STEPS
+------------------------------------------------------------------------------------------
+T1  ssffs.c, ssffs.h comments: function headers to one line; inline comments to one line;
+    no design/audit ids or history; question comment before each non-trivial conditional,
+    "Yes, ..." / "No, ..." on its clauses (calibrated to ssfhttpd: trivial early returns on a
+    failed call or a simple guard keep no question). Content a caller needs moves to ssffs.md.
+T2  ssffsr.c, ssffsr.h: as T1, to ssffsr.md.
+T3  DBC on every function without it. Exempt as timing-critical inner helpers (claude.ssf
+    exception), listed in the module doc: per-field codec helpers (_SSFFSPutU16, GetU16,
+    GetU64; _SSFFSRPutU16/U64, GetU16/U64), per-byte erase checks (_SSFFSIsErased,
+    _SSFFSRIsErased), the per-block CTR helper (_SSFFSRCtrBlock).
+T4  Parentheses on non-trivial expressions; review pass over the rest of claude.ssf.
+T5  Doc checks (doccheck, linkcheck), namecheck; Status line here.
+
+------------------------------------------------------------------------------------------
+STATUS
+------------------------------------------------------------------------------------------
+DONE 2026-12-12.
+T1  b9c2e07 (ssffs.c, ssffs.h; code tokens unchanged). Questions 1 -> ~205, Yes 84, No 20.
+T2  fe37c05 (ssffsr.c, ssffsr.h; code tokens unchanged). Questions 1 -> 98, Yes 55, No 9.
+    Caller content dropped from comments was already in ssffs.md / ssffsr.md (threads,
+    Remove on the reserve, write counter used up, BUF_TOO_SMALL, AUTH_FAIL, salt/seed, length
+    query, retry after DEVICE): no doc change needed.
+T3  04e59dc (ssffsr), b4f60b3 (ssffs). Exempt helpers listed in each doc. Also without
+    DBC, as every input is in their domain: validators _SSFFSIsNameValid, _SSFFSIsKeyValid,
+    _SSFFSRIsSectorCountValid, _SSFFSRIsKeyValid, and pure _SSFFSFreeOf, _SSFFSRPrevSequence.
+T4  8fb82e0 (ssffsr), 4b89f46 (ssffs): parentheses on mixed-operator expressions, macros
+    included. Recheck: function headers one line (license blocks only), no multi-line inline
+    comments, no ids or history, no assertion comments, ASCII, no tabs, lines <= 100.
+T5  doccheck (ssffs.md, ssffssim.md, ssffsr.md), linkcheck, namecheck ssffs/ssffsr: pass.
+    Spot checks pass after each step: ssffs p1 and PU 16, ssffsr p1 and PU 16/4 KB.

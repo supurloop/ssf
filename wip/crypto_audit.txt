@@ -23,11 +23,15 @@ High
   EC-01    X25519 multiply-by-121665 drops a carry: crafted peer keys give a wrong,
            key-dependent shared secret. Part 8. Done: c5561b2.
   USE-01   ssffsr: CTR keystream repeats after the head sector is rolled back. Part 1.
+           Done: ssffsr audit 6 R01 (per-record nonces; see the 2026-12-12 recheck).
   USE-02   ssffsr: crafted flash trips an assert in SSFFSRService on every boot. Part 1.
+           Done: 89a5a16 (encrypted volumes), a921feb (any volume).
   USE-03   ssffsr: records slid within a sector authenticate but decrypt to garbage. Part 1.
+           Done: 89a5a16.
 
 Medium
   USE-04   ssffsr: fake service records hide deleted records from readers. Part 1.
+           Done: 67e8855.
   X509-01  excluded dNSName name constraint bypassed by a wildcard or trailing-dot SAN.
            Part 6. Done: b7dc68d.
   X509-02  trust anchors are not required to be CAs: a pinned leaf can issue for any name.
@@ -252,6 +256,28 @@ a scratch harness on the simulator, PU 16, 4 KB sectors; read only, nothing chan
           Done: a1357b8 (SSFCryptSecureZero for the token, response copies, CSR scratch,
           work set and credential; initializers keep memset). Side effects in SSF_ASSERT
           unchanged.
+
+USE fixes 2026-12-12 (wip/use_fix_plan.txt, decisions D1..D4)
+  USE-02  Done: 89a5a16 closes it on encrypted volumes (authenticated header cursors);
+          a921feb on any volume: Mount moves each cursor down to the record boundary at or
+          before it, so every Tell() is a valid Service offset; Service still asserts on an
+          app's bad offset (D2 a). Test CraftedCursor.
+  USE-03  Done: 89a5a16. Sector headers carry a 16-byte AES-CMAC tag under a separate HKDF key
+          on encrypted volumes; sectorStart is authentic, so slid records fail. Test
+          ForgedHeader.
+  USE-04  Done: 67e8855. ReadRecord checks a service record's tag before skipping it; a bad
+          one is AUTH_FAIL. Test FakeService.
+  USE-05  Kept, documented (D3 a): the caller's fresh Mount seed stays the requirement;
+          ssffsr.md says a reused seed repeats the keystream. No code change.
+  USE-06  Done: 89a5a16 (encrypted volumes: cursors, window, streamStart, sequence and flags
+          under the header tag). Unencrypted volumes stay CRC-only by design.
+  USE-07  Done: tests CraftedCursor (USE-02), ForgedHeader (USE-03, USE-06), FakeService
+          (USE-04), VolumeSalt (USE-08).
+  USE-08  Done: 3a89e05 (D4 b, as a salt): SSFFSFormat takes a 16-byte random salt with a
+          key, stored in every header; HKDF is salted, so SIV key and KCV differ per volume.
+          Test VolumeSalt.
+  USE-09  Done: cb55b23 (ssffsr CTR / CMAC contexts zeroed before Begin), a1357b8
+          (ssfawsprov). Side effects in SSF_ASSERT unchanged (T9).
 
 Checked and found sound (storage and non-TLS network consumers)
   ssffsr: key separation by HKDF label; caller key not retained; subkeys and PRNG zeroed at

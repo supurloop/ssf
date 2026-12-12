@@ -2,7 +2,7 @@ Plan: fix the open crypto-audit USE findings in ssffsr and ssffs (wip/crypto_aud
 recheck 2026-12-12 at 1792912). Neither format has shipped: on-flash changes need no migration,
 format version stays 1.
 
-Status: APPROVED 2026-12-12. D1 (a) MAC the header; D2 (a) snap cursors at Mount, Service
+Status: DONE 2026-12-12 (S1..S7). APPROVED 2026-12-12. D1 (a) MAC the header; D2 (a) snap cursors at Mount, Service
 keeps asserting; D3 (a) keep the caller seed; D4 (b) per-volume random id in ssffs.
 
 Open findings this plan covers
@@ -52,6 +52,8 @@ Steps (each TDD: failing test first, then the fix, then spot checks: ssffsr-p1 a
       "b" 600 -> 544 (needs the reclaim tie). ssffs.md Keys, example, Format; ssffssim.md.
   S7  Docs: ssffsr.md Encryption (Construction, Not protected), Service contract if D2
       changes it; ssffs.md per D4. crypto_audit.txt Done lines.
+      DONE 2026-12-12: docs went in with each step; crypto_audit.txt summary Done lines and a
+      "USE fixes 2026-12-12" block. All USE findings closed or kept by decision (USE-05).
 
 D1  How to stop forged sector headers (USE-03, USE-06; USE-02 on encrypted volumes)
   (a) MAC the header. A 16-byte AES-CMAC tag under the MAC key over the header bytes, stored

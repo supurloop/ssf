@@ -248,8 +248,10 @@ a scratch harness on the simulator, PU 16, 4 KB sectors; read only, nothing chan
   USE-08  OPEN: ssffs HKDF still unsalted, SIV associated data the name only; ssffs.md does
           not mention volumes sharing a key.
   USE-09  PARTLY: ssffs zeroes its SIV context (memset of SSFFSSrc_t). ssffsr still passes
-          uninitialized contexts (ssffsr.c:429, :516, :984-985, :2137). ssfawsprov still
-          wipes with memset (no SSFCryptSecureZero). Side effects in SSF_ASSERT unchanged.
+          uninitialized contexts (ssffsr.c:429, :516, :984-985, :2137). ssfawsprov wipes:
+          Done: a1357b8 (SSFCryptSecureZero for the token, response copies, CSR scratch,
+          work set and credential; initializers keep memset). Side effects in SSF_ASSERT
+          unchanged.
 
 Checked and found sound (storage and non-TLS network consumers)
   ssffsr: key separation by HKDF label; caller key not retained; subkeys and PRNG zeroed at

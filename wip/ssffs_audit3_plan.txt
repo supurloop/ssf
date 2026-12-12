@@ -11,7 +11,8 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           compatibility, and the format version stays 1. Step numbers never change; done
           steps are marked in place.
 Status  : Plan written; CD01 decided 2026-12-11 (b), replacing (a); CD02 settled by it;
-          CD03 (a) and CD04 (a) decided 2026-12-11. All decisions made; next step C00.
+          CD03 (a) and CD04 (a) decided 2026-12-11. Done 2026-12-12: C00 e69fa45, C01 15d429c,
+          C02 2e798e3, C03 d7d8cde, C04 closes the audit.
 
 Decisions (asked one at a time)
 -------------------------------
@@ -250,7 +251,7 @@ Steps
              and sequence, copy the pair from it. Otherwise exclude as today.
        C03.3 Check: ssffs-p1. Docs: none (ssffs.md does not describe the pair); fs_plan.txt
              D97 gets one line.
-       DONE 2026-12-12 (uncommitted). Result:
+       DONE 2026-12-12 (d7d8cde). Result:
        - Test _SSFFSUTTombCopyFallback, two cases:
          - c 0: the indexed copy is unreadable. "x"'s data is also unreadable, so sector a
            is excluded when reclaimed and keeps "r"'s record; this keeps the tombstone
@@ -275,3 +276,6 @@ Steps
        - Not run: main binary, cross builds.
   C04  Close: audit 3 Status line and each finding's Fixed / Done line with commit ids;
        this plan's Status. Main binary, full Linux suite and cross runs only if asked.
+       DONE 2026-12-12. Audit Status closed with commit ids; S11, S12 and I09 each have a Fixed
+       line (I10 lists areas checked; nothing to fix).
+       Not run (not asked): main binary, full Linux suite, cross builds.

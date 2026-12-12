@@ -83,6 +83,15 @@ device failures (`ssf-<arch>-nand16` at program unit 16, `ssf-<arch>-nand1` at t
 unittest/tools/cross-test/run.sh --docker --nand all
 ```
 
+`--tests "NAME ..."` builds as usual, then links `ssf-<arch>-tests`, which runs only the named
+unit test functions, in order. The ssfhttpd test, for example, takes under a minute a target:
+
+```sh
+unittest/tools/cross-test/run.sh --docker --tests "SSFHTTPHdrUnitTest SSFHTTPDUnitTest" mips
+```
+
+The ssfhttpd test checks real time (50 ms timeouts), so run the targets one at a time.
+
 ## Layout
 
 ```

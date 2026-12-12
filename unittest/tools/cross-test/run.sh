@@ -10,6 +10,9 @@
 #         16 with 4 KB sectors and at its defaults (wip/stream_plan.txt 23)
 #         --nand (in the same place) does the same for ssffs and ssffsr over the NAND layer
 #         (wip/nand_layer_plan.txt N06), at the same two pairs of program units
+#         --tests "NAME ..." (in the same place) builds as usual, then links a program that runs
+#         only the named unit test functions, in order (e.g. "SSFHTTPHdrUnitTest
+#         SSFHTTPDUnitTest"; wip/httpd_plan.txt V04)
 #
 # Exit:   matches the unit suite's exit code (0 on success, non-zero on any failure).
 #         In `all` mode, exits 0 only if every target passes.
@@ -31,9 +34,15 @@ if [ $# -ge 1 ] && { [ "$1" = "--ssffs" ] || [ "$1" = "--ssffsr" ] || [ "$1" = "
     ssffs_only="$1"
     shift
 fi
+tests_only=""
+if [ $# -ge 2 ] && [ -z "$ssffs_only" ] && [ "$1" = "--tests" ]; then
+    tests_only=$(echo "$2" | tr -s ' ')
+    case "$tests_only" in *[!A-Za-z0-9_\ ]*|"") echo "$0: bad --tests list" >&2; exit 64 ;; esac
+    shift 2
+fi
 
 if [ $# -ne 1 ]; then
-    echo "usage: $0 [--docker] [--ssffs|--ssffsr|--nand] <arch|all>" >&2
+    echo "usage: $0 [--docker] [--ssffs|--ssffsr|--nand|--tests \"NAME ...\"] <arch|all>" >&2
     exit 64
 fi
 
@@ -52,7 +61,8 @@ if [ "$use_docker" = "1" ]; then
     exec docker run --rm \
         -v "$repo_root":/work -w /work \
         "$image" \
-        sh unittest/tools/cross-test/run.sh $ssffs_only "$arch"
+        sh unittest/tools/cross-test/run.sh $ssffs_only ${tests_only:+--tests "$tests_only"} \
+        "$arch"
 fi
 
 # --- inside the build environment from here on ---
@@ -69,7 +79,8 @@ if [ "$arch" = "all" ]; then
     for env in "$script_dir"/targets/*.env; do
         a=$(basename "$env" .env)
         log="build/cross/logs/$a.log"
-        ( "$script_dir/run.sh" $ssffs_only "$a" >"$log" 2>&1 ) &
+        ( "$script_dir/run.sh" $ssffs_only ${tests_only:+--tests "$tests_only"} "$a" \
+            >"$log" 2>&1 ) &
         pid=$!
         printf '[run.sh] === %s spawned (pid %d) -> %s ===\n' "$a" "$pid" "$log"
         pids="$pids $a:$pid"
@@ -117,6 +128,32 @@ if [ -n "$ssffs_only" ]; then
     exit 0
 fi
 ninja ${SSF_NINJA_JOBS:+-j "$SSF_NINJA_JOBS"} -f "$ninja_file"
+
+if [ -n "$tests_only" ]; then
+    # The main binary's objects (its link edge in the ninja file), less main.o, with a main that
+    # calls just the named tests
+    b="build/cross/$ARCH"
+    objs=$(awk -v t="build ssf-$ARCH: link" 'index($0, t) == 1 {on = 1}
+        on {print; if ($0 !~ /\$$/) exit}' "$ninja_file" | sed -e 's/^.*: link //' \
+        -e 's/\$$//' -e "s|\\\$builddir|$b|g" | tr -s ' \n' '\n\n' | grep '\.o$' | \
+        grep -v "^$b/main\.o$")
+    [ -n "$objs" ] || { echo "[run.sh] no objects found for --tests" >&2; exit 70; }
+    {
+        echo '#include <stdio.h>'
+        for t in $tests_only; do echo "void $t(void);"; done
+        echo 'int main(void) {'
+        for t in $tests_only; do
+            printf '    printf("[run.sh] %s\\n"); fflush(stdout); %s();\n' "$t" "$t"
+        done
+        printf '    printf("[run.sh] all passed\\n"); return 0; }\n'
+    } > "$b/tests_main.c"
+    # shellcheck disable=SC2086
+    "${TRIPLE}-gcc" $CFLAGS -c "$b/tests_main.c" -o "$b/tests_main.o"
+    # shellcheck disable=SC2086
+    "${TRIPLE}-gcc" "$b/tests_main.o" $objs -o "ssf-$ARCH-tests" $LDFLAGS
+    echo "[run.sh] running: $QEMU $ut_dir/ssf-$ARCH-tests ($tests_only)"
+    exec "$QEMU" "$ut_dir/ssf-$ARCH-tests"
+fi
 
 binary="$ut_dir/ssf-$ARCH"
 if [ ! -x "$binary" ]; then

@@ -80,7 +80,9 @@ typedef struct
     bool isLingerHold;               /* After shutdown(), recv() still WANT_READ, not CLOSED */
 } SSFHTTPDUTScript_t;
 
-#define SSF_HTTPD_UT_TX_CAP (32768u)
+/* Bytes a child keeps of what the server sent: a 3 x TX_BUF_SIZE body sent as 1-byte chunks     */
+/* (6 bytes each), then the next response                                                        */
+#define SSF_HTTPD_UT_TX_CAP (32768u + (24u * SSF_HTTPD_CONFIG_TX_BUF_SIZE))
 
 /* true for the second pass: every recv() and send() of 1 byte and every other send()      */
 /* WANT_WRITE, where the test sets no size or stall of its own                             */
@@ -1966,6 +1968,19 @@ static size_t _SSFHTTPDUTBodyResp(const SSFHTTPDUTChild_t *uc, size_t *offInOut,
 #define SSF_HTTPD_UT_POST(path, fields) "POST " path " HTTP/1.1\r\nHost: h\r\n" fields "\r\n"
 #define SSF_HTTPD_UT_CL(n) "Content-Length: " #n "\r\n"
 #define SSF_HTTPD_UT_TE "Transfer-Encoding: chunked\r\n"
+/* A chunk extension and a trailer field where the parser's limits take them */
+#if SSF_HTTP_CONFIG_MAX_CHUNK_LINE >= 7u
+#define SSF_HTTPD_UT_EXT ";ext=1"
+#else
+#define SSF_HTTPD_UT_EXT ""
+#endif
+#if SSF_HTTP_CONFIG_MAX_TRAILER_SIZE >= 8u
+#define SSF_HTTPD_UT_TRAILER "X-T: 1\r\n"
+#else
+#define SSF_HTTPD_UT_TRAILER ""
+#endif
+#define SSF_HTTPD_UT_ONE "5" SSF_HTTPD_UT_EXT "\r\nhello\r\n6\r\n world\r\n0\r\n" \
+                         SSF_HTTPD_UT_TRAILER "\r\n"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Tests request bodies: framing, buffering, limits, errors and timeouts.                        */
@@ -1974,10 +1989,8 @@ static void _SSFHTTPDUTBodies(void)
 {
     static const char cl[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_CL(5)) "hello"
                              SSF_HTTPD_UT_REQ_CLOSE("/none");
-    static const char one[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_TE)
-                              "5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-T: 1\r\n\r\n";
-    static const char ch[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_TE)
-                             "5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-T: 1\r\n\r\n"
+    static const char one[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_TE) SSF_HTTPD_UT_ONE;
+    static const char ch[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_TE) SSF_HTTPD_UT_ONE
                              SSF_HTTPD_UT_REQ_CLOSE("/none");
     static char big[SSF_HTTPD_CONFIG_RX_BUF_SIZE * 8u];
     static const size_t chunks[] = { 0, 1u, 7u, 64u };
@@ -3560,7 +3573,7 @@ static void _SSFHTTPDUTRespStream(void)
         SSF_ASSERT((_utOut.handlerCalls == 1u) && (_utOut.calls == 0));
         SSF_ASSERT(SSFHTTPDTask(NULL) == (m == 0));
         SSF_ASSERT(_utOut.calls == 1u);
-        for (i = 0; i < 1000u; i++) (void)SSFHTTPDTask(NULL);
+        for (i = 0; i < (1000u + SSF_HTTPD_CONFIG_TX_BUF_SIZE); i++) (void)SSFHTTPDTask(NULL);
         SSF_ASSERT(SSFHTTPDTask(NULL) == false);
         SSF_ASSERT((_utOut.given > 0) == (m == 0));
         SSF_ASSERT(_utOut.given < SSF_HTTPD_CONFIG_TX_BUF_SIZE);
@@ -4850,7 +4863,7 @@ static const SSFHTTPDUTSseEv_t _SSFHTTPDUtSseEv[] =
     SSF_HTTPD_UT_SSE("colon:", "i:d", "k: v", "k: v")
 };
 #define SSF_HTTPD_UT_SSE_EV (sizeof(_SSFHTTPDUtSseEv) / sizeof(_SSFHTTPDUtSseEv[0]))
-#define SSF_HTTPD_UT_SSE_MAX (256u)
+#define SSF_HTTPD_UT_SSE_MAX (256u + (SSF_HTTPD_CONFIG_TX_BUF_SIZE / 4u))  /* Events tx holds */
 
 typedef struct
 {
@@ -5356,7 +5369,8 @@ static void _SSFHTTPDUTSse(void)
     SSF_ASSERT_TEST(SSFHTTPDSSESend(_utSse.id, NULL, NULL, NULL, 1u));
     SSF_ASSERT(SSFHTTPDSSESend(_utSse.id, "", "", NULL, 0));
     SSF_ASSERT(SSFHTTPDSSESend(SSF_HTTPD_REQ_ID_NONE, NULL, NULL, NULL, 0) == false);
-    SSF_ASSERT(SSFHTTPDSSESend(_utSse.id ^ (1ul << SSF_HTTPD_CONFIG_MAX_CONNS), NULL, NULL,
+    /* The live generation on the first slot past the last */
+    SSF_ASSERT(SSFHTTPDSSESend((_utSse.id & ~0xFFul) | SSF_HTTPD_CONFIG_MAX_CONNS, NULL, NULL,
                                NULL, 0) == false);
     SSF_ASSERT(SSFHTTPDSSESend(0xFFFFFFFFul, NULL, NULL, NULL, 0) == false);
     SSF_ASSERT(SSFHTTPDSSEEnd(0xFFFFFFFFul) == false);

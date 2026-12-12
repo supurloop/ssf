@@ -786,9 +786,20 @@ Options are in [`ssfhttpd_opt.h`](../../_opt/ssfhttpd_opt.h).
 
 ## [↑](#ssfhttpd--http11-server) Resources
 
-Static RAM is about `SSF_HTTPD_CONFIG_MAX_CONNS × (RX_BUF_SIZE + TX_BUF_SIZE + 800)` plus the
-copied options, where 800 is mostly the parsed head (`SSF_HTTP_CONFIG_MAX_FIELDS` × 8 bytes)
-and the chunked decoder: 23.0 KB with the defaults on x86-64.
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 10.8–15.6 KB | 2.1 KB–8.1 MB | 820 B–1.1 KB | — |
+
+- **Flash:** 15.3 KB with the defaults; 10.8 KB with CORS, SSE and static content compiled out.
+- **Static RAM:** about 670 B plus, per slot, `RX_BUF_SIZE` + `TX_BUF_SIZE` + 700 B (the
+  parsed head, `SSF_HTTP_CONFIG_MAX_FIELDS` × 8 B, and the chunked decoder): 23 KB with the
+  defaults, 2.1 KB with 1 slot and the smallest buffers, 8.1 MB with 64 slots of 64 KB buffers.
+- **Peak Stack:** [`SSFHTTPDTask()`](#ssfhttpdtask); 820 B with CORS, SSE and static content
+  compiled out. Callbacks and the transport run on top of up to 1,024 B (`unixNowFnOpt`;
+  handlers up to 872 B, `doneFnOpt` 928 B). A server call made inside a callback, such as
+  [`Respond`](#ssfhttpdrespond), adds up to 320 B.
 
 <a id="api-summary"></a>
 

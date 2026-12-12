@@ -127,11 +127,28 @@
 #   httpcmqttc   the floor plus ssfmqttc's (4 timers; 5 events, 4 timer events and 3 packets)
 #   fields1, fields24, fields255   SSF_HTTP_CONFIG_MAX_FIELDS (24 was the default before V02)
 #   trailer0     SSF_HTTP_CONFIG_MAX_TRAILER_SIZE 0 (any trailer field refused)
-#   chunkline1, chunkline64k       SSF_HTTP_CONFIG_MAX_CHUNK_LINE 1 and 65535
+#   chunkline1, chunkline64k       SSF_HTTP_CONFIG_MAX_CHUNK_LINE 1 and 65535 (chunkline1 runs no
+#                ssfhttpd test: it reads the server's chunked responses with the same parser)
 #   interim0, interim255           SSF_HTTPC_CONFIG_MAX_INTERIM
 #   host2        SSF_HTTPC_CONFIG_MAX_HOST_SIZE 2 (a one-character host)
 #   bufmin       SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE and _MIN_RX_BUF_SIZE 64, the lowest accepted
 #   tls0         SSF_HTTPC_CONFIG_ENABLE_TLS 0 (plain TCP only; the https tests compile out)
+#
+# HTTP server options at their edges (HTTPD-V04); these rows run the ssfhttphdr and ssfhttpd
+# tests (HTTP_TESTS above also runs ssfhttpd, so the parser rows reach the server too):
+#
+#   httpd1, httpd64              SSF_HTTPD_CONFIG_MAX_CONNS 1 and 64
+#   httpdlis1, httpdlis8         SSF_HTTPD_CONFIG_MAX_LISTENERS 1 and 8
+#   httpdrx256, httpdrx64k       SSF_HTTPD_CONFIG_RX_BUF_SIZE 256 and 65535
+#   httpdtx512   SSF_HTTPD_CONFIG_TX_BUF_SIZE 512 with SSF_HTTPD_CONFIG_ENABLE_CORS 0 (CORS
+#                needs 1024)
+#   httpdtx8k, httpdtx64k        SSF_HTTPD_CONFIG_TX_BUF_SIZE 8192 and 65535
+#   httpdparams1, httpdparams16  SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS 1 and 16
+#   httpdlinger1 SSF_HTTPD_CONFIG_LINGER_TICKS 1
+#   httpdpoll1   SSF_HTTPD_CONFIG_POLL_TICKS 1
+#   httpdcors0, httpdsse0, httpdstatic0   one feature compiled out
+#   httpdmin     every option at its floor and every feature out (1 connection, 1 listener,
+#                RX 256, TX 512, 1 route parameter, linger and poll 1 tick)
 #
 # SNTP client options at their edges (SNTPC-V03); these rows run only the ssfsntpc tests:
 #
@@ -215,7 +232,8 @@ R=$(cd -- "$script_dir/../../.." && pwd)
 V=$R/unittest/build-cov/variants
 TESTS="SSFRSAUnitTest SSFECUnitTest SSFECDSAUnitTest SSFX509UnitTest SSFCMSUnitTest SSFTLSUnitTest SSFPKeyUnitTest SSFTLSCUnitTest SSFJsonUnitTest SSFGObjUnitTest SSFAWSProvUnitTest"
 MQTTC_TESTS="SSFMQTTPktUnitTest SSFMQTTCUnitTest"
-HTTP_TESTS="SSFHTTPHdrUnitTest SSFHTTPCUnitTest"
+HTTP_TESTS="SSFHTTPHdrUnitTest SSFHTTPCUnitTest SSFHTTPDUnitTest"
+HTTPD_TESTS="SSFHTTPHdrUnitTest SSFHTTPDUnitTest"
 SNTP_TESTS="SSFSNTPCUnitTest"
 FS_TESTS="SSFFSUnitTest SSFFSSimUnitTest"
 FSR_TESTS="SSFFSRUnitTest SSFFSSimUnitTest"
@@ -234,6 +252,12 @@ MLDSA_OFF="SSF_MLDSA_CONFIG_ENABLE_44=0 SSF_MLDSA_CONFIG_ENABLE_65=0 SSF_MLDSA_C
 LMS_SHA256_OFF="SSF_LMS_CONFIG_ENABLE_SHA256_M32=0 SSF_LMS_CONFIG_ENABLE_SHA256_M24=0"
 LMS_SHAKE_OFF="SSF_LMS_CONFIG_ENABLE_SHAKE_M32=0 SSF_LMS_CONFIG_ENABLE_SHAKE_M24=0"
 SLHDSA_SHAKE_OFF="SSF_SLHDSA_CONFIG_ENABLE_SHAKE=0"
+HTTPD_MIN=""
+HTTPD_MIN="$HTTPD_MIN SSF_HTTPD_CONFIG_MAX_CONNS=1 SSF_HTTPD_CONFIG_MAX_LISTENERS=1"
+HTTPD_MIN="$HTTPD_MIN SSF_HTTPD_CONFIG_RX_BUF_SIZE=256 SSF_HTTPD_CONFIG_TX_BUF_SIZE=512"
+HTTPD_MIN="$HTTPD_MIN SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS=1 SSF_HTTPD_CONFIG_LINGER_TICKS=1"
+HTTPD_MIN="$HTTPD_MIN SSF_HTTPD_CONFIG_POLL_TICKS=1 SSF_HTTPD_CONFIG_ENABLE_CORS=0"
+HTTPD_MIN="$HTTPD_MIN SSF_HTTPD_CONFIG_ENABLE_SSE=0 SSF_HTTPD_CONFIG_ENABLE_STATIC=0"
 VARIANTS="
 pkcs1off|SSF_RSA_CONFIG_ENABLE_PKCS1_V15=0
 pssoff|SSF_RSA_CONFIG_ENABLE_PSS=0
@@ -336,6 +360,23 @@ interim255|SSF_HTTPC_CONFIG_MAX_INTERIM=255
 host2|SSF_HTTPC_CONFIG_MAX_HOST_SIZE=2
 bufmin|SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE=64 SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE=64
 tls0|SSF_HTTPC_CONFIG_ENABLE_TLS=0
+httpd1|SSF_HTTPD_CONFIG_MAX_CONNS=1
+httpd64|SSF_HTTPD_CONFIG_MAX_CONNS=64
+httpdlis1|SSF_HTTPD_CONFIG_MAX_LISTENERS=1
+httpdlis8|SSF_HTTPD_CONFIG_MAX_LISTENERS=8
+httpdrx256|SSF_HTTPD_CONFIG_RX_BUF_SIZE=256
+httpdrx64k|SSF_HTTPD_CONFIG_RX_BUF_SIZE=65535
+httpdtx512|SSF_HTTPD_CONFIG_TX_BUF_SIZE=512 SSF_HTTPD_CONFIG_ENABLE_CORS=0
+httpdtx8k|SSF_HTTPD_CONFIG_TX_BUF_SIZE=8192
+httpdtx64k|SSF_HTTPD_CONFIG_TX_BUF_SIZE=65535
+httpdparams1|SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS=1
+httpdparams16|SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS=16
+httpdlinger1|SSF_HTTPD_CONFIG_LINGER_TICKS=1
+httpdpoll1|SSF_HTTPD_CONFIG_POLL_TICKS=1
+httpdcors0|SSF_HTTPD_CONFIG_ENABLE_CORS=0
+httpdsse0|SSF_HTTPD_CONFIG_ENABLE_SSE=0
+httpdstatic0|SSF_HTTPD_CONFIG_ENABLE_STATIC=0
+httpdmin|$HTTPD_MIN
 sntpc1|SSF_SNTPC_CONFIG_MAX_SERVERS=1
 sntpc2|SSF_SNTPC_CONFIG_MAX_SERVERS=2
 userfile|SSF_CONFIG_USER_FILE=ssfuser_opt.h
@@ -360,6 +401,7 @@ _opt_header() {
         SSF_AWSPROV_CONFIG_*) echo _opt/ssfawsprov_opt.h ;;
         SSF_HTTPC_CONFIG_*) echo _opt/ssfhttpc_opt.h ;;
         SSF_HTTP_CONFIG_*)  echo _opt/ssfhttp_opt.h ;;
+        SSF_HTTPD_CONFIG_*) echo _opt/ssfhttpd_opt.h ;;
         SSF_SNTPC_CONFIG_*) echo _opt/ssfsntpc_opt.h ;;
         SSF_HMAC_CONFIG_*)  echo _opt/ssfhmac_opt.h ;;
         SSF_SHA3_CONFIG_*)  echo _opt/ssfsha3_opt.h ;;
@@ -473,7 +515,9 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
                  vt="$vt SSFPoly1305UnitTest SSFAESGCMUnitTest SSFFE25519UnitTest"
                  vt="$vt SSFX25519UnitTest SSFEd25519UnitTest" ;;
         tlsc*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
+        httpd*) vt="$HTTPD_TESTS" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
+        chunkline1) vt="SSFHTTPHdrUnitTest SSFHTTPCUnitTest" ;;
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;
         userfile) vt="SSFBase64URLUnitTest SSFBFifoUnitTest SSFCfgUnitTest SSFCLIUnitTest"
                   vt="$vt SSFCMSUnitTest SSFDTimeUnitTest SSFECUnitTest SSFEd25519UnitTest"

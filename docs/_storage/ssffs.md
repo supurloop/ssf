@@ -109,7 +109,7 @@ bool AppFSStart(void *flashCtx)
 
     if (SSFFSMount(&_appVol, flashCtx, APP_FS_SECTORS, NULL, 0, &outcome)) return true;
     if (outcome != SSF_FS_OUTCOME_NOT_FORMATTED) return false;
-    if (SSFFSFormat(flashCtx, APP_FS_SECTORS, NULL, 0, &outcome) == false) return false;
+    if (SSFFSFormat(flashCtx, APP_FS_SECTORS, NULL, 0, NULL, &outcome) == false) return false;
     return SSFFSMount(&_appVol, flashCtx, APP_FS_SECTORS, NULL, 0, &outcome);
 }
 ```
@@ -169,7 +169,7 @@ sectors  >= 1 + ceil((sum of all files + largest file + overhead) / D)
 overhead  = R x (number of files + 2), plus 16 bytes per file on encrypted volumes,
             plus each file's padding to SSF_FS_PROGRAM_UNIT
 D         = SSF_FS_SECTOR_SIZE - H - R - SSF_FS_MIN_EXTENT
-H, R      = 74 and 44 bytes at SSF_FS_PROGRAM_UNIT 1; 128 and 64 at 16 (sector header, record)
+H, R      = 114 and 44 bytes at SSF_FS_PROGRAM_UNIT 1; 160 and 64 at 16 (sector header, record)
 ```
 
 Then confirm on the host: load the worst-case files into an `ssffssim` volume and check that
@@ -198,9 +198,13 @@ encrypted and unencrypted volumes can coexist.
 - **Construction:** AES-256-SIV ([RFC 5297](https://www.rfc-editor.org/rfc/rfc5297)) with the
   file name as associated data; the 16-byte tag precedes the ciphertext. CRCs cover the stored
   bytes, so Mount and reclaim work without the key. SIV needs no nonce or RNG.
-- **Keys:** pass the 32-byte key to `SSFFSFormat()` and `SSFFSMount()`. A key check value in
-  every sector header makes a wrong key fail Mount with `KEY`. The key is never written to
-  flash; the derived key in the volume is zeroed by `SSFFSUnmount()` or a failed Mount.
+- **Keys:** pass the 32-byte key to `SSFFSFormat()` and `SSFFSMount()`, and 16 random salt
+  bytes to `SSFFSFormat()` (a hardware RNG or seeded [`ssfprng`](../_crypto/ssfprng.md)).
+  HKDF-SHA256 derives the SIV key and a key check value from the key and the salt, which every
+  sector header stores; a wrong key fails Mount with `KEY`. A fresh salt at each Format gives
+  each volume its own keys, so volumes under one key cannot exchange files. The key is never
+  written to flash; the derived key in the volume is zeroed by `SSFFSUnmount()` or a failed
+  Mount.
 - **Reads:** a bad tag returns `AUTH_FAIL` with the buffer zeroed and never falls back, so a
   forged version cannot reveal an older one. A newest version whose CRC is damaged still falls
   back (`OLDER_VERSION`), so rollback by one version needs no forgery. Mount checks CRCs only.
@@ -214,13 +218,20 @@ encrypted and unencrypted volumes can coexist.
 
 <!-- doccheck: include ssffs.h -->
 ```c
+bool AppRandom(uint8_t *buf, size_t len);   /* A hardware RNG */
+
 bool AppSecureFSStart(SSFFSVol_t *vol, void *flashCtx, const uint8_t key[SSF_FS_KEY_SIZE])
 {
     SSFFSOutcome_t outcome;
+    uint8_t salt[SSF_FS_SALT_SIZE];
 
     /* On KEY never retry without the key: the encrypted flag is not authenticated, and a */
     /* keyless mount of a tampered volume reads tags and ciphertext as file data.         */
-    return SSFFSMount(vol, flashCtx, 8u, key, SSF_FS_KEY_SIZE, &outcome);  /* wrong key: KEY */
+    if (SSFFSMount(vol, flashCtx, 8u, key, SSF_FS_KEY_SIZE, &outcome)) return true;
+    if (outcome != SSF_FS_OUTCOME_NOT_FORMATTED) return false;
+    if (AppRandom(salt, sizeof(salt)) == false) return false;
+    if (SSFFSFormat(flashCtx, 8u, key, SSF_FS_KEY_SIZE, salt, &outcome) == false) return false;
+    return SSFFSMount(vol, flashCtx, 8u, key, SSF_FS_KEY_SIZE, &outcome);
 }
 ```
 
@@ -379,7 +390,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFFSFormat(ctxOpt, sectorCount, keyOpt, keyLen, outcomeOutOpt)`](#ssffsformat) | Create an empty volume |
+| [`bool SSFFSFormat(ctxOpt, sectorCount, keyOpt, keyLen, saltOpt, outcomeOutOpt)`](#ssffsformat) | Create an empty volume |
 | [`bool SSFFSMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOutOpt)`](#ssffsmount) | Mount a volume |
 | [`void SSFFSUnmount(vol)`](#ssffsunmount) | Unmount a volume |
 | [`void SSFFSStat(vol, statOut)`](#ssffsstat) | Space, file count and wear figures |
@@ -397,6 +408,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_FS_NAME_MAX_LEN` | Constant | `15`, most characters in a file name |
 | `SSF_FS_KEY_SIZE` | Constant | `32`, the volume key size |
 | `SSF_FS_TAG_SIZE` | Constant | `16`, flash bytes added to each file on encrypted volumes |
+| `SSF_FS_SALT_SIZE` | Constant | `16`, the salt given to `SSFFSFormat()` with a key |
 | `SSF_FS_MIN_SECTORS` | Constant | `2`, the smallest volume |
 | `SSFFSOutcome_t` | Enum | Call outcome; see the [table in Notes](#notes) |
 | `SSFFSStat_t` | Struct | Figures from [`SSFFSStat()`](#ssffsstat) |
@@ -412,7 +424,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ```c
 bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
-                 SSFFSOutcome_t *outcomeOutOpt);
+                 const uint8_t *saltOpt, SSFFSOutcome_t *outcomeOutOpt);
 ```
 
 Creates an empty volume; mounts nothing. A cut leaves either the old volume or the new empty
@@ -427,6 +439,7 @@ erases them. A blank device reports erase counts `0`.
 | `sectorCount` | in | `uint16_t` | `SSF_FS_MIN_SECTORS` to `SSF_FS_MAX_SECTORS` |
 | `keyOpt` | in | `const uint8_t *` | `NULL` for no encryption, else the `SSF_FS_KEY_SIZE`-byte key |
 | `keyLen` | in | `size_t` | `0` with no key, else `SSF_FS_KEY_SIZE` |
+| `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FS_SALT_SIZE` random bytes, fresh at each Format |
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK`); `false` with `DEVICE` (format again) or `MISMATCH`.

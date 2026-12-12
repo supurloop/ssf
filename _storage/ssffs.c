@@ -230,7 +230,8 @@ static void _SSFFSHeaderEncode(const SSFFSHeader_t *hdr, uint8_t *bufOut, size_t
     SSF_PUTU32LE(&bufOut[20], hdr->eraseCount);
     memcpy(&bufOut[24], hdr->kcv, SSF_FS_KCV_SIZE);
     SSF_PUTU32LE(&bufOut[32], hdr->maxFileSize);
-    SSF_PUTU32LE(&bufOut[36], SSFCRC32(bufOut, 36u, SSF_CRC32_INITIAL));
+    memcpy(&bufOut[36], hdr->salt, SSF_FS_SALT_SIZE);
+    SSF_PUTU32LE(&bufOut[52], SSFCRC32(bufOut, 52u, SSF_CRC32_INITIAL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -244,7 +245,7 @@ static bool _SSFFSHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSHeader_t 
     SSF_REQUIRE(hdrOut != NULL);
 
     if (SSF_GETU32LE(&buf[0]) != SSF_FS_HEADER_MAGIC) return false;
-    if (SSF_GETU32LE(&buf[36]) != SSFCRC32(buf, 36u, SSF_CRC32_INITIAL)) return false;
+    if (SSF_GETU32LE(&buf[52]) != SSFCRC32(buf, 52u, SSF_CRC32_INITIAL)) return false;
     memset(hdrOut, 0, sizeof(SSFFSHeader_t));
     hdrOut->version = buf[4];
     hdrOut->flags = buf[5];
@@ -257,6 +258,7 @@ static bool _SSFFSHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSHeader_t 
     hdrOut->eraseCount = SSF_GETU32LE(&buf[20]);
     memcpy(hdrOut->kcv, &buf[24], SSF_FS_KCV_SIZE);
     hdrOut->maxFileSize = SSF_GETU32LE(&buf[32]);
+    memcpy(hdrOut->salt, &buf[36], SSF_FS_SALT_SIZE);
     return true;
 }
 
@@ -488,23 +490,25 @@ static bool _SSFFSSectorHasFiles(void *ctx, uint16_t i, uint32_t oldGen)
 
 #if SSF_FS_ENABLE_ENCRYPTION == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Derives the AES-256-SIV key and the key check value from the volume key (D17, D91):          */
-/* HKDF-SHA256, no salt, distinct info labels. Part of the on-flash format.                      */
+/* Derives the AES-256-SIV key and the key check value from the volume key and the volume's     */
+/* salt (D17, D91): HKDF-SHA256, distinct info labels. The salt makes them differ between        */
+/* volumes under one key (crypto audit USE-08). Part of the on-flash format.                     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSDeriveKeys(const uint8_t *key, uint8_t *sivKeyOutOpt, uint8_t *kcvOut)
+static void _SSFFSDeriveKeys(const uint8_t *key, const uint8_t *salt, uint8_t *sivKeyOutOpt,
+                             uint8_t *kcvOut)
 {
     static const uint8_t sivInfo[] = "ssffs v1 siv";
     static const uint8_t kcvInfo[] = "ssffs v1 kcv";
 
-    SSF_REQUIRE((key != NULL) && (kcvOut != NULL));
+    SSF_REQUIRE((key != NULL) && (salt != NULL) && (kcvOut != NULL));
 
     if (sivKeyOutOpt != NULL)
     {
-        SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, NULL, 0, key, SSF_FS_KEY_SIZE, sivInfo,
-                           sizeof(sivInfo) - 1u, sivKeyOutOpt, SSF_FS_SIV_KEY_SIZE));
+        SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FS_SALT_SIZE, key, SSF_FS_KEY_SIZE,
+                           sivInfo, sizeof(sivInfo) - 1u, sivKeyOutOpt, SSF_FS_SIV_KEY_SIZE));
     }
-    SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, NULL, 0, key, SSF_FS_KEY_SIZE, kcvInfo,
-                       sizeof(kcvInfo) - 1u, kcvOut, SSF_FS_KCV_SIZE));
+    SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FS_SALT_SIZE, key, SSF_FS_KEY_SIZE,
+                       kcvInfo, sizeof(kcvInfo) - 1u, kcvOut, SSF_FS_KCV_SIZE));
 }
 #endif /* SSF_FS_ENABLE_ENCRYPTION */
 
@@ -512,7 +516,8 @@ static void _SSFFSDeriveKeys(const uint8_t *key, uint8_t *sivKeyOutOpt, uint8_t 
 /* Returns true if sector i (erased first if isErase) got a new header; false on a failure.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSFormatSector(void *ctx, uint16_t i, uint16_t sectorCount, uint32_t generation,
-                               uint32_t maxEraseCount, const uint8_t *kcvOpt, bool isErase)
+                               uint32_t maxEraseCount, const uint8_t *kcvOpt,
+                               const uint8_t *saltOpt, bool isErase)
 {
     SSFFSHeader_t hdr;
     uint32_t eraseCount = maxEraseCount;
@@ -538,6 +543,7 @@ static bool _SSFFSFormatSector(void *ctx, uint16_t i, uint16_t sectorCount, uint
     {
         hdr.flags = SSF_FS_HEADER_FLAG_ENCRYPTED;
         memcpy(hdr.kcv, kcvOpt, SSF_FS_KCV_SIZE);
+        memcpy(hdr.salt, saltOpt, SSF_FS_SALT_SIZE);
     }
     return _SSFFSProgramHeaders(ctx, i, &hdr);
 }
@@ -567,7 +573,7 @@ static void _SSFFSRequirePortGeometry(void *ctxOpt, uint16_t sectorCount)
 /* Returns true if the volume was formatted, else false with the reason in *outcomeOutOpt.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
-                 SSFFSOutcome_t *outcomeOutOpt)
+                 const uint8_t *saltOpt, SSFFSOutcome_t *outcomeOutOpt)
 {
     SSFFSHeader_t hdr;
     uint8_t kcv[SSF_FS_KCV_SIZE];
@@ -583,14 +589,15 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
 
     SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && (sectorCount <= SSF_FS_MAX_SECTORS));
     SSF_REQUIRE(_SSFFSIsKeyValid(keyOpt, keyLen));
+    SSF_REQUIRE((keyOpt == NULL) == (saltOpt == NULL));    /* A salt with a key only (USE-08) */
     _SSFFSRequirePortGeometry(ctxOpt, sectorCount);
 
-    /* An encrypted volume carries the key check value in every header (D17, D18) */
+    /* An encrypted volume carries the salt and key check value in every header (D17, D18) */
     memset(kcv, 0, sizeof(kcv));
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     if (keyOpt != NULL)
     {
-        _SSFFSDeriveKeys(keyOpt, NULL, kcv);
+        _SSFFSDeriveKeys(keyOpt, saltOpt, NULL, kcv);
         kcvOpt = kcv;
     }
 #endif
@@ -618,7 +625,8 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
         isBlank[i] = (_SSFFSReadAnyHeader(ctxOpt, i, &hdr, NULL) == false) &&
                      _SSFFSIsSectorBlank(ctxOpt, SSF_FS_SECTOR_OFFSET(i));
         if (isBlank[i] == false) continue;
-        if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, kcvOpt, false) ==
+        if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, kcvOpt, saltOpt,
+                               false) ==
             false)
         {
             _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
@@ -637,7 +645,8 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
             { continue; }
             hasFiles = _SSFFSSectorHasFiles(ctxOpt, i, maxGen);
             if ((pass == 0u) && hasFiles) continue;
-            if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, kcvOpt, true) ==
+            if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, kcvOpt, saltOpt,
+                               true) ==
                 false)
             {
                 _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
@@ -803,6 +812,9 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
     bool isEncSet = false;
     bool isMaxSet = false;
     bool isKCVBad = false;
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    bool isDerived = false;
+#endif
     uint16_t i;
 
     SSF_REQUIRE(vol != NULL);
@@ -856,8 +868,18 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         else if (vol->encrypted != ((hdr.flags & SSF_FS_HEADER_FLAG_ENCRYPTED) != 0))
         { return SSF_FS_OUTCOME_MISMATCH; }
 #if SSF_FS_ENABLE_ENCRYPTION == 1
-        if ((keyOpt != NULL) && vol->encrypted &&
-            (SSFCryptCTMemEq(hdr.kcv, vol->kcv, SSF_FS_KCV_SIZE) == false)) isKCVBad = true;
+        /* The first header gives the salt and keys; every header must carry both (USE-08) */
+        if ((keyOpt != NULL) && vol->encrypted)
+        {
+            if (isDerived == false)
+            {
+                memcpy(vol->salt, hdr.salt, SSF_FS_SALT_SIZE);
+                _SSFFSDeriveKeys(keyOpt, vol->salt, vol->sivKey, vol->kcv);
+                isDerived = true;
+            }
+            if ((memcmp(hdr.salt, vol->salt, SSF_FS_SALT_SIZE) != 0) ||
+                (SSFCryptCTMemEq(hdr.kcv, vol->kcv, SSF_FS_KCV_SIZE) == false)) isKCVBad = true;
+        }
 #endif
 
         /* Both obsolete units programmed or unreadable retire the sector (D27, D96, DR11) */
@@ -1659,7 +1681,11 @@ static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
     hdr.eraseCount = sec->eraseCount;
     hdr.maxFileSize = vol->maxFileSize;
 #if SSF_FS_ENABLE_ENCRYPTION == 1
-    if (vol->encrypted) memcpy(hdr.kcv, vol->kcv, SSF_FS_KCV_SIZE);
+    if (vol->encrypted)
+    {
+        memcpy(hdr.kcv, vol->kcv, SSF_FS_KCV_SIZE);
+        memcpy(hdr.salt, vol->salt, SSF_FS_SALT_SIZE);
+    }
 #endif
 
     /* A failed header leaves the sector for reclaim */
@@ -2659,9 +2685,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
     memset(vol, 0, sizeof(SSFFSVol_t));
     vol->ctx = ctxOpt;
     vol->sectorCount = sectorCount;
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-    if (keyOpt != NULL) _SSFFSDeriveKeys(keyOpt, vol->sivKey, vol->kcv);
-#endif
     outcome = _SSFFSMountSectors(vol, keyOpt);
     if (outcome == SSF_FS_OUTCOME_OK)
     {

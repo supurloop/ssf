@@ -36,7 +36,20 @@ Steps (each TDD: failing test first, then the fix, then spot checks: ssffsr-p1 a
       cursor on it: reader + Service(Tell) through END, no assert); ServiceCrafted and
       MountService now use boundary cursors or expect the move. ssffsr.md Service cursors.
   S5  USE-05: per D3.
+      DONE 2026-12-12: nothing to change; ssffsr.md already requires a fresh random seed at each
+      Mount and says a reused seed repeats the keystream.
   S6  USE-08 (ssffs): per D4.
+      D4 shape (2026-12-12): a salt, as ssffsr. Format takes a 16-byte random salt (required
+      with a key), stored with the KCV in every sector header; HKDF uses it as salt, so the
+      SIV key and KCV differ per volume. No second SIV associated-data component.
+      DONE 2026-12-12: SSF_FS_SALT_SIZE 16; header 40 -> 56 bytes (salt at 36..51, CRC at 52);
+      SSFFSFormat(..., saltOpt, outcome), salt required with a key only; Mount derives the keys
+      from the first header of the volume's generation, and a header with another salt or KCV
+      is KEY. Test VolumeSalt (a file moved between two volumes under one key: AUTH_FAIL; same
+      salt control reads it). Pinned KCV / e02 / header images recomputed with Python hmac +
+      cryptography AESSIV (old vectors reproduced first). Geometry-tuned tests retuned for the
+      larger header: power-cut fill 3000 -> 2900 (plain PU 16 cases 456 -> 783, HEAD 711), reloc
+      "b" 600 -> 544 (needs the reclaim tie). ssffs.md Keys, example, Format; ssffssim.md.
   S7  Docs: ssffsr.md Encryption (Construction, Not protected), Service contract if D2
       changes it; ssffs.md per D4. crypto_audit.txt Done lines.
 

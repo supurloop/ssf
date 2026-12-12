@@ -71,20 +71,23 @@
 static const uint8_t _ssfFSUTKey[SSF_FS_KEY_SIZE] = { 0x01u };
 static const uint8_t _ssfFSUTKey2[SSF_FS_KEY_SIZE] = { 0x02u };
 static const uint8_t *_ssfFSUTKeyOpt;  /* Key the helpers format and mount with, or NULL */
+static uint8_t _ssfFSUTSalt[SSF_FS_SALT_SIZE] = { 0x51u, 0x52u, 0x53u };   /* Keyed Formats' */
 
-/* Pinned on-flash encryption (D91, D92), from an independent HKDF / AES-SIV: the key check   */
-/* value of _ssfFSUTKey and the stored bytes (tag, ciphertext) of "e02", 15 pattern bytes seed 2 */
+/* Pinned on-flash encryption (D91, D92, USE-08), from an independent HKDF / AES-SIV: the key  */
+/* check value of _ssfFSUTKey under the default _ssfFSUTSalt and the stored bytes (tag,          */
+/* ciphertext) of "e02", 15 pattern bytes seed 2                                                 */
 static const uint8_t _ssfFSUTKCVImage[SSF_FS_KCV_SIZE] =
 {
-    0x7bu, 0x34u, 0x10u, 0x9du, 0x32u, 0xdeu, 0x17u, 0xcdu
+    0x72u, 0x81u, 0x64u, 0x59u, 0xa0u, 0x4au, 0x98u, 0xc3u
 };
 static const uint8_t _ssfFSUTE02Image[SSF_FS_TAG_SIZE + 15u] =
 {
-    0x7du, 0x0bu, 0x67u, 0x94u, 0x26u, 0x64u, 0x77u, 0xd3u, 0xb9u, 0x35u, 0x72u, 0xbbu,
-    0x12u, 0xa5u, 0x99u, 0x44u, 0xebu, 0x6eu, 0xd8u, 0xd6u, 0x16u, 0x1cu, 0xd6u, 0x9du,
-    0x95u, 0xe0u, 0xb4u, 0xd6u, 0xa8u, 0x28u, 0xf4u
+    0x3eu, 0x12u, 0x7eu, 0x89u, 0x15u, 0xd1u, 0x16u, 0xa2u, 0x38u, 0xe7u, 0x8bu, 0x3du,
+    0x75u, 0x38u, 0x3cu, 0x98u, 0x59u, 0x4bu, 0x69u, 0x62u, 0x90u, 0xfdu, 0xf1u, 0x6du,
+    0x0au, 0x6au, 0xe9u, 0x20u, 0x63u, 0x59u, 0xe9u
 };
 #define SSF_FS_UT_KEY_LEN(k) (((k) != NULL) ? SSF_FS_KEY_SIZE : 0u)
+#define SSF_FS_UT_SALT(k) (((k) != NULL) ? _ssfFSUTSalt : NULL)
 
 /* Pinned encodings (D73, D74) of the records built by _SSFFSUTKnownHeader/_SSFFSUTKnownSlot */
 static const uint8_t _ssfFSUTHeaderImage[SSF_FS_HEADER_SIZE] =
@@ -92,7 +95,8 @@ static const uint8_t _ssfFSUTHeaderImage[SSF_FS_HEADER_SIZE] =
     0x53u, 0x46u, 0x53u, 0x53u, 0x01u, 0x00u, 0x10u, 0x0fu, 0x00u, 0x10u, 0x00u, 0x00u,
     0x04u, 0x00u, 0x02u, 0x00u, 0x04u, 0x03u, 0x02u, 0x01u, 0x0du, 0x0cu, 0x0bu, 0x0au,
     0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u, 0x18u, 0x34u, 0x33u, 0x32u, 0x31u,
-    0xd8u, 0xe0u, 0xb4u, 0x2cu
+    0x41u, 0x42u, 0x43u, 0x44u, 0x45u, 0x46u, 0x47u, 0x48u, 0x49u, 0x4au, 0x4bu, 0x4cu,
+    0x4du, 0x4eu, 0x4fu, 0x50u, 0x89u, 0x26u, 0x2bu, 0x13u
 };
 static const uint8_t _ssfFSUTSlotImage[] =
 {
@@ -129,6 +133,7 @@ static void _SSFFSUTKnownHeader(SSFFSHeader_t *hdr)
     hdr->eraseCount = 0x0a0b0c0dul;
     for (i = 0; i < SSF_FS_KCV_SIZE; i++) hdr->kcv[i] = (uint8_t)(0x11u + i);
     hdr->maxFileSize = 0x31323334ul;
+    for (i = 0; i < SSF_FS_SALT_SIZE; i++) hdr->salt[i] = (uint8_t)(0x41u + i);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -544,32 +549,40 @@ static void _SSFFSUTFormatDBC(void)
     void *ctx = &_ssfFSUTSim;
 
     _SSFFSUTSimInit();
-    SSF_ASSERT_TEST(SSFFSFormat(ctx, 0, NULL, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_MIN_SECTORS - 1u, NULL, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_MAX_SECTORS + 1u, NULL, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, NULL, SSF_FS_KEY_SIZE, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, SSF_FS_KEY_SIZE - 1u,
+    SSF_ASSERT_TEST(SSFFSFormat(ctx, 0, NULL, 0, NULL, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_MIN_SECTORS - 1u, NULL, 0, NULL, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_MAX_SECTORS + 1u, NULL, 0, NULL, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, NULL, SSF_FS_KEY_SIZE, NULL,
                                 &outcome));
-#if SSF_FS_ENABLE_ENCRYPTION == 0
+    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, 0, _ssfFSUTSalt,
+                                &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, SSF_FS_KEY_SIZE - 1u,
+                                _ssfFSUTSalt, &outcome));
+
+    /* A salt with a key only (USE-08) */
+    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, NULL, 0, _ssfFSUTSalt, &outcome));
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, SSF_FS_KEY_SIZE, NULL,
+                                &outcome));
+#else
     /* Without encryption a key is a contract error */
     SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, SSF_FS_KEY_SIZE,
-                                &outcome));
+                                _ssfFSUTSalt, &outcome));
 #endif
 
     /* The simulator instance must match the build's geometry and hold the volume (D71) */
-    SSF_ASSERT_TEST(SSFFSFormat(NULL, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS + 1u, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(NULL, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS + 1u, NULL, 0, NULL, &outcome));
     SSFFSSimDeInit(&_ssfFSUTSim);
     _ssfFSUTSimUp = false;
     memset(&sim2, 0, sizeof(sim2));
     SSFFSSimInit(&sim2, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS,
                  SSF_FS_SECTOR_SIZE, (SSF_FS_PROGRAM_UNIT == 1u) ? 2u : 1u, NULL);
-    SSF_ASSERT_TEST(SSFFSFormat(&sim2, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(&sim2, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSFFSSimDeInit(&sim2);
     SSFFSSimInit(&sim2, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS * 2u,
                  SSF_FS_SECTOR_SIZE / 2u, SSF_FS_PROGRAM_UNIT, NULL);
-    SSF_ASSERT_TEST(SSFFSFormat(&sim2, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(&sim2, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSFFSSimDeInit(&sim2);
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 }
@@ -599,7 +612,7 @@ static void _SSFFSUTFormat(void)
     /* Blank device: generation 1, a header in every sector, no erase (D119), counts 0 */
     _SSFFSUTSimInit();
     outcome = SSF_FS_OUTCOME_MAX;
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
     _SSFFSUTCheckFormatted(SSF_FS_UT_SECTORS, 1);
     for (k = 0; k < SSF_FS_UT_SECTORS; k++) SSF_ASSERT(_SSFFSUTEraseCount((uint16_t)k) == 0);
@@ -610,7 +623,7 @@ static void _SSFFSUTFormat(void)
     /* Formatted device: two erased sectors get generation 2 and count + 1, the rest keep their */
     /* generation 1 headers for reclaim; outcome optional                                      */
     SSFFSSimResetCounters(&_ssfFSUTSim);
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, NULL));
     SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
     SSF_ASSERT((counters.erases == 2) && (counters.programs == 2));
     _SSFFSUTCheckSector(0, SSF_FS_UT_SECTORS, 2);
@@ -641,7 +654,7 @@ static void _SSFFSUTFormat(void)
     _SSFFSUTPutHeader(0, 5, 10);
     _SSFFSUTPutHeader(1, 5, 5);
     memset(&_ssfFSUTMem[2u * SSF_FS_SECTOR_SIZE], 0, 100);
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     for (k = 3; k < SSF_FS_UT_SECTORS; k++)
     {
         _SSFFSUTCheckSector((uint16_t)k, SSF_FS_UT_SECTORS, 6);
@@ -656,7 +669,7 @@ static void _SSFFSUTFormat(void)
     for (k = 0; k < SSF_FS_UT_SECTORS; k++) _SSFFSUTPutHeader((uint16_t)k, 1, 3);
     _SSFFSUTPutHeader(1, 1, 0xfffffffful);
     _SSFFSUTPutFile(0, "a.cfg", 1);
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     _SSFFSUTCheckSector(1, SSF_FS_UT_SECTORS, 2);
     _SSFFSUTCheckSector(2, SSF_FS_UT_SECTORS, 2);
     SSF_ASSERT((_SSFFSUTEraseCount(1) == 0xfffffffful) && (_SSFFSUTEraseCount(2) == 4));
@@ -670,7 +683,7 @@ static void _SSFFSUTFormat(void)
         _SSFFSUTPutFile((uint16_t)k, "a.cfg", k + 1u);
     }
     SSFFSSimResetCounters(&_ssfFSUTSim);
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
     SSF_ASSERT(counters.erases == 2);
     _SSFFSUTCheckSector(0, SSF_FS_UT_SECTORS, 2);
@@ -681,7 +694,7 @@ static void _SSFFSUTFormat(void)
 
     /* A smaller volume touches only its own sectors */
     _SSFFSUTSimInit();
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_MIN_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_MIN_SECTORS, NULL, 0, NULL, &outcome));
     _SSFFSUTCheckFormatted(SSF_FS_MIN_SECTORS, 1);
     SSF_ASSERT(_SSFFSUTAllEqual(&_ssfFSUTMem[SSF_FS_MIN_SECTORS * SSF_FS_SECTOR_SIZE],
                                 (SSF_FS_UT_SECTORS - SSF_FS_MIN_SECTORS) * SSF_FS_SECTOR_SIZE,
@@ -690,7 +703,7 @@ static void _SSFFSUTFormat(void)
     /* Generation exhausted: MISMATCH with no flash activity */
     _SSFFSUTSimInit();
     _SSFFSUTPutHeader(2, 0xfffffffful, 1);
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome) == false);
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
     SSF_ASSERT(outcome == SSF_FS_OUTCOME_MISMATCH);
     SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
     SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
@@ -702,16 +715,16 @@ static void _SSFFSUTFormat(void)
         _SSFFSUTSimInit();
         SSFFSSimFailAt(&_ssfFSUTSim, k);
         outcome = SSF_FS_OUTCOME_MAX;
-        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome) == false);
+        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
         SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
     }
     for (k = 0; k < 4u; k++)
     {
         _SSFFSUTSimInit();
-        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL));
+        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, NULL));
         SSFFSSimFailAt(&_ssfFSUTSim, k);
         outcome = SSF_FS_OUTCOME_MAX;
-        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome) == false);
+        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
         SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
     }
 
@@ -723,7 +736,7 @@ static void _SSFFSUTFormat(void)
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, 0));
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, SSF_FS_HEADER_COPY_OFFSET(1)));
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, SSF_FS_SECTOR_SIZE));
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     _SSFFSUTCheckSector(1, SSF_FS_UT_SECTORS, 4);
     _SSFFSUTCheckSector(2, SSF_FS_UT_SECTORS, 4);
     SSF_ASSERT((_SSFFSUTEraseCount(1) == 10) && (_SSFFSUTEraseCount(2) == 5));
@@ -736,7 +749,7 @@ static void _SSFFSUTFormat(void)
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, 0));
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, SSF_FS_HEADER_COPY_OFFSET(1)));
     SSFFSSimCutAt(&_ssfFSUTSim, 2, SSF_FS_SIM_CUT_CLEAN);
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome) == false);
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
     SSFFSSimPowerOn(&_ssfFSUTSim);
     SSF_ASSERT(_SSFFSUTGetHeader(0, &hdr) && (hdr.generation == 3u));
     SSF_ASSERT(_SSFFSUTGetHeader(1, &hdr) && (hdr.generation == 4u));
@@ -760,7 +773,7 @@ static void _SSFFSUTFormatCut(void)
     /* Old volume, generation 1, files in sectors 1 and 3; Format erases sectors 0 and 2 */
     /* (file-free, D75: four ops) and never touches the sectors with files               */
     _SSFFSUTSimInit();
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     _SSFFSUTPutFile(1, "a.cfg", 1);
     _SSFFSUTPutFile(3, "b.cfg", 2);
     memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
@@ -773,7 +786,8 @@ static void _SSFFSUTFormatCut(void)
             memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
             SSFFSSimCutAt(&_ssfFSUTSim, k, kind);
             outcome = SSF_FS_OUTCOME_MAX;
-            SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome) == false);
+            SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome) ==
+                       false);
             SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
             SSFFSSimPowerOn(&_ssfFSUTSim);
             SSF_ASSERT(memcmp(&_ssfFSUTMem[ss], &_ssfFSUTSnap[ss], ss) == 0);
@@ -786,7 +800,7 @@ static void _SSFFSUTFormatCut(void)
             {
                 if (_SSFFSUTGetHeader(i, &hdr) && (hdr.generation == 2u)) newCount++;
             }
-            SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+            SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
             if (newCount == 0)
             {
                 SSF_ASSERT(memcmp(&_ssfFSUTMem[ss], &_ssfFSUTSnap[ss], ss) == 0);
@@ -813,7 +827,7 @@ static void _SSFFSUTFormatted(void)
     uint16_t i;
 
     _SSFFSUTSimInit();
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, NULL));
     for (i = 0; i < SSF_FS_UT_SECTORS; i++)
     {
         _ssfFSUTSlotNext[i] = 0;
@@ -1567,7 +1581,8 @@ static void _SSFFSUTFresh(SSFFSVol_t *vol, uint16_t sectorCount)
 
     _SSFFSUTSimInit();
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, sectorCount, _ssfFSUTKeyOpt,
-                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), NULL));
+                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), SSF_FS_UT_SALT(_ssfFSUTKeyOpt),
+                           NULL));
     SSF_ASSERT(_SSFFSUTMount(vol, sectorCount, &outcome));
 }
 
@@ -2286,8 +2301,8 @@ static void _SSFFSUTSpace(void)
 
     /* A blank sector gets its header when first used (D21 count, volume generation) */
     _SSFFSUTSimInit();
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 3, NULL, 0, NULL));
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 3, NULL, 0, NULL));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 3, NULL, 0, NULL, NULL));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 3, NULL, 0, NULL, NULL));
     memset(&_ssfFSUTMem[SSF_FS_SECTOR_SIZE], 0xff, 2u * SSF_FS_SECTOR_SIZE);
     _SSFFSUTRemountRaw(&vol, 3);
     SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_ERASED);
@@ -3387,7 +3402,7 @@ static uint32_t _SSFFSUTBusyWorkload(uint32_t busy, bool isPumped, SSFFSSimCount
     _SSFFSUTSimInit();
     SSFFSSimSetEraseBusy(&_ssfFSUTSim, busy);
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 4, _ssfFSUTKeyOpt, SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt),
-                           NULL));
+                           SSF_FS_UT_SALT(_ssfFSUTKeyOpt), NULL));
     SSF_ASSERT(_SSFFSUTMount(&vol, 4, &outcome));
     SSFFSSimResetCounters(&_ssfFSUTSim);
     for (n = 0; n < 40u; n++)
@@ -3477,8 +3492,8 @@ static void _SSFFSUTReformatted(SSFFSVol_t *vol, uint16_t count, uint32_t busy)
     SSFFSOutcome_t outcome;
 
     _SSFFSUTSimInit();
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, count, NULL, 0, NULL));
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, count, NULL, 0, NULL));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, count, NULL, 0, NULL, NULL));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, count, NULL, 0, NULL, NULL));
     SSF_ASSERT(_SSFFSUTMount(vol, count, &outcome));
     SSFFSSimSetEraseBusy(&_ssfFSUTSim, busy);
     SSFFSSimResetCounters(&_ssfFSUTSim);
@@ -3620,7 +3635,7 @@ static void _SSFFSUTBackgroundCuts(void)
         {
             memset(exists, 0, sizeof(exists));
             _SSFFSUTSimInit();
-            SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 4, NULL, 0, NULL));
+            SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 4, NULL, 0, NULL, NULL));
             SSF_ASSERT(_SSFFSUTMount(&vol, 4, &outcome));
             SSFFSSimSetEraseBusy(&_ssfFSUTSim, 2);
 
@@ -4193,6 +4208,82 @@ static void _SSFFSUTCheckNoKey(const SSFFSVol_t *vol)
 
 
 /* --------------------------------------------------------------------------------------------- */
+/* Changes the salt the helpers format with; a second call restores it.                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFlipSalt(void)
+{
+    _ssfFSUTSalt[0] ^= 0x80u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that two volumes formatted with one key do not share keys (crypto audit USE-08):  */
+/* their key check values differ, and a file's slot and data moved from one into the other     */
+/* under the same name fail AUTH_FAIL instead of reading back (as they do between two volumes  */
+/* with the same salt).                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTVolumeSaltMove(bool isSameSalt);
+
+static void _SSFFSUTVolumeSalt(void)
+{
+    _SSFFSUTVolumeSaltMove(true);
+    _SSFFSUTVolumeSaltMove(false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Moves "a" from volume A into volume B (same key; the same salt if isSameSalt) and reads it.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTVolumeSaltMove(bool isSameSalt)
+{
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    const size_t len = SSF_FS_UT_SMALL;
+    const uint32_t hdrBytes = 2u * SSF_FS_HEADER_PROG_SIZE;   /* Both header copies */
+    SSFFSVol_t vol;
+    SSFFSHeader_t hdrA;
+    SSFFSHeader_t hdrB;
+    SSFFSOutcome_t outcome;
+    size_t readLen;
+    uint32_t base;
+    uint16_t i;
+
+    _ssfFSUTKeyOpt = _ssfFSUTKey;
+
+    /* Volume A: "a" with seed 1; its flash image kept */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, 1), len, &outcome));
+    SSFFSUnmount(&vol);
+    SSF_ASSERT(_SSFFSUTGetHeader(0, &hdrA));
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTMem));
+
+    /* Volume B, same key, another Format: "a" with seed 2, at the same place as in A */
+    if (isSameSalt == false) _SSFFSUTFlipSalt();
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, 2), len, &outcome));
+    SSFFSUnmount(&vol);
+    SSF_ASSERT(_SSFFSUTGetHeader(0, &hdrB));
+    SSF_ASSERT((memcmp(hdrA.kcv, hdrB.kcv, SSF_FS_KCV_SIZE) == 0) == isSameSalt);
+
+    /* B's headers with A's slots and data: A's "a" authenticates on B only with A's salt */
+    for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+    {
+        base = (uint32_t)i * SSF_FS_SECTOR_SIZE;
+        memcpy(&_ssfFSUTMem[base + hdrBytes], &_ssfFSUTSnap[base + hdrBytes],
+               SSF_FS_SECTOR_SIZE - hdrBytes);
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    if (isSameSalt) _SSFFSUTCheckRead(&vol, "a", len, 1, SSF_FS_OUTCOME_OK);
+    else
+    {
+        readLen = 12345u;
+        SSF_ASSERT(SSFFSReadFile(&vol, "a", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen,
+                                 &outcome) == false);
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_AUTH_FAIL);
+        _SSFFSUTFlipSalt();
+    }
+    SSFFSUnmount(&vol);
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests encrypted volumes (FS-M08): round trips, sizes, R02 by tag, KEY outcomes, key     */
 /* zeroization, tamper cases (D57) and the workloads and threads on an encrypted volume.         */
 /* --------------------------------------------------------------------------------------------- */
@@ -4318,7 +4409,7 @@ static void _SSFFSUTEncrypt(void)
     memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
 
     /* Plain Format over an encrypted volume, then a key on a plain volume -> KEY */
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
     SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
     _ssfFSUTKeyOpt = NULL;
@@ -4330,7 +4421,7 @@ static void _SSFFSUTEncrypt(void)
     /* And a keyed Format over the plain volume */
     _ssfFSUTKeyOpt = _ssfFSUTKey2;
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, _ssfFSUTKey2, SSF_FS_KEY_SIZE,
-                           &outcome));
+                           _ssfFSUTSalt, &outcome));
     SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) && vol.encrypted);
     SSFFSUnmount(&vol);
     _ssfFSUTKeyOpt = _ssfFSUTKey;
@@ -4409,7 +4500,7 @@ static void _SSFFSUTEncrypt(void)
 #define SSF_FS_UT_CUT_SECTORS (12u)
 #define SSF_FS_UT_CUT_NAMES (24u)            /* f0..f6, then x00.. for the fill */
 #define SSF_FS_UT_CUT_FILES (7u)
-#define SSF_FS_UT_CUT_FILL_LEN (3000u)
+#define SSF_FS_UT_CUT_FILL_LEN (2900u)  /* The last fill reclaims before FULL (PU 1, 16) */
 #define SSF_FS_UT_CUT_OP_WRITE (0u)
 #define SSF_FS_UT_CUT_OP_REMOVE (1u)
 #define SSF_FS_UT_CUT_OP_RECLAIM (2u)
@@ -4736,7 +4827,7 @@ static uint32_t _SSFFSUTPowerCuts(const uint8_t *keyOpt, uint32_t busy)
     SSFFSSimInit(&_ssfFSUTCutSim, _ssfFSUTCutMem, sizeof(_ssfFSUTCutMem), SSF_FS_UT_CUT_SECTORS,
                  SSF_FS_SECTOR_SIZE, SSF_FS_PROGRAM_UNIT, NULL);
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTCutSim, SSF_FS_UT_CUT_SECTORS, keyOpt,
-                           SSF_FS_UT_KEY_LEN(keyOpt), NULL));
+                           SSF_FS_UT_KEY_LEN(keyOpt), SSF_FS_UT_SALT(keyOpt), NULL));
     SSFFSSimSetEraseBusy(&_ssfFSUTCutSim, busy);
 
     for (s = 0; _SSFFSUTCutNext(s, result, outcome, moreWork, &phase, &index, &st); s++)
@@ -5187,7 +5278,8 @@ static void _SSFFSUTEndRun(const SSFFSUTEndWork_t *w, uint8_t *mem, size_t memSi
     SSFFSSimInit(&_ssfFSUTEndSim, mem, memSize, w->sectors, SSF_FS_SECTOR_SIZE,
                  SSF_FS_PROGRAM_UNIT, _ssfFSUTEndErase);
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTEndSim, w->sectors, _ssfFSUTKeyOpt,
-                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), NULL));
+                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), SSF_FS_UT_SALT(_ssfFSUTKeyOpt),
+                           NULL));
     memset(&vol, 0, sizeof(vol));
     SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTEndSim, w->sectors, _ssfFSUTKeyOpt,
                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), &outcome));
@@ -5470,7 +5562,7 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState, uin
     memset(&_ssfFSUTEndSim, 0, sizeof(_ssfFSUTEndSim));
     SSFFSSimInit(&_ssfFSUTEndSim, _ssfFSUTCutMem, sizeof(_ssfFSUTCutMem), SSF_FS_UT_MODEL_SECTORS,
                  SSF_FS_SECTOR_SIZE, SSF_FS_PROGRAM_UNIT, NULL);
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTEndSim, SSF_FS_UT_MODEL_SECTORS, NULL, 0, NULL));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTEndSim, SSF_FS_UT_MODEL_SECTORS, NULL, 0, NULL, NULL));
     memset(&vol, 0, sizeof(vol));
     SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTEndSim, SSF_FS_UT_MODEL_SECTORS, NULL, 0, &outcome));
     SSFFSSimSetEraseBusy(&_ssfFSUTEndSim, busy);
@@ -5589,11 +5681,15 @@ static void _SSFFSUTModel(void)
 }
 
 #define SSF_FS_UT_RELOC_SECTORS (4u)
+/* "a"'s sector must hold as many "b" versions as a sector without "a" (4 KB sectors, PU 1 and */
+/* 16: 526 to 562 bytes), or reclaim never picks it: its reclaimable bytes tie and the lower  */
+/* index wins                                                                                 */
+#define SSF_FS_UT_RELOC_B_LEN (544u)
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes "a" (100 bytes, seed 1), then rewrites "b" (600 bytes, seed j) until the next rewrite */
-/* relocates "a"; leaves the volume before that write in the snapshot, unmounted. Returns that   */
-/* write's seed j, and its op count in *opsOut.                                                  */
+/* Writes "a" (100 bytes, seed 1), then rewrites "b" (SSF_FS_UT_RELOC_B_LEN bytes, seed j) until */
+/* the next rewrite relocates "a"; leaves the volume before that write in the snapshot,          */
+/* unmounted. Returns that write's seed j, and its op count in *opsOut.                          */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFFSUTRelocSetup(SSFFSVol_t *vol, uint32_t *opsOut)
 {
@@ -5615,7 +5711,7 @@ static uint8_t _SSFFSUTRelocSetup(SSFFSVol_t *vol, uint32_t *opsOut)
         _SSFFSUTRestoreN(vol, SSF_FS_UT_RELOC_SECTORS);
         loc = _SSFFSUTEntry(vol, "a")->current.ext[0];
         _SSFFSUTOps(&programs, &erases);
-        SSF_ASSERT(_SSFFSUTWrite(vol, "b", 600, j, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(vol, "b", SSF_FS_UT_RELOC_B_LEN, j, SSF_FS_OUTCOME_OK));
         _SSFFSUTOps(&programs2, &erases2);
         ent = _SSFFSUTEntry(vol, "a");
         if ((j > 2u) && ((ent->current.ext[0].sector != loc.sector) ||
@@ -5650,7 +5746,8 @@ static void _SSFFSUTRelocateFaults(void)
         _SSFFSUTRestoreN(&vol, SSF_FS_UT_RELOC_SECTORS);
         SSFFSSimFailAt(&_ssfFSUTSim, k);
         outcome = SSF_FS_OUTCOME_MAX;
-        if (SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(600, j), 600, &outcome) == false)
+        if (SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(SSF_FS_UT_RELOC_B_LEN, j),
+                           SSF_FS_UT_RELOC_B_LEN, &outcome) == false)
         {
             SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
             failed++;
@@ -5661,8 +5758,8 @@ static void _SSFFSUTRelocateFaults(void)
             /* where _SSFFSUTFaultSweep checks the outcome against a remount)                 */
             older = (_SSFFSUTEntry(&vol, "b")->flags & SSF_FS_ENTRY_OLDER_VERSION) ?
                     SSF_FS_OUTCOME_OLDER_VERSION : SSF_FS_OUTCOME_OK;
-            _SSFFSUTCheckRead(&vol, "b", 600, (uint8_t)(j - 1u), older);
-            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 600, j, SSF_FS_OUTCOME_OK));
+            _SSFFSUTCheckRead(&vol, "b", SSF_FS_UT_RELOC_B_LEN, (uint8_t)(j - 1u), older);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", SSF_FS_UT_RELOC_B_LEN, j, SSF_FS_OUTCOME_OK));
         }
         else SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
         SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
@@ -5670,12 +5767,13 @@ static void _SSFFSUTRelocateFaults(void)
         /* Later writes reclaim the victim again */
         for (x = 0; x < 6u; x++)
         {
-            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 600, (uint8_t)(j + 1u + x), SSF_FS_OUTCOME_OK));
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", SSF_FS_UT_RELOC_B_LEN, (uint8_t)(j + 1u + x),
+                                     SSF_FS_OUTCOME_OK));
             _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
         }
         _SSFFSUTRemount(&vol);
         _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
-        _SSFFSUTCheckRead(&vol, "b", 600, (uint8_t)(j + 6u), SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "b", SSF_FS_UT_RELOC_B_LEN, (uint8_t)(j + 6u), SSF_FS_OUTCOME_OK);
         SSFFSUnmount(&vol);
     }
 
@@ -5714,7 +5812,8 @@ static void _SSFFSUTRelocateFlip(void)
         _SSFFSUTRestoreN(&vol, SSF_FS_UT_RELOC_SECTORS);
         SSFFSSimReadFaultAt(&_ssfFSUTSim, at, n, SSF_FS_SIM_READ_FAULT_FLIP);
         outcome = SSF_FS_OUTCOME_MAX;
-        if (SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(600, j), 600, &outcome) == false)
+        if (SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(SSF_FS_UT_RELOC_B_LEN, j),
+                           SSF_FS_UT_RELOC_B_LEN, &outcome) == false)
         {
             SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
             refused++;
@@ -5725,7 +5824,8 @@ static void _SSFFSUTRelocateFlip(void)
         _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
         _SSFFSUTRemount(&vol);
         _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
-        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 600, (uint8_t)(j + 1u), SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", SSF_FS_UT_RELOC_B_LEN, (uint8_t)(j + 1u),
+                                 SSF_FS_OUTCOME_OK));
         _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
         SSFFSUnmount(&vol);
         if (n == 0) SSF_ASSERT(counters.readFaults == 1u);
@@ -6630,6 +6730,9 @@ void SSFFSUnitTest(void)
 #endif /* SSF_FS_UT_STD */
     _SSFFSUTVersionPack();
     _SSFFSUTEmptyAtTop();
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    _SSFFSUTVolumeSalt();
+#endif
 #if SSF_FS_UT_MAX_FILE_FITS == 1
     _SSFFSUTMaxFile();
 #endif

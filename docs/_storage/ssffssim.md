@@ -79,7 +79,7 @@ bool AppCutTest(void)
     memset(&sim, 0, sizeof(sim));
     SSFFSSimInit(&sim, _appMem, sizeof(_appMem), APP_SECTORS, SSF_FS_SECTOR_SIZE,
                  SSF_FS_PROGRAM_UNIT, NULL);
-    if (SSFFSFormat(&sim, APP_SECTORS, NULL, 0, NULL) == false) return false;
+    if (SSFFSFormat(&sim, APP_SECTORS, NULL, 0, NULL, NULL) == false) return false;
     memset(&vol, 0, sizeof(vol));
     if (SSFFSMount(&vol, &sim, APP_SECTORS, NULL, 0, NULL) == false) return false;
     if (SSFFSWriteFile(&vol, "f", oldData, sizeof(oldData), NULL) == false) return false;

@@ -48,6 +48,7 @@ extern "C" {
 #define SSF_FS_NAME_MAX_LEN (15u)      /* File name characters, excluding the NUL terminator */
 #define SSF_FS_KEY_SIZE     (32u)      /* AES-256 volume key */
 #define SSF_FS_TAG_SIZE     (16u)      /* AES-SIV tag stored with each encrypted file */
+#define SSF_FS_SALT_SIZE    (16u)      /* Random salt given to Format with a key (USE-08) */
 #define SSF_FS_MIN_SECTORS  (2u)       /* One reserve sector plus at least one data sector */
 
 /* On-flash format (D72..D74): little endian, records padded to SSF_FS_PROGRAM_UNIT */
@@ -56,7 +57,7 @@ extern "C" {
 #define SSF_FS_SIV_KEY_SIZE (64u)               /* AES-256-SIV key derived from the key (D91) */
 #define SSF_FS_ROUND_UP_PU(n) \
     ((((n) + SSF_FS_PROGRAM_UNIT - 1u) / SSF_FS_PROGRAM_UNIT) * SSF_FS_PROGRAM_UNIT)
-#define SSF_FS_HEADER_SIZE (40u)                /* Encoded header, CRC included */
+#define SSF_FS_HEADER_SIZE (56u)                /* Encoded header, CRC included */
 #define SSF_FS_HEADER_PROG_SIZE SSF_FS_ROUND_UP_PU(SSF_FS_HEADER_SIZE)
 /* Header region (D96): two header copies, then two obsolete units */
 #define SSF_FS_HEADER_COPY_OFFSET(c) ((uint32_t)(c) * SSF_FS_HEADER_PROG_SIZE)
@@ -128,6 +129,7 @@ typedef struct
     uint32_t eraseCount;
     uint8_t kcv[SSF_FS_KCV_SIZE];
     uint32_t maxFileSize;              /* SSF_FS_MAX_FILE_SIZE of the build that formatted it */
+    uint8_t salt[SSF_FS_SALT_SIZE];    /* HKDF salt of an encrypted volume, else zero */
 } SSFFSHeader_t;
 
 /* RAM form of a slot (D74) */
@@ -218,6 +220,7 @@ typedef struct
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     uint8_t sivKey[SSF_FS_SIV_KEY_SIZE];  /* Derived AES-256-SIV key (D91); zeroized at Unmount */
     uint8_t kcv[SSF_FS_KCV_SIZE];         /* Key check value written to new headers (D17) */
+    uint8_t salt[SSF_FS_SALT_SIZE];       /* The volume's salt, written to new headers */
 #endif
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_FS_THREAD_SYNC_DECLARATION;    /* Volume lock (D51) */
@@ -235,7 +238,7 @@ typedef struct
 /* No call may be made from an interrupt handler (calls wait on flash programs).                 */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
-                 SSFFSOutcome_t *outcomeOutOpt);
+                 const uint8_t *saltOpt, SSFFSOutcome_t *outcomeOutOpt);
 bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
                 size_t keyLen, SSFFSOutcome_t *outcomeOutOpt);
 void SSFFSUnmount(SSFFSVol_t *vol);

@@ -28,6 +28,7 @@ table. An [example](#example) puts them together.
 - [`ssfnet.h`](../../_net/ssfnet.h): listeners and transports
 - [`ssfhttphdr`](ssfhttphdr.md): request and response heads
 - [`ssfdec`](../_codec/ssfdec.md): decimal numbers in fields
+- [`ssfstr`](../_codec/ssfstr.md): string lengths and comparisons
 - [`ssfmatch`](../_codec/ssfmatch.md): route patterns
 - [`ssfuri`](../_codec/ssfuri.md), [`ssfhex`](../_codec/ssfhex.md): decoding parameters
 - [`ssfbase64`](../_codec/ssfbase64.md), [`ssfcrypt`](../_crypto/ssfcrypt.md): Basic
@@ -790,16 +791,16 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 10.8–15.6 KB | 2.1 KB–8.1 MB | 820 B–1.1 KB | — |
+| 11.0–16.0 KB | 2.1 KB–8.1 MB | 760 B–1.1 KB | — |
 
-- **Flash:** 15.3 KB with the defaults; 10.8 KB with CORS, SSE and static content compiled out.
+- **Flash:** 15.7 KB with the defaults; 11.0 KB with CORS, SSE and static content compiled out.
 - **Static RAM:** about 670 B plus, per slot, `RX_BUF_SIZE` + `TX_BUF_SIZE` + 700 B (the
   parsed head, `SSF_HTTP_CONFIG_MAX_FIELDS` × 8 B, and the chunked decoder): 23 KB with the
   defaults, 2.1 KB with 1 slot and the smallest buffers, 8.1 MB with 64 slots of 64 KB buffers.
-- **Peak Stack:** [`SSFHTTPDTask()`](#ssfhttpdtask); 820 B with CORS, SSE and static content
-  compiled out. Callbacks and the transport run on top of up to 1,024 B (`unixNowFnOpt`;
-  handlers up to 872 B, `doneFnOpt` 928 B). A server call made inside a callback, such as
-  [`Respond`](#ssfhttpdrespond), adds up to 320 B.
+- **Peak Stack:** [`SSFHTTPDTask()`](#ssfhttpdtask); 808 B with CORS, SSE and static content
+  compiled out, 760 B with one slot and the smallest buffers too. Callbacks and the transport
+  run on top of up to 1,008 B (`unixNowFnOpt`; handlers up to 856 B, `doneFnOpt` 912 B). A
+  server call made inside a callback, such as [`Respond`](#ssfhttpdrespond), adds up to 328 B.
 
 <a id="api-summary"></a>
 

@@ -115,7 +115,7 @@ typedef void (*SSFHTTPDDoneFn_t)(void *ctx, SSFHTTPDReqId_t id, SSFHTTPDDone_t r
 typedef struct
 {
     SSFCStrIn_t methodOpt;               /* A method token, not CONNECT; NULL => any method */
-    SSFCStrIn_t pattern;                 /* SSFMatchPath() pattern starting '/', e.g. "/led/{id}" */
+    SSFCStrIn_t pattern;                 /* SSFMatchPath() pattern from '/', e.g. "/led/{id}" */
     SSFHTTPDHandlerFn_t handler;
     SSFHTTPDBodyMode_t bodyMode;
     uint64_t maxBodyLen;                 /* 0 => the rx buffer room (BUFFERED) or no cap */
@@ -195,33 +195,28 @@ bool SSFHTTPDStart(const SSFHTTPDOpts_t *opts);
 /* Closes every connection and listener. */
 void SSFHTTPDStop(void);
 
-/* Accepts and serves connections; true if more work is ready now. Lowers */
-/* *nextTimeoutInOutOpt to the most ticks until the next call is due.      */
+/* Serves connections; true if more work is ready now. Lowers *nextTimeoutInOutOpt to the poll. */
 bool SSFHTTPDTask(SSFPortTick_t *nextTimeoutInOutOpt);
 
 /* Returns the number of open connections. */
 uint8_t SSFHTTPDConnCount(void);
 
-/* Sends a whole response with a copied body; false, with nothing sent, if it does not fit or */
-/* the request already has a response.                                                       */
+/* Sends a whole response with a copied body; false, with nothing sent, if it cannot. */
 bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
                      const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
                      const uint8_t *bodyOpt, size_t bodyLen);
 
-/* Starts a response whose body bodyOutFn gives after the handler returns; false, with nothing */
-/* sent, if the head does not fit or the request already has a response.                      */
+/* Starts a response whose body bodyOutFn gives later; false, with nothing sent, if it cannot. */
 bool SSFHTTPDRespondStream(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTypeOpt,
                            const SSFHTTPHdrField_t *fieldsOpt, uint16_t fieldCount,
                            uint64_t bodyLen, SSFHTTPDBodyOutFn_t bodyOutFn, void *ctxOpt);
 
 #if SSF_HTTPD_CONFIG_ENABLE_SSE == 1
-/* Starts a Server-Sent Events stream (200, text/event-stream); false, with nothing sent, if */
-/* the head does not fit or the request already has a response.                             */
+/* Starts a Server-Sent Events stream; false, with nothing sent, if it cannot. */
 bool SSFHTTPDSSEBegin(SSFHTTPDReq_t *req, const SSFHTTPHdrField_t *fieldsOpt,
                       uint16_t fieldCount, SSFHTTPDSSEReadyFn_t readyFnOpt, void *ctxOpt);
 
-/* Queues one event whole on stream id; false, with nothing queued, if tx lacks room (then */
-/* readyFnOpt is called once tx is sent) or id is not an open stream.                     */
+/* Queues one event whole on stream id; false, with nothing queued, if it cannot. */
 bool SSFHTTPDSSESend(SSFHTTPDReqId_t id, SSFCStrIn_t eventOpt, SSFCStrIn_t idOpt,
                      const uint8_t *dataOpt, size_t dataLen);
 
@@ -260,13 +255,11 @@ bool SSFHTTPDFindField(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, uint16_t *
 /* Gives the request body, NUL-terminated; "" and 0 if there is none. */
 void SSFHTTPDGetBody(const SSFHTTPDReq_t *req, const uint8_t **bodyOut, size_t *bodyLenOut);
 
-/* Copies the Basic credentials (RFC 7617) of the one Authorization field, NUL-terminated; */
-/* false, with "" in both, if absent, malformed or too long.                               */
+/* Copies the Basic credentials (RFC 7617) of Authorization; false, with "" in both, if not. */
 bool SSFHTTPDBasicCredentials(const SSFHTTPDReq_t *req, SSFCStrOut_t userStrOut,
                               size_t userStrSize, SSFCStrOut_t passStrOut, size_t passStrSize);
 
-/* Copies the Bearer token (RFC 6750) of the one Authorization field, NUL-terminated; false, */
-/* with "", if absent, malformed or too long.                                                */
+/* Copies the Bearer token (RFC 6750) of Authorization; false, with "", if not. */
 bool SSFHTTPDBearerToken(const SSFHTTPDReq_t *req, SSFCStrOut_t tokenStrOut,
                          size_t tokenStrSize);
 

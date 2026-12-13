@@ -237,10 +237,13 @@ T17 DONE  Client alerts for recognized extensions in the wrong message  [D02]
 -----------------------------------------------------------------------------------------------------
 LOW: robustness and hygiene
 -----------------------------------------------------------------------------------------------------
-T18 OPEN  Record nonce left on the stack  [A03]
+T18 DONE  Record nonce left on the stack  [A03]
     ssftls.c:369, 476: nonce = write_iv XOR seq in SSFTLSRecordEncrypt/Decrypt is not wiped; seq
     is public, so write_iv is recoverable from stale stack. Key and IV are scrubbed elsewhere.
     Fix: scrub nonce before return.
+    DONE: SSFCryptSecureZero(nonce) right after the AEAD call in SSFTLSRecordEncrypt and
+    SSFTLSRecordDecrypt (before the authentication result is acted on). No unit test: stack
+    residue is not observable without a hook; spot tests (all record traffic) pass.
 
 T19 OPEN  ClientHello2 has no room budgeted for an HRR cookie  [E04]
     SSF_TLSC_CH_SIZE (ssftlsc.h:175-177) covers CH1 at the limits, not CH2 with a cookie

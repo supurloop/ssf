@@ -5217,6 +5217,7 @@ static void _SSFTLSCUTServerHelloVersion(void)
     uint8_t a = 0xffu;
     size_t n;
     uint8_t sidLen;
+    uint8_t last;
 
     SSFTLSCInit(&_utSession2, &_utSock.transport, NULL);
     for (sidLen = 0; sidLen <= 32u; sidLen = (uint8_t)(sidLen + 16u))
@@ -5232,6 +5233,23 @@ static void _SSFTLSCUTServerHelloVersion(void)
         SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
         SSF_ASSERT(a == SSF_TLS_ALERT_PROTOCOL_VERSION);
     }
+    /* A TLS 1.2 ServerHello whose random ends with a downgrade sentinel: illegal_parameter */
+    /* for "DOWNGRD" then 1 or 0, protocol_version for any other last byte (4.1.3, T16)      */
+    for (last = 0; last < 3u; last++)
+    {
+        n = _UTSh12Body(sh, 0u, true, ext12, sizeof(ext12));
+        memcpy(&sh[2u + 24u], "DOWNGRD", 7u);
+        sh[2u + 31u] = last;
+        SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
+        SSF_ASSERT(a == ((last <= 1u) ? SSF_TLS_ALERT_ILLEGAL_PARAMETER :
+                                          SSF_TLS_ALERT_PROTOCOL_VERSION));
+    }
+    /* One byte of "DOWNGRD" changed: not a sentinel */
+    n = _UTSh12Body(sh, 0u, true, ext12, sizeof(ext12));
+    memcpy(&sh[2u + 24u], "DOWNGRE", 7u);
+    sh[2u + 31u] = 1u;
+    SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
+    SSF_ASSERT(a == SSF_TLS_ALERT_PROTOCOL_VERSION);
     /* TLS 1.3 shaped, supported_versions missing: ServerHello and HRR */
     {
         static uint8_t body[256];

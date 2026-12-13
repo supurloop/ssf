@@ -828,6 +828,15 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
     /* Did a server that does not know supported_versions answer with TLS 1.2 or earlier? */
     if (!_SSFTLSCShHasVersions(body, bodyLen))
     {
+        /* Yes, does its random end with a downgrade sentinel, "DOWNGRD" then 1 (TLS 1.2) or 0 */
+        /* (TLS 1.1 or earlier), a TLS 1.3 server's sign of an attacker's downgrade (4.1.3)?   */
+        if ((memcmp(&body[2u + 24u], "DOWNGRD", 7u) == 0) && (body[2u + 31u] <= 1u))
+        {
+            /* Yes */
+            _SSF_TLSC_SH_REJECT(s, "downgrade sentinel in ServerHello.random",
+                                SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+        }
+        /* No */
         _SSF_TLSC_SH_REJECT(s, "the server negotiated TLS 1.2 or earlier; TLS 1.3 is required",
                             SSF_TLS_ALERT_PROTOCOL_VERSION);
     }

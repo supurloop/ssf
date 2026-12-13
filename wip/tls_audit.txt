@@ -216,11 +216,15 @@ T15 DONE  Server's recv()/send() result and final state disagree  [C06]
     partial header / partial body then FIN (ERROR). Mutants: 4 caught; a redundant
     hdrComplete term removed. ssftlsd.md state table and Closing updated. Interop 43/43.
 
-T16 OPEN  Client does not check the TLS 1.2 downgrade sentinel  [D01]
+T16 DONE  Client does not check the TLS 1.2 downgrade sentinel  [D01]
     ssftlsc.c:767-786, 829-833: a ServerHello without supported_versions is refused with
     protocol_version. RFC 8446 4.1.3: MUST check the last 8 bytes of ServerHello.random and on
     "DOWNGRD\x01"/"\x00" abort with illegal_parameter. The connection is refused either way;
     only the alert differs. Fix: test the sentinel first.
+    DONE: a ServerHello without supported_versions whose random ends "DOWNGRD" 01/00 gets
+    illegal_parameter, else protocol_version as before. Tests (ServerHello TLS 1.2): last byte
+    0/1/2, and a changed "DOWNGRE". Mutants: no check, any last byte, only 1, 6 bytes (all
+    caught).
 
 T17 OPEN  Client alerts for recognized extensions in the wrong message  [D02]
     cookie or signature_algorithms_cert in EncryptedExtensions get unsupported_extension

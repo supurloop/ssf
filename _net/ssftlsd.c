@@ -3042,12 +3042,12 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     /* A setting changed under a running handshake would leave it inconsistent */
     if (!_SSFTLSDIsQuietNow(ls)) return false;
-    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     /* Is the request to clear? A listening listener then refuses handshakes */
     if ((chainDerOpt == NULL) && (chainLensOpt == NULL) && (chainCount == 0u) && (keyOpt == NULL))
     {
         /* Yes */
+        ls->cfgGen++;                /* A parsed ClientHello waiting for a permit is stale */
         ls->chainDer = NULL;
         ls->chainLens = NULL;
         ls->chainCount = 0;
@@ -3091,6 +3091,7 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
         SSF_TLS_TRACE_CERT_ERROR(&ls->trace, "Server certificate does not match its key");
         return false;
     }
+    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
     ls->chainDer = chainDerOpt;
     ls->chainLens = chainLensOpt;
     ls->chainCount = chainCount;
@@ -3109,12 +3110,12 @@ bool SSFTLSDListenerSetALPN(SSFTLSDListener_t *ls, const char *const *protosOpt,
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     /* A setting changed under a running handshake would leave it inconsistent */
     if (!_SSFTLSDIsQuietNow(ls)) return false;
-    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     /* Is the request to clear? */
     if ((protosOpt == NULL) && (count == 0u))
     {
         /* Yes */
+        ls->cfgGen++;                /* A parsed ClientHello waiting for a permit is stale */
         ls->alpnProtos = NULL;
         ls->alpnCount = 0;
         return true;
@@ -3131,6 +3132,7 @@ bool SSFTLSDListenerSetALPN(SSFTLSDListener_t *ls, const char *const *protosOpt,
             return false;
         }
     }
+    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
     ls->alpnProtos = protosOpt;
     ls->alpnCount = count;
     return true;
@@ -3163,12 +3165,12 @@ bool SSFTLSDListenerSetClientAuth(SSFTLSDListener_t *ls, SSFTLSDClientAuth_t mod
     SSF_REQUIRE((mode > SSF_TLSD_CLIENT_AUTH_MIN) && (mode < SSF_TLSD_CLIENT_AUTH_MAX));
     /* A setting changed under a running handshake would leave it inconsistent */
     if (!_SSFTLSDIsQuietNow(ls)) return false;
-    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     /* Is client authentication turned off? */
     if (mode == SSF_TLSD_CLIENT_AUTH_NONE)
     {
         /* Yes */
+        ls->cfgGen++;                /* A parsed ClientHello waiting for a permit is stale */
         ls->clientAuth = SSF_TLSD_CLIENT_AUTH_NONE;
         memset(&ls->trust, 0, sizeof(ls->trust));
         return true;
@@ -3181,6 +3183,7 @@ bool SSFTLSDListenerSetClientAuth(SSFTLSDListener_t *ls, SSFTLSDClientAuth_t mod
         return false;
     }
     /* No */
+    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
     ls->trust = *trustOpt;
     ls->clientAuth = mode;
     return true;

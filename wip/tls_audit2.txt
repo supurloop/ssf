@@ -219,10 +219,16 @@ U09 DONE  Server send() after shutdown() returns ERROR but leaves the child CONN
 -----------------------------------------------------------------------------------------------------
 NOTES
 -----------------------------------------------------------------------------------------------------
-U10 OPEN  Server setters bump cfgGen before validating  [D4, E6]
+U10 DONE  Server setters bump cfgGen before validating  [D4, E6]
     ssftlsd.c:3010, 3082, 3133 (and the void setters). A SetCert/SetALPN/SetClientAuth call that
     returns false and changes nothing still makes every parsed, waiting ClientHello stale
     (internal_error once it gets a permit). Fix: bump only on the paths that assign.
+    DONE (no decision needed: one fix). SetCert, SetALPN and SetClientAuth bump cfgGen only on
+    the paths that assign (set or clear); U07 already returns before it when busy. Tests
+    (Permits): with a parsed ClientHello waiting, three refused calls leave cfgGen as it was;
+    each of the 9 setter paths that succeeds bumps it by one, clears included. Red: the refused
+    calls bumped it. Mutants: each of the 9 bumps removed (all caught; SetSNICheck's survived
+    until it was checked directly, as the existing stale test had become vacuous for it).
 
 U11 OPEN  Client ServerHello extension bound wraps where size_t is 16 bits; not exploitable  [A1]
     ssftlsc.c:908 (pos + eLen) > extEnd, and the step at :789 (_SSFTLSCShHasVersions). Every

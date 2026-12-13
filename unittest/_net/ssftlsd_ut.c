@@ -527,6 +527,48 @@ static void _SSFTLSDUnitTestPermits(void)
 
     /* A setter while a parsed ClientHello waits makes it stale: refused once it has a permit */
     for (i = 1; i <= w; i++) _utConn[i].transport.close(&_utConn[i].transport);
+    /* ...but not a setter that refuses its arguments and changes nothing (audit U10) */
+    {
+        static const uint8_t *const nullChain[] = { NULL };
+        static const char *const nullProto[] = { NULL };
+        uint32_t gen = _utLs.cfgGen;
+
+        SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, nullChain, _utChainSrvLens, 1u, &_utKeySrv) ==
+                   false);
+        SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, nullProto, 1u) == false);
+        SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUIRE, NULL) ==
+                   false);
+        SSF_ASSERT(_utLs.cfgGen == gen);
+    }
+    /* Each change that succeeds does make it stale, clears included */
+    {
+        static const char *const protos[] = { "http/1.1" };
+        static const uint8_t *anchorDer[] = { UT_SRV_CERT };
+        static const SSFTLSRecTrustStore_t anchors = { anchorDer, _utChainSrvLens, 1u };
+        uint32_t gen = _utLs.cfgGen;
+
+        SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, _utChainSrvLens, 1u, &_utKeySrv));
+        SSF_ASSERT(_utLs.cfgGen == ++gen);
+        SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, protos, 1u));
+        SSF_ASSERT(_utLs.cfgGen == ++gen);
+        SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, NULL, 0));
+        SSF_ASSERT(_utLs.cfgGen == ++gen);
+        SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUEST, &anchors));
+        SSF_ASSERT(_utLs.cfgGen == ++gen);
+        SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_NONE, NULL));
+        SSF_ASSERT(_utLs.cfgGen == ++gen);
+        SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, NULL, NULL, 0, NULL));
+        SSF_ASSERT(_utLs.cfgGen == ++gen);
+        SSF_ASSERT(SSFTLSDListenerSetSNICheck(&_utLs, NULL, NULL));
+        SSF_ASSERT(_utLs.cfgGen == ++gen);
+        SSF_ASSERT(SSFTLSDListenerSetClientCertCheck(&_utLs, NULL, NULL));
+        SSF_ASSERT(_utLs.cfgGen == ++gen);
+#if SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
+        SSF_ASSERT(SSFTLSDListenerSetValidityPolicy(&_utLs, SSF_TLSD_VALIDITY_ALWAYS));
+        SSF_ASSERT(_utLs.cfgGen == ++gen);
+#endif
+        SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, _utChainSrvLens, 1u, &_utKeySrv));
+    }
     SSFTLSDListenerSetSNICheck(&_utLs, NULL, NULL);
     SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);

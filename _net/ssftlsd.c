@@ -572,7 +572,7 @@ static bool _SSFTLSDIsShares(const uint8_t *ext, size_t extLen, const uint8_t **
         /* Is the entry's header or its key_exchange<1..2^16-1> cut short? */
         if ((pos + 4u) > extLen) return false;
         kLen = _SSFTLSDGet16(&ext[pos + 2u]);
-        if ((kLen == 0u) || ((pos + 4u + kLen) > extLen)) return false;
+        if ((kLen == 0u) || (kLen > ((extLen - pos) - 4u))) return false;
         pos += (4u + kLen);
     }
     *sharesOut = &ext[2];
@@ -658,7 +658,7 @@ static bool _SSFTLSDIsServerName(const uint8_t *ext, size_t extLen, const uint8_
 
         if ((pos + 3u) > extLen) return false;
         nLen = _SSFTLSDGet16(&ext[pos + 1u]);
-        if ((nLen == 0u) || ((pos + 3u + nLen) > extLen)) return false;
+        if ((nLen == 0u) || (nLen > ((extLen - pos) - 3u))) return false;
         /* Is it a host_name, of which there may be one (RFC 6066 3)? */
         if (ext[pos] == 0u)
         {
@@ -915,7 +915,7 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
     /* cipher_suites<2..2^16-2>, legacy_compression_methods<1..2^8-1> */
     suitesLen = _SSFTLSDGet16(&body[pos]);
     pos += 2u;
-    if ((suitesLen == 0u) || ((suitesLen & 1u) != 0u) || ((pos + suitesLen + 1u) > bodyLen))
+    if ((suitesLen == 0u) || ((suitesLen & 1u) != 0u) || (suitesLen >= (bodyLen - pos)))
     {
         return _SSFTLSDRefuse(c, "cipher_suites", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
     }
@@ -957,7 +957,7 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
         eType = _SSFTLSDGet16(&body[pos]);
         eLen = _SSFTLSDGet16(&body[pos + 2u]);
         pos += 4u;
-        if ((pos + eLen) > extEnd)
+        if (eLen > (extEnd - pos))
         {
             return _SSFTLSDRefuse(c, "extension length", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
         }

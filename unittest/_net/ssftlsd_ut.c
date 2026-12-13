@@ -860,6 +860,24 @@ static uint8_t _UTChRunExtra(UTCH_t *ch, size_t extraLen)
     return _utSock[0].tx[6];
 }
 
+/* The reason of the last "ClientHello refused" trace line */
+static char _utRefuseWhy[48];
+
+static void _UTRefuseTrace(SSFTLSTraceLevel_t level, SSFTLSTraceCategory_t category,
+                           const char *msg, void *userCtx)
+{
+    static const char prefix[] = "ClientHello refused: ";
+    const char *w = strstr(msg, prefix);
+
+    SSF_UNUSED_INT(level);
+    SSF_UNUSED_INT(category);
+    SSF_UNUSED_PTR(userCtx);
+    if (w == NULL) return;
+    w += (sizeof(prefix) - 1u);
+    SSF_ASSERT(strlen(w) < sizeof(_utRefuseWhy));
+    memcpy(_utRefuseWhy, w, strlen(w) + 1u);
+}
+
 /* As _UTChRunExtra() with nothing after the ClientHello */
 static uint8_t _UTChRun(UTCH_t *ch)
 {
@@ -1223,6 +1241,92 @@ static void _SSFTLSDUnitTestCHStructure(void)
         _UTChExt(&ch, SSF_TLSD_UT_EXT_RSL, rsl, 3u);
         SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
         _UTChDone();
+    }
+
+    /* Lengths near 2^16 are refused: each check compares with what remains, so it cannot */
+    /* wrap where size_t is 16 bits (audit U02)                                            */
+    {
+        static const uint8_t shareHuge[] = { 0u, 4u, 0x00u, 0x1du, 0xffu, 0xffu };
+        static const uint8_t nameHuge[] = { 0u, 5u, 0u, 0xffu, 0xffu, 'a', 'b' };
+        static const uint8_t lens[3][2] = { { 0xffu, 0xffu }, { 0xffu, 0xfcu }, { 0xffu, 0xfeu } };
+
+        for (i = 0; i < 3u; i++)
+        {
+            /* cipher_suites (the odd 0xffff is also refused for its parity) */
+            _UTChStart(&ch, 0, _utSuitesAll, sizeof(_utSuitesAll), _utComp, sizeof(_utComp));
+            ch.buf[4u + 2u + 32u + 1u] = lens[i][0];
+            ch.buf[4u + 2u + 32u + 2u] = lens[i][1];
+            {
+                UTCH_t full;
+
+                _UTChDefault(&full, 0);
+                _UTWBytes(&ch, &full.buf[full.extStart], full.len - full.extStart);
+            }
+            SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
+            _UTChDone();
+            /* An extension's own length */
+            _UTChDefault(&ch, 0);
+            _UTChExt(&ch, 0xfafau, empty, sizeof(empty));
+            ch.buf[ch.len - 3u] = lens[i][0];
+            ch.buf[ch.len - 2u] = lens[i][1];
+            SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
+            _UTChDone();
+        }
+        /* A key share's key_exchange and a server name's HostName */
+        _UTChDefault(&ch, UT_CH_NO_SHARE);
+        _UTChExt(&ch, SSF_TLS_EXT_KEY_SHARE, shareHuge, sizeof(shareHuge));
+        SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
+        _UTChDone();
+        _UTChDefault(&ch, 0);
+        _UTChExt(&ch, SSF_TLS_EXT_SERVER_NAME, nameHuge, sizeof(nameHuge));
+        SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
+        _UTChDone();
+    }
+
+    /* One byte more than remains is refused by the check for that length */
+    {
+        static const uint8_t shareOver[] = { 0u, 5u, 0x00u, 0x1du, 0u, 2u, 0xaau };
+        static const uint8_t nameOver[] = { 0u, 5u, 0u, 0u, 3u, 'a', 'b' };
+        uint8_t hdr[5] = { 0x16u, 0x03u, 0x01u, 0u, 0u };
+
+        SSFTLSDListenerSetTrace(&_utLs, _UTRefuseTrace, NULL);
+        /* cipher_suites ends the body: no room for legacy_compression_methods */
+        _UTChStart(&ch, 0, _utSuitesAll, sizeof(_utSuitesAll), _utComp, sizeof(_utComp));
+        ch.len = 4u + 2u + 32u + 1u + 2u + sizeof(_utSuitesAll);
+        ch.buf[1] = 0;
+        ch.buf[2] = 0;
+        ch.buf[3] = (uint8_t)(ch.len - 4u);
+        _UTAccept(0);
+        hdr[4] = (uint8_t)ch.len;
+        _UTSockQueue(&_utSock[0], hdr, sizeof(hdr));
+        _UTSockQueue(&_utSock[0], ch.buf, ch.len);
+        _utRefuseWhy[0] = 0;
+        SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
+        SSF_ASSERT(_utSock[0].tx[6] == SSF_TLS_ALERT_DECODE_ERROR);
+        SSF_ASSERT(strcmp(_utRefuseWhy, "cipher_suites") == 0);
+        _UTChDone();
+        /* The last extension's length one past the list */
+        _UTChDefault(&ch, 0);
+        _UTChExt(&ch, 0xfafau, empty, sizeof(empty));
+        ch.buf[ch.len - 2u] = 2u;
+        _utRefuseWhy[0] = 0;
+        SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
+        SSF_ASSERT(strcmp(_utRefuseWhy, "extension length") == 0);
+        _UTChDone();
+        /* key_exchange and HostName one past their extension */
+        _UTChDefault(&ch, UT_CH_NO_SHARE);
+        _UTChExt(&ch, SSF_TLS_EXT_KEY_SHARE, shareOver, sizeof(shareOver));
+        _utRefuseWhy[0] = 0;
+        SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
+        SSF_ASSERT(strcmp(_utRefuseWhy, "malformed extension") == 0);
+        _UTChDone();
+        _UTChDefault(&ch, 0);
+        _UTChExt(&ch, SSF_TLS_EXT_SERVER_NAME, nameOver, sizeof(nameOver));
+        _utRefuseWhy[0] = 0;
+        SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
+        SSF_ASSERT(strcmp(_utRefuseWhy, "malformed extension") == 0);
+        _UTChDone();
+        SSFTLSDListenerSetTrace(&_utLs, NULL, NULL);
     }
     _UTTeardown();
 }

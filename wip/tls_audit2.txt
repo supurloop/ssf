@@ -44,7 +44,7 @@ U01 DONE  NewSessionTicket maximum wraps to 265 where int is 16 bits (T22 regres
     16-bit compiler in the repo's images: the check ran in a throwaway debian + gcc-avr
     container (qemu-system-avr has at most 8 KB RAM, too little to run the TLS tests).
 
-U02 OPEN  Server ClientHello length checks wrap where size_t is 16 bits: pre-permit hang or OOB
+U02 DONE  Server ClientHello length checks wrap where size_t is 16 bits: pre-permit hang or OOB
           read  [C1]
     ssftlsd.c:918 (pos + suitesLen + 1u) > bodyLen; :960 (pos + eLen) > extEnd;
     :573-575 _SSFTLSDIsShares pos + 4u + kLen; :659-661 _SSFTLSDIsServerName pos + 3u + nLen.
@@ -60,6 +60,19 @@ U02 OPEN  Server ClientHello length checks wrap where size_t is 16 bits: pre-per
     27 KB of state at the defaults); SSF lists 16-bit targets as supported.
     Fix: compare against what remains (eLen > (extEnd - pos), etc.), the form the client's EE
     and CR parsers already use; or a compile-time #error when SIZE_MAX < 0x1FFFF.
+    DONE (decision: remaining-bytes form, proven by a 16-bit arithmetic harness). The four
+    checks now compare the peer length with what remains: kLen > ((extLen - pos) - 4u),
+    nLen > ((extLen - pos) - 3u), suitesLen >= (bodyLen - pos), eLen > (extEnd - pos); each
+    already had pos (+ header) <= end checked. A scan of every other pos + x > end in ssftlsd.c
+    found none that can wrap (x <= 256; the extEnd sum is caught by its exact != bodyLen).
+    Red/green: a scratch harness evaluated old and new forms in uint16_t arithmetic against
+    exact arithmetic for every length 0..0xFFFF, every pos, ends 7/300/4096/16385: old forms
+    wrong for ~143M inputs each, new forms for none. Tests (CHStructure): suites, extension,
+    key_exchange and HostName lengths 0xffff/0xfffc/0xfffe refused (decode_error); one byte over
+    what remains refused, with the refusing check named by its trace reason. Mutants: each check
+    one byte too permissive (4) and two one byte too strict (all caught); before the one-over
+    vectors the permissive mutants survived, so the boundary had no test under the old checks
+    either. avr-gcc compile of ssftlsd.c clean but for U22; namecheck passes.
 
 -----------------------------------------------------------------------------------------------------
 LOW

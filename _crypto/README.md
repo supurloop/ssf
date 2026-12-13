@@ -65,6 +65,12 @@ ECDSA and RSA key generation's 65537^-1 mod lambda. It was run with GCC 15.2 and
   by small primes uses a divide whose time depends on the operands (libgcc on M0 / M0+;
   the `UDIV` instruction's early termination on M3 / M4 / M23 / M33). Fix planned.
 
+[`tools/ctcheck/ctcheck.py`](../tools/ctcheck/ctcheck.py) reruns the check on the public
+functions: P-256 and P-384 ECDH, key derivation and ECDSA signing, X25519, Ed25519 key
+derivation and signing, Poly1305, AES-GCM and `SSFCryptCTMemEq`. Its default is GCC `-Os` on
+Cortex-M4 and M0+; `--cc`, `--cpu` and `--opt` widen it. Every case passed with GCC and clang,
+`-Os` and `-O2`, on M0+, M3, M4 and M33 (2026-12).
+
 What the check does not cover: memory access patterns as seen by a cache (table lookups
 indexed by secrets, such as the AES S-box); operand-dependent instruction timing (for
 example the Cortex-M3's early-terminating `UMULL`); compilers and options not listed; and

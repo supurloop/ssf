@@ -73,9 +73,9 @@ A2. ssfec.c: one Jacobian add core                                            1,
     stack. ssfecdsa min (7,048 B) is unchanged. Accepted by the user.
     Constant time: qAffine and dblP are fixed per call site on every secret-scalar path; the only
     data-dependent choices are in SSFECPointAdd and the variable-time wNAF, as before. Re-checked
-    as compiled: trace check (method of wip/ct_branch_audit.txt, scratch tool), GCC -Os, M4 and
-    M0+, ECDH / PubKeyFromPrivKey / Sign on P-256 and P-384, 6 secrets each. All 12 cases pass
-    before and after; a planted secret branch fails it.
+    as compiled with tools/ctcheck/ctcheck.py (method of wip/ct_branch_audit.txt): GCC -Os, M4
+    and M0+, ECDH / PubKeyFromPrivKey / Sign on P-256 and P-384, 6 secrets each. All 12 cases
+    pass before and after; a planted secret branch fails it.
     Tests first: _ECUTAddCases covers each add with Jacobian operands, p == q, p == -q, identity
     on either side and rOut aliasing; a broken doubling select fails it.
 

@@ -320,12 +320,21 @@ U17 DONE  Client recv() can return WANT_READ while its own record's tail needs w
     Mutants: sp ignored, either exit back to WANT_READ, either role's mapping removed (all
     caught; the final exit survived until the KeyUpdate case was added).
 
-U18 OPEN  _SSFTLSDReap can expire a child while its own certFn runs  [D5, E]
+U18 DONE  _SSFTLSDReap can expire a child while its own certFn runs  [D5, E]
     ssftlsd.c:2873-2890, 2154-2161. certFn calling the listener's accept() (N5's guard covers
     only the child's own transport) reaps the child if its deadline passed: inner closed,
     hsBuf (which leafDer points into) wiped, permit released, mid-callback. Benign afterwards
     (next call ERROR, no double release), but leafDer changes under the app. Plausible.
     Fix: Reap skips children with isInCallback, or document "no accept() from callbacks".
+    DONE (decision: Reap skips isInCallback). _SSFTLSDReap passes over a holder inside its own
+    callback (failed by its next call or the next reap); _SSFTLSDIsQuietNow (U07) now calls it
+    and then checks for holders, so accept() and the setters share one rule. Docs: ssftlsd.md
+    permit paragraph says when an expired handshake ends and that one inside its callback is
+    left until it returns. Test (_UTLoopCertCheck, deadline forced past): accept() from certFn
+    returns WANT_READ, the child stays in HANDSHAKE holding its permit, and leafDer hashes the
+    same before and after (red: the child was expired). Mutants: the callback skip dropped,
+    reaping live holders, never reaping, IsQuietNow always true, the setters' reap removed (all
+    caught).
 
 U19 OPEN  Client's compatibility change_cipher_spec follows ClientHello1 even without early data
           [B4]

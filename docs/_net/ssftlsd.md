@@ -62,7 +62,9 @@ goes to the first waiting child polled, not the one that has waited longest; a w
 has no deadline of its own, only the server's timeouts. An app polling its children in a fixed
 order can leave a late one losing every race while new clients arrive: for fairness it starts
 each pass at a different child. A permit is held for at most the listener's `hsTimeout`: a
-handshake still running then ends with user_canceled. The costly
+handshake still running then ends with user_canceled, at the child's next call, or when
+`accept()` or a setter finds it expired. One inside its own `sniFn` or `certFn` is left until
+that returns, so the callback's `leafDer` and child stay valid throughout. The costly
 steps (the key exchange, the signature, a client certificate's chain and signature) each end
 their call with `WANT_WRITE` and run on the next one, so one call never does two of them.
 

@@ -3220,13 +3220,23 @@ static bool _UTLoopCertCheck(SSFNetTransport_t *child, const uint8_t *leafDer, u
     SSF_ASSERT(ctxOpt == &_utCertFnCalls);
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
     _UTReenter(child);
-    /* A setter from inside the check is refused; its own expired permit is not reaped here */
+    /* A setter from inside the check is refused; its own expired permit is not reaped here, */
+    /* nor by the listener's accept(), so leafDer stays as it was                            */
     {
         SSFPortTick_t deadline = _utConn[0].hsDeadline;
+        uint8_t before[SSF_SHA2_256_BYTE_SIZE];
+        uint8_t after[SSF_SHA2_256_BYTE_SIZE];
 
+        SSFSHA256(leafDer, leafLen, before, sizeof(before));
         _utConn[0].hsDeadline = 0;
         SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, NULL, 0) == false);
         SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+        SSF_ASSERT(_utLs.listener.accept(&_utLs.listener, &_utConn[1].transport, NULL) ==
+                   SSF_NET_IO_WANT_READ);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+        SSF_ASSERT(_utLs.holder[0] == &_utConn[0]);
+        SSFSHA256(leafDer, leafLen, after, sizeof(after));
+        SSF_ASSERT(memcmp(before, after, sizeof(before)) == 0);
         _utConn[0].hsDeadline = deadline;
     }
     _utCertFnCalls++;

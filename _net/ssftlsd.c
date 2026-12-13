@@ -2891,7 +2891,8 @@ static bool _SSFTLSDListen(SSFNetListener_t *l, SSFNetAddr_t *localInOut, uint16
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fails every permit holder whose handshake timed out.                                          */
+/* Fails every permit holder whose handshake timed out, but not one inside its own callback,     */
+/* which the caller may be in: it is failed by its next call or the next reap.                   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSDReap(SSFTLSDListener_t *ls, SSFPortTick_t now)
 {
@@ -2903,10 +2904,10 @@ static void _SSFTLSDReap(SSFTLSDListener_t *ls, SSFPortTick_t now)
     {
         SSFTLSDConn_t *c = ls->holder[i];
 
-        /* Has this holder's permit expired? */
-        if ((c != NULL) && (now >= c->hsDeadline))
+        /* Has this holder's permit expired, outside a callback? */
+        if ((c != NULL) && (now >= c->hsDeadline) && (!c->isInCallback))
         {
-            /* Yes, fail its handshake */
+            /* Yes, fail its handshake, which frees its permit */
             _SSFTLSDExpire(c);
         }
     }
@@ -3006,30 +3007,16 @@ void SSFTLSDListenerSetTrace(SSFTLSDListener_t *ls, SSFTLSTraceFn_t traceFnOpt,
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSDIsQuietNow(SSFTLSDListener_t *ls)
 {
-    SSFPortTick_t now = SSFPortGetTick64();
-    bool isQuiet = true;
     uint16_t i;
 
     SSF_REQUIRE(ls != NULL);
 
+    _SSFTLSDReap(ls, SSFPortGetTick64());
     for (i = 0; i < SSF_TLSD_CONFIG_MAX_HANDSHAKES; i++)
     {
-        SSFTLSDConn_t *c = ls->holder[i];
-
-        if (c == NULL) continue;
-        /* Is the holder past its deadline and not inside a callback, which a setter may be in? */
-        if ((now >= c->hsDeadline) && (!c->isInCallback))
-        {
-            /* Yes, fail it, which frees its permit */
-            _SSFTLSDExpire(c);
-        }
-        else
-        {
-            /* No, its handshake still runs */
-            isQuiet = false;
-        }
+        if (ls->holder[i] != NULL) return false;
     }
-    return isQuiet;
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

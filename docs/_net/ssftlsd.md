@@ -391,8 +391,8 @@ Sets the ALPN protocols in the server's preference order; `NULL` and 0 clear the
 | `protosOpt` | in | `const char *const *` | Protocol names such as `"http/1.1"`, each 1..255 bytes; kept |
 | `count` | in | `uint8_t` | 1..254 names |
 
-**Returns:** `true` if set or cleared; `false` (and none set) if a name is `NULL`, empty or
-too long.
+**Returns:** `true` if set or cleared; `false` (the protocols already set kept) if a name is
+`NULL`, empty or too long.
 
 <a id="ssftlsdlistenersetsnicheck"></a>
 
@@ -429,8 +429,8 @@ Sets whether clients are asked for a certificate, and the anchors it must chain 
 | `mode` | in | `SSFTLSDClientAuth_t` | `NONE` (no CertificateRequest), `REQUEST` or `REQUIRE` |
 | `trustOpt` | in | `const SSFTLSRecTrustStore_t *` | The anchors, unless `NONE`; copied, its arrays kept |
 
-**Returns:** `true` if set; `false` (and `NONE` set) if `REQUEST` or `REQUIRE` comes without
-anchors.
+**Returns:** `true` if set; `false` (the setting already made kept) if `REQUEST` or `REQUIRE`
+comes without anchors.
 
 <a id="ssftlsdlistenersetclientcertcheck"></a>
 

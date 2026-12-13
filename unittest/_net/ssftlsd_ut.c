@@ -878,6 +878,8 @@ static void _SSFTLSDUnitTestSetters(void)
     longProto[255] = '\0';
     SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, longProtos, 1u));
     SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, protos, 2u));
+    SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, emptyProto, 1u) == false);    /* Kept (T02) */
+    SSF_ASSERT((_utLs.alpnProtos == protos) && (_utLs.alpnCount == 2u));
     SSFTLSDListenerSetSNICheck(&_utLs, _UTSniCheck, &_utSniCalls);
     SSFTLSDListenerSetSNICheck(&_utLs, NULL, NULL);
 
@@ -3041,7 +3043,7 @@ static void _SSFTLSDUnitTestClientAuth(void)
     SSFTLSDListenerSetTrace(&_utLs, _UTLoopTrace, &_utLoopAlertSrv);
     SSF_ASSERT(_UTLoopSetCert(&_utLoopKeys[0]));
 
-    /* Setters: anchors are needed unless NONE; a refused setting leaves NONE */
+    /* Setters: anchors are needed unless NONE; a refused setting keeps the one before */
     SSF_ASSERT_TEST(SSFTLSDListenerSetClientAuth(NULL, SSF_TLSD_CLIENT_AUTH_NONE, NULL));
     SSF_ASSERT_TEST(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_MAX, NULL));
     SSF_ASSERT_TEST(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_MIN, NULL));
@@ -3091,6 +3093,13 @@ static void _SSFTLSDUnitTestClientAuth(void)
             SSF_ASSERT(_utCertFnCalls == calls);
         }
     }
+
+    /* A refused change keeps REQUIRE: a client without a certificate is still refused (T02) */
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUEST, &noAnchors) ==
+               false);
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUIRE, NULL) == false);
+    _utLoopCliCert = NULL;
+    _UTLoopFailAuth(SSF_TLS_ALERT_CERTIFICATE_REQUIRED);
 
     /* Requested: a client without a certificate connects, one with one proves it */
     SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUEST,

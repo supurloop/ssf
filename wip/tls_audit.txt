@@ -36,13 +36,17 @@ T01 DONE  SetCert clears before it validates: a failed call on a live listener c
     internal_error, then serves once set again. Mutants: clear-first restored (caught: the
     handshake after the failed call fails), guard removed (caught: the original segfault).
 
-T02 OPEN  SetClientAuth fails open: a failed call turns client certificates off  [C02]
+T02 DONE  SetClientAuth fails open: a failed call turns client certificates off  [C02]
     ssftlsd.c:2978-2979 sets clientAuth = NONE and wipes trust before validating trustOpt.
     Scenario: REQUIRE listener; anchor rotation with an empty store -> false, and the listener
     now runs with NONE: every client connects with no CertificateRequest. An app that ignores
     the return value has silently lost mutual TLS.
     Fix: on failure keep the previous mode and anchors (validate first). SetALPN (2934) has the
     same clear-first shape (functional only; fixed with it).
+    DONE: both validate first; a refused call keeps the previous setting. Tests: ClientAuth (a
+    refused REQUEST/REQUIRE change on a REQUIRE listener; a client without a certificate still
+    gets certificate_required), Setters (a refused SetALPN keeps the list). Mutants: NONE on
+    refusal (caught), ALPN clear-first (caught).
 
 T03 OPEN  An idle TCP connection holds a handshake permit for hsTimeout  [C04]
     ssftlsd.c:2557-2562: a WAIT_PERMIT child takes a permit on its first recv()/send() call,

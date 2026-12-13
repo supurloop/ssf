@@ -2933,9 +2933,15 @@ bool SSFTLSDListenerSetALPN(SSFTLSDListener_t *ls, const char *const *protosOpt,
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
 
-    ls->alpnProtos = NULL;
-    ls->alpnCount = 0;
-    if ((protosOpt == NULL) && (count == 0u)) return true;
+    /* Is the request to clear? */
+    if ((protosOpt == NULL) && (count == 0u))
+    {
+        /* Yes */
+        ls->alpnProtos = NULL;
+        ls->alpnCount = 0;
+        return true;
+    }
+    /* No, a failed call below keeps the protocols already set */
     if ((protosOpt == NULL) || (count == 0u) || (count == SSF_TLSD_ALPN_NONE)) return false;
     /* ProtocolName<1..2^8-1> (RFC 7301 3.1) */
     for (i = 0; i < count; i++)
@@ -2976,14 +2982,19 @@ bool SSFTLSDListenerSetClientAuth(SSFTLSDListener_t *ls, SSFTLSDClientAuth_t mod
     SSF_REQUIRE((mode > SSF_TLSD_CLIENT_AUTH_MIN) && (mode < SSF_TLSD_CLIENT_AUTH_MAX));
     SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
 
-    ls->clientAuth = SSF_TLSD_CLIENT_AUTH_NONE;
-    memset(&ls->trust, 0, sizeof(ls->trust));
-    if (mode == SSF_TLSD_CLIENT_AUTH_NONE) return true;
-    /* Are the anchors missing? */
+    /* Is client authentication turned off? */
+    if (mode == SSF_TLSD_CLIENT_AUTH_NONE)
+    {
+        /* Yes */
+        ls->clientAuth = SSF_TLSD_CLIENT_AUTH_NONE;
+        memset(&ls->trust, 0, sizeof(ls->trust));
+        return true;
+    }
+    /* No, are the anchors missing? */
     if ((trustOpt == NULL) || (trustOpt->count == 0u) || (trustOpt->caDer == NULL) ||
         (trustOpt->caDerLen == NULL))
     {
-        /* Yes, no client certificate could verify */
+        /* Yes, no client certificate could verify: the setting already made is kept */
         return false;
     }
     /* No */

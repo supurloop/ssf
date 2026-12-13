@@ -6,7 +6,7 @@ Scope      : flash savings in the library source that cost no speed and no RAM (
              This follows wip/codesize_audit.txt (2026-11-26), which covered build flags, assert
              form, comb window and option switches. Those items are not repeated except where
              their numbers are refreshed (section C).
-Status     : A1, A3, A9, A22, A24 DONE; A23, A25 SKIPPED; others OPEN. Every item was prototyped in a scratch copy.
+Status     : A1, A2, A3, A9, A22, A24 DONE; A23, A25 SKIPPED; others OPEN. Every item was prototyped in a scratch copy.
 
 SUMMARY
 -------
@@ -61,15 +61,23 @@ A1. ssfec.c: drop _SSFECP256CombTable / _SSFECP384CombTable                   2,
     Speed: the select's inner loop has 3 loads instead of 4. P-256/P-384 keygen and sign get 0.9%
     faster. RAM: none. _SSFECCombSelectForTest needs the same indexing.
 
-A2. ssfec.c: one Jacobian add core                                                  1,448 B
+A2. ssfec.c: one Jacobian add core                                            1,457 B, DONE
     _SSFECPointAddFull, _SSFECPointAddMixed and _SSFECPointAddMixedNoDouble are near-identical.
-    Replace them with one core (rOut, p, q, c, dblPOpt, isQAffine). It computes Z2^2, Z2^3, U1, S1
-    and Z1*Z2 only when q is not affine. Pass dblPOpt as NULL in the comb, where the doubling case
-    cannot occur. The field-multiply count matches each original. SSFECPointAdd and the wNAF loops
-    then pass a flag instead of branching between two calls.
-    Speed: one extra call and one branch on a public flag per point add; net instruction counts
-    still fall (verify -0.2%). Stack: comb path 1536 -> ~1528, mixed-add path 1352 -> ~1280.
-    Risk: medium (formulas re-plumbed); ec and ecdsa tests pass.
+    Done as _SSFECPointAddCore(rOut, p, q, c, qAffine, dblP), which computes Z2^2, Z2^3, U1, S1
+    and Z1*Z2 only when q is not affine, plus _SSFECPointAddAny, which doubles p first. The comb
+    passes dblP as NULL, where the doubling case cannot occur. Field-multiply counts are unchanged.
+    Measured: text M4 18,571 -> 17,114 B, M0+ 19,467 -> 17,826 B. Instructions +0.02% to +0.07%
+    (keygen, sign, verify, ECDH; P-256 and P-384, qemu M4).
+    Stack: ranges.py default/max ssfec 7,024 -> 6,776 B, ssfecdsa -248 B. One cost: ssfec min
+    (P-256 only, no comb) 3,336 -> 3,352 B. The added flag is a 5th argument, which goes on the
+    stack. ssfecdsa min (7,048 B) is unchanged. Accepted by the user.
+    Constant time: qAffine and dblP are fixed per call site on every secret-scalar path; the only
+    data-dependent choices are in SSFECPointAdd and the variable-time wNAF, as before. Re-checked
+    as compiled: trace check (method of wip/ct_branch_audit.txt, scratch tool), GCC -Os, M4 and
+    M0+, ECDH / PubKeyFromPrivKey / Sign on P-256 and P-384, 6 secrets each. All 12 cases pass
+    before and after; a planted secret branch fails it.
+    Tests first: _ECUTAddCases covers each add with Jacobian operands, p == q, p == -q, identity
+    on either side and rOut aliasing; a broken doubling select fails it.
 
 A3. ssfec.c: Gx/Gy point at comb entry 1                                        156 B, DONE
     Entry 1 of each comb table is G in affine form. With the comb enabled, set the params' gx/gy

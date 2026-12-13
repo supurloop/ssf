@@ -59,7 +59,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 5.4–18 KB | — | 3.3–6.9 KB | — |
+| 4.6–17 KB | — | 3.3–6.6 KB | — |
 
 - **Flash:** the fixed-base comb tables (`SSF_EC_CONFIG_FIXED_BASE_P256`, `_P384`, size set by `SSF_EC_FIXED_BASE_COMB_H`) and P-384 (`SSF_EC_CONFIG_ENABLE_P384`) make most of the range: P-256 alone without tables is the low end.
 - **Peak Stack:** P-384 roughly doubles the P-256 figure.

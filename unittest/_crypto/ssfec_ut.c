@@ -811,6 +811,163 @@ static void _ECUTToAffineAudit(SSFECCurve_t curve)
     SSF_ASSERT((SSFBNCmp(&x, &x0) == 0) && (SSFBNCmp(&y, &y0) == 0));
 }
 
+/* Asserts a and b are the same point (both identity, or equal affine coordinates). */
+static void _ECUTAssertSamePoint(const SSFECPoint_t *a, const SSFECPoint_t *b, SSFECCurve_t curve)
+{
+    SSFBN_DEFINE(ax, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(ay, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(bx, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(by, SSF_EC_MAX_LIMBS);
+
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(b != NULL);
+
+    SSF_ASSERT(SSFECPointIsIdentity(a) == SSFECPointIsIdentity(b));
+    if (SSFECPointIsIdentity(a)) return;
+    SSF_ASSERT(SSFECPointToAffine(&ax, &ay, a, curve));
+    SSF_ASSERT(SSFECPointToAffine(&bx, &by, b, curve));
+    SSF_ASSERT((SSFBNCmp(&ax, &bx) == 0) && (SSFBNCmp(&ay, &by) == 0));
+}
+
+/* outPt = affine pt rescaled to Jacobian (l^2 x, l^3 y, l), so its Z is l, not 1. */
+static void _ECUTRescale(SSFECPoint_t *outPt, const SSFECPoint_t *pt, uint32_t l,
+                         SSFECCurve_t curve)
+{
+    const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
+    SSFBN_DEFINE(lam, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(l2, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(l3, SSF_EC_MAX_LIMBS);
+
+    SSF_REQUIRE(outPt != NULL);
+    SSF_REQUIRE(pt != NULL);
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(l != 0u);
+
+    SSFBNSetUint32(&lam, l, c->limbs);
+    SSFBNModMul(&l2, &lam, &lam, &c->p);
+    SSFBNModMul(&l3, &l2, &lam, &c->p);
+    SSFBNModMul(&outPt->x, &pt->x, &l2, &c->p);
+    SSFBNModMul(&outPt->y, &pt->y, &l3, &c->p);
+    SSFBNCopy(&outPt->z, &lam);
+}
+
+/* outPt = -pt = (X, p - Y, Z). */
+static void _ECUTNegate(SSFECPoint_t *outPt, const SSFECPoint_t *pt, SSFECCurve_t curve)
+{
+    const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
+
+    SSF_REQUIRE(outPt != NULL);
+    SSF_REQUIRE(pt != NULL);
+    SSF_REQUIRE(c != NULL);
+
+    SSFBNCopy(&outPt->x, &pt->x);
+    SSFBNSub(&outPt->y, &c->p, &pt->y);
+    SSFBNCopy(&outPt->z, &pt->z);
+}
+
+/* dst = src, coordinate by coordinate. */
+static void _ECUTCopyPoint(SSFECPoint_t *dst, const SSFECPoint_t *src)
+{
+    SSF_REQUIRE(dst != NULL);
+    SSF_REQUIRE(src != NULL);
+
+    SSFBNCopy(&dst->x, &src->x);
+    SSFBNCopy(&dst->y, &src->y);
+    SSFBNCopy(&dst->z, &src->z);
+}
+
+/* Point-add special cases for the full, mixed and no-double adds on curve. */
+static void _ECUTAddCases(SSFECCurve_t curve)
+{
+    const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
+    SSFECPOINT_DEFINE(G1, SSF_EC_MAX_LIMBS);
+    SSFECPOINT_DEFINE(G2, SSF_EC_MAX_LIMBS);
+    SSFECPOINT_DEFINE(G3, SSF_EC_MAX_LIMBS);
+    SSFECPOINT_DEFINE(G1p, SSF_EC_MAX_LIMBS);
+    SSFECPOINT_DEFINE(G1q, SSF_EC_MAX_LIMBS);
+    SSFECPOINT_DEFINE(G2p, SSF_EC_MAX_LIMBS);
+    SSFECPOINT_DEFINE(NegG1, SSF_EC_MAX_LIMBS);
+    SSFECPOINT_DEFINE(NegG1q, SSF_EC_MAX_LIMBS);
+    SSFECPOINT_DEFINE(O, SSF_EC_MAX_LIMBS);
+    SSFECPOINT_DEFINE(R, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(k, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(x, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(y, SSF_EC_MAX_LIMBS);
+    uint32_t i;
+
+    SSF_REQUIRE(c != NULL);
+
+    /* Affine G, 2G, 3G from the scalar mul; Jacobian copies with Z = 5, 11, 7 */
+    SSFECPointFromAffine(&G1, &c->gx, &c->gy, curve);
+    for (i = 2u; i <= 3u; i++)
+    {
+        SSFBNSetUint32(&k, i, c->limbs);
+        SSFECScalarMul(&R, &k, &G1, curve);
+        SSF_ASSERT(SSFECPointToAffine(&x, &y, &R, curve));
+        SSFECPointFromAffine((i == 2u) ? &G2 : &G3, &x, &y, curve);
+    }
+    _ECUTRescale(&G1p, &G1, 5u, curve);
+    _ECUTRescale(&G1q, &G1, 11u, curve);
+    _ECUTRescale(&G2p, &G2, 7u, curve);
+    _ECUTNegate(&NegG1, &G1, curve);
+    _ECUTNegate(&NegG1q, &G1q, curve);
+    SSFECPointSetIdentity(&O, curve);
+    SSF_ASSERT(SSFBNIsOne(&G1p.z) == false);
+    SSF_ASSERT(SSFBNIsOne(&G2p.z) == false);
+
+    /* Full add (both operands Jacobian, Z != 1) */
+    SSFECPointAdd(&R, &G1p, &G2p, curve);
+    _ECUTAssertSamePoint(&R, &G3, curve);
+    SSFECPointAdd(&R, &G1p, &G1q, curve);
+    _ECUTAssertSamePoint(&R, &G2, curve);
+    SSFECPointAdd(&R, &G1p, &NegG1q, curve);
+    _ECUTAssertSamePoint(&R, &O, curve);
+    SSFECPointAdd(&R, &G1p, &O, curve);
+    _ECUTAssertSamePoint(&R, &G1, curve);
+    SSFECPointAdd(&R, &O, &G2p, curve);
+    _ECUTAssertSamePoint(&R, &G2, curve);
+    SSFECPointAdd(&R, &O, &O, curve);
+    _ECUTAssertSamePoint(&R, &O, curve);
+    _ECUTCopyPoint(&R, &G1p);
+    SSFECPointAdd(&R, &R, &G2p, curve);
+    _ECUTAssertSamePoint(&R, &G3, curve);
+    _ECUTCopyPoint(&R, &G2p);
+    SSFECPointAdd(&R, &G1p, &R, curve);
+    _ECUTAssertSamePoint(&R, &G3, curve);
+
+    /* Mixed add (q affine or identity) */
+    _SSFECPointAddMixedForTest(&R, &G2p, &G1, curve);
+    _ECUTAssertSamePoint(&R, &G3, curve);
+    _SSFECPointAddMixedForTest(&R, &G1p, &G1, curve);
+    _ECUTAssertSamePoint(&R, &G2, curve);
+    _SSFECPointAddMixedForTest(&R, &G1p, &NegG1, curve);
+    _ECUTAssertSamePoint(&R, &O, curve);
+    _SSFECPointAddMixedForTest(&R, &G1p, &O, curve);
+    _ECUTAssertSamePoint(&R, &G1, curve);
+    _SSFECPointAddMixedForTest(&R, &O, &G1, curve);
+    _ECUTAssertSamePoint(&R, &G1, curve);
+    _SSFECPointAddMixedForTest(&R, &O, &O, curve);
+    _ECUTAssertSamePoint(&R, &O, curve);
+    _ECUTCopyPoint(&R, &G2p);
+    _SSFECPointAddMixedForTest(&R, &R, &G1, curve);
+    _ECUTAssertSamePoint(&R, &G3, curve);
+
+    /* No-double add (q affine or identity, never p == q) */
+    _SSFECPointAddMixedNoDoubleForTest(&R, &G2p, &G1, curve);
+    _ECUTAssertSamePoint(&R, &G3, curve);
+    _SSFECPointAddMixedNoDoubleForTest(&R, &G1p, &NegG1, curve);
+    _ECUTAssertSamePoint(&R, &O, curve);
+    _SSFECPointAddMixedNoDoubleForTest(&R, &G1p, &O, curve);
+    _ECUTAssertSamePoint(&R, &G1, curve);
+    _SSFECPointAddMixedNoDoubleForTest(&R, &O, &G1, curve);
+    _ECUTAssertSamePoint(&R, &G1, curve);
+    _SSFECPointAddMixedNoDoubleForTest(&R, &O, &O, curve);
+    _ECUTAssertSamePoint(&R, &O, curve);
+    _ECUTCopyPoint(&R, &G2p);
+    _SSFECPointAddMixedNoDoubleForTest(&R, &R, &G1, curve);
+    _ECUTAssertSamePoint(&R, &G3, curve);
+}
+
 void SSFECUnitTest(void)
 {
     /* SSFECPOINT_DEFINE leaves storage uninitialized; unit-test builds fill it with a pattern */
@@ -905,9 +1062,11 @@ void SSFECUnitTest(void)
     /* ---- ToAffine wipes zInv, zInv2, zInv3 on every return ---- */
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
     _ECUTToAffineAudit(SSF_EC_CURVE_P256);
+    _ECUTAddCases(SSF_EC_CURVE_P256);
 #endif
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
     _ECUTToAffineAudit(SSF_EC_CURVE_P384);
+    _ECUTAddCases(SSF_EC_CURVE_P384);
 #endif
 
 #if SSF_EC_OSSL_VERIFY == 1
@@ -2014,7 +2173,7 @@ void SSFECUnitTest(void)
             SSF_ASSERT(SSFECPointIsIdentity(&viaMixed) == true);
         }
 
-        /* ---- _SSFECPointAddMixedNoDouble: must agree with mixed-add for P != Q ---- */
+        /* ---- No-double mixed add: must agree with mixed-add for P != Q ---- */
 
         /* General case: same result as full mixed-add when P != Q. */
         _SSFECPointAddMixedNoDoubleForTest(&viaMixed, &P, &Q, SSF_EC_CURVE_P256);

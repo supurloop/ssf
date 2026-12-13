@@ -158,11 +158,11 @@ void SSFECScalarMulBaseP384(SSFECPoint_t *rOut, const SSFBN_t *k);
 #if SSF_CONFIG_EC_UNIT_TEST == 1
 void SSFECUnitTest(void);
 
-/* Test wrapper for _SSFECPointAddMixed (q must have Z=1 affine or Z=0 identity). */
+/* Test wrapper for the mixed add (q must have Z=1 affine or Z=0 identity). */
 void _SSFECPointAddMixedForTest(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
                                 SSFECCurve_t curve);
 
-/* Test wrapper for _SSFECPointAddMixedNoDouble (caller must guarantee P != Q). */
+/* Test wrapper for the comb mixed add, no doubling case (caller must guarantee P != Q). */
 void _SSFECPointAddMixedNoDoubleForTest(SSFECPoint_t *rOut, const SSFECPoint_t *p,
                                         const SSFECPoint_t *q, SSFECCurve_t curve);
 

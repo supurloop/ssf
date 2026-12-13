@@ -77,7 +77,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 1.8–3.8 KB | — | 3.6–8.6 KB | — |
+| 1.8–3.8 KB | — | 3.6–8.3 KB | — |
 
 - **Flash and Peak Stack:** `SSF_ECDSA_CONFIG_ENABLE_SIGN` (signing, RFC 6979 nonces), `SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN`, the stack scrub sizes and P-384 in ssfec. Verify and ECDH on P-256 only is the low end.
 

@@ -277,8 +277,8 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 | [ChaCha20-Poly1305](docs/_crypto/ssfchacha20poly1305.md) | ChaCha20-Poly1305 AEAD (RFC 7539/8439) | 710 B | — | 430 B | — | Yes |
 | [Crypto Helpers](docs/_crypto/ssfcrypt.md) | Constant-time byte-buffer equality and secure zeroize for sensitive memory | 160 B | — | 24 B | — | Yes |
 | [Big Number](docs/_crypto/ssfbn.md) | Multi-precision big-number arithmetic; foundation for RSA, ECC, and DH | 18–19 KB | — | 4.9–21 KB | — | Yes |
-| [Elliptic Curve](docs/_crypto/ssfec.md) | NIST P-256 / P-384 point arithmetic (constant-time scalar mul, SEC 1 codec) | 5.4–20 KB | — | 3.3–6.9 KB | — | Yes |
-| [ECDSA / ECDH](docs/_crypto/ssfecdsa.md) | ECDSA signatures (RFC 6979 deterministic) + ECDH over NIST P-256 / P-384 | 1.8–3.8 KB | — | 3.6–8.6 KB | — | Yes |
+| [Elliptic Curve](docs/_crypto/ssfec.md) | NIST P-256 / P-384 point arithmetic (constant-time scalar mul, SEC 1 codec) | 4.6–17 KB | — | 3.3–6.6 KB | — | Yes |
+| [ECDSA / ECDH](docs/_crypto/ssfecdsa.md) | ECDSA signatures (RFC 6979 deterministic) + ECDH over NIST P-256 / P-384 | 1.8–3.8 KB | — | 3.6–8.3 KB | — | Yes |
 | [X25519](docs/_crypto/ssfx25519.md) | X25519 key agreement over Curve25519 (RFC 7748) — constant-time, no ssfbn dependency | 2.0 KB | — | 860 B–1.5 KB | — | Yes |
 | [Ed25519](docs/_crypto/ssfed25519.md) | Ed25519 signatures (RFC 8032 pure mode) — deterministic; uses SHA-512 from ssfsha2 | 4.4 KB | — | 2.5 KB | — | Yes |
 | [RSA](docs/_crypto/ssfrsa.md) | RSA-2048/3072/4096 signatures (PKCS#1 v1.5 and PSS) + key generation; PKCS#1 DER key format | 3.5–6.8 KB | — | 4.8–13 KB | — | Yes |

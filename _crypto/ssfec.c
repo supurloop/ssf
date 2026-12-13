@@ -264,10 +264,12 @@ static void _SSFECPointDouble(SSFECPoint_t *rOut, const SSFECPoint_t *p,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: full Jacobian point addition (12M+4S; rOut may alias p or q).                       */
+/* Internal: Jacobian r = p + q (rOut may alias p or q). qAffine: q->z is 1 or 0, so skip Z2.    */
+/* dblP: Double(p) for the p == q case, or NULL when the caller guarantees p != q.               */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECPointAddFull(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
-                               const SSFECCurveParams_t *c)
+static void _SSFECPointAddCore(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
+                               const SSFECCurveParams_t *c, bool qAffine,
+                               const SSFECPoint_t *dblP)
 {
     SSFBN_DEFINE(t1, SSF_EC_MAX_LIMBS);
     SSFBN_DEFINE(t2, SSF_EC_MAX_LIMBS);
@@ -277,8 +279,10 @@ static void _SSFECPointAddFull(SSFECPoint_t *rOut, const SSFECPoint_t *p, const 
     SSFBN_DEFINE(t6, SSF_EC_MAX_LIMBS);
     SSFECPOINT_DEFINE(P, SSF_EC_MAX_LIMBS);
     SSFECPOINT_DEFINE(Q, SSF_EC_MAX_LIMBS);
-    SSFECPOINT_DEFINE(dblP, SSF_EC_MAX_LIMBS);
     SSFECPOINT_DEFINE(zeroPt, SSF_EC_MAX_LIMBS);
+    const SSFBN_t *u1 = &P.x;
+    const SSFBN_t *s1 = &P.y;
+    const SSFBN_t *z1z2 = &P.z;
     SSFBNLimb_t z1z;
     SSFBNLimb_t z2z;
     SSFBNLimb_t hz;
@@ -303,65 +307,62 @@ static void _SSFECPointAddFull(SSFECPoint_t *rOut, const SSFECPoint_t *p, const 
     SSF_REQUIRE(rOut->y.cap >= c->limbs);
     SSF_REQUIRE(rOut->z.cap >= c->limbs);
 
-    /* Save p and q so general formulas can run unconditionally even when rOut aliases. */
+    /* Save p and q so the formulas can run unconditionally even when rOut aliases either. */
     SSFBNCopy(&P.x, &p->x); SSFBNCopy(&P.y, &p->y); SSFBNCopy(&P.z, &p->z);
     SSFBNCopy(&Q.x, &q->x); SSFBNCopy(&Q.y, &q->y); SSFBNCopy(&Q.z, &q->z);
 
-    /* Pre-compute Double(P) for the P==Q select branch (before rOut is touched). */
-    _SSFECPointDouble(&dblP, &P, c);
-
-    /* zeroPt = identity (X=0, Y=1, Z=0) for the P == -Q branch. */
+    /* zeroPt = identity (X=0, Y=1, Z=0) for the P == -Q case. */
     SSFBNSetZero(&zeroPt.x, c->limbs);
     SSFBNSetOne(&zeroPt.y, c->limbs);
     SSFBNSetZero(&zeroPt.z, c->limbs);
 
-    /* z1_sq = Z1^2, z2_sq = Z2^2 */
+    /* U2 = X2 * Z1^2, S2 = Y2 * Z1^3 */
     SSFBNModMulNISTPrime(&t1, &P.z, &P.z, &c->p); /* t1 = Z1^2 */
-    SSFBNModMulNISTPrime(&t2, &Q.z, &Q.z, &c->p); /* t2 = Z2^2 */
-
-    /* z1_cu = Z1 * Z1^2, z2_cu = Z2 * Z2^2 */
     SSFBNModMulNISTPrime(&t3, &P.z, &t1, &c->p); /* t3 = Z1^3 */
-    SSFBNModMulNISTPrime(&t4, &Q.z, &t2, &c->p); /* t4 = Z2^3 */
+    SSFBNModMulNISTPrime(&t2, &Q.x, &t1, &c->p); /* t2 = U2 */
+    SSFBNModMulNISTPrime(&t4, &Q.y, &t3, &c->p); /* t4 = S2 */
 
-    /* U1 = X1 * Z2^2, U2 = X2 * Z1^2 */
-    SSFBNModMulNISTPrime(&t5, &P.x, &t2, &c->p); /* t5 = U1 = X1*Z2^2 */
-    SSFBNModMulNISTPrime(&t2, &Q.x, &t1, &c->p); /* t2 = U2 = X2*Z1^2 (reuse t2) */
-
-    /* S1 = Y1 * Z2^3, S2 = Y2 * Z1^3 */
-    SSFBNModMulNISTPrime(&t1, &P.y, &t4, &c->p); /* t1 = S1 = Y1*Z2^3 (reuse t1) */
-    SSFBNModMulNISTPrime(&t4, &Q.y, &t3, &c->p); /* t4 = S2 = Y2*Z1^3 (reuse t4) */
+    /* Is q affine (public operand form, fixed per call site)? */
+    if (!qAffine)
+    {
+        /* No, U1 = X1 * Z2^2, S1 = Y1 * Z2^3, Z1 * Z2; else U1 = X1, S1 = Y1, Z1 * Z2 = Z1. */
+        SSFBNModMulNISTPrime(&t1, &Q.z, &Q.z, &c->p); /* t1 = Z2^2 */
+        SSFBNModMulNISTPrime(&t3, &Q.z, &t1, &c->p); /* t3 = Z2^3 */
+        SSFBNModMulNISTPrime(&t5, &P.x, &t1, &c->p); /* t5 = U1 */
+        SSFBNModMulNISTPrime(&t1, &P.y, &t3, &c->p); /* t1 = S1 */
+        SSFBNModMulNISTPrime(&t6, &P.z, &Q.z, &c->p); /* t6 = Z1 * Z2 */
+        u1 = &t5;
+        s1 = &t1;
+        z1z2 = &t6;
+    }
 
     /* H = U2 - U1, R = S2 - S1 */
-    SSFBNModSub(&t3, &t2, &t5, &c->p); /* t3 = H = U2 - U1 (reuse t3) */
-    SSFBNModSub(&t2, &t4, &t1, &c->p); /* t2 = R = S2 - S1 (reuse t2) */
+    SSFBNModSub(&t3, &t2, u1, &c->p); /* t3 = H */
+    SSFBNModSub(&t2, &t4, s1, &c->p); /* t2 = R */
 
     /* Capture special-case flags before the formulas overwrite their inputs. */
     z1z = (SSFBNLimb_t)SSFBNIsZero(&P.z);
     z2z = (SSFBNLimb_t)SSFBNIsZero(&Q.z);
-    hz  = (SSFBNLimb_t)SSFBNIsZero(&t3); /* H == 0 */
-    rz  = (SSFBNLimb_t)SSFBNIsZero(&t2); /* R == 0 */
+    hz  = (SSFBNLimb_t)SSFBNIsZero(&t3);
+    rz  = (SSFBNLimb_t)SSFBNIsZero(&t2);
 
-    /* t4 = H^2 */
-    SSFBNModMulNISTPrime(&t4, &t3, &t3, &c->p);
-    /* t6 = H^3 */
-    SSFBNModMulNISTPrime(&t6, &t3, &t4, &c->p);
-    /* U1H2 = U1 * H^2 */
-    SSFBNModMulNISTPrime(&t5, &t5, &t4, &c->p);
+    /* Z3 = Z1 * Z2 * H (before t6 is reused) */
+    SSFBNModMulNISTPrime(&rOut->z, z1z2, &t3, &c->p);
 
-    /* Z3 = Z1 * Z2 * H */
-    SSFBNModMulNISTPrime(&rOut->z, &P.z, &Q.z, &c->p);
-    SSFBNModMulNISTPrime(&rOut->z, &rOut->z, &t3, &c->p);
+    SSFBNModMulNISTPrime(&t4, &t3, &t3, &c->p); /* t4 = H^2 */
+    SSFBNModMulNISTPrime(&t6, &t3, &t4, &c->p); /* t6 = H^3 */
+    SSFBNModMulNISTPrime(&t5, u1, &t4, &c->p); /* t5 = U1 * H^2 */
 
-    /* X3 = R^2 - H^3 - 2 * U1H2 */
+    /* X3 = R^2 - H^3 - 2 * U1 * H^2 */
     SSFBNModMulNISTPrime(&rOut->x, &t2, &t2, &c->p);
     SSFBNModSub(&rOut->x, &rOut->x, &t6, &c->p);
     SSFBNModAdd(&t4, &t5, &t5, &c->p);
     SSFBNModSub(&rOut->x, &rOut->x, &t4, &c->p);
 
-    /* Y3 = R * (U1H2 - X3) - S1 * H^3 */
+    /* Y3 = R * (U1 * H^2 - X3) - S1 * H^3 */
     SSFBNModSub(&t5, &t5, &rOut->x, &c->p);
     SSFBNModMulNISTPrime(&t5, &t2, &t5, &c->p);
-    SSFBNModMulNISTPrime(&t1, &t1, &t6, &c->p);
+    SSFBNModMulNISTPrime(&t1, s1, &t6, &c->p);
     SSFBNModSub(&rOut->y, &t5, &t1, &c->p);
 
     /* CT cascade: default = general add; later overrides win (z1z is highest priority). */
@@ -372,9 +373,14 @@ static void _SSFECPointAddFull(SSFECPoint_t *rOut, const SSFECPoint_t *p, const 
     SSFBNCondCopy(&rOut->y, &zeroPt.y, hzAndNotRz);
     SSFBNCondCopy(&rOut->z, &zeroPt.z, hzAndNotRz);
 
-    SSFBNCondCopy(&rOut->x, &dblP.x, hzAndRz);
-    SSFBNCondCopy(&rOut->y, &dblP.y, hzAndRz);
-    SSFBNCondCopy(&rOut->z, &dblP.z, hzAndRz);
+    /* Can p == q happen at this call site (public, fixed per call site)? */
+    if (dblP != NULL)
+    {
+        /* Yes, select Double(p) when H == 0 and R == 0. */
+        SSFBNCondCopy(&rOut->x, &dblP->x, hzAndRz);
+        SSFBNCondCopy(&rOut->y, &dblP->y, hzAndRz);
+        SSFBNCondCopy(&rOut->z, &dblP->z, hzAndRz);
+    }
 
     SSFBNCondCopy(&rOut->x, &P.x, z2z);
     SSFBNCondCopy(&rOut->y, &P.y, z2z);
@@ -389,125 +395,28 @@ static void _SSFECPointAddFull(SSFECPoint_t *rOut, const SSFECPoint_t *p, const 
     SSFBNZeroize(&t4); SSFBNZeroize(&t5); SSFBNZeroize(&t6);
     SSFBNZeroize(&P.x); SSFBNZeroize(&P.y); SSFBNZeroize(&P.z);
     SSFBNZeroize(&Q.x); SSFBNZeroize(&Q.y); SSFBNZeroize(&Q.z);
-    SSFBNZeroize(&dblP.x); SSFBNZeroize(&dblP.y); SSFBNZeroize(&dblP.z);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: mixed-coordinate addition; q->z must be 1 (affine) or 0 (identity). May alias.      */
+/* Internal: complete r = p + q, p == q included (rOut may alias p or q); see _SSFECPointAddCore. */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECPointAddMixed(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
-                                const SSFECCurveParams_t *c)
+static void _SSFECPointAddAny(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
+                              const SSFECCurveParams_t *c, bool qAffine)
 {
-    SSFBN_DEFINE(t1, SSF_EC_MAX_LIMBS);
-    SSFBN_DEFINE(t2, SSF_EC_MAX_LIMBS);
-    SSFBN_DEFINE(t3, SSF_EC_MAX_LIMBS);
-    SSFBN_DEFINE(t4, SSF_EC_MAX_LIMBS);
-    SSFBN_DEFINE(t5, SSF_EC_MAX_LIMBS);
-    SSFBN_DEFINE(t6, SSF_EC_MAX_LIMBS);
-    SSFECPOINT_DEFINE(P, SSF_EC_MAX_LIMBS);
-    SSFECPOINT_DEFINE(Q, SSF_EC_MAX_LIMBS);
     SSFECPOINT_DEFINE(dblP, SSF_EC_MAX_LIMBS);
-    SSFECPOINT_DEFINE(zeroPt, SSF_EC_MAX_LIMBS);
-    SSFBNLimb_t z1z;
-    SSFBNLimb_t z2z;
-    SSFBNLimb_t hz;
-    SSFBNLimb_t rz;
-    SSFBNLimb_t hzAndRz;
-    SSFBNLimb_t hzAndNotRz;
 
-    SSF_REQUIRE(rOut != NULL);
-    SSF_REQUIRE(rOut->x.limbs != NULL);
-    SSF_REQUIRE(rOut->y.limbs != NULL);
-    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(p->x.limbs != NULL);
-    SSF_REQUIRE(p->y.limbs != NULL);
-    SSF_REQUIRE(p->z.limbs != NULL);
-    SSF_REQUIRE(q != NULL);
-    SSF_REQUIRE(q->x.limbs != NULL);
-    SSF_REQUIRE(q->y.limbs != NULL);
-    SSF_REQUIRE(q->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(rOut->x.cap >= c->limbs);
-    SSF_REQUIRE(rOut->y.cap >= c->limbs);
-    SSF_REQUIRE(rOut->z.cap >= c->limbs);
 
-    /* Save p, q so the formulas can run safely even when rOut aliases either. */
-    SSFBNCopy(&P.x, &p->x); SSFBNCopy(&P.y, &p->y); SSFBNCopy(&P.z, &p->z);
-    SSFBNCopy(&Q.x, &q->x); SSFBNCopy(&Q.y, &q->y); SSFBNCopy(&Q.z, &q->z);
-
-    /* Pre-compute Double(P) for the P==Q case. */
-    _SSFECPointDouble(&dblP, &P, c);
-
-    /* zeroPt = identity */
-    SSFBNSetZero(&zeroPt.x, c->limbs);
-    SSFBNSetOne(&zeroPt.y, c->limbs);
-    SSFBNSetZero(&zeroPt.z, c->limbs);
-
-    /* General mixed-coordinate add (assume Z2 = 1; U1 = X1, S1 = Y1). */
-    SSFBNModMulNISTPrime(&t1, &P.z, &P.z, &c->p); /* t1 = Z1^2 */
-    SSFBNModMulNISTPrime(&t3, &P.z, &t1, &c->p); /* t3 = Z1^3 */
-    SSFBNModMulNISTPrime(&t2, &Q.x, &t1, &c->p); /* t2 = U2 = X2 * Z1^2 */
-    SSFBNModMulNISTPrime(&t4, &Q.y, &t3, &c->p); /* t4 = S2 = Y2 * Z1^3 */
-    SSFBNModSub(&t3, &t2, &P.x, &c->p); /* t3 = H = U2 - X1 (U1 = X1) */
-    SSFBNModSub(&t2, &t4, &P.y, &c->p); /* t2 = R = S2 - Y1 (S1 = Y1) */
-
-    /* Capture flags before continuing. */
-    z1z = (SSFBNLimb_t)SSFBNIsZero(&P.z);
-    z2z = (SSFBNLimb_t)SSFBNIsZero(&Q.z);
-    hz  = (SSFBNLimb_t)SSFBNIsZero(&t3);
-    rz  = (SSFBNLimb_t)SSFBNIsZero(&t2);
-
-    SSFBNModMulNISTPrime(&t4, &t3, &t3, &c->p); /* t4 = H^2 */
-    SSFBNModMulNISTPrime(&t6, &t3, &t4, &c->p); /* t6 = H^3 */
-    SSFBNModMulNISTPrime(&t5, &P.x, &t4, &c->p); /* t5 = U1*H^2 = X1*H^2 */
-
-    /* Z3 = Z1 * H (skipping the Z1*Z2 step from the full add). */
-    SSFBNModMulNISTPrime(&rOut->z, &P.z, &t3, &c->p);
-
-    /* X3 = R^2 - H^3 - 2 * U1*H^2 */
-    SSFBNModMulNISTPrime(&rOut->x, &t2, &t2, &c->p);
-    SSFBNModSub(&rOut->x, &rOut->x, &t6, &c->p);
-    SSFBNModAdd(&t4, &t5, &t5, &c->p);
-    SSFBNModSub(&rOut->x, &rOut->x, &t4, &c->p);
-
-    /* Y3 = R * (U1*H^2 - X3) - S1 * H^3 = R * (X1*H^2 - X3) - Y1 * H^3 */
-    SSFBNModSub(&t5, &t5, &rOut->x, &c->p);
-    SSFBNModMulNISTPrime(&t5, &t2, &t5, &c->p);
-    SSFBNModMulNISTPrime(&t1, &P.y, &t6, &c->p); /* t1 = Y1 * H^3 (reuse t1) */
-    SSFBNModSub(&rOut->y, &t5, &t1, &c->p);
-
-    /* CT cascade -- same priority order as the full add. */
-    hzAndRz    = hz & rz;
-    hzAndNotRz = hz & ((SSFBNLimb_t)1u ^ rz);
-
-    SSFBNCondCopy(&rOut->x, &zeroPt.x, hzAndNotRz);
-    SSFBNCondCopy(&rOut->y, &zeroPt.y, hzAndNotRz);
-    SSFBNCondCopy(&rOut->z, &zeroPt.z, hzAndNotRz);
-
-    SSFBNCondCopy(&rOut->x, &dblP.x, hzAndRz);
-    SSFBNCondCopy(&rOut->y, &dblP.y, hzAndRz);
-    SSFBNCondCopy(&rOut->z, &dblP.z, hzAndRz);
-
-    SSFBNCondCopy(&rOut->x, &P.x, z2z);
-    SSFBNCondCopy(&rOut->y, &P.y, z2z);
-    SSFBNCondCopy(&rOut->z, &P.z, z2z);
-
-    SSFBNCondCopy(&rOut->x, &Q.x, z1z);
-    SSFBNCondCopy(&rOut->y, &Q.y, z1z);
-    SSFBNCondCopy(&rOut->z, &Q.z, z1z);
-
-    /* Zeroize scratch. */
-    SSFBNZeroize(&t1); SSFBNZeroize(&t2); SSFBNZeroize(&t3);
-    SSFBNZeroize(&t4); SSFBNZeroize(&t5); SSFBNZeroize(&t6);
-    SSFBNZeroize(&P.x); SSFBNZeroize(&P.y); SSFBNZeroize(&P.z);
-    SSFBNZeroize(&Q.x); SSFBNZeroize(&Q.y); SSFBNZeroize(&Q.z);
+    /* Double(p) before rOut, which may alias p, is written. */
+    _SSFECPointDouble(&dblP, p, c);
+    _SSFECPointAddCore(rOut, p, q, c, qAffine, &dblP);
     SSFBNZeroize(&dblP.x); SSFBNZeroize(&dblP.y); SSFBNZeroize(&dblP.z);
 }
 
 #if SSF_CONFIG_EC_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Unit test access to _SSFECPointAddMixed.                                                      */
+/* Unit test access to the mixed add (q->z is 1 or 0).                                           */
 /* --------------------------------------------------------------------------------------------- */
 void _SSFECPointAddMixedForTest(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
                                 SSFECCurve_t curve)
@@ -516,110 +425,11 @@ void _SSFECPointAddMixedForTest(SSFECPoint_t *rOut, const SSFECPoint_t *p, const
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(q != NULL);
 
-    _SSFECPointAddMixed(rOut, p, q, SSFECGetCurveParams(curve));
-}
-#endif
-
-/* --------------------------------------------------------------------------------------------- */
-/* Internal: comb-runtime mixed addition; caller MUST guarantee P != Q (skips Double(P) setup).  */
-/* --------------------------------------------------------------------------------------------- */
-static void _SSFECPointAddMixedNoDouble(SSFECPoint_t *rOut, const SSFECPoint_t *p,
-                                        const SSFECPoint_t *q, const SSFECCurveParams_t *c)
-{
-    SSFBN_DEFINE(t1, SSF_EC_MAX_LIMBS);
-    SSFBN_DEFINE(t2, SSF_EC_MAX_LIMBS);
-    SSFBN_DEFINE(t3, SSF_EC_MAX_LIMBS);
-    SSFBN_DEFINE(t4, SSF_EC_MAX_LIMBS);
-    SSFBN_DEFINE(t5, SSF_EC_MAX_LIMBS);
-    SSFBN_DEFINE(t6, SSF_EC_MAX_LIMBS);
-    SSFECPOINT_DEFINE(P, SSF_EC_MAX_LIMBS);
-    SSFECPOINT_DEFINE(Q, SSF_EC_MAX_LIMBS);
-    SSFECPOINT_DEFINE(zeroPt, SSF_EC_MAX_LIMBS);
-    SSFBNLimb_t z1z;
-    SSFBNLimb_t z2z;
-    SSFBNLimb_t hz;
-    SSFBNLimb_t rz;
-    SSFBNLimb_t hzAndNotRz;
-
-    SSF_REQUIRE(rOut != NULL);
-    SSF_REQUIRE(rOut->x.limbs != NULL);
-    SSF_REQUIRE(rOut->y.limbs != NULL);
-    SSF_REQUIRE(rOut->z.limbs != NULL);
-    SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(p->x.limbs != NULL);
-    SSF_REQUIRE(p->y.limbs != NULL);
-    SSF_REQUIRE(p->z.limbs != NULL);
-    SSF_REQUIRE(q != NULL);
-    SSF_REQUIRE(q->x.limbs != NULL);
-    SSF_REQUIRE(q->y.limbs != NULL);
-    SSF_REQUIRE(q->z.limbs != NULL);
-    SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(rOut->x.cap >= c->limbs);
-    SSF_REQUIRE(rOut->y.cap >= c->limbs);
-    SSF_REQUIRE(rOut->z.cap >= c->limbs);
-
-    /* Save p, q for safe aliasing of rOut. */
-    SSFBNCopy(&P.x, &p->x); SSFBNCopy(&P.y, &p->y); SSFBNCopy(&P.z, &p->z);
-    SSFBNCopy(&Q.x, &q->x); SSFBNCopy(&Q.y, &q->y); SSFBNCopy(&Q.z, &q->z);
-
-    SSFBNSetZero(&zeroPt.x, c->limbs);
-    SSFBNSetOne(&zeroPt.y, c->limbs);
-    SSFBNSetZero(&zeroPt.z, c->limbs);
-
-    /* General mixed-coordinate add (assume Z2 = 1) -- same formulas as _SSFECPointAddMixed. */
-    SSFBNModMulNISTPrime(&t1, &P.z, &P.z, &c->p);
-    SSFBNModMulNISTPrime(&t3, &P.z, &t1, &c->p);
-    SSFBNModMulNISTPrime(&t2, &Q.x, &t1, &c->p);
-    SSFBNModMulNISTPrime(&t4, &Q.y, &t3, &c->p);
-    SSFBNModSub(&t3, &t2, &P.x, &c->p);
-    SSFBNModSub(&t2, &t4, &P.y, &c->p);
-
-    z1z = (SSFBNLimb_t)SSFBNIsZero(&P.z);
-    z2z = (SSFBNLimb_t)SSFBNIsZero(&Q.z);
-    hz  = (SSFBNLimb_t)SSFBNIsZero(&t3);
-    rz  = (SSFBNLimb_t)SSFBNIsZero(&t2);
-
-    SSFBNModMulNISTPrime(&t4, &t3, &t3, &c->p);
-    SSFBNModMulNISTPrime(&t6, &t3, &t4, &c->p);
-    SSFBNModMulNISTPrime(&t5, &P.x, &t4, &c->p);
-
-    SSFBNModMulNISTPrime(&rOut->z, &P.z, &t3, &c->p);
-
-    SSFBNModMulNISTPrime(&rOut->x, &t2, &t2, &c->p);
-    SSFBNModSub(&rOut->x, &rOut->x, &t6, &c->p);
-    SSFBNModAdd(&t4, &t5, &t5, &c->p);
-    SSFBNModSub(&rOut->x, &rOut->x, &t4, &c->p);
-
-    SSFBNModSub(&t5, &t5, &rOut->x, &c->p);
-    SSFBNModMulNISTPrime(&t5, &t2, &t5, &c->p);
-    SSFBNModMulNISTPrime(&t1, &P.y, &t6, &c->p);
-    SSFBNModSub(&rOut->y, &t5, &t1, &c->p);
-
-    /* CT cascade: three overrides only (caller guarantees P != Q so no doubling case). */
-    hzAndNotRz = hz & ((SSFBNLimb_t)1u ^ rz);
-
-    SSFBNCondCopy(&rOut->x, &zeroPt.x, hzAndNotRz);
-    SSFBNCondCopy(&rOut->y, &zeroPt.y, hzAndNotRz);
-    SSFBNCondCopy(&rOut->z, &zeroPt.z, hzAndNotRz);
-
-    SSFBNCondCopy(&rOut->x, &P.x, z2z);
-    SSFBNCondCopy(&rOut->y, &P.y, z2z);
-    SSFBNCondCopy(&rOut->z, &P.z, z2z);
-
-    SSFBNCondCopy(&rOut->x, &Q.x, z1z);
-    SSFBNCondCopy(&rOut->y, &Q.y, z1z);
-    SSFBNCondCopy(&rOut->z, &Q.z, z1z);
-
-    /* Zeroize scratch. */
-    SSFBNZeroize(&t1); SSFBNZeroize(&t2); SSFBNZeroize(&t3);
-    SSFBNZeroize(&t4); SSFBNZeroize(&t5); SSFBNZeroize(&t6);
-    SSFBNZeroize(&P.x); SSFBNZeroize(&P.y); SSFBNZeroize(&P.z);
-    SSFBNZeroize(&Q.x); SSFBNZeroize(&Q.y); SSFBNZeroize(&Q.z);
+    _SSFECPointAddAny(rOut, p, q, SSFECGetCurveParams(curve), true);
 }
 
-#if SSF_CONFIG_EC_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Unit test access to _SSFECPointAddMixedNoDouble.                                              */
+/* Unit test access to the comb's mixed add, which assumes p != q.                               */
 /* --------------------------------------------------------------------------------------------- */
 void _SSFECPointAddMixedNoDoubleForTest(SSFECPoint_t *rOut, const SSFECPoint_t *p,
                                         const SSFECPoint_t *q, SSFECCurve_t curve)
@@ -628,7 +438,7 @@ void _SSFECPointAddMixedNoDoubleForTest(SSFECPoint_t *rOut, const SSFECPoint_t *
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(q != NULL);
 
-    _SSFECPointAddMixedNoDouble(rOut, p, q, SSFECGetCurveParams(curve));
+    _SSFECPointAddCore(rOut, p, q, SSFECGetCurveParams(curve), true, NULL);
 }
 #endif
 
@@ -937,17 +747,17 @@ void SSFECPointAdd(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t
     if ((q->z.len >= 1u) && SSFBNIsOne(&q->z))
     {
         /* Yes, use the mixed-coordinate add. */
-        _SSFECPointAddMixed(rOut, p, q, c);
+        _SSFECPointAddAny(rOut, p, q, c, true);
         return;
     }
     /* Is p affine (Z = 1)? */
     if ((p->z.len >= 1u) && SSFBNIsOne(&p->z))
     {
         /* Yes, swap operands so the Z=1 one is q in the mixed-add contract. */
-        _SSFECPointAddMixed(rOut, q, p, c);
+        _SSFECPointAddAny(rOut, q, p, c, true);
         return;
     }
-    _SSFECPointAddFull(rOut, p, q, c);
+    _SSFECPointAddAny(rOut, p, q, c, false);
 }
 
 #define _SSF_EC_VAR_WINDOW_K (4u)
@@ -1016,7 +826,7 @@ void SSFECScalarMul(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECPoint_t *p,
     /* table[i] = table[i-1] + P for i = 2..15. */
     for (w = 2u; w < _SSF_EC_VAR_TABLE_N; w++)
     {
-        _SSFECPointAddFull(&table[w], &table[w - 1u], &table[1], c);
+        _SSFECPointAddAny(&table[w], &table[w - 1u], &table[1], c, false);
     }
 
     /* R = identity */
@@ -1059,7 +869,7 @@ void SSFECScalarMul(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECPoint_t *p,
         }
 
         /* R = R + table[w] (full Jacobian add -- table entries have arbitrary Z). */
-        _SSFECPointAddFull(rOut, rOut, &picked, c);
+        _SSFECPointAddAny(rOut, rOut, &picked, c, false);
     }
 
     /* Zeroize scratch (table and picked carry secret-derived data). */
@@ -1131,7 +941,7 @@ void SSFECScalarMulDual(SSFECPoint_t *rOut, const SSFBN_t *u1, const SSFECPoint_
     SSFBNCopy(&table[2]->z, &q->z);
 
     /* table[3] = P + Q */
-    _SSFECPointAddFull(table[3], table[1], table[2], c);
+    _SSFECPointAddAny(table[3], table[1], table[2], c, false);
 
     /* R = identity */
     SSFBNCopy(&rOut->x, &table[0]->x);
@@ -1152,7 +962,7 @@ void SSFECScalarMulDual(SSFECPoint_t *rOut, const SSFBN_t *u1, const SSFECPoint_
         if (idx != 0u)
         {
             /* Yes, R = R + table[idx]. */
-            _SSFECPointAddFull(rOut, rOut, table[idx], c);
+            _SSFECPointAddAny(rOut, rOut, table[idx], c, false);
         }
     }
 }
@@ -1284,7 +1094,7 @@ static void _SSFECScalarMulComb(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFE
         SSFBNCopy(&rSaved.z, &rOut->z);
 
         /* Comb-runtime guarantees R != table[mask] so the no-double variant is safe. */
-        _SSFECPointAddMixedNoDouble(rOut, rOut, &picked, c);
+        _SSFECPointAddCore(rOut, rOut, &picked, c, true, NULL);
 
         /* CT-restore rOut when mask == 0 (the add output was garbage from the sentinel). */
         maskIsZero = (SSFBNLimb_t)SSFCryptCTIsZero(mask);
@@ -1450,22 +1260,13 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *rOut, const SSFBN_t *k, const SS
     inputAffine = (table[0].z.len >= 1u) && SSFBNIsOne(&table[0].z);
     _SSFECPointDouble(&twoP, p, c);
 
-    /* Is P affine (Z = 1) for the first add table[1] = table[0] + twoP? */
-    if (inputAffine)
-    {
-        /* Yes, use the mixed-coordinate add. */
-        _SSFECPointAddMixed(&table[1], &twoP, &table[0], c);
-    }
-    else
-    {
-        /* No, use the full Jacobian add. */
-        _SSFECPointAddFull(&table[1], &table[0], &twoP, c);
-    }
+    /* table[1] = twoP + table[0]; table[0] is affine when the input P is */
+    _SSFECPointAddAny(&table[1], &twoP, &table[0], c, inputAffine);
 
     /* Subsequent table[i] for i >= 2: both operands are Jacobian (twoP and table[i-1]). */
     for (i = 2; i < _SSF_EC_VTWNAF_TABLE_SIZE; i++)
     {
-        _SSFECPointAddFull(&table[i], &table[i - 1], &twoP, c);
+        _SSFECPointAddAny(&table[i], &table[i - 1], &twoP, c, false);
     }
 
     /* wNAF digits, LSB-first; k gets a spare limb as recoding 2^bits - 1 carries into it */
@@ -1528,17 +1329,8 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *rOut, const SSFBN_t *k, const SS
             /* Yes, add table[(d - 1) / 2]. */
             int32_t idx = ((d - 1) / 2);
 
-            /* Is this the affine table[0] entry? */
-            if ((idx == 0) && inputAffine)
-            {
-                /* Yes, use the mixed-coordinate add. */
-                _SSFECPointAddMixed(rOut, rOut, &table[0], c);
-            }
-            else
-            {
-                /* No, use the full Jacobian add. */
-                _SSFECPointAddFull(rOut, rOut, &table[idx], c);
-            }
+            /* Add table[idx], mixed when it is the affine table[0] (public scalar) */
+            _SSFECPointAddAny(rOut, rOut, &table[idx], c, (idx == 0) && inputAffine);
         }
         /* Is the digit negative? */
         else if (d < 0)
@@ -1551,17 +1343,8 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *rOut, const SSFBN_t *k, const SS
             SSFBNSub(&neg.y, &c->p, &table[idx].y);
             SSFBNCopy(&neg.z, &table[idx].z);
 
-            /* Is this the affine table[0] entry? */
-            if ((idx == 0) && inputAffine)
-            {
-                /* Yes, use the mixed-coordinate add. */
-                _SSFECPointAddMixed(rOut, rOut, &neg, c);
-            }
-            else
-            {
-                /* No, use the full Jacobian add. */
-                _SSFECPointAddFull(rOut, rOut, &neg, c);
-            }
+            /* Add -table[idx], mixed when it is the affine table[0] (public scalar) */
+            _SSFECPointAddAny(rOut, rOut, &neg, c, (idx == 0) && inputAffine);
         }
     }
 }

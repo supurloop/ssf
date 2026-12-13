@@ -875,9 +875,30 @@ static void _UTChDone(void)
 /* The SNI check: refuses "nope.example", records the name it saw */
 static char _utSniSeen[256];
 static uint32_t _utSniCalls;
+/* A callback calling its child's transport (audit N5): 0 none, 1 close, 2 recv, 3 send, */
+/* 4 shutdown; each must be refused as a programming error                                */
+static uint8_t _utReenter;
+
+/* Calls t's function _utReenter names, which must assert and change nothing */
+static void _UTReenter(SSFNetTransport_t *t)
+{
+    uint8_t b[4] = { 0 };
+    size_t n = 0;
+
+    switch (_utReenter)
+    {
+    case 1u: SSF_ASSERT_TEST(t->close(t)); break;
+    case 2u: SSF_ASSERT_TEST((void)t->recv(t, b, sizeof(b), &n)); break;
+    case 3u: SSF_ASSERT_TEST((void)t->send(t, b, sizeof(b), &n)); break;
+    case 4u: SSF_ASSERT_TEST((void)t->shutdown(t)); break;
+    default: break;
+    }
+}
+
 static bool _UTSniCheck(const char *nameStr, void *ctxOpt)
 {
     SSF_ASSERT(ctxOpt == &_utSniCalls);
+    _UTReenter(&_utConn[0].transport);
     _utSniCalls++;
     SSF_ASSERT(strlen(nameStr) < sizeof(_utSniSeen));
     strcpy(_utSniSeen, nameStr);
@@ -1531,6 +1552,16 @@ static void _SSFTLSDUnitTestCHNameAlpn(void)
         }
         SSF_ASSERT(_utSniCalls == (2u + (sizeof(good) / sizeof(good[0]))));
     }
+    /* The check calling its child's transport: refused, the handshake goes on (audit N5) */
+    for (_utReenter = 1u; _utReenter <= 4u; _utReenter++)
+    {
+        _UTChDefault(&ch, 0);
+        _UTChSni(&ch, "dev.example", false);
+        SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+        _UTChDone();
+    }
+    _utReenter = 0;
     /* Malformed lists */
     _UTChDefault(&ch, 0);
     _UTChExt(&ch, SSF_TLS_EXT_SERVER_NAME, sniCut, sizeof(sniCut));
@@ -3010,6 +3041,7 @@ static bool _UTLoopCertCheck(SSFNetTransport_t *child, const uint8_t *leafDer, u
     SSF_ASSERT(child == &_utConn[0].transport);
     SSF_ASSERT(ctxOpt == &_utCertFnCalls);
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+    _UTReenter(child);
     _utCertFnCalls++;
     SSFSHA256(leafDer, leafLen, _utCertFnHash, sizeof(_utCertFnHash));
     return _utCertFnAccept;
@@ -3527,6 +3559,17 @@ static void _SSFTLSDUnitTestClientAuth(void)
     _UTLoopPeerIs(&_utLoopKeys[0]);
     _UTLoopEnd();
     _utLoopSrvFirst = false;
+    /* The check calling its child's transport: refused, the handshake goes on (audit N5) */
+    for (_utReenter = 1u; _utReenter <= 4u; _utReenter++)
+    {
+        calls = _utCertFnCalls;
+        _UTLoopStart(&_utLoopTrust, NULL, 0);
+        SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+        _UTLoopPeerIs(&_utLoopKeys[0]);
+        SSF_ASSERT(_utCertFnCalls == (calls + 1u));
+        _UTLoopEnd();
+    }
+    _utReenter = 0;
 
     /* Requested: a client without a certificate connects, one with one proves it */
     SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUEST,

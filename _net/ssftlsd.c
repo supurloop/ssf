@@ -352,6 +352,19 @@ static SSFTLSDConn_t *_SSFTLSDSelf(SSFNetTransport_t *t)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the child whose table is t, asserting no app check of its handshake is running.       */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSDConn_t *_SSFTLSDSelfIdle(SSFNetTransport_t *t)
+{
+    SSFTLSDConn_t *c = _SSFTLSDSelf(t);
+
+    /* An SNI or client certificate check calling send/recv/shutdown/close would reenter the */
+    /* handshake it runs inside (audit N5): a programming error                              */
+    SSF_REQUIRE(c->isInCallback == false);
+    return c;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Points the record connection at the child's buffers and sets its limits.                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSDRecSetup(SSFTLSDConn_t *c)
@@ -1105,7 +1118,18 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
         else
         {
             /* No, the app's check, then the name is kept for ClientHello2 */
-            if ((ls->sniFn != NULL) && (!ls->sniFn(nameStr, ls->sniCtx)))
+            bool isOk = true;
+
+            /* Is there an app check? It runs with this child's transport off limits (N5) */
+            if (ls->sniFn != NULL)
+            {
+                /* Yes */
+                c->isInCallback = true;
+                isOk = ls->sniFn(nameStr, ls->sniCtx);
+                c->isInCallback = false;
+            }
+            /* Did it refuse the name? */
+            if (!isOk)
             {
                 return _SSFTLSDRefuse(c, "server_name not served",
                                       SSF_TLSD_ALERT_UNRECOGNIZED_NAME, alertOut);
@@ -2086,6 +2110,7 @@ static SSF_NOINLINE bool _SSFTLSDVerifyChainStep(SSFTLSDConn_t *c, uint8_t *aler
     const SSFTLSDListener_t *ls;
     uint64_t now;
     bool isChecked;
+    bool isAccepted = true;
 
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(c->listener != NULL);
@@ -2125,9 +2150,17 @@ static SSF_NOINLINE bool _SSFTLSDVerifyChainStep(SSFTLSDConn_t *c, uint8_t *aler
     c->peerKeyLen = (uint16_t)leaf.pubKeyLen;
     SSFSHA256(c->peerChain[0], c->peerChainLens[0], c->peerCertHash,
               sizeof(c->peerCertHash));
-    /* Does the app refuse this client (D06a)? */
-    if ((ls->certFn != NULL) &&
-        (!ls->certFn(&c->transport, c->peerChain[0], c->peerChainLens[0], ls->certCtx)))
+    /* Is there an app check of this client (D06a)? It may not call this child's transport */
+    if (ls->certFn != NULL)
+    {
+        /* Yes, there is one */
+        c->isInCallback = true;
+        isAccepted = ls->certFn(&c->transport, c->peerChain[0], c->peerChainLens[0],
+                                ls->certCtx);
+        c->isInCallback = false;
+    }
+    /* Does the app refuse this client? */
+    if (!isAccepted)
     {
         /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(&c->rec.trace, "Client certificate refused by the app");
@@ -2727,7 +2760,7 @@ static SSFNetIOResult_t _SSFTLSDSend(SSFNetTransport_t *t, const uint8_t *buf, s
     SSF_REQUIRE(buf != NULL);
     SSF_REQUIRE(bufLen > 0);
     SSF_REQUIRE(sentOut != NULL);
-    c = _SSFTLSDSelf(t);
+    c = _SSFTLSDSelfIdle(t);
 
     *sentOut = 0;
     nr = _SSFTLSDAdvance(c);
@@ -2759,7 +2792,7 @@ static SSFNetIOResult_t _SSFTLSDRecv(SSFNetTransport_t *t, uint8_t *bufOut, size
     SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(bufSize > 0);
     SSF_REQUIRE(gotOut != NULL);
-    c = _SSFTLSDSelf(t);
+    c = _SSFTLSDSelfIdle(t);
 
     *gotOut = 0;
     nr = _SSFTLSDAdvance(c);
@@ -2779,7 +2812,7 @@ static SSFNetIOResult_t _SSFTLSDShutdown(SSFNetTransport_t *t)
     SSFTLSDConn_t *c;
     SSFTLSIOResult_t r;
 
-    c = _SSFTLSDSelf(t);
+    c = _SSFTLSDSelfIdle(t);
     if (c->state != SSF_TLSD_CONN_CONNECTED) return SSF_NET_IO_ERROR;
 
     r = SSFTLSRecShutdown(&c->rec);
@@ -2797,7 +2830,7 @@ static void _SSFTLSDClose(SSFNetTransport_t *t)
     SSFTLSDConn_t *c;
     bool isHandshaking;
 
-    c = _SSFTLSDSelf(t);
+    c = _SSFTLSDSelfIdle(t);
     isHandshaking = ((c->state == SSF_TLSD_CONN_WAIT_PERMIT) ||
                      (c->state == SSF_TLSD_CONN_HANDSHAKE));
 

@@ -163,6 +163,7 @@ struct SSFTLSDConn
     uint16_t clientShareLen;
     bool isSniAck;                   /* A server_name was accepted: EncryptedExtensions says so */
     uint8_t sniHash[32];             /* SHA-256 of ClientHello1's server_name, 0s for none */
+    bool isInCallback;               /* An app check is running: its transport is off limits */
     bool isCertReq;                  /* The flight asks for a client certificate */
 
     /* The server flight */

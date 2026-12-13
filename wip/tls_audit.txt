@@ -340,6 +340,13 @@ N4  Duplicate cookie, padding or unknown extensions are not detected (only the 1
     check of all types is quadratic or needs an 8 KB bitmap; see N1). No code change.
 N5  certFn gets the child's transport mid-handshake; calling its close()/recv()/send() from
     inside would reenter the driver. Contract question: document "do not call the child".
+    DONE (decision: guard, TDD). New child flag isInCallback, set around sniFn and certFn;
+    send/recv/shutdown/close look the child up through _SSFTLSDSelfIdle, which requires it
+    clear (open/pollOpen always fail on a child and never enter the handshake; getters stay
+    allowed). Red first: the SNI callback's close() ran unchecked (ssftlsd_ut.c:890). Tests:
+    each callback calls close/recv/send/shutdown under SSF_ASSERT_TEST; each handshake then
+    completes. Mutants: each of the 4 guards, each flag not set, each not cleared (all
+    caught). Both setters' docs updated.
 N6  Inner scrubbing of ssfx25519, ssfecdsa (ECDH), ssfmlkem, ssfprng, SSFTLSRecordStateDeInit and
     SSFTLSTranscriptDeInit not audited here (crypto modules have their own audits).
 N7  Padding removal (ssftls.c, end of Decrypt) is a data-dependent loop; RFC 8446 5.4 advises

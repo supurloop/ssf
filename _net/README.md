@@ -345,6 +345,11 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 - `SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT` defaults to 1 only when the ssftlsc unit test is
   built; override with -D. At 1 it compiles in `SSFTLSCSetValidityPolicy()`; at 0 certificate
   dates are always checked and no trusted time always fails the handshake.
+- **Production builds:** the ssftlsc unit test is built, and so the three `ALLOW_*` opt-ins above
+  default to 1, while `SSF_CONFIG_ENABLE_UNIT_TESTS` (ssfport.h) is 1, its default. Set it to 0
+  in a product: the opt-ins and the test hooks compile out, and a bring-up call such as
+  `SSFTLSCSetUnauthenticated()` left in the code becomes a compile error instead of a client
+  that accepts any server.
 - `SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC` (default 2025-01-01T00:00:00Z): an RTC reading before it,
   such as a device that booted at 0 (1970) or a failed read, means no trusted time.
 - `SSF_TLSC_CONFIG_MAX_SEND_RECORD` must be at least `SSF_TLSC_CH_SIZE` (768 with no hybrid;

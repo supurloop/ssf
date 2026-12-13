@@ -235,7 +235,7 @@ built follow the crypto modules' own options, as for ssftlsc.
 | `SSF_TLSD_CONFIG_MAX_SEND_RECORD` | `8192` | Largest record plaintext sent, 768..16384. Also holds an ML-DSA client's public key until its signature is checked. |
 | `SSF_TLSD_CONFIG_MAX_HANDSHAKES` | `1` | Handshakes one listener runs at once, 1..255; a child without a permit waits |
 | `SSF_TLSD_CONFIG_HRR_FOR_PQ` | `1` | 1: a client that lists a hybrid group but sent only a classical share is asked for the hybrid one. 0: the classical share is used. |
-| `SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT` | `0` (`1` in the unit test) | 1 compiles in [`SetValidityPolicy`](#ssftlsdlistenersetvaliditypolicy); 0 leaves it out, so client certificate dates are always checked |
+| `SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT` | `0` (`1` while the unit test is built, as it is with `SSF_CONFIG_ENABLE_UNIT_TESTS` 1, the default: set that to 0 in production) | 1 compiles in [`SetValidityPolicy`](#ssftlsdlistenersetvaliditypolicy); 0 leaves it out, so client certificate dates are always checked |
 | `SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC` | `1735689600` (2025-01-01) | An RTC reading before it, as after a reset, is no trusted time |
 | `SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS` | `16777216` (2^24) | Records sent under one key before the server updates it, 1..2^24 |
 

@@ -288,7 +288,7 @@ T22 DONE  NewSessionTicket length checked only against its minimum  [E08]
     a longer body is decode_error. Tests (PostHandshake): a 131337 header is taken, 131338 is
     decode_error. Mutants: no max, >= (both caught).
 
-T23 OPEN  Test-only opt-ins compiled in under the default master knob  [E07]
+T23 DONE  Test-only opt-ins compiled in under the default master knob  [E07]
     SSF_CONFIG_ENABLE_UNIT_TESTS defaults to 1 (ssfport.h:60), which turns on every
     SSF_CONFIG_*_UNIT_TEST and so SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED, ALLOW_NO_SERVER_NAME,
     ALLOW_VALIDITY_OPT_OUT (and ssftlsd's), plus test hooks such as
@@ -298,6 +298,10 @@ T23 OPEN  Test-only opt-ins compiled in under the default master knob  [E07]
     builds to set the knob to 0); a decision, not a defect: e.g. default the TLS ALLOW_* options
     to 0 regardless of the knob and set them to 1 only in the unit-test build, or #warning when a
     TLS opt-in is compiled in.
+    DONE (decision: document). _net/README.md gains a "Production builds" note after the
+    client's ALLOW_* options (set SSF_CONFIG_ENABLE_UNIT_TESTS 0: opt-ins and test hooks compile
+    out, a leftover SSFTLSCSetUnauthenticated() becomes a compile error); ssftlsd.md's option
+    table says the "1" comes from the knob's default. No code change.
 
 -----------------------------------------------------------------------------------------------------
 NOT CONFIRMED / OUT OF SCOPE (recorded, no action proposed yet)

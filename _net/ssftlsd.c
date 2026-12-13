@@ -118,6 +118,7 @@ typedef struct
     uint8_t alpnIndex;
     bool isSniAck;
     bool isHrr;
+    uint16_t peerRecordLimit;        /* record_size_limit, 0 = not sent */
     uint8_t sessionIdLen;
     uint8_t sessionId[32];
 } SSFTLSDChoice_t;
@@ -2194,6 +2195,7 @@ static void _SSFTLSDGetChoice(const SSFTLSDConn_t *c, SSFTLSDChoice_t *choiceOut
     choiceOut->alpnIndex = c->alpnIndex;
     choiceOut->isSniAck = c->isSniAck;
     choiceOut->isHrr = c->isHrr;
+    choiceOut->peerRecordLimit = c->rec.peerRecordLimit;
     choiceOut->sessionIdLen = c->sessionIdLen;
     memcpy(choiceOut->sessionId, c->sessionId, sizeof(choiceOut->sessionId));
 }
@@ -2209,6 +2211,7 @@ static bool _SSFTLSDSameChoice(const SSFTLSDConn_t *c, const SSFTLSDChoice_t *fi
     return (c->rec.cipherSuite == first->suite) && (c->group == first->group) &&
            (c->scheme == first->scheme) && (c->alpnIndex == first->alpnIndex) &&
            (c->isSniAck == first->isSniAck) && (c->sessionIdLen == first->sessionIdLen) &&
+           (c->rec.peerRecordLimit == first->peerRecordLimit) &&
            (memcmp(c->sessionId, first->sessionId, c->sessionIdLen) == 0);
 }
 
@@ -2327,6 +2330,7 @@ static bool _SSFTLSDRecvClientHello(SSFTLSDConn_t *c, SSFTLSIOResult_t *rOut, ui
         /* Yes */
         c->isSniAck = false;
         c->isEarlyData = false;
+        c->rec.peerRecordLimit = 0;
     }
     if (!_SSFTLSDParseClientHello(c, &msg[4], bodyLen, alertOut)) return false;
     /* Is it ClientHello2? */

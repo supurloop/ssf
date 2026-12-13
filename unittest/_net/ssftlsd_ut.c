@@ -2112,7 +2112,12 @@ static void _SSFTLSDUnitTestRfc8448Hrr(void)
 #define UT_CH2_SUITE (4u)
 #define UT_CH2_EARLY_DATA (5u)
 #define UT_CH2_NOT_HELLO (6u)
-#define UT_CH2_COUNT (7u)
+#define UT_CH2_RSL_ADDED (7u)        /* record_size_limit only in ClientHello2 (audit T11) */
+#define UT_CH2_RSL_DROPPED (8u)      /* record_size_limit only in ClientHello1 */
+#define UT_CH2_COUNT (9u)
+
+/* record_size_limit 2^14 + 1: the largest, so no record is cut by it */
+static const uint8_t _utRslMax[2] = { 0x40u, 0x01u };
 
 /* Builds ClientHello2 for a retry of X25519 (the suite chosen is suite) as variant v */
 static void _UTHrrCh2(UTCH_t *ch, uint32_t v, uint16_t suite, const uint8_t *kx)
@@ -2139,6 +2144,7 @@ static void _UTHrrCh2(UTCH_t *ch, uint32_t v, uint16_t suite, const uint8_t *kx)
     }
     else _UTChShareBytes(ch, SSF_TLS_GROUP_X25519, kx, 32u);
     if (v == UT_CH2_EARLY_DATA) _UTChExt(ch, 42u, NULL, 0);
+    if (v == UT_CH2_RSL_ADDED) _UTChExt(ch, SSF_TLSD_UT_EXT_RSL, _utRslMax, sizeof(_utRslMax));
     _UTChEnd(ch);
     /* Is the session id changed (its last byte), or the suite list cut to another suite? */
     if (v == UT_CH2_SESSION_ID) ch->buf[38u + _utChSidLen] ^= 0x01u;
@@ -2181,7 +2187,9 @@ static void _SSFTLSDUnitTestHrr(void)
                                                  SSF_TLS_ALERT_ILLEGAL_PARAMETER,
                                                  SSF_TLS_ALERT_ILLEGAL_PARAMETER,
                                                  SSF_TLS_ALERT_ILLEGAL_PARAMETER,
-                                                 SSF_TLS_ALERT_UNEXPECTED_MSG };
+                                                 SSF_TLS_ALERT_UNEXPECTED_MSG,
+                                                 SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                                 SSF_TLS_ALERT_ILLEGAL_PARAMETER };
     static const uint16_t groupX25519 = SSF_TLS_GROUP_X25519;
     uint8_t priv[32];
     uint8_t kx[32];
@@ -2208,6 +2216,10 @@ static void _SSFTLSDUnitTestHrr(void)
             _UTChShares(&ch, 0, 0, 0, 0);
             /* With a session id it also sends early_data */
             if (s == 0u) _UTChExt(&ch, SSF_TLSD_UT_EXT_EARLY_DATA, NULL, 0);
+            if (v == UT_CH2_RSL_DROPPED)
+            {
+                _UTChExt(&ch, SSF_TLSD_UT_EXT_RSL, _utRslMax, sizeof(_utRslMax));
+            }
             _UTChEnd(&ch);
             SSF_ASSERT(_UTChFlight(&ch) == SSF_NET_IO_WANT_READ);
             SSF_ASSERT(_utConn[0].isHrr && (_utConn[0].hsStep != 0u));

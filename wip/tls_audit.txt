@@ -161,11 +161,15 @@ T10 DONE  Server accepts pre_shared_key without psk_key_exchange_modes; PSK-fami
     bodies stay unparsed (ignored, no PSK). Tests (CHStructure): three vectors. Mutants: each
     check removed (caught). Interop 43/43.
 
-T11 OPEN  ClientHello2's record_size_limit not reset or compared  [B04]
+T11 DONE  ClientHello2's record_size_limit not reset or compared  [B04]
     ssftlsd.c:988 sets peerRecordLimit; 2306-2311 reset only isSniAck/isEarlyData for CH2; not in
     SameChoice. CH1 with limit 64, CH2 without -> server keeps 64 and answers record_size_limit
     in EncryptedExtensions to a hello that did not send it (RFC 8446 4.2). Fix: reset before
     parsing CH2 (or refuse the change, illegal_parameter, as for the other choices).
+    DONE (decision: refuse the change). The limit is reset before ClientHello2 is parsed and
+    compared with ClientHello1's in SameChoice: illegal_parameter if they differ. Tests (Hrr):
+    variants RSL_ADDED and RSL_DROPPED, with and without a session id. Mutants: no compare,
+    no reset (both caught).
 
 T12 OPEN  Plaintext ServerHello / HelloRetryRequest cut to the client's record_size_limit  [B05]
     ssftlsd.c:1825 uses SSFTLSRecSendRecordMax for every message. RFC 8449 4: the limit does

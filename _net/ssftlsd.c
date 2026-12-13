@@ -2524,7 +2524,7 @@ static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
                 return _SSFTLSDFail(c);
             }
             c->hsStep = SSF_TLSD_STEP_RECV_CV;
-            return SSF_NET_IO_WANT_READ;       /* The chain was this call's step */
+            return SSF_NET_IO_WANT_WRITE;      /* The chain was this call's step */
 
         case SSF_TLSD_STEP_RECV_CV:
             r = _SSFTLSDRecvCV(c);
@@ -2543,7 +2543,7 @@ static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
                 return _SSFTLSDFail(c);
             }
             c->hsStep = SSF_TLSD_STEP_RECV_FIN;
-            return SSF_NET_IO_WANT_READ;       /* The signature was this call's step */
+            return SSF_NET_IO_WANT_WRITE;      /* The signature was this call's step */
 
         case SSF_TLSD_STEP_RECV_FIN:
             r = _SSFTLSDRecvFinished(c);

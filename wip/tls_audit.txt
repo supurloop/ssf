@@ -99,7 +99,7 @@ T05 DONE  ConnGetALPN reads the listener's current list  [C03]
 -----------------------------------------------------------------------------------------------------
 LOW: scheduling and the transport contract
 -----------------------------------------------------------------------------------------------------
-T06 OPEN  WANT_READ returned after work was done, with the next message already buffered
+T06 DONE  WANT_READ returned after work was done, with the next message already buffered
           [C05, D03, E02]
     Server ssftlsd.c:2501, 2519 (VERIFY_CHAIN, VERIFY_CV); client ssftlsc.c:3244, 3311, 3332,
     3370 (DERIVE_HS_KEYS, VERIFY_CHAIN, VERIFY_SIG, SIGN_CV). ssfnet.h:51 defines WANT_READ as
@@ -110,6 +110,13 @@ T06 OPEN  WANT_READ returned after work was done, with the next message already 
     with WANT_WRITE, which is what its KEYX and SIGN steps return; the code disagrees.
     Fix: return WANT_WRITE after a crypto step (writable sockets retry at once), as ssftlsd's
     KEYX/SIGN do; or WANT_READ only when hsBuf is empty.
+    DONE (decision: always WANT_WRITE). Server VERIFY_CHAIN and VERIFY_CV, client
+    DERIVE_HS_KEYS, VERIFY_CHAIN and VERIFY_SIG now end with WANT_WRITE (SIGN_CV already did);
+    _net/README.md says so. Test: _UTLoopRun checks, for both sides, that a WANT_READ leaves
+    nothing to do (an immediate second call does not move); two new runs hold one side back
+    so the other's whole flight arrives at once (client Certificate+CV+Finished; server
+    ServerHello through Finished), which is when a wrong WANT_READ shows. Mutants: each of the
+    five returns back to WANT_READ: all caught.
 
 T07 OPEN  Client maps the inner transport's WANT_WRITE to WANT_READ while connecting  [E01]
     ssftlsc.c:1413-1414: ssfnetsock returns WANT_WRITE while TCP connect is pending; pollOpen

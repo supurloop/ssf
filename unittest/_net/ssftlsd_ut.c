@@ -2463,22 +2463,65 @@ static void _UTLoopStart(const SSFTLSRecTrustStore_t *trustOpt, const char *cons
     _UTAccept(0);
 }
 
-/* Runs the client's pollOpen() and child 0's recv() until neither moves; the client's result */
+/* Holds one side back while the other still has work, so the other's whole flight arrives at */
+/* once: the client's (Certificate, CertificateVerify, Finished) or the server's (ServerHello  */
+/* through Finished)                                                                            */
+static bool _utLoopCliFirst;
+static bool _utLoopSrvFirst;
+
+/* Runs the client's pollOpen() and child 0's recv() until neither moves; the client's result. */
+/* A WANT_READ must leave nothing to do: called again at once, that side does not move (a      */
+/* crypto step ends with WANT_WRITE, audit T06).                                               */
 static SSFNetIOResult_t _UTLoopRun(void)
 {
     SSFNetIOResult_t rc = SSF_NET_IO_WANT_READ;
-    SSFNetIOResult_t rs;
+    SSFNetIOResult_t rs = SSF_NET_IO_WANT_READ;
     uint32_t idle = 0;
     uint32_t k;
 
     for (k = 0; (k < 100000u) && (idle < 3u); k++)
     {
-        bool isBusy;
+        bool isBusy = false;
 
-        rc = _utCli.transport.pollOpen(&_utCli.transport);
-        rs = _UTRecv(&_utConn[0]);
-        isBusy = _UTLoopMove(&_utCliSock, &_utSock[0]);
-        isBusy = _UTLoopMove(&_utSock[0], &_utCliSock) || isBusy;
+        /* Is the client's turn not held back by a working server? */
+        if (!(_utLoopSrvFirst && (rs == SSF_NET_IO_WANT_WRITE)))
+        {
+            /* Not held back */
+            if (_utLoopSrvFirst) isBusy = _UTLoopMove(&_utSock[0], &_utCliSock);
+            rc = _utCli.transport.pollOpen(&_utCli.transport);
+            if (rc == SSF_NET_IO_WANT_READ)
+            {
+                SSFTLSCHandshakeState_t st = _utCli.hsState;
+
+                SSF_ASSERT(_utCli.transport.pollOpen(&_utCli.transport) == SSF_NET_IO_WANT_READ);
+                SSF_ASSERT(_utCli.hsState == st);
+            }
+        }
+        /* Is the server's turn not held back by a working client? */
+        if (!(_utLoopCliFirst && (rc == SSF_NET_IO_WANT_WRITE)))
+        {
+            /* Not held back */
+            if (_utLoopCliFirst) isBusy = _UTLoopMove(&_utCliSock, &_utSock[0]) || isBusy;
+            rs = _UTRecv(&_utConn[0]);
+            if (rs == SSF_NET_IO_WANT_READ)
+            {
+                uint8_t step = _utConn[0].hsStep;
+                SSFTLSDConnState_t state = SSFTLSDConnGetState(&_utConn[0]);
+
+                SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_READ);
+                SSF_ASSERT((_utConn[0].hsStep == step) &&
+                           (SSFTLSDConnGetState(&_utConn[0]) == state));
+            }
+        }
+        /* Bytes move unless the side that sent them is still working and held back */
+        if (!(_utLoopCliFirst && (rc == SSF_NET_IO_WANT_WRITE)))
+        {
+            isBusy = _UTLoopMove(&_utCliSock, &_utSock[0]) || isBusy;
+        }
+        if (!(_utLoopSrvFirst && (rs == SSF_NET_IO_WANT_WRITE)))
+        {
+            isBusy = _UTLoopMove(&_utSock[0], &_utCliSock) || isBusy;
+        }
         isBusy = isBusy || (rc == SSF_NET_IO_WANT_WRITE) || (rs == SSF_NET_IO_WANT_WRITE);
         idle = isBusy ? 0u : (idle + 1u);
     }
@@ -3190,6 +3233,23 @@ static void _SSFTLSDUnitTestClientAuth(void)
     SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUIRE, NULL) == false);
     _utLoopCliCert = NULL;
     _UTLoopFailAuth(SSF_TLS_ALERT_CERTIFICATE_REQUIRED);
+
+    /* The client's Certificate, CertificateVerify and Finished arrive together: each verify */
+    /* step still ends its call with WANT_WRITE, as the next message is already there (T06)  */
+    _utLoopCliCert = &_utLoopKeys[0];
+    _utLoopCliFirst = true;
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _UTLoopPeerIs(&_utLoopKeys[0]);
+    _UTLoopEnd();
+    _utLoopCliFirst = false;
+    /* The server's flight arrives whole with its ServerHello: the client's steps likewise */
+    _utLoopSrvFirst = true;
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _UTLoopPeerIs(&_utLoopKeys[0]);
+    _UTLoopEnd();
+    _utLoopSrvFirst = false;
 
     /* Requested: a client without a certificate connects, one with one proves it */
     SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUEST,

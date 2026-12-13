@@ -3241,7 +3241,7 @@ static SSFNetIOResult_t _SSFTLSCDrive(SSFTLSCSession_t *s)
                 return _SSFTLSCFail(s);
             }
             s->hsState = SSF_TLSC_HS_RECV_EE_CERT;
-            return SSF_NET_IO_WANT_READ;
+            return SSF_NET_IO_WANT_WRITE;      /* The key exchange was this call's step */
 
         case SSF_TLSC_HS_RECV_EE_CERT:
             r = _SSFTLSCHandleRecvEECert(s);
@@ -3308,7 +3308,7 @@ static SSFNetIOResult_t _SSFTLSCDrive(SSFTLSCSession_t *s)
                 }
             }
             s->hsState = SSF_TLSC_HS_RECV_CV;
-            return SSF_NET_IO_WANT_READ;
+            return SSF_NET_IO_WANT_WRITE;      /* The chain was this call's step */
 
         case SSF_TLSC_HS_RECV_CV:
             r = _SSFTLSCHandleRecvCV(s);
@@ -3329,7 +3329,7 @@ static SSFNetIOResult_t _SSFTLSCDrive(SSFTLSCSession_t *s)
                 return _SSFTLSCFail(s);
             }
             s->hsState = SSF_TLSC_HS_RECV_FIN_SEND_FIN;
-            return SSF_NET_IO_WANT_READ;
+            return SSF_NET_IO_WANT_WRITE;      /* The signature was this call's step */
 
         case SSF_TLSC_HS_RECV_FIN_SEND_FIN:
             r = _SSFTLSCHandleRecvFinSendFin(s);

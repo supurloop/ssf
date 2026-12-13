@@ -150,7 +150,8 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   lost without a `shutdown()` first.
 - No I/O blocks and no threads are used. Public-key work runs inline in `pollOpen()`, in three
   steps: key exchange (a hybrid, X25519, P-256 or P-384), certificate chain verification,
-  and the CertificateVerify signature. A call runs at most one step, then returns `WANT_READ`;
+  and the CertificateVerify signature. A call runs at most one step, then returns `WANT_WRITE`
+  (call again soon: the next message may already be buffered, so do not wait for readability);
   the call that completes the triggering message (ServerHello, Certificate, CertificateVerify)
   also runs its step. Each step occupies the caller for the whole computation: there is no finer
   split. Chain verification is the longest: it checks every signature in the chain plus the trust

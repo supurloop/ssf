@@ -1,0 +1,204 @@
+SSF TLS 1.3 SERVER MODULE PLAN: ssftlsd
+=====================================================================================================
+Scope      : A non-blocking TLS 1.3 server (RFC 8446) exposed as an SSFNetListener_t that wraps
+             another listener (TCP) and yields TLS child transports, so ssfhttpd (and any other
+             listener user) gets https with no change (httpd plan D02, R5, section 6).
+Name       : ssftlsd (user, 2026-12-12); the httpd plan's "ssftlss" placeholder is superseded.
+Status     : decisions made (2026-12-12); steps not started.
+Location   : _net/ssftlsd.c, _net/ssftlsd.h, docs/_net/ssftlsd.md, unittest/_net/ssftlsd_ut.c.
+Builds on  : ssftls (key schedule, transcript, AEAD record layer, wire constants), ssfx509,
+             ssfpkey, ssfecdsa/ssfx25519/ssfmlkem (key share), ssfecdsa/ssfed25519/ssfrsa/
+             ssfmldsa (CertificateVerify), SSFPortGetEntropy (server_random, ephemeral keys).
+References : RFC 8446 (TLS 1.3), RFC 8449 (record_size_limit), RFC 7301 (ALPN), RFC 6066 3
+             (server_name), RFC 10024 (ML-KEM hybrids), RFC 9881 (ML-DSA in X.509), RFC 8448
+             (example handshake traces, server side).
+
+Known facts that shape the decisions
+  - ssftlsc is 5,318 lines; its session is 28,920 bytes (default options, x86-64). Much of it
+    (record receive/send with partial I/O, alerts, close_notify, KeyUpdate, post-handshake
+    message parsing, record_size_limit, crypto steps paced across pollOpen()) applies to a
+    server unchanged.
+  - ssfhttpd treats accept() SUCCESS as "child connected" and then starts its head timeout.
+    It owns MAX_CONNS child transports plus one spare.
+  - ssftlsc's tests replay RFC 8448 over a fake transport; there is no in-process TLS server
+    in SSF today, so ssftlsd also gives ssftlsc its first live in-process peer.
+
+=====================================================================================================
+1. REQUIREMENTS
+=====================================================================================================
+  R1  TLS 1.3 only (no 1.2 fallback); legacy_version and supported_versions per RFC 8446 4.1.2.
+  R2  Fully non-blocking, paced like ssftlsc: each expensive crypto step (key share, signature)
+      runs in its own call so a superloop is not starved.
+  R3  SSFNetListener_t wrapping an inner listener; children are SSFNetTransport_t.
+  R4  Bounded memory: no client input makes the server allocate or overrun.
+  R5  Follows RFC 8446 MUSTs for servers; deviations recorded as decisions.
+  R6  No target-specific code (sockets come from the inner listener).
+  R7  Spec-only implementation; OpenSSL/curl only as black-box interop oracles.
+
+=====================================================================================================
+2. DECISIONS (asked one at a time; pros/cons recorded with each answer)
+=====================================================================================================
+D01 Code sharing with ssftlsc: extract a shared layer.               [APPROVED 2026-12-12]
+    Decision: the role-neutral record I/O (partial send/receive), alerts, close_notify,
+    KeyUpdate and record_size_limit code moves out of ssftlsc into a shared layer (ssftls or a
+    new ssftlsrec, settled in the steps) that both ssftlsc and ssftlsd call.
+    Pros: one copy of the trickiest code; a fix applies to both sides.
+    Cons: refactors a working, audited client; needs ssftlsc's full test run plus the
+    cross targets before ssftlsd work starts on top of it.
+    Rejected: standalone copy (about 1,500 duplicated lines, every fix twice); one module with
+    two roles (very large file, client-only builds carry server code, name no longer fits).
+D02 Handshake runs inside the child.                                 [APPROVED 2026-12-12]
+    Decision: the listener's accept() returns SUCCESS as soon as the inner listener accepts;
+    the child's recv()/send() drive the server handshake and return WANT_READ/WANT_WRITE until
+    it completes (a failure returns ERROR). The caller's own timeout (ssfhttpd's head timeout)
+    bounds the handshake.
+    Pros: no second pool; memory scales with the caller's slots; ssfhttpd unchanged.
+    Cons: a slot is held while the handshake runs; one timeout covers handshake plus head.
+    Rejected: handshake in the listener (second pool of full sessions, state moved between
+    objects, listener needs its own timeout and tick).
+D03 Shared handshake scratch.                                        [APPROVED 2026-12-12]
+    Decision: a child holds only steady-state data (traffic secrets, record states, its record
+    buffer, flags). Handshake-only data (ClientHello parse buffer, ephemeral keys, key-share
+    and signature work, outgoing Certificate) lives in one of SSF_TLSD_CONFIG_MAX_HANDSHAKES
+    scratch slots owned by the listener, borrowed at the first handshake byte and returned on
+    completion or failure. No free slot: the child returns WANT_READ and tries again later.
+    Pros: RAM ~ conns x small + handshakes x scratch; the slot count also caps concurrent
+    pre-authentication crypto (D10).
+    Cons: more complex than ssftlsc; a handshake may wait for a slot (bounded by the caller's
+    timeout).
+    Rejected: full session per child (~29 KB each, mostly idle after the handshake).
+D04 Algorithms mirror ssftlsc.                                       [APPROVED 2026-12-12]
+    Decision: the same suites, groups and key types as ssftlsc under the same compile-time
+    gates: AES-128/256-GCM, AES-128-CCM, AES-128-CCM-8, ChaCha20-Poly1305; X25519, secp256r1,
+    secp384r1, X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024; server keys P-256,
+    P-384, Ed25519, RSA (rsa_pss_rsae_*) and ML-DSA-44/65/87. Selection uses the server's
+    preference order (hybrid groups first), not the client's.
+    Pros: an SSF client and server always meet; reuses tested primitives.
+    Cons: largest test matrix.
+    Rejected: mandatory set first (no PQ; a second pass with gates diverging meanwhile).
+D05 HelloRetryRequest supported.                                     [APPROVED 2026-12-12]
+    Decision: when ClientHello1's key_share has no acceptable group but supported_groups lists
+    one, send an HRR selecting the server's preferred listed group; transcript restarts with
+    message_hash (RFC 8446 4.4.1); ClientHello2 is checked against ClientHello1 (4.1.2). The
+    server stays stateful in its scratch slot, so no cookie extension is sent. At most one HRR.
+    Pros: interoperates with every conforming client; lets PQ be negotiated.
+    Cons: an extra state and ClientHello2 checks to test.
+    Rejected: no HRR (fails with clients lacking a share for an allowed group).
+D05a HRR to upgrade to a hybrid: option, default on.                 [APPROVED 2026-12-12]
+    Decision: SSF_TLSD_CONFIG_HRR_FOR_PQ (default 1). When ClientHello1 has a usable classical
+    share but lists an enabled hybrid without a share, send an HRR selecting the hybrid. 0:
+    use the classical share (HRR only when no share is usable). Both settings tested.
+    Pros: PQ protection by default; latency-sensitive apps can opt out.
+    Cons: one extra round trip with such clients; one more option in the matrix.
+    Rejected: always upgrade (no opt-out); never upgrade (stays classical needlessly).
+D06 Client authentication: optional per listener.                    [APPROVED 2026-12-12]
+    Decision: off by default; per listener NONE, REQUEST (an empty client Certificate is
+    allowed) or REQUIRE (certificate_required alert without one). A trust store as ssftlsc's;
+    chain via ssfx509, CertificateVerify via the shared verify code (D01). The app can read the
+    verified client leaf from the child transport (API in the steps). ssfhttpd has no getter for
+    a request's transport today (GetPeer, GetListener only): an additive one is needed.
+    Pros: device fleets and provisioning flows want mTLS; ssftlsc's client auth exists to
+    test against.
+    Cons: more states, a trust store, scratch for the client chain.
+    Rejected: not now (retrofit into the handshake states later).
+D07 One certificate per listener.                                    [APPROVED 2026-12-12]
+    Decision: each ssftlsd listener has one chain and private key (SSFPKey_t). server_name is
+    parsed and validated (RFC 6066 3: one host_name, well formed); an optional app callback
+    may refuse a name (unrecognized_name alert). Several names: a SAN certificate, or one
+    listener per port.
+    Pros: simple; fits one-device-one-name; fixed memory.
+    Cons: no name-based virtual hosting on one port.
+    Rejected: several certificates chosen by SNI (more config and tests, rare on devices).
+D08 ALPN: server list per listener.                                  [APPROVED 2026-12-12]
+    Decision: optional ordered protocol list per listener; the server picks its first entry the
+    client also lists. Both list, none shared: no_application_protocol (RFC 7301 3.2). Client
+    sends none: proceed without ALPN. The chosen protocol is readable from the child.
+    Pros: clients that require ALPN (http/1.1, x-amzn-mqtt-ca) work; ssftlsc has the client side.
+    Cons: a small parser and its tests.
+    Rejected: not now (ALPN-requiring clients fail).
+D09 No resumption, PSK or 0-RTT.                                     [APPROVED 2026-12-12]
+    Decision: full handshake every time; no NewSessionTicket sent; pre_shared_key and
+    psk_key_exchange_modes ignored; early_data never accepted. A client that sent early_data
+    anyway: its 0-RTT records are skipped per RFC 8446 4.2.10 (trial decryption failures
+    discarded), with a fixed bound on bytes skipped so the skip cannot run unbounded.
+    Pros: no ticket keys, anti-replay or binder code; matches ssftlsc (no resumption).
+    Cons: every reconnect pays the full key share and signature.
+    Rejected: tickets with psk_dhe_ke (ticket key rotation, binders, a client side to build).
+D10 Slot cap plus a handshake timeout.                               [APPROVED 2026-12-12]
+    Decision: SSF_TLSD_CONFIG_MAX_HANDSHAKES (default 1) caps concurrent handshakes (D03). A
+    per-listener handshake timeout runs from when a child borrows a slot; on expiry the slot is
+    freed and the child fails (ERROR on its next call). Expiry is checked by the child's own
+    calls and by the listener's accept(), which its user calls every task cycle, so a child
+    nobody polls still gives its slot back.
+    Pros: bounded CPU and RAM; a silent client cannot pin the only slot for the caller's
+    whole head timeout.
+    Cons: one more timeout to configure.
+    Rejected: slot cap only (one stalled client blocks all handshakes for the head timeout).
+D11 Tests in three layers.                                           [APPROVED 2026-12-12]
+    Decision: (1) RFC 8448 server-side replay: the trace's ClientHello and server ephemeral
+    key injected, the server flight matched byte for byte. (2) In-process ssftlsc <-> ssftlsd
+    loopback over a fake transport: every D04 suite/group/key type, HRR (both D05a settings),
+    mTLS modes, ALPN, and each failure alert. (3) Live interop: openssl s_client and curl
+    against an ssfhttpd https listener (as httpd V03), and a fuzz harness for ClientHello and
+    client-flight parsing.
+    Pros: independent known answers; broad coverage; proof against real clients.
+    Cons: the most work.
+    Rejected: replay plus loopback only (SSF-to-SSF cannot catch a shared misreading).
+
+=====================================================================================================
+3. STEPS
+=====================================================================================================
+Spot checks per step (no full suite until asked): ssftlsc, ssfhttpc, ssfmqttc, ssfawsprov and
+ssftlsd unit tests through scratch drivers; full suite plus cross targets at S1 and S9.
+
+Step 0  Baseline and inventory
+        ssftlsc and its users pass. List every ssftlsc function as role-neutral (moves in S1)
+        or client-only, with line counts; record the list here. Measure session size per
+        option set (sizes table).
+
+Step 1  Shared layer (D01)
+        Move the role-neutral code into a new _net module (working name ssftlsrec: record
+        send/receive with partial I/O, alerts, close_notify, KeyUpdate, record_size_limit,
+        post-handshake message framing, CertificateVerify verify, chain verify glue).
+        ssftls stays in _crypto with no transport code. ssftlsc calls the shared layer;
+        behavior unchanged: its tests pass unmodified, ssftlsc wire bytes identical on the
+        RFC 8448 replays. Full suite plus all cross targets before Step 2.
+
+Step 2  Listener, child and slots (D02, D03, D10)
+        ssftlsd.h/.c: SSFTLSDListener_t wraps an inner SSFNetListener_t; SSFTLSDConn_t child
+        wraps an inner SSFNetTransport_t; scratch slot pool; handshake timeout and reaping in
+        accept(); options in ssfoptions.h; DBC throughout. Tests with a fake inner listener:
+        accept, slot exhaustion (WANT_READ), timeout reaping, close while handshaking.
+
+Step 3  ClientHello parsing and selection (D04, D07, D08, D09)
+        legacy_version, supported_versions, cipher_suites, supported_groups, key_share,
+        signature_algorithms(_cert), server_name, ALPN, record_size_limit, psk/early_data
+        ignored; duplicate/unknown extensions; every refusal mapped to its RFC alert. Server
+        preference selection. Fuzz harness (unittest/tools/fuzz, run.sh tlsd) with seeds.
+
+Step 4  Server flight and client Finished
+        ServerHello, key schedule, EncryptedExtensions, Certificate (record by record),
+        CertificateVerify (signing as its own paced step), Finished; client Finished check;
+        application keys. RFC 8448 1-RTT server replay byte for byte (D11 layer 1).
+
+Step 5  HelloRetryRequest (D05, D05a)
+        HRR, message_hash transcript, ClientHello2 checks, one-HRR limit, HRR_FOR_PQ option.
+        RFC 8448 HRR trace replay (server side).
+
+Step 6  Loopback with ssftlsc (D11 layer 2)
+        Fake paired transports; every enabled suite x group x server key type; config-matrix
+        rows for the algorithm gates; failure alerts seen by the client.
+
+Step 7  Client authentication (D06)
+        CertificateRequest, client Certificate and CertificateVerify, chain verification,
+        NONE/REQUEST/REQUIRE; getter for the verified client leaf; additive ssfhttpd getter for
+        a request's transport. Loopback with ssftlsc's SetClientCert.
+
+Step 8  After the handshake
+        Application data both ways, KeyUpdate (received and requested), close_notify and
+        shutdown(), record_size_limit honored, 0-RTT skip bound (D09), AEAD limit re-key.
+
+Step 9  https and release
+        ssfhttpd over ssftlsd (example and unit test), live interop with openssl s_client and
+        curl (D11 layer 3), docs/_net/ssftlsd.md (+ _net/README.md, README.md), sizes, full
+        suite plus all cross targets, claude.ssf checks, doccheck/linkcheck/namecheck.

@@ -1060,11 +1060,23 @@ static void _SSFTLSDUnitTestCHStructure(void)
     SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
     _UTChDone();
 
-    /* Compression other than the one null method */
+    /* Compression other than the one null method, from a TLS 1.3 client */
     _UTChStart(&ch, 0, _utSuitesAll, sizeof(_utSuitesAll), comp2, sizeof(comp2));
+    {
+        UTCH_t full;
+
+        _UTChDefault(&full, 0);
+        _UTWBytes(&ch, &full.buf[full.extStart], full.len - full.extStart);
+    }
     SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     _UTChDone();
     _UTChStart(&ch, 0, _utSuitesAll, sizeof(_utSuitesAll), comp1, sizeof(comp1));
+    {
+        UTCH_t full;
+
+        _UTChDefault(&full, 0);
+        _UTWBytes(&ch, &full.buf[full.extStart], full.len - full.extStart);
+    }
     SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     _UTChDone();
 
@@ -1089,6 +1101,16 @@ static void _SSFTLSDUnitTestCHStructure(void)
 
     /* supported_versions: missing, without TLS 1.3, malformed */
     _UTChDefault(&ch, UT_CH_NO_VERSIONS);
+    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_PROTOCOL_VERSION);
+    _UTChDone();
+    /* An older client's compression is not judged: protocol_version first (4.1.2, T14) */
+    _UTChStart(&ch, 0, _utSuitesAll, sizeof(_utSuitesAll), comp2, sizeof(comp2));
+    {
+        UTCH_t full;
+
+        _UTChDefault(&full, UT_CH_NO_VERSIONS);
+        _UTWBytes(&ch, &full.buf[full.extStart], full.len - full.extStart);
+    }
     SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_PROTOCOL_VERSION);
     _UTChDone();
     _UTChDefault(&ch, UT_CH_NO_VERSIONS);

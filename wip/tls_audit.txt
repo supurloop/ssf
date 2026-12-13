@@ -190,10 +190,14 @@ T13 DONE  HRR_FOR_PQ asks for another hybrid when the client already sent one  [
     X25519MLKEM768] with a SecP256r1MLKEM768 share -> chosen, no retry. Mutant: the share pass
     removed (caught). Row tlsdhrr0 passes.
 
-T14 OPEN  TLS 1.2 ClientHello with compression gets illegal_parameter, not protocol_version
+T14 DONE  TLS 1.2 ClientHello with compression gets illegal_parameter, not protocol_version
           [B03]
     ssftlsd.c:881-885 checks compression before the version is known. Fix: check versions
     first (or defer the compression verdict until supported_versions is seen).
+    DONE: the compression verdict is kept and judged after the version check. Tests
+    (CHStructure): the old compression vectors now carry the default extensions; a hello with
+    two methods and no supported_versions gets protocol_version. Mutants: the check made early
+    again, and removed (both caught).
 
 T15 OPEN  Server's recv()/send() result and final state disagree  [C06]
     _SSFTLSDFail (ssftlsd.c:476-481) with SSFTLSRecFail (ssftlsrec.c:922-953): a TCP close with

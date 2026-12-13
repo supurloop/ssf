@@ -852,6 +852,7 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
     size_t nameLen = 0;
     const uint8_t *share;
     bool hasVersion13 = false;
+    bool isCompBad;
     uint32_t seen = 0;
 
     SSF_REQUIRE(c != NULL);
@@ -892,11 +893,8 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
         return _SSFTLSDRefuse(c, "legacy_compression_methods", SSF_TLS_ALERT_DECODE_ERROR,
                               alertOut);
     }
-    /* Is it other than the one null method TLS 1.3 requires (4.1.2)? */
-    if ((n != 1u) || (body[pos] != 0u))
-    {
-        return _SSFTLSDRefuse(c, "compression method", SSF_TLS_ALERT_ILLEGAL_PARAMETER, alertOut);
-    }
+    /* Judged once TLS 1.3 is known to be offered: an older hello gets protocol_version */
+    isCompBad = ((n != 1u) || (body[pos] != 0u));
     pos += n;
 
     /* extensions: the list must fill the rest of the body exactly */
@@ -1025,6 +1023,11 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
     if (!hasVersion13)
     {
         return _SSFTLSDRefuse(c, "TLS 1.3 not offered", SSF_TLS_ALERT_PROTOCOL_VERSION, alertOut);
+    }
+    /* No, is the compression other than the one null method TLS 1.3 requires (4.1.2, T14)? */
+    if (isCompBad)
+    {
+        return _SSFTLSDRefuse(c, "compression method", SSF_TLS_ALERT_ILLEGAL_PARAMETER, alertOut);
     }
     /* Is pre_shared_key offered without psk_key_exchange_modes (4.2.9)? */
     if (((seen & SSF_TLSD_SEEN_PSK) != 0u) && ((seen & SSF_TLSD_SEEN_PSK_MODES) == 0u))

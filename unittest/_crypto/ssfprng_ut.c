@@ -38,6 +38,45 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on PRNG external interface.                                                */
 /* --------------------------------------------------------------------------------------------- */
+/* Wipe hook recorder (TLS audit N6): counts wipes and bytes, and whether all left zeros */
+extern void (*_ssfprngScrubTestHook)(const void *buf, size_t len);
+static uint32_t _utWipeCount;
+static size_t _utWipeBytes;
+static bool _utWipeAllZero;
+
+/* Records one wipe */
+static void _UTPRNGWipeHook(const void *buf, size_t len)
+{
+    const uint8_t *b = (const uint8_t *)buf;
+    size_t i;
+
+    _utWipeCount++;
+    _utWipeBytes += len;
+    for (i = 0; i < len; i++)
+    {
+        /* Is this byte left nonzero? */
+        if (b[i] != 0u) _utWipeAllZero = false;
+    }
+}
+
+/* Starts recording wipes */
+static void _UTPRNGWipeStart(void)
+{
+    _utWipeCount = 0;
+    _utWipeBytes = 0;
+    _utWipeAllZero = true;
+    _ssfprngScrubTestHook = _UTPRNGWipeHook;
+}
+
+/* Stops recording; asserts count wipes of bytes bytes in all, every one left zero */
+static void _UTPRNGWipeCheck(uint32_t count, size_t bytes)
+{
+    _ssfprngScrubTestHook = NULL;
+    SSF_ASSERT(_utWipeCount == count);
+    SSF_ASSERT(_utWipeBytes == bytes);
+    SSF_ASSERT(_utWipeAllZero);
+}
+
 void SSFPRNGUnitTest(void)
 {
     SSFPRNGContext_t context;
@@ -268,5 +307,25 @@ void SSFPRNGUnitTest(void)
 
         SSFPRNGDeInitContext(&ctxA);
         SSFPRNGDeInitContext(&ctxB);
+    }
+
+    /* TLS audit N6: each function wipes its key-bearing locals, DeInit the whole context */
+    {
+        SSFPRNGContext_t ctx;
+        SSFPRNGContext_t ctxZero;
+        uint8_t r[SSF_PRNG_RANDOM_MAX_SIZE];
+
+        SSFPRNGInitContext(&ctx, entropy, sizeof(entropy));
+        _UTPRNGWipeStart();
+        SSFPRNGGetRandom(&ctx, r, sizeof(r));
+        _UTPRNGWipeCheck(3u, (2u * SSF_AES_BLOCK_SIZE) + SSF_PRNG_ENTROPY_SIZE);
+        _UTPRNGWipeStart();
+        SSFPRNGReInitContext(&ctx, entropy, sizeof(entropy));
+        _UTPRNGWipeCheck(2u, SSF_AES_BLOCK_SIZE + SSF_PRNG_ENTROPY_SIZE);
+        _UTPRNGWipeStart();
+        SSFPRNGDeInitContext(&ctx);
+        _UTPRNGWipeCheck(1u, sizeof(ctx));
+        memset(&ctxZero, 0, sizeof(ctxZero));
+        SSF_ASSERT(memcmp(&ctx, &ctxZero, sizeof(ctx)) == 0);
     }
 }

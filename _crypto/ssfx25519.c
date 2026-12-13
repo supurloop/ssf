@@ -37,6 +37,15 @@
 #include "ssfcrypt.h"
 #include "ssfusexport.h"
 
+/* Secret wipes; unit-test builds report each one, after it, to _ssfx25519ScrubTestHook (N6) */
+#if SSF_CONFIG_X25519_UNIT_TEST == 1
+void (*_ssfx25519ScrubTestHook)(const void *buf, size_t len) = NULL;
+#define _SSF_X25519_WIPE(p, n) do { SSFCryptSecureZero((p), (n)); \
+    if (_ssfx25519ScrubTestHook != NULL) _ssfx25519ScrubTestHook((p), (n)); } while (0)
+#else
+#define _SSF_X25519_WIPE(p, n) SSFCryptSecureZero((p), (n))
+#endif
+
 /* --------------------------------------------------------------------------------------------- */
 /* Field arithmetic: GF(2^255 - 19); add, sub, import and small multiply (rest in ssffe25519)    */
 /* --------------------------------------------------------------------------------------------- */
@@ -273,22 +282,22 @@ static void _SSFX25519ScalarMul(uint8_t uOut[32], const uint8_t scalar[32],
     SSFFE25519ToBytes(uOut, &x_2);
 
     /* Zeroize the clamped scalar plus every SSFFE25519_t local that touched the secret. */
-    SSFCryptSecureZero(k, sizeof(k));
-    SSFCryptSecureZero(&x_1, sizeof(x_1));
-    SSFCryptSecureZero(&x_2, sizeof(x_2));
-    SSFCryptSecureZero(&z_2, sizeof(z_2));
-    SSFCryptSecureZero(&x_3, sizeof(x_3));
-    SSFCryptSecureZero(&z_3, sizeof(z_3));
-    SSFCryptSecureZero(&A, sizeof(A));
-    SSFCryptSecureZero(&AA, sizeof(AA));
-    SSFCryptSecureZero(&B, sizeof(B));
-    SSFCryptSecureZero(&BB, sizeof(BB));
-    SSFCryptSecureZero(&E, sizeof(E));
-    SSFCryptSecureZero(&C, sizeof(C));
-    SSFCryptSecureZero(&D, sizeof(D));
-    SSFCryptSecureZero(&DA, sizeof(DA));
-    SSFCryptSecureZero(&CB, sizeof(CB));
-    SSFCryptSecureZero(&t, sizeof(t));
+    _SSF_X25519_WIPE(k, sizeof(k));
+    _SSF_X25519_WIPE(&x_1, sizeof(x_1));
+    _SSF_X25519_WIPE(&x_2, sizeof(x_2));
+    _SSF_X25519_WIPE(&z_2, sizeof(z_2));
+    _SSF_X25519_WIPE(&x_3, sizeof(x_3));
+    _SSF_X25519_WIPE(&z_3, sizeof(z_3));
+    _SSF_X25519_WIPE(&A, sizeof(A));
+    _SSF_X25519_WIPE(&AA, sizeof(AA));
+    _SSF_X25519_WIPE(&B, sizeof(B));
+    _SSF_X25519_WIPE(&BB, sizeof(BB));
+    _SSF_X25519_WIPE(&E, sizeof(E));
+    _SSF_X25519_WIPE(&C, sizeof(C));
+    _SSF_X25519_WIPE(&D, sizeof(D));
+    _SSF_X25519_WIPE(&DA, sizeof(DA));
+    _SSF_X25519_WIPE(&CB, sizeof(CB));
+    _SSF_X25519_WIPE(&t, sizeof(t));
     /* Deep-frame scrub is invoked at the public-API boundary (one frame shallower). */
 }
 

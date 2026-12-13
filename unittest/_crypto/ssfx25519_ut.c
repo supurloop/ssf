@@ -293,6 +293,56 @@ static size_t _SSFX25519UTStackUsed(uint8_t pattern)
 #pragma runtime_checks("scu", restore)
 #endif
 
+/* Wipe hook recorder (TLS audit N6): every ladder wipe is reported, distinct and all zero */
+extern void (*_ssfx25519ScrubTestHook)(const void *buf, size_t len);
+#define _SSFX25519_UT_WIPES (16u)                             /* The scalar, 15 field locals */
+#define _SSFX25519_UT_WIPE_BYTES (32u + (15u * 32u))
+static const void *_utWipePtr[_SSFX25519_UT_WIPES + 1u];
+static uint32_t _utWipeCount;
+static size_t _utWipeBytes;
+static bool _utWipeAllZero;
+
+/* Records one wipe: where, how long, and whether it left zeros */
+static void _SSFX25519UTWipeHook(const void *buf, size_t len)
+{
+    const uint8_t *b = (const uint8_t *)buf;
+    size_t i;
+
+    if (_utWipeCount < (_SSFX25519_UT_WIPES + 1u)) _utWipePtr[_utWipeCount] = buf;
+    _utWipeCount++;
+    _utWipeBytes += len;
+    for (i = 0; i < len; i++)
+    {
+        /* Is this byte left nonzero? */
+        if (b[i] != 0u) _utWipeAllZero = false;
+    }
+}
+
+/* Starts recording wipes */
+static void _SSFX25519UTWipeStart(void)
+{
+    _utWipeCount = 0;
+    _utWipeBytes = 0;
+    _utWipeAllZero = true;
+    _ssfx25519ScrubTestHook = _SSFX25519UTWipeHook;
+}
+
+/* Stops recording; asserts one ladder's wipes: 16 distinct all-zero buffers of 512 bytes */
+static void _SSFX25519UTWipeCheck(void)
+{
+    uint32_t i;
+    uint32_t j;
+
+    _ssfx25519ScrubTestHook = NULL;
+    SSF_ASSERT(_utWipeCount == _SSFX25519_UT_WIPES);
+    SSF_ASSERT(_utWipeBytes == _SSFX25519_UT_WIPE_BYTES);
+    SSF_ASSERT(_utWipeAllZero);
+    for (i = 0; i < _SSFX25519_UT_WIPES; i++)
+    {
+        for (j = i + 1u; j < _SSFX25519_UT_WIPES; j++) SSF_ASSERT(_utWipePtr[i] != _utWipePtr[j]);
+    }
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Checks privA * pubB == privB * pubA over keys from a fixed-seed SHA-512 chain (reproducible). */
 /* --------------------------------------------------------------------------------------------- */
@@ -343,6 +393,31 @@ static void _X25519SelfFuzz(uint16_t iters)
 /* --------------------------------------------------------------------------------------------- */
 void SSFX25519UnitTest(void)
 {
+    /* ---- TLS audit N6: each public function wipes the ladder's scalar and field locals ---- */
+    {
+        uint8_t priv[32];
+        uint8_t pub[32];
+        uint8_t pub2[32];
+        uint8_t peerPriv[32];
+        uint8_t peerPub[32];
+        uint8_t secret[32];
+        uint8_t secret2[32];
+
+        SSF_ASSERT(SSFX25519KeyGen(peerPriv, peerPub) == true);
+        _SSFX25519UTWipeStart();
+        SSF_ASSERT(SSFX25519KeyGen(priv, pub) == true);
+        _SSFX25519UTWipeCheck();
+        _SSFX25519UTWipeStart();
+        SSFX25519PubKeyFromPrivKey(priv, pub2);
+        _SSFX25519UTWipeCheck();
+        SSF_ASSERT(memcmp(pub, pub2, sizeof(pub)) == 0);
+        _SSFX25519UTWipeStart();
+        SSF_ASSERT(SSFX25519ComputeSecret(priv, peerPub, secret) == true);
+        _SSFX25519UTWipeCheck();
+        SSF_ASSERT(SSFX25519ComputeSecret(peerPriv, pub, secret2) == true);
+        SSF_ASSERT(memcmp(secret, secret2, sizeof(secret)) == 0);
+    }
+
     /* ---- RFC 7748 Section 6.1: Test Vector 1 ---- */
     {
         /* Alice's private key */

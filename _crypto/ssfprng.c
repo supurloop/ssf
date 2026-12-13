@@ -43,6 +43,15 @@
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_PRNG_MAGIC (0x584C5845)
 
+/* Secret wipes; unit-test builds report each one, after it, to _ssfprngScrubTestHook (N6) */
+#if SSF_CONFIG_PRNG_UNIT_TEST == 1
+void (*_ssfprngScrubTestHook)(const void *buf, size_t len) = NULL;
+#define _SSF_PRNG_WIPE(p, n) do { SSFCryptSecureZero((p), (n)); \
+    if (_ssfprngScrubTestHook != NULL) _ssfprngScrubTestHook((p), (n)); } while (0)
+#else
+#define _SSF_PRNG_WIPE(p, n) SSFCryptSecureZero((p), (n))
+#endif
+
 /* AES block cipher matching the effective key size. */
 #if SSF_PRNG_KEY_BITS == 256u
 #define SSF_PRNG_AES_BLOCK_ENCRYPT SSFAES256BlockEncrypt
@@ -95,8 +104,8 @@ void SSFPRNGReInitContext(SSFPRNGContext_t *context, const uint8_t *entropy, siz
     }
     context->count = 0u;
 
-    SSFCryptSecureZero(pt, sizeof(pt));
-    SSFCryptSecureZero(newKey, sizeof(newKey));
+    _SSF_PRNG_WIPE(pt, sizeof(pt));
+    _SSF_PRNG_WIPE(newKey, sizeof(newKey));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -107,7 +116,7 @@ void SSFPRNGDeInitContext(SSFPRNGContext_t *context)
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE(context->magic == SSF_PRNG_MAGIC);
 
-    SSFCryptSecureZero(context, sizeof(SSFPRNGContext_t));
+    _SSF_PRNG_WIPE(context, sizeof(SSFPRNGContext_t));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -145,8 +154,8 @@ void SSFPRNGGetRandom(SSFPRNGContext_t *context, uint8_t *randomOut, size_t rand
     context->count++;
 
     /* Scrub stack secrets: count block, output keystream and the copy of the new key. */
-    SSFCryptSecureZero(pt, sizeof(pt));
-    SSFCryptSecureZero(ct, sizeof(ct));
-    SSFCryptSecureZero(newKey, sizeof(newKey));
+    _SSF_PRNG_WIPE(pt, sizeof(pt));
+    _SSF_PRNG_WIPE(ct, sizeof(ct));
+    _SSF_PRNG_WIPE(newKey, sizeof(newKey));
 }
 

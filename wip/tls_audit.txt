@@ -349,6 +349,16 @@ N5  certFn gets the child's transport mid-handshake; calling its close()/recv()/
     caught). Both setters' docs updated.
 N6  Inner scrubbing of ssfx25519, ssfecdsa (ECDH), ssfmlkem, ssfprng, SSFTLSRecordStateDeInit and
     SSFTLSTranscriptDeInit not audited here (crypto modules have their own audits).
+    DONE (decision: add wipe tests where none verified the wipes). Survey: both TLS DeInits
+    zero their whole struct (read); the TLS layer, ML-KEM and ECDSA/ECDH already have wipe
+    test hooks. X25519 and PRNG had none. Each now reports every wipe, in unit-test builds
+    only, to _ssfx25519ScrubTestHook / _ssfprngScrubTestHook (production objects unchanged:
+    X25519 1184 B, PRNG 586 B, Cortex-M4 -Os). Tests: each X25519 public function makes 16
+    distinct all-zero wipes, 512 B (scalar + 15 field locals); PRNG GetRandom 3, ReInit 2,
+    DeInit 1 (whole context), sizes exact. Mutants: each of 16 + 6 wipes removed, and each
+    macro's zeroing skipped (24, all caught). SSFFE25519Inv's locals are left to the
+    public functions' stack scrub, which the existing residue test covers; AES wipes its
+    own key schedule (AES's audit).
 N7  Padding removal (ssftls.c, end of Decrypt) is a data-dependent loop; RFC 8446 5.4 advises
     care only.
 N8  WAIT_PERMIT children are served in poll order, not FIFO; one can lose every race, bounded

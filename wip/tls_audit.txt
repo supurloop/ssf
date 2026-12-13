@@ -180,11 +180,15 @@ T12 DONE  Plaintext ServerHello / HelloRetryRequest cut to the client's record_s
     every protected record stays at 63. Mutant: the old chunk (caught). Rows tlsdsmall
     (768-byte send records), tlsdhrr0 pass.
 
-T13 OPEN  HRR_FOR_PQ asks for another hybrid when the client already sent one  [B06]
+T13 DONE  HRR_FOR_PQ asks for another hybrid when the client already sent one  [B06]
     ssftlsd.c:784-798 picks the server's first hybrid the client lists, ignoring its shares.
     Client lists [SecP256r1MLKEM768, X25519MLKEM768] with a SecP256r1MLKEM768 share -> HRR for
     X25519MLKEM768: a needless round trip. Fix: prefer a hybrid the client sent a share for,
     then the server's first listed hybrid.
+    DONE: with HRR_FOR_PQ 1 the server's first hybrid the client sent a share for wins, then
+    its first listed hybrid (by a retry). Test (CHChoices): [SecP256r1MLKEM768,
+    X25519MLKEM768] with a SecP256r1MLKEM768 share -> chosen, no retry. Mutant: the share pass
+    removed (caught). Row tlsdhrr0 passes.
 
 T14 OPEN  TLS 1.2 ClientHello with compression gets illegal_parameter, not protocol_version
           [B03]

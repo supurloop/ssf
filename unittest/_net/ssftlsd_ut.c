@@ -1271,6 +1271,21 @@ static void _SSFTLSDUnitTestCHChoices(void)
     SSF_ASSERT(_utConn[0].clientShareLen == (SSF_MLKEM_768_EK_SIZE + 32u));
     SSF_ASSERT(_utConn[0].clientShare[0] == (uint8_t)SSF_TLS_GROUP_X25519MLKEM768);
     _UTChDone();
+#if (SSF_EC_CONFIG_ENABLE_P256 == 1) && (SSF_TLSD_CONFIG_HRR_FOR_PQ == 1)
+    /* A hybrid share is used though the server prefers another listed hybrid: no retry (T13) */
+    {
+        static const uint16_t hybrids[2] = { SSF_TLS_GROUP_SECP256R1MLKEM768,
+                                             SSF_TLS_GROUP_X25519MLKEM768 };
+
+        _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
+        _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, hybrids, 2u);
+        _UTChShares(&ch, SSF_TLS_GROUP_SECP256R1MLKEM768, 65u + SSF_MLKEM_768_EK_SIZE, 0, 0);
+        SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
+        SSF_ASSERT(_utConn[0].group == SSF_TLS_GROUP_SECP256R1MLKEM768);
+        SSF_ASSERT(_utConn[0].isHrr == false);
+        _UTChDone();
+    }
+#endif
     /* A hybrid share of the wrong size */
     _UTChDefault(&ch, UT_CH_NO_SHARE);
     _UTChShares(&ch, SSF_TLS_GROUP_X25519MLKEM768, SSF_MLKEM_768_EK_SIZE + 31u, 0, 0);

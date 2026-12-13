@@ -784,7 +784,19 @@ static bool _SSFTLSDChooseGroup(SSFTLSDConn_t *c, const uint8_t *groups, size_t 
     /* Does a listed hybrid win over any classical share? */
     if (SSF_TLSD_CONFIG_HRR_FOR_PQ == 1u)
     {
-        /* Yes, the server's first hybrid the client lists */
+        /* Yes, the server's first hybrid the client sent a share for: no retry (audit T13) */
+        for (i = 0; (i < (sizeof(_SSFTLSDGroups) / sizeof(_SSFTLSDGroups[0]))) &&
+                    (c->group == 0u); i++)
+        {
+            /* Is it a hybrid with a share? */
+            if (_SSFTLSDIsHybrid(_SSFTLSDGroups[i]) &&
+                (_SSFTLSDFindShare(shares, sharesLen, _SSFTLSDGroups[i], &kLen) != NULL))
+            {
+                /* Yes, chosen */
+                c->group = _SSFTLSDGroups[i];
+            }
+        }
+        /* Else the server's first hybrid the client lists, reached by a retry */
         for (i = 0; (i < (sizeof(_SSFTLSDGroups) / sizeof(_SSFTLSDGroups[0]))) &&
                     (c->group == 0u); i++)
         {

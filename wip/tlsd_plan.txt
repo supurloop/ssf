@@ -670,3 +670,37 @@ Step 9  https and release
         ssfhttpd over ssftlsd (example and unit test), live interop with openssl s_client and
         curl (D11 layer 3), docs/_net/ssftlsd.md (+ _net/README.md, README.md), sizes, full
         suite plus all cross targets, claude.ssf checks, doccheck/linkcheck/namecheck.
+
+        RESULT 9 (2026-12-13):
+          9a (67b272f): ssftlsd_ut https test: ssfhttpd over the TLS listener with REQUIRE, a
+            real ssftlsc client with an Ed25519 certificate; the handler answers with the
+            certificate's hash through SSFHTTPDGetTransport() and SSFTLSDConnGetPeerCertHash().
+            SSFTLSDConnGetALPN(child) added: D08 promised the choice readable from the child
+            and no getter existed (found writing the doc's API summary); tested in the
+            loopback and through /alpn in the interop set.
+          Interop (unittest/tools/tlsd-interop, D11 layer 3): ssfhttpd over ssftlsd over
+            ssfnetsock; openssl s_client (OpenSSL 4.0.3), curl 8.21 and Python ssl; 43 rows,
+            each checked on the client and in the server's trace: 4 suites, CCM_8 refused, 6
+            groups, 2 HelloRetryRequests (ffdhe2048 share; the D05a upgrade), no common group,
+            8 server keys (ML-DSA-44 off in the default build) and a 2-certificate chain, ALPN
+            (3), TLS 1.2 refused, KeyUpdate both kinds, client certificates of 6 kinds plus
+            none/request/untrusted, curl GET/10 MB/POST/ALPN/mTLS/8 at once, Python. 43/43,
+            also --asan. --self-test (the server's CertificateVerify context changed): the 39
+            handshake rows fail, the 4 refusals pass. First-run failures were all in the test
+            code: openssl naming groups differently, -tls1_3 added to the TLS 1.2 row, CCM_8
+            (correctly refused: RESULT 2 says so), -cert sending only the leaf (-cert_chain),
+            the driver's shared body state with concurrent downloads, a 1,500-byte Respond()
+            over the 1 KB tx buffer, and a PEM leak in the driver (ASan).
+          9b (a3cc2ad): docs/_net/ssftlsd.md, doccheck 15 blocks (the HTTPS example compiles);
+            _net/README.md and README.md rows for the server and ssftlsrec; ssftlsc's flash
+            range re-measured (9.9-11.3 KB; 7a moved its certificate code to ssftlsrec).
+          Sizes (ranges.py, Cortex-M4): ssftlsd 8,787-9,669 B flash, peak stack 7,776-17,752 B;
+            ssftlsrec 6,083-6,355 B; SSFTLSDConn_t 27,280 B at the defaults, 5,520 B at
+            2048/768, 35,472 B sending 16384; SSFTLSDListener_t 104 B.
+          Full suite (Linux): 81 modules pass, 64 s. Cross targets (podman, all 12 at once):
+            ssftlsd and ssftlsrec pass on all 12. The failures are wall-clock checks starved
+            by 12 emulators at once (the known kind): ssfsm, ssfhttpd, ssfhttpc, ssfmqttc,
+            ssfawsprov, ssftlsc on mips64el/mipsel/riscv64 (its poll for the ClientHello,
+            lines 876 and 7966; it passes on the other 9) and ssfcrypt's constant-time timing
+            on mipsel. claude.ssf checks: doccheck (ssftlsd, ssftlsrec, ssfhttpd: 97 blocks),
+            linkcheck, namecheck and optcheck pass.

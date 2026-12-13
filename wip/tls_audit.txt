@@ -281,9 +281,12 @@ T21 DONE  close() mid-Certificate interleaves alerts with a split handshake mess
     no bytes after; and a failure with the flag set -> no alert. Mutants: both guards and
     both setters (all caught). Interop 43/43; rows tlsdsmall, tlscpq0 pass.
 
-T22 OPEN  NewSessionTicket length checked only against its minimum  [E08]
+T22 DONE  NewSessionTicket length checked only against its minimum  [E08]
     ssftlsrec.c:753-759: a uint24 length of 0xFFFFFF makes the client skip 16 MB silently; the
     largest well-formed ticket is about 131 KB. Fix: decode_error above that maximum.
+    DONE: SSF_TLSREC_NST_MAX_BODY = 4 + 4 + 256 + 65537 + 65536 = 131337 (RFC 8446 4.6.1);
+    a longer body is decode_error. Tests (PostHandshake): a 131337 header is taken, 131338 is
+    decode_error. Mutants: no max, >= (both caught).
 
 T23 OPEN  Test-only opt-ins compiled in under the default master knob  [E07]
     SSF_CONFIG_ENABLE_UNIT_TESTS defaults to 1 (ssfport.h:60), which turns on every

@@ -55,6 +55,9 @@
 
 /* NewSessionTicket body minimum; the ticket is never used, as there is no resumption */
 #define SSF_TLSREC_NST_MIN_BODY (14u)
+/* ...and maximum (RFC 8446 4.6.1): lifetime, age_add, nonce<0..255>, ticket<1..2^16-1>, */
+/* extensions<0..2^16-2>                                                                  */
+#define SSF_TLSREC_NST_MAX_BODY (4u + 4u + (1u + 255u) + (2u + 65535u) + (2u + 65534u))
 #define SSF_TLSREC_NO_KEY_UPDATE (0xFFu)
 
 /* Secret scrubbing; unit-test builds report each wipe to _ssftlsrecScrubTestHook */
@@ -812,8 +815,9 @@ bool SSFTLSRecPostHandshakeFeed(SSFTLSRec_t *r, const uint8_t *rec, size_t recLe
             if ((r->phType == SSF_TLS_HS_NEW_SESSION_TICKET) &&
                 (r->role == SSF_TLSREC_ROLE_CLIENT))
             {
-                /* Yes, checked only for its minimum length and skipped */
-                if (r->phRemain < SSF_TLSREC_NST_MIN_BODY)
+                /* Yes, checked only for its length bounds and skipped (audit T22) */
+                if ((r->phRemain < SSF_TLSREC_NST_MIN_BODY) ||
+                    (r->phRemain > SSF_TLSREC_NST_MAX_BODY))
                 { *alertOut = SSF_TLS_ALERT_DECODE_ERROR; return false; }
             }
             else if (r->phType == SSF_TLS_HS_KEY_UPDATE)

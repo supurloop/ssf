@@ -1805,6 +1805,9 @@ static void _SSFTLSCUTPostHandshake(void)
     /* 13 bytes: the ticket field empty */
     static const uint8_t nst13[] = { 0x04, 0x00, 0x00, 0x0d, 0x00, 0x00, 0x00, 0x3c,
                                      0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    /* The largest body, 131337 bytes (4.6.1), and one more: only the header is fed */
+    static const uint8_t nstMaxHdr[] = { 0x04, 0x02, 0x01, 0x09 };
+    static const uint8_t nstOverHdr[] = { 0x04, 0x02, 0x01, 0x0a };
     static uint8_t both[sizeof(nst) + sizeof(ku0)];
     SSFTLSCSession_t *s = &_utSession2;
     size_t i;
@@ -1815,6 +1818,12 @@ static void _SSFTLSCUTPostHandshake(void)
     _SSFTLSCUTPh(s, nst, sizeof(nst), true, 0u, SSF_TLSC_UT_NOKU);
     for (i = 0; i < sizeof(nst); i++) _SSFTLSCUTPh(s, &nst[i], 1u, true, 0u, SSF_TLSC_UT_NOKU);
     SSF_ASSERT((s->rec.phHdrLen == 0u) && (s->rec.phRemain == 0u));        /* Between messages */
+    /* A ticket's length bounds: the largest is taken, one more is decode_error (audit T22) */
+    _SSFTLSCUTPh(s, nstMaxHdr, sizeof(nstMaxHdr), true, 0u, SSF_TLSC_UT_NOKU);
+    SSF_ASSERT(s->rec.phRemain == 131337u);
+    SSF_TLSC_UT_PH_RESET();
+    _SSFTLSCUTPh(s, nstOverHdr, sizeof(nstOverHdr), false, SSF_TLS_ALERT_DECODE_ERROR, 0u);
+    SSF_TLSC_UT_PH_RESET();
     /* KeyUpdate, each request value; after a ticket in the same record */
     _SSFTLSCUTPh(s, ku0, sizeof(ku0), true, 0u, 0u);
     _SSFTLSCUTPh(s, ku1, sizeof(ku1), true, 0u, 1u);

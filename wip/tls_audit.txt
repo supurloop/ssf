@@ -327,6 +327,12 @@ N2  ClientHello2 may carry a different server_name; both reach sniFn. No server 
     kept (all caught). ssftlsd.md SetSNICheck updated.
 N3  The server's host-name check accepts empty labels, labels over 63, edge hyphens; the names
     reach sniFn only. No server MUST.
+    DONE (decision: strict RFC 1123, underscores refused). _SSFTLSDIsHostName checks each
+    label: 1..63 characters, letters/digits/hyphens, no hyphen at either end; no underscore.
+    Cortex-M4 -Os text +28 B. Tests (SNI): 9 refused forms (underscore, empty labels, edge
+    hyphens, a 64-character label), 5 taken (63-character label, digit first, inner hyphens,
+    one label); the old "Dev-1_a.Example" vector is now "Dev-1a.Example". Mutants: empty
+    label, 64, trailing hyphen, leading hyphen, underscore (all caught).
 N4  Duplicate cookie, padding or unknown extensions are not detected (only the 11 tracked
     types). RFC 8446 4.2 forbids duplicates but does not require detection.
 N5  certFn gets the child's transport mid-handshake; calling its close()/recv()/send() from

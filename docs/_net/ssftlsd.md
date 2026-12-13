@@ -74,8 +74,9 @@ session id.
 
 **One certificate per listener.** [`SetCert`](#ssftlsdlistenersetcert) gives the chain, leaf
 first, and the leaf's key. Several names are served with one certificate listing them all, or
-one listener per name. A client's server_name is parsed and checked as well formed; the
-optional [`SetSNICheck`](#ssftlsdlistenersetsnicheck) callback may refuse a name
+one listener per name. A client's server_name is parsed and must be an RFC 1123 host name
+(labels of 1 to 63 letters, digits and inner hyphens; no underscore, no trailing dot, not an IP
+literal), else illegal_parameter; the optional [`SetSNICheck`](#ssftlsdlistenersetsnicheck) callback may refuse a name
 (unrecognized_name). Without one any name is answered.
 
 **ALPN.** [`SetALPN`](#ssftlsdlistenersetalpn) gives the protocols in preference order. The

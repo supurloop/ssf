@@ -660,36 +660,50 @@ static bool _SSFTLSDIsServerName(const uint8_t *ext, size_t extLen, const uint8_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if name[0..nameLen) is a DNS host name without a trailing dot, not an IP literal */
+/* Returns true if name[0..nameLen) is an RFC 1123 host name without a trailing dot, not an IP  */
+/* literal                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSDIsHostName(const uint8_t *name, size_t nameLen)
 {
     size_t i;
+    size_t labelLen = 0;
     bool isLiteral = true;
 
     SSF_REQUIRE(name != NULL);
 
-    if ((nameLen == 0u) || (nameLen > 255u) || (name[nameLen - 1u] == '.')) return false;
-    for (i = 0; i < nameLen; i++)
+    if ((nameLen == 0u) || (nameLen > 255u)) return false;
+    /* One pass; the end acts as a final dot, so a trailing dot leaves an empty label */
+    for (i = 0; i <= nameLen; i++)
     {
-        uint8_t ch = name[i];
+        uint8_t ch = (i < nameLen) ? name[i] : (uint8_t)'.';
 
-        /* Is it a letter, digit, hyphen, underscore or dot? */
-        if (((ch >= 'a') && (ch <= 'z')) || ((ch >= 'A') && (ch <= 'Z')) || (ch == '-') ||
-            (ch == '_'))
+        /* Does a label end here? */
+        if (ch == '.')
         {
-            /* Yes, a letter or the like: not an IPv4 literal */
+            /* Yes, is it empty, over 63, or does it start or end with a hyphen (1123 2.1, N3)? */
+            if ((labelLen == 0u) || (labelLen > 63u) || (name[i - 1u] == '-') ||
+                (name[i - labelLen] == '-'))
+            {
+                /* Yes */
+                return false;
+            }
+            labelLen = 0;
+            continue;
+        }
+        labelLen++;
+        /* Is it a letter or hyphen? */
+        if (((ch >= 'a') && (ch <= 'z')) || ((ch >= 'A') && (ch <= 'Z')) || (ch == '-'))
+        {
+            /* Yes, not an IPv4 literal */
             isLiteral = false;
         }
-        else if (((ch >= '0') && (ch <= '9')) || (ch == '.'))
+        /* No, is it other than a digit (an underscore, say)? */
+        else if ((ch < '0') || (ch > '9'))
         {
-            /* Yes, as an IPv4 literal has */
-        }
-        else
-        {
-            /* No */
+            /* Yes */
             return false;
         }
+        else { /* No, a digit, as an IPv4 literal has */ }
     }
     return (isLiteral == false);
 }

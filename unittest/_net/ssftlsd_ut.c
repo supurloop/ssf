@@ -1459,10 +1459,10 @@ static void _SSFTLSDUnitTestCHNameAlpn(void)
     SSFTLSDListenerSetSNICheck(&_utLs, _UTSniCheck, &_utSniCalls);
     _utSniCalls = 0;
     _UTChDefault(&ch, 0);
-    _UTChSni(&ch, "Dev-1_a.Example", false);
+    _UTChSni(&ch, "Dev-1a.Example", false);
     SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utSniCalls == 1u);
-    SSF_ASSERT(strcmp(_utSniSeen, "Dev-1_a.Example") == 0);
+    SSF_ASSERT(strcmp(_utSniSeen, "Dev-1a.Example") == 0);
     _UTChDone();
     _UTChDefault(&ch, 0);
     _UTChSni(&ch, "nope.example", false);
@@ -1497,7 +1497,40 @@ static void _SSFTLSDUnitTestCHNameAlpn(void)
     _UTChSni(&ch, "dev.example", true);
     SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     _UTChDone();
+    /* RFC 1123 labels (audit N3): 1..63 letters, digits, inner hyphens; none reaches the check */
+    {
+        static const char *bad[] = {
+            "_dmarc.example", "dev_1.example", ".example", "dev..example", "-dev.example",
+            "dev-.example", "dev.-example", "dev.example-",
+            "a123456789b123456789c123456789d123456789e123456789f123456789abcd.example" };
+        uint8_t k;
+
+        for (k = 0; k < (uint8_t)(sizeof(bad) / sizeof(bad[0])); k++)
+        {
+            _UTChDefault(&ch, 0);
+            _UTChSni(&ch, bad[k], false);
+            SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+            _UTChDone();
+        }
+    }
     SSF_ASSERT(_utSniCalls == 2u);
+    /* Taken: a 63-character label, a digit first, inner hyphens, one label */
+    {
+        static const char *good[] = {
+            "a123456789b123456789c123456789d123456789e123456789f123456789abc.example",
+            "1dev.example", "d-e--v.example", "localhost", "a.b" };
+        uint8_t k;
+
+        for (k = 0; k < (uint8_t)(sizeof(good) / sizeof(good[0])); k++)
+        {
+            _UTChDefault(&ch, 0);
+            _UTChSni(&ch, good[k], false);
+            SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
+            SSF_ASSERT(strcmp(_utSniSeen, good[k]) == 0);
+            _UTChDone();
+        }
+        SSF_ASSERT(_utSniCalls == (2u + (sizeof(good) / sizeof(good[0]))));
+    }
     /* Malformed lists */
     _UTChDefault(&ch, 0);
     _UTChExt(&ch, SSF_TLS_EXT_SERVER_NAME, sniCut, sizeof(sniCut));

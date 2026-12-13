@@ -1,0 +1,250 @@
+=====================================================================================================
+TLS AUDIT: security and correctness of ssftlsd (server) and ssftlsc (client), with ssftlsrec and ssftls
+=====================================================================================================
+Date       : 2026-12-13 (HEAD 5a49434)
+Scope      : _net/ssftlsd.c/.h, _net/ssftlsc.c/.h, _net/ssftlsrec.c/.h, _crypto/ssftls.c, their _opt
+             headers. Judged against RFC 8446, 8449, 7301, 6066 and the code; no other TLS source.
+Method     : five independent read-only reviews, each given one area and not the others' results:
+               A  record layer and key schedule (ssftlsrec, ssftls)
+               B  server: ClientHello through HelloRetryRequest and ClientHello2
+               C  server: flight, client authentication, after the handshake, lifecycle, permits
+               D  client: everything received from the server during the handshake
+               E  client: ClientHello, own flight, after the handshake, lifecycle, setters
+             Every finding below was re-read on the exact code path before it was listed
+             (reviewer ids in brackets). Duplicates found by two or three reviewers are merged.
+Result     : no out-of-bounds access, no integer overflow on peer lengths, no authentication
+             bypass, no secret reuse across connections, no application data before the peer is
+             authenticated. Five medium findings, all but T04 in the server's setters and permits;
+             the rest low (alerts, RFC corner cases, scheduling contract, hygiene).
+Status key : OPEN = not yet decided. Numbers are fixed; resolved items are marked in place.
+
+-----------------------------------------------------------------------------------------------------
+MEDIUM
+-----------------------------------------------------------------------------------------------------
+T01 OPEN  SetCert clears before it validates: a failed call on a live listener crashes it  [C01]
+    ssftlsd.c:2858-2862 clears chainDer/chainLens/chainCount/key first, then validates. The
+    setter is allowed whenever no handshake holds a permit (_SSFTLSDIsQuiet), i.e. while
+    listening, between connections. listen() checks chainCount only once (2709).
+    Scenario: certificate rotation on a running server with a wrong key (or an explicit clear)
+    -> SetCert returns false, listener has no key -> next client's ClientHello reaches
+    _SSFTLSDParseClientHello:1110, ls->key->type -> NULL dereference. Any client triggers it.
+    Fix: validate into locals, assign only on success (a failed call keeps the old cert); and
+    either refuse a clear while listening or fail a handshake without a key (internal_error).
+
+T02 OPEN  SetClientAuth fails open: a failed call turns client certificates off  [C02]
+    ssftlsd.c:2978-2979 sets clientAuth = NONE and wipes trust before validating trustOpt.
+    Scenario: REQUIRE listener; anchor rotation with an empty store -> false, and the listener
+    now runs with NONE: every client connects with no CertificateRequest. An app that ignores
+    the return value has silently lost mutual TLS.
+    Fix: on failure keep the previous mode and anchors (validate first). SetALPN (2934) has the
+    same clear-first shape (functional only; fixed with it).
+
+T03 OPEN  An idle TCP connection holds a handshake permit for hsTimeout  [C04]
+    ssftlsd.c:2557-2562: a WAIT_PERMIT child takes a permit on its first recv()/send() call,
+    whether or not any byte has arrived. With MAX_HANDSHAKES 1 (default), one silent connection
+    per hsTimeout blocks every handshake; without permits an attacker would need to fill all of
+    ssfhttpd's MAX_CONNS slots instead.
+    Fix options: take the permit when the first ClientHello is complete (parsing is cheap; the
+    costly steps start after it), or when its first record header arrives.
+
+T04 OPEN  0-RTT skip fails on large early-data records  [A01]
+    ssftlsrec.c:406-437: the fragment size checks run before _SSFTLSRecSkipEarly, so a 0-RTT
+    record that is legal (TLSCiphertext up to 2^14+256) but larger than this build's receive
+    record, or than 16384 while no keys are in place (after a HelloRetryRequest), ends the
+    connection (record_overflow / internal_error) instead of being skipped (RFC 8446 4.2.10).
+    Only a client attempting 0-RTT reaches it (it holds a ticket from another server of the same
+    name, e.g. after a server swap); such a client then fails rather than falling back.
+    Fix: while earlySkip > 0 and the outer type is application_data, decide at the header:
+    charge fragLen to the skip budget and discard the fragment without buffering it when it
+    cannot be the next protected record (before keys: always; with keys: when it cannot fit).
+
+T05 OPEN  ConnGetALPN reads the listener's current list  [C03]
+    ssftlsd.c:3081 returns listener->alpnProtos[c->alpnIndex]; SetALPN may run while children
+    are CONNECTED (only permits are checked). Scenario: connected child chose index 1, app
+    calls SetALPN(NULL, 0) or a shorter list -> GetALPN dereferences NULL / reads past the array.
+    Fix: store the chosen name's pointer in the child at the handshake's end, or require no
+    attached children for SetALPN (stricter than the other setters).
+
+-----------------------------------------------------------------------------------------------------
+LOW: scheduling and the transport contract
+-----------------------------------------------------------------------------------------------------
+T06 OPEN  WANT_READ returned after work was done, with the next message already buffered
+          [C05, D03, E02]
+    Server ssftlsd.c:2501, 2519 (VERIFY_CHAIN, VERIFY_CV); client ssftlsc.c:3244, 3311, 3332,
+    3370 (DERIVE_HS_KEYS, VERIFY_CHAIN, VERIFY_SIG, SIGN_CV). ssfnet.h:51 defines WANT_READ as
+    "nothing done; retry when readable". A peer that sends Certificate+CertificateVerify+
+    Finished in one record leaves them decrypted in hsBuf, and nothing more arrives (the peer
+    waits): a caller driven by readability events stalls until its timeout. SSF's own callers
+    poll on a timer and are unaffected. The server doc (ssftlsd.md Design) says these steps end
+    with WANT_WRITE, which is what its KEYX and SIGN steps return; the code disagrees.
+    Fix: return WANT_WRITE after a crypto step (writable sockets retry at once), as ssftlsd's
+    KEYX/SIGN do; or WANT_READ only when hsBuf is empty.
+
+T07 OPEN  Client maps the inner transport's WANT_WRITE to WANT_READ while connecting  [E01]
+    ssftlsc.c:1413-1414: ssfnetsock returns WANT_WRITE while TCP connect is pending; pollOpen
+    reports WANT_READ, so an event-driven caller waits for readability on a socket that only
+    becomes writable. Fix: pass the inner result through (ssfnetws.c:646 does).
+    (ssftlsrec.c:181/211 swap the two the other way for recv/send; matters only when the inner
+    transport is itself layered; leave unless T07's fix touches them.)
+
+T08 OPEN  Client's "one public-key step per pollOpen()" rule does not hold  [E03]
+    The first pollOpen after connect generates every ClientHello share in one call (default:
+    X25519, P-384 and ML-KEM-768 keygen; a NIST hybrid at 2 adds an ECDH keygen); after an HRR
+    one keygen and, if the ServerHello is already there, the key exchange. Fix: a keygen step
+    per share, or document the ClientHello keygen as the exception (_net/README.md:493).
+
+-----------------------------------------------------------------------------------------------------
+LOW: RFC conformance (alerts, corner cases)
+-----------------------------------------------------------------------------------------------------
+T09 OPEN  Server drops a change_cipher_spec sent before the first ClientHello  [A02, B02, C07]
+    ssftlsrec.c:395-396 admits a 1-byte CCS whenever not connected; RecvHandshakeOnce drops it
+    between messages. RFC 8446 5: before the first ClientHello it MUST be an unexpected record
+    type (unexpected_message). Fix: refuse a CCS in the server role until a ClientHello has
+    been received.
+
+T10 OPEN  Server accepts pre_shared_key without psk_key_exchange_modes; PSK-family bodies
+          unparsed  [B01]
+    ssftlsd.c: SEEN_PSK_MODES is recorded (755) and never tested. RFC 8446 4.2.9: a server
+    MUST abort (missing_extension). The bodies of pre_shared_key, psk_key_exchange_modes, cookie
+    and padding are never parsed (an empty ke_modes is accepted; decode_error would be right).
+    Fix: the missing_extension check; minimal well-formedness of psk_key_exchange_modes.
+
+T11 OPEN  ClientHello2's record_size_limit not reset or compared  [B04]
+    ssftlsd.c:988 sets peerRecordLimit; 2306-2311 reset only isSniAck/isEarlyData for CH2; not in
+    SameChoice. CH1 with limit 64, CH2 without -> server keeps 64 and answers record_size_limit
+    in EncryptedExtensions to a hello that did not send it (RFC 8446 4.2). Fix: reset before
+    parsing CH2 (or refuse the change, illegal_parameter, as for the other choices).
+
+T12 OPEN  Plaintext ServerHello / HelloRetryRequest cut to the client's record_size_limit  [B05]
+    ssftlsd.c:1825 uses SSFTLSRecSendRecordMax for every message. RFC 8449 4: the limit does
+    not apply to unprotected messages. Legal, but a hybrid ServerHello (1.2 KB) to a client with
+    limit 64 goes out as 20 records. Fix: max record size for unencrypted sends.
+
+T13 OPEN  HRR_FOR_PQ asks for another hybrid when the client already sent one  [B06]
+    ssftlsd.c:784-798 picks the server's first hybrid the client lists, ignoring its shares.
+    Client lists [SecP256r1MLKEM768, X25519MLKEM768] with a SecP256r1MLKEM768 share -> HRR for
+    X25519MLKEM768: a needless round trip. Fix: prefer a hybrid the client sent a share for,
+    then the server's first listed hybrid.
+
+T14 OPEN  TLS 1.2 ClientHello with compression gets illegal_parameter, not protocol_version
+          [B03]
+    ssftlsd.c:881-885 checks compression before the version is known. Fix: check versions
+    first (or defer the compression verdict until supported_versions is seen).
+
+T15 OPEN  Server's recv()/send() result and final state disagree  [C06]
+    _SSFTLSDFail (ssftlsd.c:476-481) with SSFTLSRecFail (ssftlsrec.c:922-953): a TCP close with
+    no close_notify returns CLOSED while the state is ERROR (a truncation looks clean to an app
+    that reads only the return code; RFC 8446 6.1). And once the server has sent close_notify,
+    a later failure (bad_record_mac, bare FIN) ends in CLOSED. Fix: return ERROR for an
+    unclean end; isClean only by a received close_notify, or by our own close_notify followed
+    by the peer's / a FIN.
+
+T16 OPEN  Client does not check the TLS 1.2 downgrade sentinel  [D01]
+    ssftlsc.c:767-786, 829-833: a ServerHello without supported_versions is refused with
+    protocol_version. RFC 8446 4.1.3: MUST check the last 8 bytes of ServerHello.random and on
+    "DOWNGRD\x01"/"\x00" abort with illegal_parameter. The connection is refused either way;
+    only the alert differs. Fix: test the sentinel first.
+
+T17 OPEN  Client alerts for recognized extensions in the wrong message  [D02]
+    cookie or signature_algorithms_cert in EncryptedExtensions get unsupported_extension
+    (ssftlsc.c:1963-1966); cookie in CertificateRequest is ignored (2107-2109). RFC 8446 4.2:
+    illegal_parameter. Fix: list them in the illegal_parameter cases.
+
+-----------------------------------------------------------------------------------------------------
+LOW: robustness and hygiene
+-----------------------------------------------------------------------------------------------------
+T18 OPEN  Record nonce left on the stack  [A03]
+    ssftls.c:369, 476: nonce = write_iv XOR seq in SSFTLSRecordEncrypt/Decrypt is not wiped; seq
+    is public, so write_iv is recoverable from stale stack. Key and IV are scrubbed elsewhere.
+    Fix: scrub nonce before return.
+
+T19 OPEN  ClientHello2 has no room budgeted for an HRR cookie  [E04]
+    SSF_TLSC_CH_SIZE (ssftlsc.h:175-177) covers CH1 at the limits, not CH2 with a cookie
+    (cookie<1..2^16-1>). Non-PQ build, ALPN at its 219 maximum, HRR with a 100-byte cookie ->
+    CH2 806 > 768 -> internal_error (bounded writer: no overflow). Fix: a cookie allowance in
+    CH_SIZE (an option), or document the limit in the client's Configuration section.
+
+T20 OPEN  Client sends a host's trailing dot in server_name  [E05]
+    open("example.com.") sends SNI "example.com." (RFC 6066 3: no trailing dot); "1.2.3.4." is
+    not seen as an IP literal and goes out as SNI. Fix: strip one trailing dot for SNI, the
+    literal test and the name match, or refuse it in open().
+
+T21 OPEN  close() mid-Certificate interleaves alerts with a split handshake message  [E06]
+    ssftlsrec.c:1141-1146 via ssftlsc.c:3578: a client Certificate larger than one record, close()
+    after its first record -> user_canceled + close_notify between its fragments (RFC 8446 5.1).
+    The connection is ending anyway. Fix: close silently while a message is part-sent.
+
+T22 OPEN  NewSessionTicket length checked only against its minimum  [E08]
+    ssftlsrec.c:753-759: a uint24 length of 0xFFFFFF makes the client skip 16 MB silently; the
+    largest well-formed ticket is about 131 KB. Fix: decode_error above that maximum.
+
+T23 OPEN  Test-only opt-ins compiled in under the default master knob  [E07]
+    SSF_CONFIG_ENABLE_UNIT_TESTS defaults to 1 (ssfport.h:60), which turns on every
+    SSF_CONFIG_*_UNIT_TEST and so SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED, ALLOW_NO_SERVER_NAME,
+    ALLOW_VALIDITY_OPT_OUT (and ssftlsd's), plus test hooks such as
+    _SSFTLSCInjectClientHelloForTest (which makes later connections reuse one random and
+    X25519 key until cleared). A product that forgets the knob keeps a bring-up
+    SSFTLSCSetUnauthenticated() call compiling. Project-wide by design (ssfport.h tells production
+    builds to set the knob to 0); a decision, not a defect: e.g. default the TLS ALLOW_* options
+    to 0 regardless of the knob and set them to 1 only in the unit-test build, or #warning when a
+    TLS opt-in is compiled in.
+
+-----------------------------------------------------------------------------------------------------
+NOT CONFIRMED / OUT OF SCOPE (recorded, no action proposed yet)
+-----------------------------------------------------------------------------------------------------
+N1  _SSFTLSDSharesListed is quadratic in the key_share and supported_groups lengths (shape
+    confirmed by reading, ssftlsd.c:596-615). A 16 KB ClientHello could cost ~8M inner
+    iterations; not measured on a target. Measure before deciding.
+N2  ClientHello2 may carry a different server_name; both reach sniFn. No server MUST; matters
+    only if an app ties state to the first name.
+N3  The server's host-name check accepts empty labels, labels over 63, edge hyphens; the names
+    reach sniFn only. No server MUST.
+N4  Duplicate cookie, padding or unknown extensions are not detected (only the 11 tracked
+    types). RFC 8446 4.2 forbids duplicates but does not require detection.
+N5  certFn gets the child's transport mid-handshake; calling its close()/recv()/send() from
+    inside would reenter the driver. Contract question: document "do not call the child".
+N6  Inner scrubbing of ssfx25519, ssfecdsa (ECDH), ssfmlkem, ssfprng, SSFTLSRecordStateDeInit and
+    SSFTLSTranscriptDeInit not audited here (crypto modules have their own audits).
+N7  Padding removal (ssftls.c, end of Decrypt) is a data-dependent loop; RFC 8446 5.4 advises
+    care only.
+N8  WAIT_PERMIT children are served in poll order, not FIFO; one can lose every race, bounded
+    by the app's own timeouts.
+
+-----------------------------------------------------------------------------------------------------
+CHECKED AND FOUND CORRECT (coverage)
+-----------------------------------------------------------------------------------------------------
+Record layer: header type rules before/after keys; CCS exactly 1 byte 0x01, never protected,
+  never inside a split message; ciphertext/plaintext size limits and record_overflow; buffer
+  bounds with tag slack; empty records, alert length 2, all-zero inner plaintext; sequence
+  numbers stop at 2^64-1, nonce = IV XOR seq; AAD; epoch-ending messages must end their record
+  (ClientHello, ServerHello/HRR, both Finished, KeyUpdate); KeyUpdate order and answer, per-key
+  record limit, old keys wiped; every received alert ends the connection; close_notify answered.
+Key schedule: HKDF-Expand-Label encoding and bounds; Derive-Secret; master secret; traffic keys;
+  Finished keys wiped; verify_data compared in constant time with a length check (both roles);
+  exporter after the handshake.
+Certificates: CertificateVerify content and context strings (both directions); scheme vs key
+  (ECDSA curve, RSA PSS-rsae only, ML-DSA set, pkcs1 refused); Certificate parsing bounds; empty
+  list; per-entry extensions refused; trust store PEM loader bounds and fail-closed.
+Server ClientHello: every vector length validated against its parent; extensions fill the body
+  exactly; supported_versions; missing signature_algorithms / supported_groups / key_share;
+  pre_shared_key last; duplicates of tracked types; server_name and ALPN parsing; record_size_limit
+  range; early_data; selection in server order; share lengths; X25519 zero, EC point validation,
+  ML-KEM key check; hybrid order; HRR construction and message_hash transcript; CH2 must match
+  CH1's choices and carry one share for the HRR group; no second HRR; ClientHello must end its
+  record.
+Server flight and lifecycle: ServerHello/EE/CR/Certificate/CV/Finished layout and transcript;
+  key install order (no 0.5-RTT send, client app keys only after client Finished verified);
+  client Certificate context, empty list (REQUEST/REQUIRE), chain for clientAuth, certFn, client
+  CV over the right transcript with offered schemes only, order enforcement; ML-DSA key parking;
+  peer cert hash only after CV verifies; post-handshake client messages refused; resumable
+  sends with no loss or duplicate; every exit wipes secrets and buffers; child reset zeroes all
+  per-connection state; permits released on every path out of HANDSHAKE; listener DeInit needs
+  no attached children.
+Client: ServerHello/HRR fields and extensions, session id echo, suite/group after HRR, cookie
+  echo, transcript; key share validation; EncryptedExtensions rules (SNI ack, one offered ALPN
+  name, record_size_limit, unoffered -> unsupported_extension); CertificateRequest; server chain,
+  CV and Finished; no path skips Certificate/CV/Finished (unauthenticated mode still verifies CV);
+  ClientHello building bounded with compile-time fit checks; fresh shares each open(); keys
+  wiped at HRR, after ECDH, on Fail/Reset; client flight (empty Certificate, CV scheme choice and
+  context); post-handshake CertificateRequest refused; NST skipped; half-close; reset on open()
+  clears every per-connection field; setters only while idle; opt-ins default off at run time.

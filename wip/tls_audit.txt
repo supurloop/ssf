@@ -129,11 +129,13 @@ T07 DONE  Client maps the inner transport's WANT_WRITE to WANT_READ while connec
     pollOpen() says WANT_WRITE, then WANT_READ, and the client reports each. Mutant: the old
     mapping (caught). ssftlsrec's recv/send mapping left as is.
 
-T08 OPEN  Client's "one public-key step per pollOpen()" rule does not hold  [E03]
+T08 DONE  Client's "one public-key step per pollOpen()" rule does not hold  [E03]
     The first pollOpen after connect generates every ClientHello share in one call (default:
     X25519, P-384 and ML-KEM-768 keygen; a NIST hybrid at 2 adds an ECDH keygen); after an HRR
     one keygen and, if the ServerHello is already there, the key exchange. Fix: a keygen step
     per share, or document the ClientHello keygen as the exception (_net/README.md:493).
+    DONE (decision: document). _net/README.md names the exception: the ClientHello's key
+    generation in one call, and the HRR call that may also run the key exchange.
 
 -----------------------------------------------------------------------------------------------------
 LOW: RFC conformance (alerts, corner cases)

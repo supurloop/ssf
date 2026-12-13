@@ -153,7 +153,11 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   and the CertificateVerify signature. A call runs at most one step, then returns `WANT_WRITE`
   (call again soon: the next message may already be buffered, so do not wait for readability);
   the call that completes the triggering message (ServerHello, Certificate, CertificateVerify)
-  also runs its step. Each step occupies the caller for the whole computation: there is no finer
+  also runs its step. One exception: the first call after the inner transport connects
+  generates every ClientHello key share at once (with the defaults an X25519, a P-384 and an
+  ML-KEM-768 key pair; a NIST hybrid sent as a share adds its curve's key pair and an ML-KEM
+  key pair instead of ML-KEM-768 alone), and after a HelloRetryRequest the call that generates
+  the new share may also run the key exchange if the ServerHello is already there. Each step occupies the caller for the whole computation: there is no finer
   split. Chain verification is the longest: it checks every signature in the chain plus the trust
   anchor's in one call, so its time grows with the chain length and is set by the slowest
   algorithms involved (P-384 and RSA-3072/4096 well above P-256, Ed25519 and RSA-2048). Size a

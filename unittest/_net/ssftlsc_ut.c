@@ -5527,6 +5527,35 @@ static void _SSFTLSCUTServerHelloExts(void)
     SSF_TLSC_UT_SH(false, _utShUnknown, SSF_TLS_ALERT_UNSUPPORTED_EXT);
     SSF_TLSC_UT_SH(false, _utShDupVer, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
 
+    /* ---- Extension lengths at the end of the block (audit U11) ---- */
+    {
+        static const uint8_t fit[] = { 0xfa, 0xfa, 0x00, 0x01, 0x00 };
+        static const uint8_t over[] = { 0xfa, 0xfa, 0x00, 0x02, 0x00 };
+        static const uint8_t maxLen[] = { 0xfa, 0xfa, 0xff, 0xff, 0x00 };
+        static const uint8_t shortHdr[] = { 0xfa, 0xfa, 0x00 };
+
+        SSF_TLSC_UT_SH(false, fit, SSF_TLS_ALERT_UNSUPPORTED_EXT);
+        SSF_TLSC_UT_SH(false, over, SSF_TLS_ALERT_DECODE_ERROR);
+        SSF_TLSC_UT_SH(false, maxLen, SSF_TLS_ALERT_DECODE_ERROR);
+        SSF_TLSC_UT_SH(false, shortHdr, SSF_TLS_ALERT_DECODE_ERROR);
+        /* Without supported_versions: a block that parses is TLS 1.2; one that does not is */
+        /* malformed, decode_error from the full parse                                        */
+        n = _UTShRaw(sh, 32u, 0x22, SSF_TLS_CS_AES_128_GCM_SHA256, 0u, true, fit, sizeof(fit));
+        SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
+        SSF_ASSERT(a == SSF_TLS_ALERT_PROTOCOL_VERSION);
+        n = _UTShRaw(sh, 32u, 0x22, SSF_TLS_CS_AES_128_GCM_SHA256, 0u, true, over, sizeof(over));
+        SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
+        SSF_ASSERT(a == SSF_TLS_ALERT_DECODE_ERROR);
+        n = _UTShRaw(sh, 32u, 0x22, SSF_TLS_CS_AES_128_GCM_SHA256, 0u, true, maxLen,
+                     sizeof(maxLen));
+        SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
+        SSF_ASSERT(a == SSF_TLS_ALERT_DECODE_ERROR);
+        n = _UTShRaw(sh, 32u, 0x22, SSF_TLS_CS_AES_128_GCM_SHA256, 0u, true, shortHdr,
+                     sizeof(shortHdr));
+        SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
+        SSF_ASSERT(a == SSF_TLS_ALERT_DECODE_ERROR);
+    }
+
     /* ---- HelloRetryRequest: cookie allowed (once); the rest as for ServerHello ---- */
     SSF_TLSC_UT_SH(true, _utShCookie, 0u);
     SSF_TLSC_UT_SH(true, _utShDupCookie, SSF_TLS_ALERT_ILLEGAL_PARAMETER);

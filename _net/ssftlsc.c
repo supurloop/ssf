@@ -777,6 +777,7 @@ static bool _SSFTLSCShHasVersions(const uint8_t *body, size_t bodyLen)
 {
     size_t pos = 2u + 32u;
     size_t extEnd;
+    size_t eLen;
 
     SSF_REQUIRE(body != NULL);
     SSF_REQUIRE(bodyLen >= 35u);
@@ -786,12 +787,14 @@ static bool _SSFTLSCShHasVersions(const uint8_t *body, size_t bodyLen)
     if ((pos + 2u) > bodyLen) return true;
     extEnd = (pos + 2u) + ((size_t)_SSFTLSCGet16(&body[pos]));
     if (extEnd != bodyLen) return true;
-    for (pos += 2u; pos < extEnd; pos += (4u + ((size_t)_SSFTLSCGet16(&body[pos + 2u]))))
+    for (pos += 2u; pos < extEnd; pos += (4u + eLen))
     {
         if ((extEnd - pos) < 4u) return true;
         if (_SSFTLSCGet16(&body[pos]) == SSF_TLS_EXT_SUPPORTED_VERSIONS) return true;
+        eLen = (size_t)_SSFTLSCGet16(&body[pos + 2u]);
+        if (eLen > ((extEnd - pos) - 4u)) return true; /* Overrun: malformed */
     }
-    return (pos != extEnd);                           /* Overrun: malformed */
+    return false;
 }
 
 #define _SSF_TLSC_SH_REJECT(s, what, alert) do { \
@@ -905,7 +908,7 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
         eType = _SSFTLSCGet16(&body[pos]);
         eLen = _SSFTLSCGet16(&body[pos + 2u]);
         pos += 4;
-        if ((pos + eLen) > extEnd)
+        if (eLen > (extEnd - pos))
         { _SSF_TLSC_SH_REJECT(s, "extension length", SSF_TLS_ALERT_DECODE_ERROR); }
 
         /* Is it supported_versions? */

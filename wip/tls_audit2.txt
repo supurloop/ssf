@@ -230,10 +230,19 @@ U10 DONE  Server setters bump cfgGen before validating  [D4, E6]
     calls bumped it. Mutants: each of the 9 bumps removed (all caught; SetSNICheck's survived
     until it was checked directly, as the existing stale test had become vacuous for it).
 
-U11 OPEN  Client ServerHello extension bound wraps where size_t is 16 bits; not exploitable  [A1]
+U11 DONE  Client ServerHello extension bound wraps where size_t is 16 bits; not exploitable  [A1]
     ssftlsc.c:908 (pos + eLen) > extEnd, and the step at :789 (_SSFTLSCShHasVersions). Every
     accepted type has a pinned length, and a wrapped pos lands on bytes already parsed, so the
     parse always fails. Fix with U02's form for consistency (EE :1921 and CR :2078 already use it).
+    DONE (no decision needed: the named fix). The ServerHello extension check is now
+    eLen > (extEnd - pos); _SSFTLSCShHasVersions checks each length against the bytes left
+    before stepping (eLen > ((extEnd - pos) - 4u), malformed) and so ends exactly at extEnd.
+    16-bit harness (uint16_t arithmetic, 9 block ends, every pos and eLen): the old forms were
+    wrong for about 3.09G inputs each, the new for none; AVR compile clean. Tests (ServerHello
+    extensions): an extension filling the block exactly, one byte over, length 0xFFFF and a
+    3-byte header, with and without supported_versions (the TLS 1.2 path tells a block that
+    parses, protocol_version, from one that does not, decode_error). Mutants: both bounds +1
+    and >=, the step check removed, the header bound < 3 (all caught).
 
 U12 OPEN  SSFTLSCIsClientHelloSent() keeps the previous attempt's value when open() fails  [B2]
     ssftlsc.c:3443-3485 return before _SSFTLSCReset (:3495); close() keeps rec.helloSent

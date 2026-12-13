@@ -210,6 +210,12 @@
     <ClCompile Include="_net\ssftlsc_ut.c">
       <Filter>_net</Filter>
     </ClCompile>
+    <ClCompile Include="..\_net\ssftlsd.c">
+      <Filter>_net</Filter>
+    </ClCompile>
+    <ClCompile Include="_net\ssftlsd_ut.c">
+      <Filter>_net</Filter>
+    </ClCompile>
     <ClCompile Include="..\_osal\ssflptask.c">
       <Filter>_osal</Filter>
     </ClCompile>
@@ -682,6 +688,9 @@
     <ClInclude Include="..\_net\ssftlsc.h">
       <Filter>_net</Filter>
     </ClInclude>
+    <ClInclude Include="..\_net\ssftlsd.h">
+      <Filter>_net</Filter>
+    </ClInclude>
     <ClInclude Include="..\_net\ssftlsrec.h">
       <Filter>_net</Filter>
     </ClInclude>
@@ -785,6 +794,9 @@
       <Filter>_opt</Filter>
     </ClInclude>
     <ClInclude Include="..\_opt\ssftlsc_opt.h">
+      <Filter>_opt</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_opt\ssftlsd_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>
     <ClInclude Include="..\_opt\ssfprng_opt.h">

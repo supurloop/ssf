@@ -342,6 +342,9 @@ extern "C" {
 #ifndef SSF_CONFIG_TLSC_UNIT_TEST
 #define SSF_CONFIG_TLSC_UNIT_TEST    (SSF_CONFIG_ENABLE_UNIT_TESTS)
 #endif
+#ifndef SSF_CONFIG_TLSD_UNIT_TEST
+#define SSF_CONFIG_TLSD_UNIT_TEST    (SSF_CONFIG_ENABLE_UNIT_TESTS)
+#endif
 /* 1 also runs a round trip against a public broker; needs internet access */
 #ifndef SSF_CONFIG_MQTTC_UNIT_TEST_BROKER
 #define SSF_CONFIG_MQTTC_UNIT_TEST_BROKER (SSF_CONFIG_ENABLE_UNIT_TESTS)
@@ -415,6 +418,7 @@ extern "C" {
     (SSF_CONFIG_NETWS_UNIT_TEST == 1) || \
     (SSF_CONFIG_SNTPC_UNIT_TEST == 1) || \
     (SSF_CONFIG_TLSC_UNIT_TEST == 1) || \
+    (SSF_CONFIG_TLSD_UNIT_TEST == 1) || \
     /* _storage */ \
     (SSF_CONFIG_CFG_UNIT_TEST == 1) || \
     (SSF_CONFIG_FS_UNIT_TEST == 1) || \

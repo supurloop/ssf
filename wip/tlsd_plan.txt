@@ -224,6 +224,46 @@ Step 2  Listener, child and permits (D02, D03r, D10)
         wraps an inner SSFNetTransport_t; handshake permits; handshake timeout and reaping in
         accept(); options in _opt/ssftlsd_opt.h; DBC throughout. Tests with a fake inner
         listener: accept, permits exhausted (WANT_READ), timeout reaping, close mid-handshake.
+        DESIGN 2 (2026-12-13):
+          SSFTLSDListener_t { listener (first); inner listener; hsTimeout; trace; permit table
+            holder[SSF_TLSD_CONFIG_MAX_HANDSHAKES] (NULL = free); attached count; magic }.
+          SSFTLSDConn_t { transport (first); rec (SSFTLSRec_t, role SERVER); hsBuf;
+            sendRecordBuf; state IDLE/WAIT_PERMIT/HANDSHAKE/CONNECTED/ERROR; listener (set
+            while accepted and not yet CONNECTED/closed); hsDeadline; magic }.
+          SSFTLSDConnInit(c, innerChild): the app pairs each TLS child with one idle child of
+            the inner listener's kind (a TCP SSFNetSock_t), as ssftlsc pairs with its inner.
+          accept(l, child, peer): reaps expired permit holders first (each fails: alert,
+            inner close, ERROR on its next call), then inner accept(l->inner, c->inner); on
+            SUCCESS the child is WAIT_PERMIT and attached to the listener.
+          Child recv()/send() during the handshake: take a free permit (WAIT_PERMIT ->
+            HANDSHAKE, deadline = now + hsTimeout) or return WANT_READ; check the deadline;
+            then drive the handshake. CONNECTED: the shared record layer.
+          open()/pollOpen() of a child: false / ERROR (server children are only accepted).
+          close(child): returns its permit, detaches, SSFTLSRecClose, wipe, IDLE.
+          The client speaks first, so helloSent is set at accept: a failure in the handshake
+            is always announced with its alert.
+          Listener DeInit requires no attached children (close them first, as ssfhttpd's
+            Stop does); listener close() only stops the inner listener.
+          Step 2's handshake driver reads the ClientHello message and then fails with
+            internal_error; Step 3 replaces that with parsing and selection.
+          Options now: MAX_RECV_RECORD (2048..16384, default 16384; the lower bound is
+            re-checked in Step 3 against the largest ClientHello accepted), MAX_SEND_RECORD
+            (768..16384, default 8192), MAX_HANDSHAKES (1..255, default 1),
+            KEY_UPDATE_RECORDS (as ssftlsc).
+          Open for Step 4: a paced crypto step returns WANT_READ/WANT_WRITE to ssfhttpd, whose
+            Task then reports no work ready; the next step waits for the caller's poll interval.
+        RESULT 2 (2026-12-13): _net/ssftlsd.c/.h, _opt/ssftlsd_opt.h, unittest/_net/ssftlsd_ut.c
+        (fake inner listener and transport); wired into ssfoptions.h, ssfport.h
+        (SSF_CONFIG_TLSD_UNIT_TEST), main.c, the four ninja files, the VS project, and
+        ranges.py's VTABLE. Tests: DBC on init/accept/DeInit, open/pollOpen refused, nothing
+        pending and inner ERROR leave the child idle, listener close() keeps children, permit
+        exhaustion (the waiter leaves its ClientHello unread, send() takes nothing), close
+        mid-handshake (user_canceled + close_notify, permit back, child reusable), timeout
+        seen by the child's own call and reaped by accept() (waiters not reaped), ClientHello
+        in pieces, wrong first message (unexpected_message), peer close (CLOSED). Mutations
+        (no reap in accept, no permit release in close) both fail the test. Passes at
+        MAX_HANDSHAKES 1 and 3; -Werror compiles at unit test 0, trace 0, smallest records
+        with 255 permits; namecheck and optcheck pass. Spot driver: all six pass.
 
 Step 3  ClientHello parsing and selection (D04, D07, D08, D09)
         legacy_version, supported_versions, cipher_suites, supported_groups, key_share,

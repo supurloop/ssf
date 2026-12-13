@@ -46,6 +46,8 @@ HANDLERS = {
 VTABLE = {
     'ssftlsc': ['_SSFTLSC' + op for op in ('Open', 'PollOpen', 'Send', 'Recv', 'Shutdown', 'Close')],
     'ssfnetws': ['_SSFNetWS' + op for op in ('Open', 'PollOpen', 'Send', 'Recv', 'Shutdown', 'Close')],
+    'ssftlsd': ['_SSFTLSD' + op for op in ('Open', 'PollOpen', 'Send', 'Recv', 'Shutdown', 'Close',
+                                           'Listen', 'Accept', 'ListenerClose')],
 }
 
 # Recursive functions -> their recursion bound: a depth macro of the tree, or a fixed count
@@ -178,7 +180,7 @@ def link(tree, cc, fl, mods):
            'void SSFPortAssert(const char *f, unsigned int l) { (void)f; (void)l; for (;;) {} }',
            'uint64_t SSFPortGetTick64(void) { return 0; }',
            'bool SSFPortGetEntropy(uint8_t *b, uint16_t n) { (void)b; (void)n; return true; }',
-           'void *ssfUnusedPtr;']
+           'void *ssfUnusedPtr;', 'uint64_t ssfUnusedInt;']
     app += ['extern void %s(void);' % f for f in fns]
     app += ['const void *volatile const keep[] = {'] + ['    (const void *)%s,' % f for f in fns]
     app += ['};', 'int main(void) { uintptr_t s = 0; size_t i;',

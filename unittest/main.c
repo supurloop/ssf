@@ -57,6 +57,7 @@
 #include "ssfnetws.h"
 #include "ssfsntpc.h"
 #include "ssftlsc.h"
+#include "ssftlsd.h"
 #include "ssfmpool.h"
 #include "ssfsll.h"
 #include "ssfport.h"
@@ -345,6 +346,9 @@ SSFUnitTest_t unitTests[] =
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
     { "ssftlsc", "TLS 1.3 Client Transport", SSFTLSCUnitTest },
 #endif /* SSF_CONFIG_TLSC_UNIT_TEST */
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    { "ssftlsd", "TLS 1.3 Server Listener", SSFTLSDUnitTest },
+#endif /* SSF_CONFIG_TLSD_UNIT_TEST */
 
     /* _storage */
 #if SSF_CONFIG_CFG_UNIT_TEST == 1

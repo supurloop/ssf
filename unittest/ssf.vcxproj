@@ -280,6 +280,8 @@
     <ClCompile Include="..\_net\ssftlsc.c" />
     <ClCompile Include="..\_net\ssftlsrec.c" />
     <ClCompile Include="_net\ssftlsc_ut.c" />
+    <ClCompile Include="..\_net\ssftlsd.c" />
+    <ClCompile Include="_net\ssftlsd_ut.c" />
     <ClCompile Include="..\_osal\ssflptask.c" />
     <ClCompile Include="_osal\ssflptask_ut.c" />
     <ClCompile Include="..\_storage\ssfcfg.c" />
@@ -455,6 +457,7 @@
     <ClInclude Include="..\_net\ssfnetws.h" />
     <ClInclude Include="..\_net\ssfsntpc.h" />
     <ClInclude Include="..\_net\ssftlsc.h" />
+    <ClInclude Include="..\_net\ssftlsd.h" />
     <ClInclude Include="..\_net\ssftlsrec.h" />
     <ClInclude Include="_net\ssftlsc_ut_client.h" />
     <ClInclude Include="_net\ssftlsc_ut_rfc8448.h" />
@@ -491,6 +494,7 @@
     <ClInclude Include="..\_opt\ssfhttpc_opt.h" />
     <ClInclude Include="..\_opt\ssfhttpd_opt.h" />
     <ClInclude Include="..\_opt\ssftlsc_opt.h" />
+    <ClInclude Include="..\_opt\ssftlsd_opt.h" />
     <ClInclude Include="..\_opt\ssfprng_opt.h" />
     <ClInclude Include="..\_opt\ssfrs_opt.h" />
     <ClInclude Include="..\_opt\ssfrsa_opt.h" />

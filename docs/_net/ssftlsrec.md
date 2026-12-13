@@ -7,7 +7,7 @@ sent and received over an inner transport with partial I/O, handshake message re
 alerts, close_notify, KeyUpdate, record_size_limit (RFC 8449), the application key schedule
 and the exporter, and the certificate handling both sides share (the Certificate message, chain
 alerts, CertificateVerify verification). Used by the TLS client
-[`ssftlsc`](../../_net/README.md#ssftlsc-tls-13-client) and the TLS server ssftlsd; an application
+[`ssftlsc`](../../_net/README.md#ssftlsc-tls-13-client) and the TLS server [`ssftlsd`](ssftlsd.md); an application
 calls only [`SSFTLSRecTrustFromPEM`](#ssftlsrectrustfrompem), to build a trust store for either.
 
 [Dependencies](#dependencies) | [Design](#design) | [API Summary](#api-summary) | [Function Reference](#function-reference)

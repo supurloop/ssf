@@ -16,6 +16,7 @@ Network protocol clients and servers, and the byte stream transport and listener
 | ssfnet | Non-blocking byte stream transport and listener interfaces | ssfnet.h | [below](#ssfnet-transport-interface) |
 | ssfnetsock | Plaintext TCP or UDP transport and TCP listener over BSD sockets or Winsock, with non-blocking name resolution | ssfnetsock.c, ssfnetsock.h | [below](#ssfnetsock-tcp-and-udp-transport) |
 | ssftlsc | TLS 1.3 client transport (RFC 8446) over another transport; carries MQTT over TLS | ssftlsc.c, ssftlsc.h | [below](#ssftlsc-tls-13-client) |
+| ssftlsd | TLS 1.3 server (RFC 8446) as a listener over another listener: HTTPS with ssfhttpd; ALPN, server_name check, optional client certificates | ssftlsd.c, ssftlsd.h | [ssftlsd.md](../docs/_net/ssftlsd.md) |
 | ssftlsrec | TLS 1.3 record connection shared by the TLS roles: records, alerts, close_notify, KeyUpdate, application keys, exporter, certificate checks; applications use only its trust store | ssftlsrec.c, ssftlsrec.h | [ssftlsrec.md](../docs/_net/ssftlsrec.md) |
 | ssfnetws | WebSocket client transport (RFC 6455) over another transport: ws:// on ssfnetsock, wss:// on ssftlsc; carries MQTT over WebSockets | ssfnetws.c, ssfnetws.h | [ssfnetws.md](../docs/_net/ssfnetws.md) |
 
@@ -363,12 +364,12 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 ### Resources
 
 Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
-Flash counts ssftlsc only; ssftlsrec (4.0 KB), ssftls, ssfx509 and the crypto modules it uses
-add their own.
+Flash counts ssftlsc only; ssftlsrec (5.9–6.2 KB, shared with the server ssftlsd), ssftls,
+ssfx509 and the crypto modules it uses add their own.
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 12–14 KB | — | 5.9–17.6 KB | — |
+| 9.9–11.3 KB | — | 5.9–17.6 KB | — |
 
 - **Peak Stack:** `pollOpen()` running chain verification: two parsed certificates (sized by the
   ssfx509 limits) over a signature check, 10.1 KB at the defaults and 14 KB with RSA-4096

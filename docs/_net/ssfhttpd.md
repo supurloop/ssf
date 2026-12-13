@@ -1703,7 +1703,7 @@ SSFNetTransport_t *SSFHTTPDGetTransport(const SSFHTTPDReq_t *req);
 ```
 
 Gives the child transport the connection was accepted into, one of `children[]`. Over a TLS
-listener it is the TLS child, which can tell who the client is; for example, a handler on an
+listener ([ssftlsd](ssftlsd.md), for HTTPS) it is the TLS child, which can tell who the client is; for example, a handler on an
 mTLS listener reads the client certificate's SHA-256 with
 `SSFTLSDConnGetPeerCertHash(SSFHTTPDGetTransport(req), hash, sizeof(hash))`.
 

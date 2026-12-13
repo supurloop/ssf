@@ -1409,9 +1409,9 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
         /* Yes, wait for the inner transport opened by open() to connect */
         SSFNetIOResult_t ir = session->rec.inner->pollOpen(session->rec.inner);
 
-        /* Is the inner transport still connecting? */
-        if ((ir == SSF_NET_IO_WANT_READ) || (ir == SSF_NET_IO_WANT_WRITE))
-        { return SSF_TLS_IO_WANT_READ; }
+        /* Is the inner transport still connecting? Its own wait is passed on (TCP: WANT_WRITE) */
+        if (ir == SSF_NET_IO_WANT_READ) return SSF_TLS_IO_WANT_READ;
+        if (ir == SSF_NET_IO_WANT_WRITE) return SSF_TLS_IO_WANT_WRITE;
         /* Did the inner open fail? */
         if (ir != SSF_NET_IO_SUCCESS)
         {

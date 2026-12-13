@@ -118,12 +118,16 @@ T06 DONE  WANT_READ returned after work was done, with the next message already 
     ServerHello through Finished), which is when a wrong WANT_READ shows. Mutants: each of the
     five returns back to WANT_READ: all caught.
 
-T07 OPEN  Client maps the inner transport's WANT_WRITE to WANT_READ while connecting  [E01]
+T07 DONE  Client maps the inner transport's WANT_WRITE to WANT_READ while connecting  [E01]
     ssftlsc.c:1413-1414: ssfnetsock returns WANT_WRITE while TCP connect is pending; pollOpen
     reports WANT_READ, so an event-driven caller waits for readability on a socket that only
     becomes writable. Fix: pass the inner result through (ssfnetws.c:646 does).
     (ssftlsrec.c:181/211 swap the two the other way for recv/send; matters only when the inner
     transport is itself layered; leave unless T07's fix touches them.)
+    DONE: the inner WANT_READ / WANT_WRITE is passed through. In-tree callers (ssfmqttc,
+    ssfhttpc, ssfnetws) treat both as "still opening". Test (Loopback): the fake inner
+    pollOpen() says WANT_WRITE, then WANT_READ, and the client reports each. Mutant: the old
+    mapping (caught). ssftlsrec's recv/send mapping left as is.
 
 T08 OPEN  Client's "one public-key step per pollOpen()" rule does not hold  [E03]
     The first pollOpen after connect generates every ClientHello share in one call (default:

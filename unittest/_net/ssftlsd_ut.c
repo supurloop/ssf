@@ -2388,10 +2388,13 @@ static bool _UTCliOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostSiz
     return true;
 }
 
+/* The client's inner pollOpen() result: SUCCESS unless a test says it is still connecting */
+static SSFNetIOResult_t _utCliConnect = SSF_NET_IO_SUCCESS;
+
 static SSFNetIOResult_t _UTCliPollOpen(SSFNetTransport_t *t)
 {
     SSF_UNUSED_PTR(t);
-    return SSF_NET_IO_SUCCESS;
+    return _utCliConnect;
 }
 
 /* Records the description of a received alert from its trace line */
@@ -2614,6 +2617,12 @@ static void _SSFTLSDUnitTestLoopback(void)
             _ssftlsdUTInject.group = _utLoopGroups[g];
             _ssftlsdUTInject.suite = _utLoopSuites[(k + g) % nSuites];
             _UTLoopStart(&_utLoopTrust, cliAlpn, 2u);
+            /* While the inner transport connects, the client passes its wait on (T07) */
+            _utCliConnect = SSF_NET_IO_WANT_WRITE;
+            SSF_ASSERT(_utCli.transport.pollOpen(&_utCli.transport) == SSF_NET_IO_WANT_WRITE);
+            _utCliConnect = SSF_NET_IO_WANT_READ;
+            SSF_ASSERT(_utCli.transport.pollOpen(&_utCli.transport) == SSF_NET_IO_WANT_READ);
+            _utCliConnect = SSF_NET_IO_SUCCESS;
             SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
             SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
             SSF_ASSERT(_utCli.rec.cipherSuite == _ssftlsdUTInject.suite);

@@ -361,6 +361,10 @@ N6  Inner scrubbing of ssfx25519, ssfecdsa (ECDH), ssfmlkem, ssfprng, SSFTLSReco
     own key schedule (AES's audit).
 N7  Padding removal (ssftls.c, end of Decrypt) is a data-dependent loop; RFC 8446 5.4 advises
     care only.
+    DONE (decision: note only, no code change). The loop's time depends only on the padding
+    length, which the sender chooses and which is not secret; an observer already sees the
+    padded record length on the wire. A constant-time scan would cost a full-record pass on
+    every record for no confidentiality gain.
 N8  WAIT_PERMIT children are served in poll order, not FIFO; one can lose every race, bounded
     by the app's own timeouts.
 

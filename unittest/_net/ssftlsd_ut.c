@@ -63,7 +63,9 @@ typedef struct
     bool isOpen;
     bool isPeerClosed;               /* recv() returns CLOSED once rx is drained */
     uint32_t closeCount;
-    uint8_t rx[4096];
+    uint8_t rxOwn[4096];
+    uint8_t *rx;                     /* rxOwn, or _utRxBig for a large 0-RTT record */
+    size_t rxCap;
     size_t rxLen;
     size_t rxPos;
     uint8_t tx[8192];
@@ -140,6 +142,8 @@ static void _UTSockClose(SSFNetTransport_t *t)
 static void _UTSockInit(UTFakeSock_t *s)
 {
     memset(s, 0, sizeof(*s));
+    s->rx = s->rxOwn;
+    s->rxCap = sizeof(s->rxOwn);
     s->transport.open = _UTSockOpen;
     s->transport.pollOpen = _UTSockPollOpen;
     s->transport.send = _UTSockSend;
@@ -150,7 +154,7 @@ static void _UTSockInit(UTFakeSock_t *s)
 
 static void _UTSockQueue(UTFakeSock_t *s, const uint8_t *data, size_t len)
 {
-    SSF_ASSERT((s->rxLen + len) <= sizeof(s->rx));
+    SSF_ASSERT((s->rxLen + len) <= s->rxCap);
     memcpy(&s->rx[s->rxLen], data, len);
     s->rxLen += len;
 }
@@ -785,6 +789,31 @@ static void _UTQueueValidCh(uint32_t i)
     hdr[4] = (uint8_t)ch.len;
     _UTSockQueue(&_utSock[i], hdr, sizeof(hdr));
     _UTSockQueue(&_utSock[i], ch.buf, ch.len);
+}
+
+/* Queues to child i a 0-RTT record (outer type application_data) of fragment length len */
+static void _UTQueueEarly(uint32_t i, uint16_t len)
+{
+    static uint8_t rec[5u + 16641u];
+    static uint8_t rxBig[4096u + sizeof(rec)];   /* One child's rx, for a large record */
+    UTFakeSock_t *s = &_utSock[i];
+
+    SSF_ASSERT(len <= (sizeof(rec) - 5u));
+    /* Does it not fit the child's own rx? It moves to the large one */
+    if ((s->rxLen + 5u + len) > s->rxCap)
+    {
+        SSF_ASSERT(s->rx == s->rxOwn);
+        memcpy(rxBig, s->rx, s->rxLen);
+        s->rx = rxBig;
+        s->rxCap = sizeof(rxBig);
+    }
+    memset(rec, 0xa5, sizeof(rec));
+    rec[0] = SSF_TLS_CT_APPLICATION;
+    rec[1] = 0x03u;
+    rec[2] = 0x03u;
+    rec[3] = (uint8_t)(len >> 8);
+    rec[4] = (uint8_t)len;
+    _UTSockQueue(&_utSock[i], rec, 5u + len);
 }
 
 /* Returns true if a recv() of child i is still in its handshake: WANT_READ or WANT_WRITE */
@@ -2176,6 +2205,8 @@ static void _SSFTLSDUnitTestHrr(void)
             /* record after early_data, by its outer type (4.2.10)                          */
             _UTSockQueue(&_utSock[0], ccs, sizeof(ccs));
             if (s == 0u) _UTSockQueue(&_utSock[0], early, sizeof(early));
+            /* Even one larger than any plaintext record, before keys (T04) */
+            if (s == 0u) _UTQueueEarly(0, 16640u);
             _UTHrrCh2(&ch, v, suite, kx);
             _UTQueueCh(&ch);
             /* Is it a conforming ClientHello2? */
@@ -2387,7 +2418,7 @@ static bool _UTLoopMove(UTFakeSock_t *from, UTFakeSock_t *to)
     memmove(to->rx, &to->rx[to->rxPos], to->rxLen - to->rxPos);
     to->rxLen -= to->rxPos;
     to->rxPos = 0;
-    n = SSF_MIN(from->txLen, sizeof(to->rx) - to->rxLen);
+    n = SSF_MIN(from->txLen, to->rxCap - to->rxLen);
     if (n == 0u) return false;
     memcpy(&to->rx[to->rxLen], from->tx, n);
     to->rxLen += n;
@@ -2764,24 +2795,13 @@ static void _UTLoopFailAuth(uint8_t desc)
 /* then queues 0-RTT records of the fragment lengths in lens after it                         */
 static void _UTLoopStartEarly(uint32_t bound, const uint16_t *lens, uint32_t count)
 {
-    uint8_t rec[5u + 200u];
     uint32_t i;
 
     _ssftlsdUTInject.earlySkip = bound;
     _UTLoopStart(&_utLoopTrust, NULL, 0);
     SSF_ASSERT(_utCli.transport.pollOpen(&_utCli.transport) == SSF_NET_IO_WANT_READ);
     SSF_ASSERT(_UTLoopMove(&_utCliSock, &_utSock[0]));
-    memset(rec, 0xa5, sizeof(rec));
-    rec[0] = SSF_TLS_CT_APPLICATION;
-    rec[1] = 0x03u;
-    rec[2] = 0x03u;
-    for (i = 0; i < count; i++)
-    {
-        SSF_ASSERT(lens[i] <= (sizeof(rec) - 5u));
-        rec[3] = (uint8_t)(lens[i] >> 8);
-        rec[4] = (uint8_t)lens[i];
-        _UTSockQueue(&_utSock[0], rec, 5u + lens[i]);
-    }
+    for (i = 0; i < count; i++) _UTQueueEarly(0, lens[i]);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2792,6 +2812,8 @@ static void _SSFTLSDUnitTestEarlyData(void)
     static const uint8_t ping[4] = { 'p', 'i', 'n', 'g' };
     static const uint16_t fit[2] = { 100u, 100u };
     static const uint16_t over[2] = { 100u, 101u };
+    static const uint16_t big[2] = { 16640u, 100u };     /* 2^14 + 256: too big to hold */
+    static const uint16_t tooBig[1] = { 16641u };        /* Over any TLSCiphertext */
 
     SSF_ASSERT(SSFRTCInit());
     SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));
@@ -2816,6 +2838,17 @@ static void _SSFTLSDUnitTestEarlyData(void)
     _UTLoopEnd();
     _UTLoopStartEarly(200u, over, 2u);
     _UTLoopFailLate(SSF_TLS_ALERT_BAD_RECORD_MAC);
+
+    /* A record too large for the receive buffer is skipped unread, charged to the bound (T04) */
+    _UTLoopStartEarly(16740u, big, 2u);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+    _UTLoopData(true, ping, sizeof(ping));
+    _UTLoopEnd();
+    _UTLoopStartEarly(16739u, big, 2u);
+    _UTLoopFailLate(SSF_TLS_ALERT_BAD_RECORD_MAC);
+    _UTLoopStartEarly(65536u, tooBig, 1u);
+    _UTLoopFailLate(SSF_TLS_ALERT_RECORD_OVERFLOW);
 
     /* Without early_data no record is skipped */
     _UTLoopStartEarly(0, fit, 1u);

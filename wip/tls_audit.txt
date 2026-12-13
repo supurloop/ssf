@@ -65,7 +65,7 @@ T03 DONE  An idle TCP connection holds a handshake permit for hsTimeout  [C04]
     every build). Rows tlsdperm3, tlsdhrr0, tlsdsmall, tlsdoptout0 pass. Mutants: permit before
     the ClientHello (caught), no staleness check (caught).
 
-T04 OPEN  0-RTT skip fails on large early-data records  [A01]
+T04 DONE  0-RTT skip fails on large early-data records  [A01]
     ssftlsrec.c:406-437: the fragment size checks run before _SSFTLSRecSkipEarly, so a 0-RTT
     record that is legal (TLSCiphertext up to 2^14+256) but larger than this build's receive
     record, or than 16384 while no keys are in place (after a HelloRetryRequest), ends the
@@ -75,6 +75,15 @@ T04 OPEN  0-RTT skip fails on large early-data records  [A01]
     Fix: while earlySkip > 0 and the outer type is application_data, decide at the header:
     charge fragLen to the skip budget and discard the fragment without buffering it when it
     cannot be the next protected record (before keys: always; with keys: when it cannot fit).
+    DONE: ssftlsrec decides at the header: an application_data record while earlySkip > 0, up
+    to 2^14 + 256 bytes, that comes before keys or is too large to hold is charged to the bound
+    and read through the free room (or a 32-byte sink) and dropped (io.isDiscard). Records that
+    fit still go through the decrypt attempt. Tests: EarlyData (2^14 + 256 then 100 within a
+    bound of exactly their sum: connected; one byte less: bad_record_mac; 2^14 + 257:
+    record_overflow), Hrr (a 2^14 + 256 record before ClientHello2). Test socket: a child's rx
+    moves to a large buffer only when a record needs it (growing every fake socket set off
+    -Warray-bounds in the test). Mutants: no discard, not before keys, not charged, no RFC
+    maximum: all caught. Spot (7), rows tlsdsmall, tlsdhrr0, tlscpq0, tlsdperm3 pass.
 
 T05 OPEN  ConnGetALPN reads the listener's current list  [C03]
     ssftlsd.c:3081 returns listener->alpnProtos[c->alpnIndex]; SetALPN may run while children

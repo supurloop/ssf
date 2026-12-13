@@ -86,7 +86,9 @@ ALPN. [`ConnGetALPN`](#ssftlsdconngetalpn) reads the choice.
 **Not supported.** TLS 1.2 and earlier (protocol_version), resumption and PSK (every handshake
 is full; no NewSessionTicket is sent), and 0-RTT. A client that sends early_data anyway has its
 0-RTT records skipped (RFC 8446 4.2.10), at most 64 KiB of them; past that the connection ends
-with bad_record_mac. A 0-RTT record larger than `SSF_TLSD_CONFIG_MAX_RECV_RECORD` also ends it.
+with bad_record_mac. They are read and dropped without being buffered, so their size does not
+depend on `SSF_TLSD_CONFIG_MAX_RECV_RECORD`; one over 2^14 + 256 bytes ends it with
+record_overflow.
 
 **Failures.** Each refusal sends RFC 8446's alert. A trace callback
 ([`SetTrace`](#ssftlsdlistenersettrace)) tells why, with the choices of each handshake at INFO.

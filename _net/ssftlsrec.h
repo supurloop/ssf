@@ -72,6 +72,7 @@ typedef struct SSFTLSRecIO
     size_t fragPos;
     uint8_t *fragDst;                /* Where the fragment is being received */
     bool hdrComplete;
+    bool isDiscard;                  /* A skipped 0-RTT record: read and dropped, not buffered */
     uint8_t *sendBuf;                /* The role's send record buffer */
     size_t sendBufSize;
     size_t sendTotal;

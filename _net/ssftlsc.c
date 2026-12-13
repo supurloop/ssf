@@ -3707,7 +3707,8 @@ void SSFTLSCSetUnauthenticated(SSFTLSCSession_t *session, bool allow)
 {
     SSF_REQUIRE(session != NULL);
     SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
-    SSF_REQUIRE(session->hsState == SSF_TLSC_HS_IDLE);
+    SSF_REQUIRE((session->hsState == SSF_TLSC_HS_IDLE) ||
+                (session->hsState == SSF_TLSC_HS_ERROR));        /* Not open, or failed */
     session->allowUnauthenticated = allow;
 }
 #endif /* SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED */
@@ -3720,7 +3721,8 @@ void SSFTLSCSetNoServerName(SSFTLSCSession_t *session, bool allow)
 {
     SSF_REQUIRE(session != NULL);
     SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
-    SSF_REQUIRE(session->hsState == SSF_TLSC_HS_IDLE);
+    SSF_REQUIRE((session->hsState == SSF_TLSC_HS_IDLE) ||
+                (session->hsState == SSF_TLSC_HS_ERROR));        /* Not open, or failed */
     session->allowNoServerName = allow;
 }
 #endif /* SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME */
@@ -3733,7 +3735,8 @@ void SSFTLSCSetValidityPolicy(SSFTLSCSession_t *session, SSFTLSCValidityPolicy_t
 {
     SSF_REQUIRE(session != NULL);
     SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
-    SSF_REQUIRE(session->hsState == SSF_TLSC_HS_IDLE);
+    SSF_REQUIRE((session->hsState == SSF_TLSC_HS_IDLE) ||
+                (session->hsState == SSF_TLSC_HS_ERROR));        /* Not open, or failed */
     SSF_REQUIRE(policy < SSF_TLSC_VALIDITY_MAX);
     session->validityPolicy = policy;
 }
@@ -3837,7 +3840,8 @@ bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chain
 {
     SSF_REQUIRE(session != NULL);
     SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
-    SSF_REQUIRE(session->hsState == SSF_TLSC_HS_IDLE);
+    SSF_REQUIRE((session->hsState == SSF_TLSC_HS_IDLE) ||
+                (session->hsState == SSF_TLSC_HS_ERROR));        /* Not open, or failed */
 
     session->clientChainDer = NULL;
     session->clientChainLens = NULL;
@@ -3884,7 +3888,8 @@ bool SSFTLSCSetALPN(SSFTLSCSession_t *session, const char *const *protosOpt, uin
 
     SSF_REQUIRE(session != NULL);
     SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
-    SSF_REQUIRE(session->hsState == SSF_TLSC_HS_IDLE);
+    SSF_REQUIRE((session->hsState == SSF_TLSC_HS_IDLE) ||
+                (session->hsState == SSF_TLSC_HS_ERROR));        /* Not open, or failed */
 
     session->alpnProtos = NULL;
     session->alpnCount = 0;

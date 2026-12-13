@@ -287,9 +287,18 @@ U15 DONE  Stale comment: the key exchange runs in the same pollOpen(), not the n
     DONE (no decision needed). The comment (now :1883) says the step runs next, in this
     pollOpen() call; confirmed in _SSFTLSCDrive (SEND_CH/RECV_SH breaks into DERIVE_HS_KEYS).
 
-U16 OPEN  Client setters assert after a failed pollOpen() until close()  [B6]
+U16 DONE  Client setters assert after a failed pollOpen() until close()  [B6]
     ssftlsc.c:3677, 3690, 3703, 3810, 3869 REQUIRE hsState == IDLE; after ERROR the state is
     ERROR until close(). Fix: accept IDLE or ERROR, or say "after close()" in the docs.
+    DONE (decision: setters accept ERROR too). SetUnauthenticated, SetNoServerName,
+    SetValidityPolicy, SetClientCert and SetALPN require IDLE or ERROR; open() still requires
+    IDLE (close() first). Nothing reads the settings in ERROR, and open() starts afresh.
+    README: one bullet before the setters says when they may be called. Tests: on a session
+    failed in pollOpen() (ClientHelloSent) all five go through and open() still asserts (red:
+    the first setter asserted); the TCP-refusal test that pinned SetUnauthenticated asserting
+    in ERROR now expects it to go through; SetClientCert and SetUnauthenticated assert in
+    COMPLETE (with SetALPN). Mutants: each setter's ERROR clause dropped and each state check
+    removed (10, all caught).
 
 U17 OPEN  Client recv() can return WANT_READ while its own record's tail needs writability  [B5]
     ssftlsrec.c:1078 (SSFTLSRecAppRecv ignores WANT_WRITE from SendPending), ssftlsc.c:3580-3583.

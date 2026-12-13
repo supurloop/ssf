@@ -2236,6 +2236,30 @@ static void _SSFTLSCUTClientHelloSent(void)
     SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_ERROR);
     SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
 
+    /* ---- The setters work on the failed session before close(); open() still asserts ---- */
+    /* ---- (audit U16)                                                                  ---- */
+    {
+        static const char *const protos[] = { "h2" };
+
+        SSFTLSCSetUnauthenticated(s, true);
+#if SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME == 1
+        SSFTLSCSetNoServerName(s, true);
+        SSF_ASSERT(s->allowNoServerName);
+        SSFTLSCSetNoServerName(s, false);
+#endif
+#if SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
+        SSFTLSCSetValidityPolicy(s, SSF_TLSC_VALIDITY_NEVER);
+        SSF_ASSERT(s->validityPolicy == SSF_TLSC_VALIDITY_NEVER);
+        SSFTLSCSetValidityPolicy(s, SSF_TLSC_VALIDITY_ALWAYS);
+#endif
+        SSF_ASSERT(SSFTLSCSetALPN(s, protos, 1u));
+        SSF_ASSERT(s->alpnCount == 1u);
+        SSF_ASSERT(SSFTLSCSetALPN(s, NULL, 0u));
+        SSF_ASSERT(SSFTLSCSetClientCert(s, NULL, NULL, 0u, NULL));
+        SSF_ASSERT_TEST(t->open(t, "server", sizeof("server"), 443u));
+        SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_ERROR);
+    }
+
     /* ---- Kept by close(); a second close() sends nothing ---- */
     t->close(t);
     SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
@@ -3147,6 +3171,8 @@ static void _SSFTLSCUTAlpn(void)
     /* ---- Called while open: a programming error ---- */
     s->hsState = SSF_TLSC_HS_COMPLETE;
     SSF_ASSERT_TEST(SSFTLSCSetALPN(s, one, 1u));
+    SSF_ASSERT_TEST(SSFTLSCSetClientCert(s, NULL, NULL, 0u, NULL));
+    SSF_ASSERT_TEST(SSFTLSCSetUnauthenticated(s, true));
     s->hsState = SSF_TLSC_HS_IDLE;
     SSFTLSCDeInit(s);
 
@@ -8219,7 +8245,7 @@ void SSFTLSCUnitTest(void)
         SSF_ASSERT((r == SSF_NET_IO_ERROR) || (r == SSF_NET_IO_CLOSED));
         SSF_ASSERT(SSFTLSCGetHandshakeState(&_utSession) == SSF_TLSC_HS_ERROR);
         SSF_ASSERT_TEST(t->open(t, "127.0.0.1", sizeof("127.0.0.1"), port)); /* Not closed */
-        SSF_ASSERT_TEST(SSFTLSCSetUnauthenticated(&_utSession, false));     /* Only when idle */
+        SSFTLSCSetUnauthenticated(&_utSession, _utSession.allowUnauthenticated); /* Allowed */
         t->close(t);
     }
     SSF_ASSERT(SSFTLSCGetHandshakeState(&_utSession) == SSF_TLSC_HS_IDLE);

@@ -430,6 +430,10 @@ ssfx509 and the crypto modules it uses add their own.
 - `SSFTLSRecTrustFromPEM()` (ssftlsrec, shared with the server) builds the trust store from a PEM
   certificate or bundle; see [ssftlsrec.md](../docs/_net/ssftlsrec.md#ssftlsrectrustfrompem).
 - `SSFTLSCDeInit(session)` closes any connection, wipes the session and releases it.
+- The setters below are called while the session is not open: before `open()`, after `close()`,
+  or once its handshake or connection has failed (`SSFTLSCGetHandshakeState()` is
+  `SSF_TLSC_HS_ERROR`). A call during a handshake or connection asserts. `open()` itself needs
+  `close()` after a failure.
 - `SSFTLSCSetUnauthenticated(session, allow)` opts in (`allow` true) to connecting with no trust
   anchors. The server certificate chain and host name are then NOT verified, so any party able to
   intercept the connection can impersonate the server. For tests and development only. Has no

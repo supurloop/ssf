@@ -1,0 +1,316 @@
+SSF CODE SIZE AUDIT 2: SOURCE-LEVEL SAVINGS, ARM CORTEX-M, -Os
+==============================================================
+Audit date : 2026-12-13
+Scope      : flash savings in the library source that cost no speed and no RAM (static or stack).
+             Whole library, at c413774 plus the working-tree edits in ssftlsc.c (branch mqtt).
+             This follows wip/codesize_audit.txt (2026-11-26), which covered build flags, assert
+             form, comb window and option switches. Those items are not repeated except where
+             their numbers are refreshed (section C).
+Status     : A9 DONE (uncommitted); others OPEN. Every item was prototyped in a scratch copy.
+
+SUMMARY
+-------
+All 81 library modules (ssfnetsock excluded, unit tests off) compile to 311,131 bytes of text on
+Cortex-M4 -Os. The 29 items in tier A save about 10.5 KB of module text at no speed or RAM cost.
+Tier B adds about 2.1 KB for a few bytes of stack, or with a condition. A given image saves only
+the part that belongs to modules it links.
+
+  Tier A (no speed or RAM cost)                        Saving (M4)
+    bignum / EC / 25519 (A1-A8)                        4,164
+    Reed-Solomon (A9)                                  2,894
+    TLS 1.3 (A10-A16)                                  1,537   (client-only image: ~1,000)
+    Other crypto (A17-A21)                               868
+    HTTP / codecs (A22-A25)                              606
+    FSM, time, heap, CLI (A26-A29)                       424
+                                                      ------
+                                                      10,493
+
+  Tier B (small stack or conditional cost)            ~2,127
+
+The largest are EC (comb descriptor tables, 2 KB; one point-add core, 1.4 KB) and ssfrs
+(polynomial macros pasted up to 5 times, 2.9 KB). Nothing else is above 0.6 KB.
+
+METHOD
+------
+Toolchain : arm-none-eabi-gcc 15.2.0, newlib-nano.
+Flags     : -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -std=gnu11 -Os
+            -ffunction-sections -fdata-sections -DSSF_CONFIG_ENABLE_UNIT_TESTS=0
+            -DSSF_CONFIG_HAVE_OPENSSL=0 -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0
+Size      : .o text of the changed module(s), before vs after, both built from trees whose root
+            paths are the same length. __FILE__ strings sit in .rodata, so comparing builds from
+            different roots adds 20-50 B of error per module. Where a change moves code between
+            modules, the saving is the net across them.
+Speed     : executed-instruction counts under qemu-arm -cpu cortex-m4 for the hot-path items (EC,
+            AES, GCM, CCM, Poly1305, SHA-2); "cold" means once per message, handshake, signature
+            or error.
+Stack     : -fstack-usage frames; peak where stated.
+Tests     : the bn, ec, ecdsa, rsa, x25519, ed25519 and fe25519 unit tests pass on the A1-A8 and B5
+            prototypes. ssfrs and ssfiso8601 were checked against the original with host
+            differential tests (100k RS encode/decode runs with injected errors; 400k mutated ISO
+            strings). Crypto outputs were compared against the original for SHA-2, AES, GCM, CCM
+            and Poly1305. No TLS, HTTP or FSM unit tests were run on the prototypes.
+
+TIER A: NO SPEED OR RAM COST
+----------------------------
+Bignum / EC / 25519
+
+A1. ssfec.c: drop _SSFECP256CombTable / _SSFECP384CombTable                         2,048 B
+    These are 1 KB each of {ptr, len, cap} structs, all derivable from _SSFECPxxxCombStorage.
+    Pass &storage[0][0][0] to _SSFECScalarMulComb and _SSFECCombSelect. The select steps a pointer
+    by 2*n limbs and reads e[0] and e[n].
+    Speed: the select's inner loop has 3 loads instead of 4. P-256/P-384 keygen and sign get 0.9%
+    faster. RAM: none. _SSFECCombSelectForTest needs the same indexing.
+
+A2. ssfec.c: one Jacobian add core                                                  1,448 B
+    _SSFECPointAddFull, _SSFECPointAddMixed and _SSFECPointAddMixedNoDouble are near-identical.
+    Replace them with one core (rOut, p, q, c, dblPOpt, isQAffine). It computes Z2^2, Z2^3, U1, S1
+    and Z1*Z2 only when q is not affine. Pass dblPOpt as NULL in the comb, where the doubling case
+    cannot occur. The field-multiply count matches each original. SSFECPointAdd and the wNAF loops
+    then pass a flag instead of branching between two calls.
+    Speed: one extra call and one branch on a public flag per point add; net instruction counts
+    still fall (verify -0.2%). Stack: comb path 1536 -> ~1528, mixed-add path 1352 -> ~1280.
+    Risk: medium (formulas re-plumbed); ec and ecdsa tests pass.
+
+A3. ssfec.c: Gx/Gy point at comb entry 1                                              156 B
+    Entry 1 of each comb table is G in affine form. With the comb enabled, set the params' gx/gy
+    to CombStorage[1][0]/[1][1] and compile out _SSFECPxxxGx/Gy. The comb includes have to move
+    above the params.
+
+A4. ssfec.c + gen_comb.py: drop comb sentinel entry 0                                 156 B
+    When mask is 0 the select returns (0,0), and the existing restore already discards that add.
+    The select then reads 63 entries instead of 64. Risk: medium. tools/gen_comb.py must change.
+    The test-only select fails at ssfec_ut.c:854 until it is adjusted.
+
+A5. ssfx25519.c: one wipe and one base point                                          132 B
+    The ladder's 15 field-element locals go into one struct with one SSFCryptSecureZero instead of
+    15 (-100). The two identical {9} base-point arrays become one (-32).
+
+A6. ssfec.c/.h: remove curve coefficient a                                             92 B
+    It is read only in SSFECPointOnCurve. Replace a*x with three ModSub(x), which is cheaper than
+    the multiply. This changes the public SSFECCurveParams_t.
+
+A7. ssfbn.h: SSFBNSetZero / SSFBNSetOne as macros over SSFBNSetUint32           84 B (net)
+    ssfbn shrinks by 148 B; ssfec grows 56 and ssfrs 8 (one more argument per call). The checks
+    are identical, since SetUint32 asserts the same contract.
+
+A8. ssfbn.c: _SSFBNByteLen helper                                                       48 B
+    One helper, (SSFBNBitLen + 7) / 8 with a minimum of 1, replaces the top-limb byte-length scan
+    duplicated in SSFBNToBytes and SSFBNToBytesLE.
+
+Reed-Solomon
+
+A9. _ecc/ssfrs.c: polynomial macros to static functions                       2,894 B, DONE
+    Result (applied, uncommitted): ssfrs text 7,543 -> 4,485 B on M4, 7,155 -> 4,481 on M0+;
+    linked full 4,360 B. Peak stack decode 2,368 -> 1,832, encode 800 -> 512. In addition to
+    a-e: the Forney copy, the message copy, the e vector and errLocPrimeTmp were dropped and
+    errata are corrected in place (without that, inlining raised the decode peak to 2,816).
+    Host speed unchanged. Identical results to the original over 1.3M random encode/decode
+    cases; known-answer and random-error tests added to ssfrs_ut.c.
+    _GFPolyCopyRev, Scale, Add, Mul and Div are #define blocks with 4x/8x unrolled loops. They are
+    pasted 4, 3, 4, 5 and 2 times, which is why SSFRSDecode is 4.6 KB.
+      a. Make them static functions with the same unrolled bodies (-2,822 alone).
+      b. _GFPolyDiv divides in place in the dividend; drop the unused quotient.
+      c. _RSCorrectErrata reverses errEvalRev into errEval, then back again on every iteration.
+         Drop both reversals and errEval.
+      d. Delete _RSCheck (it duplicates _RSCheckSynd) and reuse synd for the final check.
+      e. _RSGeneratorPoly and _RSFindErrataLocator multiply in place by a degree-1 term (no size
+         change; removes four 140 B temporaries).
+    Speed: the hot loops (_GFPolyEval for the syndromes and the Chien search, and the GF_MUL inner
+    loops) are unchanged; host runs were ~2% faster. Stack: decode peak 2336 -> 2224, encode peak
+    800 -> 544. Guard the new statics for encode-only and decode-only builds: Mul is decode-only,
+    and Div is used by both.
+    Unlike codesize_audit.txt #9 (GF_MUL out of line), this costs no speed.
+
+TLS 1.3 (ssftlsc / ssftlsd / ssftlsrec / ssftls)
+
+A10. ssftlsrec.h: scrub-name strings only in test builds                              603 B
+     Every build keeps the name strings passed to SSFTLSRecScrub ("handshakeSecret", ...) in
+     rodata, but only the unit-test hook reads them. When SSF_TLSREC_TEST_HOOKS != 1, add
+     #define SSFTLSRecScrub(w, b, l) SSFCryptSecureZero((b), (l)) and define the function as
+     void (SSFTLSRecScrub)(...). This covers 58 call sites (client -301, server -173,
+     rec -129); a client-only image saves 430.
+     Note: SSFCryptSecureZero asserts a non-NULL pointer even when the length is 0. Every current
+     caller passes an array.
+
+A11. Shared handshake key schedule (SSFTLSRecDeriveHsSecrets)                         304 B
+     Client and server DeriveHandshakeKeys move into ssftlsrec: the extract, both "hs traffic"
+     secrets, and both key installs, with direction chosen by role. Client-only image: -21.
+     Stack: client peak on this path ~1,190 -> ~490 (the 760 B frame goes).
+
+A12. ssftlsc _SSFTLSCHandleSendCH: merge the post-HRR ServerHello path into the first   240 B
+     Case 11 repeats case 4. Send case 10 to step 4 instead, and add two guards in case 4:
+     if (hrrDone) answer a second HRR with unexpected_message, and add && !hrrDone on the SHA-384
+     transcript rebuild. Needs the HRR tests. A few trace texts change.
+
+A13. Precomputed no-PSK "derived" secret (SSFTLSDerivedNoPsk in ssftls.c)              148 B
+     Derive-Secret(HKDF-Extract(0, 0), "derived", Hash("")) is a constant for each hash. The
+     SHA-256 value matches RFC 8448 (6f2615a1...11ba); SHA-384 is 1591dac5...8f282b.
+     Saves one Extract, one Expand-Label and one empty hash per handshake. Stack: client -192.
+     Client-only image: -16. A11 builds on this.
+
+A14. Shared Finished build and verify (SSFTLSRecBuildFinished / RecvFinished)          118 B
+     Both linked only: a client-only image grows 91. _ssftlscUTCorruptServerFinished moves to a
+     rec-level test hook.
+
+A15. ssftls.c: one AEAD call through a function pointer                                72 B
+     The three AEADs have identical signatures. Choose the encrypt or decrypt function in the
+     switch, then make one call. One indirect call per record, negligible. Found by two reviewers
+     (48-72 B depending on how it is written); counted once.
+
+A16. ssftlsrec SSFTLSRecVerifyCV: merge the ECDSA and PSS cases                         52 B
+     Pick SHA-256 or SHA-384 once, then RSA or ECDSA from the scheme's high byte.
+
+Other crypto
+
+A17. ssfaes.c: fold the final round into the round loop                               388 B
+     One of the two 16-lookup SubBytes/ShiftRows expansions in each direction goes.
+     Speed: encrypt +1 instruction per block (+0.1%, within noise); decrypt -1.3%.
+     Stack: -16 in each function.
+
+A18. ssfaesgcm.c Encrypt/Decrypt: five 16-byte locals in one struct                   180 B
+     One = {0} and one SSFCryptSecureZero instead of five of each. Instruction count unchanged;
+     stack unchanged (376). The unit-test scrub hook then sees one object instead of five.
+
+A19. ssfpoly1305.c SSFPoly1305End                                                     128 B
+     a. Final partial block: ctx->h4 -= 1u << 24, then _SSFPoly1305ProcessFullBlock. This cancels
+        the 2^128 pad bit with exact mod-2^32 wraparound. _SSFPoly1305MulR is left with one
+        caller and gets inlined: 4 KB runs 4.7% faster.
+     b. g0..g4 become g[5] with one wipe. c. The tag is written with SSF_PUTU32LE.
+
+A20. ssfaesccm.c _SSFAESCCMCtr: increment the counter in place                          88 B
+     Build A_0 once and increment its counter bytes in place. Zero them after the data loop to
+     get S_0. The 64-bit counter and the per-block _SSFAESCCMFormatCtr go away. CCM is 4.4%
+     faster. _SSFAESCCMFormatCtr then needs a test-only guard.
+
+A21. ssfslhdsa.c: zero table 112 -> 8 bytes                                             84 B
+     Pad with up to 14 8-byte Update calls; n is 16, 24 or 32. Runs once per verify; negligible.
+
+HTTP / codecs
+
+A22. ssfhttpd.c dispatch and head builders                                            250 B
+     a. _SSFHTTPDDispatch: one exit. Replace 9 RespondPlain-then-return exits with status = X;
+        goto respond. (-60)
+     b. _SSFHTTPDTryAdd(conn, name, value) wraps SSFHTTPHdrReqAddField at 13 sites. (-146;
+        stack neutral)
+     c. Compute the absolute-form test ("http://" / "https://") once in Dispatch and pass it to
+        IsHostOk, IsAbsoluteBad and SplitTarget, each of which recomputes it today. (-36; faster)
+     d. Reuse conn->isHead in the route loop. (-8)
+
+A23. ssfhttphdr.c _SSFHTTPHdrReasons: pack the reason phrases                         192 B
+     The table is 47 x {uint16_t, const char *}, 376 B. Replace it with an X-macro that generates
+     the phrases back to back in a struct of char arrays, plus a {status, offset} table built
+     with offsetof. Same linear search plus one add. The X-macro is new to SSF's style.
+
+A24. ssfhttpc.c: the move to IDLE goes inside _SSFHTTPCFail                            112 B
+     All 9 callers, and both callers of _SSFHTTPCLinkFailed, transition to IDLE just before
+     calling it. In the TO_TOTAL case keep the transition only in the isOpening branch. The order
+     relative to close and doneFn is unchanged. Not extended to _SSFHTTPCConnectFailed: one of
+     its callers is already in IDLE.
+
+A25. ssfhttpd _SSFHTTPDIsIPv4 duplicates ssfuri _SSFURIIsIPv4                     52 B (net)
+     Export the ssfuri parser (+32) and delete the httpd copy (-84). ssfhttpd always links
+     ssfuri. Behaviour change: leading zeros ("010.0.0.1") are no longer parsed as an address
+     (RFC 3986 dec-octet), so such a host is checked against allowedHostsOpt. Stricter.
+     The library has four IPv4 parsers: httpd, ssfuri, _SSFX509ParseIPv4 and SSFDecStrToOctets.
+
+FSM, time, heap, CLI
+
+A26. ssfiso8601.c SSFISO8601ISOToUnix: one two-digit field helper                     198 B
+     Seven fields repeat the same steps: check two digits, check the separator, call the 64-bit
+     SSFDecStrToInt, then range-check. Replace them with _SSFISO8601Parse2(s, ..., lo, hi,
+     valOut). Also make fsecScale[8] static const: today it is copied to the stack on every call.
+     Faster. Stack 128 -> 100.
+
+A27. ssfsm.c: enter/exit and get-super helpers                                         98 B
+     "Set current, set handler, call it with ENTRY/EXIT" appears 8 times. The SUPER query appears
+     6 times. Both helpers write through the caller's out-variable, so they compile to zero-frame
+     tail calls. Frames: InitHandler 48 -> 24, DeInitHandler 48 -> 32, ProcessEvent unchanged.
+     Returning the super by value saves 118 B but adds 8-16 B of stack; rejected.
+
+A28. ssfheap.c _SSFFCSum8Block: one MOD255 instead of seven                           96 B
+     The 7-byte sum is at most 1785, so it fits uint16; reduce once. Runs on every heap
+     operation; faster.
+
+A29. ssfcli.c SSFCLIProcessChar: merge history UP/DOWN with a +-1 step                 32 B
+
+TIER B: SMALL STACK COST, OR CONDITIONAL
+---------------------------------------
+B1. ssfx509.c encoder: leaf encoders return the new pos                               572 B
+    _SSFX509AddExt replaces 8 copies of the _SSFX509Add(&pos, EncExtension(At, Rem, ...)) pattern
+    (-216). The leaves (EncOIDRaw, EncDNAttr, EncWrap, EncBitString, EncDN, EncBool) become
+    _SSFX509PutX(der, size, pos, ...), returning the new pos or 0 (-356). Cert and CSR generation
+    only. Stack: about +8-16 B peak (not measured).
+    Converting _SSFX509EncConstructed in place may give another 150-250 B; not measured. Using a
+    wrapper there costs +32 B per nesting level instead.
+
+B2. TLS: shared CertificateVerify signing (SSFTLSRecSignCV)                           426 B
+    Both linked only: a client-only image grows 88. Stack: server +72, client +40. Its guard has
+    to be SSF_MLDSA_CONFIG_ENABLE_SIGN; a client-only build with SSF_TLSC_CONFIG_MLDSA < 2 would
+    then link ML-DSA signing.
+
+B3. ssfsha2.c: one K table and derived IVs                                            356 B
+    Store the SHA-512 K as interleaved uint32 pairs; SHA-256 reads the high words. Derive the
+    SHA-224/256 IVs from the SHA-384/512 IVs. SHA-256 -1.6%, SHA-512 +0.6% instructions.
+    Saves only when SHA-384/512 is linked as well; a SHA-256-only image grows ~576 B. Worth
+    taking only as an option tied to the hash switches.
+
+B4. ssftlsc _SSFTLSCBuildClientHello: constant sections as byte tables                 237 B
+    About 30 _SSFTLSCW16 calls of constants become two static const tables, with the same #if
+    option guards. Output should be byte-identical (check against the RFC 8448 ClientHello).
+    Faster. Stack +8.
+
+B5. ssfrsa.c: one sign path and one verify path                                       332 B
+    Both schemes linked only. Stack: PSS sign -240, PKCS#1 sign +32, PKCS#1 verify +64,
+    PSS verify +8; none of these is the RSA peak.
+
+B6. ssfecdsa.c: _SSFECDSAHashToE, _SSFECDSAComputeU, _SSFECDSAGenKUpdate               148 B
+    Four bits2int copies, the shared u1/u2 code, and the three RFC 6979 HMAC steps. Stack: Sign
+    -8, Verify +8.
+
+B7. ssfhttpd _SSFHTTPDRespondClose for 13 RespondPlain(..., NULL, true, now) sites       56 B
+    +16 B stack on error responses (fifth argument on the stack).
+
+C. EARLIER AUDIT, NUMBERS REFRESHED
+-----------------------------------
+wip/codesize_audit.txt items 1-5 and 7-10 are still open, as are both documentation errors in
+its "DOCUMENTATION ERRORS FOUND" section (ssfrs_opt.h GF_MUL_OPT comment; ssfec_opt.h comb
+sizes). Item 2 (assert form) measured across the whole library today, out of 311,131 B:
+    SSFPortAssert(NULL, __LINE__)     -2,812 B
+    __builtin_trap()                 -16,298 B
+    (no asserts, reference only)     -33,013 B  (10.6% of all code)
+64-bit division (__aeabi_uldivmod) is now referenced by 10 modules: ssfasn1, ssfawsprov, ssfbn,
+ssfdec, ssfdtime, ssffssim, ssfhttphdr, ssfsntpc, ssftlsc and ssftlsd. The 26 Nov audit
+listed 3 call sites in the client image.
+
+LOOKED AT, RULED OUT
+--------------------
+  - Static inlines emitted in more than one object: only SSF_GETU32LE (4 B, x5) and
+    SSFCryptCTIsZero (12 B, x2).
+  - Forcing noinline on statics inlined at 2+ sites (59 candidates in _net/_codec): most grow.
+    -fno-inline-small-functions on ssffs/ssffsr/ssfnand: within 48 B.
+  - Sharing code between ssffs and ssffsr: ~250-300 B, but no image links both; the two use
+    different port macros.
+  - X25519/Ed25519 sharing field add/sub through ssffe25519: adds a call on the ladder hot path.
+  - CRC32/CRC16 nibble tables, ML-DSA zeta packing, ChaCha20 loops, GF_MUL out of line: hot
+    path.
+  - CCM CBC-MAC loop helper (-28), GCM setup/tag helpers (-60), RSA ConvertOut via MontMul:
+    stack cost.
+  - SSFMontConvertOut, ModExp/ModInv merges: distinct contracts; no merge without speed or
+    stack cost.
+  - TLS: IO-result helper in _SSFTLSCDrive (GCC already merges it), splitting
+    _SSFTLSCPollOpen / _SSFTLSDRecvClientHello (single-call inlines; trace already off),
+    extension-walk iterator (<20 B per site), HRR transcript restart sharing (~50 B, both
+    linked).
+  - Duplicate OID byte strings in x509/pkey/cms/awsprov: ~150 B, only when linked together;
+    not measured.
+  - ssfmqttc, ssfsntpc, ssfawsprov, ssfnetws: size is DBC asserts plus state machines; no
+    duplicated logic.
+
+SUGGESTED ORDER
+---------------
+1. A9 (ssfrs) and A1 (EC comb descriptors): largest, self-contained, low risk.
+2. A10 (TLS scrub strings): cheap, every TLS image.
+3. A17-A21, A26-A28: small, local, each speeds something up or is neutral.
+4. A2 (EC add core): large but medium risk; do it on its own commit with the full ec/ecdsa
+   suites and instruction counts.
+5. TLS sharing (A11, A13, A14, B2) only if server images matter.

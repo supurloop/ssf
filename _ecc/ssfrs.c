@@ -164,65 +164,125 @@ typedef struct GFPoly
 /* --------------------------------------------------------------------------------------------- */
 /* Make a reversed copy of a GF polynomial.                                                      */
 /* --------------------------------------------------------------------------------------------- */
-#define _GFPolyCopyRev(src, dst) { \
-    uint16_t m; \
-    uint16_t n; \
-    size_t remLen; \
-    remLen = (src)->len; \
-    m = 0; \
-    n = (uint16_t) (src)->len - 1; \
-    while (remLen >= 8) { \
-        (dst)->array[n--] = (src)->array[m++]; \
-        (dst)->array[n--] = (src)->array[m++]; \
-        (dst)->array[n--] = (src)->array[m++]; \
-        (dst)->array[n--] = (src)->array[m++]; \
-        (dst)->array[n--] = (src)->array[m++]; \
-        (dst)->array[n--] = (src)->array[m++]; \
-        (dst)->array[n--] = (src)->array[m++]; \
-        (dst)->array[n--] = (src)->array[m++]; \
-        remLen -= 8; } \
-    for (; m < (src)->len; m++) { \
-        (dst)->array[n--] = (src)->array[m]; } \
-    (dst)->len = (src)->len; \
+static void _GFPolyCopyRev(const GFPoly_t *src, GFPoly_t *dst)
+{
+    uint16_t m;
+    uint16_t n;
+    size_t remLen;
+
+    SSF_REQUIRE(src != NULL);
+    SSF_REQUIRE(dst != NULL);
+    SSF_REQUIRE(src != dst);
+    SSF_REQUIRE(src->len >= 1u);
+    SSF_REQUIRE(src->len <= sizeof(dst->array));
+
+    remLen = src->len;
+    m = 0;
+    n = (uint16_t) (src->len - 1);
+    while (remLen >= 8)
+    {
+        dst->array[n--] = src->array[m++];
+        dst->array[n--] = src->array[m++];
+        dst->array[n--] = src->array[m++];
+        dst->array[n--] = src->array[m++];
+        dst->array[n--] = src->array[m++];
+        dst->array[n--] = src->array[m++];
+        dst->array[n--] = src->array[m++];
+        dst->array[n--] = src->array[m++];
+        remLen -= 8;
+    }
+    for (; m < src->len; m++) { dst->array[n--] = src->array[m]; }
+    dst->len = src->len;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Scale a GF polynomial.                                                                        */
 /* --------------------------------------------------------------------------------------------- */
-#define _GFPolyScale(p, s, d) { \
-    size_t len; \
-    const uint8_t *pptr; \
-    uint8_t *dptr; \
-    len = (d)->len = (p)->len; \
-    pptr = (p)->array; \
-    dptr = (d)->array; \
-    while (len >= 8) { \
-        *dptr = GF_MUL(*pptr, s); dptr++; pptr++; \
-        *dptr = GF_MUL(*pptr, s); dptr++; pptr++; \
-        *dptr = GF_MUL(*pptr, s); dptr++; pptr++; \
-        *dptr = GF_MUL(*pptr, s); dptr++; pptr++; \
-        *dptr = GF_MUL(*pptr, s); dptr++; pptr++; \
-        *dptr = GF_MUL(*pptr, s); dptr++; pptr++; \
-        *dptr = GF_MUL(*pptr, s); dptr++; pptr++; \
-        *dptr = GF_MUL(*pptr, s); dptr++; pptr++; \
-        len -= 8; \
-    } \
-    while (len) { \
-        *dptr = GF_MUL(*pptr, s); dptr++; pptr++; len--; \
-    } \
+static void _GFPolyScale(const GFPoly_t *p, uint8_t s, GFPoly_t *d)
+{
+    size_t len;
+    const uint8_t *pptr;
+    uint8_t *dptr;
+
+    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(d != NULL);
+    SSF_REQUIRE(p->len <= sizeof(d->array));
+
+    len = p->len;
+    d->len = len;
+    pptr = p->array;
+    dptr = d->array;
+    while (len >= 8)
+    {
+        *dptr = GF_MUL(*pptr, s); dptr++; pptr++;
+        *dptr = GF_MUL(*pptr, s); dptr++; pptr++;
+        *dptr = GF_MUL(*pptr, s); dptr++; pptr++;
+        *dptr = GF_MUL(*pptr, s); dptr++; pptr++;
+        *dptr = GF_MUL(*pptr, s); dptr++; pptr++;
+        *dptr = GF_MUL(*pptr, s); dptr++; pptr++;
+        *dptr = GF_MUL(*pptr, s); dptr++; pptr++;
+        *dptr = GF_MUL(*pptr, s); dptr++; pptr++;
+        len -= 8;
+    }
+    while (len) { *dptr = GF_MUL(*pptr, s); dptr++; pptr++; len--; }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Add two polynomials.                                                                          */
 /* --------------------------------------------------------------------------------------------- */
-#define _GFPolyAdd(p, q, d) { \
-    uint16_t k; \
-    (d)->len = SSF_MAX((p)->len, (q)->len); \
-    memset((d)->array, 0, (d)->len); \
-    for (k = 0; k < (p)->len; k++) { \
-        (d)->array[k + (d)->len - (p)->len] = (p)->array[k]; } \
-    for (k = 0; k < (q)->len; k++) { \
-        (d)->array[k + (d)->len - (q)->len] ^= (q)->array[k]; } \
+static void _GFPolyAdd(const GFPoly_t *p, const GFPoly_t *q, GFPoly_t *d)
+{
+    uint16_t k;
+
+    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(q != NULL);
+    SSF_REQUIRE(d != NULL);
+    SSF_REQUIRE(d != p);
+    SSF_REQUIRE(d != q);
+    SSF_REQUIRE(SSF_MAX(p->len, q->len) <= sizeof(d->array));
+
+    d->len = SSF_MAX(p->len, q->len);
+    memset(d->array, 0, d->len);
+    for (k = 0; k < p->len; k++) { d->array[k + d->len - p->len] = p->array[k]; }
+    for (k = 0; k < q->len; k++) { d->array[k + d->len - q->len] ^= q->array[k]; }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Multiply two polynomials.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _GFPolyMul(const GFPoly_t *p, const GFPoly_t *q, GFPoly_t *d)
+{
+    uint8_t m;
+    uint16_t n;
+    size_t rem;
+    uint8_t qj;
+
+    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(q != NULL);
+    SSF_REQUIRE(d != NULL);
+    SSF_REQUIRE(d != p);
+    SSF_REQUIRE(d != q);
+    SSF_REQUIRE(p->len >= 1u);
+    SSF_REQUIRE(q->len >= 1u);
+    SSF_REQUIRE((p->len + q->len - 1) <= sizeof(d->array));
+
+    d->len = p->len + q->len - 1;
+    memset(d->array, 0, d->len);
+    for (n = 0; n < q->len; n++)
+    {
+        qj = q->array[n];
+        rem = p->len;
+        m = 0;
+        while (rem >= 4)
+        {
+            d->array[m + n] ^= GF_MUL(p->array[m], qj); m++;
+            d->array[m + n] ^= GF_MUL(p->array[m], qj); m++;
+            d->array[m + n] ^= GF_MUL(p->array[m], qj); m++;
+            d->array[m + n] ^= GF_MUL(p->array[m], qj); m++;
+            rem -= 4;
+        }
+        for (; m < p->len; m++) { d->array[m + n] ^= GF_MUL(p->array[m], qj); }
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -257,50 +317,43 @@ static uint8_t _GFPolyEval(const GFPoly_t *p, uint8_t x)
 }
 #endif /* SSF_RS_ENABLE_DECODING */
 
+#if (SSF_RS_ENABLE_ENCODING == 1) || (SSF_RS_ENABLE_DECODING == 1)
 /* --------------------------------------------------------------------------------------------- */
-/* Multiply two polynomials.                                                                     */
+/* Divides dividendInOut by divisor in place and returns the remainder in remainderOut.          */
 /* --------------------------------------------------------------------------------------------- */
-#define _GFPolyMul(p, q, d) { \
-    uint8_t m; \
-    uint16_t n; \
-    size_t rem; \
-    uint8_t qj; \
-    (d)->len = (p)->len + (q)->len - 1; \
-    SSF_ASSERT((d)->len <= sizeof((d)->array)); \
-    memset((d)->array, 0, (d)->len); \
-    for (n = 0; n < (q)->len; n++) { \
-        qj = (q)->array[n]; \
-        rem = (p)->len; \
-        m = 0; \
-        while (rem >= 4) { \
-            (d)->array[m + n] ^= GF_MUL((p)->array[m], qj); m++; \
-            (d)->array[m + n] ^= GF_MUL((p)->array[m], qj); m++; \
-            (d)->array[m + n] ^= GF_MUL((p)->array[m], qj); m++; \
-            (d)->array[m + n] ^= GF_MUL((p)->array[m], qj); m++; \
-            rem -= 4; } \
-        for (; m < (p)->len; m++) { \
-            (d)->array[m + n] ^= GF_MUL((p)->array[m], qj); } } \
-}
+static void _GFPolyDiv(GFPoly_t *dividendInOut, const GFPoly_t *divisor, GFPoly_t *remainderOut)
+{
+    uint8_t coef;
+    uint16_t m;
+    uint16_t n;
 
-/* --------------------------------------------------------------------------------------------- */
-/* Divide two polynomials.                                                                       */
-/* --------------------------------------------------------------------------------------------- */
-#define _GFPolyDiv(dividend, divisor, quotient, remainder) { \
-    uint8_t coef; \
-    GFPoly_t tmpOut; \
-    uint16_t m; \
-    uint16_t n; \
-    _GFPolyCopy((dividend), &tmpOut); \
-    for (m = 0; m <= ((dividend)->len - (divisor)->len); m++) { \
-        coef = tmpOut.array[m]; \
-        if (coef != 0) { \
-            for (n = 1; n < (divisor)->len; n++) { \
-                if ((divisor)->array[n] != 0) { \
-                    tmpOut.array[m + n] ^= GF_MUL((divisor)->array[n], coef); } } } } \
-    (quotient)->len = tmpOut.len - ((divisor)->len - 1); \
-    memcpy((remainder)->array, &tmpOut.array[(quotient)->len], (divisor)->len - 1); \
-    (remainder)->len = ((divisor)->len - 1); \
+    SSF_REQUIRE(dividendInOut != NULL);
+    SSF_REQUIRE(divisor != NULL);
+    SSF_REQUIRE(remainderOut != NULL);
+    SSF_REQUIRE(remainderOut != dividendInOut);
+    SSF_REQUIRE(divisor->len >= 1u);
+    SSF_REQUIRE(dividendInOut->len >= divisor->len);
+    SSF_REQUIRE(dividendInOut->len <= sizeof(dividendInOut->array));
+
+    for (m = 0; m <= (dividendInOut->len - divisor->len); m++)
+    {
+        coef = dividendInOut->array[m];
+        /* Leading coefficient non-zero? */
+        if (coef != 0)
+        {
+            /* Yes, subtract coef times the divisor */
+            for (n = 1; n < divisor->len; n++)
+            {
+                if (divisor->array[n] != 0)
+                { dividendInOut->array[m + n] ^= GF_MUL(divisor->array[n], coef); }
+            }
+        }
+    }
+    remainderOut->len = divisor->len - 1;
+    memcpy(remainderOut->array, &dividendInOut->array[dividendInOut->len - remainderOut->len],
+           remainderOut->len);
 }
+#endif /* SSF_RS_ENABLE_ENCODING || SSF_RS_ENABLE_DECODING */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Reed-Solomon Galois Field GF(2^8) Encoding Operations                                         */
@@ -309,35 +362,43 @@ static uint8_t _GFPolyEval(const GFPoly_t *p, uint8_t x)
 /* --------------------------------------------------------------------------------------------- */
 /* Build Reed-Solomon generator polynomial                                                       */
 /* --------------------------------------------------------------------------------------------- */
-#define _RSGeneratorPoly(nsym, g) { \
-    uint16_t k; \
-    GFPoly_t c; \
-    GFPoly_t q; \
-    c.len = 0; \
-    (g)->len = 1; \
-    (g)->array[0] = 1; \
-    q.len = 2; \
-    q.array[0] = 1; \
-    for (k = 0; k < nsym; k++) { \
-        q.array[1] = GF_POW(2, k); \
-        if ((k & 0x01) == 0) { _GFPolyMul(g, &q, &c); } \
-        else { _GFPolyMul(&c, &q, g); } } \
-    if ((k & 0x01) != 0) _GFPolyCopy(&c, g); \
+static void _RSGeneratorPoly(uint8_t nsym, GFPoly_t *gOut)
+{
+    uint16_t k;
+    size_t j;
+    uint8_t a;
+
+    SSF_REQUIRE(gOut != NULL);
+    SSF_REQUIRE(nsym < sizeof(gOut->array));
+
+    gOut->array[0] = 1;
+    gOut->len = 1;
+    for (k = 0; k < nsym; k++)
+    {
+        /* Multiply by (x - 2^k) in place */
+        a = GF_POW(2, k);
+        gOut->array[gOut->len] = 0;
+        for (j = gOut->len; j > 0; j--) { gOut->array[j] ^= GF_MUL(gOut->array[j - 1], a); }
+        gOut->len++;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes a message by returning the "checksum" to attach to the message                        */
 /* --------------------------------------------------------------------------------------------- */
-void _RSEncodeMsg(GFPoly_t *msgInOut, uint8_t nsym, GFPoly_t *msgOut)
+static void _RSEncodeMsg(GFPoly_t *msgInOut, uint8_t nsym, GFPoly_t *msgOut)
 {
     GFPoly_t gen;
-    GFPoly_t quot;
+
+    SSF_REQUIRE(msgInOut != NULL);
+    SSF_REQUIRE(msgOut != NULL);
+    SSF_REQUIRE((msgInOut->len + nsym) <= sizeof(msgInOut->array));
 
     _RSGeneratorPoly(nsym, &gen);
 
     memset(&msgInOut->array[msgInOut->len], 0, gen.len - 1);
     msgInOut->len += gen.len - 1;
-    _GFPolyDiv(msgInOut, &gen, &quot, msgOut);
+    _GFPolyDiv(msgInOut, &gen, msgOut);
 }
 #endif /* SSF_RS_ENABLE_ENCODING */
 
@@ -354,19 +415,6 @@ void _RSEncodeMsg(GFPoly_t *msgInOut, uint8_t nsym, GFPoly_t *msgOut)
     (synd)->len = ((size_t) nsym) + 1; \
     for (k = 0; k < nsym; k++) { \
         (synd)->array[k + 1] = _GFPolyEval((msg), GF_POW(2, k)); } \
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if message syndromes match, else false.                                          */
-/* --------------------------------------------------------------------------------------------- */
-static bool _RSCheck(const GFPoly_t *msg, uint8_t nsym)
-{
-    GFPoly_t synd;
-    uint16_t i;
-
-    _RSCalcSyndromes(msg, nsym, &synd);
-    for (i = 1; i <= nsym; i++) { if (synd.array[i] != 0) return false; }
-    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -389,13 +437,12 @@ static void _RSFindErrorEvaluator(GFPoly_t *synd, GFPoly_t *errLoc, uint8_t nsym
 {
     GFPoly_t tmp;
     GFPoly_t tmp2;
-    GFPoly_t quotient;
 
     _GFPolyMul(synd, errLoc, &tmp);
     tmp2.len = ((size_t) nsym) + 2;
     tmp2.array[0] = 1;
     memset(&tmp2.array[1], 0, tmp2.len - 1);
-    _GFPolyDiv(&tmp, &tmp2, &quotient, remainderOut);
+    _GFPolyDiv(&tmp, &tmp2, remainderOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -499,121 +546,85 @@ static bool _RSFindErrors(const GFPoly_t *errLoc, uint8_t nmess, GFPoly_t *errPo
 /* --------------------------------------------------------------------------------------------- */
 static void _RSFindErrataLocator(const GFPoly_t *ePos, GFPoly_t *eLocOut)
 {
-    GFPoly_t tmp;
-    GFPoly_t tmp2;
-    GFPoly_t tmp3;
-    GFPoly_t one;
     uint16_t i;
+    size_t j;
+    uint8_t x;
+
+    SSF_REQUIRE(ePos != NULL);
+    SSF_REQUIRE(eLocOut != NULL);
+    SSF_REQUIRE(ePos->len < sizeof(eLocOut->array));
 
     eLocOut->array[0] = 1;
     eLocOut->len = 1;
 
-    tmp2.len = 0;
-    one.array[0] = 1;
-    one.len = 1;
-    tmp3.array[1] = 0;
-    tmp3.len = 2;
-
     for (i = 0; i < ePos->len; i++)
     {
-        tmp3.array[0] = GF_POW(2, ePos->array[i]);
-        _GFPolyAdd(&one, &tmp3, &tmp);
-        if ((i & 0x01) == 0) { _GFPolyMul(eLocOut, &tmp, &tmp2); }
-        else { _GFPolyMul(&tmp2, &tmp, eLocOut); }
+        /* Multiply by (2^pos x + 1) in place */
+        x = GF_POW(2, ePos->array[i]);
+        eLocOut->array[eLocOut->len] = 0;
+        for (j = eLocOut->len; j > 0; j--)
+        {
+            eLocOut->array[j] = GF_MUL(eLocOut->array[j], x) ^ eLocOut->array[j - 1];
+        }
+        eLocOut->array[0] = GF_MUL(eLocOut->array[0], x);
+        eLocOut->len++;
     }
-    if ((i & 0x01) != 0) _GFPolyCopy(&tmp2, eLocOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true is errata corrected else false.                                                  */
+/* Returns true if the errata in msgInOut at errPos were corrected in place, else false.         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _RSCorrectErrata(GFPoly_t *msgIn, GFPoly_t *synd, GFPoly_t *errPos, GFPoly_t *msgOut)
+static bool _RSCorrectErrata(GFPoly_t *msgInOut, const GFPoly_t *synd, const GFPoly_t *errPos)
 {
     GFPoly_t coefPos;
     GFPoly_t errLoc;
     GFPoly_t syndRev;
-    GFPoly_t errEval;
     GFPoly_t errEvalRev;
     GFPoly_t x;
-    GFPoly_t e;
-    GFPoly_t errLocPrimeTmp;
     uint16_t i;
     uint16_t j;
-    size_t xLen;
     uint8_t xiInv;
     uint8_t errLocPrime;
     uint8_t y;
-    uint8_t magnitude;
+
+    SSF_REQUIRE(msgInOut != NULL);
+    SSF_REQUIRE(synd != NULL);
+    SSF_REQUIRE(errPos != NULL);
+    SSF_REQUIRE(errPos->len <= msgInOut->len);
 
     for (i = 0; i < errPos->len; i++)
     {
-        coefPos.array[i] = (uint8_t) (msgIn->len - 1 - errPos->array[i]);
+        coefPos.array[i] = (uint8_t) (msgInOut->len - 1 - errPos->array[i]);
     }
     coefPos.len = errPos->len;
 
     _RSFindErrataLocator(&coefPos, &errLoc);
     _GFPolyCopyRev(synd, &syndRev);
     _RSFindErrorEvaluator(&syndRev, &errLoc, (uint8_t) (errLoc.len - 1), &errEvalRev);
-    _GFPolyCopyRev(&errEvalRev, &errEval);
 
-    x.len = 0;
     for (i = 0; i < coefPos.len; i++)
     {
         x.array[i] = GF_POW(2, coefPos.array[i]);
-        x.len++;
     }
+    x.len = coefPos.len;
 
-    memset(e.array, 0, msgIn->len);
-    e.len = msgIn->len;
-    xLen = x.len;
     for (i = 0; i < x.len; i++)
     {
         xiInv = GF_INV(x.array[i]);
 
-        errLocPrimeTmp.len = 0;
-
-        for (j = 0; j < xLen; j++)
-        {
-            if (j != i)
-            {
-                errLocPrimeTmp.array[errLocPrimeTmp.len] =
-                    GF_SUB(1, GF_MUL(xiInv, x.array[j]));
-                errLocPrimeTmp.len++;
-            }
-        }
+        /* Formal derivative of the errata locator at xiInv */
         errLocPrime = 1;
-
-        for (j = 0; j < errLocPrimeTmp.len; j++)
+        for (j = 0; j < x.len; j++)
         {
-            errLocPrime = GF_MUL(errLocPrime, errLocPrimeTmp.array[j]);
+            if (j != i) { errLocPrime = GF_MUL(errLocPrime, GF_SUB(1, GF_MUL(xiInv, x.array[j]))); }
         }
+        if (errLocPrime == 0) return false;
 
-        _GFPolyCopyRev(&errEval, &errEvalRev);
         y = _GFPolyEval(&errEvalRev, xiInv);
-        y = GF_MUL(GF_POW(x.array[i], 1), y);
-
-        if (errLocPrime == 0)
-            return false;
-
-        magnitude = GF_DIV(y, errLocPrime);
-        e.array[errPos->array[i]] = magnitude;
+        y = GF_MUL(x.array[i], y);
+        msgInOut->array[errPos->array[i]] ^= GF_DIV(y, errLocPrime);
     }
-
-    _GFPolyAdd(msgIn, &e, msgOut);
     return true;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Computes Forney syndromes.                                                                    */
-/* --------------------------------------------------------------------------------------------- */
-static void _RSForneySyndromes(const GFPoly_t *synd, GFPoly_t *fsyndOut)
-{
-    SSF_REQUIRE(synd != NULL);
-    SSF_REQUIRE(fsyndOut != NULL);
-    SSF_REQUIRE(synd->len > 0);
-
-    memcpy(&fsyndOut->array, &synd->array[1], synd->len - 1);
-    fsyndOut->len = synd->len - 1;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -624,8 +635,6 @@ static bool _RSCorrectMsg(GFPoly_t *msgIn, uint8_t nsym, GFPoly_t *msgOut)
     GFPoly_t errLoc;
     GFPoly_t errLocRev;
     GFPoly_t synd;
-    GFPoly_t fsynd;
-    GFPoly_t tmp;
     GFPoly_t errPos;
 
     /* Is message too long? */
@@ -639,18 +648,17 @@ static bool _RSCorrectMsg(GFPoly_t *msgIn, uint8_t nsym, GFPoly_t *msgOut)
         return true;
     }
 
-    _RSForneySyndromes(&synd, &fsynd);
-    _RSFindErrorLocator(&fsynd, nsym, &errLoc);
+    _RSFindErrorLocator(&synd, nsym, &errLoc);
     _GFPolyCopyRev(&errLoc, &errLocRev);
     _RSFindErrors(&errLocRev, (uint8_t) msgOut->len, &errPos);
 
     /* Unable to locate error? */
     if (errPos.len == 0) return false;
 
-    _GFPolyCopy(msgOut, &tmp);
-    _RSCorrectErrata(&tmp, &synd, &errPos, msgOut);
+    /* No, able to correct errata? */
+    if (_RSCorrectErrata(msgOut, &synd, &errPos) == false) return false;
 
-    return _RSCheck(msgOut, nsym);
+    return _RSCheckSynd(msgOut, nsym, &synd);
 }
 #endif /* SSF_RS_ENABLE_DECODING */
 

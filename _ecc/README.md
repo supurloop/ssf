@@ -55,10 +55,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 1.8–7.2 KB | — | 800 B–2.3 KB | — |
+| 1.0–4.3 KB | — | 488 B–1.8 KB | — |
 
 - **Flash and Peak Stack:** the low end is encode-only with `SSF_RS_ENABLE_GF_MUL_OPT` `0`.
-- **Peak Stack:** the decoder grows by 4 B per byte of `SSF_RS_MAX_CHUNK_SIZE` or `SSF_RS_MAX_SYMBOLS`.
+- **Peak Stack:** per byte of `SSF_RS_MAX_CHUNK_SIZE` or `SSF_RS_MAX_SYMBOLS`, the decoder grows by
+  about 12 B and the encoder by 3 B.
 
 <a id="api-summary"></a>
 

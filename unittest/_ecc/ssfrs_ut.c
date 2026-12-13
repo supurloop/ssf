@@ -234,5 +234,70 @@ void SSFRSUnitTest(void)
         SSF_ASSERT(len == 5);
         SSF_ASSERT(memcmp(combined, mCopy, 5) == 0);
     }
+
+    /* Known answers: generator roots 2^0..2^(n-1) over GF(2^8) with polynomial 0x11D */
+    {
+        static const uint8_t kat[] = "SSF Reed-Solomon";
+        static const uint8_t ecc2[] = { 0x82, 0xAC };
+        static const uint8_t ecc4[] = { 0x82, 0x88, 0x6C, 0x48 };
+        static const uint8_t ecc6[] = { 0x65, 0x89, 0x99, 0x58, 0xFC, 0xFF };
+        static const uint8_t ecc8[] = { 0x58, 0x3A, 0x72, 0xC1, 0x27, 0x10, 0x9F, 0x57 };
+        static const uint8_t ecc4Chunk5[] =
+        {
+            0x2B, 0xF5, 0x16, 0xFC, 0x8E, 0x11, 0x20, 0xA5,
+            0xD0, 0x49, 0xD9, 0x2E, 0x40, 0x96, 0x3A, 0x82
+        };
+        const uint8_t *expected[] = { ecc2, ecc4, ecc6, ecc8 };
+        uint8_t ecc[SSF_RS_MAX_SYMBOLS * 4];
+        uint16_t eccLen;
+
+        for (eccSize = 2; eccSize <= SSF_RS_MAX_SYMBOLS; eccSize += 2)
+        {
+            SSFRSEncode(kat, 16, ecc, (uint16_t)sizeof(ecc), &eccLen, eccSize,
+                        SSF_RS_MAX_CHUNK_SIZE);
+            SSF_ASSERT(eccLen == eccSize);
+            SSF_ASSERT(memcmp(ecc, expected[(eccSize >> 1) - 1], eccSize) == 0);
+        }
+        SSFRSEncode(kat, 16, ecc, (uint16_t)sizeof(ecc), &eccLen, 4, 5);
+        SSF_ASSERT(eccLen == sizeof(ecc4Chunk5));
+        SSF_ASSERT(memcmp(ecc, ecc4Chunk5, sizeof(ecc4Chunk5)) == 0);
+    }
+
+    /* Decode corrects 1..eccSize/2 errors at random distinct positions, ECC bytes included */
+    {
+        uint8_t m[40];
+        uint8_t mCopy[40];
+        uint8_t ecc[SSF_RS_MAX_SYMBOLS];
+        uint16_t eccLen;
+        uint8_t combined[40 + SSF_RS_MAX_SYMBOLS];
+        uint8_t used[40 + SSF_RS_MAX_SYMBOLS];
+        uint16_t trial;
+        uint8_t nErr;
+        uint8_t pos;
+
+        srand(0);
+        for (trial = 0; trial < 2000; trial++)
+        {
+            eccSize = (uint8_t)(((rand() % (SSF_RS_MAX_SYMBOLS >> 1)) + 1) << 1);
+            msgLen = (uint16_t)((rand() % 40) + 1);
+            for (i = 0; i < msgLen; i++) { m[i] = mCopy[i] = (uint8_t)rand(); }
+            SSFRSEncode(m, msgLen, ecc, (uint16_t)sizeof(ecc), &eccLen, eccSize,
+                        SSF_RS_MAX_CHUNK_SIZE);
+            memcpy(combined, m, msgLen);
+            memcpy(&combined[msgLen], ecc, eccLen);
+            memset(used, 0, sizeof(used));
+            nErr = (uint8_t)((rand() % (eccSize >> 1)) + 1);
+            for (j = 0; j < nErr; j++)
+            {
+                do { pos = (uint8_t)(rand() % (msgLen + eccLen)); } while (used[pos] != 0);
+                used[pos] = 1;
+                combined[pos] ^= (uint8_t)((rand() % 255) + 1);
+            }
+            SSF_ASSERT(SSFRSDecode(combined, (uint16_t)(msgLen + eccLen), &len, eccSize,
+                                   SSF_RS_MAX_CHUNK_SIZE));
+            SSF_ASSERT(len == msgLen);
+            SSF_ASSERT(memcmp(combined, mCopy, msgLen) == 0);
+        }
+    }
 }
 #endif /* SSF_CONFIG_RS_UNIT_TEST */

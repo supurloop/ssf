@@ -3449,6 +3449,14 @@ static bool _SSFTLSCOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostS
     }
     if (hostLen >= SSF_TLSC_MAX_HOST_SIZE) return false;
     if (port == 0) return false;
+    /* Does it end in a dot that is not one absolute name's root: ".", or "..", (audit T20)? */
+    if ((hostLen != 0u) && (hostStr[hostLen - 1u] == '.') &&
+        ((hostLen == 1u) || (hostStr[hostLen - 2u] == '.')))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_HS_ERROR(&s->rec.trace, "Host '%s' refused: empty label", hostStr);
+        return false;
+    }
     /* Is it an IPv6 literal, which could never be verified on IPv4-only SSF? */
     if (memchr(hostStr, ':', hostLen) != NULL)
     {
@@ -3483,12 +3491,17 @@ static bool _SSFTLSCOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostS
     }
 
     _SSFTLSCReset(s);
-    /* SNI and certificate name; the caller's copy may go */
-    memcpy(s->host, hostStr, hostLen + 1u);
+    /* The connection is to the host as given: an absolute name's root dot keeps the resolver */
+    /* from adding a search domain                                                             */
+    if (s->rec.inner->open(s->rec.inner, hostStr, hostLen + 1u, port) == false) return false;
+    /* SNI and certificate name are without that dot (RFC 6066 3, RFC 6125 6.2.1, audit T20); */
+    /* "1.2.3.4." is the literal 1.2.3.4 there. The caller's copy may go                     */
+    if ((hostLen != 0u) && (hostStr[hostLen - 1u] == '.')) hostLen--;
+    memcpy(s->host, hostStr, hostLen);
+    s->host[hostLen] = '\0';
     s->hsHostname = s->host;
     s->hsPort = port;
 
-    if (s->rec.inner->open(s->rec.inner, s->host, sizeof(s->host), port) == false) return false;
     s->rec.innerOpen = true;
     s->helperStep = 0;
     s->hsState = SSF_TLSC_HS_SEND_CH;

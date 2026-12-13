@@ -282,6 +282,10 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   AES-128-GCM (mandatory to implement; SHA-256 is cheaper than SHA-384 on 32-bit cores),
   AES-256-GCM and AES-128-CCM.
 - IPv4 only (ssfnet.h): `open()` refuses an IPv6 literal host whatever the inner transport.
+- A host ending in one dot, an absolute DNS name such as `example.com.`, is passed to the inner
+  transport as given (the resolver adds no search domain), but sent as SNI and matched against
+  the certificate without the dot (RFC 6066 3); `1.2.3.4.` is the IP literal 1.2.3.4. `open()`
+  refuses `.` and a host ending in two dots.
 - Chain limit: `SSF_X509_CONFIG_MAX_CHAIN_DEPTH`, the verifier's own. Certificates a server sends
   past it are dropped; if verification then fails, the trace says the chain was cut.
 - The handshake has no timer of its own; the caller bounds it (ssfmqttc's connectTimeout).

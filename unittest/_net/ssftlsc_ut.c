@@ -68,6 +68,7 @@
 #include "ssftlsc.h"
 #include "ssfpkey.h"
 #include "ssfecdsa.h"
+#include "ssfstr.h"
 #include "ssfed25519.h"
 #include "ssfx25519.h"
 #include "ssfrsa.h"
@@ -1902,6 +1903,7 @@ static void _SSFTLSCUTPostHandshake(void)
 static uint8_t _utFakeIn[16640u + 12000u + SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG];
 static size_t _utFakeInLen;
 static size_t _utFakeInPos;
+static char _utFakeOpenHost[SSF_TLSC_MAX_HOST_SIZE + 1u];
 static uint8_t _utFakeOut[20000];             /* Room for an ML-DSA client flight */
 static size_t _utFakeOutLen;
 
@@ -1918,7 +1920,8 @@ static bool _UTFakeOpen(SSFNetTransport_t *t, SSFCStrIn_t hStr, size_t hStrSize,
     SSF_REQUIRE(t != NULL);
     SSF_REQUIRE(hStr != NULL);
 
-    (void)hStrSize;
+    /* The host the connection is made to, as given */
+    SSF_ASSERT(SSFStrCpy(_utFakeOpenHost, sizeof(_utFakeOpenHost), NULL, hStr, hStrSize));
     (void)p;
     return (_utFakeOpenFail == false);
 }
@@ -3171,6 +3174,55 @@ static void _SSFTLSCUTAlpn(void)
         }
 #endif
         s->transport.close(&s->transport);
+        SSFTLSCDeInit(s);
+    }
+
+    /* ---- A host's trailing dot: the connection gets it, SNI and names do not (audit T20) ---- */
+    {
+        static const struct { const char *host; const char *tlsHost; bool isSni; } dots[] = {
+            { "example.com.", "example.com", true },
+            { "1.2.3.4.", "1.2.3.4", false },
+            { "example.com", "example.com", true } };
+        SSFTLSCUTClientHello_t ch1;
+        SSFNetIOResult_t r;
+        uint8_t i;
+        uint8_t k;
+        int e;
+
+        for (i = 0; i < (uint8_t)(sizeof(dots) / sizeof(dots[0])); i++)
+        {
+            SSFTLSCInit(s, &_utFake, NULL);
+            SSFTLSCSetUnauthenticated(s, true);
+            _utFakeInLen = 0;
+            _utFakeInPos = 0;
+            _utFakeOutLen = 0;
+            r = SSF_NET_IO_WANT_READ;
+            SSF_ASSERT(s->transport.open(&s->transport, dots[i].host,
+                                         strlen(dots[i].host) + 1u, 443u));
+            SSF_ASSERT(strcmp(_utFakeOpenHost, dots[i].host) == 0);
+            SSF_ASSERT(strcmp(s->host, dots[i].tlsHost) == 0);
+            for (k = 0; (k < 20u) && (_utFakeOutLen == 0u) && (r != SSF_NET_IO_ERROR); k++)
+            { r = s->transport.pollOpen(&s->transport); }
+            SSF_ASSERT(_utFakeOutLen > 0u);
+            _SSFTLSCUTParseClientHello(_utFakeOut, 5u + s->hsScratchLen, &ch1);
+            e = _SSFTLSCUTFindExt(&ch1, SSF_TLS_EXT_SERVER_NAME);
+            SSF_ASSERT((e >= 0) == dots[i].isSni);
+            /* server_name: list length, type host_name, name length, the name without a dot */
+            if (dots[i].isSni)
+            {
+                SSF_ASSERT(ch1.extLen[e] == (5u + strlen(dots[i].tlsHost)));
+                SSF_ASSERT(memcmp(&ch1.extData[e][5], dots[i].tlsHost,
+                                  strlen(dots[i].tlsHost)) == 0);
+            }
+            s->transport.close(&s->transport);
+            SSFTLSCDeInit(s);
+        }
+        /* Only one root dot: "." and a trailing empty label are refused */
+        SSFTLSCInit(s, &_utFake, NULL);
+        SSFTLSCSetUnauthenticated(s, true);
+        SSF_ASSERT(!s->transport.open(&s->transport, ".", sizeof("."), 443u));
+        SSF_ASSERT(!s->transport.open(&s->transport, "example.com..", sizeof("example.com.."),
+                                      443u));
         SSFTLSCDeInit(s);
     }
 

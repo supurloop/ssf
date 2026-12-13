@@ -258,10 +258,17 @@ T19 DONE  ClientHello2 has no room budgeted for an HRR cookie  [E04]
     tlsccookie (classical, ALPN 219, 256) passes; features.sh now maps SSF_TLS_CONFIG_*.
     Mutant: allowance out of CH_SIZE with the check off (caught, ssftlsc_ut.c:3167).
 
-T20 OPEN  Client sends a host's trailing dot in server_name  [E05]
+T20 DONE  Client sends a host's trailing dot in server_name  [E05]
     open("example.com.") sends SNI "example.com." (RFC 6066 3: no trailing dot); "1.2.3.4." is
     not seen as an IP literal and goes out as SNI. Fix: strip one trailing dot for SNI, the
     literal test and the name match, or refuse it in open().
+    DONE (decision: strip for TLS only). open() passes the host as given to the inner
+    transport, then keeps it without one trailing dot for SNI, the IP-literal test and the
+    certificate name match; "." and a trailing ".." are refused. Tests (ALPN block): the fake
+    inner open records its host; "example.com." / "1.2.3.4." / "example.com" check the inner
+    host, s->host and the server_name sent (none for the literal); "." and ".." refused.
+    Mutants: no strip, no ".." refusal, no "." refusal, inner given the stripped host (all
+    caught). _net/README.md documents it.
 
 T21 OPEN  close() mid-Certificate interleaves alerts with a split handshake message  [E06]
     ssftlsrec.c:1141-1146 via ssftlsc.c:3578: a client Certificate larger than one record, close()

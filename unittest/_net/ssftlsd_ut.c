@@ -71,6 +71,7 @@ typedef struct
     uint8_t tx[8192];
     size_t txLen;
     size_t txCap;                    /* Most bytes one send() takes, 0 = no limit */
+    bool isTxReset;                  /* send() returns CLOSED, as after a TCP reset */
 } UTFakeSock_t;
 
 static UTFakeSock_t *_UTSockOf(SSFNetTransport_t *t);
@@ -100,6 +101,7 @@ static SSFNetIOResult_t _UTSockSend(SSFNetTransport_t *t, const uint8_t *buf, si
 
     SSF_ASSERT(s->isOpen);
     *sentOut = 0;
+    if (s->isTxReset) return SSF_NET_IO_CLOSED;
     if (n == 0) return SSF_NET_IO_WANT_WRITE;
     if (n > bufLen) n = bufLen;
     if ((s->txCap != 0u) && (n > s->txCap)) n = s->txCap;
@@ -3334,6 +3336,7 @@ static void _SSFTLSDUnitTestAfterHandshake(void)
     size_t n = 0;
     size_t off;
     uint32_t i;
+    uint32_t k;
     SSFNetIOResult_t last;
 
     SSF_ASSERT(SSFRTCInit());
@@ -3454,6 +3457,100 @@ static void _SSFTLSDUnitTestAfterHandshake(void)
         SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
         _UTLoopEnd();
     }
+
+    /* The client's close_notify while a server record is part-sent (audit U04): the record, */
+    /* then the answering close_notify, go out first (WANT_WRITE, no new data taken), then   */
+    /* CLOSED; the client gets every byte send() took and an orderly end. Finished by recv(), */
+    /* then by shutdown()                                                                     */
+    for (k = 0; k < 2u; k++)
+    {
+        _UTLoopStart(&_utLoopTrust, NULL, 0);
+        SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+        _utSock[0].txCap = 7u;
+        off = _utSock[0].txLen;
+        SSF_ASSERT(srv->send(srv, ping, sizeof(ping), &n) == SSF_NET_IO_SUCCESS);
+        SSF_ASSERT(n == sizeof(ping));
+        SSF_ASSERT(_utSock[0].txLen == (off + 7u));
+        SSF_ASSERT(cli->shutdown(cli) == SSF_NET_IO_SUCCESS);
+        (void)_UTLoopMove(&_utCliSock, &_utSock[0]);
+        SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_WANT_WRITE);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+        SSF_ASSERT(srv->send(srv, ping, sizeof(ping), &n) == SSF_NET_IO_WANT_WRITE);
+        SSF_ASSERT(n == 0u);
+        SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_WANT_WRITE);
+        for (i = 0; i < 20u; i++)
+        {
+            last = (k == 0u) ? srv->recv(srv, got, sizeof(got), &n) : srv->shutdown(srv);
+            if (last != SSF_NET_IO_WANT_WRITE) break;
+        }
+        SSF_ASSERT(last == SSF_NET_IO_CLOSED);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CLOSED);
+        SSF_ASSERT(_utConn[0].rec.clientAppTrafficSecret[0] == 0u);
+        _utSock[0].txCap = 0;
+        SSF_ASSERT(_UTLoopRecvAll(cli, got, sizeof(got), &last) == sizeof(ping));
+        SSF_ASSERT(memcmp(got, ping, sizeof(ping)) == 0);
+        SSF_ASSERT(last == SSF_NET_IO_CLOSED);
+        _UTLoopEnd();
+    }
+
+    /* ...and the record's tail lost to a reset while it is pushed: ERROR, not CLOSED */
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _utSock[0].txCap = 7u;
+    SSF_ASSERT(srv->send(srv, ping, sizeof(ping), &n) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(cli->shutdown(cli) == SSF_NET_IO_SUCCESS);
+    (void)_UTLoopMove(&_utCliSock, &_utSock[0]);
+    SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_WANT_WRITE);
+    _utSock[0].isTxReset = true;
+    SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_ERROR);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+    _utSock[0].isTxReset = false;
+    _utSock[0].txCap = 0;
+    _UTLoopEnd();
+
+    /* The same for the client: the server's close_notify while a client record is part-sent */
+    for (k = 0; k < 2u; k++)
+    {
+        _UTLoopStart(&_utLoopTrust, NULL, 0);
+        SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+        _utCliSock.txCap = 7u;
+        SSF_ASSERT(cli->send(cli, ping, sizeof(ping), &n) == SSF_NET_IO_SUCCESS);
+        SSF_ASSERT(n == sizeof(ping));
+        SSF_ASSERT(srv->shutdown(srv) == SSF_NET_IO_SUCCESS);
+        (void)_UTLoopMove(&_utSock[0], &_utCliSock);
+        SSF_ASSERT(cli->recv(cli, got, sizeof(got), &n) == SSF_NET_IO_WANT_WRITE);
+        SSF_ASSERT(cli->send(cli, ping, sizeof(ping), &n) == SSF_NET_IO_WANT_WRITE);
+        SSF_ASSERT(n == 0u);
+        SSF_ASSERT(cli->recv(cli, got, sizeof(got), &n) == SSF_NET_IO_WANT_WRITE);
+        for (i = 0; i < 20u; i++)
+        {
+            last = (k == 0u) ? cli->recv(cli, got, sizeof(got), &n) : cli->shutdown(cli);
+            if (last != SSF_NET_IO_WANT_WRITE) break;
+        }
+        SSF_ASSERT(last == SSF_NET_IO_CLOSED);
+        SSF_ASSERT(SSFTLSCIsPeerCloseNotify(&_utCli));
+        SSF_ASSERT(cli->recv(cli, got, sizeof(got), &n) == SSF_NET_IO_ERROR);
+        _utCliSock.txCap = 0;
+        SSF_ASSERT(_UTLoopRecvAll(srv, got, sizeof(got), &last) == sizeof(ping));
+        SSF_ASSERT(memcmp(got, ping, sizeof(ping)) == 0);
+        SSF_ASSERT(last == SSF_NET_IO_CLOSED);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CLOSED);
+        _UTLoopEnd();
+    }
+
+    /* ...and the client's tail lost to a reset: ERROR */
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _utCliSock.txCap = 7u;
+    SSF_ASSERT(cli->send(cli, ping, sizeof(ping), &n) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(srv->shutdown(srv) == SSF_NET_IO_SUCCESS);
+    (void)_UTLoopMove(&_utSock[0], &_utCliSock);
+    SSF_ASSERT(cli->recv(cli, got, sizeof(got), &n) == SSF_NET_IO_WANT_WRITE);
+    _utCliSock.isTxReset = true;
+    SSF_ASSERT(cli->recv(cli, got, sizeof(got), &n) == SSF_NET_IO_ERROR);
+    _utCliSock.isTxReset = false;
+    _utCliSock.txCap = 0;
+    _UTLoopEnd();
     _UTTeardown();
     SSFRTCDeInit();
 }

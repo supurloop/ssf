@@ -1032,7 +1032,7 @@ SSFNetIOResult_t SSFTLSRecFail(SSFTLSRec_t *r)
     if (r->innerOpen) r->inner->close(r->inner);
     r->innerOpen = false;
     r->connected = false;
-    return r->peerClosed ? SSF_NET_IO_CLOSED : SSF_NET_IO_ERROR;
+    return (r->peerClosed && (!r->isSendLost)) ? SSF_NET_IO_CLOSED : SSF_NET_IO_ERROR;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1201,6 +1201,33 @@ SSFTLSIOResult_t SSFTLSRecShutdown(SSFTLSRec_t *r)
     r->ioFailed = true;
     if (nr == SSF_NET_IO_CLOSED) r->peerClosed = true;
     return SSF_TLS_IO_ERROR;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Answers the peer's close_notify: the pending record, then close_notify; ERROR loses bytes.    */
+/* --------------------------------------------------------------------------------------------- */
+SSFTLSIOResult_t SSFTLSRecCloseAnswer(SSFTLSRec_t *r)
+{
+    SSFTLSIOResult_t ior;
+
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(r->connected);
+    SSF_REQUIRE(r->peerCloseNotify);
+
+    /* Every byte send() took goes out before the answer (RFC 8446 6.1) */
+    ior = SSFTLSRecSendPending(r);
+    /* Is the answer still to be encrypted? */
+    if ((ior == SSF_TLS_IO_SUCCESS) && (r->closeNotifySent == false))
+    {
+        /* Yes, a warning-level close_notify; any unsent tail stays pending */
+        static const uint8_t alert[2] = { 1u, SSF_TLS_ALERT_CLOSE_NOTIFY };
+
+        SSF_TLS_TRACE_ALERT(&r->trace, "Sending alert level=%u desc=%u", alert[0], alert[1]);
+        ior = SSFTLSRecSendEncOnce(r, SSF_TLS_CT_ALERT, alert, sizeof(alert));
+        if (ior != SSF_TLS_IO_ERROR) r->closeNotifySent = true;
+    }
+    if (ior == SSF_TLS_IO_ERROR) r->isSendLost = true;
+    return ior;
 }
 
 /* --------------------------------------------------------------------------------------------- */

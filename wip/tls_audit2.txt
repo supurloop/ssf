@@ -98,7 +98,7 @@ U03 DONE  SSFTLSCSetClientCert's size_t fit check is 4 bytes short (16-bit size_
     setter's call dropped (all caught); entry bound +1 is equivalent (the body bound refuses
     2^24). avr-gcc compile clean but for U22; namecheck, doccheck, linkcheck pass.
 
-U04 OPEN  Peer close_notify drops an accepted application record's tail yet reports CLOSED  [D1]
+U04 DONE  Peer close_notify drops an accepted application record's tail yet reports CLOSED  [D1]
     ssftlsd.c:490-499 (isClean when peerCloseNotify), ssftlsrec.c AppRecv/SendAlert paths.
     Scenario: send() returns SUCCESS with the record partly written (inner WANT_WRITE); the
     client half-closes with close_notify (legal, RFC 8446 6.1); recv() -> _SSFTLSDFail ->
@@ -108,6 +108,21 @@ U04 OPEN  Peer close_notify drops an accepted application record's tail yet repo
     there is no half-close, hence low. The client side should be checked for the same shape.
     Fix: report ERROR when a record is still pending; or keep the write side open (read-closed
     state) so send()/shutdown() can still flush.
+    Client too: ssftlsc's recv() ended the same way (SSFTLSRecFail returned CLOSED on peerClosed).
+    DONE (decision: flush, then CLOSED, both roles). New SSFTLSRecCloseAnswer: pushes the
+    pending record, then encrypts close_notify once and pushes it; ERROR sets the new
+    rec.isSendLost. From the peer's close_notify on, recv(), send() and shutdown() of both roles
+    go to it: WANT_WRITE while bytes remain (send() takes no new bytes), then Fail -> CLOSED;
+    ERROR if the inner transport failed. SSFTLSRecFail returns CLOSED only without isSendLost,
+    and the server's clean-end test requires it false. Docs: ssftlsrec.md (new entry, Fail
+    returns), ssftlsd.md Closing, _net/README.md client Design. Tests (ssftlsd_ut
+    AfterHandshake, loopback, txCap 7 leaves the record part-written; new fake knob isTxReset):
+    each role, finished by recv() and by shutdown(): WANT_WRITE, send() takes nothing, CLOSED,
+    keys wiped, the peer gets every byte and an orderly end; a reset mid-push gives ERROR.
+    Red: the server's recv() returned CLOSED at once. Mutants (13): the pending push skipped,
+    isSendLost never set, closeNotifySent not set, Fail or the server's clean test ignoring
+    isSendLost, each of the 8 role guards (send, recv on entry, recv after the alert, shutdown,
+    both roles): all caught. httpc, httpd, mqttc, awsprov, netws tests pass.
 
 U05 OPEN  T15's clean-end test misses a client record cut off when the close is seen by send()
           or shutdown()  [E3]
@@ -119,6 +134,8 @@ U05 OPEN  T15's clean-end test misses a client record cut off when the close is 
     send. Same function as U04; decide them together.
     Fix: derive mid-record from io.hdrPos != 0 in _SSFTLSDFail, or set peerClosedMidRecord on
     the send and shutdown CLOSED paths too.
+    Note (U04): the clean-end test now also requires rec.isSendLost false; that covers bytes of
+    ours lost while answering a client close_notify, not U05's cut-off client record.
 
 U06 OPEN  A child waiting for a permit returns WANT_READ with nothing left to read  [C2, E7]
     ssftlsd.c:2700-2705. Since T03 the ClientHello is already consumed; the client then waits

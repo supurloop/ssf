@@ -92,6 +92,7 @@ typedef struct SSFTLSRec
     bool peerAlerted;                /* Peer sent a fatal alert: none is sent back (RFC 8446 6) */
     bool peerCloseNotify;            /* Peer sent close_notify: answered with close_notify */
     bool closeNotifySent;            /* shutdown() encrypted close_notify: no more data sent */
+    bool isSendLost;                 /* Bytes send() took were not delivered: no orderly end */
     bool helloSent;                  /* The peer has seen this handshake begin */
     bool hsSendMid;                  /* A handshake message is part-sent: no other record (5.1) */
     bool peerHelloSeen;              /* Server: ClientHello1 parsed; change_cipher_spec may come */
@@ -228,6 +229,7 @@ SSFTLSIOResult_t SSFTLSRecAppSend(SSFTLSRec_t *r, const uint8_t *buf, size_t buf
 SSFTLSIOResult_t SSFTLSRecAppRecv(SSFTLSRec_t *r, uint8_t *bufOut, size_t bufSize,
                                   size_t *gotOut);
 SSFTLSIOResult_t SSFTLSRecShutdown(SSFTLSRec_t *r);
+SSFTLSIOResult_t SSFTLSRecCloseAnswer(SSFTLSRec_t *r);
 void SSFTLSRecClose(SSFTLSRec_t *r, bool isHandshaking);
 void SSFTLSRecDeriveAppSecrets(SSFTLSRec_t *r, const uint8_t *handshakeSecret);
 void SSFTLSRecEnterAppRecvKeys(SSFTLSRec_t *r);

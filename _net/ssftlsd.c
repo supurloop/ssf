@@ -487,7 +487,7 @@ static SSFNetIOResult_t _SSFTLSDFail(SSFTLSDConn_t *c)
     /* Did a connected session end in order (RFC 8446 6.1): the client's close_notify, or ours */
     /* then the peer's TCP close between records? Else truncated or failed (audit T15); any    */
     /* failure other than the close leaves peerClosed false                                    */
-    isClean = (c->state == SSF_TLSD_CONN_CONNECTED) &&
+    isClean = (c->state == SSF_TLSD_CONN_CONNECTED) && (!c->rec.isSendLost) &&
               (c->rec.peerCloseNotify ||
                (c->rec.closeNotifySent && c->rec.peerClosed && (!c->rec.peerClosedMidRecord)));
     (void)SSFTLSRecFail(&c->rec);
@@ -2748,6 +2748,21 @@ static SSFNetIOResult_t _SSFTLSDPollOpen(SSFNetTransport_t *t)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Answers the client's close_notify; CLOSED once answered, ERROR if sent bytes were lost.       */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetIOResult_t _SSFTLSDCloseAnswer(SSFTLSDConn_t *c)
+{
+    SSFTLSIOResult_t r;
+
+    SSF_REQUIRE(c != NULL);
+
+    r = SSFTLSRecCloseAnswer(&c->rec);
+    if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
+    if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
+    return _SSFTLSDFail(c);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns SUCCESS with up to one record's worth of bytes accepted, else WANT_WRITE/CLOSED/ERROR */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFTLSDSend(SSFNetTransport_t *t, const uint8_t *buf, size_t bufLen,
@@ -2771,6 +2786,8 @@ static SSFNetIOResult_t _SSFTLSDSend(SSFNetTransport_t *t, const uint8_t *buf, s
         return SSF_NET_IO_WANT_WRITE;
     }
     if (nr != SSF_NET_IO_SUCCESS) return nr;
+    /* Is the client's close_notify being answered? No new byte is taken */
+    if (c->rec.peerCloseNotify) return _SSFTLSDCloseAnswer(c);
     if (c->rec.closeNotifySent) return SSF_NET_IO_ERROR;
 
     r = SSFTLSRecAppSend(&c->rec, buf, bufLen, sentOut);
@@ -2797,11 +2814,14 @@ static SSFNetIOResult_t _SSFTLSDRecv(SSFNetTransport_t *t, uint8_t *bufOut, size
     *gotOut = 0;
     nr = _SSFTLSDAdvance(c);
     if (nr != SSF_NET_IO_SUCCESS) return nr;
+    if (c->rec.peerCloseNotify) return _SSFTLSDCloseAnswer(c);
 
     r = SSFTLSRecAppRecv(&c->rec, bufOut, bufSize, gotOut);
     if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
-    if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
-    return SSF_NET_IO_SUCCESS;
+    if (r == SSF_TLS_IO_SUCCESS) return SSF_NET_IO_SUCCESS;
+    /* Did the client's close_notify end it, to be answered once our sent bytes are out? */
+    if (c->rec.peerCloseNotify) return _SSFTLSDCloseAnswer(c);
+    return _SSFTLSDFail(c);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2814,6 +2834,7 @@ static SSFNetIOResult_t _SSFTLSDShutdown(SSFNetTransport_t *t)
 
     c = _SSFTLSDSelfIdle(t);
     if (c->state != SSF_TLSD_CONN_CONNECTED) return SSF_NET_IO_ERROR;
+    if (c->rec.peerCloseNotify) return _SSFTLSDCloseAnswer(c);
 
     r = SSFTLSRecShutdown(&c->rec);
     if (r == SSF_TLS_IO_SUCCESS) return SSF_NET_IO_SUCCESS;

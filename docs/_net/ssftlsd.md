@@ -160,6 +160,10 @@ whose key does not fit `SSF_TLSD_CONFIG_MAX_SEND_RECORD` is not offered to clien
   within the client's limit.
 - **Closing:** `shutdown()` sends close_notify. Either side's close_notify ends the connection
   (the other answers with its own; there is no half-close) and the child moves to `CLOSED`.
+  A client close_notify that arrives while a record `send()` took is still part-written is
+  answered once that record is out: until then `recv()`, `send()` and `shutdown()` return
+  `WANT_WRITE` (retry when writable; `send()` takes no new bytes), then `CLOSED`, or `ERROR` if
+  the record cannot be delivered.
   A TCP close without close_notify, or any failure after the server's close_notify, is not an
   orderly end: the child moves to `ERROR` and the call returns `ERROR` (RFC 8446 6.1).
 

@@ -92,6 +92,7 @@ For the TLS roles:
 | [`SSFTLSIOResult_t SSFTLSRecAppSend(r, buf, bufLen, sentOut)`](#ssftlsrecappsend) | Send application data |
 | [`SSFTLSIOResult_t SSFTLSRecAppRecv(r, bufOut, bufSize, gotOut)`](#ssftlsrecapprecv) | Receive application data |
 | [`SSFTLSIOResult_t SSFTLSRecShutdown(r)`](#ssftlsrecshutdown) | Send close_notify and shut the inner transport down |
+| [`SSFTLSIOResult_t SSFTLSRecCloseAnswer(r)`](#ssftlsreccloseanswer) | Answer the peer's close_notify after the pending record |
 | [`void SSFTLSRecClose(r, isHandshaking)`](#ssftlsrecclose) | Close without waiting |
 | [`void SSFTLSRecDeriveAppSecrets(r, handshakeSecret)`](#ssftlsrecderiveappsecrets) | Application and exporter secrets |
 | [`void SSFTLSRecEnterAppRecvKeys(r)`](#ssftlsrecenterapprecvkeys) | Receive with the peer's application keys |
@@ -459,7 +460,8 @@ the peer's; else the recorded fatal alert (internal_error if none). Then wipes a
 |-----------|-----------|------|-------------|
 | `r` | in-out | `SSFTLSRec_t *` | Record connection |
 
-**Returns:** `CLOSED` if the peer closed, else `ERROR`.
+**Returns:** `CLOSED` if the peer closed and every byte `send()` took was delivered
+(`isSendLost` false), else `ERROR`.
 
 <a id="ssftlsrecappsend"></a>
 
@@ -521,6 +523,27 @@ Sends the pending record, then close_notify (once), then calls the inner `shutdo
 
 **Returns:** the inner `shutdown()` result mapped to `SUCCESS`, `WANT_WRITE` or `WANT_READ`, or
 `ERROR` (call [`Fail`](#ssftlsrecfail)).
+
+<a id="ssftlsreccloseanswer"></a>
+
+### [↑](#functions) [`SSFTLSIOResult_t SSFTLSRecCloseAnswer()`](#functions)
+
+```c
+SSFTLSIOResult_t SSFTLSRecCloseAnswer(SSFTLSRec_t *r);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Connected record connection whose peer sent close_notify (`peerCloseNotify`) |
+
+Answers the peer's close_notify (RFC 8446 6.1) without losing bytes `send()` took: pushes the
+pending record, then encrypts close_notify (once) and pushes it. Repeat it until it is no longer
+`WANT_WRITE`, then call [`Fail`](#ssftlsrecfail), which then sends nothing more. A role routes
+`recv()`, `send()` and `shutdown()` here from the peer's close_notify on, so no new data is taken.
+
+**Returns:** `SUCCESS` once both are with the inner transport; `WANT_WRITE` (or `WANT_READ`, as
+the inner transport says) while bytes remain; `ERROR` if the inner transport failed, which sets
+`isSendLost`, so [`Fail`](#ssftlsrecfail) returns `ERROR`.
 
 <a id="ssftlsrecclose"></a>
 

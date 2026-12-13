@@ -147,7 +147,10 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   ssfmqttc. `open()` opens the inner transport; `pollOpen()` drives the inner open and then the
   handshake; `send()`/`recv()` carry application data; `shutdown()` writes out a partly written
   record and close_notify; `close()` ends both and never waits, so bytes `send()` accepted can be
-  lost without a `shutdown()` first.
+  lost without a `shutdown()` first. A server close_notify that arrives while a record `send()`
+  took is still part-written is answered once that record is out: until then `recv()`, `send()`
+  and `shutdown()` return `WANT_WRITE` (retry when writable; `send()` takes no new bytes), then
+  `CLOSED`, or `ERROR` if the record cannot be delivered.
 - No I/O blocks and no threads are used. Public-key work runs inline in `pollOpen()`, in three
   steps: key exchange (a hybrid, X25519, P-256 or P-384), certificate chain verification,
   and the CertificateVerify signature. A call runs at most one step, then returns `WANT_WRITE`

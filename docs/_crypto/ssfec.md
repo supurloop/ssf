@@ -47,8 +47,8 @@ Options are in [`_opt/ssfec_opt.h`](../../_opt/ssfec_opt.h). At least one curve 
 |-------|---------|-------------|
 | `SSF_EC_CONFIG_ENABLE_P256` | `1` | NIST P-256. Needs `SSF_BN_CONFIG_MAX_BITS ≥ 512`. |
 | `SSF_EC_CONFIG_ENABLE_P384` | `1` | NIST P-384. Needs `SSF_BN_CONFIG_MAX_BITS ≥ 768`. |
-| `SSF_EC_CONFIG_FIXED_BASE_P256` | `= ENABLE_P256` | P-256 comb table: `k·G` about 3-4x faster for ~1.5 KB rodata. Must be `0` if the curve is off. |
-| `SSF_EC_CONFIG_FIXED_BASE_P384` | `= ENABLE_P384` | Same for P-384, ~2.3 KB rodata. |
+| `SSF_EC_CONFIG_FIXED_BASE_P256` | `= ENABLE_P256` | P-256 comb table: `k·G` about 3-4x faster for 4 KB of rodata (1 KB at `SSF_EC_FIXED_BASE_COMB_H` `4`). Must be `0` if the curve is off. |
+| `SSF_EC_CONFIG_FIXED_BASE_P384` | `= ENABLE_P384` | Same for P-384: 6 KB of rodata (1.5 KB at `4`). |
 | `SSF_EC_FIXED_BASE_COMB_H` | `6` | Comb window: `4` least flash, `6` fastest. Applies to both tables. |
 
 <a id="resources"></a>
@@ -59,7 +59,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 5.4–20 KB | — | 3.3–6.9 KB | — |
+| 5.4–18 KB | — | 3.3–6.9 KB | — |
 
 - **Flash:** the fixed-base comb tables (`SSF_EC_CONFIG_FIXED_BASE_P256`, `_P384`, size set by `SSF_EC_FIXED_BASE_COMB_H`) and P-384 (`SSF_EC_CONFIG_ENABLE_P384`) make most of the range: P-256 alone without tables is the low end.
 - **Peak Stack:** P-384 roughly doubles the P-256 figure.

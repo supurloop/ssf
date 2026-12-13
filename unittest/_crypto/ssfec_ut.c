@@ -843,7 +843,7 @@ void SSFECUnitTest(void)
         for (ci = 0u; ci < 2u; ci++)
         {
             if (!built[ci]) continue;
-            for (mask = 0u; mask < 64u; mask++)
+            for (mask = 0u; mask < (1u << SSF_EC_FIXED_BASE_COMB_H); mask++)
             {
                 /* Fill picked with garbage first: the select must overwrite every word */
                 memset(picked.x.limbs, 0xA5, (size_t)picked.x.cap * sizeof(SSFBNLimb_t));
@@ -854,9 +854,53 @@ void SSFECUnitTest(void)
                 SSF_ASSERT(SSFBNCmp(&picked.x, &expect.x) == 0);
                 SSF_ASSERT(SSFBNCmp(&picked.y, &expect.y) == 0);
             }
+            /* Comb entry 1 is the generator G */
+            _SSFECCombSelectForTest(&picked, &expect, curves[ci], 1u);
+            SSF_ASSERT(SSFBNCmp(&picked.x, &SSFECGetCurveParams(curves[ci])->gx) == 0);
+            SSF_ASSERT(SSFBNCmp(&picked.y, &SSFECGetCurveParams(curves[ci])->gy) == 0);
         }
     }
 #endif
+
+    /* ---- Generator G matches SP 800-186 3.2.1.3 / 3.2.1.4 ---- */
+    {
+        uint8_t got[48];
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+        static const uint8_t p256Gx[32] = {
+            0x6B, 0x17, 0xD1, 0xF2, 0xE1, 0x2C, 0x42, 0x47, 0xF8, 0xBC, 0xE6, 0xE5, 0x63, 0xA4,
+            0x40, 0xF2, 0x77, 0x03, 0x7D, 0x81, 0x2D, 0xEB, 0x33, 0xA0, 0xF4, 0xA1, 0x39, 0x45,
+            0xD8, 0x98, 0xC2, 0x96 };
+        static const uint8_t p256Gy[32] = {
+            0x4F, 0xE3, 0x42, 0xE2, 0xFE, 0x1A, 0x7F, 0x9B, 0x8E, 0xE7, 0xEB, 0x4A, 0x7C, 0x0F,
+            0x9E, 0x16, 0x2B, 0xCE, 0x33, 0x57, 0x6B, 0x31, 0x5E, 0xCE, 0xCB, 0xB6, 0x40, 0x68,
+            0x37, 0xBF, 0x51, 0xF5 };
+        const SSFECCurveParams_t *c256 = SSFECGetCurveParams(SSF_EC_CURVE_P256);
+
+        SSF_ASSERT(SSFBNToBytes(&c256->gx, got, 32u));
+        SSF_ASSERT(memcmp(got, p256Gx, 32u) == 0);
+        SSF_ASSERT(SSFBNToBytes(&c256->gy, got, 32u));
+        SSF_ASSERT(memcmp(got, p256Gy, 32u) == 0);
+#endif
+#if SSF_EC_CONFIG_ENABLE_P384 == 1
+        static const uint8_t p384Gx[48] = {
+            0xAA, 0x87, 0xCA, 0x22, 0xBE, 0x8B, 0x05, 0x37, 0x8E, 0xB1, 0xC7, 0x1E, 0xF3, 0x20,
+            0xAD, 0x74, 0x6E, 0x1D, 0x3B, 0x62, 0x8B, 0xA7, 0x9B, 0x98, 0x59, 0xF7, 0x41, 0xE0,
+            0x82, 0x54, 0x2A, 0x38, 0x55, 0x02, 0xF2, 0x5D, 0xBF, 0x55, 0x29, 0x6C, 0x3A, 0x54,
+            0x5E, 0x38, 0x72, 0x76, 0x0A, 0xB7 };
+        static const uint8_t p384Gy[48] = {
+            0x36, 0x17, 0xDE, 0x4A, 0x96, 0x26, 0x2C, 0x6F, 0x5D, 0x9E, 0x98, 0xBF, 0x92, 0x92,
+            0xDC, 0x29, 0xF8, 0xF4, 0x1D, 0xBD, 0x28, 0x9A, 0x14, 0x7C, 0xE9, 0xDA, 0x31, 0x13,
+            0xB5, 0xF0, 0xB8, 0xC0, 0x0A, 0x60, 0xB1, 0xCE, 0x1D, 0x7E, 0x81, 0x9D, 0x7A, 0x43,
+            0x1D, 0x7C, 0x90, 0xEA, 0x0E, 0x5F };
+        const SSFECCurveParams_t *c384 = SSFECGetCurveParams(SSF_EC_CURVE_P384);
+
+        SSF_ASSERT(SSFBNToBytes(&c384->gx, got, 48u));
+        SSF_ASSERT(memcmp(got, p384Gx, 48u) == 0);
+        SSF_ASSERT(SSFBNToBytes(&c384->gy, got, 48u));
+        SSF_ASSERT(memcmp(got, p384Gy, 48u) == 0);
+#endif
+        (void)got;
+    }
 
     /* ---- ToAffine wipes zInv, zInv2, zInv3 on every return ---- */
 #if SSF_EC_CONFIG_ENABLE_P256 == 1

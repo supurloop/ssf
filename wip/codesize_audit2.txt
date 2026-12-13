@@ -6,7 +6,7 @@ Scope      : flash savings in the library source that cost no speed and no RAM (
              This follows wip/codesize_audit.txt (2026-11-26), which covered build flags, assert
              form, comb window and option switches. Those items are not repeated except where
              their numbers are refreshed (section C).
-Status     : A9, A22, A24 DONE; A23, A25 SKIPPED; others OPEN. Every item was prototyped in a scratch copy.
+Status     : A1, A3, A9, A22, A24 DONE; A23, A25 SKIPPED; others OPEN. Every item was prototyped in a scratch copy.
 
 SUMMARY
 -------
@@ -54,7 +54,7 @@ TIER A: NO SPEED OR RAM COST
 ----------------------------
 Bignum / EC / 25519
 
-A1. ssfec.c: drop _SSFECP256CombTable / _SSFECP384CombTable                         2,048 B
+A1. ssfec.c: drop _SSFECP256CombTable / _SSFECP384CombTable                   2,048 B, DONE
     These are 1 KB each of {ptr, len, cap} structs, all derivable from _SSFECPxxxCombStorage.
     Pass &storage[0][0][0] to _SSFECScalarMulComb and _SSFECCombSelect. The select steps a pointer
     by 2*n limbs and reads e[0] and e[n].
@@ -71,7 +71,7 @@ A2. ssfec.c: one Jacobian add core                                              
     still fall (verify -0.2%). Stack: comb path 1536 -> ~1528, mixed-add path 1352 -> ~1280.
     Risk: medium (formulas re-plumbed); ec and ecdsa tests pass.
 
-A3. ssfec.c: Gx/Gy point at comb entry 1                                              156 B
+A3. ssfec.c: Gx/Gy point at comb entry 1                                        156 B, DONE
     Entry 1 of each comb table is G in affine form. With the comb enabled, set the params' gx/gy
     to CombStorage[1][0]/[1][1] and compile out _SSFECPxxxGx/Gy. The comb includes have to move
     above the params.

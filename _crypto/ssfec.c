@@ -45,6 +45,25 @@ void (*_ssfecToAffineTestExitHook)(void *ctx, const SSFBN_t *zInv, const SSFBN_t
 void *_ssfecToAffineTestExitHookCtx = NULL;
 #endif /* SSF_CONFIG_EC_UNIT_TEST */
 
+#if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
+#if SSF_EC_FIXED_BASE_COMB_H == 4u
+#  include "ssfec_p256_comb_table_h4.h"
+#elif SSF_EC_FIXED_BASE_COMB_H == 5u
+#  include "ssfec_p256_comb_table_h5.h"
+#elif SSF_EC_FIXED_BASE_COMB_H == 6u
+#  include "ssfec_p256_comb_table_h6.h"
+#endif
+#endif /* SSF_EC_CONFIG_FIXED_BASE_P256 */
+#if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
+#if SSF_EC_FIXED_BASE_COMB_H == 4u
+#  include "ssfec_p384_comb_table_h4.h"
+#elif SSF_EC_FIXED_BASE_COMB_H == 5u
+#  include "ssfec_p384_comb_table_h5.h"
+#elif SSF_EC_FIXED_BASE_COMB_H == 6u
+#  include "ssfec_p384_comb_table_h6.h"
+#endif
+#endif /* SSF_EC_CONFIG_FIXED_BASE_P384 */
+
 /* --------------------------------------------------------------------------------------------- */
 /* NIST curve parameters (SP 800-186 3.2.1.3 / 3.2.1.4, little-endian limb order)                */
 /* --------------------------------------------------------------------------------------------- */
@@ -64,15 +83,23 @@ static const SSFBNLimb_t _SSFECP256CoefB[8] = {
     0x769886BCul, 0xB3EBBD55ul, 0xAA3A93E7ul, 0x5AC635D8ul
 };
 /* Gx = 6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296 */
+/* Gy = 4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5 */
+#if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
+/* G is comb entry 1 */
+#define _SSF_EC_P256_GX (_SSFECP256CombStorage[1][0])
+#define _SSF_EC_P256_GY (_SSFECP256CombStorage[1][1])
+#else
 static const SSFBNLimb_t _SSFECP256Gx[8] = {
     0xD898C296ul, 0xF4A13945ul, 0x2DEB33A0ul, 0x77037D81ul,
     0x63A440F2ul, 0xF8BCE6E5ul, 0xE12C4247ul, 0x6B17D1F2ul
 };
-/* Gy = 4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5 */
 static const SSFBNLimb_t _SSFECP256Gy[8] = {
     0x37BF51F5ul, 0xCBB64068ul, 0x6B315ECEul, 0x2BCE3357ul,
     0x7C0F9E16ul, 0x8EE7EB4Aul, 0xFE1A7F9Bul, 0x4FE342E2ul
 };
+#define _SSF_EC_P256_GX (_SSFECP256Gx)
+#define _SSF_EC_P256_GY (_SSFECP256Gy)
+#endif /* SSF_EC_CONFIG_FIXED_BASE_P256 */
 /* n = FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551 */
 static const SSFBNLimb_t _SSFECP256Order[8] = {
     0xFC632551ul, 0xF3B9CAC2ul, 0xA7179E84ul, 0xBCE6FAADul,
@@ -83,8 +110,8 @@ static const SSFECCurveParams_t _SSFECP256Params =
     { (SSFBNLimb_t *)SSFBNNistP256Limbs, 8, 8 }, /* p: shared with ssfbn */
     { (SSFBNLimb_t *)_SSFECP256CoefA,  8, 8 },
     { (SSFBNLimb_t *)_SSFECP256CoefB,  8, 8 },
-    { (SSFBNLimb_t *)_SSFECP256Gx, 8, 8 },
-    { (SSFBNLimb_t *)_SSFECP256Gy, 8, 8 },
+    { (SSFBNLimb_t *)_SSF_EC_P256_GX, 8, 8 },
+    { (SSFBNLimb_t *)_SSF_EC_P256_GY, 8, 8 },
     { (SSFBNLimb_t *)_SSFECP256Order,  8, 8 },
     8,   /* limbs */
     32   /* bytes */
@@ -108,17 +135,25 @@ static const SSFBNLimb_t _SSFECP384CoefB[12] = {
     0xE3F82D19ul, 0x988E056Bul, 0xE23EE7E4ul, 0xB3312FA7ul
 };
 /* Gx = AA87CA22BE8B0537...3A545E3872760AB7 (SP 800-186 3.2.1.4) */
+/* Gy = 3617DE4A96262C6F...7A431D7C90EA0E5F (SP 800-186 3.2.1.4) */
+#if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
+/* G is comb entry 1 */
+#define _SSF_EC_P384_GX (_SSFECP384CombStorage[1][0])
+#define _SSF_EC_P384_GY (_SSFECP384CombStorage[1][1])
+#else
 static const SSFBNLimb_t _SSFECP384Gx[12] = {
     0x72760AB7ul, 0x3A545E38ul, 0xBF55296Cul, 0x5502F25Dul,
     0x82542A38ul, 0x59F741E0ul, 0x8BA79B98ul, 0x6E1D3B62ul,
     0xF320AD74ul, 0x8EB1C71Eul, 0xBE8B0537ul, 0xAA87CA22ul
 };
-/* Gy = 3617DE4A96262C6F...7A431D7C90EA0E5F (SP 800-186 3.2.1.4) */
 static const SSFBNLimb_t _SSFECP384Gy[12] = {
     0x90EA0E5Ful, 0x7A431D7Cul, 0x1D7E819Dul, 0x0A60B1CEul,
     0xB5F0B8C0ul, 0xE9DA3113ul, 0x289A147Cul, 0xF8F41DBDul,
     0x9292DC29ul, 0x5D9E98BFul, 0x96262C6Ful, 0x3617DE4Aul
 };
+#define _SSF_EC_P384_GX (_SSFECP384Gx)
+#define _SSF_EC_P384_GY (_SSFECP384Gy)
+#endif /* SSF_EC_CONFIG_FIXED_BASE_P384 */
 /* n = FFFFFFFFFFFFFFFF...ECEC196ACCC52973 (SP 800-186 3.2.1.4) */
 static const SSFBNLimb_t _SSFECP384Order[12] = {
     0xCCC52973ul, 0xECEC196Aul, 0x48B0A77Aul, 0x581A0DB2ul,
@@ -130,8 +165,8 @@ static const SSFECCurveParams_t _SSFECP384Params =
     { (SSFBNLimb_t *)SSFBNNistP384Limbs, 12, 12 }, /* p: shared with ssfbn */
     { (SSFBNLimb_t *)_SSFECP384CoefA,  12, 12 },
     { (SSFBNLimb_t *)_SSFECP384CoefB,  12, 12 },
-    { (SSFBNLimb_t *)_SSFECP384Gx, 12, 12 },
-    { (SSFBNLimb_t *)_SSFECP384Gy, 12, 12 },
+    { (SSFBNLimb_t *)_SSF_EC_P384_GX, 12, 12 },
+    { (SSFBNLimb_t *)_SSF_EC_P384_GY, 12, 12 },
     { (SSFBNLimb_t *)_SSFECP384Order,  12, 12 },
     12,  /* limbs */
     48   /* bytes */
@@ -1136,21 +1171,14 @@ void SSFECScalarMulDual(SSFECPoint_t *rOut, const SSFBN_t *u1, const SSFECPoint_
 #define _SSF_EC_COMB_H      (SSF_EC_FIXED_BASE_COMB_H)
 #define _SSF_EC_COMB_NTABLE (1u << _SSF_EC_COMB_H)
 
-/* Affine comb entry (Z is implicitly 1); entry 0 is a sentinel handled as the identity. */
-typedef struct
-{
-    SSFBN_t x;
-    SSFBN_t y;
-} _SSFECCombAffine_t;
-
 /* --------------------------------------------------------------------------------------------- */
-/* pickedOut.x / .y = table[mask].x / .y, constant time: every entry and every word is read.     */
+/* pickedOut = entry mask of table ([entry][x, y][n] limbs), constant time: every word is read. */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined: inside _SSFECScalarMulComb the loop runs out of registers on ARMv6-M (each      */
 /* operand reloaded from the stack), and the mask array stays in this leaf frame, beside the    */
 /* comb's deeper multiply path rather than on top of it                                          */
 SSF_NOINLINE
-static void _SSFECCombSelect(SSFECPoint_t *pickedOut, const _SSFECCombAffine_t *table, uint16_t n,
+static void _SSFECCombSelect(SSFECPoint_t *pickedOut, const SSFBNLimb_t *table, uint16_t n,
                              uint32_t mask)
 {
     SSFBNLimb_t m[_SSF_EC_COMB_NTABLE];
@@ -1176,11 +1204,13 @@ static void _SSFECCombSelect(SSFECPoint_t *pickedOut, const _SSFECCombAffine_t *
     {
         SSFBNLimb_t ax = 0u;
         SSFBNLimb_t ay = 0u;
+        const SSFBNLimb_t *e = &table[j];
 
         for (i = 0u; i < _SSF_EC_COMB_NTABLE; i++)
         {
-            ax |= table[i].x.limbs[j] & m[i];
-            ay |= table[i].y.limbs[j] & m[i];
+            ax |= e[0] & m[i];
+            ay |= e[n] & m[i];
+            e += (2u * n);
         }
         pickedOut->x.limbs[j] = ax;
         pickedOut->y.limbs[j] = ay;
@@ -1196,7 +1226,7 @@ static void _SSFECCombSelect(SSFECPoint_t *pickedOut, const _SSFECCombAffine_t *
 /* Internal: constant-time comb scalar mul rOut = k * G over table with strip width dBits.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFECScalarMulComb(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECCurveParams_t *c,
-                                const _SSFECCombAffine_t *table, uint32_t dBits)
+                                const SSFBNLimb_t *table, uint32_t dBits)
 {
     SSFECPOINT_DEFINE(picked, SSF_EC_MAX_LIMBS);
     SSFECPOINT_DEFINE(rSaved, SSF_EC_MAX_LIMBS);
@@ -1277,48 +1307,9 @@ static void _SSFECScalarMulComb(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFE
 #define _SSF_EC_P256_COMB_D (((256u + _SSF_EC_COMB_H) - 1u) / _SSF_EC_COMB_H)
 #define _SSF_EC_P384_COMB_D (((384u + _SSF_EC_COMB_H) - 1u) / _SSF_EC_COMB_H)
 
-/* Initializer-list helpers: expand M(0)..M(N-1) to build the comb-table descriptors. */
-#define _SSF_EC_LIST_16(M) \
-    M( 0),M( 1),M( 2),M( 3),M( 4),M( 5),M( 6),M( 7), \
-    M( 8),M( 9),M(10),M(11),M(12),M(13),M(14),M(15)
-#define _SSF_EC_LIST_32(M) _SSF_EC_LIST_16(M), \
-    M(16),M(17),M(18),M(19),M(20),M(21),M(22),M(23), \
-    M(24),M(25),M(26),M(27),M(28),M(29),M(30),M(31)
-#define _SSF_EC_LIST_64(M) _SSF_EC_LIST_32(M), \
-    M(32),M(33),M(34),M(35),M(36),M(37),M(38),M(39), \
-    M(40),M(41),M(42),M(43),M(44),M(45),M(46),M(47), \
-    M(48),M(49),M(50),M(51),M(52),M(53),M(54),M(55), \
-    M(56),M(57),M(58),M(59),M(60),M(61),M(62),M(63)
-
-#if _SSF_EC_COMB_H == 4u
-#define _SSF_EC_LIST_NTABLE(M) _SSF_EC_LIST_16(M)
-#elif _SSF_EC_COMB_H == 5u
-#define _SSF_EC_LIST_NTABLE(M) _SSF_EC_LIST_32(M)
-#elif _SSF_EC_COMB_H == 6u
-#define _SSF_EC_LIST_NTABLE(M) _SSF_EC_LIST_64(M)
-#endif
 #endif /* SSF_EC_CONFIG_FIXED_BASE_P256 || SSF_EC_CONFIG_FIXED_BASE_P384 */
 
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
-
-#if _SSF_EC_COMB_H == 4u
-#  include "ssfec_p256_comb_table_h4.h"
-#elif _SSF_EC_COMB_H == 5u
-#  include "ssfec_p256_comb_table_h5.h"
-#elif _SSF_EC_COMB_H == 6u
-#  include "ssfec_p256_comb_table_h6.h"
-#endif
-
-#define _SSF_EC_P256_COMB_ENTRY(idx)                                              \
-    {                                                                             \
-        { (SSFBNLimb_t *)_SSFECP256CombStorage[(idx)][0], 8u, 8u },               \
-        { (SSFBNLimb_t *)_SSFECP256CombStorage[(idx)][1], 8u, 8u },               \
-    }
-
-/* Comb descriptor table in .rodata; the const-cast on .limbs is safe (read-only access). */
-static const _SSFECCombAffine_t _SSFECP256CombTable[_SSF_EC_COMB_NTABLE] = {
-    _SSF_EC_LIST_NTABLE(_SSF_EC_P256_COMB_ENTRY)
-};
 
 /* --------------------------------------------------------------------------------------------- */
 /* Constant-time fixed-base scalar multiplication rOut = k * G on P-256 via the comb table.      */
@@ -1336,30 +1327,12 @@ void SSFECScalarMulBaseP256(SSFECPoint_t *rOut, const SSFBN_t *k)
     SSF_REQUIRE(rOut->z.cap >= 8u);
 
     _SSFECScalarMulComb(rOut, k, SSFECGetCurveParams(SSF_EC_CURVE_P256),
-                        _SSFECP256CombTable, _SSF_EC_P256_COMB_D);
+                        &_SSFECP256CombStorage[0][0][0], _SSF_EC_P256_COMB_D);
 }
 
 #endif /* SSF_EC_CONFIG_FIXED_BASE_P256 */
 
 #if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
-
-#if _SSF_EC_COMB_H == 4u
-#  include "ssfec_p384_comb_table_h4.h"
-#elif _SSF_EC_COMB_H == 5u
-#  include "ssfec_p384_comb_table_h5.h"
-#elif _SSF_EC_COMB_H == 6u
-#  include "ssfec_p384_comb_table_h6.h"
-#endif
-
-#define _SSF_EC_P384_COMB_ENTRY(idx)                                                \
-    {                                                                               \
-        { (SSFBNLimb_t *)_SSFECP384CombStorage[(idx)][0], 12u, 12u },               \
-        { (SSFBNLimb_t *)_SSFECP384CombStorage[(idx)][1], 12u, 12u },               \
-    }
-
-static const _SSFECCombAffine_t _SSFECP384CombTable[_SSF_EC_COMB_NTABLE] = {
-    _SSF_EC_LIST_NTABLE(_SSF_EC_P384_COMB_ENTRY)
-};
 
 /* --------------------------------------------------------------------------------------------- */
 /* Constant-time fixed-base scalar multiplication rOut = k * G on P-384 via the comb table.      */
@@ -1377,7 +1350,7 @@ void SSFECScalarMulBaseP384(SSFECPoint_t *rOut, const SSFBN_t *k)
     SSF_REQUIRE(rOut->z.cap >= 12u);
 
     _SSFECScalarMulComb(rOut, k, SSFECGetCurveParams(SSF_EC_CURVE_P384),
-                        _SSFECP384CombTable, _SSF_EC_P384_COMB_D);
+                        &_SSFECP384CombStorage[0][0][0], _SSF_EC_P384_COMB_D);
 }
 
 #endif /* SSF_EC_CONFIG_FIXED_BASE_P384 */
@@ -1390,7 +1363,7 @@ void SSFECScalarMulBaseP384(SSFECPoint_t *rOut, const SSFBN_t *k)
 void _SSFECCombSelectForTest(SSFECPoint_t *pickedOut, SSFECPoint_t *expectOut, SSFECCurve_t curve,
                              uint32_t mask)
 {
-    const _SSFECCombAffine_t *table = NULL;
+    const SSFBNLimb_t *table = NULL;
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
 
     SSF_REQUIRE(pickedOut != NULL);
@@ -1398,17 +1371,23 @@ void _SSFECCombSelectForTest(SSFECPoint_t *pickedOut, SSFECPoint_t *expectOut, S
     SSF_REQUIRE(mask < _SSF_EC_COMB_NTABLE);
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
     /* Is the curve P-256? */
-    if (curve == SSF_EC_CURVE_P256) table = _SSFECP256CombTable;
+    if (curve == SSF_EC_CURVE_P256) table = &_SSFECP256CombStorage[0][0][0];
 #endif
 #if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
     /* Is the curve P-384? */
-    if (curve == SSF_EC_CURVE_P384) table = _SSFECP384CombTable;
+    if (curve == SSF_EC_CURVE_P384) table = &_SSFECP384CombStorage[0][0][0];
 #endif
     SSF_REQUIRE(table != NULL);
 
     _SSFECCombSelect(pickedOut, table, c->limbs, mask);
-    SSFBNCopy(&expectOut->x, &table[mask].x);
-    SSFBNCopy(&expectOut->y, &table[mask].y);
+    {
+        const SSFBNLimb_t *e = &table[mask * 2u * c->limbs];
+        const SSFBN_t ex = { (SSFBNLimb_t *)&e[0], c->limbs, c->limbs };
+        const SSFBN_t ey = { (SSFBNLimb_t *)&e[c->limbs], c->limbs, c->limbs };
+
+        SSFBNCopy(&expectOut->x, &ex);
+        SSFBNCopy(&expectOut->y, &ey);
+    }
 }
 #endif
 

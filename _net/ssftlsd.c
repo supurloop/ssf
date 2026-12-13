@@ -2360,6 +2360,33 @@ static bool _SSFTLSDRecvClientHello(SSFTLSDConn_t *c, SSFTLSIOResult_t *rOut, ui
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads and parses ClientHello1, before any permit: SUCCESS once parsed, else WANT_READ/ERROR   */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetIOResult_t _SSFTLSDRecvFirst(SSFTLSDConn_t *c)
+{
+    uint8_t alert = 0;
+    SSFTLSIOResult_t r = SSF_TLS_IO_SUCCESS;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->state == SSF_TLSD_CONN_WAIT_PERMIT);
+    SSF_REQUIRE(c->hsStep == SSF_TLSD_STEP_RECV_CH);
+
+    /* Is the ClientHello refused, or did its receive fail? */
+    if (!_SSFTLSDRecvClientHello(c, &r, &alert))
+    {
+        /* Yes */
+        if (alert != 0u) SSFTLSRecSetAlert(&c->rec, alert);
+        return _SSFTLSDFail(c);
+    }
+    if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
+    if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
+    /* Parsed: a HelloRetryRequest (built in hsBuf, D05) or the key exchange comes next */
+    c->hsStep = c->isHrr ? SSF_TLSD_STEP_SEND_HRR : SSF_TLSD_STEP_KEYX;
+    c->cfgGen = c->listener->cfgGen;
+    return SSF_NET_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Advances the server handshake; a crypto step ends its call with WANT_WRITE (R2).              */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
@@ -2374,9 +2401,8 @@ static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
     {
         switch (c->hsStep)
         {
-        case SSF_TLSD_STEP_RECV_CH:
         case SSF_TLSD_STEP_RECV_CH2:
-            /* Is the ClientHello refused, or did its receive fail? */
+            /* Is ClientHello2 refused, or did its receive fail? */
             if (!_SSFTLSDRecvClientHello(c, &r, &alert))
             {
                 /* Yes */
@@ -2385,17 +2411,7 @@ static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
             }
             if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
             if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            /* Does ClientHello1 get a HelloRetryRequest, built in hsBuf (D05)? */
-            if ((c->hsStep == SSF_TLSD_STEP_RECV_CH) && c->isHrr)
-            {
-                /* Yes */
-                c->hsStep = SSF_TLSD_STEP_SEND_HRR;
-            }
-            else
-            {
-                /* No */
-                c->hsStep = SSF_TLSD_STEP_KEYX;
-            }
+            c->hsStep = SSF_TLSD_STEP_KEYX;
             break;
 
         case SSF_TLSD_STEP_SEND_HRR:
@@ -2560,13 +2576,33 @@ static SSFNetIOResult_t _SSFTLSDAdvance(SSFTLSDConn_t *c)
         return SSF_NET_IO_ERROR;
     }
     now = SSFPortGetTick64();
-    /* No, is it still waiting for a permit and none is free? */
-    if ((c->state == SSF_TLSD_CONN_WAIT_PERMIT) && (_SSFTLSDTakePermit(c, now) == false))
+    /* No, is it waiting for a permit? */
+    if (c->state == SSF_TLSD_CONN_WAIT_PERMIT)
     {
-        /* Yes, its ClientHello stays unread */
-        return SSF_NET_IO_WANT_READ;
+        /* Yes, is its ClientHello still to come? It is read and parsed without one (audit T03) */
+        if (c->hsStep == SSF_TLSD_STEP_RECV_CH)
+        {
+            /* Yes */
+            SSFNetIOResult_t nr = _SSFTLSDRecvFirst(c);
+
+            if (nr != SSF_NET_IO_SUCCESS) return nr;
+        }
+        /* Is no permit free for the costly steps? */
+        if (_SSFTLSDTakePermit(c, now) == false)
+        {
+            /* Yes, it waits with its ClientHello parsed */
+            return SSF_NET_IO_WANT_READ;
+        }
+        /* No, did a setter change what its ClientHello was answered with? */
+        if (c->cfgGen != c->listener->cfgGen)
+        {
+            /* Yes */
+            SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "Listener changed during the handshake");
+            SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_INTERNAL_ERROR);
+            return _SSFTLSDFail(c);
+        }
     }
-    /* No, has its permit expired? */
+    /* Has its permit expired? */
     if (now >= c->hsDeadline)
     {
         /* Yes */
@@ -2861,6 +2897,7 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
     SSF_REQUIRE(ls != NULL);
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     /* Is the request to clear? A listening listener then refuses handshakes */
     if ((chainDerOpt == NULL) && (chainLensOpt == NULL) && (chainCount == 0u) && (keyOpt == NULL))
@@ -2932,6 +2969,7 @@ bool SSFTLSDListenerSetALPN(SSFTLSDListener_t *ls, const char *const *protosOpt,
     SSF_REQUIRE(ls != NULL);
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     /* Is the request to clear? */
     if ((protosOpt == NULL) && (count == 0u))
@@ -2966,6 +3004,7 @@ void SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, voi
     SSF_REQUIRE(ls != NULL);
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     ls->sniFn = fnOpt;
     ls->sniCtx = ctxOpt;
@@ -2981,6 +3020,7 @@ bool SSFTLSDListenerSetClientAuth(SSFTLSDListener_t *ls, SSFTLSDClientAuth_t mod
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     SSF_REQUIRE((mode > SSF_TLSD_CLIENT_AUTH_MIN) && (mode < SSF_TLSD_CLIENT_AUTH_MAX));
     SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     /* Is client authentication turned off? */
     if (mode == SSF_TLSD_CLIENT_AUTH_NONE)
@@ -3012,6 +3052,7 @@ void SSFTLSDListenerSetClientCertCheck(SSFTLSDListener_t *ls, SSFTLSDClientCertF
     SSF_REQUIRE(ls != NULL);
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     ls->certFn = fnOpt;
     ls->certCtx = ctxOpt;
@@ -3027,6 +3068,7 @@ void SSFTLSDListenerSetValidityPolicy(SSFTLSDListener_t *ls, SSFTLSDValidityPoli
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     SSF_REQUIRE(policy < SSF_TLSD_VALIDITY_MAX);
     SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     ls->validityPolicy = policy;
 }

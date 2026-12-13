@@ -48,13 +48,22 @@ T02 DONE  SetClientAuth fails open: a failed call turns client certificates off 
     gets certificate_required), Setters (a refused SetALPN keeps the list). Mutants: NONE on
     refusal (caught), ALPN clear-first (caught).
 
-T03 OPEN  An idle TCP connection holds a handshake permit for hsTimeout  [C04]
+T03 DONE  An idle TCP connection holds a handshake permit for hsTimeout  [C04]
     ssftlsd.c:2557-2562: a WAIT_PERMIT child takes a permit on its first recv()/send() call,
     whether or not any byte has arrived. With MAX_HANDSHAKES 1 (default), one silent connection
     per hsTimeout blocks every handshake; without permits an attacker would need to fill all of
     ssfhttpd's MAX_CONNS slots instead.
     Fix options: take the permit when the first ClientHello is complete (parsing is cheap; the
     costly steps start after it), or when its first record header arrives.
+    DONE (decision: after the ClientHello). _SSFTLSDRecvFirst reads and parses ClientHello1 in
+    WAIT_PERMIT; the permit is taken before the HelloRetryRequest / key exchange. A setter
+    while a parsed child waits would leave its choices stale (scheme for the old key, ALPN
+    index): each setter bumps listener cfgGen, and a child parsed under an older one is
+    refused with internal_error once it has a permit. Tests: Permits (silent children take no
+    permit; a waiting child has its ClientHello parsed and sent nothing; stale after a setter),
+    Timeout and Setters reworked to give the holders a ClientHello (no share: a plaintext HRR in
+    every build). Rows tlsdperm3, tlsdhrr0, tlsdsmall, tlsdoptout0 pass. Mutants: permit before
+    the ClientHello (caught), no staleness check (caught).
 
 T04 OPEN  0-RTT skip fails on large early-data records  [A01]
     ssftlsrec.c:406-437: the fragment size checks run before _SSFTLSRecSkipEarly, so a 0-RTT

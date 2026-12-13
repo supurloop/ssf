@@ -72,6 +72,8 @@ typedef struct
 } UTFakeSock_t;
 
 static UTFakeSock_t *_UTSockOf(SSFNetTransport_t *t);
+static void _UTQueueValidCh(uint32_t i);
+static bool _UTRecvBusy(uint32_t i);
 
 static bool _UTSockOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostSize, uint16_t port)
 {
@@ -464,18 +466,29 @@ static void _SSFTLSDUnitTestPermits(void)
     for (i = 0; i < UT_TLSD_CONNS; i++) _UTAccept(i);
     SSF_ASSERT(_utLs.attached == UT_TLSD_CONNS);
 
-    /* The first MAX_HANDSHAKES children take a permit and wait for their ClientHello */
-    for (i = 0; i < w; i++)
+    /* A silent client takes no permit: none is taken before a ClientHello is parsed (T03) */
+    for (i = 0; i <= w; i++)
     {
         SSF_ASSERT(_UTRecv(&_utConn[i]) == SSF_NET_IO_WANT_READ);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[i]) == SSF_TLSD_CONN_WAIT_PERMIT);
+    }
+    for (i = 0; i < w; i++) SSF_ASSERT(_utLs.holder[i] == NULL);
+
+    /* The first MAX_HANDSHAKES children with a ClientHello take a permit */
+    for (i = 0; i < w; i++)
+    {
+        _UTQueueValidCh(i);
+        SSF_ASSERT(_UTRecvBusy(i));
         SSF_ASSERT(SSFTLSDConnGetState(&_utConn[i]) == SSF_TLSD_CONN_HANDSHAKE);
     }
 
-    /* The next waits without reading: its ClientHello stays in the inner transport */
-    _UTQueueHandshake(&_utSock[w], SSF_TLS_HS_CLIENT_HELLO);
+    /* The next reads and parses its ClientHello, then waits for a permit */
+    _UTQueueValidCh(w);
     SSF_ASSERT(_UTRecv(&_utConn[w]) == SSF_NET_IO_WANT_READ);
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[w]) == SSF_TLSD_CONN_WAIT_PERMIT);
-    SSF_ASSERT(_utSock[w].rxPos == 0);
+    SSF_ASSERT(_utSock[w].rxPos == _utSock[w].rxLen);
+    SSF_ASSERT(_utConn[w].hsStep != 0u);
+    SSF_ASSERT(_utSock[w].txLen == 0);
     SSF_ASSERT(_utConn[w].transport.send(&_utConn[w].transport, buf, sizeof(buf), &n) ==
                SSF_NET_IO_WANT_WRITE);
     SSF_ASSERT(n == 0);
@@ -488,6 +501,7 @@ static void _SSFTLSDUnitTestPermits(void)
     SSF_ASSERT(n == 0);
 
     /* Closing a holder mid-handshake: user_canceled then close_notify, permit back */
+    _utSock[0].txLen = 0;
     _utConn[0].transport.close(&_utConn[0].transport);
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_IDLE);
     SSF_ASSERT(_utSock[0].isOpen == false);
@@ -495,15 +509,24 @@ static void _SSFTLSDUnitTestPermits(void)
                        _utAlertCloseNotify, sizeof(_utAlertCloseNotify)));
     SSF_ASSERT(_utLs.attached == (UT_TLSD_CONNS - 1u));
 
-    /* The waiting child now takes the free permit and reads its ClientHello */
-    SSF_ASSERT(_UTRecv(&_utConn[w]) == SSF_NET_IO_ERROR);
-    SSF_ASSERT(_utSock[w].rxPos == _utSock[w].rxLen);
-    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[w]) == SSF_TLSD_CONN_ERROR);
+    /* The waiting child now takes the free permit and goes on */
+    SSF_ASSERT(_UTRecvBusy(w));
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[w]) == SSF_TLSD_CONN_HANDSHAKE);
+    SSF_ASSERT(_utSock[w].txLen > 0);
 
     /* The closed child may be accepted into again */
     _UTAccept(0);
+    _UTQueueValidCh(0);
     SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_READ);
-    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_WAIT_PERMIT);
+
+    /* A setter while a parsed ClientHello waits makes it stale: refused once it has a permit */
+    for (i = 1; i <= w; i++) _utConn[i].transport.close(&_utConn[i].transport);
+    SSFTLSDListenerSetSNICheck(&_utLs, NULL, NULL);
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+    SSF_ASSERT(_utConn[0].rec.pendingAlert == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_utLs.holder[0] == NULL);
     _UTTeardown();
 }
 
@@ -519,8 +542,10 @@ static void _SSFTLSDUnitTestTimeout(void)
     _UTSetup(1u);
     _UTAccept(0);
     start = SSFPortGetTick64();
-    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_READ);
+    _UTQueueValidCh(0);
+    SSF_ASSERT(_UTRecvBusy(0));
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+    _utSock[0].txLen = 0;
     _UTWaitPast(_utConn[0].hsDeadline);
     SSF_ASSERT(_utConn[0].hsDeadline > start);
     SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
@@ -539,9 +564,10 @@ static void _SSFTLSDUnitTestTimeout(void)
     _UTSetup(1u);
     w = SSF_TLSD_CONFIG_MAX_HANDSHAKES;
     for (start = 0; start <= w; start++) _UTAccept((uint32_t)start);
+    for (start = 0; start <= w; start++) _UTQueueValidCh((uint32_t)start);
     for (start = 0; start < w; start++)
     {
-        SSF_ASSERT(_UTRecv(&_utConn[start]) == SSF_NET_IO_WANT_READ);
+        SSF_ASSERT(_UTRecvBusy((uint32_t)start));
     }
     SSF_ASSERT(_UTRecv(&_utConn[w]) == SSF_NET_IO_WANT_READ);
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[w]) == SSF_TLSD_CONN_WAIT_PERMIT);
@@ -556,7 +582,7 @@ static void _SSFTLSDUnitTestTimeout(void)
     }
     /* A waiting child's time is the caller's to bound: it is not reaped */
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[w]) == SSF_TLSD_CONN_WAIT_PERMIT);
-    SSF_ASSERT(_UTRecv(&_utConn[w]) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(_UTRecvBusy(w));
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[w]) == SSF_TLSD_CONN_HANDSHAKE);
     _UTTeardown();
 }
@@ -744,6 +770,31 @@ static void _UTChEnd(UTCH_t *ch)
     ch->buf[3] = (uint8_t)bodyLen;
 }
 
+/* Queues the usual ClientHello with no key share to child i: once it has a permit, it sends a */
+/* plaintext HelloRetryRequest in every build and waits for ClientHello2                        */
+static void _UTQueueValidCh(uint32_t i)
+{
+    static const uint8_t noShares[2] = { 0u, 0u };
+    UTCH_t ch;
+    uint8_t hdr[5] = { 0x16u, 0x03u, 0x01u, 0u, 0u };
+
+    _UTChDefault(&ch, UT_CH_NO_SHARE);
+    _UTChExt(&ch, SSF_TLS_EXT_KEY_SHARE, noShares, sizeof(noShares));
+    _UTChEnd(&ch);
+    hdr[3] = (uint8_t)(ch.len >> 8);
+    hdr[4] = (uint8_t)ch.len;
+    _UTSockQueue(&_utSock[i], hdr, sizeof(hdr));
+    _UTSockQueue(&_utSock[i], ch.buf, ch.len);
+}
+
+/* Returns true if a recv() of child i is still in its handshake: WANT_READ or WANT_WRITE */
+static bool _UTRecvBusy(uint32_t i)
+{
+    SSFNetIOResult_t r = _UTRecv(&_utConn[i]);
+
+    return (r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE);
+}
+
 /* _UTChRun() result for a ClientHello the parse accepts (a retry included) */
 #define UT_CH_ACCEPTED (0u)
 
@@ -888,7 +939,9 @@ static void _SSFTLSDUnitTestSetters(void)
     memset(&_utConn[0], 0, sizeof(_utConn[0]));
     SSFTLSDConnInit(&_utConn[0], &_utSock[0].transport);
     _UTAccept(0);
-    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_READ);
+    _UTQueueValidCh(0);
+    SSF_ASSERT(_UTRecvBusy(0));
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
     SSF_ASSERT_TEST(SSFTLSDListenerSetCert(&_utLs, NULL, NULL, 0, NULL));
     SSF_ASSERT_TEST(SSFTLSDListenerSetALPN(&_utLs, NULL, 0));
     SSF_ASSERT_TEST(SSFTLSDListenerSetSNICheck(&_utLs, NULL, NULL));

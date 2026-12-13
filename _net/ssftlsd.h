@@ -103,7 +103,7 @@ typedef enum
 {
     SSF_TLSD_CONN_MIN = -1,
     SSF_TLSD_CONN_IDLE,              /* Initialized or closed; may be accepted into */
-    SSF_TLSD_CONN_WAIT_PERMIT,       /* Accepted; waits for a handshake permit */
+    SSF_TLSD_CONN_WAIT_PERMIT,       /* Accepted; reads its ClientHello, then waits for a permit */
     SSF_TLSD_CONN_HANDSHAKE,         /* Holds a permit; the handshake is running */
     SSF_TLSD_CONN_CONNECTED,         /* Handshake complete; application data flows */
     SSF_TLSD_CONN_CLOSED,            /* Ended by close_notify, either side's; keys wiped; */
@@ -136,6 +136,7 @@ typedef struct SSFTLSDListener
     SSFTLSDValidityPolicy_t validityPolicy; /* Client certificate dates; default ALWAYS */
     SSFTLSDConn_t *holder[SSF_TLSD_CONFIG_MAX_HANDSHAKES]; /* Permit holders; NULL = free */
     uint16_t attached;               /* Children accepted and not yet closed */
+    uint32_t cfgGen;                 /* Bumped by each setter: a parsed ClientHello is stale */
     uint32_t magic;
 } SSFTLSDListener_t;
 
@@ -147,6 +148,7 @@ struct SSFTLSDConn
     SSFTLSDConnState_t state;
     SSFTLSDListener_t *listener;     /* The listener that accepted it, until close() */
     SSFPortTick_t hsDeadline;        /* When the permit expires, in HANDSHAKE */
+    uint32_t cfgGen;                 /* The listener's cfgGen its ClientHello was parsed under */
 
     /* What the ClientHello selected */
     uint16_t group;                  /* Key exchange group */

@@ -50,8 +50,11 @@ handshake then runs inside the child's `recv()` and `send()`, which return `WANT
 client that stalls. A child is never opened: `open()` returns `false` and `pollOpen()` `ERROR`.
 
 **Handshake permits.** At most `SSF_TLSD_CONFIG_MAX_HANDSHAKES` children of one listener run a
-handshake at once; the others wait, unread, until a permit is free. A permit is held for at most
-the listener's `hsTimeout`: a handshake still running then ends with user_canceled. The costly
+handshake at once. Each child first reads and parses its ClientHello on its own, which is cheap;
+it takes a permit only for the rest, so a client that connects and sends nothing, or sends its
+ClientHello slowly, holds none (the server's own timeouts, such as ssfhttpd's `headTimeout`,
+bound it). The others wait with their ClientHello parsed until a permit is free. A permit is held
+for at most the listener's `hsTimeout`: a handshake still running then ends with user_canceled. The costly
 steps (the key exchange, the signature, a client certificate's chain and signature) each end
 their call with `WANT_WRITE` and run on the next one, so one call never does two of them.
 
@@ -93,7 +96,7 @@ with bad_record_mac. A 0-RTT record larger than `SSF_TLSD_CONFIG_MAX_RECV_RECORD
 | State | |
 |---|---|
 | `SSF_TLSD_CONN_IDLE` | Initialized, or closed; may be accepted into |
-| `SSF_TLSD_CONN_WAIT_PERMIT` | Accepted; waits for a handshake permit |
+| `SSF_TLSD_CONN_WAIT_PERMIT` | Accepted; reads and parses its ClientHello, then waits for a handshake permit |
 | `SSF_TLSD_CONN_HANDSHAKE` | Holds a permit; the handshake is running |
 | `SSF_TLSD_CONN_CONNECTED` | Application data flows |
 | `SSF_TLSD_CONN_CLOSED` | Ended by either side's close_notify; keys wiped; `recv()` and `send()` return `CLOSED` |
@@ -296,9 +299,10 @@ the crypto modules under [Dependencies](#dependencies) add their own.
 
 ## [↑](#ssftlsd--tls-13-server) Function Reference
 
-The listener setters are called while no handshake of the listener is running (before
+The listener setters are called while no handshake of the listener holds a permit (before
 `listen()`, or between connections), and keep what they are given: the arrays, strings, key and
-trust store they point to must outlive the listener.
+trust store they point to must outlive the listener. A child whose ClientHello was parsed before
+a setter call is refused (internal_error) when it gets its permit; its client can reconnect.
 
 <a id="ssftlsdlistenerinit"></a>
 

@@ -175,6 +175,18 @@ void SSFTLSRecSetAlert(SSFTLSRec_t *r, uint8_t desc)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: records the inner transport's CLOSED, and whether it cut a received record off      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSRecPeerClosed(SSFTLSRec_t *r)
+{
+    SSF_REQUIRE(r != NULL);
+
+    r->peerClosed = true;
+    /* A record header begun, kept through the body, means a record was cut off */
+    r->peerClosedMidRecord = (r->io.hdrPos != 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: one send() on the inner transport; SUCCESS only once all of len has moved           */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSRecInnerSendOnce(SSFTLSRec_t *r, const uint8_t *data, size_t len,
@@ -199,7 +211,7 @@ static SSFTLSIOResult_t _SSFTLSRecInnerSendOnce(SSFTLSRec_t *r, const uint8_t *d
     }
     if ((ior == SSF_NET_IO_WANT_WRITE) || (ior == SSF_NET_IO_WANT_READ))
     { return SSF_TLS_IO_WANT_WRITE; }
-    if (ior == SSF_NET_IO_CLOSED) r->peerClosed = true;
+    if (ior == SSF_NET_IO_CLOSED) _SSFTLSRecPeerClosed(r);
     r->ioFailed = true;
     return SSF_TLS_IO_ERROR;
 }
@@ -233,8 +245,7 @@ static SSFTLSIOResult_t _SSFTLSRecInnerRecvOnce(SSFTLSRec_t *r, uint8_t *dataOut
     if (ior == SSF_NET_IO_CLOSED)
     {
         /* Yes */
-        r->peerClosed = true;
-        r->peerClosedMidRecord = (r->io.hdrPos != 0u);  /* Kept at 5 through the body */
+        _SSFTLSRecPeerClosed(r);
     }
     r->ioFailed = true;
     return SSF_TLS_IO_ERROR;
@@ -1199,7 +1210,7 @@ SSFTLSIOResult_t SSFTLSRecShutdown(SSFTLSRec_t *r)
     if (nr == SSF_NET_IO_WANT_WRITE) return SSF_TLS_IO_WANT_WRITE;
     if (nr == SSF_NET_IO_WANT_READ) return SSF_TLS_IO_WANT_READ;
     r->ioFailed = true;
-    if (nr == SSF_NET_IO_CLOSED) r->peerClosed = true;
+    if (nr == SSF_NET_IO_CLOSED) _SSFTLSRecPeerClosed(r);
     return SSF_TLS_IO_ERROR;
 }
 

@@ -129,8 +129,7 @@ static SSFNetIOResult_t _UTSockRecv(SSFNetTransport_t *t, uint8_t *bufOut, size_
 
 static SSFNetIOResult_t _UTSockShutdown(SSFNetTransport_t *t)
 {
-    SSF_UNUSED_PTR(t);
-    return SSF_NET_IO_SUCCESS;
+    return _UTSockOf(t)->isTxReset ? SSF_NET_IO_CLOSED : SSF_NET_IO_SUCCESS;
 }
 
 static void _UTSockClose(SSFNetTransport_t *t)
@@ -3455,6 +3454,30 @@ static void _SSFTLSDUnitTestAfterHandshake(void)
         _utSock[0].isPeerClosed = true;
         SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_ERROR);
         SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+        _UTLoopEnd();
+    }
+
+    /* The server's close_notify, then the client's reset seen by send() (close_notify part-  */
+    /* sent) or by the inner shutdown(): an orderly end between records, but truncation with */
+    /* part of a client record read (audit U05). k bit 0: part read; bit 1: via shutdown()   */
+    for (k = 0; k < 4u; k++)
+    {
+        static const uint8_t partHdr[3] = { 0x17u, 0x03u, 0x03u };
+        bool isPart = ((k & 1u) != 0u);
+
+        _UTLoopStart(&_utLoopTrust, NULL, 0);
+        SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+        _utSock[0].txCap = ((k & 2u) != 0u) ? 0u : 7u;
+        SSF_ASSERT(srv->shutdown(srv) ==
+                   (((k & 2u) != 0u) ? SSF_NET_IO_SUCCESS : SSF_NET_IO_WANT_WRITE));
+        if (isPart) _UTSockQueue(&_utSock[0], partHdr, sizeof(partHdr));
+        SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_WANT_READ);
+        _utSock[0].isTxReset = true;
+        SSF_ASSERT(srv->shutdown(srv) == (isPart ? SSF_NET_IO_ERROR : SSF_NET_IO_CLOSED));
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) ==
+                   (isPart ? SSF_TLSD_CONN_ERROR : SSF_TLSD_CONN_CLOSED));
+        _utSock[0].isTxReset = false;
+        _utSock[0].txCap = 0;
         _UTLoopEnd();
     }
 

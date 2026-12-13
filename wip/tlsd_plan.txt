@@ -212,6 +212,12 @@ Step 1  Shared layer (D01)
         build/parse, CertificateVerify sign/verify, chain verify glue, PEM trust store. They
         move when ssftlsd first needs each (Steps 4 and 7), with ssftlsc's tests green at
         every move, so each lands with a real second caller.
+        Full suite at a3d5f53: native 80/80; all 12 cross targets 80/80.
+        Cortex-M4 -Os (ranges.py, 7170cfa -> a3d5f53): ssftlsc flash 14,479-16,293 B ->
+        11,904-13,663 B, ssftlsrec 4,031 B, so the pair is 1.4 KB larger than ssftlsc was
+        (out-of-line calls, run-time limits); ssftlsc peak stack +208 B at min, default and
+        max (17,648 B max). ranges.py's stub app now defines ssfUnusedPtr (ssffsr uses it
+        since 89a5a16; the link failed without it).
 
 Step 2  Listener, child and permits (D02, D03r, D10)
         ssftlsd.h/.c: SSFTLSDListener_t wraps an inner SSFNetListener_t; SSFTLSDConn_t child

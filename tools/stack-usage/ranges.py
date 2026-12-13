@@ -177,7 +177,8 @@ def link(tree, cc, fl, mods):
     app = ['#include <stdint.h>', '#include <stdbool.h>', '#include <stddef.h>',
            'void SSFPortAssert(const char *f, unsigned int l) { (void)f; (void)l; for (;;) {} }',
            'uint64_t SSFPortGetTick64(void) { return 0; }',
-           'bool SSFPortGetEntropy(uint8_t *b, uint16_t n) { (void)b; (void)n; return true; }']
+           'bool SSFPortGetEntropy(uint8_t *b, uint16_t n) { (void)b; (void)n; return true; }',
+           'void *ssfUnusedPtr;']
     app += ['extern void %s(void);' % f for f in fns]
     app += ['const void *volatile const keep[] = {'] + ['    (const void *)%s,' % f for f in fns]
     app += ['};', 'int main(void) { uintptr_t s = 0; size_t i;',

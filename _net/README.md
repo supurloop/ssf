@@ -363,17 +363,18 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 ### Resources
 
 Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
-Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add their own.
+Flash counts ssftlsc only; ssftlsrec (4.0 KB), ssftls, ssfx509 and the crypto modules it uses
+add their own.
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 14–16 KB | — | 5.9–17.4 KB | — |
+| 12–14 KB | — | 5.9–17.6 KB | — |
 
 - **Peak Stack:** `pollOpen()` running chain verification: two parsed certificates (sized by the
   ssfx509 limits) over a signature check, 10.1 KB at the defaults and 14 KB with RSA-4096
   chains built; a P-256, RSA-2048 and ML-DSA-44 verify-only build peaks at 5.9 KB. With an
   ML-DSA client key possible (`SSF_TLSC_CONFIG_MLDSA` 2, the default when ML-DSA signing is
-  built) the peak is that signature: 17.3 KB with ML-DSA-87 built. Not included: the inner transport, the trace
+  built) the peak is that signature: 17.5 KB with ML-DSA-87 built. Not included: the inner transport, the trace
   callback, libc and the port layer.
 - **Session:** `SSFTLSCSession_t` is caller owned, about 27 KB at the default record sizes; it is
   mostly the receive and send record buffers (`SSF_TLSC_CONFIG_MAX_RECV_RECORD`,

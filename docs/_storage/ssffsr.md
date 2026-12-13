@@ -463,13 +463,13 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 7.4–9.0 KB | 4 B | 0.8–2.6 KB | — |
+| 8.1–10 KB | 4 B | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4. The
   4 B of static RAM ties readers to their mount.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
-  Mount (784 B), then a Service that opens a sector (768 B); with it, Mount and Format deriving
-  keys (2.6 KB and 2.5 KB). With `ssffssim` as the port the measured peak is 1.1–2.6 KB.
+  Mount (984 B), then a Service that opens a sector (832 B); with it, Mount and Format deriving
+  keys (2.9 KB and 2.6 KB). With `ssffssim` as the port the measured peak is 1.1–2.9 KB.
 - `SSFFSRVol_t` is 152 bytes (296 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
   56. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
 

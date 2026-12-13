@@ -1,0 +1,107 @@
+SSFFSR: SECURITY AND CORRECTNESS AUDIT (ELEVENTH)
+===============================================================================
+Audit date : 2026-12-13
+Scope      : _storage/ssffsr.c / .h, docs/_storage/ssffsr.md and the ssffsr unit test at
+             b54e107 (branch mqtt, pushed). The only library change since the tenth audit is
+             b54e107: a keyed Mount gives KEY when a newer header belongs to another volume
+             (audit 10 R01). Audit 10 read all the code at 4fc9e72, and that review stands
+             for everything else. This pass reviews b54e107 and re-measures the stack
+             figures audit 10 left unchecked.
+Threat     : As the first ten audits.
+Method     :
+             - Read b54e107 against the Mount scan as a whole, and walked the edge cases
+               (I02).
+             - Exported HEAD with git archive (the working tree holds another session's
+               uncommitted ssffsr_ut.c) and, from that copy:
+               - ran probe pk (audit 10) at PU 16 / 4 KB with ASan + UBSan;
+               - built with ninja and ran ssffsr-p1 and ssfnand-upper-p16 / -p1 (ssffsr and
+                 ssffs over the NAND layer).
+             - tools/stack-usage/run.sh stack on Cortex-M4 -Os, encryption 0 and 1, first as
+               is, then with the port's calls pruned (PRUNE <entry>:SSFFSSim*) to get
+               ssffsr's own figure, as ssffsr.md quotes it.
+             - No file in the tree was changed except this one.
+Status     : CLOSED 2026-12-13. No code findings; I01 FIXED.
+
+Summary
+-------
+  b54e107 does what audit 10 R01 asked, and nothing more.
+  - Probe pk now gives KEY for the old key after a reformat under a new key, and after a
+    reformat without a key, and the newer volume then reads back intact.
+  - The unit tests pass, the NAND-layer builds included.
+  - The Mount scan's frame is the same size as before the fix.
+  The only drift is in the docs: ssffsr.md's peak-stack figures are below what the code
+  uses now.
+
+  Id   Sev     Area             Short
+  I01  doc     ssffsr.md        FIXED. Peak Stack figures were stale: Mount 984 B plain, not 784 B
+  I02  info    checked          b54e107 edge cases and runs, nothing found
+
+===============================================================================
+DOC
+===============================================================================
+
+I01. Peak stack figures
+    ssffsr.md, Resources, says:
+      "Without encryption the peak is Mount (784 B), then a Service that opens a sector
+       (768 B); with it, Mount and Format deriving keys (2.6 KB and 2.5 KB). With ssffssim
+       as the port the measured peak is 1.1-2.6 KB."
+    Measured at b54e107, Cortex-M4 -Os, thread support 0, ssffsr's own (port pruned):
+
+               Mount   Format  Service  Append  Reset  ReadRecord  Task
+      plain    984     624     832      736     784    560         144
+      enc      2872    2576    1512     1416    1264   1408        144
+
+    With ssffssim, unpruned: plain peaks at 1160 B (Service), encrypted at 2872 B (Mount).
+    b54e107 did not cause this. _SSFFSRMountScan's frame is 592 B both before and after it,
+    so the figures were already stale. The likely cause is 89a5a16 (header 104 -> 120
+    bytes, a raw header buffer in the Mount scan and in each header read).
+    Fix: "Mount (984 B), then a Service that opens a sector (832 B); with it, Mount and
+    Format deriving keys (2.9 KB and 2.6 KB). With ssffssim as the port the measured peak
+    is 1.1-2.9 KB." KB is 1000 B with 2 significant figures, the README rule
+    (wip/resources_plan.txt S4: 3,122 B is published as 3.1 KB).
+    The Resources table and the README row were stale too. tools/stack-usage/ranges.py
+    --only min,max at b54e107, ssffsr rows:
+      min  flash  8058 B  ram 4  stack 1144 B (SSFFSRService)
+      max  flash 10345 B  ram 4  stack 2920 B (SSFFSRMount)
+    so "7.4-9.0 KB | 4 B | 0.8-2.6 KB" becomes "8.1-10 KB | 4 B | 1.1-2.9 KB", and footnote
+    70's ssffssim peak becomes 1.1-2.9 KB.
+    (run.sh size SSFFSR still fails to link the unencrypted build on ssfUnusedPtr. ranges.py
+    has the stub, run.sh does not: the open item from before audit 10.)
+    Fixed 2026-12-13: ssffsr.md prose and table, README row and footnote 70. doccheck and
+    linkcheck pass.
+
+===============================================================================
+INFO
+===============================================================================
+
+I02. Looked at, nothing found
+    - The newest-header tracking starts on the first header that decodes (isAnyDecoded is
+      still false then) and keeps the highest sequence after that.
+    - The check runs only with a key, and only when a header strictly newer than the head
+      exists. A header with the same sequence as the head is not checked, and none can
+      exist legitimately: Format numbers its head above every decodable header.
+    - _SSFFSRIsOtherKey derives into a local KCV. It leaves vol->salt, kcv and hdrKey alone,
+      and the head's subkeys are derived again afterwards anyway.
+    - A newer header of the same key, with a different salt (reformatted under the same
+      key), passes the KCV check and authenticates. It is a candidate, so it becomes the
+      head as before.
+    - A forged newer header:
+        - With the encrypted flag set and the real KCV and salt copied in (both are
+          public), its tag fails and it is passed over, as before.
+        - Unencrypted, or with any other KCV, it gives KEY. That denial is the accepted
+          trade from audit 10 R01, and ssffsr.md lists it.
+    - Changed outcome, no harm: under a key, a newer header of another geometry or format
+      version that is unencrypted, or under another key, now gives KEY. Before 89a5a16 it
+      gave MISMATCH; between 89a5a16 and b54e107 it was skipped. Mount stops either way and
+      writes nothing.
+    - Accepted limit: if the newest header decodes in the scan but then fails both reads
+      when read again, the check is skipped and the older head is taken, as before b54e107.
+      It needs the same unit to read back, then fail twice in a row.
+    - Runs, all from the HEAD export:
+        - probe pk: KEY / OK in both variants.
+        - ssffsr-p1 PASS, 7.0 s.
+        - ssfnand-upper-p16 PASS, 1.5 s; ssfnand-upper-p1 PASS, 1.7 s.
+        - PU 16 / 4 KB with ASan + UBSan PASS, 0 reports (the b54e107 snapshot, run before
+          the commit).
+    - Not run: the big-endian cross targets. b54e107 adds no encoding; it compares decoded
+      fields and KCV bytes only.

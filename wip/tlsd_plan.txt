@@ -648,8 +648,13 @@ Step 8  After the handshake
             server answers before its next data), record_size_limit splitting the server's
             records, close_notify from either side.
           Close: either side's close_notify ends the connection (the other answers with its
-            own; ssftlsc does too): the server's recv() returns CLOSED and the child moves to
-            ERROR with its keys wiped; no half-close. For the Step 9 doc.
+            own; ssftlsc does too; no half-close). Added on review (user, 2026-12-13): state
+            SSF_TLSD_CONN_CLOSED, between CONNECTED and ERROR, for a connected session ended
+            by either side's close_notify; keys wiped, recv() and send() return CLOSED. A
+            close_notify mid-handshake, or the TCP connection ending without one, stays ERROR.
+            Tests: both close orders, a TCP end without close_notify, a close_notify in place
+            of the client Finished (RFC 8448 trace); mutants always/never CLOSED and CLOSED
+            without the connected check all caught. For the Step 9 doc.
           UT hook: earlySkip (ClientHello1 taken as sending early_data, with a small bound).
           Tests: the HRR test's session-id runs send early_data in ClientHello1 and a 0-RTT
             record before ClientHello2 (skipped by its outer type); loopback: records within

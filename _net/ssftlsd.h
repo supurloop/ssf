@@ -106,6 +106,8 @@ typedef enum
     SSF_TLSD_CONN_WAIT_PERMIT,       /* Accepted; waits for a handshake permit */
     SSF_TLSD_CONN_HANDSHAKE,         /* Holds a permit; the handshake is running */
     SSF_TLSD_CONN_CONNECTED,         /* Handshake complete; application data flows */
+    SSF_TLSD_CONN_CLOSED,            /* Ended by close_notify, either side's; keys wiped; */
+                                     /* recv() and send() return CLOSED                   */
     SSF_TLSD_CONN_ERROR,             /* Failed; every call but close() returns ERROR or CLOSED */
     SSF_TLSD_CONN_MAX
 } SSFTLSDConnState_t;

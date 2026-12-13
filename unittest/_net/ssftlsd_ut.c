@@ -1566,6 +1566,24 @@ static void _SSFTLSDUnitTestRfc8448(void)
     SSFTLSRecordStateDeInit(&st);
     _utConn[0].transport.close(&_utConn[0].transport);
 
+    /* A close_notify in place of the client Finished aborts the handshake: not a close */
+    _UTR8Hello();
+    SSF_ASSERT(_UTPump(0, NULL) == SSF_NET_IO_WANT_READ);
+    {
+        static const uint8_t closeNotify[2] = { 1u, SSF_TLS_ALERT_CLOSE_NOTIFY };
+        uint8_t rec[64];
+        size_t recLen = 0;
+
+        _UTR8State(&st, _utR8CHsTraffic);
+        SSF_ASSERT(SSFTLSRecordEncrypt(&st, SSF_TLS_CT_ALERT, closeNotify, sizeof(closeNotify),
+                                       rec, sizeof(rec), &recLen));
+        SSFTLSRecordStateDeInit(&st);
+        _UTSockQueue(&_utSock[0], rec, recLen);
+    }
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_CLOSED);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+    _utConn[0].transport.close(&_utConn[0].transport);
+
     /* A change_cipher_spec before the client Finished is skipped (RFC 8446 5) */
     _UTR8Hello();
     SSF_ASSERT(_UTPump(0, NULL) == SSF_NET_IO_WANT_READ);
@@ -2821,7 +2839,9 @@ static void _SSFTLSDUnitTestAfterHandshake(void)
     SSF_ASSERT(cli->send(cli, ping, sizeof(ping), &n) == SSF_NET_IO_ERROR);
     SSF_ASSERT(_UTLoopRecvAll(srv, got, sizeof(got), &last) == 0u);
     SSF_ASSERT(last == SSF_NET_IO_CLOSED);
-    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CLOSED);
+    SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_CLOSED);
+    SSF_ASSERT(srv->send(srv, ping, sizeof(ping), &n) == SSF_NET_IO_CLOSED);
     _UTLoopEnd();
 
     /* The client closing first: the server answers with its own and ends, keys wiped */
@@ -2830,10 +2850,19 @@ static void _SSFTLSDUnitTestAfterHandshake(void)
     SSF_ASSERT(cli->shutdown(cli) == SSF_NET_IO_SUCCESS);
     SSF_ASSERT(_UTLoopRecvAll(srv, got, sizeof(got), &last) == 0u);
     SSF_ASSERT(last == SSF_NET_IO_CLOSED);
-    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
-    SSF_ASSERT(srv->send(srv, ping, sizeof(ping), &n) == SSF_NET_IO_ERROR);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CLOSED);
+    SSF_ASSERT(_utConn[0].rec.clientAppTrafficSecret[0] == 0u);
+    SSF_ASSERT(srv->send(srv, ping, sizeof(ping), &n) == SSF_NET_IO_CLOSED);
     SSF_ASSERT(_UTLoopRecvAll(cli, got, sizeof(got), &last) == 0u);
     SSF_ASSERT(last == SSF_NET_IO_CLOSED);
+    _UTLoopEnd();
+
+    /* The client's TCP connection ending without close_notify is a failure, not a close */
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _utSock[0].isPeerClosed = true;
+    SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_CLOSED);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
     _UTLoopEnd();
     _UTTeardown();
     SSFRTCDeInit();

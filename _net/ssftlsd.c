@@ -462,18 +462,23 @@ static void _SSFTLSDWipeSecrets(SSFTLSDConn_t *c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a failed connection; returns CLOSED if the peer closed, else ERROR.                      */
+/* Ends a connection: CLOSED after a close_notify once connected, else failed; returns CLOSED if */
+/* the peer closed, else ERROR.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFTLSDFail(SSFTLSDConn_t *c)
 {
     SSFNetIOResult_t nr;
+    bool isClean;
 
     SSF_REQUIRE(c != NULL);
 
+    /* Did a connected session end by either side's close_notify (RFC 8446 6.1)? */
+    isClean = (c->state == SSF_TLSD_CONN_CONNECTED) &&
+              (c->rec.peerCloseNotify || c->rec.closeNotifySent);
     nr = SSFTLSRecFail(&c->rec);
     _SSFTLSDWipeSecrets(c);
     _SSFTLSDReleasePermit(c);
-    c->state = SSF_TLSD_CONN_ERROR;
+    c->state = isClean ? SSF_TLSD_CONN_CLOSED : SSF_TLSD_CONN_ERROR;
     return nr;
 }
 
@@ -2541,6 +2546,7 @@ static SSFNetIOResult_t _SSFTLSDAdvance(SSFTLSDConn_t *c)
     SSF_REQUIRE(c != NULL);
 
     if (c->state == SSF_TLSD_CONN_CONNECTED) return SSF_NET_IO_SUCCESS;
+    if (c->state == SSF_TLSD_CONN_CLOSED) return SSF_NET_IO_CLOSED;
     /* Is it failed or not accepted? */
     if ((c->state == SSF_TLSD_CONN_ERROR) || (c->state == SSF_TLSD_CONN_IDLE))
     {

@@ -2007,7 +2007,8 @@ static void _SSFTLSDUnitTestKeyExchange(void)
         }
     }
 
-    /* record_size_limit 64: every record carries at most 63 bytes (RFC 8449 4) */
+    /* record_size_limit 64: every protected record carries at most 63 bytes; the plaintext */
+    /* ServerHello is not subject to it and goes whole in one record (RFC 8449 4, T12)       */
     SSF_ASSERT(SSFX25519KeyGen(kx, &kx[32]));
     _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
     {
@@ -2023,6 +2024,13 @@ static void _SSFTLSDUnitTestKeyExchange(void)
         size_t off = 0;
         uint32_t records = 0;
 
+        SSF_ASSERT(_utSock[0].tx[0] == SSF_TLS_CT_HANDSHAKE);
+        SSF_ASSERT(_utSock[0].tx[5] == SSF_TLS_HS_SERVER_HELLO);
+        SSF_ASSERT((((size_t)_utSock[0].tx[3] << 8) | _utSock[0].tx[4]) ==
+                   (4u + (((size_t)_utSock[0].tx[7] << 8) | _utSock[0].tx[8])));
+        SSF_ASSERT(_utSock[0].tx[6] == 0u);
+        off = _UTRecordAt(0, 0, SSF_TLS_CT_HANDSHAKE, 16384u);
+        SSF_ASSERT(off > (5u + 63u));
         while (off < _utSock[0].txLen)
         {
             uint8_t ct = _utSock[0].tx[off];

@@ -171,10 +171,14 @@ T11 DONE  ClientHello2's record_size_limit not reset or compared  [B04]
     variants RSL_ADDED and RSL_DROPPED, with and without a session id. Mutants: no compare,
     no reset (both caught).
 
-T12 OPEN  Plaintext ServerHello / HelloRetryRequest cut to the client's record_size_limit  [B05]
+T12 DONE  Plaintext ServerHello / HelloRetryRequest cut to the client's record_size_limit  [B05]
     ssftlsd.c:1825 uses SSFTLSRecSendRecordMax for every message. RFC 8449 4: the limit does
     not apply to unprotected messages. Legal, but a hybrid ServerHello (1.2 KB) to a client with
     limit 64 goes out as 20 records. Fix: max record size for unencrypted sends.
+    DONE: _SSFTLSDSendMsg cuts plaintext messages at maxSendRecord, protected ones at the
+    client's limit. Test (KeyExchange, limit 64): the ServerHello goes whole in one record,
+    every protected record stays at 63. Mutant: the old chunk (caught). Rows tlsdsmall
+    (768-byte send records), tlsdhrr0 pass.
 
 T13 OPEN  HRR_FOR_PQ asks for another hybrid when the client already sent one  [B06]
     ssftlsd.c:784-798 picks the server's first hybrid the client lists, ignoring its shares.

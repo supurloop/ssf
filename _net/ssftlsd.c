@@ -1842,7 +1842,9 @@ static SSFTLSIOResult_t _SSFTLSDSendMsg(SSFTLSDConn_t *c, bool isProtected)
 
     SSF_REQUIRE(c != NULL);
 
-    chunk = SSFTLSRecSendRecordMax(&c->rec);
+    /* Protected records keep the client's record_size_limit; the plaintext ServerHello or */
+    /* HelloRetryRequest is not subject to it (RFC 8449 4, audit T12)                        */
+    chunk = isProtected ? SSFTLSRecSendRecordMax(&c->rec) : c->rec.maxSendRecord;
     piece = &c->sendRecordBuf[SSF_TLS_RECORD_HEADER_SIZE];
     for (;;)
     {

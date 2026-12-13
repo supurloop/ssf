@@ -322,6 +322,7 @@ typedef enum SSFX509Purpose
     SSF_X509_PURPOSE_CODE_SIGNING,  /* Signed data: no hostname, EKU codeSigning, KU digitalSig */
     SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, /* TLS server, no hostname: EKU serverAuth, no SAN */
     SSF_X509_PURPOSE_EMAIL_PROTECTION, /* S/MIME: no hostname, EKU emailProtection, KU digitalSig */
+    SSF_X509_PURPOSE_CLIENT_AUTH,   /* TLS client: no hostname, EKU clientAuth, KU digitalSig */
     SSF_X509_PURPOSE_MAX
 } SSFX509Purpose_t;
 

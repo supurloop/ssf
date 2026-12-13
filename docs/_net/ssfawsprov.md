@@ -167,7 +167,7 @@ aws iot update-domain-configuration --domain-configuration-name "iot:Data-ATS" \
 ```
 
 **Server trust:** Amazon Root CA 1 (RSA 2048) and CA 3 (ECC P-256), optionally CA 2 and 4, loaded
-with `SSFTLSCTrustFromPEM()`. Call `SSFRTCInit()` and set the clock before the handshake.
+with `SSFTLSRecTrustFromPEM()`. Call `SSFRTCInit()` and set the clock before the handshake.
 
 **Port:** 8883, or 443 with ALPN `x-amzn-mqtt-ca` (`SSFTLSCSetALPN()`).
 
@@ -192,7 +192,7 @@ application sleeps on their `nextTimeout`.
 /* The application's own (storage, claim credentials, logging) */
 extern bool AppLoadBlob(uint8_t *blob, size_t size, size_t *len);
 extern bool AppStoreBlob(const uint8_t *blob, size_t len);
-extern const SSFTLSCTrustStore_t *AppAmazonRoots(void);  /* From SSFTLSCTrustFromPEM() */
+extern const SSFTLSRecTrustStore_t *AppAmazonRoots(void);  /* From SSFTLSRecTrustFromPEM() */
 extern const uint8_t *const appClaimChain[1];             /* Claim certificate DER */
 extern const uint32_t appClaimChainLen[1];
 extern const SSFPKey_t *AppClaimKey(void);                /* From SSFPKeyDecodeDER() */

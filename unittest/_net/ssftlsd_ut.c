@@ -2234,7 +2234,7 @@ static const char _utLoopHost[] = "loop.example";
 #define UT_LOOP_NOW (1798761600ull)  /* 2027-01-01: the client checks validity against it */
 static const uint8_t *_utLoopCa[1] = { _utLoopCaCert };
 static const uint32_t _utLoopCaLens[1] = { sizeof(_utLoopCaCert) };
-static const SSFTLSCTrustStore_t _utLoopTrust = { _utLoopCa, _utLoopCaLens, 1u };
+static const SSFTLSRecTrustStore_t _utLoopTrust = { _utLoopCa, _utLoopCaLens, 1u };
 static SSFTLSCSession_t _utCli;
 static SSFPKey_t _utLoopKey;
 static int16_t _utLoopAlertCli;      /* The alert the client last received, -1 for none */
@@ -2293,7 +2293,7 @@ static bool _UTLoopMove(UTFakeSock_t *from, UTFakeSock_t *to)
 }
 
 /* Starts a client toward loop.example (ALPN alpnOpt) and accepts child 0 for it */
-static void _UTLoopStart(const SSFTLSCTrustStore_t *trustOpt, const char *const *alpnOpt,
+static void _UTLoopStart(const SSFTLSRecTrustStore_t *trustOpt, const char *const *alpnOpt,
                          uint8_t alpnCount)
 {
     _UTSockInit(&_utCliSock);
@@ -2462,7 +2462,7 @@ static bool _UTLoopSniRefuse(const char *nameStr, void *ctxOpt)
 }
 
 /* Runs a handshake that must fail; checks each side's alert reached the other */
-static void _UTLoopFail(const SSFTLSCTrustStore_t *trustOpt, const char *const *alpnOpt,
+static void _UTLoopFail(const SSFTLSRecTrustStore_t *trustOpt, const char *const *alpnOpt,
                         uint8_t alpnCount, bool isServerAlert, uint8_t desc)
 {
     _UTLoopStart(trustOpt, alpnOpt, alpnCount);
@@ -2497,7 +2497,7 @@ static void _SSFTLSDUnitTestLoopFail(void)
     static const char *const srvAlpn[] = { "http/1.1" };
     static const uint8_t *otherCa[1] = { _utClientP256Cert };
     static const uint32_t otherCaLens[1] = { sizeof(_utClientP256Cert) };
-    static const SSFTLSCTrustStore_t otherTrust = { otherCa, otherCaLens, 1u };
+    static const SSFTLSRecTrustStore_t otherTrust = { otherCa, otherCaLens, 1u };
 
     SSF_ASSERT(SSFRTCInit());
     SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));

@@ -157,7 +157,7 @@ typedef void (*SSFHTTPCEventFn_t)(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent
 /* TLS options of an https connection; app owned, must outlive the connection */
 typedef struct
 {
-    const SSFTLSCTrustStore_t *trust;    /* Required */
+    const SSFTLSRecTrustStore_t *trust;    /* Required */
     const uint8_t *const *clientChainDerOpt; /* Mutual TLS; NULL => none */
     const uint32_t *clientChainLensOpt;
     uint8_t clientChainCount;

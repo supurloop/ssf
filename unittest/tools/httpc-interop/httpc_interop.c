@@ -9,9 +9,9 @@
 /*   httpc_interop --port P [--host H] [--tls --ca PEM [--cert PEM --key PEM]]                   */
 /*                 [--method M] [--target T] [--field "Name: value"]...                          */
 /*                 [--body STR | --upload N [--chunked]] [--requests N] [--keep S] [--gap-ms N]  */
-/*                 [--linger-ms N] [--max-body N] [--retry] [--hold N] [--rx N] [--tx N]          */
+/*                 [--linger-ms N] [--max-body N] [--retry] [--hold N] [--rx N] [--tx N]         */
 /*                 [--resp-ms N] [--idle-ms N] [--total-ms N] [--conns K [--port2 P [--host2 H]]] */
-/*                 [--basic USER:PASS] [--save PATH]                                              */
+/*                 [--basic USER:PASS] [--save PATH]                                             */
 /*                                                                                               */
 /*   --tls         https on --port; --ca the trust anchors (PEM bundle), --cert / --key the     */
 /*                 client chain (PEM, leaf first) and key for mutual TLS                         */
@@ -209,11 +209,11 @@ int main(int argc, char **argv)
     static const uint8_t *caDers[255];
     static uint32_t caLens[255];
     static char auth[512];
-    static SSFTLSCTrustStore_t trust;
+    static SSFTLSRecTrustStore_t trust;
     static uint8_t certPool[16384];
     static const uint8_t *chainDers[4];
     static uint32_t chainLens[4];
-    static SSFTLSCTrustStore_t chain;
+    static SSFTLSRecTrustStore_t chain;
     static uint8_t keyDer[4096];
     static SSFPKey_t key;
     uint8_t count, chainCount = 0;
@@ -291,8 +291,8 @@ int main(int argc, char **argv)
     if (caPath != NULL)
     {
         if (!_Append(&caPem, &caLen, caPath)) { printf("error ca-unreadable\n"); return 3; }
-        if (SSFTLSCTrustFromPEM(caPem, caLen, caPool, sizeof(caPool), caDers, caLens, 255u, &trust,
-                                &used, &count) != SSF_TLSC_TRUST_OK)
+        if (SSFTLSRecTrustFromPEM(caPem, caLen, caPool, sizeof(caPool), caDers, caLens, 255u,
+                                  &trust, &used, &count) != SSF_TLSREC_TRUST_OK)
         { printf("error trust-load\n"); return 3; }
     }
     if (certPath != NULL)
@@ -301,8 +301,8 @@ int main(int argc, char **argv)
         size_t cl = 0, kl = 0;
 
         if (!_Append(&cp, &cl, certPath) || !_Append(&kp, &kl, keyPath)) { printf("error cert-unreadable\n"); return 3; }
-        if (SSFTLSCTrustFromPEM(cp, cl, certPool, sizeof(certPool), chainDers, chainLens, 4u, &chain,
-                                &used, &chainCount) != SSF_TLSC_TRUST_OK)
+        if (SSFTLSRecTrustFromPEM(cp, cl, certPool, sizeof(certPool), chainDers, chainLens, 4u,
+                                  &chain, &used, &chainCount) != SSF_TLSREC_TRUST_OK)
         { printf("error cert-pem\n"); return 3; }
         if (!SSFPKeyDecodePEM(kp, kl, keyDer, sizeof(keyDer), &key)) { printf("error key-pem\n"); return 3; }
     }

@@ -5,8 +5,10 @@
 The part of a TLS 1.3 connection (RFC 8446) that is the same for client and server: records
 sent and received over an inner transport with partial I/O, handshake message reassembly,
 alerts, close_notify, KeyUpdate, record_size_limit (RFC 8449), the application key schedule
-and the exporter. Used by the TLS client [`ssftlsc`](../../_net/README.md#ssftlsc-tls-13-client);
-an application never calls it.
+and the exporter, and the certificate handling both sides share (the Certificate message, chain
+alerts, CertificateVerify verification). Used by the TLS client
+[`ssftlsc`](../../_net/README.md#ssftlsc-tls-13-client) and the TLS server ssftlsd; an application
+calls only [`SSFTLSRecTrustFromPEM`](#ssftlsrectrustfrompem), to build a trust store for either.
 
 [Dependencies](#dependencies) | [Design](#design) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -21,8 +23,11 @@ an application never calls it.
 - [`ssftls`](../_crypto/ssftls.md) — key schedule, transcript, AEAD record protection
 - [`ssfhkdf`](../_crypto/ssfhkdf.md), [`ssfcrypt`](../../_crypto/ssfcrypt.h)
 - [`ssfx509`](../_codec/ssfx509.md), [`ssfpkey`](../_codec/ssfpkey.md),
-  [`ssfasn1`](../_codec/ssfasn1.md), [`ssfsha3`](../_crypto/ssfsha3.md) — the certificate and
-  key match
+  [`ssfasn1`](../_codec/ssfasn1.md), [`ssfsha3`](../_crypto/ssfsha3.md),
+  [`ssfpem`](../_codec/ssfpem.md) — certificates, the key match and the trust store
+- [`ssfsha2`](../_crypto/ssfsha2.md), [`ssfecdsa`](../_crypto/ssfecdsa.md),
+  [`ssfrsa`](../_crypto/ssfrsa.md), [`ssfed25519`](../_crypto/ssfed25519.md),
+  [`ssfmldsa`](../_crypto/ssfmldsa.md) — CertificateVerify verification, each algorithm as built
 
 <a id="design"></a>
 
@@ -47,6 +52,9 @@ an application never calls it.
   cannot keep a call from returning.
 - **Secrets** are wiped with [`Scrub`](#ssftlsrecscrub); in a role's unit-test build each wipe
   is reported to `_ssftlsrecScrubTestHook`.
+- **Certificate verification follows the build:** [`SchemeMatchesKey`](#ssftlsrecschemematcheskey)
+  and [`VerifyCV`](#ssftlsrecverifycv) accept an algorithm when its module is built (P-256 /
+  P-384 curves, RSA-PSS, each ML-DSA set). A role narrows that to what it offered.
 - **No DBC in the byte helpers** `_SSFTLSRecGet16`, `_SSFTLSRecGet24` and `_SSFTLSRecPut24`: they
   run per field on buffers the callers have bounded.
 
@@ -55,6 +63,13 @@ an application never calls it.
 ## [↑](#ssftlsrec--tls-13-record-connection) API Summary
 
 <a id="functions"></a>
+
+| Function | Description |
+|---|---|
+| [`SSFTLSRecTrustResult_t SSFTLSRecTrustFromPEM(pem, pemLen, poolOpt, poolSize, dersOpt, lensOpt, maxCount, storeOutOpt, poolUsedOut, countOut)`](#ssftlsrectrustfrompem) | Build a trust store from PEM, for an application |
+
+For the TLS roles:
+
 
 | Function | Description |
 |---|---|
@@ -84,6 +99,19 @@ an application never calls it.
 | [`bool SSFTLSRecCertMatchesKey(der, derLen, key)`](#ssftlsreccertmatcheskey) | Check a leaf certificate holds a private key's public key |
 | [`size_t SSFTLSRecCertMsgLen(chainLens, count)`](#ssftlsreccertmsglen) | Length of a chain's Certificate message |
 | [`void SSFTLSRecCertMsgCopy(chainDer, chainLens, count, off, dstOut, dstSize)`](#ssftlsreccertmsgcopy) | Part of a chain's Certificate message |
+| [`SSFTLSRecLeafKey_t SSFTLSRecLeafKeyType(cert)`](#ssftlsrecleafkeytype) | Key type of a certificate |
+| [`bool SSFTLSRecSchemeMatchesKey(scheme, key)`](#ssftlsrecschemematcheskey) | Check a CertificateVerify scheme fits a key type |
+| [`uint8_t SSFTLSRecChainAlert(code)`](#ssftlsrecchainalert) | Alert for a failed chain |
+| [`bool SSFTLSRecParseCertificate(body, bodyLen, chainDerPtrsOut, chainDerLensOut, chainLenOut, seenOut, alertOut)`](#ssftlsrecparsecertificate) | Parse a Certificate message |
+| [`bool SSFTLSRecVerifyCV(scheme, pubKey, pubKeyLen, content, contentLen, sig, sigLen)`](#ssftlsrecverifycv) | Verify a CertificateVerify signature |
+
+<a id="types"></a>
+
+| Type | Description |
+|---|---|
+| `SSFTLSRecTrustStore_t` | Trust anchors: `caDer` / `caDerLen`, `count` DER CA certificates in caller memory |
+| `SSFTLSRecTrustResult_t` | [`SSFTLSRecTrustFromPEM`](#ssftlsrectrustfrompem) results, `SSF_TLSREC_TRUST_*` |
+| `SSFTLSRecLeafKey_t` | A certificate's key type, `SSF_TLSREC_LEAF_KEY_*`: `UNKNOWN`, `P256`, `P384`, `RSA`, `ED25519`, `MLDSA44`, `MLDSA65`, `MLDSA87` |
 
 <a id="data"></a>
 
@@ -96,6 +124,52 @@ an application never calls it.
 ## [↑](#ssftlsrec--tls-13-record-connection) Function Reference
 
 In every table `r` is the role's record connection, set up as in [Design](#design). Non-`NULL`.
+
+<a id="ssftlsrectrustfrompem"></a>
+
+### [↑](#functions) [`SSFTLSRecTrustResult_t SSFTLSRecTrustFromPEM()`](#functions)
+
+```c
+SSFTLSRecTrustResult_t SSFTLSRecTrustFromPEM(const char *pem, size_t pemLen, uint8_t *poolOpt,
+                                             size_t poolSize, const uint8_t **dersOpt,
+                                             uint32_t *lensOpt, uint8_t maxCount,
+                                             SSFTLSRecTrustStore_t *storeOutOpt,
+                                             size_t *poolUsedOut, uint8_t *countOut);
+```
+
+Builds a trust store from PEM text: one certificate or a bundle of them (RFC 7468), with text
+allowed between blocks if it holds no `-----BEGIN` / `-----END` marker. Each certificate is
+decoded as DER into `poolOpt`, one after another, and `*storeOutOpt` becomes
+`{ dersOpt, lensOpt, count }`, ready for `SSFTLSCInit()` or the server's client authentication.
+Pool and arrays must stay valid while a session uses the store.
+
+- **Fails closed:** every block must be a CERTIFICATE that parses as exactly one X.509
+  certificate, so a stray key, a malformed block (a damaged BEGIN line included: its END line is
+  then a stray marker), one more certificate than `maxCount`, or a pool too small rejects the
+  whole input. On an error the store is `{ NULL, NULL, 0 }`, `*poolUsedOut` is 0 and `*countOut`
+  is the 0-based index of the certificate block at fault.
+- **Measuring:** with `poolOpt` `NULL`, the pool size and count needed are reported, for up to
+  255 certificates; this checks the PEM and labels but cannot parse the certificates.
+- Anchors are not checked for the CA flag or validity here; the chain verifier does that on
+  every handshake. On a host, read the file into a buffer first, e.g. `fread()` of a CA bundle.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `pem` | in-untrusted | `const char *` | PEM text; need not be NUL-terminated. Non-`NULL`. |
+| `pemLen` | in | `size_t` | Bytes of `pem` |
+| `poolOpt` | out | `uint8_t *` | Receives the DER certificates; must not overlap `pem` (asserts). `NULL` measures. |
+| `poolSize` | in | `size_t` | Bytes at `poolOpt` |
+| `dersOpt` | out | `const uint8_t **` | `maxCount` entries: each certificate's place in the pool. Non-`NULL` with `poolOpt`. |
+| `lensOpt` | out | `uint32_t *` | `maxCount` entries: each certificate's length. Non-`NULL` with `poolOpt`. |
+| `maxCount` | in | `uint8_t` | Most certificates; ignored when measuring (255) |
+| `storeOutOpt` | out | `SSFTLSRecTrustStore_t *` | Receives the store. Non-`NULL` with `poolOpt`. |
+| `poolUsedOut` | out | `size_t *` | Pool bytes used (or needed). Non-`NULL`. |
+| `countOut` | out | `uint8_t *` | Certificates loaded (or found), or the index of the one at fault. Non-`NULL`. |
+
+**Returns:** `SSF_TLSREC_TRUST_OK`; `SSF_TLSREC_TRUST_ERR_PEM` a malformed PEM block (BEGIN / END
+lines, Base64); `_LABEL` a block that is not a CERTIFICATE; `_CERT` a CERTIFICATE that is not
+exactly one X.509 certificate; `_COUNT` more certificates than `maxCount` (255 when measuring);
+`_SIZE` the certificates do not fit `poolSize` bytes; `_EMPTY` no certificate in the input.
 
 <a id="ssftlsrecscrub"></a>
 
@@ -580,3 +654,111 @@ certificates in place.
 | `dstSize` | in | `size_t` | Bytes to copy; `off + dstSize` at most [`SSFTLSRecCertMsgLen`](#ssftlsreccertmsglen) |
 
 **Returns:** nothing.
+
+<a id="ssftlsrecleafkeytype"></a>
+
+### [↑](#functions) [`SSFTLSRecLeafKey_t SSFTLSRecLeafKeyType()`](#functions)
+
+```c
+SSFTLSRecLeafKey_t SSFTLSRecLeafKeyType(const SSFX509Cert_t *cert);
+```
+
+The type of a parsed certificate's subject public key, for matching its CertificateVerify.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `cert` | in | `const SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
+
+**Returns:** the key type; `SSF_TLSREC_LEAF_KEY_UNKNOWN` for any other key, or an ML-DSA set not
+built.
+
+<a id="ssftlsrecschemematcheskey"></a>
+
+### [↑](#functions) [`bool SSFTLSRecSchemeMatchesKey()`](#functions)
+
+```c
+bool SSFTLSRecSchemeMatchesKey(uint16_t scheme, SSFTLSRecLeafKey_t key);
+```
+
+Checks a CertificateVerify signature scheme can be made with a key type: an ECDSA scheme fixes
+its curve and an ML-DSA scheme its set (draft-ietf-tls-mldsa 3.2).
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `scheme` | in-untrusted | `uint16_t` | Signature scheme (`SSF_TLS_SIG_*`) |
+| `key` | in | `SSFTLSRecLeafKey_t` | Key type from [`LeafKeyType`](#ssftlsrecleafkeytype) |
+
+**Returns:** true if the scheme is built and goes with `key`; false otherwise, `rsa_pkcs1_*`
+included.
+
+<a id="ssftlsrecchainalert"></a>
+
+### [↑](#functions) [`uint8_t SSFTLSRecChainAlert()`](#functions)
+
+```c
+uint8_t SSFTLSRecChainAlert(SSFX509VerifyCode_t code);
+```
+
+The alert (RFC 8446 6.2) for a chain that failed verification: `unsupported_certificate`,
+`certificate_expired`, `unknown_ca`, `certificate_unknown`, or `bad_certificate` for the rest.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `code` | in | `SSFX509VerifyCode_t` | Why verification failed; not `SSF_X509_VERIFY_OK` |
+
+**Returns:** the alert description.
+
+<a id="ssftlsrecparsecertificate"></a>
+
+### [↑](#functions) [`bool SSFTLSRecParseCertificate()`](#functions)
+
+```c
+bool SSFTLSRecParseCertificate(const uint8_t *body, size_t bodyLen,
+                               const uint8_t **chainDerPtrsOut, uint32_t *chainDerLensOut,
+                               uint8_t *chainLenOut, uint8_t *seenOut, uint8_t *alertOut);
+```
+
+Parses a Certificate message body (RFC 8446 4.4.2) with an empty certificate_request_context.
+Every entry is checked; the first `SSF_X509_CONFIG_MAX_CHAIN_DEPTH` are kept, pointing into
+`body`. An empty certificate_list fails with `decode_error`, as a server's must not be empty
+(4.4.2.4); a server, to which a client may send an empty one, checks for that first.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `body` | in-untrusted | `const uint8_t *` | Message body, after the 4-byte header. Non-`NULL`. |
+| `bodyLen` | in | `size_t` | Bytes of `body` |
+| `chainDerPtrsOut` | out | `const uint8_t **` | `SSF_X509_CONFIG_MAX_CHAIN_DEPTH` entries: the certificates kept, leaf first. Non-`NULL`. |
+| `chainDerLensOut` | out | `uint32_t *` | Their lengths. Non-`NULL`. |
+| `chainLenOut` | out | `uint8_t *` | Certificates kept. Non-`NULL`. |
+| `seenOut` | out | `uint8_t *` | Certificates in the message, saturating at 255. Non-`NULL`. |
+| `alertOut` | out | `uint8_t *` | On failure, the alert: `decode_error`, `illegal_parameter` (a context) or `unsupported_extension` (an entry extension). Non-`NULL`. |
+
+**Returns:** true if the message is well formed and holds at least one certificate.
+
+<a id="ssftlsrecverifycv"></a>
+
+### [↑](#functions) [`bool SSFTLSRecVerifyCV()`](#functions)
+
+```c
+bool SSFTLSRecVerifyCV(uint16_t scheme, const uint8_t *pubKey, size_t pubKeyLen,
+                       const uint8_t *content, size_t contentLen, const uint8_t *sig,
+                       size_t sigLen);
+```
+
+Verifies a CertificateVerify signature (RFC 8446 4.4.3) over the signed content: 64 spaces,
+the role's context string with its 0, and the transcript hash. ECDSA and RSA-PSS hash the
+content with the scheme's hash (PSS with MGF1 of that hash and a salt of its length); Ed25519
+and ML-DSA (empty context) take it whole.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `scheme` | in-untrusted | `uint16_t` | Signature scheme; the caller has matched it to the key with [`SchemeMatchesKey`](#ssftlsrecschemematcheskey) |
+| `pubKey` | in-untrusted | `const uint8_t *` | The certificate's public key: an uncompressed point, an RSAPublicKey, or raw Ed25519 / ML-DSA bytes. Non-`NULL`. |
+| `pubKeyLen` | in | `size_t` | Bytes of `pubKey` |
+| `content` | in | `const uint8_t *` | Signed content. Non-`NULL`. |
+| `contentLen` | in | `size_t` | Bytes of `content` |
+| `sig` | in-untrusted | `const uint8_t *` | Signature. Non-`NULL`. |
+| `sigLen` | in | `size_t` | Bytes of `sig` |
+
+**Returns:** true if the signature verifies; false for a bad signature, a key or signature of
+the wrong size, or a scheme not built.

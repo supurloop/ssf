@@ -109,7 +109,7 @@ static void DocUse(SSFHTTPCConn_t *conn)
     }
 }
 
-static void DocTrust(SSFTLSCTrustStore_t *trust)
+static void DocTrust(SSFTLSRecTrustStore_t *trust)
 {
     static uint8_t pool[4096];
     static const uint8_t *ders[4];
@@ -122,8 +122,8 @@ static void DocTrust(SSFTLSCTrustStore_t *trust)
     if (f == NULL) { printf("error ca\n"); exit(3); }
     n = fread(pem, 1, sizeof(pem) - 1u, f);
     fclose(f);
-    if (SSFTLSCTrustFromPEM(pem, n, pool, sizeof(pool), ders, lens, 4u, trust, &used, &count) !=
-        SSF_TLSC_TRUST_OK) { printf("error trust\n"); exit(3); }
+    if (SSFTLSRecTrustFromPEM(pem, n, pool, sizeof(pool), ders, lens, 4u, trust, &used, &count) !=
+        SSF_TLSREC_TRUST_OK) { printf("error trust\n"); exit(3); }
 }
 
 static void DocInit(void)

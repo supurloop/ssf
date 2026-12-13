@@ -136,7 +136,7 @@ Strings are app owned, must stay valid, and are checked by each `open()`.
 
 <!-- doccheck: body -->
 ```c
-extern const SSFTLSCTrustStore_t trustStore;
+extern const SSFTLSRecTrustStore_t trustStore;
 bool OnRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish);
 void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason);
 static SSFNetSock_t sock;

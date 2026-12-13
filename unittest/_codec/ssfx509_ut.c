@@ -2590,8 +2590,8 @@ static void _UTLeafKeyPolicy(void)
 #endif /* _UT_RSA_PKCS1_VERIFY || _UT_RSA_PSS_VERIFY */
 
 /* --------------------------------------------------------------------------------------------- */
-/* CMS-07: SSF_X509_PURPOSE_EMAIL_PROTECTION wants EKU emailProtection (or none, or any) and, if  */
-/* Key Usage is present, digitalSignature or nonRepudiation; codeSigning does not stand in.       */
+/* CMS-07: SSF_X509_PURPOSE_EMAIL_PROTECTION wants EKU emailProtection (or none, or any) and, if */
+/* Key Usage is present, digitalSignature or nonRepudiation; codeSigning does not stand in.      */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTEmailProtection(void)
 {
@@ -2666,6 +2666,97 @@ static void _UTEmailProtection(void)
                    (cases[i].code == SSF_X509_VERIFY_OK));
         SSF_ASSERT(_utVErr.code == cases[i].code);
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* SSF_X509_PURPOSE_CLIENT_AUTH wants EKU clientAuth (or none, or any) and, if Key Usage is      */
+/* present, digitalSignature; serverAuth does not stand in, nor clientAuth for a server.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTClientAuth(void)
+{
+    static const uint8_t ekuOid[] = { 0x55u, 0x1Du, 0x25u };
+    static const uint8_t ekuClient[] = { 0x30u, 0x0Au, 0x06u, 0x08u, 0x2Bu, 0x06u, 0x01u, 0x05u,
+                                         0x05u, 0x07u, 0x03u, 0x02u };
+    static const uint8_t ekuServer[] = { 0x30u, 0x0Au, 0x06u, 0x08u, 0x2Bu, 0x06u, 0x01u, 0x05u,
+                                         0x05u, 0x07u, 0x03u, 0x01u };
+    static const uint8_t ekuAny[] = { 0x30u, 0x06u, 0x06u, 0x04u, 0x55u, 0x1Du, 0x25u, 0x00u };
+    static const struct
+    {
+        const uint8_t *eku;            /* NULL: no EKU extension */
+        uint8_t ekuLen;
+        uint16_t ku;                   /* 0: no Key Usage extension */
+        SSFX509VerifyCode_t client;
+        SSFX509VerifyCode_t server;
+    } cases[] =
+    {
+        { ekuClient, 12u, 0u, SSF_X509_VERIFY_OK, SSF_X509_VERIFY_ERR_EKU },
+        { ekuServer, 12u, 0u, SSF_X509_VERIFY_ERR_EKU, SSF_X509_VERIFY_OK },
+        { ekuAny, 8u, 0u, SSF_X509_VERIFY_OK, SSF_X509_VERIFY_OK },
+        { NULL, 0u, 0u, SSF_X509_VERIFY_OK, SSF_X509_VERIFY_OK },
+        { ekuClient, 12u, SSF_X509_KU_DIGITAL_SIGNATURE, SSF_X509_VERIFY_OK,
+          SSF_X509_VERIFY_ERR_EKU },
+        { ekuClient, 12u, SSF_X509_KU_NON_REPUDIATION, SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE,
+          SSF_X509_VERIFY_ERR_EKU },
+        { NULL, 0u, SSF_X509_KU_KEY_AGREEMENT, SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE,
+          SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE },
+    };
+    static uint8_t rootDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t leafDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static SSFX509GenParams_t p;
+    static SSFX509Cert_t parsed;
+    uint8_t rPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t rPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t lPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t lPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t serial[] = { 0x35u };
+    const uint8_t *chain[1];
+    uint32_t chainLen[1];
+    const uint8_t *trust[1];
+    uint32_t trustLen[1];
+    size_t rPubLen;
+    size_t lPubLen;
+    size_t i;
+
+    SSF_ASSERT(_utMakeCA("root", serial, rPriv, rPub, &rPubLen, rootDer, sizeof(rootDer),
+                         &trustLen[0]) == true);
+    trust[0] = rootDer;
+    SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, lPriv, sizeof(lPriv), lPub, sizeof(lPub), &lPubLen));
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        static const char *san[] = { "client.example", NULL };
+
+        _utGenBaseParams(&p, serial, lPub, (uint32_t)lPubLen);
+        p.issuer.cn = "root";
+        p.subject.cn = "client";
+        p.sanDNSNames = san;
+        p.addKeyUsage = (cases[i].ku != 0u);
+        p.keyUsageBits = cases[i].ku;
+        p.addRawExt = (cases[i].eku != NULL);
+        p.rawExtOid = ekuOid;
+        p.rawExtOidLen = sizeof(ekuOid);
+        p.rawExtValue = cases[i].eku;
+        p.rawExtValueLen = cases[i].ekuLen;
+        chainLen[0] = _utSignCert(&p, rPriv, leafDer, sizeof(leafDer));
+        SSF_ASSERT(chainLen[0] != 0u);
+        chain[0] = leafDer;
+        SSF_ASSERT(SSFX509Parse(leafDer, chainLen[0], &parsed) == true);
+        SSF_ASSERT(parsed.ekuClientAuth == (cases[i].eku == ekuClient));
+
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_CLIENT_AUTH, NULL,
+                                             1800000000ull, &_utVErr) ==
+                   (cases[i].client == SSF_X509_VERIFY_OK));
+        SSF_ASSERT(_utVErr.code == cases[i].client);
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH, "client.example",
+                                             1800000000ull, &_utVErr) ==
+                   (cases[i].server == SSF_X509_VERIFY_OK));
+        SSF_ASSERT(_utVErr.code == cases[i].server);
+    }
+    /* A hostname has no meaning for a client certificate */
+    SSF_ASSERT_TEST(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                              SSF_X509_PURPOSE_CLIENT_AUTH, "client.example",
+                                              1800000000ull, &_utVErr));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -12448,6 +12539,9 @@ void SSFX509UnitTest(void)
 
     /* ---- S/MIME signers: the emailProtection purpose ---- */
     _UTEmailProtection();
+
+    /* ---- TLS clients: the clientAuth purpose ---- */
+    _UTClientAuth();
 
     /* ---- The leaf's own RSA key meets the key policy ---- */
 #if (_UT_RSA_PKCS1_VERIFY == 1) || (_UT_RSA_PSS_VERIFY == 1)

@@ -103,6 +103,29 @@ D06 Client authentication: optional per listener.                    [APPROVED 2
     test against.
     Cons: more states, a trust store, scratch for the client chain.
     Rejected: not now (retrofit into the handshake states later).
+D06a The verified client leaf: callback and fingerprint.               [APPROVED 2026-12-13]
+    Decision: an optional per-listener callback receives the verified client leaf DER (and the
+    child) during the handshake and may refuse it (access_denied); afterwards the child keeps
+    only the leaf's SHA-256, read by a getter.
+    Pros: no large per-child buffer (an ML-DSA-87 leaf is about 7.5 KB); an authorization
+    hook; a request handler can look a device up by fingerprint.
+    Cons: an app wanting certificate fields later must copy them in the callback.
+    Rejected: a per-child copy of the leaf (RAM in every child); both.
+D06b Client certificate dates: as ssftlsc.                            [APPROVED 2026-12-13]
+    Decision: a per-listener validity policy STRICT (default), IF_TIME_KNOWN or NEVER; the
+    opt-outs only under SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT (default 0).
+    Pros: same behavior and safety story as the client; a clockless device opts out on purpose.
+    Cons: one more option and setter.
+    Rejected: strict only (no mTLS without a clock); checked only if the time is known (silently
+    weaker when the RTC is lost).
+D06c The trust store moves to ssftlsrec, renamed.                     [APPROVED 2026-12-13]
+    Decision: SSFTLSCTrustStore_t, SSFTLSCTrustResult_t (SSF_TLSC_TRUST_*) and
+    SSFTLSCTrustFromPEM() become SSFTLSRecTrustStore_t, SSFTLSRecTrustResult_t
+    (SSF_TLSREC_TRUST_*) and SSFTLSRecTrustFromPEM(); the client names are removed and every
+    user updated (ssftlsc, ssfhttpc, docs, the interop tool, tests).
+    Pros: one name and one loader for both sides; a server-only build loads PEM.
+    Cons: a breaking change for ssftlsc users; a wider diff.
+    Rejected: move with the old names kept as aliases; raw arrays without PEM for the server.
 D07 One certificate per listener.                                    [APPROVED 2026-12-12]
     Decision: each ssftlsd listener has one chain and private key (SSFPKey_t). server_name is
     parsed and validated (RFC 6066 3: one host_name, well formed); an optional app callback
@@ -503,6 +526,69 @@ Step 7  Client authentication (D06)
         CertificateRequest, client Certificate and CertificateVerify, chain verification,
         NONE/REQUEST/REQUIRE; getter for the verified client leaf; additive ssfhttpd getter for
         a request's transport. Loopback with ssftlsc's SetClientCert.
+        Split in two: 7a moves what the server shares with the client (D01, D06c) with
+        ssftlsc's tests green; 7b is the server side.
+
+        RESULT 7a (2026-12-13):
+          Moved from ssftlsc to ssftlsrec: the trust store type, its results and the PEM
+            loader (renamed SSFTLSRecTrustStore_t, SSFTLSRecTrustResult_t /
+            SSF_TLSREC_TRUST_*, SSFTLSRecTrustFromPEM, D06c); the leaf key type
+            (SSFTLSRecLeafKey_t / SSF_TLSREC_LEAF_KEY_*, SSFTLSRecLeafKeyType); the
+            scheme-to-key match (SSFTLSRecSchemeMatchesKey); the chain alert map
+            (SSFTLSRecChainAlert); the Certificate parse (SSFTLSRecParseCertificate); the
+            CertificateVerify check (SSFTLSRecVerifyCV, which now hashes the content itself,
+            so the client keeps the raw signed content, cryptoWork.signContent).
+          The shared code accepts an algorithm when its module is built; the client keeps its
+            ML-DSA gate (SSF_TLSC_CONFIG_MLDSA) in a thin _SSFTLSCSchemeMatchesKey. Not moved:
+            CertificateVerify parse (each role checks its own offered schemes), validity
+            policy (each role its own, D06b).
+          ssfx509: SSF_X509_PURPOSE_CLIENT_AUTH (EKU clientAuth or any or none; KU, when
+            present, digitalSignature; no hostname), with a test beside the email one.
+          Users renamed: ssftlsc, ssfhttpc.h, _net/README.md (the PEM loader's description
+            moved to ssftlsrec.md), ssfhttpc/ssfawsprov/ssfnetws docs, both interop tools,
+            the tests. ssftlsc's tests changed only by those names.
+          Checks: the six TLS spot tests and ssfx509 pass; mutations caught (the clientAuth
+            EKU clause by ssfx509, the ML-DSA set swap in VerifyCV by the loopback). Matrix
+            rows pssoff, p256off, p384off, signoff, mldsa87only, mldsaverify, tlscmldsa0 pass.
+
+        DESIGN 7b:
+          API (listener setters refuse while a child is attached, as SetCert):
+            SSFTLSDListenerSetClientAuth(ls, mode, trustOpt): NONE (default), REQUEST, REQUIRE;
+              the store copied by value, its arrays app owned; false for REQUEST/REQUIRE
+              without anchors.
+            SSFTLSDListenerSetClientCertCheck(ls, fnOpt, ctxOpt): fn(child, leafDer, leafLen,
+              ctx) runs once the chain verifies, before CertificateVerify; false refuses with
+              access_denied (D06a).
+            SSFTLSDListenerSetValidityPolicy(ls, policy): ALWAYS (default), IF_TIME_KNOWN,
+              NEVER; only with SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT (default 1 in unit test
+              builds, else 0; otherwise a compile error, as ssftlsc) (D06b).
+            SSFTLSDConnGetPeerCertHash(child, hashOut, hashSize): the verified leaf's SHA-256;
+              false if none (NONE, or REQUEST answered with no certificate) (D06a).
+            ssfhttpd: SSFHTTPDGetTransport(req), the request's child transport (additive).
+          Options: SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT, SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC
+            (as ssftlsc's).
+          Flight: CertificateRequest after EncryptedExtensions, built in hsBuf with it (eeLen
+            covers both): an empty context and signature_algorithms of what the server
+            verifies (ECDSA per curve built, Ed25519, RSA-PSS if built, each ML-DSA set built
+            whose public key fits the stash below). The SetCert fit check adds its size.
+          Steps after SEND_FLIGHT, with client authentication:
+            RECV_CERT: the client Certificate. Empty: REQUIRE fails with certificate_required,
+              REQUEST goes to RECV_FIN. Else SSFTLSRecParseCertificate; the chain's pointers
+              stay in hsBuf for the next step.
+            VERIFY_CHAIN (a crypto step): the validity policy and trusted time,
+              SSFX509VerifyChainEx with SSF_X509_PURPOSE_CLIENT_AUTH, SSFTLSRecChainAlert on
+              failure; the leaf's key type and public key, which is copied into sendRecordBuf
+              (idle until CONNECTED: the server flight is out), and its SHA-256; then the
+              callback.
+            RECV_CV: received without adding it to the transcript, so the next step hashes
+              the transcript through Certificate; the scheme must be one offered and fit the
+              key (illegal_parameter).
+            VERIFY_CV (a crypto step): SSFTLSRecVerifyCV over 64 spaces, "TLS 1.3, client
+              CertificateVerify", 0 and the hash (decrypt_error on failure); then the message
+              joins the transcript.
+            RECV_FIN as before.
+          A Certificate when none was requested, or anything else in its place, is
+            unexpected_message (RECV_FIN's type check).
 
 Step 8  After the handshake
         Application data both ways, KeyUpdate (received and requested), close_notify and

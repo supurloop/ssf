@@ -367,7 +367,7 @@ static void _SSFHTTPCUTDrain(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCUTContracts(void)
 {
-    static const SSFTLSCTrustStore_t trust = { NULL, NULL, 0 };
+    static const SSFTLSRecTrustStore_t trust = { NULL, NULL, 0 };
     SSFHTTPCTLSOpts_t tls;
     SSFHTTPCConnOpts_t opts;
     SSFHTTPCConnOpts_t bad;
@@ -544,7 +544,7 @@ static void _SSFHTTPCUTValidate(void)
     static const char *goodHosts[] = { SSF_HTTPC_UT_HOSTNAME, "a", "192.0.2.16",
                                        "x-y_z~w.example" };
     static const char *badHosts[] = { "[::1]", "::1", "a b", "a/b", "a:80", "h\x80" };
-    static const SSFTLSCTrustStore_t trust = { NULL, NULL, 0 };
+    static const SSFTLSRecTrustStore_t trust = { NULL, NULL, 0 };
     static char longHost[SSF_HTTPC_CONFIG_MAX_HOST_SIZE + 1u];
     SSFHTTPCTLSOpts_t tls;
     SSFHTTPCConnOpts_t opts;
@@ -624,7 +624,7 @@ static void _SSFHTTPCUTValidate(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCUTMemory(void)
 {
-    static const SSFTLSCTrustStore_t trust = { NULL, NULL, 0 };
+    static const SSFTLSRecTrustStore_t trust = { NULL, NULL, 0 };
     SSFHTTPCTLSOpts_t tls;
     SSFHTTPCConnOpts_t opts;
     SSFHTTPCConn_t *conn;
@@ -849,7 +849,7 @@ static bool _SSFHTTPCUTTry(const SSFHTTPCConnOpts_t *opts, const SSFHTTPCReq_t *
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCUTRequest(void)
 {
-    static const SSFTLSCTrustStore_t trust = { NULL, NULL, 0 };
+    static const SSFTLSRecTrustStore_t trust = { NULL, NULL, 0 };
     static const char *reserved[] =
     {
         "Host", "content-length", "TRANSFER-ENCODING", "Connection", "te", "Upgrade",
@@ -1390,7 +1390,7 @@ static void _SSFHTTPCUTPump(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the active clock: ticks, less what gaps between pumps took over SSF_HTTPC_UT_STALL.    */
+/* Returns the active clock: ticks, less what gaps between pumps took over SSF_HTTPC_UT_STALL.   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFPortTick_t _SSFHTTPCUTNow(void)
 {
@@ -1720,8 +1720,8 @@ static void _SSFHTTPCUTTls(void)
     static const SSFNetIOResult_t fails[] = { SSF_NET_IO_ERROR };
     static const SSFNetIOResult_t ok[] = { SSF_NET_IO_SUCCESS };
     static const char notTls[] = "HTTP/1.1 400 Bad Request\r\n\r\n";
-    SSFTLSCTrustStore_t trust = { anchors, anchorLens, 1u };
-    SSFTLSCTrustStore_t noTrust = { NULL, NULL, 0u };
+    SSFTLSRecTrustStore_t trust = { anchors, anchorLens, 1u };
+    SSFTLSRecTrustStore_t noTrust = { NULL, NULL, 0u };
     SSFHTTPCTLSOpts_t tls;
     SSFHTTPCConnOpts_t opts;
     SSFHTTPCUTRec_t rec;
@@ -5781,7 +5781,7 @@ static void _SSFHTTPCUTWipe(void)
     static const SSFHTTPHdrField_t auth[] = { { "Authorization", "Basic dXNlcjpzZWNyZXQ=" } };
     static const char answer[] = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecret";
 #if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
-    static const SSFTLSCTrustStore_t trust = { NULL, NULL, 0 };
+    static const SSFTLSRecTrustStore_t trust = { NULL, NULL, 0 };
     SSFHTTPCTLSOpts_t tls;
 #endif
     SSFHTTPCConnOpts_t opts;

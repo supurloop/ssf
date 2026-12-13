@@ -57,7 +57,7 @@ scheme for either CertificateVerify (48 of 318).
 | pq | 50 | X25519MLKEM768 at client policies 0, 1 and 2 against 10 server group configurations (hybrid only, hybrid and X25519 in either order, no hybrid, P-384 or P-256 only; s_server and gnutls-serv): the group and HelloRetryRequest each policy must give, and no common group at policy 0 against a hybrid-only server (`handshake_failure`); SecP256r1MLKEM768 and SecP384r1MLKEM1024 at policy 1, h256 and h384 against servers with one of them, both, or the default groups (each directly or through a HelloRetryRequest); an Ed25519 client certificate over the hybrid; ALPN after a policy-2 HelloRetryRequest. Handshake sizes are measured (below) |
 | alpn | 10 | server choices, no overlap (`no_application_protocol`), none offered, after an HRR |
 | mtls | 14 | client certificates of every key type, a chain with an intermediate, schemes the server refuses (empty Certificate, `certificate_required`), another CA (`unknown_ca`) |
-| trust | 5 | trust anchors loaded from the system CA bundle and the test CAs with `SSFTLSCTrustFromPEM()` |
+| trust | 5 | trust anchors loaded from the system CA bundle and the test CAs with `SSFTLSRecTrustFromPEM()` |
 | cert | 2 | server certificates refused by policy, with the trace's explanation: X.509 v1, v3 without subjectAltName |
 | keyupdate | 5 | server KeyUpdates (requested or not), the client rekeying every 3 records |
 | record size | 2 | server records of at most 512 bytes; a 512-byte `record_size_limit` splitting an RSA-4096 client flight |

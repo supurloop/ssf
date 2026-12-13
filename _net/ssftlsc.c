@@ -264,7 +264,7 @@ static bool _SSFTLSCSendsSni(const SSFTLSCSession_t *s)
     return (s->host[0] != '\0') && !_SSFTLSCIsIPLiteral(s->host);
 }
 
-#if _SSF_TLSC_MLDSA
+#if _SSF_TLSC_MLDSA_SIGN
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: true and the parameter set if scheme is the ML-DSA scheme of a set built.           */
 /* --------------------------------------------------------------------------------------------- */
@@ -286,45 +286,28 @@ static bool _SSFTLSCMldsaParam(uint16_t scheme, SSFMLDSAParam_t *paramOut)
     default:                  return false;
     }
 }
-#endif /* _SSF_TLSC_MLDSA */
+#endif /* _SSF_TLSC_MLDSA_SIGN */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns true if a CertificateVerify scheme can be made with the leaf's key type.    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCSchemeMatchesKey(uint16_t scheme, SSFTLSCLeafKey_t key)
+static bool _SSFTLSCSchemeMatchesKey(uint16_t scheme, SSFTLSRecLeafKey_t key)
 {
-    /* The ECDSA schemes also fix the curve; a scheme compiled out matches no key */
-    switch (scheme)
+    /* Is it an ML-DSA scheme in a build that does not offer ML-DSA? */
+    if (((scheme == SSF_TLS_SIG_MLDSA44) || (scheme == SSF_TLS_SIG_MLDSA65) ||
+         (scheme == SSF_TLS_SIG_MLDSA87)) && (!_SSF_TLSC_MLDSA))
     {
-#if _SSF_TLSC_P256
-    case SSF_TLS_SIG_ECDSA_SECP256R1_SHA256: return (key == SSF_TLSC_LEAF_KEY_P256);
-#endif
-#if _SSF_TLSC_P384
-    case SSF_TLS_SIG_ECDSA_SECP384R1_SHA384: return (key == SSF_TLSC_LEAF_KEY_P384);
-#endif
-#if _SSF_TLSC_PSS
-    case SSF_TLS_SIG_RSA_PSS_RSAE_SHA256:
-    case SSF_TLS_SIG_RSA_PSS_RSAE_SHA384:    return (key == SSF_TLSC_LEAF_KEY_RSA);
-#endif
-    case SSF_TLS_SIG_ED25519:                return (key == SSF_TLSC_LEAF_KEY_ED25519);
-    /* An ML-DSA scheme goes with its own set's key only (draft-ietf-tls-mldsa-06 3.2) */
-#if _SSF_TLSC_MLDSA44
-    case SSF_TLS_SIG_MLDSA44:                return (key == SSF_TLSC_LEAF_KEY_MLDSA44);
-#endif
-#if _SSF_TLSC_MLDSA65
-    case SSF_TLS_SIG_MLDSA65:                return (key == SSF_TLSC_LEAF_KEY_MLDSA65);
-#endif
-#if _SSF_TLSC_MLDSA87
-    case SSF_TLS_SIG_MLDSA87:                return (key == SSF_TLSC_LEAF_KEY_MLDSA87);
-#endif
-    default:                                 return false;
+        /* Yes */
+        return false;
     }
+    /* No */
+    return SSFTLSRecSchemeMatchesKey(scheme, key);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns true if the client can sign a CertificateVerify with scheme and key type.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCSchemeCanSign(uint16_t scheme, SSFTLSCLeafKey_t key)
+static bool _SSFTLSCSchemeCanSign(uint16_t scheme, SSFTLSRecLeafKey_t key)
 {
     /* Is it an ECDSA scheme in a build without ECDSA signing? */
     if (((scheme == SSF_TLS_SIG_ECDSA_SECP256R1_SHA256) ||
@@ -345,58 +328,34 @@ static bool _SSFTLSCSchemeCanSign(uint16_t scheme, SSFTLSCLeafKey_t key)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: returns the key type of a parsed certificate (its subject public key).              */
-/* --------------------------------------------------------------------------------------------- */
-static SSFTLSCLeafKey_t _SSFTLSCLeafKeyType(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-
-    if (SSFX509IsKeyRSA(cert)) return SSF_TLSC_LEAF_KEY_RSA;
-    if (SSFX509IsKeyP256(cert)) return SSF_TLSC_LEAF_KEY_P256;
-    if (SSFX509IsKeyP384(cert)) return SSF_TLSC_LEAF_KEY_P384;
-    if (SSFX509IsKeyEd25519(cert)) return SSF_TLSC_LEAF_KEY_ED25519;
-#if _SSF_TLSC_MLDSA44
-    if (SSFX509IsKeyMLDSA44(cert)) return SSF_TLSC_LEAF_KEY_MLDSA44;
-#endif
-#if _SSF_TLSC_MLDSA65
-    if (SSFX509IsKeyMLDSA65(cert)) return SSF_TLSC_LEAF_KEY_MLDSA65;
-#endif
-#if _SSF_TLSC_MLDSA87
-    if (SSFX509IsKeyMLDSA87(cert)) return SSF_TLSC_LEAF_KEY_MLDSA87;
-#endif
-    return SSF_TLSC_LEAF_KEY_UNKNOWN;
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Internal: maps a private key type to the leaf key type its certificate carries.               */
 /* --------------------------------------------------------------------------------------------- */
-static SSFTLSCLeafKey_t _SSFTLSCPKeyLeafType(SSFPKeyType_t type)
+static SSFTLSRecLeafKey_t _SSFTLSCPKeyLeafType(SSFPKeyType_t type)
 {
     switch (type)
     {
-    case SSF_PKEY_TYPE_RSA:     return SSF_TLSC_LEAF_KEY_RSA;
-    case SSF_PKEY_TYPE_P256:    return SSF_TLSC_LEAF_KEY_P256;
-    case SSF_PKEY_TYPE_P384:    return SSF_TLSC_LEAF_KEY_P384;
-    case SSF_PKEY_TYPE_ED25519: return SSF_TLSC_LEAF_KEY_ED25519;
-    case SSF_PKEY_TYPE_MLDSA44: return SSF_TLSC_LEAF_KEY_MLDSA44;
-    case SSF_PKEY_TYPE_MLDSA65: return SSF_TLSC_LEAF_KEY_MLDSA65;
-    case SSF_PKEY_TYPE_MLDSA87: return SSF_TLSC_LEAF_KEY_MLDSA87;
-    default:                    return SSF_TLSC_LEAF_KEY_UNKNOWN;
+    case SSF_PKEY_TYPE_RSA:     return SSF_TLSREC_LEAF_KEY_RSA;
+    case SSF_PKEY_TYPE_P256:    return SSF_TLSREC_LEAF_KEY_P256;
+    case SSF_PKEY_TYPE_P384:    return SSF_TLSREC_LEAF_KEY_P384;
+    case SSF_PKEY_TYPE_ED25519: return SSF_TLSREC_LEAF_KEY_ED25519;
+    case SSF_PKEY_TYPE_MLDSA44: return SSF_TLSREC_LEAF_KEY_MLDSA44;
+    case SSF_PKEY_TYPE_MLDSA65: return SSF_TLSREC_LEAF_KEY_MLDSA65;
+    case SSF_PKEY_TYPE_MLDSA87: return SSF_TLSREC_LEAF_KEY_MLDSA87;
+    default:                    return SSF_TLSREC_LEAF_KEY_UNKNOWN;
     }
 }
 
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
 bool _SSFTLSCIsIPLiteralForTest(const char *hostStr) { return _SSFTLSCIsIPLiteral(hostStr); }
 static bool _SSFTLSCSaveLeafKey(SSFTLSCSession_t *session, const uint8_t *der, uint32_t derLen);
-static uint8_t _SSFTLSCChainAlert(SSFX509VerifyCode_t code);
 
-uint8_t _SSFTLSCChainAlertForTest(SSFX509VerifyCode_t code) { return _SSFTLSCChainAlert(code); }
+uint8_t _SSFTLSCChainAlertForTest(SSFX509VerifyCode_t code) { return SSFTLSRecChainAlert(code); }
 bool _SSFTLSCSaveLeafKeyForTest(SSFTLSCSession_t *session, const uint8_t *der, uint32_t derLen)
 {
     return _SSFTLSCSaveLeafKey(session, der, derLen);
 }
 
-bool _SSFTLSCSchemeMatchesKeyForTest(uint16_t scheme, SSFTLSCLeafKey_t key)
+bool _SSFTLSCSchemeMatchesKeyForTest(uint16_t scheme, SSFTLSRecLeafKey_t key)
 {
     return _SSFTLSCSchemeMatchesKey(scheme, key);
 }
@@ -1034,7 +993,7 @@ void _SSFTLSCInjectClientHelloForTest(const uint8_t *chOpt, size_t chLen,
     _utInjectX25519 = x25519PrivOpt;
 }
 
-/* Test hook: sets the ML-KEM seed for the next injected ClientHello1 or 2; NULL clears           */
+/* Test hook: sets the ML-KEM seed for the next injected ClientHello1 or 2; NULL clears          */
 void _SSFTLSCInjectMlkemSeedForTest(const uint8_t *seedOpt)
 {
     _utInjectSeed = seedOpt;
@@ -1334,36 +1293,6 @@ bool _SSFTLSCDeriveHandshakeKeysForTest(SSFTLSCSession_t *session, const uint8_t
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: maps a failed chain verification to its RFC 8446 6.2 alert.                         */
-/* --------------------------------------------------------------------------------------------- */
-static uint8_t _SSFTLSCChainAlert(SSFX509VerifyCode_t code)
-{
-    SSF_REQUIRE((code > SSF_X509_VERIFY_OK) && (code < SSF_X509_VERIFY_MAX));
-
-    switch (code)
-    {
-    case SSF_X509_VERIFY_ERR_VERSION:
-    case SSF_X509_VERIFY_ERR_CRITICAL_EXT:
-    case SSF_X509_VERIFY_ERR_LEAF_KEY:
-        return SSF_TLS_ALERT_UNSUPPORTED_CERTIFICATE;
-    case SSF_X509_VERIFY_ERR_NOT_YET_VALID:
-    case SSF_X509_VERIFY_ERR_EXPIRED:
-        return SSF_TLS_ALERT_CERTIFICATE_EXPIRED;
-    case SSF_X509_VERIFY_ERR_UNKNOWN_CA:
-        return SSF_TLS_ALERT_UNKNOWN_CA;
-    case SSF_X509_VERIFY_ERR_NOT_CA:
-    case SSF_X509_VERIFY_ERR_CA_KEY_USAGE:
-    case SSF_X509_VERIFY_ERR_PATH_LEN:
-    case SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS:
-    case SSF_X509_VERIFY_ERR_EKU:
-    case SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE:
-        return SSF_TLS_ALERT_CERTIFICATE_UNKNOWN;
-    default:
-        return SSF_TLS_ALERT_BAD_CERTIFICATE;
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Internal: crypto step that verifies the server certificate chain.                             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSCVerifyChainWork(void *ctx)
@@ -1399,6 +1328,20 @@ static void _SSFTLSCVerifyChainWork(void *ctx)
                                                 w->checkDates ? &w->nowUnixSec : NULL,
                                                 &w->chainVerifyErr);
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: crypto step that verifies the server CertificateVerify signature.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCVerifySigWork(void *ctx)
+{
+    SSFTLSCCryptoWork_t *w = (SSFTLSCCryptoWork_t *)ctx;
+
+    SSF_REQUIRE(w != NULL);
+
+    w->sigVerifyOk = SSFTLSRecVerifyCV(w->sigScheme, w->leafPubKey, (size_t)w->leafPubKeyLen,
+                                       w->signContent, w->signContentLen, w->sigData,
+                                       (size_t)w->sigDataLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1444,78 +1387,6 @@ static bool _SSFTLSCValidityDecide(SSFTLSCSession_t *s)
     return true;
 }
 
-
-/* --------------------------------------------------------------------------------------------- */
-/* Internal: crypto step that verifies the server CertificateVerify signature.                   */
-/* --------------------------------------------------------------------------------------------- */
-static void _SSFTLSCVerifySigWork(void *ctx)
-{
-    SSFTLSCCryptoWork_t *w = (SSFTLSCCryptoWork_t *)ctx;
-    bool verified = false;
-#if _SSF_TLSC_MLDSA
-    SSFMLDSAParam_t mldsaSet;
-#endif
-
-    SSF_REQUIRE(w != NULL);
-
-    /* Is the scheme Ed25519, which verifies over the raw content in contentHash? */
-    if (w->sigScheme == SSF_TLS_SIG_ED25519)
-    {
-        /* Yes, verify it if the key and signature sizes are right */
-        if ((w->leafPubKeyLen == SSF_ED25519_PUB_KEY_SIZE) &&
-            (w->sigDataLen == SSF_ED25519_SIG_SIZE))
-        {
-            verified = SSFEd25519Verify(w->leafPubKey, w->contentHash, w->contentHashLen,
-                                         w->sigData);
-        }
-    }
-#if _SSF_TLSC_P256
-    else if (w->sigScheme == SSF_TLS_SIG_ECDSA_SECP256R1_SHA256)
-    {
-        /* No, ECDSA P-256 */
-        verified = SSFECDSAVerify(SSF_EC_CURVE_P256, w->leafPubKey, (size_t)w->leafPubKeyLen,
-                                  w->contentHash, 32, w->sigData, (size_t)w->sigDataLen);
-    }
-#endif
-#if _SSF_TLSC_P384
-    else if (w->sigScheme == SSF_TLS_SIG_ECDSA_SECP384R1_SHA384)
-    {
-        /* No, ECDSA P-384 */
-        verified = SSFECDSAVerify(SSF_EC_CURVE_P384, w->leafPubKey, (size_t)w->leafPubKeyLen,
-                                  w->contentHash, 48, w->sigData, (size_t)w->sigDataLen);
-    }
-#endif
-#if _SSF_TLSC_PSS
-    else if (w->sigScheme == SSF_TLS_SIG_RSA_PSS_RSAE_SHA256)
-    {
-        /* No, RSA-PSS SHA-256, salt length the hash length */
-        verified = SSFRSAVerifyPSS(w->leafPubKey, (size_t)w->leafPubKeyLen,
-                                   SSF_RSA_HASH_SHA256,
-                                   w->contentHash, 32, 32u,
-                                   w->sigData, (size_t)w->sigDataLen);
-    }
-    else if (w->sigScheme == SSF_TLS_SIG_RSA_PSS_RSAE_SHA384)
-    {
-        /* No, RSA-PSS SHA-384, salt length the hash length */
-        verified = SSFRSAVerifyPSS(w->leafPubKey, (size_t)w->leafPubKeyLen,
-                                   SSF_RSA_HASH_SHA384,
-                                   w->contentHash, 48, 48u,
-                                   w->sigData, (size_t)w->sigDataLen);
-    }
-#endif
-#if _SSF_TLSC_MLDSA
-    else if (_SSFTLSCMldsaParam(w->sigScheme, &mldsaSet))
-    {
-        /* No, ML-DSA over the raw content with the empty context; a key or signature of */
-        /* another length fails                                                          */
-        verified = SSFMLDSAVerify(mldsaSet, w->leafPubKey, (size_t)w->leafPubKeyLen,
-                                  w->contentHash, w->contentHashLen, NULL, 0, w->sigData,
-                                  (size_t)w->sigDataLen);
-    }
-#endif
-    /* No, any other scheme, rsa_pkcs1_* included, fails (RFC 8446 4.2.3) */
-    w->sigVerifyOk = verified;
-}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: SEND_CH state; sends the ClientHello and receives the ServerHello, resumable        */
@@ -2630,77 +2501,6 @@ bool _SSFTLSCSignClientCVForTest(SSFTLSCSession_t *session, uint16_t scheme,
 }
 #endif /* SSF_CONFIG_TLSC_UNIT_TEST */
 
-/* --------------------------------------------------------------------------------------------- */
-/* Internal: parses a server Certificate message body (RFC 8446 4.4.2)                           */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCParseCertificate(const uint8_t *body, size_t bodyLen,
-                                     const uint8_t **chainDerPtrsOut, uint32_t *chainDerLensOut,
-                                     uint8_t *chainLenOut, uint8_t *seenOut, uint8_t *alertOut)
-{
-    size_t pos;
-    size_t listEnd;
-    uint8_t count = 0;
-    uint8_t seen = 0;
-
-    SSF_REQUIRE(body != NULL);
-    SSF_REQUIRE(chainDerPtrsOut != NULL);
-    SSF_REQUIRE(chainDerLensOut != NULL);
-    SSF_REQUIRE(chainLenOut != NULL);
-    SSF_REQUIRE(seenOut != NULL);
-    SSF_REQUIRE(alertOut != NULL);
-
-    *chainLenOut = 0;
-    *seenOut = 0;
-    *alertOut = SSF_TLS_ALERT_DECODE_ERROR;
-
-    /* certificate_request_context is empty for server authentication (4.4.2) */
-    if (bodyLen < (1u + 3u)) return false;
-    if (body[0] != 0u) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
-    pos = 1;
-
-    /* certificate_list fills the message exactly; an empty one MUST be rejected (4.4.2.4). */
-    /* Compared as uint32_t, before narrowing to size_t (TLS-05)                            */
-    if (_SSFTLSCGet24(&body[pos]) != (uint32_t)(bodyLen - (pos + 3u))) return false;
-    listEnd = bodyLen;
-    pos += 3;
-    if (pos == listEnd) return false;
-
-    /* Validate every entry, keep the first SSF_X509_CONFIG_MAX_CHAIN_DEPTH; no wrap below */
-    while (pos < listEnd)
-    {
-        uint32_t certLen;
-        uint16_t extLen;
-
-        /* cert_data<1..2^24-1> */
-        if ((listEnd - pos) < 3u) return false;
-        certLen = _SSFTLSCGet24(&body[pos]);
-        pos += 3;
-        if ((certLen == 0u) || (certLen > (listEnd - pos))) return false;
-        /* Is there room to keep this certificate? */
-        if (count < SSF_X509_CONFIG_MAX_CHAIN_DEPTH)
-        {
-            chainDerPtrsOut[count] = &body[pos];
-            chainDerLensOut[count] = certLen;
-            count++;
-        }
-        if (seen < 0xffu) seen++;
-        pos += certLen;
-
-        /* extensions: none are solicited, as status_request and SCT are never sent (4.4.2) */
-        if ((listEnd - pos) < 2u) return false;
-        extLen = _SSFTLSCGet16(&body[pos]);
-        pos += 2;
-        if (extLen > (listEnd - pos)) return false;
-        if (extLen != 0u) { *alertOut = SSF_TLS_ALERT_UNSUPPORTED_EXT; return false; }
-        pos += extLen;
-    }
-
-    *chainLenOut = count;
-    *seenOut = seen;
-    *alertOut = 0;
-    return true;
-}
-
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
 bool _SSFTLSCParseCertificateForTest(const uint8_t *body, size_t bodyLen,
                                      const uint8_t **dersOut, uint32_t *lensOut, uint8_t *countOut)
@@ -2708,7 +2508,7 @@ bool _SSFTLSCParseCertificateForTest(const uint8_t *body, size_t bodyLen,
     uint8_t alert;
     uint8_t seen;
 
-    return _SSFTLSCParseCertificate(body, bodyLen, dersOut, lensOut, countOut, &seen, &alert);
+    return SSFTLSRecParseCertificate(body, bodyLen, dersOut, lensOut, countOut, &seen, &alert);
 }
 
 bool _SSFTLSCParseCertificateSeenForTest(const uint8_t *body, size_t bodyLen,
@@ -2717,7 +2517,7 @@ bool _SSFTLSCParseCertificateSeenForTest(const uint8_t *body, size_t bodyLen,
 {
     uint8_t alert;
 
-    return _SSFTLSCParseCertificate(body, bodyLen, dersOut, lensOut, countOut, seenOut, &alert);
+    return SSFTLSRecParseCertificate(body, bodyLen, dersOut, lensOut, countOut, seenOut, &alert);
 }
 #endif /* SSF_CONFIG_TLSC_UNIT_TEST */
 
@@ -2751,7 +2551,7 @@ static bool _SSFTLSCSaveLeafKey(SSFTLSCSession_t *session, const uint8_t *der, u
     }
     memcpy(session->hsScratch.leafPubKey, leaf.pubKey, leaf.pubKeyLen);
     session->hsScratchLen = leaf.pubKeyLen;
-    session->leafKeyType = _SSFTLSCLeafKeyType(&leaf);
+    session->leafKeyType = SSFTLSRecLeafKeyType(&leaf);
     return true;
 }
 
@@ -2875,7 +2675,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvEECert(SSFTLSCSession_t *session)
             uint8_t alert;
 
             /* Parse straight into the crypto step's chain */
-            if (!_SSFTLSCParseCertificate(&buf[4], bodyLen, w->chainDerPtrs, w->chainDerLens,
+            if (!SSFTLSRecParseCertificate(&buf[4], bodyLen, w->chainDerPtrs, w->chainDerLens,
                                           &w->chainLen, &w->chainSeen, &alert))
             {
                 SSF_TLS_TRACE_CERT_ERROR(&session->rec.trace, "Certificate message malformed");
@@ -3022,12 +2822,8 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvCV(SSFTLSCSession_t *session)
             uint16_t sigDataLen;
             uint8_t signContent[64 + 33 + 1 + SSF_TLS_MAX_HASH_SIZE];
             size_t signContentLen = ((64u + 33u) + 1u) + session->rec.hashLen;
-            uint8_t contentHash[SSF_TLS_MAX_HASH_SIZE];
             const uint8_t *leafPubKey = session->hsScratch.leafPubKey;
             size_t leafPubKeyLen = session->hsScratchLen;
-            bool isRaw;
-            size_t sigHashLen = 0;
-
             uint8_t alert;
 
             if (!_SSFTLSCParseCertificateVerify(cvBody, bodyLen, &sigScheme, &sigDataLen,
@@ -3056,58 +2852,13 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvCV(SSFTLSCSession_t *session)
                                        "CV verify: scheme=0x%04x pubKeyLen=%zu",
                                        sigScheme, leafPubKeyLen);
 
-            /* The content embeds the suite's transcript hash; the scheme's own hash then signs */
-            isRaw = ((sigScheme == SSF_TLS_SIG_ED25519) || (sigScheme == SSF_TLS_SIG_MLDSA44) ||
-                     (sigScheme == SSF_TLS_SIG_MLDSA65) || (sigScheme == SSF_TLS_SIG_MLDSA87));
-            /* Is the scheme Ed25519 or ML-DSA, which hash the content themselves? */
-            if (isRaw)
-            {
-                /* Yes, no pre-hash */
-            }
-            else if ((sigScheme == SSF_TLS_SIG_ECDSA_SECP256R1_SHA256) ||
-                     (sigScheme == SSF_TLS_SIG_RSA_PSS_RSAE_SHA256))
-            {
-                /* No, a SHA-256 scheme */
-                SSFSHA256(signContent, (uint32_t)signContentLen, contentHash, sizeof(contentHash));
-                sigHashLen = 32u;
-            }
-            else if ((sigScheme == SSF_TLS_SIG_ECDSA_SECP384R1_SHA384) ||
-                     (sigScheme == SSF_TLS_SIG_RSA_PSS_RSAE_SHA384))
-            {
-                /* No, a SHA-384 scheme */
-                SSFSHA384(signContent, (uint32_t)signContentLen, contentHash, sizeof(contentHash));
-                sigHashLen = 48u;
-            }
-            else
-            {
-                /* No, unsupported */
-                SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
-                                           "Unsupported CV signature scheme 0x%04x", sigScheme);
-                _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
-                return SSF_TLS_IO_ERROR;
-            }
-
             /* sigData points into hsBuf, which holds the message until the VERIFY_SIG step */
             {
+                SSF_ASSERT(signContentLen <= sizeof(session->cryptoWork.signContent));
                 session->cryptoWork.session = session;
                 session->cryptoWork.sigScheme = sigScheme;
-                /* Is the scheme Ed25519 or ML-DSA, verified over the raw content? */
-                if (isRaw)
-                {
-                    /* Yes, store the content itself */
-                    if (signContentLen > sizeof(session->cryptoWork.contentHash))
-                    {
-                        return SSF_TLS_IO_ERROR;
-                    }
-                    memcpy(session->cryptoWork.contentHash, signContent, signContentLen);
-                    session->cryptoWork.contentHashLen = signContentLen;
-                }
-                else
-                {
-                    /* No, store the content's hash */
-                    memcpy(session->cryptoWork.contentHash, contentHash, sigHashLen);
-                    session->cryptoWork.contentHashLen = sigHashLen;
-                }
+                memcpy(session->cryptoWork.signContent, signContent, signContentLen);
+                session->cryptoWork.signContentLen = signContentLen;
                 session->cryptoWork.sigData = &cvBody[4];
                 session->cryptoWork.sigDataLen = (uint32_t)sigDataLen;
                 session->cryptoWork.leafPubKey = leafPubKey;
@@ -3363,7 +3114,7 @@ static void _SSFTLSCReset(SSFTLSCSession_t *s)
 {
     SSFNetTransport_t transport;
     SSFNetTransport_t *inner;
-    SSFTLSCTrustStore_t trust;
+    SSFTLSRecTrustStore_t trust;
     SSFTLSTraceCtx_t trace;
     bool allowUnauthenticated;
     bool allowNoServerName;
@@ -3552,7 +3303,7 @@ static SSFNetIOResult_t _SSFTLSCDrive(SSFTLSCSession_t *s)
                                                  "(SSF_X509_CONFIG_MAX_CHAIN_DEPTH)",
                                                  s->cryptoWork.chainLen, s->cryptoWork.chainSeen);
                     }
-                    _SSF_TLSC_ALERT(s, _SSFTLSCChainAlert(s->cryptoWork.chainVerifyErr.code));
+                    _SSF_TLSC_ALERT(s, SSFTLSRecChainAlert(s->cryptoWork.chainVerifyErr.code));
                     return _SSFTLSCFail(s);
                 }
             }
@@ -3838,7 +3589,7 @@ static void _SSFTLSCClose(SSFNetTransport_t *t)
 /* Initializes a TLS client session over inner.                                                  */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSCInit(SSFTLSCSession_t *session, SSFNetTransport_t *inner,
-                 const SSFTLSCTrustStore_t *trustStoreOpt)
+                 const SSFTLSRecTrustStore_t *trustStoreOpt)
 {
     SSF_REQUIRE(session != NULL);
     SSF_REQUIRE(session->magic != SSF_TLSC_MAGIC);
@@ -4066,128 +3817,6 @@ bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chain
     session->clientKey = keyOpt;
     session->clientChainCount = chainCount;
     return true;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Internal: true if der[0..derLen) is exactly one X.509 certificate; parsed out of line         */
-/* --------------------------------------------------------------------------------------------- */
-static SSF_NOINLINE bool _SSFTLSCIsOneCert(const uint8_t *der, size_t derLen)
-{
-    SSFX509Cert_t cert;
-
-    SSF_REQUIRE(der != NULL);
-
-    return (derLen <= 0xFFFFFFFFu) && SSFX509Parse(der, (uint32_t)derLen, &cert);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Internal: counts "-----BEGIN" and "-----END" markers in pem[0..pemLen)                        */
-/* --------------------------------------------------------------------------------------------- */
-static size_t _SSFTLSCPemMarkers(const char *pem, size_t pemLen)
-{
-    size_t n = 0;
-    size_t i;
-
-    SSF_REQUIRE(pem != NULL);
-
-    for (i = 0; (i + 8u) <= pemLen; i++)
-    {
-        if ((memcmp(&pem[i], "-----END", 8u) == 0) ||
-            (((i + 10u) <= pemLen) && (memcmp(&pem[i], "-----BEGIN", 10u) == 0)))
-        {
-            n++;
-        }
-    }
-    return n;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Builds a trust store from a PEM certificate or bundle; see _net/README.md.                    */
-/* --------------------------------------------------------------------------------------------- */
-SSFTLSCTrustResult_t SSFTLSCTrustFromPEM(const char *pem, size_t pemLen, uint8_t *poolOpt,
-                                         size_t poolSize, const uint8_t **dersOpt,
-                                         uint32_t *lensOpt, uint8_t maxCount,
-                                         SSFTLSCTrustStore_t *storeOutOpt, size_t *poolUsedOut,
-                                         uint8_t *countOut)
-{
-    SSFTLSCTrustResult_t r = SSF_TLSC_TRUST_OK;
-    uint8_t limit = (uint8_t)((poolOpt == NULL) ? 255u : maxCount);
-    size_t pos = 0;
-    size_t used = 0;
-    uint8_t count = 0;
-
-    SSF_REQUIRE(pem != NULL);
-    SSF_REQUIRE(poolUsedOut != NULL);
-    SSF_REQUIRE(countOut != NULL);
-    SSF_REQUIRE((poolOpt == NULL) ||
-                ((dersOpt != NULL) && (lensOpt != NULL) && (storeOutOpt != NULL)));
-    SSF_REQUIRE((poolOpt == NULL) || (((uintptr_t)&poolOpt[poolSize]) <= ((uintptr_t)pem)) ||
-                (((uintptr_t)&pem[pemLen]) <= ((uintptr_t)poolOpt)));
-
-    for (;;)
-    {
-        const char *label;
-        size_t labelLen;
-        size_t derLen;
-        size_t start = pos;
-        SSFPEMResult_t pr;
-
-        /* Measuring decodes nowhere, as ssfpem ignores derSize without a buffer */
-        pr = SSFPEMDecodeNext(pem, pemLen, &pos, &label, &labelLen,
-                              (poolOpt != NULL) ? &poolOpt[used] : NULL,
-                              (poolOpt != NULL) ? (poolSize - used) : 0u, &derLen);
-        /* Is it the end, with no marker of a damaged block left in the trailing text? */
-        if (pr == SSF_PEM_END)
-        {
-            /* Yes, a stray marker rejects the input instead of being dropped */
-            if (_SSFTLSCPemMarkers(&pem[start], pemLen - start) != 0u)
-            {
-                r = SSF_TLSC_TRUST_ERR_PEM;
-            }
-            break;
-        }
-        if (pr == SSF_PEM_ERR_SIZE) { r = SSF_TLSC_TRUST_ERR_SIZE; break; }
-        if ((pr != SSF_PEM_BLOCK) || (_SSFTLSCPemMarkers(&pem[start], pos - start) != 2u))
-        {
-            r = SSF_TLSC_TRUST_ERR_PEM;
-            break;
-        }
-        if (!SSFPEMLabelIs(label, labelLen, "CERTIFICATE"))
-        {
-            r = SSF_TLSC_TRUST_ERR_LABEL;
-            break;
-        }
-        if (count == limit) { r = SSF_TLSC_TRUST_ERR_COUNT; break; }
-        /* Is the certificate decoded into the pool, not just measured? */
-        if (poolOpt != NULL)
-        {
-            /* Yes, it must be exactly one X.509 certificate */
-            if (!_SSFTLSCIsOneCert(&poolOpt[used], derLen))
-            {
-                r = SSF_TLSC_TRUST_ERR_CERT;
-                break;
-            }
-            dersOpt[count] = &poolOpt[used];
-            lensOpt[count] = (uint32_t)derLen;
-        }
-        used += derLen;
-        count++;
-    }
-    if ((r == SSF_TLSC_TRUST_OK) && (count == 0u)) r = SSF_TLSC_TRUST_ERR_EMPTY;
-
-    /* Fail closed: an error leaves an empty store, with count the block at fault */
-    if (r != SSF_TLSC_TRUST_OK) used = 0;
-    *poolUsedOut = used;
-    *countOut = count;
-    /* Was a store built, not just measured? */
-    if (poolOpt != NULL)
-    {
-        /* Yes */
-        storeOutOpt->caDer = (r == SSF_TLSC_TRUST_OK) ? dersOpt : NULL;
-        storeOutOpt->caDerLen = (r == SSF_TLSC_TRUST_OK) ? lensOpt : NULL;
-        storeOutOpt->count = (uint8_t)((r == SSF_TLSC_TRUST_OK) ? count : 0u);
-    }
-    return r;
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -144,9 +144,49 @@ typedef struct SSFTLSRec
     uint32_t sendRecordsOnKey;       /* Records sent under the current application send key */
 } SSFTLSRec_t;
 
+/* Trust store: DER CA certificates (trust anchors) in caller memory, for ssftlsc and ssftlsd */
+typedef struct SSFTLSRecTrustStore
+{
+    const uint8_t **caDer;
+    const uint32_t *caDerLen;
+    uint8_t count;
+} SSFTLSRecTrustStore_t;
+
+/* SSFTLSRecTrustFromPEM() results */
+typedef enum
+{
+    SSF_TLSREC_TRUST_OK,
+    SSF_TLSREC_TRUST_ERR_PEM,     /* A malformed PEM block (BEGIN / END lines, Base64) */
+    SSF_TLSREC_TRUST_ERR_LABEL,   /* A block that is not a CERTIFICATE */
+    SSF_TLSREC_TRUST_ERR_CERT,    /* A CERTIFICATE that is not exactly one X.509 certificate */
+    SSF_TLSREC_TRUST_ERR_COUNT,   /* More certificates than maxCount (255 when measuring) */
+    SSF_TLSREC_TRUST_ERR_SIZE,    /* The certificates do not fit poolSize bytes */
+    SSF_TLSREC_TRUST_ERR_EMPTY,   /* No certificate in the input */
+} SSFTLSRecTrustResult_t;
+
+/* Public key type of the peer's end-entity certificate, for matching CertificateVerify */
+typedef enum
+{
+    SSF_TLSREC_LEAF_KEY_UNKNOWN,
+    SSF_TLSREC_LEAF_KEY_P256,          /* id-ecPublicKey, secp256r1 */
+    SSF_TLSREC_LEAF_KEY_P384,          /* id-ecPublicKey, secp384r1 */
+    SSF_TLSREC_LEAF_KEY_RSA,           /* rsaEncryption */
+    SSF_TLSREC_LEAF_KEY_ED25519,
+    SSF_TLSREC_LEAF_KEY_MLDSA44,       /* id-ml-dsa-44 / 65 / 87 (RFC 9881) */
+    SSF_TLSREC_LEAF_KEY_MLDSA65,
+    SSF_TLSREC_LEAF_KEY_MLDSA87
+} SSFTLSRecLeafKey_t;
+
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
+/* Builds a trust store from a PEM certificate or bundle, or measures it with poolOpt NULL */
+SSFTLSRecTrustResult_t SSFTLSRecTrustFromPEM(const char *pem, size_t pemLen, uint8_t *poolOpt,
+                                             size_t poolSize, const uint8_t **dersOpt,
+                                             uint32_t *lensOpt, uint8_t maxCount,
+                                             SSFTLSRecTrustStore_t *storeOutOpt,
+                                             size_t *poolUsedOut, uint8_t *countOut);
+
 /* For the TLS roles (ssftlsc, ssftlsd) only; an application uses a role's interface. */
 void SSFTLSRecScrub(const char *whatStr, void *buf, size_t bufLen);
 void SSFTLSRecSetAlert(SSFTLSRec_t *r, uint8_t desc);
@@ -186,6 +226,15 @@ void SSFTLSRecCertMsgCopy(const uint8_t *const *chainDer, const uint32_t *chainL
                           uint8_t count, size_t off, uint8_t *dstOut, size_t dstSize);
 
 /* The HelloRetryRequest random (RFC 8446 4.1.3) */
+SSFTLSRecLeafKey_t SSFTLSRecLeafKeyType(const SSFX509Cert_t *cert);
+bool SSFTLSRecSchemeMatchesKey(uint16_t scheme, SSFTLSRecLeafKey_t key);
+uint8_t SSFTLSRecChainAlert(SSFX509VerifyCode_t code);
+bool SSFTLSRecParseCertificate(const uint8_t *body, size_t bodyLen,
+                               const uint8_t **chainDerPtrsOut, uint32_t *chainDerLensOut,
+                               uint8_t *chainLenOut, uint8_t *seenOut, uint8_t *alertOut);
+bool SSFTLSRecVerifyCV(uint16_t scheme, const uint8_t *pubKey, size_t pubKeyLen,
+                       const uint8_t *content, size_t contentLen, const uint8_t *sig,
+                       size_t sigLen);
 extern const uint8_t SSFTLSRecHrrRandom[32];
 
 #if SSF_TLSREC_TEST_HOOKS == 1

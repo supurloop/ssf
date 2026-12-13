@@ -5201,6 +5201,7 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
     SSF_REQUIRE((purpose != SSF_X509_PURPOSE_SERVER_AUTH) ||
                 ((hostnameStrOpt != NULL) && (hostnameStrOpt[0] != '\0')));
     SSF_REQUIRE((purpose != SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME) || (hostnameStrOpt == NULL));
+    SSF_REQUIRE((purpose != SSF_X509_PURPOSE_CLIENT_AUTH) || (hostnameStrOpt == NULL));
     SSF_REQUIRE(errOut != NULL);
 
     errOut->code = SSF_X509_VERIFY_OK;
@@ -5406,7 +5407,8 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         ((((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
            (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME)) && (!subj->ekuServerAuth)) ||
          ((purpose == SSF_X509_PURPOSE_CODE_SIGNING) && (!subj->ekuCodeSigning)) ||
-         ((purpose == SSF_X509_PURPOSE_EMAIL_PROTECTION) && (!subj->ekuEmailProtection))))
+         ((purpose == SSF_X509_PURPOSE_EMAIL_PROTECTION) && (!subj->ekuEmailProtection)) ||
+         ((purpose == SSF_X509_PURPOSE_CLIENT_AUTH) && (!subj->ekuClientAuth))))
     {
         /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -5431,14 +5433,15 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         return false;
     }
 
-    /* TLS server: does leaf KU, when present, lack digitalSignature (RFC 8446 4.4.2.2)? */
+    /* TLS server or client: does leaf KU, when present, lack digitalSignature (8446 4.4.2.2)? */
     if (((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
-         (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME)) && (subj->hasKeyUsage) &&
+         (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME) ||
+         (purpose == SSF_X509_PURPOSE_CLIENT_AUTH)) && (subj->hasKeyUsage) &&
         ((subj->keyUsageBits & SSF_X509_KU_DIGITAL_SIGNATURE) == 0u))
     {
         /* Yes, the key cannot sign CertificateVerify */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-            "Chain: server leaf Key Usage lacks digitalSignature (KU=0x%04X)",
+            "Chain: TLS leaf Key Usage lacks digitalSignature (KU=0x%04X)",
             subj->keyUsageBits);
         _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE, 0u);
         return false;

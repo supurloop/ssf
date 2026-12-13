@@ -1426,7 +1426,7 @@ void ExampleLoop(void)
 ```c
 static SSFNetSock_t sockPlain;
 static SSFNetSock_t sockTls;
-static SSFTLSCTrustStore_t trust;     /* Filled from a CA bundle, e.g. with SSFTLSCTrustFromPEM() */
+static SSFTLSRecTrustStore_t trust;  /* Filled from a CA bundle, e.g. by SSFTLSRecTrustFromPEM() */
 SSFHTTPCTLSOpts_t tls = { 0 };
 SSFHTTPCConnOpts_t opts = { 0 };
 SSFHTTPCConn_t *api;
@@ -1476,7 +1476,7 @@ static SSFNetSock_t mtlsSock;
 static uint8_t caPool[2048];
 static const uint8_t *caDers[4];
 static uint32_t caLens[4];
-static SSFTLSCTrustStore_t mtlsTrust;
+static SSFTLSRecTrustStore_t mtlsTrust;
 static uint8_t keyDer[160];
 static SSFPKey_t deviceKey;
 static const uint8_t *deviceChain[1];
@@ -1489,8 +1489,8 @@ bool ExampleOpenMTLS(SSFHTTPCConn_t **connOut)
     size_t used;
     uint8_t count;
 
-    if ((SSFTLSCTrustFromPEM(caPem, strlen(caPem), caPool, sizeof(caPool), caDers, caLens, 4u,
-                             &mtlsTrust, &used, &count) != SSF_TLSC_TRUST_OK) ||
+    if ((SSFTLSRecTrustFromPEM(caPem, strlen(caPem), caPool, sizeof(caPool), caDers, caLens, 4u,
+                             &mtlsTrust, &used, &count) != SSF_TLSREC_TRUST_OK) ||
         (SSFPKeyDecodePEM(keyPem, strlen(keyPem), keyDer, sizeof(keyDer), &deviceKey) == false))
     {
         return false;

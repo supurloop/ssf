@@ -16,7 +16,7 @@ Network protocol clients and servers, and the byte stream transport and listener
 | ssfnet | Non-blocking byte stream transport and listener interfaces | ssfnet.h | [below](#ssfnet-transport-interface) |
 | ssfnetsock | Plaintext TCP or UDP transport and TCP listener over BSD sockets or Winsock, with non-blocking name resolution | ssfnetsock.c, ssfnetsock.h | [below](#ssfnetsock-tcp-and-udp-transport) |
 | ssftlsc | TLS 1.3 client transport (RFC 8446) over another transport; carries MQTT over TLS | ssftlsc.c, ssftlsc.h | [below](#ssftlsc-tls-13-client) |
-| ssftlsrec | TLS 1.3 record connection shared by the TLS roles: records, alerts, close_notify, KeyUpdate, application keys, exporter; not called by applications | ssftlsrec.c, ssftlsrec.h | [ssftlsrec.md](../docs/_net/ssftlsrec.md) |
+| ssftlsrec | TLS 1.3 record connection shared by the TLS roles: records, alerts, close_notify, KeyUpdate, application keys, exporter, certificate checks; applications use only its trust store | ssftlsrec.c, ssftlsrec.h | [ssftlsrec.md](../docs/_net/ssftlsrec.md) |
 | ssfnetws | WebSocket client transport (RFC 6455) over another transport: ws:// on ssfnetsock, wss:// on ssftlsc; carries MQTT over WebSockets | ssfnetws.c, ssfnetws.h | [ssfnetws.md](../docs/_net/ssfnetws.md) |
 
 ## ssfnet Transport Interface
@@ -261,9 +261,9 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   chain) after the client Finished, so `pollOpen()` has already reported success; the first
   `recv()` fails, and for certificate_required the trace says the server requires a client
   certificate.
-- Trust anchors are DER certificates in caller memory (`SSFTLSCTrustStore_t`). From PEM, a single
-  certificate or a CA bundle, `SSFTLSCTrustFromPEM()` builds the store; it fails closed on anything
-  that is not a certificate.
+- Trust anchors are DER certificates in caller memory (`SSFTLSRecTrustStore_t`, from ssftlsrec).
+  From PEM, a single certificate or a CA bundle, `SSFTLSRecTrustFromPEM()` builds the store; it
+  fails closed on anything that is not a certificate.
 - The server's certificate must be X.509 v3 with a subjectAltName for the host name (or IP
   address) connected to; the Common Name is never used (RFC 9525). Public CAs always issue such
   certificates. A self-made broker certificate often lacks them (older `openssl x509 -req` without
@@ -399,28 +399,8 @@ add their own.
   `&session->transport` to the client. A session with no trust anchors fails closed: `open()`
   returns false, unless `SSFTLSCSetUnauthenticated()` has opted in (only possible when
   `SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED` is 1).
-- `SSFTLSCTrustFromPEM(pem, pemLen, poolOpt, poolSize, dersOpt, lensOpt, maxCount, storeOutOpt,
-  poolUsedOut, countOut)` builds a trust store from PEM text: one certificate or a bundle of them
-  (RFC 7468), with text allowed between blocks if it holds no `-----BEGIN` / `-----END` marker.
-  Each certificate is decoded as DER into `poolOpt` (one after another; it must not overlap `pem`,
-  which asserts), `dersOpt[i]` / `lensOpt[i]` are set for each (both arrays hold `maxCount`
-  entries), and `*storeOutOpt` is `{ dersOpt, lensOpt, count }`, ready for `SSFTLSCInit()`; pool and
-  arrays must stay valid while the session uses it.
-  - It fails closed: every block must be a CERTIFICATE that parses as exactly one X.509
-    certificate, so a stray key, a malformed block (a damaged BEGIN line included: its END line is
-    then a stray marker), one more certificate than `maxCount`, or a pool too small, rejects the
-    whole input. `*poolUsedOut` gets the pool bytes used and `*countOut` the certificates loaded.
-    On an error the store is `{ NULL, NULL, 0 }`, `*poolUsedOut` is 0 and `*countOut` is the
-    0-based index of the certificate block at fault.
-  - Measuring: with `poolOpt` NULL (`dersOpt`, `lensOpt` and `storeOutOpt` are then ignored and may
-    be NULL) the pool size and count needed are reported, with up to 255 certificates; this checks
-    the PEM and labels but cannot parse the certificates.
-  - Anchors are not checked for the CA flag or validity here; the chain verifier does that on
-    every handshake. On a host, read the file into a buffer first, e.g. `fread()` of a CA bundle.
-  - Results: `SSF_TLSC_TRUST_ERR_PEM` a malformed PEM block (BEGIN / END lines, Base64);
-    `_LABEL` a block that is not a CERTIFICATE; `_CERT` a CERTIFICATE that is not exactly one X.509
-    certificate; `_COUNT` more certificates than `maxCount` (255 when measuring); `_SIZE` the
-    certificates do not fit `poolSize` bytes; `_EMPTY` no certificate in the input.
+- `SSFTLSRecTrustFromPEM()` (ssftlsrec, shared with the server) builds the trust store from a PEM
+  certificate or bundle; see [ssftlsrec.md](../docs/_net/ssftlsrec.md#ssftlsrectrustfrompem).
 - `SSFTLSCDeInit(session)` closes any connection, wipes the session and releases it.
 - `SSFTLSCSetUnauthenticated(session, allow)` opts in (`allow` true) to connecting with no trust
   anchors. The server certificate chain and host name are then NOT verified, so any party able to

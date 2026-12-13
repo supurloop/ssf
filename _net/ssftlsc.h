@@ -49,26 +49,6 @@ extern "C" {
 /* Defines and typedefs                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 
-/* Trust store: array of DER-encoded CA certificates */
-typedef struct SSFTLSCTrustStore
-{
-    const uint8_t **caDer;
-    const uint32_t *caDerLen;
-    uint8_t count;
-} SSFTLSCTrustStore_t;
-
-/* SSFTLSCTrustFromPEM() results */
-typedef enum
-{
-    SSF_TLSC_TRUST_OK,
-    SSF_TLSC_TRUST_ERR_PEM,     /* A malformed PEM block (BEGIN / END lines, Base64) */
-    SSF_TLSC_TRUST_ERR_LABEL,   /* A block that is not a CERTIFICATE */
-    SSF_TLSC_TRUST_ERR_CERT,    /* A CERTIFICATE that is not exactly one X.509 certificate */
-    SSF_TLSC_TRUST_ERR_COUNT,   /* More certificates than maxCount (255 when measuring) */
-    SSF_TLSC_TRUST_ERR_SIZE,    /* The certificates do not fit poolSize bytes */
-    SSF_TLSC_TRUST_ERR_EMPTY,   /* No certificate in the input */
-} SSFTLSCTrustResult_t;
-
 /* TLS client handshake states, advanced by pollOpen(). The handshake has no timer of its own:  */
 /* the caller's connect timeout bounds it. Compatibility change_cipher_spec records are dropped */
 /* in any number (RFC 8446 5), at most 4 per pollOpen() call, so a flood of them cannot keep    */
@@ -127,29 +107,14 @@ typedef struct SSFTLSCCryptoWork
 
     /* Phase 6b: CertificateVerify signature verification */
     uint16_t sigScheme;
-    /* Sign content hash, or for Ed25519 (0x0807) the raw sign content (RFC 8032 hashes it) */
-    uint8_t contentHash[SSF_TLS_CV_SIGN_CONTENT_MAX_SIZE];
-    size_t contentHashLen;
+    uint8_t signContent[SSF_TLS_CV_SIGN_CONTENT_MAX_SIZE]; /* What the server signed */
+    size_t signContentLen;
     const uint8_t *sigData;
     uint32_t sigDataLen;
     const uint8_t *leafPubKey;
     uint32_t leafPubKeyLen;
     bool sigVerifyOk;
 } SSFTLSCCryptoWork_t;
-
-/* Public key type of the server's end-entity certificate, for matching CertificateVerify */
-typedef enum
-{
-    SSF_TLSC_LEAF_KEY_UNKNOWN,
-    SSF_TLSC_LEAF_KEY_P256,          /* id-ecPublicKey, secp256r1 */
-    SSF_TLSC_LEAF_KEY_P384,          /* id-ecPublicKey, secp384r1 */
-    SSF_TLSC_LEAF_KEY_RSA,           /* rsaEncryption */
-    SSF_TLSC_LEAF_KEY_ED25519,
-    SSF_TLSC_LEAF_KEY_MLDSA44,       /* id-ml-dsa-44 / 65 / 87 (RFC 9881) */
-    SSF_TLSC_LEAF_KEY_MLDSA65,
-    SSF_TLSC_LEAF_KEY_MLDSA87
-} SSFTLSCLeafKey_t;
-
 
 #define SSF_TLSC_MAX_HOST_SIZE (256u)   /* Host name passed to open(), including the NUL */
 /* hsBuf's data room for a whole TLSInnerPlaintext, behind a partly received handshake message */
@@ -240,7 +205,7 @@ typedef struct SSFTLSCSession
     uint8_t serverHsTrafficSecret[SSF_TLS_MAX_HASH_SIZE];
 
     /* Trust store */
-    SSFTLSCTrustStore_t trust;
+    SSFTLSRecTrustStore_t trust;
     bool allowUnauthenticated;       /* Opt-in: connect with no trust anchors (test use only) */
     bool allowNoServerName;          /* Opt-in: open with an empty host, no SNI, no name check */
     SSFTLSCValidityPolicy_t validityPolicy;   /* Opt-out of date checks; default ALWAYS */
@@ -263,7 +228,7 @@ typedef struct SSFTLSCSession
     uint8_t savedHandshakeSecret[SSF_TLS_MAX_HASH_SIZE];
 
     /* HelloRetryRequest bookkeeping for validating the second ServerHello (RFC 8446 4.1.4) */
-    SSFTLSCLeafKey_t leafKeyType;    /* Key type of the server's end-entity certificate */
+    SSFTLSRecLeafKey_t leafKeyType;  /* Key type of the server's end-entity certificate */
     bool hrrDone;
     uint16_t hrrGroup;               /* Group the HRR selected; the only share in ClientHello2 */
     uint16_t hrrSuite;               /* Cipher suite the HRR selected; ServerHello must match */
@@ -306,14 +271,7 @@ typedef struct SSFTLSCSession
 
 /* Initializes a session over inner; pass &session->transport to the client */
 void SSFTLSCInit(SSFTLSCSession_t *session, SSFNetTransport_t *inner,
-                 const SSFTLSCTrustStore_t *trustStoreOpt);
-
-/* Builds a trust store from a PEM certificate or bundle, or measures it with poolOpt NULL */
-SSFTLSCTrustResult_t SSFTLSCTrustFromPEM(const char *pem, size_t pemLen, uint8_t *poolOpt,
-                                         size_t poolSize, const uint8_t **dersOpt,
-                                         uint32_t *lensOpt, uint8_t maxCount,
-                                         SSFTLSCTrustStore_t *storeOutOpt, size_t *poolUsedOut,
-                                         uint8_t *countOut);
+                 const SSFTLSRecTrustStore_t *trustStoreOpt);
 
 /* Closes any connection, wipes the session and releases it */
 void SSFTLSCDeInit(SSFTLSCSession_t *session);
@@ -393,7 +351,7 @@ bool _SSFTLSCParseCertificateSeenForTest(const uint8_t *body, size_t bodyLen,
                                          uint8_t *countOut, uint8_t *seenOut);
 extern bool (*_ssftlscEntropyTestHook)(const uint8_t *buf, size_t bufLen);
 bool _SSFTLSCIsIPLiteralForTest(const char *hostStr);
-bool _SSFTLSCSchemeMatchesKeyForTest(uint16_t scheme, SSFTLSCLeafKey_t key);
+bool _SSFTLSCSchemeMatchesKeyForTest(uint16_t scheme, SSFTLSRecLeafKey_t key);
 bool _SSFTLSCSaveLeafKeyForTest(SSFTLSCSession_t *session, const uint8_t *der, uint32_t derLen);
 uint8_t _SSFTLSCChainAlertForTest(SSFX509VerifyCode_t code);
 bool _SSFTLSCVerifyChainForTest(SSFTLSCSession_t *session, const uint8_t **chainDer,

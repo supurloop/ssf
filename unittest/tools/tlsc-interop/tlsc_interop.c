@@ -9,7 +9,7 @@
 /*   tlsc_interop --host H --port P [--ca PEM]... [--unauth] [--alpn a,b] [--cert PEM --key PEM] */
 /*                [--echo | --lines N | --serve-lines | --mqtt [--client-id ID] [--keepalive S]] */
 /*                                                                                               */
-/*   --ca          PEM file(s) of trust anchors, joined and loaded with SSFTLSCTrustFromPEM()    */
+/*   --ca          PEM file(s) of trust anchors, joined and loaded with SSFTLSRecTrustFromPEM()  */
 /*   --unauth      no trust anchors; the server is NOT authenticated (test opt-in)               */
 /*   --cert/--key  client certificate chain (PEM, leaf first) and key (SSFPKeyDecodePEM())      */
 /*   --echo        send one 23-byte line, count the bytes echoed back (s_server -rev / --echo)   */
@@ -157,11 +157,11 @@ int main(int argc, char **argv)
     static uint8_t caPool[256 * 1024];
     static const uint8_t *caDers[255];
     static uint32_t caLens[255];
-    static SSFTLSCTrustStore_t trust;
+    static SSFTLSRecTrustStore_t trust;
     static uint8_t certPool[65536];                 /* An ML-DSA-87 certificate is 7.5 KB */
     static const uint8_t *chainDers[4];
     static uint32_t chainLens[4];
-    static SSFTLSCTrustStore_t chain;
+    static SSFTLSRecTrustStore_t chain;
     static uint8_t keyDer[8192];                    /* An ML-DSA-87 key in both forms is 5 KB */
     static SSFPKey_t key;
     size_t used;
@@ -202,9 +202,9 @@ int main(int argc, char **argv)
     SSFNetSockInit(&_sock, SSF_NETSOCK_TYPE_TCP);
     if (caPem != NULL)
     {
-        if (SSFTLSCTrustFromPEM(caPem, caLen, caPool, sizeof(caPool), caDers, caLens,
-                                (uint8_t)(sizeof(caDers) / sizeof(caDers[0])), &trust, &used,
-                                &trustCount) != SSF_TLSC_TRUST_OK)
+        if (SSFTLSRecTrustFromPEM(caPem, caLen, caPool, sizeof(caPool), caDers, caLens,
+                                  (uint8_t)(sizeof(caDers) / sizeof(caDers[0])), &trust, &used,
+                                  &trustCount) != SSF_TLSREC_TRUST_OK)
         { printf("result error=trust-load\n"); return 3; }
     }
     SSFTLSCInit(&_tls, &_sock.transport, (caPem != NULL) ? &trust : NULL);
@@ -226,8 +226,8 @@ int main(int argc, char **argv)
         if (!_Append(&cp, &cl, certPath) || !_Append(&kp, &kl, keyPath))
         { printf("result error=cert-unreadable\n"); return 3; }
         /* The client chain's DER, decoded with the PEM bundle loader */
-        if (SSFTLSCTrustFromPEM(cp, cl, certPool, sizeof(certPool), chainDers, chainLens, 4u, &chain,
-                                &used, &chainCount) != SSF_TLSC_TRUST_OK)
+        if (SSFTLSRecTrustFromPEM(cp, cl, certPool, sizeof(certPool), chainDers, chainLens, 4u,
+                                  &chain, &used, &chainCount) != SSF_TLSREC_TRUST_OK)
         { printf("result error=cert-pem\n"); return 3; }
         if (!SSFPKeyDecodePEM(kp, kl, keyDer, sizeof(keyDer), &key)) { printf("result error=key-pem\n"); return 3; }
         if (!SSFTLSCSetClientCert(&_tls, (const uint8_t *const *)chainDers, chainLens, chainCount, &key))

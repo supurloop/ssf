@@ -403,7 +403,7 @@ static void _SSFTLSCUTParseCertificate(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* EncryptedExtensions validation (RFC 8446 4.3.1, 4.2). Exactly sized bodies; alert checked.     */
+/* EncryptedExtensions validation (RFC 8446 4.3.1, 4.2). Exactly sized bodies; alert checked.    */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_TLSC_UT_EE(body, wantAlert) do { \
     uint8_t _a = 0xffu; \
@@ -723,7 +723,7 @@ static SSFNetIOResult_t _SSFTLSCUTPollUntilClientHello(SSFTLSCUTFd_t l, SSFTLSCU
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* ClientHello fields, for comparing ClientHello1 with ClientHello2 (RFC 8446 4.1.2).             */
+/* ClientHello fields, for comparing ClientHello1 with ClientHello2 (RFC 8446 4.1.2).            */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_TLSC_UT_MAX_EXTS (16u)
 typedef struct
@@ -1598,7 +1598,7 @@ static void _SSFTLSCUTSaveLeafKey(void)
     memset(&_utSession2, 0, sizeof(_utSession2));
     SSF_ASSERT(_SSFTLSCSaveLeafKeyForTest(&_utSession2, _utLeafP256Der,
                                           (uint32_t)sizeof(_utLeafP256Der)));
-    SSF_ASSERT(_utSession2.leafKeyType == SSF_TLSC_LEAF_KEY_P256);
+    SSF_ASSERT(_utSession2.leafKeyType == SSF_TLSREC_LEAF_KEY_P256);
     SSF_ASSERT(_utSession2.hsScratchLen == 65u);
     SSF_ASSERT(_utSession2.hsScratch.leafPubKey[0] == 0x04u);
 
@@ -2880,35 +2880,36 @@ static void _SSFTLSCUTSchemeMatchesKey(void)
     static const struct
     {
         uint16_t scheme;
-        SSFTLSCLeafKey_t key;
+        SSFTLSRecLeafKey_t key;
     } ok[] = {
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
-        { SSF_TLS_SIG_ECDSA_SECP256R1_SHA256, SSF_TLSC_LEAF_KEY_P256 },
+        { SSF_TLS_SIG_ECDSA_SECP256R1_SHA256, SSF_TLSREC_LEAF_KEY_P256 },
 #endif
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
-        { SSF_TLS_SIG_ECDSA_SECP384R1_SHA384, SSF_TLSC_LEAF_KEY_P384 },
+        { SSF_TLS_SIG_ECDSA_SECP384R1_SHA384, SSF_TLSREC_LEAF_KEY_P384 },
 #endif
 #if _UT_TLSC_HAS_PSS
-        { SSF_TLS_SIG_RSA_PSS_RSAE_SHA256, SSF_TLSC_LEAF_KEY_RSA },
-        { SSF_TLS_SIG_RSA_PSS_RSAE_SHA384, SSF_TLSC_LEAF_KEY_RSA },
+        { SSF_TLS_SIG_RSA_PSS_RSAE_SHA256, SSF_TLSREC_LEAF_KEY_RSA },
+        { SSF_TLS_SIG_RSA_PSS_RSAE_SHA384, SSF_TLSREC_LEAF_KEY_RSA },
 #endif
 #if (SSF_TLSC_CONFIG_MLDSA != 0u) && (SSF_MLDSA_CONFIG_ENABLE_44 == 1)
-        { SSF_TLS_SIG_MLDSA44, SSF_TLSC_LEAF_KEY_MLDSA44 },
+        { SSF_TLS_SIG_MLDSA44, SSF_TLSREC_LEAF_KEY_MLDSA44 },
 #endif
 #if (SSF_TLSC_CONFIG_MLDSA != 0u) && (SSF_MLDSA_CONFIG_ENABLE_65 == 1)
-        { SSF_TLS_SIG_MLDSA65, SSF_TLSC_LEAF_KEY_MLDSA65 },
+        { SSF_TLS_SIG_MLDSA65, SSF_TLSREC_LEAF_KEY_MLDSA65 },
 #endif
 #if (SSF_TLSC_CONFIG_MLDSA != 0u) && (SSF_MLDSA_CONFIG_ENABLE_87 == 1)
-        { SSF_TLS_SIG_MLDSA87, SSF_TLSC_LEAF_KEY_MLDSA87 },
+        { SSF_TLS_SIG_MLDSA87, SSF_TLSREC_LEAF_KEY_MLDSA87 },
 #endif
-        { SSF_TLS_SIG_ED25519, SSF_TLSC_LEAF_KEY_ED25519 } };
+        { SSF_TLS_SIG_ED25519, SSF_TLSREC_LEAF_KEY_ED25519 } };
     static const uint16_t schemes[] = { SSF_TLS_SIG_ECDSA_SECP256R1_SHA256,
         SSF_TLS_SIG_ECDSA_SECP384R1_SHA384, SSF_TLS_SIG_RSA_PSS_RSAE_SHA256,
         SSF_TLS_SIG_RSA_PSS_RSAE_SHA384, SSF_TLS_SIG_ED25519, SSF_TLS_SIG_MLDSA44,
         SSF_TLS_SIG_MLDSA65, SSF_TLS_SIG_MLDSA87, 0x0907u };
-    static const SSFTLSCLeafKey_t keys[] = { SSF_TLSC_LEAF_KEY_UNKNOWN, SSF_TLSC_LEAF_KEY_P256,
-        SSF_TLSC_LEAF_KEY_P384, SSF_TLSC_LEAF_KEY_RSA, SSF_TLSC_LEAF_KEY_ED25519,
-        SSF_TLSC_LEAF_KEY_MLDSA44, SSF_TLSC_LEAF_KEY_MLDSA65, SSF_TLSC_LEAF_KEY_MLDSA87 };
+    static const SSFTLSRecLeafKey_t keys[] = { SSF_TLSREC_LEAF_KEY_UNKNOWN,
+        SSF_TLSREC_LEAF_KEY_P256, SSF_TLSREC_LEAF_KEY_P384, SSF_TLSREC_LEAF_KEY_RSA,
+        SSF_TLSREC_LEAF_KEY_ED25519, SSF_TLSREC_LEAF_KEY_MLDSA44, SSF_TLSREC_LEAF_KEY_MLDSA65,
+        SSF_TLSREC_LEAF_KEY_MLDSA87 };
     size_t i;
     size_t j;
     size_t k;
@@ -5465,7 +5466,7 @@ static void _SSFTLSCUTSendFlight(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Trust store loading: SSFTLSCTrustFromPEM() over PEM bundles built from the DER fixtures.      */
+/* Trust store loading: SSFTLSRecTrustFromPEM() over PEM bundles built from the DER fixtures.    */
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5526,29 +5527,29 @@ static void _UTPemAdd(char *buf, size_t bufSize, size_t *len, const char *labelS
 static uint8_t _utTrustPool[4096];
 static const uint8_t *_utTrustDers[4];
 static uint32_t _utTrustLens[4];
-static SSFTLSCTrustStore_t _utTrustStore;
+static SSFTLSRecTrustStore_t _utTrustStore;
 
 /* --------------------------------------------------------------------------------------------- */
 /* Loads pem into the test's trust store and checks the result, count and pool use.              */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTTrust(const char *pem, size_t pemLen, size_t poolSize, uint8_t maxCount,
-                     SSFTLSCTrustResult_t want, uint8_t wantCount, size_t wantUsed)
+                     SSFTLSRecTrustResult_t want, uint8_t wantCount, size_t wantUsed)
 {
     size_t used = 0xffffu;
     uint8_t count = 0xffu;
-    SSFTLSCTrustResult_t r;
+    SSFTLSRecTrustResult_t r;
 
     SSF_REQUIRE((pem != NULL) || (pemLen == 0u));
 
     _utTrustStore.caDer = (const uint8_t **)(uintptr_t)1u;       /* Stale contents: replaced */
     _utTrustStore.caDerLen = (const uint32_t *)(uintptr_t)1u;
     _utTrustStore.count = 99u;
-    r = SSFTLSCTrustFromPEM(pem, pemLen, _utTrustPool, poolSize, _utTrustDers, _utTrustLens,
-                            maxCount, &_utTrustStore, &used, &count);
+    r = SSFTLSRecTrustFromPEM(pem, pemLen, _utTrustPool, poolSize, _utTrustDers, _utTrustLens,
+                              maxCount, &_utTrustStore, &used, &count);
     SSF_ASSERT(r == want);
     SSF_ASSERT(count == wantCount);
     /* Loaded? */
-    if (r == SSF_TLSC_TRUST_OK)
+    if (r == SSF_TLSREC_TRUST_OK)
     {
         /* Yes, the store points at the test arrays */
         SSF_ASSERT(used == wantUsed);
@@ -5588,7 +5589,7 @@ static size_t _UTPemDamagedBegin(char *pem, size_t pemSize, const char *beginLin
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Trust store loading: SSFTLSCTrustFromPEM() over valid and damaged bundles.                    */
+/* Trust store loading: SSFTLSRecTrustFromPEM() over valid and damaged bundles.                  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSCUTTrustFromPEM(void)
 {
@@ -5608,7 +5609,7 @@ static void _SSFTLSCUTTrustFromPEM(void)
     /* ---- One certificate ---- */
     len = 0;
     _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", _utClientP256Cert, l1, "\n");
-    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_OK, 1u, l1);
+    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_OK, 1u, l1);
     SSF_ASSERT((_utTrustDers[0] == _utTrustPool) && (_utTrustLens[0] == l1));
     SSF_ASSERT(memcmp(_utTrustDers[0], _utClientP256Cert, l1) == 0);
 
@@ -5620,7 +5621,7 @@ static void _SSFTLSCUTTrustFromPEM(void)
     _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", _utClientEd25519Cert, l2, "\r\n");
     _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", _utClientRSA2048Cert, l3, "\r\n");
     _UTPemText(pem, sizeof(pem), &len, "trailing text\r\n");
-    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_OK, 3u, l1 + l2 + l3);
+    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_OK, 3u, l1 + l2 + l3);
     SSF_ASSERT((_utTrustLens[0] == l1) && (_utTrustLens[1] == l2) && (_utTrustLens[2] == l3));
     SSF_ASSERT(memcmp(_utTrustDers[0], _utClientP256Cert, l1) == 0);
     SSF_ASSERT(memcmp(_utTrustDers[1], _utClientEd25519Cert, l2) == 0);
@@ -5634,17 +5635,17 @@ static void _SSFTLSCUTTrustFromPEM(void)
 
     /* ---- Measuring: no pool or arrays; sizes reported ---- */
     used = 0; count = 0;
-    SSF_ASSERT(SSFTLSCTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used, &count) ==
-               SSF_TLSC_TRUST_OK);
+    SSF_ASSERT(SSFTLSRecTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used, &count) ==
+               SSF_TLSREC_TRUST_OK);
     SSF_ASSERT((used == (l1 + l2 + l3)) && (count == 3u));
 
     /* ---- Pool exactly full, then one byte short: the third block does not fit ---- */
-    _UTTrust(pem, len, l1 + l2 + l3, 4u, SSF_TLSC_TRUST_OK, 3u, l1 + l2 + l3);
-    _UTTrust(pem, len, l1 + l2 + l3 - 1u, 4u, SSF_TLSC_TRUST_ERR_SIZE, 2u, 0u);
+    _UTTrust(pem, len, l1 + l2 + l3, 4u, SSF_TLSREC_TRUST_OK, 3u, l1 + l2 + l3);
+    _UTTrust(pem, len, l1 + l2 + l3 - 1u, 4u, SSF_TLSREC_TRUST_ERR_SIZE, 2u, 0u);
     /* ---- More certificates than maxCount: the failing one's index ---- */
-    _UTTrust(pem, len, sizeof(_utTrustPool), 2u, SSF_TLSC_TRUST_ERR_COUNT, 2u, 0u);
-    _UTTrust(pem, len, sizeof(_utTrustPool), 0u, SSF_TLSC_TRUST_ERR_COUNT, 0u, 0u);
-    _UTTrust(pem, len, sizeof(_utTrustPool), 3u, SSF_TLSC_TRUST_OK, 3u, l1 + l2 + l3);
+    _UTTrust(pem, len, sizeof(_utTrustPool), 2u, SSF_TLSREC_TRUST_ERR_COUNT, 2u, 0u);
+    _UTTrust(pem, len, sizeof(_utTrustPool), 0u, SSF_TLSREC_TRUST_ERR_COUNT, 0u, 0u);
+    _UTTrust(pem, len, sizeof(_utTrustPool), 3u, SSF_TLSREC_TRUST_OK, 3u, l1 + l2 + l3);
 
     /* ---- Any block other than CERTIFICATE rejects the bundle ---- */
     {
@@ -5658,10 +5659,10 @@ static void _SSFTLSCUTTrustFromPEM(void)
             len = 0;
             _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", _utClientP256Cert, l1, "\n");
             _UTPemAdd(pem, sizeof(pem), &len, labels[k], _utClientEd25519Cert, l2, "\n");
-            _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_ERR_LABEL, 1u, 0u);
+            _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_ERR_LABEL, 1u, 0u);
             /* Measuring checks labels too */
-            SSF_ASSERT(SSFTLSCTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used,
-                                           &count) == SSF_TLSC_TRUST_ERR_LABEL);
+            SSF_ASSERT(SSFTLSRecTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used,
+                                             &count) == SSF_TLSREC_TRUST_ERR_LABEL);
             SSF_ASSERT((used == 0u) && (count == 1u));
         }
     }
@@ -5673,11 +5674,11 @@ static void _SSFTLSCUTTrustFromPEM(void)
     p = strstr(&pem[1], "-----BEGIN");
     SSF_ASSERT(p != NULL);
     p[40] = '!';
-    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_ERR_PEM, 1u, 0u);
+    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_ERR_PEM, 1u, 0u);
     len = 0;
     _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", _utClientP256Cert, l1, "\n");
     _UTPemText(pem, sizeof(pem), &len, "-----BEGIN CERTIFICATE-----\nMIIB\n");
-    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_ERR_PEM, 1u, 0u);
+    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_ERR_PEM, 1u, 0u);
 
     /* ---- A damaged BEGIN line: its END line left in the text rejects the bundle ---- */
     {
@@ -5691,9 +5692,9 @@ static void _SSFTLSCUTTrustFromPEM(void)
         for (k = 0; k < (sizeof(begins) / sizeof(begins[0])); k++)
         {
             len = _UTPemDamagedBegin(pem, sizeof(pem), begins[k]);
-            _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_ERR_PEM, 1u, 0u);
-            SSF_ASSERT(SSFTLSCTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used,
-                                           &count) == SSF_TLSC_TRUST_ERR_PEM);
+            _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_ERR_PEM, 1u, 0u);
+            SSF_ASSERT(SSFTLSRecTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used,
+                                             &count) == SSF_TLSREC_TRUST_ERR_PEM);
             SSF_ASSERT((used == 0u) && (count == 1u));
         }
         /* A stray marker in text before, between or after the blocks */
@@ -5714,7 +5715,7 @@ static void _SSFTLSCUTTrustFromPEM(void)
                     _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", _utClientEd25519Cert, l2,
                               "\n");
                     if (w == 2u) { _UTPemText(pem, sizeof(pem), &len, strays[k]); }
-                    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_ERR_PEM,
+                    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_ERR_PEM,
                              (uint8_t)((w == 2u) ? 2u : w), 0u);
                 }
             }
@@ -5723,11 +5724,11 @@ static void _SSFTLSCUTTrustFromPEM(void)
         len = 0;
         _UTPemText(pem, sizeof(pem), &len, "---- END ----\n------\n-----BEGINS here\n");
         _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", _utClientP256Cert, l1, "\n");
-        _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_ERR_PEM, 0u, 0u);
+        _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_ERR_PEM, 0u, 0u);
         len = 0;
         _UTPemText(pem, sizeof(pem), &len, "---- END ----\n------\n- ---BEGIN here\n");
         _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", _utClientP256Cert, l1, "\n");
-        _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_OK, 1u, l1);
+        _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_OK, 1u, l1);
     }
 
     /* ---- A CERTIFICATE that is not one X.509 certificate: trailing byte, other DER ---- */
@@ -5735,23 +5736,23 @@ static void _SSFTLSCUTTrustFromPEM(void)
     bad[l1] = 0;
     len = 0;
     _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", bad, sizeof(bad), "\n");
-    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_ERR_CERT, 0u, 0u);
+    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_ERR_CERT, 0u, 0u);
     len = 0;
     _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", _utClientP256Cert, l1, "\n");
     _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", junk, sizeof(junk), "\n");
-    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_ERR_CERT, 1u, 0u);
+    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_ERR_CERT, 1u, 0u);
     /* Measuring has no DER to parse: it checks the PEM and labels only */
-    SSF_ASSERT(SSFTLSCTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used, &count) ==
-               SSF_TLSC_TRUST_OK);
+    SSF_ASSERT(SSFTLSRecTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used, &count) ==
+               SSF_TLSREC_TRUST_OK);
     SSF_ASSERT((used == (l1 + sizeof(junk))) && (count == 2u));
 
     /* ---- No certificate at all: fails closed ---- */
-    _UTTrust(pem, 0u, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_ERR_EMPTY, 0u, 0u);
+    _UTTrust(pem, 0u, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_ERR_EMPTY, 0u, 0u);
     len = 0;
     _UTPemText(pem, sizeof(pem), &len, "# nothing here\n");
-    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSC_TRUST_ERR_EMPTY, 0u, 0u);
-    SSF_ASSERT(SSFTLSCTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used, &count) ==
-               SSF_TLSC_TRUST_ERR_EMPTY);
+    _UTTrust(pem, len, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_ERR_EMPTY, 0u, 0u);
+    SSF_ASSERT(SSFTLSRecTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used, &count) ==
+               SSF_TLSREC_TRUST_ERR_EMPTY);
     SSF_ASSERT((used == 0u) && (count == 0u));
 
     /* ---- 255 certificates is the most a store holds; 256 is ERR_COUNT, measuring included -- */
@@ -5764,13 +5765,13 @@ static void _SSFTLSCUTTrustFromPEM(void)
         {
             /* Yes, the most a store holds */
 
-            SSF_ASSERT(SSFTLSCTrustFromPEM(big, len, NULL, 0u, NULL, NULL, 0u, NULL, &used,
-                                           &count) == SSF_TLSC_TRUST_OK);
+            SSF_ASSERT(SSFTLSRecTrustFromPEM(big, len, NULL, 0u, NULL, NULL, 0u, NULL, &used,
+                                             &count) == SSF_TLSREC_TRUST_OK);
             SSF_ASSERT((count == 255u) && (used == (255u * l2)));
         }
     }
-    SSF_ASSERT(SSFTLSCTrustFromPEM(big, len, NULL, 0u, NULL, NULL, 0u, NULL, &used, &count) ==
-               SSF_TLSC_TRUST_ERR_COUNT);
+    SSF_ASSERT(SSFTLSRecTrustFromPEM(big, len, NULL, 0u, NULL, NULL, 0u, NULL, &used, &count) ==
+               SSF_TLSREC_TRUST_ERR_COUNT);
     SSF_ASSERT((used == 0u) && (count == 255u));
 
     /* ---- The pool may sit right after or before the PEM text, but not overlap it ---- */
@@ -5781,40 +5782,41 @@ static void _SSFTLSCUTTrustFromPEM(void)
         len = 0;
         _UTPemAdd(area, sizeof(area), &len, "CERTIFICATE", _utClientP256Cert, l1, "\n");
         SSF_ASSERT((len + l1) < sizeof(area));
-        SSF_ASSERT(SSFTLSCTrustFromPEM(area, len, (uint8_t *)&area[len], sizeof(area) - len,
-                                       _utTrustDers, _utTrustLens, 4u, &_utTrustStore, &used,
-                                       &count) == SSF_TLSC_TRUST_OK);
+        SSF_ASSERT(SSFTLSRecTrustFromPEM(area, len, (uint8_t *)&area[len], sizeof(area) - len,
+                                         _utTrustDers, _utTrustLens, 4u, &_utTrustStore, &used,
+                                         &count) == SSF_TLSREC_TRUST_OK);
         SSF_ASSERT(memcmp(_utTrustDers[0], _utClientP256Cert, l1) == 0);
         pemAt = (sizeof(area) - len);                                /* PEM at the end */
         len = 0;
         _UTPemAdd(pem, sizeof(pem), &len, "CERTIFICATE", _utClientP256Cert, l1, "\n");
         memmove(&area[pemAt], pem, len);
-        SSF_ASSERT(SSFTLSCTrustFromPEM(&area[pemAt], len, (uint8_t *)area, pemAt, _utTrustDers,
-                                       _utTrustLens, 4u, &_utTrustStore, &used, &count) ==
-                   SSF_TLSC_TRUST_OK);
+        SSF_ASSERT(SSFTLSRecTrustFromPEM(&area[pemAt], len, (uint8_t *)area, pemAt, _utTrustDers,
+                                         _utTrustLens, 4u, &_utTrustStore, &used, &count) ==
+                   SSF_TLSREC_TRUST_OK);
         SSF_ASSERT(memcmp(_utTrustDers[0], _utClientP256Cert, l1) == 0);
         /* Overlapping: in place, pool starting inside the text, pool ending inside it */
-        SSF_ASSERT_TEST(SSFTLSCTrustFromPEM(&area[pemAt], len, (uint8_t *)&area[pemAt], len,
-                                            _utTrustDers, _utTrustLens, 4u, &_utTrustStore,
-                                            &used, &count));
-        SSF_ASSERT_TEST(SSFTLSCTrustFromPEM(&area[pemAt], len, (uint8_t *)&area[pemAt + 1u],
-                                            len - 1u, _utTrustDers, _utTrustLens, 4u,
-                                            &_utTrustStore, &used, &count));
-        SSF_ASSERT_TEST(SSFTLSCTrustFromPEM(&area[pemAt], len, (uint8_t *)&area[pemAt - 8u],
-                                            9u, _utTrustDers, _utTrustLens, 4u,
-                                            &_utTrustStore, &used, &count));
+        SSF_ASSERT_TEST(SSFTLSRecTrustFromPEM(&area[pemAt], len, (uint8_t *)&area[pemAt], len,
+                                              _utTrustDers, _utTrustLens, 4u, &_utTrustStore,
+                                              &used, &count));
+        SSF_ASSERT_TEST(SSFTLSRecTrustFromPEM(&area[pemAt], len, (uint8_t *)&area[pemAt + 1u],
+                                              len - 1u, _utTrustDers, _utTrustLens, 4u,
+                                              &_utTrustStore, &used, &count));
+        SSF_ASSERT_TEST(SSFTLSRecTrustFromPEM(&area[pemAt], len, (uint8_t *)&area[pemAt - 8u],
+                                              9u, _utTrustDers, _utTrustLens, 4u,
+                                              &_utTrustStore, &used, &count));
     }
 
     /* ---- Programming errors ---- */
-    SSF_ASSERT_TEST(SSFTLSCTrustFromPEM(NULL, 0u, NULL, 0u, NULL, NULL, 0u, NULL, &used, &count));
-    SSF_ASSERT_TEST(SSFTLSCTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, NULL, &count));
-    SSF_ASSERT_TEST(SSFTLSCTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used, NULL));
-    SSF_ASSERT_TEST(SSFTLSCTrustFromPEM(pem, len, _utTrustPool, sizeof(_utTrustPool), NULL,
-                                        _utTrustLens, 4u, &_utTrustStore, &used, &count));
-    SSF_ASSERT_TEST(SSFTLSCTrustFromPEM(pem, len, _utTrustPool, sizeof(_utTrustPool),
-                                        _utTrustDers, NULL, 4u, &_utTrustStore, &used, &count));
-    SSF_ASSERT_TEST(SSFTLSCTrustFromPEM(pem, len, _utTrustPool, sizeof(_utTrustPool),
-                                        _utTrustDers, _utTrustLens, 4u, NULL, &used, &count));
+    SSF_ASSERT_TEST(SSFTLSRecTrustFromPEM(NULL, 0u, NULL, 0u, NULL, NULL, 0u, NULL, &used,
+                                          &count));
+    SSF_ASSERT_TEST(SSFTLSRecTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, NULL, &count));
+    SSF_ASSERT_TEST(SSFTLSRecTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used, NULL));
+    SSF_ASSERT_TEST(SSFTLSRecTrustFromPEM(pem, len, _utTrustPool, sizeof(_utTrustPool), NULL,
+                                          _utTrustLens, 4u, &_utTrustStore, &used, &count));
+    SSF_ASSERT_TEST(SSFTLSRecTrustFromPEM(pem, len, _utTrustPool, sizeof(_utTrustPool),
+                                          _utTrustDers, NULL, 4u, &_utTrustStore, &used, &count));
+    SSF_ASSERT_TEST(SSFTLSRecTrustFromPEM(pem, len, _utTrustPool, sizeof(_utTrustPool),
+                                          _utTrustDers, _utTrustLens, 4u, NULL, &used, &count));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -6934,7 +6936,7 @@ static uint8_t _UTMlReplay(const SSFTLSCUTMldsaTrace_t *tr, uint8_t mode, uint16
 {
     static const uint8_t *ca[1];
     static uint32_t caLen[1];
-    static SSFTLSCTrustStore_t trust;
+    static SSFTLSRecTrustStore_t trust;
     static SSFPKey_t key;
 #if SSF_TLSC_CONFIG_MLDSA == 2u
     static uint8_t sk[SSF_MLDSA_MAX_SK_SIZE];
@@ -7608,7 +7610,7 @@ static void _SSFTLSCUTNoServerName(void)
     static uint8_t cert[SSF_X509_CONFIG_MAX_CERT_SIZE];
     SSFTLSCSession_t *s = &sess;
     SSFNetTransport_t *t = &s->transport;
-    SSFTLSCTrustStore_t trust;
+    SSFTLSRecTrustStore_t trust;
     const uint8_t *chain[1];
     uint32_t chainLen[1];
     SSFTLSCUTClientHello_t ch;
@@ -7698,7 +7700,7 @@ static void _SSFTLSCUTValidityPolicy(void)
     static uint8_t cert[SSF_X509_CONFIG_MAX_CERT_SIZE];
     SSFTLSCSession_t *s = &sess;
     SSFNetTransport_t *t = &s->transport;
-    SSFTLSCTrustStore_t trust;
+    SSFTLSRecTrustStore_t trust;
     const uint8_t *chain[1];
     uint32_t chainLen[1];
     SSFX509VerifyCode_t code;
@@ -7863,7 +7865,7 @@ void SSFTLSCUnitTest(void)
     SSF_ASSERT(_SSFTLSCUTConnectArrives(l) == false);
     t->close(t);
     {
-        SSFTLSCTrustStore_t empty = { NULL, NULL, 0 };         /* Non-NULL store, no anchors */
+        SSFTLSRecTrustStore_t empty = { NULL, NULL, 0 };         /* Non-NULL store, no anchors */
         SSFNetTransport_t *t2 = &_utSession2.transport;
 
         SSFTLSCInit(&_utSession2, &_utSock.transport, &empty);

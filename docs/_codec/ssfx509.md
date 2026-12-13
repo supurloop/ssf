@@ -965,6 +965,7 @@ and hostname) chosen by `purpose`:
 | `SSF_X509_PURPOSE_CODE_SIGNING` | must include `codeSigning` or `anyExtendedKeyUsage` | must include `digitalSignature` or `nonRepudiation` | ignored; may be `NULL` |
 | `SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME` | must include `serverAuth` or `anyExtendedKeyUsage` | must include `digitalSignature` | `hostnameStrOpt` must be `NULL`; the leaf's SANs are not matched |
 | `SSF_X509_PURPOSE_EMAIL_PROTECTION` | must include `emailProtection` or `anyExtendedKeyUsage` | must include `digitalSignature` or `nonRepudiation` | ignored; may be `NULL` |
+| `SSF_X509_PURPOSE_CLIENT_AUTH` | must include `clientAuth` or `anyExtendedKeyUsage` | must include `digitalSignature` | must be `NULL`; a TLS client certificate names no host |
 
 [`SSFX509VerifyChain()`](#ssfx509verifychain) is `SSF_X509_PURPOSE_SERVER_AUTH`;
 [`ssfcms`](../_crypto/ssfcms.md) takes the purpose from its caller: `SSF_X509_PURPOSE_CODE_SIGNING`

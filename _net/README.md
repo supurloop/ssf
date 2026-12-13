@@ -385,12 +385,12 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 ### Resources
 
 Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
-Flash counts ssftlsc only; ssftlsrec (5.9–6.2 KB, shared with the server ssftlsd), ssftls,
+Flash counts ssftlsc only; ssftlsrec (6.0–6.3 KB, shared with the server ssftlsd), ssftls,
 ssfx509 and the crypto modules it uses add their own.
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.9–11.3 KB | — | 5.9–17.6 KB | — |
+| 9.6–11.0 KB | — | 5.9–17.6 KB | — |
 
 - **Peak Stack:** `pollOpen()` running chain verification: two parsed certificates (sized by the
   ssfx509 limits) over a signature check, 10.1 KB at the defaults and 14 KB with RSA-4096

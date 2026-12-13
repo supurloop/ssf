@@ -296,9 +296,9 @@ Non-blocking network protocol clients, an HTTP server, and the byte stream trans
 |--------|-------------|-------|------------|------------|------|-----------|
 | [Transport Interface](_net/README.md#ssfnet-transport-interface) | Non-blocking byte stream transport interface every client and transport implements (header only) | — | — | — | — | — |
 | [TCP/UDP Transport](_net/README.md#ssfnetsock-tcp-and-udp-transport) | Plaintext TCP or UDP over BSD sockets or Winsock, with non-blocking name resolution | n/a | n/a | n/a | — | No⁶⁵ |
-| [TLS 1.3 Client](_net/README.md#ssftlsc-tls-13-client) | TLS 1.3 client transport (RFC 8446) over another transport; server and optional client certificates, ML-DSA included | 9.9–11.3 KB | — | 5.9–17.4 KB | — | Yes |
-| [TLS 1.3 Server](docs/_net/ssftlsd.md) | TLS 1.3 server (RFC 8446) as a listener over another listener: HTTPS with the HTTP server; ALPN, optional client certificates, ML-DSA and hybrid groups included | 8.6–9.4 KB | — | 7.6–17.3 KB | — | Yes |
-| [TLS Record](docs/_net/ssftlsrec.md) | TLS 1.3 record connection shared by the client and server: records, alerts, KeyUpdate, close_notify, certificate checks, trust store | 5.9–6.2 KB | — | 4.4–7.7 KB | — | Yes |
+| [TLS 1.3 Client](_net/README.md#ssftlsc-tls-13-client) | TLS 1.3 client transport (RFC 8446) over another transport; server and optional client certificates, ML-DSA included | 9.6–11.0 KB | — | 5.9–17.4 KB | — | Yes |
+| [TLS 1.3 Server](docs/_net/ssftlsd.md) | TLS 1.3 server (RFC 8446) as a listener over another listener: HTTPS with the HTTP server; ALPN, optional client certificates, ML-DSA and hybrid groups included | 8.8–9.7 KB | — | 7.6–17.3 KB | — | Yes |
+| [TLS Record](docs/_net/ssftlsrec.md) | TLS 1.3 record connection shared by the client and server: records, alerts, KeyUpdate, close_notify, certificate checks, trust store | 6.0–6.3 KB | — | 4.4–7.7 KB | — | Yes |
 | [WebSocket](docs/_net/ssfnetws.md) | WebSocket client transport (RFC 6455): ws:// over TCP, wss:// over TLS | 3.6–3.7 KB | — | 770 B–2.2 KB | — | Yes |
 | [HTTP Header](docs/_net/ssfhttphdr.md) | HTTP/1.1 request head builder, strict response head parser (RFC 9112), body framing checks and chunked codec | 4.5 KB | — | 230 B | — | Yes |
 | [HTTP Client](docs/_net/ssfhttpc.md) | HTTP/1.1 client: several connections, plaintext, TLS or mutual TLS; keep-alive, retry, streamed bodies | 8.4–8.6 KB | 340 B–21 KB | 1.1–4.6 KB | [Yes](docs/_net/ssfhttpc.md#resources) | No⁶⁴ |

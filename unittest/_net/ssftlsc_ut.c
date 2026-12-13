@@ -4183,6 +4183,39 @@ static bool _UTScrubbed(const char *what)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Secret wipes: SSFTLSRecScrubBuf zeroes exactly bufLen bytes; SSFTLSRecScrub also reports.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTScrub(void)
+{
+    uint8_t b[41];
+    size_t i;
+
+    /* Odd length at an odd offset: every byte in range zeroed, the neighbors untouched */
+    memset(b, 0xA5, sizeof(b));
+    SSFTLSRecScrubBuf(&b[1], 37u);
+    SSF_ASSERT(b[0] == 0xA5u);
+    for (i = 1u; i <= 37u; i++) SSF_ASSERT(b[i] == 0u);
+    for (i = 38u; i < sizeof(b); i++) SSF_ASSERT(b[i] == 0xA5u);
+
+    /* A NULL buffer is allowed only with a zero length */
+    SSFTLSRecScrubBuf(NULL, 0u);
+    SSF_ASSERT_TEST(SSFTLSRecScrubBuf(NULL, 1u));
+
+    /* The named form zeroes the same way and reports the name to the hook */
+    memset(b, 0x5A, sizeof(b));
+    _utScrubCount = 0;
+    _ssftlsrecScrubTestHook = _UTScrubRecord;
+    SSFTLSRecScrub("utScrubName", b, sizeof(b));
+    _ssftlsrecScrubTestHook = NULL;
+    for (i = 0u; i < sizeof(b); i++) SSF_ASSERT(b[i] == 0u);
+    SSF_ASSERT(_UTScrubbed("utScrubName"));
+    SSFTLSRecScrub("utScrubEmpty", NULL, 0u);
+    SSF_ASSERT_TEST(SSFTLSRecScrub(NULL, b, 1u));
+    SSF_ASSERT_TEST(SSFTLSRecScrub("utScrubBad", NULL, 1u));
+    _utScrubCount = 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* True if buf[0..len) is all zero.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _UTZero(const void *buf, size_t len)
@@ -7972,6 +8005,7 @@ void SSFTLSCUnitTest(void)
     size_t n;
     SSFNetIOResult_t r;
 
+    _SSFTLSCUTScrub();
     _SSFTLSCUTParseCertificate();
     _SSFTLSCUTParseCertificateVerify();
     _SSFTLSCUTParseEncryptedExtensions();

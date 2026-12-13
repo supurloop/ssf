@@ -196,7 +196,13 @@ SSFTLSRecTrustResult_t SSFTLSRecTrustFromPEM(const char *pem, size_t pemLen, uin
                                              size_t *poolUsedOut, uint8_t *countOut);
 
 /* For the TLS roles (ssftlsc, ssftlsd) only; an application uses a role's interface. */
+void SSFTLSRecScrubBuf(void *buf, size_t bufLen);
+#if SSF_TLSREC_TEST_HOOKS == 1
 void SSFTLSRecScrub(const char *whatStr, void *buf, size_t bufLen);
+#else
+/* Without the test hook nothing reads whatStr, so the name strings stay out of the image */
+#define SSFTLSRecScrub(whatStr, buf, bufLen) SSFTLSRecScrubBuf((buf), (bufLen))
+#endif
 void SSFTLSRecSetAlert(SSFTLSRec_t *r, uint8_t desc);
 SSFTLSIOResult_t SSFTLSRecSendPending(SSFTLSRec_t *r);
 void SSFTLSRecSetKeys(SSFTLSRec_t *r, SSFTLSRecordState_t *stateInOut, bool *initedInOut,

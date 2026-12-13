@@ -6,7 +6,7 @@ Scope      : flash savings in the library source that cost no speed and no RAM (
              This follows wip/codesize_audit.txt (2026-11-26), which covered build flags, assert
              form, comb window and option switches. Those items are not repeated except where
              their numbers are refreshed (section C).
-Status     : A1, A2, A3, A4, A9, A22, A24 DONE; A23, A25 SKIPPED; others OPEN. Every item was prototyped in a scratch copy.
+Status     : A1, A2, A3, A4, A9, A10, A22, A24 DONE; A23, A25 SKIPPED; others OPEN. Every item was prototyped in a scratch copy.
 
 SUMMARY
 -------
@@ -137,14 +137,19 @@ A9. _ecc/ssfrs.c: polynomial macros to static functions                       2,
 
 TLS 1.3 (ssftlsc / ssftlsd / ssftlsrec / ssftls)
 
-A10. ssftlsrec.h: scrub-name strings only in test builds                              603 B
-     Every build keeps the name strings passed to SSFTLSRecScrub ("handshakeSecret", ...) in
-     rodata, but only the unit-test hook reads them. When SSF_TLSREC_TEST_HOOKS != 1, add
-     #define SSFTLSRecScrub(w, b, l) SSFCryptSecureZero((b), (l)) and define the function as
-     void (SSFTLSRecScrub)(...). This covers 58 call sites (client -301, server -173,
-     rec -129); a client-only image saves 430.
-     Note: SSFCryptSecureZero asserts a non-NULL pointer even when the length is 0. Every current
-     caller passes an array.
+A10. ssftlsrec.h: scrub-name strings only in test builds                        863 B, DONE
+     Every build kept the name strings passed to SSFTLSRecScrub ("handshakeSecret", ...) in
+     rodata, but only the unit-test hook reads them. Done (user's choice, V2 of two): a new
+     SSFTLSRecScrubBuf(buf, bufLen) keeps the contract (buf NULL only with bufLen 0). When
+     SSF_TLSREC_TEST_HOOKS != 1, SSFTLSRecScrub is a macro for it; in hook builds the function
+     wipes through SSFTLSRecScrubBuf and reports, so both builds run the same wipe. (V1, a
+     direct SSFCryptSecureZero, would save 28 B more but asserts on NULL with length 0.)
+     Also fixed: the old function passed NULL with length 0 to SSFCryptSecureZero, which
+     asserts, contrary to its documented contract.
+     Measured, M4: ssftlsc -415, ssftlsd -283, ssftlsrec -165 B (M0+ -401 / -289 / -181).
+     Speed: one argument fewer per wipe. Stack: unchanged.
+     Tests first: _SSFTLSCUTScrub checks the exact span zeroed, NULL with length 0, the
+     asserts, and that the named form reports to the hook.
 
 A11. Shared handshake key schedule (SSFTLSRecDeriveHsSecrets)                         304 B
      Client and server DeriveHandshakeKeys move into ssftlsrec: the extract, both "hs traffic"

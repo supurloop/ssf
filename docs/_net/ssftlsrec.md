@@ -73,7 +73,8 @@ For the TLS roles:
 
 | Function | Description |
 |---|---|
-| [`void SSFTLSRecScrub(whatStr, buf, bufLen)`](#ssftlsrecscrub) | Wipe a secret |
+| [`void SSFTLSRecScrubBuf(buf, bufLen)`](#ssftlsrecscrubbuf) | Wipe a secret |
+| [`void SSFTLSRecScrub(whatStr, buf, bufLen)`](#ssftlsrecscrub) | Wipe a secret and name it to the unit-test hook |
 | [`void SSFTLSRecSetAlert(r, desc)`](#ssftlsrecsetalert) | Record the fatal alert for the first failure |
 | [`SSFTLSIOResult_t SSFTLSRecSendPending(r)`](#ssftlsrecsendpending) | Continue writing a partly sent record |
 | [`void SSFTLSRecSetKeys(r, stateInOut, initedInOut, key, iv)`](#ssftlsrecsetkeys) | Install keys in a record state |
@@ -171,6 +172,21 @@ lines, Base64); `_LABEL` a block that is not a CERTIFICATE; `_CERT` a CERTIFICAT
 exactly one X.509 certificate; `_COUNT` more certificates than `maxCount` (255 when measuring);
 `_SIZE` the certificates do not fit `poolSize` bytes; `_EMPTY` no certificate in the input.
 
+<a id="ssftlsrecscrubbuf"></a>
+
+### [↑](#functions) [`void SSFTLSRecScrubBuf()`](#functions)
+
+```c
+void SSFTLSRecScrubBuf(void *buf, size_t bufLen);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | out | `void *` | Bytes to zero; may be `NULL` if `bufLen` is `0`. |
+| `bufLen` | in | `size_t` | Bytes at `buf` |
+
+**Returns:** nothing.
+
 <a id="ssftlsrecscrub"></a>
 
 ### [↑](#functions) [`void SSFTLSRecScrub()`](#functions)
@@ -179,9 +195,13 @@ exactly one X.509 certificate; `_COUNT` more certificates than `maxCount` (255 w
 void SSFTLSRecScrub(const char *whatStr, void *buf, size_t bufLen);
 ```
 
+Wipes like [`SSFTLSRecScrubBuf()`](#ssftlsrecscrubbuf), then reports `whatStr` to the unit-test
+hook. It is a function only in builds with `SSF_CONFIG_TLSC_UNIT_TEST` `1`. Elsewhere it is a
+macro for `SSFTLSRecScrubBuf(buf, bufLen)`, so the name strings take no flash.
+
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `whatStr` | in | `const char *` | Name reported to the unit-test hook. Non-`NULL`. |
+| `whatStr` | in | `const char *` | Name reported to the unit-test hook. Non-`NULL` in unit-test builds; not evaluated otherwise. |
 | `buf` | out | `void *` | Bytes to zero; may be `NULL` if `bufLen` is `0`. |
 | `bufLen` | in | `size_t` | Bytes at `buf` |
 

@@ -257,12 +257,12 @@ built follow the crypto modules' own options, as for ssftlsc.
 ## [↑](#ssftlsd--tls-13-server) Resources
 
 Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured:
-[README](../../README.md#interfaces). Flash counts this module only; ssftlsrec (5.9–6.2 KB) and
+[README](../../README.md#interfaces). Flash counts this module only; ssftlsrec (6.0–6.3 KB) and
 the crypto modules under [Dependencies](#dependencies) add their own.
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.6–9.4 KB | — | 7.6–17.3 KB | — |
+| 8.8–9.7 KB | — | 7.6–17.3 KB | — |
 
 - **Peak Stack:** a child's `send()` or `recv()` building the server flight, whose
   CertificateVerify signature is the deepest step; 17.2 KB at the defaults, with ML-DSA-87

@@ -136,19 +136,31 @@ static const char *_SSFTLSRecPeerStr(const SSFTLSRec_t *r)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Zeroes bufLen bytes at buf; unit-test builds report the wipe as whatStr.                      */
+/* Zeroes bufLen bytes at buf; buf may be NULL only when bufLen is 0.                            */
+/* --------------------------------------------------------------------------------------------- */
+void SSFTLSRecScrubBuf(void *buf, size_t bufLen)
+{
+    SSF_REQUIRE((buf != NULL) || (bufLen == 0u));
+
+    /* Is there anything to zero? */
+    if (bufLen > 0u) SSFCryptSecureZero(buf, bufLen);
+}
+
+#if SSF_TLSREC_TEST_HOOKS == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Zeroes bufLen bytes at buf and reports the wipe as whatStr to the unit-test hook.             */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSRecScrub(const char *whatStr, void *buf, size_t bufLen)
 {
     SSF_REQUIRE(whatStr != NULL);
     SSF_REQUIRE((buf != NULL) || (bufLen == 0u));
 
-    SSFCryptSecureZero(buf, bufLen);
-#if SSF_TLSREC_TEST_HOOKS == 1
+    SSFTLSRecScrubBuf(buf, bufLen);
+    /* Is a test hook set? */
     if (_ssftlsrecScrubTestHook != NULL)
     { _ssftlsrecScrubTestHook(_ssftlsrecScrubTestHookCtx, whatStr, buf, bufLen); }
-#endif
 }
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Records desc as the fatal alert for the first failure; SSFTLSRecFail() sends it (RFC 8446 6). */

@@ -44,6 +44,8 @@
 #include "ssfed25519.h"
 #include "ssfmldsa.h"
 #include "ssfsha2.h"
+#include "ssfx509.h"
+#include "ssfrtc.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Module defines                                                                                */
@@ -58,6 +60,7 @@
 #define SSF_TLSD_EXT_COOKIE (44u)                /* RFC 8446 4.2.2 */
 #define SSF_TLSD_HS_MESSAGE_HASH (254u)          /* RFC 8446 4.4.1 */
 #define SSF_TLSD_ALERT_UNRECOGNIZED_NAME ((uint8_t)112u) /* RFC 6066 3 */
+#define SSF_TLSD_ALERT_ACCESS_DENIED ((uint8_t)49u)      /* RFC 8446 6.2 */
 
 /* record_size_limit: a TLSInnerPlaintext limit of 64..2^14+1 (larger values mean 2^14+1) */
 #define SSF_TLSD_RSL_MIN (64u)
@@ -87,11 +90,19 @@
 #define SSF_TLSD_STEP_SIGN (7u)                  /* The flight and its signature (a crypto step) */
 #define SSF_TLSD_STEP_SEND_FLIGHT (8u)           /* Sending EE, Certificate, CV, Finished */
 #define SSF_TLSD_STEP_RECV_FIN (9u)              /* Reading the client Finished */
+#define SSF_TLSD_STEP_RECV_CERT (10u)            /* Reading the client Certificate */
+#define SSF_TLSD_STEP_VERIFY_CHAIN (11u)         /* Its chain (a crypto step) */
+#define SSF_TLSD_STEP_RECV_CV (12u)              /* Reading the client CertificateVerify */
+#define SSF_TLSD_STEP_VERIFY_CV (13u)            /* Its signature (a crypto step) */
 
 /* The largest EncryptedExtensions: server_name, a 255-byte ALPN name, record_size_limit */
 #define SSF_TLSD_EE_MAX (6u + 4u + (7u + 255u) + 6u)
 /* The largest Finished */
 #define SSF_TLSD_FIN_MAX (4u + SSF_TLS_MAX_HASH_SIZE)
+/* CertificateRequest: an empty context and signature_algorithms of at most 9 schemes */
+#define SSF_TLSD_CR_MAX (4u + 1u + 2u + (6u + (2u * 9u)))
+/* The signed content of a CertificateVerify: 64 spaces, a 33-byte context string, its 0 */
+#define SSF_TLSD_CV_PREFIX (64u + 33u + 1u)
 /* The largest ServerHello: a 32-byte session id and SecP384r1MLKEM1024's share */
 #define SSF_TLSD_SH_MAX (4u + 2u + 32u + 33u + 3u + 2u + (8u + 97u + 1568u) + 6u)
 typedef char _SSFTLSDServerHelloFits_t[(SSF_TLSD_HSBUF_SIZE >= SSF_TLSD_SH_MAX) ? 1 : -1];
@@ -118,6 +129,15 @@ typedef struct
 #define _SSF_TLSD_ECDSA_SIGN (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1)
 #define _SSF_TLSD_PSS ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1))
 #define _SSF_TLSD_MLDSA_SIGN (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1)
+/* An ML-DSA set's client key is verified if its public key fits the stash, sendRecordBuf */
+#define _SSF_TLSD_STASH (SSF_TLS_RECORD_HEADER_SIZE + SSF_TLSD_CONFIG_MAX_SEND_RECORD + 1u + \
+                         SSF_TLS_AEAD_TAG_SIZE)
+#define _SSF_TLSD_V44 ((SSF_MLDSA_CONFIG_ENABLE_44 == 1) && \
+                       (SSF_MLDSA_44_PK_SIZE <= _SSF_TLSD_STASH))
+#define _SSF_TLSD_V65 ((SSF_MLDSA_CONFIG_ENABLE_65 == 1) && \
+                       (SSF_MLDSA_65_PK_SIZE <= _SSF_TLSD_STASH))
+#define _SSF_TLSD_V87 ((SSF_MLDSA_CONFIG_ENABLE_87 == 1) && \
+                       (SSF_MLDSA_87_PK_SIZE <= _SSF_TLSD_STASH))
 
 /* --------------------------------------------------------------------------------------------- */
 /* Module variables                                                                              */
@@ -127,6 +147,30 @@ SSFTLSDUTInject_t _ssftlsdUTInject;
 #endif
 
 /* Cipher suites in the server's preference order */
+/* The schemes a client CertificateVerify may use, offered in CertificateRequest */
+static const uint16_t _SSFTLSDVerifySchemes[] = {
+#if _SSF_TLSD_P256
+    SSF_TLS_SIG_ECDSA_SECP256R1_SHA256,
+#endif
+#if _SSF_TLSD_P384
+    SSF_TLS_SIG_ECDSA_SECP384R1_SHA384,
+#endif
+    SSF_TLS_SIG_ED25519,
+#if _SSF_TLSD_PSS
+    SSF_TLS_SIG_RSA_PSS_RSAE_SHA256,
+    SSF_TLS_SIG_RSA_PSS_RSAE_SHA384,
+#endif
+#if _SSF_TLSD_V44
+    SSF_TLS_SIG_MLDSA44,
+#endif
+#if _SSF_TLSD_V65
+    SSF_TLS_SIG_MLDSA65,
+#endif
+#if _SSF_TLSD_V87
+    SSF_TLS_SIG_MLDSA87,
+#endif
+};
+
 static const uint16_t _SSFTLSDSuites[] = {
     SSF_TLS_CS_CHACHA20_POLY1305_SHA256,
     SSF_TLS_CS_AES_128_GCM_SHA256,
@@ -1492,6 +1536,30 @@ static size_t _SSFTLSDBuildEE(const SSFTLSDConn_t *c, uint8_t *eeOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Builds CertificateRequest at crOut (RFC 8446 4.3.2); returns its length.                      */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFTLSDBuildCR(uint8_t *crOut)
+{
+    size_t n = sizeof(_SSFTLSDVerifySchemes) / sizeof(_SSFTLSDVerifySchemes[0]);
+    size_t i;
+
+    SSF_REQUIRE(crOut != NULL);
+    SSF_REQUIRE(n <= 9u);
+
+    /* An empty certificate_request_context: the handshake's own request (4.3.2) */
+    crOut[0] = SSF_TLS_HS_CERTIFICATE_REQUEST;
+    _SSFTLSDPut24(&crOut[1], (1u + 2u + 6u) + (2u * n));
+    crOut[4] = 0;
+    _SSFTLSDPut16(&crOut[5], 6u + (2u * n));
+    /* signature_algorithms, the one extension it must hold */
+    _SSFTLSDPut16(&crOut[7], SSF_TLS_EXT_SIGNATURE_ALGS);
+    _SSFTLSDPut16(&crOut[9], 2u + (2u * n));
+    _SSFTLSDPut16(&crOut[11], 2u * n);
+    for (i = 0; i < n; i++) _SSFTLSDPut16(&crOut[13u + (2u * i)], _SSFTLSDVerifySchemes[i]);
+    return 13u + (2u * n);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the largest CertificateVerify signature a key of type makes, 0 if none.               */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFTLSDSigMax(SSFPKeyType_t type)
@@ -1623,6 +1691,13 @@ static SSF_NOINLINE bool _SSFTLSDSignStep(SSFTLSDConn_t *c)
     ls = c->listener;
     hl = c->rec.hashLen;
     c->eeLen = (uint16_t)_SSFTLSDBuildEE(c, c->hsBuf);
+    c->isCertReq = (ls->clientAuth != SSF_TLSD_CLIENT_AUTH_NONE);
+    /* Is a client certificate asked for? CertificateRequest follows EncryptedExtensions */
+    if (c->isCertReq)
+    {
+        /* Yes, eeLen covers both */
+        c->eeLen = (uint16_t)(c->eeLen + _SSFTLSDBuildCR(&c->hsBuf[c->eeLen]));
+    }
     SSFTLSTranscriptUpdate(&c->rec.transcript, c->hsBuf, c->eeLen);
 
     /* The Certificate is hashed through the room after EncryptedExtensions, and sent later */
@@ -1692,7 +1767,7 @@ static SSF_NOINLINE bool _SSFTLSDSignStep(SSFTLSDConn_t *c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies bytes off..off+n of the flight EE | Certificate | CertificateVerify | Finished.        */
+/* Copies bytes off..off+n of the flight EE [| CR] | Certificate | CertificateVerify | Finished. */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSDFlightCopy(const SSFTLSDConn_t *c, size_t off, uint8_t *dstOut, size_t n)
 {
@@ -1815,6 +1890,268 @@ static SSFTLSIOResult_t _SSFTLSDRecvFinished(SSFTLSDConn_t *c)
     SSF_TLS_TRACE_HS_INFO(&c->rec.trace, "Handshake complete, connected (suite 0x%04x)",
                           c->rec.cipherSuite);
     return SSF_TLS_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* RECV_CERT step: the client Certificate (RFC 8446 4.4.2); *isEmptyOut if it holds none.        */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSDRecvCert(SSFTLSDConn_t *c, bool *isEmptyOut)
+{
+    const uint8_t *msg = NULL;
+    size_t bodyLen = 0;
+    uint8_t hsType = 0;
+    uint8_t seen = 0;
+    uint8_t alert = 0;
+    SSFTLSIOResult_t r;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(isEmptyOut != NULL);
+
+    *isEmptyOut = false;
+    r = SSFTLSRecRecvHandshakeOnce(&c->rec, &msg, &bodyLen, &hsType, true);
+    if (r != SSF_TLS_IO_SUCCESS) return r;
+    /* Is it another message? */
+    if (hsType != SSF_TLS_HS_CERTIFICATE)
+    {
+        /* Yes, the Certificate was asked for (4.4.2) */
+        SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "Expected Certificate, got handshake type %u",
+                               hsType);
+        SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_UNEXPECTED_MSG);
+        return SSF_TLS_IO_ERROR;
+    }
+    /* No, is it an empty one: an empty context and an empty certificate_list? */
+    if ((bodyLen == 4u) && (msg[4] == 0u) && (msg[5] == 0u) && (msg[6] == 0u) && (msg[7] == 0u))
+    {
+        /* Yes, the client has no certificate */
+        *isEmptyOut = true;
+        SSF_TLS_TRACE_CERT_INFO(&c->rec.trace, "Client sent no certificate");
+        return SSF_TLS_IO_SUCCESS;
+    }
+    /* No, does it fail to parse? */
+    if (!SSFTLSRecParseCertificate(&msg[4], bodyLen, c->peerChain, c->peerChainLens,
+                                   &c->peerChainLen, &seen, &alert))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(&c->rec.trace, "Client Certificate malformed");
+        SSFTLSRecSetAlert(&c->rec, alert);
+        return SSF_TLS_IO_ERROR;
+    }
+    SSF_TLS_TRACE_CERT_INFO(&c->rec.trace, "Client chain: %u of %u cert(s) kept",
+                            c->peerChainLen, seen);
+    return SSF_TLS_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Decides whether client certificate dates are checked, and at what time; false if they must */
+/* be and cannot (D06b).                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDValidityDecide(const SSFTLSDConn_t *c, bool *checkOut, uint64_t *nowOut)
+{
+    SSFPortTick_t unixSys = 0;
+    bool isTimeValid;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->listener != NULL);
+    SSF_REQUIRE(checkOut != NULL);
+    SSF_REQUIRE(nowOut != NULL);
+
+    *checkOut = false;
+    *nowOut = 0;
+    /* Are dates never checked? */
+    if (c->listener->validityPolicy == SSF_TLSD_VALIDITY_NEVER)
+    {
+        /* Yes, by opt-out only */
+        SSF_TLS_TRACE_CERT_INFO(&c->rec.trace, "Client certificate validity periods NOT "
+                                "checked (validity policy NEVER)");
+        return true;
+    }
+    /* No, a trusted time is the RTC at or past the floor */
+    isTimeValid = SSFRTCGetUnixNow(&unixSys);
+    *nowOut = (uint64_t)(unixSys / SSF_TICKS_PER_SEC);
+    if (*nowOut < SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC) isTimeValid = false;
+    /* Is there one? */
+    if (isTimeValid)
+    {
+        /* Yes */
+        *checkOut = true;
+        return true;
+    }
+    /* No, may dates be skipped without one? */
+    if (c->listener->validityPolicy == SSF_TLSD_VALIDITY_IF_TIME_KNOWN)
+    {
+        /* Yes, by opt-out only */
+        SSF_TLS_TRACE_CERT_INFO(&c->rec.trace, "No trusted time: client certificate validity "
+                                "periods NOT checked (validity policy IF_TIME_KNOWN)");
+        return true;
+    }
+    /* No */
+    SSF_TLS_TRACE_CERT_ERROR(&c->rec.trace, "No trusted time (RTC unreadable or before "
+                             "SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC): cannot check client "
+                             "certificate validity");
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* VERIFY_CHAIN step: the client chain, its leaf key kept and hashed, the app's check.           */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFTLSDVerifyChainStep(SSFTLSDConn_t *c, uint8_t *alertOut)
+{
+    SSFX509Cert_t leaf;
+    SSFX509VerifyErr_t err;
+    const SSFTLSDListener_t *ls;
+    uint64_t now;
+    bool isChecked;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->listener != NULL);
+    SSF_REQUIRE(alertOut != NULL);
+    SSF_REQUIRE(c->peerChainLen >= 1u);
+
+    ls = c->listener;
+    *alertOut = SSF_TLS_ALERT_CERTIFICATE_UNKNOWN;
+    if (!_SSFTLSDValidityDecide(c, &isChecked, &now)) return false;
+    /* Does the chain fail to reach an anchor, or fail a check on the way? */
+    if (!SSFX509VerifyChainEx(c->peerChain, c->peerChainLens, c->peerChainLen,
+                              ls->trust.caDer, ls->trust.caDerLen, ls->trust.count,
+                              SSF_X509_PURPOSE_CLIENT_AUTH, NULL, isChecked ? &now : NULL,
+                              &err))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(&c->rec.trace, "Client chain rejected (code %d, cert %u)",
+                                 (int)err.code, err.certIdx);
+        *alertOut = SSFTLSRecChainAlert(err.code);
+        return false;
+    }
+    /* No, the leaf's key decides which CertificateVerify fits */
+    *alertOut = SSF_TLS_ALERT_UNSUPPORTED_CERTIFICATE;
+    if (!SSFX509Parse(c->peerChain[0], c->peerChainLens[0], &leaf)) return false;
+    c->peerKeyType = SSFTLSRecLeafKeyType(&leaf);
+    /* Is the key of no type verified here, or too large to keep? */
+    if ((c->peerKeyType == SSF_TLSREC_LEAF_KEY_UNKNOWN) || (leaf.pubKeyLen == 0u) ||
+        (leaf.pubKeyLen > sizeof(c->sendRecordBuf)))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(&c->rec.trace, "Client key unsupported (%u bytes)",
+                                 (unsigned int)leaf.pubKeyLen);
+        return false;
+    }
+    /* No, the server flight is sent, so sendRecordBuf keeps it until CertificateVerify */
+    memcpy(c->sendRecordBuf, leaf.pubKey, leaf.pubKeyLen);
+    c->peerKeyLen = (uint16_t)leaf.pubKeyLen;
+    SSFSHA256(c->peerChain[0], c->peerChainLens[0], c->peerCertHash,
+              sizeof(c->peerCertHash));
+    /* Does the app refuse this client (D06a)? */
+    if ((ls->certFn != NULL) &&
+        (!ls->certFn(&c->transport, c->peerChain[0], c->peerChainLens[0], ls->certCtx)))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(&c->rec.trace, "Client certificate refused by the app");
+        *alertOut = SSF_TLSD_ALERT_ACCESS_DENIED;
+        return false;
+    }
+    SSF_TLS_TRACE_CERT_INFO(&c->rec.trace, "Client chain verified");
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* RECV_CV step: the client CertificateVerify (4.4.3), kept out of the transcript until checked. */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSDRecvCV(SSFTLSDConn_t *c)
+{
+    const uint8_t *msg = NULL;
+    size_t bodyLen = 0;
+    uint8_t hsType = 0;
+    uint16_t scheme;
+    size_t i;
+    bool isOffered = false;
+    SSFTLSIOResult_t r;
+
+    SSF_REQUIRE(c != NULL);
+
+    r = SSFTLSRecRecvHandshakeOnce(&c->rec, &msg, &bodyLen, &hsType, false);
+    if (r != SSF_TLS_IO_SUCCESS) return r;
+    /* Is it another message? */
+    if (hsType != SSF_TLS_HS_CERTIFICATE_VERIFY)
+    {
+        /* Yes, a client that sent a certificate must prove its key (4.4.3) */
+        SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "Expected CertificateVerify, got handshake type "
+                               "%u", hsType);
+        SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_UNEXPECTED_MSG);
+        return SSF_TLS_IO_ERROR;
+    }
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    /* Is another scheme injected? The message is in hsBuf */
+    if ((_ssftlsdUTInject.cvScheme != 0u) && (bodyLen >= 4u))
+    {
+        _SSFTLSDPut16(&c->hsBuf[(size_t)(msg - c->hsBuf) + 4u], _ssftlsdUTInject.cvScheme);
+    }
+#endif
+    /* No, the scheme and a non-empty signature, exactly filling the message */
+    if ((bodyLen < 4u) || (_SSFTLSDGet16(&msg[6]) == 0u) ||
+        ((4u + (size_t)_SSFTLSDGet16(&msg[6])) != bodyLen))
+    {
+        SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "Client CertificateVerify malformed");
+        SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_DECODE_ERROR);
+        return SSF_TLS_IO_ERROR;
+    }
+    scheme = _SSFTLSDGet16(&msg[4]);
+    for (i = 0; i < (sizeof(_SSFTLSDVerifySchemes) / sizeof(_SSFTLSDVerifySchemes[0])); i++)
+    {
+        if (_SSFTLSDVerifySchemes[i] == scheme) isOffered = true;
+    }
+    /* Is the scheme one not offered, or not the key's (4.4.3)? */
+    if ((!isOffered) || (!SSFTLSRecSchemeMatchesKey(scheme, c->peerKeyType)))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CRYPTO_ERROR(&c->rec.trace, "Client CertificateVerify scheme 0x%04x "
+                                   "unfit", scheme);
+        SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+        return SSF_TLS_IO_ERROR;
+    }
+    /* No, it stays in hsBuf for the next step: nothing is received before it */
+    c->cvMsg = msg;
+    c->cvMsgLen = (uint16_t)(4u + bodyLen);
+    return SSF_TLS_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* VERIFY_CV step: the client's signature over the transcript through its Certificate.         */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFTLSDVerifyCVStep(SSFTLSDConn_t *c)
+{
+    static const char ctxStr[] = "TLS 1.3, client CertificateVerify";
+    uint8_t content[SSF_TLSD_CV_PREFIX + SSF_TLS_MAX_HASH_SIZE];
+    bool isOk;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->cvMsg != NULL);
+    SSF_REQUIRE(sizeof(ctxStr) == (SSF_TLSD_CV_PREFIX - 64u));
+
+    memset(content, 0x20, 64);
+    memcpy(&content[64], ctxStr, sizeof(ctxStr));
+    SSFTLSTranscriptHash(&c->rec.transcript, &content[SSF_TLSD_CV_PREFIX],
+                         SSF_TLS_MAX_HASH_SIZE);
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    /* Is a bad signature injected? Only what is checked changes, not the transcript */
+    if (_ssftlsdUTInject.isCvBad) content[0] ^= 1u;
+#endif
+    isOk = SSFTLSRecVerifyCV(_SSFTLSDGet16(&c->cvMsg[4]), c->sendRecordBuf, c->peerKeyLen,
+                             content, SSF_TLSD_CV_PREFIX + c->rec.hashLen, &c->cvMsg[8],
+                             (size_t)c->cvMsgLen - 8u);
+    SSFTLSRecScrub("peerKey", c->sendRecordBuf, c->peerKeyLen);
+    /* Does the signature fail? */
+    if (!isOk)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CRYPTO_ERROR(&c->rec.trace, "Client CertificateVerify signature bad");
+        return false;
+    }
+    /* No, the message joins the transcript the Finished covers */
+    SSFTLSTranscriptUpdate(&c->rec.transcript, c->cvMsg, c->cvMsgLen);
+    c->cvMsg = NULL;
+    c->isPeerCert = true;
+    SSF_TLS_TRACE_CRYPTO_INFO(&c->rec.trace, "Client CertificateVerify verified");
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2103,8 +2440,68 @@ static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
             if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
             /* The server may send under its application keys from its Finished on (2) */
             SSFTLSRecEnterAppSendKeys(&c->rec);
-            c->hsStep = SSF_TLSD_STEP_RECV_FIN;
+            c->hsStep = c->isCertReq ? SSF_TLSD_STEP_RECV_CERT : SSF_TLSD_STEP_RECV_FIN;
             break;
+
+        case SSF_TLSD_STEP_RECV_CERT:
+        {
+            bool isEmpty;
+
+            r = _SSFTLSDRecvCert(c, &isEmpty);
+            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
+            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
+            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
+            /* Did the client send no certificate? */
+            if (isEmpty)
+            {
+                /* Yes, is one required (4.4.2.4)? */
+                if (c->listener->clientAuth == SSF_TLSD_CLIENT_AUTH_REQUIRE)
+                {
+                    /* Yes */
+                    SSF_TLS_TRACE_CERT_ERROR(&c->rec.trace, "Client certificate required");
+                    SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_CERTIFICATE_REQUIRED);
+                    return _SSFTLSDFail(c);
+                }
+                /* No, no CertificateVerify follows */
+                c->hsStep = SSF_TLSD_STEP_RECV_FIN;
+            }
+            else
+            {
+                /* No */
+                c->hsStep = SSF_TLSD_STEP_VERIFY_CHAIN;
+            }
+            break;
+        }
+
+        case SSF_TLSD_STEP_VERIFY_CHAIN:
+            /* Is the client's chain or certificate refused? */
+            if (!_SSFTLSDVerifyChainStep(c, &alert))
+            {
+                /* Yes */
+                SSFTLSRecSetAlert(&c->rec, alert);
+                return _SSFTLSDFail(c);
+            }
+            c->hsStep = SSF_TLSD_STEP_RECV_CV;
+            return SSF_NET_IO_WANT_READ;       /* The chain was this call's step */
+
+        case SSF_TLSD_STEP_RECV_CV:
+            r = _SSFTLSDRecvCV(c);
+            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
+            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
+            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
+            c->hsStep = SSF_TLSD_STEP_VERIFY_CV;
+            break;
+
+        case SSF_TLSD_STEP_VERIFY_CV:
+            /* Is the client's signature bad? */
+            if (!_SSFTLSDVerifyCVStep(c))
+            {
+                /* Yes */
+                SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_DECRYPT_ERROR);
+                return _SSFTLSDFail(c);
+            }
+            c->hsStep = SSF_TLSD_STEP_RECV_FIN;
+            return SSF_NET_IO_WANT_READ;       /* The signature was this call's step */
 
         case SSF_TLSD_STEP_RECV_FIN:
             r = _SSFTLSDRecvFinished(c);
@@ -2476,9 +2873,10 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
         SSF_TLS_TRACE_CERT_ERROR(&ls->trace, "Server key type cannot be signed with here");
         return false;
     }
-    /* No, does its CertificateVerify not fit hsBuf beside the largest EncryptedExtensions? */
-    if ((SSF_TLSD_EE_MAX + 8u + _SSFTLSDSigMax(keyOpt->type) + SSF_TLSD_FIN_MAX) >
-        SSF_TLSD_HSBUF_SIZE)
+    /* No, does its CertificateVerify not fit hsBuf beside the largest EncryptedExtensions and */
+    /* CertificateRequest?                                                                     */
+    if ((SSF_TLSD_EE_MAX + SSF_TLSD_CR_MAX + 8u + _SSFTLSDSigMax(keyOpt->type) +
+         SSF_TLSD_FIN_MAX) > SSF_TLSD_HSBUF_SIZE)
     {
         /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(&ls->trace, "Server key's signature does not fit "
@@ -2543,6 +2941,62 @@ void SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, voi
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Sets client authentication and its trust anchors.                                             */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFTLSDListenerSetClientAuth(SSFTLSDListener_t *ls, SSFTLSDClientAuth_t mode,
+                                  const SSFTLSRecTrustStore_t *trustOpt)
+{
+    SSF_REQUIRE(ls != NULL);
+    SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
+    SSF_REQUIRE((mode > SSF_TLSD_CLIENT_AUTH_MIN) && (mode < SSF_TLSD_CLIENT_AUTH_MAX));
+    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+
+    ls->clientAuth = SSF_TLSD_CLIENT_AUTH_NONE;
+    memset(&ls->trust, 0, sizeof(ls->trust));
+    if (mode == SSF_TLSD_CLIENT_AUTH_NONE) return true;
+    /* Are the anchors missing? */
+    if ((trustOpt == NULL) || (trustOpt->count == 0u) || (trustOpt->caDer == NULL) ||
+        (trustOpt->caDerLen == NULL))
+    {
+        /* Yes, no client certificate could verify */
+        return false;
+    }
+    /* No */
+    ls->trust = *trustOpt;
+    ls->clientAuth = mode;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets, or clears, the check of each verified client certificate.                               */
+/* --------------------------------------------------------------------------------------------- */
+void SSFTLSDListenerSetClientCertCheck(SSFTLSDListener_t *ls, SSFTLSDClientCertFn_t fnOpt,
+                                       void *ctxOpt)
+{
+    SSF_REQUIRE(ls != NULL);
+    SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
+    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+
+    ls->certFn = fnOpt;
+    ls->certCtx = ctxOpt;
+}
+
+#if SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Sets when client certificate validity periods are checked.                                    */
+/* --------------------------------------------------------------------------------------------- */
+void SSFTLSDListenerSetValidityPolicy(SSFTLSDListener_t *ls, SSFTLSDValidityPolicy_t policy)
+{
+    SSF_REQUIRE(ls != NULL);
+    SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
+    SSF_REQUIRE(policy < SSF_TLSD_VALIDITY_MAX);
+    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+
+    ls->validityPolicy = policy;
+}
+#endif /* SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT */
+
+/* --------------------------------------------------------------------------------------------- */
 /* Prepares a TLS child over inner.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSDConnInit(SSFTLSDConn_t *c, SSFNetTransport_t *inner)
@@ -2589,4 +3043,26 @@ SSFTLSDConnState_t SSFTLSDConnGetState(const SSFTLSDConn_t *c)
     SSF_REQUIRE(c->magic == SSF_TLSD_CONN_MAGIC);
 
     return c->state;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies the verified client certificate's SHA-256; false if the client sent none.              */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFTLSDConnGetPeerCertHash(SSFNetTransport_t *child, uint8_t *hashOut, size_t hashSize)
+{
+    const SSFTLSDConn_t *c = _SSFTLSDSelf(child);
+
+    SSF_REQUIRE(hashOut != NULL);
+    SSF_REQUIRE(hashSize >= SSF_TLSD_PEER_CERT_HASH_SIZE);
+
+    /* Is the client connected with a verified certificate? */
+    if ((c->state != SSF_TLSD_CONN_CONNECTED) || (!c->isPeerCert))
+    {
+        /* No */
+        memset(hashOut, 0, SSF_TLSD_PEER_CERT_HASH_SIZE);
+        return false;
+    }
+    /* Yes */
+    memcpy(hashOut, c->peerCertHash, SSF_TLSD_PEER_CERT_HASH_SIZE);
+    return true;
 }

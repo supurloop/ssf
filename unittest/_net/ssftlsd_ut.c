@@ -222,6 +222,7 @@ static void _UTLisInit(UTFakeListener_t *fl)
 #define SSF_TLSD_UT_EXT_RSL (28u)
 #define SSF_TLSD_UT_EXT_EARLY_DATA (42u)
 #define SSF_TLSD_UT_ALERT_UNRECOGNIZED_NAME (112u)
+#define SSF_TLSD_UT_ALERT_ACCESS_DENIED (49u)
 
 #define UT_TLSD_CONNS (SSF_TLSD_CONFIG_MAX_HANDSHAKES + 2u)
 #define UT_TLSD_LONG (60ull * SSF_TICKS_PER_SEC)
@@ -2171,37 +2172,48 @@ typedef struct
     const uint8_t *key;
     size_t keyLen;
     uint16_t sigMax;                 /* The longest signature of its scheme */
+    bool isClientOk;                 /* As a client's: the client signs it, the server verifies */
 } UTLoopKey_t;
 
+/* The server keeps a client's public key in sendRecordBuf: an ML-DSA set's key (1312, 1952 */
+/* or 2592 bytes, FIPS 204) fits there or the set is not offered                            */
+#define UT_SRV_STASH (SSF_TLS_RECORD_HEADER_SIZE + SSF_TLSD_CONFIG_MAX_SEND_RECORD + 1u + \
+                      SSF_TLS_AEAD_TAG_SIZE)
+#define UT_CLI_MLDSA(pkSize) ((SSF_TLSC_CONFIG_MLDSA == 2u) && ((pkSize) <= UT_SRV_STASH))
+
 /* Whether hsBuf holds the largest EncryptedExtensions (server_name, a 255-byte ALPN name,  */
-/* record_size_limit), a CertificateVerify of sigMax and a SHA-384 Finished, as SetCert asks */
+/* record_size_limit) and CertificateRequest (9 schemes), a CertificateVerify of sigMax and */
+/* a SHA-384 Finished, as SetCert asks                                                       */
 #define UT_LOOP_FITS(sigMax) \
-    (((6u + 4u + (7u + 255u) + 6u) + 8u + (sigMax) + (4u + 48u)) <= SSF_TLSD_HSBUF_SIZE)
+    (((6u + 4u + (7u + 255u) + 6u) + (13u + 18u) + 8u + (sigMax) + (4u + 48u)) <= \
+     SSF_TLSD_HSBUF_SIZE)
 
 static const UTLoopKey_t _utLoopKeys[] = {
 #if UT_LOOP_ECDSA && (SSF_EC_CONFIG_ENABLE_P256 == 1)
-    { _utLoopP256Cert, sizeof(_utLoopP256Cert), _utLoopP256Key, sizeof(_utLoopP256Key), 72u },
+    { _utLoopP256Cert, sizeof(_utLoopP256Cert), _utLoopP256Key, sizeof(_utLoopP256Key), 72u,
+      true },
 #endif
 #if UT_LOOP_ECDSA && (SSF_EC_CONFIG_ENABLE_P384 == 1)
-    { _utLoopP384Cert, sizeof(_utLoopP384Cert), _utLoopP384Key, sizeof(_utLoopP384Key), 104u },
+    { _utLoopP384Cert, sizeof(_utLoopP384Cert), _utLoopP384Key, sizeof(_utLoopP384Key), 104u,
+      true },
 #endif
     { _utLoopEd25519Cert, sizeof(_utLoopEd25519Cert), _utLoopEd25519Key,
-      sizeof(_utLoopEd25519Key), 64u },
+      sizeof(_utLoopEd25519Key), 64u, true },
 #if UT_LOOP_PSS
     { _utLoopRsa2048Cert, sizeof(_utLoopRsa2048Cert), _utLoopRsa2048Key,
-      sizeof(_utLoopRsa2048Key), 256u },
+      sizeof(_utLoopRsa2048Key), 256u, true },
 #endif
 #if UT_LOOP_MLDSA(44)
     { _utLoopMldsa44Cert, sizeof(_utLoopMldsa44Cert), _utLoopMldsa44Key,
-      sizeof(_utLoopMldsa44Key), 2420u },
+      sizeof(_utLoopMldsa44Key), 2420u, UT_CLI_MLDSA(1312u) },
 #endif
 #if UT_LOOP_MLDSA(65)
     { _utLoopMldsa65Cert, sizeof(_utLoopMldsa65Cert), _utLoopMldsa65Key,
-      sizeof(_utLoopMldsa65Key), 3309u },
+      sizeof(_utLoopMldsa65Key), 3309u, UT_CLI_MLDSA(1952u) },
 #endif
 #if UT_LOOP_MLDSA(87)
     { _utLoopMldsa87Cert, sizeof(_utLoopMldsa87Cert), _utLoopMldsa87Key,
-      sizeof(_utLoopMldsa87Key), 4627u },
+      sizeof(_utLoopMldsa87Key), 4627u, UT_CLI_MLDSA(2592u) },
 #endif
 };
 
@@ -2237,6 +2249,9 @@ static const uint32_t _utLoopCaLens[1] = { sizeof(_utLoopCaCert) };
 static const SSFTLSRecTrustStore_t _utLoopTrust = { _utLoopCa, _utLoopCaLens, 1u };
 static SSFTLSCSession_t _utCli;
 static SSFPKey_t _utLoopKey;
+static SSFPKey_t _utLoopCliKey;     /* The client's key, for client authentication */
+static const UTLoopKey_t *_utLoopCliCert; /* The client's certificate; NULL for none */
+static bool _utLoopCliNoDates;      /* The client does not check the server's dates */
 static int16_t _utLoopAlertCli;      /* The alert the client last received, -1 for none */
 static int16_t _utLoopAlertSrv;      /* The alert the server last received, -1 for none */
 
@@ -2304,6 +2319,18 @@ static void _UTLoopStart(const SSFTLSRecTrustStore_t *trustOpt, const char *cons
     _utLoopAlertCli = -1;
     _utLoopAlertSrv = -1;
     SSFTLSCSetTrace(&_utCli, _UTLoopTrace, &_utLoopAlertCli);
+#if SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
+    if (_utLoopCliNoDates) SSFTLSCSetValidityPolicy(&_utCli, SSF_TLSC_VALIDITY_NEVER);
+#endif
+    /* Does the client have a certificate for client authentication? */
+    if (_utLoopCliCert != NULL)
+    {
+        /* Yes */
+        SSF_ASSERT(SSFPKeyDecodeDER(_utLoopCliCert->key, _utLoopCliCert->keyLen,
+                                    &_utLoopCliKey));
+        SSF_ASSERT(SSFTLSCSetClientCert(&_utCli, &_utLoopCliCert->cert, &_utLoopCliCert->certLen,
+                                        1u, &_utLoopCliKey));
+    }
     SSF_ASSERT(_utCli.transport.open(&_utCli.transport, _utLoopHost, sizeof(_utLoopHost),
                                      443u));
     _UTAccept(0);
@@ -2356,6 +2383,14 @@ static void _UTLoopData(bool isFromClient, const uint8_t *buf, size_t bufLen)
         }
     }
     SSF_ASSERT((total == bufLen) && (memcmp(got, buf, bufLen) == 0));
+}
+
+/* Starts as _UTLoopStart() with a client that skips dates: the RTC is not trusted */
+static void _UTLoopStartNoDates(void)
+{
+    _utLoopCliNoDates = true;
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    _utLoopCliNoDates = false;
 }
 
 /* Closes both ends */
@@ -2517,6 +2552,262 @@ static void _SSFTLSDUnitTestLoopFail(void)
     SSFRTCDeInit();
 }
 
+/* The leaves for client authentication failures */
+static const UTLoopKey_t _utLoopServerOnly = {
+    _utLoopServerOnlyCert, sizeof(_utLoopServerOnlyCert), _utLoopServerOnlyKey,
+    sizeof(_utLoopServerOnlyKey), 64u, true
+};
+static const UTLoopKey_t _utLoopExpired = {
+    _utLoopExpiredCert, sizeof(_utLoopExpiredCert), _utLoopExpiredKey, sizeof(_utLoopExpiredKey),
+    64u, true
+};
+static const UTLoopKey_t _utLoopUntrusted = {
+    _utLoopUntrustedCert, sizeof(_utLoopUntrustedCert), _utLoopUntrustedKey,
+    sizeof(_utLoopUntrustedKey), 64u, true
+};
+static const UTLoopKey_t _utLoopEd25519 = {
+    _utLoopEd25519Cert, sizeof(_utLoopEd25519Cert), _utLoopEd25519Key, sizeof(_utLoopEd25519Key),
+    64u, true
+};
+static uint32_t _utCertFnCalls;      /* Calls of the client certificate check */
+static bool _utCertFnAccept;         /* What it answers */
+static uint8_t _utCertFnHash[SSF_TLSD_PEER_CERT_HASH_SIZE]; /* The SHA-256 of the leaf it saw */
+
+/* The client certificate check: counts, hashes the leaf, answers _utCertFnAccept */
+static bool _UTLoopCertCheck(SSFNetTransport_t *child, const uint8_t *leafDer, uint32_t leafLen,
+                             void *ctxOpt)
+{
+    SSF_ASSERT(child == &_utConn[0].transport);
+    SSF_ASSERT(ctxOpt == &_utCertFnCalls);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+    _utCertFnCalls++;
+    SSFSHA256(leafDer, leafLen, _utCertFnHash, sizeof(_utCertFnHash));
+    return _utCertFnAccept;
+}
+
+/* Checks child 0 connected with the client certificate cert, or with none if cert is NULL */
+static void _UTLoopPeerIs(const UTLoopKey_t *cert)
+{
+    uint8_t h[SSF_TLSD_PEER_CERT_HASH_SIZE];
+    uint8_t want[SSF_TLSD_PEER_CERT_HASH_SIZE];
+
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+    SSF_ASSERT((_utLoopAlertCli == -1) && (_utLoopAlertSrv == -1));
+    SSF_ASSERT_TEST(SSFTLSDConnGetPeerCertHash(&_utConn[0].transport, h, sizeof(h) - 1u));
+    /* Was a certificate sent? */
+    if (cert == NULL)
+    {
+        /* No */
+        memset(h, 0xA5, sizeof(h));
+        SSF_ASSERT(SSFTLSDConnGetPeerCertHash(&_utConn[0].transport, h, sizeof(h)) == false);
+        memset(want, 0, sizeof(want));
+        SSF_ASSERT(memcmp(h, want, sizeof(h)) == 0);
+        return;
+    }
+    /* Yes, the getter and the check saw its SHA-256 */
+    SSFSHA256(cert->cert, cert->certLen, want, sizeof(want));
+    SSF_ASSERT(SSFTLSDConnGetPeerCertHash(&_utConn[0].transport, h, sizeof(h)));
+    SSF_ASSERT(memcmp(h, want, sizeof(h)) == 0);
+    SSF_ASSERT((_utLs.certFn == NULL) || (memcmp(_utCertFnHash, want, sizeof(want)) == 0));
+}
+
+/* Runs a handshake whose client certificate the server refuses with desc: the client, done once */
+/* its Finished is out, gets the alert at its next recv()                                        */
+static void _UTLoopFailAuth(uint8_t desc)
+{
+    uint8_t buf[8];
+    size_t n = 0;
+    uint32_t k;
+    SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
+
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    (void)_UTLoopRun();
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+    SSF_ASSERT(_utLs.holder[0] == NULL);
+    for (k = 0; (k < 10u) && (r == SSF_NET_IO_WANT_READ); k++)
+    {
+        (void)_UTLoopMove(&_utSock[0], &_utCliSock);
+        r = _utCli.transport.recv(&_utCli.transport, buf, sizeof(buf), &n);
+    }
+    SSF_ASSERT(r == SSF_NET_IO_ERROR);
+#if SSF_TLS_CONFIG_ENABLE_TRACE == 1
+    SSF_ASSERT(_utConn[0].rec.pendingAlert == desc);
+    SSF_ASSERT(_utLoopAlertCli == (int16_t)desc);
+#else
+    SSF_UNUSED_INT(desc);
+#endif
+    _UTLoopEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Client authentication: each client key type, REQUEST without one, the app's check (D06).      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestClientAuth(void)
+{
+    static const uint8_t ping[] = "ping from a known client";
+    static const SSFTLSRecTrustStore_t noAnchors = { _utLoopCa, _utLoopCaLens, 0u };
+    size_t nKeys = sizeof(_utLoopKeys) / sizeof(_utLoopKeys[0]);
+    uint32_t calls;
+    size_t k;
+
+    SSF_ASSERT(SSFRTCInit());
+    SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));
+    _UTSetup(UT_TLSD_LONG);
+    SSFTLSDListenerSetTrace(&_utLs, _UTLoopTrace, &_utLoopAlertSrv);
+    SSF_ASSERT(_UTLoopSetCert(&_utLoopKeys[0]));
+
+    /* Setters: anchors are needed unless NONE; a refused setting leaves NONE */
+    SSF_ASSERT_TEST(SSFTLSDListenerSetClientAuth(NULL, SSF_TLSD_CLIENT_AUTH_NONE, NULL));
+    SSF_ASSERT_TEST(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_MAX, NULL));
+    SSF_ASSERT_TEST(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_MIN, NULL));
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUIRE, NULL) == false);
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUEST, &noAnchors) ==
+               false);
+    SSF_ASSERT(_utLs.clientAuth == SSF_TLSD_CLIENT_AUTH_NONE);
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_NONE, NULL));
+    SSF_ASSERT_TEST(SSFTLSDListenerSetClientCertCheck(NULL, NULL, NULL));
+#if SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
+    SSF_ASSERT_TEST(SSFTLSDListenerSetValidityPolicy(NULL, SSF_TLSD_VALIDITY_ALWAYS));
+    SSF_ASSERT_TEST(SSFTLSDListenerSetValidityPolicy(&_utLs, SSF_TLSD_VALIDITY_MAX));
+#endif
+
+    /* Not asked: a client with a certificate sends none */
+    _utLoopCliCert = &_utLoopKeys[0];
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _UTLoopPeerIs(NULL);
+    SSF_ASSERT(_utConn[0].isCertReq == false);
+    _UTLoopEnd();
+
+    /* Required: each key type the client signs with and the server verifies */
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUIRE,
+                                            &_utLoopTrust));
+    SSFTLSDListenerSetClientCertCheck(&_utLs, _UTLoopCertCheck, &_utCertFnCalls);
+    _utCertFnAccept = true;
+    for (k = 0; k < nKeys; k++)
+    {
+        _utLoopCliCert = &_utLoopKeys[k];
+        calls = _utCertFnCalls;
+        /* Can it be used, or does the client find no scheme and send an empty Certificate? */
+        if (_utLoopKeys[k].isClientOk)
+        {
+            /* It can */
+            _UTLoopStart(&_utLoopTrust, NULL, 0);
+            SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+            _UTLoopPeerIs(&_utLoopKeys[k]);
+            SSF_ASSERT(_utCertFnCalls == (calls + 1u));
+            _UTLoopData(true, ping, sizeof(ping));
+            _UTLoopEnd();
+        }
+        else
+        {
+            /* It cannot */
+            _UTLoopFailAuth(SSF_TLS_ALERT_CERTIFICATE_REQUIRED);
+            SSF_ASSERT(_utCertFnCalls == calls);
+        }
+    }
+
+    /* Requested: a client without a certificate connects, one with one proves it */
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUEST,
+                                            &_utLoopTrust));
+    _utLoopCliCert = NULL;
+    calls = _utCertFnCalls;
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _UTLoopPeerIs(NULL);
+    SSF_ASSERT(_utCertFnCalls == calls);
+    _UTLoopEnd();
+    _utLoopCliCert = &_utLoopKeys[0];
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _UTLoopPeerIs(&_utLoopKeys[0]);
+    _UTLoopEnd();
+
+    /* Without the check, any verified certificate is accepted */
+    SSFTLSDListenerSetClientCertCheck(&_utLs, NULL, NULL);
+    calls = _utCertFnCalls;
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(_utCertFnCalls == calls);
+    _UTLoopEnd();
+
+    _utLoopCliCert = NULL;
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_NONE, NULL));
+    _UTTeardown();
+    SSFRTCDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Client authentication failures: the server's alert reaches the client.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestClientAuthFail(void)
+{
+    SSF_ASSERT(SSFRTCInit());
+    SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));
+    _UTSetup(UT_TLSD_LONG);
+    SSFTLSDListenerSetTrace(&_utLs, _UTLoopTrace, &_utLoopAlertSrv);
+    SSF_ASSERT(_UTLoopSetCert(&_utLoopKeys[0]));
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUIRE,
+                                            &_utLoopTrust));
+
+    /* No certificate; one from another CA; one not for clients; one expired */
+    _utLoopCliCert = NULL;
+    _UTLoopFailAuth(SSF_TLS_ALERT_CERTIFICATE_REQUIRED);
+    _utLoopCliCert = &_utLoopUntrusted;
+    _UTLoopFailAuth(SSF_TLS_ALERT_UNKNOWN_CA);
+    _utLoopCliCert = &_utLoopServerOnly;
+    _UTLoopFailAuth(SSF_TLS_ALERT_CERTIFICATE_UNKNOWN);
+    _utLoopCliCert = &_utLoopExpired;
+    _UTLoopFailAuth(SSF_TLS_ALERT_CERTIFICATE_EXPIRED);
+
+    /* The app refuses the client */
+    SSFTLSDListenerSetClientCertCheck(&_utLs, _UTLoopCertCheck, &_utCertFnCalls);
+    _utCertFnAccept = false;
+    _utLoopCliCert = &_utLoopKeys[0];
+    _UTLoopFailAuth(SSF_TLSD_UT_ALERT_ACCESS_DENIED);
+    _utCertFnAccept = true;
+    SSFTLSDListenerSetClientCertCheck(&_utLs, NULL, NULL);
+
+    /* A bad signature; a scheme not the key's; a scheme not offered (an Ed25519 client) */
+    _utLoopCliCert = &_utLoopEd25519;
+    _ssftlsdUTInject.isCvBad = true;
+    _UTLoopFailAuth(SSF_TLS_ALERT_DECRYPT_ERROR);
+    _ssftlsdUTInject.isCvBad = false;
+    _ssftlsdUTInject.cvScheme = SSF_TLS_SIG_RSA_PSS_RSAE_SHA256;
+    _UTLoopFailAuth(SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+    _ssftlsdUTInject.cvScheme = SSF_TLS_SIG_RSA_PKCS1_SHA256;
+    _UTLoopFailAuth(SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+    _ssftlsdUTInject.cvScheme = 0;
+
+#if (SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1) && (SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1)
+    /* Dates: not checked by NEVER; by IF_TIME_KNOWN only with a trusted time; ALWAYS needs it */
+    _utLoopCliCert = &_utLoopExpired;
+    SSFTLSDListenerSetValidityPolicy(&_utLs, SSF_TLSD_VALIDITY_NEVER);
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _UTLoopPeerIs(&_utLoopExpired);
+    _UTLoopEnd();
+    SSFTLSDListenerSetValidityPolicy(&_utLs, SSF_TLSD_VALIDITY_IF_TIME_KNOWN);
+    _UTLoopFailAuth(SSF_TLS_ALERT_CERTIFICATE_EXPIRED);
+    SSF_ASSERT(SSFRTCSet(SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC - 1u));
+    _UTLoopStartNoDates();
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _UTLoopPeerIs(&_utLoopExpired);
+    _UTLoopEnd();
+    SSFTLSDListenerSetValidityPolicy(&_utLs, SSF_TLSD_VALIDITY_ALWAYS);
+    _utLoopCliCert = &_utLoopKeys[0];
+    _utLoopCliNoDates = true;
+    _UTLoopFailAuth(SSF_TLS_ALERT_CERTIFICATE_UNKNOWN);
+    _utLoopCliNoDates = false;
+    SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));
+#endif
+
+    _utLoopCliCert = NULL;
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_NONE, NULL));
+    _UTTeardown();
+    SSFRTCDeInit();
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Runs the ssftlsd unit tests.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
@@ -2543,5 +2834,7 @@ void SSFTLSDUnitTest(void)
     _SSFTLSDUnitTestHrr();
     _SSFTLSDUnitTestLoopback();
     _SSFTLSDUnitTestLoopFail();
+    _SSFTLSDUnitTestClientAuth();
+    _SSFTLSDUnitTestClientAuthFail();
 }
 #endif /* SSF_CONFIG_TLSD_UNIT_TEST */

@@ -44,6 +44,22 @@ extern "C" {
 #endif
 
 /* Records sent under one application traffic key before a KeyUpdate, 1..2^24 */
+/* 1 compiles in SSFTLSDListenerSetValidityPolicy(), 0 compiles it out; defaults to 1 only for */
+/* unit test                                                                                  */
+#ifndef SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+#define SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT (1u)
+#else
+#define SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT (0u)
+#endif
+#endif
+
+/* Earliest RTC time (Unix seconds) trusted for client certificate dates; an RTC before it, as */
+/* after a reset, is no trusted time                                                          */
+#ifndef SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC
+#define SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC (1735689600ull)
+#endif
+
 #ifndef SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS
 #define SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS (16777216ul)
 #endif

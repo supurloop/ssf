@@ -836,6 +836,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFHTTPDBearerToken(req, tokenStrOut, tokenStrSize)`](#ssfhttpdbearertoken) | Bearer token |
 | [`void SSFHTTPDGetPeer(req, peerOut)`](#ssfhttpdgetpeer) | Client address |
 | [`uint8_t SSFHTTPDGetListener(req)`](#ssfhttpdgetlistener) | Listener that accepted it |
+| [`SSFNetTransport_t *SSFHTTPDGetTransport(req)`](#ssfhttpdgettransport) | Child transport it arrived on |
 | [`bool SSFHTTPDIsRunning()`](#ssfhttpdisrunning) | Is the server started |
 | [`void SSFHTTPDGetLocal(index, localOut)`](#ssfhttpdgetlocal) | Where a listener listens |
 
@@ -1690,3 +1691,24 @@ uint8_t SSFHTTPDGetListener(const SSFHTTPDReq_t *req);
 
 **Returns:** the index in `listeners[]` of the listener that accepted the connection, such as
 0 for a plain port and 1 for an admin port.
+
+---
+
+<a id="ssfhttpdgettransport"></a>
+
+### [↑](#functions) [`SSFNetTransport_t *SSFHTTPDGetTransport()`](#functions)
+
+```c
+SSFNetTransport_t *SSFHTTPDGetTransport(const SSFHTTPDReq_t *req);
+```
+
+Gives the child transport the connection was accepted into, one of `children[]`. Over a TLS
+listener it is the TLS child, which can tell who the client is; for example, a handler on an
+mTLS listener reads the client certificate's SHA-256 with
+`SSFTLSDConnGetPeerCertHash(SSFHTTPDGetTransport(req), hash, sizeof(hash))`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `req` | in | `const SSFHTTPDReq_t *` | The handler's request. Non-`NULL`. |
+
+**Returns:** the child transport; valid while the handler runs.

@@ -269,6 +269,9 @@ void SSFHTTPDGetPeer(const SSFHTTPDReq_t *req, SSFNetAddr_t *peerOut);
 /* Returns the index of the listener that accepted the request's connection. */
 uint8_t SSFHTTPDGetListener(const SSFHTTPDReq_t *req);
 
+/* Returns the child transport the request's connection was accepted into. */
+SSFNetTransport_t *SSFHTTPDGetTransport(const SSFHTTPDReq_t *req);
+
 /* Returns true while the server is started. */
 bool SSFHTTPDIsRunning(void);
 

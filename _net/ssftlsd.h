@@ -69,8 +69,34 @@ extern "C" {
 /* No ALPN protocol chosen */
 #define SSF_TLSD_ALPN_NONE (0xFFu)
 
+/* Bytes of SSFTLSDConnGetPeerCertHash()'s hash: SHA-256 */
+#define SSF_TLSD_PEER_CERT_HASH_SIZE (32u)
+
 /* Returns true if the server answers to nameStr, the client's server_name (RFC 6066 3) */
 typedef bool (*SSFTLSDSNIFn_t)(const char *nameStr, void *ctxOpt);
+
+/* Returns true to accept child's client, whose verified leaf certificate is leafDer (D06a) */
+typedef bool (*SSFTLSDClientCertFn_t)(SSFNetTransport_t *child, const uint8_t *leafDer,
+                                      uint32_t leafLen, void *ctxOpt);
+
+/* Whether a listener asks clients for a certificate */
+typedef enum
+{
+    SSF_TLSD_CLIENT_AUTH_MIN = -1,
+    SSF_TLSD_CLIENT_AUTH_NONE,       /* Default: no CertificateRequest */
+    SSF_TLSD_CLIENT_AUTH_REQUEST,    /* Asked; a client may send none */
+    SSF_TLSD_CLIENT_AUTH_REQUIRE,    /* Asked; without one the handshake fails */
+    SSF_TLSD_CLIENT_AUTH_MAX
+} SSFTLSDClientAuth_t;
+
+/* When client certificate validity periods are checked; see SSFTLSDListenerSetValidityPolicy() */
+typedef enum
+{
+    SSF_TLSD_VALIDITY_ALWAYS = 0,    /* Default: checked; no trusted time fails the handshake */
+    SSF_TLSD_VALIDITY_IF_TIME_KNOWN, /* Checked with a trusted time, skipped (warned) without */
+    SSF_TLSD_VALIDITY_NEVER,         /* Never checked (warned): expired certificates accepted */
+    SSF_TLSD_VALIDITY_MAX
+} SSFTLSDValidityPolicy_t;
 
 /* Where an accepted child is */
 typedef enum
@@ -101,6 +127,11 @@ typedef struct SSFTLSDListener
     uint8_t alpnCount;               /* 0 = no ALPN */
     SSFTLSDSNIFn_t sniFn;            /* NULL = any server_name */
     void *sniCtx;
+    SSFTLSDClientAuth_t clientAuth;  /* Client authentication; NONE sends no CertificateRequest */
+    SSFTLSRecTrustStore_t trust;     /* Client certificates' anchors; the arrays app owned */
+    SSFTLSDClientCertFn_t certFn;    /* NULL = any verified client certificate */
+    void *certCtx;
+    SSFTLSDValidityPolicy_t validityPolicy; /* Client certificate dates; default ALWAYS */
     SSFTLSDConn_t *holder[SSF_TLSD_CONFIG_MAX_HANDSHAKES]; /* Permit holders; NULL = free */
     uint16_t attached;               /* Children accepted and not yet closed */
     uint32_t magic;
@@ -126,6 +157,7 @@ struct SSFTLSDConn
     uint8_t clientShare[SSF_TLSD_SHARE_SIZE];
     uint16_t clientShareLen;
     bool isSniAck;                   /* A server_name was accepted: EncryptedExtensions says so */
+    bool isCertReq;                  /* The flight asks for a client certificate */
 
     /* The server flight */
     uint8_t hsStep;                  /* Where the handshake is, in HANDSHAKE */
@@ -136,6 +168,17 @@ struct SSFTLSDConn
     uint8_t handshakeSecret[SSF_TLS_MAX_HASH_SIZE];
     uint8_t clientHsSecret[SSF_TLS_MAX_HASH_SIZE];
     uint8_t serverHsSecret[SSF_TLS_MAX_HASH_SIZE];
+
+    /* Client authentication: the chain and CertificateVerify stay in hsBuf until verified */
+    const uint8_t *peerChain[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
+    uint32_t peerChainLens[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
+    uint8_t peerChainLen;
+    SSFTLSRecLeafKey_t peerKeyType;  /* The leaf's key type */
+    uint16_t peerKeyLen;             /* Its public key, kept in sendRecordBuf until CONNECTED */
+    const uint8_t *cvMsg;            /* The client CertificateVerify, header included */
+    uint16_t cvMsgLen;
+    bool isPeerCert;                 /* A client certificate was verified */
+    uint8_t peerCertHash[SSF_TLSD_PEER_CERT_HASH_SIZE]; /* Its leaf's SHA-256 */
 
     /* rec's buffers: receive (records decrypted in place, messages reassembled) and send */
     uint8_t hsBuf[SSF_TLSD_HSBUF_SIZE + SSF_TLS_AEAD_TAG_SIZE];
@@ -168,6 +211,24 @@ bool SSFTLSDListenerSetALPN(SSFTLSDListener_t *ls, const char *const *protosOpt,
 /* Sets, or clears with NULL, the server_name check; without one any name is answered */
 void SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, void *ctxOpt);
 
+/* Sets client authentication and, unless NONE, its trust anchors; false if none are given */
+bool SSFTLSDListenerSetClientAuth(SSFTLSDListener_t *ls, SSFTLSDClientAuth_t mode,
+                                  const SSFTLSRecTrustStore_t *trustOpt);
+
+/* Sets, or clears with NULL, the check of each verified client certificate */
+void SSFTLSDListenerSetClientCertCheck(SSFTLSDListener_t *ls, SSFTLSDClientCertFn_t fnOpt,
+                                       void *ctxOpt);
+
+#if SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
+/* Sets when client certificate validity periods are checked */
+void SSFTLSDListenerSetValidityPolicy(SSFTLSDListener_t *ls, SSFTLSDValidityPolicy_t policy);
+#else
+/* Compiled out (SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT is 0): any call is a compile error */
+#define SSFTLSDListenerSetValidityPolicy(ls, policy) do { \
+    typedef char SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT_is_0_validity_opt_out_compiled_out[-1]; \
+    } while (0)
+#endif
+
 /* Prepares a TLS child over inner, an idle child of the inner listener's kind */
 void SSFTLSDConnInit(SSFTLSDConn_t *c, SSFNetTransport_t *inner);
 
@@ -176,6 +237,9 @@ void SSFTLSDConnDeInit(SSFTLSDConn_t *c);
 
 /* Returns where the child is */
 SSFTLSDConnState_t SSFTLSDConnGetState(const SSFTLSDConn_t *c);
+
+/* Copies the verified client certificate's SHA-256; false if the client sent none */
+bool SSFTLSDConnGetPeerCertHash(SSFNetTransport_t *child, uint8_t *hashOut, size_t hashSize);
 
 #if SSF_CONFIG_TLSD_UNIT_TEST == 1
 /* Unit-test injection for the RFC 8448 replay; a NULL or 0 member is not injected */
@@ -192,6 +256,8 @@ typedef struct
     const uint8_t *cookie;           /* A cookie for the HelloRetryRequest, at most 255 bytes */
     uint16_t cookieLen;
     const uint8_t *ecPriv;           /* The P-256 or P-384 ephemeral private key */
+    bool isCvBad;                    /* The client CertificateVerify checked on altered content */
+    uint16_t cvScheme;               /* The client CertificateVerify's scheme replaced */
 } SSFTLSDUTInject_t;
 extern SSFTLSDUTInject_t _ssftlsdUTInject;
 

@@ -1046,6 +1046,7 @@ typedef struct
     bool hasQuery;
     SSFNetAddr_t peer;
     uint8_t listener;
+    SSFNetTransport_t *transport;
     SSFHTTPDReq_t *req;              /* Kept to show it is refused after the handler returns */
 } SSFHTTPDUTSeen_t;
 
@@ -1095,6 +1096,7 @@ static void _SSFHTTPDUTRecord(void *ctx, SSFHTTPDReq_t *req)
     _utSeen.query[vLen] = 0;
     SSFHTTPDGetPeer(req, &_utSeen.peer);
     _utSeen.listener = SSFHTTPDGetListener(req);
+    _utSeen.transport = SSFHTTPDGetTransport(req);
     if (_utParamName != NULL)
     {
         memset(_utParam, 0x55, sizeof(_utParam));
@@ -1393,6 +1395,7 @@ static void _SSFHTTPDUTRouting(void)
         SSF_ASSERT(SSFHTTPDStart(&_utOpts));
         uc = _SSFHTTPDUTRun(2000u);
         SSF_ASSERT((uc != NULL) && (_utSeen.calls == 1u) && (_utSeen.listener == 1u));
+        SSF_ASSERT(_utSeen.transport == &uc->transport);
         SSFHTTPDDeInit();
     }
 }

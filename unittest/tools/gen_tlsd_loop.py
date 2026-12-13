@@ -3,11 +3,14 @@
 
     python3 -I unittest/tools/gen_tlsd_loop.py
 
-An Ed25519 root (the client's trust anchor, "SSF Test Loop CA") issues one server leaf per key
-type ssftlsd signs with: P-256, P-384, Ed25519, RSA-2048 and ML-DSA-44/65/87. Each leaf names
-loop.example (subjectAltName), has digitalSignature and serverAuth, and is valid from 2025
-to 2125. Each key is PKCS#8 (ML-DSA in the seed-only form), as SSFPKeyDecodeDER() reads it.
-The ML-DSA arrays sit under their SSF_MLDSA_CONFIG_ENABLE_* switches.
+An Ed25519 root (the trust anchor of both sides, "SSF Test Loop CA") issues one leaf per key
+type ssftlsd and ssftlsc sign with: P-256, P-384, Ed25519, RSA-2048 and ML-DSA-44/65/87. Each
+leaf names loop.example (subjectAltName), has digitalSignature, serverAuth and clientAuth (so
+it serves as a server's or a client's certificate), and is valid from 2025 to 2125. Three
+more Ed25519 leaves, for the client authentication failures: one with serverAuth only, one
+that expired in 2021, and one from another Ed25519 root ("SSF Test Other CA", not trusted).
+Each key is PKCS#8 (ML-DSA in the seed-only form), as SSFPKeyDecodeDER() reads it. The
+ML-DSA arrays sit under their SSF_MLDSA_CONFIG_ENABLE_* switches.
 
 Oracle (a black box): the openssl command line tool (3.5 or later, for ML-DSA) makes the keys
 and certificates and verifies each chain. The keys are random: a rerun writes new ones.
@@ -31,6 +34,14 @@ LEAVES = [
      'SSF_MLDSA_CONFIG_ENABLE_65'),
     ('Mldsa87', ('-algorithm', 'ML-DSA-87', '-provparam', 'ml-dsa.output_formats=seed-only'),
      'SSF_MLDSA_CONFIG_ENABLE_87'),
+]
+EKU_BOTH = 'serverAuth,clientAuth'
+# The failure leaves: name, EKU, validity, issuer
+ODD = [
+    ('ServerOnly', 'serverAuth', DAYS, 'ca'),
+    ('Expired', EKU_BOTH, ('-not_before', '20200101000000Z', '-not_after', '20210101000000Z'),
+     'ca'),
+    ('Untrusted', EKU_BOTH, DAYS, 'other'),
 ]
 
 
@@ -61,28 +72,48 @@ def main():
         openssl('req', '-x509', '-new', '-key', p('ca.key'), '-subj', '/CN=SSF Test Loop CA',
                 '-set_serial', '1', *DAYS, '-addext', 'basicConstraints=critical,CA:TRUE',
                 '-addext', 'keyUsage=critical,keyCertSign', '-out', p('ca.pem'))
-        ext = p('leaf.ext')
-        with open(ext, 'w') as f:
-            f.write('basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n'
-                    'extendedKeyUsage=serverAuth\nsubjectAltName=DNS:loop.example\n')
-        out.append('/* The trust anchor */')
-        out.append(carr('_utLoopCaCert', openssl('x509', '-in', p('ca.pem'), '-outform', 'DER')))
-        for serial, (name, gen, switch) in enumerate(LEAVES, 2):
+        def extfile(eku):
+            ext = p('leaf-%s.ext' % eku.replace(',', '-'))
+            with open(ext, 'w') as f:
+                f.write('basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n'
+                        'extendedKeyUsage=%s\nsubjectAltName=DNS:loop.example\n' % eku)
+            return ext
+
+        openssl('genpkey', '-algorithm', 'ED25519', '-out', p('other.key'))
+        openssl('req', '-x509', '-new', '-key', p('other.key'), '-subj', '/CN=SSF Test Other CA',
+                '-set_serial', '1', *DAYS, '-addext', 'basicConstraints=critical,CA:TRUE',
+                '-addext', 'keyUsage=critical,keyCertSign', '-out', p('other.pem'))
+
+        def leaf(name, gen, eku, days, serial, ca='ca'):
             key, csr, pem = p(name + '.key'), p(name + '.csr'), p(name + '.pem')
             openssl('genpkey', *gen, '-out', key)
             openssl('req', '-new', '-key', key, '-subj', '/CN=loop.example', '-out', csr)
-            openssl('x509', '-req', '-in', csr, '-CA', p('ca.pem'), '-CAkey', p('ca.key'),
-                    '-set_serial', str(serial), *DAYS, '-extfile', ext, '-out', pem)
+            openssl('x509', '-req', '-in', csr, '-CA', p(ca + '.pem'), '-CAkey', p(ca + '.key'),
+                    '-set_serial', str(serial), *days, '-extfile', extfile(eku), '-out', pem)
+            return key, pem
+        out.append('/* The trust anchor */')
+        out.append(carr('_utLoopCaCert', openssl('x509', '-in', p('ca.pem'), '-outform', 'DER')))
+        for serial, (name, gen, switch) in enumerate(LEAVES, 2):
+            key, pem = leaf(name, gen, EKU_BOTH, DAYS, serial)
             openssl('verify', '-CAfile', p('ca.pem'), '-purpose', 'sslserver', '-verify_hostname',
                     'loop.example', pem)
+            openssl('verify', '-CAfile', p('ca.pem'), '-purpose', 'sslclient', pem)
             if switch: out.append('#if %s == 1' % switch)
-            out.append('/* %s server leaf and its PKCS#8 key */' % name)
+            out.append('/* %s leaf (server or client) and its PKCS#8 key */' % name)
             der = openssl('x509', '-in', pem, '-outform', 'DER')
             out.append(carr('_utLoop%sCert' % name, der))
             seed = ('-provparam', 'ml-dsa.output_formats=seed-only') if switch else ()
             out.append(carr('_utLoop%sKey' % name,
                             openssl('pkey', *seed, '-in', key, '-outform', 'DER')))
             if switch: out.append('#endif /* %s */\n' % switch)
+        for serial, (name, eku, days, ca) in enumerate(ODD, 2 + len(LEAVES)):
+            key, pem = leaf(name, ('-algorithm', 'ED25519'), eku, days, serial, ca)
+            out.append('/* Ed25519 leaf from %s, %s, valid %s to %s, and its key */' %
+                       ('the loop CA' if ca == 'ca' else 'another CA', eku, days[1][:4],
+                        days[3][:4]))
+            out.append(carr('_utLoop%sCert' % name,
+                            openssl('x509', '-in', pem, '-outform', 'DER')))
+            out.append(carr('_utLoop%sKey' % name, openssl('pkey', '-in', key, '-outform', 'DER')))
     out.append('#endif /* SSFTLSD_UT_LOOP_H_INCLUDE */')
     with open(OUT, 'w') as f: f.write('\n'.join(out) + '\n')
     print('wrote', os.path.normpath(OUT))

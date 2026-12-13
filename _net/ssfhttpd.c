@@ -3930,3 +3930,13 @@ uint8_t SSFHTTPDGetListener(const SSFHTTPDReq_t *req)
 
     return _SSFHTTPDReqConn(req)->listenerIndex;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the child transport the request's connection was accepted into.                       */
+/* --------------------------------------------------------------------------------------------- */
+SSFNetTransport_t *SSFHTTPDGetTransport(const SSFHTTPDReq_t *req)
+{
+    SSF_REQUIRE(req != NULL);
+
+    return _SSFHTTPDReqConn(req)->transport;
+}

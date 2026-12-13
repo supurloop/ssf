@@ -590,6 +590,45 @@ Step 7  Client authentication (D06)
           A Certificate when none was requested, or anything else in its place, is
             unexpected_message (RECV_FIN's type check).
 
+        RESULT 7b (2026-12-13): as designed, plus:
+          The CertificateVerify is checked a call after it arrives (a crypto step) with the
+            transcript hashed through Certificate; it joins the transcript once verified.
+          A server-side failure reaches the client at its next recv(): a TLS 1.3 client is done
+            once its Finished is out (4.4.4), so its pollOpen() has already succeeded.
+          UT hooks: isCvBad (the content checked is altered, not the transcript, so the
+            signature check alone must catch it) and cvScheme (the scheme replaced).
+          ssfhttpd: SSFHTTPDGetTransport(req), tested and documented.
+          Tests (loopback, both sides real): the setters; NONE sends no CertificateRequest;
+            REQUIRE with each client key type the client signs and the server verifies (the
+            others get certificate_required); REQUEST with none and with one; the check's
+            call, child and hash, and without a check; failures certificate_required,
+            unknown_ca (another CA), certificate_unknown (serverAuth only), certificate_expired,
+            access_denied (the check refuses), decrypt_error (bad signature), illegal_parameter
+            (a scheme not the key's, rsa_pkcs1); dates by policy: NEVER accepts the expired
+            leaf, IF_TIME_KNOWN refuses it with a trusted time and accepts it without, ALWAYS
+            without one refuses (certificate_unknown).
+          gen_tlsd_loop.py: every leaf has serverAuth and clientAuth (one certificate per key
+            type for either side), plus Ed25519 leaves serverAuth-only, expired (2020-21) and
+            from another Ed25519 root (an existing fixture from a P-256 CA was withheld by the
+            client in p256off, whose CertificateRequest cannot list its signature).
+          Mutations caught: signature result ignored, IF_TIME_KNOWN without time refused,
+            REQUIRE treated as REQUEST, CertificateVerify hashed into its own content, the
+            scheme-to-key check dropped, the app's refusal ignored, the server purpose for
+            clients, a scheme altered in CertificateRequest, the server's context string. The
+            offered-scheme check is redundant in the default build (every scheme verified is
+            offered), so its mutant there is equivalent; it matters when an ML-DSA set's key
+            does not fit the stash.
+          Not fuzzed: the client flight is protected, and the fuzz client cannot forge it.
+          Sizes (ranges.py, Cortex-M4, default config): ssftlsd 9,563 B flash (+1,352), peak
+            stack 17,624 B (unchanged; the handshake's worst path is still the flight);
+            ssfhttpd 16,494 B (+28). From 7a: ssftlsrec 6,251 B (+1,386), ssftlsc 11,541 B
+            (-1,290), so the pair grew 96 B; ssftlsrec's own peak stack is VerifyCV's 7,912 B.
+          Matrix rows passing: pssoff, p256off, p384off, signoff, mldsa87only, mldsaverify,
+            tlscpq0, tlscmldsa0, tlsdhrr0, tlsdsmall, tlsdperm3, tlsdoptout0 (new).
+          For the Step 9 doc: the new setters and getter, SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT
+            and SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC, the stash limit on ML-DSA client keys,
+            and that refusals reach the client after its handshake completes.
+
 Step 8  After the handshake
         Application data both ways, KeyUpdate (received and requested), close_notify and
         shutdown(), record_size_limit honored, 0-RTT skip bound (D09), AEAD limit re-key.

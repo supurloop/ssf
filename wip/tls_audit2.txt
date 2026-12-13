@@ -253,11 +253,21 @@ U12 DONE  SSFTLSCIsClientHelloSent() keeps the previous attempt's value when ope
     Tests (ClientHelloSent): after a ClientHello went out and close(), open() refused for port 0
     and for host "a.." each leaves it false (red: true). Mutant: the line removed (the red).
 
-U13 OPEN  SSF_TLSC_CONFIG_MAX_HRR_COOKIE's documented range 0..16384 cannot build  [E4, B3]
+U13 DONE  SSF_TLSC_CONFIG_MAX_HRR_COOKIE's documented range 0..16384 cannot build  [E4, B3]
     _opt/ssftlsc_opt.h:49-57 vs ssftlsc.h:175-200: CH_SIZE >= 774 + N must fit MAX_SEND_RECORD
     (<= 16384), so N above ~15600 (less with hybrids, ML-DSA, ALPN) fails with the
     MAX_SEND_RECORD #error. T19 itself is correct. Fix: state the real ceiling, or a cookie
     #error of its own.
+    DONE (decision: cookie #error + docs). ssftlsc.h, before the send-record check: with a
+    cookie set, 768 + ML-DSA + hybrid ClientHello2 extras + 6 + N above MAX_SEND_RECORD stops
+    the build with an error naming the cookie. The 0..16384 check in ssftlsc_opt.h is gone (the
+    new one is stricter in every build). Docs: ssftlsc_opt.h comment; README gives the formula,
+    7,418 with no hybrid or ML-DSA at the default 8192, 5,739 with the default groups and
+    ML-DSA (the audit's ~15600 figure held only without them). Verified by scratch compiles,
+    as there is no compile-error harness: red, every cookie over the limit got only the
+    send-record error; green, ok/error exactly at 5739/5740 (defaults), 7418/7419 and
+    15610/15611 (no hybrid, no ML-DSA; the latter at 16384 records), 774-byte records with
+    cookie 1 an error and with 0 fine.
 
 U14 OPEN  Cookie-only HelloRetryRequest: code sends missing_extension, README says
           illegal_parameter  [A2]

@@ -194,7 +194,13 @@ typedef struct SSFTLSCCryptoWork
 #endif
 #define SSF_TLSC_LEAF_KEY_SIZE ((SSF_TLSC_MLDSA_PK_SIZE > SSF_TLSC_CH_SIZE) ? \
                                 SSF_TLSC_MLDSA_PK_SIZE : SSF_TLSC_CH_SIZE)
-/* The ClientHello goes out as one plaintext record, so a record must hold the largest one */
+/* The ClientHello goes out as one plaintext record, so a record must hold the largest one: */
+/* first a ClientHello2 with the promised cookie room, so a cookie too large is named         */
+#if (SSF_TLSC_CONFIG_MAX_HRR_COOKIE != 0u) && \
+    ((768u + SSF_TLSC_MLDSA_CH_EXTRA + SSF_TLSC_PQ_CH2_EXTRA + SSF_TLSC_COOKIE_CH2_EXTRA) > \
+     SSF_TLSC_CONFIG_MAX_SEND_RECORD)
+#error SSF_TLSC_CONFIG_MAX_HRR_COOKIE + 774 (more with hybrids, ML-DSA) must fit MAX_SEND_RECORD.
+#endif
 #if SSF_TLSC_CONFIG_MAX_SEND_RECORD < SSF_TLSC_CH_SIZE
 #error SSF_TLSC_CONFIG_MAX_SEND_RECORD must hold SSF_TLSC_CH_SIZE (768, more with hybrids, ML-DSA).
 #endif

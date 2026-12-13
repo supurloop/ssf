@@ -332,8 +332,11 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   records, set it to the largest Certificate message expected.
 - `SSF_TLSC_CONFIG_MAX_SEND_RECORD` (default 8192) sizes the session's send buffer; a sender may
   always use smaller records.
-- `SSF_TLSC_CONFIG_MAX_HRR_COOKIE` (default 0, 0..16384): HelloRetryRequest cookie bytes
-  ClientHello2 always has room for; each adds one byte (plus 6 once) to `SSF_TLSC_CH_SIZE`. At 0
+- `SSF_TLSC_CONFIG_MAX_HRR_COOKIE` (default 0): HelloRetryRequest cookie bytes ClientHello2
+  always has room for; each adds one byte (plus 6 once) to `SSF_TLSC_CH_SIZE`, so it may be at
+  most `SSF_TLSC_CONFIG_MAX_SEND_RECORD` - 774 with no hybrid or ML-DSA (7,418 with the default
+  8192-byte records), less with them (5,739 with the default groups and ML-DSA schemes); a
+  larger value stops the build with an error naming it. At 0
   a cookie fits only in room left over, and a cookie that does not fit ends the handshake with
   internal_error and the trace "HRR: ClientHello2 does not fit (cookie N bytes)". Servers seldom
   send one (RFC 8446 4.2.2: stateless or DoS-defending servers); set it for those that do.

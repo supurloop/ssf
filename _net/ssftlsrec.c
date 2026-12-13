@@ -315,6 +315,33 @@ SSFTLSIOResult_t SSFTLSRecSendEncOnce(SSFTLSRec_t *r, uint8_t ct,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Skips a client's 0-RTT record of fragLen bytes, reported as a dropped record; ERROR with     */
+/* alert if it would pass the bound (RFC 8446 4.2.10).                                           */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSRecSkipEarly(SSFTLSRec_t *r, uint16_t fragLen, uint8_t alert,
+                                            uint8_t *contentTypeOut, size_t *ptLenOut)
+{
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(contentTypeOut != NULL);
+    SSF_REQUIRE(ptLenOut != NULL);
+
+    /* Would it pass the bound? */
+    if ((uint32_t)fragLen > r->earlySkip)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_REC_ERROR(&r->trace, "Early data past the skip bound");
+        r->earlySkip = 0;
+        SSFTLSRecSetAlert(r, alert);
+        return SSF_TLS_IO_ERROR;
+    }
+    /* No, the caller drops it as it does a change_cipher_spec */
+    r->earlySkip -= (uint32_t)fragLen;
+    SSF_TLS_TRACE_REC_DEBUG(&r->trace, "Early data record skipped (%u bytes)", fragLen);
+    *contentTypeOut = SSF_TLS_CT_CHANGE_CIPHER;
+    *ptLenOut = 0;
+    return SSF_TLS_IO_SUCCESS;
+}
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: receives one record to ptOut, decrypting a protected one in place; resumable        */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_t ptSize,
@@ -364,9 +391,11 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
                 SSFTLSRecSetAlert(r, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR;
             }
             /* Is the content type wrong for this point of the connection (RFC 8446 5, 5.2)? */
+            /* Before keys, application_data is a client's 0-RTT record while one may come  */
             if ((io->hdr[0] == SSF_TLS_CT_CHANGE_CIPHER) ?
                 (r->connected || (io->fragLen != 1u)) :
-                (r->recvEncrypted != (io->hdr[0] == SSF_TLS_CT_APPLICATION)))
+                (r->recvEncrypted ? (io->hdr[0] != SSF_TLS_CT_APPLICATION) :
+                 ((io->hdr[0] == SSF_TLS_CT_APPLICATION) && (r->earlySkip == 0u))))
             {
                 SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: record type %u unexpected here",
                                         io->hdr[0]);
@@ -466,6 +495,14 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
             return SSF_TLS_IO_SUCCESS;
         }
 
+        /* Is it a client's 0-RTT record before its ClientHello2 (RFC 8446 4.2.10)? */
+        if ((!r->recvEncrypted) && (hdrCt == SSF_TLS_CT_APPLICATION) && (r->earlySkip > 0u))
+        {
+            /* Yes, skipped by its outer type, within the bound */
+            return _SSFTLSRecSkipEarly(r, fragLen, SSF_TLS_ALERT_UNEXPECTED_MSG, contentTypeOut,
+                                       ptLenOut);
+        }
+
         /* Is the record protected? */
         if (r->recvEncrypted)
         {
@@ -473,6 +510,15 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
             bool ok;
             ok = SSFTLSRecordDecrypt(&r->recvState, io->hdr, ptOut, (size_t)fragLen, ptOut, ptSize,
                                      ptLenOut, contentTypeOut);
+            /* Did it fail while a client's 0-RTT records may still come (4.2.10)? */
+            if ((!ok) && (r->earlySkip > 0u))
+            {
+                /* Yes, it is one of them: skipped within the bound, the key unchanged */
+                return _SSFTLSRecSkipEarly(r, fragLen, SSF_TLS_ALERT_BAD_RECORD_MAC,
+                                           contentTypeOut, ptLenOut);
+            }
+            /* No, the first record that deprotects ends the skipping */
+            r->earlySkip = 0;
             /* Did decryption fail? */
             if (!ok)
             {

@@ -257,6 +257,8 @@ typedef struct
     uint16_t cookieLen;
     const uint8_t *ecPriv;           /* The P-256 or P-384 ephemeral private key */
     bool isCvBad;                    /* The client CertificateVerify checked on altered content */
+    uint32_t earlySkip;              /* Not 0: ClientHello1 taken as sending early_data, */
+                                     /* with this skip bound                             */
     uint16_t cvScheme;               /* The client CertificateVerify's scheme replaced */
 } SSFTLSDUTInject_t;
 extern SSFTLSDUTInject_t _ssftlsdUTInject;

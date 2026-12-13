@@ -633,6 +633,34 @@ Step 8  After the handshake
         Application data both ways, KeyUpdate (received and requested), close_notify and
         shutdown(), record_size_limit honored, 0-RTT skip bound (D09), AEAD limit re-key.
 
+        RESULT 8 (2026-12-13):
+          0-RTT skip (D09, RFC 8446 4.2.10), in ssftlsrec so it sits with the record reader:
+            SSFTLSRec_t.earlySkip, the bytes still skippable, set by ssftlsd after each
+            ClientHello (64 KiB if it sent early_data, else 0). While it is not 0, a record
+            that fails to deprotect, or before keys an application_data record, is dropped as
+            a change_cipher_spec is (its fragment counted); the first record that deprotects
+            ends the skipping. Past the bound: bad_record_mac (unexpected_message before
+            keys). A 0-RTT record larger than this build's receive record still ends the
+            connection (it is read whole before it can be judged).
+          The rest was already in ssftlsrec, shared with ssftlsc and tested from its side;
+            Step 8 tests it from the server's, over the loopback with a real client: KeyUpdate
+            at the record limit on each side, a client KeyUpdate asking for one back (the
+            server answers before its next data), record_size_limit splitting the server's
+            records, close_notify from either side.
+          Close: either side's close_notify ends the connection (the other answers with its
+            own; ssftlsc does too): the server's recv() returns CLOSED and the child moves to
+            ERROR with its keys wiped; no half-close. For the Step 9 doc.
+          UT hook: earlySkip (ClientHello1 taken as sending early_data, with a small bound).
+          Tests: the HRR test's session-id runs send early_data in ClientHello1 and a 0-RTT
+            record before ClientHello2 (skipped by its outer type); loopback: records within
+            the bound skipped, ending exactly at it skipped, one byte past it bad_record_mac,
+            none skipped without early_data.
+          Mutations caught: bound off by one, skipping not ended by a good record, the plain
+            type check relaxed, early_data not arming the skip, the skip always armed, trial
+            decryption not skipping, a requested KeyUpdate not owed. Equivalent: dropping the
+            plain application_data check entirely (the handshake reader refuses it with the
+            same unexpected_message).
+
 Step 9  https and release
         ssfhttpd over ssftlsd (example and unit test), live interop with openssl s_client and
         curl (D11 layer 3), docs/_net/ssftlsd.md (+ _net/README.md, README.md), sizes, full

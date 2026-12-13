@@ -2038,6 +2038,7 @@ static void _SSFTLSDUnitTestHrr(void)
     static const uint8_t hrrExt[12] = { 0x00u, 0x33u, 0x00u, 0x02u, 0x00u, 0x1du,
                                         0x00u, 0x2bu, 0x00u, 0x02u, 0x03u, 0x04u };
     static const uint8_t ccs[6] = { 0x14u, 0x03u, 0x03u, 0x00u, 0x01u, 0x01u };
+    static const uint8_t early[5u + 40u] = { 0x17u, 0x03u, 0x03u, 0x00u, 40u, 0x5au };
     static const uint8_t descs[UT_CH2_COUNT] = { 0u, SSF_TLS_ALERT_ILLEGAL_PARAMETER,
                                                  SSF_TLS_ALERT_ILLEGAL_PARAMETER,
                                                  SSF_TLS_ALERT_ILLEGAL_PARAMETER,
@@ -2068,6 +2069,8 @@ static void _SSFTLSDUnitTestHrr(void)
             _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
             _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, &groupX25519, 1u);
             _UTChShares(&ch, 0, 0, 0, 0);
+            /* With a session id it also sends early_data */
+            if (s == 0u) _UTChExt(&ch, SSF_TLSD_UT_EXT_EARLY_DATA, NULL, 0);
             _UTChEnd(&ch);
             SSF_ASSERT(_UTChFlight(&ch) == SSF_NET_IO_WANT_READ);
             SSF_ASSERT(_utConn[0].isHrr && (_utConn[0].hsStep != 0u));
@@ -2086,8 +2089,10 @@ static void _SSFTLSDUnitTestHrr(void)
             /* Then a change_cipher_spec only after a session id (D.4) */
             SSF_ASSERT(_UTSent(0, _utSock[0].tx, hrrLen, ccs, (s == 0u) ? sizeof(ccs) : 0u));
             off = _utSock[0].txLen;
-            /* A client change_cipher_spec before ClientHello2 is dropped */
+            /* A client change_cipher_spec before ClientHello2 is dropped, and so is a 0-RTT */
+            /* record after early_data, by its outer type (4.2.10)                          */
             _UTSockQueue(&_utSock[0], ccs, sizeof(ccs));
+            if (s == 0u) _UTSockQueue(&_utSock[0], early, sizeof(early));
             _UTHrrCh2(&ch, v, suite, kx);
             _UTQueueCh(&ch);
             /* Is it a conforming ClientHello2? */
@@ -2102,6 +2107,7 @@ static void _SSFTLSDUnitTestHrr(void)
                 off += _UTRecordAt(0, off, SSF_TLS_CT_HANDSHAKE, SSF_TLSD_CONFIG_MAX_SEND_RECORD);
                 SSF_ASSERT(_utConn[0].group == SSF_TLS_GROUP_X25519);
                 SSF_ASSERT(_utSock[0].tx[off] == SSF_TLS_CT_APPLICATION);
+                SSF_ASSERT(_utConn[0].rec.earlySkip == 0u);
             }
             else
             {
@@ -2611,16 +2617,15 @@ static void _UTLoopPeerIs(const UTLoopKey_t *cert)
     SSF_ASSERT((_utLs.certFn == NULL) || (memcmp(_utCertFnHash, want, sizeof(want)) == 0));
 }
 
-/* Runs a handshake whose client certificate the server refuses with desc: the client, done once */
-/* its Finished is out, gets the alert at its next recv()                                        */
-static void _UTLoopFailAuth(uint8_t desc)
+/* Runs a started handshake the server fails late with desc: the client, done once its Finished */
+/* is out, gets the alert at its next recv()                                                     */
+static void _UTLoopFailLate(uint8_t desc)
 {
     uint8_t buf[8];
     size_t n = 0;
     uint32_t k;
     SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
 
-    _UTLoopStart(&_utLoopTrust, NULL, 0);
     (void)_UTLoopRun();
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
     SSF_ASSERT(_utLs.holder[0] == NULL);
@@ -2637,6 +2642,201 @@ static void _UTLoopFailAuth(uint8_t desc)
     SSF_UNUSED_INT(desc);
 #endif
     _UTLoopEnd();
+}
+
+/* Starts a connection the server fails after the client's handshake ends, with alert desc */
+static void _UTLoopFailAuth(uint8_t desc)
+{
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    _UTLoopFailLate(desc);
+}
+
+/* Starts a connection whose ClientHello1 is taken as sending early_data (skip bound bound), */
+/* then queues 0-RTT records of the fragment lengths in lens after it                         */
+static void _UTLoopStartEarly(uint32_t bound, const uint16_t *lens, uint32_t count)
+{
+    uint8_t rec[5u + 200u];
+    uint32_t i;
+
+    _ssftlsdUTInject.earlySkip = bound;
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_utCli.transport.pollOpen(&_utCli.transport) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(_UTLoopMove(&_utCliSock, &_utSock[0]));
+    memset(rec, 0xa5, sizeof(rec));
+    rec[0] = SSF_TLS_CT_APPLICATION;
+    rec[1] = 0x03u;
+    rec[2] = 0x03u;
+    for (i = 0; i < count; i++)
+    {
+        SSF_ASSERT(lens[i] <= (sizeof(rec) - 5u));
+        rec[3] = (uint8_t)(lens[i] >> 8);
+        rec[4] = (uint8_t)lens[i];
+        _UTSockQueue(&_utSock[0], rec, 5u + lens[i]);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* 0-RTT records after early_data: skipped up to the bound, then bad_record_mac (D09, 4.2.10).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestEarlyData(void)
+{
+    static const uint8_t ping[4] = { 'p', 'i', 'n', 'g' };
+    static const uint16_t fit[2] = { 100u, 100u };
+    static const uint16_t over[2] = { 100u, 101u };
+
+    SSF_ASSERT(SSFRTCInit());
+    SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));
+    _UTSetup(UT_TLSD_LONG);
+    SSFTLSDListenerSetTrace(&_utLs, _UTLoopTrace, &_utLoopAlertSrv);
+    SSF_ASSERT(_UTLoopSetCert(&_utLoopKeys[0]));
+
+    /* Records within the bound are skipped; the client's Finished ends the skipping */
+    _UTLoopStartEarly(300u, fit, 2u);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+    SSF_ASSERT(_utConn[0].isEarlyData && (_utConn[0].rec.earlySkip == 0u));
+    _UTLoopData(true, ping, sizeof(ping));
+    _UTLoopData(false, ping, sizeof(ping));
+    _UTLoopEnd();
+
+    /* Records that end exactly at the bound are skipped; one byte past it fails as the */
+    /* undecryptable record it is                                                     */
+    _UTLoopStartEarly(200u, fit, 2u);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+    _UTLoopEnd();
+    _UTLoopStartEarly(200u, over, 2u);
+    _UTLoopFailLate(SSF_TLS_ALERT_BAD_RECORD_MAC);
+
+    /* Without early_data no record is skipped */
+    _UTLoopStartEarly(0, fit, 1u);
+    _UTLoopFailLate(SSF_TLS_ALERT_BAD_RECORD_MAC);
+    memset(&_ssftlsdUTInject, 0, sizeof(_ssftlsdUTInject));
+    _UTTeardown();
+    SSFRTCDeInit();
+}
+
+/* Sends a KeyUpdate from the client asking for one back, then moves the client to its next key */
+static void _UTLoopCliKeyUpdate1(void)
+{
+    static const uint8_t ku1[5] = { SSF_TLS_HS_KEY_UPDATE, 0u, 0u, 1u, 1u };
+    SSFTLSRec_t *r = &_utCli.rec;
+    uint8_t key[SSF_TLS_MAX_KEY_SIZE];
+    uint8_t iv[SSF_TLS_IV_SIZE];
+
+    SSF_ASSERT(SSFTLSRecSendEncOnce(r, SSF_TLS_CT_HANDSHAKE, ku1, sizeof(ku1)) ==
+               SSF_TLS_IO_SUCCESS);
+    SSFTLSRecNextTrafficSecret(r, r->clientAppTrafficSecret);
+    SSFTLSDeriveTrafficKeys(r->hash, r->clientAppTrafficSecret, r->hashLen, key, r->keyLen, iv,
+                            SSF_TLS_IV_SIZE);
+    SSFTLSRecSetKeys(r, &r->sendState, &r->sendStateInited, key, iv);
+}
+
+/* Returns the most application bytes recv() on t gets while the loopback moves, up to bufSize */
+static size_t _UTLoopRecvAll(SSFNetTransport_t *t, uint8_t *bufOut, size_t bufSize,
+                             SSFNetIOResult_t *lastOut)
+{
+    size_t total = 0;
+    size_t n = 0;
+    uint32_t k;
+    SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
+
+    for (k = 0; (k < 100u) && (total < bufSize); k++)
+    {
+        (void)_UTLoopMove(&_utCliSock, &_utSock[0]);
+        (void)_UTLoopMove(&_utSock[0], &_utCliSock);
+        r = t->recv(t, &bufOut[total], bufSize - total, &n);
+        if (r == SSF_NET_IO_SUCCESS) total += n;
+        else if (r != SSF_NET_IO_WANT_READ) break;
+    }
+    *lastOut = r;
+    return total;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* After the handshake: KeyUpdate both ways, record_size_limit, close_notify from either side.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestAfterHandshake(void)
+{
+    static const uint8_t ping[4] = { 'p', 'i', 'n', 'g' };
+    SSFNetTransport_t *srv = &_utConn[0].transport;
+    SSFNetTransport_t *cli = &_utCli.transport;
+    uint8_t big[60];
+    uint8_t got[64];
+    size_t n = 0;
+    size_t off;
+    uint32_t i;
+    SSFNetIOResult_t last;
+
+    SSF_ASSERT(SSFRTCInit());
+    SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));
+    _UTSetup(UT_TLSD_LONG);
+    SSFTLSDListenerSetTrace(&_utLs, _UTLoopTrace, &_utLoopAlertSrv);
+    SSF_ASSERT(_UTLoopSetCert(&_utLoopKeys[0]));
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+
+    /* The record limit on either side: the third record is preceded by a KeyUpdate (5.5) */
+    _utConn[0].rec.keyUpdateRecords = 2u;
+    _utCli.rec.keyUpdateRecords = 2u;
+    for (i = 0; i < 3u; i++)
+    {
+        _UTLoopData(false, ping, sizeof(ping));
+        _UTLoopData(true, ping, sizeof(ping));
+    }
+    SSF_ASSERT(_utConn[0].rec.sendRecordsOnKey == 1u);
+    SSF_ASSERT(_utCli.rec.sendRecordsOnKey == 1u);
+    _utConn[0].rec.keyUpdateRecords = SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS;
+    _utCli.rec.keyUpdateRecords = SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS;
+
+    /* A KeyUpdate asking for one back (4.6.3): answered before the server's next data */
+    _UTLoopCliKeyUpdate1();
+    _UTLoopData(true, ping, sizeof(ping));
+    SSF_ASSERT(_utConn[0].rec.keyUpdateOwed);
+    SSF_ASSERT(_utConn[0].rec.sendRecordsOnKey == 1u);
+    _UTLoopData(false, ping, sizeof(ping));
+    SSF_ASSERT(!_utConn[0].rec.keyUpdateOwed);
+    SSF_ASSERT(_utConn[0].rec.sendRecordsOnKey == 1u);
+
+    /* The client's record_size_limit (RFC 8449): no record carries more than limit - 1 bytes */
+    _utConn[0].rec.peerRecordLimit = 41u;
+    memset(big, 'b', sizeof(big));
+    off = _utSock[0].txLen;
+    SSF_ASSERT(srv->send(srv, big, sizeof(big), &n) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(n == 40u);
+    SSF_ASSERT(srv->send(srv, &big[40], sizeof(big) - 40u, &n) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(n == 20u);
+    off += _UTRecordAt(0, off, SSF_TLS_CT_APPLICATION, 41u + SSF_TLS_AEAD_TAG_SIZE);
+    off += _UTRecordAt(0, off, SSF_TLS_CT_APPLICATION, 41u + SSF_TLS_AEAD_TAG_SIZE);
+    SSF_ASSERT(off == _utSock[0].txLen);
+    SSF_ASSERT(_UTLoopRecvAll(cli, got, sizeof(big), &last) == sizeof(big));
+    SSF_ASSERT(memcmp(got, big, sizeof(big)) == 0);
+
+    /* The server's close_notify: the client sees the end; the server sends no more (6.1) */
+    SSF_ASSERT(srv->shutdown(srv) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(srv->send(srv, ping, sizeof(ping), &n) == SSF_NET_IO_ERROR);
+    SSF_ASSERT(_UTLoopRecvAll(cli, got, sizeof(got), &last) == 0u);
+    SSF_ASSERT(last == SSF_NET_IO_CLOSED);
+    /* ssftlsc answers with its own close_notify, which the server sees as the end */
+    SSF_ASSERT(cli->send(cli, ping, sizeof(ping), &n) == SSF_NET_IO_ERROR);
+    SSF_ASSERT(_UTLoopRecvAll(srv, got, sizeof(got), &last) == 0u);
+    SSF_ASSERT(last == SSF_NET_IO_CLOSED);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+    _UTLoopEnd();
+
+    /* The client closing first: the server answers with its own and ends, keys wiped */
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(cli->shutdown(cli) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(_UTLoopRecvAll(srv, got, sizeof(got), &last) == 0u);
+    SSF_ASSERT(last == SSF_NET_IO_CLOSED);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+    SSF_ASSERT(srv->send(srv, ping, sizeof(ping), &n) == SSF_NET_IO_ERROR);
+    SSF_ASSERT(_UTLoopRecvAll(cli, got, sizeof(got), &last) == 0u);
+    SSF_ASSERT(last == SSF_NET_IO_CLOSED);
+    _UTLoopEnd();
+    _UTTeardown();
+    SSFRTCDeInit();
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2836,5 +3036,7 @@ void SSFTLSDUnitTest(void)
     _SSFTLSDUnitTestLoopFail();
     _SSFTLSDUnitTestClientAuth();
     _SSFTLSDUnitTestClientAuthFail();
+    _SSFTLSDUnitTestEarlyData();
+    _SSFTLSDUnitTestAfterHandshake();
 }
 #endif /* SSF_CONFIG_TLSD_UNIT_TEST */

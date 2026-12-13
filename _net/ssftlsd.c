@@ -99,6 +99,8 @@
 #define SSF_TLSD_EE_MAX (6u + 4u + (7u + 255u) + 6u)
 /* The largest Finished */
 #define SSF_TLSD_FIN_MAX (4u + SSF_TLS_MAX_HASH_SIZE)
+/* Most 0-RTT record bytes skipped for a client that sent early_data (D09, RFC 8446 4.2.10) */
+#define SSF_TLSD_EARLY_SKIP_MAX (65536ul)
 /* CertificateRequest: an empty context and signature_algorithms of at most 9 schemes */
 #define SSF_TLSD_CR_MAX (4u + 1u + 2u + (6u + (2u * 9u)))
 /* The signed content of a CertificateVerify: 64 spaces, a 33-byte context string, its 0 */
@@ -2330,6 +2332,16 @@ static bool _SSFTLSDRecvClientHello(SSFTLSDConn_t *c, SSFTLSIOResult_t *rOut, ui
             _SSFTLSDBuildHrr(c);
         }
     }
+    /* Did the client send early_data? Its 0-RTT records are skipped, never read (D09) */
+    c->rec.earlySkip = c->isEarlyData ? SSF_TLSD_EARLY_SKIP_MAX : 0u;
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    /* Is early_data injected, with its bound (ClientHello1 only)? */
+    if ((_ssftlsdUTInject.earlySkip != 0u) && !first.isHrr)
+    {
+        c->isEarlyData = true;
+        c->rec.earlySkip = _ssftlsdUTInject.earlySkip;
+    }
+#endif
     /* hsBuf now builds the server's messages */
     c->rec.bufLen = 0;
     c->rec.bufPos = 0;

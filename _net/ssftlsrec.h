@@ -132,6 +132,10 @@ typedef struct SSFTLSRec
     size_t maxHandshakeMsg;          /* Largest handshake message, 0 = what buf holds */
     uint32_t keyUpdateRecords;       /* Records sent on one key before a KeyUpdate */
 
+    /* A server's skip of a client's 0-RTT records (RFC 8446 4.2.10): fragment bytes still */
+    /* skippable, 0 = none; set by the role, cleared once a record deprotects              */
+    uint32_t earlySkip;
+
     /* record_size_limit (RFC 8449): largest TLSInnerPlaintext the peer accepts, 0 = none */
     uint16_t peerRecordLimit;
 

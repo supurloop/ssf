@@ -1241,7 +1241,7 @@ static void _SSFTLSDPut16(uint8_t *bufOut, size_t v)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSDPut24(uint8_t *bufOut, size_t v)
 {
-    bufOut[0] = (uint8_t)((v >> 16) & 0xFFu);
+    bufOut[0] = (uint8_t)((((uint32_t)v) >> 16) & 0xFFu);  /* size_t may be 16 bits wide */
     _SSFTLSDPut16(&bufOut[1], v);
 }
 

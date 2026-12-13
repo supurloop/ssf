@@ -1493,7 +1493,7 @@ SSF_NOINLINE bool SSFTLSRecCertMatchesKey(const uint8_t *der, uint32_t derLen,
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSRecPut24(uint8_t *bufOut, size_t v)
 {
-    bufOut[0] = (uint8_t)((v >> 16) & 0xFFu);
+    bufOut[0] = (uint8_t)((((uint32_t)v) >> 16) & 0xFFu);  /* size_t may be 16 bits wide */
     bufOut[1] = (uint8_t)((v >> 8) & 0xFFu);
     bufOut[2] = (uint8_t)(v & 0xFFu);
 }

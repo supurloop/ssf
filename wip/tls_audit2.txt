@@ -368,13 +368,17 @@ U21 DONE  Client refuses a ServerHello legacy_version other than 0x0303 even wit
     clients ignore the field, and that this is deliberate (also reflowing the line U14 left
     over 100 columns).
 
-U22 OPEN  24-bit writers shift a size_t by 16: undefined where size_t is 16 bits  [U01 check]
+U22 DONE  24-bit writers shift a size_t by 16: undefined where size_t is 16 bits  [U01 check]
     ssftlsrec.c:1452 _SSFTLSRecPut24 and ssftlsd.c:1244 _SSFTLSDPut24: (v >> 16) with v a size_t;
     avr-gcc warns "right shift count >= width of type". The value always fits 16 bits there, so
     the intended byte is 0, but the shift is undefined behaviour (C99 6.5.7). Found by the
     avr-gcc -Wall -Wextra compile of ssftlsc.c, ssftlsd.c, ssftlsrec.c done for U01; the only
     other warnings were two 64-bit guards (ssftlsrec.c:1368, 1776) that are constant there.
     Fix: shift ((uint32_t)v) in both helpers.
+    DONE (no decision needed: the named fix). Both helpers shift ((uint32_t)v); the size_t
+    parameter stays (no narrowing at 64-bit call sites). Red/green: the avr-gcc -Wall -Wextra
+    compile of ssftlsrec.c and ssftlsd.c warned "right shift count >= width of type" at both,
+    and is clean of it after (type-limits warnings only); the TLS tests pass unchanged.
 
 -----------------------------------------------------------------------------------------------------
 NOT CONFIRMED / OUT OF SCOPE (recorded, no action proposed)

@@ -276,7 +276,8 @@ every record; the choice is per volume.
   stored after its tag and part of every counter block in it; each sector opened gets one in
   its header too. Each sector header carries a 16-byte AES-CMAC tag over its other bytes, so a
   header with a changed start, sequence or cursor does not count: Mount takes the newest
-  header that verifies as the head, and a sector whose header fails leaves the window.
+  header that verifies as the head, and a sector whose header fails leaves the window. A newer
+  header that is unencrypted or under another key (the volume formatted again) gives `KEY`.
 - **Keys:** the 32-byte key goes to Format and Mount, 16 random salt bytes to Format, and
   `SSF_FSR_SEED_SIZE` random seed bytes to Mount.
   HKDF-SHA256 derives the CTR, record CMAC and header CMAC keys and a key check value stored
@@ -297,8 +298,9 @@ every record; the choice is per volume.
   sectors included; removal of the newest records or of whole sectors. An attacker with flash
   access can make records read as `LOST` (by erasing or corrupting headers) or a keyed Mount
   fail with `KEY`, but cannot forge records, cursors or window starts. Records appended after a rollback draw new
-  nonces, so no keystream repeats. No secure delete and no key rotation (format with the new
-  key).
+  nonces, so no keystream repeats. No secure delete and no key rotation: format with the new
+  key, after reading out what is still needed; records under the old key are lost, and a Mount
+  with the old key gives `KEY`.
 
 <!-- doccheck: include ssffsr.h -->
 ```c
@@ -468,7 +470,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
   Mount (784 B), then a Service that opens a sector (768 B); with it, Mount and Format deriving
   keys (2.6 KB and 2.5 KB). With `ssffssim` as the port the measured peak is 1.1–2.6 KB.
-- `SSFFSRVol_t` is 152 bytes (264 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
+- `SSFFSRVol_t` is 152 bytes (296 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
   56. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
 
 <a id="api-summary"></a>

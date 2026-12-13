@@ -1,0 +1,177 @@
+SSFFSR: SECURITY AND CORRECTNESS AUDIT (TENTH)
+===============================================================================
+Audit date : 2026-12-13
+Scope      : _storage/ssffsr.c / .h, docs/_storage/ssffsr.md and the ssffsr unit test at
+             4fc9e72 (branch mqtt). The changes since the ninth audit (37bdad6):
+             cb55b23 (CTR and CMAC contexts zeroed before Begin, crypto audit USE-09),
+             67e8855 (readers check service records, USE-04), 89a5a16 (AES-CMAC tag on each
+             sector header of an encrypted volume, USE-03 / USE-06), a921feb (Mount lowers a
+             cursor inside a record to its start, USE-02), 0b7127b (NAND doc pointer),
+             fe37c05 (comments), 04e59dc (DBC), 8fb82e0 (parentheses).
+Threat     : As the first nine audits.
+Method     : Read all of ssffsr.c and ssffsr.h. fe37c05 compared with comments stripped;
+             8fb82e0 compared as -O2 object code, with and without encryption. The ADDED
+             DBC checks in 04e59dc listed and traced to their callers. HEAD exported with
+             git archive (the working tree holds another session's uncommitted
+             ssffsr_ut.c) and its unit test built at PU 1 / 64 KB (-O3) and at PU 16 / 4 KB
+             with ASan + UBSan. Probe pk (probe_key.c, scratch) linked against HEAD and
+             against 37bdad6's ssffsr.c / .h. Struct sizes measured with arm-none-eabi-gcc
+             -mcpu=cortex-m4. No file in the tree was changed.
+Status     : CLOSED 2026-12-13. R01 FIXED (Mount check, option A); I01 FIXED.
+
+Summary
+-------
+  The header tag does its job. A header rewritten with a good CRC no longer counts, and
+  every header read on an encrypted volume checks its tag. The comment, DBC and
+  parentheses passes change no behaviour. Both unit-test layouts pass with no sanitizer
+  reports.
+
+  One regression comes with the tag. A keyed Mount now takes the newest header that
+  authenticates under the key it is given, not the newest header. So a Mount with an old
+  key, after the volume was formatted again under a new key or without a key, mounts the
+  older generation instead of failing with KEY. The next Append, Service or Reset then
+  erases the newer volume's head sector.
+
+  Id   Sev     Area             Short
+  R01  medium  Mount            FIXED. A keyed Mount after a newer Format under another key,
+                                or without one, mounts the older volume; the next write
+                                erases the newer one's head
+  I01  doc     ssffsr.md        FIXED. SSFFSRVol_t encrypted is 296 bytes, not 264
+  I02  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+R01. A keyed Mount passes over a newer volume and destroys it            MEDIUM PROVED FIXED
+    Where  : ssffsr.c _SSFFSRMountScan with _SSFFSRIsHeadCandidate (89a5a16).
+    Defect : With a key, a decodable header that is unencrypted, or whose key check value
+             differs under that key, is skipped and the newest remaining one becomes the
+             head. Format does not erase older sectors (except when the counters are
+             exhausted), so the generation the old key formatted is still on flash. It
+             authenticates, and Mount takes it.
+             Before 89a5a16 the newest decodable header was the head. Encryption flag
+             differing from the key given, or a KCV that differed, gave KEY.
+    Effect : Mount returns OK with stale records instead of KEY. The sector after the stale
+             head is the newer volume's head. Its header does not authenticate under the old
+             key, and it is not blank, so _SSFFSRIsLostAfter takes it for a decayed head and
+             closes the stale one. The first Append, Service or Reset opens that sector and
+             erases it. After that:
+               - a Mount with the new key returns KEY;
+               - a keyless Mount of a volume formatted without a key returns KEY;
+               - the newer volume's head records are gone.
+             Key rotation ("format with the new key", ssffsr.md) followed by any Mount with
+             the old key, e.g. a firmware rollback or a second component that still holds the
+             old key, loses the new log. The docs promise the opposite: "a wrong key fails
+             Mount with KEY".
+    Case   : probe pk, 6 sectors, PU 16 / 4 KB, encryption on.
+             1. Format K1, then Mount K1 and append old-1 and old-2.
+             2. Format again (under K2, or without a key), then Mount it and append new-1
+                and new-2.
+             3. Mount K1, then append stale-1.
+             4. Mount the new volume again.
+               HEAD    : step 3's Mount gives OK and reads [old-1] [old-2]. Step 4 gives
+                         KEY, in both variants.
+               37bdad6 : step 3's Mount gives KEY. Step 4 gives OK and reads [new-1]
+                         [new-2], in both variants.
+    Fix    : Pass over only a header that could be a torn or tampered header of this same
+             volume. That is a header with the encrypted flag set and a KCV that matches
+             under the key and its own salt, but whose tag fails. With a good CRC, every byte
+             before the tag was programmed, so a cut that stops inside the tag leaves exactly
+             that. A newer decodable header that is unencrypted, or whose KCV differs, is
+             another generation: KEY, as before 89a5a16.
+             In the scan, keep the highest sequence of such foreign headers. After the scan,
+             give KEY if it is above the head's.
+             What stays the same:
+               - a header with a good CRC and a bad tag (torn program or forgery) is still
+                 passed over, as USE-06 wants;
+               - _SSFFSRUTForgedHeader and the "no authentic header" test hold.
+             What changes:
+               - a forged newer header that is unencrypted, or carries another KCV, gives
+                 KEY. The docs already count that among the denials an attacker with flash
+                 access can cause ("make ... a keyed Mount fail with KEY").
+             Test: probe pk's two cases in the unit test, plus one where the newest header's
+             tag is cut short (KCV good) and still falls back.
+    Options: Asked. (A) the Mount check above; (B) Format erases every old sector; (B') Format
+             writes the new head, then erases the rest; (A + B'). The user chose B first.
+             Built and tested, B broke Format's power-cut promise: "a cut leaves either the old
+             volume or the new empty one". To leave no old sector behind the new head, the old
+             sectors must be erased before the new header exists. A cut in between leaves part
+             of the old volume, or nothing (NOT_FORMATTED, and offsets restart at 0). The
+             power-cut suite's oracle failed (ssffsr_ut.c _SSFFSRUTCutOracle, Format step:
+             startOffset changed but not empty). B' keeps the promise but leaves R01 open after
+             a cut in its trailing erases. B was reverted, and the user chose A (2026-12-13).
+    Fixed  : 2026-12-13, option A.
+             - ssffsr.c _SSFFSRMountScan: with a key, the scan keeps the sector of the newest
+               decodable header.
+             - After the scan, if that header is newer than the head, it is read again and
+               checked by the new _SSFFSRIsOtherKey: unencrypted, or its KCV differs under the
+               key and its own salt. Either gives KEY.
+             - A newer header with a good KCV but a failed tag is still passed over.
+             - The Mount scan's frame is unchanged: 592 B on Cortex-M4 -Os, before and after.
+             Test: _SSFFSRUTReformatOtherKey.
+             - Old volume under the test key, filled across two sectors.
+             - Formatted again, under a new key or without one, then 3 records appended.
+             - Mount with the old key, twice: KEY both times.
+             - The new volume reads back exactly its 3 records, then END.
+             - Then a fresh keyed volume whose newest header is rewritten with its tag zeroed
+               and its KCV kept: Mount gives OK, with the head on the sector before it.
+             Results:
+             - The test on the unfixed library fails at its first old-key Mount
+               (ssffsr_ut.c:5475, the expect-KEY assert).
+             - With the fix: ssffsr-p1 (ninja) PASS, 6.8 s.
+             - PU 16 / 4 KB with ASan + UBSan PASS, 0 reports.
+             - Both encryption settings compile clean under the project's flags plus -Werror.
+             The build included the other session's uncommitted ssffsr_ut.c changes, which are
+             not part of this fix.
+             ssffsr.md:
+             - The header-tag bullet now says a newer header that is unencrypted or under
+               another key gives KEY.
+             - The no-key-rotation line now says to read out what is still needed before
+               formatting with a new key.
+
+===============================================================================
+DOC
+===============================================================================
+
+I01. Encrypted SSFFSRVol_t size
+    ssffsr.md (Resources) says "SSFFSRVol_t is 152 bytes (264 encrypted ...)". 89a5a16 added
+    hdrKey (32 bytes). Measured on Cortex-M4: 152 plain, 296 encrypted; SSFFSRReader_t 56.
+    Fixed 2026-12-13: 264 -> 296. The Peak Stack figures in the same paragraph were not re-measured. The
+    header buffers grew from 104 to 120 bytes, and Mount has a new raw[120]; re-measure them
+    with the same tool when the line is touched.
+
+===============================================================================
+INFO
+===============================================================================
+
+I02. Looked at, nothing found
+    - Header tag (89a5a16):
+        - Every header read on a mounted encrypted volume passes the volume.
+        - _SSFFSRReadHeaderOrFail checks the tag after the CRC. WalkWindow, OpenWindow,
+          FindSector, ReaderSkipSector, ReadNextHeader and IsLostAfter all read through
+          it.
+        - Format reads headers without a tag check. It only takes the highest sequence and
+          start from them, so a forged header can at most force the restart path. A new
+          salt then gives new keys, and a reused salt gives MISMATCH.
+        - The keys derived per salt in the candidate scan are zeroed on a failed Mount
+          (_SSFFSRZeroVol).
+    - Service records in readers (67e8855): a service record is checked into an 8-byte
+      buffer. Its length is fixed by the record-header decoder, and it is wiped on a bad
+      check. A bad one gives CORRUPT or AUTH_FAIL and the reader moves past it.
+    - Cursor lowering (a921feb): _SSFFSRBoundaryAtOrBefore runs only for cursors inside the
+      window. FindSector's precondition (start <= offset < end) holds, and pos never passes
+      the sector end, so no read goes past it. A cursor it cannot check is left as is.
+    - Contexts zeroed before Begin (cb55b23): every CTR and CMAC Begin, and every error path
+      ends with DeInit or End.
+    - DBC (04e59dc): no added REQUIRE depends on flash contents. ReaderSkipSector's "not the
+      head", FinishErase's "erasing" and ProgramRecord's "head open" are each made true by
+      their callers.
+    - fe37c05 is code-identical with comments stripped; 8fb82e0 is identical as -O2 object
+      code, both with and without encryption.
+    - HEAD unit test: PU 1 / 64 KB PASS (6.8 s). PU 16 / 4 KB with ASan + UBSan PASS
+      (1.7 s), with 0 reports.
+    - Minor, no action: _SSFFSRIsBoundary (Service's argument check) uses a single port
+      read where _SSFFSRBoundaryAtOrBefore retries. On a failed read both accept the
+      offset unchecked. It only weakens a check on the app's own argument, and Mount
+      lowers such a cursor anyway.

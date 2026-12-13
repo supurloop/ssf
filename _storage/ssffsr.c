@@ -913,6 +913,21 @@ static bool _SSFFSRIsHeadCandidate(SSFFSRVol_t *vol, const uint8_t *keyOpt,
     _SSFFSRHeaderTag(vol->hdrKey, raw, tag);
     return SSFCryptCTMemEq(tag, &raw[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE);
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if header h is not one key formatted: unencrypted, or its KCV differs under key. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsOtherKey(const uint8_t *key, const SSFFSRHeader_t *h)
+{
+    uint8_t kcv[SSF_FSR_KCV_SIZE];
+
+    SSF_REQUIRE((key != NULL) && (h != NULL));
+
+    /* Is the header unencrypted? */
+    if ((h->flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) == 0) return true;
+    _SSFFSRDeriveKeys(key, h->salt, NULL, NULL, NULL, kcv);
+    return SSFCryptCTMemEq(kcv, h->kcv, SSF_FSR_KCV_SIZE) == false;
+}
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
 static uint64_t _SSFFSRBoundaryAtOrBefore(const SSFFSRVol_t *vol, uint64_t offset);
@@ -933,6 +948,8 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     bool isAnyDecoded = false;
     bool isFail;
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
+    uint32_t newestSequence = 0;
+    uint16_t newest = 0;
     bool isDerived = false;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
@@ -946,7 +963,15 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
         /* Does header i decode? */
         if (_SSFFSRReadHeader(NULL, vol->ctx, i, &h, raw, &isFail))
         {
-            /* Yes, is it the newest so far that can be the head? */
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+            /* Is it the newest decodable header so far? */
+            if ((isAnyDecoded == false) || (h.sequence > newestSequence))
+            {
+                newestSequence = h.sequence;
+                newest = i;
+            }
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+            /* Is it the newest so far that can be the head? */
             isAnyDecoded = true;
             if (((isAny == false) || (h.sequence > hdr.sequence))
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -966,6 +991,15 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     if (isAnyDecoded == false)
     { return (fails == n) ? SSF_FSR_OUTCOME_DEVICE : SSF_FSR_OUTCOME_NOT_FORMATTED; }
     if (isAny == false) return SSF_FSR_OUTCOME_KEY;   /* Headers, none authentic under the key */
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    /* Is a header newer than the head another volume's (no key, or another)? Only a torn or */
+    /* altered header of this key's volume is passed over: mounting an older one would erase */
+    /* the newer volume's head at the next write                                             */
+    if ((keyOpt != NULL) && (newestSequence > hdr.sequence) &&
+        _SSFFSRReadHeader(NULL, vol->ctx, newest, &h, NULL, NULL) &&
+        _SSFFSRIsOtherKey(keyOpt, &h))
+    { return SSF_FSR_OUTCOME_KEY; }
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
     if (_SSFFSRIsHeaderOurs(&hdr, vol->head, n) == false) return SSF_FSR_OUTCOME_MISMATCH;
 
     /* Are the head's offsets ones no open writes: past the stream start, or too near 2^64? */

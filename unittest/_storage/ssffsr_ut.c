@@ -5371,6 +5371,115 @@ static void _SSFFSRUTFakeService(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Appends the NUL-terminated string rec as a record; asserts OK.                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTAppendStr(SSFFSRVol_t *vol, const char *rec)
+{
+    SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_MAX;
+
+    SSF_ASSERT(SSFFSRAppend(vol, (const uint8_t *)rec, strlen(rec), &outcome));
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_OK);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a volume formatted again under another key, or without one (ssffsr audit 10 R01): */
+/* the old volume's sectors are still on flash and authentic under the old key, yet Mount with   */
+/* it gives KEY (an older head mounted would erase the new head at its next write); the new      */
+/* volume keeps every record. A newest header of the key's own volume whose tag fails (a cut in  */
+/* its program, or an edit) is still passed over.                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTReformatOtherKey(void)
+{
+    static const uint8_t newKey[SSF_FSR_KEY_SIZE] = { 0x02u };
+    static const uint8_t newSalt[SSF_FSR_SALT_SIZE] = { 0x6bu, 0x28u };
+    static const char *const recs[] = { "new-1", "new-2", "new-3" };
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint8_t buf[16];
+    const uint8_t *nk;
+    size_t n;
+    uint32_t i;
+    uint32_t r;
+    uint16_t first;
+    uint8_t isKeyed;
+    SSFFSRHeader_t hdr;
+    const uint8_t *keyOpt;
+
+    for (isKeyed = 0; isKeyed < 2u; isKeyed++)
+    {
+        nk = (isKeyed != 0) ? newKey : NULL;
+
+        /* An old volume under the test key with records in two sectors */
+        _SSFFSRUTSimInit();
+        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKey, SSF_FSR_KEY_SIZE,
+                                _ssfFSRUTSalt, NULL));
+        _SSFFSRUTNextSeed();
+        memset(&vol, 0, sizeof(vol));
+        SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKey,
+                               SSF_FSR_KEY_SIZE, _ssfFSRUTSeed, NULL));
+        for (i = 0; vol.windowCount < 2u; i++) _SSFFSRUTAppendStr(&vol, "old-record");
+        SSFFSRUnmount(&vol);
+
+        /* Formatted again, under the new key or without one, with records */
+        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, nk,
+                                (nk != NULL) ? SSF_FSR_KEY_SIZE : 0,
+                                (nk != NULL) ? newSalt : NULL, NULL));
+        _SSFFSRUTNextSeed();
+        memset(&vol, 0, sizeof(vol));
+        SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, nk,
+                               (nk != NULL) ? SSF_FSR_KEY_SIZE : 0,
+                               (nk != NULL) ? _ssfFSRUTSeed : NULL, NULL));
+        for (r = 0; r < (sizeof(recs) / sizeof(recs[0])); r++) _SSFFSRUTAppendStr(&vol, recs[r]);
+        SSFFSRUnmount(&vol);
+
+        /* The old key finds nothing of its own: KEY, twice, so nothing it could write */
+        for (i = 0; i < 2u; i++)
+        {
+            _SSFFSRUTNextSeed();
+            memset(&vol, 0, sizeof(vol));
+            outcome = SSF_FSR_OUTCOME_MAX;
+            SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKey,
+                                   SSF_FSR_KEY_SIZE, _ssfFSRUTSeed, &outcome) == false);
+            SSF_ASSERT(outcome == SSF_FSR_OUTCOME_KEY);
+        }
+
+        /* The new volume reads back exactly its own records */
+        _SSFFSRUTNextSeed();
+        memset(&vol, 0, sizeof(vol));
+        SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, nk,
+                               (nk != NULL) ? SSF_FSR_KEY_SIZE : 0,
+                               (nk != NULL) ? _ssfFSRUTSeed : NULL, NULL));
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        for (r = 0; r < (sizeof(recs) / sizeof(recs[0])); r++)
+        {
+            SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &n, NULL));
+            SSF_ASSERT((n == strlen(recs[r])) && (memcmp(buf, recs[r], n) == 0));
+        }
+        outcome = SSF_FSR_OUTCOME_MAX;
+        SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &n, &outcome) == false);
+        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_END);
+        SSFFSRUnmount(&vol);
+    }
+
+    /* The newest header with its key check value good but its tag not (zeroed, as a program  */
+    /* cut after the CRC leaves it): passed over, the sector before it is the head            */
+    keyOpt = _ssfFSRUTKeyOpt;
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+    _SSFFSRUTFreshVolume(&vol);
+    first = vol.head;
+    while (vol.head == first) _SSFFSRUTAppendStr(&vol, "fill-the-first-sector");
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(_SSFFSRUTGetHeader((uint16_t)((first + 1u) % SSF_FSR_UT_SECTORS), &hdr));
+    _SSFFSRUTRewriteHeader((uint16_t)((first + 1u) % SSF_FSR_UT_SECTORS), &hdr);
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, &outcome) && (outcome == SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(vol.head == first);
+    SSFFSRUnmount(&vol);
+    _ssfFSRUTKeyOpt = keyOpt;
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that a sector header rewritten with a good CRC is not trusted on an encrypted      */
 /* volume (crypto audit USE-03, USE-06): records slid down over the first one with sectorStart   */
 /* raised to match, or only a cursor or the stream start changed. No read returns anything but  */
@@ -6460,6 +6569,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTEncryptTamper();
     _SSFFSRUTFakeService();
     _SSFFSRUTForgedHeader();
+    _SSFFSRUTReformatOtherKey();
     _SSFFSRUTEncryptNonce();
     _SSFFSRUTRollbackNonce();
     _SSFFSRUTRollbackHead();

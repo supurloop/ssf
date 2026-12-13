@@ -336,10 +336,17 @@ U18 DONE  _SSFTLSDReap can expire a child while its own certFn runs  [D5, E]
     reaping live holders, never reaping, IsQuietNow always true, the setters' reap removed (all
     caught).
 
-U19 OPEN  Client's compatibility change_cipher_spec follows ClientHello1 even without early data
+U19 DONE  Client's compatibility change_cipher_spec follows ClientHello1 even without early data
           [B4]
     ssftlsc.c:1560-1567. RFC 8446 D.4 places it before the second flight; right after CH1 is
     for when early data is offered. Peers must drop it either way; middlebox compatibility only.
+    DONE (decision: keep; no code change). The client's record order already meets D.4: CH1,
+    CCS, Finished, with nothing between the CCS and the encrypted flight, or CH1, CCS, CH2 after
+    an HRR ("before its second ClientHello"). Only the timing differs: the CCS leaves with CH1,
+    not after the server's hello as in OpenSSL/BoringSSL. Every TLS 1.3 peer must drop it (RFC
+    8446 5), 0-RTT clients send the same CH1+CCS pattern, and the interop set passes; the cost
+    is a slight traffic fingerprint. Moving it right before Finished would need the Finished
+    build reworked (a stack buffer lost if the CCS write stalls).
 
 U20 OPEN  Client's plaintext alert after ServerHello is called unexpected_message by the server
           [C3]

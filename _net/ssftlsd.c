@@ -35,12 +35,202 @@
 #include "ssftlsd.h"
 #include "ssfcrypt.h"
 #include "ssfnet.h"
+#include "ssfrsa.h"
+#include "ssfstr.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Module defines                                                                                */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_TLSD_LISTENER_MAGIC (0x544c534cul)   /* 'TLSL' */
 #define SSF_TLSD_CONN_MAGIC (0x544c5344ul)       /* 'TLSD' */
+
+/* Extensions ssftls.h does not name */
+#define SSF_TLSD_EXT_RECORD_SIZE_LIMIT (28u)     /* RFC 8449 4 */
+#define SSF_TLSD_EXT_EARLY_DATA (42u)            /* RFC 8446 4.2.10 */
+#define SSF_TLSD_EXT_SIG_ALGS_CERT (50u)         /* RFC 8446 4.2.3 */
+#define SSF_TLSD_ALERT_UNRECOGNIZED_NAME ((uint8_t)112u) /* RFC 6066 3 */
+
+/* record_size_limit: a TLSInnerPlaintext limit of 64..2^14+1 (larger values mean 2^14+1) */
+#define SSF_TLSD_RSL_MIN (64u)
+#define SSF_TLSD_RSL_MAX (16384u + 1u)
+
+/* Extensions checked for duplicates, one bit each */
+#define SSF_TLSD_SEEN_VERSIONS (0x0001ul)
+#define SSF_TLSD_SEEN_GROUPS (0x0002ul)
+#define SSF_TLSD_SEEN_KEY_SHARE (0x0004ul)
+#define SSF_TLSD_SEEN_SIG_ALGS (0x0008ul)
+#define SSF_TLSD_SEEN_SIG_ALGS_CERT (0x0010ul)
+#define SSF_TLSD_SEEN_SERVER_NAME (0x0020ul)
+#define SSF_TLSD_SEEN_ALPN (0x0040ul)
+#define SSF_TLSD_SEEN_RSL (0x0080ul)
+#define SSF_TLSD_SEEN_EARLY_DATA (0x0100ul)
+#define SSF_TLSD_SEEN_PSK (0x0200ul)
+#define SSF_TLSD_SEEN_PSK_MODES (0x0400ul)
+
+/* The groups, suites and signatures this build can compute */
+#define _SSF_TLSD_P256 (SSF_EC_CONFIG_ENABLE_P256 == 1)
+#define _SSF_TLSD_P384 (SSF_EC_CONFIG_ENABLE_P384 == 1)
+#define _SSF_TLSD_XM (SSF_MLKEM_CONFIG_ENABLE_768 == 1)
+#define _SSF_TLSD_H256 (_SSF_TLSD_XM && _SSF_TLSD_P256)
+#define _SSF_TLSD_H384 ((SSF_MLKEM_CONFIG_ENABLE_1024 == 1) && _SSF_TLSD_P384)
+#define _SSF_TLSD_ECDSA_SIGN (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1)
+#define _SSF_TLSD_PSS ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1))
+#define _SSF_TLSD_MLDSA_SIGN (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Module variables                                                                              */
+/* --------------------------------------------------------------------------------------------- */
+/* Cipher suites in the server's preference order */
+static const uint16_t _SSFTLSDSuites[] = {
+    SSF_TLS_CS_CHACHA20_POLY1305_SHA256,
+    SSF_TLS_CS_AES_128_GCM_SHA256,
+    SSF_TLS_CS_AES_256_GCM_SHA384,
+    SSF_TLS_CS_AES_128_CCM_SHA256
+};
+
+/* Key exchange groups in the server's preference order: hybrids first (RFC 10024) */
+static const uint16_t _SSFTLSDGroups[] = {
+#if _SSF_TLSD_XM
+    SSF_TLS_GROUP_X25519MLKEM768,
+#endif
+#if _SSF_TLSD_H256
+    SSF_TLS_GROUP_SECP256R1MLKEM768,
+#endif
+#if _SSF_TLSD_H384
+    SSF_TLS_GROUP_SECP384R1MLKEM1024,
+#endif
+    SSF_TLS_GROUP_X25519,
+#if _SSF_TLSD_P256
+    SSF_TLS_GROUP_SECP256R1,
+#endif
+#if _SSF_TLSD_P384
+    SSF_TLS_GROUP_SECP384R1,
+#endif
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the big-endian 16-bit value at buf.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFTLSDGet16(const uint8_t *buf)
+{
+    return (uint16_t)((((uint16_t)buf[0]) << 8) | buf[1]);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the list of 16-bit values list[0..listLen) holds v.                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDListHas(const uint8_t *list, size_t listLen, uint16_t v)
+{
+    size_t i;
+
+    SSF_REQUIRE((list != NULL) || (listLen == 0u));
+
+    for (i = 0; (i + 1u) < listLen; i += 2u)
+    {
+        if (_SSFTLSDGet16(&list[i]) == v) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the exact key_exchange length of a client share for group, 0 if not built.            */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFTLSDShareLen(uint16_t group)
+{
+    switch (group)
+    {
+    case SSF_TLS_GROUP_X25519: return 32u;
+#if _SSF_TLSD_P256
+    case SSF_TLS_GROUP_SECP256R1: return 65u;
+#endif
+#if _SSF_TLSD_P384
+    case SSF_TLS_GROUP_SECP384R1: return 97u;
+#endif
+#if _SSF_TLSD_XM
+    case SSF_TLS_GROUP_X25519MLKEM768: return (uint16_t)(SSF_MLKEM_768_EK_SIZE + 32u);
+#endif
+#if _SSF_TLSD_H256
+    case SSF_TLS_GROUP_SECP256R1MLKEM768: return (uint16_t)(65u + SSF_MLKEM_768_EK_SIZE);
+#endif
+#if _SSF_TLSD_H384
+    case SSF_TLS_GROUP_SECP384R1MLKEM1024: return (uint16_t)(97u + SSF_MLKEM_1024_EK_SIZE);
+#endif
+    default: return 0;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if group is a post-quantum hybrid (RFC 10024).                                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDIsHybrid(uint16_t group)
+{
+    return ((group == SSF_TLS_GROUP_X25519MLKEM768) ||
+            (group == SSF_TLS_GROUP_SECP256R1MLKEM768) ||
+            (group == SSF_TLS_GROUP_SECP384R1MLKEM1024));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if this build can sign a CertificateVerify with a key of type.                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDCanSignWithKey(SSFPKeyType_t type)
+{
+    switch (type)
+    {
+    case SSF_PKEY_TYPE_P256: return (_SSF_TLSD_P256 && _SSF_TLSD_ECDSA_SIGN);
+    case SSF_PKEY_TYPE_P384: return (_SSF_TLSD_P384 && _SSF_TLSD_ECDSA_SIGN);
+    case SSF_PKEY_TYPE_RSA: return _SSF_TLSD_PSS;
+    case SSF_PKEY_TYPE_ED25519: return true;
+    case SSF_PKEY_TYPE_MLDSA44: return ((SSF_MLDSA_CONFIG_ENABLE_44 == 1) && _SSF_TLSD_MLDSA_SIGN);
+    case SSF_PKEY_TYPE_MLDSA65: return ((SSF_MLDSA_CONFIG_ENABLE_65 == 1) && _SSF_TLSD_MLDSA_SIGN);
+    case SSF_PKEY_TYPE_MLDSA87: return ((SSF_MLDSA_CONFIG_ENABLE_87 == 1) && _SSF_TLSD_MLDSA_SIGN);
+    default: return false;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the CertificateVerify scheme for a key of type that the client lists, 0 if none.      */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFTLSDChooseScheme(SSFPKeyType_t type, const uint8_t *algs, size_t algsLen)
+{
+    SSF_REQUIRE(algs != NULL);
+
+    /* Is the key one this build cannot sign with? */
+    if (!_SSFTLSDCanSignWithKey(type))
+    {
+        /* Yes */
+        return 0;
+    }
+    /* No, RSA prefers SHA-256; every other key has one scheme (RFC 8446 4.2.3) */
+    switch (type)
+    {
+    case SSF_PKEY_TYPE_RSA:
+        if (_SSFTLSDListHas(algs, algsLen, SSF_TLS_SIG_RSA_PSS_RSAE_SHA256))
+        {
+            return SSF_TLS_SIG_RSA_PSS_RSAE_SHA256;
+        }
+        if (_SSFTLSDListHas(algs, algsLen, SSF_TLS_SIG_RSA_PSS_RSAE_SHA384))
+        {
+            return SSF_TLS_SIG_RSA_PSS_RSAE_SHA384;
+        }
+        return 0;
+    case SSF_PKEY_TYPE_P256:
+        return _SSFTLSDListHas(algs, algsLen, SSF_TLS_SIG_ECDSA_SECP256R1_SHA256) ?
+               SSF_TLS_SIG_ECDSA_SECP256R1_SHA256 : 0u;
+    case SSF_PKEY_TYPE_P384:
+        return _SSFTLSDListHas(algs, algsLen, SSF_TLS_SIG_ECDSA_SECP384R1_SHA384) ?
+               SSF_TLS_SIG_ECDSA_SECP384R1_SHA384 : 0u;
+    case SSF_PKEY_TYPE_ED25519:
+        return _SSFTLSDListHas(algs, algsLen, SSF_TLS_SIG_ED25519) ? SSF_TLS_SIG_ED25519 : 0u;
+    case SSF_PKEY_TYPE_MLDSA44:
+        return _SSFTLSDListHas(algs, algsLen, SSF_TLS_SIG_MLDSA44) ? SSF_TLS_SIG_MLDSA44 : 0u;
+    case SSF_PKEY_TYPE_MLDSA65:
+        return _SSFTLSDListHas(algs, algsLen, SSF_TLS_SIG_MLDSA65) ? SSF_TLS_SIG_MLDSA65 : 0u;
+    case SSF_PKEY_TYPE_MLDSA87:
+        return _SSFTLSDListHas(algs, algsLen, SSF_TLS_SIG_MLDSA87) ? SSF_TLS_SIG_MLDSA87 : 0u;
+    default:
+        return 0;
+    }
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the listener whose table is l.                                                        */
@@ -198,6 +388,604 @@ static void _SSFTLSDExpire(SSFTLSDConn_t *c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Traces why a ClientHello is refused, sets its alert and returns false.                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDRefuse(SSFTLSDConn_t *c, const char *whyStr, uint8_t alert,
+                           uint8_t *alertOut)
+{
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(whyStr != NULL);
+    SSF_REQUIRE(alertOut != NULL);
+
+    SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "ClientHello refused: %s", whyStr);
+    *alertOut = alert;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if list[0..listLen) is a well-formed vector of 16-bit values, 1 or more.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDIsList16(const uint8_t *ext, size_t extLen, const uint8_t **listOut,
+                             size_t *listLenOut)
+{
+    size_t n;
+
+    SSF_REQUIRE(ext != NULL);
+    SSF_REQUIRE(listOut != NULL);
+    SSF_REQUIRE(listLenOut != NULL);
+
+    if (extLen < 4u) return false;
+    n = _SSFTLSDGet16(ext);
+    if ((n != (extLen - 2u)) || ((n & 1u) != 0u)) return false;
+    *listOut = &ext[2];
+    *listLenOut = n;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the key_share client_shares vector is well formed (RFC 8446 4.2.8).          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDIsShares(const uint8_t *ext, size_t extLen, const uint8_t **sharesOut,
+                             size_t *sharesLenOut)
+{
+    size_t n;
+    size_t pos;
+
+    SSF_REQUIRE(ext != NULL);
+    SSF_REQUIRE(sharesOut != NULL);
+    SSF_REQUIRE(sharesLenOut != NULL);
+
+    if (extLen < 2u) return false;
+    n = _SSFTLSDGet16(ext);
+    if (n != (extLen - 2u)) return false;
+    for (pos = 2u; pos < extLen; )
+    {
+        size_t kLen;
+
+        /* Is the entry's header or its key_exchange<1..2^16-1> cut short? */
+        if ((pos + 4u) > extLen) return false;
+        kLen = _SSFTLSDGet16(&ext[pos + 2u]);
+        if ((kLen == 0u) || ((pos + 4u + kLen) > extLen)) return false;
+        pos += (4u + kLen);
+    }
+    *sharesOut = &ext[2];
+    *sharesLenOut = n;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the key share for group in shares[0..sharesLen), with its length, else NULL.         */
+/* --------------------------------------------------------------------------------------------- */
+static const uint8_t *_SSFTLSDFindShare(const uint8_t *shares, size_t sharesLen, uint16_t group,
+                                        size_t *kLenOut)
+{
+    size_t pos;
+
+    SSF_REQUIRE((shares != NULL) || (sharesLen == 0u));
+    SSF_REQUIRE(kLenOut != NULL);
+
+    for (pos = 0; pos < sharesLen; )
+    {
+        size_t kLen = _SSFTLSDGet16(&shares[pos + 2u]);
+
+        if (_SSFTLSDGet16(&shares[pos]) == group)
+        {
+            *kLenOut = kLen;
+            return &shares[pos + 4u];
+        }
+        pos += (4u + kLen);
+    }
+    *kLenOut = 0;
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if each share's group is listed in groups and appears once (RFC 8446 4.2.8).    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDSharesListed(const uint8_t *shares, size_t sharesLen, const uint8_t *groups,
+                                 size_t groupsLen)
+{
+    size_t pos;
+
+    SSF_REQUIRE((shares != NULL) || (sharesLen == 0u));
+    SSF_REQUIRE(groups != NULL);
+
+    for (pos = 0; pos < sharesLen; )
+    {
+        uint16_t group = _SSFTLSDGet16(&shares[pos]);
+        size_t kLen;
+
+        if (!_SSFTLSDListHas(groups, groupsLen, group)) return false;
+        /* Is the first share for this group an earlier one? */
+        if (_SSFTLSDFindShare(shares, sharesLen, group, &kLen) != &shares[pos + 4u]) return false;
+        pos += (4u + _SSFTLSDGet16(&shares[pos + 2u]));
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if server_name's ServerNameList is well formed; the host_name, if any, out.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDIsServerName(const uint8_t *ext, size_t extLen, const uint8_t **nameOut,
+                                 size_t *nameLenOut, bool *isDupOut)
+{
+    size_t pos;
+
+    SSF_REQUIRE(ext != NULL);
+    SSF_REQUIRE(nameOut != NULL);
+    SSF_REQUIRE(nameLenOut != NULL);
+    SSF_REQUIRE(isDupOut != NULL);
+
+    *nameOut = NULL;
+    *nameLenOut = 0;
+    *isDupOut = false;
+    if ((extLen < 2u) || (_SSFTLSDGet16(ext) != (extLen - 2u)) || (extLen == 2u)) return false;
+    for (pos = 2u; pos < extLen; )
+    {
+        size_t nLen;
+
+        if ((pos + 3u) > extLen) return false;
+        nLen = _SSFTLSDGet16(&ext[pos + 1u]);
+        if ((nLen == 0u) || ((pos + 3u + nLen) > extLen)) return false;
+        /* Is it a host_name, of which there may be one (RFC 6066 3)? */
+        if (ext[pos] == 0u)
+        {
+            /* Yes */
+            if (*nameOut != NULL) *isDupOut = true;
+            *nameOut = &ext[pos + 3u];
+            *nameLenOut = nLen;
+        }
+        pos += (3u + nLen);
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if name[0..nameLen) is a DNS host name without a trailing dot, not an IP literal */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDIsHostName(const uint8_t *name, size_t nameLen)
+{
+    size_t i;
+    bool isLiteral = true;
+
+    SSF_REQUIRE(name != NULL);
+
+    if ((nameLen == 0u) || (nameLen > 255u) || (name[nameLen - 1u] == '.')) return false;
+    for (i = 0; i < nameLen; i++)
+    {
+        uint8_t ch = name[i];
+
+        /* Is it a letter, digit, hyphen, underscore or dot? */
+        if (((ch >= 'a') && (ch <= 'z')) || ((ch >= 'A') && (ch <= 'Z')) || (ch == '-') ||
+            (ch == '_'))
+        {
+            /* Yes, a letter or the like: not an IPv4 literal */
+            isLiteral = false;
+        }
+        else if (((ch >= '0') && (ch <= '9')) || (ch == '.'))
+        {
+            /* Yes, as an IPv4 literal has */
+        }
+        else
+        {
+            /* No */
+            return false;
+        }
+    }
+    return (isLiteral == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the ALPN ProtocolNameList is well formed (RFC 7301 3.1).                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDIsAlpnList(const uint8_t *ext, size_t extLen, const uint8_t **listOut,
+                               size_t *listLenOut)
+{
+    size_t pos;
+
+    SSF_REQUIRE(ext != NULL);
+    SSF_REQUIRE(listOut != NULL);
+    SSF_REQUIRE(listLenOut != NULL);
+
+    if ((extLen < 4u) || (_SSFTLSDGet16(ext) != (extLen - 2u))) return false;
+    for (pos = 2u; pos < extLen; pos += (1u + ext[pos]))
+    {
+        if ((ext[pos] == 0u) || ((pos + 1u + ext[pos]) > extLen)) return false;
+    }
+    *listOut = &ext[2];
+    *listLenOut = extLen - 2u;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the index of the server's first ALPN protocol the client lists, or ALPN_NONE.         */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFTLSDChooseAlpn(const SSFTLSDListener_t *ls, const uint8_t *list,
+                                  size_t listLen)
+{
+    uint8_t i;
+
+    SSF_REQUIRE(ls != NULL);
+    SSF_REQUIRE(list != NULL);
+
+    for (i = 0; i < ls->alpnCount; i++)
+    {
+        size_t n = strlen(ls->alpnProtos[i]);
+        size_t pos;
+
+        for (pos = 0; pos < listLen; pos += (1u + list[pos]))
+        {
+            if ((list[pos] == n) && (memcmp(&list[pos + 1u], ls->alpnProtos[i], n) == 0))
+            {
+                return i;
+            }
+        }
+    }
+    return SSF_TLSD_ALPN_NONE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the extension's duplicate-check bit, 0 for one not checked.                           */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFTLSDExtBit(uint16_t type)
+{
+    switch (type)
+    {
+    case SSF_TLS_EXT_SUPPORTED_VERSIONS: return SSF_TLSD_SEEN_VERSIONS;
+    case SSF_TLS_EXT_SUPPORTED_GROUPS: return SSF_TLSD_SEEN_GROUPS;
+    case SSF_TLS_EXT_KEY_SHARE: return SSF_TLSD_SEEN_KEY_SHARE;
+    case SSF_TLS_EXT_SIGNATURE_ALGS: return SSF_TLSD_SEEN_SIG_ALGS;
+    case SSF_TLSD_EXT_SIG_ALGS_CERT: return SSF_TLSD_SEEN_SIG_ALGS_CERT;
+    case SSF_TLS_EXT_SERVER_NAME: return SSF_TLSD_SEEN_SERVER_NAME;
+    case SSF_TLS_EXT_ALPN: return SSF_TLSD_SEEN_ALPN;
+    case SSF_TLSD_EXT_RECORD_SIZE_LIMIT: return SSF_TLSD_SEEN_RSL;
+    case SSF_TLSD_EXT_EARLY_DATA: return SSF_TLSD_SEEN_EARLY_DATA;
+    case SSF_TLS_EXT_PRE_SHARED_KEY: return SSF_TLSD_SEEN_PSK;
+    case SSF_TLS_EXT_PSK_KEY_EXCHANGE: return SSF_TLSD_SEEN_PSK_MODES;
+    default: return 0;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Chooses the key exchange group: false if the client lists none the server computes.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDChooseGroup(SSFTLSDConn_t *c, const uint8_t *groups, size_t groupsLen,
+                                const uint8_t *shares, size_t sharesLen)
+{
+    size_t i;
+    size_t kLen;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(groups != NULL);
+    SSF_REQUIRE(shares != NULL);
+
+    c->group = 0;
+    /* Does a listed hybrid win over any classical share? */
+    if (SSF_TLSD_CONFIG_HRR_FOR_PQ == 1u)
+    {
+        /* Yes, the server's first hybrid the client lists */
+        for (i = 0; (i < (sizeof(_SSFTLSDGroups) / sizeof(_SSFTLSDGroups[0]))) &&
+                    (c->group == 0u); i++)
+        {
+            /* Is it a hybrid the client lists? */
+            if (_SSFTLSDIsHybrid(_SSFTLSDGroups[i]) &&
+                _SSFTLSDListHas(groups, groupsLen, _SSFTLSDGroups[i]))
+            {
+                /* Yes, chosen */
+                c->group = _SSFTLSDGroups[i];
+            }
+        }
+    }
+    /* No hybrid chosen: the server's first group the client sent a share for */
+    for (i = 0; (i < (sizeof(_SSFTLSDGroups) / sizeof(_SSFTLSDGroups[0]))) && (c->group == 0u);
+         i++)
+    {
+        if (_SSFTLSDFindShare(shares, sharesLen, _SSFTLSDGroups[i], &kLen) != NULL)
+        {
+            c->group = _SSFTLSDGroups[i];
+        }
+    }
+    /* None: the server's first group the client lists, reached by a HelloRetryRequest */
+    for (i = 0; (i < (sizeof(_SSFTLSDGroups) / sizeof(_SSFTLSDGroups[0]))) && (c->group == 0u);
+         i++)
+    {
+        if (_SSFTLSDListHas(groups, groupsLen, _SSFTLSDGroups[i])) c->group = _SSFTLSDGroups[i];
+    }
+    return (c->group != 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Parses a ClientHello body and makes the server's choices; false with the alert to send.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size_t bodyLen,
+                                     uint8_t *alertOut)
+{
+    SSFTLSDListener_t *ls;
+    size_t pos;
+    size_t extEnd;
+    size_t n;
+    size_t i;
+    const uint8_t *suites;
+    size_t suitesLen;
+    const uint8_t *groups = NULL;
+    size_t groupsLen = 0;
+    const uint8_t *shares = NULL;
+    size_t sharesLen = 0;
+    const uint8_t *sigAlgs = NULL;
+    size_t sigAlgsLen = 0;
+    const uint8_t *alpn = NULL;
+    size_t alpnLen = 0;
+    const uint8_t *name = NULL;
+    size_t nameLen = 0;
+    const uint8_t *share;
+    bool hasVersion13 = false;
+    uint32_t seen = 0;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->listener != NULL);
+    SSF_REQUIRE(body != NULL);
+    SSF_REQUIRE(alertOut != NULL);
+    ls = c->listener;
+    c->alpnIndex = SSF_TLSD_ALPN_NONE;
+
+    /* legacy_version (ignored: supported_versions decides, 4.2.1), random, legacy_session_id */
+    if (bodyLen < (2u + 32u + 1u))
+    {
+        return _SSFTLSDRefuse(c, "too short", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
+    }
+    pos = 2u + 32u;
+    n = body[pos++];
+    if ((n > 32u) || ((pos + n + 2u) > bodyLen))
+    {
+        return _SSFTLSDRefuse(c, "legacy_session_id", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
+    }
+    memcpy(c->sessionId, &body[pos], n);
+    c->sessionIdLen = (uint8_t)n;
+    pos += n;
+
+    /* cipher_suites<2..2^16-2>, legacy_compression_methods<1..2^8-1> */
+    suitesLen = _SSFTLSDGet16(&body[pos]);
+    pos += 2u;
+    if ((suitesLen == 0u) || ((suitesLen & 1u) != 0u) || ((pos + suitesLen + 1u) > bodyLen))
+    {
+        return _SSFTLSDRefuse(c, "cipher_suites", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
+    }
+    suites = &body[pos];
+    pos += suitesLen;
+    n = body[pos++];
+    if ((n == 0u) || ((pos + n) > bodyLen))
+    {
+        return _SSFTLSDRefuse(c, "legacy_compression_methods", SSF_TLS_ALERT_DECODE_ERROR,
+                              alertOut);
+    }
+    /* Is it other than the one null method TLS 1.3 requires (4.1.2)? */
+    if ((n != 1u) || (body[pos] != 0u))
+    {
+        return _SSFTLSDRefuse(c, "compression method", SSF_TLS_ALERT_ILLEGAL_PARAMETER, alertOut);
+    }
+    pos += n;
+
+    /* extensions: the list must fill the rest of the body exactly */
+    if ((pos + 2u) > bodyLen)
+    {
+        return _SSFTLSDRefuse(c, "no extensions", SSF_TLS_ALERT_PROTOCOL_VERSION, alertOut);
+    }
+    extEnd = (pos + 2u) + _SSFTLSDGet16(&body[pos]);
+    pos += 2u;
+    if (extEnd != bodyLen)
+    {
+        return _SSFTLSDRefuse(c, "extensions length", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
+    }
+    while (pos < extEnd)
+    {
+        uint16_t eType;
+        size_t eLen;
+        const uint8_t *ext;
+        uint32_t bit;
+        bool isOk = true;
+
+        if ((pos + 4u) > extEnd)
+        {
+            return _SSFTLSDRefuse(c, "extension header", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
+        }
+        eType = _SSFTLSDGet16(&body[pos]);
+        eLen = _SSFTLSDGet16(&body[pos + 2u]);
+        pos += 4u;
+        if ((pos + eLen) > extEnd)
+        {
+            return _SSFTLSDRefuse(c, "extension length", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
+        }
+        ext = &body[pos];
+        pos += eLen;
+        /* Does an extension follow pre_shared_key, which must be last (4.2.11)? */
+        if ((seen & SSF_TLSD_SEEN_PSK) != 0u)
+        {
+            return _SSFTLSDRefuse(c, "pre_shared_key is not last", SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                  alertOut);
+        }
+        bit = _SSFTLSDExtBit(eType);
+        /* Is it a second extension of one type (4.2)? */
+        if ((seen & bit) != 0u)
+        {
+            return _SSFTLSDRefuse(c, "duplicate extension", SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                  alertOut);
+        }
+        seen |= bit;
+
+        switch (eType)
+        {
+        case SSF_TLS_EXT_SUPPORTED_VERSIONS:
+            /* versions<2..254> */
+            isOk = ((eLen >= 3u) && (ext[0] == (eLen - 1u)) && (((eLen - 1u) & 1u) == 0u));
+            for (i = 1u; isOk && (i < eLen); i += 2u)
+            {
+                if (_SSFTLSDGet16(&ext[i]) == SSF_TLS_VERSION_13) hasVersion13 = true;
+            }
+            break;
+        case SSF_TLS_EXT_SUPPORTED_GROUPS:
+            isOk = _SSFTLSDIsList16(ext, eLen, &groups, &groupsLen);
+            break;
+        case SSF_TLS_EXT_KEY_SHARE:
+            isOk = _SSFTLSDIsShares(ext, eLen, &shares, &sharesLen);
+            break;
+        case SSF_TLS_EXT_SIGNATURE_ALGS:
+            isOk = _SSFTLSDIsList16(ext, eLen, &sigAlgs, &sigAlgsLen);
+            break;
+        case SSF_TLSD_EXT_SIG_ALGS_CERT:
+        {
+            const uint8_t *certAlgs;
+            size_t certAlgsLen;
+
+            isOk = _SSFTLSDIsList16(ext, eLen, &certAlgs, &certAlgsLen);
+            break;
+        }
+        case SSF_TLS_EXT_SERVER_NAME:
+        {
+            bool isDup;
+
+            isOk = _SSFTLSDIsServerName(ext, eLen, &name, &nameLen, &isDup);
+            /* Is there a second host_name (RFC 6066 3)? */
+            if (isOk && isDup)
+            {
+                return _SSFTLSDRefuse(c, "two host_names", SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                      alertOut);
+            }
+            break;
+        }
+        case SSF_TLS_EXT_ALPN:
+            isOk = _SSFTLSDIsAlpnList(ext, eLen, &alpn, &alpnLen);
+            break;
+        case SSF_TLSD_EXT_RECORD_SIZE_LIMIT:
+            isOk = (eLen == 2u);
+            /* Is the limit below the least allowed (RFC 8449 4)? */
+            if (isOk && (_SSFTLSDGet16(ext) < SSF_TLSD_RSL_MIN))
+            {
+                return _SSFTLSDRefuse(c, "record_size_limit", SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                      alertOut);
+            }
+            if (isOk)
+            {
+                c->rec.peerRecordLimit = (_SSFTLSDGet16(ext) > SSF_TLSD_RSL_MAX) ?
+                                         (uint16_t)SSF_TLSD_RSL_MAX : _SSFTLSDGet16(ext);
+            }
+            break;
+        case SSF_TLSD_EXT_EARLY_DATA:
+            isOk = (eLen == 0u);
+            c->isEarlyData = true;
+            break;
+        default:
+            /* Unknown, or ignored: no resumption, PSK or cookie is used */
+            break;
+        }
+        if (!isOk)
+        {
+            return _SSFTLSDRefuse(c, "malformed extension", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
+        }
+    }
+
+    /* Is TLS 1.3 not offered, by a client of TLS 1.2 or earlier (4.2.1)? */
+    if (!hasVersion13)
+    {
+        return _SSFTLSDRefuse(c, "TLS 1.3 not offered", SSF_TLS_ALERT_PROTOCOL_VERSION, alertOut);
+    }
+    /* Is signature_algorithms missing, which certificate authentication needs (4.2.3)? */
+    if (sigAlgs == NULL)
+    {
+        return _SSFTLSDRefuse(c, "no signature_algorithms", SSF_TLS_ALERT_MISSING_EXTENSION,
+                              alertOut);
+    }
+    /* Is supported_groups or key_share missing, needed together without a PSK (9.2)? */
+    if ((groups == NULL) || (shares == NULL))
+    {
+        return _SSFTLSDRefuse(c, "no supported_groups or key_share",
+                              SSF_TLS_ALERT_MISSING_EXTENSION, alertOut);
+    }
+    /* Is there a share for an unlisted group, or two for one group (4.2.8)? */
+    if (!_SSFTLSDSharesListed(shares, sharesLen, groups, groupsLen))
+    {
+        return _SSFTLSDRefuse(c, "key_share does not match supported_groups",
+                              SSF_TLS_ALERT_ILLEGAL_PARAMETER, alertOut);
+    }
+
+    /* Is there a server_name, to check before any other choice? */
+    if (name != NULL)
+    {
+        /* Yes, a host name without a trailing dot, never an IP literal (RFC 6066 3) */
+        char nameStr[256];
+
+        if (!_SSFTLSDIsHostName(name, nameLen))
+        {
+            return _SSFTLSDRefuse(c, "server_name is not a host name",
+                                  SSF_TLS_ALERT_ILLEGAL_PARAMETER, alertOut);
+        }
+        memcpy(nameStr, name, nameLen);
+        nameStr[nameLen] = '\0';
+        SSF_TLS_TRACE_HS_INFO(&c->rec.trace, "server_name %.200s", nameStr);
+        if ((ls->sniFn != NULL) && (!ls->sniFn(nameStr, ls->sniCtx)))
+        {
+            return _SSFTLSDRefuse(c, "server_name not served", SSF_TLSD_ALERT_UNRECOGNIZED_NAME,
+                                  alertOut);
+        }
+    }
+
+    /* The server's first cipher suite the client lists */
+    c->rec.cipherSuite = 0;
+    for (i = 0; (i < (sizeof(_SSFTLSDSuites) / sizeof(_SSFTLSDSuites[0]))) &&
+                (c->rec.cipherSuite == 0u); i++)
+    {
+        if (_SSFTLSDListHas(suites, suitesLen, _SSFTLSDSuites[i]))
+        {
+            c->rec.cipherSuite = _SSFTLSDSuites[i];
+        }
+    }
+    if (c->rec.cipherSuite == 0u)
+    {
+        return _SSFTLSDRefuse(c, "no cipher suite in common", SSF_TLS_ALERT_HANDSHAKE_FAILURE,
+                              alertOut);
+    }
+
+    /* The group, with its share, or without one for a HelloRetryRequest */
+    if (!_SSFTLSDChooseGroup(c, groups, groupsLen, shares, sharesLen))
+    {
+        return _SSFTLSDRefuse(c, "no group in common", SSF_TLS_ALERT_HANDSHAKE_FAILURE, alertOut);
+    }
+    share = _SSFTLSDFindShare(shares, sharesLen, c->group, &n);
+    c->isHrr = (share == NULL);
+    /* Is there a share of the wrong size for its group? */
+    if ((share != NULL) && (n != _SSFTLSDShareLen(c->group)))
+    {
+        return _SSFTLSDRefuse(c, "key share size", SSF_TLS_ALERT_ILLEGAL_PARAMETER, alertOut);
+    }
+    if (share != NULL)
+    {
+        memcpy(c->clientShare, share, n);
+        c->clientShareLen = (uint16_t)n;
+    }
+
+    /* The certificate's signature scheme */
+    c->scheme = _SSFTLSDChooseScheme(ls->key->type, sigAlgs, sigAlgsLen);
+    if (c->scheme == 0u)
+    {
+        return _SSFTLSDRefuse(c, "no signature scheme for the certificate's key",
+                              SSF_TLS_ALERT_HANDSHAKE_FAILURE, alertOut);
+    }
+
+    /* Do both sides list ALPN protocols, with none in common (RFC 7301 3.2)? */
+    if ((ls->alpnCount != 0u) && (alpn != NULL))
+    {
+        c->alpnIndex = _SSFTLSDChooseAlpn(ls, alpn, alpnLen);
+        if (c->alpnIndex == SSF_TLSD_ALPN_NONE)
+        {
+            return _SSFTLSDRefuse(c, "no ALPN protocol in common",
+                                  SSF_TLS_ALERT_NO_APPLICATION_PROTOCOL, alertOut);
+        }
+    }
+    SSF_TLS_TRACE_HS_INFO(&c->rec.trace, "ClientHello: suite 0x%04x group 0x%04x%s scheme 0x%04x",
+                          c->rec.cipherSuite, c->group, c->isHrr ? " (retry)" : "", c->scheme);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Advances the server handshake.                                                                */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
@@ -205,6 +993,7 @@ static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
     const uint8_t *msg = NULL;
     size_t bodyLen = 0;
     uint8_t hsType = 0;
+    uint8_t alert = 0;
     SSFTLSIOResult_t r;
 
     SSF_REQUIRE(c != NULL);
@@ -223,9 +1012,15 @@ static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
         SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_UNEXPECTED_MSG);
         return _SSFTLSDFail(c);
     }
-    /* No, the server flight is not built yet */
-    SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "ClientHello of %lu bytes: server handshake not built",
-                           (unsigned long)bodyLen);
+    /* No, it must end its record, as the keys change after it (RFC 8446 5.1) */
+    if (!SSFTLSRecHandshakeAtRecordEnd(&c->rec, "ClientHello")) return _SSFTLSDFail(c);
+    if (!_SSFTLSDParseClientHello(c, &msg[4], bodyLen, &alert))
+    {
+        SSFTLSRecSetAlert(&c->rec, alert);
+        return _SSFTLSDFail(c);
+    }
+    /* The server flight is not built yet */
+    SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "Server flight not built");
     SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_INTERNAL_ERROR);
     return _SSFTLSDFail(c);
 }
@@ -398,6 +1193,13 @@ static bool _SSFTLSDListen(SSFNetListener_t *l, SSFNetAddr_t *localInOut, uint16
     SSF_REQUIRE(localInOut != NULL);
     ls = _SSFTLSDListenerSelf(l);
 
+    /* Is there no certificate to answer with? */
+    if (ls->chainCount == 0u)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(&ls->trace, "No certificate: SSFTLSDListenerSetCert() first");
+        return false;
+    }
     return ls->inner->listen(ls->inner, localInOut, backlog);
 }
 
@@ -510,6 +1312,128 @@ void SSFTLSDListenerSetTrace(SSFTLSDListener_t *ls, SSFTLSTraceFn_t traceFnOpt,
 
     ls->trace.fn = traceFnOpt;
     ls->trace.userCtx = traceCtxOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if no child of the listener is in its handshake.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDIsQuiet(const SSFTLSDListener_t *ls)
+{
+    uint16_t i;
+
+    SSF_REQUIRE(ls != NULL);
+
+    for (i = 0; i < SSF_TLSD_CONFIG_MAX_HANDSHAKES; i++)
+    {
+        if (ls->holder[i] != NULL) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets, or clears, the certificate chain and the leaf's key.                                    */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDerOpt,
+                            const uint32_t *chainLensOpt, uint8_t chainCount,
+                            const SSFPKey_t *keyOpt)
+{
+    uint32_t total = 4u;
+    uint8_t i;
+
+    SSF_REQUIRE(ls != NULL);
+    SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
+    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+
+    ls->chainDer = NULL;
+    ls->chainLens = NULL;
+    ls->chainCount = 0;
+    ls->key = NULL;
+    /* Is the request to clear? */
+    if ((chainDerOpt == NULL) && (chainLensOpt == NULL) && (chainCount == 0u) && (keyOpt == NULL))
+    {
+        /* Yes */
+        return true;
+    }
+    /* No, is any part missing? */
+    if ((chainDerOpt == NULL) || (chainLensOpt == NULL) || (chainCount == 0u) || (keyOpt == NULL))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No, every entry fits CertificateEntry, the list certificate_list<0..2^24-1> (4.4.2) */
+    for (i = 0; i < chainCount; i++)
+    {
+        /* Is the entry missing, empty or too long? */
+        if ((chainDerOpt[i] == NULL) || (chainLensOpt[i] == 0u) || (chainLensOpt[i] > 0xFFFFFFu))
+        {
+            /* Yes */
+            return false;
+        }
+        total += ((3u + chainLensOpt[i]) + 2u);
+        if (total > 0xFFFFFFu) return false;
+    }
+    /* Is the key one this build cannot sign with? */
+    if (!_SSFTLSDCanSignWithKey(keyOpt->type))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(&ls->trace, "Server key type cannot be signed with here");
+        return false;
+    }
+    /* No, does the leaf's public key differ from the key? */
+    if (!SSFTLSRecCertMatchesKey(chainDerOpt[0], chainLensOpt[0], keyOpt))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(&ls->trace, "Server certificate does not match its key");
+        return false;
+    }
+    ls->chainDer = chainDerOpt;
+    ls->chainLens = chainLensOpt;
+    ls->chainCount = chainCount;
+    ls->key = keyOpt;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets, or clears, the ALPN protocols in preference order.                                      */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFTLSDListenerSetALPN(SSFTLSDListener_t *ls, const char *const *protosOpt, uint8_t count)
+{
+    uint8_t i;
+
+    SSF_REQUIRE(ls != NULL);
+    SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
+    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+
+    ls->alpnProtos = NULL;
+    ls->alpnCount = 0;
+    if ((protosOpt == NULL) && (count == 0u)) return true;
+    if ((protosOpt == NULL) || (count == 0u) || (count == SSF_TLSD_ALPN_NONE)) return false;
+    /* ProtocolName<1..2^8-1> (RFC 7301 3.1) */
+    for (i = 0; i < count; i++)
+    {
+        size_t n;
+
+        if ((protosOpt[i] == NULL) || (!SSFStrLen(protosOpt[i], 256u, &n)) || (n == 0u))
+        {
+            return false;
+        }
+    }
+    ls->alpnProtos = protosOpt;
+    ls->alpnCount = count;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets, or clears, the server_name check.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+void SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, void *ctxOpt)
+{
+    SSF_REQUIRE(ls != NULL);
+    SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
+    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+
+    ls->sniFn = fnOpt;
+    ls->sniCtx = ctxOpt;
 }
 
 /* --------------------------------------------------------------------------------------------- */

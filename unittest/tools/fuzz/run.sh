@@ -26,7 +26,9 @@
 # decoder and re-encoded to the same bytes), X.509 (x509: parsed certificates against OpenSSL;
 # a damaged chain verifies only with a genuine leaf and intermediate), and CMS (cms: damaged
 # SignedData verifies only with the genuine signer, signed attributes and content; the stream
-# agrees with VerifyDigest).
+# agrees with VerifyDigest), and the TLS server (tlsd: a hostile client's first flight into an
+# accepted child; the server answers with nothing or one known fatal alert and ends in a valid
+# state).
 # Each harness compares SSF against OpenSSL on the same input; any divergence
 # (one accepts, the other rejects, or outputs differ) aborts. ASan + UBSan also
 # instrument both sides, so memory bugs and UB on adversarial inputs surface.
@@ -34,7 +36,7 @@
 # Usage:  unittest/tools/fuzz/run.sh [<harness>] [<seconds>]
 #         <harness> ∈ aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | httpd |
 #                     sntpc | mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 |
-#                     cms | all
+#                     cms | tlsd | all
 #                     (default: all)
 #         <seconds> — wall-clock budget per harness  (default: 60)
 #
@@ -58,9 +60,11 @@ if [ "$harness" != "all" ] && [ "$harness" != "aes_ctr" ] && [ "$harness" != "ec
    [ "$harness" != "sntpc" ] &&
    [ "$harness" != "mqttpkt" ] && [ "$harness" != "mqttc" ] && [ "$harness" != "mldsa" ] &&
    [ "$harness" != "slhdsa" ] && [ "$harness" != "mlkem" ] && [ "$harness" != "lms" ] &&
-   [ "$harness" != "asn1" ] && [ "$harness" != "x509" ] && [ "$harness" != "cms" ]; then
+   [ "$harness" != "asn1" ] && [ "$harness" != "x509" ] && [ "$harness" != "cms" ] &&
+   [ "$harness" != "tlsd" ]; then
     echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | httpd |" \
-         "sntpc | mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 | cms | all]" \
+         "sntpc | mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 | cms | tlsd |" \
+         "all]" \
          "[seconds]" >&2
     exit 64
 fi
@@ -74,7 +78,7 @@ mkdir -p build/fuzz/aes_ctr build/fuzz/ecdsa_verify build/fuzz/utf8 build/fuzz/a
          build/fuzz/httpc build/fuzz/httpd build/fuzz/sntpc build/fuzz/mqttpkt build/fuzz/mqttc \
          build/fuzz/mldsa \
          build/fuzz/slhdsa build/fuzz/mlkem build/fuzz/lms build/fuzz/asn1 build/fuzz/x509 \
-         build/fuzz/cms
+         build/fuzz/cms build/fuzz/tlsd
 mkdir -p tools/fuzz/seed_aes_ctr tools/fuzz/seed_ecdsa_verify tools/fuzz/seed_utf8
 
 # Fully qualified, so podman needn't ask which registry "gcc" means; FUZZ_IMAGE overrides
@@ -222,4 +226,8 @@ fi
 if [ "$harness" = "all" ] || [ "$harness" = "cms" ]; then
     # Seeds are committed in tools/fuzz/seed_cms/ (byte 0 bit 0 = mode p_ / r_, bits 1.. fix)
     run_one cms
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "tlsd" ]; then
+    # Seeds are committed in tools/fuzz/seed_tlsd/ (a 1-byte control header, then the records)
+    run_one tlsd
 fi

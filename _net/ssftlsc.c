@@ -2494,83 +2494,6 @@ static SSF_NOINLINE bool _SSFTLSCSignClientCV(const SSFTLSCSession_t *s, uint16_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: returns the modulus and exponent of a PKCS#1 RSA public or private key.             */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCRsaNE(const uint8_t *der, size_t derLen, bool priv, const uint8_t **nOut,
-                          uint32_t *nLenOut, const uint8_t **eOut, uint32_t *eLenOut)
-{
-    SSFASN1Cursor_t cur;
-    SSFASN1Cursor_t seq;
-    SSFASN1Cursor_t next;
-    uint64_t version;
-
-    SSF_REQUIRE(der != NULL);
-    SSF_REQUIRE(nOut != NULL);
-    SSF_REQUIRE(nLenOut != NULL);
-    SSF_REQUIRE(eOut != NULL);
-    SSF_REQUIRE(eLenOut != NULL);
-
-    if (derLen > 0xFFFFFFFFu) return false;
-    cur.buf = der;
-    cur.bufLen = (uint32_t)derLen;
-    if (!SSFASN1DecOpenConstructed(&cur, SSF_ASN1_TAG_SEQUENCE, &seq, &next)) return false;
-    if (priv && (!SSFASN1DecGetIntU64(&seq, &version, &seq))) return false;
-    return (SSFASN1DecGetUInt(&seq, nOut, nLenOut, &seq) &&
-            SSFASN1DecGetUInt(&seq, eOut, eLenOut, &seq));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Internal: true if the leaf certificate's public key is key's; parsed certificate out of line  */
-/* --------------------------------------------------------------------------------------------- */
-static SSF_NOINLINE bool _SSFTLSCClientCertMatchesKey(const uint8_t *der, uint32_t derLen,
-                                                      const SSFPKey_t *key)
-{
-    SSFX509Cert_t leaf;
-
-    SSF_REQUIRE(der != NULL);
-    SSF_REQUIRE(key != NULL);
-
-    if (!SSFX509Parse(der, derLen, &leaf)) return false;
-    if ((_SSFTLSCLeafKeyType(&leaf) != _SSFTLSCPKeyLeafType(key->type)) ||
-        (leaf.pubKeyUnusedBits != 0u))
-    {
-        return false;
-    }
-    /* Is it an RSA key, compared by modulus and exponent? */
-    if (key->type == SSF_PKEY_TYPE_RSA)
-    {
-        /* Yes */
-        const uint8_t *n1;
-        const uint8_t *e1;
-        const uint8_t *n2;
-        const uint8_t *e2;
-        uint32_t n1Len;
-        uint32_t e1Len;
-        uint32_t n2Len;
-        uint32_t e2Len;
-
-        return _SSFTLSCRsaNE(leaf.pubKey, leaf.pubKeyLen, false, &n1, &n1Len, &e1, &e1Len) &&
-               _SSFTLSCRsaNE(key->rsaDer, key->rsaDerLen, true, &n2, &n2Len, &e2, &e2Len) &&
-               (n1Len == n2Len) && (memcmp(n1, n2, n1Len) == 0) &&
-               (e1Len == e2Len) && (memcmp(e1, e2, e1Len) == 0);
-    }
-#if _SSF_TLSC_MLDSA_SIGN
-    /* Is it an ML-DSA key, which holds tr, the hash of its public key (FIPS 204 6.1)? */
-    if ((key->type == SSF_PKEY_TYPE_MLDSA44) || (key->type == SSF_PKEY_TYPE_MLDSA65) ||
-        (key->type == SSF_PKEY_TYPE_MLDSA87))
-    {
-        /* Yes, compare the hash of the certificate's key */
-        uint8_t tr[SSF_PKEY_MLDSA_TR_SIZE];
-
-        SSFSHAKE256(leaf.pubKey, leaf.pubKeyLen, tr, sizeof(tr));
-        return (key->pubLen == sizeof(tr)) && (memcmp(tr, key->pub, sizeof(tr)) == 0);
-    }
-#endif /* _SSF_TLSC_MLDSA_SIGN */
-    /* No, compare the public key bytes */
-    return (leaf.pubKeyLen == key->pubLen) && (memcmp(leaf.pubKey, key->pub, key->pubLen) == 0);
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Internal: true if scheme is in the scheme list algs[0..algsLen).                              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCSchemeInList(uint16_t scheme, const uint8_t *algs, size_t algsLen)
@@ -4191,7 +4114,7 @@ bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chain
         return false;
     }
     /* Does the leaf's public key differ from the key? */
-    if (!_SSFTLSCClientCertMatchesKey(chainDerOpt[0], chainLensOpt[0], keyOpt))
+    if (!SSFTLSRecCertMatchesKey(chainDerOpt[0], chainLensOpt[0], keyOpt))
     {
         SSF_TLS_TRACE_CERT_ERROR(&session->rec.trace, "Client certificate does not match its key");
         return false;

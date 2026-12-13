@@ -270,6 +270,41 @@ Step 3  ClientHello parsing and selection (D04, D07, D08, D09)
         signature_algorithms(_cert), server_name, ALPN, record_size_limit, psk/early_data
         ignored; duplicate/unknown extensions; every refusal mapped to its RFC alert. Server
         preference selection. Fuzz harness (unittest/tools/fuzz, run.sh tlsd) with seeds.
+        RESULT 3 (2026-12-13):
+          Listener setup: SSFTLSDListenerSetCert (chain + SSFPKey_t; the key must be one this
+            build signs with and the leaf's: SSFTLSRecCertMatchesKey, moved from ssftlsc into
+            ssftlsrec), SSFTLSDListenerSetALPN, SSFTLSDListenerSetSNICheck; each requires no
+            handshake in progress. listen() refuses without a certificate.
+          Parse (RFC 8446 4.1.2, 4.2): legacy_version ignored (supported_versions decides);
+            legacy_session_id kept for the echo; compression other than one null method
+            illegal_parameter; a known extension twice, or any after pre_shared_key,
+            illegal_parameter; malformed lists decode_error; no TLS 1.3 protocol_version; no
+            signature_algorithms, or supported_groups without key_share (or the reverse),
+            missing_extension; a share for an unlisted group or two for one group
+            illegal_parameter; record_size_limit < 64 illegal_parameter, > 2^14+1 capped;
+            early_data noted (Step 8); pre_shared_key, psk modes, cookie, unknown ignored;
+            signature_algorithms_cert format-checked only (one chain, D07). The ClientHello
+            must end its record (unexpected_message).
+          server_name: one host_name; IP literal, trailing dot or a byte outside
+            [A-Za-z0-9-_.] illegal_parameter; the app check refusing unrecognized_name (112);
+            other name types ignored.
+          Choices, server order: suites CHACHA20, AES-128-GCM, AES-256-GCM, AES-128-CCM (as
+            ssftlsc offers; CCM_8 not accepted, as ssftlsc never offers it); groups by build,
+            hybrids first. HRR_FOR_PQ 1: the first listed hybrid wins (retry if no share);
+            otherwise the first server group with a share, else the first listed (retry).
+            A share of the wrong size illegal_parameter. Scheme from the key type (RSA:
+            PSS-SHA256 then SHA384), none handshake_failure. ALPN: the server's first the
+            client lists; none in common no_application_protocol; one side without a list:
+            no ALPN.
+          The ClientHello stays in hsBuf: it enters the transcript in Step 4, once the suite
+            fixes the hash. Accepted ClientHellos still end in internal_error until Step 4.
+          For the Step 9 doc: _SSFTLSDGet16 has no DBC (per-field helper); list it.
+          Tests: setters, structure (each malformation and its alert), choices (suite order,
+            hybrid retry, share beats order, retry without shares, share sizes, schemes for
+            P-256, Ed25519, RSA), server_name and ALPN. Eight parser mutations each fail the
+            tests. Passes at HRR_FOR_PQ 1 and 0; -Werror compiles without PQ, without EC
+            curves, trace off, unit test off. Fuzz: unittest/tools/fuzz/fuzz_tlsd.c, seeds in
+            seed_tlsd/, run.sh tlsd; a deliberate wrong alert aborts it within 60 s.
 
 Step 4  Server flight and client Finished
         ServerHello, key schedule, EncryptedExtensions, Certificate (record by record),

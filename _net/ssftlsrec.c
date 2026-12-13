@@ -35,6 +35,8 @@
 #include "ssftlsrec.h"
 #include "ssfhkdf.h"
 #include "ssfcrypt.h"
+#include "ssfasn1.h"
+#include "ssfsha3.h"
 
 /* Largest protected fragment a peer may send: 2^14 + 1 TLSInnerPlaintext plus the AEAD tag */
 #define SSF_TLSREC_RFC_MAX_CIPHERTEXT (16384u + 1u + SSF_TLS_AEAD_TAG_SIZE)
@@ -1189,4 +1191,100 @@ void SSFTLSRecExport(const SSFTLSRec_t *r, const char *labelStr, const uint8_t *
     SSFTLSHkdfExpandLabel(r->hash, secret, r->hashLen, "exporter", contextHash, r->hashLen,
                           okmOut, okmLen);
     _SSF_TLSREC_SCRUB(secret);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the modulus and exponent of a PKCS#1 RSA public or private key.                       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSRecRsaNE(const uint8_t *der, size_t derLen, bool isPriv, const uint8_t **nOut,
+                            uint32_t *nLenOut, const uint8_t **eOut, uint32_t *eLenOut)
+{
+    SSFASN1Cursor_t cur;
+    SSFASN1Cursor_t seq;
+    SSFASN1Cursor_t next;
+    uint64_t version;
+
+    SSF_REQUIRE(der != NULL);
+    SSF_REQUIRE(nOut != NULL);
+    SSF_REQUIRE(nLenOut != NULL);
+    SSF_REQUIRE(eOut != NULL);
+    SSF_REQUIRE(eLenOut != NULL);
+
+    if (derLen > 0xFFFFFFFFu) return false;
+    cur.buf = der;
+    cur.bufLen = (uint32_t)derLen;
+    if (!SSFASN1DecOpenConstructed(&cur, SSF_ASN1_TAG_SEQUENCE, &seq, &next)) return false;
+    if (isPriv && (!SSFASN1DecGetIntU64(&seq, &version, &seq))) return false;
+    return (SSFASN1DecGetUInt(&seq, nOut, nLenOut, &seq) &&
+            SSFASN1DecGetUInt(&seq, eOut, eLenOut, &seq));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the private key type that goes with a parsed certificate's public key.                */
+/* --------------------------------------------------------------------------------------------- */
+static SSFPKeyType_t _SSFTLSRecCertKeyType(const SSFX509Cert_t *cert)
+{
+    SSF_REQUIRE(cert != NULL);
+
+    if (SSFX509IsKeyRSA(cert)) return SSF_PKEY_TYPE_RSA;
+    if (SSFX509IsKeyP256(cert)) return SSF_PKEY_TYPE_P256;
+    if (SSFX509IsKeyP384(cert)) return SSF_PKEY_TYPE_P384;
+    if (SSFX509IsKeyEd25519(cert)) return SSF_PKEY_TYPE_ED25519;
+    if (SSFX509IsKeyMLDSA44(cert)) return SSF_PKEY_TYPE_MLDSA44;
+    if (SSFX509IsKeyMLDSA65(cert)) return SSF_PKEY_TYPE_MLDSA65;
+    if (SSFX509IsKeyMLDSA87(cert)) return SSF_PKEY_TYPE_MLDSA87;
+    return SSF_PKEY_TYPE_NONE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the leaf certificate's public key is key's.                                   */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE bool SSFTLSRecCertMatchesKey(const uint8_t *der, uint32_t derLen,
+                                          const SSFPKey_t *key)
+{
+    SSFX509Cert_t leaf;
+
+    SSF_REQUIRE(der != NULL);
+    SSF_REQUIRE(key != NULL);
+
+    if (!SSFX509Parse(der, derLen, &leaf)) return false;
+    /* Is the certificate's key of another type, or not a whole number of bytes? */
+    if ((key->type == SSF_PKEY_TYPE_NONE) || (_SSFTLSRecCertKeyType(&leaf) != key->type) ||
+        (leaf.pubKeyUnusedBits != 0u))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No, is it an RSA key, compared by modulus and exponent? */
+    if (key->type == SSF_PKEY_TYPE_RSA)
+    {
+        /* Yes */
+        const uint8_t *n1;
+        const uint8_t *e1;
+        const uint8_t *n2;
+        const uint8_t *e2;
+        uint32_t n1Len;
+        uint32_t e1Len;
+        uint32_t n2Len;
+        uint32_t e2Len;
+
+        return (_SSFTLSRecRsaNE(leaf.pubKey, leaf.pubKeyLen, false, &n1, &n1Len, &e1, &e1Len) &&
+                _SSFTLSRecRsaNE(key->rsaDer, key->rsaDerLen, true, &n2, &n2Len, &e2, &e2Len) &&
+                (n1Len == n2Len) && (memcmp(n1, n2, n1Len) == 0) &&
+                (e1Len == e2Len) && (memcmp(e1, e2, e1Len) == 0));
+    }
+#if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
+    /* No, is it an ML-DSA key, which holds tr, the hash of its public key (FIPS 204 6.1)? */
+    if ((key->type == SSF_PKEY_TYPE_MLDSA44) || (key->type == SSF_PKEY_TYPE_MLDSA65) ||
+        (key->type == SSF_PKEY_TYPE_MLDSA87))
+    {
+        /* Yes, compare the hash of the certificate's key */
+        uint8_t tr[SSF_PKEY_MLDSA_TR_SIZE];
+
+        SSFSHAKE256(leaf.pubKey, leaf.pubKeyLen, tr, sizeof(tr));
+        return ((key->pubLen == sizeof(tr)) && (memcmp(tr, key->pub, sizeof(tr)) == 0));
+    }
+#endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
+    /* No, compare the public key bytes */
+    return ((leaf.pubKeyLen == key->pubLen) && (memcmp(leaf.pubKey, key->pub, key->pubLen) == 0));
 }

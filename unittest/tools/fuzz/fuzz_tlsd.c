@@ -1,0 +1,276 @@
+/* --------------------------------------------------------------------------------------------- */
+/* fuzz_tlsd.c                                                                                   */
+/* libFuzzer harness for the ssftlsd TLS 1.3 server, driven by a hostile client.                 */
+/*                                                                                               */
+/* One input is a 1-byte control header followed by the client's bytes (its first flight, as     */
+/* records), delivered to one accepted child:                                                    */
+/*   byte 0  0x01 the listener has an ALPN list; 0x02 a server_name check that refuses names    */
+/*           starting with 'x'; 0x04 an Ed25519 certificate (else P-256); 0xF0 recv() piece      */
+/*           pattern (each piece 1..16 bytes, or all at once when 0)                             */
+/*                                                                                               */
+/* Checked (any failure aborts):                                                                 */
+/*   - no SSF assertion (SSFPortAssert exits, which libFuzzer reports);                          */
+/*   - the server sends nothing, or exactly one fatal alert record (plaintext, 2-byte body,      */
+/*     level 2) with a known description: until the server flight exists every ClientHello      */
+/*     ends in an alert, internal_error for one the parser accepted;                             */
+/*   - recv() only ever returns WANT_READ while bytes remain or ERROR/CLOSED once failed, the    */
+/*     child ends in HANDSHAKE (bytes used up, message incomplete) or ERROR, and close() gives   */
+/*     the permit back and leaves the child idle.                                                */
+/*                                                                                               */
+/* Run:                                                                                          */
+/*   ./fuzz_tlsd -max_total_time=600 corpus_dir tools/fuzz/seed_tlsd                             */
+/* --------------------------------------------------------------------------------------------- */
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+#include "ssfport.h"
+#include "ssfassert.h"
+#include "ssftlsd.h"
+#include "ssfpkey.h"
+#include "ssftlsc_ut_client.h"
+
+#define FUZZ_TD_HDR_LEN (1u)
+#define FUZZ_TD_TX_CAP (4096u)
+#define FUZZ_TD_CALLS (100000u)
+
+#define FUZZ_TD_CHECK(c) do { if (!(c)) { \
+    fprintf(stderr, "fuzz_tlsd check failed: %s (line %d)\n", #c, __LINE__); abort(); } \
+    } while (0)
+
+/* The mock connection: the client's bytes in, the server's bytes out */
+typedef struct
+{
+    SSFNetTransport_t transport;                 /* Must be first */
+    bool isOpen;
+    const uint8_t *data;
+    size_t dataLen;
+    size_t pos;
+    uint8_t piece;
+    uint32_t recvCalls;
+    uint8_t tx[FUZZ_TD_TX_CAP];
+    size_t txLen;
+} FuzzTDConn_t;
+
+/* The mock listener: one pending connection */
+typedef struct
+{
+    SSFNetListener_t listener;                   /* Must be first */
+    bool isPending;
+} FuzzTDListener_t;
+
+static FuzzTDConn_t _sock;
+static FuzzTDListener_t _lis;
+static SSFTLSDListener_t _ls;
+static SSFTLSDConn_t _conn;
+
+static bool _FuzzOpen(SSFNetTransport_t *t, SSFCStrIn_t h, size_t hs, uint16_t p)
+{
+    (void)t; (void)h; (void)hs; (void)p;
+    return false;
+}
+
+static SSFNetIOResult_t _FuzzPollOpen(SSFNetTransport_t *t)
+{
+    (void)t;
+    return SSF_NET_IO_ERROR;
+}
+
+static SSFNetIOResult_t _FuzzSend(SSFNetTransport_t *t, const uint8_t *buf, size_t bufLen,
+                                  size_t *sentOut)
+{
+    FuzzTDConn_t *c = (FuzzTDConn_t *)(void *)t;
+
+    FUZZ_TD_CHECK(c->isOpen);
+    FUZZ_TD_CHECK((c->txLen + bufLen) <= sizeof(c->tx));
+    memcpy(&c->tx[c->txLen], buf, bufLen);
+    c->txLen += bufLen;
+    *sentOut = bufLen;
+    return SSF_NET_IO_SUCCESS;
+}
+
+static SSFNetIOResult_t _FuzzRecv(SSFNetTransport_t *t, uint8_t *bufOut, size_t bufSize,
+                                  size_t *gotOut)
+{
+    FuzzTDConn_t *c = (FuzzTDConn_t *)(void *)t;
+    size_t n = c->dataLen - c->pos;
+
+    FUZZ_TD_CHECK(c->isOpen);
+    *gotOut = 0;
+    if (n == 0) return SSF_NET_IO_WANT_READ;
+    /* Pieces of 1..16 bytes from the pattern, or all that fits */
+    if (c->piece != 0)
+    {
+        size_t cut = (size_t)(((c->piece * (c->recvCalls + 1u)) % 16u) + 1u);
+
+        if (n > cut) n = cut;
+    }
+    c->recvCalls++;
+    if (n > bufSize) n = bufSize;
+    memcpy(bufOut, &c->data[c->pos], n);
+    c->pos += n;
+    *gotOut = n;
+    return SSF_NET_IO_SUCCESS;
+}
+
+static SSFNetIOResult_t _FuzzShutdown(SSFNetTransport_t *t)
+{
+    (void)t;
+    return SSF_NET_IO_SUCCESS;
+}
+
+static void _FuzzClose(SSFNetTransport_t *t)
+{
+    ((FuzzTDConn_t *)(void *)t)->isOpen = false;
+}
+
+static bool _FuzzListen(SSFNetListener_t *l, SSFNetAddr_t *localInOut, uint16_t backlog)
+{
+    (void)l; (void)localInOut; (void)backlog;
+    return true;
+}
+
+static SSFNetIOResult_t _FuzzAccept(SSFNetListener_t *l, SSFNetTransport_t *child,
+                                    SSFNetAddr_t *peerOutOpt)
+{
+    FuzzTDListener_t *fl = (FuzzTDListener_t *)(void *)l;
+
+    (void)peerOutOpt;
+    if (!fl->isPending) return SSF_NET_IO_WANT_READ;
+    fl->isPending = false;
+    ((FuzzTDConn_t *)(void *)child)->isOpen = true;
+    return SSF_NET_IO_SUCCESS;
+}
+
+static void _FuzzListenerClose(SSFNetListener_t *l)
+{
+    (void)l;
+}
+
+static bool _FuzzSni(const char *nameStr, void *ctxOpt)
+{
+    (void)ctxOpt;
+    FUZZ_TD_CHECK(strlen(nameStr) <= 255u);
+    return (nameStr[0] != 'x');
+}
+
+/* Returns true if desc is a fatal alert ssftlsd may send at the ClientHello */
+static bool _FuzzKnownAlert(uint8_t desc)
+{
+    switch (desc)
+    {
+    case SSF_TLS_ALERT_UNEXPECTED_MSG:
+    case SSF_TLS_ALERT_RECORD_OVERFLOW:
+    case SSF_TLS_ALERT_HANDSHAKE_FAILURE:
+    case SSF_TLS_ALERT_ILLEGAL_PARAMETER:
+    case SSF_TLS_ALERT_DECODE_ERROR:
+    case SSF_TLS_ALERT_PROTOCOL_VERSION:
+    case SSF_TLS_ALERT_INTERNAL_ERROR:
+    case SSF_TLS_ALERT_MISSING_EXTENSION:
+    case SSF_TLS_ALERT_NO_APPLICATION_PROTOCOL:
+    case 112u:                                   /* unrecognized_name */
+        return true;
+    default:
+        return false;
+    }
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
+{
+    static const char *const protos[] = { "h2", "http/1.1", "mqtt" };
+    static const uint8_t *const p256Chain[] = { _utClientP256Cert };
+    static const uint32_t p256Lens[] = { sizeof(_utClientP256Cert) };
+    static const uint8_t *const edChain[] = { _utClientEd25519Cert };
+    static const uint32_t edLens[] = { sizeof(_utClientEd25519Cert) };
+    static SSFPKey_t kP256;
+    static SSFPKey_t kEd;
+    static bool isKeyed;
+    SSFNetAddr_t local;
+    SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
+    uint8_t ctl;
+    uint32_t calls;
+
+    if (size < FUZZ_TD_HDR_LEN) return 0;
+    ctl = data[0];
+    if (!isKeyed)
+    {
+        FUZZ_TD_CHECK(SSFPKeyDecodeDER(_utClientP256Key, sizeof(_utClientP256Key), &kP256));
+        FUZZ_TD_CHECK(SSFPKeyDecodeDER(_utClientEd25519Key, sizeof(_utClientEd25519Key), &kEd));
+        isKeyed = true;
+    }
+
+    memset(&_sock, 0, sizeof(_sock));
+    _sock.transport.open = _FuzzOpen;
+    _sock.transport.pollOpen = _FuzzPollOpen;
+    _sock.transport.send = _FuzzSend;
+    _sock.transport.recv = _FuzzRecv;
+    _sock.transport.shutdown = _FuzzShutdown;
+    _sock.transport.close = _FuzzClose;
+    _sock.data = &data[FUZZ_TD_HDR_LEN];
+    _sock.dataLen = size - FUZZ_TD_HDR_LEN;
+    _sock.piece = (uint8_t)(ctl >> 4);
+    memset(&_lis, 0, sizeof(_lis));
+    _lis.listener.listen = _FuzzListen;
+    _lis.listener.accept = _FuzzAccept;
+    _lis.listener.close = _FuzzListenerClose;
+    _lis.isPending = true;
+
+    memset(&_ls, 0, sizeof(_ls));
+    SSFTLSDListenerInit(&_ls, &_lis.listener, 3600000ull);
+    if ((ctl & 0x04u) != 0) FUZZ_TD_CHECK(SSFTLSDListenerSetCert(&_ls, edChain, edLens, 1u, &kEd));
+    else FUZZ_TD_CHECK(SSFTLSDListenerSetCert(&_ls, p256Chain, p256Lens, 1u, &kP256));
+    if ((ctl & 0x01u) != 0) FUZZ_TD_CHECK(SSFTLSDListenerSetALPN(&_ls, protos, 3u));
+    if ((ctl & 0x02u) != 0) SSFTLSDListenerSetSNICheck(&_ls, _FuzzSni, NULL);
+    memset(&local, 0, sizeof(local));
+    FUZZ_TD_CHECK(_ls.listener.listen(&_ls.listener, &local, 0));
+    memset(&_conn, 0, sizeof(_conn));
+    SSFTLSDConnInit(&_conn, &_sock.transport);
+    FUZZ_TD_CHECK(_ls.listener.accept(&_ls.listener, &_conn.transport, NULL) ==
+                  SSF_NET_IO_SUCCESS);
+
+    /* Drive recv() until the child fails or the bytes are used up */
+    for (calls = 0; calls < FUZZ_TD_CALLS; calls++)
+    {
+        uint8_t buf[64];
+        size_t got = 1u;
+
+        r = _conn.transport.recv(&_conn.transport, buf, sizeof(buf), &got);
+        FUZZ_TD_CHECK(got == 0);
+        FUZZ_TD_CHECK((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_ERROR) ||
+                      (r == SSF_NET_IO_CLOSED));
+        if (r != SSF_NET_IO_WANT_READ) break;
+        if (_sock.pos == _sock.dataLen) break;
+    }
+    FUZZ_TD_CHECK(calls < FUZZ_TD_CALLS);
+
+    /* Where the child ended, and what the server sent */
+    if (r == SSF_NET_IO_WANT_READ)
+    {
+        FUZZ_TD_CHECK(SSFTLSDConnGetState(&_conn) == SSF_TLSD_CONN_HANDSHAKE);
+        FUZZ_TD_CHECK(_sock.txLen == 0);
+        FUZZ_TD_CHECK(_sock.isOpen);
+    }
+    else
+    {
+        FUZZ_TD_CHECK(SSFTLSDConnGetState(&_conn) == SSF_TLSD_CONN_ERROR);
+        FUZZ_TD_CHECK(_sock.isOpen == false);
+        FUZZ_TD_CHECK(_ls.holder[0] == NULL);
+        FUZZ_TD_CHECK((_sock.txLen == 0) || (_sock.txLen == 7u));
+        if (_sock.txLen == 7u)
+        {
+            FUZZ_TD_CHECK((_sock.tx[0] == 0x15u) && (_sock.tx[1] == 0x03u) &&
+                          (_sock.tx[3] == 0u) && (_sock.tx[4] == 2u) && (_sock.tx[5] == 2u));
+            FUZZ_TD_CHECK(_FuzzKnownAlert(_sock.tx[6]));
+        }
+    }
+    _conn.transport.close(&_conn.transport);
+    FUZZ_TD_CHECK(SSFTLSDConnGetState(&_conn) == SSF_TLSD_CONN_IDLE);
+    FUZZ_TD_CHECK(_ls.holder[0] == NULL);
+    FUZZ_TD_CHECK(_ls.attached == 0);
+    SSFTLSDConnDeInit(&_conn);
+    SSFTLSDListenerDeInit(&_ls);
+    return 0;
+}

@@ -42,12 +42,35 @@ extern "C" {
 #include "ssftls.h"
 #include "ssfnet.h"
 #include "ssftlsrec.h"
+#include "ssfpkey.h"
+#include "ssfmlkem.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 /* The receive buffer's data room: one record plaintext and its inner content type */
 #define SSF_TLSD_HSBUF_SIZE (SSF_TLSD_CONFIG_MAX_RECV_RECORD + 1u)
+
+/* The largest client key share of the groups built (RFC 10024: an EC share before ML-KEM's) */
+#if (SSF_MLKEM_CONFIG_ENABLE_1024 == 1) && (SSF_EC_CONFIG_ENABLE_P384 == 1)
+#define SSF_TLSD_SHARE_SIZE (97u + SSF_MLKEM_1024_EK_SIZE)
+#elif (SSF_MLKEM_CONFIG_ENABLE_768 == 1) && (SSF_EC_CONFIG_ENABLE_P256 == 1)
+#define SSF_TLSD_SHARE_SIZE (65u + SSF_MLKEM_768_EK_SIZE)
+#elif SSF_MLKEM_CONFIG_ENABLE_768 == 1
+#define SSF_TLSD_SHARE_SIZE (SSF_MLKEM_768_EK_SIZE + 32u)
+#elif SSF_EC_CONFIG_ENABLE_P384 == 1
+#define SSF_TLSD_SHARE_SIZE (97u)
+#elif SSF_EC_CONFIG_ENABLE_P256 == 1
+#define SSF_TLSD_SHARE_SIZE (65u)
+#else
+#define SSF_TLSD_SHARE_SIZE (32u)
+#endif
+
+/* No ALPN protocol chosen */
+#define SSF_TLSD_ALPN_NONE (0xFFu)
+
+/* Returns true if the server answers to nameStr, the client's server_name (RFC 6066 3) */
+typedef bool (*SSFTLSDSNIFn_t)(const char *nameStr, void *ctxOpt);
 
 /* Where an accepted child is */
 typedef enum
@@ -70,6 +93,14 @@ typedef struct SSFTLSDListener
     SSFNetListener_t *inner;         /* The listener the connections arrive on (TCP) */
     SSFPortTick_t hsTimeout;         /* Most time a child holds a handshake permit */
     SSFTLSTraceCtx_t trace;          /* Copied into each child at accept() */
+    const uint8_t *const *chainDer;  /* The certificate chain, leaf first; app owned */
+    const uint32_t *chainLens;
+    uint8_t chainCount;              /* 0 = no certificate set: listen() refuses */
+    const SSFPKey_t *key;            /* The leaf's private key; app owned */
+    const char *const *alpnProtos;   /* ALPN protocols in preference order; app owned */
+    uint8_t alpnCount;               /* 0 = no ALPN */
+    SSFTLSDSNIFn_t sniFn;            /* NULL = any server_name */
+    void *sniCtx;
     SSFTLSDConn_t *holder[SSF_TLSD_CONFIG_MAX_HANDSHAKES]; /* Permit holders; NULL = free */
     uint16_t attached;               /* Children accepted and not yet closed */
     uint32_t magic;
@@ -83,6 +114,17 @@ struct SSFTLSDConn
     SSFTLSDConnState_t state;
     SSFTLSDListener_t *listener;     /* The listener that accepted it, until close() */
     SSFPortTick_t hsDeadline;        /* When the permit expires, in HANDSHAKE */
+
+    /* What the ClientHello selected */
+    uint16_t group;                  /* Key exchange group */
+    bool isHrr;                      /* group has no client share: a HelloRetryRequest asks */
+    uint16_t scheme;                 /* CertificateVerify signature scheme */
+    uint8_t alpnIndex;               /* Index in the listener's ALPN list, or ALPN_NONE */
+    bool isEarlyData;                /* The client sent early_data; its records are skipped */
+    uint8_t sessionId[32];           /* legacy_session_id, echoed in ServerHello */
+    uint8_t sessionIdLen;
+    uint8_t clientShare[SSF_TLSD_SHARE_SIZE];
+    uint16_t clientShareLen;
 
     /* rec's buffers: receive (records decrypted in place, messages reassembled) and send */
     uint8_t hsBuf[SSF_TLSD_HSBUF_SIZE + SSF_TLS_AEAD_TAG_SIZE];
@@ -103,6 +145,17 @@ void SSFTLSDListenerDeInit(SSFTLSDListener_t *ls);
 /* Sets an optional trace callback for the children accepted from now; NULL disables tracing */
 void SSFTLSDListenerSetTrace(SSFTLSDListener_t *ls, SSFTLSTraceFn_t traceFnOpt,
                              void *traceCtxOpt);
+
+/* Sets, or clears with all NULL / 0, the certificate chain (leaf first) and the leaf's key */
+bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDerOpt,
+                            const uint32_t *chainLensOpt, uint8_t chainCount,
+                            const SSFPKey_t *keyOpt);
+
+/* Sets, or clears with NULL, 0, the ALPN protocols in preference order; false if invalid */
+bool SSFTLSDListenerSetALPN(SSFTLSDListener_t *ls, const char *const *protosOpt, uint8_t count);
+
+/* Sets, or clears with NULL, the server_name check; without one any name is answered */
+void SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, void *ctxOpt);
 
 /* Prepares a TLS child over inner, an idle child of the inner listener's kind */
 void SSFTLSDConnInit(SSFTLSDConn_t *c, SSFNetTransport_t *inner);

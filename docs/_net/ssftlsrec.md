@@ -20,6 +20,9 @@ an application never calls it.
   [`ssfnet.h`](../../_net/ssfnet.h)
 - [`ssftls`](../_crypto/ssftls.md) — key schedule, transcript, AEAD record protection
 - [`ssfhkdf`](../_crypto/ssfhkdf.md), [`ssfcrypt`](../../_crypto/ssfcrypt.h)
+- [`ssfx509`](../_codec/ssfx509.md), [`ssfpkey`](../_codec/ssfpkey.md),
+  [`ssfasn1`](../_codec/ssfasn1.md), [`ssfsha3`](../_crypto/ssfsha3.md) — the certificate and
+  key match
 
 <a id="design"></a>
 
@@ -78,6 +81,7 @@ an application never calls it.
 | [`void SSFTLSRecEnterAppRecvKeys(r)`](#ssftlsrecenterapprecvkeys) | Receive with the peer's application keys |
 | [`void SSFTLSRecEnterAppSendKeys(r)`](#ssftlsrecenterappsendkeys) | Send with this side's application keys |
 | [`void SSFTLSRecExport(r, labelStr, contextOpt, contextLen, okmOut, okmLen)`](#ssftlsrecexport) | TLS-Exporter keying material |
+| [`bool SSFTLSRecCertMatchesKey(der, derLen, key)`](#ssftlsreccertmatcheskey) | Check a leaf certificate holds a private key's public key |
 
 <a id="function-reference"></a>
 
@@ -505,3 +509,24 @@ TLS-Exporter (RFC 8446 7.5). The role checks the handshake is complete and the l
 | `okmLen` | in | `size_t` | Bytes to write, at least 1 |
 
 **Returns:** nothing.
+
+<a id="ssftlsreccertmatcheskey"></a>
+
+### [↑](#functions) [`bool SSFTLSRecCertMatchesKey()`](#functions)
+
+```c
+bool SSFTLSRecCertMatchesKey(const uint8_t *der, uint32_t derLen, const SSFPKey_t *key);
+```
+
+Checks that a role's own leaf certificate goes with its private key: the same key type, and the
+same public key (RSA by modulus and exponent; ML-DSA by `tr`, the hash of the public key the
+key holds; other types by the public key bytes). The certificate is parsed on the stack.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `der` | in-untrusted | `const uint8_t *` | DER leaf certificate. Non-`NULL`. |
+| `derLen` | in | `uint32_t` | Bytes of `der` |
+| `key` | in | `const SSFPKey_t *` | Private key, as decoded by ssfpkey. Non-`NULL`. |
+
+**Returns:** true if the certificate parses and holds `key`'s public key; false otherwise,
+including for a key of type `SSF_PKEY_TYPE_NONE`.

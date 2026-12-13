@@ -269,6 +269,16 @@ behavior either side hits on adversarial input also surfaces as an abort.
   key; SSF and OpenSSL must agree and `SSFSLHDSACheckPublicKey` must accept exactly
   the right length. 2: the stream with the data as Update chunk lengths, and byte 1
   giving End a changed key or R; End must accept exactly when neither changed.
+- `fuzz_tlsd` — the [`ssftlsd`](../../../_net/ssftlsd.h) TLS 1.3 server's ClientHello
+  handling. An input is a 1-byte control header, then a hostile client's first flight as
+  records, delivered to one accepted child. The header chooses an ALPN list on the
+  listener, a server_name check (names starting with `x` are refused), an Ed25519 or P-256
+  certificate, and how `recv()` splits the bytes. Checked: no SSF assertion; the server
+  sends nothing, or exactly one plaintext fatal alert with a description ssftlsd may send
+  there (internal_error for a ClientHello it accepted, until the server flight exists);
+  `recv()` returns WANT_READ only while the message is incomplete, the child ends waiting
+  or failed with its inner transport closed and its permit returned, and `close()` leaves
+  it idle and the listener with no attached child.
 
 ## Running
 
@@ -289,6 +299,7 @@ unittest/tools/fuzz/run.sh mqttpkt 300           # MQTT codec for 5 min
 unittest/tools/fuzz/run.sh mqttc 600             # MQTT client for 10 min
 unittest/tools/fuzz/run.sh mlkem 600             # ML-KEM for 10 min (OpenSSL 3.5+)
 unittest/tools/fuzz/run.sh x509 600              # X.509 parser and chains for 10 min
+unittest/tools/fuzz/run.sh tlsd 600              # TLS server ClientHello for 10 min
 ```
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
@@ -395,6 +406,15 @@ send and shutdown deadlines, SSE keep-alive), a listener that fails to open, the
 not fitting, `SSFHTTPDIsRunning`/`SSFHTTPDGetLocal` and the poll-interval clamp. The unit
 tests cover all of these.
 
+`fuzz_tlsd` (2026-12-13; same host, clang 23 native; the ClientHello stage of ssftlsd, before
+the server flight exists): no finding. A deliberate wrong alert for a bad server_name aborts
+within 60 s. A clean 600 s run: 12,736,272 inputs, 21,191 exec/s, 0 aborts (peak RSS 440 MB);
+then 120 s more from the seven seeds, 0 aborts. Replaying the corpus reaches 84% of
+ssftlsd.c's lines and every line of the ClientHello parser and selection except the share
+sizes of SecP256r1MLKEM768 and SecP384r1MLKEM1024 when chosen with a share. What it does not
+reach is outside the harness (the setters' refusals, other certificate key types, handshake
+timeouts, application data, `open()`/`pollOpen()`/`shutdown()`), covered by the unit tests.
+
 ## Seed corpus
 
 `unittest/tools/fuzz/seed_aes_ctr/`, `unittest/tools/fuzz/seed_ecdsa_verify/`,
@@ -408,7 +428,11 @@ changed at End), `unittest/tools/fuzz/seed_mlkem/` (`m0`..`m3` per mode, `s0` / 
 `unittest/tools/fuzz/seed_lms/` (no patches, per vector), `unittest/tools/fuzz/seed_asn1/` (the
 CMS fixtures' certificates and messages, and a row of primitives), `unittest/tools/fuzz/seed_x509/`
 (`p_` the fixture certificates to parse, `c_` no chain patch, `l_` an empty leaf) and
-`unittest/tools/fuzz/seed_cms/` (`p_` no patch and `r_` the raw message, per fixture) hold seed
+`unittest/tools/fuzz/seed_cms/` (`p_` no patch and `r_` the raw message, per fixture) and
+`unittest/tools/fuzz/seed_tlsd/` (a usual ClientHello; a hybrid share with server_name, ALPN
+and record_size_limit; an Ed25519 certificate with early_data and a final pre_shared_key; a
+ClientHello split across two records; no key share at all; no group in common; a TLS 1.2
+ClientHello without extensions) hold seed
 inputs the fuzzer mutates from. The mqttpkt
 seeds (committed) are named by mode: `f_` streams (a session's packets, UTF-8
 topics, a 2-byte length, a non-minimal length, malformed and partial headers),

@@ -33,6 +33,16 @@ extern "C" {
 #error SSF_TLSD_CONFIG_MAX_HANDSHAKES must be 1..255.
 #endif
 
+/* 1 = a ClientHello listing a hybrid group (RFC 10024) without its share gets a               */
+/* HelloRetryRequest for it, though a classical share was usable; 0 = the classical share is   */
+/* used, and a HelloRetryRequest is sent only when no share is usable                          */
+#ifndef SSF_TLSD_CONFIG_HRR_FOR_PQ
+#define SSF_TLSD_CONFIG_HRR_FOR_PQ (1u)
+#endif
+#if SSF_TLSD_CONFIG_HRR_FOR_PQ > 1u
+#error SSF_TLSD_CONFIG_HRR_FOR_PQ must be 0 or 1.
+#endif
+
 /* Records sent under one application traffic key before a KeyUpdate, 1..2^24 */
 #ifndef SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS
 #define SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS (16777216ul)

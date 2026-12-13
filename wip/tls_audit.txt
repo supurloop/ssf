@@ -367,6 +367,9 @@ N7  Padding removal (ssftls.c, end of Decrypt) is a data-dependent loop; RFC 844
     every record for no confidentiality gain.
 N8  WAIT_PERMIT children are served in poll order, not FIFO; one can lose every race, bounded
     by the app's own timeouts.
+    DONE (decision: document). ssftlsd.md's "Handshake permits" paragraph says a freed permit
+    goes to the first waiting child polled, a waiter has no deadline of its own, and an app
+    wanting fairness rotates where each polling pass starts. No code change.
 
 -----------------------------------------------------------------------------------------------------
 CHECKED AND FOUND CORRECT (coverage)

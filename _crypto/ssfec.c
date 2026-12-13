@@ -85,9 +85,9 @@ static const SSFBNLimb_t _SSFECP256CoefB[8] = {
 /* Gx = 6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296 */
 /* Gy = 4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5 */
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
-/* G is comb entry 1 */
-#define _SSF_EC_P256_GX (_SSFECP256CombStorage[1][0])
-#define _SSF_EC_P256_GY (_SSFECP256CombStorage[1][1])
+/* G is comb mask 1, stored at row 0 */
+#define _SSF_EC_P256_GX (_SSFECP256CombStorage[0][0])
+#define _SSF_EC_P256_GY (_SSFECP256CombStorage[0][1])
 #else
 static const SSFBNLimb_t _SSFECP256Gx[8] = {
     0xD898C296ul, 0xF4A13945ul, 0x2DEB33A0ul, 0x77037D81ul,
@@ -137,9 +137,9 @@ static const SSFBNLimb_t _SSFECP384CoefB[12] = {
 /* Gx = AA87CA22BE8B0537...3A545E3872760AB7 (SP 800-186 3.2.1.4) */
 /* Gy = 3617DE4A96262C6F...7A431D7C90EA0E5F (SP 800-186 3.2.1.4) */
 #if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
-/* G is comb entry 1 */
-#define _SSF_EC_P384_GX (_SSFECP384CombStorage[1][0])
-#define _SSF_EC_P384_GY (_SSFECP384CombStorage[1][1])
+/* G is comb mask 1, stored at row 0 */
+#define _SSF_EC_P384_GX (_SSFECP384CombStorage[0][0])
+#define _SSF_EC_P384_GY (_SSFECP384CombStorage[0][1])
 #else
 static const SSFBNLimb_t _SSFECP384Gx[12] = {
     0x72760AB7ul, 0x3A545E38ul, 0xBF55296Cul, 0x5502F25Dul,
@@ -982,7 +982,7 @@ void SSFECScalarMulDual(SSFECPoint_t *rOut, const SSFBN_t *u1, const SSFECPoint_
 #define _SSF_EC_COMB_NTABLE (1u << _SSF_EC_COMB_H)
 
 /* --------------------------------------------------------------------------------------------- */
-/* pickedOut = entry mask of table ([entry][x, y][n] limbs), constant time: every word is read. */
+/* pickedOut = table[mask] (row mask - 1 of [row][x, y][n] limbs), (0, 0) for mask 0; reads all. */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined: inside _SSFECScalarMulComb the loop runs out of registers on ARMv6-M (each      */
 /* operand reloaded from the stack), and the mask array stays in this leaf frame, beside the    */
@@ -991,7 +991,7 @@ SSF_NOINLINE
 static void _SSFECCombSelect(SSFECPoint_t *pickedOut, const SSFBNLimb_t *table, uint16_t n,
                              uint32_t mask)
 {
-    SSFBNLimb_t m[_SSF_EC_COMB_NTABLE];
+    SSFBNLimb_t m[_SSF_EC_COMB_NTABLE - 1u];
     uint32_t i;
     uint16_t j;
 
@@ -1000,23 +1000,23 @@ static void _SSFECCombSelect(SSFECPoint_t *pickedOut, const SSFBNLimb_t *table, 
     SSF_REQUIRE(n <= pickedOut->x.cap);
     SSF_REQUIRE(n <= pickedOut->y.cap);
 
-    /* One all-ones / zero mask per entry, built without a compare on the secret index */
-    for (i = 0u; i < _SSF_EC_COMB_NTABLE; i++)
+    /* One all-ones / zero mask per row (row i is mask i + 1), no compare on the secret index */
+    for (i = 0u; i < (_SSF_EC_COMB_NTABLE - 1u); i++)
     {
-        SSFBNLimb_t mi = 0u - (SSFBNLimb_t)SSFCryptCTEq(i, mask);
+        SSFBNLimb_t mi = 0u - (SSFBNLimb_t)SSFCryptCTEq(i + 1u, mask);
 
         SSF_CT_VALUE_BARRIER(mi);
         m[i] = mi;
     }
 
-    /* Word by word: OR in every entry's word under its mask; only table[mask] survives */
+    /* Word by word: OR in every row's word under its mask; only row mask - 1 survives, if any */
     for (j = 0u; j < n; j++)
     {
         SSFBNLimb_t ax = 0u;
         SSFBNLimb_t ay = 0u;
         const SSFBNLimb_t *e = &table[j];
 
-        for (i = 0u; i < _SSF_EC_COMB_NTABLE; i++)
+        for (i = 0u; i < (_SSF_EC_COMB_NTABLE - 1u); i++)
         {
             ax |= e[0] & m[i];
             ay |= e[n] & m[i];
@@ -1088,7 +1088,7 @@ static void _SSFECScalarMulComb(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFE
         SSFBNSetOne(&picked.z, c->limbs);
         _SSFECCombSelect(&picked, table, c->limbs, mask);
 
-        /* Save rOut so we can CT-restore it when mask == 0 (table[0] is a sentinel). */
+        /* Save rOut so we can CT-restore it when mask == 0 (the select gave (0, 0)). */
         SSFBNCopy(&rSaved.x, &rOut->x);
         SSFBNCopy(&rSaved.y, &rOut->y);
         SSFBNCopy(&rSaved.z, &rOut->z);
@@ -1096,7 +1096,7 @@ static void _SSFECScalarMulComb(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFE
         /* Comb-runtime guarantees R != table[mask] so the no-double variant is safe. */
         _SSFECPointAddCore(rOut, rOut, &picked, c, true, NULL);
 
-        /* CT-restore rOut when mask == 0 (the add output was garbage from the sentinel). */
+        /* CT-restore rOut when mask == 0 (the add of (0, 0) gave garbage). */
         maskIsZero = (SSFBNLimb_t)SSFCryptCTIsZero(mask);
         SSFBNCondCopy(&rOut->x, &rSaved.x, maskIsZero);
         SSFBNCondCopy(&rOut->y, &rSaved.y, maskIsZero);
@@ -1168,16 +1168,15 @@ void SSFECScalarMulBaseP384(SSFECPoint_t *rOut, const SSFBN_t *k)
 #if (SSF_CONFIG_EC_UNIT_TEST == 1) && \
     ((SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1))
 /* --------------------------------------------------------------------------------------------- */
-/* Test-only: pickedOut = comb select of entry mask; expectOut = that entry read directly.       */
+/* Test-only: pickedOut = comb select of mask (affine X, Y; (0, 0) for mask 0).                  */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFECCombSelectForTest(SSFECPoint_t *pickedOut, SSFECPoint_t *expectOut, SSFECCurve_t curve,
-                             uint32_t mask)
+void _SSFECCombSelectForTest(SSFECPoint_t *pickedOut, SSFECCurve_t curve, uint32_t mask)
 {
     const SSFBNLimb_t *table = NULL;
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
 
     SSF_REQUIRE(pickedOut != NULL);
-    SSF_REQUIRE(expectOut != NULL);
+    SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(mask < _SSF_EC_COMB_NTABLE);
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
     /* Is the curve P-256? */
@@ -1190,14 +1189,6 @@ void _SSFECCombSelectForTest(SSFECPoint_t *pickedOut, SSFECPoint_t *expectOut, S
     SSF_REQUIRE(table != NULL);
 
     _SSFECCombSelect(pickedOut, table, c->limbs, mask);
-    {
-        const SSFBNLimb_t *e = &table[mask * 2u * c->limbs];
-        const SSFBN_t ex = { (SSFBNLimb_t *)&e[0], c->limbs, c->limbs };
-        const SSFBN_t ey = { (SSFBNLimb_t *)&e[c->limbs], c->limbs, c->limbs };
-
-        SSFBNCopy(&expectOut->x, &ex);
-        SSFBNCopy(&expectOut->y, &ey);
-    }
 }
 #endif
 

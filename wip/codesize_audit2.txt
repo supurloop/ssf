@@ -6,7 +6,7 @@ Scope      : flash savings in the library source that cost no speed and no RAM (
              This follows wip/codesize_audit.txt (2026-11-26), which covered build flags, assert
              form, comb window and option switches. Those items are not repeated except where
              their numbers are refreshed (section C).
-Status     : A1, A2, A3, A9, A22, A24 DONE; A23, A25 SKIPPED; others OPEN. Every item was prototyped in a scratch copy.
+Status     : A1, A2, A3, A4, A9, A22, A24 DONE; A23, A25 SKIPPED; others OPEN. Every item was prototyped in a scratch copy.
 
 SUMMARY
 -------
@@ -84,10 +84,16 @@ A3. ssfec.c: Gx/Gy point at comb entry 1                                        
     to CombStorage[1][0]/[1][1] and compile out _SSFECPxxxGx/Gy. The comb includes have to move
     above the params.
 
-A4. ssfec.c + gen_comb.py: drop comb sentinel entry 0                                 156 B
-    When mask is 0 the select returns (0,0), and the existing restore already discards that add.
-    The select then reads 63 entries instead of 64. Risk: medium. tools/gen_comb.py must change.
-    The test-only select fails at ssfec_ut.c:854 until it is adjusted.
+A4. ssfec.c + gen_comb.py: drop comb sentinel entry 0                            161 B, DONE
+    Storage row mask - 1 now holds table[mask]; mask 0 has no row, so the select returns (0, 0)
+    and the existing constant-time restore discards that add. The select reads 2^H - 1 rows.
+    G is row 0. gen_comb.py emits the new layout (and the ASCII dash the headers already had;
+    its default output is now the repo's _crypto/).
+    Measured: text M4 -161 B (H 4 and H 6), M0+ -165 B. Keygen / sign -0.17% to -0.20%
+    instructions, verify -0.05%, ECDH unchanged. Stack unchanged. ctcheck: EC cases pass, gcc
+    and clang, -Os and -O2, M4 and M0+.
+    Tests first: the select test now checks every mask against [sum of 2^(j*d)] G from the
+    generic scalar mul (independent of the table layout) and mask 0 against (0, 0).
 
 A5. ssfx25519.c: one wipe and one base point                                          132 B
     The ladder's 15 field-element locals go into one struct with one SSFCryptSecureZero instead of

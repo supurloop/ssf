@@ -986,35 +986,67 @@ void SSFECUnitTest(void)
         }
     }
 
-    /* ---- ECC item 3: the fused comb-table select returns exactly table[mask], every mask ---- */
+    /* ---- ECC item 3: comb select of mask = sum of [2^(j*d)] G over its bits; 0 -> (0, 0) ---- */
 #if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)
     {
         static const SSFECCurve_t curves[2] = { SSF_EC_CURVE_P256, SSF_EC_CURVE_P384 };
         static const bool built[2] = { (SSF_EC_CONFIG_FIXED_BASE_P256 == 1),
                                        (SSF_EC_CONFIG_FIXED_BASE_P384 == 1) };
         SSFECPOINT_DEFINE(picked, SSF_EC_MAX_LIMBS);
-        SSFECPOINT_DEFINE(expect, SSF_EC_MAX_LIMBS);
+        SSFECPOINT_DEFINE(G, SSF_EC_MAX_LIMBS);
+        SSFECPOINT_DEFINE(R, SSF_EC_MAX_LIMBS);
+        SSFBN_DEFINE(s, SSF_EC_MAX_LIMBS);
+        SSFBN_DEFINE(ex, SSF_EC_MAX_LIMBS);
+        SSFBN_DEFINE(ey, SSF_EC_MAX_LIMBS);
         uint32_t mask;
+        uint32_t j;
         uint16_t ci;
 
         for (ci = 0u; ci < 2u; ci++)
         {
+            const SSFECCurveParams_t *c;
+            uint32_t d;
+
+            /* Is this curve's comb table compiled in? */
             if (!built[ci]) continue;
+            c = SSFECGetCurveParams(curves[ci]);
+            SSF_ASSERT(c != NULL);
+            d = ((c->bytes * 8u) + SSF_EC_FIXED_BASE_COMB_H - 1u) / SSF_EC_FIXED_BASE_COMB_H;
+            SSFECPointFromAffine(&G, &c->gx, &c->gy, curves[ci]);
             for (mask = 0u; mask < (1u << SSF_EC_FIXED_BASE_COMB_H); mask++)
             {
                 /* Fill picked with garbage first: the select must overwrite every word */
                 memset(picked.x.limbs, 0xA5, (size_t)picked.x.cap * sizeof(SSFBNLimb_t));
                 memset(picked.y.limbs, 0x5A, (size_t)picked.y.cap * sizeof(SSFBNLimb_t));
-                _SSFECCombSelectForTest(&picked, &expect, curves[ci], mask);
-                SSF_ASSERT(picked.x.len == expect.x.len);
-                SSF_ASSERT(picked.y.len == expect.y.len);
-                SSF_ASSERT(SSFBNCmp(&picked.x, &expect.x) == 0);
-                SSF_ASSERT(SSFBNCmp(&picked.y, &expect.y) == 0);
+                _SSFECCombSelectForTest(&picked, curves[ci], mask);
+                SSF_ASSERT(picked.x.len == c->limbs);
+                SSF_ASSERT(picked.y.len == c->limbs);
+
+                /* Is the mask 0 (no entry: the runtime discards that add)? */
+                if (mask == 0u)
+                {
+                    /* Yes, the select gives (0, 0) */
+                    SSF_ASSERT(SSFBNIsZero(&picked.x));
+                    SSF_ASSERT(SSFBNIsZero(&picked.y));
+                    continue;
+                }
+
+                /* No, expected = [sum of 2^(j*d) over set bits j] G by the generic scalar mul */
+                SSFBNSetZero(&s, c->limbs);
+                for (j = 0u; j < SSF_EC_FIXED_BASE_COMB_H; j++)
+                {
+                    /* Is strip j in the mask? */
+                    if ((mask & (1u << j)) != 0u) SSFBNSetBit(&s, j * d);
+                }
+                SSFECScalarMul(&R, &s, &G, curves[ci]);
+                SSF_ASSERT(SSFECPointToAffine(&ex, &ey, &R, curves[ci]));
+                SSF_ASSERT(SSFBNCmp(&picked.x, &ex) == 0);
+                SSF_ASSERT(SSFBNCmp(&picked.y, &ey) == 0);
             }
-            /* Comb entry 1 is the generator G */
-            _SSFECCombSelectForTest(&picked, &expect, curves[ci], 1u);
-            SSF_ASSERT(SSFBNCmp(&picked.x, &SSFECGetCurveParams(curves[ci])->gx) == 0);
-            SSF_ASSERT(SSFBNCmp(&picked.y, &SSFECGetCurveParams(curves[ci])->gy) == 0);
+            /* Mask 1 is the generator G */
+            _SSFECCombSelectForTest(&picked, curves[ci], 1u);
+            SSF_ASSERT(SSFBNCmp(&picked.x, &c->gx) == 0);
+            SSF_ASSERT(SSFBNCmp(&picked.y, &c->gy) == 0);
         }
     }
 #endif

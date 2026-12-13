@@ -19,8 +19,8 @@ extern "C" {
 /* ssfec fixed-base scalar-mul tables. Default to whichever of ENABLE_P256 / ENABLE_P384 is on  */
 /* -- the comb table is useless without the curve and SSFECScalarMulBaseP{256,384} would deref */
 /* a NULL curve-params struct at runtime if the curve were disabled. Override either flag to 0 */
-/* to skip the comb table (saves 4 KB P-256 / 6 KB P-384 of rodata at H 6; ~3-4x slower keygen */
-/* / sign / fixed-base verify). Setting to 1 for a disabled curve is a compile error.          */
+/* to skip the comb table (saves 3.9 KB P-256 / 5.9 KB P-384 of rodata at H 6; ~3-4x slower    */
+/* keygen / sign / fixed-base verify). Setting to 1 for a disabled curve is a compile error.   */
 #ifndef SSF_EC_CONFIG_FIXED_BASE_P256
 #define SSF_EC_CONFIG_FIXED_BASE_P256        SSF_EC_CONFIG_ENABLE_P256
 #endif
@@ -32,9 +32,9 @@ extern "C" {
 /* P384. Larger h shrinks the per-call iteration count from d=ceil(n/h) to d=ceil(n/h+1) at   */
 /* the cost of a 2x-larger precomputed table in .rodata. RAM/stack and .text are unchanged.   */
 /*                                                                                            */
-/*   4 -- minimal Flash, slowest. Tables 2.5 KB total.          Baseline.                     */
-/*   5 -- balanced.            Tables 5 KB total (+2.5 KB).    ~15-17% faster [k]G.           */
-/*   6 -- maximum perf.        Tables 10 KB total (+7.5 KB).   ~22-25% faster [k]G.           */
+/*   4 -- minimal Flash, slowest. Tables 2.3 KB total.          Baseline.                     */
+/*   5 -- balanced.            Tables 4.8 KB total (+2.5 KB).  ~15-17% faster [k]G.           */
+/*   6 -- maximum perf.        Tables 9.8 KB total (+7.5 KB).  ~22-25% faster [k]G.           */
 /*                                                                                            */
 /* Affects: SSFECScalarMulBaseP256, SSFECScalarMulBaseP384, SSFECScalarMulDualBase, ECDSA     */
 /* KeyGen and Sign (which use the comb internally). Verify is mostly variable-base so gain   */

@@ -4,9 +4,9 @@
 /* ssfec_p256_comb_table_h4.h                                                                  */
 /* Precomputed Lim-Lee comb table for fixed-base P256 scalar multiplication.                  */
 /*                                                                                               */
-/* Layout: 16 entries x 2 coordinates (X, Y) x 8 limbs (32-bit, little-endian limb order).   */
+/* Layout: 15 entries x 2 coordinates (X, Y) x 8 limbs (32-bit, little-endian limb order).   */
 /* h = 4 strips, d = 64 bits per strip. Entries are in AFFINE form (Z = 1 implicit).                */
-/* Entry 0 is a sentinel; the comb runtime restores r from a saved copy when mask==0.            */
+/* Row mask - 1 holds table[mask]; mask 0 has no row (the select returns (0, 0), add discarded). */
 /*                                                                                               */
 /* table[mask] = sum_{j: bit j of mask is set} G_j  where G_j = [2^(j*64)] G  for j in 0..3.    */
 /*                                                                                               */
@@ -18,12 +18,7 @@
 #ifndef SSF_EC_P256_COMB_TABLE_H4_INCLUDE
 #define SSF_EC_P256_COMB_TABLE_H4_INCLUDE
 
-static const SSFBNLimb_t _SSFECP256CombStorage[16][2][8] = {
-    /* table[ 0] = O (identity sentinel; runtime restores r when mask==0) */
-    {
-        { 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u },
-        { 0x00000001u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u },
-    },
+static const SSFBNLimb_t _SSFECP256CombStorage[15][2][8] = {
     /* table[ 1] = G_0 (affine) */
     {
         { 0xD898C296u, 0xF4A13945u, 0x2DEB33A0u, 0x77037D81u, 0x63A440F2u, 0xF8BCE6E5u, 0xE12C4247u, 0x6B17D1F2u },

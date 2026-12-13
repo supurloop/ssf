@@ -167,9 +167,8 @@ void _SSFECPointAddMixedNoDoubleForTest(SSFECPoint_t *rOut, const SSFECPoint_t *
                                         const SSFECPoint_t *q, SSFECCurve_t curve);
 
 #if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)
-/* Test wrapper: picked = the comb-table select of entry mask; expect = that entry read directly */
-void _SSFECCombSelectForTest(SSFECPoint_t *pickedOut, SSFECPoint_t *expectOut, SSFECCurve_t curve,
-                             uint32_t mask);
+/* Test wrapper: picked = the comb-table select of mask (affine X, Y; (0, 0) for mask 0) */
+void _SSFECCombSelectForTest(SSFECPoint_t *pickedOut, SSFECCurve_t curve, uint32_t mask);
 #endif
 
 #if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)

@@ -204,6 +204,9 @@
     <ClCompile Include="..\_net\ssftlsc.c">
       <Filter>_net</Filter>
     </ClCompile>
+    <ClCompile Include="..\_net\ssftlsrec.c">
+      <Filter>_net</Filter>
+    </ClCompile>
     <ClCompile Include="_net\ssftlsc_ut.c">
       <Filter>_net</Filter>
     </ClCompile>
@@ -677,6 +680,9 @@
       <Filter>_net</Filter>
     </ClInclude>
     <ClInclude Include="..\_net\ssftlsc.h">
+      <Filter>_net</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_net\ssftlsrec.h">
       <Filter>_net</Filter>
     </ClInclude>
     <ClInclude Include="_net\ssftlsc_ut_client.h">

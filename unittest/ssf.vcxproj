@@ -278,6 +278,7 @@
     <ClCompile Include="..\_net\ssfsntpc.c" />
     <ClCompile Include="_net\ssfsntpc_ut.c" />
     <ClCompile Include="..\_net\ssftlsc.c" />
+    <ClCompile Include="..\_net\ssftlsrec.c" />
     <ClCompile Include="_net\ssftlsc_ut.c" />
     <ClCompile Include="..\_osal\ssflptask.c" />
     <ClCompile Include="_osal\ssflptask_ut.c" />
@@ -454,6 +455,7 @@
     <ClInclude Include="..\_net\ssfnetws.h" />
     <ClInclude Include="..\_net\ssfsntpc.h" />
     <ClInclude Include="..\_net\ssftlsc.h" />
+    <ClInclude Include="..\_net\ssftlsrec.h" />
     <ClInclude Include="_net\ssftlsc_ut_client.h" />
     <ClInclude Include="_net\ssftlsc_ut_rfc8448.h" />
     <ClInclude Include="..\_opt\ssfasn1_opt.h" />

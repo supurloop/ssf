@@ -1749,12 +1749,13 @@ static void _SSFHTTPCUTTls(void)
     opts.tlsOpt = &tls;
     conn = _SSFHTTPCUTOpenRec(&opts, &rec);
     slot0 = conn;
-    SSF_ASSERT((conn->tls != NULL) && (conn->tls->inner == &_utTcp[0]));
+    SSF_ASSERT((conn->tls != NULL) && (conn->tls->rec.inner == &_utTcp[0]));
     SSF_ASSERT(conn->tls->trust.count == 1u);
     SSF_ASSERT(conn->tls->alpnCount == 1u);
     SSF_ASSERT(strcmp(conn->tls->alpnProtos[0], "http/1.1") == 0);
     SSF_ASSERT((conn->tls->clientChainCount == 1u) && (conn->tls->clientKey == &key));
-    SSF_ASSERT((conn->tls->trace.fn == _SSFHTTPCUTTrace) && (conn->tls->trace.userCtx == &rec));
+    SSF_ASSERT((conn->tls->rec.trace.fn == _SSFHTTPCUTTrace) &&
+               (conn->tls->rec.trace.userCtx == &rec));
     SSF_ASSERT(SSFTLSCGetHandshakeState(conn->tls) == SSF_TLSC_HS_IDLE);
     SSFHTTPCClose(conn);
     _SSFHTTPCUTDrain();
@@ -1768,7 +1769,7 @@ static void _SSFHTTPCUTTls(void)
     tls.traceFnOpt = NULL;
     tls.traceCtxOpt = NULL;
     conn = _SSFHTTPCUTOpenRec(&opts, &rec);
-    SSF_ASSERT((conn->tls->clientChainCount == 0u) && (conn->tls->trace.fn == NULL));
+    SSF_ASSERT((conn->tls->clientChainCount == 0u) && (conn->tls->rec.trace.fn == NULL));
     SSF_ASSERT(conn->tls->alpnCount == 1u);
     SSFHTTPCClose(conn);
     _SSFHTTPCUTDrain();
@@ -1938,8 +1939,8 @@ static void _SSFHTTPCUTTls(void)
         SSF_ASSERT(_utMock[0].outLen == (chRecLen + 6u + sizeof(_utR8ClientFinRecord)));
         _UTR8CheckClientFinished(&_utMock[0].out[chRecLen + 6u], sizeof(_utR8ClientFinRecord));
         /* The flight is not the trace's, so neither are the application secrets: the session's */
-        memcpy(cAp, conn->tls->clientAppTrafficSecret, sizeof(cAp));
-        memcpy(sAp, conn->tls->serverAppTrafficSecret, sizeof(sAp));
+        memcpy(cAp, conn->tls->rec.clientAppTrafficSecret, sizeof(cAp));
+        memcpy(sAp, conn->tls->rec.serverAppTrafficSecret, sizeof(sAp));
 
         /* The request goes out as one application_data record under the client's app keys */
         _SSFHTTPCUTPump();

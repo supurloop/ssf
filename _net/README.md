@@ -16,6 +16,7 @@ Network protocol clients and servers, and the byte stream transport and listener
 | ssfnet | Non-blocking byte stream transport and listener interfaces | ssfnet.h | [below](#ssfnet-transport-interface) |
 | ssfnetsock | Plaintext TCP or UDP transport and TCP listener over BSD sockets or Winsock, with non-blocking name resolution | ssfnetsock.c, ssfnetsock.h | [below](#ssfnetsock-tcp-and-udp-transport) |
 | ssftlsc | TLS 1.3 client transport (RFC 8446) over another transport; carries MQTT over TLS | ssftlsc.c, ssftlsc.h | [below](#ssftlsc-tls-13-client) |
+| ssftlsrec | TLS 1.3 record connection shared by the TLS roles: records, alerts, close_notify, KeyUpdate, application keys, exporter; not called by applications | ssftlsrec.c, ssftlsrec.h | [ssftlsrec.md](../docs/_net/ssftlsrec.md) |
 | ssfnetws | WebSocket client transport (RFC 6455) over another transport: ws:// on ssfnetsock, wss:// on ssftlsc; carries MQTT over WebSockets | ssfnetws.c, ssfnetws.h | [ssfnetws.md](../docs/_net/ssfnetws.md) |
 
 ## ssfnet Transport Interface

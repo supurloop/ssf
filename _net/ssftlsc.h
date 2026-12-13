@@ -41,6 +41,7 @@ extern "C" {
 #include "ssfport.h"
 #include "ssftls.h"
 #include "ssfnet.h"
+#include "ssftlsrec.h"
 #include "ssfx509.h"
 #include "ssfpkey.h"
 
@@ -149,21 +150,6 @@ typedef enum
     SSF_TLSC_LEAF_KEY_MLDSA87
 } SSFTLSCLeafKey_t;
 
-/* Partial I/O tracking for resumable record send/receive */
-typedef struct SSFTLSCIOCtx
-{
-    uint8_t hdr[SSF_TLS_RECORD_HEADER_SIZE]; /* The record header being received / judged */
-    size_t hdrPos;                   /* Header bytes received into hdr */
-    uint16_t fragLen;
-    size_t fragPos;
-    uint8_t *fragDst;                /* Where the fragment is being received (in hsBuf) */
-    bool hdrComplete;
-    uint8_t sendRecordBuf[SSF_TLS_RECORD_HEADER_SIZE + SSF_TLSC_CONFIG_MAX_SEND_RECORD + 1u +
-                          SSF_TLS_AEAD_TAG_SIZE];
-    size_t sendTotal;
-    size_t sendPos;
-    bool sendPending;
-} SSFTLSCIOCtx_t;
 
 #define SSF_TLSC_MAX_HOST_SIZE (256u)   /* Host name passed to open(), including the NUL */
 /* hsBuf's data room for a whole TLSInnerPlaintext, behind a partly received handshake message */
@@ -247,43 +233,11 @@ typedef struct SSFTLSCIOCtx
 typedef struct SSFTLSCSession
 {
     SSFNetTransport_t transport;     /* Must be first; this is what a client is handed */
-    SSFNetTransport_t *inner;        /* Byte stream the records travel over */
-    bool peerClosed;                 /* Inner transport reported CLOSED */
-    bool innerOpen;                  /* inner->open() succeeded and close() is still owed */
-    bool ioFailed;                   /* Inner transport failed: no alert can be delivered */
-    bool peerAlerted;                /* Peer sent a fatal alert: none is sent back (RFC 8446 6) */
-    bool peerCloseNotify;            /* Peer sent close_notify: answered with close_notify */
-    bool closeNotifySent;            /* shutdown() encrypted close_notify: no more data sent */
-    bool clientHelloSent;            /* The peer has seen this handshake begin */
-    uint8_t pendingAlert;            /* Fatal alert for the first failure; 0 = none recorded */
+    SSFTLSRec_t rec;                 /* The record connection shared with the server role */
 
-    /* Negotiated */
-    uint16_t cipherSuite;
-    SSFHMACHash_t hash;
-    uint16_t hashLen;
-    uint16_t keyLen;
-    bool connected;
-
-    /* Key material */
+    /* Handshake traffic secrets */
     uint8_t clientHsTrafficSecret[SSF_TLS_MAX_HASH_SIZE];
     uint8_t serverHsTrafficSecret[SSF_TLS_MAX_HASH_SIZE];
-    uint8_t clientAppTrafficSecret[SSF_TLS_MAX_HASH_SIZE];
-    uint8_t serverAppTrafficSecret[SSF_TLS_MAX_HASH_SIZE];
-    uint8_t exporterMasterSecret[SSF_TLS_MAX_HASH_SIZE];
-
-    /* Record encryption state (send/recv) */
-    SSFTLSRecordState_t sendState;
-    SSFTLSRecordState_t recvState;
-    bool sendStateInited;            /* sendState holds keys and must be de-initialized */
-    bool recvStateInited;
-    bool sendEncrypted;
-    bool recvEncrypted;
-
-    /* Runtime trace callback (NULL = disabled, zero overhead) */
-    SSFTLSTraceCtx_t trace;
-
-    /* Transcript hash */
-    SSFTLSTranscript_t transcript;
 
     /* Trust store */
     SSFTLSCTrustStore_t trust;
@@ -314,21 +268,10 @@ typedef struct SSFTLSCSession
     uint16_t hrrGroup;               /* Group the HRR selected; the only share in ClientHello2 */
     uint16_t hrrSuite;               /* Cipher suite the HRR selected; ServerHello must match */
 
-    /* record_size_limit (RFC 8449): largest TLSInnerPlaintext the server accepts, 0 = none */
-    uint16_t peerRecordLimit;
-
     /* CertificateRequest received; clientScheme 0 = answer with an empty Certificate */
     bool certRequested;
     uint16_t clientScheme;
     uint32_t certSendOff;            /* Bytes of the client flight message sent so far */
-
-    /* Post-handshake handshake message (RFC 8446 4.6) being parsed record by record */
-    uint8_t phHdr[4];
-    uint8_t phHdrLen;
-    uint8_t phType;
-    uint32_t phRemain;
-    bool keyUpdateOwed;              /* Server asked for a KeyUpdate: sent before the next data */
-    uint32_t sendRecordsOnKey;       /* Records sent under the current client application key */
 
     /* Handshake scratch: one buffer owned by one phase at a time, length in hsScratchLen */
     union
@@ -341,13 +284,11 @@ typedef struct SSFTLSCSession
     } hsScratch;
     size_t hsScratchLen;
 
-    /* The one receive buffer: records decrypted in place, handshake messages reassembled */
+    /* rec's buffers: the receive buffer (records decrypted in place, handshake messages     */
+    /* reassembled) and the send record buffer                                              */
     uint8_t hsBuf[SSF_TLSC_HSBUF_SIZE + SSF_TLS_AEAD_TAG_SIZE];
-    size_t hsBufLen;                 /* Total bytes in hsBuf */
-    size_t hsBufPos;                 /* Current parse position */
-
-    /* Partial I/O context for resumable record send/receive */
-    SSFTLSCIOCtx_t ioCtx;
+    uint8_t sendRecordBuf[SSF_TLS_RECORD_HEADER_SIZE + SSF_TLSC_CONFIG_MAX_SEND_RECORD + 1u +
+                          SSF_TLS_AEAD_TAG_SIZE];
 
     /* Async handshake state */
     SSFTLSCHandshakeState_t hsState;
@@ -450,9 +391,6 @@ bool _SSFTLSCParseCertificateForTest(const uint8_t *body, size_t bodyLen, const 
 bool _SSFTLSCParseCertificateSeenForTest(const uint8_t *body, size_t bodyLen,
                                          const uint8_t **dersOut, uint32_t *lensOut,
                                          uint8_t *countOut, uint8_t *seenOut);
-extern void (*_ssftlscScrubTestHook)(void *ctx, const char *whatStr, const void *buf,
-                                     size_t bufLen);
-extern void *_ssftlscScrubTestHookCtx;
 extern bool (*_ssftlscEntropyTestHook)(const uint8_t *buf, size_t bufLen);
 bool _SSFTLSCIsIPLiteralForTest(const char *hostStr);
 bool _SSFTLSCSchemeMatchesKeyForTest(uint16_t scheme, SSFTLSCLeafKey_t key);

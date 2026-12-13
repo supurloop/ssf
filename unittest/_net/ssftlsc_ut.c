@@ -1801,7 +1801,7 @@ static void _SSFTLSCUTPostHandshake(void)
     SSF_TLSC_UT_PH_RESET();
     _SSFTLSCUTPh(s, nst, sizeof(nst), true, 0u, SSF_TLSC_UT_NOKU);
     for (i = 0; i < sizeof(nst); i++) _SSFTLSCUTPh(s, &nst[i], 1u, true, 0u, SSF_TLSC_UT_NOKU);
-    SSF_ASSERT((s->phHdrLen == 0u) && (s->phRemain == 0u));        /* Between messages */
+    SSF_ASSERT((s->rec.phHdrLen == 0u) && (s->rec.phRemain == 0u));        /* Between messages */
     /* KeyUpdate, each request value; after a ticket in the same record */
     _SSFTLSCUTPh(s, ku0, sizeof(ku0), true, 0u, 0u);
     _SSFTLSCUTPh(s, ku1, sizeof(ku1), true, 0u, 1u);
@@ -1867,15 +1867,15 @@ static void _SSFTLSCUTPostHandshake(void)
         uint8_t secret[48];
 
         memset(s, 0, sizeof(*s));
-        s->hash = SSF_HMAC_HASH_SHA256;
-        s->hashLen = 32u;
+        s->rec.hash = SSF_HMAC_HASH_SHA256;
+        s->rec.hashLen = 32u;
         for (i = 0; i < 32u; i++) secret[i] = (uint8_t)i;
         _SSFTLSCNextTrafficSecretForTest(s, secret);
         SSF_ASSERT(memcmp(secret, n1, 32u) == 0);
         _SSFTLSCNextTrafficSecretForTest(s, secret);              /* Generation 2 */
         SSF_ASSERT(memcmp(secret, n2, 32u) == 0);
-        s->hash = SSF_HMAC_HASH_SHA384;
-        s->hashLen = 48u;
+        s->rec.hash = SSF_HMAC_HASH_SHA384;
+        s->rec.hashLen = 48u;
         for (i = 0; i < 48u; i++) secret[i] = (uint8_t)i;
         _SSFTLSCNextTrafficSecretForTest(s, secret);
         SSF_ASSERT(memcmp(secret, m1, 48u) == 0);
@@ -2042,22 +2042,22 @@ static void _UTAppSession(SSFTLSCSession_t *s)
     memset(_utSrvSecret, 0x11, sizeof(_utSrvSecret));
     memset(_utCliSecret, 0x22, sizeof(_utCliSecret));
     SSFTLSCInit(s, &_utFake, NULL);
-    s->cipherSuite = SSF_TLS_CS_AES_128_GCM_SHA256;
-    s->hash = SSF_HMAC_HASH_SHA256;
-    s->hashLen = 32u;
-    s->keyLen = 16u;
-    memcpy(s->serverAppTrafficSecret, _utSrvSecret, 32u);
-    memcpy(s->clientAppTrafficSecret, _utCliSecret, 32u);
-    SSFTLSDeriveTrafficKeys(s->hash, _utSrvSecret, 32u, key, sizeof(key), iv, sizeof(iv));
-    SSFTLSRecordStateInit(&s->recvState, s->cipherSuite, key, sizeof(key), iv, sizeof(iv));
-    SSFTLSDeriveTrafficKeys(s->hash, _utCliSecret, 32u, key, sizeof(key), iv, sizeof(iv));
-    SSFTLSRecordStateInit(&s->sendState, s->cipherSuite, key, sizeof(key), iv, sizeof(iv));
-    s->recvStateInited = true;
-    s->sendStateInited = true;
-    s->recvEncrypted = true;
-    s->sendEncrypted = true;
-    s->connected = true;
-    s->innerOpen = true;
+    s->rec.cipherSuite = SSF_TLS_CS_AES_128_GCM_SHA256;
+    s->rec.hash = SSF_HMAC_HASH_SHA256;
+    s->rec.hashLen = 32u;
+    s->rec.keyLen = 16u;
+    memcpy(s->rec.serverAppTrafficSecret, _utSrvSecret, 32u);
+    memcpy(s->rec.clientAppTrafficSecret, _utCliSecret, 32u);
+    SSFTLSDeriveTrafficKeys(s->rec.hash, _utSrvSecret, 32u, key, sizeof(key), iv, sizeof(iv));
+    SSFTLSRecordStateInit(&s->rec.recvState, s->rec.cipherSuite, key, sizeof(key), iv, sizeof(iv));
+    SSFTLSDeriveTrafficKeys(s->rec.hash, _utCliSecret, 32u, key, sizeof(key), iv, sizeof(iv));
+    SSFTLSRecordStateInit(&s->rec.sendState, s->rec.cipherSuite, key, sizeof(key), iv, sizeof(iv));
+    s->rec.recvStateInited = true;
+    s->rec.sendStateInited = true;
+    s->rec.recvEncrypted = true;
+    s->rec.sendEncrypted = true;
+    s->rec.connected = true;
+    s->rec.innerOpen = true;
     s->hsState = SSF_TLSC_HS_COMPLETE;
     memset(&_utSrvSend, 0, sizeof(_utSrvSend));          /* Test keys only: start them fresh */
     memset(&_utSrvRecv, 0, sizeof(_utSrvRecv));
@@ -2302,7 +2302,7 @@ static void _SSFTLSCUTClientHelloSent(void)
     SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_WANT_READ);
     SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
     SSFTLSCDeInit(s);
-    SSF_ASSERT(s->clientHelloSent == false);
+    SSF_ASSERT(s->rec.helloSent == false);
 
     /* ---- DBC ---- */
     {
@@ -2343,7 +2343,7 @@ static void _SSFTLSCUTAppData(void)
     _UTSrvRecord(SSF_TLS_CT_HANDSHAKE, nst, 6u);
     _UTSrvRecord(SSF_TLS_CT_APPLICATION, (const uint8_t *)"abc", 3u);
     SSF_ASSERT(t->recv(t, buf, sizeof(buf), &n) == SSF_NET_IO_ERROR);
-    SSF_ASSERT(s->pendingAlert == SSF_TLS_ALERT_UNEXPECTED_MSG);
+    SSF_ASSERT(s->rec.pendingAlert == SSF_TLS_ALERT_UNEXPECTED_MSG);
     SSFTLSCDeInit(s);
 
     /* Requested server KeyUpdate: client sends its KeyUpdate under the old key, then data */
@@ -2355,7 +2355,7 @@ static void _SSFTLSCUTAppData(void)
     _UTSrvRecord(SSF_TLS_CT_APPLICATION, (const uint8_t *)"abc", 3u);
     SSF_ASSERT((t->recv(t, buf, sizeof(buf), &n) == SSF_NET_IO_SUCCESS) && (n == 3u) &&
                (memcmp(buf, "abc", 3u) == 0));
-    SSF_ASSERT(s->keyUpdateOwed);
+    SSF_ASSERT(s->rec.keyUpdateOwed);
     SSF_ASSERT((t->send(t, (const uint8_t *)"xyz", 3u, &n) == SSF_NET_IO_SUCCESS) && (n == 3u));
     off = 0;
     ct = _UTCliRecord(&off, buf, sizeof(buf), &n);
@@ -2367,7 +2367,7 @@ static void _SSFTLSCUTAppData(void)
     ct = _UTCliRecord(&off, buf, sizeof(buf), &n);
     SSF_ASSERT((ct == SSF_TLS_CT_APPLICATION) && (n == 3u) && (memcmp(buf, "xyz", 3u) == 0));
     SSF_ASSERT(off == _utFakeOutLen);
-    SSF_ASSERT(!s->keyUpdateOwed);
+    SSF_ASSERT(!s->rec.keyUpdateOwed);
     /* No further KeyUpdate on the next send */
     _utFakeOutLen = 0;
     SSF_ASSERT(t->send(t, (const uint8_t *)"q", 1u, &n) == SSF_NET_IO_SUCCESS);
@@ -2378,7 +2378,7 @@ static void _SSFTLSCUTAppData(void)
 
     /* The record limit: once reached, the next send() updates the client key first */
     _UTAppSession(s);
-    s->sendRecordsOnKey = SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS;
+    s->rec.sendRecordsOnKey = SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS;
     SSF_ASSERT(t->send(t, (const uint8_t *)"xyz", 3u, &n) == SSF_NET_IO_SUCCESS);
     off = 0;
     SSF_ASSERT(_UTCliRecord(&off, buf, sizeof(buf), &n) == SSF_TLS_CT_HANDSHAKE);
@@ -2387,7 +2387,7 @@ static void _SSFTLSCUTAppData(void)
     _SSFTLSCNextTrafficSecretForTest(s, _utCliSecret);
     _UTStateFrom(&_utSrvRecv, _utCliSecret);
     SSF_ASSERT(_UTCliRecord(&off, buf, sizeof(buf), &n) == SSF_TLS_CT_APPLICATION);
-    SSF_ASSERT(s->sendRecordsOnKey == 1u);
+    SSF_ASSERT(s->rec.sendRecordsOnKey == 1u);
     SSFTLSCDeInit(s);
     SSFTLSRecordStateDeInit(&_utSrvSend);
     SSFTLSRecordStateDeInit(&_utSrvRecv);
@@ -3215,7 +3215,7 @@ static uint8_t _UTAppRecordAlert(uint8_t ct, size_t len)
     if ((ct == SSF_TLS_CT_CHANGE_CIPHER) && (len > 0u)) _utFakeIn[5] = 0x01u;
     _utFakeInLen = (5u + len);
     SSF_ASSERT(s->transport.recv(&s->transport, buf, sizeof(buf), &n) == SSF_NET_IO_ERROR);
-    alert = s->pendingAlert;
+    alert = s->rec.pendingAlert;
     SSFTLSCDeInit(s);
     SSFTLSRecordStateDeInit(&_utSrvSend);
     SSFTLSRecordStateDeInit(&_utSrvRecv);
@@ -3388,12 +3388,12 @@ static void _SSFTLSCUTRfc8448Simple(void)
 #endif /* _UT_R8_FULL */
     SSF_ASSERT(r == SSF_NET_IO_SUCCESS);
     SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_COMPLETE);
-    SSF_ASSERT((s->cipherSuite == SSF_TLS_CS_AES_128_GCM_SHA256) && (s->hashLen == 32u));
-    SSF_ASSERT(memcmp(s->clientAppTrafficSecret, _utR8CApTraffic, 32u) == 0);
-    SSF_ASSERT(memcmp(s->serverAppTrafficSecret, _utR8SApTraffic, 32u) == 0);
+    SSF_ASSERT((s->rec.cipherSuite == SSF_TLS_CS_AES_128_GCM_SHA256) && (s->rec.hashLen == 32u));
+    SSF_ASSERT(memcmp(s->rec.clientAppTrafficSecret, _utR8CApTraffic, 32u) == 0);
+    SSF_ASSERT(memcmp(s->rec.serverAppTrafficSecret, _utR8SApTraffic, 32u) == 0);
 
     /* ---- Exporter (RFC 8446 7.5): the trace's exporter secret, EAP-TLS key material ---- */
-    SSF_ASSERT(memcmp(s->exporterMasterSecret, _utR8ExpMaster, 32u) == 0);
+    SSF_ASSERT(memcmp(s->rec.exporterMasterSecret, _utR8ExpMaster, 32u) == 0);
     SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "EXPORTER_EAP_TLS_Key_Material", eapType,
                                            sizeof(eapType), exp, 128u));
     SSF_ASSERT(memcmp(exp, _utR8ExpKeyMaterial, 128u) == 0);
@@ -3444,7 +3444,7 @@ static void _SSFTLSCUTRfc8448Simple(void)
     SSF_ASSERT((r == SSF_NET_IO_CLOSED) && (n == 0u));
     SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s));
     /* The connection is over: the exporter secret is wiped with the others */
-    SSF_ASSERT(_SSFTLSCUTIsZero(s->exporterMasterSecret, sizeof(s->exporterMasterSecret)));
+    SSF_ASSERT(_SSFTLSCUTIsZero(s->rec.exporterMasterSecret, sizeof(s->rec.exporterMasterSecret)));
     SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "test label", NULL, 0, exp, 32u) == false);
     t->close(t);
     SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
@@ -4026,8 +4026,8 @@ static bool _UTR8Finish(SSFTLSCSession_t *s, const uint8_t *cHs, const uint8_t *
     /* No */
     SSF_ASSERT((hsChecked) && (r == SSF_NET_IO_SUCCESS));
     SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_COMPLETE);
-    SSF_ASSERT(memcmp(s->clientAppTrafficSecret, cAp, 32u) == 0);
-    SSF_ASSERT(memcmp(s->serverAppTrafficSecret, sAp, 32u) == 0);
+    SSF_ASSERT(memcmp(s->rec.clientAppTrafficSecret, cAp, 32u) == 0);
+    SSF_ASSERT(memcmp(s->rec.serverAppTrafficSecret, sAp, 32u) == 0);
     return true;
 }
 
@@ -4285,11 +4285,11 @@ static void _UTSessionWiped(const SSFTLSCSession_t *s)
     SSF_ASSERT(_UTZero(s->savedHandshakeSecret, sizeof(s->savedHandshakeSecret)));
     SSF_ASSERT(_UTZero(s->clientHsTrafficSecret, sizeof(s->clientHsTrafficSecret)));
     SSF_ASSERT(_UTZero(s->serverHsTrafficSecret, sizeof(s->serverHsTrafficSecret)));
-    SSF_ASSERT(_UTZero(s->clientAppTrafficSecret, sizeof(s->clientAppTrafficSecret)));
-    SSF_ASSERT(_UTZero(s->serverAppTrafficSecret, sizeof(s->serverAppTrafficSecret)));
-    SSF_ASSERT(_UTZero(s->exporterMasterSecret, sizeof(s->exporterMasterSecret)));
+    SSF_ASSERT(_UTZero(s->rec.clientAppTrafficSecret, sizeof(s->rec.clientAppTrafficSecret)));
+    SSF_ASSERT(_UTZero(s->rec.serverAppTrafficSecret, sizeof(s->rec.serverAppTrafficSecret)));
+    SSF_ASSERT(_UTZero(s->rec.exporterMasterSecret, sizeof(s->rec.exporterMasterSecret)));
     SSF_ASSERT(_UTZero(s->hsBuf, sizeof(s->hsBuf)));
-    SSF_ASSERT((!s->sendStateInited) && (!s->recvStateInited));
+    SSF_ASSERT((!s->rec.sendStateInited) && (!s->rec.recvStateInited));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4455,7 +4455,7 @@ static void _SSFTLSCUTOneRecvBuffer(void)
     /* Beyond hsBuf, the send record and the handshake scratch, nothing record-sized */
 #if SSF_TLSC_CONFIG_MAX_RECV_RECORD >= 2048u
     SSF_ASSERT((sizeof(SSFTLSCSession_t) - sizeof(_utSession.hsBuf) -
-                sizeof(_utSession.ioCtx.sendRecordBuf) - sizeof(_utSession.hsScratch)) <
+                sizeof(_utSession.sendRecordBuf) - sizeof(_utSession.hsScratch)) <
                SSF_TLSC_CONFIG_MAX_RECV_RECORD);
 #endif
 
@@ -4575,7 +4575,7 @@ static void _SSFTLSCUTOneRecvBuffer(void)
         _UTAppSession(s);
         _UTSrvRecord(SSF_TLS_CT_APPLICATION, big, SSF_TLSC_CONFIG_MAX_RECV_RECORD + 1u);
         SSF_ASSERT(s->transport.recv(&s->transport, buf, sizeof(buf), &n) == SSF_NET_IO_ERROR);
-        SSF_ASSERT(s->pendingAlert == SSF_TLS_ALERT_INTERNAL_ERROR);
+        SSF_ASSERT(s->rec.pendingAlert == SSF_TLS_ALERT_INTERNAL_ERROR);
         SSFTLSCDeInit(s);
         SSFTLSRecordStateDeInit(&_utSrvSend);
         SSFTLSRecordStateDeInit(&_utSrvRecv);
@@ -4602,9 +4602,9 @@ static void _SSFTLSCUTServerFlightNegative(void)
 
     /* ---- Control: the flight unchanged completes, with the trace's secrets wiped as used ---- */
     _utScrubCount = 0;
-    _ssftlscScrubTestHook = _UTScrubRecord;
+    _ssftlsrecScrubTestHook = _UTScrubRecord;
     SSF_ASSERT(_UTR8FlightAlert(_utR8Flight, L, false) == 0u);
-    _ssftlscScrubTestHook = NULL;
+    _ssftlsrecScrubTestHook = NULL;
     SSF_ASSERT((_UTScrubbed("ephemeralPrivKey")) && (_UTScrubbed("sharedSecret")) &&
                (_UTScrubbed("ecdhSecret")) && (_UTScrubbed("earlySecret")) &&
                (_UTScrubbed("derivedSecret")) && (_UTScrubbed("handshakeSecret")) &&
@@ -4700,7 +4700,7 @@ static void _SSFTLSCUTServerFlightNegative(void)
         SSF_ASSERT(_UTZero(s->serverHsTrafficSecret, sizeof(s->serverHsTrafficSecret)));
         SSF_ASSERT(_UTZero(s->savedHandshakeSecret, sizeof(s->savedHandshakeSecret)));
         SSF_ASSERT(_UTZero(s->ephemeralPrivKey, sizeof(s->ephemeralPrivKey)));
-        SSF_ASSERT(!_UTZero(s->clientAppTrafficSecret, sizeof(s->clientAppTrafficSecret)));
+        SSF_ASSERT(!_UTZero(s->rec.clientAppTrafficSecret, sizeof(s->rec.clientAppTrafficSecret)));
         s->transport.close(&s->transport);
         _UTSessionWiped(s);
         SSFTLSCDeInit(s);
@@ -4833,10 +4833,10 @@ static void _UTMidHandshakeSession(SSFTLSCSession_t *s)
     SSF_REQUIRE(s != NULL);
 
     _UTAppSession(s);
-    s->connected = false;
+    s->rec.connected = false;
     s->hsState = SSF_TLSC_HS_RECV_EE_CERT;
     s->helperStep = 0;
-    SSFTLSTranscriptInit(&s->transcript, SSF_HMAC_HASH_SHA256);
+    SSFTLSTranscriptInit(&s->rec.transcript, SSF_HMAC_HASH_SHA256);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4892,7 +4892,7 @@ static void _SSFTLSCUTMidHandshakeRecords(void)
         if (k == 0u) _UTPlainRecord(SSF_TLS_CT_HANDSHAKE, ee, sizeof(ee));
         else _UTPlainRecord(SSF_TLS_CT_ALERT, closeNotify, sizeof(closeNotify));
         SSF_ASSERT(_UTMidPoll(s) == SSF_NET_IO_ERROR);
-        SSF_ASSERT(s->pendingAlert == SSF_TLS_ALERT_UNEXPECTED_MSG);
+        SSF_ASSERT(s->rec.pendingAlert == SSF_TLS_ALERT_UNEXPECTED_MSG);
         SSFTLSCDeInit(s);
         SSFTLSRecordStateDeInit(&_utSrvSend);
         SSFTLSRecordStateDeInit(&_utSrvRecv);
@@ -4903,7 +4903,7 @@ static void _SSFTLSCUTMidHandshakeRecords(void)
     _UTPlainRecord(SSF_TLS_CT_CHANGE_CIPHER, ccs1, sizeof(ccs1));
     _UTSrvRecord(SSF_TLS_CT_HANDSHAKE, ee, sizeof(ee));
     SSF_ASSERT(_UTMidPoll(s) == SSF_NET_IO_WANT_READ);
-    SSF_ASSERT((s->pendingAlert == 0u) && (s->hsState == SSF_TLSC_HS_RECV_EE_CERT) &&
+    SSF_ASSERT((s->rec.pendingAlert == 0u) && (s->hsState == SSF_TLSC_HS_RECV_EE_CERT) &&
                (s->helperStep == 2u));                            /* Now waiting for Certificate */
     SSFTLSCDeInit(s);
     SSFTLSRecordStateDeInit(&_utSrvSend);
@@ -4916,7 +4916,7 @@ static void _SSFTLSCUTMidHandshakeRecords(void)
         if (k == 0u) _UTPlainRecord(SSF_TLS_CT_CHANGE_CIPHER, ccs2, sizeof(ccs2));
         else _UTPlainRecord(SSF_TLS_CT_CHANGE_CIPHER, ccsBad, sizeof(ccsBad));
         SSF_ASSERT(_UTMidPoll(s) == SSF_NET_IO_ERROR);
-        SSF_ASSERT(s->pendingAlert == SSF_TLS_ALERT_UNEXPECTED_MSG);
+        SSF_ASSERT(s->rec.pendingAlert == SSF_TLS_ALERT_UNEXPECTED_MSG);
         SSFTLSCDeInit(s);
         SSFTLSRecordStateDeInit(&_utSrvSend);
         SSFTLSRecordStateDeInit(&_utSrvRecv);
@@ -4970,12 +4970,12 @@ static void _SSFTLSCUTPlainOverflow(void)
             if ((k >= 2u) && (len > (16384u + 1u + SSF_TLS_AEAD_TAG_SIZE))) continue;
             if (k == 2u) want = SSF_TLS_ALERT_INTERNAL_ERROR;
             _UTAppSession(s);
-            s->peerRecordLimit = (((k & 1u) != 0u) ? 1024u : 0u);
+            s->rec.peerRecordLimit = (((k & 1u) != 0u) ? 1024u : 0u);
             _utFakeIn[0] = SSF_TLS_CT_APPLICATION; _utFakeIn[1] = 0x03; _utFakeIn[2] = 0x03;
             _utFakeIn[3] = (uint8_t)(len >> 8); _utFakeIn[4] = (uint8_t)len;
             _utFakeInLen = 5u;
             SSF_ASSERT(s->transport.recv(&s->transport, buf, sizeof(buf), &n) == SSF_NET_IO_ERROR);
-            SSF_ASSERT(s->pendingAlert == want);
+            SSF_ASSERT(s->rec.pendingAlert == want);
             SSFTLSCDeInit(s);
             SSFTLSRecordStateDeInit(&_utSrvSend);
             SSFTLSRecordStateDeInit(&_utSrvRecv);
@@ -5198,9 +5198,9 @@ static void _SSFTLSCUTServerHelloChecks(void)
         n = _UTShRaw(sh, 32u, 0x22, suites[i], 0u, true, ext, e);
         SSF_ASSERT((_UTSh(sh, n, false, false, &o)) && (o.alert == 0u));
         SSF_ASSERT((o.group == SSF_TLS_GROUP_X25519) && (o.pubLen == 32u) && (o.pub[1] == 0x09u));
-        SSF_ASSERT((s->cipherSuite == suites[i]) && (s->hashLen == wantHashLen[i]) &&
-                   (s->keyLen == wantKeyLen[i]));
-        SSF_ASSERT(s->hash == ((i == 1u) ? SSF_HMAC_HASH_SHA384 : SSF_HMAC_HASH_SHA256));
+        SSF_ASSERT((s->rec.cipherSuite == suites[i]) && (s->rec.hashLen == wantHashLen[i]) &&
+                   (s->rec.keyLen == wantKeyLen[i]));
+        SSF_ASSERT(s->rec.hash == ((i == 1u) ? SSF_HMAC_HASH_SHA384 : SSF_HMAC_HASH_SHA256));
     }
     e = _UTShExts(ext, SSF_TLS_GROUP_SECP384R1, 97u, 97u);
     n = _UTShRaw(sh, 32u, 0x22, SSF_TLS_CS_AES_256_GCM_SHA384, 0u, true, ext, e);
@@ -5549,10 +5549,10 @@ static size_t _UTFlightCap(const SSFTLSCSession_t *s)
     SSF_REQUIRE(s != NULL);
 
     /* Server record_size_limit tighter than the send size? */
-    if ((s->peerRecordLimit != 0u) && ((size_t)(s->peerRecordLimit - 1u) < cap))
+    if ((s->rec.peerRecordLimit != 0u) && ((size_t)(s->rec.peerRecordLimit - 1u) < cap))
     {
         /* Yes, less the content type byte */
-        cap = (size_t)(s->peerRecordLimit - 1u);
+        cap = (size_t)(s->rec.peerRecordLimit - 1u);
     }
     if (SSF_TLSC_HSBUF_SIZE < cap) cap = SSF_TLSC_HSBUF_SIZE;
     return cap;
@@ -5616,18 +5616,18 @@ static void _SSFTLSCUTSendFlight(void)
 
     /* ---- The RFC 8449 minimum, 64: 63 content bytes a record, 9 records for 520 bytes ---- */
     _UTAppSession(s);
-    s->peerRecordLimit = 64u;
+    s->rec.peerRecordLimit = 64u;
     _utFakeSendCap = 7u;
     SSF_ASSERT(_UTFlightCap(s) == 63u);
     SSF_ASSERT(_UTSendFlight(s, msg, sizeof(msg), joined, sizeof(joined), &len) == 9u);
     SSF_ASSERT((len == sizeof(msg)) && (memcmp(joined, msg, sizeof(msg)) == 0));
     /* ---- A limit of 512 (GnuTLS's smallest): 511 + 9 ---- */
-    s->peerRecordLimit = 512u;
+    s->rec.peerRecordLimit = 512u;
     SSF_ASSERT(_UTSendFlight(s, msg, sizeof(msg), joined, sizeof(joined), &len) ==
                ((sizeof(msg) + _UTFlightCap(s) - 1u) / _UTFlightCap(s)));
     SSF_ASSERT((len == sizeof(msg)) && (memcmp(joined, msg, sizeof(msg)) == 0));
     /* ---- No limit from the server: the build's send size, or hsBuf if smaller ---- */
-    s->peerRecordLimit = 0u;
+    s->rec.peerRecordLimit = 0u;
     _utFakeSendCap = 0u;
     SSF_ASSERT(_UTSendFlight(s, msg, sizeof(msg), joined, sizeof(joined), &len) ==
                ((sizeof(msg) + _UTFlightCap(s) - 1u) / _UTFlightCap(s)));
@@ -5644,13 +5644,13 @@ static void _SSFTLSCUTSendFlight(void)
     want[8] = 0u; want[9] = (uint8_t)(certLen >> 8); want[10] = (uint8_t)certLen;
     memcpy(&want[11], _utClientP256Cert, certLen);
     want[11u + certLen] = 0u; want[12u + certLen] = 0u;
-    s->peerRecordLimit = 64u;
+    s->rec.peerRecordLimit = 64u;
     _utFakeSendCap = 5u;
-    SSFTLSTranscriptInit(&s->transcript, SSF_HMAC_HASH_SHA256);
+    SSFTLSTranscriptInit(&s->rec.transcript, SSF_HMAC_HASH_SHA256);
     SSF_ASSERT(_UTSendFlight(s, NULL, certLen + 13u, joined, sizeof(joined), &len) ==
                ((certLen + 13u + 62u) / 63u));
     SSF_ASSERT((len == (certLen + 13u)) && (memcmp(joined, want, len) == 0));
-    SSFTLSTranscriptHash(&s->transcript, th, sizeof(th));
+    SSFTLSTranscriptHash(&s->rec.transcript, th, sizeof(th));
     SSFSHA256(want, (uint32_t)len, wantTh, sizeof(wantTh));
     SSF_ASSERT(memcmp(th, wantTh, sizeof(th)) == 0);          /* Each byte hashed exactly once */
     _utFakeSendCap = 0u;
@@ -6716,7 +6716,7 @@ static uint8_t _UTPqReplay(const SSFTLSCUTPqTrace_t *tr, uint8_t mode)
             hsChecked = true;
         }
     }
-    alert = s->pendingAlert;
+    alert = s->rec.pendingAlert;
     /* Changed trace? */
     if (mode != SSF_TLSC_UT_PQ_INTACT)
     {
@@ -6730,9 +6730,9 @@ static uint8_t _UTPqReplay(const SSFTLSCUTPqTrace_t *tr, uint8_t mode)
     }
     SSF_ASSERT((hsChecked) && (r == SSF_NET_IO_SUCCESS) && (alert == 0u));
     SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_COMPLETE);
-    SSF_ASSERT((s->cipherSuite == tr->suite) && (s->hashLen == tr->hashLen));
-    SSF_ASSERT(memcmp(s->clientAppTrafficSecret, tr->cAp, tr->hashLen) == 0);
-    SSF_ASSERT(memcmp(s->serverAppTrafficSecret, tr->sAp, tr->hashLen) == 0);
+    SSF_ASSERT((s->rec.cipherSuite == tr->suite) && (s->rec.hashLen == tr->hashLen));
+    SSF_ASSERT(memcmp(s->rec.clientAppTrafficSecret, tr->cAp, tr->hashLen) == 0);
+    SSF_ASSERT(memcmp(s->rec.serverAppTrafficSecret, tr->sAp, tr->hashLen) == 0);
     /* The client's Finished record, after the ClientHello and compatibility CCS */
     off = _UTOutRecordLen(0u);
     SSF_ASSERT((_UTOutRecordLen(off) == 6u) && (_utFakeOut[off] == SSF_TLS_CT_CHANGE_CIPHER));
@@ -6767,9 +6767,9 @@ static void _SSFTLSCUTPqTrace(void)
     {
         /* ---- Intact: the 64-byte secret K || X25519 gives the trace's secrets ---- */
         _utScrubCount = 0;
-        _ssftlscScrubTestHook = _UTScrubRecord;
+        _ssftlsrecScrubTestHook = _UTScrubRecord;
         SSF_ASSERT(_UTPqReplay(&traces[i], SSF_TLSC_UT_PQ_INTACT) == 0u);
-        _ssftlscScrubTestHook = NULL;
+        _ssftlsrecScrubTestHook = NULL;
         SSF_ASSERT((_UTScrubbed("ephemeralPrivKey")) && (_UTScrubbed("sharedSecret")) &&
                    (_UTScrubbed("handshakeSecret")));
     }
@@ -6791,7 +6791,7 @@ static void _SSFTLSCUTPqTrace(void)
         /* The parser admits only 1120 bytes; one short here makes decapsulation fail */
         SSF_ASSERT(_SSFTLSCDeriveHandshakeKeysForTest(s, share, sizeof(share) - 1u,
                                                       SSF_TLS_GROUP_X25519MLKEM768) == false);
-        SSF_ASSERT(s->pendingAlert == SSF_TLS_ALERT_INTERNAL_ERROR);
+        SSF_ASSERT(s->rec.pendingAlert == SSF_TLS_ALERT_INTERNAL_ERROR);
         SSF_ASSERT(_UTZero(s->ephemeralPrivKey, sizeof(s->ephemeralPrivKey)));
         SSFTLSCDeInit(s);
     }
@@ -6916,7 +6916,7 @@ static uint8_t _UTHyReplay(const SSFTLSCUTHyTrace_t *tr, uint8_t mode)
     _SSFTLSCInjectMlkemSeedForTest(NULL);
     _SSFTLSCInjectHybridEcForTest(NULL);
     _SSFTLSCInjectClientHello2ForTest(NULL, 0u, NULL);
-    alert = s->pendingAlert;
+    alert = s->rec.pendingAlert;
     /* Changed trace? */
     if (mode != SSF_TLSC_UT_HY_INTACT)
     {
@@ -6930,9 +6930,9 @@ static uint8_t _UTHyReplay(const SSFTLSCUTHyTrace_t *tr, uint8_t mode)
     }
     SSF_ASSERT((hsChecked) && (r == SSF_NET_IO_SUCCESS) && (alert == 0u));
     SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_COMPLETE);
-    SSF_ASSERT((s->cipherSuite == tr->suite) && (s->hashLen == tr->hashLen));
-    SSF_ASSERT(memcmp(s->clientAppTrafficSecret, tr->cAp, tr->hashLen) == 0);
-    SSF_ASSERT(memcmp(s->serverAppTrafficSecret, tr->sAp, tr->hashLen) == 0);
+    SSF_ASSERT((s->rec.cipherSuite == tr->suite) && (s->rec.hashLen == tr->hashLen));
+    SSF_ASSERT(memcmp(s->rec.clientAppTrafficSecret, tr->cAp, tr->hashLen) == 0);
+    SSF_ASSERT(memcmp(s->rec.serverAppTrafficSecret, tr->sAp, tr->hashLen) == 0);
     /* The client's records: ClientHello1, (ClientHello2,) Finished, around the CCS */
     (void)_UTR8NextOut(&off);
     if (tr->hrr != NULL)
@@ -6982,9 +6982,9 @@ static void _SSFTLSCUTHybridTrace(void)
         if (!SSF_TLSC_UT_RECORD_FITS(tr->flightLen)) continue;
         /* ---- Intact: ECDHE secret || K gives the trace's secrets, then all are wiped ---- */
         _utScrubCount = 0;
-        _ssftlscScrubTestHook = _UTScrubRecord;
+        _ssftlsrecScrubTestHook = _UTScrubRecord;
         SSF_ASSERT(_UTHyReplay(tr, SSF_TLSC_UT_HY_INTACT) == 0u);
-        _ssftlscScrubTestHook = NULL;
+        _ssftlsrecScrubTestHook = NULL;
         SSF_ASSERT((_UTScrubbed("ephemeralPrivKey")) && (_UTScrubbed("sharedSecret")) &&
                    (_UTScrubbed("handshakeSecret")));
         /* ---- The server's point not on the curve: illegal_parameter (RFC 10024 4.3) ---- */
@@ -7009,7 +7009,7 @@ static void _SSFTLSCUTHybridTrace(void)
         /* The parser admits only the exact length; one short here makes decapsulation fail */
         SSF_ASSERT(_SSFTLSCDeriveHandshakeKeysForTest(s, &tr->sh[tr->shLen - tr->shareLen],
                                                       tr->shareLen - 1u, tr->group) == false);
-        SSF_ASSERT(s->pendingAlert == SSF_TLS_ALERT_INTERNAL_ERROR);
+        SSF_ASSERT(s->rec.pendingAlert == SSF_TLS_ALERT_INTERNAL_ERROR);
         SSF_ASSERT(_UTZero(s->ephemeralPrivKey, sizeof(s->ephemeralPrivKey)));
         SSFTLSCDeInit(s);
     }
@@ -7285,10 +7285,10 @@ static uint8_t _UTMlReplay(const SSFTLSCUTMldsaTrace_t *tr, uint8_t mode, uint16
                               (s->hsState == SSF_TLSC_HS_VERIFY_SIG) ||
                               (s->hsState == SSF_TLSC_HS_RECV_FIN_SEND_FIN)))
         {
-            s->peerRecordLimit = limit;
+            s->rec.peerRecordLimit = limit;
         }
     }
-    alert = s->pendingAlert;
+    alert = s->rec.pendingAlert;
     SSF_ASSERT(hsChecked);
     /* Did the handshake fail? */
     if (r != SSF_NET_IO_SUCCESS)
@@ -7302,9 +7302,9 @@ static uint8_t _UTMlReplay(const SSFTLSCUTMldsaTrace_t *tr, uint8_t mode, uint16
     }
     SSF_ASSERT((alert == 0u) && (SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_COMPLETE));
     SSF_ASSERT(_utMlSigAccepted);
-    SSF_ASSERT((s->cipherSuite == tr->suite) && (s->hashLen == tr->hashLen));
-    SSF_ASSERT(memcmp(s->clientAppTrafficSecret, tr->cAp, tr->hashLen) == 0);
-    SSF_ASSERT(memcmp(s->serverAppTrafficSecret, tr->sAp, tr->hashLen) == 0);
+    SSF_ASSERT((s->rec.cipherSuite == tr->suite) && (s->rec.hashLen == tr->hashLen));
+    SSF_ASSERT(memcmp(s->rec.clientAppTrafficSecret, tr->cAp, tr->hashLen) == 0);
+    SSF_ASSERT(memcmp(s->rec.serverAppTrafficSecret, tr->sAp, tr->hashLen) == 0);
 
     /* The client's protected flight under the trace's client handshake key, joined */
     _UTMlState(&st, tr, tr->cHs);
@@ -7683,9 +7683,9 @@ static void _SSFTLSCUTExporter(void)
     uint8_t i;
 
     _UTAppSession(s);
-    s->hash = SSF_HMAC_HASH_SHA384;
-    s->hashLen = 48u;
-    for (i = 0; i < 48u; i++) s->exporterMasterSecret[i] = i;
+    s->rec.hash = SSF_HMAC_HASH_SHA384;
+    s->rec.hashLen = 48u;
+    for (i = 0; i < 48u; i++) s->rec.exporterMasterSecret[i] = i;
 
     /* ---- SHA-384 key material, and the largest output ---- */
     SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "EXPORTER_EAP_TLS_Key_Material", eapType,
@@ -8229,8 +8229,8 @@ void SSFTLSCUnitTest(void)
     SSF_ASSERT(SSFTLSCGetHandshakeState(&_utSession) == SSF_TLSC_HS_ERROR);
     /* A failed connection wipes its secrets at once, here the ephemeral ClientHello keys */
     SSF_ASSERT(_SSFTLSCUTIsZero(_utSession.ephemeralPrivKey, sizeof(_utSession.ephemeralPrivKey)));
-    SSF_ASSERT(_utSession.sendStateInited == false);
-    SSF_ASSERT(_utSession.recvStateInited == false);
+    SSF_ASSERT(_utSession.rec.sendStateInited == false);
+    SSF_ASSERT(_utSession.rec.recvStateInited == false);
     SSF_ASSERT(t->send(t, buf, 1, &n) == SSF_NET_IO_ERROR);
     t->close(t);
 

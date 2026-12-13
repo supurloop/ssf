@@ -1,0 +1,507 @@
+# ssftlsrec — TLS 1.3 Record Connection
+
+[SSF](../../README.md) | [Network](../../_net/README.md)
+
+The part of a TLS 1.3 connection (RFC 8446) that is the same for client and server: records
+sent and received over an inner transport with partial I/O, handshake message reassembly,
+alerts, close_notify, KeyUpdate, record_size_limit (RFC 8449), the application key schedule
+and the exporter. Used by the TLS client [`ssftlsc`](../../_net/README.md#ssftlsc-tls-13-client);
+an application never calls it.
+
+[Dependencies](#dependencies) | [Design](#design) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+
+<!-- doccheck: include ssftlsrec.h -->
+
+<a id="dependencies"></a>
+
+## [↑](#ssftlsrec--tls-13-record-connection) Dependencies
+
+- [`ssfport.h`](../../ssfport.h), [`ssfassert.h`](../../ssfassert.h),
+  [`ssfnet.h`](../../_net/ssfnet.h)
+- [`ssftls`](../_crypto/ssftls.md) — key schedule, transcript, AEAD record protection
+- [`ssfhkdf`](../_crypto/ssfhkdf.md), [`ssfcrypt`](../../_crypto/ssfcrypt.h)
+
+<a id="design"></a>
+
+## [↑](#ssftlsrec--tls-13-record-connection) Design
+
+- **A role embeds one `SSFTLSRec_t`** and, before any record moves, sets `role`, `inner`, its
+  receive buffer (`buf`, `bufRoom` data bytes plus `SSF_TLS_AEAD_TAG_SIZE` behind),
+  `io.sendBuf`/`io.sendBufSize` (a header, the largest record sent, the content type byte and
+  the tag), and the limits `maxRecvRecord`, `maxSendRecord`, `maxHandshakeMsg` and
+  `keyUpdateRecords`. The buffers stay the role's; nothing here allocates.
+- **The role** sets `cipherSuite`, `hash`, `hashLen`, `keyLen` once negotiated, installs the
+  handshake keys with [`SetKeys`](#ssftlsrecsetkeys), and sets `sendEncrypted`,
+  `recvEncrypted`, `helloSent` and `connected` as its handshake advances.
+- **Results:** `SUCCESS`, `WANT_READ` and `WANT_WRITE` mean call again later; `ERROR` means the
+  connection must end with [`Fail`](#ssftlsrecfail), which sends the alert recorded by
+  [`SetAlert`](#ssftlsrecsetalert) (the first one wins) unless the peer must not get one.
+- **Directions follow the role:** the client sends with `clientAppTrafficSecret` and receives
+  with `serverAppTrafficSecret`; the server the other way round. Only a client accepts a
+  NewSessionTicket.
+- **Bounded per call:** a receive consumes at most 4 records that give the caller nothing
+  (change_cipher_spec, post-handshake messages, empty application records), so a flood of them
+  cannot keep a call from returning.
+- **Secrets** are wiped with [`Scrub`](#ssftlsrecscrub); in a role's unit-test build each wipe
+  is reported to `_ssftlsrecScrubTestHook`.
+- **No DBC in the byte helpers** `_SSFTLSRecGet16` and `_SSFTLSRecGet24`: they run per field on
+  buffers the callers have bounded.
+
+<a id="api-summary"></a>
+
+## [↑](#ssftlsrec--tls-13-record-connection) API Summary
+
+<a id="functions"></a>
+
+| Function | Description |
+|---|---|
+| [`void SSFTLSRecScrub(whatStr, buf, bufLen)`](#ssftlsrecscrub) | Wipe a secret |
+| [`void SSFTLSRecSetAlert(r, desc)`](#ssftlsrecsetalert) | Record the fatal alert for the first failure |
+| [`SSFTLSIOResult_t SSFTLSRecSendPending(r)`](#ssftlsrecsendpending) | Continue writing a partly sent record |
+| [`void SSFTLSRecSetKeys(r, stateInOut, initedInOut, key, iv)`](#ssftlsrecsetkeys) | Install keys in a record state |
+| [`SSFTLSIOResult_t SSFTLSRecSendPlainOnce(r, ct, data, len)`](#ssftlsrecsendplainonce) | Send a plaintext record |
+| [`SSFTLSIOResult_t SSFTLSRecSendEncOnce(r, ct, data, len)`](#ssftlsrecsendenconce) | Send a protected record |
+| [`SSFTLSIOResult_t SSFTLSRecRecvHandshakeOnce(r, msgOut, bodyLenOut, hsTypeOut, addToTranscript)`](#ssftlsrecrecvhandshakeonce) | Receive one handshake message |
+| [`bool SSFTLSRecHandshakeAtRecordEnd(r, whatStr)`](#ssftlsrechandshakeatrecordend) | Check a message ended its record |
+| [`size_t SSFTLSRecSendRecordMax(r)`](#ssftlsrecsendrecordmax) | Largest content per sent record |
+| [`bool SSFTLSRecPostHandshakeFeed(r, rec, recLen, alertOut, kuOut)`](#ssftlsrecposthandshakefeed) | Parse post-handshake messages |
+| [`bool SSFTLSRecRecordTypeAllowed(r, contentType)`](#ssftlsrecrecordtypeallowed) | Check a record does not split a message |
+| [`void SSFTLSRecNextTrafficSecret(r, secretInOut)`](#ssftlsrecnexttrafficsecret) | Next traffic secret generation |
+| [`void SSFTLSRecSendAlert(r, level, desc)`](#ssftlsrecsendalert) | Send an alert, best effort |
+| [`void SSFTLSRecWipe(r)`](#ssftlsrecwipe) | Wipe keys, secrets and buffers |
+| [`SSFNetIOResult_t SSFTLSRecFail(r)`](#ssftlsrecfail) | End a failed connection |
+| [`SSFTLSIOResult_t SSFTLSRecAppSend(r, buf, bufLen, sentOut)`](#ssftlsrecappsend) | Send application data |
+| [`SSFTLSIOResult_t SSFTLSRecAppRecv(r, bufOut, bufSize, gotOut)`](#ssftlsrecapprecv) | Receive application data |
+| [`SSFTLSIOResult_t SSFTLSRecShutdown(r)`](#ssftlsrecshutdown) | Send close_notify and shut the inner transport down |
+| [`void SSFTLSRecClose(r, isHandshaking)`](#ssftlsrecclose) | Close without waiting |
+| [`void SSFTLSRecDeriveAppSecrets(r, handshakeSecret)`](#ssftlsrecderiveappsecrets) | Application and exporter secrets |
+| [`void SSFTLSRecEnterAppRecvKeys(r)`](#ssftlsrecenterapprecvkeys) | Receive with the peer's application keys |
+| [`void SSFTLSRecEnterAppSendKeys(r)`](#ssftlsrecenterappsendkeys) | Send with this side's application keys |
+| [`void SSFTLSRecExport(r, labelStr, contextOpt, contextLen, okmOut, okmLen)`](#ssftlsrecexport) | TLS-Exporter keying material |
+
+<a id="function-reference"></a>
+
+## [↑](#ssftlsrec--tls-13-record-connection) Function Reference
+
+In every table `r` is the role's record connection, set up as in [Design](#design). Non-`NULL`.
+
+<a id="ssftlsrecscrub"></a>
+
+### [↑](#functions) [`void SSFTLSRecScrub()`](#functions)
+
+```c
+void SSFTLSRecScrub(const char *whatStr, void *buf, size_t bufLen);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `whatStr` | in | `const char *` | Name reported to the unit-test hook. Non-`NULL`. |
+| `buf` | out | `void *` | Bytes to zero; may be `NULL` if `bufLen` is `0`. |
+| `bufLen` | in | `size_t` | Bytes at `buf` |
+
+**Returns:** nothing.
+
+<a id="ssftlsrecsetalert"></a>
+
+### [↑](#functions) [`void SSFTLSRecSetAlert()`](#functions)
+
+```c
+void SSFTLSRecSetAlert(SSFTLSRec_t *r, uint8_t desc);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection |
+| `desc` | in | `uint8_t` | Alert description (RFC 8446 6); ignored if one is already recorded |
+
+**Returns:** nothing.
+
+<a id="ssftlsrecsendpending"></a>
+
+### [↑](#functions) [`SSFTLSIOResult_t SSFTLSRecSendPending()`](#functions)
+
+```c
+SSFTLSIOResult_t SSFTLSRecSendPending(SSFTLSRec_t *r);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection |
+
+**Returns:** `SUCCESS` when no record is pending, `WANT_WRITE` while some of it remains, `ERROR`
+if the inner transport failed.
+
+<a id="ssftlsrecsetkeys"></a>
+
+### [↑](#functions) [`void SSFTLSRecSetKeys()`](#functions)
+
+```c
+void SSFTLSRecSetKeys(SSFTLSRec_t *r, SSFTLSRecordState_t *stateInOut, bool *initedInOut,
+                      const uint8_t *key, const uint8_t *iv);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in | `SSFTLSRec_t *` | Record connection; its `cipherSuite` and `keyLen` are used |
+| `stateInOut` | in-out | `SSFTLSRecordState_t *` | `&r->sendState` or `&r->recvState`. Any keys it holds are de-initialized first. |
+| `initedInOut` | in-out | `bool *` | The state's `Inited` flag; set `true` |
+| `key` | in | `const uint8_t *` | `keyLen` bytes. Non-`NULL`. |
+| `iv` | in | `const uint8_t *` | `SSF_TLS_IV_SIZE` bytes. Non-`NULL`. |
+
+**Returns:** nothing.
+
+<a id="ssftlsrecsendplainonce"></a>
+
+### [↑](#functions) [`SSFTLSIOResult_t SSFTLSRecSendPlainOnce()`](#functions)
+
+```c
+SSFTLSIOResult_t SSFTLSRecSendPlainOnce(SSFTLSRec_t *r, uint8_t ct, const uint8_t *data,
+                                        size_t len);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection |
+| `ct` | in | `uint8_t` | Content type |
+| `data` | in | `const uint8_t *` | Content; may be `NULL` if `len` is `0` |
+| `len` | in | `size_t` | Content bytes; the record must fit `io.sendBufSize` |
+
+While a record is pending, a call continues it and ignores `ct`, `data` and `len`.
+
+**Returns:** `SUCCESS` once the whole record is with the inner transport, `WANT_WRITE` while
+some remains, `ERROR` if it does not fit or the inner transport failed.
+
+<a id="ssftlsrecsendenconce"></a>
+
+### [↑](#functions) [`SSFTLSIOResult_t SSFTLSRecSendEncOnce()`](#functions)
+
+```c
+SSFTLSIOResult_t SSFTLSRecSendEncOnce(SSFTLSRec_t *r, uint8_t ct, const uint8_t *data,
+                                      size_t len);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection with send keys |
+| `ct` | in | `uint8_t` | Inner content type |
+| `data` | in | `const uint8_t *` | Content; may be `NULL` if `len` is `0` |
+| `len` | in | `size_t` | Content bytes |
+
+The record is encrypted once, on the first call; while it is pending, a call continues it.
+
+**Returns:** as [`SendPlainOnce`](#ssftlsrecsendplainonce); `ERROR` also if encryption fails.
+
+<a id="ssftlsrecrecvhandshakeonce"></a>
+
+### [↑](#functions) [`SSFTLSIOResult_t SSFTLSRecRecvHandshakeOnce()`](#functions)
+
+```c
+SSFTLSIOResult_t SSFTLSRecRecvHandshakeOnce(SSFTLSRec_t *r, const uint8_t **msgOut,
+                                            size_t *bodyLenOut, uint8_t *hsTypeOut,
+                                            bool addToTranscript);
+```
+
+Reassembles the next handshake message in `buf` from as many records as it spans. A
+change_cipher_spec between messages is dropped (at most 4 per call); any other record type, a
+message larger than the room, or an empty handshake record fails.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection |
+| `msgOut` | out | `const uint8_t **` | The message, header included, in `buf`; valid until the next receive |
+| `bodyLenOut` | out | `size_t *` | Body bytes after the 4-byte header |
+| `hsTypeOut` | out | `uint8_t *` | Handshake type |
+| `addToTranscript` | in | `bool` | `true` adds the whole message to `r->transcript` |
+
+**Returns:** `SUCCESS` with a message, `WANT_READ`, or `ERROR` (alert recorded).
+
+<a id="ssftlsrechandshakeatrecordend"></a>
+
+### [↑](#functions) [`bool SSFTLSRecHandshakeAtRecordEnd()`](#functions)
+
+```c
+bool SSFTLSRecHandshakeAtRecordEnd(SSFTLSRec_t *r, const char *whatStr);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection |
+| `whatStr` | in | `const char *` | Message name for the trace. Non-`NULL`. |
+
+**Returns:** `true` if the last message received ended its record, as one before a key change
+must; `false` with unexpected_message recorded otherwise.
+
+<a id="ssftlsrecsendrecordmax"></a>
+
+### [↑](#functions) [`size_t SSFTLSRecSendRecordMax()`](#functions)
+
+```c
+size_t SSFTLSRecSendRecordMax(const SSFTLSRec_t *r);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in | `const SSFTLSRec_t *` | Record connection |
+
+**Returns:** `maxSendRecord`, or less if the peer's record_size_limit is smaller (minus the
+content type byte).
+
+<a id="ssftlsrecposthandshakefeed"></a>
+
+### [↑](#functions) [`bool SSFTLSRecPostHandshakeFeed()`](#functions)
+
+```c
+bool SSFTLSRecPostHandshakeFeed(SSFTLSRec_t *r, const uint8_t *rec, size_t recLen,
+                                uint8_t *alertOut, uint8_t *kuOut);
+```
+
+Parses one record's plaintext of post-handshake messages (RFC 8446 4.6), which may span
+records: KeyUpdate, and for a client NewSessionTicket (skipped).
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection; keeps the partial message state |
+| `rec` | in-untrusted | `const uint8_t *` | Record plaintext; may be `NULL` if `recLen` is `0` |
+| `recLen` | in | `size_t` | Plaintext bytes |
+| `alertOut` | out | `uint8_t *` | Alert on failure, else `0` |
+| `kuOut` | out | `uint8_t *` | A KeyUpdate's request_update (0 or 1) if one ended the record, else `0xFF` |
+
+**Returns:** `true` if the record is acceptable, else `false` with `*alertOut`.
+
+<a id="ssftlsrecrecordtypeallowed"></a>
+
+### [↑](#functions) [`bool SSFTLSRecRecordTypeAllowed()`](#functions)
+
+```c
+bool SSFTLSRecRecordTypeAllowed(const SSFTLSRec_t *r, uint8_t contentType);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in | `const SSFTLSRec_t *` | Record connection |
+| `contentType` | in | `uint8_t` | The received record's content type |
+
+**Returns:** `false` if a post-handshake message is part way and this record is not handshake
+(RFC 8446 5.1), else `true`.
+
+<a id="ssftlsrecnexttrafficsecret"></a>
+
+### [↑](#functions) [`void SSFTLSRecNextTrafficSecret()`](#functions)
+
+```c
+void SSFTLSRecNextTrafficSecret(const SSFTLSRec_t *r, uint8_t *secretInOut);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in | `const SSFTLSRec_t *` | Record connection; its `hash` and `hashLen` are used |
+| `secretInOut` | in-out | `uint8_t *` | `hashLen` bytes, replaced by HKDF-Expand-Label(secret, "traffic upd", "", Hash.length) (RFC 8446 7.2) |
+
+**Returns:** nothing.
+
+<a id="ssftlsrecsendalert"></a>
+
+### [↑](#functions) [`void SSFTLSRecSendAlert()`](#functions)
+
+```c
+void SSFTLSRecSendAlert(SSFTLSRec_t *r, uint8_t level, uint8_t desc);
+```
+
+One attempt, protected once send keys are installed; nothing if the transport failed or a
+record is still pending.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection |
+| `level` | in | `uint8_t` | 1 warning, 2 fatal |
+| `desc` | in | `uint8_t` | Alert description |
+
+**Returns:** nothing.
+
+<a id="ssftlsrecwipe"></a>
+
+### [↑](#functions) [`void SSFTLSRecWipe()`](#functions)
+
+```c
+void SSFTLSRecWipe(SSFTLSRec_t *r);
+```
+
+De-initializes both record states and wipes the application and exporter secrets, both buffers
+and the partial I/O state. The buffer pointers, sizes and limits stay.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection |
+
+**Returns:** nothing.
+
+<a id="ssftlsrecfail"></a>
+
+### [↑](#functions) [`SSFNetIOResult_t SSFTLSRecFail()`](#functions)
+
+```c
+SSFNetIOResult_t SSFTLSRecFail(SSFTLSRec_t *r);
+```
+
+Sends what the failure owes the peer: nothing after this side's close_notify or a peer's fatal
+alert, or before the peer has seen the handshake (`helloSent` false); close_notify in answer to
+the peer's; else the recorded fatal alert (internal_error if none). Then wipes as
+[`Wipe`](#ssftlsrecwipe) and closes the inner transport. The role wipes its own state.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection |
+
+**Returns:** `CLOSED` if the peer closed, else `ERROR`.
+
+<a id="ssftlsrecappsend"></a>
+
+### [↑](#functions) [`SSFTLSIOResult_t SSFTLSRecAppSend()`](#functions)
+
+```c
+SSFTLSIOResult_t SSFTLSRecAppSend(SSFTLSRec_t *r, const uint8_t *buf, size_t bufLen,
+                                  size_t *sentOut);
+```
+
+Finishes any pending record, sends a KeyUpdate first if the peer asked for one or
+`keyUpdateRecords` records went out on this key, then encrypts up to one record of `buf`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Connected record connection, close_notify not sent |
+| `buf` | in | `const uint8_t *` | Application data. Non-`NULL`. |
+| `bufLen` | in | `size_t` | Bytes at `buf`, at least 1 |
+| `sentOut` | out | `size_t *` | Bytes accepted; an unsent record tail stays pending |
+
+**Returns:** `SUCCESS` with `*sentOut` bytes accepted, `WANT_WRITE`, or `ERROR` (call
+[`Fail`](#ssftlsrecfail)).
+
+<a id="ssftlsrecapprecv"></a>
+
+### [↑](#functions) [`SSFTLSIOResult_t SSFTLSRecAppRecv()`](#functions)
+
+```c
+SSFTLSIOResult_t SSFTLSRecAppRecv(SSFTLSRec_t *r, uint8_t *bufOut, size_t bufSize,
+                                  size_t *gotOut);
+```
+
+Returns buffered application data, else receives records: post-handshake messages are handled
+(a KeyUpdate re-keys receiving and, if asked, owes one back), an alert ends the connection.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Connected record connection |
+| `bufOut` | out | `uint8_t *` | Application data. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Bytes at `bufOut`, at least 1 |
+| `gotOut` | out | `size_t *` | Bytes written |
+
+**Returns:** `SUCCESS` with `*gotOut` bytes, `WANT_READ`, or `ERROR` (call
+[`Fail`](#ssftlsrecfail); `peerClosed` is set for a close_notify).
+
+<a id="ssftlsrecshutdown"></a>
+
+### [↑](#functions) [`SSFTLSIOResult_t SSFTLSRecShutdown()`](#functions)
+
+```c
+SSFTLSIOResult_t SSFTLSRecShutdown(SSFTLSRec_t *r);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Connected record connection |
+
+Sends the pending record, then close_notify (once), then calls the inner `shutdown()`.
+
+**Returns:** the inner `shutdown()` result mapped to `SUCCESS`, `WANT_WRITE` or `WANT_READ`, or
+`ERROR` (call [`Fail`](#ssftlsrecfail)).
+
+<a id="ssftlsrecclose"></a>
+
+### [↑](#functions) [`void SSFTLSRecClose()`](#functions)
+
+```c
+void SSFTLSRecClose(SSFTLSRec_t *r, bool isHandshaking);
+```
+
+One best-effort push: the rest of a started shutdown, close_notify if connected, or
+user_canceled and close_notify if a handshake the peer has seen is abandoned. Then closes the
+inner transport. The role resets its own state.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection |
+| `isHandshaking` | in | `bool` | `true` if a handshake is in progress |
+
+**Returns:** nothing.
+
+<a id="ssftlsrecderiveappsecrets"></a>
+
+### [↑](#functions) [`void SSFTLSRecDeriveAppSecrets()`](#functions)
+
+```c
+void SSFTLSRecDeriveAppSecrets(SSFTLSRec_t *r, const uint8_t *handshakeSecret);
+```
+
+Derives the master secret, both application traffic secrets and the exporter master secret
+from `r->transcript` through the server Finished (RFC 8446 7.1). Installs no keys.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection |
+| `handshakeSecret` | in | `const uint8_t *` | `hashLen` bytes. Non-`NULL`. |
+
+**Returns:** nothing.
+
+<a id="ssftlsrecenterapprecvkeys"></a>
+
+### [↑](#functions) [`void SSFTLSRecEnterAppRecvKeys()`](#functions)
+
+```c
+void SSFTLSRecEnterAppRecvKeys(SSFTLSRec_t *r);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection with application secrets |
+
+Installs receive keys from the peer's application traffic secret.
+
+**Returns:** nothing.
+
+<a id="ssftlsrecenterappsendkeys"></a>
+
+### [↑](#functions) [`void SSFTLSRecEnterAppSendKeys()`](#functions)
+
+```c
+void SSFTLSRecEnterAppSendKeys(SSFTLSRec_t *r);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in-out | `SSFTLSRec_t *` | Record connection with application secrets |
+
+Installs send keys from this side's application traffic secret.
+
+**Returns:** nothing.
+
+<a id="ssftlsrecexport"></a>
+
+### [↑](#functions) [`void SSFTLSRecExport()`](#functions)
+
+```c
+void SSFTLSRecExport(const SSFTLSRec_t *r, const char *labelStr, const uint8_t *contextOpt,
+                     size_t contextLen, uint8_t *okmOut, size_t okmLen);
+```
+
+TLS-Exporter (RFC 8446 7.5). The role checks the handshake is complete and the lengths.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `r` | in | `const SSFTLSRec_t *` | Record connection with an exporter master secret |
+| `labelStr` | in | `const char *` | Label. Non-`NULL`. |
+| `contextOpt` | in | `const uint8_t *` | Context; `NULL` with `contextLen` `0` is an empty one |
+| `contextLen` | in | `size_t` | Context bytes |
+| `okmOut` | out | `uint8_t *` | Keying material. Non-`NULL`. |
+| `okmLen` | in | `size_t` | Bytes to write, at least 1 |
+
+**Returns:** nothing.

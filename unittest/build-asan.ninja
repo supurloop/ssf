@@ -242,6 +242,7 @@ build $builddir/_net/ssfnetws_ut.o:   cc_obj _net/ssfnetws_ut.c
 build $builddir/_net/ssfsntpc.o:      cc_obj ../_net/ssfsntpc.c
 build $builddir/_net/ssfsntpc_ut.o:   cc_obj _net/ssfsntpc_ut.c
 build $builddir/_net/ssftlsc.o:       cc_obj ../_net/ssftlsc.c
+build $builddir/_net/ssftlsrec.o:     cc_obj ../_net/ssftlsrec.c
 build $builddir/_net/ssftlsc_ut.o:    cc_obj _net/ssftlsc_ut.c
 
 # Final binary
@@ -326,7 +327,8 @@ build ssf-asan: link $builddir/main.o $builddir/ssfport.o $
     $builddir/_net/ssfnetsock.o     $builddir/_net/ssfnetsock_ut.o $
     $builddir/_net/ssfnetws.o       $builddir/_net/ssfnetws_ut.o $
     $builddir/_net/ssfsntpc.o       $builddir/_net/ssfsntpc_ut.o $
-    $builddir/_net/ssftlsc.o        $builddir/_net/ssftlsc_ut.o
+    $builddir/_net/ssftlsc.o        $builddir/_net/ssftlsc_ut.o $
+    $builddir/_net/ssftlsrec.o
 
 # ssffs at SSF_FS_PROGRAM_UNIT 1 (D58); the main binary builds ssffs at 16. The work buffer is
 # 8 bytes, smaller than the SIV tag (audit 2 S09), so the main binary covers the default 64

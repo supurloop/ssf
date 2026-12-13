@@ -328,7 +328,7 @@ int main(int argc, char **argv)
     printf("result tls=%d suite=0x%04x group=0x%04x hrr=%u alpn=%s scheme=0x%04x sscheme=0x%04x "
            "chain=%u trust=%u echo=%zu "
            "lines=%d replies=%d mqtt=%d connack=%d ackflags=%d sent=%u rcvd=%u verify=%u emptycert=%u kusent=%u kurcvd=%u hint=%s\n",
-           r == SSF_NET_IO_SUCCESS, (r == SSF_NET_IO_SUCCESS) ? _tls.cipherSuite : 0u, _group, _hrr,
+           r == SSF_NET_IO_SUCCESS, (r == SSF_NET_IO_SUCCESS) ? _tls.rec.cipherSuite : 0u, _group, _hrr,
            (chosen != NULL) ? chosen : "-", _tls.clientScheme, _sscheme, chainCount, trustCount, echo, lines, replies,
            mqtt, connack, ackFlags, _sent, _rcvd, _verify, _emptyCert, _kuSent, _kuRcvd, _hint);
     if (r == SSF_NET_IO_SUCCESS) (void)t->shutdown(t);

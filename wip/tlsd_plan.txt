@@ -199,6 +199,20 @@ Step 1  Shared layer (D01)
         behavior unchanged: its tests pass unmodified, ssftlsc wire bytes identical on the
         RFC 8448 replays. Full suite plus all cross targets before Step 2.
 
+        RESULT 1a (2026-12-12): _net/ssftlsrec.c/.h, docs/_net/ssftlsrec.md. SSFTLSRec_t holds
+        the role-neutral fields (names kept; clientHelloSent became helloSent, hsBufLen/Pos
+        became bufLen/Pos, the send buffer moved out of the I/O context behind a pointer); the
+        role owns the buffers and sets limits at run time, so ssftlsrec.c has no ssftlsc
+        option. Moved: record send/receive, handshake reassembly, record-end check, send
+        record max, post-handshake parsing (NewSessionTicket only for a client), KeyUpdate,
+        alerts, fail, app send/recv, shutdown, close, app secrets and keys, exporter, wipe.
+        The scrub hook is _ssftlsrecScrubTestHook. ssftlsc tests: only field paths and the hook
+        name changed; they pass, so the RFC 8448 replays' wire bytes are unchanged.
+        Not moved in 1a: entropy/public random, scheme and key-type mapping, Certificate
+        build/parse, CertificateVerify sign/verify, chain verify glue, PEM trust store. They
+        move when ssftlsd first needs each (Steps 4 and 7), with ssftlsc's tests green at
+        every move, so each lands with a real second caller.
+
 Step 2  Listener, child and permits (D02, D03r, D10)
         ssftlsd.h/.c: SSFTLSDListener_t wraps an inner SSFNetListener_t; SSFTLSDConn_t child
         wraps an inner SSFNetTransport_t; handshake permits; handshake timeout and reaping in

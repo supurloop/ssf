@@ -1,0 +1,268 @@
+=====================================================================================================
+TLS AUDIT 2: fresh security and correctness review of ssftlsc (client) and ssftlsd (server)
+=====================================================================================================
+Date       : 2026-12-13 (HEAD fb42c00), after every item of wip/tls_audit.txt was closed
+Scope      : _net/ssftlsc.c/.h, _net/ssftlsd.c/.h, and the parts of _net/ssftlsrec.c and
+             _crypto/ssftls.c they use; their _opt headers and docs. Judged against RFC 8446, 8449,
+             7301, 6066 and the code; no other TLS source.
+Method     : five independent read-only reviews, each given one area and not the others' results:
+               A  client: everything received from the server
+               B  client: ClientHello, own flight, transport surface, lifecycle, setters
+               C  server: first byte through ClientHello2, pre-permit parse, record receive
+               D  server: flight, client auth, after the handshake, permits, setters, lifecycle
+               E  regressions in the T01-T23 / N1-N8 fixes (git diff 5a49434..fb42c00)
+             Reviewers A-D read tls_audit.txt only after their own review, to tag duplicates.
+             Every finding at low or above was re-read on the exact code path before it was listed
+             (reviewer ids in brackets). Findings from two reviewers are merged.
+Result     : on 32/64-bit builds: no out-of-bounds access, no overflow on peer lengths, no
+             authentication bypass, no peer-reachable assertion, no secret left unwiped, no
+             application data before the peer is authenticated, no permit leak. Every T/N fix
+             is present and correct on those builds (E's verdict table, below).
+             The two medium findings, and two of the low ones, are one class: arithmetic that
+             wraps where int or size_t is 16 bits (MSP430, PIC24/XC16, AVR). The unit tests
+             cannot see it; they all run with 32-bit int. One of them is a regression from T22.
+             The rest are low (close/shutdown result contracts, setter contracts) and notes.
+Status key : OPEN = not yet decided. Numbers are fixed; resolved items are marked in place.
+
+-----------------------------------------------------------------------------------------------------
+MEDIUM
+-----------------------------------------------------------------------------------------------------
+U01 DONE  NewSessionTicket maximum wraps to 265 where int is 16 bits (T22 regression)  [E1]
+    ssftlsrec.c:60 SSF_TLSREC_NST_MAX_BODY is
+      (4u + 4u + (1u + 255u) + (2u + 65535u) + (2u + 65534u))
+    a C expression evaluated in unsigned int: with a 16-bit int, 2u+65535u is 1 and 2u+65534u is
+    0, so the bound is 265, not 131337. Used at ssftlsrec.c:819-820 against phRemain (uint32).
+    Scenario: PIC24 or MSP430 client; the server sends an ordinary NewSessionTicket over 265
+    bytes after the handshake -> decode_error -> every connection to that server dies on its
+    first post-handshake read. The unit test (ssftlsc_ut.c 131337/131338) runs with 32-bit int.
+    Fix: unsigned long arithmetic (ul suffixes, or the literal 131337ul as
+    SSF_TLSD_EARLY_SKIP_MAX already does), plus a compile-time check of the value.
+    DONE (decision: ul arithmetic plus a compile-time guard, proven once with avr-gcc). The
+    macro is summed in unsigned long; a typedef guard requires it to equal 131337ul. Red: avr-gcc
+    14.2 (-mmcu=atmega2560: 16-bit int and size_t) failed on the guard with the old macro while
+    the host passed; green after the fix. Host value unchanged (131337); namecheck passes. No
+    16-bit compiler in the repo's images: the check ran in a throwaway debian + gcc-avr
+    container (qemu-system-avr has at most 8 KB RAM, too little to run the TLS tests).
+
+U02 OPEN  Server ClientHello length checks wrap where size_t is 16 bits: pre-permit hang or OOB
+          read  [C1]
+    ssftlsd.c:918 (pos + suitesLen + 1u) > bodyLen; :960 (pos + eLen) > extEnd;
+    :573-575 _SSFTLSDIsShares pos + 4u + kLen; :659-661 _SSFTLSDIsServerName pos + 3u + nLen.
+    Peer lengths go up to 65535 while hsBuf is at most 16385; with a 16-bit size_t the sums wrap
+    and pass the checks. ssftlsrec.c:695 already guards this case for the record layer.
+    Scenario 1: an unknown extension at offset 96 with eLen 0xFFFC -> pos wraps back to 96 ->
+      the extension loop never ends, inside _SSFTLSDRecvFirst, before any permit: one
+      unauthenticated ClientHello stops the device.
+    Scenario 2: empty session id, cipher_suites length 65498 -> 37+65498+1 wraps to 0 -> the
+      suites scan reads ~64 KB past hsBuf.
+    No OOB write: every copy (session id, name, share) is bounded separately.
+    Medium rather than high only because a 16-bit-size_t server is an unlikely build (about
+    27 KB of state at the defaults); SSF lists 16-bit targets as supported.
+    Fix: compare against what remains (eLen > (extEnd - pos), etc.), the form the client's EE
+    and CR parsers already use; or a compile-time #error when SIZE_MAX < 0x1FFFF.
+
+-----------------------------------------------------------------------------------------------------
+LOW
+-----------------------------------------------------------------------------------------------------
+U03 OPEN  SSFTLSCSetClientCert's size_t fit check is 4 bytes short (16-bit size_t)  [B1]
+    ssftlsc.c:3805, 3838 checks (uint32_t)((size_t)total) != total, but the message length
+    _SSFTLSCClientCertMsgLen() / SSFTLSRecCertMsgLen (ssftlsrec.c:1487) computes is total + 4.
+    Scenario: 16-bit size_t, chain total 65532..65535 -> accepted -> message length wraps to
+    0..3 -> 0..3 bytes of Certificate sent, CV and Finished over the wrong transcript, server
+    aborts. Stays in bounds (CertMsgCopy is bounded by dstSize); the comment there is wrong.
+    Fix: check total + 4 (compare in uint32 before narrowing).
+
+U04 OPEN  Peer close_notify drops an accepted application record's tail yet reports CLOSED  [D1]
+    ssftlsd.c:490-499 (isClean when peerCloseNotify), ssftlsrec.c AppRecv/SendAlert paths.
+    Scenario: send() returns SUCCESS with the record partly written (inner WANT_WRITE); the
+    client half-closes with close_notify (legal, RFC 8446 6.1); recv() -> _SSFTLSDFail ->
+    SSFTLSRecFail tries SendPending once, gives up on WANT_WRITE, wipes keys, closes the inner.
+    The client sees a truncated record and no close_notify; the server app sees CLOSED and
+    believes its bytes went out. Breaks ssfnet.h's "delivers every accepted byte". The docs say
+    there is no half-close, hence low. The client side should be checked for the same shape.
+    Fix: report ERROR when a record is still pending; or keep the write side open (read-closed
+    state) so send()/shutdown() can still flush.
+
+U05 OPEN  T15's clean-end test misses a client record cut off when the close is seen by send()
+          or shutdown()  [E3]
+    ssftlsd.c:490-492; peerClosed is set in the send (ssftlsrec.c:188) and shutdown (:1188)
+    paths, peerClosedMidRecord only in recv (:223).
+    Scenario: server shutdown() with close_notify partly pending; a client record partly read
+    (hdrPos != 0); the next send gets ECONNRESET -> CLOSED from ssfnetsock -> isClean -> CLOSED
+    although a client record was truncated. Plausible: depends on the inner reporting CLOSED on
+    send. Same function as U04; decide them together.
+    Fix: derive mid-record from io.hdrPos != 0 in _SSFTLSDFail, or set peerClosedMidRecord on
+    the send and shutdown CLOSED paths too.
+
+U06 OPEN  A child waiting for a permit returns WANT_READ with nothing left to read  [C2, E7]
+    ssftlsd.c:2700-2705. Since T03 the ClientHello is already consumed; the client then waits
+    for the server, so its socket never becomes readable again. A caller that retries only on
+    readability never polls the child again when a permit frees; the client times out. Same
+    contract problem T06 fixed for crypto steps (which return WANT_WRITE). N8 covers order, not
+    the result code.
+    Fix: return WANT_WRITE while waiting for a permit, or document that waiting children must
+    be polled on a timer.
+
+U07 OPEN  Server setters assert whenever any handshake holds a permit, even an expired one  [D3, E5]
+    ssftlsd.c:3009, 3081, 3116, 3132, 3164, 3180 SSF_REQUIRE(_SSFTLSDIsQuiet(ls)) (:2984).
+    An expired holder counts until polled or reaped (Reap runs only in accept()). There is no
+    public quiet query, and three setters return void.
+    Scenario: certificate rotation from a timer while a client is mid-handshake -> assertion ->
+    device reset. Documented precondition (ssftlsd.md:319), hence low.
+    Related [E5]: since T03 sniFn runs before the permit, so a setter called from sniFn (e.g.
+    SetCert to pick a certificate by name) now succeeds when no other child holds a permit and
+    asserts when one does: load-dependent. Before T03 it always asserted.
+    Fix: a public SSFTLSDListenerIsQuiet() (reaping expired holders first), or setters that
+    reap and return false when not quiet; document "no setters from sniFn/certFn" either way.
+
+U08 OPEN  0-RTT discard (T04) also swallows the client's own oversized protected records  [E2]
+    ssftlsrec.c:418-441. While earlySkip > 0 with keys installed, any application_data record
+    too large to hold is charged to the skip budget and dropped unread; before T04 it got
+    record_overflow / internal_error at once.
+    Scenario: a client that offered 0-RTT then sends a handshake record over the server's limit
+    (or bigger than the free room behind a partial message) -> dropped, sequence not advanced
+    -> every later record fails to decrypt and is charged too -> bad_record_mac after 64 KB or
+    a stall to hsTimeout. Fails either way, slowly and with the wrong alert.
+    Fix: with keys installed, keep the old alert when fragLen is within the build's (or the
+    advertised) limit; or accept and document.
+
+U09 OPEN  Server send() after shutdown() returns ERROR but leaves the child CONNECTED  [D2]
+    ssftlsd.c:2774 if (c->rec.closeNotifySent) return SSF_NET_IO_ERROR; ssftlsd.md:163-164 says
+    any failure after the server's close_notify moves the child to ERROR. Also shutdown() in
+    CLOSED returns ERROR (:2816) where the docs give CLOSED for recv()/send().
+    Fix: pick one contract (caller error, state unchanged; or move to ERROR) and document it;
+    return CLOSED from shutdown() in CLOSED.
+
+-----------------------------------------------------------------------------------------------------
+NOTES
+-----------------------------------------------------------------------------------------------------
+U10 OPEN  Server setters bump cfgGen before validating  [D4, E6]
+    ssftlsd.c:3010, 3082, 3133 (and the void setters). A SetCert/SetALPN/SetClientAuth call that
+    returns false and changes nothing still makes every parsed, waiting ClientHello stale
+    (internal_error once it gets a permit). Fix: bump only on the paths that assign.
+
+U11 OPEN  Client ServerHello extension bound wraps where size_t is 16 bits; not exploitable  [A1]
+    ssftlsc.c:908 (pos + eLen) > extEnd, and the step at :789 (_SSFTLSCShHasVersions). Every
+    accepted type has a pinned length, and a wrapped pos lands on bytes already parsed, so the
+    parse always fails. Fix with U02's form for consistency (EE :1921 and CR :2078 already use it).
+
+U12 OPEN  SSFTLSCIsClientHelloSent() keeps the previous attempt's value when open() fails  [B2]
+    ssftlsc.c:3443-3485 return before _SSFTLSCReset (:3495); close() keeps rec.helloSent
+    (:3614-3622). The header and README say "cleared by the next open()".
+    Fix: clear rec.helloSent at the top of open().
+
+U13 OPEN  SSF_TLSC_CONFIG_MAX_HRR_COOKIE's documented range 0..16384 cannot build  [E4, B3]
+    _opt/ssftlsc_opt.h:49-57 vs ssftlsc.h:175-200: CH_SIZE >= 774 + N must fit MAX_SEND_RECORD
+    (<= 16384), so N above ~15600 (less with hybrids, ML-DSA, ALPN) fails with the
+    MAX_SEND_RECORD #error. T19 itself is correct. Fix: state the real ceiling, or a cookie
+    #error of its own.
+
+U14 OPEN  Cookie-only HelloRetryRequest: code sends missing_extension, README says
+          illegal_parameter  [A2]
+    ssftlsc.c:992-996 vs _net/README.md:235-236. Fix: make them agree (illegal_parameter, or
+    handshake_failure to say "unsupported"; RFC 8446 allows a cookie-only HRR, so neither
+    tells the server it broke a rule).
+
+U15 OPEN  Stale comment: the key exchange runs in the same pollOpen(), not the next  [A3]
+    ssftlsc.c:1872 vs _SSFTLSCDrive :3252-3255; README:155-160 is right.
+
+U16 OPEN  Client setters assert after a failed pollOpen() until close()  [B6]
+    ssftlsc.c:3677, 3690, 3703, 3810, 3869 REQUIRE hsState == IDLE; after ERROR the state is
+    ERROR until close(). Fix: accept IDLE or ERROR, or say "after close()" in the docs.
+
+U17 OPEN  Client recv() can return WANT_READ while its own record's tail needs writability  [B5]
+    ssftlsrec.c:1078 (SSFTLSRecAppRecv ignores WANT_WRITE from SendPending), ssftlsc.c:3580-3583.
+    A readability-only caller waiting for a reply (e.g. CONNACK) to a partly sent record
+    stalls; periodic polling recovers. Plausible. Fix: return WANT_WRITE when a send is pending
+    and recv made no progress, or document that callers also wait on writability.
+
+U18 OPEN  _SSFTLSDReap can expire a child while its own certFn runs  [D5, E]
+    ssftlsd.c:2873-2890, 2154-2161. certFn calling the listener's accept() (N5's guard covers
+    only the child's own transport) reaps the child if its deadline passed: inner closed,
+    hsBuf (which leafDer points into) wiped, permit released, mid-callback. Benign afterwards
+    (next call ERROR, no double release), but leafDer changes under the app. Plausible.
+    Fix: Reap skips children with isInCallback, or document "no accept() from callbacks".
+
+U19 OPEN  Client's compatibility change_cipher_spec follows ClientHello1 even without early data
+          [B4]
+    ssftlsc.c:1560-1567. RFC 8446 D.4 places it before the second flight; right after CH1 is
+    for when early data is offered. Peers must drop it either way; middlebox compatibility only.
+
+U20 OPEN  Client's plaintext alert after ServerHello is called unexpected_message by the server
+          [C3]
+    ssftlsrec.c:407-417: once recvEncrypted is set only application_data and CCS are taken. A
+    client rejecting the ServerHello has no handshake keys and alerts in plaintext; the server
+    traces "record type 21 unexpected" and sends an encrypted alert back. Diagnosis only.
+    Fix: before client Finished, accept a 2-byte plaintext alert as a received alert.
+
+U21 OPEN  Client refuses a ServerHello legacy_version other than 0x0303 even with
+          supported_versions  [B]
+    RFC 8446 4.2.1: when supported_versions is present, clients MUST ignore legacy_version.
+    README:236 documents the refusal as deliberate (4.1.3 makes 0x0303 a server MUST). Only a
+    non-conforming server reaches it. Decide: keep (document the tension) or ignore the field.
+
+U22 OPEN  24-bit writers shift a size_t by 16: undefined where size_t is 16 bits  [U01 check]
+    ssftlsrec.c:1452 _SSFTLSRecPut24 and ssftlsd.c:1244 _SSFTLSDPut24: (v >> 16) with v a size_t;
+    avr-gcc warns "right shift count >= width of type". The value always fits 16 bits there, so
+    the intended byte is 0, but the shift is undefined behaviour (C99 6.5.7). Found by the
+    avr-gcc -Wall -Wextra compile of ssftlsc.c, ssftlsd.c, ssftlsrec.c done for U01; the only
+    other warnings were two 64-bit guards (ssftlsrec.c:1368, 1776) that are constant there.
+    Fix: shift ((uint32_t)v) in both helpers.
+
+-----------------------------------------------------------------------------------------------------
+NOT CONFIRMED / OUT OF SCOPE (recorded, no action proposed)
+-----------------------------------------------------------------------------------------------------
+- Cheap permit hold [C]: with MAX_HANDSHAKES 1, a ClientHello with no usable share earns the
+  permit for a plaintext HRR (no crypto); the client then never sends CH2 and holds the permit
+  for hsTimeout. Inherent to T03; bounded by hsTimeout.
+- IP literal with leading zeros [B]: "010.0.0.1" is taken as a literal (no SNI, IP name check)
+  while the resolver may read it as octal (8.0.0.1). Needs a misconfigured host and a CA cert
+  for the other address. ssfx509's IP parsing not checked.
+- KeyUpdate request answered only on the next AppSend [A]; RFC 8446 4.6.3 sets no deadline.
+- SSFTLSRecChainAlert asserts code > OK [A, D]: every false return in SSFX509VerifyChainEx and
+  _SSFX509PathCertCheck read here sets a code (spot-checked; ssfx509 has its own audit).
+- T11 compares clamped record_size_limit values (20000 and 16385 equal) [E]: harmless.
+- After the server's close_notify, a client FIN in the middle of a split post-handshake message
+  gives CLOSED though phRemain != 0 [E]: no application data lost.
+- SetCert matches the certificate to key->pub only [D]: a hand-built Ed25519 key with priv and
+  pub disagreeing would sign wrongly; app error.
+- SetValidityPolicy checks policy < MAX only [D]: a negative enum fails safe.
+- GetPeerCertHash returns false once CLOSED [D]: a handler reading identity after the client
+  closes gets nothing; contract question.
+
+-----------------------------------------------------------------------------------------------------
+PREVIOUS AUDIT: per-item verdict on the current code  [E, cross-checked by A, B, C, D]
+-----------------------------------------------------------------------------------------------------
+Correct: T01 T02 T03 T04 T05 T06 T07 T09 T10 T11 T12 T13 T14 T16 T17 T18 T20 T21 N1 N2 N3 N5
+Doc/test only, as stated: T08 T23 N4 N6 N7 N8
+With follow-ons here: T02/T03 (U07, U10, U06), T04 (U08), T15 (U05), T19 (U13),
+  T22 (U01, regressed on 16-bit int)
+Claimed tests: every one checked exists and tests what its note says; T18 has none, as stated.
+
+-----------------------------------------------------------------------------------------------------
+CHECKED AND FOUND CORRECT (coverage, 32/64-bit)
+-----------------------------------------------------------------------------------------------------
+Client receive: ServerHello/HRR lengths, legacy fields, session id echo, suite and group rules
+  after HRR, extensions fill the body, duplicates, supported_versions exactly 1.3, unsolicited
+  pre_shared_key, downgrade sentinel; CH1 rehash and message_hash; share validation (X25519
+  zero, EC decode and identity, ML-KEM ciphertext length); EE (SNI ack, groups, record_size_limit,
+  one offered ALPN, unoffered -> unsupported_extension); CR (context, sig_algs, order); server
+  Certificate bounds, leaf key saved from the DER the chain check used; CV scheme offered and
+  matched, pkcs1 refused; Finished exact length, constant time, ends its record; no path to
+  COMPLETE without CV and Finished; post-handshake NST bounds, KeyUpdate rules, others refused.
+Client send and lifecycle: bounded ClientHello writer and every compile-time fit check;
+  key-share layout for all hybrids; fresh random, session id and keys each open(); SNI rules
+  and trailing dot; resumable sends of every handshake message and the client flight with no
+  loss or duplicate; hsSendMid; AppSend order (pending, owed KeyUpdate, data); shutdown/close
+  alert rules; inner WANT_* pass-through; one heavy step per pollOpen() as documented; reset on
+  open() zeroes per-connection state; client CV scheme choice; keys wiped at HRR, after ECDH,
+  on Fail/Reset/DeInit.
+Server ClientHello: every vector and extension bound; tracked duplicates; alerts; selection in
+  server order; share lengths and validation; HRR and CH2 consistency (suite, group, scheme,
+  ALPN, SNI hash, record_size_limit, one share); CCS rules; 0-RTT skip; pre-permit work linear.
+Server flight and lifecycle: key install order; client auth (Certificate required under
+  REQUEST/REQUIRE, empty -> certificate_required under REQUIRE, chain with clientAuth purpose,
+  certFn, CV over the right transcript with offered schemes, peer hash only after CV); flight
+  bounds and resumable sends; permits released on every exit, cfgGen check after taking one;
+  reset zeroes the child; isInCallback guard; secrets wiped on rekey, Fail, Expire, Reset;
+  post-handshake KeyUpdate and refusals; alerts under the right epoch.

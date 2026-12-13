@@ -57,7 +57,9 @@
 #define SSF_TLSREC_NST_MIN_BODY (14u)
 /* ...and maximum (RFC 8446 4.6.1): lifetime, age_add, nonce<0..255>, ticket<1..2^16-1>, */
 /* extensions<0..2^16-2>                                                                  */
-#define SSF_TLSREC_NST_MAX_BODY (4u + 4u + (1u + 255u) + (2u + 65535u) + (2u + 65534u))
+#define SSF_TLSREC_NST_MAX_BODY (4ul + 4ul + (1ul + 255ul) + (2ul + 65535ul) + (2ul + 65534ul))
+/* The maximum must not wrap where int is 16 bits */
+typedef char _SSFTLSRecNSTMaxBody_t[(SSF_TLSREC_NST_MAX_BODY == 131337ul) ? 1 : -1];
 #define SSF_TLSREC_NO_KEY_UPDATE (0xFFu)
 
 /* Secret scrubbing; unit-test builds report each wipe to _ssftlsrecScrubTestHook */

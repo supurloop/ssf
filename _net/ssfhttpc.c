@@ -343,7 +343,7 @@ static void _SSFHTTPCConnectFailed(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a request on an open connection: closed, CLOSED with reason, then doneFn.                */
+/* Ends a request on an open connection: IDLE, closed, CLOSED with reason, then doneFn.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCFail(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, SSFHTTPCReason_t reason,
                           uint16_t status)
@@ -352,6 +352,7 @@ static void _SSFHTTPCFail(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, SSFHTTP
     SSF_REQUIRE((result > SSF_HTTPC_RESULT_OK) && (result < SSF_HTTPC_RESULT_MAX));
     SSF_REQUIRE((reason > SSF_HTTPC_REASON_NONE) && (reason < SSF_HTTPC_REASON_MAX));
 
+    _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
     _SSFHTTPCCloseTransport(conn);
     _SSFHTTPCEventDone(conn, SSF_HTTPC_EVENT_CLOSED, reason, result, status);
 }
@@ -804,11 +805,11 @@ static void _SSFHTTPCStateActive(SSFSMEventId_t eid, const SSFSMData_t *data,
         break;
     case SSF_SM_EVENT_HTTPC_TO_TOTAL:
         isOpening = (conn->state == SSF_HTTPC_STATE_CONNECTING);
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         /* Was it still connecting? */
         if (isOpening)
         {
             /* Yes, the attempt failed */
+            _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
             _SSFHTTPCCloseTransport(conn);
             _SSFHTTPCEventDone(conn, SSF_HTTPC_EVENT_CONNECT_FAILED, SSF_HTTPC_REASON_TIMEOUT,
                                SSF_HTTPC_RESULT_TOTAL_TIMEOUT, 0);
@@ -946,7 +947,6 @@ static void _SSFHTTPCPullBody(SSFHTTPCConn_t *conn)
     if (isGiven == false)
     {
         /* Yes */
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_ABORTED, SSF_HTTPC_REASON_CANCELLED, 0);
         return;
     }
@@ -961,7 +961,6 @@ static void _SSFHTTPCPullBody(SSFHTTPCConn_t *conn)
          (isEnd && ((conn->bodyOutTotal + len) < conn->req.bodyStreamLen))))
     {
         /* Yes */
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_ABORTED, SSF_HTTPC_REASON_CANCELLED, 0);
         return;
     }
@@ -1026,7 +1025,6 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
         if (_SSFHTTPCIdleRearm(conn) == false)
         {
             /* Yes */
-            _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
             _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_IDLE_TIMEOUT, SSF_HTTPC_REASON_TIMEOUT, 0);
         }
         break;
@@ -1056,7 +1054,6 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
         else if (_SSFHTTPCRetry(conn, (SSFHTTPCResult_t)data[0]) == false)
         {
             /* Yes, it fails */
-            _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
             _SSFHTTPCLinkFailed(conn, (SSFHTTPCResult_t)data[0]);
         }
         break;
@@ -1158,7 +1155,6 @@ static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *res
     if (fail != SSF_HTTPC_RESULT_OK)
     {
         /* Yes, the connection cannot be trusted past the head; the app's own cap is its doing */
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCFail(conn, fail, (fail == SSF_HTTPC_RESULT_BODY_TOO_LARGE) ?
                       SSF_HTTPC_REASON_CANCELLED : SSF_HTTPC_REASON_PROTOCOL, resp->status);
     }
@@ -1216,7 +1212,6 @@ static void _SSFHTTPCHead(SSFHTTPCConn_t *conn)
     if (isAccepted == false)
     {
         /* Yes, the request ends with the status it got */
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_ABORTED, SSF_HTTPC_REASON_CANCELLED, resp.status);
     }
     else
@@ -1264,12 +1259,10 @@ static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
         if (_SSFHTTPCRetry(conn, (SSFHTTPCResult_t)data[0]) == false)
         {
             /* Yes, it fails */
-            _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
             _SSFHTTPCLinkFailed(conn, (SSFHTTPCResult_t)data[0]);
         }
         break;
     case SSF_SM_EVENT_HTTPC_TO_RESPONSE:
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_RESPONSE_TIMEOUT, SSF_HTTPC_REASON_TIMEOUT, 0);
         break;
     default:
@@ -1298,7 +1291,6 @@ static void _SSFHTTPCBodyFail(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
 {
     SSF_REQUIRE(conn != NULL);
 
-    _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
     _SSFHTTPCFail(conn, result, reason, conn->status);
 }
 

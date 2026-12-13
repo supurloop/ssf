@@ -689,30 +689,38 @@ static void _SSFHTTPDSendStart(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Appends nameStr: valueStr to conn's tx; false if it does not fit.                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDTryAdd(SSFHTTPDConn_t *conn, SSFCStrIn_t nameStr, SSFCStrIn_t valueStr)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    return SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), &conn->txLen, nameStr, valueStr);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Writes conn's status line, Date, Server and Connection to tx; false if they do not fit.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDHeadBegin(SSFHTTPDConn_t *conn, uint16_t status)
 {
     SSFPortTick_t unixSys;
     char date[SSF_HTTP_HDR_DATE_SIZE];
-    size_t *len;
 
     SSF_REQUIRE(conn != NULL);
 
-    len = &conn->txLen;
-    if (SSFHTTPHdrRespBegin(conn->tx, sizeof(conn->tx), len, status, NULL) == false) return false;
+    if (SSFHTTPHdrRespBegin(conn->tx, sizeof(conn->tx), &conn->txLen, status, NULL) == false)
+    { return false; }
     /* Does the server have a clock that is set (RFC 9110 6.6.1)? */
     if ((_ssfhttpd.opts.unixNowFnOpt != NULL) && _ssfhttpd.opts.unixNowFnOpt(&unixSys) &&
         SSFHTTPHdrDate(unixSys, date, sizeof(date)))
     {
         /* Yes */
-        if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Date", date) == false)
+        if (_SSFHTTPDTryAdd(conn, "Date", date) == false)
         { return false; }
     }
     /* Is there a server name that does not fit? */
     if ((_ssfhttpd.opts.serverNameOpt != NULL) &&
-        (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Server",
-                               _ssfhttpd.opts.serverNameOpt) == false))
+        (_SSFHTTPDTryAdd(conn, "Server", _ssfhttpd.opts.serverNameOpt) == false))
     {
         /* Yes */
         return false;
@@ -724,28 +732,25 @@ static bool _SSFHTTPDHeadBegin(SSFHTTPDConn_t *conn, uint16_t status)
         const SSFHTTPDCORS_t *c = _ssfhttpd.opts.corsOpt;
 
         /* Yes, the fields depend on Origin, so caches must key on it ([FETCH] 3.3.6) */
-        if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Vary", "Origin") == false)
+        if (_SSFHTTPDTryAdd(conn, "Vary", "Origin") == false)
         { return false; }
         /* Is the origin allowed? */
         if (conn->corsIdx != SSF_HTTPD_CORS_NONE)
         {
             /* Yes, name it, never "*" ([FETCH] 3.3.3) */
-            if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len,
-                                      "Access-Control-Allow-Origin",
-                                      c->allowedOrigins[conn->corsIdx]) == false) return false;
+            if (_SSFHTTPDTryAdd(conn, "Access-Control-Allow-Origin",
+                                c->allowedOrigins[conn->corsIdx]) == false) return false;
             /* Are credentials allowed, and the field does not fit? */
             if (c->allowCredentials &&
-                (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len,
-                                       "Access-Control-Allow-Credentials", "true") == false))
+                (_SSFHTTPDTryAdd(conn, "Access-Control-Allow-Credentials", "true") == false))
             {
                 /* Yes */
                 return false;
             }
             /* Are headers exposed, and the field does not fit? */
             if ((c->exposeHeadersOpt != NULL) &&
-                (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len,
-                                       "Access-Control-Expose-Headers",
-                                       c->exposeHeadersOpt) == false))
+                (_SSFHTTPDTryAdd(conn, "Access-Control-Expose-Headers",
+                                 c->exposeHeadersOpt) == false))
             {
                 /* Yes */
                 return false;
@@ -757,13 +762,13 @@ static bool _SSFHTTPDHeadBegin(SSFHTTPDConn_t *conn, uint16_t status)
     if (conn->isClose)
     {
         /* Yes, say so */
-        return SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Connection", "close");
+        return _SSFHTTPDTryAdd(conn, "Connection", "close");
     }
     /* No, did an HTTP/1.0 request ask to be kept alive? */
     if (conn->isKeepAlive10)
     {
         /* Yes, say it is */
-        return SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Connection", "keep-alive");
+        return _SSFHTTPDTryAdd(conn, "Connection", "keep-alive");
     }
     /* No, HTTP/1.1 is kept alive by default */
     return true;
@@ -778,8 +783,7 @@ static void _SSFHTTPDAddField(SSFHTTPDConn_t *conn, SSFCStrIn_t nameStr, SSFCStr
     SSF_REQUIRE(nameStr != NULL);
     SSF_REQUIRE(valueStr != NULL);
 
-    SSF_ASSERT(SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), &conn->txLen, nameStr,
-                                     valueStr));
+    SSF_ASSERT(_SSFHTTPDTryAdd(conn, nameStr, valueStr));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -983,7 +987,7 @@ static bool _SSFHTTPDIsIPv4(const char *s, size_t len)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if conn's request names a host allowedHostsOpt lets this server answer to.       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPDIsHostOk(const SSFHTTPDConn_t *conn, const char *target)
+static bool _SSFHTTPDIsHostOk(const SSFHTTPDConn_t *conn, const char *target, bool isAbsolute)
 {
     const char *auth;
     const uint8_t *v;
@@ -999,7 +1003,7 @@ static bool _SSFHTTPDIsHostOk(const SSFHTTPDConn_t *conn, const char *target)
     /* Is any host allowed? */
     if (_ssfhttpd.opts.allowedHostsOpt == NULL) return true;
     /* No, an absolute-form target's authority overrides Host (RFC 9112 3.2.2) */
-    if (SSFMatchStrNI(target, "http://", 7u) || SSFMatchStrNI(target, "https://", 8u))
+    if (isAbsolute)
     {
         auth = strchr(target, ':') + 3;
         len = strcspn(auth, "/?#");
@@ -1058,7 +1062,7 @@ static bool _SSFHTTPDIsHostOk(const SSFHTTPDConn_t *conn, const char *target)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the len-byte target is http:// or https:// but not a usable absolute-URI.     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPDIsAbsoluteBad(const char *target, size_t len)
+static bool _SSFHTTPDIsAbsoluteBad(const char *target, size_t len, bool isAbsolute)
 {
     SSFURIRef_t ref;
 
@@ -1066,8 +1070,7 @@ static bool _SSFHTTPDIsAbsoluteBad(const char *target, size_t len)
     SSF_REQUIRE(target[len] == 0);
 
     /* Is the target not absolute-form? */
-    if ((SSFMatchStrNI(target, "http://", 7u) == false) &&
-        (SSFMatchStrNI(target, "https://", 8u) == false))
+    if (isAbsolute == false)
     {
         /* Yes, it is no bad absolute-URI */
         return false;
@@ -1080,7 +1083,7 @@ static bool _SSFHTTPDIsAbsoluteBad(const char *target, size_t len)
 /* --------------------------------------------------------------------------------------------- */
 /* Sets conn's path and query from the NUL-terminated target; false if its form is not routable. */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPDSplitTarget(SSFHTTPDConn_t *conn, const char *target)
+static bool _SSFHTTPDSplitTarget(SSFHTTPDConn_t *conn, const char *target, bool isAbsolute)
 {
     const char *end;
 
@@ -1088,7 +1091,7 @@ static bool _SSFHTTPDSplitTarget(SSFHTTPDConn_t *conn, const char *target)
     SSF_REQUIRE(target != NULL);
 
     /* Is it absolute-form (RFC 9112 3.2.2)? */
-    if (SSFMatchStrNI(target, "http://", 7u) || SSFMatchStrNI(target, "https://", 8u))
+    if (isAbsolute)
     {
         /* Yes, route its path; its authority was checked against allowedHostsOpt */
         target = strchr(target, ':') + 3;
@@ -1833,6 +1836,9 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     uint32_t pass;
     char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
     bool isUnread;
+    bool isAbsolute;
+    uint16_t status;
+    SSFCStrIn_t allowOpt = NULL;
     SSFCStrIn_t staticPath = NULL;
 #if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
     char staticBuf[SSF_HTTPD_STATIC_PATH_MAX_LEN + 1u];
@@ -1850,8 +1856,8 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         if (_SSFHTTPDIsOnly100Continue(conn) == false)
         {
             /* Yes, it cannot be met */
-            _SSFHTTPDRespondPlain(conn, 417u, NULL, isUnread, now);
-            return;
+            status = 417u;
+            goto respond;
         }
         /* No, an HTTP/1.0 client cannot expect it, so it is ignored */
         conn->isExpect100 = (conn->head.versionMinor >= 1u);
@@ -1864,42 +1870,42 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     target[conn->head.targetLen] = 0;
     conn->paramCount = 0;
     conn->isHead = _SSFHTTPDStrEq(method, "HEAD");
+    isAbsolute = (SSFMatchStrNI(target, "http://", 7u) || SSFMatchStrNI(target, "https://", 8u));
 
     /* Is the target absolute-form but not a usable http(s) URI (RFC 9112 3.2.2, RFC 9110 4.2)? */
-    if (_SSFHTTPDIsAbsoluteBad(target, conn->head.targetLen))
+    if (_SSFHTTPDIsAbsoluteBad(target, conn->head.targetLen, isAbsolute))
     {
         /* Yes */
-        _SSFHTTPDRespondPlain(conn, 400u, NULL, isUnread, now);
-        return;
+        status = 400u;
+        goto respond;
     }
     /* No, does the request name a host this server does not answer to (DNS rebinding)? */
-    if (_SSFHTTPDIsHostOk(conn, target) == false)
+    if (_SSFHTTPDIsHostOk(conn, target, isAbsolute) == false)
     {
         /* Yes, misdirected (RFC 9110 15.5.20) */
-        _SSFHTTPDRespondPlain(conn, 421u, NULL, isUnread, now);
-        return;
+        status = 421u;
+        goto respond;
     }
     /* No, is it CONNECT, which needs a tunnel (RFC 9110 9.3.6)? */
     if (_SSFHTTPDStrEq(method, "CONNECT"))
     {
         /* Yes, not implemented */
-        _SSFHTTPDRespondPlain(conn, 501u, NULL, isUnread, now);
-        return;
+        status = 501u;
+        goto respond;
     }
     /* No, is it a server-wide OPTIONS (RFC 9110 9.3.7)? */
     if (_SSFHTTPDStrEq(target, "*"))
     {
         /* Yes, the only method asterisk-form allows */
-        _SSFHTTPDRespondPlain(conn, _SSFHTTPDStrEq(method, "OPTIONS") ? 204u : 400u, NULL,
-                              isUnread, now);
-        return;
+        status = _SSFHTTPDStrEq(method, "OPTIONS") ? 204u : 400u;
+        goto respond;
     }
     /* No, is the target's form not routable? */
-    if (_SSFHTTPDSplitTarget(conn, target) == false)
+    if (_SSFHTTPDSplitTarget(conn, target, isAbsolute) == false)
     {
         /* Yes */
-        _SSFHTTPDRespondPlain(conn, 400u, NULL, isUnread, now);
-        return;
+        status = 400u;
+        goto respond;
     }
 #if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
     /* A CORS preflight is answered by the server, before credentials are checked (D12) */
@@ -1911,7 +1917,7 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     {
         SSFCStrIn_t want = (pass == 0) ? method : "GET";
 
-        if ((pass == 1u) && (_SSFHTTPDStrEq(method, "HEAD") == false)) break;
+        if ((pass == 1u) && (conn->isHead == false)) break;
         for (i = 0; i < _ssfhttpd.opts.routeCount; i++)
         {
             const SSFHTTPDRoute_t *r = &_ssfhttpd.opts.routesOpt[i];
@@ -1942,8 +1948,8 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
             (_SSFHTTPDCallAuth(conn, sel->authFnOpt, sel->ctxOpt) == false))
         {
             /* Yes, before any body is read (D11) */
-            _SSFHTTPDRespondPlain(conn, 401u, NULL, isUnread, now);
-            return;
+            status = 401u;
+            goto respond;
         }
         /* No, run it */
         _SSFHTTPDBeginBody(conn, sel->handler, sel->ctxOpt, sel->bodyInFnOpt,
@@ -1974,8 +1980,8 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (_SSFHTTPDIsKnownMethod(method) == false)
     {
         /* Yes, only a route for any method could have taken it */
-        _SSFHTTPDRespondPlain(conn, 501u, NULL, isUnread, now);
-        return;
+        status = 501u;
+        goto respond;
     }
     /* No, is there a fallback? */
     if (_ssfhttpd.opts.fallbackFnOpt != NULL)
@@ -1989,14 +1995,16 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (isPathMatch == false)
     {
         /* Yes */
-        _SSFHTTPDRespondPlain(conn, 404u, NULL, isUnread, now);
-        return;
+        status = 404u;
+        goto respond;
     }
     /* No, the method is not allowed there; OPTIONS asks which are (RFC 9110 9.3.7, 15.5.6) */
     SSF_ASSERT(_SSFHTTPDBuildAllow(&_ssfhttpd.opts, conn->path, staticPath, allow,
                                    sizeof(allow)));
-    _SSFHTTPDRespondPlain(conn, _SSFHTTPDStrEq(method, "OPTIONS") ? 204u : 405u, allow, isUnread,
-                          now);
+    allowOpt = allow;
+    status = _SSFHTTPDStrEq(method, "OPTIONS") ? 204u : 405u;
+respond:
+    _SSFHTTPDRespondPlain(conn, status, allowOpt, isUnread, now);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3233,7 +3241,6 @@ static bool _SSFHTTPDRespHead(SSFHTTPDConn_t *conn, uint16_t status, SSFCStrIn_t
                               SSFCStrIn_t cacheControlOpt, const SSFHTTPHdrField_t *fieldsOpt,
                               uint16_t fieldCount, uint64_t bodyLen)
 {
-    size_t *len;
     char lenStr[24];
     uint16_t i;
 
@@ -3241,20 +3248,17 @@ static bool _SSFHTTPDRespHead(SSFHTTPDConn_t *conn, uint16_t status, SSFCStrIn_t
     SSF_REQUIRE((fieldsOpt != NULL) || (fieldCount == 0));
 
     /* Status line, Date, Server, Connection, Content-Type, app fields, framing */
-    len = &conn->txLen;
     if (_SSFHTTPDHeadBegin(conn, status) == false) return false;
     /* Is there a content type that does not fit? */
     if ((contentTypeOpt != NULL) &&
-        (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Content-Type",
-                               contentTypeOpt) == false))
+        (_SSFHTTPDTryAdd(conn, "Content-Type", contentTypeOpt) == false))
     {
         /* Yes */
         return false;
     }
     /* No, is there a cache directive that does not fit? */
     if ((cacheControlOpt != NULL) &&
-        (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Cache-Control",
-                               cacheControlOpt) == false))
+        (_SSFHTTPDTryAdd(conn, "Cache-Control", cacheControlOpt) == false))
     {
         /* Yes */
         return false;
@@ -3262,8 +3266,7 @@ static bool _SSFHTTPDRespHead(SSFHTTPDConn_t *conn, uint16_t status, SSFCStrIn_t
     /* No, add the app's fields */
     for (i = 0; i < fieldCount; i++)
     {
-        if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, fieldsOpt[i].name,
-                                  fieldsOpt[i].value) == false) return false;
+        if (_SSFHTTPDTryAdd(conn, fieldsOpt[i].name, fieldsOpt[i].value) == false) return false;
     }
     /* Does the status forbid framing (RFC 9110 8.6)? */
     if ((status == 204u) || (status == 304u))
@@ -3275,22 +3278,20 @@ static bool _SSFHTTPDRespHead(SSFHTTPDConn_t *conn, uint16_t status, SSFCStrIn_t
     {
         /* Yes, the body's length, even for HEAD (RFC 9110 9.3.2) */
         SSF_ASSERT(SSFDecUIntToStr(bodyLen, lenStr, sizeof(lenStr)) > 0);
-        if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Content-Length", lenStr) ==
-            false) return false;
+        if (_SSFHTTPDTryAdd(conn, "Content-Length", lenStr) == false) return false;
     }
     /* No, may the client get it chunked (RFC 9112 6.1)? */
     else if (conn->head.versionMinor >= 1u)
     {
         /* Yes */
-        if (SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), len, "Transfer-Encoding",
-                                  "chunked") == false) return false;
+        if (_SSFHTTPDTryAdd(conn, "Transfer-Encoding", "chunked") == false) return false;
     }
     else
     {
         /* No, the close ends the body (RFC 9112 6.3), so Connection: close went in above */
         SSF_ASSERT(conn->isClose || conn->isHead);
     }
-    return SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), len);
+    return SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), &conn->txLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */

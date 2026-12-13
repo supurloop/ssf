@@ -6,7 +6,7 @@ Scope      : flash savings in the library source that cost no speed and no RAM (
              This follows wip/codesize_audit.txt (2026-11-26), which covered build flags, assert
              form, comb window and option switches. Those items are not repeated except where
              their numbers are refreshed (section C).
-Status     : A9 DONE (uncommitted); others OPEN. Every item was prototyped in a scratch copy.
+Status     : A9, A22, A24 DONE; others OPEN. Every item was prototyped in a scratch copy.
 
 SUMMARY
 -------
@@ -187,7 +187,7 @@ A21. ssfslhdsa.c: zero table 112 -> 8 bytes                                     
 
 HTTP / codecs
 
-A22. ssfhttpd.c dispatch and head builders                                            250 B
+A22. ssfhttpd.c dispatch and head builders                                      250 B, DONE
      a. _SSFHTTPDDispatch: one exit. Replace 9 RespondPlain-then-return exits with status = X;
         goto respond. (-60)
      b. _SSFHTTPDTryAdd(conn, name, value) wraps SSFHTTPHdrReqAddField at 13 sites. (-146;
@@ -201,7 +201,7 @@ A23. ssfhttphdr.c _SSFHTTPHdrReasons: pack the reason phrases                   
      the phrases back to back in a struct of char arrays, plus a {status, offset} table built
      with offsetof. Same linear search plus one add. The X-macro is new to SSF's style.
 
-A24. ssfhttpc.c: the move to IDLE goes inside _SSFHTTPCFail                            112 B
+A24. ssfhttpc.c: the move to IDLE goes inside _SSFHTTPCFail                      112 B, DONE
      All 9 callers, and both callers of _SSFHTTPCLinkFailed, transition to IDLE just before
      calling it. In the TO_TOTAL case keep the transition only in the isOpening branch. The order
      relative to close and doneFn is unchanged. Not extended to _SSFHTTPCConnectFailed: one of

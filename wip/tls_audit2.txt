@@ -185,7 +185,7 @@ U07 DONE  Server setters assert whenever any handshake holds a permit, even an e
     refused and the child is still in its handshake. Mutants: the reap ignoring the callback
     flag, never reaping, reaping live holders, each of the 6 refusal lines removed (all caught).
 
-U08 OPEN  0-RTT discard (T04) also swallows the client's own oversized protected records  [E2]
+U08 DONE  0-RTT discard (T04) also swallows the client's own oversized protected records  [E2]
     ssftlsrec.c:418-441. While earlySkip > 0 with keys installed, any application_data record
     too large to hold is charged to the skip budget and dropped unread; before T04 it got
     record_overflow / internal_error at once.
@@ -195,6 +195,13 @@ U08 OPEN  0-RTT discard (T04) also swallows the client's own oversized protected
     a stall to hsTimeout. Fails either way, slowly and with the wrong alert.
     Fix: with keys installed, keep the old alert when fragLen is within the build's (or the
     advertised) limit; or accept and document.
+    DONE (decision: accept; no code or doc change). On re-reading, the "bigger than the free
+    room behind a partial message" case is unreachable: earlySkip is cleared by the first record
+    that decrypts (ssftlsrec.c:608), and a partial message needs one. What remains is a client
+    that offered 0-RTT whose first protected record is over this build's receive record but
+    within 2^14 + 256: at the header it cannot be told from a large 0-RTT record, which RFC 8446
+    4.2.10 requires the server to skip (T04). Such a client fails either way; it now fails after
+    the 64 KB skip bound or hsTimeout, with bad_record_mac. Failing fast would undo part of T04.
 
 U09 OPEN  Server send() after shutdown() returns ERROR but leaves the child CONNECTED  [D2]
     ssftlsd.c:2774 if (c->rec.closeNotifySent) return SSF_NET_IO_ERROR; ssftlsd.md:163-164 says

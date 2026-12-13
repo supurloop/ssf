@@ -1880,7 +1880,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             continue;
         }
         case 20:
-            /* Done; the driver runs the ECDH + key schedule step on the next pollOpen() call */
+            /* Done; the driver runs the ECDH + key schedule step next, in this pollOpen() call */
             session->helperStep = 0;
             return SSF_TLS_IO_SUCCESS;
         default:

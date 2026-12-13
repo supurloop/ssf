@@ -282,8 +282,10 @@ U14 DONE  Cookie-only HelloRetryRequest: code sends missing_extension, README sa
     cookie condition dropped, the branch never taken, the HRR/ServerHello alert swapped (all
     caught).
 
-U15 OPEN  Stale comment: the key exchange runs in the same pollOpen(), not the next  [A3]
+U15 DONE  Stale comment: the key exchange runs in the same pollOpen(), not the next  [A3]
     ssftlsc.c:1872 vs _SSFTLSCDrive :3252-3255; README:155-160 is right.
+    DONE (no decision needed). The comment (now :1883) says the step runs next, in this
+    pollOpen() call; confirmed in _SSFTLSCDrive (SEND_CH/RECV_SH breaks into DERIVE_HS_KEYS).
 
 U16 OPEN  Client setters assert after a failed pollOpen() until close()  [B6]
     ssftlsc.c:3677, 3690, 3703, 3810, 3869 REQUIRE hsState == IDLE; after ERROR the state is

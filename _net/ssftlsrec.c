@@ -212,7 +212,13 @@ static SSFTLSIOResult_t _SSFTLSRecInnerRecvOnce(SSFTLSRec_t *r, uint8_t *dataOut
     }
     if ((ior == SSF_NET_IO_WANT_READ) || (ior == SSF_NET_IO_WANT_WRITE))
     { return SSF_TLS_IO_WANT_READ; }
-    if (ior == SSF_NET_IO_CLOSED) r->peerClosed = true;
+    /* Did the peer close? Between records, or inside one (the read state is reset after)? */
+    if (ior == SSF_NET_IO_CLOSED)
+    {
+        /* Yes */
+        r->peerClosed = true;
+        r->peerClosedMidRecord = (r->io.hdrPos != 0u);  /* Kept at 5 through the body */
+    }
     r->ioFailed = true;
     return SSF_TLS_IO_ERROR;
 }

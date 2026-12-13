@@ -86,6 +86,7 @@ typedef struct SSFTLSRec
     SSFTLSRecRole_t role;
     SSFNetTransport_t *inner;        /* Byte stream the records travel over */
     bool peerClosed;                 /* Inner transport reported CLOSED */
+    bool peerClosedMidRecord;        /* ...with part of a record read: truncated */
     bool innerOpen;                  /* The inner transport is open and close() is still owed */
     bool ioFailed;                   /* Inner transport failed: no alert can be delivered */
     bool peerAlerted;                /* Peer sent a fatal alert: none is sent back (RFC 8446 6) */

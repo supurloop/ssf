@@ -199,13 +199,22 @@ T14 DONE  TLS 1.2 ClientHello with compression gets illegal_parameter, not proto
     two methods and no supported_versions gets protocol_version. Mutants: the check made early
     again, and removed (both caught).
 
-T15 OPEN  Server's recv()/send() result and final state disagree  [C06]
+T15 DONE  Server's recv()/send() result and final state disagree  [C06]
     _SSFTLSDFail (ssftlsd.c:476-481) with SSFTLSRecFail (ssftlsrec.c:922-953): a TCP close with
     no close_notify returns CLOSED while the state is ERROR (a truncation looks clean to an app
     that reads only the return code; RFC 8446 6.1). And once the server has sent close_notify,
     a later failure (bad_record_mac, bare FIN) ends in CLOSED. Fix: return ERROR for an
     unclean end; isClean only by a received close_notify, or by our own close_notify followed
     by the peer's / a FIN.
+    DONE (decision: ERROR on an unclean end). _SSFTLSDFail returns what the state says: CLOSED
+    only for the client's close_notify, or the server's close_notify then the client's TCP
+    close between records (new rec.peerClosedMidRecord, set where the inner recv reports
+    CLOSED). A failure after the server's close_notify, a close inside a record, a close
+    mid-handshake and a bare FIN all return ERROR. Server only: ssftlsc keeps its results
+    (ssfhttpc may read a body to the connection's end). Tests: three expectations changed;
+    AfterHandshake adds FIN after shutdown (CLOSED), forged record after shutdown (ERROR),
+    partial header / partial body then FIN (ERROR). Mutants: 4 caught; a redundant
+    hdrComplete term removed. ssftlsd.md state table and Closing updated. Interop 43/43.
 
 T16 OPEN  Client does not check the TLS 1.2 downgrade sentinel  [D01]
     ssftlsc.c:767-786, 829-833: a ServerHello without supported_versions is refused with

@@ -101,8 +101,8 @@ record_overflow.
 | `SSF_TLSD_CONN_WAIT_PERMIT` | Accepted; reads and parses its ClientHello, then waits for a handshake permit |
 | `SSF_TLSD_CONN_HANDSHAKE` | Holds a permit; the handshake is running |
 | `SSF_TLSD_CONN_CONNECTED` | Application data flows |
-| `SSF_TLSD_CONN_CLOSED` | Ended by either side's close_notify; keys wiped; `recv()` and `send()` return `CLOSED` |
-| `SSF_TLSD_CONN_ERROR` | Failed, or the TCP connection ended without close_notify; keys wiped; every call but `close()` returns `ERROR` or `CLOSED` |
+| `SSF_TLSD_CONN_CLOSED` | Ended in order: the client's close_notify, or the server's then the client's close; keys wiped; `recv()` and `send()` return `CLOSED` |
+| `SSF_TLSD_CONN_ERROR` | Failed, or the TCP connection ended without close_notify (truncation); keys wiped; every call but `close()` returns `ERROR` |
 
 <a id="client-auth"></a>
 
@@ -147,6 +147,8 @@ whose key does not fit `SSF_TLSD_CONFIG_MAX_SEND_RECORD` is not offered to clien
   within the client's limit.
 - **Closing:** `shutdown()` sends close_notify. Either side's close_notify ends the connection
   (the other answers with its own; there is no half-close) and the child moves to `CLOSED`.
+  A TCP close without close_notify, or any failure after the server's close_notify, is not an
+  orderly end: the child moves to `ERROR` and the call returns `ERROR` (RFC 8446 6.1).
 
 <a id="example"></a>
 

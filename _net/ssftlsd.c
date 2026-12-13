@@ -463,24 +463,26 @@ static void _SSFTLSDWipeSecrets(SSFTLSDConn_t *c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a connection: CLOSED after a close_notify once connected, else failed; returns CLOSED if */
-/* the peer closed, else ERROR.                                                                  */
+/* Ends a connection: CLOSED (and returns CLOSED) for an orderly close_notify end, else ERROR.   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFTLSDFail(SSFTLSDConn_t *c)
 {
-    SSFNetIOResult_t nr;
     bool isClean;
 
     SSF_REQUIRE(c != NULL);
 
-    /* Did a connected session end by either side's close_notify (RFC 8446 6.1)? */
+    /* Did a connected session end in order (RFC 8446 6.1): the client's close_notify, or ours */
+    /* then the peer's TCP close between records? Else truncated or failed (audit T15); any    */
+    /* failure other than the close leaves peerClosed false                                    */
     isClean = (c->state == SSF_TLSD_CONN_CONNECTED) &&
-              (c->rec.peerCloseNotify || c->rec.closeNotifySent);
-    nr = SSFTLSRecFail(&c->rec);
+              (c->rec.peerCloseNotify ||
+               (c->rec.closeNotifySent && c->rec.peerClosed && (!c->rec.peerClosedMidRecord)));
+    (void)SSFTLSRecFail(&c->rec);
     _SSFTLSDWipeSecrets(c);
     _SSFTLSDReleasePermit(c);
     c->state = isClean ? SSF_TLSD_CONN_CLOSED : SSF_TLSD_CONN_ERROR;
-    return nr;
+    /* The result says what the state says */
+    return isClean ? SSF_NET_IO_CLOSED : SSF_NET_IO_ERROR;
 }
 
 /* --------------------------------------------------------------------------------------------- */

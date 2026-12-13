@@ -635,10 +635,10 @@ static void _SSFTLSDUnitTestFirstMessage(void)
     SSF_ASSERT(_UTSent(0, _utAlertUnexpected, sizeof(_utAlertUnexpected), NULL, 0));
     _utConn[0].transport.close(&_utConn[0].transport);
 
-    /* The peer closing mid-handshake: CLOSED, permit back */
+    /* The peer closing mid-handshake: ERROR, as the state says (audit T15); permit back */
     _UTAccept(0);
     _utSock[0].isPeerClosed = true;
-    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_CLOSED);
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
     SSF_ASSERT(_utLs.holder[0] == NULL);
     _UTTeardown();
@@ -1736,7 +1736,7 @@ static void _SSFTLSDUnitTestRfc8448(void)
         SSFTLSRecordStateDeInit(&st);
         _UTSockQueue(&_utSock[0], rec, recLen);
     }
-    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_CLOSED);
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
     _utConn[0].transport.close(&_utConn[0].transport);
 
@@ -3119,13 +3119,53 @@ static void _SSFTLSDUnitTestAfterHandshake(void)
     SSF_ASSERT(last == SSF_NET_IO_CLOSED);
     _UTLoopEnd();
 
-    /* The client's TCP connection ending without close_notify is a failure, not a close */
+    /* The client's TCP connection ending without close_notify is a truncation: ERROR (T15) */
     _UTLoopStart(&_utLoopTrust, NULL, 0);
     SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
     _utSock[0].isPeerClosed = true;
+    SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_ERROR);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+    SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_ERROR);
+    _UTLoopEnd();
+
+    /* The server's close_notify, then the client's bare TCP close: an orderly end */
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(srv->shutdown(srv) == SSF_NET_IO_SUCCESS);
+    _utSock[0].isPeerClosed = true;
     SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_CLOSED);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CLOSED);
+    _UTLoopEnd();
+
+    /* The server's close_notify, then a forged record: a failure, not a close */
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(srv->shutdown(srv) == SSF_NET_IO_SUCCESS);
+    {
+        static const uint8_t forged[5u + 32u] = { 0x17u, 0x03u, 0x03u, 0x00u, 32u, 0xa5u };
+
+        _UTSockQueue(&_utSock[0], forged, sizeof(forged));
+    }
+    SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_ERROR);
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
     _UTLoopEnd();
+
+    /* The server's close_notify, then part of a record (header, then header and some body) */
+    /* and a TCP close: truncated, not a close                                              */
+    for (i = 0; i < 2u; i++)
+    {
+        static const uint8_t part[5u + 4u] = { 0x17u, 0x03u, 0x03u, 0x00u, 32u, 0xa5u };
+
+        _UTLoopStart(&_utLoopTrust, NULL, 0);
+        SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+        SSF_ASSERT(srv->shutdown(srv) == SSF_NET_IO_SUCCESS);
+        _UTSockQueue(&_utSock[0], part, (i == 0u) ? 3u : sizeof(part));
+        SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_WANT_READ);
+        _utSock[0].isPeerClosed = true;
+        SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_ERROR);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+        _UTLoopEnd();
+    }
     _UTTeardown();
     SSFRTCDeInit();
 }

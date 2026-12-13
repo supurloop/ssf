@@ -6,7 +6,7 @@ Scope      : flash savings in the library source that cost no speed and no RAM (
              This follows wip/codesize_audit.txt (2026-11-26), which covered build flags, assert
              form, comb window and option switches. Those items are not repeated except where
              their numbers are refreshed (section C).
-Status     : A9, A22, A24 DONE; others OPEN. Every item was prototyped in a scratch copy.
+Status     : A9, A22, A24 DONE; A23, A25 SKIPPED; others OPEN. Every item was prototyped in a scratch copy.
 
 SUMMARY
 -------
@@ -196,7 +196,8 @@ A22. ssfhttpd.c dispatch and head builders                                      
         IsHostOk, IsAbsoluteBad and SplitTarget, each of which recomputes it today. (-36; faster)
      d. Reuse conn->isHead in the route loop. (-8)
 
-A23. ssfhttphdr.c _SSFHTTPHdrReasons: pack the reason phrases                         192 B
+A23. ssfhttphdr.c _SSFHTTPHdrReasons: pack the reason phrases                   192 B, SKIPPED
+     Skipped 2026-12-13: not worth a new table pattern for 192 B.
      The table is 47 x {uint16_t, const char *}, 376 B. Replace it with an X-macro that generates
      the phrases back to back in a struct of char arrays, plus a {status, offset} table built
      with offsetof. Same linear search plus one add. The X-macro is new to SSF's style.
@@ -207,7 +208,8 @@ A24. ssfhttpc.c: the move to IDLE goes inside _SSFHTTPCFail                     
      relative to close and doneFn is unchanged. Not extended to _SSFHTTPCConnectFailed: one of
      its callers is already in IDLE.
 
-A25. ssfhttpd _SSFHTTPDIsIPv4 duplicates ssfuri _SSFURIIsIPv4                     52 B (net)
+A25. ssfhttpd _SSFHTTPDIsIPv4 duplicates ssfuri _SSFURIIsIPv4               52 B (net), SKIPPED
+     Skipped 2026-12-13: a new public API and a host-filter behaviour change for 52 B.
      Export the ssfuri parser (+32) and delete the httpd copy (-84). ssfhttpd always links
      ssfuri. Behaviour change: leading zeros ("010.0.0.1") are no longer parsed as an address
      (RFC 3986 dec-octet), so such a host is checked against allowedHostsOpt. Stricter.

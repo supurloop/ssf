@@ -999,6 +999,8 @@ static void _SSFTLSDUnitTestCHStructure(void)
     static const uint8_t oddVersions[] = { 3u, 0x03u, 0x04u, 0x03u };
     static const uint8_t empty[] = { 0u };
     static const uint8_t pskModes[] = { 1u, 1u };
+    static const uint8_t pskModesEmpty[] = { 0u };          /* ke_modes<1..255> empty */
+    static const uint8_t pskModesLong[] = { 2u, 1u };       /* Length byte past the end */
     static const uint8_t psk[] = { 0u, 0u };
     UTCH_t ch;
     uint8_t i;
@@ -1113,6 +1115,20 @@ static void _SSFTLSDUnitTestCHStructure(void)
     _UTChExt(&ch, SSF_TLS_EXT_PSK_KEY_EXCHANGE, pskModes, sizeof(pskModes));
     _UTChExt(&ch, SSF_TLS_EXT_PRE_SHARED_KEY, psk, sizeof(psk));
     SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
+    _UTChDone();
+    /* pre_shared_key needs psk_key_exchange_modes (4.2.9, audit T10), whose ke_modes is a */
+    /* non-empty vector with an exact length byte                                          */
+    _UTChDefault(&ch, 0);
+    _UTChExt(&ch, SSF_TLS_EXT_PRE_SHARED_KEY, psk, sizeof(psk));
+    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_MISSING_EXTENSION);
+    _UTChDone();
+    _UTChDefault(&ch, 0);
+    _UTChExt(&ch, SSF_TLS_EXT_PSK_KEY_EXCHANGE, pskModesEmpty, sizeof(pskModesEmpty));
+    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
+    _UTChDone();
+    _UTChDefault(&ch, 0);
+    _UTChExt(&ch, SSF_TLS_EXT_PSK_KEY_EXCHANGE, pskModesLong, sizeof(pskModesLong));
+    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
     _UTChDone();
 
     /* An unknown extension is ignored; early_data is noted */

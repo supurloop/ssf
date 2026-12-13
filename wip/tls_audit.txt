@@ -150,12 +150,16 @@ T09 DONE  Server drops a change_cipher_spec sent before the first ClientHello  [
     valid ClientHello -> unexpected_message. Mutant: the condition removed (caught). Interop
     43/43 (real clients send CCS right after ClientHello).
 
-T10 OPEN  Server accepts pre_shared_key without psk_key_exchange_modes; PSK-family bodies
+T10 DONE  Server accepts pre_shared_key without psk_key_exchange_modes; PSK-family bodies
           unparsed  [B01]
     ssftlsd.c: SEEN_PSK_MODES is recorded (755) and never tested. RFC 8446 4.2.9: a server
     MUST abort (missing_extension). The bodies of pre_shared_key, psk_key_exchange_modes, cookie
     and padding are never parsed (an empty ke_modes is accepted; decode_error would be right).
     Fix: the missing_extension check; minimal well-formedness of psk_key_exchange_modes.
+    DONE: pre_shared_key without psk_key_exchange_modes -> missing_extension; ke_modes must be
+    non-empty with an exact length byte (decode_error). pre_shared_key, cookie and padding
+    bodies stay unparsed (ignored, no PSK). Tests (CHStructure): three vectors. Mutants: each
+    check removed (caught). Interop 43/43.
 
 T11 OPEN  ClientHello2's record_size_limit not reset or compared  [B04]
     ssftlsd.c:988 sets peerRecordLimit; 2306-2311 reset only isSniAck/isEarlyData for CH2; not in

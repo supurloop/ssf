@@ -994,6 +994,10 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
             isOk = (eLen == 0u);
             c->isEarlyData = true;
             break;
+        case SSF_TLS_EXT_PSK_KEY_EXCHANGE:
+            /* ke_modes<1..255>, its length byte exact; not otherwise used (no PSK, 4.2.9) */
+            isOk = (eLen >= 2u) && (((size_t)ext[0]) == (eLen - 1u));
+            break;
         default:
             /* Unknown, or ignored: no resumption, PSK or cookie is used */
             break;
@@ -1008,6 +1012,12 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
     if (!hasVersion13)
     {
         return _SSFTLSDRefuse(c, "TLS 1.3 not offered", SSF_TLS_ALERT_PROTOCOL_VERSION, alertOut);
+    }
+    /* Is pre_shared_key offered without psk_key_exchange_modes (4.2.9)? */
+    if (((seen & SSF_TLSD_SEEN_PSK) != 0u) && ((seen & SSF_TLSD_SEEN_PSK_MODES) == 0u))
+    {
+        return _SSFTLSDRefuse(c, "pre_shared_key without psk_key_exchange_modes",
+                              SSF_TLS_ALERT_MISSING_EXTENSION, alertOut);
     }
     /* Is signature_algorithms missing, which certificate authentication needs (4.2.3)? */
     if (sigAlgs == NULL)

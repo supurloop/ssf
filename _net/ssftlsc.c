@@ -2206,6 +2206,8 @@ static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uin
                 SSFTLSTranscriptUpdate(&s->rec.transcript, s->hsBuf, n);
             }
             s->certSendOff += (uint32_t)n;
+            /* Until the last piece is cut, no other record may be sent (RFC 8446 5.1) */
+            s->rec.hsSendMid = (s->certSendOff < msgLen);
         }
         r = SSFTLSRecSendEncOnce(&s->rec, SSF_TLS_CT_HANDSHAKE, piece, n);
         /* Is a staged Finished piece encrypted or failed, so it can be wiped? */

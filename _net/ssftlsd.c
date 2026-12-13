@@ -1876,6 +1876,8 @@ static SSFTLSIOResult_t _SSFTLSDSendMsg(SSFTLSDConn_t *c, bool isProtected)
             if (isProtected) _SSFTLSDFlightCopy(c, c->msgOff, piece, n);
             else piece = &c->hsBuf[c->msgOff];
             c->msgOff += (uint32_t)n;
+            /* Until the last piece is cut, no other record may be sent (RFC 8446 5.1) */
+            c->rec.hsSendMid = (c->msgOff < c->msgLen);
         }
         r = isProtected ? SSFTLSRecSendEncOnce(&c->rec, SSF_TLS_CT_HANDSHAKE, piece, n) :
                           SSFTLSRecSendPlainOnce(&c->rec, SSF_TLS_CT_HANDSHAKE, piece, n);

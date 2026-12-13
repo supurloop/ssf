@@ -922,6 +922,14 @@ void SSFTLSRecSendAlert(SSFTLSRec_t *r, uint8_t level, uint8_t desc)
 
     /* Has the transport failed? */
     if ((r->innerOpen == false) || r->ioFailed) return;
+    /* Is a handshake message part-sent, whose fragments nothing may come between (5.1, T21)? */
+    if (r->hsSendMid)
+    {
+        /* Yes, the connection ends without the alert */
+        SSF_TLS_TRACE_ALERT(&r->trace, "Alert level=%u desc=%u not sent: a handshake message is "
+                            "part-sent", level, desc);
+        return;
+    }
     /* Is a partly written record still pending? */
     if (SSFTLSRecSendPending(r) != SSF_TLS_IO_SUCCESS) return;
     alert[0] = level;
@@ -1190,6 +1198,7 @@ void SSFTLSRecClose(SSFTLSRec_t *r, bool isHandshaking)
         /* Yes, one last push */
         (void)SSFTLSRecSendPending(r);
     }
+    else if (r->hsSendMid) { /* No, but a handshake message is part-sent: silent (5.1, T21) */ }
     else if (r->connected && r->sendEncrypted && (SSFTLSRecSendPending(r) == SSF_TLS_IO_SUCCESS))
     {
         /* No, connected: send a warning-level close_notify */

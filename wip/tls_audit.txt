@@ -270,10 +270,16 @@ T20 DONE  Client sends a host's trailing dot in server_name  [E05]
     Mutants: no strip, no ".." refusal, no "." refusal, inner given the stripped host (all
     caught). _net/README.md documents it.
 
-T21 OPEN  close() mid-Certificate interleaves alerts with a split handshake message  [E06]
+T21 DONE  close() mid-Certificate interleaves alerts with a split handshake message  [E06]
     ssftlsrec.c:1141-1146 via ssftlsc.c:3578: a client Certificate larger than one record, close()
     after its first record -> user_canceled + close_notify between its fragments (RFC 8446 5.1).
     The connection is ending anyway. Fix: close silently while a message is part-sent.
+    DONE: new rec.hsSendMid, set by both roles' message senders until a message's last piece
+    is cut. SSFTLSRecClose is silent while it is set, and SSFTLSRecSendAlert (so also
+    SSFTLSRecFail) sends nothing. Tests: client (SendFlight) close() with the Certificate
+    part-sent -> only its one fragment went out; server (KeyExchange) close() mid-flight ->
+    no bytes after; and a failure with the flag set -> no alert. Mutants: both guards and
+    both setters (all caught). Interop 43/43; rows tlsdsmall, tlscpq0 pass.
 
 T22 OPEN  NewSessionTicket length checked only against its minimum  [E08]
     ssftlsrec.c:753-759: a uint24 length of 0xFFFFFF makes the client skip 16 MB silently; the

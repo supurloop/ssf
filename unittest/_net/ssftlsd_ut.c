@@ -2044,6 +2044,50 @@ static void _SSFTLSDUnitTestKeyExchange(void)
         }
     }
 
+    /* close() with the flight part-sent in 63-byte records: nothing follows, so no record */
+    /* comes between a message's fragments (RFC 8446 5.1, audit T21)                      */
+    SSF_ASSERT(SSFX25519KeyGen(kx, &kx[32]));
+    _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
+    {
+        uint16_t gx = SSF_TLS_GROUP_X25519;
+        size_t txAt;
+        uint32_t k;
+
+        _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, &gx, 1u);
+        _UTChShareBytes(&ch, SSF_TLS_GROUP_X25519, &kx[32], 32u);
+        _UTChExt(&ch, SSF_TLSD_UT_EXT_RSL, rslExt, sizeof(rslExt));
+        _UTChEnd(&ch);
+        _utSock[0].txCap = 50u;
+        _UTAccept(0);
+        {
+            uint8_t hdr[5] = { 0x16u, 0x03u, 0x01u, (uint8_t)(ch.len >> 8), (uint8_t)ch.len };
+
+            _UTSockQueue(&_utSock[0], hdr, sizeof(hdr));
+            _UTSockQueue(&_utSock[0], ch.buf, ch.len);
+        }
+        /* One recv() at a time: each short write stops the flight with WANT_WRITE */
+        for (k = 0; (k < 2000u) && (!_utConn[0].rec.hsSendMid); k++) (void)_UTRecv(&_utConn[0]);
+        SSF_ASSERT(_utConn[0].rec.hsSendMid);
+        txAt = _utSock[0].txLen;
+        _utConn[0].transport.close(&_utConn[0].transport);
+        SSF_ASSERT(_utSock[0].txLen == txAt);
+        _utSock[0].txCap = 0;
+
+        /* A failure while a message is part-sent sends no alert either: the flag is set here */
+        /* by hand, as only a local send error could fail there                              */
+        {
+            static const uint8_t forged[5u + 32u] = { 0x17u, 0x03u, 0x03u, 0x00u, 32u, 0xa5u };
+
+            SSF_ASSERT(_UTChFlight(&ch) == SSF_NET_IO_WANT_READ);
+            _utConn[0].rec.hsSendMid = true;
+            txAt = _utSock[0].txLen;
+            _UTSockQueue(&_utSock[0], forged, sizeof(forged));
+            SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
+            SSF_ASSERT(_utSock[0].txLen == txAt);
+            _utConn[0].transport.close(&_utConn[0].transport);
+        }
+    }
+
     /* record_size_limit 64: every protected record carries at most 63 bytes; the plaintext */
     /* ServerHello is not subject to it and goes whole in one record (RFC 8449 4, T12)       */
     SSF_ASSERT(SSFX25519KeyGen(kx, &kx[32]));

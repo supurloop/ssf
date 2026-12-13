@@ -5583,6 +5583,31 @@ static void _SSFTLSCUTSendFlight(void)
     SSFTLSTranscriptHash(&s->rec.transcript, th, sizeof(th));
     SSFSHA256(want, (uint32_t)len, wantTh, sizeof(wantTh));
     SSF_ASSERT(memcmp(th, wantTh, sizeof(th)) == 0);          /* Each byte hashed exactly once */
+
+    /* ---- close() with the Certificate part-sent: nothing between its fragments (5.1, T21) ---- */
+    {
+        static uint8_t pt[SSF_TLSC_CONFIG_MAX_SEND_RECORD + 1u];
+        size_t off = 0;
+        size_t n;
+        size_t records = 0;
+
+        _utFakeOutLen = 0;
+        s->certSendOff = 0;
+        _utFakeSendCap = 4096u;
+        _utFakeSendStall = false;
+        /* A stall, then the first record and a stall on the second: part-sent */
+        SSF_ASSERT(_SSFTLSCSendHandshakeForTest(s, NULL, certLen + 13u) == SSF_TLS_IO_WANT_WRITE);
+        SSF_ASSERT(_SSFTLSCSendHandshakeForTest(s, NULL, certLen + 13u) == SSF_TLS_IO_WANT_WRITE);
+        SSF_ASSERT(s->rec.hsSendMid && (s->certSendOff < (certLen + 13u)));
+        SSFTLSRecClose(&s->rec, true);
+        /* Only Certificate fragments went out: no alert, no close_notify */
+        while (off < _utFakeOutLen)
+        {
+            SSF_ASSERT(_UTCliRecord(&off, pt, sizeof(pt), &n) == SSF_TLS_CT_HANDSHAKE);
+            records++;
+        }
+        SSF_ASSERT(records == 1u);
+    }
     _utFakeSendCap = 0u;
     _utFakeSendStall = false;
     SSFTLSCDeInit(s);

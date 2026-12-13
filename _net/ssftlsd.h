@@ -216,19 +216,19 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
 bool SSFTLSDListenerSetALPN(SSFTLSDListener_t *ls, const char *const *protosOpt, uint8_t count);
 
 /* Sets, or clears with NULL, the server_name check; without one any name is answered */
-void SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, void *ctxOpt);
+bool SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, void *ctxOpt);
 
 /* Sets client authentication and, unless NONE, its trust anchors; false if none are given */
 bool SSFTLSDListenerSetClientAuth(SSFTLSDListener_t *ls, SSFTLSDClientAuth_t mode,
                                   const SSFTLSRecTrustStore_t *trustOpt);
 
 /* Sets, or clears with NULL, the check of each verified client certificate */
-void SSFTLSDListenerSetClientCertCheck(SSFTLSDListener_t *ls, SSFTLSDClientCertFn_t fnOpt,
+bool SSFTLSDListenerSetClientCertCheck(SSFTLSDListener_t *ls, SSFTLSDClientCertFn_t fnOpt,
                                        void *ctxOpt);
 
 #if SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
 /* Sets when client certificate validity periods are checked */
-void SSFTLSDListenerSetValidityPolicy(SSFTLSDListener_t *ls, SSFTLSDValidityPolicy_t policy);
+bool SSFTLSDListenerSetValidityPolicy(SSFTLSDListener_t *ls, SSFTLSDValidityPolicy_t policy);
 #else
 /* Compiled out (SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT is 0): any call is a compile error */
 #define SSFTLSDListenerSetValidityPolicy(ls, policy) do { \

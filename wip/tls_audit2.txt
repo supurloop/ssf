@@ -161,7 +161,7 @@ U06 DONE  A child waiting for a permit returns WANT_READ with nothing left to re
     SSF_TLSD_CONN_WAIT_PERMIT on a timer, as ssfhttpd does (it polls every POLL_TICKS and
     treats WANT_READ and WANT_WRITE alike). No code change.
 
-U07 OPEN  Server setters assert whenever any handshake holds a permit, even an expired one  [D3, E5]
+U07 DONE  Server setters assert whenever any handshake holds a permit, even an expired one  [D3, E5]
     ssftlsd.c:3009, 3081, 3116, 3132, 3164, 3180 SSF_REQUIRE(_SSFTLSDIsQuiet(ls)) (:2984).
     An expired holder counts until polled or reaped (Reap runs only in accept()). There is no
     public quiet query, and three setters return void.
@@ -172,6 +172,18 @@ U07 OPEN  Server setters assert whenever any handshake holds a permit, even an e
     asserts when one does: load-dependent. Before T03 it always asserted.
     Fix: a public SSFTLSDListenerIsQuiet() (reaping expired holders first), or setters that
     reap and return false when not quiet; document "no setters from sniFn/certFn" either way.
+    DONE (decision: setters refuse, not assert). The six handshake setters call
+    _SSFTLSDIsQuietNow: it fails each holder past its deadline that is not inside a callback
+    (so a setter from certFn cannot expire its own child mid-callback, U18's hazard), then
+    reports whether any holder remains; if one does the setter returns false before touching
+    anything, cfgGen included. SetSNICheck, SetClientCertCheck and SetValidityPolicy now return
+    bool (API change; the compiled-out SetValidityPolicy macro is still a compile error).
+    Docs: ssftlsd.md setter preamble (refusal, reaping, not from sniFn/certFn), each setter's
+    returns and signature. Tests: on a busy listener all six refuse and the listener is
+    byte-for-byte unchanged (was SSF_ASSERT_TEST); an expired holder nobody polls is reaped by
+    a setter, which goes through; from certFn with its own deadline forced past, a setter is
+    refused and the child is still in its handshake. Mutants: the reap ignoring the callback
+    flag, never reaping, reaping live holders, each of the 6 refusal lines removed (all caught).
 
 U08 OPEN  0-RTT discard (T04) also swallows the client's own oversized protected records  [E2]
     ssftlsrec.c:418-441. While earlySkip > 0 with keys installed, any application_data record

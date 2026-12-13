@@ -3000,19 +3000,34 @@ void SSFTLSDListenerSetTrace(SSFTLSDListener_t *ls, SSFTLSTraceFn_t traceFnOpt,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if no child of the listener is in its handshake.                                 */
+/* Returns true if no child holds a permit, once holders past their deadline are failed.         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSDIsQuiet(const SSFTLSDListener_t *ls)
+static bool _SSFTLSDIsQuietNow(SSFTLSDListener_t *ls)
 {
+    SSFPortTick_t now = SSFPortGetTick64();
+    bool isQuiet = true;
     uint16_t i;
 
     SSF_REQUIRE(ls != NULL);
 
     for (i = 0; i < SSF_TLSD_CONFIG_MAX_HANDSHAKES; i++)
     {
-        if (ls->holder[i] != NULL) return false;
+        SSFTLSDConn_t *c = ls->holder[i];
+
+        if (c == NULL) continue;
+        /* Is the holder past its deadline and not inside a callback, which a setter may be in? */
+        if ((now >= c->hsDeadline) && (!c->isInCallback))
+        {
+            /* Yes, fail it, which frees its permit */
+            _SSFTLSDExpire(c);
+        }
+        else
+        {
+            /* No, its handshake still runs */
+            isQuiet = false;
+        }
     }
-    return true;
+    return isQuiet;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3024,7 +3039,8 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
 {
     SSF_REQUIRE(ls != NULL);
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
-    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    /* A setting changed under a running handshake would leave it inconsistent */
+    if (!_SSFTLSDIsQuietNow(ls)) return false;
     ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     /* Is the request to clear? A listening listener then refuses handshakes */
@@ -3090,7 +3106,8 @@ bool SSFTLSDListenerSetALPN(SSFTLSDListener_t *ls, const char *const *protosOpt,
 
     SSF_REQUIRE(ls != NULL);
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
-    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    /* A setting changed under a running handshake would leave it inconsistent */
+    if (!_SSFTLSDIsQuietNow(ls)) return false;
     ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     /* Is the request to clear? */
@@ -3121,15 +3138,17 @@ bool SSFTLSDListenerSetALPN(SSFTLSDListener_t *ls, const char *const *protosOpt,
 /* --------------------------------------------------------------------------------------------- */
 /* Sets, or clears, the server_name check.                                                       */
 /* --------------------------------------------------------------------------------------------- */
-void SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, void *ctxOpt)
+bool SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, void *ctxOpt)
 {
     SSF_REQUIRE(ls != NULL);
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
-    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    /* A setting changed under a running handshake would leave it inconsistent */
+    if (!_SSFTLSDIsQuietNow(ls)) return false;
     ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     ls->sniFn = fnOpt;
     ls->sniCtx = ctxOpt;
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3141,7 +3160,8 @@ bool SSFTLSDListenerSetClientAuth(SSFTLSDListener_t *ls, SSFTLSDClientAuth_t mod
     SSF_REQUIRE(ls != NULL);
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     SSF_REQUIRE((mode > SSF_TLSD_CLIENT_AUTH_MIN) && (mode < SSF_TLSD_CLIENT_AUTH_MAX));
-    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    /* A setting changed under a running handshake would leave it inconsistent */
+    if (!_SSFTLSDIsQuietNow(ls)) return false;
     ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     /* Is client authentication turned off? */
@@ -3168,31 +3188,35 @@ bool SSFTLSDListenerSetClientAuth(SSFTLSDListener_t *ls, SSFTLSDClientAuth_t mod
 /* --------------------------------------------------------------------------------------------- */
 /* Sets, or clears, the check of each verified client certificate.                               */
 /* --------------------------------------------------------------------------------------------- */
-void SSFTLSDListenerSetClientCertCheck(SSFTLSDListener_t *ls, SSFTLSDClientCertFn_t fnOpt,
+bool SSFTLSDListenerSetClientCertCheck(SSFTLSDListener_t *ls, SSFTLSDClientCertFn_t fnOpt,
                                        void *ctxOpt)
 {
     SSF_REQUIRE(ls != NULL);
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
-    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    /* A setting changed under a running handshake would leave it inconsistent */
+    if (!_SSFTLSDIsQuietNow(ls)) return false;
     ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     ls->certFn = fnOpt;
     ls->certCtx = ctxOpt;
+    return true;
 }
 
 #if SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Sets when client certificate validity periods are checked.                                    */
 /* --------------------------------------------------------------------------------------------- */
-void SSFTLSDListenerSetValidityPolicy(SSFTLSDListener_t *ls, SSFTLSDValidityPolicy_t policy)
+bool SSFTLSDListenerSetValidityPolicy(SSFTLSDListener_t *ls, SSFTLSDValidityPolicy_t policy)
 {
     SSF_REQUIRE(ls != NULL);
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     SSF_REQUIRE(policy < SSF_TLSD_VALIDITY_MAX);
-    SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
+    /* A setting changed under a running handshake would leave it inconsistent */
+    if (!_SSFTLSDIsQuietNow(ls)) return false;
     ls->cfgGen++;                    /* A parsed ClientHello waiting for a permit is stale */
 
     ls->validityPolicy = policy;
+    return true;
 }
 #endif /* SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT */
 

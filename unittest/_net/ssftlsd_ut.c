@@ -565,6 +565,18 @@ static void _SSFTLSDUnitTestTimeout(void)
     SSF_ASSERT(_utLs.attached == 0);
     _UTTeardown();
 
+    /* A setter reaps an expired holder nobody polls, frees its permit, and goes through */
+    _UTSetup(1u);
+    _UTAccept(0);
+    _UTQueueValidCh(0);
+    SSF_ASSERT(_UTRecvBusy(0));
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+    _UTWaitPast(_utConn[0].hsDeadline);
+    SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, NULL, 0));
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+    SSF_ASSERT(_utLs.holder[0] == NULL);
+    _UTTeardown();
+
     /* accept() reaps every expired holder, even one nobody polls, and frees its permit */
     _UTSetup(1u);
     w = SSF_TLSD_CONFIG_MAX_HANDSHAKES;
@@ -1026,9 +1038,22 @@ static void _SSFTLSDUnitTestSetters(void)
     _UTQueueValidCh(0);
     SSF_ASSERT(_UTRecvBusy(0));
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
-    SSF_ASSERT_TEST(SSFTLSDListenerSetCert(&_utLs, NULL, NULL, 0, NULL));
-    SSF_ASSERT_TEST(SSFTLSDListenerSetALPN(&_utLs, NULL, 0));
-    SSF_ASSERT_TEST(SSFTLSDListenerSetSNICheck(&_utLs, NULL, NULL));
+    /* Each setter refuses and changes nothing, not even what marks waiting children stale */
+    {
+        static SSFTLSDListener_t before;
+
+        memcpy(&before, &_utLs, sizeof(before));
+        SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, NULL, NULL, 0, NULL) == false);
+        SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, NULL, 0) == false);
+        SSF_ASSERT(SSFTLSDListenerSetSNICheck(&_utLs, NULL, NULL) == false);
+        SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_NONE, NULL) ==
+                   false);
+        SSF_ASSERT(SSFTLSDListenerSetClientCertCheck(&_utLs, NULL, NULL) == false);
+#if SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
+        SSF_ASSERT(SSFTLSDListenerSetValidityPolicy(&_utLs, SSF_TLSD_VALIDITY_ALWAYS) == false);
+#endif
+        SSF_ASSERT(memcmp(&before, &_utLs, sizeof(before)) == 0);
+    }
     SSFTLSDConnDeInit(&_utConn[0]);
     SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, NULL, 0));
     SSFTLSDListenerDeInit(&_utLs);
@@ -3153,6 +3178,15 @@ static bool _UTLoopCertCheck(SSFNetTransport_t *child, const uint8_t *leafDer, u
     SSF_ASSERT(ctxOpt == &_utCertFnCalls);
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
     _UTReenter(child);
+    /* A setter from inside the check is refused; its own expired permit is not reaped here */
+    {
+        SSFPortTick_t deadline = _utConn[0].hsDeadline;
+
+        _utConn[0].hsDeadline = 0;
+        SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, NULL, 0) == false);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+        _utConn[0].hsDeadline = deadline;
+    }
     _utCertFnCalls++;
     SSFSHA256(leafDer, leafLen, _utCertFnHash, sizeof(_utCertFnHash));
     return _utCertFnAccept;

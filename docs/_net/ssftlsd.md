@@ -295,10 +295,10 @@ the crypto modules under [Dependencies](#dependencies) add their own.
 | [`void SSFTLSDListenerSetTrace(ls, traceFnOpt, traceCtxOpt)`](#ssftlsdlistenersettrace) | Trace the children accepted from now |
 | [`bool SSFTLSDListenerSetCert(ls, chainDerOpt, chainLensOpt, chainCount, keyOpt)`](#ssftlsdlistenersetcert) | Set the certificate chain and key |
 | [`bool SSFTLSDListenerSetALPN(ls, protosOpt, count)`](#ssftlsdlistenersetalpn) | Set the ALPN protocols |
-| [`void SSFTLSDListenerSetSNICheck(ls, fnOpt, ctxOpt)`](#ssftlsdlistenersetsnicheck) | Check each client's server_name |
+| [`bool SSFTLSDListenerSetSNICheck(ls, fnOpt, ctxOpt)`](#ssftlsdlistenersetsnicheck) | Check each client's server_name |
 | [`bool SSFTLSDListenerSetClientAuth(ls, mode, trustOpt)`](#ssftlsdlistenersetclientauth) | Ask for client certificates |
-| [`void SSFTLSDListenerSetClientCertCheck(ls, fnOpt, ctxOpt)`](#ssftlsdlistenersetclientcertcheck) | Check each verified client certificate |
-| [`void SSFTLSDListenerSetValidityPolicy(ls, policy)`](#ssftlsdlistenersetvaliditypolicy) | When client certificate dates are checked |
+| [`bool SSFTLSDListenerSetClientCertCheck(ls, fnOpt, ctxOpt)`](#ssftlsdlistenersetclientcertcheck) | Check each verified client certificate |
+| [`bool SSFTLSDListenerSetValidityPolicy(ls, policy)`](#ssftlsdlistenersetvaliditypolicy) | When client certificate dates are checked |
 | [`void SSFTLSDConnInit(c, inner)`](#ssftlsdconninit) | Prepare a TLS child over an idle inner child |
 | [`void SSFTLSDConnDeInit(c)`](#ssftlsdconndeinit) | Close and wipe a child |
 | [`SSFTLSDConnState_t SSFTLSDConnGetState(c)`](#ssftlsdconngetstate) | Where a child is |
@@ -324,10 +324,15 @@ the crypto modules under [Dependencies](#dependencies) add their own.
 
 ## [↑](#ssftlsd--tls-13-server) Function Reference
 
-The listener setters are called while no handshake of the listener holds a permit (before
-`listen()`, or between connections), and keep what they are given: the arrays, strings, key and
-trust store they point to must outlive the listener. A child whose ClientHello was parsed before
-a setter call is refused (internal_error) when it gets its permit; its client can reconnect.
+A listener setter (all but `SetTrace`) changes nothing and returns `false` while a handshake of
+the listener holds a permit. It first fails each holder past its `hsTimeout` that is not inside
+`sniFn` or `certFn`, so a call goes through once the handshakes in progress end or expire: call
+them before `listen()` or between connections, and retry a refused call later. From `certFn` a
+setter is always refused, as that child holds a permit; from `sniFn`, which runs before the
+permit, it goes through only when no other handshake holds one, so do not call setters from
+either. Setters keep what they are given: the arrays, strings, key and trust store they point
+to must outlive the listener. A child whose ClientHello was parsed before a setter call is
+refused (internal_error) when it gets its permit; its client can reconnect.
 
 <a id="ssftlsdlistenerinit"></a>
 
@@ -394,14 +399,14 @@ again.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener, no handshake running. Non-`NULL`. |
+| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener. Non-`NULL`. |
 | `chainDerOpt` | in | `const uint8_t *const *` | DER certificates, leaf first, each sent as given; kept |
 | `chainLensOpt` | in | `const uint32_t *` | Their lengths; kept |
 | `chainCount` | in | `uint8_t` | Certificates in the chain |
 | `keyOpt` | in | `const SSFPKey_t *` | The leaf's private key ([ssfpkey](../_codec/ssfpkey.md)); kept |
 
-**Returns:** `true` if set or cleared; `false` (the certificate already set kept) if a part is
-missing or empty, the chain does not fit a Certificate message
+**Returns:** `true` if set or cleared; `false` (the certificate already set kept) if a handshake holds a permit, a
+part is missing or empty, the chain does not fit a Certificate message
 ([`SSFTLSRecCertChainFits`](ssftlsrec.md#ssftlsreccertchainfits)), the key's type cannot sign in
 this build, its signature would not fit `SSF_TLSD_CONFIG_MAX_RECV_RECORD`, or the leaf's public
 key is not the key's.
@@ -418,19 +423,19 @@ Sets the ALPN protocols in the server's preference order; `NULL` and 0 clear the
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener, no handshake running. Non-`NULL`. |
+| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener. Non-`NULL`. |
 | `protosOpt` | in | `const char *const *` | Protocol names such as `"http/1.1"`, each 1..255 bytes; kept |
 | `count` | in | `uint8_t` | 1..254 names |
 
-**Returns:** `true` if set or cleared; `false` (the protocols already set kept) if a name is
-`NULL`, empty or too long.
+**Returns:** `true` if set or cleared; `false` (the protocols already set kept) if a handshake holds a permit, or a
+name is `NULL`, empty or too long.
 
 <a id="ssftlsdlistenersetsnicheck"></a>
 
-### [↑](#functions) [`void SSFTLSDListenerSetSNICheck()`](#functions)
+### [↑](#functions) [`bool SSFTLSDListenerSetSNICheck()`](#functions)
 
 ```c
-void SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, void *ctxOpt);
+bool SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, void *ctxOpt);
 ```
 
 Sets the check of each client's server_name; `fnOpt` returning `false` fails the handshake with
@@ -442,9 +447,11 @@ programming error and asserts; refuse by returning `false`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener, no handshake running. Non-`NULL`. |
+| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener. Non-`NULL`. |
 | `fnOpt` | in | `SSFTLSDSNIFn_t` | The check; `NULL` to answer any name |
 | `ctxOpt` | in | `void *` | Passed to `fnOpt` |
+
+**Returns:** `true` if set or cleared; `false` (the check already set kept) if a handshake holds a permit.
 
 <a id="ssftlsdlistenersetclientauth"></a>
 
@@ -460,19 +467,19 @@ Sets whether clients are asked for a certificate, and the anchors it must chain 
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener, no handshake running. Non-`NULL`. |
+| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener. Non-`NULL`. |
 | `mode` | in | `SSFTLSDClientAuth_t` | `NONE` (no CertificateRequest), `REQUEST` or `REQUIRE` |
 | `trustOpt` | in | `const SSFTLSRecTrustStore_t *` | The anchors, unless `NONE`; copied, its arrays kept |
 
-**Returns:** `true` if set; `false` (the setting already made kept) if `REQUEST` or `REQUIRE`
-comes without anchors.
+**Returns:** `true` if set; `false` (the setting already made kept) if a handshake holds a permit, or `REQUEST` or
+`REQUIRE` comes without anchors.
 
 <a id="ssftlsdlistenersetclientcertcheck"></a>
 
-### [↑](#functions) [`void SSFTLSDListenerSetClientCertCheck()`](#functions)
+### [↑](#functions) [`bool SSFTLSDListenerSetClientCertCheck()`](#functions)
 
 ```c
-void SSFTLSDListenerSetClientCertCheck(SSFTLSDListener_t *ls, SSFTLSDClientCertFn_t fnOpt,
+bool SSFTLSDListenerSetClientCertCheck(SSFTLSDListener_t *ls, SSFTLSDClientCertFn_t fnOpt,
                                        void *ctxOpt);
 ```
 
@@ -484,16 +491,18 @@ reenter the handshake and asserts; refuse by returning `false`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener, no handshake running. Non-`NULL`. |
+| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener. Non-`NULL`. |
 | `fnOpt` | in | `SSFTLSDClientCertFn_t` | The check; `NULL` to accept any verified certificate |
 | `ctxOpt` | in | `void *` | Passed to `fnOpt` |
 
+**Returns:** `true` if set or cleared; `false` (the check already set kept) if a handshake holds a permit.
+
 <a id="ssftlsdlistenersetvaliditypolicy"></a>
 
-### [↑](#functions) [`void SSFTLSDListenerSetValidityPolicy()`](#functions)
+### [↑](#functions) [`bool SSFTLSDListenerSetValidityPolicy()`](#functions)
 
 ```c
-void SSFTLSDListenerSetValidityPolicy(SSFTLSDListener_t *ls, SSFTLSDValidityPolicy_t policy);
+bool SSFTLSDListenerSetValidityPolicy(SSFTLSDListener_t *ls, SSFTLSDValidityPolicy_t policy);
 ```
 
 Sets when client certificate dates are checked. Compiled in only with
@@ -509,8 +518,10 @@ Every other chain check runs under every policy.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener, no handshake running. Non-`NULL`. |
+| `ls` | in-out | `SSFTLSDListener_t *` | An initialized listener. Non-`NULL`. |
 | `policy` | in | `SSFTLSDValidityPolicy_t` | The policy |
+
+**Returns:** `true` if set; `false` (the policy already set kept) if a handshake holds a permit.
 
 <a id="ssftlsdconninit"></a>
 

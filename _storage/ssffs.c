@@ -2246,6 +2246,7 @@ static bool _SSFFSIsSame(const SSFFSVol_t *vol, const SSFFSEntry_t *ent, const u
     SSFFSSrc_t src;
     SSFFSSlot_t slot;
     uint32_t storedLen = (uint32_t)dataLen;
+    uint32_t at = 0;
     uint32_t done;
     uint32_t chunk;
     uint8_t x;
@@ -2281,8 +2282,17 @@ static bool _SSFFSIsSame(const SSFFSVol_t *vol, const SSFFSEntry_t *ent, const u
     _SSFFSSrcBegin(&src, vol, data, tagOpt);
     for (x = 0; (x < SSF_FS_VER_EXT_COUNT(&ent->current)) && isSame; x++)
     {
-        if (_SSFFSReadSlot(vol, ent->current.ext[x].sector, ent->current.ext[x].slot, &slot) ==
-            false) { isSame = false; break; }
+        /* Is the slot unreadable, not extent x of this version, or past its stored length? */
+        if ((_SSFFSReadSlot(vol, ent->current.ext[x].sector, ent->current.ext[x].slot, &slot) ==
+             false) || (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+            (strcmp(slot.name, ent->name) != 0) || (slot.sequence != ent->current.sequence) ||
+            (slot.extIndex != x) || (slot.extCount != SSF_FS_VER_EXT_COUNT(&ent->current)) ||
+            ((at + slot.length) > storedLen))
+        {
+            /* Yes, not the same: the write replaces it, and never reads past the data */
+            isSame = false;
+            break;
+        }
         for (done = 0; done < slot.length; done += chunk)
         {
             chunk = SSF_MIN((uint32_t)slot.length - done, (uint32_t)sizeof(work));
@@ -2292,7 +2302,10 @@ static bool _SSFFSIsSame(const SSFFSVol_t *vol, const SSFFSEntry_t *ent, const u
             _SSFFSSrcRead(&src, want, chunk);
             if (memcmp(work, want, chunk) != 0) { isSame = false; break; }
         }
+        at += slot.length;
     }
+    /* Do the extents fall short of the stored length? */
+    if (at != storedLen) isSame = false;
     _SSFFSSrcEnd(&src);
     _SSFFSWipe(want, sizeof(want));
     return isSame;

@@ -1,0 +1,141 @@
+SSFFS: SECURITY AND CORRECTNESS AUDIT 5
+===============================================================================
+Audit date : 2026-12-12
+Scope      : _storage/ssffs.c / .h, _opt/ssffs_opt.h, against docs/_storage/ssffs.md. Code at
+             commit 0415c5c (branch mqtt); ssffs.c last changed in 4b89f46. Since audit 4
+             (3f93690): per-volume salt for HKDF (3a89e05, crypto audit USE-08), comments to
+             claude.ssf (b9c2e07), DBC on every function (b4f60b3), parentheses on compound
+             arithmetic (4b89f46). ssffsr is out of scope; ssffssim is used only as the
+             probes' device.
+Threat     : As audits 1 to 4: flash contents are untrusted (power cuts, decay, worn cells,
+             failed programs and reads; on encrypted volumes an attacker with flash access);
+             CRCs are not authentication; the app is trusted but can make mistakes. The port's
+             READ follows the S02 contract.
+Method     : Each commit since audit 4 read against the code it changed, then a whole-file
+             read of ssffs.c. Probes are built out of tree against unmodified library sources
+             with ASan + UBSan (scratch, not kept). No library, test or doc file was changed.
+             - b9c2e07: code compared with comments and whitespace stripped (gcc -fpreprocessed
+               -E): ssffs.c and ssffs.h identical.
+             - 4b89f46: every added parenthesis groups as C already did (left-associative
+               + and -); no change in value.
+             - b4f60b3: every new SSF_REQUIRE checked for a flash-derived operand (one would
+               turn bad flash into an assert): none; all are on API arguments, indexes
+               bounded by sectorCount, or values already range-checked.
+             - Unit test, ASan + UBSan, -O1: PU 1 PASS (22 s), PU 16 PASS (20 s), no reports.
+             - Probe E (encrypted churn): 5 sectors, 3000 writes of 100..1500 bytes over 5
+               names, erases left in flight (0..6 polls), SSFFSReclaim every third write,
+               Unmount + Mount with the key every 50 writes (60 remounts): every Mount OK,
+               0 read failures, erase counts 130..131; every header on flash carries the
+               salt given to Format.
+             - Probe F (S13): see S13.
+Status     : CLOSED 2026-12-12. 1 low defect (S13), 1 doc item (I14), plus I15 (checked,
+             nothing found). S13 fixed, I14 fixed (both authorized 2026-12-12).
+
+Summary
+-------
+  The salt change holds: Mount takes the salt from the first header of the newest
+  generation (older generations, with another salt, are skipped first), derives both keys
+  from it, and returns KEY when any header of the generation carries another salt or key
+  check value; every header written after Mount (reclaim, first use of a sector) copies the
+  volume's salt. The DBC, comment and parenthesis commits change no behaviour.
+  S13: _SSFFSIsSame trusts the indexed slots' lengths. A slot that changes after Mount
+  (live tampering, or an index error such as audit 1's S01) makes WriteFile over-read the
+  caller's buffer, or return UNCHANGED for a version that reads CORRUPT. _SSFFSReadVersion
+  has had the matching checks since audit 1 I05; IsSame never got them.
+  I14: ssffs.md says encryption adds 72 bytes to SSFFSVol_t; with the salt it is 88.
+
+  Id   Sev     Area             Short
+  S13  low     WriteFile        _SSFFSIsSame trusts indexed slot lengths: over-read of the caller's
+                                data, or UNCHANGED for a version that reads CORRUPT
+  I14  info    docs             ssffs.md Resources: encryption adds 88 bytes to SSFFSVol_t, not 72
+  I15  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+S13. _SSFFSIsSame trusts the indexed slots
+    Where  : _SSFFSIsSame ssffs.c:2240-2299, the compare loop 2282-2295; compare
+             _SSFFSReadVersion 2169-2209 (checks added by audit 1 I05).
+    Defect : The full compare re-reads each extent's slot and walks slot.length bytes of
+             the caller's data through _SSFFSSrcRead, without checking that the slot is
+             extent x of this version (tombstone flag, name, sequence, extIndex, extCount)
+             or that the lengths stay within, and add up to, the stored length. The quick
+             rejects before it (stored length from RAM; file CRC of extent 0, or the SIV tag
+             read with a bounded _SSFFSReadStored) do not cover this.
+             - A slot longer than it was at Mount: _SSFFSSrcRead reads past the end of the
+               caller's data, up to SSF_FS_WORK_BUF_SIZE bytes per chunk until a mismatch
+               (encrypted: the CTR input past the data). Only a bool comes out; nothing is
+               written or returned from the over-read bytes.
+             - A slot shorter than it was at Mount, whose bytes match: IsSame returns true
+               and WriteFile returns UNCHANGED, while ReadFile of the same version returns
+               CORRUPT (at != stored length). This breaks the rule in IsSame's own comment
+               ("a damaged or forged version is always rewritten"): the write that would
+               repair the file is skipped.
+    Reach  : Not from flash contents present at Mount: Mount builds each version's length
+             from its slots, so RAM and flash agree. It needs a CRC-valid slot to change
+             after Mount (an attacker writing to the flash of a running device, or the
+             host of a shared bus) or an index error (audit 1 S01 class). Decay that keeps
+             a slot's CRC valid is a 2^-32 event. Same reach as audit 1 I05, which was
+             fixed as defence in depth.
+    Probe F: unencrypted 4-sector volume; write "z" (200 bytes), then "a" (10 bytes, in a
+             10-byte heap buffer); rewrite "a"'s slot length on the sim memory with a valid
+             slot CRC; WriteFile("a", the same 10 bytes):
+               length 100: ASan heap-buffer-overflow, READ of size 64 in _SSFFSSrcRead
+                           (ssffs.c:1910) from _SSFFSIsSame (2292).
+               length 5:   WriteFile returns true, UNCHANGED; ReadFile("a") then CORRUPT.
+    Fix    : In the compare loop, treat the slot as not the same unless it passes
+             _SSFFSReadVersion's checks: not a tombstone, same name, sequence equal to
+             ent->current.sequence, extIndex == x, extCount equal to the version's, and
+             running total + slot.length <= storedLen; after the loop require the total to
+             equal storedLen. Each failure returns false (not same), so WriteFile writes a
+             new version, which is the repair. Unit test: tamper an indexed slot's length on
+             the sim (longer and shorter, valid CRC) and check WriteFile returns OK, not
+             UNCHANGED, with no ASan report; on the old code the longer case over-reads and
+             the shorter case returns UNCHANGED. Cost: a few compares per extent; no stack.
+    Fixed  : 2026-12-12. _SSFFSIsSame applies the checks above; any failure is "not same".
+             Test _SSFFSUTSameSlotChanged (slot length + 64 and - 5, CRC valid, caller data
+             in an exact-size stack buffer): on the old code the ASan build reports a
+             stack-buffer-overflow READ of size 64 in _SSFFSSrcRead from _SSFFSIsSame, and
+             the plain build fails its OK-outcome assert (UNCHANGED). Fixed: ssffs-p1 PASS
+             (58 s); ASan + UBSan PU 1 and PU 16 PASS, no reports; PU 16 scratch PASS.
+
+I14. ssffs.md Resources: encryption adds 88 bytes to SSFFSVol_t, not 72
+    Where  : docs/_storage/ssffs.md:385-387 ("plus 72 with encryption"); ssffs.h SSFFSVol_t
+             (sivKey 64 + kcv 8 + salt 16).
+    Note   : 3a89e05 added salt[16] to the volume but not to this sentence. Measured
+             sizeof(SSFFSVol_t) at the defaults: 3624 bytes without encryption, 3712 with,
+             3752 with encryption and thread support; the "870 B to 3.7 KB" range still
+             holds. Fix: 72 -> 88.
+    Fixed  : 2026-12-12, ssffs.md: "plus 88 with encryption".
+
+I15. Looked at, nothing found
+    - Salt (3a89e05):
+      - Format: a salt with a key only (REQUIRE); the key check value derived from key and
+        salt; every header Format writes, blank or erased first, carries both.
+      - Mount: older-generation headers are skipped before the salt is taken, so a re-Format
+        that leaves old-generation sectors (Format erases only until two are empty) mounts
+        under the new salt. Keys are derived once, from the first header of the
+        generation; a differing salt or KCV in any other header is KEY. A key given for an
+        unencrypted volume, or none for an encrypted one, is KEY. Every failed Mount
+        clears the volume (_SSFFSClearVol: sivKey securely zeroed, then the whole struct).
+      - The salt is public: compared with memcmp, written by _SSFFSWriteHeader from the
+        volume, not wiped specially. The KCV stays a constant-time compare.
+      - A forged salt (CRC recomputed) in every header only makes Mount fail KEY: the
+        attacker cannot produce a matching KCV without the key. Denial of service by flash
+        access is outside what ssffs can prevent.
+      - Header encode/decode: 52 bytes under the CRC, salt at 36..51; SSF_FS_HEADER_SIZE 56
+        and the read buffers follow the macro. Documented H (114 at PU 1, 160 at PU 16)
+        matches the macros.
+    - DBC (b4f60b3): _SSFFSIsSectorBlank's 32-bit address bound holds for every legal
+      option set (sector size <= 65536, i < sectorCount <= 65535). _SSFFSVerSetLength's
+      bound is checked by _SSFFSIsVersionComplete before the call. _SSFFSWriteFileBody's
+      dataLen bound repeats the API's.
+    - Whole-file read, unchanged areas: Mount layout and resolve (extCount guard before the
+      shift, extIndex < extCount before ext[] writes), plan and reclaim (piece lengths fit
+      16 bits; reclaim tombstone pair and fallback), ReadVersion and ReadFile fallback
+      (AUTH_FAIL never falls back), ListNext copy size, name validation on every entry
+      point, key and plaintext wiping (Src, work and want buffers, failed reads).
+    - Thread notes moved from ssffs.h to ssffs.md (Threads bullet): content unchanged.
+    - Coverage limit: no new power-cut or fault probe beyond the unit test and probe E;
+      the changes since audit 4 touch no write ordering.

@@ -383,7 +383,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
   Encryption adds about 1 KB here plus its dependencies.
 - Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.3–2.5 KB.
 - `SSFFSVol_t` is caller-owned: about 44 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
-  bytes with default sizes, plus 72 with encryption and a mutex with thread support (870 B to
+  bytes with default sizes, plus 88 with encryption and a mutex with thread support (870 B to
   3.7 KB).
 
 <a id="api-summary"></a>

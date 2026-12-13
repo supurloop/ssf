@@ -1754,6 +1754,56 @@ static void _SSFFSUTReadWrongSlot(void)
     SSFFSUnmount(&vol);
 }
 
+#define SSF_FS_UT_SAME_LEN (100u)
+#define SSF_FS_UT_SAME_OVER (64u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets the length of nameStr's indexed slot (extent 0) to its length + delta, CRC valid.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSetSlotLength(const SSFFSVol_t *vol, const char *nameStr, int32_t delta)
+{
+    const SSFFSEntry_t *ent = _SSFFSUTEntry(vol, nameStr);
+    SSFFSSlot_t slot;
+    uint8_t *p;
+
+    SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT));
+    p = _SSFFSUTSlotPtr(ent->current.ext[0].sector, ent->current.ext[0].slot);
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(p, SSF_FS_SLOT_SIZE, &slot));
+    slot.length = (uint16_t)((int32_t)slot.length + delta);
+    _SSFFSSlotEncodeForTest(&slot, p, SSF_FS_SLOT_PROG_SIZE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a write of unchanged data after the indexed slot's length changed since Mount     */
+/* (audit 5 S13): longer, the compare stays within the caller's data (ASan build: no report);    */
+/* shorter, the bytes match but the version reads CORRUPT. Both write a new version, never      */
+/* UNCHANGED, and the file then reads back OK.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSameSlotChanged(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint8_t data[SSF_FS_UT_SAME_LEN];   /* Exact size, so an over-read leaves the buffer */
+    int32_t delta[2] = { (int32_t)SSF_FS_UT_SAME_OVER, -5 };
+    uint8_t c;
+
+    for (c = 0; c < 2u; c++)
+    {
+        _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+        /* "z" first, so "a"'s data lies below it and a longer slot stays in the sector */
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "z", 2u * SSF_FS_UT_SAME_OVER, 7, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", SSF_FS_UT_SAME_LEN, 1, SSF_FS_OUTCOME_OK));
+        memcpy(data, _SSFFSUTPattern(SSF_FS_UT_SAME_LEN, 1), sizeof(data));
+        _SSFFSUTSetSlotLength(&vol, "a", delta[c]);
+        outcome = SSF_FS_OUTCOME_MAX;
+        SSF_ASSERT(SSFFSWriteFile(&vol, "a", data, sizeof(data), &outcome));
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "a", SSF_FS_UT_SAME_LEN, 1, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "z", 2u * SSF_FS_UT_SAME_OVER, 7, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+}
+
 #define SSF_FS_UT_UNDER_SECTORS (4u)
 
 /* --------------------------------------------------------------------------------------------- */
@@ -6683,6 +6733,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTUnderstatedLive();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
+    _SSFFSUTSameSlotChanged();
 #endif
 #if SSF_FS_UT_SECTOR_4K && SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILE_12K
     _SSFFSUTMountCapacity();

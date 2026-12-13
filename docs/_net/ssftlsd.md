@@ -53,7 +53,11 @@ client that stalls. A child is never opened: `open()` returns `false` and `pollO
 handshake at once. Each child first reads and parses its ClientHello on its own, which is cheap;
 it takes a permit only for the rest, so a client that connects and sends nothing, or sends its
 ClientHello slowly, holds none (the server's own timeouts, such as ssfhttpd's `headTimeout`,
-bound it). The others wait with their ClientHello parsed until a permit is free. A freed permit
+bound it). The others wait with their ClientHello parsed until a permit is free. Such a child
+returns `WANT_READ`, but no byte will come: its client waits for the server, and what moves it
+on is a permit freed by another child, which no socket event signals. Poll children in
+`SSF_TLSD_CONN_WAIT_PERMIT` on a timer, as ssfhttpd does, not only when their socket is
+readable, or they stall until the client gives up. A freed permit
 goes to the first waiting child polled, not the one that has waited longest; a waiting child
 has no deadline of its own, only the server's timeouts. An app polling its children in a fixed
 order can leave a late one losing every race while new clients arrive: for fairness it starts

@@ -147,7 +147,7 @@ U05 DONE  T15's clean-end test misses a client record cut off when the close is 
     of the 3 sites without the mid-record capture, the flag always false, always true (all
     caught). namecheck passes; avr-gcc clean but for U22.
 
-U06 OPEN  A child waiting for a permit returns WANT_READ with nothing left to read  [C2, E7]
+U06 DONE  A child waiting for a permit returns WANT_READ with nothing left to read  [C2, E7]
     ssftlsd.c:2700-2705. Since T03 the ClientHello is already consumed; the client then waits
     for the server, so its socket never becomes readable again. A caller that retries only on
     readability never polls the child again when a permit frees; the client times out. Same
@@ -155,6 +155,11 @@ U06 OPEN  A child waiting for a permit returns WANT_READ with nothing left to re
     the result code.
     Fix: return WANT_WRITE while waiting for a permit, or document that waiting children must
     be polled on a timer.
+    DONE (decision: document; WANT_WRITE would make a select()-driven caller spin, since a socket
+    is almost always writable). ssftlsd.md's "Handshake permits" paragraph: a child waiting
+    with its ClientHello parsed returns WANT_READ though no byte will come; poll children in
+    SSF_TLSD_CONN_WAIT_PERMIT on a timer, as ssfhttpd does (it polls every POLL_TICKS and
+    treats WANT_READ and WANT_WRITE alike). No code change.
 
 U07 OPEN  Server setters assert whenever any handshake holds a permit, even an expired one  [D3, E5]
     ssftlsd.c:3009, 3081, 3116, 3132, 3164, 3180 SSF_REQUIRE(_SSFTLSDIsQuiet(ls)) (:2984).

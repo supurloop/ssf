@@ -4,7 +4,7 @@ Scope      : A non-blocking TLS 1.3 server (RFC 8446) exposed as an SSFNetListen
              another listener (TCP) and yields TLS child transports, so ssfhttpd (and any other
              listener user) gets https with no change (httpd plan D02, R5, section 6).
 Name       : ssftlsd (user, 2026-12-12); the httpd plan's "ssftlss" placeholder is superseded.
-Status     : decisions made (2026-12-12); steps not started.
+Status     : decisions made (2026-12-12); Step 0 done.
 Location   : _net/ssftlsd.c, _net/ssftlsd.h, docs/_net/ssftlsd.md, unittest/_net/ssftlsd_ut.c.
 Builds on  : ssftls (key schedule, transcript, AEAD record layer, wire constants), ssfx509,
              ssfpkey, ssfecdsa/ssfx25519/ssfmlkem (key share), ssfecdsa/ssfed25519/ssfrsa/
@@ -56,17 +56,18 @@ D02 Handshake runs inside the child.                                 [APPROVED 2
     Cons: a slot is held while the handshake runs; one timeout covers handshake plus head.
     Rejected: handshake in the listener (second pool of full sessions, state moved between
     objects, listener needs its own timeout and tick).
-D03 Shared handshake scratch.                                        [APPROVED 2026-12-12]
-    Decision: a child holds only steady-state data (traffic secrets, record states, its record
-    buffer, flags). Handshake-only data (ClientHello parse buffer, ephemeral keys, key-share
-    and signature work, outgoing Certificate) lives in one of SSF_TLSD_CONFIG_MAX_HANDSHAKES
-    scratch slots owned by the listener, borrowed at the first handshake byte and returned on
-    completion or failure. No free slot: the child returns WANT_READ and tries again later.
-    Pros: RAM ~ conns x small + handshakes x scratch; the slot count also caps concurrent
-    pre-authentication crypto (D10).
-    Cons: more complex than ssftlsc; a handshake may wait for a slot (bounded by the caller's
-    timeout).
-    Rejected: full session per child (~29 KB each, mostly idle after the handshake).
+D03r Full session per child; record sizes are the memory option.    [APPROVED 2026-12-12]
+    Reopened after Step 0: handshake-only data is ~3.5 KB of a ~29 KB session; the receive
+    record (2^14 + 1) and send record (8 KB) buffers are steady state.
+    Decision: each child embeds its whole session, as ssftlsc. Memory is set by
+    SSF_TLSD_CONFIG_MAX_RECV_RECORD (advertised as record_size_limit, RFC 8449) and
+    SSF_TLSD_CONFIG_MAX_SEND_RECORD, as ssftlsc's options. Concurrent handshakes are still
+    capped (D10) by a counter of handshake permits in the listener.
+    Pros: simplest; same layout as ssftlsc, so Step 1 shares the most code.
+    Cons: ~3.5 KB more per connection than shared scratch. A client that ignores
+    record_size_limit fails against a smaller receive buffer (as with ssftlsc).
+    Superseded: D03 shared handshake scratch (approved first on the premise, wrong, that most
+    of a session is handshake-only).
 D04 Algorithms mirror ssftlsc.                                       [APPROVED 2026-12-12]
     Decision: the same suites, groups and key types as ssftlsc under the same compile-time
     gates: AES-128/256-GCM, AES-128-CCM, AES-128-CCM-8, ChaCha20-Poly1305; X25519, secp256r1,
@@ -80,7 +81,8 @@ D05 HelloRetryRequest supported.                                     [APPROVED 2
     Decision: when ClientHello1's key_share has no acceptable group but supported_groups lists
     one, send an HRR selecting the server's preferred listed group; transcript restarts with
     message_hash (RFC 8446 4.4.1); ClientHello2 is checked against ClientHello1 (4.1.2). The
-    server stays stateful in its scratch slot, so no cookie extension is sent. At most one HRR.
+    server keeps ClientHello1 state in the child session, so no cookie extension is sent.
+    At most one HRR.
     Pros: interoperates with every conforming client; lets PQ be negotiated.
     Cons: an extra state and ClientHello2 checks to test.
     Rejected: no HRR (fails with clients lacking a share for an allowed group).
@@ -124,16 +126,17 @@ D09 No resumption, PSK or 0-RTT.                                     [APPROVED 2
     Pros: no ticket keys, anti-replay or binder code; matches ssftlsc (no resumption).
     Cons: every reconnect pays the full key share and signature.
     Rejected: tickets with psk_dhe_ke (ticket key rotation, binders, a client side to build).
-D10 Slot cap plus a handshake timeout.                               [APPROVED 2026-12-12]
-    Decision: SSF_TLSD_CONFIG_MAX_HANDSHAKES (default 1) caps concurrent handshakes (D03). A
-    per-listener handshake timeout runs from when a child borrows a slot; on expiry the slot is
-    freed and the child fails (ERROR on its next call). Expiry is checked by the child's own
-    calls and by the listener's accept(), which its user calls every task cycle, so a child
-    nobody polls still gives its slot back.
-    Pros: bounded CPU and RAM; a silent client cannot pin the only slot for the caller's
-    whole head timeout.
+D10 Handshake cap plus a handshake timeout.                               [APPROVED 2026-12-12]
+    Decision: SSF_TLSD_CONFIG_MAX_HANDSHAKES (default 1) caps concurrent handshakes with a
+    permit counter in the listener (D03r); a child without a permit returns WANT_READ before
+    reading its ClientHello. A per-listener handshake timeout runs from when a child takes a
+    permit; on expiry the permit is returned and the child fails (ERROR on its next call).
+    Expiry is checked by the child's own calls and by the listener's accept(), which its user
+    calls every task cycle, so a child nobody polls still gives its permit back.
+    Pros: bounded pre-authentication CPU; a silent client cannot pin the only permit for the
+    caller's whole head timeout.
     Cons: one more timeout to configure.
-    Rejected: slot cap only (one stalled client blocks all handshakes for the head timeout).
+    Rejected: cap only (one stalled client blocks all handshakes for the head timeout).
 D11 Tests in three layers.                                           [APPROVED 2026-12-12]
     Decision: (1) RFC 8448 server-side replay: the trace's ClientHello and server ephemeral
     key injected, the server flight matched byte for byte. (2) In-process ssftlsc <-> ssftlsd
@@ -155,6 +158,38 @@ Step 0  Baseline and inventory
         ssftlsc and its users pass. List every ssftlsc function as role-neutral (moves in S1)
         or client-only, with line counts; record the list here. Measure session size per
         option set (sizes table).
+        RESULT (2026-12-12):
+        Baseline: ssftlsc, ssfhttpc, ssfmqttc, ssfawsprov, ssfhttpd unit tests pass at 0415c5c
+        (spot driver, 111 s).
+        Inventory (function bodies, ssftlsc.c): role-neutral ~1,985 lines, client-only
+        ~2,387, test hooks ~235.
+          Role-neutral: byte helpers, entropy and public random, inner send/recv once, send
+          pending, record state set, plain/encrypted record send, record receive, handshake
+          message reassembly, record-end check, scheme/key-type mapping (MldsaParam,
+          SchemeMatchesKey, SchemeCanSign, LeafKeyType, PKeyLeafType, RsaNE, CanSignWithKey),
+          chain verify work, alert mapping and validity policy, CertificateVerify verify work,
+          Certificate parse and build (ClientCertMsgLen/CopyPiece/MsgCopy), signing a
+          CertificateVerify (context string per role), CertMatchesKey, scheme choice from the
+          peer's lists, CertificateVerify parse, leaf key save, application key derivation,
+          enter app send keys, key wipe, alert send, fail, record max, post-handshake feed
+          (NewSessionTicket allowed only from a server), KeyUpdate, send, recv, shutdown,
+          close core, exporter, PEM trust store.
+          Client-only: SNI and IP literal, ClientHello build, key share offer and hybrids,
+          ServerHello parse and HRR handling, handshake key derivation (decapsulation side),
+          EncryptedExtensions and CertificateRequest parse, the handshake state handlers,
+          Drive, Open/PollOpen, Init/DeInit and setters.
+          Role-specific text inside role-neutral code: alert trace lines naming "the server"
+          (certificate_required, no_application_protocol), clientHelloSent in Fail and Close
+          (becomes "peer has seen the handshake").
+        Session sizes (x86-64), and what they show about D03:
+                                    default   no PQ, no ML-DSA
+          session total              28,920   27,032
+          hsBuf (receive record)     16,401   16,401   steady state: one record, 2^14 + 1
+          ioCtx (send record)         8,280    8,280   steady state: MAX_SEND_RECORD 8192
+          hsScratch                   2,592      768   handshake only
+          cryptoWork, eph, host, transcript ~950  ~890  handshake only
+        So handshake-only data is ~3.5 KB of ~29 KB; the two record buffers (~24.7 KB) are
+        steady state. The D03 question stated the opposite; D03 is reopened (D03r).
 
 Step 1  Shared layer (D01)
         Move the role-neutral code into a new _net module (working name ssftlsrec: record
@@ -164,11 +199,11 @@ Step 1  Shared layer (D01)
         behavior unchanged: its tests pass unmodified, ssftlsc wire bytes identical on the
         RFC 8448 replays. Full suite plus all cross targets before Step 2.
 
-Step 2  Listener, child and slots (D02, D03, D10)
+Step 2  Listener, child and permits (D02, D03r, D10)
         ssftlsd.h/.c: SSFTLSDListener_t wraps an inner SSFNetListener_t; SSFTLSDConn_t child
-        wraps an inner SSFNetTransport_t; scratch slot pool; handshake timeout and reaping in
-        accept(); options in ssfoptions.h; DBC throughout. Tests with a fake inner listener:
-        accept, slot exhaustion (WANT_READ), timeout reaping, close while handshaking.
+        wraps an inner SSFNetTransport_t; handshake permits; handshake timeout and reaping in
+        accept(); options in _opt/ssftlsd_opt.h; DBC throughout. Tests with a fake inner
+        listener: accept, permits exhausted (WANT_READ), timeout reaping, close mid-handshake.
 
 Step 3  ClientHello parsing and selection (D04, D07, D08, D09)
         legacy_version, supported_versions, cipher_suites, supported_groups, key_share,

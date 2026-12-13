@@ -594,25 +594,30 @@ static const uint8_t *_SSFTLSDFindShare(const uint8_t *shares, size_t sharesLen,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if each share's group is listed in groups and appears once (RFC 8446 4.2.8).    */
+/* Returns true if each share for a group the server computes is listed and alone (8446 4.2.8). */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSDSharesListed(const uint8_t *shares, size_t sharesLen, const uint8_t *groups,
                                  size_t groupsLen)
 {
+    size_t g;
     size_t pos;
+    uint32_t count;
 
     SSF_REQUIRE((shares != NULL) || (sharesLen == 0u));
     SSF_REQUIRE(groups != NULL);
 
-    for (pos = 0; pos < sharesLen; )
+    /* Servers MAY check these rules (4.2.8): only the server's groups are, so the cost is   */
+    /* linear in the ClientHello, not quadratic (a crafted 16 KB hello stalled it, audit N1) */
+    for (g = 0; g < (sizeof(_SSFTLSDGroups) / sizeof(_SSFTLSDGroups[0])); g++)
     {
-        uint16_t group = _SSFTLSDGet16(&shares[pos]);
-        size_t kLen;
-
-        if (!_SSFTLSDListHas(groups, groupsLen, group)) return false;
-        /* Is the first share for this group an earlier one? */
-        if (_SSFTLSDFindShare(shares, sharesLen, group, &kLen) != &shares[pos + 4u]) return false;
-        pos += (4u + _SSFTLSDGet16(&shares[pos + 2u]));
+        count = 0;
+        for (pos = 0; pos < sharesLen; pos += (4u + _SSFTLSDGet16(&shares[pos + 2u])))
+        {
+            if (_SSFTLSDGet16(&shares[pos]) == _SSFTLSDGroups[g]) count++;
+        }
+        /* Two shares for it, or one for a group not listed in supported_groups? */
+        if (count > 1u) return false;
+        if ((count == 1u) && !_SSFTLSDListHas(groups, groupsLen, _SSFTLSDGroups[g])) return false;
     }
     return true;
 }

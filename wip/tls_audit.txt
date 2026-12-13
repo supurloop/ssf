@@ -309,6 +309,14 @@ NOT CONFIRMED / OUT OF SCOPE (recorded, no action proposed yet)
 N1  _SSFTLSDSharesListed is quadratic in the key_share and supported_groups lengths (shape
     confirmed by reading, ssftlsd.c:596-615). A 16 KB ClientHello could cost ~8M inner
     iterations; not measured on a target. Measure before deciding.
+    DONE (decision: linear fix; a pre-permit CPU stall, est. 0.3-0.5 s per crafted 16 KB
+    hello on a 200 MHz MIPS). _SSFTLSDSharesListed now checks only the server's own groups
+    (RFC 8446 4.2.8: servers MAY check): per group, one pass over the shares and one over
+    supported_groups. Shares for other groups are ignored. Cortex-M4 -Os text +4 B. Tests
+    (CHChoices): the unlisted-share vector now uses an X25519 share with only P-521 listed
+    (every build); 250 unlisted, one duplicated, unknown-group shares beside X25519 are
+    accepted. Mutants: the old quadratic check, no duplicate check, no listed check (all
+    caught). Interop 43/43; rows tlsdsmall, tlsdhrr0, tlsdperm3 pass.
 N2  ClientHello2 may carry a different server_name; both reach sniFn. No server MUST; matters
     only if an app ties state to the first name.
 N3  The server's host-name check accepts empty labels, labels over 63, edge hyphens; the names

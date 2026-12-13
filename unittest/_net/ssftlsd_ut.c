@@ -1341,9 +1341,32 @@ static void _SSFTLSDUnitTestCHChoices(void)
     _UTChDone();
     /* Shares: for an unlisted group, two for one group, wrong size, empty key */
     _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
-    _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, groupsX25519, 1u);
-    _UTChShares(&ch, SSF_TLS_GROUP_X25519, 32u, SSF_TLS_GROUP_SECP256R1, 65u);
+    _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, groups521, 1u);
+    _UTChShares(&ch, SSF_TLS_GROUP_X25519, 32u, 0, 0);
     SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+    _UTChDone();
+    /* Shares for groups the server does not compute are not checked (4.2.8 MAY, audit N1): */
+    /* 250 of them, unlisted, two for one group, beside a listed X25519 share; linear cost  */
+    _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
+    _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, groupsX25519, 1u);
+    {
+        size_t i;
+
+        _UTW16(&ch, SSF_TLS_EXT_KEY_SHARE);
+        _UTW16(&ch, 2u + (250u * 5u) + (4u + 32u));
+        _UTW16(&ch, (250u * 5u) + (4u + 32u));
+        for (i = 0; i < 250u; i++)
+        {
+            _UTW16(&ch, 0x7a00u + ((i == 1u) ? 0u : i));     /* 0x7a00 twice, all unlisted */
+            _UTW16(&ch, 1u);
+            ch.buf[ch.len++] = 0x5au;
+        }
+        _UTW16(&ch, SSF_TLS_GROUP_X25519);
+        _UTW16(&ch, 32u);
+        for (i = 0; i < 32u; i++) ch.buf[ch.len++] = 0x09u;
+    }
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
+    SSF_ASSERT(_utConn[0].group == SSF_TLS_GROUP_X25519);
     _UTChDone();
     _UTChDefault(&ch, UT_CH_NO_SHARE);
     _UTChShares(&ch, SSF_TLS_GROUP_X25519, 32u, SSF_TLS_GROUP_X25519, 32u);

@@ -991,11 +991,19 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
         pos += eLen;
     }
 
-    /* Is key_share missing? A cookie-only HRR is not supported (4.1.4) */
+    /* Is key_share missing? */
     if (!hasKeyShare)
     {
-        _SSF_TLSC_SH_REJECT(s, "missing key_share", (isHrr && !hasCookie) ?
-                            SSF_TLS_ALERT_ILLEGAL_PARAMETER : SSF_TLS_ALERT_MISSING_EXTENSION);
+        /* Yes, is it an HRR with only a cookie, legal but not supported here (4.1.4, 4.2.2)? */
+        if (isHrr && hasCookie)
+        {
+            /* Yes */
+            _SSF_TLSC_SH_REJECT(s, "cookie-only HelloRetryRequest not supported",
+                                SSF_TLS_ALERT_HANDSHAKE_FAILURE);
+        }
+        /* No, an HRR that changes nothing (4.1.4), or a ServerHello without one (4.2.8) */
+        _SSF_TLSC_SH_REJECT(s, "missing key_share", isHrr ? SSF_TLS_ALERT_ILLEGAL_PARAMETER :
+                            SSF_TLS_ALERT_MISSING_EXTENSION);
     }
     return true;
 }

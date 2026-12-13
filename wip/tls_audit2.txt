@@ -269,11 +269,18 @@ U13 DONE  SSF_TLSC_CONFIG_MAX_HRR_COOKIE's documented range 0..16384 cannot buil
     15610/15611 (no hybrid, no ML-DSA; the latter at 16384 records), 774-byte records with
     cookie 1 an error and with 0 fine.
 
-U14 OPEN  Cookie-only HelloRetryRequest: code sends missing_extension, README says
+U14 DONE  Cookie-only HelloRetryRequest: code sends missing_extension, README says
           illegal_parameter  [A2]
     ssftlsc.c:992-996 vs _net/README.md:235-236. Fix: make them agree (illegal_parameter, or
     handshake_failure to say "unsupported"; RFC 8446 allows a cookie-only HRR, so neither
     tells the server it broke a rule).
+    DONE (decision: handshake_failure; supporting cookie-only HRRs was offered and not taken).
+    The cookie-only case has its own branch and trace ("cookie-only HelloRetryRequest not
+    supported") and sends handshake_failure; an HRR that changes nothing stays illegal_parameter
+    and a ServerHello without key_share missing_extension. README Design bullet says so. Test
+    (ServerHello checks) now expects handshake_failure (red: missing_extension). Mutants: the
+    cookie condition dropped, the branch never taken, the HRR/ServerHello alert swapped (all
+    caught).
 
 U15 OPEN  Stale comment: the key exchange runs in the same pollOpen(), not the next  [A3]
     ssftlsc.c:1872 vs _SSFTLSCDrive :3252-3255; README:155-160 is right.

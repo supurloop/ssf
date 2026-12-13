@@ -5345,7 +5345,7 @@ static void _SSFTLSCUTServerHelloChecks(void)
         }
     }
 
-    /* ---- An HRR changing nothing is illegal_parameter; cookie-only is missing_extension ---- */
+    /* ---- An HRR changing nothing is illegal_parameter; cookie-only, handshake_failure ---- */
     {
         static const uint8_t v13[] = { 0x03, 0x04 };
 
@@ -5355,7 +5355,7 @@ static void _SSFTLSCUTServerHelloChecks(void)
         SSF_TLSC_UT_SHR(sh, n, true, false, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
         _UTExt(ext, &e, 44u, cookie, sizeof(cookie));
         n = _UTShRaw(sh, 32u, 0x22, SSF_TLS_CS_AES_128_GCM_SHA256, 0u, true, ext, e);
-        SSF_TLSC_UT_SHR(sh, n, true, false, SSF_TLS_ALERT_MISSING_EXTENSION);
+        SSF_TLSC_UT_SHR(sh, n, true, false, SSF_TLS_ALERT_HANDSHAKE_FAILURE);
     }
 
     /* ---- The ServerHello after a HelloRetryRequest (secp256r1, AES-128-GCM) ---- */

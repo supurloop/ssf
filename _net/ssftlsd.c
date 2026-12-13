@@ -3064,6 +3064,24 @@ SSFTLSDConnState_t SSFTLSDConnGetState(const SSFTLSDConn_t *c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the ALPN protocol chosen, or NULL before CONNECTED or if none was.                    */
+/* --------------------------------------------------------------------------------------------- */
+const char *SSFTLSDConnGetALPN(SSFNetTransport_t *child)
+{
+    const SSFTLSDConn_t *c = _SSFTLSDSelf(child);
+
+    /* Is the handshake incomplete, or no protocol chosen? */
+    if ((c->state != SSF_TLSD_CONN_CONNECTED) || (c->alpnIndex == SSF_TLSD_ALPN_NONE))
+    {
+        /* Yes */
+        return NULL;
+    }
+    /* No, the listener's string, kept while the child is attached */
+    SSF_ASSERT(c->listener != NULL);
+    return c->listener->alpnProtos[c->alpnIndex];
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Copies the verified client certificate's SHA-256; false if the client sent none.              */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSDConnGetPeerCertHash(SSFNetTransport_t *child, uint8_t *hashOut, size_t hashSize)

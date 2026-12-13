@@ -243,6 +243,10 @@ SSFTLSDConnState_t SSFTLSDConnGetState(const SSFTLSDConn_t *c);
 /* Copies the verified client certificate's SHA-256; false if the client sent none */
 bool SSFTLSDConnGetPeerCertHash(SSFNetTransport_t *child, uint8_t *hashOut, size_t hashSize);
 
+/* Returns the ALPN protocol chosen, one of the listener's strings, or NULL before CONNECTED or */
+/* if none was                                                                                  */
+const char *SSFTLSDConnGetALPN(SSFNetTransport_t *child);
+
 #if SSF_CONFIG_TLSD_UNIT_TEST == 1
 /* Unit-test injection for the RFC 8448 replay; a NULL or 0 member is not injected */
 typedef struct

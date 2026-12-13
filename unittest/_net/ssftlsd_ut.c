@@ -46,6 +46,7 @@
 #include "ssftlsc.h"
 #include "ssfrtc.h"
 #include "ssfrsa.h"
+#include "ssfhttpd.h"
 
 #if SSF_CONFIG_TLSD_UNIT_TEST == 1
 #include "ssftlsc_ut_client.h"
@@ -247,6 +248,11 @@ static SSFTLSDListener_t _utLs;
 static SSFTLSDConn_t _utConn[UT_TLSD_CONNS];
 static UTFakeSock_t _utCliSock;     /* The loopback client's inner transport */
 
+/* ssfhttpd's children over the TLS listener, for the https test */
+#define UT_HS_CONNS (SSF_HTTPD_CONFIG_MAX_CONNS + 1u)
+static UTFakeSock_t _utHsSock[UT_HS_CONNS];
+static SSFTLSDConn_t _utHsConn[UT_HS_CONNS];
+
 /* Returns the fake socket whose transport t is (found, not cast: t is only ever one of them) */
 static UTFakeSock_t *_UTSockOf(SSFNetTransport_t *t)
 {
@@ -256,6 +262,10 @@ static UTFakeSock_t *_UTSockOf(SSFNetTransport_t *t)
     for (i = 0; i < UT_TLSD_CONNS; i++)
     {
         if (t == &_utSock[i].transport) return &_utSock[i];
+    }
+    for (i = 0; i < UT_HS_CONNS; i++)
+    {
+        if (t == &_utHsSock[i].transport) return &_utHsSock[i];
     }
     SSF_ERROR();
     return NULL;
@@ -2331,8 +2341,8 @@ static bool _UTLoopMove(UTFakeSock_t *from, UTFakeSock_t *to)
     return true;
 }
 
-/* Starts a client toward loop.example (ALPN alpnOpt) and accepts child 0 for it */
-static void _UTLoopStart(const SSFTLSRecTrustStore_t *trustOpt, const char *const *alpnOpt,
+/* Starts a client toward loop.example (ALPN alpnOpt); its connection is not accepted yet */
+static void _UTLoopCliStart(const SSFTLSRecTrustStore_t *trustOpt, const char *const *alpnOpt,
                          uint8_t alpnCount)
 {
     _UTSockInit(&_utCliSock);
@@ -2357,6 +2367,13 @@ static void _UTLoopStart(const SSFTLSRecTrustStore_t *trustOpt, const char *cons
     }
     SSF_ASSERT(_utCli.transport.open(&_utCli.transport, _utLoopHost, sizeof(_utLoopHost),
                                      443u));
+}
+
+/* Starts a client toward loop.example (ALPN alpnOpt) and accepts child 0 for it */
+static void _UTLoopStart(const SSFTLSRecTrustStore_t *trustOpt, const char *const *alpnOpt,
+                         uint8_t alpnCount)
+{
+    _UTLoopCliStart(trustOpt, alpnOpt, alpnCount);
     _UTAccept(0);
 }
 
@@ -2476,6 +2493,8 @@ static void _SSFTLSDUnitTestLoopback(void)
             SSF_ASSERT((SSFTLSCGetALPN(&_utCli) != NULL) &&
                        (strcmp(SSFTLSCGetALPN(&_utCli), "http/1.1") == 0));
             SSF_ASSERT(_utConn[0].alpnIndex == 0u);
+            SSF_ASSERT((SSFTLSDConnGetALPN(&_utConn[0].transport) != NULL) &&
+                       (strcmp(SSFTLSDConnGetALPN(&_utConn[0].transport), "http/1.1") == 0));
             SSF_ASSERT((_utLoopAlertCli == -1) && (_utLoopAlertSrv == -1));
             if (_utConn[0].isHrr) hrrCount++;
             _UTLoopData(true, ping, sizeof(ping));
@@ -2506,8 +2525,10 @@ static void _SSFTLSDUnitTestLoopback(void)
     SSF_ASSERT(_utConn[0].isHrr == (SSF_TLSD_CONFIG_HRR_FOR_PQ == 1u));
 #endif
     SSF_ASSERT(_utConn[0].alpnIndex == SSF_TLSD_ALPN_NONE);
+    SSF_ASSERT(SSFTLSDConnGetALPN(&_utConn[0].transport) == NULL);
     _UTLoopData(true, ping, sizeof(ping));
     _UTLoopEnd();
+    SSF_ASSERT(SSFTLSDConnGetALPN(&_utConn[0].transport) == NULL);
     _UTTeardown();
     SSFRTCDeInit();
 }
@@ -2868,6 +2889,126 @@ static void _SSFTLSDUnitTestAfterHandshake(void)
     SSFRTCDeInit();
 }
 
+/* Answers with the SHA-256 of the client certificate of the TLS child the request came on */
+static void _UTHttpsWho(void *ctx, SSFHTTPDReq_t *req)
+{
+    uint8_t hash[SSF_TLSD_PEER_CERT_HASH_SIZE];
+
+    SSF_UNUSED_PTR(ctx);
+    SSF_ASSERT(SSFTLSDConnGetPeerCertHash(SSFHTTPDGetTransport(req), hash, sizeof(hash)));
+    SSF_ASSERT(SSFHTTPDRespond(req, 200u, "application/octet-stream", NULL, 0, hash,
+                               sizeof(hash)));
+}
+
+/* Moves bytes between the client and the one open https child, and runs the server; the */
+/* index of that child, or UT_HS_CONNS if none is open                                   */
+static uint32_t _UTHttpsStep(void)
+{
+    uint32_t i;
+
+    (void)SSFHTTPDTask(NULL);
+    for (i = 0; i < UT_HS_CONNS; i++)
+    {
+        if (_utHsSock[i].isOpen) break;
+    }
+    if (i < UT_HS_CONNS)
+    {
+        (void)_UTLoopMove(&_utCliSock, &_utHsSock[i]);
+        (void)_UTLoopMove(&_utHsSock[i], &_utCliSock);
+    }
+    return i;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* https: ssfhttpd over the TLS listener with client authentication, a real ssftlsc client.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestHttps(void)
+{
+    static const char req[] = "GET /who HTTP/1.1\r\nHost: loop.example\r\n"
+                              "Connection: close\r\n\r\n";
+    static const SSFHTTPDRoute_t routes[1] = {
+        { "GET", "/who", _UTHttpsWho, SSF_HTTPD_BODY_NONE, 0, NULL, NULL, NULL }
+    };
+    static SSFHTTPDOpts_t opts;
+    SSFNetTransport_t *cli = &_utCli.transport;
+    uint8_t hash[32];
+    uint8_t resp[512];
+    size_t respLen = 0;
+    size_t n = 0;
+    uint32_t i;
+    uint32_t k;
+    SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
+    bool isSent = false;
+
+    SSF_ASSERT(SSFRTCInit());
+    SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));
+    _UTLisInit(&_utLis);
+    memset(&_utLs, 0, sizeof(_utLs));
+    SSFTLSDListenerInit(&_utLs, &_utLis.listener, UT_TLSD_LONG);
+    SSF_ASSERT(_UTLoopSetCert(&_utLoopKeys[0]));
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUIRE,
+                                            &_utLoopTrust));
+    memset(&opts, 0, sizeof(opts));
+    for (i = 0; i < UT_HS_CONNS; i++)
+    {
+        _UTSockInit(&_utHsSock[i]);
+        memset(&_utHsConn[i], 0, sizeof(_utHsConn[i]));
+        SSFTLSDConnInit(&_utHsConn[i], &_utHsSock[i].transport);
+        opts.children[i] = &_utHsConn[i].transport;
+    }
+    opts.listeners[0] = &_utLs.listener;
+    opts.listenerCount = 1u;
+    opts.routesOpt = routes;
+    opts.routeCount = 1u;
+    opts.headTimeout = UT_TLSD_LONG;
+    opts.bodyIdleTimeout = UT_TLSD_LONG;
+    opts.sendIdleTimeout = UT_TLSD_LONG;
+    SSFHTTPDInit();
+    SSF_ASSERT(SSFHTTPDStart(&opts));
+    SSF_ASSERT(_utLis.isListening);
+
+    /* The client connects with a certificate; the request goes once the handshake is done */
+    _utLoopCliCert = &_utLoopEd25519;
+    _UTLoopCliStart(&_utLoopTrust, NULL, 0);
+    _utLis.pending = 1u;
+    for (k = 0; (k < 2000u) && (r != SSF_NET_IO_CLOSED); k++)
+    {
+        (void)_UTHttpsStep();
+        if (!isSent)
+        {
+            /* Is the handshake done? */
+            if (cli->pollOpen(cli) == SSF_NET_IO_SUCCESS)
+            {
+                /* Yes */
+                SSF_ASSERT(cli->send(cli, (const uint8_t *)req, sizeof(req) - 1u, &n) ==
+                           SSF_NET_IO_SUCCESS);
+                SSF_ASSERT(n == (sizeof(req) - 1u));
+                isSent = true;
+            }
+            continue;
+        }
+        r = cli->recv(cli, &resp[respLen], sizeof(resp) - respLen, &n);
+        if (r == SSF_NET_IO_SUCCESS) respLen += n;
+        else SSF_ASSERT((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_CLOSED));
+    }
+    SSF_ASSERT(r == SSF_NET_IO_CLOSED);
+
+    /* 200, and the body is the hash of the certificate the client presented */
+    SSF_ASSERT((respLen > 32u) && (memcmp(resp, "HTTP/1.1 200 ", 13u) == 0));
+    SSFSHA256(_utLoopEd25519.cert, _utLoopEd25519.certLen, hash, sizeof(hash));
+    SSF_ASSERT(memcmp(&resp[respLen - 32u], hash, sizeof(hash)) == 0);
+    _utCli.transport.close(&_utCli.transport);
+    SSFTLSCDeInit(&_utCli);
+    _utLoopCliCert = NULL;
+
+    SSFHTTPDStop();
+    SSFHTTPDDeInit();
+    SSF_ASSERT(_utLis.isListening == false);
+    for (i = 0; i < UT_HS_CONNS; i++) SSFTLSDConnDeInit(&_utHsConn[i]);
+    SSFTLSDListenerDeInit(&_utLs);
+    SSFRTCDeInit();
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Client authentication: each client key type, REQUEST without one, the app's check (D06).      */
 /* --------------------------------------------------------------------------------------------- */
@@ -3067,5 +3208,6 @@ void SSFTLSDUnitTest(void)
     _SSFTLSDUnitTestClientAuthFail();
     _SSFTLSDUnitTestEarlyData();
     _SSFTLSDUnitTestAfterHandshake();
+    _SSFTLSDUnitTestHttps();
 }
 #endif /* SSF_CONFIG_TLSD_UNIT_TEST */

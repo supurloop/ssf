@@ -32,6 +32,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#include <stdlib.h>
 #include "ssfport.h"
 #include "ssf.h"
 #include "ssfassert.h"
@@ -42,11 +43,15 @@
 #include "ssfecdsa.h"
 #include "ssfmlkem.h"
 #include "ssfsha2.h"
+#include "ssftlsc.h"
+#include "ssfrtc.h"
+#include "ssfrsa.h"
 
 #if SSF_CONFIG_TLSD_UNIT_TEST == 1
 #include "ssftlsc_ut_client.h"
 #include "ssftlsc_ut_rfc8448.h"
 #include "ssftlsd_ut_rfc8448.h"
+#include "ssftlsd_ut_loop.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Fake inner transport: bytes queued in rx are received; bytes sent land in tx                  */
@@ -64,6 +69,8 @@ typedef struct
     size_t txLen;
     size_t txCap;                    /* Most bytes one send() takes, 0 = no limit */
 } UTFakeSock_t;
+
+static UTFakeSock_t *_UTSockOf(SSFNetTransport_t *t);
 
 static bool _UTSockOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostSize, uint16_t port)
 {
@@ -83,7 +90,7 @@ static SSFNetIOResult_t _UTSockPollOpen(SSFNetTransport_t *t)
 static SSFNetIOResult_t _UTSockSend(SSFNetTransport_t *t, const uint8_t *buf, size_t bufLen,
                                     size_t *sentOut)
 {
-    UTFakeSock_t *s = (UTFakeSock_t *)(void *)t;
+    UTFakeSock_t *s = _UTSockOf(t);
     size_t n = sizeof(s->tx) - s->txLen;
 
     SSF_ASSERT(s->isOpen);
@@ -100,7 +107,7 @@ static SSFNetIOResult_t _UTSockSend(SSFNetTransport_t *t, const uint8_t *buf, si
 static SSFNetIOResult_t _UTSockRecv(SSFNetTransport_t *t, uint8_t *bufOut, size_t bufSize,
                                     size_t *gotOut)
 {
-    UTFakeSock_t *s = (UTFakeSock_t *)(void *)t;
+    UTFakeSock_t *s = _UTSockOf(t);
     size_t n = s->rxLen - s->rxPos;
 
     SSF_ASSERT(s->isOpen);
@@ -121,7 +128,7 @@ static SSFNetIOResult_t _UTSockShutdown(SSFNetTransport_t *t)
 
 static void _UTSockClose(SSFNetTransport_t *t)
 {
-    UTFakeSock_t *s = (UTFakeSock_t *)(void *)t;
+    UTFakeSock_t *s = _UTSockOf(t);
 
     s->isOpen = false;
     s->closeCount++;
@@ -172,7 +179,7 @@ static SSFNetIOResult_t _UTLisAccept(SSFNetListener_t *l, SSFNetTransport_t *chi
                                      SSFNetAddr_t *peerOutOpt)
 {
     UTFakeListener_t *fl = (UTFakeListener_t *)(void *)l;
-    UTFakeSock_t *s = (UTFakeSock_t *)(void *)child;
+    UTFakeSock_t *s = _UTSockOf(child);
 
     if (fl->failNext) { fl->failNext = false; return SSF_NET_IO_ERROR; }
     if (fl->pending == 0) return SSF_NET_IO_WANT_READ;
@@ -219,13 +226,39 @@ static void _UTLisInit(UTFakeListener_t *fl)
 #define UT_TLSD_CONNS (SSF_TLSD_CONFIG_MAX_HANDSHAKES + 2u)
 #define UT_TLSD_LONG (60ull * SSF_TICKS_PER_SEC)
 
-static SSFPKey_t _utKeyP256;
-static const uint8_t *const _utChainP256[] = { _utClientP256Cert };
-static const uint32_t _utChainP256Lens[] = { sizeof(_utClientP256Cert) };
+/* The tests' server certificate: P-256 where ECDSA can sign, else Ed25519 */
+#define UT_SRV_P256 ((SSF_EC_CONFIG_ENABLE_P256 == 1) && (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1))
+#if UT_SRV_P256
+#define UT_SRV_CERT _utClientP256Cert
+#define UT_SRV_KEY _utClientP256Key
+#define UT_SRV_SCHEME SSF_TLS_SIG_ECDSA_SECP256R1_SHA256
+#else
+#define UT_SRV_CERT _utClientEd25519Cert
+#define UT_SRV_KEY _utClientEd25519Key
+#define UT_SRV_SCHEME SSF_TLS_SIG_ED25519
+#endif
+static SSFPKey_t _utKeySrv;
+static const uint8_t *const _utChainSrv[] = { UT_SRV_CERT };
+static const uint32_t _utChainSrvLens[] = { sizeof(UT_SRV_CERT) };
 static UTFakeListener_t _utLis;
 static UTFakeSock_t _utSock[UT_TLSD_CONNS];
 static SSFTLSDListener_t _utLs;
 static SSFTLSDConn_t _utConn[UT_TLSD_CONNS];
+static UTFakeSock_t _utCliSock;     /* The loopback client's inner transport */
+
+/* Returns the fake socket whose transport t is (found, not cast: t is only ever one of them) */
+static UTFakeSock_t *_UTSockOf(SSFNetTransport_t *t)
+{
+    uint32_t i;
+
+    if (t == &_utCliSock.transport) return &_utCliSock;
+    for (i = 0; i < UT_TLSD_CONNS; i++)
+    {
+        if (t == &_utSock[i].transport) return &_utSock[i];
+    }
+    SSF_ERROR();
+    return NULL;
+}
 
 /* A plaintext alert record as sent before any keys */
 static const uint8_t _utAlertUserCanceled[] = { 0x15u, 0x03u, 0x03u, 0x00u, 0x02u, 0x01u, 0x5au };
@@ -281,8 +314,8 @@ static void _UTSetup(SSFPortTick_t hsTimeout)
     _UTLisInit(&_utLis);
     memset(&_utLs, 0, sizeof(_utLs));
     SSFTLSDListenerInit(&_utLs, &_utLis.listener, hsTimeout);
-    SSF_ASSERT(SSFPKeyDecodeDER(_utClientP256Key, sizeof(_utClientP256Key), &_utKeyP256));
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainP256, _utChainP256Lens, 1u, &_utKeyP256));
+    SSF_ASSERT(SSFPKeyDecodeDER(UT_SRV_KEY, sizeof(UT_SRV_KEY), &_utKeySrv));
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, _utChainSrvLens, 1u, &_utKeySrv));
     for (i = 0; i < UT_TLSD_CONNS; i++)
     {
         _UTSockInit(&_utSock[i]);
@@ -800,25 +833,27 @@ static void _SSFTLSDUnitTestSetters(void)
     SSF_ASSERT(_utLis.isListening == false);
 
     /* Certificate and key: each part present, the key signable here and the leaf's */
-    SSF_ASSERT(SSFPKeyDecodeDER(_utClientP256Key, sizeof(_utClientP256Key), &_utKeyP256));
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, NULL, _utChainP256Lens, 1u, &_utKeyP256) == false);
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainP256, NULL, 1u, &_utKeyP256) == false);
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainP256, _utChainP256Lens, 0, &_utKeyP256) ==
+    SSF_ASSERT(SSFPKeyDecodeDER(UT_SRV_KEY, sizeof(UT_SRV_KEY), &_utKeySrv));
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, NULL, _utChainSrvLens, 1u, &_utKeySrv) == false);
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, NULL, 1u, &_utKeySrv) == false);
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, _utChainSrvLens, 0, &_utKeySrv) ==
                false);
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainP256, _utChainP256Lens, 1u, NULL) == false);
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, nullChain, _utChainP256Lens, 1u, &_utKeyP256) ==
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, _utChainSrvLens, 1u, NULL) == false);
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, nullChain, _utChainSrvLens, 1u, &_utKeySrv) ==
                false);
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainP256, zeroLens, 1u, &_utKeyP256) == false);
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, otherChain, otherLens, 1u, &_utKeyP256) == false);
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, zeroLens, 1u, &_utKeySrv) == false);
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, otherChain, otherLens, 1u, &_utKeySrv) == false);
     SSF_ASSERT(SSFPKeyDecodeDER(_utClientEd25519Key, sizeof(_utClientEd25519Key), &kEd));
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainP256, _utChainP256Lens, 1u, &kEd) == false);
+#if UT_SRV_P256
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, _utChainSrvLens, 1u, &kEd) == false);
+#endif
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, edChain, edLens, 1u, &kEd));
     SSF_ASSERT(SSFPKeyDecodeDER(_utClientRSA2048Key, sizeof(_utClientRSA2048Key), &kRsa));
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, rsaChain, rsaLens, 1u, &kRsa) ==
                ((SSF_RSA_CONFIG_ENABLE_PSS == 1) ? true : false));
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, NULL, NULL, 0, NULL));
     SSF_ASSERT(_utLs.listener.listen(&_utLs.listener, &local, 0) == false);
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainP256, _utChainP256Lens, 1u, &_utKeyP256));
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, _utChainSrvLens, 1u, &_utKeySrv));
     SSF_ASSERT(_utLs.listener.listen(&_utLs.listener, &local, 0));
 
     /* ALPN: one or more names of 1..255 bytes */
@@ -1058,7 +1093,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
     _UTChDefault(&ch, 0);
     SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].rec.cipherSuite == SSF_TLS_CS_CHACHA20_POLY1305_SHA256);
-    SSF_ASSERT(_utConn[0].scheme == SSF_TLS_SIG_ECDSA_SECP256R1_SHA256);
+    SSF_ASSERT(_utConn[0].scheme == UT_SRV_SCHEME);
     _UTChDone();
     _UTChStart(&ch, 0, suitesAes256Chacha, sizeof(suitesAes256Chacha), _utComp, sizeof(_utComp));
     {
@@ -1215,7 +1250,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
     (void)sigsPss384;
     (void)sigsEd;
 #endif
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainP256, _utChainP256Lens, 1u, &_utKeyP256));
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, _utChainSrvLens, 1u, &_utKeySrv));
     _UTTeardown();
 }
 
@@ -1327,6 +1362,8 @@ static void _SSFTLSDUnitTestCHNameAlpn(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Server flight helpers: records the child sent, and the RFC 8448 client side                   */
 /* --------------------------------------------------------------------------------------------- */
+/* The RFC 8448 server key is RSA, signing RSA-PSS */
+#define UT_R8_PSS ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1))
 static SSFPKey_t _utKeyR8;
 static const uint8_t *const _utChainR8[] = { _utR8sCert };
 static const uint32_t _utChainR8Lens[] = { sizeof(_utR8sCert) };
@@ -1471,6 +1508,7 @@ static void _UTR8ClientFinished(uint8_t finOut[4u + 32u])
     memcpy(finOut, pt, n);
 }
 
+#if UT_R8_PSS
 /* --------------------------------------------------------------------------------------------- */
 /* RFC 8448 3 server side, byte for byte (D11 layer 1, D11a), and the client Finished checks.    */
 /* --------------------------------------------------------------------------------------------- */
@@ -1581,7 +1619,9 @@ static void _SSFTLSDUnitTestRfc8448(void)
     memset(&_ssftlsdUTInject, 0, sizeof(_ssftlsdUTInject));
     _UTTeardown();
 }
+#endif /* UT_R8_PSS */
 
+#if UT_SRV_P256
 /* --------------------------------------------------------------------------------------------- */
 /* The server's own EE, Certificate, signature, Finished, opened with RFC 8448's keys.           */
 /* --------------------------------------------------------------------------------------------- */
@@ -1607,9 +1647,11 @@ static void _SSFTLSDUnitTestFlight(void)
     size_t sigLen;
 
     _UTSetup(UT_TLSD_LONG);
-    _UTR8Inject(false);
-    /* The P-256 certificate signs: the trace's ClientHello lists ecdsa_secp256r1_sha256 */
-    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainP256, _utChainP256Lens, 1u, &_utKeyP256));
+    /* The trace's random, X25519 key and suite; the setup's P-256 certificate signs */
+    memset(&_ssftlsdUTInject, 0, sizeof(_ssftlsdUTInject));
+    _ssftlsdUTInject.random = &_utR8ShRecord[11];
+    _ssftlsdUTInject.x25519Priv = _utR8sX25519Priv;
+    _ssftlsdUTInject.suite = SSF_TLS_CS_AES_128_GCM_SHA256;
     _UTR8Hello();
     SSF_ASSERT(_UTPump(0, NULL) == SSF_NET_IO_WANT_READ);
     SSF_ASSERT(memcmp(_utSock[0].tx, _utR8ShRecord, sizeof(_utR8ShRecord)) == 0);
@@ -1639,7 +1681,7 @@ static void _SSFTLSDUnitTestFlight(void)
     memcpy(&content[64], ctxStr, sizeof(ctxStr));
     memcpy(&content[64u + sizeof(ctxStr)], th, sizeof(th));
     SSFSHA256(content, sizeof(content), h, sizeof(h));
-    SSF_ASSERT(SSFECDSAVerify(SSF_EC_CURVE_P256, _utKeyP256.pub, _utKeyP256.pubLen, h, sizeof(h),
+    SSF_ASSERT(SSFECDSAVerify(SSF_EC_CURVE_P256, _utKeySrv.pub, _utKeySrv.pubLen, h, sizeof(h),
                               &pt[off + 8u], sigLen));
     SSFTLSTranscriptUpdate(&t, &pt[off], 8u + sigLen);
     off += (8u + sigLen);
@@ -1663,6 +1705,7 @@ static void _SSFTLSDUnitTestFlight(void)
     memset(&_ssftlsdUTInject, 0, sizeof(_ssftlsdUTInject));
     _UTTeardown();
 }
+#endif /* UT_SRV_P256 */
 
 /* Appends a key_share holding one share of the given bytes */
 static void _UTChShareBytes(UTCH_t *ch, uint16_t group, const uint8_t *kx, size_t kxLen)
@@ -1855,7 +1898,7 @@ static void _SSFTLSDUnitTestKeyExchange(void)
     _UTTeardown();
 }
 
-#if SSF_EC_CONFIG_ENABLE_P256 == 1
+#if (SSF_EC_CONFIG_ENABLE_P256 == 1) && UT_R8_PSS
 /* --------------------------------------------------------------------------------------------- */
 /* RFC 8448 5 server side, with its HelloRetryRequest, byte for byte (D11b).                     */
 /* --------------------------------------------------------------------------------------------- */
@@ -1921,7 +1964,7 @@ static void _SSFTLSDUnitTestRfc8448Hrr(void)
     memset(&_ssftlsdUTInject, 0, sizeof(_ssftlsdUTInject));
     _UTTeardown();
 }
-#endif /* SSF_EC_CONFIG_ENABLE_P256 */
+#endif /* SSF_EC_CONFIG_ENABLE_P256 && UT_R8_PSS */
 
 /* ClientHello2 variants: what each changes from a conforming one */
 #define UT_CH2_OK (0u)
@@ -2106,6 +2149,375 @@ static void _SSFTLSDUnitTestHrr(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Loopback: ssftlsc against ssftlsd over a pair of fake sockets (D11 layer 2)                   */
+/* --------------------------------------------------------------------------------------------- */
+/* The key types the server signs with, as its build and the client's can */
+#if !defined(SSF_ECDSA_CONFIG_ENABLE_SIGN) || !defined(SSF_RSA_ANY_ENABLED) || \
+    !defined(SSF_RSA_CONFIG_ENABLE_PSS) || !defined(SSF_MLDSA_CONFIG_ENABLE_SIGN) || \
+    !defined(SSF_TLSC_CONFIG_MLDSA)
+#error The loopback key gates need their options defined (a missing include drops a key type).
+#endif
+#define UT_LOOP_ECDSA (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1)
+#define UT_LOOP_PSS ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1) && \
+                     (SSF_RSA_CONFIG_ENABLE_2048 == 1))
+#define UT_LOOP_MLDSA(n) ((SSF_MLDSA_CONFIG_ENABLE_##n == 1) && \
+                          (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1) && (SSF_TLSC_CONFIG_MLDSA != 0u))
+
+/* A server certificate under test */
+typedef struct
+{
+    const uint8_t *cert;
+    uint32_t certLen;
+    const uint8_t *key;
+    size_t keyLen;
+    uint16_t sigMax;                 /* The longest signature of its scheme */
+} UTLoopKey_t;
+
+/* Whether hsBuf holds the largest EncryptedExtensions (server_name, a 255-byte ALPN name,  */
+/* record_size_limit), a CertificateVerify of sigMax and a SHA-384 Finished, as SetCert asks */
+#define UT_LOOP_FITS(sigMax) \
+    (((6u + 4u + (7u + 255u) + 6u) + 8u + (sigMax) + (4u + 48u)) <= SSF_TLSD_HSBUF_SIZE)
+
+static const UTLoopKey_t _utLoopKeys[] = {
+#if UT_LOOP_ECDSA && (SSF_EC_CONFIG_ENABLE_P256 == 1)
+    { _utLoopP256Cert, sizeof(_utLoopP256Cert), _utLoopP256Key, sizeof(_utLoopP256Key), 72u },
+#endif
+#if UT_LOOP_ECDSA && (SSF_EC_CONFIG_ENABLE_P384 == 1)
+    { _utLoopP384Cert, sizeof(_utLoopP384Cert), _utLoopP384Key, sizeof(_utLoopP384Key), 104u },
+#endif
+    { _utLoopEd25519Cert, sizeof(_utLoopEd25519Cert), _utLoopEd25519Key,
+      sizeof(_utLoopEd25519Key), 64u },
+#if UT_LOOP_PSS
+    { _utLoopRsa2048Cert, sizeof(_utLoopRsa2048Cert), _utLoopRsa2048Key,
+      sizeof(_utLoopRsa2048Key), 256u },
+#endif
+#if UT_LOOP_MLDSA(44)
+    { _utLoopMldsa44Cert, sizeof(_utLoopMldsa44Cert), _utLoopMldsa44Key,
+      sizeof(_utLoopMldsa44Key), 2420u },
+#endif
+#if UT_LOOP_MLDSA(65)
+    { _utLoopMldsa65Cert, sizeof(_utLoopMldsa65Cert), _utLoopMldsa65Key,
+      sizeof(_utLoopMldsa65Key), 3309u },
+#endif
+#if UT_LOOP_MLDSA(87)
+    { _utLoopMldsa87Cert, sizeof(_utLoopMldsa87Cert), _utLoopMldsa87Key,
+      sizeof(_utLoopMldsa87Key), 4627u },
+#endif
+};
+
+/* The groups both sides build (the client lists every one it builds) */
+static const uint16_t _utLoopGroups[] = {
+    SSF_TLS_GROUP_X25519,
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+    SSF_TLS_GROUP_SECP256R1,
+#endif
+#if SSF_EC_CONFIG_ENABLE_P384 == 1
+    SSF_TLS_GROUP_SECP384R1,
+#endif
+#if SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 != 0u
+    SSF_TLS_GROUP_X25519MLKEM768,
+#endif
+#if SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 != 0u
+    SSF_TLS_GROUP_SECP256R1MLKEM768,
+#endif
+#if SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 != 0u
+    SSF_TLS_GROUP_SECP384R1MLKEM1024,
+#endif
+};
+
+static const uint16_t _utLoopSuites[] = {
+    SSF_TLS_CS_CHACHA20_POLY1305_SHA256, SSF_TLS_CS_AES_128_GCM_SHA256,
+    SSF_TLS_CS_AES_256_GCM_SHA384, SSF_TLS_CS_AES_128_CCM_SHA256
+};
+
+static const char _utLoopHost[] = "loop.example";
+#define UT_LOOP_NOW (1798761600ull)  /* 2027-01-01: the client checks validity against it */
+static const uint8_t *_utLoopCa[1] = { _utLoopCaCert };
+static const uint32_t _utLoopCaLens[1] = { sizeof(_utLoopCaCert) };
+static const SSFTLSCTrustStore_t _utLoopTrust = { _utLoopCa, _utLoopCaLens, 1u };
+static SSFTLSCSession_t _utCli;
+static SSFPKey_t _utLoopKey;
+static int16_t _utLoopAlertCli;      /* The alert the client last received, -1 for none */
+static int16_t _utLoopAlertSrv;      /* The alert the server last received, -1 for none */
+
+/* The client's inner open() succeeds at once */
+static bool _UTCliOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostSize, uint16_t port)
+{
+    UTFakeSock_t *s = _UTSockOf(t);
+
+    SSF_UNUSED_PTR(hostStr);
+    SSF_UNUSED_INT(hostSize);
+    SSF_UNUSED_INT(port);
+    s->isOpen = true;
+    s->isPeerClosed = false;
+    return true;
+}
+
+static SSFNetIOResult_t _UTCliPollOpen(SSFNetTransport_t *t)
+{
+    SSF_UNUSED_PTR(t);
+    return SSF_NET_IO_SUCCESS;
+}
+
+/* Records the description of a received alert from its trace line */
+static void _UTLoopTrace(SSFTLSTraceLevel_t level, SSFTLSTraceCategory_t category,
+                         const char *msg, void *userCtx)
+{
+    const char *d = strstr(msg, "ALERT level=");
+
+    SSF_UNUSED_INT(level);
+    SSF_UNUSED_INT(category);
+    if (d == NULL) return;
+    d = strstr(d, "desc=");
+    SSF_ASSERT(d != NULL);
+    *(int16_t *)userCtx = (int16_t)strtoul(&d[5], NULL, 10);
+}
+
+/* Moves what from sent into to's receive queue, as much as fits; true if any moved */
+static bool _UTLoopMove(UTFakeSock_t *from, UTFakeSock_t *to)
+{
+    size_t n;
+
+    /* A closed sender is seen as closed once its bytes are delivered */
+    if ((from->isOpen == false) && (from->txLen == 0u)) to->isPeerClosed = true;
+    memmove(to->rx, &to->rx[to->rxPos], to->rxLen - to->rxPos);
+    to->rxLen -= to->rxPos;
+    to->rxPos = 0;
+    n = SSF_MIN(from->txLen, sizeof(to->rx) - to->rxLen);
+    if (n == 0u) return false;
+    memcpy(&to->rx[to->rxLen], from->tx, n);
+    to->rxLen += n;
+    memmove(from->tx, &from->tx[n], from->txLen - n);
+    from->txLen -= n;
+    return true;
+}
+
+/* Starts a client toward loop.example (ALPN alpnOpt) and accepts child 0 for it */
+static void _UTLoopStart(const SSFTLSCTrustStore_t *trustOpt, const char *const *alpnOpt,
+                         uint8_t alpnCount)
+{
+    _UTSockInit(&_utCliSock);
+    _utCliSock.transport.open = _UTCliOpen;
+    _utCliSock.transport.pollOpen = _UTCliPollOpen;
+    SSFTLSCInit(&_utCli, &_utCliSock.transport, trustOpt);
+    if (alpnOpt != NULL) SSF_ASSERT(SSFTLSCSetALPN(&_utCli, alpnOpt, alpnCount));
+    _utLoopAlertCli = -1;
+    _utLoopAlertSrv = -1;
+    SSFTLSCSetTrace(&_utCli, _UTLoopTrace, &_utLoopAlertCli);
+    SSF_ASSERT(_utCli.transport.open(&_utCli.transport, _utLoopHost, sizeof(_utLoopHost),
+                                     443u));
+    _UTAccept(0);
+}
+
+/* Runs the client's pollOpen() and child 0's recv() until neither moves; the client's result */
+static SSFNetIOResult_t _UTLoopRun(void)
+{
+    SSFNetIOResult_t rc = SSF_NET_IO_WANT_READ;
+    SSFNetIOResult_t rs;
+    uint32_t idle = 0;
+    uint32_t k;
+
+    for (k = 0; (k < 100000u) && (idle < 3u); k++)
+    {
+        bool isBusy;
+
+        rc = _utCli.transport.pollOpen(&_utCli.transport);
+        rs = _UTRecv(&_utConn[0]);
+        isBusy = _UTLoopMove(&_utCliSock, &_utSock[0]);
+        isBusy = _UTLoopMove(&_utSock[0], &_utCliSock) || isBusy;
+        isBusy = isBusy || (rc == SSF_NET_IO_WANT_WRITE) || (rs == SSF_NET_IO_WANT_WRITE);
+        idle = isBusy ? 0u : (idle + 1u);
+    }
+    SSF_ASSERT(idle == 3u);
+    return rc;
+}
+
+/* Sends bufLen bytes one way over the connection and checks they arrive whole */
+static void _UTLoopData(bool isFromClient, const uint8_t *buf, size_t bufLen)
+{
+    SSFNetTransport_t *tx = isFromClient ? &_utCli.transport : &_utConn[0].transport;
+    SSFNetTransport_t *rx = isFromClient ? &_utConn[0].transport : &_utCli.transport;
+    uint8_t got[64];
+    size_t sent = 0;
+    size_t n = 0;
+    size_t total = 0;
+    uint32_t k;
+
+    SSF_ASSERT(bufLen <= sizeof(got));
+    SSF_ASSERT(tx->send(tx, buf, bufLen, &sent) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(sent == bufLen);
+    for (k = 0; (k < 100u) && (total < bufLen); k++)
+    {
+        (void)_UTLoopMove(&_utCliSock, &_utSock[0]);
+        (void)_UTLoopMove(&_utSock[0], &_utCliSock);
+        if (rx->recv(rx, &got[total], sizeof(got) - total, &n) == SSF_NET_IO_SUCCESS)
+        {
+            total += n;
+        }
+    }
+    SSF_ASSERT((total == bufLen) && (memcmp(got, buf, bufLen) == 0));
+}
+
+/* Closes both ends */
+static void _UTLoopEnd(void)
+{
+    _utCli.transport.close(&_utCli.transport);
+    SSFTLSCDeInit(&_utCli);
+    _utConn[0].transport.close(&_utConn[0].transport);
+}
+
+/* Sets the listener's certificate to key type k; false if its signature does not fit */
+static bool _UTLoopSetCert(const UTLoopKey_t *k)
+{
+    bool isSet;
+
+    SSF_ASSERT(SSFPKeyDecodeDER(k->key, k->keyLen, &_utLoopKey));
+    isSet = SSFTLSDListenerSetCert(&_utLs, &k->cert, &k->certLen, 1u, &_utLoopKey);
+    SSF_ASSERT(isSet == UT_LOOP_FITS(k->sigMax));
+    return isSet;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Loopback: every key type with every group, suites in turn; ALPN; app data both ways.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestLoopback(void)
+{
+    static const char *const cliAlpn[] = { "h2", "http/1.1" };
+    static const char *const srvAlpn[] = { "http/1.1" };
+    static const uint8_t ping[] = "ping from the client";
+    static const uint8_t pong[] = "pong from the server";
+    size_t nKeys = sizeof(_utLoopKeys) / sizeof(_utLoopKeys[0]);
+    size_t nGroups = sizeof(_utLoopGroups) / sizeof(_utLoopGroups[0]);
+    size_t nSuites = sizeof(_utLoopSuites) / sizeof(_utLoopSuites[0]);
+    uint32_t hrrCount = 0;
+    size_t k;
+    size_t g;
+
+    SSF_ASSERT(SSFRTCInit());
+    SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));
+    _UTSetup(UT_TLSD_LONG);
+    SSFTLSDListenerSetTrace(&_utLs, _UTLoopTrace, &_utLoopAlertSrv);
+    SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, srvAlpn, 1u));
+    /* Each suite meets each key type and each group: suite (k + g) mod 4 */
+    for (k = 0; k < nKeys; k++)
+    {
+        /* Is its signature too long for this build's records (SetCert refuses it)? */
+        if (!_UTLoopSetCert(&_utLoopKeys[k])) continue;
+        for (g = 0; g < nGroups; g++)
+        {
+            memset(&_ssftlsdUTInject, 0, sizeof(_ssftlsdUTInject));
+            _ssftlsdUTInject.group = _utLoopGroups[g];
+            _ssftlsdUTInject.suite = _utLoopSuites[(k + g) % nSuites];
+            _UTLoopStart(&_utLoopTrust, cliAlpn, 2u);
+            SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+            SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+            SSF_ASSERT(_utCli.rec.cipherSuite == _ssftlsdUTInject.suite);
+            SSF_ASSERT(_utConn[0].rec.cipherSuite == _ssftlsdUTInject.suite);
+            SSF_ASSERT(_utConn[0].group == _utLoopGroups[g]);
+            SSF_ASSERT((SSFTLSCGetALPN(&_utCli) != NULL) &&
+                       (strcmp(SSFTLSCGetALPN(&_utCli), "http/1.1") == 0));
+            SSF_ASSERT(_utConn[0].alpnIndex == 0u);
+            SSF_ASSERT((_utLoopAlertCli == -1) && (_utLoopAlertSrv == -1));
+            if (_utConn[0].isHrr) hrrCount++;
+            _UTLoopData(true, ping, sizeof(ping));
+            _UTLoopData(false, pong, sizeof(pong));
+            _UTLoopEnd();
+        }
+    }
+    memset(&_ssftlsdUTInject, 0, sizeof(_ssftlsdUTInject));
+#if SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 == 1u
+    /* A group the client lists without a share was reached by a HelloRetryRequest */
+    SSF_ASSERT(hrrCount != 0u);
+#endif
+    SSF_UNUSED_INT(hrrCount);
+
+    /* Nothing injected: the server's own choices, the client's hybrid share used */
+    SSF_ASSERT(_UTLoopSetCert(&_utLoopKeys[0]));
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(_utConn[0].rec.cipherSuite == _utLoopSuites[0]);
+#if SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 2u
+    /* The client's hybrid share is used at once */
+    SSF_ASSERT(_utConn[0].group == SSF_TLS_GROUP_X25519MLKEM768);
+    SSF_ASSERT(_utConn[0].isHrr == false);
+#elif (SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 1u) && (SSF_TLSC_CONFIG_PQ_ONLY == 0u)
+    /* Listed without a share: HRR_FOR_PQ 1 retries for it (D05a), 0 takes X25519's share */
+    SSF_ASSERT(_utConn[0].group == ((SSF_TLSD_CONFIG_HRR_FOR_PQ == 1u) ?
+                                    SSF_TLS_GROUP_X25519MLKEM768 : SSF_TLS_GROUP_X25519));
+    SSF_ASSERT(_utConn[0].isHrr == (SSF_TLSD_CONFIG_HRR_FOR_PQ == 1u));
+#endif
+    SSF_ASSERT(_utConn[0].alpnIndex == SSF_TLSD_ALPN_NONE);
+    _UTLoopData(true, ping, sizeof(ping));
+    _UTLoopEnd();
+    _UTTeardown();
+    SSFRTCDeInit();
+}
+
+/* The server_name check that serves no name */
+static bool _UTLoopSniRefuse(const char *nameStr, void *ctxOpt)
+{
+    SSF_UNUSED_PTR(nameStr);
+    SSF_UNUSED_PTR(ctxOpt);
+    return false;
+}
+
+/* Runs a handshake that must fail; checks each side's alert reached the other */
+static void _UTLoopFail(const SSFTLSCTrustStore_t *trustOpt, const char *const *alpnOpt,
+                        uint8_t alpnCount, bool isServerAlert, uint8_t desc)
+{
+    _UTLoopStart(trustOpt, alpnOpt, alpnCount);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_ERROR);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+    SSF_ASSERT(_utLs.holder[0] == NULL);
+#if SSF_TLS_CONFIG_ENABLE_TRACE == 1
+    /* Did the server raise it? The client saw it, else the server saw the client's */
+    if (isServerAlert)
+    {
+        SSF_ASSERT(_utConn[0].rec.pendingAlert == desc);
+        SSF_ASSERT(_utLoopAlertCli == (int16_t)desc);
+    }
+    else
+    {
+        SSF_ASSERT(_utCli.rec.pendingAlert == desc);
+        SSF_ASSERT(_utLoopAlertSrv == (int16_t)desc);
+    }
+#else
+    SSF_UNUSED_INT(isServerAlert);
+    SSF_UNUSED_INT(desc);
+#endif
+    _UTLoopEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Loopback failures: each side's fatal alert reaches the other.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestLoopFail(void)
+{
+    static const char *const cliAlpn[] = { "h2" };
+    static const char *const srvAlpn[] = { "http/1.1" };
+    static const uint8_t *otherCa[1] = { _utClientP256Cert };
+    static const uint32_t otherCaLens[1] = { sizeof(_utClientP256Cert) };
+    static const SSFTLSCTrustStore_t otherTrust = { otherCa, otherCaLens, 1u };
+
+    SSF_ASSERT(SSFRTCInit());
+    SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));
+    _UTSetup(UT_TLSD_LONG);
+    SSFTLSDListenerSetTrace(&_utLs, _UTLoopTrace, &_utLoopAlertSrv);
+    SSF_ASSERT(_UTLoopSetCert(&_utLoopKeys[0]));
+    /* The server's: no ALPN protocol in common, a server_name it does not serve */
+    SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, srvAlpn, 1u));
+    _UTLoopFail(&_utLoopTrust, cliAlpn, 1u, true, SSF_TLS_ALERT_NO_APPLICATION_PROTOCOL);
+    SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, NULL, 0));
+    SSFTLSDListenerSetSNICheck(&_utLs, _UTLoopSniRefuse, NULL);
+    _UTLoopFail(&_utLoopTrust, NULL, 0, true, SSF_TLSD_UT_ALERT_UNRECOGNIZED_NAME);
+    SSFTLSDListenerSetSNICheck(&_utLs, NULL, NULL);
+    /* The client's: a certificate from a CA it does not trust */
+    _UTLoopFail(&otherTrust, NULL, 0, false, SSF_TLS_ALERT_UNKNOWN_CA);
+    _UTTeardown();
+    SSFRTCDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs the ssftlsd unit tests.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSDUnitTest(void)
@@ -2118,12 +2530,18 @@ void SSFTLSDUnitTest(void)
     _SSFTLSDUnitTestCHStructure();
     _SSFTLSDUnitTestCHChoices();
     _SSFTLSDUnitTestCHNameAlpn();
+#if UT_R8_PSS
     _SSFTLSDUnitTestRfc8448();
+#endif
+#if UT_SRV_P256
     _SSFTLSDUnitTestFlight();
+#endif
     _SSFTLSDUnitTestKeyExchange();
-#if SSF_EC_CONFIG_ENABLE_P256 == 1
+#if (SSF_EC_CONFIG_ENABLE_P256 == 1) && UT_R8_PSS
     _SSFTLSDUnitTestRfc8448Hrr();
 #endif
     _SSFTLSDUnitTestHrr();
+    _SSFTLSDUnitTestLoopback();
+    _SSFTLSDUnitTestLoopFail();
 }
 #endif /* SSF_CONFIG_TLSD_UNIT_TEST */

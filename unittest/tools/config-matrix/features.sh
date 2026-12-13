@@ -29,7 +29,8 @@
 #   sha3fast     SSF_SHA3_CONFIG_FAST_PERMUTATION 1 (the fused-round Keccak-f[1600] under every
 #                SHA-3 user; also runs the ML-KEM, ML-DSA and SLH-DSA tests)
 #
-# ML-KEM parameter sets (ssfmlkem; default 768 and 1024); these rows run only the ML-KEM test:
+# ML-KEM parameter sets (ssfmlkem; default 768 and 1024); these rows run the ML-KEM and TLS
+# server tests:
 #
 #   mlkem512     SSF_MLKEM_CONFIG_ENABLE_512 1, 768 0, 1024 0
 #   mlkem768     SSF_MLKEM_CONFIG_ENABLE_768 1, 512 0, 1024 0
@@ -37,7 +38,7 @@
 #   mlkemall     all three sets
 #
 # ML-DSA parameter sets (ssfmldsa; default 65 and 87, signing built); these rows run the
-# ML-DSA, X.509, CMS, private key and TLS client tests (ML-DSA certificates, key files,
+# ML-DSA, X.509, CMS, private key, TLS client and server tests (ML-DSA certificates, key files,
 # signers and TLS authentication, wip/mldsa_plan.txt 13 to 15):
 #
 #   mldsa44      SSF_MLDSA_CONFIG_ENABLE_44 1, 65 0, 87 0
@@ -84,6 +85,14 @@
 #   tlscmldsa1   SSF_TLSC_CONFIG_MLDSA 1 (ML-DSA servers verified; no ML-DSA client key)
 #   tlschsmsg    SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG 24000 (an ML-DSA-87 chain of three
 #                certificates is received)
+#
+# The TLS server (ssftlsd; its tests, the ssftlsc loopback among them, also run in every row
+# above that runs the TLS client or ML-KEM tests, and in the one-option-off rows); these rows
+# run the TLS and TLS server tests:
+#
+#   tlsdhrr0     SSF_TLSD_CONFIG_HRR_FOR_PQ 0 (a classical share is used, no upgrade retry)
+#   tlsdsmall    SSF_TLSD_CONFIG_MAX_RECV_RECORD 2048, MAX_SEND_RECORD 768
+#   tlsdperm3    SSF_TLSD_CONFIG_MAX_HANDSHAKES 3
 #
 # JSON parser limits (ssfjson), changed from their defaults:
 #
@@ -230,7 +239,7 @@ set -u
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 R=$(cd -- "$script_dir/../../.." && pwd)
 V=$R/unittest/build-cov/variants
-TESTS="SSFRSAUnitTest SSFECUnitTest SSFECDSAUnitTest SSFX509UnitTest SSFCMSUnitTest SSFTLSUnitTest SSFPKeyUnitTest SSFTLSCUnitTest SSFJsonUnitTest SSFGObjUnitTest SSFAWSProvUnitTest"
+TESTS="SSFRSAUnitTest SSFECUnitTest SSFECDSAUnitTest SSFX509UnitTest SSFCMSUnitTest SSFTLSUnitTest SSFPKeyUnitTest SSFTLSCUnitTest SSFTLSDUnitTest SSFJsonUnitTest SSFGObjUnitTest SSFAWSProvUnitTest"
 MQTTC_TESTS="SSFMQTTPktUnitTest SSFMQTTCUnitTest"
 HTTP_TESTS="SSFHTTPHdrUnitTest SSFHTTPCUnitTest SSFHTTPDUnitTest"
 HTTPD_TESTS="SSFHTTPHdrUnitTest SSFHTTPDUnitTest"
@@ -299,6 +308,9 @@ tlscpqhrr|SSF_TLSC_CONFIG_GROUP_X25519MLKEM768=1
 tlscmldsa0|SSF_TLSC_CONFIG_MLDSA=0
 tlscmldsa1|SSF_TLSC_CONFIG_MLDSA=1
 tlschsmsg|SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG=24000
+tlsdhrr0|SSF_TLSD_CONFIG_HRR_FOR_PQ=0
+tlsdsmall|SSF_TLSD_CONFIG_MAX_RECV_RECORD=2048 SSF_TLSD_CONFIG_MAX_SEND_RECORD=768
+tlsdperm3|SSF_TLSD_CONFIG_MAX_HANDSHAKES=3
 json2k|SSF_JSON_CONFIG_MAX_IN_LEN=2047 SSF_AWSPROV_CONFIG_RX_SIZE=2048 SSF_AWSPROV_CONFIG_REG_REQ_SIZE=2048
 awsprovmin|SSF_AWSPROV_CONFIG_TOKEN_SIZE=2 SSF_AWSPROV_CONFIG_CERT_DER_SIZE=256
 jsonbig|SSF_JSON_CONFIG_MAX_IN_LEN=65534
@@ -410,6 +422,7 @@ _opt_header() {
         SSF_LMS_CONFIG_*) echo _opt/ssflms_opt.h ;;
         SSF_SLHDSA_CONFIG_*) echo _opt/ssfslhdsa_opt.h ;;
         SSF_TLSC_CONFIG_*)  echo _opt/ssftlsc_opt.h ;;
+        SSF_TLSD_CONFIG_*)  echo _opt/ssftlsd_opt.h ;;
         SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
         SSF_FS_*)           echo _opt/ssffs_opt.h ;;
         SSF_FSR_*)          echo _opt/ssffsr_opt.h ;;
@@ -505,16 +518,18 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFSLHDSAUnitTest SSFX509UnitTest"
                  vt="$vt SSFCMSUnitTest" ;;
         sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest SSFMLDSAUnitTest SSFSLHDSAUnitTest" ;;
-        mlkem*) vt="SSFMLKEMUnitTest" ;;
+        mlkem*) vt="SSFMLKEMUnitTest SSFTLSDUnitTest" ;;
         mldsa*) vt="SSFMLDSAUnitTest SSFX509UnitTest SSFCMSUnitTest SSFPKeyUnitTest"
-                vt="$vt SSFTLSCUnitTest" ;;
+                vt="$vt SSFTLSCUnitTest SSFTLSDUnitTest" ;;
         lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         slhdsa*) vt="SSFSLHDSAUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         p256off|rsamin1024) vt="$TESTS $HTTP_TESTS" ;;
         ctmul32) vt="SSFCryptUnitTest SSFBNUnitTest SSFRSAUnitTest SSFMLDSAUnitTest"
                  vt="$vt SSFPoly1305UnitTest SSFAESGCMUnitTest SSFFE25519UnitTest"
                  vt="$vt SSFX25519UnitTest SSFEd25519UnitTest" ;;
-        tlsc*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
+        tlsc*) vt="SSFTLSUnitTest SSFTLSCUnitTest SSFTLSDUnitTest $HTTP_TESTS $MQTTC_TESTS"
+               vt="$vt SSFAWSProvUnitTest" ;;
+        tlsd*) vt="SSFTLSUnitTest SSFTLSDUnitTest" ;;
         httpd*) vt="$HTTPD_TESTS" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
         chunkline1) vt="SSFHTTPHdrUnitTest SSFHTTPCUnitTest" ;;

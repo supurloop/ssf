@@ -455,6 +455,49 @@ Step 5  HelloRetryRequest (D05, D05a)
 Step 6  Loopback with ssftlsc (D11 layer 2)
         Fake paired transports; every enabled suite x group x server key type; config-matrix
         rows for the algorithm gates; failure alerts seen by the client.
+        RESULT 6 (2026-12-13):
+          No server change. ssftlsd_ut.c drives an ssftlsc session against child 0 over two
+            fake sockets, bytes moved between them until neither side moves.
+          Certificates: unittest/tools/gen_tlsd_loop.py (openssl as the oracle) writes
+            ssftlsd_ut_loop.h: an Ed25519 root (any build verifies it) and a loop.example leaf with its PKCS#8 key for
+            P-256, P-384, Ed25519, RSA-2048 and ML-DSA-44/65/87 (seed form). The client
+            checks the chain against the root with the RTC at 2027-01-01.
+          Matrix: every key type the build signs with against every group both build, the
+            suite forced in turn ((key + group) mod 4) so each suite meets each key type and
+            each group; the group forced through the UT hook, so groups the client lists
+            without a share go through a HelloRetryRequest (18 of 36 in the default build,
+            ML-DSA-44 being off there). Each: CONNECTED both sides, the suite, group and ALPN
+            (client h2, http/1.1; server http/1.1) agreed, data both ways. One run with
+            nothing forced: the server's first suite, X25519MLKEM768 from the client's share,
+            no retry.
+          Failures, each alert checked as the other side received it (traced): no ALPN in
+            common (no_application_protocol) and a refused server_name (unrecognized_name),
+            from the server; an untrusted root (unknown_ca), from the client.
+          Four mutations each fail the loopback: the X25519MLKEM768, SecP256r1MLKEM768 and
+            SecP384r1MLKEM1024 shared secrets in the wrong order, and ALPN left out of
+            EncryptedExtensions. The first three passed every earlier test: only a real
+            peer checks the hybrid secret.
+          A missing include once dropped RSA silently from the key list (SSF_RSA_ANY_ENABLED
+            undefined reads as 0): the gates now #error when an option they test is not
+            defined.
+          config-matrix (features.sh): SSFTLSDUnitTest joins the one-option-off rows (TESTS),
+            the ML-KEM, ML-DSA and TLS client rows; new rows tlsdhrr0, tlsdsmall, tlsdperm3.
+          The first matrix run failed five rows, four on tests from earlier steps that no row
+            had run: pssoff (the RFC 8448 replays need RSA-PSS: now gated), p256off and
+            signoff (the tests' server certificate was always P-256 ECDSA: now Ed25519 where
+            ECDSA cannot sign, the flight test gated), tlscpqhrr (the loopback assumed no
+            retry; with the hybrid listed but not shared, HRR_FOR_PQ 1 now must retry and 0
+            must take X25519), tlsdsmall (2 KB records: SetCert rightly refuses ML-DSA-65/87,
+            which the loopback now expects) plus gcc -O3 array-bounds warnings from the fake
+            socket's pointer cast (the socket is now looked up, not cast). The rerun found two
+            more: the flight test borrowed the replay's RSA certificate setup (now sets only
+            the trace's random, key and suite), and p256off cannot verify a P-256 root (the
+            loopback root is now Ed25519).
+          Matrix rows passing for ssftlsd: pssoff, p256off, p384off, signoff, mlkem512,
+            mlkem768, mldsa87only, mldsaverify, tlscpq0, tlscpqonly, tlscpqhrr, tlscmldsa0,
+            tlsdhrr0, tlsdsmall, tlsdperm3. Each row's only warnings are ssflms_ut.c's three
+            -Wclobbered, there before this step.
+          Deferred to Step 7 (D06): client authentication in the loopback.
 
 Step 7  Client authentication (D06)
         CertificateRequest, client Certificate and CertificateVerify, chain verification,

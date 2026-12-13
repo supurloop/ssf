@@ -1075,10 +1075,28 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
         memcpy(nameStr, name, nameLen);
         nameStr[nameLen] = '\0';
         SSF_TLS_TRACE_HS_INFO(&c->rec.trace, "server_name %.200s", nameStr);
-        if ((ls->sniFn != NULL) && (!ls->sniFn(nameStr, ls->sniCtx)))
+        /* Is it ClientHello2, whose name must be ClientHello1's (4.1.2, audit N2)? */
+        if (c->isHrr)
         {
-            return _SSFTLSDRefuse(c, "server_name not served", SSF_TLSD_ALERT_UNRECOGNIZED_NAME,
-                                  alertOut);
+            uint8_t h[sizeof(c->sniHash)];
+
+            /* Yes, the name was checked then: compared, not checked again */
+            SSFSHA256(name, (uint32_t)nameLen, h, sizeof(h));
+            if (memcmp(h, c->sniHash, sizeof(h)) != 0)
+            {
+                return _SSFTLSDRefuse(c, "server_name differs from ClientHello1",
+                                      SSF_TLS_ALERT_ILLEGAL_PARAMETER, alertOut);
+            }
+        }
+        else
+        {
+            /* No, the app's check, then the name is kept for ClientHello2 */
+            if ((ls->sniFn != NULL) && (!ls->sniFn(nameStr, ls->sniCtx)))
+            {
+                return _SSFTLSDRefuse(c, "server_name not served",
+                                      SSF_TLSD_ALERT_UNRECOGNIZED_NAME, alertOut);
+            }
+            SSFSHA256(name, (uint32_t)nameLen, c->sniHash, sizeof(c->sniHash));
         }
         c->isSniAck = true;
     }

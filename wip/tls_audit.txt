@@ -319,6 +319,12 @@ N1  _SSFTLSDSharesListed is quadratic in the key_share and supported_groups leng
     caught). Interop 43/43; rows tlsdsmall, tlsdhrr0, tlsdperm3 pass.
 N2  ClientHello2 may carry a different server_name; both reach sniFn. No server MUST; matters
     only if an app ties state to the first name.
+    DONE (decision: 32-byte hash). The child keeps SHA-256 of ClientHello1's accepted name
+    (sniHash, +32 B: 27,472 -> 27,504 at the defaults); ClientHello2's name must hash the same,
+    else illegal_parameter, and sniFn is not called again, so it runs once per connection. A
+    name added or dropped in ClientHello2 is refused too. Tests (Hrr): same name (one call),
+    changed, case-changed, added, dropped. Mutants: no compare, sniFn called again, hash not
+    kept (all caught). ssftlsd.md SetSNICheck updated.
 N3  The server's host-name check accepts empty labels, labels over 63, edge hyphens; the names
     reach sniFn only. No server MUST.
 N4  Duplicate cookie, padding or unknown extensions are not detected (only the 11 tracked

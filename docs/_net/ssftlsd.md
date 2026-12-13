@@ -411,7 +411,9 @@ void SSFTLSDListenerSetSNICheck(SSFTLSDListener_t *ls, SSFTLSDSNIFn_t fnOpt, voi
 ```
 
 Sets the check of each client's server_name; `fnOpt` returning `false` fails the handshake with
-unrecognized_name. Called only for a well-formed name, during the handshake.
+unrecognized_name. Called only for a well-formed name, during the handshake, and at most once per
+connection: after a HelloRetryRequest, ClientHello2 must repeat ClientHello1's name exactly (else
+illegal_parameter, RFC 8446 4.1.2), and it is not checked again.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

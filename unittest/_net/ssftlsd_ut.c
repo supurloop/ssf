@@ -2388,6 +2388,52 @@ static void _SSFTLSDUnitTestHrr(void)
     }
     _utChSidLen = 32u;
 
+    /* server_name across a retry: ClientHello2 must repeat ClientHello1's, which alone is */
+    /* given to the check; added, changed or dropped is illegal_parameter (4.1.2, N2)      */
+    {
+        static const struct { const char *name1; const char *name2; uint32_t calls; } sni[] = {
+            { "a.example", "a.example", 1u }, { "a.example", "b.example", 1u },
+            { "a.example", "A.example", 1u }, { NULL, "a.example", 0u },
+            { "a.example", NULL, 1u } };
+
+        SSFTLSDListenerSetSNICheck(&_utLs, _UTSniCheck, &_utSniCalls);
+        for (s = 0; s < (sizeof(sni) / sizeof(sni[0])); s++)
+        {
+            _utSniCalls = 0;
+            _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
+            _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, &groupX25519, 1u);
+            _UTChShares(&ch, 0, 0, 0, 0);
+            if (sni[s].name1 != NULL) _UTChSni(&ch, sni[s].name1, false);
+            _UTChEnd(&ch);
+            SSF_ASSERT(_UTChFlight(&ch) == SSF_NET_IO_WANT_READ);
+            SSF_ASSERT(_utConn[0].isHrr);
+            _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
+            _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, &groupX25519, 1u);
+            _UTChShareBytes(&ch, SSF_TLS_GROUP_X25519, kx, 32u);
+            if (sni[s].name2 != NULL) _UTChSni(&ch, sni[s].name2, false);
+            _UTChEnd(&ch);
+            _UTQueueCh(&ch);
+            /* Is it the same name? */
+            if (s == 0u)
+            {
+                /* Yes, the handshake goes on, the name checked once */
+                SSF_ASSERT(_UTPump(0, NULL) == SSF_NET_IO_WANT_READ);
+                SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+            }
+            else
+            {
+                /* No, a plaintext illegal_parameter */
+                SSF_ASSERT(_UTPump(0, NULL) == SSF_NET_IO_ERROR);
+                SSF_ASSERT((_utSock[0].tx[_utSock[0].txLen - 7u] == SSF_TLS_CT_ALERT) &&
+                           (_utSock[0].tx[_utSock[0].txLen - 1u] ==
+                            SSF_TLS_ALERT_ILLEGAL_PARAMETER));
+            }
+            SSF_ASSERT(_utSniCalls == sni[s].calls);
+            _UTChDone();
+        }
+        SSFTLSDListenerSetSNICheck(&_utLs, NULL, NULL);
+    }
+
 #if (SSF_TLSD_CONFIG_HRR_FOR_PQ == 1) && (SSF_MLKEM_CONFIG_ENABLE_768 == 1)
     /* An X25519 share with X25519MLKEM768 listed: a retry upgrades to the hybrid (D05a) */
     {

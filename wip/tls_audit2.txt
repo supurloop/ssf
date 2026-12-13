@@ -348,12 +348,15 @@ U19 DONE  Client's compatibility change_cipher_spec follows ClientHello1 even wi
     is a slight traffic fingerprint. Moving it right before Finished would need the Finished
     build reworked (a stack buffer lost if the CCS write stalls).
 
-U20 OPEN  Client's plaintext alert after ServerHello is called unexpected_message by the server
+U20 DONE  Client's plaintext alert after ServerHello is called unexpected_message by the server
           [C3]
     ssftlsrec.c:407-417: once recvEncrypted is set only application_data and CCS are taken. A
     client rejecting the ServerHello has no handshake keys and alerts in plaintext; the server
     traces "record type 21 unexpected" and sends an encrypted alert back. Diagnosis only.
     Fix: before client Finished, accept a 2-byte plaintext alert as a received alert.
+    DONE (decision: keep; no code change). The record layer stays strict: once it expects
+    encrypted records it takes no plaintext alert. The client's own trace names its reason;
+    the server's says "record type 21 unexpected here" and sends unexpected_message.
 
 U21 OPEN  Client refuses a ServerHello legacy_version other than 0x0303 even with
           supported_versions  [B]

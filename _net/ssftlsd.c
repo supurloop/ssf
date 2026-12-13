@@ -2833,6 +2833,7 @@ static SSFNetIOResult_t _SSFTLSDShutdown(SSFNetTransport_t *t)
     SSFTLSIOResult_t r;
 
     c = _SSFTLSDSelfIdle(t);
+    if (c->state == SSF_TLSD_CONN_CLOSED) return SSF_NET_IO_CLOSED;
     if (c->state != SSF_TLSD_CONN_CONNECTED) return SSF_NET_IO_ERROR;
     if (c->rec.peerCloseNotify) return _SSFTLSDCloseAnswer(c);
 

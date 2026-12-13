@@ -3418,7 +3418,10 @@ static void _SSFTLSDUnitTestAfterHandshake(void)
 
     /* The server's close_notify: the client sees the end; the server sends no more (6.1) */
     SSF_ASSERT(srv->shutdown(srv) == SSF_NET_IO_SUCCESS);
+    /* send() after shutdown() is a caller error: ERROR, the child still reads (audit U09) */
     SSF_ASSERT(srv->send(srv, ping, sizeof(ping), &n) == SSF_NET_IO_ERROR);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+    SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_WANT_READ);
     SSF_ASSERT(_UTLoopRecvAll(cli, got, sizeof(got), &last) == 0u);
     SSF_ASSERT(last == SSF_NET_IO_CLOSED);
     /* ssftlsc answers with its own close_notify, which the server sees as the end */
@@ -3428,6 +3431,7 @@ static void _SSFTLSDUnitTestAfterHandshake(void)
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CLOSED);
     SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_CLOSED);
     SSF_ASSERT(srv->send(srv, ping, sizeof(ping), &n) == SSF_NET_IO_CLOSED);
+    SSF_ASSERT(srv->shutdown(srv) == SSF_NET_IO_CLOSED);
     _UTLoopEnd();
 
     /* The client closing first: the server answers with its own and ends, keys wiped */

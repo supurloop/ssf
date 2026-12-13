@@ -203,12 +203,18 @@ U08 DONE  0-RTT discard (T04) also swallows the client's own oversized protected
     4.2.10 requires the server to skip (T04). Such a client fails either way; it now fails after
     the 64 KB skip bound or hsTimeout, with bad_record_mac. Failing fast would undo part of T04.
 
-U09 OPEN  Server send() after shutdown() returns ERROR but leaves the child CONNECTED  [D2]
+U09 DONE  Server send() after shutdown() returns ERROR but leaves the child CONNECTED  [D2]
     ssftlsd.c:2774 if (c->rec.closeNotifySent) return SSF_NET_IO_ERROR; ssftlsd.md:163-164 says
     any failure after the server's close_notify moves the child to ERROR. Also shutdown() in
     CLOSED returns ERROR (:2816) where the docs give CLOSED for recv()/send().
     Fix: pick one contract (caller error, state unchanged; or move to ERROR) and document it;
     return CLOSED from shutdown() in CLOSED.
+    DONE (decision: caller error, state kept). send() after shutdown() stays ERROR with the child
+    CONNECTED and still reading (moving to ERROR would drop the client's unread data and its
+    close_notify); shutdown() on a CLOSED child now returns CLOSED. Docs: ssftlsd.md Closing
+    and the CLOSED state row. Tests (AfterHandshake): after shutdown(), send() is ERROR, the
+    state stays CONNECTED and recv() still works; shutdown() on CLOSED returns CLOSED (red:
+    ERROR). Mutant: the CLOSED line removed (caught, the red case).
 
 -----------------------------------------------------------------------------------------------------
 NOTES

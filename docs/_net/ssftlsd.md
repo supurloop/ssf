@@ -118,7 +118,7 @@ record_overflow.
 | `SSF_TLSD_CONN_WAIT_PERMIT` | Accepted; reads and parses its ClientHello, then waits for a handshake permit |
 | `SSF_TLSD_CONN_HANDSHAKE` | Holds a permit; the handshake is running |
 | `SSF_TLSD_CONN_CONNECTED` | Application data flows |
-| `SSF_TLSD_CONN_CLOSED` | Ended in order: the client's close_notify, or the server's then the client's close; keys wiped; `recv()` and `send()` return `CLOSED` |
+| `SSF_TLSD_CONN_CLOSED` | Ended in order: the client's close_notify, or the server's then the client's close; keys wiped; `recv()`, `send()` and `shutdown()` return `CLOSED` |
 | `SSF_TLSD_CONN_ERROR` | Failed, or the TCP connection ended without close_notify (truncation); keys wiped; every call but `close()` returns `ERROR` |
 
 <a id="client-auth"></a>
@@ -169,7 +169,10 @@ whose key does not fit `SSF_TLSD_CONFIG_MAX_SEND_RECORD` is not offered to clien
   `WANT_WRITE` (retry when writable; `send()` takes no new bytes), then `CLOSED`, or `ERROR` if
   the record cannot be delivered.
   A TCP close without close_notify, or any failure after the server's close_notify, is not an
-  orderly end: the child moves to `ERROR` and the call returns `ERROR` (RFC 8446 6.1).
+  orderly end: the child moves to `ERROR` and the call returns `ERROR` (RFC 8446 6.1). `send()`
+  after `shutdown()` is a caller error, not a failure: it returns `ERROR` and the child stays
+  `CONNECTED`, still reading the client's data until its close_notify. `shutdown()` on a
+  `CLOSED` child returns `CLOSED`.
 
 <a id="example"></a>
 

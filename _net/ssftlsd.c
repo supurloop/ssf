@@ -2818,6 +2818,7 @@ static SSFNetIOResult_t _SSFTLSDRecv(SSFNetTransport_t *t, uint8_t *bufOut, size
 
     r = SSFTLSRecAppRecv(&c->rec, bufOut, bufSize, gotOut);
     if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
+    if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
     if (r == SSF_TLS_IO_SUCCESS) return SSF_NET_IO_SUCCESS;
     /* Did the client's close_notify end it, to be answered once our sent bytes are out? */
     if (c->rec.peerCloseNotify) return _SSFTLSDCloseAnswer(c);

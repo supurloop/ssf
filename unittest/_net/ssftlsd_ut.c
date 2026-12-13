@@ -3551,7 +3551,8 @@ static void _SSFTLSDUnitTestAfterHandshake(void)
         SSF_ASSERT(srv->shutdown(srv) ==
                    (((k & 2u) != 0u) ? SSF_NET_IO_SUCCESS : SSF_NET_IO_WANT_WRITE));
         if (isPart) _UTSockQueue(&_utSock[0], partHdr, sizeof(partHdr));
-        SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) == SSF_NET_IO_WANT_READ);
+        SSF_ASSERT(srv->recv(srv, got, sizeof(got), &n) ==
+                   (((k & 2u) != 0u) ? SSF_NET_IO_WANT_READ : SSF_NET_IO_WANT_WRITE));
         _utSock[0].isTxReset = true;
         SSF_ASSERT(srv->shutdown(srv) == (isPart ? SSF_NET_IO_ERROR : SSF_NET_IO_CLOSED));
         SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) ==
@@ -3638,6 +3639,47 @@ static void _SSFTLSDUnitTestAfterHandshake(void)
         SSF_ASSERT(memcmp(got, ping, sizeof(ping)) == 0);
         SSF_ASSERT(last == SSF_NET_IO_CLOSED);
         SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CLOSED);
+        _UTLoopEnd();
+    }
+
+    /* A reader with nothing to read while its own record is part-sent is told to wait for */
+    /* writability, not readability; once the tail is out, readability again (audit U17)   */
+    for (k = 0; k < 2u; k++)
+    {
+        SSFNetTransport_t *me;
+        SSFNetTransport_t *peer;
+        UTFakeSock_t *meSock;
+
+        _UTLoopStart(&_utLoopTrust, NULL, 0);
+        SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+        me = (k == 0u) ? srv : cli;
+        peer = (k == 0u) ? cli : srv;
+        meSock = (k == 0u) ? &_utSock[0] : &_utCliSock;
+        meSock->txCap = 7u;
+        SSF_ASSERT(me->send(me, ping, sizeof(ping), &n) == SSF_NET_IO_SUCCESS);
+        SSF_ASSERT(n == sizeof(ping));
+        SSF_ASSERT(me->recv(me, got, sizeof(got), &n) == SSF_NET_IO_WANT_WRITE);
+        SSF_ASSERT(n == 0u);
+        /* The same when every record one recv() reads is for the TLS layer only (KeyUpdates, */
+        /* one more than it reads)                                                             */
+        if (k == 0u)
+        {
+            for (i = 0; i < 5u; i++) _UTLoopCliKeyUpdate1();
+            (void)_UTLoopMove(&_utCliSock, &_utSock[0]);
+            SSF_ASSERT(me->recv(me, got, sizeof(got), &n) == SSF_NET_IO_WANT_WRITE);
+            SSF_ASSERT((n == 0u) && _utConn[0].rec.keyUpdateOwed);
+            SSF_ASSERT(_utSock[0].rxLen > _utSock[0].rxPos);         /* Not all read: capped */
+        }
+        for (i = 0; i < 20u; i++)
+        {
+            last = me->recv(me, got, sizeof(got), &n);
+            if (last != SSF_NET_IO_WANT_WRITE) break;
+        }
+        SSF_ASSERT(last == SSF_NET_IO_WANT_READ);
+        SSF_ASSERT(me->recv(me, got, sizeof(got), &n) == SSF_NET_IO_WANT_READ);
+        meSock->txCap = 0;
+        SSF_ASSERT(_UTLoopRecvAll(peer, got, sizeof(got), &last) == sizeof(ping));
+        SSF_ASSERT(memcmp(got, ping, sizeof(ping)) == 0);
         _UTLoopEnd();
     }
 

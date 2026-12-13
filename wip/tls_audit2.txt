@@ -300,11 +300,25 @@ U16 DONE  Client setters assert after a failed pollOpen() until close()  [B6]
     COMPLETE (with SetALPN). Mutants: each setter's ERROR clause dropped and each state check
     removed (10, all caught).
 
-U17 OPEN  Client recv() can return WANT_READ while its own record's tail needs writability  [B5]
+U17 DONE  Client recv() can return WANT_READ while its own record's tail needs writability  [B5]
     ssftlsrec.c:1078 (SSFTLSRecAppRecv ignores WANT_WRITE from SendPending), ssftlsc.c:3580-3583.
     A readability-only caller waiting for a reply (e.g. CONNACK) to a partly sent record
     stalls; periodic polling recovers. Plausible. Fix: return WANT_WRITE when a send is pending
     and recv made no progress, or document that callers also wait on writability.
+    DONE (decision: recv says WANT_WRITE, and mqttc takes it). SSFTLSRecAppRecv (both roles)
+    returns WANT_WRITE instead of WANT_READ, at either "nothing for the application" exit,
+    while SendPending still has a record part-written; both roles map it to the transport's
+    WANT_WRITE. ssfmqttc treated a recv() WANT_WRITE as a transport error, which also misreported
+    U04's close-answer case; it now breaks out as for WANT_READ (as for a blocked send(); httpc,
+    httpd and netws already did). Docs: the transport table's recv row, the README client
+    bullet, a ssftlsd.md "Part-written records" bullet, the ssftlsrec.md AppRecv entry. Tests
+    (AfterHandshake, both roles over the loopback with 7-byte writes): send() then recv() with
+    nothing to read is WANT_WRITE (red: WANT_READ), stays so until the tail is out, then
+    WANT_READ, and the peer gets the data; the server also reads five KeyUpdates, four per
+    call, and still says WANT_WRITE. The U05 test reading during a part-sent close_notify now
+    expects WANT_WRITE. mqttc: a READY link survives recv() WANT_WRITE (red: TRANSPORT_ERROR).
+    Mutants: sp ignored, either exit back to WANT_READ, either role's mapping removed (all
+    caught; the final exit survived until the KeyUpdate case was added).
 
 U18 OPEN  _SSFTLSDReap can expire a child while its own certFn runs  [D5, E]
     ssftlsd.c:2873-2890, 2154-2161. certFn calling the listener's accept() (N5's guard covers

@@ -68,7 +68,7 @@ Network protocol clients and servers, and the byte stream transport and listener
 | `open(t, hostStr, hostSize, port)` | `hostStr` is NUL terminated within `hostSize`. Returns false if the attempt could not be started (bad or IPv6 host, no resources); true once it is in progress or done. |
 | `pollOpen(t)` | `SUCCESS` when connected; `WANT_READ`/`WANT_WRITE` while in progress; `CLOSED` or `ERROR` when the attempt failed. |
 | `send(t, buf, bufLen, sentOut)` | `SUCCESS` with `*sentOut >= 1` bytes accepted (may be fewer than `bufLen`); `WANT_WRITE` with `*sentOut == 0` when the transport cannot take any right now. |
-| `recv(t, buf, bufSize, gotOut)` | `SUCCESS` with `*gotOut >= 1` bytes received; `WANT_READ` with `*gotOut == 0` when none are available; `CLOSED` when the peer has finished sending. |
+| `recv(t, buf, bufSize, gotOut)` | `SUCCESS` with `*gotOut >= 1` bytes received; `WANT_READ` with `*gotOut == 0` when none are available; `WANT_WRITE` with `*gotOut == 0` when none are available and the transport's own bytes wait to be written (TLS: a record `send()` took, part-written), so wait for writability rather than readability; `CLOSED` when the peer has finished sending. |
 | `shutdown(t)` | Delivers every byte `send()` accepted and ends this side of the stream (for TLS, close_notify). `SUCCESS` when done; `WANT_WRITE` while bytes remain (retry when writable); `CLOSED` or `ERROR` if they cannot be delivered. A transport whose accepted bytes are already committed (a socket) returns `SUCCESS` at once. Repeating it after `SUCCESS` returns `SUCCESS`. |
 | `close(t)` | Ends the connection or attempt and releases its resources. Never waits; see `shutdown()`. |
 
@@ -147,7 +147,9 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   ssfmqttc. `open()` opens the inner transport; `pollOpen()` drives the inner open and then the
   handshake; `send()`/`recv()` carry application data; `shutdown()` writes out a partly written
   record and close_notify; `close()` ends both and never waits, so bytes `send()` accepted can be
-  lost without a `shutdown()` first. A server close_notify that arrives while a record `send()`
+  lost without a `shutdown()` first. A record `send()` took may be part-written after `send()`
+  returns; `recv()` and `send()` each push it on, and a `recv()` with nothing to read returns
+  `WANT_WRITE` until it is out. A server close_notify that arrives while a record `send()`
   took is still part-written is answered once that record is out: until then `recv()`, `send()`
   and `shutdown()` return `WANT_WRITE` (retry when writable; `send()` takes no new bytes), then
   `CLOSED`, or `ERROR` if the record cannot be delivered.

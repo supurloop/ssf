@@ -1523,6 +1523,10 @@ static void _SSFMQTTCUTScenarioBackoffDoubling(void)
     _SSFMQTTCUTPump();
     SSF_ASSERT(SSFMQTTCIsReady());
     _SSFMQTTCUTExpectEvents(ready, 2);
+    /* recv() asking for writability (TLS: its own record part-sent) is not a failure */
+    _utMock.recvEmptyResult = SSF_NET_IO_WANT_WRITE;
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCIsReady());
     _utMock.recvEmptyResult = SSF_NET_IO_CLOSED;
     _SSFMQTTCUTPump();
     _utMock.recvEmptyResult = SSF_NET_IO_WANT_READ;

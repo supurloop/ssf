@@ -162,6 +162,9 @@ whose key does not fit `SSF_TLSD_CONFIG_MAX_SEND_RECORD` is not offered to clien
 - **record_size_limit** (RFC 8449): the server advertises
   `SSF_TLSD_CONFIG_MAX_RECV_RECORD` when the client sends the extension, and keeps its records
   within the client's limit.
+- **Part-written records:** a record `send()` took may be part-written after `send()` returns;
+  `recv()` and `send()` each push it on, and a `recv()` with nothing to read returns
+  `WANT_WRITE` until it is out, so a child waiting for a reply also waits for writability.
 - **Closing:** `shutdown()` sends close_notify. Either side's close_notify ends the connection
   (the other answers with its own; there is no half-close) and the child moves to `CLOSED`.
   A client close_notify that arrives while a record `send()` took is still part-written is

@@ -1091,6 +1091,8 @@ SSFTLSIOResult_t SSFTLSRecAppRecv(SSFTLSRec_t *r, uint8_t *bufOut, size_t bufSiz
                                   size_t *gotOut)
 {
     uint32_t i;
+    SSFTLSIOResult_t sp;
+    SSFTLSIOResult_t idle;
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(bufOut != NULL);
@@ -1100,7 +1102,10 @@ SSFTLSIOResult_t SSFTLSRecAppRecv(SSFTLSRec_t *r, uint8_t *bufOut, size_t bufSiz
 
     *gotOut = 0;
     /* Keep a partly written record moving even when the caller is only reading */
-    if (SSFTLSRecSendPending(r) == SSF_TLS_IO_ERROR) return SSF_TLS_IO_ERROR;
+    sp = SSFTLSRecSendPending(r);
+    if (sp == SSF_TLS_IO_ERROR) return SSF_TLS_IO_ERROR;
+    /* With nothing to read, a tail still unwritten is what to wait for */
+    idle = (sp == SSF_TLS_IO_WANT_WRITE) ? SSF_TLS_IO_WANT_WRITE : SSF_TLS_IO_WANT_READ;
 
     for (i = 0; (r->bufPos >= r->bufLen) && (i < SSF_TLSREC_RECV_MAX_RECORDS); i++)
     {
@@ -1108,6 +1113,7 @@ SSFTLSIOResult_t SSFTLSRecAppRecv(SSFTLSRec_t *r, uint8_t *bufOut, size_t bufSiz
         size_t ptLen = 0;
         SSFTLSIOResult_t ior = _SSFTLSRecRecvOnce(r, r->buf, r->bufRoom, &ptLen, &ct);
 
+        if (ior == SSF_TLS_IO_WANT_READ) return idle;
         if (ior != SSF_TLS_IO_SUCCESS) return ior;
 
         /* Is it application data? */
@@ -1165,7 +1171,7 @@ SSFTLSIOResult_t SSFTLSRecAppRecv(SSFTLSRec_t *r, uint8_t *bufOut, size_t bufSiz
             return SSF_TLS_IO_ERROR;
         }
     }
-    if (r->bufPos >= r->bufLen) return SSF_TLS_IO_WANT_READ;
+    if (r->bufPos >= r->bufLen) return idle;
 
     *gotOut = r->bufLen - r->bufPos;
     if (*gotOut > bufSize) *gotOut = bufSize;

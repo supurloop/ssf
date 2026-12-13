@@ -2204,7 +2204,8 @@ bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutInOutOpt)
         space = _mqttc.rxBlockSize - _mqttc.rxLen;
         if (space == 0) { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_RX_OVERFLOW); break; }
         r = t->recv(t, frame + _mqttc.rxLen, space, &got);
-        if (r == SSF_NET_IO_WANT_READ) break;
+        /* Nothing yet: WANT_WRITE is a TLS record of ours still being written */
+        if ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)) break;
         if (r == SSF_NET_IO_CLOSED) { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_PEER_CLOSED); break; }
         if (r != SSF_NET_IO_SUCCESS) { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_TRANSPORT_ERROR); break; }
         if (got == 0) break;

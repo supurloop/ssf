@@ -3590,7 +3590,7 @@ static SSFNetIOResult_t _SSFTLSCSend(SSFNetTransport_t *t, const uint8_t *buf, s
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns SUCCESS with application bytes, else WANT_READ/CLOSED/ERROR.                          */
+/* Returns SUCCESS with application bytes, else WANT_READ/WANT_WRITE/CLOSED/ERROR.               */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFTLSCRecv(SSFNetTransport_t *t, uint8_t *bufOut, size_t bufSize,
                                      size_t *gotOut)
@@ -3609,6 +3609,7 @@ static SSFNetIOResult_t _SSFTLSCRecv(SSFNetTransport_t *t, uint8_t *bufOut, size
 
     r = SSFTLSRecAppRecv(&s->rec, bufOut, bufSize, gotOut);
     if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
+    if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
     if (r == SSF_TLS_IO_SUCCESS) return SSF_NET_IO_SUCCESS;
     /* Did the server's close_notify end it, to be answered once our sent bytes are out? */
     if (s->rec.peerCloseNotify) return _SSFTLSCCloseAnswer(s);

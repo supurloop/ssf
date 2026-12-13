@@ -495,7 +495,9 @@ SSFTLSIOResult_t SSFTLSRecAppRecv(SSFTLSRec_t *r, uint8_t *bufOut, size_t bufSiz
 ```
 
 Returns buffered application data, else receives records: post-handshake messages are handled
-(a KeyUpdate re-keys receiving and, if asked, owes one back), an alert ends the connection.
+(a KeyUpdate re-keys receiving and, if asked, owes one back), an alert ends the connection. It
+first pushes on a part-written record ([`SendPending`](#ssftlsrecsendpending)), even for a
+caller that is only reading.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -504,8 +506,9 @@ Returns buffered application data, else receives records: post-handshake message
 | `bufSize` | in | `size_t` | Bytes at `bufOut`, at least 1 |
 | `gotOut` | out | `size_t *` | Bytes written |
 
-**Returns:** `SUCCESS` with `*gotOut` bytes, `WANT_READ`, or `ERROR` (call
-[`Fail`](#ssftlsrecfail); `peerClosed` is set for a close_notify).
+**Returns:** `SUCCESS` with `*gotOut` bytes; with none, `WANT_WRITE` while that record is still
+part-written, else `WANT_READ`; or `ERROR` (call [`Fail`](#ssftlsrecfail); `peerClosed` is set
+for a close_notify).
 
 <a id="ssftlsrecshutdown"></a>
 

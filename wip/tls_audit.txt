@@ -335,6 +335,9 @@ N3  The server's host-name check accepts empty labels, labels over 63, edge hyph
     label, 64, trailing hyphen, leading hyphen, underscore (all caught).
 N4  Duplicate cookie, padding or unknown extensions are not detected (only the 11 tracked
     types). RFC 8446 4.2 forbids duplicates but does not require detection.
+    DONE (decision: document). ssftlsd.md gains an "Extensions" paragraph: duplicates of the 11
+    read types are illegal_parameter; others are skipped unread, duplicates included (an exact
+    check of all types is quadratic or needs an 8 KB bitmap; see N1). No code change.
 N5  certFn gets the child's transport mid-handshake; calling its close()/recv()/send() from
     inside would reenter the driver. Contract question: document "do not call the child".
 N6  Inner scrubbing of ssfx25519, ssfecdsa (ECDH), ssfmlkem, ssfprng, SSFTLSRecordStateDeInit and

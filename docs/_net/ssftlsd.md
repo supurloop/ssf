@@ -76,8 +76,16 @@ session id.
 first, and the leaf's key. Several names are served with one certificate listing them all, or
 one listener per name. A client's server_name is parsed and must be an RFC 1123 host name
 (labels of 1 to 63 letters, digits and inner hyphens; no underscore, no trailing dot, not an IP
-literal), else illegal_parameter; the optional [`SetSNICheck`](#ssftlsdlistenersetsnicheck) callback may refuse a name
-(unrecognized_name). Without one any name is answered.
+literal), else illegal_parameter; the optional
+[`SetSNICheck`](#ssftlsdlistenersetsnicheck) callback may refuse a name (unrecognized_name).
+Without one any name is answered.
+
+**Extensions.** A second copy of an extension the server reads (supported_versions,
+supported_groups, key_share, signature_algorithms, signature_algorithms_cert, server_name, ALPN,
+record_size_limit, early_data, pre_shared_key, psk_key_exchange_modes) is illegal_parameter. Any
+other extension (cookie, padding, GREASE, unknown types) is skipped unread, duplicates included:
+it cannot change what is negotiated, and checking every pair would cost time quadratic in the
+ClientHello (RFC 8446 4.2 does not require a receiver to detect duplicates).
 
 **ALPN.** [`SetALPN`](#ssftlsdlistenersetalpn) gives the protocols in preference order. The
 server picks its first one the client also lists; both list some, none shared: the handshake

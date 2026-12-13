@@ -555,5 +555,6 @@ const char *SSFTLSDConnGetALPN(SSFNetTransport_t *child);
 |-----------|-----------|------|-------------|
 | `child` | in | `SSFNetTransport_t *` | A TLS child's transport. Non-`NULL`. |
 
-**Returns:** the protocol chosen, one of the listener's strings; `NULL` before `CONNECTED`, or
-if no protocol was chosen.
+**Returns:** the protocol chosen, one of the strings the listener had at the handshake (a later
+[`SetALPN`](#ssftlsdlistenersetalpn) does not change it); `NULL` before `CONNECTED`, or if no
+protocol was chosen.

@@ -847,6 +847,7 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
     SSF_REQUIRE(alertOut != NULL);
     ls = c->listener;
     c->alpnIndex = SSF_TLSD_ALPN_NONE;
+    c->alpnName = NULL;
 
     /* legacy_version (ignored: supported_versions decides, 4.2.1), random, legacy_session_id */
     if (bodyLen < (2u + 32u + 1u))
@@ -1129,6 +1130,8 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
             return _SSFTLSDRefuse(c, "no ALPN protocol in common",
                                   SSF_TLS_ALERT_NO_APPLICATION_PROTOCOL, alertOut);
         }
+        /* The name itself is kept: a later SetALPN() may replace the list (audit T05) */
+        c->alpnName = ls->alpnProtos[c->alpnIndex];
     }
     SSF_TLS_TRACE_HS_INFO(&c->rec.trace, "ClientHello: suite 0x%04x group 0x%04x%s scheme 0x%04x",
                           c->rec.cipherSuite, c->group, c->isHrr ? " (retry)" : "", c->scheme);
@@ -1520,10 +1523,10 @@ static size_t _SSFTLSDBuildEE(const SSFTLSDConn_t *c, uint8_t *eeOut)
         i += 4u;
     }
     /* Was an ALPN protocol chosen? The list holds just it (RFC 7301 3.1) */
-    if (c->alpnIndex != SSF_TLSD_ALPN_NONE)
+    if (c->alpnName != NULL)
     {
         /* Yes */
-        const char *name = c->listener->alpnProtos[c->alpnIndex];
+        const char *name = c->alpnName;
         size_t n = strlen(name);
 
         _SSFTLSDPut16(&eeOut[i], SSF_TLS_EXT_ALPN);
@@ -3131,14 +3134,13 @@ const char *SSFTLSDConnGetALPN(SSFNetTransport_t *child)
     const SSFTLSDConn_t *c = _SSFTLSDSelf(child);
 
     /* Is the handshake incomplete, or no protocol chosen? */
-    if ((c->state != SSF_TLSD_CONN_CONNECTED) || (c->alpnIndex == SSF_TLSD_ALPN_NONE))
+    if ((c->state != SSF_TLSD_CONN_CONNECTED) || (c->alpnName == NULL))
     {
         /* Yes */
         return NULL;
     }
-    /* No, the listener's string, kept while the child is attached */
-    SSF_ASSERT(c->listener != NULL);
-    return c->listener->alpnProtos[c->alpnIndex];
+    /* No, the app's string chosen at the handshake, whatever the listener's list is now */
+    return c->alpnName;
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -2581,6 +2581,10 @@ static void _SSFTLSDUnitTestLoopback(void)
             SSF_ASSERT(_utConn[0].alpnIndex == 0u);
             SSF_ASSERT((SSFTLSDConnGetALPN(&_utConn[0].transport) != NULL) &&
                        (strcmp(SSFTLSDConnGetALPN(&_utConn[0].transport), "http/1.1") == 0));
+            /* Clearing the list after the handshake leaves the choice readable (T05) */
+            SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, NULL, 0));
+            SSF_ASSERT(SSFTLSDConnGetALPN(&_utConn[0].transport) == srvAlpn[0]);
+            SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, srvAlpn, 1u));
             SSF_ASSERT((_utLoopAlertCli == -1) && (_utLoopAlertSrv == -1));
             if (_utConn[0].isHrr) hrrCount++;
             _UTLoopData(true, ping, sizeof(ping));

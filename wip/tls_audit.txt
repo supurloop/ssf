@@ -85,12 +85,16 @@ T04 DONE  0-RTT skip fails on large early-data records  [A01]
     -Warray-bounds in the test). Mutants: no discard, not before keys, not charged, no RFC
     maximum: all caught. Spot (7), rows tlsdsmall, tlsdhrr0, tlscpq0, tlsdperm3 pass.
 
-T05 OPEN  ConnGetALPN reads the listener's current list  [C03]
+T05 DONE  ConnGetALPN reads the listener's current list  [C03]
     ssftlsd.c:3081 returns listener->alpnProtos[c->alpnIndex]; SetALPN may run while children
     are CONNECTED (only permits are checked). Scenario: connected child chose index 1, app
     calls SetALPN(NULL, 0) or a shorter list -> GetALPN dereferences NULL / reads past the array.
     Fix: store the chosen name's pointer in the child at the handshake's end, or require no
     attached children for SetALPN (stricter than the other setters).
+    DONE (decision: the child keeps the name). alpnName is set when the protocol is chosen;
+    EncryptedExtensions and ConnGetALPN use it. Test (Loopback): SetALPN(NULL, 0) after each
+    handshake, the child still reports its protocol. Mutant: the listener lookup restored
+    (caught: segfault).
 
 -----------------------------------------------------------------------------------------------------
 LOW: scheduling and the transport contract

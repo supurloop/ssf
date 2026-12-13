@@ -155,6 +155,7 @@ struct SSFTLSDConn
     bool isHrr;                      /* A HelloRetryRequest asks for a share of group (one) */
     uint16_t scheme;                 /* CertificateVerify signature scheme */
     uint8_t alpnIndex;               /* Index in the listener's ALPN list, or ALPN_NONE */
+    const char *alpnName;            /* The protocol chosen, kept past SetALPN; NULL for none */
     bool isEarlyData;                /* The client sent early_data; its records are skipped */
     uint8_t sessionId[32];           /* legacy_session_id, echoed in ServerHello */
     uint8_t sessionIdLen;

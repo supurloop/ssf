@@ -2383,7 +2383,9 @@ static SSFNetIOResult_t _SSFTLSDRecvFirst(SSFTLSDConn_t *c)
     }
     if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
     if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-    /* Parsed: a HelloRetryRequest (built in hsBuf, D05) or the key exchange comes next */
+    /* Parsed: change_cipher_spec may follow it (RFC 8446 5); a HelloRetryRequest (built in */
+    /* hsBuf, D05) or the key exchange comes next                                           */
+    c->rec.peerHelloSeen = true;
     c->hsStep = c->isHrr ? SSF_TLSD_STEP_SEND_HRR : SSF_TLSD_STEP_KEYX;
     c->cfgGen = c->listener->cfgGen;
     return SSF_NET_IO_SUCCESS;

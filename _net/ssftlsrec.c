@@ -393,9 +393,11 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
                 SSFTLSRecSetAlert(r, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR;
             }
             /* Is the content type wrong for this point of the connection (RFC 8446 5, 5.2)? */
-            /* Before keys, application_data is a client's 0-RTT record while one may come  */
+            /* Before keys, application_data is a client's 0-RTT record while one may come; */
+            /* a server takes change_cipher_spec only after the first ClientHello            */
             if ((io->hdr[0] == SSF_TLS_CT_CHANGE_CIPHER) ?
-                (r->connected || (io->fragLen != 1u)) :
+                (r->connected || (io->fragLen != 1u) ||
+                 ((r->role == SSF_TLSREC_ROLE_SERVER) && (!r->peerHelloSeen))) :
                 (r->recvEncrypted ? (io->hdr[0] != SSF_TLS_CT_APPLICATION) :
                  ((io->hdr[0] == SSF_TLS_CT_APPLICATION) && (r->earlySkip == 0u))))
             {

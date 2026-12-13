@@ -597,6 +597,7 @@ static void _SSFTLSDUnitTestTimeout(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSDUnitTestFirstMessage(void)
 {
+    static const uint8_t ccs[6] = { 0x14u, 0x03u, 0x03u, 0x00u, 0x01u, 0x01u };
     uint8_t rec[UT_TLSD_HS_REC_SIZE];
     size_t i;
 
@@ -622,6 +623,14 @@ static void _SSFTLSDUnitTestFirstMessage(void)
     /* Another message first: unexpected_message */
     _UTAccept(0);
     _UTQueueHandshake(&_utSock[0], SSF_TLS_HS_SERVER_HELLO);
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
+    SSF_ASSERT(_UTSent(0, _utAlertUnexpected, sizeof(_utAlertUnexpected), NULL, 0));
+    _utConn[0].transport.close(&_utConn[0].transport);
+
+    /* A change_cipher_spec before the first ClientHello: unexpected_message (5, audit T09) */
+    _UTAccept(0);
+    _UTSockQueue(&_utSock[0], ccs, sizeof(ccs));
+    _UTQueueValidCh(0);
     SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
     SSF_ASSERT(_UTSent(0, _utAlertUnexpected, sizeof(_utAlertUnexpected), NULL, 0));
     _utConn[0].transport.close(&_utConn[0].transport);

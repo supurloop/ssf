@@ -92,6 +92,7 @@ typedef struct SSFTLSRec
     bool peerCloseNotify;            /* Peer sent close_notify: answered with close_notify */
     bool closeNotifySent;            /* shutdown() encrypted close_notify: no more data sent */
     bool helloSent;                  /* The peer has seen this handshake begin */
+    bool peerHelloSeen;              /* Server: ClientHello1 parsed; change_cipher_spec may come */
     uint8_t pendingAlert;            /* Fatal alert for the first failure; 0 = none recorded */
 
     /* Negotiated */

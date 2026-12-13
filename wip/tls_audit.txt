@@ -140,11 +140,15 @@ T08 DONE  Client's "one public-key step per pollOpen()" rule does not hold  [E03
 -----------------------------------------------------------------------------------------------------
 LOW: RFC conformance (alerts, corner cases)
 -----------------------------------------------------------------------------------------------------
-T09 OPEN  Server drops a change_cipher_spec sent before the first ClientHello  [A02, B02, C07]
+T09 DONE  Server drops a change_cipher_spec sent before the first ClientHello  [A02, B02, C07]
     ssftlsrec.c:395-396 admits a 1-byte CCS whenever not connected; RecvHandshakeOnce drops it
     between messages. RFC 8446 5: before the first ClientHello it MUST be an unexpected record
     type (unexpected_message). Fix: refuse a CCS in the server role until a ClientHello has
     been received.
+    DONE: rec.peerHelloSeen, set by ssftlsd once ClientHello1 is parsed; until then the server
+    refuses a change_cipher_spec record (unexpected_message). Test (FirstMessage): CCS then a
+    valid ClientHello -> unexpected_message. Mutant: the condition removed (caught). Interop
+    43/43 (real clients send CCS right after ClientHello).
 
 T10 OPEN  Server accepts pre_shared_key without psk_key_exchange_modes; PSK-family bodies
           unparsed  [B01]

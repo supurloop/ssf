@@ -6,7 +6,7 @@ Scope      : flash savings in the library source that cost no speed and no RAM (
              This follows wip/codesize_audit.txt (2026-11-26), which covered build flags, assert
              form, comb window and option switches. Those items are not repeated except where
              their numbers are refreshed (section C).
-Status     : A1, A2, A3, A4, A9, A10, A22, A24 DONE; A23, A25 SKIPPED; others OPEN. Every item was prototyped in a scratch copy.
+Status     : A1, A2, A3, A4, A9, A10, A22, A24 DONE; A17, A23, A25 SKIPPED; others OPEN. Every item was prototyped in a scratch copy.
 
 SUMMARY
 -------
@@ -181,10 +181,22 @@ A16. ssftlsrec SSFTLSRecVerifyCV: merge the ECDSA and PSS cases                 
 
 Other crypto
 
-A17. ssfaes.c: fold the final round into the round loop                               388 B
+A17. ssfaes.c: fold the final round into the round loop                      388 B, SKIPPED
      One of the two 16-lookup SubBytes/ShiftRows expansions in each direction goes.
-     Speed: encrypt +1 instruction per block (+0.1%, within noise); decrypt -1.3%.
-     Stack: -16 in each function.
+     Skipped (user): the bar was level or faster on every test platform, and no fold met it.
+     Measured as instructions executed for 64 blocks (AES-128/192/256 encrypt and decrypt) on
+     29 platforms: the 12 cross-test targets (-O2), x86-64 (-O3), and Cortex-M0+/M3/M4/M33
+     with gcc and clang at -Os and -O2 (qemu; 174 rows).
+       Prototype above (break mid-loop): slower on 81 encrypt rows and many decrypt rows, up to
+         +8% (gcc M0+ -Os decrypt), +4% on clang Cortex-M. The +0.1% first noted was gcc -Os M4.
+       Round-key pointer instead of the uint8_t index (446 B saved): faster on most rows
+         (riscv64 and MIPS 2-3%, gcc -Os Cortex-M up to 6%, gcc M0+ -O2 decrypt 19%), slower on
+         57: clang -Os M3/M4/M33 +2.2%, gcc M0+ -O2 encrypt +5%, i686 +2.5%, x86-64 up to
+         +2.2%, gcc -O2 M3/M4/M33 up to +1.4%, mips64 +1%, m68k +0.7%, ppc +0.2%.
+       The same pointer change without the fold: slower on 72 rows.
+     Cause: with the last round inside the loop, the loop end stays live through the round;
+     compilers spill the key pointer and count and rebuild the MixColumns constants each round.
+     Caveat for the other items: their speed notes were measured on gcc -Os M4 only.
 
 A18. ssfaesgcm.c Encrypt/Decrypt: five 16-byte locals in one struct                   180 B
      One = {0} and one SSFCryptSecureZero instead of five of each. Instruction count unchanged;

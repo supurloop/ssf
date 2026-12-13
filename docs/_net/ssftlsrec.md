@@ -85,6 +85,12 @@ an application never calls it.
 | [`size_t SSFTLSRecCertMsgLen(chainLens, count)`](#ssftlsreccertmsglen) | Length of a chain's Certificate message |
 | [`void SSFTLSRecCertMsgCopy(chainDer, chainLens, count, off, dstOut, dstSize)`](#ssftlsreccertmsgcopy) | Part of a chain's Certificate message |
 
+<a id="data"></a>
+
+| Data | Description |
+|---|---|
+| `const uint8_t SSFTLSRecHrrRandom[32]` | The random that marks a HelloRetryRequest (RFC 8446 4.1.3): the server sends it, the client recognizes it |
+
 <a id="function-reference"></a>
 
 ## [↑](#ssftlsrec--tls-13-record-connection) Function Reference

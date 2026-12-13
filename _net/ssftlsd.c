@@ -55,6 +55,8 @@
 #define SSF_TLSD_EXT_RECORD_SIZE_LIMIT (28u)     /* RFC 8449 4 */
 #define SSF_TLSD_EXT_EARLY_DATA (42u)            /* RFC 8446 4.2.10 */
 #define SSF_TLSD_EXT_SIG_ALGS_CERT (50u)         /* RFC 8446 4.2.3 */
+#define SSF_TLSD_EXT_COOKIE (44u)                /* RFC 8446 4.2.2 */
+#define SSF_TLSD_HS_MESSAGE_HASH (254u)          /* RFC 8446 4.4.1 */
 #define SSF_TLSD_ALERT_UNRECOGNIZED_NAME ((uint8_t)112u) /* RFC 6066 3 */
 
 /* record_size_limit: a TLSInnerPlaintext limit of 64..2^14+1 (larger values mean 2^14+1) */
@@ -76,12 +78,15 @@
 
 /* Where a child is within SSF_TLSD_CONN_HANDSHAKE */
 #define SSF_TLSD_STEP_RECV_CH (0u)               /* Reading the ClientHello */
-#define SSF_TLSD_STEP_KEYX (1u)                  /* Key exchange and ServerHello (a crypto step) */
-#define SSF_TLSD_STEP_SEND_SH (2u)               /* Sending the ServerHello */
-#define SSF_TLSD_STEP_CCS (3u)                   /* Sending change_cipher_spec, if any */
-#define SSF_TLSD_STEP_SIGN (4u)                  /* The flight and its signature (a crypto step) */
-#define SSF_TLSD_STEP_SEND_FLIGHT (5u)           /* Sending EE, Certificate, CV, Finished */
-#define SSF_TLSD_STEP_RECV_FIN (6u)              /* Reading the client Finished */
+#define SSF_TLSD_STEP_SEND_HRR (1u)              /* Sending the HelloRetryRequest */
+#define SSF_TLSD_STEP_HRR_CCS (2u)               /* Sending change_cipher_spec after it, if any */
+#define SSF_TLSD_STEP_RECV_CH2 (3u)              /* Reading the second ClientHello */
+#define SSF_TLSD_STEP_KEYX (4u)                  /* Key exchange and ServerHello (a crypto step) */
+#define SSF_TLSD_STEP_SEND_SH (5u)               /* Sending the ServerHello */
+#define SSF_TLSD_STEP_CCS (6u)                   /* Sending change_cipher_spec, if any */
+#define SSF_TLSD_STEP_SIGN (7u)                  /* The flight and its signature (a crypto step) */
+#define SSF_TLSD_STEP_SEND_FLIGHT (8u)           /* Sending EE, Certificate, CV, Finished */
+#define SSF_TLSD_STEP_RECV_FIN (9u)              /* Reading the client Finished */
 
 /* The largest EncryptedExtensions: server_name, a 255-byte ALPN name, record_size_limit */
 #define SSF_TLSD_EE_MAX (6u + 4u + (7u + 255u) + 6u)
@@ -90,6 +95,19 @@
 /* The largest ServerHello: a 32-byte session id and SecP384r1MLKEM1024's share */
 #define SSF_TLSD_SH_MAX (4u + 2u + 32u + 33u + 3u + 2u + (8u + 97u + 1568u) + 6u)
 typedef char _SSFTLSDServerHelloFits_t[(SSF_TLSD_HSBUF_SIZE >= SSF_TLSD_SH_MAX) ? 1 : -1];
+
+/* What a ClientHello decided, which ClientHello2 must decide alike (RFC 8446 4.1.2) */
+typedef struct
+{
+    uint16_t suite;
+    uint16_t group;
+    uint16_t scheme;
+    uint8_t alpnIndex;
+    bool isSniAck;
+    bool isHrr;
+    uint8_t sessionIdLen;
+    uint8_t sessionId[32];
+} SSFTLSDChoice_t;
 
 /* The groups, suites and signatures this build can compute */
 #define _SSF_TLSD_P256 (SSF_EC_CONFIG_ENABLE_P256 == 1)
@@ -702,6 +720,15 @@ static bool _SSFTLSDChooseGroup(SSFTLSDConn_t *c, const uint8_t *groups, size_t 
     SSF_REQUIRE(shares != NULL);
 
     c->group = 0;
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    /* Is the RFC 8448 replay's group injected and listed? */
+    if ((_ssftlsdUTInject.group != 0u) &&
+        _SSFTLSDListHas(groups, groupsLen, _ssftlsdUTInject.group))
+    {
+        /* Yes */
+        c->group = _ssftlsdUTInject.group;
+    }
+#endif
     /* Does a listed hybrid win over any classical share? */
     if (SSF_TLSD_CONFIG_HRR_FOR_PQ == 1u)
     {
@@ -1002,7 +1029,21 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
         return _SSFTLSDRefuse(c, "no group in common", SSF_TLS_ALERT_HANDSHAKE_FAILURE, alertOut);
     }
     share = _SSFTLSDFindShare(shares, sharesLen, c->group, &n);
-    c->isHrr = (share == NULL);
+    /* Is it ClientHello2, which must hold one share, for the retried group (4.2.8)? */
+    if (c->isHrr)
+    {
+        /* Yes, else it would need a second HelloRetryRequest */
+        if ((share == NULL) || (sharesLen != (4u + n)))
+        {
+            return _SSFTLSDRefuse(c, "ClientHello2 key_share", SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                  alertOut);
+        }
+    }
+    else
+    {
+        /* No, without a share a HelloRetryRequest asks for one */
+        c->isHrr = (share == NULL);
+    }
     /* Is there a share of the wrong size for its group? */
     if ((share != NULL) && (n != _SSFTLSDShareLen(c->group)))
     {
@@ -1139,8 +1180,21 @@ static bool _SSFTLSDEcdhe(SSFECCurve_t curve, size_t coord, const uint8_t *peer,
     SSF_REQUIRE(alertOut != NULL);
 
     *alertOut = SSF_TLS_ALERT_INTERNAL_ERROR;
-    isOk = SSFECDSAKeyGen(curve, priv, sizeof(priv), pubOut, (2u * coord) + 1u, &pubLen) &&
-           (pubLen == ((2u * coord) + 1u));
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    /* Is the RFC 8448 replay's key injected? */
+    if (_ssftlsdUTInject.ecPriv != NULL)
+    {
+        /* Yes */
+        memcpy(priv, _ssftlsdUTInject.ecPriv, coord);
+        isOk = SSFECDSAPubKeyFromPrivKey(curve, priv, coord, pubOut, (2u * coord) + 1u, &pubLen);
+    }
+    else
+#endif
+    {
+        /* No */
+        isOk = SSFECDSAKeyGen(curve, priv, sizeof(priv), pubOut, (2u * coord) + 1u, &pubLen);
+    }
+    isOk = isOk && (pubLen == ((2u * coord) + 1u));
     /* Was the key made? */
     if (isOk)
     {
@@ -1764,13 +1818,126 @@ static SSFTLSIOResult_t _SSFTLSDRecvFinished(SSFTLSDConn_t *c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* RECV_CH step: reads and parses the ClientHello, starts the transcript; false if refused.      */
+/* Copies what the ClientHello decided to choiceOut.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDGetChoice(const SSFTLSDConn_t *c, SSFTLSDChoice_t *choiceOut)
+{
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(choiceOut != NULL);
+
+    choiceOut->suite = c->rec.cipherSuite;
+    choiceOut->group = c->group;
+    choiceOut->scheme = c->scheme;
+    choiceOut->alpnIndex = c->alpnIndex;
+    choiceOut->isSniAck = c->isSniAck;
+    choiceOut->isHrr = c->isHrr;
+    choiceOut->sessionIdLen = c->sessionIdLen;
+    memcpy(choiceOut->sessionId, c->sessionId, sizeof(choiceOut->sessionId));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if ClientHello2 decided as ClientHello1 did (RFC 8446 4.1.2, 4.1.4).             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDSameChoice(const SSFTLSDConn_t *c, const SSFTLSDChoice_t *first)
+{
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(first != NULL);
+
+    return (c->rec.cipherSuite == first->suite) && (c->group == first->group) &&
+           (c->scheme == first->scheme) && (c->alpnIndex == first->alpnIndex) &&
+           (c->isSniAck == first->isSniAck) && (c->sessionIdLen == first->sessionIdLen) &&
+           (memcmp(c->sessionId, first->sessionId, c->sessionIdLen) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds the HelloRetryRequest in hsBuf; the transcript restarts with message_hash (4.4.1).     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDBuildHrr(SSFTLSDConn_t *c)
+{
+    uint8_t synth[4u + SSF_TLS_MAX_HASH_SIZE];
+    uint8_t *m;
+    size_t i;
+    size_t e;
+
+    SSF_REQUIRE(c != NULL);
+
+    /* ClientHello1 is replaced in the transcript by its hash */
+    synth[0] = SSF_TLSD_HS_MESSAGE_HASH;
+    _SSFTLSDPut24(&synth[1], c->rec.hashLen);
+    SSFTLSTranscriptHash(&c->rec.transcript, &synth[4], SSF_TLS_MAX_HASH_SIZE);
+    SSFTLSTranscriptDeInit(&c->rec.transcript);
+    SSFTLSTranscriptInit(&c->rec.transcript, c->rec.hash);
+    SSFTLSTranscriptUpdate(&c->rec.transcript, synth, 4u + (size_t)c->rec.hashLen);
+
+    /* The ServerHello form with the retry random (4.1.3, 4.1.4) */
+    m = c->hsBuf;
+    m[0] = SSF_TLS_HS_SERVER_HELLO;
+    m[4] = 0x03u;                                                 /* legacy_version */
+    m[5] = 0x03u;
+    memcpy(&m[6], SSFTLSRecHrrRandom, sizeof(SSFTLSRecHrrRandom));
+    m[38] = c->sessionIdLen;                                      /* legacy_session_id_echo */
+    memcpy(&m[39], c->sessionId, c->sessionIdLen);
+    i = 39u + c->sessionIdLen;
+    _SSFTLSDPut16(&m[i], c->rec.cipherSuite);
+    m[i + 2u] = 0;                                                /* legacy_compression_method */
+    e = i + 5u;
+    _SSFTLSDPut16(&m[e], SSF_TLS_EXT_KEY_SHARE);                  /* selected_group */
+    _SSFTLSDPut16(&m[e + 2u], 2u);
+    _SSFTLSDPut16(&m[e + 4u], c->group);
+    e += 6u;
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    /* Is the RFC 8448 replay's cookie injected? */
+    if (_ssftlsdUTInject.cookie != NULL)
+    {
+        /* Yes */
+        SSF_ASSERT(_ssftlsdUTInject.cookieLen <= 255u);
+        _SSFTLSDPut16(&m[e], SSF_TLSD_EXT_COOKIE);
+        _SSFTLSDPut16(&m[e + 2u], 2u + (size_t)_ssftlsdUTInject.cookieLen);
+        _SSFTLSDPut16(&m[e + 4u], _ssftlsdUTInject.cookieLen);
+        memcpy(&m[e + 6u], _ssftlsdUTInject.cookie, _ssftlsdUTInject.cookieLen);
+        e += 6u + (size_t)_ssftlsdUTInject.cookieLen;
+    }
+#endif
+    _SSFTLSDPut16(&m[e], SSF_TLS_EXT_SUPPORTED_VERSIONS);
+    _SSFTLSDPut16(&m[e + 2u], 2u);
+    _SSFTLSDPut16(&m[e + 4u], 0x0304u);
+    e += 6u;
+    _SSFTLSDPut16(&m[i + 3u], e - (i + 5u));                       /* extensions */
+    _SSFTLSDPut24(&m[1], e - 4u);
+    c->msgLen = (uint32_t)e;
+    c->msgOff = 0;
+    SSFTLSTranscriptUpdate(&c->rec.transcript, m, e);
+    SSF_TLS_TRACE_HS_INFO(&c->rec.trace, "HelloRetryRequest for group 0x%04x", c->group);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends the compatibility change_cipher_spec if the client sent a session id (D.4).             */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSDSendCcs(SSFTLSDConn_t *c)
+{
+    static const uint8_t ccs[1] = { 1u };
+
+    SSF_REQUIRE(c != NULL);
+
+    /* Did the client send a legacy_session_id, so expects a change_cipher_spec? */
+    if (c->sessionIdLen == 0u)
+    {
+        /* No */
+        return SSF_TLS_IO_SUCCESS;
+    }
+    /* Yes */
+    return SSFTLSRecSendPlainOnce(&c->rec, SSF_TLS_CT_CHANGE_CIPHER, ccs, sizeof(ccs));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* RECV_CH steps: reads a ClientHello, parses it, adds it to the transcript; false if refused.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSDRecvClientHello(SSFTLSDConn_t *c, SSFTLSIOResult_t *rOut, uint8_t *alertOut)
 {
     const uint8_t *msg = NULL;
     size_t bodyLen = 0;
     uint8_t hsType = 0;
+    SSFTLSDChoice_t first;
 
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(rOut != NULL);
@@ -1790,19 +1957,42 @@ static bool _SSFTLSDRecvClientHello(SSFTLSDConn_t *c, SSFTLSIOResult_t *rOut, ui
     }
     /* No, it must end its record, as the keys change after it (RFC 8446 5.1) */
     if (!SSFTLSRecHandshakeAtRecordEnd(&c->rec, "ClientHello")) return false;
-    if (!_SSFTLSDParseClientHello(c, &msg[4], bodyLen, alertOut)) return false;
-    /* Was no share sent for the group chosen? */
+    _SSFTLSDGetChoice(c, &first);
+    /* Is it ClientHello2? What it alone sets starts over */
     if (c->isHrr)
     {
-        /* Yes, a HelloRetryRequest is not built yet */
-        SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "HelloRetryRequest not built");
-        *alertOut = SSF_TLS_ALERT_INTERNAL_ERROR;
-        return false;
+        /* Yes */
+        c->isSniAck = false;
+        c->isEarlyData = false;
     }
-    /* No, the transcript starts with the ClientHello under the suite's hash */
-    _SSFTLSDSetSuite(c);
-    SSFTLSTranscriptInit(&c->rec.transcript, c->rec.hash);
-    SSFTLSTranscriptUpdate(&c->rec.transcript, msg, 4u + bodyLen);
+    if (!_SSFTLSDParseClientHello(c, &msg[4], bodyLen, alertOut)) return false;
+    /* Is it ClientHello2? */
+    if (first.isHrr)
+    {
+        /* Yes, did it change a choice, or keep early_data (4.1.2, 4.1.4, 4.2.10)? */
+        if (!_SSFTLSDSameChoice(c, &first) || c->isEarlyData)
+        {
+            /* Yes */
+            SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "ClientHello2 differs from ClientHello1");
+            *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
+            return false;
+        }
+        /* No */
+        SSFTLSTranscriptUpdate(&c->rec.transcript, msg, 4u + bodyLen);
+    }
+    else
+    {
+        /* No, the transcript starts with it under the suite's hash */
+        _SSFTLSDSetSuite(c);
+        SSFTLSTranscriptInit(&c->rec.transcript, c->rec.hash);
+        SSFTLSTranscriptUpdate(&c->rec.transcript, msg, 4u + bodyLen);
+        /* Was no share sent for the group chosen? */
+        if (c->isHrr)
+        {
+            /* Yes, a HelloRetryRequest asks for one */
+            _SSFTLSDBuildHrr(c);
+        }
+    }
     /* hsBuf now builds the server's messages */
     c->rec.bufLen = 0;
     c->rec.bufPos = 0;
@@ -1814,7 +2004,6 @@ static bool _SSFTLSDRecvClientHello(SSFTLSDConn_t *c, SSFTLSIOResult_t *rOut, ui
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
 {
-    static const uint8_t ccs[1] = { 1u };
     uint8_t alert = 0;
     SSFTLSIOResult_t r = SSF_TLS_IO_SUCCESS;
 
@@ -1826,6 +2015,7 @@ static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
         switch (c->hsStep)
         {
         case SSF_TLSD_STEP_RECV_CH:
+        case SSF_TLSD_STEP_RECV_CH2:
             /* Is the ClientHello refused, or did its receive fail? */
             if (!_SSFTLSDRecvClientHello(c, &r, &alert))
             {
@@ -1835,7 +2025,32 @@ static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
             }
             if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
             if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            c->hsStep = SSF_TLSD_STEP_KEYX;
+            /* Does ClientHello1 get a HelloRetryRequest, built in hsBuf (D05)? */
+            if ((c->hsStep == SSF_TLSD_STEP_RECV_CH) && c->isHrr)
+            {
+                /* Yes */
+                c->hsStep = SSF_TLSD_STEP_SEND_HRR;
+            }
+            else
+            {
+                /* No */
+                c->hsStep = SSF_TLSD_STEP_KEYX;
+            }
+            break;
+
+        case SSF_TLSD_STEP_SEND_HRR:
+            r = _SSFTLSDSendMsg(c, false);
+            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
+            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
+            c->hsStep = SSF_TLSD_STEP_HRR_CCS;
+            break;
+
+        case SSF_TLSD_STEP_HRR_CCS:
+            /* The change_cipher_spec follows the server's first message (D.4) */
+            r = _SSFTLSDSendCcs(c);
+            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
+            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
+            c->hsStep = SSF_TLSD_STEP_RECV_CH2;
             break;
 
         case SSF_TLSD_STEP_KEYX:
@@ -1857,11 +2072,11 @@ static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
             break;
 
         case SSF_TLSD_STEP_CCS:
-            /* Did the client send a legacy_session_id, so expects a change_cipher_spec (D.4)? */
-            if (c->sessionIdLen != 0u)
+            /* Did a change_cipher_spec already follow a HelloRetryRequest (D.4)? */
+            if (!c->isHrr)
             {
-                /* Yes */
-                r = SSFTLSRecSendPlainOnce(&c->rec, SSF_TLS_CT_CHANGE_CIPHER, ccs, sizeof(ccs));
+                /* No, it follows the ServerHello */
+                r = _SSFTLSDSendCcs(c);
                 if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
                 if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
             }

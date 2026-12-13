@@ -274,10 +274,13 @@ behavior either side hits on adversarial input also surfaces as an abort.
   records, delivered to one accepted child. The header chooses an ALPN list on the
   listener, a server_name check (names starting with `x` are refused), an Ed25519 or P-256
   certificate, and how `recv()` splits the bytes. An accepted ClientHello gets a real key
-  exchange and signature. Checked: no SSF assertion; the server sends nothing, or exactly one
-  plaintext fatal alert with a description ssftlsd may send before its ServerHello, or a
-  whole ServerHello (key_share, then supported_versions) in plaintext records, a
-  change_cipher_spec only after a legacy_session_id, then only protected records; `recv()`
+  exchange and signature, or a HelloRetryRequest and then the checks of the second
+  ClientHello. Checked: no SSF assertion; the server sends nothing, or exactly one plaintext
+  fatal alert with a description ssftlsd may send before its ServerHello, or a whole
+  ServerHello (key_share, then supported_versions) in plaintext records, a change_cipher_spec
+  exactly when the client sent a legacy_session_id, then only protected records; or first a
+  HelloRetryRequest (selected_group and supported_versions only) with that change_cipher_spec,
+  then nothing, one plaintext alert, or the ServerHello with no second change_cipher_spec; `recv()`
   returns WANT_WRITE after each crypto step and WANT_READ while waiting; the child ends
   waiting or failed (never connected: no client Finished can be forged) with its inner
   transport closed and its permit returned on failure, and `close()` leaves it idle and the
@@ -421,6 +424,9 @@ With the server flight (Step 4 of `wip/tlsd_plan.txt`): a change_cipher_spec sen
 legacy_session_id aborts within 60 s once seed s8 is there (unseen in 60 s without it). A clean
 600 s run: 1,034,452 inputs, 1,721 exec/s (each accepted ClientHello now costs a key exchange
 and a signature), 0 aborts (peak RSS 451 MB).
+With the HelloRetryRequest (Step 5): a second change_cipher_spec after the retry's ServerHello
+aborts at once on seed s9. A clean 600 s run: 1,579,569 inputs, 2,628 exec/s, 0 aborts (peak
+RSS 454 MB).
 
 ## Seed corpus
 
@@ -439,7 +445,8 @@ CMS fixtures' certificates and messages, and a row of primitives), `unittest/too
 `unittest/tools/fuzz/seed_tlsd/` (a usual ClientHello; a hybrid share with server_name, ALPN
 and record_size_limit; an Ed25519 certificate with early_data and a final pre_shared_key; a
 ClientHello split across two records; no key share at all; no group in common; a TLS 1.2
-ClientHello without extensions; RFC 8448's ClientHello, with no legacy_session_id) hold seed
+ClientHello without extensions; RFC 8448's ClientHello, with no legacy_session_id; a retry
+then a second ClientHello) hold seed
 inputs the fuzzer mutates from. The mqttpkt
 seeds (committed) are named by mode: `f_` streams (a session's packets, UTF-8
 topics, a 2-byte length, a non-minimal length, malformed and partial headers),

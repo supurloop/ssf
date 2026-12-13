@@ -117,7 +117,7 @@ struct SSFTLSDConn
 
     /* What the ClientHello selected */
     uint16_t group;                  /* Key exchange group */
-    bool isHrr;                      /* group has no client share: a HelloRetryRequest asks */
+    bool isHrr;                      /* A HelloRetryRequest asks for a share of group (one) */
     uint16_t scheme;                 /* CertificateVerify signature scheme */
     uint8_t alpnIndex;               /* Index in the listener's ALPN list, or ALPN_NONE */
     bool isEarlyData;                /* The client sent early_data; its records are skipped */
@@ -188,6 +188,10 @@ typedef struct
     uint16_t eeLen;
     const uint8_t *sig;              /* The CertificateVerify signature */
     uint16_t sigLen;
+    uint16_t group;                  /* Chosen first when the client lists it */
+    const uint8_t *cookie;           /* A cookie for the HelloRetryRequest, at most 255 bytes */
+    uint16_t cookieLen;
+    const uint8_t *ecPriv;           /* The P-256 or P-384 ephemeral private key */
 } SSFTLSDUTInject_t;
 extern SSFTLSDUTInject_t _ssftlsdUTInject;
 

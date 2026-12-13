@@ -185,6 +185,9 @@ size_t SSFTLSRecCertMsgLen(const uint32_t *chainLens, uint8_t count);
 void SSFTLSRecCertMsgCopy(const uint8_t *const *chainDer, const uint32_t *chainLens,
                           uint8_t count, size_t off, uint8_t *dstOut, size_t dstSize);
 
+/* The HelloRetryRequest random (RFC 8446 4.1.3) */
+extern const uint8_t SSFTLSRecHrrRandom[32];
+
 #if SSF_TLSREC_TEST_HOOKS == 1
 /* Unit-test builds report each secret wipe here when it is set */
 extern void (*_ssftlsrecScrubTestHook)(void *ctx, const char *whatStr, const void *buf,

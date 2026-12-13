@@ -580,6 +580,7 @@ typedef struct
 static const uint8_t _utSuitesAll[] = { 0x13u, 0x02u, 0x13u, 0x01u, 0x13u, 0x03u, 0x13u, 0x04u };
 static const uint8_t _utComp[] = { 0u };
 static const uint8_t _utSid[32] = { 0x5au, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u };
+static uint8_t _utChSidLen = 32u;    /* The session id length _UTChDefault() sends */
 
 static void _UTW16(UTCH_t *ch, size_t v)
 {
@@ -670,7 +671,7 @@ static void _UTChDefault(UTCH_t *ch, uint8_t omit)
                                      SSF_TLS_SIG_RSA_PSS_RSAE_SHA384, SSF_TLS_SIG_ED25519 };
     static const uint8_t versions[] = { 4u, 0x03u, 0x04u, 0x03u, 0x03u };
 
-    _UTChStart(ch, 32u, _utSuitesAll, sizeof(_utSuitesAll), _utComp, sizeof(_utComp));
+    _UTChStart(ch, _utChSidLen, _utSuitesAll, sizeof(_utSuitesAll), _utComp, sizeof(_utComp));
     if ((omit & UT_CH_NO_VERSIONS) == 0u)
     {
         _UTChExt(ch, SSF_TLS_EXT_SUPPORTED_VERSIONS, versions, sizeof(versions));
@@ -723,11 +724,6 @@ static uint8_t _UTChRunExtra(UTCH_t *ch, size_t extraLen)
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
     SSF_ASSERT(_utSock[0].txLen == 7u);
     SSF_ASSERT(_utSock[0].tx[5] == 2u);
-    /* Is it a retry, refused only because HelloRetryRequest is not built (Step 5)? */
-    if (_utConn[0].isHrr && (_utSock[0].tx[6] == SSF_TLS_ALERT_INTERNAL_ERROR))
-    {
-        return UT_CH_ACCEPTED;
-    }
     return _utSock[0].tx[6];
 }
 
@@ -1859,6 +1855,256 @@ static void _SSFTLSDUnitTestKeyExchange(void)
     _UTTeardown();
 }
 
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+/* --------------------------------------------------------------------------------------------- */
+/* RFC 8448 5 server side, with its HelloRetryRequest, byte for byte (D11b).                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestRfc8448Hrr(void)
+{
+    static const uint8_t hdr1[5] = { 0x16u, 0x03u, 0x01u, 0x00u, 0xb4u };
+    static const uint8_t hdr2[5] = { 0x16u, 0x03u, 0x03u, 0x02u, 0x00u };
+    uint8_t buf[16];
+    size_t n = 0;
+    size_t off;
+
+    SSF_ASSERT(sizeof(_utR8s5ClientHello) == 0xb4u);
+    SSF_ASSERT(sizeof(_utR8s5ClientHello2) == 0x200u);
+    /* The trace's 114-byte cookie follows key_share in its HelloRetryRequest */
+    SSF_ASSERT((_utR8s5HrrRecord[56] == 0x2cu) && (_utR8s5HrrRecord[60] == 114u));
+    _UTSetup(UT_TLSD_LONG);
+    _UTR8Inject(false);
+    _ssftlsdUTInject.random = &_utR8s5ShRecord[11];
+    _ssftlsdUTInject.x25519Priv = NULL;
+    _ssftlsdUTInject.group = SSF_TLS_GROUP_SECP256R1;
+    _ssftlsdUTInject.cookie = &_utR8s5HrrRecord[61];
+    _ssftlsdUTInject.cookieLen = 114u;
+    _ssftlsdUTInject.ecPriv = _utR8s5ServerP256Priv;
+    _ssftlsdUTInject.ee = _utR8s5EE;
+    _ssftlsdUTInject.eeLen = (uint16_t)sizeof(_utR8s5EE);
+    _ssftlsdUTInject.sig = _utR8s5CVSig;
+    _ssftlsdUTInject.sigLen = (uint16_t)sizeof(_utR8s5CVSig);
+    _UTAccept(0);
+    _UTSockQueue(&_utSock[0], hdr1, sizeof(hdr1));
+    _UTSockQueue(&_utSock[0], _utR8s5ClientHello, sizeof(_utR8s5ClientHello));
+    /* The HelloRetryRequest is no crypto step: sent at once, then ClientHello2 is awaited */
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(_UTSent(0, _utR8s5HrrRecord, sizeof(_utR8s5HrrRecord), NULL, 0));
+    SSF_ASSERT(_utLs.holder[0] == &_utConn[0]);
+    _UTSockQueue(&_utSock[0], hdr2, sizeof(hdr2));
+    _UTSockQueue(&_utSock[0], _utR8s5ClientHello2, sizeof(_utR8s5ClientHello2));
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_WRITE);
+    SSF_ASSERT(_utSock[0].txLen == sizeof(_utR8s5HrrRecord));
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_WRITE);
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_READ);
+    /* HelloRetryRequest, ServerHello (no change_cipher_spec: no session id), the flight */
+    off = sizeof(_utR8s5HrrRecord);
+    SSF_ASSERT(_utSock[0].txLen ==
+               (off + sizeof(_utR8s5ShRecord) + sizeof(_utR8s5FlightRecord)));
+    SSF_ASSERT(memcmp(&_utSock[0].tx[off], _utR8s5ShRecord, sizeof(_utR8s5ShRecord)) == 0);
+    off += sizeof(_utR8s5ShRecord);
+    SSF_ASSERT(memcmp(&_utSock[0].tx[off], _utR8s5FlightRecord,
+                      sizeof(_utR8s5FlightRecord)) == 0);
+    /* The trace's client Finished, over the message_hash transcript, completes it */
+    _UTSockQueue(&_utSock[0], _utR8s5ClientFinRecord, sizeof(_utR8s5ClientFinRecord));
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+    SSF_ASSERT(_utLs.holder[0] == NULL);
+    /* Its close_notify is answered with the trace's, the server's first application record */
+    off = _utSock[0].txLen;
+    _UTSockQueue(&_utSock[0], _utR8s5ClientAlertRecord, sizeof(_utR8s5ClientAlertRecord));
+    SSF_ASSERT(_utConn[0].transport.recv(&_utConn[0].transport, buf, sizeof(buf), &n) ==
+               SSF_NET_IO_CLOSED);
+    SSF_ASSERT(_utSock[0].txLen == (off + sizeof(_utR8s5ServerAlertRecord)));
+    SSF_ASSERT(memcmp(&_utSock[0].tx[off], _utR8s5ServerAlertRecord,
+                      sizeof(_utR8s5ServerAlertRecord)) == 0);
+    _utConn[0].transport.close(&_utConn[0].transport);
+    memset(&_ssftlsdUTInject, 0, sizeof(_ssftlsdUTInject));
+    _UTTeardown();
+}
+#endif /* SSF_EC_CONFIG_ENABLE_P256 */
+
+/* ClientHello2 variants: what each changes from a conforming one */
+#define UT_CH2_OK (0u)
+#define UT_CH2_NO_SHARE (1u)
+#define UT_CH2_TWO_SHARES (2u)
+#define UT_CH2_SESSION_ID (3u)
+#define UT_CH2_SUITE (4u)
+#define UT_CH2_EARLY_DATA (5u)
+#define UT_CH2_NOT_HELLO (6u)
+#define UT_CH2_COUNT (7u)
+
+/* Builds ClientHello2 for a retry of X25519 (the suite chosen is suite) as variant v */
+static void _UTHrrCh2(UTCH_t *ch, uint32_t v, uint16_t suite, const uint8_t *kx)
+{
+    static const uint16_t groups[] = { SSF_TLS_GROUP_X25519, SSF_TLS_GROUP_SECP256R1 };
+    static const uint8_t p256[65] = { 0x04u };
+    uint8_t other[2];
+
+    _UTChDefault(ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
+    _UTChExtList(ch, SSF_TLS_EXT_SUPPORTED_GROUPS, groups, 2u);
+    /* Is the one share left out, or another put beside it? */
+    if (v == UT_CH2_NO_SHARE) _UTChShares(ch, 0, 0, 0, 0);
+    else if (v == UT_CH2_TWO_SHARES)
+    {
+        _UTW16(ch, SSF_TLS_EXT_KEY_SHARE);
+        _UTW16(ch, 2u + (4u + 32u) + (4u + sizeof(p256)));
+        _UTW16(ch, (4u + 32u) + (4u + sizeof(p256)));
+        _UTW16(ch, SSF_TLS_GROUP_X25519);
+        _UTW16(ch, 32u);
+        _UTWBytes(ch, kx, 32u);
+        _UTW16(ch, SSF_TLS_GROUP_SECP256R1);
+        _UTW16(ch, sizeof(p256));
+        _UTWBytes(ch, p256, sizeof(p256));
+    }
+    else _UTChShareBytes(ch, SSF_TLS_GROUP_X25519, kx, 32u);
+    if (v == UT_CH2_EARLY_DATA) _UTChExt(ch, 42u, NULL, 0);
+    _UTChEnd(ch);
+    /* Is the session id changed (its last byte), or the suite list cut to another suite? */
+    if (v == UT_CH2_SESSION_ID) ch->buf[38u + _utChSidLen] ^= 0x01u;
+    if (v == UT_CH2_SUITE)
+    {
+        /* The default list starts at the session id's end; a suite in it is not chosen */
+        other[0] = 0x13u;
+        other[1] = (suite == SSF_TLS_CS_AES_128_GCM_SHA256) ? 0x02u : 0x01u;
+        SSF_ASSERT(ch->buf[39u + _utChSidLen + 1u] == sizeof(_utSuitesAll));
+        memcpy(&ch->buf[39u + _utChSidLen + 2u], other, sizeof(other));
+        memcpy(&ch->buf[39u + _utChSidLen + 4u], other, sizeof(other));
+        memcpy(&ch->buf[39u + _utChSidLen + 6u], other, sizeof(other));
+        memcpy(&ch->buf[39u + _utChSidLen + 8u], other, sizeof(other));
+    }
+    if (v == UT_CH2_NOT_HELLO) ch->buf[0] = SSF_TLS_HS_FINISHED;
+}
+
+/* Queues ch to child 0 as one plaintext record of record version 0x0303 */
+static void _UTQueueCh(const UTCH_t *ch)
+{
+    uint8_t hdr[5] = { 0x16u, 0x03u, 0x03u, 0u, 0u };
+
+    hdr[3] = (uint8_t)(ch->len >> 8);
+    hdr[4] = (uint8_t)ch->len;
+    _UTSockQueue(&_utSock[0], hdr, sizeof(hdr));
+    _UTSockQueue(&_utSock[0], ch->buf, ch->len);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* HelloRetryRequest with the server's own choices; ClientHello2 checks; compatibility CCS.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestHrr(void)
+{
+    static const uint8_t hrrExt[12] = { 0x00u, 0x33u, 0x00u, 0x02u, 0x00u, 0x1du,
+                                        0x00u, 0x2bu, 0x00u, 0x02u, 0x03u, 0x04u };
+    static const uint8_t ccs[6] = { 0x14u, 0x03u, 0x03u, 0x00u, 0x01u, 0x01u };
+    static const uint8_t descs[UT_CH2_COUNT] = { 0u, SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                                 SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                                 SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                                 SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                                 SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                                 SSF_TLS_ALERT_UNEXPECTED_MSG };
+    static const uint16_t groupX25519 = SSF_TLS_GROUP_X25519;
+    uint8_t priv[32];
+    uint8_t kx[32];
+    UTCH_t ch;
+    uint32_t v;
+    uint32_t s;
+    size_t hrrLen;
+    size_t off;
+    uint16_t suite;
+
+    _UTSetup(UT_TLSD_LONG);
+    SSF_ASSERT(SSFX25519KeyGen(priv, kx));
+    /* With a session id (then the change_cipher_spec follows the retry) and without one */
+    for (s = 0; s < 2u; s++)
+    {
+        _utChSidLen = (s == 0u) ? 32u : 0u;
+        for (v = 0; v < UT_CH2_COUNT; v++)
+        {
+            /* An empty session id has no byte to change */
+            if ((v == UT_CH2_SESSION_ID) && (_utChSidLen == 0u)) continue;
+            /* ClientHello1 lists X25519 without a share: a retry asks for one */
+            _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
+            _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, &groupX25519, 1u);
+            _UTChShares(&ch, 0, 0, 0, 0);
+            _UTChEnd(&ch);
+            SSF_ASSERT(_UTChFlight(&ch) == SSF_NET_IO_WANT_READ);
+            SSF_ASSERT(_utConn[0].isHrr && (_utConn[0].hsStep != 0u));
+            suite = _utConn[0].rec.cipherSuite;
+            /* The HelloRetryRequest: retry random, session id echo, suite, the two extensions */
+            hrrLen = _UTRecordAt(0, 0, SSF_TLS_CT_HANDSHAKE, SSF_TLSD_CONFIG_MAX_SEND_RECORD);
+            SSF_ASSERT(hrrLen == (5u + 4u + 2u + 32u + 1u + _utChSidLen + 3u + 2u + 12u));
+            SSF_ASSERT(_utSock[0].tx[5] == SSF_TLS_HS_SERVER_HELLO);
+            SSF_ASSERT(memcmp(&_utSock[0].tx[11], SSFTLSRecHrrRandom, 32u) == 0);
+            SSF_ASSERT(_utSock[0].tx[43] == _utChSidLen);
+            SSF_ASSERT(memcmp(&_utSock[0].tx[44], _utSid, _utChSidLen) == 0);
+            off = 44u + _utChSidLen;
+            SSF_ASSERT((_utSock[0].tx[off] == (uint8_t)(suite >> 8)) &&
+                       (_utSock[0].tx[off + 1u] == (uint8_t)suite));
+            SSF_ASSERT(memcmp(&_utSock[0].tx[off + 5u], hrrExt, sizeof(hrrExt)) == 0);
+            /* Then a change_cipher_spec only after a session id (D.4) */
+            SSF_ASSERT(_UTSent(0, _utSock[0].tx, hrrLen, ccs, (s == 0u) ? sizeof(ccs) : 0u));
+            off = _utSock[0].txLen;
+            /* A client change_cipher_spec before ClientHello2 is dropped */
+            _UTSockQueue(&_utSock[0], ccs, sizeof(ccs));
+            _UTHrrCh2(&ch, v, suite, kx);
+            _UTQueueCh(&ch);
+            /* Is it a conforming ClientHello2? */
+            if (v == UT_CH2_OK)
+            {
+                /* Yes, the ServerHello for X25519, with no second change_cipher_spec */
+                SSF_ASSERT(_UTPump(0, NULL) == SSF_NET_IO_WANT_READ);
+                SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+                SSF_ASSERT(_utSock[0].tx[off] == SSF_TLS_CT_HANDSHAKE);
+                SSF_ASSERT(_utSock[0].tx[off + 5u] == SSF_TLS_HS_SERVER_HELLO);
+                SSF_ASSERT(memcmp(&_utSock[0].tx[off + 11u], SSFTLSRecHrrRandom, 32u) != 0);
+                off += _UTRecordAt(0, off, SSF_TLS_CT_HANDSHAKE, SSF_TLSD_CONFIG_MAX_SEND_RECORD);
+                SSF_ASSERT(_utConn[0].group == SSF_TLS_GROUP_X25519);
+                SSF_ASSERT(_utSock[0].tx[off] == SSF_TLS_CT_APPLICATION);
+            }
+            else
+            {
+                /* No, one plaintext fatal alert */
+                SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
+                SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+                SSF_ASSERT(_utSock[0].txLen == (off + 7u));
+                SSF_ASSERT((_utSock[0].tx[off] == SSF_TLS_CT_ALERT) &&
+                           (_utSock[0].tx[off + 5u] == 2u));
+                SSF_ASSERT(_utSock[0].tx[off + 6u] == descs[v]);
+                SSF_ASSERT(_utLs.holder[0] == NULL);
+            }
+            _UTChDone();
+        }
+    }
+    _utChSidLen = 32u;
+
+#if (SSF_TLSD_CONFIG_HRR_FOR_PQ == 1) && (SSF_MLKEM_CONFIG_ENABLE_768 == 1)
+    /* An X25519 share with X25519MLKEM768 listed: a retry upgrades to the hybrid (D05a) */
+    {
+        static const UTGroup_t xm = { SSF_TLS_GROUP_X25519MLKEM768, 32u, SSF_MLKEM_768_EK_SIZE,
+                                      SSF_MLKEM_768_CT_SIZE + 32u, false };
+        static uint8_t share[SSF_MLKEM_768_EK_SIZE + 32u];
+
+        _UTChDefault(&ch, 0);
+        _UTChEnd(&ch);
+        SSF_ASSERT(_UTChFlight(&ch) == SSF_NET_IO_WANT_READ);
+        SSF_ASSERT(_utConn[0].isHrr && (_utConn[0].group == SSF_TLS_GROUP_X25519MLKEM768));
+        hrrLen = _UTRecordAt(0, 0, SSF_TLS_CT_HANDSHAKE, SSF_TLSD_CONFIG_MAX_SEND_RECORD);
+        SSF_ASSERT((_utSock[0].tx[hrrLen - 8u] == 0x11u) &&
+                   (_utSock[0].tx[hrrLen - 7u] == 0xecu));
+        off = _utSock[0].txLen;
+        _UTMakeShare(&xm, share);
+        _UTChDefault(&ch, UT_CH_NO_SHARE);
+        _UTChShareBytes(&ch, SSF_TLS_GROUP_X25519MLKEM768, share, sizeof(share));
+        _UTChEnd(&ch);
+        _UTQueueCh(&ch);
+        SSF_ASSERT(_UTPump(0, NULL) == SSF_NET_IO_WANT_READ);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+        SSF_ASSERT(_utSock[0].tx[off] == SSF_TLS_CT_HANDSHAKE);
+        SSF_ASSERT(_utConn[0].clientShareLen == sizeof(share));
+        _UTChDone();
+    }
+#endif
+    _UTTeardown();
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Runs the ssftlsd unit tests.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
@@ -1875,5 +2121,9 @@ void SSFTLSDUnitTest(void)
     _SSFTLSDUnitTestRfc8448();
     _SSFTLSDUnitTestFlight();
     _SSFTLSDUnitTestKeyExchange();
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+    _SSFTLSDUnitTestRfc8448Hrr();
+#endif
+    _SSFTLSDUnitTestHrr();
 }
 #endif /* SSF_CONFIG_TLSD_UNIT_TEST */

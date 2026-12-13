@@ -57,6 +57,14 @@ void *_ssftlsrecScrubTestHookCtx = NULL;
 #endif
 #define _SSF_TLSREC_SCRUB(buf) SSFTLSRecScrub(#buf, (buf), sizeof(buf))
 
+/* The HelloRetryRequest random: SHA-256 of "HelloRetryRequest" (RFC 8446 4.1.3) */
+const uint8_t SSFTLSRecHrrRandom[32] = {
+    0xCFu, 0x21u, 0xADu, 0x74u, 0xE5u, 0x9Au, 0x61u, 0x11u,
+    0xBEu, 0x1Du, 0x8Cu, 0x02u, 0x1Eu, 0x65u, 0xB8u, 0x91u,
+    0xC2u, 0xA2u, 0x11u, 0x16u, 0x7Au, 0xBBu, 0x8Cu, 0x5Eu,
+    0x07u, 0x9Eu, 0x09u, 0xE2u, 0xC8u, 0xA8u, 0x33u, 0x9Cu
+};
+
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: big-endian decoding helpers                                                         */
 /* --------------------------------------------------------------------------------------------- */

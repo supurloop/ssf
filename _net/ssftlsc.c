@@ -1517,14 +1517,6 @@ static void _SSFTLSCVerifySigWork(void *ctx)
     w->sigVerifyOk = verified;
 }
 
-/* HelloRetryRequest sentinel random (RFC 8446 4.1.3) */
-static const uint8_t _SSFTLSCHrrSentinel[32] = {
-    0xCFu, 0x21u, 0xADu, 0x74u, 0xE5u, 0x9Au, 0x61u, 0x11u,
-    0xBEu, 0x1Du, 0x8Cu, 0x02u, 0x1Eu, 0x65u, 0xB8u, 0x91u,
-    0xC2u, 0xA2u, 0x11u, 0x16u, 0x7Au, 0xBBu, 0x8Cu, 0x5Eu,
-    0x07u, 0x9Eu, 0x09u, 0xE2u, 0xC8u, 0xA8u, 0x33u, 0x9Cu
-};
-
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: SEND_CH state; sends the ClientHello and receives the ServerHello, resumable        */
 /* --------------------------------------------------------------------------------------------- */
@@ -1703,7 +1695,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             ptLen = 4u + bodyLen;
 
             /* Is it a HelloRetryRequest (RFC 8446 4.1.4)? */
-            if ((ptLen >= 38u) && (memcmp(&buf[6], _SSFTLSCHrrSentinel, 32) == 0))
+            if ((ptLen >= 38u) && (memcmp(&buf[6], SSFTLSRecHrrRandom, 32) == 0))
             {
                 /* Yes, all its non-idempotent work runs here, then case 10 */
                 uint16_t hrrGroup = 0;
@@ -1964,7 +1956,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             buf = (uint8_t *)msg;
             ptLen = 4u + bodyLen;
 
-            if ((ptLen >= 38u) && (memcmp(&buf[6], _SSFTLSCHrrSentinel, 32) == 0))
+            if ((ptLen >= 38u) && (memcmp(&buf[6], SSFTLSRecHrrRandom, 32) == 0))
             { SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Double HRR not supported");
               _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR; }
 

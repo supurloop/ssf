@@ -12,8 +12,10 @@
 /*   - no SSF assertion (SSFPortAssert exits, which libFuzzer reports);                          */
 /*   - the server sends nothing; or exactly one plaintext fatal alert (2-byte body, level 2)    */
 /*     with a description it may send before its ServerHello; or a whole ServerHello (key_share */
-/*     then supported_versions) in plaintext records, a change_cipher_spec only after a          */
-/*     legacy_session_id, then only protected records;                                           */
+/*     then supported_versions) in plaintext records, a change_cipher_spec iff the client sent  */
+/*     a legacy_session_id, then only protected records; or first a HelloRetryRequest (only     */
+/*     selected_group and supported_versions) with that change_cipher_spec, then nothing, one  */
+/*     plaintext alert, or the ServerHello with the same session id and no second one;          */
 /*   - recv() returns WANT_WRITE after each crypto step, WANT_READ while waiting, ERROR/CLOSED  */
 /*     once failed; the child ends in HANDSHAKE (waiting) or ERROR, never CONNECTED (no client   */
 /*     Finished can be forged), and close() gives the permit back and leaves the child idle.     */
@@ -194,51 +196,97 @@ static size_t _FuzzRecord(size_t off)
     return 5u + fragLen;
 }
 
-/* Checks the output: nothing, one known alert, or ServerHello, [CCS], protected records         */
-static void _FuzzCheckOutput(void)
+/* Reads one ServerHello or HelloRetryRequest at tx[*offInOut], whole, and checks its form */
+static void _FuzzHello(size_t *offInOut, size_t *sidLenOut, bool *isHrrOut)
 {
     static uint8_t sh[FUZZ_TD_TX_CAP];
     size_t shLen = 0;
-    size_t off = 0;
+    size_t off = *offInOut;
     size_t sidLen;
     size_t extEnd;
+
+    /* Its records, plaintext handshake ones, until the message is whole */
+    do
+    {
+        size_t n;
+
+        FUZZ_TD_CHECK((off < _sock.txLen) && (_sock.tx[off] == SSF_TLS_CT_HANDSHAKE));
+        n = _FuzzRecord(off);
+        memcpy(&sh[shLen], &_sock.tx[off + 5u], n - 5u);
+        shLen += (n - 5u);
+        off += n;
+    } while ((shLen < 4u) ||
+             (shLen < (4u + ((((size_t)sh[1]) << 16) | (((size_t)sh[2]) << 8) | sh[3]))));
+    FUZZ_TD_CHECK(sh[0] == SSF_TLS_HS_SERVER_HELLO);
+    FUZZ_TD_CHECK(((((size_t)sh[1]) << 16) | (((size_t)sh[2]) << 8) | sh[3]) == (shLen - 4u));
+    FUZZ_TD_CHECK(shLen >= (4u + 2u + 32u + 1u));
+    FUZZ_TD_CHECK((sh[4] == 0x03u) && (sh[5] == 0x03u));
+    sidLen = sh[38];
+    FUZZ_TD_CHECK((sidLen <= 32u) && (shLen >= (39u + sidLen + 5u + 6u + 6u)));
+    FUZZ_TD_CHECK(sh[39u + sidLen + 2u] == 0u);
+    extEnd = 39u + sidLen + 5u + ((((size_t)sh[39u + sidLen + 3u]) << 8) |
+                                  sh[39u + sidLen + 4u]);
+    FUZZ_TD_CHECK(extEnd == shLen);
+    /* key_share first, supported_versions last (RFC 8446 4.1.3, 4.1.4) */
+    FUZZ_TD_CHECK((sh[39u + sidLen + 5u] == 0x00u) && (sh[39u + sidLen + 6u] == 0x33u));
+    FUZZ_TD_CHECK(memcmp(&sh[shLen - 6u], "\x00\x2b\x00\x02\x03\x04", 6u) == 0);
+    *isHrrOut = (memcmp(&sh[6], SSFTLSRecHrrRandom, 32u) == 0);
+    /* A HelloRetryRequest holds just selected_group and supported_versions */
+    if (*isHrrOut) FUZZ_TD_CHECK(shLen == (39u + sidLen + 5u + 6u + 6u));
+    *sidLenOut = sidLen;
+    *offInOut = off;
+}
+
+/* Checks the one plaintext fatal alert at tx[off], the last record */
+static void _FuzzPlainAlert(size_t off)
+{
+    FUZZ_TD_CHECK(_sock.txLen == (off + 7u));
+    FUZZ_TD_CHECK((_sock.tx[off + 3u] == 0u) && (_sock.tx[off + 4u] == 2u) &&
+                  (_sock.tx[off + 5u] == 2u));
+    FUZZ_TD_CHECK(_FuzzKnownAlert(_sock.tx[off + 6u]));
+}
+
+/* Returns true if a change_cipher_spec is at tx[off], checking it */
+static bool _FuzzCcs(size_t off)
+{
+    if ((off >= _sock.txLen) || (_sock.tx[off] != SSF_TLS_CT_CHANGE_CIPHER)) return false;
+    FUZZ_TD_CHECK((_FuzzRecord(off) == 6u) && (_sock.tx[off + 5u] == 1u));
+    return true;
+}
+
+/* Checks the output: an alert, or [HelloRetryRequest [CCS] [alert]], ServerHello, [CCS], ... */
+static void _FuzzCheckOutput(void)
+{
+    size_t off = 0;
+    size_t sidLen;
+    size_t sidLen2;
+    bool isHrr;
+    bool isHrr2;
 
     if (_sock.txLen == 0u) return;
     /* An alert first is the only record */
     if (_sock.tx[0] == SSF_TLS_CT_ALERT)
     {
-        FUZZ_TD_CHECK(_sock.txLen == 7u);
-        FUZZ_TD_CHECK((_sock.tx[3] == 0u) && (_sock.tx[4] == 2u) && (_sock.tx[5] == 2u));
-        FUZZ_TD_CHECK(_FuzzKnownAlert(_sock.tx[6]));
+        _FuzzPlainAlert(0);
         return;
     }
-    /* Else the ServerHello, whole (RFC 8446 4.1.3), key_share then supported_versions */
-    while ((off < _sock.txLen) && (_sock.tx[off] == SSF_TLS_CT_HANDSHAKE))
+    _FuzzHello(&off, &sidLen, &isHrr);
+    /* A change_cipher_spec follows the first message iff a legacy_session_id came (D.4) */
+    FUZZ_TD_CHECK(_FuzzCcs(off) == (sidLen != 0u));
+    if (sidLen != 0u) off += 6u;
+    /* Was it a HelloRetryRequest? */
+    if (isHrr)
     {
-        size_t n = _FuzzRecord(off);
-
-        memcpy(&sh[shLen], &_sock.tx[off + 5u], n - 5u);
-        shLen += (n - 5u);
-        off += n;
-    }
-    FUZZ_TD_CHECK(shLen >= (4u + 2u + 32u + 1u));
-    FUZZ_TD_CHECK(sh[0] == SSF_TLS_HS_SERVER_HELLO);
-    FUZZ_TD_CHECK(((((size_t)sh[1]) << 16) | (((size_t)sh[2]) << 8) | sh[3]) == (shLen - 4u));
-    FUZZ_TD_CHECK((sh[4] == 0x03u) && (sh[5] == 0x03u));
-    sidLen = sh[38];
-    FUZZ_TD_CHECK((sidLen <= 32u) && (shLen >= (39u + sidLen + 5u + 8u + 6u)));
-    FUZZ_TD_CHECK(sh[39u + sidLen + 2u] == 0u);
-    extEnd = 39u + sidLen + 5u + ((((size_t)sh[39u + sidLen + 3u]) << 8) |
-                                  sh[39u + sidLen + 4u]);
-    FUZZ_TD_CHECK(extEnd == shLen);
-    FUZZ_TD_CHECK((sh[39u + sidLen + 5u] == 0x00u) && (sh[39u + sidLen + 6u] == 0x33u));
-    FUZZ_TD_CHECK(memcmp(&sh[shLen - 6u], "\x00\x2b\x00\x02\x03\x04", 6u) == 0);
-    /* change_cipher_spec only for a client that sent a legacy_session_id (RFC 8446 D.4) */
-    if ((off < _sock.txLen) && (_sock.tx[off] == SSF_TLS_CT_CHANGE_CIPHER))
-    {
-        FUZZ_TD_CHECK(sidLen != 0u);
-        FUZZ_TD_CHECK((_FuzzRecord(off) == 6u) && (_sock.tx[off + 5u] == 1u));
-        off += 6u;
+        /* Yes: then nothing (waiting), the alert refusing ClientHello2, or a ServerHello */
+        if (off == _sock.txLen) return;
+        if (_sock.tx[off] == SSF_TLS_CT_ALERT)
+        {
+            _FuzzPlainAlert(off);
+            return;
+        }
+        _FuzzHello(&off, &sidLen2, &isHrr2);
+        FUZZ_TD_CHECK((isHrr2 == false) && (sidLen2 == sidLen));
+        FUZZ_TD_CHECK(_FuzzCcs(off) == false);
     }
     /* Everything after is protected */
     while (off < _sock.txLen)

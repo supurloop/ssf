@@ -47,8 +47,8 @@ an application never calls it.
   cannot keep a call from returning.
 - **Secrets** are wiped with [`Scrub`](#ssftlsrecscrub); in a role's unit-test build each wipe
   is reported to `_ssftlsrecScrubTestHook`.
-- **No DBC in the byte helpers** `_SSFTLSRecGet16` and `_SSFTLSRecGet24`: they run per field on
-  buffers the callers have bounded.
+- **No DBC in the byte helpers** `_SSFTLSRecGet16`, `_SSFTLSRecGet24` and `_SSFTLSRecPut24`: they
+  run per field on buffers the callers have bounded.
 
 <a id="api-summary"></a>
 
@@ -82,6 +82,8 @@ an application never calls it.
 | [`void SSFTLSRecEnterAppSendKeys(r)`](#ssftlsrecenterappsendkeys) | Send with this side's application keys |
 | [`void SSFTLSRecExport(r, labelStr, contextOpt, contextLen, okmOut, okmLen)`](#ssftlsrecexport) | TLS-Exporter keying material |
 | [`bool SSFTLSRecCertMatchesKey(der, derLen, key)`](#ssftlsreccertmatcheskey) | Check a leaf certificate holds a private key's public key |
+| [`size_t SSFTLSRecCertMsgLen(chainLens, count)`](#ssftlsreccertmsglen) | Length of a chain's Certificate message |
+| [`void SSFTLSRecCertMsgCopy(chainDer, chainLens, count, off, dstOut, dstSize)`](#ssftlsreccertmsgcopy) | Part of a chain's Certificate message |
 
 <a id="function-reference"></a>
 
@@ -530,3 +532,45 @@ key holds; other types by the public key bytes). The certificate is parsed on th
 
 **Returns:** true if the certificate parses and holds `key`'s public key; false otherwise,
 including for a key of type `SSF_PKEY_TYPE_NONE`.
+
+<a id="ssftlsreccertmsglen"></a>
+
+### [↑](#functions) [`size_t SSFTLSRecCertMsgLen()`](#functions)
+
+```c
+size_t SSFTLSRecCertMsgLen(const uint32_t *chainLens, uint8_t count);
+```
+
+Length of the Certificate message (RFC 8446 4.4.2) for a chain: an empty
+certificate_request_context, and each entry with no extensions. A role sends it record by record
+with [`SSFTLSRecCertMsgCopy`](#ssftlsreccertmsgcopy), so it is never built whole.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `chainLens` | in | `const uint32_t *` | DER length of each certificate, leaf first; `NULL` only with `count` `0` |
+| `count` | in | `uint8_t` | Certificates in the chain; `0` is an empty Certificate |
+
+**Returns:** the message length, header included.
+
+<a id="ssftlsreccertmsgcopy"></a>
+
+### [↑](#functions) [`void SSFTLSRecCertMsgCopy()`](#functions)
+
+```c
+void SSFTLSRecCertMsgCopy(const uint8_t *const *chainDer, const uint32_t *chainLens,
+                          uint8_t count, size_t off, uint8_t *dstOut, size_t dstSize);
+```
+
+Copies bytes `off` to `off + dstSize` of the chain's Certificate message, reading the
+certificates in place.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `chainDer` | in | `const uint8_t *const *` | DER certificates, leaf first; `NULL` only with `count` `0` |
+| `chainLens` | in | `const uint32_t *` | Their lengths; `NULL` only with `count` `0` |
+| `count` | in | `uint8_t` | Certificates in the chain |
+| `off` | in | `size_t` | First message byte to copy |
+| `dstOut` | out | `uint8_t *` | Receives the bytes. Non-`NULL`. |
+| `dstSize` | in | `size_t` | Bytes to copy; `off + dstSize` at most [`SSFTLSRecCertMsgLen`](#ssftlsreccertmsglen) |
+
+**Returns:** nothing.

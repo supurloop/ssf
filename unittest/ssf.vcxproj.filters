@@ -700,6 +700,9 @@
     <ClInclude Include="_net\ssftlsc_ut_rfc8448.h">
       <Filter>_net</Filter>
     </ClInclude>
+    <ClInclude Include="_net\ssftlsd_ut_rfc8448.h">
+      <Filter>_net</Filter>
+    </ClInclude>
     <ClInclude Include="..\_opt\ssfasn1_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>

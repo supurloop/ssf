@@ -37,6 +37,13 @@
 #include "ssfnet.h"
 #include "ssfrsa.h"
 #include "ssfstr.h"
+#include "ssfhkdf.h"
+#include "ssfprng.h"
+#include "ssfx25519.h"
+#include "ssfecdsa.h"
+#include "ssfed25519.h"
+#include "ssfmldsa.h"
+#include "ssfsha2.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Module defines                                                                                */
@@ -67,6 +74,23 @@
 #define SSF_TLSD_SEEN_PSK (0x0200ul)
 #define SSF_TLSD_SEEN_PSK_MODES (0x0400ul)
 
+/* Where a child is within SSF_TLSD_CONN_HANDSHAKE */
+#define SSF_TLSD_STEP_RECV_CH (0u)               /* Reading the ClientHello */
+#define SSF_TLSD_STEP_KEYX (1u)                  /* Key exchange and ServerHello (a crypto step) */
+#define SSF_TLSD_STEP_SEND_SH (2u)               /* Sending the ServerHello */
+#define SSF_TLSD_STEP_CCS (3u)                   /* Sending change_cipher_spec, if any */
+#define SSF_TLSD_STEP_SIGN (4u)                  /* The flight and its signature (a crypto step) */
+#define SSF_TLSD_STEP_SEND_FLIGHT (5u)           /* Sending EE, Certificate, CV, Finished */
+#define SSF_TLSD_STEP_RECV_FIN (6u)              /* Reading the client Finished */
+
+/* The largest EncryptedExtensions: server_name, a 255-byte ALPN name, record_size_limit */
+#define SSF_TLSD_EE_MAX (6u + 4u + (7u + 255u) + 6u)
+/* The largest Finished */
+#define SSF_TLSD_FIN_MAX (4u + SSF_TLS_MAX_HASH_SIZE)
+/* The largest ServerHello: a 32-byte session id and SecP384r1MLKEM1024's share */
+#define SSF_TLSD_SH_MAX (4u + 2u + 32u + 33u + 3u + 2u + (8u + 97u + 1568u) + 6u)
+typedef char _SSFTLSDServerHelloFits_t[(SSF_TLSD_HSBUF_SIZE >= SSF_TLSD_SH_MAX) ? 1 : -1];
+
 /* The groups, suites and signatures this build can compute */
 #define _SSF_TLSD_P256 (SSF_EC_CONFIG_ENABLE_P256 == 1)
 #define _SSF_TLSD_P384 (SSF_EC_CONFIG_ENABLE_P384 == 1)
@@ -80,6 +104,10 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Module variables                                                                              */
 /* --------------------------------------------------------------------------------------------- */
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+SSFTLSDUTInject_t _ssftlsdUTInject;
+#endif
+
 /* Cipher suites in the server's preference order */
 static const uint16_t _SSFTLSDSuites[] = {
     SSF_TLS_CS_CHACHA20_POLY1305_SHA256,
@@ -358,6 +386,18 @@ static bool _SSFTLSDTakePermit(SSFTLSDConn_t *c, SSFPortTick_t now)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Wipes the handshake secrets the child holds.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDWipeSecrets(SSFTLSDConn_t *c)
+{
+    SSF_REQUIRE(c != NULL);
+
+    SSFTLSRecScrub("handshakeSecret", c->handshakeSecret, sizeof(c->handshakeSecret));
+    SSFTLSRecScrub("clientHsSecret", c->clientHsSecret, sizeof(c->clientHsSecret));
+    SSFTLSRecScrub("serverHsSecret", c->serverHsSecret, sizeof(c->serverHsSecret));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Ends a failed connection; returns CLOSED if the peer closed, else ERROR.                      */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFTLSDFail(SSFTLSDConn_t *c)
@@ -367,6 +407,7 @@ static SSFNetIOResult_t _SSFTLSDFail(SSFTLSDConn_t *c)
     SSF_REQUIRE(c != NULL);
 
     nr = SSFTLSRecFail(&c->rec);
+    _SSFTLSDWipeSecrets(c);
     _SSFTLSDReleasePermit(c);
     c->state = SSF_TLSD_CONN_ERROR;
     return nr;
@@ -383,6 +424,7 @@ static void _SSFTLSDExpire(SSFTLSDConn_t *c)
     SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "Handshake timed out");
     SSFTLSRecClose(&c->rec, true);
     SSFTLSRecWipe(&c->rec);
+    _SSFTLSDWipeSecrets(c);
     _SSFTLSDReleasePermit(c);
     c->state = SSF_TLSD_CONN_ERROR;
 }
@@ -926,10 +968,20 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
             return _SSFTLSDRefuse(c, "server_name not served", SSF_TLSD_ALERT_UNRECOGNIZED_NAME,
                                   alertOut);
         }
+        c->isSniAck = true;
     }
 
     /* The server's first cipher suite the client lists */
     c->rec.cipherSuite = 0;
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    /* Is the RFC 8448 replay's suite injected and listed? */
+    if ((_ssftlsdUTInject.suite != 0u) &&
+        _SSFTLSDListHas(suites, suitesLen, _ssftlsdUTInject.suite))
+    {
+        /* Yes */
+        c->rec.cipherSuite = _ssftlsdUTInject.suite;
+    }
+#endif
     for (i = 0; (i < (sizeof(_SSFTLSDSuites) / sizeof(_SSFTLSDSuites[0]))) &&
                 (c->rec.cipherSuite == 0u); i++)
     {
@@ -986,43 +1038,873 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Advances the server handshake.                                                                */
+/* Writes v as a big-endian 16-bit value at bufOut.                                              */
 /* --------------------------------------------------------------------------------------------- */
-static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
+static void _SSFTLSDPut16(uint8_t *bufOut, size_t v)
+{
+    bufOut[0] = (uint8_t)((v >> 8) & 0xFFu);
+    bufOut[1] = (uint8_t)(v & 0xFFu);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes v as a big-endian 24-bit value at bufOut.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDPut24(uint8_t *bufOut, size_t v)
+{
+    bufOut[0] = (uint8_t)((v >> 16) & 0xFFu);
+    _SSFTLSDPut16(&bufOut[1], v);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets the hash and key length of the chosen cipher suite.                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDSetSuite(SSFTLSDConn_t *c)
+{
+    SSF_REQUIRE(c != NULL);
+
+    switch (c->rec.cipherSuite)
+    {
+    case SSF_TLS_CS_AES_256_GCM_SHA384:
+        c->rec.hash = SSF_HMAC_HASH_SHA384; c->rec.hashLen = 48; c->rec.keyLen = 32; break;
+    case SSF_TLS_CS_CHACHA20_POLY1305_SHA256:
+        c->rec.hash = SSF_HMAC_HASH_SHA256; c->rec.hashLen = 32; c->rec.keyLen = 32; break;
+    case SSF_TLS_CS_AES_128_GCM_SHA256:
+    case SSF_TLS_CS_AES_128_CCM_SHA256:
+        c->rec.hash = SSF_HMAC_HASH_SHA256; c->rec.hashLen = 32; c->rec.keyLen = 16; break;
+    default:
+        SSF_ERROR();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fills bufOut with public random bytes (ssfprng, one entropy draw); false if the draw fails.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDGetPublicRandom(uint8_t *bufOut, size_t bufLen)
+{
+    SSFPRNGContext_t prng;
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+    size_t n;
+
+    SSF_REQUIRE(bufOut != NULL);
+
+    if (!SSFPortGetEntropy(seed, (uint16_t)sizeof(seed))) return false;
+    SSFPRNGInitContext(&prng, seed, sizeof(seed));
+    SSFTLSRecScrub("prngSeed", seed, sizeof(seed));
+    while (bufLen > 0u)
+    {
+        n = SSF_MIN(bufLen, (size_t)SSF_PRNG_RANDOM_MAX_SIZE);
+        SSFPRNGGetRandom(&prng, bufOut, n);
+        bufOut += n;
+        bufLen -= n;
+    }
+    SSFPRNGDeInitContext(&prng);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Makes an X25519 key pair, public key at pubOut; false if it cannot.                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDX25519KeyGen(uint8_t privOut[32], uint8_t pubOut[32])
+{
+    SSF_REQUIRE(privOut != NULL);
+    SSF_REQUIRE(pubOut != NULL);
+
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    /* Is the RFC 8448 replay's key injected? */
+    if (_ssftlsdUTInject.x25519Priv != NULL)
+    {
+        /* Yes */
+        memcpy(privOut, _ssftlsdUTInject.x25519Priv, 32u);
+        SSFX25519PubKeyFromPrivKey(privOut, pubOut);
+        return true;
+    }
+#endif
+    return SSFX25519KeyGen(privOut, pubOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Completes an ECDHE exchange: point at pubOut, secret at secretOut; else false, *alertOut.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDEcdhe(SSFECCurve_t curve, size_t coord, const uint8_t *peer,
+                          uint8_t *pubOut, uint8_t *secretOut, uint8_t *alertOut)
+{
+    uint8_t priv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    size_t pubLen = 0;
+    size_t secretLen = 0;
+    bool isOk;
+
+    SSF_REQUIRE(peer != NULL);
+    SSF_REQUIRE(pubOut != NULL);
+    SSF_REQUIRE(secretOut != NULL);
+    SSF_REQUIRE(alertOut != NULL);
+
+    *alertOut = SSF_TLS_ALERT_INTERNAL_ERROR;
+    isOk = SSFECDSAKeyGen(curve, priv, sizeof(priv), pubOut, (2u * coord) + 1u, &pubLen) &&
+           (pubLen == ((2u * coord) + 1u));
+    /* Was the key made? */
+    if (isOk)
+    {
+        /* Yes, a client point off the curve fails here (RFC 8446 4.2.8.2) */
+        *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
+        isOk = SSFECDHComputeSecret(curve, priv, coord, peer, (2u * coord) + 1u, secretOut,
+                                    coord, &secretLen) && (secretLen == coord);
+    }
+    SSFTLSRecScrub("ecdhePriv", priv, sizeof(priv));
+    return isOk;
+}
+
+#if _SSF_TLSD_XM || _SSF_TLSD_H256 || _SSF_TLSD_H384
+/* --------------------------------------------------------------------------------------------- */
+/* Encapsulates to the client's ML-KEM key: ciphertext, K at secretOut; else false, *alertOut.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDEncaps(SSFMLKEMParam_t kem, const uint8_t *ek, size_t ekLen, uint8_t *ctOut,
+                           size_t ctSize, uint8_t *secretOut, uint8_t *alertOut)
+{
+    SSF_REQUIRE(ek != NULL);
+    SSF_REQUIRE(ctOut != NULL);
+    SSF_REQUIRE(secretOut != NULL);
+    SSF_REQUIRE(alertOut != NULL);
+
+    /* Does the key fail FIPS 203's input check (7.2)? */
+    if (!SSFMLKEMCheckEncapsKey(kem, ek, ekLen))
+    {
+        /* Yes */
+        *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
+        return false;
+    }
+    *alertOut = SSF_TLS_ALERT_INTERNAL_ERROR;
+    return SSFMLKEMEncaps(kem, ek, ekLen, ctOut, ctSize, secretOut);
+}
+#endif
+
+/* --------------------------------------------------------------------------------------------- */
+/* Makes the server share and shared secret (RFC 10024 3); else false with *alertOut.            */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFTLSDKeyExchange(SSFTLSDConn_t *c, uint8_t *shareOut,
+                                             size_t *shareLenOut, uint8_t *secretOut,
+                                             size_t *secretLenOut, uint8_t *alertOut)
+{
+    uint8_t xPriv[32];
+    const uint8_t *cs;
+    bool isOk = false;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(shareOut != NULL);
+    SSF_REQUIRE(shareLenOut != NULL);
+    SSF_REQUIRE(secretOut != NULL);
+    SSF_REQUIRE(secretLenOut != NULL);
+    SSF_REQUIRE(alertOut != NULL);
+
+    cs = c->clientShare;
+    *alertOut = SSF_TLS_ALERT_INTERNAL_ERROR;
+    switch (c->group)
+    {
+    case SSF_TLS_GROUP_X25519:
+        *shareLenOut = 32u;
+        *secretLenOut = 32u;
+        /* Was the key made? */
+        if (_SSFTLSDX25519KeyGen(xPriv, shareOut))
+        {
+            /* Yes, an all-zero secret, from a small-order point, fails (RFC 8446 7.4.2) */
+            *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
+            isOk = SSFX25519ComputeSecret(xPriv, cs, secretOut);
+        }
+        break;
+#if _SSF_TLSD_P256
+    case SSF_TLS_GROUP_SECP256R1:
+        *shareLenOut = 65u;
+        *secretLenOut = 32u;
+        isOk = _SSFTLSDEcdhe(SSF_EC_CURVE_P256, 32u, cs, shareOut, secretOut, alertOut);
+        break;
+#endif
+#if _SSF_TLSD_P384
+    case SSF_TLS_GROUP_SECP384R1:
+        *shareLenOut = 97u;
+        *secretLenOut = 48u;
+        isOk = _SSFTLSDEcdhe(SSF_EC_CURVE_P384, 48u, cs, shareOut, secretOut, alertOut);
+        break;
+#endif
+#if _SSF_TLSD_XM
+    case SSF_TLS_GROUP_X25519MLKEM768:
+        /* ML-KEM first in share and secret, X25519 after (RFC 10024 3.1) */
+        *shareLenOut = SSF_MLKEM_768_CT_SIZE + 32u;
+        *secretLenOut = SSF_MLKEM_SHARED_SIZE + 32u;
+        /* Is the encapsulation done and the X25519 key made? */
+        if (_SSFTLSDEncaps(SSF_MLKEM_PARAM_768, cs, SSF_MLKEM_768_EK_SIZE, shareOut,
+                           SSF_MLKEM_768_CT_SIZE, secretOut, alertOut) &&
+            _SSFTLSDX25519KeyGen(xPriv, &shareOut[SSF_MLKEM_768_CT_SIZE]))
+        {
+            /* Yes */
+            *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
+            isOk = SSFX25519ComputeSecret(xPriv, &cs[SSF_MLKEM_768_EK_SIZE],
+                                          &secretOut[SSF_MLKEM_SHARED_SIZE]);
+        }
+        break;
+#endif
+#if _SSF_TLSD_H256
+    case SSF_TLS_GROUP_SECP256R1MLKEM768:
+        /* The ECDHE point first in share and secret, ML-KEM after (RFC 10024 3.2) */
+        *shareLenOut = 65u + SSF_MLKEM_768_CT_SIZE;
+        *secretLenOut = 32u + SSF_MLKEM_SHARED_SIZE;
+        isOk = _SSFTLSDEncaps(SSF_MLKEM_PARAM_768, &cs[65], SSF_MLKEM_768_EK_SIZE,
+                              &shareOut[65], SSF_MLKEM_768_CT_SIZE, &secretOut[32], alertOut) &&
+               _SSFTLSDEcdhe(SSF_EC_CURVE_P256, 32u, cs, shareOut, secretOut, alertOut);
+        break;
+#endif
+#if _SSF_TLSD_H384
+    case SSF_TLS_GROUP_SECP384R1MLKEM1024:
+        *shareLenOut = 97u + SSF_MLKEM_1024_CT_SIZE;
+        *secretLenOut = 48u + SSF_MLKEM_SHARED_SIZE;
+        isOk = _SSFTLSDEncaps(SSF_MLKEM_PARAM_1024, &cs[97], SSF_MLKEM_1024_EK_SIZE,
+                              &shareOut[97], SSF_MLKEM_1024_CT_SIZE, &secretOut[48], alertOut) &&
+               _SSFTLSDEcdhe(SSF_EC_CURVE_P384, 48u, cs, shareOut, secretOut, alertOut);
+        break;
+#endif
+    default:
+        SSF_ERROR();
+    }
+    SSFTLSRecScrub("x25519Priv", xPriv, sizeof(xPriv));
+    return isOk;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Derives the handshake secrets and installs the handshake keys (RFC 8446 7.1, 7.3).            */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE void _SSFTLSDDeriveHandshakeKeys(SSFTLSDConn_t *c, const uint8_t *secret,
+                                                     size_t secretLen)
+{
+    uint8_t emptyHash[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t earlySecret[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t derivedSecret[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t zeros[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t th[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t key[SSF_TLS_MAX_KEY_SIZE];
+    uint8_t iv[SSF_TLS_IV_SIZE];
+    SSFTLSTranscript_t empty = { 0 };
+    const size_t hl = c->rec.hashLen;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(secret != NULL);
+
+    SSFTLSTranscriptInit(&empty, c->rec.hash);
+    SSFTLSTranscriptHash(&empty, emptyHash, sizeof(emptyHash));
+    SSFTLSTranscriptDeInit(&empty);
+
+    /* Early Secret = HKDF-Extract(0, 0) without a PSK; then the Handshake Secret */
+    memset(zeros, 0, sizeof(zeros));
+    SSFHKDFExtract(c->rec.hash, zeros, hl, zeros, hl, earlySecret, sizeof(earlySecret));
+    SSFTLSDeriveSecret(c->rec.hash, earlySecret, hl, "derived", emptyHash, hl, derivedSecret,
+                       hl);
+    SSFHKDFExtract(c->rec.hash, derivedSecret, hl, secret, secretLen, c->handshakeSecret,
+                   sizeof(c->handshakeSecret));
+
+    SSFTLSTranscriptHash(&c->rec.transcript, th, sizeof(th));
+    SSFTLSDeriveSecret(c->rec.hash, c->handshakeSecret, hl, "c hs traffic", th, hl,
+                       c->clientHsSecret, hl);
+    SSFTLSDeriveSecret(c->rec.hash, c->handshakeSecret, hl, "s hs traffic", th, hl,
+                       c->serverHsSecret, hl);
+
+    /* The server sends with its own handshake keys and receives with the client's */
+    SSFTLSDeriveTrafficKeys(c->rec.hash, c->serverHsSecret, hl, key, c->rec.keyLen, iv,
+                            sizeof(iv));
+    SSFTLSRecSetKeys(&c->rec, &c->rec.sendState, &c->rec.sendStateInited, key, iv);
+    SSFTLSDeriveTrafficKeys(c->rec.hash, c->clientHsSecret, hl, key, c->rec.keyLen, iv,
+                            sizeof(iv));
+    SSFTLSRecSetKeys(&c->rec, &c->rec.recvState, &c->rec.recvStateInited, key, iv);
+
+    SSFTLSRecScrub("earlySecret", earlySecret, sizeof(earlySecret));
+    SSFTLSRecScrub("derivedSecret", derivedSecret, sizeof(derivedSecret));
+    SSFTLSRecScrub("key", key, sizeof(key));
+    SSFTLSRecScrub("iv", iv, sizeof(iv));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* KEYX step: key exchange, ServerHello in hsBuf, handshake keys; else false with *alertOut.     */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFTLSDKeyxStep(SSFTLSDConn_t *c, uint8_t *alertOut)
+{
+    uint8_t secret[SSF_TLS_MAX_HASH_SIZE + SSF_MLKEM_SHARED_SIZE];
+    size_t secretLen = 0;
+    size_t shareLen = 0;
+    uint8_t *sh;
+    size_t i;
+    bool isOk;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(alertOut != NULL);
+
+    sh = c->hsBuf;
+    sh[0] = SSF_TLS_HS_SERVER_HELLO;
+    sh[4] = 0x03u;                                                /* legacy_version */
+    sh[5] = 0x03u;
+    *alertOut = SSF_TLS_ALERT_INTERNAL_ERROR;
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    if (_ssftlsdUTInject.random != NULL) memcpy(&sh[6], _ssftlsdUTInject.random, 32u);
+    else
+#endif
+    if (!_SSFTLSDGetPublicRandom(&sh[6], 32u)) return false;
+    sh[38] = c->sessionIdLen;                                     /* legacy_session_id_echo */
+    memcpy(&sh[39], c->sessionId, c->sessionIdLen);
+    i = 39u + c->sessionIdLen;
+    _SSFTLSDPut16(&sh[i], c->rec.cipherSuite);
+    sh[i + 2u] = 0;                                               /* legacy_compression_method */
+    /* key_share first, then supported_versions, as RFC 8448's server orders them */
+    _SSFTLSDPut16(&sh[i + 5u], SSF_TLS_EXT_KEY_SHARE);
+    _SSFTLSDPut16(&sh[i + 9u], c->group);
+    isOk = _SSFTLSDKeyExchange(c, &sh[i + 13u], &shareLen, secret, &secretLen, alertOut);
+    /* Did the key exchange fail? */
+    if (!isOk)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CRYPTO_ERROR(&c->rec.trace, "Key exchange failed (group 0x%04x)",
+                                   c->group);
+        SSFTLSRecScrub("sharedSecret", secret, sizeof(secret));
+        return false;
+    }
+    /* No */
+    _SSFTLSDPut16(&sh[i + 7u], 4u + shareLen);
+    _SSFTLSDPut16(&sh[i + 11u], shareLen);
+    i += (13u + shareLen);
+    _SSFTLSDPut16(&sh[i], SSF_TLS_EXT_SUPPORTED_VERSIONS);
+    _SSFTLSDPut16(&sh[i + 2u], 2u);
+    _SSFTLSDPut16(&sh[i + 4u], 0x0304u);
+    i += 6u;
+    _SSFTLSDPut16(&sh[42u + c->sessionIdLen], i - (44u + c->sessionIdLen));  /* extensions */
+    _SSFTLSDPut24(&sh[1], i - 4u);
+    c->msgLen = (uint32_t)i;
+    c->msgOff = 0;
+
+    SSFTLSTranscriptUpdate(&c->rec.transcript, sh, i);
+    _SSFTLSDDeriveHandshakeKeys(c, secret, secretLen);
+    SSFTLSRecScrub("sharedSecret", secret, sizeof(secret));
+    SSF_TLS_TRACE_CRYPTO_INFO(&c->rec.trace, "Key exchange done (group 0x%04x)", c->group);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds EncryptedExtensions at eeOut (RFC 8446 4.3.1); returns its length.                     */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFTLSDBuildEE(const SSFTLSDConn_t *c, uint8_t *eeOut)
+{
+    size_t i = 6u;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(eeOut != NULL);
+
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    /* Is the RFC 8448 replay's message injected? */
+    if (_ssftlsdUTInject.ee != NULL)
+    {
+        /* Yes */
+        memcpy(eeOut, _ssftlsdUTInject.ee, _ssftlsdUTInject.eeLen);
+        return _ssftlsdUTInject.eeLen;
+    }
+#endif
+    /* Was a server_name used? An empty server_name says so (RFC 6066 3) */
+    if (c->isSniAck)
+    {
+        /* Yes */
+        _SSFTLSDPut16(&eeOut[i], SSF_TLS_EXT_SERVER_NAME);
+        _SSFTLSDPut16(&eeOut[i + 2u], 0u);
+        i += 4u;
+    }
+    /* Was an ALPN protocol chosen? The list holds just it (RFC 7301 3.1) */
+    if (c->alpnIndex != SSF_TLSD_ALPN_NONE)
+    {
+        /* Yes */
+        const char *name = c->listener->alpnProtos[c->alpnIndex];
+        size_t n = strlen(name);
+
+        _SSFTLSDPut16(&eeOut[i], SSF_TLS_EXT_ALPN);
+        _SSFTLSDPut16(&eeOut[i + 2u], 3u + n);
+        _SSFTLSDPut16(&eeOut[i + 4u], 1u + n);
+        eeOut[i + 6u] = (uint8_t)n;
+        memcpy(&eeOut[i + 7u], name, n);
+        i += (7u + n);
+    }
+    /* Did the client send record_size_limit? The server's own limit answers (RFC 8449 4) */
+    if (c->rec.peerRecordLimit != 0u)
+    {
+        /* Yes, a TLSInnerPlaintext of the largest record plus its content type */
+        _SSFTLSDPut16(&eeOut[i], SSF_TLSD_EXT_RECORD_SIZE_LIMIT);
+        _SSFTLSDPut16(&eeOut[i + 2u], 2u);
+        _SSFTLSDPut16(&eeOut[i + 4u], SSF_TLSD_CONFIG_MAX_RECV_RECORD + 1u);
+        i += 6u;
+    }
+    eeOut[0] = SSF_TLS_HS_ENCRYPTED_EXTENSIONS;
+    _SSFTLSDPut24(&eeOut[1], i - 4u);
+    _SSFTLSDPut16(&eeOut[4], i - 6u);
+    return i;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the largest CertificateVerify signature a key of type makes, 0 if none.               */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFTLSDSigMax(SSFPKeyType_t type)
+{
+    switch (type)
+    {
+    case SSF_PKEY_TYPE_ED25519: return SSF_ED25519_SIG_SIZE;
+#if _SSF_TLSD_ECDSA_SIGN
+    case SSF_PKEY_TYPE_P256:
+    case SSF_PKEY_TYPE_P384: return SSF_ECDSA_MAX_SIG_SIZE;
+#endif
+#if _SSF_TLSD_PSS
+    case SSF_PKEY_TYPE_RSA: return SSF_RSA_MAX_SIG_SIZE;
+#endif
+#if _SSF_TLSD_MLDSA_SIGN
+    case SSF_PKEY_TYPE_MLDSA44: return SSF_MLDSA_44_SIG_SIZE;
+    case SSF_PKEY_TYPE_MLDSA65: return SSF_MLDSA_65_SIG_SIZE;
+    case SSF_PKEY_TYPE_MLDSA87: return SSF_MLDSA_87_SIG_SIZE;
+#endif
+    default: return 0;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Signs content with key under scheme into sigOut; false if it cannot (RFC 8446 4.4.3).         */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFTLSDSign(const SSFPKey_t *k, uint16_t scheme, const uint8_t *content,
+                                      size_t contentLen, uint8_t *sigOut, size_t sigSize,
+                                      size_t *sigLenOut)
+{
+#if _SSF_TLSD_ECDSA_SIGN || _SSF_TLSD_PSS
+    uint8_t h[SSF_SHA2_384_BYTE_SIZE];
+#endif
+    bool isOk = false;
+
+    SSF_REQUIRE(k != NULL);
+    SSF_REQUIRE(content != NULL);
+    SSF_REQUIRE(sigOut != NULL);
+    SSF_REQUIRE(sigLenOut != NULL);
+
+    *sigLenOut = 0;
+    switch (scheme)
+    {
+    case SSF_TLS_SIG_ED25519:
+        if (sigSize < SSF_ED25519_SIG_SIZE) return false;
+        isOk = SSFEd25519Sign(k->priv, k->pub, content, contentLen, sigOut);
+        *sigLenOut = SSF_ED25519_SIG_SIZE;
+        break;
+#if _SSF_TLSD_ECDSA_SIGN
+    case SSF_TLS_SIG_ECDSA_SECP256R1_SHA256:
+        SSFSHA256(content, contentLen, h, sizeof(h));
+        isOk = SSFECDSASign(SSF_EC_CURVE_P256, k->priv, k->privLen, h, SSF_SHA2_256_BYTE_SIZE,
+                            sigOut, sigSize, sigLenOut);
+        break;
+    case SSF_TLS_SIG_ECDSA_SECP384R1_SHA384:
+        SSFSHA384(content, contentLen, h, sizeof(h));
+        isOk = SSFECDSASign(SSF_EC_CURVE_P384, k->priv, k->privLen, h, SSF_SHA2_384_BYTE_SIZE,
+                            sigOut, sigSize, sigLenOut);
+        break;
+#endif
+#if _SSF_TLSD_PSS
+    case SSF_TLS_SIG_RSA_PSS_RSAE_SHA256:
+        SSFSHA256(content, contentLen, h, sizeof(h));
+        isOk = SSFRSASignPSS(k->rsaDer, k->rsaDerLen, SSF_RSA_HASH_SHA256, h,
+                             SSF_SHA2_256_BYTE_SIZE, sigOut, sigSize, sigLenOut);
+        break;
+    case SSF_TLS_SIG_RSA_PSS_RSAE_SHA384:
+        SSFSHA384(content, contentLen, h, sizeof(h));
+        isOk = SSFRSASignPSS(k->rsaDer, k->rsaDerLen, SSF_RSA_HASH_SHA384, h,
+                             SSF_SHA2_384_BYTE_SIZE, sigOut, sigSize, sigLenOut);
+        break;
+#endif
+#if _SSF_TLSD_MLDSA_SIGN
+    case SSF_TLS_SIG_MLDSA44:
+    case SSF_TLS_SIG_MLDSA65:
+    case SSF_TLS_SIG_MLDSA87:
+    {
+        /* Pure ML-DSA, hedged, with the empty context (draft-ietf-tls-mldsa 3.2) */
+        SSFMLDSAParam_t p = (scheme == SSF_TLS_SIG_MLDSA44) ? SSF_MLDSA_PARAM_44 :
+                            ((scheme == SSF_TLS_SIG_MLDSA65) ? SSF_MLDSA_PARAM_65 :
+                             SSF_MLDSA_PARAM_87);
+        size_t n = (scheme == SSF_TLS_SIG_MLDSA44) ? SSF_MLDSA_44_SIG_SIZE :
+                   ((scheme == SSF_TLS_SIG_MLDSA65) ? SSF_MLDSA_65_SIG_SIZE :
+                    SSF_MLDSA_87_SIG_SIZE);
+
+        if (sigSize < n) return false;
+        /* Is the key held as its seed? */
+        if (k->privLen == SSF_MLDSA_SEED_SIZE)
+        {
+            /* Yes */
+            isOk = SSFMLDSASignFromSeed(p, k->priv, content, contentLen, NULL, 0, sigOut,
+                                        sigSize);
+        }
+        else
+        {
+            /* No, as its expanded key */
+            isOk = (k->mldsaSk != NULL) &&
+                   SSFMLDSASign(p, k->mldsaSk, k->mldsaSkLen, content, contentLen, NULL, 0,
+                                sigOut, sigSize);
+        }
+        *sigLenOut = n;
+        break;
+    }
+#endif
+    default:
+        break;
+    }
+    return isOk;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* SIGN step: EE, Certificate hashed, CertificateVerify, Finished, app secrets; false if fails.  */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFTLSDSignStep(SSFTLSDConn_t *c)
+{
+    static const char ctxStr[] = "TLS 1.3, server CertificateVerify";
+    uint8_t content[64u + sizeof(ctxStr) + SSF_TLS_MAX_HASH_SIZE];
+    const SSFTLSDListener_t *ls;
+    uint8_t *cv;
+    size_t certLen;
+    size_t off;
+    size_t sigLen = 0;
+    size_t hl;
+    bool isOk;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->listener != NULL);
+
+    ls = c->listener;
+    hl = c->rec.hashLen;
+    c->eeLen = (uint16_t)_SSFTLSDBuildEE(c, c->hsBuf);
+    SSFTLSTranscriptUpdate(&c->rec.transcript, c->hsBuf, c->eeLen);
+
+    /* The Certificate is hashed through the room after EncryptedExtensions, and sent later */
+    cv = &c->hsBuf[c->eeLen];
+    certLen = SSFTLSRecCertMsgLen(ls->chainLens, ls->chainCount);
+    for (off = 0; off < certLen; off += (SSF_TLSD_HSBUF_SIZE - c->eeLen))
+    {
+        size_t n = SSF_MIN(certLen - off, (size_t)(SSF_TLSD_HSBUF_SIZE - c->eeLen));
+
+        SSFTLSRecCertMsgCopy(ls->chainDer, ls->chainLens, ls->chainCount, off, cv, n);
+        SSFTLSTranscriptUpdate(&c->rec.transcript, cv, n);
+    }
+
+    /* The signed content: 64 spaces, the context string with its 0, the transcript hash */
+    memset(content, 0x20, 64);
+    memcpy(&content[64], ctxStr, sizeof(ctxStr));
+    SSFTLSTranscriptHash(&c->rec.transcript, &content[64u + sizeof(ctxStr)],
+                         SSF_TLS_MAX_HASH_SIZE);
+#if SSF_CONFIG_TLSD_UNIT_TEST == 1
+    /* Is the RFC 8448 replay's signature injected? */
+    if (_ssftlsdUTInject.sig != NULL)
+    {
+        /* Yes */
+        memcpy(&cv[8], _ssftlsdUTInject.sig, _ssftlsdUTInject.sigLen);
+        sigLen = _ssftlsdUTInject.sigLen;
+        isOk = true;
+    }
+    else
+#endif
+    {
+        isOk = _SSFTLSDSign(ls->key, c->scheme, content, 64u + sizeof(ctxStr) + hl, &cv[8],
+                            (SSF_TLSD_HSBUF_SIZE - c->eeLen) - (8u + SSF_TLSD_FIN_MAX), &sigLen);
+    }
+    /* Did signing fail? */
+    if ((!isOk) || (sigLen > 0xFFFFu))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CRYPTO_ERROR(&c->rec.trace, "CertificateVerify signing failed");
+        return false;
+    }
+    /* No */
+    cv[0] = SSF_TLS_HS_CERTIFICATE_VERIFY;
+    _SSFTLSDPut24(&cv[1], 4u + sigLen);
+    _SSFTLSDPut16(&cv[4], c->scheme);
+    _SSFTLSDPut16(&cv[6], sigLen);
+    SSFTLSTranscriptUpdate(&c->rec.transcript, cv, 8u + sigLen);
+
+    /* Finished over the transcript through CertificateVerify (4.4.4) */
+    cv = &cv[8u + sigLen];
+    SSFTLSTranscriptHash(&c->rec.transcript, content, sizeof(content));
+    cv[0] = SSF_TLS_HS_FINISHED;
+    _SSFTLSDPut24(&cv[1], hl);
+    SSFTLSComputeFinished(c->rec.hash, c->serverHsSecret, hl, content, hl, &cv[4], hl);
+    SSFTLSTranscriptUpdate(&c->rec.transcript, cv, 4u + hl);
+    c->cvFinLen = (uint16_t)((8u + sigLen) + (4u + hl));
+
+    /* The application secrets follow the transcript through the server Finished (7.1) */
+    SSFTLSRecDeriveAppSecrets(&c->rec, c->handshakeSecret);
+    SSFTLSRecScrub("handshakeSecret", c->handshakeSecret, sizeof(c->handshakeSecret));
+    SSFTLSRecScrub("serverHsSecret", c->serverHsSecret, sizeof(c->serverHsSecret));
+    SSFTLSRecScrub("cvContent", content, sizeof(content));
+    c->msgLen = (uint32_t)((c->eeLen + certLen) + c->cvFinLen);
+    c->msgOff = 0;
+    SSF_TLS_TRACE_CRYPTO_INFO(&c->rec.trace, "CertificateVerify signed (scheme 0x%04x)",
+                              c->scheme);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies bytes off..off+n of the flight EE | Certificate | CertificateVerify | Finished.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDFlightCopy(const SSFTLSDConn_t *c, size_t off, uint8_t *dstOut, size_t n)
+{
+    const SSFTLSDListener_t *ls;
+    size_t certEnd;
+    size_t k;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->listener != NULL);
+    SSF_REQUIRE(dstOut != NULL);
+    SSF_REQUIRE((off + n) <= c->msgLen);
+
+    ls = c->listener;
+    certEnd = c->eeLen + SSFTLSRecCertMsgLen(ls->chainLens, ls->chainCount);
+    /* Does the window start in EncryptedExtensions? */
+    if (off < c->eeLen)
+    {
+        /* Yes */
+        k = SSF_MIN(n, c->eeLen - off);
+        memcpy(dstOut, &c->hsBuf[off], k);
+        dstOut += k; off += k; n -= k;
+    }
+    /* Does it reach into the Certificate? */
+    if ((n > 0u) && (off < certEnd))
+    {
+        /* Yes */
+        k = SSF_MIN(n, certEnd - off);
+        SSFTLSRecCertMsgCopy(ls->chainDer, ls->chainLens, ls->chainCount, off - c->eeLen,
+                             dstOut, k);
+        dstOut += k; off += k; n -= k;
+    }
+    /* The rest is CertificateVerify and Finished, after EncryptedExtensions in hsBuf */
+    if (n > 0u) memcpy(dstOut, &c->hsBuf[c->eeLen + (off - certEnd)], n);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends the ServerHello (plaintext) or the flight (protected, built in place); resumable.       */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSDSendMsg(SSFTLSDConn_t *c, bool isProtected)
+{
+    uint8_t *piece;
+    size_t chunk;
+    size_t n;
+    SSFTLSIOResult_t r;
+
+    SSF_REQUIRE(c != NULL);
+
+    chunk = SSFTLSRecSendRecordMax(&c->rec);
+    piece = &c->sendRecordBuf[SSF_TLS_RECORD_HEADER_SIZE];
+    for (;;)
+    {
+        n = 0;
+        /* Is a new record to be cut? */
+        if (!c->rec.io.sendPending)
+        {
+            /* Yes, unless the message is all sent */
+            if (c->msgOff >= c->msgLen) return SSF_TLS_IO_SUCCESS;
+            n = SSF_MIN((size_t)(c->msgLen - c->msgOff), chunk);
+            /* Is it the flight? It is staged where it is encrypted */
+            if (isProtected) _SSFTLSDFlightCopy(c, c->msgOff, piece, n);
+            else piece = &c->hsBuf[c->msgOff];
+            c->msgOff += (uint32_t)n;
+        }
+        r = isProtected ? SSFTLSRecSendEncOnce(&c->rec, SSF_TLS_CT_HANDSHAKE, piece, n) :
+                          SSFTLSRecSendPlainOnce(&c->rec, SSF_TLS_CT_HANDSHAKE, piece, n);
+        if (r != SSF_TLS_IO_SUCCESS) return r;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* RECV_FIN step: checks the client Finished (RFC 8446 4.4.4) and enters the application keys.   */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSDRecvFinished(SSFTLSDConn_t *c)
+{
+    uint8_t th[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t expected[SSF_TLS_MAX_HASH_SIZE];
+    const uint8_t *msg = NULL;
+    size_t bodyLen = 0;
+    uint8_t hsType = 0;
+    bool isOk;
+    SSFTLSIOResult_t r;
+
+    SSF_REQUIRE(c != NULL);
+
+    /* verify_data covers the transcript before the client Finished: hashed first */
+    SSFTLSTranscriptHash(&c->rec.transcript, th, sizeof(th));
+    r = SSFTLSRecRecvHandshakeOnce(&c->rec, &msg, &bodyLen, &hsType, true);
+    if (r != SSF_TLS_IO_SUCCESS) return r;
+    /* Is it another message? */
+    if (hsType != SSF_TLS_HS_FINISHED)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "Expected Finished, got handshake type %u",
+                               hsType);
+        SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_UNEXPECTED_MSG);
+        return SSF_TLS_IO_ERROR;
+    }
+    /* No, nothing may follow it under the handshake keys */
+    if (!SSFTLSRecHandshakeAtRecordEnd(&c->rec, "Client Finished")) return SSF_TLS_IO_ERROR;
+    SSFTLSComputeFinished(c->rec.hash, c->clientHsSecret, c->rec.hashLen, th, c->rec.hashLen,
+                          expected, c->rec.hashLen);
+    isOk = (bodyLen == (size_t)c->rec.hashLen) &&
+           SSFCryptCTMemEq(expected, &msg[4], c->rec.hashLen);
+    SSFTLSRecScrub("expectedFinished", expected, sizeof(expected));
+    /* Is the client Finished wrong? */
+    if (!isOk)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "Client Finished verify_data mismatch");
+        SSFTLSRecSetAlert(&c->rec, (bodyLen == (size_t)c->rec.hashLen) ?
+                          SSF_TLS_ALERT_DECRYPT_ERROR : SSF_TLS_ALERT_DECODE_ERROR);
+        return SSF_TLS_IO_ERROR;
+    }
+    /* No */
+    SSFTLSRecEnterAppRecvKeys(&c->rec);
+    SSFTLSRecScrub("clientHsSecret", c->clientHsSecret, sizeof(c->clientHsSecret));
+    c->rec.bufLen = 0;
+    c->rec.bufPos = 0;
+    c->rec.connected = true;
+    SSF_TLS_TRACE_HS_INFO(&c->rec.trace, "Handshake complete, connected (suite 0x%04x)",
+                          c->rec.cipherSuite);
+    return SSF_TLS_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* RECV_CH step: reads and parses the ClientHello, starts the transcript; false if refused.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDRecvClientHello(SSFTLSDConn_t *c, SSFTLSIOResult_t *rOut, uint8_t *alertOut)
 {
     const uint8_t *msg = NULL;
     size_t bodyLen = 0;
     uint8_t hsType = 0;
-    uint8_t alert = 0;
-    SSFTLSIOResult_t r;
 
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(c->state == SSF_TLSD_CONN_HANDSHAKE);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(alertOut != NULL);
 
-    r = SSFTLSRecRecvHandshakeOnce(&c->rec, &msg, &bodyLen, &hsType, false);
-    if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
-    if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-    if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
+    *alertOut = 0;
+    *rOut = SSFTLSRecRecvHandshakeOnce(&c->rec, &msg, &bodyLen, &hsType, false);
+    if (*rOut != SSF_TLS_IO_SUCCESS) return (*rOut != SSF_TLS_IO_ERROR);
     /* Is the first message other than a ClientHello? */
     if (hsType != SSF_TLS_HS_CLIENT_HELLO)
     {
         /* Yes */
         SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "Expected ClientHello, got handshake type %u",
                                hsType);
-        SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_UNEXPECTED_MSG);
-        return _SSFTLSDFail(c);
+        *alertOut = SSF_TLS_ALERT_UNEXPECTED_MSG;
+        return false;
     }
     /* No, it must end its record, as the keys change after it (RFC 8446 5.1) */
-    if (!SSFTLSRecHandshakeAtRecordEnd(&c->rec, "ClientHello")) return _SSFTLSDFail(c);
-    if (!_SSFTLSDParseClientHello(c, &msg[4], bodyLen, &alert))
+    if (!SSFTLSRecHandshakeAtRecordEnd(&c->rec, "ClientHello")) return false;
+    if (!_SSFTLSDParseClientHello(c, &msg[4], bodyLen, alertOut)) return false;
+    /* Was no share sent for the group chosen? */
+    if (c->isHrr)
     {
-        SSFTLSRecSetAlert(&c->rec, alert);
-        return _SSFTLSDFail(c);
+        /* Yes, a HelloRetryRequest is not built yet */
+        SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "HelloRetryRequest not built");
+        *alertOut = SSF_TLS_ALERT_INTERNAL_ERROR;
+        return false;
     }
-    /* The server flight is not built yet */
-    SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "Server flight not built");
-    SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_INTERNAL_ERROR);
-    return _SSFTLSDFail(c);
+    /* No, the transcript starts with the ClientHello under the suite's hash */
+    _SSFTLSDSetSuite(c);
+    SSFTLSTranscriptInit(&c->rec.transcript, c->rec.hash);
+    SSFTLSTranscriptUpdate(&c->rec.transcript, msg, 4u + bodyLen);
+    /* hsBuf now builds the server's messages */
+    c->rec.bufLen = 0;
+    c->rec.bufPos = 0;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Advances the server handshake; a crypto step ends its call with WANT_WRITE (R2).              */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
+{
+    static const uint8_t ccs[1] = { 1u };
+    uint8_t alert = 0;
+    SSFTLSIOResult_t r = SSF_TLS_IO_SUCCESS;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->state == SSF_TLSD_CONN_HANDSHAKE);
+
+    for (;;)
+    {
+        switch (c->hsStep)
+        {
+        case SSF_TLSD_STEP_RECV_CH:
+            /* Is the ClientHello refused, or did its receive fail? */
+            if (!_SSFTLSDRecvClientHello(c, &r, &alert))
+            {
+                /* Yes */
+                if (alert != 0u) SSFTLSRecSetAlert(&c->rec, alert);
+                return _SSFTLSDFail(c);
+            }
+            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
+            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
+            c->hsStep = SSF_TLSD_STEP_KEYX;
+            break;
+
+        case SSF_TLSD_STEP_KEYX:
+            /* Did the key exchange fail? */
+            if (!_SSFTLSDKeyxStep(c, &alert))
+            {
+                /* Yes */
+                SSFTLSRecSetAlert(&c->rec, alert);
+                return _SSFTLSDFail(c);
+            }
+            c->hsStep = SSF_TLSD_STEP_SEND_SH;
+            return SSF_NET_IO_WANT_WRITE;      /* The key exchange was this call's step */
+
+        case SSF_TLSD_STEP_SEND_SH:
+            r = _SSFTLSDSendMsg(c, false);
+            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
+            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
+            c->hsStep = SSF_TLSD_STEP_CCS;
+            break;
+
+        case SSF_TLSD_STEP_CCS:
+            /* Did the client send a legacy_session_id, so expects a change_cipher_spec (D.4)? */
+            if (c->sessionIdLen != 0u)
+            {
+                /* Yes */
+                r = SSFTLSRecSendPlainOnce(&c->rec, SSF_TLS_CT_CHANGE_CIPHER, ccs, sizeof(ccs));
+                if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
+                if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
+            }
+            /* Everything from here is protected both ways */
+            c->rec.sendEncrypted = true;
+            c->rec.recvEncrypted = true;
+            c->hsStep = SSF_TLSD_STEP_SIGN;
+            break;
+
+        case SSF_TLSD_STEP_SIGN:
+            /* Did signing fail? */
+            if (!_SSFTLSDSignStep(c))
+            {
+                /* Yes */
+                SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_INTERNAL_ERROR);
+                return _SSFTLSDFail(c);
+            }
+            c->hsStep = SSF_TLSD_STEP_SEND_FLIGHT;
+            return SSF_NET_IO_WANT_WRITE;      /* The signature was this call's step */
+
+        case SSF_TLSD_STEP_SEND_FLIGHT:
+            r = _SSFTLSDSendMsg(c, true);
+            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
+            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
+            /* The server may send under its application keys from its Finished on (2) */
+            SSFTLSRecEnterAppSendKeys(&c->rec);
+            c->hsStep = SSF_TLSD_STEP_RECV_FIN;
+            break;
+
+        case SSF_TLSD_STEP_RECV_FIN:
+            r = _SSFTLSDRecvFinished(c);
+            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
+            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
+            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
+            _SSFTLSDReleasePermit(c);
+            c->state = SSF_TLSD_CONN_CONNECTED;
+            return SSF_NET_IO_SUCCESS;
+
+        default:
+            SSF_ERROR();
+            return SSF_NET_IO_ERROR;
+        }
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1377,6 +2259,15 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
     {
         /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(&ls->trace, "Server key type cannot be signed with here");
+        return false;
+    }
+    /* No, does its CertificateVerify not fit hsBuf beside the largest EncryptedExtensions? */
+    if ((SSF_TLSD_EE_MAX + 8u + _SSFTLSDSigMax(keyOpt->type) + SSF_TLSD_FIN_MAX) >
+        SSF_TLSD_HSBUF_SIZE)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(&ls->trace, "Server key's signature does not fit "
+                                 "SSF_TLSD_CONFIG_MAX_RECV_RECORD");
         return false;
     }
     /* No, does the leaf's public key differ from the key? */

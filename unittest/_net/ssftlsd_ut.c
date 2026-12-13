@@ -38,9 +38,15 @@
 #include "ssfnet.h"
 #include "ssftlsd.h"
 #include "ssfpkey.h"
+#include "ssfx25519.h"
+#include "ssfecdsa.h"
+#include "ssfmlkem.h"
+#include "ssfsha2.h"
 
 #if SSF_CONFIG_TLSD_UNIT_TEST == 1
 #include "ssftlsc_ut_client.h"
+#include "ssftlsc_ut_rfc8448.h"
+#include "ssftlsd_ut_rfc8448.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Fake inner transport: bytes queued in rx are received; bytes sent land in tx                  */
@@ -54,8 +60,9 @@ typedef struct
     uint8_t rx[4096];
     size_t rxLen;
     size_t rxPos;
-    uint8_t tx[64];
+    uint8_t tx[8192];
     size_t txLen;
+    size_t txCap;                    /* Most bytes one send() takes, 0 = no limit */
 } UTFakeSock_t;
 
 static bool _UTSockOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostSize, uint16_t port)
@@ -83,6 +90,7 @@ static SSFNetIOResult_t _UTSockSend(SSFNetTransport_t *t, const uint8_t *buf, si
     *sentOut = 0;
     if (n == 0) return SSF_NET_IO_WANT_WRITE;
     if (n > bufLen) n = bufLen;
+    if ((s->txCap != 0u) && (n > s->txCap)) n = s->txCap;
     memcpy(&s->tx[s->txLen], buf, n);
     s->txLen += n;
     *sentOut = n;
@@ -691,8 +699,11 @@ static void _UTChEnd(UTCH_t *ch)
     ch->buf[3] = (uint8_t)bodyLen;
 }
 
+/* _UTChRun() result for a ClientHello the parse accepts (a retry included) */
+#define UT_CH_ACCEPTED (0u)
+
 /* Accepts child 0, sends it the ClientHello in one record with extraLen bytes after it, and    */
-/* returns the fatal alert it answers with: internal_error once the ClientHello was accepted    */
+/* returns the fatal alert that refuses it, or UT_CH_ACCEPTED once the parse accepted it        */
 static uint8_t _UTChRunExtra(UTCH_t *ch, size_t extraLen)
 {
     uint8_t hdr[5] = { 0x16u, 0x03u, 0x01u, 0u, 0u };
@@ -706,10 +717,17 @@ static uint8_t _UTChRunExtra(UTCH_t *ch, size_t extraLen)
     _UTSockQueue(&_utSock[0], hdr, sizeof(hdr));
     _UTSockQueue(&_utSock[0], ch->buf, ch->len);
     _UTSockQueue(&_utSock[0], extra, extraLen);
-    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
+    (void)_UTRecv(&_utConn[0]);
+    /* Did the parse accept it, so the server went on? */
+    if (_utConn[0].hsStep != 0u) return UT_CH_ACCEPTED;
     SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
     SSF_ASSERT(_utSock[0].txLen == 7u);
     SSF_ASSERT(_utSock[0].tx[5] == 2u);
+    /* Is it a retry, refused only because HelloRetryRequest is not built (Step 5)? */
+    if (_utConn[0].isHrr && (_utSock[0].tx[6] == SSF_TLS_ALERT_INTERNAL_ERROR))
+    {
+        return UT_CH_ACCEPTED;
+    }
     return _utSock[0].tx[6];
 }
 
@@ -854,7 +872,7 @@ static void _SSFTLSDUnitTestCHStructure(void)
 
     /* The usual ClientHello is accepted; legacy_session_id kept for the echo */
     _UTChDefault(&ch, 0);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].sessionIdLen == 32u);
     SSF_ASSERT(memcmp(_utConn[0].sessionId, _utSid, 32u) == 0);
     SSF_ASSERT(_utConn[0].alpnIndex == SSF_TLSD_ALPN_NONE);
@@ -870,7 +888,7 @@ static void _SSFTLSDUnitTestCHStructure(void)
         _UTChDefault(&full, 0);
         _UTWBytes(&ch, &full.buf[full.extStart], full.len - full.extStart);
     }
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].sessionIdLen == 0);
     _UTChDone();
 
@@ -959,14 +977,14 @@ static void _SSFTLSDUnitTestCHStructure(void)
     _UTChDefault(&ch, 0);
     _UTChExt(&ch, SSF_TLS_EXT_PSK_KEY_EXCHANGE, pskModes, sizeof(pskModes));
     _UTChExt(&ch, SSF_TLS_EXT_PRE_SHARED_KEY, psk, sizeof(psk));
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     _UTChDone();
 
     /* An unknown extension is ignored; early_data is noted */
     _UTChDefault(&ch, 0);
     _UTChExt(&ch, 0xfafau, empty, sizeof(empty));
     _UTChExt(&ch, SSF_TLSD_UT_EXT_EARLY_DATA, NULL, 0);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].isEarlyData);
     _UTChDone();
     _UTChDefault(&ch, 0);
@@ -992,13 +1010,13 @@ static void _SSFTLSDUnitTestCHStructure(void)
 
         _UTChDefault(&ch, 0);
         _UTChExt(&ch, SSF_TLSD_UT_EXT_RSL, rsl, 2u);
-        SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+        SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
         SSF_ASSERT(_utConn[0].rec.peerRecordLimit == 100u);
         _UTChDone();
         rsl[0] = 0x80u;
         _UTChDefault(&ch, 0);
         _UTChExt(&ch, SSF_TLSD_UT_EXT_RSL, rsl, 2u);
-        SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+        SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
         SSF_ASSERT(_utConn[0].rec.peerRecordLimit == 16385u);
         _UTChDone();
         rsl[0] = 0;
@@ -1042,7 +1060,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
 
     /* Suites: the server's order, not the client's; none in common; malformed */
     _UTChDefault(&ch, 0);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].rec.cipherSuite == SSF_TLS_CS_CHACHA20_POLY1305_SHA256);
     SSF_ASSERT(_utConn[0].scheme == SSF_TLS_SIG_ECDSA_SECP256R1_SHA256);
     _UTChDone();
@@ -1053,7 +1071,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
         _UTChDefault(&full, 0);
         _UTWBytes(&ch, &full.buf[full.extStart], full.len - full.extStart);
     }
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].rec.cipherSuite == SSF_TLS_CS_CHACHA20_POLY1305_SHA256);
     _UTChDone();
     _UTChStart(&ch, 0, suitesAes256, sizeof(suitesAes256), _utComp, sizeof(_utComp));
@@ -1063,7 +1081,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
         _UTChDefault(&full, 0);
         _UTWBytes(&ch, &full.buf[full.extStart], full.len - full.extStart);
     }
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].rec.cipherSuite == SSF_TLS_CS_AES_256_GCM_SHA384);
     _UTChDone();
     _UTChStart(&ch, 0, suitesCcm8, sizeof(suitesCcm8), _utComp, sizeof(_utComp));
@@ -1081,7 +1099,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
 
     /* Groups: a listed hybrid without a share asks for a retry when HRR_FOR_PQ is 1 */
     _UTChDefault(&ch, 0);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
 #if (SSF_TLSD_CONFIG_HRR_FOR_PQ == 1) && (SSF_MLKEM_CONFIG_ENABLE_768 == 1)
     SSF_ASSERT(_utConn[0].group == SSF_TLS_GROUP_X25519MLKEM768);
     SSF_ASSERT(_utConn[0].isHrr);
@@ -1096,7 +1114,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
     _UTChDefault(&ch, UT_CH_NO_SHARE);
     _UTChShares(&ch, SSF_TLS_GROUP_X25519MLKEM768, SSF_MLKEM_768_EK_SIZE + 32u,
                 SSF_TLS_GROUP_X25519, 32u);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].group == SSF_TLS_GROUP_X25519MLKEM768);
     SSF_ASSERT(_utConn[0].isHrr == false);
     SSF_ASSERT(_utConn[0].clientShareLen == (SSF_MLKEM_768_EK_SIZE + 32u));
@@ -1113,7 +1131,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
     _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
     _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, groupsX25519P256, 2u);
     _UTChShares(&ch, SSF_TLS_GROUP_SECP256R1, 65u, 0, 0);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].group == SSF_TLS_GROUP_SECP256R1);
     SSF_ASSERT(_utConn[0].isHrr == false);
     SSF_ASSERT(_utConn[0].clientShareLen == 65u);
@@ -1123,7 +1141,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
     _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
     _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, groupsX25519, 1u);
     _UTChShares(&ch, 0, 0, 0, 0);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].group == SSF_TLS_GROUP_X25519);
     SSF_ASSERT(_utConn[0].isHrr);
     _UTChDone();
@@ -1171,7 +1189,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
     SSF_ASSERT(SSFPKeyDecodeDER(_utClientEd25519Key, sizeof(_utClientEd25519Key), &kEd));
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, edChain, edLens, 1u, &kEd));
     _UTChDefault(&ch, 0);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].scheme == SSF_TLS_SIG_ED25519);
     _UTChDone();
     _UTChDefault(&ch, UT_CH_NO_SIGS);
@@ -1182,12 +1200,12 @@ static void _SSFTLSDUnitTestCHChoices(void)
     SSF_ASSERT(SSFPKeyDecodeDER(_utClientRSA2048Key, sizeof(_utClientRSA2048Key), &kRsa));
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, rsaChain, rsaLens, 1u, &kRsa));
     _UTChDefault(&ch, 0);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].scheme == SSF_TLS_SIG_RSA_PSS_RSAE_SHA256);
     _UTChDone();
     _UTChDefault(&ch, UT_CH_NO_SIGS);
     _UTChExtList(&ch, SSF_TLS_EXT_SIGNATURE_ALGS, sigsPss384, 1u);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].scheme == SSF_TLS_SIG_RSA_PSS_RSAE_SHA384);
     _UTChDone();
     _UTChDefault(&ch, UT_CH_NO_SIGS);
@@ -1225,13 +1243,13 @@ static void _SSFTLSDUnitTestCHNameAlpn(void)
     /* server_name: any name without a check; the check sees it and may refuse it */
     _UTChDefault(&ch, 0);
     _UTChSni(&ch, "dev.example", false);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     _UTChDone();
     SSFTLSDListenerSetSNICheck(&_utLs, _UTSniCheck, &_utSniCalls);
     _utSniCalls = 0;
     _UTChDefault(&ch, 0);
     _UTChSni(&ch, "Dev-1_a.Example", false);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utSniCalls == 1u);
     SSF_ASSERT(strcmp(_utSniSeen, "Dev-1_a.Example") == 0);
     _UTChDone();
@@ -1242,13 +1260,13 @@ static void _SSFTLSDUnitTestCHNameAlpn(void)
     _UTChDone();
     /* No server_name: the check is not called */
     _UTChDefault(&ch, 0);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utSniCalls == 2u);
     _UTChDone();
     /* Only another name type: as no server_name */
     _UTChDefault(&ch, 0);
     _UTChExt(&ch, SSF_TLS_EXT_SERVER_NAME, sniOther, sizeof(sniOther));
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utSniCalls == 2u);
     _UTChDone();
     /* Not a host name: IPv4 literal, trailing dot, other characters; two host_names */
@@ -1283,14 +1301,14 @@ static void _SSFTLSDUnitTestCHNameAlpn(void)
     /* ALPN: ignored while the listener has none */
     _UTChDefault(&ch, 0);
     _UTChExt(&ch, SSF_TLS_EXT_ALPN, alpnX, sizeof(alpnX));
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].alpnIndex == SSF_TLSD_ALPN_NONE);
     _UTChDone();
     SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, protos, 2u));
     /* The server's first protocol the client lists */
     _UTChDefault(&ch, 0);
     _UTChExt(&ch, SSF_TLS_EXT_ALPN, alpnMqttHttp, sizeof(alpnMqttHttp));
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].alpnIndex == 0u);
     _UTChDone();
     /* None in common; the client sends none; malformed */
@@ -1299,7 +1317,7 @@ static void _SSFTLSDUnitTestCHNameAlpn(void)
     SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_NO_APPLICATION_PROTOCOL);
     _UTChDone();
     _UTChDefault(&ch, 0);
-    SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTChRun(&ch) == UT_CH_ACCEPTED);
     SSF_ASSERT(_utConn[0].alpnIndex == SSF_TLSD_ALPN_NONE);
     _UTChDone();
     _UTChDefault(&ch, 0);
@@ -1307,6 +1325,537 @@ static void _SSFTLSDUnitTestCHNameAlpn(void)
     SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
     _UTChDone();
     SSF_ASSERT(SSFTLSDListenerSetALPN(&_utLs, NULL, 0));
+    _UTTeardown();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Server flight helpers: records the child sent, and the RFC 8448 client side                   */
+/* --------------------------------------------------------------------------------------------- */
+static SSFPKey_t _utKeyR8;
+static const uint8_t *const _utChainR8[] = { _utR8sCert };
+static const uint32_t _utChainR8Lens[] = { sizeof(_utR8sCert) };
+
+/* Calls recv() on child i until it returns other than WANT_WRITE; counts the calls */
+static SSFNetIOResult_t _UTPump(uint32_t i, uint32_t *callsOut)
+{
+    SSFNetIOResult_t r;
+    uint32_t calls = 0;
+
+    do
+    {
+        r = _UTRecv(&_utConn[i]);
+        calls++;
+        SSF_ASSERT(calls < 10000u);
+    } while (r == SSF_NET_IO_WANT_WRITE);
+    if (callsOut != NULL) *callsOut = calls;
+    return r;
+}
+
+/* Returns the length of the record at tx[off] (header included), checking its framing */
+static size_t _UTRecordAt(uint32_t i, size_t off, uint8_t ct, size_t maxFrag)
+{
+    size_t fragLen;
+
+    SSF_ASSERT((off + 5u) <= _utSock[i].txLen);
+    SSF_ASSERT(_utSock[i].tx[off] == ct);
+    SSF_ASSERT((_utSock[i].tx[off + 1u] == 0x03u) && (_utSock[i].tx[off + 2u] == 0x03u));
+    fragLen = (((size_t)_utSock[i].tx[off + 3u]) << 8) | _utSock[i].tx[off + 4u];
+    SSF_ASSERT((fragLen > 0u) && (fragLen <= maxFrag));
+    SSF_ASSERT((off + 5u + fragLen) <= _utSock[i].txLen);
+    return 5u + fragLen;
+}
+
+/* Sets up a record state from an RFC 8448 traffic secret (AES-128-GCM-SHA256) */
+static void _UTR8State(SSFTLSRecordState_t *st, const uint8_t *secret)
+{
+    uint8_t key[16];
+    uint8_t iv[SSF_TLS_IV_SIZE];
+
+    SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, secret, 32u, key, sizeof(key), iv, sizeof(iv));
+    memset(st, 0, sizeof(*st));
+    SSFTLSRecordStateInit(st, SSF_TLS_CS_AES_128_GCM_SHA256, key, sizeof(key), iv, sizeof(iv));
+}
+
+/* Opens the protected records at tx[off..txLen), all of type ct, into ptOut; returns its length */
+static size_t _UTOpen(uint32_t i, size_t off, SSFTLSRecordState_t *st, uint8_t ct,
+                      uint8_t *ptOut, size_t ptSize)
+{
+    size_t got = 0;
+
+    while (off < _utSock[i].txLen)
+    {
+        size_t recLen = _UTRecordAt(i, off, SSF_TLS_CT_APPLICATION, 16384u + 256u);
+        size_t n = 0;
+        uint8_t type = 0;
+
+        SSF_ASSERT(SSFTLSRecordDecrypt(st, &_utSock[i].tx[off], &_utSock[i].tx[off + 5u],
+                                       recLen - 5u, &ptOut[got], ptSize - got, &n, &type));
+        SSF_ASSERT(type == ct);
+        got += n;
+        off += recLen;
+    }
+    return got;
+}
+
+/* Sets RFC 8448's certificate, injects its random, X25519 key, suite; all: EE, signature too */
+static void _UTR8Inject(bool isAll)
+{
+    /* ssfpkey refuses RSA-1024; the key never signs here and SetCert reads only n and e */
+    SSF_ASSERT(!SSFPKeyDecodeDER(_utR8sRsaKey, sizeof(_utR8sRsaKey), &_utKeyR8));
+    memset(&_utKeyR8, 0, sizeof(_utKeyR8));
+    _utKeyR8.type = SSF_PKEY_TYPE_RSA;
+    _utKeyR8.rsaDer = _utR8sRsaKey;
+    _utKeyR8.rsaDerLen = sizeof(_utR8sRsaKey);
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainR8, _utChainR8Lens, 1u, &_utKeyR8));
+    memset(&_ssftlsdUTInject, 0, sizeof(_ssftlsdUTInject));
+    _ssftlsdUTInject.random = &_utR8ShRecord[11];
+    _ssftlsdUTInject.x25519Priv = _utR8sX25519Priv;
+    _ssftlsdUTInject.suite = SSF_TLS_CS_AES_128_GCM_SHA256;
+    if (isAll)
+    {
+        _ssftlsdUTInject.ee = _utR8sEE;
+        _ssftlsdUTInject.eeLen = (uint16_t)sizeof(_utR8sEE);
+        _ssftlsdUTInject.sig = _utR8sCVSig;
+        _ssftlsdUTInject.sigLen = (uint16_t)sizeof(_utR8sCVSig);
+    }
+}
+
+/* Accepts child 0 and sends it RFC 8448's ClientHello record */
+static void _UTR8Hello(void)
+{
+    static const uint8_t hdr[5] = { 0x16u, 0x03u, 0x01u, 0x00u, 0xc4u };
+
+    SSF_ASSERT(sizeof(_utR8ClientHello) == 0xc4u);
+    _UTAccept(0);
+    _UTSockQueue(&_utSock[0], hdr, sizeof(hdr));
+    _UTSockQueue(&_utSock[0], _utR8ClientHello, sizeof(_utR8ClientHello));
+}
+
+/* Queues msg to child 0 as one record under RFC 8448's client handshake keys */
+static void _UTR8QueueClientHs(const uint8_t *msg, size_t msgLen)
+{
+    SSFTLSRecordState_t st;
+    uint8_t rec[128];
+    size_t recLen = 0;
+
+    _UTR8State(&st, _utR8CHsTraffic);
+    SSF_ASSERT(SSFTLSRecordEncrypt(&st, SSF_TLS_CT_HANDSHAKE, msg, msgLen, rec, sizeof(rec),
+                                   &recLen));
+    SSFTLSRecordStateDeInit(&st);
+    _UTSockQueue(&_utSock[0], rec, recLen);
+}
+
+/* Returns the description of the one alert at tx[off] under RFC 8448's server app keys */
+static uint8_t _UTR8Alert(size_t off)
+{
+    SSFTLSRecordState_t st;
+    uint8_t pt[8];
+
+    _UTR8State(&st, _utR8SApTraffic);
+    SSF_ASSERT(_UTOpen(0, off, &st, SSF_TLS_CT_ALERT, pt, sizeof(pt)) == 2u);
+    SSFTLSRecordStateDeInit(&st);
+    SSF_ASSERT(pt[0] == 2u);
+    return pt[1];
+}
+
+/* RFC 8448's client Finished message, opened from its protected record */
+static void _UTR8ClientFinished(uint8_t finOut[4u + 32u])
+{
+    SSFTLSRecordState_t st;
+    uint8_t pt[64];
+    size_t n = 0;
+    uint8_t type = 0;
+
+    _UTR8State(&st, _utR8CHsTraffic);
+    SSF_ASSERT(SSFTLSRecordDecrypt(&st, _utR8ClientFinRecord, &_utR8ClientFinRecord[5],
+                                   sizeof(_utR8ClientFinRecord) - 5u, pt, sizeof(pt), &n, &type));
+    SSFTLSRecordStateDeInit(&st);
+    SSF_ASSERT((n == (4u + 32u)) && (type == SSF_TLS_CT_HANDSHAKE));
+    SSF_ASSERT((pt[0] == SSF_TLS_HS_FINISHED) && (pt[3] == 32u));
+    memcpy(finOut, pt, n);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* RFC 8448 3 server side, byte for byte (D11 layer 1, D11a), and the client Finished checks.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestRfc8448(void)
+{
+    static const uint8_t ccs[6] = { 0x14u, 0x03u, 0x03u, 0x00u, 0x01u, 0x01u };
+    uint8_t buf[64];
+    uint8_t fin[4u + 32u];
+    uint8_t pt[64];
+    size_t n = 0;
+    uint32_t calls = 0;
+    SSFTLSRecordState_t st;
+    SSFNetIOResult_t r;
+    size_t flightEnd;
+    uint32_t k;
+
+    _UTSetup(UT_TLSD_LONG);
+    _UTR8Inject(true);
+    _UTR8Hello();
+    /* Paced: the key exchange, then the signature, each ends its call (R2) */
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_WRITE);
+    SSF_ASSERT(_utSock[0].txLen == 0u);
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_WRITE);
+    SSF_ASSERT(_UTSent(0, _utR8ShRecord, sizeof(_utR8ShRecord), NULL, 0));
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(_UTSent(0, _utR8ShRecord, sizeof(_utR8ShRecord), _utR8FlightRecord,
+                       sizeof(_utR8FlightRecord)));
+    SSF_ASSERT(_utLs.holder[0] == &_utConn[0]);
+    /* The trace's client Finished completes it; the permit is returned */
+    _UTSockQueue(&_utSock[0], _utR8ClientFinRecord, sizeof(_utR8ClientFinRecord));
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+    SSF_ASSERT(_utLs.holder[0] == NULL);
+    /* The trace's client application data, then the server's under its application secret */
+    _UTSockQueue(&_utSock[0], _utR8ClientAppRecord, sizeof(_utR8ClientAppRecord));
+    SSF_ASSERT(_utConn[0].transport.recv(&_utConn[0].transport, buf, sizeof(buf), &n) ==
+               SSF_NET_IO_SUCCESS);
+    SSF_ASSERT((n == sizeof(_utR8AppData)) && (memcmp(buf, _utR8AppData, n) == 0));
+    flightEnd = _utSock[0].txLen;
+    SSF_ASSERT(_utConn[0].transport.send(&_utConn[0].transport, _utR8AppData,
+                                         sizeof(_utR8AppData), &n) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(n == sizeof(_utR8AppData));
+    _UTR8State(&st, _utR8SApTraffic);
+    SSF_ASSERT(_UTOpen(0, flightEnd, &st, SSF_TLS_CT_APPLICATION, pt, sizeof(pt)) ==
+               sizeof(_utR8AppData));
+    SSF_ASSERT(memcmp(pt, _utR8AppData, sizeof(_utR8AppData)) == 0);
+    /* The trace's client close_notify is answered with one under the next record number */
+    flightEnd = _utSock[0].txLen;
+    _UTSockQueue(&_utSock[0], _utR8ClientAlertRecord, sizeof(_utR8ClientAlertRecord));
+    SSF_ASSERT(_utConn[0].transport.recv(&_utConn[0].transport, buf, sizeof(buf), &n) ==
+               SSF_NET_IO_CLOSED);
+    SSF_ASSERT(_UTOpen(0, flightEnd, &st, SSF_TLS_CT_ALERT, pt, sizeof(pt)) == 2u);
+    SSF_ASSERT((pt[0] == 1u) && (pt[1] == 0u));
+    SSFTLSRecordStateDeInit(&st);
+    _utConn[0].transport.close(&_utConn[0].transport);
+
+    /* A change_cipher_spec before the client Finished is skipped (RFC 8446 5) */
+    _UTR8Hello();
+    SSF_ASSERT(_UTPump(0, NULL) == SSF_NET_IO_WANT_READ);
+    _UTSockQueue(&_utSock[0], ccs, sizeof(ccs));
+    _UTSockQueue(&_utSock[0], _utR8ClientFinRecord, sizeof(_utR8ClientFinRecord));
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+    _utConn[0].transport.close(&_utConn[0].transport);
+
+    /* The inner transport takes 7 bytes per send(): the same bytes, sent in pieces */
+    _utSock[0].txCap = 7u;
+    _UTR8Hello();
+    SSF_ASSERT(_UTPump(0, &calls) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(calls > 3u);
+    SSF_ASSERT(_UTSent(0, _utR8ShRecord, sizeof(_utR8ShRecord), _utR8FlightRecord,
+                       sizeof(_utR8FlightRecord)));
+    _utSock[0].txCap = 0;
+    _utConn[0].transport.close(&_utConn[0].transport);
+
+    /* Client Finished: a wrong verify_data, a wrong length, another message, bytes after it */
+    for (k = 0; k < 4u; k++)
+    {
+        static const uint8_t certMsg[4] = { SSF_TLS_HS_CERTIFICATE, 0u, 0u, 0u };
+        static const uint8_t descs[4] = { SSF_TLS_ALERT_DECRYPT_ERROR, SSF_TLS_ALERT_DECODE_ERROR,
+                                          SSF_TLS_ALERT_UNEXPECTED_MSG,
+                                          SSF_TLS_ALERT_UNEXPECTED_MSG };
+        size_t finLen = sizeof(fin);
+
+        _UTR8ClientFinished(fin);
+        _UTR8Hello();
+        SSF_ASSERT(_UTPump(0, NULL) == SSF_NET_IO_WANT_READ);
+        flightEnd = _utSock[0].txLen;
+        if (k == 0u) fin[4 + 31] ^= 0x01u;
+        if (k == 1u) { fin[3] = 31u; finLen = 4u + 31u; }
+        if (k == 2u) { memcpy(fin, certMsg, sizeof(certMsg)); finLen = sizeof(certMsg); }
+        if (k == 3u)
+        {
+            uint8_t two[sizeof(fin) + sizeof(certMsg)];
+
+            memcpy(two, fin, sizeof(fin));
+            memcpy(&two[sizeof(fin)], certMsg, sizeof(certMsg));
+            _UTR8QueueClientHs(two, sizeof(two));
+        }
+        else _UTR8QueueClientHs(fin, finLen);
+        r = _UTRecv(&_utConn[0]);
+        SSF_ASSERT(r == SSF_NET_IO_ERROR);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_ERROR);
+        SSF_ASSERT(_utLs.holder[0] == NULL);
+        SSF_ASSERT(_UTR8Alert(flightEnd) == descs[k]);
+        _utConn[0].transport.close(&_utConn[0].transport);
+    }
+    memset(&_ssftlsdUTInject, 0, sizeof(_ssftlsdUTInject));
+    _UTTeardown();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* The server's own EE, Certificate, signature, Finished, opened with RFC 8448's keys.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestFlight(void)
+{
+    /* Answers to the trace's server_name and record_size_limit (largest record + 1) */
+    static const uint8_t eeExpected[] = { 0x08u, 0x00u, 0x00u, 0x0cu, 0x00u, 0x0au, 0x00u, 0x00u,
+                                          0x00u, 0x00u, 0x00u, 0x1cu, 0x00u, 0x02u,
+                                          (uint8_t)((SSF_TLSD_CONFIG_MAX_RECV_RECORD + 1u) >> 8),
+                                          (uint8_t)(SSF_TLSD_CONFIG_MAX_RECV_RECORD + 1u) };
+    static const char ctxStr[] = "TLS 1.3, server CertificateVerify";
+    static uint8_t pt[4096];
+    uint8_t content[64u + sizeof(ctxStr) + 32u];
+    uint8_t h[32];
+    uint8_t th[32];
+    uint8_t vd[32];
+    uint8_t fin[4u + 32u];
+    SSFTLSTranscript_t t;
+    SSFTLSRecordState_t st;
+    size_t ptLen;
+    size_t certLen;
+    size_t off;
+    size_t sigLen;
+
+    _UTSetup(UT_TLSD_LONG);
+    _UTR8Inject(false);
+    /* The P-256 certificate signs: the trace's ClientHello lists ecdsa_secp256r1_sha256 */
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainP256, _utChainP256Lens, 1u, &_utKeyP256));
+    _UTR8Hello();
+    SSF_ASSERT(_UTPump(0, NULL) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(memcmp(_utSock[0].tx, _utR8ShRecord, sizeof(_utR8ShRecord)) == 0);
+    _UTR8State(&st, _utR8SHsTraffic);
+    ptLen = _UTOpen(0, sizeof(_utR8ShRecord), &st, SSF_TLS_CT_HANDSHAKE, pt, sizeof(pt));
+    SSFTLSRecordStateDeInit(&st);
+
+    /* EncryptedExtensions, then the Certificate */
+    SSF_ASSERT(memcmp(pt, eeExpected, sizeof(eeExpected)) == 0);
+    off = sizeof(eeExpected);
+    certLen = 4u + 4u + 3u + sizeof(_utClientP256Cert) + 2u;
+    SSF_ASSERT((pt[off] == SSF_TLS_HS_CERTIFICATE) && (pt[off + 4u] == 0u));
+    SSF_ASSERT(memcmp(&pt[off + 11u], _utClientP256Cert, sizeof(_utClientP256Cert)) == 0);
+    SSF_ASSERT((pt[off + certLen - 2u] == 0u) && (pt[off + certLen - 1u] == 0u));
+    off += certLen;
+
+    /* CertificateVerify verifies with the certificate's key over this transcript */
+    SSFTLSTranscriptInit(&t, SSF_HMAC_HASH_SHA256);
+    SSFTLSTranscriptUpdate(&t, _utR8ClientHello, sizeof(_utR8ClientHello));
+    SSFTLSTranscriptUpdate(&t, &_utR8ShRecord[5], sizeof(_utR8ShRecord) - 5u);
+    SSFTLSTranscriptUpdate(&t, pt, off);
+    SSFTLSTranscriptHash(&t, th, sizeof(th));
+    SSF_ASSERT(pt[off] == SSF_TLS_HS_CERTIFICATE_VERIFY);
+    SSF_ASSERT((pt[off + 4u] == 0x04u) && (pt[off + 5u] == 0x03u));
+    sigLen = (((size_t)pt[off + 6u]) << 8) | pt[off + 7u];
+    memset(content, 0x20, 64);
+    memcpy(&content[64], ctxStr, sizeof(ctxStr));
+    memcpy(&content[64u + sizeof(ctxStr)], th, sizeof(th));
+    SSFSHA256(content, sizeof(content), h, sizeof(h));
+    SSF_ASSERT(SSFECDSAVerify(SSF_EC_CURVE_P256, _utKeyP256.pub, _utKeyP256.pubLen, h, sizeof(h),
+                              &pt[off + 8u], sigLen));
+    SSFTLSTranscriptUpdate(&t, &pt[off], 8u + sigLen);
+    off += (8u + sigLen);
+
+    /* Finished under the trace's server handshake secret, and nothing after it */
+    SSFTLSTranscriptHash(&t, th, sizeof(th));
+    SSFTLSComputeFinished(SSF_HMAC_HASH_SHA256, _utR8SHsTraffic, 32u, th, 32u, vd, 32u);
+    SSF_ASSERT((pt[off] == SSF_TLS_HS_FINISHED) && (pt[off + 3u] == 32u));
+    SSF_ASSERT(memcmp(&pt[off + 4u], vd, 32u) == 0);
+    SSFTLSTranscriptUpdate(&t, &pt[off], 36u);
+    SSF_ASSERT((off + 36u) == ptLen);
+
+    /* A client Finished made here completes the handshake */
+    SSFTLSTranscriptHash(&t, th, sizeof(th));
+    SSFTLSTranscriptDeInit(&t);
+    fin[0] = SSF_TLS_HS_FINISHED; fin[1] = 0u; fin[2] = 0u; fin[3] = 32u;
+    SSFTLSComputeFinished(SSF_HMAC_HASH_SHA256, _utR8CHsTraffic, 32u, th, 32u, &fin[4], 32u);
+    _UTR8QueueClientHs(fin, sizeof(fin));
+    SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+    memset(&_ssftlsdUTInject, 0, sizeof(_ssftlsdUTInject));
+    _UTTeardown();
+}
+
+/* Appends a key_share holding one share of the given bytes */
+static void _UTChShareBytes(UTCH_t *ch, uint16_t group, const uint8_t *kx, size_t kxLen)
+{
+    _UTW16(ch, SSF_TLS_EXT_KEY_SHARE);
+    _UTW16(ch, 6u + kxLen);
+    _UTW16(ch, 4u + kxLen);
+    _UTW16(ch, group);
+    _UTW16(ch, kxLen);
+    _UTWBytes(ch, kx, kxLen);
+}
+
+/* Starts a ClientHello like _UTChDefault() offering only group, with share kx */
+static void _UTChGroup(UTCH_t *ch, uint16_t group, const uint8_t *kx, size_t kxLen)
+{
+    _UTChDefault(ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
+    _UTChExtList(ch, SSF_TLS_EXT_SUPPORTED_GROUPS, &group, 1u);
+    _UTChShareBytes(ch, group, kx, kxLen);
+    _UTChEnd(ch);
+}
+
+/* Sends child 0 the ClientHello (one record) and pumps it; returns the result */
+static SSFNetIOResult_t _UTChFlight(UTCH_t *ch)
+{
+    uint8_t hdr[5] = { 0x16u, 0x03u, 0x01u, 0u, 0u };
+
+    _UTAccept(0);
+    hdr[3] = (uint8_t)(ch->len >> 8);
+    hdr[4] = (uint8_t)ch->len;
+    _UTSockQueue(&_utSock[0], hdr, sizeof(hdr));
+    _UTSockQueue(&_utSock[0], ch->buf, ch->len);
+    return _UTPump(0, NULL);
+}
+
+/* A group under test: its share's parts and the server's share length */
+typedef struct
+{
+    uint16_t group;
+    uint16_t ecLen;                  /* The ECDHE part's length (X25519 32, else a point) */
+    uint16_t ekLen;                  /* The ML-KEM key's length, 0 for none */
+    uint16_t serverLen;              /* The server share's length */
+    bool isEcFirst;                  /* The ECDHE part comes first */
+} UTGroup_t;
+
+/* Fills kx with a valid client share for u: a fresh key of each part */
+static void _UTMakeShare(const UTGroup_t *u, uint8_t *kx)
+{
+    uint8_t *ec = u->isEcFirst ? kx : &kx[u->ekLen];
+    uint8_t priv[48];
+    size_t pubLen = 0;
+
+    if (u->ecLen == 32u) SSF_ASSERT(SSFX25519KeyGen(priv, ec));
+    else
+    {
+        SSF_ASSERT(SSFECDSAKeyGen((u->ecLen == 65u) ? SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384, priv,
+                                  sizeof(priv), ec, u->ecLen, &pubLen));
+        SSF_ASSERT(pubLen == u->ecLen);
+    }
+#if SSF_MLKEM_ENABLE
+    if (u->ekLen != 0u)
+    {
+        uint8_t seed[SSF_MLKEM_SEED_SIZE];
+
+        SSF_ASSERT(SSFMLKEMKeyGen((u->ekLen == SSF_MLKEM_768_EK_SIZE) ? SSF_MLKEM_PARAM_768 :
+                                  SSF_MLKEM_PARAM_1024, u->isEcFirst ? &kx[u->ecLen] : kx,
+                                  u->ekLen, seed));
+    }
+#endif
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Each group with valid and invalid shares, compatibility CCS, record_size_limit honored.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestKeyExchange(void)
+{
+    static const UTGroup_t groups[] = {
+        { SSF_TLS_GROUP_X25519, 32u, 0u, 32u, true },
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+        { SSF_TLS_GROUP_SECP256R1, 65u, 0u, 65u, true },
+#endif
+#if SSF_EC_CONFIG_ENABLE_P384 == 1
+        { SSF_TLS_GROUP_SECP384R1, 97u, 0u, 97u, true },
+#endif
+#if SSF_MLKEM_CONFIG_ENABLE_768 == 1
+        { SSF_TLS_GROUP_X25519MLKEM768, 32u, SSF_MLKEM_768_EK_SIZE,
+          SSF_MLKEM_768_CT_SIZE + 32u, false },
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+        { SSF_TLS_GROUP_SECP256R1MLKEM768, 65u, SSF_MLKEM_768_EK_SIZE,
+          65u + SSF_MLKEM_768_CT_SIZE, true },
+#endif
+#endif
+#if (SSF_MLKEM_CONFIG_ENABLE_1024 == 1) && (SSF_EC_CONFIG_ENABLE_P384 == 1)
+        { SSF_TLS_GROUP_SECP384R1MLKEM1024, 97u, SSF_MLKEM_1024_EK_SIZE,
+          97u + SSF_MLKEM_1024_CT_SIZE, true },
+#endif
+    };
+    static uint8_t kx[SSF_TLSD_SHARE_SIZE];
+    static const uint8_t rslExt[2] = { 0x00u, 64u };
+    UTCH_t ch;
+    size_t g;
+
+    _UTSetup(UT_TLSD_LONG);
+    for (g = 0; g < (sizeof(groups) / sizeof(groups[0])); g++)
+    {
+        const UTGroup_t *u = &groups[g];
+        size_t kxLen = u->ecLen + u->ekLen;
+        uint8_t *ec = u->isEcFirst ? kx : &kx[u->ekLen];
+        uint8_t *ek = u->isEcFirst ? &kx[u->ecLen] : kx;
+        static uint8_t sh[SSF_TLSD_SHARE_SIZE + 128u];
+        size_t shLen;
+        size_t shOff;
+        size_t off;
+        size_t recLen;
+        uint8_t bad;
+
+        _UTMakeShare(u, kx);
+        _UTChGroup(&ch, u->group, kx, kxLen);
+        SSF_ASSERT(_UTChFlight(&ch) == SSF_NET_IO_WANT_READ);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_HANDSHAKE);
+        /* ServerHello, in records of the send limit: the group and a share of its size */
+        shLen = 0;
+        off = 0;
+        while (_utSock[0].tx[off] == SSF_TLS_CT_HANDSHAKE)
+        {
+            recLen = _UTRecordAt(0, off, SSF_TLS_CT_HANDSHAKE, SSF_TLSD_CONFIG_MAX_SEND_RECORD);
+            memcpy(&sh[shLen], &_utSock[0].tx[off + 5u], recLen - 5u);
+            shLen += (recLen - 5u);
+            off += recLen;
+        }
+        SSF_ASSERT((sh[0] == SSF_TLS_HS_SERVER_HELLO) && (sh[38] == 32u));
+        SSF_ASSERT(memcmp(&sh[39], ch.buf + 39u, 32u) == 0);
+        shOff = 4u + 2u + 32u + 1u + 32u + 2u + 1u + 2u;
+        SSF_ASSERT((sh[shOff] == 0x00u) && (sh[shOff + 1u] == 0x33u));
+        SSF_ASSERT((((size_t)sh[shOff + 4u] << 8) | sh[shOff + 5u]) == u->group);
+        SSF_ASSERT((((size_t)sh[shOff + 6u] << 8) | sh[shOff + 7u]) == u->serverLen);
+        SSF_ASSERT(shLen == (shOff + 8u + u->serverLen + 6u));
+        /* Then the compatibility change_cipher_spec, then protected records */
+        SSF_ASSERT(_UTRecordAt(0, off, SSF_TLS_CT_CHANGE_CIPHER, 1u) == 6u);
+        off += 6u;
+        while (off < _utSock[0].txLen)
+        {
+            off += _UTRecordAt(0, off, SSF_TLS_CT_APPLICATION, 16384u + 256u);
+        }
+        _utConn[0].transport.close(&_utConn[0].transport);
+
+        /* Invalid: X25519 zeros, a point off the curve, an ML-KEM coefficient >= q (7.2) */
+        for (bad = 0; bad < ((u->ekLen != 0u) ? 2u : 1u); bad++)
+        {
+            _UTMakeShare(u, kx);
+            if (bad == 0u)
+            {
+                if (u->ecLen == 32u) memset(ec, 0, 32u);
+                else ec[u->ecLen - 1u] ^= 0x01u;
+            }
+            else memset(ek, 0xFF, 3u);
+            _UTChGroup(&ch, u->group, kx, kxLen);
+            SSF_ASSERT(_UTChFlight(&ch) == SSF_NET_IO_ERROR);
+            SSF_ASSERT((_utSock[0].txLen == 7u) &&
+                       (_utSock[0].tx[6] == SSF_TLS_ALERT_ILLEGAL_PARAMETER));
+            _utConn[0].transport.close(&_utConn[0].transport);
+        }
+    }
+
+    /* record_size_limit 64: every record carries at most 63 bytes (RFC 8449 4) */
+    SSF_ASSERT(SSFX25519KeyGen(kx, &kx[32]));
+    _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
+    {
+        uint16_t gx = SSF_TLS_GROUP_X25519;
+
+        _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, &gx, 1u);
+    }
+    _UTChShareBytes(&ch, SSF_TLS_GROUP_X25519, &kx[32], 32u);
+    _UTChExt(&ch, SSF_TLSD_UT_EXT_RSL, rslExt, sizeof(rslExt));
+    _UTChEnd(&ch);
+    SSF_ASSERT(_UTChFlight(&ch) == SSF_NET_IO_WANT_READ);
+    {
+        size_t off = 0;
+        uint32_t records = 0;
+
+        while (off < _utSock[0].txLen)
+        {
+            uint8_t ct = _utSock[0].tx[off];
+
+            off += _UTRecordAt(0, off, ct, (ct == SSF_TLS_CT_APPLICATION) ? (64u + 16u) : 63u);
+            records++;
+        }
+        SSF_ASSERT(records > 8u);
+    }
+    _utConn[0].transport.close(&_utConn[0].transport);
     _UTTeardown();
 }
 
@@ -1323,5 +1872,8 @@ void SSFTLSDUnitTest(void)
     _SSFTLSDUnitTestCHStructure();
     _SSFTLSDUnitTestCHChoices();
     _SSFTLSDUnitTestCHNameAlpn();
+    _SSFTLSDUnitTestRfc8448();
+    _SSFTLSDUnitTestFlight();
+    _SSFTLSDUnitTestKeyExchange();
 }
 #endif /* SSF_CONFIG_TLSD_UNIT_TEST */

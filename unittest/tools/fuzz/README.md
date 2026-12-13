@@ -269,16 +269,19 @@ behavior either side hits on adversarial input also surfaces as an abort.
   key; SSF and OpenSSL must agree and `SSFSLHDSACheckPublicKey` must accept exactly
   the right length. 2: the stream with the data as Update chunk lengths, and byte 1
   giving End a changed key or R; End must accept exactly when neither changed.
-- `fuzz_tlsd` — the [`ssftlsd`](../../../_net/ssftlsd.h) TLS 1.3 server's ClientHello
-  handling. An input is a 1-byte control header, then a hostile client's first flight as
+- `fuzz_tlsd` — the [`ssftlsd`](../../../_net/ssftlsd.h) TLS 1.3 server against a hostile
+  client's first flight. An input is a 1-byte control header, then the client's bytes as
   records, delivered to one accepted child. The header chooses an ALPN list on the
   listener, a server_name check (names starting with `x` are refused), an Ed25519 or P-256
-  certificate, and how `recv()` splits the bytes. Checked: no SSF assertion; the server
-  sends nothing, or exactly one plaintext fatal alert with a description ssftlsd may send
-  there (internal_error for a ClientHello it accepted, until the server flight exists);
-  `recv()` returns WANT_READ only while the message is incomplete, the child ends waiting
-  or failed with its inner transport closed and its permit returned, and `close()` leaves
-  it idle and the listener with no attached child.
+  certificate, and how `recv()` splits the bytes. An accepted ClientHello gets a real key
+  exchange and signature. Checked: no SSF assertion; the server sends nothing, or exactly one
+  plaintext fatal alert with a description ssftlsd may send before its ServerHello, or a
+  whole ServerHello (key_share, then supported_versions) in plaintext records, a
+  change_cipher_spec only after a legacy_session_id, then only protected records; `recv()`
+  returns WANT_WRITE after each crypto step and WANT_READ while waiting; the child ends
+  waiting or failed (never connected: no client Finished can be forged) with its inner
+  transport closed and its permit returned on failure, and `close()` leaves it idle and the
+  listener with no attached child.
 
 ## Running
 
@@ -414,6 +417,10 @@ ssftlsd.c's lines and every line of the ClientHello parser and selection except 
 sizes of SecP256r1MLKEM768 and SecP384r1MLKEM1024 when chosen with a share. What it does not
 reach is outside the harness (the setters' refusals, other certificate key types, handshake
 timeouts, application data, `open()`/`pollOpen()`/`shutdown()`), covered by the unit tests.
+With the server flight (Step 4 of `wip/tlsd_plan.txt`): a change_cipher_spec sent without a
+legacy_session_id aborts within 60 s once seed s8 is there (unseen in 60 s without it). A clean
+600 s run: 1,034,452 inputs, 1,721 exec/s (each accepted ClientHello now costs a key exchange
+and a signature), 0 aborts (peak RSS 451 MB).
 
 ## Seed corpus
 
@@ -432,7 +439,7 @@ CMS fixtures' certificates and messages, and a row of primitives), `unittest/too
 `unittest/tools/fuzz/seed_tlsd/` (a usual ClientHello; a hybrid share with server_name, ALPN
 and record_size_limit; an Ed25519 certificate with early_data and a final pre_shared_key; a
 ClientHello split across two records; no key share at all; no group in common; a TLS 1.2
-ClientHello without extensions) hold seed
+ClientHello without extensions; RFC 8448's ClientHello, with no legacy_session_id) hold seed
 inputs the fuzzer mutates from. The mqttpkt
 seeds (committed) are named by mode: `f_` streams (a session's packets, UTF-8
 topics, a 2-byte length, a non-minimal length, malformed and partial headers),

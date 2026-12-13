@@ -10,12 +10,13 @@
 /*                                                                                               */
 /* Checked (any failure aborts):                                                                 */
 /*   - no SSF assertion (SSFPortAssert exits, which libFuzzer reports);                          */
-/*   - the server sends nothing, or exactly one fatal alert record (plaintext, 2-byte body,      */
-/*     level 2) with a known description: until the server flight exists every ClientHello      */
-/*     ends in an alert, internal_error for one the parser accepted;                             */
-/*   - recv() only ever returns WANT_READ while bytes remain or ERROR/CLOSED once failed, the    */
-/*     child ends in HANDSHAKE (bytes used up, message incomplete) or ERROR, and close() gives   */
-/*     the permit back and leaves the child idle.                                                */
+/*   - the server sends nothing; or exactly one plaintext fatal alert (2-byte body, level 2)    */
+/*     with a description it may send before its ServerHello; or a whole ServerHello (key_share */
+/*     then supported_versions) in plaintext records, a change_cipher_spec only after a          */
+/*     legacy_session_id, then only protected records;                                           */
+/*   - recv() returns WANT_WRITE after each crypto step, WANT_READ while waiting, ERROR/CLOSED  */
+/*     once failed; the child ends in HANDSHAKE (waiting) or ERROR, never CONNECTED (no client   */
+/*     Finished can be forged), and close() gives the permit back and leaves the child idle.     */
 /*                                                                                               */
 /* Run:                                                                                          */
 /*   ./fuzz_tlsd -max_total_time=600 corpus_dir tools/fuzz/seed_tlsd                             */
@@ -34,7 +35,7 @@
 #include "ssftlsc_ut_client.h"
 
 #define FUZZ_TD_HDR_LEN (1u)
-#define FUZZ_TD_TX_CAP (4096u)
+#define FUZZ_TD_TX_CAP (16384u)
 #define FUZZ_TD_CALLS (100000u)
 
 #define FUZZ_TD_CHECK(c) do { if (!(c)) { \
@@ -157,7 +158,7 @@ static bool _FuzzSni(const char *nameStr, void *ctxOpt)
     return (nameStr[0] != 'x');
 }
 
-/* Returns true if desc is a fatal alert ssftlsd may send at the ClientHello */
+/* Returns true if desc is a fatal alert ssftlsd may send in plaintext, before its ServerHello */
 static bool _FuzzKnownAlert(uint8_t desc)
 {
     switch (desc)
@@ -175,6 +176,75 @@ static bool _FuzzKnownAlert(uint8_t desc)
         return true;
     default:
         return false;
+    }
+}
+
+/* Returns the length of the record at tx[off], checking its framing */
+static size_t _FuzzRecord(size_t off)
+{
+    size_t fragLen;
+
+    FUZZ_TD_CHECK((off + 5u) <= _sock.txLen);
+    FUZZ_TD_CHECK((_sock.tx[off] >= SSF_TLS_CT_CHANGE_CIPHER) &&
+                  (_sock.tx[off] <= SSF_TLS_CT_APPLICATION));
+    FUZZ_TD_CHECK((_sock.tx[off + 1u] == 0x03u) && (_sock.tx[off + 2u] == 0x03u));
+    fragLen = (((size_t)_sock.tx[off + 3u]) << 8) | _sock.tx[off + 4u];
+    FUZZ_TD_CHECK((fragLen > 0u) && (fragLen <= (16384u + 256u)));
+    FUZZ_TD_CHECK((off + 5u + fragLen) <= _sock.txLen);
+    return 5u + fragLen;
+}
+
+/* Checks the output: nothing, one known alert, or ServerHello, [CCS], protected records         */
+static void _FuzzCheckOutput(void)
+{
+    static uint8_t sh[FUZZ_TD_TX_CAP];
+    size_t shLen = 0;
+    size_t off = 0;
+    size_t sidLen;
+    size_t extEnd;
+
+    if (_sock.txLen == 0u) return;
+    /* An alert first is the only record */
+    if (_sock.tx[0] == SSF_TLS_CT_ALERT)
+    {
+        FUZZ_TD_CHECK(_sock.txLen == 7u);
+        FUZZ_TD_CHECK((_sock.tx[3] == 0u) && (_sock.tx[4] == 2u) && (_sock.tx[5] == 2u));
+        FUZZ_TD_CHECK(_FuzzKnownAlert(_sock.tx[6]));
+        return;
+    }
+    /* Else the ServerHello, whole (RFC 8446 4.1.3), key_share then supported_versions */
+    while ((off < _sock.txLen) && (_sock.tx[off] == SSF_TLS_CT_HANDSHAKE))
+    {
+        size_t n = _FuzzRecord(off);
+
+        memcpy(&sh[shLen], &_sock.tx[off + 5u], n - 5u);
+        shLen += (n - 5u);
+        off += n;
+    }
+    FUZZ_TD_CHECK(shLen >= (4u + 2u + 32u + 1u));
+    FUZZ_TD_CHECK(sh[0] == SSF_TLS_HS_SERVER_HELLO);
+    FUZZ_TD_CHECK(((((size_t)sh[1]) << 16) | (((size_t)sh[2]) << 8) | sh[3]) == (shLen - 4u));
+    FUZZ_TD_CHECK((sh[4] == 0x03u) && (sh[5] == 0x03u));
+    sidLen = sh[38];
+    FUZZ_TD_CHECK((sidLen <= 32u) && (shLen >= (39u + sidLen + 5u + 8u + 6u)));
+    FUZZ_TD_CHECK(sh[39u + sidLen + 2u] == 0u);
+    extEnd = 39u + sidLen + 5u + ((((size_t)sh[39u + sidLen + 3u]) << 8) |
+                                  sh[39u + sidLen + 4u]);
+    FUZZ_TD_CHECK(extEnd == shLen);
+    FUZZ_TD_CHECK((sh[39u + sidLen + 5u] == 0x00u) && (sh[39u + sidLen + 6u] == 0x33u));
+    FUZZ_TD_CHECK(memcmp(&sh[shLen - 6u], "\x00\x2b\x00\x02\x03\x04", 6u) == 0);
+    /* change_cipher_spec only for a client that sent a legacy_session_id (RFC 8446 D.4) */
+    if ((off < _sock.txLen) && (_sock.tx[off] == SSF_TLS_CT_CHANGE_CIPHER))
+    {
+        FUZZ_TD_CHECK(sidLen != 0u);
+        FUZZ_TD_CHECK((_FuzzRecord(off) == 6u) && (_sock.tx[off + 5u] == 1u));
+        off += 6u;
+    }
+    /* Everything after is protected */
+    while (off < _sock.txLen)
+    {
+        FUZZ_TD_CHECK(_sock.tx[off] == SSF_TLS_CT_APPLICATION);
+        off += _FuzzRecord(off);
     }
 }
 
@@ -231,7 +301,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     FUZZ_TD_CHECK(_ls.listener.accept(&_ls.listener, &_conn.transport, NULL) ==
                   SSF_NET_IO_SUCCESS);
 
-    /* Drive recv() until the child fails or the bytes are used up */
+    /* Drive recv() until it fails or waits with the bytes used up (WANT_WRITE: a step) */
     for (calls = 0; calls < FUZZ_TD_CALLS; calls++)
     {
         uint8_t buf[64];
@@ -239,18 +309,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
         r = _conn.transport.recv(&_conn.transport, buf, sizeof(buf), &got);
         FUZZ_TD_CHECK(got == 0);
-        FUZZ_TD_CHECK((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_ERROR) ||
-                      (r == SSF_NET_IO_CLOSED));
+        FUZZ_TD_CHECK((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE) ||
+                      (r == SSF_NET_IO_ERROR) || (r == SSF_NET_IO_CLOSED));
+        if (r == SSF_NET_IO_WANT_WRITE) continue;
         if (r != SSF_NET_IO_WANT_READ) break;
         if (_sock.pos == _sock.dataLen) break;
     }
     FUZZ_TD_CHECK(calls < FUZZ_TD_CALLS);
 
-    /* Where the child ended, and what the server sent */
+    /* Where the child ended: no client Finished can be forged, so never connected */
     if (r == SSF_NET_IO_WANT_READ)
     {
         FUZZ_TD_CHECK(SSFTLSDConnGetState(&_conn) == SSF_TLSD_CONN_HANDSHAKE);
-        FUZZ_TD_CHECK(_sock.txLen == 0);
         FUZZ_TD_CHECK(_sock.isOpen);
     }
     else
@@ -258,14 +328,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         FUZZ_TD_CHECK(SSFTLSDConnGetState(&_conn) == SSF_TLSD_CONN_ERROR);
         FUZZ_TD_CHECK(_sock.isOpen == false);
         FUZZ_TD_CHECK(_ls.holder[0] == NULL);
-        FUZZ_TD_CHECK((_sock.txLen == 0) || (_sock.txLen == 7u));
-        if (_sock.txLen == 7u)
-        {
-            FUZZ_TD_CHECK((_sock.tx[0] == 0x15u) && (_sock.tx[1] == 0x03u) &&
-                          (_sock.tx[3] == 0u) && (_sock.tx[4] == 2u) && (_sock.tx[5] == 2u));
-            FUZZ_TD_CHECK(_FuzzKnownAlert(_sock.tx[6]));
-        }
     }
+    _FuzzCheckOutput();
     _conn.transport.close(&_conn.transport);
     FUZZ_TD_CHECK(SSFTLSDConnGetState(&_conn) == SSF_TLSD_CONN_IDLE);
     FUZZ_TD_CHECK(_ls.holder[0] == NULL);

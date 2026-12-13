@@ -125,6 +125,17 @@ struct SSFTLSDConn
     uint8_t sessionIdLen;
     uint8_t clientShare[SSF_TLSD_SHARE_SIZE];
     uint16_t clientShareLen;
+    bool isSniAck;                   /* A server_name was accepted: EncryptedExtensions says so */
+
+    /* The server flight */
+    uint8_t hsStep;                  /* Where the handshake is, in HANDSHAKE */
+    uint16_t eeLen;                  /* EncryptedExtensions bytes at hsBuf[0] */
+    uint16_t cvFinLen;               /* CertificateVerify and Finished bytes after them */
+    uint32_t msgLen;                 /* Bytes of the ServerHello or flight being sent */
+    uint32_t msgOff;                 /* Bytes of it cut into records so far */
+    uint8_t handshakeSecret[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t clientHsSecret[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t serverHsSecret[SSF_TLS_MAX_HASH_SIZE];
 
     /* rec's buffers: receive (records decrypted in place, messages reassembled) and send */
     uint8_t hsBuf[SSF_TLSD_HSBUF_SIZE + SSF_TLS_AEAD_TAG_SIZE];
@@ -167,6 +178,19 @@ void SSFTLSDConnDeInit(SSFTLSDConn_t *c);
 SSFTLSDConnState_t SSFTLSDConnGetState(const SSFTLSDConn_t *c);
 
 #if SSF_CONFIG_TLSD_UNIT_TEST == 1
+/* Unit-test injection for the RFC 8448 replay; a NULL or 0 member is not injected */
+typedef struct
+{
+    const uint8_t *random;           /* 32 bytes: the ServerHello random */
+    const uint8_t *x25519Priv;       /* 32 bytes: the X25519 ephemeral private key */
+    uint16_t suite;                  /* Chosen first when the client lists it */
+    const uint8_t *ee;               /* The whole EncryptedExtensions message */
+    uint16_t eeLen;
+    const uint8_t *sig;              /* The CertificateVerify signature */
+    uint16_t sigLen;
+} SSFTLSDUTInject_t;
+extern SSFTLSDUTInject_t _ssftlsdUTInject;
+
 void SSFTLSDUnitTest(void);
 #endif /* SSF_CONFIG_TLSD_UNIT_TEST */
 

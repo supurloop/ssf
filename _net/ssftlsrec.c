@@ -1288,3 +1288,90 @@ SSF_NOINLINE bool SSFTLSRecCertMatchesKey(const uint8_t *der, uint32_t derLen,
     /* No, compare the public key bytes */
     return ((leaf.pubKeyLen == key->pubLen) && (memcmp(leaf.pubKey, key->pub, key->pubLen) == 0));
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes v as a 24-bit big-endian value at bufOut.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSRecPut24(uint8_t *bufOut, size_t v)
+{
+    bufOut[0] = (uint8_t)((v >> 16) & 0xFFu);
+    bufOut[1] = (uint8_t)((v >> 8) & 0xFFu);
+    bufOut[2] = (uint8_t)(v & 0xFFu);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies what of piece lies in the window *offInOut / *dstInOut / *dstSizeInOut; passes it.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSRecCopyPiece(size_t *offInOut, uint8_t **dstInOut, size_t *dstSizeInOut,
+                                const uint8_t *piece, size_t pieceLen)
+{
+    size_t c;
+
+    SSF_REQUIRE(offInOut != NULL);
+    SSF_REQUIRE(dstInOut != NULL);
+    SSF_REQUIRE(dstSizeInOut != NULL);
+    SSF_REQUIRE(piece != NULL);
+
+    /* Does the window start after this piece? */
+    if (*offInOut >= pieceLen)
+    {
+        /* Yes, pass it */
+        *offInOut -= pieceLen;
+        return;
+    }
+    /* No, copy what of it the window holds */
+    c = pieceLen - *offInOut;
+    if (c > *dstSizeInOut) c = *dstSizeInOut;
+    memcpy(*dstInOut, &piece[*offInOut], c);
+    *dstInOut += c;
+    *dstSizeInOut -= c;
+    *offInOut = 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the length of the Certificate message for a chain of count entries.                   */
+/* --------------------------------------------------------------------------------------------- */
+size_t SSFTLSRecCertMsgLen(const uint32_t *chainLens, uint8_t count)
+{
+    size_t len = 4u + 1u + 3u;
+    uint8_t i;
+
+    SSF_REQUIRE((chainLens != NULL) || (count == 0u));
+
+    for (i = 0; i < count; i++)
+    {
+        len += ((3u + ((size_t)chainLens[i])) + 2u);
+    }
+    return len;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies bytes off..off+dstSize of the Certificate message for a chain, read in place.          */
+/* --------------------------------------------------------------------------------------------- */
+void SSFTLSRecCertMsgCopy(const uint8_t *const *chainDer, const uint32_t *chainLens,
+                          uint8_t count, size_t off, uint8_t *dstOut, size_t dstSize)
+{
+    static const uint8_t noExts[2] = { 0, 0 };
+    uint8_t hdr[8];
+    uint8_t len24[3];
+    size_t body;
+    uint8_t i;
+
+    SSF_REQUIRE((chainDer != NULL) || (count == 0u));
+    SSF_REQUIRE((chainLens != NULL) || (count == 0u));
+    SSF_REQUIRE(dstOut != NULL);
+
+    body = SSFTLSRecCertMsgLen(chainLens, count) - 4u;
+    hdr[0] = SSF_TLS_HS_CERTIFICATE;
+    _SSFTLSRecPut24(&hdr[1], body);
+    hdr[4] = 0;                                                  /* certificate_request_context */
+    _SSFTLSRecPut24(&hdr[5], body - 4u);                         /* certificate_list length */
+    _SSFTLSRecCopyPiece(&off, &dstOut, &dstSize, hdr, sizeof(hdr));
+    for (i = 0; (i < count) && (dstSize > 0u); i++)
+    {
+        _SSFTLSRecPut24(len24, chainLens[i]);
+        _SSFTLSRecCopyPiece(&off, &dstOut, &dstSize, len24, sizeof(len24));
+        _SSFTLSRecCopyPiece(&off, &dstOut, &dstSize, chainDer[i], chainLens[i]);
+        _SSFTLSRecCopyPiece(&off, &dstOut, &dstSize, noExts, sizeof(noExts));
+    }
+}

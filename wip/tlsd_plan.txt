@@ -148,6 +148,23 @@ D11 Tests in three layers.                                           [APPROVED 2
     Cons: the most work.
     Rejected: replay plus loopback only (SSF-to-SSF cannot catch a shared misreading).
 
+D11a RFC 8448 replay with five unit-test hooks.                        [APPROVED 2026-12-13]
+    Found in Step 4: D11's replay cannot match byte for byte with only the ClientHello and the
+    ephemeral key injected, as RFC 8448's server prefers AES-128-GCM (ssftlsd: ChaCha20 first),
+    sends supported_groups listing P-521 and FFDHE in EncryptedExtensions, and signs with
+    RSA-PSS (random salt).
+    Decision: unit-test-only hooks inject the server random, the X25519 key, the suite, the
+    EncryptedExtensions message and the CertificateVerify signature; the server key is RFC 8448
+    2's RSA-1024 key. Matched: ServerHello record, the protected flight record, the trace's
+    client Finished and client application data accepted, close_notify; the server's
+    application record checked under the trace's server application secret (the trace's
+    server sends a NewSessionTicket first, so its record numbers differ).
+    Pros: every byte through the application secrets checked against the RFC.
+    Cons: five #if UNIT_TEST hooks; EncryptedExtensions and signing are tested by loopback
+    (Step 6) and openssl (Step 9), not by the replay.
+    Rejected: partial replay with three hooks (nothing after the handshake secrets checked
+    against the RFC); no replay (D11's reason).
+
 =====================================================================================================
 3. STEPS
 =====================================================================================================
@@ -310,6 +327,70 @@ Step 4  Server flight and client Finished
         ServerHello, key schedule, EncryptedExtensions, Certificate (record by record),
         CertificateVerify (signing as its own paced step), Finished; client Finished check;
         application keys. RFC 8448 1-RTT server replay byte for byte (D11 layer 1).
+        DESIGN 4:
+          Shared (D01): the CertificateVerify signer and the Certificate message generator
+            move from ssftlsc into ssftlsrec (SSFTLSRecSignCV, SSFTLSRecCertMsgLen/Copy); the
+            server signs with "TLS 1.3, server CertificateVerify".
+          Child states after the ClientHello (each crypto step ends its call with WANT_WRITE,
+            as ssftlsc's do, so a superloop is not starved; R2):
+            KEYX: ephemeral key / ML-KEM encapsulation and the shared secret (an invalid client
+              share: illegal_parameter), ServerHello built in hsBuf (key_share then
+              supported_versions, as RFC 8448), handshake secrets, keys installed.
+            SEND_SH: ServerHello in plaintext records of the send limit; then a
+              change_cipher_spec when the client sent a legacy_session_id (RFC 8446 D.4).
+            SIGN: EncryptedExtensions (server_name empty if one was accepted, ALPN, the
+              server's record_size_limit if the client sent one), Certificate hashed from the
+              chain, CertificateVerify signed, Finished, application secrets.
+            SEND_FLIGHT: EE | Certificate | CV | Finished cut into protected records of the
+              send limit, each built in place in the send buffer (Certificate read from the
+              chain as it is cut); then the server application send keys.
+            RECV_FIN: client Finished in constant time (decrypt_error; a wrong length
+              decode_error; another message unexpected_message), client application receive
+              keys, handshake secrets wiped, CONNECTED, permit returned.
+          hsBuf holds ClientHello, then ServerHello, then EE, CV and Finished: SetCert refuses a
+            key whose CertificateVerify cannot fit beside the largest EE (ML-DSA with a small
+            SSF_TLSD_CONFIG_MAX_RECV_RECORD).
+          HRR (group without a client share) still ends in internal_error until Step 5;
+            early data is not skipped until Step 8.
+        RESULT 4 (2026-12-13):
+          Shared: SSFTLSRecCertMsgLen/Copy (ssftlsc's client Certificate now uses them).
+          Not shared (a D01 exception): the CertificateVerify signer. In ssftlsrec it could
+            only be gated by SSF_MLDSA_CONFIG_ENABLE_SIGN, which would link ML-DSA signing
+            into client builds whose SSF_TLSC_CONFIG_MLDSA is 1 (small receive buffers); the
+            server has its own _SSFTLSDSign, the client keeps _SSFTLSCSignClientCV.
+          Built as designed: KEYX, SEND_SH, CCS, SIGN, SEND_FLIGHT, RECV_FIN; handshake
+            secrets held in the child and wiped by Fail, Expire and as each is spent.
+            ML-KEM keys are checked (FIPS 203 7.2) before encapsulating: illegal_parameter.
+          D11a replay: ServerHello record and the protected flight record match RFC 8448 byte
+            for byte; the trace's client Finished connects; its application record is read;
+            the server's is opened under the trace's server application secret; its
+            close_notify is answered. RFC 8448 2's key is RSA-1024, which ssfpkey refuses
+            (ssfrsa builds 2048 bits and up): the test fills SSFPKey_t itself (only n and e
+            are read, as the signature is injected).
+          Tests besides the replay: the server's own EE, Certificate, ECDSA CertificateVerify
+            (verified with the certificate's key) and Finished, opened with the trace's
+            handshake keys, then a client Finished made by the test; client Finished wrong
+            (decrypt_error), short (decode_error), another message or bytes after it
+            (unexpected_message), each alert opened under the trace's server application
+            keys; change_cipher_spec before it skipped; a 7-byte inner send cap gives the same
+            bytes; each group with a fresh valid share (ServerHello group and share size,
+            compatibility CCS, protected records) and with an invalid share (X25519 zeros, a
+            point off the curve, an ML-KEM coefficient >= q: illegal_parameter);
+            record_size_limit 64 cuts every record to 63 bytes of content.
+          Five mutations each fail the tests (Finished key, no CCS, no ML-KEM check, key_share
+            type, Finished not compared). Passes at HRR_FOR_PQ 0, MAX_HANDSHAKES 3, and
+            MAX_RECV_RECORD 2048 with MAX_SEND_RECORD 768; -Werror compiles with unit test
+            off, trace off, without ML-KEM / ML-DSA signing, and without P-384 / ECDSA
+            signing / PSS.
+          For the Step 9 doc: _SSFTLSDPut16 and _SSFTLSDPut24 have no DBC (byte helpers).
+          Fuzz: fuzz_tlsd checks the record sequence (one plaintext alert, or ServerHello,
+            change_cipher_spec only after a legacy_session_id, then protected records); seed
+            s8 (RFC 8448's ClientHello, no session id) added after a CCS mutation went
+            unseen for 60 s without it. Clean 600 s: 1,034,452 inputs, 0 aborts.
+          Sizes (ranges.py, Cortex-M4, default config, 25d2cb8): ssftlsd 7,619 B flash, peak
+            stack 17,344 B (_SSFTLSDSend: signing); ssftlsrec 4,833 B (was 4,031: the
+            certificate/key match and Certificate message moved in); ssftlsc 12,863 B (was
+            13,599).
 
 Step 5  HelloRetryRequest (D05, D05a)
         HRR, message_hash transcript, ClientHello2 checks, one-HRR limit, HRR_FOR_PQ option.

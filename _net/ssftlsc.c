@@ -2266,40 +2266,9 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFTLSCClientCertMsgLen(const SSFTLSCSession_t *s)
 {
-    size_t len = 4u + 1u + 3u;
-    uint8_t i;
-
     SSF_REQUIRE(s != NULL);
-    SSF_REQUIRE((s->clientChainLens != NULL) || (s->clientChainCount == 0u));
 
-    for (i = 0; i < s->clientChainCount; i++)
-    {
-        len += ((3u + ((size_t)s->clientChainLens[i])) + 2u);
-    }
-    return len;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Internal: copies the part of piece inside the window *offInOut / *dstInOut / *dstSizeInOut,   */
-/* then passes it                                                                                */
-/* --------------------------------------------------------------------------------------------- */
-static void _SSFTLSCCopyPiece(size_t *offInOut, uint8_t **dstInOut, size_t *dstSizeInOut,
-                              const uint8_t *piece, size_t pieceLen)
-{
-    size_t c;
-
-    SSF_REQUIRE(offInOut != NULL);
-    SSF_REQUIRE(dstInOut != NULL);
-    SSF_REQUIRE(dstSizeInOut != NULL);
-    SSF_REQUIRE(piece != NULL);
-
-    if (*offInOut >= pieceLen) { *offInOut -= pieceLen; return; }
-    c = pieceLen - *offInOut;
-    if (c > *dstSizeInOut) c = *dstSizeInOut;
-    memcpy(*dstInOut, &piece[*offInOut], c);
-    *dstInOut += c;
-    *dstSizeInOut -= c;
-    *offInOut = 0;
+    return SSFTLSRecCertMsgLen(s->clientChainLens, s->clientChainCount);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2308,29 +2277,10 @@ static void _SSFTLSCCopyPiece(size_t *offInOut, uint8_t **dstInOut, size_t *dstS
 static void _SSFTLSCClientCertMsgCopy(const SSFTLSCSession_t *s, size_t off, uint8_t *dstOut,
                                       size_t dstSize)
 {
-    static const uint8_t noExts[2] = { 0, 0 };
-    uint8_t hdr[8];
-    uint8_t len24[3];
-    size_t body;
-    uint8_t i;
-
     SSF_REQUIRE(s != NULL);
-    SSF_REQUIRE(dstOut != NULL);
-    SSF_REQUIRE((s->clientChainDer != NULL) || (s->clientChainCount == 0u));
 
-    body = _SSFTLSCClientCertMsgLen(s) - 4u;
-    hdr[0] = SSF_TLS_HS_CERTIFICATE;
-    _SSFTLSCPut24(&hdr[1], body);
-    hdr[4] = 0;                                                  /* certificate_request_context */
-    _SSFTLSCPut24(&hdr[5], body - 4u);                           /* certificate_list length */
-    _SSFTLSCCopyPiece(&off, &dstOut, &dstSize, hdr, sizeof(hdr));
-    for (i = 0; (i < s->clientChainCount) && (dstSize > 0u); i++)
-    {
-        _SSFTLSCPut24(len24, s->clientChainLens[i]);
-        _SSFTLSCCopyPiece(&off, &dstOut, &dstSize, len24, sizeof(len24));
-        _SSFTLSCCopyPiece(&off, &dstOut, &dstSize, s->clientChainDer[i], s->clientChainLens[i]);
-        _SSFTLSCCopyPiece(&off, &dstOut, &dstSize, noExts, sizeof(noExts));
-    }
+    SSFTLSRecCertMsgCopy(s->clientChainDer, s->clientChainLens, s->clientChainCount, off,
+                         dstOut, dstSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */

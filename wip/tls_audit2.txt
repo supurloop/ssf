@@ -244,10 +244,14 @@ U11 DONE  Client ServerHello extension bound wraps where size_t is 16 bits; not 
     parses, protocol_version, from one that does not, decode_error). Mutants: both bounds +1
     and >=, the step check removed, the header bound < 3 (all caught).
 
-U12 OPEN  SSFTLSCIsClientHelloSent() keeps the previous attempt's value when open() fails  [B2]
+U12 DONE  SSFTLSCIsClientHelloSent() keeps the previous attempt's value when open() fails  [B2]
     ssftlsc.c:3443-3485 return before _SSFTLSCReset (:3495); close() keeps rec.helloSent
     (:3614-3622). The header and README say "cleared by the next open()".
     Fix: clear rec.helloSent at the top of open().
+    DONE (no decision needed: the named fix). open() clears rec.helloSent before its first check,
+    so the documented "cleared by the next open()" holds for a refused call too; no doc change.
+    Tests (ClientHelloSent): after a ClientHello went out and close(), open() refused for port 0
+    and for host "a.." each leaves it false (red: true). Mutant: the line removed (the red).
 
 U13 OPEN  SSF_TLSC_CONFIG_MAX_HRR_COOKIE's documented range 0..16384 cannot build  [E4, B3]
     _opt/ssftlsc_opt.h:49-57 vs ssftlsc.h:175-200: CH_SIZE >= 774 + N must fit MAX_SEND_RECORD

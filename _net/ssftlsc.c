@@ -3442,6 +3442,7 @@ static bool _SSFTLSCOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostS
     SSF_REQUIRE(hostSize > 0);
     s = _SSFTLSCSelf(t);
     SSF_REQUIRE(s->hsState == SSF_TLSC_HS_IDLE);
+    s->rec.helloSent = false;                         /* The last attempt's, even if refused */
 
     if (SSFStrLen(hostStr, hostSize, &hostLen) == false) return false;
     /* Is the server name empty without the opt-in? */

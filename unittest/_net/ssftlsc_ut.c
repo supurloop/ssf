@@ -2254,6 +2254,16 @@ static void _SSFTLSCUTClientHelloSent(void)
     t->close(t);                                    /* Abandoned once the server has seen it */
     SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
 
+    /* ---- Cleared by an open() that refuses its arguments too (audit U12) ---- */
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 0u) == false);
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s) == false);
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+    SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_WANT_READ);
+    t->close(t);
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
+    SSF_ASSERT(t->open(t, "a..", sizeof("a.."), 443u) == false);
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s) == false);
+
     /* ---- TLS-08: a plaintext close_notify before handshake keys fails the handshake, and ---- */
     /* ---- is not reported as the peer's orderly close                                    ---- */
     {

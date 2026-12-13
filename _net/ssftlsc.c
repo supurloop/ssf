@@ -58,6 +58,8 @@
 #define SSF_TLSC_RSL_MIN (64u)
 /* signature_algorithms_cert (RFC 8446 4.2.3): schemes for signatures in certificates */
 #define SSF_TLSC_EXT_SIG_ALGS_CERT (50u)
+/* cookie (RFC 8446 4.2.2): only in HelloRetryRequest and ClientHello2 */
+#define SSF_TLSC_EXT_COOKIE (44u)
 /* A warning: reported, the handshake goes on */
 #define _SSF_TLSC_CERT_WARN(T, ...) \
     _SSF_TLS_TRACE(T, SSF_TLS_TRACE_WARN, SSF_TLS_TRACE_CERT, __VA_ARGS__)
@@ -952,7 +954,7 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
             }
             *serverGroupOut = group;
         }
-        else if (isHrr && (eType == 44u))
+        else if (isHrr && (eType == SSF_TLSC_EXT_COOKIE))
         {
             /* No, an HRR cookie (4.2.2) */
             if (hasCookie)
@@ -966,7 +968,7 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
         else if ((eType == SSF_TLS_EXT_SERVER_NAME) || (eType == SSF_TLS_EXT_SUPPORTED_GROUPS) ||
                  (eType == SSF_TLS_EXT_SIGNATURE_ALGS) || (eType == SSF_TLS_EXT_ALPN) ||
                  (eType == SSF_TLS_EXT_PSK_KEY_EXCHANGE) ||
-                 (eType == SSF_TLSC_EXT_RECORD_SIZE_LIMIT) || (eType == 44u))
+                 (eType == SSF_TLSC_EXT_RECORD_SIZE_LIMIT) || (eType == SSF_TLSC_EXT_COOKIE))
         {
             /* No, recognized but not allowed in this message (4.2) */
             _SSF_TLSC_SH_REJECT(s, "extension not allowed here", SSF_TLS_ALERT_ILLEGAL_PARAMETER);
@@ -1966,7 +1968,10 @@ static bool _SSFTLSCParseEncryptedExtensions(const uint8_t *body, size_t bodyLen
         case SSF_TLS_EXT_KEY_SHARE:
         case SSF_TLS_EXT_SIGNATURE_ALGS:
         case SSF_TLS_EXT_PSK_KEY_EXCHANGE:
-            /* Offered, but not specified for EncryptedExtensions: illegal_parameter (4.2) */
+        case SSF_TLSC_EXT_COOKIE:
+        case SSF_TLSC_EXT_SIG_ALGS_CERT:
+            /* Recognized, but not specified for EncryptedExtensions: illegal_parameter (4.2, */
+            /* audit T17)                                                                      */
             *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
             return false;
         default:
@@ -2110,6 +2115,7 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
         case SSF_TLS_EXT_PSK_KEY_EXCHANGE:
         case SSF_TLS_EXT_KEY_SHARE:
         case SSF_TLS_EXT_ALPN:
+        case SSF_TLSC_EXT_COOKIE:
             /* Recognized, but not specified for CertificateRequest: illegal_parameter (4.2) */
             *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
             return false;

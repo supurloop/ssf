@@ -427,6 +427,11 @@ static const uint8_t _utEeVersions[] = { 0x00, 0x06, 0x00, 0x2b, 0x00, 0x02, 0x0
 static const uint8_t _utEeSigAlgs[]  = { 0x00, 0x08, 0x00, 0x0d, 0x00, 0x04,
                                          0x00, 0x02, 0x04, 0x03 };
 static const uint8_t _utEePskModes[] = { 0x00, 0x06, 0x00, 0x2d, 0x00, 0x02, 0x01, 0x01 };
+/* Recognized, not offered here, and not allowed in EncryptedExtensions: illegal_parameter */
+/* (4.2, audit T17): cookie, signature_algorithms_cert                                      */
+static const uint8_t _utEeCookie[]   = { 0x00, 0x07, 0x00, 0x2c, 0x00, 0x03, 0x00, 0x01, 0x5a };
+static const uint8_t _utEeSigCert[]  = { 0x00, 0x08, 0x00, 0x32, 0x00, 0x04,
+                                         0x00, 0x02, 0x04, 0x03 };
 static const uint8_t _utEeDupSni[]   = { 0x00, 0x08, 0x00, 0x00, 0x00, 0x00,
                                          0x00, 0x00, 0x00, 0x00 };
 /* Not offered by the ClientHello: unsupported_extension */
@@ -515,6 +520,8 @@ static void _SSFTLSCUTParseEncryptedExtensions(void)
     SSF_TLSC_UT_EE(_utEeVersions, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_EE(_utEeSigAlgs, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_EE(_utEePskModes, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+    SSF_TLSC_UT_EE(_utEeCookie, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+    SSF_TLSC_UT_EE(_utEeSigCert, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_EE(_utEeDupSni, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_EE(_utEeAlpn, SSF_TLS_ALERT_UNSUPPORTED_EXT);
     SSF_TLSC_UT_EE(_utEeRsl, 0u);         /* record_size_limit is offered: see below */
@@ -582,6 +589,10 @@ static const uint8_t _utCrDupUnk[]    = { 0x00, 0x00, 0x10, 0xfa, 0xfa, 0x00, 0x
 /* Extensions the client sends that are not allowed in CertificateRequest */
 static const uint8_t _utCrKeyShare[]  = { 0x00, 0x00, 0x0c, 0x00, 0x33, 0x00, 0x00,
                                           0x00, 0x0d, 0x00, 0x04, 0x00, 0x02, 0x04, 0x03 };
+/* cookie: recognized, not allowed in CertificateRequest (4.2, audit T17) */
+static const uint8_t _utCrCookie[]    = { 0x00, 0x00, 0x0f, 0x00, 0x2c, 0x00, 0x03, 0x00, 0x01,
+                                          0x5a,
+                                          0x00, 0x0d, 0x00, 0x04, 0x00, 0x02, 0x04, 0x03 };
 static const uint8_t _utCrSni[]       = { 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00,
                                           0x00, 0x0d, 0x00, 0x04, 0x00, 0x02, 0x04, 0x03 };
 static const uint8_t _utCrGroups[]    = { 0x00, 0x00, 0x10, 0x00, 0x0a, 0x00, 0x04, 0x00, 0x02,
@@ -632,6 +643,7 @@ static void _SSFTLSCUTParseCertificateRequest(void)
     SSF_TLSC_UT_CR(_utCrDupUnk, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_CR(_utCrKeyShare, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_CR(_utCrSni, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+    SSF_TLSC_UT_CR(_utCrCookie, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_CR(_utCrGroups, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_CR(_utCrVersions, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_CR(_utCrPskModes, SSF_TLS_ALERT_ILLEGAL_PARAMETER);

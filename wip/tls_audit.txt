@@ -226,10 +226,13 @@ T16 DONE  Client does not check the TLS 1.2 downgrade sentinel  [D01]
     0/1/2, and a changed "DOWNGRE". Mutants: no check, any last byte, only 1, 6 bytes (all
     caught).
 
-T17 OPEN  Client alerts for recognized extensions in the wrong message  [D02]
+T17 DONE  Client alerts for recognized extensions in the wrong message  [D02]
     cookie or signature_algorithms_cert in EncryptedExtensions get unsupported_extension
     (ssftlsc.c:1963-1966); cookie in CertificateRequest is ignored (2107-2109). RFC 8446 4.2:
     illegal_parameter. Fix: list them in the illegal_parameter cases.
+    DONE: cookie and signature_algorithms_cert in EncryptedExtensions, and cookie in
+    CertificateRequest, get illegal_parameter (new SSF_TLSC_EXT_COOKIE replaces the bare 44u).
+    Tests: _utEeCookie, _utEeSigCert, _utCrCookie. Mutants: each case removed (all caught).
 
 -----------------------------------------------------------------------------------------------------
 LOW: robustness and hygiene

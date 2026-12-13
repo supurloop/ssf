@@ -245,11 +245,18 @@ T18 DONE  Record nonce left on the stack  [A03]
     SSFTLSRecordDecrypt (before the authentication result is acted on). No unit test: stack
     residue is not observable without a hook; spot tests (all record traffic) pass.
 
-T19 OPEN  ClientHello2 has no room budgeted for an HRR cookie  [E04]
+T19 DONE  ClientHello2 has no room budgeted for an HRR cookie  [E04]
     SSF_TLSC_CH_SIZE (ssftlsc.h:175-177) covers CH1 at the limits, not CH2 with a cookie
     (cookie<1..2^16-1>). Non-PQ build, ALPN at its 219 maximum, HRR with a 100-byte cookie ->
     CH2 806 > 768 -> internal_error (bounded writer: no overflow). Fix: a cookie allowance in
     CH_SIZE (an option), or document the limit in the client's Configuration section.
+    DONE (decision: option, default 0; a first answer assumed ML-KEM builds had room to spare,
+    but the default largest ClientHello is already a ClientHello2 to SecP384r1MLKEM1024).
+    SSF_TLSC_CONFIG_MAX_HRR_COOKIE (0..16384) adds 6 + N to CH2's term of SSF_TLSC_CH_SIZE;
+    a compile check keeps ALPN <= 219 when set. Default sizes unchanged. Test (largest CH1 +
+    HRR to the longest group it may ask for, cookie N): CH2 goes out. New matrix row
+    tlsccookie (classical, ALPN 219, 256) passes; features.sh now maps SSF_TLS_CONFIG_*.
+    Mutant: allowance out of CH_SIZE with the check off (caught, ssftlsc_ut.c:3167).
 
 T20 OPEN  Client sends a host's trailing dot in server_name  [E05]
     open("example.com.") sends SNI "example.com." (RFC 6066 3: no trailing dot); "1.2.3.4." is

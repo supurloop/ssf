@@ -325,6 +325,11 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   records, set it to the largest Certificate message expected.
 - `SSF_TLSC_CONFIG_MAX_SEND_RECORD` (default 8192) sizes the session's send buffer; a sender may
   always use smaller records.
+- `SSF_TLSC_CONFIG_MAX_HRR_COOKIE` (default 0, 0..16384): HelloRetryRequest cookie bytes
+  ClientHello2 always has room for; each adds one byte (plus 6 once) to `SSF_TLSC_CH_SIZE`. At 0
+  a cookie fits only in room left over, and a cookie that does not fit ends the handshake with
+  internal_error and the trace "HRR: ClientHello2 does not fit (cookie N bytes)". Servers seldom
+  send one (RFC 8446 4.2.2: stateless or DoS-defending servers); set it for those that do.
 - `SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS` (default 2^24, 1..2^24): AES-GCM must not exceed 2^24.5
   full-size records per key (RFC 8446 5.5), so the default stays below that for every suite;
   ChaCha20-Poly1305's limit is far higher, so updating early there costs one small record.
@@ -341,7 +346,9 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 - `SSF_TLSC_CONFIG_MAX_SEND_RECORD` must be at least `SSF_TLSC_CH_SIZE` (768 with no hybrid;
   2,443 with the defaults, whose largest ClientHello is a ClientHello2 carrying a
   SecP384r1MLKEM1024 share; 1,990 with X25519MLKEM768 alone; 2 more for each ML-DSA scheme
-  offered): the ClientHello goes out as one plaintext record. `SSF_TLS_CONFIG_MAX_ALPN_LEN`
+  offered; with `SSF_TLSC_CONFIG_MAX_HRR_COOKIE` set, up to that + 6 more): the ClientHello goes
+  out as one plaintext record. With a cookie promised, ALPN may be at most 219 whatever the
+  groups. `SSF_TLS_CONFIG_MAX_ALPN_LEN`
   may be at most `SSF_TLSC_CH_SIZE - 6 - SSF_TLSC_CH1_MAX_NO_ALPN` (219 with no hybrid): the
   largest ClientHello1 without ALPN (a 255-byte host name in server_name) is 543 bytes (1,769
   with the defaults; 2 more for each ML-DSA scheme), and ALPN adds 6 bytes plus the list.

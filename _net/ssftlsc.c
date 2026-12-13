@@ -82,6 +82,13 @@
 #if (SSF_TLSC_CH1_MAX_NO_ALPN + 6u + SSF_TLS_CONFIG_MAX_ALPN_LEN) > SSF_TLSC_CH_SIZE
 #error SSF_TLS_CONFIG_MAX_ALPN_LEN must be at most 219 for the ClientHello to fit.
 #endif
+/* The promised cookie room: ClientHello1's fixed part and ALPN, the longest ClientHello2 share */
+/* and the cookie (ClientHello1's shares are left out, so this overstates; audit T19)         */
+#if (SSF_TLSC_CONFIG_MAX_HRR_COOKIE != 0u) && \
+    ((543u + SSF_TLSC_MLDSA_CH_EXTRA + 6u + SSF_TLS_CONFIG_MAX_ALPN_LEN + \
+      SSF_TLSC_PQ_CH2_EXTRA + SSF_TLSC_COOKIE_CH2_EXTRA) > SSF_TLSC_CH_SIZE)
+#error SSF_TLS_CONFIG_MAX_ALPN_LEN must be at most 219 with SSF_TLSC_CONFIG_MAX_HRR_COOKIE set.
+#endif
 
 /* Advertise, accept and use only the curves and RSA paddings compiled into this build */
 #define _SSF_TLSC_P256 (SSF_EC_CONFIG_ENABLE_P256 == 1)

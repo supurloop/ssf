@@ -46,6 +46,15 @@ extern "C" {
 #define SSF_TLSC_CONFIG_MAX_SEND_RECORD (8192u)
 #endif
 
+/* HelloRetryRequest cookie bytes ClientHello2 always has room for, 0..16384; 0 = only what   */
+/* room is left over (none is promised). Each byte adds one to SSF_TLSC_CH_SIZE (ssftlsc.h)   */
+#ifndef SSF_TLSC_CONFIG_MAX_HRR_COOKIE
+#define SSF_TLSC_CONFIG_MAX_HRR_COOKIE (0u)
+#endif
+
+#if SSF_TLSC_CONFIG_MAX_HRR_COOKIE > 16384u
+#error SSF_TLSC_CONFIG_MAX_HRR_COOKIE must be 0..16384.
+#endif
 #if (SSF_TLSC_CONFIG_MAX_RECV_RECORD < 121u) || (SSF_TLSC_CONFIG_MAX_RECV_RECORD > 16384u)
 #error SSF_TLSC_CONFIG_MAX_RECV_RECORD must be 121..16384 (121: an X25519 ServerHello, below).
 #endif

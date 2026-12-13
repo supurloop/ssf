@@ -3127,6 +3127,49 @@ static void _SSFTLSCUTAlpn(void)
                            (2u * _UT_TLSC_NO(_UT_TLSC_HAS_PKCS1)))) -
                     (101u * (((SSF_EC_CONFIG_ENABLE_P384 != 1) || _UT_TLSC_PQ_ONLY) ? 1u : 0u)) -
                     (36u * (_UT_TLSC_PQ_ONLY ? 1u : 0u))));
+#if (SSF_TLSC_CONFIG_MAX_HRR_COOKIE != 0u) && \
+    ((SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 == 1u) || \
+     (SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 == 1u) || \
+     (SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 1u) || (SSF_EC_CONFIG_ENABLE_P256 == 1))
+        /* An HRR to the longest group it may ask for, with the promised cookie: ClientHello2 */
+        /* goes out whole (audit T19)                                                         */
+        {
+            static uint8_t hrr[512u + SSF_TLSC_CONFIG_MAX_HRR_COOKIE];
+            SSFTLSCUTClientHello_t ch1;
+            size_t hrrLen;
+            size_t at = _utFakeOutLen;
+            uint16_t group;
+
+            group = (SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 == 1u) ?
+                    SSF_TLS_GROUP_SECP384R1MLKEM1024 :
+                    (SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 == 1u) ?
+                    SSF_TLS_GROUP_SECP256R1MLKEM768 :
+                    (SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 1u) ?
+                    SSF_TLS_GROUP_X25519MLKEM768 : SSF_TLS_GROUP_SECP256R1;
+            _SSFTLSCUTParseClientHello(_utFakeOut, 5u + s->hsScratchLen, &ch1);
+            hrrLen = _SSFTLSCUTBuildHrrGroup(hrr, sizeof(hrr), &ch1,
+                                             SSF_TLS_CS_AES_128_GCM_SHA256,
+                                             SSF_TLSC_CONFIG_MAX_HRR_COOKIE, group);
+            memcpy(_utFakeIn, hrr, hrrLen);
+            _utFakeInLen = hrrLen;
+            for (k = 0; (k < 40u) && (_utFakeInPos < _utFakeInLen) && (r != SSF_NET_IO_ERROR);
+                 k++)
+            { r = s->transport.pollOpen(&s->transport); }
+            for (k = 0; (k < 40u) && (r != SSF_NET_IO_ERROR) &&
+                        ((at >= _utFakeOutLen) || (_utFakeOut[at] != SSF_TLS_CT_HANDSHAKE));
+                 k++)
+            {
+                /* Skip a compatibility change_cipher_spec sent after the HRR */
+                if ((at < _utFakeOutLen) && (_utFakeOut[at] == SSF_TLS_CT_CHANGE_CIPHER))
+                { at += 6u; }
+                else { r = s->transport.pollOpen(&s->transport); }
+            }
+            SSF_ASSERT(r != SSF_NET_IO_ERROR);
+            SSF_ASSERT((at < _utFakeOutLen) && (_utFakeOut[at] == SSF_TLS_CT_HANDSHAKE) &&
+                       (_utFakeOut[at + 5u] == SSF_TLS_HS_CLIENT_HELLO));
+            SSF_ASSERT(s->hsScratchLen <= SSF_TLSC_CH_SIZE);
+        }
+#endif
         s->transport.close(&s->transport);
         SSFTLSCDeInit(s);
     }

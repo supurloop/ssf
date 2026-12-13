@@ -2578,6 +2578,7 @@ static void _SSFTLSDUnitTestLoopFail(void)
     static const uint8_t *otherCa[1] = { _utClientP256Cert };
     static const uint32_t otherCaLens[1] = { sizeof(_utClientP256Cert) };
     static const SSFTLSRecTrustStore_t otherTrust = { otherCa, otherCaLens, 1u };
+    SSFPKey_t otherKey;
 
     SSF_ASSERT(SSFRTCInit());
     SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));
@@ -2593,6 +2594,20 @@ static void _SSFTLSDUnitTestLoopFail(void)
     SSFTLSDListenerSetSNICheck(&_utLs, NULL, NULL);
     /* The client's: a certificate from a CA it does not trust */
     _UTLoopFail(&otherTrust, NULL, 0, false, SSF_TLS_ALERT_UNKNOWN_CA);
+    /* A failed SetCert on a listening listener keeps the certificate set (audit T01) */
+    SSF_ASSERT(SSFPKeyDecodeDER(UT_SRV_KEY, sizeof(UT_SRV_KEY), &otherKey));
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, &_utLoopKeys[0].cert, &_utLoopKeys[0].certLen, 1u,
+                                      &otherKey) == false);
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _UTLoopEnd();
+    /* A cleared one refuses handshakes, internal_error, until a certificate is set again */
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, NULL, NULL, 0, NULL));
+    _UTLoopFail(&_utLoopTrust, NULL, 0, true, SSF_TLS_ALERT_INTERNAL_ERROR);
+    SSF_ASSERT(_UTLoopSetCert(&_utLoopKeys[0]));
+    _UTLoopStart(&_utLoopTrust, NULL, 0);
+    SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+    _UTLoopEnd();
     _UTTeardown();
     SSFRTCDeInit();
 }

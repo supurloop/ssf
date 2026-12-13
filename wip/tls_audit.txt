@@ -21,7 +21,7 @@ Status key : OPEN = not yet decided. Numbers are fixed; resolved items are marke
 -----------------------------------------------------------------------------------------------------
 MEDIUM
 -----------------------------------------------------------------------------------------------------
-T01 OPEN  SetCert clears before it validates: a failed call on a live listener crashes it  [C01]
+T01 DONE  SetCert clears before it validates: a failed call on a live listener crashes it  [C01]
     ssftlsd.c:2858-2862 clears chainDer/chainLens/chainCount/key first, then validates. The
     setter is allowed whenever no handshake holds a permit (_SSFTLSDIsQuiet), i.e. while
     listening, between connections. listen() checks chainCount only once (2709).
@@ -30,6 +30,11 @@ T01 OPEN  SetCert clears before it validates: a failed call on a live listener c
     _SSFTLSDParseClientHello:1110, ls->key->type -> NULL dereference. Any client triggers it.
     Fix: validate into locals, assign only on success (a failed call keeps the old cert); and
     either refuse a clear while listening or fail a handshake without a key (internal_error).
+    DONE (decision: a clear stays allowed; a handshake with no certificate is refused,
+    internal_error). SetCert validates first; ParseClientHello refuses without a key. Tests
+    (LoopFail): a failed SetCert on a listening listener still serves; a cleared one fails with
+    internal_error, then serves once set again. Mutants: clear-first restored (caught: the
+    handshake after the failed call fails), guard removed (caught: the original segfault).
 
 T02 OPEN  SetClientAuth fails open: a failed call turns client certificates off  [C02]
     ssftlsd.c:2978-2979 sets clientAuth = NONE and wipes trust before validating trustOpt.

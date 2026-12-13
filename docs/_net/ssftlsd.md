@@ -360,7 +360,8 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
 ```
 
 Sets the certificate chain the server sends and the leaf's private key; all `NULL` and 0 clear
-them.
+them. A listening listener with none refuses each handshake (internal_error) until one is set
+again.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -370,8 +371,8 @@ them.
 | `chainCount` | in | `uint8_t` | Certificates in the chain |
 | `keyOpt` | in | `const SSFPKey_t *` | The leaf's private key ([ssfpkey](../_codec/ssfpkey.md)); kept |
 
-**Returns:** `true` if set or cleared; `false` (and none set) if a part is missing or empty, the
-key's type cannot sign in this build, its signature would not fit
+**Returns:** `true` if set or cleared; `false` (the certificate already set kept) if a part is
+missing or empty, the key's type cannot sign in this build, its signature would not fit
 `SSF_TLSD_CONFIG_MAX_RECV_RECORD`, or the leaf's public key is not the key's.
 
 <a id="ssftlsdlistenersetalpn"></a>

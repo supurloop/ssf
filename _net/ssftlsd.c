@@ -1106,7 +1106,13 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
         c->clientShareLen = (uint16_t)n;
     }
 
-    /* The certificate's signature scheme */
+    /* Was the certificate cleared since listen()? */
+    if ((ls->key == NULL) || (ls->chainCount == 0u))
+    {
+        /* Yes, there is nothing to authenticate with */
+        return _SSFTLSDRefuse(c, "no certificate set", SSF_TLS_ALERT_INTERNAL_ERROR, alertOut);
+    }
+    /* No, the certificate's signature scheme */
     c->scheme = _SSFTLSDChooseScheme(ls->key->type, sigAlgs, sigAlgsLen);
     if (c->scheme == 0u)
     {
@@ -2856,16 +2862,17 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
 
-    ls->chainDer = NULL;
-    ls->chainLens = NULL;
-    ls->chainCount = 0;
-    ls->key = NULL;
-    /* Is the request to clear? */
+    /* Is the request to clear? A listening listener then refuses handshakes */
     if ((chainDerOpt == NULL) && (chainLensOpt == NULL) && (chainCount == 0u) && (keyOpt == NULL))
     {
         /* Yes */
+        ls->chainDer = NULL;
+        ls->chainLens = NULL;
+        ls->chainCount = 0;
+        ls->key = NULL;
         return true;
     }
+    /* No, a failed call below keeps the certificate already set */
     /* No, is any part missing? */
     if ((chainDerOpt == NULL) || (chainLensOpt == NULL) || (chainCount == 0u) || (keyOpt == NULL))
     {

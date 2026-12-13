@@ -238,7 +238,9 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   which also gives the handshake sizes and the instruction counts of each ML-DSA step.
 - Client mode, full handshake only (no PSK resumption or 0-RTT). One connection per session.
   A HelloRetryRequest must select a group; one that sends only a cookie (legal, from a server in
-  a stateless or DoS-defence mode) is refused with handshake_failure. The ServerHello's legacy_version must be 0x0303 (RFC 8446 4.1.3).
+  a stateless or DoS-defence mode) is refused with handshake_failure. The ServerHello's
+  legacy_version must be 0x0303 (a server MUST, RFC 8446 4.1.3), else protocol_version, even
+  with supported_versions present, where 4.2.1 has clients ignore it: deliberately strict.
 - Not implemented: certificate revocation (no OCSP stapling or status_request, no CRLs),
   post-handshake client authentication, the rsa_pss_pss signature schemes, Ed448, X448, P-521,
   FFDHE groups, and record padding on send. Of the RFC 8446 9.1 mandatory-to-implement items,

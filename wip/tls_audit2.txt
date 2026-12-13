@@ -358,11 +358,15 @@ U20 DONE  Client's plaintext alert after ServerHello is called unexpected_messag
     encrypted records it takes no plaintext alert. The client's own trace names its reason;
     the server's says "record type 21 unexpected here" and sends unexpected_message.
 
-U21 OPEN  Client refuses a ServerHello legacy_version other than 0x0303 even with
+U21 DONE  Client refuses a ServerHello legacy_version other than 0x0303 even with
           supported_versions  [B]
     RFC 8446 4.2.1: when supported_versions is present, clients MUST ignore legacy_version.
     README:236 documents the refusal as deliberate (4.1.3 makes 0x0303 a server MUST). Only a
     non-conforming server reaches it. Decide: keep (document the tension) or ignore the field.
+    DONE (decision: keep refusing, document). No code change; TLS-09's test stands. The README
+    Design bullet now says the refusal holds even with supported_versions, where 4.2.1 has
+    clients ignore the field, and that this is deliberate (also reflowing the line U14 left
+    over 100 columns).
 
 U22 OPEN  24-bit writers shift a size_t by 16: undefined where size_t is 16 bits  [U01 check]
     ssftlsrec.c:1452 _SSFTLSRecPut24 and ssftlsd.c:1244 _SSFTLSDPut24: (v >> 16) with v a size_t;

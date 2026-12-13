@@ -2685,6 +2685,41 @@ static void _SSFTLSCUTClientCert(void)
     lens2[1] = (uint32_t)sizeof(_utClientIntCert);
 #undef SSF_TLSC_UT_CC_BAD
 
+    /* ---- SSFTLSRecCertChainFits: the rule both roles' setters apply (audit U03) ---- */
+    {
+        const uint8_t *der2[2];
+        uint32_t len2[2];
+
+        der2[0] = _utClientP256Cert;
+        der2[1] = _utClientIntCert;
+        len2[0] = 1u;
+        len2[1] = 1u;
+        SSF_ASSERT(SSFTLSRecCertChainFits(NULL, NULL, 0u));
+        SSF_ASSERT(SSFTLSRecCertChainFits(der2, len2, 2u));
+        /* An entry empty, missing or over its 24-bit field */
+        len2[1] = 0u;
+        SSF_ASSERT(SSFTLSRecCertChainFits(der2, len2, 2u) == false);
+        len2[1] = 1u;
+        der2[1] = NULL;
+        SSF_ASSERT(SSFTLSRecCertChainFits(der2, len2, 2u) == false);
+        der2[1] = _utClientIntCert;
+        len2[1] = 0x01000000u;
+        SSF_ASSERT(SSFTLSRecCertChainFits(der2, len2, 2u) == false);
+        len2[1] = 0xFFFFFFFBu;                             /* 3 + it + 2 wraps uint32 to 0 */
+        SSF_ASSERT(SSFTLSRecCertChainFits(der2, len2, 2u) == false);
+        len2[1] = 1u;
+        /* The body is at most 2^24 - 1: context 1, list length 3, then 3 + DER + 2 an entry */
+        len2[0] = 0xFFFFFFu - 9u;
+        SSF_ASSERT(SSFTLSRecCertChainFits(der2, len2, 1u) == (SIZE_MAX >= (0xFFFFFFu + 4u)));
+        len2[0] = 0xFFFFFFu - 8u;
+        SSF_ASSERT(SSFTLSRecCertChainFits(der2, len2, 1u) == false);
+        len2[0] = 0x800000u;
+        len2[1] = 0x800000u - 15u;
+        SSF_ASSERT(SSFTLSRecCertChainFits(der2, len2, 2u) == (SIZE_MAX >= (0xFFFFFFu + 4u)));
+        len2[1]++;
+        SSF_ASSERT(SSFTLSRecCertChainFits(der2, len2, 2u) == false);
+    }
+
     /* ---- Scheme choice: the server's first listed scheme the key can sign ---- */
     {
 #define SSF_TLSC_UT_CS(body, key, wantScheme) do { \

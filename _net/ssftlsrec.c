@@ -1484,6 +1484,32 @@ static void _SSFTLSRecCopyPiece(size_t *offInOut, uint8_t **dstInOut, size_t *ds
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if a chain's Certificate message fits its fields and this build's size_t.        */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFTLSRecCertChainFits(const uint8_t *const *chainDer, const uint32_t *chainLens,
+                            uint8_t count)
+{
+    uint32_t total = 4u;
+    uint8_t i;
+
+    SSF_REQUIRE((chainDer != NULL) || (count == 0u));
+    SSF_REQUIRE((chainLens != NULL) || (count == 0u));
+
+    /* Every entry fits CertificateEntry, and the body fits its 24-bit length (RFC 8446 4.4.2) */
+    for (i = 0; i < count; i++)
+    {
+        if ((chainDer[i] == NULL) || (chainLens[i] == 0u) || (chainLens[i] > 0xFFFFFFu))
+        {
+            return false;
+        }
+        total += ((3u + chainLens[i]) + 2u);
+        if (total > 0xFFFFFFu) return false;
+    }
+    /* Does the message, header included, fit size_t, which may be 16 bits? */
+    return ((uint32_t)((size_t)(total + 4u)) == (total + 4u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the length of the Certificate message for a chain of count entries.                   */
 /* --------------------------------------------------------------------------------------------- */
 size_t SSFTLSRecCertMsgLen(const uint32_t *chainLens, uint8_t count)

@@ -951,6 +951,9 @@ static void _SSFTLSDUnitTestSetters(void)
     static const uint32_t otherLens[] = { sizeof(_utClientOtherCert) };
     static const uint8_t *const nullChain[] = { NULL };
     static const uint32_t zeroLens[] = { 0 };
+    static const uint32_t overLens[] = { 0x01000000u };
+    static const uint8_t *const twoChain[] = { UT_SRV_CERT, UT_SRV_CERT };
+    static const uint32_t twoOverLens[] = { 0x800000u, 0x800000u - 14u };
     static const uint8_t *const edChain[] = { _utClientEd25519Cert };
     static const uint32_t edLens[] = { sizeof(_utClientEd25519Cert) };
     static const uint8_t *const rsaChain[] = { _utClientRSA2048Cert };
@@ -981,6 +984,9 @@ static void _SSFTLSDUnitTestSetters(void)
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, nullChain, _utChainSrvLens, 1u, &_utKeySrv) ==
                false);
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, zeroLens, 1u, &_utKeySrv) == false);
+    /* An entry over its 24-bit field; a list over 2^24 - 1 (audit U03) */
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, overLens, 1u, &_utKeySrv) == false);
+    SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, twoChain, twoOverLens, 2u, &_utKeySrv) == false);
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, otherChain, otherLens, 1u, &_utKeySrv) == false);
     SSF_ASSERT(SSFPKeyDecodeDER(_utClientEd25519Key, sizeof(_utClientEd25519Key), &kEd));
 #if UT_SRV_P256

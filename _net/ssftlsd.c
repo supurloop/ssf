@@ -3001,9 +3001,6 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
                             const uint32_t *chainLensOpt, uint8_t chainCount,
                             const SSFPKey_t *keyOpt)
 {
-    uint32_t total = 4u;
-    uint8_t i;
-
     SSF_REQUIRE(ls != NULL);
     SSF_REQUIRE(ls->magic == SSF_TLSD_LISTENER_MAGIC);
     SSF_REQUIRE(_SSFTLSDIsQuiet(ls));
@@ -3026,17 +3023,11 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
         /* Yes */
         return false;
     }
-    /* No, every entry fits CertificateEntry, the list certificate_list<0..2^24-1> (4.4.2) */
-    for (i = 0; i < chainCount; i++)
+    /* No, does the chain not fit a Certificate message? */
+    if (!SSFTLSRecCertChainFits(chainDerOpt, chainLensOpt, chainCount))
     {
-        /* Is the entry missing, empty or too long? */
-        if ((chainDerOpt[i] == NULL) || (chainLensOpt[i] == 0u) || (chainLensOpt[i] > 0xFFFFFFu))
-        {
-            /* Yes */
-            return false;
-        }
-        total += ((3u + chainLensOpt[i]) + 2u);
-        if (total > 0xFFFFFFu) return false;
+        /* Yes */
+        return false;
     }
     /* Is the key one this build cannot sign with? */
     if (!_SSFTLSDCanSignWithKey(keyOpt->type))

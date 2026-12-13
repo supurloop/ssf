@@ -393,8 +393,10 @@ again.
 | `keyOpt` | in | `const SSFPKey_t *` | The leaf's private key ([ssfpkey](../_codec/ssfpkey.md)); kept |
 
 **Returns:** `true` if set or cleared; `false` (the certificate already set kept) if a part is
-missing or empty, the key's type cannot sign in this build, its signature would not fit
-`SSF_TLSD_CONFIG_MAX_RECV_RECORD`, or the leaf's public key is not the key's.
+missing or empty, the chain does not fit a Certificate message
+([`SSFTLSRecCertChainFits`](ssftlsrec.md#ssftlsreccertchainfits)), the key's type cannot sign in
+this build, its signature would not fit `SSF_TLSD_CONFIG_MAX_RECV_RECORD`, or the leaf's public
+key is not the key's.
 
 <a id="ssftlsdlistenersetalpn"></a>
 

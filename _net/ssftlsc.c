@@ -3802,9 +3802,6 @@ bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chain
                           const uint32_t *chainLensOpt, uint8_t chainCount,
                           const SSFPKey_t *keyOpt)
 {
-    uint32_t total = 4u;
-    uint8_t i;
-
     SSF_REQUIRE(session != NULL);
     SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
     SSF_REQUIRE(session->hsState == SSF_TLSC_HS_IDLE);
@@ -3823,19 +3820,7 @@ bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chain
         (keyOpt == NULL) ||
         (keyOpt->type == SSF_PKEY_TYPE_NONE)) return false;
 
-    /* Every entry fits CertificateEntry, and the list fits certificate_list<0..2^24-1> */
-    for (i = 0; i < chainCount; i++)
-    {
-        if ((chainDerOpt[i] == NULL) || (chainLensOpt[i] == 0u) || (chainLensOpt[i] > 0xFFFFFFu))
-        {
-            return false;
-        }
-        /* Summed as uint32_t, which cannot wrap here, not size_t (TLS-05) */
-        total += ((3u + chainLensOpt[i]) + 2u);
-        if (total > 0xFFFFFFu) return false;
-    }
-    /* Does the message length fit size_t, as _SSFTLSCClientCertMsgLen() computes it there? */
-    if ((uint32_t)((size_t)total) != total) return false;
+    if (!SSFTLSRecCertChainFits(chainDerOpt, chainLensOpt, chainCount)) return false;
     /* Is the key one this build cannot sign with (ECDSA or RSA-PSS signing compiled out)? */
     if (!_SSFTLSCCanSignWithKey(keyOpt->type))
     {

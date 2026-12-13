@@ -235,6 +235,8 @@ void SSFTLSRecEnterAppSendKeys(SSFTLSRec_t *r);
 void SSFTLSRecExport(const SSFTLSRec_t *r, const char *labelStr, const uint8_t *contextOpt,
                      size_t contextLen, uint8_t *okmOut, size_t okmLen);
 bool SSFTLSRecCertMatchesKey(const uint8_t *der, uint32_t derLen, const SSFPKey_t *key);
+bool SSFTLSRecCertChainFits(const uint8_t *const *chainDer, const uint32_t *chainLens,
+                            uint8_t count);
 size_t SSFTLSRecCertMsgLen(const uint32_t *chainLens, uint8_t count);
 void SSFTLSRecCertMsgCopy(const uint8_t *const *chainDer, const uint32_t *chainLens,
                           uint8_t count, size_t off, uint8_t *dstOut, size_t dstSize);

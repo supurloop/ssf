@@ -77,13 +77,26 @@ U02 DONE  Server ClientHello length checks wrap where size_t is 16 bits: pre-per
 -----------------------------------------------------------------------------------------------------
 LOW
 -----------------------------------------------------------------------------------------------------
-U03 OPEN  SSFTLSCSetClientCert's size_t fit check is 4 bytes short (16-bit size_t)  [B1]
+U03 DONE  SSFTLSCSetClientCert's size_t fit check is 4 bytes short (16-bit size_t)  [B1]
     ssftlsc.c:3805, 3838 checks (uint32_t)((size_t)total) != total, but the message length
     _SSFTLSCClientCertMsgLen() / SSFTLSRecCertMsgLen (ssftlsrec.c:1487) computes is total + 4.
     Scenario: 16-bit size_t, chain total 65532..65535 -> accepted -> message length wraps to
     0..3 -> 0..3 bytes of Certificate sent, CV and Finished over the wrong transcript, server
     aborts. Stays in bounds (CertMsgCopy is bounded by dstSize); the comment there is wrong.
     Fix: check total + 4 (compare in uint32 before narrowing).
+    Server too: SSFTLSDListenerSetCert had no size_t fit check at all, and its flight
+    (ssftlsd.c:1810, 1889) uses SSFTLSRecCertMsgLen the same way.
+    DONE (decision: one shared check in ssftlsrec). New SSFTLSRecCertChainFits(chainDer,
+    chainLens, count): each entry non-NULL, 1..2^24-1; body within 2^24-1 (summed in uint32);
+    message (total + 4) within size_t. Both setters call it in place of their own loops.
+    Docs: ssftlsrec.md entry; ssftlsd.md SetCert returns. Tests: direct vectors (ssftlsc_ut:
+    count 0, NULL/empty/2^24 entries, an entry whose 3 + len + 2 wraps uint32, body limits
+    one under and at the edge for one and two entries); server SetCert refuses a 2^24 entry and
+    a body one over. The size_t clause cannot be reached on the host: a 16-bit harness over
+    every total 4..2^24-1 found the old check wrong at exactly 65532..65535 and the new at none.
+    Mutants: NULL check, empty check, entry bound removed, body bound +1 and -1, either
+    setter's call dropped (all caught); entry bound +1 is equivalent (the body bound refuses
+    2^24). avr-gcc compile clean but for U22; namecheck, doccheck, linkcheck pass.
 
 U04 OPEN  Peer close_notify drops an accepted application record's tail yet reports CLOSED  [D1]
     ssftlsd.c:490-499 (isClean when peerCloseNotify), ssftlsrec.c AppRecv/SendAlert paths.

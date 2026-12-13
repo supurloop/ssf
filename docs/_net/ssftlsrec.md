@@ -98,6 +98,7 @@ For the TLS roles:
 | [`void SSFTLSRecEnterAppSendKeys(r)`](#ssftlsrecenterappsendkeys) | Send with this side's application keys |
 | [`void SSFTLSRecExport(r, labelStr, contextOpt, contextLen, okmOut, okmLen)`](#ssftlsrecexport) | TLS-Exporter keying material |
 | [`bool SSFTLSRecCertMatchesKey(der, derLen, key)`](#ssftlsreccertmatcheskey) | Check a leaf certificate holds a private key's public key |
+| [`bool SSFTLSRecCertChainFits(chainDer, chainLens, count)`](#ssftlsreccertchainfits) | Check a chain fits a Certificate message |
 | [`size_t SSFTLSRecCertMsgLen(chainLens, count)`](#ssftlsreccertmsglen) | Length of a chain's Certificate message |
 | [`void SSFTLSRecCertMsgCopy(chainDer, chainLens, count, off, dstOut, dstSize)`](#ssftlsreccertmsgcopy) | Part of a chain's Certificate message |
 | [`SSFTLSRecLeafKey_t SSFTLSRecLeafKeyType(cert)`](#ssftlsrecleafkeytype) | Key type of a certificate |
@@ -632,6 +633,29 @@ key holds; other types by the public key bytes). The certificate is parsed on th
 
 **Returns:** true if the certificate parses and holds `key`'s public key; false otherwise,
 including for a key of type `SSF_PKEY_TYPE_NONE`.
+
+<a id="ssftlsreccertchainfits"></a>
+
+### [↑](#functions) [`bool SSFTLSRecCertChainFits()`](#functions)
+
+```c
+bool SSFTLSRecCertChainFits(const uint8_t *const *chainDer, const uint32_t *chainLens,
+                            uint8_t count);
+```
+
+Checks a chain the application gives can be sent as a Certificate message (RFC 8446 4.4.2):
+each entry present, 1 to 2^24 - 1 bytes, the body within its 24-bit length, and the whole message
+within this build's `size_t`, which may be 16 bits. Both roles' certificate setters apply it, so
+[`SSFTLSRecCertMsgLen`](#ssftlsreccertmsglen) never wraps for a chain they keep.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `chainDer` | in-untrusted | `const uint8_t *const *` | DER certificates, leaf first; an entry may be `NULL` (refused); the array `NULL` only with `count` `0` |
+| `chainLens` | in-untrusted | `const uint32_t *` | Their lengths; `NULL` only with `count` `0` |
+| `count` | in | `uint8_t` | Certificates in the chain; `0` fits (an empty Certificate) |
+
+**Returns:** `true` if the chain fits; `false` if an entry is `NULL`, empty or over 2^24 - 1
+bytes, the body is over 2^24 - 1 bytes, or the message is over `SIZE_MAX`.
 
 <a id="ssftlsreccertmsglen"></a>
 

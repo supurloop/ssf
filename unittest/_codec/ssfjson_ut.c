@@ -683,6 +683,52 @@ static void _SSFJsonUTUtf8(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that PrintHex and PrintBase64 return false for every buffer too small, also one    */
+/* that is full when the encoder would start, and write nothing past it (repo audit JSN-1).      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFJsonUTFullBuffer(void)
+{
+    static const uint8_t bin[4] = { 0xdeu, 0xadu, 0xbeu, 0xefu };
+    char buf[32];
+    size_t start;
+    size_t size;
+    size_t need;
+    size_t end;
+    size_t i;
+    uint8_t binLen;
+    uint8_t isB64;
+    bool comma;
+    bool isOk;
+
+    for (isB64 = 0; isB64 < 2u; isB64++)
+    {
+        for (binLen = 0; binLen <= sizeof(bin); binLen++)
+        {
+            for (start = 0; start < 8u; start++)
+            {
+                /* The comma, two quotes and the text */
+                need = start + 1u + 2u;
+                need += (isB64 != 0) ? (4u * ((binLen + 2u) / 3u)) : (2u * binLen);
+                for (size = 0; size <= (need + 1u); size++)
+                {
+                    memset(buf, 0x7e, sizeof(buf));
+                    comma = true;
+                    end = 0;
+                    if (isB64 != 0)
+                    {
+                        isOk = SSFJsonPrintBase64(buf, size, start, &end, bin, binLen, &comma);
+                    }
+                    else isOk = SSFJsonPrintHex(buf, size, start, &end, bin, binLen, false, &comma);
+                    SSF_ASSERT(isOk == (size >= need));
+                    if (isOk) SSF_ASSERT((end == need) && (buf[end - 1u] == '"'));
+                    for (i = size; i < sizeof(buf); i++) SSF_ASSERT(buf[i] == 0x7e);
+                }
+            }
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Writes depth nested objects {"a":...{"a":1}...} into out; returns false if it does not fit.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFJsonUTNest(char *out, size_t outSize, uint32_t depth)
@@ -2755,6 +2801,8 @@ void SSFJsonUnitTest(void)
             SSF_ASSERT(SSFJsonPrintBase64(buf, 4u, 0, &end, inB64, 3u, NULL) == false);
         }
     }
+
+    _SSFJsonUTFullBuffer();
 
 #if SSF_JSON_GOBJ_ENABLE == 1
     /* ---- GObj parser: each value type round-trips through an array wrapper. ------------ */

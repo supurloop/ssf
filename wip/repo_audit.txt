@@ -45,7 +45,7 @@ HEP-1   Medium  ssfheap      DONE sizes near 4 GB wrap to 0 and the allocation "
 SM-1    Medium  ssfsm        DONE pthread wait with no timer spins, then hangs holding the wake mutex
 SM-2    Medium  ssfsm        DONE DeInitHandler leaves queued events: next SSFSMTask asserts
 SM-3    Medium  ssfsm        DONE InitHandler takes no lock: event pool corrupted by concurrent posts
-JSN-1   Medium  ssfjson,     PrintHex / PrintBase64 assert, not false, when the buffer is just full
+JSN-1   Medium  ssfjson,     DONE PrintHex / PrintBase64 assert, not false, when the buffer is just full
                 ssfubjson
 INI-1   Medium  ssfini       INI over the length limit: GObjCreate returns true, empty object
 CFG-1   Medium  ssfcfg       DONE new data with the old data's CRC-16 is silently not written
@@ -146,7 +146,7 @@ DEC-3  Low  [experiment]
     "1. 5e1" -> 15 and "1e 2" -> 100: whitespace is skipped inside a number, not only before it.
 
 --- ssfjson -----------------------------------------------------------------------------------------
-JSN-1  Medium  [experiment]  _codec/ssfhex.c:127, _codec/ssfbase64.c:182, reached from
+JSN-1  Medium  DONE  [experiment]  _codec/ssfhex.c:127, _codec/ssfbase64.c:182, reached from
        _codec/ssfjson.c:910 and :933, and from SSFUBJsonPrintHex / SSFUBJsonPrintBase64
     When the output is exactly full after the opening bytes, the remaining size passed down is 0
     and the encoder's SSF_REQUIRE(size >= 1) fires. Docs: the print functions return false when
@@ -154,6 +154,9 @@ JSN-1  Medium  [experiment]  _codec/ssfhex.c:127, _codec/ssfbase64.c:182, reache
     Scenario: JSON, size 8, start 7; UBJSON, size 8, start 5. A document whose earlier fields vary
       in length resets the device at one particular length instead of reporting "too small".
     Fix: return false when no room remains before calling the encoder.
+    DONE: as proposed, in all four functions. Tests _SSFJsonUTFullBuffer and
+      _SSFUBJsonUTFullBuffer try every buffer size, red before the fix for hex and Base64. Spot
+      check: the ssfjson and ssfubjson unit tests under ASan and UBSan.
 JSN-2  Low  [experiment]  _codec/ssfjson.c  SSFJsonIsValid
     "[1] garbage" is valid; "{} x" is not. ssfawsprov.c:165 uses this check on received text.
     Fix: require only whitespace after a root array too.

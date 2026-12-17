@@ -1207,6 +1207,8 @@ bool SSFUBJsonPrintHex(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endO
     if (!SSFUBJsonPrintChar(jsOut, jsSize, start, &start, UBJ_TYPE_STRING)) return false;
     if (!SSFUBJsonPrintChar(jsOut, jsSize, start, &start, UBJ_TYPE_UINT8)) return false;
     if (!SSFUBJsonPrintChar(jsOut, jsSize, start, &start, (char)(binLen << 1))) return false;
+    /* Is there no room left, not even for the NUL the encoder writes? */
+    if (start >= jsSize) return false;
     if (!SSFHexBinToBytes(bin, binLen, (SSFCStrOut_t)&jsOut[start], jsSize - start, &outLen, rev,
                           SSF_HEX_CASE_UPPER))
     { return false; }
@@ -1232,6 +1234,8 @@ bool SSFUBJsonPrintBase64(uint8_t *jsOut, size_t jsSize, size_t start, size_t *e
     if (!SSFUBJsonPrintChar(jsOut, jsSize, start, &start, UBJ_TYPE_UINT8)) return false;
     if (!SSFUBJsonPrintChar(jsOut, jsSize, start, &start, (char)(binLen << 1))) return false;
     lenIndex = start - 1;
+    /* Is there no room left, not even for the NUL the encoder writes? */
+    if (start >= jsSize) return false;
     if (!SSFBase64Encode(bin, binLen, (SSFCStrOut_t)&jsOut[start], jsSize - start, &outLen))
     { return false; }
     jsOut[lenIndex] = (uint8_t)outLen;

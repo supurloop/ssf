@@ -918,6 +918,8 @@ bool SSFJsonPrintHex(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size
 
     SSF_JSON_COMMA(commaInOutOpt);
     if (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, '"')) return false;
+    /* Is there no room left, not even for the NUL the encoder writes? */
+    if (start >= jsStrSize) return false;
     if (!SSFHexBinToBytes(bin, binLen, &jsStrOut[start], jsStrSize - start, &outLen, rev,
                           SSF_HEX_CASE_UPPER))
     {return false; }
@@ -941,6 +943,8 @@ bool SSFJsonPrintBase64(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, s
 
     SSF_JSON_COMMA(commaInOutOpt);
     if (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, '"')) return false;
+    /* Is there no room left, not even for the NUL the encoder writes? */
+    if (start >= jsStrSize) return false;
     if (!SSFBase64Encode(bin, binLen, &jsStrOut[start], jsStrSize - start, &outLen)) return false;
     start += outLen;
     if (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, '"')) return false;

@@ -580,10 +580,15 @@ static const uint8_t _utCrSigOdd[]    = { 0x00, 0x00, 0x09, 0x00, 0x0d, 0x00, 0x
 static const uint8_t _utCrSigMis[]    = { 0x00, 0x00, 0x08, 0x00, 0x0d, 0x00, 0x04,
                                           0x00, 0x04, 0x04, 0x03 };
 static const uint8_t _utCrSigShort[]  = { 0x00, 0x00, 0x05, 0x00, 0x0d, 0x00, 0x01, 0x00 };
-/* Duplicates: signature_algorithms twice, an unknown extension twice */
+/* Duplicates: signature_algorithms twice, signature_algorithms_cert twice, and an unknown       */
+/* extension twice, which is ignored like a single one (repo audit TLSC-1)                       */
 static const uint8_t _utCrDupSig[]    = { 0x00, 0x00, 0x10, 0x00, 0x0d, 0x00, 0x04,
                                           0x00, 0x02, 0x04, 0x03,
                                           0x00, 0x0d, 0x00, 0x04, 0x00, 0x02, 0x08, 0x04 };
+static const uint8_t _utCrDupCert[]   = { 0x00, 0x00, 0x18, 0x00, 0x32, 0x00, 0x04,
+                                          0x00, 0x02, 0x04, 0x03,
+                                          0x00, 0x0d, 0x00, 0x04, 0x00, 0x02, 0x04, 0x03,
+                                          0x00, 0x32, 0x00, 0x04, 0x00, 0x02, 0x08, 0x04 };
 static const uint8_t _utCrDupUnk[]    = { 0x00, 0x00, 0x10, 0xfa, 0xfa, 0x00, 0x00,
                                           0xfa, 0xfa, 0x00, 0x00,
                                           0x00, 0x0d, 0x00, 0x04, 0x00, 0x02, 0x04, 0x03 };
@@ -641,7 +646,8 @@ static void _SSFTLSCUTParseCertificateRequest(void)
     SSF_TLSC_UT_CR(_utCrSigMis, SSF_TLS_ALERT_DECODE_ERROR);
     SSF_TLSC_UT_CR(_utCrSigShort, SSF_TLS_ALERT_DECODE_ERROR);
     SSF_TLSC_UT_CR(_utCrDupSig, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
-    SSF_TLSC_UT_CR(_utCrDupUnk, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+    SSF_TLSC_UT_CR(_utCrDupCert, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+    SSF_TLSC_UT_CR(_utCrDupUnk, 0u);
     SSF_TLSC_UT_CR(_utCrKeyShare, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_CR(_utCrSni, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_CR(_utCrCookie, SSF_TLS_ALERT_ILLEGAL_PARAMETER);

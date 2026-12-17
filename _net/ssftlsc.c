@@ -2079,18 +2079,20 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
     {
         uint16_t eType;
         uint16_t eLen;
-        size_t prev;
 
         if ((end - pos) < 4u) return false;
         eType = _SSFTLSCGet16(&body[pos]);
         eLen = _SSFTLSCGet16(&body[pos + 2u]);
         if (eLen > ((end - pos) - 4u)) return false;
 
-        /* No extension type twice in one block (4.2), recognized or not */
-        for (prev = start; prev < pos; prev += (4u + ((size_t)_SSFTLSCGet16(&body[prev + 2u]))))
+        /* Is it a second one of a type used here (4.2)? The other recognized types are refused */
+        /* below, and unrecognized ones are ignored, so the time stays linear in the length     */
+        if (((eType == SSF_TLS_EXT_SIGNATURE_ALGS) && hasSigAlgs) ||
+            ((eType == SSF_TLSC_EXT_SIG_ALGS_CERT) && (certAlgs != NULL)))
         {
-            if (_SSFTLSCGet16(&body[prev]) == eType)
-            { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
+            /* Yes */
+            *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
+            return false;
         }
 
         switch (eType)

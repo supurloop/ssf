@@ -78,7 +78,7 @@ ISO-1   Low     ssfiso8601   DONE time before 1970 with a positive zone prints a
 NSK-2   Low     ssfnetsock   DONE EINTR during connect or poll fails the open
 VTE-1   Low     ssfvted      Delete and function keys insert characters
 ED-1    Low     ssfed25519   DONE public-key derivation leaves a secret-dependent point on the stack
-TLSC-1  Low     ssftlsc      quadratic duplicate check in CertificateRequest
+TLSC-1  Low     ssftlsc      DONE quadratic duplicate check in CertificateRequest
 NAND-6  Low     ssfnand      marginal commit can lose the whole sector
 NAND-7  Low     ssfnand      generation 0xFFFFFFFF accepted at mount
 FS-2    Low     ssffs        leading 0xFF data after a lost slot can be programmed twice
@@ -561,12 +561,16 @@ No finding. ssfnetws: Info [reading], non-minimal payload lengths are accepted (
 ssfnettreck was read only; it needs the Treck headers to compile.
 
 --- ssftlsc, ssftlsd, ssftlsrec ---------------------------------------------------------------------
-TLSC-1  Low  [experiment; target time is an estimate]  _net/ssftlsc.c:2086
+TLSC-1  Low  DONE  [experiment; target time is an estimate]  _net/ssftlsc.c:2086
     The duplicate check in CertificateRequest compares each extension with all earlier ones. A
     16 KB message with 4091 empty extensions, from a server not yet authenticated, costs 8.4
     million steps (20 ms on the host; some tenths of a second on a 200 MHz MIPS, from N1). The
     server's equivalent was made linear under N1.
     Fix: track the recognized types in a bitmask, as ssftlsd does.
+    DONE: only the two types used here can repeat without being refused already, so two tests of
+      what was kept replace the search. A repeated unrecognized extension is now ignored, as in
+      ssftlsd; test _utCrDupUnk expects that, red before the fix, and _utCrDupCert is new. Spot
+      check: the ssftlsc unit test.
 Info: _opt/ssftlsd_opt.h:46, the comment on records before a KeyUpdate sits above
     SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT, so a security opt-out reads like a record count.
 ssftlsd and ssftlsrec: no finding. No way was found to skip Certificate, CertificateVerify or

@@ -82,7 +82,7 @@ TLSC-1  Low     ssftlsc      DONE quadratic duplicate check in CertificateReques
 NAND-6  Low     ssfnand      marginal commit can lose the whole sector
 NAND-7  Low     ssfnand      DONE generation 0xFFFFFFFF accepted at mount
 FS-2    Low     ssffs        leading 0xFF data after a lost slot can be programmed twice
-FS-3    Low     ssffs        file table over 32768 entries does not work
+FS-3    Low     ssffs        DONE file table over 32768 entries does not work
 HTTPD-3 Low     ssfhttpd     DONE linger limit not enforced while the client keeps sending
 BLD-1   Info    several      (part DONE) unused functions and parameters warn in some builds
 Info items are listed under their module.
@@ -532,9 +532,11 @@ FS-2  Low  [reading]  _storage/ssffs.c:797-834
     After a lost slot, data that begins with 0xFF is taken for free space, so a later write can
     program those units a second time. Matters only on flash with ECC (program unit 16) and 16 or
     more leading 0xFF bytes. Fix: close the sector when a slot is lost.
-FS-3  Low  [reading]  _storage/ssffs.c:789
+FS-3  Low  DONE  [reading]  _storage/ssffs.c:789
     Entry indexes are returned as int16_t but SSF_FS_MAX_FILES may be up to 65535; entries above
     32767 are never found. Fix: cap the option at 32767.
+    DONE: as proposed, and documented. Checked by compiling ssffs.c with 32767 (accepted) and 32768
+      (accepted before the fix, refused after).
 
 --- ssffsr, ssffssim, ssfnandsim --------------------------------------------------------------------
 ssffsr: read in full, no finding. Simulators: light read, no functional finding.

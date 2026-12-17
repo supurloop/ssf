@@ -359,7 +359,7 @@ so the formatting build can still read every file.
 | `SSF_FS_SECTOR_SIZE` | `4096` | Erase sector size: 512 to 65536, a multiple of the program unit |
 | `SSF_FS_PROGRAM_UNIT` | `1` | Smallest program unit: 1, 2, 4, 8 or 16 bytes |
 | `SSF_FS_MAX_SECTORS` | `32` | Most sectors in a volume; 16 bytes each in `SSFFSVol_t` and on `SSFFSStat()`'s stack |
-| `SSF_FS_MAX_FILES` | `32` | Most files in a volume; sizes the RAM index in `SSFFSVol_t` |
+| `SSF_FS_MAX_FILES` | `32` | Most files in a volume, 1 to 32767; sizes the RAM index in `SSFFSVol_t` |
 | `SSF_FS_MAX_FILE_SIZE` | `12288` | Largest file in bytes; also sizes each index entry. Stored by Format (see above). |
 | `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector |
 | `SSF_FS_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |

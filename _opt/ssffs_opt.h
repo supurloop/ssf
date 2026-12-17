@@ -91,8 +91,9 @@ extern "C" {
 #if (SSF_FS_MAX_SECTORS < 2u) || (SSF_FS_MAX_SECTORS > 65535u)
 #error SSF_FS_MAX_SECTORS must be 2..65535.
 #endif
-#if (SSF_FS_MAX_FILES < 1u) || (SSF_FS_MAX_FILES > 65535u)
-#error SSF_FS_MAX_FILES must be 1..65535.
+/* Index entries are numbered by int16_t */
+#if (SSF_FS_MAX_FILES < 1u) || (SSF_FS_MAX_FILES > 32767u)
+#error SSF_FS_MAX_FILES must be 1..32767.
 #endif
 #if SSF_FS_MAX_FILE_SIZE < 1u
 #error SSF_FS_MAX_FILE_SIZE must be at least 1.

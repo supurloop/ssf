@@ -471,6 +471,7 @@ bool SSFHeapAllocResize(SSFHeapHandle_t handle, void** heapMemInOut, uint32_t ne
     /* No, get block pointer and check for integrity */
     hb = (SSFHeapBlock_t*)(void *)(SSF_HEAP_U8_CAST(*heapMemInOut) - sizeof(SSFHeapBlock_t));
     _SSFHeapCheckBlock(handle, hb);
+    SSF_ASSERT(hb->isAlloced == SSF_HEAP_BLOCK_ALLOCED);
     blockMemory = hb->len - sizeof(SSFHeapBlock_t);
 
     /* Zeroing? */

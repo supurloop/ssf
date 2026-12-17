@@ -167,10 +167,39 @@ static void _SSFHeapUTResizeNull(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a freed block cannot be resized (repo audit HEP-3).                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHeapUTResizeFreed(uint32_t newSize, bool isZeroed)
+{
+    SSFHeapHandle_t handle = NULL;
+    SSFHeapStatus_t was;
+    SSFHeapStatus_t now;
+    uint8_t *mem = NULL;
+    uint8_t *freed;
+
+    memset(heap, 0, sizeof(heap));
+    SSFHeapInit(&handle, heap, sizeof(heap), HEAP_MARK, false);
+    SSF_ASSERT(SSFHeapAlloc(handle, (void **)&mem, 20u, APP_MARK, false));
+    freed = mem;
+    SSFHeapDealloc(handle, (void **)&mem, NULL, false);
+    SSFHeapStatus(handle, &was);
+    mem = freed;
+    SSF_ASSERT_TEST(SSFHeapAllocResize(handle, (void **)&mem, newSize, APP_MARK, isZeroed));
+
+    /* Nothing was allocated, and the heap is intact; no DeInit, as the trap keeps the heap locked */
+    SSF_ASSERT(mem == freed);
+    SSFHeapCheck(handle);
+    SSFHeapStatus(handle, &now);
+    SSF_ASSERT(now.allocatableSize == was.allocatableSize);
+    SSF_ASSERT(now.numTotalAllocRequests == was.numTotalAllocRequests);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssfheap's external interface.                                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHeapUnitTest(void)
 {
+    static const uint32_t freedSizes[] = { 24u, 20u, 0u, 8u, 64u, 0xffffffffu };
     uint32_t i, j, k;
     uint32_t rindex;
     uint32_t rsize;
@@ -935,6 +964,11 @@ void SSFHeapUnitTest(void)
 
     _SSFHeapUTHugeSize();
     _SSFHeapUTResizeNull();
+    for (i = 0; i < (sizeof(freedSizes) / sizeof(freedSizes[0])); i++)
+    {
+        _SSFHeapUTResizeFreed(freedSizes[i], false);
+        _SSFHeapUTResizeFreed(freedSizes[i], true);
+    }
 }
 #endif /* SSF_CONFIG_HEAP_UNIT_TEST */
 

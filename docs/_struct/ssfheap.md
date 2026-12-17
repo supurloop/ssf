@@ -316,8 +316,8 @@ bool SSFHeapAllocResize(SSFHeapHandle_t handle, void **heapMemInOut, uint32_t ne
 ```
 
 Resizes `*heapMemInOut`, or allocates if it is `NULL`. The block may move; contents are kept up to
-the smaller size. On failure the original block is untouched. Usually called through
-[`SSFHeapRealloc()`](#ssf-heap-realloc) / [`SSFHeapReallocAndZeroNew()`](#ssf-heap-realloc-and-zero-new).
+the smaller size. On failure the original block is untouched. Traps on a freed block or corruption.
+Usually called through [`SSFHeapRealloc()`](#ssf-heap-realloc) / [`SSFHeapReallocAndZeroNew()`](#ssf-heap-realloc-and-zero-new).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

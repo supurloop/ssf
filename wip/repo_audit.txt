@@ -65,7 +65,7 @@ UBJ-2   Low     ssfubjson    DONE malformed documents accepted as valid
 UBJ-3   Low     ssfubjson    DONE unsigned getter returns 255 for -1
 DEC-3   Low     ssfdec       DONE whitespace accepted inside a number
 HEP-2   Low     ssfheap      DONE Resize of NULL: padding bytes not zeroed on a later growth
-HEP-3   Low     ssfheap      Resize accepts a freed block
+HEP-3   Low     ssfheap      DONE Resize accepts a freed block
 JSN-2   Low     ssfjson      DONE trailing text after a top-level array accepted
 JSN-3   Low     ssfjson      DONE raw control characters accepted in strings
 JSN-4   Low     ssfjson      DONE PrintDouble writes nan
@@ -279,9 +279,11 @@ HEP-2  Low  DONE  [experiment]  _struct/ssfheap.c:464
     Fix: pass the requested size, as :499 does.
     DONE: as proposed. Test _SSFHeapUTResizeNull, red before the fix. Spot check: the ssfheap unit
       test under ASan and UBSan.
-HEP-3  Low  [experiment]  _struct/ssfheap.c:467-492
+HEP-3  Low  DONE  [experiment]  _struct/ssfheap.c:467-492
     Resize of a block already freed returns true; Dealloc checks for this, Resize does not.
     Fix: assert the block is allocated, as Dealloc does.
+    DONE: as proposed, and documented. Test _SSFHeapUTResizeFreed, red before the fix. Spot check:
+      the ssfheap unit test under ASan and UBSan.
 
 --- ssfiso8601 --------------------------------------------------------------------------------------
 ISO-1  Low  [experiment]  _time/ssfiso8601.c:72

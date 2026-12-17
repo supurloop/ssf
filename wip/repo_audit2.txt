@@ -1,0 +1,382 @@
+=====================================================================================================
+REPO AUDIT 2: second security and correctness review of every SSF module
+=====================================================================================================
+Date       : 2026-12-17 (HEAD 4a46562, branch mqtt), after every finding of wip/repo_audit.txt was
+             fixed. Those fixes were reviewed as new code.
+Scope      : every module's .c, .h and _opt header, and the parts of its docs that state a contract.
+             Not in scope: unittest/ itself, example programs, build scripts.
+Method     : as the first audit, with more weight on running: random and fuzz tests against models,
+             OpenSSL or Python, mostly under ASan + UBSan, outside the repo. Seven areas were read by
+             separate read-only reviewers: codecs; X.509/CMS/keys; TLS; symmetric/hash/PQ crypto;
+             bignum/RSA/EC; storage; HTTP/MQTT/AWS/SNTP/sockets. The lead pass read the rest.
+             The audit changed no repo file but this one.
+Result     : no Critical, 1 High, 8 Medium, 11 Low, plus Info items.
+             High: a full ssffs volume can refuse every later mount in normal use (FS-4).
+             Three are gaps in fixes of the first audit: CMS-1 and X509-2 (X509-1), NAND-8 (NAND-5);
+             DEC-4 also touches the fix of JSN-5. No way was found to bypass TLS, X.509, CMS or
+             signature checks, and no memory error that a peer can cause with the default options.
+Status key : findings are OPEN unless marked DONE. Ids are fixed and go on from the first audit.
+
+Severity
+  Critical  remote compromise or key recovery
+  High      a stated security property broken for a realistic attacker, a remote memory error or
+            reset, or loss of all stored data in normal use
+  Medium    a weakened property, a wrong result, lost data or a reset under a precondition
+  Low       hardening, latent, portability, or narrow wrong behaviour
+  Info      docs, tests, hygiene
+Evidence
+  [experiment]  reproduced by a driver against the code at HEAD
+  [reading]     from the code only; not run
+Re-check   : for every High, Medium and Low finding the lead pass read the code path and, if marked
+             [experiment], ran its driver. Info items and the "no other finding" notes are as the
+             reviewers reported them, unless an entry says more.
+
+=====================================================================================================
+SUMMARY
+=====================================================================================================
+Id      Sev     Module       Short
+------  ------  -----------  ------------------------------------------------------------------------
+FS-4    High    ssffs        DONE full volume: swap one file, and every later mount fails
+FS-5    Medium  ssffs        one decayed bit in a live file stops nearly all writes until remount
+FS-6    Medium  ssffs        cut slot with one weak bit: later files vanish at a mount that says OK
+NAND-8  Medium  ssfnand      failed commit read-back, then a cut in the erase: acknowledged data lost
+CMS-1   Medium  ssfcms       2 KB file forces 72 signature checks in one call
+HTTPC-3 Medium  ssfhttpc     cancel + request in headFn: new request sent inside the old body, reset
+AWSP-1  Medium  ssfawsprov   Stop wipes topics ssfmqttc still reads: reset or use after free
+HTTPD-4 Medium  ssfhttpd     head of a response that did not fit is sent later: answers out of step
+RS-1    Medium  ssfrs        chunk size 4 with 8 symbols: 4 correctable errors reset the device
+X509-2  Low     ssfx509      failed checks against anchors are not limited
+TLS-1   Low     ssftlsc/d    alert after a pending Finished goes out under the handshake key
+NTK-1   Low     ssfnettreck  FD_SET without a range check
+SM-4    Low     ssfsm        timer started in a slow handler fires late by the time used
+SM-5    Low     ssfsm        SSF_SM_MAX_TIMEOUT, the documented maximum, fires at once
+FS-7    Low     ssffs        2 sectors, no files: two cuts leave NOT_FORMATTED
+JSN-6   Low     ssfjson      [-true] and [1.false] accepted as valid
+JSN-7   Low     ssfjson      GObjPrint of a lone string is not NUL-terminated
+DEC-4   Low     ssfdec       fraction of over about 19 digits fails the conversion
+INI-4   Low     ssfini       sections do not merge if a global key has the same name
+BN-18   Low     ssfbn        ModInvExt asserts on a wide even modulus with overridden widths
+
+Suggested order: FS-4; FS-6 and FS-5; NAND-8; AWSP-1, HTTPC-3 and HTTPD-4; CMS-1 with X509-2; RS-1;
+then the rest.
+
+=====================================================================================================
+PART 1  _codec, _time
+=====================================================================================================
+--- ssfjson -----------------------------------------------------------------------------------------
+JSN-6  Low  [experiment]  _codec/ssfjson.c:317-325  _SSFJsonValue
+    A number that fails to parse has already moved the index past the characters it took ("-", "1.",
+    "1e+"), and the compares with true, false and null start from there.
+    Scenario: "[-true]", {"a":-null}, "[1.false]" and "[1e+true]" are reported valid, and
+      SSFJsonGetType() gives TRUE for the first. Python's parser rejects them. SSFJsonGObjCreate()
+      has its own code and is not affected.
+    Reach: whoever supplies the JSON text, also what ssfawsprov receives. Malformed text is accepted;
+      there is no memory error. Same class as JSN-2 and JSN-3.
+    Fix: set i back to *indexInOut after the failed number.
+JSN-7  Low  [experiment]  _codec/ssfjson.c:1473  SSFJsonGObjPrint
+    The docs promise NUL-terminated JSON. With a string node as the root the closing quote replaces
+    the NUL and none follows, so strlen() of the result reads old bytes or past the buffer.
+    Reach: an application that prints a leaf of the tree; a root from SSFJsonGObjCreate() is always
+      an object or array, and no SSF module prints a leaf. The length returned is right.
+    Fix: after success write the NUL, or return false if there is no room for it.
+
+--- ssfdec ------------------------------------------------------------------------------------------
+DEC-4  Low  [experiment]  _codec/ssfdec.c  SSFDecStrToXInt, fraction
+    The fraction must fit a uint64_t although it is mostly dropped, so one of over about 19 digits
+    fails the whole conversion.
+    Scenario: SSFJsonGetInt() and SSFJsonGetUInt() return false for [20.5000000000000000000000]. In a
+      build with SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE the same failure falls back to the double, so
+      -2156967169268014417.78173769853026204392 reads as ...336: a gap in the fix of JSN-5. The INI
+      getters take the same path.
+    Reach: a sender that prints that many decimals; shortest-form printers never do.
+    Fix: keep the first 19 digits of the fraction and skip the rest. (Leading zeros count as digits
+      too: the signed parser refuses "00000000000000000001".)
+
+--- ssfini ------------------------------------------------------------------------------------------
+INI-4  Low  [experiment]  _codec/ssfini.c:772-797  SSFINIGObjCreate
+    The docs say repeated sections merge. The lookup by name returns the first root child of that
+    name, so if a global key has the section's name, every [a] header makes a new section.
+    Scenario: "a=1 / [a] / x=5 / [a] / y=6": the path a/x is not found, and SSFINIGObjPrint() prints
+      [a] twice. SSFINIGetStrValue() still finds x.
+    Fix: look for a child with that name that is an object; the clash of names still hides the
+      section from a path lookup, so refuse it or document it.
+
+--- ssfx509 (with ssfcms, part 3) -------------------------------------------------------------------
+X509-2  Low  [experiment]  _codec/ssfx509.c:5111  _SSFX509FindAnchor
+    A gap in the fix of X509-1: failed checks against trust anchors are not counted by its limit. At
+    each step of the path every anchor with the issuer's name, and no disagreeing key id, is tried.
+    Scenario: a peer sends 6 certificates that all name a real anchor as subject and issuer. Worst
+      count of 400 orders in one call: 8 signature checks with no such anchor, 14 with one, 20 with
+      two, 26 with three; X509-1 set out to remove 15. The exponent limit still holds. At the 0.28 s
+      a P-384 check takes on the 200 MHz MIPS (estimate, wip/mips_audit.txt) 14 are about 4 s.
+    Reach: a TLS server or a man in the middle, or a client of a server that asks for certificates.
+    Fix: count failed anchor checks too, against one limit a little higher (for example 8), so a
+      store with several roots of one name still works.
+
+--- Info --------------------------------------------------------------------------------------------
+[experiment] SSFJsonGetInt() rounds 1.5 to 2 with FLOAT_PARSE and cuts it to 1 without; not in
+    ssfjson.md.
+[experiment] SSFINIGObjCreate() returns false for an empty name or section ("=x", "[]"), which its
+    Returns list does not say; the getters ignore such a line.
+
+--- no other finding --------------------------------------------------------------------------------
+The fixes of UBJ-1 to 3, DEC-1 to 3, JSN-1 to 4, INI-1 to 3, URI-1 and ISO-1 hold.
+ssfjson      : 2.8 million documents compared with Python's json, both float settings.
+ssfubjson    : 299000 messages from an own encoder, with truncations and trailing data.
+ssfini       : random files against a small model. ssfgobj: through the converters; a failing
+               allocation was not injected.
+ssfuri       : IPv6 hosts against Python; resolving against a transcription of RFC 3986 5.2.
+ssfstr, ssfmatch, ssfdec: against Python. ssfutf8, ssftlv, ssfbase64, ssfbase64url, ssfhex: read and
+               fuzzed, with round trips.
+ssfiso8601, ssfdtime: both directions against Python's datetime at ms, us and ns ticks.
+ssfrtc       : read only.
+Fuzzing      : two builds (defaults; many options changed), 21 million runs, no crash or assert.
+ssfx509      : about 27000 random PKIs against OpenSSL, and 65000 malformed but correctly signed
+               certificates: no chain wrongly accepted, no constraint bypass.
+ssfpkey      : every key type and 15000 mutants against OpenSSL; 1 million fuzz runs.
+ssfasn1, ssfpem: read, and exercised only through the parsers above.
+
+=====================================================================================================
+PART 2  _struct, _debug, _edc, _ecc, _fsm, _osal, _ui, ssfport
+=====================================================================================================
+--- ssfsm -------------------------------------------------------------------------------------------
+SM-4  Low  [experiment]  _fsm/ssfsm.c:652, :731  SSFSMTask
+    The time left until the next timer is counted from the tick read when SSFSMTask() started, not
+    from now. If handlers ran for a while, the caller then waits that much too long.
+    Scenario: the threaded loop of _fsm/README.md; a timer handler works for 300 ms, then starts a
+      50 ms timer: it fires 301 ms late. A handler run by a posted event hides this, as the post left
+      the wake signal set and the first wait returns at once.
+    Reach: any threaded application whose timer handlers take long, for example one that verifies a
+      signature.
+    Fix: read the tick again before computing the time left.
+SM-5  Low  [experiment]  _fsm/ssfsm.c:602  SSFSMStartTimerData
+    interval + now wraps. The docs give SSF_SM_MAX_TIMEOUT as the largest interval, and a timer
+    started with it fires at once; one that restarts itself never lets SSFSMTask() return.
+    Reach: an application that uses the documented constant for "never".
+    Fix: limit the sum to SSF_SM_MAX_TIMEOUT - 1.
+
+--- ssfrs -------------------------------------------------------------------------------------------
+RS-1  Medium  [experiment]  _ecc/ssfrs.c:267, from :441  SSFRSDecode
+    The decoder multiplies two polynomials into an array of SSF_RS_MAX_CHUNK_SIZE +
+    SSF_RS_MAX_SYMBOLS bytes. The product is symbols + errors + 1 long, so it does not fit
+    when there are as many errors as SSF_RS_MAX_CHUNK_SIZE, and an assert fails.
+    Scenario: SSF_RS_MAX_CHUNK_SIZE 4 with 8 symbols, which ssfrs_opt.h allows: 4 wrong bytes in a
+      code word, which the code should correct, reset the device. With a chunk size of 5 to 8 that
+      many are corrected; by reading, only a crafted uncorrectable word could still fail there.
+    Reach: noise or anyone who can corrupt the received data, in such a build only; the default (127
+      and 8) is not affected. The first audit tried 4000 words at 4 and 8 and saw no assert.
+    Fix: size the array for the product, at least 2 * SSF_RS_MAX_SYMBOLS + 1, and return false when
+      the locator finds more errors than half the symbols.
+
+--- no other finding --------------------------------------------------------------------------------
+Read in full: ssfheap, ssfll, ssfsll, ssfmpool, ssfbfifo, ssftrace, ssfcrc16, ssfcrc32, ssffcsum,
+    ssfargv, ssfcli, ssfvted, ssflptask, ssfport.c.
+ssfheap      : 1.2 million random operations against a model (contents, zeroing, bounds): no
+               difference. The fixes of HEP-1 to 3, SM-1 to 3 and VTE-1 hold.
+Tables       : CRC-16, CRC-32 and all three Galois field tables match an own computation.
+
+=====================================================================================================
+PART 3  _crypto
+=====================================================================================================
+--- ssfcms ------------------------------------------------------------------------------------------
+CMS-1  Medium  [experiment; target time is an estimate]  _crypto/ssfcms.c:1225  _SSFCMSSignerChain
+    The limit of X509-1 counts inside one chain check. ssfcms starts a new one for every embedded
+    certificate or anchor that matches a signer, and again for every signer.
+    Scenario: a file of 2 KB (P-384) or 5 KB (RSA) with 4 certificates of one name and serial, signed
+      in a ring, and 2 signers. One call returns false after up to 72 signature checks; a genuine
+      file takes 2. On the host that is 77 ms against 2.2 ms. At the 0.28 s a P-384 check takes on
+      the 200 MHz MIPS (estimate, wip/mips_audit.txt) it is 10 to 20 s in one call.
+    Reach: whoever can supply or alter a CMS file. It is refused, never accepted.
+    Fix: one limit of failed checks for the whole call, passed down to the chain check (do it with
+      X509-2, part 1).
+
+--- ssfbn -------------------------------------------------------------------------------------------
+BN-18  Low  [experiment]  _crypto/ssfbn.c:2188  SSFBNModInvExt, even m
+    The docs allow any m up to SSF_BN_MAX_MOD_LIMBS. With the overrides ssfbn.md:66 gives as its
+    example (1024 bits, 32 limbs) an even m wider than half of SSF_BN_MAX_LIMBS fails an assert:
+    (3, 2^1023). BN-04 of wip/crypto_audit.txt lifted this for odd m only.
+    Reach: own code that overrides the widths and inverts modulo a wide even number; no SSF module
+      calls this function, and the default widths cannot get there.
+    Fix: document 2 x len <= SSF_BN_MAX_LIMBS for even m and check it on entry.
+
+--- Info --------------------------------------------------------------------------------------------
+[experiment, by the reviewer] _crypto/ssfslhdsa.c:213: with SSF_SLHDSA_CONFIG_ENABLE_SHA2 0,
+    _SSFSLHDSAAdrsC() is unused and gives -Wunused-function. Put it under the option.
+[reading, by the reviewer] ssfbn.md: the SSFBNModMulCTOdd table still asks for 2 x len <=
+    SSF_BN_MAX_LIMBS, which the code no longer needs.
+
+--- no other finding --------------------------------------------------------------------------------
+Symmetric, hashes, MACs, KDF, PRNG: every module against OpenSSL 4 or Python with random splits,
+    in-place buffers and changed tags; also as 32-bit x86, big-endian PowerPC and ARM builds. No
+    branch on secret data (table lookups in ssfaes are documented).
+ssfmlkem, ssfmldsa, ssfslhdsa: all parameter sets against OpenSSL, valid and altered.
+ssflms       : 188 valid signatures from an own signer, each altered up to 60 times: none accepted.
+               Trees of height 15 and more were read only.
+ssfbn, ssfec, ssfecdsa, ssfrsa, ssfed25519, ssffe25519, ssfx25519: 736552 vectors from own Python
+    code in the default build, and 110000 or more in each of some 40 option and compiler variants,
+    three of them ARM (no RSA sign or verify there). Every entry of the comb tables recomputed. 121
+    generated RSA keys checked. No secret-dependent branch or address beyond the documented ones.
+ssfcms       : 128 messages made by OpenSSL and 9000 altered ones; every accept returned the original
+               content and the genuine signer, and one-shot and streamed verdicts agreed.
+
+=====================================================================================================
+PART 4  _storage
+=====================================================================================================
+--- ssffs -------------------------------------------------------------------------------------------
+FS-4  High  DONE  [experiment]  _storage/ssffs.c:1322  _SSFFSMountIndex
+    Mount fails with TOO_MANY_FILES on a volume that SSFFSWriteFile() accepted. Mount takes names in
+    sorted rounds and drops names with nothing to keep only after a round. Once every entry holds a
+    live file, one more name on flash fails the mount, even if it is only left over from a removed
+    file. Decision D79 in wip/fs_plan.txt says such names never count.
+    Scenario (default options, 4 sectors): write f00 to f31, remove f31, create "a". All succeed and
+      Stat says 32 of 32. Unmount and mount: false, and so is every later mount. Only Format gets
+      past it, so all files are lost. No power cut or flash fault is needed.
+    Reach: an application that uses all SSF_FS_MAX_FILES names and swaps one, if the removed name
+      sorts after the files taken and its records are not yet reclaimed.
+    Fix: with the index full and no name pending, resolve the extra name in a spare entry and fail
+      only if it has a current version or a needed tombstone.
+    DONE: as proposed, without a spare entry: the extra name is resolved alone in entry 0, whose
+      resolved contents are saved on the stack (one SSFFSEntry_t) and put back. Each such name
+      costs one more resolve at Mount, only when the index is full. The random workload that hit
+      this in 70 of 120 runs now has none.
+FS-5  Medium  [experiment]  _storage/ssffs.c:2531-2552  _SSFFSCopyRecord, with :2127
+    Reclaim reads the data it copies but does not compare its CRC with the slot's. The copy is
+    written, then refused, and the sector is not excluded, so the next write tries the same again.
+    Scenario: one data bit of a live file flips after mount, then another file is rewritten 20000
+      times. 2 sectors: 3 writes succeed, 19997 return DEVICE, with 9998 erases of wear. 3 sectors:
+      4 succeed, then DEVICE and FULL, and SSFFSRemove() returns FULL too. A remount recovers. The
+      same run without the flip has no failure.
+    Reach: bit decay on a small or nearly full volume that runs long between mounts.
+    Fix: compare the CRC before writing anything; if it fails twice, drop that version as a read
+      would and go on. Excluding the sector alone still ends writes with 2 sectors.
+FS-6  Medium  [experiment]  _storage/ssffs.c:1010-1012  _SSFFSMountLayout
+    Mount ends a sector's slot table at the first slot that reads erased. A power cut early in a slot
+    program can leave a slot with a single bit cleared; later files go after it. If that weak bit
+    later reads 1 again, the slots after it are no longer seen.
+    Scenario: "a" is written, the write of "b" is cut, then c to h are written. The bit reads 1
+      again; mount returns OK and six acknowledged files are gone.
+      The next write programs over their data.
+    Reach: one power cut and one marginal bit, which is the likeliest kind to change.
+    Fix: end the table only if the next slot position is erased too; else skip the slot as torn.
+FS-7  Low  [experiment]  _storage/ssffs.c:867, with _SSFFSReclaimSector
+    A cut between an erase and its header write leaves a blank sector. With 2 sectors and no live
+    file the next reclaim erases the only header left, and a second cut there leaves none: Mount
+    returns NOT_FORMATTED. No file is lost, but the volume stays down unless the app formats it.
+    Fix: before an erase that would leave no valid header, write the blank sector's header first.
+
+--- ssfnand -----------------------------------------------------------------------------------------
+NAND-8  Medium  [experiment]  _storage/ssfnand.c:933-946  _SSFNANDCompact (a gap left by NAND-5)
+    If the port read that verifies a commit fails, Compact returns false and the block stays free for
+    erase, though its commit is on flash with the highest generation.
+    Scenario: that read fails, the retry picks the same block, and power is cut in its erase so that
+      the image pages are gone but the commit page is not. The next mount takes this block as the
+      newest, and the intact older one is ignored. 45 of 247 such runs lost acknowledged data.
+    Reach: a bus glitch or brown-out just before power is lost.
+    Fix: remember the block per sector and do not erase it until a newer commit is verified, or read
+      the commit page again at the next operation and adopt the block if it is good.
+
+--- Info --------------------------------------------------------------------------------------------
+ND18 [experiment, seen once by the reviewer, not re-run]: the accepted risk of a suspect last page
+    also covers data acknowledged long before the cut, when ssffs was relocating it. Rewriting such
+    a sector once from the task would close it.
+
+--- no other finding --------------------------------------------------------------------------------
+ssfnand      : about 1100 random histories against a model, with power cuts, port failures, worn
+               blocks and page decay. Not run: the 1000-erase wear rule, generation exhaustion,
+               factory bad marks, pages over 512 bytes (read only).
+ssffs        : program units 1 and 16: 120 histories each without decay, 251 each with; 201 and 101
+               on ssfnand (unit 1 only). No wrong content returned; apart from FS-4 to FS-7 clean.
+ssffsr       : 251 histories each without decay and 151 with, both units; 212 on ssfnand. No
+               acknowledged record lost, reordered or altered beyond the documented limits.
+ssfcfg       : read only. ssffssim, ssfnandsim: read and used; ssffssim does not model marginal bits,
+               which is why the unit tests miss FS-6.
+
+=====================================================================================================
+PART 5  _net
+=====================================================================================================
+--- ssfawsprov --------------------------------------------------------------------------------------
+AWSP-1  Medium  [experiment]  _net/ssfawsprov.c:1620, :1602
+    SSFAWSProvStop() zeroes the work set at once and only then posts the stop to ssfmqttc, whose
+    options still point into it (subsOpt). ssfmqttc.md asks that all they point to stays valid until
+    STOPPED.
+    Scenario: the app calls Stop while the claim connection comes up and a CONNACK has been read but
+      not handled, from the main loop (thread support only) or from appEventFnOpt on CONNECTED (both
+      builds). ssfmqttc then encodes a SUBSCRIBE from the zeroed list and fails the assert at
+      _net/ssfmqttpkt.c:871. If the app frees the work set after Stop, as ssfawsprov.md:541 allows,
+      it is a use after free. The app's own strings have the same gap: ssfawsprov.md:436 lets them go
+      at Stop, and clientId, user name and password are still read at _net/ssfmqttc.c:1408.
+    Reach: an application that calls Stop; the broker sets the timing of the CONNACK.
+    Fix: have SSFMQTTCStop() set a flag that makes the TRANSPORT_OPEN and CONNACK handlers do
+      nothing, which covers both; or keep the topics outside the work set and correct the docs.
+
+--- ssfhttpc ----------------------------------------------------------------------------------------
+HTTPC-3  Medium  [experiment]  _net/ssfhttpc.c:2404, assert at :2410
+    Without thread support only. While a request body is sent, an early response runs headFn at once.
+    If it calls SSFHTTPCCancel() and then SSFHTTPCRequest(), as ssfhttpc.md:227 and :338 allow, the
+    cancel is only queued and the check at :2404 does not see it.
+    Scenario: a server answers 401 during an upload and the app asks for a login instead. The head of
+      the new request, with any credentials in it, goes out on the old connection inside the old
+      body; after the reconnect the assert at :2410 resets the device.
+    Reach: any server that answers early, if the app cancels and asks again from the callback.
+    Fix: return at :2404 for isCancelling and isClosing too (tried by the reviewer on a copy: 80000
+      random runs clean).
+
+--- ssfhttpd ----------------------------------------------------------------------------------------
+HTTPD-4  Medium  [experiment]  _net/ssfhttpd.c:1384-1390  _SSFHTTPDStreamStep
+    On a streamed route, a response that does not fit returns false and, by the docs, sends nothing.
+    Its head stays in the transmit buffer, though, and if bodyInFn then goes on taking the body, the
+    next step sends it.
+    Scenario: the client gets "409 ... Content-Length: 65536", then the real 200, then the answer to
+      its next request, and takes both for the body of the 409. With Expect: 100-continue a piece
+      from the middle of a header line is sent.
+    Reach: an application whose response is too large and that keeps taking the body; a client, if it
+      influences the size of the response.
+    Fix: clear txLen and txOff when going back to READ_BODY, as _SSFHTTPDBeginBody does.
+
+--- ssftlsd, ssftlsc --------------------------------------------------------------------------------
+TLS-1  Low  [experiment]  _net/ssftlsd.c:2587, _net/ssftlsc.c:3094 and :3412
+    The application send key is installed only once the record with the Finished is fully written,
+    not when it is encrypted. If that write is still pending and the connection is given up,
+    SSFTLSRecSendAlert() first sends the rest of it and then the alerts under the old handshake key.
+    RFC 8446 requires the application key for anything after the Finished.
+    Scenario: the server's handshake timeout, or a client's close(), while the last record waits for
+      a full TCP window. The peer gets an alert it cannot open and would report bad_record_mac
+      instead of a cancel. No key, nonce or plaintext is exposed; the connection was ending anyway.
+    Fix: install the key as soon as the record is encrypted, taking care that a resumed call does not
+      do so twice.
+
+--- ssfnettreck (local file, not in git) ------------------------------------------------------------
+NTK-1  Low  [reading]  _net/ssfnettreck.c:396-397
+    FD_SET() is called with no check that the socket number fits the set. ssfnetsock got that check
+    with NSK-1. Whether Treck's socket numbers can exceed its FD_SETSIZE is not known here; if not,
+    a comment is enough.
+    Fix: refuse such a socket when it is made, as ssfnetsock does.
+
+--- Info --------------------------------------------------------------------------------------------
+[experiment, by the reviewer] unittest/tools/tlsc-interop/interop.py:352-358 expects the key share
+    GnuTLS 3.8.13 chose; 3.8.14 picks the hybrid, so 4 rows fail. The client connects correctly.
+gcc -fanalyzer: its only two warnings, _net/ssftlsrec.c:1524 and _net/ssfnetws.c:765, are false.
+
+--- no other finding --------------------------------------------------------------------------------
+TLS          : a man in the middle that opens, changes and reseals every record with its own keys:
+               337848 fuzz inputs in three builds, no wrong accept. Two clients broken on
+               purpose were caught. Interop: client 314 of 318 rows (the other 4 are the
+               Info item above), server 43 of 43, against OpenSSL, GnuTLS, curl and Python.
+ssfhttpd     : about 700000 random runs with split and pipelined requests and faults.
+ssfhttpc     : 40000 with thread support, and 80000 without, on a copy with HTTPC-3 fixed.
+ssfnetws     : 15000 sessions. ssfmqttc: 60000 runs. ssfmqttpkt, ssfhttphdr: parsers fuzzed.
+ssfawsprov   : the full flow against a scripted broker, with faults; parsers fuzzed.
+ssfsntpc     : reply parser fuzzed against an own time calculation; the client was read only.
+ssfnetsock   : Linux loopback only.
+
+=====================================================================================================
+NOT TESTED
+=====================================================================================================
+- The repo's own unit tests were not run as part of this audit. They passed on ce2af0d; only
+  ssflms_ut.c changed after that, and its test passed again.
+- 16-bit targets; cross targets except the crypto runs named in part 3; big-endian outside the
+  symmetric and PQ modules.
+- Windows code, ssfnettreck (not compiled), and HTTP, WebSocket or MQTT over TLS.
+- Failing heap allocations in ssfgobj and its users; ssfhttpd without thread support.
+- Real flash parts: storage ran on the simulators and on reviewers' own models of them.
+- Timing of any finding on a target; the figures for CMS-1 and X509-2 are estimates.

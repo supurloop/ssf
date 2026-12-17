@@ -1275,6 +1275,32 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if nameStr, not in the full index, has a current version or a needed tombstone.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMountHasKeep(SSFFSVol_t *vol, SSFFSMountScratch_t *scr, const char *nameStr)
+{
+    SSFFSEntry_t saved;
+    bool hasKeep;
+
+    SSF_REQUIRE((vol != NULL) && (scr != NULL) && (nameStr != NULL));
+    SSF_REQUIRE(strlen(nameStr) < sizeof(vol->entry[0].name));
+
+    /* Resolve the name alone in entry 0, whose resolved contents are put back after */
+    memcpy(&saved, &vol->entry[0], sizeof(saved));
+    memset(&vol->entry[0], 0, sizeof(SSFFSEntry_t));
+    memcpy(vol->entry[0].name, nameStr, strlen(nameStr) + 1u);
+    vol->entry[0].flags = SSF_FS_ENTRY_IN_USE;
+    memset(scr, 0, sizeof(SSFFSMountScratch_t) * SSF_FS_MAX_FILES);
+    scr[0].isPending = true;
+    _SSFFSMountResolve(vol, scr);
+    hasKeep = ((vol->entry[0].flags &
+                (SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_TOMB_NEEDED)) != 0);
+    memset(scr, 0, sizeof(SSFFSMountScratch_t) * SSF_FS_MAX_FILES);
+    memcpy(&vol->entry[0], &saved, sizeof(saved));
+    return hasKeep;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Builds the RAM index; returns OK or TOO_MANY_FILES.                                           */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
@@ -1310,7 +1336,6 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
             if (e >= SSF_FS_MAX_FILES)
             {
                 /* Yes, evict this round's largest pending name if the new one is smaller */
-                isOverflow = true;
                 largest = -1;
                 for (e = 0; e < SSF_FS_MAX_FILES; e++)
                 {
@@ -1319,7 +1344,15 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
                     { largest = (int16_t)e; }
                 }
                 /* Is no name pending this round? */
-                if (largest < 0) return SSF_FS_OUTCOME_TOO_MANY_FILES;
+                if (largest < 0)
+                {
+                    /* Yes, it fails only if the name has something to keep (D79) */
+                    if (_SSFFSMountHasKeep(vol, scr, slot.name))
+                    { return SSF_FS_OUTCOME_TOO_MANY_FILES; }
+                    continue;
+                }
+                /* No, the name is left to a later round */
+                isOverflow = true;
                 /* Is the new name larger than the largest pending one? */
                 if (strcmp(slot.name, vol->entry[largest].name) > 0) continue;
                 e = (uint16_t)largest;

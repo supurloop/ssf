@@ -1542,6 +1542,27 @@ static void _SSFFSUTMountCapacity(void)
     SSF_ASSERT(count == SSF_FS_MAX_FILES);
     SSFFSUnmount(&vol);
 
+    /* Nor when they sort after a full index (FS-4); a name to keep there still fails */
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+    _SSFFSUTAddTomb(3, "z0", seq++);
+    _SSFFSUTAddFile(3, "z1", seq++, 4);
+    _SSFFSUTCorruptData(3, (uint16_t)(_ssfFSUTSlotNext[3] - 1u));
+    _SSFFSUTAddTomb(2, "z0", seq++);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT(stat.fileCount == SSF_FS_MAX_FILES);
+    for (n = 0; n < SSF_FS_MAX_FILES; n++)
+    {
+        _SSFFSUTName(name, 'n', n);
+        _SSFFSUTCheckSize(&vol, name, 1, SSF_FS_OUTCOME_OK);
+    }
+    _SSFFSUTCheckAbsent(&vol, "z0");
+    _SSFFSUTCheckAbsent(&vol, "z1");
+    SSFFSUnmount(&vol);
+    _SSFFSUTAddFile(1, "z2", seq++, 1);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_TOO_MANY_FILES);
+
     /* Needed tombstones count: limit - 1 files + 1 tombstone mounts, + 2 tombstones does not */
     _SSFFSUTFormatted();
     for (n = 0; (n + 1u) < SSF_FS_MAX_FILES; n++)

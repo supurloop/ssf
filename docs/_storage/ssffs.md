@@ -71,7 +71,7 @@ encryption; no heap.
   | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; previous one used. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
   | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. `Remove` only when a device failure left no erased sector. |
-  | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files |
+  | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files. `Mount`: more than `SSF_FS_MAX_FILES` names have a file or a needed deletion record; names with neither, such as old deletion records, never count. |
   | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size |
   | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected |
   | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |

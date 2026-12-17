@@ -57,7 +57,7 @@ NAND-2  Medium  ssfnand      program into an unreadable image page returns true,
 NAND-3  Medium  ssfnand      DONE one flipped bad-mark bit drops a committed block: old data, success
 NAND-4  Medium  ssfnand      DONE decayed commit page rolls the sector back to old data, success
 NAND-5  Medium  ssfnand      a short read outage retires nearly every block
-FS-1    Medium  ssffs        one decayed slot leads to an assert at a later reclaim
+FS-1    Medium  ssffs        DONE one decayed slot leads to an assert at a later reclaim
 HTTPD-2 Medium  ssfhttpd     DONE HEAD with an unmet Expect gets a body on a kept connection
 HTTPC-1 Medium  ssfhttpc     DONE Close() from the doneFn that Cancel() runs asserts
 HTTPC-2 Medium  ssfhttpc     DONE Close() while an idle close is finishing asserts
@@ -427,7 +427,7 @@ Info [reading]: Format leaves a block that will not erase with its old commit; t
     :1248 omits that SSFNANDTask also changes the sector.
 
 --- ssffs -------------------------------------------------------------------------------------------
-FS-1  Medium  [experiment]  _storage/ssffs.c:1339, :2624
+FS-1  Medium  DONE  [experiment]  _storage/ssffs.c:1339, :2624
     When a file version is removed, its size is subtracted from the sector's live count only if its
     slot still reads. If the slot has decayed the count stays too high, and the next reclaim of
     that sector fails SSF_ASSERT(sec->liveBytes == 0).
@@ -437,6 +437,10 @@ FS-1  Medium  [experiment]  _storage/ssffs.c:1339, :2624
       cannot be reached from flash content, covers only the copy path.
     Fix: when a removed version's slot does not read, recompute the sector's live count from the
       index.
+    DONE: as proposed, for a version replaced by a write, dropped by a read's fallback or removed;
+      every sector is counted, as at Mount. 69 bytes of flash on Cortex-M4, no RAM. Test
+      _SSFFSUTDecayedLive, red before the fix on each of the three paths at program units 1 and
+      16. Spot check: the ssffs unit test at both program units; ssfnand-upper-p16 and -p1.
 FS-2  Low  [reading]  _storage/ssffs.c:797-834
     After a lost slot, data that begins with 0xFF is taken for free space, so a later write can
     program those units a second time. Matters only on flash with ECC (program unit 16) and 16 or

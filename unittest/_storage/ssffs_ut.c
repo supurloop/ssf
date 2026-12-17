@@ -1874,6 +1874,81 @@ static void _SSFFSUTUnderstatedLive(void)
     SSF_ASSERT((under >= 1u) && (refused >= 1u));
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts vol's live bytes are those a Mount of the flash as it is now counts.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckLive(const SSFFSVol_t *vol)
+{
+    SSFFSVol_t other;
+    uint16_t i;
+
+    /* Mount only reads, so vol stays mounted */
+    _SSFFSUTRemountRaw(&other, vol->sectorCount);
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if (vol->sector[i].state != SSF_FS_SECTOR_DATA) continue;
+        SSF_ASSERT(vol->sector[i].liveBytes == other.sector[i].liveBytes);
+    }
+    SSFFSUnmount(&other);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a slot that decays while the volume is mounted (FS-1): once its version is         */
+/* replaced, falls back or is removed, its bytes no longer count as live, so no later reclaim    */
+/* of its sector finds live bytes left over.                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTDecayedLive(void)
+{
+    static const uint16_t sizes[] = { 1u, 500u, 3000u, 4500u };
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSLoc_t loc;
+    uint16_t len;
+    uint16_t j;
+    uint8_t how;
+    uint8_t z;
+    uint8_t x;
+    uint8_t extents;
+
+    for (how = 0; how < 3u; how++)
+    {
+        for (z = 0; z < (sizeof(sizes) / sizeof(sizes[0])); z++)
+        {
+            extents = 1u;
+            for (x = 0; x < extents; x++)
+            {
+                _SSFFSUTFresh(&vol, SSF_FS_UT_UNDER_SECTORS);
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "keep", 700, 9, SSF_FS_OUTCOME_OK));
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "a", sizes[z], 2, SSF_FS_OUTCOME_OK));
+                _SSFFSUTCheckLive(&vol);
+
+                /* One bit of a slot of "a" decays */
+                extents = SSF_FS_VER_EXT_COUNT(&_SSFFSUTEntry(&vol, "a")->current);
+                loc = _SSFFSUTEntry(&vol, "a")->current.ext[x];
+                SSFFSSimFlipBit(&_ssfFSUTSim, (uint32_t)(_SSFFSUTSlotPtr(loc.sector, loc.slot) -
+                                                         _ssfFSUTMem) + 6u, 0);
+                if (how == 0)
+                { SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 600, 3, SSF_FS_OUTCOME_OK)); }
+                else if (how == 1u)
+                { _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OLDER_VERSION); }
+                else SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome));
+                _SSFFSUTCheckLive(&vol);
+
+                /* Every sector is reclaimed, some more than once */
+                for (j = 0; j < 60u; j++)
+                {
+                    len = (uint16_t)(300u + ((j * 37u) % 700u));
+                    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", len, (uint8_t)j, SSF_FS_OUTCOME_OK));
+                }
+                _SSFFSUTCheckRead(&vol, "keep", 700, 9, SSF_FS_OUTCOME_OK);
+                _SSFFSUTCheckLive(&vol);
+                SSFFSUnmount(&vol);
+            }
+        }
+    }
+}
+
 #define SSF_FS_UT_LAST_NAME "zzzzzzzzzzzzzzz"
 #define SSF_FS_UT_GUARD_SIZE (1100u)
 
@@ -6731,6 +6806,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTMountLostSlot();
     _SSFFSUTMountExtentBounds();
     _SSFFSUTUnderstatedLive();
+    _SSFFSUTDecayedLive();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

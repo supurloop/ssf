@@ -1320,13 +1320,16 @@ static void _SSFFSSubLive(SSFFSSector_t *sec, uint32_t bytes)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Adds (isAdd) or removes the slots and padded data of ver to or from its sectors' liveBytes.   */
+/* Returns false if a slot does not read, so its data is not counted: after a removal, the       */
+/* caller then updates the index and calls _SSFFSCountLive().                                    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSAdjustLive(SSFFSVol_t *vol, const SSFFSVersion_t *ver, bool isAdd)
+static bool _SSFFSAdjustLive(SSFFSVol_t *vol, const SSFFSVersion_t *ver, bool isAdd)
 {
     SSFFSSlot_t slot;
     SSFFSSector_t *sec;
     uint32_t bytes;
     uint8_t x;
+    bool isRead = true;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(ver != NULL);
@@ -1338,25 +1341,30 @@ static void _SSFFSAdjustLive(SSFFSVol_t *vol, const SSFFSVersion_t *ver, bool is
         /* Is the slot readable, so its data counts too? */
         if (_SSFFSReadSlot(vol, ver->ext[x].sector, ver->ext[x].slot, &slot))
         { bytes += SSF_FS_ROUND_UP_PU((uint32_t)slot.length); }
+        else isRead = false;
         if (isAdd) sec->liveBytes += bytes;
         else _SSFFSSubLive(sec, bytes);
     }
+    return isRead;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets liveBytes from the index: current versions and needed tombstones.                        */
+/* Sets every sector's liveBytes from the index: current versions and needed tombstones.         */
 /* --------------------------------------------------------------------------------------------- */
-static SSF_NOINLINE void _SSFFSMountLive(SSFFSVol_t *vol)
+static SSF_NOINLINE void _SSFFSCountLive(SSFFSVol_t *vol)
 {
     SSFFSEntry_t *ent;
+    uint16_t i;
     uint16_t e;
 
     SSF_REQUIRE(vol != NULL);
 
+    for (i = 0; i < vol->sectorCount; i++) vol->sector[i].liveBytes = 0;
     for (e = 0; e < SSF_FS_MAX_FILES; e++)
     {
         ent = &vol->entry[e];
-        if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) _SSFFSAdjustLive(vol, &ent->current, true);
+        if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
+        { (void)_SSFFSAdjustLive(vol, &ent->current, true); }
         if (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED)
         { vol->sector[ent->tomb.sector].liveBytes += SSF_FS_TOMB_REGION; }
     }
@@ -2848,7 +2856,7 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
         _SSFFSSetOutcome(outcomeOutOpt, outcome);
         return false;
     }
-    _SSFFSMountLive(vol);
+    _SSFFSCountLive(vol);
     SSF_FS_THREAD_SYNC_INIT(vol);
     vol->magic = SSF_FS_INIT_MAGIC;
     _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
@@ -2964,6 +2972,7 @@ static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bu
     size_t skip;
     int16_t f;
     uint8_t attempt;
+    bool isCounted;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(nameStr != NULL);
@@ -3006,12 +3015,13 @@ static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bu
         /* Has it fallen back already, or is there no previous version? */
         if ((attempt > 0u) || ((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) == 0)) break;
         /* No, the current version went bad after Mount: fall back and demote it in RAM */
-        _SSFFSAdjustLive(vol, &ent->current, false);
+        isCounted = _SSFFSAdjustLive(vol, &ent->current, false);
         ent->current = ent->previous;
         memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
         ent->flags &= (uint8_t)~SSF_FS_ENTRY_HAS_PREVIOUS;
         ent->flags |= SSF_FS_ENTRY_OLDER_VERSION;
-        _SSFFSAdjustLive(vol, &ent->current, true);
+        (void)_SSFFSAdjustLive(vol, &ent->current, true);
+        if (isCounted == false) _SSFFSCountLive(vol);
     }
     _SSFFSSetOutcome(outcomeOutOpt, result);
     return false;
@@ -3063,6 +3073,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     uint8_t x;
     bool isNew = false;
     bool isSlot;
+    bool isCounted = true;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(nameStr != NULL);
@@ -3205,13 +3216,14 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
     {
         /* Yes, it becomes the fallback */
-        _SSFFSAdjustLive(vol, &ent->current, false);
+        isCounted = _SSFFSAdjustLive(vol, &ent->current, false);
         ent->previous = ent->current;
         ent->flags |= SSF_FS_ENTRY_HAS_PREVIOUS;
     }
     ent->current = ver;
     ent->flags |= SSF_FS_ENTRY_HAS_CURRENT;
-    _SSFFSAdjustLive(vol, &ent->current, true);
+    (void)_SSFFSAdjustLive(vol, &ent->current, true);
+    if (isCounted == false) _SSFFSCountLive(vol);
     _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
     return true;
 }
@@ -3294,6 +3306,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     SSFFSLoc_t copyLoc;
     int16_t f;
     uint8_t n;
+    bool isCounted;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(nameStr != NULL);
@@ -3340,7 +3353,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     (void)_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &copyLoc, NULL);
 
     /* Commit in RAM: tombstone-only entry, kept while the removed records exist */
-    _SSFFSAdjustLive(vol, &ent->current, false);
+    isCounted = _SSFFSAdjustLive(vol, &ent->current, false);
     /* Does an older tombstone, now replaced, count as live? */
     if (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED)
     { _SSFFSSubLive(&vol->sector[ent->tomb.sector], SSF_FS_TOMB_REGION); }
@@ -3350,6 +3363,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     ent->tombSequence = slot.sequence;
     ent->tomb = loc;
     vol->sector[loc.sector].liveBytes += SSF_FS_TOMB_REGION;
+    if (isCounted == false) _SSFFSCountLive(vol);
     _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
     return true;
 }

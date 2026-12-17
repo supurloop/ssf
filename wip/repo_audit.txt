@@ -64,7 +64,7 @@ HTTPC-2 Medium  ssfhttpc     DONE Close() while an idle close is finishing asser
 UBJ-2   Low     ssfubjson    DONE malformed documents accepted as valid
 UBJ-3   Low     ssfubjson    DONE unsigned getter returns 255 for -1
 DEC-3   Low     ssfdec       DONE whitespace accepted inside a number
-HEP-2   Low     ssfheap      Resize of NULL: padding bytes not zeroed on a later growth
+HEP-2   Low     ssfheap      DONE Resize of NULL: padding bytes not zeroed on a later growth
 HEP-3   Low     ssfheap      Resize accepts a freed block
 JSN-2   Low     ssfjson      DONE trailing text after a top-level array accepted
 JSN-3   Low     ssfjson      DONE raw control characters accepted in strings
@@ -272,11 +272,13 @@ HEP-1  Medium  DONE  [experiment]  _struct/ssfheap.c:122, used at :340 and :455
       much, so the request is refused and counted as before. Test _SSFHeapUTHugeSize, red before
       the fix for Alloc, Resize of NULL and Resize of a block. Spot check: the ssfheap unit test
       under ASan and UBSan, with and without threads.
-HEP-2  Low  [experiment]  _struct/ssfheap.c:464
+HEP-2  Low  DONE  [experiment]  _struct/ssfheap.c:464
     Resize of a NULL pointer passes the rounded size on, so the block does not know about its
     padding. After Resize(NULL, 5) and a zeroing Resize to 16, bytes 5..7 keep old contents
     (0xAA); with Alloc(5) first they are zero.
     Fix: pass the requested size, as :499 does.
+    DONE: as proposed. Test _SSFHeapUTResizeNull, red before the fix. Spot check: the ssfheap unit
+      test under ASan and UBSan.
 HEP-3  Low  [experiment]  _struct/ssfheap.c:467-492
     Resize of a block already freed returns true; Dealloc checks for this, Resize does not.
     Fix: assert the block is allocated, as Dealloc does.

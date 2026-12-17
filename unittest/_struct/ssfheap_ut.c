@@ -137,6 +137,36 @@ static void _SSFHeapUTHugeSize(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that zeroed growth clears every byte past the requested size of a block that began */
+/* as a resize of NULL, its padding included (repo audit HEP-2).                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHeapUTResizeNull(void)
+{
+    SSFHeapHandle_t handle;
+    uint8_t *mem;
+    uint32_t size;
+    uint32_t newSize;
+    uint32_t i;
+
+    for (size = 0; size <= 17u; size++)
+    {
+        for (newSize = size; newSize <= 40u; newSize++)
+        {
+            handle = NULL;
+            mem = NULL;
+            memset(heap, 0xaa, sizeof(heap));
+            SSFHeapInit(&handle, heap, sizeof(heap), HEAP_MARK, false);
+            SSF_ASSERT(SSFHeapAllocResize(handle, (void **)&mem, size, APP_MARK, false));
+            memset(mem, 0x5a, size);
+            SSF_ASSERT(SSFHeapAllocResize(handle, (void **)&mem, newSize, APP_MARK, true));
+            for (i = 0; i < newSize; i++) SSF_ASSERT(mem[i] == ((i < size) ? 0x5a : 0));
+            SSFHeapDealloc(handle, (void **)&mem, NULL, false);
+            SSFHeapDeInit(&handle, false);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssfheap's external interface.                                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHeapUnitTest(void)
@@ -904,6 +934,7 @@ void SSFHeapUnitTest(void)
     SSFHeapDeInit(&heapHandle, false);
 
     _SSFHeapUTHugeSize();
+    _SSFHeapUTResizeNull();
 }
 #endif /* SSF_CONFIG_HEAP_UNIT_TEST */
 

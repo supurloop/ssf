@@ -465,7 +465,7 @@ bool SSFHeapAllocResize(SSFHeapHandle_t handle, void** heapMemInOut, uint32_t ne
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
         SSF_HEAP_SYNC_RELEASE();
 #endif
-        return SSFHeapAlloc(handle, heapMemInOut, newSize, newMark, newIsZeroed);
+        return SSFHeapAlloc(handle, heapMemInOut, newRequestedSize, newMark, newIsZeroed);
     }
 
     /* No, get block pointer and check for integrity */

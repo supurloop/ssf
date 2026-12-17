@@ -63,12 +63,14 @@ typedef enum
 /*     ESC [ C        Arrow Right                                                                */
 /*     ESC [ D        Arrow Left                                                                 */
 /*     ESC O A/B/C/D  Arrows (xterm application cursor keys mode)                                */
+/* Any other sequence, such as ESC [ 3 ~ (Delete), is ignored up to its final byte.              */
 typedef enum
 {
     SSF_VTED_ESC_STATE_IDLE,  /* No escape sequence in progress */
     SSF_VTED_ESC_STATE_ESC,   /* Saw ESC (0x1B), awaiting '[' or 'O' */
-    SSF_VTED_ESC_STATE_CSI,   /* Saw ESC [, awaiting final byte or parameter digit */
-    SSF_VTED_ESC_STATE_SS3    /* Saw ESC O, awaiting final byte (xterm application cursor mode) */
+    SSF_VTED_ESC_STATE_CSI,   /* Saw ESC [, awaiting final byte or parameter */
+    SSF_VTED_ESC_STATE_SS3,   /* Saw ESC O, awaiting final byte (xterm application cursor mode) */
+    SSF_VTED_ESC_STATE_CSI_IGNORE /* In an unrecognized CSI sequence, awaiting its final byte */
 } SSFVTEdEscState_t;
 
 typedef void (*SSFVTEdWriteStdoutFn_t)(const uint8_t *data, size_t dataLen);

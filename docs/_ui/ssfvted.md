@@ -34,8 +34,9 @@ No heap and no I/O of its own: the caller supplies the buffer and the write call
 | Ctrl-C | `\x03` | Returns `SSF_VTED_ESC_CODE_CTRLC`; the line is left as is |
 | Printable | `0x20`–`0x7E` | Inserted at the cursor, if the line has room |
 
-Other bytes are ignored. A byte that does not fit a partial escape sequence abandons it and is
-consumed; `ESC` always restarts the sequence.
+Other bytes are ignored, and so are other key sequences, such as Delete (`ESC [ 3 ~`) or Ctrl-Up
+(`ESC [ 1 ; 5 A`), up to their final byte. A byte that does not fit a partial escape sequence
+abandons it and is consumed; `ESC` always restarts the sequence.
 
 <a id="output-sequences"></a>
 
@@ -63,7 +64,9 @@ any state      ── \x1b ────────────────▶ E
 ESC            ── '[', 'O' ────────────▶ CSI, SS3
 CSI, SS3       ── 'A', 'B' ────────────▶ return UP, DOWN       (→ IDLE)
 CSI, SS3       ── 'C', 'D' ────────────▶ cursor right, left    (→ IDLE)
-ESC, CSI, SS3  ── other ───────────────▶ abandon               (→ IDLE)
+CSI            ── 0x20–0x3F, '[' ──────▶ CSI_IGNORE
+CSI_IGNORE     ── 0x20–0x3F ───────────▶ ignore                (stay CSI_IGNORE)
+any but IDLE   ── other ───────────────▶ abandon               (→ IDLE)
 ```
 
 <a id="notes"></a>
@@ -103,7 +106,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 910 B | — | 32 B | — |
+| 946 B | — | 32 B | — |
 
 - No levers. Each editor context and its line buffer belong to the caller.
 
@@ -138,6 +141,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_VTED_ESC_STATE_ESC` | Enum value | Saw `ESC` |
 | `SSF_VTED_ESC_STATE_CSI` | Enum value | Saw `ESC [` |
 | `SSF_VTED_ESC_STATE_SS3` | Enum value | Saw `ESC O` |
+| `SSF_VTED_ESC_STATE_CSI_IGNORE` | Enum value | Inside an unrecognized `ESC [` sequence |
 | <a id="type-writefn"></a>`SSFVTEdWriteStdoutFn_t` | Typedef | `void (*)(const uint8_t *data, size_t dataLen)` — writes output bytes to the terminal |
 | <a id="type-context"></a>`SSFVTEdContext_t` | Struct | Editor state: `line`, `lineLen`, `lineSize`, `cursor`, `escState`, `writeStdoutFn`, `magic`. Read `line`; do not write the fields. |
 

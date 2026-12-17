@@ -290,10 +290,24 @@ bool SSFVTEdProcessChar(SSFVTEdContext_t *context, uint8_t inChar, SSFVTEdEscCod
             context->escState = SSF_VTED_ESC_STATE_ESC;
             break;
         default:
-            /* Malformed or unsupported CSI final byte; abandon */
-            context->escState = SSF_VTED_ESC_STATE_IDLE;
+            /* Parameter or intermediate byte, or '[' of a Linux console function key? */
+            if (((inChar >= 0x20u) && (inChar <= 0x3fu)) || (inChar == SSF_VTED_IN_CSI))
+            {
+                /* Yes, no such sequence is recognized; ignore the rest of it too */
+                context->escState = SSF_VTED_ESC_STATE_CSI_IGNORE;
+            }
+            /* No, malformed or unsupported CSI final byte; abandon */
+            else context->escState = SSF_VTED_ESC_STATE_IDLE;
             break;
         }
+        break;
+
+    case SSF_VTED_ESC_STATE_CSI_IGNORE:
+        /* Restart? */
+        if (inChar == SSF_VTED_IN_ESC) context->escState = SSF_VTED_ESC_STATE_ESC;
+        /* Final byte, or malformed? */
+        else if ((inChar < 0x20u) || (inChar > 0x3fu)) context->escState = SSF_VTED_ESC_STATE_IDLE;
+        /* Else: another parameter or intermediate byte, ignored */
         break;
 
     case SSF_VTED_ESC_STATE_SS3:

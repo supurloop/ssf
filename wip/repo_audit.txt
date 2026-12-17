@@ -76,7 +76,7 @@ CFG-3   Low     ssfcfg       DONE header not covered by the CRC; write not power
 URI-1   Low     ssfuri       DONE resolved URI over 65535 characters asserts
 ISO-1   Low     ssfiso8601   DONE time before 1970 with a positive zone prints a wrong date
 NSK-2   Low     ssfnetsock   DONE EINTR during connect or poll fails the open
-VTE-1   Low     ssfvted      Delete and function keys insert characters
+VTE-1   Low     ssfvted      DONE Delete and function keys insert characters
 ED-1    Low     ssfed25519   DONE public-key derivation leaves a secret-dependent point on the stack
 TLSC-1  Low     ssftlsc      DONE quadratic duplicate check in CertificateRequest
 NAND-6  Low     ssfnand      marginal commit can lose the whole sector
@@ -348,10 +348,12 @@ SM-3  Medium  DONE  [experiment]  _fsm/ssfsm.c:376
 Info [reading]: timers that expire together run newest first, which is not documented.
 
 --- ssfvted, ssfcli, ssfargv, ssflptask -------------------------------------------------------------
-VTE-1  Low  [experiment]  _ui/ssfvted.c:267
+VTE-1  Low  DONE  [experiment]  _ui/ssfvted.c:267
     A control sequence with parameters ends at its first digit, so the rest is typed into the
     line: "abc", Delete, F5 gives "abc~5~". The header lists only the arrow keys as recognized.
     Fix: consume parameter bytes up to the final byte (0x40..0x7E), then ignore the sequence.
+    DONE: as proposed, and the Linux console's ESC [ [ A..E too; documented. Test
+      _SSFVTEdUTIgnored, red before the fix. Spot check: the ssfvted and ssfcli unit tests.
 ssfcli   : Info [reading]. Enter after recalling a history entry overwrites that entry (:243).
 ssflptask: Info [reading]. The main-wake pipe's write end is blocking (_opt/ssflptask_opt.h:108).
 ssfargv  : no finding.

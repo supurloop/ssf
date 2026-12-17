@@ -133,6 +133,46 @@ static bool _SSFVTEdUTSendSS3(SSFVTEdContext_t *context, uint8_t code, SSFVTEdEs
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that an unrecognized key sequence, with parameters or not, is ignored whole (repo  */
+/* audit VTE-1).                                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFVTEdUTIgnored(void)
+{
+    /* Delete, F5, F1 (SS3 and Linux console), Ctrl-Up, Ctrl-Right, Home, private, intermediate */
+    static const char *seqs[] = { "\x1b[3~", "\x1b[15~", "\x1bOP", "\x1b[[A", "\x1b[1;5A",
+                                  "\x1b[1;5C", "\x1b[H", "\x1b[?1;2c", "\x1b[0 q" };
+    SSFVTEdContext_t ctx;
+    SSFVTEdEscCode_t escOut = SSF_VTED_ESC_CODE_MIN;
+    char lineBuf[SSF_VTED_UT_LINE_SIZE];
+    size_t i;
+
+    memset(&ctx, 0, sizeof(ctx));
+    for (i = 0; i < (sizeof(seqs) / sizeof(seqs[0])); i++)
+    {
+        SSFVTEdInit(&ctx, lineBuf, sizeof(lineBuf), _SSFVTEdUTWriteStdout);
+        _SSFVTEdUTSendStr(&ctx, "abc");
+        _SSFVTEdUTOutReset();
+        _SSFVTEdUTSendStr(&ctx, seqs[i]);
+        SSF_ASSERT((strcmp(ctx.line, "abc") == 0) && (ctx.cursor == 3u));
+        SSF_ASSERT((_ssfVTEdUTOutLen == 0) && (ctx.escState == SSF_VTED_ESC_STATE_IDLE));
+        _SSFVTEdUTSendStr(&ctx, "d");
+        SSF_ASSERT(strcmp(ctx.line, "abcd") == 0);
+        SSFVTEdDeInit(&ctx);
+        _SSFVTEdUTOutReset();
+    }
+
+    /* After a parameter ESC restarts the sequence, and a control character abandons it */
+    SSFVTEdInit(&ctx, lineBuf, sizeof(lineBuf), _SSFVTEdUTWriteStdout);
+    _SSFVTEdUTSendStr(&ctx, "\x1b[1;");
+    SSF_ASSERT(_SSFVTEdUTSendEsc(&ctx, SSF_VTED_UT_IN_ESC_UP, &escOut));
+    SSF_ASSERT(escOut == SSF_VTED_ESC_CODE_UP);
+    _SSFVTEdUTSendStr(&ctx, "\x1b[1;\x03");
+    SSF_ASSERT((ctx.escState == SSF_VTED_ESC_STATE_IDLE) && (ctx.lineLen == 0));
+    SSFVTEdDeInit(&ctx);
+    _SSFVTEdUTOutReset();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ANSI VT100 compatible terminal line editor external interface.          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFVTEdUnitTest(void)
@@ -793,6 +833,7 @@ void SSFVTEdUnitTest(void)
         SSFVTEdDeInit(&ctx);
     }
 
+    _SSFVTEdUTIgnored();
     /* Test SSFVTEdSet() with a size that includes the source's NUL, and with size 0 */
     SSFVTEdInit(&ctx, lineBuf, sizeof(lineBuf), _SSFVTEdUTWriteStdout);
     SSFVTEdSet(&ctx, "ab", 3);

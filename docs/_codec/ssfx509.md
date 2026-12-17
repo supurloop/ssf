@@ -161,8 +161,9 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   length), optional `trailerField` 1, nothing else. Absent parameters, or a missing hash or
   MGF field (which default to SHA-1), fail.
 - **RSA keys** must have a modulus of at least [`SSF_X509_CONFIG_RSA_MIN_BITS`](#cfg-rsa-min-bits)
-  and an odd exponent of at least 3, for every certificate, chain and CMS verification, the
-  chain's leaf key included (`ERR_LEAF_KEY`).
+  and an odd exponent of at least 3 and at most
+  [`SSF_X509_CONFIG_RSA_MAX_EXP_BITS`](#cfg-rsa-max-exp-bits) bits, for every certificate, chain
+  and CMS verification, the chain's leaf key included (`ERR_LEAF_KEY`).
 - **Trust anchors.** A v3 anchor that issues another certificate must have Basic Constraints
   `cA = TRUE` (absent counts as not a CA) and, if Key Usage is present, `keyCertSign`
   (`ERR_NOT_CA` / `ERR_CA_KEY_USAGE` with `certIdx` = `chainLen` when no other issuer is found).
@@ -172,10 +173,12 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   extras are allowed (RFC 8446 §4.4.2). From the leaf, each step ends at a trust anchor that
   issued the current certificate, or else takes the first unused certificate whose subject is
   the issuer name, whose SKID agrees with the AKID, that passes its own checks, and whose key
-  verifies the signature. Each certificate is used once. There is no backtracking: a chain that only another choice could
-  complete fails. Certificates off the path are not checked. A self-signed leaf goes in as a
-  one-element chain **and** as a trust anchor (pinning): an anchor with the same bytes as the
-  certificate it anchors needs no CA fields.
+  verifies the signature. Each certificate is used once. There is no backtracking: a chain that
+  only another choice could complete fails. The search also ends at the fourth candidate in a
+  chain whose key does not verify the signature, which bounds the time a peer can cost.
+  Certificates off the path are not checked. A self-signed leaf goes in as a one-element chain
+  **and** as a trust anchor (pinning): an anchor with the same bytes as the certificate it
+  anchors needs no CA fields.
 - **Verification order** (stops at the first failure):
   1. The leaf parses, is v3, its signature AlgorithmIdentifiers agree, and it is valid at
      `nowUnixSec`.
@@ -246,6 +249,7 @@ Options are in [`ssfx509_opt.h`](../../_opt/ssfx509_opt.h).
 | <a id="cfg-max-name-constraints"></a>`SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS` | `8` | Permitted, and separately excluded, `dNSName` / `iPAddress` subtrees kept per CA; more fails the parse |
 | <a id="cfg-max-san-entries"></a>`SSF_X509_CONFIG_MAX_SAN_ENTRIES` | `8` | SANs kept per certificate; more fails the parse |
 | <a id="cfg-rsa-min-bits"></a>`SSF_X509_CONFIG_RSA_MIN_BITS` | `2048` | Smallest RSA modulus accepted for verification, `≥ 1024` and `≥ SSF_RSA_CONFIG_VERIFY_MIN_BITS`; lower to `1024` (both) only for trusted legacy certificates |
+| <a id="cfg-rsa-max-exp-bits"></a>`SSF_X509_CONFIG_RSA_MAX_EXP_BITS` | `32` | Widest RSA public exponent accepted for verification, `17`–`256`. Verify time grows with it and the peer chooses it; raise only for a PKI with wider exponents than 65537 |
 
 <a id="resources"></a>
 
@@ -915,7 +919,7 @@ candidate), else `ERR_SIGNATURE`, else `ERR_KEY_ID_MISMATCH`, else `ERR_UNKNOWN_
 | `ERR_LEAF_KEY_USAGE` | `0` | The leaf's Key Usage lacks digitalSignature (server authentication) or has neither digitalSignature nor nonRepudiation (code signing). |
 | `ERR_CRITICAL_EXT` | the certificate | It has a critical extension this verifier does not recognize. |
 | `ERR_HOSTNAME` | `0` | Server authentication: the leaf's SANs do not name `hostnameStr`. |
-| `ERR_LEAF_KEY` | `0` | The leaf's RSA key is below `SSF_X509_CONFIG_RSA_MIN_BITS` or has an even exponent or one below 3. |
+| `ERR_LEAF_KEY` | `0` | The leaf's RSA key is below `SSF_X509_CONFIG_RSA_MIN_BITS` or its exponent is even, below 3 or wider than `SSF_X509_CONFIG_RSA_MAX_EXP_BITS`. |
 
 ```c
 void CheckServer(const uint8_t *leafDer, uint32_t leafDerLen, const uint8_t *intermediateDer,

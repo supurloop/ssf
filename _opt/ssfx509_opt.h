@@ -39,6 +39,13 @@ extern "C" {
 #define SSF_X509_CONFIG_RSA_MIN_BITS         (2048u)
 #endif
 
+/* Widest public exponent in bits of any RSA key used to verify a signature, 17..256. The time   */
+/* to verify grows with it, and a peer chooses the keys in the chain it sends; nearly every key */
+/* has 65537 (17 bits). Raise it only for a PKI that uses wider ones.                           */
+#ifndef SSF_X509_CONFIG_RSA_MAX_EXP_BITS
+#define SSF_X509_CONFIG_RSA_MAX_EXP_BITS     (32u)
+#endif
+
 #ifdef __cplusplus
 }
 #endif

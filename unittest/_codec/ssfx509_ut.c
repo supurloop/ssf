@@ -2529,6 +2529,91 @@ static void _UTSlhdsa(void)
 
 #if (_UT_RSA_PKCS1_VERIFY == 1) || (_UT_RSA_PSS_VERIFY == 1)
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that an RSA key whose exponent is wider than SSF_X509_CONFIG_RSA_MAX_EXP_BITS is   */
+/* refused, as a leaf's own key and as the key that verifies (repo audit X509-1).                */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTExponentPolicy(void)
+{
+    static const uint8_t rsaKeyOid[] = {
+        0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x01u       /* rsaEncryption */
+    };
+#if _UT_RSA_PKCS1_VERIFY == 1
+    static const uint8_t sigOid[] = {
+        0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Bu       /* sha256WithRSA */
+    };
+#endif
+    static const char *sanX[] = { "x", NULL };
+    static const struct
+    {
+        uint16_t bits;
+        bool ok;
+    } cases[] =
+    {
+        { 17u, true },
+        { SSF_X509_CONFIG_RSA_MAX_EXP_BITS, true },
+        { SSF_X509_CONFIG_RSA_MAX_EXP_BITS + 1u, false },
+        { 257u, false },
+    };
+    /* RSAPublicKey: 4 byte header, 261 byte INTEGER n, then e */
+    static uint8_t key[4u + 261u + 2u + 33u];
+    static uint8_t caDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t leafDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static SSFX509GenParams_t p;
+    static SSFX509Cert_t leaf;
+    uint8_t caPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t caPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t serial[] = { 0x32u };
+    const uint8_t *chain[2];
+    uint32_t chainLen[2];
+    size_t caPubLen;
+    uint32_t caLen;
+    uint32_t eLen;
+    size_t i;
+
+    SSF_ASSERT(_utMakeCA("ca", serial, caPriv, caPub, &caPubLen, caDer, sizeof(caDer), &caLen));
+    chain[0] = leafDer;
+    chain[1] = caDer;
+    chainLen[1] = caLen;
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        /* The modulus of a 2048-bit key with e = 2^(bits - 1) + 1, its sign byte included */
+        memset(key, 0, sizeof(key));
+        memcpy(key, _utFloorPub2048E3, 4u + 261u);
+        eLen = (cases[i].bits / 8u) + 1u;
+        key[3] = (uint8_t)(261u + 2u + eLen);
+        key[2] = (uint8_t)((261u + 2u + eLen) >> 8);
+        key[265] = SSF_ASN1_TAG_INTEGER;
+        key[266] = (uint8_t)eLen;
+        key[267u + eLen - 1u] = 1u;
+        key[267u + eLen - 1u - ((cases[i].bits - 1u) / 8u)] |=
+            (uint8_t)(1u << ((cases[i].bits - 1u) & 7u));
+
+        _utGenBaseParams(&p, serial, key, 267u + eLen);
+        p.issuer.cn = "ca";
+        p.subject.cn = "leaf";
+        p.sanDNSNames = sanX;
+        p.ecCurveOidRaw = NULL;
+        p.ecCurveOidRawLen = 0u;
+        p.pubKeyAlgOidRaw = rsaKeyOid;
+        p.pubKeyAlgOidRawLen = sizeof(rsaKeyOid);
+        chainLen[0] = _utSignCert(&p, caPriv, leafDer, sizeof(leafDer));
+        SSF_ASSERT(chainLen[0] != 0u);
+
+        /* As the key that verifies */
+        SSF_ASSERT(SSFX509Parse(leafDer, chainLen[0], &leaf));
+#if _UT_RSA_PKCS1_VERIFY == 1
+        SSF_ASSERT(SSFX509CheckSignature(&leaf, sigOid, sizeof(sigOid), NULL, 0u, NULL, 0u,
+                                         256u) == cases[i].ok);
+#endif
+        /* As the leaf's own key */
+        SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, &chain[1], &chainLen[1], 1u, "x",
+                                      1800000000ull, &_utVErr) == cases[i].ok);
+        if (cases[i].ok) { _UT_VERR(OK, 0u); }
+        else { _UT_VERR(ERR_LEAF_KEY, 0u); }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* X509-08: the RSA key policy (size, odd e >= 3) applies to the leaf's own key too.             */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTLeafKeyPolicy(void)
@@ -10019,7 +10104,8 @@ void SSFX509UnitTest(void)
     {
         enum { R_ROOT, R_OLD, R_OTHER, R_INT1, R_INT2, R_INT2W, R_LEAF, R_CROSS, R_CROSSX, R_JUNK,
                R_LA, R_LB, R_LEAFL, R_INT2S, R_INT2WS, R_LEAFK, R_INT2N, R_INT2KU, R_INT1P0,
-               R_INT1NC, R_INT2J, R_LEAFE, R_LEAFKU, R_BAD, R_INT1NC2, R_INT2SAN, R_N };
+               R_INT1NC, R_INT2J, R_LEAFE, R_LEAFKU, R_BAD, R_INT1NC2, R_INT2SAN,
+               R_SLEAFA, R_SLEAFB, R_SA, R_SB, R_SX, R_N };
         static uint8_t der[R_N][SSF_X509_CONFIG_MAX_CERT_SIZE];
         static uint32_t len[R_N];
         static uint8_t priv[R_N][SSF_ECDSA_MAX_PRIV_KEY_SIZE];
@@ -10109,6 +10195,11 @@ void SSFX509UnitTest(void)
         _UT_PATH_CERT(R_LEAFKU, "leaf", "int2", R_INT2, R_LEAFKU, true); /* KU keyAgreement */
         _UT_PATH_CERT(R_INT1NC2, "int1", "root", R_ROOT, R_INT1, false); /* Excludes bad.test */
         _UT_PATH_CERT(R_INT2SAN, "int2", "int1", R_INT1, R_INT2, false); /* SAN bad.test */
+        _UT_PATH_CERT(R_SLEAFA, "leaf", "s", R_SA, R_SLEAFA, true);      /* CAs all named s */
+        _UT_PATH_CERT(R_SLEAFB, "leaf", "s", R_SB, R_SLEAFB, true);
+        _UT_PATH_CERT(R_SA, "s", "s", R_SB, R_SA, false);
+        _UT_PATH_CERT(R_SB, "s", "root", R_ROOT, R_SB, false);
+        _UT_PATH_CERT(R_SX, "s", "root", R_ROOT, R_SX, false);           /* Issued none of them */
         memcpy(der[R_BAD], der[R_INT2], len[R_INT2]);                    /* Truncated: no parse */
         len[R_BAD] = len[R_INT2] - 1u;
         #undef _UT_PATH_CERT
@@ -10140,6 +10231,15 @@ void SSFX509UnitTest(void)
         _UT_PATH(false, ERR_SIGNATURE, 0u, R_LEAF, R_INT2W, R_INT1);        /* Only the decoy */
         _UT_PATH(false, ERR_KEY_ID_MISMATCH, 0u, R_LEAFK, R_INT2WS, R_INT1); /* Key id rules out */
         _UT_PATH(true, OK, 0u, R_LEAF, R_BAD, R_INT2, R_INT1);              /* Unparsable extra */
+
+        /* The fourth issuer whose key does not fit ends the search (repo audit X509-1) */
+        _UT_PATH(true, OK, 0u, R_SLEAFB, R_SX, R_SX, R_SX, R_SB);
+#if SSF_X509_CONFIG_MAX_CHAIN_DEPTH >= 6
+        _UT_PATH(false, ERR_SIGNATURE, 0u, R_SLEAFB, R_SX, R_SX, R_SX, R_SX, R_SB);
+#endif
+        /* ... counted over the chain, not per certificate */
+        _UT_PATH(true, OK, 0u, R_SLEAFA, R_SX, R_SA, R_SB);
+        _UT_PATH(false, ERR_SIGNATURE, 3u, R_SLEAFA, R_SX, R_SX, R_SA, R_SB);
 
         /* Post-build checks name the chain index, not the path position, of an out-of-order cert */
         _UT_PATH(false, ERR_NOT_CA, 3u, R_LEAF, R_OTHER, R_INT1, R_INT2N);
@@ -12546,6 +12646,7 @@ void SSFX509UnitTest(void)
     /* ---- The leaf's own RSA key meets the key policy ---- */
 #if (_UT_RSA_PKCS1_VERIFY == 1) || (_UT_RSA_PSS_VERIFY == 1)
     _UTLeafKeyPolicy();
+    _UTExponentPolicy();
 #endif
 }
 #endif /* SSF_CONFIG_X509_UNIT_TEST */

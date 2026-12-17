@@ -51,7 +51,7 @@ INI-1   Medium  ssfini       INI over the length limit: GObjCreate returns true,
 CFG-1   Medium  ssfcfg       DONE new data with the old data's CRC-16 is silently not written
 CFG-2   Medium  ssfcfg       DONE block with a damaged stored CRC can never be repaired
 NSK-1   Medium  ssfnetsock   FD_SET on an fd >= FD_SETSIZE writes out of bounds
-X509-1  Medium  ssfx509      unauthenticated chain forces 15 slow RSA verifies in one call
+X509-1  Medium  ssfx509      DONE unauthenticated chain forces 15 slow RSA verifies in one call
 NAND-1  Medium  ssfnand      DONE after a failed compaction, acknowledged writes are lost at remount
 NAND-2  Medium  ssfnand      program into an unreadable image page returns true, data unreadable
 NAND-3  Medium  ssfnand      DONE one flipped bad-mark bit drops a committed block: old data, success
@@ -192,7 +192,7 @@ URI-1  Low  [experiment]  _codec/ssfuri.c:834
     Fix: return false when the result is longer than SSF_URI_MAX_LEN.
 
 --- ssfx509 -----------------------------------------------------------------------------------------
-X509-1  Medium  [experiment on the host; target time is an estimate]
+X509-1  Medium  DONE  [experiment on the host; target time is an estimate]
         _codec/ssfx509.c  SSFX509VerifyChainEx candidate loop (~5240-5310), :3631
     The path builder tries every sent certificate whose name matches, and _SSFX509RSAKeyPolicyOK
     puts no upper limit on the RSA exponent (ssfrsa accepts up to 256 bits).
@@ -206,6 +206,12 @@ X509-1  Medium  [experiment on the host; target time is an estimate]
     run there. The check is one step inside one call, so hsTimeout cannot interrupt it.
     Fix: refuse an exponent wider than 32 (or 64) bits in _SSFX509RSAKeyPolicyOK, which removes
       most of the cost; optionally cap failed candidate verifies per chain.
+    DONE: both. SSF_X509_CONFIG_RSA_MAX_EXP_BITS (17..256, default 32) bounds the exponent, and
+      the search ends at the fourth candidate in a chain whose key does not verify. The chain
+      above, built with RSA-3072 and 256-bit exponents, takes 0.08 ms on the host instead of
+      46 ms (12 ms with the option at 256). Tests _UTExponentPolicy and new path-building cases,
+      red before the fix. Spot check: the ssfx509 unit test under ASan and UBSan with the option
+      at 32 and 256; ssfcms, ssftlsc and ssftlsd unit tests.
     Related: X509-11 noted the candidate search only for a depth of 255.
 Info [experiment]: an excluded DNS name constraint written "evil.com." (trailing dot) matches
     nothing, so the exclusion is ignored; the SAN side does strip the dot. Only a CA mistake

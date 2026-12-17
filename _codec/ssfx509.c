@@ -49,6 +49,9 @@
 #if SSF_X509_CONFIG_RSA_MIN_BITS < SSF_RSA_CONFIG_VERIFY_MIN_BITS
 #error SSF_X509_CONFIG_RSA_MIN_BITS must be >= SSF_RSA_CONFIG_VERIFY_MIN_BITS.
 #endif
+#if (SSF_X509_CONFIG_RSA_MAX_EXP_BITS < 17u) || (SSF_X509_CONFIG_RSA_MAX_EXP_BITS > 256u)
+#error SSF_X509_CONFIG_RSA_MAX_EXP_BITS must be 17..256.
+#endif
 #if (SSF_X509_CONFIG_MAX_CHAIN_DEPTH < 1u) || (SSF_X509_CONFIG_MAX_CHAIN_DEPTH > 255u)
 #error SSF_X509_CONFIG_MAX_CHAIN_DEPTH must be 1 to 255 (chain lengths are uint8_t).
 #endif
@@ -62,6 +65,10 @@
 #if (SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS < 1u) || (SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS > 255u)
 #error SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS must be 1 to 255.
 #endif
+
+/* Issuers sent whose key does not verify, in one chain, after which its search ends: each costs */
+/* a signature check, and a peer needs no trusted key to cause them                              */
+#define _SSF_X509_MAX_WRONG_ISSUERS (4u)
 
 /* RSA signature schemes this build verifies (each also needs an RSA key size enabled) */
 #if (SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1)
@@ -3626,7 +3633,25 @@ static bool _SSFX509DigestAgrees(const uint8_t *digestOidOpt, uint32_t digestOid
 
 #if (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1)
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if RSAPublicKey der has n of at least the minimum size and an odd e >= 3.        */
+/* Returns the bit length of the big-endian magnitude num, whose first byte is not 0.            */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFX509BitLen(const uint8_t *num, uint32_t numLen)
+{
+    uint32_t bits;
+    uint8_t top;
+
+    SSF_REQUIRE(num != NULL);
+    SSF_REQUIRE(numLen > 0u);
+    SSF_REQUIRE(num[0] != 0u);
+
+    bits = (numLen - 1u) * 8u;
+    for (top = num[0]; top != 0u; top >>= 1) bits++;
+    return bits;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if RSAPublicKey der has n of at least the minimum size, and an odd e >= 3 of at  */
+/* most the maximum width.                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509RSAKeyPolicyOK(const uint8_t *der, uint32_t derLen)
 {
@@ -3637,8 +3662,6 @@ static bool _SSFX509RSAKeyPolicyOK(const uint8_t *der, uint32_t derLen)
     uint32_t nLen;
     const uint8_t *e;
     uint32_t eLen;
-    uint32_t nBits;
-    uint8_t top;
 
     SSF_REQUIRE(der != NULL);
     SSF_REQUIRE(derLen > 0u);
@@ -3657,17 +3680,8 @@ static bool _SSFX509RSAKeyPolicyOK(const uint8_t *der, uint32_t derLen)
         /* Yes, not a usable RSA key */
         return false;
     }
-    /* No, measure the modulus */
-    nBits = (nLen - 1u) * 8u;
-    top = n[0];
-    while (top != 0u)
-    {
-        nBits++;
-        top >>= 1;
-    }
-
-    /* Is the modulus smaller than the configured minimum? */
-    if (nBits < SSF_X509_CONFIG_RSA_MIN_BITS)
+    /* No, is the modulus smaller than the configured minimum? */
+    if (_SSFX509BitLen(n, nLen) < SSF_X509_CONFIG_RSA_MIN_BITS)
     {
         /* Yes, a key this short may be factorable */
         return false;
@@ -3676,6 +3690,12 @@ static bool _SSFX509RSAKeyPolicyOK(const uint8_t *der, uint32_t derLen)
     if (((e[eLen - 1u] & 1u) == 0u) || ((eLen == 1u) && (e[0] < 3u)))
     {
         /* Yes, refuse it */
+        return false;
+    }
+    /* No, is the exponent wider than the configured maximum? */
+    if (_SSFX509BitLen(e, eLen) > SSF_X509_CONFIG_RSA_MAX_EXP_BITS)
+    {
+        /* Yes, the time to verify grows with its width, and a peer chooses it */
         return false;
     }
     /* No, the key meets the policy */
@@ -4338,8 +4358,9 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
         {
             /* Yes, refuse it even if the signature would verify */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: RSA key below policy (min %u bits, odd e >= 3)",
-                (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS);
+                "VerifySig: RSA key outside policy (min %u bits, odd e of 3 to %u bits)",
+                (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS,
+                (unsigned int)SSF_X509_CONFIG_RSA_MAX_EXP_BITS);
             return false;
         }
         /* No, is it only checking? */
@@ -4405,8 +4426,9 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
         {
             /* Yes, refuse it even if the signature would verify */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: RSA key below policy (min %u bits, odd e >= 3)",
-                (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS);
+                "VerifySig: RSA key outside policy (min %u bits, odd e of 3 to %u bits)",
+                (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS,
+                (unsigned int)SSF_X509_CONFIG_RSA_MAX_EXP_BITS);
             return false;
         }
         /* No, is it only checking? */
@@ -5184,6 +5206,7 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
     bool onPath[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
     uint8_t path[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
     uint8_t pathLen;
+    uint8_t wrongIssuers = 0u;
     bool matched = false;
     uint8_t numSubCAs;
     uint8_t i;
@@ -5297,6 +5320,16 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
                     rank = 2u;
                     best.code = SSF_X509_VERIFY_ERR_SIGNATURE;
                     best.certIdx = cur;
+                }
+                /* Is this one wrong issuer too many for the chain? */
+                wrongIssuers++;
+                if (wrongIssuers >= _SSF_X509_MAX_WRONG_ISSUERS)
+                {
+                    /* Yes, look no further */
+                    SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                        "Chain: %u certificates sent name an issuer but do not verify, giving up",
+                        (unsigned int)wrongIssuers);
+                    break;
                 }
                 continue;
             }
@@ -5457,8 +5490,9 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
     {
         /* Yes, a peer could not rely on what it signs */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-            "Chain: leaf RSA key below policy (min %u bits, odd e >= 3)",
-            (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS);
+            "Chain: leaf RSA key outside policy (min %u bits, odd e of 3 to %u bits)",
+            (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS,
+            (unsigned int)SSF_X509_CONFIG_RSA_MAX_EXP_BITS);
         _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_LEAF_KEY, 0u);
         return false;
     }

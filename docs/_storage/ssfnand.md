@@ -71,7 +71,8 @@ no heap.
   reads and programs of the whole sector return `false` until it is erased. If nothing was
   logged after that commit, it cannot be told from one a power cut tore, and the sector reads
   as before its last compaction or erase, or as erased if that block is gone. Scrubbing and the
-  patrol are the guard, so pump the task.
+  patrol are the guard, so pump the task. A sector takes 2^32 - 2 compactions and erases; then, or
+  on flash crafted to look so, its writes and erases return `false` until a new Format.
 - **Threads:** with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` each mounted instance has one lock,
   held for each whole call, port calls included. Volumes on different partitions of one
   instance need no other lock. The port must still lock a bus shared with other users.

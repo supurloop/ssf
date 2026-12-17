@@ -76,6 +76,7 @@
 /* Block states */
 #define SSF_NAND_BLOCK_FREE    (0u)        /* Page 0 reads clean erased: erased before use */
 #define SSF_NAND_BLOCK_ACTIVE  (1u)        /* A virtual sector's authoritative block */
+#define SSF_NAND_GEN_MAX       (0xfffffffeul)   /* Last generation, so that the next never wraps */
 #define SSF_NAND_BLOCK_STALE   (2u)        /* Committed, superseded by a higher generation */
 #define SSF_NAND_BLOCK_GARBAGE (3u)        /* Anything else: erased before use */
 #define SSF_NAND_BLOCK_BAD     (4u)        /* Factory bad mark (DR08): never erased */
@@ -281,7 +282,8 @@ static void _SSFNANDEncodeHdr(const SSFNANDHdr_t *hdr, uint8_t *out)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if in holds a header copy whose CRC-16 passes, decoded into *hdrOut.             */
+/* Returns true if in holds a header copy whose CRC-16 passes and whose generation the layer     */
+/* could have written, decoded into *hdrOut.                                                     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDDecodeHdr(const uint8_t *in, SSFNANDHdr_t *hdrOut)
 {
@@ -298,7 +300,7 @@ static bool _SSFNANDDecodeHdr(const uint8_t *in, SSFNANDHdr_t *hdrOut)
     hdrOut->len = (uint16_t)(in[12] | ((uint16_t)in[13] << 8));
     hdrOut->crc = (uint32_t)in[14] | ((uint32_t)in[15] << 8) | ((uint32_t)in[16] << 16) |
                   ((uint32_t)in[17] << 24);
-    return true;
+    return hdrOut->generation <= SSF_NAND_GEN_MAX;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -594,6 +596,7 @@ static bool _SSFNANDAlloc(SSFNAND_t *nand, uint16_t s)
     memset(none, 0, sizeof(none));
     for (;;)
     {
+        if (sec->nextGeneration > SSF_NAND_GEN_MAX) return false;
         b = _SSFNANDTakeBlock(nand);
         if (b == SSF_NAND_NONE) return false;
 
@@ -838,6 +841,7 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
     *isMergedOut = true;
     for (;;)
     {
+        if (sec->nextGeneration > SSF_NAND_GEN_MAX) return false;
         b = _SSFNANDTakeBlock(nand);
         if (b == SSF_NAND_NONE) return false;
         g = sec->nextGeneration;

@@ -80,7 +80,7 @@ VTE-1   Low     ssfvted      DONE Delete and function keys insert characters
 ED-1    Low     ssfed25519   DONE public-key derivation leaves a secret-dependent point on the stack
 TLSC-1  Low     ssftlsc      DONE quadratic duplicate check in CertificateRequest
 NAND-6  Low     ssfnand      marginal commit can lose the whole sector
-NAND-7  Low     ssfnand      generation 0xFFFFFFFF accepted at mount
+NAND-7  Low     ssfnand      DONE generation 0xFFFFFFFF accepted at mount
 FS-2    Low     ssffs        leading 0xFF data after a lost slot can be programmed twice
 FS-3    Low     ssffs        file table over 32768 entries does not work
 HTTPD-3 Low     ssfhttpd     DONE linger limit not enforced while the client keeps sending
@@ -504,9 +504,12 @@ NAND-6  Low  [experiment]  Small block pools
     the interrupted program did not touch. ND18 accepts a late-failing suspect page but does not
     mention this size of loss.
     Fix: erase that older block last while the sector is SUSPECT.
-NAND-7  Low  [reading]  _storage/ssfnand.c:1130
+NAND-7  Low  DONE  [reading]  _storage/ssfnand.c:1130
     A commit with generation 0xFFFFFFFF (crafted flash) wraps the next generation to 0, so every
     later write to the sector is lost at each remount. Fix: reject that generation.
+    DONE: that generation is rejected, and a sector at 0xFFFFFFFE refuses writes and erases instead
+      of wrapping (its data stays readable); documented. Test _SSFNANDUTLastGen, red before the
+      fix. Spot check: the ssfnand unit test under ASan and UBSan, ssfnand-upper-p16 and -p1.
 Info [reading]: Format leaves a block that will not erase with its old commit; the comment at
     :1248 omits that SSFNANDTask also changes the sector.
 

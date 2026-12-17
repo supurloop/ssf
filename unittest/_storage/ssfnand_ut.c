@@ -37,6 +37,7 @@
 #include "ssf.h"
 #include "ssfassert.h"
 #include "ssfnand.h"
+#include "ssfcrc16.h"
 #include "ssfnandsim.h"
 
 #if SSF_CONFIG_NAND_UNIT_TEST == 1
@@ -1790,6 +1791,78 @@ static void _SSFNANDUTRefine(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Crafts flash: rewrites the generation in every header copy of block, with a valid header CRC. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTSetGen(uint16_t block, uint32_t generation)
+{
+    uint8_t *hdr;
+    uint16_t crc;
+    uint16_t i;
+
+    for (i = 0; i < (SSF_NAND_UT_PPB * 2u); i++)
+    {
+        hdr = &_ssfNANDUTSimMem[((((size_t)block * SSF_NAND_UT_PPB) + (i >> 1)) *
+                                 (SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE)) + ((i & 1u) * 256u)];
+        crc = SSFCRC16(hdr, 18u, SSF_CRC16_INITIAL);
+        /* Is it a header copy? */
+        if ((hdr[18] != (uint8_t)crc) || (hdr[19] != (uint8_t)(crc >> 8))) continue;
+        /* Yes, change it */
+        hdr[4] = (uint8_t)generation;
+        hdr[5] = (uint8_t)(generation >> 8);
+        hdr[6] = (uint8_t)(generation >> 16);
+        hdr[7] = (uint8_t)(generation >> 24);
+        crc = SSFCRC16(hdr, 18u, SSF_CRC16_INITIAL);
+        hdr[18] = (uint8_t)crc;
+        hdr[19] = (uint8_t)(crc >> 8);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that the generation never wraps, which would lose every later write at the next    */
+/* mount (repo audit NAND-7): the last one refuses writes and keeps the data, and a block with   */
+/* one past it is garbage.                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTLastGen(void)
+{
+    uint8_t i;
+
+    /* 0xFFFFFFFF is never written: the block is garbage, and the sector works on without it */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 2));
+    _SSFNANDUTSetGen(_ssfNANDUTNand.sector[0].block, 0xffffffffu);
+    SSF_ASSERT(_SSFNANDUTMount());
+    memset(_ssfNANDUTModel, 0xff, SSF_NAND_UT_P0_SIZE);
+    _SSFNANDUTCheck();
+    for (i = 0; i < 3u; i++)
+    {
+        SSF_ASSERT(_SSFNANDUTProgram(0, (uint32_t)i * 100u, 100, (uint8_t)(3u + i)));
+        _SSFNANDUTCheck();
+        while (SSFNANDTask(&_ssfNANDUTNand)) { }
+    }
+
+    /* From 0xFFFFFFFD one more compaction fits, then writes fail and the data stays */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 2));
+    _SSFNANDUTSetGen(_ssfNANDUTNand.sector[0].block, 0xfffffffdu);
+    SSF_ASSERT(_SSFNANDUTMount());
+    _SSFNANDUTCheck();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 100, 100, 3));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].generation == 0xfffffffeu);
+    _SSFNANDUTCheck();
+    for (i = 0; i < 2u; i++)
+    {
+        SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 4) == false);
+        SSF_ASSERT(_SSFNANDUTErase(0) == false);
+        while (SSFNANDTask(&_ssfNANDUTNand)) { }
+        SSF_ASSERT(_SSFNANDUTProgram(1, 100u + ((uint32_t)i * 100u), 100, (uint8_t)(5u + i)));
+        SSF_ASSERT(_SSFNANDUTFailedBlocks() == 0);
+        _SSFNANDUTCheck();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit tests for ssfnand's external interface.                                         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDUnitTest(void)
@@ -1816,6 +1889,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTProgramBad();
     _SSFNANDUTCommitDecay();
     _SSFNANDUTMarkFlip();
+    _SSFNANDUTLastGen();
     _SSFNANDUTRefine();
     if (_ssfNANDUTNand.magic != 0) SSFNANDUnmount(&_ssfNANDUTNand);
     SSFNANDSimDeInit(&_ssfNANDUTSim);

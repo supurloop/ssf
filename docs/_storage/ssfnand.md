@@ -43,7 +43,9 @@ no heap.
   compaction that holds it lands; until then the old data stands. Mount marks each sector's
   last used page suspect (a cut may have left it marginal), so the first program to each
   sector after a mount compacts it. Mount only reads, so a reboot loop wears nothing.
-- **Bad blocks:** factory-marked blocks are never erased or programmed. A block whose erase,
+- **Bad blocks:** factory-marked blocks are never erased or programmed. A mark with at most 3
+  bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
+  on any other block it costs the block until the bits read set again. A block whose erase,
   program or read-back fails is retired. Every commit page carries the retired-block map, so
   it persists across reboots with no extra writes.
 - **ECC and scrubbing:** a page read that corrects `scrubBits` or more bits (any count if the

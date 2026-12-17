@@ -1003,55 +1003,6 @@ static void _SSFNANDSetup(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Erases every block of the device except factory bad ones (ND14); nand must not be mounted     */
-/* and is left unmounted. A block that does not erase is left out. Returns false if the blocks   */
-/* erased do not hold every virtual sector plus SSF_NAND_SPARE_BLOCKS (ND10; checked against the */
-/* good blocks before any erase too), or a port read failed.                                     */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFNANDFormat(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
-                   const SSFNANDPartConfig_t *parts, uint8_t partCount)
-{
-    SSFNANDEcc_t ecc;
-    uint32_t need;
-    uint16_t total;
-    uint16_t good = 0;
-    uint16_t b;
-    bool isOK = true;
-
-    SSF_REQUIRE(nand != NULL);
-    SSF_REQUIRE(nand->magic != SSF_NAND_MAGIC);
-    total = _SSFNANDCheckConfig(geo, parts, partCount);
-    need = (uint32_t)total + SSF_NAND_SPARE_BLOCKS;
-
-    memset(nand, 0, sizeof(SSFNAND_t));
-    _SSFNANDSetup(nand, portCtx, geo, parts, partCount, total);
-
-    /* Find the factory bad blocks (DR08) and check the reserve before erasing anything */
-    for (b = 0; isOK && (b < geo->blockCount); b++)
-    {
-        isOK = SSF_NAND_PORT_READ(portCtx, b, 0, nand->readBuf, &nand->readBuf[geo->pageSize],
-                                  &ecc, NULL);
-        if (isOK && (nand->readBuf[geo->pageSize + geo->bbmOffset] == 0xffu))
-        {
-            nand->blockState[b] = SSF_NAND_BLOCK_FREE;
-            good++;
-        }
-        else nand->blockState[b] = SSF_NAND_BLOCK_BAD;
-    }
-    if (isOK && (good >= need))
-    {
-        good = 0;
-        for (b = 0; b < geo->blockCount; b++)
-        {
-            if (nand->blockState[b] == SSF_NAND_BLOCK_BAD) continue;
-            if (SSF_NAND_PORT_ERASE(portCtx, b)) good++;
-        }
-    }
-    memset(nand, 0, sizeof(SSFNAND_t));
-    return isOK && (good >= need);
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Reads the commit of block b, at page 0 (empty) or page I (after an image of I pages, for each */
 /* partition's I). Returns false if a port read failed, else true with *pageOut the commit page  */
 /* (SSF_NAND_NONE if none), *hdrOut its header and the page left in readBuf.                     */
@@ -1114,6 +1065,96 @@ static bool _SSFNANDFindLog(SSFNAND_t *nand, uint16_t b, bool *isFoundOut, SSFNA
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Looks in block b, whose page 0 holds kind0 and hdr0, for the layer's data: a commit, left in  */
+/* readBuf with *pageOut its page, or the log of one that decayed, with *isDecayedOut true and   */
+/* *pageOut SSF_NAND_NONE. *hdrOut is the header found. Returns false if a port read failed.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDFindData(SSFNAND_t *nand, uint16_t b, uint8_t kind0,
+                             const SSFNANDHdr_t *hdr0, uint16_t *pageOut, bool *isDecayedOut,
+                             SSFNANDHdr_t *hdrOut)
+{
+    *isDecayedOut = false;
+    if (_SSFNANDFindCommit(nand, b, kind0, hdr0, pageOut, hdrOut) == false) return false;
+    if (*pageOut != SSF_NAND_NONE) return true;
+    return _SSFNANDFindLog(nand, b, isDecayedOut, hdrOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if bad mark byte mark may be a good block's 0xFF with a few bits flipped (its    */
+/* spare byte may lack ECC): a mark made on purpose clears all or most bits.                     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDIsMarkFlipped(uint8_t mark)
+{
+    uint8_t ones = 0;
+
+    for (; mark != 0; mark = (uint8_t)(mark >> 1)) ones = (uint8_t)(ones + (mark & 1u));
+    return ones >= 5u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Erases every block of the device except factory bad ones (ND14); nand must not be mounted     */
+/* and is left unmounted. A block that does not erase is left out. Returns false if the blocks   */
+/* erased do not hold every virtual sector plus SSF_NAND_SPARE_BLOCKS (ND10; checked against the */
+/* good blocks before any erase too), or a port read failed.                                     */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFNANDFormat(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
+                   const SSFNANDPartConfig_t *parts, uint8_t partCount)
+{
+    SSFNANDHdr_t hdr0;
+    SSFNANDHdr_t hdr;
+    uint32_t need;
+    uint16_t total;
+    uint16_t good = 0;
+    uint16_t b;
+    uint16_t cp;
+    uint8_t kind;
+    uint8_t mark;
+    bool isDecayed;
+    bool isOurs;
+    bool isOK = true;
+
+    SSF_REQUIRE(nand != NULL);
+    SSF_REQUIRE(nand->magic != SSF_NAND_MAGIC);
+    total = _SSFNANDCheckConfig(geo, parts, partCount);
+    need = (uint32_t)total + SSF_NAND_SPARE_BLOCKS;
+
+    memset(nand, 0, sizeof(SSFNAND_t));
+    _SSFNANDSetup(nand, portCtx, geo, parts, partCount, total);
+
+    /* Find the factory bad blocks (DR08) and check the reserve before erasing anything */
+    for (b = 0; isOK && (b < geo->blockCount); b++)
+    {
+        isOK = _SSFNANDReadPage(nand, b, 0, &kind, &hdr0);
+        mark = nand->readBuf[geo->pageSize + geo->bbmOffset];
+        isOurs = isOK && (mark == 0xffu);
+        if (isOK && (isOurs == false) && _SSFNANDIsMarkFlipped(mark) &&
+            (kind >= SSF_NAND_PAGE_HDR))
+        {
+            /* Marked only by flipped bits if it holds the layer's data, as Mount sees it */
+            isOK = _SSFNANDFindData(nand, b, kind, &hdr0, &cp, &isDecayed, &hdr);
+            isOurs = isOK && ((cp != SSF_NAND_NONE) || isDecayed);
+        }
+        if (isOurs)
+        {
+            nand->blockState[b] = SSF_NAND_BLOCK_FREE;
+            good++;
+        }
+        else nand->blockState[b] = SSF_NAND_BLOCK_BAD;
+    }
+    if (isOK && (good >= need))
+    {
+        good = 0;
+        for (b = 0; b < geo->blockCount; b++)
+        {
+            if (nand->blockState[b] == SSF_NAND_BLOCK_BAD) continue;
+            if (SSF_NAND_PORT_ERASE(portCtx, b)) good++;
+        }
+    }
+    memset(nand, 0, sizeof(SSFNAND_t));
+    return isOK && (good >= need);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Mounts the layer on the device behind portCtx: reads page 0 of every block (and the commit    */
 /* page of image blocks) and the log of each active block, writes nothing (DR03, plan 8.3, 9.1). */
 /* Returns false if a port read failed, leaving nand unmounted.                                  */
@@ -1132,6 +1173,7 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
     uint16_t s;
     uint16_t cp;
     uint8_t kind;
+    uint8_t mark;
     uint8_t i;
     bool isDecayed;
     bool isOK = true;
@@ -1156,14 +1198,20 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
         nand->blockSector[b] = SSF_NAND_NONE;
         isOK = _SSFNANDReadPage(nand, b, 0, &kind, &hdr0);
         if (isOK == false) break;
-        if (nand->readBuf[geo->pageSize + geo->bbmOffset] != 0xffu)
+
+        /* A marked block is bad (DR08), unless the mark looks like flipped bits and the block */
+        /* holds the layer's data: the layer writes to no bad block                              */
+        mark = nand->readBuf[geo->pageSize + geo->bbmOffset];
+        if ((mark != 0xffu) &&
+            ((kind < SSF_NAND_PAGE_HDR) || (_SSFNANDIsMarkFlipped(mark) == false)))
         { nand->blockState[b] = SSF_NAND_BLOCK_BAD; continue; }
         if (kind == SSF_NAND_PAGE_CLEAN) { nand->blockState[b] = SSF_NAND_BLOCK_FREE; continue; }
-        isOK = _SSFNANDFindCommit(nand, b, kind, &hdr0, &cp, &hdr);
-        isDecayed = false;
-        if (isOK && (cp == SSF_NAND_NONE)) isOK = _SSFNANDFindLog(nand, b, &isDecayed, &hdr);
+        isOK = _SSFNANDFindData(nand, b, kind, &hdr0, &cp, &isDecayed, &hdr);
         if ((isOK == false) || ((cp == SSF_NAND_NONE) && (isDecayed == false)))
-        { nand->blockState[b] = SSF_NAND_BLOCK_GARBAGE; continue; }
+        {
+            nand->blockState[b] = (mark != 0xffu) ? SSF_NAND_BLOCK_BAD : SSF_NAND_BLOCK_GARBAGE;
+            continue;
+        }
 
         /* A commit: its grown-bad map counts (ND16); the highest generation per sector is   */
         /* active, the rest stale (DR05), also if its commit decayed: never an older one      */

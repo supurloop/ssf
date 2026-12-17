@@ -69,7 +69,8 @@
 #define SSF_NAND_UT_P0_IMAGE   (3u)
 #define SSF_NAND_UT_P1_IMAGE   (2u)
 
-/* ssfnand.c's SSF_NAND_BLOCK_FAILED */
+/* ssfnand.c's SSF_NAND_BLOCK_BAD and SSF_NAND_BLOCK_FAILED */
+#define SSF_NAND_UT_STATE_BAD    (4u)
 #define SSF_NAND_UT_STATE_FAILED (5u)
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1347,6 +1348,113 @@ static void _SSFNANDUTCommitDecay(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Flips bit bit of block's bad mark, as if the ECC did not cover that spare byte.               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTFlipMark(uint16_t block, uint8_t bit)
+{
+    SSFNANDGeometry_t geo;
+
+    _SSFNANDUTGeo(&geo, NULL);
+    _ssfNANDUTSimMem[((size_t)block * SSF_NAND_UT_PPB *
+                      (SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE)) +
+                     SSF_NAND_UT_PAGE + geo.bbmOffset] ^= (uint8_t)(1u << bit);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a flipped bit in a bad mark (NAND-3): a block holding a commit, or a log page of a */
+/* decayed one, is the layer's whatever its mark says, for Mount and Format; another is bad.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTMarkFlip(void)
+{
+    SSFNANDGeometry_t geo;
+    uint32_t count;
+    uint16_t block;
+    uint16_t old;
+    uint16_t b;
+    uint8_t k;
+
+    _SSFNANDUTGeo(&geo, NULL);
+    for (k = 0; k < 16u; k++)
+    {
+        /* k bit 0: an image block, else an empty commit; the rest: the bit that flips */
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(1, 0, 100, 20));
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+        old = _ssfNANDUTNand.sector[0].block;
+        if ((k & 1u) != 0) SSF_ASSERT(_SSFNANDUTMount());
+        else SSF_ASSERT(_SSFNANDUTErase(0));
+        SSF_ASSERT(_SSFNANDUTProgram(0, 100, 100, 2));
+        SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3));
+        block = _ssfNANDUTNand.sector[0].block;
+        SSF_ASSERT(block != old);
+        _SSFNANDUTFlipMark(block, (uint8_t)(k >> 1));
+        SSF_ASSERT(_SSFNANDUTMount());
+        _SSFNANDUTCheck();
+        SSF_ASSERT(_ssfNANDUTNand.sector[0].block == block);
+
+        /* Its commit decays too: the sector fails, it does not roll back (NAND-4) */
+        if (k < 2u)
+        {
+            _SSFNANDUTDecay(block, _ssfNANDUTNand.sector[0].commitPage, false);
+            SSF_ASSERT(_SSFNANDUTMount());
+            _SSFNANDUTIsUnreadable(0);
+            SSF_ASSERT(_SSFNANDUTErase(0));
+        }
+
+        /* Superseded, the block is used again: its erase restores the mark */
+        else SSF_ASSERT(_SSFNANDUTProgram(0, 400, 100, 4));
+        SSF_ASSERT(_ssfNANDUTNand.sector[0].block != block);
+        count = _ssfNANDUTEraseCounts[block];
+        for (b = 0; (b < 100u) && (_ssfNANDUTEraseCounts[block] == count); b++)
+        {
+            SSF_ASSERT(_SSFNANDUTProgram(3, 0, 10, (uint8_t)b));
+            SSF_ASSERT(_SSFNANDUTErase(3));
+        }
+        SSF_ASSERT(_ssfNANDUTEraseCounts[block] > count);
+        _SSFNANDUTCheck();
+    }
+
+    /* Format erases such a block: its data does not come back */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    block = _ssfNANDUTNand.sector[0].block;
+    _SSFNANDUTFlipMark(block, 3);
+    SSFNANDUnmount(&_ssfNANDUTNand);
+    SSF_ASSERT(SSFNANDFormat(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 2));
+    memset(_ssfNANDUTModel, 0xff, sizeof(_ssfNANDUTModel));
+    memset(_ssfNANDUTCursor, 0, sizeof(_ssfNANDUTCursor));
+    SSF_ASSERT(_SSFNANDUTMount());
+    _SSFNANDUTCheck();
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] != SSF_NAND_UT_STATE_BAD);
+
+    /* A mark made on purpose stands, whatever the block holds */
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 100, 1));
+    old = _ssfNANDUTNand.sector[1].block;
+    for (k = 0; k < 8u; k++) _SSFNANDUTFlipMark(old, k);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.blockState[old] == SSF_NAND_UT_STATE_BAD);
+    for (k = 0; k < 8u; k++) _SSFNANDUTFlipMark(old, k);
+    SSF_ASSERT(_SSFNANDUTMount());
+    _SSFNANDUTCheck();
+
+    /* A marked block without the layer's pages may be factory bad, even with one bit clear: */
+    /* it is never erased (DR08)                                                               */
+    _SSFNANDUTFresh();
+    _SSFNANDUTFlipMark(block, 3);
+    count = _ssfNANDUTEraseCounts[block];
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_BAD);
+    _SSFNANDUTWorkload(12);
+    SSFNANDUnmount(&_ssfNANDUTNand);
+    SSF_ASSERT(SSFNANDFormat(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 2));
+    SSF_ASSERT(_ssfNANDUTEraseCounts[block] == count);
+    memset(_ssfNANDUTModel, 0xff, sizeof(_ssfNANDUTModel));
+    memset(_ssfNANDUTCursor, 0, sizeof(_ssfNANDUTCursor));
+    SSF_ASSERT(_SSFNANDUTMount());
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Refinement suite (plan N05): a seeded stream of virtual programs, erases, task steps and      */
 /* remounts, replayed with one fault at NAND op at; the RAM model is the NOR reference.          */
 /* --------------------------------------------------------------------------------------------- */
@@ -1544,6 +1652,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTScrub();
     _SSFNANDUTAfterFailure();
     _SSFNANDUTCommitDecay();
+    _SSFNANDUTMarkFlip();
     _SSFNANDUTRefine();
     if (_ssfNANDUTNand.magic != 0) SSFNANDUnmount(&_ssfNANDUTNand);
     SSFNANDSimDeInit(&_ssfNANDUTSim);

@@ -54,7 +54,7 @@ NSK-1   Medium  ssfnetsock   FD_SET on an fd >= FD_SETSIZE writes out of bounds
 X509-1  Medium  ssfx509      unauthenticated chain forces 15 slow RSA verifies in one call
 NAND-1  Medium  ssfnand      DONE after a failed compaction, acknowledged writes are lost at remount
 NAND-2  Medium  ssfnand      program into an unreadable image page returns true, data unreadable
-NAND-3  Medium  ssfnand      one flipped bad-mark bit drops a committed block: old data, success
+NAND-3  Medium  ssfnand      DONE one flipped bad-mark bit drops a committed block: old data, success
 NAND-4  Medium  ssfnand      DONE decayed commit page rolls the sector back to old data, success
 NAND-5  Medium  ssfnand      a short read outage retires nearly every block
 FS-1    Medium  ssffs        one decayed slot leads to an assert at a later reclaim
@@ -380,12 +380,18 @@ NAND-2  Medium  [experiment]  _storage/ssfnand.c:832-841
     not this. Through ssffs it appears as spurious DEVICE errors.
     Fix: when the program overlaps such a page, commit the image without it and append it as a log
       record; return false if there is no room.
-NAND-3  Medium  [experiment]  _storage/ssfnand.c:1116
+NAND-3  Medium  DONE  [experiment]  _storage/ssfnand.c:1116
     At mount any bad-mark byte other than 0xFF makes the block BAD, even when it holds a valid
     commit. One flipped bit in that byte removed an active block; newer data read as erased, with
     success. Needs a part whose ECC does not cover that spare byte, which ND07 notes is possible.
     Fix: if the block holds a valid commit, believe the commit, as the layer never writes
       factory-bad blocks; otherwise count set bits.
+    DONE: the block is used if it holds a commit (or the log of a decayed one, NAND-4) and at most
+      3 bits of its mark are clear; a mark of 0x00 always stands. Not by the bits alone: erasing
+      a factory-bad block would lose its mark, while one good block taken as bad costs only
+      space. Format follows the same rule, or the block's old data could come back. Test
+      _SSFNANDUTMarkFlip, red before the fix. Spot check: the ssfnand unit test under ASan and
+      UBSan; ssfnand-upper-p16 and -p1.
 NAND-4  Medium  DONE  [experiment]  _storage/ssfnand.c:1051, :1062, :1131
     When the active commit page decays past ECC, mount uses the older block of that sector if it is
     still there: the read returned 0x11, with success, where 0x22 was current. Docs say such a

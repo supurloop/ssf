@@ -60,7 +60,7 @@ NAND-5  Medium  ssfnand      a short read outage retires nearly every block
 FS-1    Medium  ssffs        one decayed slot leads to an assert at a later reclaim
 HTTPD-2 Medium  ssfhttpd     HEAD with an unmet Expect gets a body on a kept connection
 HTTPC-1 Medium  ssfhttpc     DONE Close() from the doneFn that Cancel() runs asserts
-HTTPC-2 Medium  ssfhttpc     Close() while an idle close is finishing asserts
+HTTPC-2 Medium  ssfhttpc     DONE Close() while an idle close is finishing asserts
 UBJ-2   Low     ssfubjson    malformed documents accepted as valid
 UBJ-3   Low     ssfubjson    unsigned getter returns 255 for -1
 DEC-3   Low     ssfdec       whitespace accepted inside a number
@@ -487,12 +487,14 @@ HTTPC-1  Medium  DONE  [experiment]  _net/ssfhttpc.c:1991-1992, assert at :211
       open a new connection in it, which the CANCEL then dropped (seen in the new test). Tests in
       _SSFHTTPCUTCancel, red before the fix with and without thread support. Spot check: the
       ssfhttpc unit test in both builds under ASan and UBSan.
-HTTPC-2  Medium  [experiment]  _net/ssfhttpc.c:1515-1526, assert at :211
+HTTPC-2  Medium  DONE  [experiment]  _net/ssfhttpc.c:1515-1526, assert at :211
     keepAliveIdle expires, SSFHTTPCTask() queues SHUT_DONE, and the application calls
     SSFHTTPCClose() before the next SSFSMTask(). The SHUT_DONE handler frees the slot while CLOSE
     is still queued, and CLOSE asserts. The window is one loop pass per idle close: a rare field
     reset. The earlier fix (A01, wip/httpc_audit.txt) does not cover this order.
     Fix: free the slot there only when no event is pending; otherwise let the queued CLOSE do it.
+    DONE: as above. Test in _SSFHTTPCUTCancel, red before the fix with thread support; without it
+      the window does not exist, as SHUT_DONE is handled when posted. Spot check as HTTPC-1.
 No finding: ssfhttphdr, ssfmqttc, ssfawsprov, ssfsntpc. The last three were read, not run.
 
 --- BLD-1  Info  [experiment]  compiler warnings ----------------------------------------------------

@@ -1522,7 +1522,8 @@ static void _SSFHTTPCStateClosing(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCCloseTransport(conn);
         _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED,
                        isClosing ? SSF_HTTPC_REASON_APP_CLOSE : conn->closeReason);
-        if (isClosing) _SSFHTTPCRelease(conn);
+        /* Is that Close()'s CLOSE handled too? A CLOSE still queued frees the slot in IDLE */
+        if (isClosing && (conn->pending == 0u)) _SSFHTTPCRelease(conn);
         break;
     case SSF_SM_EVENT_HTTPC_REQUEST:
         /* A request while keepAliveIdle closes the connection, not cancelled meanwhile? */

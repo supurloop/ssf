@@ -5285,6 +5285,27 @@ static void _SSFHTTPCUTCancel(void)
     _SSFHTTPCUTEnd(conn);
     _SSFHTTPCUTUntilFree(conn);
 
+    /* T4 Close() once keepAliveIdle's shutdown is done but not yet handled: freed once (HTTPC-2) */
+    conn = _SSFHTTPCUTKept(0, &rec, 20u);
+    _SSFHTTPCUTFeed(kept, 2u);
+    for (start = _SSFHTTPCUTNow(); conn->state != SSF_HTTPC_STATE_CLOSING; )
+    {
+        _SSFHTTPCUTPump();
+        SSF_ASSERT((_SSFHTTPCUTNow() - start) < 1000u);
+    }
+    SSF_ASSERT(_utMock[0].shutCount == 0u);
+    (void)SSFHTTPCTask(NULL);
+    SSF_ASSERT((_utMock[0].shutCount == 1u) && (conn->magic != 0u));
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    /* SHUT_DONE waits for ssfsm; without thread support it was handled when posted */
+    SSF_ASSERT((conn->state == SSF_HTTPC_STATE_CLOSING) && (conn->pending == 1u));
+#endif
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTUntilFree(conn);
+    for (k = 0; k < 3u; k++) _SSFHTTPCUTPump();
+    SSF_ASSERT((strcmp(rec.log, "CHDX") == 0) && (_utMock[0].closeCount == 1u));
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
+
     /* T4 A Request while keepAliveIdle shuts down: closed at once, connecting again */
     conn = _SSFHTTPCUTKept(0, &rec, 20u);
     _SSFHTTPCUTFeed(kept, 2u);

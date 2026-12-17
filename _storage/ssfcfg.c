@@ -100,8 +100,6 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
     uint16_t remainingLen;
     uint16_t chunkLen;
     size_t offset = 0;
-    uint16_t crcStorage = SSF_CRC16_INITIAL;
-    uint16_t crcData;
     bool retVal = true;
 
     SSF_REQUIRE(data != NULL);
@@ -123,7 +121,7 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
         (header.dataVersion == dataVersion) &&
         (header.magic == SSF_CFG_MAGIC))
     {
-        /* Yes, read data in chunks from storage to compute CRC */
+        /* Yes, compare the data in chunks; equal CRCs would not prove equal data */
         remainingLen = header.dataLen;
         offset += sizeof(header);
         while (remainingLen)
@@ -131,16 +129,13 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
             chunkLen = (uint16_t) sizeof(tmp);
             if (chunkLen > remainingLen) chunkLen = remainingLen;
             SSF_CFG_READ_STORAGE(tmp, chunkLen, dataId, offset);
-            crcStorage = SSFCRC16(tmp, chunkLen, crcStorage);
+            if (memcmp(tmp, &data[offset - sizeof(header)], chunkLen) != 0) break;
             offset += chunkLen;
             remainingLen -= chunkLen;
         }
 
-        /* Compute data CRC*/
-        crcData = SSFCRC16(data, dataLen, SSF_CRC16_INITIAL);
-
-        /* If computed CRC matches data then nothing to do */
-        if (crcData == crcStorage)
+        /* If all of it matches then nothing to do */
+        if (remainingLen == 0)
         {
             retVal = false;
             goto _ssfcfgReadExit;

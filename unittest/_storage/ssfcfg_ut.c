@@ -44,6 +44,56 @@ extern uint8_t _ssfCfgStorageRAM[SSF_CFG_MAX_SECTORS][SSF_CFG_MAX_STORAGE_SIZE];
 #error ssfcfg_ut.c requires at least 2 sectors.
 #endif
 
+#if SSF_CFG_ENABLE_STORAGE_RAM == 1
+/* Data longer than one chunk of Write's check, which differs in the second chunk only */
+#define SSF_CFG_UT_LONG (SSF_CFG_WRITE_CHECK_CHUNK_SIZE + 8u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that new data is stored when its CRC-16 is that of the stored data (CFG-1).        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTSameCRC(void)
+{
+    uint8_t old[SSF_CFG_UT_LONG];
+    uint8_t data[SSF_CFG_UT_LONG];
+    uint8_t in[SSF_CFG_UT_LONG];
+    uint16_t lens[2];
+    uint16_t len;
+    uint16_t inLen;
+    uint16_t crc;
+    uint32_t j;
+    uint8_t i;
+
+    lens[0] = 4u;
+    lens[1] = SSF_CFG_UT_LONG;
+    for (i = 0; i < 2u; i++)
+    {
+        len = lens[i];
+        memset(old, 0x31, sizeof(old));
+        SSF_ASSERT(SSFCfgWrite(old, len, 0, 7));
+        SSF_ASSERT(SSFCfgWrite(old, len, 0, 7) == false);
+
+        /* Change one byte, then find the two bytes after it that give the old CRC */
+        memcpy(data, old, sizeof(data));
+        data[len - 4u] ^= 0x01u;
+        crc = SSFCRC16(old, len, SSF_CRC16_INITIAL);
+        for (j = 0; j < 65536ul; j++)
+        {
+            data[len - 2u] = (uint8_t)j;
+            data[len - 1u] = (uint8_t)(j >> 8);
+            if (SSFCRC16(data, len, SSF_CRC16_INITIAL) == crc) break;
+        }
+        SSF_ASSERT(j < 65536ul);
+        SSF_ASSERT(memcmp(data, old, len) != 0);
+
+        SSF_ASSERT(SSFCfgWrite(data, len, 0, 7));
+        memset(in, 0, sizeof(in));
+        SSF_ASSERT(SSFCfgRead(in, &inLen, sizeof(in), 0) == 7);
+        SSF_ASSERT((inLen == len) && (memcmp(in, data, len) == 0));
+        SSF_ASSERT(SSFCfgWrite(data, len, 0, 7) == false);
+    }
+}
+#endif /* SSF_CFG_ENABLE_STORAGE_RAM */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Units tests the for configuration data storage interface.                                     */
 /* --------------------------------------------------------------------------------------------- */
@@ -206,6 +256,8 @@ void SSFCfgUnitTest(void)
     SSF_ASSERT(data2Len == sizeof(data1));
     SSF_ASSERT(memcmp(data1, data2, data2Len) == 0);
     SSF_ASSERT(data2[0] == 0xEE);
+
+    _SSFCfgUTSameCRC();
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_ASSERT_TEST(SSFCfgInit());

@@ -48,7 +48,7 @@ SM-3    Medium  ssfsm        DONE InitHandler takes no lock: event pool corrupte
 JSN-1   Medium  ssfjson,     PrintHex / PrintBase64 assert, not false, when the buffer is just full
                 ssfubjson
 INI-1   Medium  ssfini       INI over the length limit: GObjCreate returns true, empty object
-CFG-1   Medium  ssfcfg       new data with the old data's CRC-16 is silently not written
+CFG-1   Medium  ssfcfg       DONE new data with the old data's CRC-16 is silently not written
 CFG-2   Medium  ssfcfg       block with a damaged stored CRC can never be repaired by rewriting it
 NSK-1   Medium  ssfnetsock   FD_SET on an fd >= FD_SETSIZE writes out of bounds
 X509-1  Medium  ssfx509      unauthenticated chain forces 15 slow RSA verifies in one call
@@ -329,13 +329,15 @@ BN, RSA, X25519 and Ed25519 arithmetic were judged by reading; they had no separ
 PART 5  _storage
 =====================================================================================================
 --- ssfcfg ------------------------------------------------------------------------------------------
-CFG-1  Medium  [experiment]  _storage/ssfcfg.c:143
+CFG-1  Medium  DONE  [experiment]  _storage/ssfcfg.c:143
     SSFCfgWrite() skips the write when the length, version and CRC-16 match what is stored; it
     does not compare the data. Different data with the same CRC is not written, and the return
     value says "already stored". Docs mention "(CRC compared)" but not this consequence.
     Scenario: about 1 change in 65536 is silently dropped; data chosen by an attacker can be made
       to match. Reproduced with two 4-byte values.
     Fix: compare the bytes while reading them back; they are read already.
+    DONE: as proposed. Test _SSFCfgUTSameCRC, red before the fix. Spot check: the ssfcfg unit test
+      under ASan and UBSan, with and without threads.
 CFG-2  Medium  [experiment]  _storage/ssfcfg.c:143
     The check computes a CRC over the stored data but never looks at the stored CRC field. With a
     damaged CRC field and good data, Read reports the block as invalid, while Write of the same

@@ -205,7 +205,13 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
             found = _SSFUBJsonValue(js, jsLen, indexInOut, &valStart, &valEnd, NULL, depth, &djt,
                                     t);
         }
-        if (!found) break;
+        if (!found)
+        {
+            /* Is the array counted, so elements are missing? */
+            if (len != (size_t)-1) return false;
+            /* No, only its close may follow, checked below */
+            break;
+        }
         if (len != (size_t)-1) len--;
         /* Is the array counted and is this its last element? */
         if ((len != (size_t)-1) && (len == 0))

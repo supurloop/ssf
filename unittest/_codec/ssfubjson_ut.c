@@ -2003,6 +2003,85 @@ void SSFUBJsonUnitTest(void)
     }
 
     /* ---- SSFUBJsonGetByteArrayPtr: reject every malformed strongly-typed-array header --- */
+    /* A counted array with fewer elements than its count is invalid, and no getter finds it */
+    {
+        static const struct { uint8_t marker; uint8_t size; } types[] =
+        {
+            { 'i', 1u }, { 'U', 1u }, { 'C', 1u }, { 'I', 2u }, { 'l', 4u }, { 'L', 8u },
+            { 'd', 4u }, { 'D', 8u }
+        };
+        static const uint8_t counts[] = { 0, 1u, 2u, 127u, 128u, 255u };
+        static uint8_t msg[8u + (255u * 8u)];
+        SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
+        uint8_t *binPtr;
+        size_t binLen;
+        size_t headLen;
+        size_t fullLen;
+        size_t msgLen;
+        size_t i;
+        size_t j;
+
+        memset(path, 0, sizeof(path));
+        for (i = 0; i < (sizeof(types) / sizeof(types[0])); i++)
+        {
+            bool isByte = (types[i].marker == 'i') || (types[i].marker == 'U');
+
+            for (j = 0; j < (sizeof(counts) / sizeof(counts[0])); j++)
+            {
+                /* [$T#UL then the elements: valid only once the last one is complete */
+                memset(msg, 1, sizeof(msg));
+                memcpy(msg, "[$T#U", 5u);
+                msg[2] = types[i].marker;
+                msg[5] = counts[j];
+                headLen = 6u;
+                fullLen = headLen + ((size_t)counts[j] * types[i].size);
+                if (fullLen > SSF_UBJSON_CONFIG_MAX_IN_LEN) continue;
+                for (msgLen = headLen; msgLen <= fullLen; msgLen++)
+                {
+                    bool isFull = (msgLen == fullLen);
+
+                    SSF_ASSERT(SSFUBJsonIsValid(msg, msgLen) == isFull);
+                    binPtr = NULL;
+                    binLen = 0;
+                    SSF_ASSERT(SSFUBJsonGetByteArrayPtr(msg, msgLen, path, &binPtr, &binLen) ==
+                               (isFull && isByte));
+                    if (isFull && isByte)
+                    { SSF_ASSERT((binPtr == &msg[headLen]) && (binLen == counts[j])); }
+                }
+
+                /* [#UL then marked elements */
+                memcpy(msg, "[#U", 3u);
+                msg[3] = counts[j];
+                fullLen = 4u + ((size_t)counts[j] * (types[i].size + 1u));
+                if ((counts[j] == 0) || (fullLen > SSF_UBJSON_CONFIG_MAX_IN_LEN) ||
+                    (fullLen >= sizeof(msg))) continue;
+                for (msgLen = 4u; msgLen < fullLen; msgLen += (types[i].size + 1u))
+                { msg[msgLen] = types[i].marker; }
+                for (msgLen = 4u; msgLen < fullLen; msgLen++)
+                { SSF_ASSERT(SSFUBJsonIsValid(msg, msgLen) == false); }
+            }
+        }
+
+        /* The same inside an uncounted array and an object */
+        SSF_ASSERT(SSFUBJsonIsValid((uint8_t *)"[[$U#U\x02\x01\x02]", 10));
+        SSF_ASSERT(SSFUBJsonIsValid((uint8_t *)"[[$U#U\x04\x01\x02]", 10) == false);
+        SSF_ASSERT(SSFUBJsonIsValid((uint8_t *)"{U\x01" "a[$U#U\x04\x01\x02}", 13) == false);
+        /* An element that does not parse does not end a counted array early */
+        SSF_ASSERT(SSFUBJsonIsValid((uint8_t *)"[#U\x05i\x01XX", 8) == false);
+        /* No-ops may precede an uncounted array's close */
+        SSF_ASSERT(SSFUBJsonIsValid((uint8_t *)"[i\x01NN]", 6));
+        /* An element present before the missing ones is not returned either */
+        {
+            static size_t zero = 0;
+            uint8_t u8;
+
+            SSF_GPATH_SET_INDEX(path[0], &zero);
+            SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"[$U#U\x02\x01\x02", 8, path, &u8));
+            SSF_ASSERT(u8 == 1u);
+            SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"[$U#U\xff\x01\x02", 8, path, &u8) == false);
+        }
+    }
+
     /* Each line mutates one byte of [$T#NL data (T, N int8/uint8) to trip one guard */
     {
         SSFGPath_t cPath[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1] = { { SSF_GPATH_END, { NULL } } };

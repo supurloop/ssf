@@ -649,7 +649,8 @@ Writes a `double`. Needs `SSF_JSON_CONFIG_ENABLE_FLOAT_GEN` `1`.
 | `fmt` | in | [`SSFJsonFltFmt_t`](#ssfjsonfltfmt-t) | [Format](#ssfjsonfltfmt-t) |
 | `commaInOutOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
 
-**Returns:** `true` if the value was appended; `false` if the buffer is too small.
+**Returns:** `true` if the value was appended; `false` if the buffer is too small, or `value` is NaN
+or infinite.
 
 <!-- doccheck: body -->
 ```c

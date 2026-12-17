@@ -33,6 +33,8 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <float.h>
+#include <math.h>
 #include "ssfjson.h"
 #if SSF_JSON_GOBJ_ENABLE == 1
 #include "ssfgobj.h"
@@ -973,6 +975,42 @@ static void _SSFJsonUTControls(void)
     }
 }
 
+#if SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a value JSON cannot hold is refused and writes nothing (repo audit JSN-4).     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFJsonUTNonFinite(void)
+{
+    static const double vals[] = { (double)NAN, (double)INFINITY, -(double)INFINITY };
+    char js[400];
+    size_t end;
+    size_t i;
+    int fmt;
+    bool comma;
+
+    for (fmt = (int)SSF_JSON_FLT_FMT_MIN + 1; fmt < (int)SSF_JSON_FLT_FMT_MAX; fmt++)
+    {
+        for (i = 0; i < (sizeof(vals) / sizeof(vals[0])); i++)
+        {
+            memset(js, 'z', sizeof(js));
+            comma = true;
+            end = 77u;
+            SSF_ASSERT(SSFJsonPrintDouble(js, sizeof(js), 0, &end, vals[i], (SSFJsonFltFmt_t)fmt,
+                                          &comma) == false);
+            SSF_ASSERT((js[0] == 'z') && (end == 77u) && comma);
+        }
+
+        /* The largest and smallest finite values are written */
+        SSF_ASSERT(SSFJsonPrintDouble(js, sizeof(js), 0, &end, DBL_MAX, (SSFJsonFltFmt_t)fmt,
+                                      NULL));
+        SSF_ASSERT((js[0] == '1') && (end == strlen(js)));
+        SSF_ASSERT(SSFJsonPrintDouble(js, sizeof(js), 0, &end, -DBL_MAX, (SSFJsonFltFmt_t)fmt,
+                                      NULL));
+        SSF_ASSERT((js[0] == '-') && (js[1] == '1') && (end == strlen(js)));
+    }
+}
+#endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
+
 void SSFJsonUnitTest(void)
 {
     uint32_t i;
@@ -987,6 +1025,9 @@ void SSFJsonUnitTest(void)
     _SSFJsonUTMaxLen();
     _SSFJsonUTAwsResponse();
     _SSFJsonUTUtf8();
+#if SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1
+    _SSFJsonUTNonFinite();
+#endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
     _SSFJsonUTControls();
     _SSFJsonUTTrailing();
 

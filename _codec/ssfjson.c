@@ -40,6 +40,10 @@
 #include "ssfgobj.h"
 #endif /* SSF_JSON_GOBJ_ENABLE */
 
+#if SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1
+    #include <float.h> /* DBL_MAX */
+#endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
+
 #if SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1
     #include <math.h> /* round() */
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
@@ -974,6 +978,13 @@ bool SSFJsonPrintDouble(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, s
     SSF_REQUIRE(start <= jsStrSize);
     SSF_REQUIRE(endOut != NULL);
     SSF_REQUIRE((fmt > SSF_JSON_FLT_FMT_MIN) && (fmt < SSF_JSON_FLT_FMT_MAX));
+
+    /* Is the value a NaN, which fails every comparison, or an infinity? */
+    if (((value >= -DBL_MAX) && (value <= DBL_MAX)) == false)
+    {
+        /* Yes, JSON has no such number */
+        return false;
+    }
 
     SSF_JSON_COMMA(commaInOutOpt);
     if (fmt == SSF_JSON_FLT_FMT_SHORT)

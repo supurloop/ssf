@@ -56,6 +56,10 @@
                          ((e) == 'u'))
 #define SSFJsonEsc(j, b) do { (j)[start] = '\\'; start++; if (start >= jsStrSize) return false; \
                               (j)[start] = (b);} while (0)
+#if SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1
+#define SSF_JSON_DBL_EXACT (9007199254740992.0)    /* 2^53: a double holds every integer below */
+#define SSF_JSON_DBL_2_63 (9223372036854775808.0)
+#endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
 #define SSF_JSON_COMMA(c) do { \
     if (((c) && (*(c))) && (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, ','))) \
     { return false; } \
@@ -645,12 +649,12 @@ bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, char *strOut, s
 
 #if SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if found and is converted to double, else false.                                 */
+/* Returns true if a number is found, its double and its index in jsStr are set, else false.     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *valueOut)
+static bool _SSFJsonGetDoubleAt(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *valueOut,
+                                size_t *startOut)
 {
     size_t index;
-    size_t start;
     size_t end;
     SSFJsonType_t jt;
     char *endptr;
@@ -659,12 +663,23 @@ bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *valueOu
     SSF_REQUIRE(path != NULL);
     SSF_REQUIRE(path[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
     SSF_REQUIRE(valueOut != NULL);
+    SSF_REQUIRE(startOut != NULL);
 
-    if (!SSFJsonMessage(jsStr, &index, &start, &end, path, 0, &jt)) return false;
+    if (!SSFJsonMessage(jsStr, &index, startOut, &end, path, 0, &jt)) return false;
     if (jt != SSF_JSON_TYPE_NUMBER) return false;
-    *valueOut = strtod(&jsStr[start], &endptr);
+    *valueOut = strtod(&jsStr[*startOut], &endptr);
     if ((endptr - 1) != &jsStr[end]) return false;
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if found and is converted to double, else false.                                 */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *valueOut)
+{
+    size_t start;
+
+    return _SSFJsonGetDoubleAt(jsStr, path, valueOut, &start);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -673,8 +688,20 @@ bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *valueOu
 bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *valueOut)
 {
     double dout;
+    size_t start;
 
-    if (!SSFJsonGetDouble(jsStr, path, &dout)) return false;
+    if (_SSFJsonGetDoubleAt(jsStr, path, &dout, &start) == false) return false;
+
+    /* Is it so large that the double may not be exact, and can the integer parser read it? */
+    if (((dout >= SSF_JSON_DBL_EXACT) || (dout <= -SSF_JSON_DBL_EXACT)) &&
+        SSFDecStrToInt(&jsStr[start], valueOut))
+    {
+        /* Yes */
+        return true;
+    }
+
+    /* No, is it out of range? -2^63 itself was read above */
+    if ((dout >= SSF_JSON_DBL_2_63) || (dout <= -SSF_JSON_DBL_2_63)) return false;
     *valueOut = (int64_t)round(dout);
     return true;
 }
@@ -685,9 +712,20 @@ bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *valueOut)
 bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *valueOut)
 {
     double dout;
+    size_t start;
 
-    if (!SSFJsonGetDouble(jsStr, path, &dout)) return false;
+    if (_SSFJsonGetDoubleAt(jsStr, path, &dout, &start) == false) return false;
     if (dout < 0) return false;
+
+    /* Is it so large that the double may not be exact, and can the integer parser read it? */
+    if ((dout >= SSF_JSON_DBL_EXACT) && SSFDecStrToUInt(&jsStr[start], valueOut))
+    {
+        /* Yes */
+        return true;
+    }
+
+    /* No, is it out of range? */
+    if (dout >= (2.0 * SSF_JSON_DBL_2_63)) return false;
     *valueOut = (uint64_t)round(dout);
     return true;
 }

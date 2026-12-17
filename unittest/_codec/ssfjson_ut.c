@@ -1011,6 +1011,61 @@ static void _SSFJsonUTNonFinite(void)
 }
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that integers read exactly up to the 64-bit limits and fail beyond them, with      */
+/* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE 0 or 1 (repo audit JSN-5).                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFJsonUTIntLimits(void)
+{
+    static const struct { const char *js; bool isInt; int64_t i64; bool isUInt; uint64_t u64; }
+    cases[] =
+    {
+        { "[0]", true, 0, true, 0 },
+        { "[-1]", true, -1, false, 0 },
+        { "[9007199254740991]", true, 9007199254740991ll, true, 9007199254740991ull },
+        { "[9007199254740993]", true, 9007199254740993ll, true, 9007199254740993ull },
+        { "[-9007199254740993]", true, -9007199254740993ll, false, 0 },
+        { "[9.007199254740993e15]", true, 9007199254740993ll, true, 9007199254740993ull },
+        { "[9223372036854775807]", true, INT64_MAX, true, (uint64_t)INT64_MAX },
+        { "[9223372036854775808]", false, 0, true, (uint64_t)INT64_MAX + 1u },
+        { "[-9223372036854775808]", true, INT64_MIN, false, 0 },
+        { "[-9223372036854775809]", false, 0, false, 0 },
+        { "[18446744073709551615]", false, 0, true, UINT64_MAX },
+        { "[18446744073709551616]", false, 0, false, 0 },
+        { "[1e19]", false, 0, true, 10000000000000000000ull },
+        { "[1e300]", false, 0, false, 0 },
+        { "[-1e300]", false, 0, false, 0 },
+        { "[1e999]", false, 0, false, 0 },
+        { "[-1e999]", false, 0, false, 0 },
+#if SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1
+        /* Rounded to the nearest integer */
+        { "[1.4]", true, 1, true, 1 },
+        { "[1.5]", true, 2, true, 2 },
+        { "[-1.5]", true, -2, false, 0 },
+        /* More digits than the integer parser takes */
+        { "[46116860184273879040e-1]", true, 4611686018427387904ll, true, 4611686018427387904ull }
+#else
+        /* Truncated */
+        { "[1.5]", true, 1, true, 1 }
+#endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
+    };
+    SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
+    size_t i0 = 0;
+    size_t i;
+    int64_t i64;
+    uint64_t u64;
+
+    memset(path, 0, sizeof(path));
+    SSF_GPATH_SET_INDEX(path[0], &i0);
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        SSF_ASSERT(SSFJsonGetInt(cases[i].js, path, &i64) == cases[i].isInt);
+        SSF_ASSERT((cases[i].isInt == false) || (i64 == cases[i].i64));
+        SSF_ASSERT(SSFJsonGetUInt(cases[i].js, path, &u64) == cases[i].isUInt);
+        SSF_ASSERT((cases[i].isUInt == false) || (u64 == cases[i].u64));
+    }
+}
+
 void SSFJsonUnitTest(void)
 {
     uint32_t i;
@@ -1029,6 +1084,7 @@ void SSFJsonUnitTest(void)
     _SSFJsonUTNonFinite();
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
     _SSFJsonUTControls();
+    _SSFJsonUTIntLimits();
     _SSFJsonUTTrailing();
 
     /* ---- AUDIT JSON-2: object nesting counts toward SSF_JSON_CONFIG_MAX_IN_DEPTH ---- */

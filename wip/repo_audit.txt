@@ -69,7 +69,7 @@ HEP-3   Low     ssfheap      Resize accepts a freed block
 JSN-2   Low     ssfjson      DONE trailing text after a top-level array accepted
 JSN-3   Low     ssfjson      DONE raw control characters accepted in strings
 JSN-4   Low     ssfjson      DONE PrintDouble writes nan
-JSN-5   Low     ssfjson      float build: integers over 2^53 rounded; out-of-range cast
+JSN-5   Low     ssfjson      DONE float build: integers over 2^53 rounded; out-of-range cast
 INI-2   Low     ssfini       0x10 reads as 0 and 12abc as 12
 INI-3   Low     ssfini       generators let a value inject lines
 CFG-3   Low     ssfcfg       DONE header not covered by the CRC; write not power-loss safe
@@ -184,10 +184,13 @@ JSN-4  Low  DONE  [experiment for NaN, reading for infinity]  _codec/ssfjson.c:9
     SSFJsonPrintDouble(NAN) writes "nan" and returns true: the document is not JSON.
     Fix: return false for a non-finite value.
     DONE: as proposed, before anything is written. Test _SSFJsonUTNonFinite, red before the fix.
-JSN-5  Low  [experiment]  _codec/ssfjson.c:665, :678  (SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1)
+JSN-5  Low  DONE  [experiment]  _codec/ssfjson.c:665, :678  (SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1)
     Integers go through double: 9007199254740993 reads as ...992. 1e300 is cast out of range:
     undefined behaviour (UBSan reports it), and the host returned true with INT64_MIN.
     Fix: try the integer parser first, and range-check before the cast.
+    DONE: the integer parser is tried from 2^53 up; below that the double is exact and fractions
+      are still rounded. Test _SSFJsonUTIntLimits, red before the fix with the option 1. Spot
+      check: the ssfjson unit test under ASan and UBSan with the option 0 and 1.
 
 --- ssfini ------------------------------------------------------------------------------------------
 INI-1  Medium  DONE  [experiment]  _codec/ssfini.c:74, :679

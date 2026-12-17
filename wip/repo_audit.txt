@@ -42,7 +42,7 @@ UBJ-1   High    ssfubjson    DONE truncated counted array accepted; getter hands
 DEC-1   Medium  ssfdec       1.23456e2 converts to 2400
 DEC-2   Medium  ssfdec       -0.5e1 converts to +5
 HEP-1   Medium  ssfheap      sizes near 4 GB wrap to 0 and the allocation "succeeds"
-SM-1    Medium  ssfsm        pthread wait with no timer spins, then hangs holding the wake mutex
+SM-1    Medium  ssfsm        DONE pthread wait with no timer spins, then hangs holding the wake mutex
 SM-2    Medium  ssfsm        DeInitHandler leaves queued events: next SSFSMTask asserts
 SM-3    Medium  ssfsm        InitHandler takes no lock: event pool corrupted by concurrent posts
 JSN-1   Medium  ssfjson,     PrintHex / PrintBase64 assert, not false, when the buffer is just full
@@ -248,7 +248,7 @@ ssfrs: no finding. With a chunk size (4) below the symbol count (8), 4000 random
 PART 3  _fsm, _osal, _ui
 =====================================================================================================
 --- ssfsm -------------------------------------------------------------------------------------------
-SM-1  Medium  [experiment]  _opt/ssfsm_opt.h:92-108  SSF_SM_THREAD_WAKE_WAIT (pthread)
+SM-1  Medium  DONE  [experiment]  _opt/ssfsm_opt.h:92-108  SSF_SM_THREAD_WAKE_WAIT (pthread)
     With no timer running SSFSMTask() reports the maximum timeout. The macro computes
     timeout * 1000 in 64 bits, which wraps, then removes whole seconds one at a time:
       - for most of each second the deadline lands about 1.6 ms in the past: the wait returns at
@@ -261,6 +261,11 @@ SM-1  Medium  [experiment]  _opt/ssfsm_opt.h:92-108  SSF_SM_THREAD_WAKE_WAIT (pt
     Fix: for the maximum timeout wait without a deadline; otherwise clamp the timeout and add
       seconds and nanoseconds by division. On Windows the 64-bit timeout is cut to a DWORD
       [reading]; clamp there too.
+    DONE: the maximum timeout waits with no deadline; others use division and at most 1 year. The
+      Windows wait is clamped to the DWORD range (checked with stubbed types only, not compiled for
+      Windows). Test _SSFSMUTWakeWait, red before the fix. Spot check: the ssfsm unit test under
+      ASan and UBSan at -O0, -O1 and -O2, on both pthread clocks and without threads; the README
+      loop now uses about 1 ms of CPU in 12 s.
 SM-2  Medium  [experiment]  _fsm/ssfsm.c:424, :180
     SSFSMDeInitHandler() removes the machine but not its queued events. The next SSFSMTask() fails
     SSF_ASSERT(current != NULL). By reading, if the machine was started again in between, the old

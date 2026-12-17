@@ -35,9 +35,13 @@ extern "C" {
     gssfsmWakeSem = NULL; \
 }
 #define SSF_SM_THREAD_WAKE_POST() { ReleaseSemaphore(gssfsmWakeSem, 1, NULL); }
+/* A timeout over the DWORD range waits as long as it can; SSF_MAX_NEXT_TIMEOUT is INFINITE */
 #define SSF_SM_THREAD_WAKE_WAIT(timeout) { \
     DWORD waitResult; \
-    waitResult = WaitForSingleObject(gssfsmWakeSem, (timeout)); \
+    SSFPortTick_t waitTo = (timeout); \
+    if (waitTo == SSF_MAX_NEXT_TIMEOUT) waitTo = INFINITE; \
+    else if (waitTo >= INFINITE) waitTo = INFINITE - 1u; \
+    waitResult = WaitForSingleObject(gssfsmWakeSem, (DWORD)waitTo); \
     SSF_ASSERT((waitResult == WAIT_OBJECT_0) || (waitResult == WAIT_TIMEOUT)); \
 }
 extern HANDLE gssfsmWakeSem;
@@ -89,18 +93,27 @@ extern pthread_mutex_t gssfsmWakeMutex;
     SSF_ASSERT(pthread_mutex_unlock(&gssfsmWakeMutex) == 0); \
 }
 
+/* Longest timed wait (1 year), so the deadline fits a 32-bit time_t */
+#define SSF_SM_THREAD_WAKE_MAX_SEC (31536000ul)
+/* SSF_MAX_NEXT_TIMEOUT (no timer running) waits without a deadline */
 #define SSF_SM_THREAD_WAKE_WAIT(timeout) { \
+    SSFPortTick_t waitTo = (timeout); \
     SSF_ASSERT(pthread_mutex_lock(&gssfsmWakeMutex) == 0); \
-    if (gssfsmIsWakeSignalled == false) { \
-        uint64_t ns; \
+    if ((gssfsmIsWakeSignalled == false) && (waitTo == SSF_MAX_NEXT_TIMEOUT)) { \
+        SSF_ASSERT(pthread_cond_wait(&gssfsmWakeCond, &gssfsmWakeMutex) == 0); } \
+    else if (gssfsmIsWakeSignalled == false) { \
+        uint64_t sec = waitTo / SSF_TICKS_PER_SEC; \
+        uint64_t ns = ((waitTo % SSF_TICKS_PER_SEC) * 1000000000ull) / SSF_TICKS_PER_SEC; \
         struct timespec ts; \
         int rc; \
+        if (sec > SSF_SM_THREAD_WAKE_MAX_SEC) sec = SSF_SM_THREAD_WAKE_MAX_SEC; \
         SSF_ASSERT(clock_gettime(SSF_SM_THREAD_PTHREAD_CLOCK, &ts) == 0); \
-        ns = ((uint64_t) ts.tv_nsec) + ((((timeout) * 1000ul) / SSF_TICKS_PER_SEC) * 1000000ul); \
-        while (ns >= 1000000000l) { \
-            ns -= 1000000000l; \
-            ts.tv_sec++; } \
-        ts.tv_nsec = (long int) ns; \
+        ns += (uint64_t)ts.tv_nsec; \
+        if (ns >= 1000000000ull) { \
+            ns -= 1000000000ull; \
+            sec++; } \
+        ts.tv_sec += (time_t)sec; \
+        ts.tv_nsec = (long int)ns; \
         rc = pthread_cond_timedwait(&gssfsmWakeCond, &gssfsmWakeMutex, &ts); \
         SSF_ASSERT((rc == 0) || (rc == ETIMEDOUT)); } \
     gssfsmIsWakeSignalled = false; \

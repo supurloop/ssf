@@ -85,7 +85,7 @@ macros, `SSF_SM_THREAD_WAKE_DECLARATION` first, in its option file:
 | `SSF_SM_THREAD_WAKE_INIT()` | Initialize the wake semaphore |
 | `SSF_SM_THREAD_WAKE_DEINIT()` | De-initialize the wake semaphore |
 | `SSF_SM_THREAD_WAKE_POST()` | Wake the FSM thread |
-| `SSF_SM_THREAD_WAKE_WAIT(timeout)` | Block until woken or `timeout` ticks pass |
+| `SSF_SM_THREAD_WAKE_WAIT(timeout)` | Block until woken or `timeout` ticks pass; `SSF_SM_MAX_TIMEOUT` blocks until woken. Other waits may end early after 1 year (pthread) or 49 days (Windows) |
 
 <a id="resources"></a>
 

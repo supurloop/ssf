@@ -560,6 +560,65 @@ void UT4TestHandler1(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t
 }
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1 */
 
+#if (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1) && !defined(_WIN32)
+/* How long after its start _SSFSMUTWakeThread() posts the wake signal */
+#define SSFSM_UT_POST_DELAY (SSF_TICKS_PER_SEC / 5u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Thread: posts the wake signal after SSFSM_UT_POST_DELAY.                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void *_SSFSMUTWakeThread(void *arg)
+{
+    struct timespec ts;
+
+    ts.tv_sec = 0;
+    ts.tv_nsec = 200000000l;
+    (void)nanosleep(&ts, NULL);
+    SSF_SM_THREAD_WAKE_POST();
+    return arg;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that a long wait blocks until woken, and that short ones last as long as asked (SM-1).  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTWakeWait(void)
+{
+    static const SSFSMTimeout_t longs[] =
+    {
+        SSF_SM_MAX_TIMEOUT, SSF_SM_MAX_TIMEOUT - 1u, SSF_SM_MAX_TIMEOUT / 2u,
+        SSF_SM_MAX_TIMEOUT / 1000u, (SSF_SM_MAX_TIMEOUT / 1000u) + 1u,
+        SSF_SM_MAX_TIMEOUT / 1000000u, 0x100000000ull, SSF_TICKS_PER_SEC * 60u
+    };
+    static const SSFSMTimeout_t shorts[] =
+    {
+        0, 1u, SSF_TICKS_PER_SEC / 4u, (SSF_TICKS_PER_SEC * 3u) / 2u
+    };
+    SSFSMTimeout_t start;
+    SSFSMTimeout_t delta;
+    pthread_t thread;
+    uint32_t i;
+
+    for (i = 0; i < (sizeof(longs) / sizeof(longs[0])); i++)
+    {
+        start = SSFPortGetTick64();
+        SSF_ASSERT(pthread_create(&thread, NULL, _SSFSMUTWakeThread, NULL) == 0);
+        SSF_SM_THREAD_WAKE_WAIT(longs[i]);
+        delta = SSFPortGetTick64() - start;
+        SSF_ASSERT(delta >= ((SSFSM_UT_POST_DELAY * 9u) / 10u));
+        SSF_ASSERT(delta < (SSFSM_UT_POST_DELAY + SSFSM_UT_SCHED_SLACK));
+        SSF_ASSERT(pthread_join(thread, NULL) == 0);
+    }
+    for (i = 0; i < (sizeof(shorts) / sizeof(shorts[0])); i++)
+    {
+        start = SSFPortGetTick64();
+        SSF_SM_THREAD_WAKE_WAIT(shorts[i]);
+        delta = SSFPortGetTick64() - start;
+        SSF_ASSERT((delta + 1u) >= shorts[i]);
+        SSF_ASSERT(delta < (shorts[i] + SSFSM_UT_SCHED_SLACK));
+    }
+}
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT && !_WIN32 */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Running-timer handler: on UT1_1 starts maxTimers timers, the first with heap-held data.       */
 /* --------------------------------------------------------------------------------------------- */
@@ -807,6 +866,9 @@ void SSFSMUnitTest(void)
     delta = SSFPortGetTick64() - start;
     SSF_ASSERT((delta > (SSF_TICKS_PER_SEC * 0.9)) &&
                (delta < (SSF_TICKS_PER_SEC + SSFSM_UT_SCHED_SLACK)));
+#if !defined(_WIN32)
+    _SSFSMUTWakeWait();
+#endif
 #endif
 
     SSF_ASSERT_TEST(SSFSMInit(SSFSM_UT_MAX_EVENTS, SSFSM_UT_MAX_TIMERS));

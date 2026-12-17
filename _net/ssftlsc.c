@@ -157,8 +157,6 @@ static size_t _SSFTLSCPut24(uint8_t *bufOut, uint32_t v)
 
 static uint16_t _SSFTLSCGet16(const uint8_t *bufOut)
 { return (uint16_t)((((uint16_t)bufOut[0]) << 8) | ((uint16_t)bufOut[1])); }
-static uint32_t _SSFTLSCGet24(const uint8_t *bufOut)
-{ return (((uint32_t)bufOut[0]) << 16) | (((uint32_t)bufOut[1]) << 8) | ((uint32_t)bufOut[2]); }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: platform entropy                                                                    */

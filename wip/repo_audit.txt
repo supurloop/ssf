@@ -41,7 +41,7 @@ HTTPD-1 High    ssfhttpd     DONE a 2048-byte request head with a body resets th
 UBJ-1   High    ssfubjson    DONE truncated counted array accepted; getter hands out 255 of 2
 DEC-1   Medium  ssfdec       1.23456e2 converts to 2400
 DEC-2   Medium  ssfdec       -0.5e1 converts to +5
-HEP-1   Medium  ssfheap      sizes near 4 GB wrap to 0 and the allocation "succeeds"
+HEP-1   Medium  ssfheap      DONE sizes near 4 GB wrap to 0 and the allocation "succeeds"
 SM-1    Medium  ssfsm        DONE pthread wait with no timer spins, then hangs holding the wake mutex
 SM-2    Medium  ssfsm        DONE DeInitHandler leaves queued events: next SSFSMTask asserts
 SM-3    Medium  ssfsm        DONE InitHandler takes no lock: event pool corrupted by concurrent posts
@@ -216,13 +216,17 @@ ssfgobj: Info [reading] only. RemoveChild does not lower the stored depth, so la
 PART 2  _struct, _debug, _edc, _ecc, _time
 =====================================================================================================
 --- ssfheap -----------------------------------------------------------------------------------------
-HEP-1  Medium  [experiment]  _struct/ssfheap.c:122, used at :340 and :455
+HEP-1  Medium  DONE  [experiment]  _struct/ssfheap.c:122, used at :340 and :455
     The size is rounded up to 8 in 32 bits before any check, so 0xFFFFFFF9..0xFFFFFFFF become 0.
     SSFHeapAlloc(4294967290) and SSFHeapAllocResize(0xFFFFFFFD) return true with a zero-byte
     block.
     Scenario: a length computed as (n - k) underflows; the allocation that should refuse it
       succeeds, and the caller writes over the next block header.
     Fix: refuse a size above UINT32_MAX - 7 (or above the heap length) before rounding.
+    DONE: a size above the heap length is limited to it before rounding; no block holds that
+      much, so the request is refused and counted as before. Test _SSFHeapUTHugeSize, red before
+      the fix for Alloc, Resize of NULL and Resize of a block. Spot check: the ssfheap unit test
+      under ASan and UBSan, with and without threads.
 HEP-2  Low  [experiment]  _struct/ssfheap.c:464
     Resize of a NULL pointer passes the rounded size on, so the block does not know about its
     padding. After Resize(NULL, 5) and a zeroing Resize to 16, bytes 5..7 keep old contents

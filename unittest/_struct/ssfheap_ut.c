@@ -82,6 +82,61 @@ SSFHeapStatus_t heapStatusOut1;
 uint32_t frees, allocs, allocs1;
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that sizes near the 32-bit maximum, which round up past it, are refused (HEP-1).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHeapUTHugeSize(void)
+{
+    SSFHeapHandle_t handle = NULL;
+    SSFHeapStatus_t status;
+    uint8_t *mem;
+    uint8_t *was;
+    uint32_t size;
+    uint32_t largest;
+    uint32_t under;
+    uint16_t i;
+    bool isZeroed;
+
+    memset(heap, 0, sizeof(heap));
+    SSFHeapInit(&handle, heap, sizeof(heap), HEAP_MARK, false);
+    for (under = 0; under < 34u; under++)
+    {
+        size = 0xfffffffful - (under >> 1);
+        isZeroed = ((under & 1u) != 0);
+
+        /* New block, by both calls */
+        mem = NULL;
+        SSF_ASSERT(SSFHeapAlloc(handle, (void **)&mem, size, APP_MARK, isZeroed) == false);
+        SSF_ASSERT(mem == NULL);
+        SSF_ASSERT(SSFHeapAllocResize(handle, (void **)&mem, size, APP_MARK, isZeroed) == false);
+        SSF_ASSERT(mem == NULL);
+
+        /* Block in use: it stays as it is */
+        SSF_ASSERT(SSFHeapAlloc(handle, (void **)&mem, 20, APP_MARK, false));
+        memset(mem, 0x5a, 20);
+        was = mem;
+        SSF_ASSERT(SSFHeapAllocResize(handle, (void **)&mem, size, APP_MARK, isZeroed) == false);
+        SSF_ASSERT(mem == was);
+        for (i = 0; i < 20u; i++) SSF_ASSERT(mem[i] == 0x5a);
+        SSFHeapDealloc(handle, (void **)&mem, NULL, false);
+        SSFHeapCheck(handle);
+    }
+
+    /* Refused requests count as requests only */
+    SSFHeapStatus(handle, &status);
+    SSF_ASSERT(status.numTotalAllocRequests == (34u * 4u));
+    SSF_ASSERT(status.numAllocRequests == 34u);
+    SSF_ASSERT(status.numFreeRequests == 34u);
+
+    /* The largest block still fits, and one byte more does not */
+    largest = status.allocatableSize;
+    mem = NULL;
+    SSF_ASSERT(SSFHeapAlloc(handle, (void **)&mem, largest + 1u, APP_MARK, true) == false);
+    SSF_ASSERT(SSFHeapAlloc(handle, (void **)&mem, largest, APP_MARK, true));
+    SSFHeapDealloc(handle, (void **)&mem, NULL, false);
+    SSFHeapDeInit(&handle, false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssfheap's external interface.                                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHeapUnitTest(void)
@@ -847,6 +902,8 @@ void SSFHeapUnitTest(void)
     for (i = 0; i < (sizeof(void *) << 2); i++) SSF_ASSERT(ptr2[i] == 0);
 
     SSFHeapDeInit(&heapHandle, false);
+
+    _SSFHeapUTHugeSize();
 }
 #endif /* SSF_CONFIG_HEAP_UNIT_TEST */
 

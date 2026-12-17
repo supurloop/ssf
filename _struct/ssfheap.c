@@ -337,6 +337,8 @@ bool SSFHeapAlloc(SSFHeapHandle_t handle, void **heapMemOut, uint32_t size, uint
 
     /* Adjust requested allocation to alignment size */
     if (size == 0) size = 1;
+    /* Too big for any block? Keep it so, as rounding up could wrap it to 0 */
+    if (size > ph->len) size = ph->len;
     SSF_HEAP_ALIGN_LEN(size);
 
     while (true)
@@ -452,6 +454,8 @@ bool SSFHeapAllocResize(SSFHeapHandle_t handle, void** heapMemInOut, uint32_t ne
 
     /* Adjust requested allocation to alignment size */
     if (newSize == 0) newSize = 1;
+    /* Too big for any block? Keep it so, as rounding up could wrap it to 0 */
+    if (newSize > ph->len) newSize = ph->len;
     SSF_HEAP_ALIGN_LEN(newSize);
 
     /* New allocation? */

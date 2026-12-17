@@ -43,6 +43,7 @@ Options are in [`ssfini_opt.h`](../../_opt/ssfini_opt.h).
 
 | Option | Default | Description |
 |--------|---------|-------------|
+| `SSF_INI_CONFIG_MAX_IN_LEN` | `2047` | Longest INI text the parser accepts, without the NUL; lookups and `SSFINIGObjCreate()` return `false` for a longer one |
 | `SSF_INI_GOBJ_ENABLE` | `1` | `1` adds [`SSFINIGObjCreate()`](#ssfinigobjcreate) and [`SSFINIGObjPrint()`](#ssfinigobjprint) and the `ssfgobj` dependency; about 0.8 KB of code |
 | `SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE` | `256` | Longest section, name or value in the gobj functions; each of those functions has a buffer this size on the stack |
 

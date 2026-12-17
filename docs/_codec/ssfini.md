@@ -24,7 +24,9 @@ bounded buffer. Optional conversion to and from an [`ssfgobj`](ssfgobj.md) tree.
 - `section` `NULL` means the global scope (lines before the first section). `index` picks among
   repeated names (0-based); repeated sections are searched as one.
 - Generators append at `*iniLen` (start at `0`) and keep the buffer NUL terminated. On `false`
-  nothing is appended.
+  nothing is appended. A section, name or value with a line break is refused, as it would add
+  lines of its own. Nothing else is checked: one with whitespace, or a name that starts with `[`,
+  `;` or `#`, reads back differently, and comment text is written as is.
 - **Parsing rules** (forgiving; no quoting, escapes or line continuation):
   - Lines end at `\n`, `\r` or NUL. Whitespace is space or tab; leading whitespace is skipped.
   - `;` or `#` starts a comment line.
@@ -327,7 +329,7 @@ bool SSFINIPrintSection(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut
 | `section` | in | `const char *` | Section name, non-empty, without brackets. Non-`NULL`. |
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending |
 
-**Returns:** `false` if the line does not fit.
+**Returns:** `false` if the line does not fit, or `section` holds a `\r` or `\n`.
 
 <!-- doccheck: body -->
 ```c
@@ -358,7 +360,7 @@ bool SSFINIPrintNameStrValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLen
 | `value` | in | `const char *` | Value. Non-`NULL`. |
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending |
 
-**Returns:** `false` if the line does not fit.
+**Returns:** `false` if the line does not fit, or `name` or `value` holds a `\r` or `\n`.
 
 <!-- doccheck: body -->
 ```c
@@ -392,7 +394,7 @@ bool SSFINIPrintNameBoolValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLe
 | `boolType` | in | [`SSFINIBool_t`](#type-ssfinibool-t) | Text form |
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending |
 
-**Returns:** `false` if the line does not fit.
+**Returns:** `false` if the line does not fit, or `name` holds a `\r` or `\n`.
 
 <!-- doccheck: body -->
 ```c
@@ -425,7 +427,7 @@ bool SSFINIPrintNameIntValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLen
 | `value` | in | `int64_t` | Value |
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending |
 
-**Returns:** `false` if the line does not fit.
+**Returns:** `false` if the line does not fit, or `name` holds a `\r` or `\n`.
 
 <!-- doccheck: body -->
 ```c

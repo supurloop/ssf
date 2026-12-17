@@ -555,6 +555,16 @@ bool SSFINIPrintComment(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if str has no line terminator, so it cannot add a line to an INI, else false.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFINIIsOneLine(SSFCStrIn_t str)
+{
+    SSF_REQUIRE(str != NULL);
+
+    return (strchr(str, '\n') == NULL) && (strchr(str, '\r') == NULL);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if section added to ini, else false.                                             */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFINIPrintSection(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
@@ -571,6 +581,8 @@ bool SSFINIPrintSection(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut
     sectionLen = strlen(section);
     SSF_REQUIRE(sectionLen > 0);
     SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
+
+    if (_SSFINIIsOneLine(section) == false) return false;
 
     /* Is there any room in ini to add anything else? */
     if ((iniSize - 1) <= *iniLenInOut) return false;
@@ -620,6 +632,8 @@ bool SSFINIPrintNameStrValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLen
     SSF_REQUIRE(nameLen > 0);
     SSF_REQUIRE(value != NULL);
     SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
+
+    if ((_SSFINIIsOneLine(name) == false) || (_SSFINIIsOneLine(value) == false)) return false;
 
     /* Is there any room in ini to add anything else? */
     if ((iniSize - 1) <= *iniLenInOut) return false;

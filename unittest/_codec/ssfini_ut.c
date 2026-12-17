@@ -390,6 +390,34 @@ static void _SSFINIUTIntEnd(void)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that no generator lets a section, name or value add a line (repo audit INI-3).     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFINIUTOneLine(void)
+{
+    static const char *bad[] = { "x\nadmin=1", "x\radmin=1", "x\r\nadmin=1", "x\n", "\r", "\nx" };
+    char ini[128] = "a=1\n";
+    char was[sizeof(ini)];
+    size_t len = strlen(ini);
+    size_t i;
+
+    memcpy(was, ini, sizeof(was));
+    for (i = 0; i < (sizeof(bad) / sizeof(bad[0])); i++)
+    {
+        SSF_ASSERT(SSFINIPrintSection(ini, sizeof(ini), &len, bad[i], SSF_INI_LF) == false);
+        SSF_ASSERT(SSFINIPrintNameStrValue(ini, sizeof(ini), &len, "b", bad[i],
+                                           SSF_INI_LF) == false);
+        SSF_ASSERT(SSFINIPrintNameStrValue(ini, sizeof(ini), &len, bad[i], "1",
+                                           SSF_INI_CRLF) == false);
+        SSF_ASSERT(SSFINIPrintNameBoolValue(ini, sizeof(ini), &len, bad[i], true, SSF_INI_BOOL_1_0,
+                                            SSF_INI_LF) == false);
+        SSF_ASSERT(SSFINIPrintNameIntValue(ini, sizeof(ini), &len, bad[i], 1, SSF_INI_LF) == false);
+
+        /* Nothing is appended */
+        SSF_ASSERT((len == 4u) && (memcmp(ini, was, sizeof(ini)) == 0));
+    }
+}
+
 #if SSF_CONFIG_INI_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on INI parser/generator external interface.                                */
@@ -406,6 +434,7 @@ void SSFINIUnitTest(void)
     char iniStr[1024];
     size_t iniLenLast;
 
+    _SSFINIUTOneLine();
     _SSFINIUTIntEnd();
 
     /* Test Parser */

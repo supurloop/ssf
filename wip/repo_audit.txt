@@ -71,7 +71,7 @@ JSN-3   Low     ssfjson      DONE raw control characters accepted in strings
 JSN-4   Low     ssfjson      DONE PrintDouble writes nan
 JSN-5   Low     ssfjson      DONE float build: integers over 2^53 rounded; out-of-range cast
 INI-2   Low     ssfini       DONE 0x10 reads as 0 and 12abc as 12
-INI-3   Low     ssfini       generators let a value inject lines
+INI-3   Low     ssfini       DONE generators let a value inject lines
 CFG-3   Low     ssfcfg       DONE header not covered by the CRC; write not power-loss safe
 URI-1   Low     ssfuri       resolved URI over 65535 characters asserts
 ISO-1   Low     ssfiso8601   time before 1970 with a positive zone prints a wrong date
@@ -208,10 +208,13 @@ INI-2  Low  DONE  [experiment]  _codec/ssfini.c:456
     Fix: require the number to end at whitespace or the line end.
     DONE: as proposed; a fraction or exponent is still accepted, and the docs now say so. Test
       _SSFINIUTIntEnd, red before the fix. Spot check: the ssfini unit test under ASan and UBSan.
-INI-3  Low  [experiment]  SSFINIPrintNameStrValue and the other generators
+INI-3  Low  DONE  [experiment]  SSFINIPrintNameStrValue and the other generators
     The value is written as is: value "x\nadmin=1" adds a line that reads back as admin = 1.
     Matters when the value comes from a user or peer (an SSID, a device name).
     Fix: return false for CR, LF or NUL in a name, section or value; or document it.
+    DONE: CR and LF refused (a C string cannot hold a NUL), for SSFINIGObjPrint() too. Comment
+      text and names such as "[x]" are not checked; documented. Test _SSFINIUTOneLine, red before
+      the fix. Spot check: the ssfini unit test under ASan and UBSan.
 Info [reading]: a malformed "[section" line leaves the keys after it in the previous section.
 
 --- ssfuri ------------------------------------------------------------------------------------------

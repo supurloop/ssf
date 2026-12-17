@@ -77,7 +77,7 @@ URI-1   Low     ssfuri       resolved URI over 65535 characters asserts
 ISO-1   Low     ssfiso8601   DONE time before 1970 with a positive zone prints a wrong date
 NSK-2   Low     ssfnetsock   DONE EINTR during connect or poll fails the open
 VTE-1   Low     ssfvted      Delete and function keys insert characters
-ED-1    Low     ssfed25519   public-key derivation leaves a secret-dependent point on the stack
+ED-1    Low     ssfed25519   DONE public-key derivation leaves a secret-dependent point on the stack
 TLSC-1  Low     ssftlsc      quadratic duplicate check in CertificateRequest
 NAND-6  Low     ssfnand      marginal commit can lose the whole sector
 NAND-7  Low     ssfnand      generation 0xFFFFFFFF accepted at mount
@@ -358,13 +358,17 @@ ssfargv  : no finding.
 PART 4  _crypto
 =====================================================================================================
 --- ssfed25519 --------------------------------------------------------------------------------------
-ED-1  Low  [experiment by the reviewer; code re-read by the lead pass]  _crypto/ssfed25519.c:838
+ED-1  Low  DONE  [experiment by the reviewer; code re-read by the lead pass]  _crypto/ssfed25519.c:838
     SSFEd25519PubKeyFromSeed (also used by KeyGen) wipes the hash and the scalar but not the local
     point A, whose projective coordinates depend on the secret scalar. The stack scrub clears only
     the frames below. Sign wipes its equivalent, R. All four coordinates were found in dead stack.
     docs/_crypto/ssfed25519.md says the scrub is there so intermediates do not linger. No key
     recovery was attempted. This is what remains of EC-05.
     Fix: SSFCryptSecureZero(&A, sizeof(A)) beside the other two.
+    DONE: as proposed. clang also inlined _SSFEd25519GeEncode(), which left 1/Z in the same frame;
+      it is no longer inlined, so the stack scrub covers it, for Sign too. Test: the stack left
+      after two seeds is compared, red before the fix. Spot check: the ssfed25519 unit test with
+      gcc -O0, -O1, -O2 and -Os, clang -O1, -O2 and -Os, and ASan and UBSan.
 
 --- no finding --------------------------------------------------------------------------------------
 ssfsha1, ssfsha2, ssfsha3, ssfhmac, ssfhkdf, ssfaes, ssfaesctr, ssfaesgcm, ssfaesccm, ssfaescmac,

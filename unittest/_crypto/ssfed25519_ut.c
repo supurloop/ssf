@@ -130,6 +130,19 @@ static size_t _SSFEd25519UTCountDeepDirty(uint8_t pattern)
     }
     return hits;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies that frame to bufOut, whose size is _SSFED25519_UT_STACK_PROBE_SIZE.                   */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static void _SSFEd25519UTCopyStack(uint8_t *bufOut)
+{
+    volatile uint8_t buf[_SSFED25519_UT_STACK_PROBE_SIZE];
+    size_t i;
+
+    SSF_REQUIRE(bufOut != NULL);
+    for (i = 0; i < sizeof(buf); i++) bufOut[i] = buf[i];
+}
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
@@ -962,6 +975,33 @@ void SSFEd25519UnitTest(void)
 #else
         SSF_ASSERT(hitsAfter < 64u);
 #endif
+#endif /* _SSFED25519_UT_STACK_BOUNDS */
+    }
+
+    /* ---- ED-1: no stack byte PubKeyFromSeed leaves, its own frame's included, depends on the */
+    /* seed. Its point A, if left, differs between two seeds in about 160 bytes             ---- */
+    {
+        static uint8_t stacks[2][_SSFED25519_UT_STACK_PROBE_SIZE];
+        uint8_t seed[32];
+        uint8_t pubKey[32];
+        size_t diffs = 0;
+        size_t i;
+
+        for (i = 0; i < 2u; i++)
+        {
+            memset(seed, (int)(0x11u * (i + 1u)), sizeof(seed));
+            _SSFEd25519UTPolluteStack(_SSFED25519_UT_SENTINEL);
+            SSFEd25519PubKeyFromSeed(seed, pubKey);
+            _SSFEd25519UTCopyStack(stacks[i]);
+        }
+        for (i = 0; i < _SSFED25519_UT_STACK_PROBE_SIZE; i++)
+        {
+            if (stacks[0][i] != stacks[1][i]) diffs++;
+        }
+        SSF_UT_PRINTF("--- ssfed25519 PubKeyFromSeed seed-dependent residue %u bytes ---\n",
+                      (unsigned)diffs);
+#if _SSFED25519_UT_STACK_BOUNDS == 1
+        SSF_ASSERT(diffs < 32u);
 #endif /* _SSFED25519_UT_STACK_BOUNDS */
     }
 #endif /* SSF_ED25519_CONFIG_ENABLE_STACK_SCRUB */

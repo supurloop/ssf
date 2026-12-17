@@ -360,6 +360,8 @@ static void _SSFEd25519GeAdd(_ge_t *rOut, const _ge_t *p1, const _ge_t *p2)
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes p to bytesOut: y little-endian with the sign of x in the high bit of byte 31.         */
 /* --------------------------------------------------------------------------------------------- */
+/* Not inlined, so that its locals, 1/Z of a secret multiple among them, lie where callers scrub */
+SSF_NOINLINE
 static void _SSFEd25519GeEncode(uint8_t bytesOut[32], const _ge_t *p)
 {
     SSFFE25519_t recip;
@@ -855,6 +857,7 @@ void SSFEd25519PubKeyFromSeed(const uint8_t seed[SSF_ED25519_SEED_SIZE],
     /* Zeroize sensitive data, and the scalar multiply's partial multiples of a below */
     SSFCryptSecureZero(h, sizeof(h));
     SSFCryptSecureZero(a, sizeof(a));
+    SSFCryptSecureZero(&A, sizeof(A));
     _SSFEd25519StackScrub();
 }
 

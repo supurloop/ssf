@@ -1,0 +1,512 @@
+=====================================================================================================
+REPO AUDIT: security and correctness review of every SSF module, one module at a time
+=====================================================================================================
+Date       : 2026-12-17 (HEAD 728d84b, branch mqtt)
+Scope      : every module's .c, .h and _opt header, and the parts of its docs that state a contract.
+             Not in scope: unittest/ itself, example programs, build scripts.
+Method     : each module read against its docs and the relevant standard, then the suspicions
+             tried in small host drivers (gcc, mostly ASan + UBSan) outside the repo.
+             Five areas were read by separate read-only reviewers: symmetric/hash/PQ crypto;
+             bignum/RSA/EC/CMS; X.509/TLS; storage; HTTP/MQTT/AWS/SNTP clients. The lead pass
+             read all the rest, and re-checked the reviewers' findings (see "Re-check" below).
+             The audit itself changed no repo file but this one.
+Result     : no Critical, 2 High, 21 Medium, 23 Low, plus Info items.
+             High: one unauthenticated HTTP request resets a device running ssfhttpd (HTTPD-1);
+             a short UBJSON message makes the caller read out of bounds (UBJ-1).
+             The Mediums are mostly resets and lost or stale data in ssfsm, ssfnand, ssffs, ssfcfg
+             and ssfhttpc, and wrong numbers from ssfdec. No way was found to bypass TLS, X.509,
+             CMS or signature checks.
+Status key : findings are OPEN unless marked DONE. Ids are fixed; mark resolved items in place.
+
+Severity
+  Critical  remote compromise or key recovery
+  High      a stated security property broken for a realistic attacker, or a remote memory error
+            or reset
+  Medium    a weakened property, a wrong result, lost data or a reset under a precondition
+  Low       hardening, latent, portability, or narrow wrong behaviour
+  Info      docs, tests, hygiene
+Evidence
+  [experiment]  reproduced by a driver against the code at HEAD
+  [reading]     from the code only; not run
+Re-check   : every Medium or higher finding was re-read on its code path by the lead pass and, if
+             marked [experiment], its driver was run (or re-run) by the lead pass. Reviewer Low
+             and Info findings were re-checked only where their entry says so.
+
+=====================================================================================================
+SUMMARY
+=====================================================================================================
+Id      Sev     Module       Short
+------  ------  -----------  ------------------------------------------------------------------------
+HTTPD-1 High    ssfhttpd     DONE a 2048-byte request head with a body resets the device remotely
+UBJ-1   High    ssfubjson    DONE truncated counted array accepted; getter hands out 255 of 2
+DEC-1   Medium  ssfdec       1.23456e2 converts to 2400
+DEC-2   Medium  ssfdec       -0.5e1 converts to +5
+HEP-1   Medium  ssfheap      sizes near 4 GB wrap to 0 and the allocation "succeeds"
+SM-1    Medium  ssfsm        pthread wait with no timer spins, then hangs holding the wake mutex
+SM-2    Medium  ssfsm        DeInitHandler leaves queued events: next SSFSMTask asserts
+SM-3    Medium  ssfsm        InitHandler takes no lock: event pool corrupted by concurrent posts
+JSN-1   Medium  ssfjson,     PrintHex / PrintBase64 assert, not false, when the buffer is just full
+                ssfubjson
+INI-1   Medium  ssfini       INI over the length limit: GObjCreate returns true, empty object
+CFG-1   Medium  ssfcfg       new data with the old data's CRC-16 is silently not written
+CFG-2   Medium  ssfcfg       block with a damaged stored CRC can never be repaired by rewriting it
+NSK-1   Medium  ssfnetsock   FD_SET on an fd >= FD_SETSIZE writes out of bounds
+X509-1  Medium  ssfx509      unauthenticated chain forces 15 slow RSA verifies in one call
+NAND-1  Medium  ssfnand      after a failed compaction, acknowledged writes are lost at remount
+NAND-2  Medium  ssfnand      program into an unreadable image page returns true, data unreadable
+NAND-3  Medium  ssfnand      one flipped bad-mark bit drops a committed block: old data, success
+NAND-4  Medium  ssfnand      decayed commit page rolls the sector back to old data, success
+NAND-5  Medium  ssfnand      a short read outage retires nearly every block
+FS-1    Medium  ssffs        one decayed slot leads to an assert at a later reclaim
+HTTPD-2 Medium  ssfhttpd     HEAD with an unmet Expect gets a body on a kept connection
+HTTPC-1 Medium  ssfhttpc     Close() from the doneFn that Cancel() runs asserts
+HTTPC-2 Medium  ssfhttpc     Close() while an idle close is finishing asserts
+UBJ-2   Low     ssfubjson    malformed documents accepted as valid
+UBJ-3   Low     ssfubjson    unsigned getter returns 255 for -1
+DEC-3   Low     ssfdec       whitespace accepted inside a number
+HEP-2   Low     ssfheap      Resize of NULL: padding bytes not zeroed on a later growth
+HEP-3   Low     ssfheap      Resize accepts a freed block
+JSN-2   Low     ssfjson      trailing text after a top-level array accepted
+JSN-3   Low     ssfjson      raw control characters accepted in strings
+JSN-4   Low     ssfjson      PrintDouble writes nan
+JSN-5   Low     ssfjson      float build: integers over 2^53 rounded; out-of-range cast
+INI-2   Low     ssfini       0x10 reads as 0 and 12abc as 12
+INI-3   Low     ssfini       generators let a value inject lines
+CFG-3   Low     ssfcfg       header not covered by the CRC; write not power-loss safe
+URI-1   Low     ssfuri       resolved URI over 65535 characters asserts
+ISO-1   Low     ssfiso8601   time before 1970 with a positive zone prints a wrong date
+NSK-2   Low     ssfnetsock   EINTR during connect or poll fails the open
+VTE-1   Low     ssfvted      Delete and function keys insert characters
+ED-1    Low     ssfed25519   public-key derivation leaves a secret-dependent point on the stack
+TLSC-1  Low     ssftlsc      quadratic duplicate check in CertificateRequest
+NAND-6  Low     ssfnand      marginal commit can lose the whole sector
+NAND-7  Low     ssfnand      generation 0xFFFFFFFF accepted at mount
+FS-2    Low     ssffs        leading 0xFF data after a lost slot can be programmed twice
+FS-3    Low     ssffs        file table over 32768 entries does not work
+HTTPD-3 Low     ssfhttpd     linger limit not enforced while the client keeps sending
+BLD-1   Info    several      (part DONE) unused functions and parameters warn in some builds
+Info items are listed under their module.
+
+Suggested order: HTTPD-1; UBJ-1; HTTPC-1 and HTTPC-2; HTTPD-2; SM-1 to SM-3; NAND-1, NAND-4 and
+NAND-3; FS-1; CFG-1 and CFG-2; X509-1; HEP-1; DEC-1 and DEC-2; then the rest.
+
+=====================================================================================================
+PART 1  _codec
+=====================================================================================================
+--- ssfubjson ---------------------------------------------------------------------------------------
+UBJ-1  High  DONE  [experiment]  _codec/ssfubjson.c:208, :830
+    For an array with a type and a count ("[$U#..."), the parser leaves its loop at the first
+    element that is not there (:208) and skips the closing checks because the form is optimized.
+    It never checks that the declared count was reached.
+    Scenario: the 8-byte message  [ $ U # U 0xFF 0x01 0x02  is reported valid, and
+      SSFUBJsonGetByteArrayPtr() returns true with a length of 255 when 2 bytes are present. The
+      caller, using the pointer and length as documented, reads 253 bytes past the message.
+    Reach: the array must be the message root (or nested only in optimized arrays); by reading,
+      an enclosing object's own bounds check rejects it. No SSF module parses UBJSON, so it
+      is reached through an application that does.
+    Fix: fail when a counted array ends before its count or the index passes jsLen; also bound
+      the length in SSFUBJsonGetByteArrayPtr by what remains of the buffer.
+    DONE: a counted array now fails at the first element that does not parse. No second bound was
+      added in the getter: its elements are one byte each, so a parsed count is always in the
+      message. Tests: every truncation of arrays of 8 element types and 6 counts; they failed
+      before the fix. Spot check: the ssfubjson unit test under ASan and UBSan, and 6 million random
+      messages with every returned byte array in bounds (the old code fails that run).
+UBJ-2  Low  [experiment]  _codec/ssfubjson.c  _SSFUBJsonArray
+    Accepted as valid: "[#U 5 i 1 X X" (count not met; fixed with UBJ-1), "[Q]" and "[S]" (unknown
+    or incomplete element before the close), and "[]zz" (trailing data after a root array; the
+    object path rejects it).
+    Fix: require a recognized element or ']'; apply the object path's
+      trailing-data rule to a root array.
+UBJ-3  Low  [experiment for int8, reading for int16/32]  _codec/ssfubjson.c:878
+    The unsigned getter returns true with 255 for a stored int8 of -1.
+    Fix: return false for a negative value when the caller asks for unsigned.
+Info [reading]: negative int8 lengths are taken as 128..255; the Print functions refuse an exact
+    fit.
+(The Print asserts are JSN-1.)
+
+--- ssfdec ------------------------------------------------------------------------------------------
+DEC-1  Medium  [experiment]  _codec/ssfdec.c  SSFDecStrToXInt, around :504-517
+    With an exponent smaller than the number of fraction digits the fraction is scaled wrongly:
+      "1.2345e2" -> 330 (123),  "1.23456e2" -> 2400 (123),  "12.345678e3" -> 46500 (12345).
+    Scenario: SSFJsonGetInt() on {"v":1.23456e2} returns true and 2400. Any peer or tool that
+      prints numbers in exponent form gives the device a wrong setting with no error. By reading,
+      the INI integer getter takes the same path.
+    Fix: drop (fractionDigits - exponent) digits from the fraction before adding it.
+DEC-2  Medium  [experiment]  _codec/ssfdec.c:564
+    The sign is applied to the integer part only, so it is lost when that part is 0:
+    "-0.5e1" -> +5.
+    Fix: keep the sign separately and apply it to the final value.
+DEC-3  Low  [experiment]
+    "1. 5e1" -> 15 and "1e 2" -> 100: whitespace is skipped inside a number, not only before it.
+
+--- ssfjson -----------------------------------------------------------------------------------------
+JSN-1  Medium  [experiment]  _codec/ssfhex.c:127, _codec/ssfbase64.c:182, reached from
+       _codec/ssfjson.c:910 and :933, and from SSFUBJsonPrintHex / SSFUBJsonPrintBase64
+    When the output is exactly full after the opening bytes, the remaining size passed down is 0
+    and the encoder's SSF_REQUIRE(size >= 1) fires. Docs: the print functions return false when
+    the buffer is too small.
+    Scenario: JSON, size 8, start 7; UBJSON, size 8, start 5. A document whose earlier fields vary
+      in length resets the device at one particular length instead of reporting "too small".
+    Fix: return false when no room remains before calling the encoder.
+JSN-2  Low  [experiment]  _codec/ssfjson.c  SSFJsonIsValid
+    "[1] garbage" is valid; "{} x" is not. ssfawsprov.c:165 uses this check on received text.
+    Fix: require only whitespace after a root array too.
+JSN-3  Low  [experiment]  A raw newline inside a string is accepted; RFC 8259 section 7 requires
+    control characters to be escaped.
+JSN-4  Low  [experiment for NaN, reading for infinity]  _codec/ssfjson.c:955
+    SSFJsonPrintDouble(NAN) writes "nan" and returns true: the document is not JSON.
+    Fix: return false for a non-finite value.
+JSN-5  Low  [experiment]  _codec/ssfjson.c:665, :678  (SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1)
+    Integers go through double: 9007199254740993 reads as ...992. 1e300 is cast out of range:
+    undefined behaviour (UBSan reports it), and the host returned true with INT64_MIN.
+    Fix: try the integer parser first, and range-check before the cast.
+
+--- ssfini ------------------------------------------------------------------------------------------
+INI-1  Medium  [experiment]  _codec/ssfini.c:74, :679
+    For text longer than SSF_INI_CONFIG_MAX_IN_LEN (2047), SSFINIGObjCreate() returns true with an
+    empty object. _opt/ssfini_opt.h says it returns false.
+    Scenario: a configuration grows past the limit; the device starts with no settings and no
+      error.
+    Fix: check the length first and return false.
+INI-2  Low  [experiment]  _codec/ssfini.c:456
+    "0x10" returns true and 0, "12abc" true and 12. docs/_codec/ssfini.md:257 says false if the
+    value is not a decimal integer.
+    Fix: require the number to end at whitespace or the line end.
+INI-3  Low  [experiment]  SSFINIPrintNameStrValue and the other generators
+    The value is written as is: value "x\nadmin=1" adds a line that reads back as admin = 1.
+    Matters when the value comes from a user or peer (an SSID, a device name).
+    Fix: return false for CR, LF or NUL in a name, section or value; or document it.
+Info [reading]: a malformed "[section" line leaves the keys after it in the previous section.
+
+--- ssfuri ------------------------------------------------------------------------------------------
+URI-1  Low  [experiment]  _codec/ssfuri.c:834
+    SSFURIResolve with a base and a reference of 65535 characters each and a large output buffer
+    builds a URI longer than SSF_URI_MAX_LEN, and SSF_ENSURE fires. Needs an application with an
+    output buffer over 64 KB; no SSF module calls it.
+    Fix: return false when the result is longer than SSF_URI_MAX_LEN.
+
+--- ssfx509 -----------------------------------------------------------------------------------------
+X509-1  Medium  [experiment on the host; target time is an estimate]
+        _codec/ssfx509.c  SSFX509VerifyChainEx candidate loop (~5240-5310), :3631
+    The path builder tries every sent certificate whose name matches, and _SSFX509RSAKeyPolicyOK
+    puts no upper limit on the RSA exponent (ssfrsa accepts up to 256 bits).
+    Scenario: a peer sends 6 certificates (the default depth) whose CAs share one name, carry no
+      key identifiers, have 256-bit exponents, and are ordered so the right issuer is tried last:
+      5+4+3+2+1 = 15 slow verifies, then UNKNOWN_CA. No trusted key is needed. Open to any client
+      of a listener that requests client certificates, and to any server or man in the middle
+      facing ssftlsc.
+    Measured (RSA-3072, sanitizer build): 0.197 s, against 0.003 s for an ordinary 5-verify chain.
+    Scaled from the RSA-4096 timing in wip/mips_audit.txt this is about 16 s on that target; not
+    run there. The check is one step inside one call, so hsTimeout cannot interrupt it.
+    Fix: refuse an exponent wider than 32 (or 64) bits in _SSFX509RSAKeyPolicyOK, which removes
+      most of the cost; optionally cap failed candidate verifies per chain.
+    Related: X509-11 noted the candidate search only for a depth of 255.
+Info [experiment]: an excluded DNS name constraint written "evil.com." (trailing dot) matches
+    nothing, so the exclusion is ignored; the SAN side does strip the dot. Only a CA mistake
+    produces it, and OpenSSL also accepts the chain. Fix: strip it on both sides.
+
+--- no finding --------------------------------------------------------------------------------------
+ssfasn1, ssfpkey, ssfstr, ssfhex, ssfbase64 (but see JSN-1), ssfbase64url, ssftlv, ssfutf8,
+ssfmatch, ssfpem, ssfgpath: read in full.
+ssfgobj: Info [reading] only. RemoveChild does not lower the stored depth, so later inserts may
+    fail early; the Set functions free the old value before allocating the new one, so it is lost
+    if that fails, and setting a node from its own data reads freed memory.
+
+=====================================================================================================
+PART 2  _struct, _debug, _edc, _ecc, _time
+=====================================================================================================
+--- ssfheap -----------------------------------------------------------------------------------------
+HEP-1  Medium  [experiment]  _struct/ssfheap.c:122, used at :340 and :455
+    The size is rounded up to 8 in 32 bits before any check, so 0xFFFFFFF9..0xFFFFFFFF become 0.
+    SSFHeapAlloc(4294967290) and SSFHeapAllocResize(0xFFFFFFFD) return true with a zero-byte
+    block.
+    Scenario: a length computed as (n - k) underflows; the allocation that should refuse it
+      succeeds, and the caller writes over the next block header.
+    Fix: refuse a size above UINT32_MAX - 7 (or above the heap length) before rounding.
+HEP-2  Low  [experiment]  _struct/ssfheap.c:464
+    Resize of a NULL pointer passes the rounded size on, so the block does not know about its
+    padding. After Resize(NULL, 5) and a zeroing Resize to 16, bytes 5..7 keep old contents
+    (0xAA); with Alloc(5) first they are zero.
+    Fix: pass the requested size, as :499 does.
+HEP-3  Low  [experiment]  _struct/ssfheap.c:467-492
+    Resize of a block already freed returns true; Dealloc checks for this, Resize does not.
+    Fix: assert the block is allocated, as Dealloc does.
+
+--- ssfiso8601 --------------------------------------------------------------------------------------
+ISO-1  Low  [experiment]  _time/ssfiso8601.c:72
+    A system time just before 1970 (the unsigned form of -11) with zone +60 prints
+    1970-01-01T00:59:59.989+01:00 and returns true, where the wrapped input should be refused.
+
+--- no finding --------------------------------------------------------------------------------------
+ssfbfifo, ssfsll, ssfcrc16, ssfcrc32, ssffcsum. CRC check values: CRC16 0x31C3, CRC32 0xCBF43926.
+ssfll, ssfmpool, ssftrace, ssfdtime, ssfrtc: minor Info [reading] only. ssfmpool Free does not
+    check that the block came from that pool; ssfrtc GetUnixNow writes its output on failure.
+ssfrs: no finding. With a chunk size (4) below the symbol count (8), 4000 random code words, half
+    corrupted, raised no assert. On failure the output buffer is partly changed (Info).
+
+=====================================================================================================
+PART 3  _fsm, _osal, _ui
+=====================================================================================================
+--- ssfsm -------------------------------------------------------------------------------------------
+SM-1  Medium  [experiment]  _opt/ssfsm_opt.h:92-108  SSF_SM_THREAD_WAKE_WAIT (pthread)
+    With no timer running SSFSMTask() reports the maximum timeout. The macro computes
+    timeout * 1000 in 64 bits, which wraps, then removes whole seconds one at a time:
+      - for most of each second the deadline lands about 1.6 ms in the past: the wait returns at
+        once and the loop runs at full CPU;
+      - if the wait starts in the first ~1.6 ms of a second the sum is near 2^64 ns, and the loop
+        runs about 1.8e10 times with the wake mutex held, so other threads block when they post.
+    Reproduced with the loop from _fsm/README.md at -O0, -Os, -O2 and -O3: about 2.5 million waits
+    returned in under a second, then one wait was still running after 11 s.
+    Scenario: any threaded application that follows the README, whenever no timer is active.
+    Fix: for the maximum timeout wait without a deadline; otherwise clamp the timeout and add
+      seconds and nanoseconds by division. On Windows the 64-bit timeout is cut to a DWORD
+      [reading]; clamp there too.
+SM-2  Medium  [experiment]  _fsm/ssfsm.c:424, :180
+    SSFSMDeInitHandler() removes the machine but not its queued events. The next SSFSMTask() fails
+    SSF_ASSERT(current != NULL). By reading, if the machine was started again in between, the old
+    events go to the new one. _fsm/README.md says only that the id can be started again.
+    Fix: drop the machine's queued events and timers in DeInitHandler, under its lock.
+SM-3  Medium  [experiment]  _fsm/ssfsm.c:376
+    SSFSMInitHandler() runs the ENTRY handler without taking the lock that DeInitHandler, Task
+    and PutEventData take. An ENTRY handler that starts a timer or posts an event races with
+    SSFSMPutEventData(), which may run on any thread.
+    Reproduced: 3 of 3 runs stopped on the assert at _struct/ssfmpool.c:148. With an outer lock
+    around both calls, 2 of 2 runs delivered all 200000 events.
+    Fix: take the lock in InitHandler as DeInitHandler does.
+Info [reading]: timers that expire together run newest first, which is not documented.
+
+--- ssfvted, ssfcli, ssfargv, ssflptask -------------------------------------------------------------
+VTE-1  Low  [experiment]  _ui/ssfvted.c:267
+    A control sequence with parameters ends at its first digit, so the rest is typed into the
+    line: "abc", Delete, F5 gives "abc~5~". The header lists only the arrow keys as recognized.
+    Fix: consume parameter bytes up to the final byte (0x40..0x7E), then ignore the sequence.
+ssfcli   : Info [reading]. Enter after recalling a history entry overwrites that entry (:243).
+ssflptask: Info [reading]. The main-wake pipe's write end is blocking (_opt/ssflptask_opt.h:108).
+ssfargv  : no finding.
+
+=====================================================================================================
+PART 4  _crypto
+=====================================================================================================
+--- ssfed25519 --------------------------------------------------------------------------------------
+ED-1  Low  [experiment by the reviewer; code re-read by the lead pass]  _crypto/ssfed25519.c:838
+    SSFEd25519PubKeyFromSeed (also used by KeyGen) wipes the hash and the scalar but not the local
+    point A, whose projective coordinates depend on the secret scalar. The stack scrub clears only
+    the frames below. Sign wipes its equivalent, R. All four coordinates were found in dead stack.
+    docs/_crypto/ssfed25519.md says the scrub is there so intermediates do not linger. No key
+    recovery was attempted. This is what remains of EC-05.
+    Fix: SSFCryptSecureZero(&A, sizeof(A)) beside the other two.
+
+--- no finding --------------------------------------------------------------------------------------
+ssfsha1, ssfsha2, ssfsha3, ssfhmac, ssfhkdf, ssfaes, ssfaesctr, ssfaesgcm, ssfaesccm, ssfaescmac,
+ssfaessiv, ssfchacha20, ssfpoly1305, ssfchacha20poly1305, ssfprng, ssfcrypt, ssflms, ssfslhdsa,
+ssfmldsa, ssfmlkem (read in full), and ssfbn, ssfrsa, ssfec, ssfecdsa, ssffe25519, ssfx25519,
+ssfcms, ssftls (read in full but for ssfecdsa.h and ssfx25519.h; ssfed25519.h was not read either).
+Checks run by the reviewers, with no mismatch, assert or sanitizer report:
+  - hashes, MACs, KDFs, ciphers and AEADs against Python, the cryptography package and OpenSSL;
+    GCM counter wrap (listed in crypto_audit.txt as reading only) against OpenSSL
+  - ML-KEM, ML-DSA and SLH-DSA against OpenSSL; LMS/HSS against an independent RFC 8554 signer;
+    ML-DSA rounding exhaustively over [0, q)
+  - P-256 and P-384 comb tables recomputed: no bad entry
+  - 18711 mutated CMS messages; 4426 single-bit flips of signed CMS messages, none of which
+    verified; 6748 ECDSA verify calls, no mutant accepted
+BN, RSA, X25519 and Ed25519 arithmetic were judged by reading; they had no separate driver.
+
+=====================================================================================================
+PART 5  _storage
+=====================================================================================================
+--- ssfcfg ------------------------------------------------------------------------------------------
+CFG-1  Medium  [experiment]  _storage/ssfcfg.c:143
+    SSFCfgWrite() skips the write when the length, version and CRC-16 match what is stored; it
+    does not compare the data. Different data with the same CRC is not written, and the return
+    value says "already stored". Docs mention "(CRC compared)" but not this consequence.
+    Scenario: about 1 change in 65536 is silently dropped; data chosen by an attacker can be made
+      to match. Reproduced with two 4-byte values.
+    Fix: compare the bytes while reading them back; they are read already.
+CFG-2  Medium  [experiment]  _storage/ssfcfg.c:143
+    The check computes a CRC over the stored data but never looks at the stored CRC field. With a
+    damaged CRC field and good data, Read reports the block as invalid, while Write of the same
+    data says it is already stored. Writing the defaults again never repairs it.
+    Fix: also require the stored CRC to equal the computed one before skipping.
+CFG-3  Low  [experiment for the version, reading for power loss]  _storage/ssfcfg.c:156, :193
+    The CRC covers the data only: one flipped bit turned version 1 into 17, or into 4097, and Read
+    accepted it. A write erases the block first, so power loss during it loses the old
+    configuration as well; the docs do not say so.
+    Fix: include the header in the CRC (a format change); document the power-loss behaviour.
+
+--- ssfnand -----------------------------------------------------------------------------------------
+"Glitch" means SSF_NAND_PORT_READ returning false, which the port contract allows. The simulator
+cannot produce one while powered, which is why the unit tests do not show NAND-1 and NAND-5; a
+read-fault hook like ssffssim's is worth adding.
+
+NAND-1  Medium (top of the range)  [experiment]  _storage/ssfnand.c:594, :819, :835, :936, :1365
+    When a compaction fails, the sector goes on logging to its old block although flash may already
+    hold something that overrides it. Later programs return true and read back correctly, then are
+    lost at the next mount:
+      a) scrub: the new commit lands, its read-back and the next read glitch. A program after it
+         is acknowledged; after remount those bytes read 0xFF with success.
+      b) a log page lands and two reads glitch; the program fails. A retry with other data is
+         acknowledged; after remount the first data is back.
+         Through ssffs: a write of "a" returns OK and reads back 0x44; after remount "a" is the
+         old 0x22 with outcome OK.
+      c) a page program fails, then the compaction glitches. The next program is acknowledged;
+         after remount the whole sector is unreadable.
+    Running out of blocks reaches the same state without a glitch [reading].
+    Fix: set the sector's SUSPECT flag before each of those failure returns, so the next program
+      compacts to a newer generation. The reviewer tried this on a scratch copy: all four cases
+      then gave the right data. No unit test was run on it.
+NAND-2  Medium  [experiment]  _storage/ssfnand.c:832-841
+    When a page of the old image is unreadable, the compaction marks it bad but still puts the
+    caller's new bytes in it and returns true. Those bytes are unreadable at once. docs promise
+    that a program that returned true reads back. ND17 accepts losing the old bytes around it,
+    not this. Through ssffs it appears as spurious DEVICE errors.
+    Fix: when the program overlaps such a page, commit the image without it and append it as a log
+      record; return false if there is no room.
+NAND-3  Medium  [experiment]  _storage/ssfnand.c:1116
+    At mount any bad-mark byte other than 0xFF makes the block BAD, even when it holds a valid
+    commit. One flipped bit in that byte removed an active block; newer data read as erased, with
+    success. Needs a part whose ECC does not cover that spare byte, which ND07 notes is possible.
+    Fix: if the block holds a valid commit, believe the commit, as the layer never writes
+      factory-bad blocks; otherwise count set bits.
+NAND-4  Medium  [experiment]  _storage/ssfnand.c:1051, :1062, :1131
+    When the active commit page decays past ECC, mount uses the older block of that sector if it is
+    still there: the read returned 0x11, with success, where 0x22 was current. Docs say such a
+    sector "loses its data", and also that a read is "never wrong data"; a silent rollback is
+    neither.
+    Fix: the commit page's header copies usually still decode. If one shows a newer generation than
+      the best good commit, fail the sector's reads until it is erased.
+NAND-5  Medium  [experiment]  _storage/ssfnand.c:591-610
+    SSFNANDEraseStart's block search treats a port read failure as a bad block and goes on to the
+    next. One erase during an outage marked 15 of 16 blocks failed. After an outage of 10 reads 14
+    of 16 were still retired after remount, because the next commit stores the map; only Format
+    clears it.
+    Fix: return false on a port failure without marking the block, as Compact does, and set
+      SUSPECT as in NAND-1.
+NAND-6  Low  [experiment]  Small block pools
+    A power cut leaves a compaction's commit page marginal. Mount accepts it and the older block is
+    then erased. If the commit page fails later the whole sector reads as erased, including data
+    the interrupted program did not touch. ND18 accepts a late-failing suspect page but does not
+    mention this size of loss.
+    Fix: erase that older block last while the sector is SUSPECT.
+NAND-7  Low  [reading]  _storage/ssfnand.c:1130
+    A commit with generation 0xFFFFFFFF (crafted flash) wraps the next generation to 0, so every
+    later write to the sector is lost at each remount. Fix: reject that generation.
+Info [reading]: Format leaves a block that will not erase with its old commit; the comment at
+    :1248 omits that SSFNANDTask also changes the sector.
+
+--- ssffs -------------------------------------------------------------------------------------------
+FS-1  Medium  [experiment]  _storage/ssffs.c:1339, :2624
+    When a file version is removed, its size is subtracted from the sector's live count only if its
+    slot still reads. If the slot has decayed the count stays too high, and the next reclaim of
+    that sector fails SSF_ASSERT(sec->liveBytes == 0).
+    Scenario: a mounted volume, one bit of one slot decays, the file is rewritten or read: within
+      30 writes the device resets. Reproduced with program units 1 and 16. Mount recomputes the
+      count, so it is one reset per event, not a loop. ssffs_audit2.txt:182, which says this assert
+      cannot be reached from flash content, covers only the copy path.
+    Fix: when a removed version's slot does not read, recompute the sector's live count from the
+      index.
+FS-2  Low  [reading]  _storage/ssffs.c:797-834
+    After a lost slot, data that begins with 0xFF is taken for free space, so a later write can
+    program those units a second time. Matters only on flash with ECC (program unit 16) and 16 or
+    more leading 0xFF bytes. Fix: close the sector when a slot is lost.
+FS-3  Low  [reading]  _storage/ssffs.c:789
+    Entry indexes are returned as int16_t but SSF_FS_MAX_FILES may be up to 65535; entries above
+    32767 are never found. Fix: cap the option at 32767.
+
+--- ssffsr, ssffssim, ssfnandsim --------------------------------------------------------------------
+ssffsr: read in full, no finding. Simulators: light read, no functional finding.
+Info [reading]: ssfnandsim.c:351 counts bit errors in 8 bits while SSF_NAND_SIM_MAX_ERRORS may be up
+    to 65535; 256 flips in one codeword would read as clean.
+
+=====================================================================================================
+PART 6  _net
+=====================================================================================================
+--- ssfnetsock --------------------------------------------------------------------------------------
+NSK-1  Medium  [experiment]  _net/ssfnetsock.c:995-996
+    pollOpen() and the resolver poll use select(), and FD_SET is called without checking that the
+    descriptor is below FD_SETSIZE (1024 on Linux). With the socket on fd 1101 UBSan reports index
+    17 of a 16-word set: a write past the stack variable.
+    Scenario: a host process with over 1024 descriptors open, or a descriptor leak.
+    Fix: refuse such a descriptor on POSIX, or use poll().
+NSK-2  Low  [reading]  _net/ssfnetsock.c:1000
+    A select() interrupted by a signal (EINTR) fails the open, and connect() returning EINTR moves
+    to the next address. Fix: treat EINTR as still pending.
+
+--- ssfnetws, ssfnettreck, ssfmqttpkt ---------------------------------------------------------------
+No finding. ssfnetws: Info [reading], non-minimal payload lengths are accepted (RFC 6455 5.2).
+ssfnettreck was read only; it needs the Treck headers to compile.
+
+--- ssftlsc, ssftlsd, ssftlsrec ---------------------------------------------------------------------
+TLSC-1  Low  [experiment; target time is an estimate]  _net/ssftlsc.c:2086
+    The duplicate check in CertificateRequest compares each extension with all earlier ones. A
+    16 KB message with 4091 empty extensions, from a server not yet authenticated, costs 8.4
+    million steps (20 ms on the host; some tenths of a second on a 200 MHz MIPS, from N1). The
+    server's equivalent was made linear under N1.
+    Fix: track the recognized types in a bitmask, as ssftlsd does.
+Info: _opt/ssftlsd_opt.h:46, the comment on records before a KeyUpdate sits above
+    SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT, so a security opt-out reads like a record count.
+ssftlsd and ssftlsrec: no finding. No way was found to skip Certificate, CertificateVerify or
+Finished, to bypass required client authentication, or to reach an assert from the peer.
+
+--- ssfhttphdr, ssfhttpc, ssfhttpd, ssfmqttc, ssfawsprov, ssfsntpc ----------------------------------
+HTTPD-1  High  DONE  [experiment]  _net/ssfhttpd.c:2383, cause at :1415 (_SSFHTTPDBeginBody)
+    A request head that exactly fills the receive buffer (SSF_HTTPD_CONFIG_RX_BUF_SIZE, default
+    2048) is accepted as complete. If it announces a body, the connection goes on to read it with
+    no room left, and SSF_ASSERT(conn->rxLen < sizeof(conn->rx)) fires.
+    Scenario: one request with a padded header, head exactly 2048 bytes:
+      - "GET /" with Transfer-Encoding: chunked, on a route that takes no body; or
+      - a POST with Content-Length: 5 or chunked to a streamed route whose handler does not answer
+        at once.
+      No credentials are needed unless the matched route has an authFn. A head one byte shorter is
+      handled correctly, and an unrouted target gets its 404. Buffered routes with a chunked body
+      and a fallbackFn take the same path [reading].
+    Fix: in _SSFHTTPDBeginBody, before the handler runs, answer 431 and close when a body is still
+      to come and headLen fills the buffer. Add a test at the exact size.
+    DONE: as above; a Content-Length over the route's limit stays 413. Test _SSFHTTPDUTFullHead: 11
+      requests, head filling the buffer and one byte shorter; it failed on the assert before the
+      fix. Spot check: the ssfhttpd unit test under ASan and UBSan.
+HTTPD-2  Medium  [experiment]  _net/ssfhttpd.c:1853-1872
+    The 417 for an unmet Expect is sent before isHead is set, so the answer to
+    "HEAD / ... Expect: foo" carries a 19-byte body and the connection stays open.
+    Scenario: behind a proxy that reuses its connection and forwards the Expect, those 19 bytes are
+      taken as the start of the next response, which may belong to another user (RFC 9110 9.3.2).
+    Fix: set isHead from the parsed method before any answer can be made.
+HTTPD-3  Low  [experiment]  _net/ssfhttpd.c  _SSFHTTPDPumpLinger
+    Received bytes return before the deadline is tested. A client that keeps sending held its
+    connection 4 s with a 2 s limit, and was still open. By reading, six such clients (the default
+    MAX_CONNS) hold every slot, and the task never reports idle. docs/_net/ssfhttpd.md:73 promises
+    the limit.
+    Fix: test the deadline first.
+HTTPC-1  Medium  [experiment]  _net/ssfhttpc.c:1991-1992, assert at :211
+    SSFHTTPCCancel() calls doneFn and then always posts CANCEL. If doneFn calls SSFHTTPCClose(),
+    which the docs allow from any callback, CLOSE is handled first and frees the slot, and CANCEL
+    then fails SSF_ASSERT(conn->pending > 0u). Reproduced before the request was handled and while
+    connecting. Application timing, not a peer, triggers it.
+    Fix: after doneFn, post CANCEL only if the connection is not closing.
+HTTPC-2  Medium  [experiment]  _net/ssfhttpc.c:1515-1526, assert at :211
+    keepAliveIdle expires, SSFHTTPCTask() queues SHUT_DONE, and the application calls
+    SSFHTTPCClose() before the next SSFSMTask(). The SHUT_DONE handler frees the slot while CLOSE
+    is still queued, and CLOSE asserts. The window is one loop pass per idle close: a rare field
+    reset. The earlier fix (A01, wip/httpc_audit.txt) does not cover this order.
+    Fix: free the slot there only when no event is pending; otherwise let the queued CLOSE do it.
+No finding: ssfhttphdr, ssfmqttc, ssfawsprov, ssfsntpc. The last three were read, not run.
+
+--- BLD-1  Info  [experiment]  compiler warnings ----------------------------------------------------
+gcc -Wall -Wextra over every module but ssfnettreck, unit tests on and off:
+  _net/ssftlsc.c:160       _SSFTLSCGet24 unused in every build. Its last callers moved to
+                           ssftlsrec.c in 0617cb5. DONE: deleted; ssftlsc.c compiles with no
+                           warning, unit tests on or off.
+  _net/ssftlsrec.c:123,133 _SSFTLSRecSelfStr and _SSFTLSRecPeerStr unused with unit tests off.
+  _storage/ssffsr.c:552    parameters seq, nonce, start unused with unit tests off (-Wextra).
+  _storage/ssffsr.c:1271   parameter isSkip unused in both (-Wextra).
+
+=====================================================================================================
+LIMITS OF THIS AUDIT
+=====================================================================================================
+- Host only: x86-64 Linux, gcc. Big-endian, 32-bit and 16-bit behaviour was judged by reading.
+- Constant-time behaviour of the generated code was not measured.
+- No unit test, cross build or full suite was run, and the unit tests were not reviewed.
+- No live TLS handshake or network fuzzing. Windows code paths and ssfnettreck were read only.
+- Encrypted ssffs and ssffsr over ssfnand were not run.
+- Earlier audits in wip/ were used to avoid repeating accepted decisions; several were searched
+  rather than read in full.
+- "No finding" means none was found by this review, not a proof.

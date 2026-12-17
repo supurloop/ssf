@@ -53,7 +53,7 @@ CFG-2   Medium  ssfcfg       DONE block with a damaged stored CRC can never be r
 NSK-1   Medium  ssfnetsock   DONE FD_SET on an fd >= FD_SETSIZE writes out of bounds
 X509-1  Medium  ssfx509      DONE unauthenticated chain forces 15 slow RSA verifies in one call
 NAND-1  Medium  ssfnand      DONE after a failed compaction, acknowledged writes are lost at remount
-NAND-2  Medium  ssfnand      program into an unreadable image page returns true, data unreadable
+NAND-2  Medium  ssfnand      DONE program into an unreadable image page returns true
 NAND-3  Medium  ssfnand      DONE one flipped bad-mark bit drops a committed block: old data, success
 NAND-4  Medium  ssfnand      DONE decayed commit page rolls the sector back to old data, success
 NAND-5  Medium  ssfnand      DONE a short read outage retires nearly every block
@@ -402,13 +402,19 @@ NAND-1  Medium (top of the range)  DONE  [experiment]  _storage/ssfnand.c:594, :
       could be read, and programming those bytes again asserted. Test _SSFNANDUTAfterFailure, 5
       cases, each red before the fix. Spot check: the ssfnand unit test under ASan and UBSan; a),
       b), c) and the ssffs case above with a glitching port; ssfnand-upper-p16 and -p1.
-NAND-2  Medium  [experiment]  _storage/ssfnand.c:832-841
+NAND-2  Medium  DONE  [experiment]  _storage/ssfnand.c:832-841
     When a page of the old image is unreadable, the compaction marks it bad but still puts the
     caller's new bytes in it and returns true. Those bytes are unreadable at once. docs promise
     that a program that returned true reads back. ND17 accepts losing the old bytes around it,
     not this. Through ssffs it appears as spurious DEVICE errors.
     Fix: when the program overlaps such a page, commit the image without it and append it as a log
       record; return false if there is no room.
+    DONE: as proposed; the program is left out of the image whole, so a cut cannot leave part of
+      it. Limit: the next compaction of the sector marks the whole page unreadable (ND17 c), the
+      logged bytes included, as it does for any log record over such a page. Reads of them then
+      fail, never wrong data. Test _SSFNANDUTProgramBad (cuts and failures at each op, no room),
+      red before the fix. Spot check: the ssfnand unit test under ASan and UBSan; the case above
+      replayed; ssfnand-upper-p16 and -p1.
 NAND-3  Medium  DONE  [experiment]  _storage/ssfnand.c:1116
     At mount any bad-mark byte other than 0xFF makes the block BAD, even when it holds a valid
     commit. One flipped bit in that byte removed an active block; newer data read as erased, with

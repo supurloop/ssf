@@ -800,14 +800,24 @@ static bool _SSFNANDReadSector(SSFNAND_t *nand, uint16_t s, uint32_t w0, uint8_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the log pages a program of len bytes takes.                                           */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFNANDLogPages(const SSFNAND_t *nand, uint32_t len)
+{
+    return (len + nand->payloadSize - 1u) / nand->payloadSize;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Compacts sector s into a fresh block whose image is its current bytes overlaid with len bytes */
 /* of data at within (plan 9.2): the program is done when the commit lands. An image page whose  */
 /* bytes do not all read is written blank and marked in the commit (ND17). A block whose program */
 /* fails is marked failed and another taken. Returns false when no block is left or a port read  */
-/* fails (the taken block stays garbage).                                                        */
+/* fails (the taken block stays garbage). A program that overlaps such an image page is left out */
+/* whole, *isMergedOut is false and the new block has room to log it (NAND-2); returns false if  */
+/* it would not.                                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const uint8_t *data,
-                            uint32_t len)
+                            uint32_t len, bool *isMergedOut)
 {
     SSFNANDSector_t *sec = &nand->sector[s];
     const SSFNANDPart_t *part = _SSFNANDPartOf(nand, s);
@@ -823,7 +833,9 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
     uint16_t k;
     uint8_t kind;
     bool isOK;
+    bool isRestart;
 
+    *isMergedOut = true;
     for (;;)
     {
         b = _SSFNANDTakeBlock(nand);
@@ -834,21 +846,35 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
 
         /* Image pages: the old block stays authoritative while they are written (DR05) */
         isOK = true;
+        isRestart = false;
         for (k = 0; isOK && (k < part->imagePages); k++)
         {
             ps = (uint32_t)k * nand->payloadSize;
             pe = SSF_MIN(part->sectorSize, ps + nand->payloadSize);
+            a = SSF_MAX(ps, within);
+            e = SSF_MIN(pe, within + len);
             memset(nand->writeBuf, 0xff, nand->geo.pageSize);
             nand->isPortFailed = false;
             if (_SSFNANDReadSector(nand, s, ps, nand->writeBuf, pe - ps) == false)
             {
                 /* A port failure is not the data's: give up rather than mark the page */
                 if (nand->isPortFailed) return false;
+
+                /* Does the program have bytes in the page? */
+                if (a < e)
+                {
+                    /* Yes, they would not read: start over without any of the program, as */
+                    /* a cut must not leave part of it, if the log can take it after       */
+                    if ((part->imagePages + 1u + _SSFNANDLogPages(nand, len)) >
+                        nand->geo.pagesPerBlock) return false;
+                    len = 0;
+                    *isMergedOut = false;
+                    isRestart = true;
+                    break;
+                }
                 bad[k / 8u] |= (uint8_t)(1u << (k % 8u));
                 memset(nand->writeBuf, 0xff, pe - ps);
             }
-            a = SSF_MAX(ps, within);
-            e = SSF_MIN(pe, within + len);
             if (a < e) memcpy(&nand->writeBuf[a - ps], &data[a - within], e - a);
             memset(&hdr, 0, sizeof(hdr));
             hdr.kind = SSF_NAND_KIND_IMAGE;
@@ -859,6 +885,8 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
             _SSFNANDFinishPage(nand, &hdr);
             isOK = _SSFNANDWritePage(nand, b, k, &kind, &rhdr);
         }
+
+        if (isRestart) continue;
 
         /* The commit after the image makes it authoritative */
         if (isOK)
@@ -886,44 +914,28 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes len bytes of data at byte within of sector s as one log record, or by compaction when  */
-/* the log has no room or a page fails (plan 8.5, 9.2; DR07). Returns true once on NAND and     */
-/* verified (U1, ND08).                                                                          */
+/* Logs len bytes of data at within to sector s's active block, which has room. Returns false at */
+/* the first page that fails (ND08), with none of the record indexed, though its pages may be    */
+/* good.                                                                                         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, const uint8_t *data,
-                                uint32_t len)
+static bool _SSFNANDLog(SSFNAND_t *nand, uint16_t s, uint32_t within, const uint8_t *data,
+                        uint32_t len)
 {
     SSFNANDSector_t *sec = &nand->sector[s];
     SSFNANDRec_t rec;
     SSFNANDHdr_t hdr;
     SSFNANDHdr_t rhdr;
-    uint32_t pages = (len + nand->payloadSize - 1u) / nand->payloadSize;
-    uint32_t seg = 0;
+    uint32_t pages = _SSFNANDLogPages(nand, len);
+    uint32_t seg;
     uint32_t at;
     uint16_t page;
-    uint16_t old;
     uint8_t kind;
     bool isOK;
 
-    if (sec->block == SSF_NAND_NONE)
-    {
-        if (pages >= nand->geo.pagesPerBlock) return _SSFNANDCompact(nand, s, within, data, len);
-        if (_SSFNANDAlloc(nand, s) == false) return false;
-    }
-
-    /* Nothing can be merged with bytes that are lost */
-    else if ((sec->flags & SSF_NAND_SECTOR_DECAYED) != 0) return false;
-
-    /* A suspect or scrub-marked sector is rewritten first, the program merged (plan 10.1) */
-    else if ((sec->flags & SSF_NAND_SECTOR_REWRITE) != 0)
-    { return _SSFNANDCompact(nand, s, within, data, len); }
-
     memset(&rec, 0, sizeof(rec));
-    page = sec->nextPage;
-    while (seg < pages)
+    for (seg = 0; seg < pages; seg++)
     {
-        if ((seg == 0) && (((uint32_t)page + pages) > nand->geo.pagesPerBlock))
-        { return _SSFNANDCompact(nand, s, within, data, len); }
+        page = sec->nextPage;
         at = seg * nand->payloadSize;
         memset(&hdr, 0, sizeof(hdr));
         hdr.kind = SSF_NAND_KIND_LOG;
@@ -940,27 +952,65 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
 
         /* Index what the page holds as the next mount would see it */
         _SSFNANDScanPage(nand, s, &rec, page, kind, &rhdr, false, false);
-        page++;
-        sec->nextPage = page;
-        seg++;
+        sec->nextPage++;
+        if (isOK == false)
+        {
+            for (at = 0; at <= seg; at++) nand->logLen[s][page - at] = 0;
+            return false;
+        }
+    }
+    return true;
+}
 
+/* --------------------------------------------------------------------------------------------- */
+/* Writes len bytes of data at byte within of sector s as one log record, or by compaction when  */
+/* the log has no room, the sector is to be rewritten or a page fails (plan 8.5, 9.2; DR07); by  */
+/* both over bytes that do not read (NAND-2). Returns true once on NAND and verified (U1, ND08). */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, const uint8_t *data,
+                                uint32_t len)
+{
+    SSFNANDSector_t *sec = &nand->sector[s];
+    uint32_t pages = _SSFNANDLogPages(nand, len);
+    uint16_t old;
+    bool isCompact = false;
+    bool isMerged;
+
+    if (sec->block == SSF_NAND_NONE)
+    {
+        if (pages >= nand->geo.pagesPerBlock) isCompact = true;
+        else if (_SSFNANDAlloc(nand, s) == false) return false;
+    }
+
+    /* Nothing can be merged with bytes that are lost */
+    else if ((sec->flags & SSF_NAND_SECTOR_DECAYED) != 0) return false;
+
+    /* A suspect or scrub-marked sector is rewritten first, the program merged (plan 10.1) */
+    else if ((sec->flags & SSF_NAND_SECTOR_REWRITE) != 0) isCompact = true;
+
+    if (isCompact || (((uint32_t)sec->nextPage + pages) > nand->geo.pagesPerBlock))
+    {
+        if (_SSFNANDCompact(nand, s, within, data, len, &isMerged) == false) return false;
+        if (isMerged) return true;
+    }
+
+    /* Each turn that fails a page fails its block, so this ends */
+    while (_SSFNANDLog(nand, s, within, data, len) == false)
+    {
         /* A failed page (ND08) retires its block (DR07), in the new commit's grown-bad map */
         /* (ND16): the sector is compacted with the program merged, so the failed page is    */
         /* never below a later record, where the next mount would make the sector LOST       */
-        if (isOK == false)
+        old = sec->block;
+        nand->blockState[old] = SSF_NAND_BLOCK_FAILED;
+        if (_SSFNANDCompact(nand, s, within, data, len, &isMerged) == false)
         {
-            _SSFNANDRecDrop(nand, s, &rec);
-            old = sec->block;
-            nand->blockState[old] = SSF_NAND_BLOCK_FAILED;
-            if (_SSFNANDCompact(nand, s, within, data, len)) return true;
+            /* The old data stands. The next program compacts, as one logged after the failed */
+            /* record's pages could be lost at a mount                                         */
             nand->blockState[old] = SSF_NAND_BLOCK_ACTIVE;
-
-            /* The old data stands: forget the record, though its pages may be good. The next */
-            /* program compacts, as one logged after these pages could be lost at a mount      */
-            for (; seg > 0; seg--) nand->logLen[s][page - seg] = 0;
             sec->flags |= SSF_NAND_SECTOR_SUSPECT;
             return false;
         }
+        if (isMerged) return true;
     }
     return true;
 }
@@ -1451,6 +1501,7 @@ bool SSFNANDTask(SSFNAND_t *nand)
     uint16_t b;
     uint16_t s;
     uint16_t erased = 0;
+    bool isMerged;
     bool isWork = false;
 
     SSF_REQUIRE(nand != NULL);
@@ -1471,7 +1522,7 @@ bool SSFNANDTask(SSFNAND_t *nand)
             ((nand->sector[s].flags & SSF_NAND_SECTOR_SCRUB) == 0) ||
             ((nand->sector[s].flags & SSF_NAND_SECTOR_DECAYED) != 0)) continue;
         /* On failure the mark goes: a later read or program finds the sector again */
-        if (_SSFNANDCompact(nand, s, 0, NULL, 0) == false)
+        if (_SSFNANDCompact(nand, s, 0, NULL, 0, &isMerged) == false)
         { nand->sector[s].flags &= (uint8_t)~SSF_NAND_SECTOR_SCRUB; }
         isWork = true;
     }

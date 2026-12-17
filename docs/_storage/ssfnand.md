@@ -57,7 +57,9 @@ no heap.
   per call. A read never writes.
 - **Unreadable data:** a read returns `false` for bytes that cannot be read, never wrong data.
   If a compaction meets such bytes, the new block marks their image pages unreadable and
-  writes continue.
+  writes continue. A program over such a page is logged after the compaction, so it reads back,
+  but the next compaction of the sector makes it unreadable with the rest of the page. Erase the
+  sector to clear it.
 - **Wear leveling:** dynamic. Every compaction and upper erase takes the least-erased free
   block of the whole device. After a reboot, blocks that were erased and not yet used lose
   their counts and go first.
@@ -442,7 +444,8 @@ bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 ```
 
 Upper port program: writes the bytes as one log record, or by compacting the sector with them
-when the log is full, the sector is suspect after a mount or a failure, or a page fails. Returns
+when the log is full, the sector is suspect after a mount or a failure, or a page fails; over
+[unreadable data](#notes) it does both. Returns
 once the data is on NAND and read back. The bytes must not have been programmed since the
 sector's last erase (`SSF_REQUIRE`).
 
@@ -453,8 +456,8 @@ sector's last erase (`SSF_REQUIRE`).
 | `data` | in | `const uint8_t *` | `len` bytes. Non-`NULL`. |
 | `len` | in | `size_t` | ≥ 1; the bytes within one sector |
 
-**Returns:** `true` if programmed; `false` if no block could take it (none left, or the port
-failed), with the old data still in place, or if the sector's commit page was lost (erase it
+**Returns:** `true` if programmed; `false` if no block could take it (none left, the port failed,
+or no log room for a program over unreadable data), with the old data still in place, or if the sector's commit page was lost (erase it
 first). Failed bytes may be programmed again, with any data; if nothing more is written to the
 sector, they may appear after a remount.
 

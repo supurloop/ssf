@@ -294,6 +294,20 @@ static SSFNetSockLen_t _SSFNetSockAddrPrepare(const SSFNetSock_t *s, uint8_t idx
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if an fd_set can hold sock, else false: FD_SET() would write past the set.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNetSockCanSelect(SSFNetSockHandle_t sock)
+{
+    SSF_REQUIRE(sock != SSF_NETSOCK_INVALID);
+
+#ifdef _WIN32
+    return true;                     /* A Winsock set is a list of sockets, whatever their value */
+#else
+    return (sock < (int)FD_SETSIZE);
+#endif
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the socket was set non-blocking, else false.                                  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNetSockSetNonBlocking(SSFNetSockHandle_t sock)
@@ -543,7 +557,7 @@ static SSFNetSockLookupResult_t _SSFNetSockLookupPoll(SSFNetSockLookup_t *l, SSF
     SSF_REQUIRE(s != NULL);
 
     fd = DNSServiceRefSockFD(l->ref);
-    if (fd < 0) l->isFailed = true;
+    if ((fd < 0) || (_SSFNetSockCanSelect(fd) == false)) l->isFailed = true;
 
     /* DNSServiceProcessResult() blocks unless a reply is waiting, so check the socket first. */
     for (i = 0; (i < SSF_NETSOCK_DNSSD_MAX_READS) && (l->isDone == false) &&
@@ -885,6 +899,13 @@ static SSFNetIOResult_t _SSFNetSockConnectNext(SSFNetSock_t *s)
         { sock = (SSFNetSockHandle_t)socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP); }
         else sock = (SSFNetSockHandle_t)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (sock == SSF_NETSOCK_INVALID) continue;
+        /* Is it a TCP socket that pollOpen() could not wait for? */
+        if ((s->type == SSF_NETSOCK_TYPE_TCP) && (_SSFNetSockCanSelect(sock) == false))
+        {
+            /* Yes, refuse it before anything is sent */
+            (void)SSF_NETSOCK_CLOSE(sock);
+            continue;
+        }
         if (_SSFNetSockSetNonBlocking(sock) == false) { (void)SSF_NETSOCK_CLOSE(sock); continue; }
 
         rc = connect(SSF_NETSOCK_FD(sock), (struct sockaddr *)&sin, len);

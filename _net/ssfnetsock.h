@@ -94,7 +94,8 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-/* Prepares the instance as a TCP or UDP transport. Pass &s->transport to the client. */
+/* Prepares the instance as a TCP or UDP transport. Pass &s->transport to the client. A TCP open */
+/* waits with select(), so on POSIX it fails if its descriptor would be FD_SETSIZE or above.     */
 void SSFNetSockInit(SSFNetSock_t *s, SSFNetSockType_t type);
 
 /* Closes any open connection and releases the instance. */

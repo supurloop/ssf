@@ -51,7 +51,15 @@
 #include <sys/select.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <sys/resource.h>
+#define SSF_NETSOCK_UT_HIGH_FD       (1u)
+#endif
 #endif /* _WIN32 */
+
+#ifndef SSF_NETSOCK_UT_HIGH_FD
+#define SSF_NETSOCK_UT_HIGH_FD       (0u)
+#endif
 
 #ifndef __APPLE__
 #undef htons                         /* ssfport.h defines its own; see ssfnetsock.c */
@@ -96,6 +104,10 @@ typedef struct
 
 static SSFNetSock_t _utSocks[SSF_NETSOCK_UT_INSTANCES];
 extern bool _ssfNetSockUTNoCancel;   /* ssfnetsock.c test hook */
+
+#if SSF_NETSOCK_UT_HIGH_FD == 1u
+static SSFNetSockUTFd_t _utFds[FD_SETSIZE];
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Opens loopback listeners on one ephemeral port for IPv4 and, if available, IPv6.              */
@@ -837,6 +849,75 @@ static void _SSFNetSockUTListener(void)
     SSFNetSockDeInit(child);
 }
 
+#if SSF_NETSOCK_UT_HIGH_FD == 1u
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a TCP open whose descriptor select() cannot take is refused, the highest it   */
+/* can take connects, and UDP, which does not use select(), is not affected (repo audit NSK-1).  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockUTHighFd(SSFNetSock_t *s, const SSFNetSockUTListener_t *l)
+{
+    SSFNetTransport_t *t = &s->transport;
+    SSFNetSock_t *u = &_utSocks[1];
+    SSFNetSockUTFd_t peer;
+    SSFNetSockUTFd_t fd;
+    struct rlimit was;
+    struct rlimit lim;
+    uint32_t n = 0;
+    uint32_t i;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(l != NULL);
+
+    /* Can this process have descriptors that high? */
+    SSF_ASSERT(getrlimit(RLIMIT_NOFILE, &was) == 0);
+    lim = was;
+    if (lim.rlim_cur < (FD_SETSIZE + 16u)) lim.rlim_cur = FD_SETSIZE + 16u;
+    if ((lim.rlim_cur > lim.rlim_max) || (setrlimit(RLIMIT_NOFILE, &lim) != 0))
+    {
+        /* No */
+        printf("ssfnetsock: descriptor limit too low, high descriptor test skipped\n");
+        return;
+    }
+
+    /* Yes, use up every descriptor below FD_SETSIZE */
+    for (;;)
+    {
+        fd = dup(l->v4);
+        SSF_ASSERT(fd >= 0);
+        if (fd >= (int)FD_SETSIZE) break;
+        _utFds[n] = fd;
+        n++;
+    }
+    (void)SSF_NETSOCK_UT_CLOSE(fd);
+    SSF_ASSERT(n > 0u);
+
+    /* TCP is refused and leaves nothing open, so the same descriptor is still the next one */
+    SSF_ASSERT(t->open(t, "127.0.0.1", sizeof("127.0.0.1"), l->port) == false);
+    SSF_ASSERT(s->state == SSF_NETSOCK_STATE_CLOSED);
+    SSF_ASSERT(dup(l->v4) == fd);
+    (void)SSF_NETSOCK_UT_CLOSE(fd);
+
+    /* UDP works */
+    SSFNetSockInit(u, SSF_NETSOCK_TYPE_UDP);
+    SSF_ASSERT(u->transport.open(&u->transport, "127.0.0.1", sizeof("127.0.0.1"), l->port));
+    SSF_ASSERT((u->sock == fd) && (u->state == SSF_NETSOCK_STATE_CONNECTED));
+    SSFNetSockDeInit(u);
+
+    /* The highest descriptor below FD_SETSIZE connects */
+    n--;
+    (void)SSF_NETSOCK_UT_CLOSE(_utFds[n]);
+    SSF_ASSERT(t->open(t, "127.0.0.1", sizeof("127.0.0.1"), l->port));
+    SSF_ASSERT(s->sock == _utFds[n]);
+    SSF_ASSERT(_SSFNetSockUTPollOpen(s, SSF_NETSOCK_UT_WAIT_TICKS) == SSF_NET_IO_SUCCESS);
+
+    for (i = 0; i < n; i++) (void)SSF_NETSOCK_UT_CLOSE(_utFds[i]);
+    SSF_ASSERT(setrlimit(RLIMIT_NOFILE, &was) == 0);
+    peer = _SSFNetSockUTAccept(l);
+    (void)SSF_NETSOCK_UT_CLOSE(peer);
+    t->close(t);
+}
+#endif /* SSF_NETSOCK_UT_HIGH_FD */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfnetsock unit test.                                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -943,6 +1024,10 @@ void SSFNetSockUnitTest(void)
             (void)SSF_NETSOCK_UT_CLOSE(v6only.v4);
         }
     }
+
+#if SSF_NETSOCK_UT_HIGH_FD == 1u
+    _SSFNetSockUTHighFd(s, &l);
+#endif
 
     /* Refused connect to a port nobody listens on */
     {

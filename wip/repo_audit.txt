@@ -50,7 +50,7 @@ JSN-1   Medium  ssfjson,     DONE PrintHex / PrintBase64 assert, not false, when
 INI-1   Medium  ssfini       DONE INI over the length limit: GObjCreate returns true, empty object
 CFG-1   Medium  ssfcfg       DONE new data with the old data's CRC-16 is silently not written
 CFG-2   Medium  ssfcfg       DONE block with a damaged stored CRC can never be repaired
-NSK-1   Medium  ssfnetsock   FD_SET on an fd >= FD_SETSIZE writes out of bounds
+NSK-1   Medium  ssfnetsock   DONE FD_SET on an fd >= FD_SETSIZE writes out of bounds
 X509-1  Medium  ssfx509      DONE unauthenticated chain forces 15 slow RSA verifies in one call
 NAND-1  Medium  ssfnand      DONE after a failed compaction, acknowledged writes are lost at remount
 NAND-2  Medium  ssfnand      program into an unreadable image page returns true, data unreadable
@@ -487,12 +487,17 @@ Info [reading]: ssfnandsim.c:351 counts bit errors in 8 bits while SSF_NAND_SIM_
 PART 6  _net
 =====================================================================================================
 --- ssfnetsock --------------------------------------------------------------------------------------
-NSK-1  Medium  [experiment]  _net/ssfnetsock.c:995-996
+NSK-1  Medium  DONE  [experiment]  _net/ssfnetsock.c:995-996
     pollOpen() and the resolver poll use select(), and FD_SET is called without checking that the
     descriptor is below FD_SETSIZE (1024 on Linux). With the socket on fd 1101 UBSan reports index
     17 of a 16-word set: a write past the stack variable.
     Scenario: a host process with over 1024 descriptors open, or a descriptor leak.
     Fix: refuse such a descriptor on POSIX, or use poll().
+    DONE: refused (a decision: the targets are embedded). A TCP open fails before connecting;
+      UDP and accepted sockets do not use select() and are unaffected. The macOS lookup fails the
+      same way (reading only, not compiled here). Test _SSFNetSockUTHighFd, red before the fix.
+      Spot check: the ssfnetsock unit test under ASan and UBSan, with and without threads, and
+      with a descriptor limit of 1024, where the new test skips itself.
 NSK-2  Low  [reading]  _net/ssfnetsock.c:1000
     A select() interrupted by a signal (EINTR) fails the open, and connect() returning EINTR moves
     to the next address. Fix: treat EINTR as still pending.

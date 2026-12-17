@@ -92,6 +92,34 @@ static void _SSFCfgUTSameCRC(void)
         SSF_ASSERT(SSFCfgWrite(data, len, 0, 7) == false);
     }
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that writing the same data repairs a block whose stored CRC is damaged (CFG-2).    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTDamagedCRC(void)
+{
+    uint8_t data[4];
+    uint8_t in[4];
+    uint16_t inLen;
+    uint16_t crc;
+    uint8_t at;
+
+    memset(data, 0x5a, sizeof(data));
+    (void)SSFCfgWrite(data, sizeof(data), 0, 8);
+    SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 8) == false);
+
+    /* Flip a bit of the header's CRC, found by its value */
+    crc = SSFCRC16(data, sizeof(data), SSF_CRC16_INITIAL);
+    for (at = 0; memcmp(&_ssfCfgStorageRAM[0][at], &crc, sizeof(crc)) != 0; at++)
+    { SSF_ASSERT(at < 32u); }
+    _ssfCfgStorageRAM[0][at] ^= 0x10u;
+    SSF_ASSERT(SSFCfgRead(in, &inLen, sizeof(in), 0) == SSF_CFG_DATA_VERSION_INVALID);
+
+    SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 8));
+    SSF_ASSERT(SSFCfgRead(in, &inLen, sizeof(in), 0) == 8);
+    SSF_ASSERT((inLen == sizeof(data)) && (memcmp(in, data, sizeof(data)) == 0));
+    SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 8) == false);
+}
 #endif /* SSF_CFG_ENABLE_STORAGE_RAM */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -258,6 +286,7 @@ void SSFCfgUnitTest(void)
     SSF_ASSERT(data2[0] == 0xEE);
 
     _SSFCfgUTSameCRC();
+    _SSFCfgUTDamagedCRC();
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_ASSERT_TEST(SSFCfgInit());

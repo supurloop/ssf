@@ -49,7 +49,7 @@ JSN-1   Medium  ssfjson,     PrintHex / PrintBase64 assert, not false, when the 
                 ssfubjson
 INI-1   Medium  ssfini       INI over the length limit: GObjCreate returns true, empty object
 CFG-1   Medium  ssfcfg       DONE new data with the old data's CRC-16 is silently not written
-CFG-2   Medium  ssfcfg       block with a damaged stored CRC can never be repaired by rewriting it
+CFG-2   Medium  ssfcfg       DONE block with a damaged stored CRC can never be repaired by rewriting it
 NSK-1   Medium  ssfnetsock   FD_SET on an fd >= FD_SETSIZE writes out of bounds
 X509-1  Medium  ssfx509      unauthenticated chain forces 15 slow RSA verifies in one call
 NAND-1  Medium  ssfnand      DONE after a failed compaction, acknowledged writes are lost at remount
@@ -338,11 +338,12 @@ CFG-1  Medium  DONE  [experiment]  _storage/ssfcfg.c:143
     Fix: compare the bytes while reading them back; they are read already.
     DONE: as proposed. Test _SSFCfgUTSameCRC, red before the fix. Spot check: the ssfcfg unit test
       under ASan and UBSan, with and without threads.
-CFG-2  Medium  [experiment]  _storage/ssfcfg.c:143
+CFG-2  Medium  DONE  [experiment]  _storage/ssfcfg.c:143
     The check computes a CRC over the stored data but never looks at the stored CRC field. With a
     damaged CRC field and good data, Read reports the block as invalid, while Write of the same
     data says it is already stored. Writing the defaults again never repairs it.
     Fix: also require the stored CRC to equal the computed one before skipping.
+    DONE: as proposed. Test _SSFCfgUTDamagedCRC, red before the fix. Spot check as for CFG-1.
 CFG-3  Low  [experiment for the version, reading for power loss]  _storage/ssfcfg.c:156, :193
     The CRC covers the data only: one flipped bit turned version 1 into 17, or into 4097, and Read
     accepted it. A write erases the block first, so power loss during it loses the old

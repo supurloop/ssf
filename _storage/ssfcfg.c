@@ -100,6 +100,7 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
     uint16_t remainingLen;
     uint16_t chunkLen;
     size_t offset = 0;
+    uint16_t dataCRC;
     bool retVal = true;
 
     SSF_REQUIRE(data != NULL);
@@ -112,13 +113,16 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
     SSF_CFG_THREAD_SYNC_ACQUIRE();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
+    dataCRC = SSFCRC16(data, dataLen, SSF_CRC16_INITIAL);
+
     /* Is data already stored as expected in normal location? */
     SSF_CFG_READ_STORAGE((uint8_t *)&header, sizeof(header), dataId, offset);
 
-    /* Does the length, id, version, and magic match what is stored? */
+    /* Does the length, id, version, CRC, and magic match what is stored? */
     if ((header.dataLen == dataLen) &&
         (header.dataId == dataId) &&
         (header.dataVersion == dataVersion) &&
+        (header.dataCRC == dataCRC) &&
         (header.magic == SSF_CFG_MAGIC))
     {
         /* Yes, compare the data in chunks; equal CRCs would not prove equal data */
@@ -146,7 +150,7 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
     header.dataLen = dataLen;
     header.dataId = dataId;
     header.dataVersion = dataVersion;
-    header.dataCRC = SSFCRC16(data, dataLen, SSF_CRC16_INITIAL);
+    header.dataCRC = dataCRC;
     header.magic = SSF_CFG_MAGIC;
     SSF_CFG_ERASE_STORAGE(dataId);
     SSF_CFG_WRITE_STORAGE((uint8_t *)&header, sizeof(header), dataId, 0);

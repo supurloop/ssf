@@ -155,7 +155,7 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
 ```
 
 Erases and rewrites the sector for `dataId` with `data`, `dataVersion` and a CRC, unless it
-already holds the same length, version and data, to save flash wear.
+already holds the same length, version, data and CRC, to save flash wear.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

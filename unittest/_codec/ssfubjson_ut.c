@@ -289,6 +289,89 @@ static void _SSFUBJsonUTFullBuffer(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that only well-formed arrays are accepted (repo audit UBJ-2). Each text is tried   */
+/* as the whole message and, except for trailing data, as a member of an object.                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFUBJsonUTArrays(void)
+{
+    static const struct { const char *str; size_t len; bool isValid; bool isRootOnly; } cases[] =
+    {
+        /* Uncounted */
+        { "[]", 2, true, false },
+        { "[N]", 3, true, false },
+        { "[i\x01]", 4, true, false },
+        { "[NNi\x01NT" "NN]", 10, true, false },
+        { "[[][N]{}]", 9, true, false },
+        { "[Q]", 3, false, false },                         /* Not a type */
+        { "[S]", 3, false, false },                         /* No length */
+        { "[i\x01Q]", 5, false, false },
+        { "[i\x01S]", 5, false, false },
+        { "[NQ]", 4, false, false },
+        { "[[Q]]", 5, false, false },
+        { "[}", 2, false, true },
+        { "[", 1, false, true },
+        { "[N", 2, false, true },
+        { "[T", 2, false, true },
+
+        /* Counted: no close */
+        { "[#U\x00", 4, true, false },
+        { "[#U\x01i\x05", 6, true, false },
+        { "[#U\x02TF", 6, true, false },
+        { "[#U\x01[]", 6, true, false },
+        { "[#U\x02T", 5, false, true },                     /* One too few */
+        { "[#U\x01Q", 5, false, false },
+
+        /* Counted, with a type */
+        { "[$U#U\x00", 6, true, false },
+        { "[$U#U\x02\x01\x02", 8, true, false },
+        { "[$T#U\x03", 6, true, false },
+        { "[$U#U\x02\x01", 7, false, true },                /* One too few */
+
+        /* Trailing data */
+        { "[]zz", 4, false, true },
+        { "[]N", 3, false, true },
+        { "[][]", 4, false, true },
+        { "[i\x01]]", 5, false, true },
+        { "[#U\x01i\x05]", 7, false, true },
+        { "[#U\x01i\x05i\x06", 8, false, true },
+        { "[$U#U\x01\x01\x02", 8, false, true },
+        { "[$T#U\x03T", 7, false, true }
+    };
+    static const uint8_t pre[] = { '{', 'i', 1, 'a' };
+    SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
+    uint8_t *js;
+    size_t len;
+    size_t i;
+
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        /* Exact-size buffers, so that a sanitizer sees a read past the end */
+        len = cases[i].len;
+        js = (uint8_t *)malloc(len);
+        SSF_ASSERT(js != NULL);
+        memcpy(js, cases[i].str, len);
+        SSF_ASSERT(SSFUBJsonIsValid(js, len) == cases[i].isValid);
+        memset(path, 0, sizeof(path));
+        SSF_ASSERT(SSFUBJsonGetType(js, len, path) ==
+                   (cases[i].isValid ? SSF_UBJSON_TYPE_ARRAY : SSF_UBJSON_TYPE_ERROR));
+        free(js);
+        if (cases[i].isRootOnly) continue;
+
+        len += sizeof(pre) + 1u;
+        js = (uint8_t *)malloc(len);
+        SSF_ASSERT(js != NULL);
+        memcpy(js, pre, sizeof(pre));
+        memcpy(&js[sizeof(pre)], cases[i].str, cases[i].len);
+        js[len - 1u] = '}';
+        SSF_ASSERT(SSFUBJsonIsValid(js, len) == cases[i].isValid);
+        SSF_GPATH_SET_KEY(path[0], "a");
+        SSF_ASSERT(SSFUBJsonGetType(js, len, path) ==
+                   (cases[i].isValid ? SSF_UBJSON_TYPE_ARRAY : SSF_UBJSON_TYPE_ERROR));
+        free(js);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* ssfubjson unit test.                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFUBJsonUnitTest(void)
@@ -458,7 +541,7 @@ void SSFUBJsonUnitTest(void)
 
     /* (Hardening) Containers ending at the buffer end, and empty buffers, never over-read */
     {
-        /* [ # U 0 : count, no data */
+        /* [ # U 0 : count, no data; a valid empty array, as a counted one has no close */
         uint8_t poc1[] = { 0x5Bu, 0x23u, 0x55u, 0x00u };
         /* { i1 'k' U 0 : no close */
         uint8_t poc2[] = { 0x7Bu, 0x69u, 0x01u, 0x6Bu, 0x55u, 0x00u };
@@ -466,7 +549,7 @@ void SSFUBJsonUnitTest(void)
         /* [ $ 0x00 i 5 : optimized type 0 is invalid; last element ends at the buffer end */
         uint8_t poc3[] = { 0x5Bu, 0x24u, 0x00u, 0x69u, 0x05u };
 
-        SSF_ASSERT(SSFUBJsonIsValid(poc1, sizeof(poc1)) == false);
+        SSF_ASSERT(SSFUBJsonIsValid(poc1, sizeof(poc1)));
         SSF_ASSERT(SSFUBJsonIsValid(poc2, sizeof(poc2)) == false);
         SSF_ASSERT(SSFUBJsonIsValid(poc3, sizeof(poc3)) == false);
         SSF_ASSERT(SSFUBJsonIsValid(oneByte, 0) == false);
@@ -2171,5 +2254,6 @@ void SSFUBJsonUnitTest(void)
     }
 
     _SSFUBJsonUTFullBuffer();
+    _SSFUBJsonUTArrays();
 }
 

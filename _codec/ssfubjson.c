@@ -80,6 +80,18 @@ bool _SSFUBJsonObject(const uint8_t *js, size_t jsLen, size_t *indexInOut, size_
                       SSFUBJsonType_t *jtOut);
 
 /* --------------------------------------------------------------------------------------------- */
+/* Skips no-ops; returns true if an array's closing marker is next, else false.                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFUBJsonIsArrayClose(const uint8_t *js, size_t jsLen, size_t *indexInOut)
+{
+    SSF_REQUIRE(js != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+
+    while ((*indexInOut < jsLen) && (js[*indexInOut] == UBJ_TYPE_NOOP)) (*indexInOut)++;
+    return (*indexInOut < jsLen) && (js[*indexInOut] == UBJ_TYPE_ARRAY_CLOSE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if array found, else false; If true returns type/start/end on path index match.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut, size_t *startOut,
@@ -96,7 +108,6 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
     size_t len = (size_t)-1;
     SSFUBJsonType_t fjt;
     uint8_t t = 0;
-    bool isOpt;
 
     SSF_REQUIRE(js != NULL);
     SSF_REQUIRE(indexInOut != NULL);
@@ -126,8 +137,7 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
     (*indexInOut)++; if (*indexInOut >= jsLen) return false;
 
     /* Opt type field? */
-    isOpt = (js[*indexInOut] == UBJ_TYPE_ARRAY_OPT);
-    if (isOpt)
+    if (js[*indexInOut] == UBJ_TYPE_ARRAY_OPT)
     {
         (*indexInOut)++; if (*indexInOut >= jsLen) return false;
         t = js[*indexInOut];
@@ -181,9 +191,8 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
         /* Yes, no elements to parse */
         goto valDone;
     }
-    if (*indexInOut >= jsLen) return false;
     /* Is the array uncounted and closed right away? */
-    if ((js[*indexInOut] == UBJ_TYPE_ARRAY_CLOSE) && (len == (size_t)-1))
+    if ((len == (size_t)-1) && _SSFUBJsonIsArrayClose(js, jsLen, indexInOut))
     {
         /* Yes, no elements to parse */
         goto valDone;
@@ -205,12 +214,11 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
             found = _SSFUBJsonValue(js, jsLen, indexInOut, &valStart, &valEnd, NULL, depth, &djt,
                                     t);
         }
-        if (!found)
+        /* Is an element missing, unknown or incomplete? */
+        if (found == false)
         {
-            /* Is the array counted, so elements are missing? */
-            if (len != (size_t)-1) return false;
-            /* No, only its close may follow, checked below */
-            break;
+            /* Yes, invalid */
+            return false;
         }
         if (len != (size_t)-1) len--;
         /* Is the array counted and is this its last element? */
@@ -219,15 +227,11 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
             /* Yes, done */
             break;
         }
-        if (isOpt == false)
+        /* Is the array uncounted and closed after this element? */
+        if ((len == (size_t)-1) && _SSFUBJsonIsArrayClose(js, jsLen, indexInOut))
         {
-            if (*indexInOut >= jsLen) return false;
-            /* Is the array uncounted and closed after this element? */
-            if ((js[*indexInOut] == UBJ_TYPE_ARRAY_CLOSE) && (len == (size_t)-1))
-            {
-                /* Yes, done */
-                break;
-            }
+            /* Yes, done */
+            break;
         }
         curIndex++;
     }
@@ -238,16 +242,6 @@ valDone:
         /* Yes, the path matches nothing */
         *jtOut = SSF_UBJSON_TYPE_ERROR;
     }
-    if (isOpt == false)
-    {
-        if (*indexInOut >= jsLen) return false;
-        /* Is an uncounted array missing its closing marker? */
-        if ((js[*indexInOut] != UBJ_TYPE_ARRAY_CLOSE) && (len == (size_t)-1))
-        {
-            /* Yes, invalid */
-            return false;
-        }
-    }
     *aendOut = *indexInOut;
 
     /* Does the path end at this array? */
@@ -257,7 +251,14 @@ valDone:
         *endOut = *indexInOut;
         *jtOut = SSF_UBJSON_TYPE_ARRAY;
     }
+    /* Step past the close; only an uncounted array has one */
     if (len == (size_t)-1) (*indexInOut)++;
+    /* Is this the top-level array with trailing data after it? */
+    if ((depth == 0) && (*indexInOut != jsLen))
+    {
+        /* Yes, invalid */
+        return false;
+    }
     return true;
 }
 
@@ -287,9 +288,8 @@ static bool _SSFUBJsonTypeField(const uint8_t *js, size_t jsLen, size_t *indexIn
         if ((t != UBJ_TYPE_OBJ_OPEN) && (t != UBJ_TYPE_ARRAY_OPEN) &&
             (t != UBJ_TYPE_OBJ_CLOSE) && (t != UBJ_TYPE_ARRAY_CLOSE))
         {
-            /* Yes, step past the marker */
+            /* Yes, step past the marker; a payload's length is checked below */
             (*indexInOut)++;
-            if (*indexInOut >= jsLen) return false;
         }
     }
     else { t = override; }

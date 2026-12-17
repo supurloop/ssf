@@ -115,7 +115,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 bool SSFUBJsonIsValid(uint8_t *js, size_t jsLen);
 ```
 
-Checks that `js` is well-formed UBJSON within the depth and length limits.
+Checks that `js` is one well-formed UBJSON object or array, with nothing after it, within the
+depth and length limits.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

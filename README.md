@@ -320,7 +320,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [Storage](docs/_storage/ssfcfg.md) | Version-controlled interface for reliably storing configuration to NV storage | 450–480 B | 4.0–12 KB | 100 B | — | Yes |
+| [Storage](docs/_storage/ssfcfg.md) | Version-controlled interface for reliably storing configuration to NV storage | 440–470 B | 4.0–12 KB | 100–120 B | — | Yes |
 | [Flash File System](docs/_storage/ssffs.md) | Power-fail-safe file system for small configuration files on NOR flash: atomic replace, previous-version fallback, wear levelling, optional AES-SIV encryption | 11.7–12.7 KB | — | 0.8–2.5 KB⁶⁸ | — | Yes⁶⁶ |
 | [Flash Record Log](docs/_storage/ssffsr.md) | Power-fail-safe record log for event and data logging on NOR flash: atomic appends, a ring with even wear, persistent service cursors for uploaders, optional AES-CTR / AES-CMAC encryption | 8.1–10 KB | 4 B | 1.1–2.9 KB⁷⁰ | — | Yes⁶⁹ |
 | [NAND-to-NOR Layer](docs/_storage/ssfnand.md) | Runs the file system and record log unchanged on raw SLC NAND: whole-page writes, power-cut safe, bad-block retirement, ECC scrubbing, wear spread over the device | 6.1 KB | — | 440 B⁷¹ | — | Yes⁷² |

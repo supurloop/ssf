@@ -31,10 +31,11 @@
 /* --------------------------------------------------------------------------------------------- */
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include "ssfport.h"
 #include "ssfassert.h"
 #include "ssfcfg.h"
-#include "ssfcrc16.h"
+#include "ssfcrc32.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines                                                                                       */
@@ -42,10 +43,10 @@
 SSF_CFG_TYPEDEF_STRUCT SSFCfgHeader
 {
     uint16_t dataLen;
-    dataId_t dataId;
     dataVersion_t dataVersion;
-    uint16_t dataCRC;
+    dataId_t dataId;
     uint32_t magic;
+    uint32_t crc; /* Last field: CRC-32 of the fields above, then the data */
     /* ...data follows */
 } SSFCfgHeader_t;
 
@@ -90,17 +91,31 @@ void SSFCfgDeInit(void)
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the CRC of header's fields before its crc, followed by its dataLen bytes of data.     */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFCfgCRC(const SSFCfgHeader_t *header, const uint8_t *data)
+{
+    uint32_t crc;
+
+    SSF_REQUIRE(header != NULL);
+    SSF_REQUIRE(data != NULL);
+
+    crc = SSFCRC32((const uint8_t *)header, (uint32_t)offsetof(SSFCfgHeader_t, crc),
+                   SSF_CRC32_INITIAL);
+    return SSFCRC32(data, header->dataLen, crc);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if data written to storage, else false if data matched existing storage.         */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t dataVersion)
 {
     SSFCfgHeader_t header;
+    SSFCfgHeader_t stored;
     uint8_t tmp[SSF_CFG_WRITE_CHECK_CHUNK_SIZE];
-
     uint16_t remainingLen;
     uint16_t chunkLen;
     size_t offset = 0;
-    uint16_t dataCRC;
     bool retVal = true;
 
     SSF_REQUIRE(data != NULL);
@@ -113,20 +128,20 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
     SSF_CFG_THREAD_SYNC_ACQUIRE();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
-    dataCRC = SSFCRC16(data, dataLen, SSF_CRC16_INITIAL);
+    /* Make the header that stores data */
+    memset(&header, 0, sizeof(header));
+    header.dataLen = dataLen;
+    header.dataVersion = dataVersion;
+    header.dataId = dataId;
+    header.magic = SSF_CFG_MAGIC;
+    header.crc = _SSFCfgCRC(&header, data);
 
-    /* Is data already stored as expected in normal location? */
-    SSF_CFG_READ_STORAGE((uint8_t *)&header, sizeof(header), dataId, offset);
-
-    /* Does the length, id, version, CRC, and magic match what is stored? */
-    if ((header.dataLen == dataLen) &&
-        (header.dataId == dataId) &&
-        (header.dataVersion == dataVersion) &&
-        (header.dataCRC == dataCRC) &&
-        (header.magic == SSF_CFG_MAGIC))
+    /* Is the same header, and so length, version and CRC, already stored? */
+    SSF_CFG_READ_STORAGE((uint8_t *)&stored, sizeof(stored), dataId, offset);
+    if (memcmp(&stored, &header, sizeof(header)) == 0)
     {
         /* Yes, compare the data in chunks; equal CRCs would not prove equal data */
-        remainingLen = header.dataLen;
+        remainingLen = dataLen;
         offset += sizeof(header);
         while (remainingLen)
         {
@@ -147,11 +162,6 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
     }
 
     /* New data, write data to storage */
-    header.dataLen = dataLen;
-    header.dataId = dataId;
-    header.dataVersion = dataVersion;
-    header.dataCRC = dataCRC;
-    header.magic = SSF_CFG_MAGIC;
     SSF_CFG_ERASE_STORAGE(dataId);
     SSF_CFG_WRITE_STORAGE((uint8_t *)&header, sizeof(header), dataId, 0);
     SSF_CFG_WRITE_STORAGE(data, dataLen, dataId, sizeof(header));
@@ -171,7 +181,6 @@ dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize
 {
     SSFCfgHeader_t header;
     dataVersion_t dataVersion = SSF_CFG_DATA_VERSION_INVALID;
-    uint16_t crcData;
 
     SSF_REQUIRE(dataOut != NULL);
     SSF_REQUIRE(dataLenOut != NULL);
@@ -195,11 +204,8 @@ dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize
         /* Yes, read data */
         SSF_CFG_READ_STORAGE(dataOut, header.dataLen, dataId, sizeof(header));
 
-        /* Compute CRC */
-        crcData = SSFCRC16(dataOut, header.dataLen, SSF_CRC16_INITIAL);
-
-        /* Does CRC match header? */
-        if (crcData == header.dataCRC)
+        /* Does the CRC of the header and data match? */
+        if (_SSFCfgCRC(&header, dataOut) == header.crc)
         {
             /* Yes, report back that valid data has been read */
             *dataLenOut = header.dataLen;

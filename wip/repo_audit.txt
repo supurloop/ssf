@@ -49,7 +49,7 @@ JSN-1   Medium  ssfjson,     PrintHex / PrintBase64 assert, not false, when the 
                 ssfubjson
 INI-1   Medium  ssfini       INI over the length limit: GObjCreate returns true, empty object
 CFG-1   Medium  ssfcfg       DONE new data with the old data's CRC-16 is silently not written
-CFG-2   Medium  ssfcfg       DONE block with a damaged stored CRC can never be repaired by rewriting it
+CFG-2   Medium  ssfcfg       DONE block with a damaged stored CRC can never be repaired
 NSK-1   Medium  ssfnetsock   FD_SET on an fd >= FD_SETSIZE writes out of bounds
 X509-1  Medium  ssfx509      unauthenticated chain forces 15 slow RSA verifies in one call
 NAND-1  Medium  ssfnand      DONE after a failed compaction, acknowledged writes are lost at remount
@@ -72,7 +72,7 @@ JSN-4   Low     ssfjson      PrintDouble writes nan
 JSN-5   Low     ssfjson      float build: integers over 2^53 rounded; out-of-range cast
 INI-2   Low     ssfini       0x10 reads as 0 and 12abc as 12
 INI-3   Low     ssfini       generators let a value inject lines
-CFG-3   Low     ssfcfg       header not covered by the CRC; write not power-loss safe
+CFG-3   Low     ssfcfg       DONE header not covered by the CRC; write not power-loss safe
 URI-1   Low     ssfuri       resolved URI over 65535 characters asserts
 ISO-1   Low     ssfiso8601   time before 1970 with a positive zone prints a wrong date
 NSK-2   Low     ssfnetsock   EINTR during connect or poll fails the open
@@ -344,11 +344,15 @@ CFG-2  Medium  DONE  [experiment]  _storage/ssfcfg.c:143
     data says it is already stored. Writing the defaults again never repairs it.
     Fix: also require the stored CRC to equal the computed one before skipping.
     DONE: as proposed. Test _SSFCfgUTDamagedCRC, red before the fix. Spot check as for CFG-1.
-CFG-3  Low  [experiment for the version, reading for power loss]  _storage/ssfcfg.c:156, :193
+CFG-3  Low  DONE  [experiment for the version, reading for power loss]  _storage/ssfcfg.c:156, :193
     The CRC covers the data only: one flipped bit turned version 1 into 17, or into 4097, and Read
     accepted it. A write erases the block first, so power loss during it loses the old
     configuration as well; the docs do not say so.
     Fix: include the header in the CRC (a format change); document the power-loss behaviour.
+    DONE: the CRC is now a CRC-32 over the header and the data; blocks stored in the old format
+      read as invalid (compatibility is not needed). The power-loss behaviour is documented, not
+      changed. Test _SSFCfgUTFlippedBit flips every header, CRC and data bit; before the fix 15
+      version bits were accepted. Spot check as for CFG-1, and with RAM storage off.
 
 --- ssfnand -----------------------------------------------------------------------------------------
 "Glitch" means SSF_NAND_PORT_READ returning false, which the port contract allows. The simulator

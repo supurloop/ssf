@@ -15,7 +15,7 @@ sector. Writes of unchanged data are skipped; reads return the stored version fo
 
 - [`ssfport.h`](../../ssfport.h)
 - [`_opt/ssfcfg_opt.h`](../../_opt/ssfcfg_opt.h) (aggregated through `ssfoptions.h`)
-- [`ssfcrc16.h`](../../_edc/ssfcrc16.h)
+- [`ssfcrc32.h`](../../_edc/ssfcrc32.h)
 
 <a id="notes"></a>
 
@@ -25,7 +25,11 @@ sector. Writes of unchanged data are skipped; reads return the stored version fo
 - Versions are `>= 0`; [`SSF_CFG_DATA_VERSION_INVALID`](#ssf-cfg-data-version-invalid) (`-1`)
   means "not found".
 - Data per ID is at most `SSF_MAX_CFG_DATA_SIZE` bytes: `SSF_CFG_MAX_STORAGE_SIZE` minus the
-  internal header.
+  internal 16-byte header.
+- A CRC-32 covers the header (length, version, ID) and the data.
+- A write erases the sector before programming it, so power loss during a write can lose both the
+  old and the new block; the next read then returns `SSF_CFG_DATA_VERSION_INVALID`. Keep defaults
+  to fall back on.
 - **Thread-safe builds** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`): call
   [`SSFCfgInit()`](#ssfcfginit) first; `Read`/`Write` assert otherwise. `Init`/`DeInit` exist
   only in those builds.
@@ -71,7 +75,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 450–480 B | 4.0–12 KB | 100 B | — |
+| 440–470 B | 4.0–12 KB | 100–120 B | — |
 
 - **Static RAM:** only RAM storage uses any: `SSF_CFG_MAX_SECTORS` × `SSF_CFG_MAX_STORAGE_SIZE`.
 
@@ -155,7 +159,7 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
 ```
 
 Erases and rewrites the sector for `dataId` with `data`, `dataVersion` and a CRC, unless it
-already holds the same length, version, data and CRC, to save flash wear.
+already holds exactly that, to save flash wear.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -200,7 +204,7 @@ if (SSFCfgWrite(cfg, 2u, MY_CFG_ID, MY_CFG_VER) == false)
 dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize, dataId_t dataId);
 ```
 
-Reads the block for `dataId` into `dataOut` and checks its CRC.
+Reads the block for `dataId` into `dataOut` and checks the CRC of its header and data.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

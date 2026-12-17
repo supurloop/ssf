@@ -1990,7 +1990,13 @@ bool SSFHTTPCCancel(SSFHTTPCConn_t *conn)
     isPosted = conn->isCancelling;
     conn->isCancelling = true;
     _SSFHTTPCDone(conn, SSF_HTTPC_RESULT_CANCELLED, conn->status);
-    if (isPosted == false) _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_CANCEL, NULL, 0);
+    /* Is this Cancel() still to be posted? If doneFn closed conn, its CLOSE ends it and may have */
+    /* freed the slot already, or the slot may be a new connection: neither is cancelling         */
+    if ((isPosted == false) && conn->isCancelling && (conn->isClosing == false))
+    {
+        /* Yes */
+        _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_CANCEL, NULL, 0);
+    }
     return true;
 }
 

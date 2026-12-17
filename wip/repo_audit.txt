@@ -59,7 +59,7 @@ NAND-4  Medium  ssfnand      decayed commit page rolls the sector back to old da
 NAND-5  Medium  ssfnand      a short read outage retires nearly every block
 FS-1    Medium  ssffs        one decayed slot leads to an assert at a later reclaim
 HTTPD-2 Medium  ssfhttpd     HEAD with an unmet Expect gets a body on a kept connection
-HTTPC-1 Medium  ssfhttpc     Close() from the doneFn that Cancel() runs asserts
+HTTPC-1 Medium  ssfhttpc     DONE Close() from the doneFn that Cancel() runs asserts
 HTTPC-2 Medium  ssfhttpc     Close() while an idle close is finishing asserts
 UBJ-2   Low     ssfubjson    malformed documents accepted as valid
 UBJ-3   Low     ssfubjson    unsigned getter returns 255 for -1
@@ -476,12 +476,17 @@ HTTPD-3  Low  [experiment]  _net/ssfhttpd.c  _SSFHTTPDPumpLinger
     MAX_CONNS) hold every slot, and the task never reports idle. docs/_net/ssfhttpd.md:73 promises
     the limit.
     Fix: test the deadline first.
-HTTPC-1  Medium  [experiment]  _net/ssfhttpc.c:1991-1992, assert at :211
+HTTPC-1  Medium  DONE  [experiment]  _net/ssfhttpc.c:1991-1992, assert at :211
     SSFHTTPCCancel() calls doneFn and then always posts CANCEL. If doneFn calls SSFHTTPCClose(),
     which the docs allow from any callback, CLOSE is handled first and frees the slot, and CANCEL
     then fails SSF_ASSERT(conn->pending > 0u). Reproduced before the request was handled and while
     connecting. Application timing, not a peer, triggers it.
     Fix: after doneFn, post CANCEL only if the connection is not closing.
+    DONE: posted only if this connection is still cancelling and not closing. "Not closing" alone is
+      not enough without thread support: the CLOSE runs at once, so doneFn can free the slot and
+      open a new connection in it, which the CANCEL then dropped (seen in the new test). Tests in
+      _SSFHTTPCUTCancel, red before the fix with and without thread support. Spot check: the
+      ssfhttpc unit test in both builds under ASan and UBSan.
 HTTPC-2  Medium  [experiment]  _net/ssfhttpc.c:1515-1526, assert at :211
     keepAliveIdle expires, SSFHTTPCTask() queues SHUT_DONE, and the application calls
     SSFHTTPCClose() before the next SSFSMTask(). The SHUT_DONE handler frees the slot while CLOSE

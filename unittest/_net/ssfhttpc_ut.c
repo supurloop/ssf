@@ -4780,6 +4780,27 @@ static void _SSFHTTPCUTUntilFree(const SSFHTTPCConn_t *conn)
     SSF_HTTPC_UT_CHECK(conn->magic == 0u);
 }
 
+/* What _SSFHTTPCUTReopenDone() opens and where its request logs */
+static SSFHTTPCConnOpts_t _utReopenOpts;
+static SSFHTTPCUTRec_t _utReopenRec;
+static SSFHTTPCConn_t *_utReopenConn;
+
+/* --------------------------------------------------------------------------------------------- */
+/* doneFn: closes the connection, then opens another and requests on it.                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTReopenDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
+                                  uint16_t status)
+{
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(conn != NULL);
+
+    (void)status;
+    *(SSFHTTPCResult_t *)ctx = result;
+    SSFHTTPCClose(conn);
+    _utReopenConn = _SSFHTTPCUTOpenRec(&_utReopenOpts, &_utReopenRec);
+    _SSFHTTPCUTGet(_utReopenConn, &_utReopenRec);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Checks SSFHTTPCCancel() and graceful closing (Close(), keepAliveIdle, DeInit).               */
 /* --------------------------------------------------------------------------------------------- */
@@ -4820,6 +4841,62 @@ static void _SSFHTTPCUTCancel(void)
 #endif
     SSF_ASSERT((conn->state == SSF_HTTPC_STATE_IDLE) && (conn->magic != 0u));
     _SSFHTTPCUTEnd(conn);
+
+    /* T1 Close from the doneFn Cancel() runs: freed once (HTTPC-1) */
+    for (i = 0; i < 3u; i++)
+    {
+        /* Cancelled while awaiting the response? */
+        if (i == 2u)
+        {
+            /* Yes */
+            conn = _SSFHTTPCUTAwait(&rec);
+        }
+        else
+        {
+            /* No, before the request's event is handled, or while connecting */
+            _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, 0);
+            conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+            _SSFHTTPCUTGet(conn, &rec);
+            if (i == 1u)
+            {
+                _SSFHTTPCUTDrain();
+                SSF_ASSERT(conn->state == SSF_HTTPC_STATE_CONNECTING);
+            }
+        }
+        rec.isCloseInDone = true;
+        SSF_ASSERT(SSFHTTPCCancel(conn));
+        _SSFHTTPCUTUntilFree(conn);
+        for (k = 0; k < 3u; k++) _SSFHTTPCUTPump();
+        SSF_ASSERT(rec.result == SSF_HTTPC_RESULT_CANCELLED);
+        SSF_ASSERT(strchr(rec.log, 'D') == strrchr(rec.log, 'D'));
+        SSF_ASSERT((strchr(rec.log, 'X') == NULL) || (rec.reason == SSF_HTTPC_REASON_APP_CLOSE));
+        SSF_ASSERT(_utMock[0].closeCount == _utMock[0].openCount);
+        SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
+    }
+
+    /* T1 That doneFn also opens another connection: its request is not cancelled (HTTPC-1) */
+    if (SSF_HTTPC_CONFIG_MAX_CONNS > 1u)
+    {
+        SSFHTTPCResult_t result = SSF_HTTPC_RESULT_MAX;
+
+        _SSFHTTPCUTOpts(&_utReopenOpts, SSF_HTTPC_UT_HOSTNAME, 1u);
+        _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, 0);
+        conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+        _SSFHTTPCUTGet(conn, &rec);
+        _SSFHTTPCUTDrain();
+        conn->req.doneFn = _SSFHTTPCUTReopenDone;
+        conn->req.ctxOpt = &result;
+        SSF_ASSERT(SSFHTTPCCancel(conn));
+        for (k = 0; k < 3u; k++) _SSFHTTPCUTDrain();
+        SSF_ASSERT(result == SSF_HTTPC_RESULT_CANCELLED);
+        SSF_ASSERT((_utMock[0].openCount == 1u) && (_utMock[0].closeCount == 1u));
+        SSF_ASSERT((_utReopenConn->state == SSF_HTTPC_STATE_CONNECTING) &&
+                   SSFHTTPCIsBusy(_utReopenConn));
+        SSF_ASSERT((_utReopenRec.log[0] == '\0') && (_utMock[1].openCount == 1u));
+        SSF_ASSERT(_utMock[1].closeCount == 0u);
+        _SSFHTTPCUTEnd(_utReopenConn);
+        SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
+    }
 
     /* T1 Cancel in each phase: CANCELLED with the status so far, then CLOSED (CANCELLED) */
     for (i = 0; i < 5u; i++)

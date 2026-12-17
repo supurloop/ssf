@@ -63,7 +63,7 @@ HTTPC-1 Medium  ssfhttpc     DONE Close() from the doneFn that Cancel() runs ass
 HTTPC-2 Medium  ssfhttpc     DONE Close() while an idle close is finishing asserts
 UBJ-2   Low     ssfubjson    DONE malformed documents accepted as valid
 UBJ-3   Low     ssfubjson    DONE unsigned getter returns 255 for -1
-DEC-3   Low     ssfdec       whitespace accepted inside a number
+DEC-3   Low     ssfdec       DONE whitespace accepted inside a number
 HEP-2   Low     ssfheap      Resize of NULL: padding bytes not zeroed on a later growth
 HEP-3   Low     ssfheap      Resize accepts a freed block
 JSN-2   Low     ssfjson      DONE trailing text after a top-level array accepted
@@ -153,8 +153,10 @@ DEC-2  Medium  DONE  [experiment]  _codec/ssfdec.c:564
     Fix: keep the sign separately and apply it to the final value.
     DONE: as proposed. _SSFDecUTPoint now also tests each number with a minus sign, red before the
       fix. Spot check as for DEC-1.
-DEC-3  Low  [experiment]
+DEC-3  Low  DONE  [experiment]
     "1. 5e1" -> 15 and "1e 2" -> 100: whitespace is skipped inside a number, not only before it.
+    DONE: both now fail. Test _SSFDecUTSpaces, red before the fix. Spot check: the unit tests of
+      ssfdec, ssfjson, ssfini, ssfiso8601 and ssfhttphdr, the first three under ASan and UBSan.
 
 --- ssfjson -----------------------------------------------------------------------------------------
 JSN-1  Medium  DONE  [experiment]  _codec/ssfhex.c:127, _codec/ssfbase64.c:182, reached from

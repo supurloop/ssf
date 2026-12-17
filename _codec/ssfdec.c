@@ -468,6 +468,7 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
     {
         /* Yes, determine fraction */
         next++;
+        if (SSFIsDigit(*next) == false) return false;   /* A space here is not skipped */
         if (_SSFDecStrToUInt(next, &fraction, &next, &fractionDigits) == false) return false;
     }
 
@@ -476,9 +477,9 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
     {
         /* Yes, determine exponent */
         next++;
-        if (*next == 0) return false;
         if (*next == '-') { next++; negExp = true; }
         else if (*next == '+') { next++; }
+        if (SSFIsDigit(*next) == false) return false;   /* Nor here */
         if (_SSFDecStrToUInt(next, &exponent, &next, NULL) == false) return false;
     }
 

@@ -108,6 +108,28 @@ static void _SSFDecUTPoint(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a space or tab is skipped only before a number, not in it (repo audit DEC-3). */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFDecUTSpaces(void)
+{
+    static const char *bad[] = { "1. 5", "1. 5e1", "1.\t5", "1e 2", "1e\t2", "1E+ 2", "1e- 2", "- 1",
+                                 "1.5e 1", "." };
+    int64_t i64;
+    uint64_t u64;
+    size_t i;
+
+    for (i = 0; i < (sizeof(bad) / sizeof(bad[0])); i++)
+    {
+        SSF_ASSERT(SSFDecStrToInt(bad[i], &i64) == false);
+        SSF_ASSERT(SSFDecStrToUInt(bad[i], &u64) == false);
+    }
+    SSF_ASSERT(SSFDecStrToInt(" \t-1.5e1 2", &i64) && (i64 == -15));
+    SSF_ASSERT(SSFDecStrToUInt("\t 1.5e1 2", &u64) && (u64 == 15u));
+    SSF_ASSERT(SSFDecStrToInt("1 .5", &i64) && (i64 == 1));
+    SSF_ASSERT(SSFDecStrToInt("1 e2", &i64) && (i64 == 1));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on integer to decimal string external interface.                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFDecUnitTest(void)
@@ -125,6 +147,7 @@ void SSFDecUnitTest(void)
     uint8_t minFieldWidth;
     uint64_t r = 1;
 
+    _SSFDecUTSpaces();
     _SSFDecUTPoint();
 
     /* ---- AUDIT DEC-1: INT64_MIN parses without signed overflow (int and exponent paths) ---- */

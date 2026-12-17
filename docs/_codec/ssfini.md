@@ -458,8 +458,9 @@ its names as string children. Repeated sections merge. All values are strings.
 | `gobjOut` | out | `SSFGObj_t **` | Root of the new tree. Non-`NULL`. |
 | `maxChildren` | in | `uint16_t` | Child limit of the root and of each section |
 
-**Returns:** `false` on allocation failure, more than `maxChildren` children, or a section, name
-or value longer than `SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE`; nothing is left allocated.
+**Returns:** `false` on allocation failure, INI text longer than `SSF_INI_CONFIG_MAX_IN_LEN`, more
+than `maxChildren` children, or a section, name or value longer than
+`SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE`; nothing is left allocated.
 
 <!-- doccheck: body -->
 ```c

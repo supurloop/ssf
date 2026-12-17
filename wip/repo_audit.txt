@@ -47,7 +47,7 @@ SM-2    Medium  ssfsm        DONE DeInitHandler leaves queued events: next SSFSM
 SM-3    Medium  ssfsm        DONE InitHandler takes no lock: event pool corrupted by concurrent posts
 JSN-1   Medium  ssfjson,     DONE PrintHex / PrintBase64 assert, not false, when the buffer is just full
                 ssfubjson
-INI-1   Medium  ssfini       INI over the length limit: GObjCreate returns true, empty object
+INI-1   Medium  ssfini       DONE INI over the length limit: GObjCreate returns true, empty object
 CFG-1   Medium  ssfcfg       DONE new data with the old data's CRC-16 is silently not written
 CFG-2   Medium  ssfcfg       DONE block with a damaged stored CRC can never be repaired
 NSK-1   Medium  ssfnetsock   FD_SET on an fd >= FD_SETSIZE writes out of bounds
@@ -171,12 +171,15 @@ JSN-5  Low  [experiment]  _codec/ssfjson.c:665, :678  (SSF_JSON_CONFIG_ENABLE_FL
     Fix: try the integer parser first, and range-check before the cast.
 
 --- ssfini ------------------------------------------------------------------------------------------
-INI-1  Medium  [experiment]  _codec/ssfini.c:74, :679
+INI-1  Medium  DONE  [experiment]  _codec/ssfini.c:74, :679
     For text longer than SSF_INI_CONFIG_MAX_IN_LEN (2047), SSFINIGObjCreate() returns true with an
     empty object. _opt/ssfini_opt.h says it returns false.
     Scenario: a configuration grows past the limit; the device starts with no settings and no
       error.
     Fix: check the length first and return false.
+    DONE: as proposed; the limit is now in the function's documentation too. Test in
+      SSFINIUnitTest at the limit and one byte over, red before the fix. Spot check: the ssfini
+      unit test under ASan and UBSan.
 INI-2  Low  [experiment]  _codec/ssfini.c:456
     "0x10" returns true and 0, "12abc" true and 12. docs/_codec/ssfini.md:257 says false if the
     value is not a decimal integer.

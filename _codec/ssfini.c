@@ -690,6 +690,13 @@ bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobjOut, uint16_t maxChildren
     SSF_REQUIRE(ini != NULL);
     SSF_REQUIRE(gobjOut != NULL);
 
+    /* Is the INI over the length limit? */
+    if (memchr(ini, 0, (size_t)SSF_INI_CONFIG_MAX_IN_LEN + 1u) == NULL)
+    {
+        /* Yes, refuse it; _SSFINIFindNextLine() would find no line, as in an empty INI */
+        return false;
+    }
+
     /* Create root object */
     if (SSFGObjInit(&root, maxChildren) == false) return false;
     if (SSFGObjSetObject(root) == false) { SSFGObjDeInit(&root); return false; }

@@ -1294,6 +1294,30 @@ void SSFINIUnitTest(void)
         SSF_ASSERT(SSFINIGObjCreate("[s]\n=val\n", &g, 8) == false);
         SSF_ASSERT(SSFGObjIsMemoryBalanced());
     }
+
+    /* SSFINIGObjCreate rejects an INI one byte over the limit, and takes one at it (INI-1) */
+    {
+        SSFGObj_t *g = NULL;
+        SSFGObj_t *parent = NULL;
+        SSFGObj_t *child = NULL;
+        SSFGPath_t path[SSF_GOBJ_CONFIG_MAX_IN_DEPTH + 1];
+        static char bigIni[SSF_INI_CONFIG_MAX_IN_LEN + 2u];
+
+        memset(bigIni, '\n', sizeof(bigIni));
+        memcpy(bigIni, "name=value\n", 11);
+        bigIni[SSF_INI_CONFIG_MAX_IN_LEN + 1u] = 0;
+        SSF_ASSERT(SSFINIGObjCreate(bigIni, &g, 8) == false);
+        SSF_ASSERT(g == NULL);
+        SSF_ASSERT(SSFGObjIsMemoryBalanced());
+
+        bigIni[SSF_INI_CONFIG_MAX_IN_LEN] = 0;
+        SSF_ASSERT(SSFINIGObjCreate(bigIni, &g, 8));
+        memset(path, 0, sizeof(path));
+        SSF_GPATH_SET_KEY(path[0], "name");
+        SSF_ASSERT(SSFGObjFindPath(g, path, &parent, &child));
+        SSFGObjDeInit(&g);
+        SSF_ASSERT(SSFGObjIsMemoryBalanced());
+    }
 #endif /* SSF_INI_GOBJ_ENABLE */
 }
 #endif /* SSF_CONFIG_INI_UNIT_TEST */

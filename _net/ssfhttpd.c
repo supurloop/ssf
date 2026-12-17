@@ -1452,6 +1452,15 @@ static void _SSFHTTPDBeginBody(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handler
     default:
         SSF_ERROR();
     }
+    /* Is body still to be read, but rx full of head? */
+    if ((conn->head.headLen == sizeof(conn->rx)) &&
+        ((conn->frame == SSF_HTTPD_FRAME_CHUNKED) ||
+         ((conn->frame == SSF_HTTPD_FRAME_LENGTH) && (conn->contentLength > 0))))
+    {
+        /* Yes, there is nowhere to read it into */
+        _SSFHTTPDRespondPlain(conn, 431u, NULL, true, now);
+        return;
+    }
     /* Is the body streamed? */
     if (bodyInFn != NULL)
     {

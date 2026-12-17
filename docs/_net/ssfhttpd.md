@@ -543,7 +543,7 @@ read.
 | 400, 413, 501 | A request body's framing or size; see [Request Bodies](#bodies) |
 | 417 Expectation Failed | An `Expect` member other than `100-continue`; see [Request Bodies](#bodies) |
 | 414 URI Too Long | The request line does not fit the receive buffer |
-| 431 Request Header Fields Too Large | The head does not fit the receive buffer, or has more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields |
+| 431 Request Header Fields Too Large | The head does not fit the receive buffer, fills it when a body follows, or has more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields |
 | 505 HTTP Version Not Supported | The major version is not 1. HTTP/1.x with x of 1 or more is answered as HTTP/1.1. |
 | 404, 405, 501, 204 | Routing; see [Routing](#routing). 204 has no body, `Content-Type` or `Content-Length`. |
 | 421 Misdirected Request | The request names a host not in [`allowedHostsOpt`](#hosts) |

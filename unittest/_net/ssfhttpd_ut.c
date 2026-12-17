@@ -3266,6 +3266,87 @@ static void _SSFHTTPDUTStreamed(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests heads that exactly fill the rx buffer, and one byte shorter, with and without a body.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTFullHead(void)
+{
+    static const struct
+    {
+        const char *line;
+        const char *field;
+        const char *body;
+        bool isUp;                   /* A streamed route, else the body routes and fallback */
+        uint16_t fullStatus;         /* Expected when the head fills rx */
+        uint16_t shortStatus;        /* Expected when rx has one byte more than the head */
+    } cases[] =
+    {
+        /* Body to read and no room for any of it: refused before the handler runs */
+        { "GET /none", SSF_HTTPD_UT_TE, "0\r\n\r\n", false, 431u, 200u },
+        { "POST /buf", SSF_HTTPD_UT_TE, "0\r\n\r\n", false, 431u, 200u },
+        { "POST /other", SSF_HTTPD_UT_TE, "0\r\n\r\n", false, 431u, 200u },
+        { "PUT /up", SSF_HTTPD_UT_TE, "5\r\nhello\r\n0\r\n\r\n", true, 431u, 201u },
+        { "PUT /up", SSF_HTTPD_UT_CL(5), "hello", true, 431u, 201u },
+        { "PUT /up", SSF_HTTPD_UT_EXPECT SSF_HTTPD_UT_CL(5), "hello", true, 431u, 201u },
+        /* A buffered body larger than the room left is still 413 */
+        { "POST /buf", SSF_HTTPD_UT_CL(5), "hello", false, 413u, 413u },
+        /* Nothing to read: served */
+        { "GET /none", "", "", false, 200u, 200u },
+        { "POST /buf", SSF_HTTPD_UT_CL(0), "", false, 200u, 200u },
+        { "PUT /up", SSF_HTTPD_UT_CL(0), "", true, 201u, 201u },
+        { "PUT /up", "", "", true, 201u, 201u }
+    };
+    static char req[SSF_HTTPD_CONFIG_RX_BUF_SIZE + 64u];
+    SSFHTTPDUTChild_t *uc;
+    uint32_t i;
+    uint32_t shortBy;
+
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        for (shortBy = 0; shortBy < 2u; shortBy++)
+        {
+            size_t headLen = SSF_HTTPD_CONFIG_RX_BUF_SIZE - shortBy;
+            uint16_t status = (shortBy == 0) ? cases[i].fullStatus : cases[i].shortStatus;
+            bool isRefused = (status >= 400u);
+            size_t off = 0;
+            size_t n;
+
+            /* Pad the head to headLen with one field */
+            n = (size_t)snprintf(req, sizeof(req), "%s HTTP/1.1\r\nHost: h\r\n%sX-P: ",
+                                 cases[i].line, cases[i].field);
+            SSF_ASSERT((n + 5u) <= headLen);
+            memset(&req[n], 'a', headLen - 4u - n);
+            n = headLen - 4u;
+            n += (size_t)snprintf(&req[n], sizeof(req) - n, "\r\n\r\n%s", cases[i].body);
+            SSF_ASSERT(n < sizeof(req));
+
+            if (cases[i].isUp) _SSFHTTPDUTSetupUp(0);
+            else _SSFHTTPDUTSetupBody(0, true);
+            _SSFHTTPDUTOpen(req, n);
+            uc = _SSFHTTPDUTRun(2000u);
+            SSF_ASSERT((uc != NULL) && (uc->isOpen == false));
+            /* Was 100 Continue asked for and the body wanted? */
+            if ((isRefused == false) && (strstr(cases[i].field, "Expect") != NULL))
+            {
+                /* Yes, it comes first */
+                SSF_ASSERT(_SSFHTTPDUTIs100(uc, &off));
+            }
+            (void)_SSFHTTPDUTBodyResp(uc, &off, status, isRefused);
+            SSF_ASSERT(off == uc->txLen);
+            if (cases[i].isUp)
+            {
+                size_t bodyLen = ((isRefused == false) && (cases[i].body[0] != 0)) ? 5u : 0;
+
+                SSF_ASSERT(_utUp.handlerCalls == (isRefused ? 0 : 1u));
+                SSF_ASSERT(_utUp.endCalls == _utUp.handlerCalls);
+                SSF_ASSERT((_utUp.gotLen == bodyLen) && (memcmp(_utUp.got, "hello", bodyLen) == 0));
+            }
+            else SSF_ASSERT((_utBodyCalls == (isRefused ? 0 : 1u)) && (_utBodyLen == 0));
+            SSFHTTPDDeInit();
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* The streamed-response route's handler.                                                        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPDUTOutHandler(void *ctx, SSFHTTPDReq_t *req)
@@ -6214,6 +6295,7 @@ static void _SSFHTTPDUTPass(void)
         _SSFHTTPDUTExpect();
         _SSFHTTPDUTDone();
         _SSFHTTPDUTStreamed();
+        _SSFHTTPDUTFullHead();
         _SSFHTTPDUTRespStream();
         _SSFHTTPDUTAuth();
         _SSFHTTPDUTHosts();

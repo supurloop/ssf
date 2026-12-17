@@ -78,6 +78,7 @@ typedef struct
     uint32_t shutdownWaits;          /* WANT_WRITE results before shutdown() ends */
     SSFNetIOResult_t shutdownResult; /* shutdown()'s final result */
     bool isLingerHold;               /* After shutdown(), recv() still WANT_READ, not CLOSED */
+    bool isLingerSend;               /* After shutdown(), every recv() has another byte */
 } SSFHTTPDUTScript_t;
 
 /* Bytes a child keeps of what the server sent: a 3 x TX_BUF_SIZE body sent as 1-byte chunks     */
@@ -187,6 +188,12 @@ static SSFNetIOResult_t _SSFHTTPDUTRecv(SSFNetTransport_t *t, uint8_t *bufOut, s
     uc->recvCount++;
     *gotOut = 0;
     n = uc->script.rxDataLen - uc->rxPos;
+    if ((n == 0) && (uc->shutdownCount > 0) && uc->script.isLingerSend)
+    {
+        bufOut[0] = 'x';
+        *gotOut = 1u;
+        return SSF_NET_IO_SUCCESS;
+    }
     if ((n == 0) && (uc->shutdownCount > 0) && (uc->script.isLingerHold == false))
     { return SSF_NET_IO_CLOSED; }                  /* The client sees FIN and closes */
     if (n == 0) return uc->script.rxEndResult;
@@ -1773,6 +1780,16 @@ static void _SSFHTTPDUTRespond(void)
     off = 0;
     SSF_ASSERT(_SSFHTTPDUTNextResp(uc, &off, false, &resp, &h, &body, &bodyLen) == 200u);
     SSF_ASSERT(off == uc->txLen);
+    SSFHTTPDDeInit();
+    _SSFHTTPDUTSetupRsp(SSF_TICKS_PER_SEC);           /* The client never stops sending (HTTPD-3) */
+    _utScript.isLingerSend = true;
+    _SSFHTTPDUTOpen(SSF_HTTPD_UT_REQ_CLOSE("/r"), sizeof(SSF_HTTPD_UT_REQ_CLOSE("/r")) - 1u);
+    start = SSFPortGetTick64();
+    uc = _SSFHTTPDUTRun(SSF_HTTPD_CONFIG_LINGER_TICKS * 3u);
+    took = SSFPortGetTick64() - start;
+    SSF_ASSERT((took >= SSF_HTTPD_CONFIG_LINGER_TICKS) &&
+               (took < (SSF_HTTPD_CONFIG_LINGER_TICKS + (SSF_TICKS_PER_SEC / 2u))));
+    SSF_ASSERT((uc->isOpen == false) && (_utRsp.calls == 1u));
     SSFHTTPDDeInit();
     _SSFHTTPDUTSetupRsp(SSF_TICKS_PER_SEC);                     /* The client closes: at once */
     _SSFHTTPDUTOpen(SSF_HTTPD_UT_REQ_CLOSE("/r"), sizeof(SSF_HTTPD_UT_REQ_CLOSE("/r")) - 1u);

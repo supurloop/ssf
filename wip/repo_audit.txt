@@ -83,7 +83,7 @@ NAND-6  Low     ssfnand      marginal commit can lose the whole sector
 NAND-7  Low     ssfnand      generation 0xFFFFFFFF accepted at mount
 FS-2    Low     ssffs        leading 0xFF data after a lost slot can be programmed twice
 FS-3    Low     ssffs        file table over 32768 entries does not work
-HTTPD-3 Low     ssfhttpd     linger limit not enforced while the client keeps sending
+HTTPD-3 Low     ssfhttpd     DONE linger limit not enforced while the client keeps sending
 BLD-1   Info    several      (part DONE) unused functions and parameters warn in some builds
 Info items are listed under their module.
 
@@ -594,12 +594,14 @@ HTTPD-2  Medium  DONE  [experiment]  _net/ssfhttpd.c:1853-1872
     DONE: set in _SSFHTTPDOnHead, so the early 400 and 505 to HEAD have no body either. Test in
       _SSFHTTPDUTExpect, 8 requests, red before the fix. Spot check: the ssfhttpd unit test under
       ASan and UBSan.
-HTTPD-3  Low  [experiment]  _net/ssfhttpd.c  _SSFHTTPDPumpLinger
+HTTPD-3  Low  DONE  [experiment]  _net/ssfhttpd.c  _SSFHTTPDPumpLinger
     Received bytes return before the deadline is tested. A client that keeps sending held its
     connection 4 s with a 2 s limit, and was still open. By reading, six such clients (the default
     MAX_CONNS) hold every slot, and the task never reports idle. docs/_net/ssfhttpd.md:73 promises
     the limit.
     Fix: test the deadline first.
+    DONE: as proposed. Test "The client never stops sending" beside the other linger tests, red
+      before the fix. Spot check: the ssfhttpd unit test under ASan and UBSan.
 HTTPC-1  Medium  DONE  [experiment]  _net/ssfhttpc.c:1991-1992, assert at :211
     SSFHTTPCCancel() calls doneFn and then always posts CANCEL. If doneFn calls SSFHTTPCClose(),
     which the docs allow from any callback, CLOSE is handled first and frees the slot, and CANCEL

@@ -2917,10 +2917,18 @@ static bool _SSFHTTPDPumpLinger(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 
     SSF_REQUIRE(conn != NULL);
 
+    /* Did the linger end, even if the client is still sending? */
+    if (now >= conn->deadline)
+    {
+        /* Yes */
+        _SSFHTTPDConnClose(conn);
+        return true;
+    }
+    /* No, read and discard */
     res = conn->transport->recv(conn->transport, conn->rx, sizeof(conn->rx), &got);
     if ((res == SSF_NET_IO_SUCCESS) && (got > 0)) return true;
-    /* Did the client close, or the linger end? */
-    if ((res == SSF_NET_IO_CLOSED) || (res == SSF_NET_IO_ERROR) || (now >= conn->deadline))
+    /* Did the client close? */
+    if ((res == SSF_NET_IO_CLOSED) || (res == SSF_NET_IO_ERROR))
     {
         /* Yes */
         _SSFHTTPDConnClose(conn);

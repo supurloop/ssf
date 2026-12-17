@@ -259,7 +259,8 @@ Get the integer at `path` as the macro's C type; use these rather than `SSFUBJso
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | Lookup [path](#notes). Non-`NULL`. |
 | `out` | out | typed pointer | Value, of the macro's type (e.g. `int32_t *` for `SSFUBJsonGetInt32`). Non-`NULL`. |
 
-**Returns:** `true` if an integer was found and fits the type; `false` otherwise.
+**Returns:** `true` if an integer was found and fits the type; `false` otherwise. A negative value
+fits no unsigned type. UBJSON has no unsigned 64-bit type, so the largest value is `INT64_MAX`.
 
 <!-- doccheck: body -->
 ```c

@@ -62,7 +62,7 @@ HTTPD-2 Medium  ssfhttpd     DONE HEAD with an unmet Expect gets a body on a kep
 HTTPC-1 Medium  ssfhttpc     DONE Close() from the doneFn that Cancel() runs asserts
 HTTPC-2 Medium  ssfhttpc     DONE Close() while an idle close is finishing asserts
 UBJ-2   Low     ssfubjson    DONE malformed documents accepted as valid
-UBJ-3   Low     ssfubjson    unsigned getter returns 255 for -1
+UBJ-3   Low     ssfubjson    DONE unsigned getter returns 255 for -1
 DEC-3   Low     ssfdec       whitespace accepted inside a number
 HEP-2   Low     ssfheap      Resize of NULL: padding bytes not zeroed on a later growth
 HEP-3   Low     ssfheap      Resize accepts a freed block
@@ -124,9 +124,13 @@ UBJ-2  Low  DONE  [experiment]  _codec/ssfubjson.c  _SSFUBJsonArray
       compared with a separately written validator: no difference; before, 1.6 million malformed
       ones accepted and 414 valid ones rejected. Left: a typed empty array of an unknown type,
       "[$Q#U 0", is accepted. Spot check: the ssfubjson unit test under ASan and UBSan.
-UBJ-3  Low  [experiment for int8, reading for int16/32]  _codec/ssfubjson.c:878
+UBJ-3  Low  DONE  [experiment for int8, reading for int16/32]  _codec/ssfubjson.c:878
     The unsigned getter returns true with 255 for a stored int8 of -1.
     Fix: return false for a negative value when the caller asks for unsigned.
+    DONE: as proposed, for every stored and requested size. The unit test had expected the old
+      values; those assertions now expect false, red before the fix. A uint64_t over INT64_MAX
+      written with a cast no longer reads back with SSFUBJsonGetUInt64(), as UBJSON cannot tell
+      it from a negative number. Spot check: the ssfubjson unit test under ASan and UBSan.
 Info [reading]: negative int8 lengths are taken as 128..255; the Print functions refuse an exact
     fit.
 (The Print asserts are JSN-1.)

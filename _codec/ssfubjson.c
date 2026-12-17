@@ -881,8 +881,7 @@ bool SSFUBJsonGetByteArrayPtr(uint8_t *js, size_t jsLen, const SSFGPath_t *path,
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if found and is converted to int type, else false.                               */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFUBJsonGetUInt64(uint8_t *js, size_t jsLen, const SSFGPath_t *path,
-                                int64_t *svalOut, uint64_t *uvalOut)
+static bool _SSFUBJsonGetInt64(uint8_t *js, size_t jsLen, const SSFGPath_t *path, int64_t *valOut)
 {
     size_t index;
     size_t start;
@@ -895,42 +894,36 @@ static bool _SSFUBJsonGetUInt64(uint8_t *js, size_t jsLen, const SSFGPath_t *pat
     SSF_REQUIRE(js != NULL);
     SSF_REQUIRE(path != NULL);
     SSF_REQUIRE(path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
-    SSF_REQUIRE(svalOut != NULL);
-    SSF_REQUIRE(uvalOut != NULL);
+    SSF_REQUIRE(valOut != NULL);
 
     if (!_SSFUBJsonMessage(js, jsLen, &index, &start, &end, path, 0, &jt)) return false;
     switch (jt)
     {
         case SSF_UBJSON_TYPE_NUMBER_INT8:
             if ((end - start) != sizeof(int8_t)) return false;
-            *svalOut = (int64_t)(int8_t)js[start];
-            *uvalOut = (uint64_t)js[start];
+            *valOut = (int64_t)(int8_t)js[start];
         break;
         case SSF_UBJSON_TYPE_NUMBER_UINT8:
             if ((end - start) != sizeof(uint8_t)) return false;
-            *svalOut = (uint64_t)js[start];
-            *uvalOut = (uint64_t)js[start];
+            *valOut = (int64_t)js[start];
         break;
         case SSF_UBJSON_TYPE_NUMBER_INT16:
             if ((end - start) != sizeof(u16)) return false;
             memcpy(&u16, &js[start], sizeof(u16));
             u16 = ntohs(u16);
-            *svalOut = (int64_t)(int16_t)u16;
-            *uvalOut = (uint64_t)u16;
+            *valOut = (int64_t)(int16_t)u16;
         break;
         case SSF_UBJSON_TYPE_NUMBER_INT32:
             if ((end - start) != sizeof(u32)) return false;
             memcpy(&u32, &js[start], sizeof(u32));
             u32 = ntohl(u32);
-            *svalOut = (int64_t)(int32_t)u32;
-            *uvalOut = (uint64_t)u32;
+            *valOut = (int64_t)(int32_t)u32;
         break;
         case SSF_UBJSON_TYPE_NUMBER_INT64:
             if ((end - start) != sizeof(u64)) return false;
             memcpy(&u64, &js[start], sizeof(u64));
             u64 = ntohll(u64);
-            *svalOut = (int64_t)u64;
-            *uvalOut = u64;
+            *valOut = (int64_t)u64;
         break;
         default:
             return false;
@@ -953,7 +946,14 @@ bool SSFUBJsonGetInt(uint8_t *js, size_t jsLen, const SSFGPath_t *path, void *va
     SSF_REQUIRE(valueOut != NULL);
     SSF_REQUIRE((valueSize == 1) || (valueSize == 2) || (valueSize == 4) || (valueSize == 8));
 
-    if (_SSFUBJsonGetUInt64(js, jsLen, path, &i64, &u64) == false) return false;
+    if (_SSFUBJsonGetInt64(js, jsLen, path, &i64) == false) return false;
+    /* Is an unsigned type asked for a negative value? */
+    if ((isSigned == false) && (i64 < 0))
+    {
+        /* Yes, it does not fit */
+        return false;
+    }
+    u64 = (uint64_t)i64;
     switch (valueSize)
     {
     case 1:

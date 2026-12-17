@@ -765,10 +765,8 @@ void SSFUBJsonUnitTest(void)
     SSF_ASSERT(outU8 == 1ul);
     SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"{i\x01ni\x7f}", 7, path, &outU8));
     SSF_ASSERT(outU8 == 127ul);
-    SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"{i\x01ni\x80}", 7, path, &outU8));
-    SSF_ASSERT(outU8 == 128ul);
-    SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"{i\x01ni\xff}", 7, path, &outU8));
-    SSF_ASSERT(outU8 == 255ul);
+    SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"{i\x01ni\x80}", 7, path, &outU8) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"{i\x01ni\xff}", 7, path, &outU8) == false);
     SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"{i\x01nU\x01}", 7, path, &outU8));
     SSF_ASSERT(outU8 == 1ul);
     SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"{i\x01nU\x7f}", 7, path, &outU8));
@@ -907,10 +905,8 @@ void SSFUBJsonUnitTest(void)
     SSF_ASSERT(outU16 == 1ul);
     SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01ni\x7f}", 7, path, &outU16));
     SSF_ASSERT(outU16 == 127ul);
-    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01ni\x80}", 7, path, &outU16));
-    SSF_ASSERT(outU16 == 128ul);
-    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01ni\xff}", 7, path, &outU16));
-    SSF_ASSERT(outU16 == 255ul);
+    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01ni\x80}", 7, path, &outU16) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01ni\xff}", 7, path, &outU16) == false);
     SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nU\x01}", 7, path, &outU16));
     SSF_ASSERT(outU16 == 1ul);
     SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nU\x7f}", 7, path, &outU16));
@@ -927,14 +923,10 @@ void SSFUBJsonUnitTest(void)
     SSF_ASSERT(outU16 == 128ul);
     SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nI\x7f\xff}", 8, path, &outU16));
     SSF_ASSERT(outU16 == 32767ul);
-    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nI\xff\x7f}", 8, path, &outU16));
-    SSF_ASSERT(outU16 == 65407ul);
-    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nI\x80\x00}", 8, path, &outU16));
-    SSF_ASSERT(outU16 == 32768ul);
-    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nI\xff\x80}", 8, path, &outU16));
-    SSF_ASSERT(outU16 == 65408ul);
-    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nI\xff\xff}", 8, path, &outU16));
-    SSF_ASSERT(outU16 == 65535ul);
+    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nI\xff\x7f}", 8, path, &outU16) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nI\x80\x00}", 8, path, &outU16) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nI\xff\x80}", 8, path, &outU16) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nI\xff\xff}", 8, path, &outU16) == false);
     SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nl\x00\x00\x00\x01}", 10, path, &outU16));
     SSF_ASSERT(outU16 == 1ul);
     SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nl\x00\x00\x00\x7f}", 10, path, &outU16));
@@ -955,8 +947,7 @@ void SSFUBJsonUnitTest(void)
                                   &outU16) == false);
     SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nl\xff\xff\xff\xff}", 10, path,
                                   &outU16) == false);
-    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nI\xff\x80}", 8, path, &outU16));
-    SSF_ASSERT(outU16 == 65408ul);
+    SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nI\xff\x80}", 8, path, &outU16) == false);
     SSF_ASSERT(SSFUBJsonGetUInt16((uint8_t *)"{i\x01nL\x00\x00\x00\x00\x00\x00\x00\x01}", 14, path,
                                   &outU16));
     SSF_ASSERT(outU16 == 1ul);
@@ -1089,10 +1080,8 @@ void SSFUBJsonUnitTest(void)
     SSF_ASSERT(outU32 == 1ull);
     SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01ni\x7f}", 7, path, &outU32));
     SSF_ASSERT(outU32 == 127ull);
-    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01ni\x80}", 7, path, &outU32));
-    SSF_ASSERT(outU32 == 128ull);
-    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01ni\xff}", 7, path, &outU32));
-    SSF_ASSERT(outU32 == 255ull);
+    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01ni\x80}", 7, path, &outU32) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01ni\xff}", 7, path, &outU32) == false);
     SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nU\x01}", 7, path, &outU32));
     SSF_ASSERT(outU32 == 1ull);
     SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nU\x7f}", 7, path, &outU32));
@@ -1109,14 +1098,10 @@ void SSFUBJsonUnitTest(void)
     SSF_ASSERT(outU32 == 128ull);
     SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nI\x7f\xff}", 8, path, &outU32));
     SSF_ASSERT(outU32 == 32767ull);
-    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nI\xff\x7f}", 8, path, &outU32));
-    SSF_ASSERT(outU32 == 65407ull);
-    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nI\x80\x00}", 8, path, &outU32));
-    SSF_ASSERT(outU32 == 32768ull);
-    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nI\xff\x80}", 8, path, &outU32));
-    SSF_ASSERT(outU32 == 65408ull);
-    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nI\xff\xff}", 8, path, &outU32));
-    SSF_ASSERT(outU32 == 65535ull);
+    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nI\xff\x7f}", 8, path, &outU32) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nI\x80\x00}", 8, path, &outU32) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nI\xff\x80}", 8, path, &outU32) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nI\xff\xff}", 8, path, &outU32) == false);
     SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\x00\x00\x00\x01}", 10, path, &outU32));
     SSF_ASSERT(outU32 == 1ull);
     SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\x00\x00\x00\x7f}", 10, path, &outU32));
@@ -1125,20 +1110,20 @@ void SSFUBJsonUnitTest(void)
     SSF_ASSERT(outU32 == 128ull);
     SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\x00\x00\x7f\xff}", 10, path, &outU32));
     SSF_ASSERT(outU32 == 32767ull);
-    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\xff\xff\x80\x00}", 10, path, &outU32));
-    SSF_ASSERT(outU32 == 4294934528ull);
-    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\x80\x00\x00\x00}", 10, path, &outU32));
-    SSF_ASSERT(outU32 == 2147483648ull);
+    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\xff\xff\x80\x00}", 10, path,
+                                  &outU32) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\x80\x00\x00\x00}", 10, path,
+                                  &outU32) == false);
     SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\x7f\xff\xff\xff}", 10, path, &outU32));
     SSF_ASSERT(outU32 == 2147483647ull);
-    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\xff\xff\x7f\xff}", 10, path, &outU32));
-    SSF_ASSERT(outU32 == 4294934527ull);
+    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\xff\xff\x7f\xff}", 10, path,
+                                  &outU32) == false);
     SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\x00\x00\x80\x00}", 10, path, &outU32));
     SSF_ASSERT(outU32 == 32768ull);
-    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\xff\xff\xff\x7f}", 10, path, &outU32));
-    SSF_ASSERT(outU32 == 4294967167ull);
-    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\xff\xff\xff\xff}", 10, path, &outU32));
-    SSF_ASSERT(outU32 == 4294967295ull);
+    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\xff\xff\xff\x7f}", 10, path,
+                                  &outU32) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nl\xff\xff\xff\xff}", 10, path,
+                                  &outU32) == false);
     SSF_ASSERT(SSFUBJsonGetUInt32((uint8_t *)"{i\x01nL\x00\x00\x00\x00\x00\x00\x00\x01}", 14, path,
                                   &outU32));
     SSF_ASSERT(outU32 == 1ull);
@@ -1279,10 +1264,8 @@ void SSFUBJsonUnitTest(void)
     SSF_ASSERT(outU64 == 1ull);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01ni\x7f}", 7, path, &outU64));
     SSF_ASSERT(outU64 == 127ull);
-    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01ni\x80}", 7, path, &outU64));
-    SSF_ASSERT(outU64 == 128ull);
-    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01ni\xff}", 7, path, &outU64));
-    SSF_ASSERT(outU64 == 255ull);
+    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01ni\x80}", 7, path, &outU64) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01ni\xff}", 7, path, &outU64) == false);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nU\x01}", 7, path, &outU64));
     SSF_ASSERT(outU64 == 1ull);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nU\x7f}", 7, path, &outU64));
@@ -1299,14 +1282,10 @@ void SSFUBJsonUnitTest(void)
     SSF_ASSERT(outU64 == 128ull);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nI\x7f\xff}", 8, path, &outU64));
     SSF_ASSERT(outU64 == 32767ull);
-    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nI\xff\x7f}", 8, path, &outU64));
-    SSF_ASSERT(outU64 == 65407ull);
-    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nI\x80\x00}", 8, path, &outU64));
-    SSF_ASSERT(outU64 == 32768ull);
-    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nI\xff\x80}", 8, path, &outU64));
-    SSF_ASSERT(outU64 == 65408ull);
-    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nI\xff\xff}", 8, path, &outU64));
-    SSF_ASSERT(outU64 == 65535ull);
+    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nI\xff\x7f}", 8, path, &outU64) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nI\x80\x00}", 8, path, &outU64) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nI\xff\x80}", 8, path, &outU64) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nI\xff\xff}", 8, path, &outU64) == false);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\x00\x00\x00\x01}", 10, path, &outU64));
     SSF_ASSERT(outU64 == 1ull);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\x00\x00\x00\x7f}", 10, path, &outU64));
@@ -1315,20 +1294,20 @@ void SSFUBJsonUnitTest(void)
     SSF_ASSERT(outU64 == 128ull);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\x00\x00\x7f\xff}", 10, path, &outU64));
     SSF_ASSERT(outU64 == 32767ull);
-    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\xff\xff\x80\x00}", 10, path, &outU64));
-    SSF_ASSERT(outU64 == 4294934528ull);
-    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\x80\x00\x00\x00}", 10, path, &outU64));
-    SSF_ASSERT(outU64 == 2147483648ull);
+    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\xff\xff\x80\x00}", 10, path,
+                                  &outU64) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\x80\x00\x00\x00}", 10, path,
+                                  &outU64) == false);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\x7f\xff\xff\xff}", 10, path, &outU64));
     SSF_ASSERT(outU64 == 2147483647ull);
-    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\xff\xff\x7f\xff}", 10, path, &outU64));
-    SSF_ASSERT(outU64 == 4294934527ull);
+    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\xff\xff\x7f\xff}", 10, path,
+                                  &outU64) == false);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\x00\x00\x80\x00}", 10, path, &outU64));
     SSF_ASSERT(outU64 == 32768ull);
-    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\xff\xff\xff\x7f}", 10, path, &outU64));
-    SSF_ASSERT(outU64 == 4294967167ull);
-    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\xff\xff\xff\xff}", 10, path, &outU64));
-    SSF_ASSERT(outU64 == 4294967295ull);
+    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\xff\xff\xff\x7f}", 10, path,
+                                  &outU64) == false);
+    SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nl\xff\xff\xff\xff}", 10, path,
+                                  &outU64) == false);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nL\x00\x00\x00\x00\x00\x00\x00\x01}", 14, path,
                                   &outU64));
     SSF_ASSERT(outU64 == 1ull);
@@ -1345,13 +1324,13 @@ void SSFUBJsonUnitTest(void)
                                   &outU64));
     SSF_ASSERT(outU64 == 32768ull);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nL\xff\xff\xff\xff\xff\xff\x80\x00}", 14, path,
-                                  &outU64));
+                                  &outU64) == false);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nL\xff\xff\xff\xff\xff\xff\x7f\xff}", 14, path,
-                                  &outU64));
+                                  &outU64) == false);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nL\xff\xff\xff\xff\x80\x00\x00\x00}", 14, path,
-                                  &outU64));
+                                  &outU64) == false);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nL\xff\xff\xff\xff\x7f\xff\xff\xff}", 14, path,
-                                  &outU64));
+                                  &outU64) == false);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nL\x00\x00\x00\x00\x7f\xff\xff\xff}", 14, path,
                                   &outU64));
     SSF_ASSERT(outU64 == 2147483647ull);
@@ -1362,9 +1341,9 @@ void SSFUBJsonUnitTest(void)
                                   &outU64));
     SSF_ASSERT(outU64 == 4294967295ull);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nL\xff\xff\xff\xff\xff\xff\xff\xff}", 14, path,
-                                  &outU64));
+                                  &outU64) == false);
     SSF_ASSERT(SSFUBJsonGetUInt64((uint8_t *)"{i\x01nL\xff\xff\xff\xff\xff\xff\xff\x80}", 14, path,
-                                  &outU64));
+                                  &outU64) == false);
 
     /* Validate parser can determine if valid */
     for (i = 0; i < (sizeof(_ubjs) / sizeof(SSFUBJSONUT_t)); i++)

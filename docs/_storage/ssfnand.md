@@ -433,9 +433,9 @@ bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 ```
 
 Upper port program: writes the bytes as one log record, or by compacting the sector with them
-when the log is full, the sector is suspect after a mount, or a page fails. Returns once the
-data is on NAND and read back. The bytes must not have been programmed since the sector's last
-erase (`SSF_REQUIRE`).
+when the log is full, the sector is suspect after a mount or a failure, or a page fails. Returns
+once the data is on NAND and read back. The bytes must not have been programmed since the
+sector's last erase (`SSF_REQUIRE`).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -445,7 +445,8 @@ erase (`SSF_REQUIRE`).
 | `len` | in | `size_t` | ≥ 1; the bytes within one sector |
 
 **Returns:** `true` if programmed; `false` if no block could take it (none left, or the port
-failed), with the old data still in place.
+failed), with the old data still in place. The bytes may then be programmed again, with any data;
+if nothing more is written to the sector, the failed bytes may appear after a remount.
 
 <a id="ssfnanderasestart"></a>
 

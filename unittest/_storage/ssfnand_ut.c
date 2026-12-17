@@ -69,6 +69,9 @@
 #define SSF_NAND_UT_P0_IMAGE   (3u)
 #define SSF_NAND_UT_P1_IMAGE   (2u)
 
+/* ssfnand.c's SSF_NAND_BLOCK_FAILED */
+#define SSF_NAND_UT_STATE_FAILED (5u)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test data                                                                                */
 /* --------------------------------------------------------------------------------------------- */
@@ -1115,6 +1118,118 @@ static void _SSFNANDUTScrub(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Leaves the layer count blocks to take, as if the rest had failed; saved gets the states for   */
+/* _SSFNANDUTGiveBlocks().                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTHoldBlocks(uint16_t count, uint8_t *saved)
+{
+    uint16_t b;
+    uint16_t s;
+
+    memcpy(saved, _ssfNANDUTNand.blockState, SSF_NAND_UT_BLOCKS);
+    for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+    {
+        for (s = 0; (s < SSF_NAND_UT_SECTORS) && (_ssfNANDUTNand.sector[s].block != b); s++) { }
+        if (s < SSF_NAND_UT_SECTORS) continue;
+        if (count > 0) count--;
+        else _ssfNANDUTNand.blockState[b] = SSF_NAND_UT_STATE_FAILED;
+    }
+    SSF_ASSERT(count == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Gives back the blocks _SSFNANDUTHoldBlocks() held, except those used since.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTGiveBlocks(uint16_t count, const uint8_t *saved)
+{
+    uint16_t b;
+    uint16_t s;
+
+    for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+    {
+        for (s = 0; (s < SSF_NAND_UT_SECTORS) && (_ssfNANDUTNand.sector[s].block != b); s++) { }
+        if (s < SSF_NAND_UT_SECTORS) continue;
+        if (count > 0) count--;
+        else _ssfNANDUTNand.blockState[b] = saved[b];
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests programs after a failed one, scrub or erase (NAND-1): the failure may have left    */
+/* pages on NAND that the next mount puts above the sector's old block, or a page it cannot      */
+/* read. What is programmed once blocks are to be had again must outlive a remount.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTAfterFailure(void)
+{
+    uint8_t saved[SSF_NAND_UT_BLOCKS];
+    uint16_t block;
+
+    /* A scrub's commit lands but is reported failed, and no other block is left */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 2));               /* Page cache: off sector 0 */
+    block = _ssfNANDUTNand.sector[0].block;
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 30, 1));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 31, 2));
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+    _SSFNANDUTHoldBlocks(1u, saved);
+    SSF_ASSERT(SSFNANDTask(&_ssfNANDUTNand));                 /* Erases the block ahead */
+    SSFNANDSimFailAt(&_ssfNANDUTSim, SSF_NAND_UT_P0_IMAGE, SSF_NAND_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFNANDTask(&_ssfNANDUTNand));
+
+    /* The scrub failed; a read of sector 0 here would mark it for another */
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == block);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3) == false);
+    _SSFNANDUTGiveBlocks(1u, saved);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 300, 100, 4));
+    _SSFNANDUTCheck();
+
+    /* An erase's commit, likewise: the old data stands, and later programs with it */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    _SSFNANDUTHoldBlocks(1u, saved);
+    SSFNANDSimFailAt(&_ssfNANDUTSim, 1u, SSF_NAND_SIM_FAIL_LATE);
+    SSF_ASSERT(_SSFNANDUTErase(0) == false);
+    _SSFNANDUTGiveBlocks(1u, saved);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3));
+    _SSFNANDUTCheck();
+
+    /* A log page lands but is reported failed, and no block is left: the old data stands, */
+    /* and the bytes can be programmed again, with other data                              */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    _SSFNANDUTHoldBlocks(0, saved);
+    SSFNANDSimFailAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_FAIL_LATE);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3) == false);
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+    _SSFNANDUTGiveBlocks(0, saved);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 4));
+    _SSFNANDUTCheck();
+
+    /* A three-page record fails so on its last page */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    _SSFNANDUTHoldBlocks(0, saved);
+    SSFNANDSimFailAt(&_ssfNANDUTSim, 2u, SSF_NAND_SIM_FAIL_LATE);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 10, 1000, 3) == false);
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+    _SSFNANDUTGiveBlocks(0, saved);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 10, 1000, 4));
+    _SSFNANDUTCheck();
+
+    /* A log page is torn, and no block is left: no later page may go above it */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    _SSFNANDUTHoldBlocks(0, saved);
+    SSFNANDSimFailAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_FAIL_STATUS);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3) == false);
+    _SSFNANDUTGiveBlocks(0, saved);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 400, 100, 4));
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Refinement suite (plan N05): a seeded stream of virtual programs, erases, task steps and      */
 /* remounts, replayed with one fault at NAND op at; the RAM model is the NOR reference.          */
 /* --------------------------------------------------------------------------------------------- */
@@ -1310,6 +1425,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTTask();
     _SSFNANDUTSuspect();
     _SSFNANDUTScrub();
+    _SSFNANDUTAfterFailure();
     _SSFNANDUTRefine();
     if (_ssfNANDUTNand.magic != 0) SSFNANDUnmount(&_ssfNANDUTNand);
     SSFNANDSimDeInit(&_ssfNANDUTSim);

@@ -84,7 +84,8 @@
 
 /* Sector flags */
 #define SSF_NAND_SECTOR_LOST    (0x01u)    /* A used log page lost both header copies (ND07) */
-#define SSF_NAND_SECTOR_SUSPECT (0x02u)    /* Mounted: its last used page may be marginal */
+#define SSF_NAND_SECTOR_SUSPECT (0x02u)    /* Mounted: its last used page may be marginal; or a */
+                                           /* write failed: NAND may hold more than RAM knows   */
 #define SSF_NAND_SECTOR_SCRUB   (0x04u)    /* A read corrected bits at the threshold (ND12) */
 #define SSF_NAND_SECTOR_REWRITE (SSF_NAND_SECTOR_SUSPECT | SSF_NAND_SECTOR_SCRUB)
 
@@ -606,6 +607,9 @@ static bool _SSFNANDAlloc(SSFNAND_t *nand, uint16_t s)
             _SSFNANDAssign(nand, s, b, hdr.generation, 0, none);
             return true;
         }
+
+        /* The commit may have landed: log no more below it if no block is left */
+        sec->flags |= SSF_NAND_SECTOR_SUSPECT;
         nand->blockState[b] = SSF_NAND_BLOCK_FAILED;
     }
 }
@@ -858,6 +862,9 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
             hdr.offset = nand->eraseCount[b];
             _SSFNANDBuildCommit(nand, &hdr, part->imagePages, bad);
             isOK = _SSFNANDWritePage(nand, b, part->imagePages, &kind, &rhdr);
+
+            /* A failed commit may have landed: log no more below it if this returns false */
+            if (isOK == false) sec->flags |= SSF_NAND_SECTOR_SUSPECT;
         }
         if (isOK)
         {
@@ -934,6 +941,11 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
             nand->blockState[old] = SSF_NAND_BLOCK_FAILED;
             if (_SSFNANDCompact(nand, s, within, data, len)) return true;
             nand->blockState[old] = SSF_NAND_BLOCK_ACTIVE;
+
+            /* The old data stands: forget the record, though its pages may be good. The next */
+            /* program compacts, as one logged after these pages could be lost at a mount      */
+            for (; seg > 0; seg--) nand->logLen[s][page - seg] = 0;
+            sec->flags |= SSF_NAND_SECTOR_SUSPECT;
             return false;
         }
     }

@@ -52,7 +52,7 @@ CFG-1   Medium  ssfcfg       new data with the old data's CRC-16 is silently not
 CFG-2   Medium  ssfcfg       block with a damaged stored CRC can never be repaired by rewriting it
 NSK-1   Medium  ssfnetsock   FD_SET on an fd >= FD_SETSIZE writes out of bounds
 X509-1  Medium  ssfx509      unauthenticated chain forces 15 slow RSA verifies in one call
-NAND-1  Medium  ssfnand      after a failed compaction, acknowledged writes are lost at remount
+NAND-1  Medium  ssfnand      DONE after a failed compaction, acknowledged writes are lost at remount
 NAND-2  Medium  ssfnand      program into an unreadable image page returns true, data unreadable
 NAND-3  Medium  ssfnand      one flipped bad-mark bit drops a committed block: old data, success
 NAND-4  Medium  ssfnand      decayed commit page rolls the sector back to old data, success
@@ -352,7 +352,7 @@ CFG-3  Low  [experiment for the version, reading for power loss]  _storage/ssfcf
 cannot produce one while powered, which is why the unit tests do not show NAND-1 and NAND-5; a
 read-fault hook like ssffssim's is worth adding.
 
-NAND-1  Medium (top of the range)  [experiment]  _storage/ssfnand.c:594, :819, :835, :936, :1365
+NAND-1  Medium (top of the range)  DONE  [experiment]  _storage/ssfnand.c:594, :819, :835, :936, :1365
     When a compaction fails, the sector goes on logging to its old block although flash may already
     hold something that overrides it. Later programs return true and read back correctly, then are
     lost at the next mount:
@@ -368,6 +368,11 @@ NAND-1  Medium (top of the range)  [experiment]  _storage/ssfnand.c:594, :819, :
     Fix: set the sector's SUSPECT flag before each of those failure returns, so the next program
       compacts to a newer generation. The reviewer tried this on a scratch copy: all four cases
       then gave the right data. No unit test was run on it.
+    DONE: SUSPECT is set when a commit fails (compaction and erase) and when a program fails. Also
+      fixed, found by the tests: after a failed program whose page had landed, the rejected data
+      could be read, and programming those bytes again asserted. Test _SSFNANDUTAfterFailure, 5
+      cases, each red before the fix. Spot check: the ssfnand unit test under ASan and UBSan; a),
+      b), c) and the ssffs case above with a glitching port; ssfnand-upper-p16 and -p1.
 NAND-2  Medium  [experiment]  _storage/ssfnand.c:832-841
     When a page of the old image is unreadable, the compaction marks it bad but still puts the
     caller's new bytes in it and returns true. Those bytes are unreadable at once. docs promise

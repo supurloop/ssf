@@ -593,7 +593,15 @@ static void _SSFLMSUTStream(void)
     SSF_ASSERT(SSFLMSVerifyEnd(&ctx) == false);         /* No message: the last level fails */
 #endif
 
-    /* Programming errors */
+    /* Programming errors; first those with the context in use, so c is not read after a longjmp */
+    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen));
+    SSF_ASSERT_TEST(SSFLMSVerifyBegin(&ctx, &one, 1u, &one, 1u));       /* Context in use */
+    SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(&ctx, &one, 1u, &one, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyUpdate(&ctx, NULL, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyUpdate(NULL, &one, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyEnd(NULL));
+    SSF_ASSERT_TEST(SSFLMSVerifyDeInit(NULL));
+    SSFLMSVerifyDeInit(&ctx);
     SSF_ASSERT_TEST(SSFLMSVerifyUpdate(&ctx, &one, 1u));
     SSF_ASSERT_TEST(SSFLMSVerifyEnd(&ctx));
     SSF_ASSERT_TEST(SSFLMSVerifyDeInit(&ctx));
@@ -603,14 +611,6 @@ static void _SSFLMSUTStream(void)
     SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(NULL, &one, 1u, &one, 1u));
     SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(&ctx, NULL, 1u, &one, 1u));
     SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(&ctx, &one, 1u, NULL, 1u));
-    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen));
-    SSF_ASSERT_TEST(SSFLMSVerifyBegin(&ctx, &one, 1u, &one, 1u));       /* Context in use */
-    SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(&ctx, &one, 1u, &one, 1u));
-    SSF_ASSERT_TEST(SSFLMSVerifyUpdate(&ctx, NULL, 1u));
-    SSF_ASSERT_TEST(SSFLMSVerifyUpdate(NULL, &one, 1u));
-    SSF_ASSERT_TEST(SSFLMSVerifyEnd(NULL));
-    SSF_ASSERT_TEST(SSFLMSVerifyDeInit(NULL));
-    SSFLMSVerifyDeInit(&ctx);
     SSF_ASSERT_TEST(SSFLMSVerify(NULL, 1u, &one, 1u, NULL, 0));
     SSF_ASSERT_TEST(SSFLMSVerifyTree(&one, 1u, &one, 1u, NULL, 1u));
 }

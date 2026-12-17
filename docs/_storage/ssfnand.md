@@ -60,8 +60,11 @@ no heap.
   [`SSFNANDIsBusy()`](#ssfnandisbusy) is always `false`. Pump the task in idle time so
   compactions and upper erases find blocks erased ahead (`SSF_NAND_PRE_ERASED`). Without the
   task they erase inline.
-- **Known limits:** a commit page that decays past ECC loses its sector's data. Scrubbing and
-  the patrol are the guard, so pump the task.
+- **Known limits:** a commit page that decays past ECC loses its sector's data: after a mount,
+  reads and programs of the whole sector return `false` until it is erased. If nothing was
+  logged after that commit, it cannot be told from one a power cut tore, and the sector reads
+  as before its last compaction or erase, or as erased if that block is gone. Scrubbing and the
+  patrol are the guard, so pump the task.
 - **Threads:** with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` each mounted instance has one lock,
   held for each whole call, port calls included. Volumes on different partitions of one
   instance need no other lock. The port must still lock a bus shared with other users.
@@ -355,8 +358,9 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
 ```
 
 Mounts the layer: reads page 0 of every block (and the commit page of each block with an
-image) and the log of each sector's block. Writes nothing. A device never formatted mounts
-with every sector erased.
+image) and the log of each sector's block; a used block with no readable commit is read up to
+its first log or blank page. Writes nothing. A device never formatted mounts with every sector
+erased.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -445,8 +449,9 @@ sector's last erase (`SSF_REQUIRE`).
 | `len` | in | `size_t` | ≥ 1; the bytes within one sector |
 
 **Returns:** `true` if programmed; `false` if no block could take it (none left, or the port
-failed), with the old data still in place. The bytes may then be programmed again, with any data;
-if nothing more is written to the sector, the failed bytes may appear after a remount.
+failed), with the old data still in place, or if the sector's commit page was lost (erase it
+first). Failed bytes may be programmed again, with any data; if nothing more is written to the
+sector, they may appear after a remount.
 
 <a id="ssfnanderasestart"></a>
 

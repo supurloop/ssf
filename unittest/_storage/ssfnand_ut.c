@@ -1230,6 +1230,123 @@ static void _SSFNANDUTAfterFailure(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Makes page page of block uncorrectable; isHdrLost breaks both header copies too.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTDecay(uint16_t block, uint16_t page, bool isHdrLost)
+{
+    uint16_t at = isHdrLost ? 5u : 30u;
+    uint16_t i;
+
+    for (i = 0; i < 3u; i++)
+    { SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, page, (uint16_t)(at + i), 0)); }
+    if (isHdrLost) SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, page, 256u + 5u, 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts no byte of sector s reads or can be programmed, and that every other sector reads as  */
+/* the model.                                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTIsUnreadable(uint16_t s)
+{
+    SSFNANDPart_t *part;
+    uint32_t off;
+    uint32_t size;
+    uint32_t base;
+    uint32_t i;
+    uint16_t t;
+
+    part = _SSFNANDUTPart(s, &off, &size, &base);
+    for (i = 0; i < size; i += 50u)
+    { SSF_ASSERT(SSFNANDRead(part, off + i, _ssfNANDUTBuf, 1) == false); }
+    _SSFNANDUTFill(99);
+    SSF_ASSERT(SSFNANDProgram(part, (off + size) - 10u, _ssfNANDUTData, 10) == false);
+    for (t = 0; t < SSF_NAND_UT_SECTORS; t++)
+    { if (t != s) SSF_ASSERT(_SSFNANDUTSectorIs(t, _ssfNANDUTModel)); }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a commit page that decays (NAND-4): the sector fails until it is erased, and never */
+/* reads as its older block or as erased. A log page after the commit proves that it landed;     */
+/* without one it reads as a cut commit, whose older block stands.                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTCommitDecay(void)
+{
+    uint16_t block;
+    uint16_t old;
+    uint16_t i;
+    uint8_t k;
+
+    /* k bit 0: an image block, else an empty commit; bit 1: both header copies lost too;    */
+    /* bit 2: the older block is erased before the decay                                       */
+    for (k = 0; k < 8u; k++)
+    {
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(1, 0, 100, 20));
+        SSF_ASSERT(_SSFNANDUTProgram(4, 0, 100, 21));
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+        old = _ssfNANDUTNand.sector[0].block;
+        if ((k & 1u) == 0)
+        {
+            SSF_ASSERT(_SSFNANDUTErase(0));
+            SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 2));
+        }
+        else
+        {
+            SSF_ASSERT(_SSFNANDUTMount());
+            SSF_ASSERT(_SSFNANDUTProgram(0, 100, 100, 3));
+            SSF_ASSERT(_ssfNANDUTNand.sector[0].commitPage == SSF_NAND_UT_P0_IMAGE);
+        }
+        SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 4));
+        block = _ssfNANDUTNand.sector[0].block;
+        SSF_ASSERT(block != old);
+        if ((k & 4u) != 0) SSF_ASSERT(SSFNANDSimBlockErase(&_ssfNANDUTSim, old));
+        _SSFNANDUTDecay(block, _ssfNANDUTNand.sector[0].commitPage, (k & 2u) != 0);
+
+        /* It stays so while the task erases and patrols, over mounts and the others' writes */
+        for (i = 0; i < 3u; i++)
+        {
+            SSF_ASSERT(_SSFNANDUTMount());
+            _SSFNANDUTIsUnreadable(0);
+            while (SSFNANDTask(&_ssfNANDUTNand)) { }
+            (void)_SSFNANDUTTaskMoves(0, 50u);
+            _SSFNANDUTAppend(2, 200, (uint8_t)(30u + i));
+            SSF_ASSERT(_SSFNANDUTErase(3));
+            _SSFNANDUTIsUnreadable(0);
+        }
+
+        /* An erase clears it */
+        SSF_ASSERT(_SSFNANDUTErase(0));
+        _SSFNANDUTCheck();
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 300, 5));
+        _SSFNANDUTCheck();
+        while (SSFNANDTask(&_ssfNANDUTNand)) { }
+        _SSFNANDUTCheck();
+    }
+
+    /* A cut tears a compaction's commit: its older block stands */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSFNANDSimCutAt(&_ssfNANDUTSim, 1u + SSF_NAND_UT_P0_IMAGE, SSF_NAND_SIM_CUT_TORN);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 100, 100, 2) == false);
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    _SSFNANDUTCheck();
+
+    /* The same seen as decay: the commit's headers read, its payload does not */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTMount());
+    memcpy(_ssfNANDUTOld, _ssfNANDUTModel, sizeof(_ssfNANDUTOld));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 100, 100, 2));
+    _SSFNANDUTDecay(_ssfNANDUTNand.sector[0].block, SSF_NAND_UT_P0_IMAGE, false);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTOld));
+    memcpy(_ssfNANDUTModel, _ssfNANDUTOld, sizeof(_ssfNANDUTModel));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3));
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Refinement suite (plan N05): a seeded stream of virtual programs, erases, task steps and      */
 /* remounts, replayed with one fault at NAND op at; the RAM model is the NOR reference.          */
 /* --------------------------------------------------------------------------------------------- */
@@ -1426,6 +1543,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTSuspect();
     _SSFNANDUTScrub();
     _SSFNANDUTAfterFailure();
+    _SSFNANDUTCommitDecay();
     _SSFNANDUTRefine();
     if (_ssfNANDUTNand.magic != 0) SSFNANDUnmount(&_ssfNANDUTNand);
     SSFNANDSimDeInit(&_ssfNANDUTSim);

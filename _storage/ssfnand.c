@@ -87,6 +87,7 @@
 #define SSF_NAND_SECTOR_SUSPECT (0x02u)    /* Mounted: its last used page may be marginal; or a */
                                            /* write failed: NAND may hold more than RAM knows   */
 #define SSF_NAND_SECTOR_SCRUB   (0x04u)    /* A read corrected bits at the threshold (ND12) */
+#define SSF_NAND_SECTOR_DECAYED (0x08u)    /* Newest block's commit is gone: fails until erased */
 #define SSF_NAND_SECTOR_REWRITE (SSF_NAND_SECTOR_SUSPECT | SSF_NAND_SECTOR_SCRUB)
 
 /* What a page read holds (readKind) */
@@ -763,6 +764,7 @@ static bool _SSFNANDReadSector(SSFNAND_t *nand, uint16_t s, uint32_t w0, uint8_t
 
     memset(out, 0xff, n);
     if (sec->block == SSF_NAND_NONE) return true;
+    if ((sec->flags & SSF_NAND_SECTOR_DECAYED) != 0) return false;
     if (_SSFNANDReadImage(nand, s, w0, out, n) == false) return false;
     for (p = (uint16_t)(sec->commitPage + 1u); p < sec->nextPage; p++)
     {
@@ -900,6 +902,9 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
         if (pages >= nand->geo.pagesPerBlock) return _SSFNANDCompact(nand, s, within, data, len);
         if (_SSFNANDAlloc(nand, s) == false) return false;
     }
+
+    /* Nothing can be merged with bytes that are lost */
+    else if ((sec->flags & SSF_NAND_SECTOR_DECAYED) != 0) return false;
 
     /* A suspect or scrub-marked sector is rewritten first, the program merged (plan 10.1) */
     else if ((sec->flags & SSF_NAND_SECTOR_REWRITE) != 0)
@@ -1084,6 +1089,31 @@ static bool _SSFNANDFindCommit(SSFNAND_t *nand, uint16_t b, uint8_t kind0,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Looks in block b, which has no good commit, for a log page: one is only written below a       */
+/* commit that was verified, so it tells a commit that decayed from one that a cut tore. Returns */
+/* false if a port read failed, else true with *isFoundOut, and if found the log page's header.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDFindLog(SSFNAND_t *nand, uint16_t b, bool *isFoundOut, SSFNANDHdr_t *hdrOut)
+{
+    uint16_t p;
+    uint8_t kind;
+
+    *isFoundOut = false;
+    for (p = 1u; p < nand->geo.pagesPerBlock; p++)
+    {
+        if (_SSFNANDReadPage(nand, b, p, &kind, hdrOut) == false) return false;
+        if (kind == SSF_NAND_PAGE_CLEAN) return true;
+        if ((kind >= SSF_NAND_PAGE_HDR) && (hdrOut->kind == SSF_NAND_KIND_LOG) &&
+            (hdrOut->sector < nand->sectorCount))
+        {
+            *isFoundOut = true;
+            return true;
+        }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Mounts the layer on the device behind portCtx: reads page 0 of every block (and the commit    */
 /* page of image blocks) and the log of each active block, writes nothing (DR03, plan 8.3, 9.1). */
 /* Returns false if a port read failed, leaving nand unmounted.                                  */
@@ -1103,6 +1133,7 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
     uint16_t cp;
     uint8_t kind;
     uint8_t i;
+    bool isDecayed;
     bool isOK = true;
 
     SSF_REQUIRE(nand != NULL);
@@ -1129,13 +1160,18 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
         { nand->blockState[b] = SSF_NAND_BLOCK_BAD; continue; }
         if (kind == SSF_NAND_PAGE_CLEAN) { nand->blockState[b] = SSF_NAND_BLOCK_FREE; continue; }
         isOK = _SSFNANDFindCommit(nand, b, kind, &hdr0, &cp, &hdr);
-        if ((isOK == false) || (cp == SSF_NAND_NONE))
+        isDecayed = false;
+        if (isOK && (cp == SSF_NAND_NONE)) isOK = _SSFNANDFindLog(nand, b, &isDecayed, &hdr);
+        if ((isOK == false) || ((cp == SSF_NAND_NONE) && (isDecayed == false)))
         { nand->blockState[b] = SSF_NAND_BLOCK_GARBAGE; continue; }
 
         /* A commit: its grown-bad map counts (ND16); the highest generation per sector is   */
-        /* active, the rest stale (DR05)                                                     */
-        for (j = 0; j < mapSize; j++) failed[j] |= _SSFNANDPayloadByte(nand, nand->readBuf, j);
-        nand->eraseCount[b] = hdr.offset;
+        /* active, the rest stale (DR05), also if its commit decayed: never an older one      */
+        if (isDecayed == false)
+        {
+            for (j = 0; j < mapSize; j++) failed[j] |= _SSFNANDPayloadByte(nand, nand->readBuf, j);
+            nand->eraseCount[b] = hdr.offset;
+        }
         nand->blockSector[b] = hdr.sector;
         nand->blockState[b] = SSF_NAND_BLOCK_STALE;
         sec = &nand->sector[hdr.sector];
@@ -1146,8 +1182,11 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
             nand->blockState[b] = SSF_NAND_BLOCK_ACTIVE;
             sec->block = b;
             sec->generation = hdr.generation;
-            sec->commitPage = cp;
+            sec->flags = isDecayed ? SSF_NAND_SECTOR_DECAYED : 0;
+            sec->commitPage = isDecayed ? 0 : cp;
+            sec->nextPage = (uint16_t)(sec->commitPage + 1u);
             memset(sec->imageBad, 0, sizeof(sec->imageBad));
+            if (isDecayed) continue;
             for (j = 0; j < ((cp + 7u) / 8u); j++)
             { sec->imageBad[j] = _SSFNANDPayloadByte(nand, nand->readBuf, mapSize + j); }
         }
@@ -1166,7 +1205,8 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
     for (s = 0; isOK && (s < total); s++)
     {
         if (nand->sector[s].block == SSF_NAND_NONE) continue;
-        isOK = _SSFNANDScanLog(nand, s);
+        if ((nand->sector[s].flags & SSF_NAND_SECTOR_DECAYED) == 0)
+        { isOK = _SSFNANDScanLog(nand, s); }
         nand->sector[s].flags |= SSF_NAND_SECTOR_SUSPECT;
     }
     if (isOK == false)
@@ -1372,7 +1412,8 @@ bool SSFNANDTask(SSFNAND_t *nand)
     for (s = 0; (isWork == false) && (s < nand->sectorCount); s++)
     {
         if ((nand->sector[s].block == SSF_NAND_NONE) ||
-            ((nand->sector[s].flags & SSF_NAND_SECTOR_SCRUB) == 0)) continue;
+            ((nand->sector[s].flags & SSF_NAND_SECTOR_SCRUB) == 0) ||
+            ((nand->sector[s].flags & SSF_NAND_SECTOR_DECAYED) != 0)) continue;
         /* On failure the mark goes: a later read or program finds the sector again */
         if (_SSFNANDCompact(nand, s, 0, NULL, 0) == false)
         { nand->sector[s].flags &= (uint8_t)~SSF_NAND_SECTOR_SCRUB; }

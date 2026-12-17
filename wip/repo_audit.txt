@@ -55,7 +55,7 @@ X509-1  Medium  ssfx509      unauthenticated chain forces 15 slow RSA verifies i
 NAND-1  Medium  ssfnand      DONE after a failed compaction, acknowledged writes are lost at remount
 NAND-2  Medium  ssfnand      program into an unreadable image page returns true, data unreadable
 NAND-3  Medium  ssfnand      one flipped bad-mark bit drops a committed block: old data, success
-NAND-4  Medium  ssfnand      decayed commit page rolls the sector back to old data, success
+NAND-4  Medium  ssfnand      DONE decayed commit page rolls the sector back to old data, success
 NAND-5  Medium  ssfnand      a short read outage retires nearly every block
 FS-1    Medium  ssffs        one decayed slot leads to an assert at a later reclaim
 HTTPD-2 Medium  ssfhttpd     DONE HEAD with an unmet Expect gets a body on a kept connection
@@ -386,13 +386,21 @@ NAND-3  Medium  [experiment]  _storage/ssfnand.c:1116
     success. Needs a part whose ECC does not cover that spare byte, which ND07 notes is possible.
     Fix: if the block holds a valid commit, believe the commit, as the layer never writes
       factory-bad blocks; otherwise count set bits.
-NAND-4  Medium  [experiment]  _storage/ssfnand.c:1051, :1062, :1131
+NAND-4  Medium  DONE  [experiment]  _storage/ssfnand.c:1051, :1062, :1131
     When the active commit page decays past ECC, mount uses the older block of that sector if it is
     still there: the read returned 0x11, with success, where 0x22 was current. Docs say such a
     sector "loses its data", and also that a read is "never wrong data"; a silent rollback is
     neither.
     Fix: the commit page's header copies usually still decode. If one shows a newer generation than
       the best good commit, fail the sector's reads until it is erased.
+    DONE: not by the commit's header, which a commit torn by a power cut may show too, but by a
+      log page in a block with no good commit: one is only written after the commit was verified.
+      The sector's reads and programs then fail until it is erased, also when no older block is
+      left (it read as erased). A decayed commit with no log page after it still rolls back, as
+      it looks like a cut; documented. Test _SSFNANDUTCommitDecay: 8 variants, red before the fix,
+      and a torn commit, which must still roll back. Spot check: the ssfnand unit test under ASan
+      and UBSan; ssfnand-upper-p16 at every NAND op and -p1 at every 5th; ssffs and ssffsr over a
+      decayed sector mount, take writes and erase it in time.
 NAND-5  Medium  [experiment]  _storage/ssfnand.c:591-610
     SSFNANDEraseStart's block search treats a port read failure as a bad block and goes on to the
     next. One erase during an outage marked 15 of 16 blocks failed. After an outage of 10 reads 14

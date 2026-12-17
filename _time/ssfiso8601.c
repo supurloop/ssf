@@ -98,6 +98,13 @@ bool SSFISO8601UnixToISO(SSFPortTick_t unixSys, bool secPrecision, bool secPseud
     SSF_ASSERT(isoStrSize >= sizeof(SSF_ISO8601_ERR_STR));
     memcpy(isoStrOut, SSF_ISO8601_ERR_STR, sizeof(SSF_ISO8601_ERR_STR));
 
+    /* Is the system time, such as one wrapped below 1970, out of range before any adjustment? */
+    if (unixSys > SSFDTIME_UNIX_EPOCH_SYS_MAX)
+    {
+        /* Yes, the offset must not bring it back into range */
+        return false;
+    }
+
     /* Need to adjust Unix to local time? */
     if ((zone == SSF_ISO8601_ZONE_LOCAL) || (zone == SSF_ISO8601_ZONE_OFFSET_HH) ||
         (zone == SSF_ISO8601_ZONE_OFFSET_HHMM))

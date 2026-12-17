@@ -576,6 +576,39 @@ static void _SSFISO8601UTParallel(SSFISO8601UTWork_t work, uint32_t numDigsIdx, 
 #endif /* SSF_ISO8601_EXHAUSTIVE_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a system time out of range is refused, even if the zone offset would bring it */
+/* into range (repo audit ISO-1).                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFISO8601UTSysRange(void)
+{
+    static const SSFISO8601Zone_t zones[] = { SSF_ISO8601_ZONE_OFFSET_HH,
+                                              SSF_ISO8601_ZONE_OFFSET_HHMM,
+                                              SSF_ISO8601_ZONE_LOCAL };
+    static const int16_t offsets[] = { 0, 1, 60, 1439, -1, -60, -1439 };
+    const SSFPortTick_t times[] = { (SSFPortTick_t)-11, (SSFPortTick_t)-1,
+                                    SSFDTIME_UNIX_EPOCH_SYS_MAX + 1u, (SSFPortTick_t)INT64_MAX,
+                                    ((SSFPortTick_t)INT64_MAX) + 1u };
+    char isoStr[SSFISO8601_MAX_SIZE];
+    size_t t;
+    size_t z;
+    size_t o;
+
+    for (t = 0; t < (sizeof(times) / sizeof(times[0])); t++)
+    {
+        SSF_ASSERT(SSFISO8601UnixToISO(times[t], false, false, 0, SSF_ISO8601_ZONE_UTC, 0, isoStr,
+                                       sizeof(isoStr)) == false);
+        for (z = 0; z < (sizeof(zones) / sizeof(zones[0])); z++)
+        {
+            for (o = 0; o < (sizeof(offsets) / sizeof(offsets[0])); o++)
+            {
+                SSF_ASSERT(SSFISO8601UnixToISO(times[t], false, false, 0, zones[z], offsets[o],
+                                               isoStr, sizeof(isoStr)) == false);
+            }
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the ssfiso8601 interface.                                                          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFISO8601UnitTest(void)
@@ -629,6 +662,7 @@ void SSFISO8601UnitTest(void)
     SSF_ASSERT_TEST(SSFISO8601ISOToUnix(isoStr, NULL, &zoneOffsetMin));
     SSF_ASSERT_TEST(SSFISO8601ISOToUnix(isoStr, &unixSys, NULL));
 
+    _SSFISO8601UTSysRange();
     /* Test the failure cases for SSFISO8601UnixToISO() */
     SSF_ASSERT(SSFISO8601UnixToISO(SSFDTIME_UNIX_EPOCH_SYS_MIN, false, false, 0,
                                    SSF_ISO8601_ZONE_OFFSET_HH, 0, isoStr, sizeof(isoStr)));

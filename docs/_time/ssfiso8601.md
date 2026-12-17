@@ -117,7 +117,8 @@ Formats `unixSys` as a NUL-terminated ISO 8601 string. Every zone except UTC add
 | `isoStrOut` | out | `char *` | ISO string. Non-`NULL`. |
 | `isoStrSize` | in | `size_t` | At least [`SSFISO8601_MAX_SIZE`](#const-max-size) |
 
-**Returns:** `true` on success; `false` if the time, after the offset, is out of range.
+**Returns:** `true` on success; `false` if the time, before or after the offset, is out
+of range.
 
 **Example:**
 

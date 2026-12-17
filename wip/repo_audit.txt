@@ -74,7 +74,7 @@ INI-2   Low     ssfini       DONE 0x10 reads as 0 and 12abc as 12
 INI-3   Low     ssfini       DONE generators let a value inject lines
 CFG-3   Low     ssfcfg       DONE header not covered by the CRC; write not power-loss safe
 URI-1   Low     ssfuri       resolved URI over 65535 characters asserts
-ISO-1   Low     ssfiso8601   time before 1970 with a positive zone prints a wrong date
+ISO-1   Low     ssfiso8601   DONE time before 1970 with a positive zone prints a wrong date
 NSK-2   Low     ssfnetsock   EINTR during connect or poll fails the open
 VTE-1   Low     ssfvted      Delete and function keys insert characters
 ED-1    Low     ssfed25519   public-key derivation leaves a secret-dependent point on the stack
@@ -286,9 +286,12 @@ HEP-3  Low  DONE  [experiment]  _struct/ssfheap.c:467-492
       the ssfheap unit test under ASan and UBSan.
 
 --- ssfiso8601 --------------------------------------------------------------------------------------
-ISO-1  Low  [experiment]  _time/ssfiso8601.c:72
+ISO-1  Low  DONE  [experiment]  _time/ssfiso8601.c:72
     A system time just before 1970 (the unsigned form of -11) with zone +60 prints
     1970-01-01T00:59:59.989+01:00 and returns true, where the wrapped input should be refused.
+    DONE: a system time past SSFDTIME_UNIX_EPOCH_SYS_MAX is refused before the offset is applied,
+      so also one just past 2199 with a negative zone. Test _SSFISO8601UTSysRange, red before the
+      fix. Spot check: the ssfiso8601 unit test under ASan and UBSan.
 
 --- no finding --------------------------------------------------------------------------------------
 ssfbfifo, ssfsll, ssfcrc16, ssfcrc32, ssffcsum. CRC check values: CRC16 0x31C3, CRC32 0xCBF43926.

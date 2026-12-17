@@ -58,7 +58,7 @@ NAND-3  Medium  ssfnand      one flipped bad-mark bit drops a committed block: o
 NAND-4  Medium  ssfnand      decayed commit page rolls the sector back to old data, success
 NAND-5  Medium  ssfnand      a short read outage retires nearly every block
 FS-1    Medium  ssffs        one decayed slot leads to an assert at a later reclaim
-HTTPD-2 Medium  ssfhttpd     HEAD with an unmet Expect gets a body on a kept connection
+HTTPD-2 Medium  ssfhttpd     DONE HEAD with an unmet Expect gets a body on a kept connection
 HTTPC-1 Medium  ssfhttpc     DONE Close() from the doneFn that Cancel() runs asserts
 HTTPC-2 Medium  ssfhttpc     DONE Close() while an idle close is finishing asserts
 UBJ-2   Low     ssfubjson    malformed documents accepted as valid
@@ -464,12 +464,15 @@ HTTPD-1  High  DONE  [experiment]  _net/ssfhttpd.c:2383, cause at :1415 (_SSFHTT
     DONE: as above; a Content-Length over the route's limit stays 413. Test _SSFHTTPDUTFullHead: 11
       requests, head filling the buffer and one byte shorter; it failed on the assert before the
       fix. Spot check: the ssfhttpd unit test under ASan and UBSan.
-HTTPD-2  Medium  [experiment]  _net/ssfhttpd.c:1853-1872
+HTTPD-2  Medium  DONE  [experiment]  _net/ssfhttpd.c:1853-1872
     The 417 for an unmet Expect is sent before isHead is set, so the answer to
     "HEAD / ... Expect: foo" carries a 19-byte body and the connection stays open.
     Scenario: behind a proxy that reuses its connection and forwards the Expect, those 19 bytes are
       taken as the start of the next response, which may belong to another user (RFC 9110 9.3.2).
     Fix: set isHead from the parsed method before any answer can be made.
+    DONE: set in _SSFHTTPDOnHead, so the early 400 and 505 to HEAD have no body either. Test in
+      _SSFHTTPDUTExpect, 8 requests, red before the fix. Spot check: the ssfhttpd unit test under
+      ASan and UBSan.
 HTTPD-3  Low  [experiment]  _net/ssfhttpd.c  _SSFHTTPDPumpLinger
     Received bytes return before the deadline is tested. A client that keeps sending held its
     connection 4 s with a 2 s limit, and was still open. By reading, six such clients (the default

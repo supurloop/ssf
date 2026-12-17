@@ -1878,7 +1878,6 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     target = (char *)&conn->rx[conn->head.targetOff];
     target[conn->head.targetLen] = 0;
     conn->paramCount = 0;
-    conn->isHead = _SSFHTTPDStrEq(method, "HEAD");
     isAbsolute = (SSFMatchStrNI(target, "http://", 7u) || SSFMatchStrNI(target, "https://", 8u));
 
     /* Is the target absolute-form but not a usable http(s) URI (RFC 9112 3.2.2, RFC 9110 4.2)? */
@@ -2189,6 +2188,8 @@ static void _SSFHTTPDOnHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     conn->consumeLen = h->headLen;
     conn->bodyLen = 0;
     conn->isExpect100 = false;
+    /* Known before any answer, so none to HEAD has a body (RFC 9110 9.3.2) */
+    conn->isHead = (h->methodLen == 4u) && (memcmp(&conn->rx[h->methodOff], "HEAD", 4u) == 0);
 #if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
     conn->corsIdx = _SSFHTTPDCorsOrigin(conn);
 #endif

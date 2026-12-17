@@ -2387,6 +2387,52 @@ static void _SSFHTTPDUTExpect(void)
         }
     }
 
+    /* HEAD answered before routing gets the head only, so a kept connection stays in step */
+    {
+        static const struct
+        {
+            const char *req;
+            uint16_t status;
+            bool isHead;
+            bool isClose;
+        } early[] =
+        {
+            { "HEAD /none HTTP/1.1\r\nHost: h\r\nExpect: foo\r\n\r\n"
+              SSF_HTTPD_UT_REQ_CLOSE("/none"), 417u, true, false },
+            { "HEAD /none HTTP/1.1\r\nHost: h\r\nExpect: foo\r\n" SSF_HTTPD_UT_CL(5) "\r\nhello",
+              417u, true, true },
+            { "HEAD /none HTTP/1.1\r\n\r\n", 400u, true, true },
+            { "HEAD /none HTTP/1.1\r\nHost: h\r\n" SSF_HTTPD_UT_CL(5) SSF_HTTPD_UT_TE "\r\n",
+              400u, true, true },
+            { "HEAD /none HTTP/2.0\r\nHost: h\r\n\r\n", 505u, true, true },
+            /* Methods are case-sensitive, and matched whole (RFC 9110 9.1) */
+            { "head /none HTTP/1.1\r\nHost: h\r\nExpect: foo\r\n\r\n"
+              SSF_HTTPD_UT_REQ_CLOSE("/none"), 417u, false, false },
+            { "HEA /none HTTP/1.1\r\nHost: h\r\nExpect: foo\r\n\r\n"
+              SSF_HTTPD_UT_REQ_CLOSE("/none"), 417u, false, false },
+            { "HEADS /none HTTP/1.1\r\nHost: h\r\nExpect: foo\r\n\r\n"
+              SSF_HTTPD_UT_REQ_CLOSE("/none"), 417u, false, false }
+        };
+        SSFHTTPHdrResponse_t resp;
+        const uint8_t *h = NULL;
+        const uint8_t *body = NULL;
+        size_t bodyLen = 0;
+
+        for (i = 0; i < (sizeof(early) / sizeof(early[0])); i++)
+        {
+            uc = _SSFHTTPDUTBodyRun(early[i].req, strlen(early[i].req), 0, false);
+            off = 0;
+            SSF_ASSERT(_SSFHTTPDUTNextResp(uc, &off, early[i].isHead, &resp, &h, &body,
+                                           &bodyLen) == early[i].status);
+            SSF_ASSERT(bodyLen > 0);                       /* HEAD still gets the length */
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(h, &resp, "connection", "close", true) ==
+                       early[i].isClose);
+            if (early[i].isClose == false) (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, true);
+            SSF_ASSERT((off == uc->txLen) && (_utBodyCalls == (early[i].isClose ? 0 : 1u)));
+            SSFHTTPDDeInit();
+        }
+    }
+
     /* The client takes no bytes of 100 Continue for sendIdleTimeout: closed, body never read */
     {
         static const char stall[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_EXPECT

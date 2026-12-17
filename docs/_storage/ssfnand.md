@@ -48,6 +48,9 @@ no heap.
   on any other block it costs the block until the bits read set again. A block whose erase,
   program or read-back fails is retired. Every commit page carries the retired-block map, so
   it persists across reboots with no extra writes.
+- **Port outages:** if `SSF_NAND_PORT_READ()` returns `false` while a new block is being written,
+  the erase or program returns `false` and can be retried; the new block is not retired. An
+  outage that makes `SSF_NAND_PORT_ERASE()` return `false` still retires blocks.
 - **ECC and scrubbing:** a page read that corrects `scrubBits` or more bits (any count if the
   port does not report one) marks its sector for a rewrite. The task does the rewrite, or the
   sector's next program does. With nothing else to do the task patrols, reading one used page
@@ -471,7 +474,7 @@ return. A sector with nothing written since its last erase costs nothing.
 | `ctx` | in | `void *` | A partition handle |
 | `offset` | in | `uint32_t` | Start of a sector in the partition |
 
-**Returns:** `true` if erased; `false` if no block could be committed.
+**Returns:** `true` if erased; `false` if no block could be committed, or the port failed a read.
 
 <a id="ssfnandisbusy"></a>
 

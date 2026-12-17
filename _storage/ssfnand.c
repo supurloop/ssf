@@ -424,6 +424,7 @@ static bool _SSFNANDWritePage(SSFNAND_t *nand, uint16_t block, uint16_t page, ui
     bool isOK;
 
     nand->isReadValid = false;
+    nand->isPortFailed = false;
     isOK = SSF_NAND_PORT_PROGRAM(nand->portCtx, block, page, nand->writeBuf, NULL);
     if (_SSFNANDReadPage(nand, block, page, kindOut, hdrOut) == false)
     {
@@ -578,7 +579,8 @@ static void _SSFNANDAssign(SSFNAND_t *nand, uint16_t s, uint16_t b, uint32_t g,
 
 /* --------------------------------------------------------------------------------------------- */
 /* Gives sector s a fresh block committed empty with a new generation (plan 8.4). A block whose  */
-/* commit fails is marked failed and another taken. Returns false when no block is left.         */
+/* commit fails is marked failed and another taken. Returns false when no block is left or a     */
+/* port read fails (the taken block stays garbage).                                              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDAlloc(SSFNAND_t *nand, uint16_t s)
 {
@@ -609,8 +611,11 @@ static bool _SSFNANDAlloc(SSFNAND_t *nand, uint16_t s)
             return true;
         }
 
-        /* The commit may have landed: log no more below it if no block is left */
+        /* The commit may have landed: log no more below it if this returns false */
         sec->flags |= SSF_NAND_SECTOR_SUSPECT;
+
+        /* A port failure is not the block's: give up rather than try, and fail, every block */
+        if (nand->isPortFailed) return false;
         nand->blockState[b] = SSF_NAND_BLOCK_FAILED;
     }
 }
@@ -873,6 +878,9 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
             _SSFNANDAssign(nand, s, b, g, part->imagePages, bad);
             return true;
         }
+
+        /* A port failure is not the block's: give up rather than try, and fail, every block */
+        if (nand->isPortFailed) return false;
         nand->blockState[b] = SSF_NAND_BLOCK_FAILED;
     }
 }

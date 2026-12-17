@@ -56,7 +56,7 @@ NAND-1  Medium  ssfnand      DONE after a failed compaction, acknowledged writes
 NAND-2  Medium  ssfnand      program into an unreadable image page returns true, data unreadable
 NAND-3  Medium  ssfnand      DONE one flipped bad-mark bit drops a committed block: old data, success
 NAND-4  Medium  ssfnand      DONE decayed commit page rolls the sector back to old data, success
-NAND-5  Medium  ssfnand      a short read outage retires nearly every block
+NAND-5  Medium  ssfnand      DONE a short read outage retires nearly every block
 FS-1    Medium  ssffs        DONE one decayed slot leads to an assert at a later reclaim
 HTTPD-2 Medium  ssfhttpd     DONE HEAD with an unmet Expect gets a body on a kept connection
 HTTPC-1 Medium  ssfhttpc     DONE Close() from the doneFn that Cancel() runs asserts
@@ -436,13 +436,20 @@ NAND-4  Medium  DONE  [experiment]  _storage/ssfnand.c:1051, :1062, :1131
       and a torn commit, which must still roll back. Spot check: the ssfnand unit test under ASan
       and UBSan; ssfnand-upper-p16 at every NAND op and -p1 at every 5th; ssffs and ssffsr over a
       decayed sector mount, take writes and erase it in time.
-NAND-5  Medium  [experiment]  _storage/ssfnand.c:591-610
+NAND-5  Medium  DONE  [experiment]  _storage/ssfnand.c:591-610
     SSFNANDEraseStart's block search treats a port read failure as a bad block and goes on to the
     next. One erase during an outage marked 15 of 16 blocks failed. After an outage of 10 reads 14
     of 16 were still retired after remount, because the next commit stores the map; only Format
     clears it.
     Fix: return false on a port failure without marking the block, as Compact does, and set
       SUSPECT as in NAND-1.
+    DONE: as proposed. Compact had the same fault when its read-back failed and there was no old
+      data to read, as in a program to an erased sector; fixed too. Left as is: a log page whose
+      read-back fails still retires its one block if the compaction then succeeds, and an outage
+      in which the port's erase also returns false still retires blocks, as a failed erase cannot
+      be told from a bad block. Test _SSFNANDUTOutage, each half red before its fix. Spot check:
+      the ssfnand unit test under ASan and UBSan; the two outages above replayed, no block
+      retired; ssfnand-upper-p16 and -p1.
 NAND-6  Low  [experiment]  Small block pools
     A power cut leaves a compaction's commit page marginal. Mount accepts it and the older block is
     then erased. If the commit page fails later the whole sector reads as erased, including data

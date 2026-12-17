@@ -73,6 +73,9 @@
 #define SSF_NAND_UT_STATE_BAD    (4u)
 #define SSF_NAND_UT_STATE_FAILED (5u)
 
+/* ssfnand.c's SSF_NAND_SECTOR_SUSPECT */
+#define SSF_NAND_UT_SECTOR_SUSPECT (0x02u)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test data                                                                                */
 /* --------------------------------------------------------------------------------------------- */
@@ -1231,6 +1234,60 @@ static void _SSFNANDUTAfterFailure(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the number of blocks marked failed.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFNANDUTFailedBlocks(void)
+{
+    uint16_t b;
+    uint16_t count = 0;
+
+    for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+    { if (_ssfNANDUTNand.blockState[b] == SSF_NAND_UT_STATE_FAILED) count++; }
+    return count;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests an outage in which the port cannot read (NAND-5): an erase or a program that needs */
+/* a new block fails, retires no block for it, and works once the port does.                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTOutage(void)
+{
+    uint16_t op;
+
+    /* An erase: the cut is at its commit, after the taken block's erase */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    SSFNANDSimCutAt(&_ssfNANDUTSim, 1u, SSF_NAND_SIM_CUT_CLEAN);
+    SSF_ASSERT(_SSFNANDUTErase(0) == false);
+    SSF_ASSERT(_SSFNANDUTFailedBlocks() == 0);
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 2));
+    SSF_ASSERT(_SSFNANDUTErase(0));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 3));
+    _SSFNANDUTCheck();
+    SSF_ASSERT(_SSFNANDUTFailedBlocks() == 0);
+
+    /* A compaction with no old data to read, as the sector is erased; a suspect sector is */
+    /* compacted by its next program. The cut is at each image page, then at the commit    */
+    for (op = 1u; op <= (SSF_NAND_UT_P0_IMAGE + 1u); op++)
+    {
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+        SSF_ASSERT(_SSFNANDUTErase(0));
+        _ssfNANDUTNand.sector[0].flags |= SSF_NAND_UT_SECTOR_SUSPECT;
+        SSFNANDSimCutAt(&_ssfNANDUTSim, op, SSF_NAND_SIM_CUT_CLEAN);
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, SSF_NAND_UT_P0_SIZE, 2) == false);
+        SSF_ASSERT(_SSFNANDUTFailedBlocks() == 0);
+        SSFNANDSimPowerOn(&_ssfNANDUTSim);
+        SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, SSF_NAND_UT_P0_SIZE, 3));
+        _SSFNANDUTCheck();
+        SSF_ASSERT(_SSFNANDUTFailedBlocks() == 0);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Makes page page of block uncorrectable; isHdrLost breaks both header copies too.              */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTDecay(uint16_t block, uint16_t page, bool isHdrLost)
@@ -1651,6 +1708,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTSuspect();
     _SSFNANDUTScrub();
     _SSFNANDUTAfterFailure();
+    _SSFNANDUTOutage();
     _SSFNANDUTCommitDecay();
     _SSFNANDUTMarkFlip();
     _SSFNANDUTRefine();

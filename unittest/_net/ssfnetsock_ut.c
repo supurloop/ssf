@@ -104,6 +104,7 @@ typedef struct
 
 static SSFNetSock_t _utSocks[SSF_NETSOCK_UT_INSTANCES];
 extern bool _ssfNetSockUTNoCancel;   /* ssfnetsock.c test hook */
+extern uint32_t _ssfNetSockUTInterrupts;   /* ssfnetsock.c test hook */
 
 #if SSF_NETSOCK_UT_HIGH_FD == 1u
 static SSFNetSockUTFd_t _utFds[FD_SETSIZE];
@@ -956,6 +957,21 @@ void SSFNetSockUnitTest(void)
     SSF_ASSERT_TEST(t->open(t, "127.0.0.1", sizeof("127.0.0.1"), l.port));   /* Not closed */
     SSF_ASSERT(_SSFNetSockUTPollOpen(s, SSF_NETSOCK_UT_WAIT_TICKS) == SSF_NET_IO_SUCCESS);
     SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_SUCCESS);          /* Stays connected */
+    _SSFNetSockUTEcho(s, &l);
+
+    /* A signal that interrupts connect() or select() does not end the attempt (NSK-2) */
+    _ssfNetSockUTInterrupts = 1u;                              /* connect() */
+    SSF_ASSERT(t->open(t, "127.0.0.1", sizeof("127.0.0.1"), l.port));
+    SSF_ASSERT(_ssfNetSockUTInterrupts == 0);
+    SSF_ASSERT(s->state == SSF_NETSOCK_STATE_CONNECTING);
+    _ssfNetSockUTInterrupts = 3u;                              /* select() */
+    for (i = 0; i < 3u; i++)
+    {
+        SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_WANT_WRITE);
+        SSF_ASSERT(s->state == SSF_NETSOCK_STATE_CONNECTING);
+    }
+    SSF_ASSERT(_ssfNetSockUTInterrupts == 0);
+    SSF_ASSERT(_SSFNetSockUTPollOpen(s, SSF_NETSOCK_UT_WAIT_TICKS) == SSF_NET_IO_SUCCESS);
     _SSFNetSockUTEcho(s, &l);
 
     /* close() with received data unread ends with FIN, not RST, so the peer reads the last bytes */

@@ -75,7 +75,7 @@ INI-3   Low     ssfini       DONE generators let a value inject lines
 CFG-3   Low     ssfcfg       DONE header not covered by the CRC; write not power-loss safe
 URI-1   Low     ssfuri       resolved URI over 65535 characters asserts
 ISO-1   Low     ssfiso8601   DONE time before 1970 with a positive zone prints a wrong date
-NSK-2   Low     ssfnetsock   EINTR during connect or poll fails the open
+NSK-2   Low     ssfnetsock   DONE EINTR during connect or poll fails the open
 VTE-1   Low     ssfvted      Delete and function keys insert characters
 ED-1    Low     ssfed25519   public-key derivation leaves a secret-dependent point on the stack
 TLSC-1  Low     ssftlsc      quadratic duplicate check in CertificateRequest
@@ -545,9 +545,12 @@ NSK-1  Medium  DONE  [experiment]  _net/ssfnetsock.c:995-996
       same way (reading only, not compiled here). Test _SSFNetSockUTHighFd, red before the fix.
       Spot check: the ssfnetsock unit test under ASan and UBSan, with and without threads, and
       with a descriptor limit of 1024, where the new test skips itself.
-NSK-2  Low  [reading]  _net/ssfnetsock.c:1000
+NSK-2  Low  DONE  [reading]  _net/ssfnetsock.c:1000
     A select() interrupted by a signal (EINTR) fails the open, and connect() returning EINTR moves
     to the next address. Fix: treat EINTR as still pending.
+    DONE: as proposed, connect() for TCP only, as a UDP connect() does not wait. Tested with a hook
+      that makes the calls report EINTR, red before the fix for each call. Spot check: the
+      ssfnetsock unit test under ASan and UBSan.
 
 --- ssfnetws, ssfnettreck, ssfmqttpkt ---------------------------------------------------------------
 No finding. ssfnetws: Info [reading], non-minimal payload lengths are accepted (RFC 6455 5.2).

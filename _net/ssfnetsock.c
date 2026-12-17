@@ -102,11 +102,13 @@
 #ifdef _WIN32
 #define SSF_NETSOCK_INVALID          ((SSFNetSockHandle_t)INVALID_SOCKET)
 #define SSF_NETSOCK_ERRNO()          WSAGetLastError()
+#define SSF_NETSOCK_SET_ERRNO(e)     WSASetLastError(e)
 #define SSF_NETSOCK_EWOULDBLOCK      WSAEWOULDBLOCK
 #define SSF_NETSOCK_EINPROGRESS      WSAEWOULDBLOCK   /* Non-blocking connect() in progress */
 #define SSF_NETSOCK_ECONNRESET       WSAECONNRESET
 #define SSF_NETSOCK_ECONNABORTED     WSAECONNABORTED
 #define SSF_NETSOCK_ESHUTDOWN        WSAESHUTDOWN
+#define SSF_NETSOCK_EINTR            WSAEINTR
 #define SSF_NETSOCK_EMSGSIZE         WSAEMSGSIZE      /* recv() of an oversize datagram        */
 #define SSF_NETSOCK_CLOSE(s)         closesocket((SOCKET)(s))
 #define SSF_NETSOCK_SHUT_WR          SD_SEND          /* shutdown(): end the sending side      */
@@ -118,11 +120,13 @@ typedef int SSFNetSockIOLen_t;                        /* send()/recv() byte coun
 #else /* _WIN32 */
 #define SSF_NETSOCK_INVALID          ((SSFNetSockHandle_t)-1)
 #define SSF_NETSOCK_ERRNO()          errno
+#define SSF_NETSOCK_SET_ERRNO(e)     do { errno = (e); } while (0)
 #define SSF_NETSOCK_EWOULDBLOCK      EWOULDBLOCK
 #define SSF_NETSOCK_EINPROGRESS      EINPROGRESS
 #define SSF_NETSOCK_ECONNRESET       ECONNRESET
 #define SSF_NETSOCK_ECONNABORTED     ECONNABORTED
 #define SSF_NETSOCK_ESHUTDOWN        EPIPE
+#define SSF_NETSOCK_EINTR            EINTR
 #define SSF_NETSOCK_EMSGSIZE         EMSGSIZE         /* Not returned by recv(); it truncates  */
 #define SSF_NETSOCK_CLOSE(s)         close(s)
 #define SSF_NETSOCK_SHUT_WR          SHUT_WR          /* shutdown(): end the sending side      */
@@ -190,6 +194,7 @@ typedef struct
 static SSFNetSockLookup_t _lookups[SSF_NETSOCK_CONFIG_MAX_LOOKUPS];
 #if SSF_CONFIG_NETSOCK_UNIT_TEST == 1
 bool _ssfNetSockUTNoCancel;          /* Test hook: act as if the OS cannot cancel any lookup     */
+uint32_t _ssfNetSockUTInterrupts;    /* Test hook: # of next connect/select calls to interrupt  */
 #endif
 #ifdef _WIN32
 static uint32_t _wsaUsers;           /* Instances initialized                                   */
@@ -877,6 +882,19 @@ static void _SSFNetSockRelease(SSFNetSock_t *s)
     s->addrNext = 0;
 }
 
+#if SSF_CONFIG_NETSOCK_UNIT_TEST == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Returns rc, or fails as a call interrupted by a signal does if the test hook asks for it.     */
+/* --------------------------------------------------------------------------------------------- */
+static int _SSFNetSockUTInterrupt(int rc)
+{
+    if (_ssfNetSockUTInterrupts == 0) return rc;
+    _ssfNetSockUTInterrupts--;
+    SSF_NETSOCK_SET_ERRNO(SSF_NETSOCK_EINTR);
+    return -1;
+}
+#endif /* SSF_CONFIG_NETSOCK_UNIT_TEST */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns SUCCESS if connected, WANT_WRITE while connecting, or ERROR (closed) if all failed.   */
 /* --------------------------------------------------------------------------------------------- */
@@ -891,6 +909,7 @@ static SSFNetIOResult_t _SSFNetSockConnectNext(SSFNetSock_t *s)
         SSFNetSockLen_t len;
         SSFNetSockHandle_t sock;
         int rc;
+        int err;
 
         len = _SSFNetSockAddrPrepare(s, s->addrNext, &sin);
         s->addrNext++;
@@ -909,6 +928,9 @@ static SSFNetIOResult_t _SSFNetSockConnectNext(SSFNetSock_t *s)
         if (_SSFNetSockSetNonBlocking(sock) == false) { (void)SSF_NETSOCK_CLOSE(sock); continue; }
 
         rc = connect(SSF_NETSOCK_FD(sock), (struct sockaddr *)&sin, len);
+#if SSF_CONFIG_NETSOCK_UNIT_TEST == 1
+        rc = _SSFNetSockUTInterrupt(rc);
+#endif
         /* Did the connect complete at once? */
         if (rc == 0)
         {
@@ -917,8 +939,10 @@ static SSFNetIOResult_t _SSFNetSockConnectNext(SSFNetSock_t *s)
             s->state = SSF_NETSOCK_STATE_CONNECTED;
             return SSF_NET_IO_SUCCESS;
         }
-        /* Is the connect in progress? */
-        if (SSF_NETSOCK_ERRNO() == SSF_NETSOCK_EINPROGRESS)
+        /* Is the connect in progress? It also goes on after a signal interrupts a TCP connect() */
+        err = SSF_NETSOCK_ERRNO();
+        if ((err == SSF_NETSOCK_EINPROGRESS) ||
+            ((err == SSF_NETSOCK_EINTR) && (s->type == SSF_NETSOCK_TYPE_TCP)))
         {
             /* Yes, pollOpen() finishes it */
             s->sock = sock;
@@ -1018,6 +1042,15 @@ static SSFNetIOResult_t _SSFNetSockPollOpen(SSFNetTransport_t *t)
     tv.tv_sec = 0;
     tv.tv_usec = 0;
     rc = select(SSF_NETSOCK_NFDS(s->sock), NULL, &wfds, &efds, &tv);
+#if SSF_CONFIG_NETSOCK_UNIT_TEST == 1
+    rc = _SSFNetSockUTInterrupt(rc);
+#endif
+    /* Did a signal interrupt select()? */
+    if ((rc < 0) && (SSF_NETSOCK_ERRNO() == SSF_NETSOCK_EINTR))
+    {
+        /* Yes, the next call looks again */
+        return SSF_NET_IO_WANT_WRITE;
+    }
     if (rc < 0) { _SSFNetSockRelease(s); return SSF_NET_IO_ERROR; }
     if (rc == 0) return SSF_NET_IO_WANT_WRITE;
 

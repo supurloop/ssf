@@ -129,6 +129,39 @@ static void _SSFSMStopAllTimers(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Discards all queued events of state machine smid.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMDiscardEvents(SSFSMId_t smid)
+{
+    SSFLLItem_t *item;
+    SSFLLItem_t *next;
+    SSFSMEvent_t e;
+
+    SSF_REQUIRE((smid > SSF_SM_MIN) && (smid < SSF_SM_MAX));
+
+    item = SSF_LL_HEAD(&_ssfsmEvents);
+    while (item != NULL)
+    {
+        next = SSF_LL_NEXT_ITEM(item);
+        memcpy(&e, item, sizeof(e));
+
+        /* Same state machine? */
+        if (e.smid == smid)
+        {
+            /* Yes, any allocated event data? */
+            if ((e.data != NULL) && (e.dataLen > sizeof(SSFSMData_t *)))
+            {
+                /* Yes, free it */
+                _SSFSMFreeEventData(e.data);
+            }
+            SSFLLGetItem(&_ssfsmEvents, &item, SSF_LL_LOC_ITEM, item);
+            SSFMPoolFree(&_ssfsmEventPool, item);
+        }
+        item = next;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns timer if timer with event ID found in active state machine, else NULL.                */
 /* --------------------------------------------------------------------------------------------- */
 static SSFLLItem_t *_SSFSMFindTimer(SSFSMEventId_t eid)
@@ -467,7 +500,8 @@ void SSFSMDeInitHandler(SSFSMId_t smid)
     _ssfsmActive = SSF_SM_MAX;
     _ssfsmIsEntryExit = false;
 
-    /* Reset the state machine */
+    /* Reset the state machine; events still queued for it, also by its EXIT, go with it */
+    _SSFSMDiscardEvents(smid);
     memset(&_ssfsmStates[smid], 0, sizeof(SSFSMState_t));
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_SM_THREAD_SYNC_RELEASE();

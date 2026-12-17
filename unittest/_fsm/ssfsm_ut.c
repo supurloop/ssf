@@ -680,6 +680,126 @@ static void UT1CapacityHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT == 0 */
 
+/* Longer than a pointer, so ssfsm keeps it in the heap */
+#define SSFSM_UT_DROP_LONG (2u * sizeof(SSFSMData_t *))
+
+/* What the queued-event tests' handlers post, and the events they saw */
+typedef struct
+{
+    bool isPostOnEntry;              /* ENTRY of machine 1 queues 3 events to each machine */
+    bool isPostOnExit;               /* EXIT of child and parent queues events to their machine */
+    uint32_t seen1;                  /* Events machine 1 got */
+    uint32_t seen2;                  /* Events machine 2 got, in order */
+} SSFSMUTDrop_t;
+static SSFSMUTDrop_t _utDrop;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Queues event k (0..2) to smid: without data, with data in the pointer, with data in the heap. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTDropPost(SSFSMId_t smid, uint32_t k)
+{
+    SSFSMData_t data[SSFSM_UT_DROP_LONG];
+
+    memset(data, (int)(k + 1u), sizeof(data));
+    SSFSMPutEventData(smid, (SSFSMEventId_t)(SSF_SM_EVENT_UT1_1 + (int32_t)k),
+                      (k == 0) ? NULL : data,
+                      (k == 0) ? 0 : ((k == 1u) ? 1u : (SSFSMDataLen_t)sizeof(data)));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Parent state of the queued-event tests: its EXIT posts to its own machine if asked.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTDropParent(SSFSMEventId_t eid, const SSFSMData_t *data,
+                               SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    SSF_UNUSED_PTR(data);
+    SSF_UNUSED_INT(dataLen);
+    SSF_UNUSED_PTR(superHandler);
+
+    if ((eid == SSF_SM_EVENT_EXIT) && _utDrop.isPostOnExit)
+    { _SSFSMUTDropPost(SSFSMGetActive(), 1u); }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* State of the queued-event tests: posts as _utDrop asks and checks and counts what it gets.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTDropHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    uint32_t k;
+
+    switch (eid)
+    {
+    case SSF_SM_EVENT_ENTRY:
+        if ((SSFSMGetActive() != SSF_SM_UNIT_TEST_1) || (_utDrop.isPostOnEntry == false)) break;
+        for (k = 0; k < 3u; k++)
+        {
+            _SSFSMUTDropPost(SSF_SM_UNIT_TEST_1, k);
+            _SSFSMUTDropPost(SSF_SM_UNIT_TEST_2, k);
+        }
+        break;
+    case SSF_SM_EVENT_EXIT:
+        if (_utDrop.isPostOnExit) _SSFSMUTDropPost(SSFSMGetActive(), 2u);
+        break;
+    case SSF_SM_EVENT_SUPER:
+        SSF_SM_SUPER(_SSFSMUTDropParent);
+        break;
+    default:
+        if (SSFSMGetActive() == SSF_SM_UNIT_TEST_1)
+        {
+            _utDrop.seen1++;
+            break;
+        }
+        /* Machine 2 gets its events in order, with their data */
+        SSF_ASSERT(eid == (SSFSMEventId_t)(SSF_SM_EVENT_UT1_1 + (int32_t)_utDrop.seen2));
+        _utDrop.seen2++;
+        SSF_ASSERT(dataLen == ((eid == SSF_SM_EVENT_UT1_1) ? 0 :
+                               ((_utDrop.seen2 == 2u) ? 1u : SSFSM_UT_DROP_LONG)));
+        for (k = 0; k < dataLen; k++) SSF_ASSERT(data[k] == _utDrop.seen2);
+        break;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that SSFSMDeInitHandler() discards its machine's queued events, and only those (SM-2).  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTDropEvents(void)
+{
+    uint32_t i;
+
+    /* Few enough pool entries that leaked events would run it out */
+    SSFSMInit(8u, 1u);
+    for (i = 0; i < 40u; i++)
+    {
+        bool isRestart = ((i & 1u) != 0);
+
+        memset(&_utDrop, 0, sizeof(_utDrop));
+        _utDrop.isPostOnExit = ((i & 2u) != 0);
+        SSFSMInitHandler(SSF_SM_UNIT_TEST_2, _SSFSMUTDropHandler);
+        _utDrop.isPostOnEntry = true;
+        SSFSMInitHandler(SSF_SM_UNIT_TEST_1, _SSFSMUTDropHandler);
+        _utDrop.isPostOnEntry = false;
+        SSFSMDeInitHandler(SSF_SM_UNIT_TEST_1);
+
+        /* Started again, the machine gets nothing sent to it before */
+        if (isRestart) SSFSMInitHandler(SSF_SM_UNIT_TEST_1, _SSFSMUTDropHandler);
+        (void)SSFSMTask(NULL);
+        SSF_ASSERT((_utDrop.seen1 == 0) && (_utDrop.seen2 == 3u));
+
+        /* It works as before */
+        if (isRestart)
+        {
+            SSFSMPutEvent(SSF_SM_UNIT_TEST_1, SSF_SM_EVENT_UT1_1);
+            (void)SSFSMTask(NULL);
+            SSF_ASSERT(_utDrop.seen1 == 1u);
+            SSFSMDeInitHandler(SSF_SM_UNIT_TEST_1);
+        }
+        SSFSMDeInitHandler(SSF_SM_UNIT_TEST_2);
+        (void)SSFSMTask(NULL);
+    }
+    SSFSMDeInit();
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Shared-handler test: two machines run one handler set and record SSFSMGetActive() each call.  */
 /* --------------------------------------------------------------------------------------------- */
@@ -1284,6 +1404,8 @@ void SSFSMUnitTest(void)
     /* End test */
     SSFSMDeInit();
     SSF_ASSERT_TEST(SSFSMDeInit());
+
+    _SSFSMUTDropEvents();
 
     _SSFSMUTGetActive();
 }

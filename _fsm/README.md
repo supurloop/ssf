@@ -237,8 +237,10 @@ while (true)
 void SSFSMDeInitHandler(SSFSMId_t smid);
 ```
 
-Delivers `EXIT` to the current state (and its parent) and stops their timers; `smid` can then
-be started again. Call outside handlers.
+Delivers `EXIT` to the current state (and its parent), stops their timers and discards the
+events still queued for `smid`, including any posted by `EXIT`; `smid` can then be started again.
+Call outside handlers. Other threads must stop posting to `smid` first: posting to a machine
+that is not started traps.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

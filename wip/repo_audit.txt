@@ -43,7 +43,7 @@ DEC-1   Medium  ssfdec       1.23456e2 converts to 2400
 DEC-2   Medium  ssfdec       -0.5e1 converts to +5
 HEP-1   Medium  ssfheap      sizes near 4 GB wrap to 0 and the allocation "succeeds"
 SM-1    Medium  ssfsm        DONE pthread wait with no timer spins, then hangs holding the wake mutex
-SM-2    Medium  ssfsm        DeInitHandler leaves queued events: next SSFSMTask asserts
+SM-2    Medium  ssfsm        DONE DeInitHandler leaves queued events: next SSFSMTask asserts
 SM-3    Medium  ssfsm        InitHandler takes no lock: event pool corrupted by concurrent posts
 JSN-1   Medium  ssfjson,     PrintHex / PrintBase64 assert, not false, when the buffer is just full
                 ssfubjson
@@ -266,11 +266,16 @@ SM-1  Medium  DONE  [experiment]  _opt/ssfsm_opt.h:92-108  SSF_SM_THREAD_WAKE_WA
       Windows). Test _SSFSMUTWakeWait, red before the fix. Spot check: the ssfsm unit test under
       ASan and UBSan at -O0, -O1 and -O2, on both pthread clocks and without threads; the README
       loop now uses about 1 ms of CPU in 12 s.
-SM-2  Medium  [experiment]  _fsm/ssfsm.c:424, :180
+SM-2  Medium  DONE  [experiment]  _fsm/ssfsm.c:424, :180
     SSFSMDeInitHandler() removes the machine but not its queued events. The next SSFSMTask() fails
     SSF_ASSERT(current != NULL). By reading, if the machine was started again in between, the old
     events go to the new one. _fsm/README.md says only that the id can be started again.
     Fix: drop the machine's queued events and timers in DeInitHandler, under its lock.
+    DONE: its queued events are discarded after EXIT, under the lock; its timers already were. The
+      README says so, and that other threads must stop posting first. Test _SSFSMUTDropEvents, red
+      before the fix on the assert and, after a restart, on events given to the new machine. Spot
+      check under ASan and UBSan: ssfsm, ssfhttpc, ssfmqttc, ssfawsprov and ssfsntpc unit tests with
+      and without threads.
 SM-3  Medium  [experiment]  _fsm/ssfsm.c:376
     SSFSMInitHandler() runs the ENTRY handler without taking the lock that DeInitHandler, Task
     and PutEventData take. An ENTRY handler that starts a timer or posts an event races with

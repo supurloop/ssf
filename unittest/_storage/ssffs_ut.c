@@ -2047,8 +2047,8 @@ static void _SSFFSUTMountLostSlot(void)
     uint16_t i;
     uint16_t k;
 
-    /* The last slot decays: its data still bounds the gap (its first byte is 0xFF, so the     */
-    /* lowest programmed byte is the next one, aligned down); a new write goes below it        */
+    /* The last slot decays: its data, whose first byte is 0xFF, still bounds the gap; a new   */
+    /* write goes below it                                                                     */
     _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
     SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
     SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 100, 0xffu, SSF_FS_OUTCOME_OK));
@@ -2064,8 +2064,7 @@ static void _SSFFSUTMountLostSlot(void)
     _SSFFSUTCheckAbsent(&vol, "b");
     SSF_ASSERT(_ssfFSUTMem[((size_t)i * SSF_FS_SECTOR_SIZE) + bottom] == 0xffu);
     SSF_ASSERT((vol.sector[i].slotCount == 2u) &&
-               (vol.sector[i].dataBottom ==
-                ((bottom + 1u) - ((bottom + 1u) % SSF_FS_PROGRAM_UNIT))));
+               (vol.sector[i].dataBottom == bottom));
     SSF_ASSERT(_SSFFSUTWrite(&vol, "c", 100, 3, SSF_FS_OUTCOME_OK));
     SSF_ASSERT(_SSFFSUTEntry(&vol, "c")->current.ext[0].sector == i);
     SSF_ASSERT(vol.sector[i].dataBottom < bottom);
@@ -6775,6 +6774,92 @@ static void _SSFFSUTSequence64(void)
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that Mount keeps clear of a lost slot's data even if it looks erased (repo audit   */
+/* FS-2): its place is taken from the slot if that still adds up, else the sector takes no more  */
+/* writes.                                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountLostErasedLook(void)
+{
+    /* Byte of the slot to flip a bit of; isPlaced: the offset and length fields stay right */
+    static const struct { uint8_t at; uint8_t bit; bool isPlaced; } flips[] =
+    {
+        { 0, 0x02u, true }, { 3, 0x04u, true }, { 24, 0x01u, true }, { 39, 0x80u, true },
+        { 42, 0x01u, true }, { 12, 0x10u, false }, { 13, 0x01u, false }, { 14, 0x20u, false }
+    };
+    static uint8_t data[100];
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    SSFFSVol_t vol;
+    uint8_t *place;
+    uint32_t bottom;
+    uint32_t end;
+    uint16_t i;
+    uint16_t k;
+    uint8_t c;
+    uint8_t n;
+
+    /* c bit 0: all of the data reads as erased, else its first 48 bytes; the last pair of cases */
+    /* makes the slot unreadable                                                                 */
+    for (c = 0; c < (2u * ((sizeof(flips) / sizeof(flips[0])) + 1u)); c++)
+    {
+        bool isUnreadable = ((c >> 1) == (sizeof(flips) / sizeof(flips[0])));
+        bool isPlaced = (isUnreadable == false) && flips[c >> 1].isPlaced;
+
+        memset(data, 0xff, sizeof(data));
+        if ((c & 1u) == 0) memset(&data[48], 0x5a, sizeof(data) - 48u);
+        _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(SSFFSWriteFile(&vol, "b", data, sizeof(data), &outcome));
+        i = _SSFFSUTEntry(&vol, "b")->current.ext[0].sector;
+        k = _SSFFSUTEntry(&vol, "b")->current.ext[0].slot;
+        SSF_ASSERT(k == 1u);
+        bottom = vol.sector[i].dataBottom;
+        place = &_ssfFSUTMem[((size_t)i * SSF_FS_SECTOR_SIZE) + bottom];
+        SSF_ASSERT(memcmp(place, data, sizeof(data)) == 0);
+        SSFFSUnmount(&vol);
+        if (isUnreadable)
+        {
+            SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim,
+                                             (uint32_t)(_SSFFSUTSlotPtr(i, k) - _ssfFSUTMem)));
+        }
+        else _SSFFSUTSlotPtr(i, k)[flips[c >> 1].at] ^= flips[c >> 1].bit;
+
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        _SSFFSUTCheckAbsent(&vol, "b");
+        end = SSF_FS_HEADER_REGION + (2u * SSF_FS_SLOT_REGION);
+        SSF_ASSERT(vol.sector[i].slotCount == 2u);
+        SSF_ASSERT(vol.sector[i].dataBottom == (isPlaced ? bottom : end));
+        SSFFSStat(&vol, &stat);
+
+        /* The next write leaves the lost data alone, and the volume works on */
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "c", 100, 3, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT((_SSFFSUTEntry(&vol, "c")->current.ext[0].sector == i) == isPlaced);
+        SSF_ASSERT(memcmp(place, data, sizeof(data)) == 0);
+        for (n = 0; n < 30u; n++)
+        {
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "d", 900, n, SSF_FS_OUTCOME_OK));
+            SSFFSStat(&vol, &stat);
+        }
+        _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "c", 100, 3, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+
+    /* A later slot's data bounds the gap whatever the lost slot says */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 100, 2, SSF_FS_OUTCOME_OK));
+    i = _SSFFSUTEntry(&vol, "a")->current.ext[0].sector;
+    bottom = vol.sector[i].dataBottom;
+    SSFFSUnmount(&vol);
+    _SSFFSUTSlotPtr(i, 0)[13] ^= 0x01u;
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(vol.sector[i].dataBottom == bottom);
+    _SSFFSUTCheckRead(&vol, "b", 100, 2, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the file system interface.                                                         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSUnitTest(void)
@@ -6804,6 +6889,7 @@ void SSFFSUnitTest(void)
 #endif
 #if SSF_FS_UT_STD
     _SSFFSUTMountLostSlot();
+    _SSFFSUTMountLostErasedLook();
     _SSFFSUTMountExtentBounds();
     _SSFFSUTUnderstatedLive();
     _SSFFSUTDecayedLive();

@@ -3317,6 +3317,9 @@ D96  Header-region decay.
     sector with a lost slot, Mount lowers dataBottom to the lowest programmed or unreadable
     byte of the gap (_SSFFSGapBottom). A slot torn by a cut has no data yet (D23 slot
     first), so the scan finds nothing and costs no space.
+    Amended 2026-12-17 (repo audit FS-2): data starting with 0xFF looks erased to that scan, so
+    Mount first takes the data's place from the lost slot's offset and length if they end at
+    the data before it, and closes the sector (no room) if they do not (_SSFFSPlaceLost).
   - Decayed tombstone (D97): one flipped bit in a tombstone slot brings back the removed
     file's older version while that version is still in flash (6 of 5,608 plain cases at
     P = 16). Q02 says fallback must not resurrect a removed file.

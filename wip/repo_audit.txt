@@ -81,7 +81,7 @@ ED-1    Low     ssfed25519   DONE public-key derivation leaves a secret-dependen
 TLSC-1  Low     ssftlsc      DONE quadratic duplicate check in CertificateRequest
 NAND-6  Low     ssfnand      marginal commit can lose the whole sector
 NAND-7  Low     ssfnand      DONE generation 0xFFFFFFFF accepted at mount
-FS-2    Low     ssffs        leading 0xFF data after a lost slot can be programmed twice
+FS-2    Low     ssffs        DONE leading 0xFF data after a lost slot can be programmed twice
 FS-3    Low     ssffs        DONE file table over 32768 entries does not work
 HTTPD-3 Low     ssfhttpd     DONE linger limit not enforced while the client keeps sending
 BLD-1   Info    several      (part DONE) unused functions and parameters warn in some builds
@@ -528,10 +528,14 @@ FS-1  Medium  DONE  [experiment]  _storage/ssffs.c:1339, :2624
       every sector is counted, as at Mount. 69 bytes of flash on Cortex-M4, no RAM. Test
       _SSFFSUTDecayedLive, red before the fix on each of the three paths at program units 1 and
       16. Spot check: the ssffs unit test at both program units; ssfnand-upper-p16 and -p1.
-FS-2  Low  [reading]  _storage/ssffs.c:797-834
+FS-2  Low  DONE  [reading]  _storage/ssffs.c:797-834
     After a lost slot, data that begins with 0xFF is taken for free space, so a later write can
     program those units a second time. Matters only on flash with ECC (program unit 16) and 16 or
     more leading 0xFF bytes. Fix: close the sector when a slot is lost.
+    DONE: a slot torn by a cut has no data and still costs no space. For any other lost slot Mount
+      takes the data's place from the slot's own offset and length if they add up, and closes the
+      sector if not. Test _SSFFSUTMountLostErasedLook, red before the fix. Spot check: the ssffs
+      unit test at program units 1 and 16, also under ASan and UBSan.
 FS-3  Low  DONE  [reading]  _storage/ssffs.c:789
     Entry indexes are returned as int16_t but SSF_FS_MAX_FILES may be up to 65535; entries above
     32767 are never found. Fix: cap the option at 32767.

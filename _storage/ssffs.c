@@ -940,6 +940,36 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Lowers *bottomInOut, the data bottom before slot k, to the data of slot k, whose body does    */
+/* not decode; returns false if where that data lies cannot be told.                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSPlaceLost(const uint8_t *body, uint16_t k, uint32_t *bottomInOut)
+{
+    uint32_t offset;
+    uint32_t length;
+
+    SSF_REQUIRE((body != NULL) && (bottomInOut != NULL));
+
+    /* Are the slot's placement or CRC erased, so its program, done before its data's, was cut? */
+    if (_SSFFSIsErased(&body[12], 4u) || _SSFFSIsErased(&body[SSF_FS_SLOT_SIZE - 4u], 4u))
+    {
+        /* Yes, it has no data */
+        return true;
+    }
+    offset = _SSFFSGetU16(&body[12]);
+    length = _SSFFSGetU16(&body[14]);
+    /* Is it a tombstone or an empty file? */
+    if ((offset == 0u) && (length == 0u)) return true;
+
+    /* Does the data not end where the data before it starts, so a field is wrong? */
+    if (((offset + SSF_FS_ROUND_UP_PU(length)) != *bottomInOut) ||
+        (offset < (SSF_FS_HEADER_REGION + (((uint32_t)k + 1u) * SSF_FS_SLOT_REGION))))
+    { return false; }
+    *bottomInOut = offset;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Finds each data sector's slot count and data bottom, the next sequence and the active sector. */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
@@ -955,6 +985,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
     bool isBodyRead;
     bool isStatusRead;
     bool isLost;
+    bool isPlaced;
 
     SSF_REQUIRE(vol != NULL);
 
@@ -965,6 +996,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
         sec->dataBottom = SSF_FS_SECTOR_SIZE;
         if (sec->state != SSF_FS_SECTOR_DATA) continue;
         isLost = false;
+        isPlaced = true;
         for (k = 0; ; k++)
         {
             pos = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
@@ -985,10 +1017,18 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             {
                 /* Yes, skip it; its position is never reused */
                 isLost = true;
+                if ((isBodyRead == false) || (_SSFFSPlaceLost(body, k, &sec->dataBottom) == false))
+                { isPlaced = false; }
                 continue;
             }
+            /* Does its data lie below all data so far, lost slots' included? */
             if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
-                (slot.offset < sec->dataBottom)) sec->dataBottom = slot.offset;
+                (slot.offset < sec->dataBottom))
+            {
+                /* Yes, it bounds the gap */
+                sec->dataBottom = slot.offset;
+                isPlaced = true;
+            }
             /* Is it the newest slot so far? */
             if (slot.sequence >= maxSeq)
             {
@@ -999,10 +1039,16 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
         }
         sec->slotCount = k;
 
-        /* Was a slot lost? */
-        if (isLost)
+        /* May a lost slot's data lie anywhere in the gap, looking erased if it starts with 0xFF? */
+        if (isPlaced == false)
         {
-            /* Yes, its data may lie below the bottom; the gap's lowest used byte bounds it */
+            /* Yes, leave no room, so nothing is programmed over it; reclaim frees the sector */
+            sec->dataBottom = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
+        }
+        /* No, was a slot lost? */
+        else if (isLost)
+        {
+            /* Yes, the gap may not be clean; its lowest used byte bounds it */
             sec->dataBottom = _SSFFSGapBottom(vol, i, SSF_FS_HEADER_REGION +
                                                       ((uint32_t)k * SSF_FS_SLOT_REGION),
                                               sec->dataBottom);

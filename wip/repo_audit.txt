@@ -44,7 +44,7 @@ DEC-2   Medium  ssfdec       -0.5e1 converts to +5
 HEP-1   Medium  ssfheap      sizes near 4 GB wrap to 0 and the allocation "succeeds"
 SM-1    Medium  ssfsm        DONE pthread wait with no timer spins, then hangs holding the wake mutex
 SM-2    Medium  ssfsm        DONE DeInitHandler leaves queued events: next SSFSMTask asserts
-SM-3    Medium  ssfsm        InitHandler takes no lock: event pool corrupted by concurrent posts
+SM-3    Medium  ssfsm        DONE InitHandler takes no lock: event pool corrupted by concurrent posts
 JSN-1   Medium  ssfjson,     PrintHex / PrintBase64 assert, not false, when the buffer is just full
                 ssfubjson
 INI-1   Medium  ssfini       INI over the length limit: GObjCreate returns true, empty object
@@ -276,13 +276,17 @@ SM-2  Medium  DONE  [experiment]  _fsm/ssfsm.c:424, :180
       before the fix on the assert and, after a restart, on events given to the new machine. Spot
       check under ASan and UBSan: ssfsm, ssfhttpc, ssfmqttc, ssfawsprov and ssfsntpc unit tests with
       and without threads.
-SM-3  Medium  [experiment]  _fsm/ssfsm.c:376
+SM-3  Medium  DONE  [experiment]  _fsm/ssfsm.c:376
     SSFSMInitHandler() runs the ENTRY handler without taking the lock that DeInitHandler, Task
     and PutEventData take. An ENTRY handler that starts a timer or posts an event races with
     SSFSMPutEventData(), which may run on any thread.
     Reproduced: 3 of 3 runs stopped on the assert at _struct/ssfmpool.c:148. With an outer lock
     around both calls, 2 of 2 runs delivered all 200000 events.
     Fix: take the lock in InitHandler as DeInitHandler does.
+    DONE: as proposed; the README says handlers run with the lock held. Test _SSFSMUTLock: a post
+      made during ENTRY must wait, and 5000 events posted while a machine is started and stopped
+      must all arrive; each part was red before the fix. Spot check under ASan and UBSan: ssfsm,
+      ssfhttpc, ssfmqttc, ssfawsprov and ssfsntpc unit tests with and without threads.
 Info [reading]: timers that expire together run newest first, which is not documented.
 
 --- ssfvted, ssfcli, ssfargv, ssflptask -------------------------------------------------------------

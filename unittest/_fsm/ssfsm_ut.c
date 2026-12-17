@@ -45,6 +45,8 @@
 #endif
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+/* ssfsm's lock, for the test to release after an assertion made with it held */
+extern SSF_SM_THREAD_SYNC_DECLARATION;
 #define SSFSM_UT_MAX_EVENTS (5u)
 #else
 #define SSFSM_UT_MAX_EVENTS (4u)
@@ -800,6 +802,131 @@ static void _SSFSMUTDropEvents(void)
     SSFSMDeInit();
 }
 
+#if (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1) && !defined(_WIN32)
+/* Events the stress thread posts while the test thread starts and stops a machine */
+#define SSFSM_UT_LOCK_POSTS (5000u)
+
+/* Shared with the posting threads, under _utLockMutex */
+static pthread_mutex_t _utLockMutex = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t _utLockPosted;               /* Events posted to machine 2 */
+static uint32_t _utLockGot;                  /* Events machine 2 got; test thread only */
+static bool _utLockIsProbe;                  /* ENTRY of machine 1 checks that posting waits */
+static bool _utLockIsProbed;                 /* It did */
+static pthread_t _utLockThread;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns _utLockPosted after adding n to it.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFSMUTLockPosted(uint32_t n)
+{
+    uint32_t posted;
+
+    SSF_ASSERT(pthread_mutex_lock(&_utLockMutex) == 0);
+    _utLockPosted += n;
+    posted = _utLockPosted;
+    SSF_ASSERT(pthread_mutex_unlock(&_utLockMutex) == 0);
+    return posted;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Thread: posts *arg events to machine 2, pausing now and then.                           */
+/* --------------------------------------------------------------------------------------------- */
+static void *_SSFSMUTLockPoster(void *arg)
+{
+    struct timespec ts;
+    uint32_t count = *(const uint32_t *)arg;
+    uint32_t i;
+
+    for (i = 0; i < count; i++)
+    {
+        SSFSMPutEvent(SSF_SM_UNIT_TEST_2, SSF_SM_EVENT_UT1_1);
+        (void)_SSFSMUTLockPosted(1u);
+        if ((i % 100u) != 99u) continue;
+        ts.tv_sec = 0;
+        ts.tv_nsec = 100000l;
+        (void)nanosleep(&ts, NULL);
+    }
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Handler of both machines: machine 1's ENTRY uses the pools, machine 2 counts its events.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTLockHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    static const uint32_t one = 1u;
+    struct timespec ts;
+
+    SSF_UNUSED_PTR(data);
+    SSF_UNUSED_INT(dataLen);
+    SSF_UNUSED_PTR(superHandler);
+
+    if (SSFSMGetActive() == SSF_SM_UNIT_TEST_2)
+    {
+        if (eid == SSF_SM_EVENT_UT1_1) _utLockGot++;
+        return;
+    }
+    if (eid != SSF_SM_EVENT_ENTRY) return;
+    SSFSMStartTimer(SSF_SM_EVENT_UT2_1, 1000000u);
+
+    /* Must another thread's post wait until this handler returns? */
+    if (_utLockIsProbe)
+    {
+        /* Yes, give it time to get in */
+        SSF_ASSERT(pthread_create(&_utLockThread, NULL, _SSFSMUTLockPoster, (void *)&one) == 0);
+        ts.tv_sec = 0;
+        ts.tv_nsec = 100000000l;
+        (void)nanosleep(&ts, NULL);
+        SSF_ASSERT(_SSFSMUTLockPosted(0) == 0);
+        _utLockIsProbed = true;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that other threads can post while the SSFSMTask() thread starts machines (SM-3).        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTLock(void)
+{
+    static const uint32_t posts = SSFSM_UT_LOCK_POSTS;
+    struct timespec ts;
+
+    SSFSMInit(SSFSM_UT_LOCK_POSTS + 8u, 2u);
+    _utLockPosted = 0;
+    _utLockGot = 0;
+    SSFSMInitHandler(SSF_SM_UNIT_TEST_2, _SSFSMUTLockHandler);
+
+    /* A post made while ENTRY runs waits for it, then is delivered */
+    _utLockIsProbe = true;
+    _utLockIsProbed = false;
+    SSFSMInitHandler(SSF_SM_UNIT_TEST_1, _SSFSMUTLockHandler);
+    _utLockIsProbe = false;
+    SSF_ASSERT(_utLockIsProbed);
+    SSF_ASSERT(pthread_join(_utLockThread, NULL) == 0);
+    SSFSMDeInitHandler(SSF_SM_UNIT_TEST_1);
+    (void)SSFSMTask(NULL);
+    SSF_ASSERT((_SSFSMUTLockPosted(0) == 1u) && (_utLockGot == 1u));
+
+    /* Machines started and stopped while a thread posts: no event is lost */
+    SSF_ASSERT(pthread_create(&_utLockThread, NULL, _SSFSMUTLockPoster, (void *)&posts) == 0);
+    while (_SSFSMUTLockPosted(0) < (SSFSM_UT_LOCK_POSTS + 1u))
+    {
+        SSFSMInitHandler(SSF_SM_UNIT_TEST_1, _SSFSMUTLockHandler);
+        SSFSMDeInitHandler(SSF_SM_UNIT_TEST_1);
+        (void)SSFSMTask(NULL);
+
+        /* Leave the lock free for a moment, or the posting thread may starve */
+        ts.tv_sec = 0;
+        ts.tv_nsec = 1000l;
+        (void)nanosleep(&ts, NULL);
+    }
+    SSF_ASSERT(pthread_join(_utLockThread, NULL) == 0);
+    (void)SSFSMTask(NULL);
+    SSF_ASSERT(_utLockGot == (SSFSM_UT_LOCK_POSTS + 1u));
+    SSFSMDeInit();
+}
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT && !_WIN32 */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Shared-handler test: two machines run one handler set and record SSFSMGetActive() each call.  */
 /* --------------------------------------------------------------------------------------------- */
@@ -1271,6 +1398,9 @@ void SSFSMUnitTest(void)
 
     /* Verify that super cannot have a super */
     SSF_ASSERT_TEST(SSFSMInitHandler(SSF_SM_UNIT_TEST_3, UT3TestHandler2));
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    SSF_SM_THREAD_SYNC_RELEASE();
+#endif
 
     /* Reset the framework left mid-init by the asserting SSFSMInitHandler call above */
     SSFSMDeInit();
@@ -1406,6 +1536,9 @@ void SSFSMUnitTest(void)
     SSF_ASSERT_TEST(SSFSMDeInit());
 
     _SSFSMUTDropEvents();
+#if (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1) && !defined(_WIN32)
+    _SSFSMUTLock();
+#endif
 
     _SSFSMUTGetActive();
 }

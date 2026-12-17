@@ -417,6 +417,10 @@ void SSFSMInitHandler(SSFSMId_t smid, SSFSMHandler_t initial)
     SSF_ASSERT(_ssfsmActive >= SSF_SM_MAX);
     SSF_ASSERT(_ssfsmStates[smid].current == NULL);
 
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    SSF_SM_THREAD_SYNC_ACQUIRE();
+#endif
+
     /* Allow state transitions */
     _ssfsmActive = smid;
     _ssfsmIsEntryExit = true;
@@ -449,6 +453,9 @@ void SSFSMInitHandler(SSFSMId_t smid, SSFSMHandler_t initial)
     _ssfsmHandler = NULL;
     _ssfsmActive = SSF_SM_MAX;
     _ssfsmIsEntryExit = false;
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    SSF_SM_THREAD_SYNC_RELEASE();
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------- */

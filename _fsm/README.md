@@ -23,7 +23,9 @@ timers and one level of state hierarchy.
 
 - **Threading:** without `SSF_CONFIG_ENABLE_THREAD_SUPPORT`, call everything from one
   context. With it, `SSFSMPutEvent()` / `SSFSMPutEventData()` may be called from any context,
-  including ISRs if the OS primitives allow; the rest stay on the `SSFSMTask()` thread.
+  including ISRs if the OS primitives allow; the rest stay on the `SSFSMTask()` thread. All
+  handlers, `ENTRY` and `EXIT` too, run with the lock held, so a post from another thread waits
+  for them: a handler must not wait for a thread that posts.
 - **Without thread support, posting from outside a handler with an empty queue runs the
   handler at once**, inside the `Put` call; otherwise the event is queued for `SSFSMTask()`.
 - `SSFSMTran()`, the timer functions, `SSFSMGetActive()`, `SSF_SM_SUPER()` and

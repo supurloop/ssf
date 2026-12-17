@@ -361,6 +361,35 @@ static char _ssfINIBigINI[] = ";text\nname=value\r\n[section]\r\nB0=0\r\nB1=1\r\
                               "Byes=yes\r\nBoff=off\r\nBon=on\r\nBF=false\r\nBT=true\r\nLI=0\n"
                               "LIM=-1\nLIL=-1234567890\n";
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a value with anything after the number is not an integer (repo audit INI-2).  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFINIUTIntEnd(void)
+{
+    static const char *bad[] = { "0x10", "12abc", "12;", "12,5", "1-", "1.5x", "1e2x", "1e2.5",
+                                 "--1", "1.", "1e", "+1" };
+    static const struct { const char *str; int64_t val; } good[] =
+    {
+        { "0", 0 }, { "-12", -12 }, { "0012", 12 }, { "3.7", 3 }, { "1.5e2", 150 }, { "1E+2", 100 },
+        { "150e-1", 15 }, { "12 abc", 12 }, { "12\t;c", 12 }, { "12\r\nb=1", 12 }
+    };
+    char ini[64];
+    int64_t val;
+    size_t i;
+
+    for (i = 0; i < (sizeof(bad) / sizeof(bad[0])); i++)
+    {
+        (void)snprintf(ini, sizeof(ini), "a=%s\n", bad[i]);
+        val = 77;
+        SSF_ASSERT((SSFINIGetIntValue(ini, NULL, "a", 0, &val) == false) && (val == 77));
+    }
+    for (i = 0; i < (sizeof(good) / sizeof(good[0])); i++)
+    {
+        (void)snprintf(ini, sizeof(ini), "a=%s", good[i].str);
+        SSF_ASSERT(SSFINIGetIntValue(ini, NULL, "a", 0, &val) && (val == good[i].val));
+    }
+}
+
 #if SSF_CONFIG_INI_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on INI parser/generator external interface.                                */
@@ -376,6 +405,8 @@ void SSFINIUnitTest(void)
     size_t iniLen;
     char iniStr[1024];
     size_t iniLenLast;
+
+    _SSFINIUTIntEnd();
 
     /* Test Parser */
     SSF_ASSERT_TEST(SSFINIIsSectionPresent(NULL, NULL));

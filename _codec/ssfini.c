@@ -451,6 +451,28 @@ bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the first character after the number that starts str, as SSFDecStrToInt() reads it.    */
+/* --------------------------------------------------------------------------------------------- */
+static SSFCStrIn_t _SSFINISkipNumber(SSFCStrIn_t str)
+{
+    SSF_REQUIRE(str != NULL);
+
+    if (*str == '-') str++;
+    while (SSFIsDigit(*str)) str++;
+    if (*str == '.') str++;
+    while (SSFIsDigit(*str)) str++;
+    /* Is there an exponent? */
+    if ((*str == 'e') || (*str == 'E'))
+    {
+        /* Yes, skip it and its sign */
+        str++;
+        if ((*str == '-') || (*str == '+')) str++;
+        while (SSFIsDigit(*str)) str++;
+    }
+    return str;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if valid long int value in [section].name[index] found/set to out, else false.   */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFINIGetIntValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, uint8_t index,
@@ -470,10 +492,17 @@ bool SSFINIGetIntValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, u
     if (context.valueLen == 0) return false;
     if (context.valueLen > (sizeof(li) - 1)) return false;
 
-    /* Try to convert value to long int */
+    /* Try to convert the whole value to long int */
     memcpy(li, context.value, context.valueLen);
     li[context.valueLen] = 0;
-    return SSFDecStrToInt(&li[0], valueOut);
+
+    /* Is there anything after the number? */
+    if (*_SSFINISkipNumber(li) != 0)
+    {
+        /* Yes, not an integer */
+        return false;
+    }
+    return SSFDecStrToInt(li, valueOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */

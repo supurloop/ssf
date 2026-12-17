@@ -255,7 +255,8 @@ bool SSFINIGetIntValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, u
 | `index` | in | `uint8_t` | Occurrence, 0-based |
 | `valueOut` | out | `int64_t *` | Value. Non-`NULL`. |
 
-**Returns:** `false` if not found or not a decimal integer.
+**Returns:** `false` if not found or not a decimal integer, such as `0x10` or `12abc`. A fraction or
+exponent is accepted and the value truncated (`3.7` is 3, `1e2` is 100).
 
 <!-- doccheck: body -->
 ```c

@@ -45,7 +45,7 @@ HEP-1   Medium  ssfheap      DONE sizes near 4 GB wrap to 0 and the allocation "
 SM-1    Medium  ssfsm        DONE pthread wait with no timer spins, then hangs holding the wake mutex
 SM-2    Medium  ssfsm        DONE DeInitHandler leaves queued events: next SSFSMTask asserts
 SM-3    Medium  ssfsm        DONE InitHandler takes no lock: event pool corrupted by concurrent posts
-JSN-1   Medium  ssfjson,     DONE PrintHex / PrintBase64 assert, not false, when the buffer is just full
+JSN-1   Medium  ssfjson,     DONE PrintHex / PrintBase64 assert when the buffer is just full
                 ssfubjson
 INI-1   Medium  ssfini       DONE INI over the length limit: GObjCreate returns true, empty object
 CFG-1   Medium  ssfcfg       DONE new data with the old data's CRC-16 is silently not written
@@ -67,7 +67,7 @@ DEC-3   Low     ssfdec       whitespace accepted inside a number
 HEP-2   Low     ssfheap      Resize of NULL: padding bytes not zeroed on a later growth
 HEP-3   Low     ssfheap      Resize accepts a freed block
 JSN-2   Low     ssfjson      DONE trailing text after a top-level array accepted
-JSN-3   Low     ssfjson      raw control characters accepted in strings
+JSN-3   Low     ssfjson      DONE raw control characters accepted in strings
 JSN-4   Low     ssfjson      PrintDouble writes nan
 JSN-5   Low     ssfjson      float build: integers over 2^53 rounded; out-of-range cast
 INI-2   Low     ssfini       0x10 reads as 0 and 12abc as 12
@@ -173,8 +173,11 @@ JSN-2  Low  DONE  [experiment]  _codec/ssfjson.c  SSFJsonIsValid
     Fix: require only whitespace after a root array too.
     DONE: as proposed. Test _SSFJsonUTTrailing, red before the fix. Spot check for JSN-2 to JSN-4:
       the ssfjson unit test under ASan and UBSan, and the ssfawsprov unit test.
-JSN-3  Low  [experiment]  A raw newline inside a string is accepted; RFC 8259 section 7 requires
-    control characters to be escaped.
+JSN-3  Low  DONE  [experiment]
+    A raw newline inside a string is accepted; RFC 8259 section 7 requires control characters to
+    be escaped.
+    DONE: refused in names and strings. Test _SSFJsonUTControls, red before the fix. Four unit
+      test documents with raw control characters were listed as valid; now listed as invalid.
 JSN-4  Low  [experiment for NaN, reading for infinity]  _codec/ssfjson.c:955
     SSFJsonPrintDouble(NAN) writes "nan" and returns true: the document is not JSON.
     Fix: return false for a non-finite value.

@@ -76,7 +76,7 @@ const char *_jtsIsValid[] =
     "{\"data1\":1.05e+00036}",
     "{\",.?`~-_=+|\":1234567890}",
     "{\"\\\\\\/\\n\\r\\t\\b\\f\\\"\":-1234567890}",
-    "{\"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\":12345.67890}",
+    "{\"\x7f\x20\":12345.67890}",
     "{\"\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff\":-12345.67890}",
     "\n\r\t {\n\r\t \"\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff\"\n\r\t :\n"
     "\r\t -12345.67890\n\r\t }\n\r\t ",
@@ -84,8 +84,8 @@ const char *_jtsIsValid[] =
     "{\"name\":\"\"}",
     "{\"name\":\"value\"}",
     "{\"name\":\"A\\u1234\\u5678\\u90ab\\ucdefM\\uABCD\\uEF12\\ua2F0Z\"}",
-    "{\"name\":\"\x013\x02\x03\xfd\xfe\xff\\u12Ab\\\\l\\\"\\n\\r\\t\\b\\fz\\/\"}",
-    " { \"name\" : \"\x013\x02\x03\xfd\xfe\xff\\u12Ab\\\\l\\\"\\n\\r\\t\\b\\fz\\/\" } ",
+    "{\"name\":\"\x7f\xfd\xfe\xff\\u12Ab\\\\l\\\"\\n\\r\\t\\b\\fz\\/\"}",
+    " { \"name\" : \"\x7f\xfd\xfe\xff\\u12Ab\\\\l\\\"\\n\\r\\t\\b\\fz\\/\" } ",
     "{\"name\":true}",
     "{\"name\":\n\r\t true}",
     "{\"name\":true\n\r\t }",
@@ -170,6 +170,10 @@ const char *_jtsIsInvalid[] =
     "{\"name\":FALSE}",
     "{\"name\":Null}",
     "{\"name\":NULL}",
+    "{\"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\":12345.67890}",
+    "{\"name\":\"\x013\x02\x03\xfd\xfe\xff\\u12Ab\\\\l\\\"\\n\\r\\t\\b\\fz\\/\"}",
+    " { \"name\" : \"\x013\x02\x03\xfd\xfe\xff\\u12Ab\\\\l\\\"\\n\\r\\t\\b\\fz\\/\" } ",
+    "{\"s\":\"\x01\xff\"}",
     "{[]}",
     "{[}",
     "{]}",
@@ -218,7 +222,7 @@ const char *_jtsTypeString[] =
     "{\"s\":\"value\"}",
     "{\"s\":\"\\\\r\\n\\/\"}",
     "{\"s\":\"\\u01Ae\"}",
-    "{\"s\":\"\x01\xff\"}",
+    "{\"s\":\"\x7f\xff\"}",
     "{\"s\":\"1234567890abcxyzABCXYZ-_+={}[]:;\'\\\"<>,.\\/\"}",
     "{\"s\":\"`~|!@#$%^&*()-987654321\"}",
 };
@@ -946,6 +950,29 @@ static void _SSFJsonUTTrailing(void)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a raw control character is refused in a string and a name (repo audit JSN-3).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFJsonUTControls(void)
+{
+    static const char *pre[] = { "{\"a\":\"x", "{\"x", "[\"" };
+    static const char *post[] = { "y\"}", "y\":1}", "\"]" };
+    char js[32];
+    size_t i;
+    uint16_t c;
+
+    for (i = 0; i < (sizeof(pre) / sizeof(pre[0])); i++)
+    {
+        for (c = 1u; c <= 255u; c++)
+        {
+            /* These two end the string */
+            if ((c == '"') || (c == '\\')) continue;
+            (void)snprintf(js, sizeof(js), "%s%c%s", pre[i], (int)c, post[i]);
+            SSF_ASSERT(SSFJsonIsValid(js) == (c >= 0x20u));
+        }
+    }
+}
+
 void SSFJsonUnitTest(void)
 {
     uint32_t i;
@@ -960,6 +987,7 @@ void SSFJsonUnitTest(void)
     _SSFJsonUTMaxLen();
     _SSFJsonUTAwsResponse();
     _SSFJsonUTUtf8();
+    _SSFJsonUTControls();
     _SSFJsonUTTrailing();
 
     /* ---- AUDIT JSON-2: object nesting counts toward SSF_JSON_CONFIG_MAX_IN_DEPTH ---- */

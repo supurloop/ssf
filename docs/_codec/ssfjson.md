@@ -32,8 +32,8 @@ building a DOM; the generator appends into a caller buffer through chained print
 - **Duplicate keys:** the first occurrence wins (`JSON.parse` and Python take the last). If
   another parser also reads the document, reject duplicates there.
 - **Reading strings:** escapes are decoded to UTF-8 (surrogate pairs to one 4-byte character).
-  A lone or reversed surrogate or `\u0000` fails the call. Raw bytes are copied unchecked. An
-  embedded NUL ends the input.
+  A lone or reversed surrogate or `\u0000` fails the call. A raw control character (below 0x20) makes
+  the document invalid; other raw bytes are copied unchecked. An embedded NUL ends the input.
 - **Writing strings** (`PrintString`, `PrintLabel`, `PrintCString`): input must be well-formed
   UTF-8 or the call fails. `"` `\` and controls are escaped; non-ASCII is copied, or written as
   `\uXXXX` with [`SSF_JSON_CONFIG_ASCII_OUTPUT`](#configuration) `1`.

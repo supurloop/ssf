@@ -175,7 +175,14 @@ static bool _SSFJsonString(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startO
             if (!SSFIsHex(jsStr[(*indexInOut) + 2])) return false;
             if (!SSFIsHex(jsStr[(*indexInOut) + 3])) return false;
             (*indexInOut) += 4;
-        } else (*indexInOut)++;
+        }
+        /* Is it a control character, which must be escaped (RFC 8259 section 7)? */
+        else if ((uint8_t)jsStr[*indexInOut] < 0x20u)
+        {
+            /* Yes, invalid */
+            return false;
+        }
+        else (*indexInOut)++;
     }
     if (jsStr[*indexInOut] != '"') return false;
     *endOut = (*indexInOut);

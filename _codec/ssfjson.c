@@ -271,6 +271,8 @@ static bool _SSFJsonArray(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOu
         *jtOut = SSF_JSON_TYPE_ARRAY;
     }
     (*indexInOut)++;
+    if (depth == 0)
+    {_SSFJsonWhitespace(jsStr, indexInOut); if (jsStr[*indexInOut] != 0) return false; }
     return true;
 }
 

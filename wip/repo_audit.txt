@@ -66,7 +66,7 @@ UBJ-3   Low     ssfubjson    DONE unsigned getter returns 255 for -1
 DEC-3   Low     ssfdec       whitespace accepted inside a number
 HEP-2   Low     ssfheap      Resize of NULL: padding bytes not zeroed on a later growth
 HEP-3   Low     ssfheap      Resize accepts a freed block
-JSN-2   Low     ssfjson      trailing text after a top-level array accepted
+JSN-2   Low     ssfjson      DONE trailing text after a top-level array accepted
 JSN-3   Low     ssfjson      raw control characters accepted in strings
 JSN-4   Low     ssfjson      PrintDouble writes nan
 JSN-5   Low     ssfjson      float build: integers over 2^53 rounded; out-of-range cast
@@ -168,9 +168,11 @@ JSN-1  Medium  DONE  [experiment]  _codec/ssfhex.c:127, _codec/ssfbase64.c:182, 
     DONE: as proposed, in all four functions. Tests _SSFJsonUTFullBuffer and
       _SSFUBJsonUTFullBuffer try every buffer size, red before the fix for hex and Base64. Spot
       check: the ssfjson and ssfubjson unit tests under ASan and UBSan.
-JSN-2  Low  [experiment]  _codec/ssfjson.c  SSFJsonIsValid
+JSN-2  Low  DONE  [experiment]  _codec/ssfjson.c  SSFJsonIsValid
     "[1] garbage" is valid; "{} x" is not. ssfawsprov.c:165 uses this check on received text.
     Fix: require only whitespace after a root array too.
+    DONE: as proposed. Test _SSFJsonUTTrailing, red before the fix. Spot check for JSN-2 to JSN-4:
+      the ssfjson unit test under ASan and UBSan, and the ssfawsprov unit test.
 JSN-3  Low  [experiment]  A raw newline inside a string is accepted; RFC 8259 section 7 requires
     control characters to be escaped.
 JSN-4  Low  [experiment for NaN, reading for infinity]  _codec/ssfjson.c:955

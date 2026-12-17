@@ -915,6 +915,37 @@ static void _SSFJsonUTAwsResponse(void)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that nothing but whitespace may follow the root value (repo audit JSN-2).          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFJsonUTTrailing(void)
+{
+    static const char *roots[] = { "[]", "[1]", "[[1],{}]", "{}", "{\"a\":[1]}" };
+    static const char *good[] = { "", " ", "\n", " \t\r\n " };
+    static const char *bad[] = { "x", " garbage", "]", "}", ",", "[]", " {}", "1", "\"\"", "\n," };
+    SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
+    char js[32];
+    size_t i;
+    size_t j;
+
+    memset(path, 0, sizeof(path));
+    for (i = 0; i < (sizeof(roots) / sizeof(roots[0])); i++)
+    {
+        for (j = 0; j < (sizeof(good) / sizeof(good[0])); j++)
+        {
+            (void)snprintf(js, sizeof(js), "%s%s", roots[i], good[j]);
+            SSF_ASSERT(SSFJsonIsValid(js));
+            SSF_ASSERT(SSFJsonGetType(js, path) != SSF_JSON_TYPE_ERROR);
+        }
+        for (j = 0; j < (sizeof(bad) / sizeof(bad[0])); j++)
+        {
+            (void)snprintf(js, sizeof(js), "%s%s", roots[i], bad[j]);
+            SSF_ASSERT(SSFJsonIsValid(js) == false);
+            SSF_ASSERT(SSFJsonGetType(js, path) == SSF_JSON_TYPE_ERROR);
+        }
+    }
+}
+
 void SSFJsonUnitTest(void)
 {
     uint32_t i;
@@ -929,6 +960,7 @@ void SSFJsonUnitTest(void)
     _SSFJsonUTMaxLen();
     _SSFJsonUTAwsResponse();
     _SSFJsonUTUtf8();
+    _SSFJsonUTTrailing();
 
     /* ---- AUDIT JSON-2: object nesting counts toward SSF_JSON_CONFIG_MAX_IN_DEPTH ---- */
     /* Objects nested under a skipped member must still count toward the depth limit */

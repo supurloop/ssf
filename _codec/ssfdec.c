@@ -500,7 +500,7 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
     {
         /* No, must scale fraction and base */
 
-        /* Round fraction if necessary */
+        /* Drop the fraction digits that stay behind the decimal point */
         if (fractionDigits > exponent) i = ((uint64_t)fractionDigits) - exponent;
         else i = 0;
         while (i)
@@ -511,10 +511,9 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
         }
 
         /* Scale fraction if necessary */
-        if (exponent > 1)
+        if (exponent > fractionDigits)
         {
-            if (fractionDigits > exponent) i = (((uint64_t)fractionDigits) - exponent) - 1;
-            else i = exponent - fractionDigits;
+            i = exponent - fractionDigits;
             tmp = fraction;
             while (i)
             {

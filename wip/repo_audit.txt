@@ -39,7 +39,7 @@ Id      Sev     Module       Short
 ------  ------  -----------  ------------------------------------------------------------------------
 HTTPD-1 High    ssfhttpd     DONE a 2048-byte request head with a body resets the device remotely
 UBJ-1   High    ssfubjson    DONE truncated counted array accepted; getter hands out 255 of 2
-DEC-1   Medium  ssfdec       1.23456e2 converts to 2400
+DEC-1   Medium  ssfdec       DONE 1.23456e2 converts to 2400
 DEC-2   Medium  ssfdec       -0.5e1 converts to +5
 HEP-1   Medium  ssfheap      DONE sizes near 4 GB wrap to 0 and the allocation "succeeds"
 SM-1    Medium  ssfsm        DONE pthread wait with no timer spins, then hangs holding the wake mutex
@@ -125,13 +125,17 @@ Info [reading]: negative int8 lengths are taken as 128..255; the Print functions
 (The Print asserts are JSN-1.)
 
 --- ssfdec ------------------------------------------------------------------------------------------
-DEC-1  Medium  [experiment]  _codec/ssfdec.c  SSFDecStrToXInt, around :504-517
+DEC-1  Medium  DONE  [experiment]  _codec/ssfdec.c  SSFDecStrToXInt, around :504-517
     With an exponent smaller than the number of fraction digits the fraction is scaled wrongly:
       "1.2345e2" -> 330 (123),  "1.23456e2" -> 2400 (123),  "12.345678e3" -> 46500 (12345).
     Scenario: SSFJsonGetInt() on {"v":1.23456e2} returns true and 2400. Any peer or tool that
       prints numbers in exponent form gives the device a wrong setting with no error. By reading,
       the INI integer getter takes the same path.
     Fix: drop (fractionDigits - exponent) digits from the fraction before adding it.
+    DONE: it did drop them, then scaled the rest up again; now it scales up only when the exponent
+      is larger than the number of fraction digits. Test _SSFDecUTPoint compares with moving the
+      point over the digits, red before the fix. Spot check: the unit tests of ssfdec and its
+      users ssfjson, ssfini, ssfiso8601 and ssfhttphdr, under ASan and UBSan.
 DEC-2  Medium  [experiment]  _codec/ssfdec.c:564
     The sign is applied to the integer part only, so it is lost when that part is 0:
     "-0.5e1" -> +5.

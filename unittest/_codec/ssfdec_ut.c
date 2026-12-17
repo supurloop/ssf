@@ -29,9 +29,68 @@
 /* NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED  */
 /* OF THE POSSIBILITY OF SUCH DAMAGE.                                                            */
 /* --------------------------------------------------------------------------------------------- */
+#include <stdio.h>
 #include <stdint.h>
 #include "ssfport.h"
 #include "ssfdec.h"
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests numbers with a fraction and an exponent against moving the decimal point over      */
+/* their digits and truncating (repo audit DEC-1).                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFDecUTPoint(void)
+{
+    static const char * const whole[] = { "0", "1", "12", "907" };
+    static const char * const part[] = { "0", "5", "05", "50", "23456", "99999", "345678",
+                                         "000001" };
+    char str[32];
+    char digits[16];
+    uint64_t expect;
+    uint64_t u64;
+    int64_t i64;
+    size_t len;
+    int16_t point;
+    int16_t k;
+    int8_t e;
+    uint8_t w;
+    uint8_t p;
+
+    for (w = 0; w < (sizeof(whole) / sizeof(whole[0])); w++)
+    {
+        for (p = 0; p < (sizeof(part) / sizeof(part[0])); p++)
+        {
+            for (e = -4; e <= 9; e++)
+            {
+                (void)snprintf(str, sizeof(str), "%s.%se%d", whole[w], part[p], (int)e);
+                (void)snprintf(digits, sizeof(digits), "%s%s", whole[w], part[p]);
+                len = strlen(digits);
+                point = (int16_t)(strlen(whole[w]) + e);
+                expect = 0;
+                for (k = 0; k < point; k++)
+                {
+                    expect *= 10u;
+                    if ((size_t)k < len) expect += (uint64_t)(digits[k] - '0');
+                }
+
+                u64 = expect + 1u;
+                SSF_ASSERT(SSFDecStrToUInt(str, &u64));
+                SSF_ASSERT(u64 == expect);
+                i64 = (int64_t)expect + 1;
+                SSF_ASSERT(SSFDecStrToInt(str, &i64));
+                SSF_ASSERT(i64 == (int64_t)expect);
+            }
+        }
+    }
+
+    /* Digits past the exponent do not count towards overflow */
+    SSF_ASSERT(SSFDecStrToUInt("1.8446744073709551615e2", &u64));
+    SSF_ASSERT(u64 == 184u);
+    SSF_ASSERT(SSFDecStrToUInt("1.8446744073709551615e18", &u64));
+    SSF_ASSERT(u64 == 1844674407370955161ull);
+    SSF_ASSERT(SSFDecStrToUInt("1.8446744073709551615e19", &u64));
+    SSF_ASSERT(u64 == UINT64_MAX);
+    SSF_ASSERT(SSFDecStrToUInt("1.8446744073709551616e19", &u64) == false);
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on integer to decimal string external interface.                           */
@@ -50,6 +109,8 @@ void SSFDecUnitTest(void)
     char str2[48];
     uint8_t minFieldWidth;
     uint64_t r = 1;
+
+    _SSFDecUTPoint();
 
     /* ---- AUDIT DEC-1: INT64_MIN parses without signed overflow (int and exponent paths) ---- */
     {

@@ -73,10 +73,12 @@
 #define SSF_NAND_FLAG_EMPTY  (0x02u)       /* Commit of an erased sector: no image */
 #define SSF_NAND_FLAG_FIRST  (0x04u)       /* First page of a log record */
 
+#define SSF_NAND_GEN_MAX       (0xfffffffeul)   /* Last generation, so that the next never wraps */
+#define SSF_NAND_KEEP_WEAR     (1000u)     /* A kept block is used if this much less worn */
+
 /* Block states */
 #define SSF_NAND_BLOCK_FREE    (0u)        /* Page 0 reads clean erased: erased before use */
 #define SSF_NAND_BLOCK_ACTIVE  (1u)        /* A virtual sector's authoritative block */
-#define SSF_NAND_GEN_MAX       (0xfffffffeul)   /* Last generation, so that the next never wraps */
 #define SSF_NAND_BLOCK_STALE   (2u)        /* Committed, superseded by a higher generation */
 #define SSF_NAND_BLOCK_GARBAGE (3u)        /* Anything else: erased before use */
 #define SSF_NAND_BLOCK_BAD     (4u)        /* Factory bad mark (DR08): never erased */
@@ -501,12 +503,31 @@ static void _SSFNANDScanPage(SSFNAND_t *nand, uint16_t s, SSFNANDRec_t *rec, uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the least-erased block in state, or SSF_NAND_NONE.                                    */
+/* Returns true if block b is the one before a commit that a power cut may have left marginal:   */
+/* if that commit fails later, the next mount goes back to b (repo audit NAND-6). A commit with  */
+/* a log page after it did not end in a cut, and the mount does not go back from a decayed one.  */
 /* --------------------------------------------------------------------------------------------- */
-static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, bool isErased)
+static bool _SSFNANDIsKept(const SSFNAND_t *nand, uint16_t b)
+{
+    const SSFNANDSector_t *sec;
+
+    if (nand->blockState[b] != SSF_NAND_BLOCK_STALE) return false;
+    sec = &nand->sector[nand->blockSector[b]];
+    return (sec->olderBlock == b) && ((sec->flags & SSF_NAND_SECTOR_SUSPECT) != 0) &&
+           ((sec->flags & SSF_NAND_SECTOR_DECAYED) == 0) &&
+           (sec->nextPage == (sec->commitPage + 1u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the least-erased block that is erased ahead (isErased), or else that can be erased,   */
+/* or SSF_NAND_NONE. A kept block is returned only if isKeptOK and no other is left, or if the   */
+/* others are far more worn, so that keeping blocks does not defeat the wear leveling.           */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, bool isErased, bool isKeptOK)
 {
     uint16_t b;
     uint16_t best = SSF_NAND_NONE;
+    uint16_t kept = SSF_NAND_NONE;
     uint8_t st;
 
     for (b = 0; b < nand->geo.blockCount; b++)
@@ -515,9 +536,17 @@ static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, bool isErased)
         if (isErased != (st == SSF_NAND_BLOCK_ERASED)) continue;
         if ((st != SSF_NAND_BLOCK_ERASED) && (st != SSF_NAND_BLOCK_FREE) &&
             (st != SSF_NAND_BLOCK_STALE) && (st != SSF_NAND_BLOCK_GARBAGE)) continue;
-        if ((best == SSF_NAND_NONE) || (nand->eraseCount[b] < nand->eraseCount[best]))
+        if (_SSFNANDIsKept(nand, b))
+        {
+            if ((kept == SSF_NAND_NONE) || (nand->eraseCount[b] < nand->eraseCount[kept]))
+            { kept = b; }
+        }
+        else if ((best == SSF_NAND_NONE) || (nand->eraseCount[b] < nand->eraseCount[best]))
         { best = b; }
     }
+    if (best == SSF_NAND_NONE) return isKeptOK ? kept : SSF_NAND_NONE;
+    if ((kept != SSF_NAND_NONE) && (nand->eraseCount[best] > nand->eraseCount[kept]) &&
+        ((nand->eraseCount[best] - nand->eraseCount[kept]) > SSF_NAND_KEEP_WEAR)) return kept;
     return best;
 }
 
@@ -545,10 +574,10 @@ static uint16_t _SSFNANDTakeBlock(SSFNAND_t *nand)
 {
     uint16_t b;
 
-    b = _SSFNANDLeastWorn(nand, true);
+    b = _SSFNANDLeastWorn(nand, true, false);
     while (b == SSF_NAND_NONE)
     {
-        b = _SSFNANDLeastWorn(nand, false);
+        b = _SSFNANDLeastWorn(nand, false, true);
         if (b == SSF_NAND_NONE) return SSF_NAND_NONE;
         if (_SSFNANDErase(nand, b) == false) b = SSF_NAND_NONE;
     }
@@ -570,6 +599,7 @@ static void _SSFNANDAssign(SSFNAND_t *nand, uint16_t s, uint16_t b, uint32_t g,
     { nand->blockState[sec->block] = SSF_NAND_BLOCK_STALE; }
     nand->blockState[b] = SSF_NAND_BLOCK_ACTIVE;
     nand->blockSector[b] = s;
+    sec->olderBlock = SSF_NAND_NONE;
     sec->block = b;
     sec->generation = g;
     sec->commitPage = imagePages;
@@ -1249,6 +1279,7 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
     for (s = 0; s < total; s++)
     {
         nand->sector[s].block = SSF_NAND_NONE;
+        nand->sector[s].olderBlock = SSF_NAND_NONE;
         nand->sector[s].nextGeneration = 1u;
     }
     memset(failed, 0, sizeof(failed));
@@ -1288,7 +1319,12 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
         if (hdr.generation >= sec->nextGeneration) sec->nextGeneration = hdr.generation + 1u;
         if ((sec->block == SSF_NAND_NONE) || (hdr.generation > sec->generation))
         {
-            if (sec->block != SSF_NAND_NONE) nand->blockState[sec->block] = SSF_NAND_BLOCK_STALE;
+            if (sec->block != SSF_NAND_NONE)
+            {
+                nand->blockState[sec->block] = SSF_NAND_BLOCK_STALE;
+                sec->olderBlock = sec->block;
+                sec->olderGeneration = sec->generation;
+            }
             nand->blockState[b] = SSF_NAND_BLOCK_ACTIVE;
             sec->block = b;
             sec->generation = hdr.generation;
@@ -1299,6 +1335,11 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
             if (isDecayed) continue;
             for (j = 0; j < ((cp + 7u) / 8u); j++)
             { sec->imageBad[j] = _SSFNANDPayloadByte(nand, nand->readBuf, mapSize + j); }
+        }
+        else if ((sec->olderBlock == SSF_NAND_NONE) || (hdr.generation > sec->olderGeneration))
+        {
+            sec->olderBlock = b;
+            sec->olderGeneration = hdr.generation;
         }
     }
 
@@ -1514,7 +1555,7 @@ bool SSFNANDTask(SSFNAND_t *nand)
     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
     for (b = 0; b < nand->geo.blockCount; b++)
     { if (nand->blockState[b] == SSF_NAND_BLOCK_ERASED) erased++; }
-    b = (erased < SSF_NAND_PRE_ERASED) ? _SSFNANDLeastWorn(nand, false) : SSF_NAND_NONE;
+    b = (erased < SSF_NAND_PRE_ERASED) ? _SSFNANDLeastWorn(nand, false, false) : SSF_NAND_NONE;
     if (b != SSF_NAND_NONE)
     {
         if (_SSFNANDErase(nand, b)) nand->blockState[b] = SSF_NAND_BLOCK_ERASED;

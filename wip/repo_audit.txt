@@ -79,7 +79,7 @@ NSK-2   Low     ssfnetsock   DONE EINTR during connect or poll fails the open
 VTE-1   Low     ssfvted      DONE Delete and function keys insert characters
 ED-1    Low     ssfed25519   DONE public-key derivation leaves a secret-dependent point on the stack
 TLSC-1  Low     ssftlsc      DONE quadratic duplicate check in CertificateRequest
-NAND-6  Low     ssfnand      marginal commit can lose the whole sector
+NAND-6  Low     ssfnand      DONE marginal commit can lose the whole sector
 NAND-7  Low     ssfnand      DONE generation 0xFFFFFFFF accepted at mount
 FS-2    Low     ssffs        DONE leading 0xFF data after a lost slot can be programmed twice
 FS-3    Low     ssffs        DONE file table over 32768 entries does not work
@@ -498,12 +498,17 @@ NAND-5  Medium  DONE  [experiment]  _storage/ssfnand.c:591-610
       be told from a bad block. Test _SSFNANDUTOutage, each half red before its fix. Spot check:
       the ssfnand unit test under ASan and UBSan; the two outages above replayed, no block
       retired; ssfnand-upper-p16 and -p1.
-NAND-6  Low  [experiment]  Small block pools
+NAND-6  Low  DONE  [experiment]  Small block pools
     A power cut leaves a compaction's commit page marginal. Mount accepts it and the older block is
     then erased. If the commit page fails later the whole sector reads as erased, including data
     the interrupted program did not touch. ND18 accepts a late-failing suspect page but does not
     mention this size of loss.
     Fix: erase that older block last while the sector is SUSPECT.
+    DONE: as proposed, for the newest older block and only while the commit is the sector's last used
+      page (Mount goes back in no other case). The task never erases it ahead; it is given up when
+      no other block is left or the others have over 1000 erases more. 8 bytes of RAM a sector.
+      Tests _SSFNANDUTMarginalCommit, red before the fix, and _SSFNANDUTKeptGivenUp. Spot check:
+      the ssfnand unit test under ASan and UBSan, ssfnand-upper-p16 and -p1.
 NAND-7  Low  DONE  [reading]  _storage/ssfnand.c:1130
     A commit with generation 0xFFFFFFFF (crafted flash) wraps the next generation to 0, so every
     later write to the sector is lost at each remount. Fix: reject that generation.

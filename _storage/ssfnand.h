@@ -100,7 +100,9 @@ typedef struct
 {
     uint32_t generation;               /* Of the active block */
     uint32_t nextGeneration;           /* Above every generation seen for the sector */
+    uint32_t olderGeneration;          /* Of olderBlock */
     uint16_t block;                    /* Active block, SSF_NAND_NONE if unmapped */
+    uint16_t olderBlock;               /* Mount's second newest, SSF_NAND_NONE if none */
     uint16_t commitPage;               /* Page of the active block's commit */
     uint16_t nextPage;                 /* Next free page of the active block */
     uint8_t flags;

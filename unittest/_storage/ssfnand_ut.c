@@ -1863,6 +1863,166 @@ static void _SSFNANDUTLastGen(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Leaves sector 2 mounted with device operation cutAt of its last compaction cut (marginal),    */
+/* after three older ones; old gets the model before the program that compacted it. isFirst: the */
+/* newest block is the first the mount scans, and the others follow oldest first.                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDUTCutCompact(uint32_t cutAt, bool isFirst, uint8_t *old)
+{
+    uint16_t b;
+    uint8_t r;
+
+    _SSFNANDUTFresh();
+    for (r = 0; r < 3u; r++)
+    {
+        /* Wear steers which block is taken; a mount forgets that of free blocks */
+        for (b = 0; isFirst && (b < (SSF_NAND_UT_BLOCKS / 2u)); b++)
+        { _ssfNANDUTNand.eraseCount[b] = 10u; }
+        SSF_ASSERT(_SSFNANDUTProgram(2, (uint32_t)r * 100u, 50, (uint8_t)(r + 1u)));
+        SSF_ASSERT(_SSFNANDUTMount());
+    }
+    memcpy(old, _ssfNANDUTModel, sizeof(_ssfNANDUTModel));
+    SSFNANDSimCutAt(&_ssfNANDUTSim, cutAt, SSF_NAND_SIM_CUT_MARGINAL);
+    if (_SSFNANDUTProgram(2, 300, 50, 9)) return false;
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    SSF_ASSERT(_SSFNANDUTMount());
+    if (_SSFNANDUTSectorIs(2, old) == false)
+    {
+        /* The commit landed, and the program with it */
+        _SSFNANDUTFill(9);
+        memcpy(&_ssfNANDUTModel[(2u * SSF_NAND_UT_P0_SIZE) + 300u], _ssfNANDUTData, 50);
+        SSF_ASSERT(_SSFNANDUTSectorIs(2, _ssfNANDUTModel));
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Uses up count blocks on sector 0, with the task pumped.                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTChurn(uint16_t count)
+{
+    uint16_t i;
+
+    for (i = 0; i < count; i++)
+    {
+        SSF_ASSERT(_SSFNANDUTErase(0));
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, (uint8_t)i));
+        while (SSFNANDTask(&_ssfNANDUTNand)) { }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that the block before a commit a power cut may have left marginal outlives use of  */
+/* the other sectors (repo audit NAND-6): if it then fails, only the cut program is lost.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTMarginalCommit(void)
+{
+    static uint8_t old[SSF_NAND_UT_MODEL_SIZE];
+    uint32_t cutAt;
+    uint32_t fellBack = 0;
+    bool isFirst = false;
+
+    for (cutAt = 0; ; cutAt++)
+    {
+        if (_SSFNANDUTCutCompact(cutAt, isFirst, old) == false)
+        {
+            /* Every operation was cut, and only the commit's failure goes back */
+            SSF_ASSERT(fellBack == 1u);
+            if (isFirst) break;
+            isFirst = true;
+            fellBack = 0;
+            cutAt = 0;
+            SSF_ASSERT(_SSFNANDUTCutCompact(cutAt, isFirst, old));
+        }
+        SSF_ASSERT((_ssfNANDUTNand.sector[2].block == 0) ==
+                   (isFirst && (_SSFNANDUTSectorIs(2, old) == false)));
+        _SSFNANDUTChurn(3u * SSF_NAND_UT_BLOCKS);
+        SSF_ASSERT(_SSFNANDUTSectorIs(2, _ssfNANDUTModel));
+        SSFNANDSimAge(&_ssfNANDUTSim);
+        SSF_ASSERT(_SSFNANDUTMount());
+        if (_SSFNANDUTSectorIs(2, _ssfNANDUTModel) == false)
+        {
+            /* The commit failed: the sector is as before the cut program, and works on */
+            SSF_ASSERT(_SSFNANDUTSectorIs(2, old));
+            memcpy(&_ssfNANDUTModel[2u * SSF_NAND_UT_P0_SIZE], &old[2u * SSF_NAND_UT_P0_SIZE],
+                   SSF_NAND_UT_P0_SIZE);
+            fellBack++;
+        }
+        SSF_ASSERT(_SSFNANDUTProgram(2, 400, 50, 10));
+        _SSFNANDUTCheck();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests when the block before a suspect commit is given up (repo audit NAND-6): when no    */
+/* other block is left, when the others are far more worn, once the sector is rewritten, and if  */
+/* its last used page is not the commit.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTKeptGivenUp(void)
+{
+    static uint8_t old[SSF_NAND_UT_MODEL_SIZE];
+    uint8_t saved[SSF_NAND_UT_BLOCKS];
+    uint32_t cutAt;
+    uint32_t wear;
+    uint16_t kept;
+    uint16_t b;
+    uint8_t c;
+
+    /* The commit is the last operation of the cut program */
+    for (cutAt = 0; _SSFNANDUTCutCompact(cutAt, false, old); cutAt++) { }
+    SSF_ASSERT(cutAt > 0);
+    cutAt--;
+
+    for (c = 0; c < 4u; c++)
+    {
+        SSF_ASSERT(_SSFNANDUTCutCompact(cutAt, false, old));
+        kept = _ssfNANDUTNand.sector[2].olderBlock;
+        SSF_ASSERT((kept < SSF_NAND_UT_BLOCKS) && (_ssfNANDUTNand.blockSector[kept] == 2u));
+        if (c == 1u)
+        {
+            for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+            { if (b != kept) _ssfNANDUTNand.eraseCount[b] += 900u; }
+            wear = _ssfNANDUTNand.eraseCount[kept];
+            _SSFNANDUTChurn(SSF_NAND_UT_BLOCKS);
+            SSF_ASSERT(_ssfNANDUTNand.eraseCount[kept] == wear);
+            for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+            { if (b != kept) _ssfNANDUTNand.eraseCount[b] += 200u; }
+            _SSFNANDUTChurn(SSF_NAND_UT_BLOCKS);
+            SSF_ASSERT(_ssfNANDUTNand.eraseCount[kept] > wear);
+            _SSFNANDUTCheck();
+            continue;
+        }
+        if (c == 2u)
+        {
+            SSF_ASSERT(_SSFNANDUTProgram(2, 500, 50, 11));
+            SSF_ASSERT(_ssfNANDUTNand.sector[2].olderBlock == 0xffffu);
+        }
+        if (c == 3u)
+        {
+            SSF_ASSERT(_SSFNANDUTProgram(2, 500, 50, 11));
+            SSF_ASSERT(_SSFNANDUTProgram(2, 600, 50, 12));
+            SSF_ASSERT(_SSFNANDUTMount());
+            kept = _ssfNANDUTNand.sector[2].olderBlock;
+            SSF_ASSERT(kept < SSF_NAND_UT_BLOCKS);
+        }
+
+        /* Only it is left: the task erases it unless it is kept, and a program takes it */
+        memcpy(saved, _ssfNANDUTNand.blockState, sizeof(saved));
+        for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+        {
+            if ((b != kept) && (saved[b] != 1u))
+            { _ssfNANDUTNand.blockState[b] = SSF_NAND_UT_STATE_FAILED; }
+        }
+        while (SSFNANDTask(&_ssfNANDUTNand)) { }
+        SSF_ASSERT((_ssfNANDUTNand.blockState[kept] == saved[kept]) == (c == 0));
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 13));
+        SSF_ASSERT(_ssfNANDUTNand.sector[0].block == kept);
+        SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+        SSF_ASSERT(_SSFNANDUTSectorIs(2, _ssfNANDUTModel));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit tests for ssfnand's external interface.                                         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDUnitTest(void)
@@ -1889,6 +2049,8 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTProgramBad();
     _SSFNANDUTCommitDecay();
     _SSFNANDUTMarkFlip();
+    _SSFNANDUTMarginalCommit();
+    _SSFNANDUTKeptGivenUp();
     _SSFNANDUTLastGen();
     _SSFNANDUTRefine();
     if (_ssfNANDUTNand.magic != 0) SSFNANDUnmount(&_ssfNANDUTNand);

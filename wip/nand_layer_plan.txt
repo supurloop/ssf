@@ -730,6 +730,9 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
   PROGRAM to a SUSPECT sector compacts it, merging the program (9.2); ERASE_START of one
   always commits a fresh block, even when its block is empty. Either clears the mark. This
   also closes the N02 gap: an ignored page never ends up below a later record.
+  Amended 2026-12-17 (repo audit NAND-6): while a SUSPECT sector's last used page is its
+  commit, the block before it is erased only if no other is left or the others have over 1000
+  erases more, as Mount goes back to it if the commit fails (_SSFNANDIsKept).
 10.2 Scrub threshold (ND12 a). The geometry states scrubBits: a page read that reports
   CORRECTED with at least that many bits (any count when the port reports none) marks the
   page's sector SCRUB; 0 turns scrubbing off. A read never writes: SSFNANDTask compacts a

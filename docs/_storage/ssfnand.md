@@ -42,7 +42,10 @@ no heap.
 - **Power cuts:** an upper program is done once its last page lands, or once the commit of the
   compaction that holds it lands; until then the old data stands. Mount marks each sector's
   last used page suspect (a cut may have left it marginal), so the first program to each
-  sector after a mount compacts it. Mount only reads, so a reboot loop wears nothing.
+  sector after a mount compacts it. Mount only reads, so a reboot loop wears nothing. If that
+  page is a commit, the block before it is kept until that program: should the commit fail, the
+  next mount goes back to it. It is used earlier only if no other block is left or the others
+  have over 1000 erases more. [`SSFNANDTask()`](#ssfnandtask) may then erase fewer blocks ahead.
 - **Bad blocks:** factory-marked blocks are never erased or programmed. A mark with at most 3
   bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
   on any other block it costs the block until the bits read set again. A block whose erase,
@@ -60,9 +63,9 @@ no heap.
   writes continue. A program over such a page is logged after the compaction, so it reads back,
   but the next compaction of the sector makes it unreadable with the rest of the page. Erase the
   sector to clear it.
-- **Wear leveling:** dynamic. Every compaction and upper erase takes the least-erased free
-  block of the whole device. After a reboot, blocks that were erased and not yet used lose
-  their counts and go first.
+- **Wear leveling:** dynamic. Every compaction and upper erase takes the least-erased free block of
+  the whole device that is not kept (see power cuts). After a reboot, blocks that were erased and
+  not yet used lose their counts and go first.
 - **Erases:** [`SSFNANDEraseStart()`](#ssfnanderasestart) is done when it returns, and
   [`SSFNANDIsBusy()`](#ssfnandisbusy) is always `false`. Pump the task in idle time so
   compactions and upper erases find blocks erased ahead (`SSF_NAND_PRE_ERASED`). Without the

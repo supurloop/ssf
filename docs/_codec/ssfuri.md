@@ -195,7 +195,8 @@ as an authority.
 | `uriStrSize` | in | `size_t` | Size of `uriStrOut`. `>= 1`; must also hold the merged path before dot removal plus a NUL. |
 | `uriStrLenOut` | out | `size_t *` | Result length. Non-`NULL`. |
 
-**Returns:** `false` if an input is not valid, the base is not absolute, the result is refused, or `uriStrOut` is too small.
+**Returns:** `false` if an input is not valid, the base is not absolute, the result is refused or
+longer than [`SSF_URI_MAX_LEN`](#ssf-uri-max-len), or `uriStrOut` is too small.
 
 <!-- doccheck: body -->
 ```c

@@ -825,10 +825,12 @@ bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseStrSize, SSFCStrIn_t refStr, 
 
     *uriStrLenOut = 0;
 
-    /* Is the base an absolute URI, the reference a URI-reference, and the result built? */
+    /* Is the base an absolute URI, the reference a URI-reference, and the result built and */
+    /* short enough to parse?                                                               */
     if (SSFURIParse(baseStr, baseStrSize, false, &base) &&
         SSFURIParse(refStr, refStrSize, true, &ref) &&
-        _SSFURIResolve(baseStr, &base, refStr, &ref, uriStrOut, uriStrSize, uriStrLenOut))
+        _SSFURIResolve(baseStr, &base, refStr, &ref, uriStrOut, uriStrSize, uriStrLenOut) &&
+        (*uriStrLenOut <= SSF_URI_MAX_LEN))
     {
         /* Yes, and it is itself an absolute URI */
         SSF_ENSURE(SSFURIParse(uriStrOut, uriStrSize, false, &ref));

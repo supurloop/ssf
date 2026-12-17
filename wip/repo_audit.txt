@@ -73,7 +73,7 @@ JSN-5   Low     ssfjson      DONE float build: integers over 2^53 rounded; out-o
 INI-2   Low     ssfini       DONE 0x10 reads as 0 and 12abc as 12
 INI-3   Low     ssfini       DONE generators let a value inject lines
 CFG-3   Low     ssfcfg       DONE header not covered by the CRC; write not power-loss safe
-URI-1   Low     ssfuri       resolved URI over 65535 characters asserts
+URI-1   Low     ssfuri       DONE resolved URI over 65535 characters asserts
 ISO-1   Low     ssfiso8601   DONE time before 1970 with a positive zone prints a wrong date
 NSK-2   Low     ssfnetsock   DONE EINTR during connect or poll fails the open
 VTE-1   Low     ssfvted      Delete and function keys insert characters
@@ -218,11 +218,13 @@ INI-3  Low  DONE  [experiment]  SSFINIPrintNameStrValue and the other generators
 Info [reading]: a malformed "[section" line leaves the keys after it in the previous section.
 
 --- ssfuri ------------------------------------------------------------------------------------------
-URI-1  Low  [experiment]  _codec/ssfuri.c:834
+URI-1  Low  DONE  [experiment]  _codec/ssfuri.c:834
     SSFURIResolve with a base and a reference of 65535 characters each and a large output buffer
     builds a URI longer than SSF_URI_MAX_LEN, and SSF_ENSURE fires. Needs an application with an
     output buffer over 64 KB; no SSF module calls it.
     Fix: return false when the result is longer than SSF_URI_MAX_LEN.
+    DONE: as proposed, and documented. Test _SSFURIUTResolveLimit, red before the fix. Spot check:
+      the ssfuri unit test under ASan and UBSan.
 
 --- ssfx509 -----------------------------------------------------------------------------------------
 X509-1  Medium  DONE  [experiment on the host; target time is an estimate]

@@ -1234,6 +1234,41 @@ static void _SSFURIUTDecodeAlias(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Checks that SSFURIResolve() refuses a result longer than SSF_URI_MAX_LEN (repo audit URI-1).  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTResolveLimit(void)
+{
+    static char base[SSF_URI_MAX_LEN + 1u];
+    static char ref[SSF_URI_MAX_LEN + 1u];
+    static char out[(2u * SSF_URI_MAX_LEN) + 1u];
+    static const size_t refLens[] = { SSF_URI_MAX_LEN - 40000u, (SSF_URI_MAX_LEN - 40000u) + 1u,
+                                      SSF_URI_MAX_LEN };
+    SSFURIRef_t parsed;
+    size_t len;
+    size_t i;
+
+    /* A base of 40000 characters ending in "/", so the result is that and the reference */
+    memset(base, 'a', sizeof(base));
+    memcpy(base, "http://h/", 9u);
+    base[39999u] = '/';
+    base[40000u] = '\0';
+    for (i = 0; i < (sizeof(refLens) / sizeof(refLens[0])); i++)
+    {
+        bool isOk = (i == 0);
+
+        memset(ref, 'b', refLens[i]);
+        ref[refLens[i]] = '\0';
+        out[0] = 'x';
+        len = 1u;
+        SSF_ASSERT(SSFURIResolve(base, sizeof(base), ref, sizeof(ref), out, sizeof(out), &len) ==
+                   isOk);
+        SSF_ASSERT(len == (isOk ? SSF_URI_MAX_LEN : 0u));
+        SSF_ASSERT(strlen(out) == len);
+        if (isOk) SSF_ASSERT(SSFURIParse(out, sizeof(out), false, &parsed));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfuri unit tests.                                                                   */
 /* --------------------------------------------------------------------------------------------- */
 void SSFURIUnitTest(void)
@@ -1248,6 +1283,7 @@ void SSFURIUnitTest(void)
     _SSFURIUTRemoveDots();
     _SSFURIUTParseHTTP();
     _SSFURIUTResolveVectors();
+    _SSFURIUTResolveLimit();
     _SSFURIUTPct();
 }
 #endif /* SSF_CONFIG_URI_UNIT_TEST */

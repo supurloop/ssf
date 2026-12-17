@@ -78,6 +78,13 @@ static void _SSFDecUTPoint(void)
                 i64 = (int64_t)expect + 1;
                 SSF_ASSERT(SSFDecStrToInt(str, &i64));
                 SSF_ASSERT(i64 == (int64_t)expect);
+
+                /* Same number with a minus sign (repo audit DEC-2) */
+                (void)snprintf(str, sizeof(str), " -%s.%se%d", whole[w], part[p], (int)e);
+                i64 = 1;
+                SSF_ASSERT(SSFDecStrToInt(str, &i64));
+                SSF_ASSERT(i64 == -(int64_t)expect);
+                SSF_ASSERT(SSFDecStrToUInt(str, &u64) == false);
             }
         }
     }
@@ -90,6 +97,14 @@ static void _SSFDecUTPoint(void)
     SSF_ASSERT(SSFDecStrToUInt("1.8446744073709551615e19", &u64));
     SSF_ASSERT(u64 == UINT64_MAX);
     SSF_ASSERT(SSFDecStrToUInt("1.8446744073709551616e19", &u64) == false);
+
+    /* Range limits when all digits are in the fraction */
+    SSF_ASSERT(SSFDecStrToInt("-0.9223372036854775808e19", &i64));
+    SSF_ASSERT(i64 == INT64_MIN);
+    SSF_ASSERT(SSFDecStrToInt("-0.9223372036854775809e19", &i64) == false);
+    SSF_ASSERT(SSFDecStrToInt("0.9223372036854775807e19", &i64));
+    SSF_ASSERT(i64 == INT64_MAX);
+    SSF_ASSERT(SSFDecStrToInt("0.9223372036854775808e19", &i64) == false);
 }
 
 /* --------------------------------------------------------------------------------------------- */

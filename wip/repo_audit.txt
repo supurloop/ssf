@@ -40,7 +40,7 @@ Id      Sev     Module       Short
 HTTPD-1 High    ssfhttpd     DONE a 2048-byte request head with a body resets the device remotely
 UBJ-1   High    ssfubjson    DONE truncated counted array accepted; getter hands out 255 of 2
 DEC-1   Medium  ssfdec       DONE 1.23456e2 converts to 2400
-DEC-2   Medium  ssfdec       -0.5e1 converts to +5
+DEC-2   Medium  ssfdec       DONE -0.5e1 converts to +5
 HEP-1   Medium  ssfheap      DONE sizes near 4 GB wrap to 0 and the allocation "succeeds"
 SM-1    Medium  ssfsm        DONE pthread wait with no timer spins, then hangs holding the wake mutex
 SM-2    Medium  ssfsm        DONE DeInitHandler leaves queued events: next SSFSMTask asserts
@@ -136,10 +136,12 @@ DEC-1  Medium  DONE  [experiment]  _codec/ssfdec.c  SSFDecStrToXInt, around :504
       is larger than the number of fraction digits. Test _SSFDecUTPoint compares with moving the
       point over the digits, red before the fix. Spot check: the unit tests of ssfdec and its
       users ssfjson, ssfini, ssfiso8601 and ssfhttphdr, under ASan and UBSan.
-DEC-2  Medium  [experiment]  _codec/ssfdec.c:564
+DEC-2  Medium  DONE  [experiment]  _codec/ssfdec.c:564
     The sign is applied to the integer part only, so it is lost when that part is 0:
     "-0.5e1" -> +5.
     Fix: keep the sign separately and apply it to the final value.
+    DONE: as proposed. _SSFDecUTPoint now also tests each number with a minus sign, red before the
+      fix. Spot check as for DEC-1.
 DEC-3  Low  [experiment]
     "1. 5e1" -> 15 and "1e 2" -> 100: whitespace is skipped inside a number, not only before it.
 

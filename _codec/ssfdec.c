@@ -287,10 +287,11 @@ size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t strOut, size_t strSize, uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true and valOut set to str's signed integer value, else false.                        */
+/* Returns true and valOut set to str's signed integer value, else false. isNegOut tells -0 from */
+/* 0, whose values are the same.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFDecStrToInt(SSFCStrIn_t str, int64_t *valOut, SSFCStrIn_t *nextOutOpt,
-                            uint8_t *numDigitsOutOpt)
+                            bool *isNegOut)
 {
     #define SSF_DEC_MAX_SIGNED_DIGITS (19u)
 
@@ -301,6 +302,7 @@ static bool _SSFDecStrToInt(SSFCStrIn_t str, int64_t *valOut, SSFCStrIn_t *nextO
 
     SSF_REQUIRE(str != NULL);
     SSF_REQUIRE(valOut != NULL);
+    SSF_REQUIRE(isNegOut != NULL);
 
     /* Is this a leading space or tab? */
     while ((*str != 0) && ((*str == ' ') || (*str == '\t')))
@@ -346,7 +348,6 @@ static bool _SSFDecStrToInt(SSFCStrIn_t str, int64_t *valOut, SSFCStrIn_t *nextO
             u64 += (((uint64_t)*str) - '0');
             str++;
             power++;
-            if (numDigitsOutOpt != NULL) (*numDigitsOutOpt)++;
         }
         /* No, considered the end of the number */
         else break;
@@ -362,6 +363,7 @@ static bool _SSFDecStrToInt(SSFCStrIn_t str, int64_t *valOut, SSFCStrIn_t *nextO
     }
     /* No */
     else *valOut = (int64_t)u64;
+    *isNegOut = isNeg;
     if (nextOutOpt != NULL) *nextOutOpt = str;
     return true;
 }
@@ -451,13 +453,9 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
     /* Determine base */
     if (svalOutOpt != NULL)
     {
-        if (_SSFDecStrToInt(str, &sbase, &next, NULL) == false) return false;
-        if (sbase < 0)
-        {
-            negBase = true;
-            /* Magnitude by unsigned negation, which is defined for INT64_MIN too */
-            base = (uint64_t)0u - (uint64_t)sbase;
-        }
+        if (_SSFDecStrToInt(str, &sbase, &next, &negBase) == false) return false;
+        /* Magnitude by unsigned negation, which is defined for INT64_MIN too */
+        if (negBase) base = (uint64_t)0u - (uint64_t)sbase;
         else base = (uint64_t)sbase;
     }
     else

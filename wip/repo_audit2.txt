@@ -46,7 +46,7 @@ AWSP-1  Medium  ssfawsprov   DONE Stop wipes topics ssfmqttc still reads: reset 
 HTTPD-4 Medium  ssfhttpd     DONE head of a response that did not fit sent later: answers out of step
 RS-1    Medium  ssfrs        DONE chunk size 4 with 8 symbols: 4 correctable errors reset the device
 X509-2  Low     ssfx509      DONE failed checks against anchors are not limited
-TLS-1   Low     ssftlsc/d    alert after a pending Finished goes out under the handshake key
+TLS-1   Low     ssftlsc/d    DONE alert after a pending Finished goes out under the handshake key
 NTK-1   Low     ssfnettreck  FD_SET without a range check
 SM-4    Low     ssfsm        timer started in a slow handler fires late by the time used
 SM-5    Low     ssfsm        SSF_SM_MAX_TIMEOUT, the documented maximum, fires at once
@@ -371,7 +371,7 @@ HTTPD-4  Medium  DONE  [experiment]  _net/ssfhttpd.c:1384-1390  _SSFHTTPDStreamS
       tx holds nothing unsent, so nothing is lost. Tested with and without Expect: 100-continue.
 
 --- ssftlsd, ssftlsc --------------------------------------------------------------------------------
-TLS-1  Low  [experiment]  _net/ssftlsd.c:2587, _net/ssftlsc.c:3094 and :3412
+TLS-1  Low  DONE  [experiment]  _net/ssftlsd.c:2587, _net/ssftlsc.c:3094 and :3412
     The application send key is installed only once the record with the Finished is fully written,
     not when it is encrypted. If that write is still pending and the connection is given up,
     SSFTLSRecSendAlert() first sends the rest of it and then the alerts under the old handshake key.
@@ -381,6 +381,10 @@ TLS-1  Low  [experiment]  _net/ssftlsd.c:2587, _net/ssftlsc.c:3094 and :3412
       instead of a cancel. No key, nonce or plaintext is exposed; the connection was ending anyway.
     Fix: install the key as soon as the record is encrypted, taking care that a resumed call does not
       do so twice.
+    DONE: the simpler way, by choice: SSFTLSRecSendAlert() finishes a pending record and sends no
+      alert after it while the handshake is not complete; SSFTLSRecClose() then skips its second
+      alert. The peer sees a close without a reason. Tested on the server (close and failure) and
+      the client (close); red before the fix.
 
 --- ssfnettreck (local file, not in git) ------------------------------------------------------------
 NTK-1  Low  [reading]  _net/ssfnettreck.c:396-397

@@ -2353,6 +2353,56 @@ static void _SSFTLSDUnitTestKeyExchange(void)
         }
     }
 
+    /* The last flight record, which holds the Finished, part-written when the connection is */
+    /* given up: it is finished, but no alert follows, as the send key changes after it      */
+    /* (audit TLS-1); k 0 by close(), k 1 by a failure                                       */
+    {
+        uint16_t gx = SSF_TLS_GROUP_X25519;
+        size_t txAt;
+        size_t rest;
+        uint32_t k;
+        uint32_t n;
+        bool seenMid;
+
+        for (k = 0; k < 2u; k++)
+        {
+            SSF_ASSERT(SSFX25519KeyGen(kx, &kx[32]));
+            _UTChDefault(&ch, UT_CH_NO_GROUPS | UT_CH_NO_SHARE);
+            _UTChExtList(&ch, SSF_TLS_EXT_SUPPORTED_GROUPS, &gx, 1u);
+            _UTChShareBytes(&ch, SSF_TLS_GROUP_X25519, &kx[32], 32u);
+            _UTChExt(&ch, SSF_TLSD_UT_EXT_RSL, rslExt, sizeof(rslExt));
+            _UTChEnd(&ch);
+            _utSock[0].txCap = 7u;
+            _UTAccept(0);
+            {
+                uint8_t hdr[5] = { 0x16u, 0x03u, 0x01u, (uint8_t)(ch.len >> 8),
+                                   (uint8_t)ch.len };
+
+                _UTSockQueue(&_utSock[0], hdr, sizeof(hdr));
+                _UTSockQueue(&_utSock[0], ch.buf, ch.len);
+            }
+            seenMid = false;
+            for (n = 0; n < 20000u; n++)
+            {
+                (void)_UTRecv(&_utConn[0]);
+                if (_utConn[0].rec.hsSendMid) seenMid = true;
+                else if (seenMid && _utConn[0].rec.io.sendPending) break;
+            }
+            SSF_ASSERT(seenMid && _utConn[0].rec.io.sendPending &&
+                       (_utConn[0].rec.io.sendPos > 0u) && (!_utConn[0].rec.connected));
+            rest = _utConn[0].rec.io.sendTotal - _utConn[0].rec.io.sendPos;
+            txAt = _utSock[0].txLen;
+            _utSock[0].txCap = 0;
+            if (k == 0u) _utConn[0].transport.close(&_utConn[0].transport);
+            else
+            {
+                (void)SSFTLSRecFail(&_utConn[0].rec);
+                _utConn[0].transport.close(&_utConn[0].transport);
+            }
+            SSF_ASSERT(_utSock[0].txLen == (txAt + rest));
+        }
+    }
+
     /* record_size_limit 64: every protected record carries at most 63 bytes; the plaintext */
     /* ServerHello is not subject to it and goes whole in one record (RFC 8449 4, T12)       */
     SSF_ASSERT(SSFX25519KeyGen(kx, &kx[32]));

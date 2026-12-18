@@ -415,8 +415,10 @@ void SSFTLSRecNextTrafficSecret(const SSFTLSRec_t *r, uint8_t *secretInOut);
 void SSFTLSRecSendAlert(SSFTLSRec_t *r, uint8_t level, uint8_t desc);
 ```
 
-One attempt, protected once send keys are installed; nothing if the transport failed or a
-record is still pending.
+One attempt, protected once send keys are installed. A record still pending is finished first;
+nothing follows if that does not complete, the transport failed, a handshake message is
+part-sent, or the handshake is not complete (the pending record may hold this side's Finished,
+after which the send key changes).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -557,8 +559,9 @@ void SSFTLSRecClose(SSFTLSRec_t *r, bool isHandshaking);
 ```
 
 One best-effort push: the rest of a started shutdown, close_notify if connected, or
-user_canceled and close_notify if a handshake the peer has seen is abandoned. Then closes the
-inner transport. The role resets its own state.
+user_canceled and close_notify if a handshake the peer has seen is abandoned (none if a
+handshake record was still pending, see [`SSFTLSRecSendAlert()`](#ssftlsrecsendalert)). Then
+closes the inner transport. The role resets its own state.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

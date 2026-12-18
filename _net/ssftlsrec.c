@@ -960,7 +960,18 @@ void SSFTLSRecSendAlert(SSFTLSRec_t *r, uint8_t level, uint8_t desc)
         return;
     }
     /* Is a partly written record still pending? */
-    if (SSFTLSRecSendPending(r) != SSF_TLS_IO_SUCCESS) return;
+    if (r->io.sendPending)
+    {
+        /* Yes, finish it; is the handshake still under way? */
+        if (SSFTLSRecSendPending(r) != SSF_TLS_IO_SUCCESS) return;
+        if (!r->connected)
+        {
+            /* Yes, it may hold our Finished, after which the send key changes: no alert */
+            SSF_TLS_TRACE_ALERT(&r->trace, "Alert level=%u desc=%u not sent: it would follow a "
+                                "handshake record", level, desc);
+            return;
+        }
+    }
     alert[0] = level;
     alert[1] = desc;
     SSF_TLS_TRACE_ALERT(&r->trace, "Sending alert level=%u desc=%u", level, desc);
@@ -1270,9 +1281,12 @@ void SSFTLSRecClose(SSFTLSRec_t *r, bool isHandshaking)
     }
     else if (isHandshaking && r->helloSent)
     {
-        /* No, abandoning a handshake the peer has seen: user_canceled, close_notify (6.1) */
+        /* No, abandoning a handshake the peer has seen: user_canceled, close_notify (6.1), */
+        /* neither after a record still pending, which SSFTLSRecSendAlert() finishes instead */
+        bool wasPending = r->io.sendPending;
+
         SSFTLSRecSendAlert(r, 1u, SSF_TLS_ALERT_USER_CANCELED);
-        SSFTLSRecSendAlert(r, 1u, SSF_TLS_ALERT_CLOSE_NOTIFY);
+        if (!wasPending) SSFTLSRecSendAlert(r, 1u, SSF_TLS_ALERT_CLOSE_NOTIFY);
     }
     else { /* Nothing to announce */ }
     if (r->innerOpen) r->inner->close(r->inner);

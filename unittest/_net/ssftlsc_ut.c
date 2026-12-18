@@ -5756,6 +5756,39 @@ static void _SSFTLSCUTSendFlight(void)
         }
         SSF_ASSERT(records == 1u);
     }
+
+    /* ---- close() mid-handshake with a whole message's record part-written (TLS-1) ---- */
+    /* It is finished, but no alert follows: it may hold the Finished, after which the send key */
+    /* changes                                                                                   */
+    {
+        static const uint8_t small[20] = { SSF_TLS_HS_FINISHED, 0u, 0u, 16u };
+        static uint8_t pt[SSF_TLSC_CONFIG_MAX_SEND_RECORD + 1u];
+        size_t off = 0;
+        size_t n;
+        size_t records = 0;
+
+        _utFakeOutLen = 0;
+        s->certSendOff = 0;
+        s->rec.hsSendMid = false;
+        s->rec.connected = false;
+        s->rec.helloSent = true;
+        s->rec.innerOpen = true;
+        _utFakeSendCap = 5u;
+        _utFakeSendStall = true;
+        /* One capped write, then a stall: the one record is part-written */
+        SSF_ASSERT(_SSFTLSCSendHandshakeForTest(s, small, sizeof(small)) == SSF_TLS_IO_WANT_WRITE);
+        SSF_ASSERT(_SSFTLSCSendHandshakeForTest(s, small, sizeof(small)) == SSF_TLS_IO_WANT_WRITE);
+        SSF_ASSERT((!s->rec.hsSendMid) && s->rec.io.sendPending && (_utFakeOutLen == 5u));
+        _utFakeSendCap = 0u;
+        SSFTLSRecClose(&s->rec, true);
+        /* Only the handshake record went out: no user_canceled, no close_notify */
+        while (off < _utFakeOutLen)
+        {
+            SSF_ASSERT(_UTCliRecord(&off, pt, sizeof(pt), &n) == SSF_TLS_CT_HANDSHAKE);
+            records++;
+        }
+        SSF_ASSERT(records == 1u);
+    }
     _utFakeSendCap = 0u;
     _utFakeSendStall = false;
     SSFTLSCDeInit(s);

@@ -2195,6 +2195,109 @@ static void _SSFFSUTZeroLive(void)
     }
 }
 
+#define SSF_FS_UT_WEAK_BYTE (24u)      /* Slot byte the weak bit is in: the name's first */
+#define SSF_FS_UT_WEAK_MASK (0x02u)    /* A 0 bit of 'a' (0x61) */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets (isWeak) or clears the weak bit of slot k of sector i: a 0 bit of a slot cut in its      */
+/* program that reads 1 at one Mount and 0 at a later one.                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTWeakBit(uint16_t i, uint16_t k, bool isWeak)
+{
+    uint8_t *at = &_SSFFSUTSlotPtr(i, k)[SSF_FS_UT_WEAK_BYTE];
+
+    if (isWeak) *at |= SSF_FS_UT_WEAK_MASK;
+    else *at &= (uint8_t)~SSF_FS_UT_WEAK_MASK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the sequence Mount gives out after a slot it cannot read (FS-9): a cut slot with a */
+/* weak bit is lost at Mount, but may decode at a later one, so its sequence is never given to   */
+/* another record. Case 0: the cut record is a new version of "a"; case 1: a tombstone of "a".   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSequenceAfterLost(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint8_t how;
+
+    for (how = 0; how < 2u; how++)
+    {
+        /* "a" with sequence 1, then the cut record with sequence 2, which does not decode */
+        _SSFFSUTFormatted();
+        _SSFFSUTAddFile(0, "a", 1, 100);
+        if (how == 0u) _SSFFSUTAddFile(0, "a", 2, 200);
+        else _SSFFSUTAddTomb(0, "a", 2);
+        _SSFFSUTWeakBit(0, 1, true);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        _SSFFSUTCheckImageFile(&vol, "a", 100, 1);
+        /* The newest readable sequence is 1; one lost slot may hold 2 */
+        SSF_ASSERT(vol.nextSequence == 3u);
+
+        /* The next version is acknowledged, then the weak bit reads 0 */
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 7, SSF_FS_OUTCOME_OK));
+        SSFFSUnmount(&vol);
+        _SSFFSUTWeakBit(0, 1, false);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        _SSFFSUTCheckRead(&vol, "a", 300, 7, SSF_FS_OUTCOME_OK);
+        SSF_ASSERT(vol.nextSequence == 4u);
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets (isProgrammed) or erases obsolete unit c of sector i in the unit test memory.            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTObsoleteUnit(uint16_t i, uint8_t c, bool isProgrammed)
+{
+    memset(&_ssfFSUTMem[((size_t)i * SSF_FS_SECTOR_SIZE) + SSF_FS_OBSOLETE_OFFSET(c)],
+           isProgrammed ? 0x00 : 0xff, SSF_FS_PROGRAM_UNIT);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the sequence Mount gives out with a sector marked obsolete (FS-15): if one of its  */
+/* obsolete units was cut and later reads erased, the sector and its records come back, so       */
+/* their sequences, a lost slot's included, are never given to another record.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSequenceObsolete(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint8_t how;
+
+    for (how = 0; how < 2u; how++)
+    {
+        /* "a" with sequence 1; sector 2, marked obsolete, holds a tombstone pair of "x" with    */
+        /* sequence 9, then (case 1) a slot that does not decode                                 */
+        _SSFFSUTFormatted();
+        _SSFFSUTAddFile(0, "a", 1, 100);
+        _SSFFSUTAddTomb(2, "x", 9);
+        _SSFFSUTAddTomb(2, "x", 9);
+        if (how == 1u)
+        {
+            _SSFFSUTAddFile(2, "a", 10, 50);
+            _SSFFSUTWeakBit(2, 2, true);
+        }
+        _SSFFSUTObsoleteUnit(2, 0, true);
+        _SSFFSUTObsoleteUnit(2, 1, true);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        SSF_ASSERT(vol.sector[2].state == SSF_FS_SECTOR_NEEDS_ERASE);
+        _SSFFSUTCheckAbsent(&vol, "x");
+        _SSFFSUTCheckImageFile(&vol, "a", 100, 1);
+        SSF_ASSERT(vol.nextSequence == (10u + how));
+
+        /* "x" is written and acknowledged, then an obsolete unit of sector 2 reads erased */
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "x", 50, 8, SSF_FS_OUTCOME_OK));
+        SSFFSUnmount(&vol);
+        _SSFFSUTObsoleteUnit(2, 1, false);
+        if (how == 1u) _SSFFSUTWeakBit(2, 2, false);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        SSF_ASSERT(vol.sector[2].state == SSF_FS_SECTOR_DATA);
+        _SSFFSUTCheckRead(&vol, "x", 50, 8, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+}
+
 #define SSF_FS_UT_LAST_NAME "zzzzzzzzzzzzzzz"
 #define SSF_FS_UT_GUARD_SIZE (1100u)
 
@@ -7241,6 +7344,8 @@ void SSFFSUnitTest(void)
     _SSFFSUTDecayedLive();
     _SSFFSUTDecayedData();
     _SSFFSUTZeroLive();
+    _SSFFSUTSequenceAfterLost();
+    _SSFFSUTSequenceObsolete();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

@@ -992,6 +992,20 @@ static bool _SSFFSMountIsSlotAreaEnd(const SSFFSVol_t *vol, uint16_t i, uint32_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if needs-erase sector i has a header of the volume's generation, so it was       */
+/* marked obsolete: if a cut left an obsolete unit that later reads erased, its records return.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMountIsRetired(const SSFFSVol_t *vol, uint16_t i)
+{
+    SSFFSHeader_t hdr;
+
+    SSF_REQUIRE(vol != NULL);
+
+    return (vol->sector[i].state == SSF_FS_SECTOR_NEEDS_ERASE) &&
+           _SSFFSReadHeader(vol->ctx, i, &hdr) && (hdr.generation == vol->generation);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Finds each data sector's slot count and data bottom, the next sequence and the active sector. */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
@@ -1001,6 +1015,8 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
     SSFFSSlot_t slot;
     SSFFSSector_t *sec;
     uint64_t maxSeq = 0;
+    uint64_t topSeq = 0;
+    uint32_t lostSlots = 0;
     uint32_t pos;
     uint16_t i;
     uint16_t k;
@@ -1008,6 +1024,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
     bool isStatusRead;
     bool isLost;
     bool isPlaced;
+    bool isData;
 
     SSF_REQUIRE(vol != NULL);
 
@@ -1016,7 +1033,9 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
     {
         sec = &vol->sector[i];
         sec->dataBottom = SSF_FS_SECTOR_SIZE;
-        if (sec->state != SSF_FS_SECTOR_DATA) continue;
+        isData = (sec->state == SSF_FS_SECTOR_DATA);
+        /* Is it a data sector, or one marked obsolete whose sequences stay used (FS-15)? */
+        if ((isData == false) && (_SSFFSMountIsRetired(vol, i) == false)) continue;
         isLost = false;
         isPlaced = true;
         for (k = 0; ; k++)
@@ -1041,6 +1060,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             {
                 /* Yes, skip it; its position is never reused */
                 isLost = true;
+                lostSlots++;
                 if ((isBodyRead == false) || (_SSFFSPlaceLost(body, k, &sec->dataBottom) == false))
                 { isPlaced = false; }
                 continue;
@@ -1053,13 +1073,21 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
                 sec->dataBottom = slot.offset;
                 isPlaced = true;
             }
-            /* Is it the newest slot so far? */
-            if (slot.sequence >= maxSeq)
+            /* The newest sequence on flash, an obsolete sector's included */
+            if (slot.sequence > topSeq) topSeq = slot.sequence;
+            /* Is it the newest slot of a data sector so far? */
+            if (isData && (slot.sequence >= maxSeq))
             {
                 /* Yes, its sector is the active one */
                 maxSeq = slot.sequence;
                 vol->activeSector = i;
             }
+        }
+        /* Was the sector scanned only for its sequences? */
+        if (isData == false)
+        {
+            sec->dataBottom = SSF_FS_SECTOR_SIZE;
+            continue;
         }
         sec->slotCount = k;
 
@@ -1078,7 +1106,9 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
                                               sec->dataBottom);
         }
     }
-    vol->nextSequence = (maxSeq < SSF_FS_SEQ_CEILING) ? (maxSeq + 1u) : SSF_FS_SEQ_CEILING;
+    /* A lost slot may decode at a later Mount: each may hold a sequence above the newest (FS-9) */
+    vol->nextSequence = (topSeq < (SSF_FS_SEQ_CEILING - 1u - (uint64_t)lostSlots)) ?
+                        (topSeq + 1u + (uint64_t)lostSlots) : SSF_FS_SEQ_CEILING;
 }
 
 /* --------------------------------------------------------------------------------------------- */

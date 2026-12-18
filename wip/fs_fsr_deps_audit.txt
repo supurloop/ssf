@@ -26,10 +26,11 @@ Method     : - Lead pass: ssffs.c and ssffsr.c read in full, then a probe for ea
              - Random histories against a model, one tester per module: see RUNS.
              - The modules' own unit tests, out of tree, ASan + UBSan.
              The audit changed no repo file but this one.
-Result     : no Critical, no High, 6 Medium, 8 Low, 5 Info. All six Medium are in ssffs. ssffsr
+Result     : no Critical, no High, 7 Medium, 8 Low, 5 Info. All seven Medium are in ssffs. ssffsr
              has three Low (one a doc item) and two Info; the dependencies have no finding.
              FS-14 to FS-20 come from the ssffs random-history tester; the lead ran each of its
-             reproductions again and read the code named, but did not minimise them.
+             reproductions again and read the code named, but did not minimise them. FS-21 was
+             split from FS-15 while fixing it.
 Status key : findings are OPEN unless marked DONE. Ids go on from wip/repo_audit2.txt (FS-7).
 Severity   : as wip/repo_audit2.txt.
 Evidence   : [experiment] reproduced by a driver against HEAD; [reading] from the code only.
@@ -40,9 +41,10 @@ SUMMARY
 Id      Sev     Module   Short
 ------  ------  -------  ----------------------------------------------------------------------------
 FS-8    Medium  ssffs    one decayed bit in a live file's slot: 2 sectors, every write FULL till remount
-FS-9    Medium  ssffs    cut slot, one weak bit: the next write of that name is lost or the file gone
+FS-9    Medium  ssffs    DONE cut slot, one weak bit: next write of that name lost or file gone
 FS-14   Medium  ssffs    cut in a reclaim after a Remove on a full volume: FULL for good, Remove too
-FS-15   Medium  ssffs    a sector marked obsolete comes back: acknowledged file lost, or Mount fails
+FS-15   Medium  ssffs    DONE sector marked obsolete comes back: its sequences given out again
+FS-21   Medium  ssffs    sector marked obsolete comes back: removed files return, Mount fails
 FS-16   Medium  ssffs    DONE reclaim indexes sector 65535 after one wrong read (out of bounds)
 FS-17   Medium  ssffs    non-blocking erase, no fault: dead tombstones keep entries, TOO_MANY_FILES
 FS-10   Low     ssffs    2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED (gap in FS-7)
@@ -59,7 +61,7 @@ FSR-4   Info    ssffsr   ssffsr.md: two DEVICE in a row do occur; END and BUF_TO
 FSR-5   Info    ssffsr   one decayed bit in the tag of the only header: Mount KEY, not NOT_FORMATTED
 SIM-1   Info    ssffssim cut and decay models that can hide library bugs
 
-Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence),
+Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence), FS-21,
 FS-17 with FS-18 (tombstone release), FS-8 with FS-11 (the reclaim path of FS-5), FS-10, FS-19,
 FSR-3, FSR-1, FS-20, then the doc items.
 
@@ -84,7 +86,7 @@ FS-8  Medium  [experiment]  _storage/ssffs.c:2600, :2770, :2798  _SSFFSCopyRecor
       (_SSFFSDropDecayed) and go on. Keep the exclusion for a port read that returns false.
       The same holds for a needed tombstone with no readable twin (:2798).
 
-FS-9  Medium (low end)  [experiment]  _storage/ssffs.c:1057-1062, :1081  _SSFFSMountLayout
+FS-9  Medium (low end)  DONE  [experiment]  _storage/ssffs.c:1057-1062, :1081  _SSFFSMountLayout
     Mount takes nextSequence from the slots that decode. A slot that was cut, or has a marginal
     bit, does not decode, so its sequence is given out again. If that slot later reads as it was
     programmed (the weak-bit case of FS-6), two records carry one sequence.
@@ -101,6 +103,18 @@ FS-9  Medium (low end)  [experiment]  _storage/ssffs.c:1057-1062, :1081  _SSFFSM
       and start at maxSeq + 1 + that count. Every sequence above maxSeq on flash belongs to such
       a slot, and each uses at most one, so none can be reused. No flash format change.
     Sectors marked obsolete are not scanned either: see FS-15.
+    DONE (with FS-15): nextSequence = newest readable sequence + 1 + the number of slots Mount
+      could not read, in data sectors and in sectors marked obsolete. The active sector is still
+      chosen from data sectors only, as before. Saturates at the ceiling as before.
+      Correction to the reasoning above: a sequence is taken by every write or remove attempt,
+      also one that fails before its slot reaches flash, so sequences above the newest are not
+      all on lost slots. A failed attempt that left nothing, then a retry cut in its slot with
+      a weak bit, can still reuse a sequence (a device failure, a cut and a marginal bit).
+      Closing it: give the sequence back when an attempt left no slot. Left OPEN.
+      Test _SSFFSUTSequenceAfterLost: an image with "a" (sequence 1) and a cut record of "a"
+      (sequence 2; a new version, or a tombstone) with a weak bit; Mount gives 3, the next
+      version is acknowledged, the bit reads 0 again, and "a" reads that version OK. Red at HEAD
+      at units 1 and 16 (OLDER_VERSION / NOT_FOUND end to end, as in the scenarios), green after.
 
 FS-10  Low  [experiment]  _storage/ssffs.c:2701-2719  _SSFFSKeepHeader (gap left by FS-7)
     _SSFFSKeepHeader() looks for another DATA sector, or an ERASED one to give a header. A sector
@@ -165,7 +179,7 @@ FS-14  Medium (upper end)  [experiment]  _storage/ssffs.c:2987-2993 _SSFFSMakeRo
       then free whatever a cut leaves. Mount could also give back the space of a relocation
       copy whose data never landed when its source is intact.
 
-FS-15  Medium  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, :2820-2830, Mount
+FS-15  Medium  DONE  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, :2820-2830, Mount
     A sector counts as obsolete only when both obsolete units are programmed, and Mount leaves
     obsolete sectors out of nextSequence. If one unit reads erased again, the sector's records
     come back with sequences that were given out a second time. Same root as FS-9.
@@ -182,6 +196,33 @@ FS-15  Medium  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, :2820-28
       (Mount TOO_MANY_FILES).
     Fix: with FS-9: Mount takes maxSeq from the slots of obsolete and needs-erase sectors too.
       No format change.
+    DONE (scenario A) with FS-9: Mount also scans each needs-erase sector that has a header of
+      the volume's generation (so it was marked obsolete; _SSFFSMountIsRetired) for its
+      sequences and lost slots; nothing else of it is laid out. Older generations stay out.
+      Scenario B is not this: re-traced, it is a removed file coming back, now FS-21.
+      Test _SSFFSUTSequenceObsolete: sector 2 marked obsolete holds a tombstone pair of "x"
+      (sequence 9), then (case 1) a lost slot; Mount gives 10 (11); "x" is written, an obsolete
+      unit reads erased again, and "x" reads OK. Red at HEAD at units 1 and 16, green after.
+      Spot checks (FS-9 and FS-15): whole ssffs unit test at units 1 and 16, ASan + UBSan and
+      -O3: PASS. ssfnand-upper-p1 and -p16: PASS. Tester: scenario A (seed 2183) now runs all
+      300 ops. Final campaign re-run (145200 histories) against the FS-16 commit: no new kind
+      of stop, no assert; the only changes are FS-10 stops on 2 sectors, 4 gone and 2 new, as
+      the different sequences change torn bits and so the histories.
+
+FS-21  Medium  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, tombstone release
+    Scenario B of FS-15. The reclaim of sector 2 copies its live records and is cut in its
+    second obsolete unit with one bit cleared; at the next Mount the sector reads obsolete, so
+    tombstones that only its records needed are released. Later the bit reads 1 again, the
+    sector is a data sector once more, and records of removed files come back with nothing to
+    cover them: "Z_2.cfg" (removed) is current again with sequence 106, "n01" (removed) has
+    something to keep with sequence 109. With MAX_FILES 3 every Mount returns TOO_MANY_FILES;
+    with room in the index the removed files would read as present.
+    Re-run by the lead: fsfuzz_p4s1k -m weak -s 4 -e 0 -S 1441, with and without the FS-9 fix.
+    Reach: one cut in an obsolete-unit program and one marginal bit in it.
+    Fix: to be designed. Whether a sector is obsolete must not change from one Mount to a later
+      one: for instance count it obsolete once either unit reads programmed (its live records
+      are copied before the first unit is programmed), or keep needed tombstones until the
+      sector's erase is verified.
 
 FS-16  Medium  DONE  [experiment]  _storage/ssffs.c:1941, :2618, :2747-2760
     UBSan: "ssffs.c:1941: index 65535 out of bounds for type 'SSFFSSector_t [32]'", from

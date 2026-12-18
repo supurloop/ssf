@@ -85,7 +85,10 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   then the anchors, and each match is tried in that order until one's chain passes
   `SSFX509VerifyChainPurpose()` for the caller's `purpose` at `nowUnixSec` (see
   [`ssfx509`](../_codec/ssfx509.md#notes)); only then is the signature verified with its key. The
-  first signer that passes wins.
+  first signer that passes wins. The failed signature checks allowed in one chain are counted
+  over the whole call, every match and signer included
+  ([`SSFX509VerifyChainLimit()`](../_codec/ssfx509.md#ssfx509verifychainlimit)), so a file
+  full of decoys costs at most 8 failed checks; once they are used up, the call returns `false`.
 - **Accept only the form your signer issues.** A signature over signed attributes also verifies
   as a signature over content equal to those attributes (RFC 5652 §5.4). After a verify returns
   `true`, check `hasSignedAttrs` in the [result](#type-result) (for a stream, check

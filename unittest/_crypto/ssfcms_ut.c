@@ -3760,6 +3760,104 @@ static void _utPurposeTest(void)
                                             SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, 1800000000ull));
 }
 
+#if SSF_CMS_CONFIG_MAX_CERTS >= 3
+/* --------------------------------------------------------------------------------------------- */
+/* Failed signature checks are counted over one verify call, not per chain (repo audit CMS-1):    */
+/* decoys that match the signer and fail against anchors named like its issuer use up the count. */
+/* --------------------------------------------------------------------------------------------- */
+static void _utFailedChecksTest(void)
+{
+    static const uint8_t content[] = "failed checks test content";
+    static uint8_t rootCert[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t wCert[3][SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t xCert[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t gCert[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t dCert[2][SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t msg[SSF_CMS_CONFIG_MAX_DER_LEN];
+    uint8_t rootPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t xPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t gPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t priv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t pub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t digest[SSF_SHA2_256_BYTE_SIZE];
+    SSFCMSSignedData_t sd;
+    SSFCMSVerifyResult_t res;
+    _utCmsSpec_t s;
+    const uint8_t *trust[4];
+    uint32_t trustLen[4];
+    uint32_t dLen[2];
+    uint32_t len;
+    uint32_t xLen;
+    uint32_t gLen;
+    uint8_t decoys;
+    uint8_t attached;
+    uint8_t i;
+    bool ok;
+
+    SSFSHA256(content, sizeof(content), digest, sizeof(digest));
+
+    /* Anchors: three named fc root with keys that issued nothing here, then the real fc root */
+    for (i = 0; i < 3u; i++)
+    {
+        SSF_ASSERT(_utMakeCert(false, true, "fc root", NULL, NULL, priv, pub, wCert[i],
+                               sizeof(wCert[i]), &trustLen[i]) == true);
+        trust[i] = wCert[i];
+    }
+    SSF_ASSERT(_utMakeCert(false, true, "fc root", NULL, NULL, rootPriv, pub, rootCert,
+                           sizeof(rootCert), &trustLen[3]) == true);
+    trust[3] = rootCert;
+
+    /* The genuine signer, and decoys with its issuer and serial signed by a key not trusted */
+    SSF_ASSERT(_utMakeCert(false, false, "fc signer", "fc root", rootPriv, gPriv, pub, gCert,
+                           sizeof(gCert), &gLen) == true);
+    SSF_ASSERT(_utMakeCert(false, true, "fc x", NULL, NULL, xPriv, pub, xCert, sizeof(xCert),
+                           &xLen) == true);
+    for (i = 0; i < 2u; i++)
+    {
+        SSF_ASSERT(_utMakeCert(false, false, "fc signer", "fc root", xPriv, priv, pub, dCert[i],
+                               sizeof(dCert[i]), &dLen[i]) == true);
+    }
+
+    /* Each decoy fails against all 4 anchors, the genuine one against the 3 wrong ones: one */
+    /* decoy makes 7 failed checks and verifies, two reach 8 before the genuine one is tried */
+    for (decoys = 0; decoys <= 2u; decoys++)
+    {
+        for (attached = 0; attached < 2u; attached++)
+        {
+            memset(&s, 0, sizeof(s));
+            s.priv = gPriv;
+            s.certDer = gCert;
+            s.certDerLen = gLen;
+            s.content = content;
+            s.contentLen = sizeof(content);
+            s.attached = (attached == 1u);
+            s.extraFirst = true;
+            for (i = 0; i < decoys; i++)
+            {
+                s.extraDer[i] = dCert[i];
+                s.extraDerLen[i] = dLen[i];
+            }
+            s.extraCount = decoys;
+            SSF_ASSERT(_utBuildCms(&s, msg, sizeof(msg), &len) == true);
+            SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+            SSF_ASSERT(sd.certsLen == (decoys + 1u));
+            ok = (decoys < 2u);
+            if (attached == 1u)
+            {
+                SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 4u, _UT_CS, 1800000000ull,
+                                                &res) == ok);
+                continue;
+            }
+            SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, sizeof(digest), SSF_CMS_DIGEST_SHA256,
+                                          trust, trustLen, 4u, _UT_CS, 1800000000ull,
+                                          &res) == ok);
+            SSF_ASSERT(_utStream(&sd, 0u, trust, trustLen, 4u, 1800000000ull, content,
+                                 sizeof(content), 0u, &res) == ok);
+        }
+    }
+}
+#endif /* SSF_CMS_CONFIG_MAX_CERTS >= 3 */
+
 /* --------------------------------------------------------------------------------------------- */
 /* The message memory changed between Begin and End (wip/lms_audit.txt O1): End never accepts    */
 /* content, a signer or attributes other than the ones Begin checked.                            */
@@ -3986,6 +4084,9 @@ void SSFCMSUnitTest(void)
 #endif
     _utStreamTamperTest();
     _utPurposeTest();
+#if SSF_CMS_CONFIG_MAX_CERTS >= 3
+    _utFailedChecksTest();
+#endif
 
     SSFSHA256(_utFixContent, sizeof(_utFixContent), sha256, sizeof(sha256));
     SSFSHA384(_utFixContent, sizeof(_utFixContent), sha384, sizeof(sha384));

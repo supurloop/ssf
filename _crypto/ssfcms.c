@@ -1220,12 +1220,14 @@ static bool _SSFCMSMessageDigestOk(const SSFCMSSignedData_t *sd, uint8_t idx,
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if signer idx's certificate is found and its chain verifies for purpose.         */
+/* *failedInOut counts failed signature checks over every chain of one verify call.              */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static bool _SSFCMSSignerChain(const SSFCMSSignedData_t *sd, uint8_t idx, const uint8_t **trustDer,
                                const uint32_t *trustDerLen, uint8_t trustCount,
                                SSFX509Purpose_t purpose, uint64_t nowUnixSec,
-                               const uint8_t **signerDerOut, uint32_t *signerDerLenOut)
+                               uint8_t *failedInOut, const uint8_t **signerDerOut,
+                               uint32_t *signerDerLenOut)
 {
     const uint8_t *chain[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
     uint32_t chainLen[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
@@ -1239,6 +1241,7 @@ static bool _SSFCMSSignerChain(const SSFCMSSignedData_t *sd, uint8_t idx, const 
     SSF_REQUIRE(idx < sd->signersLen);
     SSF_REQUIRE(trustDer != NULL);
     SSF_REQUIRE(trustDerLen != NULL);
+    SSF_REQUIRE(failedInOut != NULL);
     SSF_REQUIRE(signerDerOut != NULL);
     SSF_REQUIRE(signerDerLenOut != NULL);
 
@@ -1261,9 +1264,8 @@ static bool _SSFCMSSignerChain(const SSFCMSSignedData_t *sd, uint8_t idx, const 
             chainN++;
         }
         /* Is this candidate's chain trusted (checked before the signer key is used)? */
-        if (SSFX509VerifyChainPurpose(chain, chainLen, chainN, trustDer, trustDerLen, trustCount,
-                                      purpose, NULL, nowUnixSec,
-                                      &verifyErr))
+        if (SSFX509VerifyChainLimit(chain, chainLen, chainN, trustDer, trustDerLen, trustCount,
+                                    purpose, NULL, &nowUnixSec, failedInOut, &verifyErr))
         {
             /* Yes */
             return true;
@@ -1293,7 +1295,7 @@ static bool _SSFCMSVerifySigner(const SSFCMSSignedData_t *sd, uint8_t idx,
                                 SSFCMSDigestAlg_t digestAlg, const uint8_t **trustDer,
                                 const uint32_t *trustDerLen, uint8_t trustCount,
                                 SSFX509Purpose_t purpose, uint64_t nowUnixSec,
-                                SSFCMSVerifyResult_t *resultOut)
+                                uint8_t *failedInOut, SSFCMSVerifyResult_t *resultOut)
 {
     const SSFCMSSignerInfo_t *si;
     SSFCMSDigestAlg_t alg;
@@ -1308,6 +1310,7 @@ static bool _SSFCMSVerifySigner(const SSFCMSSignedData_t *sd, uint8_t idx,
     SSF_REQUIRE((digestOpt != NULL) || (digestLen == 0u));
     SSF_REQUIRE(trustDer != NULL);
     SSF_REQUIRE(trustDerLen != NULL);
+    SSF_REQUIRE(failedInOut != NULL);
     SSF_REQUIRE(resultOut != NULL);
 
     si = &sd->signers[idx];
@@ -1384,7 +1387,7 @@ static bool _SSFCMSVerifySigner(const SSFCMSSignedData_t *sd, uint8_t idx,
 
     /* Is the signer certificate missing or its chain untrusted? */
     if (!_SSFCMSSignerChain(sd, idx, trustDer, trustDerLen, trustCount, purpose, nowUnixSec,
-                            &signerDer, &signerDerLen))
+                            failedInOut, &signerDer, &signerDerLen))
     {
         /* Yes */
         return false;
@@ -1402,6 +1405,7 @@ bool SSFCMSVerifyDigest(const SSFCMSSignedData_t *sd, const uint8_t *digest, uin
                         const uint32_t *trustDerLen, uint8_t trustCount, SSFX509Purpose_t purpose,
                         uint64_t nowUnixSec, SSFCMSVerifyResult_t *resultOut)
 {
+    uint8_t failed = 0u;               /* Failed signature checks, counted over every signer */
     uint8_t i;
 
     SSF_REQUIRE(sd != NULL);
@@ -1429,7 +1433,7 @@ bool SSFCMSVerifyDigest(const SSFCMSSignedData_t *sd, const uint8_t *digest, uin
     {
         /* Does this signer verify? */
         if (_SSFCMSVerifySigner(sd, i, digest, digestLen, digestAlg, trustDer, trustDerLen,
-                                trustCount, purpose, nowUnixSec, resultOut)) return true;
+                                trustCount, purpose, nowUnixSec, &failed, resultOut)) return true;
     }
     SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: no signer verified (%u present)",
                              sd->signersLen);
@@ -1444,6 +1448,7 @@ bool SSFCMSVerifyAttached(const SSFCMSSignedData_t *sd, const uint8_t **trustDer
                           SSFX509Purpose_t purpose, uint64_t nowUnixSec,
                           SSFCMSVerifyResult_t *resultOut)
 {
+    uint8_t failed = 0u;               /* Failed signature checks, counted over every signer */
     uint8_t i;
 
     SSF_REQUIRE(sd != NULL);
@@ -1466,7 +1471,7 @@ bool SSFCMSVerifyAttached(const SSFCMSSignedData_t *sd, const uint8_t **trustDer
     {
         /* Does this signer verify? */
         if (_SSFCMSVerifySigner(sd, i, NULL, 0u, SSF_CMS_DIGEST_SHA256, trustDer, trustDerLen,
-                                trustCount, purpose, nowUnixSec, resultOut)) return true;
+                                trustCount, purpose, nowUnixSec, &failed, resultOut)) return true;
     }
     SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: no signer verified (%u present)",
                              sd->signersLen);
@@ -1666,6 +1671,7 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
                              SSFX509Purpose_t purpose, uint64_t nowUnixSec)
 {
     const SSFCMSSignerInfo_t *si;
+    uint8_t failed = 0u;
     bool pure = false;
 #if SSF_MLDSA_ENABLE
     SSFMLDSAParam_t mldsaSet;
@@ -1766,7 +1772,7 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
 
     /* Is the cert missing, its chain untrusted, or the signature sure to fail a non-math check? */
     if ((!_SSFCMSSignerChain(sd, signerIndex, trustDer, trustDerLen, trustCount, purpose,
-                             nowUnixSec, &ctx->signerDer, &ctx->signerDerLen)) ||
+                             nowUnixSec, &failed, &ctx->signerDer, &ctx->signerDerLen)) ||
         (!_SSFCMSSignerSigAlgOk(sd, signerIndex, ctx->signerDer, ctx->signerDerLen)))
     {
         /* Yes */

@@ -423,6 +423,14 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
                           const char *hostnameStrOpt, const uint64_t *nowUnixSecOpt,
                           SSFX509VerifyErr_t *errOut);
 
+/* As SSFX509VerifyChainEx; *failedInOut counts failed signature checks over several calls */
+bool SSFX509VerifyChainLimit(const uint8_t **chainDer, const uint32_t *chainDerLen,
+                             uint8_t chainLen,
+                             const uint8_t **trustDer, const uint32_t *trustDerLen,
+                             uint8_t trustCount, SSFX509Purpose_t purpose,
+                             const char *hostnameStrOpt, const uint64_t *nowUnixSecOpt,
+                             uint8_t *failedInOut, SSFX509VerifyErr_t *errOut);
+
 /* Match an IPv4 address string against a SAN iPAddress entry (4-byte raw). */
 bool SSFX509MatchIPAddress(const char *hostnameStr, const uint8_t *sanIP, uint32_t sanIPLen);
 

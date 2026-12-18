@@ -319,6 +319,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFX509VerifyChain(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, hostnameStr, nowUnixSec, errOut)`](#ssfx509verifychain) | Path validation plus hostname match |
 | [`bool SSFX509VerifyChainPurpose(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSec, errOut)`](#ssfx509verifychainpurpose) | Path validation for a purpose |
 | [`bool SSFX509VerifyChainEx(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSecOpt, errOut)`](#ssfx509verifychainex) | The same, with date checks optional |
+| [`bool SSFX509VerifyChainLimit(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSecOpt, failedInOut, errOut)`](#ssfx509verifychainlimit) | The same, failed checks counted over several calls |
 | [`void SSFX509SetTraceCtx(fnOpt, userCtxOpt)`](#ssfx509settracectx) | Install the trace callback |
 | [`bool SSFX509MatchIPAddress(hostnameStr, sanIP, sanIPLen)`](#ssfx509matchipaddress) | Match an IPv4 string against an `iPAddress` SAN |
 | [`bool SSFX509CheckSKIDAKID(cert, issuer)`](#ssfx509checkskidakid) | AKID / SKID consistency |
@@ -1021,6 +1022,36 @@ that, as [`ssftlsc`](../../_net/README.md) does after `SSFTLSCSetValidityPolicy(
 | others | | | As [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) |
 
 **Returns:** as [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose).
+
+---
+
+<a id="ssfx509verifychainlimit"></a>
+
+### [↑](#functions-verify) [`bool SSFX509VerifyChainLimit()`](#functions-verify)
+
+```c
+bool SSFX509VerifyChainLimit(const uint8_t **chainDer, const uint32_t *chainDerLen,
+                             uint8_t chainLen,
+                             const uint8_t **trustDer, const uint32_t *trustDerLen,
+                             uint8_t trustCount, SSFX509Purpose_t purpose,
+                             const char *hostnameStrOpt, const uint64_t *nowUnixSecOpt,
+                             uint8_t *failedInOut, SSFX509VerifyErr_t *errOut);
+```
+
+[`SSFX509VerifyChainEx()`](#ssfx509verifychainex) with the count of failed signature checks kept
+by the caller, for a caller that checks several chains in one operation, as
+[`ssfcms`](../_crypto/ssfcms.md) does for each certificate that matches a signer. Every check of a
+candidate or trust anchor whose key does not verify adds one; the eighth ends the search, and a
+call that starts with 8 or more fails at once, so one operation costs at most 8 failed checks
+however many chains it tries. Set the count to `0` before the first call.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `failedInOut` | in/out | `uint8_t *` | Failed signature checks so far. Non-`NULL`. |
+| others | | | As [`SSFX509VerifyChainEx()`](#ssfx509verifychainex) |
+
+**Returns:** as [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose); `false` with
+`SSF_X509_VERIFY_ERR_SIGNATURE` when the failed checks are used up.
 
 ---
 

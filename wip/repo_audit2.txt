@@ -40,7 +40,7 @@ FS-4    High    ssffs        DONE full volume: swap one file, and every later mo
 FS-5    Medium  ssffs        DONE one decayed bit in a live file stops nearly all writes till remount
 FS-6    Medium  ssffs        DONE cut slot, one weak bit: later files vanish at a mount that says OK
 NAND-8  Medium  ssfnand      DONE failed commit read-back, then cut erase: acknowledged data lost
-CMS-1   Medium  ssfcms       2 KB file forces 72 signature checks in one call
+CMS-1   Medium  ssfcms       DONE 2 KB file forces 72 signature checks in one call
 HTTPC-3 Medium  ssfhttpc     DONE cancel + request in headFn: new request sent in the old body, reset
 AWSP-1  Medium  ssfawsprov   DONE Stop wipes topics ssfmqttc still reads: reset or use after free
 HTTPD-4 Medium  ssfhttpd     DONE head of a response that did not fit sent later: answers out of step
@@ -182,7 +182,7 @@ Tables       : CRC-16, CRC-32 and all three Galois field tables match an own com
 PART 3  _crypto
 =====================================================================================================
 --- ssfcms ------------------------------------------------------------------------------------------
-CMS-1  Medium  [experiment; target time is an estimate]  _crypto/ssfcms.c:1225  _SSFCMSSignerChain
+CMS-1  Medium  DONE  [experiment; target time an estimate]  _crypto/ssfcms.c:1225  _SSFCMSSignerChain
     The limit of X509-1 counts inside one chain check. ssfcms starts a new one for every embedded
     certificate or anchor that matches a signer, and again for every signer.
     Scenario: a file of 2 KB (P-384) or 5 KB (RSA) with 4 certificates of one name and serial, signed
@@ -192,6 +192,11 @@ CMS-1  Medium  [experiment; target time is an estimate]  _crypto/ssfcms.c:1225  
     Reach: whoever can supply or alter a CMS file. It is refused, never accepted.
     Fix: one limit of failed checks for the whole call, passed down to the chain check (do it with
       X509-2, part 1).
+    DONE: new SSFX509VerifyChainLimit() takes the count in and out; ssfcms keeps one per
+      VerifyAttached, VerifyDigest and StreamBegin call, so a call costs at most 8 failed checks
+      plus one signature check per signer. Once used up the call returns false, even for a genuine
+      signer tried later. Tested with decoy signer certificates and anchors named like the issuer:
+      one decoy (7 failed) verifies, two refuse; red before the fix.
 
 --- ssfbn -------------------------------------------------------------------------------------------
 BN-18  Low  [experiment]  _crypto/ssfbn.c:2188  SSFBNModInvExt, even m

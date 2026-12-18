@@ -5205,13 +5205,14 @@ static bool _SSFX509ParsePathCert(const uint8_t **chainDer, const uint32_t *chai
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if chainDer[0] validates to a trust anchor for purpose; no time skips the dates. */
+/* *failedInOut counts failed signature checks over calls; at the limit the search ends.        */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
-                          uint8_t chainLen,
-                          const uint8_t **trustDer, const uint32_t *trustDerLen,
-                          uint8_t trustCount, SSFX509Purpose_t purpose,
-                          const char *hostnameStrOpt, const uint64_t *nowUnixSecOpt,
-                          SSFX509VerifyErr_t *errOut)
+bool SSFX509VerifyChainLimit(const uint8_t **chainDer, const uint32_t *chainDerLen,
+                             uint8_t chainLen,
+                             const uint8_t **trustDer, const uint32_t *trustDerLen,
+                             uint8_t trustCount, SSFX509Purpose_t purpose,
+                             const char *hostnameStrOpt, const uint64_t *nowUnixSecOpt,
+                             uint8_t *failedInOut, SSFX509VerifyErr_t *errOut)
 {
     SSFX509Cert_t slot[2];
     SSFX509Cert_t *subj = &slot[0];
@@ -5219,7 +5220,6 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
     bool onPath[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
     uint8_t path[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
     uint8_t pathLen;
-    uint8_t failed = 0u;
     bool matched = false;
     uint8_t numSubCAs;
     uint8_t i;
@@ -5238,10 +5238,21 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
                 ((hostnameStrOpt != NULL) && (hostnameStrOpt[0] != '\0')));
     SSF_REQUIRE((purpose != SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME) || (hostnameStrOpt == NULL));
     SSF_REQUIRE((purpose != SSF_X509_PURPOSE_CLIENT_AUTH) || (hostnameStrOpt == NULL));
+    SSF_REQUIRE(failedInOut != NULL);
     SSF_REQUIRE(errOut != NULL);
 
     errOut->code = SSF_X509_VERIFY_OK;
     errOut->certIdx = 0;
+
+    /* Did earlier calls already use up the failed checks allowed? */
+    if (*failedInOut >= _SSF_X509_MAX_FAILED_CHECKS)
+    {
+        /* Yes, look no further */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "Chain: %u signature checks already failed, giving up", (unsigned int)*failedInOut);
+        _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_SIGNATURE, 0u);
+        return false;
+    }
 
     for (i = 0; i < chainLen; i++)
     {
@@ -5274,18 +5285,18 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
 
         /* Did a trust anchor issue cur? */
         if (_SSFX509FindAnchor(subj, chainDer[cur], chainDerLen[cur], trustDer, trustDerLen,
-                               trustCount, nowUnixSecOpt, iss, &refused, &failed))
+                               trustCount, nowUnixSecOpt, iss, &refused, failedInOut))
         {
             /* Yes, the path is complete, and *iss holds the anchor from here on */
             break;
         }
         /* No, did too many checks against anchors fail? */
-        if (failed >= _SSF_X509_MAX_FAILED_CHECKS)
+        if (*failedInOut >= _SSF_X509_MAX_FAILED_CHECKS)
         {
             /* Yes, look no further */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "Chain: %u signature checks failed at cert[%u], giving up", (unsigned int)failed,
-                cur);
+                "Chain: %u signature checks failed at cert[%u], giving up",
+                (unsigned int)*failedInOut, cur);
             _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_SIGNATURE, cur);
             return false;
         }
@@ -5345,13 +5356,13 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
                     best.certIdx = cur;
                 }
                 /* Is this one failed check too many for the chain? */
-                failed++;
-                if (failed >= _SSF_X509_MAX_FAILED_CHECKS)
+                (*failedInOut)++;
+                if (*failedInOut >= _SSF_X509_MAX_FAILED_CHECKS)
                 {
                     /* Yes, look no further */
                     SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                         "Chain: %u signature checks failed at cert[%u], giving up",
-                        (unsigned int)failed, cur);
+                        (unsigned int)*failedInOut, cur);
                     break;
                 }
                 continue;
@@ -5611,6 +5622,23 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
         }
     }
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if chainDer[0] validates to a trust anchor for purpose; no time skips the dates. */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
+                          uint8_t chainLen,
+                          const uint8_t **trustDer, const uint32_t *trustDerLen,
+                          uint8_t trustCount, SSFX509Purpose_t purpose,
+                          const char *hostnameStrOpt, const uint64_t *nowUnixSecOpt,
+                          SSFX509VerifyErr_t *errOut)
+{
+    uint8_t failed = 0u;
+
+    return SSFX509VerifyChainLimit(chainDer, chainDerLen, chainLen, trustDer, trustDerLen,
+                                   trustCount, purpose, hostnameStrOpt, nowUnixSecOpt, &failed,
+                                   errOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */

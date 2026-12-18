@@ -171,9 +171,9 @@ void SSFRSUnitTest(void)
     {
         uint8_t m[10] = {0x48, 0x65, 0x6C, 0x6C, 0x6F, 0x57, 0x6F, 0x72, 0x6C, 0x64};
         uint8_t mCopy[10];
-        uint8_t ecc[SSF_RS_MAX_SYMBOLS * 2];
+        uint8_t ecc[SSF_RS_MAX_SYMBOLS * 10];
         uint16_t eccLen;
-        uint8_t combined[10 + SSF_RS_MAX_SYMBOLS * 2];
+        uint8_t combined[10 + SSF_RS_MAX_SYMBOLS * 10];
 
         memcpy(mCopy, m, 10);
         SSFRSEncode(m, 10, ecc, (uint16_t)sizeof(ecc), &eccLen, 4, SSF_RS_MAX_CHUNK_SIZE);
@@ -188,17 +188,20 @@ void SSFRSUnitTest(void)
     /* Decode fails when too many errors exceed correction capacity */
     {
         uint8_t m[8] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
-        uint8_t ecc[SSF_RS_MAX_SYMBOLS * 2];
+        uint8_t ecc[SSF_RS_MAX_SYMBOLS * 10];
         uint16_t eccLen;
-        uint8_t combined[8 + SSF_RS_MAX_SYMBOLS * 2];
+        uint8_t combined[8 + SSF_RS_MAX_SYMBOLS * 10];
 
         SSFRSEncode(m, 8, ecc, (uint16_t)sizeof(ecc), &eccLen, 4, SSF_RS_MAX_CHUNK_SIZE);
         memcpy(combined, m, 8);
         memcpy(&combined[8], ecc, eccLen);
-        /* Corrupt eccSize/2 + 1 = 3 bytes (exceeds max correctable of 2) */
-        combined[0] ^= 0xFF;
-        combined[1] ^= 0xFF;
-        combined[2] ^= 0xFF;
+        /* Corrupt eccSize/2 + 1 = 3 bytes of the first code word (max correctable is 2): */
+        /* its message bytes first, then its ECC bytes when the chunk is shorter than 3   */
+        for (i = 0; i < 3u; i++)
+        {
+            if (i < SSF_RS_MAX_CHUNK_SIZE) { combined[i] ^= 0xFF; }
+            else { combined[8u + i - SSF_RS_MAX_CHUNK_SIZE] ^= 0xFF; }
+        }
         SSF_ASSERT(SSFRSDecode(combined, 8 + eccLen, &len, 4, SSF_RS_MAX_CHUNK_SIZE) == false);
     }
 
@@ -211,7 +214,8 @@ void SSFRSUnitTest(void)
         SSF_ASSERT(SSFRSDecode(tiny, 1, &len, 2, SSF_RS_MAX_CHUNK_SIZE) == false);
     }
 
-    /* Known fixed message: encode, verify ECC is non-trivial, decode clean */
+#if SSF_RS_MAX_CHUNK_SIZE >= 16u
+    /* Known fixed message: encode, verify ECC is non-trivial, decode clean (one chunk) */
     {
         uint8_t m[5] = {'H', 'e', 'l', 'l', 'o'};
         uint8_t mCopy[5];
@@ -262,15 +266,17 @@ void SSFRSUnitTest(void)
         SSF_ASSERT(eccLen == sizeof(ecc4Chunk5));
         SSF_ASSERT(memcmp(ecc, ecc4Chunk5, sizeof(ecc4Chunk5)) == 0);
     }
+#endif /* SSF_RS_MAX_CHUNK_SIZE >= 16u */
 
     /* Decode corrects 1..eccSize/2 errors at random distinct positions, ECC bytes included */
     {
-        uint8_t m[40];
-        uint8_t mCopy[40];
+        #define _UT_RS_ONE_LEN ((SSF_RS_MAX_CHUNK_SIZE < 40u) ? SSF_RS_MAX_CHUNK_SIZE : 40u)
+        uint8_t m[_UT_RS_ONE_LEN];
+        uint8_t mCopy[_UT_RS_ONE_LEN];
         uint8_t ecc[SSF_RS_MAX_SYMBOLS];
         uint16_t eccLen;
-        uint8_t combined[40 + SSF_RS_MAX_SYMBOLS];
-        uint8_t used[40 + SSF_RS_MAX_SYMBOLS];
+        uint8_t combined[_UT_RS_ONE_LEN + SSF_RS_MAX_SYMBOLS];
+        uint8_t used[_UT_RS_ONE_LEN + SSF_RS_MAX_SYMBOLS];
         uint16_t trial;
         uint8_t nErr;
         uint8_t pos;
@@ -279,7 +285,7 @@ void SSFRSUnitTest(void)
         for (trial = 0; trial < 2000; trial++)
         {
             eccSize = (uint8_t)(((rand() % (SSF_RS_MAX_SYMBOLS >> 1)) + 1) << 1);
-            msgLen = (uint16_t)((rand() % 40) + 1);
+            msgLen = (uint16_t)((rand() % _UT_RS_ONE_LEN) + 1);
             for (i = 0; i < msgLen; i++) { m[i] = mCopy[i] = (uint8_t)rand(); }
             SSFRSEncode(m, msgLen, ecc, (uint16_t)sizeof(ecc), &eccLen, eccSize,
                         SSF_RS_MAX_CHUNK_SIZE);
@@ -298,6 +304,55 @@ void SSFRSUnitTest(void)
             SSF_ASSERT(len == msgLen);
             SSF_ASSERT(memcmp(combined, mCopy, msgLen) == 0);
         }
+        #undef _UT_RS_ONE_LEN
+    }
+
+    /* More errors than eccSize/2 in one chunk of the largest size: decode refuses the word or */
+    /* changes at most eccSize/2 bytes, and never asserts (repo audit RS-1)                     */
+    {
+        #define _UT_RS_BIG_LEN ((SSF_RS_MAX_CHUNK_SIZE < 40u) ? SSF_RS_MAX_CHUNK_SIZE : 40u)
+        uint8_t m[_UT_RS_BIG_LEN];
+        uint8_t rx[_UT_RS_BIG_LEN];
+        uint8_t ecc[SSF_RS_MAX_SYMBOLS];
+        uint16_t eccLen;
+        uint8_t combined[_UT_RS_BIG_LEN + SSF_RS_MAX_SYMBOLS];
+        uint8_t used[_UT_RS_BIG_LEN + SSF_RS_MAX_SYMBOLS];
+        uint16_t wordLen;
+        uint16_t changed;
+        uint16_t trial;
+        uint8_t nErr;
+        uint8_t pos;
+
+        srand(0);
+        msgLen = _UT_RS_BIG_LEN;
+        for (trial = 0; trial < 20000u; trial++)
+        {
+            eccSize = (uint8_t)(((rand() % (SSF_RS_MAX_SYMBOLS >> 1)) + 1) << 1);
+            wordLen = (uint16_t)(msgLen + eccSize);
+            for (i = 0; i < msgLen; i++) { m[i] = (uint8_t)rand(); }
+            SSFRSEncode(m, msgLen, ecc, (uint16_t)sizeof(ecc), &eccLen, eccSize,
+                        SSF_RS_MAX_CHUNK_SIZE);
+            SSF_ASSERT(eccLen == eccSize);
+            memcpy(combined, m, msgLen);
+            memcpy(&combined[msgLen], ecc, eccLen);
+            memset(used, 0, sizeof(used));
+            nErr = (uint8_t)((eccSize >> 1) + 1u +
+                             (rand() % (wordLen - (eccSize >> 1))));
+            for (j = 0; j < nErr; j++)
+            {
+                do { pos = (uint8_t)(rand() % wordLen); } while (used[pos] != 0);
+                used[pos] = 1;
+                combined[pos] ^= (uint8_t)((rand() % 255) + 1);
+            }
+            memcpy(rx, combined, msgLen);
+            if (SSFRSDecode(combined, wordLen, &len, eccSize, SSF_RS_MAX_CHUNK_SIZE))
+            {
+                SSF_ASSERT(len == msgLen);
+                for (changed = 0, i = 0; i < msgLen; i++) { changed += (rx[i] != combined[i]); }
+                SSF_ASSERT(changed <= (eccSize >> 1));
+            }
+        }
+        #undef _UT_RS_BIG_LEN
     }
 }
 #endif /* SSF_CONFIG_RS_UNIT_TEST */

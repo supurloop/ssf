@@ -44,7 +44,7 @@ CMS-1   Medium  ssfcms       DONE 2 KB file forces 72 signature checks in one ca
 HTTPC-3 Medium  ssfhttpc     DONE cancel + request in headFn: new request sent in the old body, reset
 AWSP-1  Medium  ssfawsprov   DONE Stop wipes topics ssfmqttc still reads: reset or use after free
 HTTPD-4 Medium  ssfhttpd     DONE head of a response that did not fit sent later: answers out of step
-RS-1    Medium  ssfrs        chunk size 4 with 8 symbols: 4 correctable errors reset the device
+RS-1    Medium  ssfrs        DONE chunk size 4 with 8 symbols: 4 correctable errors reset the device
 X509-2  Low     ssfx509      DONE failed checks against anchors are not limited
 TLS-1   Low     ssftlsc/d    alert after a pending Finished goes out under the handshake key
 NTK-1   Low     ssfnettreck  FD_SET without a range check
@@ -159,7 +159,7 @@ SM-5  Low  [experiment]  _fsm/ssfsm.c:602  SSFSMStartTimerData
     Fix: limit the sum to SSF_SM_MAX_TIMEOUT - 1.
 
 --- ssfrs -------------------------------------------------------------------------------------------
-RS-1  Medium  [experiment]  _ecc/ssfrs.c:267, from :441  SSFRSDecode
+RS-1  Medium  DONE  [experiment]  _ecc/ssfrs.c:267, from :441  SSFRSDecode
     The decoder multiplies two polynomials into an array of SSF_RS_MAX_CHUNK_SIZE +
     SSF_RS_MAX_SYMBOLS bytes. The product is symbols + errors + 1 long, so it does not fit
     when there are as many errors as SSF_RS_MAX_CHUNK_SIZE, and an assert fails.
@@ -170,6 +170,10 @@ RS-1  Medium  [experiment]  _ecc/ssfrs.c:267, from :441  SSFRSDecode
       and 8) is not affected. The first audit tried 4000 words at 4 and 8 and saw no assert.
     Fix: size the array for the product, at least 2 * SSF_RS_MAX_SYMBOLS + 1, and return false when
       the locator finds more errors than half the symbols.
+    DONE: both; SSFRSDecode also returns false when the Chien search does not find each error
+      (that result was ignored too). New test: words with more than eccSize/2 errors are refused
+      or changed in at most eccSize/2 bytes. Red at chunk 1, 2 and 4 with 8 symbols (the assert);
+      green there, at 8 and at the default. Tests that assumed one chunk now run at small chunks.
 
 --- no other finding --------------------------------------------------------------------------------
 Read in full: ssfheap, ssfll, ssfsll, ssfmpool, ssfbfifo, ssftrace, ssfcrc16, ssfcrc32, ssffcsum,

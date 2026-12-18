@@ -146,9 +146,14 @@ static const uint8_t _SSFRSGFInv[256] =
 /* --------------------------------------------------------------------------------------------- */
 /* Galois Field GF(2^8) Base Polynomial Operations                                               */
 /* --------------------------------------------------------------------------------------------- */
+/* Holds a code word, and while decoding the product of the syndromes (SSF_RS_MAX_SYMBOLS + 1)  */
+/* and an error locator (up to SSF_RS_MAX_SYMBOLS + 1): 2 * SSF_RS_MAX_SYMBOLS + 1 at most       */
+#define _SSF_RS_POLY_SIZE \
+    (((SSF_RS_MAX_CHUNK_SIZE + SSF_RS_MAX_SYMBOLS) > ((2u * SSF_RS_MAX_SYMBOLS) + 1u)) ? \
+     (SSF_RS_MAX_CHUNK_SIZE + SSF_RS_MAX_SYMBOLS) : ((2u * SSF_RS_MAX_SYMBOLS) + 1u))
 typedef struct GFPoly
 {
-    uint8_t array[SSF_RS_MAX_CHUNK_SIZE + SSF_RS_MAX_SYMBOLS];
+    uint8_t array[_SSF_RS_POLY_SIZE];
     size_t len;
 } GFPoly_t;
 
@@ -648,11 +653,12 @@ static bool _RSCorrectMsg(GFPoly_t *msgIn, uint8_t nsym, GFPoly_t *msgOut)
         return true;
     }
 
-    _RSFindErrorLocator(&synd, nsym, &errLoc);
+    /* Are there more errors than nsym / 2, or does the search not find each one? */
+    if (!_RSFindErrorLocator(&synd, nsym, &errLoc)) return false;
     _GFPolyCopyRev(&errLoc, &errLocRev);
-    _RSFindErrors(&errLocRev, (uint8_t) msgOut->len, &errPos);
+    if (!_RSFindErrors(&errLocRev, (uint8_t) msgOut->len, &errPos)) return false;
 
-    /* Unable to locate error? */
+    /* No, unable to locate error? */
     if (errPos.len == 0) return false;
 
     /* No, able to correct errata? */

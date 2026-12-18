@@ -59,7 +59,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - **Flash and Peak Stack:** the low end is encode-only with `SSF_RS_ENABLE_GF_MUL_OPT` `0`.
 - **Peak Stack:** per byte of `SSF_RS_MAX_CHUNK_SIZE` or `SSF_RS_MAX_SYMBOLS`, the decoder grows by
-  about 12 B and the encoder by 3 B.
+  about 12 B and the encoder by 3 B. Each working polynomial holds at least
+  `2 * SSF_RS_MAX_SYMBOLS + 1` bytes, which costs extra only when `SSF_RS_MAX_CHUNK_SIZE` is at
+  most `SSF_RS_MAX_SYMBOLS`.
 
 <a id="api-summary"></a>
 

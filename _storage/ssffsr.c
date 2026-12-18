@@ -339,9 +339,13 @@ static bool _SSFFSRIsHeaderAuthentic(const SSFFSRVol_t *volOpt, const uint8_t *b
     {
         /* Yes, trust it only if its tag verifies under the header key */
         uint8_t tag[SSF_FSR_TAG_SIZE];
+        bool isGood;
 
         _SSFFSRHeaderTag(volOpt->hdrKey, buf, tag);
-        return SSFCryptCTMemEq(tag, &buf[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE);
+        isGood = SSFCryptCTMemEq(tag, &buf[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE);
+        /* The expected tag is wiped: after a failed check it is the altered header's tag */
+        SSFCryptSecureZero(tag, sizeof(tag));
+        return isGood;
     }
 #else
     SSF_UNUSED_PTR(volOpt);
@@ -597,6 +601,7 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq
         }
         SSFAESCMACEnd(&cmac, tag, sizeof(tag));
         isGood = SSFCryptCTMemEq(&stored[SSF_FSR_REC_HDR_SIZE], tag, SSF_FSR_TAG_SIZE);
+        SSFCryptSecureZero(tag, sizeof(tag));
         /* Is the record good and its payload wanted? */
         if (isGood && (payloadOutOpt != NULL))
         { _SSFFSRDecrypt(vol, seq, recNonce, pos, payloadOutOpt, rec->length); }
@@ -895,6 +900,7 @@ static bool _SSFFSRIsHeadCandidate(SSFFSRVol_t *vol, const uint8_t *keyOpt,
                                    bool *isDerivedInOut)
 {
     uint8_t tag[SSF_FSR_TAG_SIZE];
+    bool isGood;
 
     SSF_REQUIRE((vol != NULL) && (h != NULL) && (raw != NULL) && (isDerivedInOut != NULL));
 
@@ -912,7 +918,9 @@ static bool _SSFFSRIsHeadCandidate(SSFFSRVol_t *vol, const uint8_t *keyOpt,
     }
     if (SSFCryptCTMemEq(vol->kcv, h->kcv, SSF_FSR_KCV_SIZE) == false) return false;
     _SSFFSRHeaderTag(vol->hdrKey, raw, tag);
-    return SSFCryptCTMemEq(tag, &raw[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE);
+    isGood = SSFCryptCTMemEq(tag, &raw[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE);
+    SSFCryptSecureZero(tag, sizeof(tag));
+    return isGood;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2379,6 +2387,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
                 SSFAESCMACUpdate(&cmac, dst, rec.length);
                 SSFAESCMACEnd(&cmac, tag, sizeof(tag));
                 isGood = SSFCryptCTMemEq(tag, &work[SSF_FSR_REC_HDR_SIZE], SSF_FSR_TAG_SIZE);
+                SSFCryptSecureZero(tag, sizeof(tag));
             }
             /* Is the tag good? Decrypt in place; a bad one wipes dst */
             if (isGood)

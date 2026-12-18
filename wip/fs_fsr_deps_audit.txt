@@ -51,7 +51,7 @@ FS-17   Medium  ssffs    DONE non-blocking erase, no fault: dead tombstones keep
 FS-23   Medium  ssffs    DONE 2 sectors, no fault: Remove FULL for good (was FS-17)
 FS-10   Low     ssffs    DONE 2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED
 FS-11   Low     ssffs    DONE reclaim drops a file whose previous version is intact in its sector
-FSR-1   Low     ssffsr   expected tags left in stack locals after a failed check
+FSR-1   Low     ssffsr   DONE expected tags left in stack locals after a failed check
 FSR-2   Low     ssffsr   after a rollback, records of the two histories can be mixed (doc)
 FS-18   Low     ssffs    DONE remove then create at a full table: TOO_MANY_FILES while erasing
 FS-19   Low     ssffs    DONE a cut Format can leave the old volume without one sector's records
@@ -67,7 +67,7 @@ SIM-1   Info    ssffssim cut and decay models that can hide library bugs
 
 Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence), FS-21,
 FS-23 with FS-17 with FS-18 (tombstone release), FS-8 with FS-11 (the reclaim path of FS-5), FS-10,
-FS-19 (documented), FSR-3 (done), FSR-1, FS-20 with FS-22 with FS-24, then the doc items.
+FS-19 (documented), FSR-3 (done), FSR-1 (done), FS-20 with FS-22 with FS-24, then the doc items.
 
 =====================================================================================================
 PART 1  ssffs
@@ -592,7 +592,7 @@ FS-13  Info  [experiment]  _storage/ssffs.c:1371-1377  _SSFFSMountIndex (fix of 
 =====================================================================================================
 PART 2  ssffsr
 =====================================================================================================
-FSR-1  Low  [experiment by the reviewer]  _storage/ssffsr.c:340, :575, :896, :2372
+FSR-1  Low  DONE  [experiment by the reviewer]  _storage/ssffsr.c:340, :575, :896, :2372
     _SSFFSRIsHeaderAuthentic(), _SSFFSRIsRecordGood(), _SSFFSRIsHeadCandidate() and the read in
     _SSFFSRReadRecordBody() compute the expected AES-CMAC into a local tag[], compare it and
     return without wiping it. After a failed check the stack holds the valid tag for the altered
@@ -603,6 +603,22 @@ FSR-1  Low  [experiment by the reviewer]  _storage/ssffsr.c:340, :575, :896, :23
       the changed record read OK. The header tag is found at -O1 and -Os.
     Reach: needs a second defect that discloses stack memory to someone with flash access.
     Fix: SSFCryptSecureZero(tag, sizeof(tag)) after each compare.
+    DONE (12-18): each of the four sites keeps the compare result, wipes tag[] with
+      SSFCryptSecureZero() on every path (a good tag equals the stored one, but one path is
+      simpler), then returns. CMAC state was already wiped by End/DeInit; the write path's check
+      goes to flash and its ct is wiped; _SSFFSRIsOtherKey's KCV is stored in every header.
+      No unit test (dead-stack contents depend on compiler and frame layout). Scratch driver
+      (includes ssffsr.c, PU 1, 512-byte sectors, keyed): stack scrubbed, the check run, then a
+      32 KB uninitialized frame searched for the correct tag of the altered data. Cases: Read of
+      an altered record; Mount checking the head's last record; Mount's head search on an
+      altered header (CRC fixed up); a read crossing into an altered older sector's header.
+      HEAD: tag found in all four at -O1 and -Os, in three at -O2 (not the Mount header case)
+      and -O3 (not the Mount record case); fix: found in none at -O1, -Os, -O2, -O3.
+      Checks: ssffsr test at PU 1 / 64 KB and PU 16 / 4 KB PASS; ssfnand-upper-p1, -p16 PASS;
+      fsrfuzz --strict-last on the keyed configs c1, c2, c4, modes 1-4, 1000 seeds each: 11999
+      PASS, 1 stop that HEAD gives too (c1 mode 4 seed 60000318: a Format to key 1 fails with
+      DEVICE under chaos flips, then key 0 mounts a head of sequence 491 past the tester's
+      landed threshold; untriaged, tester or library).
 
 FSR-2  Low (doc)  [experiment by the reviewer]  _storage/ssffsr.c:460-476  _SSFFSRTagBegin
     A record's tag binds sector sequence, offset, sector nonce, record nonce, header and

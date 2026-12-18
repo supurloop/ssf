@@ -62,6 +62,7 @@ build $builddir/_codec/ssfbase64url_ut.o: cc_obj _codec/ssfbase64url_ut.c
 build $builddir/_codec/ssfmatch.o:     cc_obj ../_codec/ssfmatch.c
 build $builddir/_codec/ssfmatch_ut.o:  cc_obj _codec/ssfmatch_ut.c
 build $builddir/_codec/ssfx509.o:      cc_obj ../_codec/ssfx509.c
+build $builddir/_codec/ssfx509enc.o:   cc_obj ../_codec/ssfx509enc.c
 build $builddir/_codec/ssfx509_ut.o:   cc_obj _codec/ssfx509_ut.c
 build $builddir/_codec/ssfpem.o:       cc_obj ../_codec/ssfpem.c
 build $builddir/_codec/ssfpem_ut.o:    cc_obj _codec/ssfpem_ut.c
@@ -240,6 +241,7 @@ build ssf: link $builddir/main.o $builddir/ssfport.o $
     $builddir/_codec/ssfbase64url.o $builddir/_codec/ssfbase64url_ut.o $
     $builddir/_codec/ssfmatch.o     $builddir/_codec/ssfmatch_ut.o $
     $builddir/_codec/ssfx509.o      $builddir/_codec/ssfx509_ut.o $
+    $builddir/_codec/ssfx509enc.o $
     $builddir/_codec/ssfpem.o       $builddir/_codec/ssfpem_ut.o $
     $builddir/_codec/ssfpkey.o      $builddir/_codec/ssfpkey_ut.o $
     $builddir/_codec/ssfutf8.o      $builddir/_codec/ssfutf8_ut.o $

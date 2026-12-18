@@ -178,6 +178,7 @@
     <ClCompile Include="..\_codec\ssfubjson.c" />
     <ClCompile Include="_codec\ssfubjson_ut.c" />
     <ClCompile Include="..\_codec\ssfx509.c" />
+    <ClCompile Include="..\_codec\ssfx509enc.c" />
     <ClCompile Include="_codec\ssfx509_ut.c" />
     <ClCompile Include="..\_codec\ssfpem.c" />
     <ClCompile Include="_codec\ssfpem_ut.c" />
@@ -340,6 +341,7 @@
     <ClInclude Include="..\_codec\ssftlv.h" />
     <ClInclude Include="..\_codec\ssfubjson.h" />
     <ClInclude Include="..\_codec\ssfx509.h" />
+    <ClInclude Include="..\_codec\ssfx509_int.h" />
     <ClInclude Include="..\_codec\ssfpem.h" />
     <ClInclude Include="..\_codec\ssfpkey.h" />
     <ClInclude Include="_codec\ssfpkey_ut_fix.h" />

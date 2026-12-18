@@ -1,0 +1,74 @@
+SSFX509 SPLIT AND SIMPLIFICATION PLAN
+=====================================
+Date   : 2026-12-18
+Basis  : wip/complexity_audit.txt (ssfx509: 4250 code lines, 994 decision points, three
+         functions over CC 85). Code at commit dd7e3a9 (branch mqtt).
+Status : PLAN. Nothing started.
+
+GOAL
+----
+Same behaviour, same public API (ssfx509.h), every function under about CC 30, and an encoder
+that a verify-only build does not link. Code size and peak stack within a few bytes of HEAD.
+
+X1. Split the encoder into _codec/ssfx509enc.c                                         DONE
+    Lines 1613-3315: SSFX509EncodeTBS / EncodeCert / EncodeCSRInfo / EncodeCSR and about 60
+    _SSFX509Enc* helpers. Self-contained; verification never calls it.
+    Shared OID tables and _SSFX509OIDMatch move to a private _codec/ssfx509_int.h.
+    Build lists (unittest makefiles, features.sh, docs) gain the new file.
+    Results: ssfx509.c 2708 code lines (from 3934), ssfx509enc.c 1232, ssfx509_int.h shares
+      17 OIDs, _SSFX509OIDMatch, _SSFX509IsPrintableChar and _UB_DNS_NAME. M4 -Os text
+      24147 -> 16671 + 7475 = 24146 B; stack frames identical except _SSFX509EncSPKIContent
+      48 -> 40 B. x509 and cms unit tests pass (scratch driver). namecheck, linkcheck pass;
+      doccheck has one failure from before (ssfx509.md "in/out" direction, VerifyChainLimit).
+      Build lists: the four ninja files, ssf.vcxproj(.filters), _codec/README.md, ssfx509.md.
+      Fuzz and coverage builds pick up the file by glob; tlsc-interop needs no change.
+
+X2. Split signature verification and chain checking                                   OPEN
+    ssfx509sig.c: VerifySignatureKey / VerifySignature / CheckSignature /
+    VerifyCertSignature, DecodePubKeyDER / PEM, RSA key policy, digest and PQ selectors
+    (lines 3617-4750). ssfx509path.c: VerifyChain*, name constraints, hostname / IP match,
+    anchor search, path-cert checks (lines 3443-3616, 4754-5677). ssfx509.c keeps parsing and
+    the IsKey* / IsSig* predicates. Shared statics become internal _SSFX509* functions.
+    Decide: whether three new files is worth it, or only X1 plus X3-X5 inside ssfx509.c.
+
+X3. _SSFX509VerifySigKey (CC 88, 477 lines)                                            OPEN
+    One function per scheme, each under its own #if: ECDSA, RSA PKCS#1, RSA-PSS, Ed25519,
+    LMS, ML-DSA, SLH-DSA. The dispatcher is an OID match and a call.
+
+X4. _SSFX509ParseExtensions (CC 103, 524 lines)                                        OPEN
+    One parser per extension (basicConstraints, keyUsage, SAN, SKID, AKID, EKU,
+    nameConstraints) driven by a {oid, len, parser} table. The loop keeps opening, critical
+    flag, duplicate check, table-full check and unknown-extension recording.
+
+X5. SSFX509VerifyChainLimit (CC 91, 416 lines)                                         OPEN
+    Named RFC 5280 6.1 stages: _SSFX509BuildPath (issuer / anchor search, failed-check
+    budget), _SSFX509CheckIntermediates (cA, keyCertSign, pathLen incl. anchor),
+    _SSFX509CheckNameConstraints (anchor and intermediates), _SSFX509CheckLeafPurpose (EKU,
+    KU per purpose, RSA policy), _SSFX509CheckCriticalExts, _SSFX509CheckHostname.
+    Keep the two-buffer (subj / iss) re-parse design for RAM; put the "parse path[i] then
+    check" pattern in one helper.
+
+X6. Smaller items                                                                       OPEN
+    - SSFX509Parse (CC 47): pull out the TBS header (version, serial, sig alg, validity).
+    - IsKey* / IsSig* (20+ one-line OID predicates): optionally one enum-returning
+      SSFX509KeyAlg / SSFX509SigAlg; that is an API change, so the old names would stay as
+      wrappers. Decide separately.
+
+EXPECTED SIZES (code lines, comments and blanks stripped; raw lines about 1.45x)
+----------------------------------------------------------------------------------
+  File               Now    After X3-X5 (est.)
+  ssfx509_int.h      ~190   ~210
+  ssfx509.c          ~970   ~1050   (parse + IsKey* / IsSig*)
+  ssfx509enc.c       ~1220  ~1230
+  ssfx509sig.c       ~790   ~850
+  ssfx509path.c      ~770   ~850
+  ssfx509.h          316    316     (unchanged)
+  Decision 2026-12-18: close enough to the 1000-line guide; no further splitting (no
+  separate extension-parser file, encoder stays one file at ~1230).
+
+ORDER AND CHECKS
+----------------
+  X1, X3, X4, X5, then X2 and X6 if still wanted. One commit per item.
+  Each step: x509 unit tests (Wycheproof, chain vectors) pass unchanged; complexity script
+  re-run on the touched functions; ssfx509 object size (M4 -Os) and stack-usage compared to
+  HEAD; doccheck / namecheck clean. Spot checks only, full suite when asked.

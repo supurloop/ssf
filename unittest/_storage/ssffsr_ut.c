@@ -1381,6 +1381,16 @@ static void _SSFFSRUTCheckRecordImage(uint16_t i, uint32_t pos, uint64_t offset,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns where FROM_LAST starts on vol: the newest data record, else the end (L06).            */
+/* --------------------------------------------------------------------------------------------- */
+static uint64_t _SSFFSRUTLastStart(const SSFFSRVol_t *vol)
+{
+    if ((vol->lastOffset == 0xffffffffffffffffull) || (vol->lastOffset < vol->startOffset))
+    { return vol->endOffset; }
+    return vol->lastOffset;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Asserts vol in RAM equals what a fresh Mount rebuilds from flash (section 16, SS-V01).        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTCheckSameAsMount(const SSFFSRVol_t *vol)
@@ -1410,8 +1420,7 @@ static void _SSFFSRUTCheckSameAsMount(const SSFFSRVol_t *vol)
     SSF_ASSERT(memcmp(m.salt, vol->salt, sizeof(m.salt)) == 0);
 
     /* Where FROM_LAST starts: the newest data record, else the end (fsr_from_last L06) */
-    SSF_ASSERT(((m.lastOffset < m.startOffset) ? m.endOffset : m.lastOffset) ==
-               ((vol->lastOffset < vol->startOffset) ? vol->endOffset : vol->lastOffset));
+    SSF_ASSERT(_SSFFSRUTLastStart(&m) == _SSFFSRUTLastStart(vol));
     SSFFSRUnmount(&m);
 }
 
@@ -2478,8 +2487,11 @@ static void _SSFFSRUTFromLastWalk(void)
     uint32_t size;
     uint32_t pos;
     uint16_t b;
+    uint16_t h;
+    uint32_t k;
     uint8_t pass;
     uint8_t bit;
+    bool isMoved;
 
     for (pass = 0; pass < 2u; pass++)
     {
@@ -2591,6 +2603,31 @@ static void _SSFFSRUTFromLastWalk(void)
         SSF_ASSERT(SSFFSRTell(&reader) == vol.endOffset);
         _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
         SSFFSRUnmount(&vol);
+
+        /* Audit FS FSR-3: an empty head torn (no data record anywhere), then an Append opens */
+        /* the next sector past the torn rest and fails: FROM_LAST starts at the new end, END */
+        isMoved = false;
+        for (k = 0; (k < 8u) && (isMoved == false); k++)
+        {
+            _SSFFSRUTFreshVolume(&vol);
+            h = vol.head;
+            SSFFSSimFlipBit(&_ssfFSRUTSim, (uint32_t)(h * SSF_FSR_SECTOR_SIZE) +
+                            SSF_FSR_RECORD_AREA + (uint32_t)(vol.endOffset - vol.headStart) +
+                            2u, 0);
+            SSFFSRUnmount(&vol);
+            SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+            SSF_ASSERT(vol.isHeadTorn);
+            startB = vol.endOffset;
+            SSFFSSimFailAt(&_ssfFSRUTSim, k);
+            SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), false) ==
+                       SSF_FSR_OUTCOME_DEVICE);
+            isMoved = (vol.head != h) && (vol.endOffset > startB);
+            SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+            SSF_ASSERT(SSFFSRTell(&reader) == vol.endOffset);
+            _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+            SSFFSRUnmount(&vol);
+        }
+        SSF_ASSERT(isMoved);
 
         /* B's first record header broken, head C: the walk goes on to A's newest record */
         _SSFFSRUTLastSetup(&vol, &lastB, &startB, &through);

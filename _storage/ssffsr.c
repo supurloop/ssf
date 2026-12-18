@@ -64,6 +64,7 @@
 #define SSF_FSR_READER_MAGIC (0x44525346ul)  /* 'FSRD' */
 #define SSF_FSR_HEADER_MAGIC (0x52534653ul)  /* 'S','F','S','R' on flash */
 #define SSF_FSR_SECTOR_OFFSET(i) ((uint32_t)(i) * (uint32_t)SSF_FSR_SECTOR_SIZE)
+#define SSF_FSR_OFFSET_NONE (0xffffffffffffffffull) /* lastOffset: no data record known */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Module variables                                                                              */
@@ -705,9 +706,9 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     vol->isHeadClosed = isTorn;
     vol->isHeadTorn = isTorn;
 
-    /* Is there no data record in the head? Then the end; Mount looks in older sectors */
-    if (dataPos == 0) dataPos = pos;
-    vol->lastOffset = vol->headStart + (dataPos - SSF_FSR_RECORD_AREA);
+    /* Is there no data record in the head? Then none: the end can move without one */
+    if (dataPos == 0) vol->lastOffset = SSF_FSR_OFFSET_NONE;
+    else vol->lastOffset = vol->headStart + (dataPos - SSF_FSR_RECORD_AREA);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1035,7 +1036,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     _SSFFSRScanHead(vol);
     vol->endOffset = vol->headStart + (vol->headPos - SSF_FSR_RECORD_AREA);
     /* Is there no data record in the head? */
-    if (vol->lastOffset == vol->endOffset) _SSFFSRFindLastData(vol);
+    if (vol->lastOffset == SSF_FSR_OFFSET_NONE) _SSFFSRFindLastData(vol);
     vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
 
     /* A cursor past the end or inside a record came from bad flash: lower it to a boundary */
@@ -2129,8 +2130,9 @@ static void _SSFFSRReaderInitBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFF
     else if (from == SSF_FSR_FROM_END) reader->offset = vol->endOffset;
     else if (from == SSF_FSR_FROM_LAST)
     {
-        /* Was the newest data record dropped by the ring or a Reset? Then the end, as at Mount */
-        reader->offset = (vol->lastOffset < vol->startOffset) ? vol->endOffset :
+        /* Is no data record known, or was it dropped by the ring or a Reset? Then the end */
+        reader->offset = ((vol->lastOffset == SSF_FSR_OFFSET_NONE) ||
+                          (vol->lastOffset < vol->startOffset)) ? vol->endOffset :
                          vol->lastOffset;
     }
     else reader->offset = vol->serviceCursor[consumer];

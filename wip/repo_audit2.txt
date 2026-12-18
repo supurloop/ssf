@@ -47,7 +47,7 @@ HTTPD-4 Medium  ssfhttpd     DONE head of a response that did not fit sent later
 RS-1    Medium  ssfrs        DONE chunk size 4 with 8 symbols: 4 correctable errors reset the device
 X509-2  Low     ssfx509      DONE failed checks against anchors are not limited
 TLS-1   Low     ssftlsc/d    DONE alert after a pending Finished goes out under the handshake key
-NTK-1   Low     ssfnettreck  FD_SET without a range check
+NTK-1   Low     ssfnettreck  DONE FD_SET without a range check
 SM-4    Low     ssfsm        DONE timer started in a slow handler fires late by the time used
 SM-5    Low     ssfsm        DONE SSF_SM_MAX_TIMEOUT, the documented maximum, fires at once
 FS-7    Low     ssffs        DONE 2 sectors, no files: two cuts leave NOT_FORMATTED
@@ -411,11 +411,16 @@ TLS-1  Low  DONE  [experiment]  _net/ssftlsd.c:2587, _net/ssftlsc.c:3094 and :34
       the client (close); red before the fix.
 
 --- ssfnettreck (local file, not in git) ------------------------------------------------------------
-NTK-1  Low  [reading]  _net/ssfnettreck.c:396-397
+NTK-1  Low  DONE  [reading]  _net/ssfnettreck.c:396-397
     FD_SET() is called with no check that the socket number fits the set. ssfnetsock got that check
     with NSK-1. Whether Treck's socket numbers can exceed its FD_SETSIZE is not known here; if not,
     a comment is enough.
     Fix: refuse such a socket when it is made, as ssfnetsock does.
+    DONE (local only: ssfnettreck is in .git/info/exclude): the TCP connect path closes a socket()
+      number >= FD_SETSIZE and fails open(); noted in ssfnettreck.txt. Tested in a scratch build
+      against fake Treck calls under ASan/UBSan: numbers 0 and FD_SETSIZE - 1 connect, FD_SETSIZE
+      and FD_SETSIZE + 40 are closed and never reach select(); the old code took them and UBSan
+      reported FD_SET out of bounds.
 
 --- Info --------------------------------------------------------------------------------------------
 [experiment, by the reviewer] unittest/tools/tlsc-interop/interop.py:352-358 expects the key share

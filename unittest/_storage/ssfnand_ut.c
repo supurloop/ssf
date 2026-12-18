@@ -73,6 +73,8 @@
 /* ssfnand.c's SSF_NAND_BLOCK_BAD and SSF_NAND_BLOCK_FAILED */
 #define SSF_NAND_UT_STATE_BAD    (4u)
 #define SSF_NAND_UT_STATE_FAILED (5u)
+#define SSF_NAND_UT_STATE_GARBAGE (3u)
+#define SSF_NAND_UT_STATE_FREE   (0u)
 
 /* ssfnand.c's SSF_NAND_SECTOR_SUSPECT */
 #define SSF_NAND_UT_SECTOR_SUSPECT (0x02u)
@@ -1289,6 +1291,80 @@ static void _SSFNANDUTOutage(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the block a failed compaction of sector 0 took: the one neither free nor in use.      */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFNANDUTTakenBlock(void)
+{
+    uint16_t b;
+    uint16_t taken = SSF_NAND_UT_BLOCKS;
+
+    for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+    {
+        if ((_ssfNANDUTNand.blockState[b] == SSF_NAND_UT_STATE_FREE) ||
+            (b == _ssfNANDUTNand.sector[0].block)) continue;
+        SSF_ASSERT(taken == SSF_NAND_UT_BLOCKS);
+        taken = b;
+    }
+    SSF_ASSERT(taken < SSF_NAND_UT_BLOCKS);
+    return taken;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a compaction whose commit lands but whose read-back fails at the port (NAND-8):    */
+/* its block is not erased while the sector's old block is in use, so a cut in the retry's erase */
+/* cannot leave that commit over unreadable image pages; a verified newer commit frees it.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTCommitOutage(void)
+{
+    static uint8_t landed[sizeof(_ssfNANDUTModel)];
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+    uint16_t taken;
+    uint16_t b;
+    uint8_t n;
+
+    memset(seed, 0, sizeof(seed));
+    for (n = 0; n < 16u; n++)
+    {
+        _SSFNANDUTFresh();
+        seed[0] = n;
+        SSFNANDSimSetSeed(&_ssfNANDUTSim, seed, sizeof(seed));
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 500, 1));
+        _ssfNANDUTNand.sector[0].flags |= SSF_NAND_UT_SECTOR_SUSPECT;
+
+        /* The commit lands; the port is off for its read-back. A mount may take that block, */
+        /* so the sector reads either as before or with the failed program in it            */
+        SSFNANDSimCutAt(&_ssfNANDUTSim, SSF_NAND_UT_P0_IMAGE + 1u, SSF_NAND_SIM_CUT_MARGINAL);
+        SSF_ASSERT(_SSFNANDUTProgram(0, 500, 100, 2) == false);
+        SSFNANDSimPowerOn(&_ssfNANDUTSim);
+        memcpy(landed, _ssfNANDUTModel, sizeof(landed));
+        memcpy(&landed[500], _ssfNANDUTData, 100);
+        taken = _SSFNANDUTTakenBlock();
+
+        /* Every other block more worn, so wear alone would pick it; the retry's erase is cut */
+        for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+        { if (b != taken) _ssfNANDUTNand.eraseCount[b] += 100u; }
+        SSFNANDSimCutAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_CUT_TORN);
+        SSF_ASSERT(_SSFNANDUTProgram(0, 500, 100, 2) == false);
+        SSFNANDSimPowerOn(&_ssfNANDUTSim);
+        SSF_ASSERT(_SSFNANDUTMount());
+        SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel) || _SSFNANDUTSectorIs(0, landed));
+    }
+
+    /* Without a cut the retry compacts elsewhere; its verified commit frees the block */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 500, 1));
+    _ssfNANDUTNand.sector[0].flags |= SSF_NAND_UT_SECTOR_SUSPECT;
+    SSFNANDSimCutAt(&_ssfNANDUTSim, SSF_NAND_UT_P0_IMAGE + 1u, SSF_NAND_SIM_CUT_MARGINAL);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 500, 100, 2) == false);
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    taken = _SSFNANDUTTakenBlock();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 500, 100, 3));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block != taken);
+    SSF_ASSERT(_ssfNANDUTNand.blockState[taken] == SSF_NAND_UT_STATE_GARBAGE);
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Makes page page of block uncorrectable; isHdrLost breaks both header copies too.              */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTDecay(uint16_t block, uint16_t page, bool isHdrLost)
@@ -2046,6 +2122,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTScrub();
     _SSFNANDUTAfterFailure();
     _SSFNANDUTOutage();
+    _SSFNANDUTCommitOutage();
     _SSFNANDUTProgramBad();
     _SSFNANDUTCommitDecay();
     _SSFNANDUTMarkFlip();

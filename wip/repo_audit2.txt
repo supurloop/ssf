@@ -39,7 +39,7 @@ Id      Sev     Module       Short
 FS-4    High    ssffs        DONE full volume: swap one file, and every later mount fails
 FS-5    Medium  ssffs        DONE one decayed bit in a live file stops nearly all writes till remount
 FS-6    Medium  ssffs        DONE cut slot, one weak bit: later files vanish at a mount that says OK
-NAND-8  Medium  ssfnand      failed commit read-back, then a cut in the erase: acknowledged data lost
+NAND-8  Medium  ssfnand      DONE failed commit read-back, then cut erase: acknowledged data lost
 CMS-1   Medium  ssfcms       2 KB file forces 72 signature checks in one call
 HTTPC-3 Medium  ssfhttpc     cancel + request in headFn: new request sent inside the old body, reset
 AWSP-1  Medium  ssfawsprov   Stop wipes topics ssfmqttc still reads: reset or use after free
@@ -276,7 +276,7 @@ FS-7  Low  [experiment]  _storage/ssffs.c:867, with _SSFFSReclaimSector
     Fix: before an erase that would leave no valid header, write the blank sector's header first.
 
 --- ssfnand -----------------------------------------------------------------------------------------
-NAND-8  Medium  [experiment]  _storage/ssfnand.c:933-946  _SSFNANDCompact (a gap left by NAND-5)
+NAND-8  Medium  DONE  [experiment]  _storage/ssfnand.c:933-946  _SSFNANDCompact (gap left by NAND-5)
     If the port read that verifies a commit fails, Compact returns false and the block stays free for
     erase, though its commit is on flash with the highest generation.
     Scenario: that read fails, the retry picks the same block, and power is cut in its erase so that
@@ -285,6 +285,11 @@ NAND-8  Medium  [experiment]  _storage/ssfnand.c:933-946  _SSFNANDCompact (a gap
     Reach: a bus glitch or brown-out just before power is lost.
     Fix: remember the block per sector and do not erase it until a newer commit is verified, or read
       the commit page again at the next operation and adopt the block if it is good.
+    DONE: the first way, with no RAM: a block state SSF_NAND_BLOCK_LANDED, taken for erase only
+      when no other block (kept ones included) is left, and freed by the sector's next verified
+      commit. Only Compact needs it: _SSFNANDAlloc() has the same read-back, but a landed empty
+      commit there only completes the erase that was asked for, or covers no old data. The
+      reviewer's driver: 0 of 247 runs lose data (was 45). Left: a pool with no other block.
 
 --- Info --------------------------------------------------------------------------------------------
 ND18 [experiment, seen once by the reviewer, not re-run]: the accepted risk of a suspect last page

@@ -84,6 +84,10 @@
 #define SSF_NAND_BLOCK_BAD     (4u)        /* Factory bad mark (DR08): never erased */
 #define SSF_NAND_BLOCK_FAILED  (5u)        /* An erase or program failed (DR07, ND16) */
 #define SSF_NAND_BLOCK_ERASED  (6u)        /* Erased this mount, not yet used (plan 9.3) */
+#define SSF_NAND_BLOCK_LANDED  (7u)        /* Its commit's read-back failed at the port, so it */
+                                           /* may be its sector's newest: erased only if no     */
+                                           /* other block is left, until a newer commit of that */
+                                           /* sector is verified (repo audit NAND-8)            */
 
 /* Sector flags */
 #define SSF_NAND_SECTOR_LOST    (0x01u)    /* A used log page lost both header copies (ND07) */
@@ -521,19 +525,27 @@ static bool _SSFNANDIsKept(const SSFNAND_t *nand, uint16_t b)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the least-erased block that is erased ahead (isErased), or else that can be erased,   */
 /* or SSF_NAND_NONE. A kept block is returned only if isKeptOK and no other is left, or if the   */
-/* others are far more worn, so that keeping blocks does not defeat the wear leveling.           */
+/* others are far more worn, so that keeping blocks does not defeat the wear leveling. A landed  */
+/* block (NAND-8) only if isKeptOK and no other, kept ones included, is left.                    */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, bool isErased, bool isKeptOK)
 {
     uint16_t b;
     uint16_t best = SSF_NAND_NONE;
     uint16_t kept = SSF_NAND_NONE;
+    uint16_t landed = SSF_NAND_NONE;
     uint8_t st;
 
     for (b = 0; b < nand->geo.blockCount; b++)
     {
         st = nand->blockState[b];
         if (isErased != (st == SSF_NAND_BLOCK_ERASED)) continue;
+        if (st == SSF_NAND_BLOCK_LANDED)
+        {
+            if ((landed == SSF_NAND_NONE) || (nand->eraseCount[b] < nand->eraseCount[landed]))
+            { landed = b; }
+            continue;
+        }
         if ((st != SSF_NAND_BLOCK_ERASED) && (st != SSF_NAND_BLOCK_FREE) &&
             (st != SSF_NAND_BLOCK_STALE) && (st != SSF_NAND_BLOCK_GARBAGE)) continue;
         if (_SSFNANDIsKept(nand, b))
@@ -544,7 +556,11 @@ static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, bool isErased, bool isK
         else if ((best == SSF_NAND_NONE) || (nand->eraseCount[b] < nand->eraseCount[best]))
         { best = b; }
     }
-    if (best == SSF_NAND_NONE) return isKeptOK ? kept : SSF_NAND_NONE;
+    if (best == SSF_NAND_NONE)
+    {
+        if (isKeptOK == false) return SSF_NAND_NONE;
+        return (kept != SSF_NAND_NONE) ? kept : landed;
+    }
     if ((kept != SSF_NAND_NONE) && (nand->eraseCount[best] > nand->eraseCount[kept]) &&
         ((nand->eraseCount[best] - nand->eraseCount[kept]) > SSF_NAND_KEEP_WEAR)) return kept;
     return best;
@@ -594,9 +610,16 @@ static void _SSFNANDAssign(SSFNAND_t *nand, uint16_t s, uint16_t b, uint32_t g,
                            uint16_t imagePages, const uint8_t *imageBad)
 {
     SSFNANDSector_t *sec = &nand->sector[s];
+    uint16_t x;
 
     if ((sec->block != SSF_NAND_NONE) && (nand->blockState[sec->block] != SSF_NAND_BLOCK_FAILED))
     { nand->blockState[sec->block] = SSF_NAND_BLOCK_STALE; }
+    /* A block whose commit may have landed is older than this verified one: it may go now */
+    for (x = 0; x < nand->geo.blockCount; x++)
+    {
+        if ((nand->blockState[x] == SSF_NAND_BLOCK_LANDED) && (nand->blockSector[x] == s))
+        { nand->blockState[x] = SSF_NAND_BLOCK_GARBAGE; }
+    }
     nand->blockState[b] = SSF_NAND_BLOCK_ACTIVE;
     nand->blockSector[b] = s;
     sec->olderBlock = SSF_NAND_NONE;
@@ -933,7 +956,17 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
             isOK = _SSFNANDWritePage(nand, b, part->imagePages, &kind, &rhdr);
 
             /* A failed commit may have landed: log no more below it if this returns false */
-            if (isOK == false) sec->flags |= SSF_NAND_SECTOR_SUSPECT;
+            if (isOK == false)
+            {
+                sec->flags |= SSF_NAND_SECTOR_SUSPECT;
+                /* Did its read-back fail at the port? Then it may be the newest on NAND, over */
+                /* good image pages: an erase cut later could leave the commit over bad ones   */
+                if (nand->isPortFailed)
+                {
+                    nand->blockState[b] = SSF_NAND_BLOCK_LANDED;
+                    nand->blockSector[b] = s;
+                }
+            }
         }
         if (isOK)
         {

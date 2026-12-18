@@ -64,7 +64,9 @@ a protocol SSF does not cover, such as a custom Diffie-Hellman group.
 Options live in [`_opt/ssfbn_opt.h`](../../_opt/ssfbn_opt.h). The two width limits are derived
 from the enabled algorithms; override them (multiples of 32) only for an out-of-tree modulus, for
 example `SSF_BN_CONFIG_MAX_BITS` `(1024u)` and `SSF_BN_MAX_MOD_LIMBS` `(32u)`. Compile-time checks
-catch an override too small for an enabled algorithm.
+catch an override too small for an enabled algorithm. With such an override,
+[`ModInvExt`](#ssfbnmodinvext) still takes an even modulus only up to half of `SSF_BN_MAX_LIMBS`;
+an application that inverts modulo untrusted numbers should reject wider even ones itself.
 
 | Macro | Default | Description |
 |-------|---------|-------------|
@@ -1102,7 +1104,7 @@ with even `m` it is written only on success.
 |-----------|-----------|------|-------------|
 | `rOut` | out | `SSFBN_t *` | Inverse. Non-`NULL`; may be `a` or `m`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
-| `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`. |
+| `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`; even `m` also `2 × len ≤ SSF_BN_MAX_LIMBS`. |
 
 **Returns:** `true` on success; `false` if `gcd(a, m) ≠ 1`.
 

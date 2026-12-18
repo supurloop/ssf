@@ -2221,6 +2221,48 @@ static void _SSFBNUTModInvAlias(void)
     _SSFBNUTModInvAliasCase(SSFBNModInvExt, &a15, &mSmallEven);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests ModInvExt at the widest even modulus the build allows, and that a wider even one   */
+/* is refused on entry, a = 0 included (repo audit BN-18).                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFBNUTModInvExtEvenWidth(void)
+{
+    SSFBN_DEFINE(m, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(a, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(r, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(chk, SSF_BN_MAX_MOD_LIMBS);
+    uint16_t len;
+
+    /* The widest even m allowed: m = 2^(32 len - 1), a = 3 */
+    len = (uint16_t)(SSF_BN_MAX_LIMBS / 2u);
+    if (len > SSF_BN_MAX_MOD_LIMBS) len = (uint16_t)SSF_BN_MAX_MOD_LIMBS;
+    SSFBNSetZero(&m, len);
+    m.limbs[len - 1u] = 0x80000000ul;
+    SSFBNSetUint32(&a, 3u, len);
+    SSF_ASSERT(SSFBNModInvExt(&r, &a, &m));
+    SSFBNModMul(&chk, &a, &r, &m);
+    SSF_ASSERT(SSFBNIsOne(&chk));
+
+#if (2u * SSF_BN_MAX_MOD_LIMBS) > SSF_BN_MAX_LIMBS
+    /* One limb wider is a caller error, refused before any work, even for a = 0 */
+    len++;
+    SSFBNSetZero(&m, len);
+    m.limbs[len - 1u] = 0x80000000ul;
+    SSFBNSetUint32(&a, 3u, len);
+    SSF_ASSERT_TEST(SSFBNModInvExt(&r, &a, &m));
+    SSFBNSetZero(&a, len);
+    SSF_ASSERT_TEST(SSFBNModInvExt(&r, &a, &m));
+
+    /* An odd m stays allowed up to SSF_BN_MAX_MOD_LIMBS */
+    len = (uint16_t)SSF_BN_MAX_MOD_LIMBS;
+    SSFBNSetZero(&m, len);
+    m.limbs[len - 1u] = 0x80000000ul;
+    m.limbs[0] = 1u;
+    SSFBNSetUint32(&a, 2u, len);                         /* 3 divides 2^(32 len - 1) + 1 */
+    SSF_ASSERT(SSFBNModInvExt(&r, &a, &m));
+#endif /* SSF_BN_MAX_MOD_LIMBS */
+}
+
 void SSFBNUnitTest(void)
 {
     /* ---- DEFINE macros leave storage uninitialized; unit-test builds fill it with a pattern ---- */
@@ -7894,6 +7936,7 @@ void SSFBNUnitTest(void)
     }
 
     _SSFBNUTModInvAlias();
+    _SSFBNUTModInvExtEvenWidth();
 
 #if SSF_BN_OSSL_VERIFY == 1
     _SSFBNVerifyAgainstOpenSSL();

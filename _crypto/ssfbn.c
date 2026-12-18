@@ -2283,6 +2283,9 @@ bool SSFBNModInvExt(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
     SSF_REQUIRE(m->len >= 1u);
     SSF_REQUIRE(m->len <= rOut->cap);
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
+    /* Euclid's quotient x s product needs 2 len limbs: even m wider than half is a caller error */
+    SSF_REQUIRE(((m->limbs[0] & 1u) != 0u) ||
+                ((2u * (uint32_t)m->len) <= (uint32_t)SSF_BN_MAX_LIMBS));
 
     _SSF_BN_COUNT(_ssfbnFullWidthCalls);
 

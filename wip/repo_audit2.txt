@@ -55,7 +55,7 @@ JSN-6   Low     ssfjson      DONE [-true] and [1.false] accepted as valid
 JSN-7   Low     ssfjson      DONE GObjPrint of a lone string is not NUL-terminated
 DEC-4   Low     ssfdec       DONE fraction of over about 19 digits fails the conversion
 INI-4   Low     ssfini       DONE sections do not merge if a global key has the same name
-BN-18   Low     ssfbn        ModInvExt asserts on a wide even modulus with overridden widths
+BN-18   Low     ssfbn        DONE ModInvExt asserts on a wide even modulus with overridden widths
 
 Suggested order: FS-4; FS-6 and FS-5; NAND-8; AWSP-1, HTTPC-3 and HTTPD-4; CMS-1 with X509-2; RS-1;
 then the rest.
@@ -219,13 +219,17 @@ CMS-1  Medium  DONE  [experiment; target time an estimate]  _crypto/ssfcms.c:122
       one decoy (7 failed) verifies, two refuse; red before the fix.
 
 --- ssfbn -------------------------------------------------------------------------------------------
-BN-18  Low  [experiment]  _crypto/ssfbn.c:2188  SSFBNModInvExt, even m
+BN-18  Low  DONE  [experiment]  _crypto/ssfbn.c:2188  SSFBNModInvExt, even m
     The docs allow any m up to SSF_BN_MAX_MOD_LIMBS. With the overrides ssfbn.md:66 gives as its
     example (1024 bits, 32 limbs) an even m wider than half of SSF_BN_MAX_LIMBS fails an assert:
     (3, 2^1023). BN-04 of wip/crypto_audit.txt lifted this for odd m only.
     Reach: own code that overrides the widths and inverts modulo a wide even number; no SSF module
       calls this function, and the default widths cannot get there.
     Fix: document 2 x len <= SSF_BN_MAX_LIMBS for even m and check it on entry.
+    DONE: as proposed (option A, a caller error): SSF_REQUIRE on entry, documented on m and in the
+      override note. Tested in a 1024-bit / 32-limb scratch build: even m at 16 limbs inverts, at
+      17 limbs asserts on entry (a = 3 and a = 0; old code returned false for a = 0), odd m at 32
+      limbs inverts; default build checks the widest allowed even m.
 
 --- Info --------------------------------------------------------------------------------------------
 [experiment, by the reviewer] _crypto/ssfslhdsa.c:213: with SSF_SLHDSA_CONFIG_ENABLE_SHA2 0,

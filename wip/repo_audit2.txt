@@ -51,7 +51,7 @@ NTK-1   Low     ssfnettreck  FD_SET without a range check
 SM-4    Low     ssfsm        DONE timer started in a slow handler fires late by the time used
 SM-5    Low     ssfsm        DONE SSF_SM_MAX_TIMEOUT, the documented maximum, fires at once
 FS-7    Low     ssffs        DONE 2 sectors, no files: two cuts leave NOT_FORMATTED
-JSN-6   Low     ssfjson      [-true] and [1.false] accepted as valid
+JSN-6   Low     ssfjson      DONE [-true] and [1.false] accepted as valid
 JSN-7   Low     ssfjson      GObjPrint of a lone string is not NUL-terminated
 DEC-4   Low     ssfdec       fraction of over about 19 digits fails the conversion
 INI-4   Low     ssfini       sections do not merge if a global key has the same name
@@ -64,7 +64,7 @@ then the rest.
 PART 1  _codec, _time
 =====================================================================================================
 --- ssfjson -----------------------------------------------------------------------------------------
-JSN-6  Low  [experiment]  _codec/ssfjson.c:317-325  _SSFJsonValue
+JSN-6  Low  DONE  [experiment]  _codec/ssfjson.c:317-325  _SSFJsonValue
     A number that fails to parse has already moved the index past the characters it took ("-", "1.",
     "1e+"), and the compares with true, false and null start from there.
     Scenario: "[-true]", {"a":-null}, "[1.false]" and "[1e+true]" are reported valid, and
@@ -73,6 +73,8 @@ JSN-6  Low  [experiment]  _codec/ssfjson.c:317-325  _SSFJsonValue
     Reach: whoever supplies the JSON text, also what ssfawsprov receives. Malformed text is accepted;
       there is no memory error. Same class as JSN-2 and JSN-3.
     Fix: set i back to *indexInOut after the failed number.
+    DONE: as proposed. Tested: 8 such texts invalid for IsValid and GetType, and 8 near ones valid;
+      red before the fix.
 JSN-7  Low  [experiment]  _codec/ssfjson.c:1473  SSFJsonGObjPrint
     The docs promise NUL-terminated JSON. With a string node as the root the closing quote replaces
     the NUL and none follows, so strlen() of the result reads old bytes or past the buffer.

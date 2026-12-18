@@ -320,13 +320,18 @@ static bool _SSFJsonValue(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOu
         { *indexInOut = i; return true; }
         i = *indexInOut;
         if (_SSFJsonNumber(jsStr, &i, &valStart, &valEnd)) valType = SSF_JSON_TYPE_NUMBER;
-        else if (strncmp(&jsStr[i], "true", 4) == 0)
-        {valType = SSF_JSON_TYPE_TRUE; valStart = i; i += 4; valEnd = i - 1; }
-        else if (strncmp(&jsStr[i], "false", 5) == 0)
-        {valType = SSF_JSON_TYPE_FALSE; valStart = i; i += 5; valEnd = i - 1; }
-        else if (strncmp(&jsStr[i], "null", 4) == 0)
-        {valType = SSF_JSON_TYPE_NULL; valStart = i; i += 4; valEnd = i - 1; }
-        else return false;
+        else
+        {
+            /* A number cut short moved i past what it read, so the literals start over (JSN-6) */
+            i = *indexInOut;
+            if (strncmp(&jsStr[i], "true", 4) == 0)
+            {valType = SSF_JSON_TYPE_TRUE; valStart = i; i += 4; valEnd = i - 1; }
+            else if (strncmp(&jsStr[i], "false", 5) == 0)
+            {valType = SSF_JSON_TYPE_FALSE; valStart = i; i += 5; valEnd = i - 1; }
+            else if (strncmp(&jsStr[i], "null", 4) == 0)
+            {valType = SSF_JSON_TYPE_NULL; valStart = i; i += 4; valEnd = i - 1; }
+            else return false;
+        }
     }
 
     /* Is this scalar where the path ends (or is it only being skipped)? */

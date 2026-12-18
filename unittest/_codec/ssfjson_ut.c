@@ -975,6 +975,31 @@ static void _SSFJsonUTControls(void)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a number cut short is not taken for the literal after it (repo audit JSN-6).  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFJsonUTNumberPrefix(void)
+{
+    static const char *bad[] = { "[-true]", "{\"a\":-null}", "[1.false]", "[1e+true]", "[1e-null]",
+                                 "[-false]", "[1Etrue]", "[0.true]" };
+    static const char *good[] = { "[-1]", "[1.5]", "[1e+2]", "[true]", "[false]", "[null]",
+                                  "{\"a\":-0}", "[0,true]" };
+    SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
+    size_t i;
+
+    memset(path, 0, sizeof(path));
+    for (i = 0; i < (sizeof(bad) / sizeof(bad[0])); i++)
+    {
+        SSF_ASSERT(SSFJsonIsValid(bad[i]) == false);
+        SSF_ASSERT(SSFJsonGetType(bad[i], path) == SSF_JSON_TYPE_ERROR);
+    }
+    for (i = 0; i < (sizeof(good) / sizeof(good[0])); i++)
+    {
+        SSF_ASSERT(SSFJsonIsValid(good[i]));
+        SSF_ASSERT(SSFJsonGetType(good[i], path) != SSF_JSON_TYPE_ERROR);
+    }
+}
+
 #if SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests that a value JSON cannot hold is refused and writes nothing (repo audit JSN-4).     */
@@ -1086,6 +1111,7 @@ void SSFJsonUnitTest(void)
     _SSFJsonUTControls();
     _SSFJsonUTIntLimits();
     _SSFJsonUTTrailing();
+    _SSFJsonUTNumberPrefix();
 
     /* ---- AUDIT JSON-2: object nesting counts toward SSF_JSON_CONFIG_MAX_IN_DEPTH ---- */
     /* Objects nested under a skipped member must still count toward the depth limit */

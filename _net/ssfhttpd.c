@@ -3253,6 +3253,19 @@ static SSFHTTPDConn_t *_SSFHTTPDRespCheck(SSFHTTPDReq_t *req, uint16_t status,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Drops a response that did not fit from tx, so nothing of it is sent later (HTTPD-4); false.   */
+/* In HANDLER state tx holds nothing unsent: any 100 Continue went out before the body was read. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDRespNone(SSFHTTPDConn_t *conn)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    conn->txLen = 0;
+    conn->txOff = 0;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Writes conn's response head to tx, framed for bodyLen; false if it does not fit.              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDRespHead(SSFHTTPDConn_t *conn, uint16_t status, SSFCStrIn_t contentTypeOpt,
@@ -3334,12 +3347,12 @@ bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTyp
     if (conn->state != SSF_HTTPD_CONN_HANDLER) return false;
 
     if (_SSFHTTPDRespHead(conn, status, contentTypeOpt, NULL, fieldsOpt, fieldCount,
-                          (uint64_t)bodyLen) == false) return false;
+                          (uint64_t)bodyLen) == false) return _SSFHTTPDRespNone(conn);
     /* Does a body follow (RFC 9110 9.3.2)? */
     if (conn->isHead == false)
     {
         /* Yes, if it fits */
-        if (bodyLen > (sizeof(conn->tx) - conn->txLen)) return false;
+        if (bodyLen > (sizeof(conn->tx) - conn->txLen)) return _SSFHTTPDRespNone(conn);
         if (bodyLen > 0) memcpy(&conn->tx[conn->txLen], bodyOpt, bodyLen);
         conn->txLen += bodyLen;
     }
@@ -3378,7 +3391,7 @@ bool SSFHTTPDRespondStream(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t cont
     {
         /* Yes, the request is as it was */
         conn->isClose = isClose;
-        return false;
+        return _SSFHTTPDRespNone(conn);
     }
     /* Does a body follow? */
     if ((conn->isHead == false) && (bodyLen > 0))
@@ -3427,7 +3440,7 @@ bool SSFHTTPDSSEBegin(SSFHTTPDReq_t *req, const SSFHTTPHdrField_t *fieldsOpt,
     {
         /* Yes, the request is as it was */
         conn->isClose = isClose;
-        return false;
+        return _SSFHTTPDRespNone(conn);
     }
     /* Does a body follow (RFC 9110 9.3.2)? */
     if (conn->isHead == false)

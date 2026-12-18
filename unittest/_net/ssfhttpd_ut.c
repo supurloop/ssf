@@ -2905,6 +2905,7 @@ typedef struct
     bool isRefuse;                   /* The handler responds 403 */
     uint32_t respondAt;              /* Respond 202 in this data call (1 = first); 0 => no */
     uint32_t falseAt;                /* Return false from this data call; 0 => no */
+    uint32_t bigAt;                  /* Respond 409 too large to fit in this data call; 0 => no */
     bool isEndSilent;                /* The end call does not respond */
     bool isOverTake;                 /* Claim one byte more than offered */
     bool isEndStream;                /* The end call answers with RespondStream() */
@@ -2919,6 +2920,7 @@ typedef struct
 } SSFHTTPDUTUp_t;
 static SSFHTTPDUTUp_t _utUp;
 static uint8_t _utUpBody[SSF_HTTPD_UT_UP_SIZE];
+static uint8_t _utUpBig[SSF_HTTPD_CONFIG_TX_BUF_SIZE];
 
 /* --------------------------------------------------------------------------------------------- */
 /* The streamed route's handler: runs after the head, before the body.                           */
@@ -2984,6 +2986,11 @@ static bool _SSFHTTPDUTUpBodyIn(void *ctx, SSFHTTPDReq_t *req, const uint8_t *da
     if (_utUp.dataCalls == _utUp.respondAt)
     {
         SSF_ASSERT(SSFHTTPDRespond(req, 202u, NULL, NULL, 0, NULL, 0));
+    }
+    if (_utUp.dataCalls == _utUp.bigAt)
+    {
+        SSF_ASSERT(SSFHTTPDRespond(req, 409u, NULL, NULL, 0, _utUpBig, sizeof(_utUpBig)) ==
+                   false);
     }
     return (_utUp.dataCalls != _utUp.falseAt);
 }
@@ -3223,6 +3230,27 @@ static void _SSFHTTPDUTStreamed(void)
         (void)_SSFHTTPDUTBodyResp(uc, &off, 202u, true);
         SSF_ASSERT((off == uc->txLen) && (_utUp.dataCalls == 2u) && (_utUp.endCalls == 0));
         SSF_ASSERT((_utDone.doneCount == 1u) && (_utDone.results[0] == SSF_HTTPD_DONE_SENT));
+        SSFHTTPDDeInit();
+    }
+
+    /* A response that does not fit in a data call sends nothing (HTTPD-4): the app takes the */
+    /* rest, the end call responds, and the client sees only that, with Expect as well        */
+    for (i = 0; i < 2u; i++)
+    {
+        n = _SSFHTTPDUTUpReq(req, sizeof(req), "/up", 11u, 0, (i == 0) ? "" : SSF_HTTPD_UT_EXPECT,
+                             SSF_HTTPD_UT_REQ_CLOSE("/none"));
+        _SSFHTTPDUTSetupUp(0);
+        _utUp.takeMax = 2u;
+        _utUp.bigAt = 2u;
+        _SSFHTTPDUTOpen(req, n);
+        uc = _SSFHTTPDUTRun(2000u);
+        off = 0;
+        if (i == 1u) SSF_ASSERT(_SSFHTTPDUTIs100(uc, &off));
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 201u, false);
+        (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, true);
+        SSF_ASSERT(off == uc->txLen);
+        SSF_ASSERT((_utUp.gotLen == 11u) && (memcmp(_utUp.got, _utUpBody, 11u) == 0));
+        SSF_ASSERT((_utUp.dataCalls > 2u) && (_utUp.endCalls == 1u));
         SSFHTTPDDeInit();
     }
 

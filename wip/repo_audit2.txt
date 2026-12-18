@@ -43,7 +43,7 @@ NAND-8  Medium  ssfnand      DONE failed commit read-back, then cut erase: ackno
 CMS-1   Medium  ssfcms       2 KB file forces 72 signature checks in one call
 HTTPC-3 Medium  ssfhttpc     DONE cancel + request in headFn: new request sent in the old body, reset
 AWSP-1  Medium  ssfawsprov   DONE Stop wipes topics ssfmqttc still reads: reset or use after free
-HTTPD-4 Medium  ssfhttpd     head of a response that did not fit is sent later: answers out of step
+HTTPD-4 Medium  ssfhttpd     DONE head of a response that did not fit sent later: answers out of step
 RS-1    Medium  ssfrs        chunk size 4 with 8 symbols: 4 correctable errors reset the device
 X509-2  Low     ssfx509      failed checks against anchors are not limited
 TLS-1   Low     ssftlsc/d    alert after a pending Finished goes out under the handshake key
@@ -344,7 +344,7 @@ HTTPC-3  Medium  DONE  [experiment]  _net/ssfhttpc.c:2404, assert at :2410
       1: no byte of the new request on the old connection, the request sent on a new one.
 
 --- ssfhttpd ----------------------------------------------------------------------------------------
-HTTPD-4  Medium  [experiment]  _net/ssfhttpd.c:1384-1390  _SSFHTTPDStreamStep
+HTTPD-4  Medium  DONE  [experiment]  _net/ssfhttpd.c:1384-1390  _SSFHTTPDStreamStep
     On a streamed route, a response that does not fit returns false and, by the docs, sends nothing.
     Its head stays in the transmit buffer, though, and if bodyInFn then goes on taking the body, the
     next step sends it.
@@ -354,6 +354,9 @@ HTTPD-4  Medium  [experiment]  _net/ssfhttpd.c:1384-1390  _SSFHTTPDStreamStep
     Reach: an application whose response is too large and that keeps taking the body; a client, if it
       influences the size of the response.
     Fix: clear txLen and txOff when going back to READ_BODY, as _SSFHTTPDBeginBody does.
+    DONE: at the source instead: Respond(), RespondStream() and SSEBegin() clear txLen and txOff
+      whenever they return false, so "false, nothing sent" holds on every route. In HANDLER state
+      tx holds nothing unsent, so nothing is lost. Tested with and without Expect: 100-continue.
 
 --- ssftlsd, ssftlsc --------------------------------------------------------------------------------
 TLS-1  Low  [experiment]  _net/ssftlsd.c:2587, _net/ssftlsc.c:3094 and :3412

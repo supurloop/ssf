@@ -26,12 +26,13 @@ Method     : - Lead pass: ssffs.c and ssffsr.c read in full, then a probe for ea
              - Random histories against a model, one tester per module: see RUNS.
              - The modules' own unit tests, out of tree, ASan + UBSan.
              The audit changed no repo file but this one.
-Result     : no Critical, no High, 8 Medium, 10 Low, 5 Info. All eight Medium are in ssffs. ssffsr
-             has three Low (one a doc item) and two Info; the dependencies have no finding.
+Result     : no Critical, no High, 8 Medium, 11 Low, 5 Info. All eight Medium are in ssffs. ssffsr
+             has four Low (one a doc item) and two Info; the dependencies have no finding.
              FS-14 to FS-20 come from the ssffs random-history tester; the lead ran each of its
              reproductions again and read the code named, but did not minimise them. FS-21 was
              split from FS-15 while fixing it; FS-22 and FS-23 were found while fixing FS-14,
-             FS-24 while fixing FS-17 (FS-23 then proved to be FS-17).
+             FS-24 while fixing FS-17 (FS-23 then proved to be FS-17). FSR-6 came from triaging
+             the ssffsr tester stop left open in FSR-1.
 Status key : findings are OPEN unless marked DONE. Ids go on from wip/repo_audit2.txt (FS-7).
 Severity   : as wip/repo_audit2.txt.
 Evidence   : [experiment] reproduced by a driver against HEAD; [reading] from the code only.
@@ -58,6 +59,7 @@ FS-19   Low     ssffs    DONE a cut Format can leave the old volume without one 
 FS-20   Low     ssffs    DONE Stat maxWriteBytes 0 while a write of 100 bytes succeeds
 FS-22   Low     ssffs    DONE small write FULL when only two reclaim steps together make room
 FS-24   Low     ssffs    DONE create at a full index does not erase a needs-erase sector to free one
+FSR-6   Low     ssffsr   one silent bad read of the head's header at Mount: next Append erases it
 FSR-3   Low     ssffsr   DONE FROM_LAST with no data record left reads CORRUPT once, not END
 FS-12   Info    ssffs    DONE ssffs.md: "volumes under one key cannot exchange files" is too strong
 FS-13   Info    ssffs    Mount resolves a leftover name once per slot, not once per name
@@ -664,6 +666,10 @@ FSR-1  Low  DONE  [experiment by the reviewer]  _storage/ssffsr.c:340, :575, :89
       PASS, 1 stop that HEAD gives too (c1 mode 4 seed 60000318: a Format to key 1 fails with
       DEVICE under chaos flips, then key 0 mounts a head of sequence 491 past the tester's
       landed threshold; untriaged, tester or library).
+      Triaged (12-18): the tester's threshold came from a Mount that read the head's header with
+      a one-time bit flip (CHAOS read fault at 105, in sector 0's tag), so it took sector 2 as
+      head and set the threshold a sector short; the Format failed before writing and key 0
+      rightly mounts. The stop is the tester's, but the Mount it rests on is FSR-6.
 
 FSR-2  Low (doc)  DONE  [experiment by the reviewer]  _storage/ssffsr.c:460-476  _SSFFSRTagBegin
     A record's tag binds sector sequence, offset, sector nonce, record nonce, header and
@@ -731,6 +737,23 @@ FSR-5  Info  [experiment]  _storage/ssffsr.c:993  _SSFFSRMountScan
     A flip in bytes 0 to 103 gives NOT_FORMATTED, which the doc's example formats over; on KEY
     it never formats, so the volume stays down. KEY is documented for altered flash. 19 times in
     the main run. Re-run: c1 --seed 28 --mode 3 -v. A sentence in ssffsr.md would do.
+
+FSR-6  Low  [experiment]  _storage/ssffsr.c  _SSFFSRMountScan, sector open
+    One read of the newest sector's header that returns a flipped bit without the port
+    reporting a failure (a silent read error, not decay) makes Mount take the previous sector
+    as the head. The next Append opens the sector after it, which is the true head: it is
+    erased, and its records, intact on flash, are lost.
+    Driver (scratch fsr1/flip.c, 4 sectors of 512, PU 1): fill into sector 1, Unmount, arm one
+      SSFFSSimReadFaultAt FLIP in sector 1's header, Mount, Append one, remount, read all.
+      Every header byte tried (0 to 119 step 7), with and without a key: the head goes 1 -> 0
+      and the records of sector 1 before the new one are gone (unkeyed 11 -> 8 read back,
+      keyed 9 -> 6). No fault: all read back. A persistent flip (SSFFSSimFlipBit) gives the
+      same, which ssffsr.md documents ("in the newest sector header, that sector's records are
+      lost"); the transient case is not documented, and the data was never damaged.
+    Found by the FSR-1 stop (c1 --seed 60000318 --mode 4 --strict-last).
+    Fix: to be designed (for example, before a sector open erases the next sector, read its
+      header: one that authenticates with a newer sequence than the head means Mount misread,
+      so rescan instead of erasing; or document the transient case beside the decay one).
 
 --- checked, nothing found --------------------------------------------------------------------------
 - Whole-file read at HEAD (unchanged since ssffsr_audit11): Mount scan and head choice with and

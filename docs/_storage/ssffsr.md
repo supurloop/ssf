@@ -73,8 +73,8 @@ encryption. No heap.
   twice in a row counts as damage. At Mount and in a sector open a record then counts as torn
   and a sector header as decayed, so a unit that never reads back (ECC after a cut) never stops
   the volume. If no sector header reads back at all, the flash is not answering: Mount and
-  `Format` return `DEVICE` and write nothing. `ReadRecord` returns `DEVICE` with the reader not
-  moved; the same read failing again on that reader (a length query in between does not count)
+  `Format` return `DEVICE` and write nothing. `ReadRecord` returns `DEVICE` with the record not
+  passed; the same read failing again on that reader (a length query in between does not count)
   is `CORRUPT`, moved on. Retry with the same reader: a new one starts over.
 - **Wear:** strict rotation wears a volume's sectors equally; volumes are not levelled against
   each other. The first sector open after each Mount erases the spare again (one extra erase per

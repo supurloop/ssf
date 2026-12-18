@@ -183,6 +183,44 @@ void AppFSIdle(SSFFSVol_t *vol)
 }
 ```
 
+<a id="ex-reformat"></a>
+
+**Format a mounted volume, safe against a cut:**
+
+<!-- doccheck: include ssffs.h -->
+```c
+#define APP_FS_SECTORS (8u)
+
+/* Kept outside the volume (EEPROM, option bytes, another volume); a torn write reads as set */
+bool AppFormatFlagGet(void);
+void AppFormatFlagSet(bool isSet);
+
+bool AppFSReformat(SSFFSVol_t *vol, void *flashCtx)
+{
+    SSFFSOutcome_t outcome;
+    bool moreWork = true;
+
+    /* Restore the reserve, so Format gives a file-free sector the first new header */
+    while (moreWork && SSFFSReclaim(vol, &moreWork, NULL)) { }
+    SSFFSUnmount(vol);
+    AppFormatFlagSet(true);
+    if (SSFFSFormat(flashCtx, APP_FS_SECTORS, NULL, 0, NULL, &outcome) == false) return false;
+    AppFormatFlagSet(false);
+    return SSFFSMount(vol, flashCtx, APP_FS_SECTORS, NULL, 0, &outcome);
+}
+
+/* At boot, before SSFFSMount(): finish a Format a cut interrupted */
+bool AppFSFinishFormat(void *flashCtx)
+{
+    SSFFSOutcome_t outcome;
+
+    if (AppFormatFlagGet() == false) return true;
+    if (SSFFSFormat(flashCtx, APP_FS_SECTORS, NULL, 0, NULL, &outcome) == false) return false;
+    AppFormatFlagSet(false);
+    return true;
+}
+```
+
 <a id="ex-sizing"></a>
 
 **Sizing a volume.** Start from this estimate (it was never short in randomized tests, and
@@ -455,10 +493,16 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
 ```
 
 Creates an empty volume; mounts nothing. A cut leaves either the old volume or the new empty
-one. Blank sectors get a header without an erase; other sectors are erased only until two are
-empty (file-free sectors first), so Format erases at most two. The rest keep their old
-headers and erase counts: Mount reports them in `needsEraseSectors` and `SSFFSReclaim()`
-erases them. A blank device reports erase counts `0`.
+one, with one exception: when no sector is blank or free of files (after cuts or device
+failures during reclaim), Format erases a sector with files before any new header exists, and
+a cut in that erase leaves the old volume without that sector's files (a removed file may
+return). To avoid it, pump `SSFFSReclaim()` until `moreWork` is `false` before formatting, so
+a file-free sector takes the first new header. For a guarantee, also keep a non-volatile flag
+outside the volume, set during Format, and format again at boot while it is set
+([example](#ex-reformat)). Blank sectors get a header without an erase; other sectors are
+erased only until two are empty (file-free sectors first), so Format erases at most two. The
+rest keep their old headers and erase counts: Mount reports them in `needsEraseSectors` and
+`SSFFSReclaim()` erases them. A blank device reports erase counts `0`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

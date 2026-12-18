@@ -54,7 +54,7 @@ FS-11   Low     ssffs    DONE reclaim drops a file whose previous version is int
 FSR-1   Low     ssffsr   expected tags left in stack locals after a failed check
 FSR-2   Low     ssffsr   after a rollback, records of the two histories can be mixed (doc)
 FS-18   Low     ssffs    DONE remove then create at a full table: TOO_MANY_FILES while erasing
-FS-19   Low     ssffs    a cut Format can leave the old volume without one sector's records
+FS-19   Low     ssffs    DONE a cut Format can leave the old volume without one sector's records
 FS-20   Low     ssffs    Stat maxWriteBytes 0 while a write of 100 bytes succeeds
 FS-22   Low     ssffs    small write FULL when only two reclaim steps together make room
 FS-24   Low     ssffs    create at a full index does not erase a needs-erase sector to free one
@@ -67,7 +67,7 @@ SIM-1   Info    ssffssim cut and decay models that can hide library bugs
 
 Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence), FS-21,
 FS-23 with FS-17 with FS-18 (tombstone release), FS-8 with FS-11 (the reclaim path of FS-5), FS-10,
-FS-19, FSR-3, FSR-1, FS-20 with FS-22 with FS-24, then the doc items.
+FS-19 (documented), FSR-3, FSR-1, FS-20 with FS-22 with FS-24, then the doc items.
 
 =====================================================================================================
 PART 1  ssffs
@@ -474,7 +474,7 @@ FS-18  Low  DONE  [experiment]  _storage/ssffs.c:3305-3327  _SSFFSWriteFileBody
       HEAD at units 1 and 16 (TOO_MANY_FILES), green after; "new" reads back after a remount.
       Checks: with FS-17.
 
-FS-19  Low  [experiment]  _storage/ssffs.c:671-690 SSFFSFormat pass 3, :551-556
+FS-19  Low  DONE  [experiment]  _storage/ssffs.c:671-690 SSFFSFormat pass 3, :551-556
     When no sector is blank and none is free of files (an interrupted write left a slot in the
     reserve), Format erases a sector that holds files before any header of the new generation
     exists. A cut after that erase leaves the old generation, which Mount takes, without that
@@ -486,6 +486,21 @@ FS-19  Low  [experiment]  _storage/ssffs.c:671-690 SSFFSFormat pass 3, :551-556
       the new one visible: for instance mark that sector obsolete first and have Mount treat an
       obsolete sector with a header of the newest generation as a format in progress. Or state
       the limit in ssffs.md.
+    DONE (owner's choice, 12-18): documented, no code change. Campaign f7 (308 cut, failure and
+      weak-bit jobs, FMTMIX counted): 8 stops. Slot dumps at the erase show most need no fix in
+      Format: every sector holds live records (5028: sector 1 has the only valid copy of b;
+      5110: n31 only in sector 1; 5145: an extent of c), so a sector with files must be erased
+      before any new header exists. A precise file-free check would fix only cases like 5001
+      (sector 1 holds a cut copy and a duplicate). The marker was rejected: the only spare place
+      is the obsolete units, where a torn reclaim mark could read as the marker, and Mount would
+      then call a healthy volume NOT_FORMATTED (the app formats: every file lost). A reclaim
+      inside Format was rejected: it needs a volume struct (3752 bytes by default) and the old
+      key, and fails where reclaim cannot free a sector (FS-14 residuals, FS-22).
+      ssffs.md (SSFFSFormat) states the exception and two recipes, compiled as the
+      "Format a mounted volume" example: pump SSFFSReclaim() until moreWork is false before
+      Format, so a file-free sector takes the first new header; for a guarantee, a non-volatile
+      flag outside the volume set across Format, with Format again at boot while it is set.
+      doccheck passes.
 
 FS-20  Low  [experiment]  _storage/ssffs.c:1532-1541 _SSFFSFreeOf against :1806 _SSFFSPlan
     Scenario (defaults, 2 sectors): WriteFile("a", 3700); Stat gives freeBytes 0 and

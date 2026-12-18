@@ -2050,6 +2050,151 @@ static void _SSFFSUTDecayedData(void)
     SSFFSUnmount(&vol);
 }
 
+#define SSF_FS_UT_ZERO_B_LEN (1000u)   /* "b" of _SSFFSUTZeroLive */
+#define SSF_FS_UT_ZERO_A_LEN (2000u)   /* "a" of _SSFFSUTZeroLive's first case */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts an image-built nameStr (byte j = fill + j) reads back len bytes OK.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckImageFile(SSFFSVol_t *vol, const char *nameStr, size_t len, uint8_t fill)
+{
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_MAX;
+    size_t readLen = 0x5a5au;
+    size_t j;
+
+    SSF_ASSERT(SSFFSReadFile(vol, nameStr, _ssfFSUTRead, SSF_FS_MAX_FILE_SIZE, &readLen,
+                             &outcome));
+    SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) && (readLen == len));
+    for (j = 0; j < len; j++) SSF_ASSERT(_ssfFSUTRead[j] == (uint8_t)(fill + j));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Mounts the image in _ssfFSUTSnap with one read of slot 0 of sector 0 ("a") failing, at the    */
+/* first read index for which Mount keeps "a" but counts only its slot in sector 0's live bytes. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountWithoutAData(SSFFSVol_t *vol, size_t aLen)
+{
+    uint32_t at = (uint32_t)(_SSFFSUTSlotPtr(0, 0) - _ssfFSUTMem);
+    uint32_t full = (2u * SSF_FS_SLOT_REGION) + SSF_FS_ROUND_UP_PU((uint32_t)aLen) +
+                    SSF_FS_ROUND_UP_PU(SSF_FS_UT_ZERO_B_LEN);
+    uint32_t n;
+
+    for (n = 0; n < 12u; n++)
+    {
+        _SSFFSUTSimInit();
+        memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, n, SSF_FS_SIM_READ_FAULT_FAIL);
+        _SSFFSUTRemountRaw(vol, SSF_FS_UT_SECTORS);
+        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, SSF_FS_UT_NO_CUT, SSF_FS_SIM_READ_FAULT_FAIL);
+        if ((_SSFFSUTEntry(vol, "a") != NULL) &&
+            (vol->sector[0].liveBytes == (full - SSF_FS_ROUND_UP_PU((uint32_t)aLen)))) return;
+        SSFFSUnmount(vol);
+    }
+    SSF_ASSERT(false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests reclaim of a sector whose live bytes a failed slot read brought to 0 while records */
+/* of the index are still in it (FS-16): it must not plan the sector as empty and copy them to   */
+/* no sector. Case 0: the read failed at Mount, so a reclaim sized its destination for less      */
+/* than it held; the copies made took their full size off and the next one did not fit.          */
+/* Case 1: the read failed at Mount and succeeded at a Remove, which took the full size off.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTZeroLive(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint32_t cap = SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION;
+    uint32_t bBytes = SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU(SSF_FS_UT_ZERO_B_LEN);
+    uint32_t room;
+    size_t aLen;
+    size_t cLen = 0;
+    size_t len = 0;
+    uint16_t j;
+    uint8_t how;
+    bool more;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+
+    for (how = 0; how < 2u; how++)
+    {
+        /* Sector 0 holds "a" then "b". Case 0: sector 1 holds "c", leaving room for a copy of   */
+        /* "a" but not of "b" after it. Case 1: "a" leaves sector 0 too little room for a        */
+        /* tombstone pair. Further sectors have room for two pairs only, the last one is empty.  */
+        if (how == 0u) aLen = SSF_FS_UT_ZERO_A_LEN;
+        else aLen = cap - (2u * SSF_FS_SLOT_REGION) - bBytes;
+        _SSFFSUTFormatted();
+        _SSFFSUTAddFile(0, "a", 1, aLen);
+        _SSFFSUTAddFile(0, "b", 2, SSF_FS_UT_ZERO_B_LEN);
+        if (how == 0u)
+        {
+            room = SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU((uint32_t)aLen) + (bBytes / 2u);
+            cLen = cap - SSF_FS_SLOT_REGION - room;
+            cLen -= cLen % SSF_FS_PROGRAM_UNIT;
+            _SSFFSUTAddFile(1, "c", 3, cLen);
+        }
+        for (j = (how == 0u) ? 2u : 1u; j < (SSF_FS_UT_SECTORS - 1u); j++)
+        {
+            _SSFFSUTName(name, 'f', j);
+            _SSFFSUTAddFile(j, name, 3u + j, cap - (5u * SSF_FS_SLOT_REGION));
+        }
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+        _SSFFSUTMountWithoutAData(&vol, aLen);
+        /* "a" is copied first */
+        SSF_ASSERT(_SSFFSUTEntry(&vol, "a") < _SSFFSUTEntry(&vol, "b"));
+
+        if (how == 0u)
+        {
+            /* The copy of "a" fits, then "b" does not: DEVICE, as in _SSFFSUTUnderstatedLive */
+            outcome = SSF_FS_OUTCOME_MAX;
+            SSF_ASSERT(SSFFSReclaim(&vol, &more, &outcome) == false);
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+            SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->current.ext[0].sector == 1u);
+            SSF_ASSERT(_SSFFSUTEntry(&vol, "b")->current.ext[0].sector == 0u);
+        }
+        else
+        {
+            /* The Remove reads the slot of "a" and takes all of it off: sector 0 counts nothing */
+            outcome = SSF_FS_OUTCOME_MAX;
+            SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+            SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->tomb.sector != 0u);
+            SSF_ASSERT(vol.sector[0].liveBytes == 0u);
+        }
+
+        /* Reclaim moves "b" out of sector 0 and erases it, instead of copying "b" to no sector */
+        for (j = 0; j < (2u * SSF_FS_UT_SECTORS); j++)
+        {
+            outcome = SSF_FS_OUTCOME_MAX;
+            SSF_ASSERT(SSFFSReclaim(&vol, &more, &outcome));
+            SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_UNCHANGED));
+            if (more == false) break;
+        }
+        SSF_ASSERT(more == false);
+        SSF_ASSERT(_SSFFSUTEntry(&vol, "b")->current.ext[0].sector != 0u);
+        SSF_ASSERT(vol.sector[0].eraseCount > 0u);
+        SSF_ASSERT(_SSFFSCheckForTest(&vol));
+        _SSFFSUTCheckLive(&vol);
+
+        /* Writes go on as normal */
+        for (j = 0; j < 20u; j++)
+        {
+            len = 100u + ((j * 97u) % 300u);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "d", len, (uint8_t)j, SSF_FS_OUTCOME_OK));
+        }
+        SSF_ASSERT(_SSFFSCheckForTest(&vol));
+        _SSFFSUTCheckLive(&vol);
+        for (j = 0; j < 2u; j++)
+        {
+            if (how == 0u) _SSFFSUTCheckImageFile(&vol, "a", aLen, 1);
+            else _SSFFSUTCheckAbsent(&vol, "a");
+            _SSFFSUTCheckImageFile(&vol, "b", SSF_FS_UT_ZERO_B_LEN, 2);
+            if (how == 0u) _SSFFSUTCheckImageFile(&vol, "c", cLen, 3);
+            _SSFFSUTCheckRead(&vol, "d", len, 19, SSF_FS_OUTCOME_OK);
+            if (j == 0u) _SSFFSUTRemount(&vol);
+        }
+        SSFFSUnmount(&vol);
+    }
+}
+
 #define SSF_FS_UT_LAST_NAME "zzzzzzzzzzzzzzz"
 #define SSF_FS_UT_GUARD_SIZE (1100u)
 
@@ -7095,6 +7240,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTUnderstatedLive();
     _SSFFSUTDecayedLive();
     _SSFFSUTDecayedData();
+    _SSFFSUTZeroLive();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

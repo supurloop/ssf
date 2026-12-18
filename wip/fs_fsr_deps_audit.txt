@@ -1,0 +1,484 @@
+=====================================================================================================
+SSFFS, SSFFSR AND THEIR DEPENDENCIES: SECURITY AND CORRECTNESS AUDIT
+=====================================================================================================
+Date       : 2026-12-18 (HEAD 27e9441, branch mqtt, working tree clean).
+Scope      : _storage/ssffs.c / .h, _storage/ssffsr.c / .h, _opt/ssffs_opt.h, _opt/ssffsr_opt.h,
+             against docs/_storage/ssffs.md and ssffsr.md.
+             Dependencies: ssfcrc32, ssfaes, ssfaesctr, ssfaescmac, ssfaessiv, ssfhkdf, ssfhmac,
+             ssfsha2 (SHA-256), ssfcrypt, ssfprng, and ssffssim as the default port.
+             Not in scope: ssfnand and ssfnandsim (an optional port under these modules; see
+             NAND-1 to NAND-8 in wip/repo_audit.txt and repo_audit2.txt), ssfcfg, the unit tests.
+Earlier    : wip/ssffs_audit.txt to ssffs_audit5.txt, wip/ssffsr_audit.txt to ssffsr_audit11.txt,
+             wip/repo_audit.txt (FS-1 to FS-3), wip/repo_audit2.txt (FS-4 to FS-7). The fixes of
+             FS-4 to FS-7 (2756f5a, 1e55a6c, aa6c4e7, 9f9fcc7) had no independent review yet and
+             were read as new code.
+Threat     : As the earlier audits. Flash contents are untrusted: power cuts, decay, marginal
+             cells, failed programs and reads; on encrypted volumes an attacker with flash access.
+             CRCs are not authentication. The app is trusted but can make mistakes. The port
+             follows the contract in the module docs.
+Method     : - Lead pass: ssffs.c and ssffsr.c read in full, then a probe for each suspicion,
+               built out of tree against unmodified library sources (gcc, -O1, ASan + UBSan), on
+               ssffssim, at program units 1 and 16.
+             - Dependencies and their call sites: a separate read-only reviewer; standard and
+               oracle vectors, tamper runs and dead-stack scans. The lead read its three findings
+               against the code and docs and looked at the driver outputs; the drivers were not
+               run again.
+             - Random histories against a model, one tester per module: see RUNS.
+             - The modules' own unit tests, out of tree, ASan + UBSan.
+             The audit changed no repo file but this one.
+Result     : no Critical, no High, 6 Medium, 8 Low, 5 Info. All six Medium are in ssffs. ssffsr
+             has three Low (one a doc item) and two Info; the dependencies have no finding.
+             FS-14 to FS-20 come from the ssffs random-history tester; the lead ran each of its
+             reproductions again and read the code named, but did not minimise them.
+Status key : findings are OPEN unless marked DONE. Ids go on from wip/repo_audit2.txt (FS-7).
+Severity   : as wip/repo_audit2.txt.
+Evidence   : [experiment] reproduced by a driver against HEAD; [reading] from the code only.
+
+=====================================================================================================
+SUMMARY
+=====================================================================================================
+Id      Sev     Module   Short
+------  ------  -------  ----------------------------------------------------------------------------
+FS-8    Medium  ssffs    one decayed bit in a live file's slot: 2 sectors, every write FULL till remount
+FS-9    Medium  ssffs    cut slot, one weak bit: the next write of that name is lost or the file gone
+FS-14   Medium  ssffs    cut in a reclaim after a Remove on a full volume: FULL for good, Remove too
+FS-15   Medium  ssffs    a sector marked obsolete comes back: acknowledged file lost, or Mount fails
+FS-16   Medium  ssffs    DONE reclaim indexes sector 65535 after one wrong read (out of bounds)
+FS-17   Medium  ssffs    non-blocking erase, no fault: dead tombstones keep entries, TOO_MANY_FILES
+FS-10   Low     ssffs    2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED (gap in FS-7)
+FS-11   Low     ssffs    reclaim drops a file whose previous version is intact in the same sector
+FSR-1   Low     ssffsr   expected tags left in stack locals after a failed check
+FSR-2   Low     ssffsr   after a rollback, records of the two histories can be mixed (doc)
+FS-18   Low     ssffs    remove then create at a full table: TOO_MANY_FILES while the erase runs
+FS-19   Low     ssffs    a cut Format can leave the old volume without one sector's records
+FS-20   Low     ssffs    Stat maxWriteBytes 0 while a write of 100 bytes succeeds
+FSR-3   Low     ssffsr   FROM_LAST with no data record left reads CORRUPT once, not END
+FS-12   Info    ssffs    ssffs.md: "volumes under one key cannot exchange files" is too strong
+FS-13   Info    ssffs    Mount resolves a leftover name once per slot, not once per name
+FSR-4   Info    ssffsr   ssffsr.md: two DEVICE in a row do occur; END and BUF_TOO_SMALL move Tell
+FSR-5   Info    ssffsr   one decayed bit in the tag of the only header: Mount KEY, not NOT_FORMATTED
+SIM-1   Info    ssffssim cut and decay models that can hide library bugs
+
+Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence),
+FS-17 with FS-18 (tombstone release), FS-8 with FS-11 (the reclaim path of FS-5), FS-10, FS-19,
+FSR-3, FSR-1, FS-20, then the doc items.
+
+=====================================================================================================
+PART 1  ssffs
+=====================================================================================================
+FS-8  Medium  [experiment]  _storage/ssffs.c:2600, :2770, :2798  _SSFFSCopyRecord, _SSFFSReclaimSector
+    FS-5 made reclaim drop a version whose data fails its CRC. A version whose slot no longer
+    decodes takes the other path: _SSFFSCopyRecord() returns CORRUPT, the sector is EXCLUDED and
+    the write returns DEVICE. The sector stays out until the next Mount. FS-5's own note says
+    that excluding the sector ends writes with 2 sectors; that is what happens here.
+    Scenario (no encryption, program unit 1 and 16): write "cfg" (300 bytes) and "log" (500),
+      remount, flip one bit in the slot of "cfg", then write "log" 20000 times.
+        2 sectors: 5 writes OK, 1 DEVICE, 19994 FULL (unit 16: 4, 1, 19995). No erase at all.
+        3 sectors: 1 DEVICE, the rest OK on two sectors (3332 erases on 2 sectors, not 3).
+        Without the flip: 20000 OK. With the flip in the data, not the slot: 20000 OK (FS-5).
+      Remove("log") still succeeds. A remount recovers: "cfg" is then gone, as for any slot that
+      does not decode.
+    Reach: one decayed bit in the 43 slot bytes of a live file, on a 2 or 3 sector volume that
+      runs long between mounts. ssffs.md says bit decay damages at most one file.
+    Fix: treat a slot that fails to decode on two reads as FS-5 treats data: drop the version
+      (_SSFFSDropDecayed) and go on. Keep the exclusion for a port read that returns false.
+      The same holds for a needed tombstone with no readable twin (:2798).
+
+FS-9  Medium (low end)  [experiment]  _storage/ssffs.c:1057-1062, :1081  _SSFFSMountLayout
+    Mount takes nextSequence from the slots that decode. A slot that was cut, or has a marginal
+    bit, does not decode, so its sequence is given out again. If that slot later reads as it was
+    programmed (the weak-bit case of FS-6), two records carry one sequence.
+    Scenario A (4 sectors, units 1 and 16): "a" v1 written. The write of v2 is cut after its slot,
+      and one 0 bit of that slot reads 1. Mount: OK, v1, nextSequence 2. v3 is written and
+      acknowledged with sequence 2. The bit reads 0 again. Mount: OK, but "a" reads v1 with
+      OLDER_VERSION: the two sequence-2 slots disagree (file CRC), so the candidate is dropped.
+    Scenario B: as A, but the cut record is the tombstone of a Remove. After the bit comes back,
+      "a" is NOT_FOUND with no flag: the acknowledged v3 has the tombstone's sequence and counts
+      as removed.
+    Reach: a power cut during a write or remove, a retry of the same name after the reboot (the
+      usual case for a settings file), and one marginal bit in the cut slot.
+    Fix: count the slots Mount skips as lost (torn, unreadable, or erased before a written one)
+      and start at maxSeq + 1 + that count. Every sequence above maxSeq on flash belongs to such
+      a slot, and each uses at most one, so none can be reused. No flash format change.
+    Sectors marked obsolete are not scanned either: see FS-15.
+
+FS-10  Low  [experiment]  _storage/ssffs.c:2701-2719  _SSFFSKeepHeader (gap left by FS-7)
+    _SSFFSKeepHeader() looks for another DATA sector, or an ERASED one to give a header. A sector
+    in state ERASING is neither, so the erase of the last header goes ahead. With a port whose
+    ERASE_START returns before the erase is done, both sectors of a 2-sector volume can be
+    erasing at once with no header anywhere.
+    Scenario (2 sectors, SSFFSSimSetEraseBusy > 0, units 1 and 16): write "a", remove "a",
+      SSFFSReclaim() (the tombstone moves to sector 1, the erase of sector 0 starts). Power off
+      during that erase (cut 1, torn). Mount: sector 0 NEEDS_ERASE, sector 1 DATA with a dead
+      tombstone. WriteFile("b", 3900 bytes): reclaim starts the erase of sector 0, then of
+      sector 1; the write returns FULL (3900 is over maxWriteBytes) with both sectors ERASING.
+      Power off now, torn or clean after the device finished the erase: Mount returns
+      NOT_FORMATTED. With a write that fits (3800) the same window is open inside the call.
+      With a blocking erase (busy 0) the volume mounts.
+    The ssffs tester hit this in 876 histories, all on 2 sectors, one with clean cuts only
+      (fsfuzz_p1s512 -m cut -k 0 -s 2, seed 3), so live files are not excluded.
+    Reach: 2 sectors, a non-blocking erase, and two power losses. The first is the
+      ordinary one ssffs.md allows ("an erase a call started may still be running"). No file is
+      lost; the volume is down until the app formats it. ssffs.md says cuts never leave the
+      volume NOT_FORMATTED.
+    Fix: in _SSFFSKeepHeader(), when no other sector is DATA and one is ERASING, finish that
+      erase first (_SSFFSFinishErase: blank check, header) before the erase of v starts.
+    Note [reading]: if _SSFFSWriteHeader() fails in _SSFFSKeepHeader(), that sector becomes
+      NEEDS_ERASE and the next reclaim of v finds neither DATA nor ERASED and erases v. That
+      needs a device failure and a cut.
+
+FS-11  Low  [experiment]  _storage/ssffs.c:2673-2690  _SSFFSDropDecayed
+    When the decayed version's previous version has an extent in the victim, the file is dropped
+    although that previous version is intact. A read before the reclaim, or a Mount instead of
+    it, returns the previous version with OLDER_VERSION. A small file written twice in a row has
+    both versions in one sector, so this is the common layout.
+    Scenario (2 sectors, units 1 and 16): "cfg" written twice (v1, v2), one data bit of v2 flips,
+      "log" is rewritten 40 times.
+        No read first : ReadFile("cfg") NOT_FOUND, also after a remount. v1 is erased.
+        Read first    : OLDER_VERSION with v1, kept through the reclaim and the remount.
+    Reach: as FS-5 (decay of a live file's data), when reclaim comes before a read.
+    ssffs.md documents the drop ("if that lies elsewhere, else is gone") but adds "as after a
+    remount". A remount before the reclaim returns v1.
+    Fix: fall back to the previous version also when it lies in the victim, then copy it as the
+      current version in the same pass (process the entry again). Or correct the sentence.
+
+FS-14  Medium (upper end)  [experiment]  _storage/ssffs.c:2987-2993 _SSFFSMakeRoom, _SSFFSStepPlan
+    Scenario (3 sectors of 512, unit 1, blocking erase, clean cuts only): the volume is full;
+      sector 1 has room for one byte less than a tombstone pair, sector 2 none. Remove("f08")
+      returns OK; its tombstone pair goes to the empty reserve sector 0. SSFFSReclaim() starts
+      to move sector 2's live extent (228 bytes) to sector 0: the slot is programmed, the cut
+      falls in the data. Mount: OK, the file reads.
+      From then on every WriteFile and every Remove returns FULL, SSFFSReclaim() returns
+      UNCHANGED with moreWork false, and a remount changes nothing. Stat: excluded 0,
+      needsErase 0, reclaimableBytes 485. Only Format gets the volume back.
+    Cause [reading]: the complete slot of the cut copy claims its data space at Mount (sector 0
+      has 38 bytes of room left). No sector is empty, and no victim's live bytes (88, 311, 272)
+      fit any room (38, 87, 0), so no step can be planned.
+    ssffs.md: "A full volume does not stop a delete"; Remove gives FULL "only when a device
+      failure left no erased sector".
+    Re-run by the lead: fsfuzz_p1s512 -m cut -k 0 -s 3 -e 0 -S 16 ends in "remove f04 still
+      FULL after remount". The history has two earlier cuts; not minimised. Seen tens of times
+      in the cut and failure modes of every build in the first sweeps, never without cuts.
+    Fix: to be designed. The reserve must not end up as the only destination with no retry
+      margin: for instance a tombstone taken into the reserve makes that sector's reclaim go
+      first, or a relocation into the last empty sector is only planned when the victim is
+      then free whatever a cut leaves. Mount could also give back the space of a relocation
+      copy whose data never landed when its source is intact.
+
+FS-15  Medium  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, :2820-2830, Mount
+    A sector counts as obsolete only when both obsolete units are programmed, and Mount leaves
+    obsolete sectors out of nextSequence. If one unit reads erased again, the sector's records
+    come back with sequences that were given out a second time. Same root as FS-9.
+    Scenario A (cuts only, sparse kind; unit 4, sector 1024, 3 sectors): Remove f04 (tombstone
+      sequence 29 in sector 1). The reclaim of sector 1 programs obsolete unit 0 and is cut in
+      unit 1 with one bit cleared. Mount: sector 1 obsolete, nextSequence 28. WriteFile("f04")
+      is acknowledged with sequence 28 and survives a remount. The next erase of sector 1 is cut
+      early and that bit reads 1 again: sector 1 is live, tombstone 29 beats file 28, f04 is
+      NOT_FOUND.
+    Scenario B (one cut and one marginal bit): the cut tears obsolete unit 1, the bit reads 1
+      after the mount; two writes later every Mount returns TOO_MANY_FILES (MAX_FILES 3).
+      7 seeds in about 3000 weak-bit histories of that build.
+    Re-run by the lead: fsfuzz_p4s1k -m cut -k 2 -s 3 -S 2183 (LOST) and -m weak -s 4 -S 1441
+      (Mount TOO_MANY_FILES).
+    Fix: with FS-9: Mount takes maxSeq from the slots of obsolete and needs-erase sectors too.
+      No format change.
+
+FS-16  Medium  DONE  [experiment]  _storage/ssffs.c:1941, :2618, :2747-2760
+    UBSan: "ssffs.c:1941: index 65535 out of bounds for type 'SSFFSSector_t [32]'", from
+    SSFFSReclaim() through _SSFFSReclaimSector() and _SSFFSCopyRecord() to _SSFFSOpenSector().
+    _SSFFSStepPlan() leaves dest at SSF_FS_NO_SECTOR when the victim's liveBytes is 0, and
+    _SSFFSReclaimSector() then copies every extent the index still has in the victim to that
+    dest. _SSFFSOpenSector() reads vol->sector[65535].state, far outside the volume, and can go
+    on to _SSFFSFinishErase() or _SSFFSWriteHeader() for that index.
+    How liveBytes gets to 0 with extents left [reading]: a slot that does not read during a
+      live count adds no data bytes (_SSFFSAdjustLive), so the sector is understated; a
+      relocation sized from it does not fit (:2112) and returns DEVICE after earlier copies
+      took their true sizes off with a floor of 0 (_SSFFSMoveLive). The next reclaim plans the
+      victim with live 0.
+    Scenario: a read fault (the wrong-data kind) is armed, a WriteFile returns DEVICE with no
+      program failure, the next SSFFSReclaim() trips. 51 of 13200 read-fault histories, every
+      build; none in the decay modes, where the slot stays unreadable.
+    Re-run by the lead: fsfuzz_p1s512 -m rdfault -s 3 -e 0 -S 5259.
+    Reach: one transient wrong or failed slot read from the port, then two reclaims.
+    Fix: _SSFFSReclaimSector() must not copy to SSF_FS_NO_SECTOR: when an extent is found in a
+      victim planned with no destination, recount (_SSFFSCountLive) and return, or plan again.
+      A failed copy for lack of room should recount too. A SSF_REQUIRE(i < vol->sectorCount)
+      in _SSFFSOpenSector(), _SSFFSWriteHeader() and _SSFFSFinishErase() would have trapped.
+    DONE: in _SSFFSReclaimSector(), a plan with no destination for a victim that still holds a
+      current extent or a needed tombstone (_SSFFSHasRecordsIn, the same conditions the copy
+      loop uses) recounts live bytes and plans again; the recount counts at least each record's
+      slot, so the new plan has a destination or the reclaim is FULL. Backstops:
+      SSF_REQUIRE(i < sectorCount) in _SSFFSOpenSector(), and v and dest in range in
+      _SSFFSCopyRecord(). The recount after any failed copy was left out: the guard covers the
+      out-of-bounds path on its own, and a count understated but above 0 (DEVICE until a
+      remount, as audit S04 accepted) is unchanged.
+      Cause confirmed by tracing the reproduction: Mount's count read of a slot failed, a
+      reclaim copied the large extent first (count floored at 0), the next copy did not fit.
+      Test _SSFFSUTZeroLive: an image built so that case 0 takes that path and case 1 the
+      Remove path (count read failed at Mount, read fine at Remove). Red at HEAD at units 1
+      and 16 (UBSan index 65535; a segfault at -O3 without sanitizers), green after; each case
+      takes the guard once; with the guard removed the new SSF_REQUIRE traps.
+      Spot checks: whole ssffs unit test at units 1 and 16, ASan + UBSan and -O3 with the
+      repo's warning flags: PASS, no warnings. ssfnand-upper-p1 and -p16 (ssffs over ssfnand):
+      PASS. The tester's final campaign re-run against the fix (145200 histories, same
+      seeds): the 51 UBSan stops are gone, those histories run all 300 ops, and every other
+      stop is the same history by history.
+
+FS-17  Medium (low end)  [experiment]  _storage/ssffs.c:1944 _SSFFSOpenSector, :2544 _SSFFSFinishIdle
+    With an erase that returns before it is done, an erase finished through _SSFFSOpenSector()
+    does not release the tombstones that only that sector's records needed. _SSFFSFinishIdle()
+    releases them only while some sector is still ERASING, so the "next idle finish" the
+    comment at :1944 waits for does not come. The dead tombstones keep their index entries and
+    their live bytes.
+    Scenario (2 sectors of 512, unit 1, erase busy 3 polls, 32 API calls, no cut, no failure):
+      WriteFile("b", 6) returns TOO_MANY_FILES with 1 file of 6; five entries are tombstones
+      marked needed. SSFFSReclaim() until moreWork is false does not help. A remount clears it.
+      A second seed shows 176 live bytes Mount does not count, which also holds back reclaim.
+    Re-run by the lead: fsfuzz_p1s512 -m none -s 2 -e 0 -S 2183 -o 40.
+    Fix: _SSFFSFinishIdle() calls _SSFFSReleaseTombs() whenever no sector is ERASING and a
+      release is owed (a flag set by the finish in _SSFFSOpenSector()), or the write and
+      reclaim paths call it once the relocation in hand is done.
+
+FS-18  Low  [experiment]  _storage/ssffs.c:3305-3327  _SSFFSWriteFileBody
+    Scenario (4 sectors, MAX_FILES 6, SSFFSSimSetEraseBusy 1): write f1 to f6, Remove f6, write
+      "new": TOO_MANY_FILES with 5 of 6 files. The same call succeeds once the port is idle;
+      with a blocking erase it succeeds the first time.
+    The release step starts an erase that is still in flight; _SSFFSReleaseTombs() runs only
+    when an erase finishes, and the loop gives up instead of waiting for it as a write that
+    needs the sector's space does.
+    Re-run by the lead: repro_tmf built with BUSY 0 (OK) and BUSY 1 (TOO_MANY_FILES, then OK).
+    Fix: when the release step leaves an erase in flight and no entry is free, finish that
+      erase (the read in _SSFFSFinishErase() waits in the port) and release.
+
+FS-19  Low  [experiment]  _storage/ssffs.c:671-690 SSFFSFormat pass 3, :551-556
+    When no sector is blank and none is free of files (an interrupted write left a slot in the
+    reserve), Format erases a sector that holds files before any header of the new generation
+    exists. A cut after that erase leaves the old generation, which Mount takes, without that
+    sector's records: an acknowledged file NOT_FOUND, a removed file back (its tombstone was
+    there), or an older version read with OK.
+    ssffs.md: "A cut leaves either the old volume or the new empty one."
+    Re-run by the lead: fsfuzz_p1s4k -m cut -k 0 -s 3 -e 0 -S 13 (defaults, clean cut).
+    Fix: before the first erase of a sector with files, make the old generation unmountable or
+      the new one visible: for instance mark that sector obsolete first and have Mount treat an
+      obsolete sector with a header of the newest generation as a format in progress. Or state
+      the limit in ssffs.md.
+
+FS-20  Low  [experiment]  _storage/ssffs.c:1532-1541 _SSFFSFreeOf against :1806 _SSFFSPlan
+    Scenario (defaults, 2 sectors): WriteFile("a", 3700); Stat gives freeBytes 0 and
+      maxWriteBytes 0; WriteFile("b", 100) returns OK with no erase.
+    _SSFFSFreeOf() counts the active gap only if it holds a slot plus SSF_FS_MIN_EXTENT;
+    _SSFFSPlan() puts a whole file into any gap it fits. ssffs.md calls maxWriteBytes "Exact",
+    and its example uses it to decide whether a write can go ahead.
+    Re-run by the lead: repro_b.
+    Fix: _SSFFSFreeOf() counts a gap that holds a slot and the rest of a whole file, or the doc
+      says "a lower bound".
+
+FS-12  Info (doc)  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
+    "A fresh salt at each Format gives each volume its own keys, so volumes under one key cannot
+    exchange files." One file moved into another volume does fail. But the salt and key check
+    value travel in CRC-only headers, so a whole image of another volume under the same key (or
+    an image from before a reformat) mounts and its files authenticate. Reword: the salt
+    separates keys; it does not bind a volume to a device.
+
+FS-13  Info  [experiment]  _storage/ssffs.c:1371-1377  _SSFFSMountIndex (fix of FS-4)
+    With the index full, each slot of a name that has no entry runs _SSFFSMountHasKeep(), a full
+    resolve, since nothing remembers that the name was already checked. In the workloads tried
+    it stays small: 32 live files, a random one replaced by a new name 2000 times, 16 and 32
+    sectors, files of 100 to 1000 bytes: at most 18 such slots at a Mount, and Mount reads at
+    most 5 times those of the same volume with no leftovers (3057 reads against 576). The
+    release step of WriteFile reclaims the old records at each swap, which keeps them few.
+    No change needed; remembering the last name checked would make it once per name.
+
+--- checked, nothing found --------------------------------------------------------------------------
+- FS-4 (2756f5a): entry 0 is saved, used alone and put back; the scratch is clear on both sides;
+  no pending name exists when it runs. FS-13 is its only cost.
+- FS-5 (1e55a6c): live bytes stay consistent on every path of _SSFFSDropDecayed() (copies already
+  made, extents not yet copied, an unreadable slot forcing a recount), so the assert on
+  liveBytes == 0 after the copies holds on that path. FS-8 and FS-11 are the gaps; FS-16 shows
+  liveBytes understated on another path (a slot that does not read during a count).
+- FS-6 (aa6c4e7): an erased slot before a written one is skipped as lost with no data; the slot
+  count and data bottom follow. The open case (two cut slots in a row that read erased) is as
+  recorded in wip/repo_audit2.txt.
+- FS-7 (9f9fcc7): holds with a blocking erase. FS-10 is the non-blocking case.
+- Decode and bounds: header and slot decoders, name padding, the 65536 offset case, extent index
+  and count before every shift and ext[] write, lengths against the 24-bit index field, slot
+  counts against the data bottom, 32-bit sector offsets.
+- Relocation copies: the generation flag picks the source over its copy in every scan order with
+  up to three copies; tombstone pairs.
+- Read path: every slot is checked as extent x of its version before its data is read; output
+  wiped on every failure; AUTH_FAIL never falls back.
+- Asserts: no SSF_REQUIRE or SSF_ASSERT has a flash-derived operand that bad flash can make
+  false, apart from values checked just before.
+
+=====================================================================================================
+PART 2  ssffsr
+=====================================================================================================
+FSR-1  Low  [experiment by the reviewer]  _storage/ssffsr.c:340, :575, :896, :2372
+    _SSFFSRIsHeaderAuthentic(), _SSFFSRIsRecordGood(), _SSFFSRIsHeadCandidate() and the read in
+    _SSFFSRReadRecordBody() compute the expected AES-CMAC into a local tag[], compare it and
+    return without wiping it. After a failed check the stack holds the valid tag for the altered
+    record or header. ssfaescmac wipes its own state and ssfaessiv wipes its recomputed tag, so
+    ssffs is not affected.
+    Driver: a record with one ciphertext byte changed reads AUTH_FAIL; the correct tag for the
+      changed record is then found in dead stack at -O1, -Os and -O2, and written to flash makes
+      the changed record read OK. The header tag is found at -O1 and -Os.
+    Reach: needs a second defect that discloses stack memory to someone with flash access.
+    Fix: SSFCryptSecureZero(tag, sizeof(tag)) after each compare.
+
+FSR-2  Low (doc)  [experiment by the reviewer]  _storage/ssffsr.c:460-476  _SSFFSRTagBegin
+    A record's tag binds sector sequence, offset, sector nonce, record nonce, header and
+    ciphertext, but not the records before it. If flash is rolled back and the device goes on
+    appending in the same head sector, two authentic records exist for one offset, and any mix
+    of the two histories at equal offsets reads OK.
+    Driver: history A (r1, r2, r3-A, r4-A), rollback, history B (r1, r2, r3-B, r4-B); the image
+      r1, r2, r3-B, r4-A reads back as four good records.
+    By reading only: the same should hold across sectors, since _SSFFSRWalkWindow() takes any
+      authentic header with the expected sequence and a start within one sector.
+    ssffsr.md lists rollback to an older image as not protected, but not this.
+    Fix: add it under "Not protected" in ssffsr.md. Chaining each tag to the previous one would
+      close it at the cost of a format change and of readers that start mid-stream.
+
+FSR-3  Low  [experiment]  _storage/ssffsr.c:709-710, :2133-2134  _SSFFSRScanHead, ReaderInit
+    With no data record in the window, Mount sets lastOffset to the end it found. Nothing moves
+    it when the end later moves without a data record, and SSFFSRReaderInit(FROM_LAST) only
+    tests lastOffset < startOffset. After a torn head the next sector starts at the head's full
+    end, so the reader starts in the torn rest of the old head.
+    Scenario (clean cuts only): Reset, an Append cut torn (Mount: head torn and closed, no data
+      record), a second Append cut after its sector header landed, Service(end) OK. Then
+      FROM_LAST + ReadRecord gives CORRUPT once (AUTH_FAIL on an encrypted volume), then END.
+      ssffsr.md and ssffsr.h say END. No record is wrong or lost.
+    Seen 172 times in the tester's main run, 21 of them with clean cuts only.
+    Re-run by the lead: fsrfuzz c3 --seed 30000618 --mode 1 --strict-last (unit 1, 512-byte
+      sectors, no key).
+    Fix: FROM_LAST starts at the end when no data record is known: keep a flag, or set lastOffset
+      to the new end when a sector opens with none.
+
+FSR-4  Info (doc)  [experiment]  docs/_storage/ssffsr.md:93-94, :104, :752, :768
+    - "Two DEVICE in a row never come from one reader": a failed read at one offset, then on the
+      retry a failed read at another, gives DEVICE twice (the reader remembers one offset,
+      ssffsr.c:2208-2210). One more DEVICE per distinct failing place at most; 120 times in the
+      decay modes, never more than 5 in a row. Re-run: c3 --seed 30200120 --mode 3 --strict-dd.
+    - END, BUF_TOO_SMALL and DEVICE "did not move" the reader: SSFFSRTell() can be higher after
+      the call, since service records and sector ends are passed first (ssffsr.c:2287, :2321,
+      :2408). No record is skipped and the new Tell is a boundary Service accepts.
+    Fix: reword both.
+
+FSR-5  Info  [experiment]  _storage/ssffsr.c:993  _SSFFSRMountScan
+    While a keyed volume has a single header (after Format until the first sector open), one
+    flipped bit in its tag (bytes 104 to 119) gives KEY: the header decodes but does not verify.
+    A flip in bytes 0 to 103 gives NOT_FORMATTED, which the doc's example formats over; on KEY
+    it never formats, so the volume stays down. KEY is documented for altered flash. 19 times in
+    the main run. Re-run: c1 --seed 28 --mode 3 -v. A sentence in ssffsr.md would do.
+
+--- checked, nothing found --------------------------------------------------------------------------
+- Whole-file read at HEAD (unchanged since ssffsr_audit11): Mount scan and head choice with and
+  without a key, window walk, head scan and torn tail, last-data search, sector open and
+  erase-ahead order (the record is durable before the erase-ahead starts; the head's header is
+  never the one erased), Reset, reader positions across roll-over, Reset and skipped sectors,
+  the retry-once rule for failed reads, Service offset checks (a value from SSFFSRTell() is
+  always a boundary or cannot be checked, so the assert in SSFFSRService() is not reachable
+  from flash state), Format's exhaustion path.
+- Counter blocks: sequence, position and a random record nonce fill the block; block increments
+  run into the low bits of the record nonce (at most 4096 blocks per record). Two records at one
+  sequence and position need a rollback.
+- Ciphertext is read into the caller's buffer, verified, then decrypted; the buffer is zeroed on
+  every failure.
+
+=====================================================================================================
+PART 3  dependencies
+=====================================================================================================
+No finding in ssfcrc32, ssfaes, ssfaesctr, ssfaescmac, ssfaessiv, ssfhkdf, ssfhmac, ssfsha2,
+ssfcrypt or ssfprng as ssffs and ssffsr use them.
+- Known answers and a black-box oracle (python cryptography 50.0.0): 1570 vectors, 78548 checks,
+  0 failures. CRC-32 (check value 0xCBF43926, splits), AES (FIPS 197, 128/192/256), CTR (SP
+  800-38A, splits, counter wrap), CMAC (RFC 4493, SP 800-38B), SIV (RFC 5297 A.1 and A.2, 0 to 5
+  associated data, empty plaintext, the Tag + CTR streaming form ssffs uses), HKDF-SHA256 (RFC
+  5869), HMAC-SHA256 (RFC 4231), SHA-256 (FIPS 180-4), lengths 0 to 5000 with every block edge,
+  in-place operation where the docs allow it, SSFCryptCTMemEq and SSFCryptSecureZero at every
+  length 0 to 64 and 9 alignments.
+- ssfprng: 300 outputs equal an independent model at both key sizes.
+- On-flash formats rebuilt by the oracle from the documented construction only: ssffsr key check
+  value, header tag, record tags and plaintext; ssffs tag and ciphertext for files of 0, 1, 40
+  and 300 bytes. No key or plaintext in either image.
+- Tamper, ssffsr (one sector, 9 records): 16896 single-bit flips, 60000 block moves, 60000 byte
+  splats: no forged or reordered record accepted.
+- Tamper, ssffs: 82344 bit flips, 40000 moves, 40000 splats with CRCs left alone; then 8892
+  reads with slot, extent and file CRCs recomputed so only SIV decides: no forged content, no
+  content under another name; a tampered newest version gives AUTH_FAIL and never falls back.
+  The only older content returned was the same name's older version (documented replay limit).
+- Key handling [reading and dead-stack scans at -O1, -Os, -O2]: distinct HKDF info per key and
+  module; derived keys and the PRNG wiped at Unmount and at every failed Mount; no master key,
+  derived key, plaintext or seed found in dead stack after any API call. FSR-1 is the exception
+  and the positive control.
+- Nonces: with a fresh Mount seed 0 of 12 first counter blocks repeat after a rollback; with a
+  reused seed 12 of 12 do, as ssffsr.md says.
+
+SIM-1  Info  [reading by the reviewer]  _storage/ssffssim.c
+    The simulator is strict where it matters (a program over a byte that is not 0xFF traps;
+    programs only clear bits). What it does not model, so tests on it cannot show:
+    - Marginal bits: every read of a cell gives the same value. FS-6 and FS-9 need them, as do
+      ssffsr's re-erase of the spare after Mount and its sequence skip after a lost head.
+    - A long program torn in sequence (prefix written, tail erased), or with all but a few bits
+      landed: torn is uniform noise on about half the bits, sparse one bit per 64 bytes.
+    - A torn erase that is nearly complete; a cut that leaves a unit unreadable (bad ECC).
+    - A cut armed with SSFFSSimCutAt() on a later op never tears an erase in flight: any access
+      completes the erase first. Only SSFFSSimCutNow() or a cut on the erase start does.
+    Small points: SSFFSSimDeInit() traps with an erase in flight, which Unmount does not wait
+    for; SSFFSSimProgram() checks its arguments before the power-off test; late and silent
+    failures are counted, though ssffssim.md says failures are not.
+
+=====================================================================================================
+RUNS
+=====================================================================================================
+- Unit tests, out of tree, ASan + UBSan, -O1, no reports:
+    ssffs  unit 1 (work buffer 8) PASS; unit 16 PASS.
+    ssffsr unit 1 / 64 KB PASS; unit 16 / 4 KB / record 1024 PASS.
+- Lead probes: FS-8, FS-9 (A and B), FS-10, FS-11, FS-13, each at units 1 and 16 except FS-13
+  (unit 1).
+- Drivers and probes are in the session scratch directory, not in the repo, and a reboot can
+  clear it: /tmp/claude-1000/s/560750505690/scratchpad/ with lead/, deps/, fsfuzz/, fsrfuzz/.
+- Random histories against a model, ssffsr (driver fsrfuzz, links unmodified ssffsr.c):
+    about 62700 histories, 38.8 million ops, 2.16 million power cuts, 28 runs, all PASS, no
+    assert, no sanitizer report.
+    Builds: unit 1 / 512 / 4 consumers / key; 16 / 512 / 2 / key; 1 / 512 / 1 / none;
+    16 / 4096 / 1 / key; 16 / 512 / 4 / none; 1 / 65536 / 2 / key (defaults, 379 histories);
+    4 / 1024 / 3 / key. 3 to 6 sectors.
+    Modes: cuts (clean, torn, sparse, erases in flight); cuts with program and erase failures;
+    cuts with single decay events; everything at once (safety checks only).
+    Checked: every record read OK matches an acknowledged one at that offset, in order; none of
+    the newest n - 1 sectors dropped; at most one interrupted Append appears, as the last
+    record; cursors never go back; Reset and Format all or nothing; under decay only the
+    documented reach is lost; no Mount failure on an API-made volume without decay; wrong key,
+    no key and the old key after a reformat give KEY; 15.8 million CTR streams, no (key, counter
+    block) used twice across cuts, remounts, Reset and reformat.
+    The tester caught 6 of 8 mutated copies of ssffsr.c; it missed a wrong next-sector start
+    after a torn head and a missing sequence skip (the simulator cannot show that one).
+- Random histories against a model, ssffs (driver fsfuzz, links unmodified ssffs.c):
+    145200 histories of 300 ops, about 43 million ops, 1.85 million power cuts.
+    Builds: unit 1 / 512; 16 / 512; 1 / 4096 (defaults); 16 / 4096; 4 / 1024; 1 / 512 with
+    encryption compiled out. 2 to 5 sectors, key on and off.
+    Modes: none; cuts (clean, torn, sparse); cuts with failures; cuts with weak bits; one decay
+    event; many decay events; read faults.
+    Clean: no read returned content never written to that name; no library or simulator assert;
+    no ASan report; in 13200 single-decay histories no second file was damaged and no removed
+    file came back; the 12000 histories with no fault had no stop.
+    Stops: FS-10 (876, all 2 sectors), FS-15, FS-16 (51), and the untriaged ones below.
+    FS-14, FS-17, FS-18, FS-19 and FS-20 were counted as warnings; no per-finding totals.
+    Not triaged: Mount TOO_MANY_FILES after transient read faults (260 histories; whether a
+    second Mount succeeds is not known) and in 2 many-decay histories on 3 or more sectors;
+    SSFFSReclaim() UNCHANGED with moreWork true under read faults (3); DEVICE with no fault
+    left to excuse it in failure mode (5, likely the tester's rule); bytes of the failed longer
+    version left past the returned length in the caller's buffer after an OLDER_VERSION read.
+    Model limits: the many-decay and read-fault modes accept any content ever written to the
+    name; weak bits are modelled for one torn program per history, not for erases; the
+    structure check ran only in the no-fault and clean-cut runs.
+
+=====================================================================================================
+NOT TESTED
+=====================================================================================================
+- ssfnand under either module; thread-support builds; big-endian and cross targets; 16-bit
+  targets; real flash parts.
+- Encrypted volumes in the lead probes (FS-8 to FS-11 touch no encrypted path).
+- ssffsr tamper across several sectors, Reset and cursor forgery; FSR-2 across sectors.
+- Timing of ssfaes (table lookups, documented in ssfaes.md as not constant time).
+- Inputs over 5000 bytes to the hash and CRC functions.

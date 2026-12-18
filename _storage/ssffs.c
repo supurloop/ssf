@@ -1936,6 +1936,7 @@ static bool _SSFFSFinishErase(SSFFSVol_t *vol, uint16_t i)
 static bool _SSFFSOpenSector(SSFFSVol_t *vol, uint16_t i)
 {
     SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(i < vol->sectorCount);
 
     /* Is it a data sector already? */
     if (vol->sector[i].state == SSF_FS_SECTOR_DATA) return true;
@@ -2595,6 +2596,7 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
     uint32_t crc = SSF_CRC32_INITIAL;
 
     SSF_REQUIRE((vol != NULL) && (locOut != NULL));
+    SSF_REQUIRE((v < vol->sectorCount) && (dest < vol->sectorCount));
 
     /* Is the source unreadable? Checked first, so nothing is written for it */
     if (_SSFFSReadSlot(vol, v, k, &slot) == false) return SSF_FS_OUTCOME_CORRUPT;
@@ -2719,6 +2721,29 @@ static bool _SSFFSKeepHeader(SSFFSVol_t *vol, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if an index entry has an extent of its current version or a needed tombstone in  */
+/* sector v: the records a reclaim of v must copy.                                               */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSHasRecordsIn(const SSFFSVol_t *vol, uint16_t v)
+{
+    const SSFFSEntry_t *ent;
+    uint16_t e;
+    uint8_t x;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        ent = &vol->entry[e];
+        if ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) && (ent->tomb.sector == v)) return true;
+        if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) continue;
+        for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->current); x++)
+        { if (ent->current.ext[x].sector == v) return true; }
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Reclaims sector v: moves its live records, then erases it; OK, FULL or DEVICE.                */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
@@ -2746,6 +2771,16 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
         /* Yes, can no step take its live records? */
         if (_SSFFSStepPlan(vol->sector, vol->sectorCount, vol->activeSector, v, &step, &after) ==
             false) return SSF_FS_OUTCOME_FULL;
+        /* Is v planned as holding nothing live, though records are in it? A slot read that      */
+        /* failed brought its live bytes to 0 (FS-16): count them again, which counts at least   */
+        /* the slot of each record, so the plan gets a destination                               */
+        if ((step.dest == SSF_FS_NO_SECTOR) && _SSFFSHasRecordsIn(vol, v))
+        {
+            _SSFFSCountLive(vol);
+            if (_SSFFSStepPlan(vol->sector, vol->sectorCount, vol->activeSector, v, &step,
+                               &after) == false) return SSF_FS_OUTCOME_FULL;
+            SSF_ASSERT(step.dest != SSF_FS_NO_SECTOR);
+        }
 
         for (e = 0; e < SSF_FS_MAX_FILES; e++)
         {

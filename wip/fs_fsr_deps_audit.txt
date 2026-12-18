@@ -52,23 +52,23 @@ FS-23   Medium  ssffs    DONE 2 sectors, no fault: Remove FULL for good (was FS-
 FS-10   Low     ssffs    DONE 2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED
 FS-11   Low     ssffs    DONE reclaim drops a file whose previous version is intact in its sector
 FSR-1   Low     ssffsr   DONE expected tags left in stack locals after a failed check
-FSR-2   Low     ssffsr   after a rollback, records of the two histories can be mixed (doc)
+FSR-2   Low     ssffsr   DONE after a rollback, records of the two histories can be mixed (doc)
 FS-18   Low     ssffs    DONE remove then create at a full table: TOO_MANY_FILES while erasing
 FS-19   Low     ssffs    DONE a cut Format can leave the old volume without one sector's records
 FS-20   Low     ssffs    DONE Stat maxWriteBytes 0 while a write of 100 bytes succeeds
 FS-22   Low     ssffs    DONE small write FULL when only two reclaim steps together make room
 FS-24   Low     ssffs    DONE create at a full index does not erase a needs-erase sector to free one
 FSR-3   Low     ssffsr   DONE FROM_LAST with no data record left reads CORRUPT once, not END
-FS-12   Info    ssffs    ssffs.md: "volumes under one key cannot exchange files" is too strong
+FS-12   Info    ssffs    DONE ssffs.md: "volumes under one key cannot exchange files" is too strong
 FS-13   Info    ssffs    Mount resolves a leftover name once per slot, not once per name
-FSR-4   Info    ssffsr   ssffsr.md: two DEVICE in a row do occur; END and BUF_TOO_SMALL move Tell
+FSR-4   Info    ssffsr   DONE ssffsr.md: two DEVICE in a row occur; END, BUF_TOO_SMALL move Tell
 FSR-5   Info    ssffsr   one decayed bit in the tag of the only header: Mount KEY, not NOT_FORMATTED
 SIM-1   Info    ssffssim cut and decay models that can hide library bugs
 
 Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence), FS-21,
 FS-23 with FS-17 with FS-18 (tombstone release), FS-8 with FS-11 (the reclaim path of FS-5), FS-10,
 FS-19 (documented), FSR-3 (done), FSR-1 (done), FS-20 with FS-22 with FS-24 (done), then the doc
-items.
+items (FSR-2, FS-12, FSR-4 done).
 
 =====================================================================================================
 PART 1  ssffs
@@ -594,12 +594,15 @@ FS-24  Low  DONE  [experiment]  _storage/ssffs.c _SSFFSWriteFileBody free-entry 
       moreWork true after a read fault) is the existing untriaged kind: the history diverges
       from HEAD where Stat's values differ (the tester draws on them).
 
-FS-12  Info (doc)  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
+FS-12  Info (doc)  DONE  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
     "A fresh salt at each Format gives each volume its own keys, so volumes under one key cannot
     exchange files." One file moved into another volume does fail. But the salt and key check
     value travel in CRC-only headers, so a whole image of another volume under the same key (or
     an image from before a reformat) mounts and its files authenticate. Reword: the salt
     separates keys; it does not bind a volume to a device.
+    DONE (12-18): ssffs.md Keys: a file copied in from another volume under the same key fails
+      authentication; the salt does not bind a volume to a device (a whole image of another
+      volume under the key, or of this one before a reformat, mounts and reads). doccheck PASS.
 
 FS-13  Info  [experiment]  _storage/ssffs.c:1371-1377  _SSFFSMountIndex (fix of FS-4)
     With the index full, each slot of a name that has no entry runs _SSFFSMountHasKeep(), a full
@@ -662,7 +665,7 @@ FSR-1  Low  DONE  [experiment by the reviewer]  _storage/ssffsr.c:340, :575, :89
       DEVICE under chaos flips, then key 0 mounts a head of sequence 491 past the tester's
       landed threshold; untriaged, tester or library).
 
-FSR-2  Low (doc)  [experiment by the reviewer]  _storage/ssffsr.c:460-476  _SSFFSRTagBegin
+FSR-2  Low (doc)  DONE  [experiment by the reviewer]  _storage/ssffsr.c:460-476  _SSFFSRTagBegin
     A record's tag binds sector sequence, offset, sector nonce, record nonce, header and
     ciphertext, but not the records before it. If flash is rolled back and the device goes on
     appending in the same head sector, two authentic records exist for one offset, and any mix
@@ -674,6 +677,9 @@ FSR-2  Low (doc)  [experiment by the reviewer]  _storage/ssffsr.c:460-476  _SSFF
     ssffsr.md lists rollback to an older image as not protected, but not this.
     Fix: add it under "Not protected" in ssffsr.md. Chaining each tag to the previous one would
       close it at the cost of a format change and of readers that start mid-stream.
+    DONE (12-18): ssffsr.md "Not protected" now lists a mix of two histories after a rollback
+      (the tag binds sector and offset, not the records before); paragraph rewrapped. No code
+      change. doccheck PASS.
 
 FSR-3  Low  DONE  [experiment]  _storage/ssffsr.c:709-710, :2133-2134  _SSFFSRScanHead, ReaderInit
     With no data record in the window, Mount sets lastOffset to the end it found. Nothing moves
@@ -704,7 +710,7 @@ FSR-3  Low  DONE  [experiment]  _storage/ssffsr.c:709-710, :2133-2134  _SSFFSRSc
       re-run seed passes; fsrfuzz --strict-last, c1-c5, modes 1-4, 2000 seeds each: HEAD 131
       stops (all FSR-3: 75 AUTH_FAIL, 56 CORRUPT), fix 0 of any kind.
 
-FSR-4  Info (doc)  [experiment]  docs/_storage/ssffsr.md:93-94, :104, :752, :768
+FSR-4  Info (doc)  DONE  [experiment]  docs/_storage/ssffsr.md:93-94, :104, :752, :768
     - "Two DEVICE in a row never come from one reader": a failed read at one offset, then on the
       retry a failed read at another, gives DEVICE twice (the reader remembers one offset,
       ssffsr.c:2208-2210). One more DEVICE per distinct failing place at most; 120 times in the
@@ -713,6 +719,11 @@ FSR-4  Info (doc)  [experiment]  docs/_storage/ssffsr.md:93-94, :104, :752, :768
       the call, since service records and sector ends are passed first (ssffsr.c:2287, :2321,
       :2408). No record is skipped and the new Tell is a boundary Service accepts.
     Fix: reword both.
+    DONE (12-18): ssffsr.md: a reader gives DEVICE at most once for each failing place in a
+      record (the same read failing again is CORRUPT); END, BUF_TOO_SMALL and DEVICE leave the
+      record not passed (outcome table, ReadRecord text and Returns, the batch example's
+      comment), Returns adding that SSFFSRTell() may move past service records and sector ends
+      to a boundary SSFFSRService() accepts. doccheck PASS.
 
 FSR-5  Info  [experiment]  _storage/ssffsr.c:993  _SSFFSRMountScan
     While a keyed volume has a single header (after Format until the first sector open), one

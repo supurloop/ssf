@@ -264,7 +264,9 @@ encrypted and unencrypted volumes can coexist.
   bytes to `SSFFSFormat()` (a hardware RNG or seeded [`ssfprng`](../_crypto/ssfprng.md)).
   HKDF-SHA256 derives the SIV key and a key check value from the key and the salt, which every
   sector header stores; a wrong key fails Mount with `KEY`. A fresh salt at each Format gives
-  each volume its own keys, so volumes under one key cannot exchange files. The key is never
+  each volume its own keys, so a file copied in from another volume under the same key fails
+  authentication. The salt does not bind a volume to a device: a whole image of another volume
+  under the same key, or of this volume before a reformat, mounts and reads. The key is never
   written to flash; the derived key in the volume is zeroed by `SSFFSUnmount()` or a failed
   Mount.
 - **Reads:** a bad tag returns `AUTH_FAIL` with the buffer zeroed and never falls back, so a

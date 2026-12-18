@@ -53,6 +53,88 @@
 
 #if SSF_CONFIG_BN_UNIT_TEST == 1
 
+/* --------------------------------------------------------------------------------------------- */
+/* r = a * b mod m (a < m) at any width up to SSF_BN_MAX_MOD_LIMBS: SSFBNModMul while its 2n-limb*/
+/* product fits SSF_BN_MAX_LIMBS, else double-and-add by SSFBNModAdd, independent of Montgomery. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFBNUTModMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
+{
+    SSFBN_DEFINE(acc, SSF_BN_MAX_MOD_LIMBS);
+    uint32_t i;
+
+    /* Does the 2n-limb product fit? */
+    if ((2u * (uint32_t)m->len) <= (uint32_t)SSF_BN_MAX_LIMBS)
+    {
+        /* Yes */
+        SSFBNModMul(r, a, b, m);
+        return;
+    }
+    /* No, only with an override that makes SSF_BN_MAX_MOD_LIMBS more than half SSF_BN_MAX_LIMBS */
+    SSF_REQUIRE(SSFBNCmp(a, m) < 0);
+    SSFBNSetZero(&acc, m->len);
+    for (i = 32u * (uint32_t)b->len; i > 0u; i--)
+    {
+        SSFBNModAdd(&acc, &acc, &acc, m);
+        if (SSFBNGetBit(b, i - 1u) != 0u) SSFBNModAdd(&acc, &acc, a, m);
+    }
+    SSFBNCopy(r, &acc);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Inverse oracle at any width; returns true and r = a^(-1) mod m if gcd(a, m) == 1 (a < m).     */
+/* Extended Euclid while its 2n-limb product fits; else (odd m) Stein's binary gcd decides, and  */
+/* the safegcd answer counts only if r < m and a * r == 1 mod m, the inverse being unique.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFBNUTModInvRef(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
+{
+    SSFBN_DEFINE(u, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(v, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(t, SSF_BN_MAX_MOD_LIMBS);
+    bool coprime;
+    bool ok;
+
+    SSF_REQUIRE(SSFBNCmp(a, m) < 0);
+
+    /* Does Euclid's 2n-limb product fit? */
+    if ((2u * (uint32_t)m->len) <= (uint32_t)SSF_BN_MAX_LIMBS)
+    {
+        /* Yes */
+        return _SSFBNModInvEuclidTest(r, a, m);
+    }
+    /* No, only with an override that makes SSF_BN_MAX_MOD_LIMBS more than half SSF_BN_MAX_LIMBS */
+    SSF_REQUIRE((m->limbs[0] & 1u) != 0u);
+
+    /* gcd(a, m) by Stein; m is odd, so factors of 2 in u are never common */
+    SSFBNCopy(&u, a);
+    SSFBNCopy(&v, m);
+    while (SSFBNIsZero(&u) == false)
+    {
+        while (SSFBNIsEven(&u)) SSFBNShiftRight1(&u);
+        /* Is u below v? */
+        if (SSFBNCmp(&u, &v) < 0)
+        {
+            /* Yes, swap them so u - v stays non-negative */
+            SSFBNCopy(&t, &u);
+            SSFBNCopy(&u, &v);
+            SSFBNCopy(&v, &t);
+        }
+        (void)SSFBNSub(&u, &u, &v);
+    }
+    coprime = SSFBNIsOne(&v);
+
+    ok = SSFBNModInvCT(r, a, m);
+    SSF_ASSERT(ok == coprime);
+    /* Is a invertible? */
+    if (ok)
+    {
+        /* Yes, r < m and a * r == 1 mod m */
+        SSF_ASSERT(SSFBNCmp(r, m) < 0);
+        _SSFBNUTModMul(&t, a, r, m);
+        SSF_ASSERT(SSFBNIsOne(&t));
+    }
+    return ok;
+}
+
 #if SSF_BN_OSSL_VERIFY == 1
 
 /* --------------------------------------------------------------------------------------------- */
@@ -364,7 +446,7 @@ static void _VerifyAtSize(int bits, uint16_t iters, bool prime_capable)
                     /* Yes, check aP * inv mod prime == 1 */
                     SSFBN_DEFINE(check, SSF_BN_MAX_LIMBS);
                     check.len = nLimbs;
-                    SSFBNModMul(&check, &aP, &invR, &prime);
+                    _SSFBNUTModMul(&check, &aP, &invR, &prime);
                     SSF_ASSERT(SSFBNCmpUint32(&check, 1u) == 0);
                 }
             }
@@ -877,7 +959,7 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
             SSFBN_DEFINE(prod, SSF_BN_MAX_LIMBS);
             prod.len = nLimbs;
             SSF_ASSERT(SSFBNModInv(&r, &rand1, &m) == true);
-            SSFBNModMul(&prod, &r, &rand1, &m);
+            _SSFBNUTModMul(&prod, &r, &rand1, &m);
             SSF_ASSERT(SSFBNCmpUint32(&prod, 1u) == 0);
             SSF_ASSERT(BN_mod_inverse(bnR, bnA, bnM, ctx) != NULL);
             SSF_ASSERT(_EqOSSL(&r, bnR));
@@ -1263,7 +1345,7 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
 
         /* P-256 fast path: rand1, rand2 are already < P-256 from earlier reduction. */
         SSFBNModMulNIST(&rNist, &rand1, &rand2, &SSFBNNistP256);
-        SSFBNModMul(&rGen, &rand1, &rand2, &SSFBNNistP256);
+        _SSFBNUTModMul(&rGen, &rand1, &rand2, &SSFBNNistP256);
         SSF_ASSERT(SSFBNCmp(&rNist, &rGen) == 0);
         SSF_ASSERT(BN_mod_mul(bnR, bnA, bnB, bnM, ctx) == 1);
         SSF_ASSERT(_EqOSSL(&rNist, bnR));
@@ -1292,7 +1374,7 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
         _FromOSSL(&b384, bnB384, n384);
 
         SSFBNModMulNIST(&rNist, &a384, &b384, &SSFBNNistP384);
-        SSFBNModMul(&rGen, &a384, &b384, &SSFBNNistP384);
+        _SSFBNUTModMul(&rGen, &a384, &b384, &SSFBNNistP384);
         SSF_ASSERT(SSFBNCmp(&rNist, &rGen) == 0);
         SSF_ASSERT(BN_mod_mul(bnR, bnA384, bnB384, bnM384, ctx) == 1);
         SSF_ASSERT(_EqOSSL(&rNist, bnR));
@@ -1318,7 +1400,7 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
         rNist.len = nLimbs; rGen.len = nLimbs;
 
         SSFBNModMulNIST(&rNist, &aR, &bR, &altMod);
-        SSFBNModMul(&rGen, &aR, &bR, &altMod);
+        _SSFBNUTModMul(&rGen, &aR, &bR, &altMod);
         SSF_ASSERT(SSFBNCmp(&rNist, &rGen) == 0);
         SSF_ASSERT(BN_mod_mul(bnR, bnA, bnB, bnTmp, ctx) == 1);
         SSF_ASSERT(_EqOSSL(&rNist, bnR));
@@ -1336,7 +1418,7 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
 
         /* Random inputs against the local odd modulus `m`. */
         SSFBNModMulCT(&rCT, &rand1, &rand2, &m);
-        SSFBNModMul(&rGen, &rand1, &rand2, &m);
+        _SSFBNUTModMul(&rGen, &rand1, &rand2, &m);
         SSF_ASSERT(SSFBNCmp(&rCT, &rGen) == 0);
         SSF_ASSERT(BN_mod_mul(bnR, bnA, bnB, bnM, ctx) == 1);
         SSF_ASSERT(_EqOSSL(&rCT, bnR));
@@ -1511,6 +1593,8 @@ static void _VerifyKaratsubaAtBoundary(void)
         const uint16_t aLen = cases[ci].aLen;
         const uint16_t bLen = cases[ci].bLen;
 
+        /* Is the product wider than this build's numbers (only with an override)? */
+        if (((uint32_t)aLen + (uint32_t)bLen) > (uint32_t)SSF_BN_MAX_LIMBS) continue;
         for (iter = 0; iter < 5u; iter++)
         {
             SSFBN_DEFINE(a, SSF_BN_MAX_LIMBS);
@@ -1706,16 +1790,23 @@ static void _SSFBNVerifyAgainstOpenSSL(void)
     SSF_UT_PRINTF("OK\n");
     for (si = 0; si < (sizeof(sizes) / sizeof(sizes[0])); si++)
     {
+        /* Is the size wider than this build's moduli (only with an override)? */
+        if ((uint32_t)(sizes[si].bits / 32) > (uint32_t)SSF_BN_MAX_MOD_LIMBS) continue;
         SSF_UT_PRINTF("  %-9s %4d-bit x %u iters... ", sizes[si].label, sizes[si].bits,
                       sizes[si].iters);
         fflush(stdout);
         _VerifyAtSize(sizes[si].bits, sizes[si].iters, sizes[si].prime_capable);
         SSF_UT_PRINTF("OK\n");
     }
-    SSF_UT_PRINTF("  ModInvExt @ RSA-2048 (50 iters)... ");
-    fflush(stdout);
-    _VerifyModInvExtAtRSA2048();
-    SSF_UT_PRINTF("OK\n");
+    /* Does a 2048-bit modulus fit this build (not with a narrower override)? */
+    if (64u <= SSF_BN_MAX_MOD_LIMBS)
+    {
+        /* Yes */
+        SSF_UT_PRINTF("  ModInvExt @ RSA-2048 (50 iters)... ");
+        fflush(stdout);
+        _VerifyModInvExtAtRSA2048();
+        SSF_UT_PRINTF("OK\n");
+    }
     SSF_UT_PRINTF("--- end OpenSSL cross-check ---\n");
 }
 
@@ -1893,10 +1984,20 @@ static uint32_t _SSFBNUTCheckShiftLimb(const SSFBN_t *r, const SSFBN_t *m)
 
     /* Reference: (r << 32) mod m */
     n = m->len;
-    wide.len = (uint16_t)(n + 1u);
-    wide.limbs[0] = 0u;
-    for (k = 0u; k < n; k++) wide.limbs[k + 1u] = r->limbs[k];
-    SSFBNMod(&ref, &wide, m);
+    if (n < SSF_BN_MAX_LIMBS)
+    {
+        /* By SSFBNMod of the n + 1 limb shift */
+        wide.len = (uint16_t)(n + 1u);
+        wide.limbs[0] = 0u;
+        for (k = 0u; k < n; k++) wide.limbs[k + 1u] = r->limbs[k];
+        SSFBNMod(&ref, &wide, m);
+    }
+    else
+    {
+        /* By 32 modular doublings, when n + 1 limbs do not fit (MAX_MOD_LIMBS = MAX_LIMBS) */
+        SSFBNCopy(&ref, r);
+        for (k = 0u; k < 32u; k++) SSFBNModAdd(&ref, &ref, &ref, m);
+    }
 
     /* Guard limbs on both sides of the n limbs the shift may write */
     got[0] = 0xA5A5A5A5u;
@@ -1950,7 +2051,7 @@ static void _SSFBNUTCheckMont(const SSFBN_t *m, const SSFBN_t *a, const SSFBN_t 
     /* MontMul(a, b) * R mod m must equal a * b mod m; MontMul(x, R^2) is x * R mod m */
     SSFBNMontMul(&r, a, b, &mont);
     SSFBNMontMul(&r2, &r, &mont.rr, &mont);
-    SSFBNModMul(&ref, a, b, m);
+    _SSFBNUTModMul(&ref, a, b, m);
     SSF_ASSERT(r2.len == m->len);
     SSF_ASSERT(SSFBNCmp(&r2, &ref) == 0);
 
@@ -2240,7 +2341,7 @@ static void _SSFBNUTModInvExtEvenWidth(void)
     m.limbs[len - 1u] = 0x80000000ul;
     SSFBNSetUint32(&a, 3u, len);
     SSF_ASSERT(SSFBNModInvExt(&r, &a, &m));
-    SSFBNModMul(&chk, &a, &r, &m);
+    _SSFBNUTModMul(&chk, &a, &r, &m);
     SSF_ASSERT(SSFBNIsOne(&chk));
 
 #if (2u * SSF_BN_MAX_MOD_LIMBS) > SSF_BN_MAX_LIMBS
@@ -2359,7 +2460,7 @@ void SSFBNUnitTest(void)
         SSFBNMod(&aRed, &a, &m);
 
         /* Reference: a^2 mod m via the independent schoolbook path. */
-        SSFBNModMul(&ref, &aRed, &aRed, &m);
+        _SSFBNUTModMul(&ref, &aRed, &aRed, &m);
 
         /* Montgomery square path (the function under test). */
         SSFBNMontInit(&mont, &m);
@@ -2895,7 +2996,7 @@ void SSFBNUnitTest(void)
 
         /* a >= m, b < m: allowed; must equal SSFBNModMul and the reference 0x5e8879ed. */
         SSFBNModMulCT(&r, &a, &bRed, &m);
-        SSFBNModMul(&rRef, &a, &bRed, &m);
+        _SSFBNUTModMul(&rRef, &a, &bRed, &m);
         SSF_ASSERT(SSFBNCmp(&r, &rRef) == 0);
         SSF_ASSERT((r.limbs[0] == 0x5E8879EDu) && (r.limbs[1] == 0u));
 
@@ -2973,7 +3074,7 @@ void SSFBNUnitTest(void)
             SSF_ASSERT(SSFBNModInv(&r, &a, &SSFBNNistP256) == true);
             calls = _ssfbnModCallCount;
             SSF_ASSERT(calls == 0u);
-            SSFBNModMul(&check, &a, &r, &SSFBNNistP256);
+            _SSFBNUTModMul(&check, &a, &r, &SSFBNNistP256);
             SSF_ASSERT(SSFBNIsOne(&check));
         }
 
@@ -4113,6 +4214,7 @@ void SSFBNUnitTest(void)
         for (wi = 0u; wi < (uint16_t)(sizeof(widths) / sizeof(widths[0])); wi++)
         {
             n = widths[wi];
+            if (n > SSF_BN_MAX_MOD_LIMBS) continue;
             /* Modulus shapes: random; smallest top limb over all-ones limbs (the estimate's */
             /* worst case); smallest top limb over zeros; all ones                            */
             for (shape = 0u; shape < 4u; shape++)
@@ -4595,7 +4697,7 @@ void SSFBNUnitTest(void)
                     }
                     _SSFBNUTCheckModAdd(&m, &a, &b);
                     SSFBNModMulNIST(&r, &a, &b, &m);
-                    SSFBNModMul(&ref, &a, &b, &m);
+                    _SSFBNUTModMul(&ref, &a, &b, &m);
                     SSF_ASSERT((r.len == m.len) && (SSFBNCmp(&r, &ref) == 0));
                     SSFBNCopy(&r, &a);
                     SSFBNModMulNIST(&r, &r, &b, &m);
@@ -4687,7 +4789,7 @@ void SSFBNUnitTest(void)
                 SSF_ASSERT(r.len == m.len);
                 SSF_ASSERT(SSFBNModInv(&ref, &a, &m) == true);
                 SSF_ASSERT(SSFBNCmp(&r, &ref) == 0);
-                SSFBNModMul(&ref, &a, &r, &m);
+                _SSFBNUTModMul(&ref, &a, &r, &m);
                 SSF_ASSERT(SSFBNCmp(&ref, &one) == 0);
 
                 /* In place: r aliasing a */
@@ -4698,7 +4800,7 @@ void SSFBNUnitTest(void)
                 /* Product against the generic SSFBNModMul, also with a >= m (a < R) and in place */
                 _SSFBNUTFillBelow(&b, &m, (uint32_t)(((mi * 17u) + vi) + 3u));
                 SSFBNModMulSmall(&r, &a, &b, &m);
-                SSFBNModMul(&ref, &a, &b, &m);
+                _SSFBNUTModMul(&ref, &a, &b, &m);
                 SSF_ASSERT((r.len == m.len) && (SSFBNCmp(&r, &ref) == 0));
                 SSFBNCopy(&r, &a);
                 SSFBNModMulSmall(&r, &r, &b, &m);
@@ -4708,7 +4810,7 @@ void SSFBNUnitTest(void)
                 SSF_ASSERT(SSFBNCmp(&r, &ref) == 0);
                 for (k = 0u; k < m.len; k++) a.limbs[k] = 0xFFFFFFFFu;
                 SSFBNModMulSmall(&r, &a, &b, &m);
-                SSFBNModMul(&ref, &a, &b, &m);
+                _SSFBNUTModMul(&ref, &a, &b, &m);
                 SSF_ASSERT(SSFBNCmp(&r, &ref) == 0);
             }
 
@@ -4853,7 +4955,7 @@ void SSFBNUnitTest(void)
                 /* ModMulCT: b < m, a < m and then a >= m (all-ones), and in place */
                 _ssfbnSlowPathCalls = 0u;
                 SSFBNModMulCT(&r, &a, &b, &m);
-                SSFBNModMul(&ref, &a, &b, &m);
+                _SSFBNUTModMul(&ref, &a, &b, &m);
                 SSF_ASSERT((r.len == n) && (SSFBNCmp(&r, &ref) == 0));
                 SSFBNCopy(&r, &a);
                 SSFBNModMulCT(&r, &r, &b, &m);
@@ -4861,7 +4963,7 @@ void SSFBNUnitTest(void)
                 for (k = 0u; k < n; k++) g.limbs[k] = 0xFFFFFFFFu;
                 g.len = n;
                 SSFBNModMulCT(&r, &g, &b, &m);
-                SSFBNModMul(&ref, &g, &b, &m);
+                _SSFBNUTModMul(&ref, &g, &b, &m);
                 SSF_ASSERT(SSFBNCmp(&r, &ref) == 0);
 
                 /* ModInvExt: an inverse exactly when gcd(a, m) == 1 */
@@ -4874,7 +4976,7 @@ void SSFBNUnitTest(void)
                 {
                     /* Yes, r is its inverse, also when r aliases a */
                     SSF_ASSERT((r.len == n) && (SSFBNCmp(&r, &m) < 0));
-                    SSFBNModMul(&ref, &a, &r, &m);
+                    _SSFBNUTModMul(&ref, &a, &r, &m);
                     SSF_ASSERT(SSFBNCmp(&ref, &one) == 0);
                     SSFBNCopy(&ref, &a);
                     SSF_ASSERT(SSFBNModInvExt(&ref, &ref, &m) == true);
@@ -4996,7 +5098,7 @@ void SSFBNUnitTest(void)
                 }
 
                 /* The extended-Euclid oracle (independent of safegcd) */
-                ok = _SSFBNModInvEuclidTest(&ref, &a, &m);
+                ok = _SSFBNUTModInvRef(&ref, &a, &m);
                 SSF_ASSERT(((pass != 1u) && (pass != 2u)) || ok);
                 SSF_ASSERT((pass != 3u) || (ok == false));
 
@@ -5017,7 +5119,7 @@ void SSFBNUnitTest(void)
                 if (ok)
                 {
                     /* Yes, a * r == 1 mod m */
-                    SSFBNModMul(&check, &a, &r, &m);
+                    _SSFBNUTModMul(&check, &a, &r, &m);
                     SSF_ASSERT(SSFBNIsOne(&check));
                 }
                 /* No */
@@ -5027,7 +5129,7 @@ void SSFBNUnitTest(void)
             for (i = 0u; i < n; i++) a.limbs[i] = 0xFFFFFFFFu;
             a.len = n;
             SSFBNMod(&check, &a, &m);
-            ok = _SSFBNModInvEuclidTest(&ref, &check, &m);
+            ok = _SSFBNUTModInvRef(&ref, &check, &m);
             _ssfbnModInvCTBatches = 0u;
             _ssfbnSlowPathCalls = 0u;
             SSF_ASSERT(SSFBNModInvExt(&r, &a, &m) == ok);
@@ -5178,7 +5280,7 @@ void SSFBNUnitTest(void)
                     continue;
                 }
                 /* No */
-                SSF_ASSERT(_SSFBNModInvEuclidTest(&ref, &a, &m) == ok);
+                SSF_ASSERT(_SSFBNUTModInvRef(&ref, &a, &m) == ok);
                 SSF_ASSERT(((pass != 4u) && (pass != 5u)) || ok);
                 /* Is a invertible? */
                 if (ok)
@@ -5186,7 +5288,7 @@ void SSFBNUnitTest(void)
                     /* Yes, r == extended Euclid's answer, r < m, a * r == 1 mod m */
                     SSF_ASSERT((r.len == n) && (SSFBNCmp(&r, &ref) == 0));
                     SSF_ASSERT(SSFBNCmp(&r, &m) < 0);
-                    SSFBNModMul(&check, &a, &r, &m);
+                    _SSFBNUTModMul(&check, &a, &r, &m);
                     SSF_ASSERT(SSFBNIsOne(&check));
                     /* In place: r aliases a */
                     SSFBNCopy(&check, &a);
@@ -5362,7 +5464,7 @@ void SSFBNUnitTest(void)
             }
             _SSFBNUTFillBelow(&a, &m, 4242u);
             if (SSFBNIsZero(&a)) SSFBNSetOne(&a, m.len);
-            SSF_ASSERT(_SSFBNModInvEuclidTest(&ref, &a, &m) == true);
+            SSF_ASSERT(_SSFBNUTModInvRef(&ref, &a, &m) == true);
             for (gl = 0u; gl < 4u; gl++)
             {
                 /* Is this the curve-width entry point on the wide modulus? */
@@ -5484,7 +5586,7 @@ void SSFBNUnitTest(void)
                 SSFBNModMulNISTPrime(&rPrime, &pa, &pb, p);
                 SSF_ASSERT(_ssfbnNistPrimeCmps == 0u);
                 SSFBNModMulNIST(&rNist, &pa, &pb, p);
-                SSFBNModMul(&rGen, &pa, &pb, p);
+                _SSFBNUTModMul(&rGen, &pa, &pb, p);
                 SSF_ASSERT((rPrime.len == len) && (SSFBNCmp(&rPrime, &rNist) == 0) &&
                            (SSFBNCmp(&rPrime, &rGen) == 0));
                 SSFBNSetZero(&rPrime, 1u);
@@ -5508,7 +5610,7 @@ void SSFBNUnitTest(void)
         SSF_ASSERT_TEST(SSFBNModMulNISTPrime(&rPrime, &pa, &pb, &pCopy));
         /* SSFBNModMulNIST still takes it, through the generic fallback */
         SSFBNModMulNIST(&rNist, &pa, &pb, &pCopy);
-        SSFBNModMul(&rGen, &pa, &pb, &pCopy);
+        _SSFBNUTModMul(&rGen, &pa, &pb, &pCopy);
         SSF_ASSERT(SSFBNCmp(&rNist, &rGen) == 0);
     }
 #endif /* SSF_BN_CONFIG_MAX_BITS >= 512 */
@@ -5539,7 +5641,7 @@ void SSFBNUnitTest(void)
                 mutLimbs[li] ^= (li == 0u) ? 2u : 1u;
                 _SSFBNUTFillBelow(&ma, &mut, 777u + li);
                 SSFBNModMulNIST(&mr, &ma, &ma, &mut);
-                SSFBNModMul(&mref, &ma, &ma, &mut);
+                _SSFBNUTModMul(&mref, &ma, &ma, &mut);
                 SSF_ASSERT(SSFBNCmp(&mr, &mref) == 0);
             }
         }
@@ -5730,7 +5832,9 @@ void SSFBNUnitTest(void)
                 om.limbs[n - 1u] = (seed <= 2u) ? (om.limbs[n - 1u] | 0x80000000u) : 1u;
                 om.limbs[0] |= 1u;
 
-                for (qLen = 0u; qLen <= n; qLen = (uint16_t)((qLen == 0u) ? 1u : (2u * qLen)))
+                /* x = q * m + rem must fit SSFBNMod's SSF_BN_MAX_LIMBS input */
+                for (qLen = 0u; (qLen <= n) && ((n + qLen) <= SSF_BN_MAX_LIMBS);
+                     qLen = (uint16_t)((qLen == 0u) ? 1u : (2u * qLen)))
                 {
                     /* rem < m, then x = q * m + rem (qLen 0: x is rem itself) */
                     _SSFBNUTFillBelow(&orem, &om, (seed * 31u) + qLen);
@@ -5913,6 +6017,7 @@ void SSFBNUnitTest(void)
     }
 
     /* ---- BN-02: SSFBNModExp wipes its Montgomery context (the modulus copy, R^2 mod m) ---- */
+#if SSF_BN_MAX_MOD_LIMBS >= 16u
     {
         SSFBN_DEFINE(xm, 16u);
         SSFBN_DEFINE(xa, 16u);
@@ -5935,12 +6040,16 @@ void SSFBNUnitTest(void)
         SSF_ASSERT(_SSFBNUTScanStack((const uint8_t *)&xm.limbs[4], (const uint8_t *)&xm.limbs[8],
                                      16u) == 0u);
     }
+#endif /* SSF_BN_MAX_MOD_LIMBS */
 
     /* ---- OPTIMIZE RSA-STK: SSFBNMontInit refuses a modulus over SSF_BN_MAX_MOD_LIMBS ---- */
     {
-        SSFBNMONT_DEFINE(wideMont, SSF_BN_MAX_LIMBS);
-        SSFBN_DEFINE(wideM, SSF_BN_MAX_LIMBS);
-        SSFBN_DEFINE(okM, SSF_BN_MAX_LIMBS);
+/* One limb over SSF_BN_MAX_MOD_LIMBS, which may be SSF_BN_MAX_LIMBS itself with an override */
+#define _SSF_BN_UT_WIDE_LIMBS (((SSF_BN_MAX_MOD_LIMBS) < (SSF_BN_MAX_LIMBS)) ? \
+                               (SSF_BN_MAX_LIMBS) : ((SSF_BN_MAX_MOD_LIMBS) + 1u))
+        SSFBNMONT_DEFINE(wideMont, _SSF_BN_UT_WIDE_LIMBS);
+        SSFBN_DEFINE(wideM, _SSF_BN_UT_WIDE_LIMBS);
+        SSFBN_DEFINE(okM, _SSF_BN_UT_WIDE_LIMBS);
         uint16_t k;
 
         /* The widest allowed modulus initialises */
@@ -5956,9 +6065,9 @@ void SSFBNUnitTest(void)
 
         /* Every entry point that builds or takes a Montgomery context states the same bound */
         {
-            SSFBN_DEFINE(wideR, SSF_BN_MAX_LIMBS);
-            SSFBN_DEFINE(wideA, SSF_BN_MAX_LIMBS);
-            SSFBN_DEFINE(wideE, SSF_BN_MAX_LIMBS);
+            SSFBN_DEFINE(wideR, _SSF_BN_UT_WIDE_LIMBS);
+            SSFBN_DEFINE(wideA, _SSF_BN_UT_WIDE_LIMBS);
+            SSFBN_DEFINE(wideE, _SSF_BN_UT_WIDE_LIMBS);
 
             wideA.len = wideM.len;
             wideA.limbs[0] = 2u;
@@ -5977,9 +6086,10 @@ void SSFBNUnitTest(void)
 
             /* ModInvExt states it too (BN-05), even for a = 0, which needs no arithmetic */
             SSF_ASSERT_TEST(SSFBNModInvExt(&wideR, &wideA, &wideM));
-            SSFBNSetZero(&wideA, wideM.len);
+            for (k = 0u; k < wideM.len; k++) wideA.limbs[k] = 0u;
             SSF_ASSERT_TEST(SSFBNModInvExt(&wideR, &wideA, &wideM));
         }
+#undef _SSF_BN_UT_WIDE_LIMBS
     }
 
     /* ---- BN-01: SSFBNModExpHalf equals SSFBNModExp on every modulus it accepts, and wipes ---- */
@@ -6117,7 +6227,10 @@ void SSFBNUnitTest(void)
         uint32_t x = 0x2545F491u;
         uint16_t k;
 
-        /* An even m of exactly SSF_BN_MAX_MOD_LIMBS limbs, top bit set, so Euclid runs */
+        /* Even m also needs 2 n <= SSF_BN_MAX_LIMBS (BN-18); only an override makes it narrower */
+        if ((2u * (uint32_t)n) > (uint32_t)SSF_BN_MAX_LIMBS) n = (uint16_t)(SSF_BN_MAX_LIMBS / 2u);
+
+        /* An even m of the widest width allowed, top bit set, so Euclid runs */
         SSFBNSetZero(&m, n);
         for (k = 0u; k < n; k++)
         {
@@ -6135,7 +6248,7 @@ void SSFBNUnitTest(void)
         SSF_ASSERT(SSFBNModInvExt(&r, &a, &m) == true);
         SSF_ASSERT(_ssfbnSlowPathCalls == 1u);
         SSF_ASSERT((r.len == n) && (SSFBNCmp(&r, &m) < 0));
-        SSFBNModMul(&check, &a, &r, &m);
+        _SSFBNUTModMul(&check, &a, &r, &m);
         SSF_ASSERT(SSFBNIsOne(&check));
 
         /* (m - 1)^-1 = m - 1: every limb of a and of the result is in use */
@@ -6409,6 +6522,8 @@ void SSFBNUnitTest(void)
         {
             uint32_t nBits = (uint32_t)lens[li] * SSF_BN_LIMB_BITS;
 
+            if (lens[li] > SSF_BN_MAX_LIMBS) continue;
+
             /* Lowest set bit at every position, random bits above it (and none below) */
             tz.len = lens[li];
             for (bit = 0u; bit < nBits; bit++)
@@ -6634,7 +6749,7 @@ void SSFBNUnitTest(void)
                 }
 
                 /* r = a * a through the square path, against the generic ModMul */
-                SSFBNModMul(&ref, &a, &a, p);
+                _SSFBNUTModMul(&ref, &a, &a, p);
                 sq = _ssfbnNistSquares;
                 SSFBNModMulNISTPrime(&r, &a, &a, p);
                 SSF_ASSERT(_ssfbnNistSquares == (sq + 1u));
@@ -6675,6 +6790,7 @@ void SSFBNUnitTest(void)
         for (li = 0u; li < (uint16_t)(sizeof(lens) / sizeof(lens[0])); li++)
         {
             n = lens[li];
+            if (n > SSF_BN_MAX_LIMBS) continue;
             ra.len = n;
             rb.len = n;
             for (shape = 0u; shape < 7u; shape++)
@@ -6751,6 +6867,7 @@ void SSFBNUnitTest(void)
         for (li = 0u; li < (uint16_t)(sizeof(lens) / sizeof(lens[0])); li++)
         {
             n = lens[li];
+            if (n > SSF_BN_MAX_MOD_LIMBS) continue;
 
             /* Odd modulus with the top bit set */
             for (k = 0u; k < n; k++)
@@ -6851,6 +6968,8 @@ void SSFBNUnitTest(void)
         rejects = _ssfbnB2Rejects;
         for (i = 0u; i < (uint16_t)(sizeof(genBits) / sizeof(genBits[0])); i++)
         {
+            /* Is the size over GenPrime's half of SSF_BN_CONFIG_MAX_BITS in this build? */
+            if (genBits[i] > (SSF_BN_CONFIG_MAX_BITS / 2u)) continue;
             SSF_ASSERT(SSFBNGenPrime(&n, genBits[i], 5u, &prng) == true);
             SSF_ASSERT(SSFBNBitLen(&n) == genBits[i]);
             SSF_ASSERT(SSFBNIsProbablePrime(&n, 10u, &prng) == true);
@@ -6904,7 +7023,7 @@ void SSFBNUnitTest(void)
                 SSFBNModMulCTOdd(&rOdd, &a, &b, &m);
                 SSF_ASSERT(_ssfbnFullWidthCalls == (calls + 1u));
                 SSFBNModMulCT(&rCT, &a, &b, &m);
-                SSFBNModMul(&rGen, &a, &b, &m);
+                _SSFBNUTModMul(&rGen, &a, &b, &m);
                 SSF_ASSERT((rOdd.len == n) && (SSFBNCmp(&rOdd, &rCT) == 0) &&
                            (SSFBNCmp(&rOdd, &rGen) == 0));
             }
@@ -7167,14 +7286,14 @@ void SSFBNUnitTest(void)
 
                 /* Same answer as extended Euclid (1 and m - 1 always invert); a * r == 1 mod m */
                 ok = SSFBNModInvOdd(&rOdd, &a, &m);
-                SSF_ASSERT(_SSFBNModInvEuclidTest(&rExt, &a, &m) == ok);
+                SSF_ASSERT(_SSFBNUTModInvRef(&rExt, &a, &m) == ok);
                 SSF_ASSERT(((pass != 1u) && (pass != 2u)) || ok);
                 /* Is a invertible? */
                 if (ok)
                 {
                     /* Yes, check it against extended Euclid and a * r == 1 */
                     SSF_ASSERT((rOdd.len == n) && (SSFBNCmp(&rOdd, &rExt) == 0));
-                    SSFBNModMul(&check, &a, &rOdd, &m);
+                    _SSFBNUTModMul(&check, &a, &rOdd, &m);
                     SSF_ASSERT(SSFBNIsOne(&check));
                 }
             }
@@ -7296,10 +7415,11 @@ void SSFBNUnitTest(void)
             a.limbs[n - 1u] &= 0x7FFFFFFFu;
             SSFBNMontInit(&ctx, &m);
 
-            /* Exponents of n limbs, and 2 limbs longer than the modulus */
+            /* Exponents of n limbs, and 2 limbs longer than the modulus (as fits) */
             for (pass = 0u; pass < 2u; pass++)
             {
                 eLen = (pass == 0u) ? n : (uint16_t)(n + 2u);
+                if (eLen > SSF_BN_MAX_LIMBS) eLen = (uint16_t)SSF_BN_MAX_LIMBS;
                 SSFBNSetZero(&e, eLen);
                 for (k = 0u; k < eLen; k++)
                 {

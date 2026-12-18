@@ -1439,14 +1439,17 @@ static SSFPKeyType_t _SSFTLSRecCertKeyType(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
 
-    if (SSFX509IsKeyRSA(cert)) return SSF_PKEY_TYPE_RSA;
-    if (SSFX509IsKeyP256(cert)) return SSF_PKEY_TYPE_P256;
-    if (SSFX509IsKeyP384(cert)) return SSF_PKEY_TYPE_P384;
-    if (SSFX509IsKeyEd25519(cert)) return SSF_PKEY_TYPE_ED25519;
-    if (SSFX509IsKeyMLDSA44(cert)) return SSF_PKEY_TYPE_MLDSA44;
-    if (SSFX509IsKeyMLDSA65(cert)) return SSF_PKEY_TYPE_MLDSA65;
-    if (SSFX509IsKeyMLDSA87(cert)) return SSF_PKEY_TYPE_MLDSA87;
-    return SSF_PKEY_TYPE_NONE;
+    switch (SSFX509KeyAlg(cert, NULL))
+    {
+    case SSF_X509_KEY_ALG_RSA: return SSF_PKEY_TYPE_RSA;
+    case SSF_X509_KEY_ALG_P256: return SSF_PKEY_TYPE_P256;
+    case SSF_X509_KEY_ALG_P384: return SSF_PKEY_TYPE_P384;
+    case SSF_X509_KEY_ALG_ED25519: return SSF_PKEY_TYPE_ED25519;
+    case SSF_X509_KEY_ALG_MLDSA44: return SSF_PKEY_TYPE_MLDSA44;
+    case SSF_X509_KEY_ALG_MLDSA65: return SSF_PKEY_TYPE_MLDSA65;
+    case SSF_X509_KEY_ALG_MLDSA87: return SSF_PKEY_TYPE_MLDSA87;
+    default: return SSF_PKEY_TYPE_NONE;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1622,20 +1625,23 @@ SSFTLSRecLeafKey_t SSFTLSRecLeafKeyType(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
 
-    if (SSFX509IsKeyRSA(cert)) return SSF_TLSREC_LEAF_KEY_RSA;
-    if (SSFX509IsKeyP256(cert)) return SSF_TLSREC_LEAF_KEY_P256;
-    if (SSFX509IsKeyP384(cert)) return SSF_TLSREC_LEAF_KEY_P384;
-    if (SSFX509IsKeyEd25519(cert)) return SSF_TLSREC_LEAF_KEY_ED25519;
+    switch (SSFX509KeyAlg(cert, NULL))
+    {
+    case SSF_X509_KEY_ALG_RSA: return SSF_TLSREC_LEAF_KEY_RSA;
+    case SSF_X509_KEY_ALG_P256: return SSF_TLSREC_LEAF_KEY_P256;
+    case SSF_X509_KEY_ALG_P384: return SSF_TLSREC_LEAF_KEY_P384;
+    case SSF_X509_KEY_ALG_ED25519: return SSF_TLSREC_LEAF_KEY_ED25519;
 #if _SSF_TLSREC_MLDSA44
-    if (SSFX509IsKeyMLDSA44(cert)) return SSF_TLSREC_LEAF_KEY_MLDSA44;
+    case SSF_X509_KEY_ALG_MLDSA44: return SSF_TLSREC_LEAF_KEY_MLDSA44;
 #endif
 #if _SSF_TLSREC_MLDSA65
-    if (SSFX509IsKeyMLDSA65(cert)) return SSF_TLSREC_LEAF_KEY_MLDSA65;
+    case SSF_X509_KEY_ALG_MLDSA65: return SSF_TLSREC_LEAF_KEY_MLDSA65;
 #endif
 #if _SSF_TLSREC_MLDSA87
-    if (SSFX509IsKeyMLDSA87(cert)) return SSF_TLSREC_LEAF_KEY_MLDSA87;
+    case SSF_X509_KEY_ALG_MLDSA87: return SSF_TLSREC_LEAF_KEY_MLDSA87;
 #endif
-    return SSF_TLSREC_LEAF_KEY_UNKNOWN;
+    default: return SSF_TLSREC_LEAF_KEY_UNKNOWN;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */

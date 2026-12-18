@@ -2365,41 +2365,41 @@ static bool _SSFTLSCCertSigInList(const SSFX509Cert_t *cert, const uint8_t *algs
     SSF_REQUIRE(cert != NULL);
 
     /* The ECDSA curve is the issuer's, unknown here; RSA-PSS is either rsae or pss (4.2.3) */
-    if (SSFX509IsSigECDSASHA256(cert))
+    switch (SSFX509SigAlg(cert, NULL))
     {
+    case SSF_X509_SIG_ALG_ECDSA_SHA256:
         return _SSFTLSCSchemeInList(SSF_TLS_SIG_ECDSA_SECP256R1_SHA256, algs, algsLen);
-    }
-    if (SSFX509IsSigECDSASHA384(cert))
-    {
+    case SSF_X509_SIG_ALG_ECDSA_SHA384:
         return _SSFTLSCSchemeInList(SSF_TLS_SIG_ECDSA_SECP384R1_SHA384, algs, algsLen);
-    }
-    if (SSFX509IsSigEd25519(cert))
-    {
+    case SSF_X509_SIG_ALG_ED25519:
         return _SSFTLSCSchemeInList(SSF_TLS_SIG_ED25519, algs, algsLen);
-    }
-    if (SSFX509IsSigRSAPKCS1SHA256(cert)) return _SSFTLSCSchemeInList(0x0401u, algs, algsLen);
-    if (SSFX509IsSigRSAPKCS1SHA384(cert)) return _SSFTLSCSchemeInList(0x0501u, algs, algsLen);
-    if (SSFX509IsSigRSAPKCS1SHA512(cert)) return _SSFTLSCSchemeInList(0x0601u, algs, algsLen);
-    if (SSFX509IsSigRSAPSSSHA256(cert))
-    {
+    case SSF_X509_SIG_ALG_RSA_PKCS1_SHA256:
+        return _SSFTLSCSchemeInList(0x0401u, algs, algsLen);
+    case SSF_X509_SIG_ALG_RSA_PKCS1_SHA384:
+        return _SSFTLSCSchemeInList(0x0501u, algs, algsLen);
+    case SSF_X509_SIG_ALG_RSA_PKCS1_SHA512:
+        return _SSFTLSCSchemeInList(0x0601u, algs, algsLen);
+    case SSF_X509_SIG_ALG_RSA_PSS_SHA256:
         return _SSFTLSCSchemeInList(SSF_TLS_SIG_RSA_PSS_RSAE_SHA256, algs, algsLen) ||
                _SSFTLSCSchemeInList(0x0809u, algs, algsLen);
-    }
-    if (SSFX509IsSigRSAPSSSHA384(cert))
-    {
+    case SSF_X509_SIG_ALG_RSA_PSS_SHA384:
         return _SSFTLSCSchemeInList(SSF_TLS_SIG_RSA_PSS_RSAE_SHA384, algs, algsLen) ||
                _SSFTLSCSchemeInList(0x080au, algs, algsLen);
-    }
 #if _SSF_TLSC_MLDSA44
-    if (SSFX509IsSigMLDSA44(cert)) return _SSFTLSCSchemeInList(SSF_TLS_SIG_MLDSA44, algs, algsLen);
+    case SSF_X509_SIG_ALG_MLDSA44:
+        return _SSFTLSCSchemeInList(SSF_TLS_SIG_MLDSA44, algs, algsLen);
 #endif
 #if _SSF_TLSC_MLDSA65
-    if (SSFX509IsSigMLDSA65(cert)) return _SSFTLSCSchemeInList(SSF_TLS_SIG_MLDSA65, algs, algsLen);
+    case SSF_X509_SIG_ALG_MLDSA65:
+        return _SSFTLSCSchemeInList(SSF_TLS_SIG_MLDSA65, algs, algsLen);
 #endif
 #if _SSF_TLSC_MLDSA87
-    if (SSFX509IsSigMLDSA87(cert)) return _SSFTLSCSchemeInList(SSF_TLS_SIG_MLDSA87, algs, algsLen);
+    case SSF_X509_SIG_ALG_MLDSA87:
+        return _SSFTLSCSchemeInList(SSF_TLS_SIG_MLDSA87, algs, algsLen);
 #endif
-    return false;                                            /* Not a scheme the client knows */
+    default:
+        return false;                                        /* Not a scheme the client knows */
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */

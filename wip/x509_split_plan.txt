@@ -3,7 +3,7 @@ SSFX509 SPLIT AND SIMPLIFICATION PLAN
 Date   : 2026-12-18
 Basis  : wip/complexity_audit.txt (ssfx509: 4250 code lines, 994 decision points, three
          functions over CC 85). Code at commit dd7e3a9 (branch mqtt).
-Status : IN PROGRESS. X1-X5 and the first X6 item done.
+Status : DONE. X1-X6 done.
 
 GOAL
 ----
@@ -79,7 +79,7 @@ X5. SSFX509VerifyChainLimit (CC 91, 416 lines)                                  
       / +4 B (off); VerifyChainLimit frame 2152 -> 2168 B / 1888 -> 1904 B (the struct).
       Checks, their order and trace text unchanged; x509 and cms tests pass.
 
-X6. Smaller items                                                                       OPEN
+X6. Smaller items                                                                       DONE
     - SSFX509Parse (CC 47): pull out the TBS header (version, serial, sig alg, validity).
       DONE: _SSFX509ParseVersionSerial (CC 12), _SSFX509ParseAlgId (CC 5, the TBS and outer
       AlgorithmIdentifier), _SSFX509ParseName (CC 2, issuer and subject), _SSFX509ParseTBSTail
@@ -90,6 +90,14 @@ X6. Smaller items                                                               
       wrappers. Decide separately.
       Decided 2026-12-18: add SSFX509KeyAlg / SSFX509SigAlg and drop the old names
       (breaking; callers in ssftlsc, ssftlsd, ssfcms, ssfawsprov and tests updated).
+      DONE: SSFX509KeyAlg_t / SSFX509SigAlg_t enums (UNKNOWN first); the functions take an
+      optional SLH-DSA set out. OID-only algorithms come from two tables through one lookup;
+      EC curve, RSA-PSS hash and SLH-DSA keep their own checks. RSA-PSS with PSS compiled out
+      is now UNKNOWN (was: both PSS predicates true). The 22 predicates are removed. Callers
+      were ssftlsc (_SSFTLSCCertSigInList, now a switch), ssftlsrec (two key-type maps, now
+      switches; ssftlsd had none), ssfcms and ssfawsprov; tests go 94 predicate uses -> 65.
+      M4 -Os text of ssfx509 + sig + path + tlsc + tlsrec + cms + awsprov objects: -620 B
+      (trace on) / -656 B (off). x509, cms, tlsc, tlsd and awsprov tests pass.
 
 EXPECTED SIZES (code lines, comments and blanks stripped; raw lines about 1.45x)
 ----------------------------------------------------------------------------------

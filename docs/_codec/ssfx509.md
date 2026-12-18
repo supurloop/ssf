@@ -294,10 +294,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`bool SSFX509Parse(der, derLen, certOut)`](#ssfx509parse) | Zero-copy parse of a DER certificate |
 | [`bool SSFX509IsValid(cert, nowUnixSec)`](#ssfx509isvalid) | `notBefore <= now <= notAfter` |
-| [`bool SSFX509IsKey*(cert)`](#ssfx509is-helpers) | Key is RSA, P-256, P-384, Ed25519, HSS / LMS, ML-DSA-44 / 65 / 87 |
-| [`bool SSFX509IsSig*(cert)`](#ssfx509is-helpers) | Signature is ECDSA-SHA256 / 384, RSA-PSS-SHA256 / 384, RSA-PKCS1-SHA256 / 384 / 512, Ed25519, HSS / LMS, ML-DSA-44 / 65 / 87 |
-| [`bool SSFX509IsKeySLHDSA(cert, paramOutOpt)`](#ssfx509is-helpers) | Key is SLH-DSA; which set |
-| [`bool SSFX509IsSigSLHDSA(cert, paramOutOpt)`](#ssfx509is-helpers) | Signature is SLH-DSA; which set |
+| [`SSFX509KeyAlg_t SSFX509KeyAlg(cert, slhdsaOutOpt)`](#ssfx509keyalg) | Subject key algorithm (and curve); SLH-DSA set |
+| [`SSFX509SigAlg_t SSFX509SigAlg(cert, slhdsaOutOpt)`](#ssfx509sigalg) | Issuer's signature algorithm (and RSA-PSS hash); SLH-DSA set |
 | [`bool SSFX509DecodePubKeyDER(der, derLen, keyOut)`](#ssfx509decodepubkeyder) | Decode a DER public key file |
 | [`bool SSFX509DecodePubKeyPEM(pem, pemLen, derBuf, derBufSize, keyOut)`](#ssfx509decodepubkeypem) | Decode a PEM "PUBLIC KEY" file |
 
@@ -364,6 +362,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="type-genname"></a>`SSFX509GenName_t` | Struct | Name for generation: NUL-terminated `cn`, `o`, `ou`, `c`, `st`, `l`; `NULL` omits |
 | <a id="type-csrparams"></a>`SSFX509CSRParams_t` | Struct | CSR input, all required: `subject`, `sigAlgOidRaw` / `Len`, `pubKeyAlgOidRaw` / `Len`, `ecCurveOidRaw` / `Len`, uncompressed point `pubKey` / `pubKeyLen` |
 | <a id="type-genparams"></a>`SSFX509GenParams_t` | Struct | Certificate input: `version` (`0` or `2`), `serial` / `serialLen` (unsigned big-endian), signature OID and optional parameters, `issuer` (or `issuerRaw` / `issuerRawLen`, Name DER used verbatim) / `subject`, `notBefore` / `notAfter`, key OID, optional curve OID, `pubKey` / `pubKeyLen`; `addBasicConstraints` / `isCA` / `pathLenConstraint`, `addKeyUsage` / `keyUsageBits`, `addExtKeyUsage` / `ekuServerAuth` / `ekuClientAuth` / `ekuCodeSigning`, `sanDNSNames` / `sanIPAddrs`, `skid` / `skidLen`, `akid` / `akidLen`, one raw extension (`addRawExt`, `rawExtOid*`, `rawExtValue*`, `rawExtCritical`), Name Constraints (`addNameConstraints`, `ncPermittedDNS`, `ncPermittedIPs`, `ncExcludedDNS`, `ncExcludedIPs`) |
+| `SSFX509KeyAlg_t` | Enum | Subject key algorithm; values in [`SSFX509KeyAlg()`](#ssfx509keyalg) |
+| `SSFX509SigAlg_t` | Enum | Signature algorithm; values in [`SSFX509SigAlg()`](#ssfx509sigalg) |
 | `SSFX509Purpose_t` | Enum | Chain purpose; values in [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) |
 | `SSFX509VerifyErr_t` | Struct | Chain failure: `code` and `certIdx` ([errors](#verify-errors)) |
 
@@ -426,59 +426,73 @@ bool SSFX509IsValid(const SSFX509Cert_t *cert, uint64_t nowUnixSec);
 
 ---
 
-<a id="ssfx509is-helpers"></a>
+<a id="ssfx509keyalg"></a>
 
-### [↑](#functions-parse) OID helpers [`SSFX509Is*()`](#functions-parse)
+### [↑](#functions-parse) [`SSFX509KeyAlg_t SSFX509KeyAlg()`](#functions-parse)
 
 ```c
-/* Subject public key: what the certificate certifies */
-bool SSFX509IsKeyRSA(const SSFX509Cert_t *cert);             /* pubKeyAlg == rsaEncryption         */
-bool SSFX509IsKeyP256(const SSFX509Cert_t *cert);            /* id-ecPublicKey on secp256r1        */
-bool SSFX509IsKeyP384(const SSFX509Cert_t *cert);            /* id-ecPublicKey on secp384r1        */
-bool SSFX509IsKeyEd25519(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-Ed25519            */
-bool SSFX509IsKeyHSSLMS(const SSFX509Cert_t *cert);          /* pubKeyAlg == id-alg-hss-lms-hashsig */
-bool SSFX509IsKeyMLDSA44(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-44          */
-bool SSFX509IsKeyMLDSA65(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-65          */
-bool SSFX509IsKeyMLDSA87(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-87          */
-bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert,
-                        SSFSLHDSAParam_t *paramOutOpt);       /* pubKeyAlg == id-slh-dsa-*          */
-
-/* Signature algorithm: how the issuer signed it */
-bool SSFX509IsSigECDSASHA256(const SSFX509Cert_t *cert);     /* sigAlg == ecdsa-with-SHA256        */
-bool SSFX509IsSigECDSASHA384(const SSFX509Cert_t *cert);     /* sigAlg == ecdsa-with-SHA384        */
-bool SSFX509IsSigRSAPSSSHA256(const SSFX509Cert_t *cert);    /* id-RSASSA-PSS, params name SHA-256 */
-bool SSFX509IsSigRSAPSSSHA384(const SSFX509Cert_t *cert);    /* id-RSASSA-PSS, params name SHA-384 */
-bool SSFX509IsSigRSAPKCS1SHA256(const SSFX509Cert_t *cert);  /* sigAlg == sha256WithRSAEncryption  */
-bool SSFX509IsSigRSAPKCS1SHA384(const SSFX509Cert_t *cert);  /* sigAlg == sha384WithRSAEncryption  */
-bool SSFX509IsSigRSAPKCS1SHA512(const SSFX509Cert_t *cert);  /* sigAlg == sha512WithRSAEncryption  */
-bool SSFX509IsSigEd25519(const SSFX509Cert_t *cert);         /* sigAlg == id-Ed25519               */
-bool SSFX509IsSigHSSLMS(const SSFX509Cert_t *cert);          /* sigAlg == id-alg-hss-lms-hashsig   */
-bool SSFX509IsSigMLDSA44(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-44             */
-bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-65             */
-bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-87             */
-bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert,
-                        SSFSLHDSAParam_t *paramOutOpt);       /* sigAlg == id-slh-dsa-*             */
+SSFX509KeyAlg_t SSFX509KeyAlg(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *slhdsaOutOpt);
 ```
 
-Compare one OID of a parsed certificate. `IsKey*` test the subject key (its algorithm, or for
-P-256 / P-384 its curve); `IsSig*` test the TBS signature algorithm, the issuer's. They differ when
-a CA of one key type certifies another (an Ed25519 key under an ECDSA CA: `IsKeyEd25519` true,
-`IsSigEd25519` false).
+Names the subject public key's algorithm, what the certificate certifies. For `id-ecPublicKey`
+the curve decides between P-256 and P-384; any other curve is `UNKNOWN`.
 
-The RSA-PSS helpers also require the PSS parameters to parse as
-[`SSFX509VerifyCertSignature()`](#ssfx509verifycertsignature) parses them and to name that hash;
-with `SSF_RSA_CONFIG_ENABLE_PSS` `0` they check the OID only.
+| Value | Key |
+|-------|-----|
+| `SSF_X509_KEY_ALG_UNKNOWN` | Any algorithm not below |
+| `SSF_X509_KEY_ALG_RSA` | rsaEncryption |
+| `SSF_X509_KEY_ALG_P256` | id-ecPublicKey on secp256r1 |
+| `SSF_X509_KEY_ALG_P384` | id-ecPublicKey on secp384r1 |
+| `SSF_X509_KEY_ALG_ED25519` | id-Ed25519 (RFC 8410) |
+| `SSF_X509_KEY_ALG_HSSLMS` | id-alg-hss-lms-hashsig (RFC 9802) |
+| `SSF_X509_KEY_ALG_MLDSA44` / `65` / `87` | id-ml-dsa-44 / 65 / 87 (RFC 9881) |
+| `SSF_X509_KEY_ALG_SLHDSA` | Any of the twelve pure id-slh-dsa-* sets (RFC 9909) |
 
-The SLH-DSA helpers match any of the twelve pure `id-slh-dsa-*` OIDs (RFC 9909) and write the
-set; they answer the same whichever [`ssfslhdsa`](../_crypto/ssfslhdsa.md#configuration)
-families are enabled. HashSLH-DSA OIDs do not match.
+SLH-DSA matches the same whichever [`ssfslhdsa`](../_crypto/ssfslhdsa.md#configuration)
+families are enabled; HashSLH-DSA OIDs are `UNKNOWN`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `cert` | in | `const SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
-| `paramOutOpt` | out | `SSFSLHDSAParam_t *` | SLH-DSA helpers only: receives the set when `true` is returned; untouched otherwise. May be `NULL`. |
+| `slhdsaOutOpt` | out | `SSFSLHDSAParam_t *` | Receives the set when `SSF_X509_KEY_ALG_SLHDSA` is returned; untouched otherwise. May be `NULL`. |
 
-**Returns:** `true` if the OID (and, for RSA-PSS, the hash) matches.
+**Returns:** the key algorithm.
+
+---
+
+<a id="ssfx509sigalg"></a>
+
+### [↑](#functions-parse) [`SSFX509SigAlg_t SSFX509SigAlg()`](#functions-parse)
+
+```c
+SSFX509SigAlg_t SSFX509SigAlg(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *slhdsaOutOpt);
+```
+
+Names the TBS signature algorithm, the issuer's. It differs from the key algorithm when a CA of
+one key type certifies another (an Ed25519 key under an ECDSA CA: `SSF_X509_KEY_ALG_ED25519`,
+`SSF_X509_SIG_ALG_ECDSA_SHA256`).
+
+| Value | Signature |
+|-------|-----------|
+| `SSF_X509_SIG_ALG_UNKNOWN` | Any algorithm not below |
+| `SSF_X509_SIG_ALG_ECDSA_SHA256` / `SHA384` | ecdsa-with-SHA256 / SHA384 |
+| `SSF_X509_SIG_ALG_RSA_PSS_SHA256` / `SHA384` | id-RSASSA-PSS, parameters naming SHA-256 / SHA-384 |
+| `SSF_X509_SIG_ALG_RSA_PKCS1_SHA256` / `SHA384` / `SHA512` | sha256 / 384 / 512WithRSAEncryption |
+| `SSF_X509_SIG_ALG_ED25519` | id-Ed25519 |
+| `SSF_X509_SIG_ALG_HSSLMS` | id-alg-hss-lms-hashsig |
+| `SSF_X509_SIG_ALG_MLDSA44` / `65` / `87` | id-ml-dsa-44 / 65 / 87 |
+| `SSF_X509_SIG_ALG_SLHDSA` | Any of the twelve pure id-slh-dsa-* sets |
+
+RSA-PSS needs its parameters to parse as
+[`SSFX509VerifyCertSignature()`](#ssfx509verifycertsignature) parses them; other hashes and,
+with `SSF_RSA_CONFIG_ENABLE_PSS` `0`, every RSA-PSS signature are `UNKNOWN`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `cert` | in | `const SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
+| `slhdsaOutOpt` | out | `SSFSLHDSAParam_t *` | Receives the set when `SSF_X509_SIG_ALG_SLHDSA` is returned; untouched otherwise. May be `NULL`. |
+
+**Returns:** the signature algorithm.
 
 ---
 

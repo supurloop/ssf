@@ -1710,11 +1710,10 @@ static void _UTHssFamily(const uint8_t *rootDer, uint32_t rootLen, const uint8_t
 
     SSF_ASSERT(SSFX509Parse(rootDer, rootLen, &root));
     SSF_ASSERT(SSFX509Parse(leafDer, leafLen, &leaf));
-    SSF_ASSERT(SSFX509IsKeyHSSLMS(&root) && SSFX509IsSigHSSLMS(&root));
-    SSF_ASSERT(SSFX509IsKeyHSSLMS(&leaf) && SSFX509IsSigHSSLMS(&leaf));
-    SSF_ASSERT((!SSFX509IsKeyRSA(&leaf)) && (!SSFX509IsKeyP256(&leaf)) &&
-               (!SSFX509IsKeyEd25519(&leaf)) && (!SSFX509IsSigECDSASHA256(&leaf)) &&
-               (!SSFX509IsSigEd25519(&leaf)));
+    SSF_ASSERT(SSFX509KeyAlg(&root, NULL) == SSF_X509_KEY_ALG_HSSLMS);
+    SSF_ASSERT(SSFX509SigAlg(&root, NULL) == SSF_X509_SIG_ALG_HSSLMS);
+    SSF_ASSERT(SSFX509KeyAlg(&leaf, NULL) == SSF_X509_KEY_ALG_HSSLMS);
+    SSF_ASSERT(SSFX509SigAlg(&leaf, NULL) == SSF_X509_SIG_ALG_HSSLMS);
 
     /* X2: the root signs itself and the leaf; the leaf's own key signed neither */
     SSF_ASSERT(SSFX509VerifyCertSignature(&root, &root) == rootOk);
@@ -1777,7 +1776,8 @@ static void _UTHssFamily(const uint8_t *rootDer, uint32_t rootLen, const uint8_t
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
     /* X2: an EC key cannot check an HSS signature, nor an HSS key an ECDSA one */
     SSF_ASSERT(SSFX509Parse(_utTestCertDER, sizeof(_utTestCertDER), &other));
-    SSF_ASSERT((!SSFX509IsKeyHSSLMS(&other)) && (!SSFX509IsSigHSSLMS(&other)));
+    SSF_ASSERT(SSFX509KeyAlg(&other, NULL) != SSF_X509_KEY_ALG_HSSLMS);
+    SSF_ASSERT(SSFX509SigAlg(&other, NULL) != SSF_X509_SIG_ALG_HSSLMS);
     SSF_ASSERT(SSFX509VerifyCertSignature(&leaf, &other) == false);
     SSF_ASSERT(_UTVerifyBoth(&other, _utOidHss, sizeof(_utOidHss), NULL, 0, NULL, 0,
                              leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
@@ -1814,7 +1814,8 @@ static void _UTHssLms(void)
 
         /* X1: the RFC 9802 Appendix A certificate verifies itself */
         SSF_ASSERT(SSFX509Parse(_utX509Rfc9802Cert, len, &c));
-        SSF_ASSERT(SSFX509IsKeyHSSLMS(&c) && SSFX509IsSigHSSLMS(&c));
+        SSF_ASSERT(SSFX509KeyAlg(&c, NULL) == SSF_X509_KEY_ALG_HSSLMS);
+        SSF_ASSERT(SSFX509SigAlg(&c, NULL) == SSF_X509_SIG_ALG_HSSLMS);
         SSF_ASSERT((c.pubKeyLen == 60u) && (c.signatureLen == 1296u));
         SSF_ASSERT(SSFX509VerifyCertSignature(&c, &c));
         SSF_ASSERT(SSFLMSVerify(c.pubKey, c.pubKeyLen, c.signature, c.signatureLen, c.tbsRaw,
@@ -1886,24 +1887,21 @@ static uint8_t _utMldsaCopy[8192];              /* ML-DSA certificates edited by
 #define _UT_MLDSA_OID_LEN (9u)
 
 /* --------------------------------------------------------------------------------------------- */
-/* Asserts that cert's key is of ML-DSA set keySet and its signature of sigSet (44, 65 or 87),   */
-/* by the helpers, and that no other key or signature helper claims it.                          */
+/* Asserts that cert's key is of ML-DSA set keySet and its signature of sigSet (44, 65 or 87)    */
+/* by SSFX509KeyAlg and SSFX509SigAlg.                                                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTMldsaIs(const SSFX509Cert_t *cert, uint32_t keySet, uint32_t sigSet)
 {
     SSF_REQUIRE(cert != NULL);
+    SSF_REQUIRE((keySet == 44u) || (keySet == 65u) || (keySet == 87u));
+    SSF_REQUIRE((sigSet == 44u) || (sigSet == 65u) || (sigSet == 87u));
 
-    SSF_ASSERT(SSFX509IsKeyMLDSA44(cert) == (keySet == 44u));
-    SSF_ASSERT(SSFX509IsKeyMLDSA65(cert) == (keySet == 65u));
-    SSF_ASSERT(SSFX509IsKeyMLDSA87(cert) == (keySet == 87u));
-    SSF_ASSERT(SSFX509IsSigMLDSA44(cert) == (sigSet == 44u));
-    SSF_ASSERT(SSFX509IsSigMLDSA65(cert) == (sigSet == 65u));
-    SSF_ASSERT(SSFX509IsSigMLDSA87(cert) == (sigSet == 87u));
-    SSF_ASSERT((!SSFX509IsKeyRSA(cert)) && (!SSFX509IsKeyP256(cert)) &&
-               (!SSFX509IsKeyP384(cert)) && (!SSFX509IsKeyEd25519(cert)) &&
-               (!SSFX509IsKeyHSSLMS(cert)) && (!SSFX509IsSigECDSASHA256(cert)) &&
-               (!SSFX509IsSigEd25519(cert)) && (!SSFX509IsSigHSSLMS(cert)));
-    SSF_ASSERT((!SSFX509IsKeySLHDSA(cert, NULL)) && (!SSFX509IsSigSLHDSA(cert, NULL)));
+    SSF_ASSERT(SSFX509KeyAlg(cert, NULL) ==
+               ((keySet == 44u) ? SSF_X509_KEY_ALG_MLDSA44 :
+                (keySet == 65u) ? SSF_X509_KEY_ALG_MLDSA65 : SSF_X509_KEY_ALG_MLDSA87));
+    SSF_ASSERT(SSFX509SigAlg(cert, NULL) ==
+               ((sigSet == 44u) ? SSF_X509_SIG_ALG_MLDSA44 :
+                (sigSet == 65u) ? SSF_X509_SIG_ALG_MLDSA65 : SSF_X509_SIG_ALG_MLDSA87));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2183,8 +2181,7 @@ static uint8_t _utSlhdsaCopy[51200];            /* SLH-DSA certificates edited b
 
 /* --------------------------------------------------------------------------------------------- */
 /* Asserts that cert's key is of SLH-DSA set keySet and its signature of sigSet (_UT_SLHDSA_NONE */
-/* for neither), by the helpers with and without the set out, and that the ML-DSA and HSS        */
-/* helpers do not claim it.                                                                      */
+/* for neither), by SSFX509KeyAlg and SSFX509SigAlg with and without the set out.                */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTSlhdsaIs(const SSFX509Cert_t *cert, SSFSLHDSAParam_t keySet,
                         SSFSLHDSAParam_t sigSet)
@@ -2194,18 +2191,17 @@ static void _UTSlhdsaIs(const SSFX509Cert_t *cert, SSFSLHDSAParam_t keySet,
     SSF_REQUIRE(cert != NULL);
 
     p = SSF_SLHDSA_PARAM_MAX;
-    SSF_ASSERT(SSFX509IsKeySLHDSA(cert, &p) == (keySet != _UT_SLHDSA_NONE));
+    SSF_ASSERT((SSFX509KeyAlg(cert, &p) == SSF_X509_KEY_ALG_SLHDSA) ==
+               (keySet != _UT_SLHDSA_NONE));
     SSF_ASSERT(p == ((keySet != _UT_SLHDSA_NONE) ? keySet : SSF_SLHDSA_PARAM_MAX));
-    SSF_ASSERT(SSFX509IsKeySLHDSA(cert, NULL) == (keySet != _UT_SLHDSA_NONE));
+    SSF_ASSERT((SSFX509KeyAlg(cert, NULL) == SSF_X509_KEY_ALG_SLHDSA) ==
+               (keySet != _UT_SLHDSA_NONE));
     p = SSF_SLHDSA_PARAM_MAX;
-    SSF_ASSERT(SSFX509IsSigSLHDSA(cert, &p) == (sigSet != _UT_SLHDSA_NONE));
+    SSF_ASSERT((SSFX509SigAlg(cert, &p) == SSF_X509_SIG_ALG_SLHDSA) ==
+               (sigSet != _UT_SLHDSA_NONE));
     SSF_ASSERT(p == ((sigSet != _UT_SLHDSA_NONE) ? sigSet : SSF_SLHDSA_PARAM_MAX));
-    SSF_ASSERT(SSFX509IsSigSLHDSA(cert, NULL) == (sigSet != _UT_SLHDSA_NONE));
-    SSF_ASSERT((!SSFX509IsKeyMLDSA44(cert)) && (!SSFX509IsKeyMLDSA65(cert)) &&
-               (!SSFX509IsKeyMLDSA87(cert)) && (!SSFX509IsSigMLDSA44(cert)) &&
-               (!SSFX509IsSigMLDSA65(cert)) && (!SSFX509IsSigMLDSA87(cert)) &&
-               (!SSFX509IsKeyHSSLMS(cert)) && (!SSFX509IsSigHSSLMS(cert)) &&
-               (!SSFX509IsKeyEd25519(cert)) && (!SSFX509IsSigEd25519(cert)));
+    SSF_ASSERT((SSFX509SigAlg(cert, NULL) == SSF_X509_SIG_ALG_SLHDSA) ==
+               (sigSet != _UT_SLHDSA_NONE));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2253,7 +2249,8 @@ static void _UTSlhdsaRfc(void)
         _utSlhdsaCopy[sigAt] = notPure[k];
         _utSlhdsaCopy[(size_t)(c.outerSigAlgOidRaw - _utX509Rfc9909Cert) + 8u] = notPure[k];
         SSF_ASSERT(SSFX509Parse(_utSlhdsaCopy, derLen, &bad));
-        SSF_ASSERT((!SSFX509IsKeySLHDSA(&bad, NULL)) && (!SSFX509IsSigSLHDSA(&bad, NULL)));
+        SSF_ASSERT(SSFX509KeyAlg(&bad, NULL) != SSF_X509_KEY_ALG_SLHDSA);
+        SSF_ASSERT(SSFX509SigAlg(&bad, NULL) != SSF_X509_SIG_ALG_SLHDSA);
         SSF_ASSERT(SSFX509VerifyCertSignature(&bad, &bad) == false);
     }
     /* The last pure set, SHAKE-256f (0x1F), is SLH-DSA to the helpers */
@@ -2267,7 +2264,8 @@ static void _UTSlhdsaRfc(void)
     SSF_ASSERT(SSFX509Parse(_utSlhdsaCopy, derLen, &bad));
     bad.pubKeyAlgOidRawLen = _UT_SLHDSA_OID_LEN - 1u;
     bad.sigAlgOidRawLen = _UT_SLHDSA_OID_LEN + 1u;
-    SSF_ASSERT((!SSFX509IsKeySLHDSA(&bad, NULL)) && (!SSFX509IsSigSLHDSA(&bad, NULL)));
+    SSF_ASSERT(SSFX509KeyAlg(&bad, NULL) != SSF_X509_KEY_ALG_SLHDSA);
+    SSF_ASSERT(SSFX509SigAlg(&bad, NULL) != SSF_X509_SIG_ALG_SLHDSA);
 
     /* Y4: the C.1 key file holds the certificate's key, which verifies its signature */
     _UTPubKeyFileFaults(_utX509Rfc9909KeyPem, &key);
@@ -2511,7 +2509,7 @@ static void _UTSlhdsa(void)
         SSF_ASSERT(SSFX509Parse(_utX509SlhdsaMixedLeaf, sizeof(_utX509SlhdsaMixedLeaf),
                                 &mixed));
         _UTSlhdsaIs(&mixed, _UT_SLHDSA_NONE, SSF_SLHDSA_PARAM_SHA2_128S);
-        SSF_ASSERT(SSFX509IsKeyP256(&mixed));
+        SSF_ASSERT(SSFX509KeyAlg(&mixed, NULL) == SSF_X509_KEY_ALG_P256);
         SSF_ASSERT(SSFX509VerifyCertSignature(&mixed, &root128s));
         SSF_ASSERT(SSFX509VerifyCertSignature(&mixed, &root128f) == false);
         SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
@@ -3430,8 +3428,8 @@ void SSFX509UnitTest(void)
     SSF_ASSERT(cert.serialLen > 0);
 
     /* ---- Signature algorithm: ECDSA with SHA-256 ---- */
-    SSF_ASSERT(SSFX509IsSigECDSASHA256(&cert) == true);
-    SSF_ASSERT(SSFX509IsKeyRSA(&cert) == false);
+    SSF_ASSERT(SSFX509SigAlg(&cert, NULL) == SSF_X509_SIG_ALG_ECDSA_SHA256);
+    SSF_ASSERT(SSFX509KeyAlg(&cert, NULL) != SSF_X509_KEY_ALG_RSA);
 
     /* ---- Subject DN ---- */
     SSF_ASSERT(cert.subject.cn != NULL);
@@ -3464,9 +3462,9 @@ void SSFX509UnitTest(void)
 
     /* ---- Public key: EC on the build's test curve ---- */
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
-    SSF_ASSERT(SSFX509IsKeyP256(&cert) == true);
+    SSF_ASSERT(SSFX509KeyAlg(&cert, NULL) == SSF_X509_KEY_ALG_P256);
 #else
-    SSF_ASSERT(SSFX509IsKeyP384(&cert) == true);
+    SSF_ASSERT(SSFX509KeyAlg(&cert, NULL) == SSF_X509_KEY_ALG_P384);
 #endif /* SSF_EC_CONFIG_ENABLE_P256 */
     SSF_ASSERT(cert.pubKey != NULL);
     /* Uncompressed point: 04 || X || Y */
@@ -3610,12 +3608,12 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(parsed.notAfter == 1750000000ull);
 
         /* Public key */
-        SSF_ASSERT(SSFX509IsKeyP256(&parsed) == true);
+        SSF_ASSERT(SSFX509KeyAlg(&parsed, NULL) == SSF_X509_KEY_ALG_P256);
         SSF_ASSERT(parsed.pubKeyLen == 65u);
         SSF_ASSERT(memcmp(parsed.pubKey, fakePubKey, 65) == 0);
 
         /* Algorithm */
-        SSF_ASSERT(SSFX509IsSigECDSASHA256(&parsed) == true);
+        SSF_ASSERT(SSFX509SigAlg(&parsed, NULL) == SSF_X509_SIG_ALG_ECDSA_SHA256);
 
         /* Extensions */
         SSF_ASSERT(parsed.hasBasicConstraints == true);
@@ -3924,19 +3922,19 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509Parse(_utTestCertDER, sizeof(_utTestCertDER), &oc) == true);
 
         /* 4a. Positive: ECDSA cert on the build's test curve */
-        SSF_ASSERT(SSFX509IsSigECDSASHA256(&oc) == true);
+        SSF_ASSERT(SSFX509SigAlg(&oc, NULL) == SSF_X509_SIG_ALG_ECDSA_SHA256);
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
-        SSF_ASSERT(SSFX509IsKeyP256(&oc) == true);
+        SSF_ASSERT(SSFX509KeyAlg(&oc, NULL) == SSF_X509_KEY_ALG_P256);
 #else
-        SSF_ASSERT(SSFX509IsKeyP384(&oc) == true);
+        SSF_ASSERT(SSFX509KeyAlg(&oc, NULL) == SSF_X509_KEY_ALG_P384);
 #endif /* SSF_EC_CONFIG_ENABLE_P256 */
 
         /* 4b. Negative: not RSA, not the other curve */
-        SSF_ASSERT(SSFX509IsKeyRSA(&oc) == false);
+        SSF_ASSERT(SSFX509KeyAlg(&oc, NULL) != SSF_X509_KEY_ALG_RSA);
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
-        SSF_ASSERT(SSFX509IsKeyP384(&oc) == false);
+        SSF_ASSERT(SSFX509KeyAlg(&oc, NULL) != SSF_X509_KEY_ALG_P384);
 #else
-        SSF_ASSERT(SSFX509IsKeyP256(&oc) == false);
+        SSF_ASSERT(SSFX509KeyAlg(&oc, NULL) != SSF_X509_KEY_ALG_P256);
 #endif /* SSF_EC_CONFIG_ENABLE_P256 */
 
         /* 4c. X509-03: a curve named under another key algorithm (id-ecDH) is not an EC */
@@ -3968,19 +3966,15 @@ void SSFX509UnitTest(void)
                 SSF_ASSERT(SSFX509EncodeCert(der, sizeof(der), &gp, fakeSig, sizeof(fakeSig),
                                              &derLen));
                 SSF_ASSERT(SSFX509Parse(der, derLen, &oc));
-                SSF_ASSERT(SSFX509IsKeyP256(&oc) == ((!is384) && (!isEcdh)));
-                SSF_ASSERT(SSFX509IsKeyP384(&oc) == (is384 && (!isEcdh)));
+                SSF_ASSERT((SSFX509KeyAlg(&oc, NULL) == SSF_X509_KEY_ALG_P256) ==
+                           ((!is384) && (!isEcdh)));
+                SSF_ASSERT((SSFX509KeyAlg(&oc, NULL) == SSF_X509_KEY_ALG_P384) ==
+                           (is384 && (!isEcdh)));
             }
         }
 
-        /* 4c. Negative: RSA-related OID helpers */
-        SSF_ASSERT(SSFX509IsSigRSAPKCS1SHA256(&oc) == false);
-        SSF_ASSERT(SSFX509IsSigRSAPKCS1SHA384(&oc) == false);
-        SSF_ASSERT(SSFX509IsSigRSAPSSSHA256(&oc) == false);
-        SSF_ASSERT(SSFX509IsSigRSAPSSSHA384(&oc) == false);
-
-        /* 4d. Negative: not ECDSA-SHA384 */
-        SSF_ASSERT(SSFX509IsSigECDSASHA384(&oc) == false);
+        /* 4c. Negative: an ECDSA-SHA256 signature is no RSA or ECDSA-SHA384 one */
+        SSF_ASSERT(SSFX509SigAlg(&oc, NULL) == SSF_X509_SIG_ALG_ECDSA_SHA256);
     }
 
     /* ---- 5. Extension Parsing ---- */
@@ -5314,8 +5308,8 @@ void SSFX509UnitTest(void)
         certStub.sigAlgParams = pssParamsSHA256Salt32;
         certStub.sigAlgParamsLen = sizeof(pssParamsSHA256Salt32);
 
-        SSF_ASSERT(SSFX509IsSigRSAPSSSHA256(&certStub) == true);
-        SSF_ASSERT(SSFX509IsSigRSAPSSSHA384(&certStub) == false);
+        SSF_ASSERT(SSFX509SigAlg(&certStub, NULL) == SSF_X509_SIG_ALG_RSA_PSS_SHA256);
+        SSF_ASSERT(SSFX509SigAlg(&certStub, NULL) != SSF_X509_SIG_ALG_RSA_PSS_SHA384);
         SSF_ASSERT(SSFX509VerifyCertSignature(&certStub, &issuerStub) == true);
 
         /* ---- RSA-PSS-SHA384: verify succeeds when PSS parameters name SHA-384 ---- */
@@ -5342,8 +5336,8 @@ void SSFX509UnitTest(void)
             certStub.sigAlgParamsLen = sizeof(pssParamsSHA384);
 
             /* The helpers check the hash named by the PSS parameters, not just the OID */
-            SSF_ASSERT(SSFX509IsSigRSAPSSSHA256(&certStub) == false);
-            SSF_ASSERT(SSFX509IsSigRSAPSSSHA384(&certStub) == true);
+            SSF_ASSERT(SSFX509SigAlg(&certStub, NULL) != SSF_X509_SIG_ALG_RSA_PSS_SHA256);
+            SSF_ASSERT(SSFX509SigAlg(&certStub, NULL) == SSF_X509_SIG_ALG_RSA_PSS_SHA384);
             SSF_ASSERT(SSFX509VerifyCertSignature(&certStub, &issuerStub) == true);
         }
 
@@ -5353,8 +5347,8 @@ void SSFX509UnitTest(void)
             certStub.signatureLen = (uint32_t)sig256Len;
             certStub.sigAlgParams = NULL;
             certStub.sigAlgParamsLen = 0;
-            SSF_ASSERT(SSFX509IsSigRSAPSSSHA256(&certStub) == false);
-            SSF_ASSERT(SSFX509IsSigRSAPSSSHA384(&certStub) == false);
+            SSF_ASSERT(SSFX509SigAlg(&certStub, NULL) != SSF_X509_SIG_ALG_RSA_PSS_SHA256);
+            SSF_ASSERT(SSFX509SigAlg(&certStub, NULL) != SSF_X509_SIG_ALG_RSA_PSS_SHA384);
             SSF_ASSERT(SSFX509VerifyCertSignature(&certStub, &issuerStub) == false);
         }
 
@@ -5670,9 +5664,9 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(certDerLen > 0u);
 
         SSF_ASSERT(SSFX509Parse(certDer, certDerLen, &parsed) == true);
-        SSF_ASSERT(SSFX509IsSigRSAPKCS1SHA512(&parsed) == true);
-        SSF_ASSERT(SSFX509IsSigRSAPKCS1SHA256(&parsed) == false);
-        SSF_ASSERT(SSFX509IsSigRSAPKCS1SHA384(&parsed) == false);
+        SSF_ASSERT(SSFX509SigAlg(&parsed, NULL) == SSF_X509_SIG_ALG_RSA_PKCS1_SHA512);
+        SSF_ASSERT(SSFX509SigAlg(&parsed, NULL) != SSF_X509_SIG_ALG_RSA_PKCS1_SHA256);
+        SSF_ASSERT(SSFX509SigAlg(&parsed, NULL) != SSF_X509_SIG_ALG_RSA_PKCS1_SHA384);
         SSF_ASSERT(SSFX509VerifyCertSignature(&parsed, &parsed) == true);
 
         /* COV-3d: plain rsaEncryption with a SHA-512 digest algorithm (CMS, RFC 3370 3.2) */
@@ -6212,19 +6206,18 @@ void SSFX509UnitTest(void)
 
         /* Parse back and verify algorithm identification */
         SSF_ASSERT(SSFX509Parse(edCertDer, edCertDerLen, &edParsed) == true);
-        SSF_ASSERT(SSFX509IsSigEd25519(&edParsed) == true);
-        SSF_ASSERT(SSFX509IsSigECDSASHA256(&edParsed) == false);
-        SSF_ASSERT(SSFX509IsKeyRSA(&edParsed) == false);
+        SSF_ASSERT(SSFX509SigAlg(&edParsed, NULL) == SSF_X509_SIG_ALG_ED25519);
+        SSF_ASSERT(SSFX509SigAlg(&edParsed, NULL) != SSF_X509_SIG_ALG_ECDSA_SHA256);
+        SSF_ASSERT(SSFX509KeyAlg(&edParsed, NULL) != SSF_X509_KEY_ALG_RSA);
         SSF_ASSERT(edParsed.pubKeyLen == SSF_ED25519_PUB_KEY_SIZE);
         SSF_ASSERT(edParsed.signatureLen == SSF_ED25519_SIG_SIZE);
         SSF_ASSERT(edParsed.ecCurveOidRaw == NULL);
 
         /* IsKey* tests the subject key, IsSig* the issuer's algorithm; self-signed: both Ed25519 */
-        SSF_ASSERT(SSFX509IsKeyEd25519(&edParsed) == true);
-        SSF_ASSERT(SSFX509IsSigEd25519(&edParsed) == true);
-        SSF_ASSERT(SSFX509IsKeyP256(&edParsed) == false);
-        SSF_ASSERT(SSFX509IsSigECDSASHA256(&edParsed) == false);
-        SSF_ASSERT_TEST(SSFX509IsKeyEd25519(NULL));
+        SSF_ASSERT(SSFX509KeyAlg(&edParsed, NULL) == SSF_X509_KEY_ALG_ED25519);
+        SSF_ASSERT(SSFX509SigAlg(&edParsed, NULL) == SSF_X509_SIG_ALG_ED25519);
+        SSF_ASSERT(SSFX509KeyAlg(&edParsed, NULL) != SSF_X509_KEY_ALG_P256);
+        SSF_ASSERT(SSFX509SigAlg(&edParsed, NULL) != SSF_X509_SIG_ALG_ECDSA_SHA256);
 
         /* Ed25519 key issued by an ECDSA CA: key Ed25519, signature not (placeholder sig) */
         {
@@ -6240,9 +6233,9 @@ void SSFX509UnitTest(void)
             ep.sigAlgOidRawLen = sizeof(edOid);
             SSF_ASSERT(mixedLen > 0u);
             SSF_ASSERT(SSFX509Parse(mixedDer, mixedLen, &mixed) == true);
-            SSF_ASSERT(SSFX509IsKeyEd25519(&mixed) == true);
-            SSF_ASSERT(SSFX509IsSigEd25519(&mixed) == false);
-            SSF_ASSERT(SSFX509IsSigECDSASHA256(&mixed) == true);
+            SSF_ASSERT(SSFX509KeyAlg(&mixed, NULL) == SSF_X509_KEY_ALG_ED25519);
+            SSF_ASSERT(SSFX509SigAlg(&mixed, NULL) != SSF_X509_SIG_ALG_ED25519);
+            SSF_ASSERT(SSFX509SigAlg(&mixed, NULL) == SSF_X509_SIG_ALG_ECDSA_SHA256);
         }
 
         /* Verify signature using our Ed25519 module directly against the parsed TBS */
@@ -7330,8 +7323,8 @@ void SSFX509UnitTest(void)
 
         SSF_ASSERT(SSFX509Parse(sslcomRootEccDer, sizeof(sslcomRootEccDer), &rootCert) == true);
         /* Confirm the cross-curve pairing: ecdsa-with-SHA256 sigAlg, P-384 key */
-        SSF_ASSERT(SSFX509IsSigECDSASHA256(&rootCert) == true);
-        SSF_ASSERT(SSFX509IsKeyP384(&rootCert) == true);
+        SSF_ASSERT(SSFX509SigAlg(&rootCert, NULL) == SSF_X509_SIG_ALG_ECDSA_SHA256);
+        SSF_ASSERT(SSFX509KeyAlg(&rootCert, NULL) == SSF_X509_KEY_ALG_P384);
 
         /* Self-signed root: the curve comes from cert.ecCurveOidRaw (P-384), not the sigAlg OID */
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
@@ -7519,7 +7512,7 @@ void SSFX509UnitTest(void)
         p.sigAlgOidRaw = rsaSha256Oid;
         p.sigAlgOidRawLen = sizeof(rsaSha256Oid);
         _utGenCheckConsistent(&p, fakeSig, 512u, out, sizeof(out), &parsed);
-        SSF_ASSERT(SSFX509IsKeyRSA(&parsed) == true);
+        SSF_ASSERT(SSFX509KeyAlg(&parsed, NULL) == SSF_X509_KEY_ALG_RSA);
 
         /* Every DN attribute at its RFC 5280 Appendix A upper bound */
         _utGenBaseParams(&p, serial, bigKey, 65u);
@@ -7996,7 +7989,7 @@ void SSFX509UnitTest(void)
         uint32_t chainLen[1];
 
         SSF_ASSERT(SSFX509Parse(pss20Der, sizeof(pss20Der), &pss) == true);
-        SSF_ASSERT(SSFX509IsSigRSAPSSSHA256(&pss) == true);
+        SSF_ASSERT(SSFX509SigAlg(&pss, NULL) == SSF_X509_SIG_ALG_RSA_PSS_SHA256);
         /* With RSA-PSS compiled out the signature fails closed */
         SSF_ASSERT(SSFX509VerifyCertSignature(&pss, &pss) == (_UT_RSA_PSS_VERIFY == 1u));
         chain[0] = pss20Der;
@@ -9234,17 +9227,8 @@ void SSFX509UnitTest(void)
         SSF_ASSERT_TEST(SSFX509Parse(NULL, sizeof(_utTestCertDER), &c));
         SSF_ASSERT_TEST(SSFX509Parse(_utTestCertDER, sizeof(_utTestCertDER), NULL));
         SSF_ASSERT_TEST(SSFX509IsValid(NULL, now));
-        SSF_ASSERT_TEST(SSFX509IsSigECDSASHA256(NULL));
-        SSF_ASSERT_TEST(SSFX509IsSigECDSASHA384(NULL));
-        SSF_ASSERT_TEST(SSFX509IsKeyRSA(NULL));
-        SSF_ASSERT_TEST(SSFX509IsKeyP256(NULL));
-        SSF_ASSERT_TEST(SSFX509IsKeyP384(NULL));
-        SSF_ASSERT_TEST(SSFX509IsSigRSAPSSSHA256(NULL));
-        SSF_ASSERT_TEST(SSFX509IsSigRSAPSSSHA384(NULL));
-        SSF_ASSERT_TEST(SSFX509IsSigRSAPKCS1SHA256(NULL));
-        SSF_ASSERT_TEST(SSFX509IsSigRSAPKCS1SHA384(NULL));
-        SSF_ASSERT_TEST(SSFX509IsSigRSAPKCS1SHA512(NULL));
-        SSF_ASSERT_TEST(SSFX509IsSigEd25519(NULL));
+        SSF_ASSERT_TEST(SSFX509KeyAlg(NULL, NULL));
+        SSF_ASSERT_TEST(SSFX509SigAlg(NULL, NULL));
 
         /* Verification helpers */
         SSF_ASSERT_TEST(SSFX509VerifyCertSignature(NULL, &c));
@@ -10539,13 +10523,7 @@ void SSFX509UnitTest(void)
         n = _utSelfSign(&p, pubKey, sizeof(pubKey), out, sizeof(out));
         SSF_ASSERT(n != 0u);
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
-        SSF_ASSERT((SSFX509IsSigECDSASHA256(&parsed) == false) &&
-                   (SSFX509IsSigECDSASHA384(&parsed) == false));
-        SSF_ASSERT((SSFX509IsSigRSAPKCS1SHA256(&parsed) == false) &&
-                   (SSFX509IsSigRSAPKCS1SHA384(&parsed) == false));
-        SSF_ASSERT((SSFX509IsSigRSAPKCS1SHA512(&parsed) == false) &&
-                   (SSFX509IsSigRSAPSSSHA256(&parsed) == false));
-        SSF_ASSERT(SSFX509IsSigEd25519(&parsed) == false);
+        SSF_ASSERT(SSFX509SigAlg(&parsed, NULL) == SSF_X509_SIG_ALG_UNKNOWN);
         SSF_ASSERT(SSFX509VerifyCertSignature(&parsed, &parsed) == false);
         chain[0] = out;
         chainLen[0] = n;
@@ -10657,7 +10635,7 @@ void SSFX509UnitTest(void)
 
         /* Baseline: a correct PSS cert verifies against itself */
         _PSS_CERT(pssSalt32);
-        SSF_ASSERT(SSFX509IsKeyRSA(&rsaCert) == true);
+        SSF_ASSERT(SSFX509KeyAlg(&rsaCert, NULL) == SSF_X509_KEY_ALG_RSA);
         SSF_ASSERT(SSFX509VerifyCertSignature(&rsaCert, &rsaCert) == true);
 
         /* AUDIT X509-2: an issuer whose RSA key BIT STRING is empty fails, never traps */
@@ -10914,8 +10892,9 @@ void SSFX509UnitTest(void)
         (void)SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n);
         SSF_ASSERT(n != 0u);
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
-        SSF_ASSERT(SSFX509IsSigEd25519(&parsed) == true);
-        SSF_ASSERT(SSFX509IsKeyEd25519(&parsed) == false);       /* Signed Ed25519, EC key */
+        SSF_ASSERT(SSFX509SigAlg(&parsed, NULL) == SSF_X509_SIG_ALG_ED25519);
+        /* Signed Ed25519, EC key */
+        SSF_ASSERT(SSFX509KeyAlg(&parsed, NULL) != SSF_X509_KEY_ALG_ED25519);
         SSF_ASSERT(parsed.pubKeyLen == 65u);
         SSF_ASSERT(SSFX509VerifyCertSignature(&parsed, &parsed) == false);
         _utGenBaseParams(&p, serial, fakeKey32, 32u);

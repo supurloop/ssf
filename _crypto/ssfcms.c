@@ -1527,8 +1527,8 @@ static bool _SSFCMSStreamBeginDirect(SSFCMSStreamContext_t *ctx)
     si = &ctx->sd->signers[ctx->signerIndex];
 
     /* Does the chain-verified signer certificate fail to parse again, or hold no HSS key? */
-    if ((!SSFX509Parse(ctx->signerDer, ctx->signerDerLen, &cert)) || (!SSFX509IsKeyHSSLMS(&cert)) ||
-        (cert.pubKeyLen < 8u))
+    if ((!SSFX509Parse(ctx->signerDer, ctx->signerDerLen, &cert)) ||
+        (SSFX509KeyAlg(&cert, NULL) != SSF_X509_KEY_ALG_HSSLMS) || (cert.pubKeyLen < 8u))
     {
         /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: signer[%u] key is not HSS/LMS",

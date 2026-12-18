@@ -1675,246 +1675,6 @@ bool SSFX509IsValid(const SSFX509Cert_t *cert, uint64_t nowUnixSec)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is ecdsa-with-SHA256, else false.                     */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigECDSASHA256(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _SSFX509OidEcdsaSHA256, sizeof(_SSFX509OidEcdsaSHA256));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the public key algorithm is rsaEncryption, else false.                        */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsKeyRSA(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _SSFX509OidRSA, sizeof(_SSFX509OidRSA));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the key is id-ecPublicKey on P-256, else false.                               */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsKeyP256(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return (_SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                             _SSFX509OidEcPubKey, sizeof(_SSFX509OidEcPubKey)) &&
-            _SSFX509OIDMatch(cert->ecCurveOidRaw, cert->ecCurveOidRawLen,
-                             _SSFX509OidP256, sizeof(_SSFX509OidP256)));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* ADDITIONAL OID HELPERS                                                                        */
-/* --------------------------------------------------------------------------------------------- */
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the key is id-ecPublicKey on P-384, else false.                               */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsKeyP384(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return (_SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                             _SSFX509OidEcPubKey, sizeof(_SSFX509OidEcPubKey)) &&
-            _SSFX509OIDMatch(cert->ecCurveOidRaw, cert->ecCurveOidRawLen,
-                             _SSFX509OidP384, sizeof(_SSFX509OidP384)));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is ecdsa-with-SHA384, else false.                     */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigECDSASHA384(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _SSFX509OidEcdsaSHA384, sizeof(_SSFX509OidEcdsaSHA384));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is id-RSASSA-PSS with hash, else false.               */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509IsRSAPSSHash(const SSFX509Cert_t *cert, SSFRSAHash_t hash)
-{
-#if _SSF_X509_RSA_PSS == 1
-    SSFRSAHash_t pssHash;
-    uint32_t saltLen;
-#endif /* _SSF_X509_RSA_PSS == 1 */
-
-    SSF_REQUIRE(cert != NULL);
-    SSF_REQUIRE((hash > SSF_RSA_HASH_MIN) && (hash < SSF_RSA_HASH_MAX));
-
-    /* Is the signature algorithm anything but id-RSASSA-PSS? */
-    if (!_SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen, _SSFX509OidRSAPSS,
-                          sizeof(_SSFX509OidRSAPSS)))
-    {
-        /* Yes */
-        return false;
-    }
-#if _SSF_X509_RSA_PSS == 1
-    /* No, do the PSS parameters fail to parse? */
-    if (!_SSFX509ParsePSSParams(cert->sigAlgParams, cert->sigAlgParamsLen, &pssHash, &saltLen))
-    {
-        /* Yes, the parameters are absent, malformed or unsupported */
-        return false;
-    }
-    return (pssHash == hash);
-#else /* _SSF_X509_RSA_PSS == 1 */
-    /* No, PSS is compiled out so only the OID can be checked */
-    return true;
-#endif /* _SSF_X509_RSA_PSS == 1 */
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is RSA-PSS with SHA-256, else false.                  */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigRSAPSSSHA256(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509IsRSAPSSHash(cert, SSF_RSA_HASH_SHA256);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is RSA-PSS with SHA-384, else false.                  */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigRSAPSSSHA384(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509IsRSAPSSHash(cert, SSF_RSA_HASH_SHA384);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is sha256WithRSAEncryption, else false.               */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigRSAPKCS1SHA256(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _SSFX509OidRSAPKCS1SHA256, sizeof(_SSFX509OidRSAPKCS1SHA256));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is sha384WithRSAEncryption, else false.               */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigRSAPKCS1SHA384(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _SSFX509OidRSAPKCS1SHA384, sizeof(_SSFX509OidRSAPKCS1SHA384));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is sha512WithRSAEncryption, else false.               */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigRSAPKCS1SHA512(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _SSFX509OidRSAPKCS1SHA512, sizeof(_SSFX509OidRSAPKCS1SHA512));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the subject public key algorithm is id-Ed25519 (RFC 8410), else false.        */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsKeyEd25519(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _SSFX509OidEd25519, sizeof(_SSFX509OidEd25519));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is id-Ed25519 (RFC 8410), else false.                 */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigEd25519(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _SSFX509OidEd25519, sizeof(_SSFX509OidEd25519));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the subject public key algorithm is id-alg-hss-lms-hashsig, else false.       */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsKeyHSSLMS(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _SSFX509OidHSSLMS, sizeof(_SSFX509OidHSSLMS));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is id-alg-hss-lms-hashsig, else false.                */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigHSSLMS(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _SSFX509OidHSSLMS, sizeof(_SSFX509OidHSSLMS));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the subject public key algorithm is id-ml-dsa-44, else false.                 */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsKeyMLDSA44(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _SSFX509OidMLDSA44, sizeof(_SSFX509OidMLDSA44));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the subject public key algorithm is id-ml-dsa-65, else false.                 */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsKeyMLDSA65(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _SSFX509OidMLDSA65, sizeof(_SSFX509OidMLDSA65));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the subject public key algorithm is id-ml-dsa-87, else false.                 */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsKeyMLDSA87(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _SSFX509OidMLDSA87, sizeof(_SSFX509OidMLDSA87));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is id-ml-dsa-44, else false.                          */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigMLDSA44(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _SSFX509OidMLDSA44, sizeof(_SSFX509OidMLDSA44));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is id-ml-dsa-65, else false.                          */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _SSFX509OidMLDSA65, sizeof(_SSFX509OidMLDSA65));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is id-ml-dsa-87, else false.                          */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert)
-{
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _SSFX509OidMLDSA87, sizeof(_SSFX509OidMLDSA87));
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Returns true if oid is an id-slh-dsa-* OID, with its set in paramOutOpt if given              */
 /* --------------------------------------------------------------------------------------------- */
 bool _SSFX509SLHDSAOid(const uint8_t *oid, uint32_t oidLen, SSFSLHDSAParam_t *paramOutOpt)
@@ -1939,20 +1699,155 @@ bool _SSFX509SLHDSAOid(const uint8_t *oid, uint32_t oidLen, SSFSLHDSAParam_t *pa
     return true;
 }
 
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the public key algorithm is id-slh-dsa-*, with its set in paramOutOpt         */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt)
+/* An algorithm OID and the enum value it maps to */
+typedef struct
 {
-    SSF_REQUIRE(cert != NULL);
-    return _SSFX509SLHDSAOid(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen, paramOutOpt);
+    const uint8_t *oid;
+    uint8_t oidLen;
+    uint8_t alg;
+} _SSFX509AlgOid_t;
+
+/* Subject public key algorithms told apart by their OID alone */
+static const _SSFX509AlgOid_t _SSFX509KeyAlgs[] = {
+    { _SSFX509OidRSA, (uint8_t)sizeof(_SSFX509OidRSA), (uint8_t)SSF_X509_KEY_ALG_RSA },
+    { _SSFX509OidEd25519, (uint8_t)sizeof(_SSFX509OidEd25519), (uint8_t)SSF_X509_KEY_ALG_ED25519 },
+    { _SSFX509OidHSSLMS, (uint8_t)sizeof(_SSFX509OidHSSLMS), (uint8_t)SSF_X509_KEY_ALG_HSSLMS },
+    { _SSFX509OidMLDSA44, (uint8_t)sizeof(_SSFX509OidMLDSA44), (uint8_t)SSF_X509_KEY_ALG_MLDSA44 },
+    { _SSFX509OidMLDSA65, (uint8_t)sizeof(_SSFX509OidMLDSA65), (uint8_t)SSF_X509_KEY_ALG_MLDSA65 },
+    { _SSFX509OidMLDSA87, (uint8_t)sizeof(_SSFX509OidMLDSA87), (uint8_t)SSF_X509_KEY_ALG_MLDSA87 },
+};
+
+/* Signature algorithms told apart by their OID alone */
+static const _SSFX509AlgOid_t _SSFX509SigAlgs[] = {
+    { _SSFX509OidEcdsaSHA256, (uint8_t)sizeof(_SSFX509OidEcdsaSHA256),
+      (uint8_t)SSF_X509_SIG_ALG_ECDSA_SHA256 },
+    { _SSFX509OidEcdsaSHA384, (uint8_t)sizeof(_SSFX509OidEcdsaSHA384),
+      (uint8_t)SSF_X509_SIG_ALG_ECDSA_SHA384 },
+    { _SSFX509OidRSAPKCS1SHA256, (uint8_t)sizeof(_SSFX509OidRSAPKCS1SHA256),
+      (uint8_t)SSF_X509_SIG_ALG_RSA_PKCS1_SHA256 },
+    { _SSFX509OidRSAPKCS1SHA384, (uint8_t)sizeof(_SSFX509OidRSAPKCS1SHA384),
+      (uint8_t)SSF_X509_SIG_ALG_RSA_PKCS1_SHA384 },
+    { _SSFX509OidRSAPKCS1SHA512, (uint8_t)sizeof(_SSFX509OidRSAPKCS1SHA512),
+      (uint8_t)SSF_X509_SIG_ALG_RSA_PKCS1_SHA512 },
+    { _SSFX509OidEd25519, (uint8_t)sizeof(_SSFX509OidEd25519), (uint8_t)SSF_X509_SIG_ALG_ED25519 },
+    { _SSFX509OidHSSLMS, (uint8_t)sizeof(_SSFX509OidHSSLMS), (uint8_t)SSF_X509_SIG_ALG_HSSLMS },
+    { _SSFX509OidMLDSA44, (uint8_t)sizeof(_SSFX509OidMLDSA44), (uint8_t)SSF_X509_SIG_ALG_MLDSA44 },
+    { _SSFX509OidMLDSA65, (uint8_t)sizeof(_SSFX509OidMLDSA65), (uint8_t)SSF_X509_SIG_ALG_MLDSA65 },
+    { _SSFX509OidMLDSA87, (uint8_t)sizeof(_SSFX509OidMLDSA87), (uint8_t)SSF_X509_SIG_ALG_MLDSA87 },
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the table entry's alg for oid, or unknownAlg if no entry names it.                    */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFX509AlgLookup(const _SSFX509AlgOid_t *table, size_t tableLen,
+                                 const uint8_t *oid, uint32_t oidLen, uint8_t unknownAlg)
+{
+    size_t i;
+
+    SSF_REQUIRE(table != NULL);
+    SSF_REQUIRE((oid != NULL) || (oidLen == 0u));
+
+    for (i = 0; i < tableLen; i++)
+    {
+        /* Does this entry name oid? */
+        if (_SSFX509OIDMatch(oid, oidLen, table[i].oid, table[i].oidLen))
+        {
+            /* Yes */
+            return table[i].alg;
+        }
+    }
+    /* No entry does */
+    return unknownAlg;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is id-slh-dsa-*, with its set in paramOutOpt          */
+/* Returns the subject public key algorithm, with an SLH-DSA set in slhdsaOutOpt if given.       */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt)
+SSFX509KeyAlg_t SSFX509KeyAlg(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *slhdsaOutOpt)
 {
     SSF_REQUIRE(cert != NULL);
-    return _SSFX509SLHDSAOid(cert->sigAlgOidRaw, cert->sigAlgOidRawLen, paramOutOpt);
+
+    /* Is the key id-ecPublicKey? */
+    if (_SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
+                         _SSFX509OidEcPubKey, sizeof(_SSFX509OidEcPubKey)))
+    {
+        /* Yes, is its curve P-256? */
+        if (_SSFX509OIDMatch(cert->ecCurveOidRaw, cert->ecCurveOidRawLen,
+                             _SSFX509OidP256, sizeof(_SSFX509OidP256)))
+        {
+            /* Yes */
+            return SSF_X509_KEY_ALG_P256;
+        }
+        /* No, is it P-384? */
+        if (_SSFX509OIDMatch(cert->ecCurveOidRaw, cert->ecCurveOidRawLen,
+                             _SSFX509OidP384, sizeof(_SSFX509OidP384)))
+        {
+            /* Yes */
+            return SSF_X509_KEY_ALG_P384;
+        }
+        /* No, another curve */
+        return SSF_X509_KEY_ALG_UNKNOWN;
+    }
+    /* No, is it an id-slh-dsa-* key? */
+    if (_SSFX509SLHDSAOid(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen, slhdsaOutOpt))
+    {
+        /* Yes */
+        return SSF_X509_KEY_ALG_SLHDSA;
+    }
+    /* No */
+    return (SSFX509KeyAlg_t)_SSFX509AlgLookup(_SSFX509KeyAlgs,
+                                              sizeof(_SSFX509KeyAlgs) / sizeof(_SSFX509KeyAlgs[0]),
+                                              cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
+                                              (uint8_t)SSF_X509_KEY_ALG_UNKNOWN);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the signature algorithm, with an SLH-DSA set in slhdsaOutOpt if given.                */
+/* --------------------------------------------------------------------------------------------- */
+SSFX509SigAlg_t SSFX509SigAlg(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *slhdsaOutOpt)
+{
+#if _SSF_X509_RSA_PSS == 1
+    SSFRSAHash_t pssHash;
+    uint32_t saltLen;
+#endif /* _SSF_X509_RSA_PSS == 1 */
+
+    SSF_REQUIRE(cert != NULL);
+
+    /* Is the signature id-RSASSA-PSS? */
+    if (_SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen, _SSFX509OidRSAPSS,
+                         sizeof(_SSFX509OidRSAPSS)))
+    {
+#if _SSF_X509_RSA_PSS == 1
+        /* Yes, do its parameters parse to a hash this build supports? */
+        if (_SSFX509ParsePSSParams(cert->sigAlgParams, cert->sigAlgParamsLen, &pssHash,
+                                   &saltLen))
+        {
+            /* Yes, is it SHA-256? */
+            if (pssHash == SSF_RSA_HASH_SHA256)
+            {
+                /* Yes */
+                return SSF_X509_SIG_ALG_RSA_PSS_SHA256;
+            }
+            /* No, is it SHA-384? */
+            if (pssHash == SSF_RSA_HASH_SHA384)
+            {
+                /* Yes */
+                return SSF_X509_SIG_ALG_RSA_PSS_SHA384;
+            }
+        }
+#endif /* _SSF_X509_RSA_PSS == 1 */
+        /* No, the hash is absent, unsupported or (without PSS) unparsed */
+        return SSF_X509_SIG_ALG_UNKNOWN;
+    }
+    /* No, is it id-slh-dsa-*? */
+    if (_SSFX509SLHDSAOid(cert->sigAlgOidRaw, cert->sigAlgOidRawLen, slhdsaOutOpt))
+    {
+        /* Yes */
+        return SSF_X509_SIG_ALG_SLHDSA;
+    }
+    /* No */
+    return (SSFX509SigAlg_t)_SSFX509AlgLookup(_SSFX509SigAlgs,
+                                              sizeof(_SSFX509SigAlgs) / sizeof(_SSFX509SigAlgs[0]),
+                                              cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
+                                              (uint8_t)SSF_X509_SIG_ALG_UNKNOWN);
 }

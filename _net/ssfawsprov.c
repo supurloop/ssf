@@ -236,12 +236,12 @@ static bool _SSFAWSProvCertKeyIs(const SSFX509Cert_t *cert, SSFECCurve_t curve,
     if (curve == SSF_EC_CURVE_P384)
     {
         /* Yes if it is a P-384 key */
-        if (SSFX509IsKeyP384(cert) == false) return false;
+        if (SSFX509KeyAlg(cert, NULL) != SSF_X509_KEY_ALG_P384) return false;
     }
     else
     {
         /* Yes if it is a P-256 key */
-        if (SSFX509IsKeyP256(cert) == false) return false;
+        if (SSFX509KeyAlg(cert, NULL) != SSF_X509_KEY_ALG_P256) return false;
     }
     if ((cert->pubKeyAlgOidRawLen != sizeof(_SSFAWSProvOidEC)) ||
         (memcmp(cert->pubKeyAlgOidRaw, _SSFAWSProvOidEC, sizeof(_SSFAWSProvOidEC)) != 0))

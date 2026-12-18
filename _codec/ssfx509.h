@@ -180,6 +180,44 @@ typedef struct SSFX509Cert
     uint8_t signatureUnusedBits;
 } SSFX509Cert_t;
 
+/* A certificate's subject public key algorithm, as SSFX509KeyAlg reports it. */
+typedef enum SSFX509KeyAlg
+{
+    SSF_X509_KEY_ALG_MIN = -1,
+    SSF_X509_KEY_ALG_UNKNOWN,       /* Any algorithm not listed below */
+    SSF_X509_KEY_ALG_RSA,           /* rsaEncryption */
+    SSF_X509_KEY_ALG_P256,          /* id-ecPublicKey on secp256r1 */
+    SSF_X509_KEY_ALG_P384,          /* id-ecPublicKey on secp384r1 */
+    SSF_X509_KEY_ALG_ED25519,       /* id-Ed25519 (RFC 8410) */
+    SSF_X509_KEY_ALG_HSSLMS,        /* id-alg-hss-lms-hashsig (RFC 9802) */
+    SSF_X509_KEY_ALG_MLDSA44,       /* id-ml-dsa-44 (RFC 9881) */
+    SSF_X509_KEY_ALG_MLDSA65,       /* id-ml-dsa-65 */
+    SSF_X509_KEY_ALG_MLDSA87,       /* id-ml-dsa-87 */
+    SSF_X509_KEY_ALG_SLHDSA,        /* id-slh-dsa-*, any of the twelve pure sets (RFC 9909) */
+    SSF_X509_KEY_ALG_MAX
+} SSFX509KeyAlg_t;
+
+/* A certificate's signature algorithm (its issuer's), as SSFX509SigAlg reports it. */
+typedef enum SSFX509SigAlg
+{
+    SSF_X509_SIG_ALG_MIN = -1,
+    SSF_X509_SIG_ALG_UNKNOWN,           /* Any algorithm not listed below */
+    SSF_X509_SIG_ALG_ECDSA_SHA256,      /* ecdsa-with-SHA256 */
+    SSF_X509_SIG_ALG_ECDSA_SHA384,      /* ecdsa-with-SHA384 */
+    SSF_X509_SIG_ALG_RSA_PSS_SHA256,    /* RSASSA-PSS, parameters naming SHA-256 */
+    SSF_X509_SIG_ALG_RSA_PSS_SHA384,    /* RSASSA-PSS, parameters naming SHA-384 */
+    SSF_X509_SIG_ALG_RSA_PKCS1_SHA256,  /* sha256WithRSAEncryption */
+    SSF_X509_SIG_ALG_RSA_PKCS1_SHA384,  /* sha384WithRSAEncryption */
+    SSF_X509_SIG_ALG_RSA_PKCS1_SHA512,  /* sha512WithRSAEncryption */
+    SSF_X509_SIG_ALG_ED25519,           /* id-Ed25519 */
+    SSF_X509_SIG_ALG_HSSLMS,            /* id-alg-hss-lms-hashsig */
+    SSF_X509_SIG_ALG_MLDSA44,           /* id-ml-dsa-44 */
+    SSF_X509_SIG_ALG_MLDSA65,           /* id-ml-dsa-65 */
+    SSF_X509_SIG_ALG_MLDSA87,           /* id-ml-dsa-87 */
+    SSF_X509_SIG_ALG_SLHDSA,            /* id-slh-dsa-*, any of the twelve pure sets */
+    SSF_X509_SIG_ALG_MAX
+} SSFX509SigAlg_t;
+
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -190,30 +228,11 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut);
 /* Validity check: returns true if notBefore <= nowUnixSec <= notAfter (RFC 5280, inclusive). */
 bool SSFX509IsValid(const SSFX509Cert_t *cert, uint64_t nowUnixSec);
 
-/* OID comparison helpers: IsKey* test the subject public key, IsSig* the issuer's signature alg */
-bool SSFX509IsKeyRSA(const SSFX509Cert_t *cert);       /* Public key algorithm rsaEncryption */
-bool SSFX509IsKeyP256(const SSFX509Cert_t *cert);      /* EC public key on secp256r1 */
-bool SSFX509IsKeyP384(const SSFX509Cert_t *cert);      /* EC public key on secp384r1 */
-bool SSFX509IsKeyEd25519(const SSFX509Cert_t *cert);   /* Public key algorithm id-Ed25519 */
-bool SSFX509IsSigECDSASHA256(const SSFX509Cert_t *cert);    /* ecdsa-with-SHA256 */
-bool SSFX509IsSigECDSASHA384(const SSFX509Cert_t *cert);    /* ecdsa-with-SHA384 */
-bool SSFX509IsSigRSAPSSSHA256(const SSFX509Cert_t *cert);   /* RSASSA-PSS, params SHA-256 */
-bool SSFX509IsSigRSAPSSSHA384(const SSFX509Cert_t *cert);   /* RSASSA-PSS, params SHA-384 */
-bool SSFX509IsSigRSAPKCS1SHA256(const SSFX509Cert_t *cert); /* sha256WithRSAEncryption */
-bool SSFX509IsSigRSAPKCS1SHA384(const SSFX509Cert_t *cert); /* sha384WithRSAEncryption */
-bool SSFX509IsSigRSAPKCS1SHA512(const SSFX509Cert_t *cert); /* sha512WithRSAEncryption */
-bool SSFX509IsSigEd25519(const SSFX509Cert_t *cert);        /* id-Ed25519 */
-bool SSFX509IsKeyHSSLMS(const SSFX509Cert_t *cert);    /* id-alg-hss-lms-hashsig (RFC 9802) */
-bool SSFX509IsSigHSSLMS(const SSFX509Cert_t *cert);         /* id-alg-hss-lms-hashsig */
-bool SSFX509IsKeyMLDSA44(const SSFX509Cert_t *cert);   /* id-ml-dsa-44 (RFC 9881) */
-bool SSFX509IsKeyMLDSA65(const SSFX509Cert_t *cert);   /* id-ml-dsa-65 */
-bool SSFX509IsKeyMLDSA87(const SSFX509Cert_t *cert);   /* id-ml-dsa-87 */
-bool SSFX509IsSigMLDSA44(const SSFX509Cert_t *cert);        /* id-ml-dsa-44 */
-bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert);        /* id-ml-dsa-65 */
-bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert);        /* id-ml-dsa-87 */
-/* id-slh-dsa-* (RFC 9909): any of the twelve pure SLH-DSA sets, written to paramOutOpt if given */
-bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt);
-bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt);
+/* The subject public key's algorithm; an SLH-DSA key's set goes to slhdsaOutOpt if given. */
+SSFX509KeyAlg_t SSFX509KeyAlg(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *slhdsaOutOpt);
+
+/* The issuer's signature algorithm; an SLH-DSA signature's set goes to slhdsaOutOpt if given. */
+SSFX509SigAlg_t SSFX509SigAlg(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *slhdsaOutOpt);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Certificate generation                                                                        */

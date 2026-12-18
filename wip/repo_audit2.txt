@@ -45,7 +45,7 @@ HTTPC-3 Medium  ssfhttpc     DONE cancel + request in headFn: new request sent i
 AWSP-1  Medium  ssfawsprov   DONE Stop wipes topics ssfmqttc still reads: reset or use after free
 HTTPD-4 Medium  ssfhttpd     DONE head of a response that did not fit sent later: answers out of step
 RS-1    Medium  ssfrs        chunk size 4 with 8 symbols: 4 correctable errors reset the device
-X509-2  Low     ssfx509      failed checks against anchors are not limited
+X509-2  Low     ssfx509      DONE failed checks against anchors are not limited
 TLS-1   Low     ssftlsc/d    alert after a pending Finished goes out under the handshake key
 NTK-1   Low     ssfnettreck  FD_SET without a range check
 SM-4    Low     ssfsm        timer started in a slow handler fires late by the time used
@@ -102,7 +102,7 @@ INI-4  Low  [experiment]  _codec/ssfini.c:772-797  SSFINIGObjCreate
       section from a path lookup, so refuse it or document it.
 
 --- ssfx509 (with ssfcms, part 3) -------------------------------------------------------------------
-X509-2  Low  [experiment]  _codec/ssfx509.c:5111  _SSFX509FindAnchor
+X509-2  Low  DONE  [experiment]  _codec/ssfx509.c:5111  _SSFX509FindAnchor
     A gap in the fix of X509-1: failed checks against trust anchors are not counted by its limit. At
     each step of the path every anchor with the issuer's name, and no disagreeing key id, is tried.
     Scenario: a peer sends 6 certificates that all name a real anchor as subject and issuer. Worst
@@ -112,6 +112,9 @@ X509-2  Low  [experiment]  _codec/ssfx509.c:5111  _SSFX509FindAnchor
     Reach: a TLS server or a man in the middle, or a client of a server that asks for certificates.
     Fix: count failed anchor checks too, against one limit a little higher (for example 8), so a
       store with several roots of one name still works.
+    DONE: as proposed. A failed check against an anchor or a certificate sent counts toward one
+      limit of 8 per chain; the eighth ends the search with ERR_SIGNATURE. Tested with three wrong
+      anchors named like the issuer, the limit reached in either loop; red before the fix.
 
 --- Info --------------------------------------------------------------------------------------------
 [experiment] SSFJsonGetInt() rounds 1.5 to 2 with FLOAT_PARSE and cuts it to 1 without; not in

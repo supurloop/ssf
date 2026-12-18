@@ -66,9 +66,9 @@
 #error SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS must be 1 to 255.
 #endif
 
-/* Issuers sent whose key does not verify, in one chain, after which its search ends: each costs */
-/* a signature check, and a peer needs no trusted key to cause them                              */
-#define _SSF_X509_MAX_WRONG_ISSUERS (4u)
+/* Failed signature checks, against issuers sent or trust anchors, after which a chain's search  */
+/* ends: each costs a signature check, and a peer needs no trusted key to cause them             */
+#define _SSF_X509_MAX_FAILED_CHECKS (8u)
 
 /* RSA signature schemes this build verifies (each also needs an RSA key size enabled) */
 #if (SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1)
@@ -5106,13 +5106,14 @@ static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a trust anchor issued cert, parsed into *anchorOut; *refusedOut says why not  */
+/* Returns true if a trust anchor issued cert, parsed into *anchorOut; *refusedOut says why not. */
+/* Counts failed signature checks in *failedInOut and stops at _SSF_X509_MAX_FAILED_CHECKS.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t *certDer,
                                uint32_t certDerLen, const uint8_t **trustDer,
                                const uint32_t *trustDerLen, uint8_t trustCount,
                                const uint64_t *nowUnixSecOpt, SSFX509Cert_t *anchorOut,
-                               SSFX509VerifyCode_t *refusedOut)
+                               SSFX509VerifyCode_t *refusedOut, uint8_t *failedInOut)
 {
     uint8_t j;
 
@@ -5122,6 +5123,7 @@ static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t *certDer
     SSF_REQUIRE(trustDerLen != NULL);
     SSF_REQUIRE(anchorOut != NULL);
     SSF_REQUIRE(refusedOut != NULL);
+    SSF_REQUIRE(failedInOut != NULL);
 
     for (j = 0; j < trustCount; j++)
     {
@@ -5130,7 +5132,18 @@ static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t *certDer
         if (!_SSFX509NameEquals(&cert->issuer, &anchorOut->subject)) continue;
         if ((nowUnixSecOpt != NULL) && (!SSFX509IsValid(anchorOut, *nowUnixSecOpt))) continue;
         if (!SSFX509CheckSKIDAKID(cert, anchorOut)) continue;
-        if (!SSFX509VerifyCertSignature(cert, anchorOut)) continue;
+        /* Does the anchor's key fail to verify the signature? */
+        if (!SSFX509VerifyCertSignature(cert, anchorOut))
+        {
+            /* Yes, is it one failed check too many for the chain? */
+            (*failedInOut)++;
+            if (*failedInOut >= _SSF_X509_MAX_FAILED_CHECKS)
+            {
+                /* Yes, look no further */
+                return false;
+            }
+            continue;
+        }
 
         /* Is the anchor cert itself (pinned), or v1 or v2, whose CA status cannot be stated? */
         if (((certDerLen == trustDerLen[j]) && (memcmp(certDer, trustDer[j], certDerLen) == 0)) ||
@@ -5206,7 +5219,7 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
     bool onPath[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
     uint8_t path[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
     uint8_t pathLen;
-    uint8_t wrongIssuers = 0u;
+    uint8_t failed = 0u;
     bool matched = false;
     uint8_t numSubCAs;
     uint8_t i;
@@ -5261,10 +5274,20 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
 
         /* Did a trust anchor issue cur? */
         if (_SSFX509FindAnchor(subj, chainDer[cur], chainDerLen[cur], trustDer, trustDerLen,
-                               trustCount, nowUnixSecOpt, iss, &refused))
+                               trustCount, nowUnixSecOpt, iss, &refused, &failed))
         {
             /* Yes, the path is complete, and *iss holds the anchor from here on */
             break;
+        }
+        /* No, did too many checks against anchors fail? */
+        if (failed >= _SSF_X509_MAX_FAILED_CHECKS)
+        {
+            /* Yes, look no further */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "Chain: %u signature checks failed at cert[%u], giving up", (unsigned int)failed,
+                cur);
+            _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_SIGNATURE, cur);
+            return false;
         }
 
         /* No, look for its issuer among the certificates sent and not yet on the path */
@@ -5321,14 +5344,14 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
                     best.code = SSF_X509_VERIFY_ERR_SIGNATURE;
                     best.certIdx = cur;
                 }
-                /* Is this one wrong issuer too many for the chain? */
-                wrongIssuers++;
-                if (wrongIssuers >= _SSF_X509_MAX_WRONG_ISSUERS)
+                /* Is this one failed check too many for the chain? */
+                failed++;
+                if (failed >= _SSF_X509_MAX_FAILED_CHECKS)
                 {
                     /* Yes, look no further */
                     SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                        "Chain: %u certificates sent name an issuer but do not verify, giving up",
-                        (unsigned int)wrongIssuers);
+                        "Chain: %u signature checks failed at cert[%u], giving up",
+                        (unsigned int)failed, cur);
                     break;
                 }
                 continue;

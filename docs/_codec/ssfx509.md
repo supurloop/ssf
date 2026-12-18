@@ -174,8 +174,9 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   issued the current certificate, or else takes the first unused certificate whose subject is
   the issuer name, whose SKID agrees with the AKID, that passes its own checks, and whose key
   verifies the signature. Each certificate is used once. There is no backtracking: a chain that
-  only another choice could complete fails. The search also ends at the fourth candidate in a
-  chain whose key does not verify the signature, which bounds the time a peer can cost.
+  only another choice could complete fails. The search also ends at the eighth failed
+  signature check in a chain, against a candidate or a trust anchor whose key does not verify,
+  which bounds the time a peer can cost (`SSF_X509_VERIFY_ERR_SIGNATURE`).
   Certificates off the path are not checked. A self-signed leaf goes in as a one-element chain
   **and** as a trust anchor (pinning): an anchor with the same bytes as the certificate it
   anchors needs no CA fields.

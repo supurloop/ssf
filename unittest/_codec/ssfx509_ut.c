@@ -10105,7 +10105,7 @@ void SSFX509UnitTest(void)
         enum { R_ROOT, R_OLD, R_OTHER, R_INT1, R_INT2, R_INT2W, R_LEAF, R_CROSS, R_CROSSX, R_JUNK,
                R_LA, R_LB, R_LEAFL, R_INT2S, R_INT2WS, R_LEAFK, R_INT2N, R_INT2KU, R_INT1P0,
                R_INT1NC, R_INT2J, R_LEAFE, R_LEAFKU, R_BAD, R_INT1NC2, R_INT2SAN,
-               R_SLEAFA, R_SLEAFB, R_SA, R_SB, R_SX, R_N };
+               R_SLEAFA, R_SLEAFB, R_SA, R_SB, R_SX, R_SY1, R_SY2, R_SY3, R_N };
         static uint8_t der[R_N][SSF_X509_CONFIG_MAX_CERT_SIZE];
         static uint32_t len[R_N];
         static uint8_t priv[R_N][SSF_ECDSA_MAX_PRIV_KEY_SIZE];
@@ -10123,6 +10123,8 @@ void SSFX509UnitTest(void)
         uint8_t serial[] = { 0x16u };
         const uint8_t *trust[1];
         uint32_t trustLen[1];
+        const uint8_t *trustS[4];
+        uint32_t trustSLen[4];
         uint32_t k;
 
         /* Self-signed CAs: root is the only trust anchor */
@@ -10202,6 +10204,16 @@ void SSFX509UnitTest(void)
         _UT_PATH_CERT(R_SX, "s", "root", R_ROOT, R_SX, false);           /* Issued none of them */
         memcpy(der[R_BAD], der[R_INT2], len[R_INT2]);                    /* Truncated: no parse */
         len[R_BAD] = len[R_INT2] - 1u;
+        /* Trust anchors named s, each with its own key: none issued a certificate named here */
+        for (k = R_SY1; k <= R_SY3; k++)
+        {
+            SSF_ASSERT(_utMakeCA("s", serial, priv[k], pub[k], &pubLen[k], der[k],
+                                 sizeof(der[k]), &len[k]));
+            trustS[k - R_SY1] = der[k];
+            trustSLen[k - R_SY1] = len[k];
+        }
+        trustS[3] = der[R_ROOT];
+        trustSLen[3] = len[R_ROOT];
         #undef _UT_PATH_CERT
         #undef _utPathTweak
 
@@ -10232,14 +10244,33 @@ void SSFX509UnitTest(void)
         _UT_PATH(false, ERR_KEY_ID_MISMATCH, 0u, R_LEAFK, R_INT2WS, R_INT1); /* Key id rules out */
         _UT_PATH(true, OK, 0u, R_LEAF, R_BAD, R_INT2, R_INT1);              /* Unparsable extra */
 
-        /* The fourth issuer whose key does not fit ends the search (repo audit X509-1) */
+        /* Issuers sent whose key does not fit are counted over the chain (repo audit X509-1) */
         _UT_PATH(true, OK, 0u, R_SLEAFB, R_SX, R_SX, R_SX, R_SB);
+        _UT_PATH(true, OK, 0u, R_SLEAFA, R_SX, R_SX, R_SA, R_SB);              /* 4 */
 #if SSF_X509_CONFIG_MAX_CHAIN_DEPTH >= 6
-        _UT_PATH(false, ERR_SIGNATURE, 0u, R_SLEAFB, R_SX, R_SX, R_SX, R_SX, R_SB);
+        _UT_PATH(true, OK, 0u, R_SLEAFB, R_SX, R_SX, R_SX, R_SX, R_SB);
+        _UT_PATH(true, OK, 0u, R_SLEAFA, R_SX, R_SX, R_SX, R_SA, R_SB);        /* 6 */
 #endif
-        /* ... counted over the chain, not per certificate */
-        _UT_PATH(true, OK, 0u, R_SLEAFA, R_SX, R_SA, R_SB);
-        _UT_PATH(false, ERR_SIGNATURE, 3u, R_SLEAFA, R_SX, R_SX, R_SA, R_SB);
+
+        /* ... and so are anchors of the issuer's name whose key does not fit; the eighth failed */
+        /* check ends the search, inside the anchors or the certificates sent (repo audit X509-2) */
+        #define _UT_PATH_S(_ok, _c, _i, ...) do { \
+            static const uint8_t _ids[] = { __VA_ARGS__ }; \
+            const uint8_t *_ch[sizeof(_ids)]; uint32_t _cl[sizeof(_ids)]; uint32_t _j; \
+            for (_j = 0; _j < sizeof(_ids); _j++) \
+            { _ch[_j] = der[_ids[_j]]; _cl[_j] = len[_ids[_j]]; } \
+            SSF_ASSERT(SSFX509VerifyChain(_ch, _cl, (uint8_t)sizeof(_ids), trustS, trustSLen, \
+                                          4u, "path.test", 1800000000ull, &_utVErr) == (_ok)); \
+            _UT_VERR(_c, _i); } while (0)
+        _UT_PATH_S(true, OK, 0u, R_SLEAFB, R_SB);                              /* 3 */
+        _UT_PATH_S(true, OK, 0u, R_SLEAFA, R_SA, R_SB);                        /* 6 */
+        _UT_PATH_S(true, OK, 0u, R_SLEAFA, R_SB, R_SA);
+#if SSF_X509_CONFIG_MAX_CHAIN_DEPTH >= 6
+        _UT_PATH_S(true, OK, 0u, R_SLEAFB, R_SX, R_SX, R_SX, R_SX, R_SB);      /* 7 */
+#endif
+        _UT_PATH_S(false, ERR_SIGNATURE, 2u, R_SLEAFA, R_SX, R_SA, R_SB);      /* 3+1, 3+1 */
+        _UT_PATH_S(false, ERR_SIGNATURE, 3u, R_SLEAFA, R_SX, R_SX, R_SA, R_SB); /* 3+2, 3 */
+        #undef _UT_PATH_S
 
         /* Post-build checks name the chain index, not the path position, of an out-of-order cert */
         _UT_PATH(false, ERR_NOT_CA, 3u, R_LEAF, R_OTHER, R_INT1, R_INT2N);

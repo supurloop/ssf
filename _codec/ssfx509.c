@@ -690,6 +690,506 @@ static bool _SSFX509ParseDN(const SSFASN1Cursor_t *nameCursor, SSFX509Name_t *na
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if value is a well-formed basicConstraints value, recorded into cert.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseExtBasicConstraints(const uint8_t *value, uint32_t valueLen,
+                                             bool critical, SSFX509Cert_t *certInOut)
+{
+    SSFASN1Cursor_t bcCursor = { value, valueLen };
+    SSFASN1Cursor_t bcInner;
+    uint16_t tag;
+
+    SSF_REQUIRE((value != NULL) || (valueLen == 0u));
+    SSF_REQUIRE(certInOut != NULL);
+
+    certInOut->hasBasicConstraints = true;
+    certInOut->isCA = false;
+    certInOut->pathLenConstraint = -1;
+
+    /* Is the BasicConstraints body a SEQUENCE? */
+    if (SSFASN1DecOpenConstructed(&bcCursor, SSF_ASN1_TAG_SEQUENCE, &bcInner, &bcCursor))
+    {
+        /* Yes, does it hold any fields? */
+        if (!SSFASN1DecIsEmpty(&bcInner))
+        {
+            /* Is the next field the optional cA BOOLEAN? */
+            if ((SSFASN1DecPeekTag(&bcInner, &tag)) && (tag == SSF_ASN1_TAG_BOOLEAN))
+            {
+                /* Yes, does the cA flag fail to decode? */
+                if (!SSFASN1DecGetBool(&bcInner, &certInOut->isCA, &bcInner))
+                {
+                    /* Yes, malformed */
+                    return false;
+                }
+                /* No */
+            }
+            /* Is a pathLenConstraint next? */
+            if (!SSFASN1DecIsEmpty(&bcInner))
+            {
+                uint64_t pl;
+
+                /* Yes, is it not a valid unsigned INTEGER? */
+                if (!SSFASN1DecGetIntU64(&bcInner, &pl, &bcInner))
+                {
+                    /* Yes, a CA constraint that cannot be read must not become unlimited */
+                    return false;
+                }
+                /* No, clamp so a large value stays a constraint instead of wrapping */
+                certInOut->pathLenConstraint = (pl > 127u) ? (int8_t)127 : (int8_t)pl;
+            }
+        }
+
+        /* Is anything left after pathLen, or after the SEQUENCE? */
+        if ((!SSFASN1DecIsEmpty(&bcInner)) || (!SSFASN1DecIsEmpty(&bcCursor)))
+        {
+            /* Yes, not the BasicConstraints DER structure */
+            return false;
+        }
+        /* No */
+    }
+    /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
+    else if (critical)
+    {
+        /* Yes, a critical extension must not be read with fallback values */
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if value is a well-formed keyUsage value, recorded into cert.                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseExtKeyUsage(const uint8_t *value, uint32_t valueLen, bool critical,
+                                     SSFX509Cert_t *certInOut)
+{
+    SSFASN1Cursor_t kuCursor = { value, valueLen };
+    const uint8_t *kuBits;
+    uint32_t kuBitsLen;
+    uint8_t kuUnused;
+
+    SSF_REQUIRE((value != NULL) || (valueLen == 0u));
+    SSF_REQUIRE(certInOut != NULL);
+
+    certInOut->hasKeyUsage = true;
+
+    /* Is the Key Usage body a BIT STRING? */
+    if (SSFASN1DecGetBitString(&kuCursor, &kuBits, &kuBitsLen, &kuUnused, &kuCursor))
+    {
+        /* Yes */
+        certInOut->keyUsageBits = 0;
+        if (kuBitsLen >= 1u)
+            certInOut->keyUsageBits = (uint16_t)(((uint16_t)kuBits[0]) << 8);
+        if (kuBitsLen >= 2u) certInOut->keyUsageBits |= (uint16_t)kuBits[1];
+        /* Is anything left after the Key Usage BIT STRING? */
+        if (!SSFASN1DecIsEmpty(&kuCursor))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No */
+    }
+    /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
+    else if (critical)
+    {
+        /* Yes, a critical extension must not be read with fallback values */
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if value is a well-formed subjectAltName value, recorded into cert.              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseExtSAN(const uint8_t *value, uint32_t valueLen, bool critical,
+                                SSFX509Cert_t *certInOut)
+{
+    SSFASN1Cursor_t sanCursor = { value, valueLen };
+    SSFASN1Cursor_t sanInner;
+    uint16_t tag;
+
+    SSF_REQUIRE((value != NULL) || (valueLen == 0u));
+    SSF_REQUIRE(certInOut != NULL);
+
+    /* Is the SAN body a SEQUENCE? */
+    if (SSFASN1DecOpenConstructed(&sanCursor, SSF_ASN1_TAG_SEQUENCE, &sanInner, &sanCursor))
+    {
+        /* Yes */
+        while (!SSFASN1DecIsEmpty(&sanInner))
+        {
+            const uint8_t *sanVal;
+            uint32_t sanValLen;
+            uint8_t sanType;
+
+            /* Is the GeneralName header unreadable or its content outside the SEQUENCE? */
+            if ((!SSFASN1DecPeekTag(&sanInner, &tag)) ||
+                (!SSFASN1DecGetTLV(&sanInner, &tag, &sanVal, &sanValLen, &sanInner)))
+            {
+                /* Yes, structural DER error; the cursor could never advance past it */
+                return false;
+            }
+
+            /* No, the low tag bits are the GeneralName choice */
+            sanType = (uint8_t)(tag & 0x1Fu);
+
+            /* Is it not a GeneralName [0]..[8] (constructed only for 0, 3, 4, 5)? */
+            if (((tag & 0xFFC0u) != 0x0080u) || (sanType > 8u) ||
+                (((tag & SSF_ASN1_CONSTRUCTED) != 0u) !=
+                 ((sanType == 0u) || (sanType == 3u) || (sanType == 4u) ||
+                  (sanType == 5u))))
+            {
+                /* Yes */
+                return false;
+            }
+            /* No */
+
+            /* Record every form present, kept or not, for Name Constraints */
+            if (sanType < 16u) certInOut->sanForms |= (uint16_t)(1u << sanType);
+
+            /* Is the SAN table full? */
+            if (certInOut->sanLen >= SSF_X509_CONFIG_MAX_SAN_ENTRIES)
+            {
+                /* Yes, a dropped SAN would escape the Name Constraints check */
+                return false;
+            }
+            /* No */
+
+            /* Is it a dNSName that is empty or embeds a NUL byte? */
+            if ((sanType == SSF_X509_SAN_DNS) &&
+                ((sanValLen == 0u) || (memchr(sanVal, 0, sanValLen) != NULL)))
+            {
+                /* Yes, drop it since no hostname can match it safely */
+                continue;
+            }
+            /* No, retain it */
+            certInOut->san[certInOut->sanLen].type = sanType;
+            certInOut->san[certInOut->sanLen].val = sanVal;
+            certInOut->san[certInOut->sanLen].valLen = sanValLen;
+            certInOut->sanLen++;
+        }
+        /* Is anything left after the SAN SEQUENCE? */
+        if (!SSFASN1DecIsEmpty(&sanCursor))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No */
+    }
+    /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
+    else if (critical)
+    {
+        /* Yes, a critical extension must not be read with fallback values */
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if value is a well-formed subjectKeyIdentifier value, recorded into cert.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseExtSKID(const uint8_t *value, uint32_t valueLen, bool critical,
+                                 SSFX509Cert_t *certInOut)
+{
+    SSFASN1Cursor_t skidCursor = { value, valueLen };
+
+    SSF_REQUIRE((value != NULL) || (valueLen == 0u));
+    SSF_REQUIRE(certInOut != NULL);
+
+    /* Is the SubjectKeyIdentifier body not an OCTET STRING? */
+    if (!SSFASN1DecGetOctetString(&skidCursor, &certInOut->skid, &certInOut->skidLen,
+                                  &skidCursor))
+    {
+        /* Yes, the decoder fills its outputs before checking the tag, so read as absent */
+        certInOut->skid = NULL;
+        certInOut->skidLen = 0;
+
+        /* Is the extension critical (RFC 5280 4.2: must be processed)? */
+        if (critical)
+        {
+            /* Yes, a critical extension must not be read with fallback values */
+            return false;
+        }
+    }
+    /* No, is anything left after it? */
+    else if (!SSFASN1DecIsEmpty(&skidCursor))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No */
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if value is a well-formed authorityKeyIdentifier value, recorded into cert.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseExtAKID(const uint8_t *value, uint32_t valueLen, bool critical,
+                                 SSFX509Cert_t *certInOut)
+{
+    SSFASN1Cursor_t akidCursor = { value, valueLen };
+    SSFASN1Cursor_t akidInner;
+    uint16_t tag;
+
+    SSF_REQUIRE((value != NULL) || (valueLen == 0u));
+    SSF_REQUIRE(certInOut != NULL);
+
+    /* Is the AuthorityKeyIdentifier body a SEQUENCE? */
+    if (SSFASN1DecOpenConstructed(&akidCursor, SSF_ASN1_TAG_SEQUENCE, &akidInner,
+                                  &akidCursor))
+    {
+        const uint8_t *akidVal;
+        uint32_t akidValLen;
+
+        /* Yes, is there a first field with a readable tag? */
+        if ((!SSFASN1DecIsEmpty(&akidInner)) && (SSFASN1DecPeekTag(&akidInner, &tag)))
+        {
+            /* Yes, is it keyIdentifier [0]? */
+            if (tag == SSF_ASN1_CONTEXT_IMPLICIT(0))
+            {
+                /* Yes, does the keyIdentifier fail to decode? */
+                if (!SSFASN1DecGetTLV(&akidInner, &tag, &certInOut->akid,
+                                      &certInOut->akidLen, &akidInner))
+                {
+                    /* Yes, malformed */
+                    return false;
+                }
+                /* No */
+            }
+        }
+        /* Is the next field authorityCertIssuer [1]? */
+        if ((SSFASN1DecPeekTag(&akidInner, &tag)) && (tag == 0xA1u))
+        {
+            /* Yes, skip it */
+            if (!SSFASN1DecGetTLV(&akidInner, &tag, &akidVal, &akidValLen, &akidInner))
+                return false;
+        }
+        /* Is the next field authorityCertSerialNumber [2]? */
+        if ((SSFASN1DecPeekTag(&akidInner, &tag)) && (tag == 0x82u))
+        {
+            /* Yes, skip it */
+            if (!SSFASN1DecGetTLV(&akidInner, &tag, &akidVal, &akidValLen, &akidInner))
+                return false;
+        }
+        /* Is anything else, or anything out of order, in the SEQUENCE? */
+        if (!SSFASN1DecIsEmpty(&akidInner))
+        {
+            /* Yes, malformed */
+            return false;
+        }
+        /* No, is anything left after the AuthorityKeyIdentifier SEQUENCE? */
+        if (!SSFASN1DecIsEmpty(&akidCursor))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No */
+    }
+    /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
+    else if (critical)
+    {
+        /* Yes, a critical extension must not be read with fallback values */
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if value is a well-formed extKeyUsage value, recorded into cert.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseExtEKU(const uint8_t *value, uint32_t valueLen, bool critical,
+                                SSFX509Cert_t *certInOut)
+{
+    /* Extended Key Usage: SEQUENCE OF OID (RFC 5280 Section 4.2.1.12) */
+    SSFASN1Cursor_t ekuCursor = { value, valueLen };
+    SSFASN1Cursor_t ekuInner;
+
+    SSF_REQUIRE((value != NULL) || (valueLen == 0u));
+    SSF_REQUIRE(certInOut != NULL);
+
+    certInOut->hasExtKeyUsage = true;
+
+    /* Is the EKU body a SEQUENCE? */
+    if (SSFASN1DecOpenConstructed(&ekuCursor, SSF_ASN1_TAG_SEQUENCE,
+                                  &ekuInner, &ekuCursor))
+    {
+        /* Yes */
+        while (!SSFASN1DecIsEmpty(&ekuInner))
+        {
+            const uint8_t *ekuOid;
+            uint32_t ekuOidLen;
+
+            /* A non-OID element is malformed, not the end of the list */
+            if (!SSFASN1DecGetOIDRaw(&ekuInner, &ekuOid, &ekuOidLen, &ekuInner))
+                return false;
+
+            /* Is the OID a key purpose that is recorded? */
+            if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuServerAuth,
+                                 sizeof(_SSFX509OidEkuServerAuth)))
+            {
+                /* Yes, serverAuth */
+                certInOut->ekuServerAuth = true;
+            }
+            else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuClientAuth,
+                                      sizeof(_SSFX509OidEkuClientAuth)))
+            {
+                /* Yes, clientAuth */
+                certInOut->ekuClientAuth = true;
+            }
+            else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuCodeSigning,
+                                      sizeof(_SSFX509OidEkuCodeSigning)))
+            {
+                /* Yes, codeSigning */
+                certInOut->ekuCodeSigning = true;
+            }
+            else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuEmailProtection,
+                                      sizeof(_SSFX509OidEkuEmailProtection)))
+            {
+                /* Yes, emailProtection */
+                certInOut->ekuEmailProtection = true;
+            }
+            else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuAny,
+                                      sizeof(_SSFX509OidEkuAny)))
+            {
+                /* Yes, anyExtendedKeyUsage */
+                certInOut->ekuAnyPurpose = true;
+            }
+            /* No, other purposes are ignored */
+        }
+        /* Is anything left after the EKU SEQUENCE? */
+        if (!SSFASN1DecIsEmpty(&ekuCursor))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No */
+    }
+    /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
+    else if (critical)
+    {
+        /* Yes, a critical extension must not be read with fallback values */
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if value is a well-formed nameConstraints value, recorded into cert.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseExtNameConstraints(const uint8_t *value, uint32_t valueLen,
+                                            SSFX509Cert_t *certInOut)
+{
+    /* NameConstraints { permittedSubtrees [0], excludedSubtrees [1] }, RFC 5280 4.2.1.10 */
+    SSFASN1Cursor_t ncCursor = { value, valueLen };
+    SSFASN1Cursor_t ncInner;
+    SSFASN1Cursor_t ncAfter;
+    uint8_t subtreeIdx;
+    uint16_t tag;
+
+    SSF_REQUIRE((value != NULL) || (valueLen == 0u));
+    SSF_REQUIRE(certInOut != NULL);
+
+    certInOut->hasNameConstraints = true;
+
+    /* Is the body anything but exactly one non-empty SEQUENCE? */
+    if ((!SSFASN1DecOpenConstructed(&ncCursor, SSF_ASN1_TAG_SEQUENCE, &ncInner,
+                                    &ncAfter)) || (!SSFASN1DecIsEmpty(&ncAfter)) ||
+        (SSFASN1DecIsEmpty(&ncInner)))
+    {
+        /* Yes, constraints that cannot be read must not be ignored */
+        return false;
+    }
+    /* No, read permittedSubtrees [0] then excludedSubtrees [1] */
+
+    for (subtreeIdx = 0; subtreeIdx < 2u; subtreeIdx++)
+    {
+        SSFASN1Cursor_t subtreesInner;
+        uint16_t expectTag = (subtreeIdx == 0u) ?
+            (uint16_t)(SSF_ASN1_CONTEXT_EXPLICIT(0)) :
+            (uint16_t)(SSF_ASN1_CONTEXT_EXPLICIT(1));
+        SSFX509NameConstraint_t *dest = (subtreeIdx == 0u) ?
+            certInOut->permittedSubtrees : certInOut->excludedSubtrees;
+        uint8_t *destLen = (subtreeIdx == 0u) ?
+            &certInOut->permittedLen : &certInOut->excludedLen;
+
+        /* Is this subtree list absent? */
+        if ((SSFASN1DecIsEmpty(&ncInner)) || (!SSFASN1DecPeekTag(&ncInner, &tag)) ||
+            (tag != expectTag))
+        {
+            /* Yes, anything left over is rejected below */
+            continue;
+        }
+        /* No, is it a malformed or empty GeneralSubtrees (SIZE (1..MAX))? */
+        if ((!SSFASN1DecOpenConstructed(&ncInner, expectTag, &subtreesInner,
+                                        &ncInner)) || (SSFASN1DecIsEmpty(&subtreesInner)))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No */
+
+        while (!SSFASN1DecIsEmpty(&subtreesInner))
+        {
+            SSFASN1Cursor_t gsInner;
+            uint16_t gnTag;
+            const uint8_t *gnVal;
+            uint32_t gnValLen;
+
+            /* Is the GeneralSubtree not a SEQUENCE that starts with a GeneralName? */
+            if ((!SSFASN1DecOpenConstructed(&subtreesInner, SSF_ASN1_TAG_SEQUENCE,
+                                            &gsInner, &subtreesInner)) ||
+                (!SSFASN1DecGetTLV(&gsInner, &gnTag, &gnVal, &gnValLen, &gsInner)))
+            {
+                /* Yes, a subtree that cannot be read must not be dropped */
+                return false;
+            }
+            /* No, is minimum (DEFAULT 0) or maximum encoded? */
+            if (!SSFASN1DecIsEmpty(&gsInner))
+            {
+                /* Yes, RFC 5280 forbids both, so the subtree is malformed */
+                return false;
+            }
+            /* No */
+
+            /* Is it a dNSName [2] or iPAddress [7], the forms that are enforced? */
+            if ((gnTag == 0x82u) || (gnTag == 0x87u))
+            {
+                /* Yes, is the subtree table full? */
+                if (*destLen >= SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS)
+                {
+                    /* Yes, dropping it would loosen the constraint */
+                    return false;
+                }
+                /* No */
+                dest[*destLen].type = (gnTag == 0x82u) ? SSF_X509_SAN_DNS :
+                                                          SSF_X509_SAN_IP;
+                dest[*destLen].val = gnVal;
+                dest[*destLen].valLen = gnValLen;
+                (*destLen)++;
+            }
+            /* No, is it a context-specific GeneralName choice [0]..[8]? */
+            else if (((gnTag & 0xC0u) == 0x80u) && ((gnTag & 0x1Fu) <= 8u))
+            {
+                /* Yes, not enforced; subordinates using this form are rejected */
+                certInOut->ncUnenforcedForms |= (uint16_t)(1u << (gnTag & 0x1Fu));
+            }
+            else
+            {
+                /* No, not a GeneralName */
+                return false;
+            }
+        }
+    }
+
+    /* Is anything left after the subtree lists (unknown or out-of-order field)? */
+    if (!SSFASN1DecIsEmpty(&ncInner))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No, the whole extension was read */
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if extsCursor holds well-formed Extensions, recorded into cert, else false.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Cert_t *certInOut)
@@ -702,6 +1202,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
     const uint8_t *extValue;
     uint32_t extValueLen;
     uint16_t tag;
+    bool ok;
 
     SSF_REQUIRE(extsCursor != NULL);
     SSF_REQUIRE(certInOut != NULL);
@@ -773,446 +1274,56 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
             certInOut->extsLen++;
         }
 
+        ok = true;
         /* Is it a known extension: basicConstraints? */
         if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidBasicConstraints,
                              sizeof(_SSFX509OidBasicConstraints)))
         {
-            SSFASN1Cursor_t bcCursor = { extValue, extValueLen };
-            SSFASN1Cursor_t bcInner;
-            certInOut->hasBasicConstraints = true;
-            certInOut->isCA = false;
-            certInOut->pathLenConstraint = -1;
-
-            /* Is the BasicConstraints body a SEQUENCE? */
-            if (SSFASN1DecOpenConstructed(&bcCursor, SSF_ASN1_TAG_SEQUENCE, &bcInner, &bcCursor))
-            {
-                /* Yes, does it hold any fields? */
-                if (!SSFASN1DecIsEmpty(&bcInner))
-                {
-                    /* Is the next field the optional cA BOOLEAN? */
-                    if ((SSFASN1DecPeekTag(&bcInner, &tag)) && (tag == SSF_ASN1_TAG_BOOLEAN))
-                    {
-                        /* Yes, does the cA flag fail to decode? */
-                        if (!SSFASN1DecGetBool(&bcInner, &certInOut->isCA, &bcInner))
-                        {
-                            /* Yes, malformed */
-                            return false;
-                        }
-                        /* No */
-                    }
-                    /* Is a pathLenConstraint next? */
-                    if (!SSFASN1DecIsEmpty(&bcInner))
-                    {
-                        uint64_t pl;
-
-                        /* Yes, is it not a valid unsigned INTEGER? */
-                        if (!SSFASN1DecGetIntU64(&bcInner, &pl, &bcInner))
-                        {
-                            /* Yes, a CA constraint that cannot be read must not become unlimited */
-                            return false;
-                        }
-                        /* No, clamp so a large value stays a constraint instead of wrapping */
-                        certInOut->pathLenConstraint = (pl > 127u) ? (int8_t)127 : (int8_t)pl;
-                    }
-                }
-
-                /* Is anything left after pathLen, or after the SEQUENCE? */
-                if ((!SSFASN1DecIsEmpty(&bcInner)) || (!SSFASN1DecIsEmpty(&bcCursor)))
-                {
-                    /* Yes, not the BasicConstraints DER structure */
-                    return false;
-                }
-                /* No */
-            }
-            /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
-            else if (critical)
-            {
-                /* Yes, a critical extension must not be read with fallback values */
-                return false;
-            }
+            /* Yes */
+            ok = _SSFX509ParseExtBasicConstraints(extValue, extValueLen, critical, certInOut);
         }
         /* No, is it keyUsage? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidKeyUsage,
                                   sizeof(_SSFX509OidKeyUsage)))
         {
-            SSFASN1Cursor_t kuCursor = { extValue, extValueLen };
-            const uint8_t *kuBits;
-            uint32_t kuBitsLen;
-            uint8_t kuUnused;
-            certInOut->hasKeyUsage = true;
-
-            /* Is the Key Usage body a BIT STRING? */
-            if (SSFASN1DecGetBitString(&kuCursor, &kuBits, &kuBitsLen, &kuUnused, &kuCursor))
-            {
-                /* Yes */
-                certInOut->keyUsageBits = 0;
-                if (kuBitsLen >= 1u)
-                    certInOut->keyUsageBits = (uint16_t)(((uint16_t)kuBits[0]) << 8);
-                if (kuBitsLen >= 2u) certInOut->keyUsageBits |= (uint16_t)kuBits[1];
-                /* Is anything left after the Key Usage BIT STRING? */
-                if (!SSFASN1DecIsEmpty(&kuCursor))
-                {
-                    /* Yes */
-                    return false;
-                }
-                /* No */
-            }
-            /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
-            else if (critical)
-            {
-                /* Yes, a critical extension must not be read with fallback values */
-                return false;
-            }
+            /* Yes */
+            ok = _SSFX509ParseExtKeyUsage(extValue, extValueLen, critical, certInOut);
         }
         /* No, is it subjectAltName? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSAN, sizeof(_SSFX509OidSAN)))
         {
-            SSFASN1Cursor_t sanCursor = { extValue, extValueLen };
-            SSFASN1Cursor_t sanInner;
-
-            /* Is the SAN body a SEQUENCE? */
-            if (SSFASN1DecOpenConstructed(&sanCursor, SSF_ASN1_TAG_SEQUENCE, &sanInner, &sanCursor))
-            {
-                /* Yes */
-                while (!SSFASN1DecIsEmpty(&sanInner))
-                {
-                    const uint8_t *sanVal;
-                    uint32_t sanValLen;
-                    uint8_t sanType;
-
-                    /* Is the GeneralName header unreadable or its content outside the SEQUENCE? */
-                    if ((!SSFASN1DecPeekTag(&sanInner, &tag)) ||
-                        (!SSFASN1DecGetTLV(&sanInner, &tag, &sanVal, &sanValLen, &sanInner)))
-                    {
-                        /* Yes, structural DER error; the cursor could never advance past it */
-                        return false;
-                    }
-
-                    /* No, the low tag bits are the GeneralName choice */
-                    sanType = (uint8_t)(tag & 0x1Fu);
-
-                    /* Is it not a GeneralName [0]..[8] (constructed only for 0, 3, 4, 5)? */
-                    if (((tag & 0xFFC0u) != 0x0080u) || (sanType > 8u) ||
-                        (((tag & SSF_ASN1_CONSTRUCTED) != 0u) !=
-                         ((sanType == 0u) || (sanType == 3u) || (sanType == 4u) ||
-                          (sanType == 5u))))
-                    {
-                        /* Yes */
-                        return false;
-                    }
-                    /* No */
-
-                    /* Record every form present, kept or not, for Name Constraints */
-                    if (sanType < 16u) certInOut->sanForms |= (uint16_t)(1u << sanType);
-
-                    /* Is the SAN table full? */
-                    if (certInOut->sanLen >= SSF_X509_CONFIG_MAX_SAN_ENTRIES)
-                    {
-                        /* Yes, a dropped SAN would escape the Name Constraints check */
-                        return false;
-                    }
-                    /* No */
-
-                    /* Is it a dNSName that is empty or embeds a NUL byte? */
-                    if ((sanType == SSF_X509_SAN_DNS) &&
-                        ((sanValLen == 0u) || (memchr(sanVal, 0, sanValLen) != NULL)))
-                    {
-                        /* Yes, drop it since no hostname can match it safely */
-                        continue;
-                    }
-                    /* No, retain it */
-                    certInOut->san[certInOut->sanLen].type = sanType;
-                    certInOut->san[certInOut->sanLen].val = sanVal;
-                    certInOut->san[certInOut->sanLen].valLen = sanValLen;
-                    certInOut->sanLen++;
-                }
-                /* Is anything left after the SAN SEQUENCE? */
-                if (!SSFASN1DecIsEmpty(&sanCursor))
-                {
-                    /* Yes */
-                    return false;
-                }
-                /* No */
-            }
-            /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
-            else if (critical)
-            {
-                /* Yes, a critical extension must not be read with fallback values */
-                return false;
-            }
+            /* Yes */
+            ok = _SSFX509ParseExtSAN(extValue, extValueLen, critical, certInOut);
         }
         /* No, is it subjectKeyIdentifier? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSKID, sizeof(_SSFX509OidSKID)))
         {
-            SSFASN1Cursor_t skidCursor = { extValue, extValueLen };
-
-            /* Is the SubjectKeyIdentifier body not an OCTET STRING? */
-            if (!SSFASN1DecGetOctetString(&skidCursor, &certInOut->skid, &certInOut->skidLen,
-                                          &skidCursor))
-            {
-                /* Yes, the decoder fills its outputs before checking the tag, so read as absent */
-                certInOut->skid = NULL;
-                certInOut->skidLen = 0;
-
-                /* Is the extension critical (RFC 5280 4.2: must be processed)? */
-                if (critical)
-                {
-                    /* Yes, a critical extension must not be read with fallback values */
-                    return false;
-                }
-            }
-            /* No, is anything left after it? */
-            else if (!SSFASN1DecIsEmpty(&skidCursor))
-            {
-                /* Yes */
-                return false;
-            }
-            /* No */
+            /* Yes */
+            ok = _SSFX509ParseExtSKID(extValue, extValueLen, critical, certInOut);
         }
         /* No, is it authorityKeyIdentifier? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidAKID, sizeof(_SSFX509OidAKID)))
         {
-            SSFASN1Cursor_t akidCursor = { extValue, extValueLen };
-            SSFASN1Cursor_t akidInner;
-
-            /* Is the AuthorityKeyIdentifier body a SEQUENCE? */
-            if (SSFASN1DecOpenConstructed(&akidCursor, SSF_ASN1_TAG_SEQUENCE, &akidInner,
-                                          &akidCursor))
-            {
-                const uint8_t *akidVal;
-                uint32_t akidValLen;
-
-                /* Yes, is there a first field with a readable tag? */
-                if ((!SSFASN1DecIsEmpty(&akidInner)) && (SSFASN1DecPeekTag(&akidInner, &tag)))
-                {
-                    /* Yes, is it keyIdentifier [0]? */
-                    if (tag == SSF_ASN1_CONTEXT_IMPLICIT(0))
-                    {
-                        /* Yes, does the keyIdentifier fail to decode? */
-                        if (!SSFASN1DecGetTLV(&akidInner, &tag, &certInOut->akid,
-                                              &certInOut->akidLen, &akidInner))
-                        {
-                            /* Yes, malformed */
-                            return false;
-                        }
-                        /* No */
-                    }
-                }
-                /* Is the next field authorityCertIssuer [1]? */
-                if ((SSFASN1DecPeekTag(&akidInner, &tag)) && (tag == 0xA1u))
-                {
-                    /* Yes, skip it */
-                    if (!SSFASN1DecGetTLV(&akidInner, &tag, &akidVal, &akidValLen, &akidInner))
-                        return false;
-                }
-                /* Is the next field authorityCertSerialNumber [2]? */
-                if ((SSFASN1DecPeekTag(&akidInner, &tag)) && (tag == 0x82u))
-                {
-                    /* Yes, skip it */
-                    if (!SSFASN1DecGetTLV(&akidInner, &tag, &akidVal, &akidValLen, &akidInner))
-                        return false;
-                }
-                /* Is anything else, or anything out of order, in the SEQUENCE? */
-                if (!SSFASN1DecIsEmpty(&akidInner))
-                {
-                    /* Yes, malformed */
-                    return false;
-                }
-                /* No, is anything left after the AuthorityKeyIdentifier SEQUENCE? */
-                if (!SSFASN1DecIsEmpty(&akidCursor))
-                {
-                    /* Yes */
-                    return false;
-                }
-                /* No */
-            }
-            /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
-            else if (critical)
-            {
-                /* Yes, a critical extension must not be read with fallback values */
-                return false;
-            }
+            /* Yes */
+            ok = _SSFX509ParseExtAKID(extValue, extValueLen, critical, certInOut);
         }
         /* No, is it extKeyUsage? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidEKU, sizeof(_SSFX509OidEKU)))
         {
-            /* Extended Key Usage: SEQUENCE OF OID (RFC 5280 Section 4.2.1.12) */
-            SSFASN1Cursor_t ekuCursor = { extValue, extValueLen };
-            SSFASN1Cursor_t ekuInner;
-            certInOut->hasExtKeyUsage = true;
-
-            /* Is the EKU body a SEQUENCE? */
-            if (SSFASN1DecOpenConstructed(&ekuCursor, SSF_ASN1_TAG_SEQUENCE,
-                                          &ekuInner, &ekuCursor))
-            {
-                /* Yes */
-                while (!SSFASN1DecIsEmpty(&ekuInner))
-                {
-                    const uint8_t *ekuOid;
-                    uint32_t ekuOidLen;
-
-                    /* A non-OID element is malformed, not the end of the list */
-                    if (!SSFASN1DecGetOIDRaw(&ekuInner, &ekuOid, &ekuOidLen, &ekuInner))
-                        return false;
-
-                    /* Is the OID a key purpose that is recorded? */
-                    if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuServerAuth,
-                                         sizeof(_SSFX509OidEkuServerAuth)))
-                    {
-                        /* Yes, serverAuth */
-                        certInOut->ekuServerAuth = true;
-                    }
-                    else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuClientAuth,
-                                              sizeof(_SSFX509OidEkuClientAuth)))
-                    {
-                        /* Yes, clientAuth */
-                        certInOut->ekuClientAuth = true;
-                    }
-                    else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuCodeSigning,
-                                              sizeof(_SSFX509OidEkuCodeSigning)))
-                    {
-                        /* Yes, codeSigning */
-                        certInOut->ekuCodeSigning = true;
-                    }
-                    else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuEmailProtection,
-                                              sizeof(_SSFX509OidEkuEmailProtection)))
-                    {
-                        /* Yes, emailProtection */
-                        certInOut->ekuEmailProtection = true;
-                    }
-                    else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuAny,
-                                              sizeof(_SSFX509OidEkuAny)))
-                    {
-                        /* Yes, anyExtendedKeyUsage */
-                        certInOut->ekuAnyPurpose = true;
-                    }
-                    /* No, other purposes are ignored */
-                }
-                /* Is anything left after the EKU SEQUENCE? */
-                if (!SSFASN1DecIsEmpty(&ekuCursor))
-                {
-                    /* Yes */
-                    return false;
-                }
-                /* No */
-            }
-            /* No, is the extension critical (RFC 5280 4.2: it must be processed)? */
-            else if (critical)
-            {
-                /* Yes, a critical extension must not be read with fallback values */
-                return false;
-            }
+            /* Yes */
+            ok = _SSFX509ParseExtEKU(extValue, extValueLen, critical, certInOut);
         }
         /* No, is it nameConstraints? */
         else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidNameConstraints,
                                   sizeof(_SSFX509OidNameConstraints)))
         {
-            /* NameConstraints { permittedSubtrees [0], excludedSubtrees [1] }, RFC 5280 4.2.1.10 */
-            SSFASN1Cursor_t ncCursor = { extValue, extValueLen };
-            SSFASN1Cursor_t ncInner;
-            SSFASN1Cursor_t ncAfter;
-            uint8_t subtreeIdx;
-
-            certInOut->hasNameConstraints = true;
-
-            /* Is the body anything but exactly one non-empty SEQUENCE? */
-            if ((!SSFASN1DecOpenConstructed(&ncCursor, SSF_ASN1_TAG_SEQUENCE, &ncInner,
-                                            &ncAfter)) || (!SSFASN1DecIsEmpty(&ncAfter)) ||
-                (SSFASN1DecIsEmpty(&ncInner)))
-            {
-                /* Yes, constraints that cannot be read must not be ignored */
-                return false;
-            }
-            /* No, read permittedSubtrees [0] then excludedSubtrees [1] */
-
-            for (subtreeIdx = 0; subtreeIdx < 2u; subtreeIdx++)
-            {
-                SSFASN1Cursor_t subtreesInner;
-                uint16_t expectTag = (subtreeIdx == 0u) ?
-                    (uint16_t)(SSF_ASN1_CONTEXT_EXPLICIT(0)) :
-                    (uint16_t)(SSF_ASN1_CONTEXT_EXPLICIT(1));
-                SSFX509NameConstraint_t *dest = (subtreeIdx == 0u) ?
-                    certInOut->permittedSubtrees : certInOut->excludedSubtrees;
-                uint8_t *destLen = (subtreeIdx == 0u) ?
-                    &certInOut->permittedLen : &certInOut->excludedLen;
-
-                /* Is this subtree list absent? */
-                if ((SSFASN1DecIsEmpty(&ncInner)) || (!SSFASN1DecPeekTag(&ncInner, &tag)) ||
-                    (tag != expectTag))
-                {
-                    /* Yes, anything left over is rejected below */
-                    continue;
-                }
-                /* No, is it a malformed or empty GeneralSubtrees (SIZE (1..MAX))? */
-                if ((!SSFASN1DecOpenConstructed(&ncInner, expectTag, &subtreesInner,
-                                                &ncInner)) || (SSFASN1DecIsEmpty(&subtreesInner)))
-                {
-                    /* Yes */
-                    return false;
-                }
-                /* No */
-
-                while (!SSFASN1DecIsEmpty(&subtreesInner))
-                {
-                    SSFASN1Cursor_t gsInner;
-                    uint16_t gnTag;
-                    const uint8_t *gnVal;
-                    uint32_t gnValLen;
-
-                    /* Is the GeneralSubtree not a SEQUENCE that starts with a GeneralName? */
-                    if ((!SSFASN1DecOpenConstructed(&subtreesInner, SSF_ASN1_TAG_SEQUENCE,
-                                                    &gsInner, &subtreesInner)) ||
-                        (!SSFASN1DecGetTLV(&gsInner, &gnTag, &gnVal, &gnValLen, &gsInner)))
-                    {
-                        /* Yes, a subtree that cannot be read must not be dropped */
-                        return false;
-                    }
-                    /* No, is minimum (DEFAULT 0) or maximum encoded? */
-                    if (!SSFASN1DecIsEmpty(&gsInner))
-                    {
-                        /* Yes, RFC 5280 forbids both, so the subtree is malformed */
-                        return false;
-                    }
-                    /* No */
-
-                    /* Is it a dNSName [2] or iPAddress [7], the forms that are enforced? */
-                    if ((gnTag == 0x82u) || (gnTag == 0x87u))
-                    {
-                        /* Yes, is the subtree table full? */
-                        if (*destLen >= SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS)
-                        {
-                            /* Yes, dropping it would loosen the constraint */
-                            return false;
-                        }
-                        /* No */
-                        dest[*destLen].type = (gnTag == 0x82u) ? SSF_X509_SAN_DNS :
-                                                                  SSF_X509_SAN_IP;
-                        dest[*destLen].val = gnVal;
-                        dest[*destLen].valLen = gnValLen;
-                        (*destLen)++;
-                    }
-                    /* No, is it a context-specific GeneralName choice [0]..[8]? */
-                    else if (((gnTag & 0xC0u) == 0x80u) && ((gnTag & 0x1Fu) <= 8u))
-                    {
-                        /* Yes, not enforced; subordinates using this form are rejected */
-                        certInOut->ncUnenforcedForms |= (uint16_t)(1u << (gnTag & 0x1Fu));
-                    }
-                    else
-                    {
-                        /* No, not a GeneralName */
-                        return false;
-                    }
-                }
-            }
-
-            /* Is anything left after the subtree lists (unknown or out-of-order field)? */
-            if (!SSFASN1DecIsEmpty(&ncInner))
-            {
-                /* Yes */
-                return false;
-            }
-            /* No, the whole extension was read */
+            /* Yes */
+            ok = _SSFX509ParseExtNameConstraints(extValue, extValueLen, certInOut);
         }
+        /* No, other extensions are kept for the critical-extension check only */
+
+        /* Was a known extension malformed? */
+        if (!ok) return false;
     }
     return true;
 }

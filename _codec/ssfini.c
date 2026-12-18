@@ -774,11 +774,17 @@ bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobjOut, uint16_t maxChildren
                 SSF_GPATH_SET_KEY(findPath[0], strBuf);
                 foundParent = NULL;
                 foundChild = NULL;
-                /* Does a section object with this name already exist in root? */
-                if (SSFGObjFindPath(root, findPath, &foundParent, &foundChild) &&
-                    (SSFGObjGetType(foundChild) == SSF_OBJ_TYPE_OBJECT))
+                /* Does a root child with this name already exist? */
+                if (SSFGObjFindPath(root, findPath, &foundParent, &foundChild))
                 {
-                    /* Yes, reuse existing section */
+                    /* Yes, is it a global name, which would hide the section from a path? */
+                    if (SSFGObjGetType(foundChild) != SSF_OBJ_TYPE_OBJECT)
+                    {
+                        /* Yes, invalid (INI-4) */
+                        SSFGObjDeInit(&root);
+                        return false;
+                    }
+                    /* No, reuse existing section */
                     curSection = foundChild;
                 }
                 else

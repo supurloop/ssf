@@ -54,7 +54,7 @@ FS-7    Low     ssffs        DONE 2 sectors, no files: two cuts leave NOT_FORMAT
 JSN-6   Low     ssfjson      DONE [-true] and [1.false] accepted as valid
 JSN-7   Low     ssfjson      DONE GObjPrint of a lone string is not NUL-terminated
 DEC-4   Low     ssfdec       DONE fraction of over about 19 digits fails the conversion
-INI-4   Low     ssfini       sections do not merge if a global key has the same name
+INI-4   Low     ssfini       DONE sections do not merge if a global key has the same name
 BN-18   Low     ssfbn        ModInvExt asserts on a wide even modulus with overridden widths
 
 Suggested order: FS-4; FS-6 and FS-5; NAND-8; AWSP-1, HTTPC-3 and HTTPD-4; CMS-1 with X509-2; RS-1;
@@ -102,13 +102,16 @@ DEC-4  Low  DONE  [experiment]  _codec/ssfdec.c  SSFDecStrToXInt, fraction
       arithmetic; red before the fix.
 
 --- ssfini ------------------------------------------------------------------------------------------
-INI-4  Low  [experiment]  _codec/ssfini.c:772-797  SSFINIGObjCreate
+INI-4  Low  DONE  [experiment]  _codec/ssfini.c:772-797  SSFINIGObjCreate
     The docs say repeated sections merge. The lookup by name returns the first root child of that
     name, so if a global key has the section's name, every [a] header makes a new section.
     Scenario: "a=1 / [a] / x=5 / [a] / y=6": the path a/x is not found, and SSFINIGObjPrint() prints
       [a] twice. SSFINIGetStrValue() still finds x.
     Fix: look for a child with that name that is an object; the clash of names still hides the
       section from a path lookup, so refuse it or document it.
+    DONE: refused (option A): a section whose name a global name has fails the create, nothing left
+      allocated. Tested: three clashing texts refused; repeated sections without a clash merge, a/x
+      and a/y found, [a] printed once; red before the fix.
 
 --- ssfx509 (with ssfcms, part 3) -------------------------------------------------------------------
 X509-2  Low  DONE  [experiment]  _codec/ssfx509.c:5111  _SSFX509FindAnchor

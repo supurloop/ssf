@@ -454,7 +454,8 @@ bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobjOut, uint16_t maxChildren
 
 Builds a gobj tree from INI text; free it with `SSFGObjDeInit()`. The root is an object;
 global names become string children of the root; each section becomes an object child holding
-its names as string children. Repeated sections merge. All values are strings.
+its names as string children. Repeated sections merge. All values are strings. A section named
+like a global name is refused, since the name would hide it from a path lookup.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -463,8 +464,9 @@ its names as string children. Repeated sections merge. All values are strings.
 | `maxChildren` | in | `uint16_t` | Child limit of the root and of each section |
 
 **Returns:** `false` on allocation failure, INI text longer than `SSF_INI_CONFIG_MAX_IN_LEN`, more
-than `maxChildren` children, or a section, name or value longer than
-`SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE`; nothing is left allocated.
+than `maxChildren` children, a section, name or value longer than
+`SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE`, or a section with a global name's name; nothing is left
+allocated.
 
 <!-- doccheck: body -->
 ```c

@@ -32,6 +32,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
 #include "ssfini.h"
 #if SSF_INI_GOBJ_ENABLE == 1
 #include "ssfgobj.h"
@@ -419,6 +420,53 @@ static void _SSFINIUTOneLine(void)
 }
 
 #if SSF_CONFIG_INI_UNIT_TEST == 1
+#if SSF_INI_GOBJ_ENABLE == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that GObjCreate refuses a section named like a global name, which would hide it    */
+/* from a path lookup, and still merges repeated sections (repo audit INI-4).                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFINIUTSectionClash(void)
+{
+    static const char *bad[] = { "a=1\n[a]\nx=5\n", "a=1\n[a]\nx=5\n[a]\ny=6\n",
+                                 "b=2\na=1\n[c]\n[a]\n" };
+    SSFGObj_t *g;
+    SSFGObj_t *parent;
+    SSFGObj_t *child;
+    SSFGPath_t path[SSF_GOBJ_CONFIG_MAX_IN_DEPTH + 1];
+    char out[64];
+    size_t outLen;
+    size_t i;
+
+    for (i = 0; i < (sizeof(bad) / sizeof(bad[0])); i++)
+    {
+        g = NULL;
+        SSF_ASSERT(SSFINIGObjCreate(bad[i], &g, 8) == false);
+        SSF_ASSERT(SSFGObjIsMemoryBalanced());
+    }
+
+    /* Repeated sections without a clash merge into one */
+    for (i = 0; i < 2u; i++)
+    {
+        g = NULL;
+        SSF_ASSERT(SSFINIGObjCreate((i == 0u) ? "[a]\nx=5\n[a]\ny=6\n" :
+                                    "b=1\n[a]\nx=5\n[a]\ny=6\n", &g, 8));
+        memset(path, 0, sizeof(path));
+        SSF_GPATH_SET_KEY(path[0], "a");
+        SSF_GPATH_SET_KEY(path[1], "x");
+        parent = NULL; child = NULL;
+        SSF_ASSERT(SSFGObjFindPath(g, path, &parent, &child));
+        SSF_GPATH_SET_KEY(path[1], "y");
+        parent = NULL; child = NULL;
+        SSF_ASSERT(SSFGObjFindPath(g, path, &parent, &child));
+        outLen = 0;
+        SSF_ASSERT(SSFINIGObjPrint(g, out, sizeof(out), &outLen, SSF_INI_BOOL_1_0, SSF_INI_LF));
+        SSF_ASSERT(strstr(out, "[a]") == strrchr(out, '['));
+        SSFGObjDeInit(&g);
+        SSF_ASSERT(SSFGObjIsMemoryBalanced());
+    }
+}
+#endif /* SSF_INI_GOBJ_ENABLE */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on INI parser/generator external interface.                                */
 /* --------------------------------------------------------------------------------------------- */
@@ -952,6 +1000,8 @@ void SSFINIUnitTest(void)
     }
 
 #if SSF_INI_GOBJ_ENABLE == 1
+    _SSFINIUTSectionClash();
+
     /* Test SSFINIGObjCreate */
     SSF_ASSERT_TEST(SSFINIGObjCreate(NULL, NULL, 8));
     {

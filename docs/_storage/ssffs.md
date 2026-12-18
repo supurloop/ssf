@@ -57,8 +57,8 @@ encryption; no heap.
   - A Remove, or a write that fits, programs at most one sector's relocation plus its own
     records. A Remove whose deletion records fit nowhere but the reserve first reclaims into it
     until they fit elsewhere, and may wait for those erases.
-  - A write of a new name when every index entry is in use may wait for the erase that frees
-    an entry held by a deletion record.
+  - A write of a new name when every index entry is in use may wait for the erases that free
+    an entry held by a deletion record, a sector marked for erase first.
   - A write larger than `freeBytes` reclaims in the call as often as it needs and may wait
     for each erase; so may the first write after a cut, which restores the reserve first.
   - Without the pump, any call may wait for the erase before it.
@@ -579,7 +579,7 @@ Fills `*statOut`:
 | `totalBytes` | Capacity: all sectors but the reserve, less headers |
 | `freeBytes` | Writable now without reclaim |
 | `reclaimableBytes` | Space reclaim can recover |
-| `maxWriteBytes` | Largest file a write can store now, after the reclaim it would run. Exact. `0` can also mean not even an empty file fits. |
+| `maxWriteBytes` | Largest file a write can store now, after the reclaim it would run: a write of at most this succeeds, except a new name when every index entry is in use, whose reclaim to free an entry comes first and can leave less. Exact while no deletion record awaits release, else a lower bound (a write may release one first). `0` can also mean not even an empty file fits. |
 | `fileCount`, `maxFiles` | Files on the volume, and `SSF_FS_MAX_FILES` |
 | `minEraseCount`, `maxEraseCount` | Lowest and highest sector erase counts |
 | `needsEraseSectors` | Sectors waiting for erase |

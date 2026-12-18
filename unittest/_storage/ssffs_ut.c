@@ -2447,6 +2447,14 @@ static void _SSFFSUTRemoveKeepsReserve(void)
                                               SSF_FS_PROGRAM_UNIT, 4);
             if (isRemoved) _SSFFSUTCheckAbsent(&vol, "g");
             SSF_ASSERT(SSFFSRemove(&vol, "g", NULL));
+            /* FS-22: a small write fits before "f" goes, though a cut left one record of the  */
+            /* pair: the reclaim that frees the needed pair is a release step                  */
+            for (n = 0, more = true; more; n++)
+            {
+                SSF_ASSERT(n < 10u);
+                SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+            }
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "h", SSF_FS_PROGRAM_UNIT, 6, SSF_FS_OUTCOME_OK));
             SSF_ASSERT(SSFFSRemove(&vol, "f", NULL));
             for (n = 0, more = true; more; n++)
             {
@@ -2569,6 +2577,46 @@ static void _SSFFSUTCreateAfterRelease(void)
     _SSFFSUTRemount(&vol);
     _SSFFSUTCheckRead(&vol, "new", 8, 0x77u, SSF_FS_OUTCOME_OK);
     _SSFFSUTCheckAbsent(&vol, name);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a new name at a full index whose tombstone release has nowhere to move its victim  */
+/* until a needs-erase sector is erased (FS-24): the write erases it first, releases, and gets   */
+/* an entry rather than return TOO_MANY_FILES.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_BIG_LEN (3000u)
+static void _SSFFSUTCreateAfterErase(void)
+{
+    SSFFSVol_t vol;
+    char name[4] = { 'f', '0', '0', 0 };
+    uint16_t f;
+
+    /* Sector 0: small files; sector 1: "big", the old record of "z" and its tombstone pair,     */
+    /* more live bytes than sector 0's room; sector 2 needs an erase; the index is full          */
+    _SSFFSUTFormattedN(3u);
+    for (f = 0; f < (SSF_FS_MAX_FILES - 2u); f++)
+    {
+        name[1] = (char)('0' + (f / 10u));
+        name[2] = (char)('0' + (f % 10u));
+        _SSFFSUTAddFile(0, name, 2u + f, 1u);
+    }
+    _SSFFSUTAddFile(1, "z", 1u, 1u);
+    _SSFFSUTAddFile(1, "big", 100u, SSF_FS_UT_BIG_LEN);
+    _SSFFSUTAddTomb(1, "z", 101u);
+    _SSFFSUTAddTomb(1, "z", 101u);
+    _SSFFSUTObsoleteUnit(2, 0, true);
+    _SSFFSUTObsoleteUnit(2, 1, true);
+    _SSFFSUTRemountRaw(&vol, 3u);
+    SSF_ASSERT(vol.sector[2].state == SSF_FS_SECTOR_NEEDS_ERASE);
+    SSF_ASSERT(SSF_FS_UT_ROOM(&vol.sector[0]) < vol.sector[1].liveBytes);
+
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8, 0x77u, SSF_FS_OUTCOME_OK));
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckRead(&vol, "new", 8, 0x77u, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckImageFile(&vol, "big", SSF_FS_UT_BIG_LEN, 100u);
+    _SSFFSUTCheckImageFile(&vol, "f00", 1u, 2u);
+    _SSFFSUTCheckAbsent(&vol, "z");
     SSFFSUnmount(&vol);
 }
 
@@ -2879,6 +2927,39 @@ static void _SSFFSUTHeaderKept(void)
         SSFFSUnmount(&vol);
         if (isFailArmed) break;
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests Stat on 2 sectors whose active gap is below a slot and a minimum extent but holds  */
+/* a slot, a small file and a tombstone pair (FS-20): freeBytes and maxWriteBytes give that file,*/
+/* which a write stores; one byte more is FULL.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_SMALL_GAP (64u)
+static void _SSFFSUTMaxWriteSmallGap(void)
+{
+    SSFFSVol_t vol;
+    SSFFSStat_t stat;
+    size_t m;
+
+    /* "a" leaves its sector a slot, a pair and SSF_FS_UT_SMALL_GAP bytes; the other is empty */
+    SSF_ASSERT((SSF_FS_UT_SMALL_GAP + (2u * SSF_FS_SLOT_REGION)) < SSF_FS_MIN_EXTENT);
+    _SSFFSUTFresh(&vol, SSF_FS_MIN_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", SSF_FS_UT_CAP - (4u * SSF_FS_SLOT_REGION) -
+                             SSF_FS_UT_SMALL_GAP - (vol.encrypted ? SSF_FS_TAG_SIZE : 0u), 1,
+                             SSF_FS_OUTCOME_OK));
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+    _SSFFSUTRestoreN(&vol, SSF_FS_MIN_SECTORS);
+    SSFFSStat(&vol, &stat);
+    m = SSF_FS_UT_SMALL_GAP - (vol.encrypted ? SSF_FS_TAG_SIZE : 0u);
+    SSF_ASSERT((stat.freeBytes == m) && (stat.maxWriteBytes == m));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", m, 2, SSF_FS_OUTCOME_OK));
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckRead(&vol, "b", m, 2, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+    _SSFFSUTRestoreN(&vol, SSF_FS_MIN_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", m + 1u, 2, SSF_FS_OUTCOME_FULL) == false);
+    SSFFSUnmount(&vol);
 }
 
 #define SSF_FS_UT_LAST_NAME "zzzzzzzzzzzzzzz"
@@ -4852,38 +4933,44 @@ static void _SSFFSUTReclaimSpace(void)
     uint32_t r;
     char name[SSF_FS_NAME_MAX_LEN + 1];
     size_t m;
-    uint8_t checked = 0;
+    uint16_t count;
+    uint8_t checked;
 
-    /* From fragmented states: exactly maxWriteBytes writes, one byte more is FULL */
-    for (seedValue = 1; seedValue <= 40u; seedValue++)
+    /* From fragmented states: exactly maxWriteBytes writes, one byte more is FULL; on 2 and 3  */
+    /* sectors too, where the active gap is often below a minimum extent (FS-20)               */
+    for (count = SSF_FS_MIN_SECTORS; count <= 4u; count++)
     {
-        state = seedValue * 2654435761ul;
-        _SSFFSUTFresh(&vol, 4);
-        for (op = 0; op < (10u + (seedValue % 30u)); op++)
+        checked = 0;
+        for (seedValue = 1; seedValue <= 40u; seedValue++)
         {
-            r = _SSFFSUTRand(&state);
-            _SSFFSUTName(name, 'w', (uint8_t)(r % 5u));
-            r = _SSFFSUTRand(&state);
-            (void)SSFFSWriteFile(&vol, name, _SSFFSUTPattern(r % 2500u, (uint8_t)r),
-                                 r % 2500u, NULL);
+            state = seedValue * 2654435761ul;
+            _SSFFSUTFresh(&vol, count);
+            for (op = 0; op < (10u + (seedValue % 30u)); op++)
+            {
+                r = _SSFFSUTRand(&state);
+                _SSFFSUTName(name, 'w', (uint8_t)(r % 5u));
+                r = _SSFFSUTRand(&state);
+                (void)SSFFSWriteFile(&vol, name, _SSFFSUTPattern(r % 2500u, (uint8_t)r),
+                                     r % 2500u, NULL);
+            }
+            SSFFSUnmount(&vol);
+            memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+            _SSFFSUTRestoreN(&vol, count);
+            SSFFSStat(&vol, &stat);
+            m = stat.maxWriteBytes;
+            if (m >= SSF_FS_MAX_FILE_SIZE) { SSFFSUnmount(&vol); continue; }
+            /* At 0 not even an empty file fits: only one byte is tried */
+            if (m > 0) SSF_ASSERT(_SSFFSUTWrite(&vol, "m", m, 9, SSF_FS_OUTCOME_OK));
+            _SSFFSUTRemount(&vol);
+            if (m > 0) _SSFFSUTCheckRead(&vol, "m", m, 9, SSF_FS_OUTCOME_OK);
+            SSFFSUnmount(&vol);
+            _SSFFSUTRestoreN(&vol, count);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "m", m + 1u, 9, SSF_FS_OUTCOME_FULL) == false);
+            SSFFSUnmount(&vol);
+            checked++;
         }
-        SSFFSUnmount(&vol);
-        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
-        _SSFFSUTRestoreN(&vol, 4);
-        SSFFSStat(&vol, &stat);
-        m = stat.maxWriteBytes;
-        if (m == 0) { SSFFSUnmount(&vol); continue; }
-        if (m >= SSF_FS_MAX_FILE_SIZE) { SSFFSUnmount(&vol); continue; }
-        SSF_ASSERT(_SSFFSUTWrite(&vol, "m", m, 9, SSF_FS_OUTCOME_OK));
-        _SSFFSUTRemount(&vol);
-        _SSFFSUTCheckRead(&vol, "m", m, 9, SSF_FS_OUTCOME_OK);
-        SSFFSUnmount(&vol);
-        _SSFFSUTRestoreN(&vol, 4);
-        SSF_ASSERT(_SSFFSUTWrite(&vol, "m", m + 1u, 9, SSF_FS_OUTCOME_FULL) == false);
-        SSFFSUnmount(&vol);
-        checked++;
+        SSF_ASSERT(checked >= 20u);
     }
-    SSF_ASSERT(checked >= 20u);
 
     _SSFFSUTWorkload(4, 0x1234567u, false, 5000, 1500);
     _SSFFSUTWorkload(4, 0x89abcdeu, true, 5000, 1500);
@@ -7937,6 +8024,8 @@ void SSFFSUnitTest(void)
     _SSFFSUTFallbackNoRoom();
     _SSFFSUTTombRebuilt();
     _SSFFSUTHeaderKept();
+    _SSFFSUTMaxWriteSmallGap();
+    _SSFFSUTCreateAfterErase();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

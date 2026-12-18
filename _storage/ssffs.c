@@ -1590,6 +1590,19 @@ static uint32_t _SSFFSFreeOf(uint16_t empties, int32_t activeRoom)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the largest file _SSFFSPlan() places: split as _SSFFSFreeOf(), or whole in the active */
+/* gap below a minimum extent, keeping a tombstone pair there unless a second empty sector can.  */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSMaxFileOf(uint16_t empties, int32_t activeRoom)
+{
+    uint32_t split = _SSFFSFreeOf(empties, activeRoom);
+    int32_t whole = activeRoom - (int32_t)SSF_FS_SLOT_REGION;
+
+    if (empties < 2u) whole -= (int32_t)SSF_FS_TOMB_REGION;
+    return ((whole > 0) && ((uint32_t)whole > split)) ? (uint32_t)whole : split;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns a step score key: an empty sector first, then free bytes, then the active room.       */
 /* --------------------------------------------------------------------------------------------- */
 static uint64_t _SSFFSKeyOf(uint16_t empties, int32_t activeRoom)
@@ -1621,8 +1634,8 @@ static uint32_t _SSFFSFreeBytes(const SSFFSVol_t *vol)
 {
     SSF_REQUIRE(vol != NULL);
 
-    return _SSFFSFreeOf(_SSFFSEmptiesOf(vol->sector, vol->sectorCount),
-                        _SSFFSActiveRoom(vol->sector, vol->activeSector));
+    return _SSFFSMaxFileOf(_SSFFSEmptiesOf(vol->sector, vol->sectorCount),
+                           _SSFFSActiveRoom(vol->sector, vol->activeSector));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2571,6 +2584,20 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if any sector of vol needs an erase.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsAnyNeedsErase(const SSFFSVol_t *vol)
+{
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (i = 0; i < vol->sectorCount; i++)
+    { if (vol->sector[i].state == SSF_FS_SECTOR_NEEDS_ERASE) return true; }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if any sector of vol has an erase started and not finished.                      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSIsAnyErasing(const SSFFSVol_t *vol)
@@ -2582,6 +2609,22 @@ static bool _SSFFSIsAnyErasing(const SSFFSVol_t *vol)
     for (i = 0; i < vol->sectorCount; i++)
     { if (vol->sector[i].state == SSF_FS_SECTOR_ERASING) return true; }
     return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Releases the tombstones finished erases freed (FS-17), if owed and no erase is running: its   */
+/* reads would finish one in the port, and a sector still erasing keeps its records' tombstones  */
+/* needed. RAM only.                                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSReleaseIfOwed(SSFFSVol_t *vol)
+{
+    SSF_REQUIRE(vol != NULL);
+
+    if (vol->isReleaseOwed && (_SSFFSIsAnyErasing(vol) == false))
+    {
+        vol->isReleaseOwed = false;
+        _SSFFSReleaseTombs(vol);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2605,13 +2648,7 @@ static SSFFSOutcome_t _SSFFSFinishErases(SSFFSVol_t *vol, bool isWait)
         }
         vol->isReleaseOwed = true;
     }
-    /* Is a release owed and no erase running? Its reads would finish one in the port, and a */
-    /* sector still erasing keeps its records' tombstones needed                             */
-    if (vol->isReleaseOwed && (_SSFFSIsAnyErasing(vol) == false))
-    {
-        vol->isReleaseOwed = false;
-        _SSFFSReleaseTombs(vol);
-    }
+    _SSFFSReleaseIfOwed(vol);
     return result;
 }
 
@@ -3277,6 +3314,10 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
         if (*nOut > 0) return SSF_FS_OUTCOME_OK;
         if (steps >= SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)) break;
         result = _SSFFSSpaceStep(vol, true);
+        /* Does no space step help a file? A release step can make needed tombstones dead     */
+        /* (FS-22); a tombstone has its own steps below                                       */
+        if ((result == SSF_FS_OUTCOME_UNCHANGED) && (isTomb == false))
+        { result = _SSFFSReleaseStep(vol, true); }
         /* Is no step possible? */
         if (result == SSF_FS_OUTCOME_UNCHANGED) break;
         if (result != SSF_FS_OUTCOME_OK) return result;
@@ -3381,12 +3422,16 @@ static void _SSFFSStatBody(SSFFSVol_t *vol, SSFFSStat_t *statOut)
     uint32_t room;
     uint32_t steps;
     uint16_t active;
+    uint16_t empties;
     uint16_t i;
     uint16_t e;
+    bool isStep;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(statOut != NULL);
 
+    /* An owed release changes live bytes as the next call's would: Stat sees them after it */
+    _SSFFSReleaseIfOwed(vol);
     memset(statOut, 0, sizeof(SSFFSStat_t));
     statOut->minEraseCount = 0xfffffffful;
     for (i = 0; i < vol->sectorCount; i++)
@@ -3428,13 +3473,21 @@ static void _SSFFSStatBody(SSFFSVol_t *vol, SSFFSStat_t *statOut)
                           (statOut->freeBytes - SSF_FS_TAG_SIZE) : 0;
     }
 
-    /* Largest file after the lazy reclaim a write would run: same choices on a RAM model */
+    /* Largest file after the lazy reclaim a write would run: same choices on a RAM model. The */
+    /* write plans in each state with an empty sector and stops at the first it fits in; with  */
+    /* none it steps on, or plans there when no step is possible (FS-20)                       */
     active = vol->activeSector;
-    for (steps = 0; (steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)) &&
-                    _SSFFSChooseStep(model, vol->sectorCount, active, &step); steps++)
-    { _SSFFSStepModel(model, &active, &step); }
-    room = _SSFFSFreeOf(_SSFFSEmptiesOf(model, vol->sectorCount),
-                        _SSFFSActiveRoom(model, active));
+    room = 0;
+    for (steps = 0; ; steps++)
+    {
+        empties = _SSFFSEmptiesOf(model, vol->sectorCount);
+        isStep = (steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)) &&
+                 _SSFFSChooseStep(model, vol->sectorCount, active, &step);
+        if ((empties > 0) || (isStep == false))
+        { room = SSF_MAX(room, _SSFFSMaxFileOf(empties, _SSFFSActiveRoom(model, active))); }
+        if (isStep == false) break;
+        _SSFFSStepModel(model, &active, &step);
+    }
     /* Is the volume encrypted, so a file also stores its tag? */
     if (vol->encrypted) room = (room > SSF_FS_TAG_SIZE) ? (room - SSF_FS_TAG_SIZE) : 0;
     statOut->maxWriteBytes = SSF_MIN(room, vol->maxFileSize);
@@ -3626,6 +3679,10 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
                 continue;
             }
             result = _SSFFSReleaseStep(vol, true);
+            /* Is there no release while a sector needs an erase? The erase may give the       */
+            /* release its destination; a space step erases such a sector first (FS-24)        */
+            if ((result == SSF_FS_OUTCOME_UNCHANGED) && _SSFFSIsAnyNeedsErase(vol))
+            { result = _SSFFSSpaceStep(vol, true); }
             if (result == SSF_FS_OUTCOME_UNCHANGED) break;
             if (result != SSF_FS_OUTCOME_OK)
             {

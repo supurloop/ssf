@@ -55,9 +55,9 @@ FSR-1   Low     ssffsr   DONE expected tags left in stack locals after a failed 
 FSR-2   Low     ssffsr   after a rollback, records of the two histories can be mixed (doc)
 FS-18   Low     ssffs    DONE remove then create at a full table: TOO_MANY_FILES while erasing
 FS-19   Low     ssffs    DONE a cut Format can leave the old volume without one sector's records
-FS-20   Low     ssffs    Stat maxWriteBytes 0 while a write of 100 bytes succeeds
-FS-22   Low     ssffs    small write FULL when only two reclaim steps together make room
-FS-24   Low     ssffs    create at a full index does not erase a needs-erase sector to free one
+FS-20   Low     ssffs    DONE Stat maxWriteBytes 0 while a write of 100 bytes succeeds
+FS-22   Low     ssffs    DONE small write FULL when only two reclaim steps together make room
+FS-24   Low     ssffs    DONE create at a full index does not erase a needs-erase sector to free one
 FSR-3   Low     ssffsr   DONE FROM_LAST with no data record left reads CORRUPT once, not END
 FS-12   Info    ssffs    ssffs.md: "volumes under one key cannot exchange files" is too strong
 FS-13   Info    ssffs    Mount resolves a leftover name once per slot, not once per name
@@ -67,7 +67,8 @@ SIM-1   Info    ssffssim cut and decay models that can hide library bugs
 
 Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence), FS-21,
 FS-23 with FS-17 with FS-18 (tombstone release), FS-8 with FS-11 (the reclaim path of FS-5), FS-10,
-FS-19 (documented), FSR-3 (done), FSR-1 (done), FS-20 with FS-22 with FS-24, then the doc items.
+FS-19 (documented), FSR-3 (done), FSR-1 (done), FS-20 with FS-22 with FS-24 (done), then the doc
+items.
 
 =====================================================================================================
 PART 1  ssffs
@@ -502,7 +503,7 @@ FS-19  Low  DONE  [experiment]  _storage/ssffs.c:671-690 SSFFSFormat pass 3, :55
       flag outside the volume set across Format, with Format again at boot while it is set.
       doccheck passes.
 
-FS-20  Low  [experiment]  _storage/ssffs.c:1532-1541 _SSFFSFreeOf against :1806 _SSFFSPlan
+FS-20  Low  DONE  [experiment]  _storage/ssffs.c:1532-1541 _SSFFSFreeOf against :1806 _SSFFSPlan
     Scenario (defaults, 2 sectors): WriteFile("a", 3700); Stat gives freeBytes 0 and
       maxWriteBytes 0; WriteFile("b", 100) returns OK with no erase.
     _SSFFSFreeOf() counts the active gap only if it holds a slot plus SSF_FS_MIN_EXTENT;
@@ -511,8 +512,27 @@ FS-20  Low  [experiment]  _storage/ssffs.c:1532-1541 _SSFFSFreeOf against :1806 
     Re-run by the lead: repro_b.
     Fix: _SSFFSFreeOf() counts a gap that holds a slot and the rest of a whole file, or the doc
       says "a lower bound".
+    DONE (12-18, with FS-22 and FS-24): Stat only; reclaim's step key keeps _SSFFSFreeOf().
+      _SSFFSMaxFileOf() = the larger of the split total and a whole file in the active gap (gap
+      less a slot, less a tombstone pair unless a second empty sector takes it), as _SSFFSPlan()
+      places. freeBytes uses it on the current state. maxWriteBytes is its maximum over the
+      states the write's reclaim passes through, as the write stops at the first that fits:
+      each state with an empty sector, and one with none when no step is possible there (the
+      write then plans without the reserve). Stat first runs an owed tombstone release
+      (_SSFFSReleaseIfOwed(), RAM only, factored out of _SSFFSFinishErases()), as the write's
+      first call does; without it seed 5094 (p16s512 cut) over-reported 32 for a write that
+      reclaimed after the release.
+      Test: _SSFFSUTMaxWriteSmallGap (2 sectors, gap a slot, a pair and 64 bytes: Stat gives 64,
+      64 writes, 65 FULL); the fragmented-state loop of _SSFFSUTReclaimSpace runs at 2, 3 and 4
+      sectors and also checks m = 0 (one byte FULL): 40 states each at PU 1 and 16. Both fail at
+      HEAD.
+      Left as documented (ssffs.md Stat table): a new name at a full index first runs the release
+      steps that free an entry, which Stat does not model and which can leave less than
+      maxWriteBytes (fsfuzz open run: 3 FULL, p1s512ne fail 5061, 5180, 5182; HEAD's Stat gives
+      the same value in those states). maxWriteBytes is exact while no deletion record awaits
+      release, else a lower bound (FS-22's release step).
 
-FS-22  Low  [experiment]  _storage/ssffs.c _SSFFSChooseStep (key gain per step)
+FS-22  Low  DONE  [experiment]  _storage/ssffs.c _SSFFSChooseStep (key gain per step)
     Found by the FS-14 test with the write before the removes: a cut on the second record of
     a Remove's pair (written best effort) leaves one record, so the sector has 131 bytes of
     room, not 87 (unit 1). A 1-byte write needs 133 there (slot and pair allowance). Two
@@ -523,6 +543,13 @@ FS-22  Low  [experiment]  _storage/ssffs.c _SSFFSChooseStep (key gain per step)
     Re-run: the FS-14 test with the write of "h" before Remove("f"), clean cut at op 965.
     Fix: to be designed (a step that ends with more room in some sector, or a two-step look).
     Related: FS-20 (Stat's view of the same gaps).
+    DONE (12-18): a two-step look-ahead in _SSFFSChooseStep was tried and did not clear the
+      re-run (1 FULL of 3856 cuts): the gain is the release of g's pair, which no sector model
+      sees. _SSFFSMakeRoom() now runs _SSFFSReleaseStep() when no space step helps a file (not
+      a tombstone: a Remove keeps its FS-14 steps; with it, _SSFFSUTReleaseAfterOpen failed).
+      Bounded by the existing step limit; the release reports UNCHANGED once none is needed.
+      Test: _SSFFSUTRemoveKeepsReserve writes "h" after Remove("g") and the drain, before
+      Remove("f"), after every clean and torn cut. Fails at HEAD (clean cut 965), passes.
 
 FS-23  Medium (low end)  DONE  [experiment]  tombstone release on 2 sectors
     No fault at all (fsfuzz_p1s512 -m none -s 2 -k 3 -S 5238, op 205, before and after the
@@ -537,7 +564,8 @@ FS-23  Medium (low end)  DONE  [experiment]  tombstone release on 2 sectors
       retry after a remount showed (Remove OK). With the FS-17 fix the history runs all 300
       ops with no warning. Nothing else was needed.
 
-FS-24  Low  [experiment]  _storage/ssffs.c _SSFFSWriteFileBody free-entry loop, _SSFFSReleaseVictim
+FS-24  Low  DONE  [experiment]  _storage/ssffs.c _SSFFSWriteFileBody free-entry loop,
+    _SSFFSReleaseVictim
     Found while checking FS-17 (cut mode, before and after it): a create at a full index runs
     release steps only. When the victim whose records keep a tombstone needed cannot move
     until a needs-erase sector is erased, the step finds no destination and the create
@@ -551,6 +579,20 @@ FS-24  Low  [experiment]  _storage/ssffs.c _SSFFSWriteFileBody free-entry loop, 
       clear this history was read from the code, not run.
     Fix: to be designed (in the free-entry loop, erase a needs-erase sector first, as
       _SSFFSAppStep() does). Related: FS-22 (single-step planning).
+    DONE (12-18): in the free-entry loop, a release that reports UNCHANGED while a sector needs
+      an erase runs _SSFFSSpaceStep(), which takes a needs-erase sector first; a create at a full
+      index with no needs-erase sector reclaims nothing more than before. ssffs.md timing bullet
+      updated.
+      Test: _SSFFSUTCreateAfterErase (3 sectors from an image: 30 small files in sector 0;
+      "big", z's old record and z's pair in sector 1, more live than sector 0's room; sector 2
+      marked obsolete; the index full): "new" writes. Fails at HEAD (TOO_MANY_FILES), passes.
+    Checks for FS-20, FS-22, FS-24: ssffs unit test PU 1 and 16, ASan and -O3, PASS;
+      ssfnand-upper-p1, -p16 PASS; doccheck PASS. fsfuzz standard run: 319 -> 292 stops
+      (MOUNTD 311 -> 285, DEVICE 6 -> 4, API 2 -> 3). With MAXW, TMF* and RMFULL* not ignored:
+      4719 -> 3072 (MAXW 1367 -> 1, TMFPUMP 1996 -> 1728, RMFULL 1032 -> 1048, FULL 5 -> 3 (above),
+      MOUNTD 311 -> 285). The new API stop (p16s4k rdfault s3 e1 seed 5266, reclaim UNCHANGED with
+      moreWork true after a read fault) is the existing untriaged kind: the history diverges
+      from HEAD where Stat's values differ (the tester draws on them).
 
 FS-12  Info (doc)  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
     "A fresh salt at each Format gives each volume its own keys, so volumes under one key cannot

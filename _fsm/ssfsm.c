@@ -727,8 +727,12 @@ processEvents:
         /* Any timers running? */
         if (minTo != SSF_MAX_NEXT_TIMEOUT)
         {
-            /* Yes, report time remaining if sooner than caller's timeout */
-            SSFPortTick_t remaining = (minTo > current) ? (minTo - current) : 0;
+            /* Yes, report time remaining from now, after the handlers ran, if sooner than the */
+            /* caller's timeout                                                                 */
+            SSFPortTick_t remaining;
+
+            current = SSFPortGetTick64();
+            remaining = (minTo > current) ? (minTo - current) : 0;
 
             if (remaining < *nextTimeoutInOutOpt) { *nextTimeoutInOutOpt = remaining; }
         }

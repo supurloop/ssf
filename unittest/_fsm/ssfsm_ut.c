@@ -802,6 +802,57 @@ static void _SSFSMUTDropEvents(void)
     SSFSMDeInit();
 }
 
+/* Ticks the slow timer handler works, and the interval of the timer it then starts */
+#define SSFSM_UT_SLOW_WORK (SSF_TICKS_PER_SEC / 50u)
+#define SSFSM_UT_SLOW_NEXT (SSF_TICKS_PER_SEC / 20u)
+static uint32_t _utSlowSeen;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Handler: ENTRY starts a timer that is due at once; its handler works SSFSM_UT_SLOW_WORK ticks */
+/* and then starts a timer of SSFSM_UT_SLOW_NEXT ticks.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTSlowHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    SSFPortTick_t start;
+
+    SSF_UNUSED_PTR(data);
+    (void)dataLen;
+    SSF_REQUIRE(superHandler != NULL);
+
+    switch (eid)
+    {
+    case SSF_SM_EVENT_ENTRY:
+        SSFSMStartTimer(SSF_SM_EVENT_UT1_1, 0u);
+        break;
+    case SSF_SM_EVENT_UT1_1:
+        _utSlowSeen++;
+        start = SSFPortGetTick64();
+        while ((SSFPortGetTick64() - start) < SSFSM_UT_SLOW_WORK) { /* Work */ }
+        SSFSMStartTimer(SSF_SM_EVENT_UT1_2, SSFSM_UT_SLOW_NEXT);
+        break;
+    default:
+        break;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that the time to the next timer is counted from after the handlers ran (SM-4).          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTSlowHandlerTimeout(void)
+{
+    SSFPortTick_t to = SSF_SM_MAX_TIMEOUT;
+
+    _utSlowSeen = 0;
+    SSFSMInit(4u, 2u);
+    SSFSMInitHandler(SSF_SM_UNIT_TEST_1, _SSFSMUTSlowHandler);
+    SSF_ASSERT(SSFSMTask(&to) == true);
+    SSF_ASSERT(_utSlowSeen == 1u);
+    /* Not SSFSM_UT_SLOW_WORK + SSFSM_UT_SLOW_NEXT, which would wake the caller that much late */
+    SSF_ASSERT(to <= SSFSM_UT_SLOW_NEXT);
+    SSFSMDeInit();
+}
+
 #if (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1) && !defined(_WIN32)
 /* Events the stress thread posts while the test thread starts and stops a machine */
 #define SSFSM_UT_LOCK_POSTS (5000u)
@@ -1536,6 +1587,7 @@ void SSFSMUnitTest(void)
     SSF_ASSERT_TEST(SSFSMDeInit());
 
     _SSFSMUTDropEvents();
+    _SSFSMUTSlowHandlerTimeout();
 #if (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1) && !defined(_WIN32)
     _SSFSMUTLock();
 #endif

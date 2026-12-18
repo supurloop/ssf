@@ -2584,7 +2584,8 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies slot k of victim v verbatim to dest: OK, DEVICE or CORRUPT; *locOut kept on failure.   */
+/* Copies slot k of victim v verbatim to dest: OK, DEVICE, CORRUPT (unreadable) or OLDER_VERSION */
+/* (its data fails its CRC, so nothing is written); *locOut kept on failure.                     */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, uint16_t dest,
                                        SSFFSLoc_t *locOut)
@@ -2601,6 +2602,16 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
     if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
         (_SSFFSCRCData(vol, v, slot.offset, slot.length, &crc) == false))
     { return SSF_FS_OUTCOME_CORRUPT; }
+    /* Does the source's data fail its CRC? A copy would fail its own check */
+    if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) && (crc != slot.extCRC))
+    {
+        /* Yes, read it once more: one wrong read is not decay (audit S05) */
+        crc = SSF_CRC32_INITIAL;
+        if (_SSFFSCRCData(vol, v, slot.offset, slot.length, &crc) == false)
+        { return SSF_FS_OUTCOME_CORRUPT; }
+        /* Does it fail again, so it decayed since Mount? */
+        if (crc != slot.extCRC) return SSF_FS_OUTCOME_OLDER_VERSION;
+    }
     /* The copy is one generation newer, so Mount keeps the source until v is obsolete */
     slot.flags = (uint8_t)((slot.flags & (uint8_t)~SSF_FS_SLOT_FLAG_GEN_MASK) |
                            ((slot.flags + SSF_FS_SLOT_FLAG_GEN_ONE) & SSF_FS_SLOT_FLAG_GEN_MASK));
@@ -2646,6 +2657,43 @@ static bool _SSFFSTombCopySlot(SSFFSVol_t *vol, const SSFFSEntry_t *ent, uint16_
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Drops ent's current version, whose data in victim v decayed: falls back to the previous one   */
+/* as a read does if none of it is in v, else the file is gone, as a later Mount finds (FS-5).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSDropDecayed(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint16_t v)
+{
+    bool isCounted;
+    bool isPrevious;
+    uint8_t x;
+
+    SSF_REQUIRE((vol != NULL) && (ent != NULL));
+    SSF_REQUIRE(ent->flags & SSF_FS_ENTRY_HAS_CURRENT);
+
+    isCounted = _SSFFSAdjustLive(vol, &ent->current, false);
+    isPrevious = ((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) != 0);
+    for (x = 0; isPrevious && (x < SSF_FS_VER_EXT_COUNT(&ent->previous)); x++)
+    { if (ent->previous.ext[x].sector == v) isPrevious = false; }
+    /* Is there a previous version outside v to fall back to? */
+    if (isPrevious)
+    {
+        /* Yes, it becomes current */
+        ent->current = ent->previous;
+        ent->flags |= SSF_FS_ENTRY_OLDER_VERSION;
+        (void)_SSFFSAdjustLive(vol, &ent->current, true);
+    }
+    else
+    {
+        /* No, the file is gone; the entry stays only for a needed tombstone */
+        memset(&ent->current, 0, sizeof(SSFFSVersion_t));
+        ent->flags &= (uint8_t)~(SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_OLDER_VERSION);
+        if ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) == 0) memset(ent, 0, sizeof(SSFFSEntry_t));
+    }
+    memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
+    ent->flags &= (uint8_t)~SSF_FS_ENTRY_HAS_PREVIOUS;
+    if (isCounted == false) _SSFFSCountLive(vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Reclaims sector v: moves its live records, then erases it; OK, FULL or DEVICE.                */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
@@ -2686,6 +2734,13 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
                     if (ent->current.ext[x].sector != v) continue;
                     result = _SSFFSCopyRecord(vol, v, ent->current.ext[x].slot, step.dest,
                                               &ent->current.ext[x]);
+                    /* Has its data decayed since Mount? */
+                    if (result == SSF_FS_OUTCOME_OLDER_VERSION)
+                    {
+                        /* Yes, the version is lost, as a read or a later Mount finds */
+                        _SSFFSDropDecayed(vol, ent, v);
+                        break;
+                    }
                     /* Was the source unreadable? */
                     if (result == SSF_FS_OUTCOME_CORRUPT) sec->state = SSF_FS_SECTOR_EXCLUDED;
                     if (result != SSF_FS_OUTCOME_OK) return SSF_FS_OUTCOME_DEVICE;

@@ -1970,6 +1970,86 @@ static void _SSFFSUTDecayedLive(void)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts "a" reads the 100-byte version (seed 1) as OLDER_VERSION if isFallback, else absent.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckFallback(SSFFSVol_t *vol, bool isFallback)
+{
+    if (isFallback) _SSFFSUTCheckRead(vol, "a", 100, 1, SSF_FS_OUTCOME_OLDER_VERSION);
+    else _SSFFSUTCheckAbsent(vol, "a");
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests reclaim of a live extent whose data decays after Mount (FS-5).                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTDecayedData(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSLoc_t loc;
+    uint16_t len;
+    uint16_t j;
+    uint8_t hasPrev;
+    bool isFallback;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+
+    /* Two sectors: every write after the decay succeeds; "a" falls back to its previous      */
+    /* version if that lies outside the reclaimed sector, else is gone, as after a remount    */
+    for (hasPrev = 0; hasPrev < 2u; hasPrev++)
+    {
+        _SSFFSUTFresh(&vol, SSF_FS_MIN_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "keep", 700, 9, SSF_FS_OUTCOME_OK));
+        if (hasPrev != 0u) SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 1000, 2, SSF_FS_OUTCOME_OK));
+        loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
+        isFallback = (hasPrev != 0u) &&
+                     (_SSFFSUTEntry(&vol, "a")->previous.ext[0].sector != loc.sector);
+        _SSFFSUTCorruptData(loc.sector, loc.slot);
+        for (j = 0; j < 60u; j++)
+        {
+            len = (uint16_t)(300u + ((j * 37u) % 700u));
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", len, (uint8_t)j, SSF_FS_OUTCOME_OK));
+        }
+        _SSFFSUTCheckRead(&vol, "keep", 700, 9, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "b", len, (uint8_t)(j - 1u), SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckFallback(&vol, isFallback);
+        _SSFFSUTCheckLive(&vol);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "keep", 700, 9, SSF_FS_OUTCOME_OK);
+        if (isFallback) _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        else _SSFFSUTCheckAbsent(&vol, "a");
+        SSFFSUnmount(&vol);
+    }
+
+    /* The previous version in another sector: one reclaim of the decayed version's sector   */
+    /* makes it current (OLDER_VERSION) without a remount                                    */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "keep", 1, 3000);
+    _SSFFSUTAddFile(0, "a", 2, 100);
+    _SSFFSUTAddFile(1, "a", 3, 1000);
+    _SSFFSUTAddFile(1, "g", 4, 2000);
+    _SSFFSUTAddFile(2, "g", 5, 2000);
+    for (j = 3; j < (SSF_FS_UT_SECTORS - 1u); j++)
+    {
+        _SSFFSUTName(name, 'f', j);
+        _SSFFSUTAddFile(j, name, 5u + j, 3800);
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCorruptData(1, 0);
+    /* Only reclaim of sector 1, which holds the most to reclaim, makes room */
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "c", 3900, 5, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->current.ext[0].sector == 0u);
+    _SSFFSUTCheckSize(&vol, "a", 100, SSF_FS_OUTCOME_OLDER_VERSION);
+    _SSFFSUTCheckSize(&vol, "keep", 3000, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckSize(&vol, "g", 2000, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "c", 3900, 5, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckLive(&vol);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckSize(&vol, "a", 100, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "c", 3900, 5, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
 #define SSF_FS_UT_LAST_NAME "zzzzzzzzzzzzzzz"
 #define SSF_FS_UT_GUARD_SIZE (1100u)
 
@@ -6948,6 +7028,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTMountExtentBounds();
     _SSFFSUTUnderstatedLive();
     _SSFFSUTDecayedLive();
+    _SSFFSUTDecayedData();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

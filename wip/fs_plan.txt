@@ -2751,6 +2751,10 @@ D89  Live data unreadable during relocation.
          is complete (as D85), and continue. Reclaim always progresses but silently gives
          up a current version that might read fine on a retry.
      Recommend (a).
+     REVISED 2026-12-17 (audit FS-5): (b) for data that fails its CRC on two reads, as the
+     copy itself is refused (A04), so (a) made reclaim retry the same victim on every write.
+     Without a previous version outside the victim the file is gone (NOT_FOUND), as a
+     later Mount finds. A read failure keeps (a): DEVICE, victim excluded.
 
 D90  Freeing an index entry held by a tombstone.
      APPROVED 2026-12-04: (a), targeted release.

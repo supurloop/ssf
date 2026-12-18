@@ -37,7 +37,7 @@ SUMMARY
 Id      Sev     Module       Short
 ------  ------  -----------  ------------------------------------------------------------------------
 FS-4    High    ssffs        DONE full volume: swap one file, and every later mount fails
-FS-5    Medium  ssffs        one decayed bit in a live file stops nearly all writes until remount
+FS-5    Medium  ssffs        DONE one decayed bit in a live file stops nearly all writes till remount
 FS-6    Medium  ssffs        DONE cut slot, one weak bit: later files vanish at a mount that says OK
 NAND-8  Medium  ssfnand      failed commit read-back, then a cut in the erase: acknowledged data lost
 CMS-1   Medium  ssfcms       2 KB file forces 72 signature checks in one call
@@ -239,7 +239,7 @@ FS-4  High  DONE  [experiment]  _storage/ssffs.c:1322  _SSFFSMountIndex
       resolved contents are saved on the stack (one SSFFSEntry_t) and put back. Each such name
       costs one more resolve at Mount, only when the index is full. The random workload that hit
       this in 70 of 120 runs now has none.
-FS-5  Medium  [experiment]  _storage/ssffs.c:2531-2552  _SSFFSCopyRecord, with :2127
+FS-5  Medium  DONE  [experiment]  _storage/ssffs.c:2531-2552  _SSFFSCopyRecord, with :2127
     Reclaim reads the data it copies but does not compare its CRC with the slot's. The copy is
     written, then refused, and the sector is not excluded, so the next write tries the same again.
     Scenario: one data bit of a live file flips after mount, then another file is rewritten 20000
@@ -249,6 +249,11 @@ FS-5  Medium  [experiment]  _storage/ssffs.c:2531-2552  _SSFFSCopyRecord, with :
     Reach: bit decay on a small or nearly full volume that runs long between mounts.
     Fix: compare the CRC before writing anything; if it fails twice, drop that version as a read
       would and go on. Excluding the sector alone still ends writes with 2 sectors.
+    DONE: as proposed (option B of the choices put to the owner; D89 revised). On two failed
+      CRCs _SSFFSDropDecayed() makes the previous version current (OLDER_VERSION) if none of it
+      is in the victim, else the file is gone (NOT_FOUND, as a later Mount finds; not CORRUPT
+      as first proposed, which would point into the erased victim). One wrong read is copied
+      as before (audit S05). The reviewer's drivers now write all 20000 times.
 FS-6  Medium  DONE  [experiment]  _storage/ssffs.c:1010-1012  _SSFFSMountLayout
     Mount ends a sector's slot table at the first slot that reads erased. A power cut early in a slot
     program can leave a slot with a single bit cleared; later files go after it. If that weak bit

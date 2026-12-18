@@ -2443,6 +2443,542 @@ static bool _SSFX509MLDSASizesOk(SSFMLDSAParam_t p, uint32_t pkLen, uint32_t sig
 }
 #endif /* SSF_MLDSA_ENABLE */
 
+/* A signature to verify: the key, the signature and digest algorithms, the data and signature */
+typedef struct
+{
+    const SSFX509PubKey_t *key;
+    const uint8_t *sigAlgOidRaw;
+    uint32_t sigAlgOidRawLen;
+    const uint8_t *sigAlgParamsOpt;
+    uint32_t sigAlgParamsLen;
+    const uint8_t *digestAlgOidRawOpt;
+    uint32_t digestAlgOidRawLen;
+    const uint8_t *data;
+    uint32_t dataLen;
+    const uint8_t *sigOpt;
+    uint32_t sigLen;
+} _SSFX509SigCheck_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if c's ECDSA signature with hash hashId verifies; sigOpt NULL skips the math.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509VerifyECDSA(const _SSFX509SigCheck_t *c, SSFRSAHash_t hashId)
+{
+    const SSFX509PubKey_t *key;
+    SSFECCurve_t curve;
+    const uint8_t *impliedOid;
+    uint32_t impliedOidLen;
+    uint8_t hash[SSF_SHA2_512_BYTE_SIZE];
+    size_t hashLen;
+    bool ok;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->key != NULL);
+    SSF_REQUIRE((hashId == SSF_RSA_HASH_SHA256) || (hashId == SSF_RSA_HASH_SHA384));
+    key = c->key;
+
+    /* Is the key not an EC key or are parameters present (RFC 5758 3.2)? */
+    if ((!_SSFX509KeyAlgIs(key, _SSFX509OidEcPubKey, sizeof(_SSFX509OidEcPubKey))) ||
+        (c->sigAlgParamsLen != 0u))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: ECDSA needs an id-ecPublicKey key and absent parameters");
+        return false;
+    }
+    /* No, does a given digest algorithm differ from the one the signature algorithm implies? */
+    impliedOid = _SSFX509OIDForHash(hashId, &impliedOidLen);
+    if (!_SSFX509DigestAgrees(c->digestAlgOidRawOpt, c->digestAlgOidRawLen, impliedOid,
+                              impliedOidLen))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: digest algorithm disagrees with ECDSA signature algorithm");
+        return false;
+    }
+    /* No */
+    _SSFX509Digest(hashId, c->data, c->dataLen, hash, sizeof(hash), &hashLen);
+
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+    /* Is the key on P-256? */
+    if (_SSFX509OIDMatch(key->ecCurveOidRaw, key->ecCurveOidRawLen, _SSFX509OidP256,
+                         sizeof(_SSFX509OidP256)))
+    {
+        /* Yes, P-256 */
+        curve = SSF_EC_CURVE_P256;
+    }
+    else
+#endif
+#if SSF_EC_CONFIG_ENABLE_P384 == 1
+    /* Is the key on P-384? */
+    if (_SSFX509OIDMatch(key->ecCurveOidRaw, key->ecCurveOidRawLen, _SSFX509OidP384,
+                         sizeof(_SSFX509OidP384)))
+    {
+        /* Yes, P-384 */
+        curve = SSF_EC_CURVE_P384;
+    }
+    else
+#endif
+    {
+        /* No, unknown curve or one compiled out of this build; nothing to verify with */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: ECDSA key curve OID not recognized or not enabled (%lu bytes)",
+            (unsigned long)key->ecCurveOidRawLen);
+        return false;
+    }
+
+    /* Is it only checking? */
+    if (c->sigOpt == NULL) return true;
+
+    /* No, key's pubKey is the SEC 1 point; ssfecdsa truncates a long digest (RFC 5758 3.2) */
+    ok = SSFECDSAVerify(curve, key->pubKey, (size_t)key->pubKeyLen, hash, hashLen, c->sigOpt,
+                        (size_t)c->sigLen);
+    SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
+        "VerifySig: ECDSA curve=%d pubKeyLen=%lu sigLen=%lu -> %s", curve,
+        (unsigned long)key->pubKeyLen, (unsigned long)c->sigLen, ok ? "OK" : "FAIL");
+    return ok;
+}
+
+#if _SSF_X509_RSA_PKCS1 == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if oid is RSA PKCS#1 v1.5, setting plain rsaEncryption and the OID's hash.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509RSAPKCS1Alg(const uint8_t *oid, uint32_t oidLen, bool *isRsaPlainOut,
+                                SSFRSAHash_t *hashOut)
+{
+    SSF_REQUIRE(oid != NULL);
+    SSF_REQUIRE(isRsaPlainOut != NULL);
+    SSF_REQUIRE(hashOut != NULL);
+
+    *isRsaPlainOut = false;
+    /* Is it plain rsaEncryption, whose hash the digest algorithm names (RFC 3370 3.2)? */
+    if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidRSA, sizeof(_SSFX509OidRSA)))
+    {
+        /* Yes, the hash is a placeholder until the digest algorithm names it */
+        *isRsaPlainOut = true;
+        *hashOut = SSF_RSA_HASH_SHA256;
+        return true;
+    }
+    /* No, is it sha256WithRSAEncryption? */
+    if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidRSAPKCS1SHA256,
+                         sizeof(_SSFX509OidRSAPKCS1SHA256)))
+    {
+        /* Yes */
+        *hashOut = SSF_RSA_HASH_SHA256;
+        return true;
+    }
+    /* No, is it sha384WithRSAEncryption? */
+    if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidRSAPKCS1SHA384,
+                         sizeof(_SSFX509OidRSAPKCS1SHA384)))
+    {
+        /* Yes */
+        *hashOut = SSF_RSA_HASH_SHA384;
+        return true;
+    }
+    /* No, is it sha512WithRSAEncryption? */
+    if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidRSAPKCS1SHA512,
+                         sizeof(_SSFX509OidRSAPKCS1SHA512)))
+    {
+        /* Yes */
+        *hashOut = SSF_RSA_HASH_SHA512;
+        return true;
+    }
+    /* No */
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if c's RSA PKCS#1 v1.5 signature verifies; sigOpt NULL skips the math.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509VerifyRSAPKCS1(const _SSFX509SigCheck_t *c, bool isRsaPlain,
+                                   SSFRSAHash_t hashId)
+{
+    const SSFX509PubKey_t *key;
+    const uint8_t *impliedOid;
+    uint32_t impliedOidLen;
+    uint8_t hash[SSF_SHA2_512_BYTE_SIZE];
+    size_t hashLen;
+    bool ok;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->key != NULL);
+    SSF_REQUIRE((c->sigAlgParamsOpt != NULL) || (c->sigAlgParamsLen == 0u));
+    SSF_REQUIRE((hashId == SSF_RSA_HASH_SHA256) || (hashId == SSF_RSA_HASH_SHA384) ||
+                (hashId == SSF_RSA_HASH_SHA512));
+    key = c->key;
+
+    /* Is the key not an rsaEncryption key? */
+    if (!_SSFX509KeyAlgIs(key, _SSFX509OidRSA, sizeof(_SSFX509OidRSA)))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: RSA PKCS#1 v1.5 needs an rsaEncryption key");
+        return false;
+    }
+    /* No, are the parameters something other than absent or NULL (RFC 4055 5)? */
+    if ((c->sigAlgParamsLen != 0u) &&
+        ((c->sigAlgParamsLen != 2u) || (c->sigAlgParamsOpt[0] != 0x05u) ||
+         (c->sigAlgParamsOpt[1] != 0x00u)))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: RSA PKCS#1 v1.5 parameters must be NULL or absent (%lu bytes)",
+            (unsigned long)c->sigAlgParamsLen);
+        return false;
+    }
+    /* No, is it plain rsaEncryption? */
+    if (isRsaPlain)
+    {
+        /* Yes, does the digest algorithm, which alone names the hash, name none supported? */
+        if (!_SSFX509HashFromOID(c->digestAlgOidRawOpt, c->digestAlgOidRawLen, &hashId))
+        {
+            /* Yes */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "VerifySig: rsaEncryption needs a SHA-2 digest algorithm (%lu bytes given)",
+                (unsigned long)c->digestAlgOidRawLen);
+            return false;
+        }
+        /* No */
+    }
+    else
+    {
+        /* No, the OID names the hash; does a given digest algorithm differ from it? */
+        impliedOid = _SSFX509OIDForHash(hashId, &impliedOidLen);
+        if (!_SSFX509DigestAgrees(c->digestAlgOidRawOpt, c->digestAlgOidRawLen, impliedOid,
+                                  impliedOidLen))
+        {
+            /* Yes */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "VerifySig: digest algorithm disagrees with RSA signature algorithm");
+            return false;
+        }
+        /* No */
+    }
+    _SSFX509Digest(hashId, c->data, c->dataLen, hash, sizeof(hash), &hashLen);
+
+    /* Does the RSA key fail the size and exponent policy? */
+    if (!_SSFX509RSAKeyPolicyOK(key->pubKey, key->pubKeyLen))
+    {
+        /* Yes, refuse it even if the signature would verify */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: RSA key outside policy (min %u bits, odd e of 3 to %u bits)",
+            (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS,
+            (unsigned int)SSF_X509_CONFIG_RSA_MAX_EXP_BITS);
+        return false;
+    }
+    /* No, is it only checking? */
+    if (c->sigOpt == NULL) return true;
+
+    /* No, verify with key's pubKey, the DER RSAPublicKey from the SPKI BIT STRING */
+    ok = SSFRSAVerifyPKCS1(key->pubKey, (size_t)key->pubKeyLen, hashId, hash, hashLen,
+                           c->sigOpt, (size_t)c->sigLen);
+    SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
+        "VerifySig: RSA-PKCS1 hash=%d pubKeyLen=%lu sigLen=%lu -> %s", hashId,
+        (unsigned long)key->pubKeyLen, (unsigned long)c->sigLen, ok ? "OK" : "FAIL");
+    return ok;
+}
+#endif /* _SSF_X509_RSA_PKCS1 == 1 */
+
+#if _SSF_X509_RSA_PSS == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if c's RSA-PSS signature verifies; sigOpt NULL skips the math.                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509VerifyRSAPSS(const _SSFX509SigCheck_t *c)
+{
+    const SSFX509PubKey_t *key;
+    SSFRSAHash_t hashId;
+    uint32_t saltLen;
+    const uint8_t *impliedOid;
+    uint32_t impliedOidLen;
+    uint8_t hash[SSF_SHA2_512_BYTE_SIZE];
+    size_t hashLen;
+    bool ok;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->key != NULL);
+    key = c->key;
+
+    /* Is the key neither rsaEncryption nor id-RSASSA-PSS (RFC 4055 1.2)? */
+    if ((!_SSFX509KeyAlgIs(key, _SSFX509OidRSA, sizeof(_SSFX509OidRSA))) &&
+        (!_SSFX509KeyAlgIs(key, _SSFX509OidRSAPSS, sizeof(_SSFX509OidRSAPSS))))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: RSA-PSS needs an rsaEncryption or id-RSASSA-PSS key");
+        return false;
+    }
+    /* No, are the RSASSA-PSS-params malformed or unsupported? */
+    if (!_SSFX509ParsePSSParams(c->sigAlgParamsOpt, c->sigAlgParamsLen, &hashId, &saltLen))
+    {
+        /* Yes, never verify under substituted defaults */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: RSA-PSS parameters absent, malformed or unsupported");
+        return false;
+    }
+    /* No, does a given digest algorithm differ from the hash the parameters select? */
+    impliedOid = _SSFX509OIDForHash(hashId, &impliedOidLen);
+    if (!_SSFX509DigestAgrees(c->digestAlgOidRawOpt, c->digestAlgOidRawLen, impliedOid,
+                              impliedOidLen))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: digest algorithm disagrees with RSA-PSS parameters");
+        return false;
+    }
+    /* No */
+    _SSFX509Digest(hashId, c->data, c->dataLen, hash, sizeof(hash), &hashLen);
+
+    /* Is the salt length longer than the hash, which the verifier does not support? */
+    if (saltLen > hashLen)
+    {
+        /* Yes, longer than the hash is never issued and is not accepted */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: RSA-PSS saltLength %lu exceeds hash length %u", (unsigned long)saltLen,
+            (unsigned int)hashLen);
+        return false;
+    }
+    /* No, does the RSA key fail the size and exponent policy? */
+    if (!_SSFX509RSAKeyPolicyOK(key->pubKey, key->pubKeyLen))
+    {
+        /* Yes, refuse it even if the signature would verify */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: RSA key outside policy (min %u bits, odd e of 3 to %u bits)",
+            (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS,
+            (unsigned int)SSF_X509_CONFIG_RSA_MAX_EXP_BITS);
+        return false;
+    }
+    /* No, is it only checking? */
+    if (c->sigOpt == NULL) return true;
+
+    /* No, verify the signature */
+    ok = SSFRSAVerifyPSS(key->pubKey, (size_t)key->pubKeyLen, hashId, hash, hashLen,
+                         (size_t)saltLen, c->sigOpt, (size_t)c->sigLen);
+    SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
+        "VerifySig: RSA-PSS hash=%d pubKeyLen=%lu sigLen=%lu -> %s", hashId,
+        (unsigned long)key->pubKeyLen, (unsigned long)c->sigLen, ok ? "OK" : "FAIL");
+    return ok;
+}
+#endif /* _SSF_X509_RSA_PSS == 1 */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if c's Ed25519 signature verifies; sigOpt NULL skips the math.                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509VerifyEd25519(const _SSFX509SigCheck_t *c)
+{
+    const SSFX509PubKey_t *key;
+    bool ok;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->key != NULL);
+    key = c->key;
+
+    /* Is the key not id-Ed25519 or are parameters present (RFC 8410 3)? */
+    if ((!_SSFX509KeyAlgIs(key, _SSFX509OidEd25519, sizeof(_SSFX509OidEd25519))) ||
+        (c->sigAlgParamsLen != 0u))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: Ed25519 needs an id-Ed25519 key and absent parameters");
+        return false;
+    }
+    /* No, is a given digest algorithm not SHA-512, its only pairing (RFC 8419)? */
+    if (!_SSFX509DigestAgrees(c->digestAlgOidRawOpt, c->digestAlgOidRawLen, _SSFX509OidSHA512,
+                              sizeof(_SSFX509OidSHA512)))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: Ed25519 requires the SHA-512 digest algorithm");
+        return false;
+    }
+    /* No, is the key or signature not the size Ed25519 defines? */
+    if ((key->pubKeyLen != SSF_ED25519_PUB_KEY_SIZE) || (c->sigLen != SSF_ED25519_SIG_SIZE))
+    {
+        /* Yes, malformed */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: Ed25519 bad key/sig size (pubKey=%lu sig=%lu)",
+            (unsigned long)key->pubKeyLen, (unsigned long)c->sigLen);
+        return false;
+    }
+    /* No, is it only checking? */
+    if (c->sigOpt == NULL) return true;
+
+    /* No, verify the signature */
+    ok = SSFEd25519Verify(key->pubKey, c->data, c->dataLen, c->sigOpt);
+    SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
+        "VerifySig: Ed25519 pubKeyLen=%lu sigLen=%lu -> %s",
+        (unsigned long)key->pubKeyLen, (unsigned long)c->sigLen, ok ? "OK" : "FAIL");
+    return ok;
+}
+
+#if SSF_LMS_ENABLE
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if c's HSS / LMS signature verifies; sigOpt NULL skips the math.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509VerifyHSSLMS(const _SSFX509SigCheck_t *c)
+{
+    const SSFX509PubKey_t *key;
+    const uint8_t *treeDigest;
+    uint32_t treeDigestLen;
+    bool ok;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->key != NULL);
+    key = c->key;
+
+    /* Is the key not HSS / LMS (with L and top LMS type) or are parameters present? */
+    if ((!_SSFX509KeyAlgIs(key, _SSFX509OidHSSLMS, sizeof(_SSFX509OidHSSLMS))) ||
+        (key->pubKeyLen < 8u) || (c->sigAlgParamsLen != 0u))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: HSS/LMS needs an HSS/LMS key and absent parameters");
+        return false;
+    }
+    /* No, is the tree's hash, the digest a CMS signer must name (RFC 9708 5), SHAKE256? */
+    if ((((uint32_t)key->pubKey[4] << 24) | ((uint32_t)key->pubKey[5] << 16) |
+         ((uint32_t)key->pubKey[6] << 8) | (uint32_t)key->pubKey[7]) >=
+        SSF_LMS_SHAKE_M32_H5)
+    {
+        /* Yes, a SHAKE family LMS type (SHAKE_M32_H5 on) */
+        treeDigest = _SSFX509OidSHAKE256;
+        treeDigestLen = (uint32_t)sizeof(_SSFX509OidSHAKE256);
+    }
+    else
+    {
+        /* No, SHA-256 */
+        treeDigest = _SSFX509OidSHA256;
+        treeDigestLen = (uint32_t)sizeof(_SSFX509OidSHA256);
+    }
+    /* Does a given digest algorithm differ from the tree's hash? */
+    if (!_SSFX509DigestAgrees(c->digestAlgOidRawOpt, c->digestAlgOidRawLen, treeDigest,
+                              treeDigestLen))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: digest algorithm is not the HSS/LMS tree's hash");
+        return false;
+    }
+    /* No, is it only checking (ssflms checks types and lengths when verifying)? */
+    if (c->sigOpt == NULL) return true;
+
+    /* No; ssflms checks every type, length and level of the key and signature */
+    ok = SSFLMSVerify(key->pubKey, (size_t)key->pubKeyLen, c->sigOpt, (size_t)c->sigLen,
+                      c->data, (size_t)c->dataLen);
+    SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
+        "VerifySig: HSS/LMS pubKeyLen=%lu sigLen=%lu -> %s",
+        (unsigned long)key->pubKeyLen, (unsigned long)c->sigLen, ok ? "OK" : "FAIL");
+    return ok;
+}
+#endif /* SSF_LMS_ENABLE */
+
+#if SSF_MLDSA_ENABLE
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if c's ML-DSA set signature (OID set) verifies; sigOpt NULL skips the math.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509VerifyMLDSA(const _SSFX509SigCheck_t *c, SSFMLDSAParam_t set,
+                                const uint8_t *setOid)
+{
+    const SSFX509PubKey_t *key;
+    bool ok;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->key != NULL);
+    SSF_REQUIRE((set > SSF_MLDSA_PARAM_MIN) && (set < SSF_MLDSA_PARAM_MAX));
+    SSF_REQUIRE(setOid != NULL);
+    key = c->key;
+
+    /* Is the key of another set or are parameters present (RFC 9881 2)? */
+    if ((!_SSFX509KeyAlgIs(key, setOid, (uint32_t)sizeof(_SSFX509OidMLDSA44))) ||
+        (c->sigAlgParamsLen != 0u))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: ML-DSA needs a key of the same set and absent parameters");
+        return false;
+    }
+    /* No, is a given digest algorithm unsuitable for the set (RFC 9882 3.3)? */
+    if (!_SSFX509MLDSADigestOk(set, c->digestAlgOidRawOpt, c->digestAlgOidRawLen))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: digest algorithm too weak for the ML-DSA set, or unknown");
+        return false;
+    }
+    /* No, is the key or signature not the set's size? */
+    if (!_SSFX509MLDSASizesOk(set, key->pubKeyLen, c->sigLen))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: ML-DSA bad key/sig size (pubKey=%lu sig=%lu)",
+            (unsigned long)key->pubKeyLen, (unsigned long)c->sigLen);
+        return false;
+    }
+    /* No, is it only checking? */
+    if (c->sigOpt == NULL) return true;
+
+    /* No; pure ML-DSA with the empty context string */
+    ok = SSFMLDSAVerify(set, key->pubKey, (size_t)key->pubKeyLen, c->data, (size_t)c->dataLen,
+                        NULL, 0, c->sigOpt, (size_t)c->sigLen);
+    SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
+        "VerifySig: ML-DSA pubKeyLen=%lu sigLen=%lu -> %s",
+        (unsigned long)key->pubKeyLen, (unsigned long)c->sigLen, ok ? "OK" : "FAIL");
+    return ok;
+}
+#endif /* SSF_MLDSA_ENABLE */
+
+#if SSF_SLHDSA_ENABLE
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if c's SLH-DSA set signature verifies; sigOpt NULL skips the math.               */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509VerifySLHDSA(const _SSFX509SigCheck_t *c, SSFSLHDSAParam_t set)
+{
+    const SSFX509PubKey_t *key;
+    bool ok;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->key != NULL);
+    SSF_REQUIRE(c->sigAlgOidRaw != NULL);
+    key = c->key;
+
+    /* Is the key of another set or are parameters present (RFC 9909 3)? */
+    if ((!_SSFX509KeyAlgIs(key, c->sigAlgOidRaw, c->sigAlgOidRawLen)) ||
+        (c->sigAlgParamsLen != 0u))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: SLH-DSA needs a key of the same set and absent parameters");
+        return false;
+    }
+    /* No, is a given digest algorithm too short for the set (RFC 9814 4)? */
+    if (!_SSFX509SLHDSADigestOk(set, c->digestAlgOidRawOpt, c->digestAlgOidRawLen))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: digest algorithm too short for the SLH-DSA set, or unknown");
+        return false;
+    }
+    /* No, is the key or signature not the set's size? */
+    if ((key->pubKeyLen != SSFSLHDSAGetPKSize(set)) || (c->sigLen != SSFSLHDSAGetSigSize(set)))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: SLH-DSA bad key/sig size (pubKey=%lu sig=%lu)",
+            (unsigned long)key->pubKeyLen, (unsigned long)c->sigLen);
+        return false;
+    }
+    /* No, is it only checking? */
+    if (c->sigOpt == NULL) return true;
+
+    /* No; pure SLH-DSA with the empty context string */
+    ok = SSFSLHDSAVerify(set, key->pubKey, (size_t)key->pubKeyLen, c->data, (size_t)c->dataLen,
+                         NULL, 0, c->sigOpt, (size_t)c->sigLen);
+    SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
+        "VerifySig: SLH-DSA pubKeyLen=%lu sigLen=%lu -> %s",
+        (unsigned long)key->pubKeyLen, (unsigned long)c->sigLen, ok ? "OK" : "FAIL");
+    return ok;
+}
+#endif /* SSF_SLHDSA_ENABLE */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if sig over data verifies with key; sigOpt NULL checks all but the math          */
 /* --------------------------------------------------------------------------------------------- */
@@ -2452,16 +2988,12 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
                                  uint32_t digestAlgOidRawLen, const uint8_t *data,
                                  uint32_t dataLen, const uint8_t *sigOpt, uint32_t sigLen)
 {
-    const uint8_t *sig = sigOpt;
-    SSFECCurve_t curve;
+    _SSFX509SigCheck_t c;
+    bool isEcdsa256;
+#if _SSF_X509_RSA_PKCS1 == 1
+    bool isRsaPlain;
     SSFRSAHash_t hashId;
-    const uint8_t *impliedOid;
-    uint32_t impliedOidLen;
-    uint8_t hash[SSF_SHA2_512_BYTE_SIZE];
-    size_t hashLen;
-#if _SSF_X509_RSA_PSS == 1
-    uint32_t saltLen;
-#endif /* _SSF_X509_RSA_PSS == 1 */
+#endif /* _SSF_X509_RSA_PKCS1 == 1 */
 #if SSF_MLDSA_ENABLE
     SSFMLDSAParam_t mldsaSet;
     const uint8_t *mldsaOid;
@@ -2469,19 +3001,12 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
 #if SSF_SLHDSA_ENABLE
     SSFSLHDSAParam_t slhdsaSet;
 #endif /* SSF_SLHDSA_ENABLE */
-    bool isEcdsa256;
-#if _SSF_X509_RSA_PKCS1 == 1
-    bool isRsaPlain;
-#endif /* _SSF_X509_RSA_PKCS1 == 1 */
-    bool checkOnly;
-    bool ok;
 
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE(sigAlgOidRaw != NULL);
     SSF_REQUIRE((sigAlgParamsOpt != NULL) || (sigAlgParamsLen == 0u));
     SSF_REQUIRE((digestAlgOidRawOpt != NULL) || (digestAlgOidRawLen == 0u));
     SSF_REQUIRE((data != NULL) || (dataLen == 0u));
-    checkOnly = (sigOpt == NULL);
 
     /* Is the key empty (an untrusted issuer's key can reach here)? */
     if ((key->pubKey == NULL) || (key->pubKeyLen == 0u))
@@ -2491,6 +3016,17 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
         return false;
     }
     /* No, hand the key to the scheme the signature algorithm selects */
+    c.key = key;
+    c.sigAlgOidRaw = sigAlgOidRaw;
+    c.sigAlgOidRawLen = sigAlgOidRawLen;
+    c.sigAlgParamsOpt = sigAlgParamsOpt;
+    c.sigAlgParamsLen = sigAlgParamsLen;
+    c.digestAlgOidRawOpt = digestAlgOidRawOpt;
+    c.digestAlgOidRawLen = digestAlgOidRawLen;
+    c.data = data;
+    c.dataLen = dataLen;
+    c.sigOpt = sigOpt;
+    c.sigLen = sigLen;
 
     /* Is it ECDSA with SHA-256 or SHA-384 (OID selects the hash, key the curve, RFC 5758)? */
     isEcdsa256 = _SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidEcdsaSHA256,
@@ -2499,426 +3035,69 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
         (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidEcdsaSHA384,
                           sizeof(_SSFX509OidEcdsaSHA384))))
     {
-        /* Yes, is the key not an EC key or are parameters present (RFC 5758 3.2)? */
-        if ((!_SSFX509KeyAlgIs(key, _SSFX509OidEcPubKey, sizeof(_SSFX509OidEcPubKey))) ||
-            (sigAlgParamsLen != 0u))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: ECDSA needs an id-ecPublicKey key and absent parameters");
-            return false;
-        }
-        /* No */
-        hashId = isEcdsa256 ? SSF_RSA_HASH_SHA256 : SSF_RSA_HASH_SHA384;
-
-        /* Does a given digest algorithm differ from the one the signature algorithm implies? */
-        impliedOid = _SSFX509OIDForHash(hashId, &impliedOidLen);
-        if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, impliedOid,
-                                  impliedOidLen))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: digest algorithm disagrees with ECDSA signature algorithm");
-            return false;
-        }
-        _SSFX509Digest(hashId, data, dataLen, hash, sizeof(hash), &hashLen);
-
-#if SSF_EC_CONFIG_ENABLE_P256 == 1
-        /* Is the key on P-256? */
-        if (_SSFX509OIDMatch(key->ecCurveOidRaw, key->ecCurveOidRawLen, _SSFX509OidP256,
-                             sizeof(_SSFX509OidP256)))
-        {
-            /* Yes, P-256 */
-            curve = SSF_EC_CURVE_P256;
-        }
-        else
-#endif
-#if SSF_EC_CONFIG_ENABLE_P384 == 1
-        /* Is the key on P-384? */
-        if (_SSFX509OIDMatch(key->ecCurveOidRaw, key->ecCurveOidRawLen, _SSFX509OidP384,
-                             sizeof(_SSFX509OidP384)))
-        {
-            /* Yes, P-384 */
-            curve = SSF_EC_CURVE_P384;
-        }
-        else
-#endif
-        {
-            /* No, unknown curve or one compiled out of this build; nothing to verify with */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: ECDSA key curve OID not recognized or not enabled (%lu bytes)",
-                (unsigned long)key->ecCurveOidRawLen);
-            return false;
-        }
-
-        /* Is it only checking? */
-        if (checkOnly) return true;
-
-        /* No, key's pubKey is the SEC 1 point; ssfecdsa truncates a long digest (RFC 5758 3.2) */
-        ok = SSFECDSAVerify(curve, key->pubKey, (size_t)key->pubKeyLen, hash, hashLen, sig,
-                            (size_t)sigLen);
-        SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
-            "VerifySig: ECDSA curve=%d pubKeyLen=%lu sigLen=%lu -> %s", curve,
-            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
-        return ok;
+        /* Yes */
+        return _SSFX509VerifyECDSA(&c, isEcdsa256 ? SSF_RSA_HASH_SHA256 : SSF_RSA_HASH_SHA384);
     }
 
     /* Compiled out schemes fall through to the unsupported-algorithm rejection below */
 #if _SSF_X509_RSA_PKCS1 == 1
-    /* Is it RSA PKCS#1 v1.5, by a hashed-with-RSA OID or plain rsaEncryption (RFC 3370 3.2)? */
-    isRsaPlain = _SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSA,
-                                  sizeof(_SSFX509OidRSA));
-    if ((isRsaPlain) ||
-        (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA256,
-                          sizeof(_SSFX509OidRSAPKCS1SHA256))) ||
-        (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA384,
-                          sizeof(_SSFX509OidRSAPKCS1SHA384))) ||
-        (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA512,
-                          sizeof(_SSFX509OidRSAPKCS1SHA512))))
+    /* No, is it RSA PKCS#1 v1.5, by a hashed-with-RSA OID or plain rsaEncryption (RFC 3370 3.2)? */
+    if (_SSFX509RSAPKCS1Alg(sigAlgOidRaw, sigAlgOidRawLen, &isRsaPlain, &hashId))
     {
-        /* Yes, is the key not an rsaEncryption key? */
-        if (!_SSFX509KeyAlgIs(key, _SSFX509OidRSA, sizeof(_SSFX509OidRSA)))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: RSA PKCS#1 v1.5 needs an rsaEncryption key");
-            return false;
-        }
-        /* No, are the parameters something other than absent or NULL (RFC 4055 5)? */
-        if ((sigAlgParamsLen != 0u) &&
-            ((sigAlgParamsLen != 2u) || (sigAlgParamsOpt[0] != 0x05u) ||
-             (sigAlgParamsOpt[1] != 0x00u)))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: RSA PKCS#1 v1.5 parameters must be NULL or absent (%lu bytes)",
-                (unsigned long)sigAlgParamsLen);
-            return false;
-        }
-        /* No, is it plain rsaEncryption? */
-        if (isRsaPlain)
-        {
-            /* Yes, does the digest algorithm, which alone names the hash, name none supported? */
-            if (!_SSFX509HashFromOID(digestAlgOidRawOpt, digestAlgOidRawLen, &hashId))
-            {
-                /* Yes */
-                SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                    "VerifySig: rsaEncryption needs a SHA-2 digest algorithm (%lu bytes given)",
-                    (unsigned long)digestAlgOidRawLen);
-                return false;
-            }
-        }
-        else
-        {
-            /* No, the OID names the hash; is it SHA-256? */
-            if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA256,
-                                 sizeof(_SSFX509OidRSAPKCS1SHA256)))
-            {
-                /* Yes */
-                hashId = SSF_RSA_HASH_SHA256;
-            }
-            /* No, is it SHA-384? */
-            else if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA384,
-                                      sizeof(_SSFX509OidRSAPKCS1SHA384)))
-            {
-                /* Yes */
-                hashId = SSF_RSA_HASH_SHA384;
-            }
-            else
-            {
-                /* No, SHA-512 */
-                hashId = SSF_RSA_HASH_SHA512;
-            }
-            impliedOid = _SSFX509OIDForHash(hashId, &impliedOidLen);
-
-            /* Does a given digest algorithm differ from the OID's hash? */
-            if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, impliedOid,
-                                      impliedOidLen))
-            {
-                /* Yes */
-                SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                    "VerifySig: digest algorithm disagrees with RSA signature algorithm");
-                return false;
-            }
-        }
-        _SSFX509Digest(hashId, data, dataLen, hash, sizeof(hash), &hashLen);
-
-        /* Does the RSA key fail the size and exponent policy? */
-        if (!_SSFX509RSAKeyPolicyOK(key->pubKey, key->pubKeyLen))
-        {
-            /* Yes, refuse it even if the signature would verify */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: RSA key outside policy (min %u bits, odd e of 3 to %u bits)",
-                (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS,
-                (unsigned int)SSF_X509_CONFIG_RSA_MAX_EXP_BITS);
-            return false;
-        }
-        /* No, is it only checking? */
-        if (checkOnly) return true;
-
-        /* No, verify with key's pubKey, the DER RSAPublicKey from the SPKI BIT STRING */
-        ok = SSFRSAVerifyPKCS1(key->pubKey, (size_t)key->pubKeyLen, hashId, hash, hashLen,
-                               sig, (size_t)sigLen);
-        SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
-            "VerifySig: RSA-PKCS1 hash=%d pubKeyLen=%lu sigLen=%lu -> %s", hashId,
-            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
-        return ok;
+        /* Yes */
+        return _SSFX509VerifyRSAPKCS1(&c, isRsaPlain, hashId);
     }
 #endif /* _SSF_X509_RSA_PKCS1 == 1 */
 
 #if _SSF_X509_RSA_PSS == 1
-    /* Is it RSA-PSS, whose parameters select the hash and salt length (RFC 4055)? */
+    /* No, is it RSA-PSS, whose parameters select the hash and salt length (RFC 4055)? */
     if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPSS,
                          sizeof(_SSFX509OidRSAPSS)))
     {
-        /* Yes, is the key neither rsaEncryption nor id-RSASSA-PSS (RFC 4055 1.2)? */
-        if ((!_SSFX509KeyAlgIs(key, _SSFX509OidRSA, sizeof(_SSFX509OidRSA))) &&
-            (!_SSFX509KeyAlgIs(key, _SSFX509OidRSAPSS, sizeof(_SSFX509OidRSAPSS))))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: RSA-PSS needs an rsaEncryption or id-RSASSA-PSS key");
-            return false;
-        }
-        /* No, are the RSASSA-PSS-params malformed or unsupported? */
-        if (!_SSFX509ParsePSSParams(sigAlgParamsOpt, sigAlgParamsLen, &hashId, &saltLen))
-        {
-            /* Yes, never verify under substituted defaults */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: RSA-PSS parameters absent, malformed or unsupported");
-            return false;
-        }
-        /* No */
-
-        /* Does a given digest algorithm differ from the hash the parameters select? */
-        impliedOid = _SSFX509OIDForHash(hashId, &impliedOidLen);
-        if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, impliedOid,
-                                  impliedOidLen))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: digest algorithm disagrees with RSA-PSS parameters");
-            return false;
-        }
-        _SSFX509Digest(hashId, data, dataLen, hash, sizeof(hash), &hashLen);
-
-        /* Is the salt length longer than the hash, which the verifier does not support? */
-        if (saltLen > hashLen)
-        {
-            /* Yes, longer than the hash is never issued and is not accepted */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: RSA-PSS saltLength %lu exceeds hash length %u", (unsigned long)saltLen,
-                (unsigned int)hashLen);
-            return false;
-        }
-        /* No, does the RSA key fail the size and exponent policy? */
-        if (!_SSFX509RSAKeyPolicyOK(key->pubKey, key->pubKeyLen))
-        {
-            /* Yes, refuse it even if the signature would verify */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: RSA key outside policy (min %u bits, odd e of 3 to %u bits)",
-                (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS,
-                (unsigned int)SSF_X509_CONFIG_RSA_MAX_EXP_BITS);
-            return false;
-        }
-        /* No, is it only checking? */
-        if (checkOnly) return true;
-
-        /* No, verify the signature */
-        ok = SSFRSAVerifyPSS(key->pubKey, (size_t)key->pubKeyLen, hashId, hash, hashLen,
-                             (size_t)saltLen, sig, (size_t)sigLen);
-        SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
-            "VerifySig: RSA-PSS hash=%d pubKeyLen=%lu sigLen=%lu -> %s", hashId,
-            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
-        return ok;
+        /* Yes */
+        return _SSFX509VerifyRSAPSS(&c);
     }
 #endif /* _SSF_X509_RSA_PSS == 1 */
 
-    /* Is it Ed25519, which signs the data itself (RFC 8410)? */
+    /* No, is it Ed25519, which signs the data itself (RFC 8410)? */
     if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidEd25519,
                          sizeof(_SSFX509OidEd25519)))
     {
-        /* Yes, is the key not id-Ed25519 or are parameters present (RFC 8410 3)? */
-        if ((!_SSFX509KeyAlgIs(key, _SSFX509OidEd25519, sizeof(_SSFX509OidEd25519))) ||
-            (sigAlgParamsLen != 0u))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: Ed25519 needs an id-Ed25519 key and absent parameters");
-            return false;
-        }
-        /* No, is a given digest algorithm not SHA-512, its only pairing (RFC 8419)? */
-        if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, _SSFX509OidSHA512,
-                                  sizeof(_SSFX509OidSHA512)))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: Ed25519 requires the SHA-512 digest algorithm");
-            return false;
-        }
-
-        /* Is the key or signature not the size Ed25519 defines? */
-        if ((key->pubKeyLen != SSF_ED25519_PUB_KEY_SIZE) || (sigLen != SSF_ED25519_SIG_SIZE))
-        {
-            /* Yes, malformed */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: Ed25519 bad key/sig size (pubKey=%lu sig=%lu)",
-                (unsigned long)key->pubKeyLen, (unsigned long)sigLen);
-            return false;
-        }
-        /* No, is it only checking? */
-        if (checkOnly) return true;
-
-        /* No, verify the signature */
-        ok = SSFEd25519Verify(key->pubKey, data, dataLen, sig);
-        SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
-            "VerifySig: Ed25519 pubKeyLen=%lu sigLen=%lu -> %s",
-            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
-        return ok;
+        /* Yes */
+        return _SSFX509VerifyEd25519(&c);
     }
 
 #if SSF_LMS_ENABLE
-    /* Is it HSS / LMS, which signs the data itself (RFC 9802 7.1, RFC 9708 3)? */
+    /* No, is it HSS / LMS, which signs the data itself (RFC 9802 7.1, RFC 9708 3)? */
     if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidHSSLMS,
                          sizeof(_SSFX509OidHSSLMS)))
     {
-        const uint8_t *treeDigest;
-        uint32_t treeDigestLen;
-
-        /* Yes, is the key not HSS / LMS (with L and top LMS type) or are parameters present? */
-        if ((!_SSFX509KeyAlgIs(key, _SSFX509OidHSSLMS, sizeof(_SSFX509OidHSSLMS))) ||
-            (key->pubKeyLen < 8u) || (sigAlgParamsLen != 0u))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: HSS/LMS needs an HSS/LMS key and absent parameters");
-            return false;
-        }
-        /* No, is the tree's hash, the digest a CMS signer must name (RFC 9708 5), SHAKE256? */
-        if ((((uint32_t)key->pubKey[4] << 24) | ((uint32_t)key->pubKey[5] << 16) |
-             ((uint32_t)key->pubKey[6] << 8) | (uint32_t)key->pubKey[7]) >=
-            SSF_LMS_SHAKE_M32_H5)
-        {
-            /* Yes, a SHAKE family LMS type (SHAKE_M32_H5 on) */
-            treeDigest = _SSFX509OidSHAKE256;
-            treeDigestLen = (uint32_t)sizeof(_SSFX509OidSHAKE256);
-        }
-        else
-        {
-            /* No, SHA-256 */
-            treeDigest = _SSFX509OidSHA256;
-            treeDigestLen = (uint32_t)sizeof(_SSFX509OidSHA256);
-        }
-        /* Does a given digest algorithm differ from the tree's hash? */
-        if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, treeDigest,
-                                  treeDigestLen))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: digest algorithm is not the HSS/LMS tree's hash");
-            return false;
-        }
-        /* No, is it only checking (ssflms checks types and lengths when verifying)? */
-        if (checkOnly) return true;
-
-        /* No; ssflms checks every type, length and level of the key and signature */
-        ok = SSFLMSVerify(key->pubKey, (size_t)key->pubKeyLen, sig, (size_t)sigLen, data,
-                          (size_t)dataLen);
-        SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
-            "VerifySig: HSS/LMS pubKeyLen=%lu sigLen=%lu -> %s",
-            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
-        return ok;
+        /* Yes */
+        return _SSFX509VerifyHSSLMS(&c);
     }
 #endif /* SSF_LMS_ENABLE */
 
 #if SSF_MLDSA_ENABLE
-    /* Is it an enabled ML-DSA set, which signs the data itself (RFC 9881 3)? */
+    /* No, is it an enabled ML-DSA set, which signs the data itself (RFC 9881 3)? */
     if (_SSFX509MLDSASet(sigAlgOidRaw, sigAlgOidRawLen, &mldsaSet, &mldsaOid))
     {
-        /* Yes, is the key of another set or are parameters present (RFC 9881 2)? */
-        if ((!_SSFX509KeyAlgIs(key, mldsaOid, (uint32_t)sizeof(_SSFX509OidMLDSA44))) ||
-            (sigAlgParamsLen != 0u))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: ML-DSA needs a key of the same set and absent parameters");
-            return false;
-        }
-        /* No, is a given digest algorithm unsuitable for the set (RFC 9882 3.3)? */
-        if (!_SSFX509MLDSADigestOk(mldsaSet, digestAlgOidRawOpt, digestAlgOidRawLen))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: digest algorithm too weak for the ML-DSA set, or unknown");
-            return false;
-        }
-        /* No, is the key or signature not the set's size? */
-        if (!_SSFX509MLDSASizesOk(mldsaSet, key->pubKeyLen, sigLen))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: ML-DSA bad key/sig size (pubKey=%lu sig=%lu)",
-                (unsigned long)key->pubKeyLen, (unsigned long)sigLen);
-            return false;
-        }
-        /* No, is it only checking? */
-        if (checkOnly) return true;
-
-        /* No; pure ML-DSA with the empty context string */
-        ok = SSFMLDSAVerify(mldsaSet, key->pubKey, (size_t)key->pubKeyLen, data, (size_t)dataLen,
-                            NULL, 0, sig, (size_t)sigLen);
-        SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
-            "VerifySig: ML-DSA pubKeyLen=%lu sigLen=%lu -> %s",
-            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
-        return ok;
+        /* Yes */
+        return _SSFX509VerifyMLDSA(&c, mldsaSet, mldsaOid);
     }
 #endif /* SSF_MLDSA_ENABLE */
 
 #if SSF_SLHDSA_ENABLE
-    /* Is it an SLH-DSA set of an enabled family, which signs the data itself (RFC 9909 4)? */
+    /* No, is it an SLH-DSA set of an enabled family, which signs the data itself (RFC 9909 4)? */
     if (_SSFX509SLHDSAOid(sigAlgOidRaw, sigAlgOidRawLen, &slhdsaSet) &&
         (((slhdsaSet < SSF_SLHDSA_PARAM_SHAKE_128S) && (SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1)) ||
          ((slhdsaSet >= SSF_SLHDSA_PARAM_SHAKE_128S) && (SSF_SLHDSA_CONFIG_ENABLE_SHAKE == 1))))
     {
-        /* Yes, is the key of another set or are parameters present (RFC 9909 3)? */
-        if ((!_SSFX509KeyAlgIs(key, sigAlgOidRaw, sigAlgOidRawLen)) || (sigAlgParamsLen != 0u))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: SLH-DSA needs a key of the same set and absent parameters");
-            return false;
-        }
-        /* No, is a given digest algorithm too short for the set (RFC 9814 4)? */
-        if (!_SSFX509SLHDSADigestOk(slhdsaSet, digestAlgOidRawOpt, digestAlgOidRawLen))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: digest algorithm too short for the SLH-DSA set, or unknown");
-            return false;
-        }
-        /* No, is the key or signature not the set's size? */
-        if ((key->pubKeyLen != SSFSLHDSAGetPKSize(slhdsaSet)) ||
-            (sigLen != SSFSLHDSAGetSigSize(slhdsaSet)))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: SLH-DSA bad key/sig size (pubKey=%lu sig=%lu)",
-                (unsigned long)key->pubKeyLen, (unsigned long)sigLen);
-            return false;
-        }
-        /* No, is it only checking? */
-        if (checkOnly) return true;
-
-        /* No; pure SLH-DSA with the empty context string */
-        ok = SSFSLHDSAVerify(slhdsaSet, key->pubKey, (size_t)key->pubKeyLen, data,
-                             (size_t)dataLen, NULL, 0, sig, (size_t)sigLen);
-        SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
-            "VerifySig: SLH-DSA pubKeyLen=%lu sigLen=%lu -> %s",
-            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
-        return ok;
+        /* Yes */
+        return _SSFX509VerifySLHDSA(&c, slhdsaSet);
     }
 #endif /* SSF_SLHDSA_ENABLE */
 
+    /* No */
     SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "VerifySig: unsupported sigAlg OID (%lu bytes)",
                              (unsigned long)sigAlgOidRawLen);
     return false;

@@ -2003,7 +2003,7 @@ static void _SSFFSUTDecayedData(void)
     char name[SSF_FS_NAME_MAX_LEN + 1];
 
     /* Two sectors: every write after the decay succeeds; "a" falls back to its previous      */
-    /* version if that lies outside the reclaimed sector, else is gone, as after a remount    */
+    /* version, in the reclaimed sector or not, as a read or a remount finds (FS-11)          */
     for (hasPrev = 0; hasPrev < 2u; hasPrev++)
     {
         _SSFFSUTFresh(&vol, SSF_FS_MIN_SECTORS);
@@ -2011,8 +2011,10 @@ static void _SSFFSUTDecayedData(void)
         if (hasPrev != 0u) SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
         SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 1000, 2, SSF_FS_OUTCOME_OK));
         loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
-        isFallback = (hasPrev != 0u) &&
-                     (_SSFFSUTEntry(&vol, "a")->previous.ext[0].sector != loc.sector);
+        isFallback = (hasPrev != 0u);
+        /* Both versions in one sector: the layout FS-11 is about */
+        SSF_ASSERT((hasPrev == 0u) ||
+                   (_SSFFSUTEntry(&vol, "a")->previous.ext[0].sector == loc.sector));
         _SSFFSUTCorruptData(loc.sector, loc.slot);
         for (j = 0; j < 60u; j++)
         {
@@ -2567,6 +2569,154 @@ static void _SSFFSUTCreateAfterRelease(void)
     _SSFFSUTRemount(&vol);
     _SSFFSUTCheckRead(&vol, "new", 8, 0x77u, SSF_FS_OUTCOME_OK);
     _SSFFSUTCheckAbsent(&vol, name);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts no sector of vol is excluded.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckNoExcluded(const SSFFSVol_t *vol)
+{
+    uint16_t i;
+
+    for (i = 0; i < vol->sectorCount; i++)
+    { SSF_ASSERT(vol->sector[i].state != SSF_FS_SECTOR_EXCLUDED); }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests reclaim of a live file whose slot decays after Mount (FS-8): on two sectors every  */
+/* later write succeeds and no sector is excluded; the file falls back to its previous version, */
+/* or is gone, as a remount finds.                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTDecayedSlot(void)
+{
+    SSFFSVol_t vol;
+    SSFFSLoc_t loc;
+    uint16_t len = 0;
+    uint16_t j;
+    uint8_t hasPrev;
+
+    for (hasPrev = 0; hasPrev < 2u; hasPrev++)
+    {
+        _SSFFSUTFresh(&vol, SSF_FS_MIN_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "keep", 700, 9, SSF_FS_OUTCOME_OK));
+        if (hasPrev != 0u) SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 2, SSF_FS_OUTCOME_OK));
+
+        /* One bit of the slot of "a" decays */
+        loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
+        SSFFSSimFlipBit(&_ssfFSUTSim, (uint32_t)(_SSFFSUTSlotPtr(loc.sector, loc.slot) -
+                                                 _ssfFSUTMem) + 6u, 0);
+
+        /* Every sector is reclaimed, some more than once */
+        for (j = 0; j < 60u; j++)
+        {
+            len = (uint16_t)(300u + ((j * 37u) % 700u));
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", len, (uint8_t)j, SSF_FS_OUTCOME_OK));
+            _SSFFSUTCheckNoExcluded(&vol);
+        }
+        _SSFFSUTCheckRead(&vol, "keep", 700, 9, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "b", len, (uint8_t)(j - 1u), SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckFallback(&vol, hasPrev != 0u);
+        _SSFFSUTCheckLive(&vol);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "keep", 700, 9, SSF_FS_OUTCOME_OK);
+        if (hasPrev != 0u) _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        else _SSFFSUTCheckAbsent(&vol, "a");
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a decayed version whose previous version, in the same sector, does not fit the     */
+/* step's destination (FS-11): the file is dropped and the volume stays consistent.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFallbackNoRoom(void)
+{
+    SSFFSVol_t vol;
+    uint32_t erases;
+    bool more;
+
+    /* Sector 1: "a" 2000 bytes, then "a" 100 bytes; sector 2: "keep", leaving 600 bytes; the */
+    /* reserve is sector 0. Reclaim moves sector 1 (most dead bytes) into sector 2            */
+    _SSFFSUTFormattedN(3u);
+    _SSFFSUTAddFile(1, "a", 1, 2000);
+    _SSFFSUTAddFile(1, "a", 2, 100);
+    _SSFFSUTAddFile(2, "keep", 3, SSF_FS_UT_CAP - SSF_FS_SLOT_REGION - 600u);
+    _SSFFSUTRemountRaw(&vol, 3u);
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->previous.ext[0].sector == 1u);
+
+    /* The 100-byte version's data decays; its 2000-byte previous does not fit sector 2 */
+    _SSFFSUTCorruptData(1, 1);
+    erases = vol.sector[1].eraseCount;
+    SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+    SSF_ASSERT(vol.sector[1].eraseCount == (erases + 1u));
+    _SSFFSUTCheckNoExcluded(&vol);
+    _SSFFSUTCheckAbsent(&vol, "a");
+    _SSFFSUTCheckLive(&vol);
+    SSF_ASSERT(_SSFFSCheckForTest(&vol));
+    _SSFFSUTCheckSize(&vol, "keep", SSF_FS_UT_CAP - SSF_FS_SLOT_REGION - 600u,
+                      SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests reclaim of a needed tombstone whose only copy decays after Mount (FS-8): the pair  */
+/* is rebuilt from the index with its sequence, no sector is excluded, and the removed file     */
+/* stays removed after a remount.                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTTombRebuilt(void)
+{
+    SSFFSVol_t vol;
+    SSFFSSlot_t slot;
+    const SSFFSEntry_t *ent;
+    uint32_t erases;
+    uint16_t k;
+    uint8_t c;
+    bool more;
+
+    /* Sector 1: n's tombstone (one copy; the second was never written), "d" twice; sector 2: */
+    /* n's older record and "keep"; the reserve is sector 0                                    */
+    _SSFFSUTFormattedN(3u);
+    _SSFFSUTAddFile(2, "n", 1, 16);
+    _SSFFSUTAddTomb(1, "n", 2);
+    _SSFFSUTAddFile(1, "d", 3, SSF_FS_UT_CAP / 2u);
+    _SSFFSUTAddFile(1, "d", 4, 16);
+    _SSFFSUTAddFile(2, "keep", 5, SSF_FS_UT_CAP / 2u);
+    _SSFFSUTRemountRaw(&vol, 3u);
+    ent = _SSFFSUTEntry(&vol, "n");
+    SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) &&
+               (ent->tomb.sector == 1u));
+
+    /* The tombstone's only copy decays; reclaim of sector 1 rebuilds the pair */
+    SSFFSSimFlipBit(&_ssfFSUTSim, (uint32_t)(_SSFFSUTSlotPtr(1, ent->tomb.slot) -
+                                             _ssfFSUTMem) + 6u, 0);
+    erases = vol.sector[1].eraseCount;
+    SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+    SSF_ASSERT(vol.sector[1].eraseCount == (erases + 1u));
+    _SSFFSUTCheckNoExcluded(&vol);
+    ent = _SSFFSUTEntry(&vol, "n");
+    SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) &&
+               (ent->tomb.sector != 1u) && (ent->tombSequence == 2u));
+    for (c = 0; c < 2u; c++)
+    {
+        k = (uint16_t)(ent->tomb.slot + c);
+        SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(ent->tomb.sector, k),
+                                            SSF_FS_SLOT_SIZE, &slot));
+        SSF_ASSERT((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) && (slot.sequence == 2u) &&
+                   (strcmp(slot.name, "n") == 0));
+    }
+    _SSFFSUTCheckLive(&vol);
+    SSF_ASSERT(_SSFFSCheckForTest(&vol));
+
+    /* After a remount n stays removed and its tombstone needed, as the index had it */
+    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+    do { SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL)); } while (more);
+    _SSFFSUTCheckTombsAsMount(&vol);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckAbsent(&vol, "n");
+    _SSFFSUTCheckSize(&vol, "d", 16, SSF_FS_OUTCOME_OK);
     SSFFSUnmount(&vol);
 }
 
@@ -7622,6 +7772,9 @@ void SSFFSUnitTest(void)
     _SSFFSUTRemoveKeepsReserve();
     _SSFFSUTReleaseAfterOpen();
     _SSFFSUTCreateAfterRelease();
+    _SSFFSUTDecayedSlot();
+    _SSFFSUTFallbackNoRoom();
+    _SSFFSUTTombRebuilt();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

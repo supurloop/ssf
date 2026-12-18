@@ -2655,12 +2655,36 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies slot k of victim v verbatim to dest: OK, DEVICE, CORRUPT (unreadable) or OLDER_VERSION */
-/* (its data fails its CRC, so nothing is written); *locOut kept on failure.                     */
+/* Reads slot k of sector i, which decoded at Mount: OK, CORRUPT if the port read fails, or      */
+/* OLDER_VERSION if it does not decode on two reads, so it decayed since Mount (FS-8).           */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSReadLiveSlot(const SSFFSVol_t *vol, uint16_t i, uint16_t k,
+                                         SSFFSSlot_t *slotOut)
+{
+    uint8_t buf[SSF_FS_SLOT_SIZE];
+    uint8_t c;
+
+    SSF_REQUIRE((vol != NULL) && (slotOut != NULL));
+
+    /* One wrong read is not decay (audit S05): a slot that fails to decode is read again */
+    for (c = 0; c < 2u; c++)
+    {
+        if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false)
+        { return SSF_FS_OUTCOME_CORRUPT; }
+        if (_SSFFSSlotDecode(buf, sizeof(buf), slotOut) && _SSFFSIsDataPlaced(slotOut, k))
+        { return SSF_FS_OUTCOME_OK; }
+    }
+    return SSF_FS_OUTCOME_OLDER_VERSION;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies slot k of victim v verbatim to dest: OK, DEVICE, CORRUPT (a port read fails) or        */
+/* OLDER_VERSION (its slot or data decayed, so nothing is written); *locOut kept on failure.     */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, uint16_t dest,
                                        SSFFSLoc_t *locOut)
 {
+    SSFFSOutcome_t result;
     SSFFSSlot_t slot;
     SSFFSLoc_t copyLoc;
     uint32_t crc = SSF_CRC32_INITIAL;
@@ -2668,8 +2692,9 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
     SSF_REQUIRE((vol != NULL) && (locOut != NULL));
     SSF_REQUIRE((v < vol->sectorCount) && (dest < vol->sectorCount));
 
-    /* Is the source unreadable? Checked first, so nothing is written for it */
-    if (_SSFFSReadSlot(vol, v, k, &slot) == false) return SSF_FS_OUTCOME_CORRUPT;
+    /* Is the source unreadable or decayed? Checked first, so nothing is written for it */
+    result = _SSFFSReadLiveSlot(vol, v, k, &slot);
+    if (result != SSF_FS_OUTCOME_OK) return result;
     /* Is the source's data unreadable? */
     if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
         (_SSFFSCRCData(vol, v, slot.offset, slot.length, &crc) == false))
@@ -2729,40 +2754,104 @@ static bool _SSFFSTombCopySlot(SSFFSVol_t *vol, const SSFFSEntry_t *ent, uint16_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Drops ent's current version, whose data in victim v decayed: falls back to the previous one   */
-/* as a read does if none of it is in v, else the file is gone, as a later Mount finds (FS-5).   */
+/* Writes ent's tombstone pair to dest from the index, with its sequence, when no copy of it in  */
+/* victim v is readable (FS-8): OK or DEVICE.                                                    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSDropDecayed(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint16_t v)
+static SSFFSOutcome_t _SSFFSRebuildTomb(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint16_t v,
+                                        uint16_t dest)
 {
-    bool isCounted;
+    SSFFSSlot_t slot;
+    SSFFSLoc_t loc;
+    SSFFSLoc_t copyLoc;
+
+    SSF_REQUIRE((vol != NULL) && (ent != NULL));
+    SSF_REQUIRE((v < vol->sectorCount) && (dest < vol->sectorCount));
+
+    /* The sequence is kept: a newer one would also delete a later version of the name */
+    memset(&slot, 0, sizeof(slot));
+    memcpy(slot.name, ent->name, strlen(ent->name));
+    slot.flags = SSF_FS_SLOT_FLAG_TOMBSTONE;
+    slot.extCount = 1;
+    slot.sequence = ent->tombSequence;
+    if ((_SSFFSOpenSector(vol, dest) == false) ||
+        (_SSFFSWriteExtent(vol, dest, &slot, NULL, 0, &loc, NULL) == false))
+    { return SSF_FS_OUTCOME_DEVICE; }
+    /* The first copy takes the pair's accounting, as a relocated pair's does */
+    ent->tomb = loc;
+    _SSFFSMoveLive(vol, v, dest, SSF_FS_TOMB_REGION);
+    if (_SSFFSWriteExtent(vol, dest, &slot, NULL, 0, &copyLoc, NULL) == false)
+    { return SSF_FS_OUTCOME_DEVICE; }
+    return SSF_FS_OUTCOME_OK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the extents of ver held in victim v fit dest beside the rest of v's live      */
+/* records, with a slot to spare as a step plan keeps; false if one of their slots is unreadable. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSFitsWithRest(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, uint16_t v,
+                               uint16_t dest)
+{
+    SSFFSSlot_t slot;
+    uint32_t bytes = vol->sector[v].liveBytes + SSF_FS_SLOT_REGION;
+    uint8_t x;
+
+    SSF_REQUIRE((vol != NULL) && (ver != NULL));
+
+    if (dest == SSF_FS_NO_SECTOR) return false;
+    for (x = 0; x < SSF_FS_VER_EXT_COUNT(ver); x++)
+    {
+        if (ver->ext[x].sector != v) continue;
+        if (_SSFFSReadSlot(vol, v, ver->ext[x].slot, &slot) == false) return false;
+        bytes += SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU((uint32_t)slot.length);
+    }
+    return ((int32_t)bytes <= _SSFFSRoom(&vol->sector[dest]));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Drops ent's current version, whose slot or data in victim v decayed, falling back to the      */
+/* previous one as a read does; one with extents in v must fit dest beside the rest of v (FS-11), */
+/* else the file is gone (FS-5). Returns true if the new current has extents in v to copy.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSDropDecayed(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint16_t v, uint16_t dest)
+{
     bool isPrevious;
+    bool isInV = false;
     uint8_t x;
 
     SSF_REQUIRE((vol != NULL) && (ent != NULL));
     SSF_REQUIRE(ent->flags & SSF_FS_ENTRY_HAS_CURRENT);
 
-    isCounted = _SSFFSAdjustLive(vol, &ent->current, false);
+    /* The current version leaves the index first, so v's live bytes are what is left to copy */
+    if (_SSFFSAdjustLive(vol, &ent->current, false) == false)
+    {
+        ent->flags &= (uint8_t)~SSF_FS_ENTRY_HAS_CURRENT;
+        _SSFFSCountLive(vol);
+    }
+    memset(&ent->current, 0, sizeof(SSFFSVersion_t));
+    ent->flags &= (uint8_t)~(SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_OLDER_VERSION);
+
     isPrevious = ((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) != 0);
     for (x = 0; isPrevious && (x < SSF_FS_VER_EXT_COUNT(&ent->previous)); x++)
-    { if (ent->previous.ext[x].sector == v) isPrevious = false; }
-    /* Is there a previous version outside v to fall back to? */
+    { if (ent->previous.ext[x].sector == v) isInV = true; }
+    /* Does the previous version lie in v, and not fit dest beside the rest? */
+    if (isInV && (_SSFFSFitsWithRest(vol, &ent->previous, v, dest) == false)) isPrevious = false;
+    /* Is there a previous version to fall back to? */
     if (isPrevious)
     {
         /* Yes, it becomes current */
         ent->current = ent->previous;
-        ent->flags |= SSF_FS_ENTRY_OLDER_VERSION;
-        (void)_SSFFSAdjustLive(vol, &ent->current, true);
+        ent->flags |= (uint8_t)(SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_OLDER_VERSION);
+        if (_SSFFSAdjustLive(vol, &ent->current, true) == false) _SSFFSCountLive(vol);
     }
     else
     {
         /* No, the file is gone; the entry stays only for a needed tombstone */
-        memset(&ent->current, 0, sizeof(SSFFSVersion_t));
-        ent->flags &= (uint8_t)~(SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_OLDER_VERSION);
+        isInV = false;
         if ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) == 0) memset(ent, 0, sizeof(SSFFSEntry_t));
     }
     memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
     ent->flags &= (uint8_t)~SSF_FS_ENTRY_HAS_PREVIOUS;
-    if (isCounted == false) _SSFFSCountLive(vol);
+    return isInV;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2830,6 +2919,7 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
     uint16_t k;
     uint8_t x;
     uint8_t c;
+    bool isAgain;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(v < vol->sectorCount);
@@ -2855,41 +2945,47 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
         for (e = 0; e < SSF_FS_MAX_FILES; e++)
         {
             ent = &vol->entry[e];
-            /* Does the entry have a current version? */
-            if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
+            /* Copy the extents in v of its current version, if any; again for a previous      */
+            /* version in v that takes the place of a decayed one (FS-11)                      */
+            do
             {
-                /* Yes, copy its extents held in v */
-                for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->current); x++)
+                isAgain = false;
+                for (x = 0; (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) &&
+                            (x < SSF_FS_VER_EXT_COUNT(&ent->current)); x++)
                 {
                     if (ent->current.ext[x].sector != v) continue;
                     result = _SSFFSCopyRecord(vol, v, ent->current.ext[x].slot, step.dest,
                                               &ent->current.ext[x]);
-                    /* Has its data decayed since Mount? */
+                    /* Has its slot or data decayed since Mount? */
                     if (result == SSF_FS_OUTCOME_OLDER_VERSION)
                     {
                         /* Yes, the version is lost, as a read or a later Mount finds */
-                        _SSFFSDropDecayed(vol, ent, v);
+                        isAgain = _SSFFSDropDecayed(vol, ent, v, step.dest);
                         break;
                     }
                     /* Was the source unreadable? */
                     if (result == SSF_FS_OUTCOME_CORRUPT) sec->state = SSF_FS_SECTOR_EXCLUDED;
                     if (result != SSF_FS_OUTCOME_OK) return SSF_FS_OUTCOME_DEVICE;
                 }
-            }
+            } while (isAgain);
             /* Is the entry's needed tombstone in v? */
             if ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) && (ent->tomb.sector == v))
             {
                 /* Yes, it moves as a pair, restoring a decayed copy */
                 result = _SSFFSCopyRecord(vol, v, ent->tomb.slot, step.dest, &tombLoc);
-                /* Is the indexed copy unreadable, with a readable one beside it? */
-                if ((result == SSF_FS_OUTCOME_CORRUPT) && _SSFFSTombCopySlot(vol, ent, &k))
+                /* Is the indexed copy unreadable or decayed, with a readable one beside it? */
+                if (((result == SSF_FS_OUTCOME_CORRUPT) ||
+                     (result == SSF_FS_OUTCOME_OLDER_VERSION)) && _SSFFSTombCopySlot(vol, ent, &k))
                 {
                     /* Yes, copy that one instead */
                     ent->tomb.slot = k;
                     result = _SSFFSCopyRecord(vol, v, k, step.dest, &tombLoc);
                 }
+                /* Has every copy decayed? Rebuild the pair from the index (FS-8) */
+                if (result == SSF_FS_OUTCOME_OLDER_VERSION)
+                { result = _SSFFSRebuildTomb(vol, ent, v, step.dest); }
                 /* Was the first copy made? */
-                if (result == SSF_FS_OUTCOME_OK)
+                else if (result == SSF_FS_OUTCOME_OK)
                 {
                     /* Yes, it takes the pair's accounting even if the second copy fails */
                     copyLoc = ent->tomb;

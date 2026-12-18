@@ -41,7 +41,7 @@ SUMMARY
 =====================================================================================================
 Id      Sev     Module   Short
 ------  ------  -------  ----------------------------------------------------------------------------
-FS-8    Medium  ssffs    one decayed bit in a live file's slot: 2 sectors, every write FULL till remount
+FS-8    Medium  ssffs    DONE one decayed bit in a live slot: 2 sectors, writes FULL till remount
 FS-9    Medium  ssffs    DONE cut slot, one weak bit: next write of that name lost or file gone
 FS-14   Medium  ssffs    DONE cut in a reclaim after a Remove on a full volume: FULL for good
 FS-15   Medium  ssffs    DONE sector marked obsolete comes back: its sequences given out again
@@ -50,7 +50,7 @@ FS-16   Medium  ssffs    DONE reclaim indexes sector 65535 after one wrong read 
 FS-17   Medium  ssffs    DONE non-blocking erase, no fault: dead tombstones keep entries
 FS-23   Medium  ssffs    DONE 2 sectors, no fault: Remove FULL for good (was FS-17)
 FS-10   Low     ssffs    2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED (gap in FS-7)
-FS-11   Low     ssffs    reclaim drops a file whose previous version is intact in the same sector
+FS-11   Low     ssffs    DONE reclaim drops a file whose previous version is intact in its sector
 FSR-1   Low     ssffsr   expected tags left in stack locals after a failed check
 FSR-2   Low     ssffsr   after a rollback, records of the two histories can be mixed (doc)
 FS-18   Low     ssffs    DONE remove then create at a full table: TOO_MANY_FILES while erasing
@@ -72,7 +72,7 @@ FS-19, FSR-3, FSR-1, FS-20 with FS-22 with FS-24, then the doc items.
 =====================================================================================================
 PART 1  ssffs
 =====================================================================================================
-FS-8  Medium  [experiment]  _storage/ssffs.c:2600, :2770, :2798  _SSFFSCopyRecord, _SSFFSReclaimSector
+FS-8  Medium  DONE  [experiment]  _storage/ssffs.c:2600, :2770, :2798  _SSFFSCopyRecord
     FS-5 made reclaim drop a version whose data fails its CRC. A version whose slot no longer
     decodes takes the other path: _SSFFSCopyRecord() returns CORRUPT, the sector is EXCLUDED and
     the write returns DEVICE. The sector stays out until the next Mount. FS-5's own note says
@@ -89,6 +89,30 @@ FS-8  Medium  [experiment]  _storage/ssffs.c:2600, :2770, :2798  _SSFFSCopyRecor
     Fix: treat a slot that fails to decode on two reads as FS-5 treats data: drop the version
       (_SSFFSDropDecayed) and go on. Keep the exclusion for a port read that returns false.
       The same holds for a needed tombstone with no readable twin (:2798).
+    DONE (12-18, with FS-11): _SSFFSReadLiveSlot() reads a slot Mount decoded: CORRUPT if the
+      port read fails (the sector is excluded, as before), OLDER_VERSION if it does not decode
+      on two reads. _SSFFSCopyRecord() returns that, so reclaim drops a version whose slot
+      decayed as it drops one whose data did. A needed tombstone whose copies all decayed
+      (one decay after a cut or failed program lost the second copy) is written again as a
+      pair by _SSFFSRebuildTomb(), from the index with its own sequence: a newer sequence
+      would also delete a later version of the name; Mount's generation rule only picks which
+      equal-sequence copy to index. No format change; about 90 lines with FS-11; no cost on
+      the normal path (the second read only after a failed decode).
+      Tests: _SSFFSUTDecayedSlot (the scenario above, 2 sectors, with and without a previous
+      version: 60 writes OK, no sector excluded, "a" falls back or is gone, the same after a
+      remount; red at HEAD at units 1 and 16, a write DEVICE). _SSFFSUTTombRebuilt (3 sectors:
+      n's only tombstone copy decays, its older record in another sector; one Reclaim: no
+      sector excluded, a pair with sequence 2 in the destination, n removed after a remount,
+      every tombstone held needed is needed for Mount; red at HEAD, Reclaim DEVICE).
+      Spot checks: whole ssffs unit test at units 1 and 16, ASan + UBSan and -O3: PASS;
+      ssfnand-upper-p1 and -p16: PASS. Scratch decay-after-Mount sweep (the decay test's
+      6-sector volume, mounted, then one bit flipped: every bit of each sector's header and
+      slot area and 3000 random programmed data bits, then writes of 8000-10500 bytes that make
+      reclaim take the model files' sectors; at most one model file deviates, before and
+      after a remount): units 1 and 16, key off and on, 7576-10168 cases each, the flipped
+      sector reclaimed in 3213-4140; at HEAD 703-706 writes DEVICE, with the fix none and no
+      sector excluded. Campaign against the FS-17 commit: 735 -> 734 stops, same kinds, no
+      assert or crash; decay modes now erase more (fewer exclusions) with fewer deviations.
 
 FS-9  Medium (low end)  DONE  [experiment]  _storage/ssffs.c:1057-1062, :1081  _SSFFSMountLayout
     Mount takes nextSequence from the slots that decode. A slot that was cut, or has a marginal
@@ -148,7 +172,7 @@ FS-10  Low  [experiment]  _storage/ssffs.c:2701-2719  _SSFFSKeepHeader (gap left
       NEEDS_ERASE and the next reclaim of v finds neither DATA nor ERASED and erases v. That
       needs a device failure and a cut.
 
-FS-11  Low  [experiment]  _storage/ssffs.c:2673-2690  _SSFFSDropDecayed
+FS-11  Low  DONE  [experiment]  _storage/ssffs.c:2673-2690  _SSFFSDropDecayed
     When the decayed version's previous version has an extent in the victim, the file is dropped
     although that previous version is intact. A read before the reclaim, or a Mount instead of
     it, returns the previous version with OLDER_VERSION. A small file written twice in a row has
@@ -162,6 +186,18 @@ FS-11  Low  [experiment]  _storage/ssffs.c:2673-2690  _SSFFSDropDecayed
     remount". A remount before the reclaim returns v1.
     Fix: fall back to the previous version also when it lies in the victim, then copy it as the
       current version in the same pass (process the entry again). Or correct the sentence.
+    DONE (12-18, with FS-8): the first fix. _SSFFSDropDecayed() takes the decayed version out
+      of the index first, so the victim's live bytes are what is left to copy, then falls back
+      to a previous version in the victim if its extents fit the step's destination beside
+      that rest, with a slot to spare as a step plan keeps (_SSFFSFitsWithRest()); the step
+      was sized before the swap and the previous version may be larger. If it does not fit,
+      the file is gone as before. _SSFFSReclaimSector() then copies the new current version's
+      extents in the victim; a second decay finds no previous version, so the loop ends.
+      ssffs.md's decay paragraph says so. Tests: _SSFFSUTDecayedData now expects the fallback
+      with both versions in one sector (asserted), red at HEAD at units 1 and 16 ("a" gone),
+      green after; _SSFFSUTFallbackNoRoom (the 2000-byte previous version does not fit the
+      600-byte destination: "a" gone, no sector excluded, live bytes and structure
+      consistent; green at HEAD too, it guards the room check). Checks: with FS-8.
 
 FS-14  Medium (upper end)  DONE  [experiment]  _storage/ssffs.c:2987-2993 _SSFFSMakeRoom, _SSFFSStepPlan
     Scenario (3 sectors of 512, unit 1, blocking erase, clean cuts only): the volume is full;

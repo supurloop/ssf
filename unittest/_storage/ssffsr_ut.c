@@ -3093,6 +3093,77 @@ static void _SSFFSRUTReadDevice(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a read of the head's header that returns a flipped bit once, unreported, does */
+/* not make Mount take the sector before as the head, whose next open would erase the true head  */
+/* and its records, also with a decayed header between them (ssffsr audit FSR-6).               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMountHeadMisread(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRVol_t ref;
+    SSFFSSimCounters_t counters;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    uint32_t size;
+    uint32_t at;
+    uint8_t pass;
+    uint8_t isLost;
+
+    for (pass = 0; pass < 4u; pass++)
+    {
+        isLost = pass & 1u;
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass < 2u) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 1u) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        size = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(100u), _SSFFSRUTCheckSize());
+        for (at = 0; at < SSF_FSR_HEADER_SIZE; at += ((at < 96u) ? 13u : 4u))
+        {
+            /* The head (the second sector, or the third after one whose header then decays) */
+            /* holds two records; the sectors before are full                                */
+            _SSFFSRUTFreshVolume(&vol);
+            _SSFFSRUTFillToOpen(&vol);
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+            if (isLost)
+            {
+                _SSFFSRUTFillToOpen(&vol);
+                _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+                SSFFSSimFlipBit(&_ssfFSRUTSim, SSF_FSR_SECTOR_SIZE + 4u, 0);
+            }
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+            SSF_ASSERT(vol.head == (1u + isLost));
+            SSFFSRUnmount(&vol);
+            SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+            memcpy(&ref, &vol, sizeof(ref));       /* Unmount zeroes vol */
+            SSFFSRUnmount(&vol);
+
+            /* One read of header byte at returns it with a bit flipped: Mount reads it again */
+            SSFFSSimReadFaultAt(&_ssfFSRUTSim, ((uint32_t)ref.head * SSF_FSR_SECTOR_SIZE) + at,
+                                0, SSF_FS_SIM_READ_FAULT_FLIP);
+            SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+            SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+            SSF_ASSERT(counters.readFaults == 1u);
+            SSF_ASSERT((vol.head == ref.head) && (vol.headSequence == ref.headSequence) &&
+                       (vol.startOffset == ref.startOffset) &&
+                       (vol.endOffset == ref.endOffset) && (vol.headPos == ref.headPos) &&
+                       (vol.lastOffset == ref.lastOffset) &&
+                       (vol.windowCount == ref.windowCount) &&
+                       (vol.isHeadClosed == ref.isHeadClosed) &&
+                       (vol.isSkipNext == ref.isSkipNext));
+
+            /* The next Append keeps every record */
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+            SSF_ASSERT((vol.startOffset == ref.startOffset) &&
+                       (vol.endOffset == (ref.endOffset + size)));
+            _SSFFSRUTCheckSameAsMount(&vol);
+            SSFFSRUnmount(&vol);
+        }
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Mounts with a one-shot read fault at flash offset at (readIndex skip): the read is tried      */
 /* again, so Mount must match ref (end, tear, cursor 0, FROM_LAST, window), nothing written.     */
 /* --------------------------------------------------------------------------------------------- */
@@ -6612,6 +6683,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTOpenWindow();
     _SSFFSRUTReadDevice();
     _SSFFSRUTMountReadFail();
+    _SSFFSRUTMountHeadMisread();
     _SSFFSRUTHeaderNeverReads();
     _SSFFSRUTReadQuery();
     _SSFFSRUTNoAnswer();

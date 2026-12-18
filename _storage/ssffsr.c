@@ -942,9 +942,11 @@ static bool _SSFFSRIsOtherKey(const uint8_t *key, const SSFFSRHeader_t *h)
 static uint64_t _SSFFSRBoundaryAtOrBefore(const SSFFSRVol_t *vol, uint64_t offset);
 
 /* --------------------------------------------------------------------------------------------- */
-/* Rebuilds vol's ring from flash: head, window and head sector. Writes nothing.                 */
+/* Rebuilds vol's ring from flash: head, window and head sector. Writes nothing. *isMisreadOut:  */
+/* a header after the head now reads newer than it, so the scan's read of that one was wrong.    */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
+static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt,
+                                        bool *isMisreadOut)
 {
     SSFFSRHeader_t hdr;
     SSFFSRHeader_t h;
@@ -952,6 +954,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     uint8_t raw[SSF_FSR_HEADER_SIZE];
     uint16_t n;
     uint16_t i;
+    uint16_t j;
     uint16_t fails = 0;
     bool isAny = false;
     bool isAnyDecoded = false;
@@ -963,7 +966,9 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
     SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(isMisreadOut != NULL);
 
+    *isMisreadOut = false;
     /* The head is the newest decodable header; with a key, the newest that authenticates */
     n = vol->sectorCount;
     memset(&hdr, 0, sizeof(hdr));
@@ -1054,10 +1059,25 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
         vol->serviceCursor[i] = _SSFFSRBoundaryAtOrBefore(vol, vol->serviceCursor[i]);
     }
 
-    /* Is the sector after the head written with no header (a newer head that decayed)? */
-    if (_SSFFSRIsLostAfter(vol, vol->ctx, vol->head, n))
+    /* A header after the head that reads ours and newer than it was misread by the scan: one */
+    /* silent bad read must not make the next open erase the true head (FSR-6)                */
+    j = (uint16_t)((vol->head + 1u) % n);
+    /* Does the header after the head read good? */
+    if (_SSFFSRReadHeader(vol, vol->ctx, j, &h, NULL, NULL))
+    { *isMisreadOut = _SSFFSRIsHeaderOurs(&h, j, n) && (h.sequence > vol->headSequence); }
+    /* Is it written with no header? */
+    else if (_SSFFSRIsBlank(vol->ctx, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
     {
-        /* Yes, the next open skips its sequence and the head is closed so that open comes first */
+        /* Yes, is the header after it newer than the head? */
+        j = (uint16_t)((j + 1u) % n);
+        if (_SSFFSRReadHeader(vol, vol->ctx, j, &h, NULL, NULL) &&
+            _SSFFSRIsHeaderOurs(&h, j, n) && (h.sequence > vol->headSequence))
+        {
+            *isMisreadOut = true;
+            return SSF_FSR_OUTCOME_OK;
+        }
+        /* No, a newer head decayed: the next open skips its sequence and the head is closed */
+        /* so that open comes first                                                          */
         vol->isSkipNext = true;
         vol->isHeadClosed = true;
     }
@@ -1882,6 +1902,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
                  size_t keyLen, const uint8_t *seedOpt, SSFFSROutcome_t *outcomeOutOpt)
 {
     SSFFSROutcome_t outcome;
+    bool isMisread;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic != SSF_FSR_INIT_MAGIC);
@@ -1893,7 +1914,15 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
     memset(vol, 0, sizeof(SSFFSRVol_t));
     vol->ctx = ctxOpt;
     vol->sectorCount = sectorCount;
-    outcome = _SSFFSRMountScan(vol, keyOpt);
+    outcome = _SSFFSRMountScan(vol, keyOpt, &isMisread);
+    /* Was a header misread? Scan once more; a second misread mounts as found (FSR-6) */
+    if ((outcome == SSF_FSR_OUTCOME_OK) && isMisread)
+    {
+        _SSFFSRZeroVol(vol);
+        vol->ctx = ctxOpt;
+        vol->sectorCount = sectorCount;
+        outcome = _SSFFSRMountScan(vol, keyOpt, &isMisread);
+    }
     if (outcome != SSF_FSR_OUTCOME_OK)
     {
         _SSFFSRZeroVol(vol);

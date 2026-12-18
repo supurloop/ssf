@@ -75,7 +75,10 @@ encryption. No heap.
   the volume. If no sector header reads back at all, the flash is not answering: Mount and
   `Format` return `DEVICE` and write nothing. `ReadRecord` returns `DEVICE` with the record not
   passed; the same read failing again on that reader (a length query in between does not count)
-  is `CORRUPT`, moved on. Retry with the same reader: a new one starts over.
+  is `CORRUPT`, moved on. Retry with the same reader: a new one starts over. A read that returns
+  wrong bytes unreported is decay to the library, except at Mount for the newest sector header:
+  if the header after the head Mount found (or after a decayed one there) then reads newer, Mount
+  scans again once, so one bad read there does not cost that sector's records.
 - **Wear:** strict rotation wears a volume's sectors equally; volumes are not levelled against
   each other. The first sector open after each Mount erases the spare again (one extra erase per
   boot at most).

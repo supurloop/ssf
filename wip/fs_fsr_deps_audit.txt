@@ -59,7 +59,7 @@ FS-19   Low     ssffs    DONE a cut Format can leave the old volume without one 
 FS-20   Low     ssffs    DONE Stat maxWriteBytes 0 while a write of 100 bytes succeeds
 FS-22   Low     ssffs    DONE small write FULL when only two reclaim steps together make room
 FS-24   Low     ssffs    DONE create at a full index does not erase a needs-erase sector to free one
-FSR-6   Low     ssffsr   one silent bad read of the head's header at Mount: next Append erases it
+FSR-6   Low     ssffsr   DONE one silent bad read of head's header at Mount: next Append erases it
 FSR-3   Low     ssffsr   DONE FROM_LAST with no data record left reads CORRUPT once, not END
 FS-12   Info    ssffs    DONE ssffs.md: "volumes under one key cannot exchange files" is too strong
 FS-13   Info    ssffs    Mount resolves a leftover name once per slot, not once per name
@@ -738,7 +738,7 @@ FSR-5  Info  [experiment]  _storage/ssffsr.c:993  _SSFFSRMountScan
     it never formats, so the volume stays down. KEY is documented for altered flash. 19 times in
     the main run. Re-run: c1 --seed 28 --mode 3 -v. A sentence in ssffsr.md would do.
 
-FSR-6  Low  [experiment]  _storage/ssffsr.c  _SSFFSRMountScan, sector open
+FSR-6  Low  DONE  [experiment]  _storage/ssffsr.c  _SSFFSRMountScan, sector open
     One read of the newest sector's header that returns a flipped bit without the port
     reporting a failure (a silent read error, not decay) makes Mount take the previous sector
     as the head. The next Append opens the sector after it, which is the true head: it is
@@ -754,6 +754,24 @@ FSR-6  Low  [experiment]  _storage/ssffsr.c  _SSFFSRMountScan, sector open
     Fix: to be designed (for example, before a sector open erases the next sector, read its
       header: one that authenticates with a newer sequence than the head means Mount misread,
       so rescan instead of erasing; or document the transient case beside the decay one).
+    DONE (12-18): at the end of _SSFFSRMountScan() the header after the head, read for the
+      lost-after check, is a misread signal when it reads ours (authentic under the key) with a
+      sequence newer than the head's; when that sector is lost (written, no header), so is the
+      header after it. The original stop needed the second: sector 3's header had decayed, so
+      the true head (sector 0) came two after the one Mount took and its sequence did not follow
+      it. SSFFSRMount() then zeroes the volume and scans once more; a second misread mounts as
+      found. A normal Mount reads nothing more; a lost sector after the head costs one header
+      read; a misread one more scan. Persistent decay reads bad both times: unchanged and as
+      documented. ssffsr.md Failed reads says so.
+      Test: _SSFFSRUTMountHeadMisread, unkeyed and keyed, with and without a decayed header
+      between, a one-time FLIP at header bytes 0 to 119: Mount equals the clean Mount, the next
+      Append keeps every record. Fails at HEAD (and the first, follows-only, version failed the
+      decayed-between case), passes.
+      Checks: ssffsr test PU 1 / 64 KB and PU 16 / 4 KB PASS; ssfnand-upper-p1, -p16 PASS;
+      doccheck PASS; scratch driver fsr1/flip.c, every header byte, both key modes: no head change
+      (HEAD: all lost three records); c1 --seed 60000318 --mode 4 --strict-last: HEAD FAIL, fix
+      PASS; fsrfuzz c1-c5 x modes 1-4 x 2000 seeds (70000001 on), --strict-last: 40000 PASS on
+      HEAD and on the fix.
 
 --- checked, nothing found --------------------------------------------------------------------------
 - Whole-file read at HEAD (unchanged since ssffsr_audit11): Mount scan and head choice with and

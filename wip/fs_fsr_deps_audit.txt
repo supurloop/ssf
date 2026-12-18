@@ -49,7 +49,7 @@ FS-21   Medium  ssffs    DONE sector marked obsolete comes back: removed files r
 FS-16   Medium  ssffs    DONE reclaim indexes sector 65535 after one wrong read (out of bounds)
 FS-17   Medium  ssffs    DONE non-blocking erase, no fault: dead tombstones keep entries
 FS-23   Medium  ssffs    DONE 2 sectors, no fault: Remove FULL for good (was FS-17)
-FS-10   Low     ssffs    2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED (gap in FS-7)
+FS-10   Low     ssffs    DONE 2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED
 FS-11   Low     ssffs    DONE reclaim drops a file whose previous version is intact in its sector
 FSR-1   Low     ssffsr   expected tags left in stack locals after a failed check
 FSR-2   Low     ssffsr   after a rollback, records of the two histories can be mixed (doc)
@@ -147,7 +147,7 @@ FS-9  Medium (low end)  DONE  [experiment]  _storage/ssffs.c:1057-1062, :1081  _
       version is acknowledged, the bit reads 0 again, and "a" reads that version OK. Red at HEAD
       at units 1 and 16 (OLDER_VERSION / NOT_FOUND end to end, as in the scenarios), green after.
 
-FS-10  Low  [experiment]  _storage/ssffs.c:2701-2719  _SSFFSKeepHeader (gap left by FS-7)
+FS-10  Low  DONE  [experiment]  _storage/ssffs.c:2701-2719  _SSFFSKeepHeader (gap left by FS-7)
     _SSFFSKeepHeader() looks for another DATA sector, or an ERASED one to give a header. A sector
     in state ERASING is neither, so the erase of the last header goes ahead. With a port whose
     ERASE_START returns before the erase is done, both sectors of a 2-sector volume can be
@@ -171,6 +171,35 @@ FS-10  Low  [experiment]  _storage/ssffs.c:2701-2719  _SSFFSKeepHeader (gap left
     Note [reading]: if _SSFFSWriteHeader() fails in _SSFFSKeepHeader(), that sector becomes
       NEEDS_ERASE and the next reclaim of v finds neither DATA nor ERASED and erases v. That
       needs a device failure and a cut.
+    DONE (12-18, with the note): _SSFFSKeepHeader(v) lets v's erase start only if another
+      sector holds a header Mount reads: a data sector, or one not erasing whose header reads
+      on flash (_SSFFSHasOtherHeader(); a sector marked obsolete keeps its header). Else it
+      gives one, cheapest first, each sector tried once: finish an erase in flight (its
+      header is written; a release is owed, as FS-17), write a header to an erased sector,
+      erase a headerless needs-erase sector first and finish it (the port waits). If none
+      can get one (in practice another sector excluded by a failed erase), it refuses:
+      reclaim returns DEVICE and v waits; after a remount the excluded sector needs an erase
+      and is erased first. No format change; about 40 lines; the header reads and the wait
+      happen only when no other sector is DATA (in practice 2 sectors). ssffs.md updated.
+      A scratch version with only the first step took NOHDR on the 2-sector campaign jobs from
+      373 to 5; the 5 were the note (a header write failed, then reclaim erased the other).
+      Test _SSFFSUTHeaderKept: 2 sectors, erase busy 3 polls; after every call some sector
+      not erasing holds a header that decodes on flash, and each run ends with a torn cut and
+      a Mount that succeeds. Part 1: the scenario above as a script, a clean or torn cut at
+      each op, then from each cut image a device failure at each op of the script again (red
+      at HEAD at units 1 and 16). Part 2: sector 0 holds only a tombstone no record needs,
+      sector 1 is erased with no header; a failure at each op while Reclaim runs (red at HEAD
+      and on the scratch version: the note).
+      Spot checks: whole ssffs unit test at units 1 and 16, ASan + UBSan and -O3: PASS;
+      ssfnand-upper-p1 and -p16: PASS. Campaign against the FS-8 commit: 734 -> 319 stops, no
+      assert or crash: NOHDR 374 -> 0; Mount NOT_FORMATTED under read faults or decay 66 ->
+      16, MOUNT 1 -> 0; TOO_MANY_FILES under read faults 292 -> 295 (the untriaged kind);
+      API (Reclaim UNCHANGED with moreWork true under read faults, untriaged) 1 -> 2; new:
+      6 DEVICE in failure mode on 2 sectors, all histories that were NOHDR before. Traced
+      (seed 5250, p1s512ne): an injected failure made sector 1's erase fail to start, so it is
+      excluded with no header; reclaim emptied sector 0, and the guard refused its erase
+      (DEVICE) where HEAD erased the last header. The tester counts it as unexcused because
+      the failure fired in an earlier call.
 
 FS-11  Low  DONE  [experiment]  _storage/ssffs.c:2673-2690  _SSFFSDropDecayed
     When the decayed version's previous version has an extent in the victim, the file is dropped

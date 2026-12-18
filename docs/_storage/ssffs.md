@@ -47,9 +47,11 @@ encryption; no heap.
   inside `SSFFSWriteFile()` and `SSFFSRemove()`; call `SSFFSReclaim()` at idle so writes rarely
   wait for an erase. An erase left running is finished (blank check, header) by the next
   `SSFFSReclaim()`, `SSFFSWriteFile()` or `SSFFSRemove()` that finds the device idle, or by a
-  write that needs that sector. Before an erase that would leave no sector with a header, an
-  erased sector gets its header first, so cuts never leave the volume `NOT_FORMATTED`. Wear
-  leveling is dynamic only: sectors holding only unchanging files are not erased.
+  write that needs that sector. Before an erase that would leave no sector with a header,
+  another sector gets one first (its running erase is finished, or it is given a header, or
+  erased first), so cuts never leave the volume `NOT_FORMATTED`; if none can get one, the
+  erase waits and reclaim returns `DEVICE`. Wear leveling is dynamic only: sectors holding
+  only unchanging files are not erased.
 - **Timing** with `SSFFSReclaim()` run until `moreWork` is `false` between calls:
   - A write that fits `SSFFSStat()`'s `freeBytes` starts no erase and waits for none.
   - A Remove, or a write that fits, programs at most one sector's relocation plus its own
@@ -60,6 +62,8 @@ encryption; no heap.
   - A write larger than `freeBytes` reclaims in the call as often as it needs and may wait
     for each erase; so may the first write after a cut, which restores the reserve first.
   - Without the pump, any call may wait for the erase before it.
+  - When no other sector holds a header (in practice on 2 sectors), a reclaim may wait for
+    the other sector's erase before starting its own.
   - On SPI NOR with defaults a write that fits takes up to about 50 ms typical, 200 ms max;
     each erase it waits for adds about 45 ms typical, 400 ms max.
 - **Sizing:** a replace needs room for the new copy before the old one is freed;

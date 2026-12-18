@@ -2720,6 +2720,167 @@ static void _SSFFSUTTombRebuilt(void)
     SSFFSUnmount(&vol);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts some sector of vol other than one erasing holds a header that decodes on flash, so a  */
+/* cut now leaves the volume formatted (FS-10).                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckHeaderKept(const SSFFSVol_t *vol)
+{
+    SSFFSHeader_t hdr;
+    uint16_t i;
+    uint8_t c;
+    bool isAny = false;
+
+    for (i = 0; (i < vol->sectorCount) && (isAny == false); i++)
+    {
+        if (vol->sector[i].state == SSF_FS_SECTOR_ERASING) continue;
+        for (c = 0; c < 2u; c++)
+        {
+            if (_SSFFSHeaderDecodeForTest(&_ssfFSUTMem[((size_t)i * SSF_FS_SECTOR_SIZE) +
+                                                       SSF_FS_HEADER_COPY_OFFSET(c)],
+                                          SSF_FS_HEADER_SIZE, &hdr)) isAny = true;
+        }
+    }
+    SSF_ASSERT(isAny);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs the header test's script on vol, asserting a header is kept after each call: false if   */
+/* the armed cut fired. Outcomes are not checked.                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTKeepWrite(SSFFSVol_t *vol, const char *nameStr, size_t len, uint8_t seed)
+{
+    (void)SSFFSWriteFile(vol, nameStr, _SSFFSUTPattern(len, seed), len, NULL);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* (The script, continued.)                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSUTKeepScript(SSFFSVol_t *vol)
+{
+    uint8_t step;
+    uint8_t n;
+    bool more;
+    bool isArmed;
+
+    for (step = 0; step < 9u; step++)
+    {
+        isArmed = _ssfFSUTSim.isCutArmed;
+        switch (step)
+        {
+        case 0: _SSFFSUTKeepWrite(vol, "a", 40, 1); break;
+        case 1: (void)SSFFSRemove(vol, "a", NULL); break;
+        case 3: _SSFFSUTKeepWrite(vol, "b", SSF_FS_UT_CAP - SSF_FS_SLOT_REGION, 2); break;
+        case 4: _SSFFSUTKeepWrite(vol, "b", SSF_FS_UT_CAP - (5u * SSF_FS_SLOT_REGION), 3); break;
+        case 6: _SSFFSUTKeepWrite(vol, "c", 40, 4); break;
+        case 7: (void)SSFFSRemove(vol, "b", NULL); break;
+        default:
+            for (n = 0, more = true; more && (n < 4u); n++)
+            { if (SSFFSReclaim(vol, &more, NULL) == false) break; }
+            break;
+        }
+        /* Did the armed cut fire? */
+        if (isArmed && (_ssfFSUTSim.isCutArmed == false)) return false;
+        _SSFFSUTCheckHeaderKept(vol);
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that an erase never takes the last header (FS-10): on 2 sectors with a busy erase, */
+/* a clean or torn cut at each op of a script, then from that image a device failure at each op */
+/* of the script again; then a sector of dead records beside an erased one whose header write   */
+/* fails. After every call a sector not erasing holds a header, and Mount works.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTHeaderKept(void)
+{
+    static uint8_t afterCut[sizeof(_ssfFSUTMem)];
+    SSFFSVol_t vol;
+    SSFFSSimCut_t kind;
+    uint32_t i;
+    uint32_t j;
+    uint8_t sc;
+    bool isFailArmed;
+
+    _SSFFSUTFresh(&vol, SSF_FS_MIN_SECTORS);
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+    for (sc = 0; sc < 2u; sc++)
+    {
+        kind = (sc == 0u) ? SSF_FS_SIM_CUT_CLEAN : SSF_FS_SIM_CUT_TORN;
+        for (i = 0; ; i++)
+        {
+            /* The script with a cut at op i */
+            SSF_ASSERT(i < SSF_FS_UT_MAX_OPS);
+            _SSFFSUTRestoreN(&vol, SSF_FS_MIN_SECTORS);
+            SSFFSSimSetEraseBusy(&_ssfFSUTSim, 3u);
+            SSFFSSimCutAt(&_ssfFSUTSim, i, kind);
+            /* Was the cut not reached? */
+            if (_SSFFSUTKeepScript(&vol))
+            {
+                SSFFSSimCutAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT, kind);
+                SSFFSUnmount(&vol);
+                while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+                break;
+            }
+            SSFFSSimPowerOn(&_ssfFSUTSim);
+            SSFFSUnmount(&vol);
+            memcpy(afterCut, _ssfFSUTMem, sizeof(afterCut));
+
+            /* From that image, the script again with a device failure at op j */
+            for (j = 0; ; j++)
+            {
+                SSF_ASSERT(j < SSF_FS_UT_MAX_OPS);
+                _SSFFSUTSimInit();
+                memcpy(_ssfFSUTMem, afterCut, sizeof(_ssfFSUTMem));
+                _SSFFSUTRemountRaw(&vol, SSF_FS_MIN_SECTORS);
+                SSFFSSimSetEraseBusy(&_ssfFSUTSim, 3u);
+                SSFFSSimFailAt(&_ssfFSUTSim, j);
+                (void)_SSFFSUTKeepScript(&vol);
+                isFailArmed = _ssfFSUTSim.isFailArmed;
+                SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
+                /* A torn cut now: the volume still mounts */
+                SSFFSUnmount(&vol);
+                SSFFSSimCutNow(&_ssfFSUTSim, SSF_FS_SIM_CUT_TORN);
+                SSFFSSimPowerOn(&_ssfFSUTSim);
+                _SSFFSUTRemountRaw(&vol, SSF_FS_MIN_SECTORS);
+                SSFFSUnmount(&vol);
+                /* Was the failure not reached? */
+                if (isFailArmed) break;
+            }
+        }
+    }
+
+    /* Sector 0 holds only a tombstone no record needs; sector 1 is erased with no header. A   */
+    /* failure at op j: the header write of sector 1 fails, then reclaim must not erase 0      */
+    _SSFFSUTFormattedN(SSF_FS_MIN_SECTORS);
+    _SSFFSUTAddTomb(0, "z", 1);
+    memset(&_ssfFSUTMem[SSF_FS_SECTOR_SIZE], 0xff, SSF_FS_SECTOR_SIZE);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+    for (j = 0; ; j++)
+    {
+        SSF_ASSERT(j < 100u);
+        _SSFFSUTRestoreN(&vol, SSF_FS_MIN_SECTORS);
+        SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_ERASED);
+        SSFFSSimSetEraseBusy(&_ssfFSUTSim, 3u);
+        SSFFSSimFailAt(&_ssfFSUTSim, j);
+        for (i = 0; i < 4u; i++)
+        {
+            (void)SSFFSReclaim(&vol, NULL, NULL);
+            _SSFFSUTCheckHeaderKept(&vol);
+        }
+        isFailArmed = _ssfFSUTSim.isFailArmed;
+        SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
+        SSFFSUnmount(&vol);
+        SSFFSSimCutNow(&_ssfFSUTSim, SSF_FS_SIM_CUT_TORN);
+        SSFFSSimPowerOn(&_ssfFSUTSim);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_MIN_SECTORS);
+        SSFFSUnmount(&vol);
+        if (isFailArmed) break;
+    }
+}
+
 #define SSF_FS_UT_LAST_NAME "zzzzzzzzzzzzzzz"
 #define SSF_FS_UT_GUARD_SIZE (1100u)
 
@@ -7775,6 +7936,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTDecayedSlot();
     _SSFFSUTFallbackNoRoom();
     _SSFFSUTTombRebuilt();
+    _SSFFSUTHeaderKept();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

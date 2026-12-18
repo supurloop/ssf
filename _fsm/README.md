@@ -138,7 +138,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | <a id="ssfsmdatalen-t"></a>`SSFSMDataLen_t` | Type (`uint16_t`) | Event data length |
 | <a id="ssfsmtimeout-t"></a>`SSFSMTimeout_t` | Type (`SSFPortTick_t`) | Interval in system ticks |
 | <a id="ssfsmhandler-t"></a>`SSFSMHandler_t` | Function pointer | `void fn(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)` |
-| <a id="ssf-sm-max-timeout"></a>`SSF_SM_MAX_TIMEOUT` | Constant | Largest interval, `(SSFSMTimeout_t)(-1)` |
+| <a id="ssf-sm-max-timeout"></a>`SSF_SM_MAX_TIMEOUT` | Constant | Largest interval, `(SSFSMTimeout_t)(-1)`; a timer of it never fires in practice |
 
 <a id="function-reference"></a>
 
@@ -421,7 +421,7 @@ handler's timer for `eid` if one is running.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `eid` | in | `SSFSMEventId_t` | User event |
-| `interval` | in | `SSFSMTimeout_t` | Ticks; `0` fires at the next `SSFSMTask()` (a deferred self-post) |
+| `interval` | in | `SSFSMTimeout_t` | Ticks; `0` fires at the next `SSFSMTask()` (a deferred self-post). Up to `SSF_SM_MAX_TIMEOUT`; the expiry stops at tick `SSF_SM_MAX_TIMEOUT - 1` |
 | `data` | in | `const SSFSMData_t *` | Data, or `NULL` |
 | `dataLen` | in | `SSFSMDataLen_t` | Data length: `0` if `data` is `NULL`, else `> 0` |
 

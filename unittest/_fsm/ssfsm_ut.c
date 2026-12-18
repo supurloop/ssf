@@ -806,10 +806,12 @@ static void _SSFSMUTDropEvents(void)
 #define SSFSM_UT_SLOW_WORK (SSF_TICKS_PER_SEC / 50u)
 #define SSFSM_UT_SLOW_NEXT (SSF_TICKS_PER_SEC / 20u)
 static uint32_t _utSlowSeen;
+static uint32_t _utMaxSeen;
+static bool _utSlowIsOn;                     /* ENTRY starts the slow test's timer */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Handler: ENTRY starts a timer that is due at once; its handler works SSFSM_UT_SLOW_WORK ticks */
-/* and then starts a timer of SSFSM_UT_SLOW_NEXT ticks.                                          */
+/* and then starts a timer of SSFSM_UT_SLOW_NEXT ticks. UT2_1 starts the longest timer, UT2_2.   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSMUTSlowHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
                                 SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
@@ -823,7 +825,13 @@ static void _SSFSMUTSlowHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
-        SSFSMStartTimer(SSF_SM_EVENT_UT1_1, 0u);
+        if (_utSlowIsOn) SSFSMStartTimer(SSF_SM_EVENT_UT1_1, 0u);
+        break;
+    case SSF_SM_EVENT_UT2_1:
+        SSFSMStartTimer(SSF_SM_EVENT_UT2_2, SSF_SM_MAX_TIMEOUT);
+        break;
+    case SSF_SM_EVENT_UT2_2:
+        _utMaxSeen++;
         break;
     case SSF_SM_EVENT_UT1_1:
         _utSlowSeen++;
@@ -844,12 +852,37 @@ static void _SSFSMUTSlowHandlerTimeout(void)
     SSFPortTick_t to = SSF_SM_MAX_TIMEOUT;
 
     _utSlowSeen = 0;
+    _utSlowIsOn = true;
     SSFSMInit(4u, 2u);
     SSFSMInitHandler(SSF_SM_UNIT_TEST_1, _SSFSMUTSlowHandler);
     SSF_ASSERT(SSFSMTask(&to) == true);
     SSF_ASSERT(_utSlowSeen == 1u);
     /* Not SSFSM_UT_SLOW_WORK + SSFSM_UT_SLOW_NEXT, which would wake the caller that much late */
     SSF_ASSERT(to <= SSFSM_UT_SLOW_NEXT);
+    SSFSMDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that a timer of SSF_SM_MAX_TIMEOUT, the largest interval, does not fire (SM-5).          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTMaxTimeout(void)
+{
+    SSFPortTick_t to = SSF_SM_MAX_TIMEOUT;
+    uint32_t i;
+
+    _utMaxSeen = 0;
+    _utSlowIsOn = false;
+    SSFSMInit(4u, 2u);
+    SSFSMInitHandler(SSF_SM_UNIT_TEST_1, _SSFSMUTSlowHandler);
+    (void)SSFSMTask(NULL);
+    SSFSMPutEvent(SSF_SM_UNIT_TEST_1, SSF_SM_EVENT_UT2_1);
+    for (i = 0; i < 3u; i++)
+    {
+        SSF_ASSERT(SSFSMTask(&to) == true);
+        SSF_ASSERT(_utMaxSeen == 0u);
+    }
+    /* Due no sooner than any interval a timer could be started with */
+    SSF_ASSERT(to > (SSF_SM_MAX_TIMEOUT >> 1));
     SSFSMDeInit();
 }
 
@@ -1588,6 +1621,7 @@ void SSFSMUnitTest(void)
 
     _SSFSMUTDropEvents();
     _SSFSMUTSlowHandlerTimeout();
+    _SSFSMUTMaxTimeout();
 #if (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1) && !defined(_WIN32)
     _SSFSMUTLock();
 #endif

@@ -49,7 +49,7 @@ X509-2  Low     ssfx509      DONE failed checks against anchors are not limited
 TLS-1   Low     ssftlsc/d    DONE alert after a pending Finished goes out under the handshake key
 NTK-1   Low     ssfnettreck  FD_SET without a range check
 SM-4    Low     ssfsm        DONE timer started in a slow handler fires late by the time used
-SM-5    Low     ssfsm        SSF_SM_MAX_TIMEOUT, the documented maximum, fires at once
+SM-5    Low     ssfsm        DONE SSF_SM_MAX_TIMEOUT, the documented maximum, fires at once
 FS-7    Low     ssffs        2 sectors, no files: two cuts leave NOT_FORMATTED
 JSN-6   Low     ssfjson      [-true] and [1.false] accepted as valid
 JSN-7   Low     ssfjson      GObjPrint of a lone string is not NUL-terminated
@@ -154,11 +154,13 @@ SM-4  Low  DONE  [experiment]  _fsm/ssfsm.c:652, :731  SSFSMTask
     Fix: read the tick again before computing the time left.
     DONE: as proposed. Tested with a timer handler that works 20 ms and starts a 50 ms timer: the
       time reported is at most 50 ms (70 before the fix); with and without thread support.
-SM-5  Low  [experiment]  _fsm/ssfsm.c:602  SSFSMStartTimerData
+SM-5  Low  DONE  [experiment]  _fsm/ssfsm.c:602  SSFSMStartTimerData
     interval + now wraps. The docs give SSF_SM_MAX_TIMEOUT as the largest interval, and a timer
     started with it fires at once; one that restarts itself never lets SSFSMTask() return.
     Reach: an application that uses the documented constant for "never".
     Fix: limit the sum to SSF_SM_MAX_TIMEOUT - 1.
+    DONE: as proposed, a saturating add. Tested: a timer of SSF_SM_MAX_TIMEOUT does not fire over
+      three SSFSMTask() calls and the time reported stays huge; with and without thread support.
 
 --- ssfrs -------------------------------------------------------------------------------------------
 RS-1  Medium  DONE  [experiment]  _ecc/ssfrs.c:267, from :441  SSFRSDecode

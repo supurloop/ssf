@@ -587,6 +587,7 @@ void SSFSMStartTimerData(SSFSMEventId_t eid, SSFSMTimeout_t interval, const SSFS
                          SSFSMDataLen_t dataLen)
 {
     SSFSMTimer_t *tp;
+    SSFPortTick_t now;
 
     SSF_REQUIRE((eid > SSF_SM_EVENT_SUPER) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE(((data == NULL) && (dataLen == 0)) || ((data != NULL) && (dataLen > 0)));
@@ -599,7 +600,10 @@ void SSFSMStartTimerData(SSFSMEventId_t eid, SSFSMTimeout_t interval, const SSFS
     /* Create new timer. */
     tp = (SSFSMTimer_t *)SSFMPoolAlloc(&_ssfsmTimerPool, sizeof(SSFSMTimer_t), 0x22);
     tp->event = (SSFSMEvent_t *)SSFMPoolAlloc(&_ssfsmEventPool, sizeof(SSFSMEvent_t), 0x33);
-    tp->to = interval + SSFPortGetTick64();
+    /* Expires at now + interval, but no later than SSF_SM_MAX_TIMEOUT - 1 so the sum cannot wrap */
+    /* and SSF_SM_MAX_TIMEOUT stays free to mean no timer                                        */
+    now = SSFPortGetTick64();
+    tp->to = (interval < (SSF_SM_MAX_TIMEOUT - now)) ? (now + interval) : (SSF_SM_MAX_TIMEOUT - 1u);
     tp->event->smid = _ssfsmActive;
     tp->event->eid = eid;
     SSF_ASSERT(_ssfsmHandler != NULL);

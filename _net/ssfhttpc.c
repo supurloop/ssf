@@ -2401,7 +2401,10 @@ static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeou
     /* Read while sending: an early answer or close, or stale bytes before any request byte */
     if (conn->isReused && (conn->txSent == 0u)) isMore = _SSFHTTPCPumpStale(conn);
     else isMore = _SSFHTTPCPumpRecv(conn);
-    if (conn->isOutcomePosted || (conn->state != SSF_HTTPC_STATE_SENDING)) return false;
+    /* A callback that read may have cancelled, and requested again on top (HTTPC-3): the cancel */
+    /* closes first, so nothing more may go out on this connection                             */
+    if (conn->isOutcomePosted || (conn->state != SSF_HTTPC_STATE_SENDING) || conn->isCancelling ||
+        conn->isClosing) return false;
 
     /* Is there a staged part of the request left to send? */
     if (conn->txSent < conn->txLen) return (_SSFHTTPCPumpSend(conn, nextTimeoutInOutOpt) || isMore);

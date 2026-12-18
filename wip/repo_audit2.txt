@@ -41,7 +41,7 @@ FS-5    Medium  ssffs        DONE one decayed bit in a live file stops nearly al
 FS-6    Medium  ssffs        DONE cut slot, one weak bit: later files vanish at a mount that says OK
 NAND-8  Medium  ssfnand      DONE failed commit read-back, then cut erase: acknowledged data lost
 CMS-1   Medium  ssfcms       2 KB file forces 72 signature checks in one call
-HTTPC-3 Medium  ssfhttpc     cancel + request in headFn: new request sent inside the old body, reset
+HTTPC-3 Medium  ssfhttpc     DONE cancel + request in headFn: new request sent in the old body, reset
 AWSP-1  Medium  ssfawsprov   DONE Stop wipes topics ssfmqttc still reads: reset or use after free
 HTTPD-4 Medium  ssfhttpd     head of a response that did not fit is sent later: answers out of step
 RS-1    Medium  ssfrs        chunk size 4 with 8 symbols: 4 correctable errors reset the device
@@ -330,7 +330,7 @@ AWSP-1  Medium  DONE  [experiment]  _net/ssfawsprov.c:1620, :1602
       where Subscribing's ENTRY follows at once. ssfmqttc.md now lets opts go at Stop().
 
 --- ssfhttpc ----------------------------------------------------------------------------------------
-HTTPC-3  Medium  [experiment]  _net/ssfhttpc.c:2404, assert at :2410
+HTTPC-3  Medium  DONE  [experiment]  _net/ssfhttpc.c:2404, assert at :2410
     Without thread support only. While a request body is sent, an early response runs headFn at once.
     If it calls SSFHTTPCCancel() and then SSFHTTPCRequest(), as ssfhttpc.md:227 and :338 allow, the
     cancel is only queued and the check at :2404 does not see it.
@@ -340,6 +340,8 @@ HTTPC-3  Medium  [experiment]  _net/ssfhttpc.c:2404, assert at :2410
     Reach: any server that answers early, if the app cancels and asks again from the callback.
     Fix: return at :2404 for isCancelling and isClosing too (tried by the reviewer on a copy: 80000
       random runs clean).
+    DONE: as proposed. The test (in _SSFHTTPCUTStream) does the 401 case with thread support 0 and
+      1: no byte of the new request on the old connection, the request sent on a new one.
 
 --- ssfhttpd ----------------------------------------------------------------------------------------
 HTTPD-4  Medium  [experiment]  _net/ssfhttpd.c:1384-1390  _SSFHTTPDStreamStep

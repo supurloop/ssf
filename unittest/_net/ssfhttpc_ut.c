@@ -133,6 +133,7 @@ typedef struct
     size_t shutPos;
     uint32_t shutCount;
     uint8_t fill;                        /* Non-zero: recv() delivers this byte once drained */
+    size_t outAtClose;                   /* outLen at the last close() */
     size_t recvCap;                      /* 0 => no cap: most bytes one recv() delivers */
     bool isRecvOver;                     /* recv() claims one byte more than its room */
     SSFNetIOResult_t recvStall;          /* If SUCCESS or WANT_*: the next recv() returns it, 0 */
@@ -284,6 +285,7 @@ static void _SSFHTTPCUTClose(SSFNetTransport_t *t)
     SSF_REQUIRE(t != NULL);
 
     _SSFHTTPCUTMockOf(t)->closeCount++;
+    _SSFHTTPCUTMockOf(t)->outAtClose = _SSFHTTPCUTMockOf(t)->outLen;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1143,6 +1145,7 @@ typedef struct
     bool isCancelInClosed;               /* eventFn cancels the request on CLOSED */
     bool isCancelInEnd;                  /* eventFn cancels once, on CLOSED or CONNECT_FAILED */
     bool isCloseInHead;                  /* headFn closes the connection */
+    const SSFHTTPCReq_t *reqInHeadOpt;   /* headFn cancels, then requests this, once */
     bool isCancelInDone;                 /* doneFn cancels (nothing to cancel then) */
     bool cancelResult;                   /* What that Cancel() returned */
     uint8_t pend[1024];                  /* The untaken bytes a re-offer must start with */
@@ -1284,6 +1287,14 @@ static bool _SSFHTTPCUTRecHead(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *b
     rec->headFieldCount = resp->fieldCount;
     if (rec->isCancelInHead) rec->cancelResult = SSFHTTPCCancel(conn);
     if (rec->isCloseInHead) SSFHTTPCClose(conn);
+    if (rec->reqInHeadOpt != NULL)
+    {
+        SSFHTTPCReq_t req = *rec->reqInHeadOpt;
+
+        rec->reqInHeadOpt = NULL;
+        rec->cancelResult = SSFHTTPCCancel(conn);
+        SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+    }
     return (rec->isHeadRefused == false);
 }
 
@@ -4506,6 +4517,20 @@ static void _SSFHTTPCUTUploadAll(SSFHTTPCConn_t *conn, const SSFHTTPCUTRec_t *re
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the n bytes at p hold needle.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCUTMemHas(const uint8_t *p, size_t n, const uint8_t *needle, size_t needleLen)
+{
+    size_t i;
+
+    SSF_REQUIRE((p != NULL) && (needle != NULL) && (needleLen > 0u));
+
+    for (i = 0; (i + needleLen) <= n; i++)
+    { if (memcmp(&p[i], needle, needleLen) == 0) return true; }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Checks streamed request bodies (known and unknown length) and early responses.                */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCUTStream(void)
@@ -4678,6 +4703,47 @@ static void _SSFHTTPCUTStream(void)
     SSF_ASSERT((rec.status == 413u) && (rec.bodyLen == 3u) && (memcmp(rec.body, "big", 3u) == 0));
     SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_NOT_PERSISTENT) && (_utSrc.pos < sizeof(payload)));
     _SSFHTTPCUTEnd(conn);
+
+    /* T5 An early 401 mid-upload whose headFn cancels and asks again with credentials (HTTPC-3): */
+    /* nothing of the new request goes out on the old connection; it is sent on a new one      */
+    {
+        static const SSFHTTPHdrField_t auth[] = { { "Authorization", "Basic c2VjcmV0" } };
+        static const uint8_t secret[] = "c2VjcmV0";
+        static const char unauth[] = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n";
+        SSFHTTPCReq_t login;
+
+        memset(&_utSrc, 0, sizeof(_utSrc));
+        _utSrc.data = payload;
+        _utSrc.len = sizeof(payload);
+        _utSrc.cap = 10u;
+        _utSrc.stallEvery = 3u;
+        conn = _SSFHTTPCUTUpload(&rec, sizeof(payload));
+        for (i = 0; i < 10u; i++) _SSFHTTPCUTPump();
+        SSF_ASSERT((conn->state == SSF_HTTPC_STATE_SENDING) && (_utSrc.pos < sizeof(payload)));
+        _SSFHTTPCUTReq(&login, "GET", "/login");
+        login.fieldsOpt = auth;
+        login.fieldCount = 1u;
+        login.doneFn = _SSFHTTPCUTRecDone;
+        login.ctxOpt = &rec;
+        login.headFnOpt = _SSFHTTPCUTRecHead;
+        login.bodyInFnOpt = _SSFHTTPCUTRecBody;
+        rec.reqInHeadOpt = &login;
+        _SSFHTTPCUTMockIn(0, unauth, sizeof(unauth) - 1u);
+        for (i = 0; (i < 20u) && (_utMock[0].openCount < 2u); i++) _SSFHTTPCUTPump();
+        SSF_ASSERT((rec.reqInHeadOpt == NULL) && rec.cancelResult);
+        SSF_ASSERT((_utMock[0].closeCount == 1u) && (_utMock[0].openCount == 2u));
+        SSF_ASSERT(_SSFHTTPCUTMemHas(_utMock[0].out, _utMock[0].outAtClose, secret,
+                                     sizeof(secret) - 1u) == false);
+        _SSFHTTPCUTDrain();
+        for (i = 0; i < 10u; i++) _SSFHTTPCUTPump();
+        SSF_ASSERT(_SSFHTTPCUTMemHas(&_utMock[0].out[_utMock[0].outAtClose],
+                                     _utMock[0].outLen - _utMock[0].outAtClose, secret,
+                                     sizeof(secret) - 1u));
+        _SSFHTTPCUTFeed("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", 4u);
+        SSF_ASSERT(strcmp(rec.log, "CHDXCHD") == 0);
+        SSF_ASSERT((rec.result == SSF_HTTPC_RESULT_OK) && (rec.status == 200u));
+        _SSFHTTPCUTEnd(conn);
+    }
 
     /* T5 A 100 Continue during the upload is skipped; the final response after it is normal */
     /* Are interim heads allowed? */

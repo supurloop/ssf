@@ -211,6 +211,7 @@ typedef struct
     uint16_t sectorCount;
     uint16_t activeSector;
     bool encrypted;
+    bool isReleaseOwed;                /* An erase finished mid-write; release its tombstones */
     SSFFSEntry_t entry[SSF_FS_MAX_FILES];
     SSFFSSector_t sector[SSF_FS_MAX_SECTORS];
 #if SSF_FS_ENABLE_ENCRYPTION == 1

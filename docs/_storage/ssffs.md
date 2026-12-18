@@ -53,6 +53,8 @@ encryption; no heap.
   - A Remove, or a write that fits, programs at most one sector's relocation plus its own
     records. A Remove whose deletion records fit nowhere but the reserve first reclaims into it
     until they fit elsewhere, and may wait for those erases.
+  - A write of a new name when every index entry is in use may wait for the erase that frees
+    an entry held by a deletion record.
   - A write larger than `freeBytes` reclaims in the call as often as it needs and may wait
     for each erase; so may the first write after a cut, which restores the reserve first.
   - Without the pump, any call may wait for the erase before it.

@@ -26,11 +26,12 @@ Method     : - Lead pass: ssffs.c and ssffsr.c read in full, then a probe for ea
              - Random histories against a model, one tester per module: see RUNS.
              - The modules' own unit tests, out of tree, ASan + UBSan.
              The audit changed no repo file but this one.
-Result     : no Critical, no High, 8 Medium, 9 Low, 5 Info. All eight Medium are in ssffs. ssffsr
+Result     : no Critical, no High, 8 Medium, 10 Low, 5 Info. All eight Medium are in ssffs. ssffsr
              has three Low (one a doc item) and two Info; the dependencies have no finding.
              FS-14 to FS-20 come from the ssffs random-history tester; the lead ran each of its
              reproductions again and read the code named, but did not minimise them. FS-21 was
-             split from FS-15 while fixing it; FS-22 and FS-23 were found while fixing FS-14.
+             split from FS-15 while fixing it; FS-22 and FS-23 were found while fixing FS-14,
+             FS-24 while fixing FS-17 (FS-23 then proved to be FS-17).
 Status key : findings are OPEN unless marked DONE. Ids go on from wip/repo_audit2.txt (FS-7).
 Severity   : as wip/repo_audit2.txt.
 Evidence   : [experiment] reproduced by a driver against HEAD; [reading] from the code only.
@@ -46,16 +47,17 @@ FS-14   Medium  ssffs    DONE cut in a reclaim after a Remove on a full volume: 
 FS-15   Medium  ssffs    DONE sector marked obsolete comes back: its sequences given out again
 FS-21   Medium  ssffs    DONE sector marked obsolete comes back: removed files return, Mount fails
 FS-16   Medium  ssffs    DONE reclaim indexes sector 65535 after one wrong read (out of bounds)
-FS-17   Medium  ssffs    non-blocking erase, no fault: dead tombstones keep entries, TOO_MANY_FILES
-FS-23   Medium  ssffs    2 sectors, no fault: tombstones fill both sectors, Remove FULL for good
+FS-17   Medium  ssffs    DONE non-blocking erase, no fault: dead tombstones keep entries
+FS-23   Medium  ssffs    DONE 2 sectors, no fault: Remove FULL for good (was FS-17)
 FS-10   Low     ssffs    2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED (gap in FS-7)
 FS-11   Low     ssffs    reclaim drops a file whose previous version is intact in the same sector
 FSR-1   Low     ssffsr   expected tags left in stack locals after a failed check
 FSR-2   Low     ssffsr   after a rollback, records of the two histories can be mixed (doc)
-FS-18   Low     ssffs    remove then create at a full table: TOO_MANY_FILES while the erase runs
+FS-18   Low     ssffs    DONE remove then create at a full table: TOO_MANY_FILES while erasing
 FS-19   Low     ssffs    a cut Format can leave the old volume without one sector's records
 FS-20   Low     ssffs    Stat maxWriteBytes 0 while a write of 100 bytes succeeds
 FS-22   Low     ssffs    small write FULL when only two reclaim steps together make room
+FS-24   Low     ssffs    create at a full index does not erase a needs-erase sector to free one
 FSR-3   Low     ssffsr   FROM_LAST with no data record left reads CORRUPT once, not END
 FS-12   Info    ssffs    ssffs.md: "volumes under one key cannot exchange files" is too strong
 FS-13   Info    ssffs    Mount resolves a leftover name once per slot, not once per name
@@ -65,7 +67,7 @@ SIM-1   Info    ssffssim cut and decay models that can hide library bugs
 
 Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence), FS-21,
 FS-23 with FS-17 with FS-18 (tombstone release), FS-8 with FS-11 (the reclaim path of FS-5), FS-10,
-FS-19, FSR-3, FSR-1, FS-20 with FS-22, then the doc items.
+FS-19, FSR-3, FSR-1, FS-20 with FS-22 with FS-24, then the doc items.
 
 =====================================================================================================
 PART 1  ssffs
@@ -217,7 +219,8 @@ FS-14  Medium (upper end)  DONE  [experiment]  _storage/ssffs.c:2987-2993 _SSFFS
       p1s512, 3 sectors, 17 cuts): each interrupted reclaim leaves copies Mount takes as live,
       until no sector is empty and none can move; a guard needs slack accounting per step;
       (c) removes of files whose records free less than a pair, with no other dead space:
-      no step makes room, so the reserve is used as before; (d) 2 sectors: FS-23.
+      no step makes room, so the reserve is used as before; (d) 2 sectors: FS-23 (proved to
+      be FS-17, DONE).
 
 FS-15  Medium  DONE  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, :2820-2830, Mount
     A sector counts as obsolete only when both obsolete units are programmed, and Mount leaves
@@ -284,7 +287,8 @@ FS-21  Medium  DONE  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, to
       the entry. No format change. Cost: about 50 lines; Mount reads an obsolete sector's
       slots once more per index round; after a Mount that finds one, a removed file's entry
       is held until it is erased (the first step of Reclaim and of the next write; with a
-      non-blocking erase the create returns TOO_MANY_FILES while it runs, as in FS-18).
+      non-blocking erase the create returned TOO_MANY_FILES while it ran, as in FS-18; since
+      FS-18 it waits for that erase).
       Test _SSFFSUTTombUntilErased: "n" removed, its only record in sector 2 marked obsolete,
       its tombstone pair in sector 1. Case 0: after Mount the tombstone is needed (red at
       HEAD). Case 1: MAX_FILES - 1 other files; "z" is created (the write erases sector 2),
@@ -344,7 +348,7 @@ FS-16  Medium  DONE  [experiment]  _storage/ssffs.c:1941, :2618, :2747-2760
       seeds): the 51 UBSan stops are gone, those histories run all 300 ops, and every other
       stop is the same history by history.
 
-FS-17  Medium (low end)  [experiment]  _storage/ssffs.c:1944 _SSFFSOpenSector, :2544 _SSFFSFinishIdle
+FS-17  Medium (low end)  DONE  [experiment]  _storage/ssffs.c:1944 _SSFFSOpenSector, :2544
     With an erase that returns before it is done, an erase finished through _SSFFSOpenSector()
     does not release the tombstones that only that sector's records needed. _SSFFSFinishIdle()
     releases them only while some sector is still ERASING, so the "next idle finish" the
@@ -358,8 +362,37 @@ FS-17  Medium (low end)  [experiment]  _storage/ssffs.c:1944 _SSFFSOpenSector, :
     Fix: _SSFFSFinishIdle() calls _SSFFSReleaseTombs() whenever no sector is ERASING and a
       release is owed (a flag set by the finish in _SSFFSOpenSector()), or the write and
       reclaim paths call it once the relocation in hand is done.
+    DONE (12-18, with FS-18 and FS-23): the first fix above. SSFFSVol_t gains isReleaseOwed
+      (RAM only). _SSFFSOpenSector() sets it when it finishes an erase; _SSFFSFinishErases()
+      (was _SSFFSFinishIdle(), which now calls it) sets it when it finishes erases, and runs
+      the release once it is set and no sector is ERASING. Every API call starts with that
+      finish, so the release comes at the start of the next call, with no relocation in hand;
+      SSFFSReclaim() now always calls it. No format change; about 25 lines; no cost on the
+      normal path (the release is the scan an idle finish already did).
+      The first version released while an erase was still running: the release's slot reads
+      waited in the port, which finished the erase behind the volume's back, so the volume
+      still saw the sector ERASING with no header and could start the erase of the only other
+      header (NOHDR on 2 sectors: 381 -> 785 in the campaign). The unit test checks it now.
+      Test _SSFFSUTReleaseAfterOpen (2 sectors): sector 1 holds x's record only (removed),
+      sector 0 x's tombstone pair and B, too full for any step. Reclaim starts sector 1's
+      erase (busy 50 polls); Remove("B") finishes it through _SSFFSOpenSector(); the next
+      Reclaim must release x (red at HEAD at units 1 and 16). Then, with sector 0 (B's record)
+      erasing and a release owed, a write must keep B's tombstone needed (red on the first
+      version); once reclaim is dry, every tombstone held needed is needed for a fresh Mount.
+      Spot checks: whole ssffs unit test at units 1 and 16, ASan + UBSan and -O3: PASS;
+      ssfnand-upper-p1 and -p16: PASS. Tester: seed 2183 (above) and seed 5238 (FS-23) run
+      all 300 ops with no warning. Campaign against the FS-14 commit: 719 -> 735 stops, no
+      assert or crash: NOHDR (FS-10) 381 -> 374; DEVICE (the tester gap) 7 -> 0; MOUNTD 326
+      -> 359, all Mount TOO_MANY_FILES or NOT_FORMATTED under read faults or many decays.
+      The read-fault kind (the untriaged item in RUNS) rose 260 -> 291, and 198 -> 213 on a
+      second seed range (S 7000); the three new stops traced each have a read fault armed for
+      the failing Mount after a deviation the tester had flagged, no release near it. Likely
+      the index now holds more live names, so one missed record tips Mount over. With the
+      too-many-files stops enabled: 2776 -> 2753 (TMFPUMP 2060 -> 2019, none with no fault;
+      device failure mode keeps excluded sectors' tombstones by design; cut mode: FS-24).
+      With the remove-FULL stops enabled: 1821 -> 1814 (RMFULL 1102 -> 1076).
 
-FS-18  Low  [experiment]  _storage/ssffs.c:3305-3327  _SSFFSWriteFileBody
+FS-18  Low  DONE  [experiment]  _storage/ssffs.c:3305-3327  _SSFFSWriteFileBody
     Scenario (4 sectors, MAX_FILES 6, SSFFSSimSetEraseBusy 1): write f1 to f6, Remove f6, write
       "new": TOO_MANY_FILES with 5 of 6 files. The same call succeeds once the port is idle;
       with a blocking erase it succeeds the first time.
@@ -369,6 +402,12 @@ FS-18  Low  [experiment]  _storage/ssffs.c:3305-3327  _SSFFSWriteFileBody
     Re-run by the lead: repro_tmf built with BUSY 0 (OK) and BUSY 1 (TOO_MANY_FILES, then OK).
     Fix: when the release step leaves an erase in flight and no entry is free, finish that
       erase (the read in _SSFFSFinishErase() waits in the port) and release.
+    DONE (12-18, with FS-17): in _SSFFSWriteFileBody()'s free-entry loop, an erase in flight
+      is finished with _SSFFSFinishErases(vol, true), which waits in the port, then released,
+      before the next release step. A create at a full index may now wait for that erase
+      (ssffs.md Timing says so). Test _SSFFSUTCreateAfterRelease: the scenario above, red at
+      HEAD at units 1 and 16 (TOO_MANY_FILES), green after; "new" reads back after a remount.
+      Checks: with FS-17.
 
 FS-19  Low  [experiment]  _storage/ssffs.c:671-690 SSFFSFormat pass 3, :551-556
     When no sector is blank and none is free of files (an interrupted write left a slot in the
@@ -405,7 +444,7 @@ FS-22  Low  [experiment]  _storage/ssffs.c _SSFFSChooseStep (key gain per step)
     Fix: to be designed (a step that ends with more room in some sector, or a two-step look).
     Related: FS-20 (Stat's view of the same gaps).
 
-FS-23  Medium (low end)  [experiment]  tombstone release on 2 sectors
+FS-23  Medium (low end)  DONE  [experiment]  tombstone release on 2 sectors
     No fault at all (fsfuzz_p1s512 -m none -s 2 -k 3 -S 5238, op 205, before and after the
     FS-14 fix): after many writes and removes both sectors hold tombstone pairs (5 removed
     names) needed only by old records in the other sector; rooms 6 and 23 bytes, live 261
@@ -413,6 +452,25 @@ FS-23  Medium (low end)  [experiment]  tombstone release on 2 sectors
     writes FULL, for good. ssffs.md promises a full volume does not stop a delete.
     Fix: to be designed (with FS-17/FS-18: tombstone release; on 2 sectors a Remove that
       would leave no step could first reclaim).
+    DONE (12-18): this is FS-17. The tombstones were not needed: their old records had been
+      erased by erases finished mid-write, so only the RAM index held them, as the tester's
+      retry after a remount showed (Remove OK). With the FS-17 fix the history runs all 300
+      ops with no warning. Nothing else was needed.
+
+FS-24  Low  [experiment]  _storage/ssffs.c _SSFFSWriteFileBody free-entry loop, _SSFFSReleaseVictim
+    Found while checking FS-17 (cut mode, before and after it): a create at a full index runs
+    release steps only. When the victim whose records keep a tombstone needed cannot move
+    until a needs-erase sector is erased, the step finds no destination and the create
+    returns TOO_MANY_FILES. SSFFSReclaim() erases needs-erase sectors first, so pumping it
+    clears this; the write's loop does not.
+    Scenario (p1s512, 3 sectors, cuts; fsfuzz -m cut -s 3 -e 0 -k 1 -S 5001, op 259, after a
+      cut in the pump): n01's tombstone and its records seq 30, 31 are all in sector 1 (live
+      244 bytes); sector 2 needs an erase; sector 0 has too little room: 5 files and the
+      tombstone fill the 6 entries.
+    Re-run by the lead: the trace above, on the FS-17 fix. Not minimised; whether a pump would
+      clear this history was read from the code, not run.
+    Fix: to be designed (in the free-entry loop, erase a needs-erase sector first, as
+      _SSFFSAppStep() does). Related: FS-22 (single-step planning).
 
 FS-12  Info (doc)  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
     "A fresh salt at each Format gives each volume its own keys, so volumes under one key cannot

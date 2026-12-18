@@ -1990,8 +1990,12 @@ static bool _SSFFSOpenSector(SSFFSVol_t *vol, uint16_t i)
     /* Is it a data sector already? */
     if (vol->sector[i].state == SSF_FS_SECTOR_DATA) return true;
 
-    /* Is it erasing? Tombstones wait for the next idle finish, not mid-write or relocation */
-    if (vol->sector[i].state == SSF_FS_SECTOR_ERASING) return _SSFFSFinishErase(vol, i);
+    /* Is it erasing? Tombstones wait for the next call's finish, not mid-write or relocation */
+    if (vol->sector[i].state == SSF_FS_SECTOR_ERASING)
+    {
+        vol->isReleaseOwed = true;
+        return _SSFFSFinishErase(vol, i);
+    }
     return _SSFFSWriteHeader(vol, i);
 }
 
@@ -2581,25 +2585,42 @@ static bool _SSFFSIsAnyErasing(const SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Finishes every started erase if the device is idle: OK, or DEVICE on a failure.               */
+/* Finishes every started erase, if the device is idle or isWait (the port waits), then releases */
+/* the tombstones those or earlier mid-write finishes freed (FS-17): OK, or DEVICE on a failure. */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSFinishIdle(SSFFSVol_t *vol)
+static SSFFSOutcome_t _SSFFSFinishErases(SSFFSVol_t *vol, bool isWait)
 {
     SSFFSOutcome_t result = SSF_FS_OUTCOME_OK;
     uint16_t i;
 
     SSF_REQUIRE(vol != NULL);
 
-    /* Is there no erase to finish, or is the device busy? */
-    if ((_SSFFSIsAnyErasing(vol) == false) || SSF_FS_PORT_IS_BUSY(vol->ctx))
-    { return SSF_FS_OUTCOME_OK; }
-    for (i = 0; i < vol->sectorCount; i++)
+    /* Is there an erase to finish, and may it be finished now? */
+    if (_SSFFSIsAnyErasing(vol) && (isWait || (SSF_FS_PORT_IS_BUSY(vol->ctx) == false)))
     {
-        if (vol->sector[i].state != SSF_FS_SECTOR_ERASING) continue;
-        if (_SSFFSFinishErase(vol, i) == false) result = SSF_FS_OUTCOME_DEVICE;
+        for (i = 0; i < vol->sectorCount; i++)
+        {
+            if (vol->sector[i].state != SSF_FS_SECTOR_ERASING) continue;
+            if (_SSFFSFinishErase(vol, i) == false) result = SSF_FS_OUTCOME_DEVICE;
+        }
+        vol->isReleaseOwed = true;
     }
-    _SSFFSReleaseTombs(vol);
+    /* Is a release owed and no erase running? Its reads would finish one in the port, and a */
+    /* sector still erasing keeps its records' tombstones needed                             */
+    if (vol->isReleaseOwed && (_SSFFSIsAnyErasing(vol) == false))
+    {
+        vol->isReleaseOwed = false;
+        _SSFFSReleaseTombs(vol);
+    }
     return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Finishes every started erase if the device is idle: OK, or DEVICE on a failure.               */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSFinishIdle(SSFFSVol_t *vol)
+{
+    return _SSFFSFinishErases(vol, false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3453,6 +3474,12 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
         for (steps = 0; ((f = _SSFFSFreeEntry(vol)) < 0) &&
                         (steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)); steps++)
         {
+            /* Does an erase in flight hold the entry? Wait for it in the port (FS-18) */
+            if (_SSFFSIsAnyErasing(vol))
+            {
+                (void)_SSFFSFinishErases(vol, true);
+                continue;
+            }
             result = _SSFFSReleaseStep(vol, true);
             if (result == SSF_FS_OUTCOME_UNCHANGED) break;
             if (result != SSF_FS_OUTCOME_OK)
@@ -3787,7 +3814,8 @@ static bool _SSFFSReclaimBody(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcom
         _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
         return true;
     }
-    result = isErasing ? _SSFFSFinishIdle(vol) : SSF_FS_OUTCOME_OK;
+    /* Finish the erases, and release what a mid-write finish freed (FS-17) */
+    result = _SSFFSFinishIdle(vol);
 
     /* Did finishing the erases succeed? */
     if (result != SSF_FS_OUTCOME_DEVICE)

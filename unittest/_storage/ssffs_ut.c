@@ -2464,6 +2464,112 @@ static void _SSFFSUTRemoveKeepsReserve(void)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that each tombstone vol's index holds as needed is needed for a fresh Mount too.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckTombsAsMount(const SSFFSVol_t *vol)
+{
+    static SSFFSVol_t mnt;
+    SSFFSOutcome_t outcome;
+    const SSFFSEntry_t *ent;
+    uint16_t e;
+
+    SSF_ASSERT(_SSFFSUTMount(&mnt, vol->sectorCount, &outcome));
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        if ((vol->entry[e].flags & SSF_FS_ENTRY_TOMB_NEEDED) == 0) continue;
+        ent = _SSFFSUTEntry(&mnt, vol->entry[e].name);
+        SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED));
+    }
+    SSFFSUnmount(&mnt);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests tombstone release after a Remove finished an erase left in flight (FS-17): the     */
+/* tombstone of "x", needed only by x's record in the erased sector, is no longer held as needed */
+/* once the next call runs, as a fresh Mount finds.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTReleaseAfterOpen(void)
+{
+    SSFFSVol_t vol;
+    const SSFFSEntry_t *ent;
+    bool more;
+
+    /* Sector 1: x's record only (removed); sector 0: x's tombstone pair and "B", which leaves */
+    /* room for less than a slot, so no step can move sector 0                                */
+    _SSFFSUTFormattedN(2u);
+    _SSFFSUTAddFile(1, "x", 1, SSF_FS_PROGRAM_UNIT);
+    _SSFFSUTAddTomb(0, "x", 2);
+    _SSFFSUTAddTomb(0, "x", 2);
+    _SSFFSUTAddFile(0, "B", 3, SSF_FS_UT_CAP - (4u * SSF_FS_SLOT_REGION) + SSF_FS_PROGRAM_UNIT);
+    _SSFFSUTRemountRaw(&vol, 2u);
+    SSF_ASSERT(SSF_FS_UT_ROOM(&vol.sector[0]) == (SSF_FS_SLOT_REGION - SSF_FS_PROGRAM_UNIT));
+    ent = _SSFFSUTEntry(&vol, "x");
+    SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED));
+
+    /* Reclaim starts sector 1's erase, left in flight */
+    SSFFSSimSetEraseBusy(&_ssfFSUTSim, 50u);
+    SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+    SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_ERASING);
+
+    /* B's tombstone pair fits only in sector 1: the Remove finishes its erase */
+    SSF_ASSERT(SSFFSRemove(&vol, "B", NULL));
+    SSF_ASSERT((vol.sector[0].state != SSF_FS_SECTOR_ERASING) &&
+               (vol.sector[1].state != SSF_FS_SECTOR_ERASING));
+
+    /* The next call releases x's tombstone, as a fresh Mount has it */
+    SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "x") == NULL);
+
+    /* Sector 0, holding B's record, is erasing: a release owed waits for that erase, as the  */
+    /* release's reads would finish it in the port behind the volume's back                   */
+    SSF_ASSERT(vol.sector[0].state == SSF_FS_SECTOR_ERASING);
+    vol.isReleaseOwed = true;
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "c", SSF_FS_PROGRAM_UNIT, 0x33u, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(vol.sector[0].state == SSF_FS_SECTOR_ERASING);
+    ent = _SSFFSUTEntry(&vol, "B");
+    SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED));
+
+    /* Once reclaim is dry, every tombstone held as needed is needed for Mount too */
+    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+    do { SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL)); } while (more);
+    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+    SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+    SSF_ASSERT((vol.sector[0].state != SSF_FS_SECTOR_ERASING) &&
+               (vol.sector[1].state != SSF_FS_SECTOR_ERASING));
+    _SSFFSUTCheckTombsAsMount(&vol);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a new name at a full index whose release erase is left in flight (FS-18): the      */
+/* write finishes that erase and releases the tombstone rather than return TOO_MANY_FILES.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCreateAfterRelease(void)
+{
+    SSFFSVol_t vol;
+    char name[4] = { 'f', '0', '0', 0 };
+    uint16_t f;
+
+    /* The index is full; the last file is removed, so its entry holds only its tombstone */
+    _SSFFSUTFresh(&vol, 4u);
+    for (f = 0; f < SSF_FS_MAX_FILES; f++)
+    {
+        name[1] = (char)('0' + (f / 10u));
+        name[2] = (char)('0' + (f % 10u));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, name, 8, (uint8_t)f, SSF_FS_OUTCOME_OK));
+    }
+    SSF_ASSERT(SSFFSRemove(&vol, name, NULL));
+
+    /* With the erase busy for a poll, a new name still gets an entry */
+    SSFFSSimSetEraseBusy(&_ssfFSUTSim, 1u);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8, 0x77u, SSF_FS_OUTCOME_OK));
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckRead(&vol, "new", 8, 0x77u, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckAbsent(&vol, name);
+    SSFFSUnmount(&vol);
+}
+
 #define SSF_FS_UT_LAST_NAME "zzzzzzzzzzzzzzz"
 #define SSF_FS_UT_GUARD_SIZE (1100u)
 
@@ -7514,6 +7620,8 @@ void SSFFSUnitTest(void)
     _SSFFSUTSequenceObsolete();
     _SSFFSUTTombUntilErased();
     _SSFFSUTRemoveKeepsReserve();
+    _SSFFSUTReleaseAfterOpen();
+    _SSFFSUTCreateAfterRelease();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

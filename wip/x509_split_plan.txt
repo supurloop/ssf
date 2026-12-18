@@ -3,7 +3,7 @@ SSFX509 SPLIT AND SIMPLIFICATION PLAN
 Date   : 2026-12-18
 Basis  : wip/complexity_audit.txt (ssfx509: 4250 code lines, 994 decision points, three
          functions over CC 85). Code at commit dd7e3a9 (branch mqtt).
-Status : IN PROGRESS. X1, X3, X4 done.
+Status : IN PROGRESS. X1, X3, X4, X5 done.
 
 GOAL
 ----
@@ -53,13 +53,22 @@ X4. _SSFX509ParseExtensions (CC 103, 524 lines)                                 
       rejects any unreadable value). M4 -Os +6 B text; SSFX509Parse frame 232 B unchanged.
       Checks and their order unchanged; x509 and cms tests pass.
 
-X5. SSFX509VerifyChainLimit (CC 91, 416 lines)                                         OPEN
+X5. SSFX509VerifyChainLimit (CC 91, 416 lines)                                         DONE
     Named RFC 5280 6.1 stages: _SSFX509BuildPath (issuer / anchor search, failed-check
     budget), _SSFX509CheckIntermediates (cA, keyCertSign, pathLen incl. anchor),
     _SSFX509CheckNameConstraints (anchor and intermediates), _SSFX509CheckLeafPurpose (EKU,
     KU per purpose, RSA policy), _SSFX509CheckCriticalExts, _SSFX509CheckHostname.
     Keep the two-buffer (subj / iss) re-parse design for RAM; put the "parse path[i] then
     check" pattern in one helper.
+    Results: a _SSFX509Chain_t (sent certs, path, the two slots, errOut) passes between
+      _SSFX509BuildPath (CC 9) with _SSFX509FindIssuer (CC 15), _SSFX509CheckCAs,
+      _SSFX509CheckAnchorNC, _SSFX509CheckLeafPurpose (CC 29), _SSFX509CheckCANC,
+      _SSFX509CheckCriticalExts and _SSFX509CheckHostname; SSFX509VerifyChainLimit is the
+      argument checks and the stage list (from CC 91). Name Constraints is two stages, not
+      one with a flag, so every stage has one call site and inlines. The "parse path[i] then
+      check" helper was not added: each stage's loop differs. M4 -Os: text -30 B (trace on)
+      / -34 B (off); VerifyChainLimit frame 2152 -> 2168 B / 1888 -> 1904 B (the struct).
+      Checks, their order and trace text unchanged; x509 and cms tests pass.
 
 X6. Smaller items                                                                       OPEN
     - SSFX509Parse (CC 47): pull out the TBS header (version, serial, sig alg, validity).

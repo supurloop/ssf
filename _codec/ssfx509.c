@@ -3783,6 +3783,501 @@ static bool _SSFX509ParsePathCert(const uint8_t **chainDer, const uint32_t *chai
     return true;
 }
 
+/* A chain being verified: the certificates sent, the path built from them, two parse slots */
+typedef struct
+{
+    const uint8_t **chainDer;
+    const uint32_t *chainDerLen;
+    uint8_t chainLen;
+    uint8_t path[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
+    uint8_t pathLen;
+    SSFX509Cert_t *subj;
+    SSFX509Cert_t *iss;
+    SSFX509VerifyErr_t *errOut;
+} _SSFX509Chain_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the index of a sent certificate that issued ch's *subj, else MAX_CHAIN_DEPTH.         */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFX509FindIssuer(_SSFX509Chain_t *ch, uint8_t cur, const bool *onPath,
+                                  SSFX509VerifyCode_t refused, const uint64_t *nowUnixSecOpt,
+                                  uint8_t *failedInOut, SSFX509VerifyErr_t *bestOut)
+{
+    const SSFX509Cert_t *subj;
+    SSFX509Cert_t *iss;
+    uint8_t rank = 0u;                  /* 0 none named it, 1 key id, 2 signature, 3 own checks */
+    uint8_t j;
+
+    SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE(onPath != NULL);
+    SSF_REQUIRE(failedInOut != NULL);
+    SSF_REQUIRE(bestOut != NULL);
+    subj = ch->subj;
+    iss = ch->iss;
+
+    bestOut->code = SSF_X509_VERIFY_ERR_UNKNOWN_CA;
+    bestOut->certIdx = cur;
+    /* Did an anchor sign cur but cannot issue (certIdx chainLen names an anchor)? */
+    if (refused != SSF_X509_VERIFY_OK)
+    {
+        /* Yes, that is the reason unless a certificate sent gives a more specific one */
+        rank = 1u;
+        bestOut->code = refused;
+        bestOut->certIdx = ch->chainLen;
+    }
+    for (j = 1u; j < ch->chainLen; j++)
+    {
+        SSFX509VerifyErr_t err;
+
+        if (onPath[j]) continue;
+        if (!SSFX509Parse(ch->chainDer[j], ch->chainDerLen[j], iss)) continue;
+        if (!_SSFX509NameEquals(&subj->issuer, &iss->subject)) continue;
+        /* Do the key identifiers disagree? */
+        if (!SSFX509CheckSKIDAKID(subj, iss))
+        {
+            /* Yes, is no more specific reason recorded? */
+            if (rank < 1u)
+            {
+                /* Yes */
+                rank = 1u;
+                bestOut->code = SSF_X509_VERIFY_ERR_KEY_ID_MISMATCH;
+                bestOut->certIdx = cur;
+            }
+            continue;
+        }
+        /* Does the candidate fail its own checks? */
+        if (!_SSFX509PathCertCheck(iss, j, nowUnixSecOpt, &err))
+        {
+            /* Yes, is no more specific reason recorded? */
+            if (rank < 3u)
+            {
+                /* Yes */
+                rank = 3u;
+                *bestOut = err;
+            }
+            continue;
+        }
+        /* No, does its key fail to verify the signature? */
+        if (!SSFX509VerifyCertSignature(subj, iss))
+        {
+            /* Yes, is no more specific reason recorded? */
+            if (rank < 2u)
+            {
+                /* Yes */
+                rank = 2u;
+                bestOut->code = SSF_X509_VERIFY_ERR_SIGNATURE;
+                bestOut->certIdx = cur;
+            }
+            /* Is this one failed check too many for the chain? */
+            (*failedInOut)++;
+            if (*failedInOut >= _SSF_X509_MAX_FAILED_CHECKS)
+            {
+                /* Yes, look no further */
+                SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                    "Chain: %u signature checks failed at cert[%u], giving up",
+                    (unsigned int)*failedInOut, cur);
+                break;
+            }
+            continue;
+        }
+        /* No, *iss holds the issuer */
+        return j;
+    }
+    return SSF_X509_CONFIG_MAX_CHAIN_DEPTH;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if ch's path runs from the leaf to a trust anchor, which *ch->iss then holds.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509BuildPath(_SSFX509Chain_t *ch, const uint8_t **trustDer,
+                              const uint32_t *trustDerLen, uint8_t trustCount,
+                              const uint64_t *nowUnixSecOpt, uint8_t *failedInOut)
+{
+    bool onPath[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
+    uint8_t i;
+
+    SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE(trustDer != NULL);
+    SSF_REQUIRE(trustDerLen != NULL);
+    SSF_REQUIRE(failedInOut != NULL);
+
+    for (i = 0; i < ch->chainLen; i++) onPath[i] = false;
+
+    /* Does the leaf fail to parse (a candidate issuer that fails is never on the path)? */
+    if (!SSFX509Parse(ch->chainDer[0], ch->chainDerLen[0], ch->subj))
+    {
+        /* Yes, malformed */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "Chain: parse cert[0] failed (%lu bytes)",
+                                 (unsigned long)ch->chainDerLen[0]);
+        _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_PARSE, 0u);
+        return false;
+    }
+    if (!_SSFX509PathCertCheck(ch->subj, 0u, nowUnixSecOpt, ch->errOut)) return false;
+
+    /* Build the path up from the leaf; *subj holds its top, each candidate is parsed into *iss */
+    ch->path[0] = 0u;
+    onPath[0] = true;
+    ch->pathLen = 1u;
+    for (;;)
+    {
+        uint8_t cur = ch->path[ch->pathLen - 1u];
+        uint8_t next;
+        SSFX509VerifyErr_t best;
+        SSFX509VerifyCode_t refused = SSF_X509_VERIFY_OK;
+
+        /* Did a trust anchor issue cur? */
+        if (_SSFX509FindAnchor(ch->subj, ch->chainDer[cur], ch->chainDerLen[cur], trustDer,
+                               trustDerLen, trustCount, nowUnixSecOpt, ch->iss, &refused,
+                               failedInOut))
+        {
+            /* Yes, the path is complete, and *iss holds the anchor from here on */
+            return true;
+        }
+        /* No, did too many checks against anchors fail? */
+        if (*failedInOut >= _SSF_X509_MAX_FAILED_CHECKS)
+        {
+            /* Yes, look no further */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "Chain: %u signature checks failed at cert[%u], giving up",
+                (unsigned int)*failedInOut, cur);
+            _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_SIGNATURE, cur);
+            return false;
+        }
+
+        /* No, look for its issuer among the certificates sent and not yet on the path */
+        next = _SSFX509FindIssuer(ch, cur, onPath, refused, nowUnixSecOpt, failedInOut, &best);
+
+        /* Was no issuer found? */
+        if (next == SSF_X509_CONFIG_MAX_CHAIN_DEPTH)
+        {
+            /* Yes */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "Chain: no trust anchor or usable issuer for cert[%u] (code %d, cert[%u])", cur,
+                (int)best.code, best.certIdx);
+            _SSF_X509_VERIFY_FAIL(ch->errOut, best.code, best.certIdx);
+            return false;
+        }
+        /* No */
+        ch->path[ch->pathLen] = next;
+        onPath[next] = true;
+        ch->pathLen++;
+
+        /* The issuer found is the new top of the path */
+        {
+            SSFX509Cert_t *t = ch->subj;
+
+            ch->subj = ch->iss;
+            ch->iss = t;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if every CA on ch's path, and the anchor, may issue what is below it.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509CheckCAs(_SSFX509Chain_t *ch)
+{
+    const SSFX509Cert_t *ca;
+    const SSFX509Cert_t *anchor;
+    uint8_t numSubCAs;
+    uint8_t i;
+
+    SSF_REQUIRE(ch != NULL);
+    ca = ch->subj;
+    anchor = ch->iss;
+
+    /* Every intermediate is a CA allowed to sign, within its path length (Sec. 6.1.4 (h), (k)) */
+    for (i = 1; i < ch->pathLen; i++)
+    {
+        if (!_SSFX509ParsePathCert(ch->chainDer, ch->chainDerLen, ch->path[i], ch->subj,
+                                   ch->errOut)) return false;
+
+        /* Are Basic Constraints absent or cA FALSE? */
+        if ((!ca->hasBasicConstraints) || (!ca->isCA))
+        {
+            /* Yes */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "Chain: cert[%u] not a CA (hasBC=%d isCA=%d)",
+                ch->path[i], ca->hasBasicConstraints, ca->isCA);
+            _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_NOT_CA, ch->path[i]);
+            return false;
+        }
+
+        /* Does Key Usage, when present, lack keyCertSign? */
+        if ((ca->hasKeyUsage) && ((ca->keyUsageBits & SSF_X509_KU_KEY_CERT_SIGN) == 0u))
+        {
+            /* Yes */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "Chain: cert[%u] is CA but Key Usage lacks keyCertSign (KU=0x%04X)", ch->path[i],
+                ca->keyUsageBits);
+            _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_CA_KEY_USAGE, ch->path[i]);
+            return false;
+        }
+
+        /* Is the subordinate CA count below it, (i - 1), over its pathLenConstraint? */
+        if ((ca->pathLenConstraint >= 0) &&
+            ((uint32_t)(i - 1u) > (uint32_t)ca->pathLenConstraint))
+        {
+            /* Yes */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "Chain: cert[%u] pathLenConstraint=%d but %u subordinate CAs present",
+                ch->path[i], ca->pathLenConstraint, i - 1u);
+            _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_PATH_LEN, ch->path[i]);
+            return false;
+        }
+    }
+
+    /* Every path certificate after the leaf is a subordinate CA; the anchor is never on the path */
+    numSubCAs = (uint8_t)(ch->pathLen - 1u);
+
+    /* Do the path's subordinate CAs exceed the anchor's pathLenConstraint (Sec. 6.1.4 (k))? */
+    if ((anchor->pathLenConstraint >= 0) &&
+        ((uint32_t)numSubCAs > (uint32_t)anchor->pathLenConstraint))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "Chain: trust anchor pathLenConstraint=%d but %u subordinate CAs in chain",
+            anchor->pathLenConstraint, numSubCAs);
+        _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_PATH_LEN, ch->chainLen);
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if every path cert's SANs satisfy the anchor's Name Constraints (6.1.4 (g)).     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509CheckAnchorNC(_SSFX509Chain_t *ch)
+{
+    uint8_t i;
+
+    SSF_REQUIRE(ch != NULL);
+
+    for (i = 0; (ch->iss->hasNameConstraints) && (i < ch->pathLen); i++)
+    {
+        if (!_SSFX509ParsePathCert(ch->chainDer, ch->chainDerLen, ch->path[i], ch->subj,
+                                   ch->errOut)) return false;
+
+        /* Does it violate them? */
+        if (!_SSFX509NCValidateCert(ch->subj, ch->iss))
+        {
+            /* Yes */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "Chain: cert[%u] SAN violates nameConstraints of trust anchor", ch->path[i]);
+            _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS, ch->path[i]);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if every subordinate of a constrained CA satisfies its constraints (6.1.4 (g)).  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509CheckCANC(_SSFX509Chain_t *ch)
+{
+    uint8_t i;
+    uint8_t j;
+
+    SSF_REQUIRE(ch != NULL);
+
+    for (i = 1; i < ch->pathLen; i++)
+    {
+        if (!_SSFX509ParsePathCert(ch->chainDer, ch->chainDerLen, ch->path[i], ch->iss,
+                                   ch->errOut)) return false;
+        for (j = 0; (ch->iss->hasNameConstraints) && (j < i); j++)
+        {
+            if (!_SSFX509ParsePathCert(ch->chainDer, ch->chainDerLen, ch->path[j], ch->subj,
+                                       ch->errOut)) return false;
+
+            /* Does the subordinate violate them? */
+            if (!_SSFX509NCValidateCert(ch->subj, ch->iss))
+            {
+                /* Yes */
+                SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                    "Chain: cert[%u] SAN violates nameConstraints of cert[%u]", ch->path[j],
+                    ch->path[i]);
+                _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS,
+                                      ch->path[j]);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if ch's leaf, parsed into *ch->subj, may be used for purpose.                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509CheckLeafPurpose(_SSFX509Chain_t *ch, SSFX509Purpose_t purpose)
+{
+    const SSFX509Cert_t *leaf;
+
+    SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE((purpose > SSF_X509_PURPOSE_MIN) && (purpose < SSF_X509_PURPOSE_MAX));
+    leaf = ch->subj;
+
+    /* The anchor is not needed after this: *subj takes the leaf for the leaf checks */
+    if (!_SSFX509ParsePathCert(ch->chainDer, ch->chainDerLen, 0u, ch->subj, ch->errOut))
+        return false;
+
+    /* Does leaf EKU, when present, lack the purpose and anyExtendedKeyUsage (Sec. 4.2.1.12)? */
+    if ((leaf->hasExtKeyUsage) && (!leaf->ekuAnyPurpose) &&
+        ((((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
+           (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME)) && (!leaf->ekuServerAuth)) ||
+         ((purpose == SSF_X509_PURPOSE_CODE_SIGNING) && (!leaf->ekuCodeSigning)) ||
+         ((purpose == SSF_X509_PURPOSE_EMAIL_PROTECTION) && (!leaf->ekuEmailProtection)) ||
+         ((purpose == SSF_X509_PURPOSE_CLIENT_AUTH) && (!leaf->ekuClientAuth))))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "Chain: leaf EKU lacks the purpose %d (serverAuth=%d clientAuth=%d codeSigning=%d "
+            "emailProtection=%d)", purpose, leaf->ekuServerAuth, leaf->ekuClientAuth,
+            leaf->ekuCodeSigning, leaf->ekuEmailProtection);
+        _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_EKU, 0u);
+        return false;
+    }
+
+    /* Signed data: does leaf KU, when present, lack digitalSignature and nonRepudiation? */
+    if (((purpose == SSF_X509_PURPOSE_CODE_SIGNING) ||
+         (purpose == SSF_X509_PURPOSE_EMAIL_PROTECTION)) && (leaf->hasKeyUsage) &&
+        ((leaf->keyUsageBits &
+          (SSF_X509_KU_DIGITAL_SIGNATURE | SSF_X509_KU_NON_REPUDIATION)) == 0u))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "Chain: leaf Key Usage lacks digitalSignature and nonRepudiation (KU=0x%04X)",
+            leaf->keyUsageBits);
+        _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE, 0u);
+        return false;
+    }
+
+    /* TLS server or client: does leaf KU, when present, lack digitalSignature (8446 4.4.2.2)? */
+    if (((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
+         (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME) ||
+         (purpose == SSF_X509_PURPOSE_CLIENT_AUTH)) && (leaf->hasKeyUsage) &&
+        ((leaf->keyUsageBits & SSF_X509_KU_DIGITAL_SIGNATURE) == 0u))
+    {
+        /* Yes, the key cannot sign CertificateVerify */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "Chain: TLS leaf Key Usage lacks digitalSignature (KU=0x%04X)",
+            leaf->keyUsageBits);
+        _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE, 0u);
+        return false;
+    }
+
+#if (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1)
+    /* Is the leaf's key RSA, and outside the size and exponent policy its issuers met? */
+    if ((_SSFX509OIDMatch(leaf->pubKeyAlgOidRaw, leaf->pubKeyAlgOidRawLen, _SSFX509OidRSA,
+                          sizeof(_SSFX509OidRSA)) ||
+         _SSFX509OIDMatch(leaf->pubKeyAlgOidRaw, leaf->pubKeyAlgOidRawLen, _SSFX509OidRSAPSS,
+                          sizeof(_SSFX509OidRSAPSS))) &&
+        ((leaf->pubKeyLen == 0u) || (!_SSFX509RSAKeyPolicyOK(leaf->pubKey, leaf->pubKeyLen))))
+    {
+        /* Yes, a peer could not rely on what it signs */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "Chain: leaf RSA key outside policy (min %u bits, odd e of 3 to %u bits)",
+            (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS,
+            (unsigned int)SSF_X509_CONFIG_RSA_MAX_EXP_BITS);
+        _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_LEAF_KEY, 0u);
+        return false;
+    }
+#endif /* (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1) */
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if no path cert carries a critical extension this verifier does not understand.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509CheckCriticalExts(_SSFX509Chain_t *ch)
+{
+    const SSFX509Cert_t *c;
+    uint8_t i;
+    uint8_t e;
+
+    SSF_REQUIRE(ch != NULL);
+    c = ch->subj;
+
+    /* RFC 5280 Sec. 4.2 */
+    for (i = 0; i < ch->pathLen; i++)
+    {
+        if (!_SSFX509ParsePathCert(ch->chainDer, ch->chainDerLen, ch->path[i], ch->subj,
+                                   ch->errOut)) return false;
+        for (e = 0; e < c->extsLen; e++)
+        {
+            if (!c->exts[e].critical) continue;
+            if (_SSFX509IsKnownExtension(c->exts[e].oidRaw, c->exts[e].oidRawLen)) continue;
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "Chain: cert[%u] has unrecognized critical extension (OID %lu bytes)",
+                ch->path[i], (unsigned long)c->exts[e].oidRawLen);
+            _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_CRITICAL_EXT, ch->path[i]);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if ch's leaf names hostnameStr in a SAN (RFC 9525), else false.                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509CheckHostname(_SSFX509Chain_t *ch, const char *hostnameStr)
+{
+    const SSFX509Cert_t *leaf;
+    uint8_t hostIP[4];
+    size_t hostLen;
+    bool hostIsIPv4;
+    bool hostIsIPv6;
+    bool hostIsNumeric;
+    bool matched = false;
+    uint8_t i;
+
+    SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE(hostnameStr != NULL);
+    leaf = ch->subj;
+
+    /* *subj holds the last path certificate checked before this: parse the leaf again */
+    if (!_SSFX509ParsePathCert(ch->chainDer, ch->chainDerLen, 0u, ch->subj, ch->errOut))
+        return false;
+
+    /* The reference identity type picks the one SAN type it may match (RFC 9525 6.3) */
+    hostIsIPv4 = _SSFX509ParseIPv4(hostnameStr, hostIP);
+    /* A ':' (IPv6, unsupported) or an over-long hostname matches nothing */
+    hostIsIPv6 = ((!SSFStrLen(hostnameStr, _UB_DNS_NAME + 1u, &hostLen)) ||
+                  (memchr(hostnameStr, ':', hostLen) != NULL));
+    /* A non-canonical numeric host ("010.0.0.1") matches nothing */
+    hostIsNumeric = _SSFX509IsNumericHost(hostnameStr);
+
+    for (i = 0; (i < leaf->sanLen) && (!matched); i++)
+    {
+        /* Is the hostname a DNS name and this SAN a dNSName? */
+        if ((!hostIsIPv4) && (!hostIsIPv6) && (!hostIsNumeric) &&
+            (leaf->san[i].type == SSF_X509_SAN_DNS))
+        {
+            /* Yes */
+            matched = _SSFX509HostnameMatch(hostnameStr, leaf->san[i].val, leaf->san[i].valLen);
+        }
+        /* No, is the hostname an IPv4 literal and this SAN an iPAddress? */
+        else if ((hostIsIPv4) && (leaf->san[i].type == SSF_X509_SAN_IP))
+        {
+            /* Yes */
+            matched = _SSFX509IPAddressMatch(hostnameStr, leaf->san[i].val, leaf->san[i].valLen);
+        }
+        /* No, the types differ, or an IPv6 literal, which is not supported, never matches */
+    }
+
+    /* Was the hostname not matched? */
+    if (!matched)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "Chain: hostname '%s' not matched in SAN (sanLen=%u)", hostnameStr, leaf->sanLen);
+        _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_HOSTNAME, 0u);
+        return false;
+    }
+    /* No */
+    return true;
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if chainDer[0] validates to a trust anchor for purpose; no time skips the dates. */
 /* *failedInOut counts failed signature checks over calls; at the limit the search ends.        */
@@ -3795,16 +4290,8 @@ bool SSFX509VerifyChainLimit(const uint8_t **chainDer, const uint32_t *chainDerL
                              uint8_t *failedInOut, SSFX509VerifyErr_t *errOut)
 {
     SSFX509Cert_t slot[2];
-    SSFX509Cert_t *subj = &slot[0];
-    SSFX509Cert_t *iss = &slot[1];
-    bool onPath[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
-    uint8_t path[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
-    uint8_t pathLen;
-    bool matched = false;
-    uint8_t numSubCAs;
+    _SSFX509Chain_t ch;
     uint8_t i;
-    uint8_t j;
-    uint8_t e;
 
     SSF_REQUIRE(chainDer != NULL);
     SSF_REQUIRE(chainDerLen != NULL);
@@ -3833,374 +4320,35 @@ bool SSFX509VerifyChainLimit(const uint8_t **chainDer, const uint32_t *chainDerL
         _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_SIGNATURE, 0u);
         return false;
     }
-
+    /* No */
     for (i = 0; i < chainLen; i++)
     {
         SSF_REQUIRE(chainDer[i] != NULL);
-        onPath[i] = false;
     }
+    ch.chainDer = chainDer;
+    ch.chainDerLen = chainDerLen;
+    ch.chainLen = chainLen;
+    ch.pathLen = 0u;
+    ch.subj = &slot[0];
+    ch.iss = &slot[1];
+    ch.errOut = errOut;
 
-    /* Does the leaf fail to parse (a candidate issuer that fails is never on the path)? */
-    if (!SSFX509Parse(chainDer[0], chainDerLen[0], subj))
-    {
-        /* Yes, malformed */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "Chain: parse cert[0] failed (%lu bytes)",
-                                 (unsigned long)chainDerLen[0]);
-        _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_PARSE, 0u);
+    /* RFC 5280 6.1: build the path, then check it in the order the stages are listed */
+    if (!_SSFX509BuildPath(&ch, trustDer, trustDerLen, trustCount, nowUnixSecOpt, failedInOut))
         return false;
-    }
-    if (!_SSFX509PathCertCheck(subj, 0u, nowUnixSecOpt, errOut)) return false;
-
-    /* Build the path up from the leaf; *subj holds its top, each candidate is parsed into *iss */
-    path[0] = 0u;
-    onPath[0] = true;
-    pathLen = 1u;
-    for (;;)
-    {
-        uint8_t cur = path[pathLen - 1u];
-        uint8_t next = SSF_X509_CONFIG_MAX_CHAIN_DEPTH;
-        uint8_t rank = 0u;              /* 0 none named it, 1 key id, 2 signature, 3 own checks */
-        SSFX509VerifyErr_t best;
-        SSFX509VerifyCode_t refused = SSF_X509_VERIFY_OK;
-
-        /* Did a trust anchor issue cur? */
-        if (_SSFX509FindAnchor(subj, chainDer[cur], chainDerLen[cur], trustDer, trustDerLen,
-                               trustCount, nowUnixSecOpt, iss, &refused, failedInOut))
-        {
-            /* Yes, the path is complete, and *iss holds the anchor from here on */
-            break;
-        }
-        /* No, did too many checks against anchors fail? */
-        if (*failedInOut >= _SSF_X509_MAX_FAILED_CHECKS)
-        {
-            /* Yes, look no further */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "Chain: %u signature checks failed at cert[%u], giving up",
-                (unsigned int)*failedInOut, cur);
-            _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_SIGNATURE, cur);
-            return false;
-        }
-
-        /* No, look for its issuer among the certificates sent and not yet on the path */
-        best.code = SSF_X509_VERIFY_ERR_UNKNOWN_CA;
-        best.certIdx = cur;
-        /* Did an anchor sign cur but cannot issue (certIdx chainLen names an anchor)? */
-        if (refused != SSF_X509_VERIFY_OK)
-        {
-            /* Yes, that is the reason unless a certificate sent gives a more specific one */
-            rank = 1u;
-            best.code = refused;
-            best.certIdx = chainLen;
-        }
-        for (j = 1u; (j < chainLen) && (next == SSF_X509_CONFIG_MAX_CHAIN_DEPTH); j++)
-        {
-            SSFX509VerifyErr_t err;
-
-            if (onPath[j]) continue;
-            if (!SSFX509Parse(chainDer[j], chainDerLen[j], iss)) continue;
-            if (!_SSFX509NameEquals(&subj->issuer, &iss->subject)) continue;
-            /* Do the key identifiers disagree? */
-            if (!SSFX509CheckSKIDAKID(subj, iss))
-            {
-                /* Yes, is no more specific reason recorded? */
-                if (rank < 1u)
-                {
-                    /* Yes */
-                    rank = 1u;
-                    best.code = SSF_X509_VERIFY_ERR_KEY_ID_MISMATCH;
-                    best.certIdx = cur;
-                }
-                continue;
-            }
-            /* Does the candidate fail its own checks? */
-            if (!_SSFX509PathCertCheck(iss, j, nowUnixSecOpt, &err))
-            {
-                /* Yes, is no more specific reason recorded? */
-                if (rank < 3u)
-                {
-                    /* Yes */
-                    rank = 3u;
-                    best = err;
-                }
-                continue;
-            }
-            /* No, does its key fail to verify the signature? */
-            if (!SSFX509VerifyCertSignature(subj, iss))
-            {
-                /* Yes, is no more specific reason recorded? */
-                if (rank < 2u)
-                {
-                    /* Yes */
-                    rank = 2u;
-                    best.code = SSF_X509_VERIFY_ERR_SIGNATURE;
-                    best.certIdx = cur;
-                }
-                /* Is this one failed check too many for the chain? */
-                (*failedInOut)++;
-                if (*failedInOut >= _SSF_X509_MAX_FAILED_CHECKS)
-                {
-                    /* Yes, look no further */
-                    SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                        "Chain: %u signature checks failed at cert[%u], giving up",
-                        (unsigned int)*failedInOut, cur);
-                    break;
-                }
-                continue;
-            }
-            next = j;
-        }
-
-        /* Was no issuer found? */
-        if (next == SSF_X509_CONFIG_MAX_CHAIN_DEPTH)
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "Chain: no trust anchor or usable issuer for cert[%u] (code %d, cert[%u])", cur,
-                (int)best.code, best.certIdx);
-            _SSF_X509_VERIFY_FAIL(errOut, best.code, best.certIdx);
-            return false;
-        }
-        path[pathLen] = next;
-        onPath[next] = true;
-        pathLen++;
-
-        /* The issuer found is the new top of the path */
-        {
-            SSFX509Cert_t *t = subj;
-
-            subj = iss;
-            iss = t;
-        }
-    }
-
-    /* Every intermediate is a CA allowed to sign, within its path length (Sec. 6.1.4 (h), (k)) */
-    for (i = 1; i < pathLen; i++)
-    {
-        const SSFX509Cert_t *ca = subj;
-
-        if (!_SSFX509ParsePathCert(chainDer, chainDerLen, path[i], subj, errOut)) return false;
-
-        /* Are Basic Constraints absent or cA FALSE? */
-        if ((!ca->hasBasicConstraints) || (!ca->isCA))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "Chain: cert[%u] not a CA (hasBC=%d isCA=%d)",
-                path[i], ca->hasBasicConstraints, ca->isCA);
-            _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_NOT_CA, path[i]);
-            return false;
-        }
-
-        /* Does Key Usage, when present, lack keyCertSign? */
-        if ((ca->hasKeyUsage) && ((ca->keyUsageBits & SSF_X509_KU_KEY_CERT_SIGN) == 0u))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "Chain: cert[%u] is CA but Key Usage lacks keyCertSign (KU=0x%04X)", path[i],
-                ca->keyUsageBits);
-            _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_CA_KEY_USAGE, path[i]);
-            return false;
-        }
-
-        /* Is the subordinate CA count below it, (i - 1), over its pathLenConstraint? */
-        if ((ca->pathLenConstraint >= 0) &&
-            ((uint32_t)(i - 1u) > (uint32_t)ca->pathLenConstraint))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "Chain: cert[%u] pathLenConstraint=%d but %u subordinate CAs present", path[i],
-                ca->pathLenConstraint, i - 1u);
-            _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_PATH_LEN, path[i]);
-            return false;
-        }
-    }
-
-    /* Every path certificate after the leaf is a subordinate CA; the anchor is never on the path */
-    numSubCAs = (uint8_t)(pathLen - 1u);
-
-    /* Do the path's subordinate CAs exceed the anchor's pathLenConstraint (Sec. 6.1.4 (k))? */
-    if ((iss->pathLenConstraint >= 0) &&
-        ((uint32_t)numSubCAs > (uint32_t)iss->pathLenConstraint))
-    {
-        /* Yes */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-            "Chain: trust anchor pathLenConstraint=%d but %u subordinate CAs in chain",
-            iss->pathLenConstraint, numSubCAs);
-        _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_PATH_LEN, chainLen);
-        return false;
-    }
-
-    /* Every path cert's SANs must satisfy the anchor's Name Constraints (Sec. 6.1.4 (g)) */
-    for (i = 0; (iss->hasNameConstraints) && (i < pathLen); i++)
-    {
-        if (!_SSFX509ParsePathCert(chainDer, chainDerLen, path[i], subj, errOut)) return false;
-
-        /* Does it violate them? */
-        if (!_SSFX509NCValidateCert(subj, iss))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "Chain: cert[%u] SAN violates nameConstraints of trust anchor", path[i]);
-            _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS, path[i]);
-            return false;
-        }
-    }
-
-    /* The anchor is not needed after this: *subj takes the leaf for the leaf checks */
-    if (!_SSFX509ParsePathCert(chainDer, chainDerLen, 0u, subj, errOut)) return false;
-
-    /* Does leaf EKU, when present, lack the purpose and anyExtendedKeyUsage (Sec. 4.2.1.12)? */
-    if ((subj->hasExtKeyUsage) && (!subj->ekuAnyPurpose) &&
-        ((((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
-           (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME)) && (!subj->ekuServerAuth)) ||
-         ((purpose == SSF_X509_PURPOSE_CODE_SIGNING) && (!subj->ekuCodeSigning)) ||
-         ((purpose == SSF_X509_PURPOSE_EMAIL_PROTECTION) && (!subj->ekuEmailProtection)) ||
-         ((purpose == SSF_X509_PURPOSE_CLIENT_AUTH) && (!subj->ekuClientAuth))))
-    {
-        /* Yes */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-            "Chain: leaf EKU lacks the purpose %d (serverAuth=%d clientAuth=%d codeSigning=%d "
-            "emailProtection=%d)", purpose, subj->ekuServerAuth, subj->ekuClientAuth,
-            subj->ekuCodeSigning, subj->ekuEmailProtection);
-        _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_EKU, 0u);
-        return false;
-    }
-
-    /* Signed data: does leaf KU, when present, lack digitalSignature and nonRepudiation? */
-    if (((purpose == SSF_X509_PURPOSE_CODE_SIGNING) ||
-         (purpose == SSF_X509_PURPOSE_EMAIL_PROTECTION)) && (subj->hasKeyUsage) &&
-        ((subj->keyUsageBits &
-          (SSF_X509_KU_DIGITAL_SIGNATURE | SSF_X509_KU_NON_REPUDIATION)) == 0u))
-    {
-        /* Yes */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-            "Chain: leaf Key Usage lacks digitalSignature and nonRepudiation (KU=0x%04X)",
-            subj->keyUsageBits);
-        _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE, 0u);
-        return false;
-    }
-
-    /* TLS server or client: does leaf KU, when present, lack digitalSignature (8446 4.4.2.2)? */
-    if (((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
-         (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME) ||
-         (purpose == SSF_X509_PURPOSE_CLIENT_AUTH)) && (subj->hasKeyUsage) &&
-        ((subj->keyUsageBits & SSF_X509_KU_DIGITAL_SIGNATURE) == 0u))
-    {
-        /* Yes, the key cannot sign CertificateVerify */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-            "Chain: TLS leaf Key Usage lacks digitalSignature (KU=0x%04X)",
-            subj->keyUsageBits);
-        _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE, 0u);
-        return false;
-    }
-
-#if (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1)
-    /* Is the leaf's key RSA, and outside the size and exponent policy its issuers met? */
-    if ((_SSFX509OIDMatch(subj->pubKeyAlgOidRaw, subj->pubKeyAlgOidRawLen, _SSFX509OidRSA,
-                          sizeof(_SSFX509OidRSA)) ||
-         _SSFX509OIDMatch(subj->pubKeyAlgOidRaw, subj->pubKeyAlgOidRawLen, _SSFX509OidRSAPSS,
-                          sizeof(_SSFX509OidRSAPSS))) &&
-        ((subj->pubKeyLen == 0u) || (!_SSFX509RSAKeyPolicyOK(subj->pubKey, subj->pubKeyLen))))
-    {
-        /* Yes, a peer could not rely on what it signs */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-            "Chain: leaf RSA key outside policy (min %u bits, odd e of 3 to %u bits)",
-            (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS,
-            (unsigned int)SSF_X509_CONFIG_RSA_MAX_EXP_BITS);
-        _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_LEAF_KEY, 0u);
-        return false;
-    }
-#endif /* (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1) */
-
-    /* Every subordinate of a constrained intermediate satisfies its Name Constraints (6.1.4 (g)) */
-    for (i = 1; i < pathLen; i++)
-    {
-        if (!_SSFX509ParsePathCert(chainDer, chainDerLen, path[i], iss, errOut)) return false;
-        for (j = 0; (iss->hasNameConstraints) && (j < i); j++)
-        {
-            if (!_SSFX509ParsePathCert(chainDer, chainDerLen, path[j], subj, errOut)) return false;
-
-            /* Does the subordinate violate them? */
-            if (!_SSFX509NCValidateCert(subj, iss))
-            {
-                /* Yes */
-                SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                    "Chain: cert[%u] SAN violates nameConstraints of cert[%u]", path[j], path[i]);
-                _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS, path[j]);
-                return false;
-            }
-        }
-    }
-
-    /* No path cert carries a critical extension this verifier does not understand (Sec. 4.2) */
-    for (i = 0; i < pathLen; i++)
-    {
-        const SSFX509Cert_t *c = subj;
-
-        if (!_SSFX509ParsePathCert(chainDer, chainDerLen, path[i], subj, errOut)) return false;
-        for (e = 0; e < c->extsLen; e++)
-        {
-            if (!c->exts[e].critical) continue;
-            if (_SSFX509IsKnownExtension(c->exts[e].oidRaw, c->exts[e].oidRawLen)) continue;
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "Chain: cert[%u] has unrecognized critical extension (OID %lu bytes)", path[i],
-                (unsigned long)c->exts[e].oidRawLen);
-            _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_CRITICAL_EXT, path[i]);
-            return false;
-        }
-    }
+    if (!_SSFX509CheckCAs(&ch)) return false;
+    if (!_SSFX509CheckAnchorNC(&ch)) return false;
+    if (!_SSFX509CheckLeafPurpose(&ch, purpose)) return false;
+    if (!_SSFX509CheckCANC(&ch)) return false;
+    if (!_SSFX509CheckCriticalExts(&ch)) return false;
 
     /* Is it server authentication, where the leaf must name hostnameStrOpt in a SAN? */
     if (purpose == SSF_X509_PURPOSE_SERVER_AUTH)
     {
-        uint8_t hostIP[4];
-        size_t hostLen;
-        bool hostIsIPv4;
-        bool hostIsIPv6;
-        bool hostIsNumeric;
-
-        /* *subj holds the last path certificate checked above: parse the leaf again */
-        if (!_SSFX509ParsePathCert(chainDer, chainDerLen, 0u, subj, errOut)) return false;
-
-        /* The reference identity type picks the one SAN type it may match (RFC 9525 6.3) */
-        hostIsIPv4 = _SSFX509ParseIPv4(hostnameStrOpt, hostIP);
-        /* A ':' (IPv6, unsupported) or an over-long hostname matches nothing */
-        hostIsIPv6 = ((!SSFStrLen(hostnameStrOpt, _UB_DNS_NAME + 1u, &hostLen)) ||
-                      (memchr(hostnameStrOpt, ':', hostLen) != NULL));
-        /* A non-canonical numeric host ("010.0.0.1") matches nothing */
-        hostIsNumeric = _SSFX509IsNumericHost(hostnameStrOpt);
-
-        for (i = 0; (i < subj->sanLen) && (!matched); i++)
-        {
-            /* Is the hostname a DNS name and this SAN a dNSName? */
-            if ((!hostIsIPv4) && (!hostIsIPv6) && (!hostIsNumeric) &&
-                (subj->san[i].type == SSF_X509_SAN_DNS))
-            {
-                /* Yes */
-                matched = _SSFX509HostnameMatch(hostnameStrOpt, subj->san[i].val,
-                                                subj->san[i].valLen);
-            }
-            /* No, is the hostname an IPv4 literal and this SAN an iPAddress? */
-            else if ((hostIsIPv4) && (subj->san[i].type == SSF_X509_SAN_IP))
-            {
-                /* Yes */
-                matched = _SSFX509IPAddressMatch(hostnameStrOpt, subj->san[i].val,
-                                                 subj->san[i].valLen);
-            }
-            /* No, the types differ, or an IPv6 literal, which is not supported, never matches */
-        }
-
-        /* Was the hostname not matched? */
-        if (!matched)
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "Chain: hostname '%s' not matched in SAN (sanLen=%u)", hostnameStrOpt,
-                subj->sanLen);
-            _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_HOSTNAME, 0u);
-            return false;
-        }
+        /* Yes */
+        return _SSFX509CheckHostname(&ch, hostnameStrOpt);
     }
+    /* No */
     return true;
 }
 

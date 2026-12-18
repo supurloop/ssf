@@ -989,7 +989,8 @@ D26  Mount procedure (recommend as below; options are in the details).
        1. Read every sector header: valid / fully erased / needs erase.
        2. In valid sectors, read slots in order until the first fully erased slot. A slot
           that is neither valid nor erased (torn slot) is skipped; slots are fixed size, so
-          the next one is still found (no chaining, Q01).
+          the next one is still found (no chaining, Q01). An erased slot with a written slot
+          position right after it is a torn slot whose bits came back (audit FS-6), not the end.
        3. Build the RAM index: per name, the highest-sequence complete version (6.3 rule),
           plus the previous complete version for Q02 fallback. Tombstones end a name.
        4. Free space per sector = gap between its last slot and lowest described data.

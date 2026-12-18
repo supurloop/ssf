@@ -2122,6 +2122,40 @@ static void _SSFFSUTMountLostSlot(void)
     SSF_ASSERT(vol.sector[i].dataBottom == (bottom - (2u * SSF_FS_PROGRAM_UNIT)));
     _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
     SSFFSUnmount(&vol);
+
+    /* A slot that reads erased with a written slot after it (a cut slot whose few cleared     */
+    /* bits came back) does not end the slot area; nothing is programmed over the later ones   */
+    /* (FS-6)                                                                                  */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 100, 2, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "c", 100, 3, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "d", 100, 4, SSF_FS_OUTCOME_OK));
+    i = _SSFFSUTEntry(&vol, "a")->current.ext[0].sector;
+    SSF_ASSERT((_SSFFSUTEntry(&vol, "b")->current.ext[0].sector == i) &&
+               (_SSFFSUTEntry(&vol, "b")->current.ext[0].slot == 1u) &&
+               (_SSFFSUTEntry(&vol, "d")->current.ext[0].sector == i) &&
+               (_SSFFSUTEntry(&vol, "d")->current.ext[0].slot == 3u));
+    bottom = vol.sector[i].dataBottom;
+    SSFFSUnmount(&vol);
+    /* A cut slot program comes before its data, so b's data was never written either */
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(i, 1), SSF_FS_SLOT_SIZE, &slot));
+    memset(&_ssfFSUTMem[((size_t)i * SSF_FS_SECTOR_SIZE) + slot.offset], 0xff,
+           SSF_FS_ROUND_UP_PU((uint32_t)slot.length));
+    memset(_SSFFSUTSlotPtr(i, 1), 0xff, SSF_FS_SLOT_REGION);
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTCheckAbsent(&vol, "b");
+    _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "c", 100, 3, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "d", 100, 4, SSF_FS_OUTCOME_OK);
+    SSF_ASSERT((vol.sector[i].slotCount == 4u) && (vol.sector[i].dataBottom == bottom));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "e", 100, 5, SSF_FS_OUTCOME_OK));
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "c", 100, 3, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "d", 100, 4, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "e", 100, 5, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */

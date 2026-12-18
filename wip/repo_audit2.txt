@@ -38,7 +38,7 @@ Id      Sev     Module       Short
 ------  ------  -----------  ------------------------------------------------------------------------
 FS-4    High    ssffs        DONE full volume: swap one file, and every later mount fails
 FS-5    Medium  ssffs        one decayed bit in a live file stops nearly all writes until remount
-FS-6    Medium  ssffs        cut slot with one weak bit: later files vanish at a mount that says OK
+FS-6    Medium  ssffs        DONE cut slot, one weak bit: later files vanish at a mount that says OK
 NAND-8  Medium  ssfnand      failed commit read-back, then a cut in the erase: acknowledged data lost
 CMS-1   Medium  ssfcms       2 KB file forces 72 signature checks in one call
 HTTPC-3 Medium  ssfhttpc     cancel + request in headFn: new request sent inside the old body, reset
@@ -249,7 +249,7 @@ FS-5  Medium  [experiment]  _storage/ssffs.c:2531-2552  _SSFFSCopyRecord, with :
     Reach: bit decay on a small or nearly full volume that runs long between mounts.
     Fix: compare the CRC before writing anything; if it fails twice, drop that version as a read
       would and go on. Excluding the sector alone still ends writes with 2 sectors.
-FS-6  Medium  [experiment]  _storage/ssffs.c:1010-1012  _SSFFSMountLayout
+FS-6  Medium  DONE  [experiment]  _storage/ssffs.c:1010-1012  _SSFFSMountLayout
     Mount ends a sector's slot table at the first slot that reads erased. A power cut early in a slot
     program can leave a slot with a single bit cleared; later files go after it. If that weak bit
     later reads 1 again, the slots after it are no longer seen.
@@ -258,6 +258,12 @@ FS-6  Medium  [experiment]  _storage/ssffs.c:1010-1012  _SSFFSMountLayout
       The next write programs over their data.
     Reach: one power cut and one marginal bit, which is the likeliest kind to change.
     Fix: end the table only if the next slot position is erased too; else skip the slot as torn.
+    DONE: as proposed (_SSFFSMountIsSlotAreaEnd): one more slot read per data sector at Mount, no
+      RAM. Write needs no change: a slot given back after a failed program is reused at once.
+      Left open: two or more cut slots in a row that all read erased again. The reviewer's random
+      workload in its harshest decay mode, which also flips bits in erased cells, still reaches
+      it: a simulator assert in 2 of 440 seeds with the fix and 1 of 440 at HEAD. Closing it
+      would mean reading each sector's whole free gap at every Mount.
 FS-7  Low  [experiment]  _storage/ssffs.c:867, with _SSFFSReclaimSector
     A cut between an erase and its header write leaves a blank sector. With 2 sectors and no live
     file the next reclaim erases the only header left, and a second cut there leaves none: Mount

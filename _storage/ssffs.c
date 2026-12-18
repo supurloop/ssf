@@ -970,6 +970,28 @@ static bool _SSFFSPlaceLost(const uint8_t *body, uint16_t k, uint32_t *bottomInO
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true unless the slot position at pos, above dataBottom, has any written byte (FS-6).  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMountIsSlotAreaEnd(const SSFFSVol_t *vol, uint16_t i, uint32_t pos,
+                                     uint32_t dataBottom)
+{
+    uint8_t buf[SSF_FS_SLOT_PROG_SIZE];
+
+    SSF_REQUIRE(vol != NULL);
+
+    /* Would the next slot reach the data? */
+    if ((pos + SSF_FS_SLOT_REGION) > dataBottom) return true;
+    /* A cut slot whose few cleared bits came back reads erased: a written slot after it, or */
+    /* one that does not read, shows the slot area goes on                                  */
+    if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) == false)
+    { return false; }
+    if (_SSFFSIsErased(buf, sizeof(buf)) == false) return false;
+    if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + pos + SSF_FS_SLOT_PROG_SIZE, buf,
+                         SSF_FS_PROGRAM_UNIT) == false) return false;
+    return _SSFFSIsErased(buf, SSF_FS_PROGRAM_UNIT);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Finds each data sector's slot count and data bottom, the next sequence and the active sector. */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
@@ -1007,9 +1029,11 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             isStatusRead = SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + pos +
                                             SSF_FS_SLOT_PROG_SIZE, status, sizeof(status));
 
-            /* Is the slot fully erased, ending the slot area? */
+            /* Is the slot fully erased, ending the slot area unless a written slot follows? */
             if (isBodyRead && isStatusRead && _SSFFSIsErased(body, sizeof(body)) &&
-                _SSFFSIsErased(status, sizeof(status))) break;
+                _SSFFSIsErased(status, sizeof(status)) &&
+                _SSFFSMountIsSlotAreaEnd(vol, i, pos + SSF_FS_SLOT_REGION, sec->dataBottom))
+            { break; }
 
             /* Is the slot torn, decayed, or is its data in the slot table? */
             if ((isBodyRead == false) || (_SSFFSSlotDecode(body, sizeof(body), &slot) == false) ||

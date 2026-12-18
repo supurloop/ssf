@@ -26,11 +26,11 @@ Method     : - Lead pass: ssffs.c and ssffsr.c read in full, then a probe for ea
              - Random histories against a model, one tester per module: see RUNS.
              - The modules' own unit tests, out of tree, ASan + UBSan.
              The audit changed no repo file but this one.
-Result     : no Critical, no High, 7 Medium, 8 Low, 5 Info. All seven Medium are in ssffs. ssffsr
+Result     : no Critical, no High, 8 Medium, 9 Low, 5 Info. All eight Medium are in ssffs. ssffsr
              has three Low (one a doc item) and two Info; the dependencies have no finding.
              FS-14 to FS-20 come from the ssffs random-history tester; the lead ran each of its
              reproductions again and read the code named, but did not minimise them. FS-21 was
-             split from FS-15 while fixing it.
+             split from FS-15 while fixing it; FS-22 and FS-23 were found while fixing FS-14.
 Status key : findings are OPEN unless marked DONE. Ids go on from wip/repo_audit2.txt (FS-7).
 Severity   : as wip/repo_audit2.txt.
 Evidence   : [experiment] reproduced by a driver against HEAD; [reading] from the code only.
@@ -42,11 +42,12 @@ Id      Sev     Module   Short
 ------  ------  -------  ----------------------------------------------------------------------------
 FS-8    Medium  ssffs    one decayed bit in a live file's slot: 2 sectors, every write FULL till remount
 FS-9    Medium  ssffs    DONE cut slot, one weak bit: next write of that name lost or file gone
-FS-14   Medium  ssffs    cut in a reclaim after a Remove on a full volume: FULL for good, Remove too
+FS-14   Medium  ssffs    DONE cut in a reclaim after a Remove on a full volume: FULL for good
 FS-15   Medium  ssffs    DONE sector marked obsolete comes back: its sequences given out again
 FS-21   Medium  ssffs    DONE sector marked obsolete comes back: removed files return, Mount fails
 FS-16   Medium  ssffs    DONE reclaim indexes sector 65535 after one wrong read (out of bounds)
 FS-17   Medium  ssffs    non-blocking erase, no fault: dead tombstones keep entries, TOO_MANY_FILES
+FS-23   Medium  ssffs    2 sectors, no fault: tombstones fill both sectors, Remove FULL for good
 FS-10   Low     ssffs    2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED (gap in FS-7)
 FS-11   Low     ssffs    reclaim drops a file whose previous version is intact in the same sector
 FSR-1   Low     ssffsr   expected tags left in stack locals after a failed check
@@ -54,6 +55,7 @@ FSR-2   Low     ssffsr   after a rollback, records of the two histories can be m
 FS-18   Low     ssffs    remove then create at a full table: TOO_MANY_FILES while the erase runs
 FS-19   Low     ssffs    a cut Format can leave the old volume without one sector's records
 FS-20   Low     ssffs    Stat maxWriteBytes 0 while a write of 100 bytes succeeds
+FS-22   Low     ssffs    small write FULL when only two reclaim steps together make room
 FSR-3   Low     ssffsr   FROM_LAST with no data record left reads CORRUPT once, not END
 FS-12   Info    ssffs    ssffs.md: "volumes under one key cannot exchange files" is too strong
 FS-13   Info    ssffs    Mount resolves a leftover name once per slot, not once per name
@@ -62,8 +64,8 @@ FSR-5   Info    ssffsr   one decayed bit in the tag of the only header: Mount KE
 SIM-1   Info    ssffssim cut and decay models that can hide library bugs
 
 Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence), FS-21,
-FS-17 with FS-18 (tombstone release), FS-8 with FS-11 (the reclaim path of FS-5), FS-10, FS-19,
-FSR-3, FSR-1, FS-20, then the doc items.
+FS-23 with FS-17 with FS-18 (tombstone release), FS-8 with FS-11 (the reclaim path of FS-5), FS-10,
+FS-19, FSR-3, FSR-1, FS-20 with FS-22, then the doc items.
 
 =====================================================================================================
 PART 1  ssffs
@@ -159,7 +161,7 @@ FS-11  Low  [experiment]  _storage/ssffs.c:2673-2690  _SSFFSDropDecayed
     Fix: fall back to the previous version also when it lies in the victim, then copy it as the
       current version in the same pass (process the entry again). Or correct the sentence.
 
-FS-14  Medium (upper end)  [experiment]  _storage/ssffs.c:2987-2993 _SSFFSMakeRoom, _SSFFSStepPlan
+FS-14  Medium (upper end)  DONE  [experiment]  _storage/ssffs.c:2987-2993 _SSFFSMakeRoom, _SSFFSStepPlan
     Scenario (3 sectors of 512, unit 1, blocking erase, clean cuts only): the volume is full;
       sector 1 has room for one byte less than a tombstone pair, sector 2 none. Remove("f08")
       returns OK; its tombstone pair goes to the empty reserve sector 0. SSFFSReclaim() starts
@@ -181,6 +183,41 @@ FS-14  Medium (upper end)  [experiment]  _storage/ssffs.c:2987-2993 _SSFFSMakeRo
       first, or a relocation into the last empty sector is only planned when the victim is
       then free whatever a cut leaves. Mount could also give back the space of a relocation
       copy whose data never landed when its source is intact.
+    Re-traced while fixing (seed 16): writes already keep room for one tombstone pair outside
+      the reserve (_SSFFSPlan's allowance). RM Z_2.cfg used it, leaving sector 1 one byte
+      short of a pair; RM f08 came next and its pair went to the reserve. The reclaim then
+      copied f04's 228-byte extent next to that pair, and the cut wasted 272 bytes there.
+      The cut safety of reclaim rests on a step's destination holding only that step's
+      copies, so a cut leaves it erasable; a pair in the reserve breaks that, and no planning
+      rule can protect a copy into it (a retry needs room for its live records plus the
+      largest record). Mount cannot give the space back: torn bytes are not programmed again.
+    DONE (owner's choice, 12-18): before a Remove puts its pair in the reserve, _SSFFSMakeRoom
+      reclaims into the empty reserve until the pair fits elsewhere (_SSFFSTombRoomStep: the
+      data sector with the most dead bytes that has a step; erases finished first, so the
+      tombstones only they needed are released), at most SSF_FS_RECLAIM_MAX_STEPS times.
+      Only if no sector has dead bytes and a step is the reserve used, as before. On seed 16
+      it takes two steps: sector 2 into the reserve frees the pair of Z_2.cfg in sector 1,
+      then sector 1 into the erased sector leaves room for the pair. No format change, about
+      45 lines; nothing changes on other paths; such a Remove may wait for those erases
+      (ssffs.md Timing and Remove updated).
+      Test _SSFFSUTRemoveKeepsReserve: the seed-16 state as an image on 3 sectors (sector 2
+      full with z (removed), g and f; sector 1 with e and z's pair, one program unit short of
+      a pair; sector 0 the reserve). Remove("g") then reclaim to dry, with a clean and a torn
+      cut at every op; after each: f and e intact, Remove("g") and Remove("f") succeed, then
+      a small write. Red at HEAD at units 1 and 16 (Remove("f") FULL after the cut in the
+      reclaim's copy), green after.
+      Spot checks: whole ssffs unit test at units 1 and 16, ASan + UBSan and -O3: PASS;
+      ssfnand-upper-p1 and -p16: PASS. Tester: seed 16 now runs all 300 ops. Final campaign
+      against the FS-21 commit: 719 stops before and after, no assert or crash; the changed
+      stops are of kinds already there (read faults, decay, FS-10). The same jobs with the
+      remove-FULL stops enabled: 1266 -> 1102 (cut 159 -> 48, weak 17 -> 6, device failure
+      1084 -> 1045, decay 3 -> 1, no fault 3 -> 2).
+    Left OPEN (not the reserve path): (a) device failures: a failed program wastes space as
+      a cut does, and can repeat; (b) many cuts in back-to-back reclaims (traced: seed 5074,
+      p1s512, 3 sectors, 17 cuts): each interrupted reclaim leaves copies Mount takes as live,
+      until no sector is empty and none can move; a guard needs slack accounting per step;
+      (c) removes of files whose records free less than a pair, with no other dead space:
+      no step makes room, so the reserve is used as before; (d) 2 sectors: FS-23.
 
 FS-15  Medium  DONE  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, :2820-2830, Mount
     A sector counts as obsolete only when both obsolete units are programmed, and Mount leaves
@@ -355,6 +392,27 @@ FS-20  Low  [experiment]  _storage/ssffs.c:1532-1541 _SSFFSFreeOf against :1806 
     Re-run by the lead: repro_b.
     Fix: _SSFFSFreeOf() counts a gap that holds a slot and the rest of a whole file, or the doc
       says "a lower bound".
+
+FS-22  Low  [experiment]  _storage/ssffs.c _SSFFSChooseStep (key gain per step)
+    Found by the FS-14 test with the write before the removes: a cut on the second record of
+    a Remove's pair (written best effort) leaves one record, so the sector has 131 bytes of
+    room, not 87 (unit 1). A 1-byte write needs 133 there (slot and pair allowance). Two
+    steps make room (sector 0 into the reserve, which frees the pair, then sector 2), but
+    _SSFFSChooseStep takes a step only if it alone improves its key, and neither does: the
+    write is FULL with 90 bytes reclaimable until a file is removed. Without the cut the
+    first step improves the key and the write succeeds. Removes still work.
+    Re-run: the FS-14 test with the write of "h" before Remove("f"), clean cut at op 965.
+    Fix: to be designed (a step that ends with more room in some sector, or a two-step look).
+    Related: FS-20 (Stat's view of the same gaps).
+
+FS-23  Medium (low end)  [experiment]  tombstone release on 2 sectors
+    No fault at all (fsfuzz_p1s512 -m none -s 2 -k 3 -S 5238, op 205, before and after the
+    FS-14 fix): after many writes and removes both sectors hold tombstone pairs (5 removed
+    names) needed only by old records in the other sector; rooms 6 and 23 bytes, live 261
+    and 264. Neither sector's live records fit the other, so no step exists: Remove FULL,
+    writes FULL, for good. ssffs.md promises a full volume does not stop a delete.
+    Fix: to be designed (with FS-17/FS-18: tombstone release; on 2 sectors a Remove that
+      would leave no step could first reclaim).
 
 FS-12  Info (doc)  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
     "A fresh salt at each Format gives each volume its own keys, so volumes under one key cannot

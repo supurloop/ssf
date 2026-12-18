@@ -51,7 +51,8 @@ encryption; no heap.
 - **Timing** with `SSFFSReclaim()` run until `moreWork` is `false` between calls:
   - A write that fits `SSFFSStat()`'s `freeBytes` starts no erase and waits for none.
   - A Remove, or a write that fits, programs at most one sector's relocation plus its own
-    records.
+    records. A Remove whose deletion records fit nowhere but the reserve first reclaims into it
+    until they fit elsewhere, and may wait for those erases.
   - A write larger than `freeBytes` reclaims in the call as often as it needs and may wait
     for each erase; so may the first write after a cut, which restores the reserve first.
   - Without the pump, any call may wait for the erase before it.
@@ -626,7 +627,8 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOu
 ```
 
 Deletes the file by writing a deletion record; reclaim recovers the space later. A full volume
-does not stop a delete (the reserve sector is used if needed).
+does not stop a delete: reclaim makes room first, and the reserve sector is used only if it
+cannot.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

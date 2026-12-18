@@ -3049,6 +3049,41 @@ static SSFFSOutcome_t _SSFFSAppStep(SSFFSVol_t *vol, bool isDo)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reclaims the data sector with the most dead bytes, so a tombstone pair may fit outside the    */
+/* reserve: OK, UNCHANGED if no sector has dead bytes and a step, or DEVICE.                     */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSTombRoomStep(SSFFSVol_t *vol)
+{
+    const SSFFSSector_t *sec;
+    SSFFSStep_t step;
+    uint64_t after;
+    uint32_t used;
+    uint32_t bestDead = 0;
+    uint16_t best = SSF_FS_NO_SECTOR;
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    /* Finish erases the device completed, releasing the tombstones only they needed */
+    (void)_SSFFSFinishIdle(vol);
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        sec = &vol->sector[i];
+        if ((sec->state != SSF_FS_SECTOR_DATA) || (sec->slotCount == 0)) continue;
+        used = (uint32_t)((int32_t)SSF_FS_SECTOR_CAP - _SSFFSRoom(sec));
+        /* Are its dead bytes (used, less live) no more than the best so far? */
+        if ((used <= sec->liveBytes) || ((used - sec->liveBytes) <= bestDead)) continue;
+        if (_SSFFSStepPlan(vol->sector, vol->sectorCount, vol->activeSector, i, &step, &after) ==
+            false) continue;
+        best = i;
+        bestDead = used - sec->liveBytes;
+    }
+    /* Is there no sector to reclaim? */
+    if (best == SSF_FS_NO_SECTOR) return SSF_FS_OUTCOME_UNCHANGED;
+    return _SSFFSReclaimVictim(vol, best);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Plans len stored bytes, reclaiming until they fit: OK with *nOut pieces, FULL or DEVICE.      */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
@@ -3084,7 +3119,17 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
     /* Is it a tombstone, which may use the reserve so that Remove never fails FULL? */
     if (isTomb)
     {
-        /* Yes, reclaim restores the reserve once the removed file's space is dead */
+        /* Yes, but first reclaim into the empty reserve until the pair fits elsewhere: a cut    */
+        /* copy into a reserve that holds the pair can leave no step that fits (FS-14)           */
+        for (steps = 0; steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount); steps++)
+        {
+            result = _SSFFSTombRoomStep(vol);
+            if (result == SSF_FS_OUTCOME_UNCHANGED) break;
+            if (result != SSF_FS_OUTCOME_OK) return result;
+            *nOut = _SSFFSPlan(vol, len, true, 1u, piecesOut);
+            if (*nOut > 0) return SSF_FS_OUTCOME_OK;
+        }
+        /* None fits: reclaim restores the reserve once the removed file's space is dead */
         *nOut = _SSFFSPlan(vol, len, true, 0u, piecesOut);
         if (*nOut > 0) return SSF_FS_OUTCOME_OK;
     }

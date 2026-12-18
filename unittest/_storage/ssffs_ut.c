@@ -596,6 +596,7 @@ static void _SSFFSUTFormatDBC(void)
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
 /* Defined with the file tests below */
 static bool _SSFFSUTMount(SSFFSVol_t *vol, uint16_t sectorCount, SSFFSOutcome_t *outcome);
+static void _SSFFSUTRestoreN(SSFFSVol_t *vol, uint16_t sectorCount);
 static void _SSFFSUTCheckAbsent(SSFFSVol_t *vol, const char *nameStr);
 static bool _SSFFSUTWrite(SSFFSVol_t *vol, const char *nameStr, size_t len, uint8_t seed,
                           SSFFSOutcome_t expect);
@@ -826,19 +827,27 @@ static void _SSFFSUTFormatCut(void)
 
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Formats the unit test simulator and resets the image builder.                                 */
+/* Formats count sectors of the unit test simulator and resets the image builder.                */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSUTFormatted(void)
+static void _SSFFSUTFormattedN(uint16_t count)
 {
     uint16_t i;
 
     _SSFFSUTSimInit();
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, NULL));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, count, NULL, 0, NULL, NULL));
     for (i = 0; i < SSF_FS_UT_SECTORS; i++)
     {
         _ssfFSUTSlotNext[i] = 0;
         _ssfFSUTBottom[i] = SSF_FS_SECTOR_SIZE;
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Formats the unit test simulator's sectors and resets the image builder.                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFormatted(void)
+{
+    _SSFFSUTFormattedN(SSF_FS_UT_SECTORS);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2366,6 +2375,92 @@ static void _SSFFSUTTombUntilErased(void)
             }
         }
         SSFFSUnmount(&vol);
+    }
+}
+
+#define SSF_FS_UT_CAP (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION)
+#define SSF_FS_UT_ROOM(sec) \
+    ((sec)->dataBottom - (SSF_FS_HEADER_REGION + ((uint32_t)(sec)->slotCount * SSF_FS_SLOT_REGION)))
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a Remove on a full 3-sector volume whose tombstone pair fits only in the reserve   */
+/* (FS-14): a cut, clean or torn, at any op of the Remove or of the reclaims after it never      */
+/* leaves the volume FULL for good: removes still succeed after it, then a small write.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTRemoveKeepsReserve(void)
+{
+    SSFFSVol_t vol;
+    SSFFSSimCut_t kind;
+    uint32_t k;
+    uint8_t n;
+    uint8_t sc;
+    bool more;
+    bool isRemoved;
+
+    /* Sector 2: "z" (removed), "g" and "f", with no room left; sector 1: "e" and the          */
+    /* tombstone pair of "z", with room for one program unit less than a pair; sector 0 is     */
+    /* the empty reserve                                                                       */
+    _SSFFSUTFormattedN(3u);
+    _SSFFSUTAddFile(2, "z", 1, SSF_FS_PROGRAM_UNIT);
+    _SSFFSUTAddFile(2, "g", 2, SSF_FS_PROGRAM_UNIT);
+    _SSFFSUTAddFile(2, "f", 3, SSF_FS_UT_CAP - (3u * SSF_FS_SLOT_REGION) -
+                               (2u * SSF_FS_PROGRAM_UNIT));
+    _SSFFSUTAddFile(1, "e", 4, SSF_FS_UT_CAP - (5u * SSF_FS_SLOT_REGION) + SSF_FS_PROGRAM_UNIT);
+    _SSFFSUTAddTomb(1, "z", 5);
+    _SSFFSUTAddTomb(1, "z", 5);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+    _SSFFSUTRestoreN(&vol, 3u);
+    SSF_ASSERT(SSF_FS_UT_ROOM(&vol.sector[1]) == ((2u * SSF_FS_SLOT_REGION) - SSF_FS_PROGRAM_UNIT));
+    SSF_ASSERT(SSF_FS_UT_ROOM(&vol.sector[2]) == 0);
+    SSF_ASSERT(vol.sector[0].slotCount == 0);
+    SSFFSUnmount(&vol);
+
+    for (sc = 0; sc < 2u; sc++)
+    {
+        kind = (sc == 0u) ? SSF_FS_SIM_CUT_CLEAN : SSF_FS_SIM_CUT_TORN;
+        for (k = 0; ; k++)
+        {
+            /* "g" is removed and reclaim runs dry, with a cut at op k */
+            SSF_ASSERT(k < SSF_FS_UT_MAX_OPS);
+            _SSFFSUTRestoreN(&vol, 3u);
+            SSFFSSimCutAt(&_ssfFSUTSim, k, kind);
+            isRemoved = SSFFSRemove(&vol, "g", NULL);
+            for (n = 0, more = isRemoved; more && (n < 10u); n++)
+            { if (SSFFSReclaim(&vol, &more, NULL) == false) break; }
+            /* Was the cut not reached? */
+            if (_ssfFSUTSim.isCutArmed)
+            {
+                SSFFSSimCutAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT, kind);
+                SSFFSUnmount(&vol);
+                break;
+            }
+            SSFFSSimPowerOn(&_ssfFSUTSim);
+            SSFFSUnmount(&vol);
+
+            /* After the cut the files are intact and removes succeed; then a small write does */
+            _SSFFSUTRemountRaw(&vol, 3u);
+            _SSFFSUTCheckImageFile(&vol, "f", SSF_FS_UT_CAP - (3u * SSF_FS_SLOT_REGION) -
+                                              (2u * SSF_FS_PROGRAM_UNIT), 3);
+            _SSFFSUTCheckImageFile(&vol, "e", SSF_FS_UT_CAP - (5u * SSF_FS_SLOT_REGION) +
+                                              SSF_FS_PROGRAM_UNIT, 4);
+            if (isRemoved) _SSFFSUTCheckAbsent(&vol, "g");
+            SSF_ASSERT(SSFFSRemove(&vol, "g", NULL));
+            SSF_ASSERT(SSFFSRemove(&vol, "f", NULL));
+            for (n = 0, more = true; more; n++)
+            {
+                SSF_ASSERT(n < 10u);
+                SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+            }
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "h", SSF_FS_PROGRAM_UNIT, 5, SSF_FS_OUTCOME_OK));
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTCheckAbsent(&vol, "f");
+            _SSFFSUTCheckAbsent(&vol, "g");
+            _SSFFSUTCheckRead(&vol, "h", SSF_FS_PROGRAM_UNIT, 5, SSF_FS_OUTCOME_OK);
+            _SSFFSUTCheckImageFile(&vol, "e", SSF_FS_UT_CAP - (5u * SSF_FS_SLOT_REGION) +
+                                              SSF_FS_PROGRAM_UNIT, 4);
+            SSFFSUnmount(&vol);
+        }
+        SSF_ASSERT(k > 6u);
     }
 }
 
@@ -7418,6 +7513,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTSequenceAfterLost();
     _SSFFSUTSequenceObsolete();
     _SSFFSUTTombUntilErased();
+    _SSFFSUTRemoveKeepsReserve();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

@@ -110,7 +110,10 @@ FS-9  Medium (low end)  DONE  [experiment]  _storage/ssffs.c:1057-1062, :1081  _
       also one that fails before its slot reaches flash, so sequences above the newest are not
       all on lost slots. A failed attempt that left nothing, then a retry cut in its slot with
       a weak bit, can still reuse a sequence (a device failure, a cut and a marginal bit).
-      Closing it: give the sequence back when an attempt left no slot. Left OPEN.
+      Closing it: give the sequence back when an attempt left no slot. Not done, by the
+      owner's choice (12-18): documented in ssffs.md (Notes, Weak bits after a cut) as a
+      known limit. Over ssfnand the same needs a port outage with nothing landed, then a cut
+      page read uncorrectable at Mount and correctable later [reading].
       Test _SSFFSUTSequenceAfterLost: an image with "a" (sequence 1) and a cut record of "a"
       (sequence 2; a new version, or a tombstone) with a weak bit; Mount gives 3, the next
       version is acknowledged, the bit reads 0 again, and "a" reads that version OK. Red at HEAD

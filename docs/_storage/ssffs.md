@@ -65,6 +65,12 @@ encryption; no heap.
 - **Power** may be removed at any time: `SSFFSUnmount()` writes nothing, and writes and
   removes are complete when they return. An erase a call started may still be running;
   Unmount does not wait for it, and Mount recovers a cut one like any interrupted reclaim.
+- **Weak bits after a cut:** a record cut in its program may read as lost at one Mount and
+  whole at a later one. Mount gives later records sequences above any it could hold, so an
+  acknowledged write never loses to it. Known limit: a write or remove that failed (`DEVICE`)
+  before its record reached flash, then a retry cut in its record, can leave a record that
+  later wins against the next acknowledged write of that name (a device failure, a cut and a
+  marginal bit at once).
 - **Errors:** calls return `bool`, and the reason through the optional `outcomeOutOpt`.
   `NULL` pointers, an unmounted volume or an invalid name trap via `SSF_REQUIRE`.
 

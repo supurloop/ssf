@@ -767,7 +767,7 @@ static void _SSFNetSockUTListener(void)
     SSFNetSockUTFd_t fd;
     SSFNetSockUTFd_t fd2;
     uint16_t clientPort;
-    uint16_t port;
+    volatile uint16_t port;    /* Read after SSF_ASSERT_TEST's setjmp (-Wclobbered) */
     static const uint8_t loop[SSF_NET_IPV4_ADDR_SIZE] = { 127u, 0u, 0u, 1u };
     static const uint8_t anyIP[SSF_NET_IPV4_ADDR_SIZE] = { 0u, 0u, 0u, 0u };
 

@@ -6100,7 +6100,7 @@ void SSFBNUnitTest(void)
         SSFBN_DEFINE(rHalf, SSF_BN_MAX_MOD_LIMBS);
         SSFBN_DEFINE(rRef, SSF_BN_MAX_MOD_LIMBS);
         uint32_t x = 0x9E3779B9u;
-        uint16_t n;
+        volatile uint16_t n;       /* Read after SSF_ASSERT_TEST's setjmp (-Wclobbered) */
         uint16_t eLen;
         uint16_t k;
         uint8_t pass;

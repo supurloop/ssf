@@ -23,7 +23,7 @@ Converts 64-bit integers and octet lists to decimal strings, and parses them bac
 - **Parsing stops at the first character that cannot continue the number**, and the rest is
   ignored: `"12abc"` parses as `12`. Check the input yourself if trailing text must be rejected.
 - Parsers skip leading spaces and tabs and accept a fraction and an exponent (`"3.7e2"` → `370`);
-  any fraction left over is truncated (`"3.7"` → `3`).
+  any fraction left over is truncated (`"3.7"` → `3`), however many digits it has.
 
 <a id="configuration"></a>
 

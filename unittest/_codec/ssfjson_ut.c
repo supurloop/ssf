@@ -1105,10 +1105,13 @@ static void _SSFJsonUTIntLimits(void)
         { "[1.5]", true, 2, true, 2 },
         { "[-1.5]", true, -2, false, 0 },
         /* More digits than the integer parser takes */
-        { "[46116860184273879040e-1]", true, 4611686018427387904ll, true, 4611686018427387904ull }
+        { "[46116860184273879040e-1]", true, 4611686018427387904ll, true, 4611686018427387904ull },
+        /* Beyond 2^53 a long fraction does not send it to the double (DEC-4) */
+        { "[-2156967169268014417.78173769853026204392]", true, -2156967169268014417ll, false, 0 }
 #else
-        /* Truncated */
-        { "[1.5]", true, 1, true, 1 }
+        /* Truncated, also with a fraction too long for 64 bits (DEC-4) */
+        { "[1.5]", true, 1, true, 1 },
+        { "[20.5000000000000000000000]", true, 20, true, 20 }
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
     };
     SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];

@@ -130,6 +130,39 @@ static void _SSFDecUTSpaces(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a fraction too long for 64 bits does not fail the conversion: only digits     */
+/* the exponent moves before the point count (repo audit DEC-4).                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFDecUTLongFraction(void)
+{
+    char str[320];
+    int64_t i64;
+    uint64_t u64;
+
+    SSF_ASSERT(SSFDecStrToInt("20.5000000000000000000000", &i64) && (i64 == 20));
+    SSF_ASSERT(SSFDecStrToUInt("20.5000000000000000000000", &u64) && (u64 == 20u));
+    SSF_ASSERT(SSFDecStrToInt("-2156967169268014417.78173769853026204392", &i64) &&
+               (i64 == -2156967169268014417ll));
+    SSF_ASSERT(SSFDecStrToInt("1.99999999999999999999999e1", &i64) && (i64 == 19));
+    SSF_ASSERT(SSFDecStrToInt("1.0000000000000000000000000001e2", &i64) && (i64 == 100));
+    /* The 20th fraction digit reaches the integer part */
+    SSF_ASSERT(SSFDecStrToUInt("0.12345678901234567891e20", &u64) &&
+               (u64 == 12345678901234567891ull));
+    SSF_ASSERT(SSFDecStrToUInt("0.18446744073709551615e20", &u64) && (u64 == UINT64_MAX));
+    SSF_ASSERT(SSFDecStrToUInt("0.18446744073709551616e20", &u64) == false);
+    SSF_ASSERT(SSFDecStrToUInt("0.99999999999999999999e20", &u64) == false);
+    SSF_ASSERT(SSFDecStrToUInt("0.123456789012345678901e21", &u64) == false);
+    /* More fraction digits than an 8-bit count holds */
+    memset(str, '0', sizeof(str));
+    str[0] = '7';
+    str[1] = '.';
+    str[sizeof(str) - 1u] = 0;
+    SSF_ASSERT(SSFDecStrToInt(str, &i64) && (i64 == 7));
+    str[300] = '9';
+    SSF_ASSERT(SSFDecStrToUInt(str, &u64) && (u64 == 7u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on integer to decimal string external interface.                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFDecUnitTest(void)
@@ -148,6 +181,7 @@ void SSFDecUnitTest(void)
     uint64_t r = 1;
 
     _SSFDecUTSpaces();
+    _SSFDecUTLongFraction();
     _SSFDecUTPoint();
 
     /* ---- AUDIT DEC-1: INT64_MIN parses without signed overflow (int and exponent paths) ---- */

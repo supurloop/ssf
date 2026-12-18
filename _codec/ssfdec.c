@@ -444,7 +444,9 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
     bool negExp = false;
     uint64_t exponent = 0;
     uint64_t fraction = 0;
-    uint8_t fractionDigits = 0;
+    uint32_t fractionDigits = 0;
+    uint8_t digit;
+    bool isFull = false;
 
     SSF_REQUIRE(str != NULL);
     SSF_REQUIRE(((svalOutOpt != NULL) && (uvalOutOpt == NULL)) ||
@@ -469,7 +471,23 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
         /* Yes, determine fraction */
         next++;
         if (SSFIsDigit(*next) == false) return false;   /* A space here is not skipped */
-        if (_SSFDecStrToUInt(next, &fraction, &next, &fractionDigits) == false) return false;
+        /* Keep the digits that fit; a later one reaches the integer part only past UINT64_MAX */
+        while (SSFIsDigit(*next))
+        {
+            digit = (uint8_t)(*next - '0');
+            /* Does the digit still fit, in the value and the count? */
+            if ((isFull == false) && (fractionDigits < 0xffffffffu) &&
+                ((fraction < 1844674407370955161ull) ||
+                 ((fraction == 1844674407370955161ull) && (digit <= 5u))))
+            {
+                /* Yes, keep it */
+                fraction = (fraction * 10u) + digit;
+                fractionDigits++;
+            }
+            /* No, it and every later digit are skipped */
+            else isFull = true;
+            next++;
+        }
     }
 
     /* Is exponent present? */
@@ -512,6 +530,8 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
         /* Scale fraction if necessary */
         if (exponent > fractionDigits)
         {
+            /* A skipped digit before the point means the kept ones x 10 + it > UINT64_MAX */
+            if (isFull) return false;
             i = exponent - fractionDigits;
             tmp = fraction;
             while (i)

@@ -53,7 +53,7 @@ SM-5    Low     ssfsm        DONE SSF_SM_MAX_TIMEOUT, the documented maximum, fi
 FS-7    Low     ssffs        DONE 2 sectors, no files: two cuts leave NOT_FORMATTED
 JSN-6   Low     ssfjson      DONE [-true] and [1.false] accepted as valid
 JSN-7   Low     ssfjson      DONE GObjPrint of a lone string is not NUL-terminated
-DEC-4   Low     ssfdec       fraction of over about 19 digits fails the conversion
+DEC-4   Low     ssfdec       DONE fraction of over about 19 digits fails the conversion
 INI-4   Low     ssfini       sections do not merge if a global key has the same name
 BN-18   Low     ssfbn        ModInvExt asserts on a wide even modulus with overridden widths
 
@@ -85,7 +85,7 @@ JSN-7  Low  DONE  [experiment]  _codec/ssfjson.c:1473  SSFJsonGObjPrint
       it exactly, false one byte short; red before the fix.
 
 --- ssfdec ------------------------------------------------------------------------------------------
-DEC-4  Low  [experiment]  _codec/ssfdec.c  SSFDecStrToXInt, fraction
+DEC-4  Low  DONE  [experiment]  _codec/ssfdec.c  SSFDecStrToXInt, fraction
     The fraction must fit a uint64_t although it is mostly dropped, so one of over about 19 digits
     fails the whole conversion.
     Scenario: SSFJsonGetInt() and SSFJsonGetUInt() return false for [20.5000000000000000000000]. In a
@@ -95,6 +95,11 @@ DEC-4  Low  [experiment]  _codec/ssfdec.c  SSFDecStrToXInt, fraction
     Reach: a sender that prints that many decimals; shortest-form printers never do.
     Fix: keep the first 19 digits of the fraction and skip the rest. (Leading zeros count as digits
       too: the signed parser refuses "00000000000000000001".)
+    DONE: the fraction has its own loop: digits are kept while they fit in 64 bits, the rest
+      skipped; a skipped digit the exponent moves before the point fails as an overflow. Leading
+      zeros of the integer part left as they are (JSON forbids them). Tested in ssfdec and through
+      SSFJsonGetInt/GetUInt with float parse 0 and 1; 200000 random inputs matched exact
+      arithmetic; red before the fix.
 
 --- ssfini ------------------------------------------------------------------------------------------
 INI-4  Low  [experiment]  _codec/ssfini.c:772-797  SSFINIGObjCreate

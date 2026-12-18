@@ -45,8 +45,9 @@ encryption; no heap.
   inside `SSFFSWriteFile()` and `SSFFSRemove()`; call `SSFFSReclaim()` at idle so writes rarely
   wait for an erase. An erase left running is finished (blank check, header) by the next
   `SSFFSReclaim()`, `SSFFSWriteFile()` or `SSFFSRemove()` that finds the device idle, or by a
-  write that needs that sector. Wear leveling is dynamic only: sectors holding only unchanging
-  files are not erased.
+  write that needs that sector. Before an erase that would leave no sector with a header, an
+  erased sector gets its header first, so cuts never leave the volume `NOT_FORMATTED`. Wear
+  leveling is dynamic only: sectors holding only unchanging files are not erased.
 - **Timing** with `SSFFSReclaim()` run until `moreWork` is `false` between calls:
   - A write that fits `SSFFSStat()`'s `freeBytes` starts no erase and waits for none.
   - A Remove, or a write that fits, programs at most one sector's relocation plus its own

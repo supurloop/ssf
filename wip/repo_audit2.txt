@@ -50,7 +50,7 @@ TLS-1   Low     ssftlsc/d    DONE alert after a pending Finished goes out under 
 NTK-1   Low     ssfnettreck  FD_SET without a range check
 SM-4    Low     ssfsm        DONE timer started in a slow handler fires late by the time used
 SM-5    Low     ssfsm        DONE SSF_SM_MAX_TIMEOUT, the documented maximum, fires at once
-FS-7    Low     ssffs        2 sectors, no files: two cuts leave NOT_FORMATTED
+FS-7    Low     ssffs        DONE 2 sectors, no files: two cuts leave NOT_FORMATTED
 JSN-6   Low     ssfjson      [-true] and [1.false] accepted as valid
 JSN-7   Low     ssfjson      GObjPrint of a lone string is not NUL-terminated
 DEC-4   Low     ssfdec       fraction of over about 19 digits fails the conversion
@@ -285,11 +285,15 @@ FS-6  Medium  DONE  [experiment]  _storage/ssffs.c:1010-1012  _SSFFSMountLayout
       workload in its harshest decay mode, which also flips bits in erased cells, still reaches
       it: a simulator assert in 2 of 440 seeds with the fix and 1 of 440 at HEAD. Closing it
       would mean reading each sector's whole free gap at every Mount.
-FS-7  Low  [experiment]  _storage/ssffs.c:867, with _SSFFSReclaimSector
+FS-7  Low  DONE  [experiment]  _storage/ssffs.c:867, with _SSFFSReclaimSector
     A cut between an erase and its header write leaves a blank sector. With 2 sectors and no live
     file the next reclaim erases the only header left, and a second cut there leaves none: Mount
     returns NOT_FORMATTED. No file is lost, but the volume stays down unless the app formats it.
     Fix: before an erase that would leave no valid header, write the blank sector's header first.
+    DONE: as proposed, in _SSFFSReclaimSector; the minimum stays 2 sectors. The path is a reclaim
+      that moves a tombstone and is cut before the erased sector's header; after remount the
+      tombstone is dead and its sector the only header. Tested with a cut (clean and torn) at every
+      op of the reclaims that follow: red (NOT_FORMATTED) before the fix. PU 16 and 1, ASan.
 
 --- ssfnand -----------------------------------------------------------------------------------------
 NAND-8  Medium  DONE  [experiment]  _storage/ssfnand.c:933-946  _SSFNANDCompact (gap left by NAND-5)

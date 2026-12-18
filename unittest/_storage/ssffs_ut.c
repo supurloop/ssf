@@ -3078,6 +3078,72 @@ static void _SSFFSUTReclaimCuts(void)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a 2-sector volume with no live file whose other sector lost its header to a cut    */
+/* after its erase: a cut (clean and torn) at every op of the reclaim that erases the sector of  */
+/* the last header, a dead tombstone, leaves a header, so Mount never finds the volume           */
+/* NOT_FORMATTED, and it takes a file (FS-7).                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTLastHeader(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSimCounters_t counters;
+    SSFFSSimCut_t kind;
+    uint32_t k;
+    uint16_t blank;
+    uint8_t n;
+    uint8_t sc;
+    bool more;
+    bool isMounted;
+
+    /* A file written and removed; one reclaim moves its tombstone and erases the other sector, */
+    /* whose header a cut then keeps from being written: the sector is blanked here           */
+    _SSFFSUTFresh(&vol, 2u);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", SSF_FS_UT_SMALL, 3, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(SSFFSRemove(&vol, "a", NULL));
+    SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL) && more);
+    blank = (vol.activeSector == 0u) ? 1u : 0u;
+    SSFFSUnmount(&vol);
+    memset(&_ssfFSUTMem[(size_t)blank * SSF_FS_SECTOR_SIZE], 0xff, SSF_FS_SECTOR_SIZE);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+    for (sc = 0; sc < 2u; sc++)
+    {
+        kind = (sc == 0u) ? SSF_FS_SIM_CUT_CLEAN : SSF_FS_SIM_CUT_TORN;
+        for (k = 0; ; k++)
+        {
+            SSF_ASSERT(k < SSF_FS_UT_MAX_OPS);
+            _SSFFSUTRestoreN(&vol, 2u);
+            SSFFSSimResetCounters(&_ssfFSUTSim);
+            SSFFSSimCutAt(&_ssfFSUTSim, k, kind);
+            for (n = 0, more = true; more && (n < 10u); n++)
+            { if (SSFFSReclaim(&vol, &more, NULL) == false) break; }
+            /* Was the cut not reached? */
+            if (_ssfFSUTSim.isCutArmed)
+            {
+                /* Yes, the reclaims erased the sector of dead records */
+                SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+                SSF_ASSERT(counters.erases >= 1u);
+                SSFFSSimCutAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT, kind);
+                SSFFSUnmount(&vol);
+                break;
+            }
+            SSFFSSimPowerOn(&_ssfFSUTSim);
+            SSFFSUnmount(&vol);
+            /* A header is left wherever the cut fell */
+            isMounted = _SSFFSUTMount(&vol, 2u, &outcome);
+            SSF_ASSERT(outcome != SSF_FS_OUTCOME_NOT_FORMATTED);
+            SSF_ASSERT(isMounted);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", SSF_FS_UT_SMALL, 4, SSF_FS_OUTCOME_OK));
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTCheckRead(&vol, "b", SSF_FS_UT_SMALL, 4, SSF_FS_OUTCOME_OK);
+            SSFFSUnmount(&vol);
+        }
+        SSF_ASSERT(k > 2u);
+    }
+}
+
 /* A 2-sector volume whose app reclaim moves the live records into the reserve (D101) */
 static const SSFFSUTWrite_t _ssfFSUTTwoSec[] =
 {
@@ -7074,6 +7140,7 @@ void SSFFSUnitTest(void)
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
     _SSFFSUTReclaimCuts();
     _SSFFSUTReclaimCutReserve();
+    _SSFFSUTLastHeader();
 #endif
 #if SSF_FS_UT_STD
     _SSFFSUTCopyGen();

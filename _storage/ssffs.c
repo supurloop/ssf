@@ -2694,6 +2694,31 @@ static void _SSFFSDropDecayed(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true unless erasing v would leave no header and an erased sector cannot be given one: */
+/* a cut during that erase, after one that kept the erased sector's header from being written,  */
+/* would leave the volume NOT_FORMATTED (FS-7).                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSKeepHeader(SSFFSVol_t *vol, uint16_t v)
+{
+    uint16_t i;
+    uint16_t erased = SSF_FS_NO_SECTOR;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if (i == v) continue;
+        /* Does another sector hold a header? */
+        if (vol->sector[i].state == SSF_FS_SECTOR_DATA) return true;
+        if ((vol->sector[i].state == SSF_FS_SECTOR_ERASED) && (erased == SSF_FS_NO_SECTOR))
+        { erased = i; }
+    }
+    /* No, is there an erased sector to give one? */
+    if (erased == SSF_FS_NO_SECTOR) return true;
+    return _SSFFSWriteHeader(vol, erased);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Reclaims sector v: moves its live records, then erases it; OK, FULL or DEVICE.                */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
@@ -2805,6 +2830,8 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
         }
     }
     SSF_REQUIRE(sec->state == SSF_FS_SECTOR_NEEDS_ERASE);
+    /* Would the erase leave no header, and did giving an erased sector one fail? */
+    if (_SSFFSKeepHeader(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
     return _SSFFSEraseStart(vol, v);
 }
 

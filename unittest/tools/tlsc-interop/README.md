@@ -35,7 +35,7 @@ rows; policy 0, every `SSF_TLSC_CONFIG_GROUP_*` 0; policy 2, `SSF_TLSC_CONFIG_PQ
 h384, the SecP256r1MLKEM768 or SecP384r1MLKEM1024 share in ClientHello1 with X25519MLKEM768 listed;
 `SSF_TLSC_CONFIG_MLDSA` 0 and 1; all three ML-DSA sets, and those with
 `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG=24000`), each pair with the same options since they can change
-the session's size. The two all-set clients also compile `ssfmldsa.c`, `ssfx509.c`, `ssfpkey.c` and
+the session's size. The two all-set clients also compile `ssfmldsa.c`, `ssfx509.c`, `ssfx509sig.c`, `ssfpkey.c` and
 `ssfcms.c` again, against a copy of `ssfmldsa_opt.h` with every set on (the unit-test objects have
 the default sets, ML-DSA-65 and -87). It then generates fresh certificates
 (`gen-certs.sh`, valid 30 days, in a temporary directory) and runs `interop.py`.

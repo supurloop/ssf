@@ -23,7 +23,7 @@ Encoding and decoding interfaces.
 | ssfubjson | UBJSON (Universal Binary JSON) parser/generator | ssfubjson.c, ssfubjson.h | [ssfubjson.md](../docs/_codec/ssfubjson.md) |
 | ssfutf8 | Strict UTF-8 (RFC 3629) validator, decoder and encoder | ssfutf8.c, ssfutf8.h | [ssfutf8.md](../docs/_codec/ssfutf8.md) |
 | ssfuri | Strict RFC 3986 URI parser, http(s) splitter, reference resolver and percent codec | ssfuri.c, ssfuri.h | [ssfuri.md](../docs/_codec/ssfuri.md) |
-| ssfx509 | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier | ssfx509.c, ssfx509enc.c, ssfx509.h, ssfx509_int.h | [ssfx509.md](../docs/_codec/ssfx509.md) |
+| ssfx509 | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier | ssfx509.c, ssfx509sig.c, ssfx509path.c, ssfx509enc.c, ssfx509.h, ssfx509_int.h | [ssfx509.md](../docs/_codec/ssfx509.md) |
 
 ## See Also
 

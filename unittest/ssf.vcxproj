@@ -179,6 +179,8 @@
     <ClCompile Include="_codec\ssfubjson_ut.c" />
     <ClCompile Include="..\_codec\ssfx509.c" />
     <ClCompile Include="..\_codec\ssfx509enc.c" />
+    <ClCompile Include="..\_codec\ssfx509sig.c" />
+    <ClCompile Include="..\_codec\ssfx509path.c" />
     <ClCompile Include="_codec\ssfx509_ut.c" />
     <ClCompile Include="..\_codec\ssfpem.c" />
     <ClCompile Include="_codec\ssfpem_ut.c" />

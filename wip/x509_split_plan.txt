@@ -3,7 +3,7 @@ SSFX509 SPLIT AND SIMPLIFICATION PLAN
 Date   : 2026-12-18
 Basis  : wip/complexity_audit.txt (ssfx509: 4250 code lines, 994 decision points, three
          functions over CC 85). Code at commit dd7e3a9 (branch mqtt).
-Status : IN PROGRESS. X1, X3, X4, X5 and the first X6 item done.
+Status : IN PROGRESS. X1-X5 and the first X6 item done.
 
 GOAL
 ----
@@ -23,13 +23,22 @@ X1. Split the encoder into _codec/ssfx509enc.c                                  
       Build lists: the four ninja files, ssf.vcxproj(.filters), _codec/README.md, ssfx509.md.
       Fuzz and coverage builds pick up the file by glob; tlsc-interop needs no change.
 
-X2. Split signature verification and chain checking                                   OPEN
+X2. Split signature verification and chain checking                                   DONE
     ssfx509sig.c: VerifySignatureKey / VerifySignature / CheckSignature /
     VerifyCertSignature, DecodePubKeyDER / PEM, RSA key policy, digest and PQ selectors
     (lines 3617-4750). ssfx509path.c: VerifyChain*, name constraints, hostname / IP match,
     anchor search, path-cert checks (lines 3443-3616, 4754-5677). ssfx509.c keeps parsing and
     the IsKey* / IsSig* predicates. Shared statics become internal _SSFX509* functions.
     Decide: whether three new files is worth it, or only X1 plus X3-X5 inside ssfx509.c.
+    Decided 2026-12-18: split into the three files.
+    Results: ssfx509.c 1269 code lines, ssfx509sig.c 861, ssfx509path.c 878 (ssfx509enc.c
+      1232). ssfx509_int.h adds the RSA scheme switches, the trace context, 18 more OIDs and
+      _SSFX509MemEqI / ParseSPKI / SLHDSAOid / ParsePSSParams / RSAKeyPolicyOK. Links: sig
+      needs ssfx509.c; path needs ssfx509.c and sig; enc needs ssfx509.c. Each file includes
+      the headers it uses. Build lists, tlsc-interop (ssfx509sig.c rebuilt with every ML-DSA
+      set) and docs updated. M4 -Os text +75 B (trace on) / +35 B (off): cross-file calls no
+      longer inline, and each file has its own __FILE__ string; frames unchanged. x509, cms,
+      tlsc, tlsd and awsprov tests pass; warning-free with RSA / PQ / trace options off.
 
 X3. _SSFX509VerifySigKey (CC 88, 477 lines)                                            DONE
     One function per scheme, each under its own #if: ECDSA, RSA PKCS#1, RSA-PSS, Ed25519,
@@ -79,6 +88,8 @@ X6. Smaller items                                                               
     - IsKey* / IsSig* (20+ one-line OID predicates): optionally one enum-returning
       SSFX509KeyAlg / SSFX509SigAlg; that is an API change, so the old names would stay as
       wrappers. Decide separately.
+      Decided 2026-12-18: add SSFX509KeyAlg / SSFX509SigAlg and drop the old names
+      (breaking; callers in ssftlsc, ssftlsd, ssfcms, ssfawsprov and tests updated).
 
 EXPECTED SIZES (code lines, comments and blanks stripped; raw lines about 1.45x)
 ----------------------------------------------------------------------------------

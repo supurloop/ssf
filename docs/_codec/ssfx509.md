@@ -7,9 +7,11 @@ and PKCS#10 CSR (RFC 2986) generator, a chain verifier with hostname matching, a
 file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25519, HSS / LMS
 (RFC 9802), ML-DSA (RFC 9881) and SLH-DSA (RFC 9909).
 
-Sources: `ssfx509.c` (parsing and verification) and `ssfx509enc.c` (generation); both are needed
-to link the generation functions, and `ssfx509.c` alone serves a build that only parses and
-verifies. `ssfx509_int.h` is private to the two.
+Sources: `ssfx509.c` (parsing), `ssfx509sig.c` (signature verification and public key files),
+`ssfx509path.c` (chain verification and hostname matching) and `ssfx509enc.c` (generation). Link
+each file whose functions are called, with the files those functions need: signature
+verification needs `ssfx509.c`, chain verification needs `ssfx509.c` and `ssfx509sig.c`, and
+generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
 
 [Dependencies](#dependencies) | [Limitations](#limitations) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 

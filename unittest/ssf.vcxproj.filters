@@ -456,6 +456,12 @@
     <ClCompile Include="..\_codec\ssfx509enc.c">
       <Filter>_codec</Filter>
     </ClCompile>
+    <ClCompile Include="..\_codec\ssfx509sig.c">
+      <Filter>_codec</Filter>
+    </ClCompile>
+    <ClCompile Include="..\_codec\ssfx509path.c">
+      <Filter>_codec</Filter>
+    </ClCompile>
     <ClCompile Include="_codec\ssfx509_ut.c">
       <Filter>_codec</Filter>
     </ClCompile>

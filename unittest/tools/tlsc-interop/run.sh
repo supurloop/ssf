@@ -37,8 +37,8 @@ build(){ # name ssftlsc.c-source extra-defines (the driver gets them too: they m
   gcc -O1 $F $INC $3 -c "$2" -o "$WORK/$1_tlsc.o"
   gcc -O1 $F $INC $3 "$HERE/tlsc_interop.c" "$WORK/$1_tlsc.o" $OBJS $F -o "$WORK/$1" -lm -lpthread; }
 # Every module whose code or types follow the ML-DSA sets is compiled again with them
-MLSRC="../_crypto/ssfmldsa.c ../_codec/ssfx509.c ../_codec/ssfpkey.c ../_crypto/ssfcms.c"
-MLOBJS=$(for o in $OBJS; do case $o in */ssfmldsa.o|*/ssfx509.o|*/ssfpkey.o|*/ssfcms.o) ;; *) echo $o ;; esac; done)
+MLSRC="../_crypto/ssfmldsa.c ../_codec/ssfx509.c ../_codec/ssfx509sig.c ../_codec/ssfpkey.c ../_crypto/ssfcms.c"
+MLOBJS=$(for o in $OBJS; do case $o in */ssfmldsa.o|*/ssfx509.o|*/ssfx509sig.o|*/ssfpkey.o|*/ssfcms.o) ;; *) echo $o ;; esac; done)
 mkdir "$WORK/optml"   # ssfmldsa_opt.h with every set on, found before ../_opt
 sed 's/^#define \(SSF_MLDSA_CONFIG_ENABLE_[468][457]\) .*/#define \1 (1u)/' ../_opt/ssfmldsa_opt.h \
     > "$WORK/optml/ssfmldsa_opt.h"

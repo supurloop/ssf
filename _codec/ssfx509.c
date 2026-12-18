@@ -1432,6 +1432,172 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if an AlgorithmIdentifier is at *pos, setting its OID and parameters.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseAlgId(SSFASN1Cursor_t *pos, const uint8_t **oidOut, uint32_t *oidLenOut,
+                               const uint8_t **paramsOut, uint32_t *paramsLenOut)
+{
+    SSFASN1Cursor_t algInner;
+
+    SSF_REQUIRE(pos != NULL);
+    SSF_REQUIRE(oidOut != NULL);
+    SSF_REQUIRE(oidLenOut != NULL);
+    SSF_REQUIRE(paramsOut != NULL);
+    SSF_REQUIRE(paramsLenOut != NULL);
+
+    if (!SSFASN1DecOpenConstructed(pos, SSF_ASN1_TAG_SEQUENCE, &algInner, pos)) return false;
+    if (!SSFASN1DecGetOIDRaw(&algInner, oidOut, oidLenOut, &algInner)) return false;
+
+    /* Are algorithm parameters (e.g., PSS params) present? */
+    if (algInner.bufLen > 0u)
+    {
+        /* Yes, are they not one well-formed element? */
+        if (!_SSFX509IsOneDER(algInner.buf, algInner.bufLen))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No, keep them for the verifier */
+        *paramsOut = algInner.buf;
+        *paramsLenOut = algInner.bufLen;
+    }
+    else
+    {
+        /* No */
+        *paramsOut = NULL;
+        *paramsLenOut = 0u;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a Name is at *pos, recorded with its raw bytes into name, else false.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseName(SSFASN1Cursor_t *pos, SSFX509Name_t *nameOut)
+{
+    SSFASN1Cursor_t nameSeq;
+    const uint8_t *nameStart;
+
+    SSF_REQUIRE(pos != NULL);
+    SSF_REQUIRE(nameOut != NULL);
+
+    nameStart = pos->buf;
+    if (!SSFASN1DecOpenConstructed(pos, SSF_ASN1_TAG_SEQUENCE, &nameSeq, pos)) return false;
+    nameOut->raw = nameStart;
+    nameOut->rawLen = (uint32_t)(pos->buf - nameStart);
+    return _SSFX509ParseDN(&nameSeq, nameOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the TBS version and serialNumber at *pos are well formed, set in cert.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseVersionSerial(SSFASN1Cursor_t *pos, SSFX509Cert_t *certInOut)
+{
+    uint16_t tag;
+
+    SSF_REQUIRE(pos != NULL);
+    SSF_REQUIRE(certInOut != NULL);
+
+    certInOut->version = 0;
+
+    /* Is the optional [0] EXPLICIT version present (default v1 = 0)? */
+    if ((SSFASN1DecPeekTag(pos, &tag)) && (tag == SSF_ASN1_CONTEXT_EXPLICIT(0)))
+    {
+        SSFASN1Cursor_t verInner;
+        uint64_t ver;
+
+        /* Yes, decode it */
+        if (!SSFASN1DecOpenConstructed(pos, SSF_ASN1_CONTEXT_EXPLICIT(0), &verInner, pos))
+            return false;
+        if (!SSFASN1DecGetIntU64(&verInner, &ver, &verInner)) return false;
+
+        /* Is it anything but v2 or v3 with nothing after it (DER omits the DEFAULT v1)? */
+        if ((ver == 0u) || (ver > 2u) || (!SSFASN1DecIsEmpty(&verInner)))
+        {
+            /* Yes, malformed certificate */
+            return false;
+        }
+        /* No */
+        certInOut->version = (uint8_t)ver;
+    }
+    /* No, v1 */
+
+    /* Serial number */
+    if (!SSFASN1DecGetInt(pos, &certInOut->serial, &certInOut->serialLen, pos)) return false;
+
+    /* Is the serial empty, over 20 octets or negative (RFC 5280 Sec. 4.1.2.2; zero is allowed)? */
+    if ((certInOut->serialLen == 0u) || (certInOut->serialLen > 20u) ||
+        ((certInOut->serial[0] & 0x80u) != 0u))
+    {
+        /* Yes, malformed */
+        return false;
+    }
+    /* No */
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the TBS fields after the key at *pos are well formed and end it, else false.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseTBSTail(SSFASN1Cursor_t *pos, SSFX509Cert_t *certInOut)
+{
+    uint16_t tag;
+
+    SSF_REQUIRE(pos != NULL);
+    SSF_REQUIRE(certInOut != NULL);
+
+    /* Is an optional issuerUniqueID [1] or subjectUniqueID [2] next? */
+    while ((SSFASN1DecPeekTag(pos, &tag)) &&
+           ((tag == SSF_ASN1_CONTEXT_IMPLICIT(1)) || (tag == SSF_ASN1_CONTEXT_IMPLICIT(2))))
+    {
+        /* Yes, does its encoded length overrun the TBSCertificate? */
+        if (!SSFASN1DecSkip(pos, pos))
+        {
+            /* Yes, malformed; a failed skip leaves pos unchanged, so stop rather than spin */
+            return false;
+        }
+        /* No, pos is past the unique ID */
+    }
+
+    /* Are the optional Extensions [3] EXPLICIT present? */
+    if ((SSFASN1DecPeekTag(pos, &tag)) && (tag == SSF_ASN1_CONTEXT_EXPLICIT(3)))
+    {
+        SSFASN1Cursor_t extsOuter;
+        SSFASN1Cursor_t extsSeq;
+
+        /* Yes, is this a v1 or v2 certificate, which may not carry them (RFC 5280 4.1.2.9)? */
+        if (certInOut->version != 2u)
+        {
+            /* Yes */
+            return false;
+        }
+        /* No */
+        if (!SSFASN1DecOpenConstructed(pos, SSF_ASN1_CONTEXT_EXPLICIT(3), &extsOuter, pos))
+            return false;
+        if (!SSFASN1DecOpenConstructed(&extsOuter, SSF_ASN1_TAG_SEQUENCE, &extsSeq, &extsOuter))
+            return false;
+
+        /* Is anything left after the Extensions SEQUENCE? */
+        if (!SSFASN1DecIsEmpty(&extsOuter))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No */
+        if (!_SSFX509ParseExtensions(&extsSeq, certInOut)) return false;
+    }
+
+    /* Is anything left in the TBSCertificate after its last field? */
+    if (!SSFASN1DecIsEmpty(pos))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No */
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if der is one well-formed X.509 certificate, parsed into cert, else false.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
@@ -1440,10 +1606,7 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
     SSFASN1Cursor_t certInner;
     SSFASN1Cursor_t tbsInner;
     SSFASN1Cursor_t pos;
-    SSFASN1Cursor_t algInner;
     SSFASN1Cursor_t validityInner;
-    SSFASN1Cursor_t nameSeq;
-    uint16_t tag;
     const uint8_t *tbsStart;
 
     SSF_REQUIRE(der != NULL);
@@ -1468,69 +1631,15 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
 
     pos = tbsInner;
 
-    certOut->version = 0;
-
-    /* Is the optional [0] EXPLICIT version present (default v1 = 0)? */
-    if ((SSFASN1DecPeekTag(&pos, &tag)) && (tag == SSF_ASN1_CONTEXT_EXPLICIT(0)))
-    {
-        SSFASN1Cursor_t verInner;
-        uint64_t ver;
-
-        /* Yes, decode it */
-        if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_CONTEXT_EXPLICIT(0), &verInner, &pos))
-            return false;
-        if (!SSFASN1DecGetIntU64(&verInner, &ver, &verInner)) return false;
-
-        /* Is it anything but v2 or v3 with nothing after it (DER omits the DEFAULT v1)? */
-        if ((ver == 0u) || (ver > 2u) || (!SSFASN1DecIsEmpty(&verInner)))
-        {
-            /* Yes, malformed certificate */
-            return false;
-        }
-        /* No */
-        certOut->version = (uint8_t)ver;
-    }
-    /* No, v1 */
-
-    /* Serial number */
-    if (!SSFASN1DecGetInt(&pos, &certOut->serial, &certOut->serialLen, &pos)) return false;
-
-    /* Is the serial empty, over 20 octets or negative (RFC 5280 Sec. 4.1.2.2; zero is allowed)? */
-    if ((certOut->serialLen == 0u) || (certOut->serialLen > 20u) ||
-        ((certOut->serial[0] & 0x80u) != 0u))
-    {
-        /* Yes, malformed */
-        return false;
-    }
-    /* No */
+    /* Version and serial number */
+    if (!_SSFX509ParseVersionSerial(&pos, certOut)) return false;
 
     /* Signature algorithm (in TBS) - extract OID and optional parameters */
-    if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &algInner, &pos)) return false;
-    if (!SSFASN1DecGetOIDRaw(&algInner, &certOut->sigAlgOidRaw, &certOut->sigAlgOidRawLen,
-                             &algInner))
-        return false;
-    /* Are algorithm parameters (e.g., PSS params) left in algInner? */
-    if (algInner.bufLen > 0u)
-    {
-        /* Yes, are they not one well-formed element? */
-        if (!_SSFX509IsOneDER(algInner.buf, algInner.bufLen))
-        {
-            /* Yes */
-            return false;
-        }
-        /* No, keep them for the verifier */
-        certOut->sigAlgParams = algInner.buf;
-        certOut->sigAlgParamsLen = algInner.bufLen;
-    }
+    if (!_SSFX509ParseAlgId(&pos, &certOut->sigAlgOidRaw, &certOut->sigAlgOidRawLen,
+                            &certOut->sigAlgParams, &certOut->sigAlgParamsLen)) return false;
 
     /* Issuer Name */
-    {
-        const uint8_t *issuerStart = pos.buf;
-        if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &nameSeq, &pos)) return false;
-        certOut->issuer.raw = issuerStart;
-        certOut->issuer.rawLen = (uint32_t)(pos.buf - issuerStart);
-        if (!_SSFX509ParseDN(&nameSeq, &certOut->issuer)) return false;
-    }
+    if (!_SSFX509ParseName(&pos, &certOut->issuer)) return false;
 
     /* Validity */
     if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &validityInner, &pos))
@@ -1547,13 +1656,7 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
     /* No */
 
     /* Subject Name */
-    {
-        const uint8_t *subjectStart = pos.buf;
-        if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &nameSeq, &pos)) return false;
-        certOut->subject.raw = subjectStart;
-        certOut->subject.rawLen = (uint32_t)(pos.buf - subjectStart);
-        if (!_SSFX509ParseDN(&nameSeq, &certOut->subject)) return false;
-    }
+    if (!_SSFX509ParseName(&pos, &certOut->subject)) return false;
 
     /* Subject Public Key Info */
     {
@@ -1569,75 +1672,13 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
         certOut->pubKeyUnusedBits = 0;
     }
 
-    /* Is an optional issuerUniqueID [1] or subjectUniqueID [2] next? */
-    while ((SSFASN1DecPeekTag(&pos, &tag)) &&
-           ((tag == SSF_ASN1_CONTEXT_IMPLICIT(1)) || (tag == SSF_ASN1_CONTEXT_IMPLICIT(2))))
-    {
-        /* Yes, does its encoded length overrun the TBSCertificate? */
-        if (!SSFASN1DecSkip(&pos, &pos))
-        {
-            /* Yes, malformed; a failed skip leaves pos unchanged, so stop rather than spin */
-            return false;
-        }
-        /* No, pos is past the unique ID */
-    }
+    /* Unique IDs, Extensions, and nothing after them */
+    if (!_SSFX509ParseTBSTail(&pos, certOut)) return false;
 
-    /* Are the optional Extensions [3] EXPLICIT present? */
-    if ((SSFASN1DecPeekTag(&pos, &tag)) && (tag == SSF_ASN1_CONTEXT_EXPLICIT(3)))
-    {
-        SSFASN1Cursor_t extsOuter;
-        SSFASN1Cursor_t extsSeq;
-
-        /* Yes, is this a v1 or v2 certificate, which may not carry them (RFC 5280 4.1.2.9)? */
-        if (certOut->version != 2u)
-        {
-            /* Yes */
-            return false;
-        }
-        /* No */
-        if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_CONTEXT_EXPLICIT(3), &extsOuter, &pos))
-            return false;
-        if (!SSFASN1DecOpenConstructed(&extsOuter, SSF_ASN1_TAG_SEQUENCE, &extsSeq, &extsOuter))
-            return false;
-
-        /* Is anything left after the Extensions SEQUENCE? */
-        if (!SSFASN1DecIsEmpty(&extsOuter))
-        {
-            /* Yes */
-            return false;
-        }
-        /* No */
-        if (!_SSFX509ParseExtensions(&extsSeq, certOut)) return false;
-    }
-
-    /* Is anything left in the TBSCertificate after its last field? */
-    if (!SSFASN1DecIsEmpty(&pos))
-    {
-        /* Yes */
-        return false;
-    }
-    /* No */
-
-    /* After TBS: signatureAlgorithm SEQUENCE (outer copy) */
-    if (!SSFASN1DecOpenConstructed(&certInner, SSF_ASN1_TAG_SEQUENCE, &algInner, &certInner))
-        return false;
-    if (!SSFASN1DecGetOIDRaw(&algInner, &certOut->outerSigAlgOidRaw,
-                              &certOut->outerSigAlgOidRawLen, &algInner))
-        return false;
-
-    /* Are outer algorithm parameters present? */
-    if (algInner.bufLen > 0u)
-    {
-        /* Yes, are they not one well-formed element? */
-        if (!_SSFX509IsOneDER(algInner.buf, algInner.bufLen))
-        {
-            /* Yes */
-            return false;
-        }
-        /* No, keep them so the verifier can compare against the signed TBS copy */
-        certOut->outerSigAlgParams = algInner.buf;
-        certOut->outerSigAlgParamsLen = algInner.bufLen;
-    }
+    /* After TBS: signatureAlgorithm SEQUENCE (outer copy), kept to compare with the TBS copy */
+    if (!_SSFX509ParseAlgId(&certInner, &certOut->outerSigAlgOidRaw,
+                            &certOut->outerSigAlgOidRawLen, &certOut->outerSigAlgParams,
+                            &certOut->outerSigAlgParamsLen)) return false;
 
     /* signatureValue BIT STRING */
     if (!SSFASN1DecGetBitString(&certInner, &certOut->signature, &certOut->signatureLen,

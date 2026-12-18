@@ -3,7 +3,7 @@ SSFX509 SPLIT AND SIMPLIFICATION PLAN
 Date   : 2026-12-18
 Basis  : wip/complexity_audit.txt (ssfx509: 4250 code lines, 994 decision points, three
          functions over CC 85). Code at commit dd7e3a9 (branch mqtt).
-Status : IN PROGRESS. X1, X3, X4, X5 done.
+Status : IN PROGRESS. X1, X3, X4, X5 and the first X6 item done.
 
 GOAL
 ----
@@ -17,7 +17,7 @@ X1. Split the encoder into _codec/ssfx509enc.c                                  
     Build lists (unittest makefiles, features.sh, docs) gain the new file.
     Results: ssfx509.c 2708 code lines (from 3934), ssfx509enc.c 1232, ssfx509_int.h shares
       17 OIDs, _SSFX509OIDMatch, _SSFX509IsPrintableChar and _UB_DNS_NAME. M4 -Os text
-      24147 -> 16671 + 7475 = 24146 B; stack frames identical except _SSFX509EncSPKIContent
+      24121 -> 24110 B in all; stack frames identical except _SSFX509EncSPKIContent
       48 -> 40 B. x509 and cms unit tests pass (scratch driver). namecheck, linkcheck pass;
       doccheck has one failure from before (ssfx509.md "in/out" direction, VerifyChainLimit).
       Build lists: the four ninja files, ssf.vcxproj(.filters), _codec/README.md, ssfx509.md.
@@ -38,8 +38,8 @@ X3. _SSFX509VerifySigKey (CC 88, 477 lines)                                     
       (CC 8-15) take one _SSFX509SigCheck_t; _SSFX509RSAPKCS1Alg (CC 5) maps the PKCS#1 OIDs;
       the dispatcher is CC 27. Each scheme has one call site so it inlines: with two ECDSA /
       PKCS#1 calls the verify path took two frames, 208 + 120 B vs 160 B (trace off).
-      M4 -Os, trace off: text 11395 -> 11397 B, VerifySigKey frame 160 -> 168 B. Trace on:
-      16693 -> 16703 B, 408 -> 416 B. Checks, order and trace text unchanged. x509 and cms
+      M4 -Os text +48 B (trace on) / +40 B (off); VerifySigKey frame 408 -> 416 B / 160 ->
+      168 B. Checks, order and trace text unchanged. x509 and cms
       tests pass; compiles warning-free with PSS / PKCS#1 / every PQ scheme / trace off.
 
 X4. _SSFX509ParseExtensions (CC 103, 524 lines)                                        DONE
@@ -50,7 +50,7 @@ X4. _SSFX509ParseExtensions (CC 103, 524 lines)                                 
       NameConstraints (CC 5-25) and the loop (CC 21, from 103). Not a {oid, parser} table:
       indirect calls cannot inline, so each parse would take a second frame; an else-if
       chain with one call per parser keeps one. NameConstraints takes no critical flag (it
-      rejects any unreadable value). M4 -Os +6 B text; SSFX509Parse frame 232 B unchanged.
+      rejects any unreadable value). M4 -Os +44 B text; SSFX509Parse frame 232 B unchanged.
       Checks and their order unchanged; x509 and cms tests pass.
 
 X5. SSFX509VerifyChainLimit (CC 91, 416 lines)                                         DONE
@@ -66,12 +66,16 @@ X5. SSFX509VerifyChainLimit (CC 91, 416 lines)                                  
       _SSFX509CheckCriticalExts and _SSFX509CheckHostname; SSFX509VerifyChainLimit is the
       argument checks and the stage list (from CC 91). Name Constraints is two stages, not
       one with a flag, so every stage has one call site and inlines. The "parse path[i] then
-      check" helper was not added: each stage's loop differs. M4 -Os: text -30 B (trace on)
-      / -34 B (off); VerifyChainLimit frame 2152 -> 2168 B / 1888 -> 1904 B (the struct).
+      check" helper was not added: each stage's loop differs. M4 -Os: text +8 B (trace on)
+      / +4 B (off); VerifyChainLimit frame 2152 -> 2168 B / 1888 -> 1904 B (the struct).
       Checks, their order and trace text unchanged; x509 and cms tests pass.
 
 X6. Smaller items                                                                       OPEN
     - SSFX509Parse (CC 47): pull out the TBS header (version, serial, sig alg, validity).
+      DONE: _SSFX509ParseVersionSerial (CC 12), _SSFX509ParseAlgId (CC 5, the TBS and outer
+      AlgorithmIdentifier), _SSFX509ParseName (CC 2, issuer and subject), _SSFX509ParseTBSTail
+      (CC 13, unique IDs, Extensions, end of TBS); SSFX509Parse CC 47 -> 18. Validity stays
+      inline (four lines). M4 -Os +42 B text; SSFX509Parse frame 232 -> 216 B.
     - IsKey* / IsSig* (20+ one-line OID predicates): optionally one enum-returning
       SSFX509KeyAlg / SSFX509SigAlg; that is an API change, so the old names would stay as
       wrappers. Decide separately.
@@ -87,6 +91,14 @@ EXPECTED SIZES (code lines, comments and blanks stripped; raw lines about 1.45x)
   ssfx509.h          316    316     (unchanged)
   Decision 2026-12-18: close enough to the 1000-line guide; no further splitting (no
   separate extension-parser file, encoder stays one file at ~1230).
+
+SIZE NOTE
+---------
+  Text figures above came first from a baseline built from a copy at another path; the
+  assert macro stores __FILE__, so those deltas were off by the path length (38 B). Figures
+  here are rebuilt from one path per commit. M4 -Os text, trace on / off, ssfx509.c +
+  ssfx509enc.c: dd7e3a9 24121 / 18823 B, after X1-X5 and X6 (first item) 24252 / 18942 B
+  (+131 / +119 B, about 0.5%), nearly all from the SSF_REQUIRE checks of the new functions.
 
 ORDER AND CHECKS
 ----------------

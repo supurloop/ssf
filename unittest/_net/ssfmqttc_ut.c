@@ -393,6 +393,8 @@ static void _SSFMQTTCUTPeerPost(void)
 }
 #endif /* SSF_CONFIG_SM_UNIT_TEST */
 static SSFMQTTCEvent_t _utEventStopOn;        /* The event callback Stops on it, once */
+static void *_utStopWipe;                     /* Zeroed after that Stop, as an app may */
+static size_t _utStopWipeSize;
 static SSFMQTTCEvent_t _utEventPubOn;         /* The event callback publishes on it, once */
 static const SSFMQTTCOpts_t *_utStoppedStartOpts;  /* STOPPED callback Starts with these, once */
 static bool _utStoppedSeen;                   /* STOPPED reported; the app loop may DeInit */
@@ -431,6 +433,8 @@ static void _SSFMQTTCUTRecordReset(void)
     _utPeerEvents = 0;
 #endif
     _utEventStopOn = SSF_MQTTC_EVENT_MIN;
+    _utStopWipe = NULL;
+    _utStopWipeSize = 0;
     _utEventPubOn = SSF_MQTTC_EVENT_MIN;
     _utStoppedStartOpts = NULL;
     _utStoppedSeen = false;
@@ -506,7 +510,12 @@ static void _SSFMQTTCUTEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t 
         (_utTlsHelloSentAtFail < 0))
     { _utTlsHelloSentAtFail = SSFTLSCIsClientHelloSent(_utTlsProbe) ? 1 : 0; }
 #endif
-    if (event == _utEventStopOn) { _utEventStopOn = SSF_MQTTC_EVENT_MIN; SSFMQTTCStop(); }
+    if (event == _utEventStopOn)
+    {
+        _utEventStopOn = SSF_MQTTC_EVENT_MIN;
+        SSFMQTTCStop();
+        if (_utStopWipe != NULL) memset(_utStopWipe, 0, _utStopWipeSize);
+    }
     if (event == SSF_MQTTC_EVENT_STOPPED)
     {
         _utStoppedSeen = true;
@@ -4715,6 +4724,97 @@ static void _SSFMQTTCUTScenarioStopPaths(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests that nothing the options point to is read after Stop() (AWSP-1): the app may wipe them  */
+/* at once, while an event that reads them is still queued or is being handled.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioStopWipesOpts(void)
+{
+    static const SSFMQTTCUTEventRec_t stopped[] =
+    { { SSF_MQTTC_EVENT_STOPPED, SSF_MQTTC_REASON_NONE } };
+    static const SSFMQTTCUTEventRec_t connStop[] =
+    {
+        { SSF_MQTTC_EVENT_CONNECTED, SSF_MQTTC_REASON_NONE },
+        { SSF_MQTTC_EVENT_STOPPED, SSF_MQTTC_REASON_NONE },
+    };
+    SSFMQTTCOpts_t opts;
+    SSFMQTTCSub_t subs[1];
+    char host[8];
+    char clientId[SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE];
+    uint32_t i;
+
+    /* Stop before START is handled: the host is not read, nothing is opened */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    memcpy(host, "mock", 5u);
+    opts.host = host;
+    SSFMQTTCStart(&opts);
+    SSFMQTTCStop();
+    memset(host, 0, sizeof(host));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
+    SSF_ASSERT(_utMock.openCount == 0);
+    _SSFMQTTCUTExpectEvents(stopped, 1);
+    _SSFMQTTCUTEnd();
+
+    /* Stop with TRANSPORT_OPEN queued: the client id is not read, though the app reuses its */
+    /* memory at once for one too large to fit a tx block; no CONNECT is sent                */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    memcpy(clientId, "ut", 3u);
+    opts.clientId = clientId;
+    _utMock.pollResult = SSF_NET_IO_WANT_WRITE;
+    SSFMQTTCStart(&opts);
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTING);
+    _utMock.pollResult = SSF_NET_IO_SUCCESS;
+    (void)SSFMQTTCTask(NULL);
+    SSFMQTTCStop();
+    memset(clientId, 'x', sizeof(clientId) - 1u);
+    clientId[sizeof(clientId) - 1u] = 0;
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
+    _SSFMQTTCUTExpectTx(NULL, 0);
+    _SSFMQTTCUTExpectEvents(stopped, 1);
+    _SSFMQTTCUTEnd();
+
+    /* Stop with CONNACK queued: no CONNECTED, the filters are not read, no SUBSCRIBE */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    subs[0] = _utOneSub[0];
+    opts.subsOpt = subs;
+    SSFMQTTCStart(&opts);
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+    for (i = 0; i < 4u; i++) (void)SSFMQTTCTask(NULL);
+    SSFMQTTCStop();
+    memset(subs, 0, sizeof(subs));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
+    _SSFMQTTCUTExpectTx(NULL, 0);
+    _SSFMQTTCUTExpectEvents(stopped, 1);
+    _SSFMQTTCUTEnd();
+
+    /* Stop from the CONNECTED callback, the filters wiped there: no SUBSCRIBE, a DISCONNECT */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    subs[0] = _utOneSub[0];
+    opts.subsOpt = subs;
+    _utEventStopOn = SSF_MQTTC_EVENT_CONNECTED;
+    _utStopWipe = subs;
+    _utStopWipeSize = sizeof(subs);
+    SSFMQTTCStart(&opts);
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
+    _SSFMQTTCUTExpectEvents(connStop, 2);
+    _SSFMQTTCUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Tests what the STOPPED callback may do: Start() there, DeInit() after SSFSMTask() (C04).      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioStoppedCallback(void)
@@ -5887,6 +5987,7 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioSubscribeTimeoutQueued();
     _SSFMQTTCUTScenarioWill();
     _SSFMQTTCUTScenarioStopPaths();
+    _SSFMQTTCUTScenarioStopWipesOpts();
     _SSFMQTTCUTScenarioStopFromCallback();
     _SSFMQTTCUTScenarioStoppedCallback();
     _SSFMQTTCUTScenarioWipe();

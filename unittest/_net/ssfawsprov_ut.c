@@ -1826,6 +1826,7 @@ static SSFAWSProvUTDone_t _utDone;
 static SSFAWSProvWork_t _utWork;
 static SSFAWSProvOpts_t _utOpts;
 static uint32_t _utAppEvents[SSF_MQTTC_EVENT_MAX];
+static bool _utStopOnConnected;               /* The app event callback Stops on CONNECTED */
 static char _utCsrAcc[SSF_AWSPROV_UT_RX_SIZE];
 static size_t _utCsrAccLen;
 static uint8_t _utBkPkt[SSF_AWSPROV_UT_RX_BLOCK + 512u];
@@ -2208,6 +2209,11 @@ static void _SSFAWSProvUTAppEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReas
     SSF_ASSERT((event > SSF_MQTTC_EVENT_MIN) && (event < SSF_MQTTC_EVENT_MAX));
     (void)reason;
     _utAppEvents[event]++;
+    if ((event == SSF_MQTTC_EVENT_CONNECTED) && _utStopOnConnected)
+    {
+        _utStopOnConnected = false;
+        SSFAWSProvStop();
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3077,6 +3083,27 @@ static void _SSFAWSProvUTSmStopAt(uint32_t at)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Stop from the app event callback on CONNECTED (AWSP-1): the work set is wiped, so ssfmqttc     */
+/* must not subscribe from its topics; it stops with no done callback.                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFAWSProvUTSmStopConnected(void)
+{
+    _SSFAWSProvUTSmBegin(SSF_AWSPROV_UT_TX_BLOCK);
+    _utStopOnConnected = true;
+    SSFAWSProvStart(&_utWork, &_utOpts, _SSFAWSProvUTDoneFn, &_utDone, _SSFAWSProvUTAppEvent,
+                    _utAppEvents);
+    _SSFAWSProvUTPumpUntilStopped();
+    SSF_ASSERT(_utStopOnConnected == false);
+    SSF_ASSERT(_utBk.connectCount == 1u);
+    SSF_ASSERT(_utBk.subscribeCount == 0);
+    SSF_ASSERT(_utDone.count == 0);
+    SSF_ASSERT(_utAppEvents[SSF_MQTTC_EVENT_READY] == 0);
+    SSF_ASSERT(_utAppEvents[SSF_MQTTC_EVENT_STOPPED] == 1u);
+    SSF_ASSERT(_SSFAWSProvUTIsZero(&_utWork, sizeof(_utWork)));
+    _SSFAWSProvUTSmEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Design by contract.                                                                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAWSProvUTSmDbc(void)
@@ -3752,6 +3779,7 @@ static void _SSFAWSProvUTStateMachine(void)
     _SSFAWSProvUTSmLate();
     _SSFAWSProvUTSmNoSleep();
     for (i = 0; i < SSF_AWSPROV_UT_STOP_COUNT; i++) _SSFAWSProvUTSmStopAt(i);
+    _SSFAWSProvUTSmStopConnected();
     _SSFAWSProvUTSmDbc();
     _SSFAWSProvUTCred();
 }

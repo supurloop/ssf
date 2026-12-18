@@ -250,8 +250,9 @@ The [`_opt/ssfsm_opt.h`](../../_opt/ssfsm_opt.h) defaults allow for this.
 
 ### Start options (`SSFMQTTCOpts_t`)
 
-**Everything `opts` points to must stay valid and unchanged from `Start()` until STOPPED**; it
-is re-read on every reconnect. Wipe credentials after STOPPED if needed.
+**Everything `opts` points to must stay valid and unchanged from `Start()` until `Stop()`**; it
+is re-read on every reconnect, but never after `Stop()`, so it may be wiped or freed once `Stop()`
+returns, even within an event callback.
 
 Strings follow the [UTF-8 and length rules](#design).
 
@@ -402,7 +403,7 @@ any failure it closes without DISCONNECT (the will fires), reports `CONNECT_FAIL
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `opts` | in | `const SSFMQTTCOpts_t *` | [Start options](#start-options-ssfmqttcopts_t); must stay valid until STOPPED. Non-`NULL`. |
+| `opts` | in | `const SSFMQTTCOpts_t *` | [Start options](#start-options-ssfmqttcopts_t); must stay valid until `Stop()`. Non-`NULL`. |
 
 **Returns:** nothing. Asserts unless STOPPED, if an option breaks its constraint, or if the
 CONNECT does not fit `txBlockSize`.
@@ -496,7 +497,8 @@ queue, sends DISCONNECT, calls `shutdown()` until delivered, then closes, all wi
 `txPublishTimeout`; otherwise it aborts at once. STOPPED is reported later from `SSFSMTask()`.
 Pending publishes complete `false` (a QoS 1 PUBACK that arrives in time still gives `true`);
 queued and newly arriving inbound publishes are discarded unacknowledged. From rxPublish, the
-stop starts after the callback returns, so its PUBACK goes first. Asserts if not started.
+stop starts after the callback returns, so its PUBACK goes first. Nothing `opts` points to is
+read after it returns. Asserts if not started.
 
 **Returns:** nothing.
 

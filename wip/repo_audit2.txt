@@ -42,7 +42,7 @@ FS-6    Medium  ssffs        DONE cut slot, one weak bit: later files vanish at 
 NAND-8  Medium  ssfnand      DONE failed commit read-back, then cut erase: acknowledged data lost
 CMS-1   Medium  ssfcms       2 KB file forces 72 signature checks in one call
 HTTPC-3 Medium  ssfhttpc     cancel + request in headFn: new request sent inside the old body, reset
-AWSP-1  Medium  ssfawsprov   Stop wipes topics ssfmqttc still reads: reset or use after free
+AWSP-1  Medium  ssfawsprov   DONE Stop wipes topics ssfmqttc still reads: reset or use after free
 HTTPD-4 Medium  ssfhttpd     head of a response that did not fit is sent later: answers out of step
 RS-1    Medium  ssfrs        chunk size 4 with 8 symbols: 4 correctable errors reset the device
 X509-2  Low     ssfx509      failed checks against anchors are not limited
@@ -311,7 +311,7 @@ ssfcfg       : read only. ssffssim, ssfnandsim: read and used; ssffssim does not
 PART 5  _net
 =====================================================================================================
 --- ssfawsprov --------------------------------------------------------------------------------------
-AWSP-1  Medium  [experiment]  _net/ssfawsprov.c:1620, :1602
+AWSP-1  Medium  DONE  [experiment]  _net/ssfawsprov.c:1620, :1602
     SSFAWSProvStop() zeroes the work set at once and only then posts the stop to ssfmqttc, whose
     options still point into it (subsOpt). ssfmqttc.md asks that all they point to stays valid until
     STOPPED.
@@ -324,6 +324,10 @@ AWSP-1  Medium  [experiment]  _net/ssfawsprov.c:1620, :1602
     Reach: an application that calls Stop; the broker sets the timing of the CONNACK.
     Fix: have SSFMQTTCStop() set a flag that makes the TRANSPORT_OPEN and CONNACK handlers do
       nothing, which covers both; or keep the topics outside the work set and correct the docs.
+    DONE: the first way, at each read rather than per event: once Stop() has returned, ssfmqttc
+      does not open the host, encode CONNECT, act on CONNACK, subscribe or retry from the filters,
+      or read them for a SUBACK or SSFMQTTCGetSubResult(). That covers the CONNECTED callback too,
+      where Subscribing's ENTRY follows at once. ssfmqttc.md now lets opts go at Stop().
 
 --- ssfhttpc ----------------------------------------------------------------------------------------
 HTTPC-3  Medium  [experiment]  _net/ssfhttpc.c:2404, assert at :2410

@@ -848,6 +848,8 @@ static bool _SSFMQTTCRxControlPost(const uint8_t *pkt, size_t pktLen)
             /* Was this filter refused, granted above or granted below the QoS requested? */
             if (codes[i] == SSF_MQTT_PKT_SUBACK_FAILURE)
             { _mqttc.subAckRefused |= (uint16_t)(1u << idx); }
+            /* Stopped? The filters may be gone, and the SUBACK is not acted on (AWSP-1) */
+            else if (_mqttc.isStarted == false) continue;
             else if (codes[i] > (uint8_t)_mqttc.opts.subsOpt[idx].qos) ev.isQosExceeded = 1;
             else if (codes[i] < (uint8_t)_mqttc.opts.subsOpt[idx].qos)
             { _mqttc.subAckDowngraded |= (uint16_t)(1u << idx); }
@@ -1393,6 +1395,8 @@ static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
     case SSF_SM_EVENT_ENTRY:
         _mqttc.state = SSF_MQTTC_STATE_CONNECTING;
         SSFSMStartTimer(SSF_SM_EVENT_MQTTC_TO_CONNECT, _mqttc.opts.connectTimeout);
+        /* Stopped before START was handled? The host may be gone; STOP is queued (AWSP-1) */
+        if (_mqttc.isStarted == false) break;
         if (_mqttc.transport->open(_mqttc.transport, _mqttc.opts.host,
                                    SSF_MQTTC_CONFIG_MAX_HOST_SIZE, _mqttc.opts.port))
         { _mqttc.link = SSF_MQTTC_LINK_OPENING; }
@@ -1401,8 +1405,11 @@ static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
 
     case SSF_SM_EVENT_MQTTC_TRANSPORT_OPEN:
     {
-        SSFMQTTCTxBlock_t *b = _SSFMQTTCTxBlockAlloc(SSF_MQTT_PKT_CONNECT);
+        SSFMQTTCTxBlock_t *b;
 
+        /* Stopped? The client id, will and credentials may be gone; STOP is queued (AWSP-1) */
+        if (_mqttc.isStarted == false) break;
+        b = _SSFMQTTCTxBlockAlloc(SSF_MQTT_PKT_CONNECT);
         SSF_ASSERT(b != NULL);
         /* Fits: checked by Start() */
         SSFMQTTPktEncodeConnect(SSF_MQTTC_TX_DATA(b), _mqttc.txBlockSize, &b->len,
@@ -1420,6 +1427,8 @@ static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
         SSFMQTTCEvConnAck_t ev;
 
         SSF_SM_EVENT_DATA_ALIGN(ev);
+        /* Stopped? No session, so no CONNECTED and no SUBSCRIBE; STOP is queued (AWSP-1) */
+        if (_mqttc.isStarted == false) break;
         /* Was it accepted with Session Present set, which a clean session forbids? */
         if ((ev.code == 0) && ev.sessionPresent)
         {
@@ -1480,6 +1489,8 @@ static void _SSFMQTTCSessionSubscribe(void)
 
     SSF_REQUIRE(_mqttc.opts.subCount > 0);
 
+    /* Stopped, by the CONNECTED callback? The filters may be gone; STOP is queued (AWSP-1) */
+    if (_mqttc.isStarted == false) return;
     b = _SSFMQTTCTxBlockAlloc(SSF_MQTT_PKT_SUBSCRIBE);
     SSF_ASSERT(b != NULL);
     _mqttc.subscribePacketId = _SSFMQTTCNextPacketId();
@@ -1543,6 +1554,9 @@ static void _SSFMQTTCSessionSubRetry(void)
 
     SSF_REQUIRE(_mqttc.subRefused != 0);
     SSF_REQUIRE(_mqttc.isSubRetryPending == false);
+
+    /* Stopped? The filters may be gone; STOP is queued (AWSP-1) */
+    if (_mqttc.isStarted == false) return;
 
     /* Is no tx block free? */
     if ((b = _SSFMQTTCTxBlockAlloc(SSF_MQTT_PKT_SUBSCRIBE)) == NULL)
@@ -2318,7 +2332,7 @@ bool SSFMQTTCGetSubResult(uint32_t index, uint8_t *resultOut)
     SSF_REQUIRE(index < SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS);
     SSF_REQUIRE(resultOut != NULL);
 
-    if (_mqttc.state != SSF_MQTTC_STATE_CONNECTED) return false;
+    if ((_mqttc.state != SSF_MQTTC_STATE_CONNECTED) || (_mqttc.isStarted == false)) return false;
     SSF_REQUIRE(index < _mqttc.opts.subCount);
     bit = (uint16_t)(1u << index);
     /* Was the filter refused, downgraded or granted as requested? */

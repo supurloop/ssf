@@ -1067,7 +1067,7 @@ however many chains it tries. Set the count to `0` before the first call.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `failedInOut` | in/out | `uint8_t *` | Failed signature checks so far. Non-`NULL`. |
+| `failedInOut` | in-out | `uint8_t *` | Failed signature checks so far. Non-`NULL`. |
 | others | | | As [`SSFX509VerifyChainEx()`](#ssfx509verifychainex) |
 
 **Returns:** as [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose); `false` with

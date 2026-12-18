@@ -117,6 +117,7 @@ static uint8_t *_SSFTLSRecRecvSecret(SSFTLSRec_t *r)
                                                  r->clientAppTrafficSecret;
 }
 
+#if SSF_TLS_CONFIG_ENABLE_TRACE == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: this side's name for traces                                                         */
 /* --------------------------------------------------------------------------------------------- */
@@ -136,6 +137,7 @@ static const char *_SSFTLSRecPeerStr(const SSFTLSRec_t *r)
 
     return (r->role == SSF_TLSREC_ROLE_CLIENT) ? "server" : "client";
 }
+#endif /* SSF_TLS_CONFIG_ENABLE_TRACE == 1 */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Zeroes bufLen bytes at buf; buf may be NULL only when bufLen is 0.                            */

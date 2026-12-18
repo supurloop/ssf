@@ -44,7 +44,7 @@ FS-8    Medium  ssffs    one decayed bit in a live file's slot: 2 sectors, every
 FS-9    Medium  ssffs    DONE cut slot, one weak bit: next write of that name lost or file gone
 FS-14   Medium  ssffs    cut in a reclaim after a Remove on a full volume: FULL for good, Remove too
 FS-15   Medium  ssffs    DONE sector marked obsolete comes back: its sequences given out again
-FS-21   Medium  ssffs    sector marked obsolete comes back: removed files return, Mount fails
+FS-21   Medium  ssffs    DONE sector marked obsolete comes back: removed files return, Mount fails
 FS-16   Medium  ssffs    DONE reclaim indexes sector 65535 after one wrong read (out of bounds)
 FS-17   Medium  ssffs    non-blocking erase, no fault: dead tombstones keep entries, TOO_MANY_FILES
 FS-10   Low     ssffs    2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED (gap in FS-7)
@@ -212,7 +212,7 @@ FS-15  Medium  DONE  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, :2
       of stop, no assert; the only changes are FS-10 stops on 2 sectors, 4 gone and 2 new, as
       the different sequences change torn bits and so the histories.
 
-FS-21  Medium  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, tombstone release
+FS-21  Medium  DONE  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, tombstone release
     Scenario B of FS-15. The reclaim of sector 2 copies its live records and is cut in its
     second obsolete unit with one bit cleared; at the next Mount the sector reads obsolete, so
     tombstones that only its records needed are released. Later the bit reads 1 again, the
@@ -226,6 +226,45 @@ FS-21  Medium  [experiment]  _storage/ssffs.c:456-470 _SSFFSIsObsolete, tombston
       one: for instance count it obsolete once either unit reads programmed (its live records
       are copied before the first unit is programmed), or keep needed tombstones until the
       sector's erase is verified.
+    Re-traced while fixing (the tester's fixed build; sector 3 there): the cut tears obsolete
+      unit 1 of sector 3 after its live records were copied. Mount: sector 3 obsolete, so
+      the tombstone of "n01" (sequence 111, sector 0), needed only by n01's record in sector
+      3 (sequence 109), is not needed and n01's entry is dropped. "a" is created in it. The
+      bit reads erased again: sector 3 is a data sector, n01's record needs the tombstone
+      once more, and Mount needs 4 entries with MAX_FILES 3. Had sector 0 been reclaimed in
+      between, the unneeded tombstone would not have been copied and n01 would read present.
+    Format changes were weighed (more obsolete units with a majority, a retire record in
+      another sector, a two-stage mark): each still has a last unit a cut can leave weak, so
+      only rarer. A verified erase is the only state that cannot read back.
+    DONE (owner's choice of hold until erased, 12-18): a tombstone stays needed while an older
+      record of its name is in a sector not yet verified erased, marked obsolete or not.
+      Mount keeps the slots of a current-generation sector marked obsolete (state still
+      needs-erase, nothing laid out as data) and _SSFFSMountResolve marks a pending name's
+      tombstone needed for an older record there (_SSFFSMountHasKeep goes through it too).
+      _SSFFSMayHoldRecords no longer trusts the obsolete mark, so the runtime release waits
+      for the blank check, as it already did for the sector it erased. _SSFFSReleaseVictim
+      returns such a needs-erase sector first, so a create at a full index erases it to free
+      the entry. No format change. Cost: about 50 lines; Mount reads an obsolete sector's
+      slots once more per index round; after a Mount that finds one, a removed file's entry
+      is held until it is erased (the first step of Reclaim and of the next write; with a
+      non-blocking erase the create returns TOO_MANY_FILES while it runs, as in FS-18).
+      Test _SSFFSUTTombUntilErased: "n" removed, its only record in sector 2 marked obsolete,
+      its tombstone pair in sector 1. Case 0: after Mount the tombstone is needed (red at
+      HEAD). Case 1: MAX_FILES - 1 other files; "z" is created (the write erases sector 2),
+      then obsolete unit 1 reads erased: Mount OK, "n" absent, every file reads. Red at HEAD
+      at units 1 and 16 (Mount TOO_MANY_FILES); with the release-step part left out, the
+      create of "z" fails TOO_MANY_FILES. ssffs.md (Weak bits after a cut) updated.
+      Spot checks: whole ssffs unit test at units 1 and 16, ASan + UBSan and -O3: PASS.
+      ssfnand-upper-p1 and -p16: PASS. Tester: seed 1441 now runs all 300 ops. Final
+      campaign (145200 histories) against the FS-9 commit: stops 1032 -> 719, no assert or
+      crash, okops +93900; most of the drop is FS-10 (NOHDR, 2 sectors: 679 -> 382), the
+      erase order having changed. New stops, each checked: 2 DEVICE (seed 5176, k 0 and 3)
+      are a silent erase failure the tester injected into the erase a create started, found
+      by the next Reclaim's blank check; the tester's retry-after-remount path does not
+      credit faults (a tester gap). 3 MOUNTD TOO_MANY_FILES under read faults diverge from
+      the earlier run well before the stop and are the existing read-fault kind (259 such
+      stops); the one traced fails on a data-sector record after read faults the tester had
+      already flagged.
 
 FS-16  Medium  DONE  [experiment]  _storage/ssffs.c:1941, :2618, :2747-2760
     UBSan: "ssffs.c:1941: index 65535 out of bounds for type 'SSFFSSector_t [32]'", from

@@ -1083,13 +1083,13 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
                 vol->activeSector = i;
             }
         }
-        /* Was the sector scanned only for its sequences? */
+        sec->slotCount = k;
+        /* Was the sector marked obsolete? Its slots stay till its erase, for tombstones (FS-21) */
         if (isData == false)
         {
             sec->dataBottom = SSF_FS_SECTOR_SIZE;
             continue;
         }
-        sec->slotCount = k;
 
         /* May a lost slot's data lie anywhere in the gap, looking erased if it starts with 0xFF? */
         if (isPlaced == false)
@@ -1227,6 +1227,25 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
             ent->tombSequence = slot.sequence;
             ent->tomb.sector = i;
             ent->tomb.slot = k;
+        }
+    }
+
+    /* A record in a sector marked obsolete keeps its name's newer tombstone needed until that   */
+    /* sector is erased: if an obsolete unit later reads erased, the record comes back (FS-21)   */
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if (vol->sector[i].state != SSF_FS_SECTOR_NEEDS_ERASE) continue;
+        for (k = 0; k < vol->sector[i].slotCount; k++)
+        {
+            /* Is the slot unreadable or a tombstone? */
+            if ((_SSFFSReadSlot(vol, i, k, &slot) == false) ||
+                (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE)) continue;
+            f = _SSFFSFind(vol, slot.name);
+            if ((f < 0) || (scr[f].isPending == false)) continue;
+            ent = &vol->entry[f];
+            /* Is it a record older than the name's tombstone? */
+            if ((ent->flags & SSF_FS_ENTRY_HAS_TOMB) && (slot.sequence < ent->tombSequence))
+            { ent->flags |= SSF_FS_ENTRY_TOMB_NEEDED; }
         }
     }
 
@@ -2493,10 +2512,10 @@ static bool _SSFFSMayHoldRecords(const SSFFSVol_t *vol, uint16_t i)
     if (sec->slotCount == 0) return false;
     /* Is it a data sector? */
     if (sec->state == SSF_FS_SECTOR_DATA) return true;
-    /* Is it other than a needs-erase, erasing or excluded sector, the ones not yet blank? */
-    if ((sec->state != SSF_FS_SECTOR_NEEDS_ERASE) && (sec->state != SSF_FS_SECTOR_ERASING) &&
-        (sec->state != SSF_FS_SECTOR_EXCLUDED)) return false;
-    return (_SSFFSIsObsolete(vol->ctx, i) == false);
+    /* Is it a needs-erase, erasing or excluded sector, the ones not yet blank? Marked           */
+    /* obsolete or not: a cut obsolete unit may read erased later, bringing records back (FS-21) */
+    return (sec->state == SSF_FS_SECTOR_NEEDS_ERASE) || (sec->state == SSF_FS_SECTOR_ERASING) ||
+           (sec->state == SSF_FS_SECTOR_EXCLUDED);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2956,6 +2975,19 @@ static SSF_NOINLINE uint16_t _SSFFSReleaseVictim(const SSFFSVol_t *vol)
         /* Is it a record older than its name's needed tombstone? */
         if ((f >= 0) && (vol->entry[f].flags & SSF_FS_ENTRY_TOMB_NEEDED) &&
             (slot.sequence < vol->entry[f].tombSequence)) mark[i] = true;
+    }
+    /* A needs-erase sector holding such a record (FS-21) releases it by its erase alone */
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if (vol->sector[i].state != SSF_FS_SECTOR_NEEDS_ERASE) continue;
+        for (k = 0; k < vol->sector[i].slotCount; k++)
+        {
+            if ((_SSFFSReadSlot(vol, i, k, &slot) == false) ||
+                (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE)) continue;
+            f = _SSFFSFind(vol, slot.name);
+            if ((f >= 0) && (vol->entry[f].flags & SSF_FS_ENTRY_TOMB_NEEDED) &&
+                (slot.sequence < vol->entry[f].tombSequence)) return i;
+        }
     }
     for (i = 0; i < vol->sectorCount; i++)
     {

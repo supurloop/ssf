@@ -67,7 +67,9 @@ encryption; no heap.
   Unmount does not wait for it, and Mount recovers a cut one like any interrupted reclaim.
 - **Weak bits after a cut:** a record cut in its program may read as lost at one Mount and
   whole at a later one. Mount gives later records sequences above any it could hold, so an
-  acknowledged write never loses to it. Known limit: a write or remove that failed (`DEVICE`)
+  acknowledged write never loses to it. A sector whose retirement mark was cut can likewise
+  come back, so a deletion record is kept, with the removed file's index entry, until every
+  older record of that file is erased. Known limit: a write or remove that failed (`DEVICE`)
   before its record reached flash, then a retry cut in its record, can leave a record that
   later wins against the next acknowledged write of that name (a device failure, a cut and a
   marginal bit at once).

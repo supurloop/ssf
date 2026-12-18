@@ -2298,6 +2298,77 @@ static void _SSFFSUTSequenceObsolete(void)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a tombstone whose older record lies only in a sector marked obsolete (FS-21): it  */
+/* stays needed until that sector is erased, so if an obsolete unit was cut and later reads     */
+/* erased, the record never brings the removed file back or needs an entry the index lacks.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTTombUntilErased(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    const SSFFSEntry_t *ent;
+    char name[4] = { 'f', '0', '0', 0 };
+    static const uint16_t sectors[] = { 0, 3, 4, 5 };
+    uint16_t f;
+    uint8_t how;
+
+    for (how = 0; how < 2u; how++)
+    {
+        /* "n" was removed: its only record (sequence 1) is in sector 2, marked obsolete, and */
+        /* its tombstone pair (sequence 2) in sector 1; case 1 adds files to fill the index   */
+        _SSFFSUTFormatted();
+        _SSFFSUTAddFile(2, "n", 1, 40);
+        _SSFFSUTAddTomb(1, "n", 2);
+        _SSFFSUTAddTomb(1, "n", 2);
+        _SSFFSUTObsoleteUnit(2, 0, true);
+        _SSFFSUTObsoleteUnit(2, 1, true);
+        if (how == 1u)
+        {
+            for (f = 0; f < (SSF_FS_MAX_FILES - 1u); f++)
+            {
+                name[1] = (char)('0' + (f / 10u));
+                name[2] = (char)('0' + (f % 10u));
+                _SSFFSUTAddFile(sectors[f % (sizeof(sectors) / sizeof(sectors[0]))], name,
+                                3u + f, 8);
+            }
+        }
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        SSF_ASSERT(vol.sector[2].state == SSF_FS_SECTOR_NEEDS_ERASE);
+        _SSFFSUTCheckAbsent(&vol, "n");
+        if (how == 0u)
+        {
+            /* The tombstone stays needed while sector 2 is not erased */
+            ent = _SSFFSUTEntry(&vol, "n");
+            SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED));
+        }
+        else
+        {
+            /* One more name fills the index: the write erases sector 2 to release the tombstone */
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "z", 20, 9, SSF_FS_OUTCOME_OK));
+            SSF_ASSERT(vol.sector[2].state != SSF_FS_SECTOR_NEEDS_ERASE);
+        }
+
+        /* An obsolete unit of sector 2 reads erased again: every Mount still succeeds, "n"    */
+        /* stays removed, and every acknowledged file reads                                    */
+        SSFFSUnmount(&vol);
+        _SSFFSUTObsoleteUnit(2, 1, false);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        _SSFFSUTCheckAbsent(&vol, "n");
+        if (how == 1u)
+        {
+            _SSFFSUTCheckRead(&vol, "z", 20, 9, SSF_FS_OUTCOME_OK);
+            for (f = 0; f < (SSF_FS_MAX_FILES - 1u); f++)
+            {
+                name[1] = (char)('0' + (f / 10u));
+                name[2] = (char)('0' + (f % 10u));
+                _SSFFSUTCheckImageFile(&vol, name, 8, (uint8_t)(3u + f));
+            }
+        }
+        SSFFSUnmount(&vol);
+    }
+}
+
 #define SSF_FS_UT_LAST_NAME "zzzzzzzzzzzzzzz"
 #define SSF_FS_UT_GUARD_SIZE (1100u)
 
@@ -7346,6 +7417,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTZeroLive();
     _SSFFSUTSequenceAfterLost();
     _SSFFSUTSequenceObsolete();
+    _SSFFSUTTombUntilErased();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

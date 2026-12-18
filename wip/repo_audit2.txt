@@ -52,7 +52,7 @@ SM-4    Low     ssfsm        DONE timer started in a slow handler fires late by 
 SM-5    Low     ssfsm        DONE SSF_SM_MAX_TIMEOUT, the documented maximum, fires at once
 FS-7    Low     ssffs        DONE 2 sectors, no files: two cuts leave NOT_FORMATTED
 JSN-6   Low     ssfjson      DONE [-true] and [1.false] accepted as valid
-JSN-7   Low     ssfjson      GObjPrint of a lone string is not NUL-terminated
+JSN-7   Low     ssfjson      DONE GObjPrint of a lone string is not NUL-terminated
 DEC-4   Low     ssfdec       fraction of over about 19 digits fails the conversion
 INI-4   Low     ssfini       sections do not merge if a global key has the same name
 BN-18   Low     ssfbn        ModInvExt asserts on a wide even modulus with overridden widths
@@ -75,12 +75,14 @@ JSN-6  Low  DONE  [experiment]  _codec/ssfjson.c:317-325  _SSFJsonValue
     Fix: set i back to *indexInOut after the failed number.
     DONE: as proposed. Tested: 8 such texts invalid for IsValid and GetType, and 8 near ones valid;
       red before the fix.
-JSN-7  Low  [experiment]  _codec/ssfjson.c:1473  SSFJsonGObjPrint
+JSN-7  Low  DONE  [experiment]  _codec/ssfjson.c:1473  SSFJsonGObjPrint
     The docs promise NUL-terminated JSON. With a string node as the root the closing quote replaces
     the NUL and none follows, so strlen() of the result reads old bytes or past the buffer.
     Reach: an application that prints a leaf of the tree; a root from SSFJsonGObjCreate() is always
       an object or array, and no SSF module prints a leaf. The length returned is right.
     Fix: after success write the NUL, or return false if there is no room for it.
+    DONE: as proposed. Tested with string, int, true and null roots: NUL-terminated with room for
+      it exactly, false one byte short; red before the fix.
 
 --- ssfdec ------------------------------------------------------------------------------------------
 DEC-4  Low  [experiment]  _codec/ssfdec.c  SSFDecStrToXInt, fraction

@@ -1519,6 +1519,9 @@ bool SSFJsonGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t jsStrOut, size_t jsStrSize,
     SSF_REQUIRE(jsStrLenOut != NULL);
 
     if (_SSFJsonGObjPrintValue(gobj, jsStrOut, jsStrSize, 0, &end, NULL) == false) return false;
+    /* Is there no room for the NUL? A string root ends with its quote, not with a NUL (JSN-7) */
+    if (end >= jsStrSize) return false;
+    jsStrOut[end] = 0;
     *jsStrLenOut = end;
     return true;
 }

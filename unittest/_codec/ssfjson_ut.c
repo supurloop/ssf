@@ -1000,6 +1000,43 @@ static void _SSFJsonUTNumberPrefix(void)
     }
 }
 
+#if SSF_JSON_GOBJ_ENABLE == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that GObjPrint of a leaf root is NUL-terminated, and false without room for the    */
+/* NUL (repo audit JSN-7).                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFJsonUTGObjLeaf(void)
+{
+    static const char *want[] = { "\"ab\"", "-12", "true", "null" };
+    char js[16];
+    SSFGObj_t *g;
+    size_t len;
+    size_t n;
+    uint8_t k;
+
+    for (k = 0; k < (sizeof(want) / sizeof(want[0])); k++)
+    {
+        g = NULL;
+        SSF_ASSERT(SSFGObjInit(&g, 0u));
+        if (k == 0u) { SSF_ASSERT(SSFGObjSetString(g, "ab")); }
+        else if (k == 1u) { SSF_ASSERT(SSFGObjSetInt(g, -12)); }
+        else if (k == 2u) { SSF_ASSERT(SSFGObjSetBool(g, true)); }
+        else { SSF_ASSERT(SSFGObjSetNull(g)); }
+        n = strlen(want[k]);
+        /* Room for the NUL exactly: printed and terminated */
+        memset(js, 'x', sizeof(js));
+        len = 0;
+        SSF_ASSERT(SSFJsonGObjPrint(g, js, n + 1u, &len));
+        SSF_ASSERT((len == n) && (memcmp(js, want[k], n) == 0) && (js[n] == 0));
+        /* No room for the NUL */
+        memset(js, 'x', sizeof(js));
+        SSF_ASSERT(SSFJsonGObjPrint(g, js, n, &len) == false);
+        SSFGObjDeInit(&g);
+        _SSF_JSON_UT_GOBJ_BALANCED();
+    }
+}
+#endif /* SSF_JSON_GOBJ_ENABLE */
+
 #if SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests that a value JSON cannot hold is refused and writes nothing (repo audit JSN-4).     */
@@ -1112,6 +1149,9 @@ void SSFJsonUnitTest(void)
     _SSFJsonUTIntLimits();
     _SSFJsonUTTrailing();
     _SSFJsonUTNumberPrefix();
+#if SSF_JSON_GOBJ_ENABLE == 1
+    _SSFJsonUTGObjLeaf();
+#endif
 
     /* ---- AUDIT JSON-2: object nesting counts toward SSF_JSON_CONFIG_MAX_IN_DEPTH ---- */
     /* Objects nested under a skipped member must still count toward the depth limit */

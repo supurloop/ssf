@@ -924,11 +924,11 @@ Writes a gobj tree as NUL-terminated JSON. Needs `SSF_JSON_GOBJ_ENABLE` `1`.
 |-----------|-----------|------|-------------|
 | `gobj` | in | `SSFGObj_t *` | Tree root. Non-`NULL`. |
 | `jsStrOut` | out | `char *` | JSON. Non-`NULL`. |
-| `jsStrSize` | in | `size_t` | Size of `jsStrOut`. `> 0`. |
+| `jsStrSize` | in | `size_t` | Size of `jsStrOut`, the NUL included. `> 0`. |
 | `jsStrLenOut` | out | `size_t *` | Length without the NUL. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if the buffer is too small, a node has an unsupported
-type, or a string or label exceeds `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE`.
+**Returns:** `true` on success; `false` if the buffer is too small for the JSON and its NUL, a
+node has an unsupported type, or a string or label exceeds `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE`.
 
 <!-- doccheck: body -->
 ```c

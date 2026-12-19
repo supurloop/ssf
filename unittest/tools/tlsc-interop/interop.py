@@ -349,12 +349,12 @@ PQ_SERVERS = [   # name, kind, server options, (group, hrr) at policy 0, 1, 2 (N
     ('gnutls default groups, no PQ', 'gnutls', ['--priority', GN13], ((X25519, 0), (X25519, 0), (X25519, 1))),
     ('gnutls X25519MLKEM768 only', 'gnutls', ['--priority', GN13 + ':-GROUP-ALL:+GROUP-X25519-MLKEM768'],
      (None, (HYB, 0), (HYB, 0))),
-    # GnuTLS 3.8.13 picks X25519 over X25519MLKEM768 whenever both are enabled, whatever their order in
-    # the priority string (openssl s_client offering both shares gets X25519 too)
+    # GnuTLS 3.8.14 takes the client's first group of the two, whatever their order in the priority
+    # string (openssl s_client gets its first too); 3.8.13 always took X25519
     ('gnutls X25519MLKEM768 then X25519', 'gnutls',
-     ['--priority', GN13 + ':-GROUP-ALL:+GROUP-X25519-MLKEM768:+GROUP-X25519'], ((X25519, 0), (X25519, 0), (X25519, 1))),
+     ['--priority', GN13 + ':-GROUP-ALL:+GROUP-X25519-MLKEM768:+GROUP-X25519'], ((X25519, 0), (HYB, 0), (HYB, 0))),
     ('gnutls X25519 then X25519MLKEM768', 'gnutls',
-     ['--priority', GN13 + ':-GROUP-ALL:+GROUP-X25519:+GROUP-X25519-MLKEM768'], ((X25519, 0), (X25519, 0), (X25519, 1))),
+     ['--priority', GN13 + ':-GROUP-ALL:+GROUP-X25519:+GROUP-X25519-MLKEM768'], ((X25519, 0), (HYB, 0), (HYB, 0))),
 ]
 for name, kind, sextra, outcomes in PQ_SERVERS:
     for policy in (0, 1, 2):

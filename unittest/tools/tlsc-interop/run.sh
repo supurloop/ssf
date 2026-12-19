@@ -32,10 +32,13 @@ if [ -n "$ASAN" ]; then NJ=build-asan.ninja; OBJ=build-asan; F="-fsanitize=addre
 ninja -f $NJ > /dev/null
 INC="-I.. -I../_net -I../_opt -I../_codec -I../_fsm -I../_struct -I../_osal -I../_debug -I../_time -I../_crypto -I../_ecc -I../_edc -I../_storage -I../_ui"
 # Module objects only: build/ also holds cross (arm, cross) and fuzz objects
-OBJS=$(find $OBJ -maxdepth 1 -name '*.o' ! -name main.o; find $OBJ/_* -name '*.o' ! -name ssftlsc.o ! -name '*_ut.o')
+OBJS=$(find $OBJ -maxdepth 1 -name '*.o' ! -name main.o; find $OBJ/_* -name '*.o' ! -name ssftlsc.o ! -name ssftlsrec.o \
+       ! -name '*_ut.o')
+REC=../_net/ssftlsrec.c   # The record layer under every client: it holds the ML-DSA verify
 build(){ # name ssftlsc.c-source extra-defines (the driver gets them too: they may size the session)
   gcc -O1 $F $INC $3 -c "$2" -o "$WORK/$1_tlsc.o"
-  gcc -O1 $F $INC $3 "$HERE/tlsc_interop.c" "$WORK/$1_tlsc.o" $OBJS $F -o "$WORK/$1" -lm -lpthread; }
+  gcc -O1 $F $INC $3 -c "$REC" -o "$WORK/$1_rec.o"
+  gcc -O1 $F $INC $3 "$HERE/tlsc_interop.c" "$WORK/$1_tlsc.o" "$WORK/$1_rec.o" $OBJS $F -o "$WORK/$1" -lm -lpthread; }
 # Every module whose code or types follow the ML-DSA sets is compiled again with them
 MLSRC="../_crypto/ssfmldsa.c ../_codec/ssfx509.c ../_codec/ssfx509sig.c ../_codec/ssfpkey.c ../_crypto/ssfcms.c"
 MLOBJS=$(for o in $OBJS; do case $o in */ssfmldsa.o|*/ssfx509.o|*/ssfx509sig.o|*/ssfpkey.o|*/ssfcms.o) ;; *) echo $o ;; esac; done)
@@ -46,7 +49,7 @@ sed 's/^#define \(SSF_MLDSA_CONFIG_ENABLE_[468][457]\) .*/#define \1 (1u)/' ../_
   { echo "could not enable the ML-DSA sets"; exit 1; }
 mlbuild(){ # name ssftlsc.c-source extra-defines: a client with all three ML-DSA sets
   local d="-I$WORK/optml $3" o="" c
-  for c in $MLSRC "$2"; do
+  for c in $MLSRC "$REC" "$2"; do
     gcc -O1 $F $d $INC -c "$c" -o "$WORK/$1_$(basename "$c" .c).o"; o="$o $WORK/$1_$(basename "$c" .c).o"
   done
   gcc -O1 $F $d $INC "$HERE/tlsc_interop.c" $o $MLOBJS $F -o "$WORK/$1" -lm -lpthread; }
@@ -71,7 +74,7 @@ if [ -n "$AWS" ] && [ ! -f "${SSF_AWS_DIR:-$HERE/.cache/aws}/endpoint.txt" ]; th
 fi
 if [ -n "$SELF" ]; then
   # A client whose AES-128-CCM key is the wrong length: every CCM row must fail, nothing else
-  sed 's|^    case SSF_TLS_CS_AES_128_CCM_SHA256:$|&\n        s->hash = SSF_HMAC_HASH_SHA256; s->hashLen = 32; s->keyLen = 32; break;|' \
+  sed 's|^    case SSF_TLS_CS_AES_128_CCM_SHA256:$|&\n        s->rec.hash = SSF_HMAC_HASH_SHA256; s->rec.hashLen = 32; s->rec.keyLen = 32; break;|' \
       ../_net/ssftlsc.c > "$WORK/ssftlsc_ccm_broken.c"
   ! cmp -s ../_net/ssftlsc.c "$WORK/ssftlsc_ccm_broken.c" || { echo "self-test: could not break CCM"; exit 1; }
   build tlsc_interop "$WORK/ssftlsc_ccm_broken.c" "-I../_net"
@@ -84,11 +87,13 @@ if [ -n "$SELF" ]; then
   python3 "$HERE/interop.py" "$WORK" "$WORK/certs" --expect-fail-group 0x11ec,0x11eb,0x11ed || exit 1
   # Clients that sign and verify ML-DSA with a context string of one byte, not the empty one
   # (draft-ietf-tls-mldsa 3): every row where either side signs with ML-DSA must fail, every other pass
-  sed -e 's|w->contentHashLen, NULL, 0, w->sigData,|w->contentHashLen, (const uint8_t *)"x", 1, w->sigData,|' \
-      -e 's|contentLen, NULL, 0, sig|contentLen, (const uint8_t *)"x", 1, sig|' \
-      ../_net/ssftlsc.c > "$WORK/ssftlsc_ctx_broken.c"
-  [ "$(grep -c '(const uint8_t \*)"x", 1, ' "$WORK/ssftlsc_ctx_broken.c")" = 3 ] ||
-    { echo "self-test: could not break the ML-DSA context"; exit 1; }
+  for c in ssftlsc:2 ssftlsrec:1; do   # file:places: two signers in the client, one verify below it
+    sed 's|contentLen, NULL, 0, sig|contentLen, (const uint8_t *)"x", 1, sig|' \
+        "../_net/${c%:*}.c" > "$WORK/${c%:*}_ctx_broken.c"
+    [ "$(grep -c '(const uint8_t \*)"x", 1, ' "$WORK/${c%:*}_ctx_broken.c")" = "${c#*:}" ] ||
+      { echo "self-test: could not break the ML-DSA context in ${c%:*}.c"; exit 1; }
+  done
+  REC="$WORK/ssftlsrec_ctx_broken.c"
   builds "$WORK/ssftlsc_ctx_broken.c"
   exec python3 "$HERE/interop.py" "$WORK" "$WORK/certs" --expect-fail-scheme mldsa
 fi

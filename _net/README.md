@@ -206,13 +206,13 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   length is illegal_parameter, a decapsulation failure internal_error and an invalid ECDHE
   share (an all-zero X25519 secret, a point not on the curve) illegal_parameter (RFC 10024 4.2,
   4.3); the ECDH keys, the ML-KEM seed and the 64- or 80-byte secret are wiped as soon as the
-  key exchange is done. Checked against OpenSSL 4.0.3 and GnuTLS 3.8.13 servers, each hybrid
+  key exchange is done. Checked against OpenSSL 4.0.4 and GnuTLS 3.8.14 servers, each hybrid
   directly and through a HelloRetryRequest, and against public sites, in the
   [interop set](../unittest/tools/tlsc-interop/README.md). On the wire (host `localhost`, to
   the client Finished) the client sends 1,596 bytes with the defaults against 370 with no
   hybrid, and an X25519MLKEM768 server sends about 1,090 bytes more than an X25519 one. A
   server that only does classical groups costs `SSF_TLSC_CONFIG_PQ_ONLY` 1 a HelloRetryRequest
-  (two round trips; GnuTLS 3.8.13 also prefers X25519 when it has both); one that only does a
+  (two round trips; so does GnuTLS 3.8.13, which prefers X25519 when it has both); one that only does a
   listed NIST-curve hybrid costs the defaults one (3,024 bytes sent for SecP256r1MLKEM768,
   3,440 for SecP384r1MLKEM1024), and 1,629 / 2,045 with that hybrid's share in ClientHello1.
 - ML-DSA authentication (FIPS 204; draft-ietf-tls-mldsa-06, in the RFC Editor queue): the

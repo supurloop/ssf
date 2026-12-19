@@ -13,14 +13,14 @@ flight, are in `unittest/_net/ssftlsc_ut.c`.
 Linux, `gcc`, `ninja`, `python3`, `openssl` and `gnutls-serv` (`gnutls-utils`). The hybrid
 rows need both servers built with the RFC 10024 groups: OpenSSL 3.5 or later, and a GnuTLS that
 lists `GROUP-X25519-MLKEM768`, `GROUP-SECP256R1-MLKEM768` and `GROUP-SECP384R1-MLKEM1024` in
-`gnutls-cli --list` (checked with OpenSSL 4.0.3 and GnuTLS 3.8.13).
+`gnutls-cli --list` (checked with OpenSSL 4.0.4 and GnuTLS 3.8.14).
 The ML-DSA rows need both servers to sign TLS 1.3 handshakes with ML-DSA keys (the same two
 versions do) and an `openssl` that makes ML-DSA keys and certificates (3.5 or later).
 
 ## Running
 
 ```
-unittest/tools/tlsc-interop/run.sh               # local rows (301), about a minute
+unittest/tools/tlsc-interop/run.sh               # local rows (318), about a minute
 unittest/tools/tlsc-interop/run.sh --public      # also test.mosquitto.org
 unittest/tools/tlsc-interop/run.sh --aws         # also AWS IoT Core (see below; aws-setup.sh first)
 unittest/tools/tlsc-interop/run.sh --self-test   # broken clients must fail exactly their rows (below)
@@ -28,13 +28,13 @@ unittest/tools/tlsc-interop/run.sh --asan        # drivers built against the ASa
 unittest/tools/tlsc-interop/run.sh --only TEXT   # rows whose name contains TEXT
 ```
 
-`run.sh` builds the unit-test objects (`ninja`), compiles `tlsc_interop.c` and `ssftlsc.c` against
+`run.sh` builds the unit-test objects (`ninja`), compiles `tlsc_interop.c`, `ssftlsc.c` and `ssftlsrec.c` against
 them ten times (the default client, called policy 1: the X25519MLKEM768 share, SecP256r1MLKEM768
 and SecP384r1MLKEM1024 listed; one with `SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS=3` for the rekeying
 rows; policy 0, every `SSF_TLSC_CONFIG_GROUP_*` 0; policy 2, `SSF_TLSC_CONFIG_PQ_ONLY` 1; h256 and
 h384, the SecP256r1MLKEM768 or SecP384r1MLKEM1024 share in ClientHello1 with X25519MLKEM768 listed;
 `SSF_TLSC_CONFIG_MLDSA` 0 and 1; all three ML-DSA sets, and those with
-`SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG=24000`), each pair with the same options since they can change
+`SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG=24000`), each set with the same options since they can change
 the session's size. The two all-set clients also compile `ssfmldsa.c`, `ssfx509.c`, `ssfx509sig.c`, `ssfpkey.c` and
 `ssfcms.c` again, against a copy of `ssfmldsa_opt.h` with every set on (the unit-test objects have
 the default sets, ML-DSA-65 and -87). It then generates fresh certificates
@@ -44,7 +44,7 @@ the default sets, ML-DSA-65 and -87). It then generates fresh certificates
 wrong length must fail exactly the CCM matrix rows (40), and clients with each hybrid's secret in
 the wrong order (RFC 10024 4.3: X25519 || K instead of K || X25519, K || ECDHE instead of ECDHE ||
 K; made by `break_order.py`) must fail exactly the rows where the client reports a hybrid group
-(137 of 318: OpenSSL 3.5+ and Python's `ssl` pick X25519MLKEM768 by default, so most rows on
+(141 of 318: OpenSSL 3.5+ and Python's `ssl` pick X25519MLKEM768 by default, so most rows on
 default server groups use it), and clients that sign and verify ML-DSA with a one-byte context
 string instead of the empty one must fail exactly the rows where the client reports an ML-DSA
 scheme for either CertificateVerify (48 of 318).
@@ -94,9 +94,9 @@ except at policy 0, the hybrids without a share (4 bytes).
 `gnutls-serv` requests a client certificate unless given `-a`, so against it the client also sends
 an empty Certificate message (RFC 8446 4.4.2) in its Finished flight: the 8 B by which `c2s`
 differs between the two servers.
-GnuTLS 3.8.13 picks X25519 over X25519MLKEM768 whenever both are enabled, whatever their order in
-`--priority` (OpenSSL's own client gets X25519 too), so a policy-2 client pays a
-HelloRetryRequest there and still ends with X25519; the rows expect what was seen. Expectations are
+GnuTLS 3.8.14 with X25519 and X25519MLKEM768 enabled takes the one the client lists first, whatever
+their order in `--priority`, so the hybrid with this client; 3.8.13 always took X25519, at the cost
+of a HelloRetryRequest at policy 2. The rows expect what 3.8.14 does. Expectations are
 fixed in the rows: a server whose choice changes in a later release fails its row. OpenSSL 4.0.3
 takes a NIST-curve hybrid the client sent a share for at once, its default groups included; with
 no share among its groups it asks, by HelloRetryRequest, for the first in the client's

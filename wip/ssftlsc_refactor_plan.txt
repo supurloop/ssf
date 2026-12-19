@@ -85,6 +85,11 @@ C2. Extension type checks shared by EncryptedExtensions and CertificateRequest  
       found: no row had a well-framed odd-length supported_groups list in EE, so breaking
       that check passed; _utEeGroupsOddList added (fails with the check broken, passes with
       the old and the new code). Warning-free in all variants; namecheck 0 findings.
+    Follow-up: C2 raised the deepest chain 17608 -> 17616 B (_SSFTLSCPollOpen 432 -> 440:
+      _SSFTLSCFirstSignable inlined into the CertificateRequest parse, under PollOpen).
+      Found before C4 by building ssftlsc.c alone with the tools/stack-usage flags (scratch
+      frame.sh), then bisecting C2's pieces. FirstSignable is now SSF_NOINLINE (its own
+      32 B frame, off the signing chain): PollOpen 424 B, peak 17600 B (8 below the start).
 
 C3. _SSFTLSCParseServerHello (CC 62): fixed fields, extension list, each extension    DONE
     - _SSFTLSCParseSHHead(...): legacy_version, the downgrade sentinel, session id echo,

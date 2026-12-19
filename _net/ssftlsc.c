@@ -2227,10 +2227,10 @@ static bool _SSFTLSCIsSchemeList(const uint8_t *ext, uint16_t eLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: the first scheme in algs[0..algsLen) a key of keyType can sign with; 0 if none.     */
+/* Internal: first scheme in algs a key of keyType signs with, 0 if none; out of line (stack).   */
 /* --------------------------------------------------------------------------------------------- */
-static uint16_t _SSFTLSCFirstSignable(const uint8_t *algs, size_t algsLen,
-                                      SSFPKeyType_t keyType)
+static SSF_NOINLINE uint16_t _SSFTLSCFirstSignable(const uint8_t *algs, size_t algsLen,
+                                                   SSFPKeyType_t keyType)
 {
     size_t k;
 

@@ -2353,9 +2353,6 @@ static void _SSFFSUTDecayedData(void)
     SSFFSUnmount(&vol);
 }
 
-#define SSF_FS_UT_ZERO_B_LEN (1000u)   /* "b" of _SSFFSUTZeroLive */
-#define SSF_FS_UT_ZERO_A_LEN (2000u)   /* "a" of _SSFFSUTZeroLive's first case */
-
 /* --------------------------------------------------------------------------------------------- */
 /* Asserts an image-built nameStr (byte j = fill + j) reads back len bytes OK.                   */
 /* --------------------------------------------------------------------------------------------- */
@@ -2370,6 +2367,95 @@ static void _SSFFSUTCheckImageFile(SSFFSVol_t *vol, const char *nameStr, size_t 
     SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) && (readLen == len));
     for (j = 0; j < len; j++) SSF_ASSERT(_ssfFSUTRead[j] == (uint8_t)(fill + j));
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds the image of _SSFFSUTDecayedSource: "a" in sector 1 and its relocation copy (a cut    */
+/* before sector 1 was marked obsolete) in sector 0; reclaim of sector 1 alone makes room for    */
+/* 3900 bytes. Mounts it, with "a" indexed at its source.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTDecayedSourceImage(SSFFSVol_t *vol)
+{
+    SSFFSOutcome_t outcome;
+    SSFFSSlot_t slot;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint16_t j;
+
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "keep", 1, 3000);
+    _SSFFSUTAddFile(1, "a", 3, 300);
+    _SSFFSUTAddFile(0, "a", 3, 300);
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(0, 1), SSF_FS_SLOT_SIZE, &slot));
+    slot.flags = SSF_FS_SLOT_FLAG_GEN_ONE;
+    memset(_SSFFSUTSlotPtr(0, 1), 0xff, SSF_FS_SLOT_REGION);
+    _SSFFSSlotEncodeForTest(&slot, _SSFFSUTSlotPtr(0, 1), SSF_FS_SLOT_PROG_SIZE);
+    _SSFFSUTAddFile(1, "g", 4, 2000);
+    _SSFFSUTAddFile(2, "g", 5, 2000);
+    for (j = 3; j < (SSF_FS_UT_SECTORS - 1u); j++)
+    {
+        _SSFFSUTName(name, 'f', j);
+        _SSFFSUTAddFile(j, name, 5u + j, 3800);
+    }
+    SSF_ASSERT(_SSFFSUTMount(vol, SSF_FS_UT_SECTORS, &outcome));
+    SSF_ASSERT(_SSFFSUTEntry(vol, "a")->current.ext[0].sector == 1u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests reclaim of a live extent that decayed after Mount while an intact relocation copy  */
+/* of it is in another sector (FS-26): the index takes the copy, so the file stays. With the     */
+/* copy unreadable too, the file is dropped but its entry stays a suspect (FS-25), and Mount     */
+/* finds the copy again once it reads.                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTDecayedSource(void)
+{
+    SSFFSVol_t vol;
+    SSFFSSlot_t slot;
+    uint16_t e;
+    uint8_t how;
+    bool isSuspect = false;
+
+    /* The source's data (how 0) or slot (how 1) decays: reclaim of sector 1 points "a" at */
+    /* the copy                                                                            */
+    for (how = 0; how < 2u; how++)
+    {
+        _SSFFSUTDecayedSourceImage(&vol);
+        if (how == 0u) _SSFFSUTCorruptData(1, 0);
+        else _SSFFSUTSlotPtr(1, 0)[SSF_FS_SLOT_SIZE / 2u] ^= 0x01u;
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "c", 3900, 5, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTEntry(&vol, "a") != NULL);
+        SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->current.ext[0].sector == 0u);
+        _SSFFSUTCheckImageFile(&vol, "a", 300, 3);
+        _SSFFSUTCheckSize(&vol, "keep", 3000, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "c", 3900, 5, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckLive(&vol);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckImageFile(&vol, "a", 300, 3);
+        _SSFFSUTCheckRead(&vol, "c", 3900, 5, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+
+    /* The copy's data also reads wrong during the reclaim (a weak cell): "a" is dropped and */
+    /* its entry is a suspect; once the copy reads, Mount finds "a" again                    */
+    _SSFFSUTDecayedSourceImage(&vol);
+    _SSFFSUTCorruptData(1, 0);
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(0, 1), SSF_FS_SLOT_SIZE, &slot));
+    _SSFFSUTWeakCell((uint32_t)slot.offset + 1u);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "c", 3900, 5, SSF_FS_OUTCOME_OK));
+    _SSFFSUTWeakCell((uint32_t)slot.offset + 1u);
+    _SSFFSUTCheckAbsent(&vol, "a");
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        if ((vol.entry[e].flags == SSF_FS_ENTRY_SUSPECT) && (strcmp(vol.entry[e].name, "a") == 0))
+        { isSuspect = true; }
+    }
+    SSF_ASSERT(isSuspect);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckImageFile(&vol, "a", 300, 3);
+    _SSFFSUTCheckRead(&vol, "c", 3900, 5, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
+#define SSF_FS_UT_ZERO_B_LEN (1000u)   /* "b" of _SSFFSUTZeroLive */
+#define SSF_FS_UT_ZERO_A_LEN (2000u)   /* "a" of _SSFFSUTZeroLive's first case */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Mounts the image in _ssfFSUTSnap with "a" kept but only its slot counted in sector 0's live   */
@@ -8297,6 +8383,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTUnderstatedLive();
     _SSFFSUTDecayedLive();
     _SSFFSUTDecayedData();
+    _SSFFSUTDecayedSource();
     _SSFFSUTZeroLive();
     _SSFFSUTSequenceAfterLost();
     _SSFFSUTSequenceObsolete();

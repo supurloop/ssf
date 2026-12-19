@@ -38,9 +38,10 @@ encryption; no heap.
   show up when read.
 - **Bit decay** damages at most one file. Headers and deletion records are stored twice, so one
   flipped bit never loses a sector or brings back a removed file. If reclaim finds a live
-  file's slot or data decayed (it fails its check on two reads), it drops that version and goes
-  on: the file reads its previous version (`OLDER_VERSION`), as a read or a remount finds, or
-  is gone (`NOT_FOUND`) if it has none. Reclaim also drops the previous version when it lies
+  file's slot or data decayed (it fails its check on two reads), it uses an intact copy of it
+  in another sector if one is there (a power cut during an earlier reclaim can leave one);
+  otherwise it drops that version and goes on: the file reads its previous version
+  (`OLDER_VERSION`), as a read or a remount finds, or is gone (`NOT_FOUND`) if it has none. Reclaim also drops the previous version when it lies
   in the sector being reclaimed and does not fit the step's destination. A deletion record
   with no readable copy left is written again from the index.
 - **Reclaim** copies a sector's live records elsewhere and starts its erase. It runs lazily

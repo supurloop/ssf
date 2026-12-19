@@ -26,14 +26,14 @@ Method     : - Lead pass: ssffs.c and ssffsr.c read in full, then a probe for ea
              - Random histories against a model, one tester per module: see RUNS.
              - The modules' own unit tests, out of tree, ASan + UBSan.
              The audit changed no repo file but this one.
-Result     : no Critical, no High, 9 Medium, 11 Low, 5 Info. All nine Medium are in ssffs. ssffsr
+Result     : no Critical, no High, 10 Medium, 11 Low, 5 Info. All ten Medium are in ssffs. ssffsr
              has four Low (one a doc item) and two Info; the dependencies have no finding.
              FS-14 to FS-20 come from the ssffs random-history tester; the lead ran each of its
              reproductions again and read the code named, but did not minimise them. FS-21 was
              split from FS-15 while fixing it; FS-22 and FS-23 were found while fixing FS-14,
              FS-24 while fixing FS-17 (FS-23 then proved to be FS-17). FSR-6 came from triaging
              the ssffsr tester stop left open in FSR-1, FS-25 from the Mount TOO_MANY_FILES
-             stops left in RUNS.
+             stops left in RUNS, FS-26 from the many-decay one.
 Status key : findings are OPEN unless marked DONE. Ids go on from wip/repo_audit2.txt (FS-7).
 Severity   : as wip/repo_audit2.txt.
 Evidence   : [experiment] reproduced by a driver against HEAD; [reading] from the code only.
@@ -52,6 +52,7 @@ FS-16   Medium  ssffs    DONE reclaim indexes sector 65535 after one wrong read 
 FS-17   Medium  ssffs    DONE non-blocking erase, no fault: dead tombstones keep entries
 FS-23   Medium  ssffs    DONE 2 sectors, no fault: Remove FULL for good (was FS-17)
 FS-25   Medium  ssffs    DONE one wrong read at Mount hides a file; new name then makes Mount fail
+FS-26   Medium  ssffs    DONE cut, then decay of a source: reclaim drops a file a copy still holds
 FS-10   Low     ssffs    DONE 2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED
 FS-11   Low     ssffs    DONE reclaim drops a file whose previous version is intact in its sector
 FSR-1   Low     ssffsr   DONE expected tags left in stack locals after a failed check
@@ -666,6 +667,43 @@ FS-25  Medium  DONE  [experiment]  _storage/ssffs.c _SSFFSReadSlot, Mount versio
       doccheck PASS. fsfuzz standard run: no read-fault stops, others unchanged. Read-fault
       jobs on seeds 9000 on: 2 -> 0.
 
+FS-26  Medium  DONE  [experiment]  _storage/ssffs.c _SSFFSReclaimSector, _SSFFSDropDecayed
+    A cut during a reclaim, after a record was copied and before its sector was marked
+    obsolete, leaves the source and its copy (one generation newer) on flash; Mount indexes
+    the source. If the source's slot or data then decays, the next reclaim of its sector finds
+    it decayed and drops the version (FS-5), though the copy is intact: the file reads
+    NOT_FOUND (or its previous version), and with no previous version and no needed tombstone
+    the entry is freed. A new name takes it; the next Mount finds the copy, so more live names
+    than SSF_FS_MAX_FILES, and fails with TOO_MANY_FILES, as does every Mount after it, until
+    a Format.
+    Re-run: fsfuzz p1s512ne -m decayN -k 3 -s 5 -e 0 -S 5279 (MAX_FILES 6): a cut in a write's
+      reclaim leaves n01 (sequence 153) in sectors 3 and 0; a flip decays its slot in sector 3;
+      a reclaim of sector 3 drops n01 (Remove NOT_FOUND); Z_2.cfg is created; Mount fails.
+    DONE (12-18), A + B of three (A alone, B alone):
+      - A: when reclaim finds an extent of a current version decayed, _SSFFSUseOtherCopy()
+        looks for an intact copy of it in another data sector: same name, sequence, extent
+        index and count (the decayed slot is not read), its data matching its CRC (read again
+        once). The index takes it and its live bytes move there; nothing is copied.
+      - B: a version _SSFFSDropDecayed() drops with no previous version and no needed tombstone
+        leaves its entry a suspect (FS-25), not free: flash may hold a version the index does
+        not know (a copy A could not read, a version older than the previous).
+      Cost: one slot pass of the volume, plus data reads of matching copies, per decayed extent
+      found by reclaim; nothing otherwise.
+      Tests: _SSFFSUTDecayedSource: image with "a" in sector 1 and its relocation copy in
+      sector 0, Mount indexing sector 1. The source's data, then its slot, decays; reclaim of
+      sector 1 points "a" at the copy (reads OK, live bytes right, remount OK). With the copy's
+      data also wrong during the reclaim (a weak cell), "a" is dropped, its entry a suspect, and
+      a remount finds it. Each case failed before its part of the fix.
+      Checks: ssffs unit test PU 1 and 16, ASan and -O3, PASS; ssfnand-upper-p1, -p16 PASS;
+      doccheck PASS. Seed 5279 passes. fsfuzz standard run: the decayN TOO_MANY_FILES stop is
+      gone, others unchanged. Read-fault jobs on seeds 9000 on: 0 stops. Decay jobs on seeds
+      9000 on: 7 stops, all NOT_FORMATTED of the kind below.
+    Triaged with it (12-18), not a finding: the 11 decayN Mount NOT_FORMATTED stops of the
+      standard run and the 7 on seeds 9000 on, all on 2 sectors. In each, decay hit both header
+      copies of one sector (a flip or an unreadable byte in each) while the other sector held
+      no header (blank after an erase). Two header copies carry one decay, as the doc says;
+      two in one header are past it.
+
 FS-12  Info (doc)  DONE  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
     "A fresh salt at each Format gives each volume its own keys, so volumes under one key cannot
     exchange files." One file moved into another volume does fail. But the salt and key check
@@ -938,7 +976,8 @@ RUNS
     Stops: FS-10 (876, all 2 sectors), FS-15, FS-16 (51), and the untriaged ones below.
     FS-14, FS-17, FS-18, FS-19 and FS-20 were counted as warnings; no per-finding totals.
     Not triaged: Mount TOO_MANY_FILES after transient read faults (260 histories; triaged
-    12-18 as FS-25: no later Mount succeeds) and in 2 many-decay histories on 3 or more sectors;
+    12-18 as FS-25: no later Mount succeeds) and in 2 many-decay histories on 3 or more sectors
+    (triaged 12-18 as FS-26);
     SSFFSReclaim() UNCHANGED with moreWork true under read faults (3; triaged below); DEVICE
     with no fault left to excuse it in failure mode (5, likely the tester's rule); bytes of
     the failed longer version left past the returned length in the caller's buffer after an

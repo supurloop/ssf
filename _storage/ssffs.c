@@ -2982,6 +2982,41 @@ static bool _SSFFSFitsWithRest(const SSFFSVol_t *vol, const SSFFSVersion_t *ver,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Points extent x of ent's current version, whose copy in victim v decayed, at an intact copy  */
+/* in another sector (a relocation a cut left beside its source) and moves its live bytes there; */
+/* returns false if there is none (FS-26).                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFFSUseOtherCopy(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint8_t x,
+                                            uint16_t v)
+{
+    SSFFSSlot_t slot;
+    uint16_t i = 0;
+    uint16_t k = 0;
+    bool isFirst = true;
+
+    SSF_REQUIRE((vol != NULL) && (ent != NULL));
+    SSF_REQUIRE(x < SSF_FS_VER_EXT_COUNT(&ent->current));
+    SSF_REQUIRE(ent->current.ext[x].sector == v);
+
+    while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
+    {
+        /* Is it another sector's copy of the same extent (name and sequence name the version, */
+        /* so the decayed slot need not be read), its data intact?                             */
+        if ((i == v) || (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+            (slot.sequence != ent->current.sequence) || (slot.extIndex != x) ||
+            (slot.extCount != SSF_FS_VER_EXT_COUNT(&ent->current)) ||
+            (strcmp(slot.name, ent->name) != 0) || (_SSFFSIsExtentGood(vol, i, &slot) == false))
+        { continue; }
+        /* Yes, the index takes it */
+        ent->current.ext[x].sector = i;
+        ent->current.ext[x].slot = k;
+        _SSFFSMoveLive(vol, v, i, SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU((uint32_t)slot.length));
+        return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Drops ent's current version, whose slot or data in victim v decayed, falling back to the      */
 /* previous one as a read does; one with extents in v must fit dest beside the rest of v (FS-11), */
 /* else the file is gone (FS-5). Returns true if the new current has extents in v to copy.       */
@@ -3019,9 +3054,14 @@ static bool _SSFFSDropDecayed(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint16_t v, ui
     }
     else
     {
-        /* No, the file is gone; the entry stays only for a needed tombstone */
+        /* No, the file is gone; the entry stays for a needed tombstone, else as a suspect:  */
+        /* flash may still hold a version Mount finds (FS-26)                                */
         isInV = false;
-        if ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) == 0) memset(ent, 0, sizeof(SSFFSEntry_t));
+        if ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) == 0)
+        {
+            ent->flags |= SSF_FS_ENTRY_OLDER_VERSION;
+            _SSFFSFreeOrSuspect(ent);
+        }
     }
     memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
     ent->flags &= (uint8_t)~SSF_FS_ENTRY_HAS_PREVIOUS;
@@ -3182,7 +3222,9 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
                     /* Has its slot or data decayed since Mount? */
                     if (result == SSF_FS_OUTCOME_OLDER_VERSION)
                     {
-                        /* Yes, the version is lost, as a read or a later Mount finds */
+                        /* Yes, is an intact copy of it in another sector? It takes its place */
+                        if (_SSFFSUseOtherCopy(vol, ent, x, v)) continue;
+                        /* No, the version is lost, as a read or a later Mount finds */
                         isAgain = _SSFFSDropDecayed(vol, ent, v, step.dest);
                         break;
                     }

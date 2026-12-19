@@ -1,0 +1,116 @@
+SSFHTTPD REFACTOR PLAN
+======================
+Date   : 2026-12-18
+Scope  : _net/ssfhttpd.c (3974 raw lines, 2817 code lines, 111 functions, 825 decision points,
+         worst function CC 40, 7 functions above CC 20). Follows wip/complexity_audit.txt, where
+         ssfhttpd is the most complex module after ssfx509 and ssffs (ssffs is being changed
+         elsewhere, so it is left alone).
+Goal   : no function above CC 20; behaviour and the public API (ssfhttpd.h) unchanged.
+Status : IN PROGRESS. H1 done; H6 dropped (no split).
+
+METHOD
+------
+  CC is the script estimate of the complexity audit: 1 + if, for, while, case, &&, ||, ?.
+  Same rules as wip/x509_split_plan.txt:
+  - Each new helper has one call site, so GCC inlines it and the stack frame stays one frame.
+  - Each helper keeps the DBC SSF_REQUIRE checks and the question / Yes / No comments.
+  - Sizes are compared from one build path (SSF_REQUIRE stores __FILE__).
+
+FUNCTIONS ABOVE CC 20
+---------------------
+  CC   Lines  Start  Function
+  40   122     440   _SSFHTTPDCheckOpts         (SSF_REQUIRE checks of SSFHTTPDStart's options)
+  36    76    1578   _SSFHTTPDAcceptsGzip       (Accept-Encoding, RFC 9110 12.5.3)
+  32   178    1839   _SSFHTTPDDispatch          (target checks, route search, static, fallback)
+  26    61    2076   _SSFHTTPDIsHostValue       (Host field syntax, RFC 9110 7.2)
+  24    85    1748   _SSFHTTPDServeStatic       (static file: select, auth, 304, head, body)
+  22    70     991   _SSFHTTPDIsHostOk          (allowedHostsOpt, DNS rebinding)
+  21    37    1659   _SSFHTTPDIsNoneMatchHit    (If-None-Match, RFC 9110 13.1.2)
+  Next below the line: _SSFHTTPDAuthToken 20, _SSFHTTPDHeadBegin 18, _SSFHTTPDBodyOutPull 18,
+  SSFHTTPDQueryParam 18.
+
+SECTION SIZES (code lines)
+--------------------------
+  Prologue, private types, server state       110
+  Validators and option checks                297
+  Connections, response head, CORS, host      393
+  Handler calls, request body, streaming      313
+  Static files (SSF_HTTPD_CONFIG_ENABLE_STATIC) 201
+  Dispatch, framing, read pumps, body out     537
+  SSE internals (SSF_HTTPD_CONFIG_ENABLE_SSE)  162
+  Send, shutdown, linger pumps                 88
+  Public lifecycle (Init .. GetLocal)         130
+  Respond API                                 191
+  SSE API                                      90
+  Request accessors (method .. transport)     305
+
+ITEMS
+-----
+H1. _SSFHTTPDCheckOpts (CC 40) as one checker per option group                     DONE
+    _SSFHTTPDCheckSockets (listeners, children), _SSFHTTPDCheckStatics (#if STATIC),
+    _SSFHTTPDCheckAuth (route auth needs a challenge; challenge syntax), _SSFHTTPDCheckCORS
+    (#if CORS), _SSFHTTPDCheckHosts, _SSFHTTPDCheckServerName. Each takes opts; the
+    disabled-feature REQUIREs stay in the #else branches. Expected CC: CheckOpts ~8, each
+    helper 12 or less. Debug-only code paths; no behaviour change.
+    Result: CheckOpts 40 -> 3; CheckCORS 13, CheckStatics 8, CheckSockets 6, CheckServerName
+      6, CheckHosts 5, CheckAuth 5. Checks run in the original order. M4 -Os text 16379 ->
+      16379 B (all inlined into SSFHTTPDStart); frames unchanged. Unit test passes;
+      warning-free with CORS, SSE and STATIC each off and all off.
+
+H2. _SSFHTTPDAcceptsGzip (CC 36): one Accept-Encoding member per call                 OPEN
+    _SSFHTTPDNextCoding(v, vLen, &i, &start, &len) reads one member: skips separators,
+    reads the coding, walks its parameters and returns true if its weight is q=0. The
+    caller keeps the gzip / x-gzip / "*" decision. Expected CC: ~12 and ~14.
+
+H3. _SSFHTTPDDispatch (CC 32): request checks and route search as stages               OPEN
+    _SSFHTTPDCheckRequest(conn, &method, &target) runs Expect, absolute-form, Host,
+    CONNECT, asterisk-form and target split, and returns the status to answer or 0.
+    _SSFHTTPDFindRoute(conn, method, &isPathMatch) is the two-pass route loop (method, then
+    GET for HEAD). Under #if STATIC, _SSFHTTPDDispatchStatic(conn, method, staticBuf,
+    isUnread, now, &isPathMatch) tries the static table. Dispatch keeps the order and the
+    one _SSFHTTPDRespondPlain exit; the goto goes. Expected CC: Dispatch ~12, helpers 14
+    or less.
+
+H4. Host checks: _SSFHTTPDIsHostValue (CC 26) and _SSFHTTPDIsHostOk (CC 22)            OPEN
+    Both split "host [ ':' port ]" and check that the port is digits.
+    _SSFHTTPDIsPortOk(s, len) checks the port. It has two call sites, so it is a small
+    out-of-line function: a few bytes of stack, no locals.
+    _SSFHTTPDIsRegName(v, len) holds IsHostValue's reg-name loop (pct-encoded,
+    unreserved, sub-delims).
+    In IsHostOk, _SSFHTTPDHostAuthority(conn, target, isAbsolute, &auth, &len) picks the
+    authority: the absolute-form target's, else the Host field's.
+    Expected CC: each 12 or less.
+
+H5. _SSFHTTPDServeStatic (CC 24) and _SSFHTTPDIsNoneMatchHit (CC 21)                  OPEN
+    ServeStatic: _SSFHTTPDStaticFind(path, &plain, &gz) for the table search, and
+    _SSFHTTPDStaticHead(conn, e, status, isVary) for the head fields.
+    IsNoneMatchHit: _SSFHTTPDNextETag(v, vLen, &i, &start, &len) reads one list member.
+    Both under #if STATIC. Expected CC: 14 or less.
+
+H6. File split (only if wanted; decide separately)                                     DROPPED
+    At 2817 code lines, ssfhttpd.c is about 2.8 times the 1000-line guide. The optional
+    features already sit in blocks that move whole:
+      ssfhttpdstatic.c  static files, gzip, ETag (#if STATIC; ~240 with CheckStatic)
+      ssfhttpdsse.c     SSE encoding, queue, pump and API (#if SSE; ~250)
+      ssfhttpdreq.c     request accessors and credential parsing (~310)
+    Moving these leaves the core at about 2000 code lines, still twice the guide.
+    Splitting needs an ssfhttpd_int.h that exposes the connection struct, the server
+    state (_ssfhttpd, no longer static) and the shared helpers. Calls across files stop
+    being inlined, so stack and size grow somewhat.
+    Getting the core near 1000 would need a request-reading / response-writing split.
+    That cuts through the connection state machine, so this plan does not propose it.
+    Decided 2026-12-18: no split; ssfhttpd.c stays one file.
+
+ORDER AND CHECKS
+----------------
+  H1 to H5, one commit each, then H6 if wanted. Each step:
+  - TDD: the existing ssfhttpd unit tests are the behaviour baseline. Run them before and
+    after; a helper that changes an edge case gets a test first.
+  - Spot checks: the ssfhttpd unit test through a scratch driver; compiles warning-free
+    with each of SSF_HTTPD_CONFIG_ENABLE_CORS / SSE / STATIC at 0.
+  - namecheck for ssfhttpd; the complexity script re-run on the touched functions.
+  - M4 -Os text and -fstack-usage of the touched functions, from one build path.
+  - At the end: the httpd interop script (unittest/tools/httpd-interop/run.sh), the full
+    suite and the mipsel cross run.
+  The public API, docs/_net/ssfhttpd.md and the callers are unchanged unless H6 is done.
+  H6 would also touch the build lists, _net/README.md and the doc's Sources line.

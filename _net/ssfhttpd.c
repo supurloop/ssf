@@ -434,9 +434,9 @@ static void _SSFHTTPDCheckStatic(const SSFHTTPDStatic_t *e)
 #endif /* SSF_HTTPD_CONFIG_ENABLE_STATIC */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Asserts that opts meets its contract.                                                         */
+/* Asserts that opts names distinct, non-NULL listener and child sockets.                        */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
+static void _SSFHTTPDCheckSockets(const SSFHTTPDOpts_t *opts)
 {
     uint32_t i;
     uint32_t j;
@@ -454,9 +454,18 @@ static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
         SSF_REQUIRE(opts->children[i] != NULL);
         for (j = 0; j < i; j++) SSF_REQUIRE(opts->children[j] != opts->children[i]);
     }
-    SSF_REQUIRE((opts->routesOpt != NULL) || (opts->routeCount == 0));
-    for (i = 0; i < opts->routeCount; i++) _SSFHTTPDCheckRoute(&opts->routesOpt[i]);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that opts' static file table meets its contract.                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDCheckStatics(const SSFHTTPDOpts_t *opts)
+{
 #if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
+    uint32_t i;
+    uint32_t j;
+
+    SSF_REQUIRE(opts != NULL);
     SSF_REQUIRE((opts->staticOpt != NULL) || (opts->staticCount == 0));
     for (i = 0; i < opts->staticCount; i++)
     {
@@ -475,89 +484,151 @@ static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
         }
     }
 #else
+    SSF_REQUIRE(opts != NULL);
     SSF_REQUIRE((opts->staticOpt == NULL) && (opts->staticCount == 0) &&
                 (opts->staticAuthFnOpt == NULL));
 #endif
-    {
-        char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
+}
 
-        SSF_REQUIRE(_SSFHTTPDBuildAllow(opts, NULL, NULL, allow, sizeof(allow)));
-    }
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that every route checking credentials has a challenge, and that it is valid.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDCheckAuth(const SSFHTTPDOpts_t *opts)
+{
+    uint32_t i;
+
+    SSF_REQUIRE(opts != NULL);
     for (i = 0; i < opts->routeCount; i++)
     { SSF_REQUIRE((opts->routesOpt[i].authFnOpt == NULL) || (opts->authChallengeOpt != NULL)); }
+    /* Is there a challenge? */
     if (opts->authChallengeOpt != NULL)
     {
+        /* Yes, a non-empty field value */
         size_t len = _SSFHTTPDStrLen(opts->authChallengeOpt);
 
         SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_CHALLENGE_MAX_LEN));
         SSF_REQUIRE(_SSFHTTPDIsFieldValue(opts->authChallengeOpt));
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that opts' CORS policy, if any, meets its contract.                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDCheckCORS(const SSFHTTPDOpts_t *opts)
+{
 #if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
-    if (opts->corsOpt != NULL)
+    const SSFHTTPDCORS_t *c;
+    uint32_t i;
+    uint32_t j;
+
+    SSF_REQUIRE(opts != NULL);
+    /* Is there no CORS policy? */
+    if (opts->corsOpt == NULL) return;
+    /* No */
+    c = opts->corsOpt;
+    SSF_REQUIRE(c->allowedOrigins != NULL);
+    SSF_REQUIRE((c->allowedOriginCount >= 1u) && (c->allowedOriginCount < SSF_HTTPD_CORS_NONE));
+    for (i = 0; i < c->allowedOriginCount; i++)
     {
-        const SSFHTTPDCORS_t *c = opts->corsOpt;
+        SSFCStrIn_t o = c->allowedOrigins[i];
+        size_t len;
 
-        SSF_REQUIRE(c->allowedOrigins != NULL);
-        SSF_REQUIRE((c->allowedOriginCount >= 1u) &&
-                    (c->allowedOriginCount < SSF_HTTPD_CORS_NONE));
-        for (i = 0; i < c->allowedOriginCount; i++)
-        {
-            SSFCStrIn_t o = c->allowedOrigins[i];
-            size_t len;
-
-            /* A serialized origin: visible characters, no path, not even "/" */
-            SSF_REQUIRE(o != NULL);
-            len = _SSFHTTPDStrLen(o);
-            SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_ORIGIN_MAX_LEN));
-            SSF_REQUIRE(o[len - 1u] != '/');
-            /* "*" is no origin, and never allowed with credentials ([FETCH] 3.2.5) */
-            SSF_REQUIRE(_SSFHTTPDStrEq(o, "*") == false);
-            for (j = 0; j < len; j++) SSF_REQUIRE((o[j] > ' ') && (o[j] <= '~'));
-        }
-        SSF_REQUIRE((c->allowHeadersOpt == NULL) ||
-                    ((c->allowHeadersOpt[0] != 0) && _SSFHTTPDIsFieldValue(c->allowHeadersOpt) &&
-                     (_SSFHTTPDStrLen(c->allowHeadersOpt) <= SSF_HTTPD_CORS_LIST_MAX_LEN)));
-        SSF_REQUIRE((c->exposeHeadersOpt == NULL) ||
-                    ((c->exposeHeadersOpt[0] != 0) &&
-                     _SSFHTTPDIsFieldValue(c->exposeHeadersOpt) &&
-                     (_SSFHTTPDStrLen(c->exposeHeadersOpt) <= SSF_HTTPD_CORS_LIST_MAX_LEN)));
+        /* A serialized origin: visible characters, no path, not even "/" */
+        SSF_REQUIRE(o != NULL);
+        len = _SSFHTTPDStrLen(o);
+        SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_ORIGIN_MAX_LEN));
+        SSF_REQUIRE(o[len - 1u] != '/');
+        /* "*" is no origin, and never allowed with credentials ([FETCH] 3.2.5) */
+        SSF_REQUIRE(_SSFHTTPDStrEq(o, "*") == false);
+        for (j = 0; j < len; j++) SSF_REQUIRE((o[j] > ' ') && (o[j] <= '~'));
     }
+    SSF_REQUIRE((c->allowHeadersOpt == NULL) ||
+                ((c->allowHeadersOpt[0] != 0) && _SSFHTTPDIsFieldValue(c->allowHeadersOpt) &&
+                 (_SSFHTTPDStrLen(c->allowHeadersOpt) <= SSF_HTTPD_CORS_LIST_MAX_LEN)));
+    SSF_REQUIRE((c->exposeHeadersOpt == NULL) ||
+                ((c->exposeHeadersOpt[0] != 0) && _SSFHTTPDIsFieldValue(c->exposeHeadersOpt) &&
+                 (_SSFHTTPDStrLen(c->exposeHeadersOpt) <= SSF_HTTPD_CORS_LIST_MAX_LEN)));
 #else
+    SSF_REQUIRE(opts != NULL);
     SSF_REQUIRE(opts->corsOpt == NULL);
 #endif
-    /* Allowed hosts are names: letters, digits, '-', '.', '_'; no port */
-    if (opts->allowedHostsOpt != NULL)
-    {
-        SSF_REQUIRE(opts->allowedHostCount >= 1u);
-        for (i = 0; i < opts->allowedHostCount; i++)
-        {
-            SSFCStrIn_t h = opts->allowedHostsOpt[i];
-            size_t len;
+}
 
-            SSF_REQUIRE(h != NULL);
-            len = _SSFHTTPDStrLen(h);
-            SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_HOST_MAX_LEN));
-            for (j = 0; j < len; j++) SSF_REQUIRE(_SSFHTTPDIsHostChar(h[j]));
-        }
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that opts' allowed hosts are names: letters, digits, '-', '.', '_'; no port.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDCheckHosts(const SSFHTTPDOpts_t *opts)
+{
+    uint32_t i;
+    uint32_t j;
+
+    SSF_REQUIRE(opts != NULL);
+    /* Is any host allowed? */
+    if (opts->allowedHostsOpt == NULL)
+    {
+        /* Yes */
+        SSF_REQUIRE(opts->allowedHostCount == 0);
+        return;
     }
-    else SSF_REQUIRE(opts->allowedHostCount == 0);
+    /* No */
+    SSF_REQUIRE(opts->allowedHostCount >= 1u);
+    for (i = 0; i < opts->allowedHostCount; i++)
+    {
+        SSFCStrIn_t h = opts->allowedHostsOpt[i];
+        size_t len;
+
+        SSF_REQUIRE(h != NULL);
+        len = _SSFHTTPDStrLen(h);
+        SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_HOST_MAX_LEN));
+        for (j = 0; j < len; j++) SSF_REQUIRE(_SSFHTTPDIsHostChar(h[j]));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that opts' Server name, if any, is visible ASCII with no outer spaces.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDCheckServerName(const SSFHTTPDOpts_t *opts)
+{
+    size_t len;
+    size_t i;
+
+    SSF_REQUIRE(opts != NULL);
+    /* Is there no Server name? */
+    if (opts->serverNameOpt == NULL) return;
+    /* No */
+    len = _SSFHTTPDStrLen(opts->serverNameOpt);
+    SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_SERVER_NAME_MAX_LEN));
+    SSF_REQUIRE((opts->serverNameOpt[0] != ' ') && (opts->serverNameOpt[len - 1u] != ' '));
+    for (i = 0; i < len; i++)
+    {
+        SSF_REQUIRE((opts->serverNameOpt[i] >= ' ') && (opts->serverNameOpt[i] <= '~'));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that opts meets its contract.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDCheckOpts(const SSFHTTPDOpts_t *opts)
+{
+    uint32_t i;
+    char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
+
+    SSF_REQUIRE(opts != NULL);
+    _SSFHTTPDCheckSockets(opts);
+    SSF_REQUIRE((opts->routesOpt != NULL) || (opts->routeCount == 0));
+    for (i = 0; i < opts->routeCount; i++) _SSFHTTPDCheckRoute(&opts->routesOpt[i]);
+    _SSFHTTPDCheckStatics(opts);
+    SSF_REQUIRE(_SSFHTTPDBuildAllow(opts, NULL, NULL, allow, sizeof(allow)));
+    _SSFHTTPDCheckAuth(opts);
+    _SSFHTTPDCheckCORS(opts);
+    _SSFHTTPDCheckHosts(opts);
     SSF_REQUIRE(opts->headTimeout > 0);
     SSF_REQUIRE(opts->bodyIdleTimeout > 0);
     SSF_REQUIRE(opts->sendIdleTimeout > 0);
 #if SSF_HTTPD_CONFIG_ENABLE_SSE == 0
     SSF_REQUIRE(opts->sseKeepAlive == 0);
 #endif
-    if (opts->serverNameOpt != NULL)
-    {
-        size_t len = _SSFHTTPDStrLen(opts->serverNameOpt);
-
-        SSF_REQUIRE((len >= 1u) && (len <= SSF_HTTPD_SERVER_NAME_MAX_LEN));
-        SSF_REQUIRE((opts->serverNameOpt[0] != ' ') && (opts->serverNameOpt[len - 1u] != ' '));
-        for (i = 0; i < len; i++)
-        {
-            SSF_REQUIRE((opts->serverNameOpt[i] >= ' ') && (opts->serverNameOpt[i] <= '~'));
-        }
-    }
+    _SSFHTTPDCheckServerName(opts);
 }
 
 /* --------------------------------------------------------------------------------------------- */

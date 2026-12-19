@@ -206,21 +206,16 @@ static bool _SSFTLSCGetPublicRandom(uint8_t *bufOut, size_t bufLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: returns true if hostStr is a literal IP address (no SNI may name it).               */
+/* Internal: true if hostStr[0..len) is an IPv6 literal: hex, ':' and '.', one ':' at least.     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCIsIPLiteral(const char *hostStr)
+static bool _SSFTLSCIsIPv6Literal(const char *hostStr, size_t len)
 {
-    size_t len = 0;
     size_t i;
-    uint32_t parts = 0;
-    uint32_t digits = 0;
-    uint32_t value = 0;
     bool hasColon = false;
+
     SSF_REQUIRE(hostStr != NULL);
 
-    if (!SSFStrLen(hostStr, SSF_TLSC_MAX_HOST_SIZE, &len) || (len == 0u)) return false;
-
-    /* IPv6: hex digits, ':' and '.' (embedded IPv4) with at least one ':', then "%zone" */
+    /* Hex digits, ':' and '.' (embedded IPv4) with at least one ':', then "%zone" */
     for (i = 0; (i < len) && (hostStr[i] != '%'); i++)
     {
         char c = hostStr[i];
@@ -230,9 +225,22 @@ static bool _SSFTLSCIsIPLiteral(const char *hostStr)
               ((c >= 'A') && (c <= 'F')) || (c == '.')))
         { hasColon = false; break; }
     }
-    if (hasColon) return true;
+    return hasColon;
+}
 
-    /* IPv4: exactly four dot-separated decimal parts of 1-3 digits, each at most 255 */
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: true if hostStr[0..len) is four dot-separated decimal parts, each 0 to 255.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCIsIPv4Literal(const char *hostStr, size_t len)
+{
+    size_t i;
+    uint32_t parts = 0;
+    uint32_t digits = 0;
+    uint32_t value = 0;
+
+    SSF_REQUIRE(hostStr != NULL);
+
+    /* Exactly four dot-separated decimal parts of 1-3 digits, each at most 255 */
     for (i = 0; i <= len; i++)
     {
         char c = (i < len) ? hostStr[i] : '.';
@@ -258,6 +266,22 @@ static bool _SSFTLSCIsIPLiteral(const char *hostStr)
         }
     }
     return (parts == 4u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: returns true if hostStr is a literal IP address (no SNI may name it).               */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCIsIPLiteral(const char *hostStr)
+{
+    size_t len = 0;
+
+    SSF_REQUIRE(hostStr != NULL);
+
+    if (!SSFStrLen(hostStr, SSF_TLSC_MAX_HOST_SIZE, &len) || (len == 0u)) return false;
+    /* Is it an IPv6 literal? */
+    if (_SSFTLSCIsIPv6Literal(hostStr, len)) return true;
+    /* No, is it an IPv4 literal? */
+    return _SSFTLSCIsIPv4Literal(hostStr, len);
 }
 
 /* --------------------------------------------------------------------------------------------- */

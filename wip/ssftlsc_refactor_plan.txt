@@ -1,0 +1,154 @@
+SSFTLSC REFACTOR PLAN
+=====================
+Date   : 2026-12-19
+Scope  : _net/ssftlsc.c (3961 raw lines, 102 functions, worst function CC 63, 9 functions
+         above CC 20). Follows wip/complexity_audit.txt and wip/ssftlsd_refactor_plan.txt;
+         ssftlsc is now the most complex module not being changed elsewhere.
+Goal   : no function above CC 20 except _SSFTLSCDeriveHandshakeKeys (21, kept: C8);
+         behaviour, alerts, trace text, key scrubbing and the public API (ssftlsc.h)
+         unchanged; the deepest stack chain must not grow.
+Status : C1 done; C2-C7 to do. C8 and C9 decided 2026-12-19.
+
+METHOD
+------
+  Same rules as wip/ssftlsd_refactor_plan.txt:
+  - CC is the script estimate: 1 + if, for, while, case, &&, ||, ?. The audit's script
+    misplaces function bounds in this file (#if branches with unbalanced braces), so CC here
+    comes from scratch ccf2.py, which takes a column-0 '{' to '}' as a function body.
+  - A helper with one call site is inlined by GCC, so it adds no stack frame. A helper with
+    several call sites is kept small and is only called after the deep calls have returned.
+  - Each helper keeps the DBC SSF_REQUIRE checks and the question / Yes / No comments.
+  - Every refusal keeps its trace text and alert, and checks run in the same order.
+  - Every _SSF_TLSC_SCRUB of a private key, seed or secret stays on the same paths: a helper
+    that takes over a buffer holding key material scrubs it before each of its returns,
+    exactly where the code does now.
+  - Sizes and stack frames are compared from one build path (SSF_REQUIRE stores __FILE__).
+
+STACK
+-----
+  Deepest chain today (tools/stack-usage, Cortex-M4 -Os, unit tests off):
+    _SSFTLSCPollOpen 17608 B: _SSFTLSCPollOpen(432) > _SSFTLSCSignCVStep(96) >
+    _SSFTLSCSignClientCV(272) > SSFMLDSASignFromSeed(4960) > ... (ML-DSA sign).
+  _SSFTLSCDrive and _SSFTLSCHandleSendCH are inlined into _SSFTLSCPollOpen's 432 B frame, and
+  _SSFTLSCSignClientCV (SSF_NOINLINE) is on the same chain, so C4, C6 and C7 change frames on
+  the deepest chain. Each must leave the 17608 B peak as it is, or the item is reworked.
+  _SSFTLSCRecv 2704 B and _SSFTLSCSend 2680 B (key update) are not touched.
+
+FUNCTIONS ABOVE CC 20
+---------------------
+  CC   Lines  Start  Function
+  63   467    1422   _SSFTLSCHandleSendCH        (inner open, ClientHello1, ServerHello or
+                                                  HelloRetryRequest, ClientHello2, ServerHello2)
+  62   196     812   _SSFTLSCParseServerHello    (version, downgrade, session id, suite,
+                                                  extensions, key_share, cookie)
+  43   188    3243   _SSFTLSCDrive               (handshake state machine, 12 states)
+  37   108    1897   _SSFTLSCParseEncryptedExtensions
+  33   113    2044   _SSFTLSCParseCertificateRequest
+  30   104    2239   _SSFTLSCSignClientCV        (SSF_NOINLINE; Ed25519, ECDSA, PSS, ML-DSA)
+  25   161    2597   _SSFTLSCHandleRecvEECert    (EncryptedExtensions, CertificateRequest,
+                                                  Certificate, chain set-up)
+  22    50     212   _SSFTLSCIsIPLiteral
+  21   166    1106   _SSFTLSCDeriveHandshakeKeys (key exchange, then the handshake key schedule)
+  Next below the line: _SSFTLSCHandleRecvFinSendFin 18, _SSFTLSCBuildClientHello 18,
+  _SSFTLSCOpen 17, _SSFTLSCClientChainAcceptable 17. These are left as they are.
+
+ITEMS (in the order they are done, least risk first)
+-----
+C1. _SSFTLSCIsIPLiteral (CC 22): one test per address family                          DONE
+    _SSFTLSCIsIPv6Literal(hostStr, len) (hex digits, ':' and '.', a ':' required, "%zone")
+    and _SSFTLSCIsIPv4Literal(hostStr, len) (four decimal parts, each at most 255).
+    Expected CC: IsIPLiteral ~4, the two ~8 and ~11.
+    Result: IsIPLiteral 22 -> 4; _SSFTLSCIsIPv6Literal 11, _SSFTLSCIsIPv4Literal 9. M4 -Os
+      text 21233 -> 21237 B. Not on the deepest chain (open() only). Unit test passes, and
+      fails when ':' detection, the 255 limit or the four-part count is broken; warning-free
+      in all variants; namecheck 0 findings.
+
+C2. Extension type checks shared by EncryptedExtensions and CertificateRequest      PLANNED
+    Most of both functions' CC is case labels that only refuse a recognized type that the
+    message may not carry. _SSFTLSCIsKnownExt(eType) (a table of the 10 recognized types)
+    replaces those labels: each switch keeps the cases it handles, and its default refuses
+    a known type with illegal_parameter. Unknown types are handled as now:
+    unsupported_extension in EE, ignored in CR.
+    - _SSFTLSCParseEncryptedExtensions (CC 37): the ALPN case goes to
+      _SSFTLSCTakeAlpn(...) and the record_size_limit case to _SSFTLSCTakeRsl(...).
+      Expected CC ~14.
+    - _SSFTLSCParseCertificateRequest (CC 33): the signature_algorithms(_cert) case goes to
+      _SSFTLSCTakeCRSigAlgs(...). Expected CC ~14.
+    The unit test's EE / CR refusal tables are checked for one row per recognized type in
+    each message; rows are added first (red / green) where one is missing.
+
+C3. _SSFTLSCParseServerHello (CC 62): fixed fields, extension list, each extension    PLANNED
+    - _SSFTLSCParseSHHead(...): legacy_version, the downgrade sentinel, session id echo,
+      cipher_suite (the HRR suite rule), compression. Expected CC ~14.
+    - _SSFTLSCParseSHKeyShare(...): the key_share extension, HelloRetryRequest
+      selected_group and ServerHello share rules (4.2.8). Expected CC ~14.
+    - The extension loop keeps supported_versions, cookie, the not-allowed and unsolicited
+      refusals; the missing key_share checks stay at the end. Expected CC ~16.
+    _SSF_TLSC_SH_REJECT reads isHrr, so each helper takes isHrr.
+
+C4. _SSFTLSCHandleSendCH (CC 63): one helper per substate                             PLANNED
+    The substate machine (helperStep 0, 1..4, 10, 11, 20) and its fall-throughs stay; the
+    bodies move out:
+    - _SSFTLSCInnerOpen(session): step 0, wait for the inner transport. Expected CC ~6.
+    - _SSFTLSCBuildCH1(session): step 1, random, session id, ephemeral keys, shares,
+      the hybrid share and the unit-test injection; ecPriv scrubbed as now. Expected CC ~8.
+    - _SSFTLSCRecvSH(session, isAfterHrr, &buf, &ptLen): steps 4 and 11, the receive, type
+      and record-end checks shared by both; the trace text for each kept by isAfterHrr.
+    - _SSFTLSCHrrTranscript(session, hrrHash, buf, ptLen): the synthetic message_hash.
+    - _SSFTLSCBuildCH2(session, hrrGroup, cookie, cookieLen): the new key and ClientHello2;
+      ephemeralPrivKey and ecPriv scrubbed as now. Expected CC ~14.
+    - _SSFTLSCTakeSH(session, buf, ptLen, isAfterHrr): parse, the SHA-384 rebuild (first
+      ServerHello only), stash the server share. Expected CC ~8.
+    Expected CC: HandleSendCH ~18. All on the deepest chain (inlined into _SSFTLSCPollOpen):
+    the 432 B frame must not grow. The helpers' private-key buffers are in separate
+    inlined scopes, as the case blocks are now.
+    Config rows: unittest/tools/config-matrix/features.sh tlscpq0 tlscpqxm tlscpqonly
+    tlscpq256 tlscpq384 tlscpqhrr tlsccookie tlscmldsa0, in one invocation.
+
+C5. _SSFTLSCHandleRecvEECert (CC 25): one helper per substate                         PLANNED
+    _SSFTLSCRecvEE(session) (step 1: EncryptedExtensions, record_size_limit, ALPN trace),
+    _SSFTLSCRecvCRCert(session) (step 2: any CertificateRequest, then the Certificate) and
+    _SSFTLSCSetUpChain(session) (parse the chain, save the leaf key, set up verification).
+    Expected CC ~6, and 12 or less each.
+
+C6. _SSFTLSCDrive (CC 43): one result mapping, chain check out                          PLANNED
+    As ssftlsd T3: _SSFTLSCIsStop(s, r, &resOut) maps WANT_READ / WANT_WRITE / failure once
+    (the send steps never return WANT_READ: ssftlsrec maps a transport WANT_READ to
+    WANT_WRITE; confirmed again for _SSFTLSCSendHandshakeOnce). _SSFTLSCVerifyChainStep(s)
+    takes the VERIFY_CHAIN state (no anchors / opt-in, trusted time, the chain and its
+    failure traces). SEND_CV_FIN keeps its order: WANT_WRITE returns before the flight
+    scrub, any other result scrubs first. If Drive is still above 20, the states split into
+    server-flight and client-flight groups as in ssftlsd. On the deepest chain.
+
+C7. _SSFTLSCSignClientCV (CC 30): one helper per signature family                      PLANNED
+    _SSFTLSCSignHashed(scheme, k, content, contentLen, sig, sigSize, &sigLen) for ECDSA and
+    RSA-PSS (hash the content, then sign), _SSFTLSCSignMldsa(...) for ML-DSA (seed or
+    expanded key). Ed25519 stays in the switch. One call site each, so they inline into the
+    SSF_NOINLINE frame (272 B), which must not grow. Expected CC ~10, ~12 and ~10.
+
+C8. _SSFTLSCDeriveHandshakeKeys (CC 21)                                               DROPPED
+    One over the line. The key exchange (hybrid, X25519, ECDH) would go to
+    _SSFTLSCKeyExchange(s, group, serverPubKey, len, sharedSecret), leaving the key
+    schedule. The function holds the shared secret and the ephemeral keys and scrubs them
+    at a single "done" label. Moving the exchange out splits that exit in two.
+    Decided 2026-12-19: left at CC 21; the secret-handling key schedule is not touched.
+
+C9. File split                                                                        DROPPED
+    At 3961 raw lines ssftlsc.c is the largest of the TLS files, but smaller than
+    ssfhttpd.c (4293), which was kept whole, as was ssftlsd.c (3528).
+    Decided 2026-12-19: no split; ssftlsc.c stays one file.
+
+CHECKS FOR EACH ITEM
+--------------------
+  - TLSC unit test (SSF_CONFIG_TLSC_UNIT_TEST: the RFC 8448 trace, refusal tables, the
+    in-process ssftlsd loopback), with mutation checks on the moved code; red / green where
+    a test is added.
+  - Compiled with -Werror -pedantic -Wmissing-prototypes in these variants: trace on and
+    off, unit test 0 / 1, PQ groups off, PQ only, ML-DSA 0, ECDSA sign off, RSA-PSS off,
+    P-384 off, allow unauthenticated 0 / 1, validity opt-out 0 / 1.
+  - namecheck: 0 findings.
+  - M4 -Os text and the .su frames before and after; tools/stack-usage peaks of
+    _SSFTLSCPollOpen, _SSFTLSCRecv and _SSFTLSCSend.
+  - After C4 and after the last item: the features.sh tlsc rows (one invocation).
+  - After the last item: unittest/tools/tlsc-interop/run.sh (301 local rows), then the
+    full suite and the mipsel cross test if asked.

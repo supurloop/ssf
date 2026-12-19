@@ -1939,31 +1939,18 @@ static bool _SSFHTTPDServeStatic(SSFHTTPDConn_t *conn, SSFCStrIn_t path, bool is
 #endif /* SSF_HTTPD_CONFIG_ENABLE_STATIC */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Routes conn's checked request: a route, the fallback, or an automatic answer.                 */
+/* Checks conn's expectation and target, ending method in place; 0 or the status to answer.      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+static uint16_t _SSFHTTPDCheckRequest(SSFHTTPDConn_t *conn, char **methodOut)
 {
     char *method;
     char *target;
-    const SSFHTTPDRoute_t *sel = NULL;
-    bool isPathMatch = false;
-    uint32_t i;
-    uint32_t pass;
-    char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
-    bool isUnread;
     bool isAbsolute;
-    uint16_t status;
-    SSFCStrIn_t allowOpt = NULL;
-    SSFCStrIn_t staticPath = NULL;
-#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
-    char staticBuf[SSF_HTTPD_STATIC_PATH_MAX_LEN + 1u];
-#endif
 
     SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(methodOut != NULL);
 
-    /* An answer made without reading a body leaves the stream unknown, so it closes */
-    isUnread = (conn->frame != SSF_HTTPD_FRAME_NONE);
-
+    *methodOut = NULL;
     /* Is there an expectation (RFC 9110 10.1.1)? */
     if (SSFHTTPHdrReqFieldCount(conn->rx, &conn->head, "expect") > 0)
     {
@@ -1971,8 +1958,7 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         if (_SSFHTTPDIsOnly100Continue(conn) == false)
         {
             /* Yes, it cannot be met */
-            status = 417u;
-            goto respond;
+            return 417u;
         }
         /* No, an HTTP/1.0 client cannot expect it, so it is ignored */
         conn->isExpect100 = (conn->head.versionMinor >= 1u);
@@ -1983,6 +1969,7 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     method[conn->head.methodLen] = 0;
     target = (char *)&conn->rx[conn->head.targetOff];
     target[conn->head.targetLen] = 0;
+    *methodOut = method;
     conn->paramCount = 0;
     isAbsolute = (SSFMatchStrNI(target, "http://", 7u) || SSFMatchStrNI(target, "https://", 8u));
 
@@ -1990,48 +1977,61 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (_SSFHTTPDIsAbsoluteBad(target, conn->head.targetLen, isAbsolute))
     {
         /* Yes */
-        status = 400u;
-        goto respond;
+        return 400u;
     }
     /* No, does the request name a host this server does not answer to (DNS rebinding)? */
     if (_SSFHTTPDIsHostOk(conn, target, isAbsolute) == false)
     {
         /* Yes, misdirected (RFC 9110 15.5.20) */
-        status = 421u;
-        goto respond;
+        return 421u;
     }
     /* No, is it CONNECT, which needs a tunnel (RFC 9110 9.3.6)? */
     if (_SSFHTTPDStrEq(method, "CONNECT"))
     {
         /* Yes, not implemented */
-        status = 501u;
-        goto respond;
+        return 501u;
     }
     /* No, is it a server-wide OPTIONS (RFC 9110 9.3.7)? */
     if (_SSFHTTPDStrEq(target, "*"))
     {
         /* Yes, the only method asterisk-form allows */
-        status = _SSFHTTPDStrEq(method, "OPTIONS") ? 204u : 400u;
-        goto respond;
+        return _SSFHTTPDStrEq(method, "OPTIONS") ? 204u : 400u;
     }
     /* No, is the target's form not routable? */
     if (_SSFHTTPDSplitTarget(conn, target, isAbsolute) == false)
     {
         /* Yes */
-        status = 400u;
-        goto respond;
+        return 400u;
     }
-#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
-    /* A CORS preflight is answered by the server, before credentials are checked (D12) */
-    if (_SSFHTTPDPreflight(conn, method, isUnread, now)) return;
-#endif
+    /* No */
+    return 0;
+}
 
-    /* First route matching path and method; then, for HEAD, the first matching GET route */
-    for (pass = 0; (pass < 2u) && (sel == NULL); pass++)
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the first route for conn's path and method (for HEAD, else GET), or NULL.             */
+/* --------------------------------------------------------------------------------------------- */
+static const SSFHTTPDRoute_t *_SSFHTTPDFindRoute(SSFHTTPDConn_t *conn, SSFCStrIn_t method,
+                                                bool *isPathMatchOut)
+{
+    uint32_t i;
+    uint32_t pass;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(method != NULL);
+    SSF_REQUIRE(isPathMatchOut != NULL);
+
+    *isPathMatchOut = false;
+    for (pass = 0; pass < 2u; pass++)
     {
         SSFCStrIn_t want = (pass == 0) ? method : "GET";
 
-        if ((pass == 1u) && (conn->isHead == false)) break;
+        /* Is it the GET pass, for other than HEAD? */
+        if ((pass == 1u) && (conn->isHead == false))
+        {
+            /* Yes, there is none */
+            break;
+        }
+        /* No */
         for (i = 0; i < _ssfhttpd.opts.routeCount; i++)
         {
             const SSFHTTPDRoute_t *r = &_ssfhttpd.opts.routesOpt[i];
@@ -2044,16 +2044,41 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
                 continue;
             }
             /* No, does it take any method or the one wanted? */
-            isPathMatch = true;
+            *isPathMatchOut = true;
             if ((r->methodOpt == NULL) || _SSFHTTPDStrEq(r->methodOpt, want))
             {
                 /* Yes, it is selected */
-                sel = r;
-                break;
+                return r;
             }
         }
     }
-    /* Was a route selected? */
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Routes conn's checked request; 0 if answered, else the status for the server to answer.       */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFHTTPDRoute(SSFHTTPDConn_t *conn, SSFCStrIn_t method, bool isUnread,
+                               SSFPortTick_t now)
+{
+    const SSFHTTPDRoute_t *sel;
+    bool isPathMatch;
+    SSFCStrIn_t staticPath = NULL;
+#if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
+    char staticBuf[SSF_HTTPD_STATIC_PATH_MAX_LEN + 1u];
+    uint32_t i;
+#endif
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(method != NULL);
+
+#if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
+    /* A CORS preflight is answered by the server, before credentials are checked (D12) */
+    if (_SSFHTTPDPreflight(conn, method, isUnread, now)) return 0;
+#endif
+
+    /* Does a route take the request? */
+    sel = _SSFHTTPDFindRoute(conn, method, &isPathMatch);
     if (sel != NULL)
     {
         SSF_ASSERT(conn->paramCount <= SSF_HTTPD_CONFIG_MAX_ROUTE_PARAMS);
@@ -2062,13 +2087,12 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
             (_SSFHTTPDCallAuth(conn, sel->authFnOpt, sel->ctxOpt) == false))
         {
             /* Yes, before any body is read (D11) */
-            status = 401u;
-            goto respond;
+            return 401u;
         }
         /* No, run it */
         _SSFHTTPDBeginBody(conn, sel->handler, sel->ctxOpt, sel->bodyInFnOpt,
                            _SSFHTTPDBodyCap(conn, sel), now);
-        return;
+        return 0;
     }
     conn->paramCount = 0;
 #if SSF_HTTPD_CONFIG_ENABLE_STATIC == 1
@@ -2081,7 +2105,7 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
             _SSFHTTPDServeStatic(conn, staticPath, isUnread, now))
         {
             /* Yes, answered */
-            return;
+            return 0;
         }
         /* Other methods are not allowed there, unless the fallback takes them */
         for (i = 0; i < _ssfhttpd.opts.staticCount; i++)
@@ -2094,8 +2118,7 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     if (_SSFHTTPDIsKnownMethod(method) == false)
     {
         /* Yes, only a route for any method could have taken it */
-        status = 501u;
-        goto respond;
+        return 501u;
     }
     /* No, is there a fallback? */
     if (_ssfhttpd.opts.fallbackFnOpt != NULL)
@@ -2103,22 +2126,55 @@ static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         /* Yes, it takes the request */
         _SSFHTTPDBeginBody(conn, _ssfhttpd.opts.fallbackFnOpt, _ssfhttpd.opts.fallbackCtxOpt,
                            NULL, _SSFHTTPDBodyCap(conn, NULL), now);
-        return;
+        return 0;
     }
     /* No, is the path unknown? */
     if (isPathMatch == false)
     {
         /* Yes */
-        status = 404u;
-        goto respond;
+        return 404u;
     }
     /* No, the method is not allowed there; OPTIONS asks which are (RFC 9110 9.3.7, 15.5.6) */
-    SSF_ASSERT(_SSFHTTPDBuildAllow(&_ssfhttpd.opts, conn->path, staticPath, allow,
-                                   sizeof(allow)));
-    allowOpt = allow;
-    status = _SSFHTTPDStrEq(method, "OPTIONS") ? 204u : 405u;
-respond:
-    _SSFHTTPDRespondPlain(conn, status, allowOpt, isUnread, now);
+    {
+        char allow[SSF_HTTPD_ALLOW_MAX_LEN + 1u];
+
+        SSF_ASSERT(_SSFHTTPDBuildAllow(&_ssfhttpd.opts, conn->path, staticPath, allow,
+                                       sizeof(allow)));
+        _SSFHTTPDRespondPlain(conn, _SSFHTTPDStrEq(method, "OPTIONS") ? 204u : 405u, allow,
+                              isUnread, now);
+    }
+    return 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Routes conn's checked request: a route, the fallback, or an automatic answer.                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDDispatch(SSFHTTPDConn_t *conn, SSFPortTick_t now)
+{
+    char *method;
+    bool isUnread;
+    uint16_t status;
+
+    SSF_REQUIRE(conn != NULL);
+
+    /* An answer made without reading a body leaves the stream unknown, so it closes */
+    isUnread = (conn->frame != SSF_HTTPD_FRAME_NONE);
+
+    /* Is the request well formed and for this server? */
+    status = _SSFHTTPDCheckRequest(conn, &method);
+    if (status == 0u)
+    {
+        /* Yes, route it */
+        status = _SSFHTTPDRoute(conn, method, isUnread, now);
+        /* Was it answered? */
+        if (status == 0u)
+        {
+            /* Yes */
+            return;
+        }
+    }
+    /* No, the server answers */
+    _SSFHTTPDRespondPlain(conn, status, NULL, isUnread, now);
 }
 
 /* --------------------------------------------------------------------------------------------- */

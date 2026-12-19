@@ -6,7 +6,7 @@ Scope  : _net/ssfhttpd.c (3974 raw lines, 2817 code lines, 111 functions, 825 de
          ssfhttpd is the most complex module after ssfx509 and ssffs (ssffs is being changed
          elsewhere, so it is left alone).
 Goal   : no function above CC 20; behaviour and the public API (ssfhttpd.h) unchanged.
-Status : IN PROGRESS. H1, H2 done; H6 dropped (no split).
+Status : IN PROGRESS. H1-H3 done; H6 dropped (no split).
 
 METHOD
 ------
@@ -66,7 +66,7 @@ H2. _SSFHTTPDAcceptsGzip (CC 36): one Accept-Encoding member per call           
       +16 B (the helpers' REQUIREs); all inlined, Dispatch frame unchanged at 392 B. The
       Accept-Encoding table tests (case, OWS, other parameters, "*", bad weights) pass.
 
-H3. _SSFHTTPDDispatch (CC 32): request checks and route search as stages               OPEN
+H3. _SSFHTTPDDispatch (CC 32): request checks and route search as stages               DONE
     _SSFHTTPDCheckRequest(conn, &method, &target) runs Expect, absolute-form, Host,
     CONNECT, asterisk-form and target split, and returns the status to answer or 0.
     _SSFHTTPDFindRoute(conn, method, &isPathMatch) is the two-pass route loop (method, then
@@ -74,6 +74,16 @@ H3. _SSFHTTPDDispatch (CC 32): request checks and route search as stages        
     isUnread, now, &isPathMatch) tries the static table. Dispatch keeps the order and the
     one _SSFHTTPDRespondPlain exit; the goto goes. Expected CC: Dispatch ~12, helpers 14
     or less.
+    Result: Dispatch 32 -> 3. _SSFHTTPDCheckRequest 9 returns the status for a refused
+      request. _SSFHTTPDFindRoute 9 is the two-pass search. _SSFHTTPDRoute 15 holds the
+      preflight, route, static file, fallback and 404, and answers the 405 / OPTIONS itself.
+      The goto is gone; the order of checks is unchanged.
+      Stack: the allow buffer now lives only in the block that sends the 405 / OPTIONS
+      answer. With it alive across all of Dispatch, GCC could not share its slot: +136 B
+      with STATIC off.
+      Deepest chain ParseHead + Dispatch / Route:
+        default 568 -> 560 B; STATIC off 384 -> 384; CORS off 544 -> 536; all off 264 -> 264.
+      M4 -Os text: -32 B (default), -28 (STATIC off), +36 (CORS off), -32 (all off).
 
 H4. Host checks: _SSFHTTPDIsHostValue (CC 26) and _SSFHTTPDIsHostOk (CC 22)            OPEN
     Both split "host [ ':' port ]" and check that the port is digits.

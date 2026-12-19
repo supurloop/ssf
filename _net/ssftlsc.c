@@ -819,6 +819,26 @@ static bool _SSFTLSCShHasVersions(const uint8_t *body, size_t bodyLen)
     return false;
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: true if eType is one of the extensions this client recognizes in any message.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCIsKnownExt(uint16_t eType)
+{
+    static const uint16_t known[] = {
+        SSF_TLS_EXT_SERVER_NAME, SSF_TLS_EXT_SUPPORTED_GROUPS, SSF_TLSC_EXT_RECORD_SIZE_LIMIT,
+        SSF_TLS_EXT_ALPN, SSF_TLS_EXT_SUPPORTED_VERSIONS, SSF_TLS_EXT_KEY_SHARE,
+        SSF_TLS_EXT_SIGNATURE_ALGS, SSF_TLS_EXT_PSK_KEY_EXCHANGE, SSF_TLSC_EXT_COOKIE,
+        SSF_TLSC_EXT_SIG_ALGS_CERT
+    };
+    size_t i;
+
+    for (i = 0; i < (sizeof(known) / sizeof(known[0])); i++)
+    {
+        if (known[i] == eType) return true;
+    }
+    return false;
+}
+
 #define _SSF_TLSC_SH_REJECT(s, what, alert) do { \
     SSF_TLS_TRACE_HS_ERROR(&(s)->rec.trace, "ServerHello rejected: %s%s", (what), \
                            isHrr ? " (HelloRetryRequest)" : ""); \
@@ -826,38 +846,15 @@ static bool _SSFTLSCShHasVersions(const uint8_t *body, size_t bodyLen)
     return false; } while (0)
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: validates and parses a ServerHello or HelloRetryRequest body (RFC 8446 4.1.3-4.2)   */
+/* Internal: refuses a ServerHello from TLS 1.2 or earlier, or with legacy_version not 0x0303.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, size_t bodyLen,
-                                     bool isHrr, const uint8_t **serverPubKeyOut,
-                                     size_t *serverPubKeyLenOut, uint16_t *serverGroupOut,
-                                     const uint8_t **cookieOut,
-                                     uint16_t *cookieLenOut)
+static bool _SSFTLSCCheckSHVersion(SSFTLSCSession_t *s, const uint8_t *body, size_t bodyLen,
+                                   bool isHrr)
 {
-    size_t pos = 0;
-    size_t extEnd;
-    uint16_t cs;
-    uint8_t sidLen;
-    const uint8_t *chSid;
-    uint8_t chSidLen;
-    bool hasVersions = false;
-    bool hasKeyShare = false;
-    bool hasCookie = false;
-
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(body != NULL);
-    SSF_REQUIRE(serverGroupOut != NULL);
-
-    if (serverPubKeyOut != NULL) *serverPubKeyOut = NULL;
-    if (serverPubKeyLenOut != NULL) *serverPubKeyLenOut = 0;
-    if (cookieOut != NULL) *cookieOut = NULL;
-    if (cookieLenOut != NULL) *cookieLenOut = 0;
-    *serverGroupOut = 0;
-
-    /* legacy_version (0x0303; the version is in supported_versions, 4.2.1) + random */
-    if (bodyLen < (2u + 32u + 1u))
-    { _SSF_TLSC_SH_REJECT(s, "too short", SSF_TLS_ALERT_DECODE_ERROR); }
-    pos = 2u + 32u;
+    SSF_REQUIRE(bodyLen >= (2u + 32u + 1u));
+    (void)isHrr;                        /* Read only by _SSF_TLSC_SH_REJECT's trace */
 
     /* Did a server that does not know supported_versions answer with TLS 1.2 or earlier? */
     if (!_SSFTLSCShHasVersions(body, bodyLen))
@@ -879,21 +876,17 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
     {
         _SSF_TLSC_SH_REJECT(s, "legacy_version is not 0x0303", SSF_TLS_ALERT_PROTOCOL_VERSION);
     }
+    return true;
+}
 
-    /* legacy_session_id_echo MUST equal the ClientHello legacy_session_id (4.1.3) */
-    sidLen = body[pos++];
-    chSidLen = s->hsScratch.clientHello[38];
-    chSid = &s->hsScratch.clientHello[39];
-    if ((sidLen > 32u) || ((pos + sidLen) > bodyLen))
-    { _SSF_TLSC_SH_REJECT(s, "session id length", SSF_TLS_ALERT_DECODE_ERROR); }
-    if ((sidLen != chSidLen) || (memcmp(&body[pos], chSid, sidLen) != 0))
-    { _SSF_TLSC_SH_REJECT(s, "session id echo mismatch", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
-    pos += sidLen;
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: takes cipher suite cs: one this client runs, after an HRR the HRR's (4.1.4).        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCTakeSuite(SSFTLSCSession_t *s, uint16_t cs, bool isHrr)
+{
+    SSF_REQUIRE(s != NULL);
+    (void)isHrr;                        /* Read only by _SSF_TLSC_SH_REJECT's trace */
 
-    /* cipher_suite: one we can run; after an HRR, the one the HRR chose (4.1.4) */
-    if ((((pos + 2u) + 1u) + 2u) > bodyLen)
-    { _SSF_TLSC_SH_REJECT(s, "truncated", SSF_TLS_ALERT_DECODE_ERROR); }
-    cs = _SSFTLSCGet16(&body[pos]); pos += 2;
     switch (cs)
     {
     case SSF_TLS_CS_AES_128_GCM_SHA256:
@@ -910,10 +903,195 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
     if (s->hrrDone && (cs != s->hrrSuite))
     { _SSF_TLSC_SH_REJECT(s, "cipher suite changed after HRR", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
     s->rec.cipherSuite = cs;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: reads a ServerHello's fixed fields up to its extensions; *posOut is then there.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCParseSHHead(SSFTLSCSession_t *s, const uint8_t *body, size_t bodyLen,
+                                bool isHrr, size_t *posOut)
+{
+    size_t pos;
+    uint8_t sidLen;
+    const uint8_t *chSid;
+    uint8_t chSidLen;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(body != NULL);
+    SSF_REQUIRE(posOut != NULL);
+
+    /* legacy_version (0x0303; the version is in supported_versions, 4.2.1) + random */
+    if (bodyLen < (2u + 32u + 1u))
+    { _SSF_TLSC_SH_REJECT(s, "too short", SSF_TLS_ALERT_DECODE_ERROR); }
+    pos = 2u + 32u;
+    if (!_SSFTLSCCheckSHVersion(s, body, bodyLen, isHrr)) return false;
+
+    /* legacy_session_id_echo MUST equal the ClientHello legacy_session_id (4.1.3) */
+    sidLen = body[pos++];
+    chSidLen = s->hsScratch.clientHello[38];
+    chSid = &s->hsScratch.clientHello[39];
+    if ((sidLen > 32u) || ((pos + sidLen) > bodyLen))
+    { _SSF_TLSC_SH_REJECT(s, "session id length", SSF_TLS_ALERT_DECODE_ERROR); }
+    if ((sidLen != chSidLen) || (memcmp(&body[pos], chSid, sidLen) != 0))
+    { _SSF_TLSC_SH_REJECT(s, "session id echo mismatch", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
+    pos += sidLen;
+
+    /* cipher_suite: one we can run; after an HRR, the one the HRR chose (4.1.4) */
+    if ((((pos + 2u) + 1u) + 2u) > bodyLen)
+    { _SSF_TLSC_SH_REJECT(s, "truncated", SSF_TLS_ALERT_DECODE_ERROR); }
+    if (!_SSFTLSCTakeSuite(s, _SSFTLSCGet16(&body[pos]), isHrr)) return false;
+    pos += 2;
 
     /* legacy_compression_method MUST be 0 (4.1.3) */
     if (body[pos++] != 0u)
     { _SSF_TLSC_SH_REJECT(s, "compression method", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
+    *posOut = pos;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: reads a ServerHello / HRR key_share at ext; false with the alert set if refused.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCParseSHKeyShare(SSFTLSCSession_t *s, const uint8_t *ext, uint16_t eLen,
+                                    bool isHrr, bool *hasInOut, const uint8_t **serverPubKeyOut,
+                                    size_t *serverPubKeyLenOut, uint16_t *serverGroupOut)
+{
+    uint16_t group;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(ext != NULL);
+    SSF_REQUIRE(hasInOut != NULL);
+    SSF_REQUIRE(serverGroupOut != NULL);
+
+    if (*hasInOut)
+    { _SSF_TLSC_SH_REJECT(s, "duplicate key_share", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
+    *hasInOut = true;
+    if (eLen < 2u) _SSF_TLSC_SH_REJECT(s, "key_share length", SSF_TLS_ALERT_DECODE_ERROR);
+    group = _SSFTLSCGet16(ext);
+    /* Is it a HelloRetryRequest? */
+    if (isHrr)
+    {
+        /* Yes, selected_group only, supported and without a share already sent (4.2.8) */
+        if (eLen != 2u)
+        { _SSF_TLSC_SH_REJECT(s, "key_share length", SSF_TLS_ALERT_DECODE_ERROR); }
+        if (!_SSFTLSCGroupSupported(group))
+        { _SSF_TLSC_SH_REJECT(s, "group not offered", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
+        if (_SSFTLSCKeyShareOffered(s, group))
+        { _SSF_TLSC_SH_REJECT(s, "group already has a key share",
+                              SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
+    }
+    else
+    {
+        /* No, one share for a group the ClientHello sent a share for (4.2.8) */
+        uint16_t kLen;
+
+        if (eLen < 4u)
+        { _SSF_TLSC_SH_REJECT(s, "key_share length", SSF_TLS_ALERT_DECODE_ERROR); }
+        kLen = _SSFTLSCGet16(&ext[2]);
+        if (eLen != (4u + kLen))
+        { _SSF_TLSC_SH_REJECT(s, "key_share length", SSF_TLS_ALERT_DECODE_ERROR); }
+        if (!_SSFTLSCKeyShareOffered(s, group))
+        { _SSF_TLSC_SH_REJECT(s, "group not offered", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
+        if (kLen != _SSFTLSCKeyShareLen(group))
+        { _SSF_TLSC_SH_REJECT(s, "key share size", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
+        if (serverPubKeyOut != NULL) *serverPubKeyOut = &ext[4];
+        if (serverPubKeyLenOut != NULL) *serverPubKeyLenOut = kLen;
+    }
+    *serverGroupOut = group;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: reads an HRR cookie at ext (4.2.2); false with the alert set if refused.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCTakeCookie(SSFTLSCSession_t *s, const uint8_t *ext, uint16_t eLen,
+                               bool isHrr, bool *hasInOut, const uint8_t **cookieOut,
+                               uint16_t *cookieLenOut)
+{
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(ext != NULL);
+    SSF_REQUIRE(hasInOut != NULL);
+    (void)isHrr;                        /* Read only by _SSF_TLSC_SH_REJECT's trace */
+
+    if (*hasInOut)
+    { _SSF_TLSC_SH_REJECT(s, "duplicate cookie", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
+    *hasInOut = true;
+    if ((eLen < 3u) || (_SSFTLSCGet16(ext) != (uint16_t)(eLen - 2u)))
+    { _SSF_TLSC_SH_REJECT(s, "cookie length", SSF_TLS_ALERT_DECODE_ERROR); }
+    if (cookieOut != NULL) *cookieOut = ext;                  /* Whole extension_data */
+    if (cookieLenOut != NULL) *cookieLenOut = eLen;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: reads a ServerHello supported_versions at ext: exactly TLS 1.3 (4.2.1), once.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCTakeSHVersion(SSFTLSCSession_t *s, const uint8_t *ext, uint16_t eLen,
+                                  bool isHrr, bool *hasInOut)
+{
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(ext != NULL);
+    SSF_REQUIRE(hasInOut != NULL);
+    (void)isHrr;                        /* Read only by _SSF_TLSC_SH_REJECT's trace */
+
+    if (*hasInOut)
+    { _SSF_TLSC_SH_REJECT(s, "duplicate supported_versions", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
+    *hasInOut = true;
+    if ((eLen != 2u) || (_SSFTLSCGet16(ext) != SSF_TLS_VERSION_13))
+    {
+        _SSF_TLSC_SH_REJECT(s, "supported_versions is not TLS 1.3",
+                            SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: refuses a ServerHello / HRR without key_share, with the alert for its case.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCRejectNoKeyShare(SSFTLSCSession_t *s, bool isHrr, bool hasCookie)
+{
+    SSF_REQUIRE(s != NULL);
+
+    /* Is it an HRR with only a cookie, legal but not supported here (4.1.4, 4.2.2)? */
+    if (isHrr && hasCookie)
+    {
+        /* Yes */
+        _SSF_TLSC_SH_REJECT(s, "cookie-only HelloRetryRequest not supported",
+                            SSF_TLS_ALERT_HANDSHAKE_FAILURE);
+    }
+    /* No, an HRR that changes nothing (4.1.4), or a ServerHello without one (4.2.8) */
+    _SSF_TLSC_SH_REJECT(s, "missing key_share", isHrr ? SSF_TLS_ALERT_ILLEGAL_PARAMETER :
+                        SSF_TLS_ALERT_MISSING_EXTENSION);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: validates and parses a ServerHello or HelloRetryRequest body (RFC 8446 4.1.3-4.2)   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, size_t bodyLen,
+                                     bool isHrr, const uint8_t **serverPubKeyOut,
+                                     size_t *serverPubKeyLenOut, uint16_t *serverGroupOut,
+                                     const uint8_t **cookieOut,
+                                     uint16_t *cookieLenOut)
+{
+    size_t pos = 0;
+    size_t extEnd;
+    bool hasVersions = false;
+    bool hasKeyShare = false;
+    bool hasCookie = false;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(body != NULL);
+    SSF_REQUIRE(serverGroupOut != NULL);
+
+    if (serverPubKeyOut != NULL) *serverPubKeyOut = NULL;
+    if (serverPubKeyLenOut != NULL) *serverPubKeyLenOut = 0;
+    if (cookieOut != NULL) *cookieOut = NULL;
+    if (cookieLenOut != NULL) *cookieLenOut = 0;
+    *serverGroupOut = 0;
+
+    /* The fixed fields: version, random, session id echo, suite, compression */
+    if (!_SSFTLSCParseSHHead(s, body, bodyLen, isHrr, &pos)) return false;
 
     /* extensions: the list must fill the rest of the body exactly */
     extEnd = (pos + 2u) + _SSFTLSCGet16(&body[pos]);
@@ -937,70 +1115,24 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
         if (eType == SSF_TLS_EXT_SUPPORTED_VERSIONS)
         {
             /* Yes, the selected version must be exactly TLS 1.3 (4.2.1) */
-            if (hasVersions)
-            { _SSF_TLSC_SH_REJECT(s, "duplicate supported_versions",
-                                  SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
-            hasVersions = true;
-            if ((eLen != 2u) || (_SSFTLSCGet16(&body[pos]) != SSF_TLS_VERSION_13))
-            { _SSF_TLSC_SH_REJECT(s, "supported_versions is not TLS 1.3",
-                                  SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
+            if (!_SSFTLSCTakeSHVersion(s, &body[pos], eLen, isHrr, &hasVersions)) return false;
         }
         else if (eType == SSF_TLS_EXT_KEY_SHARE)
         {
             /* No, key_share */
-            uint16_t group;
-
-            if (hasKeyShare)
-            { _SSF_TLSC_SH_REJECT(s, "duplicate key_share", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
-            hasKeyShare = true;
-            if (eLen < 2u) _SSF_TLSC_SH_REJECT(s, "key_share length", SSF_TLS_ALERT_DECODE_ERROR);
-            group = _SSFTLSCGet16(&body[pos]);
-            /* Is it a HelloRetryRequest? */
-            if (isHrr)
-            {
-                /* Yes, selected_group only, supported and without a share already sent (4.2.8) */
-                if (eLen != 2u)
-                { _SSF_TLSC_SH_REJECT(s, "key_share length", SSF_TLS_ALERT_DECODE_ERROR); }
-                if (!_SSFTLSCGroupSupported(group))
-                { _SSF_TLSC_SH_REJECT(s, "group not offered", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
-                if (_SSFTLSCKeyShareOffered(s, group))
-                { _SSF_TLSC_SH_REJECT(s, "group already has a key share",
-                                      SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
-            }
-            else
-            {
-                /* No, one share for a group the ClientHello sent a share for (4.2.8) */
-                uint16_t kLen;
-
-                if (eLen < 4u)
-                { _SSF_TLSC_SH_REJECT(s, "key_share length", SSF_TLS_ALERT_DECODE_ERROR); }
-                kLen = _SSFTLSCGet16(&body[pos + 2u]);
-                if (eLen != (4u + kLen))
-                { _SSF_TLSC_SH_REJECT(s, "key_share length", SSF_TLS_ALERT_DECODE_ERROR); }
-                if (!_SSFTLSCKeyShareOffered(s, group))
-                { _SSF_TLSC_SH_REJECT(s, "group not offered", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
-                if (kLen != _SSFTLSCKeyShareLen(group))
-                { _SSF_TLSC_SH_REJECT(s, "key share size", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
-                if (serverPubKeyOut != NULL) *serverPubKeyOut = &body[pos + 4u];
-                if (serverPubKeyLenOut != NULL) *serverPubKeyLenOut = kLen;
-            }
-            *serverGroupOut = group;
+            if (!_SSFTLSCParseSHKeyShare(s, &body[pos], eLen, isHrr, &hasKeyShare,
+                                         serverPubKeyOut, serverPubKeyLenOut, serverGroupOut))
+            { return false; }
         }
         else if (isHrr && (eType == SSF_TLSC_EXT_COOKIE))
         {
             /* No, an HRR cookie (4.2.2) */
-            if (hasCookie)
-            { _SSF_TLSC_SH_REJECT(s, "duplicate cookie", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
-            hasCookie = true;
-            if ((eLen < 3u) || (_SSFTLSCGet16(&body[pos]) != (uint16_t)(eLen - 2u)))
-            { _SSF_TLSC_SH_REJECT(s, "cookie length", SSF_TLS_ALERT_DECODE_ERROR); }
-            if (cookieOut != NULL) *cookieOut = &body[pos];   /* Whole extension_data */
-            if (cookieLenOut != NULL) *cookieLenOut = eLen;
+            if (!_SSFTLSCTakeCookie(s, &body[pos], eLen, isHrr, &hasCookie, cookieOut,
+                                    cookieLenOut))
+            { return false; }
         }
-        else if ((eType == SSF_TLS_EXT_SERVER_NAME) || (eType == SSF_TLS_EXT_SUPPORTED_GROUPS) ||
-                 (eType == SSF_TLS_EXT_SIGNATURE_ALGS) || (eType == SSF_TLS_EXT_ALPN) ||
-                 (eType == SSF_TLS_EXT_PSK_KEY_EXCHANGE) ||
-                 (eType == SSF_TLSC_EXT_RECORD_SIZE_LIMIT) || (eType == SSF_TLSC_EXT_COOKIE))
+        /* signature_algorithms_cert is not in this set: it falls to unsolicited below */
+        else if (_SSFTLSCIsKnownExt(eType) && (eType != SSF_TLSC_EXT_SIG_ALGS_CERT))
         {
             /* No, recognized but not allowed in this message (4.2) */
             _SSF_TLSC_SH_REJECT(s, "extension not allowed here", SSF_TLS_ALERT_ILLEGAL_PARAMETER);
@@ -1016,16 +1148,8 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
     /* Is key_share missing? */
     if (!hasKeyShare)
     {
-        /* Yes, is it an HRR with only a cookie, legal but not supported here (4.1.4, 4.2.2)? */
-        if (isHrr && hasCookie)
-        {
-            /* Yes */
-            _SSF_TLSC_SH_REJECT(s, "cookie-only HelloRetryRequest not supported",
-                                SSF_TLS_ALERT_HANDSHAKE_FAILURE);
-        }
-        /* No, an HRR that changes nothing (4.1.4), or a ServerHello without one (4.2.8) */
-        _SSF_TLSC_SH_REJECT(s, "missing key_share", isHrr ? SSF_TLS_ALERT_ILLEGAL_PARAMETER :
-                            SSF_TLS_ALERT_MISSING_EXTENSION);
+        /* Yes */
+        return _SSFTLSCRejectNoKeyShare(s, isHrr, hasCookie);
     }
     return true;
 }
@@ -1909,26 +2033,6 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             return SSF_TLS_IO_ERROR;
         }
     }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Internal: true if eType is one of the extensions this client recognizes in any message.       */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCIsKnownExt(uint16_t eType)
-{
-    static const uint16_t known[] = {
-        SSF_TLS_EXT_SERVER_NAME, SSF_TLS_EXT_SUPPORTED_GROUPS, SSF_TLSC_EXT_RECORD_SIZE_LIMIT,
-        SSF_TLS_EXT_ALPN, SSF_TLS_EXT_SUPPORTED_VERSIONS, SSF_TLS_EXT_KEY_SHARE,
-        SSF_TLS_EXT_SIGNATURE_ALGS, SSF_TLS_EXT_PSK_KEY_EXCHANGE, SSF_TLSC_EXT_COOKIE,
-        SSF_TLSC_EXT_SIG_ALGS_CERT
-    };
-    size_t i;
-
-    for (i = 0; i < (sizeof(known) / sizeof(known[0])); i++)
-    {
-        if (known[i] == eType) return true;
-    }
-    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */

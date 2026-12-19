@@ -7,7 +7,7 @@ Scope  : _net/ssftlsc.c (3961 raw lines, 102 functions, worst function CC 63, 9 
 Goal   : no function above CC 20 except _SSFTLSCDeriveHandshakeKeys (21, kept: C8);
          behaviour, alerts, trace text, key scrubbing and the public API (ssftlsc.h)
          unchanged; the deepest stack chain must not grow.
-Status : C1, C2 done; C3-C7 to do. C8 and C9 decided 2026-12-19.
+Status : C1-C3 done; C4-C7 to do. C8 and C9 decided 2026-12-19.
 
 METHOD
 ------
@@ -86,7 +86,7 @@ C2. Extension type checks shared by EncryptedExtensions and CertificateRequest  
       that check passed; _utEeGroupsOddList added (fails with the check broken, passes with
       the old and the new code). Warning-free in all variants; namecheck 0 findings.
 
-C3. _SSFTLSCParseServerHello (CC 62): fixed fields, extension list, each extension    PLANNED
+C3. _SSFTLSCParseServerHello (CC 62): fixed fields, extension list, each extension    DONE
     - _SSFTLSCParseSHHead(...): legacy_version, the downgrade sentinel, session id echo,
       cipher_suite (the HRR suite rule), compression. Expected CC ~14.
     - _SSFTLSCParseSHKeyShare(...): the key_share extension, HelloRetryRequest
@@ -94,6 +94,21 @@ C3. _SSFTLSCParseServerHello (CC 62): fixed fields, extension list, each extensi
     - The extension loop keeps supported_versions, cookie, the not-allowed and unsolicited
       refusals; the missing key_share checks stay at the end. Expected CC ~16.
     _SSF_TLSC_SH_REJECT reads isHrr, so each helper takes isHrr.
+    Result: ParseServerHello 62 -> 20. _SSFTLSCParseSHKeyShare 13 (with the duplicate
+      check), _SSFTLSCParseSHHead 10, _SSFTLSCTakeSuite 7, _SSFTLSCCheckSHVersion 6,
+      _SSFTLSCTakeCookie 6, _SSFTLSCTakeSHVersion 4, _SSFTLSCRejectNoKeyShare 4. The
+      not-allowed list became _SSFTLSCIsKnownExt (moved ahead of the parser) less
+      signature_algorithms_cert, which the old list did not name. isHrr is read only by the
+      reject macro's trace, so helpers that use it for nothing else say (void)isHrr. All
+      helpers inline; ParseServerHello frame unchanged at 312 B. M4 -Os text 21241 -> 21193
+      B (-48). Unit test passes, and fails when the HRR suite rule, the downgrade sentinel,
+      the duplicate versions / key_share / cookie checks, the cookie-only HRR, the
+      missing key_share alert or the share offset is broken; warning-free in all variants;
+      namecheck 0 findings.
+    Finding (kept as is, not a refactor change): a ServerHello carrying
+      signature_algorithms_cert gets unsupported_extension, while every other recognized
+      type not allowed there gets illegal_parameter, as RFC 8446 4.2 asks for all of them.
+      No test pins either answer: removing the exception passes the unit test.
 
 C4. _SSFTLSCHandleSendCH (CC 63): one helper per substate                             PLANNED
     The substate machine (helperStep 0, 1..4, 10, 11, 20) and its fall-throughs stay; the

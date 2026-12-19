@@ -7,7 +7,7 @@ Scope  : _net/ssftlsc.c (3961 raw lines, 102 functions, worst function CC 63, 9 
 Goal   : no function above CC 20 except _SSFTLSCDeriveHandshakeKeys (21, kept: C8);
          behaviour, alerts, trace text, key scrubbing and the public API (ssftlsc.h)
          unchanged; the deepest stack chain must not grow.
-Status : C1-C3 done; C4-C7 to do. C8 and C9 decided 2026-12-19.
+Status : C1-C4 done; C5-C7 to do. C8 and C9 decided 2026-12-19.
 
 METHOD
 ------
@@ -117,7 +117,7 @@ C3. _SSFTLSCParseServerHello (CC 62): fixed fields, extension list, each extensi
       it, so _utShSigCert was added: it fails with the exception removed and passes with
       the old and the new code (separate commit).
 
-C4. _SSFTLSCHandleSendCH (CC 63): one helper per substate                             PLANNED
+C4. _SSFTLSCHandleSendCH (CC 63): one helper per substate                             DONE
     The substate machine (helperStep 0, 1..4, 10, 11, 20) and its fall-throughs stay; the
     bodies move out:
     - _SSFTLSCInnerOpen(session): step 0, wait for the inner transport. Expected CC ~6.
@@ -135,6 +135,25 @@ C4. _SSFTLSCHandleSendCH (CC 63): one helper per substate                       
     inlined scopes, as the case blocks are now.
     Config rows: unittest/tools/config-matrix/features.sh tlscpq0 tlscpqxm tlscpqonly
     tlscpq256 tlscpq384 tlscpqhrr tlsccookie tlscmldsa0, in one invocation.
+    Result: HandleSendCH 63 -> 20. _SSFTLSCBuildCH2 17, _SSFTLSCBuildCH1 9, _SSFTLSCTakeHrr 7,
+      _SSFTLSCRecvSH 7 (both receives; refuses a second HRR after one), _SSFTLSCTakeSH 5
+      (both ServerHellos; SHA-384 rebuild on the first only), _SSFTLSCInnerOpen 5,
+      _SSFTLSCSendCH1 5 (substates 2 and 3, resumable), _SSFTLSCHrrTranscript 3,
+      _SSFTLSCIsHrrRandom 2. Code moved word for word (checked line by line: only the
+      expected returns and the merged receive differ); every scrub stays on its path.
+      _SSFTLSCPollOpen frame unchanged at 424 B (peak 17600 B). M4 -Os text 21193 -> 21149
+      B. Unit test passes, and fails when the HRR rehash, the SHA-384 rebuild, helloSent,
+      the ephemeral key scrub or the cookie pass-through is broken; warning-free in all
+      variants; namecheck 0 findings.
+    Test gaps found, all present before C4 too (the old code passes the same breaks):
+      the double-HRR refusal, the ClientHello2 keyNow copy, and the ecPriv scrubs after
+      ClientHello1's P-384 key and ClientHello2's key. The scrub hook (_utScrubWhat) is
+      there, so these can be asserted.
+    Config rows (features.sh tlscpq0 tlscpqxm tlscpqonly tlscpq256 tlscpq384 tlscpqhrr
+      tlsccookie tlscmldsa0 tlscmldsa1 tlschsmsg): every build warning-free, SSFTLSC passes
+      in all ten. SSFTLSD fails in tlscpq256 (ssftlsd_ut.c:3152), tlscpqhrr (3391) and
+      tlscmldsa1 (2941); the code before this work (90e5843) fails at the same three lines
+      in the same configurations, so these are pre-existing gaps in the TLS server test.
 
 C5. _SSFTLSCHandleRecvEECert (CC 25): one helper per substate                         PLANNED
     _SSFTLSCRecvEE(session) (step 1: EncryptedExtensions, record_size_limit, ALPN trace),

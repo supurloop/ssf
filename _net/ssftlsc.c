@@ -1564,43 +1564,523 @@ static bool _SSFTLSCValidityDecide(SSFTLSCSession_t *s)
 
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: SEND_CH substate 0: waits for the inner transport, then starts the transcript.      */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSCInnerOpen(SSFTLSCSession_t *session)
+{
+    SSFNetIOResult_t ir;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(session->rec.inner != NULL);
+
+    ir = session->rec.inner->pollOpen(session->rec.inner);
+
+    /* Is the inner transport still connecting? Its own wait is passed on (TCP: WANT_WRITE) */
+    if (ir == SSF_NET_IO_WANT_READ) return SSF_TLS_IO_WANT_READ;
+    if (ir == SSF_NET_IO_WANT_WRITE) return SSF_TLS_IO_WANT_WRITE;
+    /* Did the inner open fail? */
+    if (ir != SSF_NET_IO_SUCCESS)
+    {
+        /* Yes */
+        if (ir == SSF_NET_IO_CLOSED) session->rec.peerClosed = true;
+        session->rec.ioFailed = true;
+        SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Inner transport open failed");
+        return SSF_TLS_IO_ERROR;
+    }
+
+    /* Connected: initialize the handshake transcript */
+    SSFTLSTranscriptInit(&session->rec.transcript, SSF_HMAC_HASH_SHA256);
+    session->rec.hash = SSF_HMAC_HASH_SHA256;
+    session->rec.hashLen = 32;
+    return SSF_TLS_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: builds ClientHello1 once: fresh random, session id and ephemeral keys.              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCBuildCH1(SSFTLSCSession_t *session)
+{
+    uint8_t randomSid[64];
+    uint8_t *random = &randomSid[0];
+    uint8_t *sid = &randomSid[32];
+    uint8_t x25519Pub[32];
+#if _SSF_TLSC_P384 && !_SSF_TLSC_PQ_ONLY
+    uint8_t ecPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t ecPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    size_t ecPubLen;
+#endif
+    SSFTLSCKeyShare_t shares[3];
+    uint8_t shareCount = 0;
+
+    SSF_REQUIRE(session != NULL);
+
+    SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
+                          "Sending ClientHello to %.200s", session->host);
+    /* The public values come through ssfprng; the private key is a raw draw */
+    if (!_SSFTLSCGetPublicRandom(randomSid, sizeof(randomSid)) ||
+        !_SSFTLSCGetEntropy(session->ephemeralPrivKey, 32))
+    { return false; }
+    SSFX25519PubKeyFromPrivKey(session->ephemeralPrivKey, x25519Pub);
+
+#if _SSF_TLSC_PQ_SHARE
+    /* The hybrid share first; its key_exchange is written below */
+    shares[shareCount].group = _SSF_TLSC_PQ_SHARE_GROUP;
+    shares[shareCount].pub = NULL;
+    shares[shareCount].len = (uint16_t)SSF_TLSC_PQ_SHARE_LEN;
+    shareCount++;
+#endif
+#if !_SSF_TLSC_PQ_ONLY
+    /* X25519, the same key (RFC 9954 3.2), and, when built, secp384r1 */
+    shares[shareCount].group = SSF_TLS_GROUP_X25519;
+    shares[shareCount].pub = x25519Pub;
+    shares[shareCount].len = 32u;
+    shareCount++;
+#if _SSF_TLSC_P384
+    if (!SSFECDSAKeyGen(SSF_EC_CURVE_P384, ecPriv, sizeof(ecPriv),
+                        ecPub, sizeof(ecPub), &ecPubLen))
+    { return false; }
+    memcpy(&session->ephemeralPrivKey[32], ecPriv, 48);
+    _SSF_TLSC_SCRUB(ecPriv);
+    shares[shareCount].group = SSF_TLS_GROUP_SECP384R1;
+    shares[shareCount].pub = ecPub;
+    shares[shareCount].len = (uint16_t)ecPubLen;
+    shareCount++;
+#endif
+#endif
+    if (!_SSFTLSCBuildClientHello(session, random, sid, 32u, shares,
+                                  shareCount, NULL, 0u))
+    {
+        SSF_TLS_TRACE_HS_ERROR(&session->rec.trace,
+                               "ClientHello does not fit hsScratch.clientHello");
+        return false;
+    }
+#if _SSF_TLSC_PQ_SHARE
+    /* The hybrid's keys: its own ECDH key (X25519MLKEM768: the X25519 share's, RFC   */
+    /* 9954 3.2) after secp384r1's, then the seed kept for decapsulation              */
+    {
+        SSFTLSCHybrid_t hy;
+
+        (void)_SSFTLSCHybrid(_SSF_TLSC_PQ_SHARE_GROUP, &hy);
+        if (!_SSFTLSCHybridShare(&hy, &session->hsScratch.clientHello[shares[0].at],
+                                 &session->ephemeralPrivKey[80], x25519Pub,
+                                 &session->ephemeralPrivKey[SSF_TLSC_PQ_SEED_AT]))
+        { return false; }
+    }
+#endif
+#if SSF_CONFIG_TLSC_UNIT_TEST == 1
+    /* Is a fixed trace's ClientHello and key injected? */
+    if (_utInjectCH != NULL)
+    {
+        memcpy(session->hsScratch.clientHello, _utInjectCH, _utInjectCHLen);
+        session->hsScratchLen = _utInjectCHLen;
+        memcpy(session->ephemeralPrivKey, _utInjectX25519, 32u);
+#if _SSF_TLSC_PQ_SHARE
+        /* Its hybrid seed and ECDH key too? */
+        if (_utInjectSeed != NULL)
+        {
+            /* Yes */
+            memcpy(&session->ephemeralPrivKey[SSF_TLSC_PQ_SEED_AT], _utInjectSeed,
+                   SSF_MLKEM_SEED_SIZE);
+        }
+#if SSF_TLSC_PQ_SHARE_EC_SIZE != 0u
+        if (_utInjectHybridEc != NULL)
+        {
+            memcpy(&session->ephemeralPrivKey[80], _utInjectHybridEc,
+                   SSF_TLSC_PQ_SHARE_EC_SIZE);
+        }
+#endif
+#endif
+    }
+#endif
+    SSFTLSTranscriptUpdate(&session->rec.transcript, session->hsScratch.clientHello,
+                           session->hsScratchLen);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: true if the ServerHello message buf[0..ptLen) is a HelloRetryRequest (4.1.4).       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCIsHrrRandom(const uint8_t *buf, size_t ptLen)
+{
+    SSF_REQUIRE(buf != NULL);
+
+    return (ptLen >= 38u) && (memcmp(&buf[6], SSFTLSRecHrrRandom, 32) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: receives the ServerHello (or HRR) into *bufOut; after an HRR, a second is refused.  */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSCRecvSH(SSFTLSCSession_t *session, bool isAfterHrr,
+                                       uint8_t **bufOut, size_t *ptLenOut)
+{
+    const uint8_t *msg = NULL;
+    size_t bodyLen = 0;
+    uint8_t hsType = 0;
+    SSFTLSIOResult_t r;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(ptLenOut != NULL);
+
+    /* ServerHello or HelloRetryRequest; the transcript is updated by the caller */
+    r = SSFTLSRecRecvHandshakeOnce(&session->rec, &msg, &bodyLen, &hsType, false);
+    if (r != SSF_TLS_IO_SUCCESS) return r;
+    /* Is it another message? */
+    if (hsType != SSF_TLS_HS_SERVER_HELLO)
+    {
+        /* Yes */
+        if (isAfterHrr) SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Not ServerHello after HRR");
+        else SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Not ServerHello: type=%u", hsType);
+        _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_UNEXPECTED_MSG);
+        return SSF_TLS_IO_ERROR;
+    }
+    if (!SSFTLSRecHandshakeAtRecordEnd(&session->rec, "ServerHello"))
+    {
+        return SSF_TLS_IO_ERROR;
+    }
+    /* Is it a second HelloRetryRequest? */
+    if (isAfterHrr && _SSFTLSCIsHrrRandom(msg, 4u + bodyLen))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Double HRR not supported");
+        _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_UNEXPECTED_MSG);
+        return SSF_TLS_IO_ERROR;
+    }
+    *bufOut = (uint8_t *)msg;                 /* In hsBuf: header + body */
+    *ptLenOut = 4u + bodyLen;
+    return SSF_TLS_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: restarts the transcript with ClientHello1's synthetic message_hash, then the HRR.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCHrrTranscript(SSFTLSCSession_t *session, SSFHMACHash_t hrrHash,
+                                  const uint8_t *buf, size_t ptLen)
+{
+    uint8_t ch1Hash[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t synthMsg[4 + SSF_TLS_MAX_HASH_SIZE];
+    uint16_t hLen = (hrrHash == SSF_HMAC_HASH_SHA384) ? 48u : 32u;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(buf != NULL);
+
+    /* Is the HRR's hash other than the SHA-256 the transcript started with? */
+    if (hrrHash != SSF_HMAC_HASH_SHA256)
+    {
+        /* Yes, rehash ClientHello1 with it */
+        SSFTLSTranscript_t tmpT = { 0 };
+
+        SSFTLSTranscriptInit(&tmpT, hrrHash);
+        SSFTLSTranscriptUpdate(&tmpT, session->hsScratch.clientHello,
+                               session->hsScratchLen);
+        SSFTLSTranscriptHash(&tmpT, ch1Hash, sizeof(ch1Hash));
+        SSFTLSTranscriptDeInit(&tmpT);
+    }
+    else
+    {
+        /* No, the running transcript already holds ClientHello1's hash */
+        SSFTLSTranscriptHash(&session->rec.transcript, ch1Hash, sizeof(ch1Hash));
+    }
+
+    synthMsg[0] = 254u;
+    _SSFTLSCPut24(&synthMsg[1], hLen);
+    memcpy(&synthMsg[4], ch1Hash, hLen);
+
+    SSFTLSTranscriptDeInit(&session->rec.transcript);
+    SSFTLSTranscriptInit(&session->rec.transcript, hrrHash);
+    session->rec.hashLen = hLen;
+    SSFTLSTranscriptUpdate(&session->rec.transcript, synthMsg, 4u + hLen);
+    SSFTLSTranscriptUpdate(&session->rec.transcript, buf, ptLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: makes the HRR group's key and builds ClientHello2; false if that fails.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCBuildCH2(SSFTLSCSession_t *session, uint16_t hrrGroup,
+                             const uint8_t *hrrCookie, uint16_t hrrCookieLen)
+{
+    uint8_t ecPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t ecPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    size_t ecPubLen;
+    size_t ecPrivLen;
+    uint8_t random[32];
+    uint8_t sid[32];
+    uint8_t sidLen;
+    SSFTLSCKeyShare_t share;
+#if _SSF_TLSC_HYBRIDS
+    SSFTLSCHybrid_t hy;
+    const bool hybrid = _SSFTLSCHybrid(hrrGroup, &hy);
+#else
+    const bool hybrid = false;
+#endif
+    bool keyNow = true;
+
+    SSF_REQUIRE(session != NULL);
+    sidLen = session->hsScratch.clientHello[38];
+
+    /* ClientHello1's keys, and its ML-KEM seed, are no longer needed */
+    _SSF_TLSC_SCRUB_N("ephemeralPrivKey", session->ephemeralPrivKey,
+                      sizeof(session->ephemeralPrivKey));
+    memset(ecPriv, 0, sizeof(ecPriv));
+#if _SSF_TLSC_HYBRIDS
+    /* A hybrid? */
+    if (hybrid)
+    {
+        /* Yes, X25519MLKEM768's X25519 key now; the rest once ClientHello2 is */
+        /* built, the ECDH key at [0] and the seed after it                    */
+        ecPrivLen = (hy.ecSize == 0u) ? 32u : hy.ecSize;
+        ecPubLen = _SSF_TLSC_HY_EC_LEN(&hy) + hy.ekSize;
+        keyNow = (hy.ecSize == 0u);
+        if (keyNow && !SSFX25519KeyGen(ecPriv, ecPub))
+        {
+            SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
+                                       "HRR: X25519 key gen failed");
+            return false;
+        }
+    }
+    else
+#endif
+#if _SSF_TLSC_PQ_ONLY
+    /* X25519, after a ClientHello1 with the hybrid share only? */
+    if (hrrGroup == SSF_TLS_GROUP_X25519)
+    {
+        /* Yes, a new X25519 key */
+        if (!SSFX25519KeyGen(ecPriv, ecPub))
+        {
+            SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
+                                       "HRR: X25519 key gen failed");
+            return false;
+        }
+        ecPrivLen = 32u;
+        ecPubLen = 32u;
+    }
+    else
+#endif
+    {
+        /* No, a new ECDH key */
+        SSFECCurve_t curve = (hrrGroup == SSF_TLS_GROUP_SECP256R1) ?
+                              SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384;
+
+        if (!SSFECDSAKeyGen(curve, ecPriv, sizeof(ecPriv),
+                            ecPub, sizeof(ecPub), &ecPubLen))
+        { SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
+                                     "HRR: ECDH key gen failed");
+          return false; }
+        ecPrivLen = SSFECGetCurveParams(curve)->bytes;
+    }
+
+    /* The new key at [0]; a NIST-curve hybrid's comes with its share below */
+    if (keyNow) memcpy(session->ephemeralPrivKey, ecPriv, ecPrivLen);
+    _SSF_TLSC_SCRUB(ecPriv);
+
+    /* Take ClientHello1's values first: hsScratch.clientHello is rebuilt */
+    memcpy(random, &session->hsScratch.clientHello[6], sizeof(random));
+    memcpy(sid, &session->hsScratch.clientHello[39], sidLen);
+    share.group = hrrGroup;
+    share.pub = hybrid ? NULL : ecPub;
+    share.len = (uint16_t)ecPubLen;
+    if (!_SSFTLSCBuildClientHello(session, random, sid, sidLen, &share, 1u,
+                                  hrrCookie, hrrCookieLen))
+    {
+        /* Never send ClientHello2 without the cookie */
+        SSF_TLS_TRACE_HS_ERROR(&session->rec.trace,
+                               "HRR: ClientHello2 does not fit (cookie %u bytes)",
+                               hrrCookieLen);
+        _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_INTERNAL_ERROR);
+        return false;
+    }
+#if _SSF_TLSC_HYBRIDS
+    /* A hybrid's key_exchange into the reserved share (RFC 10024 4.1)? */
+    if (hybrid &&
+        !_SSFTLSCHybridShare(&hy, &session->hsScratch.clientHello[share.at],
+                             session->ephemeralPrivKey, ecPub,
+                             &session->ephemeralPrivKey[SSF_TLSC_PQ_HRR_SEED_AT]))
+    {
+        SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
+                                   "HRR: hybrid key gen failed");
+        return false;
+    }
+#endif
+#if SSF_CONFIG_TLSC_UNIT_TEST == 1
+    /* Is a fixed trace's ClientHello2 and key injected? */
+    if (_utInjectCH2 != NULL)
+    {
+        memcpy(session->hsScratch.clientHello, _utInjectCH2, _utInjectCH2Len);
+        session->hsScratchLen = _utInjectCH2Len;
+        memcpy(session->ephemeralPrivKey, _utInjectEC, ecPrivLen);
+#if _SSF_TLSC_HYBRIDS
+        /* A hybrid's seed too? */
+        if (hybrid && (_utInjectSeed != NULL))
+        {
+            /* Yes */
+            memcpy(&session->ephemeralPrivKey[SSF_TLSC_PQ_HRR_SEED_AT],
+                   _utInjectSeed, SSF_MLKEM_SEED_SIZE);
+        }
+#endif
+    }
+#endif
+    SSFTLSTranscriptUpdate(&session->rec.transcript, session->hsScratch.clientHello,
+                           session->hsScratchLen);
+
+    SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
+                          "HRR: ClientHello2 built with group 0x%04x", hrrGroup);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: takes a HelloRetryRequest in buf: the transcript rewrite, then ClientHello2.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCTakeHrr(SSFTLSCSession_t *session, const uint8_t *buf, size_t ptLen)
+{
+    uint16_t hrrGroup = 0;
+    uint16_t hrrSuite;
+    SSFHMACHash_t hrrHash;
+    const uint8_t *hrrCookie = NULL;
+    uint16_t hrrCookieLen = 0;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(buf != NULL);
+
+    SSF_TLS_TRACE_HS_INFO(&session->rec.trace, "HelloRetryRequest received");
+
+    if (!_SSFTLSCParseServerHello(session, &buf[4], ptLen - 4u, true, NULL, NULL,
+                                  &hrrGroup, &hrrCookie, &hrrCookieLen))
+    { return false; }
+
+    hrrSuite = session->rec.cipherSuite;
+    hrrHash = session->rec.hash;
+    session->hrrDone = true;
+    session->hrrGroup = hrrGroup;
+    session->hrrSuite = hrrSuite;
+    SSF_TLS_TRACE_HS_INFO(&session->rec.trace, "HRR: suite=0x%04x group=0x%04x",
+                          hrrSuite, hrrGroup);
+
+    /* Synthetic message_hash transcript reinit (RFC 8446 4.4.1) */
+    _SSFTLSCHrrTranscript(session, hrrHash, buf, ptLen);
+
+    /* Is the selected group one to rebuild ClientHello2 for (4.1.2)? */
+    if ((hrrGroup == SSF_TLS_GROUP_SECP256R1) ||
+        (hrrGroup == SSF_TLS_GROUP_SECP384R1) ||
+        (_SSF_TLSC_PQ_ONLY && (hrrGroup == SSF_TLS_GROUP_X25519)) ||
+        _SSFTLSCIsHybrid(hrrGroup))
+    {
+        /* Yes, keep ClientHello1's random and session id, replace the key share */
+        return _SSFTLSCBuildCH2(session, hrrGroup, hrrCookie, hrrCookieLen);
+    }
+    /* No, unsupported group */
+    SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "HRR: unsupported group 0x%04x", hrrGroup);
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: takes the ServerHello in buf: transcript, parse, SHA-384 rebuild, server share.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCTakeSH(SSFTLSCSession_t *session, const uint8_t *buf, size_t ptLen,
+                           bool isAfterHrr)
+{
+    const uint8_t *serverPubKey = NULL;
+    size_t serverPubKeyLen = 0;
+    uint16_t serverGroup = 0;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(buf != NULL);
+
+    SSFTLSTranscriptUpdate(&session->rec.transcript, buf, ptLen);
+
+    if (!_SSFTLSCParseServerHello(session, &buf[4], ptLen - 4u, false,
+                                  &serverPubKey, &serverPubKeyLen, &serverGroup,
+                                  NULL, NULL))
+    { return false; }
+    /* Is it the ServerHello after a HelloRetryRequest? */
+    if (isAfterHrr)
+    {
+        /* Yes, its transcript already runs on the HRR's hash */
+        SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
+                              "ServerHello after HRR: suite=0x%04x group=0x%04x",
+                              session->rec.cipherSuite, serverGroup);
+    }
+    else
+    {
+        /* No */
+        SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
+                              "ServerHello: suite=0x%04x group=0x%04x keyLen=%zu",
+                              session->rec.cipherSuite, serverGroup, serverPubKeyLen);
+
+        /* Did the server choose a SHA-384 suite? */
+        if (session->rec.hash == SSF_HMAC_HASH_SHA384)
+        {
+            /* Yes, rebuild the transcript with SHA-384 */
+            SSF_TLS_TRACE_CRYPTO_INFO(&session->rec.trace,
+                                      "Re-initializing transcript for SHA-384 (CH=%zu SH=%zu)",
+                                      session->hsScratchLen, ptLen);
+            if (session->hsScratchLen == 0)
+            { SSF_TLS_TRACE_HS_ERROR(&session->rec.trace,
+                                     "ERROR: ClientHello was not saved (too large for buffer)");
+              return false; }
+            SSFTLSTranscriptDeInit(&session->rec.transcript);
+            SSFTLSTranscriptInit(&session->rec.transcript, SSF_HMAC_HASH_SHA384);
+            SSFTLSTranscriptUpdate(&session->rec.transcript,
+                                   session->hsScratch.clientHello, session->hsScratchLen);
+            SSFTLSTranscriptUpdate(&session->rec.transcript, buf, ptLen);
+        }
+    }
+
+    /* Stash the results: the key share replaces ClientHello1, no longer needed */
+    session->cryptoWork.session = session;
+    memcpy(session->hsScratch.serverShare, serverPubKey, serverPubKeyLen);
+    session->hsScratchLen = serverPubKeyLen;
+    session->cryptoWork.serverPubKeyLen = (uint16_t)serverPubKeyLen;
+    session->cryptoWork.serverGroup = serverGroup;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: SEND_CH substates 2 and 3: sends ClientHello1, then change_cipher_spec; resumable.  */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSCSendCH1(SSFTLSCSession_t *session)
+{
+    uint8_t ccs = 0x01u;
+    SSFTLSIOResult_t r;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE((session->helperStep == 2) || (session->helperStep == 3));
+
+    /* Is ClientHello1 still to be sent? */
+    if (session->helperStep == 2)
+    {
+        /* Yes */
+        r = SSFTLSRecSendPlainOnce(&session->rec, SSF_TLS_CT_HANDSHAKE,
+                                   session->hsScratch.clientHello, session->hsScratchLen);
+        if (r != SSF_TLS_IO_SUCCESS) return r;
+        session->rec.helloSent = true;
+        session->hsState = SSF_TLSC_HS_RECV_SH;
+        session->helperStep = 3;
+    }
+    /* Then its change_cipher_spec */
+    r = SSFTLSRecSendPlainOnce(&session->rec, SSF_TLS_CT_CHANGE_CIPHER, &ccs, 1);
+    if (r != SSF_TLS_IO_SUCCESS) return r;
+    session->helperStep = 4;
+    return SSF_TLS_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: SEND_CH state; sends the ClientHello and receives the ServerHello, resumable        */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
 {
     uint8_t *buf;
-    const uint8_t *serverPubKey = NULL;
-    size_t serverPubKeyLen = 0;
-    uint16_t serverGroup = 0;
+    size_t ptLen;
     SSFTLSIOResult_t r;
 
     SSF_REQUIRE(session != NULL);
     SSF_REQUIRE(session->rec.inner != NULL);
-    buf = session->hsBuf;
 
     /* Is this the entry substate? */
     if (session->helperStep == 0)
     {
         /* Yes, wait for the inner transport opened by open() to connect */
-        SSFNetIOResult_t ir = session->rec.inner->pollOpen(session->rec.inner);
-
-        /* Is the inner transport still connecting? Its own wait is passed on (TCP: WANT_WRITE) */
-        if (ir == SSF_NET_IO_WANT_READ) return SSF_TLS_IO_WANT_READ;
-        if (ir == SSF_NET_IO_WANT_WRITE) return SSF_TLS_IO_WANT_WRITE;
-        /* Did the inner open fail? */
-        if (ir != SSF_NET_IO_SUCCESS)
-        {
-            /* Yes */
-            if (ir == SSF_NET_IO_CLOSED) session->rec.peerClosed = true;
-            session->rec.ioFailed = true;
-            SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Inner transport open failed");
-            return SSF_TLS_IO_ERROR;
-        }
-
-        /* Connected: initialize the handshake transcript */
-        SSFTLSTranscriptInit(&session->rec.transcript, SSF_HMAC_HASH_SHA256);
-        session->rec.hash = SSF_HMAC_HASH_SHA256;
-        session->rec.hashLen = 32;
+        r = _SSFTLSCInnerOpen(session);
+        if (r != SSF_TLS_IO_SUCCESS) return r;
         session->helperStep = 1;
     }
 
@@ -1609,375 +2089,32 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
         switch (session->helperStep)
         {
         case 1:
-        {
             /* Build ClientHello1 once: fresh random, session id and ephemeral keys */
-            uint8_t randomSid[64];
-            uint8_t *random = &randomSid[0];
-            uint8_t *sid = &randomSid[32];
-            uint8_t x25519Pub[32];
-#if _SSF_TLSC_P384 && !_SSF_TLSC_PQ_ONLY
-            uint8_t ecPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
-            uint8_t ecPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
-            size_t ecPubLen;
-#endif
-            SSFTLSCKeyShare_t shares[3];
-            uint8_t shareCount = 0;
-
-            SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
-                                  "Sending ClientHello to %.200s", session->host);
-            /* The public values come through ssfprng; the private key is a raw draw */
-            if (!_SSFTLSCGetPublicRandom(randomSid, sizeof(randomSid)) ||
-                !_SSFTLSCGetEntropy(session->ephemeralPrivKey, 32))
-            { return SSF_TLS_IO_ERROR; }
-            SSFX25519PubKeyFromPrivKey(session->ephemeralPrivKey, x25519Pub);
-
-#if _SSF_TLSC_PQ_SHARE
-            /* The hybrid share first; its key_exchange is written below */
-            shares[shareCount].group = _SSF_TLSC_PQ_SHARE_GROUP;
-            shares[shareCount].pub = NULL;
-            shares[shareCount].len = (uint16_t)SSF_TLSC_PQ_SHARE_LEN;
-            shareCount++;
-#endif
-#if !_SSF_TLSC_PQ_ONLY
-            /* X25519, the same key (RFC 9954 3.2), and, when built, secp384r1 */
-            shares[shareCount].group = SSF_TLS_GROUP_X25519;
-            shares[shareCount].pub = x25519Pub;
-            shares[shareCount].len = 32u;
-            shareCount++;
-#if _SSF_TLSC_P384
-            if (!SSFECDSAKeyGen(SSF_EC_CURVE_P384, ecPriv, sizeof(ecPriv),
-                                ecPub, sizeof(ecPub), &ecPubLen))
-            { return SSF_TLS_IO_ERROR; }
-            memcpy(&session->ephemeralPrivKey[32], ecPriv, 48);
-            _SSF_TLSC_SCRUB(ecPriv);
-            shares[shareCount].group = SSF_TLS_GROUP_SECP384R1;
-            shares[shareCount].pub = ecPub;
-            shares[shareCount].len = (uint16_t)ecPubLen;
-            shareCount++;
-#endif
-#endif
-            if (!_SSFTLSCBuildClientHello(session, random, sid, 32u, shares,
-                                          shareCount, NULL, 0u))
-            {
-                SSF_TLS_TRACE_HS_ERROR(&session->rec.trace,
-                                       "ClientHello does not fit hsScratch.clientHello");
-                return SSF_TLS_IO_ERROR;
-            }
-#if _SSF_TLSC_PQ_SHARE
-            /* The hybrid's keys: its own ECDH key (X25519MLKEM768: the X25519 share's, RFC   */
-            /* 9954 3.2) after secp384r1's, then the seed kept for decapsulation              */
-            {
-                SSFTLSCHybrid_t hy;
-
-                (void)_SSFTLSCHybrid(_SSF_TLSC_PQ_SHARE_GROUP, &hy);
-                if (!_SSFTLSCHybridShare(&hy, &session->hsScratch.clientHello[shares[0].at],
-                                         &session->ephemeralPrivKey[80], x25519Pub,
-                                         &session->ephemeralPrivKey[SSF_TLSC_PQ_SEED_AT]))
-                { return SSF_TLS_IO_ERROR; }
-            }
-#endif
-#if SSF_CONFIG_TLSC_UNIT_TEST == 1
-            /* Is a fixed trace's ClientHello and key injected? */
-            if (_utInjectCH != NULL)
-            {
-                memcpy(session->hsScratch.clientHello, _utInjectCH, _utInjectCHLen);
-                session->hsScratchLen = _utInjectCHLen;
-                memcpy(session->ephemeralPrivKey, _utInjectX25519, 32u);
-#if _SSF_TLSC_PQ_SHARE
-                /* Its hybrid seed and ECDH key too? */
-                if (_utInjectSeed != NULL)
-                {
-                    /* Yes */
-                    memcpy(&session->ephemeralPrivKey[SSF_TLSC_PQ_SEED_AT], _utInjectSeed,
-                           SSF_MLKEM_SEED_SIZE);
-                }
-#if SSF_TLSC_PQ_SHARE_EC_SIZE != 0u
-                if (_utInjectHybridEc != NULL)
-                {
-                    memcpy(&session->ephemeralPrivKey[80], _utInjectHybridEc,
-                           SSF_TLSC_PQ_SHARE_EC_SIZE);
-                }
-#endif
-#endif
-            }
-#endif
-            SSFTLSTranscriptUpdate(&session->rec.transcript, session->hsScratch.clientHello,
-                                   session->hsScratchLen);
+            if (!_SSFTLSCBuildCH1(session)) return SSF_TLS_IO_ERROR;
             session->helperStep = 2;
-        }
-        /* fall through */
-        case 2:
-            r = SSFTLSRecSendPlainOnce(&session->rec, SSF_TLS_CT_HANDSHAKE,
-                                            session->hsScratch.clientHello, session->hsScratchLen);
-            if (r != SSF_TLS_IO_SUCCESS) return r;
-            session->rec.helloSent = true;
-            session->hsState = SSF_TLSC_HS_RECV_SH;
-            session->helperStep = 3;
             /* fall through */
+        case 2:
         case 3:
-        {
-            uint8_t ccs = 0x01u;
-
-            r = SSFTLSRecSendPlainOnce(&session->rec, SSF_TLS_CT_CHANGE_CIPHER, &ccs, 1);
+            /* ClientHello1, then change_cipher_spec */
+            r = _SSFTLSCSendCH1(session);
             if (r != SSF_TLS_IO_SUCCESS) return r;
-            session->helperStep = 4;
-        }
-        /* fall through */
+            /* fall through */
         case 4:
-        {
-            const uint8_t *msg = NULL;
-            size_t bodyLen = 0;
-            uint8_t hsType = 0;
-            size_t ptLen;
-
-            /* ServerHello or HelloRetryRequest; the transcript is updated below */
-            r = SSFTLSRecRecvHandshakeOnce(&session->rec, &msg, &bodyLen, &hsType, false);
+            /* ServerHello or HelloRetryRequest */
+            r = _SSFTLSCRecvSH(session, false, &buf, &ptLen);
             if (r != SSF_TLS_IO_SUCCESS) return r;
-            if (hsType != SSF_TLS_HS_SERVER_HELLO)
-            { SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Not ServerHello: type=%u", hsType);
-              _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR; }
-            if (!SSFTLSRecHandshakeAtRecordEnd(&session->rec, "ServerHello")) return SSF_TLS_IO_ERROR;
-            buf = (uint8_t *)msg;                 /* In hsBuf: header + body */
-            ptLen = 4u + bodyLen;
-
             /* Is it a HelloRetryRequest (RFC 8446 4.1.4)? */
-            if ((ptLen >= 38u) && (memcmp(&buf[6], SSFTLSRecHrrRandom, 32) == 0))
+            if (_SSFTLSCIsHrrRandom(buf, ptLen))
             {
                 /* Yes, all its non-idempotent work runs here, then case 10 */
-                uint16_t hrrGroup = 0;
-                uint16_t hrrSuite;
-                SSFHMACHash_t hrrHash;
-                const uint8_t *hrrCookie = NULL;
-                uint16_t hrrCookieLen = 0;
-
-                SSF_TLS_TRACE_HS_INFO(&session->rec.trace, "HelloRetryRequest received");
-
-                if (!_SSFTLSCParseServerHello(session, &buf[4], ptLen - 4u, true, NULL, NULL,
-                                              &hrrGroup, &hrrCookie, &hrrCookieLen))
-                { return SSF_TLS_IO_ERROR; }
-
-                hrrSuite = session->rec.cipherSuite;
-                hrrHash = session->rec.hash;
-                session->hrrDone = true;
-                session->hrrGroup = hrrGroup;
-                session->hrrSuite = hrrSuite;
-                SSF_TLS_TRACE_HS_INFO(&session->rec.trace, "HRR: suite=0x%04x group=0x%04x",
-                                      hrrSuite, hrrGroup);
-
-                /* Synthetic message_hash transcript reinit (RFC 8446 4.4.1) */
-                {
-                    uint8_t ch1Hash[SSF_TLS_MAX_HASH_SIZE];
-                    uint8_t synthMsg[4 + SSF_TLS_MAX_HASH_SIZE];
-                    uint16_t hLen = (hrrHash == SSF_HMAC_HASH_SHA384) ? 48u : 32u;
-
-                    /* Is the HRR's hash other than the SHA-256 the transcript started with? */
-                    if (hrrHash != SSF_HMAC_HASH_SHA256)
-                    {
-                        /* Yes, rehash ClientHello1 with it */
-                        SSFTLSTranscript_t tmpT = { 0 };
-
-                        SSFTLSTranscriptInit(&tmpT, hrrHash);
-                        SSFTLSTranscriptUpdate(&tmpT, session->hsScratch.clientHello,
-                                               session->hsScratchLen);
-                        SSFTLSTranscriptHash(&tmpT, ch1Hash, sizeof(ch1Hash));
-                        SSFTLSTranscriptDeInit(&tmpT);
-                    }
-                    else
-                    {
-                        /* No, the running transcript already holds ClientHello1's hash */
-                        SSFTLSTranscriptHash(&session->rec.transcript, ch1Hash, sizeof(ch1Hash));
-                    }
-
-                    synthMsg[0] = 254u;
-                    _SSFTLSCPut24(&synthMsg[1], hLen);
-                    memcpy(&synthMsg[4], ch1Hash, hLen);
-
-                    SSFTLSTranscriptDeInit(&session->rec.transcript);
-                    SSFTLSTranscriptInit(&session->rec.transcript, hrrHash);
-                    session->rec.hashLen = hLen;
-                    SSFTLSTranscriptUpdate(&session->rec.transcript, synthMsg, 4u + hLen);
-                    SSFTLSTranscriptUpdate(&session->rec.transcript, buf, ptLen);
-                }
-
-                /* Is the selected group one to rebuild ClientHello2 for (4.1.2)? */
-                if ((hrrGroup == SSF_TLS_GROUP_SECP256R1) ||
-                    (hrrGroup == SSF_TLS_GROUP_SECP384R1) ||
-                    (_SSF_TLSC_PQ_ONLY && (hrrGroup == SSF_TLS_GROUP_X25519)) ||
-                    _SSFTLSCIsHybrid(hrrGroup))
-                {
-                    /* Yes, keep ClientHello1's random and session id, replace the key share */
-                    uint8_t ecPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
-                    uint8_t ecPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
-                    size_t ecPubLen;
-                    size_t ecPrivLen;
-                    uint8_t random[32];
-                    uint8_t sid[32];
-                    uint8_t sidLen = session->hsScratch.clientHello[38];
-                    SSFTLSCKeyShare_t share;
-#if _SSF_TLSC_HYBRIDS
-                    SSFTLSCHybrid_t hy;
-                    const bool hybrid = _SSFTLSCHybrid(hrrGroup, &hy);
-#else
-                    const bool hybrid = false;
-#endif
-                    bool keyNow = true;
-
-                    /* ClientHello1's keys, and its ML-KEM seed, are no longer needed */
-                    _SSF_TLSC_SCRUB_N("ephemeralPrivKey", session->ephemeralPrivKey,
-                                      sizeof(session->ephemeralPrivKey));
-                    memset(ecPriv, 0, sizeof(ecPriv));
-#if _SSF_TLSC_HYBRIDS
-                    /* A hybrid? */
-                    if (hybrid)
-                    {
-                        /* Yes, X25519MLKEM768's X25519 key now; the rest once ClientHello2 is */
-                        /* built, the ECDH key at [0] and the seed after it                    */
-                        ecPrivLen = (hy.ecSize == 0u) ? 32u : hy.ecSize;
-                        ecPubLen = _SSF_TLSC_HY_EC_LEN(&hy) + hy.ekSize;
-                        keyNow = (hy.ecSize == 0u);
-                        if (keyNow && !SSFX25519KeyGen(ecPriv, ecPub))
-                        {
-                            SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
-                                                       "HRR: X25519 key gen failed");
-                            return SSF_TLS_IO_ERROR;
-                        }
-                    }
-                    else
-#endif
-#if _SSF_TLSC_PQ_ONLY
-                    /* X25519, after a ClientHello1 with the hybrid share only? */
-                    if (hrrGroup == SSF_TLS_GROUP_X25519)
-                    {
-                        /* Yes, a new X25519 key */
-                        if (!SSFX25519KeyGen(ecPriv, ecPub))
-                        {
-                            SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
-                                                       "HRR: X25519 key gen failed");
-                            return SSF_TLS_IO_ERROR;
-                        }
-                        ecPrivLen = 32u;
-                        ecPubLen = 32u;
-                    }
-                    else
-#endif
-                    {
-                        /* No, a new ECDH key */
-                        SSFECCurve_t curve = (hrrGroup == SSF_TLS_GROUP_SECP256R1) ?
-                                              SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384;
-
-                        if (!SSFECDSAKeyGen(curve, ecPriv, sizeof(ecPriv),
-                                            ecPub, sizeof(ecPub), &ecPubLen))
-                        { SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
-                                                     "HRR: ECDH key gen failed");
-                          return SSF_TLS_IO_ERROR; }
-                        ecPrivLen = SSFECGetCurveParams(curve)->bytes;
-                    }
-
-                    /* The new key at [0]; a NIST-curve hybrid's comes with its share below */
-                    if (keyNow) memcpy(session->ephemeralPrivKey, ecPriv, ecPrivLen);
-                    _SSF_TLSC_SCRUB(ecPriv);
-
-                    /* Take ClientHello1's values first: hsScratch.clientHello is rebuilt */
-                    memcpy(random, &session->hsScratch.clientHello[6], sizeof(random));
-                    memcpy(sid, &session->hsScratch.clientHello[39], sidLen);
-                    share.group = hrrGroup;
-                    share.pub = hybrid ? NULL : ecPub;
-                    share.len = (uint16_t)ecPubLen;
-                    if (!_SSFTLSCBuildClientHello(session, random, sid, sidLen, &share, 1u,
-                                                  hrrCookie, hrrCookieLen))
-                    {
-                        /* Never send ClientHello2 without the cookie */
-                        SSF_TLS_TRACE_HS_ERROR(&session->rec.trace,
-                                               "HRR: ClientHello2 does not fit (cookie %u bytes)",
-                                               hrrCookieLen);
-                        _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_INTERNAL_ERROR);
-                        return SSF_TLS_IO_ERROR;
-                    }
-#if _SSF_TLSC_HYBRIDS
-                    /* A hybrid's key_exchange into the reserved share (RFC 10024 4.1)? */
-                    if (hybrid &&
-                        !_SSFTLSCHybridShare(&hy, &session->hsScratch.clientHello[share.at],
-                                             session->ephemeralPrivKey, ecPub,
-                                             &session->ephemeralPrivKey[SSF_TLSC_PQ_HRR_SEED_AT]))
-                    {
-                        SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
-                                                   "HRR: hybrid key gen failed");
-                        return SSF_TLS_IO_ERROR;
-                    }
-#endif
-#if SSF_CONFIG_TLSC_UNIT_TEST == 1
-                    /* Is a fixed trace's ClientHello2 and key injected? */
-                    if (_utInjectCH2 != NULL)
-                    {
-                        memcpy(session->hsScratch.clientHello, _utInjectCH2, _utInjectCH2Len);
-                        session->hsScratchLen = _utInjectCH2Len;
-                        memcpy(session->ephemeralPrivKey, _utInjectEC, ecPrivLen);
-#if _SSF_TLSC_HYBRIDS
-                        /* A hybrid's seed too? */
-                        if (hybrid && (_utInjectSeed != NULL))
-                        {
-                            /* Yes */
-                            memcpy(&session->ephemeralPrivKey[SSF_TLSC_PQ_HRR_SEED_AT],
-                                   _utInjectSeed, SSF_MLKEM_SEED_SIZE);
-                        }
-#endif
-                    }
-#endif
-                    SSFTLSTranscriptUpdate(&session->rec.transcript, session->hsScratch.clientHello,
-                                           session->hsScratchLen);
-
-                    SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
-                                          "HRR: ClientHello2 built with group 0x%04x", hrrGroup);
-                    session->helperStep = 10;
-                    continue;
-                }
-                else
-                {
-                    /* No, unsupported group */
-                    SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "HRR: unsupported group 0x%04x",
-                                           hrrGroup);
-                    return SSF_TLS_IO_ERROR;
-                }
+                if (!_SSFTLSCTakeHrr(session, buf, ptLen)) return SSF_TLS_IO_ERROR;
+                session->helperStep = 10;
+                continue;
             }
-
             /* No, a ServerHello: parse it, rehash for SHA-384 if needed, stash for case 20 */
-            SSFTLSTranscriptUpdate(&session->rec.transcript, buf, ptLen);
-
-            if (!_SSFTLSCParseServerHello(session, &buf[4], ptLen - 4u, false,
-                                          &serverPubKey, &serverPubKeyLen, &serverGroup,
-                                          NULL, NULL))
-            { return SSF_TLS_IO_ERROR; }
-            SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
-                                  "ServerHello: suite=0x%04x group=0x%04x keyLen=%zu",
-                                  session->rec.cipherSuite, serverGroup, serverPubKeyLen);
-
-            /* Did the server choose a SHA-384 suite? */
-            if (session->rec.hash == SSF_HMAC_HASH_SHA384)
-            {
-                /* Yes, rebuild the transcript with SHA-384 */
-                SSF_TLS_TRACE_CRYPTO_INFO(&session->rec.trace,
-                                          "Re-initializing transcript for SHA-384 (CH=%zu SH=%zu)",
-                                          session->hsScratchLen, ptLen);
-                if (session->hsScratchLen == 0)
-                { SSF_TLS_TRACE_HS_ERROR(&session->rec.trace,
-                                         "ERROR: ClientHello was not saved (too large for buffer)");
-                  return SSF_TLS_IO_ERROR; }
-                SSFTLSTranscriptDeInit(&session->rec.transcript);
-                SSFTLSTranscriptInit(&session->rec.transcript, SSF_HMAC_HASH_SHA384);
-                SSFTLSTranscriptUpdate(&session->rec.transcript,
-                                       session->hsScratch.clientHello, session->hsScratchLen);
-                SSFTLSTranscriptUpdate(&session->rec.transcript, buf, ptLen);
-            }
-
-            /* Stash the results: the key share replaces ClientHello1, no longer needed */
-            session->cryptoWork.session = session;
-            memcpy(session->hsScratch.serverShare, serverPubKey, serverPubKeyLen);
-            session->hsScratchLen = serverPubKeyLen;
-            session->cryptoWork.serverPubKeyLen = (uint16_t)serverPubKeyLen;
-            session->cryptoWork.serverGroup = serverGroup;
+            if (!_SSFTLSCTakeSH(session, buf, ptLen, false)) return SSF_TLS_IO_ERROR;
             session->helperStep = 20;
             continue;
-        }
         case 10:
             /* HRR: send ClientHello2, built in case 4 */
             r = SSFTLSRecSendPlainOnce(&session->rec, SSF_TLS_CT_HANDSHAKE,
@@ -1986,45 +2123,12 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             session->helperStep = 11;
             /* fall through */
         case 11:
-        {
             /* HRR: receive the second ServerHello; a second HRR is rejected */
-            const uint8_t *msg = NULL;
-            size_t bodyLen = 0;
-            uint8_t hsType = 0;
-            size_t ptLen;
-
-            r = SSFTLSRecRecvHandshakeOnce(&session->rec, &msg, &bodyLen, &hsType, false);
+            r = _SSFTLSCRecvSH(session, true, &buf, &ptLen);
             if (r != SSF_TLS_IO_SUCCESS) return r;
-            if (hsType != SSF_TLS_HS_SERVER_HELLO)
-            { SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Not ServerHello after HRR");
-              _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR; }
-            if (!SSFTLSRecHandshakeAtRecordEnd(&session->rec, "ServerHello")) return SSF_TLS_IO_ERROR;
-            buf = (uint8_t *)msg;
-            ptLen = 4u + bodyLen;
-
-            if ((ptLen >= 38u) && (memcmp(&buf[6], SSFTLSRecHrrRandom, 32) == 0))
-            { SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Double HRR not supported");
-              _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR; }
-
-            SSFTLSTranscriptUpdate(&session->rec.transcript, buf, ptLen);
-
-            if (!_SSFTLSCParseServerHello(session, &buf[4], ptLen - 4u, false,
-                                          &serverPubKey, &serverPubKeyLen, &serverGroup,
-                                          NULL, NULL))
-            { return SSF_TLS_IO_ERROR; }
-
-            SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
-                                  "ServerHello after HRR: suite=0x%04x group=0x%04x",
-                                  session->rec.cipherSuite, serverGroup);
-
-            session->cryptoWork.session = session;
-            memcpy(session->hsScratch.serverShare, serverPubKey, serverPubKeyLen);
-            session->hsScratchLen = serverPubKeyLen;
-            session->cryptoWork.serverPubKeyLen = (uint16_t)serverPubKeyLen;
-            session->cryptoWork.serverGroup = serverGroup;
+            if (!_SSFTLSCTakeSH(session, buf, ptLen, true)) return SSF_TLS_IO_ERROR;
             session->helperStep = 20;
             continue;
-        }
         case 20:
             /* Done; the driver runs the ECDH + key schedule step next, in this pollOpen() call */
             session->helperStep = 0;

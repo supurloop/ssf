@@ -3581,196 +3581,293 @@ static SSFNetIOResult_t _SSFTLSCFail(SSFTLSCSession_t *s)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: advances the handshake, running at most one public-key step per call               */
+/* Internal: true if step result r ends this call, with *resOut: a wait or the failure.          */
 /* --------------------------------------------------------------------------------------------- */
-static SSFNetIOResult_t _SSFTLSCDrive(SSFTLSCSession_t *s)
+static bool _SSFTLSCIsStop(SSFTLSCSession_t *s, SSFTLSIOResult_t r, SSFNetIOResult_t *resOut)
+{
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(resOut != NULL);
+
+    /* Is the step waiting to read? */
+    if (r == SSF_TLS_IO_WANT_READ)
+    {
+        /* Yes */
+        *resOut = SSF_NET_IO_WANT_READ;
+        return true;
+    }
+    /* No, is it waiting to write? */
+    if (r == SSF_TLS_IO_WANT_WRITE)
+    {
+        /* Yes */
+        *resOut = SSF_NET_IO_WANT_WRITE;
+        return true;
+    }
+    /* No, did it fail? */
+    if (r != SSF_TLS_IO_SUCCESS)
+    {
+        /* Yes */
+        *resOut = _SSFTLSCFail(s);
+        return true;
+    }
+    /* No, it is done */
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: VERIFY_CHAIN crypto step; false if the server's chain is refused, any alert set.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCVerifyChainStep(SSFTLSCSession_t *s)
+{
+    SSF_REQUIRE(s != NULL);
+
+    /* Are there no trust anchors? */
+    if (s->trust.count == 0u)
+    {
+        /* Yes, open() refused this without the opt-in; check again, never skip silently */
+#if SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED == 1
+        if (s->allowUnauthenticated == false) return false;
+        SSF_TLS_TRACE_CERT_ERROR(&s->rec.trace,
+                                 "Server NOT authenticated: no trust anchors, "
+                                 "unauthenticated mode");
+#else
+        return false;
+#endif
+    }
+    else if (!_SSFTLSCValidityDecide(s))
+    {
+        /* No, but the policy needs a trusted time and there is none */
+        _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_INTERNAL_ERROR);
+        return false;
+    }
+    else
+    {
+        /* No, verify the chain */
+        _SSFTLSCVerifyChainWork(&s->cryptoWork);
+        /* Did verification fail? */
+        if (!s->cryptoWork.chainVerifyOk)
+        {
+            /* Yes, explain the refusals a self-made certificate most often meets */
+            SSF_TLS_TRACE_CERT_ERROR(&s->rec.trace,
+                                     "Certificate chain verification failed: "
+                                     "code %d, cert[%u]%s",
+                                     (int)s->cryptoWork.chainVerifyErr.code,
+                                     s->cryptoWork.chainVerifyErr.certIdx,
+                                     (s->cryptoWork.chainVerifyErr.code ==
+                                      SSF_X509_VERIFY_ERR_VERSION) ?
+                                     " (an X.509 v1 or v2 certificate: v3 with a "
+                                     "subjectAltName for the host is required)" :
+                                     (s->cryptoWork.chainVerifyErr.code ==
+                                      SSF_X509_VERIFY_ERR_HOSTNAME) ?
+                                     " (no subjectAltName names the host; the Common "
+                                     "Name is not used)" : "");
+            /* Was the chain cut at the configured depth? */
+            if (s->cryptoWork.chainSeen > s->cryptoWork.chainLen)
+            {
+                /* Yes */
+                SSF_TLS_TRACE_CERT_ERROR(&s->rec.trace,
+                                         "Certificate chain truncated: %u of "
+                                         "%u certs kept "
+                                         "(SSF_X509_CONFIG_MAX_CHAIN_DEPTH)",
+                                         s->cryptoWork.chainLen, s->cryptoWork.chainSeen);
+            }
+            _SSF_TLSC_ALERT(s, SSFTLSRecChainAlert(s->cryptoWork.chainVerifyErr.code));
+            return false;
+        }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: one step up to the server's CertificateVerify; false to return *resOut.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCStepServer(SSFTLSCSession_t *s, SSFNetIOResult_t *resOut)
+{
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(resOut != NULL);
+
+    switch (s->hsState)
+    {
+    case SSF_TLSC_HS_SEND_CH:
+    case SSF_TLSC_HS_RECV_SH:
+        if (_SSFTLSCIsStop(s, _SSFTLSCHandleSendCH(s), resOut)) return false;
+        s->helperStep = 0;
+        s->hsState = SSF_TLSC_HS_DERIVE_HS_KEYS;
+        break;
+
+    case SSF_TLSC_HS_DERIVE_HS_KEYS:
+        s->cryptoWork.session = s;
+        _SSFTLSCDeriveHSKeysWork(&s->cryptoWork);
+        /* Is the server's key share unusable? */
+        if (!s->cryptoWork.keyExchangeOk)
+        {
+            SSF_TLS_TRACE_CRYPTO_ERROR(&s->rec.trace, "DeriveHandshakeKeys failed");
+            _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+            *resOut = _SSFTLSCFail(s);
+            return false;
+        }
+        s->hsState = SSF_TLSC_HS_RECV_EE_CERT;
+        *resOut = SSF_NET_IO_WANT_WRITE;      /* The key exchange was this call's step */
+        return false;
+
+    case SSF_TLSC_HS_RECV_EE_CERT:
+        if (_SSFTLSCIsStop(s, _SSFTLSCHandleRecvEECert(s), resOut)) return false;
+        s->helperStep = 0;
+        s->hsState = SSF_TLSC_HS_VERIFY_CHAIN;
+        break;
+
+    case SSF_TLSC_HS_VERIFY_CHAIN:
+        /* Is the server's chain refused? */
+        if (!_SSFTLSCVerifyChainStep(s))
+        {
+            /* Yes */
+            *resOut = _SSFTLSCFail(s);
+            return false;
+        }
+        s->hsState = SSF_TLSC_HS_RECV_CV;
+        *resOut = SSF_NET_IO_WANT_WRITE;      /* The chain was this call's step */
+        return false;
+
+    case SSF_TLSC_HS_RECV_CV:
+        if (_SSFTLSCIsStop(s, _SSFTLSCHandleRecvCV(s), resOut)) return false;
+        s->helperStep = 0;
+        s->hsState = SSF_TLSC_HS_VERIFY_SIG;
+        break;
+
+    case SSF_TLSC_HS_VERIFY_SIG:
+        _SSFTLSCVerifySigWork(&s->cryptoWork);
+        /* Is the CertificateVerify signature invalid (4.4.3)? */
+        if (!s->cryptoWork.sigVerifyOk)
+        {
+            SSF_TLS_TRACE_CRYPTO_ERROR(&s->rec.trace, "CertificateVerify signature INVALID");
+            _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_DECRYPT_ERROR);
+            *resOut = _SSFTLSCFail(s);
+            return false;
+        }
+        s->hsState = SSF_TLSC_HS_RECV_FIN_SEND_FIN;
+        *resOut = SSF_NET_IO_WANT_WRITE;      /* The signature was this call's step */
+        return false;
+
+    default:
+        *resOut = SSF_NET_IO_ERROR;
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: one step from the server's Finished to the client's; false to return *resOut.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCStepClient(SSFTLSCSession_t *s, SSFNetIOResult_t *resOut)
 {
     SSFTLSIOResult_t r;
 
     SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(resOut != NULL);
 
-    for (;;)
+    switch (s->hsState)
     {
-        switch (s->hsState)
+    case SSF_TLSC_HS_RECV_FIN_SEND_FIN:
+        if (_SSFTLSCIsStop(s, _SSFTLSCHandleRecvFinSendFin(s), resOut)) return false;
+        s->helperStep = 0;
+        /* Is there client authentication? */
+        if (s->clientScheme != 0u)
         {
-        case SSF_TLSC_HS_COMPLETE:
-            return SSF_NET_IO_SUCCESS;
-
-        case SSF_TLSC_HS_ERROR:
-            return s->rec.peerClosed ? SSF_NET_IO_CLOSED : SSF_NET_IO_ERROR;
-
-        case SSF_TLSC_HS_SEND_CH:
-        case SSF_TLSC_HS_RECV_SH:
-            r = _SSFTLSCHandleSendCH(s);
-            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSCFail(s);
-            s->helperStep = 0;
-            s->hsState = SSF_TLSC_HS_DERIVE_HS_KEYS;
-            break;
-
-        case SSF_TLSC_HS_DERIVE_HS_KEYS:
-            s->cryptoWork.session = s;
-            _SSFTLSCDeriveHSKeysWork(&s->cryptoWork);
-            /* Is the server's key share unusable? */
-            if (!s->cryptoWork.keyExchangeOk)
-            {
-                SSF_TLS_TRACE_CRYPTO_ERROR(&s->rec.trace, "DeriveHandshakeKeys failed");
-                _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
-                return _SSFTLSCFail(s);
-            }
-            s->hsState = SSF_TLSC_HS_RECV_EE_CERT;
-            return SSF_NET_IO_WANT_WRITE;      /* The key exchange was this call's step */
-
-        case SSF_TLSC_HS_RECV_EE_CERT:
-            r = _SSFTLSCHandleRecvEECert(s);
-            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSCFail(s);
-            s->helperStep = 0;
-            s->hsState = SSF_TLSC_HS_VERIFY_CHAIN;
-            break;
-
-        case SSF_TLSC_HS_VERIFY_CHAIN:
-            /* Are there no trust anchors? */
-            if (s->trust.count == 0u)
-            {
-                /* Yes, open() refused this without the opt-in; check again, never skip silently */
-#if SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED == 1
-                if (s->allowUnauthenticated == false) return _SSFTLSCFail(s);
-                SSF_TLS_TRACE_CERT_ERROR(&s->rec.trace,
-                                         "Server NOT authenticated: no trust anchors, "
-                                         "unauthenticated mode");
-#else
-                return _SSFTLSCFail(s);
-#endif
-            }
-            else if (!_SSFTLSCValidityDecide(s))
-            {
-                /* No, but the policy needs a trusted time and there is none */
-                _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_INTERNAL_ERROR);
-                return _SSFTLSCFail(s);
-            }
-            else
-            {
-                /* No, verify the chain */
-                _SSFTLSCVerifyChainWork(&s->cryptoWork);
-                /* Did verification fail? */
-                if (!s->cryptoWork.chainVerifyOk)
-                {
-                    /* Yes, explain the refusals a self-made certificate most often meets */
-                    SSF_TLS_TRACE_CERT_ERROR(&s->rec.trace,
-                                             "Certificate chain verification failed: "
-                                             "code %d, cert[%u]%s",
-                                             (int)s->cryptoWork.chainVerifyErr.code,
-                                             s->cryptoWork.chainVerifyErr.certIdx,
-                                             (s->cryptoWork.chainVerifyErr.code ==
-                                              SSF_X509_VERIFY_ERR_VERSION) ?
-                                             " (an X.509 v1 or v2 certificate: v3 with a "
-                                             "subjectAltName for the host is required)" :
-                                             (s->cryptoWork.chainVerifyErr.code ==
-                                              SSF_X509_VERIFY_ERR_HOSTNAME) ?
-                                             " (no subjectAltName names the host; the Common "
-                                             "Name is not used)" : "");
-                    /* Was the chain cut at the configured depth? */
-                    if (s->cryptoWork.chainSeen > s->cryptoWork.chainLen)
-                    {
-                        /* Yes */
-                        SSF_TLS_TRACE_CERT_ERROR(&s->rec.trace,
-                                                 "Certificate chain truncated: %u of "
-                                                 "%u certs kept "
-                                                 "(SSF_X509_CONFIG_MAX_CHAIN_DEPTH)",
-                                                 s->cryptoWork.chainLen, s->cryptoWork.chainSeen);
-                    }
-                    _SSF_TLSC_ALERT(s, SSFTLSRecChainAlert(s->cryptoWork.chainVerifyErr.code));
-                    return _SSFTLSCFail(s);
-                }
-            }
-            s->hsState = SSF_TLSC_HS_RECV_CV;
-            return SSF_NET_IO_WANT_WRITE;      /* The chain was this call's step */
-
-        case SSF_TLSC_HS_RECV_CV:
-            r = _SSFTLSCHandleRecvCV(s);
-            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSCFail(s);
-            s->helperStep = 0;
-            s->hsState = SSF_TLSC_HS_VERIFY_SIG;
-            break;
-
-        case SSF_TLSC_HS_VERIFY_SIG:
-            _SSFTLSCVerifySigWork(&s->cryptoWork);
-            /* Is the CertificateVerify signature invalid (4.4.3)? */
-            if (!s->cryptoWork.sigVerifyOk)
-            {
-                SSF_TLS_TRACE_CRYPTO_ERROR(&s->rec.trace, "CertificateVerify signature INVALID");
-                _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_DECRYPT_ERROR);
-                return _SSFTLSCFail(s);
-            }
-            s->hsState = SSF_TLSC_HS_RECV_FIN_SEND_FIN;
-            return SSF_NET_IO_WANT_WRITE;      /* The signature was this call's step */
-
-        case SSF_TLSC_HS_RECV_FIN_SEND_FIN:
-            r = _SSFTLSCHandleRecvFinSendFin(s);
-            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSCFail(s);
-            s->helperStep = 0;
-            /* Is there client authentication? */
-            if (s->clientScheme != 0u)
-            {
-                /* Yes, send the client flight */
-                s->certSendOff = 0;
-                s->hsState = SSF_TLSC_HS_SEND_CLIENT_CERT;
-                break;
-            }
-            /* No, hsBuf now holds application data */
-            s->rec.bufLen = 0;
-            s->rec.bufPos = 0;
-            s->rec.connected = true;
-            s->hsState = SSF_TLSC_HS_COMPLETE;
-            return SSF_NET_IO_SUCCESS;
-
-        case SSF_TLSC_HS_SEND_CLIENT_CERT:
-            r = _SSFTLSCSendHandshakeOnce(s, NULL, _SSFTLSCClientCertMsgLen(s));
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSCFail(s);
-            s->hsState = SSF_TLSC_HS_SIGN_CV;
-            break;
-
-        case SSF_TLSC_HS_SIGN_CV:
-            if (!_SSFTLSCSignCVStep(s))
-            {
-                _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_INTERNAL_ERROR);
-                return _SSFTLSCFail(s);
-            }
+            /* Yes, send the client flight */
             s->certSendOff = 0;
-            s->hsState = SSF_TLSC_HS_SEND_CV_FIN;
-            return SSF_NET_IO_WANT_WRITE;      /* The signature was this call's step */
+            s->hsState = SSF_TLSC_HS_SEND_CLIENT_CERT;
+            break;
+        }
+        /* No, hsBuf now holds application data */
+        s->rec.bufLen = 0;
+        s->rec.bufPos = 0;
+        s->rec.connected = true;
+        s->hsState = SSF_TLSC_HS_COMPLETE;
+        *resOut = SSF_NET_IO_SUCCESS;
+        return false;
 
-        case SSF_TLSC_HS_SEND_CV_FIN:
+    case SSF_TLSC_HS_SEND_CLIENT_CERT:
+        r = _SSFTLSCSendHandshakeOnce(s, NULL, _SSFTLSCClientCertMsgLen(s));
+        if (_SSFTLSCIsStop(s, r, resOut)) return false;
+        s->hsState = SSF_TLSC_HS_SIGN_CV;
+        break;
+
+    case SSF_TLSC_HS_SIGN_CV:
+        /* Did signing fail? */
+        if (!_SSFTLSCSignCVStep(s))
         {
-            size_t flightSize;
-            uint8_t *flight = _SSFTLSCClientFlight(s, &flightSize);
+            /* Yes */
+            _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_INTERNAL_ERROR);
+            *resOut = _SSFTLSCFail(s);
+            return false;
+        }
+        s->certSendOff = 0;
+        s->hsState = SSF_TLSC_HS_SEND_CV_FIN;
+        *resOut = SSF_NET_IO_WANT_WRITE;      /* The signature was this call's step */
+        return false;
 
-            r = _SSFTLSCSendHandshakeOnce(s, flight, s->hsScratchLen);
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            /* The Finished is now encrypted in sendRecordBuf, or the connection is failing */
+    case SSF_TLSC_HS_SEND_CV_FIN:
+    {
+        size_t flightSize;
+        uint8_t *flight = _SSFTLSCClientFlight(s, &flightSize);
+
+        r = _SSFTLSCSendHandshakeOnce(s, flight, s->hsScratchLen);
+        /* Is the Finished encrypted in sendRecordBuf, or the connection failing? */
+        if (r != SSF_TLS_IO_WANT_WRITE)
+        {
+            /* Yes, wipe the flight before the result is acted on */
             _SSF_TLSC_SCRUB_N("clientFlight", flight, flightSize);
         }
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSCFail(s);
-            _SSFTLSCEnterAppSendKeys(s);
-            s->rec.bufLen = 0;
-            s->rec.bufPos = 0;
-            s->rec.connected = true;
-            s->hsState = SSF_TLSC_HS_COMPLETE;
-            return SSF_NET_IO_SUCCESS;
+        if (_SSFTLSCIsStop(s, r, resOut)) return false;
+        _SSFTLSCEnterAppSendKeys(s);
+        s->rec.bufLen = 0;
+        s->rec.bufPos = 0;
+        s->rec.connected = true;
+        s->hsState = SSF_TLSC_HS_COMPLETE;
+        *resOut = SSF_NET_IO_SUCCESS;
+        return false;
+    }
 
-        default:
-            /* IDLE: not opened */
-            return SSF_NET_IO_ERROR;
+    default:
+        *resOut = SSF_NET_IO_ERROR;
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: advances the handshake, running at most one public-key step per call               */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetIOResult_t _SSFTLSCDrive(SSFTLSCSession_t *s)
+{
+    SSFNetIOResult_t res = SSF_NET_IO_ERROR;
+    bool isMore = true;
+
+    SSF_REQUIRE(s != NULL);
+
+    if (s->hsState == SSF_TLSC_HS_COMPLETE) return SSF_NET_IO_SUCCESS;
+    /* Did it fail? */
+    if (s->hsState == SSF_TLSC_HS_ERROR)
+    {
+        /* Yes */
+        return s->rec.peerClosed ? SSF_NET_IO_CLOSED : SSF_NET_IO_ERROR;
+    }
+    if (s->hsState == SSF_TLSC_HS_IDLE) return SSF_NET_IO_ERROR;      /* Not opened */
+
+    while (isMore)
+    {
+        /* Is it a step up to the server's CertificateVerify? */
+        if (s->hsState <= SSF_TLSC_HS_VERIFY_SIG)
+        {
+            /* Yes */
+            isMore = _SSFTLSCStepServer(s, &res);
+        }
+        else
+        {
+            /* No, from the server's Finished on */
+            isMore = _SSFTLSCStepClient(s, &res);
         }
     }
+    return res;
 }
 
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1

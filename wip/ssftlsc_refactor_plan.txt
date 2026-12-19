@@ -7,7 +7,7 @@ Scope  : _net/ssftlsc.c (3961 raw lines, 102 functions, worst function CC 63, 9 
 Goal   : no function above CC 20 except _SSFTLSCDeriveHandshakeKeys (21, kept: C8);
          behaviour, alerts, trace text, key scrubbing and the public API (ssftlsc.h)
          unchanged; the deepest stack chain must not grow.
-Status : C1-C5 done; C6-C7 to do. C8 and C9 decided 2026-12-19.
+Status : C1-C6 done; C7 to do. C8 and C9 decided 2026-12-19.
 
 METHOD
 ------
@@ -173,7 +173,7 @@ C5. _SSFTLSCHandleRecvEECert (CC 25): one helper per substate                   
     Test gap found, present before C5 too: no test sets the clock before
       SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC, so dropping the floor check passes.
 
-C6. _SSFTLSCDrive (CC 43): one result mapping, chain check out                          PLANNED
+C6. _SSFTLSCDrive (CC 43): one result mapping, chain check out                          DONE
     As ssftlsd T3: _SSFTLSCIsStop(s, r, &resOut) maps WANT_READ / WANT_WRITE / failure once
     (the send steps never return WANT_READ: ssftlsrec maps a transport WANT_READ to
     WANT_WRITE; confirmed again for _SSFTLSCSendHandshakeOnce). _SSFTLSCVerifyChainStep(s)
@@ -181,6 +181,17 @@ C6. _SSFTLSCDrive (CC 43): one result mapping, chain check out                  
     failure traces). SEND_CV_FIN keeps its order: WANT_WRITE returns before the flight
     scrub, any other result scrubs first. If Drive is still above 20, the states split into
     server-flight and client-flight groups as in ssftlsd. On the deepest chain.
+    Result: Drive 43 -> 7. _SSFTLSCIsStop 4, _SSFTLSCVerifyChainStep 8, _SSFTLSCStepServer
+      14 (SEND_CH to VERIFY_SIG), _SSFTLSCStepClient 11 (RECV_FIN_SEND_FIN to SEND_CV_FIN).
+      SEND_CV_FIN still scrubs the flight before a failure is acted on, and not on
+      WANT_WRITE. All but _SSFTLSCIsStop (8 B, off the signing chain) inline into
+      _SSFTLSCPollOpen: frame unchanged at 424 B. M4 -Os text 21205 -> 21443 B. Unit test
+      passes; 11 of 16 breaks fail it; warning-free in all variants; namecheck 0 findings.
+    Test gaps found, all present before C6 too (the old code passes the same breaks):
+      a refusal by _SSFTLSCValidityDecide not ending the handshake (the dates would go
+      unchecked), the no-anchors opt-in check (a second check, open() refuses first),
+      SIGN_CV ending its call, the flight scrub on WANT_WRITE, and CLOSED from a poll after
+      a failure where the peer closed.
 
 C7. _SSFTLSCSignClientCV (CC 30): one helper per signature family                      PLANNED
     _SSFTLSCSignHashed(scheme, k, content, contentLen, sig, sigSize, &sigLen) for ECDSA and

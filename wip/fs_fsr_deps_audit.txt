@@ -26,13 +26,14 @@ Method     : - Lead pass: ssffs.c and ssffsr.c read in full, then a probe for ea
              - Random histories against a model, one tester per module: see RUNS.
              - The modules' own unit tests, out of tree, ASan + UBSan.
              The audit changed no repo file but this one.
-Result     : no Critical, no High, 8 Medium, 11 Low, 5 Info. All eight Medium are in ssffs. ssffsr
+Result     : no Critical, no High, 9 Medium, 11 Low, 5 Info. All nine Medium are in ssffs. ssffsr
              has four Low (one a doc item) and two Info; the dependencies have no finding.
              FS-14 to FS-20 come from the ssffs random-history tester; the lead ran each of its
              reproductions again and read the code named, but did not minimise them. FS-21 was
              split from FS-15 while fixing it; FS-22 and FS-23 were found while fixing FS-14,
              FS-24 while fixing FS-17 (FS-23 then proved to be FS-17). FSR-6 came from triaging
-             the ssffsr tester stop left open in FSR-1.
+             the ssffsr tester stop left open in FSR-1, FS-25 from the Mount TOO_MANY_FILES
+             stops left in RUNS.
 Status key : findings are OPEN unless marked DONE. Ids go on from wip/repo_audit2.txt (FS-7).
 Severity   : as wip/repo_audit2.txt.
 Evidence   : [experiment] reproduced by a driver against HEAD; [reading] from the code only.
@@ -50,6 +51,7 @@ FS-21   Medium  ssffs    DONE sector marked obsolete comes back: removed files r
 FS-16   Medium  ssffs    DONE reclaim indexes sector 65535 after one wrong read (out of bounds)
 FS-17   Medium  ssffs    DONE non-blocking erase, no fault: dead tombstones keep entries
 FS-23   Medium  ssffs    DONE 2 sectors, no fault: Remove FULL for good (was FS-17)
+FS-25   Medium  ssffs    one wrong read at Mount hides a file; a new name then makes Mount fail
 FS-10   Low     ssffs    DONE 2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED
 FS-11   Low     ssffs    DONE reclaim drops a file whose previous version is intact in its sector
 FSR-1   Low     ssffsr   DONE expected tags left in stack locals after a failed check
@@ -596,6 +598,28 @@ FS-24  Low  DONE  [experiment]  _storage/ssffs.c _SSFFSWriteFileBody free-entry 
       moreWork true after a read fault) is the existing untriaged kind: the history diverges
       from HEAD where Stat's values differ (the tester draws on them).
 
+FS-25  Medium  [experiment]  _storage/ssffs.c _SSFFSReadSlot, Mount version checks, MountIndex
+    One read at Mount that fails (reported) or returns a flipped bit (unreported) makes Mount
+    pass over a file's newest record: the slot is skipped, or its data check fails and the
+    record is taken as decayed. The file then reads as its previous version or NOT_FOUND,
+    though the record is intact. If the index was full and the hidden version's name now has
+    nothing to keep, its entry is free, and a write of a new name takes it: flash then holds
+    more live names than SSF_FS_MAX_FILES. The next Mount reads every record right and fails
+    with TOO_MANY_FILES, as does every Mount after it: the volume is down until a Format, which
+    loses every file.
+    Re-run: fsfuzz p4s1k -m rdfault -k 3 -s 5 -e 0 -S 5289 (MAX_FILES 3): a slot read of n01
+      fails once at a remount, n01 reads NOT_FOUND, f04 is created, the next Mount fails.
+    Count: the 273 MOUNTD TOO_MANY_FILES stops of the read-fault mode in the final standard run
+      (44 jobs, 13200 histories); the 260 in RUNS are the same kind.
+    Prototypes (scratch fs16/ssffs_retry.c, ssffs_rall.c; tester fb_*): a slot read retried once
+      on a failure or a bad decode: 273 -> 247; every port read retried once on a failure:
+      273 -> 133, seed 5289 passes. Of the first 37 left, 34 follow an unreported FLIP, which
+      no read retry sees. A retry only makes FS-25 rarer.
+    Fix: to be designed. A read that is never wrong twice is not a guarantee, so the structural
+      question is what keeps flash and the index in step when Mount misjudges a record: Mount
+      writes nothing today.
+    Not checked: the 1 decayN TOO_MANY_FILES stop and the 11 decayN NOT_FORMATTED stops.
+
 FS-12  Info (doc)  DONE  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
     "A fresh salt at each Format gives each volume its own keys, so volumes under one key cannot
     exchange files." One file moved into another volume does fail. But the salt and key check
@@ -867,8 +891,8 @@ RUNS
     file came back; the 12000 histories with no fault had no stop.
     Stops: FS-10 (876, all 2 sectors), FS-15, FS-16 (51), and the untriaged ones below.
     FS-14, FS-17, FS-18, FS-19 and FS-20 were counted as warnings; no per-finding totals.
-    Not triaged: Mount TOO_MANY_FILES after transient read faults (260 histories; whether a
-    second Mount succeeds is not known) and in 2 many-decay histories on 3 or more sectors;
+    Not triaged: Mount TOO_MANY_FILES after transient read faults (260 histories; triaged
+    12-18 as FS-25: no later Mount succeeds) and in 2 many-decay histories on 3 or more sectors;
     SSFFSReclaim() UNCHANGED with moreWork true under read faults (3; triaged below); DEVICE
     with no fault left to excuse it in failure mode (5, likely the tester's rule); bytes of
     the failed longer version left past the returned length in the caller's buffer after an

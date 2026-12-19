@@ -7702,6 +7702,15 @@ static void _SSFTLSCUTMldsa(void)
         /* ---- Certificate                                                              ---- */
         SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_INTACT, 0u, SSF_TLSC_UT_ML_NO_KEY, 0u) == 0u);
         SSF_ASSERT(!_UTZero(tr->cliSeed, SSF_MLDSA_SEED_SIZE));
+        /* ---- A clock one second before SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC is no trusted ---- */
+        /* ---- time: the handshake stops. At it, the clock is trusted: not yet valid        ---- */
+        SSF_ASSERT(SSFRTCSet(SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC - 1u));
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_INTACT, 0u, SSF_TLSC_UT_ML_NO_KEY, 0u) ==
+                   SSF_TLS_ALERT_INTERNAL_ERROR);
+        SSF_ASSERT(SSFRTCSet(SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC));
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_INTACT, 0u, SSF_TLSC_UT_ML_NO_KEY, 0u) ==
+                   SSFTLSRecChainAlert(SSF_X509_VERIFY_ERR_NOT_YET_VALID));
+        SSF_ASSERT(SSFRTCSet(SSF_TLSC_UT_ML_NOW));
 #if SSF_TLSC_CONFIG_MLDSA == 2u
         /* ---- L6: mutual TLS with the key as its seed, and as its expanded key with the ---- */
         /* ---- flight cut to a small record limit                                        ---- */

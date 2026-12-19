@@ -7,7 +7,7 @@ Scope  : _net/ssftlsc.c (3961 raw lines, 102 functions, worst function CC 63, 9 
 Goal   : no function above CC 20 except _SSFTLSCDeriveHandshakeKeys (21, kept: C8);
          behaviour, alerts, trace text, key scrubbing and the public API (ssftlsc.h)
          unchanged; the deepest stack chain must not grow.
-Status : C1-C7 done; closing checks to run. C8 and C9 decided 2026-12-19.
+Status : DONE; C1-C7 and the closing checks. C8 and C9 decided 2026-12-19.
 
 METHOD
 ------
@@ -231,5 +231,12 @@ CHECKS FOR EACH ITEM
   - M4 -Os text and the .su frames before and after; tools/stack-usage peaks of
     _SSFTLSCPollOpen, _SSFTLSCRecv and _SSFTLSCSend.
   - After C4 and after the last item: the features.sh tlsc rows (one invocation).
-  - After the last item: unittest/tools/tlsc-interop/run.sh (301 local rows), then the
+  - After the last item: unittest/tools/tlsc-interop/run.sh (318 local rows), then the
     full suite and the mipsel cross test if asked.
+    Result: ten config rows warning-free, SSFTLSC ok in all; SSFTLSD fails in the same three
+      as before C1. Interop: 14 of 318 failed, with the pre-C1 client too. Ten: run.sh did
+      not compile ssftlsrec.c (the ML-DSA verify since 0617cb5) with ML-DSA-44; four: GnuTLS
+      3.8.14 no longer prefers X25519. Scripts and rows corrected: 318 of 318. --self-test
+      had also gone stale (two patches aimed at moved code); repaired, its three stages fail
+      exactly 40, 141 and 48 rows.
+    The clock floor (C5) and validity refusal (C6) test gaps are closed in _SSFTLSCUTMldsa.

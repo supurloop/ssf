@@ -69,7 +69,7 @@ FSR-3   Low     ssffsr   DONE FROM_LAST with no data record left reads CORRUPT o
 FS-12   Info    ssffs    DONE ssffs.md: "volumes under one key cannot exchange files" is too strong
 FS-13   Info    ssffs    Mount resolves a leftover name once per slot, not once per name
 FSR-4   Info    ssffsr   DONE ssffsr.md: two DEVICE in a row occur; END, BUF_TOO_SMALL move Tell
-FSR-5   Info    ssffsr   one decayed bit in the tag of the only header: Mount KEY, not NOT_FORMATTED
+FSR-5   Info    ssffsr   DONE one decayed bit in the tag of the only header: Mount KEY (doc)
 SIM-1   Info    ssffssim cut and decay models that can hide library bugs
 
 Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence), FS-21,
@@ -868,12 +868,18 @@ FSR-4  Info (doc)  DONE  [experiment]  docs/_storage/ssffsr.md:93-94, :104, :752
       comment), Returns adding that SSFFSRTell() may move past service records and sector ends
       to a boundary SSFFSRService() accepts. doccheck PASS.
 
-FSR-5  Info  [experiment]  _storage/ssffsr.c:993  _SSFFSRMountScan
+FSR-5  Info  DONE  [experiment]  _storage/ssffsr.c:993  _SSFFSRMountScan
     While a keyed volume has a single header (after Format until the first sector open), one
     flipped bit in its tag (bytes 104 to 119) gives KEY: the header decodes but does not verify.
     A flip in bytes 0 to 103 gives NOT_FORMATTED, which the doc's example formats over; on KEY
     it never formats, so the volume stays down. KEY is documented for altered flash. 19 times in
     the main run. Re-run: c1 --seed 28 --mode 3 -v. A sentence in ssffsr.md would do.
+    DOCUMENTED (12-19): no code change. Returning NOT_FORMATTED when every decoded header's KCV
+      matches the key was weighed and declined: it reverses USE-06 (a header with a good CRC and
+      a failing tag gives KEY, tested in _SSFFSRUTEncryptTamper), so a forged tag would lead the
+      Format-on-NOT_FORMATTED recipe to empty the log. ssffsr.md Bit decay now says a flip in the
+      tag of the only header gives KEY and that an application sure of its key may Format, losing
+      that sector's records; the KEY row points there. doccheck PASS.
 
 FSR-6  Low  DONE  [experiment]  _storage/ssffsr.c  _SSFFSRMountScan, sector open
     One read of the newest sector's header that returns a flipped bit without the port

@@ -147,13 +147,17 @@ C4. _SSFTLSCHandleSendCH (CC 63): one helper per substate                       
       variants; namecheck 0 findings.
     Test gaps found, all present before C4 too (the old code passes the same breaks):
       the double-HRR refusal, the ClientHello2 keyNow copy, and the ecPriv scrubs after
-      ClientHello1's P-384 key and ClientHello2's key. The scrub hook (_utScrubWhat) is
-      there, so these can be asserted.
+      ClientHello1's P-384 key and ClientHello2's key. Decided 2026-12-19: tests added now
+      (separate commit): _SSFTLSCUTHrrKeys asserts both ecPriv wipes through the scrub hook,
+      that ClientHello2's secp256r1 share is the public key of ephemeralPrivKey[0..32), and
+      that a second HRR gets unexpected_message. Each fails with its code broken and passes
+      with the old and the new code.
     Config rows (features.sh tlscpq0 tlscpqxm tlscpqonly tlscpq256 tlscpq384 tlscpqhrr
       tlsccookie tlscmldsa0 tlscmldsa1 tlschsmsg): every build warning-free, SSFTLSC passes
       in all ten. SSFTLSD fails in tlscpq256 (ssftlsd_ut.c:3152), tlscpqhrr (3391) and
       tlscmldsa1 (2941); the code before this work (90e5843) fails at the same three lines
       in the same configurations, so these are pre-existing gaps in the TLS server test.
+      Decided 2026-12-19: investigated after C7.
 
 C5. _SSFTLSCHandleRecvEECert (CC 25): one helper per substate                         PLANNED
     _SSFTLSCRecvEE(session) (step 1: EncryptedExtensions, record_size_limit, ALPN trace),

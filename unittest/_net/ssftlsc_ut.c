@@ -4309,6 +4309,76 @@ static bool _UTZero(const void *buf, size_t len)
     return true;
 }
 
+#if _UT_TLSC_EC_GROUPS
+/* --------------------------------------------------------------------------------------------- */
+/* HRR to secp256r1: key wipes, ClientHello2's share from the kept key, a second HRR refused.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTHrrKeys(SSFTLSCUTFd_t l, uint16_t port)
+{
+    SSFNetTransport_t *t = &_utSession.transport;
+    static uint8_t ch1Rec[SSF_TLS_RECORD_HEADER_SIZE + SSF_TLSC_CH_SIZE];
+    static uint8_t ch2Rec[SSF_TLS_RECORD_HEADER_SIZE + SSF_TLSC_CH_SIZE];
+    static uint8_t hrrRec[SSF_TLSC_CH_SIZE + 256u];
+    SSFTLSCUTClientHello_t ch1;
+    SSFTLSCUTClientHello_t ch2;
+    SSFTLSCUTFd_t peer;
+    SSFPortTick_t end;
+    SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
+    uint8_t pub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    size_t pubLen;
+    size_t hrrLen;
+    size_t n = 0;
+    int ks;
+
+    /* The HRR below is a plaintext record of at least 110 bytes */
+    if (!SSF_TLSC_UT_PLAIN_FITS(110u)) return;
+
+    /* ---- ClientHello1, then an HRR to secp256r1 ---- */
+    _utScrubCount = 0;
+    _ssftlsrecScrubTestHook = _UTScrubRecord;
+    peer = _SSFTLSCUTSendHrr(l, port, ch1Rec, sizeof(ch1Rec), &ch1,
+                             SSF_TLS_CS_AES_128_GCM_SHA256, 0u, hrrRec, sizeof(hrrRec), &hrrLen);
+#if (SSF_EC_CONFIG_ENABLE_P384 == 1) && (SSF_TLSC_CONFIG_PQ_ONLY == 0u)
+    /* ClientHello1's secp384r1 key: its stack copy wiped once kept */
+    SSF_ASSERT(_UTScrubbed("ecPriv"));
+#endif
+
+    /* ---- ClientHello2: its key's stack copy wiped too ---- */
+    _utScrubCount = 0;
+    end = (SSFPortGetTick64() + SSF_TLSC_UT_WAIT_TICKS);
+    while ((n == 0u) && (SSFPortGetTick64() < end))
+    {
+        (void)t->pollOpen(t);
+        if (_SSFTLSCUTReadable(peer)) n = _SSFTLSCUTRecvRecord(peer, ch2Rec, sizeof(ch2Rec));
+    }
+    _ssftlsrecScrubTestHook = NULL;
+    SSF_ASSERT(n > 0u);
+    SSF_ASSERT(_UTScrubbed("ecPriv"));
+
+    /* ---- Its one share is the public key of the key kept for the ServerHello ---- */
+    _SSFTLSCUTParseClientHello(ch2Rec, n, &ch2);
+    ks = _SSFTLSCUTFindExt(&ch2, SSF_TLS_EXT_KEY_SHARE);
+    SSF_ASSERT((ks >= 0) && (ch2.extLen[ks] == (2u + 4u + 65u)));
+    SSF_ASSERT(SSFECDSAPubKeyFromPrivKey(SSF_EC_CURVE_P256, _utSession.ephemeralPrivKey, 32u,
+                                         pub, sizeof(pub), &pubLen));
+    SSF_ASSERT((pubLen == 65u) && (memcmp(pub, &ch2.extData[ks][6], 65u) == 0));
+
+    /* ---- A second HRR: unexpected_message (RFC 8446 4.1.4) ---- */
+    SSF_ASSERT(send(peer, (const char *)hrrRec, (int)hrrLen, 0) == (int)hrrLen);
+    end = (SSFPortGetTick64() + SSF_TLSC_UT_WAIT_TICKS);
+    while (((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)) &&
+           (SSFPortGetTick64() < end))
+    { r = t->pollOpen(t); }
+    SSF_ASSERT(r == SSF_NET_IO_ERROR);
+    n = _SSFTLSCUTRecvRecord(peer, ch2Rec, sizeof(ch2Rec));
+    SSF_ASSERT(n == 7u);
+    SSF_ASSERT((ch2Rec[0] == SSF_TLS_CT_ALERT) && (ch2Rec[5] == 2u) &&
+               (ch2Rec[6] == SSF_TLS_ALERT_UNEXPECTED_MSG));
+    t->close(t);
+    (void)SSF_TLSC_UT_CLOSE(peer);
+}
+#endif /* _UT_TLSC_EC_GROUPS */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Every secret, key and plaintext buffer of a session is zero (after a failure or a close).     */
 /* --------------------------------------------------------------------------------------------- */
@@ -8405,6 +8475,7 @@ void SSFTLSCUnitTest(void)
     /* ---- HelloRetryRequest: ClientHello2 rules ---- */
 #if _UT_TLSC_EC_GROUPS                            /* HRR selects secp256r1, full lists */
     _SSFTLSCUTClientHelloRetry(l, port);
+    _SSFTLSCUTHrrKeys(l, port);
 #if _UT_TLSC_PQ_ONLY
     _SSFTLSCUTPqHrr(l, port);
 #endif

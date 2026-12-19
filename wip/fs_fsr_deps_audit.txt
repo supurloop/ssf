@@ -1030,9 +1030,17 @@ RUNS
       DEVICE row now says DEVICE can repeat until the next Mount. Re-run of the standard
       campaign: DEVICE 4 -> 0, the 11 decayN NOT_FORMATTED stops unchanged (same jobs). The
       88 failure-mode jobs on seeds 9000 on: 3 stops, all FS-27.
-    Not triaged (12-19): 2 DEVSTORM stops on seeds 9000 on, single-decay mode, 2 sectors (seeds
+    Triaged (12-19): 2 DEVSTORM stops on seeds 9000 on, single-decay mode, 2 sectors (seeds
       9147 p16s512, 9203 p4s1k key): 56 and 8 DEVICE outcomes after one decay event. Also with
-      the tester build from before FS-25, so not from FS-25 to FS-27.
+      the tester build from before FS-25, so not from FS-25 to FS-27. The tester's rule, not a
+      library bug: the flip lands in sector 1 while its erase is in flight, so the blank check
+      after the erase fails and the sector is excluded until the next Mount, as after a failed
+      erase; then the 2-sector DEVICE case triaged above. All the DEVICE outcomes come before
+      the next Mount, none after; no data lost. Tester: a DEVICE outcome while a sector is
+      excluded no longer counts toward DEVSTORM. Re-run, MAXW on, standard and seeds 9000 on:
+      DEVSTORM 2 -> 0, the decayN NOT_FORMATTED stops (11, 7) unchanged. Not done: retrying a
+      failed blank check once instead of excluding (about 10 lines and a test); the doc's
+      DEVICE until the next Mount already covers it.
     Model limits: the many-decay and read-fault modes accept any content ever written to the
     name; weak bits are modelled for one torn program per history, not for erases; the
     structure check ran only in the no-fault and clean-cut runs.

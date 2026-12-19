@@ -1100,79 +1100,78 @@ static bool _SSFTLSDParseHelloHead(SSFTLSDConn_t *c, const uint8_t *body, size_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Parses a ClientHello body and makes the server's choices; false with the alert to send.       */
+/* Refuses a hello without TLS 1.3 or with an extension missing; false with the alert.           */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size_t bodyLen,
-                                     uint8_t *alertOut)
+static bool _SSFTLSDCheckHelloExts(SSFTLSDConn_t *c, const _SSFTLSDHello_t *h, uint8_t *alertOut)
 {
-    SSFTLSDListener_t *ls;
-    _SSFTLSDHello_t h;
-    size_t pos;
-    size_t n;
-    size_t i;
-    const uint8_t *share;
-
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(c->listener != NULL);
-    SSF_REQUIRE(body != NULL);
+    SSF_REQUIRE(h != NULL);
     SSF_REQUIRE(alertOut != NULL);
-    ls = c->listener;
-    c->alpnIndex = SSF_TLSD_ALPN_NONE;
-    c->alpnName = NULL;
-    memset(&h, 0, sizeof(h));
-
-    /* The fixed fields, then the extensions */
-    if (!_SSFTLSDParseHelloHead(c, body, bodyLen, &h, &pos, alertOut)) return false;
-    if (!_SSFTLSDParseExts(c, body, pos, bodyLen, &h, alertOut)) return false;
 
     /* Is TLS 1.3 not offered, by a client of TLS 1.2 or earlier (4.2.1)? */
-    if (!h.hasVersion13)
+    if (!h->hasVersion13)
     {
         return _SSFTLSDRefuse(c, "TLS 1.3 not offered", SSF_TLS_ALERT_PROTOCOL_VERSION, alertOut);
     }
     /* No, is the compression other than the one null method TLS 1.3 requires (4.1.2, T14)? */
-    if (h.isCompBad)
+    if (h->isCompBad)
     {
         return _SSFTLSDRefuse(c, "compression method", SSF_TLS_ALERT_ILLEGAL_PARAMETER, alertOut);
     }
     /* Is pre_shared_key offered without psk_key_exchange_modes (4.2.9)? */
-    if (((h.seen & SSF_TLSD_SEEN_PSK) != 0u) && ((h.seen & SSF_TLSD_SEEN_PSK_MODES) == 0u))
+    if (((h->seen & SSF_TLSD_SEEN_PSK) != 0u) && ((h->seen & SSF_TLSD_SEEN_PSK_MODES) == 0u))
     {
         return _SSFTLSDRefuse(c, "pre_shared_key without psk_key_exchange_modes",
                               SSF_TLS_ALERT_MISSING_EXTENSION, alertOut);
     }
     /* Is signature_algorithms missing, which certificate authentication needs (4.2.3)? */
-    if (h.sigAlgs == NULL)
+    if (h->sigAlgs == NULL)
     {
         return _SSFTLSDRefuse(c, "no signature_algorithms", SSF_TLS_ALERT_MISSING_EXTENSION,
                               alertOut);
     }
     /* Is supported_groups or key_share missing, needed together without a PSK (9.2)? */
-    if ((h.groups == NULL) || (h.shares == NULL))
+    if ((h->groups == NULL) || (h->shares == NULL))
     {
         return _SSFTLSDRefuse(c, "no supported_groups or key_share",
                               SSF_TLS_ALERT_MISSING_EXTENSION, alertOut);
     }
     /* Is there a share for an unlisted group, or two for one group (4.2.8)? */
-    if (!_SSFTLSDSharesListed(h.shares, h.sharesLen, h.groups, h.groupsLen))
+    if (!_SSFTLSDSharesListed(h->shares, h->sharesLen, h->groups, h->groupsLen))
     {
         return _SSFTLSDRefuse(c, "key_share does not match supported_groups",
                               SSF_TLS_ALERT_ILLEGAL_PARAMETER, alertOut);
     }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the server_name, if any, against ClientHello1 or the app; false with the alert.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDCheckSni(SSFTLSDConn_t *c, const uint8_t *name, size_t nameLen,
+                             uint8_t *alertOut)
+{
+    SSFTLSDListener_t *ls;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->listener != NULL);
+    SSF_REQUIRE((name != NULL) || (nameLen == 0u));
+    SSF_REQUIRE(alertOut != NULL);
+    ls = c->listener;
 
     /* Is there a server_name, to check before any other choice? */
-    if (h.name != NULL)
+    if (name != NULL)
     {
         /* Yes, a host name without a trailing dot, never an IP literal (RFC 6066 3) */
         char nameStr[256];
 
-        if (!_SSFTLSDIsHostName(h.name, h.nameLen))
+        if (!_SSFTLSDIsHostName(name, nameLen))
         {
             return _SSFTLSDRefuse(c, "server_name is not a host name",
                                   SSF_TLS_ALERT_ILLEGAL_PARAMETER, alertOut);
         }
-        memcpy(nameStr, h.name, h.nameLen);
-        nameStr[h.nameLen] = '\0';
+        memcpy(nameStr, name, nameLen);
+        nameStr[nameLen] = '\0';
         SSF_TLS_TRACE_HS_INFO(&c->rec.trace, "server_name %.200s", nameStr);
         /* Is it ClientHello2, whose name must be ClientHello1's (4.1.2, audit N2)? */
         if (c->isHrr)
@@ -1180,7 +1179,7 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
             uint8_t hash[sizeof(c->sniHash)];
 
             /* Yes, the name was checked then: compared, not checked again */
-            SSFSHA256(h.name, (uint32_t)h.nameLen, hash, sizeof(hash));
+            SSFSHA256(name, (uint32_t)nameLen, hash, sizeof(hash));
             if (memcmp(hash, c->sniHash, sizeof(hash)) != 0)
             {
                 return _SSFTLSDRefuse(c, "server_name differs from ClientHello1",
@@ -1206,17 +1205,31 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
                 return _SSFTLSDRefuse(c, "server_name not served",
                                       SSF_TLSD_ALERT_UNRECOGNIZED_NAME, alertOut);
             }
-            SSFSHA256(h.name, (uint32_t)h.nameLen, c->sniHash, sizeof(c->sniHash));
+            SSFSHA256(name, (uint32_t)nameLen, c->sniHash, sizeof(c->sniHash));
         }
         c->isSniAck = true;
     }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Chooses the server's first cipher suite the client lists; false with the alert if none.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDChooseSuite(SSFTLSDConn_t *c, const uint8_t *suites, size_t suitesLen,
+                                uint8_t *alertOut)
+{
+    size_t i;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(suites != NULL);
+    SSF_REQUIRE(alertOut != NULL);
 
     /* The server's first cipher suite the client lists */
     c->rec.cipherSuite = 0;
 #if SSF_CONFIG_TLSD_UNIT_TEST == 1
     /* Is the RFC 8448 replay's suite injected and listed? */
     if ((_ssftlsdUTInject.suite != 0u) &&
-        _SSFTLSDListHas(h.suites, h.suitesLen, _ssftlsdUTInject.suite))
+        _SSFTLSDListHas(suites, suitesLen, _ssftlsdUTInject.suite))
     {
         /* Yes */
         c->rec.cipherSuite = _ssftlsdUTInject.suite;
@@ -1225,7 +1238,7 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
     for (i = 0; (i < (sizeof(_SSFTLSDSuites) / sizeof(_SSFTLSDSuites[0]))) &&
                 (c->rec.cipherSuite == 0u); i++)
     {
-        if (_SSFTLSDListHas(h.suites, h.suitesLen, _SSFTLSDSuites[i]))
+        if (_SSFTLSDListHas(suites, suitesLen, _SSFTLSDSuites[i]))
         {
             c->rec.cipherSuite = _SSFTLSDSuites[i];
         }
@@ -1235,18 +1248,32 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
         return _SSFTLSDRefuse(c, "no cipher suite in common", SSF_TLS_ALERT_HANDSHAKE_FAILURE,
                               alertOut);
     }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Chooses the group and takes the client's share, or asks for one; false with the alert.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDTakeShare(SSFTLSDConn_t *c, const _SSFTLSDHello_t *h, uint8_t *alertOut)
+{
+    size_t n;
+    const uint8_t *share;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(h != NULL);
+    SSF_REQUIRE(alertOut != NULL);
 
     /* The group, with its share, or without one for a HelloRetryRequest */
-    if (!_SSFTLSDChooseGroup(c, h.groups, h.groupsLen, h.shares, h.sharesLen))
+    if (!_SSFTLSDChooseGroup(c, h->groups, h->groupsLen, h->shares, h->sharesLen))
     {
         return _SSFTLSDRefuse(c, "no group in common", SSF_TLS_ALERT_HANDSHAKE_FAILURE, alertOut);
     }
-    share = _SSFTLSDFindShare(h.shares, h.sharesLen, c->group, &n);
+    share = _SSFTLSDFindShare(h->shares, h->sharesLen, c->group, &n);
     /* Is it ClientHello2, which must hold one share, for the retried group (4.2.8)? */
     if (c->isHrr)
     {
         /* Yes, else it would need a second HelloRetryRequest */
-        if ((share == NULL) || (h.sharesLen != (4u + n)))
+        if ((share == NULL) || (h->sharesLen != (4u + n)))
         {
             return _SSFTLSDRefuse(c, "ClientHello2 key_share", SSF_TLS_ALERT_ILLEGAL_PARAMETER,
                                   alertOut);
@@ -1267,6 +1294,37 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
         memcpy(c->clientShare, share, n);
         c->clientShareLen = (uint16_t)n;
     }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Parses a ClientHello body and makes the server's choices; false with the alert to send.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size_t bodyLen,
+                                     uint8_t *alertOut)
+{
+    SSFTLSDListener_t *ls;
+    _SSFTLSDHello_t h;
+    size_t pos;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(c->listener != NULL);
+    SSF_REQUIRE(body != NULL);
+    SSF_REQUIRE(alertOut != NULL);
+    ls = c->listener;
+    c->alpnIndex = SSF_TLSD_ALPN_NONE;
+    c->alpnName = NULL;
+    memset(&h, 0, sizeof(h));
+
+    /* The fixed fields, then the extensions */
+    if (!_SSFTLSDParseHelloHead(c, body, bodyLen, &h, &pos, alertOut)) return false;
+    if (!_SSFTLSDParseExts(c, body, pos, bodyLen, &h, alertOut)) return false;
+
+    /* The required extensions, the server_name, then the suite and group choices */
+    if (!_SSFTLSDCheckHelloExts(c, &h, alertOut)) return false;
+    if (!_SSFTLSDCheckSni(c, h.name, h.nameLen, alertOut)) return false;
+    if (!_SSFTLSDChooseSuite(c, h.suites, h.suitesLen, alertOut)) return false;
+    if (!_SSFTLSDTakeShare(c, &h, alertOut)) return false;
 
     /* Was the certificate cleared since listen()? */
     if ((ls->key == NULL) || (ls->chainCount == 0u))

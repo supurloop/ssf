@@ -6,7 +6,7 @@ Scope  : _net/ssftlsd.c (3301 raw lines, 86 functions, 553 decision points, wors
          the next module after ssfhttpd (ssffs is being changed elsewhere, so it is left alone).
 Goal   : no function above CC 20; behaviour, alerts, trace text and the public API
          (ssftlsd.h) unchanged.
-Status : T1 done; T2, T3 to do. T4 decided: no split (2026-12-18).
+Status : T1, T2 done; T3 to do. T4 decided: no split (2026-12-18).
 
 METHOD
 ------
@@ -53,7 +53,7 @@ T1. _SSFTLSDParseClientHello: the reading of the hello into a struct            
       Unit test passes, and fails when supported_versions or the duplicate check is broken;
       warning-free in all variants; namecheck 0 findings.
 
-T2. _SSFTLSDParseClientHello: the checks and choices after the read                    PLANNED
+T2. _SSFTLSDParseClientHello: the checks and choices after the read                    DONE
     - _SSFTLSDCheckHelloExts(c, h, alertOut): TLS 1.3 offered, compression, PSK without
       modes, signature_algorithms, groups / key_share present, shares listed. Expected CC ~9.
     - _SSFTLSDCheckSni(c, name, nameLen, alertOut): host name syntax, trace, ClientHello2
@@ -65,6 +65,11 @@ T2. _SSFTLSDParseClientHello: the checks and choices after the read             
       setting isHrr, the share size check and the copy. Expected CC ~9.
     ParseClientHello keeps the certificate, scheme and ALPN steps and the final trace, and
     calls the helpers in the original order. Expected CC ~12.
+    Result: ParseClientHello 37 -> 14; _SSFTLSDCheckHelloExts 9, _SSFTLSDTakeShare 8,
+      _SSFTLSDCheckSni 8, _SSFTLSDChooseSuite 7. All inlined; _SSFTLSDRecvClientHello frame
+      unchanged at 768 B. M4 -Os text 14716 -> 14744 B. Unit test passes, and fails when the
+      ClientHello2 name compare, the ClientHello2 share rule or the host name check is
+      broken; warning-free in all variants; namecheck 0 findings.
 
 T3. _SSFTLSDDrive (CC 46): one result mapping and two step groups                     PLANNED
     Most of the CC is the same three lines repeated in 8 cases: WANT_READ -> WANT_READ,

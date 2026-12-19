@@ -2627,175 +2627,272 @@ static SSFNetIOResult_t _SSFTLSDRecvFirst(SSFTLSDConn_t *c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Advances the server handshake; a crypto step ends its call with WANT_WRITE (R2).              */
+/* True if a step's result r ends this call, with *resOut: WANT_READ, WANT_WRITE or the failure. */
 /* --------------------------------------------------------------------------------------------- */
-static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
+static bool _SSFTLSDIsStop(SSFTLSDConn_t *c, SSFTLSIOResult_t r, SSFNetIOResult_t *resOut)
+{
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(resOut != NULL);
+
+    /* Is the step waiting to read? */
+    if (r == SSF_TLS_IO_WANT_READ)
+    {
+        /* Yes */
+        *resOut = SSF_NET_IO_WANT_READ;
+        return true;
+    }
+    /* No, is it waiting to write? */
+    if (r == SSF_TLS_IO_WANT_WRITE)
+    {
+        /* Yes */
+        *resOut = SSF_NET_IO_WANT_WRITE;
+        return true;
+    }
+    /* No, did it fail? */
+    if (r != SSF_TLS_IO_SUCCESS)
+    {
+        /* Yes */
+        *resOut = _SSFTLSDFail(c);
+        return true;
+    }
+    /* No, it is done */
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs one step of the HelloRetryRequest round trip; false to return *resOut.                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDStepRetry(SSFTLSDConn_t *c, SSFNetIOResult_t *resOut)
 {
     uint8_t alert = 0;
     SSFTLSIOResult_t r = SSF_TLS_IO_SUCCESS;
 
     SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(resOut != NULL);
+
+    switch (c->hsStep)
+    {
+    case SSF_TLSD_STEP_RECV_CH2:
+        /* Is ClientHello2 refused, or did its receive fail? */
+        if (!_SSFTLSDRecvClientHello(c, &r, &alert))
+        {
+            /* Yes */
+            if (alert != 0u) SSFTLSRecSetAlert(&c->rec, alert);
+            *resOut = _SSFTLSDFail(c);
+            return false;
+        }
+        if (_SSFTLSDIsStop(c, r, resOut)) return false;
+        c->hsStep = SSF_TLSD_STEP_KEYX;
+        break;
+
+    case SSF_TLSD_STEP_SEND_HRR:
+        if (_SSFTLSDIsStop(c, _SSFTLSDSendMsg(c, false), resOut)) return false;
+        c->hsStep = SSF_TLSD_STEP_HRR_CCS;
+        break;
+
+    case SSF_TLSD_STEP_HRR_CCS:
+        /* The change_cipher_spec follows the server's first message (D.4) */
+        if (_SSFTLSDIsStop(c, _SSFTLSDSendCcs(c), resOut)) return false;
+        c->hsStep = SSF_TLSD_STEP_RECV_CH2;
+        break;
+
+    default:
+        SSF_ERROR();
+        *resOut = SSF_NET_IO_ERROR;
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs one step of the key exchange and the server's flight; false to return *resOut.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDStepServer(SSFTLSDConn_t *c, SSFNetIOResult_t *resOut)
+{
+    uint8_t alert = 0;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(resOut != NULL);
+
+    switch (c->hsStep)
+    {
+    case SSF_TLSD_STEP_KEYX:
+        /* Did the key exchange fail? */
+        if (!_SSFTLSDKeyxStep(c, &alert))
+        {
+            /* Yes */
+            SSFTLSRecSetAlert(&c->rec, alert);
+            *resOut = _SSFTLSDFail(c);
+            return false;
+        }
+        c->hsStep = SSF_TLSD_STEP_SEND_SH;
+        *resOut = SSF_NET_IO_WANT_WRITE;   /* The key exchange was this call's step */
+        return false;
+
+    case SSF_TLSD_STEP_SEND_SH:
+        if (_SSFTLSDIsStop(c, _SSFTLSDSendMsg(c, false), resOut)) return false;
+        c->hsStep = SSF_TLSD_STEP_CCS;
+        break;
+
+    case SSF_TLSD_STEP_CCS:
+        /* Did a change_cipher_spec already follow a HelloRetryRequest (D.4)? */
+        if (!c->isHrr)
+        {
+            /* No, it follows the ServerHello */
+            if (_SSFTLSDIsStop(c, _SSFTLSDSendCcs(c), resOut)) return false;
+        }
+        /* Everything from here is protected both ways */
+        c->rec.sendEncrypted = true;
+        c->rec.recvEncrypted = true;
+        c->hsStep = SSF_TLSD_STEP_SIGN;
+        break;
+
+    case SSF_TLSD_STEP_SIGN:
+        /* Did signing fail? */
+        if (!_SSFTLSDSignStep(c))
+        {
+            /* Yes */
+            SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_INTERNAL_ERROR);
+            *resOut = _SSFTLSDFail(c);
+            return false;
+        }
+        c->hsStep = SSF_TLSD_STEP_SEND_FLIGHT;
+        *resOut = SSF_NET_IO_WANT_WRITE;   /* The signature was this call's step */
+        return false;
+
+    case SSF_TLSD_STEP_SEND_FLIGHT:
+        if (_SSFTLSDIsStop(c, _SSFTLSDSendMsg(c, true), resOut)) return false;
+        /* The server may send under its application keys from its Finished on (2) */
+        SSFTLSRecEnterAppSendKeys(&c->rec);
+        c->hsStep = c->isCertReq ? SSF_TLSD_STEP_RECV_CERT : SSF_TLSD_STEP_RECV_FIN;
+        break;
+
+    default:
+        SSF_ERROR();
+        *resOut = SSF_NET_IO_ERROR;
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs one step of the client's Certificate, CertificateVerify and Finished; false to return.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSDStepClient(SSFTLSDConn_t *c, SSFNetIOResult_t *resOut)
+{
+    uint8_t alert = 0;
+
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(resOut != NULL);
+
+    switch (c->hsStep)
+    {
+    case SSF_TLSD_STEP_RECV_CERT:
+    {
+        bool isEmpty;
+
+        if (_SSFTLSDIsStop(c, _SSFTLSDRecvCert(c, &isEmpty), resOut)) return false;
+        /* Did the client send no certificate? */
+        if (isEmpty)
+        {
+            /* Yes, is one required (4.4.2.4)? */
+            if (c->listener->clientAuth == SSF_TLSD_CLIENT_AUTH_REQUIRE)
+            {
+                /* Yes */
+                SSF_TLS_TRACE_CERT_ERROR(&c->rec.trace, "Client certificate required");
+                SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_CERTIFICATE_REQUIRED);
+                *resOut = _SSFTLSDFail(c);
+                return false;
+            }
+            /* No, no CertificateVerify follows */
+            c->hsStep = SSF_TLSD_STEP_RECV_FIN;
+        }
+        else
+        {
+            /* No */
+            c->hsStep = SSF_TLSD_STEP_VERIFY_CHAIN;
+        }
+        break;
+    }
+
+    case SSF_TLSD_STEP_VERIFY_CHAIN:
+        /* Is the client's chain or certificate refused? */
+        if (!_SSFTLSDVerifyChainStep(c, &alert))
+        {
+            /* Yes */
+            SSFTLSRecSetAlert(&c->rec, alert);
+            *resOut = _SSFTLSDFail(c);
+            return false;
+        }
+        c->hsStep = SSF_TLSD_STEP_RECV_CV;
+        *resOut = SSF_NET_IO_WANT_WRITE;   /* The chain was this call's step */
+        return false;
+
+    case SSF_TLSD_STEP_RECV_CV:
+        if (_SSFTLSDIsStop(c, _SSFTLSDRecvCV(c), resOut)) return false;
+        c->hsStep = SSF_TLSD_STEP_VERIFY_CV;
+        break;
+
+    case SSF_TLSD_STEP_VERIFY_CV:
+        /* Is the client's signature bad? */
+        if (!_SSFTLSDVerifyCVStep(c))
+        {
+            /* Yes */
+            SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_DECRYPT_ERROR);
+            *resOut = _SSFTLSDFail(c);
+            return false;
+        }
+        c->hsStep = SSF_TLSD_STEP_RECV_FIN;
+        *resOut = SSF_NET_IO_WANT_WRITE;   /* The signature was this call's step */
+        return false;
+
+    case SSF_TLSD_STEP_RECV_FIN:
+        if (_SSFTLSDIsStop(c, _SSFTLSDRecvFinished(c), resOut)) return false;
+        _SSFTLSDReleasePermit(c);
+        c->state = SSF_TLSD_CONN_CONNECTED;
+        *resOut = SSF_NET_IO_SUCCESS;
+        return false;
+
+    default:
+        SSF_ERROR();
+        *resOut = SSF_NET_IO_ERROR;
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Advances the server handshake; a crypto step ends its call with WANT_WRITE (R2).              */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
+{
+    SSFNetIOResult_t res = SSF_NET_IO_ERROR;
+    bool isMore = true;
+
+    SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(c->state == SSF_TLSD_CONN_HANDSHAKE);
 
-    for (;;)
+    while (isMore)
     {
-        switch (c->hsStep)
+        /* Is it a step of the HelloRetryRequest round trip? */
+        if (c->hsStep <= SSF_TLSD_STEP_RECV_CH2)
         {
-        case SSF_TLSD_STEP_RECV_CH2:
-            /* Is ClientHello2 refused, or did its receive fail? */
-            if (!_SSFTLSDRecvClientHello(c, &r, &alert))
-            {
-                /* Yes */
-                if (alert != 0u) SSFTLSRecSetAlert(&c->rec, alert);
-                return _SSFTLSDFail(c);
-            }
-            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            c->hsStep = SSF_TLSD_STEP_KEYX;
-            break;
-
-        case SSF_TLSD_STEP_SEND_HRR:
-            r = _SSFTLSDSendMsg(c, false);
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
-            c->hsStep = SSF_TLSD_STEP_HRR_CCS;
-            break;
-
-        case SSF_TLSD_STEP_HRR_CCS:
-            /* The change_cipher_spec follows the server's first message (D.4) */
-            r = _SSFTLSDSendCcs(c);
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
-            c->hsStep = SSF_TLSD_STEP_RECV_CH2;
-            break;
-
-        case SSF_TLSD_STEP_KEYX:
-            /* Did the key exchange fail? */
-            if (!_SSFTLSDKeyxStep(c, &alert))
-            {
-                /* Yes */
-                SSFTLSRecSetAlert(&c->rec, alert);
-                return _SSFTLSDFail(c);
-            }
-            c->hsStep = SSF_TLSD_STEP_SEND_SH;
-            return SSF_NET_IO_WANT_WRITE;      /* The key exchange was this call's step */
-
-        case SSF_TLSD_STEP_SEND_SH:
-            r = _SSFTLSDSendMsg(c, false);
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
-            c->hsStep = SSF_TLSD_STEP_CCS;
-            break;
-
-        case SSF_TLSD_STEP_CCS:
-            /* Did a change_cipher_spec already follow a HelloRetryRequest (D.4)? */
-            if (!c->isHrr)
-            {
-                /* No, it follows the ServerHello */
-                r = _SSFTLSDSendCcs(c);
-                if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-                if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
-            }
-            /* Everything from here is protected both ways */
-            c->rec.sendEncrypted = true;
-            c->rec.recvEncrypted = true;
-            c->hsStep = SSF_TLSD_STEP_SIGN;
-            break;
-
-        case SSF_TLSD_STEP_SIGN:
-            /* Did signing fail? */
-            if (!_SSFTLSDSignStep(c))
-            {
-                /* Yes */
-                SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_INTERNAL_ERROR);
-                return _SSFTLSDFail(c);
-            }
-            c->hsStep = SSF_TLSD_STEP_SEND_FLIGHT;
-            return SSF_NET_IO_WANT_WRITE;      /* The signature was this call's step */
-
-        case SSF_TLSD_STEP_SEND_FLIGHT:
-            r = _SSFTLSDSendMsg(c, true);
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
-            /* The server may send under its application keys from its Finished on (2) */
-            SSFTLSRecEnterAppSendKeys(&c->rec);
-            c->hsStep = c->isCertReq ? SSF_TLSD_STEP_RECV_CERT : SSF_TLSD_STEP_RECV_FIN;
-            break;
-
-        case SSF_TLSD_STEP_RECV_CERT:
-        {
-            bool isEmpty;
-
-            r = _SSFTLSDRecvCert(c, &isEmpty);
-            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
-            /* Did the client send no certificate? */
-            if (isEmpty)
-            {
-                /* Yes, is one required (4.4.2.4)? */
-                if (c->listener->clientAuth == SSF_TLSD_CLIENT_AUTH_REQUIRE)
-                {
-                    /* Yes */
-                    SSF_TLS_TRACE_CERT_ERROR(&c->rec.trace, "Client certificate required");
-                    SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_CERTIFICATE_REQUIRED);
-                    return _SSFTLSDFail(c);
-                }
-                /* No, no CertificateVerify follows */
-                c->hsStep = SSF_TLSD_STEP_RECV_FIN;
-            }
-            else
-            {
-                /* No */
-                c->hsStep = SSF_TLSD_STEP_VERIFY_CHAIN;
-            }
-            break;
+            /* Yes */
+            isMore = _SSFTLSDStepRetry(c, &res);
         }
-
-        case SSF_TLSD_STEP_VERIFY_CHAIN:
-            /* Is the client's chain or certificate refused? */
-            if (!_SSFTLSDVerifyChainStep(c, &alert))
-            {
-                /* Yes */
-                SSFTLSRecSetAlert(&c->rec, alert);
-                return _SSFTLSDFail(c);
-            }
-            c->hsStep = SSF_TLSD_STEP_RECV_CV;
-            return SSF_NET_IO_WANT_WRITE;      /* The chain was this call's step */
-
-        case SSF_TLSD_STEP_RECV_CV:
-            r = _SSFTLSDRecvCV(c);
-            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
-            c->hsStep = SSF_TLSD_STEP_VERIFY_CV;
-            break;
-
-        case SSF_TLSD_STEP_VERIFY_CV:
-            /* Is the client's signature bad? */
-            if (!_SSFTLSDVerifyCVStep(c))
-            {
-                /* Yes */
-                SSFTLSRecSetAlert(&c->rec, SSF_TLS_ALERT_DECRYPT_ERROR);
-                return _SSFTLSDFail(c);
-            }
-            c->hsStep = SSF_TLSD_STEP_RECV_FIN;
-            return SSF_NET_IO_WANT_WRITE;      /* The signature was this call's step */
-
-        case SSF_TLSD_STEP_RECV_FIN:
-            r = _SSFTLSDRecvFinished(c);
-            if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
-            if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-            if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSDFail(c);
-            _SSFTLSDReleasePermit(c);
-            c->state = SSF_TLSD_CONN_CONNECTED;
-            return SSF_NET_IO_SUCCESS;
-
-        default:
-            SSF_ERROR();
-            return SSF_NET_IO_ERROR;
+        /* No, is it the key exchange or the server's flight, up to sending that flight? */
+        else if (c->hsStep <= SSF_TLSD_STEP_SEND_FLIGHT)
+        {
+            /* Yes */
+            isMore = _SSFTLSDStepServer(c, &res);
+        }
+        else
+        {
+            /* No, of the client's reply */
+            isMore = _SSFTLSDStepClient(c, &res);
         }
     }
+    return res;
 }
 
 /* --------------------------------------------------------------------------------------------- */

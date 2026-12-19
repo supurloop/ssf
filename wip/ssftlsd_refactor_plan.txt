@@ -6,7 +6,7 @@ Scope  : _net/ssftlsd.c (3301 raw lines, 86 functions, 553 decision points, wors
          the next module after ssfhttpd (ssffs is being changed elsewhere, so it is left alone).
 Goal   : no function above CC 20; behaviour, alerts, trace text and the public API
          (ssftlsd.h) unchanged.
-Status : T1, T2 done; T3 to do. T4 decided: no split (2026-12-18).
+Status : DONE. T1-T3 done; T4 decided: no split (2026-12-18).
 
 METHOD
 ------
@@ -71,7 +71,7 @@ T2. _SSFTLSDParseClientHello: the checks and choices after the read             
       ClientHello2 name compare, the ClientHello2 share rule or the host name check is
       broken; warning-free in all variants; namecheck 0 findings.
 
-T3. _SSFTLSDDrive (CC 46): one result mapping and two step groups                     PLANNED
+T3. _SSFTLSDDrive (CC 46): one result mapping and the steps in groups               DONE
     Most of the CC is the same three lines repeated in 8 cases: WANT_READ -> WANT_READ,
     WANT_WRITE -> WANT_WRITE, any other failure -> _SSFTLSDFail.
     - _SSFTLSDIsStop(c, r, &resOut): true if the step must return *resOut. It has several
@@ -85,10 +85,28 @@ T3. _SSFTLSDDrive (CC 46): one result mapping and two step groups               
     the for (;;) and picks the group by hsStep. RECV_CH2 keeps its own alert handling. The
     crypto steps still end the call with WANT_WRITE (R2). Expected CC: Drive ~4, the step
     groups ~14 and ~12. One call site each, so they are inlined into Drive.
+    Result: Drive 46 -> 4. StepServer alone came to 21, so the HelloRetryRequest round trip
+      (SEND_HRR, HRR_CCS, RECV_CH2) is its own group: _SSFTLSDStepRetry 9, _SSFTLSDStepServer
+      13 (KEYX .. SEND_FLIGHT), _SSFTLSDStepClient 13, _SSFTLSDIsStop 4 (out of line, 8 B
+      frame). The send steps never return WANT_READ (ssftlsrec maps a transport WANT_READ to
+      WANT_WRITE), so one mapping for all steps changes nothing. M4 -Os text 14744 -> 14884
+      B. In the tools/stack-usage build, _SSFTLSDAdvance goes 152 -> 160 B (the result
+      variable the groups write), so the deepest chain (Recv / Send through the ML-DSA sign)
+      goes 17304 -> 17312 B; accepted. Unit test passes, and fails when the WANT_READ
+      mapping, the required client certificate, the CCS after ServerHello, the
+      CertificateRequest branch or the group bounds are broken; warning-free in all
+      variants; namecheck 0 findings; tlsd-interop 43 / 43 rows pass.
 
 T4. File split                                                                        DROPPED
     At about 3300 raw lines, ssftlsd.c is near ssfhttpd.c, which was kept as one file.
     Decided 2026-12-18: no split; ssftlsd.c stays one file.
+
+RESULT (T1-T3)
+--------------
+  Functions 86 -> 99; worst CC 74 -> 19 (_SSFTLSDParseExt); functions above CC 20: 2 -> 0;
+  mean CC 6.4 -> 5.7. Raw lines 3301 -> 3528. M4 -Os text 14524 -> 14884 B (+360, mostly the
+  helpers' REQUIREs).
+  Deepest stack chain 17304 -> 17312 B. Public API, alerts, reasons and trace unchanged.
 
 CHECKS FOR EACH ITEM
 --------------------

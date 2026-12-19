@@ -6,7 +6,7 @@ Scope  : _net/ssfhttpd.c (3974 raw lines, 2817 code lines, 111 functions, 825 de
          ssfhttpd is the most complex module after ssfx509 and ssffs (ssffs is being changed
          elsewhere, so it is left alone).
 Goal   : no function above CC 20; behaviour and the public API (ssfhttpd.h) unchanged.
-Status : IN PROGRESS. H1-H4 done; H6 dropped (no split).
+Status : DONE. H1-H5 done; H6 dropped (no split).
 
 METHOD
 ------
@@ -103,11 +103,24 @@ H4. Host checks: _SSFHTTPDIsHostValue (CC 26) and _SSFHTTPDIsHostOk (CC 22)     
       M4 -Os text: +52 B (default), +24 (STATIC off), +40 (all off), from the helpers'
       REQUIREs and IsPortOk's call overhead.
 
-H5. _SSFHTTPDServeStatic (CC 24) and _SSFHTTPDIsNoneMatchHit (CC 21)                  OPEN
+H5. _SSFHTTPDServeStatic (CC 24) and _SSFHTTPDIsNoneMatchHit (CC 21)                  DONE
     ServeStatic: _SSFHTTPDStaticFind(path, &plain, &gz) for the table search, and
     _SSFHTTPDStaticHead(conn, e, status, isVary) for the head fields.
     IsNoneMatchHit: _SSFHTTPDNextETag(v, vLen, &i, &start, &len) reads one list member.
     Both under #if STATIC. Expected CC: 14 or less.
+    Result: ServeStatic 24 -> 12 and IsNoneMatchHit 21 -> 8.
+      New helpers: _SSFHTTPDStaticFind 4, _SSFHTTPDStaticSend 11 (head fields and body
+      set-up, in place of the planned StaticHead), _SSFHTTPDNextETag 16.
+      M4 -Os text +12 B (default), +20 (CORS off); frames unchanged.
+      The 15 If-None-Match tests pass.
+
+RESULT (H1-H5)
+--------------
+  Functions 111 -> 130; worst CC 40 -> 20 (_SSFHTTPDAuthToken, unchanged); none above 20
+  (was 7); mean CC 7.4 -> 6.6. Code lines 2817 -> 2995, raw lines 3974 -> 4293.
+  M4 -Os text 16379 -> 16427 B (+48). Stack: one new 8 B out-of-line frame
+  (_SSFHTTPDIsPortOk). The deepest head-parse chain is 8 B shallower by default, the same
+  or shallower in every feature mix.
 
 H6. File split (only if wanted; decide separately)                                     DROPPED
     At 2817 code lines, ssfhttpd.c is about 2.8 times the 1000-line guide. The optional

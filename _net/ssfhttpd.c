@@ -1828,6 +1828,51 @@ static bool _SSFHTTPDAcceptsGzip(const SSFHTTPDConn_t *conn)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads the If-None-Match member at *iInOut: "*" or a tag at *startOut; false at the end.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDNextETag(const uint8_t *v, size_t vLen, size_t *iInOut, size_t *startOut,
+                              bool *isStarOut)
+{
+    size_t i;
+
+    SSF_REQUIRE((v != NULL) || (vLen == 0));
+    SSF_REQUIRE(iInOut != NULL);
+    SSF_REQUIRE(*iInOut <= vLen);
+    SSF_REQUIRE(startOut != NULL);
+    SSF_REQUIRE(isStarOut != NULL);
+
+    /* "*" / #entity-tag; a tag may hold commas, so each is read whole */
+    i = *iInOut;
+    *isStarOut = false;
+    while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t') || (v[i] == ','))) i++;
+    /* Is the list over? */
+    if (i == vLen) return false;
+    /* No, is it "*"? */
+    if (v[i] == '*')
+    {
+        /* Yes */
+        *isStarOut = true;
+        return true;
+    }
+    /* No, a weak tag's W/ is ignored (RFC 9110 8.8.3.2) */
+    if (((i + 1u) < vLen) && (v[i] == 'W') && (v[i + 1u] == '/')) i += 2u;
+    /* Is it not a tag? */
+    if ((i == vLen) || (v[i] != '"'))
+    {
+        /* Yes, a field that is not a list of tags matches nothing more */
+        return false;
+    }
+    /* No, does it run to its closing quote? */
+    *startOut = i;
+    i++;
+    while ((i < vLen) && (v[i] != '"')) i++;
+    if (i == vLen) return false;
+    /* Yes */
+    *iInOut = i + 1u;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if conn's If-None-Match names etag or is "*" (RFC 9110 13.1.2).                  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDIsNoneMatchHit(const SSFHTTPDConn_t *conn, SSFCStrIn_t etag)
@@ -1846,24 +1891,18 @@ static bool _SSFHTTPDIsNoneMatchHit(const SSFHTTPDConn_t *conn, SSFCStrIn_t etag
     while (SSFHTTPHdrReqFindField(conn->rx, &conn->head, "if-none-match", &index, &v, &vLen))
     {
         size_t i = 0;
+        size_t start = 0;
+        bool isStar;
 
-        /* "*" / #entity-tag; a tag may hold commas, so each is read whole */
-        while (i < vLen)
+        while (_SSFHTTPDNextETag(v, vLen, &i, &start, &isStar))
         {
-            size_t start;
-
-            while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t') || (v[i] == ','))) i++;
-            if (i == vLen) break;
-            if (v[i] == '*') return true;
-            if (((i + 1u) < vLen) && (v[i] == 'W') && (v[i + 1u] == '/')) i += 2u;
-            /* A field that is not a list of tags matches nothing more */
-            if ((i == vLen) || (v[i] != '"')) break;
-            start = i;
-            i++;
-            while ((i < vLen) && (v[i] != '"')) i++;
-            if (i == vLen) break;
-            i++;
-            if (((i - start) == tagLen) && (memcmp(&v[start], etag, tagLen) == 0)) return true;
+            /* Is it "*", or this tag? */
+            if (isStar ||
+                (((i - start) == tagLen) && (memcmp(&v[start], etag, tagLen) == 0)))
+            {
+                /* Yes */
+                return true;
+            }
         }
     }
     return false;
@@ -1916,29 +1955,94 @@ static SSFCStrIn_t _SSFHTTPDStaticPath(const SSFHTTPDConn_t *conn, SSFCStrOut_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Finds the plain and gzip files at path; either may be NULL.                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDStaticFind(SSFCStrIn_t path, const SSFHTTPDStatic_t **plainOut,
+                                const SSFHTTPDStatic_t **gzOut)
+{
+    uint16_t i;
+
+    SSF_REQUIRE(path != NULL);
+    SSF_REQUIRE(plainOut != NULL);
+    SSF_REQUIRE(gzOut != NULL);
+
+    *plainOut = NULL;
+    *gzOut = NULL;
+    for (i = 0; i < _ssfhttpd.opts.staticCount; i++)
+    {
+        const SSFHTTPDStatic_t *e = &_ssfhttpd.opts.staticOpt[i];
+
+        /* Is the file at another path? */
+        if (_SSFHTTPDStrEq(e->path, path) == false)
+        {
+            /* Yes, skip it */
+            continue;
+        }
+        /* No */
+        if (e->isGzip) *gzOut = e;
+        else *plainOut = e;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends static file e's head with status (200 or 304) and, for a 200 GET, its body.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDStaticSend(SSFHTTPDConn_t *conn, const SSFHTTPDStatic_t *e, uint16_t status,
+                                bool isVary, SSFPortTick_t now)
+{
+    char lenStr[24];
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(e != NULL);
+    SSF_REQUIRE((status == 200u) || (status == 304u));
+
+    /* Every field is bounded, so the head fits TX_BUF_SIZE (512; 1024 with CORS) */
+    SSF_ASSERT(_SSFHTTPDHeadBegin(conn, status));
+    /* A 304 has the validator and cache fields only (RFC 9110 15.4.5) */
+    if (status == 200u)
+    {
+        _SSFHTTPDAddField(conn, "Content-Type", e->contentType);
+        if (e->isGzip) _SSFHTTPDAddField(conn, "Content-Encoding", "gzip");
+    }
+    if (e->etagOpt != NULL) _SSFHTTPDAddField(conn, "ETag", e->etagOpt);
+    if (e->cacheControlOpt != NULL) _SSFHTTPDAddField(conn, "Cache-Control", e->cacheControlOpt);
+    /* Which file is sent depends on Accept-Encoding (RFC 9110 12.5.5) */
+    if (isVary) _SSFHTTPDAddField(conn, "Vary", "Accept-Encoding");
+    if (status == 200u)
+    {
+        SSF_ASSERT(SSFDecUIntToStr((uint64_t)e->dataLen, lenStr, sizeof(lenStr)) > 0);
+        _SSFHTTPDAddField(conn, "Content-Length", lenStr);
+    }
+    SSF_ASSERT(SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), &conn->txLen));
+    /* Does a body follow (RFC 9110 9.3.2)? */
+    if ((status == 200u) && (conn->isHead == false) && (e->dataLen > 0))
+    {
+        /* Yes, sent from the table as tx has room */
+        conn->bodyOutFn = _SSFHTTPDStaticOut;
+        conn->bodyOutCtx = conn;
+        conn->outLeft = (uint64_t)e->dataLen;
+        conn->isOutChunked = false;
+        conn->outData = e->data;
+    }
+    _SSFHTTPDSendStart(conn, now);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Answers conn's GET or HEAD with the static file at path; false, doing nothing, if none.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDServeStatic(SSFHTTPDConn_t *conn, SSFCStrIn_t path, bool isUnread,
                                  SSFPortTick_t now)
 {
-    const SSFHTTPDStatic_t *plain = NULL;
-    const SSFHTTPDStatic_t *gz = NULL;
+    const SSFHTTPDStatic_t *plain;
+    const SSFHTTPDStatic_t *gz;
     const SSFHTTPDStatic_t *e;
-    char lenStr[24];
     uint16_t status;
-    uint16_t i;
 
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(path != NULL);
 
-    for (i = 0; i < _ssfhttpd.opts.staticCount; i++)
-    {
-        e = &_ssfhttpd.opts.staticOpt[i];
-        if (_SSFHTTPDStrEq(e->path, path) == false) continue;
-        if (e->isGzip) gz = e;
-        else plain = e;
-    }
     /* Is no file at path? */
+    _SSFHTTPDStaticFind(path, &plain, &gz);
     if ((plain == NULL) && (gz == NULL))
     {
         /* Yes */
@@ -1973,36 +2077,7 @@ static bool _SSFHTTPDServeStatic(SSFHTTPDConn_t *conn, SSFCStrIn_t path, bool is
     }
     /* Is the client's copy current (RFC 9110 13.1.2)? */
     status = ((e->etagOpt != NULL) && _SSFHTTPDIsNoneMatchHit(conn, e->etagOpt)) ? 304u : 200u;
-
-    /* Every field is bounded, so the head fits TX_BUF_SIZE (512; 1024 with CORS) */
-    SSF_ASSERT(_SSFHTTPDHeadBegin(conn, status));
-    /* A 304 has the validator and cache fields only (RFC 9110 15.4.5) */
-    if (status == 200u)
-    {
-        _SSFHTTPDAddField(conn, "Content-Type", e->contentType);
-        if (e->isGzip) _SSFHTTPDAddField(conn, "Content-Encoding", "gzip");
-    }
-    if (e->etagOpt != NULL) _SSFHTTPDAddField(conn, "ETag", e->etagOpt);
-    if (e->cacheControlOpt != NULL) _SSFHTTPDAddField(conn, "Cache-Control", e->cacheControlOpt);
-    /* Which file is sent depends on Accept-Encoding (RFC 9110 12.5.5) */
-    if (gz != NULL) _SSFHTTPDAddField(conn, "Vary", "Accept-Encoding");
-    if (status == 200u)
-    {
-        SSF_ASSERT(SSFDecUIntToStr((uint64_t)e->dataLen, lenStr, sizeof(lenStr)) > 0);
-        _SSFHTTPDAddField(conn, "Content-Length", lenStr);
-    }
-    SSF_ASSERT(SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), &conn->txLen));
-    /* Does a body follow (RFC 9110 9.3.2)? */
-    if ((status == 200u) && (conn->isHead == false) && (e->dataLen > 0))
-    {
-        /* Yes, sent from the table as tx has room */
-        conn->bodyOutFn = _SSFHTTPDStaticOut;
-        conn->bodyOutCtx = conn;
-        conn->outLeft = (uint64_t)e->dataLen;
-        conn->isOutChunked = false;
-        conn->outData = e->data;
-    }
-    _SSFHTTPDSendStart(conn, now);
+    _SSFHTTPDStaticSend(conn, e, status, (gz != NULL), now);
     return true;
 }
 #endif /* SSF_HTTPD_CONFIG_ENABLE_STATIC */

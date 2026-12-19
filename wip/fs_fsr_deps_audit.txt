@@ -67,7 +67,7 @@ FS-27   Low     ssffs    DONE 2 sectors, failure then a cut in Format: Mount NOT
 FSR-6   Low     ssffsr   DONE one silent bad read of head's header at Mount: next Append erases it
 FSR-3   Low     ssffsr   DONE FROM_LAST with no data record left reads CORRUPT once, not END
 FS-12   Info    ssffs    DONE ssffs.md: "volumes under one key cannot exchange files" is too strong
-FS-13   Info    ssffs    Mount resolves a leftover name once per slot, not once per name
+FS-13   Info    ssffs    DONE (no change) Mount resolves a leftover name once per slot, not once per name
 FSR-4   Info    ssffsr   DONE ssffsr.md: two DEVICE in a row occur; END, BUF_TOO_SMALL move Tell
 FSR-5   Info    ssffsr   DONE one decayed bit in the tag of the only header: Mount KEY (doc)
 SIM-1   Info    ssffssim cut and decay models that can hide library bugs
@@ -743,7 +743,7 @@ FS-12  Info (doc)  DONE  [experiment by the reviewer]  docs/_storage/ssffs.md:21
       authentication; the salt does not bind a volume to a device (a whole image of another
       volume under the key, or of this one before a reformat, mounts and reads). doccheck PASS.
 
-FS-13  Info  [experiment]  _storage/ssffs.c:1371-1377  _SSFFSMountIndex (fix of FS-4)
+FS-13  Info  DONE  [experiment]  _storage/ssffs.c:1371-1377  _SSFFSMountIndex (fix of FS-4)
     With the index full, each slot of a name that has no entry runs _SSFFSMountHasKeep(), a full
     resolve, since nothing remembers that the name was already checked. In the workloads tried
     it stays small: 32 live files, a random one replaced by a new name 2000 times, 16 and 32
@@ -751,6 +751,15 @@ FS-13  Info  [experiment]  _storage/ssffs.c:1371-1377  _SSFFSMountIndex (fix of 
     most 5 times those of the same volume with no leftovers (3057 reads against 576). The
     release step of WriteFile reclaims the old records at each swap, which keeps them few.
     No change needed; remembering the last name checked would make it once per name.
+    CLOSED (12-19): no code change. Remembering the last name checked was tried in a scratch copy
+      (fs13/p.c: 32 files, one replaced by a new name 2000 times, a Mount after each; 5 volume
+      and file sizes x 3 naming patterns, unencrypted, unit 1). 10 of the 15 runs have no check
+      at all. In the rest the most checks in a Mount go from 12 to 6 (once per name), average
+      Mount reads fall at most 4% (5447 to 5247), and the largest Mount at most 17% (3142 to
+      2617). The workload above (18 slots, 5 times the reads) was not run again with it. Cost:
+      48 bytes of code (-Os, x86-64) and a name on the stack. Declined: little gain, and a
+      repeated check is a second look at a live file in several extents that a bad read left
+      without an entry (FS-25).
 
 --- checked, nothing found --------------------------------------------------------------------------
 - FS-4 (2756f5a): entry 0 is saved, used alone and put back; the scratch is clear on both sides;

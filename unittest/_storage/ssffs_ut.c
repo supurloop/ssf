@@ -1735,9 +1735,19 @@ static void _SSFFSUTCheckFullIndex(SSFFSVol_t *vol, uint8_t lastSeed)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Flips bit 0 of the unit test memory at offset, without the simulator: a weak cell that reads */
+/* wrong until flipped back.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTWeakCell(uint32_t offset)
+{
+    _ssfFSUTMem[offset] ^= 0x01u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests one wrong read at Mount on a full index (audit FS-25): a slot read is read again;  */
-/* a file whose data check failed is held as a suspect and checked again before a new name takes */
-/* its entry, so flash never holds more names than SSF_FS_MAX_FILES and a later Mount succeeds.  */
+/* so is data whose check failed; a file whose data still failed (a weak cell) is held as a      */
+/* suspect and checked again before a new name takes its entry, so flash never holds more names */
+/* than SSF_FS_MAX_FILES and a later Mount succeeds.                                             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTMountSuspect(void)
 {
@@ -1778,16 +1788,28 @@ static void _SSFFSUTMountSuspect(void)
             SSF_ASSERT(r >= 2u);
             SSFFSUnmount(&vol);
 
-            /* A data read wrong once: the file reads absent this mount; a new name gets      */
-            /* TOO_MANY_FILES once the check finds it again, which brings it back            */
+            /* A data read wrong once is read again: the file stays */
             _SSFFSUTFullIndex(&vol, last, &dataAt, &slotAt);
             SSFFSSimReadFaultAt(&_ssfFSUTSim, dataAt + 3u, 0, (SSFFSSimReadFault_t)kind);
             _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
             SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
             SSF_ASSERT(counters.readFaults == 1u);
+            _SSFFSUTCheckFullIndex(&vol, (uint8_t)(SSF_FS_MAX_FILES - 1u));
+            SSFFSUnmount(&vol);
+
+            /* A weak cell in the data at Mount: the file reads absent this mount; a new name    */
+            /* gets TOO_MANY_FILES once the check, itself read wrong once, finds it again        */
+            _SSFFSUTFullIndex(&vol, last, &dataAt, &slotAt);
+            _SSFFSUTWeakCell(dataAt + 3u);
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+            _SSFFSUTWeakCell(dataAt + 3u);
             _SSFFSUTCheckAbsent(&vol, last);
+            SSFFSSimResetCounters(&_ssfFSUTSim);
+            SSFFSSimReadFaultAt(&_ssfFSUTSim, dataAt + 3u, 0, (SSFFSSimReadFault_t)kind);
             SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8u, 99u, SSF_FS_OUTCOME_TOO_MANY_FILES) ==
                        false);
+            SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+            SSF_ASSERT(counters.readFaults == 1u);
             _SSFFSUTCheckFullIndex(&vol, (uint8_t)(SSF_FS_MAX_FILES - 1u));
             _SSFFSUTRemount(&vol);
             _SSFFSUTCheckFullIndex(&vol, (uint8_t)(SSF_FS_MAX_FILES - 1u));
@@ -1796,8 +1818,9 @@ static void _SSFFSUTMountSuspect(void)
 
             /* Same, then the suspect's own name is written: the new version wins */
             _SSFFSUTFullIndex(&vol, last, &dataAt, &slotAt);
-            SSFFSSimReadFaultAt(&_ssfFSUTSim, dataAt + 3u, 0, (SSFFSSimReadFault_t)kind);
+            _SSFFSUTWeakCell(dataAt + 3u);
             _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+            _SSFFSUTWeakCell(dataAt + 3u);
             _SSFFSUTCheckAbsent(&vol, last);
             SSF_ASSERT(_SSFFSUTWrite(&vol, last, 8u, 77u, SSF_FS_OUTCOME_OK));
             _SSFFSUTCheckFullIndex(&vol, 77u);
@@ -1808,8 +1831,9 @@ static void _SSFFSUTMountSuspect(void)
             SSFFSUnmount(&vol);
         }
 
-        /* t's entry held by a needed tombstone, its newer version misread at Mount: the     */
+        /* t's entry held by a needed tombstone, its newer version's data weak at Mount: the */
         /* release that frees the entry for a new name leaves it a suspect, checked again    */
+        /* (that check read wrong once)                                                      */
         for (kind = 0; kind < 2u; kind++)
         {
             _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
@@ -1828,11 +1852,16 @@ static void _SSFFSUTMountSuspect(void)
             SSF_ASSERT((dataAt / SSF_FS_SECTOR_SIZE) != slotAt);
             SSF_ASSERT(_SSFFSUTEntry(&vol, "t")->flags & SSF_FS_ENTRY_TOMB_NEEDED);
             SSFFSUnmount(&vol);
-            SSFFSSimReadFaultAt(&_ssfFSUTSim, dataAt + 3u, 0, (SSFFSSimReadFault_t)kind);
+            _SSFFSUTWeakCell(dataAt + 3u);
             _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+            _SSFFSUTWeakCell(dataAt + 3u);
             _SSFFSUTCheckAbsent(&vol, "t");
+            SSFFSSimResetCounters(&_ssfFSUTSim);
+            SSFFSSimReadFaultAt(&_ssfFSUTSim, dataAt + 3u, 0, (SSFFSSimReadFault_t)kind);
             SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8u, 99u, SSF_FS_OUTCOME_TOO_MANY_FILES) ==
                        false);
+            SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+            SSF_ASSERT(counters.readFaults == 1u);
             _SSFFSUTCheckRead(&vol, "t", 8u, 2u, SSF_FS_OUTCOME_OK);
             _SSFFSUTRemount(&vol);
             _SSFFSUTCheckRead(&vol, "t", 8u, 2u, SSF_FS_OUTCOME_OK);
@@ -1856,15 +1885,15 @@ static void _SSFFSUTMountSuspect(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests a suspect made in one round of Mount's index build (FS-25): a name of a later round */
-/* takes a free entry, not the suspect's, so the suspect is still checked before a new name.     */
+/* Unit tests a suspect (weak data at Mount) made in one round of Mount's index build (FS-25): a */
+/* name of a later round takes a free entry, not the suspect's, so the suspect is still checked  */
+/* before a new name.                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTMountSuspectRounds(void)
 {
     SSFFSVol_t vol;
     SSFFSOutcome_t outcome;
     SSFFSSlot_t slot;
-    SSFFSSimCounters_t counters;
     const uint8_t *keyOpt = _ssfFSUTKeyOpt;
     char name[SSF_FS_NAME_MAX_LEN + 1];
     uint64_t seq = 1;
@@ -1883,10 +1912,9 @@ static void _SSFFSUTMountSuspectRounds(void)
         _SSFFSUTAddFile((uint16_t)(1u + (n % (SSF_FS_UT_SECTORS - 1u))), name, seq++, 4);
     }
     SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(0, 1), SSF_FS_SLOT_SIZE, &slot));
-    SSFFSSimReadFaultAt(&_ssfFSUTSim, (uint32_t)slot.offset + 1u, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    _SSFFSUTWeakCell((uint32_t)slot.offset + 1u);
     SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
-    SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
-    SSF_ASSERT(counters.readFaults == 1u);
+    _SSFFSUTWeakCell((uint32_t)slot.offset + 1u);
     _SSFFSUTCheckAbsent(&vol, "f03");
 
     /* The new name finds f03 back and the index full */
@@ -1909,8 +1937,9 @@ static void _SSFFSUTMountSuspectRounds(void)
     }
     _SSFFSUTAddTomb(0, "zz", seq++);
     SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(0, 0), SSF_FS_SLOT_SIZE, &slot));
-    SSFFSSimReadFaultAt(&_ssfFSUTSim, (uint32_t)slot.offset + 1u, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    _SSFFSUTWeakCell((uint32_t)slot.offset + 1u);
     SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTWeakCell((uint32_t)slot.offset + 1u);
     _SSFFSUTCheckAbsent(&vol, "f03");
     SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8u, 99u, SSF_FS_OUTCOME_TOO_MANY_FILES) == false);
     _SSFFSUTCheckSize(&vol, "f03", 4, SSF_FS_OUTCOME_OK);

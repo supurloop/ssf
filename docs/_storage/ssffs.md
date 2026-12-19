@@ -316,11 +316,12 @@ example in `_opt/ssffs_opt.h`):
 
 - **`ctx`** is the pointer given to `SSFFSFormat()` and `SSFFSMount()`.
 - **`READ` retries:** retry transient errors (bus, ECC) inside the port. ssffs reads a slot
-  again once if it fails or does not decode, and otherwise takes `false` as a permanent loss of
-  that data: Mount may skip a file or a deletion record, and a later reclaim erases what it
-  skipped, so one failed read of a healthy file at Mount loses it. A file whose newest version
-  fails its check at Mount keeps its name in the index: before a new name takes that entry it
-  is checked again, and if it reads good it is back and the new name gets `TOO_MANY_FILES`.
+  again once if it fails or does not decode, and checks a file's data again once if it fails
+  or does not match its CRC at Mount; otherwise it takes `false` as a permanent loss of that
+  data: Mount may skip a file or a deletion record, and a later reclaim erases what it
+  skipped. A file whose newest version still fails its check at Mount keeps its name in the
+  index: before a new name takes that entry it is checked again, and if it reads good it is
+  back and the new name gets `TOO_MANY_FILES`.
 - **`offset`** is relative to the volume, `0` to `sectorCount x SSF_FS_SECTOR_SIZE - 1`; the
   port adds the base address. Erases are sector-aligned; programs are multiples of
   `SSF_FS_PROGRAM_UNIT` in offset and length.

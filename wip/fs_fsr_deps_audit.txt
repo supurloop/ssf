@@ -649,12 +649,22 @@ FS-25  Medium  DONE  [experiment]  _storage/ssffs.c _SSFFSReadSlot, Mount versio
       doccheck PASS. fsfuzz standard run (tester with the narrowed Reclaim rule): read-fault
       Mount TOO_MANY_FILES 273 -> 0, other stops unchanged (11 decayN NOT_FORMATTED, 1 decayN
       TOO_MANY_FILES, 4 DEVICE in fail mode). Read-fault jobs on seeds 9000 on: 250 -> 2.
-      Left: p1s4k rdfault s5 e1 seed 9223: b, removed and written again after read faults,
-      reads NOT_FOUND at every Mount with its entry held by a needed tombstone and no
-      candidate, as if its new record's sequence were not above its tombstone's; when that
-      tombstone is released b returns and the names exceed the index. Not FS-25 (no misread
-      at the Mount that hides it); untriaged, possibly sequence reuse after a lost slot
-      (FS-9). p16s4k rdfault s5 e1 seed 9248: not traced.
+      Left then: p1s4k rdfault s5 e1 seeds 9223 and 9248, also FS-25. In 9223 b's data read
+      wrong at Mount (b a suspect); a fault armed on b's data waits for a read of that address,
+      so the first one, the suspect check, read wrong too and freed b's entry for good; f29
+      took it and the next Mount found 33 names to keep.
+    Follow-up (12-18): Mount's data checks are read again once, like the slot read: an extent
+      whose data read fails or misses its CRC (_SSFFSIsExtentGood()) and a candidate that is
+      not complete (_SSFFSIsVersionComplete() runs _SSFFSIsVersionCompleteOnce() again). The
+      suspect check uses the same code. Cost: none for good data; data that is bad for good is
+      read twice at each Mount (a candidate missing an extent is still rejected unread).
+      Tests: _SSFFSUTMountSuspect: one data misread at Mount now leaves the file; suspects are
+      made with a weak cell (a bit flipped in memory for the Mount and back after), and the
+      suspect check, read wrong once, finds the file back. Both failed before the change.
+      _SSFFSUTMountSuspectRounds makes its suspects the same way.
+      Checks: ssffs unit test PU 1 and 16, ASan and -O3, PASS; ssfnand-upper-p1, -p16 PASS;
+      doccheck PASS. fsfuzz standard run: no read-fault stops, others unchanged. Read-fault
+      jobs on seeds 9000 on: 2 -> 0.
 
 FS-12  Info (doc)  DONE  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
     "A fresh salt at each Format gives each volume its own keys, so volumes under one key cannot

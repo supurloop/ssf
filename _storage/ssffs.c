@@ -747,6 +747,23 @@ static bool _SSFFSCRCData(const SSFFSVol_t *vol, uint16_t i, uint32_t offset, ui
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the data of slot, in sector i, matches its extent CRC; a read that fails or  */
+/* does not match is read again once: one wrong read must not hide a file (FS-25).              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsExtentGood(const SSFFSVol_t *vol, uint16_t i, const SSFFSSlot_t *slot)
+{
+    uint32_t crc = SSF_CRC32_INITIAL;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(slot != NULL);
+
+    if (_SSFFSCRCData(vol, i, slot->offset, slot->length, &crc) && (crc == slot->extCRC))
+    { return true; }
+    crc = SSF_CRC32_INITIAL;
+    return _SSFFSCRCData(vol, i, slot->offset, slot->length, &crc) && (crc == slot->extCRC);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Advances (*iInOut, *kInOut) to the next valid slot of a data sector; false when none remain.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSNextSlot(const SSFFSVol_t *vol, uint16_t *iInOut, uint16_t *kInOut,
@@ -1119,8 +1136,8 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the candidate is complete (all extents, file CRC, length); sets its length.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
-                                    const SSFFSMountScratch_t *scr)
+static bool _SSFFSIsVersionCompleteOnce(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
+                                        const SSFFSMountScratch_t *scr)
 {
     SSFFSSlot_t slot;
     uint32_t crc = SSF_CRC32_INITIAL;
@@ -1149,6 +1166,20 @@ static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
     if (vol->encrypted && (length < SSF_FS_TAG_SIZE)) return false;
     _SSFFSVerSetLength(ver, length);
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the candidate is complete, checked again once if not: one wrong read must not */
+/* hide a file (FS-25).                                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
+                                    const SSFFSMountScratch_t *scr)
+{
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((ver != NULL) && (scr != NULL));
+
+    return _SSFFSIsVersionCompleteOnce(vol, ver, scr) ||
+           _SSFFSIsVersionCompleteOnce(vol, ver, scr);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1204,7 +1235,6 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
     SSFFSEntry_t *ent;
     SSFFSVersion_t *ver;
     SSFFSMountScratch_t *sc;
-    uint32_t crc;
     uint16_t i;
     uint16_t k;
     uint16_t e;
@@ -1302,9 +1332,8 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
             /* Is the extent found already, and this copy not its relocation source? */
             if ((sc->mask & (1ul << slot.extIndex)) &&
                 (_SSFFSIsSourceOf(vol, &slot, &ver->ext[slot.extIndex]) == false)) continue;
-            crc = SSF_CRC32_INITIAL;
             /* Does the extent's data match its CRC? */
-            if (_SSFFSCRCData(vol, i, slot.offset, slot.length, &crc) && (crc == slot.extCRC))
+            if (_SSFFSIsExtentGood(vol, i, &slot))
             {
                 /* Yes, take this copy */
                 ver->ext[slot.extIndex].sector = i;

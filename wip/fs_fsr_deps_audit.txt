@@ -869,9 +869,20 @@ RUNS
     FS-14, FS-17, FS-18, FS-19 and FS-20 were counted as warnings; no per-finding totals.
     Not triaged: Mount TOO_MANY_FILES after transient read faults (260 histories; whether a
     second Mount succeeds is not known) and in 2 many-decay histories on 3 or more sectors;
-    SSFFSReclaim() UNCHANGED with moreWork true under read faults (3); DEVICE with no fault
-    left to excuse it in failure mode (5, likely the tester's rule); bytes of the failed longer
-    version left past the returned length in the caller's buffer after an OLDER_VERSION read.
+    SSFFSReclaim() UNCHANGED with moreWork true under read faults (3; triaged below); DEVICE
+    with no fault left to excuse it in failure mode (5, likely the tester's rule); bytes of
+    the failed longer version left past the returned length in the caller's buffer after an
+    OLDER_VERSION read.
+    Triaged (12-18): Reclaim UNCHANGED with moreWork true is the tester's rule, not a library
+      bug. The call's release-victim search reads slots; a one-time read fault on a slot (FAIL,
+      or FLIP failing its decode) hides the victim, so the call reclaims nothing, and the
+      moreWork check reads it again and finds it. moreWork is right: the next call does the
+      release; with a lasting fault both searches agree. Seeds 5157, 5054 (p4s1k), 5266
+      (p16s4k) traced: a read fault armed or fired in the call each time. Tester: the check
+      now holds only for calls with no read fault; ssffs.md SSFFSReclaim() says so and the
+      UNCHANGED row reads "nothing reclaimed". Retrying slot reads in the search was rejected:
+      code on every reclaim to save one call after a transient fault. Re-run of the 44
+      read-fault jobs of the final standard run: API 3 -> 0, MOUNTD 273 unchanged.
     Model limits: the many-decay and read-fault modes accept any content ever written to the
     name; weak bits are modelled for one torn program per history, not for erases; the
     structure check ran only in the no-fault and clean-cut runs.

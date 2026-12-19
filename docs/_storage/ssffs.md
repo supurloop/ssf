@@ -88,7 +88,7 @@ encryption; no heap.
   | Outcome | Returned by | Meaning |
   |---------|-------------|---------|
   | `OK` | all | Done |
-  | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing to reclaim; no flash activity |
+  | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing reclaimed; no flash activity |
   | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; previous one used. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
   | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. `Remove` only when a device failure left no erased sector. |
@@ -747,6 +747,8 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcome
 Runs one reclaim step: finishes erases the device has completed, then starts at most one
 more erase and returns without waiting for it. While an erase is still running it only polls
 `IS_BUSY` and returns `true` with `moreWork` `true`. Call it until `moreWork` is `false`.
+After a read that failed or returned wrong bytes, a call can find nothing to do (`UNCHANGED`)
+while `moreWork` is `true`: the next call reads again.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -754,4 +756,4 @@ more erase and returns without waiting for it. While an erase is still running i
 | `moreWorkOutOpt` | out | `bool *` | `true` if another call would do useful work. May be `NULL`. |
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` (`OK`, or `UNCHANGED` with nothing to do); `false` with `DEVICE`.
+**Returns:** `true` (`OK`, or `UNCHANGED` with nothing reclaimed); `false` with `DEVICE`.

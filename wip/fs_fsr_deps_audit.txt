@@ -600,6 +600,12 @@ FS-24  Low  DONE  [experiment]  _storage/ssffs.c _SSFFSWriteFileBody free-entry 
       MOUNTD 311 -> 285). The new API stop (p16s4k rdfault s3 e1 seed 5266, reclaim UNCHANGED with
       moreWork true after a read fault) is the existing untriaged kind: the history diverges
       from HEAD where Stat's values differ (the tester draws on them).
+    The one MAXW left (p1s512 fail s3 seed 5116, a 198-byte write OK with maxWriteBytes 90)
+      was triaged 12-19 as the tester's rule: a cut Format came back with no files, which the
+      tester took for the new volume and cleared its removes flag; it was the old volume with
+      every file removed, two deletion records awaiting release while an erase ran, where the
+      doc makes maxWriteBytes a lower bound. Tester: an empty result keeps the flag. Standard
+      run with MAXW on: MAXW 1 -> 0; on seeds 9000 on, all modes, MAXW 0.
 
 FS-25  Medium  DONE  [experiment]  _storage/ssffs.c _SSFFSReadSlot, Mount version checks, MountIndex
     One read at Mount that fails (reported) or returns a flipped bit (unreported) makes Mount
@@ -1024,6 +1030,9 @@ RUNS
       DEVICE row now says DEVICE can repeat until the next Mount. Re-run of the standard
       campaign: DEVICE 4 -> 0, the 11 decayN NOT_FORMATTED stops unchanged (same jobs). The
       88 failure-mode jobs on seeds 9000 on: 3 stops, all FS-27.
+    Not triaged (12-19): 2 DEVSTORM stops on seeds 9000 on, single-decay mode, 2 sectors (seeds
+      9147 p16s512, 9203 p4s1k key): 56 and 8 DEVICE outcomes after one decay event. Also with
+      the tester build from before FS-25, so not from FS-25 to FS-27.
     Model limits: the many-decay and read-fault modes accept any content ever written to the
     name; weak bits are modelled for one torn program per history, not for erases; the
     structure check ran only in the no-fault and clean-cut runs.

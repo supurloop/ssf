@@ -2543,6 +2543,91 @@ static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uin
     }
 }
 
+#if _SSF_TLSC_ECDSA_SIGN || _SSF_TLSC_PSS
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: signs content's SHA-256 or SHA-384, as scheme says, with ECDSA or RSA-PSS key k.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCSignHashed(uint16_t scheme, const SSFPKey_t *k, const uint8_t *content,
+                               size_t contentLen, uint8_t *sig, size_t sigSize,
+                               size_t *sigLenOut)
+{
+    uint8_t h[SSF_SHA2_384_BYTE_SIZE];
+    bool is256 = ((scheme == SSF_TLS_SIG_ECDSA_SECP256R1_SHA256) ||
+                  (scheme == SSF_TLS_SIG_RSA_PSS_RSAE_SHA256));
+    bool isEcdsa = ((scheme == SSF_TLS_SIG_ECDSA_SECP256R1_SHA256) ||
+                    (scheme == SSF_TLS_SIG_ECDSA_SECP384R1_SHA384));
+    size_t hLen = is256 ? SSF_SHA2_256_BYTE_SIZE : SSF_SHA2_384_BYTE_SIZE;
+
+    SSF_REQUIRE(k != NULL);
+    SSF_REQUIRE(content != NULL);
+    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(sigLenOut != NULL);
+
+#if _SSF_TLSC_ECDSA_SIGN
+    if (isEcdsa && (sigSize < SSF_ECDSA_MAX_SIG_SIZE)) return false;
+#endif /* _SSF_TLSC_ECDSA_SIGN */
+#if _SSF_TLSC_PSS
+    if ((!isEcdsa) && (sigSize < SSF_RSA_MAX_SIG_SIZE)) return false;
+#endif /* _SSF_TLSC_PSS */
+    if (is256) SSFSHA256(content, contentLen, h, sizeof(h));
+    else SSFSHA384(content, contentLen, h, sizeof(h));
+#if _SSF_TLSC_ECDSA_SIGN
+    /* Is it an ECDSA scheme? */
+    if (isEcdsa)
+    {
+        /* Yes */
+        return SSFECDSASign(is256 ? SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384, k->priv, k->privLen,
+                            h, hLen, sig, sigSize, sigLenOut);
+    }
+#endif /* _SSF_TLSC_ECDSA_SIGN */
+#if _SSF_TLSC_PSS
+    return SSFRSASignPSS(k->rsaDer, k->rsaDerLen,
+                         is256 ? SSF_RSA_HASH_SHA256 : SSF_RSA_HASH_SHA384, h, hLen, sig, sigSize,
+                         sigLenOut);
+#else
+    return false;
+#endif /* _SSF_TLSC_PSS */
+}
+#endif /* _SSF_TLSC_ECDSA_SIGN || _SSF_TLSC_PSS */
+
+#if _SSF_TLSC_MLDSA_SIGN
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: signs content with ML-DSA key k: pure, hedged, the empty context (draft 3.2).       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCSignMldsa(uint16_t scheme, const SSFPKey_t *k, const uint8_t *content,
+                              size_t contentLen, uint8_t *sig, size_t sigSize, size_t *sigLenOut)
+{
+    SSFMLDSAParam_t p;
+    size_t sigLen;
+
+    SSF_REQUIRE(k != NULL);
+    SSF_REQUIRE(content != NULL);
+    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(sigLenOut != NULL);
+
+    if (!_SSFTLSCMldsaParam(scheme, &p)) return false;
+    sigLen = (scheme == SSF_TLS_SIG_MLDSA44) ? SSF_MLDSA_44_SIG_SIZE :
+             ((scheme == SSF_TLS_SIG_MLDSA65) ? SSF_MLDSA_65_SIG_SIZE : SSF_MLDSA_87_SIG_SIZE);
+    if (sigSize < sigLen) return false;
+    *sigLenOut = sigLen;
+    /* Is the key held as its seed? */
+    if (k->privLen == SSF_MLDSA_SEED_SIZE)
+    {
+        /* Yes */
+        return SSFMLDSASignFromSeed(p, k->priv, content, contentLen, NULL, 0, sig, sigSize);
+    }
+    /* No, as its expanded key? */
+    if (k->mldsaSk != NULL)
+    {
+        /* Yes */
+        return SSFMLDSASign(p, k->mldsaSk, k->mldsaSkLen, content, contentLen, NULL, 0, sig,
+                            sigSize);
+    }
+    /* Neither: not a key ssfpkey made */
+    return false;
+}
+#endif /* _SSF_TLSC_MLDSA_SIGN */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: builds and signs the client CertificateVerify message in msgOut (RFC 8446 4.4.3)    */
 /* --------------------------------------------------------------------------------------------- */
@@ -2552,7 +2637,6 @@ static SSF_NOINLINE bool _SSFTLSCSignClientCV(const SSFTLSCSession_t *s, uint16_
 {
     static const char ctx[] = "TLS 1.3, client CertificateVerify";
     uint8_t content[64u + sizeof(ctx) + SSF_TLS_MAX_HASH_SIZE];
-    uint8_t h[SSF_SHA2_384_BYTE_SIZE];
     size_t contentLen;
     const SSFPKey_t *k;
     uint8_t *sig;
@@ -2585,62 +2669,21 @@ static SSF_NOINLINE bool _SSFTLSCSignClientCV(const SSFTLSCSession_t *s, uint16_
 #if _SSF_TLSC_ECDSA_SIGN
     case SSF_TLS_SIG_ECDSA_SECP256R1_SHA256:
     case SSF_TLS_SIG_ECDSA_SECP384R1_SHA384:
-    {
-        bool p256 = (scheme == SSF_TLS_SIG_ECDSA_SECP256R1_SHA256);
-
-        if (sigSize < SSF_ECDSA_MAX_SIG_SIZE) return false;
-        if (p256) SSFSHA256(content, contentLen, h, sizeof(h));
-        else SSFSHA384(content, contentLen, h, sizeof(h));
-        ok = SSFECDSASign(p256 ? SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384, k->priv, k->privLen, h,
-                          p256 ? SSF_SHA2_256_BYTE_SIZE : SSF_SHA2_384_BYTE_SIZE, sig, sigSize,
-                          &sigLen);
-        break;
-    }
 #endif /* _SSF_TLSC_ECDSA_SIGN */
 #if _SSF_TLSC_PSS
     case SSF_TLS_SIG_RSA_PSS_RSAE_SHA256:
     case SSF_TLS_SIG_RSA_PSS_RSAE_SHA384:
-    {
-        bool s256 = (scheme == SSF_TLS_SIG_RSA_PSS_RSAE_SHA256);
-
-        if (sigSize < SSF_RSA_MAX_SIG_SIZE) return false;
-        if (s256) SSFSHA256(content, contentLen, h, sizeof(h));
-        else SSFSHA384(content, contentLen, h, sizeof(h));
-        ok = SSFRSASignPSS(k->rsaDer, k->rsaDerLen,
-                           s256 ? SSF_RSA_HASH_SHA256 : SSF_RSA_HASH_SHA384, h,
-                           s256 ? SSF_SHA2_256_BYTE_SIZE : SSF_SHA2_384_BYTE_SIZE, sig, sigSize,
-                           &sigLen);
-        break;
-    }
 #endif /* _SSF_TLSC_PSS */
+#if _SSF_TLSC_ECDSA_SIGN || _SSF_TLSC_PSS
+        ok = _SSFTLSCSignHashed(scheme, k, content, contentLen, sig, sigSize, &sigLen);
+        break;
+#endif /* _SSF_TLSC_ECDSA_SIGN || _SSF_TLSC_PSS */
 #if _SSF_TLSC_MLDSA_SIGN
     case SSF_TLS_SIG_MLDSA44:
     case SSF_TLS_SIG_MLDSA65:
     case SSF_TLS_SIG_MLDSA87:
-    {
-        /* Pure ML-DSA, hedged, over the content with the empty context (draft 3.2) */
-        SSFMLDSAParam_t p;
-
-        if (!_SSFTLSCMldsaParam(scheme, &p)) return false;
-        sigLen = (scheme == SSF_TLS_SIG_MLDSA44) ? SSF_MLDSA_44_SIG_SIZE :
-                 ((scheme == SSF_TLS_SIG_MLDSA65) ? SSF_MLDSA_65_SIG_SIZE :
-                  SSF_MLDSA_87_SIG_SIZE);
-        if (sigSize < sigLen) return false;
-        /* Is the key held as its seed? */
-        if (k->privLen == SSF_MLDSA_SEED_SIZE)
-        {
-            /* Yes */
-            ok = SSFMLDSASignFromSeed(p, k->priv, content, contentLen, NULL, 0, sig, sigSize);
-        }
-        else if (k->mldsaSk != NULL)
-        {
-            /* No, as its expanded key */
-            ok = SSFMLDSASign(p, k->mldsaSk, k->mldsaSkLen, content, contentLen, NULL, 0, sig,
-                              sigSize);
-        }
-        else { /* Neither: not a key ssfpkey made */ }
+        ok = _SSFTLSCSignMldsa(scheme, k, content, contentLen, sig, sigSize, &sigLen);
         break;
-    }
 #endif /* _SSF_TLSC_MLDSA_SIGN */
     default:
         return false;

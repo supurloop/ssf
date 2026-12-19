@@ -7,7 +7,7 @@ Scope  : _net/ssftlsc.c (3961 raw lines, 102 functions, worst function CC 63, 9 
 Goal   : no function above CC 20 except _SSFTLSCDeriveHandshakeKeys (21, kept: C8);
          behaviour, alerts, trace text, key scrubbing and the public API (ssftlsc.h)
          unchanged; the deepest stack chain must not grow.
-Status : C1-C6 done; C7 to do. C8 and C9 decided 2026-12-19.
+Status : C1-C7 done; closing checks to run. C8 and C9 decided 2026-12-19.
 
 METHOD
 ------
@@ -193,11 +193,19 @@ C6. _SSFTLSCDrive (CC 43): one result mapping, chain check out                  
       SIGN_CV ending its call, the flight scrub on WANT_WRITE, and CLOSED from a poll after
       a failure where the peer closed.
 
-C7. _SSFTLSCSignClientCV (CC 30): one helper per signature family                      PLANNED
+C7. _SSFTLSCSignClientCV (CC 30): one helper per signature family                      DONE
     _SSFTLSCSignHashed(scheme, k, content, contentLen, sig, sigSize, &sigLen) for ECDSA and
     RSA-PSS (hash the content, then sign), _SSFTLSCSignMldsa(...) for ML-DSA (seed or
     expanded key). Ed25519 stays in the switch. One call site each, so they inline into the
     SSF_NOINLINE frame (272 B), which must not grow. Expected CC ~10, ~12 and ~10.
+    Result: SignClientCV 30 -> 16, _SSFTLSCSignHashed 12, _SSFTLSCSignMldsa 7. Both inline:
+      frame unchanged at 272 B. M4 -Os text 21443 -> 21411 B. Unit test passes, and fails
+      when a hash, a family, an ML-DSA key form or the sign result is broken; namecheck 0
+      findings. Four configurations added to the warning-free set (signing and RSA off in
+      combination, MLDSA=1): they caught a size check that did not compile with RSA off,
+      fixed before the commit. An unused variable with both hashed signers off is gone.
+    Test gaps found, all present before C7 too: the three signature buffer size checks and
+      the ML-DSA-44 signature length (no test signs with an ML-DSA-44 client key).
 
 C8. _SSFTLSCDeriveHandshakeKeys (CC 21)                                               DROPPED
     One over the line. The key exchange (hybrid, X25519, ECDH) would go to

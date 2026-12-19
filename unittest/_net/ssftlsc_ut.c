@@ -5078,6 +5078,8 @@ static const uint8_t _utShAlpn[]     = { 0x00, 0x10, 0x00, 0x07, 0x00, 0x05, 0x0
 static const uint8_t _utShCookie[]   = { 0x00, 0x2c, 0x00, 0x03, 0x00, 0x01, 0xaa };
 /* Not sent by the client: unsupported_extension (4.2) */
 static const uint8_t _utShPsk[]      = { 0x00, 0x29, 0x00, 0x02, 0x00, 0x00 };
+/* Recognized, but never in the ClientHello, so unsolicited too */
+static const uint8_t _utShSigCert[]  = { 0x00, 0x32, 0x00, 0x04, 0x00, 0x02, 0x04, 0x03 };
 static const uint8_t _utShEarly[]    = { 0x00, 0x2a, 0x00, 0x00 };
 static const uint8_t _utShStatus[]   = { 0x00, 0x05, 0x00, 0x00 };
 static const uint8_t _utShUnknown[]  = { 0xfa, 0xfa, 0x00, 0x00 };
@@ -5568,6 +5570,7 @@ static void _SSFTLSCUTServerHelloExts(void)
     SSF_TLSC_UT_SH(false, _utShAlpn, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_SH(false, _utShCookie, SSF_TLS_ALERT_ILLEGAL_PARAMETER);   /* HRR only */
     SSF_TLSC_UT_SH(false, _utShPsk, SSF_TLS_ALERT_UNSUPPORTED_EXT);
+    SSF_TLSC_UT_SH(false, _utShSigCert, SSF_TLS_ALERT_UNSUPPORTED_EXT);
     SSF_TLSC_UT_SH(false, _utShEarly, SSF_TLS_ALERT_UNSUPPORTED_EXT);
     SSF_TLSC_UT_SH(false, _utShStatus, SSF_TLS_ALERT_UNSUPPORTED_EXT);
     SSF_TLSC_UT_SH(false, _utShUnknown, SSF_TLS_ALERT_UNSUPPORTED_EXT);

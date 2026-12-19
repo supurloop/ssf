@@ -105,10 +105,12 @@ C3. _SSFTLSCParseServerHello (CC 62): fixed fields, extension list, each extensi
       the duplicate versions / key_share / cookie checks, the cookie-only HRR, the
       missing key_share alert or the share offset is broken; warning-free in all variants;
       namecheck 0 findings.
-    Finding (kept as is, not a refactor change): a ServerHello carrying
-      signature_algorithms_cert gets unsupported_extension, while every other recognized
-      type not allowed there gets illegal_parameter, as RFC 8446 4.2 asks for all of them.
-      No test pins either answer: removing the exception passes the unit test.
+    Finding: a ServerHello carrying signature_algorithms_cert gets unsupported_extension,
+      not illegal_parameter like the other recognized types. That is correct: the client
+      never sends signature_algorithms_cert, so it is unsolicited (RFC 8446 4.2). (First
+      noted here as a deviation; that was wrong and nothing was changed.) No test pinned
+      it, so _utShSigCert was added: it fails with the exception removed and passes with
+      the old and the new code (separate commit).
 
 C4. _SSFTLSCHandleSendCH (CC 63): one helper per substate                             PLANNED
     The substate machine (helperStep 0, 1..4, 10, 11, 20) and its fall-throughs stay; the

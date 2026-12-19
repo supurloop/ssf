@@ -7,7 +7,7 @@ Scope  : _net/ssftlsc.c (3961 raw lines, 102 functions, worst function CC 63, 9 
 Goal   : no function above CC 20 except _SSFTLSCDeriveHandshakeKeys (21, kept: C8);
          behaviour, alerts, trace text, key scrubbing and the public API (ssftlsc.h)
          unchanged; the deepest stack chain must not grow.
-Status : C1-C4 done; C5-C7 to do. C8 and C9 decided 2026-12-19.
+Status : C1-C5 done; C6-C7 to do. C8 and C9 decided 2026-12-19.
 
 METHOD
 ------
@@ -159,11 +159,19 @@ C4. _SSFTLSCHandleSendCH (CC 63): one helper per substate                       
       in the same configurations, so these are pre-existing gaps in the TLS server test.
       Decided 2026-12-19: investigated after C7.
 
-C5. _SSFTLSCHandleRecvEECert (CC 25): one helper per substate                         PLANNED
+C5. _SSFTLSCHandleRecvEECert (CC 25): one helper per substate                         DONE
     _SSFTLSCRecvEE(session) (step 1: EncryptedExtensions, record_size_limit, ALPN trace),
     _SSFTLSCRecvCRCert(session) (step 2: any CertificateRequest, then the Certificate) and
     _SSFTLSCSetUpChain(session) (parse the chain, save the leaf key, set up verification).
     Expected CC ~6, and 12 or less each.
+    Result: HandleRecvEECert 25 -> 14. The receives stay in the state function (they are the
+      resume points); only the message bodies moved, word for word: _SSFTLSCTakeEE 5,
+      _SSFTLSCTakeCR 7, _SSFTLSCTakeCert 5. _SSFTLSCPollOpen frame unchanged at 424 B. M4
+      -Os text 21149 -> 21205 B. Unit test passes, and fails when certRequested, the leaf
+      key or the trust anchor check is broken; warning-free in all variants; namecheck 0
+      findings.
+    Test gap found, present before C5 too: no test sets the clock before
+      SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC, so dropping the floor check passes.
 
 C6. _SSFTLSCDrive (CC 43): one result mapping, chain check out                          PLANNED
     As ssftlsd T3: _SSFTLSCIsStop(s, r, &resOut) maps WANT_READ / WANT_WRITE / failure once

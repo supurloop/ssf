@@ -2904,6 +2904,147 @@ static bool _SSFTLSCSaveLeafKey(SSFTLSCSession_t *session, const uint8_t *der, u
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: takes EncryptedExtensions body buf[4..]: its checks, record limit and ALPN.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCTakeEE(SSFTLSCSession_t *session, const uint8_t *buf, size_t bodyLen)
+{
+    uint8_t alert;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(buf != NULL);
+
+    if (!_SSFTLSCParseEncryptedExtensions(&buf[4], bodyLen, _SSFTLSCSendsSni(session),
+                                          &alert, &session->rec.peerRecordLimit,
+                                          session->alpnProtos,
+                                          session->alpnCount, &session->alpnChosen))
+    {
+        SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "EncryptedExtensions rejected");
+        _SSF_TLSC_ALERT(session, alert);
+        return false;
+    }
+    /* Did the server accept the record_size_limit? */
+    if (session->rec.peerRecordLimit != 0u)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_HS_DEBUG(&session->rec.trace, "record_size_limit: server accepts %u",
+                               session->rec.peerRecordLimit);
+    }
+    /* Was ALPN offered? */
+    if (session->alpnCount != 0u)
+    {
+        /* Yes, trace the server's choice */
+        SSF_TLS_TRACE_HS_DEBUG(&session->rec.trace, "ALPN: %s",
+                               (session->alpnChosen != 0u) ?
+                               session->alpnProtos[session->alpnChosen - 1u] :
+                               "server chose none");
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: takes a first CertificateRequest body buf[4..]: the client scheme, if any.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCTakeCR(SSFTLSCSession_t *session, const uint8_t *buf, size_t bodyLen)
+{
+    uint8_t alert;
+    SSFPortTick_t unixSys = 0;
+    uint64_t now = 0;
+    bool nowValid = false;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(buf != NULL);
+
+    /* Are there a client chain and trust anchors, so the time is needed? */
+    if ((session->clientChainCount != 0u) && (session->trust.count > 0u))
+    {
+        /* Yes, read it for the client certificate's validity warning */
+        nowValid = SSFRTCGetUnixNow(&unixSys);
+        now = (uint64_t)(unixSys / SSF_TICKS_PER_SEC);
+        if (now < SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC) nowValid = false;
+    }
+    if (!_SSFTLSCChooseClientScheme(session, &buf[4], bodyLen, nowValid, now,
+                                    &session->clientScheme, &alert))
+    {
+        SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "CertificateRequest rejected");
+        _SSF_TLSC_ALERT(session, alert);
+        return false;
+    }
+    session->certRequested = true;
+    /* Is a client certificate to be sent? */
+    if (session->clientScheme != 0u)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
+                              "CertificateRequest received: sending the "
+                              "client certificate, scheme 0x%04x", session->clientScheme);
+    }
+    else
+    {
+        SSF_TLS_TRACE_HS_INFO(&session->rec.trace, "CertificateRequest received: %s, "
+                              "answering with an empty Certificate",
+                              (session->clientChainCount != 0u) ?
+                              "the client certificate fits no scheme the server lists" :
+                              "no client certificate");
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: takes the Certificate body buf[4..]: the chain, the leaf key, verification set-up.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCTakeCert(SSFTLSCSession_t *session, const uint8_t *buf, size_t bodyLen)
+{
+    SSFTLSCCryptoWork_t *w;
+    uint8_t alert;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(buf != NULL);
+
+    w = &session->cryptoWork;
+
+    /* Parse straight into the crypto step's chain */
+    if (!SSFTLSRecParseCertificate(&buf[4], bodyLen, w->chainDerPtrs, w->chainDerLens,
+                                  &w->chainLen, &w->chainSeen, &alert))
+    {
+        SSF_TLS_TRACE_CERT_ERROR(&session->rec.trace, "Certificate message malformed");
+        _SSF_TLSC_ALERT(session, alert);
+        return false;
+    }
+    SSF_TLS_TRACE_CERT_INFO(&session->rec.trace, "Certificate chain: %u of %u cert(s) kept",
+                            w->chainLen, w->chainSeen);
+
+    if (!_SSFTLSCSaveLeafKey(session, w->chainDerPtrs[0], w->chainDerLens[0]))
+    {
+        _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_BAD_CERTIFICATE);
+        return false;
+    }
+
+    /* Are there trust anchors to verify the chain against? */
+    if (session->trust.count > 0)
+    {
+        /* Yes, chain verification needs the time, valid only at or past the floor */
+        uint64_t now;
+        SSFPortTick_t unixSys = 0;
+        bool nowValid;
+
+        nowValid = SSFRTCGetUnixNow(&unixSys);
+        now = (uint64_t)(unixSys / SSF_TICKS_PER_SEC);
+        if (now < SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC) nowValid = false;
+
+        session->cryptoWork.session = session;
+        session->cryptoWork.hostname = session->hsHostname;
+        session->cryptoWork.nowUnixSec = now;
+        session->cryptoWork.nowValid = nowValid;
+    }
+    else
+    {
+        /* No, unauthenticated by opt-in only */
+        session->cryptoWork.chainVerifyOk = false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: RECV_EE_CERT state; receives EncryptedExtensions and Certificate, resumable         */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSCHandleRecvEECert(SSFTLSCSession_t *session)
@@ -2932,85 +3073,18 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvEECert(SSFTLSCSession_t *session)
         { SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Expected EE, got type=%u", hsType);
           _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR; }
         SSF_TLS_TRACE_HS_DEBUG(&session->rec.trace, "EncryptedExtensions received");
-        {
-            uint8_t alert;
-
-            if (!_SSFTLSCParseEncryptedExtensions(&buf[4], bodyLen, _SSFTLSCSendsSni(session),
-                                                  &alert, &session->rec.peerRecordLimit,
-                                                  session->alpnProtos,
-                                                  session->alpnCount, &session->alpnChosen))
-            {
-                SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "EncryptedExtensions rejected");
-                _SSF_TLSC_ALERT(session, alert);
-                return SSF_TLS_IO_ERROR;
-            }
-            /* Did the server accept the record_size_limit? */
-            if (session->rec.peerRecordLimit != 0u)
-            {
-                /* Yes */
-                SSF_TLS_TRACE_HS_DEBUG(&session->rec.trace, "record_size_limit: server accepts %u",
-                                       session->rec.peerRecordLimit);
-            }
-            /* Was ALPN offered? */
-            if (session->alpnCount != 0u)
-            {
-                /* Yes, trace the server's choice */
-                SSF_TLS_TRACE_HS_DEBUG(&session->rec.trace, "ALPN: %s",
-                                       (session->alpnChosen != 0u) ?
-                                       session->alpnProtos[session->alpnChosen - 1u] :
-                                       "server chose none");
-            }
-        }
+        if (!_SSFTLSCTakeEE(session, buf, bodyLen)) return SSF_TLS_IO_ERROR;
         session->helperStep = 2;
         /* fall through */
     case 2:
         /* Receive any CertificateRequest, then the Certificate */
         for (;;)
         {
-            uint8_t alert;
-
             r = SSFTLSRecRecvHandshakeOnce(&session->rec, &buf, &bodyLen, &hsType, true);
             if (r != SSF_TLS_IO_SUCCESS) return r;
             /* Is it other than a first CertificateRequest, answered after Finished (4.3.2)? */
             if ((hsType != SSF_TLS_HS_CERTIFICATE_REQUEST) || session->certRequested) break;
-            {
-                SSFPortTick_t unixSys = 0;
-                uint64_t now = 0;
-                bool nowValid = false;
-
-                /* Are there a client chain and trust anchors, so the time is needed? */
-                if ((session->clientChainCount != 0u) && (session->trust.count > 0u))
-                {
-                    /* Yes, read it for the client certificate's validity warning */
-                    nowValid = SSFRTCGetUnixNow(&unixSys);
-                    now = (uint64_t)(unixSys / SSF_TICKS_PER_SEC);
-                    if (now < SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC) nowValid = false;
-                }
-                if (!_SSFTLSCChooseClientScheme(session, &buf[4], bodyLen, nowValid, now,
-                                                &session->clientScheme, &alert))
-                {
-                    SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "CertificateRequest rejected");
-                    _SSF_TLSC_ALERT(session, alert);
-                    return SSF_TLS_IO_ERROR;
-                }
-            }
-            session->certRequested = true;
-            /* Is a client certificate to be sent? */
-            if (session->clientScheme != 0u)
-            {
-                /* Yes */
-                SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
-                                      "CertificateRequest received: sending the "
-                                      "client certificate, scheme 0x%04x", session->clientScheme);
-            }
-            else
-            {
-                SSF_TLS_TRACE_HS_INFO(&session->rec.trace, "CertificateRequest received: %s, "
-                                      "answering with an empty Certificate",
-                                      (session->clientChainCount != 0u) ?
-                                      "the client certificate fits no scheme the server lists" :
-                                      "no client certificate");
-            }
+            if (!_SSFTLSCTakeCR(session, buf, bodyLen)) return SSF_TLS_IO_ERROR;
         }
         if (hsType != SSF_TLS_HS_CERTIFICATE)
         { SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Expected Certificate, got type=%u", hsType);
@@ -3018,50 +3092,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvEECert(SSFTLSCSession_t *session)
         SSF_TLS_TRACE_HS_INFO(&session->rec.trace, "Certificate received (%zu bytes)", bodyLen);
 
         /* Parse the chain, save the leaf key and set up chain verification; no further I/O */
-        {
-            SSFTLSCCryptoWork_t *w = &session->cryptoWork;
-            uint8_t alert;
-
-            /* Parse straight into the crypto step's chain */
-            if (!SSFTLSRecParseCertificate(&buf[4], bodyLen, w->chainDerPtrs, w->chainDerLens,
-                                          &w->chainLen, &w->chainSeen, &alert))
-            {
-                SSF_TLS_TRACE_CERT_ERROR(&session->rec.trace, "Certificate message malformed");
-                _SSF_TLSC_ALERT(session, alert);
-                return SSF_TLS_IO_ERROR;
-            }
-            SSF_TLS_TRACE_CERT_INFO(&session->rec.trace, "Certificate chain: %u of %u cert(s) kept",
-                                    w->chainLen, w->chainSeen);
-
-            if (!_SSFTLSCSaveLeafKey(session, w->chainDerPtrs[0], w->chainDerLens[0]))
-            {
-                _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_BAD_CERTIFICATE);
-                return SSF_TLS_IO_ERROR;
-            }
-
-            /* Are there trust anchors to verify the chain against? */
-            if (session->trust.count > 0)
-            {
-                /* Yes, chain verification needs the time, valid only at or past the floor */
-                uint64_t now;
-                SSFPortTick_t unixSys = 0;
-                bool nowValid;
-
-                nowValid = SSFRTCGetUnixNow(&unixSys);
-                now = (uint64_t)(unixSys / SSF_TICKS_PER_SEC);
-                if (now < SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC) nowValid = false;
-
-                session->cryptoWork.session = session;
-                session->cryptoWork.hostname = session->hsHostname;
-                session->cryptoWork.nowUnixSec = now;
-                session->cryptoWork.nowValid = nowValid;
-            }
-            else
-            {
-                /* No, unauthenticated by opt-in only */
-                session->cryptoWork.chainVerifyOk = false;
-            }
-        }
+        if (!_SSFTLSCTakeCert(session, buf, bodyLen)) return SSF_TLS_IO_ERROR;
         session->helperStep = 0;
         return SSF_TLS_IO_SUCCESS;
     default:

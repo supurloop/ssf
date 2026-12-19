@@ -1912,6 +1912,90 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: true if eType is one of the extensions this client recognizes in any message.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCIsKnownExt(uint16_t eType)
+{
+    static const uint16_t known[] = {
+        SSF_TLS_EXT_SERVER_NAME, SSF_TLS_EXT_SUPPORTED_GROUPS, SSF_TLSC_EXT_RECORD_SIZE_LIMIT,
+        SSF_TLS_EXT_ALPN, SSF_TLS_EXT_SUPPORTED_VERSIONS, SSF_TLS_EXT_KEY_SHARE,
+        SSF_TLS_EXT_SIGNATURE_ALGS, SSF_TLS_EXT_PSK_KEY_EXCHANGE, SSF_TLSC_EXT_COOKIE,
+        SSF_TLSC_EXT_SIG_ALGS_CERT
+    };
+    size_t i;
+
+    for (i = 0; i < (sizeof(known) / sizeof(known[0])); i++)
+    {
+        if (known[i] == eType) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: true if ext[0..eLen) is a non-empty NamedGroupList filling it (4.2.7).              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCIsGroupList(const uint8_t *ext, uint16_t eLen)
+{
+    SSF_REQUIRE(ext != NULL);
+
+    return (eLen >= 4u) && (_SSFTLSCGet16(ext) == (uint16_t)(eLen - 2u)) &&
+           (((eLen - 2u) & 1u) == 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: reads an EE record_size_limit into *limitOut; false with *alertOut if refused.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCTakeRsl(const uint8_t *ext, uint16_t eLen, bool *hasInOut,
+                            uint16_t *limitOut, uint8_t *alertOut)
+{
+    uint16_t limit;
+
+    SSF_REQUIRE(ext != NULL);
+    SSF_REQUIRE(hasInOut != NULL);
+    SSF_REQUIRE(limitOut != NULL);
+    SSF_REQUIRE(alertOut != NULL);
+
+    /* A single uint16 (RFC 8449 4): below 64 is illegal, above 2^14+1 is capped */
+    if (*hasInOut) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
+    *hasInOut = true;
+    if (eLen != 2u) return false;
+    limit = _SSFTLSCGet16(ext);
+    if (limit < SSF_TLSC_RSL_MIN)
+    { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
+    *limitOut = (limit > SSF_TLSC_RSL_MAX) ? (uint16_t)SSF_TLSC_RSL_MAX : limit;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: reads an EE ALPN choice into *chosenInOut (index + 1); false with *alertOut.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCTakeAlpn(const uint8_t *ext, uint16_t eLen, const char *const *alpnOpt,
+                             uint8_t alpnCount, uint8_t *chosenInOut, uint8_t *alertOut)
+{
+    uint8_t i;
+
+    SSF_REQUIRE(ext != NULL);
+    SSF_REQUIRE((alpnOpt != NULL) || (alpnCount == 0u));
+    SSF_REQUIRE(chosenInOut != NULL);
+    SSF_REQUIRE(alertOut != NULL);
+
+    /* Only if offered: exactly one non-empty name the client offered (RFC 7301 3.1) */
+    if (alpnCount == 0u) { *alertOut = SSF_TLS_ALERT_UNSUPPORTED_EXT; return false; }
+    if (*chosenInOut != 0u) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
+    if ((eLen < 4u) || (_SSFTLSCGet16(ext) != (uint16_t)(eLen - 2u)) ||
+        ((size_t)ext[2] != (size_t)(eLen - 3u)))
+    { return false; }
+    for (i = 0; i < alpnCount; i++)
+    {
+        if ((_SSFTLSCAlpnLen(alpnOpt[i]) == (size_t)(eLen - 3u)) &&
+            (memcmp(alpnOpt[i], &ext[3], (size_t)(eLen - 3u)) == 0))
+        { *chosenInOut = (uint8_t)(i + 1u); }
+    }
+    if (*chosenInOut == 0u) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: validates an EncryptedExtensions body (RFC 8446 4.3.1, 4.2)                         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCParseEncryptedExtensions(const uint8_t *body, size_t bodyLen, bool sniSent,
@@ -1967,55 +2051,25 @@ static bool _SSFTLSCParseEncryptedExtensions(const uint8_t *body, size_t bodyLen
             /* Informational server group preferences (4.2.7): a non-empty NamedGroupList */
             if (hasGroups) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
             hasGroups = true;
-            if ((eLen < 4u) || (_SSFTLSCGet16(&body[pos]) != (uint16_t)(eLen - 2u)) ||
-                (((eLen - 2u) & 1u) != 0u))
-            { return false; }
+            if (!_SSFTLSCIsGroupList(&body[pos], eLen)) return false;
             break;
         case SSF_TLSC_EXT_RECORD_SIZE_LIMIT:
-        {
-            uint16_t limit;
-
-            /* A single uint16 (RFC 8449 4): below 64 is illegal, above 2^14+1 is capped */
-            if (hasRecordLimit) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
-            hasRecordLimit = true;
-            if (eLen != 2u) return false;
-            limit = _SSFTLSCGet16(&body[pos]);
-            if (limit < SSF_TLSC_RSL_MIN)
-            { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
-            *recordLimitOut = (limit > SSF_TLSC_RSL_MAX) ? (uint16_t)SSF_TLSC_RSL_MAX : limit;
-            break;
-        }
-        case SSF_TLS_EXT_ALPN:
-        {
-            uint8_t i;
-
-            /* Only if offered: exactly one non-empty name the client offered (RFC 7301 3.1) */
-            if (alpnCount == 0u) { *alertOut = SSF_TLS_ALERT_UNSUPPORTED_EXT; return false; }
-            if (chosen != 0u) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
-            if ((eLen < 4u) || (_SSFTLSCGet16(&body[pos]) != (uint16_t)(eLen - 2u)) ||
-                ((size_t)body[pos + 2u] != (size_t)(eLen - 3u)))
+            if (!_SSFTLSCTakeRsl(&body[pos], eLen, &hasRecordLimit, recordLimitOut, alertOut))
             { return false; }
-            for (i = 0; i < alpnCount; i++)
-            {
-                if ((_SSFTLSCAlpnLen(alpnOpt[i]) == (size_t)(eLen - 3u)) &&
-                    (memcmp(alpnOpt[i], &body[pos + 3u], (size_t)(eLen - 3u)) == 0))
-                { chosen = (uint8_t)(i + 1u); }
-            }
-            if (chosen == 0u) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
             break;
-        }
-        case SSF_TLS_EXT_SUPPORTED_VERSIONS:
-        case SSF_TLS_EXT_KEY_SHARE:
-        case SSF_TLS_EXT_SIGNATURE_ALGS:
-        case SSF_TLS_EXT_PSK_KEY_EXCHANGE:
-        case SSF_TLSC_EXT_COOKIE:
-        case SSF_TLSC_EXT_SIG_ALGS_CERT:
-            /* Recognized, but not specified for EncryptedExtensions: illegal_parameter (4.2, */
-            /* audit T17)                                                                      */
-            *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
-            return false;
+        case SSF_TLS_EXT_ALPN:
+            if (!_SSFTLSCTakeAlpn(&body[pos], eLen, alpnOpt, alpnCount, &chosen, alertOut))
+            { return false; }
+            break;
         default:
-            /* Not offered by the ClientHello: unsupported_extension (4.2) */
+            /* Is it recognized, but not specified for EncryptedExtensions (4.2, audit T17)? */
+            if (_SSFTLSCIsKnownExt(eType))
+            {
+                /* Yes, illegal_parameter */
+                *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
+                return false;
+            }
+            /* No, not offered by the ClientHello: unsupported_extension (4.2) */
             *alertOut = SSF_TLS_ALERT_UNSUPPORTED_EXT;
             return false;
         }
@@ -2057,6 +2111,36 @@ bool _SSFTLSCParseEncryptedExtensionsRslForTest(const uint8_t *body, size_t body
                                             0u, &chosen);
 }
 #endif /* SSF_CONFIG_TLSC_UNIT_TEST */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: true if ext[0..eLen) is a SignatureSchemeList<2..2^16-2> filling it (4.2.3).        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCIsSchemeList(const uint8_t *ext, uint16_t eLen)
+{
+    SSF_REQUIRE(ext != NULL);
+
+    return (eLen >= 4u) && (_SSFTLSCGet16(ext) == (uint16_t)(eLen - 2u)) && ((eLen & 1u) == 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: the first scheme in algs[0..algsLen) a key of keyType can sign with; 0 if none.     */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFTLSCFirstSignable(const uint8_t *algs, size_t algsLen,
+                                      SSFPKeyType_t keyType)
+{
+    size_t k;
+
+    SSF_REQUIRE(algs != NULL);
+
+    for (k = 0; k < algsLen; k += 2u)
+    {
+        if (_SSFTLSCSchemeCanSign(_SSFTLSCGet16(&algs[k]), _SSFTLSCPKeyLeafType(keyType)))
+        {
+            return _SSFTLSCGet16(&algs[k]);
+        }
+    }
+    return 0;
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: validates a CertificateRequest body (RFC 8446 4.3.2) and chooses the client scheme  */
@@ -2124,8 +2208,7 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
         case SSF_TLS_EXT_SIGNATURE_ALGS:
         case SSF_TLSC_EXT_SIG_ALGS_CERT:
             /* SignatureSchemeList<2..2^16-2> filling the extension (4.2.3) */
-            if ((eLen < 4u) || (_SSFTLSCGet16(&body[pos + 4u]) != (uint16_t)(eLen - 2u)) ||
-                ((eLen & 1u) != 0u)) return false;
+            if (!_SSFTLSCIsSchemeList(&body[pos + 4u], eLen)) return false;
             /* Is it signature_algorithms_cert? */
             if (eType == SSF_TLSC_EXT_SIG_ALGS_CERT)
             {
@@ -2137,32 +2220,19 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
             hasSigAlgs = true;
             sigAlgs = &body[pos + 6u];
             sigAlgsLen = (size_t)eLen - 2u;
-            {
-                size_t k;
-
-                for (k = 0; (k < sigAlgsLen) && (chosen == 0u); k += 2u)
-                {
-                    if (_SSFTLSCSchemeCanSign(_SSFTLSCGet16(&sigAlgs[k]),
-                                              _SSFTLSCPKeyLeafType(keyType)))
-                    {
-                        chosen = _SSFTLSCGet16(&sigAlgs[k]);
-                    }
-                }
-            }
+            /* The first one this key can sign with; a second list was refused above */
+            chosen = _SSFTLSCFirstSignable(sigAlgs, sigAlgsLen, keyType);
             break;
-        case SSF_TLS_EXT_SERVER_NAME:
-        case SSF_TLS_EXT_SUPPORTED_GROUPS:
-        case SSF_TLSC_EXT_RECORD_SIZE_LIMIT:
-        case SSF_TLS_EXT_SUPPORTED_VERSIONS:
-        case SSF_TLS_EXT_PSK_KEY_EXCHANGE:
-        case SSF_TLS_EXT_KEY_SHARE:
-        case SSF_TLS_EXT_ALPN:
-        case SSF_TLSC_EXT_COOKIE:
-            /* Recognized, but not specified for CertificateRequest: illegal_parameter (4.2) */
-            *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
-            return false;
         default:
-            /* Anything else, e.g. certificate_authorities or oid_filters, is ignored (4.3.2) */
+            /* Is it recognized, but not specified for CertificateRequest (4.2)? */
+            if (_SSFTLSCIsKnownExt(eType))
+            {
+                /* Yes, illegal_parameter */
+                *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
+                return false;
+            }
+            /* No, anything else, e.g. certificate_authorities or oid_filters, is ignored */
+            /* (4.3.2)                                                                    */
             break;
         }
         pos += (4u + ((size_t)eLen));
@@ -2173,8 +2243,19 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
 
     /* Only a request accepted whole yields a scheme and lists */
     *schemeOut = chosen;
-    *certAlgsOut = (certAlgs != NULL) ? certAlgs : sigAlgs;
-    *certAlgsLenOut = (certAlgs != NULL) ? certAlgsLen : sigAlgsLen;
+    /* Was there a signature_algorithms_cert list? */
+    if (certAlgs != NULL)
+    {
+        /* Yes, it governs the certificate signatures (4.2.3) */
+        *certAlgsOut = certAlgs;
+        *certAlgsLenOut = certAlgsLen;
+    }
+    else
+    {
+        /* No, signature_algorithms does */
+        *certAlgsOut = sigAlgs;
+        *certAlgsLenOut = sigAlgsLen;
+    }
     *alertOut = 0;
     return true;
 }

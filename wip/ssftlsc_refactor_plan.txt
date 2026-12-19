@@ -7,7 +7,7 @@ Scope  : _net/ssftlsc.c (3961 raw lines, 102 functions, worst function CC 63, 9 
 Goal   : no function above CC 20 except _SSFTLSCDeriveHandshakeKeys (21, kept: C8);
          behaviour, alerts, trace text, key scrubbing and the public API (ssftlsc.h)
          unchanged; the deepest stack chain must not grow.
-Status : C1 done; C2-C7 to do. C8 and C9 decided 2026-12-19.
+Status : C1, C2 done; C3-C7 to do. C8 and C9 decided 2026-12-19.
 
 METHOD
 ------
@@ -63,7 +63,7 @@ C1. _SSFTLSCIsIPLiteral (CC 22): one test per address family                    
       fails when ':' detection, the 255 limit or the four-part count is broken; warning-free
       in all variants; namecheck 0 findings.
 
-C2. Extension type checks shared by EncryptedExtensions and CertificateRequest      PLANNED
+C2. Extension type checks shared by EncryptedExtensions and CertificateRequest      DONE
     Most of both functions' CC is case labels that only refuse a recognized type that the
     message may not carry. _SSFTLSCIsKnownExt(eType) (a table of the 10 recognized types)
     replaces those labels: each switch keeps the cases it handles, and its default refuses
@@ -76,6 +76,15 @@ C2. Extension type checks shared by EncryptedExtensions and CertificateRequest  
       _SSFTLSCTakeCRSigAlgs(...). Expected CC ~14.
     The unit test's EE / CR refusal tables are checked for one row per recognized type in
     each message; rows are added first (red / green) where one is missing.
+    Result: ParseEncryptedExtensions 37 -> 19, ParseCertificateRequest 33 -> 20. New:
+      _SSFTLSCIsKnownExt 3 (the 10 types; the two refused sets were the same 10 less the
+      ones each message handles), _SSFTLSCTakeAlpn 11, _SSFTLSCTakeRsl 5,
+      _SSFTLSCIsGroupList 3, _SSFTLSCIsSchemeList 3, _SSFTLSCFirstSignable 3. The CR's two
+      ?: at the end became one if / else. M4 -Os text 21237 -> 21241 B; not on the deepest
+      chain. Dropping any one of the 10 types from the table fails the unit test. One gap
+      found: no row had a well-framed odd-length supported_groups list in EE, so breaking
+      that check passed; _utEeGroupsOddList added (fails with the check broken, passes with
+      the old and the new code). Warning-free in all variants; namecheck 0 findings.
 
 C3. _SSFTLSCParseServerHello (CC 62): fixed fields, extension list, each extension    PLANNED
     - _SSFTLSCParseSHHead(...): legacy_version, the downgrade sentinel, session id echo,

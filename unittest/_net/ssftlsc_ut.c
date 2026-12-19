@@ -447,6 +447,9 @@ static const uint8_t _utEeGroupsOdd[] = { 0x00, 0x07, 0x00, 0x0a, 0x00, 0x03, 0x
 static const uint8_t _utEeGroupsLen[] = { 0x00, 0x08, 0x00, 0x0a, 0x00, 0x04,
                                           0x00, 0x04, 0x00, 0x1d };
 static const uint8_t _utEeGroupsNone[] = { 0x00, 0x06, 0x00, 0x0a, 0x00, 0x02, 0x00, 0x00 };
+/* A list whose length is consistent but odd: no whole NamedGroup */
+static const uint8_t _utEeGroupsOddList[] = { 0x00, 0x09, 0x00, 0x0a, 0x00, 0x05,
+                                              0x00, 0x03, 0x00, 0x1d, 0x00 };
 static const uint8_t _utEeTrailing[] = { 0x00, 0x00, 0x00 };
 static const uint8_t _utEeListOver[] = { 0x00, 0x05, 0x00, 0x00, 0x00, 0x00 };
 static const uint8_t _utEeExtOver[]  = { 0x00, 0x04, 0x00, 0x0a, 0x00, 0x05 };
@@ -532,6 +535,7 @@ static void _SSFTLSCUTParseEncryptedExtensions(void)
     SSF_TLSC_UT_EE(_utEeGroupsOdd, SSF_TLS_ALERT_DECODE_ERROR);
     SSF_TLSC_UT_EE(_utEeGroupsLen, SSF_TLS_ALERT_DECODE_ERROR);
     SSF_TLSC_UT_EE(_utEeGroupsNone, SSF_TLS_ALERT_DECODE_ERROR);
+    SSF_TLSC_UT_EE(_utEeGroupsOddList, SSF_TLS_ALERT_DECODE_ERROR);
     SSF_TLSC_UT_EE(_utEeTrailing, SSF_TLS_ALERT_DECODE_ERROR);
     SSF_TLSC_UT_EE(_utEeListOver, SSF_TLS_ALERT_DECODE_ERROR);
     SSF_TLSC_UT_EE(_utEeExtOver, SSF_TLS_ALERT_DECODE_ERROR);

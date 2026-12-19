@@ -616,7 +616,7 @@ bad, returns the previous one.
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSVol_t *` | Mounted volume |
 | `nameStr` | in | `const char *` | Valid file name |
-| `bufOut` | out | `uint8_t *` | File content; zeroed on `CORRUPT` and `AUTH_FAIL`. Non-`NULL`. |
+| `bufOut` | out | `uint8_t *` | File content; zeroed on `CORRUPT` and `AUTH_FAIL`. On `OLDER_VERSION`, the bytes past `*readLenOut` that the bad newer version filled are zeroed. Non-`NULL`. |
 | `bufSize` | in | `size_t` | Size of `bufOut` |
 | `readLenOut` | out | `size_t *` | File size, also on `BUF_TOO_SMALL`. Non-`NULL`. |
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |

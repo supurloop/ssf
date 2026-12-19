@@ -1010,7 +1010,7 @@ RUNS
     SSFFSReclaim() UNCHANGED with moreWork true under read faults (3; triaged below); DEVICE
     with no fault left to excuse it in failure mode (5; 4 in the final run; triaged below); bytes of
     the failed longer version left past the returned length in the caller's buffer after an
-    OLDER_VERSION read.
+    OLDER_VERSION read (triaged 12-19 below).
     Triaged (12-18): Reclaim UNCHANGED with moreWork true is the tester's rule, not a library
       bug. The call's release-victim search reads slots; a one-time read fault on a slot (FAIL,
       or FLIP failing its decode) hides the victim, so the call reclaims nothing, and the
@@ -1041,6 +1041,14 @@ RUNS
       DEVSTORM 2 -> 0, the decayN NOT_FORMATTED stops (11, 7) unchanged. Not done: retrying a
       failed blank check once instead of excluding (about 10 lines and a test); the doc's
       DEVICE until the next Mount already covers it.
+    Triaged (12-19): the bytes past the returned length after an OLDER_VERSION read are zeros,
+      not file data: _SSFFSReadVersion wipes a version that fails its check (secure zero when
+      encrypted) before the read falls back. The tester's RESIDUE rule wanted the buffer
+      untouched. With RESIDUE on, standard run and seeds 9000 on: 1645 and 1907 stops, all
+      decay and read-fault modes; with zeros allowed, 0 and 0. Not promised before: ssffs.md's
+      SSFFSReadFile() bufOut row now says so, and _SSFFSUTWriteSame checks it (a longer newer
+      version with a flipped data bit: bytes 100-199 zero, the rest untouched; it fails with
+      the wipe removed). Tester: zeros past the length are accepted.
     Model limits: the many-decay and read-fault modes accept any content ever written to the
     name; weak bits are modelled for one torn program per history, not for erases; the
     structure check ran only in the no-fault and clean-cut runs.

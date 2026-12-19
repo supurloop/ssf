@@ -3713,6 +3713,14 @@ static void _SSFFSUTWriteSame(void)
     SSF_ASSERT(SSFFSReadFile(&vol, "h", _ssfFSUTRead, 150, &readLen, &outcome) == false);
     SSF_ASSERT((outcome == SSF_FS_OUTCOME_BUF_TOO_SMALL) && (readLen == 200));
     _SSFFSUTCheckRead(&vol, "h", 200, 5, SSF_FS_OUTCOME_OLDER_VERSION);
+
+    /* A longer current fails its check: the bytes it filled past the previous one are zeroed */
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "i", 100, 7, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "i", 200, 8, SSF_FS_OUTCOME_OK));
+    SSFFSSimFlipBit(&_ssfFSUTSim, _SSFFSUTDataAt(&vol, "i") + 150u, 2);
+    _SSFFSUTCheckRead(&vol, "i", 100, 7, SSF_FS_OUTCOME_OLDER_VERSION);
+    SSF_ASSERT(_SSFFSUTAllEqual(&_ssfFSUTRead[100], 100, 0));
+    SSF_ASSERT(_SSFFSUTAllEqual(&_ssfFSUTRead[200], sizeof(_ssfFSUTRead) - 200u, 0xa5u));
     SSFFSUnmount(&vol);
 }
 

@@ -6,7 +6,7 @@ Scope  : _net/ssfhttpd.c (3974 raw lines, 2817 code lines, 111 functions, 825 de
          ssfhttpd is the most complex module after ssfx509 and ssffs (ssffs is being changed
          elsewhere, so it is left alone).
 Goal   : no function above CC 20; behaviour and the public API (ssfhttpd.h) unchanged.
-Status : IN PROGRESS. H1-H3 done; H6 dropped (no split).
+Status : IN PROGRESS. H1-H4 done; H6 dropped (no split).
 
 METHOD
 ------
@@ -85,7 +85,7 @@ H3. _SSFHTTPDDispatch (CC 32): request checks and route search as stages        
         default 568 -> 560 B; STATIC off 384 -> 384; CORS off 544 -> 536; all off 264 -> 264.
       M4 -Os text: -32 B (default), -28 (STATIC off), +36 (CORS off), -32 (all off).
 
-H4. Host checks: _SSFHTTPDIsHostValue (CC 26) and _SSFHTTPDIsHostOk (CC 22)            OPEN
+H4. Host checks: _SSFHTTPDIsHostValue (CC 26) and _SSFHTTPDIsHostOk (CC 22)            DONE
     Both split "host [ ':' port ]" and check that the port is digits.
     _SSFHTTPDIsPortOk(s, len) checks the port. It has two call sites, so it is a small
     out-of-line function: a few bytes of stack, no locals.
@@ -94,6 +94,14 @@ H4. Host checks: _SSFHTTPDIsHostValue (CC 26) and _SSFHTTPDIsHostOk (CC 22)     
     In IsHostOk, _SSFHTTPDHostAuthority(conn, target, isAbsolute, &auth, &len) picks the
     authority: the absolute-form target's, else the Host field's.
     Expected CC: each 12 or less.
+    Result: IsHostValue 26 -> 12, IsHostOk 22 -> 6.
+      New helpers: _SSFHTTPDScanRegName 14, _SSFHTTPDSplitHostPort 13,
+      _SSFHTTPDIsPortOk 5, _SSFHTTPDIsAllowedName 4, _SSFHTTPDHostAuthority 3.
+      SplitHostPort (host / port split, IP-literal to "]") and IsAllowedName (name match)
+      were added beyond the plan to keep IsHostOk small.
+      IsPortOk is the one out-of-line function (8 B frame); every other frame is unchanged.
+      M4 -Os text: +52 B (default), +24 (STATIC off), +40 (all off), from the helpers'
+      REQUIREs and IsPortOk's call overhead.
 
 H5. _SSFHTTPDServeStatic (CC 24) and _SSFHTTPDIsNoneMatchHit (CC 21)                  OPEN
     ServeStatic: _SSFHTTPDStaticFind(path, &plain, &gz) for the table search, and

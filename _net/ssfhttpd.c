@@ -1056,35 +1056,69 @@ static bool _SSFHTTPDIsIPv4(const char *s, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if conn's request names a host allowedHostsOpt lets this server answer to.       */
+/* Returns true if the len bytes at p are a port: *DIGIT (RFC 3986 3.2.3).                       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPDIsHostOk(const SSFHTTPDConn_t *conn, const char *target, bool isAbsolute)
+static bool _SSFHTTPDIsPortOk(const uint8_t *p, size_t len)
 {
-    const char *auth;
-    const uint8_t *v;
-    size_t len = 0;
-    size_t hostLen;
     size_t i;
+
+    SSF_REQUIRE((p != NULL) || (len == 0));
+
+    for (i = 0; i < len; i++)
+    {
+        /* Is it other than a digit? */
+        if ((p[i] < '0') || (p[i] > '9'))
+        {
+            /* Yes */
+            return false;
+        }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Points at the authority conn's request names: the absolute target's, else Host's.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDHostAuthority(const SSFHTTPDConn_t *conn, const char *target,
+                                   bool isAbsolute, const char **authOut, size_t *lenOut)
+{
+    const uint8_t *v;
     uint16_t index = 0;
-    uint8_t j;
 
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(target != NULL);
+    SSF_REQUIRE(authOut != NULL);
+    SSF_REQUIRE(lenOut != NULL);
 
-    /* Is any host allowed? */
-    if (_ssfhttpd.opts.allowedHostsOpt == NULL) return true;
-    /* No, an absolute-form target's authority overrides Host (RFC 9112 3.2.2) */
+    /* Is the target absolute-form, whose authority overrides Host (RFC 9112 3.2.2)? */
     if (isAbsolute)
     {
-        auth = strchr(target, ':') + 3;
-        len = strcspn(auth, "/?#");
+        /* Yes */
+        *authOut = strchr(target, ':') + 3;
+        *lenOut = strcspn(*authOut, "/?#");
+        return true;
     }
-    else if (SSFHTTPHdrReqFindField(conn->rx, &conn->head, "host", &index, &v, &len))
-    { auth = (const char *)v; }
-    /* An HTTP/1.0 request with no Host names no host */
-    else return false;
-    /* Split off any port: host [ ":" *DIGIT ] (RFC 3986 3.2.2, 3.2.3) */
-    hostLen = 0;
+    /* No, is there a Host field? */
+    if (SSFHTTPHdrReqFindField(conn->rx, &conn->head, "host", &index, &v, lenOut))
+    {
+        /* Yes */
+        *authOut = (const char *)v;
+        return true;
+    }
+    /* No, an HTTP/1.0 request with no Host names no host */
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Splits host [ ":" *DIGIT ] at auth (RFC 3986 3.2.2, 3.2.3); false if no host is named.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDSplitHostPort(const char *auth, size_t len, size_t *hostLenOut)
+{
+    size_t hostLen = 0;
+
+    SSF_REQUIRE((auth != NULL) || (len == 0));
+    SSF_REQUIRE(hostLenOut != NULL);
+
     /* Is the host an IP-literal? */
     if ((len > 0) && (auth[0] == '['))
     {
@@ -1104,30 +1138,65 @@ static bool _SSFHTTPDIsHostOk(const SSFHTTPDConn_t *conn, const char *target, bo
         /* Yes, no host is named */
         return false;
     }
-    /* No, the port must be digits */
-    for (i = hostLen + 1u; i < len; i++)
-    {
-        if ((auth[i] < '0') || (auth[i] > '9')) return false;
-    }
-    /* Is the host an address? */
-    if ((auth[0] == '[') || _SSFHTTPDIsIPv4(auth, hostLen))
-    {
-        /* Yes, DNS cannot rebind an address the browser was given */
-        return true;
-    }
-    /* No, it must be a listed name, case ignored (RFC 3986 3.2.2) */
+    /* No, is there no port? */
+    *hostLenOut = hostLen;
+    if (hostLen == len) return true;
+    /* No, it must be digits */
+    return _SSFHTTPDIsPortOk((const uint8_t *)&auth[hostLen + 1u], len - hostLen - 1u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the hostLen bytes at host are a name allowedHostsOpt lists, case ignored.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsAllowedName(const char *host, size_t hostLen)
+{
+    uint8_t j;
+
+    SSF_REQUIRE(host != NULL);
+
     for (j = 0; j < _ssfhttpd.opts.allowedHostCount; j++)
     {
         SSFCStrIn_t name = _ssfhttpd.opts.allowedHostsOpt[j];
 
-        /* Is it this name? */
-        if ((_SSFHTTPDStrLen(name) == hostLen) && SSFMatchStrNI(auth, name, hostLen))
+        /* Is it this name (RFC 3986 3.2.2)? */
+        if ((_SSFHTTPDStrLen(name) == hostLen) && SSFMatchStrNI(host, name, hostLen))
         {
             /* Yes */
             return true;
         }
     }
     return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if conn's request names a host allowedHostsOpt lets this server answer to.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsHostOk(const SSFHTTPDConn_t *conn, const char *target, bool isAbsolute)
+{
+    const char *auth = NULL;
+    size_t len = 0;
+    size_t hostLen = 0;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(target != NULL);
+
+    /* Is any host allowed? */
+    if (_ssfhttpd.opts.allowedHostsOpt == NULL) return true;
+    /* No, is no host named? */
+    if ((_SSFHTTPDHostAuthority(conn, target, isAbsolute, &auth, &len) == false) ||
+        (_SSFHTTPDSplitHostPort(auth, len, &hostLen) == false))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No, is the host an address? */
+    if ((auth[0] == '[') || _SSFHTTPDIsIPv4(auth, hostLen))
+    {
+        /* Yes, DNS cannot rebind an address the browser was given */
+        return true;
+    }
+    /* No, it must be a listed name */
+    return _SSFHTTPDIsAllowedName(auth, hostLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2232,6 +2301,48 @@ static bool _SSFHTTPDCheckFraming(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Scans the reg-name at v to ":" or the end (RFC 3986 3.2.2); false on a bad character.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDScanRegName(const uint8_t *v, size_t len, size_t *endOut)
+{
+    size_t i = 0;
+
+    SSF_REQUIRE((v != NULL) || (len == 0));
+    SSF_REQUIRE(endOut != NULL);
+
+    /* reg-name = *( unreserved / pct-encoded / sub-delims ), which IPv4address is too */
+    while ((i < len) && (v[i] != ':'))
+    {
+        /* Is it pct-encoded? */
+        if (v[i] == '%')
+        {
+            /* Yes, are two hex digits missing? */
+            if (((i + 2u) >= len) || (SSFIsHex(v[i + 1u]) == false) ||
+                (SSFIsHex(v[i + 2u]) == false))
+            {
+                /* Yes */
+                return false;
+            }
+            /* No */
+            i += 3u;
+            continue;
+        }
+        /* No, is it other than a letter, digit, unreserved or sub-delim? */
+        if ((((v[i] | 0x20u) < 'a') || ((v[i] | 0x20u) > 'z')) &&
+            ((v[i] < '0') || (v[i] > '9')) &&
+            ((v[i] == 0) || (strchr("-._~!$&'()*+,;=", v[i]) == NULL)))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No */
+        i++;
+    }
+    *endOut = i;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the len bytes at v are a Host value: uri-host [ ":" port ] (RFC 9110 7.2).    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDIsHostValue(const uint8_t *v, size_t len)
@@ -2255,46 +2366,17 @@ static bool _SSFHTTPDIsHostValue(const uint8_t *v, size_t len)
         lit[i + 2u] = 0;
         if (SSFURIParse(lit, sizeof(lit), true, &ref) == false) return false;
     }
-    else
+    /* No, is it a bad reg-name? */
+    else if (_SSFHTTPDScanRegName(v, len, &i) == false)
     {
-        /* No, reg-name = *( unreserved / pct-encoded / sub-delims ), which IPv4address is too */
-        while ((i < len) && (v[i] != ':'))
-        {
-            /* Is it pct-encoded? */
-            if (v[i] == '%')
-            {
-                /* Yes, are two hex digits missing? */
-                if (((i + 2u) >= len) || (SSFIsHex(v[i + 1u]) == false) ||
-                    (SSFIsHex(v[i + 2u]) == false))
-                {
-                    /* Yes */
-                    return false;
-                }
-                /* No */
-                i += 3u;
-                continue;
-            }
-            /* No, is it other than a letter, digit, unreserved or sub-delim? */
-            if ((((v[i] | 0x20u) < 'a') || ((v[i] | 0x20u) > 'z')) &&
-                ((v[i] < '0') || (v[i] > '9')) &&
-                ((v[i] == 0) || (strchr("-._~!$&'()*+,;=", v[i]) == NULL)))
-            {
-                /* Yes */
-                return false;
-            }
-            /* No */
-            i++;
-        }
+        /* Yes */
+        return false;
     }
     /* Is there no port? */
     if (i == len) return true;
     /* No, port = *DIGIT (RFC 3986 3.2.3) */
     if (v[i] != ':') return false;
-    for (i++; i < len; i++)
-    {
-        if ((v[i] < '0') || (v[i] > '9')) return false;
-    }
-    return true;
+    return _SSFHTTPDIsPortOk(&v[i + 1u], len - i - 1u);
 }
 
 /* --------------------------------------------------------------------------------------------- */

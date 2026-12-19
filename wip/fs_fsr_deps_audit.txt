@@ -26,14 +26,15 @@ Method     : - Lead pass: ssffs.c and ssffsr.c read in full, then a probe for ea
              - Random histories against a model, one tester per module: see RUNS.
              - The modules' own unit tests, out of tree, ASan + UBSan.
              The audit changed no repo file but this one.
-Result     : no Critical, no High, 10 Medium, 11 Low, 5 Info. All ten Medium are in ssffs. ssffsr
+Result     : no Critical, no High, 10 Medium, 12 Low, 5 Info. All ten Medium are in ssffs. ssffsr
              has four Low (one a doc item) and two Info; the dependencies have no finding.
              FS-14 to FS-20 come from the ssffs random-history tester; the lead ran each of its
              reproductions again and read the code named, but did not minimise them. FS-21 was
              split from FS-15 while fixing it; FS-22 and FS-23 were found while fixing FS-14,
              FS-24 while fixing FS-17 (FS-23 then proved to be FS-17). FSR-6 came from triaging
              the ssffsr tester stop left open in FSR-1, FS-25 from the Mount TOO_MANY_FILES
-             stops left in RUNS, FS-26 from the many-decay one.
+             stops left in RUNS, FS-26 from the many-decay one, FS-27 from a failure-mode run
+             on new seeds.
 Status key : findings are OPEN unless marked DONE. Ids go on from wip/repo_audit2.txt (FS-7).
 Severity   : as wip/repo_audit2.txt.
 Evidence   : [experiment] reproduced by a driver against HEAD; [reading] from the code only.
@@ -62,6 +63,7 @@ FS-19   Low     ssffs    DONE a cut Format can leave the old volume without one 
 FS-20   Low     ssffs    DONE Stat maxWriteBytes 0 while a write of 100 bytes succeeds
 FS-22   Low     ssffs    DONE small write FULL when only two reclaim steps together make room
 FS-24   Low     ssffs    DONE create at a full index does not erase a needs-erase sector to free one
+FS-27   Low     ssffs    DONE 2 sectors, failure then a cut in Format: Mount NOT_FORMATTED
 FSR-6   Low     ssffsr   DONE one silent bad read of head's header at Mount: next Append erases it
 FSR-3   Low     ssffsr   DONE FROM_LAST with no data record left reads CORRUPT once, not END
 FS-12   Info    ssffs    DONE ssffs.md: "volumes under one key cannot exchange files" is too strong
@@ -704,6 +706,27 @@ FS-26  Medium  DONE  [experiment]  _storage/ssffs.c _SSFFSReclaimSector, _SSFFSD
       no header (blank after an erase). Two header copies carry one decay, as the doc says;
       two in one header are past it.
 
+FS-27  Low  DONE  [experiment]  _storage/ssffs.c SSFFSFormat pass 3
+    2 sectors. A device failure (with cuts) leaves sector 1 without a header but not blank, and
+    sector 0 with the only header and no files. Format's pass 2 finds no blank sector; pass 3
+    erases file-free sectors first, so it erases sector 0 first. A cut in that erase leaves no
+    header on flash: Mount returns NOT_FORMATTED, which the SSFFSFormat() doc rules out (a cut
+    leaves the old volume or the new empty one). Seeds 9171 (p16s512), 9269 and 9280 (p4s1k,
+    key), failure mode with cuts; the same stops with the tester before the 12-19 DEVICE change.
+    Fix: pass 3 runs four passes, not two: file-free sectors first as before, and in each group
+      sectors with no header first. A sector with no header is erased and given the new header
+      before the last old header is erased, so a cut leaves the old or the new header. About 4
+      lines; one more header read per sector and pass, in Format only.
+    Left: a sector whose header cannot be read at all counts as maybe holding files, so it
+      still comes after a file-free sector with the only header. Taking it earlier would erase
+      maybe-file sectors first, against FS-19; a lasting read error there is not a cut.
+    Test: _SSFFSUTFormatCutNoHeader, 2 sectors, sector 0 the only header and no files, sector 1
+      not blank with no header; a cut of each kind at each of Format's 4 ops, then Mount OK with
+      no files and Format again OK. It failed before the fix (Mount NOT_FORMATTED).
+    Checks: ssffs unit test PU 1 and 16, ASan and -O3, PASS; ssfnand-upper-p1, -p16 PASS. Seeds
+      9171, 9269, 9280 pass; the 88 failure-mode jobs on seeds 9000 on: 0 stops; standard run:
+      the same 11 decayN NOT_FORMATTED stops, nothing else.
+
 FS-12  Info (doc)  DONE  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
     "A fresh salt at each Format gives each volume its own keys, so volumes under one key cannot
     exchange files." One file moved into another volume does fail. But the salt and key check
@@ -979,7 +1002,7 @@ RUNS
     12-18 as FS-25: no later Mount succeeds) and in 2 many-decay histories on 3 or more sectors
     (triaged 12-18 as FS-26);
     SSFFSReclaim() UNCHANGED with moreWork true under read faults (3; triaged below); DEVICE
-    with no fault left to excuse it in failure mode (5, likely the tester's rule); bytes of
+    with no fault left to excuse it in failure mode (5; 4 in the final run; triaged below); bytes of
     the failed longer version left past the returned length in the caller's buffer after an
     OLDER_VERSION read.
     Triaged (12-18): Reclaim UNCHANGED with moreWork true is the tester's rule, not a library
@@ -992,6 +1015,15 @@ RUNS
       UNCHANGED row reads "nothing reclaimed". Retrying slot reads in the search was rejected:
       code on every reclaim to save one call after a transient fault. Re-run of the 44
       read-fault jobs of the final standard run: API 3 -> 0, MOUNTD 273 unchanged.
+    Triaged (12-19): DEVICE with no fault left is the tester's rule, not a library bug. Seeds
+      5119, 5164, 5173, 5243 (p16s512, 2 sectors) traced: an injected erase failure (late or
+      silent) excludes the other sector until the next Mount, as the doc says, leaving it with
+      no header; each later reclaim of the one sector with a header stops in _SSFFSKeepHeader
+      (FS-7, FS-10), so writes and reclaims return DEVICE until a Mount. No data lost or wrong.
+      Tester: DEVICE is accepted while SSFFSStat() reports an excluded sector; ssffs.md's
+      DEVICE row now says DEVICE can repeat until the next Mount. Re-run of the standard
+      campaign: DEVICE 4 -> 0, the 11 decayN NOT_FORMATTED stops unchanged (same jobs). The
+      88 failure-mode jobs on seeds 9000 on: 3 stops, all FS-27.
     Model limits: the many-decay and read-fault modes accept any content ever written to the
     name; weak bits are modelled for one torn program per history, not for erases; the
     structure check ran only in the no-fault and clean-cut runs.

@@ -667,17 +667,21 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
         empties++;
     }
 
-    /* Pass 3: erase until two sectors are empty, file-free ones first; reclaim erases the rest */
-    for (pass = 0; (pass < 2u) && (empties < 2u); pass++)
+    /* Pass 3: erase until two sectors are empty, file-free ones first, and in each of those two */
+    /* groups sectors with no header first, so a cut never erases the last header (FS-27);      */
+    /* reclaim erases the rest                                                                  */
+    for (pass = 0; (pass < 4u) && (empties < 2u); pass++)
     {
         for (i = 0; (i < sectorCount) && (empties < 2u); i++)
         {
             /* Does the sector already have a new header? */
             if (isBlank[i] || (_SSFFSReadHeader(ctxOpt, i, &hdr) && (hdr.generation == newGen)))
             { continue; }
+            /* Does it have a header while sectors with none are taken first? */
+            if (((pass & 1u) == 0u) && _SSFFSReadAnyHeader(ctxOpt, i, &hdr, NULL)) continue;
             hasFiles = _SSFFSSectorHasFiles(ctxOpt, i, maxGen);
             /* Does it hold files while file-free sectors are taken first? */
-            if ((pass == 0u) && hasFiles) continue;
+            if ((pass < 2u) && hasFiles) continue;
             if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, kcvOpt, saltOpt,
                                true) ==
                 false)

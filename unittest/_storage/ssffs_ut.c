@@ -823,6 +823,54 @@ static void _SSFFSUTFormatCut(void)
     SSFFSSimDeInit(&_ssfFSUTSim);
     _ssfFSUTSimUp = false;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Format of 2 sectors where sector 0 holds the only header and no files, and sector 1 is not    */
+/* blank and has no header (FS-27): a cut anywhere leaves a volume that mounts.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFormatCutNoHeader(void)
+{
+    SSFFSOutcome_t outcome;
+    SSFFSVol_t vol;
+    SSFFSStat_t stat;
+    uint32_t k;
+    SSFFSSimCut_t kind;
+    const size_t ss = SSF_FS_SECTOR_SIZE;
+
+    _SSFFSUTSimInit();
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_MIN_SECTORS, NULL, 0, NULL, &outcome));
+    memset(&_ssfFSUTMem[ss], 0xff, ss);
+    memset(&_ssfFSUTMem[ss + (ss / 2u)], 0, 8);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+    /* Format: two erases, each followed by a header program */
+    for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+    {
+        for (k = 0; k < 4u; k++)
+        {
+            _SSFFSUTSimInit();
+            memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+            SSFFSSimCutAt(&_ssfFSUTSim, k, kind);
+            outcome = SSF_FS_OUTCOME_MAX;
+            SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_MIN_SECTORS, NULL, 0, NULL, &outcome) ==
+                       false);
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+            SSFFSSimPowerOn(&_ssfFSUTSim);
+
+            /* The old volume or the new empty one mounts, and a Format again completes */
+            SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_MIN_SECTORS, &outcome));
+            SSFFSStat(&vol, &stat);
+            SSF_ASSERT(stat.fileCount == 0);
+            SSF_ASSERT(_SSFFSCheckForTest(&vol));
+            SSFFSUnmount(&vol);
+            SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_MIN_SECTORS, NULL, 0, NULL, &outcome));
+            SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_MIN_SECTORS, &outcome));
+            SSFFSUnmount(&vol);
+        }
+    }
+    SSFFSSimDeInit(&_ssfFSUTSim);
+    _ssfFSUTSimUp = false;
+}
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
@@ -8362,6 +8410,7 @@ void SSFFSUnitTest(void)
 #if SSF_FS_UT_SECTORS_12
     _SSFFSUTFormat();
     _SSFFSUTFormatCut();
+    _SSFFSUTFormatCutNoHeader();
     _SSFFSUTMountDBC();
 #endif
 #if SSF_FS_UT_STD

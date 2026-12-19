@@ -6,7 +6,7 @@ Scope  : _net/ssfhttpd.c (3974 raw lines, 2817 code lines, 111 functions, 825 de
          ssfhttpd is the most complex module after ssfx509 and ssffs (ssffs is being changed
          elsewhere, so it is left alone).
 Goal   : no function above CC 20; behaviour and the public API (ssfhttpd.h) unchanged.
-Status : IN PROGRESS. H1 done; H6 dropped (no split).
+Status : IN PROGRESS. H1, H2 done; H6 dropped (no split).
 
 METHOD
 ------
@@ -57,10 +57,14 @@ H1. _SSFHTTPDCheckOpts (CC 40) as one checker per option group                  
       16379 B (all inlined into SSFHTTPDStart); frames unchanged. Unit test passes;
       warning-free with CORS, SSE and STATIC each off and all off.
 
-H2. _SSFHTTPDAcceptsGzip (CC 36): one Accept-Encoding member per call                 OPEN
+H2. _SSFHTTPDAcceptsGzip (CC 36): one Accept-Encoding member per call                 DONE
     _SSFHTTPDNextCoding(v, vLen, &i, &start, &len) reads one member: skips separators,
     reads the coding, walks its parameters and returns true if its weight is q=0. The
     caller keeps the gzip / x-gzip / "*" decision. Expected CC: ~12 and ~14.
+    Result: AcceptsGzip 36 -> 13; _SSFHTTPDNextCoding 11 (separators and coding), with the
+      parameter loop in _SSFHTTPDCodingParams 16 (NextCoding alone came to 24). M4 -Os text
+      +16 B (the helpers' REQUIREs); all inlined, Dispatch frame unchanged at 392 B. The
+      Accept-Encoding table tests (case, OWS, other parameters, "*", bad weights) pass.
 
 H3. _SSFHTTPDDispatch (CC 32): request checks and route search as stages               OPEN
     _SSFHTTPDCheckRequest(conn, &method, &target) runs Expect, absolute-form, Host,

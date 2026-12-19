@@ -1643,6 +1643,74 @@ static bool _SSFHTTPDIsQZero(const uint8_t *w, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads a coding's parameters up to the next ','; true if its weight is q=0.                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDCodingParams(const uint8_t *v, size_t vLen, size_t *iInOut)
+{
+    size_t i;
+    size_t w;
+    bool isZero = false;
+
+    SSF_REQUIRE((v != NULL) || (vLen == 0));
+    SSF_REQUIRE(iInOut != NULL);
+    SSF_REQUIRE(*iInOut <= vLen);
+
+    /* Of the parameters, only the weight matters */
+    i = *iInOut;
+    while ((i < vLen) && (v[i] != ','))
+    {
+        /* Is it other than a parameter's start? */
+        if (v[i] != ';')
+        {
+            /* Yes, skip it */
+            i++;
+            continue;
+        }
+        /* No, is the parameter other than the weight? */
+        i++;
+        while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t'))) i++;
+        if (((i + 1u) >= vLen) || ((v[i] | 0x20u) != 'q') || (v[i + 1u] != '='))
+        {
+            /* Yes, skip it */
+            continue;
+        }
+        /* No, read the weight */
+        i += 2u;
+        w = i;
+        while ((i < vLen) && (v[i] != ',') && (v[i] != ';') && (v[i] != ' ') &&
+               (v[i] != '\t')) i++;
+        isZero = _SSFHTTPDIsQZero(&v[w], i - w);
+    }
+    *iInOut = i;
+    return isZero;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads the Accept-Encoding member at *iInOut; true if its weight is q=0.                       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDNextCoding(const uint8_t *v, size_t vLen, size_t *iInOut, size_t *startOut,
+                                size_t *lenOut)
+{
+    size_t i;
+
+    SSF_REQUIRE((v != NULL) || (vLen == 0));
+    SSF_REQUIRE(iInOut != NULL);
+    SSF_REQUIRE(*iInOut <= vLen);
+    SSF_REQUIRE(startOut != NULL);
+    SSF_REQUIRE(lenOut != NULL);
+
+    /* Each member: coding *( OWS ";" OWS name "=" value ); empty ones are ignored */
+    i = *iInOut;
+    while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t') || (v[i] == ','))) i++;
+    *startOut = i;
+    while ((i < vLen) && (v[i] != ',') && (v[i] != ';') && (v[i] != ' ') &&
+           (v[i] != '\t')) i++;
+    *lenOut = i - *startOut;
+    *iInOut = i;
+    return _SSFHTTPDCodingParams(v, vLen, iInOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if conn's request takes a gzip content coding (RFC 9110 12.5.3).                 */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDAcceptsGzip(const SSFHTTPDConn_t *conn)
@@ -1661,45 +1729,12 @@ static bool _SSFHTTPDAcceptsGzip(const SSFHTTPDConn_t *conn)
         size_t i = 0;
 
         isField = true;
-        /* Each member: coding *( OWS ";" OWS name "=" value ); empty ones are ignored */
         while (i < vLen)
         {
             size_t start;
             size_t len;
-            bool isZero = false;
+            bool isZero = _SSFHTTPDNextCoding(v, vLen, &i, &start, &len);
 
-            while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t') || (v[i] == ','))) i++;
-            start = i;
-            while ((i < vLen) && (v[i] != ',') && (v[i] != ';') && (v[i] != ' ') &&
-                   (v[i] != '\t')) i++;
-            len = i - start;
-            /* Its parameters, of which only the weight matters */
-            while ((i < vLen) && (v[i] != ','))
-            {
-                size_t w;
-
-                /* Is it other than a parameter's start? */
-                if (v[i] != ';')
-                {
-                    /* Yes, skip it */
-                    i++;
-                    continue;
-                }
-                /* No, is the parameter other than the weight? */
-                i++;
-                while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t'))) i++;
-                if (((i + 1u) >= vLen) || ((v[i] | 0x20u) != 'q') || (v[i + 1u] != '='))
-                {
-                    /* Yes, skip it */
-                    continue;
-                }
-                /* No, read the weight */
-                i += 2u;
-                w = i;
-                while ((i < vLen) && (v[i] != ',') && (v[i] != ';') && (v[i] != ' ') &&
-                       (v[i] != '\t')) i++;
-                isZero = _SSFHTTPDIsQZero(&v[w], i - w);
-            }
             /* Is the coding gzip, or x-gzip, which is gzip (RFC 9110 8.4.1.3)? */
             if (((len == 4u) && SSFMatchStrNI((const char *)&v[start], "gzip", 4u)) ||
                 ((len == 6u) && SSFMatchStrNI((const char *)&v[start], "x-gzip", 6u)))

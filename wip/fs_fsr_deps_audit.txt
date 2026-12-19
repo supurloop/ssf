@@ -51,7 +51,7 @@ FS-21   Medium  ssffs    DONE sector marked obsolete comes back: removed files r
 FS-16   Medium  ssffs    DONE reclaim indexes sector 65535 after one wrong read (out of bounds)
 FS-17   Medium  ssffs    DONE non-blocking erase, no fault: dead tombstones keep entries
 FS-23   Medium  ssffs    DONE 2 sectors, no fault: Remove FULL for good (was FS-17)
-FS-25   Medium  ssffs    one wrong read at Mount hides a file; a new name then makes Mount fail
+FS-25   Medium  ssffs    DONE one wrong read at Mount hides a file; new name then makes Mount fail
 FS-10   Low     ssffs    DONE 2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED
 FS-11   Low     ssffs    DONE reclaim drops a file whose previous version is intact in its sector
 FSR-1   Low     ssffsr   DONE expected tags left in stack locals after a failed check
@@ -598,7 +598,7 @@ FS-24  Low  DONE  [experiment]  _storage/ssffs.c _SSFFSWriteFileBody free-entry 
       moreWork true after a read fault) is the existing untriaged kind: the history diverges
       from HEAD where Stat's values differ (the tester draws on them).
 
-FS-25  Medium  [experiment]  _storage/ssffs.c _SSFFSReadSlot, Mount version checks, MountIndex
+FS-25  Medium  DONE  [experiment]  _storage/ssffs.c _SSFFSReadSlot, Mount version checks, MountIndex
     One read at Mount that fails (reported) or returns a flipped bit (unreported) makes Mount
     pass over a file's newest record: the slot is skipped, or its data check fails and the
     record is taken as decayed. The file then reads as its previous version or NOT_FOUND,
@@ -619,6 +619,42 @@ FS-25  Medium  [experiment]  _storage/ssffs.c _SSFFSReadSlot, Mount version chec
       question is what keeps flash and the index in step when Mount misjudges a record: Mount
       writes nothing today.
     Not checked: the 1 decayN TOO_MANY_FILES stop and the 11 decayN NOT_FORMATTED stops.
+    DONE (12-18), option B of two (A, keeping the entry of every name whose newest version fails
+      its check, was rejected: a file torn by a cut in its first write would hold an entry):
+      - _SSFFSReadSlot() reads a slot again once if the read fails or it does not decode.
+      - A suspect entry (SSF_FS_ENTRY_SUSPECT, not in use, name kept): an entry freed while
+        OLDER_VERSION is set, that is a newer record of the name failed its check, keeps its
+        name (_SSFFSFreeOrSuspect()). Two places free such entries: Mount's index build and
+        _SSFFSReleaseTombs() (the entry of a needed tombstone whose newer version was misread).
+      - _SSFFSFreeEntry() returns a suspect only when no other entry is free; a write of a new
+        name takes one through _SSFFSTakeEntry(), which resolves the suspect's name again
+        (_SSFFSRecheckSuspect(), Mount's resolve for that name alone): nothing to keep, the
+        entry is free; back, it stays in use with its live bytes counted, and the next entry
+        is tried, so a full index gives TOO_MANY_FILES. A write of the suspect's own name takes
+        its entry. Read, List, Stat and Remove see no suspect.
+      - Mount's index build counts no suspect's entry as free: a later round's name with
+        nothing to keep is left out (D79), one to keep takes a suspect's entry, else fails.
+      Cost: a slot read that fails or does not decode is read once more; a create at a full
+      index with a suspect resolves that name (one slot pass); nothing more otherwise.
+      Tests: _SSFFSUTMountSuspect (with and without a key; slot fault at each of Mount's reads
+      of the slot, FAIL and FLIP; data fault then a new name: TOO_MANY_FILES, file back; data
+      fault then the suspect's own name written; tombstone-held entry released for a new name;
+      data bad for good: the new name takes the entry), _SSFFSUTMountSuspectRounds (suspect in
+      one round, later names with nothing to keep and to keep). Each case failed before its
+      part of the fix. Changed: _SSFFSUTMountExtentBounds (a failed slot read is read again, so
+      the crafted slot is always seen), _SSFFSUTUnderstatedLive and _SSFFSUTMountWithoutAData
+      (the understated live count S04 and FS-16 test is now set directly: one failed slot read
+      no longer makes it).
+      Checks: ssffs unit test PU 1 and 16, ASan and -O3, PASS; ssfnand-upper-p1, -p16 PASS;
+      doccheck PASS. fsfuzz standard run (tester with the narrowed Reclaim rule): read-fault
+      Mount TOO_MANY_FILES 273 -> 0, other stops unchanged (11 decayN NOT_FORMATTED, 1 decayN
+      TOO_MANY_FILES, 4 DEVICE in fail mode). Read-fault jobs on seeds 9000 on: 250 -> 2.
+      Left: p1s4k rdfault s5 e1 seed 9223: b, removed and written again after read faults,
+      reads NOT_FOUND at every Mount with its entry held by a needed tombstone and no
+      candidate, as if its new record's sequence were not above its tombstone's; when that
+      tombstone is released b returns and the names exceed the index. Not FS-25 (no misread
+      at the Mount that hides it); untriaged, possibly sequence reuse after a lost slot
+      (FS-9). p16s4k rdfault s5 e1 seed 9248: not traced.
 
 FS-12  Info (doc)  DONE  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
     "A fresh salt at each Format gives each volume its own keys, so volumes under one key cannot

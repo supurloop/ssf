@@ -713,6 +713,11 @@ static bool _SSFFSReadSlot(const SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSS
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(slotOut != NULL);
 
+    /* A read that fails or does not decode is read again: one wrong read must not hide a */
+    /* file from Mount (FS-25)                                                            */
+    if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) &&
+        _SSFFSSlotDecode(buf, sizeof(buf), slotOut))
+    { return _SSFFSIsDataPlaced(slotOut, k); }
     if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false)
     { return false; }
     return _SSFFSSlotDecode(buf, sizeof(buf), slotOut) && _SSFFSIsDataPlaced(slotOut, k);
@@ -1374,6 +1379,48 @@ static bool _SSFFSMountHasKeep(SSFFSVol_t *vol, SSFFSMountScratch_t *scr, const 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Frees entry ent; one whose newer record failed its check (OLDER_VERSION) keeps its name as a  */
+/* suspect, checked again before a new name takes the entry: a wrong read must not let flash     */
+/* hold more names than the index (FS-25).                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSFreeOrSuspect(SSFFSEntry_t *ent)
+{
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    bool isSuspect;
+
+    SSF_REQUIRE(ent != NULL);
+
+    isSuspect = ((ent->flags & SSF_FS_ENTRY_OLDER_VERSION) != 0);
+    memcpy(name, ent->name, sizeof(name));
+    memset(ent, 0, sizeof(SSFFSEntry_t));
+    /* Is it a suspect? Only its name is kept */
+    if (isSuspect)
+    {
+        memcpy(ent->name, name, sizeof(ent->name));
+        ent->flags = SSF_FS_ENTRY_SUSPECT;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the index of a free entry, a suspect only if no other is free (FS-25), or -1.         */
+/* --------------------------------------------------------------------------------------------- */
+static int16_t _SSFFSFreeEntry(const SSFFSVol_t *vol)
+{
+    int16_t suspect = -1;
+    uint16_t e;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        if (vol->entry[e].flags & SSF_FS_ENTRY_IN_USE) continue;
+        if ((vol->entry[e].flags & SSF_FS_ENTRY_SUSPECT) == 0) return (int16_t)e;
+        if (suspect < 0) suspect = (int16_t)e;
+    }
+    return suspect;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Builds the RAM index; returns OK or TOO_MANY_FILES.                                           */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
@@ -1388,6 +1435,7 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
     uint16_t k;
     uint16_t e;
     int16_t largest;
+    int16_t f;
 
     SSF_REQUIRE(vol != NULL);
 
@@ -1403,8 +1451,12 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
             if (hasLow && (strcmp(slot.name, low) <= 0)) continue;
             /* Does the name have an entry already? */
             if (_SSFFSFind(vol, slot.name) >= 0) continue;
+            /* A free entry; a suspect's does not count here (FS-25) */
             for (e = 0; e < SSF_FS_MAX_FILES; e++)
-            { if ((vol->entry[e].flags & SSF_FS_ENTRY_IN_USE) == 0) break; }
+            {
+                if ((vol->entry[e].flags & (SSF_FS_ENTRY_IN_USE | SSF_FS_ENTRY_SUSPECT)) == 0)
+                { break; }
+            }
             /* Is the index full? */
             if (e >= SSF_FS_MAX_FILES)
             {
@@ -1419,16 +1471,21 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
                 /* Is no name pending this round? */
                 if (largest < 0)
                 {
-                    /* Yes, it fails only if the name has something to keep (D79) */
-                    if (_SSFFSMountHasKeep(vol, scr, slot.name))
-                    { return SSF_FS_OUTCOME_TOO_MANY_FILES; }
-                    continue;
+                    /* Yes, a name with nothing to keep is left out (D79); one to keep takes a */
+                    /* suspect's entry, else fails (FS-25)                                    */
+                    if (_SSFFSMountHasKeep(vol, scr, slot.name) == false) continue;
+                    f = _SSFFSFreeEntry(vol);
+                    if (f < 0) return SSF_FS_OUTCOME_TOO_MANY_FILES;
+                    e = (uint16_t)f;
                 }
-                /* No, the name is left to a later round */
-                isOverflow = true;
-                /* Is the new name larger than the largest pending one? */
-                if (strcmp(slot.name, vol->entry[largest].name) > 0) continue;
-                e = (uint16_t)largest;
+                else
+                {
+                    /* No, the name is left to a later round */
+                    isOverflow = true;
+                    /* Is the new name larger than the largest pending one? */
+                    if (strcmp(slot.name, vol->entry[largest].name) > 0) continue;
+                    e = (uint16_t)largest;
+                }
             }
             memset(&vol->entry[e], 0, sizeof(SSFFSEntry_t));
             memcpy(vol->entry[e].name, slot.name, sizeof(vol->entry[e].name));
@@ -1454,7 +1511,7 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
             if (scr[e].isPending &&
                 ((vol->entry[e].flags &
                   (SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_TOMB_NEEDED)) == 0))
-            { memset(&vol->entry[e], 0, sizeof(SSFFSEntry_t)); }
+            { _SSFFSFreeOrSuspect(&vol->entry[e]); }
         }
     } while (isOverflow);
     return SSF_FS_OUTCOME_OK;
@@ -2490,17 +2547,68 @@ static bool _SSFFSIsSame(const SSFFSVol_t *vol, const SSFFSEntry_t *ent, const u
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the index of a free entry, or -1.                                                     */
+/* Returns the suspect entry named nameStr, or -1.                                               */
 /* --------------------------------------------------------------------------------------------- */
-static int16_t _SSFFSFreeEntry(const SSFFSVol_t *vol)
+static int16_t _SSFFSFindSuspect(const SSFFSVol_t *vol, const char *nameStr)
 {
     uint16_t e;
 
     SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(nameStr != NULL);
 
     for (e = 0; e < SSF_FS_MAX_FILES; e++)
-    { if ((vol->entry[e].flags & SSF_FS_ENTRY_IN_USE) == 0) return (int16_t)e; }
+    {
+        if ((vol->entry[e].flags & SSF_FS_ENTRY_SUSPECT) &&
+            (strcmp(vol->entry[e].name, nameStr) == 0)) return (int16_t)e;
+    }
     return -1;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Resolves suspect entry e's name again from flash, as Mount does (FS-25): true with the entry  */
+/* in use if the name now has a current version or a needed tombstone, else false with it free.  */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFFSRecheckSuspect(SSFFSVol_t *vol, uint16_t e)
+{
+    SSFFSMountScratch_t scr[SSF_FS_MAX_FILES];
+    SSFFSEntry_t *ent;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(e < SSF_FS_MAX_FILES);
+    SSF_REQUIRE(vol->entry[e].flags == SSF_FS_ENTRY_SUSPECT);
+
+    ent = &vol->entry[e];
+    ent->flags = SSF_FS_ENTRY_IN_USE;
+    memset(scr, 0, sizeof(scr));
+    scr[e].isPending = true;
+    _SSFFSMountResolve(vol, scr);
+    /* Is there nothing to keep? The entry is free for good */
+    if ((ent->flags & (SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_TOMB_NEEDED)) == 0)
+    {
+        memset(ent, 0, sizeof(SSFFSEntry_t));
+        return false;
+    }
+    /* The record misread at Mount is back: its bytes are live */
+    _SSFFSCountLive(vol);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns a free entry for a new name, or -1: a suspect is checked again first, and one that    */
+/* is back stays in use (FS-25).                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static int16_t _SSFFSTakeEntry(SSFFSVol_t *vol)
+{
+    int16_t f;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (;;)
+    {
+        f = _SSFFSFreeEntry(vol);
+        if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_SUSPECT) == 0)) return f;
+        if (_SSFFSRecheckSuspect(vol, (uint16_t)f) == false) return f;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2579,7 +2687,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
         _SSFFSSubLive(&vol->sector[ent->tomb.sector], SSF_FS_TOMB_REGION);
         ent->flags &= (uint8_t)~SSF_FS_ENTRY_TOMB_NEEDED;
         /* Was the entry only a tombstone? */
-        if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) memset(ent, 0, sizeof(SSFFSEntry_t));
+        if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) _SSFFSFreeOrSuspect(ent);
     }
 }
 
@@ -3665,11 +3773,18 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     /* Finish erases the device completed; a failure excludes that sector, not this write */
     (void)_SSFFSFinishIdle(vol);
 
+    /* Is the name not in use? A suspect entry of the name is its own: the new version is */
+    /* newer than its records (FS-25)                                                      */
+    if (f < 0)
+    {
+        f = _SSFFSFindSuspect(vol, nameStr);
+        isNew = true;
+    }
     /* Does the name have no entry (a tombstone-only entry of the name is reused)? */
     if (f < 0)
     {
-        /* Yes, free an entry held by a tombstone if needed */
-        for (steps = 0; ((f = _SSFFSFreeEntry(vol)) < 0) &&
+        /* Yes, take a free one, freeing an entry held by a tombstone if needed */
+        for (steps = 0; ((f = _SSFFSTakeEntry(vol)) < 0) &&
                         (steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)); steps++)
         {
             /* Does an erase in flight hold the entry? Wait for it in the port (FS-18) */

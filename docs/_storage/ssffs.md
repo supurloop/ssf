@@ -92,7 +92,7 @@ encryption; no heap.
   | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; previous one used. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
   | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. `Remove` only when a device failure left no erased sector. |
-  | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files. `Mount`: more than `SSF_FS_MAX_FILES` names have a file or a needed deletion record; names with neither, such as old deletion records, never count. |
+  | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files, a file a bad read hid at Mount included once it reads good again. `Mount`: more than `SSF_FS_MAX_FILES` names have a file or a needed deletion record; names with neither, such as old deletion records, never count. |
   | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size |
   | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected |
   | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |
@@ -315,9 +315,12 @@ example in `_opt/ssffs_opt.h`):
 | `bool SSF_FS_PORT_IS_BUSY(void *ctx)` | Returns `true` while an erase is in flight |
 
 - **`ctx`** is the pointer given to `SSFFSFormat()` and `SSFFSMount()`.
-- **`READ` retries:** retry transient errors (bus, ECC) inside the port. ssffs takes `false` as
-  a permanent loss of that data: Mount may skip a file or a deletion record, and a later
-  reclaim erases what it skipped, so one failed read of a healthy file at Mount loses it.
+- **`READ` retries:** retry transient errors (bus, ECC) inside the port. ssffs reads a slot
+  again once if it fails or does not decode, and otherwise takes `false` as a permanent loss of
+  that data: Mount may skip a file or a deletion record, and a later reclaim erases what it
+  skipped, so one failed read of a healthy file at Mount loses it. A file whose newest version
+  fails its check at Mount keeps its name in the index: before a new name takes that entry it
+  is checked again, and if it reads good it is back and the new name gets `TOO_MANY_FILES`.
 - **`offset`** is relative to the volume, `0` to `sectorCount x SSF_FS_SECTOR_SIZE - 1`; the
   port adds the base address. Erases are sector-aligned; programs are multiples of
   `SSF_FS_PROGRAM_UNIT` in offset and length.

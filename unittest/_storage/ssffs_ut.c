@@ -1691,6 +1691,253 @@ static uint32_t _SSFFSUTDataAt(const SSFFSVol_t *vol, const char *nameStr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Fills the index of a fresh volume: names 'n' 0 to SSF_FS_MAX_FILES - 1, 8 bytes, seed n; the  */
+/* last written, *lastOut, has one record. Unmounts it.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFullIndex(SSFFSVol_t *vol, char *lastOut, uint32_t *dataAtOut,
+                              uint32_t *slotAtOut)
+{
+    const SSFFSEntry_t *ent;
+    uint16_t n;
+
+    _SSFFSUTFresh(vol, SSF_FS_UT_SECTORS);
+    for (n = 0; n < SSF_FS_MAX_FILES; n++)
+    {
+        _SSFFSUTName(lastOut, 'n', n);
+        SSF_ASSERT(_SSFFSUTWrite(vol, lastOut, 8u, (uint8_t)n, SSF_FS_OUTCOME_OK));
+    }
+    ent = _SSFFSUTEntry(vol, lastOut);
+    SSF_ASSERT(ent != NULL);
+    *dataAtOut = _SSFFSUTDataAt(vol, lastOut);
+    *slotAtOut = (uint32_t)(_SSFFSUTSlotPtr(ent->current.ext[0].sector,
+                                            ent->current.ext[0].slot) - _ssfFSUTMem);
+    SSFFSUnmount(vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts every name 'n' of _SSFFSUTFullIndex reads back, the last with seed lastSeed.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckFullIndex(SSFFSVol_t *vol, uint8_t lastSeed)
+{
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    SSFFSStat_t stat;
+    uint16_t n;
+
+    for (n = 0; n < SSF_FS_MAX_FILES; n++)
+    {
+        _SSFFSUTName(name, 'n', n);
+        _SSFFSUTCheckRead(vol, name, 8u,
+                          (n == (SSF_FS_MAX_FILES - 1u)) ? lastSeed : (uint8_t)n,
+                          SSF_FS_OUTCOME_OK);
+    }
+    SSFFSStat(vol, &stat);
+    SSF_ASSERT(stat.fileCount == SSF_FS_MAX_FILES);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests one wrong read at Mount on a full index (audit FS-25): a slot read is read again;  */
+/* a file whose data check failed is held as a suspect and checked again before a new name takes */
+/* its entry, so flash never holds more names than SSF_FS_MAX_FILES and a later Mount succeeds.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountSuspect(void)
+{
+    static const uint8_t *const keys[] =
+    {
+        NULL,
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        _ssfFSUTKey,
+#endif
+    };
+    SSFFSVol_t vol;
+    SSFFSSimCounters_t counters;
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    char last[SSF_FS_NAME_MAX_LEN + 1];
+    uint32_t dataAt;
+    uint32_t slotAt;
+    size_t k;
+    uint32_t r;
+    uint8_t kind;
+
+    for (k = 0; k < (sizeof(keys) / sizeof(keys[0])); k++)
+    {
+        _ssfFSUTKeyOpt = keys[k];
+        for (kind = 0; kind < 2u; kind++)
+        {
+            /* A slot read that fails or returns a flipped bit once, at each of Mount's reads of */
+            /* the slot, is read again                                                          */
+            for (r = 0; ; r++)
+            {
+                _SSFFSUTFullIndex(&vol, last, &dataAt, &slotAt);
+                SSFFSSimReadFaultAt(&_ssfFSUTSim, slotAt + 9u, r, (SSFFSSimReadFault_t)kind);
+                _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+                SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+                if (counters.readFaults == 0) break;
+                _SSFFSUTCheckFullIndex(&vol, (uint8_t)(SSF_FS_MAX_FILES - 1u));
+                SSFFSUnmount(&vol);
+            }
+            SSF_ASSERT(r >= 2u);
+            SSFFSUnmount(&vol);
+
+            /* A data read wrong once: the file reads absent this mount; a new name gets      */
+            /* TOO_MANY_FILES once the check finds it again, which brings it back            */
+            _SSFFSUTFullIndex(&vol, last, &dataAt, &slotAt);
+            SSFFSSimReadFaultAt(&_ssfFSUTSim, dataAt + 3u, 0, (SSFFSSimReadFault_t)kind);
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+            SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+            SSF_ASSERT(counters.readFaults == 1u);
+            _SSFFSUTCheckAbsent(&vol, last);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8u, 99u, SSF_FS_OUTCOME_TOO_MANY_FILES) ==
+                       false);
+            _SSFFSUTCheckFullIndex(&vol, (uint8_t)(SSF_FS_MAX_FILES - 1u));
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTCheckFullIndex(&vol, (uint8_t)(SSF_FS_MAX_FILES - 1u));
+            _SSFFSUTCheckAbsent(&vol, "new");
+            SSFFSUnmount(&vol);
+
+            /* Same, then the suspect's own name is written: the new version wins */
+            _SSFFSUTFullIndex(&vol, last, &dataAt, &slotAt);
+            SSFFSSimReadFaultAt(&_ssfFSUTSim, dataAt + 3u, 0, (SSFFSSimReadFault_t)kind);
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+            _SSFFSUTCheckAbsent(&vol, last);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, last, 8u, 77u, SSF_FS_OUTCOME_OK));
+            _SSFFSUTCheckFullIndex(&vol, 77u);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8u, 99u, SSF_FS_OUTCOME_TOO_MANY_FILES) ==
+                       false);
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTCheckFullIndex(&vol, 77u);
+            SSFFSUnmount(&vol);
+        }
+
+        /* t's entry held by a needed tombstone, its newer version misread at Mount: the     */
+        /* release that frees the entry for a new name leaves it a suspect, checked again    */
+        for (kind = 0; kind < 2u; kind++)
+        {
+            _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+            for (r = 0; r < (SSF_FS_MAX_FILES - 2u); r++)
+            {
+                _SSFFSUTName(last, 'n', (uint16_t)r);
+                SSF_ASSERT(_SSFFSUTWrite(&vol, last, 8u, (uint8_t)r, SSF_FS_OUTCOME_OK));
+            }
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "t", 8u, 1u, SSF_FS_OUTCOME_OK));
+            slotAt = _SSFFSUTEntry(&vol, "t")->current.ext[0].sector;
+            SSF_ASSERT(SSFFSRemove(&vol, "t", NULL));
+            for (r = 0; vol.activeSector == slotAt; r++)
+            { SSF_ASSERT(_SSFFSUTWrite(&vol, "big", 3000u, (uint8_t)r, SSF_FS_OUTCOME_OK)); }
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "t", 8u, 2u, SSF_FS_OUTCOME_OK));
+            dataAt = _SSFFSUTDataAt(&vol, "t");
+            SSF_ASSERT((dataAt / SSF_FS_SECTOR_SIZE) != slotAt);
+            SSF_ASSERT(_SSFFSUTEntry(&vol, "t")->flags & SSF_FS_ENTRY_TOMB_NEEDED);
+            SSFFSUnmount(&vol);
+            SSFFSSimReadFaultAt(&_ssfFSUTSim, dataAt + 3u, 0, (SSFFSSimReadFault_t)kind);
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+            _SSFFSUTCheckAbsent(&vol, "t");
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8u, 99u, SSF_FS_OUTCOME_TOO_MANY_FILES) ==
+                       false);
+            _SSFFSUTCheckRead(&vol, "t", 8u, 2u, SSF_FS_OUTCOME_OK);
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTCheckRead(&vol, "t", 8u, 2u, SSF_FS_OUTCOME_OK);
+            _SSFFSUTCheckAbsent(&vol, "new");
+            SSFFSUnmount(&vol);
+        }
+
+        /* Data that stays bad: the check finds it bad again and the new name takes the entry */
+        _SSFFSUTFullIndex(&vol, last, &dataAt, &slotAt);
+        SSFFSSimFlipBit(&_ssfFSUTSim, dataAt + 3u, 0);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        _SSFFSUTCheckAbsent(&vol, last);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8u, 99u, SSF_FS_OUTCOME_OK));
+        _SSFFSUTCheckRead(&vol, "new", 8u, 99u, SSF_FS_OUTCOME_OK);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckAbsent(&vol, last);
+        _SSFFSUTCheckRead(&vol, "new", 8u, 99u, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a suspect made in one round of Mount's index build (FS-25): a name of a later round */
+/* takes a free entry, not the suspect's, so the suspect is still checked before a new name.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountSuspectRounds(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSlot_t slot;
+    SSFFSSimCounters_t counters;
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint64_t seq = 1;
+    uint16_t n;
+
+    /* Sector 0, scanned first: a, f03 (misread at Mount), f04 (a deletion record with nothing */
+    /* to keep); then MAX_FILES - 2 names to keep, so the first round leaves one for a second  */
+    _ssfFSUTKeyOpt = NULL;
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "a", seq++, 4);
+    _SSFFSUTAddFile(0, "f03", seq++, 4);
+    _SSFFSUTAddTomb(0, "f04", seq++);
+    for (n = 0; n < (SSF_FS_MAX_FILES - 2u); n++)
+    {
+        _SSFFSUTName(name, 'n', n);
+        _SSFFSUTAddFile((uint16_t)(1u + (n % (SSF_FS_UT_SECTORS - 1u))), name, seq++, 4);
+    }
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(0, 1), SSF_FS_SLOT_SIZE, &slot));
+    SSFFSSimReadFaultAt(&_ssfFSUTSim, (uint32_t)slot.offset + 1u, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+    SSF_ASSERT(counters.readFaults == 1u);
+    _SSFFSUTCheckAbsent(&vol, "f03");
+
+    /* The new name finds f03 back and the index full */
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8u, 99u, SSF_FS_OUTCOME_TOO_MANY_FILES) == false);
+    _SSFFSUTCheckSize(&vol, "f03", 4, SSF_FS_OUTCOME_OK);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckSize(&vol, "f03", 4, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckAbsent(&vol, "new");
+    SSFFSUnmount(&vol);
+
+    /* f03 (misread) and MAX_FILES - 1 names to keep fill the first round; zz, a deletion record */
+    /* with nothing to keep, comes in a second with only the suspect's entry left: it skips it  */
+    _SSFFSUTFormatted();
+    seq = 1;
+    _SSFFSUTAddFile(0, "f03", seq++, 4);
+    for (n = 0; n < (SSF_FS_MAX_FILES - 1u); n++)
+    {
+        _SSFFSUTName(name, 'n', n);
+        _SSFFSUTAddFile((uint16_t)(1u + (n % (SSF_FS_UT_SECTORS - 1u))), name, seq++, 4);
+    }
+    _SSFFSUTAddTomb(0, "zz", seq++);
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(0, 0), SSF_FS_SLOT_SIZE, &slot));
+    SSFFSSimReadFaultAt(&_ssfFSUTSim, (uint32_t)slot.offset + 1u, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckAbsent(&vol, "f03");
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8u, 99u, SSF_FS_OUTCOME_TOO_MANY_FILES) == false);
+    _SSFFSUTCheckSize(&vol, "f03", 4, SSF_FS_OUTCOME_OK);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckSize(&vol, "f03", 4, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+
+    /* The same with f03's data bad for good and zz a file to keep: zz takes the suspect's */
+    /* entry and Mount succeeds                                                            */
+    _SSFFSUTFormatted();
+    seq = 1;
+    _SSFFSUTAddFile(0, "f03", seq++, 4);
+    _SSFFSUTCorruptData(0, 0);
+    for (n = 0; n < (SSF_FS_MAX_FILES - 1u); n++)
+    {
+        _SSFFSUTName(name, 'n', n);
+        _SSFFSUTAddFile((uint16_t)(1u + (n % (SSF_FS_UT_SECTORS - 1u))), name, seq++, 4);
+    }
+    _SSFFSUTAddFile(0, "zz", seq++, 4);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckAbsent(&vol, "f03");
+    _SSFFSUTCheckSize(&vol, "zz", 4, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the simulator's program + erase op count.                                             */
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the data bottom of a sector with a slot that does not decode (plan 27.2): Mount    */
@@ -1837,27 +2084,64 @@ static void _SSFFSUTSameSlotChanged(void)
 #define SSF_FS_UT_UNDER_SECTORS (4u)
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests a read of a file's slot failing once during Mount (audit S04): live bytes may be   */
-/* understated, so a reclaim may size its destination too small; the copy then fails DEVICE     */
-/* with nothing programmed instead of running into the slot table, and a remount recovers.       */
+/* Writes b and c over vol until one is refused (DEVICE, only if isUnder), remounts, writes      */
+/* again; a, if isKept, reads back throughout. Returns true if a write was refused.              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSUTUnderstatedRun(SSFFSVol_t *vol, bool isUnder, bool isKept)
+{
+    SSFFSOutcome_t outcome;
+    bool isRefused = false;
+    uint16_t j;
+    uint16_t len;
+
+    /* Writes until one is refused (only after an understated count) */
+    for (j = 0; j < 200u; j++)
+    {
+        len = (uint16_t)(500u + ((j * 37u) % 1000u));
+        outcome = SSF_FS_OUTCOME_MAX;
+        if (SSFFSWriteFile(vol, (j & 1u) ? "b" : "c", _SSFFSUTPattern(len, (uint8_t)j), len,
+                           &outcome) == false)
+        {
+            SSF_ASSERT(isUnder && (outcome == SSF_FS_OUTCOME_DEVICE));
+            isRefused = true;
+            break;
+        }
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+        if (isKept) _SSFFSUTCheckRead(vol, "a", 3000, 1, SSF_FS_OUTCOME_OK);
+    }
+
+    /* A remount counts live bytes again */
+    _SSFFSUTRemount(vol);
+    SSF_ASSERT(_SSFFSCheckForTest(vol));
+    if (isKept) _SSFFSUTCheckRead(vol, "a", 3000, 1, SSF_FS_OUTCOME_OK);
+    for (j = 0; j < 20u; j++)
+    {
+        len = (uint16_t)(500u + ((j * 53u) % 1000u));
+        SSF_ASSERT(_SSFFSUTWrite(vol, (j & 1u) ? "b" : "c", len, (uint8_t)j, SSF_FS_OUTCOME_OK));
+    }
+    if (isKept) _SSFFSUTCheckRead(vol, "a", 3000, 1, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(vol);
+    return isRefused;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests understated live bytes (audit S04): a reclaim may size its destination too small;  */
+/* the copy then fails DEVICE with nothing programmed instead of running into the slot table,    */
+/* and a remount recovers. A slot read failing once during Mount, which understated them, is     */
+/* now read again (FS-25): the count stays exact; the understated count is then made directly.   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTUnderstatedLive(void)
 {
     SSFFSVol_t vol;
-    SSFFSOutcome_t outcome;
     uint32_t at;
     uint32_t n;
-    uint32_t under = 0;
-    uint32_t refused = 0;
-    uint16_t j;
-    uint16_t len;
-    bool isUnder;
-    bool isKept;
+    uint16_t sector;
 
     _SSFFSUTFresh(&vol, SSF_FS_UT_UNDER_SECTORS);
     SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 3000, 1, SSF_FS_OUTCOME_OK));
-    at = (uint32_t)(_SSFFSUTSlotPtr(_SSFFSUTEntry(&vol, "a")->current.ext[0].sector,
-                                    _SSFFSUTEntry(&vol, "a")->current.ext[0].slot) - _ssfFSUTMem);
+    sector = _SSFFSUTEntry(&vol, "a")->current.ext[0].sector;
+    at = (uint32_t)(_SSFFSUTSlotPtr(sector, _SSFFSUTEntry(&vol, "a")->current.ext[0].slot) -
+                    _ssfFSUTMem);
     SSFFSUnmount(&vol);
     memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
 
@@ -1868,40 +2152,19 @@ static void _SSFFSUTUnderstatedLive(void)
         SSFFSSimReadFaultAt(&_ssfFSUTSim, at, n, SSF_FS_SIM_READ_FAULT_FAIL);
         _SSFFSUTRemountRaw(&vol, SSF_FS_UT_UNDER_SECTORS);
         SSFFSSimReadFaultAt(&_ssfFSUTSim, at, SSF_FS_UT_NO_CUT, SSF_FS_SIM_READ_FAULT_FAIL);
-        isUnder = (_SSFFSCheckForTest(&vol) == false);
-        if (isUnder) under++;
-        isKept = (_SSFFSUTEntry(&vol, "a") != NULL);
-
-        /* Writes until one is refused (only after an understated count) */
-        for (j = 0; j < 200u; j++)
-        {
-            len = (uint16_t)(500u + ((j * 37u) % 1000u));
-            outcome = SSF_FS_OUTCOME_MAX;
-            if (SSFFSWriteFile(&vol, (j & 1u) ? "b" : "c", _SSFFSUTPattern(len, (uint8_t)j), len,
-                               &outcome) == false)
-            {
-                SSF_ASSERT(isUnder && (outcome == SSF_FS_OUTCOME_DEVICE));
-                refused++;
-                break;
-            }
-            SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
-            if (isKept) _SSFFSUTCheckRead(&vol, "a", 3000, 1, SSF_FS_OUTCOME_OK);
-        }
-
-        /* A remount counts live bytes again */
-        _SSFFSUTRemount(&vol);
-        SSF_ASSERT(_SSFFSCheckForTest(&vol));
-        if (isKept) _SSFFSUTCheckRead(&vol, "a", 3000, 1, SSF_FS_OUTCOME_OK);
-        for (j = 0; j < 20u; j++)
-        {
-            len = (uint16_t)(500u + ((j * 53u) % 1000u));
-            SSF_ASSERT(_SSFFSUTWrite(&vol, (j & 1u) ? "b" : "c", len, (uint8_t)j,
-                                     SSF_FS_OUTCOME_OK));
-        }
-        if (isKept) _SSFFSUTCheckRead(&vol, "a", 3000, 1, SSF_FS_OUTCOME_OK);
-        SSFFSUnmount(&vol);
+        SSF_ASSERT(_SSFFSCheckForTest(&vol) && (_SSFFSUTEntry(&vol, "a") != NULL));
+        SSF_ASSERT(_SSFFSUTUnderstatedRun(&vol, false, true) == false);
     }
-    SSF_ASSERT((under >= 1u) && (refused >= 1u));
+
+    /* a's data left out of its sector's live count, as a slot missed by the count would; not */
+    /* 0, which reclaim counts again (FS-16)                                                   */
+    _SSFFSUTSimInit();
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_UNDER_SECTORS);
+    SSF_ASSERT(vol.sector[sector].liveBytes > SSF_FS_SLOT_REGION);
+    vol.sector[sector].liveBytes = SSF_FS_SLOT_REGION;
+    SSF_ASSERT(_SSFFSCheckForTest(&vol) == false);
+    SSF_ASSERT(_SSFFSUTUnderstatedRun(&vol, true, true));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2080,28 +2343,19 @@ static void _SSFFSUTCheckImageFile(SSFFSVol_t *vol, const char *nameStr, size_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Mounts the image in _ssfFSUTSnap with one read of slot 0 of sector 0 ("a") failing, at the    */
-/* first read index for which Mount keeps "a" but counts only its slot in sector 0's live bytes. */
+/* Mounts the image in _ssfFSUTSnap with "a" kept but only its slot counted in sector 0's live   */
+/* bytes, as a slot read failing once at Mount did before such reads were read again (FS-25).    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTMountWithoutAData(SSFFSVol_t *vol, size_t aLen)
 {
-    uint32_t at = (uint32_t)(_SSFFSUTSlotPtr(0, 0) - _ssfFSUTMem);
     uint32_t full = (2u * SSF_FS_SLOT_REGION) + SSF_FS_ROUND_UP_PU((uint32_t)aLen) +
                     SSF_FS_ROUND_UP_PU(SSF_FS_UT_ZERO_B_LEN);
-    uint32_t n;
 
-    for (n = 0; n < 12u; n++)
-    {
-        _SSFFSUTSimInit();
-        memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
-        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, n, SSF_FS_SIM_READ_FAULT_FAIL);
-        _SSFFSUTRemountRaw(vol, SSF_FS_UT_SECTORS);
-        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, SSF_FS_UT_NO_CUT, SSF_FS_SIM_READ_FAULT_FAIL);
-        if ((_SSFFSUTEntry(vol, "a") != NULL) &&
-            (vol->sector[0].liveBytes == (full - SSF_FS_ROUND_UP_PU((uint32_t)aLen)))) return;
-        SSFFSUnmount(vol);
-    }
-    SSF_ASSERT(false);
+    _SSFFSUTSimInit();
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+    _SSFFSUTRemountRaw(vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT((_SSFFSUTEntry(vol, "a") != NULL) && (vol->sector[0].liveBytes == full));
+    vol->sector[0].liveBytes = full - SSF_FS_ROUND_UP_PU((uint32_t)aLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3018,7 +3272,7 @@ static void _SSFFSUTMountExtentBounds(void)
     at = (uint32_t)(_SSFFSUTSlotPtr(i, k) - _ssfFSUTMem);
     memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
 
-    /* Fail each read of the crafted slot in turn; one of them is the candidate pass's */
+    /* Fail each read of the crafted slot in turn, the candidate pass's included */
     for (n = 0; n < 8u; n++)
     {
         memset(_ssfFSUTGuarded.guard, 0xa5, sizeof(_ssfFSUTGuarded.guard));
@@ -3046,8 +3300,9 @@ static void _SSFFSUTMountExtentBounds(void)
         SSFFSUnmount(vol);
     }
 
-    /* The fault reached the candidate pass at least once (the file then kept its version) */
-    SSF_ASSERT((fired >= 3u) && (kept >= 1u));
+    /* The fault reached the slot's reads; a slot read that fails once is read again (FS-25), */
+    /* so the crafted slot is always seen and the version never kept                          */
+    SSF_ASSERT((fired >= 3u) && (kept == 0));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -8032,6 +8287,8 @@ void SSFFSUnitTest(void)
 #endif
 #if SSF_FS_UT_SECTOR_4K && SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILE_12K
     _SSFFSUTMountCapacity();
+    _SSFFSUTMountSuspect();
+    _SSFFSUTMountSuspectRounds();
 #endif
 #if SSF_FS_UT_STD
     _SSFFSUTWriteRead();

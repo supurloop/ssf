@@ -153,6 +153,7 @@ typedef struct
 #define SSF_FS_ENTRY_OLDER_VERSION (0x08u)  /* A newer version than current is incomplete */
 #define SSF_FS_ENTRY_HAS_TOMB (0x10u)
 #define SSF_FS_ENTRY_TOMB_NEEDED (0x20u)    /* Older records of the name exist */
+#define SSF_FS_ENTRY_SUSPECT (0x40u)        /* Not in use: a newer record failed its check */
 
 /* SSFFSSector_t states */
 #define SSF_FS_SECTOR_DATA (1u)              /* Valid header of the volume's generation */

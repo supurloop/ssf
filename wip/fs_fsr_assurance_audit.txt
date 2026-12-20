@@ -28,11 +28,26 @@ FS-31   DONE 2026-12-20: one bad read in SSFFSReadFile could lose the newest ver
         the churn did not move that sector). Same for a failed and a wrong read.
         Direction: read again before falling back, and do not change the index in a read.
 
-FS-29   ssffs formats over flash that does not answer
+FS-29   DONE 2026-12-20: ssffs formatted over flash that does not answer
+        Fixed: Mount and Format count the sectors where no header copy could be read. If that is all
+        of them, they give DEVICE and write nothing. Unit test _SSFFSUTNoAnswer; copies without the
+        Mount check, without the Format check, and with a sector counted after one bad copy each
+        fail it. Limit, as for ssffsr: a volume whose header copies never read again in any sector
+        cannot be formatted by the module. What follows is the finding as made.
         Refutes AR20 (decision 2). With every read failing, Mount gives NOT_FORMATTED (ssffs.c:937,
         945), for which the documented recipe formats. Format then gives DEVICE, but only after one
         erase; in the probe that erase lost the file. ssffsr gives DEVICE from both and writes
         nothing.
+
+FS-34   Flash that stops answering during Mount: Mount gives OK without the files
+        Found while fixing FS-29. Once one header has been read, Mount takes every failed read as
+        lost data: sectors become NEEDS_ERASE, files are left out, and later reclaims erase them.
+        Probe, all reads failing after read k of Mount, then good again: 190 cases at PU 1 and at PU
+        16; Mount refused 1, gave OK with files missing in 148, and after further use and a remount
+        files were lost for good in 146.
+        Not against the spec as written: AR20 covers only every read failing, and ssffs.md says a
+        failed READ is taken as permanent loss. It is the same harm as FS-29, so it needs a
+        decision. ssffsr was not probed for it.
 
 FS-32   A removed file can come back after a marginal cut slot
         Refutes AR05 and AR11 (F02 with F07). The slot is written before its data, so a cut slot
@@ -78,7 +93,7 @@ FS-30   ssffs headers, slots and deletion records are not authenticated
         Refutes AS10 (decision 6). They carry CRCs only. Known when the decision was made; needs the
         format change.
 
-Order I would fix the rest in: FS-29 and FS-32 (data loss or return), then FSR-8, FSR-9, AES-2, then
+Order I would fix the rest in: FS-34 (decision first) and FS-32, then FSR-8, FSR-9, AES-2, then
 FS-30 with FS-33, and AES-1 as a project of its own.
 
 Observation, not a finding: one bad read during an ssffs reclaim gives DEVICE and excludes a sector
@@ -89,11 +104,11 @@ spec forbids it.
 SUMMARY
 =====================================================================================================
 76 assurances.
-Implementation: MET 65, PARTLY 3, NOT MET 8
-  NOT MET: C15, AR05, AR11, AR20, AS06, AS08, AS10, LS09
+Implementation: MET 66, PARTLY 3, NOT MET 7
+  NOT MET: C15, AR05, AR11, AS06, AS08, AS10, LS09
   PARTLY: LR07, LR14, LS08
-Test: PROVEN 45, PARTLY 26, NONE 5
-  NONE: C15, AR20, AS08, AS10, LS09
+Test: PROVEN 46, PARTLY 26, NONE 4
+  NONE: C15, AS08, AS10, LS09
   PARTLY: C01, C02, C03, C04, C09, C10, C11, C12, C13, AR03, AR05, AR06, AR10, AR11, AR19, AS01,
     AS05, AS06, LR07, LR14, LR17, LS01, LS02, LS07, LS08, LS10
 
@@ -171,7 +186,9 @@ AR18   MET             PROVEN     Ceilings tested. 2 mutants caught.
 AR19   MET             PARTLY     NOT MET until FS-31 was fixed. Slots, Mount data and ReadFile data
                                   are read twice (3 mutants caught). The second whole-version check
                                   at Mount is not shown to matter.
-AR20   NOT MET         NONE       FS-29. No test.
+AR20   MET             PROVEN     NOT MET until FS-29 was fixed. Both calls count the sectors with
+                                  no readable header copy. 3 mutants caught. See FS-34 for flash
+                                  that stops answering later in Mount.
 AS01   MET             PARTLY     Data goes out only through the SIV stream. KCV mutant caught. No
                                   test scans whole images for plaintext or keys after cuts and
                                   failures.
@@ -281,14 +298,14 @@ T09 PARTLY. Primitive vectors and the counter-block check exist. No image scan, 
 T10 PARTLY. Thread tests exist; no race-detector run.
 T11 PARTLY. Operation counts are asserted; stack is measured by hand.
 T12 PARTLY. Failures repeat from the seed. No dated record of the long endurance runs was found.
-T13 MET. 67 examples in the three docs compile (tools/doccheck); ssffs's own recipe is safe only
-     once FS-29 is fixed.
+T13 MET. 67 examples in the three docs compile (tools/doccheck); the recipes format only on
+     NOT_FORMATTED.
 T14 NOT MET. No port check for real hardware, and the docs do not say there is none.
 
 =====================================================================================================
 G  DECISIONS STILL TO CARRY OUT
 =====================================================================================================
-Code G01 (FS-29), G03 (FSR-8), G04 (AES-1, AES-2), G07 (FS-30).
+Code G03 (FSR-8), G04 (AES-1, AES-2), G07 (FS-30).
 Docs G02, G03, G04, G05, G06, G08, G09, G10, G11.
 
 =====================================================================================================
@@ -297,6 +314,6 @@ NOT TESTED
 - Real flash, ssfnand under these probes, ARM and other cross targets, 32-bit, big endian.
 - Timing: judged from the source, nothing measured.
 - The full ssf suite last passed on 69e9768. It was not run again for the audit (no code had
-  changed) or after the FS-31 fix (targeted checks only).
+  changed) or after the FS-31 and FS-29 fixes (targeted checks only).
 - FS-32 on an encrypted volume; FS-31 on real read errors.
 - Mutants remove one mechanism each. Where an entry has several, the others were not all removed.

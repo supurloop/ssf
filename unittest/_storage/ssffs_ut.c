@@ -5241,6 +5241,102 @@ static void _SSFFSUTReadOnce(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Formats the smallest volume with the tests' key; asserts the outcome and, unless OK, that     */
+/* nothing was programmed or erased.                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFormatMinAs(SSFFSOutcome_t expect)
+{
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_MAX;
+    SSFFSSimCounters_t counters;
+
+    SSFFSSimResetCounters(&_ssfFSUTSim);
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_MIN_SECTORS, _ssfFSUTKeyOpt,
+                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), SSF_FS_UT_SALT(_ssfFSUTKeyOpt),
+                           &outcome) == (expect == SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(outcome == expect);
+    SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+    SSF_ASSERT((expect == SSF_FS_OUTCOME_OK) ||
+               ((counters.programs == 0) && (counters.erases == 0)));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a flash that does not answer (audit FS-29, AR20): no header read succeeding is     */
+/* DEVICE at Mount and Format, with nothing written; any that does is NOT_FORMATTED if none      */
+/* decodes, so a bad unit does not stop the first format.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTNoAnswer(void)
+{
+    static const uint8_t *const keys[] =
+    {
+        NULL,
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        _ssfFSUTKey,
+#endif
+    };
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    uint32_t base;
+    uint16_t i;
+    uint8_t c;
+    size_t k;
+
+    for (k = 0; k < (sizeof(keys) / sizeof(keys[0])); k++)
+    {
+        _ssfFSUTKeyOpt = keys[k];
+
+        /* Every read fails (the device is off); once it answers, the file is there */
+        _SSFFSUTFresh(&vol, SSF_FS_MIN_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+        SSFFSUnmount(&vol);
+        SSFFSSimCutNow(&_ssfFSUTSim, SSF_FS_SIM_CUT_CLEAN);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_MIN_SECTORS, &outcome) == false);
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+        _SSFFSUTFormatMinAs(SSF_FS_OUTCOME_DEVICE);
+        SSFFSSimPowerOn(&_ssfFSUTSim);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_MIN_SECTORS);
+        _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+
+        /* No header copy reads, the rest of the device does and would take an erase */
+        for (i = 0; i < SSF_FS_MIN_SECTORS; i++)
+        {
+            for (c = 0; c < 2u; c++)
+            {
+                SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, ((uint32_t)i * SSF_FS_SECTOR_SIZE) +
+                                                 SSF_FS_HEADER_COPY_OFFSET(c)));
+            }
+        }
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_MIN_SECTORS, &outcome) == false);
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+        _SSFFSUTFormatMinAs(SSF_FS_OUTCOME_DEVICE);
+
+        /* A blank device where one header copy at most reads: formatted as any blank one */
+        for (c = 0; c < 2u; c++)
+        {
+            _SSFFSUTSimInit();
+            for (i = 0; i < SSF_FS_MIN_SECTORS; i++)
+            {
+                base = (uint32_t)i * SSF_FS_SECTOR_SIZE;
+                if ((i > 0u) || (c == 1u))
+                { SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, base)); }
+                if ((i > 0u) || (c == 0u))
+                {
+                    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim,
+                                                     base + SSF_FS_HEADER_COPY_OFFSET(1)));
+                }
+            }
+            SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_MIN_SECTORS, &outcome) == false);
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FORMATTED);
+            _SSFFSUTFormatMinAs(SSF_FS_OUTCOME_OK);
+            _SSFFSUTRemountRaw(&vol, SSF_FS_MIN_SECTORS);
+            SSFFSUnmount(&vol);
+        }
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs SSFFSSimIsBusy on the unit test simulator until the erase in flight completes.           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTDeviceIdle(void)
@@ -8667,6 +8763,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTWriteRead();
     _SSFFSUTWriteSame();
     _SSFFSUTReadOnce();
+    _SSFFSUTNoAnswer();
     _SSFFSUTRemove();
     _SSFFSUTRemoveSmallRoom();
     _SSFFSUTSpace();

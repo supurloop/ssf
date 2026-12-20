@@ -101,8 +101,8 @@ encryption; no heap.
   | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size |
   | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected |
   | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |
-  | `DEVICE` | `Format`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). After an erase failure, writes and reclaims can keep returning `DEVICE` until the next Mount (most likely with 2 sectors); mount again to retry the sector. |
-  | `NOT_FORMATTED` | `Mount` (false) | No valid sector header |
+  | `DEVICE` | `Format`, `Mount`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `Mount`, `Format`: no sector header could be read (the flash is not answering); nothing written: try again, never format on it. `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). After an erase failure, writes and reclaims can keep returning `DEVICE` until the next Mount (most likely with 2 sectors); mount again to retry the sector. |
+  | `NOT_FORMATTED` | `Mount` (false) | No valid sector header, though at least one could be read |
   | `MISMATCH` | `Mount` (false) | Formatted with another geometry or format version, or with a larger `SSF_FS_MAX_FILE_SIZE` than this build's |
   | `MISMATCH` | `Format` (false) | Format generation counter exhausted |
   | `KEY` | `Mount` (false) | Key missing, wrong, or given for an unencrypted volume |
@@ -131,7 +131,8 @@ encryption; no heap.
 
 static SSFFSVol_t _appVol;
 
-/* Never format on MISMATCH or KEY: that would erase a volume the build or key cannot read. */
+/* Format only on NOT_FORMATTED: on MISMATCH or KEY it would erase a volume the build or key */
+/* cannot read, and DEVICE is a flash that did not answer.                                   */
 bool AppFSStart(void *flashCtx)
 {
     SSFFSOutcome_t outcome;
@@ -524,7 +525,8 @@ rest keep their old headers and erase counts: Mount reports them in `needsEraseS
 | `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FS_SALT_SIZE` random bytes, fresh at each Format |
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` (`OK`); `false` with `DEVICE` (format again) or `MISMATCH`.
+**Returns:** `true` (`OK`); `false` with `DEVICE` (format again; if no sector header could be
+read, nothing was written) or `MISMATCH`.
 
 <a id="ssffsmount"></a>
 
@@ -547,8 +549,9 @@ be mounted again.
 | `keyLen` | in | `size_t` | `0` with no key, else `SSF_FS_KEY_SIZE` |
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` (`OK`); `false` with `NOT_FORMATTED`, `MISMATCH`, `KEY` or
-`TOO_MANY_FILES`.
+**Returns:** `true` (`OK`); `false` with `NOT_FORMATTED`, `MISMATCH`, `KEY`,
+`TOO_MANY_FILES` or `DEVICE` (no sector header could be read: the flash is not answering, mount
+again; never format on it).
 
 <a id="ssffsunmount"></a>
 

@@ -412,25 +412,26 @@ static bool _SSFFSEraseVerify(void *ctx, uint16_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if either header copy of sector i decodes to hdrOut, any format version.         */
+/* Returns true if either header copy of sector i decodes to hdrOut, any format version; counts  */
+/* the copies, 0 to 2, that failed to read in *readErrsOutOpt.                                   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSReadAnyHeader(void *ctx, uint16_t i, SSFFSHeader_t *hdrOut,
-                                bool *isReadErrOutOpt)
+                                uint8_t *readErrsOutOpt)
 {
     uint8_t buf[SSF_FS_HEADER_SIZE];
     uint8_t c;
 
     SSF_REQUIRE(hdrOut != NULL);
 
-    if (isReadErrOutOpt != NULL) *isReadErrOutOpt = false;
+    if (readErrsOutOpt != NULL) *readErrsOutOpt = 0;
     for (c = 0; c < 2u; c++)
     {
         /* Did this copy fail to read? */
         if (SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(c), buf,
                              sizeof(buf)) == false)
         {
-            /* Yes, note the read error and try the other copy */
-            if (isReadErrOutOpt != NULL) *isReadErrOutOpt = true;
+            /* Yes, count the read error and try the other copy */
+            if (readErrsOutOpt != NULL) (*readErrsOutOpt)++;
             continue;
         }
         if (_SSFFSHeaderDecode(buf, sizeof(buf), hdrOut)) return true;
@@ -491,12 +492,12 @@ static bool _SSFFSSectorHasFiles(void *ctx, uint16_t i, uint32_t oldGen)
 {
     uint8_t slot[SSF_FS_SLOT_REGION];
     SSFFSHeader_t hdr;
-    bool isReadErr;
+    uint8_t readErrs;
 
     SSF_REQUIRE(i < SSF_FS_MAX_SECTORS);
 
     /* Does no header copy decode? */
-    if (_SSFFSReadAnyHeader(ctx, i, &hdr, &isReadErr) == false) return isReadErr;
+    if (_SSFFSReadAnyHeader(ctx, i, &hdr, &readErrs) == false) return (readErrs > 0u);
     /* Is it another format version? */
     if (hdr.version != SSF_FS_FORMAT_VERSION) return true;
     /* Is it another generation? */
@@ -609,7 +610,9 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
     uint32_t maxEraseCount = 0;
     uint32_t newGen;
     uint16_t empties = 0;
+    uint16_t fails = 0;
     uint16_t i;
+    uint8_t readErrs;
     uint8_t pass;
     bool hasFiles;
     bool isBlank[SSF_FS_MAX_SECTORS];
@@ -635,12 +638,21 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
     for (i = 0; i < sectorCount; i++)
     {
         /* Does sector i have a valid header? */
-        if (_SSFFSReadHeader(ctxOpt, i, &hdr))
+        if (_SSFFSReadAnyHeader(ctxOpt, i, &hdr, &readErrs) &&
+            (hdr.version == SSF_FS_FORMAT_VERSION))
         {
             /* Yes, track the newest generation and highest erase count */
             if (hdr.generation > maxGen) maxGen = hdr.generation;
             if (hdr.eraseCount > maxEraseCount) maxEraseCount = hdr.eraseCount;
         }
+        if (readErrs == 2u) fails++;
+    }
+    /* Did no header copy read back? */
+    if (fails == sectorCount)
+    {
+        /* Yes, a device that does not answer: an erase now could land on a volume (FS-29) */
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
+        return false;
     }
     /* Are the generations exhausted? */
     if (maxGen == 0xfffffffful)
@@ -927,22 +939,33 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     bool isDerived = false;
 #endif
+    uint16_t fails = 0;
     uint16_t i;
+    uint8_t readErrs;
 
     SSF_REQUIRE(vol != NULL);
 
     /* Newest generation and highest erase count; any foreign format version is a mismatch */
     for (i = 0; i < vol->sectorCount; i++)
     {
-        if (_SSFFSReadAnyHeader(vol->ctx, i, &hdr, NULL) == false) continue;
+        if (_SSFFSReadAnyHeader(vol->ctx, i, &hdr, &readErrs) == false)
+        {
+            if (readErrs == 2u) fails++;
+            continue;
+        }
         /* Is it a foreign format version? */
         if (hdr.version != SSF_FS_FORMAT_VERSION) return SSF_FS_OUTCOME_MISMATCH;
         isAny = true;
         if (hdr.generation > gen) gen = hdr.generation;
         if (hdr.eraseCount > maxErase) maxErase = hdr.eraseCount;
     }
-    /* Was no header found? */
-    if (isAny == false) return SSF_FS_OUTCOME_NOT_FORMATTED;
+    /* Was no header found? Every read failing is a device that does not answer, not a blank */
+    /* one, which the caller would format (FS-29)                                            */
+    if (isAny == false)
+    {
+        return (fails == vol->sectorCount) ? SSF_FS_OUTCOME_DEVICE :
+                                             SSF_FS_OUTCOME_NOT_FORMATTED;
+    }
     vol->generation = gen;
 
     for (i = 0; i < vol->sectorCount; i++)

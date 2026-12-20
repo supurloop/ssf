@@ -36,8 +36,8 @@
 #   MAXW, TIMING   maxWriteBytes and freeBytes are estimates
 #   FMTMIX         a cut Format that had to erase a sector with files (SSFFSFormat())
 #   RESIDUE        zeros left past the length after an OLDER_VERSION read
-# A decayN history on 2 sectors also ends, as a pass, at a Mount NOT_FORMATTED when decay has hit
-# both header copies of the only sector with a header: two copies carry one decay, not two.
+# A decayN history on 2 sectors also ends, as a pass, at a Mount NOT_FORMATTED or DEVICE when decay
+# has hit both header copies of the only sector with a header: two copies carry one decay, not two.
 
 set -u
 

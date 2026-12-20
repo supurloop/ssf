@@ -351,7 +351,7 @@ AR19 [D] A transient bad read does not become a loss in reclaim, Mount or ReadFi
      Under: F06.
      Refuted by: a file erased after one bad read of an intact record.
 
-AR20 [S] Flash that does not answer is not a blank volume
+AR20 [D] Flash that does not answer is not a blank volume
      Shall: if no sector header can be read at all, Mount and Format return DEVICE and write
        nothing, as LR13. The documented recipe then does not format over good files.
      Under: F03, F06 lasting for the whole call.
@@ -730,7 +730,7 @@ T14  Port. The port contract P02 to P05 has a check an integrator can run on rea
 =====================================================================================================
 G  GAPS IN THE INTERFACE (found while writing this; all settled by the decisions below)
 =====================================================================================================
-G01  SETTLED (decision 2, AR20); code and docs to be changed.
+G01  SETTLED (decision 2, AR20); code and docs changed 2026-12-20 (FS-29).
      [ssffs] Flash that does not answer at Mount. [experiment] ssffsr returns DEVICE (LR13). ssffs
      has no DEVICE row for Mount and returns NOT_FORMATTED, for which the documented recipe formats.
      Reproduced on ssffssim: volume with file "x", every read failing at Mount, outcome

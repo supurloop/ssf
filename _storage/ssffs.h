@@ -92,7 +92,7 @@ typedef enum
     SSF_FS_OUTCOME_BUF_TOO_SMALL,
     SSF_FS_OUTCOME_CORRUPT,            /* File content lost; other files are unaffected */
     SSF_FS_OUTCOME_AUTH_FAIL,          /* Encrypted file failed authentication */
-    SSF_FS_OUTCOME_DEVICE,             /* Flash program or erase failed */
+    SSF_FS_OUTCOME_DEVICE,             /* Flash program or erase failed, or no header reads */
     SSF_FS_OUTCOME_NOT_FORMATTED,
     SSF_FS_OUTCOME_MISMATCH,           /* Volume geometry or format version differs from build */
     SSF_FS_OUTCOME_KEY,                /* Key missing, wrong, or given for an unencrypted volume */

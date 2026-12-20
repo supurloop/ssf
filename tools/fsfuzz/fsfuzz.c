@@ -419,9 +419,9 @@ static void verifyAll(bool afterMount)
 static const uint8_t *keyOpt(void) { return gEnc ? gKey : NULL; }
 static size_t keyLen(void) { return gEnc ? SSF_FS_KEY_SIZE : 0; }
 
-/* True if many-decay damage past what ssffs promises to survive explains NOT_FORMATTED: no header */
-/* copy on flash decodes, and one sector's two copies are both written. Seen on 2 sectors, when   */
-/* the other one is blank after an erase.                                                        */
+/* True if many-decay damage past what ssffs promises to survive explains NOT_FORMATTED (DEVICE  */
+/* if no copy reads either): no header copy on flash decodes, and one sector's two copies are    */
+/* both written. Seen on 2 sectors, when the other one is blank after an erase.                  */
 static bool isHeaderDecayed(void)
 {
     SSFFSHeader_t hdr;
@@ -461,7 +461,8 @@ static void mountChecked(void)
     if (SSFFSMount(&gVol, &gSim, (uint16_t)gNSec, keyOpt(), keyLen(), &oc) == false)
     {
         tr("MOUNT -> false %s", ocName(oc));
-        if (oc == SSF_FS_OUTCOME_NOT_FORMATTED && isHeaderDecayed())
+        if ((oc == SSF_FS_OUTCOME_NOT_FORMATTED || oc == SSF_FS_OUTCOME_DEVICE) &&
+            isHeaderDecayed())
         {
             /* The history ends here, as a pass; its counts are not in the summary */
             gRunning = false;

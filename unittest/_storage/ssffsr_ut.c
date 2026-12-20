@@ -288,6 +288,9 @@ static uint32_t _ssfFSRUTBusy;         /* Erase busy polls of every simulator in
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTSimInit(void)
 {
+    static uint32_t inits;
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+
     if (_ssfFSRUTSimUp)
     {
         /* An erase still running finishes first, as the device would on its own */
@@ -298,6 +301,11 @@ static void _SSFFSRUTSimInit(void)
     SSFFSSimInit(&_ssfFSRUTSim, _ssfFSRUTMem, sizeof(_ssfFSRUTMem), SSF_FSR_UT_SECTORS,
                  SSF_FSR_SECTOR_SIZE, SSF_FSR_PROGRAM_UNIT, _ssfFSRUTEraseCounts);
     SSFFSSimSetEraseBusy(&_ssfFSRUTSim, _ssfFSRUTBusy);
+    /* A seed of its own for each device, the same every run: cuts land at different places */
+    memset(seed, 0, sizeof(seed));
+    SSF_PUTU32LE(seed, inits);
+    inits++;
+    SSFFSSimSetSeed(&_ssfFSRUTSim, seed, sizeof(seed));
     _ssfFSRUTSimUp = true;
 }
 
@@ -638,7 +646,10 @@ static void _SSFFSRUTFormatCut(void)
             isTorn = (_SSFFSRUTGetHeader(isNew ? 0 : 3u, &hdr) == false) &&
                      (_SSFFSRUTIsBlank(&_ssfFSRUTMem[(isNew ? 0 : 3u) * ss],
                                        SSF_FSR_HEADER_SIZE) == false);
-            SSF_ASSERT(isNew == (k >= 2u));
+            /* A header program cut in its padding leaves a whole header */
+            SSF_ASSERT((isNew == (k >= 2u)) ||
+                       ((k == 1u) && ((kind == SSF_FS_SIM_CUT_PREFIX) ||
+                                      (kind == SSF_FS_SIM_CUT_NEARLY_DONE))));
             if (isNew) SSF_ASSERT(memcmp(&_ssfFSRUTMem[ss], &_ssfFSRUTSnap[ss], 2u * ss) == 0);
             else SSF_ASSERT(memcmp(_ssfFSRUTMem, _ssfFSRUTSnap, 3u * ss) == 0);
 
@@ -1358,6 +1369,9 @@ static SSFFSROutcome_t _SSFFSRUTAppendRec(SSFFSRVol_t *vol, size_t len, bool exp
     return outcome;
 }
 
+/* A cut left a record whose padding may not have landed: it reads, only its padding is not zero */
+static bool _ssfFSRUTIsPadCut;
+
 /* --------------------------------------------------------------------------------------------- */
 /* Asserts the record image (header, payload, CRC-32, zero padding) of a pattern record of len   */
 /* bytes at logical offset, at pos in sector i, built independently of the module.               */
@@ -1377,7 +1391,7 @@ static void _SSFFSRUTCheckRecordImage(uint16_t i, uint32_t pos, uint64_t offset,
     for (j = 0; j < len; j++) SSF_ASSERT(p[8u + j] == _SSFFSRUTPattern(offset, len, j));
     crc = SSFCRC32(p, 8u + len, SSF_CRC32_INITIAL);
     SSF_ASSERT(SSF_GETU32LE(&p[8u + len]) == crc);
-    for (j = 12u + len; j < size; j++) SSF_ASSERT(p[j] == 0);
+    for (j = 12u + len; j < size; j++) SSF_ASSERT((p[j] == 0) || _ssfFSRUTIsPadCut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1834,10 +1848,13 @@ static void _SSFFSRUTAppendFail(void)
             if (isOk) SSF_ASSERT(m.endOffset > end);
             if (m.endOffset > end) count++;
             else SSF_ASSERT(m.endOffset == end);
+            _ssfFSRUTIsPadCut = (kind == SSF_FS_SIM_CUT_PREFIX) ||
+                                (kind == SSF_FS_SIM_CUT_NEARLY_DONE);
             SSF_ASSERT(_SSFFSRUTWalk(&m) == count);
             _SSFFSRUTAppendRec(&m, SSF_FSR_UT_LEN(20u), true);
             _SSFFSRUTCheckSameAsMount(&m);
             SSF_ASSERT(_SSFFSRUTWalk(&m) == (count + 1u));
+            _ssfFSRUTIsPadCut = false;
             SSFFSRUnmount(&m);
         }
     }

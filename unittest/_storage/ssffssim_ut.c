@@ -213,6 +213,81 @@ static void _SSFFSSimUTRules(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests PREFIX cuts (bytes that landed, one in part, then none) and NEARLY_DONE cuts (1 to */
+/* 3 bits short) of a program of zeros over 0xFF and of an erase of zeros (SIM-1).               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTCutOrdered(size_t pu)
+{
+    SSFFSSim_t sim;
+    uint8_t zeros[64];
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+    uint32_t counts[4] = { 0, 0, 0, 0 };
+    uint32_t len;
+    uint32_t minAt;
+    uint32_t maxAt;
+    uint32_t bits;
+    uint32_t s;
+    uint32_t i;
+    uint8_t landed;
+    uint8_t isErase;
+
+    memset(zeros, 0, sizeof(zeros));
+    memset(seed, 0, sizeof(seed));
+    _SSFFSSimUTInit(&sim, pu);
+    for (isErase = 0; isErase < 2u; isErase++)
+    {
+        len = isErase ? SSF_FS_SIM_UT_SECTOR_SIZE : (uint32_t)sizeof(zeros);
+        landed = isErase ? 0xffu : 0x00u;
+        minAt = len;
+        maxAt = 0;
+        for (s = 0; s < 400u; s++)
+        {
+            SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+            for (i = 0; isErase && (i < len); i += (uint32_t)sizeof(zeros))
+            { SSF_ASSERT(SSFFSSimProgram(&sim, i, zeros, sizeof(zeros))); }
+            SSF_PUTU32LE(seed, s);
+            SSFFSSimSetSeed(&sim, seed, sizeof(seed));
+            SSFFSSimCutAt(&sim, 0, (s & 1u) ? SSF_FS_SIM_CUT_PREFIX : SSF_FS_SIM_CUT_NEARLY_DONE);
+            if (isErase) SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+            else SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, sizeof(zeros)) == false);
+            SSFFSSimPowerOn(&sim);
+            if (s & 1u)
+            {
+                /* Prefix: past the byte at the cut nothing changed */
+                for (i = 0; (i < len) && (_ssfFSSimUTMem[i] == landed); i++) { }
+                SSF_ASSERT((i >= (len - 1u)) ||
+                           _SSFFSSimUTAllEqual(&_ssfFSSimUTMem[i + 1u], len - (i + 1u),
+                                               (uint8_t)~landed));
+                minAt = SSF_MIN(minAt, i);
+                maxAt = SSF_MAX(maxAt, i);
+            }
+            else
+            {
+                /* Nearly done: 1 to 3 bits short */
+                bits = _SSFFSSimUTBits(_ssfFSSimUTMem, len);
+                if (isErase) bits = (8u * len) - bits;
+                SSF_ASSERT((bits >= 1u) && (bits <= 3u));
+                counts[bits]++;
+            }
+            /* Nothing outside the op */
+            SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[len], SSF_FS_SIM_UT_MEM_SIZE - len,
+                                           0xffu));
+        }
+        /* The cut place spans the op */
+        SSF_ASSERT((minAt < (len / 8u)) && (maxAt > (len - (len / 8u))));
+    }
+    SSF_ASSERT((counts[1] > 0) && (counts[2] > 0) && (counts[3] > 0));
+
+    /* A nearly done cut of an op that changes nothing changes nothing */
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_NEARLY_DONE);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_MEM_SIZE, 0xffu));
+    SSFFSSimPowerOn(&sim);
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests power cuts, device failures, bit flips and unreadable units.                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimUTFaults(size_t pu)
@@ -301,6 +376,9 @@ static void _SSFFSSimUTFaults(size_t pu)
     { SSF_ASSERT(_SSFFSSimUTBits(&_ssfFSSimUTMem[i], 64u) == 1u); }
     SSF_ASSERT(_ssfFSSimUTEraseCounts[0] == 1);
     SSFFSSimDeInit(&sim);
+
+    /* Prefix and nearly done cuts of programs and erases, over many seeds (SIM-1) */
+    _SSFFSSimUTCutOrdered(pu);
 
     /* Device failure: the op fails with no change, power stays on */
     _SSFFSSimUTInit(&sim, pu);

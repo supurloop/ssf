@@ -72,7 +72,7 @@ FS-12   Info    ssffs    DONE ssffs.md: "volumes under one key cannot exchange f
 FS-13   Info    ssffs    DONE (no change) Mount resolves a leftover name once per slot, not once per name
 FSR-4   Info    ssffsr   DONE ssffsr.md: two DEVICE in a row occur; END, BUF_TOO_SMALL move Tell
 FSR-5   Info    ssffsr   DONE one decayed bit in the tag of the only header: Mount KEY (FSR-7)
-SIM-1   Info    ssffssim cut and decay models that can hide library bugs
+SIM-1   Info    ssffssim DONE cut models that can hide library bugs
 
 Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence), FS-21,
 FS-23 with FS-17 with FS-18 (tombstone release), FS-8 with FS-11 (the reclaim path of FS-5), FS-10,
@@ -1015,7 +1015,7 @@ ssfcrypt or ssfprng as ssffs and ssffsr use them.
 - Nonces: with a fresh Mount seed 0 of 12 first counter blocks repeat after a rollback; with a
   reused seed 12 of 12 do, as ssffsr.md says.
 
-SIM-1  Info  [reading by the reviewer]  _storage/ssffssim.c
+SIM-1  Info  DONE  [reading by the reviewer]  _storage/ssffssim.c
     The simulator is strict where it matters (a program over a byte that is not 0xFF traps;
     programs only clear bits). What it does not model, so tests on it cannot show:
     - Marginal bits: every read of a cell gives the same value. FS-6 and FS-9 need them, as do
@@ -1028,6 +1028,22 @@ SIM-1  Info  [reading by the reviewer]  _storage/ssffssim.c
     Small points: SSFFSSimDeInit() traps with an erase in flight, which Unmount does not wait
     for; SSFFSSimProgram() checks its arguments before the power-off test; late and silent
     failures are counted, though ssffssim.md says failures are not.
+    DONE (12-20): two cut kinds, for programs and erases. SSF_FS_SIM_CUT_PREFIX lands up to a
+      seeded byte, then nothing; SSF_FS_SIM_CUT_NEARLY_DONE lands but for 1 to 3 seeded bits.
+      Every cut test that runs all kinds has them. The ssffs and ssffsr tests now give each
+      simulated device its own seed (the same every run); all had one, so a cut landed at the
+      same relative place each time.
+    Found: no library bug. Three test checks assumed the old shapes (ssffs: a new generation read
+      from header copy 1 only; ssffsr: zero padding after a record, and no header from a cut
+      header program, though at unit 16 its end is padding).
+    Against the libraries before FS-28 and FSR-7, without their own tests: _SSFFSUTFormatCutNoHeader
+      now fails for FS-28 at both units; no general test fails for FSR-7, whose own test covers
+      every tag bit.
+    Left to tests made for them: marginal bits, a unit a cut leaves unreadable, a cut on a later
+      op with an erase in flight (SSFFSSimCutNow does that), and the small points.
+    Checks: ssffssim unit test PASS (also ASan + UBSan); ssffs and ssffsr unit tests at PU 1 and
+      16 PASS, and on other seeds: ssffs 10 runs at unit 1 and 40 at unit 16, ssffsr 60 and 120;
+      doccheck PASS. ssffs at unit 1 takes about 100 s (was about 60).
 
 =====================================================================================================
 RUNS

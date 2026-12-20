@@ -43,6 +43,8 @@ injects power cuts, device failures, bit decay and read errors.
   | `SSF_FS_SIM_CUT_CLEAN` | No effect | No effect |
   | `SSF_FS_SIM_CUT_TORN` | Clears a seeded random subset (about half) of the bits it would clear | Sets about half of the sector's 0 bits to 1 |
   | `SSF_FS_SIM_CUT_SPARSE` | Clears at most one of those bits per 64 bytes | Sets one bit per 64 bytes; the header may still read as valid |
+  | `SSF_FS_SIM_CUT_PREFIX` | Lands up to a seeded byte, that byte in part, then nothing | The same: the sector's start is erased, its end is not |
+  | `SSF_FS_SIM_CUT_NEARLY_DONE` | Lands except for 1 to 3 seeded bits | The same: 1 to 3 bits stay 0 |
 
   The cut op returns `false` and the device stays off (every op and read returns `false`, no
   effect) until `SSFFSSimPowerOn()`; contents survive.
@@ -54,7 +56,8 @@ injects power cuts, device failures, bit decay and read errors.
   `SSF_FS_SIM_MAX_DECAYED`).
 - **Deterministic:** torn patterns come from a PRNG seeded with zeros at init, or by
   `SSFFSSimSetSeed()`; a run is reproducible from its seed and op indexes.
-- **Counters:** a torn or sparse op counts; a clean cut, a failure, or an op while off does not.
+- **Counters:** an op cut other than clean counts; a clean cut, a failure, or an op while off
+  does not.
 - **Threads:** no lock. One `ssffs`/`ssffsr` volume per instance is safe (the volume lock
   covers it); otherwise serialize the calls.
 
@@ -122,7 +125,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 2.6 KB | — | 580–600 B | — |
+| 3.1 KB | — | 680–700 B | — |
 
 - `SSFFSSim_t` is caller-owned: 256 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).

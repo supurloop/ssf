@@ -52,6 +52,8 @@ typedef enum
     SSF_FS_SIM_CUT_CLEAN,              /* The cut op has no effect */
     SSF_FS_SIM_CUT_TORN,               /* The cut op takes partial, seeded effect */
     SSF_FS_SIM_CUT_SPARSE,             /* The cut op changes one seeded bit per 64 bytes (D95) */
+    SSF_FS_SIM_CUT_PREFIX,             /* The cut op lands up to a seeded place, then nothing */
+    SSF_FS_SIM_CUT_NEARLY_DONE,        /* The cut op lands except for 1 to 3 seeded bits */
     SSF_FS_SIM_CUT_MAX
 } SSFFSSimCut_t;
 

@@ -428,10 +428,18 @@ static void _SSFFSUTSlotCodec(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTSimInit(void)
 {
+    static uint32_t inits;
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+
     if (_ssfFSUTSimUp) SSFFSSimDeInit(&_ssfFSUTSim);
     memset(&_ssfFSUTSim, 0, sizeof(_ssfFSUTSim));
     SSFFSSimInit(&_ssfFSUTSim, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS,
                  SSF_FS_SECTOR_SIZE, SSF_FS_PROGRAM_UNIT, NULL);
+    /* A seed of its own for each device, the same every run: cuts land at different places */
+    memset(seed, 0, sizeof(seed));
+    SSF_PUTU32LE(seed, inits);
+    inits++;
+    SSFFSSimSetSeed(&_ssfFSUTSim, seed, sizeof(seed));
     _ssfFSUTSimUp = true;
 }
 
@@ -805,7 +813,12 @@ static void _SSFFSUTFormatCut(void)
             newCount = 0;
             for (i = 0; i < SSF_FS_UT_SECTORS; i++)
             {
-                if (_SSFFSUTGetHeader(i, &hdr) && (hdr.generation == 2u)) newCount++;
+                /* Either copy: a cut may leave only the second whole */
+                if ((_SSFFSUTGetHeader(i, &hdr) ||
+                     _SSFFSHeaderDecodeForTest(&_ssfFSUTMem[(i * ss) +
+                                                            SSF_FS_HEADER_COPY_OFFSET(1)],
+                                               SSF_FS_HEADER_PROG_SIZE, &hdr)) &&
+                    (hdr.generation == 2u)) newCount++;
             }
             SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
             if (newCount == 0)

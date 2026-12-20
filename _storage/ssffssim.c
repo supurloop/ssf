@@ -44,6 +44,7 @@
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FS_SIM_MAGIC (0x4e4f5253ul)    /* 'NORS' */
 #define SSF_FS_SIM_SPARSE_SPAN (64u)        /* A sparse cut changes one bit per this many bytes */
+#define SSF_FS_SIM_NEARLY_BITS (3u)         /* Most bits a nearly done cut leaves out */
 
 typedef enum
 {
@@ -150,6 +151,87 @@ static void _SSFFSSimRandom(SSFFSSim_t *sim, uint8_t *maskOut, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns a seeded random value below limit.                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFFSSimRandomBelow(SSFFSSim_t *sim, size_t limit)
+{
+    uint8_t rnd[4];
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(limit > 0);
+
+    _SSFFSSimRandom(sim, rnd, sizeof(rnd));
+    return (size_t)SSF_GETU32LE(rnd) % limit;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Applies a PREFIX or NEARLY_DONE cut to len bytes at offset: a program of dataOpt, or an erase */
+/* if NULL (SIM-1).                                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimCutOrdered(SSFFSSim_t *sim, uint32_t offset, const uint8_t *dataOpt,
+                                size_t len, SSFFSSimCut_t kind)
+{
+    size_t missAt[SSF_FS_SIM_NEARLY_BITS];
+    uint8_t missMask[SSF_FS_SIM_NEARLY_BITS];
+    uint8_t mask = 0;
+    uint8_t change;
+    uint8_t *mem;
+    size_t landed = len;
+    size_t misses = 0;
+    size_t at;
+    size_t i;
+    size_t k;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(len > 0);
+    SSF_REQUIRE((kind == SSF_FS_SIM_CUT_PREFIX) || (kind == SSF_FS_SIM_CUT_NEARLY_DONE));
+
+    mem = &sim->mem[offset];
+    if (kind == SSF_FS_SIM_CUT_PREFIX)
+    {
+        /* The byte at the cut lands in part */
+        landed = _SSFFSSimRandomBelow(sim, len);
+        _SSFFSSimRandom(sim, &mask, 1);
+    }
+    else
+    {
+        /* Pick the bits that do not land: each the next one the op changes, from a seeded place */
+        misses = 1u + _SSFFSSimRandomBelow(sim, SSF_FS_SIM_NEARLY_BITS);
+        for (i = 0; i < misses; i++)
+        {
+            missAt[i] = _SSFFSSimRandomBelow(sim, len);
+            missMask[i] = (uint8_t)(1u << _SSFFSSimRandomBelow(sim, 8u));
+            for (k = 0, change = 0; k < len; k++)
+            {
+                at = missAt[i];
+                change = (dataOpt != NULL) ? (uint8_t)(mem[at] & (uint8_t)~dataOpt[at]) :
+                                             (uint8_t)~mem[at];
+                if (change != 0) break;
+                missAt[i] = (at + 1u) % len;
+            }
+            /* Does the op change nothing? */
+            if (change == 0) return;
+            while ((change & missMask[i]) == 0)
+            { missMask[i] = (uint8_t)((missMask[i] << 1) | (missMask[i] >> 7)); }
+        }
+    }
+    for (i = 0; i < len; i++)
+    {
+        /* Is this byte past the cut? */
+        if (i > landed) break;
+        change = (dataOpt != NULL) ? (uint8_t)(mem[i] & (uint8_t)~dataOpt[i]) : (uint8_t)~mem[i];
+        if (i == landed) change &= mask;
+        mem[i] ^= change;
+    }
+    for (i = 0; i < misses; i++)
+    {
+        /* Back to the old value: 1 before a program, 0 before an erase */
+        if (dataOpt != NULL) mem[missAt[i]] |= missMask[i];
+        else mem[missAt[i]] &= (uint8_t)~missMask[i];
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if any unit marked unreadable lies in [offset, offset + len).                    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSSimIsUnreadable(const SSFFSSim_t *sim, uint32_t offset, size_t len)
@@ -206,7 +288,7 @@ static void _SSFFSSimEraseComplete(SSFFSSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Applies a cut of kind to an erase of the sector at offset: CLEAN no effect, else torn/sparse. */
+/* Applies a cut of kind to an erase of the sector at offset; CLEAN has no effect.               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimEraseTear(SSFFSSim_t *sim, uint32_t offset, SSFFSSimCut_t kind)
 {
@@ -216,7 +298,9 @@ static void _SSFFSSimEraseTear(SSFFSSim_t *sim, uint32_t offset, SSFFSSimCut_t k
     SSF_REQUIRE(sim != NULL);
 
     if (kind == SSF_FS_SIM_CUT_CLEAN) return;
-    if (kind == SSF_FS_SIM_CUT_SPARSE)
+    if ((kind == SSF_FS_SIM_CUT_PREFIX) || (kind == SSF_FS_SIM_CUT_NEARLY_DONE))
+    { _SSFFSSimCutOrdered(sim, offset, NULL, sim->sectorSize, kind); }
+    else if (kind == SSF_FS_SIM_CUT_SPARSE)
     {
         /* Sparse: one bit set to 1 per span, an erase cut early (D95) */
         for (k = 0; k < sim->sectorSize; k += SSF_FS_SIM_SPARSE_SPAN)
@@ -365,7 +449,10 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
         sim->isPoweredOff = true;
         if (sim->cutKind == SSF_FS_SIM_CUT_CLEAN) return false;
         _SSFFSSimForgetDecayed(sim, offset, len);
-        if (sim->cutKind == SSF_FS_SIM_CUT_SPARSE)
+        if ((sim->cutKind == SSF_FS_SIM_CUT_PREFIX) ||
+            (sim->cutKind == SSF_FS_SIM_CUT_NEARLY_DONE))
+        { _SSFFSSimCutOrdered(sim, offset, data, len, sim->cutKind); }
+        else if (sim->cutKind == SSF_FS_SIM_CUT_SPARSE)
         {
             /* Sparse: at most one bit the op would clear per span, an op cut early (D95) */
             for (i = 0; i < len; i += SSF_FS_SIM_SPARSE_SPAN)

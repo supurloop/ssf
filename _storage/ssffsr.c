@@ -69,7 +69,6 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Module variables                                                                              */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _ssffsrMountCount;     /* Source of mount ids that tie readers to a mount */
 #if SSF_CONFIG_FSR_UNIT_TEST == 1
 void (*_ssffsrCtrTestHook)(const uint8_t *ctrBlock, uint32_t offset, uint32_t len) = NULL;
 #endif /* SSF_CONFIG_FSR_UNIT_TEST */
@@ -1792,12 +1791,15 @@ static void _SSFFSRSetOutcome(SSFFSROutcome_t *outcomeOutOpt, SSFFSROutcome_t ou
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Clears vol; the subkeys are wiped in a way the compiler keeps.                                */
+/* Clears vol but for its mount count; the subkeys are wiped in a way the compiler keeps.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRZeroVol(SSFFSRVol_t *vol)
 {
+    uint32_t mountId;
+
     SSF_REQUIRE(vol != NULL);
 
+    mountId = vol->mountId;
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     SSFCryptSecureZero(vol->encKey, sizeof(vol->encKey));
     SSFCryptSecureZero(vol->macKey, sizeof(vol->macKey));
@@ -1805,6 +1807,7 @@ static void _SSFFSRZeroVol(SSFFSRVol_t *vol)
     SSFCryptSecureZero(&vol->prng, sizeof(vol->prng));
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     memset(vol, 0, sizeof(SSFFSRVol_t));
+    vol->mountId = mountId;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1995,10 +1998,10 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
     if (vol->encrypted) SSFPRNGInitContext(&vol->prng, seedOpt, SSF_FSR_SEED_SIZE);
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
-    /* A new id per mount, never 0, so readers of an earlier mount are rejected */
-    _ssffsrMountCount++;
-    if (_ssffsrMountCount == 0) _ssffsrMountCount++;
-    vol->mountId = _ssffsrMountCount;
+    /* A new id per mount, never 0, so readers of an earlier mount are rejected. It is counted in */
+    /* the volume: Mounts of different volumes may overlap (FSR-8)                                */
+    vol->mountId++;
+    if (vol->mountId == 0) vol->mountId++;
     SSF_FSR_THREAD_SYNC_INIT(vol);
     vol->magic = SSF_FSR_INIT_MAGIC;
     _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);

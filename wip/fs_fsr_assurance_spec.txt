@@ -7,7 +7,7 @@ Purpose    : what an application may rely on, stated so that the implementation 
 Sources    : docs/_storage/ssffs.md, docs/_storage/ssffsr.md, _storage/ssffs.h, _storage/ssffsr.h,
              _opt/ssffs_opt.h, _opt/ssffsr_opt.h. Not the .c files or the tests, except where a
              GAP below says so.
-Status     : settled 2026-12-20 by the 15 decisions at the end. Where the docs or the code differ
+Status     : settled 2026-12-20 by the 16 decisions at the end. Where the docs or the code differ
              from an entry marked [S], this file is the standard and they are to be changed.
 Ids        : stable. Never renumber; add at the end of a group, mark a dropped one WITHDRAWN.
              They are not the finding ids (FS-n, FSR-n) of fs_fsr_deps_audit.txt.
@@ -68,7 +68,7 @@ P07  No call overlaps the same volume's Mount or Unmount. Format never runs on a
      mounted on. No call from an interrupt handler.
 P08  [ssffsr] A reader is used by one thread at a time and only with the mount it was initialized on.
 P09  Caller memory (volume, reader, buffers, strings) is valid for its stated size. The volume is
-     zeroed before its first Mount.
+     zeroed before its first Mount, and [ssffsr] never again while a reader of it may be used.
 P10  The application formats only on NOT_FORMATTED, never on MISMATCH, KEY or DEVICE, and never
      retries a KEY failure without the key. KEY means a missing key, a wrong key or altered flash:
      it checks the key by its own means, and formats after KEY only by deliberate policy.
@@ -195,10 +195,11 @@ C15  [S] Volumes are independent
        within a module and between the two. A reader of one mount is never taken for a reader of
        another.
      Under: F10, with thread support on, given P06.
-     Refuted by: a data race on state shared by two volumes; two mounts with the same identity.
+     Refuted by: a data race on state shared by two volumes; a reader accepted by another mount
+       than its own.
 
 C13  [D] No heap, bounded RAM
-     Shall: no heap use. Static RAM is none [ssffs] and 4 bytes [ssffsr]. Stack use is bounded and
+     Shall: no heap use. Static RAM is none. Stack use is bounded and
        within the documented peak for the documented configurations.
      Under: F01 to F09.
      Refuted by: an allocator symbol; recursion or a variable-length array; a measured stack above
@@ -828,6 +829,9 @@ DECISIONS (the owner's)
 15  2026-12-20  A cut record that reclaim was voiding when power was lost again may, with marginal
     bits, bring a removed file back: accepted as a limit and documented. Not chosen: reclaiming the
     sector that holds it first; measuring it before deciding. Changes AR05, AR11.
+16  2026-12-20  ssffsr counts mounts in each volume, not in a counter shared by all. The application
+    must not zero a volume again while a reader of it may be used. Not chosen: a shared counter with
+    a mutex and an init call; forbidding Mounts that overlap. Changes P09, C13, C15.
 
 =====================================================================================================
 OUT OF SCOPE

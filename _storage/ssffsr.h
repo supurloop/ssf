@@ -171,7 +171,7 @@ typedef struct
     uint32_t headSequence;
     uint32_t oldestSequence;           /* Sequence of the oldest window sector */
     uint32_t headPos;                  /* Byte in the head sector where the next record goes */
-    uint32_t mountId;                  /* Ties readers to this mount */
+    uint32_t mountId;                  /* Mounts so far; ties readers to this one */
     uint16_t sectorCount;
     uint16_t head;                     /* Sector being written */
     uint16_t oldest;                   /* Oldest sector in the window */

@@ -557,24 +557,31 @@ static void Seed(uint8_t *seed)
     uint64_t a = Mix(g_seed ^ (0xabcdef12345ull * (++g_mountCtr))), b = Mix(a + 77u); size_t i;
     for (i = 0; i < SSF_FSR_SEED_SIZE; i++) seed[i] = (uint8_t)(((i < 8) ? a : b) >> (8u * (i & 7u)));
 }
+/* true if g_vol is zero but for its mount count, which outlives Unmount */
+static bool VolCleared(void)
+{
+    SSFFSRVol_t v = g_vol; size_t i;
+    v.mountId = 0;
+    for (i = 0; i < sizeof(v); i++) { if (((const uint8_t *)&v)[i] != 0) return false; }
+    return true;
+}
 static bool MountKey(int key, SSFFSROutcome_t *oc)
 {
-    uint8_t seed[SSF_FSR_SEED_SIZE]; bool ok; size_t i; const uint8_t *z = (const uint8_t *)&g_vol;
+    uint8_t seed[SSF_FSR_SEED_SIZE]; bool ok; uint32_t id = g_vol.mountId;
     Seed(seed);
-    memset(&g_vol, 0, sizeof(g_vol));
     ok = SSFFSRMount(&g_vol, &g_sim, g_n, (key >= 0) ? g_keys[key] : NULL, (key >= 0) ? 32u : 0u,
                      (key >= 0) ? seed : NULL, oc);
     CHECK(ok == (*oc == SSF_FSR_OUTCOME_OK), "Mount ret %d outcome %s", ok, OC(*oc));
-    if (!ok) { for (i = 0; i < sizeof(g_vol); i++) CHECK(z[i] == 0, "failed Mount left vol not zeroed"); }
+    CHECK(g_vol.mountId == (id + (ok ? 1u : 0u)), "Mount count %u, was %u", g_vol.mountId, id);
+    if (!ok) { CHECK(VolCleared(), "failed Mount left vol not zeroed"); }
     s_mounts++;
     return ok;
 }
 static void Unmount(void)
 {
-    size_t i; const uint8_t *z = (const uint8_t *)&g_vol;
     if (!g_mounted) return;
     SSFFSRUnmount(&g_vol);
-    for (i = 0; i < sizeof(g_vol); i++) CHECK(z[i] == 0, "Unmount left vol not zeroed");
+    CHECK(VolCleared(), "Unmount left vol not zeroed");
     g_mounted = false;
 }
 static void InitDevice(void)

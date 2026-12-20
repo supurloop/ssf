@@ -90,10 +90,22 @@ FS-32   DONE 2026-12-20: a removed file could come back after a marginal cut slo
         cost in space was not studied). Encrypted files always store a 16-byte tag, so by reading
         they are not affected; not run.
 
-FSR-8   Two ssffsr volumes can get the same mount identity
+FSR-8   DONE 2026-12-20: two ssffsr volumes could get the same mount identity
+        Fixed: each volume counts its own mounts, and the count outlives Unmount and a failed Mount
+        (decision 16). The shared counter and its 4 bytes of static RAM are gone. A reader is tied
+        to its volume and the count, as before to its volume and the shared number.
+        Tests: _SSFFSRUTOwnVolumes (four threads, a volume each) and count checks in the contract
+        test; both threaded tests give 0 reports under clang TSan, the old code 2. 4 of 4 mutants
+        caught. TSan is not part of the repo tests. What follows is the finding as made.
         Refutes C15 (decision 10). _ssffsrMountCount is changed with no protection
         (ssffsr.c:1964-1966). Four threads mounting volumes of their own: 2 equal pairs in 6000
         mounts at -O2, and data race reports under clang TSan.
+
+FSR-10  A record torn by a cut can read as CORRUPT twice (test or doc; no data lost)
+        Affects LR02. Found while testing FSR-8; older than that fix. _SSFFSRUTCutFollowUp fails at
+        SSF_FSR_SECTOR_SIZE 512, program unit 1, with SSF_FSR_MAX_RECORD 127, 128 or 129; it passes
+        with 100, 120, 200 and 256. The reader gives CORRUPT twice after a torn record, then the
+        next record correctly; the test and ssffsr.md say once. The cause is not established.
 
 FSR-9   One wrong read at Mount hides records and can move a cursor back
         Affects LR14 and LR07. A wrong (not failed) read of a record header or cursor at Mount is
@@ -121,8 +133,8 @@ FS-30   ssffs headers, slots and deletion records are not authenticated
         Refutes AS10 (decision 6). They carry CRCs only. Known when the decision was made; needs the
         format change.
 
-Order I would fix the rest in: FSR-8, FSR-9, AES-2, then FS-30 with FS-33, and AES-1 as a project of
-its own.
+Order I would fix the rest in: FSR-9, FSR-10, AES-2, then FS-30 with FS-33, and AES-1 as a project
+of its own.
 
 Observation, not a finding: one bad read during an ssffs reclaim gives DEVICE and excludes a sector
 until the next Mount (601 of 601 at PU 1, 266 of 268 at PU 16). No content was lost. Nothing in the
@@ -132,13 +144,13 @@ spec forbids it.
 SUMMARY
 =====================================================================================================
 76 assurances.
-Implementation: MET 68, PARTLY 3, NOT MET 5
-  NOT MET: C15, AS06, AS08, AS10, LS09
-  PARTLY: LR07, LR14, LS08
-Test: PROVEN 48, PARTLY 24, NONE 4
-  NONE: C15, AS08, AS10, LS09
-  PARTLY: C01, C02, C03, C04, C09, C10, C11, C12, C13, AR03, AR06, AR10, AR19, AS01, AS05, AS06,
-    LR07, LR14, LR17, LS01, LS02, LS07, LS08, LS10
+Implementation: MET 68, PARTLY 4, NOT MET 4
+  NOT MET: AS06, AS08, AS10, LS09
+  PARTLY: LR02, LR07, LR14, LS08
+Test: PROVEN 48, PARTLY 25, NONE 3
+  NONE: AS08, AS10, LS09
+  PARTLY: C01, C02, C03, C04, C09, C10, C11, C12, C13, C15, AR03, AR06, AR10, AR19, AS01, AS05,
+    AS06, LR07, LR14, LR17, LS01, LS02, LS07, LS08, LS10
 
 PROVEN here means the unit tests and fuzzer as they stand. The negative controls were my scratch
 mutants; none is in the repo, so T05 itself is not met.
@@ -175,13 +187,14 @@ C12    MET             PARTLY     Lock in each public wrapper. TSan clean, 4 thr
                                   of each module. Lock mutants on write and append caught; the ones
                                   on Size and ssffsr Stat pass the unit tests (TSan sees 3 and 10
                                   races).
-C13    MET             PARTLY     No allocator symbol, no VLA; static RAM 0 and 4 bytes. Cortex-M4
-                                  -Os peaks: ssffs 1688 bytes, ssffsr 1256, inside the documented
-                                  ranges. A manual tool, not a test.
+C13    MET             PARTLY     No allocator symbol, no VLA; no static RAM. Cortex-M4 -Os peaks:
+                                  ssffs 1688 bytes, ssffsr 1256, inside the documented ranges. A
+                                  manual tool, not a test.
 C14    MET             PROVEN     IS_BUSY polled once. Mutants caught in both; tests count the
                                   polls.
-C15    NOT MET         NONE       FSR-8. ssffs is clean under TSan for Format and Mount of separate
-                                  volumes. No test.
+C15    MET             PARTLY     NOT MET until FSR-8 was fixed. Clean under TSan for Format, Mount
+                                  and use of separate volumes, in both modules. ssffsr has a
+                                  threaded test; ssffs, and the two modules together, have none.
 AR01   MET             PROVEN     Success only after read-back. Cut sweeps and the fsfuzz model.
                                   Mutant caught.
 AR02   MET             PROVEN     Version counts only with all extents and its file CRC. 2 mutants
@@ -239,7 +252,9 @@ AS09   MET             PROVEN     6 files decrypt and re-encrypt to the same byt
 AS10   NOT MET         NONE       FS-30.
 LR01   MET             PROVEN     Read-back before success; header carries cursors. 2 mutants
                                   caught.
-LR02   MET             PROVEN     Torn head detected at Mount, sector closed. Mutant caught.
+LR02   PARTLY          PROVEN     FSR-10: at some record sizes a torn record reads as CORRUPT twice,
+                                  not once; no record is lost. Torn head detected at Mount, sector
+                                  closed. Mutant caught.
 LR03   MET             PROVEN     Gap gives LOST or CORRUPT. Mutant caught. (F06 is under LR14.)
 LR04   MET             PROVEN     Head closed after a failure. Mutant caught.
 LR05   MET             PROVEN     Offsets advance past torn heads and Format. 3 mutants caught.
@@ -304,7 +319,7 @@ N04 ssffsr.md does not say that a whole image of another volume under the same k
 N08 ssffs.md does not list what several decay events can do (decision 9). ssffsr.md does not say
      that one flip can undo a Reset or move a cursor back (decision 8).
 N14 Not stated in either doc (decision 1).
-C15 ssffsr.md:112 forbids overlapping Mounts; to change with FSR-8.
+C15 Changed with FSR-8: ssffsr.md now allows overlapping Mounts of different volumes.
 
 =====================================================================================================
 T  TEST INFRASTRUCTURE
@@ -338,7 +353,7 @@ T14 NOT MET. No port check for real hardware, and the docs do not say there is n
 =====================================================================================================
 G  DECISIONS STILL TO CARRY OUT
 =====================================================================================================
-Code G03 (FSR-8), G04 (AES-1, AES-2), G07 (FS-30).
+Code G04 (AES-1, AES-2), G07 (FS-30).
 Docs G02, G03, G04, G05, G06, G08, G09, G10, G11.
 
 =====================================================================================================
@@ -347,6 +362,6 @@ NOT TESTED
 - Real flash, ssfnand under these probes, ARM and other cross targets, 32-bit, big endian.
 - Timing: judged from the source, nothing measured.
 - The full ssf suite last passed on 69e9768. It was not run again for the audit (no code had
-  changed) or after the FS-31, FS-29, FS-34 and FS-32 fixes (targeted checks only).
+  changed) or after the FS-31, FS-29, FS-34, FS-32 and FSR-8 fixes (targeted checks only).
 - FS-32 on an encrypted volume; FS-31 on real read errors.
 - Mutants remove one mechanism each. Where an entry has several, the others were not all removed.

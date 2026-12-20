@@ -841,6 +841,23 @@ static void _SSFFSRUTNextSeed(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if every byte of vol but its mount count is zero.                                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRUTIsVolZero(const SSFFSRVol_t *vol)
+{
+    const uint8_t *p = (const uint8_t *)vol;
+    size_t j;
+
+    for (j = 0; j < sizeof(SSFFSRVol_t); j++)
+    {
+        if ((j >= offsetof(SSFFSRVol_t, mountId)) &&
+            (j < (offsetof(SSFFSRVol_t, mountId) + sizeof(vol->mountId)))) continue;
+        if (p[j] != 0) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Mounts vol on the unit test simulator with the helpers' key; returns Mount's result.          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRUTMountKeyed(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
@@ -1076,7 +1093,7 @@ static void _SSFFSRUTMount(void)
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, NULL));
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
     SSFFSRUnmount(&vol);
-    for (i = 0; i < sizeof(vol); i++) SSF_ASSERT(((uint8_t *)&vol)[i] == 0);
+    SSF_ASSERT(_SSFFSRUTIsVolZero(&vol) && (vol.mountId == 1u));
     _SSFFSRUTSimDeInit();
 }
 
@@ -5263,18 +5280,6 @@ static void _SSFFSRUTEncRead(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSROut
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if every byte of vol is zero.                                                    */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRUTIsVolZero(const SSFFSRVol_t *vol)
-{
-    const uint8_t *p = (const uint8_t *)vol;
-    size_t j;
-
-    for (j = 0; j < sizeof(SSFFSRVol_t); j++) { if (p[j] != 0) return false; }
-    return true;
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Unit tests keyed Format and Mount, record encoding, round trips and key handling.             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTEncrypt(void)
@@ -6300,6 +6305,98 @@ static void _SSFFSRUTThreads(void)
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Multi-volume test: each thread formats, mounts and uses a volume of its own (FSR-8).          */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FSR_UT_OWN_ROUNDS (200u)
+
+typedef struct
+{
+    SSFFSRVol_t vol;
+    SSFFSSim_t sim;
+    uint8_t id;
+    uint8_t mem[SSF_FSR_MIN_SECTORS * SSF_FSR_SECTOR_SIZE];
+} SSFFSRUTOwn_t;
+static SSFFSRUTOwn_t _ssfFSRUTOwn[SSF_FSR_UT_THREADS];
+
+/* --------------------------------------------------------------------------------------------- */
+/* Thread entry point: remounts the volume in arg; each mount appends, and reads its own record. */
+/* --------------------------------------------------------------------------------------------- */
+#ifdef _WIN32
+static DWORD WINAPI _SSFFSRUTOwnMain(LPVOID arg)
+#else /* _WIN32 */
+static void *_SSFFSRUTOwnMain(void *arg)
+#endif /* _WIN32 */
+{
+    SSFFSRUTOwn_t *t = (SSFFSRUTOwn_t *)arg;
+    SSFFSRReader_t reader;
+    uint8_t rec[2];
+    uint8_t got[2];
+    uint32_t round;
+    size_t len;
+
+    SSF_REQUIRE(t != NULL);
+
+    SSF_ASSERT(SSFFSRFormat(&t->sim, SSF_FSR_MIN_SECTORS, NULL, 0, NULL, NULL));
+    for (round = 1u; round <= SSF_FSR_UT_OWN_ROUNDS; round++)
+    {
+        SSF_ASSERT(SSFFSRMount(&t->vol, &t->sim, SSF_FSR_MIN_SECTORS, NULL, 0, NULL, NULL));
+        SSF_ASSERT(t->vol.mountId == round);
+        SSFFSRReaderInit(&t->vol, &reader, SSF_FSR_FROM_END, 0);
+        rec[0] = t->id;
+        rec[1] = (uint8_t)round;
+        SSF_ASSERT(SSFFSRAppend(&t->vol, rec, sizeof(rec), NULL));
+        SSF_ASSERT(SSFFSRReadRecord(&t->vol, &reader, got, sizeof(got), &len, NULL));
+        SSF_ASSERT((len == sizeof(rec)) && (memcmp(got, rec, sizeof(rec)) == 0));
+        SSFFSRUnmount(&t->vol);
+    }
+#ifdef _WIN32
+    return 0;
+#else /* _WIN32 */
+    return NULL;
+#endif /* _WIN32 */
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests overlapping Format, Mount, use and Unmount of different volumes.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTOwnVolumes(void)
+{
+    uint8_t i;
+#ifdef _WIN32
+    HANDLE handle[SSF_FSR_UT_THREADS];
+#else /* _WIN32 */
+    pthread_t handle[SSF_FSR_UT_THREADS];
+#endif /* _WIN32 */
+
+    for (i = 0; i < SSF_FSR_UT_THREADS; i++)
+    {
+        memset(&_ssfFSRUTOwn[i], 0, sizeof(SSFFSRUTOwn_t));
+        _ssfFSRUTOwn[i].id = i;
+        SSFFSSimInit(&_ssfFSRUTOwn[i].sim, _ssfFSRUTOwn[i].mem, sizeof(_ssfFSRUTOwn[i].mem),
+                     SSF_FSR_MIN_SECTORS, SSF_FSR_SECTOR_SIZE, SSF_FSR_PROGRAM_UNIT, NULL);
+    }
+    for (i = 0; i < SSF_FSR_UT_THREADS; i++)
+    {
+#ifdef _WIN32
+        handle[i] = CreateThread(NULL, 0, _SSFFSRUTOwnMain, &_ssfFSRUTOwn[i], 0, NULL);
+        SSF_ASSERT(handle[i] != NULL);
+#else /* _WIN32 */
+        SSF_ASSERT(pthread_create(&handle[i], NULL, _SSFFSRUTOwnMain, &_ssfFSRUTOwn[i]) == 0);
+#endif /* _WIN32 */
+    }
+    for (i = 0; i < SSF_FSR_UT_THREADS; i++)
+    {
+#ifdef _WIN32
+        SSF_ASSERT(WaitForSingleObject(handle[i], INFINITE) == WAIT_OBJECT_0);
+        CloseHandle(handle[i]);
+#else /* _WIN32 */
+        SSF_ASSERT(pthread_join(handle[i], NULL) == 0);
+#endif /* _WIN32 */
+        SSFFSSimDeInit(&_ssfFSRUTOwn[i].sim);
+    }
+}
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -6426,6 +6523,7 @@ static void _SSFFSRUTRecordDBC(void)
     SSFFSRStat_t stat;
     uint8_t buf[8];
     size_t len;
+    uint32_t id;
     uint8_t c;
 
     memset(&unmounted, 0, sizeof(unmounted));
@@ -6496,6 +6594,29 @@ static void _SSFFSRUTRecordDBC(void)
     SSFFSRUnmount(&vol);
     SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSF_ASSERT_TEST(SSFFSRReadRecord(&vol, &stale, buf, sizeof(buf), &len, &outcome));
+
+    /* Also with a failed Mount on the way: the volume keeps its mount count */
+    SSFFSRReaderInit(&vol, &stale, SSF_FSR_FROM_OLDEST, 0);
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS - 1u, NULL, 0, NULL,
+                           &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_MISMATCH);
+    SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+    SSF_ASSERT_TEST(SSFFSRReadRecord(&vol, &stale, buf, sizeof(buf), &len, &outcome));
+
+    /* The count is the volume's own: another volume's Mount leaves it alone (FSR-8) */
+    SSFFSRUnmount(&vol);
+    id = vol.mountId;
+    SSFFSRUnmount(&other);
+    SSF_ASSERT(SSFFSRMount(&other, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+    SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+    SSF_ASSERT(vol.mountId == (id + 1u));
+
+    /* It wraps past 0 */
+    SSFFSRUnmount(&vol);
+    vol.mountId = 0xfffffffful;
+    SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+    SSF_ASSERT(vol.mountId == 1u);
 
     /* Service: consumer in range, offset not beyond the end */
     SSF_ASSERT_TEST(SSFFSRService(&vol, SSF_FSR_MAX_CONSUMERS, 0, &outcome));
@@ -6849,6 +6970,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTFailWipes();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();
+    _SSFFSRUTOwnVolumes();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
     _SSFFSRUTDecayHead();
     _SSFFSRUTEraseBusy();
@@ -6884,6 +7006,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTReadModel();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();
+    _SSFFSRUTOwnVolumes();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
     _ssfFSRUTKeyOpt = NULL;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */

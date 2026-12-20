@@ -110,7 +110,7 @@ encryption. No heap.
   record: the same read failing again is `CORRUPT` and moves on.
 - **Threads** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`): each mounted volume has a mutex held for
   every call, so one volume may be used from several threads. No call may overlap its Mount or
-  Unmount, and Mounts of different volumes may not overlap each other; a reader is used by one
+  Unmount; calls on different volumes may overlap, Mount included; a reader is used by one
   thread at a time; Format takes no lock (never format under a mounted volume); volumes sharing
   a device need the port to lock the bus. Never call from an interrupt: calls wait on flash
   programs, and on an erase the port is still running.
@@ -471,10 +471,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.2–10.5 KB | 4 B | 1.1–2.9 KB | — |
+| 8.2–10.5 KB | — | 1.1–2.9 KB | — |
 
-- **Levers:** low end without encryption and one consumer; high end with encryption and 4. The
-  4 B of static RAM ties readers to their mount.
+- **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
   Mount (1160 B), then a Service that opens a sector (992 B); with it, Mount and Format deriving
   keys (2.9 KB and 2.6 KB). With `ssffssim` as the port the measured peak is 1.2–2.9 KB.
@@ -562,12 +561,12 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
                  size_t keyLen, const uint8_t *seedOpt, SSFFSROutcome_t *outcomeOutOpt);
 ```
 
-Reads the volume into `*vol`; programs and erases nothing. On `false` `*vol` is zeroed and may be
-mounted again.
+Reads the volume into `*vol`; programs and erases nothing. On `false` `*vol` is cleared as by
+Unmount and may be mounted again.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | out | `SSFFSRVol_t *` | Volume: zeroed or unmounted. Non-`NULL`. |
+| `vol` | out | `SSFFSRVol_t *` | Volume: zeroed before its first Mount, never again while a reader of it may be used. Non-`NULL`. |
 | `ctxOpt` | in | `void *` | Port context, as for Format |
 | `sectorCount` | in | `uint16_t` | The count given to `SSFFSRFormat()`. |
 | `keyOpt` | in | `const uint8_t *` | `NULL`, or the key used to format |
@@ -576,8 +575,7 @@ mounted again.
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` with `OK`; `false` with `NOT_FORMATTED`, `MISMATCH`, `KEY` or `DEVICE` (the
-flash is not answering: mount again; never format on it). Mount
-one volume at a time.
+flash is not answering: mount again; never format on it).
 
 <a id="ssffsrunmount"></a>
 
@@ -587,7 +585,8 @@ one volume at a time.
 void SSFFSRUnmount(SSFFSRVol_t *vol);
 ```
 
-Zeroes `*vol`, keys included, and invalidates its readers. Writes nothing; not needed before power-off.
+Zeroes `*vol`, keys included, except its mount count, by which readers of an earlier mount are
+rejected. Writes nothing; not needed before power-off.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

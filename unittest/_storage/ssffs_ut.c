@@ -3093,6 +3093,70 @@ static void _SSFFSUTDecayedSlot(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Sets to 1 the lowest 0 bit of the first byte of header copy c of sector i (its program cut    */
+/* short, or a weak bit).                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTHeaderBit(uint16_t i, uint8_t c)
+{
+    uint32_t offset = ((uint32_t)i * SSF_FS_SECTOR_SIZE) + SSF_FS_HEADER_COPY_OFFSET(c);
+    uint8_t bit = 0;
+
+    while ((_ssfFSUTMem[offset] & (1u << bit)) != 0u) bit++;
+    SSFFSSimFlipBit(&_ssfFSUTSim, offset, bit);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a header program cut with one copy whole (FS-28): Mount does not use the empty     */
+/* sector until it is erased, so a later weak bit in the whole copy loses no file. A sector that */
+/* holds a file is kept.                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTHeaderCut(void)
+{
+    static const char *const names[] = { "a", "b", "c", "d" };
+    SSFFSVol_t vol;
+    SSFFSStat_t stat;
+    uint16_t count;
+    uint16_t i;
+    uint8_t c;
+    uint8_t n;
+
+    for (count = SSF_FS_MIN_SECTORS; count <= SSF_FS_UT_SECTORS; count++)
+    {
+        for (c = 0; c < 2u; c++)
+        {
+            /* Copy c of every header but the last is one bit short; the sectors are empty */
+            _SSFFSUTFresh(&vol, count);
+            SSFFSUnmount(&vol);
+            for (i = 0; i < (count - 1u); i++) _SSFFSUTHeaderBit(i, c);
+            _SSFFSUTRemountRaw(&vol, count);
+
+            /* Files written now survive one weak bit in the other copy of every header */
+            for (n = 0; n < 4u; n++)
+            { SSF_ASSERT(_SSFFSUTWrite(&vol, names[n], 300, n, SSF_FS_OUTCOME_OK)); }
+            SSFFSUnmount(&vol);
+            while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+            for (i = 0; i < count; i++)
+            {
+                if (_SSFFSUTSlotPtr(i, 0)[0] != 0xffu) _SSFFSUTHeaderBit(i, (uint8_t)(1u - c));
+            }
+            _SSFFSUTRemountRaw(&vol, count);
+            for (n = 0; n < 4u; n++)
+            { _SSFFSUTCheckRead(&vol, names[n], 300, n, SSF_FS_OUTCOME_OK); }
+
+            /* Those sectors hold files: one bad copy does not retire them */
+            SSFFSStat(&vol, &stat);
+            SSF_ASSERT(stat.fileCount == 4u);
+            for (i = 0; i < count; i++)
+            {
+                if (_SSFFSUTSlotPtr(i, 0)[0] != 0xffu)
+                { SSF_ASSERT(vol.sector[i].state == SSF_FS_SECTOR_DATA); }
+            }
+            SSFFSUnmount(&vol);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a decayed version whose previous version, in the same sector, does not fit the     */
 /* step's destination (FS-11): the file is dropped and the volume stays consistent.              */
 /* --------------------------------------------------------------------------------------------- */
@@ -8449,6 +8513,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTReleaseAfterOpen();
     _SSFFSUTCreateAfterRelease();
     _SSFFSUTDecayedSlot();
+    _SSFFSUTHeaderCut();
     _SSFFSUTFallbackNoRoom();
     _SSFFSUTTombRebuilt();
     _SSFFSUTHeaderKept();

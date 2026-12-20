@@ -83,6 +83,10 @@ encryption; no heap.
   before its record reached flash, then a retry cut in its record, can leave a record that
   later wins against the next acknowledged write of that name (a device failure, a cut and a
   marginal bit at once).
+- **Cut sector header:** an empty sector whose header program was cut with one copy whole is
+  not used until it is erased (Mount counts it in `needsEraseSectors`). Known limit: if that
+  is the volume's only header (in practice on 2 sectors) and its whole copy then fails before
+  the next write or reclaim, Mount returns `NOT_FORMATTED`; the volume held no files.
 - **Errors:** calls return `bool`, and the reason through the optional `outcomeOutOpt`.
   `NULL` pointers, an unmounted volume or an invalid name trap via `SSF_REQUIRE`.
 

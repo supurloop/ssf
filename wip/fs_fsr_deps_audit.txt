@@ -26,15 +26,15 @@ Method     : - Lead pass: ssffs.c and ssffsr.c read in full, then a probe for ea
              - Random histories against a model, one tester per module: see RUNS.
              - The modules' own unit tests, out of tree, ASan + UBSan.
              The audit changed no repo file but this one.
-Result     : no Critical, no High, 10 Medium, 12 Low, 5 Info. All ten Medium are in ssffs. ssffsr
-             has four Low (one a doc item) and two Info; the dependencies have no finding.
+Result     : no Critical, no High, 11 Medium, 13 Low, 5 Info. All eleven Medium are in ssffs. ssffsr
+             has five Low (one a doc item) and two Info; the dependencies have no finding.
              FS-14 to FS-20 come from the ssffs random-history tester; the lead ran each of its
              reproductions again and read the code named, but did not minimise them. FS-21 was
              split from FS-15 while fixing it; FS-22 and FS-23 were found while fixing FS-14,
              FS-24 while fixing FS-17 (FS-23 then proved to be FS-17). FSR-6 came from triaging
              the ssffsr tester stop left open in FSR-1, FS-25 from the Mount TOO_MANY_FILES
              stops left in RUNS, FS-26 from the many-decay one, FS-27 from a failure-mode run
-             on new seeds.
+             on new seeds, FS-28 and FSR-7 from the cut shapes SIM-1 says the simulator lacks.
 Status key : findings are OPEN unless marked DONE. Ids go on from wip/repo_audit2.txt (FS-7).
 Severity   : as wip/repo_audit2.txt.
 Evidence   : [experiment] reproduced by a driver against HEAD; [reading] from the code only.
@@ -54,6 +54,7 @@ FS-17   Medium  ssffs    DONE non-blocking erase, no fault: dead tombstones keep
 FS-23   Medium  ssffs    DONE 2 sectors, no fault: Remove FULL for good (was FS-17)
 FS-25   Medium  ssffs    DONE one wrong read at Mount hides a file; new name then makes Mount fail
 FS-26   Medium  ssffs    DONE cut, then decay of a source: reclaim drops a file a copy still holds
+FS-28   Medium  ssffs    DONE cut header program, one copy whole: a weak bit then loses the sector
 FS-10   Low     ssffs    DONE 2 sectors, non-blocking erase: two cuts leave NOT_FORMATTED
 FS-11   Low     ssffs    DONE reclaim drops a file whose previous version is intact in its sector
 FSR-1   Low     ssffsr   DONE expected tags left in stack locals after a failed check
@@ -65,6 +66,7 @@ FS-22   Low     ssffs    DONE small write FULL when only two reclaim steps toget
 FS-24   Low     ssffs    DONE create at a full index does not erase a needs-erase sector to free one
 FS-27   Low     ssffs    DONE 2 sectors, failure then a cut in Format: Mount NOT_FORMATTED
 FSR-6   Low     ssffsr   DONE one silent bad read of head's header at Mount: next Append erases it
+FSR-7   Low     ssffsr   Format cut in the header tag: Mount KEY, with the old and the new key
 FSR-3   Low     ssffsr   DONE FROM_LAST with no data record left reads CORRUPT once, not END
 FS-12   Info    ssffs    DONE ssffs.md: "volumes under one key cannot exchange files" is too strong
 FS-13   Info    ssffs    DONE (no change) Mount resolves a leftover name once per slot, not once per name
@@ -733,6 +735,31 @@ FS-27  Low  DONE  [experiment]  _storage/ssffs.c SSFFSFormat pass 3
       9171, 9269, 9280 pass; the 88 failure-mode jobs on seeds 9000 on: 0 stops; standard run:
       the same 11 decayN NOT_FORMATTED stops, nothing else.
 
+FS-28  Medium (low end)  DONE  [experiment]  _storage/ssffs.c  _SSFFSMountHeaders
+    Both header copies go out in one program. A cut in it can leave one copy whole and the other
+    bad (the simulator's TORN and SPARSE cuts ruin both, so no test had it: SIM-1). Mount took
+    the sector as data, files were written to it, and one weak bit in the whole copy, part of the
+    same cut program, then lost the header and every file in the sector; a removed file whose
+    deletion record was there came back; on 2 sectors, Mount NOT_FORMATTED. ssffs.md says decay
+    damages at most one file.
+    Found with fsfuzz (rebuilt from the session logs) on a scratch simulator whose torn op is at
+      random torn, a prefix, or complete but for 1 to 3 bits, at unit 16 also with an unreadable
+      unit: 12 stops in 180 jobs of 300 histories (cut and weak modes, seeds 21000 on), none with
+      the original shapes.
+    DONE (12-19): at Mount a data sector whose copies differ and that reads erased after the header
+      region needs an erase (_SSFFSIsHeaderCut). A sector that may hold a record, or does not
+      read, is kept. Cost: two header reads per data sector at Mount, and the blank check only
+      when the copies differ.
+    Left: if it is the volume's only header and its whole copy fails before the next write or
+      reclaim, Mount is NOT_FORMATTED; the volume held no files. In ssffs.md.
+    Test: _SSFFSUTHeaderCut, 2 sectors up, either copy bad; a file is lost without the fix.
+    Checks: ssffs unit test PU 1 (work buffer 8) and 16 PASS; ssfnand-upper-p1, -p16 PASS;
+      doccheck PASS. The fuzz jobs again: original shapes 132 jobs, 0 stops; new shapes 180 jobs,
+      12 stops -> 1 (seed 21134, p16s512, also there before): a cut Format erase left a header
+      with one bad copy and an unreadable unit in the erased area; the sector is kept, as it may
+      hold a record, and the write that reaches the unit fails its read-back: DEVICE once, no
+      file lost. Not a library bug.
+
 FS-12  Info (doc)  DONE  [experiment by the reviewer]  docs/_storage/ssffs.md:211-212
     "A fresh salt at each Format gives each volume its own keys, so volumes under one key cannot
     exchange files." One file moved into another volume does fail. But the salt and key check
@@ -924,6 +951,16 @@ FSR-6  Low  DONE  [experiment]  _storage/ssffsr.c  _SSFFSRMountScan, sector open
       (HEAD: all lost three records); c1 --seed 60000318 --mode 4 --strict-last: HEAD FAIL, fix
       PASS; fsrfuzz c1-c5 x modes 1-4 x 2000 seeds (70000001 on), --strict-last: 40000 PASS on
       HEAD and on the fix.
+
+FSR-7  Low  [experiment]  _storage/ssffsr.c  _SSFFSRHeaderDecode
+    The header CRC does not cover the tag (bytes 104 to 119). A Format cut a few bits short there
+    leaves a header that decodes but does not authenticate: Mount gives KEY. On a blank device the
+    Format-on-NOT_FORMATTED recipe then never formats; on a Format to a new key neither key
+    mounts. Of 3000 Formats cut 1 to 3 bits short of a complete header program: 149 KEY at unit
+    1, 156 at unit 16. Same root as FSR-5 (decay there instead of a cut).
+    Fix proposed: the CRC also covers the tag, the tag no longer covers the CRC. A header format
+      change; ssffsr is not on master or in a tag. A forged tag with a good CRC still gives KEY
+      (USE-06). Prototype: 0 KEY of 3000; fsrfuzz 39 of 39 jobs pass on the new cut shapes.
 
 --- checked, nothing found --------------------------------------------------------------------------
 - Whole-file read at HEAD (unchanged since ssffsr_audit11): Mount scan and head choice with and

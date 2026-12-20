@@ -860,6 +860,58 @@ static uint32_t _SSFFSGapBottom(SSFFSVol_t *vol, uint16_t i, uint32_t start, uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if len bytes of the volume at offset all read 0xFF.                              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSCheckErased(const SSFFSVol_t *vol, uint32_t offset, uint32_t len)
+{
+    uint8_t work[SSF_FS_WORK_BUF_SIZE];
+    uint32_t done;
+    uint32_t chunk;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (done = 0; done < len; done += chunk)
+    {
+        chunk = SSF_MIN(len - done, (uint32_t)sizeof(work));
+        if (SSF_FS_PORT_READ(vol->ctx, offset + done, work, chunk) == false) return false;
+        if (_SSFFSIsErased(work, chunk) == false) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the two header copies of sector i read back identical.                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSCheckHeaderCopies(SSFFSVol_t *vol, uint16_t i)
+{
+    uint8_t a[SSF_FS_HEADER_PROG_SIZE];
+    uint8_t b[SSF_FS_HEADER_PROG_SIZE];
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(i < vol->sectorCount);
+
+    if ((SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i), a, sizeof(a)) == false) ||
+        (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(1), b,
+                          sizeof(b)) == false)) return false;
+    return (memcmp(a, b, sizeof(a)) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i, whose header decodes, holds nothing else and its header copies      */
+/* differ: a cut header program. A file put there would hang on one copy (FS-28).                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsHeaderCut(SSFFSVol_t *vol, uint16_t i)
+{
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(i < vol->sectorCount);
+
+    if (_SSFFSCheckHeaderCopies(vol, i)) return false;
+    /* A sector that may hold a record, or does not read, is kept */
+    return _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_REGION,
+                             SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Classifies every sector; returns OK or why the volume cannot mount (not inlined: stack).      */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uint8_t *keyOpt)
@@ -957,6 +1009,8 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
 
         /* Is the sector retired (both obsolete units programmed or unreadable)? */
         if (_SSFFSIsObsolete(vol->ctx, i)) continue;
+        /* Is it empty with a cut header? It is erased and gets both copies before it is used */
+        if (_SSFFSIsHeaderCut(vol, i)) continue;
         sec->state = SSF_FS_SECTOR_DATA;
     }
 
@@ -4307,43 +4361,6 @@ bool _SSFFSChooseStepForTest(const SSFFSSector_t *sector, uint16_t count, uint16
     *victimOut = step.victim;
     return true;
 }
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if len bytes of the volume at offset all read 0xFF.                              */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSCheckErased(const SSFFSVol_t *vol, uint32_t offset, uint32_t len)
-{
-    uint8_t work[SSF_FS_WORK_BUF_SIZE];
-    uint32_t done;
-    uint32_t chunk;
-
-    SSF_REQUIRE(vol != NULL);
-
-    for (done = 0; done < len; done += chunk)
-    {
-        chunk = SSF_MIN(len - done, (uint32_t)sizeof(work));
-        if (SSF_FS_PORT_READ(vol->ctx, offset + done, work, chunk) == false) return false;
-        if (_SSFFSIsErased(work, chunk) == false) return false;
-    }
-    return true;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the two header copies of sector i read back identical.                        */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSCheckHeaderCopies(SSFFSVol_t *vol, uint16_t i)
-{
-    uint8_t a[SSF_FS_HEADER_PROG_SIZE];
-    uint8_t b[SSF_FS_HEADER_PROG_SIZE];
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(i < vol->sectorCount);
-
-    if ((SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i), a, sizeof(a)) == false) ||
-        (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(1), b,
-                          sizeof(b)) == false)) return false;
-    return (memcmp(a, b, sizeof(a)) == 0);
-}
-
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if every extent of ver decodes as part of nameStr's version ver.                 */
 /* --------------------------------------------------------------------------------------------- */

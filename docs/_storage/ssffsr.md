@@ -68,9 +68,8 @@ encryption. No heap.
 - **Bit decay** is never returned as data. A flip in a record reads as `CORRUPT` (`AUTH_FAIL`
   encrypted); in a record header, the rest of that sector reads as one `CORRUPT`; in a sector
   header in the window, that sector and older ones become `LOST`; in the newest sector header,
-  that sector's records are lost. Keyed, a flip in the tag of the only header (from Format until
-  the first sector opens) fails Mount with `KEY`; an application sure of its key may Format,
-  losing that sector's records.
+  that sector's records are lost. A flip in the only header (from Format until the first sector
+  opens) fails Mount with `NOT_FORMATTED`.
 - **Failed reads:** a read the port reports as failed is read again; only the same read failing
   twice in a row counts as damage. At Mount and in a sector open a record then counts as torn
   and a sector header as decayed, so a unit that never reads back (ECC after a cut) never stops
@@ -103,7 +102,7 @@ encryption. No heap.
   | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again. `Mount`, `Format`: no sector header read back (the flash is not answering); nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed. `Format`: also a header that never reads back while counters restart. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
-  | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. With the right key, the flash was altered (or one header's tag decayed, see Bit decay): never mount without the key. |
+  | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. With the right key, the flash was altered: never mount without the key. |
 
   After `LOST`, `CORRUPT` or `AUTH_FAIL` the reader has moved on, and after `DEVICE` it retries
   the same record: call again. A reader gives `DEVICE` at most once for each failing place in a
@@ -280,9 +279,9 @@ every record; the choice is per volume.
   record's offset, the sector's nonce, the record's nonce, the record header and the
   ciphertext, so a moved or reordered record fails. Each record gets a random 8-byte nonce,
   stored after its tag and part of every counter block in it; each sector opened gets one in
-  its header too. Each sector header carries a 16-byte AES-CMAC tag over its other bytes, so a
-  header with a changed start, sequence or cursor does not count: Mount takes the newest
-  header that verifies as the head, and a sector whose header fails leaves the window. A newer
+  its header too. Each sector header carries a 16-byte AES-CMAC tag over its fields, and a
+  CRC-32 over both, so a header with a changed start, sequence or cursor does not count: Mount
+  takes the newest header that verifies as the head, and a sector whose header fails leaves the window. A newer
   header that is unencrypted or under another key (the volume formatted again) gives `KEY`.
 - **Keys:** the 32-byte key goes to Format and Mount, 16 random salt bytes to Format, and
   `SSF_FSR_SEED_SIZE` random seed bytes to Mount.

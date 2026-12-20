@@ -142,14 +142,14 @@ static void _SSFFSRUTHeaderCodec(void)
     for (c = 0; c < SSF_FSR_KCV_SIZE; c++) exp[68u + c] = (uint8_t)(0x41u + c);
     for (c = 0; c < SSF_FSR_SALT_SIZE; c++) exp[76u + c] = (uint8_t)(0x51u + c);
     for (i = 0; i < 8u; i++) exp[92u + i] = (uint8_t)(0x68u - i);   /* Nonce (audit R01) */
-    SSF_PUTU32LE(&exp[100], SSFCRC32(exp, 100u, SSF_CRC32_INITIAL));
+    /* The CRC covers the bytes before it, then the tag (FSR-7) */
+    SSF_PUTU32LE(&exp[100], SSFCRC32(&exp[104], 16u, SSFCRC32(exp, 100u, SSF_CRC32_INITIAL)));
     _SSFFSRHeaderEncodeForTest(&hdr, buf, sizeof(buf));
     SSF_ASSERT(memcmp(buf, exp, sizeof(exp)) == 0);
     for (i = SSF_FSR_HEADER_SIZE; i < sizeof(buf); i++) SSF_ASSERT(buf[i] == 0);
 
-    /* Every single-bit flip of the encoded header before its tag fails decode (the tag is */
-    /* checked under the volume's header key, not by decode)                               */
-    for (i = 0; i < (8u * SSF_FSR_HEADER_TAG_AT); i++)
+    /* Every single-bit flip of the encoded header, its tag included, fails decode */
+    for (i = 0; i < (8u * SSF_FSR_HEADER_SIZE); i++)
     {
         buf[i / 8u] ^= (uint8_t)(1u << (i % 8u));
         SSF_ASSERT(_SSFFSRHeaderDecodeForTest(buf, sizeof(buf), &out) == false);
@@ -5448,6 +5448,64 @@ static void _SSFFSRUTEncryptTamper(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a keyed Format cut one bit short in its header's tag (FSR-7), at every tag bit:    */
+/* alone it is no header (NOT_FORMATTED, not KEY); over a volume under another key, that volume  */
+/* mounts with its record.                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTFormatCutTag(void)
+{
+    static const uint8_t newKey[SSF_FSR_KEY_SIZE] = { 0xc3u, 0x3cu };
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint32_t tagAt;
+    uint32_t bit;
+    uint32_t cuts = 0;
+    uint16_t next;
+
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+
+    /* The first Format of a device */
+    _SSFFSRUTFreshVolume(&vol);
+    tagAt = ((uint32_t)vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_HEADER_TAG_AT;
+    SSFFSRUnmount(&vol);
+    for (bit = 0; bit < (8u * SSF_FSR_TAG_SIZE); bit++)
+    {
+        /* Only a 0 bit can be left unprogrammed */
+        if ((_ssfFSRUTMem[tagAt + (bit / 8u)] & (1u << (bit % 8u))) != 0u) continue;
+        _ssfFSRUTMem[tagAt + (bit / 8u)] ^= (uint8_t)(1u << (bit % 8u));
+        _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_NOT_FORMATTED);
+        _ssfFSRUTMem[tagAt + (bit / 8u)] ^= (uint8_t)(1u << (bit % 8u));
+        cuts++;
+    }
+    SSF_ASSERT(cuts > 0);
+
+    /* Format to a new key over a volume with a record; the cut is after the new header */
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+    next = (uint16_t)((vol.head + 1u) % SSF_FSR_UT_SECTORS);
+    SSFFSRUnmount(&vol);
+    SSFFSSimCutAt(&_ssfFSRUTSim, 2, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, newKey, SSF_FSR_KEY_SIZE,
+                            _ssfFSRUTSalt, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+    SSFFSSimPowerOn(&_ssfFSRUTSim);
+    _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_KEY);       /* The header is whole: the new key's */
+    tagAt = ((uint32_t)next * SSF_FSR_SECTOR_SIZE) + SSF_FSR_HEADER_TAG_AT;
+    for (bit = 0; bit < (8u * SSF_FSR_TAG_SIZE); bit++)
+    {
+        if ((_ssfFSRUTMem[tagAt + (bit / 8u)] & (1u << (bit % 8u))) != 0u) continue;
+        _ssfFSRUTMem[tagAt + (bit / 8u)] ^= (uint8_t)(1u << (bit % 8u));
+        _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK);
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_OK);
+        SSFFSRUnmount(&vol);
+        _ssfFSRUTMem[tagAt + (bit / 8u)] ^= (uint8_t)(1u << (bit % 8u));
+    }
+    _ssfFSRUTKeyOpt = NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that service records written over data records do not hide them: a reader checks  */
 /* each service record as it does a data record, CORRUPT or AUTH_FAIL, and never copies it out   */
 /* (crypto audit USE-04).                                                                        */
@@ -6712,6 +6770,7 @@ void SSFFSRUnitTest(void)
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     _SSFFSRUTEncrypt();
     _SSFFSRUTEncryptTamper();
+    _SSFFSRUTFormatCutTag();
     _SSFFSRUTFakeService();
     _SSFFSRUTForgedHeader();
     _SSFFSRUTReformatOtherKey();

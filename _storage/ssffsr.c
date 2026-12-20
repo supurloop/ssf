@@ -120,6 +120,20 @@ static bool _SSFFSRIsErased(const uint8_t *buf, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the CRC of encoded header buf: its bytes before the CRC, then its tag, so a header    */
+/* cut or decayed in its tag is no header (FSR-7).                                               */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRHeaderCRC(const uint8_t *buf)
+{
+    uint32_t crc;
+
+    SSF_REQUIRE(buf != NULL);
+
+    crc = SSFCRC32(buf, SSF_FSR_HEADER_CRC_AT, SSF_CRC32_INITIAL);
+    return SSFCRC32(&buf[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE, crc);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Encodes hdr into the SSF_FSR_RECORD_AREA bytes of a sector header, zero padded after the CRC. */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRHeaderEncode(const SSFFSRHeader_t *hdr, uint8_t *bufOut, size_t bufSize)
@@ -148,7 +162,7 @@ static void _SSFFSRHeaderEncode(const SSFFSRHeader_t *hdr, uint8_t *bufOut, size
     memcpy(&bufOut[68], hdr->kcv, SSF_FSR_KCV_SIZE);
     memcpy(&bufOut[76], hdr->salt, SSF_FSR_SALT_SIZE);
     _SSFFSRPutU64(&bufOut[92], hdr->nonce);
-    SSF_PUTU32LE(&bufOut[100], SSFCRC32(bufOut, 100u, SSF_CRC32_INITIAL));
+    SSF_PUTU32LE(&bufOut[SSF_FSR_HEADER_CRC_AT], _SSFFSRHeaderCRC(bufOut));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -164,7 +178,7 @@ static bool _SSFFSRHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSRHeader_
 
     memset(hdrOut, 0, sizeof(SSFFSRHeader_t));
     if (SSF_GETU32LE(&buf[0]) != SSF_FSR_HEADER_MAGIC) return false;
-    if (SSF_GETU32LE(&buf[100]) != SSFCRC32(buf, 100u, SSF_CRC32_INITIAL)) return false;
+    if (SSF_GETU32LE(&buf[SSF_FSR_HEADER_CRC_AT]) != _SSFFSRHeaderCRC(buf)) return false;
     hdrOut->version = buf[4];
     hdrOut->flags = buf[5];
     hdrOut->programUnit = buf[6];
@@ -310,7 +324,7 @@ static bool _SSFFSREraseVerify(void *ctx, uint16_t i)
 
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Writes to tagOut the AES-CMAC under hdrKey of the encoded header buf's bytes before the tag.  */
+/* Writes to tagOut the AES-CMAC under hdrKey of the encoded header buf's bytes before the CRC.  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRHeaderTag(const uint8_t *hdrKey, const uint8_t *buf,
                              uint8_t tagOut[SSF_FSR_TAG_SIZE])
@@ -321,8 +335,19 @@ static void _SSFFSRHeaderTag(const uint8_t *hdrKey, const uint8_t *buf,
 
     memset(&cmac, 0, sizeof(cmac));   /* Begin reads the magic: never an indeterminate one */
     SSFAESCMACBegin(&cmac, hdrKey, SSF_FSR_KEY_SIZE);
-    SSFAESCMACUpdate(&cmac, buf, SSF_FSR_HEADER_TAG_AT);
+    SSFAESCMACUpdate(&cmac, buf, SSF_FSR_HEADER_CRC_AT);
     SSFAESCMACEnd(&cmac, tagOut, SSF_FSR_TAG_SIZE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes the tag under hdrKey into encoded header buf and redoes its CRC, which covers the tag. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRHeaderSetTag(const uint8_t *hdrKey, uint8_t *buf)
+{
+    SSF_REQUIRE((hdrKey != NULL) && (buf != NULL));
+
+    _SSFFSRHeaderTag(hdrKey, buf, &buf[SSF_FSR_HEADER_TAG_AT]);
+    SSF_PUTU32LE(&buf[SSF_FSR_HEADER_CRC_AT], _SSFFSRHeaderCRC(buf));
 }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
@@ -1417,7 +1442,7 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     _SSFFSRHeaderEncode(&hdr, buf, sizeof(buf));
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     /* Is the volume encrypted? */
-    if (vol->encrypted) _SSFFSRHeaderTag(vol->hdrKey, buf, &buf[SSF_FSR_HEADER_TAG_AT]);
+    if (vol->encrypted) _SSFFSRHeaderSetTag(vol->hdrKey, buf);
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     /* Did the header program fail? */
     if (_SSFFSRProgramVerify(vol->ctx, SSF_FSR_SECTOR_OFFSET(s), buf, sizeof(buf)) == false)
@@ -1877,7 +1902,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     if (keyOpt != NULL)
     {
         /* Yes, the tag under the header key; the key is not kept */
-        _SSFFSRHeaderTag(hdrKey, buf, &buf[SSF_FSR_HEADER_TAG_AT]);
+        _SSFFSRHeaderSetTag(hdrKey, buf);
         SSFCryptSecureZero(hdrKey, sizeof(hdrKey));
     }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */

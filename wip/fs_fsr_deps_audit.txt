@@ -66,12 +66,12 @@ FS-22   Low     ssffs    DONE small write FULL when only two reclaim steps toget
 FS-24   Low     ssffs    DONE create at a full index does not erase a needs-erase sector to free one
 FS-27   Low     ssffs    DONE 2 sectors, failure then a cut in Format: Mount NOT_FORMATTED
 FSR-6   Low     ssffsr   DONE one silent bad read of head's header at Mount: next Append erases it
-FSR-7   Low     ssffsr   Format cut in the header tag: Mount KEY, with the old and the new key
+FSR-7   Low     ssffsr   DONE Format cut in the header tag: Mount KEY, with the old and the new key
 FSR-3   Low     ssffsr   DONE FROM_LAST with no data record left reads CORRUPT once, not END
 FS-12   Info    ssffs    DONE ssffs.md: "volumes under one key cannot exchange files" is too strong
 FS-13   Info    ssffs    DONE (no change) Mount resolves a leftover name once per slot, not once per name
 FSR-4   Info    ssffsr   DONE ssffsr.md: two DEVICE in a row occur; END, BUF_TOO_SMALL move Tell
-FSR-5   Info    ssffsr   DONE one decayed bit in the tag of the only header: Mount KEY (doc)
+FSR-5   Info    ssffsr   DONE one decayed bit in the tag of the only header: Mount KEY (FSR-7)
 SIM-1   Info    ssffssim cut and decay models that can hide library bugs
 
 Suggested order: FS-16 (memory safety), FS-14, FS-9 with FS-15 (both in Mount's sequence), FS-21,
@@ -916,6 +916,8 @@ FSR-5  Info  DONE  [experiment]  _storage/ssffsr.c:993  _SSFFSRMountScan
       Format-on-NOT_FORMATTED recipe to empty the log. ssffsr.md Bit decay now says a flip in the
       tag of the only header gives KEY and that an application sure of its key may Format, losing
       that sector's records; the KEY row points there. doccheck PASS.
+    FIXED by FSR-7 (12-19): the flip now gives NOT_FORMATTED as one in bytes 0 to 103 does, and
+      a forged tag with a good CRC still KEY; the two doc notes are gone.
 
 FSR-6  Low  DONE  [experiment]  _storage/ssffsr.c  _SSFFSRMountScan, sector open
     One read of the newest sector's header that returns a flipped bit without the port
@@ -952,15 +954,23 @@ FSR-6  Low  DONE  [experiment]  _storage/ssffsr.c  _SSFFSRMountScan, sector open
       PASS; fsrfuzz c1-c5 x modes 1-4 x 2000 seeds (70000001 on), --strict-last: 40000 PASS on
       HEAD and on the fix.
 
-FSR-7  Low  [experiment]  _storage/ssffsr.c  _SSFFSRHeaderDecode
+FSR-7  Low  DONE  [experiment]  _storage/ssffsr.c  _SSFFSRHeaderDecode
     The header CRC does not cover the tag (bytes 104 to 119). A Format cut a few bits short there
     leaves a header that decodes but does not authenticate: Mount gives KEY. On a blank device the
     Format-on-NOT_FORMATTED recipe then never formats; on a Format to a new key neither key
     mounts. Of 3000 Formats cut 1 to 3 bits short of a complete header program: 149 KEY at unit
     1, 156 at unit 16. Same root as FSR-5 (decay there instead of a cut).
-    Fix proposed: the CRC also covers the tag, the tag no longer covers the CRC. A header format
-      change; ssffsr is not on master or in a tag. A forged tag with a good CRC still gives KEY
-      (USE-06). Prototype: 0 KEY of 3000; fsrfuzz 39 of 39 jobs pass on the new cut shapes.
+    DONE (12-19): the header CRC covers bytes 0 to 99 and the tag, the tag bytes 0 to 99 only
+      (it covered the CRC too). Same size and offsets; keyed and unkeyed headers written before do
+      not decode (ssffsr is not on master or in a tag; the format version stays 1). A forged tag
+      with a good CRC still gives KEY (USE-06, _SSFFSRUTEncryptTamper). Someone with flash access
+      gains nothing: a flip in bytes 0 to 103 gave NOT_FORMATTED before.
+    Test: _SSFFSRUTFormatCutTag, each 0 bit of the tag left at 1: a first Format NOT_FORMATTED; a
+      Format to a new key, the old volume mounts with its record. Fails before the fix (KEY). The
+      codec test flips every header bit, the tag's too.
+    Checks: ssffsr unit test PU 1 / 64 KB and PU 16 / 4 KB PASS; ssfnand-upper-p1, -p16 PASS;
+      doccheck PASS; fsrfuzz c1-c5 x modes 1, 2, 4, original and new cut shapes, seeds
+      81000001 on: 39 of 39 jobs pass (39447 histories).
 
 --- checked, nothing found --------------------------------------------------------------------------
 - Whole-file read at HEAD (unchanged since ssffsr_audit11): Mount scan and head choice with and

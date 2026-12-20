@@ -1,0 +1,130 @@
+SSFFS RECORD AUTHENTICATION PLAN (FS-30, FS-33)
+===============================================
+Plan date  : 2026-12-20
+Status     : Decisions D1 to D4 settled 2026-12-20 (a in each). Not started, no code changed.
+Scope      : _storage/ssffs on encrypted volumes: spec AS10 (decision 6), and the ssffs part of AS08
+             that FS-33 names. Not here: AES-1, AES-2, ssffsr.
+Base       : mqtt f3dbbcfe
+
+1  PROBLEM
+----------
+FS-30  File content has an AES-SIV tag. Sector headers, file records and deletion records have only
+       a CRC-32, which anyone can compute. Someone who writes the flash, without the key, can now:
+       - delete a file: add a deletion record with a higher sequence;
+       - show a file that was never written, or a wrong size, in ListNext, Size and Stat;
+       - hide the current version behind a forged newer record;
+       - make the volume read only (sequence near 2^64) or alter its geometry and erase counts.
+FS-33  _SSFFSIsSame compares the stored tag and ciphertext with memcmp, which stops at the first
+       difference.
+
+2  WHAT THE FIX GIVES, AND DOES NOT
+-----------------------------------
+On an encrypted volume a header, file record or deletion record counts only if a keyed tag over all
+its fields and its place verifies. One that does not is treated as a torn record is today: skipped,
+voided at the next reclaim, never a reason to trust or erase more than a torn one.
+Still possible for that attacker, as the spec says (N04 to N06): erase or damage records, so a file
+is missing or older with no sign; put a genuine older image back; make Mount fail.
+
+3  FORMAT (version stays 1: never shipped)
+------------------------------------------
+Key     One more key from HKDF-SHA256, 32 bytes, info "ssffs v1 rec". Used for headers and records;
+        their first bytes differ (0x53, 0x5a), so one can never pass for the other.
+Tag     AES-256-CMAC, as ssffsr. No nonce or RNG needed.
+Record  bytes 0..38 as now | tag | CRC-32 over all before it.
+        Tag over bytes 0..38, sector index, slot index.
+Header  bytes 0..51 as now | tag | CRC-32 over all before it.
+        Tag over bytes 0..51, which hold the sector index, generation, flags and salt.
+The CRC covers the tag, so decay of the tag reads as damage, not as forgery (lesson of FSR-7). It
+stays last, where Mount's check for a cut record looks (_SSFFSPlaceLost).
+A relocated record gets a new tag, since its place changes. Reclaim already re-encodes it.
+
+Flash   Bytes, now -> 8-byte tag -> 16-byte tag (chosen, D1):
+          program unit       1                 4                 8                 16
+          per record         44 -> 52 -> 60    48 -> 56 -> 64    56 -> 64 -> 72    64 -> 80 -> 80
+          per sector         114-> 130-> 146   120-> 136-> 152   128-> 144-> 160   160-> 160-> 192
+RAM     32 bytes more in the volume, with encryption compiled in.
+
+4  DECISIONS (settled 2026-12-20)
+---------------------------------
+D1  Tag length: a.
+    a  16 bytes (chosen). Same as ssffsr and the content tag. At program unit 16 a record
+       costs the same as with 8.
+    b  8 bytes. Saves 8 bytes per record at program units 1 to 8. A forger passes 1 in 2^64 tries.
+D2  Tag space on unencrypted volumes: a.
+    a  Always there, zero when not used (chosen). Sizes stay compile-time constants; a build
+       with and one without encryption read the same unencrypted volume. Costs an unencrypted
+       volume the bytes of D1. ssffsr does this.
+    b  Only on encrypted volumes. No cost when unencrypted. Every size becomes a run-time value:
+       layout, capacity and extent limits. Much more change and test.
+D3  When a record's tag is checked: a. Mount reads each record 7 to 11 times (3350 reads for 460
+    records on a 32-sector volume), in passes over names.
+    a  Once, in Mount's first pass over the records (chosen). A sector where any record did
+       not verify is marked, and records in marked sectors are checked on every read. No RAM: one
+       free byte in SSFFSSector_t. A change made while mounted is not seen; N13 excludes that.
+    b  On every read. Simplest. 7 to 11 times the tags at Mount, plus 1 to 4 for a read or write.
+D4  What else ties a record to its place, beside sector and slot index: a.
+    a  Nothing (chosen). Formats are told apart already, by the salt in the key.
+    b  The sector's erase count too: a genuine record saved from before an erase does not verify
+       in the same place later. Whole older sectors, header included, still do (N04).
+
+5  MOUNT RULES FOR HEADERS (as ssffsr; no decision needed)
+----------------------------------------------------------
+H1  With a key, a header counts if its tag verifies under the key and the header's own salt. Keys
+    are derived again only when the salt differs from the last one.
+H2  Generation, erase count and geometry are taken from headers that count.
+H3  If the newest header that decodes does not count and its check value is not this key's, it is
+    another key's or an unencrypted volume: KEY. Mounting the older volume would erase the newer.
+H4  If the check value is this key's and the tag is wrong, the header is forged or altered: the
+    sector has no header. If one header copy fails its tag, the other copy is tried.
+H5  No header counts, some decode: KEY. None decodes: NOT_FORMATTED. As today.
+H6  The check that another sector still holds a header before an erase (FS-7) counts only
+    headers that verify; a forged one must not pass for the last good one.
+H7  Format has no old key, so it goes by the CRC, as today. A forged generation of 2^32 - 1 still
+    makes Format give MISMATCH (N06).
+H8  Without a key nothing changes: the encrypted flag is not protected there (N05, P10).
+
+6  CODE
+-------
+Encode    _SSFFSHeaderEncode and _SSFFSSlotEncode keep the layout; the tag is set, and the CRC
+          done, in the callers _SSFFSProgramHeaders and _SSFFSWriteExtent.
+Decode    One header reader (_SSFFSReadAnyHeader). Three record readers (_SSFFSMountLayout,
+          _SSFFSReadSlot, _SSFFSReadLiveSlot) go through one function that decodes and, where D3
+          a says so, verifies.
+D3 a      A record that fails the first pass for any reason, one wrong read included, marks its
+          sector: a later good read must not get in unverified.
+FS-33     SSFCryptCTMemEq for tag and ciphertext, all chunks compared. More time only when the tag
+          matches and the ciphertext is damaged.
+Not changed: API, outcomes, obsolete and status units, unencrypted behaviour.
+
+7  STEPS (each: test first, targeted checks, diff shown)
+--------------------------------------------------------
+S1  Format only: new sizes and CRC position, tag bytes zero. Pinned images, sizing formula.
+S2  Key, tags on write, checks on read, header rules H1 to H6.
+S3  D3 a, with a count of tags per Mount.
+S4  FS-33.
+S5  Docs, README figures, spec (AS04, AS08, AS10, N05, G07), audit.
+Commits: S1 to S3 as one (no state between with a half-checked format), then S4 and S5.
+
+8  TESTS
+--------
+T1  Forge: for each field of a header, file record and deletion record, change it and redo the CRC
+    without the key. Mount, ListNext, Size, Stat, ReadFile, Remove and reclaim then give what they
+    give for the same record torn, and no genuine record is displaced.
+T2  Move: genuine records copied to another slot, another sector and another volume under the
+    same key do not verify.
+T3  Headers: each of H1 to H6, with both copies altered and with one.
+T4  Wrong reads: one flipped read at every place of Mount, for D3 a.
+T5  Existing suites unchanged in meaning: cuts, decay, outages, marginal slots (FS-32) at program
+    units 1, 4, 16, with and without encryption; ssfnand-upper; fsfuzz.
+T6  fsfuzz gets forged records in its encrypted modes. This covers part of T08 and T09.
+T7  Images checked by an independent decoder in Python (AS09), and one pinned in the unit test.
+T8  Mutants: no check, CRC not over the tag, place left out, key shared with SIV, mark not set,
+    H3 and H4 swapped. All must be caught.
+
+9  RISKS
+--------
+- Mount time on encrypted volumes: measured on the host as AES blocks, before and after. If the
+  first pass is still too slow, the key schedule can be kept in the volume (about 300 bytes).
+- Stack: the CMAC state is 304 bytes on Cortex-M4. Measured for every public call.
+- A volume nearly full today holds less after the change. Never shipped, so no volume is affected.
+- A forged record still uses its slot until the sector is reclaimed, as a torn one does.

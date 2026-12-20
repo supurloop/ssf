@@ -1,0 +1,822 @@
+=====================================================================================================
+ssffs AND ssffsr: SECURITY AND RELIABILITY ASSURANCE SPECIFICATION
+=====================================================================================================
+Date       : 2026-12-20, interface at 69e9768 (branch mqtt)
+Purpose    : what an application may rely on, stated so that the implementation and the tests can
+             each be judged against it. It says nothing about whether either meets it.
+Sources    : docs/_storage/ssffs.md, docs/_storage/ssffsr.md, _storage/ssffs.h, _storage/ssffsr.h,
+             _opt/ssffs_opt.h, _opt/ssffsr_opt.h. Not the .c files or the tests, except where a
+             GAP below says so.
+Status     : settled 2026-12-20 by the 13 decisions at the end. Where the docs or the code differ
+             from an entry marked [S], this file is the standard and they are to be changed.
+Ids        : stable. Never renumber; add at the end of a group, mark a dropped one WITHDRAWN.
+             They are not the finding ids (FS-n, FSR-n) of fs_fsr_deps_audit.txt.
+
+  P  preconditions       what the application and the port must do
+  F  fault classes       what the assurances are claimed against
+  C  common              both modules
+  AR, AS                 ssffs reliability, ssffs security
+  LR, LS                 ssffsr reliability, ssffsr security
+  N  non-assurances      declared limits: not a defect, but must stay declared
+  T  test infrastructure what the tests and tools must show
+  G  gaps                places where the interface is silent, unclear or not uniform
+
+Basis      : [D] stated in the docs or headers. [I] implied: the docs do not say it, but a stated
+             assurance or the calling contract is worth little without it. An evaluator may
+             dispute an [I]; settle it by stating it in the docs or moving it to N. [S] settled by a
+             decision below; the docs are still to say so, and it binds like [D].
+Entry      : Shall = the claim. Under = fault classes it holds for (F01 always included). Limits =
+             declared exceptions. Refuted by = one observation that disproves it.
+
+-----------------------------------------------------------------------------------------------------
+HOW TO EVALUATE
+-----------------------------------------------------------------------------------------------------
+Give each C, AR, AS, LR and LS entry two verdicts, with evidence for each:
+
+  Implementation   MET      the code mechanism is named (file:line) and argued for every class in
+                            Under, for every configuration in T02
+                   PARTLY   holds for some classes or configurations only; say which
+                   NOT MET  a refuting case exists; give it
+  Test             PROVEN   a test exercises every class in Under, checks the Shall with an oracle
+                            that does not come from the module, and fails when the mechanism is
+                            removed (T05)
+                   PARTLY   exercised, but a class, configuration or negative control is missing
+                   NONE     no test would notice
+                   ANALYSIS not testable here; a written argument stands in its place
+
+  - A P entry is checked in the docs (is it stated where an integrator will see it?) and, where the
+    module can see it broken, in the code (is it detected, and how?).
+  - An N entry is checked by looking for text or an outcome that claims more.
+  - A G entry is closed by a decision: change the interface, or document the behaviour.
+  - Passing tests are not evidence for a verdict on code they do not reach.
+
+=====================================================================================================
+P  PRECONDITIONS
+=====================================================================================================
+Every assurance below may be void if one of these is broken. [ssffs], [ssffsr] or both.
+
+P01  Geometry. The sector size is the device's erase size (or a whole virtual sector) and the
+     program unit is the device's, or a multiple up to 16. The same sectorCount at Format and Mount.
+P02  Port READ returns false for any read that did not deliver the stored data, never stale or
+     partial data as success. It retries transient errors itself.
+P03  Uncorrectable ECC returns false from READ; it does not fault, trap or reset.
+P04  PROGRAM and READ wait while an erase runs. PROGRAM splits at page boundaries. ERASE_START
+     returns false if the erase could not start. IS_BUSY is true while one is in flight.
+P05  The port only changes flash inside the requested range, and nothing else writes the volume.
+P06  The port locks the bus if volumes or drivers share a device.
+P07  No call overlaps the same volume's Mount or Unmount. Format never runs on a range a volume is
+     mounted on. No call from an interrupt handler.
+P08  [ssffsr] A reader is used by one thread at a time and only with the mount it was initialized on.
+P09  Caller memory (volume, reader, buffers, strings) is valid for its stated size. The volume is
+     zeroed before its first Mount.
+P10  The application formats only on NOT_FORMATTED, never on MISMATCH, KEY or DEVICE, and never
+     retries a KEY failure without the key. KEY means a missing key, a wrong key or altered flash:
+     it checks the key by its own means, and formats after KEY only by deliberate policy.
+P11  Key: 32 bytes, secret, stored and provisioned by the application. One of its own for each
+     device, and for each volume on it: volumes sharing a key accept each other's images (N04).
+P12  Salt: 16 bytes from a random source, fresh at each keyed Format.
+P13  [ssffsr] Seed: SSF_FSR_SEED_SIZE bytes from a random source, fresh at each keyed Mount. A reused
+     seed voids LS05.
+P14  [ssffs] To rely on AR12 without its exception, the application keeps a format-in-progress flag
+     outside the volume.
+P15  The application sizes the volume for its largest file plus the replace copy [ssffs], or for the
+     history it needs [ssffsr], and calls Reclaim or Task at idle if it relies on the timing claims.
+
+=====================================================================================================
+F  FAULT CLASSES
+=====================================================================================================
+F01  None: any sequence of valid calls.
+F02  Power cut: at any instant, between operations or within a program or an erase, any number of
+     times, also while recovering. A cut operation may leave any subset of its bits changed,
+     including none, a prefix, scattered bits, or all but a few; and may leave a unit unreadable.
+F03  Device failure: a program or erase reports failure with no effect, reports failure though it
+     took effect, or reports success with no effect. Once or lasting.
+F04  One decay event: one stored bit flipped either way, or one program unit unreadable, anywhere
+     in the volume, not repaired.
+F05  Many decay events.
+F06  Bad read: one read fails, or returns a wrong bit, and the same read is good afterwards.
+F07  Marginal bits: after a cut, a cell reads one way now and the other way later.
+F08  Attacker who reads the whole flash, any number of times.
+F09  Attacker who writes the flash while the device is off: any bytes, including old images of this
+     volume and images of others. Does not have the key. Cannot read or write RAM.
+F10  Concurrency: calls from several threads within P07 and P08.
+F11  Misuse: a call outside its contract that the module can detect.
+
+Combined faults: an entry holds for the classes it lists, each alone and with F02, unless it says
+otherwise. Claims for other combinations are in the entry.
+
+=====================================================================================================
+C  COMMON TO BOTH MODULES
+=====================================================================================================
+C01  [D] Outcome contract
+     Shall: a call returns true only with a success outcome its doc row lists, and false only with
+       a failure outcome its row lists. NULL is accepted for every argument documented optional, and
+       does not change behaviour.
+     Under: F02 to F09.
+     Refuted by: an outcome not in the call's Returns line; bool and outcome that disagree.
+
+C02  [D] Misuse traps
+     Shall: NULL for a required pointer, a volume not mounted, an invalid file name, an
+       out-of-range length, a reader of another mount, and a Service offset off a record boundary
+       each trap through SSF_REQUIRE, before any flash or output change.
+     Under: F11.
+     Limits: the helpers the docs list as having no DBC, and what P09 covers.
+     Refuted by: a listed misuse that returns, writes flash or crashes elsewhere.
+
+C03  [S] No trap, hang or reset from damage
+     Shall: no cut, decay, bad read or port failure makes a valid call trap, loop without end, or
+       recurse without bound. Failures come back as outcomes.
+     Under: F02 to F08.
+     Limits: an image an attacker wrote (F09) may trap or hang a call (decisions 1 and 13, N14).
+     Refuted by: an SSF_ASSERT or SSF_REQUIRE reached, or a call that does not return, with a valid
+       call and any image or port result of those classes.
+
+C04  [S] Memory safety against any flash contents
+     Shall: lengths, offsets, counts and indexes read from flash are bounded before use. No image
+       makes a call read or write outside the volume object, its stack, the caller's buffers or the
+       volume's flash range.
+     Under: F02 to F09, on encrypted and unencrypted volumes. CRC-valid but malicious fields matter
+       most: CRCs stop decay, not F09.
+     Limits: a trap before the bad access meets this (C03 limit).
+     Refuted by: any sanitizer report, or an out-of-range port call, from any image.
+
+C05  [D] Mount writes nothing
+     Shall: Mount makes no program and no erase, succeed or fail, so a reboot loop cannot wear or
+       change the flash.
+     Under: F02 to F09.
+     Refuted by: one program or erase counted during any Mount.
+
+C06  [D] Failed Mount is clean
+     Shall: after a failed Mount the volume object is all zero and Mount may be tried again.
+     Under: F02 to F09.
+     Refuted by: a nonzero byte, or a retry that traps.
+
+C07  [D] Unmount writes nothing and is optional
+     Shall: Unmount makes no program or erase, and power may be removed at any time instead of it
+       with no loss of acknowledged data.
+     Under: F02.
+     Refuted by: flash activity in Unmount; a state after a cut that depends on Unmount.
+
+C08  [D] Flash rules
+     Shall: each program unit is programmed at most once between erases of its sector; programs are
+       unit aligned and unit sized; erases are sector aligned; all inside the volume's range.
+     Under: F02 to F07.
+     Limits: a unit whose erased bit decayed may be programmed, as the module may not have seen it.
+     Refuted by: a second program of a unit without an erase between; a misaligned or foreign op.
+
+C09  [D] Verified writes
+     Shall: each program and each erase is read back and compared by the module. No success is
+       reported for bytes that did not read back.
+     Under: F03, F06.
+     Refuted by: a silent failure followed by OK.
+
+C10  [D] Damage does not stop the volume
+     Shall: damaged records or files never fail Mount. They show when read.
+     Under: F02, F04 to F07.
+     Limits: damage to sector headers is bounded by AR09 and LR10 instead.
+     Refuted by: Mount false from damage outside sector headers.
+
+C11  [D] Build and volume compatibility
+     Shall: a volume of another sector size, program unit, sector count or format version fails
+       Mount with MISMATCH, and is not changed. An invalid option value fails to compile.
+     Under: F01.
+     Refuted by: such a Mount that succeeds or writes; a build that accepts an #error value.
+
+C12  [D] Thread safety
+     Shall: with thread support on, each call on a mounted volume holds that volume's lock for the
+       whole call, so calls from several threads behave as some serial order of them. The lock is
+       released on every return path.
+     Under: F10, and F02 to F07 for the release.
+     Limits: P07, P08. Format takes no lock. SSFFSRTell takes none and needs none under P08.
+     Refuted by: a data race report; a torn result; a lock held after a return; a deadlock.
+
+C15  [S] Volumes are independent
+     Shall: calls on different volumes, Mount, Unmount and Format included, may overlap in any way,
+       within a module and between the two. A reader of one mount is never taken for a reader of
+       another.
+     Under: F10, with thread support on, given P06.
+     Refuted by: a data race on state shared by two volumes; two mounts with the same identity.
+
+C13  [D] No heap, bounded RAM
+     Shall: no heap use. Static RAM is none [ssffs] and 4 bytes [ssffsr]. Stack use is bounded and
+       within the documented peak for the documented configurations.
+     Under: F01 to F09.
+     Refuted by: an allocator symbol; recursion or a variable-length array; a measured stack above
+       the documented range.
+
+C14  [D] No busy loop
+     Shall: the module never polls IS_BUSY in a loop. The idle call (Reclaim, Task) only polls once
+       and returns while an erase runs. Waiting is the port's, so a watchdog can be kicked there.
+     Under: F01, F03.
+     Refuted by: more than one IS_BUSY per erase state in one call with the port always busy.
+
+=====================================================================================================
+AR  ssffs RELIABILITY
+=====================================================================================================
+AR01 [D] Durability
+     Shall: when WriteFile or Remove returns true, the change is complete on flash and is what
+       every later Mount gives.
+     Under: F02, F03 (failures of other operations, before or after).
+     Limits: the triple fault in AR05.
+     Refuted by: an acknowledged write or remove missing after a cut and Mount.
+
+AR02 [D] Atomic replace
+     Shall: after a cut in WriteFile the file reads either its whole old content or its whole new
+       content. After a cut in Remove it reads its whole old content or NOT_FOUND. Never a mix,
+       a part, or an error.
+     Under: F02.
+     Refuted by: any third result.
+
+AR03 [D] A failed change is not made
+     Shall: when WriteFile or Remove returns false the file keeps its previous content, now and
+       after the next Mount.
+     Under: F02 after the call, F03.
+     Limits: after DEVICE the file may read OLDER_VERSION with that same previous content.
+     Refuted by: new content, or NOT_FOUND after a failed Remove, at any later time.
+
+AR04 [D] Isolation between files
+     Shall: no write, remove, reclaim, cut, or failure in them changes the content or presence of
+       any other file. A CORRUPT or AUTH_FAIL file leaves the others unaffected.
+     Under: F02, F03.
+     Refuted by: a file not named in the call that changes.
+
+AR05 [D] Marginal records never win
+     Shall: a cut record that reads as lost at one Mount and whole at a later one never replaces an
+       acknowledged write, and never brings back a removed file. The same for a sector whose
+       retirement mark was cut.
+     Under: F02 with F07.
+     Limits: a write or remove that failed DEVICE before its record reached flash, whose retry is
+       then cut in its record, with a marginal bit: that record may later win.
+     Refuted by: an older content or removed file returned outside the limit.
+
+AR06 [D] Damaged content is detected
+     Shall: ReadFile never returns, with true, bytes other than one version written under that name
+       in one call. Every CRC is checked on every read.
+     Under: F04 to F07. Not F09: see AS02.
+     Limits: on unencrypted volumes random damage passes a CRC-32 about 1 time in 2^32. One flipped
+       bit is always found.
+     Refuted by: true with bytes never written as a whole to that name.
+
+AR07 [D] Fallback to the previous version
+     Shall: if the newest version fails its CRC and the previous version is still on flash, ReadFile
+       and Size return the previous one with OLDER_VERSION, never OK. Bytes of bufOut past the
+       length that the bad version filled are zero.
+     Under: F04.
+     Limits: reclaim may have dropped the previous version; then CORRUPT or NOT_FOUND. A later Mount
+       may report OK once the lost version's records are erased.
+     Refuted by: OK with the older content while the newer version's records are still found; a
+       fallback that exists and is not used.
+
+AR08 [D] One decay event damages at most one file
+     Shall: after F04 anywhere in the volume, at most one file reads other than its acknowledged
+       content, through later reclaims and Mounts too. No sector is lost and no removed file comes
+       back.
+     Under: F04, F04 with F02.
+     Refuted by: a second file affected; a removed file back; a Mount failure (but see AR09).
+
+AR09 [D] The volume stays mountable
+     Shall: no cut leaves a formatted volume NOT_FORMATTED, since an erase that would leave no
+       sector with a header waits until another has one. One decay event does not either.
+     Under: F02, F03, F04.
+     Limits: an empty volume whose only header has one whole copy after a cut, if that copy then
+       fails before the next write or reclaim.
+     Refuted by: NOT_FORMATTED, MISMATCH or KEY from a volume that mounted, outside the limit.
+
+AR10 [D] Reclaim loses nothing
+     Shall: reclaim copies every live record before its erase, checks it, and prefers an intact
+       copy elsewhere over a decayed one. A version is dropped only if no intact copy exists or if
+       it is a previous version that does not fit, as documented.
+     Under: F02, F03, F04, F06 (two reads before a record counts as bad).
+     Refuted by: an intact current version missing after reclaim.
+
+AR11 [D] Deletion lasts
+     Shall: a removed file stays removed until written again, through reclaims, cuts and Mounts,
+       whatever older records of it remain. A lost deletion record is written again from the index.
+     Under: F02, F03, F04, F07 (limit of AR05).
+     Refuted by: a removed name that reads or lists again.
+
+AR12 [D] Format is all or nothing
+     Shall: a cut in Format leaves the old volume whole or the new empty one.
+     Under: F02.
+     Limits: if no sector is blank or free of files, the old volume may lose one sector's files (and
+       a removed file may return). Reclaim run dry before, or P14, avoids it.
+     Refuted by: a partial old volume when a blank or file-free sector existed at the call.
+
+AR13 [D] Too large, too many, too full are refused whole
+     Shall: TOO_LARGE, TOO_MANY_FILES and FULL leave every file as it was. A build with a smaller
+       SSF_FS_MAX_FILE_SIZE refuses to mount rather than drop larger files.
+     Under: F01, F02.
+     Refuted by: a change to any file after one of them.
+
+AR14 [D] Space promises hold
+     Shall: a write of at most maxWriteBytes succeeds. A write that fits freeBytes starts no
+       erase and waits for none once Reclaim has run until moreWork is false. Remove works on a full
+       volume.
+     Under: F01, F02 (after recovery).
+     Limits: maxWriteBytes may be less than possible while a deletion record awaits release, and a
+       new name with every index entry in use may fit less. Remove may give FULL after a device
+       failure left no erased sector.
+     Refuted by: FULL at or below maxWriteBytes outside the limit; an erase in such a write.
+
+AR15 [D] Unchanged write costs nothing
+     Shall: writing the stored content again makes no program or erase and returns UNCHANGED,
+       unless the file is in fallback; then it is written.
+     Under: F01, F04.
+     Refuted by: flash activity with UNCHANGED; UNCHANGED for a file that reads OLDER_VERSION.
+
+AR16 [D] Listing is stable
+     Shall: ListNext returns each file that stays exactly once, in byte order, even if other files
+       are added or removed between calls. Size, Stat's fileCount and the listing agree.
+     Under: F01.
+     Refuted by: a skipped, repeated or unordered name.
+
+AR17 [D] Worn sectors are fenced off and reported
+     Shall: a sector whose erase failed is not used until the next Mount, its loss costs no file,
+       and Stat reports it in excludedSectors.
+     Under: F03.
+     Limits: with 2 sectors, writes may return DEVICE until the next Mount.
+     Refuted by: a record placed in an excluded sector; a file lost with it.
+
+AR18 [D] Counter exhaustion is safe
+     Shall: with the 64-bit write counter used up, writes and removes return DEVICE and write
+       nothing, and files still read. With the generation counter used up Format returns MISMATCH
+       and writes nothing.
+     Under: F01, F09 (a crafted counter is how it happens).
+     Refuted by: a wrapped counter, or an older version that wins.
+
+AR19 [D] A transient bad read does not become a loss in reclaim or Mount
+     Shall: one failed or wrong read of a slot, or of file data checked at Mount, is read again
+       before the record is treated as lost. A file hidden by a bad read at Mount keeps its entry and
+       is checked again before its entry is reused.
+     Under: F06.
+     Refuted by: a file erased after one bad read of an intact record.
+
+AR20 [S] Flash that does not answer is not a blank volume
+     Shall: if no sector header can be read at all, Mount and Format return DEVICE and write
+       nothing, as LR13. The documented recipe then does not format over good files.
+     Under: F03, F06 lasting for the whole call.
+     Limits: if some header reads and none decodes, the outcome is NOT_FORMATTED.
+     Refuted by: NOT_FORMATTED, or a program or erase, with every read failing.
+
+=====================================================================================================
+AS  ssffs SECURITY (encrypted volumes, unless it says otherwise)
+=====================================================================================================
+AS01 [D] Content confidentiality
+     Shall: file content reaches flash only as AES-256-SIV ciphertext. No plaintext, key or derived
+       key is ever programmed, cut or failed operations included.
+     Under: F02, F03, F08.
+     Limits: N01 to N03.
+     Refuted by: any plaintext block or key byte run in a full flash image at any time.
+
+AS02 [D] Content authenticity, bound to the name
+     Shall: ReadFile returns true only for content that was written to this volume, under this key
+       and salt, with this name. Changed, spliced, or truncated content, content of another name,
+       and content of another volume give AUTH_FAIL or CORRUPT.
+     Under: F09.
+     Limits: an older version of the same file is genuine, and so is a whole older image of this
+       volume or a whole image of another volume under the same key (N04).
+     Refuted by: true with content never written to this name on this volume.
+
+AS03 [D] Authentication failure is closed
+     Shall: on AUTH_FAIL the whole output buffer that was written is zero and there is no fallback
+       to another version.
+     Under: F09.
+     Refuted by: any unauthenticated plaintext in bufOut after the call; content with AUTH_FAIL.
+
+AS04 [D] Key check
+     Shall: a missing or wrong key, or a key for an unencrypted volume, fails Mount with KEY, and
+       changes nothing on flash.
+     Under: F01, F08.
+     Limits: the encrypted flag is not authenticated for a keyless Mount (N05); P10 covers it.
+     Refuted by: an unmodified encrypted volume that mounts with another key or none.
+
+AS05 [D] Volumes have their own keys
+     Shall: the encryption key and the check value are derived by HKDF-SHA256 from the key and the
+       volume's salt, with a purpose of their own, so two volumes under one key share no derived
+       key, and no derived key is shared with ssffsr.
+     Under: F08, F09, given P12.
+     Refuted by: equal derived keys for different salts or modules.
+
+AS06 [D] Keys leave RAM
+     Shall: the derived key in the volume object is zeroed by Unmount and by a failed Mount. The
+       caller's key is not kept.
+     [S] No key, derived key or decrypted data is left on the stack after any call returns.
+     Under: F01 to F09.
+     Refuted by: key or plaintext bytes in the object or dead stack after the call.
+
+AS07 [D] No randomness needed to write
+     Shall: SIV encryption needs no nonce or RNG; repeating a write under any cut, rollback or reset
+       reveals no more than that two versions are equal.
+     Under: F02, F08, F09.
+     Refuted by: a keystream relation between two different contents.
+
+AS08 [S] No timing leak of secrets
+     Shall: the time a call takes, and the memory addresses and branches it uses, do not depend on
+       the value of the key, a derived key, or file content, in ssffs and in every primitive it
+       uses (AES, SIV, HKDF, the CRC over content). A tag compare takes the same time wherever the
+       first difference is.
+     Under: F08, F09, with an observer who times calls or shares a cache.
+     Limits: what N01 and N03 already show may also show in time: names, lengths, the outcome, flash
+       operations, and whether a write equals the stored content (UNCHANGED).
+     Refuted by: a secret-dependent branch, table index or early exit in the compiled code.
+
+AS09 [D] Standard constructions
+     Shall: AES-256-SIV is RFC 5297 with the name as associated data; HKDF is RFC 5869 with
+       SHA-256. Flash bytes can be produced and checked by an independent implementation.
+     Under: F01.
+     Refuted by: a mismatch with an independent implementation of the documented construction.
+
+AS10 [S] File records, deletion records and headers are authentic
+     Shall: on an encrypted volume a sector header, file record or deletion record counts only if a
+       keyed tag over all its fields verifies. A forged name, size, deletion, order or volume
+       parameter has no effect on Mount, ReadFile, Size, ListNext, Stat, Remove or reclaim, and
+       does not displace a genuine record. A record copied to another place or from another volume
+       does not verify.
+     Under: F09.
+     Limits: erased, damaged or retired genuine records are not missed, and genuine older ones can be
+       put back (N04, N05). So a file may still be absent, or older, with no sign of it.
+     Refuted by: a name, size, deletion or header field ssffs did not write that shows in any result.
+
+=====================================================================================================
+LR  ssffsr RELIABILITY
+=====================================================================================================
+LR01 [D] Durability
+     Shall: when Append, Service or Reset returns true, its effect is complete on flash and is what
+       every later Mount gives, until the ring or a Reset drops it.
+     Under: F02, F03 (of other operations).
+     Limits: later decay, as LR10 says.
+     Refuted by: an acknowledged record, cursor or reset missing after a cut and Mount.
+
+LR02 [D] Atomic append
+     Shall: a cut in Append leaves the record whole or not there. It costs at most that record; a
+       torn one reads once as CORRUPT, and no earlier record is affected.
+     Under: F02.
+     Refuted by: a partial record read as OK; an earlier record lost (except by LR06).
+
+LR03 [D] Records read back exactly, in order
+     Shall: ReadRecord returns each retained record with its exact bytes and length, oldest first,
+       once per pass, skipping none without LOST, CORRUPT, AUTH_FAIL or END to show for it.
+     Under: F02, F03.
+     Refuted by: altered bytes, a changed order, or a missing record with no outcome for the gap.
+
+LR04 [D] Failed append
+     Shall: after false no reader of this mount sees the record. After DEVICE it may appear after a
+       later Mount, whole; a retry may then duplicate it. After MISMATCH it never appears.
+     Under: F02, F03.
+     Refuted by: a partial or altered record later, or other records harmed.
+
+LR05 [D] Offsets only increase
+     Shall: every record gets a 64-bit offset above all earlier ones, across sectors, cuts, Reset,
+       Format and Mount. No offset is used for two different records a reader can see.
+     Under: F02, F03, F04, F06.
+     Limits: a Format of a volume whose counters cannot rise restarts at 0 (crafted flash only).
+     Refuted by: a lower or repeated offset.
+
+LR06 [D] Bounded, oldest-first loss in the ring
+     Shall: opening a sector drops the oldest sector only, and only when the ring is full. The
+       volume always keeps at least sectorCount - 2 sectors of records.
+     Under: F02, F03.
+     Refuted by: a newer sector dropped before an older one; less history than that.
+
+LR07 [D] At-least-once service
+     Shall: a consumer's cursor moves only by its own Service (or Reset), never back, and never past
+       a record not serviced. A cut or failure in Service leaves the old or the new cursor. Records
+       not serviced are delivered again after a Mount, or reported by LOST.
+     Under: F02, F03, F04, F06.
+     Limits: decay of a service record or a sector header can move a cursor back, so records are
+       delivered again. It never moves one forward.
+     Refuted by: an unserviced record skipped with no LOST, CORRUPT or AUTH_FAIL; one consumer's
+       call that moves another's cursor.
+
+LR08 [D] A cursor is always a record boundary
+     Shall: every offset Tell or ServiceTell returns is accepted by Service in that mount (if not
+       past the end), also when flash held a cursor inside a record.
+     Under: F02, F04, F05, F09.
+     Refuted by: a trap in Service on a value from Tell.
+
+LR09 [D] Damaged data is detected
+     Shall: ReadRecord never returns true for bytes that were not appended as one record. On
+       CORRUPT the buffer is zeroed (a bad service record leaves it untouched).
+     Under: F04 to F07. Not F09: see LS02.
+     Limits: as AR06.
+     Refuted by: OK with bytes never appended.
+
+LR10 [D] Decay has a bounded reach
+     Shall: one decay event in: a record costs that record; a record header, the rest of that
+       sector; the header of a sector in the window, that sector and older ones (LOST); the newest
+       header, that sector's records, its cursor moves, and the Reset that opened it (the cleared
+       records are back); a service record, that cursor move; the only header, the volume
+       (NOT_FORMATTED).
+     Under: F04, F04 with F02.
+     Refuted by: a loss beyond the row that applies.
+
+LR11 [D] Format is all or nothing
+     Shall: a cut in Format leaves the old volume whole or the new empty one, at any point of the
+       header program too. It takes two erases whatever the size.
+     Under: F02.
+     Limits: a volume whose counters cannot rise (crafted flash only) is erased in full.
+     Refuted by: KEY, MISMATCH or a partial log after a cut Format over a good or blank volume.
+
+LR12 [D] Reset is all or nothing
+     Shall: after Reset, or a cut in it, the log is whole with its cursors, or empty with every
+       cursor at the end. Readers behind the new start get LOST.
+     Under: F02, F03.
+     Limits: decay of the header Reset wrote undoes the Reset (LR10).
+     Refuted by: after the call or a cut in it, some of the old records readable and others gone.
+
+LR13 [D] Flash that does not answer is not a blank volume
+     Shall: if no sector header can be read at all, Mount and Format return DEVICE and write
+       nothing, so the documented recipe does not format over a good log.
+     Under: F03, F06 lasting for the whole call.
+     Refuted by: NOT_FORMATTED, or an erase, with every read failing.
+
+LR14 [D] One bad read is not a loss
+     Shall: a failed read is made again, and only the same read failing twice in a row counts as
+       damage. A wrong, unreported read of the newest header at Mount does not cost its records.
+       ReadRecord gives DEVICE at most once for each failing place, then moves on.
+     Under: F06.
+     Refuted by: a record lost, skipped or overwritten after one bad read; a reader that never
+       moves on.
+
+LR15 [D] A lasting bad unit never stops the log
+     Shall: a unit that never reads back costs at most LR10's reach; Mount, Append and reading go on.
+     Under: F02 (bad ECC after a cut), F04.
+     Refuted by: an endless DEVICE, or a Mount that fails while a header reads back.
+
+LR16 [D] The spare is known blank before use
+     Shall: a sector is used only after it read back erased since its last erase in this mount. One
+       cut in its erase, or never finished, is erased again.
+     Under: F02, F03, F07.
+     Refuted by: a record or header programmed over a sector not erased and checked in this mount.
+
+LR17 [D] Even wear
+     Shall: sectors of a volume are erased in strict rotation; counts differ by no more than the
+       extra erase after each Mount and a Reset or Format explain. At most one extra erase per boot,
+       and none without a sector open.
+     Under: F01, F02.
+     Refuted by: a wear spread beyond that in an endurance run.
+
+LR18 [D] Bounded work per call
+     Shall: with Task run until moreWork is false, Append, Service and Reset program one record, plus
+       a header on a sector open, start at most one erase and wait for none, except the first open
+       after a Mount and a spare that did not read back erased.
+     Under: F01, F03.
+     Refuted by: an op count above that.
+
+LR19 [D] Newest record
+     Shall: a FROM_LAST reader returns the newest whole data record first, END if there is none. A
+       torn newest record is passed over; one damaged otherwise reads CORRUPT or AUTH_FAIL, never an
+       older record as if it were the newest.
+     Under: F02, F04.
+     Limits: records after a damaged record header in an older sector are unreachable.
+     Refuted by: an older record given with no sign that a newer one existed.
+
+LR20 [D] Service records do not hide data
+     Shall: each service record a reader passes is checked like a data record, so one written over
+       data shows as CORRUPT or AUTH_FAIL.
+     Under: F04, F09.
+     Refuted by: records missing with no outcome.
+
+LR21 [D] Counter exhaustion is safe
+     Shall: with counters used up, Append, Reset and Service return MISMATCH and write nothing.
+       Format then restarts only if the new salt is not on flash, and no old header outlives it.
+     Under: F09.
+     Refuted by: a wrapped sequence or offset; a reused key and counter pair.
+
+=====================================================================================================
+LS  ssffsr SECURITY (encrypted volumes, unless it says otherwise)
+=====================================================================================================
+LS01 [D] Record confidentiality
+     Shall: payloads reach flash only as AES-256-CTR ciphertext. No plaintext, key or derived key is
+       ever programmed, cut or failed operations included.
+     Under: F02, F03, F08, given P12 and P13.
+     Limits: N01, N02.
+     Refuted by: plaintext or key bytes in any flash image.
+
+LS02 [D] Record authenticity, bound to its place
+     Shall: ReadRecord returns true only for a record appended to this volume under this key and
+       salt, at this offset, in this sector sequence. A changed, moved, reordered or copied record,
+       or one from another volume, gives AUTH_FAIL, CORRUPT or LOST.
+     Under: F09.
+     Limits: records of two histories after a rollback may mix at their own offsets (N04). A whole
+       image of another volume under the same key is genuine (N04).
+     Refuted by: true with a record never appended at that offset.
+
+LS03 [D] Headers, window and cursors are authentic
+     Shall: a sector header counts only if its tag verifies, so an attacker cannot forge a start,
+       sequence, or cursor. Mount takes the newest header that verifies. A newer one, unencrypted or
+       under another key, gives KEY.
+     Under: F09.
+     Limits: genuine old headers and service records can be replayed (N04).
+     Refuted by: a window, cursor or head that comes from bytes ssffsr did not write.
+
+LS04 [D] Authentication failure is closed
+     Shall: the tag is verified before any plaintext reaches the caller's buffer; on AUTH_FAIL the
+       buffer is zeroed and the reader moves on.
+     Under: F09.
+     Refuted by: unauthenticated plaintext in bufOut at any time during or after the call.
+
+LS05 [D] The keystream never repeats
+     Shall: no two encryptions under one derived key use the same counter block: across records,
+       sectors, retries, cuts, Reset, Format, Mount, and rollback of the flash to an older image.
+     Under: F02, F03, F04, F08, F09, given P12 and P13.
+     Limits: after a rollback it rests on the 64-bit random record nonce. Two records of B 16-byte
+       blocks at the same sector sequence and position overlap with a chance of about 2B / 2^64: 1
+       in 2^55 at 4 KB (B 256), 1 in 2^51 at 64 KB (B 4096). With k records there it is about k^2 / 2
+       times that: 1 in 2^32 at k 4096 and 4 KB. Without a rollback no pair can repeat.
+     Refuted by: one (key, counter block) pair used twice.
+
+LS06 [D] Key check
+     Shall: a missing or wrong key, or a key for an unencrypted volume, fails Mount with KEY and
+       changes nothing on flash.
+     Under: F01, F08, F09 (LS03).
+     Limits: the encrypted flag is not authenticated for a keyless Mount (N05); P10 covers it.
+     Refuted by: an unmodified encrypted volume that mounts with another key or none.
+
+LS07 [D] Separate keys
+     Shall: HKDF-SHA256 derives separate CTR, record CMAC and header CMAC keys and a check value from
+       the key and the salt, so volumes with different salts, the purposes, and ssffs, share none.
+     Under: F08, F09, given P12.
+     Refuted by: equal derived keys for two salts, purposes or modules.
+
+LS08 [D] Keys leave RAM
+     Shall: derived keys and the nonce generator's state are zeroed by Unmount and by a failed Mount.
+       The caller's key and seed are not kept.
+     [S] No key, derived key, seed or decrypted data is left on the stack after any call returns,
+       Format included.
+     Under: F01 to F09.
+     Refuted by: key, seed or plaintext bytes in the object or dead stack after the call.
+
+LS09 [S] No timing leak of secrets
+     Shall: as AS08, for the key, derived keys, seed, nonce generator state and record content, in
+       ssffsr and every primitive it uses (AES, CTR, CMAC, HKDF, ssfprng, the CRC).
+     Under: F08, F09, with an observer who times calls or shares a cache.
+     Limits: record lengths, the outcome and flash operations may show in time (N01).
+     Refuted by: as AS08.
+
+LS10 [D] Standard constructions
+     Shall: AES-256-CTR (SP 800-38A), AES-CMAC (RFC 4493 with a 256-bit key) and HKDF-SHA256 (RFC
+       5869), encrypt-then-MAC, over the documented fields. Flash bytes can be produced and checked
+       by an independent implementation.
+     Under: F01.
+     Refuted by: a mismatch with an independent implementation of the documented construction.
+
+=====================================================================================================
+N  NON-ASSURANCES (declared; an evaluation must not count them as defects, or find them claimed)
+=====================================================================================================
+N01  Metadata is visible to F08: file names, sizes, write frequency; record lengths, count, timing.
+N02  No secure delete. Removed files, replaced versions and dropped records stay on flash, as stored,
+     until their sector is erased. No key rotation in place.
+N03  [ssffs] SIV is deterministic: equal content under one name is visible as equal.
+N04  No rollback protection, and no binding to a device. A genuine older image mounts, as does a
+     whole image of another volume under the same key. [ssffs] One version back needs only a
+     damaged newest version. [ssffsr] Records of two histories can mix.
+N05  F09 can erase, damage or retire genuine records, so files [ssffs] or records [ssffsr] go
+     missing without a sign, and can make Mount fail. The encrypted flag protects nothing in a Mount
+     without the key: F09 can present a volume as unencrypted (P10).
+N06  No protection of availability against F09: it can always erase.
+N07  An unencrypted volume has no protection at all against F08 and F09; a CRC is not a MAC.
+N08  No bound on loss under many decay events (F05) beyond C03, C04, AR06 and LR09. [ssffs] They can
+     damage several files and, where both copies of one record are hit, lose a sector, bring back a
+     removed file, or make Mount fail with NOT_FORMATTED.
+N09  [ssffs] Dynamic wear levelling only. [ssffsr] No levelling between volumes.
+N10  Typical and maximum times are estimates for one kind of part, not a hard bound.
+N11  [ssffsr] Records not serviced are dropped when the ring needs the sector.
+N12  Not for firmware images [ssffsr].
+N13  No defence against glitching, power analysis, or an attacker in RAM or on the bus at run time.
+N14  F09 can make a call trap or hang with a crafted image, at every boot too. It cannot make one
+     access memory out of bounds (C04). Entries that name F09 and an outcome still hold for the
+     images they describe.
+
+=====================================================================================================
+T  TEST INFRASTRUCTURE
+=====================================================================================================
+T01  Traceable. Each C, AR, AS, LR and LS entry names the tests that cover it, and each Limits and N
+     line that can be observed has a test that pins the documented behaviour.
+T02  Configurations. Evidence covers: program unit 1 and 16 at least, with 2, 4 and 8 compiled and
+     mounted; smallest and default sector size; the minimum sector count (2, 3) and a larger one;
+     encryption on, off, and compiled out; the smallest work buffer; one and four consumers; thread
+     support on and off; 32-bit and 64-bit, little and big endian.
+T03  Faults. The simulator can produce every class F02 to F07 and every shape F02 names, and traps
+     every break of C08. What it cannot produce is listed, and has a targeted test or an argument.
+T04  Cuts. Each call that writes is cut at every operation index it has, in each shape, from each
+     state that changes its path (fresh, full, reserve in use, erase in flight, after a failure,
+     during recovery), followed by Mount, a full check, and further use.
+T05  Negative controls. For every C, AR, AS, LR and LS entry at least one mutant of the module that
+     breaks only that entry is caught by the tests that claim it, or a written argument says why it
+     cannot be tested. A test never seen to fail is not evidence. Run on demand, not in the suite.
+T06  Independent oracle. Expected results come from a model or a second implementation written from
+     the docs, not from the module's own functions. Flash format and crypto are checked against
+     bytes built outside the module.
+T07  Histories. Long random histories with mixed faults run against the model under AddressSanitizer
+     and UBSan, with the seed and command to repeat any failure. Stops accepted as documented
+     behaviour are listed one by one with the text that documents them.
+T08  Hostile images. Mount and every read path run on arbitrary images, and on images whose CRCs are
+     valid but whose fields are not, under sanitizers (C04); a trap there is a pass.
+T09  Crypto evidence. Standard vectors for each primitive; a check that no (key, counter block)
+     repeats across LS05's cases; a scan of flash images, and of dead stack at each supported
+     compiler and optimization level, for plaintext and keys (AS06, LS08); a check of compiled
+     code for secret-dependent branches and addresses (AS08, LS09).
+T10  Concurrency. A race detector or an equal argument covers C12, with real threads and both
+     modules.
+T11  Resources. Stack, RAM, operation counts and wear are measured and compared with the documented
+     figures (C13, AR14, LR17, LR18).
+T12  Repeatable. A failure reproduces from what the run printed. Slow parts (exhaustive decay,
+     endurance, cross targets) are run and dated, not only available.
+T13  Documentation. Every code example compiles; each example's handling of outcomes follows P10.
+T14  Port. The port contract P02 to P05 has a check an integrator can run on real hardware, or the
+     docs say there is none.
+
+=====================================================================================================
+G  GAPS IN THE INTERFACE (found while writing this; all settled by the decisions below)
+=====================================================================================================
+G01  SETTLED (decision 2, AR20); code and docs to be changed.
+     [ssffs] Flash that does not answer at Mount. [experiment] ssffsr returns DEVICE (LR13). ssffs
+     has no DEVICE row for Mount and returns NOT_FORMATTED, for which the documented recipe formats.
+     Reproduced on ssffssim: volume with file "x", every read failing at Mount, outcome
+     NOT_FORMATTED; flash answering again, Format true; "x" NOT_FOUND. P02 (retry in the port) is
+     the only guard, and the ssffs docs do not name this case.
+G02  SETTLED (decisions 1 and 13); docs to be updated. Hostile images. Neither doc states C03 or C04.
+     ssffsr.md speaks of crafted flash in places, ssffs.md only of a crafted deletion record.
+G03  SETTLED (decision 10, C15); ssffsr code and both docs to be changed.
+     Overlapping Mounts of different volumes. ssffsr.md forbids them: its Mounts share a counter
+     (_ssffsrMountCount). ssffs.md does not say; ssffs and the modules it uses have no shared
+     writable data but unit-test hooks [object files read].
+G04  Zeroing of stack copies (AS06, LS08): SETTLED (decision 3); docs to be updated.
+     Timing (AS08, LS09): SETTLED (decision 4); docs to be updated. ssfaes uses lookup tables and
+     its doc says it is not constant time, so neither entry can be met until ssfaes offers a
+     constant-time AES.
+G05  SETTLED (decision 5); docs to be updated.
+     "Never returned as data" (LR09) and "never" in AR06 rest on CRC-32: about 1 in 2^32 for random
+     damage. The docs give no figure.
+G06  SETTLED (decision 5); docs to be updated.
+     LS05 after a rollback rests on 64-bit random nonces. The docs say "no keystream
+     repeats".
+G07  SETTLED (decision 6, AS10); format, code and docs to be changed.
+     [ssffs] Size reports the length from the RAM index, unauthenticated; a forged length is seen
+     before ReadFile would give AUTH_FAIL. The docs do not say that Size, ListNext and Stat are not
+     authenticated.
+G08  SETTLED (decision 7); docs to be updated.
+     Outcome of an attack on availability. With the right key, KEY means "the flash was altered"
+     [ssffsr], while AS04 gives the same outcome for a wrong key. No doc tells the application how
+     to recover without a format.
+G09  SETTLED (decision 8); docs to be updated.
+     [ssffsr] [experiment] Every single-bit flip of a small log, plain and encrypted: the cursor
+     stays or moves back, never forward. After a Reset, each of the 960 flips in the new header
+     brought the old records back.
+     The docs give the records lost, not where the cursor lands or that a Reset can be undone.
+G10  SETTLED (decision 9, N08); docs to be updated.
+     [ssffs] Two or more files under F05 and removed files that come back are possible but not
+     stated as a limit; the docs stop at one decay event.
+G11  SETTLED (decision 11, P11); both docs to be updated.
+     [ssffsr] ssffs.md says that the salt does not bind a volume to a device, so a whole image of
+     another volume under the same key mounts. That follows for ssffsr too; ssffsr.md omits it.
+
+=====================================================================================================
+DECISIONS (the owner's)
+=====================================================================================================
+1   2026-12-20  Hostile flash contents: memory safety only. No contents may cause an out-of-bounds
+    access, on any volume; a crafted image may trap or hang. Not chosen: also no trap or hang;
+    accidental damage only. Changes C03, C04, T08, G02; adds N14.
+2   2026-12-20  Flash that does not answer: ssffs Mount and Format return DEVICE and write nothing
+    if no sector header can be read, as ssffsr. Not chosen: DEVICE if any header read fails (one
+    bad unit could block the first format for good); documenting it only. Adds AR20; settles G01.
+3   2026-12-20  Stack clearing: promised for keys, derived keys, seeds and decrypted data, after
+    every call. Checked by dead-stack scans for each compiler and optimization level supported
+    (T09). Not chosen: keys only; best effort. Changes AS06, LS08, T09, G04.
+4   2026-12-20  Timing: no leak of keys or content through time, AES included. Not chosen: tag
+    compares only; out of scope. Needs a constant-time AES in ssfaes, a project of its own.
+    Changes AS08, LS09, T09, G04.
+5   2026-12-20  Odds: keep CRC-32 and the 64-bit record nonce, and state the figures in the docs
+    in place of "never". Not chosen: longer checks and nonces (format change); absolute wording.
+    Changes AR06, LR09, LS05, G05, G06.
+6   2026-12-20  ssffs names, sizes, list, deletions and headers: authenticated with a keyed tag on
+    encrypted volumes, as ssffsr's headers. Not chosen: documenting the limit; checking every
+    file's tag at Mount. A format change (never shipped: no migration). Adds AS10; changes AS04,
+    N05, G07.
+7   2026-12-20  KEY stays one outcome for a missing key, a wrong key and altered flash, in both
+    modules. The docs give the recovery: never format automatically, check the key by the
+    application's own means, then treat it as tampering and format only by deliberate policy. Not
+    chosen: a separate TAMPERED outcome; mounting what still verifies. Changes AS04, LS06, P10,
+    T13, G08.
+8   2026-12-20  ssffsr decay: keep one copy of each header and service record, and state in the docs
+    what one flip can undo: a cursor moves back, a Reset is undone, sectors are lost. Not chosen:
+    two header copies; two copies of service records as well. Changes LR01, LR07, LR10, LR12, G09.
+9   2026-12-20  ssffs, many decay events: decayed data is never returned as good (AR06, with its
+    odds); the docs list what else several events can do. Not chosen: damage in proportion to the
+    events; a repair pass. Changes N08, G10.
+10  2026-12-20  Mounts of different volumes may overlap, in both modules. ssffsr needs its shared
+    mount counter protected or replaced. Not chosen: ssffs only; forbidden in both. Adds C15;
+    changes P08, G03.
+11  2026-12-20  Device binding: none. Both docs state the limit and advise a key of its own for each
+    device. Not chosen: a device ID parameter; the limit without the advice. Changes P11, LS02, G11.
+12  2026-12-20  Test bar: a negative control for every assurance, run on demand. Not chosen: the
+    critical ones only; passing tests alone. Changes T05.
+13  2026-12-20  Accidental damage (F02 to F07) never traps, hangs or resets; only a crafted image
+    (F09) may, as decision 1 says. Not chosen: one rule for all contents. Changes C03.
+
+=====================================================================================================
+OUT OF SCOPE
+=====================================================================================================
+ssfnand, ssfcfg and the crypto modules have their own interfaces; here they count only as the port or
+as primitives. Functional behaviour with no bearing on security or reliability is left to the docs.

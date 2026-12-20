@@ -344,10 +344,10 @@ AR18 [D] Counter exhaustion is safe
      Under: F01, F09 (a crafted counter is how it happens).
      Refuted by: a wrapped counter, or an older version that wins.
 
-AR19 [D] A transient bad read does not become a loss in reclaim or Mount
-     Shall: one failed or wrong read of a slot, or of file data checked at Mount, is read again
-       before the record is treated as lost. A file hidden by a bad read at Mount keeps its entry and
-       is checked again before its entry is reused.
+AR19 [D] A transient bad read does not become a loss in reclaim, Mount or ReadFile
+     Shall: one failed or wrong read of a slot, or of file data at Mount or in ReadFile, is read
+       again before the record is treated as lost. A file hidden by a bad read at Mount keeps its
+       entry and is checked again before its entry is reused.
      Under: F06.
      Refuted by: a file erased after one bad read of an intact record.
 

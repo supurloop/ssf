@@ -2464,8 +2464,8 @@ static bool _SSFFSReadStored(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, u
 /* --------------------------------------------------------------------------------------------- */
 /* Reads ver's checked plaintext into bufOut: OK, CORRUPT or AUTH_FAIL (zeroed on failure).      */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameStr,
-                                        const SSFFSVersion_t *ver, uint8_t *bufOut)
+static SSFFSOutcome_t _SSFFSReadVersionOnce(const SSFFSVol_t *vol, const char *nameStr,
+                                            const SSFFSVersion_t *ver, uint8_t *bufOut)
 {
     uint8_t tag[SSF_FS_TAG_SIZE];
     SSFFSSlot_t slot;
@@ -2554,6 +2554,24 @@ static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameS
     }
 #endif
     return SSF_FS_OUTCOME_OK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads ver as _SSFFSReadVersionOnce(), again once if CORRUPT: one bad read must not demote an  */
+/* intact version, which reclaim would then erase (FS-31).                                       */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameStr,
+                                        const SSFFSVersion_t *ver, uint8_t *bufOut)
+{
+    SSFFSOutcome_t result;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((nameStr != NULL) && (ver != NULL) && (bufOut != NULL));
+
+    result = _SSFFSReadVersionOnce(vol, nameStr, ver, bufOut);
+    if (result == SSF_FS_OUTCOME_CORRUPT)
+    { result = _SSFFSReadVersionOnce(vol, nameStr, ver, bufOut); }
+    return result;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3797,7 +3815,7 @@ static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bu
 
         /* Has it fallen back already, or is there no previous version? */
         if ((attempt > 0u) || ((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) == 0)) break;
-        /* No, the current version went bad after Mount: fall back and demote it in RAM */
+        /* No, the current version failed twice: fall back and demote it in RAM */
         isCounted = _SSFFSAdjustLive(vol, &ent->current, false);
         ent->current = ent->previous;
         memset(&ent->previous, 0, sizeof(SSFFSVersion_t));

@@ -5118,6 +5118,128 @@ static void _SSFFSUTPump(SSFFSVol_t *vol)
     SSF_ASSERT(more == false);
 }
 
+#define SSF_FS_UT_READ_ONCE_SECTORS (5u)   /* Few, so the churn relocates the file */
+#define SSF_FS_UT_READ_ONCE_CHURN (8u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests one failed or wrong read in ReadFile (audit FS-31), at each read of a byte of each */
+/* extent's slot, first, middle and last data in turn: the newest content with OK, then and      */
+/* after its sector may have been reclaimed. Lasting damage still falls back.                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTReadOnce(void)
+{
+    static const uint8_t *const keys[] =
+    {
+        NULL,
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        _ssfFSUTKey,
+#endif
+    };
+    /* In one extent with and without a previous version, and in several extents */
+    static const size_t lens[] = { 300u, 300u, SSF_FS_SECTOR_SIZE + 1000u };
+    static const bool hasPrevious[] = { true, false, true };
+    SSFFSVol_t vol;
+    SSFFSSlot_t slot;
+    SSFFSLoc_t loc;
+    SSFFSSimCounters_t counters;
+    SSFFSStat_t stat;
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    uint32_t at;
+    uint32_t moved = 0;
+    uint32_t r;
+    uint32_t i;
+    size_t len;
+    size_t k;
+    uint8_t c;
+    uint8_t x;
+    uint8_t extCount;
+    uint8_t point;
+    uint8_t kind;
+
+    for (k = 0; k < (sizeof(keys) / sizeof(keys[0])); k++)
+    {
+        _ssfFSUTKeyOpt = keys[k];
+        for (c = 0; c < (sizeof(lens) / sizeof(lens[0])); c++)
+        {
+            extCount = 1;
+            for (x = 0; x < extCount; x++)
+            {
+                for (point = 0; point < 4u; point++)
+                {
+                    for (kind = 0; kind < 2u; kind++)
+                    {
+                        for (r = 0; ; r++)
+                        {
+                            _SSFFSUTFresh(&vol, SSF_FS_UT_READ_ONCE_SECTORS);
+                            if (hasPrevious[c])
+                            { SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 200, 1, SSF_FS_OUTCOME_OK)); }
+                            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", lens[c], 2, SSF_FS_OUTCOME_OK));
+                            extCount = SSF_FS_VER_EXT_COUNT(&_SSFFSUTEntry(&vol, "a")->current);
+                            SSF_ASSERT((extCount > 1u) == (lens[c] > SSF_FS_SECTOR_SIZE));
+                            loc = _SSFFSUTEntry(&vol, "a")->current.ext[x];
+                            SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(loc.sector,
+                                       loc.slot), SSF_FS_SLOT_SIZE, &slot));
+                            at = (uint32_t)(_SSFFSUTSlotPtr(loc.sector, loc.slot) -
+                                            _ssfFSUTMem) + 9u;
+                            if (point > 0u)
+                            {
+                                at = ((uint32_t)loc.sector * SSF_FS_SECTOR_SIZE) + slot.offset +
+                                     (((uint32_t)slot.length - 1u) * (point - 1u)) / 2u;
+                            }
+                            SSFFSSimResetCounters(&_ssfFSUTSim);
+                            SSFFSSimReadFaultAt(&_ssfFSUTSim, at, r, (SSFFSSimReadFault_t)kind);
+                            _SSFFSUTCheckRead(&vol, "a", lens[c], 2, SSF_FS_OUTCOME_OK);
+                            SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+                            SSFFSSimReadFaultAt(&_ssfFSUTSim, at, SSF_FS_UT_NO_CUT,
+                                                (SSFFSSimReadFault_t)kind);
+                            if (counters.readFaults == 0) break;
+                            _SSFFSUTCheckSize(&vol, "a", lens[c], SSF_FS_OUTCOME_OK);
+
+                            for (i = 0; i < SSF_FS_UT_READ_ONCE_CHURN; i++)
+                            {
+                                /* The largest file that fits makes reclaim compact the volume */
+                                SSFFSStat(&vol, &stat);
+                                len = stat.maxWriteBytes;
+                                if (i & 1u) len = SSF_MIN(len, 100u);
+                                SSF_ASSERT(_SSFFSUTWrite(&vol, "z", len, (uint8_t)i,
+                                                         SSF_FS_OUTCOME_OK));
+                                _SSFFSUTPump(&vol);
+                            }
+                            if (_SSFFSUTEntry(&vol, "a")->current.ext[x].sector != loc.sector)
+                            { moved++; }
+                            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_READ_ONCE_SECTORS);
+                            _SSFFSUTCheckRead(&vol, "a", lens[c], 2, SSF_FS_OUTCOME_OK);
+                            SSFFSUnmount(&vol);
+                        }
+                        /* The slot or data was read at least once */
+                        SSF_ASSERT(r > 0);
+                        SSFFSUnmount(&vol);
+                    }
+                }
+            }
+        }
+
+        /* Damage that stays: the previous version, with OLDER_VERSION */
+        _SSFFSUTFresh(&vol, SSF_FS_UT_READ_ONCE_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 200, 1, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 2, SSF_FS_OUTCOME_OK));
+        _SSFFSUTWeakCell(_SSFFSUTDataAt(&vol, "a") + 3u);
+        _SSFFSUTCheckRead(&vol, "a", 200, 1, SSF_FS_OUTCOME_OLDER_VERSION);
+
+        /* One bad read of that previous version too is read again */
+        SSFFSSimResetCounters(&_ssfFSUTSim);
+        SSFFSSimReadFaultAt(&_ssfFSUTSim, _SSFFSUTDataAt(&vol, "a"), 0,
+                            SSF_FS_SIM_READ_FAULT_FLIP);
+        _SSFFSUTCheckRead(&vol, "a", 200, 1, SSF_FS_OUTCOME_OLDER_VERSION);
+        SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+        SSF_ASSERT(counters.readFaults == 1u);
+        SSFFSUnmount(&vol);
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+    /* The churn did relocate the file in some cases */
+    SSF_ASSERT(moved > 0);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Runs SSFFSSimIsBusy on the unit test simulator until the erase in flight completes.           */
 /* --------------------------------------------------------------------------------------------- */
@@ -8544,6 +8666,7 @@ void SSFFSUnitTest(void)
 #if SSF_FS_UT_STD
     _SSFFSUTWriteRead();
     _SSFFSUTWriteSame();
+    _SSFFSUTReadOnce();
     _SSFFSUTRemove();
     _SSFFSUTRemoveSmallRoom();
     _SSFFSUTSpace();

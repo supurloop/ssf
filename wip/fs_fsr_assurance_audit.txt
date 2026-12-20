@@ -145,15 +145,43 @@ AES-1   AES is not constant time
         Refutes AS08 and LS09 (decision 4). ssfaes uses S-box tables (ssfaes.c:87-166); ssfaes.md
         says so. Known when the decision was made.
 
-FS-33   The unchanged-write check compares with memcmp (minor)
+FS-35   DONE 2026-12-20: the sizing formula in ssffs.md gave volumes that were too small
+        Found while updating the docs for FS-30; older than that change. The doc said its estimate
+        was never short in randomized tests. With up to 20 files of random sizes and random rewrites
+        it was one or more sectors short in 30% of volumes, on the code before FS-30 (1102 of 3721)
+        and after it (1112 of 3719). WriteFile then gives FULL and the old content stays: nothing is
+        lost. The doc's check, maxWriteBytes after the first load, did not warn in any case.
+        The code is right: in about 800,000 writes FULL came only when maxWriteBytes, read just
+        before, said the file did not fit.
+        Fixed in the doc: a new estimate, fitted to 11371 random sets of files (4 KB sectors, PU 1
+        and 16, up to 30 files, 30 rounds of rewrites); one sector short for 1 of them, where the
+        old one was short for 2900. It was fitted and counted on the same sets. The host check now
+        rewrites the files many times. No repo test covers the estimate.
+
+FS-33   DONE 2026-12-20: the unchanged-write check compared with memcmp (minor)
+        Fixed (e45269ac): the tag is compared in constant time, and every stored byte is read and
+        compared. Unit test _SSFFSUTSameTiming checks that the flash reads do not depend on where a
+        byte differs; it fails on the old code. It cannot see an early stop inside the tag: a probe
+        that counts memcmp calls on stored content gave 11 before and 0 after. Compiled code was not
+        checked for branches (T09). What follows is the finding as made.
         Refutes part of AS08. ssffs.c:2593 (tag) and 2625 (ciphertext) stop at the first difference,
         so time can show where it is. Found by reading; not timed.
 
-FS-30   ssffs headers, slots and deletion records are not authenticated
+FS-30   DONE 2026-12-20: ssffs headers, slots and deletion records were not authenticated
+        Fixed (1f3b744b) by wip/ssffs_auth_plan.txt: each carries an AES-256-CMAC under a key of its
+        own, over its fields and its place. Forging tests fail on the old code and pass at PU 1 and
+        16. An independent decoder in Python checked all tags and files at PU 1, 8 and 16; two tags
+        are pinned in the unit test. tools/fsfuzz has a mode that forges records: 0 failures, and 60
+        of 60 runs fail without the slot check.
+        Cost: 16 bytes for each record and header copy; 1.4 KB of code and 360 bytes of stack with
+        encryption. Mount of about 450 records on the host: 283 to 667 us.
+        Limits, now in ssffs.md: an altered newest record shows the older version with no sign; a
+        newer header from another volume under the same key, at its own sector index, counts as a
+        reformat; altered headers can give KEY or MISMATCH. What follows is the finding as made.
         Refutes AS10 (decision 6). They carry CRCs only. Known when the decision was made; needs the
         format change.
 
-Order I would fix the rest in: AES-2, then FS-30 with FS-33, and AES-1 as a project of its own.
+Order I would fix the rest in: AES-1, as a project of its own. AES-2 is put off.
 
 Observation, not a finding: one bad read during an ssffs reclaim gives DEVICE and excludes a sector
 until the next Mount (601 of 601 at PU 1, 266 of 268 at PU 16). No content was lost. Nothing in the
@@ -163,11 +191,11 @@ spec forbids it.
 SUMMARY
 =====================================================================================================
 76 assurances.
-Implementation: MET 71, PARTLY 1, NOT MET 4
-  NOT MET: AS06, AS08, AS10, LS09
+Implementation: MET 72, PARTLY 1, NOT MET 3
+  NOT MET: AS06, AS08, LS09
   PARTLY: LS08
-Test: PROVEN 49, PARTLY 24, NONE 3
-  NONE: AS08, AS10, LS09
+Test: PROVEN 50, PARTLY 24, NONE 2
+  NONE: AS08, LS09
   PARTLY: C01, C02, C03, C04, C09, C10, C11, C12, C13, C15, AR03, AR06, AR10, AR19, AS01, AS05,
     AS06, LR14, LR17, LS01, LS02, LS07, LS08, LS10
 
@@ -258,17 +286,20 @@ AS01   MET             PARTLY     Data goes out only through the SIV stream. KCV
 AS02   MET             PROVEN     Tag over name and data, checked by ReadFile. Mutant caught; tests
                                   tamper with data and tag and swap names.
 AS03   MET             PROVEN     No fallback on AUTH_FAIL, buffer wiped. Mutant caught.
-AS04   MET             PROVEN     Check value compared at Mount. Mutant caught.
+AS04   MET             PROVEN     Check value compared at Mount, then the header tag. Mutant caught.
 AS05   MET             PARTLY     HKDF with salt and its own info strings. Salt mutant caught. No
                                   test compares ssffs and ssffsr keys; my decoder shows they differ.
 AS06   NOT MET         PARTLY     AES-2. The volume object is zeroed (mutant caught). No repo dead-
                                   stack scan: the mutant that skips the stream wipe passes.
 AS07   MET             PROVEN     SIV; no RNG call. Mutant with a fixed IV caught.
-AS08   NOT MET         NONE       AES-1, FS-33. tools/ctcheck has no case for these modules or for
-                                  AES-SIV.
+AS08   NOT MET         NONE       AES-1; FS-33 is fixed. tools/ctcheck has no case for these modules
+                                  or for AES-SIV.
 AS09   MET             PROVEN     6 files decrypt and re-encrypt to the same bytes in Python
                                   cryptography. The unit test pins an image made outside SSF.
-AS10   NOT MET         NONE       FS-30.
+AS10   MET             PROVEN     NOT MET until FS-30 was fixed. Every header and record tag is
+                                  checked before it counts. Forging, moving and header tests; tags
+                                  pinned from outside SSF; all mutants caught but one, whose case
+                                  needs the flash changed while mounted (N13).
 LR01   MET             PROVEN     Read-back before success; header carries cursors. 2 mutants
                                   caught.
 LR02   MET             PROVEN     PARTLY MET until FSR-10 was fixed; 3 mutants caught for that. Torn
@@ -371,7 +402,7 @@ T14 NOT MET. No port check for real hardware, and the docs do not say there is n
 =====================================================================================================
 G  DECISIONS STILL TO CARRY OUT
 =====================================================================================================
-Code G04 (AES-1, AES-2), G07 (FS-30).
+Code G04 (AES-1, AES-2).
 Docs G02, G03, G04, G05, G06, G08, G09, G10, G11.
 
 =====================================================================================================
@@ -380,7 +411,7 @@ NOT TESTED
 - Real flash, ssfnand under these probes, ARM and other cross targets, 32-bit, big endian.
 - Timing: judged from the source, nothing measured.
 - The full ssf suite last passed on 69e9768. It was not run again for the audit (no code had
-  changed) or after the FS-31, FS-29, FS-34, FS-32, FSR-8, FSR-9 and FSR-10 fixes (targeted checks
-  only).
+  changed) or after the FS-31, FS-29, FS-34, FS-32, FSR-8, FSR-9, FSR-10, FS-30 and FS-33 fixes
+  (targeted checks only).
 - FS-32 on an encrypted volume; FS-31 on real read errors.
 - Mutants remove one mechanism each. Where an entry has several, the others were not all removed.

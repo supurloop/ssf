@@ -1,7 +1,8 @@
 SSFFS RECORD AUTHENTICATION PLAN (FS-30, FS-33)
 ===============================================
 Plan date  : 2026-12-20
-Status     : Decisions D1 to D4 settled 2026-12-20 (a in each). Not started, no code changed.
+Status     : Decisions D1 to D4 settled 2026-12-20 (a in each). DONE 2026-12-20: S1 to S3
+             1f3b744b, S4 e45269ac, then S5.
 Scope      : _storage/ssffs on encrypted volumes: spec AS10 (decision 6), and the ssffs part of AS08
              that FS-33 names. Not here: AES-1, AES-2, ssffsr.
 Base       : mqtt f3dbbcfe

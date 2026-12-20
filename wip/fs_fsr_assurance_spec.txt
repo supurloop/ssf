@@ -394,6 +394,7 @@ AS04 [D] Key check
        changes nothing on flash.
      Under: F01, F08.
      Limits: the encrypted flag is not authenticated for a keyless Mount (N05); P10 covers it.
+       Altered headers can give KEY or MISMATCH with the right key (N05).
      Refuted by: an unmodified encrypted volume that mounts with another key or none.
 
 AS05 [D] Volumes have their own keys
@@ -440,7 +441,9 @@ AS10 [S] File records, deletion records and headers are authentic
        does not verify.
      Under: F09.
      Limits: erased, damaged or retired genuine records are not missed, and genuine older ones can be
-       put back (N04, N05). So a file may still be absent, or older, with no sign of it.
+       put back where they were written (N04, N05). So a file may still be absent, or older, with no
+       sign of it. A genuine newer header of another volume under the same key, put at its own sector
+       index, cannot be told from a reformat: the files here are then gone.
      Refuted by: a name, size, deletion or header field ssffs did not write that shows in any result.
 
 =====================================================================================================
@@ -760,7 +763,7 @@ G05  SETTLED (decision 5); docs to be updated.
 G06  SETTLED (decision 5); docs to be updated.
      LS05 after a rollback rests on 64-bit random nonces. The docs say "no keystream
      repeats".
-G07  SETTLED (decision 6, AS10); format, code and docs to be changed.
+G07  SETTLED (decision 6, AS10); format, code and docs changed 2026-12-20 (FS-30).
      [ssffs] Size reports the length from the RAM index, unauthenticated; a forged length is seen
      before ReadFile would give AUTH_FAIL. The docs do not say that Size, ListNext and Stat are not
      authenticated.

@@ -108,7 +108,7 @@ encryption; no heap.
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header, though at least one could be read |
   | `MISMATCH` | `Mount` (false) | Formatted with another geometry or format version, or with a larger `SSF_FS_MAX_FILE_SIZE` than this build's |
   | `MISMATCH` | `Format` (false) | Format generation counter exhausted |
-  | `KEY` | `Mount` (false) | Key missing, wrong, or given for an unencrypted volume |
+  | `KEY` | `Mount` (false) | Key missing, wrong, or given for an unencrypted volume; or the sector headers of an encrypted volume were altered |
   | `TOO_LARGE` | `WriteFile` (false) | File larger than the volume was formatted for (a build with a smaller `SSF_FS_MAX_FILE_SIZE`); nothing written |
 
 - **Threads** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`): each mounted volume has its own mutex,
@@ -232,19 +232,23 @@ bool AppFSFinishFormat(void *flashCtx)
 
 <a id="ex-sizing"></a>
 
-**Sizing a volume.** Start from this estimate (it was never short in randomized tests, and
-about a quarter of the time one sector more than needed):
+**Sizing a volume.** Rewriting files leaves gaps, so a volume needs spare room beyond its
+files. Start from this estimate:
 
 ```text
-sectors  >= 1 + ceil((sum of all files + largest file + overhead) / D)
-overhead  = R x (number of files + 2), plus 16 bytes per file on encrypted volumes,
-            plus each file's padding to SSF_FS_PROGRAM_UNIT
-D         = SSF_FS_SECTOR_SIZE - H - R - SSF_FS_MIN_EXTENT
-H, R      = 114 and 44 bytes at SSF_FS_PROGRAM_UNIT 1; 160 and 64 at 16 (sector header, record)
+sectors   = 2 + ceil((sum of all stored files + largest stored file) / D)
+D         = 0.7 x (SSF_FS_SECTOR_SIZE - H)
+stored    = file size, plus 16 bytes on encrypted volumes, padded to SSF_FS_PROGRAM_UNIT, plus R
+H, R      = 146 and 60 bytes at SSF_FS_PROGRAM_UNIT 1; 192 and 80 at 16 (sector header, record)
 ```
 
-Then confirm on the host: load the worst-case files into an `ssffssim` volume and check that
-`maxWriteBytes` still covers the largest file:
+With 4 KB sectors, up to 30 files and random rewrites, it was one sector short for 1 of 11,371
+random sets of files, and one or two more than needed for most. With other sector sizes, or to
+use fewer sectors, rely on the test below.
+
+Then confirm on the host: in an `ssffssim` volume, rewrite the worst-case files many times in
+random order and check after each write that the largest still fits. Checking only after the
+first load is not enough:
 
 <!-- doccheck: include ssffs.h -->
 ```c
@@ -267,27 +271,44 @@ With `SSF_FS_ENABLE_ENCRYPTION` `1`, a volume formatted with a key encrypts ever
 encrypted and unencrypted volumes can coexist.
 
 - **Construction:** AES-256-SIV ([RFC 5297](https://www.rfc-editor.org/rfc/rfc5297)) with the
-  file name as associated data; the 16-byte tag precedes the ciphertext. CRCs cover the stored
-  bytes, so Mount and reclaim work without the key. SIV needs no nonce or RNG.
+  file name as associated data; the 16-byte tag precedes the ciphertext. SIV needs no nonce or
+  RNG. Each sector header, file record and deletion record carries a 16-byte AES-256-CMAC
+  ([RFC 4493](https://www.rfc-editor.org/rfc/rfc4493)) over its fields and its place (sector and
+  slot). The space for it is there on unencrypted volumes too. CRCs cover the stored bytes.
 - **Keys:** pass the 32-byte key to `SSFFSFormat()` and `SSFFSMount()`, and 16 random salt
   bytes to `SSFFSFormat()` (a hardware RNG or seeded [`ssfprng`](../_crypto/ssfprng.md)).
-  HKDF-SHA256 derives the SIV key and a key check value from the key and the salt, which every
-  sector header stores; a wrong key fails Mount with `KEY`. A fresh salt at each Format gives
-  each volume its own keys, so a file copied in from another volume under the same key fails
-  authentication. The salt does not bind a volume to a device: a whole image of another volume
-  under the same key, or of this volume before a reformat, mounts and reads. The key is never
-  written to flash; the derived key in the volume is zeroed by `SSFFSUnmount()` or a failed
-  Mount.
+  HKDF-SHA256 derives the SIV key, the record key and a key check value from the key and the
+  salt. Every sector header stores the salt and the check value; a wrong key fails Mount with
+  `KEY`. A fresh salt at each Format gives each volume its own keys, so a record copied in from
+  another volume under the same key does not count. The salt does not bind a volume to a
+  device: a whole image of another volume under the same key, or of this volume before a
+  reformat, mounts and reads. The key is never written to flash; the derived keys in the volume
+  are zeroed by `SSFFSUnmount()` or a failed Mount.
 - **Reads:** a bad tag returns `AUTH_FAIL` with the buffer zeroed and never falls back, so a
   forged version cannot reveal an older one. A newest version whose CRC is damaged still falls
-  back (`OLDER_VERSION`), so rollback by one version needs no forgery. Mount checks CRCs only.
+  back (`OLDER_VERSION`), so rollback by one version needs no forgery.
+- **Mount** checks the tag of every header and of each record once. A record that
+  fails counts as damaged: it has no effect on any call and displaces no genuine record. A
+  header that fails is not used, but can make Mount fail (below). File content is checked only
+  when read. Mount takes longer with a key, by one CMAC for each record.
 - **Sizes** reported are plaintext sizes; each file uses 16 more bytes of flash.
-- **Protected:** file contents (confidential and authenticated) and their binding to the name.
-- **Not protected:** names, sizes and write frequency; replay of an older version (no rollback
-  protection); deletion (headers and slots carry CRCs only, so a crafted deletion record
-  removes a file); equal versions (SIV is deterministic: the same content under the same name
-  stores the same bytes); superseded ciphertext stays until erased (no secure delete). To
-  change the key, read the files, format with the new key and write them back.
+- **Protected:** file contents (confidential and authenticated) and their binding to the name;
+  names, sizes, deletions and volume parameters against forgery.
+- **Not protected:**
+  - Names, sizes and write frequency are visible.
+  - Erasing or altering genuine records: a file can go missing, or read its older version with
+    `OK`, with no sign of it. Altered headers can make Mount fail with `KEY` or `MISMATCH`, or
+    `SSFFSFormat()` with `MISMATCH`.
+  - Replay of genuine older records at the place they were written (no rollback protection). A
+    header copied from another volume under the same key, at the same sector, counts as a
+    reformat if its generation is newer: the files here are then gone.
+  - A Mount without the key: it checks no tags (see the example).
+  - Equal versions (SIV is deterministic: the same content under the same name
+    stores the same bytes).
+  - Superseded ciphertext stays until erased (no secure delete).
+- **Timing:** the time of a write shows whether the content is what is stored (`UNCHANGED`), but
+  not where it differs. [`ssfaes`](../_crypto/ssfaes.md) itself is not constant-time.
+- **Changing the key:** read the files, format with the new key and write them back.
 
 <!-- doccheck: include ssffs.h -->
 ```c
@@ -456,13 +477,13 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 16.2–17.4 KB | — | 1.0–2.5 KB | — |
+| 16.5–18.8 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
-  Encryption adds about 1 KB here plus its dependencies.
-- Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.6–2.5 KB.
+  Encryption adds about 2.3 KB here plus its dependencies.
+- Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.7–2.9 KB.
 - `SSFFSVol_t` is caller-owned: about 44 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
-  bytes with default sizes, plus 88 with encryption and a mutex with thread support (870 B to
+  bytes with default sizes, plus 120 with encryption and a mutex with thread support (870 B to
   3.7 KB).
 
 <a id="api-summary"></a>

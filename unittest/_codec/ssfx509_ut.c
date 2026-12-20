@@ -344,6 +344,26 @@ static bool _GenSignedLeafCert(const char *leafCNStr, const char *issuerCNStr,
     return (*certDerLen > 0u);
 }
 
+/* SANs in certificates of long names, and in one with more than a uint8_t can count */
+#define _UT_SANS            (8u)
+#define _UT_MANY_SANS       (300u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns SAN idx of cert; asserts that it exists.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static SSFX509SAN_t _utSANAt(const SSFX509Cert_t *cert, uint32_t idx)
+{
+    SSFX509SAN_t san;
+    uint32_t offset = 0;
+    uint32_t i;
+
+    SSF_REQUIRE(cert != NULL);
+    SSF_REQUIRE(idx < cert->sanLen);
+
+    for (i = 0; i <= idx; i++) SSF_ASSERT(SSFX509SANNext(cert, &offset, &san) == true);
+    return san;
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Fills p with a minimal v3 ECDSA P-256 self-issued parameter set for generation tests.         */
 /* --------------------------------------------------------------------------------------------- */
@@ -3487,12 +3507,12 @@ void SSFX509UnitTest(void)
 
     /* Subject Alternative Name: DNS:test.ssf.local, DNS:localhost */
     SSF_ASSERT(cert.sanLen == 2u);
-    SSF_ASSERT(cert.san[0].type == SSF_X509_SAN_DNS);
-    SSF_ASSERT(cert.san[0].valLen == 14u);
-    SSF_ASSERT(memcmp(cert.san[0].val, "test.ssf.local", 14) == 0);
-    SSF_ASSERT(cert.san[1].type == SSF_X509_SAN_DNS);
-    SSF_ASSERT(cert.san[1].valLen == 9u);
-    SSF_ASSERT(memcmp(cert.san[1].val, "localhost", 9) == 0);
+    SSF_ASSERT(_utSANAt(&cert, 0).type == SSF_X509_SAN_DNS);
+    SSF_ASSERT(_utSANAt(&cert, 0).valLen == 14u);
+    SSF_ASSERT(memcmp(_utSANAt(&cert, 0).val, "test.ssf.local", 14) == 0);
+    SSF_ASSERT(_utSANAt(&cert, 1).type == SSF_X509_SAN_DNS);
+    SSF_ASSERT(_utSANAt(&cert, 1).valLen == 9u);
+    SSF_ASSERT(memcmp(_utSANAt(&cert, 1).val, "localhost", 9) == 0);
 
     /* Subject Key Identifier */
     SSF_ASSERT(cert.skid != NULL);
@@ -3993,12 +4013,12 @@ void SSFX509UnitTest(void)
 
         /* 5c. SAN */
         SSF_ASSERT(ec.sanLen == 2u);
-        SSF_ASSERT(ec.san[0].type == SSF_X509_SAN_DNS);
-        SSF_ASSERT(ec.san[0].valLen == 14u);
-        SSF_ASSERT(memcmp(ec.san[0].val, "test.ssf.local", 14) == 0);
-        SSF_ASSERT(ec.san[1].type == SSF_X509_SAN_DNS);
-        SSF_ASSERT(ec.san[1].valLen == 9u);
-        SSF_ASSERT(memcmp(ec.san[1].val, "localhost", 9) == 0);
+        SSF_ASSERT(_utSANAt(&ec, 0).type == SSF_X509_SAN_DNS);
+        SSF_ASSERT(_utSANAt(&ec, 0).valLen == 14u);
+        SSF_ASSERT(memcmp(_utSANAt(&ec, 0).val, "test.ssf.local", 14) == 0);
+        SSF_ASSERT(_utSANAt(&ec, 1).type == SSF_X509_SAN_DNS);
+        SSF_ASSERT(_utSANAt(&ec, 1).valLen == 9u);
+        SSF_ASSERT(memcmp(_utSANAt(&ec, 1).val, "localhost", 9) == 0);
 
         /* 5d. SKID */
         SSF_ASSERT(ec.skid != NULL);
@@ -5804,12 +5824,12 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(derLen > 0u);
         SSF_ASSERT(SSFX509Parse(derBuf, derLen, &parsed) == true);
         SSF_ASSERT(parsed.sanLen == 2u);
-        SSF_ASSERT(parsed.san[0].type == SSF_X509_SAN_DNS);
-        SSF_ASSERT(parsed.san[0].valLen == 10u);
-        SSF_ASSERT(memcmp(parsed.san[0].val, "test.local", 10) == 0);
-        SSF_ASSERT(parsed.san[1].type == SSF_X509_SAN_DNS);
-        SSF_ASSERT(parsed.san[1].valLen == 9u);
-        SSF_ASSERT(memcmp(parsed.san[1].val, "localhost", 9) == 0);
+        SSF_ASSERT(_utSANAt(&parsed, 0).type == SSF_X509_SAN_DNS);
+        SSF_ASSERT(_utSANAt(&parsed, 0).valLen == 10u);
+        SSF_ASSERT(memcmp(_utSANAt(&parsed, 0).val, "test.local", 10) == 0);
+        SSF_ASSERT(_utSANAt(&parsed, 1).type == SSF_X509_SAN_DNS);
+        SSF_ASSERT(_utSANAt(&parsed, 1).valLen == 9u);
+        SSF_ASSERT(memcmp(_utSANAt(&parsed, 1).val, "localhost", 9) == 0);
     }
 
     /* ---- Test: SAN with IP address round-trip ---- */
@@ -5847,9 +5867,9 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(derLen > 0u);
         SSF_ASSERT(SSFX509Parse(derBuf, derLen, &parsed) == true);
         SSF_ASSERT(parsed.sanLen == 1u);
-        SSF_ASSERT(parsed.san[0].type == SSF_X509_SAN_IP);
-        SSF_ASSERT(parsed.san[0].valLen == 4u);
-        SSF_ASSERT(memcmp(parsed.san[0].val, ip1, 4) == 0);
+        SSF_ASSERT(_utSANAt(&parsed, 0).type == SSF_X509_SAN_IP);
+        SSF_ASSERT(_utSANAt(&parsed, 0).valLen == 4u);
+        SSF_ASSERT(memcmp(_utSANAt(&parsed, 0).val, ip1, 4) == 0);
     }
 
     /* ---- Test: SKID encoding round-trip ---- */
@@ -6275,7 +6295,7 @@ void SSFX509UnitTest(void)
         }
     }
 
-    /* ---- Large certificate (> 2048 bytes, max SAN entries of long DNS names) round-trip ---- */
+    /* ---- Large certificate (> 2048 bytes, many long DNS names) round-trip ---- */
     {
         static SSFX509GenParams_t p;
         static uint8_t privKey[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
@@ -6292,15 +6312,15 @@ void SSFX509UnitTest(void)
         static SSFX509Cert_t parsed;
         uint32_t i;
 
-        /* MAX_SAN_ENTRIES DNS names of 240 chars push the DER well beyond 2048 bytes */
-        static char sanBuf[SSF_X509_CONFIG_MAX_SAN_ENTRIES][241];
-        static const char *sanPtrs[SSF_X509_CONFIG_MAX_SAN_ENTRIES + 1];
+        /* _UT_SANS DNS names of 240 chars push the DER well beyond 2048 bytes */
+        static char sanBuf[_UT_SANS][241];
+        static const char *sanPtrs[_UT_SANS + 1];
 
         memset(privKey, 0, sizeof(privKey));
         SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, privKey, sizeof(privKey),
                                    pubKey, sizeof(pubKey), &pubKeyLen) == true);
 
-        for (i = 0; i < SSF_X509_CONFIG_MAX_SAN_ENTRIES; i++)
+        for (i = 0; i < _UT_SANS; i++)
         {
             uint32_t j;
             /* Generate a 240-char DNS label list: "hostN-<padding>.example.ssf.local" */
@@ -6310,7 +6330,7 @@ void SSFX509UnitTest(void)
             sanBuf[i][240] = '\0';
             sanPtrs[i] = sanBuf[i];
         }
-        sanPtrs[SSF_X509_CONFIG_MAX_SAN_ENTRIES] = NULL;
+        sanPtrs[_UT_SANS] = NULL;
 
         memset(&p, 0, sizeof(p));
         p.pathLenConstraint = -1;
@@ -6345,12 +6365,12 @@ void SSFX509UnitTest(void)
 
         /* Parse the oversized cert and verify all SAN entries round-tripped intact. */
         SSF_ASSERT(SSFX509Parse(certDer, certDerLen, &parsed) == true);
-        SSF_ASSERT(parsed.sanLen == SSF_X509_CONFIG_MAX_SAN_ENTRIES);
-        for (i = 0; i < SSF_X509_CONFIG_MAX_SAN_ENTRIES; i++)
+        SSF_ASSERT(parsed.sanLen == _UT_SANS);
+        for (i = 0; i < _UT_SANS; i++)
         {
-            SSF_ASSERT(parsed.san[i].type == SSF_X509_SAN_DNS);
-            SSF_ASSERT(parsed.san[i].valLen == 240u);
-            SSF_ASSERT(memcmp(parsed.san[i].val, sanBuf[i], 240u) == 0);
+            SSF_ASSERT(_utSANAt(&parsed, i).type == SSF_X509_SAN_DNS);
+            SSF_ASSERT(_utSANAt(&parsed, i).valLen == 240u);
+            SSF_ASSERT(memcmp(_utSANAt(&parsed, i).val, sanBuf[i], 240u) == 0);
         }
 
         /* Self-signed signature verifies over the TBS region the parser recovers */
@@ -7355,9 +7375,9 @@ void SSFX509UnitTest(void)
         static char cn64[65];
         static char cn65[66];
         static char st128[129];
-        static char sanBuf[SSF_X509_CONFIG_MAX_SAN_ENTRIES][251];
+        static char sanBuf[_UT_SANS][251];
         static char san254[255];
-        static const char *sanPtrs[SSF_X509_CONFIG_MAX_SAN_ENTRIES + 1u];
+        static const char *sanPtrs[_UT_SANS + 1u];
         static const char *sanOne[2];
         uint8_t serial[] = { 0x07u };
         static SSFX509GenParams_t p;
@@ -7378,13 +7398,13 @@ void SSFX509UnitTest(void)
         san254[254] = '\0';
         sanOne[0] = san254;
         sanOne[1] = NULL;
-        for (i = 0; i < SSF_X509_CONFIG_MAX_SAN_ENTRIES; i++)
+        for (i = 0; i < _UT_SANS; i++)
         {
             memset(sanBuf[i], (int)('a' + (char)i), 250u);
             sanBuf[i][250] = '\0';
             sanPtrs[i] = sanBuf[i];
         }
-        sanPtrs[SSF_X509_CONFIG_MAX_SAN_ENTRIES] = NULL;
+        sanPtrs[_UT_SANS] = NULL;
 
         /* Baseline P-256 */
         _utGenBaseParams(&p, serial, bigKey, 65u);
@@ -7552,7 +7572,7 @@ void SSFX509UnitTest(void)
         p.ncPermittedIPs = ncIps;
         p.ncExcludedDNS = ncDns;
         _utGenCheckConsistent(&p, fakeSig, 64u, out, sizeof(out), &parsed);
-        SSF_ASSERT(parsed.sanLen == SSF_X509_CONFIG_MAX_SAN_ENTRIES);
+        SSF_ASSERT(parsed.sanLen == _UT_SANS);
         SSF_ASSERT((parsed.skidLen == 64u) && (parsed.akidLen == 64u));
         SSF_ASSERT((parsed.permittedLen == 2u) && (parsed.excludedLen == 1u));
         SSF_ASSERT((parsed.pathLenConstraint == 3) && (parsed.isCA == true));
@@ -7635,7 +7655,7 @@ void SSFX509UnitTest(void)
         (void)SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n);
         SSF_ASSERT(n != 0u);
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
-        SSF_ASSERT((parsed.sanLen == 1u) && (parsed.san[0].valLen == 2u));
+        SSF_ASSERT((parsed.sanLen == 1u) && (_utSANAt(&parsed, 0).valLen == 2u));
         _utGenBaseParams(&p, serial, pubKey, 65u);
         p.sanDNSNames = sanNul;
         (void)SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n);
@@ -8029,7 +8049,7 @@ void SSFX509UnitTest(void)
         p.sanDNSNames = sanMax;
         SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n) == true);
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
-        SSF_ASSERT((parsed.sanLen == 1u) && (parsed.san[0].valLen == 253u));
+        SSF_ASSERT((parsed.sanLen == 1u) && (_utSANAt(&parsed, 0).valLen == 253u));
 
         /* A hostname longer than any valid dNSName is rejected before any SAN comparison */
         _utGenBaseParams(&p, serial, pubKey, 65u);
@@ -8508,7 +8528,7 @@ void SSFX509UnitTest(void)
             SSF_ASSERT(SSFX509EncodeCert(caOut, sizeof(caOut), &p, fakeSig, sizeof(fakeSig),
                                          &n) == true);
             SSF_ASSERT(SSFX509Parse(caOut, n, &parsed) == true);
-            SSF_ASSERT((parsed.sanLen == 1u) && (parsed.san[0].type == SSF_X509_SAN_DNS));
+            SSF_ASSERT((parsed.sanLen == 1u) && (_utSANAt(&parsed, 0).type == SSF_X509_SAN_DNS));
             p.rawExtValue = sanInt;
             p.rawExtValueLen = sizeof(sanInt);
             SSF_ASSERT(SSFX509EncodeCert(caOut, sizeof(caOut), &p, fakeSig, sizeof(fakeSig),
@@ -9882,9 +9902,9 @@ void SSFX509UnitTest(void)
         n = _utSelfSign(&p, pubKey, sizeof(pubKey), out, sizeof(out));
         SSF_ASSERT(n != 0u);
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
-        SSF_ASSERT((parsed.sanLen == 1u) && (parsed.san[0].type == SSF_X509_SAN_IP));
-        SSF_ASSERT(parsed.san[0].valLen == 16u);
-        SSF_ASSERT(SSFX509MatchIPAddress("32.1.13.184", parsed.san[0].val, 16u) == false);
+        SSF_ASSERT((parsed.sanLen == 1u) && (_utSANAt(&parsed, 0).type == SSF_X509_SAN_IP));
+        SSF_ASSERT(_utSANAt(&parsed, 0).valLen == 16u);
+        SSF_ASSERT(SSFX509MatchIPAddress("32.1.13.184", _utSANAt(&parsed, 0).val, 16u) == false);
         chain[0] = out;
         chainLen[0] = n;
         SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 1u, chain, chainLen, 1u, "32.1.13.184",
@@ -9900,7 +9920,7 @@ void SSFX509UnitTest(void)
         n = _utSelfSign(&p, pubKey, sizeof(pubKey), out, sizeof(out));
         SSF_ASSERT(n != 0u);
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
-        SSF_ASSERT((parsed.sanLen == 2u) && (parsed.san[1].valLen == 16u));
+        SSF_ASSERT((parsed.sanLen == 2u) && (_utSANAt(&parsed, 1).valLen == 16u));
         chainLen[0] = n;
         SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 1u, chain, chainLen, 1u, "dual.test",
                                       1800000000ull, &_utVErr) == true);
@@ -9915,8 +9935,8 @@ void SSFX509UnitTest(void)
         n = _utSelfSign(&p, pubKey, sizeof(pubKey), out, sizeof(out));
         SSF_ASSERT(n != 0u);
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
-        SSF_ASSERT((parsed.sanLen == 2u) && (parsed.san[0].valLen == 0u));
-        SSF_ASSERT(parsed.san[1].valLen == 4u);
+        SSF_ASSERT((parsed.sanLen == 2u) && (_utSANAt(&parsed, 0).valLen == 0u));
+        SSF_ASSERT(_utSANAt(&parsed, 1).valLen == 4u);
         chainLen[0] = n;
         SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 1u, chain, chainLen, 1u, "10.0.0.1",
                                       1800000000ull, &_utVErr) == true); _UT_VERR(OK, 0u);
@@ -10286,96 +10306,157 @@ void SSFX509UnitTest(void)
         #undef _UT_PATH
     }
 
-    /* ---- SAN cap: more than SSF_X509_CONFIG_MAX_SAN_ENTRIES SANs fails to parse (X509-16) ---- */
+    /* ---- SAN count: no limit; names far down the list match, constrain and are checked ---- */
     {
         static uint8_t caOut[SSF_X509_CONFIG_MAX_CERT_SIZE];
         static uint8_t leafOut[SSF_X509_CONFIG_MAX_CERT_SIZE];
         static uint8_t caPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
         static uint8_t leafPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
-        static char names[SSF_X509_CONFIG_MAX_SAN_ENTRIES][12];
-        static const char *sans[SSF_X509_CONFIG_MAX_SAN_ENTRIES + 2u];
-        static const char *excl[] = { "evil.com", NULL };
+        static char names[_UT_MANY_SANS][8];
+        static const char *sans[_UT_MANY_SANS + 1u];
+        static const char *evil[] = { "evil.com", NULL };
+        static const char *okOnly[] = { "ok", NULL };
         static uint8_t caPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
         static uint8_t leafPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+        /* The last SAN as encoded: dNSName [2] "evil.com" */
+        static const uint8_t evilTLV[] = { 0x82u, 0x08u, 'e', 'v', 'i', 'l', '.', 'c', 'o', 'm' };
         size_t caPubLen;
         size_t leafPubLen;
         uint8_t serial[] = { 0x16u };
         static SSFX509GenParams_t p;
         static SSFX509Cert_t parsed;
+        SSFX509SAN_t san;
         const uint8_t *chain[2];
         uint32_t chainLen[2];
         const uint8_t *trust[1];
         uint32_t trustLen[1];
         uint32_t caLen;
         uint32_t leafLen;
+        uint32_t offset;
+        uint32_t at;
         uint32_t k;
+        uint32_t nc;
 
-#if SSF_X509_CONFIG_MAX_SAN_ENTRIES > 10
-#error "This test names SAN entries with one digit"
-#endif
-        for (k = 0; k < SSF_X509_CONFIG_MAX_SAN_ENTRIES; k++)
+        for (k = 0; k < _UT_MANY_SANS; k++)
         {
-            names[k][0] = 'n';
-            names[k][1] = (char)('0' + k);
-            names[k][2] = '.';
-            names[k][3] = 'o';
-            names[k][4] = 'k';
-            names[k][5] = '.';
-            names[k][6] = 'c';
-            names[k][7] = 'o';
-            names[k][8] = 'm';
-            names[k][9] = '\0';
+            (void)snprintf(names[k], sizeof(names[k]), "n%03u.ok", (unsigned)(k % 1000u));
             sans[k] = names[k];
         }
-        sans[SSF_X509_CONFIG_MAX_SAN_ENTRIES] = "evil.com";
-        sans[SSF_X509_CONFIG_MAX_SAN_ENTRIES + 1u] = NULL;
+        sans[_UT_MANY_SANS] = NULL;
 
         SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, leafPriv, sizeof(leafPriv), leafPub,
                                   sizeof(leafPub), &leafPubLen) == true);
         SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, caPriv, sizeof(caPriv), caPub, sizeof(caPub),
                                   &caPubLen) == true);
-        _utGenBaseParams(&p, serial, caPub, (uint32_t)caPubLen);
-        p.issuer.cn = "ca";
-        p.subject.cn = "ca";
-        p.addBasicConstraints = true;
-        p.isCA = true;
-        p.addKeyUsage = true;
-        p.keyUsageBits = SSF_X509_KU_KEY_CERT_SIGN;
-        p.addNameConstraints = true;
-        p.ncExcludedDNS = excl;
-        caLen = _utSignCert(&p, caPriv, caOut, sizeof(caOut));
-        SSF_ASSERT(caLen != 0u);
         trust[0] = caOut;
-        trustLen[0] = caLen;
-        chain[1] = caOut;
-        chainLen[1] = caLen;
-
-        /* The (MAX + 1)th SAN is excluded: the leaf no longer parses, so the chain fails */
-        _utGenBaseParams(&p, serial, leafPub, (uint32_t)leafPubLen);
-        p.issuer.cn = "ca";
-        p.subject.cn = "leaf";
-        p.sanDNSNames = sans;
-        leafLen = _utSignCert(&p, caPriv, leafOut, sizeof(leafOut));
-        SSF_ASSERT(leafLen != 0u);
-        SSF_ASSERT(SSFX509Parse(leafOut, leafLen, &parsed) == false);
         chain[0] = leafOut;
-        chainLen[0] = leafLen;
+        chain[1] = caOut;
+
+        /* CA without Name Constraints, excluding evil.com, then permitting only ok */
+        for (nc = 0; nc < 3u; nc++)
+        {
+            _utGenBaseParams(&p, serial, caPub, (uint32_t)caPubLen);
+            p.issuer.cn = "ca";
+            p.subject.cn = "ca";
+            p.addBasicConstraints = true;
+            p.isCA = true;
+            p.addKeyUsage = true;
+            p.keyUsageBits = SSF_X509_KU_KEY_CERT_SIGN;
+            p.addNameConstraints = (nc != 0u);
+            if (nc == 1u) p.ncExcludedDNS = evil;
+            if (nc == 2u) p.ncPermittedDNS = okOnly;
+            caLen = _utSignCert(&p, caPriv, caOut, sizeof(caOut));
+            SSF_ASSERT(caLen != 0u);
+            trustLen[0] = caLen;
+            chainLen[1] = caLen;
+
+            /* Every name is allowed: the first, 8th, 9th, 256th, 257th and last all match */
+            _utGenBaseParams(&p, serial, leafPub, (uint32_t)leafPubLen);
+            p.issuer.cn = "ca";
+            p.subject.cn = "leaf";
+            p.sanDNSNames = sans;
+            sans[_UT_MANY_SANS - 1u] = names[_UT_MANY_SANS - 1u];
+            leafLen = _utSignCert(&p, caPriv, leafOut, sizeof(leafOut));
+            SSF_ASSERT(leafLen != 0u);
+            chainLen[0] = leafLen;
+            {
+                static const uint32_t hits[] = { 0u, 7u, 8u, 255u, 256u, _UT_MANY_SANS - 1u };
+
+                for (k = 0; k < (sizeof(hits) / sizeof(hits[0])); k++)
+                {
+                    SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u,
+                                                  names[hits[k]], 1800000000ull, &_utVErr) == true);
+                    _UT_VERR(OK, 0u);
+                }
+            }
+            SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "n999.ok",
+                                          1800000000ull, &_utVErr) == false);
+            _UT_VERR(ERR_HOSTNAME, 0u);
+
+            /* Iteration returns every name in order, then false with nothing changed */
+            SSF_ASSERT(SSFX509Parse(leafOut, leafLen, &parsed) == true);
+            SSF_ASSERT(parsed.sanLen == _UT_MANY_SANS);
+            offset = 0;
+            for (k = 0; SSFX509SANNext(&parsed, &offset, &san); k++)
+            {
+                SSF_ASSERT(k < _UT_MANY_SANS);
+                SSF_ASSERT((san.type == SSF_X509_SAN_DNS) && (san.valLen == 7u));
+                SSF_ASSERT(memcmp(san.val, names[k], 7u) == 0);
+            }
+            SSF_ASSERT(k == _UT_MANY_SANS);
+            at = offset;
+            SSF_ASSERT(SSFX509SANNext(&parsed, &offset, &san) == false);
+            SSF_ASSERT(offset == at);
+
+            /* Only the last name is forbidden: no host is accepted once the CA constrains it */
+            sans[_UT_MANY_SANS - 1u] = evil[0];
+            leafLen = _utSignCert(&p, caPriv, leafOut, sizeof(leafOut));
+            SSF_ASSERT(leafLen != 0u);
+            chainLen[0] = leafLen;
+            SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, names[0],
+                                          1800000000ull, &_utVErr) == (nc == 0u));
+            if (nc == 0u) { _UT_VERR(OK, 0u); }
+            else { _UT_VERR(ERR_NAME_CONSTRAINTS, 0u); }
+            SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, evil[0],
+                                          1800000000ull, &_utVErr) == (nc == 0u));
+            if (nc == 0u) { _UT_VERR(OK, 0u); }
+            else { _UT_VERR(ERR_NAME_CONSTRAINTS, 0u); }
+        }
+
+        /* The last entry malformed: not a GeneralName, wrong form bit, length past the SEQUENCE */
+        SSF_ASSERT(SSFX509Parse(leafOut, leafLen, &parsed) == true);
+        SSF_ASSERT(_utFind(leafOut, leafLen, evilTLV, sizeof(evilTLV), &at) == true);
+        leafOut[at] = 0x89u;
+        SSF_ASSERT(SSFX509Parse(leafOut, leafLen, &parsed) == false);
+        leafOut[at] = 0xA2u;
+        SSF_ASSERT(SSFX509Parse(leafOut, leafLen, &parsed) == false);
+        leafOut[at] = 0x82u;
+        leafOut[at + 1u] = 0x09u;
+        SSF_ASSERT(SSFX509Parse(leafOut, leafLen, &parsed) == false);
         SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, names[0],
                                       1800000000ull, &_utVErr) == false); _UT_VERR(ERR_PARSE, 0u);
-        SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "evil.com",
-                                      1800000000ull, &_utVErr) == false); _UT_VERR(ERR_PARSE, 0u);
+        leafOut[at + 1u] = 0x08u;
 
-        /* Excluded name first within capacity: leaf parses, anchor constraint rejects any host */
-        sans[0] = "evil.com";
-        sans[SSF_X509_CONFIG_MAX_SAN_ENTRIES] = NULL;            /* Exactly MAX_SAN_ENTRIES */
-        leafLen = _utSignCert(&p, caPriv, leafOut, sizeof(leafOut));
-        SSF_ASSERT(leafLen != 0u);
+        /* A name with a NUL byte is neither counted nor returned */
+        leafOut[at + 2u] = 0x00u;
         SSF_ASSERT(SSFX509Parse(leafOut, leafLen, &parsed) == true);
-        SSF_ASSERT(parsed.sanLen == SSF_X509_CONFIG_MAX_SAN_ENTRIES);
-        chainLen[0] = leafLen;
-        SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, names[1],
-                                      1800000000ull, &_utVErr) == false);
-        _UT_VERR(ERR_NAME_CONSTRAINTS, 0u);
+        SSF_ASSERT(parsed.sanLen == (_UT_MANY_SANS - 1u));
+        offset = 0;
+        for (k = 0; SSFX509SANNext(&parsed, &offset, &san); k++) SSF_ASSERT(san.valLen == 7u);
+        SSF_ASSERT(k == parsed.sanLen);
+
+        /* No SAN extension: nothing to return */
+        SSF_ASSERT(SSFX509Parse(caOut, caLen, &parsed) == true);
+        SSF_ASSERT(parsed.sanLen == 0u);
+        offset = 0;
+        SSF_ASSERT(SSFX509SANNext(&parsed, &offset, &san) == false);
+
+        /* Contract violations */
+        SSF_ASSERT_TEST(SSFX509SANNext(NULL, &offset, &san));
+        SSF_ASSERT_TEST(SSFX509SANNext(&parsed, NULL, &san));
+        SSF_ASSERT_TEST(SSFX509SANNext(&parsed, &offset, NULL));
+        offset = 1u;
+        SSF_ASSERT_TEST(SSFX509SANNext(&parsed, &offset, &san));
     }
 
     /* ---- Parser branches: AKID, unique IDs, critical FALSE, BC, KU, unused bits, sigAlg ---- */
@@ -12132,13 +12213,11 @@ void SSFX509UnitTest(void)
     }
 #endif /* SSF_EC_CONFIG_ENABLE_P256 */
 
-    /* ---- AUDIT X509-16/17/18: identity and Name Constraints checks that could fail open ---- */
+    /* ---- AUDIT X509-17/18: identity and Name Constraints checks that could fail open ---- */
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
     {
         static uint8_t der[SSF_X509_CONFIG_MAX_CERT_SIZE];
         static uint8_t tbs[SSF_X509_CONFIG_MAX_CERT_SIZE];
-        static char sanNames[SSF_X509_CONFIG_MAX_SAN_ENTRIES + 1u][16];
-        static const char *sanPtrs[SSF_X509_CONFIG_MAX_SAN_ENTRIES + 2u];
         static const uint8_t ncOid[] = { 0x55u, 0x1Du, 0x1Eu };
         /* NameConstraints { excludedSubtrees [1] { GeneralSubtree { [7] 2001:db8::/32 } } } */
         static const uint8_t ncIPv6Excl[] = {
@@ -12176,7 +12255,6 @@ void SSFX509UnitTest(void)
         size_t sigLen;
         uint32_t tbsLen;
         uint32_t derLen;
-        uint32_t i;
         static SSFX509GenParams_t p;
         static SSFX509Cert_t c;
         const uint8_t *ch[1];
@@ -12184,23 +12262,6 @@ void SSFX509UnitTest(void)
 
         SSF_ASSERT(SSFECDSAKeyGen(SSF_EC_CURVE_P256, priv, sizeof(priv), pub, sizeof(pub),
                                   &pubLen) == true);
-
-        /* X509-16: MAX_SAN_ENTRIES SANs parse; one more must not. */
-        for (i = 0; i < (SSF_X509_CONFIG_MAX_SAN_ENTRIES + 1u); i++)
-        {
-            (void)snprintf(sanNames[i], sizeof(sanNames[i]), "h%u.example.com", (unsigned)i);
-            sanPtrs[i] = sanNames[i];
-        }
-        _utGenBaseParams(&p, serial, pub, (uint32_t)pubLen);
-        sanPtrs[SSF_X509_CONFIG_MAX_SAN_ENTRIES] = NULL;
-        p.sanDNSNames = sanPtrs;
-        SSF_ASSERT(SSFX509EncodeCert(der, sizeof(der), &p, sig, 64u, &derLen) == true);
-        SSF_ASSERT(SSFX509Parse(der, derLen, &c) == true);
-        SSF_ASSERT(c.sanLen == SSF_X509_CONFIG_MAX_SAN_ENTRIES);
-        sanPtrs[SSF_X509_CONFIG_MAX_SAN_ENTRIES] = sanNames[SSF_X509_CONFIG_MAX_SAN_ENTRIES];
-        sanPtrs[SSF_X509_CONFIG_MAX_SAN_ENTRIES + 1u] = NULL;
-        SSF_ASSERT(SSFX509EncodeCert(der, sizeof(der), &p, sig, 64u, &derLen) == true);
-        SSF_ASSERT(SSFX509Parse(der, derLen, &c) == false);
 
         /* X509-17: leading-zero octets are not IPv4 literals. */
         SSF_ASSERT(SSFX509MatchIPAddress("010.0.0.1", ip10, 4u) == false);

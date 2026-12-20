@@ -153,8 +153,9 @@ typedef struct SSFX509Cert
     bool ekuEmailProtection;       /* 1.3.6.1.5.5.7.3.4 */
     bool ekuAnyPurpose;            /* 2.5.29.37.0 anyExtendedKeyUsage */
 
-    SSFX509SAN_t san[SSF_X509_CONFIG_MAX_SAN_ENTRIES];
-    uint8_t sanLen;
+    const uint8_t *sanRaw;         /* Raw DER GeneralNames; read them with SSFX509SANNext */
+    uint32_t sanRawLen;
+    uint32_t sanLen;               /* Number of SANs SSFX509SANNext returns */
     uint16_t sanForms;             /* Bit n: a GeneralName [n] SAN is present (every entry) */
 
     const uint8_t *skid;
@@ -227,6 +228,9 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut);
 
 /* Validity check: returns true if notBefore <= nowUnixSec <= notAfter (RFC 5280, inclusive). */
 bool SSFX509IsValid(const SSFX509Cert_t *cert, uint64_t nowUnixSec);
+
+/* Get the next SAN of a parsed cert; *offsetInOut starts at 0. False when there are no more. */
+bool SSFX509SANNext(const SSFX509Cert_t *cert, uint32_t *offsetInOut, SSFX509SAN_t *sanOut);
 
 /* The subject public key's algorithm; an SLH-DSA key's set goes to slhdsaOutOpt if given. */
 SSFX509KeyAlg_t SSFX509KeyAlg(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *slhdsaOutOpt);

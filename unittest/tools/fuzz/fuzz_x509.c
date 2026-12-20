@@ -121,6 +121,9 @@ static void _Parse(const uint8_t *d, size_t n)
     const ASN1_BIT_STRING *sig;
     const X509_ALGOR *alg;
     X509 *x;
+    SSFX509SAN_t san;
+    uint32_t sanOffset = 0;
+    uint32_t sans = 0;
     uint8_t i;
 
     if (!SSFX509Parse(in, (uint32_t)n, &c))
@@ -142,13 +145,20 @@ static void _Parse(const uint8_t *d, size_t n)
     INSIDE(c.akid, c.akidLen);
     INSIDE(c.tbsRaw, c.tbsRawLen);
     INSIDE(c.signature, c.signatureLen);
-    for (i = 0; i < c.sanLen; i++) INSIDE(c.san[i].val, c.san[i].valLen);
+    INSIDE(c.sanRaw, c.sanRawLen);
+    while (SSFX509SANNext(&c, &sanOffset, &san))
+    {
+        INSIDE(san.val, san.valLen);
+        CHECK((san.type != SSF_X509_SAN_DNS) || (san.valLen != 0u));
+        sans++;
+    }
+    CHECK(sans == c.sanLen);
+    CHECK(sanOffset == c.sanRawLen);
     for (i = 0; i < c.permittedLen; i++) INSIDE(c.permittedSubtrees[i].val,
                                                 c.permittedSubtrees[i].valLen);
     for (i = 0; i < c.excludedLen; i++) INSIDE(c.excludedSubtrees[i].val,
                                                c.excludedSubtrees[i].valLen);
     CHECK(c.extsLen <= SSF_X509_CONFIG_MAX_EXTENSIONS);
-    CHECK(c.sanLen <= SSF_X509_CONFIG_MAX_SAN_ENTRIES);
 
     /* OpenSSL reads the same certificate, every byte of it */
     x = d2i_X509(NULL, &pp, (long)n);

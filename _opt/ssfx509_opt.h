@@ -28,11 +28,6 @@ extern "C" {
 #define SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS (8u)
 #endif
 
-/* Maximum SAN entries retained in SSFX509Cert_t.san; a certificate with more fails to parse */
-#ifndef SSF_X509_CONFIG_MAX_SAN_ENTRIES
-#define SSF_X509_CONFIG_MAX_SAN_ENTRIES      (8u)
-#endif
-
 /* Minimum RSA modulus size in bits for any RSA key used to verify a signature, >= 1024 and   */
 /* >= SSF_RSA_CONFIG_VERIFY_MIN_BITS (ssfrsa_opt.h), below which RSA verify refuses any key    */
 #ifndef SSF_X509_CONFIG_RSA_MIN_BITS

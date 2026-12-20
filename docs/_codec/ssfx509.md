@@ -55,18 +55,17 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   `BMPString` (UTF-16) or `UniversalString` (UTF-32) value comes back as its raw bytes, which a
   caller cannot tell from UTF-8. `raw` / `rawLen` keep the whole Name, and the verifier compares
   names byte for byte on it.
-- **Subject Alternative Names.** Up to [`SSF_X509_CONFIG_MAX_SAN_ENTRIES`](#cfg-max-san-entries)
-  of any type are kept with their tag in `type`; more fails the parse. Only `dNSName` and IPv4
-  `iPAddress` are used for hostname matching and Name Constraints.
+- **Subject Alternative Names.** Their number is not limited. They are read from the DER with
+  [`SSFX509SANNext()`](#ssfx509sannext), which returns any type with its tag in `type`. Only
+  `dNSName` and IPv4 `iPAddress` are used for hostname matching and Name Constraints.
 - **Extensions.** Up to [`SSF_X509_CONFIG_MAX_EXTENSIONS`](#cfg-max-extensions) raw extensions
   are kept; more fails the parse. AKID is read only in its `keyIdentifier [0]` form. Extended Key
   Usage is reduced to `serverAuth`, `clientAuth`, `codeSigning`, `emailProtection` and
   `anyExtendedKeyUsage` (which satisfies any purpose, RFC 5280 §4.2.1.12).
-- **The limits suit device PKI, not the public web.** Certificates for large public sites often
-  carry dozens of SANs (CDN certificates over 100) and 10 to 20 extensions, so at the defaults
-  they fail to parse. Raise the two limits for such servers: each SAN entry costs 24 bytes and
-  each extension 32 bytes of every parsed certificate (64-bit host; 12 / 20 on 32-bit), and
-  chain verification holds several certificates on the stack at once.
+- **The extension limit suits device PKI.** Certificates for large public sites can carry up to
+  20 extensions, and one above the limit fails to parse. Raise it for such servers: each extension
+  costs 32 bytes of every parsed certificate (64-bit host; 20 on 32-bit), and chain verification
+  holds two certificates on the stack at once.
 - **Name Constraints** are enforced only from intermediates and the trust anchor, only for
   `dNSName` and IPv4 `iPAddress` (8-byte address and mask), up to
   [`SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS`](#cfg-max-name-constraints) permitted and as many
@@ -95,7 +94,7 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
 ## [↑](#ssfx509--x509-certificate-parser-generator-and-chain-verifier) Notes
 
 - **Zero-copy parse:** the DER buffer must outlive the [`SSFX509Cert_t`](#type-cert) and stay
-  unmodified. The struct is several hundred bytes, growing with the SAN, extension and Name
+  unmodified. The struct is several hundred bytes, growing with the extension and Name
   Constraints limits; place it statically or on a stack sized for it.
 - **The parser is strict about DER.** Any structural error fails, including: a version above v3,
   extensions in v1 / v2, an explicit v1 version, trailing data anywhere (after the certificate,
@@ -110,7 +109,7 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   RFC 5280 §4.2 requires a critical extension to be processed. A non-critical one only sets its
   `has*` flag and keeps fail-closed defaults: not a CA, no key usage or key purposes, no SANs, no
   key identifier. A non-critical Key Usage with padding bits set carries no bits. An empty or
-  NUL-containing `dNSName` is dropped, and `pathLenConstraint` above 127 is clamped to 127.
+  NUL-containing `dNSName` is skipped, and `pathLenConstraint` above 127 is clamped to 127.
 - **Also accepted, though not DER or RFC 5280:** unique identifiers in a v1 certificate, repeated
   or in either order; an explicit `BOOLEAN FALSE` for `critical` or `cA`; an empty Extensions,
   SAN or RDN `SET`; a Key Usage with no bits; `pathLenConstraint` without `cA`; `UTCTime` or
@@ -239,7 +238,7 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   [`SSF_TLS_CONFIG_ENABLE_TRACE`](../_crypto/ssftls.md#configuration) is `1`. It is the module's
   only static state: set it before concurrent use.
 - **Stack:** [`SSFX509VerifyChain()`](#ssfx509verifychain) holds two parsed certificates at any
-  depth. To fit smaller stacks, lower the SAN, extension and Name Constraints limits in
+  depth. To fit smaller stacks, lower the extension and Name Constraints limits in
   [`ssfx509_opt.h`](../../_opt/ssfx509_opt.h).
 
 <a id="configuration"></a>
@@ -254,7 +253,6 @@ Options are in [`ssfx509_opt.h`](../../_opt/ssfx509_opt.h).
 | <a id="cfg-max-chain-depth"></a>`SSF_X509_CONFIG_MAX_CHAIN_DEPTH` | `6` | Largest `chainLen`, `1`–`255` (default: leaf, two intermediates, a cross-signed root, the root). Also the [`ssftlsc`](../../_net/ssftlsc.h) limit: extra server certificates are dropped and a resulting failure is traced as a truncation. With [`ssfcms`](../_crypto/ssfcms.md), at least `SSF_CMS_CONFIG_MAX_CERTS + 1`. May be set with `-D`; every file must see the same value. 2 B of stack per certificate. |
 | <a id="cfg-max-extensions"></a>`SSF_X509_CONFIG_MAX_EXTENSIONS` | `16` | Extensions kept per certificate; more fails the parse |
 | <a id="cfg-max-name-constraints"></a>`SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS` | `8` | Permitted, and separately excluded, `dNSName` / `iPAddress` subtrees kept per CA; more fails the parse |
-| <a id="cfg-max-san-entries"></a>`SSF_X509_CONFIG_MAX_SAN_ENTRIES` | `8` | SANs kept per certificate; more fails the parse |
 | <a id="cfg-rsa-min-bits"></a>`SSF_X509_CONFIG_RSA_MIN_BITS` | `2048` | Smallest RSA modulus accepted for verification, `≥ 1024` and `≥ SSF_RSA_CONFIG_VERIFY_MIN_BITS`; lower to `1024` (both) only for trusted legacy certificates |
 | <a id="cfg-rsa-max-exp-bits"></a>`SSF_X509_CONFIG_RSA_MAX_EXP_BITS` | `32` | Widest RSA public exponent accepted for verification, `17`–`256`. Verify time grows with it and the peer chooses it; raise only for a PKI with wider exponents than 65537 |
 
@@ -268,9 +266,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 16.3–17.2 KB | — | 5.8–10.0 KB | — |
 
-- **Peak Stack:** two parsed certificates (sized by the extension, SAN and Name Constraints
+- **Peak Stack:** two parsed certificates (sized by the extension and Name Constraints
   limits) plus the signature check, which follows the largest RSA size and P-384. Min: P-256,
-  RSA-2048, ML-DSA-44, 8 extensions, 1 SAN, 1 name constraint (3.7 KB with ML-DSA off). Max:
+  RSA-2048, ML-DSA-44, 8 extensions, 1 name constraint (3.7 KB with ML-DSA off). Max:
   every RSA size, P-384, default limits.
 - **Flash:** RSA-3072/4096, P-384, every ML-DSA set and larger limits give the maximum. ML-DSA
   support is 0.5 KB of it, plus [`ssfmldsa`](../_crypto/ssfmldsa.md#resources). HSS / LMS and the
@@ -294,6 +292,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`bool SSFX509Parse(der, derLen, certOut)`](#ssfx509parse) | Zero-copy parse of a DER certificate |
 | [`bool SSFX509IsValid(cert, nowUnixSec)`](#ssfx509isvalid) | `notBefore <= now <= notAfter` |
+| [`bool SSFX509SANNext(cert, offsetInOut, sanOut)`](#ssfx509sannext) | Next Subject Alternative Name |
 | [`SSFX509KeyAlg_t SSFX509KeyAlg(cert, slhdsaOutOpt)`](#ssfx509keyalg) | Subject key algorithm (and curve); SLH-DSA set |
 | [`SSFX509SigAlg_t SSFX509SigAlg(cert, slhdsaOutOpt)`](#ssfx509sigalg) | Issuer's signature algorithm (and RSA-PSS hash); SLH-DSA set |
 | [`bool SSFX509DecodePubKeyDER(der, derLen, keyOut)`](#ssfx509decodepubkeyder) | Decode a DER public key file |
@@ -357,7 +356,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="type-ext"></a>`SSFX509Ext_t` | Struct | Raw extension: `oidRaw` / `oidRawLen`, `critical`, `value` / `valueLen` (OCTET STRING contents) |
 | <a id="type-san"></a>`SSFX509SAN_t` | Struct | SAN: `type` (GeneralName tag), `val` / `valLen` (not NUL-terminated) |
 | <a id="type-nc"></a>`SSFX509NameConstraint_t` | Struct | Name Constraints subtree: `type` `SSF_X509_SAN_DNS` (`val` a DNS suffix) or `SSF_X509_SAN_IP` (`val` IPv4 address then mask; 16 / 32-byte values as in [Limitations](#limitations)) |
-| <a id="type-cert"></a>`SSFX509Cert_t` | Struct | Parsed certificate, all pointers into the DER: `version` (`0` v1, `2` v3); `serial`; TBS and outer signature OIDs and parameters (`sigAlgParams`, `outerSigAlgParams`); `issuer` / `subject`; `notBefore` / `notAfter` (Unix s); `pubKeyAlgOidRaw`, `pubKey` / `pubKeyLen` / `pubKeyUnusedBits`, `ecCurveOidRaw`; `exts[]` / `extsLen`; `hasBasicConstraints`, `isCA`, `pathLenConstraint` (`-1` absent), `hasKeyUsage`, `keyUsageBits`, `hasExtKeyUsage`, `ekuServerAuth`, `ekuClientAuth`, `ekuCodeSigning`, `ekuEmailProtection`, `ekuAnyPurpose`; `san[]` / `sanLen`; `skid`, `akid`; `hasNameConstraints`, `permittedSubtrees[]`, `excludedSubtrees[]`; `tbsRaw` / `tbsRawLen` (the signed bytes); `signature` / `signatureLen` / `signatureUnusedBits` |
+| <a id="type-cert"></a>`SSFX509Cert_t` | Struct | Parsed certificate, all pointers into the DER: `version` (`0` v1, `2` v3); `serial`; TBS and outer signature OIDs and parameters (`sigAlgParams`, `outerSigAlgParams`); `issuer` / `subject`; `notBefore` / `notAfter` (Unix s); `pubKeyAlgOidRaw`, `pubKey` / `pubKeyLen` / `pubKeyUnusedBits`, `ecCurveOidRaw`; `exts[]` / `extsLen`; `hasBasicConstraints`, `isCA`, `pathLenConstraint` (`-1` absent), `hasKeyUsage`, `keyUsageBits`, `hasExtKeyUsage`, `ekuServerAuth`, `ekuClientAuth`, `ekuCodeSigning`, `ekuEmailProtection`, `ekuAnyPurpose`; `sanRaw` / `sanRawLen` / `sanLen` (the SANs and their count, read with [`SSFX509SANNext()`](#ssfx509sannext)); `skid`, `akid`; `hasNameConstraints`, `permittedSubtrees[]`, `excludedSubtrees[]`; `tbsRaw` / `tbsRawLen` (the signed bytes); `signature` / `signatureLen` / `signatureUnusedBits` |
 | <a id="type-pubkey"></a>`SSFX509PubKey_t` | Struct | Bare public key, pointers into the DER: `algOidRaw` / `algOidRawLen`, `ecCurveOidRaw` / `ecCurveOidRawLen` (`NULL` / `0` if not EC), `pubKey` / `pubKeyLen` |
 | <a id="type-genname"></a>`SSFX509GenName_t` | Struct | Name for generation: NUL-terminated `cn`, `o`, `ou`, `c`, `st`, `l`; `NULL` omits |
 | <a id="type-csrparams"></a>`SSFX509CSRParams_t` | Struct | CSR input, all required: `subject`, `sigAlgOidRaw` / `Len`, `pubKeyAlgOidRaw` / `Len`, `ecCurveOidRaw` / `Len`, uncompressed point `pubKey` / `pubKeyLen` |
@@ -393,15 +392,16 @@ Parses `der` into `*certOut` (zeroed first, `pathLenConstraint` `-1`) with point
 void ShowCert(const uint8_t *der, uint32_t derLen, uint64_t nowUnixSec)
 {
     SSFX509Cert_t cert;
-    uint32_t i;
+    SSFX509SAN_t san;
+    uint32_t offset = 0;
 
     if (SSFX509Parse(der, derLen, &cert) && SSFX509IsValid(&cert, nowUnixSec))
     {
         /* cert.subject.cn / cert.subject.cnLen point into der[] */
         if (cert.hasBasicConstraints && cert.isCA) { /* CA certificate */ }
-        for (i = 0; i < cert.sanLen; i++)
+        while (SSFX509SANNext(&cert, &offset, &san))
         {
-            if (cert.san[i].type == SSF_X509_SAN_DNS) { /* cert.san[i].val, cert.san[i].valLen */ }
+            if (san.type == SSF_X509_SAN_DNS) { /* san.val, san.valLen */ }
         }
     }
 }
@@ -423,6 +423,28 @@ bool SSFX509IsValid(const SSFX509Cert_t *cert, uint64_t nowUnixSec);
 | `nowUnixSec` | in | `uint64_t` | Current time, Unix seconds |
 
 **Returns:** `true` if `notBefore <= nowUnixSec <= notAfter` (both inclusive, RFC 5280 §4.1.2.5).
+
+---
+
+<a id="ssfx509sannext"></a>
+
+### [↑](#functions-parse) [`bool SSFX509SANNext()`](#functions-parse)
+
+```c
+bool SSFX509SANNext(const SSFX509Cert_t *cert, uint32_t *offsetInOut, SSFX509SAN_t *sanOut);
+```
+
+Returns the Subject Alternative Names in certificate order, one per call, `cert->sanLen` in all. An
+empty or NUL-containing `dNSName` is skipped. The example is under
+[`SSFX509Parse()`](#ssfx509parse).
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `cert` | in | `const SSFX509Cert_t *` | Certificate [`SSFX509Parse()`](#ssfx509parse) accepted, its DER still valid and unmodified. Non-`NULL`. |
+| `offsetInOut` | in-out | `uint32_t *` | `0` for the first SAN, then as the last call left it. Non-`NULL`. |
+| `sanOut` | out | `SSFX509SAN_t *` | The SAN, `val` pointing into the DER; unchanged on `false`. Non-`NULL`. |
+
+**Returns:** `true` with the next SAN in `*sanOut`; `false` when there are no more.
 
 ---
 

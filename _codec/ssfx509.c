@@ -54,9 +54,6 @@
 #if (SSF_X509_CONFIG_MAX_EXTENSIONS < 1u) || (SSF_X509_CONFIG_MAX_EXTENSIONS > 255u)
 #error SSF_X509_CONFIG_MAX_EXTENSIONS must be 1 to 255.
 #endif
-#if (SSF_X509_CONFIG_MAX_SAN_ENTRIES < 1u) || (SSF_X509_CONFIG_MAX_SAN_ENTRIES > 255u)
-#error SSF_X509_CONFIG_MAX_SAN_ENTRIES must be 1 to 255.
-#endif
 #if (SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS < 1u) || (SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS > 255u)
 #error SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS must be 1 to 255.
 #endif
@@ -758,6 +755,17 @@ static bool _SSFX509ParseExtKeyUsage(const uint8_t *value, uint32_t valueLen, bo
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if a SAN can be used: not a dNSName that is empty or embeds a NUL byte.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509SANIsUsable(uint8_t type, const uint8_t *val, uint32_t valLen)
+{
+    SSF_REQUIRE((val != NULL) || (valLen == 0u));
+
+    return ((type != SSF_X509_SAN_DNS) ||
+            ((valLen != 0u) && (memchr(val, 0, valLen) == NULL)));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if value is a well-formed subjectAltName value, recorded into cert.              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509ParseExtSAN(const uint8_t *value, uint32_t valueLen, bool critical,
@@ -773,7 +781,9 @@ static bool _SSFX509ParseExtSAN(const uint8_t *value, uint32_t valueLen, bool cr
     /* Is the SAN body a SEQUENCE? */
     if (SSFASN1DecOpenConstructed(&sanCursor, SSF_ASN1_TAG_SEQUENCE, &sanInner, &sanCursor))
     {
-        /* Yes */
+        /* Yes, keep its contents for SSFX509SANNext() */
+        certInOut->sanRaw = sanInner.buf;
+        certInOut->sanRawLen = sanInner.bufLen;
         while (!SSFASN1DecIsEmpty(&sanInner))
         {
             const uint8_t *sanVal;
@@ -802,29 +812,11 @@ static bool _SSFX509ParseExtSAN(const uint8_t *value, uint32_t valueLen, bool cr
             }
             /* No */
 
-            /* Record every form present, kept or not, for Name Constraints */
-            if (sanType < 16u) certInOut->sanForms |= (uint16_t)(1u << sanType);
+            /* Record every form present, counted or not, for Name Constraints */
+            certInOut->sanForms |= (uint16_t)(1u << sanType);
 
-            /* Is the SAN table full? */
-            if (certInOut->sanLen >= SSF_X509_CONFIG_MAX_SAN_ENTRIES)
-            {
-                /* Yes, a dropped SAN would escape the Name Constraints check */
-                return false;
-            }
-            /* No */
-
-            /* Is it a dNSName that is empty or embeds a NUL byte? */
-            if ((sanType == SSF_X509_SAN_DNS) &&
-                ((sanValLen == 0u) || (memchr(sanVal, 0, sanValLen) != NULL)))
-            {
-                /* Yes, drop it since no hostname can match it safely */
-                continue;
-            }
-            /* No, retain it */
-            certInOut->san[certInOut->sanLen].type = sanType;
-            certInOut->san[certInOut->sanLen].val = sanVal;
-            certInOut->san[certInOut->sanLen].valLen = sanValLen;
-            certInOut->sanLen++;
+            /* Count the SANs that SSFX509SANNext() returns */
+            if (_SSFX509SANIsUsable(sanType, sanVal, sanValLen)) certInOut->sanLen++;
         }
         /* Is anything left after the SAN SEQUENCE? */
         if (!SSFASN1DecIsEmpty(&sanCursor))
@@ -1672,6 +1664,47 @@ bool SSFX509IsValid(const SSFX509Cert_t *cert, uint64_t nowUnixSec)
 
     /* RFC 5280 Section 4.1.2.5: the period is inclusive at both ends */
     return ((nowUnixSec >= cert->notBefore) && (nowUnixSec <= cert->notAfter));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true and cert's next SAN from *offsetInOut, else false if there are no more.          */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509SANNext(const SSFX509Cert_t *cert, uint32_t *offsetInOut, SSFX509SAN_t *sanOut)
+{
+    SSFASN1Cursor_t cursor;
+    const uint8_t *val;
+    uint32_t valLen;
+    uint16_t tag;
+    uint8_t type;
+
+    SSF_REQUIRE(cert != NULL);
+    SSF_REQUIRE((cert->sanRaw != NULL) || (cert->sanRawLen == 0u));
+    SSF_REQUIRE(offsetInOut != NULL);
+    SSF_REQUIRE(*offsetInOut <= cert->sanRawLen);
+    SSF_REQUIRE(sanOut != NULL);
+
+    while (*offsetInOut < cert->sanRawLen)
+    {
+        cursor.buf = &cert->sanRaw[*offsetInOut];
+        cursor.bufLen = cert->sanRawLen - *offsetInOut;
+
+        /* SSFX509Parse() read this same entry, so it fails only if the DER was modified since */
+        SSF_ASSERT(SSFASN1DecGetTLV(&cursor, &tag, &val, &valLen, &cursor));
+        *offsetInOut = cert->sanRawLen - cursor.bufLen;
+        type = (uint8_t)(tag & 0x1Fu);
+
+        /* Is it a name that can be used? */
+        if (_SSFX509SANIsUsable(type, val, valLen))
+        {
+            /* Yes */
+            sanOut->type = type;
+            sanOut->val = val;
+            sanOut->valLen = valLen;
+            return true;
+        }
+        /* No, skip it since no hostname can match it safely */
+    }
+    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */

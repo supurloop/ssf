@@ -429,11 +429,11 @@ static bool _SSFX509NCIPExclUnchecked(const SSFX509SAN_t *san,
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509NCValidateCert(const SSFX509Cert_t *subCert, const SSFX509Cert_t *ncCert)
 {
-    const SSFX509SAN_t *san;
+    SSFX509SAN_t san;
+    uint32_t sanOffset = 0;
     uint16_t forms;
     bool typeHasPermitted;
     bool typeMatched;
-    uint8_t s;
     uint8_t k;
 
     SSF_REQUIRE(subCert != NULL);
@@ -452,16 +452,14 @@ static bool _SSFX509NCValidateCert(const SSFX509Cert_t *subCert, const SSFX509Ce
     }
     /* No */
 
-    for (s = 0; s < subCert->sanLen; s++)
+    while (SSFX509SANNext(subCert, &sanOffset, &san))
     {
-        san = &subCert->san[s];
-
         /* Any excluded subtree matching this SAN rejects the certificate */
         for (k = 0; k < ncCert->excludedLen; k++)
         {
-            if (_SSFX509NCSubtreeMatch(san, &ncCert->excludedSubtrees[k], true)) return false;
+            if (_SSFX509NCSubtreeMatch(&san, &ncCert->excludedSubtrees[k], true)) return false;
             /* An exclusion that cannot be evaluated for this SAN rejects it */
-            if (_SSFX509NCIPExclUnchecked(san, &ncCert->excludedSubtrees[k])) return false;
+            if (_SSFX509NCIPExclUnchecked(&san, &ncCert->excludedSubtrees[k])) return false;
         }
 
         /* With permitted subtrees of this SAN's type present, one of them must match */
@@ -469,10 +467,10 @@ static bool _SSFX509NCValidateCert(const SSFX509Cert_t *subCert, const SSFX509Ce
         typeMatched = false;
         for (k = 0; k < ncCert->permittedLen; k++)
         {
-            if (ncCert->permittedSubtrees[k].type != san->type) continue;
+            if (ncCert->permittedSubtrees[k].type != san.type) continue;
             typeHasPermitted = true;
             /* Does this permitted subtree match? */
-            if (_SSFX509NCSubtreeMatch(san, &ncCert->permittedSubtrees[k], false))
+            if (_SSFX509NCSubtreeMatch(&san, &ncCert->permittedSubtrees[k], false))
             {
                 /* Yes */
                 typeMatched = true;
@@ -1118,7 +1116,8 @@ static bool _SSFX509CheckHostname(_SSFX509Chain_t *ch, const char *hostnameStr)
     bool hostIsIPv6;
     bool hostIsNumeric;
     bool matched = false;
-    uint8_t i;
+    SSFX509SAN_t san;
+    uint32_t sanOffset = 0;
 
     SSF_REQUIRE(ch != NULL);
     SSF_REQUIRE(hostnameStr != NULL);
@@ -1136,20 +1135,20 @@ static bool _SSFX509CheckHostname(_SSFX509Chain_t *ch, const char *hostnameStr)
     /* A non-canonical numeric host ("010.0.0.1") matches nothing */
     hostIsNumeric = _SSFX509IsNumericHost(hostnameStr);
 
-    for (i = 0; (i < leaf->sanLen) && (!matched); i++)
+    while ((!matched) && (SSFX509SANNext(leaf, &sanOffset, &san)))
     {
         /* Is the hostname a DNS name and this SAN a dNSName? */
         if ((!hostIsIPv4) && (!hostIsIPv6) && (!hostIsNumeric) &&
-            (leaf->san[i].type == SSF_X509_SAN_DNS))
+            (san.type == SSF_X509_SAN_DNS))
         {
             /* Yes */
-            matched = _SSFX509HostnameMatch(hostnameStr, leaf->san[i].val, leaf->san[i].valLen);
+            matched = _SSFX509HostnameMatch(hostnameStr, san.val, san.valLen);
         }
         /* No, is the hostname an IPv4 literal and this SAN an iPAddress? */
-        else if ((hostIsIPv4) && (leaf->san[i].type == SSF_X509_SAN_IP))
+        else if ((hostIsIPv4) && (san.type == SSF_X509_SAN_IP))
         {
             /* Yes */
-            matched = _SSFX509IPAddressMatch(hostnameStr, leaf->san[i].val, leaf->san[i].valLen);
+            matched = _SSFX509IPAddressMatch(hostnameStr, san.val, san.valLen);
         }
         /* No, the types differ, or an IPv6 literal, which is not supported, never matches */
     }
@@ -1159,7 +1158,8 @@ static bool _SSFX509CheckHostname(_SSFX509Chain_t *ch, const char *hostnameStr)
     {
         /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-            "Chain: hostname '%s' not matched in SAN (sanLen=%u)", hostnameStr, leaf->sanLen);
+            "Chain: hostname '%s' not matched in SAN (sanLen=%lu)", hostnameStr,
+            (unsigned long)leaf->sanLen);
         _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_HOSTNAME, 0u);
         return false;
     }

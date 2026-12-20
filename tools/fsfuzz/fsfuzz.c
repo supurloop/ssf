@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include "ssfport.h"
+#include "ssfcrc32.h"
 #include "ssffs.h"
 #include "ssffssim.h"
 
@@ -26,8 +27,9 @@
 #define HIST_MAX 400
 #define BUFSZ (SSF_FS_MAX_FILE_SIZE + 64u)
 
-typedef enum { M_CUT, M_FAIL, M_WEAK, M_DECAY1, M_DECAYN, M_RDFAULT, M_NONE } Mode_t;
-static const char *modeNames[] = { "cut", "fail", "weak", "decay1", "decayN", "rdfault", "none" };
+typedef enum { M_CUT, M_FAIL, M_WEAK, M_DECAY1, M_DECAYN, M_RDFAULT, M_NONE, M_FORGE } Mode_t;
+static const char *modeNames[] = { "cut", "fail", "weak", "decay1", "decayN", "rdfault", "none",
+                                   "forge" };
 
 typedef struct { bool exists; uint32_t len; uint32_t seed; } Cont;
 typedef struct
@@ -243,7 +245,7 @@ static int findHist(const Name *nm, const uint8_t *buf, size_t len)
 
 static bool isStrict(void)
 {
-    if (gMode == M_CUT || gMode == M_FAIL || gMode == M_NONE) return true;
+    if (gMode == M_CUT || gMode == M_FAIL || gMode == M_NONE || gMode == M_FORGE) return true;
     return !gInjected;
 }
 static bool isSingleDeviant(void) { return gMode == M_WEAK || gMode == M_DECAY1; }
@@ -882,11 +884,83 @@ static void opFormat(bool initial)
     else fail("FORMAT", "format failed 8 times");
 }
 
+static void fixCRC(uint8_t *rec, uint32_t size)
+{
+    uint32_t crc = SSFCRC32(rec, size - 4u, SSF_CRC32_INITIAL);
+    int b;
+    for (b = 0; b < 4; b++) rec[size - 4u + (uint32_t)b] = (uint8_t)(crc >> (8 * b));
+}
+
+/* What someone who writes the flash without the key can add to an unmounted volume. None of it may */
+/* show: sector i held k slots and data down to bottom, and another data sector is left untouched.  */
+static void forge(uint32_t i, uint32_t k, uint32_t bottom)
+{
+    uint8_t *sec = &gMem[i * SS];
+    uint32_t pos = SSF_FS_HEADER_REGION + k * SSF_FS_SLOT_REGION;
+    uint32_t j, c, at;
+    SSFFSSlot_t sl;
+    uint8_t enc[SSF_FS_SLOT_PROG_SIZE];
+
+    /* An empty sector's header: any field but the version, in both copies */
+    if (k == 0 && rnd(2) == 0)
+    {
+        at = 5u + rnd(SSF_FS_HEADER_SIZE - 4u - 5u);
+        for (c = 0; c < 2u; c++)
+        {
+            sec[SSF_FS_HEADER_COPY_OFFSET(c) + at] ^= (uint8_t)(1u << (at & 7u));
+            fixCRC(&sec[SSF_FS_HEADER_COPY_OFFSET(c)], SSF_FS_HEADER_SIZE);
+        }
+        tr("FORGE header sector %u byte %u", i, at);
+        return;
+    }
+    if (pos + 2u * SSF_FS_SLOT_REGION > bottom) return;
+    /* A genuine record in another place */
+    if (rnd(3) == 0)
+    {
+        j = rnd((uint32_t)gNSec);
+        c = rnd(1u + rnd(6));
+        if (j == i && c == k) return;
+        memmove(&sec[pos], &gMem[j * SS + SSF_FS_HEADER_REGION + c * SSF_FS_SLOT_REGION], SSF_FS_SLOT_PROG_SIZE);
+        tr("FORGE sector %u slot %u is a copy of sector %u slot %u", i, k, j, c);
+        return;
+    }
+    /* A new deletion record, or version with its data, of a name in use or not */
+    memset(&sl, 0, sizeof(sl));
+    memcpy(sl.name, gN[rnd((uint32_t)gNPool)].name, sizeof(sl.name));
+    sl.sequence = (rnd(4) == 0) ? 0xfffffffffffffffeull : 1u + rnd(5000);
+    sl.extCount = 1;
+    if (rnd(2) == 0) sl.flags = SSF_FS_SLOT_FLAG_TOMBSTONE;
+    else
+    {
+        sl.length = (uint16_t)(1u + rnd(bottom - pos - SSF_FS_SLOT_REGION - SSF_FS_PROGRAM_UNIT));
+        sl.offset = (bottom - sl.length) / SSF_FS_PROGRAM_UNIT * SSF_FS_PROGRAM_UNIT;
+        for (j = 0; j < sl.length; j++) sec[sl.offset + j] = (uint8_t)rnd(256);
+        sl.extCRC = SSFCRC32(&sec[sl.offset], sl.length, SSF_CRC32_INITIAL);
+        sl.fileCRC = sl.extCRC;
+    }
+    _SSFFSSlotEncodeForTest(&sl, enc, sizeof(enc));
+    if (rnd(2) == 0) { for (j = 0; j < SSF_FS_TAG_SIZE; j++) enc[SSF_FS_SLOT_TAG_AT + j] = (uint8_t)rnd(256); fixCRC(enc, SSF_FS_SLOT_SIZE); }
+    memcpy(&sec[pos], enc, sizeof(enc));
+    if (sl.flags && rnd(2) == 0) memcpy(&sec[pos + SSF_FS_SLOT_REGION], enc, sizeof(enc));
+    tr("FORGE sector %u slot %u name %s flags %u seq %llu len %u", i, k, sl.name, sl.flags, (unsigned long long)sl.sequence, sl.length);
+}
+
 static void opRemount(void)
 {
     SSFFSOutcome_t oc = (SSFFSOutcome_t)99;
+    uint32_t i = 0, j, k = 0, bottom = 0;
+    bool isForge = false;
     tr("REMOUNT");
+    if (gMode == M_FORGE)
+    {
+        i = rnd((uint32_t)gNSec);
+        for (j = 0; j < (uint32_t)gNSec; j++)
+        { if (j != i && gVol.sector[j].state == SSF_FS_SECTOR_DATA) isForge = (gVol.sector[i].state == SSF_FS_SECTOR_DATA); }
+        k = gVol.sector[i].slotCount;
+        bottom = gVol.sector[i].dataBottom;
+    }
     SSFFSUnmount(&gVol); gMounted = false;
+    if (isForge) forge(i, k, bottom);
     if (isStrict() && rnd(6) == 0)
     {
         /* Wrong key / missing key / key on a plain volume */
@@ -895,7 +969,9 @@ static void opRemount(void)
         {
             if (SSFFSMount(&gVol, &gSim, (uint16_t)gNSec, gWrongKey, SSF_FS_KEY_SIZE, &oc) || oc != SSF_FS_OUTCOME_KEY)
             { gIgnore = ""; fail("KEY", "mount with wrong key: %s", ocName(oc)); }
-            if (SSFFSMount(&gVol, &gSim, (uint16_t)gNSec, NULL, 0, &oc) || oc != SSF_FS_OUTCOME_KEY)
+            /* With no key a forged header cannot be told from a genuine one, so it may not fit */
+            if (SSFFSMount(&gVol, &gSim, (uint16_t)gNSec, NULL, 0, &oc) ||
+                (oc != SSF_FS_OUTCOME_KEY && !(gMode == M_FORGE && oc == SSF_FS_OUTCOME_MISMATCH)))
             { gIgnore = ""; fail("KEY", "mount with no key: %s", ocName(oc)); }
         }
 #if SSF_FS_ENABLE_ENCRYPTION == 1
@@ -1020,9 +1096,9 @@ static void inject(void)
         if (gEC[gRevertOff[0] / SS] == gRevertEC && !gSim.isErasing) applyRevert();
         else { gRevertScheduled = false; tr("WEAK: revert dropped (sector erased)"); }
     }
-    if (gMode == M_CUT || gMode == M_FAIL || gMode == M_WEAK || gMode == M_DECAYN)
+    if (gMode == M_CUT || gMode == M_FAIL || gMode == M_WEAK || gMode == M_DECAYN || gMode == M_FORGE)
     {
-        uint32_t period = (gMode == M_CUT || gMode == M_WEAK) ? 12u : (gMode == M_FAIL ? 30u : 60u);
+        uint32_t period = (gMode == M_CUT || gMode == M_WEAK || gMode == M_FORGE) ? 12u : (gMode == M_FAIL ? 30u : 60u);
         if (!gSim.isCutArmed && rnd(period) == 0)
         {
             k = (rnd(4) == 0) ? rnd(60) : rnd(7);
@@ -1140,7 +1216,8 @@ static void history(void)
         else if (r < 860) opPump();
         else if (r < 920) opRemount();
         else if (r < 960) { tr("VERIFY"); verifyAll(false); }
-        else if (r < 975 && (gMode == M_CUT || gMode == M_FAIL || gMode == M_WEAK || gMode == M_DECAYN))
+        else if (r < 975 && (gMode == M_CUT || gMode == M_FAIL || gMode == M_WEAK || gMode == M_DECAYN ||
+                              gMode == M_FORGE))
         {
             int kind = (gCutKind == CUT_ANY) ? (int)rnd((uint32_t)CUT_ANY) : gCutKind;
             tr("CUTNOW kind %d (erasing=%d)", kind, gSim.isErasing);
@@ -1178,7 +1255,7 @@ int main(int argc, char **argv)
     {
         switch (c)
         {
-        case 'm': for (i = 0; i < 7; i++) { if (strcmp(optarg, modeNames[i]) == 0) gMode = (Mode_t)i; } break;
+        case 'm': for (i = 0; i < 8; i++) { if (strcmp(optarg, modeNames[i]) == 0) gMode = (Mode_t)i; } break;
         case 's': gNSec = atoi(optarg); break;
         case 'e': gEnc = atoi(optarg); break;
         case 'k': gCutKind = atoi(optarg); break;

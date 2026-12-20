@@ -9,8 +9,9 @@
 # Fault modes:
 #   ssffs:   none; cut (power cuts); fail (cuts, program and erase failures); weak (a cut leaves
 #            bits that later read back as they were); decay1 (one decayed bit or unreadable unit);
-#            decayN (many, with cuts); rdfault (one-time read faults). The last two accept any
-#            content ever written to the name
+#            decayN (many, with cuts); rdfault (one-time read faults); forge (cuts, and records
+#            forged or copied elsewhere without the key while unmounted; encrypted only). decayN
+#            and rdfault accept any content ever written to the name
 #   ssffsr:  1 cuts; 2 cuts and failures; 3 cuts and single decay events; 4 everything at once
 #            (safety checks only)
 #
@@ -139,9 +140,11 @@ list() {
         done; done
     fi
     if [ "$what" != fsr ]; then
-        for b in $fs_names; do for m in none cut fail weak decay1 decayN rdfault; do
+        for b in $fs_names; do for m in none cut fail weak decay1 decayN rdfault \
+            forge; do
             for s in 2 3 4 5; do for e in 0 1; do
                 [ "$b$e" = p1s512ne1 ] && continue
+                [ "$m$e" = forge0 ] && continue
                 echo "ssffs_${b}_${m}_s${s}_e$e $out/ssffs_$b -m $m -s $s -e $e -S $seed" \
                     "-n $count -o 300 -i $accept -d $out/log"
             done; done

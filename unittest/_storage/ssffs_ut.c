@@ -92,6 +92,19 @@ static const uint8_t _ssfFSUTE02Image[SSF_FS_TAG_SIZE + 15u] =
     0x75u, 0x38u, 0x3cu, 0x98u, 0x59u, 0x4bu, 0x69u, 0x62u, 0x90u, 0xfdu, 0xf1u, 0x6du,
     0x0au, 0x6au, 0xe9u, 0x20u, 0x63u, 0x59u, 0xe9u
 };
+/* Record tags (FS-30) from an independent HKDF / AES-CMAC under the same key and salt: the       */
+/* header of sector 2 of a new 8-sector volume (program unit 16, 4 KB sectors, 12 KB files), and */
+/* the deletion record of "p", sequence 2, in slot 1 of sector 0                                 */
+static const uint8_t _ssfFSUTHeaderTag[SSF_FS_TAG_SIZE] =
+{
+    0x52u, 0x23u, 0x66u, 0x01u, 0xfau, 0xcfu, 0xf6u, 0x59u,
+    0x1eu, 0x36u, 0x3cu, 0xa3u, 0x66u, 0x12u, 0x33u, 0x4bu
+};
+static const uint8_t _ssfFSUTTombTag[SSF_FS_TAG_SIZE] =
+{
+    0x64u, 0xc3u, 0xd5u, 0x1du, 0x75u, 0xaeu, 0xcbu, 0x1eu,
+    0xf0u, 0x13u, 0xd5u, 0x6cu, 0x0eu, 0x3eu, 0xd4u, 0xc2u
+};
 #define SSF_FS_UT_KEY_LEN(k) (((k) != NULL) ? SSF_FS_KEY_SIZE : 0u)
 #define SSF_FS_UT_SALT(k) (((k) != NULL) ? _ssfFSUTSalt : NULL)
 
@@ -102,14 +115,20 @@ static const uint8_t _ssfFSUTHeaderImage[SSF_FS_HEADER_SIZE] =
     0x04u, 0x00u, 0x02u, 0x00u, 0x04u, 0x03u, 0x02u, 0x01u, 0x0du, 0x0cu, 0x0bu, 0x0au,
     0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u, 0x18u, 0x34u, 0x33u, 0x32u, 0x31u,
     0x41u, 0x42u, 0x43u, 0x44u, 0x45u, 0x46u, 0x47u, 0x48u, 0x49u, 0x4au, 0x4bu, 0x4cu,
-    0x4du, 0x4eu, 0x4fu, 0x50u, 0x89u, 0x26u, 0x2bu, 0x13u
+    0x4du, 0x4eu, 0x4fu, 0x50u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x32u, 0xcbu, 0x93u, 0x4cu
 };
 static const uint8_t _ssfFSUTSlotImage[] =
 {
     0x5au, 0x00u, 0x01u, 0x03u, 0x08u, 0x07u, 0x06u, 0x05u, 0x04u, 0x03u, 0x02u, 0x01u,
     0x00u, 0x0fu, 0x00u, 0x01u, 0xddu, 0xccu, 0xbbu, 0xaau, 0x04u, 0x03u, 0x02u, 0x01u,
     0x63u, 0x66u, 0x67u, 0x2eu, 0x62u, 0x69u, 0x6eu, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
-    0x00u, 0x00u, 0x00u, 0xe7u, 0x0du, 0xa4u, 0xa5u
+    0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x8fu, 0x64u, 0x70u, 0xd1u
 };
 
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
@@ -4150,7 +4169,7 @@ static void _SSFFSUTReclaimStep(void)
 
     /* Fully stale sector: obsolete unit, erase, header (count + 1, generation); no copies */
     _SSFFSUTFresh(&vol, 4);
-    for (k = 1; k <= 3u; k++) SSF_ASSERT(_SSFFSUTWrite(&vol, "f", 3700, k, SSF_FS_OUTCOME_OK));
+    for (k = 1; k <= 3u; k++) SSF_ASSERT(_SSFFSUTWrite(&vol, "f", 3600, k, SSF_FS_OUTCOME_OK));
     SSF_ASSERT(_SSFFSUTEntry(&vol, "f")->previous.ext[0].sector == 1);
     _SSFFSUTOps(&programs, &erases);
     _SSFFSUTReclaim(&vol, true, SSF_FS_OUTCOME_OK, false);
@@ -4165,7 +4184,7 @@ static void _SSFFSUTReclaimStep(void)
     SSF_ASSERT(_SSFFSUTEntry(&vol, "f")->flags & SSF_FS_ENTRY_HAS_PREVIOUS);
     _SSFFSUTReclaim(&vol, true, SSF_FS_OUTCOME_UNCHANGED, false);
     _SSFFSUTRemount(&vol);
-    _SSFFSUTCheckRead(&vol, "f", 3700, 3, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "f", 3600, 3, SSF_FS_OUTCOME_OK);
     SSF_ASSERT(vol.sector[0].eraseCount == 1u);
     SSFFSStat(&vol, &stat);
     SSF_ASSERT((stat.minEraseCount == 0u) && (stat.maxEraseCount == 1u));
@@ -4641,15 +4660,17 @@ static void _SSFFSUTReclaimAll(SSFFSVol_t *vol)
 static void _SSFFSUTCutSplit(void)
 {
     /* f0 leaves 1040 B in the first sector; rewritten, it puts a piece there and the rest in */
-    /* the second, leaving that 1040 + 224 B; the next write's lazy reclaim gathers f0 into  */
-    /* the second (224 B left) and f2 fills the third but 192 B. Writing f1 then relocates  */
-    /* f0's two extents into the reserve, since that leaves 224 B of active room over 192.  */
+    /* the second, leaving that 1040 B + room; the next write's lazy reclaim gathers f0 into */
+    /* the second (room left) and f2 fills the third but 32 B less. Writing f1 then relocates */
+    /* f0's two extents into the reserve, since that leaves 32 B more active room. The room   */
+    /* takes a 16 B file and a deletion record.                                               */
     const size_t cap = SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION;
+    const size_t room = (3u * SSF_FS_SLOT_REGION) + 32u;
     const SSFFSUTWrite_t w[] =
     {
         { "f0", cap - SSF_FS_SLOT_REGION - 1040u, 1 },
-        { "f0", cap - (2u * SSF_FS_SLOT_REGION) - 224u, 2 },
-        { "f2", cap - SSF_FS_SLOT_REGION - 192u, 3 }
+        { "f0", cap - (2u * SSF_FS_SLOT_REGION) - room, 2 },
+        { "f2", cap - SSF_FS_SLOT_REGION - (room - 32u), 3 }
     };
     SSFFSVol_t vol;
     SSFFSSimCut_t kind;
@@ -6432,39 +6453,47 @@ static uint32_t _SSFFSUTDecay(const uint8_t *keyOpt, bool isRegion, uint32_t ran
 
 #if SSF_FS_ENABLE_ENCRYPTION == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Rewrites the extent and file CRCs of nameStr's current version over the stored bytes now in  */
-/* memory, so a deliberate data change passes the CRC checks (D57).                              */
+/* Changes byte at of the len stored bytes at data, then 4 bytes at fix so that their CRC-32 is  */
+/* what it was: each of those 32 bits changes the CRC by a fixed pattern, and the patterns that  */
+/* add up to the change are found by elimination. Altered content then passes the record's CRC.  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSUTRestamp(const SSFFSVol_t *vol, const char *nameStr)
+static void _SSFFSUTChangeKeepCRC(uint8_t *data, uint32_t len, uint32_t at, uint32_t fix)
 {
-    const SSFFSEntry_t *ent = _SSFFSUTEntry(vol, nameStr);
-    uint8_t buf[SSF_FS_SLOT_PROG_SIZE];
-    SSFFSSlot_t slot;
-    uint32_t fileCRC = SSF_CRC32_INITIAL;
-    const uint8_t *data;
-    uint8_t *ptr;
-    uint8_t x;
+    const uint32_t before = SSFCRC32(data, len, SSF_CRC32_INITIAL);
+    uint32_t pattern[32];
+    uint32_t bits[32];
+    uint32_t want;
+    uint32_t swap;
+    uint32_t chosen = 0;
+    uint8_t b;
+    uint8_t r;
 
-    SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT));
-    for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->current); x++)
+    data[at] ^= 0x40u;
+    want = SSFCRC32(data, len, SSF_CRC32_INITIAL);
+    for (b = 0; b < 32u; b++)
     {
-        ptr = _SSFFSUTSlotPtr(ent->current.ext[x].sector, ent->current.ext[x].slot);
-        SSF_ASSERT(_SSFFSSlotDecodeForTest(ptr, SSF_FS_SLOT_SIZE, &slot));
-        data = &_ssfFSUTMem[((size_t)ent->current.ext[x].sector * SSF_FS_SECTOR_SIZE) +
-                            slot.offset];
-        fileCRC = SSFCRC32(data, slot.length, fileCRC);
+        data[fix + (b >> 3)] ^= (uint8_t)(1u << (b & 7u));
+        pattern[b] = SSFCRC32(data, len, SSF_CRC32_INITIAL) ^ want;
+        data[fix + (b >> 3)] ^= (uint8_t)(1u << (b & 7u));
+        bits[b] = 1ul << b;
     }
-    for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->current); x++)
+    want ^= before;
+    for (b = 0; b < 32u; b++)
     {
-        ptr = _SSFFSUTSlotPtr(ent->current.ext[x].sector, ent->current.ext[x].slot);
-        SSF_ASSERT(_SSFFSSlotDecodeForTest(ptr, SSF_FS_SLOT_SIZE, &slot));
-        data = &_ssfFSUTMem[((size_t)ent->current.ext[x].sector * SSF_FS_SECTOR_SIZE) +
-                            slot.offset];
-        slot.extCRC = SSFCRC32(data, slot.length, SSF_CRC32_INITIAL);
-        slot.fileCRC = fileCRC;
-        _SSFFSSlotEncodeForTest(&slot, buf, sizeof(buf));
-        memcpy(ptr, buf, SSF_FS_SLOT_SIZE);
+        for (r = b; (r < 32u) && ((pattern[r] >> b) & 1u) == 0; r++) {}
+        SSF_ASSERT(r < 32u);
+        swap = pattern[r]; pattern[r] = pattern[b]; pattern[b] = swap;
+        swap = bits[r]; bits[r] = bits[b]; bits[b] = swap;
+        for (r = 0; r < 32u; r++)
+        {
+            if ((r == b) || (((pattern[r] >> b) & 1u) == 0)) continue;
+            pattern[r] ^= pattern[b];
+            bits[r] ^= bits[b];
+        }
     }
+    for (b = 0; b < 32u; b++) { if ((want >> b) & 1u) chosen ^= bits[b]; }
+    for (b = 0; b < 4u; b++) data[fix + b] ^= (uint8_t)(chosen >> (8u * b));
+    SSF_ASSERT(SSFCRC32(data, len, SSF_CRC32_INITIAL) == before);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -6489,6 +6518,7 @@ static void _SSFFSUTCheckAuthFail(SSFFSVol_t *vol, const char *nameStr, size_t l
 static void _SSFFSUTCheckNoKey(const SSFFSVol_t *vol)
 {
     SSF_ASSERT(_SSFFSUTAllEqual(vol->sivKey, sizeof(vol->sivKey), 0));
+    SSF_ASSERT(_SSFFSUTAllEqual(vol->recKey, sizeof(vol->recKey), 0));
     SSF_ASSERT(_SSFFSUTAllEqual(vol->kcv, sizeof(vol->kcv), 0));
 }
 
@@ -6504,8 +6534,8 @@ static void _SSFFSUTFlipSalt(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests that two volumes formatted with one key do not share keys (crypto audit USE-08):  */
 /* their key check values differ, and a file's slot and data moved from one into the other     */
-/* under the same name fail AUTH_FAIL instead of reading back (as they do between two volumes  */
-/* with the same salt).                                                                         */
+/* under the same name do not count there (FS-30), though they do between two volumes with the  */
+/* same salt.                                                                                   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTVolumeSaltMove(bool isSameSalt);
 
@@ -6527,7 +6557,6 @@ static void _SSFFSUTVolumeSaltMove(bool isSameSalt)
     SSFFSHeader_t hdrA;
     SSFFSHeader_t hdrB;
     SSFFSOutcome_t outcome;
-    size_t readLen;
     uint32_t base;
     uint16_t i;
 
@@ -6548,7 +6577,7 @@ static void _SSFFSUTVolumeSaltMove(bool isSameSalt)
     SSF_ASSERT(_SSFFSUTGetHeader(0, &hdrB));
     SSF_ASSERT((memcmp(hdrA.kcv, hdrB.kcv, SSF_FS_KCV_SIZE) == 0) == isSameSalt);
 
-    /* B's headers with A's slots and data: A's "a" authenticates on B only with A's salt */
+    /* B's headers with A's slots and data: A's "a" counts on B only with A's salt */
     for (i = 0; i < SSF_FS_UT_FEW_SECTORS; i++)
     {
         base = (uint32_t)i * SSF_FS_SECTOR_SIZE;
@@ -6559,10 +6588,7 @@ static void _SSFFSUTVolumeSaltMove(bool isSameSalt)
     if (isSameSalt) _SSFFSUTCheckRead(&vol, "a", len, 1, SSF_FS_OUTCOME_OK);
     else
     {
-        readLen = 12345u;
-        SSF_ASSERT(SSFFSReadFile(&vol, "a", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen,
-                                 &outcome) == false);
-        SSF_ASSERT(outcome == SSF_FS_OUTCOME_AUTH_FAIL);
+        _SSFFSUTCheckAbsent(&vol, "a");
         _SSFFSUTFlipSalt();
     }
     SSFFSUnmount(&vol);
@@ -6615,6 +6641,18 @@ static void _SSFFSUTEncrypt(void)
     SSFFSStat(&vol, &stat);
     SSF_ASSERT(stat.encrypted);
     SSF_ASSERT(stat.maxWriteBytes == SSF_FS_MAX_FILE_SIZE);
+
+    /* Pinned record tags */
+    if ((SSF_FS_PROGRAM_UNIT == 16u) && (SSF_FS_MAX_FILE_SIZE == 12288u))
+    {
+        SSF_ASSERT(memcmp(&_ssfFSUTMem[(2u * SSF_FS_SECTOR_SIZE) + SSF_FS_HEADER_TAG_AT],
+                          _ssfFSUTHeaderTag, SSF_FS_TAG_SIZE) == 0);
+    }
+    SSF_ASSERT(SSFFSWriteFile(&vol, "p", _SSFFSUTPattern(1, 0), 1, &outcome));
+    SSF_ASSERT(SSFFSRemove(&vol, "p", &outcome));
+    SSF_ASSERT(memcmp(&_SSFFSUTSlotPtr(0, 1)[SSF_FS_SLOT_TAG_AT], _ssfFSUTTombTag,
+                      SSF_FS_TAG_SIZE) == 0);
+    SSFFSUnmount(&vol);
 
     /* Free space counts plaintext: one tag less than an unencrypted volume's */
     free0 = stat.freeBytes;
@@ -6684,15 +6722,7 @@ static void _SSFFSUTEncrypt(void)
     SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
     _SSFFSUTCheckNoKey(&vol);
 
-    /* One sector with a different key check value is enough for KEY */
-    SSF_ASSERT(_SSFFSUTGetHeader(SSF_FS_UT_SECTORS - 1u, &hdr));
-    hdr.kcv[0] ^= 1u;
-    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTMem));
-    _SSFFSUTSetHeader(SSF_FS_UT_SECTORS - 1u, &hdr);
     _ssfFSUTKeyOpt = _ssfFSUTKey;
-    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
-    SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
-    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
 
     /* Plain Format over an encrypted volume, then a key on a plain volume -> KEY */
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
@@ -6712,7 +6742,8 @@ static void _SSFFSUTEncrypt(void)
     SSFFSUnmount(&vol);
     _ssfFSUTKeyOpt = _ssfFSUTKey;
 
-    /* Tamper (D57): ciphertext, tag or name changed with CRCs fixed -> AUTH_FAIL, no fallback */
+    /* Tamper (D57): ciphertext or its tag changed so that the CRC still fits -> AUTH_FAIL, no */
+    /* fallback. Names swapped with CRCs fixed: neither record counts (FS-30)                  */
     for (k = 0; k < 3u; k++)
     {
         _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
@@ -6722,8 +6753,8 @@ static void _SSFFSUTEncrypt(void)
         at = _SSFFSUTDataAt(&vol, "a");
         if (k < 2u)
         {
-            _ssfFSUTMem[at + ((k == 0u) ? 100u : 3u)] ^= 0x40u;
-            _SSFFSUTRestamp(&vol, "a");
+            _SSFFSUTChangeKeepCRC(&_ssfFSUTMem[at], 300u + SSF_FS_TAG_SIZE, (k == 0u) ? 100u : 3u,
+                                  200u);
         }
         else
         {
@@ -6745,12 +6776,20 @@ static void _SSFFSUTEncrypt(void)
 
         /* Seen at once by the next read, and again after Mount (D41: not at Mount) */
         if (k < 2u) _SSFFSUTCheckAuthFail(&vol, "a", 300u);
-        _SSFFSUTRemount(&vol);
-        _SSFFSUTCheckAuthFail(&vol, "a", 300u);
-        _SSFFSUTCheckAuthFail(&vol, "a", 300u);
+        SSFFSUnmount(&vol);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        if (k < 2u)
+        {
+            _SSFFSUTCheckAuthFail(&vol, "a", 300u);
+            _SSFFSUTCheckAuthFail(&vol, "a", 300u);
+            _SSFFSUTCheckRead(&vol, "b", 300u, 3, SSF_FS_OUTCOME_OK);
+        }
+        else
+        {
+            _SSFFSUTCheckRead(&vol, "a", 300u, 1, SSF_FS_OUTCOME_OK);
+            _SSFFSUTCheckAbsent(&vol, "b");
+        }
         SSF_ASSERT((_SSFFSUTEntry(&vol, "a")->flags & SSF_FS_ENTRY_OLDER_VERSION) == 0);
-        if (k == 2u) _SSFFSUTCheckAuthFail(&vol, "b", 300u);
-        else _SSFFSUTCheckRead(&vol, "b", 300u, 3, SSF_FS_OUTCOME_OK);
 
         /* A new write replaces the forged version */
         SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(300u, 2), 300u, &outcome));
@@ -6774,6 +6813,474 @@ static void _SSFFSUTEncrypt(void)
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSUTThreads();
 #endif
+    _ssfFSUTKeyOpt = NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Authenticated records (FS-30): what someone who writes the flash without the key can forge    */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_AUTH_SECTORS (4u)
+#define SSF_FS_UT_AUTH_NAMES (6u)
+#define SSF_FS_UT_AUTH_LONG "c23456789012345"   /* Every name byte in use */
+
+/* What every call that reports files gives for one volume; stat is compared separately */
+typedef struct
+{
+    SSFFSOutcome_t mount;
+    SSFFSOutcome_t read[SSF_FS_UT_AUTH_NAMES];
+    size_t len[SSF_FS_UT_AUTH_NAMES];
+    uint32_t crc[SSF_FS_UT_AUTH_NAMES];
+    SSFFSOutcome_t sizeOutcome[SSF_FS_UT_AUTH_NAMES];
+    size_t size[SSF_FS_UT_AUTH_NAMES];
+    uint32_t list;                     /* CRC of every name and size ListNext gives */
+} SSFFSUTAuthFiles_t;
+
+/* A volume after Mount, and after a write, a remove, reclaim and a remount */
+typedef struct
+{
+    SSFFSUTAuthFiles_t files[2];
+    SSFFSStat_t stat[2];
+} SSFFSUTAuthView_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fills filesOut and statOut, zeroed by the caller, with what the mounted volume reports.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAuthLook(SSFFSVol_t *vol, SSFFSUTAuthFiles_t *filesOut, SSFFSStat_t *statOut)
+{
+    static const char *const names[SSF_FS_UT_AUTH_NAMES] =
+    { "a", "b", SSF_FS_UT_AUTH_LONG, "gone", "evil", "n" };
+    char name[SSF_FS_NAME_MAX_LEN + 1u];
+    uint8_t lenBuf[4];
+    size_t len;
+    uint8_t f;
+
+    filesOut->list = SSF_CRC32_INITIAL;
+    memset(name, 0, sizeof(name));
+    while (SSFFSListNext(vol, name, sizeof(name), &len, NULL))
+    {
+        SSF_PUTU32LE(lenBuf, (uint32_t)len);
+        filesOut->list = SSFCRC32((const uint8_t *)name, (uint32_t)strlen(name) + 1u,
+                                  filesOut->list);
+        filesOut->list = SSFCRC32(lenBuf, sizeof(lenBuf), filesOut->list);
+    }
+    for (f = 0; f < SSF_FS_UT_AUTH_NAMES; f++)
+    {
+        (void)SSFFSSize(vol, names[f], &filesOut->size[f], &filesOut->sizeOutcome[f]);
+        if (SSFFSReadFile(vol, names[f], _ssfFSUTRead, SSF_FS_MAX_FILE_SIZE, &len,
+                          &filesOut->read[f]) == false) continue;
+        filesOut->len[f] = len;
+        filesOut->crc[f] = SSFCRC32(_ssfFSUTRead, (uint32_t)len, SSF_CRC32_INITIAL);
+    }
+    SSFFSStat(vol, statOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Mounts the unit test memory, uses the volume and fills viewOut.                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAuthRun(SSFFSUTAuthView_t *viewOut)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+
+    memset(viewOut, 0, sizeof(SSFFSUTAuthView_t));
+    if (_SSFFSUTMount(&vol, SSF_FS_UT_AUTH_SECTORS, &viewOut->files[0].mount) == false) return;
+    _SSFFSUTAuthLook(&vol, &viewOut->files[0], &viewOut->stat[0]);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "n", 50, 9, SSF_FS_OUTCOME_OK));
+    (void)SSFFSRemove(&vol, "a", &outcome);
+    _SSFFSUTReclaimAll(&vol);
+    SSFFSUnmount(&vol);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_AUTH_SECTORS, &viewOut->files[1].mount));
+    _SSFFSUTAuthLook(&vol, &viewOut->files[1], &viewOut->stat[1]);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Puts the snapshot back in a fresh simulator.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAuthRestore(void)
+{
+    _SSFFSUTSimInit();
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds the test volume, with file "b" removed last if isRemoved, in sector 0; saves it in the */
+/* snapshot, returns its slot count and sets *bottomOut to its lowest data offset.               */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSUTAuthBuild(bool isRemoved, uint32_t *bottomOut)
+{
+    SSFFSVol_t vol;
+    uint16_t slots;
+
+    _SSFFSUTFresh(&vol, SSF_FS_UT_AUTH_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 1, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 280, 2, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "gone", 100, 3, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 200, 4, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(SSFFSRemove(&vol, "gone", NULL));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, SSF_FS_UT_AUTH_LONG, 60, 5, SSF_FS_OUTCOME_OK));
+    if (isRemoved) SSF_ASSERT(SSFFSRemove(&vol, "b", NULL));
+    SSF_ASSERT(vol.activeSector == 0);
+    slots = vol.sector[0].slotCount;
+    *bottomOut = vol.sector[0].dataBottom;
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+    return slots;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Changes byte at of the size byte record at rec with a good CRC, as a forger does, or with a   */
+/* bad one if isTorn.                                                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAuthChange(uint8_t *rec, size_t size, size_t at, uint8_t mask, bool isTorn)
+{
+    rec[at] ^= mask;
+    _SSFFSUTFixCRC(rec, size);
+    if (isTorn) rec[size - 1u] ^= 0x01u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Forges every field of every slot and header: each gives what the same record torn gives.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAuthFields(uint16_t slots, const SSFFSUTAuthView_t *genuine)
+{
+    SSFFSUTAuthView_t view[2];
+    uint8_t mask;
+    uint16_t i;
+    uint16_t k;
+    size_t at;
+    uint8_t t;
+    uint8_t c;
+
+    for (k = 0; k < slots; k++)
+    {
+        for (at = 0; at < (SSF_FS_SLOT_SIZE - 4u); at++)
+        {
+            mask = (uint8_t)(1u << ((at * 3u) & 7u));
+            for (t = 0; t < 2u; t++)
+            {
+                _SSFFSUTAuthRestore();
+                _SSFFSUTAuthChange(_SSFFSUTSlotPtr(0, k), SSF_FS_SLOT_SIZE, at, mask, (t == 1u));
+                _SSFFSUTAuthRun(&view[t]);
+            }
+            SSF_ASSERT(memcmp(&view[0], &view[1], sizeof(view[0])) == 0);
+        }
+    }
+    /* Headers: sector 0 holds the files, sector 1 none */
+    for (i = 0; i < 2u; i++)
+    {
+        for (at = 4u; at < (SSF_FS_HEADER_SIZE - 4u); at++)
+        {
+            mask = (uint8_t)(1u << ((at * 3u) & 7u));
+            for (t = 0; t < 2u; t++)
+            {
+                _SSFFSUTAuthRestore();
+                for (c = 0; c < 2u; c++)
+                {
+                    _SSFFSUTAuthChange(&_ssfFSUTMem[(i * SSF_FS_SECTOR_SIZE) +
+                                                    SSF_FS_HEADER_COPY_OFFSET(c)],
+                                       SSF_FS_HEADER_SIZE, at, mask, (t == 1u));
+                }
+                _SSFFSUTAuthRun(&view[t]);
+            }
+            /* Another format version cannot be judged: Mount fails, and nothing is erased */
+            if (at == 4u) SSF_ASSERT(view[0].files[0].mount == SSF_FS_OUTCOME_MISMATCH);
+            else SSF_ASSERT(memcmp(&view[0], &view[1], sizeof(view[0])) == 0);
+        }
+    }
+    /* With one copy forged the other counts, whichever it is */
+    for (c = 0; c < 2u; c++)
+    {
+        for (at = 4u; at < (SSF_FS_HEADER_SIZE - 4u); at++)
+        {
+            _SSFFSUTAuthRestore();
+            _SSFFSUTAuthChange(&_ssfFSUTMem[SSF_FS_HEADER_COPY_OFFSET(c)], SSF_FS_HEADER_SIZE, at,
+                               (uint8_t)(1u << ((at * 3u) & 7u)), false);
+            _SSFFSUTAuthRun(&view[0]);
+            SSF_ASSERT(memcmp(&view[0], genuine, sizeof(view[0])) == 0);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Encodes slot, with no tag a key made, into slot k of sector i.                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAuthPut(uint16_t i, uint16_t k, const SSFFSSlot_t *slot)
+{
+    _SSFFSSlotEncodeForTest(slot, _SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_PROG_SIZE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Adds forged records after the genuine ones: no file changes, and none is added or lost.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAuthAdded(uint16_t slots, uint32_t bottom, const SSFFSUTAuthView_t *genuine)
+{
+    static const char *const names[] = { "b", "evil", "b", "evil" };
+    SSFFSUTAuthView_t view;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSimCounters_t counters;
+    SSFFSSlot_t slot;
+    uint32_t r;
+    uint8_t *data;
+    uint8_t kind;
+    uint8_t n;
+    uint8_t fault;
+    bool isTomb;
+
+    /* Deletion records of "b" and "evil", then new versions of both, at two sequences */
+    for (n = 0; n < 8u; n++)
+    {
+        kind = (uint8_t)(n & 3u);
+        isTomb = (kind < 2u);
+        _SSFFSUTAuthRestore();
+        memset(&slot, 0, sizeof(slot));
+        memcpy(slot.name, names[kind], strlen(names[kind]));
+        slot.extCount = 1;
+        slot.sequence = (n < 4u) ? 1000u : 0xfffffffffffffffeull;
+        if (isTomb) slot.flags = SSF_FS_SLOT_FLAG_TOMBSTONE;
+        else
+        {
+            slot.length = 64;
+            slot.offset = bottom - 64u;
+            data = &_ssfFSUTMem[slot.offset];
+            memcpy(data, _SSFFSUTPattern(64, 77), 64);
+            slot.extCRC = SSFCRC32(data, 64, SSF_CRC32_INITIAL);
+            slot.fileCRC = slot.extCRC;
+        }
+        _SSFFSUTAuthPut(0, slots, &slot);
+        if (isTomb) _SSFFSUTAuthPut(0, (uint16_t)(slots + 1u), &slot);
+        _SSFFSUTAuthRun(&view);
+        SSF_ASSERT(memcmp(view.files, genuine->files, sizeof(view.files)) == 0);
+    }
+
+    /* One wrong read of a forged deletion record, at each of Mount's reads, does not let it in */
+    memset(&slot, 0, sizeof(slot));
+    slot.name[0] = 'b';
+    slot.extCount = 1;
+    slot.sequence = 1000u;
+    slot.flags = SSF_FS_SLOT_FLAG_TOMBSTONE;
+    for (fault = 0; fault < (uint8_t)SSF_FS_SIM_READ_FAULT_MAX; fault++)
+    {
+        for (r = 0; ; r++)
+        {
+            SSF_ASSERT(r < SSF_FS_UT_MAX_OPS);
+            _SSFFSUTAuthRestore();
+            _SSFFSUTAuthPut(0, slots, &slot);
+            SSFFSSimReadFaultAt(&_ssfFSUTSim,
+                                (uint32_t)(_SSFFSUTSlotPtr(0, slots) - _ssfFSUTMem) + 9u, r,
+                                (SSFFSSimReadFault_t)fault);
+            SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_AUTH_SECTORS, &outcome));
+            SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+            _SSFFSUTCheckRead(&vol, "b", 200, 4, SSF_FS_OUTCOME_OK);
+            SSFFSUnmount(&vol);
+            /* Did the fault come after Mount's last read? */
+            if (counters.readFaults == 0) break;
+        }
+        SSF_ASSERT(r > 2u);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Moves genuine deletion records of "b": only in their own place and volume do they count.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAuthMoved(const SSFFSUTAuthView_t *genuine)
+{
+    uint8_t tomb[2u * SSF_FS_SLOT_REGION];
+    uint8_t foreign[2u * SSF_FS_SLOT_REGION];
+    SSFFSUTAuthView_t view;
+    SSFFSVol_t vol;
+    uint32_t bottom;
+    uint16_t slots;
+
+    /* The same records made on a volume with another salt, then on this one */
+    _ssfFSUTSalt[0] ^= 0xffu;
+    slots = (uint16_t)(_SSFFSUTAuthBuild(true, &bottom) - 2u);
+    memcpy(foreign, _SSFFSUTSlotPtr(0, slots), sizeof(foreign));
+    _ssfFSUTSalt[0] ^= 0xffu;
+    SSF_ASSERT((_SSFFSUTAuthBuild(true, &bottom) - 2u) == slots);
+    memcpy(tomb, _SSFFSUTSlotPtr(0, slots), sizeof(tomb));
+    SSF_ASSERT(_SSFFSUTAuthBuild(false, &bottom) == slots);
+
+    /* Control: put back where they were they count (N04), so the moves below would show */
+    memcpy(_SSFFSUTSlotPtr(0, slots), tomb, sizeof(tomb));
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_AUTH_SECTORS);
+    _SSFFSUTCheckAbsent(&vol, "b");
+    SSFFSUnmount(&vol);
+
+    /* Another volume's, in the same place */
+    _SSFFSUTAuthRestore();
+    memcpy(_SSFFSUTSlotPtr(0, slots), foreign, sizeof(foreign));
+    _SSFFSUTAuthRun(&view);
+    SSF_ASSERT(memcmp(view.files, genuine->files, sizeof(view.files)) == 0);
+    /* One slot on */
+    _SSFFSUTAuthRestore();
+    memcpy(_SSFFSUTSlotPtr(0, (uint16_t)(slots + 1u)), tomb, sizeof(tomb));
+    _SSFFSUTAuthRun(&view);
+    SSF_ASSERT(memcmp(view.files, genuine->files, sizeof(view.files)) == 0);
+    /* The same slots of another sector, after slots that are lost */
+    _SSFFSUTAuthRestore();
+    memset(_SSFFSUTSlotPtr(1, 0), 0, (size_t)slots * SSF_FS_SLOT_REGION);
+    memcpy(_SSFFSUTSlotPtr(1, slots), tomb, sizeof(tomb));
+    _SSFFSUTAuthRun(&view);
+    SSF_ASSERT(memcmp(view.files, genuine->files, sizeof(view.files)) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Headers of other keys, places and generations (plan rules H1 to H6).                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAuthHeaders(const SSFFSUTAuthView_t *genuine)
+{
+    SSFFSUTAuthView_t view;
+    SSFFSVol_t vol;
+    SSFFSHeader_t hdr;
+    SSFFSOutcome_t outcome;
+    uint32_t op;
+    uint16_t i;
+    uint16_t k;
+    bool isDiffer = false;
+    bool isMore;
+
+    /* A forged newer header with this key's check value is passed over */
+    _SSFFSUTAuthRestore();
+    SSF_ASSERT(_SSFFSUTGetHeader(3, &hdr));
+    hdr.generation = 0xfffffffful;
+    _SSFFSUTSetHeader(3, &hdr);
+    _SSFFSUTAuthRun(&view);
+    SSF_ASSERT(memcmp(view.files, genuine->files, sizeof(view.files)) == 0);
+
+    /* A newer one of another key, or of an unencrypted volume, may be a newer volume: KEY */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFFSUTAuthRestore();
+        SSF_ASSERT(_SSFFSUTGetHeader(3, &hdr));
+        hdr.generation++;
+        if (i == 0) hdr.kcv[0] ^= 1u;
+        else hdr.flags = 0;
+        _SSFFSUTSetHeader(3, &hdr);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_AUTH_SECTORS, &outcome) == false);
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
+    }
+
+    /* A genuine header copied to another sector is none there */
+    _SSFFSUTAuthRestore();
+    memcpy(&_ssfFSUTMem[3u * SSF_FS_SECTOR_SIZE], _ssfFSUTMem, 2u * SSF_FS_HEADER_PROG_SIZE);
+    _SSFFSUTAuthRun(&view);
+    SSF_ASSERT(memcmp(view.files, genuine->files, sizeof(view.files)) == 0);
+
+    /* Every header in another sector's place: the port is off by a sector, not a lost volume */
+    _SSFFSUTAuthRestore();
+    for (i = 0; i < SSF_FS_UT_AUTH_SECTORS; i++)
+    {
+        memcpy(&_ssfFSUTMem[i * SSF_FS_SECTOR_SIZE],
+               &_ssfFSUTSnap[((i + 1u) % SSF_FS_UT_AUTH_SECTORS) * SSF_FS_SECTOR_SIZE],
+               SSF_FS_SECTOR_SIZE);
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_AUTH_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_MISMATCH);
+
+    /* After a Format with another salt, the old volume's headers still give their erase counts */
+    _SSFFSUTAuthRestore();
+    for (i = 0; i < 3u; i++)
+    {
+        _ssfFSUTSalt[0] ^= 0xffu;
+        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_AUTH_SECTORS, _ssfFSUTKey, SSF_FS_KEY_SIZE,
+                               _ssfFSUTSalt, NULL));
+    }
+    _ssfFSUTSalt[0] ^= 0xffu;
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_AUTH_SECTORS, &outcome));
+    for (i = 0; i < SSF_FS_UT_AUTH_SECTORS; i++)
+    {
+        SSF_ASSERT(_SSFFSUTGetHeader(i, &hdr));
+        SSF_ASSERT(vol.sector[i].eraseCount == hdr.eraseCount);
+        isDiffer = isDiffer || (hdr.eraseCount != vol.sector[0].eraseCount);
+    }
+    SSF_ASSERT(isDiffer);
+    SSFFSUnmount(&vol);
+
+    /* A volume of another sector count under the same key is newer than what is left of this one */
+    _SSFFSUTAuthRestore();
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_AUTH_SECTORS - 1u, _ssfFSUTKey, SSF_FS_KEY_SIZE,
+                           _ssfFSUTSalt, NULL));
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_AUTH_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_MISMATCH);
+
+    /* Only sector 0 has a header, one copy forged and the other not read once: it is read again */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFFSUTAuthRestore();
+        for (k = 1; k < SSF_FS_UT_AUTH_SECTORS; k++)
+        { memset(&_ssfFSUTMem[k * SSF_FS_SECTOR_SIZE], 0, SSF_FS_HEADER_REGION); }
+        _SSFFSUTAuthChange(&_ssfFSUTMem[SSF_FS_HEADER_COPY_OFFSET(i)], SSF_FS_HEADER_SIZE, 20u,
+                           1u, false);
+        SSFFSSimReadFaultAt(&_ssfFSUTSim, SSF_FS_HEADER_COPY_OFFSET(1u - i) + 8u, 0,
+                            SSF_FS_SIM_READ_FAULT_FAIL);
+        _SSFFSUTAuthRun(&view);
+        SSF_ASSERT(memcmp(view.files, genuine->files, sizeof(view.files)) == 0);
+    }
+
+    /* A forged header does not pass for the last one before the last is erased (FS-7): a cut */
+    /* anywhere in reclaim leaves a volume that mounts                                       */
+    for (op = 0; ; op++)
+    {
+        SSF_ASSERT(op < SSF_FS_UT_MAX_OPS);
+        _SSFFSUTFresh(&vol, 2);
+        SSFFSUnmount(&vol);
+        memset(&_ssfFSUTMem[SSF_FS_OBSOLETE_OFFSET(0)], 0, 2u * SSF_FS_PROGRAM_UNIT);
+        for (i = 0; i < 2u; i++)
+        {
+            _SSFFSUTAuthChange(&_ssfFSUTMem[SSF_FS_SECTOR_SIZE + SSF_FS_HEADER_COPY_OFFSET(i)],
+                               SSF_FS_HEADER_SIZE, 20u, 1u, false);
+        }
+        SSF_ASSERT(_SSFFSUTMount(&vol, 2, &outcome));
+        SSFFSSimCutAt(&_ssfFSUTSim, op, SSF_FS_SIM_CUT_CLEAN);
+        while (SSFFSReclaim(&vol, &isMore, NULL) && isMore) {}
+        isDiffer = _ssfFSUTSim.isCutArmed;     /* Reclaim ended before op */
+        SSFFSSimCutAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT, SSF_FS_SIM_CUT_CLEAN);
+        SSFFSSimPowerOn(&_ssfFSUTSim);
+        SSFFSUnmount(&vol);
+        SSF_ASSERT(_SSFFSUTMount(&vol, 2, &outcome));
+        SSFFSUnmount(&vol);
+        if (isDiffer) break;
+    }
+    SSF_ASSERT(op > 2u);
+
+    /* No header counts: KEY if some decode, NOT_FORMATTED if none does */
+    _SSFFSUTAuthRestore();
+    for (i = 0; i < SSF_FS_UT_AUTH_SECTORS; i++)
+    {
+        SSF_ASSERT(_SSFFSUTGetHeader(i, &hdr));
+        _SSFFSUTSetHeader(i, &hdr);
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_AUTH_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
+    for (i = 0; i < SSF_FS_UT_AUTH_SECTORS; i++)
+    { memset(&_ssfFSUTMem[i * SSF_FS_SECTOR_SIZE], 0, SSF_FS_HEADER_REGION); }
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_AUTH_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FORMATTED);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests authenticated records on an encrypted volume (FS-30, AS10).                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAuth(void)
+{
+    SSFFSUTAuthView_t genuine;
+    uint32_t bottom;
+    uint16_t slots;
+
+    _ssfFSUTKeyOpt = _ssfFSUTKey;
+    slots = _SSFFSUTAuthBuild(false, &bottom);
+    _SSFFSUTAuthRun(&genuine);
+    SSF_ASSERT((genuine.files[0].mount == SSF_FS_OUTCOME_OK) &&
+               (genuine.files[0].read[1] == SSF_FS_OUTCOME_OK) &&
+               (genuine.files[0].read[4] == SSF_FS_OUTCOME_NOT_FOUND) &&
+               (genuine.files[1].read[0] == SSF_FS_OUTCOME_NOT_FOUND) &&
+               (genuine.files[1].read[5] == SSF_FS_OUTCOME_OK));
+    _SSFFSUTAuthAdded(slots, bottom, &genuine);
+    _SSFFSUTAuthMoved(&genuine);
+    _SSFFSUTAuthHeaders(&genuine);
+    _SSFFSUTAuthFields(slots, &genuine);
     _ssfFSUTKeyOpt = NULL;
 }
 #endif /* SSF_FS_ENABLE_ENCRYPTION */
@@ -9154,6 +9661,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTEndurance();
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     _SSFFSUTEncrypt();
+    _SSFFSUTAuth();
 #endif
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSUTThreads();

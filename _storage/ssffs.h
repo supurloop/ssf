@@ -55,16 +55,21 @@ extern "C" {
 #define SSF_FS_FORMAT_VERSION (1u)
 #define SSF_FS_KCV_SIZE (8u)                    /* Key check value in each sector header */
 #define SSF_FS_SIV_KEY_SIZE (64u)               /* AES-256-SIV key derived from the key */
+#define SSF_FS_REC_KEY_SIZE (32u)
 #define SSF_FS_ROUND_UP_PU(n) \
     (((((n) + SSF_FS_PROGRAM_UNIT) - 1u) / SSF_FS_PROGRAM_UNIT) * SSF_FS_PROGRAM_UNIT)
-#define SSF_FS_HEADER_SIZE (56u)                /* Encoded header, CRC included */
+/* Records end with a tag over the bytes before it, zero on an unencrypted volume, then a CRC-32 */
+#define SSF_FS_REC_TAIL_SIZE (SSF_FS_TAG_SIZE + 4u)
+#define SSF_FS_HEADER_TAG_AT (52u)
+#define SSF_FS_HEADER_SIZE (SSF_FS_HEADER_TAG_AT + SSF_FS_REC_TAIL_SIZE)
 #define SSF_FS_HEADER_PROG_SIZE SSF_FS_ROUND_UP_PU(SSF_FS_HEADER_SIZE)
 /* Header region: two header copies, then two obsolete units */
 #define SSF_FS_HEADER_COPY_OFFSET(c) ((uint32_t)(c) * SSF_FS_HEADER_PROG_SIZE)
 #define SSF_FS_OBSOLETE_OFFSET(c) \
     ((2u * SSF_FS_HEADER_PROG_SIZE) + ((uint32_t)(c) * SSF_FS_PROGRAM_UNIT))
 #define SSF_FS_HEADER_REGION (2u * (SSF_FS_HEADER_PROG_SIZE + SSF_FS_PROGRAM_UNIT))
-#define SSF_FS_SLOT_SIZE (43u)                  /* Encoded slot, CRC included */
+#define SSF_FS_SLOT_TAG_AT (39u)
+#define SSF_FS_SLOT_SIZE (SSF_FS_SLOT_TAG_AT + SSF_FS_REC_TAIL_SIZE)
 #define SSF_FS_SLOT_PROG_SIZE SSF_FS_ROUND_UP_PU(SSF_FS_SLOT_SIZE)
 #define SSF_FS_SLOT_REGION (SSF_FS_SLOT_PROG_SIZE + SSF_FS_PROGRAM_UNIT)  /* + status unit */
 #define SSF_FS_HEADER_FLAG_ENCRYPTED (0x01u)
@@ -200,6 +205,7 @@ typedef struct
     uint32_t liveBytes;                /* Slots and data of live versions and needed tombs */
     uint16_t slotCount;                /* Slots in use, torn ones included */
     uint8_t state;
+    bool isProven;                     /* Every slot verified at Mount, or was written since */
 } SSFFSSector_t;
 
 /* Caller allocated; fields are private to ssffs */
@@ -218,6 +224,7 @@ typedef struct
     SSFFSSector_t sector[SSF_FS_MAX_SECTORS];
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     uint8_t sivKey[SSF_FS_SIV_KEY_SIZE];  /* Derived AES-256-SIV key; zeroized at Unmount */
+    uint8_t recKey[SSF_FS_REC_KEY_SIZE];  /* Derived key of record tags; zeroized at Unmount */
     uint8_t kcv[SSF_FS_KCV_SIZE];         /* Key check value written to new headers */
     uint8_t salt[SSF_FS_SALT_SIZE];       /* The volume's salt, written to new headers */
 #endif

@@ -1,0 +1,168 @@
+#!/bin/sh
+# Random-history testers for ssffs (fsfuzz.c) and ssffsr (fsrfuzz.c) on the ssffssim simulator.
+#
+# Each history is a seeded run of random calls with injected faults. Every result is checked
+# against a model: no acknowledged data lost, no content never written, no assert, and (built with
+# AddressSanitizer and UBSan) no bad access. ssffs and ssffsr are compiled unmodified, in several
+# configurations (program unit 1, 4 or 16; sectors of 512 to 4096 bytes; encryption on and off).
+#
+# Fault modes:
+#   ssffs:   none; cut (power cuts); fail (cuts, program and erase failures); weak (a cut leaves
+#            bits that later read back as they were); decay1 (one decayed bit or unreadable unit);
+#            decayN (many, with cuts); rdfault (one-time read faults). The last two accept any
+#            content ever written to the name
+#   ssffsr:  1 cuts; 2 cuts and failures; 3 cuts and single decay events; 4 everything at once
+#            (safety checks only)
+#
+# Usage:  ./tools/fsfuzz/run.sh [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr]
+#
+#   -s SEED    first seed, 1 or more (default 1); use a new one to search, the same to repeat
+#   -n COUNT   histories in each ssffs job; ssffsr jobs run three times as many (default 100, about
+#              a minute on 24 processors)
+#   -j JOBS    jobs at once (default: the processors)
+#   fs | fsr   only that module (default both)
+#
+# Exit:   0 if every history passes; 1 if any fails or a build does, each failing command and its
+#         output listed; 2 on a usage error. Binaries and logs go to unittest/build-cov/fsfuzz/.
+#
+# To repeat one failure, run the listed command with its seed, one history and -v (every step). A
+# seed repeats a history only with the same tester, simulator and configuration.
+#   fsfuzz:   -S SEED -n 1 -o OPS -m MODE -s SECTORS -e KEYED -k KIND (an SSFFSSimCut_t; 5, the
+#             default, draws one for each cut) -v
+#   fsrfuzz:  --seed SEED --count 1 --ops OPS --mode MODE -v
+#
+# fsfuzz stops accepted below (-i), counted as warnings: ssffs.md documents each behaviour.
+#   TMF*, RMFULL*  TOO_MANY_FILES or a remove's FULL until a reclaim or Mount
+#   MAXW, TIMING   maxWriteBytes and freeBytes are estimates
+#   FMTMIX         a cut Format that had to erase a sector with files (SSFFSFormat())
+#   RESIDUE        zeros left past the length after an OLDER_VERSION read
+# A decayN history on 2 sectors also ends, as a pass, at a Mount NOT_FORMATTED when decay has hit
+# both header copies of the only sector with a header: two copies carry one decay, not two.
+
+set -u
+
+repo_root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+cd "$repo_root" || exit 2
+
+usage() { echo "usage: $0 [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr]" >&2; exit 2; }
+is_num() { case $1 in '' | 0* | *[!0-9]*) return 1 ;; esac; }
+
+seed=1
+count=100
+jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+while getopts s:n:j: opt; do
+    case $opt in
+    s) seed=$OPTARG ;;
+    n) count=$OPTARG ;;
+    j) jobs=$OPTARG ;;
+    *) usage ;;
+    esac
+done
+shift $((OPTIND - 1))
+is_num "$seed" && is_num "$count" && is_num "$jobs" || usage
+[ $# -le 1 ] || usage
+what=${1:-all}
+case $what in fs | fsr | all) ;; *) usage ;; esac
+
+cc=${CC:-gcc}
+out=unittest/build-cov/fsfuzz
+rm -rf "$out/log"
+mkdir -p "$out/log" || exit 2
+cflags="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer -Wall -Wextra -Wno-unused -Wno-parentheses
+    -DSSF_CONFIG_HAVE_OPENSSL=0"
+includes="-I. -I_time -I_codec -I_crypto -I_ecc -I_edc -I_fsm -I_debug -I_storage -I_struct -I_ui
+    -I_osal -I_opt -I_net"
+common="_storage/ssffssim.c ssfport.c _edc/ssfcrc32.c _crypto/ssfprng.c _crypto/ssfaes.c
+    _crypto/ssfcrypt.c _crypto/ssfaessiv.c _crypto/ssfaescmac.c _crypto/ssfaesctr.c
+    _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.c _crypto/ssfsha3.c"
+
+# build MODULE NAME WRAP FLAGS...: $out/MODULE_NAME from MODULE.c and its tester
+build() {
+    mod=$1 name=$2 wrap=$3
+    shift 3
+    # shellcheck disable=SC2086
+    $cc $cflags "$@" -DCFG_NAME="\"$name\"" $includes "tools/fsfuzz/${mod#ssf}fuzz.c" \
+        "_storage/$mod.c" $common $wrap -o "$out/${mod}_$name" -lm -lpthread \
+        > "$out/log/build_${mod}_$name.txt" 2>&1 || : > "$out/log/build_failed"
+}
+fs() {
+    n=$1
+    shift
+    build ssffs "$n" "-Wl,--wrap=SSFFSSimProgram -Wl,--wrap=SSFFSSimEraseStart" "$@" &
+}
+# fsr NAME UNIT SECTOR MAX_RECORD CONSUMERS ENCRYPTION WORK_BUF
+fsr() {
+    build ssffsr "$1" "-Wl,--wrap=SSFAESCTRBegin" -DSSF_FS_PROGRAM_UNIT="$2" \
+        -DSSF_FSR_PROGRAM_UNIT="$2" -DSSF_FSR_SECTOR_SIZE="$3" -DSSF_FSR_MAX_RECORD="$4" \
+        -DSSF_FSR_MAX_CONSUMERS="$5" -DSSF_FSR_ENABLE_ENCRYPTION="$6" \
+        -DSSF_FSR_WORK_BUF_SIZE="$7" &
+}
+
+small="-DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILES=6 -DSSF_FS_MAX_FILE_SIZE=1024
+    -DSSF_FS_MIN_EXTENT=64"
+fs_names="p1s512 p16s512 p1s4k p16s4k p4s1k p1s512ne"
+fsr_names="c1 c2 c3 c4 c5"
+if [ "$what" != fsr ]; then
+    # shellcheck disable=SC2086
+    {
+        fs p1s512 -DSSF_FS_PROGRAM_UNIT=1 $small -DSSF_FS_WORK_BUF_SIZE=8
+        fs p16s512 -DSSF_FS_PROGRAM_UNIT=16 $small -DSSF_FS_WORK_BUF_SIZE=16
+        fs p1s512ne -DSSF_FS_PROGRAM_UNIT=1 $small -DSSF_FS_ENABLE_ENCRYPTION=0
+    }
+    fs p1s4k -DSSF_FS_PROGRAM_UNIT=1
+    fs p16s4k -DSSF_FS_PROGRAM_UNIT=16 -DSSF_FS_MAX_FILES=8
+    fs p4s1k -DSSF_FS_PROGRAM_UNIT=4 -DSSF_FS_SECTOR_SIZE=1024 -DSSF_FS_MAX_FILES=3 \
+        -DSSF_FS_MAX_FILE_SIZE=3000 -DSSF_FS_MIN_EXTENT=32
+fi
+if [ "$what" != fs ]; then
+    fsr c1 1 512 360 4 1 64
+    fsr c2 16 512 352 2 1 16
+    fsr c3 1 512 380 1 0 8
+    fsr c4 16 4096 1024 1 1 64
+    fsr c5 16 512 368 4 0 32
+fi
+wait
+if [ -e "$out/log/build_failed" ]; then
+    cat "$out"/log/build_*.txt >&2
+    echo "[fsfuzz] build failed" >&2
+    exit 1
+fi
+
+# One line per job: a log name, then the command
+accept=TMFBUSY,TMFPUMP,TMFMOUNT,TMF,RMFULLPUMP,RMFULLMOUNT,RMFULL,MAXW,TIMING,FMTMIX,RESIDUE
+list() {
+    if [ "$what" != fs ]; then
+        for b in $fsr_names; do for m in 1 2 3 4; do
+            echo "ssffsr_${b}_m$m $out/ssffsr_$b --seed $seed --count $((3 * count))" \
+                "--mode $m"
+        done; done
+    fi
+    if [ "$what" != fsr ]; then
+        for b in $fs_names; do for m in none cut fail weak decay1 decayN rdfault; do
+            for s in 2 3 4 5; do for e in 0 1; do
+                [ "$b$e" = p1s512ne1 ] && continue
+                echo "ssffs_${b}_${m}_s${s}_e$e $out/ssffs_$b -m $m -s $s -e $e -S $seed" \
+                    "-n $count -o 300 -i $accept -d $out/log"
+            done; done
+        done; done
+    fi
+}
+list > "$out/log/jobs"
+# shellcheck disable=SC2016
+FSFUZZ_LOG=$out/log xargs -P "$jobs" -L 1 sh -c 'log=$FSFUZZ_LOG/$0.txt
+    echo "$*" > "$log"
+    "$@" >> "$log" 2>&1 || echo "$log" >> "$FSFUZZ_LOG/failed"' < "$out/log/jobs"
+
+total=$(wc -l < "$out/log/jobs")
+[ "$total" -gt 0 ] || { echo "[fsfuzz] no jobs" >&2; exit 2; }
+failed=0
+if [ -e "$out/log/failed" ]; then
+    failed=$(wc -l < "$out/log/failed")
+    while read -r f; do
+        echo "[fsfuzz] FAILED: $(head -1 "$f")"
+        grep -E '^FAIL|Assertion|ERROR|runtime error' "$f" | head -5 | cut -c1-240
+    done < "$out/log/failed"
+fi
+echo "[fsfuzz] seed $seed: $total jobs, $failed failed"
+[ "$failed" -eq 0 ]

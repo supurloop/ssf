@@ -1055,6 +1055,10 @@ RUNS
   (unit 1).
 - Drivers and probes are in the session scratch directory, not in the repo, and a reboot can
   clear it: /tmp/claude-1000/s/560750505690/scratchpad/ with lead/, deps/, fsfuzz/, fsrfuzz/.
+  fsfuzz and fsrfuzz are in tools/fsfuzz/ since 12-20 (run.sh), with the cut kinds of SIM-1. A
+  seed given in this file no longer repeats its history there, and fsfuzz's -k 3 (any kind) is
+  now -k 5. On the libraries before FS-28 and FSR-7, run.sh -s 500000 stops on both; on HEAD it
+  passes.
 - Random histories against a model, ssffsr (driver fsrfuzz, links unmodified ssffsr.c):
     about 62700 histories, 38.8 million ops, 2.16 million power cuts, 28 runs, all PASS, no
     assert, no sanitizer report.

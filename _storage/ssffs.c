@@ -3007,7 +3007,23 @@ static SSFFSOutcome_t _SSFFSReadVersion(SSFFSVol_t *vol, const char *nameStr,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if writing data would store exactly the bytes of ent's current version.          */
+/* Returns true if the n bytes at a and b are equal; with encryption compiled in, in a time that */
+/* does not show where they first differ (FS-33).                                                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsEqual(const uint8_t *a, const uint8_t *b, size_t n)
+{
+    SSF_REQUIRE((a != NULL) && (b != NULL));
+
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    return SSFCryptCTMemEq(a, b, n);
+#else
+    return (memcmp(a, b, n) == 0);
+#endif
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if writing data would store exactly the bytes of ent's current version. Every    */
+/* stored byte is read and compared, wherever the first difference is.                           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSIsSame(SSFFSVol_t *vol, const SSFFSEntry_t *ent, const uint8_t *data,
                          size_t dataLen, const uint8_t *tagOpt)
@@ -3023,6 +3039,7 @@ static bool _SSFFSIsSame(SSFFSVol_t *vol, const SSFFSEntry_t *ent, const uint8_t
     uint32_t chunk;
     uint8_t x;
     bool isSame = true;
+    bool isEqual = true;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE((ent != NULL) && (data != NULL));
@@ -3040,7 +3057,7 @@ static bool _SSFFSIsSame(SSFFSVol_t *vol, const SSFFSEntry_t *ent, const uint8_t
         /* Yes, a quick reject on the deterministic SIV tag */
         if (_SSFFSReadStored(vol, &ent->current, 0, storedTag, SSF_FS_TAG_SIZE) == false)
         { return false; }
-        if (memcmp(storedTag, tagOpt, SSF_FS_TAG_SIZE) != 0) return false;
+        if (_SSFFSIsEqual(storedTag, tagOpt, SSF_FS_TAG_SIZE) == false) return false;
     }
     else
     {
@@ -3072,7 +3089,7 @@ static bool _SSFFSIsSame(SSFFSVol_t *vol, const SSFFSEntry_t *ent, const uint8_t
                                  slot.offset + done, work, chunk) == false)
             { isSame = false; break; }
             _SSFFSSrcRead(&src, want, chunk);
-            if (memcmp(work, want, chunk) != 0) { isSame = false; break; }
+            if (_SSFFSIsEqual(work, want, chunk) == false) isEqual = false;
         }
         at += slot.length;
     }
@@ -3080,7 +3097,7 @@ static bool _SSFFSIsSame(SSFFSVol_t *vol, const SSFFSEntry_t *ent, const uint8_t
     if (at != storedLen) isSame = false;
     _SSFFSSrcEnd(&src);
     _SSFFSWipe(want, sizeof(want));
-    return isSame;
+    return isSame && isEqual;
 }
 
 /* --------------------------------------------------------------------------------------------- */

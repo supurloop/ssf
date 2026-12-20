@@ -7261,6 +7261,59 @@ static void _SSFFSUTAuthHeaders(const SSFFSUTAuthView_t *genuine)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that writing the stored content again takes the same flash reads wherever a stored */
+/* byte differs, the SIV tag's bytes or the ciphertext's (FS-33), and stores it afresh.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSameTiming(void)
+{
+    /* Two extents, the second read only after all of the first */
+    const size_t len = SSF_FS_EXTENT_MAX_LEN + 100u;
+    const uint32_t spot[2][3] = { { 0u, 7u, SSF_FS_TAG_SIZE - 1u },
+                                  { SSF_FS_TAG_SIZE, 1000u, SSF_FS_SECTOR_SIZE } };
+    SSFFSVol_t vol;
+    SSFFSSlot_t slot;
+    SSFFSSimCounters_t counters;
+    SSFFSOutcome_t outcome;
+    const SSFFSLoc_t *loc;
+    uint64_t reads[3];
+    uint32_t at;
+    uint8_t set;
+    uint8_t n;
+
+    for (set = 0; set < 2u; set++)
+    {
+        for (n = 0; n < 3u; n++)
+        {
+            _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "s", len, 1, SSF_FS_OUTCOME_OK));
+            loc = &_SSFFSUTEntry(&vol, "s")->current.ext[0];
+            SSF_ASSERT(SSF_FS_VER_EXT_COUNT(&_SSFFSUTEntry(&vol, "s")->current) == 2u);
+            SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(loc->sector, loc->slot),
+                                               SSF_FS_SLOT_SIZE, &slot));
+            at = spot[set][n];
+            /* Is the spot in the second extent? */
+            if (at >= slot.length)
+            {
+                /* Yes, its last byte */
+                loc++;
+                SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(loc->sector, loc->slot),
+                                                   SSF_FS_SLOT_SIZE, &slot));
+                at = slot.length - 1u;
+            }
+            _ssfFSUTMem[((size_t)loc->sector * SSF_FS_SECTOR_SIZE) + slot.offset + at] ^= 1u;
+            SSFFSSimResetCounters(&_ssfFSUTSim);
+            SSF_ASSERT(SSFFSWriteFile(&vol, "s", _SSFFSUTPattern(len, 1), len, &outcome));
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+            SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+            reads[n] = counters.reads;
+            _SSFFSUTCheckRead(&vol, "s", len, 1, SSF_FS_OUTCOME_OK);
+            SSFFSUnmount(&vol);
+        }
+        SSF_ASSERT((reads[0] == reads[1]) && (reads[1] == reads[2]));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests authenticated records on an encrypted volume (FS-30, AS10).                        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTAuth(void)
@@ -7281,6 +7334,7 @@ static void _SSFFSUTAuth(void)
     _SSFFSUTAuthMoved(&genuine);
     _SSFFSUTAuthHeaders(&genuine);
     _SSFFSUTAuthFields(slots, &genuine);
+    _SSFFSUTSameTiming();
     _ssfFSUTKeyOpt = NULL;
 }
 #endif /* SSF_FS_ENABLE_ENCRYPTION */

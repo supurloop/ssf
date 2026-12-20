@@ -285,6 +285,18 @@ behavior either side hits on adversarial input also surfaces as an abort.
   waiting or failed (never connected: no client Finished can be forged) with its inner
   transport closed and its permit returned on failure, and `close()` leaves it idle and the
   listener with no attached child.
+- `fuzz_ssffs` and `fuzz_ssffsr` — the [`ssffs`](../../../docs/_storage/ssffs.md) file system
+  and the [`ssffsr`](../../../docs/_storage/ssffsr.md) record log on hostile and damaged flash
+  images (spec C03 and C04 in `wip/fs_fsr_assurance_spec.txt`). Byte 0 modulo 3 picks the
+  mode, byte 1 one of four genuine images (encrypted or not, lightly or heavily used). 0: the
+  data repeated over the volume. 1: a genuine image with 3-byte xor records, and, if byte 2
+  bit 0 is set, every header and slot or record CRC recomputed, so forged fields pass. 2: a
+  short history on a genuine image with one power cut or device failure, then decay, a bad
+  read or a read outage. Every public call then runs, with the key and without, and Mount
+  again. Any ASan or UBSan report, or a flash read, program or erase outside the volume,
+  aborts. On a mode 2 image any SSF assertion, or an input using more than 2 s of CPU, aborts
+  too. On a crafted image (0, 1) these are allowed: each is counted by place and the counts
+  are printed at exit. `FUZZ_FS_DEFS` adds build defines, for example a program unit of 16.
 
 ## Running
 
@@ -306,6 +318,8 @@ unittest/tools/fuzz/run.sh mqttc 600             # MQTT client for 10 min
 unittest/tools/fuzz/run.sh mlkem 600             # ML-KEM for 10 min (OpenSSL 3.5+)
 unittest/tools/fuzz/run.sh x509 600              # X.509 parser and chains for 10 min
 unittest/tools/fuzz/run.sh tlsd 600              # TLS server ClientHello for 10 min
+unittest/tools/fuzz/run.sh ssffs 600             # flash file system images for 10 min
+unittest/tools/fuzz/run.sh ssffsr 600            # flash record log images for 10 min
 ```
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
@@ -428,7 +442,23 @@ With the HelloRetryRequest (Step 5): a second change_cipher_spec after the retry
 aborts at once on seed s9. A clean 600 s run: 1,579,569 inputs, 2,628 exec/s, 0 aborts (peak
 RSS 454 MB).
 
+`fuzz_ssffs` and `fuzz_ssffsr` (2026-12-20; same host, clang 23 native): no finding. The
+only allowed stop is the simulator refusing a program over bytes that are not erased, on
+crafted ssffs images. Three runs of 50 s each at program unit 1, and two at 16: 34,000 to
+40,000 inputs per ssffs run, 55,000 to 64,000 per ssffsr run, 0 aborts. Through `run.sh`
+(podman, `gcc:latest`), 60 s each: 40,171 and 71,605 inputs, 0 aborts. Controls, each a
+copy with one change: the slot extent-count bound removed (audit mutant C04_cnt) aborts
+under UBSan in all three runs; the service-record check removed (fsr C04_svc) aborts under
+ASan in both; an assertion on a bad slot CRC, or a loop on one, aborts in mode 2 at once;
+a loop on a CRC-valid slot with unknown flags is stopped and counted. The second record fit
+check removed (fsr C04_fit) is not caught in 2 x 120 s, as in the audit: an earlier check
+covers it.
+
 ## Seed corpus
+
+`unittest/tools/fuzz/seed_ssffs/` and `unittest/tools/fuzz/seed_ssffsr/` hold `m<mode>_i<image>`:
+per image a raw input, three CRC-fixed patches, and a history with a torn cut and one kind of
+damage.
 
 `unittest/tools/fuzz/seed_aes_ctr/`, `unittest/tools/fuzz/seed_ecdsa_verify/`,
 `unittest/tools/fuzz/seed_utf8/`, `unittest/tools/fuzz/seed_awsprov/`, `unittest/tools/fuzz/seed_uri/`,

@@ -28,7 +28,10 @@
 # SignedData verifies only with the genuine signer, signed attributes and content; the stream
 # agrees with VerifyDigest), and the TLS server (tlsd: a hostile client's first flight into an
 # accepted child; the server answers with nothing or one known fatal alert and ends in a valid
-# state).
+# state), and the flash file system and record log (ssffs, ssffsr: raw, CRC-forged and
+# accidentally damaged images through every call; an access outside the volume or memory, or on
+# a damaged image any SSF assertion or a call past 2 s, aborts; on a crafted one assertions and
+# time-outs are allowed and counted).
 # Each harness compares SSF against OpenSSL on the same input; any divergence
 # (one accepts, the other rejects, or outputs differ) aborts. ASan + UBSan also
 # instrument both sides, so memory bugs and UB on adversarial inputs surface.
@@ -36,9 +39,11 @@
 # Usage:  unittest/tools/fuzz/run.sh [<harness>] [<seconds>]
 #         <harness> ∈ aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | httpd |
 #                     sntpc | mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 |
-#                     cms | tlsd | all
+#                     cms | tlsd | ssffs | ssffsr | all
 #                     (default: all)
 #         <seconds> — wall-clock budget per harness  (default: 60)
+#         FUZZ_FS_DEFS adds defines to the ssffs and ssffsr builds, for example
+#         FUZZ_FS_DEFS="-DSSF_FS_PROGRAM_UNIT=16u -DSSF_FSR_PROGRAM_UNIT=16u" for program unit 16.
 #
 # Runs inside a gcc:latest Docker container with clang + libssl-dev installed
 # on the fly. macOS-arm64 host can't run libFuzzer natively (same dyld init
@@ -61,10 +66,10 @@ if [ "$harness" != "all" ] && [ "$harness" != "aes_ctr" ] && [ "$harness" != "ec
    [ "$harness" != "mqttpkt" ] && [ "$harness" != "mqttc" ] && [ "$harness" != "mldsa" ] &&
    [ "$harness" != "slhdsa" ] && [ "$harness" != "mlkem" ] && [ "$harness" != "lms" ] &&
    [ "$harness" != "asn1" ] && [ "$harness" != "x509" ] && [ "$harness" != "cms" ] &&
-   [ "$harness" != "tlsd" ]; then
+   [ "$harness" != "tlsd" ] && [ "$harness" != "ssffs" ] && [ "$harness" != "ssffsr" ]; then
     echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | httpd |" \
          "sntpc | mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 | cms | tlsd |" \
-         "all]" \
+         "ssffs | ssffsr | all]" \
          "[seconds]" >&2
     exit 64
 fi
@@ -78,7 +83,7 @@ mkdir -p build/fuzz/aes_ctr build/fuzz/ecdsa_verify build/fuzz/utf8 build/fuzz/a
          build/fuzz/httpc build/fuzz/httpd build/fuzz/sntpc build/fuzz/mqttpkt build/fuzz/mqttc \
          build/fuzz/mldsa \
          build/fuzz/slhdsa build/fuzz/mlkem build/fuzz/lms build/fuzz/asn1 build/fuzz/x509 \
-         build/fuzz/cms build/fuzz/tlsd
+         build/fuzz/cms build/fuzz/tlsd build/fuzz/ssffs build/fuzz/ssffsr
 mkdir -p tools/fuzz/seed_aes_ctr tools/fuzz/seed_ecdsa_verify tools/fuzz/seed_utf8
 
 # Fully qualified, so podman needn't ask which registry "gcc" means; FUZZ_IMAGE overrides
@@ -121,15 +126,17 @@ if [ -z "$srcs" ]; then
     exit 2
 fi
 
+# run_one <harness> [<extra defines>] [<extra link flags>]
 run_one() {
     name=$1
-    docker run --rm -e SRCS="$srcs" -v "$repo_root":/work"$mount_opt" -w /work/unittest "$image" bash -c '
+    docker run --rm -e SRCS="$srcs" -e XDEFS="${2:-}" -e XLD="${3:-}" \
+        -v "$repo_root":/work"$mount_opt" -w /work/unittest "$image" bash -c '
 set -e
 apt-get update -qq > /dev/null 2>&1
 apt-get install -y -qq clang libssl-dev > /dev/null 2>&1
 
 INCS="-I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fsm -I../_debug -I../_storage -I../_struct -I../_ui -I../_osal -I../_opt -I../_net -I_codec -I_crypto -I_net"
-DEFS="-DSSF_CONFIG_HAVE_OPENSSL=1"
+DEFS="-DSSF_CONFIG_HAVE_OPENSSL=1 $XDEFS"
 SAN="-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer"
 
 # Compile the tracked SSF sources the host listed (SRCS) into the harness binary. A failed build
@@ -137,7 +144,7 @@ SAN="-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer"
 rm -f build/fuzz/'"$name"'/fuzz_'"$name"'
 
 clang -O1 -g $INCS $DEFS $SAN $SRCS tools/fuzz/fuzz_'"$name"'.c \
-      -lssl -lcrypto -o build/fuzz/'"$name"'/fuzz_'"$name"' 2>&1 | tail -5
+      $XLD -lssl -lcrypto -o build/fuzz/'"$name"'/fuzz_'"$name"' 2>&1 | tail -5
 if [ ! -x build/fuzz/'"$name"'/fuzz_'"$name"' ]; then
     echo "=== build of fuzz_'"$name"' failed ==="
     exit 1
@@ -230,4 +237,16 @@ fi
 if [ "$harness" = "all" ] || [ "$harness" = "tlsd" ]; then
     # Seeds are committed in tools/fuzz/seed_tlsd/ (a 1-byte control header, then the records)
     run_one tlsd
+fi
+# ssffs and ssffsr: SSF assertions and the simulator's port calls are wrapped by the harness
+fs_wrap="-Wl,--wrap=SSFPortAssert,--wrap=SSFFSSimRead,--wrap=SSFFSSimProgram"
+fs_wrap="$fs_wrap,--wrap=SSFFSSimEraseStart"
+if [ "$harness" = "all" ] || [ "$harness" = "ssffs" ]; then
+    # Seeds are committed in tools/fuzz/seed_ssffs/ (byte 0 modulo 3 = mode, byte 1 the image)
+    run_one ssffs "-DSSF_FS_ENABLE_ENCRYPTION=1u ${FUZZ_FS_DEFS:-}" "$fs_wrap"
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "ssffsr" ]; then
+    # Seeds are committed in tools/fuzz/seed_ssffsr/ (byte 0 modulo 3 = mode, byte 1 the image)
+    run_one ssffsr "-DSSF_FSR_ENABLE_ENCRYPTION=1u -DSSF_FSR_SECTOR_SIZE=4096u \
+-DSSF_FSR_MAX_RECORD=256u -DSSF_FSR_MAX_CONSUMERS=2u ${FUZZ_FS_DEFS:-}" "$fs_wrap"
 fi

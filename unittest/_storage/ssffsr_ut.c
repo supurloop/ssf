@@ -3127,6 +3127,74 @@ static void _SSFFSRUTReadDevice(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a torn record reads as damage once, however many bytes it leaves at the       */
+/* sector's end: where no record header fits there is nothing to lose (ssffsr audit FSR-10).     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTTornOnce(void)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    uint32_t over;
+    uint32_t room;
+    uint32_t gap;
+    uint32_t gaps;
+    uint32_t pos;
+    uint32_t bit;
+    uint8_t pass;
+    size_t len;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass == 0) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 0) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        over = SSF_FSR_REC_HDR_SIZE + _SSFFSRUTCheckSize();
+        gaps = 0;
+        for (gap = 0; gap < (2u * SSF_FSR_REC_HDR_SIZE); gap += SSF_FSR_PROGRAM_UNIT)
+        {
+            /* The head's last record ends gap bytes before the sector's end */
+            _SSFFSRUTFreshVolume(&vol);
+            _SSFFSRUTFillHead(&vol, over + 40u);
+            room = SSF_FSR_SECTOR_SIZE - vol.headPos;
+            if (room < (over + gap + 1u)) continue;
+            len = room - over - gap;
+            if (len > SSF_FSR_MAX_RECORD) continue;
+            pos = vol.headPos;
+            _SSFFSRUTAppendRec(&vol, len, true);
+            SSF_ASSERT(vol.headPos == (SSF_FSR_SECTOR_SIZE - gap));
+            gaps++;
+
+            /* Its payload is bad, as after a cut: Mount ends the stream before it */
+            SSFFSRUnmount(&vol);
+            for (bit = 0; bit < 8u; bit++)
+            { SSFFSSimFlipBit(&_ssfFSRUTSim, pos + SSF_FSR_REC_HDR_SIZE, (uint8_t)bit); }
+            SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+            SSF_ASSERT(vol.isHeadTorn && (vol.headPos == pos));
+
+            /* A reader there meets the damage once, then the next sector's record */
+            SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_END, 0);
+            _SSFFSRUTAppendRec(&vol, 1u, true);
+            SSF_ASSERT(vol.head == 1u);
+            SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) ==
+                       false);
+            SSF_ASSERT(outcome == (vol.encrypted ? SSF_FSR_OUTCOME_AUTH_FAIL :
+                                   SSF_FSR_OUTCOME_CORRUPT));
+            SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome));
+            SSF_ASSERT((len == 1u) && (SSFFSRTell(&reader) == vol.endOffset));
+            SSFFSRUnmount(&vol);
+        }
+        SSF_ASSERT(gaps > 0);
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that a read of the head's header that returns a flipped bit once, unreported, does */
 /* not make Mount take the sector before as the head, whose next open would erase the true head  */
 /* and its records, also with a decayed header between them (ssffsr audit FSR-6).               */
@@ -7063,6 +7131,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTOpenWindow();
     _SSFFSRUTReadDevice();
     _SSFFSRUTMountReadFail();
+    _SSFFSRUTTornOnce();
     _SSFFSRUTMountHeadMisread();
     _SSFFSRUTMountMisread();
     _SSFFSRUTHeaderNeverReads();

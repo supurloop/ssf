@@ -2454,10 +2454,13 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
             }
             else
             {
-                /* No, skip the sector; an erased header is the unwritten rest of a torn sector */
-                isGood = isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE);
+                /* No, skip the sector; an erased header is the unwritten rest of a torn sector, */
+                /* and a rest too short for a header never held a record (FSR-10)                */
+                isGood = (isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE)) ||
+                         ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
+                          (reader->pos < SSF_FSR_SECTOR_SIZE));
                 outcome = _SSFFSRReaderSkipSector(vol, reader, damageAt, &failAt);
-                /* Was nothing lost: the next sector reached past an erased rest? */
+                /* Was nothing lost: the next sector reached past such a rest? */
                 if ((outcome == SSF_FSR_OUTCOME_OK) && isGood) continue;
                 if (outcome == SSF_FSR_OUTCOME_DEVICE)
                 { return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt); }

@@ -101,7 +101,15 @@ FSR-8   DONE 2026-12-20: two ssffsr volumes could get the same mount identity
         (ssffsr.c:1964-1966). Four threads mounting volumes of their own: 2 equal pairs in 6000
         mounts at -O2, and data race reports under clang TSan.
 
-FSR-10  A record torn by a cut can read as CORRUPT twice (test or doc; no data lost)
+FSR-10  DONE 2026-12-20: a record torn by a cut could read as CORRUPT twice (no data lost)
+        Cause, in the reader: a torn record whose header is whole and which ends 1 to 7 bytes before
+        the end of its sector. No record header fits in that rest, so nothing can be lost there, but
+        the reader gave CORRUPT for it. Program units 1, 2 and 4 only; the record sizes below only
+        put a record at that place.
+        Fixed: ReadRecord passes such a rest in silence, as it did an erased one. Test
+        _SSFFSRUTTornOnce: every gap from 0 to 15 bytes, plain and encrypted; 3 of 3 mutants caught.
+        The eight record sizes from 100 to 256 tried at 512-byte sectors pass. What follows is the
+        finding as made.
         Affects LR02. Found while testing FSR-8; older than that fix. _SSFFSRUTCutFollowUp fails at
         SSF_FSR_SECTOR_SIZE 512, program unit 1, with SSF_FSR_MAX_RECORD 127, 128 or 129; it passes
         with 100, 120, 200 and 256. The reader gives CORRUPT twice after a torn record, then the
@@ -145,8 +153,7 @@ FS-30   ssffs headers, slots and deletion records are not authenticated
         Refutes AS10 (decision 6). They carry CRCs only. Known when the decision was made; needs the
         format change.
 
-Order I would fix the rest in: FSR-10, AES-2, then FS-30 with FS-33, and AES-1 as a project of its
-own.
+Order I would fix the rest in: AES-2, then FS-30 with FS-33, and AES-1 as a project of its own.
 
 Observation, not a finding: one bad read during an ssffs reclaim gives DEVICE and excludes a sector
 until the next Mount (601 of 601 at PU 1, 266 of 268 at PU 16). No content was lost. Nothing in the
@@ -156,9 +163,9 @@ spec forbids it.
 SUMMARY
 =====================================================================================================
 76 assurances.
-Implementation: MET 70, PARTLY 2, NOT MET 4
+Implementation: MET 71, PARTLY 1, NOT MET 4
   NOT MET: AS06, AS08, AS10, LS09
-  PARTLY: LR02, LS08
+  PARTLY: LS08
 Test: PROVEN 49, PARTLY 24, NONE 3
   NONE: AS08, AS10, LS09
   PARTLY: C01, C02, C03, C04, C09, C10, C11, C12, C13, C15, AR03, AR06, AR10, AR19, AS01, AS05,
@@ -264,9 +271,8 @@ AS09   MET             PROVEN     6 files decrypt and re-encrypt to the same byt
 AS10   NOT MET         NONE       FS-30.
 LR01   MET             PROVEN     Read-back before success; header carries cursors. 2 mutants
                                   caught.
-LR02   PARTLY          PROVEN     FSR-10: at some record sizes a torn record reads as CORRUPT twice,
-                                  not once; no record is lost. Torn head detected at Mount, sector
-                                  closed. Mutant caught.
+LR02   MET             PROVEN     PARTLY MET until FSR-10 was fixed; 3 mutants caught for that. Torn
+                                  head detected at Mount, sector closed. Mutant caught.
 LR03   MET             PROVEN     Gap gives LOST or CORRUPT. Mutant caught. (F06 is under LR14.)
 LR04   MET             PROVEN     Head closed after a failure. Mutant caught.
 LR05   MET             PROVEN     Offsets advance past torn heads and Format. 3 mutants caught.
@@ -374,6 +380,7 @@ NOT TESTED
 - Real flash, ssfnand under these probes, ARM and other cross targets, 32-bit, big endian.
 - Timing: judged from the source, nothing measured.
 - The full ssf suite last passed on 69e9768. It was not run again for the audit (no code had
-  changed) or after the FS-31, FS-29, FS-34, FS-32, FSR-8 and FSR-9 fixes (targeted checks only).
+  changed) or after the FS-31, FS-29, FS-34, FS-32, FSR-8, FSR-9 and FSR-10 fixes (targeted checks
+  only).
 - FS-32 on an encrypted volume; FS-31 on real read errors.
 - Mutants remove one mechanism each. Where an entry has several, the others were not all removed.

@@ -39,7 +39,20 @@ FS-29   DONE 2026-12-20: ssffs formatted over flash that does not answer
         erase; in the probe that erase lost the file. ssffsr gives DEVICE from both and writes
         nothing.
 
-FS-34   Flash that stops answering during Mount: Mount gives OK without the files
+FS-34   DONE 2026-12-20: Mount gave OK without the files if the flash stopped answering
+        Fixed by decision 14, in ssffs Mount and ReadFile and in ssffsr Mount. After a failed read
+        they read sector headers until one reads. If one does, the read is made again; if none does,
+        the call gives DEVICE and changes nothing. Unit tests _SSFFSUTOutage and _SSFFSRUTOutage: an
+        outage of 6 or 7 lengths from every read in turn gives DEVICE or the same result as no
+        outage. 12 of 13 mutants caught; the other, ssffsr without the repeat, is covered by its
+        older retry.
+        Measured after the fix, PU 1 and 16, outages of 1 to 64 reads and lasting: nothing lost in
+        any case (before: up to 194 of 237 ssffs Mount positions lost files for good). Every single
+        lasting bad unit, 2560 cases, gives the same result as the old code and never stops Mount.
+        The calls that write do not use the rule. Outages from each read of WriteFile, Remove,
+        Reclaim, Append, Service and Task lost nothing acknowledged (PU 16, 16 to 20 fill levels).
+        Limits: a port that reports wrong bytes as read cannot be told from damage; two outages that
+        both hit one read count as damage. What follows is the finding as made.
         Found while fixing FS-29. Once one header has been read, Mount takes every failed read as
         lost data: sectors become NEEDS_ERASE, files are left out, and later reclaims erase them.
         Probe, all reads failing after read k of Mount, then good again: 190 cases at PU 1 and at PU
@@ -93,8 +106,8 @@ FS-30   ssffs headers, slots and deletion records are not authenticated
         Refutes AS10 (decision 6). They carry CRCs only. Known when the decision was made; needs the
         format change.
 
-Order I would fix the rest in: FS-34 (decision first) and FS-32, then FSR-8, FSR-9, AES-2, then
-FS-30 with FS-33, and AES-1 as a project of its own.
+Order I would fix the rest in: FS-32, then FSR-8, FSR-9, AES-2, then FS-30 with FS-33, and AES-1 as
+a project of its own.
 
 Observation, not a finding: one bad read during an ssffs reclaim gives DEVICE and excludes a sector
 until the next Mount (601 of 601 at PU 1, 266 of 268 at PU 16). No content was lost. Nothing in the
@@ -187,8 +200,9 @@ AR19   MET             PARTLY     NOT MET until FS-31 was fixed. Slots, Mount da
                                   are read twice (3 mutants caught). The second whole-version check
                                   at Mount is not shown to matter.
 AR20   MET             PROVEN     NOT MET until FS-29 was fixed. Both calls count the sectors with
-                                  no readable header copy. 3 mutants caught. See FS-34 for flash
-                                  that stops answering later in Mount.
+                                  no readable header copy. 3 mutants caught. An outage in the middle
+                                  of Mount or ReadFile is covered since FS-34 was fixed; 8 mutants
+                                  caught.
 AS01   MET             PARTLY     Data goes out only through the SIV stream. KCV mutant caught. No
                                   test scans whole images for plaintext or keys after cuts and
                                   failures.
@@ -221,7 +235,9 @@ LR10   MET             PROVEN     Every single-bit flip of a small log stayed in
                                   Mutant caught.
 LR11   MET             PROVEN     Header CRC covers the tag (FSR-7). Mutant caught.
 LR12   MET             PROVEN     One header write does it. 2 mutants caught.
-LR13   MET             PROVEN     DEVICE, nothing written; rerun in this audit. 2 mutants caught.
+LR13   MET             PROVEN     DEVICE, nothing written; rerun in this audit. 2 mutants caught. An
+                                  outage in the middle of Mount is covered since FS-34 was fixed; 4
+                                  mutants caught.
 LR14   PARTLY          PARTLY     Failed reads: holds. Wrong reads at Mount: FSR-9. 3 mutants
                                   caught; no test flips a record header at Mount.
 LR15   MET             PROVEN     DEVICE once for each place. Mutant caught.
@@ -314,6 +330,6 @@ NOT TESTED
 - Real flash, ssfnand under these probes, ARM and other cross targets, 32-bit, big endian.
 - Timing: judged from the source, nothing measured.
 - The full ssf suite last passed on 69e9768. It was not run again for the audit (no code had
-  changed) or after the FS-31 and FS-29 fixes (targeted checks only).
+  changed) or after the FS-31, FS-29 and FS-34 fixes (targeted checks only).
 - FS-32 on an encrypted volume; FS-31 on real read errors.
 - Mutants remove one mechanism each. Where an entry has several, the others were not all removed.

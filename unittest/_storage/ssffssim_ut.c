@@ -454,6 +454,34 @@ static void _SSFFSSimUTFaults(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSFFSSimReadOutageAt(): count reads fail after readIndex good ones, anywhere.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTReadOutage(size_t pu)
+{
+    SSFFSSim_t sim;
+    SSFFSSimCounters_t counters;
+    uint8_t buf[4];
+    uint8_t i;
+
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimReadOutageAt(&sim, 2, 3);
+    for (i = 0; i < 8u; i++)
+    { SSF_ASSERT(SSFFSSimRead(&sim, i * 16u, buf, sizeof(buf)) == ((i < 2u) || (i > 4u))); }
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.readFaults == 3u) && (counters.reads == 5u));
+
+    /* 0 ends one */
+    SSFFSSimReadOutageAt(&sim, 0, 0xfffffffful);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)) == false);
+    SSFFSSimReadOutageAt(&sim, 0, 0);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)));
+
+    SSF_ASSERT_TEST(SSFFSSimReadOutageAt(NULL, 0, 0));
+    SSFFSSimDeInit(&sim);
+    SSF_ASSERT_TEST(SSFFSSimReadOutageAt(&sim, 0, 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFFSSimReadFaultAt(): the readIndex-th read covering offset fails, or returns its  */
 /* byte with bit 0 inverted; once; other reads, the device and ops are unaffected.               */
 /* --------------------------------------------------------------------------------------------- */
@@ -840,6 +868,8 @@ void SSFFSSimUnitTest(void)
     _SSFFSSimUTFaults(16);
     _SSFFSSimUTReadFaults(1);
     _SSFFSSimUTReadFaults(16);
+    _SSFFSSimUTReadOutage(1);
+    _SSFFSSimUTReadOutage(16);
     _SSFFSSimUTBusy(1);
     _SSFFSSimUTBusy(16);
     _SSFFSSimUTFailKinds(1);

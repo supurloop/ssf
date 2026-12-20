@@ -380,7 +380,7 @@ void SSFFSSimDeInit(SSFFSSim_t *sim)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if len bytes at offset were copied to dataOut, false if powered off, unreadable, */
-/* or an armed read fault of kind FAIL fired.                                                    */
+/* in a read outage, or an armed read fault of kind FAIL fired.                                  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 {
@@ -393,6 +393,19 @@ bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 
     if (sim->isPoweredOff) return false;
     _SSFFSSimWait(sim);
+    /* Is an outage armed? */
+    if (sim->readOutageCount > 0)
+    {
+        /* Yes, has it begun? */
+        if (sim->readOutageStart == 0)
+        {
+            /* Yes, this read fails */
+            sim->readOutageCount--;
+            sim->counters.readFaults++;
+            return false;
+        }
+        sim->readOutageStart--;
+    }
     if (_SSFFSSimIsUnreadable(sim, offset, len)) return false;
     if (sim->isReadFaultArmed && (sim->readFaultOffset >= offset) &&
         ((sim->readFaultOffset - offset) < len))
@@ -647,6 +660,19 @@ void SSFFSSimReadFaultAt(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
     sim->readFaultRemaining = readIndex;
     sim->readFaultKind = kind;
     sim->isReadFaultArmed = true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Makes count reads fail, wherever they read, after readIndex more: a flash that stops          */
+/* answering for a while. A count of 0 ends an outage; any replaces the one armed.               */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimReadOutageAt(SSFFSSim_t *sim, uint32_t readIndex, uint32_t count)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+
+    sim->readOutageStart = readIndex;
+    sim->readOutageCount = count;
 }
 
 /* --------------------------------------------------------------------------------------------- */

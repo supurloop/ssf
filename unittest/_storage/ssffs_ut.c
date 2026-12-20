@@ -5336,6 +5336,140 @@ static void _SSFFSUTNoAnswer(void)
     _ssfFSUTKeyOpt = keyOpt;
 }
 
+#define SSF_FS_UT_OUTAGE_SECTORS (5u)
+#define SSF_FS_UT_OUTAGE_LASTING (0xfffffffful)
+#define SSF_FS_UT_OUTAGE_PROBES (2u * SSF_FS_UT_OUTAGE_SECTORS)   /* Both header copies of each */
+static const uint32_t _ssfFSUTOutages[] = { 1u, 2u, 4u, SSF_FS_UT_OUTAGE_PROBES,
+                                            SSF_FS_UT_OUTAGE_PROBES + 1u, 40u,
+                                            SSF_FS_UT_OUTAGE_LASTING };
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if vol's index and sector states are those of ref and its read guard is off.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSUTIsSameIndex(const SSFFSVol_t *vol, const SSFFSVol_t *ref)
+{
+    uint16_t i;
+
+    for (i = 0; i < ref->sectorCount; i++)
+    {
+        if ((vol->sector[i].state != ref->sector[i].state) ||
+            (vol->sector[i].dataBottom != ref->sector[i].dataBottom) ||
+            (vol->sector[i].liveBytes != ref->sector[i].liveBytes) ||
+            (vol->sector[i].slotCount != ref->sector[i].slotCount)) return false;
+    }
+    return (vol->readGuard == 0) && (vol->generation == ref->generation) &&
+           (vol->nextSequence == ref->nextSequence) &&
+           (vol->activeSector == ref->activeSector) &&
+           (memcmp(vol->entry, ref->entry, sizeof(vol->entry)) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a flash that stops answering during Mount or ReadFile (audit FS-34), for a few     */
+/* reads or for good, from each read in turn: DEVICE, or the same result as with no outage;      */
+/* never a file missing or an older version, which a reclaim would make permanent. An outage no  */
+/* longer than the reads that ask if the flash answers is ridden out.                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTOutage(void)
+{
+    static const uint8_t *const keys[] =
+    {
+        NULL,
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        _ssfFSUTKey,
+#endif
+    };
+    static SSFFSVol_t ref;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSimCounters_t counters;
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    uint32_t count;
+    uint32_t r;
+    uint32_t refused;
+    size_t readLen;
+    size_t k;
+    size_t w;
+    bool isOK;
+
+    for (k = 0; k < (sizeof(keys) / sizeof(keys[0])); k++)
+    {
+        _ssfFSUTKeyOpt = keys[k];
+
+        /* Files with a previous version, over the headers and files of an older generation */
+        _SSFFSUTFresh(&vol, SSF_FS_UT_OUTAGE_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 3000, 9, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 3000, 9, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "c", 3000, 9, SSF_FS_OUTCOME_OK));
+        SSFFSUnmount(&vol);
+        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_OUTAGE_SECTORS, _ssfFSUTKeyOpt,
+                               SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), SSF_FS_UT_SALT(_ssfFSUTKeyOpt),
+                               NULL));
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_OUTAGE_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 200, 1, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 2, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 100, 3, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "gone", 100, 4, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(SSFFSRemove(&vol, "gone", NULL));
+        SSFFSUnmount(&vol);
+        _SSFFSUTRemountRaw(&ref, SSF_FS_UT_OUTAGE_SECTORS);
+
+        for (w = 0; w < (sizeof(_ssfFSUTOutages) / sizeof(_ssfFSUTOutages[0])); w++)
+        {
+            count = _ssfFSUTOutages[w];
+
+            /* Mount */
+            refused = 0;
+            for (r = 0; ; r++)
+            {
+                SSFFSSimReadOutageAt(&_ssfFSUTSim, r, count);
+                isOK = _SSFFSUTMount(&vol, SSF_FS_UT_OUTAGE_SECTORS, &outcome);
+                SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, 0);
+                SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+                if (isOK)
+                {
+                    SSF_ASSERT(_SSFFSUTIsSameIndex(&vol, &ref));
+                    SSFFSUnmount(&vol);
+                    if (counters.readFaults == 0) break;
+                    SSF_ASSERT(count != SSF_FS_UT_OUTAGE_LASTING);
+                    continue;
+                }
+                SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+                refused++;
+            }
+            SSF_ASSERT((r > 20u) && ((refused > 0) == (count > SSF_FS_UT_OUTAGE_PROBES)));
+
+            /* ReadFile: the index stays as it was, and the next read is good */
+            refused = 0;
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_OUTAGE_SECTORS);
+            for (r = 0; ; r++)
+            {
+                SSFFSSimResetCounters(&_ssfFSUTSim);
+                SSFFSSimReadOutageAt(&_ssfFSUTSim, r, count);
+                memset(_ssfFSUTRead, 0xa5, sizeof(_ssfFSUTRead));
+                outcome = SSF_FS_OUTCOME_MAX;
+                isOK = SSFFSReadFile(&vol, "a", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen,
+                                     &outcome);
+                SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, 0);
+                SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+                SSF_ASSERT(outcome == (isOK ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_DEVICE));
+                if (isOK == false)
+                {
+                    refused++;
+                    SSF_ASSERT(_SSFFSUTAllEqual(_ssfFSUTRead, 300, 0));
+                }
+                SSF_ASSERT(_SSFFSUTIsSameIndex(&vol, &ref));
+                _SSFFSUTCheckRead(&vol, "a", 300, 2, SSF_FS_OUTCOME_OK);
+                if (counters.readFaults == 0) break;
+                SSF_ASSERT((count != SSF_FS_UT_OUTAGE_LASTING) || (isOK == false));
+            }
+            SSFFSUnmount(&vol);
+            SSF_ASSERT((r > 1u) && ((refused > 0) == (count > SSF_FS_UT_OUTAGE_PROBES)));
+        }
+        SSFFSUnmount(&ref);
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Runs SSFFSSimIsBusy on the unit test simulator until the erase in flight completes.           */
 /* --------------------------------------------------------------------------------------------- */
@@ -8764,6 +8898,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTWriteSame();
     _SSFFSUTReadOnce();
     _SSFFSUTNoAnswer();
+    _SSFFSUTOutage();
     _SSFFSUTRemove();
     _SSFFSUTRemoveSmallRoom();
     _SSFFSUTSpace();

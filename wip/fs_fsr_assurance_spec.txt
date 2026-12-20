@@ -7,7 +7,7 @@ Purpose    : what an application may rely on, stated so that the implementation 
 Sources    : docs/_storage/ssffs.md, docs/_storage/ssffsr.md, _storage/ssffs.h, _storage/ssffsr.h,
              _opt/ssffs_opt.h, _opt/ssffsr_opt.h. Not the .c files or the tests, except where a
              GAP below says so.
-Status     : settled 2026-12-20 by the 13 decisions at the end. Where the docs or the code differ
+Status     : settled 2026-12-20 by the 14 decisions at the end. Where the docs or the code differ
              from an entry marked [S], this file is the standard and they are to be changed.
 Ids        : stable. Never renumber; add at the end of a group, mark a dropped one WITHDRAWN.
              They are not the finding ids (FS-n, FSR-n) of fs_fsr_deps_audit.txt.
@@ -353,10 +353,14 @@ AR19 [D] A transient bad read does not become a loss in reclaim, Mount or ReadFi
 
 AR20 [D] Flash that does not answer is not a blank volume
      Shall: if no sector header can be read at all, Mount and Format return DEVICE and write
-       nothing, as LR13. The documented recipe then does not format over good files.
-     Under: F03, F06 lasting for the whole call.
-     Limits: if some header reads and none decodes, the outcome is NOT_FORMATTED.
-     Refuted by: NOT_FORMATTED, or a program or erase, with every read failing.
+       nothing, as LR13. The documented recipe then does not format over good files. If the flash
+       stops answering during Mount or ReadFile, for any time, the call gives DEVICE, or the same
+       result as with no outage. Nothing is written or treated as lost.
+     Under: F03, F06 lasting for many reads or for the whole call.
+     Limits: if some header reads and none decodes, the outcome is NOT_FORMATTED. Wrong bytes
+       reported as read are F04, not this.
+     Refuted by: NOT_FORMATTED, or a program or erase, with every read failing; a file missing or
+       an older version after an outage in Mount or ReadFile.
 
 =====================================================================================================
 AS  ssffs SECURITY (encrypted volumes, unless it says otherwise)
@@ -526,9 +530,11 @@ LR12 [D] Reset is all or nothing
 
 LR13 [D] Flash that does not answer is not a blank volume
      Shall: if no sector header can be read at all, Mount and Format return DEVICE and write
-       nothing, so the documented recipe does not format over a good log.
-     Under: F03, F06 lasting for the whole call.
-     Refuted by: NOT_FORMATTED, or an erase, with every read failing.
+       nothing, so the documented recipe does not format over a good log. If the flash stops
+       answering during Mount, for any time, Mount gives DEVICE, or the same log as with no outage.
+     Under: F03, F06 lasting for many reads or for the whole call.
+     Refuted by: NOT_FORMATTED, or an erase, with every read failing; fewer records or a lower
+       cursor after an outage in Mount.
 
 LR14 [D] One bad read is not a loss
      Shall: a failed read is made again, and only the same read failing twice in a row counts as
@@ -814,6 +820,10 @@ DECISIONS (the owner's)
     critical ones only; passing tests alone. Changes T05.
 13  2026-12-20  Accidental damage (F02 to F07) never traps, hangs or resets; only a crafted image
     (F09) may, as decision 1 says. Not chosen: one rule for all contents. Changes C03.
+14  2026-12-20  Flash that stops answering part way through Mount or ReadFile: after a failed read,
+    check that a sector header still reads; if none does, DEVICE and nothing changed. Not chosen:
+    a check at the end of Mount only (misses outages that end before it); documenting the limit.
+    Changes AR20, LR13.
 
 =====================================================================================================
 OUT OF SCOPE

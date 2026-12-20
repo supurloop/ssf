@@ -3516,6 +3516,89 @@ static void _SSFFSRUTNoAnswer(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a flash that stops answering during Mount (audit FS-34), for a few reads or for    */
+/* good, from each read in turn, with the helpers' key: DEVICE, or the same log as with no       */
+/* outage; never fewer records or a lower cursor. One no longer than the header reads that ask   */
+/* if the flash answers is ridden out.                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTOutageOnce(void)
+{
+    static const uint32_t counts[] = { 1u, 2u, SSF_FSR_UT_SECTORS, SSF_FSR_UT_SECTORS + 1u, 40u,
+                                       0xfffffffful };
+    SSFFSRVol_t ref;
+    SSFFSRVol_t vol;
+    SSFFSROutcome_t outcome;
+    SSFFSSimCounters_t counters;
+    uint32_t r;
+    uint32_t refused;
+    size_t w;
+    uint8_t k;
+
+    /* A full ring with a cursor in it */
+    _SSFFSRUTFreshVolume(&vol);
+    for (k = 0; (vol.windowCount < (SSF_FSR_UT_SECTORS - 1u)) || (k < 5u); )
+    {
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD / 2u, true);
+        if (vol.windowCount == (SSF_FSR_UT_SECTORS - 1u)) k++;
+        if (k == 1u) SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
+    }
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(_SSFFSRUTMountAs(&ref, SSF_FSR_OUTCOME_OK));
+
+    for (w = 0; w < (sizeof(counts) / sizeof(counts[0])); w++)
+    {
+        refused = 0;
+        for (r = 0; ; r++)
+        {
+            memset(&vol, 0, sizeof(vol));
+            SSFFSSimResetCounters(&_ssfFSRUTSim);
+            SSFFSSimReadOutageAt(&_ssfFSRUTSim, r, counts[w]);
+            outcome = SSF_FSR_OUTCOME_MAX;
+            if (_SSFFSRUTMountKeyed(&vol, &outcome) == false)
+            {
+                SSFFSSimReadOutageAt(&_ssfFSRUTSim, 0, 0);
+                SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+                refused++;
+                continue;
+            }
+            SSFFSSimReadOutageAt(&_ssfFSRUTSim, 0, 0);
+            SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+            SSF_ASSERT(vol.readGuard == SSF_FSR_GUARD_OFF);
+            SSF_ASSERT((vol.startOffset == ref.startOffset) && (vol.endOffset == ref.endOffset));
+            SSF_ASSERT((vol.lastOffset == ref.lastOffset) && (vol.headPos == ref.headPos));
+            SSF_ASSERT((vol.head == ref.head) && (vol.windowCount == ref.windowCount));
+            SSF_ASSERT((vol.isHeadClosed == ref.isHeadClosed) &&
+                       (vol.isSkipNext == ref.isSkipNext));
+            SSF_ASSERT(memcmp(vol.serviceCursor, ref.serviceCursor,
+                              sizeof(vol.serviceCursor)) == 0);
+            SSFFSRUnmount(&vol);
+            if (counters.readFaults == 0) break;
+            SSF_ASSERT(counts[w] != 0xfffffffful);
+        }
+        SSF_ASSERT((r > SSF_FSR_UT_SECTORS) &&
+                   ((refused > 0) == (counts[w] > SSF_FSR_UT_SECTORS)));
+    }
+    SSFFSRUnmount(&ref);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a flash that stops answering during Mount, plain and encrypted.                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTOutage(void)
+{
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+
+    _ssfFSRUTKeyOpt = NULL;
+    _SSFFSRUTOutageOnce();
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+    _SSFFSRUTOutageOnce();
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    _ssfFSRUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Reads with reader into a buffer of bufSize bytes (bufSize 0: a length query) and asserts the  */
 /* outcome.                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
@@ -6762,6 +6845,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTHeaderNeverReads();
     _SSFFSRUTReadQuery();
     _SSFFSRUTNoAnswer();
+    _SSFFSRUTOutage();
     _SSFFSRUTFailWipes();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();

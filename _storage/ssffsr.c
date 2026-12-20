@@ -281,20 +281,57 @@ static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads len bytes at offset into buf, retrying once; returns false only if both reads fail.     */
+/* Returns true if any sector header reads, whatever it holds: the flash answers.                */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadAgain(void *ctx, uint32_t offset, uint8_t *buf, size_t len)
+static SSF_NOINLINE bool _SSFFSRIsAnswering(const SSFFSRVol_t *vol)
+{
+    uint8_t buf[SSF_FSR_HEADER_SIZE];
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (i = 0; i < vol->sectorCount; i++)
+    { if (SSF_FSR_PORT_READ(vol->ctx, SSF_FSR_SECTOR_OFFSET(i), buf, sizeof(buf))) return true; }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if len bytes at offset were read into buf. In volOpt's Mount, a failed read is   */
+/* made again once the flash is seen to answer, so a failure is the unit's; if the flash does    */
+/* not answer, the guard notes it for Mount (FS-34).                                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRRead(SSFFSRVol_t *volOpt, void *ctx, uint32_t offset, uint8_t *buf, size_t len)
 {
     SSF_REQUIRE(buf != NULL);
     SSF_REQUIRE(len > 0);
 
-    return SSF_FSR_PORT_READ(ctx, offset, buf, len) || SSF_FSR_PORT_READ(ctx, offset, buf, len);
+    /* Was the flash seen not to answer? Nothing more is asked of it */
+    if ((volOpt != NULL) && (volOpt->readGuard == SSF_FSR_GUARD_SILENT)) return false;
+    if (SSF_FSR_PORT_READ(ctx, offset, buf, len)) return true;
+    if ((volOpt == NULL) || (volOpt->readGuard != SSF_FSR_GUARD_ON)) return false;
+    /* Does the flash answer? */
+    if (_SSFFSRIsAnswering(volOpt)) return SSF_FSR_PORT_READ(ctx, offset, buf, len);
+    volOpt->readGuard = SSF_FSR_GUARD_SILENT;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads len bytes at offset into buf, retrying once; returns false only if both reads fail.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReadAgain(SSFFSRVol_t *volOpt, void *ctx, uint32_t offset, uint8_t *buf,
+                             size_t len)
+{
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(len > 0);
+
+    return _SSFFSRRead(volOpt, ctx, offset, buf, len) ||
+           _SSFFSRRead(volOpt, ctx, offset, buf, len);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if len bytes at offset read back erased.                                         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRIsBlank(void *ctx, uint32_t offset, uint32_t len)
+static bool _SSFFSRIsBlank(SSFFSRVol_t *volOpt, void *ctx, uint32_t offset, uint32_t len)
 {
     uint8_t work[SSF_FSR_WORK_BUF_SIZE];
     uint32_t done;
@@ -305,7 +342,7 @@ static bool _SSFFSRIsBlank(void *ctx, uint32_t offset, uint32_t len)
     for (done = 0; done < len; done += (uint32_t)chunk)
     {
         chunk = SSF_MIN((size_t)(len - done), sizeof(work));
-        if (_SSFFSRReadAgain(ctx, offset + done, work, chunk) == false) return false;
+        if (_SSFFSRReadAgain(volOpt, ctx, offset + done, work, chunk) == false) return false;
         if (_SSFFSRIsErased(work, chunk) == false) return false;
     }
     return true;
@@ -319,7 +356,7 @@ static bool _SSFFSREraseVerify(void *ctx, uint16_t i)
     SSF_REQUIRE(((uint64_t)SSF_FSR_SECTOR_OFFSET(i) + SSF_FSR_SECTOR_SIZE) <= 0xfffffffful);
 
     if (SSF_FSR_PORT_ERASE_START(ctx, SSF_FSR_SECTOR_OFFSET(i)) == false) return false;
-    return _SSFFSRIsBlank(ctx, SSF_FSR_SECTOR_OFFSET(i), SSF_FSR_SECTOR_SIZE);
+    return _SSFFSRIsBlank(NULL, ctx, SSF_FSR_SECTOR_OFFSET(i), SSF_FSR_SECTOR_SIZE);
 }
 
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -381,7 +418,7 @@ static bool _SSFFSRIsHeaderAuthentic(const SSFFSRVol_t *volOpt, const uint8_t *b
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if sector i's header decodes and authenticates; *isFailOutOpt: the read failed.  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadHeaderOrFail(const SSFFSRVol_t *volOpt, void *ctx, uint16_t i,
+static bool _SSFFSRReadHeaderOrFail(SSFFSRVol_t *volOpt, void *ctx, uint16_t i,
                                     SSFFSRHeader_t *hdrOut, uint8_t *rawOutOpt,
                                     bool *isFailOutOpt)
 {
@@ -391,7 +428,7 @@ static bool _SSFFSRReadHeaderOrFail(const SSFFSRVol_t *volOpt, void *ctx, uint16
 
     SSF_REQUIRE(hdrOut != NULL);
 
-    isRead = SSF_FSR_PORT_READ(ctx, SSF_FSR_SECTOR_OFFSET(i), buf, SSF_FSR_HEADER_SIZE);
+    isRead = _SSFFSRRead(volOpt, ctx, SSF_FSR_SECTOR_OFFSET(i), buf, SSF_FSR_HEADER_SIZE);
     if (isFailOutOpt != NULL) *isFailOutOpt = (isRead == false);
     if ((isRead == false) || (_SSFFSRHeaderDecode(buf, SSF_FSR_HEADER_SIZE, hdrOut) == false))
     {
@@ -409,7 +446,7 @@ static bool _SSFFSRReadHeaderOrFail(const SSFFSRVol_t *volOpt, void *ctx, uint16
 /* --------------------------------------------------------------------------------------------- */
 /* As _SSFFSRReadHeaderOrFail, retrying a failed read once; *isFailOutOpt: both reads failed.    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadHeader(const SSFFSRVol_t *volOpt, void *ctx, uint16_t i,
+static bool _SSFFSRReadHeader(SSFFSRVol_t *volOpt, void *ctx, uint16_t i,
                               SSFFSRHeader_t *hdrOut, uint8_t *rawOutOpt, bool *isFailOutOpt)
 {
     bool isFail;
@@ -579,7 +616,7 @@ static void _SSFFSRKeepPayload(uint8_t *payloadOutOpt, uint32_t done, const uint
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if a record's CRC or tag is good; copies out the checked, decrypted payload.     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint64_t nonce,
+static bool _SSFFSRIsRecordGood(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint64_t nonce,
                                 uint64_t start, uint32_t pos, const SSFFSRRecHdr_t *rec,
                                 uint8_t *payloadOutOpt)
 {
@@ -606,8 +643,8 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq
         uint64_t recNonce;
         bool isGood;
 
-        if ((_SSFFSRReadAgain(vol->ctx, offset, stored, SSF_FSR_REC_HDR_SIZE) == false) ||
-            (_SSFFSRReadAgain(vol->ctx, offset + len, &stored[SSF_FSR_REC_HDR_SIZE],
+        if ((_SSFFSRReadAgain(vol, vol->ctx, offset, stored, SSF_FSR_REC_HDR_SIZE) == false) ||
+            (_SSFFSRReadAgain(vol, vol->ctx, offset + len, &stored[SSF_FSR_REC_HDR_SIZE],
                               SSF_FSR_ENC_CHECK_SIZE) == false))
         { return false; }
         recNonce = _SSFFSRGetU64(&stored[SSF_FSR_REC_HDR_SIZE + SSF_FSR_TAG_SIZE]);
@@ -616,7 +653,7 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq
         for (done = SSF_FSR_REC_HDR_SIZE; done < len; done += (uint32_t)chunk)
         {
             chunk = SSF_MIN((size_t)(len - done), sizeof(work));
-            if (_SSFFSRReadAgain(vol->ctx, offset + done, work, chunk) == false)
+            if (_SSFFSRReadAgain(vol, vol->ctx, offset + done, work, chunk) == false)
             {
                 SSFAESCMACDeInit(&cmac);
                 return false;
@@ -638,11 +675,11 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq
     for (done = 0; done < len; done += (uint32_t)chunk)
     {
         chunk = SSF_MIN((size_t)(len - done), sizeof(work));
-        if (_SSFFSRReadAgain(vol->ctx, offset + done, work, chunk) == false) return false;
+        if (_SSFFSRReadAgain(vol, vol->ctx, offset + done, work, chunk) == false) return false;
         crc = SSFCRC32(work, chunk, crc);
         _SSFFSRKeepPayload(payloadOutOpt, done, work, chunk);
     }
-    if (_SSFFSRReadAgain(vol->ctx, offset + len, stored, SSF_FSR_REC_CRC_SIZE) == false)
+    if (_SSFFSRReadAgain(vol, vol->ctx, offset + len, stored, SSF_FSR_REC_CRC_SIZE) == false)
     { return false; }
     return SSF_GETU32LE(stored) == crc;
 }
@@ -673,7 +710,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     while ((SSF_FSR_SECTOR_SIZE - pos) >= SSF_FSR_REC_HDR_SIZE)
     {
         /* Erased header: the end; anything else must be a record that fits the sector */
-        if (_SSFFSRReadAgain(vol->ctx, base + pos, buf, sizeof(buf)) == false)
+        if (_SSFFSRReadAgain(vol, vol->ctx, base + pos, buf, sizeof(buf)) == false)
         { isTorn = true; break; }
         if (_SSFFSRIsErased(buf, sizeof(buf))) break;
         if (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false) { isTorn = true; break; }
@@ -730,7 +767,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
 
     /* Is anything after the last record not blank? A torn program can leave its header erased */
     if ((isTorn == false) &&
-        (_SSFFSRIsBlank(vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false))
+        (_SSFFSRIsBlank(vol, vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false))
     { isTorn = true; }
     vol->headPos = pos;
     vol->isHeadClosed = isTorn;
@@ -744,7 +781,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the sector after i has no valid header but a header region not erased.        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRIsLostAfter(const SSFFSRVol_t *volOpt, void *ctx, uint16_t i, uint16_t n)
+static bool _SSFFSRIsLostAfter(SSFFSRVol_t *volOpt, void *ctx, uint16_t i, uint16_t n)
 {
     SSFFSRHeader_t h;
     uint16_t j;
@@ -754,7 +791,7 @@ static bool _SSFFSRIsLostAfter(const SSFFSRVol_t *volOpt, void *ctx, uint16_t i,
 
     j = (uint16_t)((i + 1u) % n);
     return (_SSFFSRReadHeader(volOpt, ctx, j, &h, NULL, NULL) == false) &&
-           (_SSFFSRIsBlank(ctx, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false);
+           (_SSFFSRIsBlank(volOpt, ctx, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -771,7 +808,7 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* Sets winOut to the window of at most maxCount sectors that ends at sector i.                  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRWalkWindow(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq, bool isSkip,
+static void _SSFFSRWalkWindow(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, bool isSkip,
                               uint64_t sectorStart, uint64_t streamStart, uint16_t maxCount,
                               SSFFSRWindow_t *winOut)
 {
@@ -828,7 +865,7 @@ static void _SSFFSRSetWindow(SSFFSRVol_t *vol, const SSFFSRWindow_t *win)
 /* --------------------------------------------------------------------------------------------- */
 /* Reads window sector i's header into hdrOut; returns true if ours with sequence seq.           */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadWindowHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq,
+static bool _SSFFSRReadWindowHeader(SSFFSRVol_t *vol, uint16_t i, uint32_t seq,
                                     SSFFSRHeader_t *hdrOut)
 {
     SSF_REQUIRE(vol != NULL);
@@ -879,7 +916,7 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
         memset(&dataRec, 0, sizeof(dataRec));
         while ((offset < bound) && (pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)))
         {
-            if ((_SSFFSRReadAgain(vol->ctx, SSF_FSR_SECTOR_OFFSET(j) + pos, buf,
+            if ((_SSFFSRReadAgain(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(j) + pos, buf,
                                   sizeof(buf)) == false) ||
                 (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) break;
             size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
@@ -964,7 +1001,7 @@ static bool _SSFFSRIsOtherKey(const uint8_t *key, const SSFFSRHeader_t *h)
 }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
-static uint64_t _SSFFSRBoundaryAtOrBefore(const SSFFSRVol_t *vol, uint64_t offset);
+static uint64_t _SSFFSRBoundaryAtOrBefore(SSFFSRVol_t *vol, uint64_t offset);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Rebuilds vol's ring from flash: head, window and head sector. Writes nothing. *isMisreadOut:  */
@@ -980,10 +1017,8 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt,
     uint16_t n;
     uint16_t i;
     uint16_t j;
-    uint16_t fails = 0;
     bool isAny = false;
     bool isAnyDecoded = false;
-    bool isFail;
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     uint32_t newestSequence = 0;
     uint16_t newest = 0;
@@ -1000,7 +1035,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt,
     for (i = 0; i < n; i++)
     {
         /* Does header i decode? */
-        if (_SSFFSRReadHeader(NULL, vol->ctx, i, &h, raw, &isFail))
+        if (_SSFFSRReadHeader(vol, vol->ctx, i, &h, raw, NULL))
         {
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
             /* Is it the newest decodable header so far? */
@@ -1024,18 +1059,15 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt,
                 isAny = true;
             }
         }
-        if (isFail) fails++;
     }
-    /* Did no header decode? Every read failing is a device that does not answer, not a blank one */
-    if (isAnyDecoded == false)
-    { return (fails == n) ? SSF_FSR_OUTCOME_DEVICE : SSF_FSR_OUTCOME_NOT_FORMATTED; }
+    if (isAnyDecoded == false) return SSF_FSR_OUTCOME_NOT_FORMATTED;
     if (isAny == false) return SSF_FSR_OUTCOME_KEY;   /* Headers, none authentic under the key */
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     /* Is a header newer than the head another volume's (no key, or another)? Only a torn or */
     /* altered header of this key's volume is passed over: mounting an older one would erase */
     /* the newer volume's head at the next write                                             */
     if ((keyOpt != NULL) && (newestSequence > hdr.sequence) &&
-        _SSFFSRReadHeader(NULL, vol->ctx, newest, &h, NULL, NULL) &&
+        _SSFFSRReadHeader(vol, vol->ctx, newest, &h, NULL, NULL) &&
         _SSFFSRIsOtherKey(keyOpt, &h))
     { return SSF_FSR_OUTCOME_KEY; }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
@@ -1091,7 +1123,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt,
     if (_SSFFSRReadHeader(vol, vol->ctx, j, &h, NULL, NULL))
     { *isMisreadOut = _SSFFSRIsHeaderOurs(&h, j, n) && (h.sequence > vol->headSequence); }
     /* Is it written with no header? */
-    else if (_SSFFSRIsBlank(vol->ctx, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
+    else if (_SSFFSRIsBlank(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
     {
         /* Yes, is the header after it newer than the head? */
         j = (uint16_t)((j + 1u) % n);
@@ -1297,7 +1329,7 @@ static bool _SSFFSRFinishErase(SSFFSRVol_t *vol)
 
     s = (uint16_t)((vol->head + 1u) % vol->sectorCount);
     /* Does the spare read back blank? */
-    if (_SSFFSRIsBlank(vol->ctx, SSF_FSR_SECTOR_OFFSET(s), SSF_FSR_SECTOR_SIZE))
+    if (_SSFFSRIsBlank(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(s), SSF_FSR_SECTOR_SIZE))
     {
         /* Yes, it is known blank */
         vol->spareState = SSF_FSR_SPARE_BLANK;
@@ -1322,7 +1354,7 @@ static uint64_t _SSFFSRNextStart(const SSFFSRVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 /* Sets winOut to the window Mount will walk once sector s holds the new header, from RAM.       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSROpenWindow(const SSFFSRVol_t *vol, uint16_t s, uint32_t seq, bool isSkip,
+static void _SSFFSROpenWindow(SSFFSRVol_t *vol, uint16_t s, uint32_t seq, bool isSkip,
                               uint64_t start, uint64_t streamStart, SSFFSRWindow_t *winOut)
 {
     SSFFSRHeader_t h;
@@ -1488,7 +1520,7 @@ static void _SSFFSREraseAhead(SSFFSRVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if sector i's header is ours and follows sequence prev; *isFailOut: read failed. */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadNextHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t prev,
+static bool _SSFFSRReadNextHeader(SSFFSRVol_t *vol, uint16_t i, uint32_t prev,
                                   SSFFSRHeader_t *hdrOut, bool *isFailOut)
 {
     SSF_REQUIRE(vol != NULL);
@@ -1504,7 +1536,7 @@ static bool _SSFFSRReadNextHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t p
 /* --------------------------------------------------------------------------------------------- */
 /* Finds the window sector holding offset; CORRUPT or DEVICE if a header on the way is bad.      */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSROutcome_t _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset,
+static SSFFSROutcome_t _SSFFSRFindSector(SSFFSRVol_t *vol, uint64_t offset,
                                          uint16_t *sectorOut, uint32_t *seqOut, uint64_t *nonceOut,
                                          uint64_t *startOut, uint32_t *failAtOut)
 {
@@ -1566,7 +1598,7 @@ static void _SSFFSRReaderAt(SSFFSRReader_t *reader, uint16_t i, uint32_t seq, ui
 /* --------------------------------------------------------------------------------------------- */
 /* Moves reader to the next readable window sector: OK if the next one, CORRUPT if any skipped.  */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSROutcome_t _SSFFSRReaderSkipSector(const SSFFSRVol_t *vol, SSFFSRReader_t *reader,
+static SSFFSROutcome_t _SSFFSRReaderSkipSector(SSFFSRVol_t *vol, SSFFSRReader_t *reader,
                                                uint32_t damageAt, uint32_t *failAtOut)
 {
     SSFFSRHeader_t hdr;
@@ -1618,7 +1650,7 @@ static SSFFSROutcome_t _SSFFSRReaderSkipSector(const SSFFSRVol_t *vol, SSFFSRRea
 /* --------------------------------------------------------------------------------------------- */
 /* Returns false if throughOffset is inside a record; true when it cannot be checked.            */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRIsBoundary(const SSFFSRVol_t *vol, uint64_t throughOffset)
+static bool _SSFFSRIsBoundary(SSFFSRVol_t *vol, uint64_t throughOffset)
 {
     uint8_t buf[SSF_FSR_REC_HDR_SIZE];
     SSFFSRRecHdr_t rec;
@@ -1652,7 +1684,7 @@ static bool _SSFFSRIsBoundary(const SSFFSRVol_t *vol, uint64_t throughOffset)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the record boundary at or before offset; offset unchanged when it cannot be checked.  */
 /* --------------------------------------------------------------------------------------------- */
-static uint64_t _SSFFSRBoundaryAtOrBefore(const SSFFSRVol_t *vol, uint64_t offset)
+static uint64_t _SSFFSRBoundaryAtOrBefore(SSFFSRVol_t *vol, uint64_t offset)
 {
     uint8_t buf[SSF_FSR_REC_HDR_SIZE];
     SSFFSRRecHdr_t rec;
@@ -1675,7 +1707,7 @@ static uint64_t _SSFFSRBoundaryAtOrBefore(const SSFFSRVol_t *vol, uint64_t offse
     {
         /* Does no header fit before the sector end? Then offset is in the sector's unused end */
         if (pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) return cur;
-        if ((_SSFFSRReadAgain(vol->ctx, SSF_FSR_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) ==
+        if ((_SSFFSRReadAgain(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) ==
              false) || (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) return offset;
         pos += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
         next = start + (pos - SSF_FSR_RECORD_AREA);
@@ -1926,8 +1958,9 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
                  size_t keyLen, const uint8_t *seedOpt, SSFFSROutcome_t *outcomeOutOpt)
 {
-    SSFFSROutcome_t outcome;
-    bool isMisread;
+    SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_OK;
+    uint8_t pass;
+    bool isMisread = false;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic != SSF_FSR_INIT_MAGIC);
@@ -1936,17 +1969,19 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
     SSF_REQUIRE((keyOpt == NULL) == (seedOpt == NULL));
     _SSFFSRRequirePortGeometry(ctxOpt, sectorCount);
 
-    memset(vol, 0, sizeof(SSFFSRVol_t));
-    vol->ctx = ctxOpt;
-    vol->sectorCount = sectorCount;
-    outcome = _SSFFSRMountScan(vol, keyOpt, &isMisread);
     /* Was a header misread? Scan once more; a second misread mounts as found (FSR-6) */
-    if ((outcome == SSF_FSR_OUTCOME_OK) && isMisread)
+    for (pass = 0; (pass == 0) || ((pass == 1u) && (outcome == SSF_FSR_OUTCOME_OK) && isMisread);
+         pass++)
     {
         _SSFFSRZeroVol(vol);
         vol->ctx = ctxOpt;
         vol->sectorCount = sectorCount;
+        vol->readGuard = SSF_FSR_GUARD_ON;
         outcome = _SSFFSRMountScan(vol, keyOpt, &isMisread);
+        /* Did the flash stop answering on the way? What was not read would count as lost, and */
+        /* a later open would erase it (FS-34)                                                 */
+        if (vol->readGuard == SSF_FSR_GUARD_SILENT) outcome = SSF_FSR_OUTCOME_DEVICE;
+        vol->readGuard = SSF_FSR_GUARD_OFF;
     }
     if (outcome != SSF_FSR_OUTCOME_OK)
     {

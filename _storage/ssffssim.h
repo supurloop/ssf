@@ -111,6 +111,8 @@ typedef struct
     uint32_t readFaultRemaining;
     SSFFSSimReadFault_t readFaultKind;
     bool isReadFaultArmed;
+    uint32_t readOutageStart;          /* Reads left before the outage */
+    uint32_t readOutageCount;          /* Reads the outage still fails, 0 if none */
     uint32_t unreadable[SSF_FS_SIM_MAX_UNREADABLE];
     uint16_t unreadableCount;
     uint32_t decayed[SSF_FS_SIM_MAX_DECAYED];
@@ -141,6 +143,7 @@ void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex);
 void SSFFSSimFailKindAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimFail_t kind);
 void SSFFSSimReadFaultAt(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
                          SSFFSSimReadFault_t kind);
+void SSFFSSimReadOutageAt(SSFFSSim_t *sim, uint32_t readIndex, uint32_t count);
 void SSFFSSimPowerOn(SSFFSSim_t *sim);
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset);

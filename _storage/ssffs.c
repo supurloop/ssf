@@ -54,6 +54,10 @@
 #define SSF_FS_SLOT_OFFSET(i, k) \
     (SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_REGION + ((uint32_t)(k) * SSF_FS_SLOT_REGION))
 #define SSF_FS_NO_SECTOR (0xffffu)
+/* Read guard: on in Mount and ReadFile, where a flash that does not answer must not count as loss */
+#define SSF_FS_GUARD_OFF (0u)
+#define SSF_FS_GUARD_ON (1u)
+#define SSF_FS_GUARD_SILENT (2u)       /* On, and the flash did not answer */
 #define SSF_FS_SECTOR_CAP (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION)
 #define SSF_FS_TOMB_REGION (2u * SSF_FS_SLOT_REGION)   /* A tombstone and its copy */
 #define SSF_FS_SEQ_CEILING (0xffffffffffffffffull)   /* Never written; next == it: read only */
@@ -452,9 +456,75 @@ static bool _SSFFSReadHeader(void *ctx, uint16_t i, SSFFSHeader_t *hdrOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if any header copy on the volume reads, whatever it holds: the flash answers.    */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFFSIsAnswering(const SSFFSVol_t *vol)
+{
+    uint8_t buf[SSF_FS_HEADER_SIZE];
+    uint16_t i;
+    uint8_t c;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        for (c = 0; c < 2u; c++)
+        {
+            if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(c),
+                                 buf, sizeof(buf))) return true;
+        }
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true after a failed read if it is worth reading again: the read guard is on and the   */
+/* flash answers. If it does not answer, the guard notes it for Mount or ReadFile (FS-34).       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsReadWorthwhile(SSFFSVol_t *vol)
+{
+    SSF_REQUIRE(vol != NULL);
+
+    if (vol->readGuard != SSF_FS_GUARD_ON) return false;
+    if (_SSFFSIsAnswering(vol)) return true;
+    vol->readGuard = SSF_FS_GUARD_SILENT;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if len bytes of the volume at offset were read into buf. With the read guard on, */
+/* a failed read is made again once the flash is seen to answer, so a failure is the unit's.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRead(SSFFSVol_t *vol, uint32_t offset, uint8_t *buf, size_t len)
+{
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(buf != NULL);
+
+    /* Was the flash seen not to answer? Nothing more is asked of it */
+    if (vol->readGuard == SSF_FS_GUARD_SILENT) return false;
+    return SSF_FS_PORT_READ(vol->ctx, offset, buf, len) ||
+           (_SSFFSIsReadWorthwhile(vol) && SSF_FS_PORT_READ(vol->ctx, offset, buf, len));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* As _SSFFSReadAnyHeader, under the read guard.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMountReadHeader(SSFFSVol_t *vol, uint16_t i, SSFFSHeader_t *hdrOut)
+{
+    uint8_t readErrs;
+
+    SSF_REQUIRE(vol != NULL);
+
+    if (vol->readGuard == SSF_FS_GUARD_SILENT) return false;
+    if (_SSFFSReadAnyHeader(vol->ctx, i, hdrOut, &readErrs)) return true;
+    return (readErrs > 0u) && _SSFFSIsReadWorthwhile(vol) &&
+           _SSFFSReadAnyHeader(vol->ctx, i, hdrOut, NULL);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if both obsolete units of sector i read as programmed or are unreadable.         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsObsolete(void *ctx, uint16_t i)
+static bool _SSFFSIsObsolete(SSFFSVol_t *vol, uint16_t i)
 {
     uint8_t unit[SSF_FS_PROGRAM_UNIT];
     uint8_t c;
@@ -464,8 +534,8 @@ static bool _SSFFSIsObsolete(void *ctx, uint16_t i)
     for (c = 0; c < 2u; c++)
     {
         /* Is this unit readable and still erased? */
-        if (SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_OBSOLETE_OFFSET(c), unit,
-                             sizeof(unit)) && _SSFFSIsErased(unit, sizeof(unit))) return false;
+        if (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_OBSOLETE_OFFSET(c), unit,
+                       sizeof(unit)) && _SSFFSIsErased(unit, sizeof(unit))) return false;
     }
     return true;
 }
@@ -722,7 +792,7 @@ static bool _SSFFSIsDataPlaced(const SSFFSSlot_t *slot, uint16_t k)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if slot k of sector i reads as a valid slot, decoded to slot.                    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSReadSlot(const SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSSlot_t *slotOut)
+static bool _SSFFSReadSlot(SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSSlot_t *slotOut)
 {
     uint8_t buf[SSF_FS_SLOT_SIZE];
 
@@ -731,18 +801,17 @@ static bool _SSFFSReadSlot(const SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSS
 
     /* A read that fails or does not decode is read again: one wrong read must not hide a */
     /* file from Mount (FS-25)                                                            */
-    if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) &&
+    if (_SSFFSRead(vol, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) &&
         _SSFFSSlotDecode(buf, sizeof(buf), slotOut))
     { return _SSFFSIsDataPlaced(slotOut, k); }
-    if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false)
-    { return false; }
+    if (_SSFFSRead(vol, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false) return false;
     return _SSFFSSlotDecode(buf, sizeof(buf), slotOut) && _SSFFSIsDataPlaced(slotOut, k);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns crc continued over the length data bytes at offset in sector i, false if unreadable.  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSCRCData(const SSFFSVol_t *vol, uint16_t i, uint32_t offset, uint32_t length,
+static bool _SSFFSCRCData(SSFFSVol_t *vol, uint16_t i, uint32_t offset, uint32_t length,
                           uint32_t *crcInOut)
 {
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
@@ -755,8 +824,8 @@ static bool _SSFFSCRCData(const SSFFSVol_t *vol, uint16_t i, uint32_t offset, ui
     for (done = 0; done < length; done += (uint32_t)chunk)
     {
         chunk = SSF_MIN((size_t)(length - done), sizeof(work));
-        if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + offset + done, work,
-                             chunk) == false) return false;
+        if (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + offset + done, work, chunk) == false)
+        { return false; }
         *crcInOut = SSFCRC32(work, (uint32_t)chunk, *crcInOut);
     }
     return true;
@@ -766,7 +835,7 @@ static bool _SSFFSCRCData(const SSFFSVol_t *vol, uint16_t i, uint32_t offset, ui
 /* Returns true if the data of slot, in sector i, matches its extent CRC; a read that fails or  */
 /* does not match is read again once: one wrong read must not hide a file (FS-25).              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsExtentGood(const SSFFSVol_t *vol, uint16_t i, const SSFFSSlot_t *slot)
+static bool _SSFFSIsExtentGood(SSFFSVol_t *vol, uint16_t i, const SSFFSSlot_t *slot)
 {
     uint32_t crc = SSF_CRC32_INITIAL;
 
@@ -782,7 +851,7 @@ static bool _SSFFSIsExtentGood(const SSFFSVol_t *vol, uint16_t i, const SSFFSSlo
 /* --------------------------------------------------------------------------------------------- */
 /* Advances (*iInOut, *kInOut) to the next valid slot of a data sector; false when none remain.  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSNextSlot(const SSFFSVol_t *vol, uint16_t *iInOut, uint16_t *kInOut,
+static bool _SSFFSNextSlot(SSFFSVol_t *vol, uint16_t *iInOut, uint16_t *kInOut,
                            bool *isFirstInOut, SSFFSSlot_t *slotOut)
 {
     SSF_REQUIRE(vol != NULL);
@@ -846,13 +915,13 @@ static uint32_t _SSFFSGapBottom(SSFFSVol_t *vol, uint16_t i, uint32_t start, uin
     {
         chunk = SSF_MIN((size_t)(bottom - pos), sizeof(work));
         /* Is the chunk unreadable? */
-        if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + pos, work, chunk) == false)
+        if (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos, work, chunk) == false)
         {
             /* Yes, find its first unreadable or programmed unit */
             for (j = 0; j < chunk; j += SSF_FS_PROGRAM_UNIT)
             {
-                if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + pos + (uint32_t)j, work,
-                                     SSF_FS_PROGRAM_UNIT) == false) return pos + (uint32_t)j;
+                if (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos + (uint32_t)j, work,
+                               SSF_FS_PROGRAM_UNIT) == false) return pos + (uint32_t)j;
                 if (_SSFFSIsErased(work, SSF_FS_PROGRAM_UNIT) == false)
                 { return pos + (uint32_t)j; }
             }
@@ -874,7 +943,7 @@ static uint32_t _SSFFSGapBottom(SSFFSVol_t *vol, uint16_t i, uint32_t start, uin
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if len bytes of the volume at offset all read 0xFF.                              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSCheckErased(const SSFFSVol_t *vol, uint32_t offset, uint32_t len)
+static bool _SSFFSCheckErased(SSFFSVol_t *vol, uint32_t offset, uint32_t len)
 {
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
     uint32_t done;
@@ -885,7 +954,7 @@ static bool _SSFFSCheckErased(const SSFFSVol_t *vol, uint32_t offset, uint32_t l
     for (done = 0; done < len; done += chunk)
     {
         chunk = SSF_MIN(len - done, (uint32_t)sizeof(work));
-        if (SSF_FS_PORT_READ(vol->ctx, offset + done, work, chunk) == false) return false;
+        if (_SSFFSRead(vol, offset + done, work, chunk) == false) return false;
         if (_SSFFSIsErased(work, chunk) == false) return false;
     }
     return true;
@@ -902,9 +971,9 @@ static bool _SSFFSCheckHeaderCopies(SSFFSVol_t *vol, uint16_t i)
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(i < vol->sectorCount);
 
-    if ((SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i), a, sizeof(a)) == false) ||
-        (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(1), b,
-                          sizeof(b)) == false)) return false;
+    if ((_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i), a, sizeof(a)) == false) ||
+        (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(1), b,
+                    sizeof(b)) == false)) return false;
     return (memcmp(a, b, sizeof(a)) == 0);
 }
 
@@ -939,33 +1008,21 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     bool isDerived = false;
 #endif
-    uint16_t fails = 0;
     uint16_t i;
-    uint8_t readErrs;
 
     SSF_REQUIRE(vol != NULL);
 
     /* Newest generation and highest erase count; any foreign format version is a mismatch */
     for (i = 0; i < vol->sectorCount; i++)
     {
-        if (_SSFFSReadAnyHeader(vol->ctx, i, &hdr, &readErrs) == false)
-        {
-            if (readErrs == 2u) fails++;
-            continue;
-        }
+        if (_SSFFSMountReadHeader(vol, i, &hdr) == false) continue;
         /* Is it a foreign format version? */
         if (hdr.version != SSF_FS_FORMAT_VERSION) return SSF_FS_OUTCOME_MISMATCH;
         isAny = true;
         if (hdr.generation > gen) gen = hdr.generation;
         if (hdr.eraseCount > maxErase) maxErase = hdr.eraseCount;
     }
-    /* Was no header found? Every read failing is a device that does not answer, not a blank */
-    /* one, which the caller would format (FS-29)                                            */
-    if (isAny == false)
-    {
-        return (fails == vol->sectorCount) ? SSF_FS_OUTCOME_DEVICE :
-                                             SSF_FS_OUTCOME_NOT_FORMATTED;
-    }
+    if (isAny == false) return SSF_FS_OUTCOME_NOT_FORMATTED;
     vol->generation = gen;
 
     for (i = 0; i < vol->sectorCount; i++)
@@ -974,10 +1031,10 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         sec->eraseCount = maxErase;
         sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
         /* Does no header copy decode? */
-        if (_SSFFSReadAnyHeader(vol->ctx, i, &hdr, NULL) == false)
+        if (_SSFFSMountReadHeader(vol, i, &hdr) == false)
         {
             /* Yes, the sector is erased if blank, else it needs an erase */
-            if (_SSFFSIsSectorBlank(vol->ctx, SSF_FS_SECTOR_OFFSET(i)))
+            if (_SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE))
             { sec->state = SSF_FS_SECTOR_ERASED; }
             continue;
         }
@@ -1031,7 +1088,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
 #endif
 
         /* Is the sector retired (both obsolete units programmed or unreadable)? */
-        if (_SSFFSIsObsolete(vol->ctx, i)) continue;
+        if (_SSFFSIsObsolete(vol, i)) continue;
         /* Is it empty with a cut header? It is erased and gets both copies before it is used */
         if (_SSFFSIsHeaderCut(vol, i)) continue;
         sec->state = SSF_FS_SECTOR_DATA;
@@ -1075,7 +1132,7 @@ static bool _SSFFSPlaceLost(const uint8_t *body, uint16_t k, uint32_t *bottomInO
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true unless the slot position at pos, above dataBottom, has any written byte (FS-6).  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSMountIsSlotAreaEnd(const SSFFSVol_t *vol, uint16_t i, uint32_t pos,
+static bool _SSFFSMountIsSlotAreaEnd(SSFFSVol_t *vol, uint16_t i, uint32_t pos,
                                      uint32_t dataBottom)
 {
     uint8_t buf[SSF_FS_SLOT_PROG_SIZE];
@@ -1086,11 +1143,10 @@ static bool _SSFFSMountIsSlotAreaEnd(const SSFFSVol_t *vol, uint16_t i, uint32_t
     if ((pos + SSF_FS_SLOT_REGION) > dataBottom) return true;
     /* A cut slot whose few cleared bits came back reads erased: a written slot after it, or */
     /* one that does not read, shows the slot area goes on                                  */
-    if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) == false)
-    { return false; }
+    if (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) == false) return false;
     if (_SSFFSIsErased(buf, sizeof(buf)) == false) return false;
-    if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + pos + SSF_FS_SLOT_PROG_SIZE, buf,
-                         SSF_FS_PROGRAM_UNIT) == false) return false;
+    if (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos + SSF_FS_SLOT_PROG_SIZE, buf,
+                   SSF_FS_PROGRAM_UNIT) == false) return false;
     return _SSFFSIsErased(buf, SSF_FS_PROGRAM_UNIT);
 }
 
@@ -1098,14 +1154,15 @@ static bool _SSFFSMountIsSlotAreaEnd(const SSFFSVol_t *vol, uint16_t i, uint32_t
 /* Returns true if needs-erase sector i has a header of the volume's generation, so it was       */
 /* marked obsolete: if a cut left an obsolete unit that later reads erased, its records return.  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSMountIsRetired(const SSFFSVol_t *vol, uint16_t i)
+static bool _SSFFSMountIsRetired(SSFFSVol_t *vol, uint16_t i)
 {
     SSFFSHeader_t hdr;
 
     SSF_REQUIRE(vol != NULL);
 
     return (vol->sector[i].state == SSF_FS_SECTOR_NEEDS_ERASE) &&
-           _SSFFSReadHeader(vol->ctx, i, &hdr) && (hdr.generation == vol->generation);
+           _SSFFSMountReadHeader(vol, i, &hdr) && (hdr.version == SSF_FS_FORMAT_VERSION) &&
+           (hdr.generation == vol->generation);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1146,10 +1203,9 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             pos = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
             /* Would slot k reach the data? */
             if ((pos + SSF_FS_SLOT_REGION) > sec->dataBottom) break;
-            isBodyRead = SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + pos, body,
-                                          sizeof(body));
-            isStatusRead = SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + pos +
-                                            SSF_FS_SLOT_PROG_SIZE, status, sizeof(status));
+            isBodyRead = _SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos, body, sizeof(body));
+            isStatusRead = _SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos + SSF_FS_SLOT_PROG_SIZE,
+                                      status, sizeof(status));
 
             /* Is the slot fully erased, ending the slot area unless a written slot follows? */
             if (isBodyRead && isStatusRead && _SSFFSIsErased(body, sizeof(body)) &&
@@ -1217,7 +1273,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the candidate is complete (all extents, file CRC, length); sets its length.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsVersionCompleteOnce(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
+static bool _SSFFSIsVersionCompleteOnce(SSFFSVol_t *vol, SSFFSVersion_t *ver,
                                         const SSFFSMountScratch_t *scr)
 {
     SSFFSSlot_t slot;
@@ -1253,7 +1309,7 @@ static bool _SSFFSIsVersionCompleteOnce(const SSFFSVol_t *vol, SSFFSVersion_t *v
 /* Returns true if the candidate is complete, checked again once if not: one wrong read must not */
 /* hide a file (FS-25).                                                                          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
+static bool _SSFFSIsVersionComplete(SSFFSVol_t *vol, SSFFSVersion_t *ver,
                                     const SSFFSMountScratch_t *scr)
 {
     SSF_REQUIRE(vol != NULL);
@@ -1266,7 +1322,7 @@ static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if slot is the relocation source of the copy at loc, or loc is unreadable.       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsSourceOf(const SSFFSVol_t *vol, const SSFFSSlot_t *slot, const SSFFSLoc_t *loc)
+static bool _SSFFSIsSourceOf(SSFFSVol_t *vol, const SSFFSSlot_t *slot, const SSFFSLoc_t *loc)
 {
     SSFFSSlot_t copy;
 
@@ -2452,7 +2508,7 @@ static void _SSFFSTagOf(const SSFFSVol_t *vol, const char *nameStr, const uint8_
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if stored bytes [off, off + n) of ver were read into dataOut.                    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSReadStored(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, uint32_t off,
+static bool _SSFFSReadStored(SSFFSVol_t *vol, const SSFFSVersion_t *ver, uint32_t off,
                              uint8_t *dataOut, uint32_t n)
 {
     SSFFSSlot_t slot;
@@ -2473,8 +2529,8 @@ static bool _SSFFSReadStored(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, u
             /* Yes, read its part */
             from = off - at;
             k = SSF_MIN(n, (uint32_t)slot.length - from);
-            if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(ver->ext[x].sector) +
-                                 slot.offset + from, dataOut, k) == false) return false;
+            if (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(ver->ext[x].sector) + slot.offset + from,
+                           dataOut, k) == false) return false;
             dataOut += k;
             off += k;
             n -= k;
@@ -2487,7 +2543,7 @@ static bool _SSFFSReadStored(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, u
 /* --------------------------------------------------------------------------------------------- */
 /* Reads ver's checked plaintext into bufOut: OK, CORRUPT or AUTH_FAIL (zeroed on failure).      */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSReadVersionOnce(const SSFFSVol_t *vol, const char *nameStr,
+static SSFFSOutcome_t _SSFFSReadVersionOnce(SSFFSVol_t *vol, const char *nameStr,
                                             const SSFFSVersion_t *ver, uint8_t *bufOut)
 {
     uint8_t tag[SSF_FS_TAG_SIZE];
@@ -2533,7 +2589,7 @@ static SSFFSOutcome_t _SSFFSReadVersionOnce(const SSFFSVol_t *vol, const char *n
         if (k > 0)
         {
             /* Yes, read them to the local tag */
-            if (SSF_FS_PORT_READ(vol->ctx, addr, &tag[at], k) == false) { isOK = false; break; }
+            if (_SSFFSRead(vol, addr, &tag[at], k) == false) { isOK = false; break; }
             extCRC = SSFCRC32(&tag[at], k, extCRC);
             fileCRC = SSFCRC32(&tag[at], k, fileCRC);
         }
@@ -2541,8 +2597,8 @@ static SSFFSOutcome_t _SSFFSReadVersionOnce(const SSFFSVol_t *vol, const char *n
         if (slot.length > k)
         {
             /* Yes, read them to the caller's buffer */
-            if (SSF_FS_PORT_READ(vol->ctx, addr + k, &bufOut[(at + k) - skip], slot.length - k) ==
-                false) { isOK = false; break; }
+            if (_SSFFSRead(vol, addr + k, &bufOut[(at + k) - skip], slot.length - k) == false)
+            { isOK = false; break; }
             extCRC = SSFCRC32(&bufOut[(at + k) - skip], slot.length - k, extCRC);
             fileCRC = SSFCRC32(&bufOut[(at + k) - skip], slot.length - k, fileCRC);
         }
@@ -2583,7 +2639,7 @@ static SSFFSOutcome_t _SSFFSReadVersionOnce(const SSFFSVol_t *vol, const char *n
 /* Reads ver as _SSFFSReadVersionOnce(), again once if CORRUPT: one bad read must not demote an  */
 /* intact version, which reclaim would then erase (FS-31).                                       */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameStr,
+static SSFFSOutcome_t _SSFFSReadVersion(SSFFSVol_t *vol, const char *nameStr,
                                         const SSFFSVersion_t *ver, uint8_t *bufOut)
 {
     SSFFSOutcome_t result;
@@ -2600,7 +2656,7 @@ static SSFFSOutcome_t _SSFFSReadVersion(const SSFFSVol_t *vol, const char *nameS
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if writing data would store exactly the bytes of ent's current version.          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsSame(const SSFFSVol_t *vol, const SSFFSEntry_t *ent, const uint8_t *data,
+static bool _SSFFSIsSame(SSFFSVol_t *vol, const SSFFSEntry_t *ent, const uint8_t *data,
                          size_t dataLen, const uint8_t *tagOpt)
 {
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
@@ -3061,7 +3117,7 @@ static SSFFSOutcome_t _SSFFSRebuildTomb(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint
 /* Returns true if the extents of ver held in victim v fit dest beside the rest of v's live      */
 /* records, with a slot to spare as a step plan keeps; false if one of their slots is unreadable. */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSFitsWithRest(const SSFFSVol_t *vol, const SSFFSVersion_t *ver, uint16_t v,
+static bool _SSFFSFitsWithRest(SSFFSVol_t *vol, const SSFFSVersion_t *ver, uint16_t v,
                                uint16_t dest)
 {
     SSFFSSlot_t slot;
@@ -3434,7 +3490,7 @@ static SSFFSOutcome_t _SSFFSSpaceStep(SSFFSVol_t *vol, bool isDo)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the cheapest sector holding a record older than a needed tombstone, or NO_SECTOR.     */
 /* --------------------------------------------------------------------------------------------- */
-static SSF_NOINLINE uint16_t _SSFFSReleaseVictim(const SSFFSVol_t *vol)
+static SSF_NOINLINE uint16_t _SSFFSReleaseVictim(SSFFSVol_t *vol)
 {
     bool mark[SSF_FS_MAX_SECTORS];
     SSFFSSlot_t slot;
@@ -3652,6 +3708,7 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
     memset(vol, 0, sizeof(SSFFSVol_t));
     vol->ctx = ctxOpt;
     vol->sectorCount = sectorCount;
+    vol->readGuard = SSF_FS_GUARD_ON;
     outcome = _SSFFSMountSectors(vol, keyOpt);
     /* Are the sectors those of this volume and key? */
     if (outcome == SSF_FS_OUTCOME_OK)
@@ -3659,7 +3716,12 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
         /* Yes, lay out the data sectors and build the index */
         _SSFFSMountLayout(vol);
         outcome = _SSFFSMountIndex(vol);
+        if (outcome == SSF_FS_OUTCOME_OK) _SSFFSCountLive(vol);
     }
+    /* Did the flash stop answering on the way? What was not read would count as lost, and a */
+    /* later reclaim would erase it (FS-29, FS-34)                                           */
+    if (vol->readGuard == SSF_FS_GUARD_SILENT) outcome = SSF_FS_OUTCOME_DEVICE;
+    vol->readGuard = SSF_FS_GUARD_OFF;
     /* Did Mount fail? */
     if (outcome != SSF_FS_OUTCOME_OK)
     {
@@ -3668,7 +3730,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
         _SSFFSSetOutcome(outcomeOutOpt, outcome);
         return false;
     }
-    _SSFFSCountLive(vol);
     SSF_FS_THREAD_SYNC_INIT(vol);
     vol->magic = SSF_FS_INIT_MAGIC;
     _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
@@ -3823,6 +3884,12 @@ static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bu
             return false;
         }
         result = _SSFFSReadVersion(vol, ent->name, &ent->current, bufOut);
+        /* Did the flash stop answering? The index stays: the file may be whole (FS-34) */
+        if ((result != SSF_FS_OUTCOME_OK) && (vol->readGuard == SSF_FS_GUARD_SILENT))
+        {
+            result = SSF_FS_OUTCOME_DEVICE;
+            break;
+        }
         /* Did the version read? */
         if (result == SSF_FS_OUTCOME_OK)
         {
@@ -3866,7 +3933,9 @@ bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, size_t
     SSF_REQUIRE(readLenOut != NULL);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    vol->readGuard = SSF_FS_GUARD_ON;
     result = _SSFFSReadFileBody(vol, nameStr, bufOut, bufSize, readLenOut, outcomeOutOpt);
+    vol->readGuard = SSF_FS_GUARD_OFF;
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }
@@ -4405,7 +4474,7 @@ bool _SSFFSChooseStepForTest(const SSFFSSector_t *sector, uint16_t count, uint16
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if every extent of ver decodes as part of nameStr's version ver.                 */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSCheckVersion(const SSFFSVol_t *vol, const char *nameStr,
+static bool _SSFFSCheckVersion(SSFFSVol_t *vol, const char *nameStr,
                                const SSFFSVersion_t *ver)
 {
     SSFFSSlot_t slot;

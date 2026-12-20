@@ -71,15 +71,16 @@ encryption. No heap.
   that sector's records are lost. A flip in the only header (from Format until the first sector
   opens) fails Mount with `NOT_FORMATTED`.
 - **Failed reads:** a read the port reports as failed is read again; only the same read failing
-  twice in a row counts as damage. At Mount and in a sector open a record then counts as torn
-  and a sector header as decayed, so a unit that never reads back (ECC after a cut) never stops
-  the volume. If no sector header reads back at all, the flash is not answering: Mount and
-  `Format` return `DEVICE` and write nothing. `ReadRecord` returns `DEVICE` with the record not
-  passed; the same read failing again on that reader (a length query in between does not count)
-  is `CORRUPT`, moved on. Retry with the same reader: a new one starts over. A read that returns
-  wrong bytes unreported is decay to the library, except at Mount for the newest sector header:
-  if the header after the head Mount found (or after a decayed one there) then reads newer, Mount
-  scans again once, so one bad read there does not cost that sector's records.
+  twice in a row counts as damage. At Mount and in a sector open a record then counts as torn and a
+  sector header as decayed, so a unit that never reads back (ECC after a cut) never stops the
+  volume. When a read fails in Mount, it reads sector headers until one reads; if none does, the
+  flash is not answering: Mount returns `DEVICE` and writes nothing. `Format` does the same if no
+  sector header reads back. `ReadRecord` returns `DEVICE` with the record not passed; the same read
+  failing again on that reader (a length query in between does not count) is `CORRUPT`, moved on.
+  Retry with the same reader: a new one starts over. A read that returns wrong bytes unreported is
+  decay to the library, except at Mount for the newest sector header: if the header after the head
+  Mount found (or after a decayed one there) then reads newer, Mount scans again once, so one bad
+  read there does not cost that sector's records.
 - **Wear:** strict rotation wears a volume's sectors equally; volumes are not levelled against
   each other. The first sector open after each Mount erases the spare again (one extra erase per
   boot at most).
@@ -99,7 +100,7 @@ encryption. No heap.
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
   | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks and was skipped; the buffer is zeroed. |
   | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; the buffer is zeroed. |
-  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again. `Mount`, `Format`: no sector header read back (the flash is not answering); nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed. `Format`: also a header that never reads back while counters restart. |
+  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again. `Mount`, `Format`: the flash is not answering; nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed. `Format`: also a header that never reads back while counters restart. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
   | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. With the right key, the flash was altered: never mount without the key. |
@@ -470,13 +471,13 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.1–10 KB | 4 B | 1.1–2.9 KB | — |
+| 8.2–10.5 KB | 4 B | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4. The
   4 B of static RAM ties readers to their mount.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
-  Mount (984 B), then a Service that opens a sector (832 B); with it, Mount and Format deriving
-  keys (2.9 KB and 2.6 KB). With `ssffssim` as the port the measured peak is 1.1–2.9 KB.
+  Mount (1160 B), then a Service that opens a sector (992 B); with it, Mount and Format deriving
+  keys (2.9 KB and 2.6 KB). With `ssffssim` as the port the measured peak is 1.2–2.9 KB.
 - `SSFFSRVol_t` is 152 bytes (296 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
   56. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
 
@@ -574,8 +575,8 @@ mounted again.
 | `seedOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SEED_SIZE` [random bytes](#encryption), fresh at every boot |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`; `false` with `NOT_FORMATTED`, `MISMATCH`, `KEY` or `DEVICE` (no
-sector header read back: the flash is not answering, mount again; never format on it). Mount
+**Returns:** `true` with `OK`; `false` with `NOT_FORMATTED`, `MISMATCH`, `KEY` or `DEVICE` (the
+flash is not answering: mount again; never format on it). Mount
 one volume at a time.
 
 <a id="ssffsrunmount"></a>

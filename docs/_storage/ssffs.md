@@ -101,7 +101,7 @@ encryption; no heap.
   | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size |
   | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected |
   | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |
-  | `DEVICE` | `Format`, `Mount`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `Mount`, `Format`: no sector header could be read (the flash is not answering); nothing written: try again, never format on it. `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). After an erase failure, writes and reclaims can keep returning `DEVICE` until the next Mount (most likely with 2 sectors); mount again to retry the sector. |
+  | `DEVICE` | `Format`, `Mount`, `ReadFile`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `Mount`, `ReadFile`, `Format`: the [flash is not answering](#not-answering); nothing written or lost: try again, never format on it. `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). After an erase failure, writes and reclaims can keep returning `DEVICE` until the next Mount (most likely with 2 sectors); mount again to retry the sector. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header, though at least one could be read |
   | `MISMATCH` | `Mount` (false) | Formatted with another geometry or format version, or with a larger `SSF_FS_MAX_FILE_SIZE` than this build's |
   | `MISMATCH` | `Format` (false) | Format generation counter exhausted |
@@ -323,11 +323,16 @@ example in `_opt/ssffs_opt.h`):
 - **`ctx`** is the pointer given to `SSFFSFormat()` and `SSFFSMount()`.
 - **`READ` retries:** retry transient errors (bus, ECC) inside the port. ssffs reads a slot again
   once if it fails or does not decode, and a file's data again once if it fails or does not match
-  its CRC, at Mount and in `SSFFSReadFile()`; otherwise it takes `false` as a permanent loss of
-  that data: Mount may skip a file or a deletion record, and a later reclaim erases what it
-  skipped. A file whose newest version still fails its check at Mount keeps its name in the
-  index: before a new name takes that entry it is checked again, and if it reads good it is back
-  and the new name gets `TOO_MANY_FILES`.
+  its CRC, at Mount and in `SSFFSReadFile()`; otherwise, while the flash answers, it takes `false`
+  as a permanent loss of that data: Mount may skip a file or a deletion record, and a later reclaim
+  erases what it skipped. A file whose newest version still fails its check at Mount keeps its name
+  in the index: before a new name takes that entry it is checked again, and if it reads good it is
+  back and the new name gets `TOO_MANY_FILES`.
+- <a id="not-answering"></a>**Flash that stops answering:** when a read fails in `SSFFSMount()` or
+  `SSFFSReadFile()`, ssffs reads sector headers until one reads. If one does, only that place is
+  bad, and it is read again. If none does, the flash is not answering: the call returns `DEVICE`,
+  writes nothing and treats nothing as lost. A port that reports success with wrong bytes, such as
+  all `0xFF` from a chip without power, cannot be told from damage.
 - **`offset`** is relative to the volume, `0` to `sectorCount x SSF_FS_SECTOR_SIZE - 1`; the
   port adds the base address. Erases are sector-aligned; programs are multiples of
   `SSF_FS_PROGRAM_UNIT` in offset and length.
@@ -448,11 +453,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 11.7–12.7 KB | — | 0.8–2.5 KB | — |
+| 16.0–17.2 KB | — | 1.0–2.5 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 1 KB here plus its dependencies.
-- Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.3–2.5 KB.
+- Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.6–2.5 KB.
 - `SSFFSVol_t` is caller-owned: about 44 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
   bytes with default sizes, plus 88 with encryption and a mutex with thread support (870 B to
   3.7 KB).
@@ -550,8 +555,8 @@ be mounted again.
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK`); `false` with `NOT_FORMATTED`, `MISMATCH`, `KEY`,
-`TOO_MANY_FILES` or `DEVICE` (no sector header could be read: the flash is not answering, mount
-again; never format on it).
+`TOO_MANY_FILES` or `DEVICE` (the [flash is not answering](#not-answering): mount again; never
+format on it).
 
 <a id="ssffsunmount"></a>
 
@@ -623,13 +628,13 @@ bad, returns the previous one.
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSVol_t *` | Mounted volume |
 | `nameStr` | in | `const char *` | Valid file name |
-| `bufOut` | out | `uint8_t *` | File content; zeroed on `CORRUPT` and `AUTH_FAIL`. On `OLDER_VERSION`, the bytes past `*readLenOut` that the bad newer version filled are zeroed. Non-`NULL`. |
+| `bufOut` | out | `uint8_t *` | File content; zeroed on `CORRUPT`, `AUTH_FAIL` and `DEVICE`. On `OLDER_VERSION`, the bytes past `*readLenOut` that the bad newer version filled are zeroed. Non-`NULL`. |
 | `bufSize` | in | `size_t` | Size of `bufOut` |
 | `readLenOut` | out | `size_t *` | File size, also on `BUF_TOO_SMALL`. Non-`NULL`. |
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK` or `OLDER_VERSION`); `false` with `NOT_FOUND`, `BUF_TOO_SMALL`,
-`CORRUPT` or `AUTH_FAIL`.
+`CORRUPT`, `AUTH_FAIL` or `DEVICE` (the [flash is not answering](#not-answering): read again).
 
 <a id="ssffswritefile"></a>
 

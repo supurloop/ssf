@@ -75,6 +75,9 @@ extern "C" {
 #define SSF_FSR_SPARE_NOT_BLANK (0u)            /* Spare (sector after the head) not known erased */
 #define SSF_FSR_SPARE_ERASING (1u)              /* Spare erase started, not yet checked */
 #define SSF_FSR_SPARE_BLANK (2u)                /* Spare known erased */
+#define SSF_FSR_GUARD_OFF (0u)
+#define SSF_FSR_GUARD_ON (1u)                   /* Mount: a failed read asks if the flash answers */
+#define SSF_FSR_GUARD_SILENT (2u)               /* On, and the flash did not answer */
 /* Programmed size of a record of len payload bytes, check of checkSize bytes */
 #define SSF_FSR_RECORD_SIZE(len, checkSize) \
     SSF_FSR_ROUND_UP_PU(SSF_FSR_REC_HDR_SIZE + (len) + (checkSize))
@@ -101,7 +104,7 @@ typedef enum
     SSF_FSR_OUTCOME_LOST,              /* Reader's record was dropped; reader moved to oldest */
     SSF_FSR_OUTCOME_CORRUPT,           /* Record failed its check; skipped */
     SSF_FSR_OUTCOME_AUTH_FAIL,         /* Encrypted record failed authentication; skipped */
-    SSF_FSR_OUTCOME_DEVICE,            /* Flash program or erase failed */
+    SSF_FSR_OUTCOME_DEVICE,            /* Program, erase or read failed, or no answer */
     SSF_FSR_OUTCOME_NOT_FORMATTED,
     SSF_FSR_OUTCOME_MISMATCH,          /* Volume geometry or format version differs from build */
     SSF_FSR_OUTCOME_KEY,               /* Key missing, wrong, or given for an unencrypted volume */
@@ -179,6 +182,7 @@ typedef struct
     bool isHeadSkip;                   /* The head's header has SSF_FSR_HEADER_FLAG_SKIP */
     bool isSkipNext;                   /* The next open skips a sequence */
     uint8_t spareState;                /* SSF_FSR_SPARE_*, of the sector after the head */
+    uint8_t readGuard;                 /* SSF_FSR_GUARD_*: is a failed read the flash or a unit? */
     uint8_t kcv[SSF_FSR_KCV_SIZE];     /* Written to new headers; 0 when unencrypted */
     uint8_t salt[SSF_FSR_SALT_SIZE];   /* Written to new headers; 0 when unencrypted */
 #if SSF_FSR_ENABLE_ENCRYPTION == 1

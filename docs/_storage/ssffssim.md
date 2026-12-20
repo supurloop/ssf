@@ -125,7 +125,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.1 KB | — | 680–700 B | — |
+| 3.2 KB | — | 680–700 B | — |
 
 - `SSFFSSim_t` is caller-owned: 256 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).
@@ -153,6 +153,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFFSSimFailAt(sim, opIndex)`](#ssffssimfailat) | Arm a device failure |
 | [`void SSFFSSimFailKindAt(sim, opIndex, kind)`](#ssffssimfailkindat) | Arm a device failure of a given kind |
 | [`void SSFFSSimReadFaultAt(sim, offset, readIndex, kind)`](#ssffssimreadfaultat) | Arm a one-time read failure or bit flip |
+| [`void SSFFSSimReadOutageAt(sim, readIndex, count)`](#ssffssimreadoutageat) | Make a run of reads fail, wherever they read |
 | [`void SSFFSSimPowerOn(sim)`](#ssffssimpoweron) | Restore power after a cut |
 | [`void SSFFSSimFlipBit(sim, offset, bit)`](#ssffssimflipbit) | Invert a stored bit |
 | [`bool SSFFSSimSetUnreadable(sim, offset)`](#ssffssimsetunreadable) | Make a unit fail reads |
@@ -437,6 +438,26 @@ armed read fault. Tests transient read errors and read disturb.
 | `offset` | in | `uint32_t` | Byte offset in the device |
 | `readIndex` | in | `uint32_t` | 0 = the next read covering `offset` |
 | `kind` | in | `SSFFSSimReadFault_t` | `SSF_FS_SIM_READ_FAULT_FAIL` or `SSF_FS_SIM_READ_FAULT_FLIP` |
+
+**Returns:** nothing.
+
+<a id="ssffssimreadoutageat"></a>
+
+### [↑](#functions) [`void SSFFSSimReadOutageAt()`](#functions)
+
+```c
+void SSFFSSimReadOutageAt(SSFFSSim_t *sim, uint32_t readIndex, uint32_t count);
+```
+
+Makes `count` reads in a row fail, whatever they read, after `readIndex` more reads; then reads
+work again. Each failure counts in `readFaults`. Reads with the power off do not count. Replaces
+any armed outage. Tests a flash that stops answering for a while.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `readIndex` | in | `uint32_t` | 0 = from the next read |
+| `count` | in | `uint32_t` | Reads that fail; `0` ends an outage, `0xffffffff` in practice never ends |
 
 **Returns:** nothing.
 

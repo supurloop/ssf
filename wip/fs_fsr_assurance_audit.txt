@@ -107,7 +107,19 @@ FSR-10  A record torn by a cut can read as CORRUPT twice (test or doc; no data l
         with 100, 120, 200 and 256. The reader gives CORRUPT twice after a torn record, then the
         next record correctly; the test and ssffsr.md say once. The cause is not established.
 
-FSR-9   One wrong read at Mount hides records and can move a cursor back
+FSR-9   DONE 2026-12-20: one wrong read at Mount hid records and could move a cursor back
+        Fixed: in Mount a sector header, record header or record that fails its check is read once
+        more. The same probe after the fix: no record hidden and no cursor moved back in any case. A
+        Mount of a full 16-sector volume (4 KB, PU 16) reads 4% more bytes, of a fresh one 31%.
+        The check that the head is blank after its last record stays strict: the weak bits of a tear
+        can read blank the second time. A wrong read there closes the sector early and hides
+        nothing; a reader may then get one CORRUPT at that end.
+        Test _SSFFSRUTMountMisread: one flipped bit in every read Mount makes of the bytes it
+        samples. 4 of 6 mutants caught. The two left: the flag that both header reads failed, used
+        by Format; and the second scan of FSR-6, which the new retry covers for one wrong read. It
+        is kept for worse cases, but no test reaches it now.
+        Outside Mount (ReadRecord, Service) a wrong read still counts as decay. What follows is the
+        finding as made.
         Affects LR14 and LR07. A wrong (not failed) read of a record header or cursor at Mount is
         taken as a torn record. Records were missing for that mount with no outcome in 242 of 984
         cases (PU 1), 250 of 953 (PU 1 encrypted), 23 of 166 and 22 of 186 (PU 16). The cursor came
@@ -133,8 +145,8 @@ FS-30   ssffs headers, slots and deletion records are not authenticated
         Refutes AS10 (decision 6). They carry CRCs only. Known when the decision was made; needs the
         format change.
 
-Order I would fix the rest in: FSR-9, FSR-10, AES-2, then FS-30 with FS-33, and AES-1 as a project
-of its own.
+Order I would fix the rest in: FSR-10, AES-2, then FS-30 with FS-33, and AES-1 as a project of its
+own.
 
 Observation, not a finding: one bad read during an ssffs reclaim gives DEVICE and excludes a sector
 until the next Mount (601 of 601 at PU 1, 266 of 268 at PU 16). No content was lost. Nothing in the
@@ -144,13 +156,13 @@ spec forbids it.
 SUMMARY
 =====================================================================================================
 76 assurances.
-Implementation: MET 68, PARTLY 4, NOT MET 4
+Implementation: MET 70, PARTLY 2, NOT MET 4
   NOT MET: AS06, AS08, AS10, LS09
-  PARTLY: LR02, LR07, LR14, LS08
-Test: PROVEN 48, PARTLY 25, NONE 3
+  PARTLY: LR02, LS08
+Test: PROVEN 49, PARTLY 24, NONE 3
   NONE: AS08, AS10, LS09
   PARTLY: C01, C02, C03, C04, C09, C10, C11, C12, C13, C15, AR03, AR06, AR10, AR19, AS01, AS05,
-    AS06, LR07, LR14, LR17, LS01, LS02, LS07, LS08, LS10
+    AS06, LR14, LR17, LS01, LS02, LS07, LS08, LS10
 
 PROVEN here means the unit tests and fuzzer as they stand. The negative controls were my scratch
 mutants; none is in the repo, so T05 itself is not met.
@@ -259,8 +271,8 @@ LR03   MET             PROVEN     Gap gives LOST or CORRUPT. Mutant caught. (F06
 LR04   MET             PROVEN     Head closed after a failure. Mutant caught.
 LR05   MET             PROVEN     Offsets advance past torn heads and Format. 3 mutants caught.
 LR06   MET             PROVEN     Window walk. 2 mutants caught.
-LR07   PARTLY          PARTLY     Never forward, in every sweep. FSR-9 moves it back under F06. 2
-                                  mutants caught.
+LR07   MET             PROVEN     Never forward, in every sweep. Moved back under F06 until FSR-9
+                                  was fixed. 6 mutants caught.
 LR08   MET             PROVEN     Cursors lowered to a boundary at Mount. 2 mutants caught.
 LR09   MET             PROVEN     CRC before return, buffer zeroed. 2 mutants caught.
 LR10   MET             PROVEN     Every single-bit flip of a small log stayed inside the rows.
@@ -270,8 +282,8 @@ LR12   MET             PROVEN     One header write does it. 2 mutants caught.
 LR13   MET             PROVEN     DEVICE, nothing written; rerun in this audit. 2 mutants caught. An
                                   outage in the middle of Mount is covered since FS-34 was fixed; 4
                                   mutants caught.
-LR14   PARTLY          PARTLY     Failed reads: holds. Wrong reads at Mount: FSR-9. 3 mutants
-                                  caught; no test flips a record header at Mount.
+LR14   MET             PARTLY     PARTLY MET until FSR-9 was fixed. 7 mutants caught; the second
+                                  scan of FSR-6 is no longer reached by a test.
 LR15   MET             PROVEN     DEVICE once for each place. Mutant caught.
 LR16   MET             PROVEN     Spare not blank after Mount. 2 mutants caught.
 LR17   MET             PARTLY     Strict rotation. Mutant caught. The long endurance run was not
@@ -362,6 +374,6 @@ NOT TESTED
 - Real flash, ssfnand under these probes, ARM and other cross targets, 32-bit, big endian.
 - Timing: judged from the source, nothing measured.
 - The full ssf suite last passed on 69e9768. It was not run again for the audit (no code had
-  changed) or after the FS-31, FS-29, FS-34, FS-32 and FSR-8 fixes (targeted checks only).
+  changed) or after the FS-31, FS-29, FS-34, FS-32, FSR-8 and FSR-9 fixes (targeted checks only).
 - FS-32 on an encrypted volume; FS-31 on real read errors.
 - Mutants remove one mechanism each. Where an entry has several, the others were not all removed.

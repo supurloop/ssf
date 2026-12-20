@@ -443,20 +443,23 @@ static bool _SSFFSRReadHeaderOrFail(SSFFSRVol_t *volOpt, void *ctx, uint16_t i,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* As _SSFFSRReadHeaderOrFail, retrying a failed read once; *isFailOutOpt: both reads failed.    */
+/* As _SSFFSRReadHeaderOrFail, but a header that fails or does not decode is read again: one bad */
+/* read is not damage (FSR-9). *isFailOutOpt: both reads failed.                                 */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRReadHeader(SSFFSRVol_t *volOpt, void *ctx, uint16_t i,
                               SSFFSRHeader_t *hdrOut, uint8_t *rawOutOpt, bool *isFailOutOpt)
 {
     bool isFail;
+    bool isFailAgain = false;
     bool isOk;
 
     SSF_REQUIRE(hdrOut != NULL);
 
     isOk = _SSFFSRReadHeaderOrFail(volOpt, ctx, i, hdrOut, rawOutOpt, &isFail);
-    /* Did the read itself fail? A unit that never reads back must not stop Mount */
-    if (isFail) isOk = _SSFFSRReadHeaderOrFail(volOpt, ctx, i, hdrOut, rawOutOpt, &isFail);
-    if (isFailOutOpt != NULL) *isFailOutOpt = isFail;
+    /* A unit that never reads back must not stop Mount */
+    if (isOk == false)
+    { isOk = _SSFFSRReadHeaderOrFail(volOpt, ctx, i, hdrOut, rawOutOpt, &isFailAgain); }
+    if (isFailOutOpt != NULL) *isFailOutOpt = isFail && isFailAgain;
     return isOk;
 }
 
@@ -613,11 +616,12 @@ static void _SSFFSRKeepPayload(uint8_t *payloadOutOpt, uint32_t done, const uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a record's CRC or tag is good; copies out the checked, decrypted payload.     */
+/* Returns true if a record's CRC or tag, read once, is good; copies out the checked, decrypted  */
+/* payload.                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRIsRecordGood(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint64_t nonce,
-                                uint64_t start, uint32_t pos, const SSFFSRRecHdr_t *rec,
-                                uint8_t *payloadOutOpt)
+static bool _SSFFSRCheckRecord(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint64_t nonce,
+                               uint64_t start, uint32_t pos, const SSFFSRRecHdr_t *rec,
+                               uint8_t *payloadOutOpt)
 {
     uint8_t work[SSF_FSR_WORK_BUF_SIZE];
     uint8_t stored[SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_CHECK_SIZE];  /* Any work buffer size */
@@ -684,13 +688,50 @@ static bool _SSFFSRIsRecordGood(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* As _SSFFSRCheckRecord, but a bad record is read again: one bad read is not damage (FSR-9).    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsRecordGood(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint64_t nonce,
+                                uint64_t start, uint32_t pos, const SSFFSRRecHdr_t *rec,
+                                uint8_t *payloadOutOpt)
+{
+    SSF_REQUIRE(vol != NULL);
+
+    return _SSFFSRCheckRecord(vol, i, seq, nonce, start, pos, rec, payloadOutOpt) ||
+           _SSFFSRCheckRecord(vol, i, seq, nonce, start, pos, rec, payloadOutOpt);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the record header at offset decodes into recOut, read again if it does not    */
+/* (FSR-9). *isErasedOutOpt: its first read gave erased flash.                                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReadRecHdr(SSFFSRVol_t *vol, uint32_t offset, SSFFSRRecHdr_t *recOut,
+                              bool *isErasedOutOpt)
+{
+    uint8_t buf[SSF_FSR_REC_HDR_SIZE];
+    bool isErased;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(recOut != NULL);
+
+    if (isErasedOutOpt != NULL) *isErasedOutOpt = false;
+    if (_SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)) == false) return false;
+    if (_SSFFSRRecHdrDecode(buf, sizeof(buf), recOut)) return true;
+    isErased = _SSFFSRIsErased(buf, sizeof(buf));
+    if (isErasedOutOpt != NULL) *isErasedOutOpt = isErased;
+    /* Erased only on the second read is no end: the weak bits of a tear can read so once */
+    return (isErased == false) &&
+           _SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)) &&
+           _SSFFSRRecHdrDecode(buf, sizeof(buf), recOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Walks the head's records to set headPos, isHeadClosed, lastOffset and the service cursors.    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRScanHead(SSFFSRVol_t *vol)
 {
-    uint8_t buf[SSF_FSR_REC_HDR_SIZE];
     uint8_t payload[SSF_FSR_SERVICE_LEN];
     SSFFSRRecHdr_t rec;
+    SSFFSRRecHdr_t next;
     uint32_t base;
     uint32_t pos = SSF_FSR_RECORD_AREA;
     uint32_t lastPos = 0;
@@ -698,6 +739,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     uint32_t prevDataPos = 0;          /* The data record before it, 0 if none */
     uint32_t size;
     uint64_t through;
+    bool isErased;
     bool isLast = false;
     bool isLastGood = false;
     bool isTorn = false;
@@ -709,10 +751,9 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     while ((SSF_FSR_SECTOR_SIZE - pos) >= SSF_FSR_REC_HDR_SIZE)
     {
         /* Erased header: the end; anything else must be a record that fits the sector */
-        if (_SSFFSRReadAgain(vol, vol->ctx, base + pos, buf, sizeof(buf)) == false)
-        { isTorn = true; break; }
-        if (_SSFFSRIsErased(buf, sizeof(buf))) break;
-        if (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false) { isTorn = true; break; }
+        if (_SSFFSRReadRecHdr(vol, base + pos, &next, &isErased) == false)
+        { isTorn = (isErased == false); break; }
+        rec = next;
         size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
         if (size > (SSF_FSR_SECTOR_SIZE - pos)) { isTorn = true; break; }
         isLast = true;
@@ -879,7 +920,6 @@ static bool _SSFFSRReadWindowHeader(SSFFSRVol_t *vol, uint16_t i, uint32_t seq,
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
 {
-    uint8_t buf[SSF_FSR_REC_HDR_SIZE];
     SSFFSRHeader_t hdr;
     SSFFSRRecHdr_t rec;
     SSFFSRRecHdr_t dataRec;
@@ -915,9 +955,7 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
         memset(&dataRec, 0, sizeof(dataRec));
         while ((offset < bound) && (pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)))
         {
-            if ((_SSFFSRReadAgain(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(j) + pos, buf,
-                                  sizeof(buf)) == false) ||
-                (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) break;
+            if (_SSFFSRReadRecHdr(vol, SSF_FSR_SECTOR_OFFSET(j) + pos, &rec, NULL) == false) break;
             size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
             /* Does the record run past the bound or the sector end? */
             if ((size > (bound - offset)) || (size > (SSF_FSR_SECTOR_SIZE - pos))) break;

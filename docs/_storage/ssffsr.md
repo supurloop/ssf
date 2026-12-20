@@ -77,10 +77,11 @@ encryption. No heap.
   flash is not answering: Mount returns `DEVICE` and writes nothing. `Format` does the same if no
   sector header reads back. `ReadRecord` returns `DEVICE` with the record not passed; the same read
   failing again on that reader (a length query in between does not count) is `CORRUPT`, moved on.
-  Retry with the same reader: a new one starts over. A read that returns wrong bytes unreported is
-  decay to the library, except at Mount for the newest sector header: if the header after the head
-  Mount found (or after a decayed one there) then reads newer, Mount scans again once, so one bad
-  read there does not cost that sector's records.
+  Retry with the same reader: a new one starts over.
+- **Wrong reads:** Mount reads a sector header, record header or record that fails its check once
+  more, so one read that returns wrong bytes unreported hides no record and moves no cursor back;
+  one in the blank end of the newest sector only closes that sector early. In any other call a
+  wrong read counts as decay.
 - **Wear:** strict rotation wears a volume's sectors equally; volumes are not levelled against
   each other. The first sector open after each Mount erases the spare again (one extra erase per
   boot at most).
@@ -471,11 +472,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.2–10.5 KB | — | 1.1–2.9 KB | — |
+| 8.5–10.7 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
-  Mount (1160 B), then a Service that opens a sector (992 B); with it, Mount and Format deriving
+  Mount (1168 B), then a Service that opens a sector (992 B); with it, Mount and Format deriving
   keys (2.9 KB and 2.6 KB). With `ssffssim` as the port the measured peak is 1.2–2.9 KB.
 - `SSFFSRVol_t` is 152 bytes (296 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
   56. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.

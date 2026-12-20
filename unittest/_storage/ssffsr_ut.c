@@ -3198,6 +3198,107 @@ static void _SSFFSRUTMountHeadMisread(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Mounts with a bit flipped, unreported, in read skip of the byte at flash offset at; Mount     */
+/* must match ref. Returns false if it makes no such read.                                       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRUTMountFlipOnce(const SSFFSRVol_t *ref, uint32_t at, uint32_t skip)
+{
+    SSFFSRVol_t vol;
+    SSFFSSimCounters_t counters;
+    SSFFSROutcome_t outcome;
+    uint8_t b;
+
+    memset(&vol, 0, sizeof(vol));
+    SSFFSSimResetCounters(&_ssfFSRUTSim);
+    SSFFSSimReadFaultAt(&_ssfFSRUTSim, at, skip, SSF_FS_SIM_READ_FAULT_FLIP);
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, &outcome));
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+    SSF_ASSERT((counters.programs == 0) && (counters.erases == 0));
+
+    /* A blank tail that reads not blank may close the head early: no record is behind it */
+    SSF_ASSERT((vol.head == ref->head) && (vol.headSequence == ref->headSequence) &&
+               (vol.windowCount == ref->windowCount) && (vol.startOffset == ref->startOffset) &&
+               (vol.endOffset == ref->endOffset) && (vol.headPos == ref->headPos) &&
+               (vol.lastOffset == ref->lastOffset) && (vol.isHeadClosed || !ref->isHeadClosed));
+    SSF_ASSERT(memcmp(vol.serviceCursor, ref->serviceCursor, sizeof(vol.serviceCursor)) == 0);
+    /* It must: the weak bits of a tear can read blank the second time */
+    if ((counters.readFaults != 0) &&
+        (at >= (((uint32_t)ref->head * SSF_FSR_SECTOR_SIZE) + ref->headPos)) &&
+        (at < (((uint32_t)ref->head + 1u) * SSF_FSR_SECTOR_SIZE))) SSF_ASSERT(vol.isHeadClosed);
+    SSFFSRUnmount(&vol);
+
+    /* Was the fault not used? Disarm it with reads of its byte */
+    if (counters.readFaults != 0) return true;
+    while (counters.readFaults == 0)
+    {
+        SSF_ASSERT(SSFFSSimRead(&_ssfFSRUTSim, at, &b, sizeof(b)));
+        SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests one wrong, unreported read anywhere in Mount: a window header, a record header, a  */
+/* service record, the newest data record in the head or before it (ssffsr audit FSR-9).         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMountMisread(void)
+{
+    SSFFSRVol_t vol;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    uint32_t at;
+    uint32_t end;
+    uint32_t skip;
+    uint32_t faults;
+    uint16_t i;
+    uint8_t pass;
+
+    for (pass = 0; pass < 4u; pass++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass < 2u) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 1u) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        /* Three sectors of records; the head has service records, then data unless pass is odd */
+        _SSFFSRUTFreshVolume(&vol);
+        for (i = 0; i < 2u; i++)
+        {
+            _SSFFSRUTFillToOpen(&vol);
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+        }
+        /* Service then opens the next sector: the newest data is before the head */
+        if (pass & 1u) _SSFFSRUTFillHead(&vol, 0);
+        SSF_ASSERT(SSFFSRService(&vol, 0, vol.lastOffset, NULL));
+        SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
+        if ((pass & 1u) == 0)
+        {
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+        }
+        SSF_ASSERT((vol.windowCount >= 3u) && (vol.isHeadClosed == false));
+        SSF_ASSERT((pass & 1u) == (vol.lastOffset < vol.headStart));
+
+        /* Headers and the first records of every sector, the last records, the end of the head */
+        faults = 0;
+        for (i = 0; i < SSF_FSR_UT_SECTORS; i++)
+        {
+            end = (i == vol.head) ? SSF_MIN(vol.headPos + 32u, SSF_FSR_SECTOR_SIZE) :
+                                    SSF_FSR_SECTOR_SIZE;
+            for (at = 0; at < end; at += 3u)
+            {
+                if ((at > 512u) && ((at + 512u) < end)) { at = end - 512u; }
+                for (skip = 0; _SSFFSRUTMountFlipOnce(&vol, ((uint32_t)i * SSF_FSR_SECTOR_SIZE) +
+                                                      at, skip); skip++) faults++;
+            }
+        }
+        SSF_ASSERT(faults > 100u);
+        SSFFSRUnmount(&vol);
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Mounts with a one-shot read fault at flash offset at (readIndex skip): the read is tried      */
 /* again, so Mount must match ref (end, tear, cursor 0, FROM_LAST, window), nothing written.     */
 /* --------------------------------------------------------------------------------------------- */
@@ -6963,6 +7064,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTReadDevice();
     _SSFFSRUTMountReadFail();
     _SSFFSRUTMountHeadMisread();
+    _SSFFSRUTMountMisread();
     _SSFFSRUTHeaderNeverReads();
     _SSFFSRUTReadQuery();
     _SSFFSRUTNoAnswer();

@@ -306,8 +306,11 @@ encrypted and unencrypted volumes can coexist.
   - Equal versions (SIV is deterministic: the same content under the same name
     stores the same bytes).
   - Superseded ciphertext stays until erased (no secure delete).
-- **Timing:** the time of a write shows whether the content is what is stored (`UNCHANGED`), but
-  not where it differs. [`ssfaes`](../_crypto/ssfaes.md) itself is not constant-time.
+- **Timing:** no branch depends on the key or file content, and the time of a write shows whether
+  the content is what is stored (`UNCHANGED`), but not where it differs.
+  [`ssfaes`](../_crypto/ssfaes.md) uses table lookups: on a part with a data or flash cache, the
+  time of a call can vary slightly with the key and the content. Only timing seen from outside
+  the device is considered; power analysis is not.
 - **Changing the key:** read the files, format with the new key and write them back.
 
 <!-- doccheck: include ssffs.h -->

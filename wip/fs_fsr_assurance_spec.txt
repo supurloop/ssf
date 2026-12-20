@@ -417,15 +417,16 @@ AS07 [D] No randomness needed to write
      Under: F02, F08, F09.
      Refuted by: a keystream relation between two different contents.
 
-AS08 [S] No timing leak of secrets
-     Shall: the time a call takes, and the memory addresses and branches it uses, do not depend on
-       the value of the key, a derived key, or file content, in ssffs and in every primitive it
-       uses (AES, SIV, HKDF, the CRC over content). A tag compare takes the same time wherever the
-       first difference is.
-     Under: F08, F09, with an observer who times calls or shares a cache.
+AS08 [S] No timing leak of secrets through branches
+     Shall: no branch or early exit depends on the value of the key, a derived key, or file
+       content, in ssffs and in every primitive it uses (AES, SIV, HKDF, the CRC over content). A
+       tag compare takes the same time wherever the first difference is.
+     Under: F08, F09, with an observer who times calls from outside the device.
      Limits: what N01 and N03 already show may also show in time: names, lengths, the outcome, flash
-       operations, and whether a write equals the stored content (UNCHANGED).
-     Refuted by: a secret-dependent branch, table index or early exit in the compiled code.
+       operations, and whether a write equals the stored content (UNCHANGED). Public values, such
+       as the stored SIV tag that sets the counter block, may steer branches. AES table lookups
+       depend on the key and the data (N15).
+     Refuted by: a secret-dependent branch or early exit in the compiled code.
 
 AS09 [D] Standard constructions
      Shall: AES-256-SIV is RFC 5297 with the name as associated data; HKDF is RFC 5869 with
@@ -658,11 +659,12 @@ LS08 [D] Keys leave RAM
      Under: F01 to F09.
      Refuted by: key, seed or plaintext bytes in the object or dead stack after the call.
 
-LS09 [S] No timing leak of secrets
+LS09 [S] No timing leak of secrets through branches
      Shall: as AS08, for the key, derived keys, seed, nonce generator state and record content, in
        ssffsr and every primitive it uses (AES, CTR, CMAC, HKDF, ssfprng, the CRC).
-     Under: F08, F09, with an observer who times calls or shares a cache.
-     Limits: record lengths, the outcome and flash operations may show in time (N01).
+     Under: F08, F09, with an observer who times calls from outside the device.
+     Limits: record lengths, the outcome and flash operations may show in time (N01). Public values,
+       such as the counter block, may steer branches. AES table lookups (N15).
      Refuted by: as AS08.
 
 LS10 [D] Standard constructions
@@ -698,6 +700,9 @@ N13  No defence against glitching, power analysis, or an attacker in RAM or on t
 N14  F09 can make a call trap or hang with a crafted image, at every boot too. It cannot make one
      access memory out of bounds (C04). Entries that name F09 and an outcome still hold for the
      images they describe.
+N15  AES uses table lookups indexed by the key and the data. On a part with a data or flash cache,
+     the time of a call can vary slightly with them; on a part without one, no variation is
+     expected. No protection against code that shares the processor's cache (a shared host).
 
 =====================================================================================================
 T  TEST INFRASTRUCTURE
@@ -727,7 +732,7 @@ T08  Hostile images. Mount and every read path run on arbitrary images, and on i
 T09  Crypto evidence. Standard vectors for each primitive; a check that no (key, counter block)
      repeats across LS05's cases; a scan of flash images, and of dead stack at each supported
      compiler and optimization level, for plaintext and keys (AS06, LS08); a check of compiled
-     code for secret-dependent branches and addresses (AS08, LS09).
+     code for secret-dependent branches (AS08, LS09).
 T10  Concurrency. A race detector or an equal argument covers C12, with real threads and both
      modules.
 T11  Resources. Stack, RAM, operation counts and wear are measured and compared with the documented
@@ -754,9 +759,8 @@ G03  SETTLED (decision 10, C15); ssffsr code and both docs to be changed.
      (_ssffsrMountCount). ssffs.md does not say; ssffs and the modules it uses have no shared
      writable data but unit-test hooks [object files read].
 G04  Zeroing of stack copies (AS06, LS08): SETTLED (decision 3); docs to be updated.
-     Timing (AS08, LS09): SETTLED (decision 4); docs to be updated. ssfaes uses lookup tables and
-     its doc says it is not constant time, so neither entry can be met until ssfaes offers a
-     constant-time AES.
+     Timing (AS08, LS09): SETTLED (decisions 4 and 17); spec and docs changed 2026-12-20. AES
+     table lookups are accepted as a limit (N15).
 G05  SETTLED (decision 5); docs to be updated.
      "Never returned as data" (LR09) and "never" in AR06 rest on CRC-32: about 1 in 2^32 for random
      damage. The docs give no figure.
@@ -835,6 +839,11 @@ DECISIONS (the owner's)
 16  2026-12-20  ssffsr counts mounts in each volume, not in a counter shared by all. The application
     must not zero a volume again while a reader of it may be used. Not chosen: a shared counter with
     a mutex and an init call; forbidding Mounts that overlap. Changes P09, C13, C15.
+17  2026-12-20  Timing, narrowing decision 4: no branch or early exit on secrets, but AES keeps its
+    lookup tables. The modules are for embedded parts, not shared hosts; on parts without a data or
+    flash cache, table lookups take a fixed time. Not chosen: a constant-time ssfaes (a scratch
+    prototype was 1.6 to 2.2 times slower for CTR, 3.1 to 4.4 for CMAC and 5 to 7 for key setup on
+    Cortex-M and MIPS32). Changes AS08, LS09, T09, G04; adds N15.
 
 =====================================================================================================
 OUT OF SCOPE

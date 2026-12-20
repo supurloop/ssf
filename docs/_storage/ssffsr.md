@@ -310,6 +310,10 @@ every record; the choice is per volume.
   Records appended after a rollback draw new nonces, so no keystream repeats. No secure delete
   and no key rotation: format with the new key, after reading out what is still needed; records
   under the old key are lost, and a Mount with the old key gives `KEY`.
+- **Timing:** no branch depends on the key, the seed or record content.
+  [`ssfaes`](../_crypto/ssfaes.md) uses table lookups: on a part with a data or flash cache, the
+  time of a call can vary slightly with the key and the content. Only timing seen from outside
+  the device is considered; power analysis is not.
 
 <!-- doccheck: include ssffsr.h -->
 ```c

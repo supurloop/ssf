@@ -141,7 +141,16 @@ AES-2   Part of a derived key stays on the stack with gcc -O3
         key are in the dead stack after WriteFile and ReadFile. Clean: gcc -O0, -O1, -Os, -O2 and
         clang -O0 to -O3. ssffsr had no hit at any level. The repo unit build uses -O3.
 
-AES-1   AES is not constant time
+AES-1   CLOSED 2026-12-20: AES is not constant time (accepted, decision 17)
+        Closed by decision 17: AS08 and LS09 now promise no branch on secrets, and AES table lookups
+        are a stated limit (N15, ssffs.md, ssffsr.md). A constant-time ssfaes was prototyped in
+        scratch and not taken: on Cortex-M4 and MIPS32, CTR 1.6 to 2.2 times slower, CMAC 3.1 to
+        4.4, key setup 5 to 7.
+        Checked for the narrowed entries: encrypted ssffs Mount, WriteFile and ReadFile, ssffsr
+        Mount, Append and ReadRecord, on Cortex-M4 and M0+ at -Os and -O2, four keys and contents
+        each: the same executed instructions in every function but SSFAESCTRCrypt, whose counter
+        carry (ssfaesctr.c:57-60) depends on the stored SIV tag, which is public. A scratch trace
+        check, not in the repo (T09). What follows is the finding as made.
         Refutes AS08 and LS09 (decision 4). ssfaes uses S-box tables (ssfaes.c:87-166); ssfaes.md
         says so. Known when the decision was made.
 
@@ -181,7 +190,7 @@ FS-30   DONE 2026-12-20: ssffs headers, slots and deletion records were not auth
         Refutes AS10 (decision 6). They carry CRCs only. Known when the decision was made; needs the
         format change.
 
-Order I would fix the rest in: AES-1, as a project of its own. AES-2 is put off.
+AES-2 is put off; nothing else is open.
 
 Observation, not a finding: one bad read during an ssffs reclaim gives DEVICE and excludes a sector
 until the next Mount (601 of 601 at PU 1, 266 of 268 at PU 16). No content was lost. Nothing in the
@@ -191,8 +200,8 @@ spec forbids it.
 SUMMARY
 =====================================================================================================
 76 assurances.
-Implementation: MET 72, PARTLY 1, NOT MET 3
-  NOT MET: AS06, AS08, LS09
+Implementation: MET 74, PARTLY 1, NOT MET 1
+  NOT MET: AS06
   PARTLY: LS08
 Test: PROVEN 50, PARTLY 24, NONE 2
   NONE: AS08, LS09
@@ -292,8 +301,9 @@ AS05   MET             PARTLY     HKDF with salt and its own info strings. Salt 
 AS06   NOT MET         PARTLY     AES-2. The volume object is zeroed (mutant caught). No repo dead-
                                   stack scan: the mutant that skips the stream wipe passes.
 AS07   MET             PROVEN     SIV; no RNG call. Mutant with a fixed IV caught.
-AS08   NOT MET         NONE       AES-1; FS-33 is fixed. tools/ctcheck has no case for these modules
-                                  or for AES-SIV.
+AS08   MET             NONE       NOT MET until FS-33 was fixed and AES-1 closed. No branch on
+                                  secrets in the calls checked (see AES-1). tools/ctcheck has no
+                                  case for these modules or for AES-SIV, so no repo test.
 AS09   MET             PROVEN     6 files decrypt and re-encrypt to the same bytes in Python
                                   cryptography. The unit test pins an image made outside SSF.
 AS10   MET             PROVEN     NOT MET until FS-30 was fixed. Every header and record tag is
@@ -345,7 +355,8 @@ LS07   MET             PARTLY     Four info strings. MAC-key mutant caught; a he
 LS08   PARTLY          PARTLY     Clean at every level on x86-64 with gcc and clang. Not scanned on
                                   ARM or other targets. Object mutant caught; two stack mutants
                                   (Format header key, CTR context) pass the repo tests.
-LS09   NOT MET         NONE       AES-1. ctcheck has no case.
+LS09   MET             NONE       NOT MET until AES-1 was closed. No branch on secrets in Mount,
+                                  Append and ReadRecord (see AES-1). ctcheck has no case.
 LS10   MET             PARTLY     5 headers, 23 data and 3 service records check in Python
                                   cryptography. Repo tests rebuild records from SSF's own
                                   primitives, so they have no outside oracle.
@@ -402,8 +413,8 @@ T14 NOT MET. No port check for real hardware, and the docs do not say there is n
 =====================================================================================================
 G  DECISIONS STILL TO CARRY OUT
 =====================================================================================================
-Code G04 (AES-1, AES-2).
-Docs G02, G03, G04, G05, G06, G08, G09, G10, G11.
+Code G04 (AES-2, put off).
+Docs G02, G03, G04 (stack clearing), G05, G06, G08, G09, G10, G11.
 
 =====================================================================================================
 NOT TESTED

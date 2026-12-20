@@ -62,7 +62,22 @@ FS-34   DONE 2026-12-20: Mount gave OK without the files if the flash stopped an
         failed READ is taken as permanent loss. It is the same harm as FS-29, so it needs a
         decision. ssffsr was not probed for it.
 
-FS-32   A removed file can come back after a marginal cut slot
+FS-32   DONE 2026-12-20: a removed file could come back after a marginal cut slot
+        Fixed: before reclaim marks a sector obsolete, every slot in another sector that does not
+        decode is voided: its status unit, reserved in the format and unused until now, is
+        programmed to 0. A void slot never counts again. One cleared status bit voids nothing, so
+        one decay event cannot cost a slot. The scan stops with DEVICE if the flash does not answer.
+        The trial fix named below was not used. It misses removals followed by a Mount once the
+        older copy is erased: 20 to 46 files back in 1600 histories, as with the old code. Voiding
+        at the erase instead of before the obsolete mark is too late as well: Mount ignores deletion
+        records in a marked sector.
+        After the fix, 0 back in all 16 probe variants (PU 1 and 16, empty and 0xFF, with and
+        without Mounts on the way, marginal sector kept or not). Unit test _SSFFSUTVoid; 7 of 8
+        mutants caught. The other voids nothing in sectors already marked obsolete, which needs two
+        marginal cuts to matter. Not covered: power lost inside the void program itself can leave
+        one cleared bit or an unreadable unit, and then the slot cannot be voided. With a marginal
+        slot as well, the file could still come back. Found by reading, not measured; accepted as a
+        limit of AR05 (decision 15) and stated in ssffs.md. What follows is the finding as made.
         Refutes AR05 and AR11 (F02 with F07). The slot is written before its data, so a cut slot
         usually has no data and cannot win. A file that is empty, or whose content is all 0xFF,
         needs no data after the slot. If its rewrite is cut in the slot and the slot reads bad, then
@@ -106,8 +121,8 @@ FS-30   ssffs headers, slots and deletion records are not authenticated
         Refutes AS10 (decision 6). They carry CRCs only. Known when the decision was made; needs the
         format change.
 
-Order I would fix the rest in: FS-32, then FSR-8, FSR-9, AES-2, then FS-30 with FS-33, and AES-1 as
-a project of its own.
+Order I would fix the rest in: FSR-8, FSR-9, AES-2, then FS-30 with FS-33, and AES-1 as a project of
+its own.
 
 Observation, not a finding: one bad read during an ssffs reclaim gives DEVICE and excludes a sector
 until the next Mount (601 of 601 at PU 1, 266 of 268 at PU 16). No content was lost. Nothing in the
@@ -117,13 +132,13 @@ spec forbids it.
 SUMMARY
 =====================================================================================================
 76 assurances.
-Implementation: MET 66, PARTLY 3, NOT MET 7
-  NOT MET: C15, AR05, AR11, AS06, AS08, AS10, LS09
+Implementation: MET 68, PARTLY 3, NOT MET 5
+  NOT MET: C15, AS06, AS08, AS10, LS09
   PARTLY: LR07, LR14, LS08
-Test: PROVEN 46, PARTLY 26, NONE 4
+Test: PROVEN 48, PARTLY 24, NONE 4
   NONE: C15, AS08, AS10, LS09
-  PARTLY: C01, C02, C03, C04, C09, C10, C11, C12, C13, AR03, AR05, AR06, AR10, AR11, AR19, AS01,
-    AS05, AS06, LR07, LR14, LR17, LS01, LS02, LS07, LS08, LS10
+  PARTLY: C01, C02, C03, C04, C09, C10, C11, C12, C13, AR03, AR06, AR10, AR19, AS01, AS05, AS06,
+    LR07, LR14, LR17, LS01, LS02, LS07, LS08, LS10
 
 PROVEN here means the unit tests and fuzzer as they stand. The negative controls were my scratch
 mutants; none is in the repo, so T05 itself is not met.
@@ -176,8 +191,9 @@ AR03   MET             PARTLY     Failed writes use up their sequence number. Th
                                   caught.
 AR04   MET             PROVEN     Reclaim copies before erase. Mutant caught; model checks every
                                   file.
-AR05   NOT MET         PARTLY     FS-32. The sequence and retired-sector parts hold (2 mutants
-                                  caught). Marginal slots of empty files are not tested.
+AR05   MET             PROVEN     NOT MET until FS-32 was fixed. A slot whose void program was cut
+                                  too is a limit (decision 15). 2 mutants caught for the sequence
+                                  and retired-sector parts, 7 for voiding.
 AR06   MET             PARTLY     Extent and file CRC on each read. Dropping both is caught.
                                   Dropping only the file CRC is not.
 AR07   MET             PROVEN     Fallback returns OLDER_VERSION. 2 mutants caught (outcome, wipe).
@@ -188,7 +204,8 @@ AR09   MET             PROVEN     KeepHeader before an erase; cut headers not us
 AR10   MET             PARTLY     NOT MET until FS-31 was fixed. Copies are checked before the
                                   erase. Mutant that reads a live slot only once survives
                                   everything.
-AR11   NOT MET         PARTLY     FS-32. 3 mutants caught for the other parts.
+AR11   MET             PROVEN     NOT MET until FS-32 was fixed; limits as for AR05. 3 mutants
+                                  caught for the other parts.
 AR12   MET             PROVEN     Blank and file-free sectors are used first. Mutant caught.
 AR13   MET             PROVEN     Checked before any write. 2 mutants caught.
 AR14   MET             PROVEN     Stat uses the write planner. 2 mutants caught, by one byte each.
@@ -330,6 +347,6 @@ NOT TESTED
 - Real flash, ssfnand under these probes, ARM and other cross targets, 32-bit, big endian.
 - Timing: judged from the source, nothing measured.
 - The full ssf suite last passed on 69e9768. It was not run again for the audit (no code had
-  changed) or after the FS-31, FS-29 and FS-34 fixes (targeted checks only).
+  changed) or after the FS-31, FS-29, FS-34 and FS-32 fixes (targeted checks only).
 - FS-32 on an encrypted volume; FS-31 on real read errors.
 - Mutants remove one mechanism each. Where an entry has several, the others were not all removed.

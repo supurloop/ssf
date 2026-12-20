@@ -79,7 +79,10 @@ encryption; no heap.
   whole at a later one. Mount gives later records sequences above any it could hold, so an
   acknowledged write never loses to it. A sector whose retirement mark was cut can likewise
   come back, so a deletion record is kept, with the removed file's index entry, until every
-  older record of that file is erased. Known limit: a write or remove that failed (`DEVICE`)
+  older record of that file is erased. Before a reclaim retires a sector, each record elsewhere
+  that does not read is voided on flash, so it cannot bring a removed file back later. Known
+  limits: power lost during that voiding can leave it incomplete, and the record may then still
+  come back (two cuts and a marginal bit); and a write or remove that failed (`DEVICE`)
   before its record reached flash, then a retry cut in its record, can leave a record that
   later wins against the next acknowledged write of that name (a device failure, a cut and a
   marginal bit at once).
@@ -453,7 +456,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 16.0–17.2 KB | — | 1.0–2.5 KB | — |
+| 16.2–17.4 KB | — | 1.0–2.5 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 1 KB here plus its dependencies.

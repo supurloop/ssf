@@ -54,6 +54,8 @@
 #define SSF_FS_SLOT_OFFSET(i, k) \
     (SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_REGION + ((uint32_t)(k) * SSF_FS_SLOT_REGION))
 #define SSF_FS_NO_SECTOR (0xffffu)
+#define SSF_FS_STATUS_OFFSET(i, k) (SSF_FS_SLOT_OFFSET(i, k) + SSF_FS_SLOT_PROG_SIZE)
+#define SSF_FS_VOID_MIN_BITS (2u)      /* Cleared status bits that void a slot: one may be decay */
 /* Read guard: on in Mount and ReadFile, where a flash that does not answer must not count as loss */
 #define SSF_FS_GUARD_OFF (0u)
 #define SSF_FS_GUARD_ON (1u)
@@ -790,7 +792,37 @@ static bool _SSFFSIsDataPlaced(const SSFFSSlot_t *slot, uint16_t k)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if slot k of sector i reads as a valid slot, decoded to slot.                    */
+/* Returns true if status, a slot's status unit, marks it void: it never counts again (FS-32).   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsVoid(const uint8_t *status)
+{
+    uint32_t cleared = 0;
+    size_t j;
+    uint8_t b;
+
+    SSF_REQUIRE(status != NULL);
+
+    for (j = 0; j < SSF_FS_PROGRAM_UNIT; j++)
+    { for (b = (uint8_t)~status[j]; b != 0; b &= (uint8_t)(b - 1u)) cleared++; }
+    return cleared >= SSF_FS_VOID_MIN_BITS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if slot k of sector i is marked void; a status unit that does not read marks     */
+/* nothing: one bad unit must not cost the slot.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsSlotVoid(SSFFSVol_t *vol, uint16_t i, uint16_t k)
+{
+    uint8_t status[SSF_FS_PROGRAM_UNIT];
+
+    SSF_REQUIRE(vol != NULL);
+
+    return _SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) &&
+           _SSFFSIsVoid(status);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if slot k of sector i reads as a valid slot, not void, decoded to slot.          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSReadSlot(SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSSlot_t *slotOut)
 {
@@ -803,9 +835,10 @@ static bool _SSFFSReadSlot(SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSSlot_t 
     /* file from Mount (FS-25)                                                            */
     if (_SSFFSRead(vol, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) &&
         _SSFFSSlotDecode(buf, sizeof(buf), slotOut))
-    { return _SSFFSIsDataPlaced(slotOut, k); }
+    { return _SSFFSIsDataPlaced(slotOut, k) && (_SSFFSIsSlotVoid(vol, i, k) == false); }
     if (_SSFFSRead(vol, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false) return false;
-    return _SSFFSSlotDecode(buf, sizeof(buf), slotOut) && _SSFFSIsDataPlaced(slotOut, k);
+    return _SSFFSSlotDecode(buf, sizeof(buf), slotOut) && _SSFFSIsDataPlaced(slotOut, k) &&
+           (_SSFFSIsSlotVoid(vol, i, k) == false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2953,6 +2986,46 @@ static SSFFSOutcome_t _SSFFSFinishIdle(SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Voids every slot outside sector v that does not decode, before v is marked obsolete and its   */
+/* deletion records stop counting: such a slot may read whole later, and a removed file would be */
+/* back (FS-32).                                                                                 */
+/* Returns false if the flash does not answer: a slot not read must not be voided.               */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSVoidLost(SSFFSVol_t *vol, uint16_t v)
+{
+    uint8_t status[SSF_FS_PROGRAM_UNIT];
+    SSFFSSlot_t slot;
+    uint16_t i;
+    uint16_t k;
+    uint8_t state;
+    bool isAnswering;
+
+    SSF_REQUIRE(vol != NULL);
+
+    vol->readGuard = SSF_FS_GUARD_ON;
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        state = vol->sector[i].state;
+        if ((i == v) ||
+            ((state != SSF_FS_SECTOR_DATA) && (state != SSF_FS_SECTOR_NEEDS_ERASE))) continue;
+        for (k = 0; k < vol->sector[i].slotCount; k++)
+        {
+            /* Is the slot valid, or is its status unit unreadable or programmed already? */
+            if (_SSFFSReadSlot(vol, i, k, &slot) ||
+                (_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) == false) ||
+                (_SSFFSIsErased(status, sizeof(status)) == false)) continue;
+            /* No, void it; a program that fails leaves the slot as it was */
+            memset(status, 0, sizeof(status));
+            (void)_SSFFSProgramVerify(vol->ctx, SSF_FS_STATUS_OFFSET(i, k), status,
+                                      sizeof(status));
+        }
+    }
+    isAnswering = (vol->readGuard != SSF_FS_GUARD_SILENT);
+    vol->readGuard = SSF_FS_GUARD_OFF;
+    return isAnswering;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Starts the erase of needs-erase sector v, finished at once if idle: OK or DEVICE.             */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
@@ -3435,6 +3508,9 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
         }
         SSF_ASSERT(sec->liveBytes == 0);
         vol->activeSector = step.active;
+
+        /* Mount ignores the deletion records in v once it is marked obsolete */
+        if (_SSFFSVoidLost(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
 
         /* Program both obsolete units, so a torn erase cannot bring this sector back */
         sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
@@ -4560,15 +4636,16 @@ bool _SSFFSCheckForTest(SSFFSVol_t *vol)
         if (_SSFFSCheckErased(vol, base + SSF_FS_OBSOLETE_OFFSET(1), SSF_FS_PROGRAM_UNIT) == false)
         { return false; }
 
-        /* Slots: status units unused; data below the previous slot's, the gaps between erased */
+        /* Slots: a valid one's status unit erased; data below the previous slot's, gaps erased */
         end = SSF_FS_SLOT_OFFSET(i, sec->slotCount) - base;
         if (end > SSF_FS_SECTOR_SIZE) return false;
         top = SSF_FS_SECTOR_SIZE;
         for (k = 0; k < sec->slotCount; k++)
         {
-            if (_SSFFSCheckErased(vol, SSF_FS_SLOT_OFFSET(i, k) + SSF_FS_SLOT_PROG_SIZE,
-                                  SSF_FS_PROGRAM_UNIT) == false) return false;
+            /* A lost slot may be void, or its void program cut */
             if (_SSFFSReadSlot(vol, i, k, &slot) == false) continue;
+            if (_SSFFSCheckErased(vol, SSF_FS_STATUS_OFFSET(i, k), SSF_FS_PROGRAM_UNIT) == false)
+            { return false; }
             if (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) continue;
             padded = SSF_FS_ROUND_UP_PU((uint32_t)slot.length);
             if ((slot.offset < end) || ((slot.offset + padded) > top)) return false;

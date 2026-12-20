@@ -7,7 +7,7 @@ Purpose    : what an application may rely on, stated so that the implementation 
 Sources    : docs/_storage/ssffs.md, docs/_storage/ssffsr.md, _storage/ssffs.h, _storage/ssffsr.h,
              _opt/ssffs_opt.h, _opt/ssffsr_opt.h. Not the .c files or the tests, except where a
              GAP below says so.
-Status     : settled 2026-12-20 by the 14 decisions at the end. Where the docs or the code differ
+Status     : settled 2026-12-20 by the 15 decisions at the end. Where the docs or the code differ
              from an entry marked [S], this file is the standard and they are to be changed.
 Ids        : stable. Never renumber; add at the end of a group, mark a dropped one WITHDRAWN.
              They are not the finding ids (FS-n, FSR-n) of fs_fsr_deps_audit.txt.
@@ -246,8 +246,9 @@ AR05 [D] Marginal records never win
        retirement mark was cut.
      Under: F02 with F07.
      Limits: a write or remove that failed DEVICE before its record reached flash, whose retry is
-       then cut in its record, with a marginal bit: that record may later win.
-     Refuted by: an older content or removed file returned outside the limit.
+       then cut in its record, with a marginal bit: that record may later win. A cut record whose
+       voiding by reclaim is cut as well, with marginal bits: it may bring a removed file back.
+     Refuted by: an older content or removed file returned outside the limits.
 
 AR06 [D] Damaged content is detected
      Shall: ReadFile never returns, with true, bytes other than one version written under that name
@@ -292,7 +293,7 @@ AR10 [D] Reclaim loses nothing
 AR11 [D] Deletion lasts
      Shall: a removed file stays removed until written again, through reclaims, cuts and Mounts,
        whatever older records of it remain. A lost deletion record is written again from the index.
-     Under: F02, F03, F04, F07 (limit of AR05).
+     Under: F02, F03, F04, F07 (limits of AR05).
      Refuted by: a removed name that reads or lists again.
 
 AR12 [D] Format is all or nothing
@@ -824,6 +825,9 @@ DECISIONS (the owner's)
     check that a sector header still reads; if none does, DEVICE and nothing changed. Not chosen:
     a check at the end of Mount only (misses outages that end before it); documenting the limit.
     Changes AR20, LR13.
+15  2026-12-20  A cut record that reclaim was voiding when power was lost again may, with marginal
+    bits, bring a removed file back: accepted as a limit and documented. Not chosen: reclaiming the
+    sector that holds it first; measuring it before deciding. Changes AR05, AR11.
 
 =====================================================================================================
 OUT OF SCOPE

@@ -2844,6 +2844,17 @@ static const uint16_t _utLoopGroups[] = {
 #endif
 };
 
+/* The hybrid group the client sends a share for (one at most), 0 for none */
+#if SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 2u
+#define UT_LOOP_HYBRID_SHARE SSF_TLS_GROUP_X25519MLKEM768
+#elif SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 == 2u
+#define UT_LOOP_HYBRID_SHARE SSF_TLS_GROUP_SECP256R1MLKEM768
+#elif SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 == 2u
+#define UT_LOOP_HYBRID_SHARE SSF_TLS_GROUP_SECP384R1MLKEM1024
+#else
+#define UT_LOOP_HYBRID_SHARE (0u)
+#endif
+
 static const uint16_t _utLoopSuites[] = {
     SSF_TLS_CS_CHACHA20_POLY1305_SHA256, SSF_TLS_CS_AES_128_GCM_SHA256,
     SSF_TLS_CS_AES_256_GCM_SHA384, SSF_TLS_CS_AES_128_CCM_SHA256
@@ -3143,9 +3154,9 @@ static void _SSFTLSDUnitTestLoopback(void)
     _UTLoopStart(&_utLoopTrust, NULL, 0);
     SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
     SSF_ASSERT(_utConn[0].rec.cipherSuite == _utLoopSuites[0]);
-#if SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 2u
+#if UT_LOOP_HYBRID_SHARE != 0u
     /* The client's hybrid share is used at once */
-    SSF_ASSERT(_utConn[0].group == SSF_TLS_GROUP_X25519MLKEM768);
+    SSF_ASSERT(_utConn[0].group == UT_LOOP_HYBRID_SHARE);
     SSF_ASSERT(_utConn[0].isHrr == false);
 #elif (SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 1u) && (SSF_TLSC_CONFIG_PQ_ONLY == 0u)
     /* Listed without a share: HRR_FOR_PQ 1 retries for it (D05a), 0 takes X25519's share */
@@ -3383,6 +3394,10 @@ static void _SSFTLSDUnitTestEarlyData(void)
     _UTSetup(UT_TLSD_LONG);
     SSFTLSDListenerSetTrace(&_utLs, _UTLoopTrace, &_utLoopAlertSrv);
     SSF_ASSERT(_UTLoopSetCert(&_utLoopKeys[0]));
+#if UT_LOOP_HYBRID_SHARE == 0u
+    /* X25519's share is used: a retry for a hybrid would drop early_data (4.1.2) */
+    _ssftlsdUTInject.group = SSF_TLS_GROUP_X25519;
+#endif
 
     /* Records within the bound are skipped; the client's Finished ends the skipping */
     _UTLoopStartEarly(300u, fit, 2u);
@@ -3929,6 +3944,21 @@ static void _SSFTLSDUnitTestClientAuth(void)
     {
         _utLoopCliCert = &_utLoopKeys[k];
         calls = _utCertFnCalls;
+#if SSF_TLSC_CONFIG_MLDSA == 1u
+        /* Is it an ML-DSA key, which a client built to verify only refuses? */
+        if (!_utLoopKeys[k].isClientOk)
+        {
+            /* Yes */
+            SSFTLSCInit(&_utCli, &_utCliSock.transport, &_utLoopTrust);
+            SSF_ASSERT(SSFPKeyDecodeDER(_utLoopKeys[k].key, _utLoopKeys[k].keyLen,
+                                        &_utLoopCliKey));
+            SSF_ASSERT(SSFTLSCSetClientCert(&_utCli, &_utLoopKeys[k].cert,
+                                            &_utLoopKeys[k].certLen, 1u,
+                                            &_utLoopCliKey) == false);
+            SSFTLSCDeInit(&_utCli);
+            continue;
+        }
+#endif
         /* Can it be used, or does the client find no scheme and send an empty Certificate? */
         if (_utLoopKeys[k].isClientOk)
         {

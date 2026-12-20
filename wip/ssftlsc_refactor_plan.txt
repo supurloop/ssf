@@ -158,6 +158,10 @@ C4. _SSFTLSCHandleSendCH (CC 63): one helper per substate                       
       tlscmldsa1 (2941); the code before this work (90e5843) fails at the same three lines
       in the same configurations, so these are pre-existing gaps in the TLS server test.
       Decided 2026-12-19: investigated after C7.
+      Result: the server was right, the test's expectations were not: a SecP256r1MLKEM768
+      share is used at once; a retry for a hybrid drops early_data; a client with
+      SSF_TLSC_CONFIG_MLDSA 1 refuses an ML-DSA client key. Corrected in ssftlsd_ut.c; the
+      three rows and the four tlsd rows pass, warning-free.
 
 C5. _SSFTLSCHandleRecvEECert (CC 25): one helper per substate                         DONE
     _SSFTLSCRecvEE(session) (step 1: EncryptedExtensions, record_size_limit, ALPN trace),

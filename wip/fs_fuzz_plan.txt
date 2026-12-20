@@ -1,0 +1,71 @@
+SSFFS AND SSFFSR HOSTILE-IMAGE FUZZERS (T08)
+============================================
+Plan date  : 2026-12-20
+Status     : Decisions D1 and D2 settled 2026-12-20. Not started, no code changed.
+Scope      : two libFuzzer harnesses in unittest/tools/fuzz/, fuzz_ssffs and fuzz_ssffsr, run by
+             its run.sh like the other nineteen. Spec entries: C03 and C04 (decisions 1 and 13),
+             test entry T08; audit item 12. Nothing in _storage changes unless a finding needs it.
+Base       : mqtt d8ff5c2b
+
+1  WHAT EACH RUN CHECKS
+-----------------------
+C04  No image makes a call read or write outside the volume object, its stack, the caller's buffers
+     or the volume's flash range: ASan and UBSan, and a port wrapper that aborts on a flash access
+     outside the volume (the simulator's own range check would only trap, which D1 allows).
+C03  No accidental damage (F02 to F08) makes a valid call trap, hang or reset. Crafted images (F09)
+     may (decisions 1 and 13, N14).
+Not checked here: what the calls return. Correctness under faults is tools/fsfuzz's job.
+
+2  MODES (the first input byte picks one)
+-----------------------------------------
+M1  Raw: the rest of the input is the image, repeated to fill the volume. Crafted.
+M2  Patched: a genuine image, then records of (offset, xor) from the input, then every header,
+    slot or record CRC recomputed, so forged fields get past the CRC. Crafted.
+M3  Accidental: the input is a script: a short history of writes, removes and appends, then one
+    cut (any kind ssffssim offers) or device failure, a few decay events (bit flips, unreadable
+    units) and one bad read. Every SSF trap or time-out here is a finding.
+Genuine images: built at start-up from fixed histories, at the program unit of the build, with
+and without a key. Seeds: one input per mode and history, committed as seed_ssffs and seed_ssffsr.
+
+3  CALLS ON EACH IMAGE
+----------------------
+ssffs   Mount with the key and without; ListNext over every name; Size and ReadFile of each;
+        Stat; WriteFile of a new and an existing name; Remove; Reclaim until done or 64 steps;
+        Unmount and Mount again.
+ssffsr  Mount with the key and seed and without; readers from oldest, service and last, reading
+        until the end or 256 records; Append; Service; Reset; Task until done or 64 steps;
+        Unmount and Mount again.
+Only contract-legal arguments, so a trap is never the harness's fault.
+
+4  DECISIONS (settled)
+----------------------
+D1  A trap on a crafted image (M1, M2) is allowed: SSFPortAssert jumps back to the harness, which
+    counts the trap by file and line and goes on to the next input. In M3 it is a finding.
+D2  A call that runs too long on a crafted image is stopped by a time limit of 2 s, counted as
+    an allowed hang, and the run goes on. In M3 it is a finding.
+    Both counts are printed at the end of a run, so trap and hang sites are visible.
+
+5  NEGATIVE CONTROLS (decision 12)
+----------------------------------
+Copies of ssffs.c and ssffsr.c with one bounds check removed each, made by patch files in
+unittest/tools/fuzz/controls/. run.sh controls builds each and must see it fail within 120 s.
+First set: the slot count check (my audit mutant C04_cnt), one ssffs length bound, the ssffsr
+record length bound (C04_fit), and one change that turns a decay outcome into a trap, for M3.
+A control that is not caught is reported, as the audit's survivors were.
+
+6  STEPS
+--------
+S1  fuzz_ssffs: harness, port wrapper, modes M1 to M3, trap and hang counting.
+S2  fuzz_ssffsr: the same for ssffsr.
+S3  Seeds, run.sh and README entries.
+S4  Controls and run.sh controls.
+S5  Runs: each harness 10 minutes at program units 1 and 16, encrypted builds. Then the audit:
+    T08, C03, C04, items 12 and 18.
+Commits: S1 to S3 as one, S4, then S5's audit update. Each diff shown first.
+
+7  RISKS
+--------
+- Findings: a trap in M3, or a sanitizer report anywhere, is a bug in ssffs or ssffsr. Each is
+  fixed test first, as the earlier audit findings were, after you decide.
+- A 2 s time limit counts a slow but finite call as a hang. Counts are printed so this shows.
+- libFuzzer runs in the gcc:latest container, as run.sh does today.

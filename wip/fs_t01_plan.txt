@@ -15,6 +15,9 @@ D1  Entries are linked from the mutants: a test covers an entry when a mutant of
 D2  Limits and N lines: rows by hand naming the test that shows the limit, or why it cannot be
     observed; a new test where an observable limit has none. Not chosen: listing gaps only;
     leaving them out.
+D3  S4 covers all 19 rows marked GAP or PART (2026-12-21), the staged weak-bit cases included, by
+    editing the image as the existing tests do. Not chosen: the simple ones only; recording the
+    gaps.
 
 2  HOW A CATCH NAMES ITS TEST
 ----------------------------

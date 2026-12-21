@@ -1904,7 +1904,10 @@ static void _SSFFSRUTReset(void)
     SSFFSRHeader_t hdr;
     SSFFSROutcome_t outcome;
     SSFFSSimCounters_t counters;
+    uint64_t start;
     uint64_t end;
+    uint32_t n;
+    uint32_t at;
     uint8_t c;
     uint8_t j;
 
@@ -2001,6 +2004,26 @@ static void _SSFFSRUTReset(void)
         _SSFFSRUTCheckSameAsMount(&vol);
         SSFFSRUnmount(&vol);
     }
+
+    /* Limit (LR12): a flip in the header the Reset wrote undoes the Reset; the records come back */
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTFillHead(&vol, 0);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+    start = vol.startOffset;
+    end = vol.endOffset;
+    n = _SSFFSRUTWalk(&vol);
+    SSF_ASSERT((n > 2u) && (vol.windowCount == 2u));
+    SSF_ASSERT(SSFFSRReset(&vol, &outcome));
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (vol.startOffset == end));
+    SSF_ASSERT(_SSFFSRUTWalk(&vol) == 0);
+    at = ((uint32_t)vol.head * SSF_FSR_SECTOR_SIZE) + 40u;
+    SSFFSRUnmount(&vol);
+    SSFFSSimFlipBit(&_ssfFSRUTSim, at, 2u);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.startOffset == start) && (vol.endOffset == end));
+    SSF_ASSERT(_SSFFSRUTWalk(&vol) == n);
+    SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
 }
 

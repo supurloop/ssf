@@ -1,6 +1,6 @@
 Control: Format does not wipe the header key from the stack.
 Entry: LS08
-Caught-by: item 14
+Caught-by: deadstack
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c

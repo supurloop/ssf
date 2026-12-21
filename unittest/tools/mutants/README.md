@@ -4,7 +4,8 @@ Each patch here breaks one promise of the spec (`wip/fs_fsr_assurance_spec.txt`,
 copy of `_storage/ssffs.c` or `_storage/ssffsr.c`. The module's own unit test is the judge: a
 mutant is caught when the test fails or runs past the time limit in any of the module's builds.
 This shows that each promise is checked by a test, not only stated. The modules themselves
-never change.
+never change. A few promises are checked by a tool instead (`tools/deadstack`,
+`tools/ctcheck`); their mutants survive the unit tests and are caught by the tool.
 
 The hostile-image controls in `unittest/tools/fuzz/controls` do the same for the fuzzers (C03,
 C04).
@@ -12,7 +13,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 185, about 3 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 186, about 3 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -42,9 +43,10 @@ Caught-by: unit
 
 - `unit`: the unit tests must catch it.
 - `argued`: it survives, and the reason is below.
-- `item 14` or `item 17`: it survives because only a check that is not in the repo yet sees it.
-  Item 14 is the dead-stack scan and the timing check; item 17 is the thread-race run and the
-  outside decoder.
+- `deadstack`: it survives the unit tests; `tools/deadstack/run.sh <patch>` must fail.
+- `ctcheck`: it survives the unit tests; `tools/ctcheck/ctcheck.py --patch <patch>` must fail.
+- `item 17`: it survives because only a check that is not in the repo yet sees it: the
+  thread-race run or the outside decoder.
 
 The script reports a patch that no longer applies as BROKEN, and an expected survivor that is
 now caught as NOW CAUGHT. Either one means the patch or this file needs an update.
@@ -56,8 +58,9 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-185 mutants cover 72 of the 76 entries. The unit tests catch 168. The last column names the
-mutants that survive; the sections after the table say why.
+186 mutants cover 73 of the 76 entries. The unit tests catch 168; the tools catch 5 more. The
+last column names the mutants that survive the unit tests; the sections after the table say
+why.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
@@ -135,7 +138,7 @@ mutants that survive; the sections after the table say why.
 | LS06 | Key check | 1 | 1 |  |
 | LS07 | Separate keys | 2 | 1 | `ssffsr_LS07_hdr` |
 | LS08 | Keys leave RAM | 3 | 1 | `ssffsr_LS08_ctr`, `ssffsr_LS08_fmt` |
-| LS09 | No timing leak of secrets through branches | 0 | 0 | No mutant: see below |
+| LS09 | No timing leak of secrets through branches | 1 | 0 | `ssffsr_LS09_ct` |
 | LS10 | Standard constructions | 0 | 0 | No mutant: see below |
 
 ## Why the survivors survive
@@ -173,12 +176,17 @@ that a fault in the spec cannot reach.
   record header, record and sector header read at Mount that fails its check is read again,
   so one wrong read no longer reaches the second scan. It is kept for worse cases.
 
+Caught by a tool:
+
+- `ssffs_AS06_src`, `ssffsr_LS08_fmt`, `ssffsr_LS08_ctr`: key material left on the stack.
+  Results are the same; `tools/deadstack` finds it after WriteFile, Format and ReadRecord in
+  each of its 20 builds.
+- `ssffs_AS08_ct`, `ssffsr_LS09_ct`: memcmp in place of the constant-time compare. Results are
+  the same; the `tools/ctcheck` cases fs-rewrite and fsr-forged see the trace change with the
+  position of the first difference, on Cortex-M4 and M0+ at -Os and -O2.
+
 Checks not in the repo yet:
 
-- `ssffs_AS06_src`, `ssffsr_LS08_fmt`, `ssffsr_LS08_ctr`: key material left on the stack. Only
-  a dead-stack scan sees it (item 14; AS06 also waits on AES-2).
-- `ssffs_AS08_ct`: memcmp in place of the constant-time compare. Results are the same; only a
-  timing check sees it (item 14; decisions 4 and 17).
 - `ssffs_C12_size`, `ssffsr_C12_stat`: a read-only call without the lock. The single-threaded
   unit test cannot see a race; TSan sees 3 and 10 (item 17).
 - `ssffsr_LS02_non`, `ssffsr_LS07_hdr`: the record tag without the sector nonce, and a header
@@ -195,4 +203,3 @@ Checks not in the repo yet:
 - LS10 (standard constructions, ssffsr): the unit tests rebuild records from SSF's own
   primitives and pin nothing made outside SSF, so a changed construction would pass them.
   Only the outside decoder sees it (item 17), as for `ssffsr_LS02_non`.
-- LS09 (no timing leak, ssffsr): as for AS08, only a timing check sees it (item 14).

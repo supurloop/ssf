@@ -1,6 +1,6 @@
 Control: The CTR context is not wiped after decryption.
 Entry: LS08
-Caught-by: item 14
+Caught-by: deadstack
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c

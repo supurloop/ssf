@@ -1,10 +1,10 @@
 #!/bin/sh
 # Mutants of ssffs and ssffsr (spec T05): each patch here breaks one promise in a copy of
-# _storage/ssffs.c or ssffsr.c. The module's unit test runs against it in five builds; the
+# _storage/ssffs.c or ssffsr.c. The module's unit test runs against it in three builds; the
 # mutant is caught if any run fails or runs past the limit. A patch's Caught-by line says what
-# should happen: "unit" must be caught; "argued", "item 14" and "item 17" are expected to
-# survive the unit tests (README.md says why). The unmutated module must pass in every build
-# first.
+# should happen: "unit" must be caught; "argued", "deadstack", "ctcheck" and "item 17" are
+# expected to survive the unit tests (README.md says why; the two tools catch theirs). The
+# unmutated module must pass in every build first.
 #
 # Usage:  unittest/tools/mutants/run.sh [<regex>]   only the patches whose name matches
 # Env:    JOBS   parallel runs (default: the number of CPUs)
@@ -22,7 +22,7 @@ inc="$inc -I$root/_fsm -I$root/_debug -I$root/_storage -I$root/_struct -I$root/_
 inc="$inc -I$root/_osal -I$root/_opt -I$root/_net"
 cc="gcc -O2 -w $inc -DSSF_CONFIG_HAVE_OPENSSL=0"
 
-# The five builds: the default and PU 16 ones of each module and the 512-byte-sector ones.
+# The six builds: the default and PU 16 ones of each module and the 512-byte-sector ones.
 # fs1 keeps the default 64-byte work buffer: with ssffs-p1's 8 bytes a run takes 110 s, not 17
 flags() {
     case $1 in

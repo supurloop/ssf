@@ -1,6 +1,6 @@
 Control: A tag compare uses memcmp, which returns at the first difference.
 Entry: AS08
-Caught-by: item 14
+Caught-by: ctcheck
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c

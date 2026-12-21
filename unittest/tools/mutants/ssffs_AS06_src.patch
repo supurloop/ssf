@@ -1,6 +1,6 @@
 Control: The write stream's cipher state is not wiped.
 Entry: AS06
-Caught-by: item 14
+Caught-by: deadstack
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c

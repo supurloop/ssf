@@ -11,6 +11,10 @@
 #include "ssfed25519.h"
 #include "ssfpoly1305.h"
 #include "ssfaesgcm.h"
+#include "ssfaessiv.h"
+#include "ssffs.h"
+#include "ssffsr.h"
+#include "ssffssim.h"
 
 /* Case numbers; ctcheck.py keeps the same table. */
 #define CT_ECDH_P256 (1)
@@ -26,6 +30,14 @@
 #define CT_AESGCM (11)
 #define CT_CTMEMEQ (12)
 #define CT_PLANTED (13)
+#define CT_FS_MOUNT (14)
+#define CT_FS_WRITE (15)
+#define CT_FS_READ (16)
+#define CT_FS_REWRITE (17)
+#define CT_FSR_MOUNT (18)
+#define CT_FSR_APPEND (19)
+#define CT_FSR_READ (20)
+#define CT_FSR_FORGED (21)
 
 #define CT_NUM_SECRETS (6)
 #define CT_NUM_CANDIDATES (24)
@@ -92,6 +104,222 @@ static void _CTECCandidates(SSFECCurve_t curve, size_t cb)
 }
 #endif
 
+#if CTCHECK_CASE >= CT_FS_MOUNT
+#define CT_STORAGE_CANDIDATES (64)
+static const uint8_t _ctSalt[16] = { 4u };
+static uint8_t _ctKey[32];
+static SSFFSSim_t _ctSim;
+static bool _ctIsSimUp;
+static bool _ctIsMounted;   /* The case's volume is mounted */
+
+/* Draws candidate c's key (all-zero and all-ones first) and n bytes of its content. */
+static void _CTDraw(int c, uint8_t *data, size_t n)
+{
+    (void)SSFPortGetEntropy(_ctKey, sizeof(_ctKey));
+    if (c < 2) memset(_ctKey, (c == 0) ? 0x00 : 0xFF, sizeof(_ctKey));
+    (void)SSFPortGetEntropy(data, (uint16_t)n);
+}
+
+/* Erases the simulator: mem of sectors sectors of sectorSize bytes. */
+static void _CTSimInit(uint8_t *mem, size_t memSize, uint16_t sectors, size_t sectorSize,
+                       size_t programUnit)
+{
+    if (_ctIsSimUp) SSFFSSimDeInit(&_ctSim);
+    SSFFSSimInit(&_ctSim, mem, memSize, sectors, sectorSize, programUnit, NULL);
+    _ctIsSimUp = true;
+}
+
+/* True if a CTR stream of blocks blocks from a counter block ending in low never carries out of */
+/* its last byte: the increment then takes the same path for every secret (ssfaesctr). The     */
+/* counter block is public, stored on flash, but follows from the key and content.             */
+static bool _CTNoCarry(uint8_t low, size_t blocks)
+{
+    return ((size_t)low + blocks) <= 0xFFu;
+}
+#endif
+
+#if (CTCHECK_CASE >= CT_FS_MOUNT) && (CTCHECK_CASE <= CT_FS_REWRITE)
+#define CT_FS_SECTORS (4u)
+#define CT_FS_LEN (200u)
+static uint8_t _ctFsMem[CT_FS_SECTORS * SSF_FS_SECTOR_SIZE];
+static SSFFSVol_t _ctFs;
+static uint8_t _ctData[CT_FS_LEN];
+static uint8_t _ctBuf[CT_FS_LEN + 16u];
+static size_t _ctLen;
+static const SSFAESSIVAD_t _ctAD = { (const uint8_t *)"f", 1u };
+
+/* Sets up candidate c's volume for case n of the measured calls; false if c is not used. */
+static bool _CTFsSetup(int c, int n)
+{
+    /* REWRITE: where the stored copy differs from the content, across the work buffer chunks */
+    static const size_t at[CT_NUM_SECRETS] = { 0u, 1u, 17u, 64u, 130u, CT_FS_LEN - 1u };
+    uint8_t v[16];
+    size_t i;
+    bool ok;
+
+    if (_ctIsMounted) SSFFSUnmount(&_ctFs);
+    _CTDraw(c, _ctData, sizeof(_ctData));
+    _CTSimInit(_ctFsMem, sizeof(_ctFsMem), CT_FS_SECTORS, SSF_FS_SECTOR_SIZE, SSF_FS_PROGRAM_UNIT);
+    ok = SSFFSFormat(&_ctSim, CT_FS_SECTORS, _ctKey, sizeof(_ctKey), _ctSalt, NULL) &&
+         SSFFSMount(&_ctFs, &_ctSim, CT_FS_SECTORS, _ctKey, sizeof(_ctKey), NULL);
+    _ctIsMounted = ok;
+    if (!ok) { printf("setup failed\n"); return false; }
+
+    /* The SIV counter block is Q(V), V the tag of the content under the derived key */
+    SSFAESSIVTag(_ctFs.sivKey, sizeof(_ctFs.sivKey), &_ctAD, 1, _ctData, sizeof(_ctData), v);
+    if (!_CTNoCarry(v[15], (CT_FS_LEN + 15u) / 16u)) return false;
+#if CTCHECK_CASE != CT_FS_WRITE
+    if (!SSFFSWriteFile(&_ctFs, "f", _ctData, sizeof(_ctData), NULL))
+    { printf("setup failed\n"); return false; }
+#endif
+#if CTCHECK_CASE == CT_FS_MOUNT
+    SSFFSUnmount(&_ctFs);
+    _ctIsMounted = false;
+#elif CTCHECK_CASE == CT_FS_REWRITE
+    /* A forged stored copy that matches the content up to at[n]: the full compare must take */
+    /* the same path wherever the difference is                                              */
+    SSFAESSIVEncrypt(_ctFs.sivKey, sizeof(_ctFs.sivKey), &_ctAD, 1, _ctData, sizeof(_ctData), v,
+                     _ctBuf, sizeof(_ctBuf));
+    for (i = 0; (i + CT_FS_LEN) <= sizeof(_ctFsMem); i++)
+    {
+        if (memcmp(&_ctFsMem[i], _ctBuf, CT_FS_LEN) == 0) break;
+    }
+    if ((i + CT_FS_LEN) > sizeof(_ctFsMem)) { printf("setup failed\n"); return false; }
+    _ctFsMem[i + at[n]] ^= 0x01u;
+#else
+    (void)i;
+    (void)n;
+#endif
+    return true;
+}
+#endif
+
+#if (CTCHECK_CASE >= CT_FSR_MOUNT) && (CTCHECK_CASE <= CT_FSR_FORGED)
+#define CT_FSR_SECTORS (SSF_FSR_MIN_SECTORS)
+#define CT_FSR_LEN (64u)
+static uint8_t _ctFsrMem[CT_FSR_SECTORS * SSF_FSR_SECTOR_SIZE];
+static SSFFSRVol_t _ctFsr;
+static SSFFSRReader_t _ctReader;
+static uint8_t _ctSeed[SSF_FSR_SEED_SIZE];
+static uint8_t _ctData[CT_FSR_LEN];
+static uint8_t _ctBuf[CT_FSR_LEN];
+static size_t _ctLen;
+#if CTCHECK_CASE == CT_FSR_APPEND
+static uint8_t _ctFsrSnap[sizeof(_ctFsrMem)];
+#endif
+
+/* Returns the flash offset of the last record's tag: after its header and payload. The nonce */
+/* follows the tag, little-endian; its low byte ends the record's first counter block.        */
+static uint32_t _CTLastTagAt(void)
+{
+    return ((uint32_t)_ctFsr.head * SSF_FSR_SECTOR_SIZE) + _ctFsr.headPos -
+           SSF_FSR_RECORD_SIZE(CT_FSR_LEN, SSF_FSR_ENC_CHECK_SIZE) + SSF_FSR_REC_HDR_SIZE +
+           CT_FSR_LEN;
+}
+
+static uint8_t _CTLastNonceLow(void)
+{
+    return _ctFsrMem[_CTLastTagAt() + SSF_FSR_TAG_SIZE];
+}
+
+/* Sets up candidate c's volume (key, content and Mount seed) for measured call n; false if c */
+/* is not used.                                                                               */
+static bool _CTFsrSetup(int c, int n)
+{
+    /* FORGED: where the stored tag differs from the computed one, across its words */
+    static const uint8_t at[CT_NUM_SECRETS] = { 0u, 1u, 3u, 7u, 8u, 15u };
+    const size_t blocks = (CT_FSR_LEN + 15u) / 16u;
+    bool ok;
+#if CTCHECK_CASE == CT_FSR_APPEND
+    SSFFSSim_t sim;
+    SSFFSRVol_t vol;
+    uint8_t low;
+#endif
+
+    if (_ctIsMounted) SSFFSRUnmount(&_ctFsr);
+    _CTDraw(c, _ctData, sizeof(_ctData));
+    (void)SSFPortGetEntropy(_ctSeed, sizeof(_ctSeed));
+    _CTSimInit(_ctFsrMem, sizeof(_ctFsrMem), CT_FSR_SECTORS, SSF_FSR_SECTOR_SIZE,
+               SSF_FSR_PROGRAM_UNIT);
+    ok = SSFFSRFormat(&_ctSim, CT_FSR_SECTORS, _ctKey, sizeof(_ctKey), _ctSalt, NULL) &&
+         SSFFSRMount(&_ctFsr, &_ctSim, CT_FSR_SECTORS, _ctKey, sizeof(_ctKey), _ctSeed, NULL);
+    _ctIsMounted = ok;
+    if (!ok) { printf("setup failed\n"); return false; }
+#if CTCHECK_CASE == CT_FSR_APPEND
+    /* The nonce comes from the volume's generator: append once, note it, and go back */
+    memcpy(_ctFsrSnap, _ctFsrMem, sizeof(_ctFsrMem));
+    sim = _ctSim;
+    vol = _ctFsr;
+    if (!SSFFSRAppend(&_ctFsr, _ctData, sizeof(_ctData), NULL))
+    { printf("setup failed\n"); return false; }
+    low = _CTLastNonceLow();
+    memcpy(_ctFsrMem, _ctFsrSnap, sizeof(_ctFsrMem));
+    _ctSim = sim;
+    _ctFsr = vol;
+    if (!_CTNoCarry(low, blocks)) return false;
+#else
+    if (!SSFFSRAppend(&_ctFsr, _ctData, sizeof(_ctData), NULL))
+    { printf("setup failed\n"); return false; }
+    if (!_CTNoCarry(_CTLastNonceLow(), blocks)) return false;
+#if CTCHECK_CASE == CT_FSR_MOUNT
+    SSFFSRUnmount(&_ctFsr);
+    _ctIsMounted = false;
+#else
+    SSFFSRReaderInit(&_ctFsr, &_ctReader, SSF_FSR_FROM_OLDEST, 0);
+#endif
+#if CTCHECK_CASE == CT_FSR_FORGED
+    /* A forged tag that matches the true one up to at[n]: the check must take the same path */
+    /* wherever the difference is                                                           */
+    _ctFsrMem[_CTLastTagAt() + at[n]] ^= 0x01u;
+#endif
+#endif
+    (void)n;
+    return true;
+}
+#endif
+
+#if CTCHECK_CASE >= CT_FS_MOUNT
+/* Storage cases: each secret (key, content, and Mount seed for ssffsr) gets a fresh volume. */
+int main(void)
+{
+    int n = 0;
+    int c;
+    bool ok = true;
+
+    for (c = 0; (c < CT_STORAGE_CANDIDATES) && (n < CT_NUM_SECRETS); c++)
+    {
+#if CTCHECK_CASE <= CT_FS_REWRITE
+        if (!_CTFsSetup(c, n)) continue;
+#else
+        if (!_CTFsrSetup(c, n)) continue;
+#endif
+        MarkStart();
+#if CTCHECK_CASE == CT_FS_MOUNT
+        ok &= SSFFSMount(&_ctFs, &_ctSim, CT_FS_SECTORS, _ctKey, sizeof(_ctKey), NULL);
+#elif (CTCHECK_CASE == CT_FS_WRITE) || (CTCHECK_CASE == CT_FS_REWRITE)
+        ok &= SSFFSWriteFile(&_ctFs, "f", _ctData, sizeof(_ctData), NULL);
+#elif CTCHECK_CASE == CT_FS_READ
+        ok &= SSFFSReadFile(&_ctFs, "f", _ctBuf, sizeof(_ctBuf), &_ctLen, NULL);
+#elif CTCHECK_CASE == CT_FSR_MOUNT
+        ok &= SSFFSRMount(&_ctFsr, &_ctSim, CT_FSR_SECTORS, _ctKey, sizeof(_ctKey), _ctSeed,
+                          NULL);
+#elif CTCHECK_CASE == CT_FSR_APPEND
+        ok &= SSFFSRAppend(&_ctFsr, _ctData, sizeof(_ctData), NULL);
+#elif CTCHECK_CASE == CT_FSR_READ
+        ok &= SSFFSRReadRecord(&_ctFsr, &_ctReader, _ctBuf, sizeof(_ctBuf), &_ctLen, NULL);
+#elif CTCHECK_CASE == CT_FSR_FORGED
+        ok &= !SSFFSRReadRecord(&_ctFsr, &_ctReader, _ctBuf, sizeof(_ctBuf), &_ctLen, NULL);
+#endif
+        MarkEnd();
+        _ctIsMounted = true;
+        n++;
+    }
+    if (n < CT_NUM_SECRETS) ok = false;
+    printf("secrets=%d candidates=%d\n", n, c);
+    printf("ok=%d\n", (int)ok);
+    return ok ? 0 : 1;
+}
+#else
 int main(void)
 {
     int use[CT_NUM_SECRETS];
@@ -180,3 +408,4 @@ int main(void)
     printf("ok=%d\n", (int)ok);
     return ok ? 0 : 1;
 }
+#endif

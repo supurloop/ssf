@@ -1,0 +1,15 @@
+Control: ReadRecord compares the record tag with memcmp, which returns at the first difference.
+Entry: LS09
+Caught-by: ctcheck
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2519,7 +2519,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+                                 recNonce, work);
+                 SSFAESCMACUpdate(&cmac, dst, rec.length);
+                 SSFAESCMACEnd(&cmac, tag, sizeof(tag));
+-                isGood = SSFCryptCTMemEq(tag, &work[SSF_FSR_REC_HDR_SIZE], SSF_FSR_TAG_SIZE);
++                isGood = (memcmp(tag, &work[SSF_FSR_REC_HDR_SIZE], SSF_FSR_TAG_SIZE) == 0);
+                 SSFCryptSecureZero(tag, sizeof(tag));
+             }
+             /* Is the tag good? Decrypt in place; a bad one wipes dst */

@@ -8,9 +8,9 @@ when every call's hash and block count equal the first call's. On a failure the 
 counts differ are mapped to functions and lines with addr2line.
 
 The library is built from the working tree with the compiler, core and -O level under test,
--ffunction-sections, unit tests and thread support off, other options at their defaults. The
-driver is built at -O0, so each case has one call site. Build output goes under
-unittest/build-cov/ctcheck/.
+-ffunction-sections, unit tests and thread support off, ssffs and ssffsr encryption on, other
+options at their defaults (clang with -fshort-enums, as arm-none-eabi-gcc). The driver is built
+at -O0, so each case has one call site. Build output goes under unittest/build-cov/ctcheck/.
 
 Cases (the name selects it on the command line):
   ecdh-p256, ecdh-p384           SSFECDHComputeSecret, secret private key
@@ -27,10 +27,26 @@ Cases (the name selects it on the command line):
   poly1305                       SSFPoly1305Mac, secret key
   aesgcm                         SSFAESGCMEncrypt, secret key
   ctmemeq                        SSFCryptCTMemEq, equal and unequal inputs
+  fs-mount, fs-write, fs-read    SSFFSMount, SSFFSWriteFile (a new file), SSFFSReadFile on an
+                                 encrypted volume. Each secret (key and content) has its own
+                                 volume, set up outside the measured call.
+  fs-rewrite                     SSFFSWriteFile of a file's content again over a stored copy
+                                 forged to match it up to a byte that differs per secret: the
+                                 full compare of stored and new bytes (spec AS08).
+  fsr-mount, fsr-append,         SSFFSRMount, SSFFSRAppend, SSFFSRReadRecord on an encrypted
+  fsr-read                       volume; each secret is a key, a payload and a Mount seed.
+  fsr-forged                     SSFFSRReadRecord of a record whose stored tag matches the true
+                                 one up to a byte that differs per secret (spec LS09).
+                                 The CTR counter blocks of the storage cases are public, stored
+                                 on flash, but follow from the secrets; ssfaesctr's increment
+                                 takes a longer path when the low byte carries. The driver uses
+                                 only secrets whose counters do not carry in the call.
   planted                        self-test: a branch on the secret in the driver. It must FAIL;
                                  it runs with every invocation, and if it passes the tool exits 1.
 
 Not covered: internal ssfbn / ssffe25519 functions (wip/ct_branch_audit.txt has the method),
+ssffs and ssffsr compares of forged data other than the two above (sector headers, Mount and
+the background check of records),
 ECDSA sign with SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN 1 (its verify runs on public data, which
 the comparison would not exclude), memory access patterns seen by a cache, operand-dependent
 instruction timing (such as an early-terminating multiply or divide), and secrets not tried.
@@ -38,9 +54,11 @@ instruction timing (such as an early-terminating multiply or divide), and secret
 Needs arm-none-eabi-gcc (with newlib and rdimon.specs), qemu-arm and, for --cc clang, clang.
 
 Usage:  ./tools/ctcheck/ctcheck.py [--cc gcc,clang] [--cpu cortex-m4,cortex-m0plus]
-                                   [--opt -Os,-O2] [--jobs N] [case ...]
+                                   [--opt=-Os,-O2] [--jobs N] [--patch FILE] [case ...]
         Defaults: gcc, cortex-m4 and cortex-m0plus, -Os, every case.
         Cores: cortex-m0plus, cortex-m3, cortex-m4, cortex-m33.
+        --patch applies a patch (as in unittest/tools/mutants) to copies of the sources it
+        touches and builds from them; a mutant is caught if a case fails.
 
 Exit:   0 if every case passes and the planted case fails; 1 otherwise, each failure listed;
         2 on a usage or build error.
@@ -50,6 +68,7 @@ import argparse
 import collections
 import multiprocessing
 import os
+import shutil
 import subprocess
 import sys
 import zlib
@@ -63,6 +82,8 @@ CASES = collections.OrderedDict([
     ('ecdh-p256', 1), ('ecdh-p384', 2), ('ecpub-p256', 3), ('ecpub-p384', 4),
     ('ecdsa-sign-p256', 5), ('ecdsa-sign-p384', 6), ('x25519', 7), ('ed25519-pub', 8),
     ('ed25519-sign', 9), ('poly1305', 10), ('aesgcm', 11), ('ctmemeq', 12), ('planted', 13),
+    ('fs-mount', 14), ('fs-write', 15), ('fs-read', 16), ('fs-rewrite', 17), ('fsr-mount', 18),
+    ('fsr-append', 19), ('fsr-read', 20), ('fsr-forged', 21),
 ])
 
 # Name -> (callee, caller): the trace from callee's entry until control is back in caller is
@@ -80,13 +101,44 @@ CPUS = {
 INC_DIRS = ['.', '_time', '_codec', '_crypto', '_ecc', '_edc', '_fsm', '_debug', '_storage',
             '_struct', '_ui', '_osal', '_opt', '_net']
 DEFS = ['-DSSF_CONFIG_ENABLE_UNIT_TESTS=0', '-DSSF_CONFIG_HAVE_OPENSSL=0',
-        '-DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0']
+        '-DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0', '-DSSF_FS_ENABLE_ENCRYPTION=1',
+        '-DSSF_FSR_ENABLE_ENCRYPTION=1']
 LIB_SRCS = ['_crypto/' + f for f in sorted(os.listdir(os.path.join(REPO, '_crypto')))
-            if f.endswith('.c')] + ['_codec/ssfasn1.c']
+            if f.endswith('.c')] + ['_codec/ssfasn1.c', '_edc/ssfcrc32.c', '_storage/ssffs.c',
+                                    '_storage/ssffsr.c', '_storage/ssffssim.c']
 
 
 def _inc():
     return ['-I' + os.path.join(REPO, d) for d in INC_DIRS]
+
+
+def _src(s, patched):
+    """Path of library source s: its copy in patched (--patch) if there is one, else the tree's."""
+    if patched is not None and os.path.exists(os.path.join(patched, s)):
+        return os.path.join(patched, s)
+    return os.path.join(REPO, s)
+
+
+def _dir(cfg):
+    """Build directory of cfg (cc, cpu, opt, patched copy or None)."""
+    cc, cpu, opt, patched = cfg
+    tail = '' if patched is None else '_' + os.path.basename(patched)
+    return os.path.join(OUT, '%s_%s_%s%s' % (cc, cpu, opt.lstrip('-'), tail))
+
+
+def _patch(path):
+    """Copies the sources a patch touches under OUT and applies it there; returns the copy's
+    directory, or None if it does not apply."""
+    d = os.path.join(OUT, 'patched_' + os.path.basename(path).rsplit('.', 1)[0])
+    shutil.rmtree(d, ignore_errors=True)
+    with open(path) as f:
+        files = [ln[6:].strip() for ln in f if ln.startswith('+++ b/')]
+    for s in files:
+        os.makedirs(os.path.dirname(os.path.join(d, s)), exist_ok=True)
+        shutil.copy(os.path.join(REPO, s), os.path.join(d, s))
+    r = subprocess.run(['git', 'apply', os.path.abspath(path)], cwd=d, capture_output=True,
+                       text=True)
+    return d if (files and r.returncode == 0) else None
 
 
 def _cc_cmd(cc, cpu, opt):
@@ -95,31 +147,39 @@ def _cc_cmd(cc, cpu, opt):
             '-ffunction-sections', '-fdata-sections'] + _inc() + DEFS
     if cc == 'gcc':
         return ['arm-none-eabi-gcc'] + base
+    # Short enums as arm-none-eabi-gcc, which builds the driver and newlib: one struct layout
     return ['clang', '--target=%s-none-eabi' % CPUS[cpu][1], '--sysroot=/usr/arm-none-eabi',
-            '-Wno-unused-command-line-argument'] + base
+            '-fshort-enums', '-Wno-unused-command-line-argument'] + base
 
 
 def _build_lib(cfg):
     """Compiles every library source for one (cc, cpu, opt); returns an error string or None."""
-    cc, cpu, opt = cfg
-    d = os.path.join(OUT, '%s_%s_%s' % (cc, cpu, opt.lstrip('-')))
+    cc, cpu, opt, patched = cfg
+    d = _dir(cfg)
     os.makedirs(d, exist_ok=True)
+    # Objects built with other flags are not reused
+    stamp = os.path.join(d, 'flags.txt')
+    flags = ' '.join(_cc_cmd(cc, cpu, opt))
+    old = open(stamp).read() if os.path.exists(stamp) else None
     for s in LIB_SRCS:
         o = os.path.join(d, os.path.basename(s)[:-2] + '.o')
-        src = os.path.join(REPO, s)
-        if os.path.exists(o) and os.path.getmtime(o) >= _newest_input(src):
+        src = _src(s, patched)
+        if (old == flags and os.path.exists(o) and
+                os.path.getmtime(o) >= _newest_input(src)):
             continue
         r = subprocess.run(_cc_cmd(cc, cpu, opt) + ['-c', src, '-o', o],
                            capture_output=True, text=True)
         if r.returncode != 0:
             return '%s %s %s: %s failed:\n%s' % (cc, cpu, opt, s, r.stderr[-2000:])
+    with open(stamp, 'w') as f:
+        f.write(flags)
     return None
 
 
 def _newest_input(src):
     """Newest mtime of src and every header and option file it may include."""
     t = os.path.getmtime(src)
-    for d in ('_crypto', '_opt', '_codec', '.'):
+    for d in ('_crypto', '_opt', '_codec', '_edc', '_storage', '.'):
         p = os.path.join(REPO, d)
         for f in os.listdir(p):
             if f.endswith('.h'):
@@ -193,9 +253,9 @@ def _compare(elf, trace, skip):
 
 def _run_case(job):
     """Builds and traces one case; returns (label, passed, message)."""
-    (cc, cpu, opt), name = job
+    (cc, cpu, opt, patched), name = job
     num = CASES[name]
-    d = os.path.join(OUT, '%s_%s_%s' % (cc, cpu, opt.lstrip('-')))
+    d = _dir((cc, cpu, opt, patched))
     label = '%-5s %-13s %-3s %s' % (cc, cpu, opt, name)
     drv = os.path.join(d, 'drv_%s.o' % name)
     elf = os.path.join(d, '%s.elf' % name)
@@ -228,8 +288,15 @@ def main():
     ap.add_argument('--cpu', default='cortex-m4,cortex-m0plus')
     ap.add_argument('--opt', default='-Os')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
+    ap.add_argument('--patch')
     ap.add_argument('cases', nargs='*')
     a = ap.parse_args()
+    patched = None
+    if a.patch:
+        patched = _patch(a.patch)
+        if patched is None:
+            print('[ctcheck] the patch does not apply: %s' % a.patch)
+            return 2
     ccs = a.cc.split(',')
     cpus = a.cpu.split(',')
     opts = a.opt.split(',')
@@ -242,7 +309,7 @@ def main():
         return 2
     if 'planted' not in names:
         names.append('planted')
-    cfgs = [(cc, cpu, opt) for cc in ccs for cpu in cpus for opt in opts]
+    cfgs = [(cc, cpu, opt, patched) for cc in ccs for cpu in cpus for opt in opts]
     with multiprocessing.Pool(a.jobs) as pool:
         for err in pool.map(_build_lib, cfgs):
             if err:

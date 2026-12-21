@@ -2,7 +2,7 @@ SSFFS AND SSFFSR CRYPTO EVIDENCE IN THE REPO (T09)
 =================================================
 Plan date  : 2026-12-21
 Status     : Decisions D1 to D4 settled 2026-12-21. S1 done (image scan unit tests), S2 done
-             (tools/deadstack); S3 to S5 open.
+             (tools/deadstack), S3 and S4 done (ctcheck cases, mutant headers); S5 open.
 Scope      : audit item 14. Spec entry T09: standard vectors for each primitive; a check that no
              (key, counter block) repeats across LS05's cases; a scan of flash images, and of dead
              stack at each supported compiler and optimization level, for plaintext and keys
@@ -43,7 +43,16 @@ S2  Dead-stack scan; run at every level; the planted control and the three mutan
     DONE: gcc and clang, -O0 to -O3 and -Os, PU 1 and 16 (20 builds, about 4 s): no hit;
     ssffs_AS06_src, ssffsr_LS08_ctr and ssffsr_LS08_fmt each caught in all 20 builds.
 S3  ctcheck cases; run at the tool's defaults and -O2; the planted case and ssffs_AS08_ct caught.
+    DONE: fs-mount, fs-write, fs-read, fs-rewrite (AS08: a stored copy forged up to a byte
+    that differs per secret), fsr-mount, fsr-append, fsr-read, fsr-forged (LS09: a record tag
+    forged the same way). New mutant ssffsr_LS09_ct (memcmp in ReadRecord's tag check); it and
+    ssffs_AS08_ct are caught on M4 and M0+ at -Os and -O2 (ctcheck --patch, new). D4 shown
+    needed: with every second secret's counter carrying, those calls differ in all five CTR
+    cases. Found on the way: clang must build with -fshort-enums to share structs with the
+    gcc-built driver (SSFFSSim_t 280 bytes against 264); ctcheck now rebuilds objects when
+    its flags change.
 S4  Mutant headers and README updated for the mutants now caught (Caught-by names the check).
+    DONE: Caught-by deadstack (AS06_src, LS08_ctr, LS08_fmt) and ctcheck (AS08_ct, LS09_ct).
 S5  Audit: T09, AS01, AS06, AS08, LS01, LS08, LS09; summary counts.
 Commits: S1 one, S2 one, S3-S4 one, S5 one. Each diff shown first.
 

@@ -67,7 +67,9 @@ ECDSA and RSA key generation's 65537^-1 mod lambda. It was run with GCC 15.2 and
 
 [`tools/ctcheck/ctcheck.py`](../tools/ctcheck/ctcheck.py) reruns the check on the public
 functions: P-256 and P-384 ECDH, key derivation and ECDSA signing, X25519, Ed25519 key
-derivation and signing, Poly1305, AES-GCM and `SSFCryptCTMemEq`. Its default is GCC `-Os` on
+derivation and signing, Poly1305, AES-GCM and `SSFCryptCTMemEq`, and on the encrypted ssffs and
+ssffsr calls (Mount, WriteFile, ReadFile, Append, ReadRecord, and the compares of forged
+stored data). Its default is GCC `-Os` on
 Cortex-M4 and M0+; `--cc`, `--cpu` and `--opt` widen it. Every case passed with GCC and clang,
 `-Os` and `-O2`, on M0+, M3, M4 and M33 (2026-12).
 

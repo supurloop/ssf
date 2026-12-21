@@ -6757,6 +6757,30 @@ static void _SSFFSUTEncrypt(void)
     SSFFSUnmount(&vol);
     _ssfFSUTKeyOpt = _ssfFSUTKey;
 
+    /* Limit (AS04, N05): the encrypted flag is not authenticated without the key. Cleared in */
+    /* every header with the CRCs made good, a Mount with the key gives KEY; one without it   */
+    /* takes the volume as unencrypted and reads the tag and ciphertext as the file's data    */
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, _ssfFSUTKey, SSF_FS_KEY_SIZE,
+                           _ssfFSUTSalt, &outcome));
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) && vol.encrypted);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300u, 1, SSF_FS_OUTCOME_OK));
+    SSFFSUnmount(&vol);
+    for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+    {
+        if (_SSFFSUTGetHeader(i, &hdr) == false) continue;
+        hdr.flags = 0;
+        _SSFFSUTSetHeader(i, &hdr);
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
+    _ssfFSUTKeyOpt = NULL;
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) && (vol.encrypted == false));
+    SSF_ASSERT(SSFFSReadFile(&vol, "a", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen, &outcome));
+    SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) && (readLen == (300u + SSF_FS_TAG_SIZE)));
+    SSF_ASSERT(memcmp(&_ssfFSUTRead[SSF_FS_TAG_SIZE], _SSFFSUTPattern(300u, 1), 300u) != 0);
+    SSFFSUnmount(&vol);
+    _ssfFSUTKeyOpt = _ssfFSUTKey;
+
     /* Tamper (D57): ciphertext or its tag changed so that the CRC still fits -> AUTH_FAIL, no */
     /* fallback. Names swapped with CRCs fixed: neither record counts (FS-30)                  */
     for (k = 0; k < 3u; k++)

@@ -1,0 +1,16 @@
+Control: Mount checks a whole version once, not twice.
+Entry: AR19
+Caught-by: argued
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1656,8 +1656,7 @@ static bool _SSFFSIsVersionComplete(SSFF
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE((ver != NULL) && (scr != NULL));
+ 
+-    return _SSFFSIsVersionCompleteOnce(vol, ver, scr) ||
+-           _SSFFSIsVersionCompleteOnce(vol, ver, scr);
++    return _SSFFSIsVersionCompleteOnce(vol, ver, scr);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

@@ -1,0 +1,14 @@
+Control: A write equal to an OLDER_VERSION file is taken as unchanged.
+Entry: AR15
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3047,7 +3047,6 @@ static bool _SSFFSIsSame(SSFFSVol_t *vol
+     /* Is the file missing? */
+     if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) return false;
+     /* Is a newer version incomplete, so the file must be written again? */
+-    if (ent->flags & SSF_FS_ENTRY_OLDER_VERSION) return false;
+     if (tagOpt != NULL) storedLen += SSF_FS_TAG_SIZE;
+     /* Do the stored lengths differ? */
+     if (SSF_FS_VER_LENGTH(&ent->current) != storedLen) return false;

@@ -1,0 +1,15 @@
+Control: The slot tag leaves out the slot index.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -458,7 +458,7 @@ static void _SSFFSSlotTag(const uint8_t
+ 
+     memcpy(msg, buf, SSF_FS_SLOT_TAG_AT);
+     _SSFFSPutU16(&msg[SSF_FS_SLOT_TAG_AT], i);
+-    _SSFFSPutU16(&msg[SSF_FS_SLOT_TAG_AT + 2u], k);
++    _SSFFSPutU16(&msg[SSF_FS_SLOT_TAG_AT + 2u], 0);
+     SSFAESCMAC(recKey, SSF_FS_REC_KEY_SIZE, msg, sizeof(msg), tagOut, SSF_FS_TAG_SIZE);
+ }
+ 

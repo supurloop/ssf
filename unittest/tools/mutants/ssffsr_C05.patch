@@ -1,0 +1,14 @@
+Control: Mount starts an erase of the spare.
+Entry: C05
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2040,6 +2040,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+     /* the volume: Mounts of different volumes may overlap (FSR-8)                                */
+     vol->mountId++;
+     if (vol->mountId == 0) vol->mountId++;
++    (void)SSF_FSR_PORT_ERASE_START(ctxOpt, SSF_FSR_SECTOR_OFFSET((vol->head + 1u) % sectorCount));
+     SSF_FSR_THREAD_SYNC_INIT(vol);
+     vol->magic = SSF_FSR_INIT_MAGIC;
+     _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);

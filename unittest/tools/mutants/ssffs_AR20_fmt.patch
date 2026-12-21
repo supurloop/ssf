@@ -1,0 +1,15 @@
+Control: Format of flash that never answers reports OK.
+Entry: AR20
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -844,7 +844,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
+         if (readErrs == 2u) fails++;
+     }
+     /* Did no header copy read back? */
+-    if (fails == sectorCount)
++    if (0)
+     {
+         /* Yes, a device that does not answer: an erase now could land on a volume (FS-29) */
+         return SSF_FS_OUTCOME_DEVICE;

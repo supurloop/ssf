@@ -1,0 +1,14 @@
+Control: WriteFile no longer traps an invalid file name.
+Entry: C02
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4562,7 +4562,6 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, con
+ 
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+-    SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
+     SSF_REQUIRE(data != NULL);
+     SSF_REQUIRE(dataLen <= SSF_FS_MAX_FILE_SIZE);
+ 

@@ -1,0 +1,15 @@
+Control: The record tag leaves out the record offset.
+Entry: LS02
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -535,7 +535,7 @@ static void _SSFFSRTagBegin(const SSFFSR
+     SSF_REQUIRE((vol != NULL) && (cmacOut != NULL) && (recHdr != NULL));
+ 
+     SSF_PUTU32LE(&prefix[0], seq);
+-    _SSFFSRPutU64(&prefix[4], offset);
++    _SSFFSRPutU64(&prefix[4], 0);
+     _SSFFSRPutU64(&prefix[12], nonce);
+     _SSFFSRPutU64(&prefix[20], recNonce);
+     memset(cmacOut, 0, sizeof(*cmacOut));   /* Begin reads the magic: never an indeterminate one */

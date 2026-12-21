@@ -1,0 +1,15 @@
+Control: A freed entry of an OLDER_VERSION file is not kept as a suspect.
+Entry: AR19
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1897,7 +1897,7 @@ static void _SSFFSFreeOrSuspect(SSFFSEnt
+ 
+     SSF_REQUIRE(ent != NULL);
+ 
+-    isSuspect = ((ent->flags & SSF_FS_ENTRY_OLDER_VERSION) != 0);
++    isSuspect = false;
+     memcpy(name, ent->name, sizeof(name));
+     memset(ent, 0, sizeof(SSFFSEntry_t));
+     /* Is it a suspect? Only its name is kept */

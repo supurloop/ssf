@@ -1,0 +1,15 @@
+Control: Reclaim skips the second extent of a file in the victim sector.
+Entry: AR04
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3781,7 +3781,7 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
+                 for (x = 0; (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) &&
+                             (x < SSF_FS_VER_EXT_COUNT(&ent->current)); x++)
+                 {
+-                    if (ent->current.ext[x].sector != v) continue;
++                    if ((ent->current.ext[x].sector != v) || (x == 1u)) continue;
+                     result = _SSFFSCopyRecord(vol, v, ent->current.ext[x].slot, step.dest,
+                                               &ent->current.ext[x]);
+                     /* Has its slot or data decayed since Mount? */

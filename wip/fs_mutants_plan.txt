@@ -1,0 +1,77 @@
+SSFFS AND SSFFSR NEGATIVE CONTROLS IN THE REPO (T05)
+===================================================
+Plan date  : 2026-12-21
+Status     : S1 to S5 done 2026-12-21: 185 mutants, 168 caught by the unit tests (5 new tests,
+             f72a2d59), 17 survivors argued or left to items 14 and 17. S6 (audit) open.
+Scope      : audit item 13. Spec entry T05: for every C, AR, AS, LR and LS entry at least one
+             mutant of the module that breaks only that entry is caught by the tests that claim
+             it, or a written argument says why it cannot be tested. Run on demand, not in the
+             suite. Nothing in _storage changes unless a mutant shows a missing check.
+Base       : mqtt 7cbc7851
+
+1  WHERE IT STANDS
+------------------
+In the repo: 5 controls for C03 and C04 (unittest/tools/fuzz/controls, run.sh controls).
+In my scratch (the audit, base 5773306): 130 mutants, each a text replacement in ssffs.c or
+ssffsr.c named after the entry it breaks (C04_cnt, AR10_slot2, LS08_ctr ...). They cover 68 of
+the 76 entries. Run against the unit tests in four quick builds (fs16, fs512, fsr16, fsr512):
+  115  caught by the unit tests
+    2  caught only by tools/fsfuzz: fs AR03_seq, fsr C09_prog
+    8  caught only by scratch probes:
+         stack scan  fs AS06_src, fsr LS08_ctr, fsr LS08_fmt     (T09, item 14)
+         TSan        fs C12_size, fsr C12_stat                   (T10, item 17)
+         outside     fsr LS07_hdr, fsr LS02_non                  (T06, item 17)
+         hostile     fs C04_cnt                       (now in run.sh controls)
+    5  survive everything: fs AR06, AR10_slot2, AR19_twice, C04_rd; fsr C04_fit
+Entries with no mutant: AR20, AS08, AS09, AS10, C13, C15, LS09, LS10.
+9 commits changed ssffs.c or ssffsr.c since the audit (FS-29 to FS-35, FSR-8 to FSR-10), so
+some replacements no longer apply and the fixes have mutants of their own only in scratch.
+
+2  WHAT IS ADDED
+----------------
+unittest/tools/mutants/
+  <module>_<entry>_<what>.patch   one per mutant; header lines as the fuzz controls have:
+                                  Control (what it breaks), Entry (spec ids), Caught-by (unit,
+                                  fsfuzz, fuzz, argued) and Expect where the check is a log line
+  run.sh [<filter>]               builds each mutant with the module's unit test in the four
+                                  quick builds, natively (no container: the unit tests need none),
+                                  in parallel; caught = a failing run within a time limit; prints
+                                  caught / MISSED per mutant and exits 1 if any is missed
+  README.md                       how to run, how to add one, and the table below
+Table: every C, AR, AS, LR and LS entry, its mutants and what catches each, or the argument
+for having none. This table is also most of T01 (item 15) for these entries.
+
+3  STEPS
+--------
+S1  Refresh: re-derive the 130 replacements against HEAD; add mutants for the fixes since the
+    audit (FS-29 to FS-35, FSR-8 to FSR-10) and for the 8 entries with none where one can be
+    made. Each mutant first checked to change the build (no no-op mutants).
+S2  Runner and patches; all unit-test mutants must be caught. A surviving one is a missing
+    test: written test first, as the audit findings were, after you decide.
+S3  The 2 fsfuzz-only mutants (and any new mutant only a fuzzer catches): a targeted unit test
+    each, written first and shown failing on the mutant (D4).
+S4  The 5 survivors and the entries with no mutant: a written argument each in the table (by
+    reading, second guards; timing entries settled by decisions 4 and 17).
+S5  The 8 probe-only mutants stay marked for items 14 and 17, except C04_cnt (done).
+S6  Audit: T05, the 23 PARTLY test rows that this settles (item 18), summary counts.
+Commits: S1-S2 one, S3-S4 one, S6 one. Each diff shown first.
+
+4  DECISIONS (settled 2026-12-21)
+---------------------------------
+D1  Patch files run by a script, as the fuzz controls; ssffs.c and ssffsr.c stay clean. A patch
+    that no longer applies is reported as such.
+D2  Five builds: each module's default (PU 1) and PU 16, and the 512-byte builds (fs512,
+    fsr512). Revised 2026-12-21: the ssffs unit test skips most cases at 512-byte sectors, so
+    default + PU 16 catch everything today; the 512-byte builds are kept for later tests.
+D3  The probe-only mutants are left to items 14 and 17 and marked so in the table.
+D4  Every mutant must be caught by a unit test. One that only a fuzzer catches gets a targeted
+    unit test.
+D5  The table lives in unittest/tools/mutants/README.md.
+
+5  RISKS
+--------
+- Time: 140 mutants x 4 builds, about 45 s each at worst, 24 in parallel: some 20 minutes.
+- Some mutants may be equivalent (no behaviour change). Each such one gets an argument, not a
+  test.
+- Refreshed and new mutants may show missing tests; each becomes a finding for you to decide.
+  The 5 survivors are second guards by reading, not missing tests.

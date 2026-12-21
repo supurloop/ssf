@@ -1,0 +1,16 @@
+Control: ReadFile does not check that an extent ends within the file length.
+Entry: C04
+Caught-by: argued
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2926,8 +2926,7 @@ static SSFFSOutcome_t _SSFFSReadVersionO
+         if ((_SSFFSReadSlot(vol, ver->ext[x].sector, ver->ext[x].slot, &slot) == false) ||
+             (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) || (strcmp(slot.name, nameStr) != 0) ||
+             (slot.sequence != ver->sequence) || (slot.extIndex != x) ||
+-            (slot.extCount != SSF_FS_VER_EXT_COUNT(ver)) ||
+-            ((at + slot.length) > SSF_FS_VER_LENGTH(ver)))
++            (slot.extCount != SSF_FS_VER_EXT_COUNT(ver)))
+         {
+             /* Yes, an index error reads CORRUPT, never another record's data */
+             isOK = false;

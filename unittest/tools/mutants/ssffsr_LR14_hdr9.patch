@@ -1,0 +1,15 @@
+Control: A header is read again only when its read failed, not when it is bad.
+Entry: LR14
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -457,7 +457,7 @@ static bool _SSFFSRReadHeader(SSFFSRVol_
+ 
+     isOk = _SSFFSRReadHeaderOrFail(volOpt, ctx, i, hdrOut, rawOutOpt, &isFail);
+     /* A unit that never reads back must not stop Mount */
+-    if (isOk == false)
++    if (isFail)
+     { isOk = _SSFFSRReadHeaderOrFail(volOpt, ctx, i, hdrOut, rawOutOpt, &isFailAgain); }
+     if (isFailOutOpt != NULL) *isFailOutOpt = isFail && isFailAgain;
+     return isOk;

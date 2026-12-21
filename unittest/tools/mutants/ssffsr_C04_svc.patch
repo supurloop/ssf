@@ -1,0 +1,15 @@
+Control: The record header decoder accepts any service record.
+Entry: C04
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -217,7 +217,7 @@ static bool _SSFFSRIsRecHdrValid(const S
+     if (rec->type == SSF_FSR_REC_TYPE_SERVICE)
+     {
+         /* Yes, a fixed length and a consumer with a cursor slot */
+-        return (rec->length == SSF_FSR_SERVICE_LEN) && (rec->consumer < SSF_FSR_CURSOR_SLOTS);
++        return true;
+     }
+     return false;
+ }

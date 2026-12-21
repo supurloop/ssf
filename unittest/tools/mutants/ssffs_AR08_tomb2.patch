@@ -1,0 +1,15 @@
+Control: Remove writes one deletion record, not two.
+Entry: AR08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4674,7 +4674,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t
+     }
+ 
+     /* Its copy in the next slot; a failed copy only loses redundancy until this sector's reclaim */
+-    (void)_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &copyLoc, NULL);
++    copyLoc = loc;
+ 
+     /* Commit in RAM: tombstone-only entry, kept while the removed records exist */
+     isCounted = _SSFFSAdjustLive(vol, &ent->current, false);

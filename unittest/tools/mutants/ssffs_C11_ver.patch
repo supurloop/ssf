@@ -1,0 +1,14 @@
+Control: Mount accepts a header of another format version.
+Entry: C11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1374,7 +1374,6 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
+     {
+         if (_SSFFSMountReadHeader(vol, i, &hdr) == false) continue;
+         /* Is it a foreign format version? */
+-        if (hdr.version != SSF_FS_FORMAT_VERSION) return SSF_FS_OUTCOME_MISMATCH;
+         isAny = true;
+         if (hdr.generation > gen) gen = hdr.generation;
+         if (hdr.eraseCount > maxErase) maxErase = hdr.eraseCount;

@@ -1,0 +1,15 @@
+Control: The reader's end-of-sector check is off by one.
+Entry: LR02
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2457,7 +2457,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+                 /* No, skip the sector; an erased header is the unwritten rest of a torn sector, */
+                 /* and a rest too short for a header never held a record (FSR-10)                */
+                 isGood = (isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE)) ||
+-                         ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
++                         ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE + 1u)) &&
+                           (reader->pos < SSF_FSR_SECTOR_SIZE));
+                 outcome = _SSFFSRReaderSkipSector(vol, reader, damageAt, &failAt);
+                 /* Was nothing lost: the next sector reached past such a rest? */

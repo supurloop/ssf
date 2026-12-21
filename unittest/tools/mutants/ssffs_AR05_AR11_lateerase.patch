@@ -1,0 +1,24 @@
+Control: Lost slots are voided at the erase, not when the sector is marked obsolete.
+Entry: AR05 AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3373,6 +3373,7 @@ static SSFFSOutcome_t _SSFFSEraseStart(S
+ 
+     sec = &vol->sector[v];
+     SSF_REQUIRE(sec->state == SSF_FS_SECTOR_NEEDS_ERASE);
++    if (_SSFFSVoidLost(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
+     /* Did the erase fail to start? */
+     if (SSF_FS_PORT_ERASE_START(vol->ctx, SSF_FS_SECTOR_OFFSET(v)) == false)
+     {
+@@ -3846,9 +3847,6 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
+         SSF_ASSERT(sec->liveBytes == 0);
+         vol->activeSector = step.active;
+ 
+-        /* Mount ignores the deletion records in v once it is marked obsolete */
+-        if (_SSFFSVoidLost(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
+-
+         /* Program both obsolete units, so a torn erase cannot bring this sector back */
+         sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
+         for (c = 0; c < 2u; c++)

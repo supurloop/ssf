@@ -1,0 +1,17 @@
+Control: Format starts the stream and cursors at 0, not after the old end.
+Entry: LR05
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1956,9 +1956,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
+     hdr.sectorCount = sectorCount;
+     hdr.sectorIndex = head;
+     hdr.sequence = maxSequence + 1u;
+-    hdr.sectorStart = newStart;
+-    hdr.streamStart = newStart;
+-    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = newStart;
++    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = 0;
+ #if SSF_FSR_ENABLE_ENCRYPTION == 1
+     /* Is a key given? */
+     if (keyOpt != NULL)

@@ -1,0 +1,16 @@
+Control: ReadFile gives OK in place of OLDER_VERSION.
+Entry: AR07
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4309,8 +4309,7 @@ static bool _SSFFSReadFileBody(SSFFSVol_
+         {
+             /* Yes, report whether it is an older version */
+             *readLenOut = SSF_FS_VER_LENGTH(&ent->current) - skip;
+-            _SSFFSSetOutcome(outcomeOutOpt, (ent->flags & SSF_FS_ENTRY_OLDER_VERSION) ?
+-                             SSF_FS_OUTCOME_OLDER_VERSION : SSF_FS_OUTCOME_OK);
++            _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
+             return true;
+         }
+ 

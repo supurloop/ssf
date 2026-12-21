@@ -1,0 +1,15 @@
+Control: Mount does not drop a torn last record in the head.
+Entry: LR01 LR02
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -796,7 +796,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t
+                                              vol->headStart, lastPos, &rec, NULL);
+         }
+         /* Is its check bad? */
+-        if (isLastGood == false)
++        if (0)
+         {
+             /* Yes, it is torn: the head ends before it */
+             isTorn = true;

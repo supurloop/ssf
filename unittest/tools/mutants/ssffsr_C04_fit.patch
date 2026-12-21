@@ -1,0 +1,16 @@
+Control: A reader does not check that a record fits in its sector.
+Entry: C04
+Caught-by: argued
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2442,8 +2442,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+         if ((isGood == false) ||
+             (_SSFFSRRecHdrDecode(work, SSF_FSR_REC_HDR_SIZE, &rec) == false) ||
+             ((size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol))) >
+-             (bound - reader->offset)) ||
+-            (size > (SSF_FSR_SECTOR_SIZE - reader->pos)))
++             (bound - reader->offset)))
+         {
+             /* Yes, is the reader in the head? */
+             if (reader->sector == vol->head)

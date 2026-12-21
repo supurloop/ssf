@@ -1,0 +1,15 @@
+Control: The mount id can wrap to 0.
+Entry: C15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2039,7 +2039,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+     /* A new id per mount, never 0, so readers of an earlier mount are rejected. It is counted in */
+     /* the volume: Mounts of different volumes may overlap (FSR-8)                                */
+     vol->mountId++;
+-    if (vol->mountId == 0) vol->mountId++;
++
+     SSF_FSR_THREAD_SYNC_INIT(vol);
+     vol->magic = SSF_FSR_INIT_MAGIC;
+     _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);

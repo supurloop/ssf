@@ -1,0 +1,14 @@
+Control: The blank check accepts flash that is not erased.
+Entry: C09 LR16
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -342,7 +342,6 @@ static bool _SSFFSRIsBlank(SSFFSRVol_t *
+     {
+         chunk = SSF_MIN((size_t)(len - done), sizeof(work));
+         if (_SSFFSRReadAgain(volOpt, ctx, offset + done, work, chunk) == false) return false;
+-        if (_SSFFSRIsErased(work, chunk) == false) return false;
+     }
+     return true;
+ }

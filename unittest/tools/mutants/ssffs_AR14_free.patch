@@ -1,0 +1,15 @@
+Control: Stat reports one free byte more than there is.
+Entry: AR14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4217,7 +4217,7 @@ static void _SSFFSStatBody(SSFFSVol_t *v
+     statOut->maxFiles = SSF_FS_MAX_FILES;
+     statOut->encrypted = vol->encrypted;
+     statOut->totalBytes = (size_t)(vol->sectorCount - 1u) * SSF_FS_SECTOR_CAP;
+-    statOut->freeBytes = _SSFFSFreeBytes(vol);
++    statOut->freeBytes = _SSFFSFreeBytes(vol) + 1u;
+     /* Is the volume encrypted? */
+     if (vol->encrypted)
+     {

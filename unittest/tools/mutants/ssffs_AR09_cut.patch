@@ -1,0 +1,14 @@
+Control: Mount does not detect a header cut while being written.
+Entry: AR09
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1430,7 +1430,6 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
+         /* Is the sector retired (both obsolete units programmed or unreadable)? */
+         if (_SSFFSIsObsolete(vol, i)) continue;
+         /* Is it empty with a cut header? It is erased and gets both copies before it is used */
+-        if (_SSFFSIsHeaderCut(vol, i)) continue;
+         sec->state = SSF_FS_SECTOR_DATA;
+     }
+ 

@@ -1,0 +1,15 @@
+Control: ReadFile of flash that stops answering gives CORRUPT, not DEVICE.
+Entry: AR20
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4299,7 +4299,7 @@ static bool _SSFFSReadFileBody(SSFFSVol_
+         }
+         result = _SSFFSReadVersion(vol, ent->name, &ent->current, bufOut);
+         /* Did the flash stop answering? The index stays: the file may be whole (FS-34) */
+-        if ((result != SSF_FS_OUTCOME_OK) && (vol->readGuard == SSF_FS_GUARD_SILENT))
++        if ((result != SSF_FS_OUTCOME_OK) && (vol->readGuard == 9u))
+         {
+             result = SSF_FS_OUTCOME_DEVICE;
+             break;

@@ -1,0 +1,15 @@
+Control: Mount judges only the first header copy that decodes.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1272,7 +1272,7 @@ static uint8_t _SSFFSMountJudgeSector(SS
+             }
+             if (_SSFFSHeaderDecode(buf, sizeof(buf), &hdr) == false) continue;
+             is = _SSFFSMountJudge(vol, key, i, buf, &hdr, isDerivedInOut);
+-            if (is <= best) continue;
++            if (best != SSF_FS_HDR_NONE) continue;
+             best = is;
+             memcpy(hdrOut, &hdr, sizeof(hdr));
+             if (best == SSF_FS_HDR_OURS) return best;

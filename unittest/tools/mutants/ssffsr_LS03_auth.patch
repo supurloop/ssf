@@ -1,0 +1,15 @@
+Control: A header's tag is not checked.
+Entry: LS03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -403,7 +403,7 @@ static bool _SSFFSRIsHeaderAuthentic(con
+         bool isGood;
+ 
+         _SSFFSRHeaderTag(volOpt->hdrKey, buf, tag);
+-        isGood = SSFCryptCTMemEq(tag, &buf[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE);
++        isGood = true;
+         /* The expected tag is wiped: after a failed check it is the altered header's tag */
+         SSFCryptSecureZero(tag, sizeof(tag));
+         return isGood;

@@ -1,0 +1,15 @@
+Control: A reader skips a gap in the offsets with OK in place of CORRUPT.
+Entry: LR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1681,7 +1681,7 @@ static SSFFSROutcome_t _SSFFSRReaderSkip
+         }
+         isNext = false;
+     }
+-    return isNext ? SSF_FSR_OUTCOME_OK : SSF_FSR_OUTCOME_CORRUPT;
++    return SSF_FSR_OUTCOME_OK;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

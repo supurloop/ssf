@@ -1,0 +1,15 @@
+Control: The record tag leaves out the sector nonce.
+Entry: LS02
+Caught-by: item 17
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -536,7 +536,7 @@ static void _SSFFSRTagBegin(const SSFFSR
+ 
+     SSF_PUTU32LE(&prefix[0], seq);
+     _SSFFSRPutU64(&prefix[4], offset);
+-    _SSFFSRPutU64(&prefix[12], nonce);
++    _SSFFSRPutU64(&prefix[12], 0);
+     _SSFFSRPutU64(&prefix[20], recNonce);
+     memset(cmacOut, 0, sizeof(*cmacOut));   /* Begin reads the magic: never an indeterminate one */
+     SSFAESCMACBegin(cmacOut, vol->macKey, SSF_FSR_KEY_SIZE);

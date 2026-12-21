@@ -1,0 +1,15 @@
+Control: A lost slot at Mount sets the volume generation to 0.
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1559,7 +1559,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+             {
+                 /* Yes, skip it; its position is never reused */
+                 isLost = true;
+-                lostSlots++;
++                lostSlots++; vol->generation = 0;
+                 if ((isBodyRead == false) || (_SSFFSPlaceLost(body, k, &sec->dataBottom) == false))
+                 { isPlaced = false; }
+                 continue;

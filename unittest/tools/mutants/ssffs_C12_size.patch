@@ -1,0 +1,16 @@
+Control: Size does not take the volume lock.
+Entry: C12
+Caught-by: item 17
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4611,9 +4611,7 @@ bool SSFFSSize(SSFFSVol_t *vol, const ch
+     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
+     SSF_REQUIRE(fileLenOut != NULL);
+ 
+-    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+     result = _SSFFSSizeBody(vol, nameStr, fileLenOut, outcomeOutOpt);
+-    SSF_FS_THREAD_SYNC_RELEASE(vol);
+     return result;
+ }
+ 

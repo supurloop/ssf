@@ -1,0 +1,15 @@
+Control: A live slot read again in relocation is not checked against its tag.
+Entry: AS10
+Caught-by: argued
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3410,7 +3410,7 @@ static SSFFSOutcome_t _SSFFSReadLiveSlot
+     {
+         if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false)
+         { return SSF_FS_OUTCOME_CORRUPT; }
+-        if (_SSFFSIsSlotGood(vol, i, k, buf, slotOut) && _SSFFSIsDataPlaced(slotOut, k))
++        if (_SSFFSSlotDecode(buf, sizeof(buf), slotOut) && _SSFFSIsDataPlaced(slotOut, k))
+         { return SSF_FS_OUTCOME_OK; }
+     }
+     return SSF_FS_OUTCOME_OLDER_VERSION;

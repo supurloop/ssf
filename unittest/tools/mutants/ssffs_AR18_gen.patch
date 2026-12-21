@@ -1,0 +1,15 @@
+Control: Format does not stop at the last generation.
+Entry: AR18
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -850,7 +850,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
+         return SSF_FS_OUTCOME_DEVICE;
+     }
+     /* Are the generations exhausted? */
+-    if (maxGen == 0xfffffffful)
++    if (0)
+     {
+         /* Yes, no newer generation can be written */
+         return SSF_FS_OUTCOME_MISMATCH;

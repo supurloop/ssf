@@ -1,0 +1,15 @@
+Control: Mount overwrites the known erase count of a sector waiting for erase.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1386,7 +1386,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
+     {
+         sec = &vol->sector[i];
+         /* Is its erase count not known already? */
+-        if (sec->state != SSF_FS_SECTOR_NEEDS_ERASE) sec->eraseCount = maxErase;
++        sec->eraseCount = maxErase;
+         sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
+         /* Does no header copy decode? */
+         if (_SSFFSMountReadHeader(vol, i, &hdr) == false)

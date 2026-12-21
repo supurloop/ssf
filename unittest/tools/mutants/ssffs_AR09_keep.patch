@@ -1,0 +1,14 @@
+Control: Reclaim erases the last header when no other sector can be given one.
+Entry: AR09
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3865,7 +3865,6 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
+     }
+     SSF_REQUIRE(sec->state == SSF_FS_SECTOR_NEEDS_ERASE);
+     /* Would the erase leave no header, and could no other sector be given one? */
+-    if (_SSFFSKeepHeader(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
+     return _SSFFSEraseStart(vol, v);
+ }
+ 

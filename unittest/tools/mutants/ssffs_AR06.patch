@@ -1,0 +1,15 @@
+Control: ReadFile does not check the file CRC.
+Entry: AR06
+Caught-by: argued
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2960,7 +2960,7 @@ static SSFFSOutcome_t _SSFFSReadVersionO
+         at += slot.length;
+     }
+     /* Did a read, a slot, a length or a CRC check fail? */
+-    if ((isOK == false) || (at != SSF_FS_VER_LENGTH(ver)) || (fileCRC != expect))
++    if ((isOK == false) || (at != SSF_FS_VER_LENGTH(ver)))
+     {
+         /* Yes, wipe the output */
+         _SSFFSWipe(bufOut, SSF_FS_VER_LENGTH(ver) - skip);

@@ -1,0 +1,15 @@
+Control: A failed read is not made again once the flash answers.
+Entry: AR20
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -626,7 +626,7 @@ static bool _SSFFSRead(SSFFSVol_t *vol,
+     /* Was the flash seen not to answer? Nothing more is asked of it */
+     if (vol->readGuard == SSF_FS_GUARD_SILENT) return false;
+     return SSF_FS_PORT_READ(vol->ctx, offset, buf, len) ||
+-           (_SSFFSIsReadWorthwhile(vol) && SSF_FS_PORT_READ(vol->ctx, offset, buf, len));
++           (_SSFFSIsReadWorthwhile(vol) && false);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

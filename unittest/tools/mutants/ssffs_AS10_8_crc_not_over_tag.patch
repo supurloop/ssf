@@ -1,0 +1,16 @@
+Control: A slot's CRC is computed before its tag, so it does not cover it.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2762,8 +2762,8 @@ static bool _SSFFSWriteExtent(SSFFSVol_t
+     if (vol->encrypted)
+     {
+         /* Yes, the slot carries a tag, which the CRC covers */
+-        _SSFFSSlotTag(vol->recKey, i, locOut->slot, buf, &buf[SSF_FS_SLOT_TAG_AT]);
+         _SSFFSSetCRC(buf, SSF_FS_SLOT_SIZE);
++        _SSFFSSlotTag(vol->recKey, i, locOut->slot, buf, &buf[SSF_FS_SLOT_TAG_AT]);
+     }
+ #endif
+     /* Did the slot fail its verify and not read back as encoded? */

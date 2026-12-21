@@ -1,0 +1,17 @@
+Control: A header read that fails at Mount is not made again.
+Entry: AR20
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -640,8 +640,8 @@ static bool _SSFFSMountReadHeader(SSFFSV
+ 
+     if (vol->readGuard == SSF_FS_GUARD_SILENT) return false;
+     if (_SSFFSReadAnyHeader(vol->ctx, vol, i, hdrOut, &readErrs)) return true;
+-    return (readErrs > 0u) && _SSFFSIsReadWorthwhile(vol) &&
+-           _SSFFSReadAnyHeader(vol->ctx, vol, i, hdrOut, NULL);
++    if (readErrs > 0u) (void)_SSFFSIsReadWorthwhile(vol);
++    return false;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

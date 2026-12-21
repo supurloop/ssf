@@ -1,0 +1,14 @@
+Control: After a torn head, offsets go on from the end, not past the whole head.
+Entry: LR05
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1384,7 +1384,6 @@ static uint64_t _SSFFSRNextStart(const S
+     SSF_REQUIRE(vol != NULL);
+ 
+     /* Did Mount find the head torn? Records lost after a decayed header then read as one CORRUPT */
+-    if (vol->isHeadTorn) return vol->headStart + (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA);
+     return vol->endOffset;
+ }
+ 

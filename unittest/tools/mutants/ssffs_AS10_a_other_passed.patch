@@ -1,0 +1,15 @@
+Control: A header of another key counts as forged.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1234,7 +1234,7 @@ static uint8_t _SSFFSMountJudge(SSFFSVol
+         _SSFFSDeriveKeys(key, vol->salt, NULL, vol->recKey, vol->kcv);
+         *isDerivedInOut = true;
+     }
+-    if (SSFCryptCTMemEq(hdr->kcv, vol->kcv, SSF_FS_KCV_SIZE) == false) return SSF_FS_HDR_OTHER;
++    if (SSFCryptCTMemEq(hdr->kcv, vol->kcv, SSF_FS_KCV_SIZE) == false) return SSF_FS_HDR_FORGED;
+     _SSFFSHeaderTag(vol->recKey, buf, tag);
+     if (_SSFFSIsTagGood(tag, &buf[SSF_FS_HEADER_TAG_AT]) == false) return SSF_FS_HDR_FORGED;
+     return _SSFFSIsHeaderFit(vol, i, hdr) ? SSF_FS_HDR_OURS : SSF_FS_HDR_MISMATCH;

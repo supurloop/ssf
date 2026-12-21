@@ -1,0 +1,14 @@
+Control: Mount erases a sector waiting for erase.
+Entry: C05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4144,6 +4144,7 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+         _SSFFSSetOutcome(outcomeOutOpt, outcome);
+         return false;
+     }
++    { uint16_t z; for (z = 0; z < vol->sectorCount; z++) if (vol->sector[z].state == SSF_FS_SECTOR_NEEDS_ERASE) { (void)_SSFFSEraseVerify(vol->ctx, z); break; } }
+     SSF_FS_THREAD_SYNC_INIT(vol);
+     vol->magic = SSF_FS_INIT_MAGIC;
+     _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);

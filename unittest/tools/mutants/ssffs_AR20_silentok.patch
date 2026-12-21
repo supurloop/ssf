@@ -1,0 +1,14 @@
+Control: Mount of flash that stops answering gives OK in place of DEVICE.
+Entry: AR20
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4134,7 +4134,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+     }
+     /* Did the flash stop answering on the way? What was not read would count as lost, and a */
+     /* later reclaim would erase it (FS-29, FS-34)                                           */
+-    if (vol->readGuard == SSF_FS_GUARD_SILENT) outcome = SSF_FS_OUTCOME_DEVICE;
+     vol->readGuard = SSF_FS_GUARD_OFF;
+     /* Did Mount fail? */
+     if (outcome != SSF_FS_OUTCOME_OK)

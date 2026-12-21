@@ -1,0 +1,15 @@
+Control: Mount takes the newest sequence from data sectors only, not obsolete ones.
+Entry: AR05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1573,7 +1573,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+                 isPlaced = true;
+             }
+             /* The newest sequence on flash, an obsolete sector's included */
+-            if (slot.sequence > topSeq) topSeq = slot.sequence;
++            if (isData && (slot.sequence > topSeq)) topSeq = slot.sequence;
+             /* Is it the newest slot of a data sector so far? */
+             if (isData && (slot.sequence >= maxSeq))
+             {

@@ -1,0 +1,14 @@
+Control: A reader skips a service record unchecked, so a data record damaged into one is hidden.
+Entry: LR20
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2472,6 +2472,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+         /* Service records are checked like data records, into svc, but are never returned */
+         isService = (rec.type == SSF_FSR_REC_TYPE_SERVICE);
+         dst = isService ? svc : bufOut;
++        if (isService) { reader->offset += size; reader->pos += size; continue; }
+ 
+         /* Is it a data record too big for bufOut? */
+         if ((isService == false) && (bufSize < rec.length))

@@ -1,0 +1,15 @@
+Control: Every record uses nonce 0.
+Entry: LS05
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1263,7 +1263,7 @@ static bool _SSFFSRPutEncrypted(SSFFSRVo
+ 
+     /* A fresh nonce per record: no rollback of the head to an older image reuses a keystream */
+     SSFPRNGGetRandom(&vol->prng, &check[SSF_FSR_TAG_SIZE], SSF_FSR_REC_NONCE_SIZE);
+-    recNonce = _SSFFSRGetU64(&check[SSF_FSR_TAG_SIZE]);
++    memset(&check[SSF_FSR_TAG_SIZE], 0, 8); recNonce = 0;
+ #if SSF_CONFIG_FSR_UNIT_TEST == 1
+     /* Is a test hook set? */
+     if (_ssffsrCtrTestHook != NULL)

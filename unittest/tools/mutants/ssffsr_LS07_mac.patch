@@ -1,0 +1,15 @@
+Control: The record MAC key is derived with the encryption key's info string.
+Entry: LS07
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -485,7 +485,7 @@ static void _SSFFSRDeriveKeys(const uint
+     if (macKeyOutOpt != NULL)
+     {
+         SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
+-                           macInfo, sizeof(macInfo) - 1u, macKeyOutOpt, SSF_FSR_KEY_SIZE));
++                           encInfo, sizeof(encInfo) - 1u, macKeyOutOpt, SSF_FSR_KEY_SIZE));
+     }
+     if (hdrKeyOutOpt != NULL)
+     {

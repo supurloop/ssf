@@ -1,0 +1,14 @@
+Control: Mount of flash that stops answering gives OK in place of DEVICE.
+Entry: LR13
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2021,7 +2021,6 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+         outcome = _SSFFSRMountScan(vol, keyOpt, &isMisread);
+         /* Did the flash stop answering on the way? What was not read would count as lost, and */
+         /* a later open would erase it (FS-34)                                                 */
+-        if (vol->readGuard == SSF_FSR_GUARD_SILENT) outcome = SSF_FSR_OUTCOME_DEVICE;
+         vol->readGuard = SSF_FSR_GUARD_OFF;
+     }
+     if (outcome != SSF_FSR_OUTCOME_OK)

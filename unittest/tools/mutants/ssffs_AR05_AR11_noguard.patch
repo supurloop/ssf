@@ -1,0 +1,14 @@
+Control: Voiding lost slots does not watch for flash that stops answering.
+Entry: AR05 AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3339,7 +3339,6 @@ static bool _SSFFSVoidLost(SSFFSVol_t *v
+ 
+     SSF_REQUIRE(vol != NULL);
+ 
+-    vol->readGuard = SSF_FS_GUARD_ON;
+     for (i = 0; i < vol->sectorCount; i++)
+     {
+         state = vol->sector[i].state;

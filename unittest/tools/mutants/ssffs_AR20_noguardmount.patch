@@ -1,0 +1,14 @@
+Control: Mount does not watch for flash that stops answering.
+Entry: AR20
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4122,7 +4122,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+     memset(vol, 0, sizeof(SSFFSVol_t));
+     vol->ctx = ctxOpt;
+     vol->sectorCount = sectorCount;
+-    vol->readGuard = SSF_FS_GUARD_ON;
+     outcome = _SSFFSMountSectors(vol, keyOpt);
+     /* Are the sectors those of this volume and key? */
+     if (outcome == SSF_FS_OUTCOME_OK)

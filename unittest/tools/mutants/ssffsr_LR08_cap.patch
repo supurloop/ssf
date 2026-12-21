@@ -1,0 +1,14 @@
+Control: Mount does not cap a cursor at the end.
+Entry: LR08
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1149,7 +1149,6 @@ static SSFFSROutcome_t _SSFFSRMountScan(
+     /* A cursor past the end or inside a record came from bad flash: lower it to a boundary */
+     for (i = 0; i < SSF_FSR_CURSOR_SLOTS; i++)
+     {
+-        if (vol->serviceCursor[i] > vol->endOffset) vol->serviceCursor[i] = vol->endOffset;
+         vol->serviceCursor[i] = _SSFFSRBoundaryAtOrBefore(vol, vol->serviceCursor[i]);
+     }
+ 

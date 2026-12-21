@@ -1,0 +1,15 @@
+Control: Reset keeps the service cursors in place of moving them to the new start.
+Entry: LR12
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2136,7 +2136,7 @@ static bool _SSFFSRResetBody(SSFFSRVol_t
+     isEmpty = (vol->startOffset == vol->endOffset);
+     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
+     {
+-        cursors[c] = _SSFFSRNextStart(vol);
++        cursors[c] = vol->serviceCursor[c];
+         if (vol->serviceCursor[c] != vol->endOffset) isEmpty = false;
+     }
+     /* Is the volume already empty? */

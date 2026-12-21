@@ -1,0 +1,14 @@
+Control: A torn last record can be taken as the newest one.
+Entry: LR19
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -801,7 +801,6 @@ static void _SSFFSRScanHead(SSFFSRVol_t
+             /* Yes, it is torn: the head ends before it */
+             isTorn = true;
+             pos = lastPos;
+-            if (dataPos == lastPos) dataPos = prevDataPos;
+         }
+     }
+ 

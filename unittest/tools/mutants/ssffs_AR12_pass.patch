@@ -1,0 +1,15 @@
+Control: Format runs only its last pass.
+Entry: AR12
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -874,7 +874,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
+     /* Pass 3: erase until two sectors are empty, file-free ones first, and in each of those two */
+     /* groups sectors with no header first, so a cut never erases the last header (FS-27);      */
+     /* reclaim erases the rest                                                                  */
+-    for (pass = 0; (pass < 4u) && (empties < 2u); pass++)
++    for (pass = 3u; (pass < 4u) && (empties < 2u); pass++)
+     {
+         for (i = 0; (i < sectorCount) && (empties < 2u); i++)
+         {

@@ -1,0 +1,15 @@
+Control: Mount does not keep a deletion record needed for an obsolete sector.
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1758,7 +1758,7 @@ static void _SSFFSMountResolve(SSFFSVol_
+             ent = &vol->entry[f];
+             /* Is it a record older than the name's tombstone? */
+             if ((ent->flags & SSF_FS_ENTRY_HAS_TOMB) && (slot.sequence < ent->tombSequence))
+-            { ent->flags |= SSF_FS_ENTRY_TOMB_NEEDED; }
++            { }
+         }
+     }
+ 

@@ -1,0 +1,16 @@
+Control: Task busy-waits for an erase in place of returning.
+Entry: C14
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2189,7 +2189,8 @@ static bool _SSFFSRTaskBody(SSFFSRVol_t
+     if (vol->spareState == SSF_FSR_SPARE_ERASING)
+     {
+         /* Yes, is the device still busy? Then no other device access */
+-        if (SSF_FSR_PORT_IS_BUSY(vol->ctx)) { isMore = true; outcome = SSF_FSR_OUTCOME_OK; }
++        while (SSF_FSR_PORT_IS_BUSY(vol->ctx)) { }
++        if (0) { }
+         else if (_SSFFSRFinishErase(vol)) outcome = SSF_FSR_OUTCOME_OK;
+         else outcome = SSF_FSR_OUTCOME_DEVICE;
+     }

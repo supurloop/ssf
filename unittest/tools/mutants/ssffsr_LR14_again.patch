@@ -1,0 +1,16 @@
+Control: A failed read is not made again.
+Entry: LR14
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -323,8 +323,7 @@ static bool _SSFFSRReadAgain(SSFFSRVol_t
+     SSF_REQUIRE(buf != NULL);
+     SSF_REQUIRE(len > 0);
+ 
+-    return _SSFFSRRead(volOpt, ctx, offset, buf, len) ||
+-           _SSFFSRRead(volOpt, ctx, offset, buf, len);
++    return _SSFFSRRead(volOpt, ctx, offset, buf, len);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

@@ -1,0 +1,15 @@
+Control: A header at another sector index counts as this sector's.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1208,7 +1208,7 @@ static bool _SSFFSIsHeaderFit(const SSFF
+     return ((hdr->flags & (uint8_t)~SSF_FS_HEADER_FLAG_ENCRYPTED) == 0) &&
+            (hdr->programUnit == SSF_FS_PROGRAM_UNIT) && (hdr->sectorSize == SSF_FS_SECTOR_SIZE) &&
+            (hdr->nameMaxLen == SSF_FS_NAME_MAX_LEN) && (hdr->sectorCount == vol->sectorCount) &&
+-           (hdr->sectorIndex == i) && (hdr->maxFileSize <= SSF_FS_MAX_FILE_SIZE);
++           (hdr->maxFileSize <= SSF_FS_MAX_FILE_SIZE);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

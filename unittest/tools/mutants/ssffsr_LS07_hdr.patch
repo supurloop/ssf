@@ -1,0 +1,15 @@
+Control: The header key is derived with the record MAC key's info string.
+Entry: LS07
+Caught-by: item 17
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -490,7 +490,7 @@ static void _SSFFSRDeriveKeys(const uint
+     if (hdrKeyOutOpt != NULL)
+     {
+         SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
+-                           hdrInfo, sizeof(hdrInfo) - 1u, hdrKeyOutOpt, SSF_FSR_KEY_SIZE));
++                           macInfo, sizeof(macInfo) - 1u, hdrKeyOutOpt, SSF_FSR_KEY_SIZE));
+     }
+     SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
+                        kcvInfo, sizeof(kcvInfo) - 1u, kcvOut, SSF_FSR_KCV_SIZE));

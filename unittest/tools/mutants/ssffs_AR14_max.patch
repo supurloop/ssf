@@ -1,0 +1,15 @@
+Control: Stat promises one byte more than can be written.
+Entry: AR14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4243,7 +4243,7 @@ static void _SSFFSStatBody(SSFFSVol_t *v
+     }
+     /* Is the volume encrypted, so a file also stores its tag? */
+     if (vol->encrypted) room = (room > SSF_FS_TAG_SIZE) ? (room - SSF_FS_TAG_SIZE) : 0;
+-    statOut->maxWriteBytes = SSF_MIN(room, vol->maxFileSize);
++    statOut->maxWriteBytes = SSF_MIN(room + 1u, vol->maxFileSize);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

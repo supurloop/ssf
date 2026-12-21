@@ -1,0 +1,17 @@
+Control: The volume object's key schedule is not wiped.
+Entry: LS08
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1842,9 +1842,8 @@ static void _SSFFSRZeroVol(SSFFSRVol_t *
+     SSFCryptSecureZero(vol->encKey, sizeof(vol->encKey));
+     SSFCryptSecureZero(vol->macKey, sizeof(vol->macKey));
+     SSFCryptSecureZero(vol->hdrKey, sizeof(vol->hdrKey));
+-    SSFCryptSecureZero(&vol->prng, sizeof(vol->prng));
+ #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+-    memset(vol, 0, sizeof(SSFFSRVol_t));
++    memset(vol, 0, offsetof(SSFFSRVol_t, prng)); vol->magic = 0;
+     vol->mountId = mountId;
+ }
+ 

@@ -1,0 +1,15 @@
+Control: ListNext gives files in table order, not name order.
+Entry: AR16
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4728,7 +4728,7 @@ static bool _SSFFSListNextBody(SSFFSVol_
+         ent = &vol->entry[e];
+         if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) continue;
+         if (strcmp(ent->name, nameStrInOut) <= 0) continue;
+-        if ((next < 0) || (strcmp(ent->name, vol->entry[next].name) < 0)) next = (int16_t)e;
++        if (next < 0) next = (int16_t)e;
+     }
+     /* Is there no next name? */
+     if (next < 0)

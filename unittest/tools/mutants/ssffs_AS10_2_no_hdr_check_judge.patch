@@ -1,0 +1,14 @@
+Control: Mount does not check a header's tag.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1236,7 +1236,6 @@ static uint8_t _SSFFSMountJudge(SSFFSVol
+     }
+     if (SSFCryptCTMemEq(hdr->kcv, vol->kcv, SSF_FS_KCV_SIZE) == false) return SSF_FS_HDR_OTHER;
+     _SSFFSHeaderTag(vol->recKey, buf, tag);
+-    if (_SSFFSIsTagGood(tag, &buf[SSF_FS_HEADER_TAG_AT]) == false) return SSF_FS_HDR_FORGED;
+     return _SSFFSIsHeaderFit(vol, i, hdr) ? SSF_FS_HDR_OURS : SSF_FS_HDR_MISMATCH;
+ }
+ 

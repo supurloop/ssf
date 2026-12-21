@@ -1,0 +1,15 @@
+Control: A write whose data fails its verify is still taken as verified.
+Entry: AR01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2809,7 +2809,7 @@ static bool _SSFFSWriteExtent(SSFFSVol_t
+             crc = SSFCRC32(work, copy, crc);
+         }
+         if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + slotInOut->offset + done, work,
+-                                chunk) == false) isVerified = false;
++                                chunk) == false) { }
+     }
+     /* Is it a tombstone, which has no data? */
+     if ((slotInOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) != 0) return true;

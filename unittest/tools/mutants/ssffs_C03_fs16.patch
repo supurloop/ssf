@@ -1,0 +1,15 @@
+Control: Reclaim does not recount when a failed slot read made a sector with records look empty.
+Entry: C03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3762,7 +3762,7 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
+         /* Is v planned as holding nothing live, though records are in it? A slot read that      */
+         /* failed brought its live bytes to 0 (FS-16): count them again, which counts at least   */
+         /* the slot of each record, so the plan gets a destination                               */
+-        if ((step.dest == SSF_FS_NO_SECTOR) && _SSFFSHasRecordsIn(vol, v))
++        if (0)
+         {
+             _SSFFSCountLive(vol);
+             if (_SSFFSStepPlan(vol->sector, vol->sectorCount, vol->activeSector, v, &step,

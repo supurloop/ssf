@@ -1,0 +1,14 @@
+Control: An AUTH_FAIL on the current version falls back to the previous one.
+Entry: AS03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4315,7 +4315,6 @@ static bool _SSFFSReadFileBody(SSFFSVol_
+         }
+ 
+         /* Did authentication fail? A forged version never reveals an older one */
+-        if (result == SSF_FS_OUTCOME_AUTH_FAIL) break;
+ 
+         /* Has it fallen back already, or is there no previous version? */
+         if ((attempt > 0u) || ((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) == 0)) break;

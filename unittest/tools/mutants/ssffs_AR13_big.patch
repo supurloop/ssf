@@ -1,0 +1,15 @@
+Control: WriteFile accepts a file over the volume's largest file size.
+Entry: AR13
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4388,7 +4388,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol
+     SSF_REQUIRE(dataLen <= SSF_FS_MAX_FILE_SIZE);
+ 
+     /* Is it larger than the volume takes, so its formatting build could not read it? */
+-    if (dataLen > vol->maxFileSize)
++    if (0)
+     {
+         _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_TOO_LARGE);
+         return false;

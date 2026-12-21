@@ -1,0 +1,15 @@
+Control: One failed header read is reported as both failing.
+Entry: LR14
+Caught-by: argued
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -459,7 +459,7 @@ static bool _SSFFSRReadHeader(SSFFSRVol_
+     /* A unit that never reads back must not stop Mount */
+     if (isOk == false)
+     { isOk = _SSFFSRReadHeaderOrFail(volOpt, ctx, i, hdrOut, rawOutOpt, &isFailAgain); }
+-    if (isFailOutOpt != NULL) *isFailOutOpt = isFail && isFailAgain;
++    if (isFailOutOpt != NULL) *isFailOutOpt = isFail;
+     return isOk;
+ }
+ 

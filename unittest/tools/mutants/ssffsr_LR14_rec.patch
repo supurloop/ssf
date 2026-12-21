@@ -1,0 +1,16 @@
+Control: A record that fails its check is not read again.
+Entry: LR14
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -696,8 +696,7 @@ static bool _SSFFSRIsRecordGood(SSFFSRVo
+ {
+     SSF_REQUIRE(vol != NULL);
+ 
+-    return _SSFFSRCheckRecord(vol, i, seq, nonce, start, pos, rec, payloadOutOpt) ||
+-           _SSFFSRCheckRecord(vol, i, seq, nonce, start, pos, rec, payloadOutOpt);
++    return _SSFFSRCheckRecord(vol, i, seq, nonce, start, pos, rec, payloadOutOpt);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

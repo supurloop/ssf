@@ -1,0 +1,15 @@
+Control: The window counts one sector fewer than it should.
+Entry: LR06
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1439,7 +1439,7 @@ static void _SSFFSROpenWindow(SSFFSRVol_
+             /* Yes, it is the new oldest */
+             winOut->oldest = next;
+             winOut->oldestSequence = h.sequence;
+-            winOut->count = (uint16_t)(n - 1u);
++            winOut->count = (uint16_t)(n - 2u);
+             winOut->startOffset = h.sectorStart;
+             return;
+         }

@@ -1,0 +1,15 @@
+Control: A record that fails its tag is decrypted, returned and passed.
+Entry: LS04
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2528,7 +2528,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+                 _SSFFSRDecrypt(vol, reader->sequence, recNonce, reader->pos, dst,
+                                rec.length);
+             }
+-            else SSFCryptSecureZero(dst, rec.length);
++            else { _SSFFSRDecrypt(vol, reader->sequence, recNonce, reader->pos, dst, rec.length); reader->offset += size; reader->pos += size; _SSFFSRSetOutcome(outcomeOutOpt, outcome); return false; }
+         }
+         else
+ #endif /* SSF_FSR_ENABLE_ENCRYPTION */

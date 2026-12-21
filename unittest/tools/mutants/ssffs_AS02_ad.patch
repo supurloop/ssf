@@ -1,0 +1,24 @@
+Control: The file name is left out of the authenticated data.
+Entry: AS02
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2853,7 +2853,7 @@ static void _SSFFSTagOf(const SSFFSVol_t
+     SSF_REQUIRE((vol != NULL) && (nameStr != NULL) && (tagOut != NULL));
+ 
+     ad.data = (const uint8_t *)nameStr;
+-    ad.dataLen = strlen(nameStr);
++    ad.dataLen = 0;
+     SSFAESSIVTag(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, data, dataLen, tagOut);
+ }
+ #endif /* SSF_FS_ENABLE_ENCRYPTION */
+@@ -2973,7 +2973,7 @@ static SSFFSOutcome_t _SSFFSReadVersionO
+     {
+         /* Yes, authenticate with the name as associated data and decrypt in place */
+         ad.data = (const uint8_t *)nameStr;
+-        ad.dataLen = strlen(nameStr);
++        ad.dataLen = 0;
+         /* Did authentication fail? */
+         if (SSFAESSIVDecrypt(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, bufOut,
+                              SSF_FS_VER_LENGTH(ver) - skip, tag, bufOut,

@@ -1,0 +1,14 @@
+Control: Mount completes a version with an extent missing.
+Entry: AR02
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1627,7 +1627,6 @@ static bool _SSFFSIsVersionCompleteOnce(
+ 
+     if (scr->isBad) return false;
+     /* Is any extent missing? */
+-    if (scr->mask != (uint32_t)((1ull << SSF_FS_VER_EXT_COUNT(ver)) - 1u)) return false;
+     for (e = 0; e < SSF_FS_VER_EXT_COUNT(ver); e++)
+     {
+         if (_SSFFSReadSlot(vol, ver->ext[e].sector, ver->ext[e].slot, &slot) == false)

@@ -1,0 +1,14 @@
+Control: Unmount erases a sector waiting for erase.
+Entry: C07
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4160,6 +4160,7 @@ void SSFFSUnmount(SSFFSVol_t *vol)
+ 
+     /* No other call may overlap Unmount: the lock is not held here */
+     SSF_FS_THREAD_SYNC_DEINIT(vol);
++    { uint16_t z; for (z = 0; z < vol->sectorCount; z++) if (vol->sector[z].state == SSF_FS_SECTOR_NEEDS_ERASE) { (void)_SSFFSEraseVerify(vol->ctx, z); break; } }
+     _SSFFSClearVol(vol);
+ }
+ 

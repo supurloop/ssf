@@ -1,0 +1,15 @@
+Control: One cleared status bit voids a slot, so decay can void one.
+Entry: AR05 AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -56,7 +56,7 @@
+     (SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_REGION + ((uint32_t)(k) * SSF_FS_SLOT_REGION))
+ #define SSF_FS_NO_SECTOR (0xffffu)
+ #define SSF_FS_STATUS_OFFSET(i, k) (SSF_FS_SLOT_OFFSET(i, k) + SSF_FS_SLOT_PROG_SIZE)
+-#define SSF_FS_VOID_MIN_BITS (2u)      /* Cleared status bits that void a slot: one may be decay */
++#define SSF_FS_VOID_MIN_BITS (1u)      /* Cleared status bits that void a slot: one may be decay */
+ /* Read guard: on in Mount and ReadFile, where a flash that does not answer must not count as loss */
+ #define SSF_FS_GUARD_OFF (0u)
+ #define SSF_FS_GUARD_ON (1u)

@@ -1,0 +1,14 @@
+Control: The blank check after an erase accepts a sector that is not erased.
+Entry: C09
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -424,7 +424,6 @@ static bool _SSFFSIsSectorBlank(void *ct
+     {
+         chunk = SSF_MIN((size_t)(SSF_FS_SECTOR_SIZE - done), sizeof(work));
+         if (SSF_FS_PORT_READ(ctx, offset + done, work, chunk) == false) return false;
+-        if (_SSFFSIsErased(work, chunk) == false) return false;
+     }
+     return true;
+ }

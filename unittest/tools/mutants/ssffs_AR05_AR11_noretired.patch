@@ -1,0 +1,15 @@
+Control: Voiding skips sectors waiting for erase.
+Entry: AR05 AR11
+Caught-by: argued
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3344,7 +3344,7 @@ static bool _SSFFSVoidLost(SSFFSVol_t *v
+     {
+         state = vol->sector[i].state;
+         if ((i == v) ||
+-            ((state != SSF_FS_SECTOR_DATA) && (state != SSF_FS_SECTOR_NEEDS_ERASE))) continue;
++            (state != SSF_FS_SECTOR_DATA)) continue;
+         for (k = 0; k < vol->sector[i].slotCount; k++)
+         {
+             /* Is the slot valid, or is its status unit unreadable or programmed already? */

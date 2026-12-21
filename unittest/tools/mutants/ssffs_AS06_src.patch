@@ -1,0 +1,16 @@
+Control: The write stream's cipher state is not wiped.
+Entry: AS06
+Caught-by: item 14
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2677,8 +2677,7 @@ static void _SSFFSSrcEnd(SSFFSSrc_t *src
+     SSF_REQUIRE(src != NULL);
+ 
+ #if SSF_FS_ENABLE_ENCRYPTION == 1
+-    if (src->isEnc) SSFAESSIVCTRDeInit(&src->ctr);
+-    SSFCryptSecureZero(src, sizeof(SSFFSSrc_t));
++    src->data = NULL;
+ #else
+     memset(src, 0, sizeof(SSFFSSrc_t));
+ #endif

@@ -1,0 +1,15 @@
+Control: A copied extent is not checked against its CRC.
+Entry: AR10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2824,7 +2824,7 @@ static bool _SSFFSWriteExtent(SSFFSVol_t
+     }
+ 
+     /* A verbatim copy is checked as copied: program verify only compares with what was read */
+-    return (srcOpt != NULL) || (crc == slotInOut->extCRC);
++    return true;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

@@ -1,0 +1,15 @@
+Control: A sector with a lost slot is still marked proven.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1583,7 +1583,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+             }
+         }
+         sec->slotCount = k;
+-        sec->isProven = (isLost == false);
++        sec->isProven = true;
+         /* Was the sector marked obsolete? Its slots stay till its erase, for tombstones (FS-21) */
+         if (isData == false)
+         {

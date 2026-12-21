@@ -1,0 +1,15 @@
+Control: ListNext at the end of the list gives OK instead of NOT_FOUND.
+Entry: C01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4733,7 +4733,7 @@ static bool _SSFFSListNextBody(SSFFSVol_
+     /* Is there no next name? */
+     if (next < 0)
+     {
+-        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_NOT_FOUND);
++        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
+         return false;
+     }
+     memcpy(nameStrInOut, vol->entry[next].name, SSF_FS_NAME_MAX_LEN + 1u);

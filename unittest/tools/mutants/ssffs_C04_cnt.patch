@@ -1,0 +1,15 @@
+Control: Mount does not mark bad a version whose slot claims more than SSF_FS_MAX_EXTENTS.
+Entry: C04
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1782,7 +1782,7 @@ static void _SSFFSMountResolve(SSFFSVol_
+                 _SSFFSVerSetExtCount(ver, slot.extCount);
+                 sc->fileCRC = slot.fileCRC;
+                 sc->mask = 0;
+-                sc->isBad = (slot.extCount > SSF_FS_MAX_EXTENTS);
++                sc->isBad = false;
+                 sc->hasCandidate = true;
+             }
+             else if (slot.sequence < ver->sequence) continue;

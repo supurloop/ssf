@@ -1,0 +1,15 @@
+Control: An unchanged write is written again.
+Entry: AR15
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4410,7 +4410,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol
+ 
+     /* Is the data identical to the stored file? Checked before space; no flash activity */
+     f = _SSFFSFind(vol, nameStr);
+-    if ((f >= 0) && _SSFFSIsSame(vol, &vol->entry[f], data, dataLen, tagOpt))
++    if (0)
+     {
+         _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_UNCHANGED);
+         return true;

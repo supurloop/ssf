@@ -1,0 +1,15 @@
+Control: ReadRecord at the end gives OK instead of END.
+Entry: C01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2365,7 +2365,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+         {
+             /* Yes, END; a pending retry is kept */
+             reader->isReadFailed = isRetry;
+-            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_END);
++            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
+             return false;
+         }
+ 

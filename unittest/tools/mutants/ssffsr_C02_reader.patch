@@ -1,0 +1,14 @@
+Control: ReadRecord no longer traps a reader of another volume.
+Entry: C02
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2566,7 +2566,6 @@ bool SSFFSRReadRecord(SSFFSRVol_t *vol,
+ 
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
+-    SSF_REQUIRE(_SSFFSRIsReaderOf(reader, vol));
+     SSF_REQUIRE((bufOut != NULL) || (bufSize == 0));
+     SSF_REQUIRE(recordLenOut != NULL);
+ 

@@ -1,0 +1,15 @@
+Control: Reset opens the new sector at the old start offset.
+Entry: LR12
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2148,7 +2148,7 @@ static bool _SSFFSRResetBody(SSFFSRVol_t
+     }
+ 
+     /* A sector whose stream starts at its own start: every older sector leaves the window */
+-    outcome = _SSFFSROpenSector(vol, _SSFFSRNextStart(vol), cursors);
++    outcome = _SSFFSROpenSector(vol, vol->startOffset, cursors);
+     if (outcome != SSF_FSR_OUTCOME_OK)
+     {
+         _SSFFSRSetOutcome(outcomeOutOpt, outcome);

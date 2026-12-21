@@ -1,0 +1,15 @@
+Control: Mount does not scan again after a wrong read.
+Entry: LR14
+Caught-by: argued
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2011,7 +2011,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+     _SSFFSRRequirePortGeometry(ctxOpt, sectorCount);
+ 
+     /* Was a header misread? Scan once more; a second misread mounts as found (FSR-6) */
+-    for (pass = 0; (pass == 0) || ((pass == 1u) && (outcome == SSF_FSR_OUTCOME_OK) && isMisread);
++    for (pass = 0; (pass == 0) || false && ((pass == 1u) && (outcome == SSF_FSR_OUTCOME_OK) && isMisread);
+          pass++)
+     {
+         _SSFFSRZeroVol(vol);

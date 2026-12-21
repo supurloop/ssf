@@ -1,0 +1,15 @@
+Control: A failed write gives its sequence number back, so the next write reuses it.
+Entry: AR03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4519,7 +4519,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol
+             /* Yes, did a slot reach flash, so the file reads OLDER_VERSION as after a remount? */
+             if (((x > 0u) || isSlot) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT))
+             { ent->flags |= SSF_FS_ENTRY_OLDER_VERSION; }
+-            _SSFFSSrcEnd(&src);
++            _SSFFSSrcEnd(&src); vol->nextSequence--;
+             _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
+             return false;
+         }

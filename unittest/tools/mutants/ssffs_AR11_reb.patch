@@ -1,0 +1,15 @@
+Control: Reclaim drops a needed deletion record in place of rebuilding it.
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3813,7 +3813,7 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
+                 }
+                 /* Has every copy decayed? Rebuild the pair from the index (FS-8) */
+                 if (result == SSF_FS_OUTCOME_OLDER_VERSION)
+-                { result = _SSFFSRebuildTomb(vol, ent, v, step.dest); }
++                { result = SSF_FS_OUTCOME_OK; ent->flags &= (uint8_t)~SSF_FS_ENTRY_TOMB_NEEDED; _SSFFSCountLive(vol); }
+                 /* Was the first copy made? */
+                 else if (result == SSF_FS_OUTCOME_OK)
+                 {

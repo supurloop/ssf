@@ -1,0 +1,16 @@
+Control: Opening a sector does not stop at the sequence or offset ceiling.
+Entry: LR21
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1471,8 +1471,7 @@ static SSFFSROutcome_t _SSFFSROpenSector
+     step = vol->isSkipNext ? 2u : 1u;
+     start = _SSFFSRNextStart(vol);
+     /* Can either not rise? */
+-    if ((vol->headSequence > (0xfffffffful - step)) ||
+-        (start > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE)))
++    if (0)
+     { return SSF_FSR_OUTCOME_MISMATCH; }
+ 
+     /* The window after the open, before any flash activity */

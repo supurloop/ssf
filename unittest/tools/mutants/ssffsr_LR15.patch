@@ -1,0 +1,15 @@
+Control: A read failing again at the known bad unit counts as new, so the reader never passes it.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2493,7 +2493,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+                                        _SSFFSRCheckSize(vol));
+         }
+         /* Did a read fail other than at the known damage? */
+-        if ((isGood == false) && (failAt != damageAt))
++        if (isGood == false)
+         {
+             /* Yes, nothing partly read is left in dst */
+             if (rec.length > 0) memset(dst, 0, rec.length);

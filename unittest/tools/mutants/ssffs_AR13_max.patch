@@ -1,0 +1,14 @@
+Control: Mount accepts a header whose largest file is over SSF_FS_MAX_FILE_SIZE.
+Entry: AR13
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1407,7 +1407,6 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
+             (hdr.sectorIndex != i)) return SSF_FS_OUTCOME_MISMATCH;
+ 
+         /* Was the volume formatted for larger files than this build takes? */
+-        if (hdr.maxFileSize > SSF_FS_MAX_FILE_SIZE) return SSF_FS_OUTCOME_MISMATCH;
+         /* Is this the first header? */
+         if (isMaxSet == false)
+         {

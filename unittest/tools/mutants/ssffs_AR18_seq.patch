@@ -1,0 +1,15 @@
+Control: WriteFile does not stop at the sequence ceiling.
+Entry: AR18
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4417,7 +4417,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol
+     }
+ 
+     /* Is the sequence space used up? Nothing is written; the app reads its files and formats */
+-    if (vol->nextSequence == SSF_FS_SEQ_CEILING)
++    if (0)
+     {
+         _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
+         return false;

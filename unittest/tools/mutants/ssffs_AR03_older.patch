@@ -1,0 +1,15 @@
+Control: A failed write whose slot reached flash does not mark the file OLDER_VERSION.
+Entry: AR03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4518,7 +4518,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol
+         {
+             /* Yes, did a slot reach flash, so the file reads OLDER_VERSION as after a remount? */
+             if (((x > 0u) || isSlot) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT))
+-            { ent->flags |= SSF_FS_ENTRY_OLDER_VERSION; }
++            { }
+             _SSFFSSrcEnd(&src);
+             _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
+             return false;

@@ -1,0 +1,15 @@
+Control: Clearing the volume object loses the mount id, so a later Mount can reuse one.
+Entry: C15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1845,7 +1845,7 @@ static void _SSFFSRZeroVol(SSFFSRVol_t *
+     SSFCryptSecureZero(&vol->prng, sizeof(vol->prng));
+ #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+     memset(vol, 0, sizeof(SSFFSRVol_t));
+-    vol->mountId = mountId;
++
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

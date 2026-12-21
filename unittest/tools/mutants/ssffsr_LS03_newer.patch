@@ -1,0 +1,15 @@
+Control: A newer header under another key does not give KEY.
+Entry: LS03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1106,7 +1106,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(
+     if ((keyOpt != NULL) && (newestSequence > hdr.sequence) &&
+         _SSFFSRReadHeader(vol, vol->ctx, newest, &h, NULL, NULL) &&
+         _SSFFSRIsOtherKey(keyOpt, &h))
+-    { return SSF_FSR_OUTCOME_KEY; }
++    { }
+ #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+     if (_SSFFSRIsHeaderOurs(&hdr, vol->head, n) == false) return SSF_FSR_OUTCOME_MISMATCH;
+ 

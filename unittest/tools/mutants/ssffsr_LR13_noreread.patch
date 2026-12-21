@@ -1,0 +1,15 @@
+Control: A failed read at Mount is not made again once the flash answers.
+Entry: LR13
+Caught-by: argued
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -309,7 +309,7 @@ static bool _SSFFSRRead(SSFFSRVol_t *vol
+     if (SSF_FSR_PORT_READ(ctx, offset, buf, len)) return true;
+     if ((volOpt == NULL) || (volOpt->readGuard != SSF_FSR_GUARD_ON)) return false;
+     /* Does the flash answer? */
+-    if (_SSFFSRIsAnswering(volOpt)) return SSF_FSR_PORT_READ(ctx, offset, buf, len);
++    if (_SSFFSRIsAnswering(volOpt)) return false;
+     volOpt->readGuard = SSF_FSR_GUARD_SILENT;
+     return false;
+ }

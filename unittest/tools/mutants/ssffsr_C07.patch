@@ -1,0 +1,14 @@
+Control: Unmount erases the spare.
+Entry: C07
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2055,6 +2055,7 @@ void SSFFSRUnmount(SSFFSRVol_t *vol)
+     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
+ 
+     SSF_FSR_THREAD_SYNC_DEINIT(vol);
++    (void)_SSFFSREraseVerify(vol->ctx, (uint16_t)((vol->head + 1u) % vol->sectorCount));
+     _SSFFSRZeroVol(vol);
+ }
+ 

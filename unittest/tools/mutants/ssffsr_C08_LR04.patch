@@ -1,0 +1,15 @@
+Control: A failed record program does not close the head.
+Entry: C08 LR04
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1345,8 +1345,6 @@ static bool _SSFFSRProgramRecord(SSFFSRV
+     /* Did a program fail? */
+     if (isOK == false)
+     {
+-        /* Yes, the rest of the head cannot be programmed again before an erase */
+-        vol->isHeadClosed = true;
+         return false;
+     }
+     vol->headPos += size;

@@ -1,0 +1,15 @@
+Control: A void slot counts as a live one.
+Entry: AR05 AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -999,7 +999,7 @@ static bool _SSFFSReadSlot(SSFFSVol_t *v
+     /* file from Mount (FS-25)                                                            */
+     if (_SSFFSRead(vol, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) &&
+         _SSFFSIsSlotGood(vol, i, k, buf, slotOut))
+-    { return _SSFFSIsDataPlaced(slotOut, k) && (_SSFFSIsSlotVoid(vol, i, k) == false); }
++    { return _SSFFSIsDataPlaced(slotOut, k); }
+     if (_SSFFSRead(vol, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false) return false;
+     return _SSFFSIsSlotGood(vol, i, k, buf, slotOut) && _SSFFSIsDataPlaced(slotOut, k) &&
+            (_SSFFSIsSlotVoid(vol, i, k) == false);

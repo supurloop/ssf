@@ -1,0 +1,15 @@
+Control: A ReadFile that fails does not wipe the output buffer.
+Entry: AR07
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2962,8 +2962,6 @@ static SSFFSOutcome_t _SSFFSReadVersionO
+     /* Did a read, a slot, a length or a CRC check fail? */
+     if ((isOK == false) || (at != SSF_FS_VER_LENGTH(ver)) || (fileCRC != expect))
+     {
+-        /* Yes, wipe the output */
+-        _SSFFSWipe(bufOut, SSF_FS_VER_LENGTH(ver) - skip);
+         return SSF_FS_OUTCOME_CORRUPT;
+     }
+ 

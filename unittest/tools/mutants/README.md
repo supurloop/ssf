@@ -1,0 +1,198 @@
+# ssffs and ssffsr mutants
+
+Each patch here breaks one promise of the spec (`wip/fs_fsr_assurance_spec.txt`, entry T05) in a
+copy of `_storage/ssffs.c` or `_storage/ssffsr.c`. The module's own unit test is the judge: a
+mutant is caught when the test fails or runs past the time limit in any of the module's builds.
+This shows that each promise is checked by a test, not only stated. The modules themselves
+never change.
+
+The hostile-image controls in `unittest/tools/fuzz/controls` do the same for the fuzzers (C03,
+C04).
+
+## Running
+
+```sh
+unittest/tools/mutants/run.sh                 # all 185, about 3 minutes on 24 CPUs
+unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
+```
+
+`JOBS` sets the parallel runs (default: the CPU count), `LIMIT` the seconds per run (default
+120). Needs gcc and git; `git apply` applies the patches and no repository is needed for that.
+The script first checks that the unmodified modules pass in every build. It then prints one
+line per mutant and exits 1 if any result differs from what its patch says.
+
+Builds: each module at program unit 1 with its default geometry, at program unit 16
+(ssffsr: 4 KB sectors), and with 512-byte sectors. The ssffs unit test is written for 4 KB
+sectors and skips most cases at 512 bytes. Today, the first two builds catch every mutant
+that is caught.
+
+## A patch
+
+```
+Control: A failed write gives its sequence number back, so the next write reuses it.
+Entry: AR03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+...
+```
+
+`Entry` names the spec entries the mutant breaks. `Caught-by` is one of:
+
+- `unit`: the unit tests must catch it.
+- `argued`: it survives, and the reason is below.
+- `item 14` or `item 17`: it survives because only a check that is not in the repo yet sees it.
+  Item 14 is the dead-stack scan and the timing check; item 17 is the thread-race run and the
+  outside decoder.
+
+The script reports a patch that no longer applies as BROKEN, and an expected survivor that is
+now caught as NOW CAUGHT. Either one means the patch or this file needs an update.
+
+To add a mutant, copy `_storage/ssffs.c` to a scratch directory, make the change, and write the
+patch with `diff -u --label a/_storage/ssffs.c --label b/_storage/ssffs.c` (and `-F '^[a-zA-Z].*('`
+for function names in the hunks). Put the three header lines above it. A new mutant that
+survives is a missing test: write the test, show it failing on the mutant, then add the patch.
+
+## By entry
+
+185 mutants cover 72 of the 76 entries. The unit tests catch 168. The last column names the
+mutants that survive; the sections after the table say why.
+
+| Entry | Promise | Mutants | Caught | Survive |
+|---|---|---|---|---|
+| C01 | Outcome contract | 2 | 2 |  |
+| C02 | Misuse traps | 3 | 3 |  |
+| C03 | No trap, hang or reset from damage | 1 | 1 |  |
+| C04 | Memory safety against any flash contents | 6 | 4 | `ssffs_C04_rd`, `ssffsr_C04_fit` |
+| C05 | Mount writes nothing | 2 | 2 |  |
+| C06 | Failed Mount is clean | 2 | 2 |  |
+| C07 | Unmount writes nothing and is optional | 2 | 2 |  |
+| C08 | Flash rules | 2 | 2 |  |
+| C09 | Verified writes | 4 | 4 |  |
+| C10 | Damage does not stop the volume | 1 | 1 |  |
+| C11 | Build and volume compatibility | 6 | 6 |  |
+| C12 | Thread safety | 5 | 3 | `ssffs_C12_size`, `ssffsr_C12_stat` |
+| C13 | No heap, bounded RAM | 0 | 0 | No mutant: see below |
+| C14 | No busy loop | 2 | 2 |  |
+| C15 | Volumes are independent | 3 | 3 |  |
+| AR01 | Durability | 1 | 1 |  |
+| AR02 | Atomic replace | 2 | 2 |  |
+| AR03 | A failed change is not made | 2 | 2 |  |
+| AR04 | Isolation between files | 1 | 1 |  |
+| AR05 | Marginal records never win | 10 | 9 | `ssffs_AR05_AR11_noretired` |
+| AR06 | Damaged content is detected | 2 | 1 | `ssffs_AR06` |
+| AR07 | Fallback to the previous version | 2 | 2 |  |
+| AR08 | One decay event damages at most one file | 3 | 3 |  |
+| AR09 | The volume stays mountable | 2 | 2 |  |
+| AR10 | Reclaim loses nothing | 4 | 4 |  |
+| AR11 | Deletion lasts | 11 | 10 | `ssffs_AR05_AR11_noretired` |
+| AR12 | Format is all or nothing | 1 | 1 |  |
+| AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
+| AR14 | Space promises hold | 2 | 2 |  |
+| AR15 | Unchanged write costs nothing | 2 | 2 |  |
+| AR16 | Listing is stable | 1 | 1 |  |
+| AR17 | Worn sectors are fenced off and reported | 1 | 1 |  |
+| AR18 | Counter exhaustion is safe | 2 | 2 |  |
+| AR19 | A transient bad read does not become a loss | 4 | 3 | `ssffs_AR19_twice` |
+| AR20 | Flash that does not answer is not a blank volume | 10 | 10 |  |
+| AS01 | Content confidentiality | 1 | 1 |  |
+| AS02 | Content authenticity, bound to the name | 1 | 1 |  |
+| AS03 | Authentication failure is closed | 1 | 1 |  |
+| AS04 | Key check | 1 | 1 |  |
+| AS05 | Volumes have their own keys | 1 | 1 |  |
+| AS06 | Keys leave RAM | 2 | 1 | `ssffs_AS06_src` |
+| AS07 | No randomness needed to write | 1 | 1 |  |
+| AS08 | No timing leak of secrets through branches | 1 | 0 | `ssffs_AS08_ct` |
+| AS09 | Standard constructions | 0 | 0 | No mutant: see below |
+| AS10 | Records and headers are authentic | 19 | 18 | `ssffs_AS10_k_live_unchecked` |
+| LR01 | Durability | 2 | 2 |  |
+| LR02 | Atomic append | 4 | 4 |  |
+| LR03 | Records read back exactly, in order | 1 | 1 |  |
+| LR04 | Failed append | 1 | 1 |  |
+| LR05 | Offsets only increase | 3 | 3 |  |
+| LR06 | Bounded, oldest-first loss in the ring | 2 | 2 |  |
+| LR07 | At-least-once service | 2 | 2 |  |
+| LR08 | A cursor is always a record boundary | 2 | 2 |  |
+| LR09 | Damaged data is detected | 2 | 2 |  |
+| LR10 | Decay has a bounded reach | 1 | 1 |  |
+| LR11 | Format is all or nothing | 1 | 1 |  |
+| LR12 | Reset is all or nothing | 2 | 2 |  |
+| LR13 | Flash that does not answer is not a blank volume | 7 | 6 | `ssffsr_LR13_noreread` |
+| LR14 | One bad read is not a loss | 8 | 6 | `ssffsr_LR14_failflag`, `ssffsr_LR14_norescan` |
+| LR15 | A lasting bad unit never stops the log | 1 | 1 |  |
+| LR16 | The spare is known blank before use | 2 | 2 |  |
+| LR17 | Even wear | 1 | 1 |  |
+| LR18 | Bounded work per call | 1 | 1 |  |
+| LR19 | Newest record | 2 | 2 |  |
+| LR20 | Service records do not hide data | 1 | 1 |  |
+| LR21 | Counter exhaustion is safe | 2 | 2 |  |
+| LS01 | Record confidentiality | 1 | 1 |  |
+| LS02 | Record authenticity, bound to its place | 3 | 2 | `ssffsr_LS02_non` |
+| LS03 | Headers, window and cursors are authentic | 3 | 3 |  |
+| LS04 | Authentication failure is closed | 1 | 1 |  |
+| LS05 | The keystream never repeats | 2 | 2 |  |
+| LS06 | Key check | 1 | 1 |  |
+| LS07 | Separate keys | 2 | 1 | `ssffsr_LS07_hdr` |
+| LS08 | Keys leave RAM | 3 | 1 | `ssffsr_LS08_ctr`, `ssffsr_LS08_fmt` |
+| LS09 | No timing leak of secrets through branches | 0 | 0 | No mutant: see below |
+| LS10 | Standard constructions | 0 | 0 | No mutant: see below |
+
+## Why the survivors survive
+
+Second guards: the code checks the same thing twice, and the mutant removes only the check
+that a fault in the spec cannot reach.
+
+- `ssffs_C04_rd`: ReadFile's check that an extent ends within the file length. Mount built the
+  length from the same slots. A slot read again has to pass its CRC and match name, sequence,
+  index and count. To give a different length it would have to change, with a good CRC, while
+  the volume is mounted. F09 writes the flash only while the device is off.
+- `ssffsr_C04_fit`: the reader's check that a record fits in its sector. Within a sector, the
+  offset and the position move together, so the window-bound check just before it gives the
+  same answer. They can differ only if a header changed since Mount, which is again outside F09.
+- `ssffs_AR06`: ReadFile without the file CRC. Every extent is still checked against its own
+  CRC on every read, and Mount accepted the version only with its file CRC good. The file CRC
+  fails at read time only for an extent that passes its own CRC with other bytes: a CRC-32
+  escape, or the flash changed while mounted.
+- `ssffs_AR19_twice`: Mount checks a whole version once, not twice. Each slot and data read
+  inside the check is already made again when it fails (three mutants caught), so one wrong
+  read cannot fail the check.
+- `ssffs_AR05_AR11_noretired`: voiding skips sectors already marked obsolete. That can bring a
+  removed file back only after two marginal cuts (FS-32).
+- `ssffs_AS10_k_live_unchecked`: relocation reads a live slot again without its tag. The slot
+  passed its tag at Mount. Under F09 it can change after that only by decay, and decay that
+  keeps the CRC good but breaks the tag has odds of about 1 in 2^32 (audit AS10, N13).
+- `ssffsr_LR13_noreread`: Mount does not repeat a failed read once the flash answers.
+  `_SSFFSRReadAgain`, the older retry, repeats it, and its mutant `ssffsr_LR14_again` is
+  caught (FS-34).
+- `ssffsr_LR14_failflag`: one failed sector-header read counts as both reads failing. Only
+  Format uses that flag, and only to give DEVICE when every sector fails. So the mutant can
+  turn OK into DEVICE, a refusal that writes nothing, and only if every sector's header read
+  fails once. The simulator arms one read fault at a time.
+- `ssffsr_LR14_norescan`: Mount's second scan after a wrong read (FSR-6). Since FSR-9 each
+  record header, record and sector header read at Mount that fails its check is read again,
+  so one wrong read no longer reaches the second scan. It is kept for worse cases.
+
+Checks not in the repo yet:
+
+- `ssffs_AS06_src`, `ssffsr_LS08_fmt`, `ssffsr_LS08_ctr`: key material left on the stack. Only
+  a dead-stack scan sees it (item 14; AS06 also waits on AES-2).
+- `ssffs_AS08_ct`: memcmp in place of the constant-time compare. Results are the same; only a
+  timing check sees it (item 14; decisions 4 and 17).
+- `ssffs_C12_size`, `ssffsr_C12_stat`: a read-only call without the lock. The single-threaded
+  unit test cannot see a race; TSan sees 3 and 10 (item 17).
+- `ssffsr_LS02_non`, `ssffsr_LS07_hdr`: the record tag without the sector nonce, and a header
+  key equal to the record MAC key. SSF reads its own records back either way; only a decoder
+  written outside SSF sees it (item 17).
+
+## Entries with no mutant
+
+- C13 (no heap, bounded RAM): a mutant that allocates would still pass. The promise is checked
+  by symbols and stack size, not by behaviour (`tools/stack-usage`).
+- AS09 (standard constructions, ssffs): a changed construction changes every tag and
+  ciphertext. The unit test pins an image made outside SSF, which then fails, as it does for
+  the key-derivation mutants (`ssffs_AS01_kcv`, `ssffs_AS10_6_siv_key`).
+- LS10 (standard constructions, ssffsr): the unit tests rebuild records from SSF's own
+  primitives and pin nothing made outside SSF, so a changed construction would pass them.
+  Only the outside decoder sees it (item 17), as for `ssffsr_LS02_non`.
+- LS09 (no timing leak, ssffsr): as for AS08, only a timing check sees it (item 14).

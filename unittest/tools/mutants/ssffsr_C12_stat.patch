@@ -1,0 +1,16 @@
+Control: Stat does not take the volume lock.
+Entry: C12
+Caught-by: item 17
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2245,9 +2245,7 @@ void SSFFSRStat(SSFFSRVol_t *vol, SSFFSR
+     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
+     SSF_REQUIRE(statOut != NULL);
+ 
+-    SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+     _SSFFSRStatBody(vol, statOut);
+-    SSF_FSR_THREAD_SYNC_RELEASE(vol);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

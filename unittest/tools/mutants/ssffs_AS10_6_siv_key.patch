@@ -1,0 +1,15 @@
+Control: The record key is derived with the key check value's info string.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -725,7 +725,7 @@ static void _SSFFSDeriveKeys(const uint8
+                              uint8_t *recKeyOut, uint8_t *kcvOut)
+ {
+     static const uint8_t sivInfo[] = "ssffs v1 siv";
+-    static const uint8_t recInfo[] = "ssffs v1 rec";
++    static const uint8_t recInfo[] = "ssffs v1 kcv";
+     static const uint8_t kcvInfo[] = "ssffs v1 kcv";
+ 
+     SSF_REQUIRE((key != NULL) && (salt != NULL) && (recKeyOut != NULL) &&

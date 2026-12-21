@@ -1,0 +1,14 @@
+Control: The slot decoder accepts an extent index at or past the extent count.
+Entry: C04
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -310,7 +310,6 @@ static bool _SSFFSIsSlotValid(const SSFF
+         return (slot->extIndex == 0) && (slot->extCount == 1) && (slot->offset == 0) &&
+                (slot->length == 0) && (slot->extCRC == 0) && (slot->fileCRC == 0);
+     }
+-    if (slot->extIndex >= slot->extCount) return false;
+     if ((slot->offset % SSF_FS_PROGRAM_UNIT) != 0) return false;
+     if (slot->offset < SSF_FS_HEADER_REGION) return false;
+     return (((uint32_t)slot->offset + slot->length) <= SSF_FS_SECTOR_SIZE);

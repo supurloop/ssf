@@ -1,0 +1,15 @@
+Control: Every sector uses nonce 0.
+Entry: LS05
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1505,7 +1505,7 @@ static SSFFSROutcome_t _SSFFSROpenSector
+     {
+         /* Yes, a fresh nonce: a sequence reused after a rollback repeats no counter or tag input */
+         SSFPRNGGetRandom(&vol->prng, buf, SSF_FSR_NONCE_SIZE);
+-        hdr.nonce = _SSFFSRGetU64(buf);
++        hdr.nonce = 0;
+     }
+ #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+     _SSFFSRHeaderEncode(&hdr, buf, sizeof(buf));

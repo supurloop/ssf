@@ -1,0 +1,16 @@
+Control: ReadRecord does not check the record CRC.
+Entry: LR09
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2534,9 +2534,6 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+ #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+         {
+             /* No, check the CRC-32 */
+-            isGood = isGood && (SSF_GETU32LE(&work[SSF_FSR_REC_HDR_SIZE]) ==
+-                                SSFCRC32(dst, rec.length, SSFCRC32(work, SSF_FSR_REC_HDR_SIZE,
+-                                                                SSF_CRC32_INITIAL)));
+         }
+         reader->offset += size;
+         reader->pos += size;

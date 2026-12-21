@@ -1,0 +1,16 @@
+Control: Reclaim busy-waits for an erase in place of returning.
+Entry: C14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4778,7 +4778,8 @@ static bool _SSFFSReclaimBody(SSFFSVol_t
+ 
+     isErasing = _SSFFSIsAnyErasing(vol);
+     /* Is an erase still running? Nothing touches the device */
+-    if (isErasing && SSF_FS_PORT_IS_BUSY(vol->ctx))
++    while (isErasing && SSF_FS_PORT_IS_BUSY(vol->ctx)) { }
++    if (0)
+     {
+         if (moreWorkOutOpt != NULL) *moreWorkOutOpt = true;
+         _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);

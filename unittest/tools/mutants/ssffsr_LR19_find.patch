@@ -1,0 +1,14 @@
+Control: With no data record in the head, Mount does not look for the newest one before it.
+Entry: LR19
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1143,7 +1143,6 @@ static SSFFSROutcome_t _SSFFSRMountScan(
+     _SSFFSRScanHead(vol);
+     vol->endOffset = vol->headStart + (vol->headPos - SSF_FSR_RECORD_AREA);
+     /* Is there no data record in the head? */
+-    if (vol->lastOffset == SSF_FSR_OFFSET_NONE) _SSFFSRFindLastData(vol);
+     vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
+ 
+     /* A cursor past the end or inside a record came from bad flash: lower it to a boundary */

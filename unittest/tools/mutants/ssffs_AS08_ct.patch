@@ -1,0 +1,15 @@
+Control: A tag compare uses memcmp, which returns at the first difference.
+Entry: AS08
+Caught-by: item 14
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3015,7 +3015,7 @@ static bool _SSFFSIsEqual(const uint8_t
+     SSF_REQUIRE((a != NULL) && (b != NULL));
+ 
+ #if SSF_FS_ENABLE_ENCRYPTION == 1
+-    return SSFCryptCTMemEq(a, b, n);
++    return (memcmp(a, b, n) == 0);
+ #else
+     return (memcmp(a, b, n) == 0);
+ #endif

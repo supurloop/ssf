@@ -1,0 +1,15 @@
+Control: The SIV key is derived with the key check value's info string.
+Entry: AS01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -734,7 +734,7 @@ static void _SSFFSDeriveKeys(const uint8
+     if (sivKeyOutOpt != NULL)
+     {
+         SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FS_SALT_SIZE, key, SSF_FS_KEY_SIZE,
+-                           sivInfo, sizeof(sivInfo) - 1u, sivKeyOutOpt, SSF_FS_SIV_KEY_SIZE));
++                           kcvInfo, sizeof(kcvInfo) - 1u, sivKeyOutOpt, SSF_FS_SIV_KEY_SIZE));
+     }
+     SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FS_SALT_SIZE, key, SSF_FS_KEY_SIZE,
+                        recInfo, sizeof(recInfo) - 1u, recKeyOut, SSF_FS_REC_KEY_SIZE));

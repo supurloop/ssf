@@ -1,0 +1,20 @@
+Control: The volume's keys are copied to the stack and not wiped.
+Entry: AS06
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4098,10 +4098,10 @@ static void _SSFFSClearVol(SSFFSVol_t *v
+     SSF_REQUIRE(vol != NULL);
+ 
+ #if SSF_FS_ENABLE_ENCRYPTION == 1
+-    SSFCryptSecureZero(vol->sivKey, sizeof(vol->sivKey));
+-    SSFCryptSecureZero(vol->recKey, sizeof(vol->recKey));
+-#endif
++    { uint8_t k[sizeof(vol->sivKey) + sizeof(vol->recKey)]; memcpy(k, vol->sivKey, sizeof(vol->sivKey)); memcpy(&k[sizeof(vol->sivKey)], vol->recKey, sizeof(vol->recKey)); memset(vol, 0, sizeof(SSFFSVol_t)); memcpy(vol->sivKey, k, sizeof(vol->sivKey)); memcpy(vol->recKey, &k[sizeof(vol->sivKey)], sizeof(vol->recKey)); }
++#else
+     memset(vol, 0, sizeof(SSFFSVol_t));
++#endif
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

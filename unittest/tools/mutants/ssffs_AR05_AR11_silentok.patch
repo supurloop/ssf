@@ -1,0 +1,15 @@
+Control: Voiding treats flash that does not answer as done.
+Entry: AR05 AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3359,7 +3359,7 @@ static bool _SSFFSVoidLost(SSFFSVol_t *v
+     }
+     isAnswering = (vol->readGuard != SSF_FS_GUARD_SILENT);
+     vol->readGuard = SSF_FS_GUARD_OFF;
+-    return isAnswering;
++    return true;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

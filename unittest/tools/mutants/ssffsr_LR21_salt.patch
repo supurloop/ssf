@@ -1,0 +1,15 @@
+Control: Format does not refuse a salt that was already used.
+Entry: LR21
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1920,7 +1920,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
+     if (isExhausted)
+     {
+         /* Yes, restart at sequence 1, offset 0; keyed, is the salt on flash (reusing its keys)? */
+-        if (isSaltUsed)
++        if (0)
+         {
+             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
+             return false;

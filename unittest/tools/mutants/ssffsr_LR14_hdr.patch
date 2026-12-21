@@ -1,0 +1,15 @@
+Control: A sector header that fails its read is not read again.
+Entry: LR14
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -457,8 +457,6 @@ static bool _SSFFSRReadHeader(SSFFSRVol_
+ 
+     isOk = _SSFFSRReadHeaderOrFail(volOpt, ctx, i, hdrOut, rawOutOpt, &isFail);
+     /* A unit that never reads back must not stop Mount */
+-    if (isOk == false)
+-    { isOk = _SSFFSRReadHeaderOrFail(volOpt, ctx, i, hdrOut, rawOutOpt, &isFailAgain); }
+     if (isFailOutOpt != NULL) *isFailOutOpt = isFail && isFailAgain;
+     return isOk;
+ }

@@ -1,0 +1,16 @@
+Control: A header read again is not checked against its tag.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -528,8 +528,7 @@ static SSF_NOINLINE bool _SSFFSIsHeaderA
+ #if SSF_FS_ENABLE_ENCRYPTION == 1
+     if (((hdr->flags & SSF_FS_HEADER_FLAG_ENCRYPTED) == 0) || (hdr->sectorIndex != i))
+     { return false; }
+-    _SSFFSHeaderTag(volOpt->recKey, buf, tag);
+-    return _SSFFSIsTagGood(tag, &buf[SSF_FS_HEADER_TAG_AT]);
++    return true;
+ #else
+     SSF_UNUSED_INT(i);
+     return false;

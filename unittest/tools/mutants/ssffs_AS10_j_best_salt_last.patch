@@ -1,0 +1,15 @@
+Control: The volume salt is not taken from the newest header.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1332,7 +1332,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
+     if (isSeen[SSF_FS_HDR_OURS] == false)
+     { return isSeen[SSF_FS_HDR_FORGED] ? SSF_FS_OUTCOME_KEY : SSF_FS_OUTCOME_NOT_FORMATTED; }
+     *genOut = newest[SSF_FS_HDR_OURS];
+-    memcpy(vol->salt, salt, SSF_FS_SALT_SIZE);
++    (void)salt;
+     _SSFFSDeriveKeys(key, vol->salt, vol->sivKey, vol->recKey, vol->kcv);
+     return SSF_FS_OUTCOME_OK;
+ }

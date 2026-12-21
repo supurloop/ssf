@@ -1,0 +1,15 @@
+Control: A failed Mount leaves the volume object, keys included, uncleared.
+Entry: C06
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4139,8 +4139,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+     /* Did Mount fail? */
+     if (outcome != SSF_FS_OUTCOME_OK)
+     {
+-        /* Yes, no key material is left behind */
+-        _SSFFSClearVol(vol);
+         _SSFFSSetOutcome(outcomeOutOpt, outcome);
+         return false;
+     }

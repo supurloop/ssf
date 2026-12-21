@@ -1,0 +1,17 @@
+Control: A head candidate's key check value and tag are not checked.
+Entry: LS06
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1015,9 +1015,7 @@ static bool _SSFFSRIsHeadCandidate(SSFFS
+         _SSFFSRDeriveKeys(keyOpt, vol->salt, NULL, NULL, vol->hdrKey, vol->kcv);
+         *isDerivedInOut = true;
+     }
+-    if (SSFCryptCTMemEq(vol->kcv, h->kcv, SSF_FSR_KCV_SIZE) == false) return false;
+-    _SSFFSRHeaderTag(vol->hdrKey, raw, tag);
+-    isGood = SSFCryptCTMemEq(tag, &raw[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE);
++    isGood = true;
+     SSFCryptSecureZero(tag, sizeof(tag));
+     return isGood;
+ }

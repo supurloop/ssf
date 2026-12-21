@@ -1,0 +1,14 @@
+Control: The CTR context is not wiped after decryption.
+Entry: LS08
+Caught-by: item 14
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -557,7 +557,6 @@ static void _SSFFSRDecrypt(const SSFFSRV
+ 
+     _SSFFSRCtrBegin(vol, &ctr, seq, recNonce, pos);
+     SSFAESCTRCrypt(&ctr, bufInOut, bufInOut, len);
+-    SSFAESCTRDeInit(&ctr);
+ }
+ #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+ 

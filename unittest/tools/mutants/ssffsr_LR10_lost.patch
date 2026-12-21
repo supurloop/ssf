@@ -1,0 +1,14 @@
+Control: Mount does not close the head after a newer head decayed.
+Entry: LR10
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1173,7 +1173,6 @@ static SSFFSROutcome_t _SSFFSRMountScan(
+         /* No, a newer head decayed: the next open skips its sequence and the head is closed */
+         /* so that open comes first                                                          */
+         vol->isSkipNext = true;
+-        vol->isHeadClosed = true;
+     }
+     return SSF_FSR_OUTCOME_OK;
+ }

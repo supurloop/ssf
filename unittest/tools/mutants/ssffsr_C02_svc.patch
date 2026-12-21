@@ -1,0 +1,14 @@
+Control: Service no longer traps an invalid consumer or offset.
+Entry: C02
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2659,7 +2659,6 @@ bool SSFFSRService(SSFFSRVol_t *vol, uin
+               ((throughOffset <= vol->endOffset) && _SSFFSRIsBoundary(vol, throughOffset));
+     if (isValid) result = _SSFFSRServiceBody(vol, consumer, throughOffset, outcomeOutOpt);
+     SSF_FSR_THREAD_SYNC_RELEASE(vol);
+-    SSF_REQUIRE(isValid);
+     return result;
+ }
+ 

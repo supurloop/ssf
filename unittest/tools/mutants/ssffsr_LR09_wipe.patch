@@ -1,0 +1,14 @@
+Control: A ReadRecord that fails does not wipe the output buffer.
+Entry: LR09
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2544,7 +2544,6 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+         if (isGood == false)
+         {
+             /* Yes, nothing that failed its check is left in dst */
+-            memset(dst, 0, rec.length);
+             _SSFFSRSetOutcome(outcomeOutOpt, outcome);
+             return false;
+         }

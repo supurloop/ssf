@@ -1,0 +1,15 @@
+Control: Opening a sector erases the spare even when it is known blank.
+Entry: LR17 LR18
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1481,7 +1481,7 @@ static SSFFSROutcome_t _SSFFSROpenSector
+ 
+     /* An erase-ahead still unfinished is finished first; a spare not blank is erased now */
+     if (vol->spareState == SSF_FSR_SPARE_ERASING) (void)_SSFFSRFinishErase(vol);
+-    if ((vol->spareState != SSF_FSR_SPARE_BLANK) && (_SSFFSREraseVerify(vol->ctx, s) == false))
++    if (_SSFFSREraseVerify(vol->ctx, s) == false)
+     { return SSF_FSR_OUTCOME_DEVICE; }
+     vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
+ 

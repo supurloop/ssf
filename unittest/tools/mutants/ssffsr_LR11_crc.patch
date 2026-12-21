@@ -1,0 +1,15 @@
+Control: The header CRC leaves out the tag.
+Entry: LR11
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -129,7 +129,7 @@ static uint32_t _SSFFSRHeaderCRC(const u
+     SSF_REQUIRE(buf != NULL);
+ 
+     crc = SSFCRC32(buf, SSF_FSR_HEADER_CRC_AT, SSF_CRC32_INITIAL);
+-    return SSFCRC32(&buf[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE, crc);
++    return crc;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

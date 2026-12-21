@@ -1,0 +1,117 @@
+#!/bin/sh
+# Mutants of ssffs and ssffsr (spec T05): each patch here breaks one promise in a copy of
+# _storage/ssffs.c or ssffsr.c. The module's unit test runs against it in five builds; the
+# mutant is caught if any run fails or runs past the limit. A patch's Caught-by line says what
+# should happen: "unit" must be caught; "argued", "item 14" and "item 17" are expected to
+# survive the unit tests (README.md says why). The unmutated module must pass in every build
+# first.
+#
+# Usage:  unittest/tools/mutants/run.sh [<regex>]   only the patches whose name matches
+# Env:    JOBS   parallel runs (default: the number of CPUs)
+#         LIMIT  seconds per run before it counts as caught (default 120)
+# Exit:   0 if every result is as its Caught-by line says, else 1. Needs gcc and git (git apply
+#         applies the patches; no repository is needed for that). About 3 minutes on 24 CPUs.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../../.." && pwd)
+JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 4)}
+LIMIT=${LIMIT:-120}
+inc="-I$root -I$root/_time -I$root/_codec -I$root/_crypto -I$root/_ecc -I$root/_edc"
+inc="$inc -I$root/_fsm -I$root/_debug -I$root/_storage -I$root/_struct -I$root/_ui"
+inc="$inc -I$root/_osal -I$root/_opt -I$root/_net"
+cc="gcc -O2 -w $inc -DSSF_CONFIG_HAVE_OPENSSL=0"
+
+# The five builds: the default and PU 16 ones of each module and the 512-byte-sector ones.
+# fs1 keeps the default 64-byte work buffer: with ssffs-p1's 8 bytes a run takes 110 s, not 17
+flags() {
+    case $1 in
+    fs1)    echo "-DSSF_FS_PROGRAM_UNIT=1" ;;
+    fs16)   echo "-DSSF_FS_PROGRAM_UNIT=16" ;;
+    fs512)  echo "-DSSF_FS_PROGRAM_UNIT=1 -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILE_SIZE=1536" \
+                 "-DSSF_FS_MIN_EXTENT=32" ;;
+    fsr1)   echo "-DSSF_FSR_PROGRAM_UNIT=1" ;;
+    fsr16)  echo "-DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_SECTOR_SIZE=4096" \
+                 "-DSSF_FSR_MAX_RECORD=1024" ;;
+    fsr512) echo "-DSSF_FSR_PROGRAM_UNIT=1 -DSSF_FSR_SECTOR_SIZE=512 -DSSF_FSR_MAX_RECORD=100" ;;
+    esac
+}
+builds() { if [ "$1" = ssffs ]; then echo fs1 fs16 fs512; else echo fsr1 fsr16 fsr512; fi; }
+
+# One run: run.sh one <work> <patch|-> <module> <build>; prints "<build>:<result>"
+if [ "${1:-}" = one ]; then
+    w=$2; p=$3; m=$4; b=$5
+    d=$(mktemp -d "$w/run.XXXXXX")
+    if [ "$p" = - ]; then cp "$w/$b/$m.o" "$d/m.o"; else
+        mkdir "$d/_storage"; cp "$root/_storage/$m.c" "$d/_storage/"
+        if ! (cd "$d" && git apply "$p" 2> /dev/null); then echo "$b:NOAPPLY"; exit 0; fi
+        if ! $cc $(flags $b) -c "$d/_storage/$m.c" -o "$d/m.o" 2> /dev/null
+        then echo "$b:NOBUILD"; exit 0; fi
+    fi
+    gcc "$d/m.o" "$w/$b"/lib/*.o -o "$d/x" -lm -lpthread
+    s=$(date +%s); r=0; timeout "$LIMIT" "$d/x" > "$d/out" 2>&1 || r=$?
+    t=$(( $(date +%s) - s ))
+    case $r in
+    0)   echo "$b:survived(${t}s)" ;;
+    124) echo "$b:caught(timeout)" ;;
+    *)   echo "$b:caught(${t}s,$(grep -a -o '[a-z_0-9]*\.c:[0-9]*' "$d/out" | tail -n 1))" ;;
+    esac
+    rm -r "$d"
+    exit 0
+fi
+
+filter=${1:-.}
+work=$(mktemp -d "${TMPDIR:-/tmp}/ssfmutants.XXXXXX")
+[ -n "${KEEP:-}" ] || trap 'rm -r "$work"' EXIT
+
+# Each build's unit test, support objects and unmutated module, compiled once
+lib="_storage/ssffssim.c ssfport.c _edc/ssfcrc32.c _crypto/ssfprng.c _crypto/ssfaes.c"
+lib="$lib _crypto/ssfcrypt.c _crypto/ssfaessiv.c _crypto/ssfaescmac.c _crypto/ssfaesctr.c"
+lib="$lib _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.c"
+lib="$lib _crypto/ssfsha3.c"
+for m in ssffs ssffsr; do
+    for b in $(builds $m); do
+        mkdir -p "$work/$b/lib"
+        for f in $lib unittest/_storage/${m}_ut.c unittest/_storage/${m}_p1_main.c; do
+            $cc $(flags $b) -c "$root/$f" -o "$work/$b/lib/$(basename "$f" .c).o" &
+        done
+        $cc $(flags $b) -c "$root/_storage/$m.c" -o "$work/$b/$m.o" &
+    done
+done
+wait
+
+# The unmutated module must pass in every build
+bad=0
+for m in ssffs ssffsr; do
+    for b in $(builds $m); do echo "$work - $m $b"; done
+done | xargs -P "$JOBS" -n 4 "$0" one > "$work/base"
+if grep -v ':survived' "$work/base"; then echo "The unmutated modules fail: none run"; exit 1; fi
+
+# Every matching patch in every build of its module
+for p in "$here"/*.patch; do
+    n=$(basename "$p" .patch)
+    echo "$n" | grep -q -E "$filter" || continue
+    case $n in ssffsr_*) m=ssffsr ;; *) m=ssffs ;; esac
+    for b in $(builds $m); do echo "$work $p $m $b"; done
+done | xargs -P "$JOBS" -n 4 sh -c 'printf "%s %s\n" "$(basename "$2" .patch)" \
+    "$("$0" one "$@")"' "$0" > "$work/res"
+
+# One line per mutant: what it should be, what it was
+total=0
+for p in "$here"/*.patch; do
+    n=$(basename "$p" .patch)
+    echo "$n" | grep -q -E "$filter" || continue
+    total=$((total + 1))
+    want=$(sed -n 's/^Caught-by: //p' "$p")
+    got=$(grep "^$n " "$work/res" | cut -d' ' -f2 | sort | tr '\n' ' ')
+    case "$got" in
+    *NOAPPLY*|*NOBUILD*) verdict="BROKEN: does not apply or build" ;;
+    *caught*) if [ "$want" = unit ]; then verdict=caught; else
+                  verdict="NOW CAUGHT: update its Caught-by line and README.md"; fi ;;
+    *)        if [ "$want" = unit ]; then verdict=MISSED; else verdict="survives ($want)"; fi ;;
+    esac
+    case $verdict in caught|survives*) ;; *) bad=$((bad + 1)) ;; esac
+    printf '%-40s %s  %s\n' "$n" "$verdict" "$got"
+done
+echo "$total mutants, $bad not as expected"
+[ "$bad" -eq 0 ]

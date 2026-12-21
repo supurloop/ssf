@@ -1,0 +1,15 @@
+Control: The key check value is derived with the encryption key's info string.
+Entry: LS01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -493,7 +493,7 @@ static void _SSFFSRDeriveKeys(const uint
+                            hdrInfo, sizeof(hdrInfo) - 1u, hdrKeyOutOpt, SSF_FSR_KEY_SIZE));
+     }
+     SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
+-                       kcvInfo, sizeof(kcvInfo) - 1u, kcvOut, SSF_FSR_KCV_SIZE));
++                       encInfo, sizeof(encInfo) - 1u, kcvOut, SSF_FSR_KCV_SIZE));
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

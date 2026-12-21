@@ -1,0 +1,15 @@
+Control: ReadFile keeps the lock when it fails.
+Entry: C12
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4350,7 +4350,7 @@ bool SSFFSReadFile(SSFFSVol_t *vol, cons
+     vol->readGuard = SSF_FS_GUARD_ON;
+     result = _SSFFSReadFileBody(vol, nameStr, bufOut, bufSize, readLenOut, outcomeOutOpt);
+     vol->readGuard = SSF_FS_GUARD_OFF;
+-    SSF_FS_THREAD_SYNC_RELEASE(vol);
++    if (result) { SSF_FS_THREAD_SYNC_RELEASE(vol); }
+     return result;
+ }
+ 

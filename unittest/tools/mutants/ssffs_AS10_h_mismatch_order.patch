@@ -1,0 +1,15 @@
+Control: A newer MISMATCH header does not win over an older one of ours.
+Entry: AS10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1328,7 +1328,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
+     /* Is a volume of another build newer? */
+     if (isSeen[SSF_FS_HDR_MISMATCH] &&
+         ((isSeen[SSF_FS_HDR_OURS] == false) ||
+-         (newest[SSF_FS_HDR_MISMATCH] > newest[SSF_FS_HDR_OURS]))) return SSF_FS_OUTCOME_MISMATCH;
++         false)) return SSF_FS_OUTCOME_MISMATCH;
+     if (isSeen[SSF_FS_HDR_OURS] == false)
+     { return isSeen[SSF_FS_HDR_FORGED] ? SSF_FS_OUTCOME_KEY : SSF_FS_OUTCOME_NOT_FORMATTED; }
+     *genOut = newest[SSF_FS_HDR_OURS];

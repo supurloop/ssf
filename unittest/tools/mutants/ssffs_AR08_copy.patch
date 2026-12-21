@@ -1,0 +1,14 @@
+Control: Reclaim does not use a file's other copy of an extent.
+Entry: AR08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3788,7 +3788,6 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
+                     if (result == SSF_FS_OUTCOME_OLDER_VERSION)
+                     {
+                         /* Yes, is an intact copy of it in another sector? It takes its place */
+-                        if (_SSFFSUseOtherCopy(vol, ent, x, v)) continue;
+                         /* No, the version is lost, as a read or a later Mount finds */
+                         isAgain = _SSFFSDropDecayed(vol, ent, v, step.dest);
+                         break;

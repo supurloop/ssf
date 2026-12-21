@@ -1,0 +1,15 @@
+Control: Service moves every consumer's cursor, not only its own.
+Entry: LR07
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2615,7 +2615,7 @@ static bool _SSFFSRServiceBody(SSFFSRVol
+     {
+         /* Yes, the new sector's header carries the new cursor, no record */
+         memcpy(cursors, vol->serviceCursor, sizeof(cursors));
+-        cursors[consumer] = throughOffset;
++        { uint8_t z; for (z = 0; z < SSF_FSR_CURSOR_SLOTS; z++) cursors[z] = throughOffset; }
+         outcome = _SSFFSROpenSector(vol, vol->streamStart, cursors);
+         if (outcome != SSF_FSR_OUTCOME_OK)
+         {

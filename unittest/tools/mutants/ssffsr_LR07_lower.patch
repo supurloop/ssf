@@ -1,0 +1,14 @@
+Control: A service record can move a cursor back.
+Entry: LR07
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -778,7 +778,6 @@ static void _SSFFSRScanHead(SSFFSRVol_t
+             {
+                 /* Yes, it raises its consumer's cursor, never lowers it */
+                 through = _SSFFSRGetU64(payload);
+-                if (through > vol->serviceCursor[rec.consumer])
+                 { vol->serviceCursor[rec.consumer] = through; }
+             }
+         }

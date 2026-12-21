@@ -1,0 +1,15 @@
+Control: A spare that fails its blank check is marked blank.
+Entry: LR16
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1144,7 +1144,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(
+     vol->endOffset = vol->headStart + (vol->headPos - SSF_FSR_RECORD_AREA);
+     /* Is there no data record in the head? */
+     if (vol->lastOffset == SSF_FSR_OFFSET_NONE) _SSFFSRFindLastData(vol);
+-    vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
++    vol->spareState = SSF_FSR_SPARE_BLANK;
+ 
+     /* A cursor past the end or inside a record came from bad flash: lower it to a boundary */
+     for (i = 0; i < SSF_FSR_CURSOR_SLOTS; i++)

@@ -1,0 +1,15 @@
+Control: Reclaim releases deletion records that are still needed.
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3230,7 +3230,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_
+             f = _SSFFSFind(vol, slot.name);
+             /* Is it a record older than its name's needed tombstone? */
+             if ((f >= 0) && (vol->entry[f].flags & SSF_FS_ENTRY_TOMB_NEEDED) &&
+-                (slot.sequence < vol->entry[f].tombSequence)) needed[f] = true;
++                (slot.sequence < vol->entry[f].tombSequence)) needed[f] = false;
+         }
+     }
+     for (e = 0; e < SSF_FS_MAX_FILES; e++)

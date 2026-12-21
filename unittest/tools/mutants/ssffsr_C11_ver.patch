@@ -1,0 +1,15 @@
+Control: Mount accepts a header of another format version.
+Entry: C11
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -578,7 +578,7 @@ static bool _SSFFSRIsHeaderOurs(const SS
+ {
+     SSF_REQUIRE(hdr != NULL);
+ 
+-    return (hdr->version == SSF_FSR_FORMAT_VERSION) &&
++    return
+            ((hdr->flags & (uint8_t)~(SSF_FSR_HEADER_FLAG_ENCRYPTED | SSF_FSR_HEADER_FLAG_SKIP)) ==
+             0) &&
+            (hdr->programUnit == SSF_FSR_PROGRAM_UNIT) &&

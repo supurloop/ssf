@@ -1,0 +1,15 @@
+Control: ReadFile does not read a version again when the first read fails.
+Entry: AR19 AR10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3002,7 +3002,7 @@ static SSFFSOutcome_t _SSFFSReadVersion(
+ 
+     result = _SSFFSReadVersionOnce(vol, nameStr, ver, bufOut);
+     if (result == SSF_FS_OUTCOME_CORRUPT)
+-    { result = _SSFFSReadVersionOnce(vol, nameStr, ver, bufOut); }
++    { }
+     return result;
+ }
+ 

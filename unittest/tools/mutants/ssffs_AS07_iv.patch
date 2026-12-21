@@ -1,0 +1,15 @@
+Control: The CTR IV is all zero in place of the SIV tag.
+Entry: AS07
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2610,7 +2610,7 @@ static void _SSFFSSrcBegin(SSFFSSrc_t *s
+         /* Yes, the tag comes first, then the AES-CTR ciphertext */
+         src->isEnc = true;
+         memcpy(src->tag, tagOpt, SSF_FS_TAG_SIZE);
+-        SSFAESSIVCTRBegin(&src->ctr, vol->sivKey, SSF_FS_SIV_KEY_SIZE, tagOpt);
++        { static const uint8_t z0[16]; SSFAESSIVCTRBegin(&src->ctr, vol->sivKey, SSF_FS_SIV_KEY_SIZE, z0); }
+     }
+ #else
+     SSF_REQUIRE(tagOpt == NULL);

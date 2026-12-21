@@ -1,0 +1,14 @@
+Control: A new sector's header does not carry the service cursors.
+Entry: LR01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1496,7 +1496,6 @@ static SSFFSROutcome_t _SSFFSROpenSector
+     hdr.sequence = vol->headSequence + step;
+     hdr.sectorStart = start;
+     hdr.streamStart = streamStart;
+-    memcpy(hdr.cursor, cursors, sizeof(hdr.cursor));
+     memcpy(hdr.kcv, vol->kcv, SSF_FSR_KCV_SIZE);
+     memcpy(hdr.salt, vol->salt, SSF_FSR_SALT_SIZE);
+ #if SSF_FSR_ENABLE_ENCRYPTION == 1

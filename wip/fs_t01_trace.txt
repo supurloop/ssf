@@ -348,11 +348,11 @@ AS10 PART     _SSFFSUTAuthMoved: genuine records put back where written count. _
               _SSFFSUTMountHeaderCopies: damaged or retired records leave a file absent or older
               with no sign. GAP: an erased genuine record; a newer genuine header of another volume
               under the same key taken as a reformat.
-LR01 PART     _SSFFSRUTMount (a window header flip loses that sector and older ones),
+LR01 PINNED   _SSFFSRUTMount (a window header flip loses that sector and older ones),
               _SSFFSRUTDecayHead (the newest header: its records lost), _SSFFSRUTDecay (every bit of
               two sectors' headers, newer records kept). _SSFFSRUTFormatCutTag: the only header with
-              a tag bit off gives NOT_FORMATTED, encrypted only. GAP: a flip anywhere in the only
-              header of a plain volume.
+              a tag bit off gives NOT_FORMATTED, encrypted. _SSFFSRUTDecayOnly: every bit of the
+              only header of a plain volume holding a record gives NOT_FORMATTED.
 LR05 PINNED   _SSFFSRUTFormatRestart: every sector erased, sequence 1 at offset 0, plain and keyed.
 LR07 PINNED   _SSFFSRUTDecay (every flip: no cursor above the model's), _SSFFSRUTEncryptTamper (a
               flipped service record moves the cursor back).
@@ -401,4 +401,4 @@ N13  NOT OBS  Outside the module's reach.
 N14  SEE      C03, C04 (fuzzers, ASan builds).
 N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
 
-PINNED 19, PART 8, GAP 4, NOT OBS 10, SEE 8.
+PINNED 20, PART 7, GAP 4, NOT OBS 10, SEE 8.

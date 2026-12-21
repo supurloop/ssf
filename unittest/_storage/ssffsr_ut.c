@@ -4049,6 +4049,32 @@ static void _SSFFSRUTService(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests the limit LR01 (LR10) on a plain volume: a flip of any bit of the only header, the */
+/* sector holding a record, gives NOT_FORMATTED.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTDecayOnly(void)
+{
+    SSFFSRVol_t vol;
+    uint32_t at;
+    uint32_t bit;
+
+    SSF_ASSERT(_ssfFSRUTKeyOpt == NULL);
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+    at = (uint32_t)vol.head * SSF_FSR_SECTOR_SIZE;
+    SSFFSRUnmount(&vol);
+    for (bit = 0; bit < (8u * SSF_FSR_HEADER_SIZE); bit++)
+    {
+        _ssfFSRUTMem[at + (bit / 8u)] ^= (uint8_t)(1u << (bit % 8u));
+        _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_NOT_FORMATTED);
+        _ssfFSRUTMem[at + (bit / 8u)] ^= (uint8_t)(1u << (bit % 8u));
+    }
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests S37: the head sector's header decays; the next open skips its sequence.            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTDecayHead(void)
@@ -7542,6 +7568,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTOwnVolumes();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
     _SSFFSRUTDecayHead();
+    _SSFFSRUTDecayOnly();
     _SSFFSRUTEraseBusy();
     _SSFFSRUTBackground();
     _SSFFSRUTBackgroundCuts();

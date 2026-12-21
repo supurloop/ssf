@@ -44,6 +44,12 @@ encryption; no heap.
   (`OLDER_VERSION`), as a read or a remount finds, or is gone (`NOT_FOUND`) if it has none. Reclaim also drops the previous version when it lies
   in the sector being reclaimed and does not fit the step's destination. A deletion record
   with no readable copy left is written again from the index.
+  Several decay events can damage several files and, where both copies of a header or deletion
+  record are hit, lose a sector, bring a removed file back or make Mount return
+  `NOT_FORMATTED`.
+- **Damaged content** is not returned as good: every CRC is checked on every read. Random
+  damage passes a CRC-32 about 1 time in 2^32 on an unencrypted volume; one flipped bit is
+  always found. An encrypted file also has to pass its tag.
 - **Reclaim** copies a sector's live records elsewhere and starts its erase. It runs lazily
   inside `SSFFSWriteFile()` and `SSFFSRemove()`; call `SSFFSReclaim()` at idle so writes rarely
   wait for an erase. An erase left running is finished (blank check, header) by the next
@@ -90,6 +96,10 @@ encryption; no heap.
   not used until it is erased (Mount counts it in `needsEraseSectors`). Known limit: if that
   is the volume's only header (in practice on 2 sectors) and its whole copy then fails before
   the next write or reclaim, Mount returns `NOT_FORMATTED`; the volume held no files.
+- **Damaged and crafted flash:** a cut, decay, a bad read or a port failure never makes a call
+  trap, hang or reset; it comes back as an outcome. Flash written by an attacker never makes a
+  call read or write outside the volume object, its stack, the caller's buffers or the volume's
+  flash range, but it can make a call trap or hang, at every boot too.
 - **Errors:** calls return `bool`, and the reason through the optional `outcomeOutOpt`.
   `NULL` pointers, an unmounted volume or an invalid name trap via `SSF_REQUIRE`.
 
@@ -113,7 +123,8 @@ encryption; no heap.
 
 - **Threads** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`): each mounted volume has its own mutex,
   held for the whole call, so one volume can be used from several threads.
-  - No call may overlap the volume's `SSFFSMount()` or `SSFFSUnmount()`.
+  - No call may overlap the volume's `SSFFSMount()` or `SSFFSUnmount()`. Calls on different
+    volumes may overlap, `SSFFSMount()` included.
   - `SSFFSFormat()` takes no lock: never format a range a volume is mounted on.
   - Two volumes on one device: the port must lock the bus ([Porting](#porting)).
   - Never call from an interrupt handler: calls wait on flash programs, and on an erase the
@@ -282,8 +293,10 @@ encrypted and unencrypted volumes can coexist.
   `KEY`. A fresh salt at each Format gives each volume its own keys, so a record copied in from
   another volume under the same key does not count. The salt does not bind a volume to a
   device: a whole image of another volume under the same key, or of this volume before a
-  reformat, mounts and reads. The key is never written to flash; the derived keys in the volume
-  are zeroed by `SSFFSUnmount()` or a failed Mount.
+  reformat, mounts and reads: give each device, and each volume on it, a key of its own. The
+  key is never written to flash; the derived keys in the volume are zeroed by `SSFFSUnmount()`
+  or a failed Mount, and no key, derived key or decrypted data is left on the stack when a call
+  returns.
 - **Reads:** a bad tag returns `AUTH_FAIL` with the buffer zeroed and never falls back, so a
   forged version cannot reveal an older one. A newest version whose CRC is damaged still falls
   back (`OLDER_VERSION`), so rollback by one version needs no forgery.
@@ -311,6 +324,9 @@ encrypted and unencrypted volumes can coexist.
   [`ssfaes`](../_crypto/ssfaes.md) uses table lookups: on a part with a data or flash cache, the
   time of a call can vary slightly with the key and the content. Only timing seen from outside
   the device is considered; power analysis is not.
+- **On `KEY`:** never format and never retry without the key. Check the key by the
+  application's own means; if it is right, the flash was altered: treat it as tampering, and
+  format only by deliberate policy (the files are then lost).
 - **Changing the key:** read the files, format with the new key and write them back.
 
 <!-- doccheck: include ssffs.h -->

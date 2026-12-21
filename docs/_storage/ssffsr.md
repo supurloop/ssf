@@ -65,11 +65,16 @@ encryption. No heap.
 - **Mount only reads**, so a reboot loop cannot wear the flash. Damaged records never fail Mount.
   It walks the record headers of the newest sector, and of older ones only when the newest holds
   no data record (only service records): back to the sector with the newest data record.
-- **Bit decay** is never returned as data. A flip in a record reads as `CORRUPT` (`AUTH_FAIL`
+- **Bit decay** is not returned as data. A flip in a record reads as `CORRUPT` (`AUTH_FAIL`
   encrypted); in a record header, the rest of that sector reads as one `CORRUPT`; in a sector
   header in the window, that sector and older ones become `LOST`; in the newest sector header,
   that sector's records are lost. A flip in the only header (from Format until the first sector
-  opens) fails Mount with `NOT_FORMATTED`.
+  opens) fails Mount with `NOT_FORMATTED`. One flipped bit is always found; random damage passes
+  a record's CRC-32 about 1 time in 2^32 (an encrypted record also has to pass its tag).
+- **What one flip can undo:** headers and service records are stored once. A flip in a service
+  record or a sector header can move a service cursor back, so records are delivered again,
+  never skipped; a cursor never moves forward. A flip in the header a `Reset` wrote undoes the
+  Reset: the records before it come back.
 - **Failed reads:** a read the port reports as failed is read again; only the same read failing
   twice in a row counts as damage. At Mount and in a sector open a record then counts as torn and a
   sector header as decayed, so a unit that never reads back (ECC after a cut) never stops the
@@ -88,6 +93,10 @@ encryption. No heap.
 - **Flash rules:** each program unit is programmed once between erases, so MCU flash with ECC and
   serial NOR with partial-page limits both work.
 - **Not for firmware images:** keep those in the bootloader's own raw slot.
+- **Damaged and crafted flash:** a cut, decay, a bad read or a port failure never makes a call
+  trap, hang or reset; it comes back as an outcome. Flash written by an attacker never makes a
+  call read or write outside the volume object, its stack, the caller's buffers or the volume's
+  flash range, but it can make a call trap or hang, at every boot too.
 - **Errors:** each call returns `bool`, and the optional `outcomeOutOpt` says why. Programming
   errors (`NULL`, not mounted, a reader of another mount, a bad record length, a service offset off
   a record boundary) trap via `SSF_REQUIRE`.
@@ -288,16 +297,21 @@ every record; the choice is per volume.
 - **Keys:** the 32-byte key goes to Format and Mount, 16 random salt bytes to Format, and
   `SSF_FSR_SEED_SIZE` random seed bytes to Mount.
   HKDF-SHA256 derives the CTR, record CMAC and header CMAC keys and a key check value stored
-  with the salt in each sector header; a wrong key fails Mount with `KEY`. The key is never written; Unmount and a
-  failed Mount zero the derived keys.
+  with the salt in each sector header; a wrong key fails Mount with `KEY`. The key is never
+  written; Unmount and a failed Mount zero the derived keys and the nonce generator, and no
+  key, derived key, seed or decrypted data is left on the stack when a call returns.
+- **No device binding:** a whole image of another volume under the same key, or of this volume
+  before a reformat, mounts and reads. Give each device, and each volume on it, a key of its
+  own.
 - **Take the salt from a random source at each Format** (a hardware RNG or seeded
   [`ssfprng`](../_crypto/ssfprng.md)): it keeps nonces unique when a volume is erased outside
   ssffsr and reformatted with the same key, or one key serves several volumes.
 - **Take the seed from a random source at each Mount**, fresh at every boot: it seeds the
   volume's own `ssfprng` for the record and sector nonces. When flash goes back to an older
   state (an attacker restores an image, or headers decay), sequences and positions come back;
-  the new nonces keep the keystream from repeating. A seed reused across boots repeats the
-  nonces, and with them the keystream.
+  the new 64-bit record nonces keep the keystream from repeating, but for chance: two records
+  of B 16-byte blocks at the same place overlap with odds of about 2B / 2^64, 1 in 2^55 for
+  4 KB records. A seed reused across boots repeats the nonces, and with them the keystream.
 - **Reads** verify the tag before decrypting into the caller's buffer; on `AUTH_FAIL` the buffer
   is zeroed.
 - **Sizes:** lengths are plaintext lengths; each record takes 20 more bytes of flash.
@@ -307,9 +321,12 @@ every record; the choice is per volume.
   appended at the same offsets before and after the rollback each read `OK`, in any combination.
   An attacker with flash access can make records read as `LOST` (by erasing or corrupting
   headers) or a keyed Mount fail with `KEY`, but cannot forge records, cursors or window starts.
-  Records appended after a rollback draw new nonces, so no keystream repeats. No secure delete
+  Records appended after a rollback draw new nonces (odds above). No secure delete
   and no key rotation: format with the new key, after reading out what is still needed; records
   under the old key are lost, and a Mount with the old key gives `KEY`.
+- **On `KEY`:** never format and never retry without the key. Check the key by the
+  application's own means; if it is right, the flash was altered: treat it as tampering, and
+  format only by deliberate policy (the records are then lost).
 - **Timing:** no branch depends on the key, the seed or record content.
   [`ssfaes`](../_crypto/ssfaes.md) uses table lookups: on a part with a data or flash cache, the
   time of a call can vary slightly with the key and the content. Only timing seen from outside

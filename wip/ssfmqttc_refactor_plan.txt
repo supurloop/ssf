@@ -7,8 +7,8 @@ Scope  : _net/ssfmqttc.c (2343 raw lines, 80 functions, worst function CC 46, 2 
 Goal   : no function above CC 20; behaviour (every event posted, callback made, packet sent,
          reason reported, and SSFMQTTCTask's result and next timeout) and the public API
          (ssfmqttc.h) unchanged; no stack peak grows.
-Status : DONE. M1-M2 done; closing checks run 2026-12-21 (one finding that predates this
-         plan, below). M3 (split) not planned.
+Status : DONE. M1-M2 done; closing checks run 2026-12-21; the thread0 finding below is fixed.
+         M3 (split) not planned.
 
 METHOD
 ------
@@ -137,7 +137,7 @@ CLOSING CHECKS (after M2, at 94614b0e)
     above 20 (the highest: _SSFMQTTCRxControlPost and _SSFMQTTCRxFrameProcess, 19). M4 text
     8448 -> 8444 B; every baseline frame and peak unchanged.
 
-FINDING (predates this plan, not fixed)
+FINDING (predates this plan; FIXED 2026-12-21)
 -------
   thread0 SSFMQTTC fails at StopWipesOpts' first case ("Stop before START is handled":
   SSF_ASSERT(_utMock.openCount == 0)). With SSF_CONFIG_ENABLE_THREAD_SUPPORT 0, ssfsm handles
@@ -145,4 +145,10 @@ FINDING (predates this plan, not fixed)
   the case cannot arise. Reproduced with the source and test file at e37cdcd8 (before M1), so
   the case most likely dates from f61e94a9 (AWSP-1, 2026-12-17). A fix would skip or
   reshape that case when thread support is 0.
+  Fix: StopWipesOpts' first three cases ("Stop with START / TRANSPORT_OPEN / CONNACK queued")
+  keep their checks with thread support 1. With thread support 0 the event is handled before
+  Stop(), so each case expects what that order gives and checks that nothing is read after
+  the wipe: the transport opened once and closed (no reopen); CONNECT sent, nothing after;
+  CONNECTED, SUBSCRIBE, then DISCONNECT and STOPPED. features.sh thread0: every test passes
+  (0 warnings); the default build still passes.
 

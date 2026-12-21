@@ -4811,7 +4811,9 @@ static void _SSFMQTTCUTScenarioStopWipesOpts(void)
     char clientId[SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE];
     uint32_t i;
 
-    /* Stop before START is handled: the host is not read, nothing is opened */
+    /* Stop before START is handled: the host is not read, nothing is opened. With thread */
+    /* support 0 ssfsm handles START within Start(), so the open comes first; the host is   */
+    /* still not read after Stop(): nothing is opened again                                 */
     _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
     _SSFMQTTCUTOptsInit(&opts);
     memcpy(host, "mock", 5u);
@@ -4821,12 +4823,17 @@ static void _SSFMQTTCUTScenarioStopWipesOpts(void)
     memset(host, 0, sizeof(host));
     _SSFMQTTCUTPump();
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_ASSERT(_utMock.openCount == 0);
+#else
+    SSF_ASSERT((_utMock.openCount == 1) && (_utMock.closeCount == 1));
+#endif
     _SSFMQTTCUTExpectEvents(stopped, 1);
     _SSFMQTTCUTEnd();
 
     /* Stop with TRANSPORT_OPEN queued: the client id is not read, though the app reuses its */
-    /* memory at once for one too large to fit a tx block; no CONNECT is sent                */
+    /* memory at once for one too large to fit a tx block; no CONNECT is sent. With thread   */
+    /* support 0 TRANSPORT_OPEN is handled within the task, so CONNECT goes before Stop()    */
     _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
     _SSFMQTTCUTOptsInit(&opts);
     memcpy(clientId, "ut", 3u);
@@ -4842,11 +4849,17 @@ static void _SSFMQTTCUTScenarioStopWipesOpts(void)
     clientId[sizeof(clientId) - 1u] = 0;
     _SSFMQTTCUTPump();
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFMQTTCUTExpectTx(NULL, 0);
+#else
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+#endif
     _SSFMQTTCUTExpectEvents(stopped, 1);
     _SSFMQTTCUTEnd();
 
-    /* Stop with CONNACK queued: no CONNECTED, the filters are not read, no SUBSCRIBE */
+    /* Stop with CONNACK queued: no CONNECTED, the filters are not read, no SUBSCRIBE. With */
+    /* thread support 0 CONNACK is handled within the task: CONNECTED and SUBSCRIBE come     */
+    /* before Stop(), then a DISCONNECT                                                      */
     _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
     _SSFMQTTCUTOptsInit(&opts);
     subs[0] = _utOneSub[0];
@@ -4860,8 +4873,19 @@ static void _SSFMQTTCUTScenarioStopWipesOpts(void)
     memset(subs, 0, sizeof(subs));
     _SSFMQTTCUTPump();
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFMQTTCUTExpectTx(NULL, 0);
     _SSFMQTTCUTExpectEvents(stopped, 1);
+#else
+    {
+        uint8_t subDisc[sizeof(_utPktSubscribe1) + sizeof(_utPktDisconnect)];
+
+        memcpy(subDisc, _utPktSubscribe1, sizeof(_utPktSubscribe1));
+        memcpy(&subDisc[sizeof(_utPktSubscribe1)], _utPktDisconnect, sizeof(_utPktDisconnect));
+        _SSFMQTTCUTExpectTx(subDisc, sizeof(subDisc));
+    }
+    _SSFMQTTCUTExpectEvents(connStop, 2);
+#endif
     _SSFMQTTCUTEnd();
 
     /* Stop from the CONNECTED callback, the filters wiped there: no SUBSCRIBE, a DISCONNECT */

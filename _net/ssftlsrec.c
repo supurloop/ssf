@@ -1890,6 +1890,37 @@ static size_t _SSFTLSRecPemMarkers(const char *pem, size_t pemLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Judges one SSFPEMDecodeNext() result pr, read from pem[start..pos): TRUST_OK for a clean end  */
+/* or one CERTIFICATE block, else the error that ends the store.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSRecTrustResult_t _SSFTLSRecPemBlockResult(SSFPEMResult_t pr, const char *pem,
+                                                       size_t pemLen, size_t start, size_t pos,
+                                                       const char *label, size_t labelLen)
+{
+    SSF_REQUIRE(pem != NULL);
+    SSF_REQUIRE(start <= pos);
+    SSF_REQUIRE(pos <= pemLen);
+
+    /* Is it the end, with no marker of a damaged block left in the trailing text? */
+    if (pr == SSF_PEM_END)
+    {
+        /* Yes, a stray marker rejects the input instead of being dropped */
+        if (_SSFTLSRecPemMarkers(&pem[start], pemLen - start) != 0u)
+        {
+            return SSF_TLSREC_TRUST_ERR_PEM;
+        }
+        return SSF_TLSREC_TRUST_OK;
+    }
+    if (pr == SSF_PEM_ERR_SIZE) return SSF_TLSREC_TRUST_ERR_SIZE;
+    if ((pr != SSF_PEM_BLOCK) || (_SSFTLSRecPemMarkers(&pem[start], pos - start) != 2u))
+    {
+        return SSF_TLSREC_TRUST_ERR_PEM;
+    }
+    if (!SSFPEMLabelIs(label, labelLen, "CERTIFICATE")) return SSF_TLSREC_TRUST_ERR_LABEL;
+    return SSF_TLSREC_TRUST_OK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Builds a trust store from a PEM certificate or bundle; see _net/README.md.                    */
 /* --------------------------------------------------------------------------------------------- */
 SSFTLSRecTrustResult_t SSFTLSRecTrustFromPEM(const char *pem, size_t pemLen, uint8_t *poolOpt,
@@ -1914,8 +1945,8 @@ SSFTLSRecTrustResult_t SSFTLSRecTrustFromPEM(const char *pem, size_t pemLen, uin
 
     for (;;)
     {
-        const char *label;
-        size_t labelLen;
+        const char *label = NULL;
+        size_t labelLen = 0;
         size_t derLen;
         size_t start = pos;
         SSFPEMResult_t pr;
@@ -1924,27 +1955,9 @@ SSFTLSRecTrustResult_t SSFTLSRecTrustFromPEM(const char *pem, size_t pemLen, uin
         pr = SSFPEMDecodeNext(pem, pemLen, &pos, &label, &labelLen,
                               (poolOpt != NULL) ? &poolOpt[used] : NULL,
                               (poolOpt != NULL) ? (poolSize - used) : 0u, &derLen);
-        /* Is it the end, with no marker of a damaged block left in the trailing text? */
-        if (pr == SSF_PEM_END)
-        {
-            /* Yes, a stray marker rejects the input instead of being dropped */
-            if (_SSFTLSRecPemMarkers(&pem[start], pemLen - start) != 0u)
-            {
-                r = SSF_TLSREC_TRUST_ERR_PEM;
-            }
-            break;
-        }
-        if (pr == SSF_PEM_ERR_SIZE) { r = SSF_TLSREC_TRUST_ERR_SIZE; break; }
-        if ((pr != SSF_PEM_BLOCK) || (_SSFTLSRecPemMarkers(&pem[start], pos - start) != 2u))
-        {
-            r = SSF_TLSREC_TRUST_ERR_PEM;
-            break;
-        }
-        if (!SSFPEMLabelIs(label, labelLen, "CERTIFICATE"))
-        {
-            r = SSF_TLSREC_TRUST_ERR_LABEL;
-            break;
-        }
+        r = _SSFTLSRecPemBlockResult(pr, pem, pemLen, start, pos, label, labelLen);
+        /* Is it the end of the input, or a block that is not a certificate? */
+        if ((pr == SSF_PEM_END) || (r != SSF_TLSREC_TRUST_OK)) break;
         if (count == limit) { r = SSF_TLSREC_TRUST_ERR_COUNT; break; }
         /* Is the certificate decoded into the pool, not just measured? */
         if (poolOpt != NULL)
@@ -1970,10 +1983,21 @@ SSFTLSRecTrustResult_t SSFTLSRecTrustFromPEM(const char *pem, size_t pemLen, uin
     /* Was a store built, not just measured? */
     if (poolOpt != NULL)
     {
-        /* Yes */
-        storeOutOpt->caDer = (r == SSF_TLSREC_TRUST_OK) ? dersOpt : NULL;
-        storeOutOpt->caDerLen = (r == SSF_TLSREC_TRUST_OK) ? lensOpt : NULL;
-        storeOutOpt->count = (uint8_t)((r == SSF_TLSREC_TRUST_OK) ? count : 0u);
+        /* Yes, is it a good one? */
+        if (r == SSF_TLSREC_TRUST_OK)
+        {
+            /* Yes */
+            storeOutOpt->caDer = dersOpt;
+            storeOutOpt->caDerLen = lensOpt;
+            storeOutOpt->count = count;
+        }
+        else
+        {
+            /* No, it is left empty */
+            storeOutOpt->caDer = NULL;
+            storeOutOpt->caDerLen = NULL;
+            storeOutOpt->count = 0;
+        }
     }
     return r;
 }

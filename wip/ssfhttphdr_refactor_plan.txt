@@ -6,7 +6,7 @@ Scope  : _net/ssfhttphdr.c (1773 raw lines, 57 functions, worst function CC 55, 
          with the file systems left out, ssfhttphdr has the worst function still standing.
 Goal   : no function above CC 20; behaviour (every verdict, offset, length and consumed count)
          and the public API (ssfhttphdr.h) unchanged; no stack peak grows.
-Status : H1 done; H2-H4 not started.
+Status : H1, H2 done; H3, H4 not started.
 
 METHOD
 ------
@@ -59,11 +59,16 @@ H1. The "HTTP/" DIGIT "." DIGIT version, shared by both parsers                 
       mutants are caught only by the HTTPD test (a request with a bad version gets another
       status); the HTTPHDR test has no bad-version request.
 
-H2. SSFHTTPHdrParseResponse (CC 28): the status line as a helper
+H2. SSFHTTPHdrParseResponse (CC 28): the status line as a helper                       DONE
     _SSFHTTPHdrStatusByte(c, i, respOut, &status): byte i (0..11) of "HTTP/x.y nnn", via H1 for
     0..7, then SP, then the three status digits. The range check at the last digit stays in
     ParseResponse. status stays a local, so respOut->status is still 0 on MALFORMED.
     Expected CC: ParseResponse ~14, StatusByte ~8.
+    Result: ParseResponse 28 -> 17, StatusByte 4. Inlined, with VersionByte, into both
+      parsers' 64 B frames (no shared out-of-line copy); every peak unchanged; text 7266 ->
+      7302 B (+36; H1 and H2 together +72). Tests, -Werror builds and namecheck as H1.
+      Mutants: 9 of 9 caught by the HTTPHDR test alone (SP, status digit, the x10 sum, the
+      version range, ignoring the result, and the four version mutants of H1 on this side).
 
 H3. _SSFHTTPHdrChunkExt (CC 38): name and value halves
     _SSFHTTPHdrChunkExtName(state, c, isBws) for EXT_BWS, EXT_NAME_FIRST, EXT_NAME,

@@ -695,12 +695,36 @@ static SSFHTTPHdrParse_t _SSFHTTPHdrScanField(SSFHTTPHdrScan_t *sc, uint8_t c, s
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Takes byte i (0..11) of the status line's "HTTP/x.y nnn" (RFC 9112 4), setting the version    */
+/* digits and adding a status digit to *statusInOut; false if c is not valid there.              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrStatusByte(uint8_t c, size_t i, SSFHTTPHdrResponse_t *respOut,
+                                  uint16_t *statusInOut)
+{
+    SSF_REQUIRE(i < SSF_HTTP_HDR_STATUS_LINE_MIN);
+    SSF_REQUIRE(respOut != NULL);
+    SSF_REQUIRE(statusInOut != NULL);
+
+    /* Is it a byte of HTTP-version? */
+    if (i < SSF_HTTP_HDR_VERSION_LEN)
+    {
+        /* Yes */
+        return _SSFHTTPHdrVersionByte(c, i, &respOut->versionMajor, &respOut->versionMinor);
+    }
+    /* No, is it the SP after it? */
+    if (i == SSF_HTTP_HDR_VERSION_LEN) return (c == ' ');
+    /* No, a status-code digit */
+    if (SSFIsDigit(c) == false) return false;
+    *statusInOut = (uint16_t)((*statusInOut * 10u) + (uint16_t)(c - '0'));
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns COMPLETE with *respOut filled, INCOMPLETE if valid so far, else MALFORMED.            */
 /* --------------------------------------------------------------------------------------------- */
 SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
                                           SSFHTTPHdrResponse_t *respOut)
 {
-    static const char statusPrefix[] = "HTTP/";
     SSFHTTPHdrScan_t sc;
     size_t lim = (bufLen > SSF_HTTP_HDR_MAX_HEAD_SIZE) ? SSF_HTTP_HDR_MAX_HEAD_SIZE : bufLen;
     size_t i;
@@ -720,25 +744,8 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
         switch (sc.st)
         {
         case SSF_HTTP_HDR_ST_STATUS:
-            /* "HTTP/" DIGIT "." DIGIT SP 3DIGIT, each at a fixed position: a byte of "HTTP/"? */
-            if (i < 5u)
-            {
-                /* Yes */
-                if (c != (uint8_t)statusPrefix[i]) return SSF_HTTP_HDR_MALFORMED;
-            }
-            /* No, is it a version or status digit? */
-            else if ((i == 5u) || (i == 7u) || (i >= 9u))
-            {
-                /* Yes */
-                if (SSFIsDigit(c) == false) return SSF_HTTP_HDR_MALFORMED;
-                if (i == 5u) respOut->versionMajor = (uint8_t)(c - '0');
-                else if (i == 7u) respOut->versionMinor = (uint8_t)(c - '0');
-                else status = (uint16_t)((status * 10u) + (uint16_t)(c - '0'));
-            }
-            /* No, the "." or the SP */
-            else if ((i == 6u) && (c != '.')) return SSF_HTTP_HDR_MALFORMED;
-            else if ((i == 8u) && (c != ' ')) return SSF_HTTP_HDR_MALFORMED;
-            else { /* No, as expected */ }
+            /* "HTTP/" DIGIT "." DIGIT SP 3DIGIT, each at a fixed position */
+            if (!_SSFHTTPHdrStatusByte(c, i, respOut, &status)) return SSF_HTTP_HDR_MALFORMED;
 
             /* Is it the last digit of the status code? */
             if (i == (SSF_HTTP_HDR_STATUS_LINE_MIN - 1u))

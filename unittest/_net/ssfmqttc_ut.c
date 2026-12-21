@@ -105,6 +105,8 @@ typedef struct
     SSFNetIOResult_t pollResult;      /* What pollOpen() returns while opening */
     SSFNetIOResult_t sendResult;      /* SUCCESS accepts bytes; anything else is returned */
     size_t sendChunk;                 /* Max bytes accepted per send(); 0 => unlimited */
+    bool isSendQuota;                 /* With sendResult SUCCESS, send() takes sendQuota bytes */
+    size_t sendQuota;                 /* in all, then returns WANT_WRITE */
     SSFNetIOResult_t recvEmptyResult; /* Returned when no injected bytes remain */
     size_t recvChunk;                 /* Max bytes returned per recv(); 0 => unlimited */
     uint32_t shutdownWants;           /* shutdown() returns WANT_WRITE this many times first */
@@ -177,12 +179,7 @@ static SSFNetIOResult_t _SSFMQTTCUTMockPollOpen(SSFNetTransport_t *t)
         m->isOpening = false;
         m->isOpen = true;
     }
-    /* No, is it a failure rather than still pending? */
-    else if ((m->pollResult != SSF_NET_IO_WANT_READ) && (m->pollResult != SSF_NET_IO_WANT_WRITE))
-    {
-        /* Yes, the open is over */
-        m->isOpening = false;
-    }
+    /* A failed attempt still needs close() to end it (ssfnet.h), so it stays opening */
     return m->pollResult;
 }
 
@@ -206,6 +203,14 @@ static SSFNetIOResult_t _SSFMQTTCUTMockSend(SSFNetTransport_t *t, const uint8_t 
     *sentOut = 0;
     if (m->sendResult != SSF_NET_IO_SUCCESS) return m->sendResult;
     if ((m->sendChunk > 0) && (n > m->sendChunk)) n = m->sendChunk;
+    /* Is the send quota in force? */
+    if (m->isSendQuota)
+    {
+        /* Yes, refuse once it is spent, else take no more than is left */
+        if (m->sendQuota == 0) return SSF_NET_IO_WANT_WRITE;
+        if (n > m->sendQuota) n = m->sendQuota;
+        m->sendQuota -= n;
+    }
     SSF_ASSERT((m->txLen + n) <= sizeof(m->tx));
     memcpy(&m->tx[m->txLen], buf, n);
     m->txLen += n;
@@ -2065,6 +2070,25 @@ static void _SSFMQTTCUTScenarioRxOverflow(void)
     _SSFMQTTCUTGoReady(&opts);
     pkt[0] = 0x90; pkt[1] = 0x80; pkt[2] = 0x02; pkt[3] = 0x00;   /* 256 bytes remaining */
     _SSFMQTTCUTInject(pkt, 3);
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+    _SSFMQTTCUTExpectEvents(expected, 1);
+    _SSFMQTTCUTEnd();
+
+    /* A fixed header still incomplete when it fills the smallest rx block */
+    _SSFMQTTCUTBeginRx(SSF_MQTTC_UT_TX_BLOCKS, 4u);
+    _SSFMQTTCUTOptsInit(&opts);
+    opts.subsOpt = NULL;
+    opts.subCount = 0;
+    SSFMQTTCStart(&opts);
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCIsReady());
+    _utEventCount = 0;
+    pkt[0] = 0x30; pkt[1] = 0x80; pkt[2] = 0x80; pkt[3] = 0x80;   /* Length needs a 4th byte */
+    _SSFMQTTCUTInject(pkt, 4);
     _SSFMQTTCUTPump();
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
     _SSFMQTTCUTExpectEvents(expected, 1);
@@ -3991,7 +4015,7 @@ static void _SSFMQTTCUTScenarioRxHoldEdges(void)
 #endif /* SSF_MQTTC_UT_HAS_LONG_TOPIC */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Tests a peer close while READY.                                                               */
+/* Tests a peer close while READY, seen by recv() and by send().                                */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioPeerClosed(void)
 {
@@ -4009,6 +4033,21 @@ static void _SSFMQTTCUTScenarioPeerClosed(void)
     _SSFMQTTCUTExpectTx(NULL, 0);
     _SSFMQTTCUTExpectEvents(expected, 1);
     _utMock.recvEmptyResult = SSF_NET_IO_WANT_READ;
+    _SSFMQTTCUTEnd();
+
+    /* send() reporting CLOSED is a peer close too */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utMock.sendResult = SSF_NET_IO_CLOSED;
+    SSF_ASSERT(SSFMQTTCTxPublish("a/b", (const uint8_t *)"x", 1, SSF_MQTTC_QOS_0, false, NULL,
+                                 NULL));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+    SSF_ASSERT(_utMock.closeCount == 1);
+    _SSFMQTTCUTExpectTx(NULL, 0);
+    _SSFMQTTCUTExpectEvents(expected, 1);
+    _utMock.sendResult = SSF_NET_IO_SUCCESS;
     _SSFMQTTCUTEnd();
 }
 
@@ -4073,7 +4112,7 @@ static void _SSFMQTTCUTScenarioTeardownTxPublish(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Tests a refused open and a connect timeout.                                                   */
+/* Tests a refused open, a failed open and a connect timeout.                                    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioConnectFailures(void)
 {
@@ -4092,6 +4131,18 @@ static void _SSFMQTTCUTScenarioConnectFailures(void)
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
     SSF_ASSERT(_utMock.closeCount == 0);            /* Never opened, so never closed */
     _SSFMQTTCUTExpectEvents(openFailed, 1);
+    _SSFMQTTCUTEnd();
+
+    /* pollOpen() fails: the attempt is closed */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _utMock.pollResult = SSF_NET_IO_ERROR;
+    SSFMQTTCStart(&opts);
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+    SSF_ASSERT(_utMock.closeCount == 1);
+    _SSFMQTTCUTExpectEvents(openFailed, 1);
+    _utMock.pollResult = SSF_NET_IO_SUCCESS;
     _SSFMQTTCUTEnd();
 
     /* pollOpen() never completes */
@@ -4475,6 +4526,23 @@ static void _SSFMQTTCUTScenarioSubRetry(void)
         _SSFMQTTCUTExpectTx(NULL, 0);
         _SSFMQTTCUTEnd();
     }
+
+    /* A retry's SUBSCRIBE keeps its tx block until its SUBACK: one publish fewer fits */
+    _SSFMQTTCUTGoReadyRefusedAD(&opts);
+    (void)_SSFMQTTCUTPumpUntilTx(sizeof(retryAD2),
+                                 SSF_MQTTC_CONFIG_SUB_RETRY_TICKS + SSF_MQTTC_UT_LOAD_TICKS);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(retryAD2));
+    _utMock.sendResult = SSF_NET_IO_WANT_WRITE;
+    for (i = 0; SSFMQTTCTxPublish("a/b", (const uint8_t *)"x", 1, SSF_MQTTC_QOS_0, false, NULL,
+                                  NULL); i++) { }
+    SSF_ASSERT(i == (SSF_MQTTC_UT_TX_BLOCKS - 1u));
+    _utMock.sendResult = SSF_NET_IO_SUCCESS;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(subAckGrantDown2));
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTExpectEvents(allGranted, 1);
+    SSF_ASSERT(_utMock.txLen == ((SSF_MQTTC_UT_TX_BLOCKS - 1u) * sizeof(pubX)));
+    _utMock.txLen = 0;
+    _SSFMQTTCUTEnd();
 
     /* A SUBACK while no retry is outstanding is a protocol error */
     _SSFMQTTCUTGoReadyRefusedAD(&opts);
@@ -5229,6 +5297,62 @@ static void _SSFMQTTCUTScenarioPumpWake(void)
     _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(pubX));
     _SSFMQTTCUTEnd();
 
+    /* While the transport is opening, the pump asks to be called again within OPEN_POLL_TICKS */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    opts.connectTimeout = SSF_TICKS_PER_SEC;       /* Far later than an open poll */
+    _utMock.pollResult = SSF_NET_IO_WANT_READ;
+    SSFMQTTCStart(&opts);
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTING);
+    to = SSF_MAX_NEXT_TIMEOUT;
+    (void)SSFSMTask(&to);
+    SSF_ASSERT((SSFMQTTCTask(&to) == false) && (to > 0) &&
+               (to <= SSF_MQTTC_CONFIG_OPEN_POLL_TICKS));
+    _utMock.pollResult = SSF_NET_IO_SUCCESS;
+    _SSFMQTTCUTEnd();
+
+    /* An owed PUBACK queued in a pass whose send() then blocks is work for the next pass */
+    {
+        static const SSFMQTTCUTEventRec_t tooLarge[] =
+        { { SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED, SSF_MQTTC_REASON_RX_PUBLISH_TOO_LARGE } };
+        uint8_t pkt[7];
+        uint8_t big[256];
+        const size_t ackSize = 4u;                  /* PUBACK */
+        size_t hdrLen;
+        size_t len;
+        uint32_t i;
+
+        _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+        _SSFMQTTCUTOptsInit(&opts);
+        _SSFMQTTCUTGoReady(&opts);
+        _utMock.sendResult = SSF_NET_IO_WANT_WRITE;
+        for (i = 0; i < SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH; i++)
+        {
+            _SSFMQTTCUTPub1(pkt, (char)('a' + i), (uint16_t)(i + 1u));
+            _SSFMQTTCUTInject(pkt, sizeof(pkt));
+        }
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(_utRxTakenCount == SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH);
+        len = _SSFMQTTCUTBuildPublish(big, sizeof(big), 0x32, 1, 0x0109, 200, 200, &hdrLen);
+        _SSFMQTTCUTInject(big, len);                /* No PUBACK block left: its PUBACK is owed */
+        _SSFMQTTCUTPump();
+        _SSFMQTTCUTExpectEvents(tooLarge, 1);
+        _utMock.sendResult = SSF_NET_IO_SUCCESS;
+        _utMock.isSendQuota = true;
+        _utMock.sendQuota = ackSize;                /* One PUBACK goes, then send() blocks */
+        to = SSF_MAX_NEXT_TIMEOUT;
+        (void)SSFSMTask(&to);
+        SSF_ASSERT(SSFMQTTCTask(&to) && (to == 0));
+        SSF_ASSERT(_utMock.txLen == ackSize);
+        _utMock.isSendQuota = false;
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(_utMock.txLen ==
+                   ((SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH + 1u) * ackSize));
+        _utMock.txLen = 0;
+        _SSFMQTTCUTEnd();
+    }
+
     /* Without an event callback, a PUBACK the pump queues for an oversized QoS 1 PUBLISH (no */
     /* event, no callback in that pass) is still sent before the loop sleeps */
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
@@ -5258,6 +5382,93 @@ static void _SSFMQTTCUTScenarioPumpWake(void)
     }
     SSF_ASSERT((_utRxPublishCount == 0) && (_utEventCount == 0));
     _SSFMQTTCUTEnd();
+
+    /* A held QoS 1 PUBLISH is retried at once when a slot frees in a pass that makes no       */
+    /* callback: a deferred QoS 0 head times out with no event callback, and the QoS 1         */
+    /* PUBLISHes behind it wait for a PUBACK block (timed: the head must time out while the    */
+    /* PUBLISH is held, so it arrives RX_HOLD_MAX_TICKS / 2 before)                             */
+    {
+        const uint32_t depth = SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH;
+        uint8_t pkt[7];
+        SSFPortTick_t offeredBy;
+        SSFPortTick_t heldAt;
+        SSFPortTick_t end;
+        SSFPortTick_t wasTo = SSF_MAX_NEXT_TIMEOUT;
+        bool wasMore = false;
+        uint32_t recvs;
+        uint32_t i;
+
+        SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
+        _SSFMQTTCUTMockReset();
+        _SSFMQTTCUTRecordReset();
+        SSFMQTTCInit(&_utMock.transport, SSF_MQTTC_UT_TX_BLOCKS, SSF_MQTTC_UT_TX_BLOCK_SIZE,
+                     SSF_MQTTC_UT_RX_BLOCK_SIZE, _SSFMQTTCUTRxPublish, &_utRxPublishCtx, NULL,
+                     NULL);
+        _SSFMQTTCUTOptsInit(&opts);
+        SSFMQTTCStart(&opts);
+        _SSFMQTTCUTSettle();
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+        _SSFMQTTCUTSettle();
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktSubAckOk1));
+        _SSFMQTTCUTSettle();
+        SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED);
+
+        /* depth PUBLISHes taken, their PUBACKs stuck behind a blocked send(): no PUBACK block */
+        _utMock.sendResult = SSF_NET_IO_WANT_WRITE;
+        for (i = 0; i < depth; i++)
+        {
+            _SSFMQTTCUTPub1(pkt, (char)('a' + i), (uint16_t)(i + 1u));
+            _SSFMQTTCUTInject(pkt, sizeof(pkt));
+        }
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(_utRxTakenCount == depth);
+
+        /* A QoS 0 head the app defers, then QoS 1 PUBLISHes behind it until the queue is full */
+        _utRxAccept = false;
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(in0));
+        _SSFMQTTCUTPump();
+        offeredBy = SSFPortGetTick64();
+        SSF_ASSERT(_utRxPublishCount == (depth + 1u));
+        for (i = 1; i < depth; i++)
+        {
+            _SSFMQTTCUTPub1(pkt, (char)('k' + i), (uint16_t)(20u + i));
+            _SSFMQTTCUTInject(pkt, sizeof(pkt));
+        }
+        _SSFMQTTCUTPump();
+
+        /* With the head RX_HOLD_MAX_TICKS / 2 from timing out, one more QoS 1 PUBLISH is held */
+        end = offeredBy + SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS -
+              (SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS / 2u);
+        while (SSFPortGetTick64() < end) _SSFMQTTCUTPump();
+        _SSFMQTTCUTPub1(pkt, 'x', 99u);
+        _SSFMQTTCUTInject(pkt, sizeof(pkt));
+        (void)SSFSMTask(NULL);
+        (void)SSFMQTTCTask(NULL);
+        heldAt = SSFPortGetTick64();
+        recvs = _utMock.recvCount;
+        (void)SSFSMTask(NULL);
+        (void)SSFMQTTCTask(NULL);
+        SSF_ASSERT(_utMock.recvCount == recvs);     /* Held: reads suspended */
+
+        /* Reads resume in the pass that queues it; the pass before freed the slot */
+        for (;;)
+        {
+            bool more;
+
+            /* The head must time out within the hold, else this scenario's timing failed */
+            SSF_ASSERT((SSFPortGetTick64() - heldAt) < SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS);
+            to = SSF_MAX_NEXT_TIMEOUT;
+            (void)SSFSMTask(&to);
+            more = SSFMQTTCTask(&to);
+            if (_utMock.recvCount != recvs) break;
+            wasMore = more;
+            wasTo = to;
+        }
+        SSF_ASSERT(wasMore && (wasTo == 0));
+        _utRxAccept = true;
+        _utMock.sendResult = SSF_NET_IO_SUCCESS;
+        _SSFMQTTCUTEnd();
+    }
 
 #if SSF_CONFIG_SM_UNIT_TEST == 1
     /* An event a callback posts to another state machine is handled before the loop sleeps: */

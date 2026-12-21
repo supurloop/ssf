@@ -2105,44 +2105,76 @@ static void _SSFMQTTCShutdownPoll(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Pumps transport I/O and inbound delivery; returns true if more work is immediately available. */
+/* Polls the opening transport: OPEN posts TRANSPORT_OPEN; WANT asks for a call again soon.      */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutInOutOpt)
+static void _SSFMQTTCOpenPoll(SSFPortTick_t *nextTimeoutInOutOpt)
 {
-    bool more = false;
-    bool isTxBlocked = false;
-    SSFNetTransport_t *t;
+    SSFNetTransport_t *t = _mqttc.transport;
 
-    SSF_REQUIRE(_mqttc.magic == SSF_MQTTC_INIT_MAGIC);
-    SSF_REQUIRE(_mqttc.isInRxOffer == false);
-    t = _mqttc.transport;
+    SSF_REQUIRE(_mqttc.link == SSF_MQTTC_LINK_OPENING);
 
-    /* Graceful end, resumed: deliver the accepted DISCONNECT before close() */
-    if (_mqttc.link == SSF_MQTTC_LINK_SHUTTING_DOWN) { _SSFMQTTCShutdownPoll(); goto done; }
-
-    /* Is the transport opening? */
-    if (_mqttc.link == SSF_MQTTC_LINK_OPENING)
+    switch (t->pollOpen(t))
     {
-        /* Yes, poll it */
-        switch (t->pollOpen(t))
+    case SSF_NET_IO_SUCCESS:
+        _mqttc.link = SSF_MQTTC_LINK_OPEN;
+        _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_TRANSPORT_OPEN, NULL, 0);
+        break;
+    case SSF_NET_IO_WANT_READ:
+    case SSF_NET_IO_WANT_WRITE:
+        /* No socket to wait on yet, so ask to be called again soon */
+        _SSFMQTTCNextTimeoutLower(nextTimeoutInOutOpt, SSF_MQTTC_CONFIG_OPEN_POLL_TICKS);
+        break;
+    default:
+        _SSFMQTTCLinkFail(SSF_MQTTC_REASON_TRANSPORT_ERROR);
+        break;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Completes block b, wholly sent: in flight until acknowledged, else freed.                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCTxSent(SSFMQTTCTxBlock_t *b)
+{
+    SSF_REQUIRE(b != NULL);
+
+    b->sent = 0;
+    /* Does the sent packet await an acknowledgement? */
+    if ((b->type == SSF_MQTT_PKT_SUBSCRIBE) ||
+        ((b->type == SSF_MQTT_PKT_PUBLISH) && (b->qos == SSF_MQTTC_QOS_1)))
+    {
+        /* Yes, it is in flight until then */
+        SSF_LL_FIFO_PUSH(&_mqttc.txInflight, b);
+    }
+    else
+    {
+        /* No, is it a QoS 0 PUBLISH? */
+        if (b->type == SSF_MQTT_PKT_PUBLISH)
         {
-        case SSF_NET_IO_SUCCESS:
-            _mqttc.link = SSF_MQTTC_LINK_OPEN;
-            _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_TRANSPORT_OPEN, NULL, 0);
-            break;
-        case SSF_NET_IO_WANT_READ:
-        case SSF_NET_IO_WANT_WRITE:
-            /* No socket to wait on yet, so ask to be called again soon */
-            _SSFMQTTCNextTimeoutLower(nextTimeoutInOutOpt, SSF_MQTTC_CONFIG_OPEN_POLL_TICKS);
-            break;
-        default:
-            _SSFMQTTCLinkFail(SSF_MQTTC_REASON_TRANSPORT_ERROR);
-            break;
+            /* Yes, sent is published, so it completes here */
+            SSFMQTTCTxPublishFn_t fn = b->txFn;
+            void *fnCtx = b->txFnCtx;
+
+            _SSFMQTTCTxBlockFree(b);
+            if (fn != NULL) { _mqttc.isTaskWork = true; fn(fnCtx, true); }
+        }
+        else
+        {
+            /* No, its block is done once sent */
+            _SSFMQTTCTxBlockFree(b);
         }
     }
-    if (_mqttc.link != SSF_MQTTC_LINK_OPEN) goto done;
+}
 
-    /* Send */
+/* --------------------------------------------------------------------------------------------- */
+/* Sends the queued packets; false if the link failed or the shutdown started, else true.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFMQTTCTxPump(bool *moreOut, bool *isTxBlockedOut)
+{
+    SSFNetTransport_t *t = _mqttc.transport;
+
+    SSF_REQUIRE(moreOut != NULL);
+    SSF_REQUIRE(isTxBlockedOut != NULL);
+
     for (;;)
     {
         SSFMQTTCTxBlock_t *b = _SSFMQTTCTxBlockOf(SSF_LL_TAIL(&_mqttc.txQueue));
@@ -2151,63 +2183,39 @@ bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutInOutOpt)
 
         if (b == NULL) break;
         r = t->send(t, SSF_MQTTC_TX_DATA(b) + b->sent, b->len - b->sent, &sent);
-        if (r == SSF_NET_IO_WANT_WRITE) { isTxBlocked = true; break; }
+        if (r == SSF_NET_IO_WANT_WRITE) { *isTxBlockedOut = true; break; }
         /* Did send() fail? */
         if (r != SSF_NET_IO_SUCCESS)
         {
             /* Yes, the link failed */
             _SSFMQTTCLinkFail((r == SSF_NET_IO_CLOSED) ? SSF_MQTTC_REASON_PEER_CLOSED :
                                                      SSF_MQTTC_REASON_TRANSPORT_ERROR);
-            goto done;
+            return false;
         }
         b->sent += sent;
-        if (b->sent < b->len) { more = true; break; }   /* Partial; try again next call */
+        if (b->sent < b->len) { *moreOut = true; break; }   /* Partial; try again next call */
 
         SSF_LL_FIFO_POP(&_mqttc.txQueue, &b);
-        b->sent = 0;
-        /* Does the sent packet await an acknowledgement? */
-        if ((b->type == SSF_MQTT_PKT_SUBSCRIBE) ||
-            ((b->type == SSF_MQTT_PKT_PUBLISH) && (b->qos == SSF_MQTTC_QOS_1)))
-        {
-            /* Yes, it is in flight until then */
-            SSF_LL_FIFO_PUSH(&_mqttc.txInflight, b);
-        }
-        else
-        {
-            /* No, is it a QoS 0 PUBLISH? */
-            if (b->type == SSF_MQTT_PKT_PUBLISH)
-            {
-                /* Yes, sent is published, so it completes here */
-                SSFMQTTCTxPublishFn_t fn = b->txFn;
-                void *fnCtx = b->txFnCtx;
-
-                _SSFMQTTCTxBlockFree(b);
-                if (fn != NULL) { _mqttc.isTaskWork = true; fn(fnCtx, true); }
-            }
-            else
-            {
-                /* No, its block is done once sent */
-                _SSFMQTTCTxBlockFree(b);
-            }
-        }
+        _SSFMQTTCTxSent(b);
         /* Has STOPPING flushed its queue, so shutdown() can deliver the DISCONNECT? */
         if (SSFLLIsEmpty(&_mqttc.txQueue) && (_mqttc.state == SSF_MQTTC_STATE_STOPPING))
         {
             /* Yes, shut the transport down */
             _mqttc.link = SSF_MQTTC_LINK_SHUTTING_DOWN;
             _SSFMQTTCShutdownPoll();
-            goto done;
+            return false;
         }
     }
+    return true;
+}
 
-    /* Was an owed PUBACK just queued, for the next call to send? */
-    if ((_mqttc.pubAckOwed != 0) && _SSFMQTTCRxPubAckOwedFlush())
-    {
-        /* Yes, the next pass sends it */
-        more = true;
-    }
+/* --------------------------------------------------------------------------------------------- */
+/* Receives and processes inbound frames, unless back-pressure has suspended reads.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCRxPump(void)
+{
+    SSFNetTransport_t *t = _mqttc.transport;
 
-    /* Receive, unless back-pressure has suspended reads */
     for (;;)
     {
         uint8_t *frame = SSF_MQTTC_RX_DATA(_mqttc.rxFrame);
@@ -2235,8 +2243,13 @@ bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutInOutOpt)
         if (got == 0) break;
         _mqttc.rxLen += got;
     }
+}
 
-done:
+/* --------------------------------------------------------------------------------------------- */
+/* Ends a task pass: services the rx queue and returns more, set if work is left for the next.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFMQTTCTaskEnd(SSFPortTick_t *nextTimeoutInOutOpt, bool more, bool isTxBlocked)
+{
     _SSFMQTTCRxPublishService(nextTimeoutInOutOpt);
     /* Is a PUBLISH held for rx queue space, with no PUBACK owed, on an open link? */
     if (_mqttc.isRxHeld && (_mqttc.pubAckOwed == 0) && (_mqttc.link == SSF_MQTTC_LINK_OPEN))
@@ -2266,6 +2279,45 @@ done:
         *nextTimeoutInOutOpt = 0;
     }
     return more;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Pumps transport I/O and inbound delivery; returns true if more work is immediately available. */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutInOutOpt)
+{
+    bool more = false;
+    bool isTxBlocked = false;
+
+    SSF_REQUIRE(_mqttc.magic == SSF_MQTTC_INIT_MAGIC);
+    SSF_REQUIRE(_mqttc.isInRxOffer == false);
+
+    /* Graceful end, resumed: deliver the accepted DISCONNECT before close() */
+    if (_mqttc.link == SSF_MQTTC_LINK_SHUTTING_DOWN) { _SSFMQTTCShutdownPoll(); goto done; }
+
+    /* Is the transport opening? */
+    if (_mqttc.link == SSF_MQTTC_LINK_OPENING)
+    {
+        /* Yes, poll it */
+        _SSFMQTTCOpenPoll(nextTimeoutInOutOpt);
+    }
+    if (_mqttc.link != SSF_MQTTC_LINK_OPEN) goto done;
+
+    /* Send; stop here if the link failed or the shutdown started */
+    if (_SSFMQTTCTxPump(&more, &isTxBlocked) == false) goto done;
+
+    /* Was an owed PUBACK just queued, for the next call to send? */
+    if ((_mqttc.pubAckOwed != 0) && _SSFMQTTCRxPubAckOwedFlush())
+    {
+        /* Yes, the next pass sends it */
+        more = true;
+    }
+
+    /* Receive, unless back-pressure has suspended reads */
+    _SSFMQTTCRxPump();
+
+done:
+    return _SSFMQTTCTaskEnd(nextTimeoutInOutOpt, more, isTxBlocked);
 }
 
 /* --------------------------------------------------------------------------------------------- */

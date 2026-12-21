@@ -7,7 +7,7 @@ Scope  : _net/ssfmqttc.c (2343 raw lines, 80 functions, worst function CC 46, 2 
 Goal   : no function above CC 20; behaviour (every event posted, callback made, packet sent,
          reason reported, and SSFMQTTCTask's result and next timeout) and the public API
          (ssfmqttc.h) unchanged; no stack peak grows.
-Status : M1 done; M2 not started.
+Status : M1-M2 done; closing checks next.
 
 METHOD
 ------
@@ -57,7 +57,7 @@ M1. _SSFMQTTCStateConnecting (CC 25): the CONNACK as a helper                   
       tells the user more: the ConnAckCodes case { 0x01, 0x04, CONNACK_BAD_CREDENTIALS } fails
       against the mutant and passes on the code.
 
-M2. SSFMQTTCTask (CC 46): the passes as helpers
+M2. SSFMQTTCTask (CC 46): the passes as helpers                                         DONE
     _SSFMQTTCOpenPoll(nextTimeoutInOutOpt): poll an opening transport.
     _SSFMQTTCTxSent(b): a block wholly sent: in flight until acknowledged (SUBSCRIBE, QoS 1
       PUBLISH), else freed, a QoS 0 PUBLISH's callback made.
@@ -67,6 +67,49 @@ M2. SSFMQTTCTask (CC 46): the passes as helpers
     _SSFMQTTCTaskEnd(nextTimeoutInOutOpt, more, isTxBlocked): the code after "done:" (rx
       publish service, hold retry, isTaskWork, queued packet, timeout clear); returns more.
     Expected CC: Task ~8, OpenPoll ~5, TxSent ~6, TxPump ~11, RxPump ~13, TaskEnd ~12.
+    Result: Task 46 -> 7; OpenPoll 4, TxSent 6, TxPump 9, RxPump 14, TaskEnd 12. Task keeps
+      its "goto done" shape: the shutdown, not-open and TxPump-false exits all go to TaskEnd.
+      Inlined: Task frame 136 B and all four peaks unchanged; text 8448 -> 8444 B (-4).
+      Mutants: 30. The scratch build had SSF_CONFIG_SM_UNIT_TEST off at first, which skips
+      PumpWake's peer state machine cases; with it on (as in the full suite), 26 are caught:
+        - 15 by the tests as they were (open SUCCESS, the open poll call, QoS 0 / QoS 1 in
+          flight, the completion's result, WANT_WRITE blocking, send failure's return, the
+          STOPPING shutdown and its return, the pump's result, ignoring it, the not-open
+          exit, the receive call, the hold and control-wait read stops, recv CLOSED, the
+          task-work flag, the blocked queue).
+        - s_work (a QoS 0 completion is task work) only with SM_UNIT_TEST on.
+        - 10 that survived and got tests, each failing against its mutant and passing on the
+          code:
+          o_want   PumpWake: while opening, Task asks to be called within OPEN_POLL_TICKS.
+          o_fail   ConnectFailures: pollOpen() ERROR fails the connect (TRANSPORT_ERROR)
+                   and closes the attempt. The mock ended a failed attempt itself, so the
+                   client's close() would have asserted; ssfnet.h has close() end "the
+                   connection or attempt", so the mock now leaves it to close().
+          s_sub    SubRetry: a retry's SUBSCRIBE keeps its tx block until its SUBACK (one
+                   QoS 0 publish fewer fits).
+          p_closed PeerClosed: send() CLOSED is PEER_CLOSED, not TRANSPORT_ERROR.
+          r_space  RxOverflow: a fixed header still incomplete when it fills a 4-byte rx
+                   block (the smallest) is RX_OVERFLOW; the mutant stalled the link.
+          t_owed   PumpWake: an owed PUBACK queued in a pass whose send() then blocks is
+                   reported as work. The mock gains a send quota (bytes before WANT_WRITE).
+          e_slot   PumpWake (timed, at the user's choice; adds ~5 s, mqttc 61 -> 66 s): a held
+                   QoS 1 PUBLISH is retried at once when a slot frees in a pass with no
+                   callback (a deferred QoS 0 head times out with no event callback while the
+                   QoS 1 PUBLISHes behind it wait for a PUBACK block). The pass before reads
+                   resume must return more with timeout 0. Passed 3 of 3 runs, two of them
+                   side by side.
+      r_link (a frame handler closing the link stops the reads) is reached only with thread
+      support 0 and is caught there (features.sh thread0).
+      Equivalent, three:
+        t_shut   no goto after ShutdownPoll: it leaves the link SHUT_DOWN, SHUTTING_DOWN or
+                 CLOSED, never OPENING or OPEN, so the not-open test goes to done anyway.
+        p_partial a part-sent block stays at the head of txQueue with the link open and send
+                 not blocked, so TaskEnd's queued-packet test sets more anyway; if the receive
+                 pass closes the link, LinkFail's post sets isTaskWork.
+        s_reset  b->sent is not cleared for a sent block: a freed block's header is zeroed on
+                 allocation, and an in-flight block is never sent again (no retransmission
+                 on a clean session; only txQueue's head is read in TransportClose).
+      The test file's 16 namecheck findings are the same before and after.
 
 M3. File split                                                                   NOT PLANNED
     2343 raw lines; it stays one file.

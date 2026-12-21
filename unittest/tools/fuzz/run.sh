@@ -303,7 +303,9 @@ for p in tools/fuzz/controls/*.patch; do
         $d/fuzz -max_total_time=$SECS -timeout=30 -artifact_prefix=$d/ $d/corpus \
                 tools/fuzz/seed_$h > $d/log 2>&1 || true) 2> /dev/null
     if grep -Eq "$expect" $d/log; then
-        echo "caught  $name ($(grep -Eo "^#[0-9]+" $d/log | tail -n 1 | tr -d "#") inputs)"
+        n=$(grep -Eo "^#[0-9]+" $d/log | tail -n 1 | tr -d "#")
+        if [ -n "$n" ]; then echo "caught  $name ($n inputs)"
+        else echo "caught  $name (on the seeds)"; fi
     else
         echo "MISSED  $name (log: unittest/$d/log)"
         missed=$((missed + 1))

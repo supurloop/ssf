@@ -1,0 +1,15 @@
+Control: A record header with a bad CRC asserts instead of being skipped: spec C03, mode 2.
+Harness: ssffsr
+Expect: SSF assertion .*\(accidental damage\)
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -248,7 +248,7 @@
+     SSF_REQUIRE(recOut != NULL);
+ 
+     memset(recOut, 0, sizeof(SSFFSRRecHdr_t));
+-    if (SSF_GETU32LE(&buf[4]) != SSFCRC32(buf, 4u, SSF_CRC32_INITIAL)) return false;
++    SSF_ASSERT(SSF_GETU32LE(&buf[4]) == SSFCRC32(buf, 4u, SSF_CRC32_INITIAL));
+     recOut->length = _SSFFSRGetU16(&buf[0]);
+     recOut->type = buf[2];
+     recOut->consumer = buf[3];

@@ -328,10 +328,12 @@ patch in `controls/` breaks one check in a copy of `ssffs.c` or `ssffsr.c` (the 
 touched) and names its harness and the abort it must cause (`Expect:`, an extended regex on the
 log). One container builds each library once, then each patched copy, and fuzzes it from the
 seeds; a control not caught within the time is reported as `MISSED` and the run exits 1. Logs
-are in `build/fuzz/controls/<name>/log`. The four controls: the slot extent-count bound removed
+are in `build/fuzz/controls/<name>/log`. The five controls: the slot extent-count bound removed
 (sanitizer report), the ssffsr service-record check removed (ASan), an assertion on a bad slot
-CRC (must abort as accidental damage) and a loop on one (must be stopped by the 2 s limit, not
-by libFuzzer's 30 s timeout). On 2026-12-20 all four were caught within 55,000 inputs in each of three runs.
+CRC or on a bad ssffsr record-header CRC (must abort as accidental damage), and a loop on a bad
+slot CRC (must be stopped by the 2 s limit, not by libFuzzer's 30 s timeout). On 2026-12-20 the
+first four were caught within 55,000 inputs in each of three runs; with the torn-slot seed all
+five were caught in 50 s, the three CRC controls on the seeds.
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
 libssl-dev). podman's `docker` CLI works as well; when SELinux is enforcing
@@ -463,13 +465,17 @@ under UBSan in all three runs; the service-record check removed (fsr C04_svc) ab
 ASan in both; an assertion on a bad slot CRC, or a loop on one, aborts in mode 2 at once;
 a loop on a CRC-valid slot with unknown flags is stopped and counted. The second record fit
 check removed (fsr C04_fit) is not caught in 2 x 120 s, as in the audit: an earlier check
-covers it.
+covers it. Then 600 s each, encrypted, at program units 1 and 16: ssffs 334,912 and 386,344
+inputs, ssffsr 601,535 and 587,063, 0 aborts (peak RSS 451 MB). Replaying those corpora
+reaches 83% of ssffs.c's lines and 94% of ssffsr.c's. Most of the rest are the unit-test hooks,
+Format's failure paths (the harness formats only at start-up) and rare decay recovery.
 
 ## Seed corpus
 
 `unittest/tools/fuzz/seed_ssffs/` and `unittest/tools/fuzz/seed_ssffsr/` hold `m<mode>_i<image>`:
 per image a raw input, three CRC-fixed patches, and a history with a torn cut and one kind of
-damage.
+damage. `seed_ssffs/m2_i0_torn` leaves a slot torn by the cut, so the CRC controls are caught on
+the seeds at once rather than when the fuzzer finds one.
 
 `unittest/tools/fuzz/seed_aes_ctr/`, `unittest/tools/fuzz/seed_ecdsa_verify/`,
 `unittest/tools/fuzz/seed_utf8/`, `unittest/tools/fuzz/seed_awsprov/`, `unittest/tools/fuzz/seed_uri/`,

@@ -1,7 +1,7 @@
 SSFFS AND SSFFSR HOSTILE-IMAGE FUZZERS (T08)
 ============================================
 Plan date  : 2026-12-20
-Status     : Decisions D1 and D2 settled 2026-12-20. Not started, no code changed.
+Status     : DONE 2026-12-20. S1-S3 397da3f0, S4 9188dc92, S5 with the audit update. No finding.
 Scope      : two libFuzzer harnesses in unittest/tools/fuzz/, fuzz_ssffs and fuzz_ssffsr, run by
              its run.sh like the other nineteen. Spec entries: C03 and C04 (decisions 1 and 13),
              test entry T08; audit item 12. Nothing in _storage changes unless a finding needs it.

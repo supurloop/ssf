@@ -203,13 +203,13 @@ SUMMARY
 Implementation: MET 74, PARTLY 1, NOT MET 1
   NOT MET: AS06
   PARTLY: LS08
-Test: PROVEN 50, PARTLY 24, NONE 2
+Test: PROVEN 51, PARTLY 23, NONE 2
   NONE: AS08, LS09
-  PARTLY: C01, C02, C03, C04, C09, C10, C11, C12, C13, C15, AR03, AR06, AR10, AR19, AS01, AS05,
-    AS06, LR14, LR17, LS01, LS02, LS07, LS08, LS10
+  PARTLY: C01, C02, C03, C09, C10, C11, C12, C13, C15, AR03, AR06, AR10, AR19, AS01, AS05, AS06,
+    LR14, LR17, LS01, LS02, LS07, LS08, LS10
 
-PROVEN here means the unit tests and fuzzer as they stand. The negative controls were my scratch
-mutants; none is in the repo, so T05 itself is not met.
+PROVEN here means the unit tests and fuzzers as they stand. The negative controls were my scratch
+mutants, except the 5 for C03 and C04 now in the repo, so T05 itself is not met.
 
 =====================================================================================================
 ASSURANCES
@@ -219,13 +219,21 @@ C01    MET             PARTLY     SetOutcome on every path; docs tables agree. B
                                   Test: no sweep of every outcome under F09.
 C02    MET             PARTLY     SSF_REQUIRE in each public call before the body. 3 mutants caught.
                                   Test: not every listed misuse has a control.
-C03    MET             PARTLY     No module assert and no hang in about 3 million CRC-valid hostile
-                                  images, nor in fsfuzz. One mutant (ssffs) caught; none for ssffsr.
-C04    MET             PARTLY     Bounds in the slot and record decoders; same hostile run under
-                                  ASan and UBSan, no report, no port call out of range. Repo has no
-                                  such test (T08). Mutant C04_cnt is missed by the repo and caught
-                                  by my probe. C04_rd and fsr C04_fit survive everything: by reading
-                                  they are second guards, not shown to be needed.
+C03    MET             PARTLY     Repo fuzzers fuzz_ssffs and fuzz_ssffsr, mode 2 (397da3f0): cuts,
+                                  device failures, decay, bad reads and outages after a history, at
+                                  PU 1 and 16, encrypted; 10 min each, 1.9 million inputs, no assert
+                                  and no input over 2 s. Controls in the repo (run.sh controls) for
+                                  both modules: an assert on a bad CRC is caught in each, a loop in
+                                  ssffs. PARTLY only because the simulator cannot make marginal bits
+                                  (F07, T03).
+C04    MET             PROVEN     Bounds in the slot and record decoders. Repo fuzzers fuzz_ssffs
+                                  and fuzz_ssffsr (397da3f0): raw, CRC-forged and damaged images,
+                                  encrypted, PU 1 and 16, ASan and UBSan, every port call range
+                                  checked; 10 min each, 1.9 million inputs, no report. Controls in
+                                  the repo: C04_cnt and fsr C04_svc are caught. C04_rd and fsr
+                                  C04_fit survive everything: by reading they are second guards, not
+                                  shown to be needed. Lines reached: ssffs.c 83%, ssffsr.c 94%; most
+                                  of the rest are test hooks and Format failure paths.
 C05    MET             PROVEN     No program or erase call is reachable from Mount. Mutants caught
                                   in both.
 C06    MET             PROVEN     ClearVol / ZeroVol on every failure. Mutants caught in both.
@@ -393,14 +401,16 @@ T03 PARTLY. The simulator cannot make marginal bits or leave a unit unreadable f
      one read fault, always bit 0. FS-32 needed a probe of its own.
 T04 PARTLY. Cut sweeps are wide, but a cut in a later operation with an erase in flight is not
      swept.
-T05 NOT MET. No mutants in the repo. Mine: 130, of which the unit tests catch 115 and tools/fsfuzz 2
-     more; 8 more are seen only by scratch probes; 5 survive everything (fs AR06, AR10_slot2,
-     AR19_twice, C04_rd; fsr C04_fit).
+T05 NOT MET. In the repo: 5 controls for C03 and C04 (unittest/tools/fuzz/controls, run.sh controls,
+     9188dc92 and the next commit). Other entries have none. Mine: 130, of which the unit tests
+     catch 115 and tools/fsfuzz 2 more; 8 more are seen only by scratch probes; 5 survive everything
+     (fs AR06, AR10_slot2, AR19_twice, C04_rd; fsr C04_fit).
 T06 PARTLY. The fsfuzz model and the pinned ssffs image are independent. ssffsr crypto has no
      outside oracle.
 T07 MET. tools/fsfuzz, with seeds; ssffs at PU 1, 4 and 16 only. It did not find FS-31, FS-32 or
      FSR-9.
-T08 NOT MET. No hostile-image fuzzer in the repo.
+T08 MET. fuzz_ssffs and fuzz_ssffsr in unittest/tools/fuzz with seeds and controls; asserts and
+     time-outs on crafted images are allowed and counted (decisions 1 and 13).
 T09 PARTLY. Primitive vectors and the counter-block check exist. No image scan, no dead-stack scan,
      no constant-time case.
 T10 PARTLY. Thread tests exist; no race-detector run.

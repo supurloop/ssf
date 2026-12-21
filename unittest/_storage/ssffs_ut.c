@@ -3565,6 +3565,20 @@ static void _SSFFSUTMountExtentBounds(void)
     /* The fault reached the slot's reads; a slot read that fails once is read again (FS-25), */
     /* so the crafted slot is always seen and the version never kept                          */
     SSF_ASSERT((fired >= 3u) && (kept == 0));
+
+    /* The same slot one sequence newer starts a candidate of its own, which its count makes */
+    /* bad (C04): the genuine version reads OLDER_VERSION, nothing is written past ext[]      */
+    memset(_ssfFSUTGuarded.guard, 0xa5, sizeof(_ssfFSUTGuarded.guard));
+    _SSFFSUTSimInit();
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+    memset(_SSFFSUTSlotPtr(i, k), 0xff, SSF_FS_SLOT_PROG_SIZE);
+    slot.sequence = ver.sequence + 1u;
+    _SSFFSSlotEncodeForTest(&slot, _SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_PROG_SIZE);
+    _SSFFSUTRemountRaw(vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(_SSFFSCheckForTest(vol));
+    for (f = 0; f < SSF_FS_UT_GUARD_SIZE; f++) SSF_ASSERT(_ssfFSUTGuarded.guard[f] == 0xa5u);
+    _SSFFSUTCheckRead(vol, SSF_FS_UT_LAST_NAME, 100, 0xa0u, SSF_FS_OUTCOME_OLDER_VERSION);
+    SSFFSUnmount(vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -8655,21 +8669,53 @@ static void _SSFFSUTRelocateFaults(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests one bit read wrong from a record's data during the write that relocates it (audit  */
-/* S05), at each read of its first data byte in turn: the write is OK or DEVICE, the file is     */
-/* never lost, Mount agrees.                                                                     */
+/* Flips one bit read at at, at each read of it in turn, during the write that relocates file a: */
+/* the write is OK or DEVICE, a is never lost, Mount agrees. Returns how many writes refused.    */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSUTRelocateFlipAt(SSFFSVol_t *vol, uint32_t at, uint8_t j)
+{
+    SSFFSOutcome_t outcome;
+    SSFFSSimCounters_t counters;
+    uint32_t n;
+    uint32_t refused = 0;
+
+    for (n = 0; n < 6u; n++)
+    {
+        _SSFFSUTRestoreN(vol, SSF_FS_UT_RELOC_SECTORS);
+        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, n, SSF_FS_SIM_READ_FAULT_FLIP);
+        outcome = SSF_FS_OUTCOME_MAX;
+        if (SSFFSWriteFile(vol, "b", _SSFFSUTPattern(_ssfFSUTRelocLen, j),
+                           _ssfFSUTRelocLen, &outcome) == false)
+        {
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+            refused++;
+        }
+        else SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+        SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, SSF_FS_UT_NO_CUT, SSF_FS_SIM_READ_FAULT_FLIP);
+        _SSFFSUTCheckRead(vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        _SSFFSUTRemount(vol);
+        _SSFFSUTCheckRead(vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        SSF_ASSERT(_SSFFSUTWrite(vol, "b", _ssfFSUTRelocLen, (uint8_t)(j + 1u),
+                                 SSF_FS_OUTCOME_OK));
+        _SSFFSUTCheckRead(vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(vol);
+        if (n == 0) SSF_ASSERT(counters.readFaults == 1u);
+    }
+    return refused;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests one bit read wrong from a record's data, and from its slot, during the write that  */
+/* relocates it (audit S05): each is read again, so the record is never taken as decayed.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTRelocateFlip(void)
 {
     SSFFSVol_t vol;
-    SSFFSOutcome_t outcome;
     SSFFSSlot_t slot;
     SSFFSLoc_t loc;
-    SSFFSSimCounters_t counters;
     uint32_t ops;
     uint32_t at;
-    uint32_t n;
-    uint32_t refused = 0;
     uint8_t j;
 
     j = _SSFFSUTRelocSetup(&vol, &ops);
@@ -8679,31 +8725,10 @@ static void _SSFFSUTRelocateFlip(void)
     SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(loc.sector, loc.slot), SSF_FS_SLOT_SIZE,
                                        &slot));
     at = ((uint32_t)loc.sector * SSF_FS_SECTOR_SIZE) + slot.offset;
-
-    for (n = 0; n < 6u; n++)
-    {
-        _SSFFSUTRestoreN(&vol, SSF_FS_UT_RELOC_SECTORS);
-        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, n, SSF_FS_SIM_READ_FAULT_FLIP);
-        outcome = SSF_FS_OUTCOME_MAX;
-        if (SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(_ssfFSUTRelocLen, j),
-                           _ssfFSUTRelocLen, &outcome) == false)
-        {
-            SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
-            refused++;
-        }
-        else SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
-        SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
-        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, SSF_FS_UT_NO_CUT, SSF_FS_SIM_READ_FAULT_FLIP);
-        _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
-        _SSFFSUTRemount(&vol);
-        _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
-        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", _ssfFSUTRelocLen, (uint8_t)(j + 1u),
-                                 SSF_FS_OUTCOME_OK));
-        _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
-        SSFFSUnmount(&vol);
-        if (n == 0) SSF_ASSERT(counters.readFaults == 1u);
-    }
-    SSF_ASSERT(refused >= 1u);
+    SSF_ASSERT(_SSFFSUTRelocateFlipAt(&vol, at, j) >= 1u);
+    /* Its slot's magic: a slot that decoded at Mount is read again before it counts as decay */
+    at = (uint32_t)(_SSFFSUTSlotPtr(loc.sector, loc.slot) - _ssfFSUTMem);
+    (void)_SSFFSUTRelocateFlipAt(&vol, at, j);
 }
 
 #define SSF_FS_UT_SWEEP_SECTORS (6u)
@@ -8996,6 +9021,16 @@ static void _SSFFSUTDeviceLanded(void)
             _SSFFSUTCheckRead(&vol, "cfg", 100, 1, SSF_FS_OUTCOME_OK);
             SSFFSUnmount(&vol);
         }
+
+        /* The same failed write, then a rewrite with no remount between: the failed write      */
+        /* used up its sequence, so its slot on flash does not count against the rewrite (AR03) */
+        _SSFFSUTRestoreN(&vol, SSF_FS_UT_LAND_SECTORS);
+        SSFFSSimFailKindAt(&_ssfFSUTSim, ops - 1u, SSF_FS_SIM_FAIL_CLEAN);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "cfg", 100, 2, SSF_FS_OUTCOME_DEVICE) == false);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "cfg", 100, 3, SSF_FS_OUTCOME_OK));
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "cfg", 100, 3, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
 
         /* Remove's tombstone lands, then reports failure: OK, removed everywhere */
         (void)_SSFFSUTLandOps(&vol, "cfg", true, 0, 0);

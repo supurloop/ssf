@@ -1830,6 +1830,21 @@ static void _SSFFSRUTAppendFail(void)
     SSF_ASSERT(_SSFFSRUTWalk(&vol) == 2u);
     SSFFSRUnmount(&vol);
 
+    /* The same when the record program reports success but writes nothing: the read back */
+    /* finds it (C09)                                                                     */
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+    end = vol.endOffset;
+    SSFFSSimFailKindAt(&_ssfFSRUTSim, 0, SSF_FS_SIM_FAIL_SILENT);
+    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), false) == SSF_FSR_OUTCOME_DEVICE);
+    SSF_ASSERT(vol.isHeadClosed && (vol.endOffset == end));
+    vol.isHeadClosed = false;
+    _SSFFSRUTCheckSameAsMount(&vol);
+    vol.isHeadClosed = true;
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+    SSF_ASSERT(_SSFFSRUTWalk(&vol) == 2u);
+    SSFFSRUnmount(&vol);
+
     /* The largest record: a failure at each of its programs (work buffer flushes and the */
     /* direct run) closes the head and leaves the end                                     */
 #if (SSF_FSR_WORK_BUF_SIZE == 64u) && (SSF_FSR_MAX_RECORD >= 256u)
@@ -6964,7 +6979,11 @@ static void _SSFFSRUTBackground(void)
     SSF_ASSERT(_SSFFSRUTRollOver(&vol) == 2u);
     SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_ERASING);
 
-    /* While it runs the pump only polls; the poll after it completes blank-checks the spare */
+    /* While it runs the pump only polls; the poll after it completes blank-checks the spare, */
+    /* and one failed read of it there is read again, so the spare is still blank (LR14)      */
+    spare = (uint16_t)((vol.head + 1u) % SSF_FSR_UT_SECTORS);
+    SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)spare * SSF_FSR_SECTOR_SIZE, 0,
+                        SSF_FS_SIM_READ_FAULT_FAIL);
     SSFFSSimGetCounters(&_ssfFSRUTSim, &c0);
     for (k = 0; k < 3u; k++)
     {
@@ -6981,7 +7000,7 @@ static void _SSFFSRUTBackground(void)
     SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (more == false));
     SSFFSSimGetCounters(&_ssfFSRUTSim, &c1);
     SSF_ASSERT((c1.reads > c0.reads) && (c1.programs == c0.programs) &&
-               (c1.busyWaits == c0.busyWaits));
+               (c1.busyWaits == c0.busyWaits) && (c1.readFaults == (c0.readFaults + 1u)));
     SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_BLANK);
     SSF_ASSERT(SSFFSRTask(&vol, &more, &outcome) && (outcome == SSF_FSR_OUTCOME_UNCHANGED));
 

@@ -210,9 +210,8 @@ SUMMARY
 =====================================================================================================
 76 assurances.
 Implementation: MET 76, PARTLY 0, NOT MET 0
-Test: PROVEN 59, PARTLY 17, NONE 0
-  PARTLY: C01, C02, C03, C10, C11, C12, C13, C15, AS05, AS06, AS08, LR17, LS02, LS07, LS08, LS09,
-    LS10
+Test: PROVEN 61, PARTLY 15, NONE 0
+  PARTLY: C01, C02, C03, C10, C11, C12, C13, C15, AS05, AS06, LR17, LS02, LS07, LS08, LS10
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
 unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
@@ -333,13 +332,15 @@ AS06   MET             PARTLY     NOT MET until AES-2 was withdrawn. The volume 
                                   ssffs_AS06_src caught in all 20 builds. Test: x86-64 only, not
                                   target compilers.
 AS07   MET             PROVEN     SIV; no RNG call. Mutant with a fixed IV caught.
-AS08   MET             PARTLY     NOT MET until FS-33 was fixed and AES-1 closed. tools/ctcheck
-                                  cases fs-mount, fs-write, fs-read and fs-rewrite (fe1c67f9): the
-                                  same trace for six secrets, gcc and clang, M0+, M3, M4 and M33,
-                                  -Os and -O2. fs-rewrite forges a stored copy up to a byte that
-                                  differs per secret; ssffs_AS08_ct caught. Test: no forged-data
-                                  case for the header and slot tags or the SIV tag check in
-                                  ReadFile.
+AS08   MET             PROVEN     NOT MET until FS-33 was fixed and AES-1 closed. tools/ctcheck
+                                  cases fs-mount, fs-write, fs-read, fs-rewrite, fs-forged-slot and
+                                  fs-forged-header: the same trace for six secrets, gcc and clang,
+                                  M0+, M3, M4 and M33, -Os and -O2. The forged cases change stored
+                                  content or a header or slot tag up to a byte that differs per
+                                  secret (CRCs rewritten); ssffs_AS08_ct and ssffs_AS08_tag caught.
+                                  Not cased, argued in ctcheck: the key check value compare (the
+                                  value is in the clear in every header) and ReadFile's SIV check
+                                  (forged data fails the slot tag first).
 AS09   MET             PROVEN     6 files decrypt and re-encrypt to the same bytes in Python
                                   cryptography. The unit test pins an image made outside SSF.
 AS10   MET             PROVEN     NOT MET until FS-30 was fixed. Every header and record tag is
@@ -401,12 +402,12 @@ LS08   MET             PARTLY     tools/deadstack: clean at every level and both
                                   the two stack mutants (Format header key, CTR context) caught by
                                   deadstack in all 20 builds. Test: not scanned with target
                                   compilers.
-LS09   MET             PARTLY     NOT MET until AES-1 was closed. tools/ctcheck cases fsr-mount,
-                                  fsr-append, fsr-read and fsr-forged (fe1c67f9), as for AS08. fsr-
-                                  forged forges a record tag up to a byte that differs per secret;
-                                  new mutant ssffsr_LS09_ct caught. Test: no forged-data case for
-                                  sector headers or for the record checks at Mount and in the
-                                  background.
+LS09   MET             PROVEN     NOT MET until AES-1 was closed. tools/ctcheck cases fsr-mount,
+                                  fsr-append, fsr-read and four forged ones, as for AS08: a record
+                                  tag at ReadRecord and at Mount, the head header at Mount, an older
+                                  header read later. Mutants ssffsr_LS09_ct, _hdr, _head and _rec
+                                  each caught by its case. The key check value compares are not
+                                  cased (public, as for AS08).
 LS10   MET             PARTLY     5 headers, 23 data and 3 service records check in Python
                                   cryptography. Repo tests rebuild records from SSF's own
                                   primitives, so they have no outside oracle.
@@ -443,14 +444,14 @@ T03 PARTLY. The simulator cannot make marginal bits or leave a unit unreadable f
      one read fault, always bit 0. FS-32 needed a probe of its own.
 T04 PARTLY. Cut sweeps are wide, but a cut in a later operation with an erase in flight is not
      swept.
-T05 MET. unittest/tools/mutants (8335b8ae): 186 mutants cover 73 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 190 mutants cover 73 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 168, 6 of them only since the tests added for this (f72a2d59). 18
+     states. The unit tests catch 168, 6 of them only since the tests added for this (f72a2d59). 22
      survive them: 9 for a reason argued in its README (a second guard, a fault outside the spec, or
-     only a refusal that writes nothing); 5 are caught by tools/deadstack or tools/ctcheck (T09,
-     fe1c67f9); 4 are seen only by checks not in the repo yet (race detector and outside decoder,
-     T06 and T10). C13, AS09 and LS10 have no mutant, with the reason in the README. The fuzzers
-     have 5 controls of their own (unittest/tools/fuzz/controls).
+     only a refusal that writes nothing); 9 are caught by tools/deadstack or tools/ctcheck (T09); 4
+     are seen only by checks not in the repo yet (race detector and outside decoder, T06 and T10).
+     C13, AS09 and LS10 have no mutant, with the reason in the README. The fuzzers have 5 controls
+     of their own (unittest/tools/fuzz/controls).
 T06 PARTLY. The fsfuzz model and the pinned ssffs image are independent. ssffsr crypto has no
      outside oracle.
 T07 MET. tools/fsfuzz, with seeds; ssffs at PU 1, 4 and 16 only. It did not find FS-31, FS-32 or
@@ -459,9 +460,8 @@ T08 MET. fuzz_ssffs and fuzz_ssffsr in unittest/tools/fuzz with seeds and contro
      time-outs on crafted images are allowed and counted (decisions 1 and 13).
 T09 PARTLY. Primitive vectors and the counter-block check exist. Image scans in both unit tests
      (ca89a8f0); tools/deadstack (9949c953); ctcheck cases for both modules (fe1c67f9), with planted
-     controls; the tools catch 5 repo mutants, the image scans 4 scratch ones (wip/fs_t09_plan.txt).
-     Open: dead stack with target compilers; forged-data timing cases cover the stored-content
-     compare and ReadRecord's tag check, not the other tag checks.
+     controls; the tools catch 9 repo mutants, the image scans 4 scratch ones (wip/fs_t09_plan.txt).
+     Open: dead stack with target compilers (left recorded, 2026-12-21).
 T10 PARTLY. Thread tests exist; no race-detector run.
 T11 PARTLY. Operation counts are asserted; stack is measured by hand.
 T12 PARTLY. Failures repeat from the seed. No dated record of the long endurance runs was found.

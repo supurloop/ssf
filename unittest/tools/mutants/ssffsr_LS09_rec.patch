@@ -1,0 +1,15 @@
+Control: Mount and the background check compare a record tag with memcmp, which returns at the first difference.
+Entry: LS09
+Caught-by: ctcheck
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -665,7 +665,7 @@ static bool _SSFFSRCheckRecord(SSFFSRVol
+             _SSFFSRKeepPayload(payloadOutOpt, done, work, chunk);
+         }
+         SSFAESCMACEnd(&cmac, tag, sizeof(tag));
+-        isGood = SSFCryptCTMemEq(&stored[SSF_FSR_REC_HDR_SIZE], tag, SSF_FSR_TAG_SIZE);
++        isGood = (memcmp(&stored[SSF_FSR_REC_HDR_SIZE], tag, SSF_FSR_TAG_SIZE) == 0);
+         SSFCryptSecureZero(tag, sizeof(tag));
+         /* Is the record good and its payload wanted? */
+         if (isGood && (payloadOutOpt != NULL))

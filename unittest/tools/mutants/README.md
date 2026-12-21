@@ -13,7 +13,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 186, about 3 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 190, about 3 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -58,7 +58,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-186 mutants cover 73 of the 76 entries. The unit tests catch 168; the tools catch 5 more. The
+190 mutants cover 73 of the 76 entries. The unit tests catch 168; the tools catch 9 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -106,7 +106,7 @@ why.
 | AS05 | Volumes have their own keys | 1 | 1 |  |
 | AS06 | Keys leave RAM | 2 | 1 | `ssffs_AS06_src` |
 | AS07 | No randomness needed to write | 1 | 1 |  |
-| AS08 | No timing leak of secrets through branches | 1 | 0 | `ssffs_AS08_ct` |
+| AS08 | No timing leak of secrets through branches | 2 | 0 | `ssffs_AS08_ct`, `ssffs_AS08_tag` |
 | AS09 | Standard constructions | 0 | 0 | No mutant: see below |
 | AS10 | Records and headers are authentic | 19 | 18 | `ssffs_AS10_k_live_unchecked` |
 | LR01 | Durability | 2 | 2 |  |
@@ -138,7 +138,7 @@ why.
 | LS06 | Key check | 1 | 1 |  |
 | LS07 | Separate keys | 2 | 1 | `ssffsr_LS07_hdr` |
 | LS08 | Keys leave RAM | 3 | 1 | `ssffsr_LS08_ctr`, `ssffsr_LS08_fmt` |
-| LS09 | No timing leak of secrets through branches | 1 | 0 | `ssffsr_LS09_ct` |
+| LS09 | No timing leak of secrets through branches | 4 | 0 | `ssffsr_LS09_ct`, `ssffsr_LS09_hdr`, `ssffsr_LS09_head`, `ssffsr_LS09_rec` |
 | LS10 | Standard constructions | 0 | 0 | No mutant: see below |
 
 ## Why the survivors survive
@@ -181,9 +181,13 @@ Caught by a tool:
 - `ssffs_AS06_src`, `ssffsr_LS08_fmt`, `ssffsr_LS08_ctr`: key material left on the stack.
   Results are the same; `tools/deadstack` finds it after WriteFile, Format and ReadRecord in
   each of its 20 builds.
-- `ssffs_AS08_ct`, `ssffsr_LS09_ct`: memcmp in place of the constant-time compare. Results are
-  the same; the `tools/ctcheck` cases fs-rewrite and fsr-forged see the trace change with the
-  position of the first difference, on Cortex-M4 and M0+ at -Os and -O2.
+- `ssffs_AS08_ct`, `ssffs_AS08_tag`, `ssffsr_LS09_ct`, `ssffsr_LS09_hdr`, `ssffsr_LS09_head`,
+  `ssffsr_LS09_rec`: memcmp in place of a constant-time compare (stored content; header and
+  slot tags; ReadRecord's tag; sector headers after Mount and at Mount; records at Mount).
+  Results are the same; the `tools/ctcheck` case that forges that data (fs-rewrite,
+  fs-forged-slot and fs-forged-header, fsr-forged, fsr-forged-header, fsr-forged-head,
+  fsr-forged-mount) sees the trace change with the position of the first difference, on
+  Cortex-M4 and M0+ at -Os and -O2.
 
 Checks not in the repo yet:
 

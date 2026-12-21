@@ -37,6 +37,11 @@ Cases (the name selects it on the command line):
   fsr-read                       volume; each secret is a key, a payload and a Mount seed.
   fsr-forged                     SSFFSRReadRecord of a record whose stored tag matches the true
                                  one up to a byte that differs per secret (spec LS09).
+  fs-forged-slot,                SSFFSMount over a slot, or over both header copies of a sector,
+  fs-forged-header               whose tag is forged that way, CRC rewritten (AS08).
+  fsr-forged-head,               SSFFSRMount over a forged head header; a reader's first read
+  fsr-forged-header,             through a forged header of an older sector; SSFFSRMount over a
+  fsr-forged-mount               forged last record. CRCs rewritten as a forger would (LS09).
                                  The CTR counter blocks of the storage cases are public, stored
                                  on flash, but follow from the secrets; ssfaesctr's increment
                                  takes a longer path when the low byte carries. The driver uses
@@ -45,8 +50,8 @@ Cases (the name selects it on the command line):
                                  it runs with every invocation, and if it passes the tool exits 1.
 
 Not covered: internal ssfbn / ssffe25519 functions (wip/ct_branch_audit.txt has the method),
-ssffs and ssffsr compares of forged data other than the two above (sector headers, Mount and
-the background check of records),
+the key check value compares of ssffs and ssffsr (the value is stored in the clear in every
+header), ReadFile's SIV tag check (forged data fails the keyed slot tag first),
 ECDSA sign with SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN 1 (its verify runs on public data, which
 the comparison would not exclude), memory access patterns seen by a cache, operand-dependent
 instruction timing (such as an early-terminating multiply or divide), and secrets not tried.
@@ -84,6 +89,8 @@ CASES = collections.OrderedDict([
     ('ed25519-sign', 9), ('poly1305', 10), ('aesgcm', 11), ('ctmemeq', 12), ('planted', 13),
     ('fs-mount', 14), ('fs-write', 15), ('fs-read', 16), ('fs-rewrite', 17), ('fsr-mount', 18),
     ('fsr-append', 19), ('fsr-read', 20), ('fsr-forged', 21),
+    ('fs-forged-slot', 22), ('fs-forged-header', 23), ('fsr-forged-head', 24),
+    ('fsr-forged-header', 25), ('fsr-forged-mount', 26),
 ])
 
 # Name -> (callee, caller): the trace from callee's entry until control is back in caller is

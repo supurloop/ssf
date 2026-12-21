@@ -1,0 +1,15 @@
+Control: Mount compares a head candidate's header tag with memcmp, which returns at the first difference.
+Entry: LS09
+Caught-by: ctcheck
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1017,7 +1017,7 @@ static bool _SSFFSRIsHeadCandidate(SSFFS
+     }
+     if (SSFCryptCTMemEq(vol->kcv, h->kcv, SSF_FSR_KCV_SIZE) == false) return false;
+     _SSFFSRHeaderTag(vol->hdrKey, raw, tag);
+-    isGood = SSFCryptCTMemEq(tag, &raw[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE);
++    isGood = (memcmp(tag, &raw[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE) == 0);
+     SSFCryptSecureZero(tag, sizeof(tag));
+     return isGood;
+ }

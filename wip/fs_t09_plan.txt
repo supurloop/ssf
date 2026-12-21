@@ -1,7 +1,8 @@
 SSFFS AND SSFFSR CRYPTO EVIDENCE IN THE REPO (T09)
 =================================================
 Plan date  : 2026-12-21
-Status     : DONE 2026-12-21. S1 ca89a8f0, S2 9949c953, S3-S4 fe1c67f9, S5 with the audit.
+Status     : DONE 2026-12-21. S1 ca89a8f0, S2 9949c953, S3-S4 fe1c67f9, S5 e0f6d33e. S6 (added
+             after S5) done.
 Scope      : audit item 14. Spec entry T09: standard vectors for each primitive; a check that no
              (key, counter block) repeats across LS05's cases; a scan of flash images, and of dead
              stack at each supported compiler and optimization level, for plaintext and keys
@@ -84,3 +85,19 @@ D4  The ctcheck driver picks keys, contents and the ssffsr seed before the measu
   (cache timing, operand-dependent instruction time) apply.
 - An image scan with 8-byte windows can match by chance; windows with few distinct bytes are
   left out, as in the scratch scan.
+
+6  ADDED AFTER S5 (2026-12-21)
+------------------------------
+Decisions after S5: the dead stack with target compilers stays recorded (not done); every tag
+check an attacker can reach gets a forged-data timing case.
+S6  ctcheck cases fs-forged-slot and fs-forged-header (ssffs Mount, _SSFFSIsTagGood),
+    fsr-forged-head (Mount's head choice), fsr-forged-header (a later header read) and
+    fsr-forged-mount (Mount's record check). The driver forges a tag up to a byte that differs
+    per call and rewrites the CRC that covers it, as a forger would; ssffs headers are forged
+    in both copies alike, which are compared with each other (both public). Mutants
+    ssffs_AS08_tag, ssffsr_LS09_hdr, ssffsr_LS09_head and ssffsr_LS09_rec: each survives the
+    unit tests and is caught by its case on M4 and M0+ at -Os and -O2. 416 of 416 pass with gcc
+    and clang on M0+, M3, M4 and M33 at -Os and -O2.
+    Left out, with the reason in ctcheck: the key check value compares (the value is stored in
+    the clear in every header) and ReadFile's SIV tag check (forged data fails the keyed slot
+    tag first).

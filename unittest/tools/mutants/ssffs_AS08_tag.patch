@@ -1,0 +1,15 @@
+Control: A header or slot tag compare uses memcmp, which returns at the first difference.
+Entry: AS08
+Caught-by: ctcheck
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -481,7 +481,7 @@ static bool _SSFFSIsTagGood(uint8_t *tag
+ 
+     SSF_REQUIRE((tagInOut != NULL) && (stored != NULL));
+ 
+-    isGood = SSFCryptCTMemEq(tagInOut, stored, SSF_FS_TAG_SIZE);
++    isGood = (memcmp(tagInOut, stored, SSF_FS_TAG_SIZE) == 0);
+     SSFCryptSecureZero(tagInOut, SSF_FS_TAG_SIZE);
+     return isGood;
+ }

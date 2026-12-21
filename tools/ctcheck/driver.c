@@ -12,6 +12,7 @@
 #include "ssfpoly1305.h"
 #include "ssfaesgcm.h"
 #include "ssfaessiv.h"
+#include "ssfcrc32.h"
 #include "ssffs.h"
 #include "ssffsr.h"
 #include "ssffssim.h"
@@ -38,6 +39,15 @@
 #define CT_FSR_APPEND (19)
 #define CT_FSR_READ (20)
 #define CT_FSR_FORGED (21)
+#define CT_FS_FORGED_SLOT (22)
+#define CT_FS_FORGED_HEADER (23)
+#define CT_FSR_FORGED_HEAD (24)
+#define CT_FSR_FORGED_HEADER (25)
+#define CT_FSR_FORGED_MOUNT (26)
+#define CT_IS_FS (((CTCHECK_CASE >= CT_FS_MOUNT) && (CTCHECK_CASE <= CT_FS_REWRITE)) || \
+                  (CTCHECK_CASE == CT_FS_FORGED_SLOT) || (CTCHECK_CASE == CT_FS_FORGED_HEADER))
+#define CT_IS_FSR (((CTCHECK_CASE >= CT_FSR_MOUNT) && (CTCHECK_CASE <= CT_FSR_FORGED)) || \
+                   ((CTCHECK_CASE >= CT_FSR_FORGED_HEAD) && (CTCHECK_CASE <= CT_FSR_FORGED_MOUNT)))
 
 #define CT_NUM_SECRETS (6)
 #define CT_NUM_CANDIDATES (24)
@@ -104,7 +114,7 @@ static void _CTECCandidates(SSFECCurve_t curve, size_t cb)
 }
 #endif
 
-#if CTCHECK_CASE >= CT_FS_MOUNT
+#if CT_IS_FS || CT_IS_FSR
 #define CT_STORAGE_CANDIDATES (64)
 static const uint8_t _ctSalt[16] = { 4u };
 static uint8_t _ctKey[32];
@@ -129,6 +139,15 @@ static void _CTSimInit(uint8_t *mem, size_t memSize, uint16_t sectors, size_t se
     _ctIsSimUp = true;
 }
 
+/* Where a forged tag first differs from the true one, per measured call: across its words */
+static const uint8_t _ctTagAt[CT_NUM_SECRETS] = { 0u, 1u, 3u, 7u, 8u, 15u };
+
+/* Rewrites the CRC-32 that ends a ssffs header or slot of size bytes, as a forger would. */
+static void _CTFixCRC(uint8_t *rec, size_t size)
+{
+    SSF_PUTU32LE(&rec[size - 4u], SSFCRC32(rec, (uint32_t)(size - 4u), SSF_CRC32_INITIAL));
+}
+
 /* True if a CTR stream of blocks blocks from a counter block ending in low never carries out of */
 /* its last byte: the increment then takes the same path for every secret (ssfaesctr). The     */
 /* counter block is public, stored on flash, but follows from the key and content.             */
@@ -138,7 +157,7 @@ static bool _CTNoCarry(uint8_t low, size_t blocks)
 }
 #endif
 
-#if (CTCHECK_CASE >= CT_FS_MOUNT) && (CTCHECK_CASE <= CT_FS_REWRITE)
+#if CT_IS_FS
 #define CT_FS_SECTORS (4u)
 #define CT_FS_LEN (200u)
 static uint8_t _ctFsMem[CT_FS_SECTORS * SSF_FS_SECTOR_SIZE];
@@ -172,9 +191,30 @@ static bool _CTFsSetup(int c, int n)
     if (!SSFFSWriteFile(&_ctFs, "f", _ctData, sizeof(_ctData), NULL))
     { printf("setup failed\n"); return false; }
 #endif
-#if CTCHECK_CASE == CT_FS_MOUNT
+#if (CTCHECK_CASE == CT_FS_MOUNT) || (CTCHECK_CASE == CT_FS_FORGED_SLOT) || \
+    (CTCHECK_CASE == CT_FS_FORGED_HEADER)
     SSFFSUnmount(&_ctFs);
     _ctIsMounted = false;
+#endif
+#if CTCHECK_CASE == CT_FS_FORGED_SLOT
+    /* The file's slot, the first written slot of any sector (slot k of sector i is at the */
+    /* sector's start + SSF_FS_HEADER_REGION + k * SSF_FS_SLOT_REGION): its tag forged      */
+    for (i = 0; i < CT_FS_SECTORS; i++)
+    {
+        if (_ctFsMem[(i * SSF_FS_SECTOR_SIZE) + SSF_FS_HEADER_REGION] != 0xFFu) break;
+    }
+    if (i == CT_FS_SECTORS) { printf("setup failed\n"); return false; }
+    _ctFsMem[(i * SSF_FS_SECTOR_SIZE) + SSF_FS_HEADER_REGION + SSF_FS_SLOT_TAG_AT +
+             _ctTagAt[n]] ^= 0x01u;
+    _CTFixCRC(&_ctFsMem[(i * SSF_FS_SECTOR_SIZE) + SSF_FS_HEADER_REGION], SSF_FS_SLOT_SIZE);
+#elif CTCHECK_CASE == CT_FS_FORGED_HEADER
+    /* Both header copies of sector 0, forged alike: their tags (the copies are compared */
+    /* with each other, both public)                                                      */
+    _ctFsMem[SSF_FS_HEADER_TAG_AT + _ctTagAt[n]] ^= 0x01u;
+    _ctFsMem[SSF_FS_HEADER_COPY_OFFSET(1) + SSF_FS_HEADER_TAG_AT + _ctTagAt[n]] ^= 0x01u;
+    _CTFixCRC(_ctFsMem, SSF_FS_HEADER_SIZE);
+    _CTFixCRC(&_ctFsMem[SSF_FS_HEADER_COPY_OFFSET(1)], SSF_FS_HEADER_SIZE);
+    (void)i;
 #elif CTCHECK_CASE == CT_FS_REWRITE
     /* A forged stored copy that matches the content up to at[n]: the full compare must take */
     /* the same path wherever the difference is                                              */
@@ -194,7 +234,7 @@ static bool _CTFsSetup(int c, int n)
 }
 #endif
 
-#if (CTCHECK_CASE >= CT_FSR_MOUNT) && (CTCHECK_CASE <= CT_FSR_FORGED)
+#if CT_IS_FSR
 #define CT_FSR_SECTORS (SSF_FSR_MIN_SECTORS)
 #define CT_FSR_LEN (64u)
 static uint8_t _ctFsrMem[CT_FSR_SECTORS * SSF_FSR_SECTOR_SIZE];
@@ -204,9 +244,26 @@ static uint8_t _ctSeed[SSF_FSR_SEED_SIZE];
 static uint8_t _ctData[CT_FSR_LEN];
 static uint8_t _ctBuf[CT_FSR_LEN];
 static size_t _ctLen;
+static SSFFSROutcome_t _ctOutcome;
+#if CTCHECK_CASE == CT_FSR_FORGED_HEADER
+static uint8_t _ctFill[SSF_FSR_MAX_RECORD];
+#endif
 #if CTCHECK_CASE == CT_FSR_APPEND
 static uint8_t _ctFsrSnap[sizeof(_ctFsrMem)];
 #endif
+
+/* Flips bit 0 of byte at of the tag of sector i's header and rewrites its CRC-32 (over the */
+/* bytes before the CRC, then the tag), as a forger would.                                  */
+static void _CTForgeHeader(uint16_t i, uint8_t at)
+{
+    uint8_t *h = &_ctFsrMem[(uint32_t)i * SSF_FSR_SECTOR_SIZE];
+    uint32_t crc;
+
+    h[SSF_FSR_HEADER_TAG_AT + at] ^= 0x01u;
+    crc = SSFCRC32(h, SSF_FSR_HEADER_CRC_AT, SSF_CRC32_INITIAL);
+    crc = SSFCRC32(&h[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE, crc);
+    SSF_PUTU32LE(&h[SSF_FSR_HEADER_CRC_AT], crc);
+}
 
 /* Returns the flash offset of the last record's tag: after its header and payload. The nonce */
 /* follows the tag, little-endian; its low byte ends the record's first counter block.        */
@@ -226,14 +283,18 @@ static uint8_t _CTLastNonceLow(void)
 /* is not used.                                                                               */
 static bool _CTFsrSetup(int c, int n)
 {
-    /* FORGED: where the stored tag differs from the computed one, across its words */
-    static const uint8_t at[CT_NUM_SECRETS] = { 0u, 1u, 3u, 7u, 8u, 15u };
     const size_t blocks = (CT_FSR_LEN + 15u) / 16u;
     bool ok;
 #if CTCHECK_CASE == CT_FSR_APPEND
     SSFFSSim_t sim;
     SSFFSRVol_t vol;
     uint8_t low;
+#endif
+#if CTCHECK_CASE == CT_FSR_FORGED_MOUNT
+    uint32_t tagAt;
+#endif
+#if CTCHECK_CASE == CT_FSR_FORGED_HEADER
+    uint16_t first;
 #endif
 
     if (_ctIsMounted) SSFFSRUnmount(&_ctFsr);
@@ -261,16 +322,40 @@ static bool _CTFsrSetup(int c, int n)
     if (!SSFFSRAppend(&_ctFsr, _ctData, sizeof(_ctData), NULL))
     { printf("setup failed\n"); return false; }
     if (!_CTNoCarry(_CTLastNonceLow(), blocks)) return false;
-#if CTCHECK_CASE == CT_FSR_MOUNT
+#if CTCHECK_CASE == CT_FSR_FORGED_MOUNT
+    tagAt = _CTLastTagAt();
+#endif
+#if CTCHECK_CASE == CT_FSR_FORGED_HEADER
+    /* Fill the first sector, so that the reader's oldest sector is not the head */
+    first = _ctFsr.head;
+    while (_ctFsr.head == first)
+    {
+        if (!SSFFSRAppend(&_ctFsr, _ctFill, sizeof(_ctFill), NULL))
+        { printf("setup failed\n"); return false; }
+    }
+#endif
+#if (CTCHECK_CASE == CT_FSR_MOUNT) || (CTCHECK_CASE == CT_FSR_FORGED_HEAD) || \
+    (CTCHECK_CASE == CT_FSR_FORGED_MOUNT)
+#if CTCHECK_CASE == CT_FSR_FORGED_HEAD
+    /* The head's sector header: its tag forged, so Mount must judge it */
+    _CTForgeHeader(_ctFsr.head, _ctTagAt[n]);
+#endif
     SSFFSRUnmount(&_ctFsr);
     _ctIsMounted = false;
-#else
+#if CTCHECK_CASE == CT_FSR_FORGED_MOUNT
+    /* The last record's tag, which Mount checks to find the end */
+    _ctFsrMem[tagAt + _ctTagAt[n]] ^= 0x01u;
+#endif
+#elif CTCHECK_CASE != CT_FSR_FORGED_HEADER
     SSFFSRReaderInit(&_ctFsr, &_ctReader, SSF_FSR_FROM_OLDEST, 0);
 #endif
 #if CTCHECK_CASE == CT_FSR_FORGED
-    /* A forged tag that matches the true one up to at[n]: the check must take the same path */
-    /* wherever the difference is                                                           */
-    _ctFsrMem[_CTLastTagAt() + at[n]] ^= 0x01u;
+    /* A forged tag that matches the true one up to _ctTagAt[n]: the check must take the same */
+    /* path wherever the difference is                                                       */
+    _ctFsrMem[_CTLastTagAt() + _ctTagAt[n]] ^= 0x01u;
+#elif CTCHECK_CASE == CT_FSR_FORGED_HEADER
+    /* The first sector's header, read again when a reader starts at the oldest record */
+    _CTForgeHeader(first, _ctTagAt[n]);
 #endif
 #endif
     (void)n;
@@ -278,23 +363,28 @@ static bool _CTFsrSetup(int c, int n)
 }
 #endif
 
-#if CTCHECK_CASE >= CT_FS_MOUNT
+#if CT_IS_FS || CT_IS_FSR
 /* Storage cases: each secret (key, content, and Mount seed for ssffsr) gets a fresh volume. */
 int main(void)
 {
     int n = 0;
     int c;
     bool ok = true;
+    bool isMounted;
 
     for (c = 0; (c < CT_STORAGE_CANDIDATES) && (n < CT_NUM_SECRETS); c++)
     {
-#if CTCHECK_CASE <= CT_FS_REWRITE
+#if CT_IS_FS
         if (!_CTFsSetup(c, n)) continue;
 #else
         if (!_CTFsrSetup(c, n)) continue;
 #endif
+        isMounted = true;
         MarkStart();
-#if CTCHECK_CASE == CT_FS_MOUNT
+#if (CTCHECK_CASE == CT_FS_FORGED_SLOT) || (CTCHECK_CASE == CT_FS_FORGED_HEADER)
+        /* Forged: whatever Mount makes of it, it must not depend on where the tag differs */
+        isMounted = SSFFSMount(&_ctFs, &_ctSim, CT_FS_SECTORS, _ctKey, sizeof(_ctKey), NULL);
+#elif CTCHECK_CASE == CT_FS_MOUNT
         ok &= SSFFSMount(&_ctFs, &_ctSim, CT_FS_SECTORS, _ctKey, sizeof(_ctKey), NULL);
 #elif (CTCHECK_CASE == CT_FS_WRITE) || (CTCHECK_CASE == CT_FS_REWRITE)
         ok &= SSFFSWriteFile(&_ctFs, "f", _ctData, sizeof(_ctData), NULL);
@@ -309,9 +399,15 @@ int main(void)
         ok &= SSFFSRReadRecord(&_ctFsr, &_ctReader, _ctBuf, sizeof(_ctBuf), &_ctLen, NULL);
 #elif CTCHECK_CASE == CT_FSR_FORGED
         ok &= !SSFFSRReadRecord(&_ctFsr, &_ctReader, _ctBuf, sizeof(_ctBuf), &_ctLen, NULL);
+#elif (CTCHECK_CASE == CT_FSR_FORGED_HEAD) || (CTCHECK_CASE == CT_FSR_FORGED_MOUNT)
+        isMounted = SSFFSRMount(&_ctFsr, &_ctSim, CT_FSR_SECTORS, _ctKey, sizeof(_ctKey),
+                                _ctSeed, &_ctOutcome);
+#elif CTCHECK_CASE == CT_FSR_FORGED_HEADER
+        SSFFSRReaderInit(&_ctFsr, &_ctReader, SSF_FSR_FROM_OLDEST, 0);
+        (void)SSFFSRReadRecord(&_ctFsr, &_ctReader, _ctBuf, sizeof(_ctBuf), &_ctLen, &_ctOutcome);
 #endif
         MarkEnd();
-        _ctIsMounted = true;
+        _ctIsMounted = isMounted;
         n++;
     }
     if (n < CT_NUM_SECRETS) ok = false;

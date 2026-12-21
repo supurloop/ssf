@@ -1,0 +1,84 @@
+SSFMQTTC REFACTOR PLAN
+======================
+Date   : 2026-12-21
+Scope  : _net/ssfmqttc.c (2343 raw lines, 80 functions, worst function CC 46, 2 functions
+         above CC 20). Follows wip/complexity_audit.txt and wip/ssfhttphdr_refactor_plan.txt;
+         with the file systems left out, ssfmqttc has the worst function still standing.
+Goal   : no function above CC 20; behaviour (every event posted, callback made, packet sent,
+         reason reported, and SSFMQTTCTask's result and next timeout) and the public API
+         (ssfmqttc.h) unchanged; no stack peak grows.
+Status : M1 done; M2 not started.
+
+METHOD
+------
+  Same rules as wip/ssfhttphdr_refactor_plan.txt (scratch ccf.py for CC; one-call-site
+  helpers, inlined; DBC checks and question / Yes / No comments kept; checks in the same
+  order). SSFMQTTCTask's send loop leaves through "goto done" when the link fails or the
+  shutdown starts; a helper that takes the loop says so in its result, so the caller goes to
+  done on exactly those paths (not on a test of the link state afterwards, which a callback
+  run with thread support 0 could also change).
+
+BASELINE (tools/stack-usage, Cortex-M4 -Os, unit tests off, at e37cdcd8)
+--------
+  ssfmqttc.o text 8448 B.
+  SSFMQTTCTask frame 136 B; _SSFMQTTCStateConnecting frame 56 B.
+  Peaks that must not grow:
+    default HANDLERS (ssfsm dispatch resolved to the HTTPC handlers):
+      SSFMQTTCTask 1072 B   SSFMQTTCStart 952 B
+    HANDLERS='_SSFMQTTCState|_SSFMQTTCSuperState':
+      SSFMQTTCTask 512 B: Task(136) > ShutdownPoll > LinkFail > Post > ssfsm >
+        _SSFMQTTCStateReady(104) > ... timers
+      SSFMQTTCStart 392 B
+
+FUNCTIONS ABOVE CC 20
+---------------------
+  CC   Lines  Start  Function
+  46   159    2101   SSFMQTTCTask              (open poll, send loop, owed PUBACK, receive loop,
+                                                 the common exit: hold retry, more, timeout)
+  25    96    1386   _SSFMQTTCStateConnecting  (ENTRY, TRANSPORT_OPEN, CONNACK and its codes,
+                                                 protocol errors, timeout, link fail, STOP)
+  Next below the line: _SSFMQTTCRxControlPost 19, _SSFMQTTCRxFrameProcess 19,
+  _SSFMQTTCRxPublishService 18, _SSFMQTTCSuperStateSession 18. Left as they are.
+
+ITEMS (in the order they are done, least risk first)
+-----
+M1. _SSFMQTTCStateConnecting (CC 25): the CONNACK as a helper                          DONE
+    _SSFMQTTCOnConnAck(const SSFMQTTCEvConnAck_t *ev): the Session Present check, then the
+    return code: 0 goes to READY or SUBSCRIBING, 1..5 and others fail with their reasons. The
+    isStarted check and the event data copy stay in the handler.
+    Expected CC: Connecting ~13, OnConnAck ~13.
+    Result: Connecting 25 -> 16, OnConnAck 10. Inlined: frames, peaks and text (8448 B)
+      unchanged.
+      Mutants: 11, 10 caught (Session Present on an accepted CONNACK, 0 to READY or
+      SUBSCRIBING, each refusal's reason, the unknown code, the isStarted check). Survivor
+      sp_code (Session Present tested without the code == 0 condition): a refusing CONNACK
+      with Session Present set, which MQTT 3.1.1 3.2.2.2 forbids, is reported by its return
+      code today, while the mutant reports PROTOCOL. Pinned as it is, since a refusal's reason
+      tells the user more: the ConnAckCodes case { 0x01, 0x04, CONNACK_BAD_CREDENTIALS } fails
+      against the mutant and passes on the code.
+
+M2. SSFMQTTCTask (CC 46): the passes as helpers
+    _SSFMQTTCOpenPoll(nextTimeoutInOutOpt): poll an opening transport.
+    _SSFMQTTCTxSent(b): a block wholly sent: in flight until acknowledged (SUBSCRIBE, QoS 1
+      PUBLISH), else freed, a QoS 0 PUBLISH's callback made.
+    _SSFMQTTCTxPump(&more, &isTxBlocked): the send loop; false when the link failed or the
+      shutdown started (today's "goto done").
+    _SSFMQTTCRxPump(): the receive loop.
+    _SSFMQTTCTaskEnd(nextTimeoutInOutOpt, more, isTxBlocked): the code after "done:" (rx
+      publish service, hold retry, isTaskWork, queued packet, timeout clear); returns more.
+    Expected CC: Task ~8, OpenPoll ~5, TxSent ~6, TxPump ~11, RxPump ~13, TaskEnd ~12.
+
+M3. File split                                                                   NOT PLANNED
+    2343 raw lines; it stays one file.
+
+CHECKS FOR EACH ITEM
+--------------------
+  - MQTTPKT and MQTTC unit tests built alone (scratch ut.sh; about 70 s), with mutants built
+    from their own copy of ssfmqttc.c, in parallel (scratch pmut.py); a survivor gets a test
+    (red, then green) or is argued equivalent here.
+  - Compiled with -Werror -pedantic -Wmissing-prototypes, unit test 0 / 1.
+  - namecheck: 0 findings.
+  - M4 -Os text of ssfmqttc.o, the two frames and the four peaks above, before and after.
+  - After the last item: the features.sh mqttc rows (mqttcsmall mqttctopic64k thread0
+    mqttcbig httpcmqttc, one invocation), the mqttc and mqttpkt fuzzers, then the full suite
+    and the cross test only if asked.

@@ -1440,6 +1440,7 @@ static void _SSFMQTTCUTScenarioConnAckCodes(void)
         { 0x00, 0x06, SSF_MQTTC_REASON_CONNACK_UNKNOWN },
         { 0x00, 0xFF, SSF_MQTTC_REASON_CONNACK_UNKNOWN },
         { 0x01, 0x00, SSF_MQTTC_REASON_PROTOCOL },     /* Session Present on a clean session */
+        { 0x01, 0x04, SSF_MQTTC_REASON_CONNACK_BAD_CREDENTIALS }, /* A refusal's code wins */
     };
     SSFMQTTCUTEventRec_t failed;
     SSFMQTTCOpts_t opts;

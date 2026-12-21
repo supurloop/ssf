@@ -1379,6 +1379,35 @@ static void _SSFMQTTCStateStopped(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Acts on the CONNACK ev in CONNECTING: on to READY or SUBSCRIBING if accepted, else fails.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCOnConnAck(const SSFMQTTCEvConnAck_t *ev)
+{
+    SSF_REQUIRE(ev != NULL);
+
+    /* Was it accepted with Session Present set, which a clean session forbids? */
+    if ((ev->code == 0) && ev->sessionPresent)
+    {
+        /* Yes, the broker broke the protocol */
+        _SSFMQTTCFail(SSF_MQTTC_REASON_PROTOCOL);
+        return;
+    }
+
+    switch (ev->code)
+    {
+    case 0:
+        SSFSMTran((_mqttc.opts.subCount == 0) ? _SSFMQTTCStateReady : _SSFMQTTCStateSubscribing);
+        break;
+    case 1:  _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_PROTOCOL_VERSION); break;
+    case 2:  _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_CLIENT_ID); break;
+    case 3:  _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_SERVER_UNAVAILABLE); break;
+    case 4:  _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_BAD_CREDENTIALS); break;
+    case 5:  _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_NOT_AUTHORIZED); break;
+    default: _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_UNKNOWN); break;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Handles state machine events in CONNECTING.                                                   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data,
@@ -1429,26 +1458,7 @@ static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
         SSF_SM_EVENT_DATA_ALIGN(ev);
         /* Stopped? No session, so no CONNECTED and no SUBSCRIBE; STOP is queued (AWSP-1) */
         if (_mqttc.isStarted == false) break;
-        /* Was it accepted with Session Present set, which a clean session forbids? */
-        if ((ev.code == 0) && ev.sessionPresent)
-        {
-            /* Yes, the broker broke the protocol */
-            _SSFMQTTCFail(SSF_MQTTC_REASON_PROTOCOL);
-            break;
-        }
-
-        switch (ev.code)
-        {
-        case 0:
-            SSFSMTran((_mqttc.opts.subCount == 0) ? _SSFMQTTCStateReady : _SSFMQTTCStateSubscribing);
-            break;
-        case 1:  _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_PROTOCOL_VERSION); break;
-        case 2:  _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_CLIENT_ID); break;
-        case 3:  _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_SERVER_UNAVAILABLE); break;
-        case 4:  _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_BAD_CREDENTIALS); break;
-        case 5:  _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_NOT_AUTHORIZED); break;
-        default: _SSFMQTTCFail(SSF_MQTTC_REASON_CONNACK_UNKNOWN); break;
-        }
+        _SSFMQTTCOnConnAck(&ev);
         break;
     }
 

@@ -324,7 +324,9 @@ AR07 PART     _SSFFSUTFallbackNoRoom: the previous version dropped by reclaim, t
 AR09 PINNED   _SSFFSUTHeaderCut: an empty 2-sector volume whose only header is cut with one copy
               whole mounts with the sector waiting for an erase; the whole copy then failing gives
               NOT_FORMATTED. Each copy in turn.
-AR12 GAP      No Format with no sector blank or free of files, cut, losing one sector's files.
+AR12 PINNED   _SSFFSUTFormatCutFull: Format of a volume with a file in every sector, cut at each op
+              of each kind: the old volume whole, the new empty one, or the old one without the
+              sector erased first, a removed file whose deletion records were there back.
 AR14 GAP      Not shown: maxWriteBytes below what fits while a deletion record awaits release; a new
               name at a full index fitting less; Remove FULL after a device failure left no erased
               sector.
@@ -401,4 +403,4 @@ N13  NOT OBS  Outside the module's reach.
 N14  SEE      C03, C04 (fuzzers, ASan builds).
 N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
 
-PINNED 21, PART 7, GAP 3, NOT OBS 10, SEE 8.
+PINNED 22, PART 7, GAP 2, NOT OBS 10, SEE 8.

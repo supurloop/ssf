@@ -2760,6 +2760,81 @@ static void _SSFFSUTDeviceRetryCut(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests the limit AR12: Format of a volume with a file in every sector, cut at each op of  */
+/* each kind. A Mount gives the old volume whole, the new empty one, or the old one without the  */
+/* sector Format erased first; then a removed file whose deletion records were there is back.    */
+/* Shape 0: one file in each sector; shape 1: also "x", removed, its records in sector 0.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFormatCutFull(void)
+{
+    static const char *const names[] = { "a", "b", "c", "d", "e", "f", "g", "h" };
+    SSFFSVol_t vol;
+    SSFFSStat_t stat;
+    SSFFSOutcome_t outcome;
+    SSFFSSimCut_t kind;
+    uint32_t k;
+    size_t readLen;
+    uint32_t losses = 0;
+    uint16_t i;
+    uint8_t shape;
+    bool isDone;
+
+    SSF_REQUIRE((sizeof(names) / sizeof(names[0])) == SSF_FS_UT_SECTORS);
+    for (shape = 0; shape < 2u; shape++)
+    {
+        _SSFFSUTFormattedN(SSF_FS_UT_SECTORS);
+        for (i = 0; i < SSF_FS_UT_SECTORS; i++) _SSFFSUTAddFile(i, names[i], 1u + i, 100);
+        if (shape == 1u)
+        {
+            _SSFFSUTAddFile(1, "x", 10, 50);
+            _SSFFSUTAddTomb(0, "x", 11);
+            _SSFFSUTAddTomb(0, "x", 11);
+        }
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+        for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+        {
+            for (k = 0, isDone = false; isDone == false; k++)
+            {
+                SSF_ASSERT(k < 20u);
+                _SSFFSUTSimInit();
+                memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+                SSFFSSimCutAt(&_ssfFSUTSim, k, kind);
+                isDone = SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, NULL);
+                SSFFSSimPowerOn(&_ssfFSUTSim);
+                SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+                SSF_ASSERT(_SSFFSCheckForTest(&vol));
+                SSFFSStat(&vol, &stat);
+                if (stat.fileCount == 0)
+                {
+                    /* The new empty volume */
+                }
+                else if (SSFFSReadFile(&vol, "a", _ssfFSUTRead, SSF_FS_MAX_FILE_SIZE,
+                                       &readLen, &outcome))
+                {
+                    /* The old volume whole */
+                    SSF_ASSERT(isDone == false);
+                    for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+                    { _SSFFSUTCheckImageFile(&vol, names[i], 100, (uint8_t)(1u + i)); }
+                    _SSFFSUTCheckAbsent(&vol, "x");
+                }
+                else
+                {
+                    /* The old volume without sector 0: "a" lost, and "x" back */
+                    SSF_ASSERT((isDone == false) && (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+                    for (i = 1; i < SSF_FS_UT_SECTORS; i++)
+                    { _SSFFSUTCheckImageFile(&vol, names[i], 100, (uint8_t)(1u + i)); }
+                    if (shape == 1u) _SSFFSUTCheckImageFile(&vol, "x", 50, 10);
+                    else _SSFFSUTCheckAbsent(&vol, "x");
+                    losses++;
+                }
+                SSFFSUnmount(&vol);
+            }
+        }
+    }
+    SSF_ASSERT(losses >= 2u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Sets (isProgrammed) or erases obsolete unit c of sector i in the unit test memory.            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTObsoleteUnit(uint16_t i, uint8_t c, bool isProgrammed)
@@ -10087,6 +10162,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTZeroLive();
     _SSFFSUTSequenceAfterLost();
     _SSFFSUTDeviceRetryCut();
+    _SSFFSUTFormatCutFull();
     _SSFFSUTSequenceObsolete();
     _SSFFSUTTombUntilErased();
     _SSFFSUTRemoveKeepsReserve();

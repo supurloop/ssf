@@ -7,7 +7,8 @@ Scope  : _net/ssfmqttc.c (2343 raw lines, 80 functions, worst function CC 46, 2 
 Goal   : no function above CC 20; behaviour (every event posted, callback made, packet sent,
          reason reported, and SSFMQTTCTask's result and next timeout) and the public API
          (ssfmqttc.h) unchanged; no stack peak grows.
-Status : M1-M2 done; closing checks next.
+Status : DONE. M1-M2 done; closing checks run 2026-12-21 (one finding that predates this
+         plan, below). M3 (split) not planned.
 
 METHOD
 ------
@@ -125,3 +126,23 @@ CHECKS FOR EACH ITEM
   - After the last item: the features.sh mqttc rows (mqttcsmall mqttctopic64k thread0
     mqttcbig httpcmqttc, one invocation), the mqttc and mqttpkt fuzzers, then the full suite
     and the cross test only if asked.
+
+CLOSING CHECKS (after M2, at 94614b0e)
+--------------
+  features.sh mqttcsmall mqttctopic64k thread0 mqttcbig httpcmqttc, one invocation: all build
+    with 0 warnings; every test passes except SSFMQTTC in thread0.
+  fuzz/run.sh mqttc 600 s (4.1 M inputs), mqttpkt 300 s (9.8 M): no findings.
+  Full suite and cross test not run (not asked).
+  Final CC: SSFMQTTCTask 46 -> 7, _SSFMQTTCStateConnecting 25 -> 16; nothing in ssfmqttc.c
+    above 20 (the highest: _SSFMQTTCRxControlPost and _SSFMQTTCRxFrameProcess, 19). M4 text
+    8448 -> 8444 B; every baseline frame and peak unchanged.
+
+FINDING (predates this plan, not fixed)
+-------
+  thread0 SSFMQTTC fails at StopWipesOpts' first case ("Stop before START is handled":
+  SSF_ASSERT(_utMock.openCount == 0)). With SSF_CONFIG_ENABLE_THREAD_SUPPORT 0, ssfsm handles
+  the START that SSFMQTTCStart() posts at once, so the transport is open before Stop() and
+  the case cannot arise. Reproduced with the source and test file at e37cdcd8 (before M1), so
+  the case most likely dates from f61e94a9 (AWSP-1, 2026-12-17). A fix would skip or
+  reshape that case when thread support is 0.
+

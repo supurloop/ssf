@@ -298,4 +298,96 @@ LS09); 3 with no mutant (C13, AS09, LS10).
 ====================================================================================================
 LIMITS AND N LINES (written by hand)
 ====================================================================================================
-(to be written)
+Status: PINNED a test shows the documented behaviour; PART some of it; GAP observable, no test;
+NOT OBS cannot be observed (reason given); SEE the rows named. Spec order: Limits, then N.
+
+C02  NOT OBS  Names where DBC is absent (helpers, P09); there is no behaviour to pin.
+C03  PINNED   As an allowance: fuzz_ssffs and fuzz_ssffsr (unittest/tools/fuzz) count asserts and
+              time-outs on crafted images instead of failing (T08).
+C04  SEE      C03 (a trap first meets C04).
+C08  NOT OBS  ssffssim has no decay of an erased bit (T03); the module cannot see one either.
+C10  SEE      AR09, LR01.
+C12  NOT OBS  Preconditions on the caller (P07, P08) and locks not taken; no behaviour to pin.
+AR01 SEE      AR05.
+AR03 PINNED   _SSFFSUTDeviceLanded, _SSFFSUTWriteFaults: after DEVICE the file reads its previous
+              content with OLDER_VERSION, before and after a remount.
+AR05 GAP      Neither case is shown: (a) DEVICE before the record reached flash, the retry cut in
+              its record, a weak bit, the record later winning; (b) a void cut during reclaim, a
+              weak bit, the removed file coming back. _SSFFSUTSequenceAfterLost and _SSFFSUTVoid
+              show only the protected sides. ssffssim has no weak bits; the tests edit the image
+              (_SSFFSUTWeakBit).
+AR06 PINNED   _SSFFSUTDecay (every bit of sector 0's header and slots, seeded flips elsewhere; every
+              bit with SSF_FS_EXHAUSTIVE_UNIT_TEST): a read gives an earlier version whole or fails.
+              The 1 in 2^32 odds: NOT OBS.
+AR07 PART     _SSFFSUTFallbackNoRoom: the previous version dropped by reclaim, the file NOT_FOUND.
+              GAP: CORRUPT in that state; a later Mount reporting OK.
+AR09 GAP      No test of an empty 2-sector volume whose only whole header copy fails after a cut:
+              NOT_FORMATTED. _SSFFSUTHeaderCut and _SSFFSUTLastHeader show the protected sides.
+AR12 GAP      No Format with no sector blank or free of files, cut, losing one sector's files.
+AR14 GAP      Not shown: maxWriteBytes below what fits while a deletion record awaits release; a new
+              name at a full index fitting less; Remove FULL after a device failure left no erased
+              sector.
+AR17 GAP      No 2-sector erase failure followed by writes giving DEVICE until the next Mount.
+AR20 PINNED   _SSFFSUTNoAnswer: a header that reads but does not decode gives NOT_FORMATTED.
+AS01 SEE      N01, N02, N03.
+AS02 PART     _SSFFSUTEncrypt: a damaged newest version gives the older one, OLDER_VERSION.
+              _SSFFSUTVolumeSalt: another volume's records under the same key and salt read OK. GAP:
+              a whole older image, and a whole image of another volume, mounting and reading.
+AS04 PART     _SSFFSUTAuth: altered headers give KEY or MISMATCH with the right key. GAP: the
+              encrypted flag cleared, a Mount without the key reading tags and ciphertext as file
+              data.
+AS08 NOT OBS  Allowances, not behaviour. tools/ctcheck keeps names, lengths and outcomes the same
+              across its secrets, so they do not vary there; table lookups are N15.
+AS10 PART     _SSFFSUTAuthMoved: genuine records put back where written count. _SSFFSUTEncrypt and
+              _SSFFSUTMountHeaderCopies: damaged or retired records leave a file absent or older
+              with no sign. GAP: an erased genuine record; a newer genuine header of another volume
+              under the same key taken as a reformat.
+LR01 PART     _SSFFSRUTMount (a window header flip loses that sector and older ones),
+              _SSFFSRUTDecayHead (the newest header: its records lost), _SSFFSRUTDecay (every bit of
+              two sectors' headers, newer records kept). _SSFFSRUTFormatCutTag: the only header with
+              a tag bit off gives NOT_FORMATTED, encrypted only. GAP: a flip anywhere in the only
+              header of a plain volume.
+LR05 PINNED   _SSFFSRUTFormatRestart: every sector erased, sequence 1 at offset 0, plain and keyed.
+LR07 PINNED   _SSFFSRUTDecay (every flip: no cursor above the model's), _SSFFSRUTEncryptTamper (a
+              flipped service record moves the cursor back).
+LR09 PINNED   _SSFFSRUTDecay, _SSFFSRUTReadEdges (CORRUPT), _SSFFSRUTEncryptTamper (AUTH_FAIL). The
+              1 in 2^32 odds: NOT OBS.
+LR11 PINNED   _SSFFSRUTFormatRestart (as LR05).
+LR12 GAP      No flip in the header a Reset wrote bringing the records before it back.
+LR19 PINNED   _SSFFSRUTReadEdges (a record header flipped in a closed sector: one CORRUPT, the
+              reader at the next sector), _SSFFSRUTFromLastWalk.
+LS01 SEE      N01, N02.
+LS02 GAP      Not shown: records of two histories after a rollback each reading OK; a whole image of
+              another volume under the same key mounting.
+LS03 PART     _SSFFSRUTRollbackHead: a whole older image mounts. GAP: one old header or service
+              record replayed.
+LS05 PINNED   _SSFFSRUTEncryptNonce (no counter block repeats without a rollback),
+              _SSFFSRUTRollbackNonce and _SSFFSRUTRollbackHead (new nonces after one). The odds: NOT
+              OBS.
+LS06 GAP      No test clears the encrypted flag and mounts without the key.
+LS09 NOT OBS  As AS08.
+N01  GAP      Nothing shows names, sizes or record lengths in the clear. The image scans leave them
+              out of their needles by design (_SSFFSUTImageScan, _SSFFSRUTImageScan).
+N02  PART     _SSFFSUTVoid: a removed file's slot stays until erased. GAP: replaced content in
+              ssffs; dropped records in ssffsr.
+N03  PINNED   _SSFFSUTEncrypt: fixed tags and ciphertext images; the same content is UNCHANGED by
+              its tag.
+N04  SEE      AS02, LS02, LS03.
+N05  SEE      AS04, AS10, LS06.
+N06  NOT OBS  An attacker can always erase; no module behaviour.
+N07  PART     _SSFFSRUTCraftedCursor: a crafted CRC-valid header is taken on a plain volume. GAP:
+              the same for ssffs.
+N08  PART     _SSFFSUTMountHeaderCopies: a flip in both header copies loses the sector. GAP: several
+              files damaged; both deletion copies hit bringing a removed file back; NOT_FORMATTED
+              from decay.
+N09  PART     _SSFFSRUTEndurance: strict rotation, erase counts within 1. _SSFFSUTEndurance shows
+              only that a sector never erased holds cold files. Between volumes: NOT OBS (no shared
+              state).
+N10  NOT OBS  Times of a part, not of the module.
+N11  PINNED   _SSFFSRUTService: a record serviced late after the ring dropped it reads LOST.
+N12  NOT OBS  Advice.
+N13  NOT OBS  Outside the module's reach.
+N14  SEE      C03, C04 (fuzzers, ASan builds).
+N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
+
+PINNED 12, PART 10, GAP 9, NOT OBS 10, SEE 8.

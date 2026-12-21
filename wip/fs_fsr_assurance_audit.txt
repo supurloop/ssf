@@ -203,13 +203,13 @@ SUMMARY
 Implementation: MET 74, PARTLY 1, NOT MET 1
   NOT MET: AS06
   PARTLY: LS08
-Test: PROVEN 51, PARTLY 23, NONE 2
+Test: PROVEN 57, PARTLY 17, NONE 2
   NONE: AS08, LS09
-  PARTLY: C01, C02, C03, C09, C10, C11, C12, C13, C15, AR03, AR06, AR10, AR19, AS01, AS05, AS06,
-    LR14, LR17, LS01, LS02, LS07, LS08, LS10
+  PARTLY: C01, C02, C03, C10, C11, C12, C13, C15, AS01, AS05, AS06, LR17, LS01, LS02, LS07, LS08,
+    LS10
 
-PROVEN here means the unit tests and fuzzers as they stand. The negative controls were my scratch
-mutants, except the 5 for C03 and C04 now in the repo, so T05 itself is not met.
+PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
+unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
 
 =====================================================================================================
 ASSURANCES
@@ -229,19 +229,21 @@ C03    MET             PARTLY     Repo fuzzers fuzz_ssffs and fuzz_ssffsr, mode 
 C04    MET             PROVEN     Bounds in the slot and record decoders. Repo fuzzers fuzz_ssffs
                                   and fuzz_ssffsr (397da3f0): raw, CRC-forged and damaged images,
                                   encrypted, PU 1 and 16, ASan and UBSan, every port call range
-                                  checked; 10 min each, 1.9 million inputs, no report. Controls in
-                                  the repo: C04_cnt and fsr C04_svc are caught. C04_rd and fsr
-                                  C04_fit survive everything: by reading they are second guards, not
-                                  shown to be needed. Lines reached: ssffs.c 83%, ssffsr.c 94%; most
-                                  of the rest are test hooks and Format failure paths.
+                                  checked; 10 min each, 1.9 million inputs, no report. Mutants in
+                                  the repo: 4 of 6 caught, C04_cnt by the unit test too since
+                                  f72a2d59. C04_rd and fsr C04_fit survive: each repeats a check
+                                  that only flash changed while mounted gets past (argued in
+                                  unittest/tools/mutants/README.md). Lines reached: ssffs.c 83%,
+                                  ssffsr.c 94%; most of the rest are test hooks and Format failure
+                                  paths.
 C05    MET             PROVEN     No program or erase call is reachable from Mount. Mutants caught
                                   in both.
 C06    MET             PROVEN     ClearVol / ZeroVol on every failure. Mutants caught in both.
 C07    MET             PROVEN     Unmount only wipes. Mutants caught in both.
 C08    MET             PROVEN     ssffssim traps a second program of a unit. Mutants caught in both.
-C09    MET             PARTLY     ProgramVerify (ssffs.c:364, ssffsr.c:264) and blank checks. ssffs
-                                  caught. The ssffsr program-verify mutant passes the unit test;
-                                  only tools/fsfuzz catches it.
+C09    MET             PROVEN     ProgramVerify (ssffs.c:364, ssffsr.c:264) and blank checks.
+                                  Mutants caught in both; ssffsr program-verify by a program that
+                                  reports success and writes nothing (f72a2d59).
 C10    MET             PARTLY     Damaged slots and records are skipped at Mount. Mutant caught in
                                   ssffs; none for ssffsr.
 C11    MET             PARTLY     Header fields compared (ssffs.c:966-972, ssffsr.c:171). 6 mutants
@@ -263,26 +265,31 @@ AR01   MET             PROVEN     Success only after read-back. Cut sweeps and t
                                   Mutant caught.
 AR02   MET             PROVEN     Version counts only with all extents and its file CRC. 2 mutants
                                   caught.
-AR03   MET             PARTLY     Failed writes use up their sequence number. The mutant that reuses
-                                  it passes the unit test; fsfuzz catches it. OLDER_VERSION mutant
-                                  caught.
+AR03   MET             PROVEN     Failed writes use up their sequence number. The mutant that reuses
+                                  it is caught by a failed write and a rewrite with no remount
+                                  between (f72a2d59). OLDER_VERSION mutant caught.
 AR04   MET             PROVEN     Reclaim copies before erase. Mutant caught; model checks every
                                   file.
 AR05   MET             PROVEN     NOT MET until FS-32 was fixed. A slot whose void program was cut
-                                  too is a limit (decision 15). 2 mutants caught for the sequence
-                                  and retired-sector parts, 7 for voiding.
-AR06   MET             PARTLY     Extent and file CRC on each read. Dropping both is caught.
-                                  Dropping only the file CRC is not.
+                                  too is a limit (decision 15). 9 of 10 mutants caught. The other
+                                  voids nothing in sectors already marked obsolete, which needs two
+                                  marginal cuts to matter (argued in
+                                  unittest/tools/mutants/README.md).
+AR06   MET             PROVEN     Extent and file CRC on each read. Dropping both is caught.
+                                  Dropping only the file CRC survives: each extent is still checked,
+                                  and Mount accepted the version with its file CRC good, so only a
+                                  CRC-32 escape or flash changed while mounted reaches it (argued in
+                                  unittest/tools/mutants/README.md).
 AR07   MET             PROVEN     Fallback returns OLDER_VERSION. 2 mutants caught (outcome, wipe).
 AR08   MET             PROVEN     Two header copies, two deletion slots, other copy preferred. 3
                                   mutants caught.
 AR09   MET             PROVEN     KeepHeader before an erase; cut headers not used (FS-28). 2
                                   mutants caught.
-AR10   MET             PARTLY     NOT MET until FS-31 was fixed. Copies are checked before the
-                                  erase. Mutant that reads a live slot only once survives
-                                  everything.
-AR11   MET             PROVEN     NOT MET until FS-32 was fixed; limits as for AR05. 3 mutants
-                                  caught for the other parts.
+AR10   MET             PROVEN     NOT MET until FS-31 was fixed. Copies are checked before the
+                                  erase. All 4 mutants caught, the one that reads a live slot once
+                                  by a flipped slot read during relocation (f72a2d59).
+AR11   MET             PROVEN     NOT MET until FS-32 was fixed; limits as for AR05. 10 of 11
+                                  mutants caught; the other as for AR05.
 AR12   MET             PROVEN     Blank and file-free sectors are used first. Mutant caught.
 AR13   MET             PROVEN     Checked before any write. 2 mutants caught.
 AR14   MET             PROVEN     Stat uses the write planner. 2 mutants caught, by one byte each.
@@ -290,9 +297,11 @@ AR15   MET             PROVEN     IsSame, refused in fallback. 2 mutants caught.
 AR16   MET             PROVEN     Next name by strcmp. Mutant caught.
 AR17   MET             PROVEN     EXCLUDED until the next Mount. Mutant caught.
 AR18   MET             PROVEN     Ceilings tested. 2 mutants caught.
-AR19   MET             PARTLY     NOT MET until FS-31 was fixed. Slots, Mount data and ReadFile data
-                                  are read twice (3 mutants caught). The second whole-version check
-                                  at Mount is not shown to matter.
+AR19   MET             PROVEN     NOT MET until FS-31 was fixed. Slots, Mount data and ReadFile data
+                                  are read twice (3 of 4 mutants caught, the slot one since
+                                  f72a2d59). The second whole-version check at Mount survives: each
+                                  read inside the check is already made again (argued in
+                                  unittest/tools/mutants/README.md).
 AR20   MET             PROVEN     NOT MET until FS-29 was fixed. Both calls count the sectors with
                                   no readable header copy. 3 mutants caught. An outage in the middle
                                   of Mount or ReadFile is covered since FS-34 was fixed; 8 mutants
@@ -316,8 +325,9 @@ AS09   MET             PROVEN     6 files decrypt and re-encrypt to the same byt
                                   cryptography. The unit test pins an image made outside SSF.
 AS10   MET             PROVEN     NOT MET until FS-30 was fixed. Every header and record tag is
                                   checked before it counts. Forging, moving and header tests; tags
-                                  pinned from outside SSF; all mutants caught but one, whose case
-                                  needs the flash changed while mounted (N13).
+                                  pinned from outside SSF; 18 of 19 mutants caught; the other needs
+                                  the flash changed while mounted (N13, argued in
+                                  unittest/tools/mutants/README.md).
 LR01   MET             PROVEN     Read-back before success; header carries cursors. 2 mutants
                                   caught.
 LR02   MET             PROVEN     PARTLY MET until FSR-10 was fixed; 3 mutants caught for that. Torn
@@ -334,11 +344,15 @@ LR10   MET             PROVEN     Every single-bit flip of a small log stayed in
                                   Mutant caught.
 LR11   MET             PROVEN     Header CRC covers the tag (FSR-7). Mutant caught.
 LR12   MET             PROVEN     One header write does it. 2 mutants caught.
-LR13   MET             PROVEN     DEVICE, nothing written; rerun in this audit. 2 mutants caught. An
-                                  outage in the middle of Mount is covered since FS-34 was fixed; 4
-                                  mutants caught.
-LR14   MET             PARTLY     PARTLY MET until FSR-9 was fixed. 7 mutants caught; the second
-                                  scan of FSR-6 is no longer reached by a test.
+LR13   MET             PROVEN     DEVICE, nothing written; rerun in this audit. An outage in the
+                                  middle of Mount is covered since FS-34 was fixed. 6 of 7 mutants
+                                  caught; the other is covered by the older retry (argued in
+                                  unittest/tools/mutants/README.md).
+LR14   MET             PROVEN     PARTLY MET until FSR-9 was fixed. 6 of 8 mutants caught, a failed
+                                  read of the erased spare by a new test (f72a2d59). The second scan
+                                  of FSR-6 and the both-reads-failed flag survive: one wrong read is
+                                  already read again, and the flag can only turn OK into DEVICE in
+                                  Format (argued in unittest/tools/mutants/README.md).
 LR15   MET             PROVEN     DEVICE once for each place. Mutant caught.
 LR16   MET             PROVEN     Spare not blank after Mount. 2 mutants caught.
 LR17   MET             PARTLY     Strict rotation. Mutant caught. The long endurance run was not
@@ -401,10 +415,14 @@ T03 PARTLY. The simulator cannot make marginal bits or leave a unit unreadable f
      one read fault, always bit 0. FS-32 needed a probe of its own.
 T04 PARTLY. Cut sweeps are wide, but a cut in a later operation with an erase in flight is not
      swept.
-T05 NOT MET. In the repo: 5 controls for C03 and C04 (unittest/tools/fuzz/controls, run.sh controls,
-     9188dc92 and the next commit). Other entries have none. Mine: 130, of which the unit tests
-     catch 115 and tools/fsfuzz 2 more; 8 more are seen only by scratch probes; 5 survive everything
-     (fs AR06, AR10_slot2, AR19_twice, C04_rd; fsr C04_fit).
+T05 MET. unittest/tools/mutants (8335b8ae): 185 mutants cover 72 of the 76 entries; run.sh runs each
+     module's unit test against them in five builds and fails on any result other than the patch
+     states. The unit tests catch 168, 6 of them only since the tests added for this (f72a2d59). 17
+     survive: 9 for a reason argued in its README (a second guard, a fault outside the spec, or only
+     a refusal that writes nothing); 8 are seen only by checks not in the repo yet (dead-stack scan
+     and timing, T09; race detector and outside decoder, T06 and T10). C13, AS09, LS09 and LS10 have
+     no mutant, with the reason in the README. The fuzzers have 5 controls of their own
+     (unittest/tools/fuzz/controls).
 T06 PARTLY. The fsfuzz model and the pinned ssffs image are independent. ssffsr crypto has no
      outside oracle.
 T07 MET. tools/fsfuzz, with seeds; ssffs at PU 1, 4 and 16 only. It did not find FS-31, FS-32 or

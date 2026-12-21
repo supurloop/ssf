@@ -1,8 +1,8 @@
 SSFFS AND SSFFSR NEGATIVE CONTROLS IN THE REPO (T05)
 ===================================================
 Plan date  : 2026-12-21
-Status     : S1 to S5 done 2026-12-21: 185 mutants, 168 caught by the unit tests (5 new tests,
-             f72a2d59), 17 survivors argued or left to items 14 and 17. S6 (audit) open.
+Status     : DONE 2026-12-21. 185 mutants, 168 caught by the unit tests (5 new tests, f72a2d59),
+             17 survivors argued or left to items 14 and 17 (8335b8ae). Audit T05 MET.
 Scope      : audit item 13. Spec entry T05: for every C, AR, AS, LR and LS entry at least one
              mutant of the module that breaks only that entry is caught by the tests that claim
              it, or a written argument says why it cannot be tested. Run on demand, not in the

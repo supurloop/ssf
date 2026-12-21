@@ -32,6 +32,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #include "ssfport.h"
 #include "ssf.h"
@@ -6253,6 +6254,197 @@ static void _SSFFSRUTRollbackNonce(void)
     _SSFFSRUTRollbackCase(true);
     _SSFFSRUTRollbackCase(false);
 }
+
+#define SSF_FSR_UT_SCAN_LEN ((SSF_FSR_MAX_RECORD < 300u) ? SSF_FSR_MAX_RECORD : 300u)
+#define SSF_FSR_UT_SCAN_NEEDLES ((3u * SSF_FSR_UT_SCAN_LEN) + 512u)
+
+/* A key whose 8-byte windows all have distinct bytes, so each can be searched for */
+static const uint8_t _ssfFSRUTScanKey[SSF_FSR_KEY_SIZE] =
+{
+    0x3bu, 0xc4u, 0x17u, 0x82u, 0x5eu, 0xa9u, 0xf0u, 0x26u, 0x71u, 0xdbu, 0x08u, 0x9cu, 0x4fu,
+    0xe5u, 0x33u, 0xbau, 0x60u, 0x1du, 0xc7u, 0x94u, 0x2au, 0x7fu, 0xe1u, 0x58u, 0xb3u, 0x0cu,
+    0x86u, 0x49u, 0xd2u, 0x6du, 0x15u, 0xaeu
+};
+static uint64_t _ssfFSRUTNeedle[SSF_FSR_UT_SCAN_NEEDLES];
+static size_t _ssfFSRUTNeedles;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fills buf[0..len) with the image-scan payload of seed; returns buf.                           */
+/* --------------------------------------------------------------------------------------------- */
+static const uint8_t *_SSFFSRUTScanData(uint8_t *buf, size_t len, uint8_t seed)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++) buf[i] = (uint8_t)((i * 13u) + (seed * 29u) + (i >> 8));
+    return buf;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Adds each 8-byte window of buf[0..len) with at least 6 distinct bytes as a needle: windows    */
+/* with fewer (erased flash, zero padding) could match by chance.                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTAddNeedles(const uint8_t *buf, size_t len)
+{
+    size_t i;
+    uint8_t a;
+    uint8_t b;
+    uint8_t distinct;
+
+    for (i = 0; (i + 8u) <= len; i++)
+    {
+        for (a = 0, distinct = 0; a < 8u; a++)
+        {
+            for (b = 0; (b < a) && (buf[i + b] != buf[i + a]); b++) { }
+            if (b == a) distinct++;
+        }
+        if (distinct < 6u) continue;
+        SSF_ASSERT(_ssfFSRUTNeedles < SSF_FSR_UT_SCAN_NEEDLES);
+        memcpy(&_ssfFSRUTNeedle[_ssfFSRUTNeedles], &buf[i], 8);
+        _ssfFSRUTNeedles++;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Orders needles for bsearch.                                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static int _SSFFSRUTCmpNeedle(const void *a, const void *b)
+{
+    uint64_t x;
+    uint64_t y;
+
+    memcpy(&x, a, sizeof(x));
+    memcpy(&y, b, sizeof(y));
+    return (x < y) ? -1 : ((x > y) ? 1 : 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that no 8-byte window of the flash image is a needle; erased windows are passed by.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCheckNoNeedle(void)
+{
+    size_t i;
+    uint64_t w;
+
+    for (i = 0; (i + 8u) <= sizeof(_ssfFSRUTMem); i++)
+    {
+        memcpy(&w, &_ssfFSRUTMem[i], sizeof(w));
+        if (w == 0xffffffffffffffffull) continue;
+        SSF_ASSERT(bsearch(&w, _ssfFSRUTNeedle, _ssfFSRUTNeedles, sizeof(uint64_t),
+                           _SSFFSRUTCmpNeedle) == NULL);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Restores the image-scan snapshot and mounts it with the same seed each time.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTScanRestore(SSFFSRVol_t *vol)
+{
+    _SSFFSRUTSimInit();
+    memcpy(_ssfFSRUTMem, _ssfFSRUTSnap, sizeof(_ssfFSRUTMem));
+    _ssfFSRUTSeedCount = 0;
+    SSF_ASSERT(_SSFFSRUTMountKeyed(vol, NULL));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* The image-scan workload: two records, a service record, a read, a Reset into the next sector, */
+/* one more record and the erase-ahead. Any call may fail.                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTScanWork(SSFFSRVol_t *vol)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSRReader_t reader;
+    size_t len;
+    bool more = true;
+    uint8_t n;
+
+    (void)SSFFSRAppend(vol, _SSFFSRUTScanData(buf, SSF_FSR_UT_SCAN_LEN, 1), SSF_FSR_UT_SCAN_LEN,
+                       NULL);
+    (void)SSFFSRAppend(vol, _SSFFSRUTScanData(buf, 37, 2), 37, NULL);
+    (void)SSFFSRService(vol, 0, vol->endOffset, NULL);
+    SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    (void)SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, NULL);
+    (void)SSFFSRReset(vol, NULL);
+    (void)SSFFSRAppend(vol, _SSFFSRUTScanData(buf, SSF_FSR_UT_SCAN_LEN, 3), SSF_FSR_UT_SCAN_LEN,
+                       NULL);
+    for (n = 0; more && (n < 20u); n++) { if (SSFFSRTask(vol, &more, NULL) == false) break; }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that no payload, key, derived key, seed or nonce state reaches flash (LS01): the   */
+/* image is scanned after the workload, after a cut at each of its ops (clean, torn, prefix) and */
+/* after a failure at each (clean, late, silent).                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTImageScan(void)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSRVol_t vol;
+    uint32_t k;
+    uint32_t runs = 0;
+    uint8_t kind;
+
+    _ssfFSRUTKeyOpt = _ssfFSRUTScanKey;
+    _SSFFSRUTSimInit();
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTScanKey,
+                            SSF_FSR_KEY_SIZE, _ssfFSRUTSalt, NULL));
+    memcpy(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap));
+    _SSFFSRUTScanRestore(&vol);
+
+    /* Needles: the key, the derived keys, the seed, the nonce generator and every payload */
+    _ssfFSRUTNeedles = 0;
+    _SSFFSRUTAddNeedles(_ssfFSRUTScanKey, sizeof(_ssfFSRUTScanKey));
+    _SSFFSRUTAddNeedles(vol.encKey, sizeof(vol.encKey));
+    _SSFFSRUTAddNeedles(vol.macKey, sizeof(vol.macKey));
+    _SSFFSRUTAddNeedles(vol.hdrKey, sizeof(vol.hdrKey));
+    _SSFFSRUTAddNeedles(_ssfFSRUTSeed, sizeof(_ssfFSRUTSeed));
+    _SSFFSRUTAddNeedles((const uint8_t *)&vol.prng, sizeof(vol.prng));
+    _SSFFSRUTAddNeedles(_SSFFSRUTScanData(buf, SSF_FSR_UT_SCAN_LEN, 1), SSF_FSR_UT_SCAN_LEN);
+    _SSFFSRUTAddNeedles(_SSFFSRUTScanData(buf, 37, 2), 37);
+    _SSFFSRUTAddNeedles(_SSFFSRUTScanData(buf, SSF_FSR_UT_SCAN_LEN, 3), SSF_FSR_UT_SCAN_LEN);
+    SSF_ASSERT(_ssfFSRUTNeedles > (2u * (SSF_FSR_UT_SCAN_LEN - 8u)));
+    qsort(_ssfFSRUTNeedle, _ssfFSRUTNeedles, sizeof(uint64_t), _SSFFSRUTCmpNeedle);
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTCheckNoNeedle();
+
+    /* The workload with no fault, then a cut at each op */
+    for (kind = 0; kind < 4u; kind++)
+    {
+        for (k = 0; ; k++)
+        {
+            SSF_ASSERT(k < 100000ul);
+            _SSFFSRUTScanRestore(&vol);
+            if (kind > 0) SSFFSSimCutAt(&_ssfFSRUTSim, k, (SSFFSSimCut_t)((kind == 1u) ?
+                                        SSF_FS_SIM_CUT_CLEAN : ((kind == 2u) ?
+                                        SSF_FS_SIM_CUT_TORN : SSF_FS_SIM_CUT_PREFIX)));
+            _SSFFSRUTScanWork(&vol);
+            SSFFSRUnmount(&vol);
+            _SSFFSRUTCheckNoNeedle();
+            runs++;
+            /* Was there no cut, or was it not reached? */
+            if ((kind == 0) || _ssfFSRUTSim.isCutArmed) break;
+            SSFFSSimPowerOn(&_ssfFSRUTSim);
+        }
+    }
+
+    /* A failure at each op */
+    for (kind = (uint8_t)SSF_FS_SIM_FAIL_CLEAN; kind <= (uint8_t)SSF_FS_SIM_FAIL_SILENT; kind++)
+    {
+        for (k = 0; ; k++)
+        {
+            SSF_ASSERT(k < 100000ul);
+            _SSFFSRUTScanRestore(&vol);
+            SSFFSSimFailKindAt(&_ssfFSRUTSim, k, (SSFFSSimFail_t)kind);
+            _SSFFSRUTScanWork(&vol);
+            SSFFSRUnmount(&vol);
+            _SSFFSRUTCheckNoNeedle();
+            runs++;
+            if (_ssfFSRUTSim.isFailArmed) break;
+        }
+    }
+    /* The sweeps reached past the workload's first records */
+    SSF_ASSERT(runs > 30u);
+    _SSFFSRUTSimDeInit();
+    _ssfFSRUTKeyOpt = NULL;
+}
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
@@ -7190,6 +7382,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTEncryptNonce();
     _SSFFSRUTRollbackNonce();
     _SSFFSRUTRollbackHead();
+    _SSFFSRUTImageScan();
 
     /* The reader model and the threaded test again on an encrypted volume */
     _ssfFSRUTKeyOpt = _ssfFSRUTKey;

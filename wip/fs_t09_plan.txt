@@ -1,0 +1,67 @@
+SSFFS AND SSFFSR CRYPTO EVIDENCE IN THE REPO (T09)
+=================================================
+Plan date  : 2026-12-21
+Status     : Decisions D1 to D4 settled 2026-12-21. S1 done (image scan unit tests); S2 to S5
+             open.
+Scope      : audit item 14. Spec entry T09: standard vectors for each primitive; a check that no
+             (key, counter block) repeats across LS05's cases; a scan of flash images, and of dead
+             stack at each supported compiler and optimization level, for plaintext and keys
+             (AS01, AS06, LS01, LS08); a check of compiled code for secret-dependent branches
+             (AS08, LS09). Nothing in _storage changes unless a check finds a fault.
+Base       : mqtt b688d584
+
+1  WHERE IT STANDS
+------------------
+In the repo (audit T09 PARTLY): primitive vectors, and the ssffsr counter-block hook.
+In my scratch, from the audit, not in the repo:
+  dead stack  au/ds.c: runs each public call on a stack painted with a pattern, then looks for
+              8-byte windows of the key, derived keys, AES round keys, HKDF PRKs, CMAC subkeys,
+              seed and nonce state, and plaintext. A planted copy of the key must be found.
+              gcc and clang at -O0, -O1, -O2, -O3, -Os on x86-64: clean except gcc -O3, where
+              ssffs Write and Read leave the SIV key (AES-2, put off).
+  image scan  none kept; the audit looked at images by hand and with the Python decoder.
+  branches    AES-1's check: qemu-arm exec traces of encrypted ssffs Mount, WriteFile and
+              ReadFile and ssffsr Mount, Append and ReadRecord, four keys and contents each, on
+              Cortex-M4 and M0+ at -Os and -O2. Same instructions in every function but
+              SSFAESCTRCrypt, whose counter carry depends on the stored SIV tag (public).
+Mutants waiting on this (unittest/tools/mutants): ssffs_AS06_src, ssffsr_LS08_fmt and
+ssffsr_LS08_ctr (dead stack); ssffs_AS08_ct (branches). Entries AS08 and LS09 test NONE.
+
+2  WHAT IS ADDED
+----------------
+a  Image scan: after encrypted operations, cut and failed ones included, the flash image holds
+   no 8-byte window of plaintext, the key, a derived key or the seed (AS01, LS01).
+b  Dead-stack scan: the scratch method as a repo check, at each compiler and level, with the
+   planted control and with the three stack mutants shown caught (AS06, LS08).
+c  Branch check: tools/ctcheck cases for encrypted ssffs and ssffsr calls (AS08, LS09), with
+   ssffs_AS08_ct shown caught.
+
+3  STEPS
+--------
+S1  Image scan, test first: shown failing on a mutant that programs plaintext or a key.
+S2  Dead-stack scan; run at every level; the planted control and the three mutants caught.
+S3  ctcheck cases; run at the tool's defaults and -O2; the planted case and ssffs_AS08_ct caught.
+S4  Mutant headers and README updated for the mutants now caught (Caught-by names the check).
+S5  Audit: T09, AS01, AS06, AS08, LS01, LS08, LS09; summary counts.
+Commits: S1 one, S2 one, S3-S4 one, S5 one. Each diff shown first.
+
+4  DECISIONS (settled 2026-12-21)
+---------------------------------
+D1  The image scan is a unit test in ssffs_ut.c and ssffsr_ut.c: it runs in every suite run, on
+    every target.
+D2  The dead-stack scan is a new host tool, tools/deadstack, built at gcc and clang -O0 to -O3
+    and -Os, run on demand like tools/ctcheck.
+D3  Known hits are listed in the tool (gcc -O3, ssffs WriteFile and ReadFile, SIV key: AES-2)
+    and printed as KNOWN without failing the run. Any other hit, or a listed one that no longer
+    occurs, fails it.
+D4  The ctcheck driver picks keys, contents and the ssffsr seed before the measured calls so
+    that every call's counter blocks carry the same way; whole traces are still compared.
+
+5  RISKS
+--------
+- The dead-stack scan sees only what its needles name; a secret it does not derive is missed.
+  The planted control shows the search works, not that the list is complete.
+- The branch check sees only the secrets tried and the paths taken; ctcheck's README limits
+  (cache timing, operand-dependent instruction time) apply.
+- An image scan with 8-byte windows can match by chance; windows with few distinct bytes are
+  left out, as in the scratch scan.

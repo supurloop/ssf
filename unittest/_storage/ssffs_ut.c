@@ -33,6 +33,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "ssfport.h"
 #include "ssf.h"
@@ -7351,6 +7352,162 @@ static void _SSFFSUTAuth(void)
     _SSFFSUTSameTiming();
     _ssfFSUTKeyOpt = NULL;
 }
+
+#define SSF_FS_UT_SCAN_SECTORS (6u)
+#define SSF_FS_UT_SCAN_LEN (3000u)
+#define SSF_FS_UT_SCAN_NEEDLES ((3u * SSF_FS_UT_SCAN_LEN) + 256u)
+
+/* A key whose 8-byte windows all have distinct bytes, so each can be searched for */
+static const uint8_t _ssfFSUTScanKey[SSF_FS_KEY_SIZE] =
+{
+    0x3bu, 0xc4u, 0x17u, 0x82u, 0x5eu, 0xa9u, 0xf0u, 0x26u, 0x71u, 0xdbu, 0x08u, 0x9cu, 0x4fu,
+    0xe5u, 0x33u, 0xbau, 0x60u, 0x1du, 0xc7u, 0x94u, 0x2au, 0x7fu, 0xe1u, 0x58u, 0xb3u, 0x0cu,
+    0x86u, 0x49u, 0xd2u, 0x6du, 0x15u, 0xaeu
+};
+static uint64_t _ssfFSUTNeedle[SSF_FS_UT_SCAN_NEEDLES];
+static size_t _ssfFSUTNeedles;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Adds each 8-byte window of buf[0..len) with at least 6 distinct bytes as a needle: windows    */
+/* with fewer (erased flash, zero padding) could match by chance.                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAddNeedles(const uint8_t *buf, size_t len)
+{
+    size_t i;
+    uint8_t a;
+    uint8_t b;
+    uint8_t distinct;
+
+    for (i = 0; (i + 8u) <= len; i++)
+    {
+        for (a = 0, distinct = 0; a < 8u; a++)
+        {
+            for (b = 0; (b < a) && (buf[i + b] != buf[i + a]); b++) { }
+            if (b == a) distinct++;
+        }
+        if (distinct < 6u) continue;
+        SSF_ASSERT(_ssfFSUTNeedles < SSF_FS_UT_SCAN_NEEDLES);
+        memcpy(&_ssfFSUTNeedle[_ssfFSUTNeedles], &buf[i], 8);
+        _ssfFSUTNeedles++;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Orders needles for bsearch.                                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static int _SSFFSUTCmpNeedle(const void *a, const void *b)
+{
+    uint64_t x;
+    uint64_t y;
+
+    memcpy(&x, a, sizeof(x));
+    memcpy(&y, b, sizeof(y));
+    return (x < y) ? -1 : ((x > y) ? 1 : 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that no 8-byte window of the volume's flash image is a needle.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckNoNeedle(void)
+{
+    size_t i;
+    uint64_t w;
+
+    for (i = 0; (i + 8u) <= ((size_t)SSF_FS_UT_SCAN_SECTORS * SSF_FS_SECTOR_SIZE); i++)
+    {
+        memcpy(&w, &_ssfFSUTMem[i], sizeof(w));
+        SSF_ASSERT(bsearch(&w, _ssfFSUTNeedle, _ssfFSUTNeedles, sizeof(uint64_t),
+                           _SSFFSUTCmpNeedle) == NULL);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* The image-scan workload: two versions of a, b, a removed, reclaim run dry. Any call may fail. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTScanWork(SSFFSVol_t *vol)
+{
+    bool more = true;
+    size_t len;
+    uint8_t n;
+
+    (void)SSFFSWriteFile(vol, "a", _SSFFSUTPattern(SSF_FS_UT_SCAN_LEN, 1), SSF_FS_UT_SCAN_LEN,
+                         NULL);
+    (void)SSFFSWriteFile(vol, "b", _SSFFSUTPattern(37, 3), 37, NULL);
+    (void)SSFFSWriteFile(vol, "a", _SSFFSUTPattern(SSF_FS_UT_SCAN_LEN, 2), SSF_FS_UT_SCAN_LEN,
+                         NULL);
+    (void)SSFFSReadFile(vol, "a", _ssfFSUTRead, sizeof(_ssfFSUTRead), &len, NULL);
+    (void)SSFFSRemove(vol, "a", NULL);
+    for (n = 0; more && (n < 20u); n++) { if (SSFFSReclaim(vol, &more, NULL) == false) break; }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that no plaintext, key or derived key reaches flash (AS01): the image is scanned   */
+/* after the workload, after a cut at each of its ops (clean, torn, prefix) and after a failure  */
+/* at each (clean, late, silent).                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTImageScan(void)
+{
+    SSFFSVol_t vol;
+    uint32_t k;
+    uint32_t runs = 0;
+    uint8_t kind;
+
+    _ssfFSUTKeyOpt = _ssfFSUTScanKey;
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SCAN_SECTORS);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+    /* Needles: the key, the derived keys and every content the workload writes */
+    _ssfFSUTNeedles = 0;
+    _SSFFSUTAddNeedles(_ssfFSUTScanKey, sizeof(_ssfFSUTScanKey));
+    _SSFFSUTAddNeedles(vol.sivKey, sizeof(vol.sivKey));
+    _SSFFSUTAddNeedles(vol.recKey, sizeof(vol.recKey));
+    _SSFFSUTAddNeedles(_SSFFSUTPattern(SSF_FS_UT_SCAN_LEN, 1), SSF_FS_UT_SCAN_LEN);
+    _SSFFSUTAddNeedles(_SSFFSUTPattern(SSF_FS_UT_SCAN_LEN, 2), SSF_FS_UT_SCAN_LEN);
+    _SSFFSUTAddNeedles(_SSFFSUTPattern(37, 3), 37);
+    SSF_ASSERT(_ssfFSUTNeedles > (2u * SSF_FS_UT_SCAN_LEN));
+    qsort(_ssfFSUTNeedle, _ssfFSUTNeedles, sizeof(uint64_t), _SSFFSUTCmpNeedle);
+    SSFFSUnmount(&vol);
+    _SSFFSUTCheckNoNeedle();
+
+    /* The workload with no fault, then a cut at each op */
+    for (kind = 0; kind < 4u; kind++)
+    {
+        for (k = 0; ; k++)
+        {
+            SSF_ASSERT(k < SSF_FS_UT_MAX_OPS);
+            _SSFFSUTRestoreN(&vol, SSF_FS_UT_SCAN_SECTORS);
+            if (kind > 0) SSFFSSimCutAt(&_ssfFSUTSim, k, (SSFFSSimCut_t)((kind == 1u) ?
+                                        SSF_FS_SIM_CUT_CLEAN : ((kind == 2u) ?
+                                        SSF_FS_SIM_CUT_TORN : SSF_FS_SIM_CUT_PREFIX)));
+            _SSFFSUTScanWork(&vol);
+            SSFFSUnmount(&vol);
+            _SSFFSUTCheckNoNeedle();
+            runs++;
+            /* Was there no cut, or was it not reached? */
+            if ((kind == 0) || _ssfFSUTSim.isCutArmed) break;
+            SSFFSSimPowerOn(&_ssfFSUTSim);
+        }
+    }
+
+    /* A failure at each op */
+    for (kind = (uint8_t)SSF_FS_SIM_FAIL_CLEAN; kind <= (uint8_t)SSF_FS_SIM_FAIL_SILENT; kind++)
+    {
+        for (k = 0; ; k++)
+        {
+            SSF_ASSERT(k < SSF_FS_UT_MAX_OPS);
+            _SSFFSUTRestoreN(&vol, SSF_FS_UT_SCAN_SECTORS);
+            SSFFSSimFailKindAt(&_ssfFSUTSim, k, (SSFFSSimFail_t)kind);
+            _SSFFSUTScanWork(&vol);
+            SSFFSUnmount(&vol);
+            _SSFFSUTCheckNoNeedle();
+            runs++;
+            if (_ssfFSUTSim.isFailArmed) break;
+        }
+    }
+    /* The sweeps reached past the workload's first writes */
+    SSF_ASSERT(runs > 100u);
+    _ssfFSUTKeyOpt = NULL;
+}
 #endif /* SSF_FS_ENABLE_ENCRYPTION */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -9751,6 +9908,7 @@ void SSFFSUnitTest(void)
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     _SSFFSUTEncrypt();
     _SSFFSUTAuth();
+    _SSFFSUTImageScan();
 #endif
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSUTThreads();

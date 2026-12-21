@@ -843,6 +843,17 @@ void SSFISO8601UnitTest(void)
 
     /* Test failure cases for SSFISO8601ISOToUnix() */
     SSF_ASSERT(SSFISO8601ISOToUnix("1970-02-29T00:00:00Z", &unixSysOut, &zoneOffsetMin) == false);
+    /* A fraction may be followed by either zone sign */
+    SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-02T00:00:00-01:30", &unixSys, &zoneOffsetMin));
+    SSF_ASSERT(zoneOffsetMin == -90);
+    SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-02T00:00:00.500-01:30", &unixSysOut,
+                                   &zoneOffsetMin));
+    SSF_ASSERT(zoneOffsetMin == -90);
+    SSF_ASSERT(unixSysOut == (unixSys + (SSF_TICKS_PER_SEC / 2u)));
+    SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-02T00:00:00.500+01:30", &unixSysOut,
+                                   &zoneOffsetMin));
+    SSF_ASSERT(zoneOffsetMin == 90);
+
     /* A sign is not a digit, though -0 would parse as 0 */
     SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-01T-0:00:00Z", &unixSysOut, &zoneOffsetMin) == false);
     SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-01T00:-0:00Z", &unixSysOut, &zoneOffsetMin) == false);

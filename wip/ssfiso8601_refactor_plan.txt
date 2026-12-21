@@ -5,7 +5,7 @@ Scope  : _time/ssfiso8601.c (381 raw lines, 2 functions, both above CC 20). With
          systems left out, SSFISO8601ISOToUnix (CC 79) is the worst function in the library.
 Goal   : no function above CC 20; same result and outputs for every input; public API
          (ssfiso8601.h) unchanged; no M4 stack peak or size growth the plan does not justify.
-Status : I0-I1 done; I2 next.
+Status : I0-I2 done; I3 next.
 
 DECISIONS (2026-12-21)
 ---------
@@ -93,6 +93,27 @@ I1. ISOToUnix: one helper for the fixed fields (year 4 digits, then month, day, 
 
 I2. ISOToUnix: the fractional-second field as a helper (digit count, terminator, the
     ALLOW_FSEC_TRUNC refusal, scaling to SSF_DTIME_SYS_PREC).
+                                                                                   DONE
+    Result: _SSFISO8601ISOFrac(inStr, &index, &fsec) from the '.'; ISOToUnix 44 -> 32, helper
+      12. The digit loop, the 1-9 digit and terminator checks, the TRUNC refusal and the
+      scaling keep their form. The value is read from the counted digits as they are counted;
+      the old SSFDecStrToInt() read the same digits (its tmp < 0 branch could not be taken).
+      The scale table is static const in the helper, off ISOToUnix's frame.
+      Stack and size: ISOToUnix frame 152 -> 120 B, peak 240 -> 208 B (baseline 216); the
+      field helper 40 -> 48 B (beside the frame, not on the peak path); text 1807 -> 1755 B
+      (baseline 1739).
+      Mutants: 20, in four configurations (default, 1e6, 1e9, FSEC_TRUNC 0).
+        Gap: f_nominus (a '-' zone not allowed after a fraction) survived everywhere: every
+          test with a fraction then '-' expected a failure. Tests: .500-01:30 and .500+01:30
+          convert, half a second past the same time without a fraction, zone -90 / +90 (red
+          against f_nominus and f_noplus, green on the code).
+        Equivalent everywhere: f_gt9 and f_loop10 (a tenth digit already fails the terminator
+          check), f_Z (a space after the fraction) and f_call (the helper's false ignored:
+          the index stays on '.', and the zone code refuses anything but Z, +, - or the end).
+        Equivalent by configuration: f_trunc where FSEC_TRUNC is 1 (compiled out); f_down and
+          f_downskip at precision 9 and with FSEC_TRUNC 0 (no more digits than the precision
+          get there); f_gt8 and f_loop9 with FSEC_TRUNC 0 (more than 3 digits are refused).
+          Each is caught in another configuration.
 
 I3. ISOToUnix: the zone field as a helper (Z, +-HH, +-HH:MM, none per
     ALLOW_NO_ZONE_ISO_TO_UNIX). Expected: ISOToUnix ~12.

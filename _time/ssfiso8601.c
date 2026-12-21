@@ -217,6 +217,56 @@ static bool _SSFISO8601ISOField(SSFCStrIn_t inStr, size_t index, size_t digits,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if inStr at *indexInOut holds '.', 1 to 9 digits and then Z, + or - or the end,  */
+/* with *fsecOut the fraction in system precision and *indexInOut past the digits, else false.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFISO8601ISOFrac(SSFCStrIn_t inStr, size_t *indexInOut, uint32_t *fsecOut)
+{
+    static const uint32_t fsecScale[8] = { 10ul, 100ul, 1000ul, 10000ul, 100000ul, 1000000ul,
+                                           10000000ul, 100000000ul };
+    size_t index;
+    size_t numDigs = 0;
+    uint32_t fsec = 0;
+
+    SSF_REQUIRE(inStr != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(inStr[*indexInOut] == '.');
+    SSF_REQUIRE(fsecOut != NULL);
+
+    index = *indexInOut;
+    while (numDigs <= 9)
+    {
+        index++;
+        if (SSFIsDigit(inStr[index]) == false) break;
+        fsec = (fsec * 10u) + (uint32_t)(inStr[index] - '0');
+        numDigs++;
+    }
+    if ((numDigs == 0) || (numDigs > 9)) return false;
+    if ((inStr[index] != 'Z') && (inStr[index] != 0) && (inStr[index] != '-') &&
+        (inStr[index] != '+'))
+    { return false; }
+#if SSF_ISO8601_ALLOW_FSEC_TRUNC == 0
+    if (numDigs > SSF_DTIME_SYS_PREC) return false;
+#endif
+    /* Scale the fraction to the system precision, truncating digits it does not keep */
+    if (numDigs < SSF_DTIME_SYS_PREC)
+    {
+        SSF_ASSERT((SSF_DTIME_SYS_PREC - numDigs - 1) <
+                   (sizeof(fsecScale)/(sizeof(uint32_t))));
+        fsec *= fsecScale[SSF_DTIME_SYS_PREC - numDigs - 1];
+    }
+    else if (numDigs > SSF_DTIME_SYS_PREC)
+    {
+        SSF_ASSERT((numDigs - SSF_DTIME_SYS_PREC - 1) <
+                   (sizeof(fsecScale)/(sizeof(uint32_t))));
+        fsec /= fsecScale[numDigs - SSF_DTIME_SYS_PREC - 1];
+    }
+    *fsecOut = fsec;
+    *indexInOut = index;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs conversion from ISO to unixSys time.                                                 */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSysOut, int16_t *zoneOffsetMinOut)
@@ -227,14 +277,9 @@ bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSysOut, int16_t *
     #define HOUR_INDEX (11u)
     #define MIN_INDEX (14u)
     #define SEC_INDEX (17u)
-    #define FSEC_INDEX (20u)
-
-    const uint32_t fsecScale[8] = { 10ul, 100ul, 1000ul, 10000ul, 100000ul, 1000000ul, 10000000ul,
-                                     100000000ul };
 
     SSFDTimeStruct_t ts;
     size_t index;
-    size_t numDigs = 0;
     int64_t tmp;
 
     SSF_REQUIRE(inStr != NULL);
@@ -271,34 +316,8 @@ bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSysOut, int16_t *
     /* Fractional seconds? */
     if (inStr[index] == '.')
     {
-        while (numDigs <= 9)
-        {
-            index++;
-            if (SSFIsDigit(inStr[index])) numDigs++;
-            else break;
-        }
-        if ((numDigs == 0) || (numDigs > 9)) return false;
-        if ((inStr[index] != 'Z') && (inStr[index] != 0) && (inStr[index] != '-') &&
-            (inStr[index] != '+'))
-        { return false; }
-#if SSF_ISO8601_ALLOW_FSEC_TRUNC == 0
-        if (numDigs > SSF_DTIME_SYS_PREC) return false;
-#endif
-        if (SSFDecStrToInt(&inStr[FSEC_INDEX], &tmp) == false) return false;
-        if (tmp < 0) return false;
-        ts.fsec = (uint32_t)tmp;
-        if (numDigs < SSF_DTIME_SYS_PREC)
-        {
-            SSF_ASSERT((SSF_DTIME_SYS_PREC - numDigs - 1) <
-                       (sizeof(fsecScale)/(sizeof(uint32_t))));
-            ts.fsec *= fsecScale[SSF_DTIME_SYS_PREC - numDigs - 1];
-        }
-        else if (numDigs > SSF_DTIME_SYS_PREC)
-        {
-            SSF_ASSERT((numDigs - SSF_DTIME_SYS_PREC - 1) <
-                       (sizeof(fsecScale)/(sizeof(uint32_t))));
-            ts.fsec /= fsecScale[numDigs - SSF_DTIME_SYS_PREC - 1];
-        }
+        /* Yes, in system precision, the index moved past them */
+        if (_SSFISO8601ISOFrac(inStr, &index, &ts.fsec) == false) return false;
     }
     else { ts.fsec = 0; }
 

@@ -136,7 +136,15 @@ FSR-9   DONE 2026-12-20: one wrong read at Mount hid records and could move a cu
         No record was lost after a remount, no cursor moved forward, no Mount failed. Failed reads:
         no problem in any case.
 
-AES-2   Part of a derived key stays on the stack with gcc -O3
+AES-2   WITHDRAWN 2026-12-21: the stack residue came from the host's dynamic linker
+        Found with tools/deadstack (9949c953, T09). The first call into libc through the PLT runs
+        the lazy-binding resolver (_dl_runtime_resolve_xsavec), which saves the vector registers on
+        the stack; one still held key bytes from AES. On the code where AES-2 was found (83150f1e),
+        gcc -O3 at PU 16 gives both hits with lazy binding and none when symbols are bound at load
+        (-z now). A target build is linked statically and binds nothing lazily. The same effect put
+        a recKey CMAC subkey on the stack at gcc -O1 PU 16. tools/deadstack links with -z now and
+        finds no hit at gcc or clang -O0 to -O3 and -Os, PU 1 and 16. What follows is the finding as
+        made.
         Refutes AS06 (decision 3). With ssfaes.c built by gcc -O3, 16 of the 32 bytes of the SIV CTR
         key are in the dead stack after WriteFile and ReadFile. Clean: gcc -O0, -O1, -Os, -O2 and
         clang -O0 to -O3. ssffsr had no hit at any level. The repo unit build uses -O3.
@@ -149,8 +157,8 @@ AES-1   CLOSED 2026-12-20: AES is not constant time (accepted, decision 17)
         Checked for the narrowed entries: encrypted ssffs Mount, WriteFile and ReadFile, ssffsr
         Mount, Append and ReadRecord, on Cortex-M4 and M0+ at -Os and -O2, four keys and contents
         each: the same executed instructions in every function but SSFAESCTRCrypt, whose counter
-        carry (ssfaesctr.c:57-60) depends on the stored SIV tag, which is public. A scratch trace
-        check, not in the repo (T09). What follows is the finding as made.
+        carry (ssfaesctr.c:57-60) depends on the stored SIV tag, which is public. Now in the repo as
+        tools/ctcheck cases (fe1c67f9, T09). What follows is the finding as made.
         Refutes AS08 and LS09 (decision 4). ssfaes uses S-box tables (ssfaes.c:87-166); ssfaes.md
         says so. Known when the decision was made.
 
@@ -171,8 +179,9 @@ FS-33   DONE 2026-12-20: the unchanged-write check compared with memcmp (minor)
         Fixed (e45269ac): the tag is compared in constant time, and every stored byte is read and
         compared. Unit test _SSFFSUTSameTiming checks that the flash reads do not depend on where a
         byte differs; it fails on the old code. It cannot see an early stop inside the tag: a probe
-        that counts memcmp calls on stored content gave 11 before and 0 after. Compiled code was not
-        checked for branches (T09). What follows is the finding as made.
+        that counts memcmp calls on stored content gave 11 before and 0 after. The compiled compare
+        is checked since by the ctcheck case fs-rewrite (fe1c67f9, T09). What follows is the finding
+        as made.
         Refutes part of AS08. ssffs.c:2593 (tag) and 2625 (ciphertext) stop at the first difference,
         so time can show where it is. Found by reading; not timed.
 
@@ -190,7 +199,7 @@ FS-30   DONE 2026-12-20: ssffs headers, slots and deletion records were not auth
         Refutes AS10 (decision 6). They carry CRCs only. Known when the decision was made; needs the
         format change.
 
-AES-2 is put off; nothing else is open.
+Nothing is open.
 
 Observation, not a finding: one bad read during an ssffs reclaim gives DEVICE and excludes a sector
 until the next Mount (601 of 601 at PU 1, 266 of 268 at PU 16). No content was lost. Nothing in the
@@ -200,12 +209,9 @@ spec forbids it.
 SUMMARY
 =====================================================================================================
 76 assurances.
-Implementation: MET 74, PARTLY 1, NOT MET 1
-  NOT MET: AS06
-  PARTLY: LS08
-Test: PROVEN 57, PARTLY 17, NONE 2
-  NONE: AS08, LS09
-  PARTLY: C01, C02, C03, C10, C11, C12, C13, C15, AS01, AS05, AS06, LR17, LS01, LS02, LS07, LS08,
+Implementation: MET 76, PARTLY 0, NOT MET 0
+Test: PROVEN 59, PARTLY 17, NONE 0
+  PARTLY: C01, C02, C03, C10, C11, C12, C13, C15, AS05, AS06, AS08, LR17, LS02, LS07, LS08, LS09,
     LS10
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
@@ -306,21 +312,34 @@ AR20   MET             PROVEN     NOT MET until FS-29 was fixed. Both calls coun
                                   no readable header copy. 3 mutants caught. An outage in the middle
                                   of Mount or ReadFile is covered since FS-34 was fixed; 8 mutants
                                   caught.
-AS01   MET             PARTLY     Data goes out only through the SIV stream. KCV mutant caught. No
-                                  test scans whole images for plaintext or keys after cuts and
-                                  failures.
+AS01   MET             PROVEN     Data goes out only through the SIV stream. KCV mutant caught. Unit
+                                  test _SSFFSUTImageScan (ca89a8f0) scans the image after a workload
+                                  with no fault, then with a cut at each op (clean, torn, prefix)
+                                  and a failure at each (clean, late, silent): 625 runs, no 8-byte
+                                  window of the key, the derived keys or any content. It fails on
+                                  copies that program content unencrypted or the SIV key as a tag.
+                                  It runs in the 4 KB geometry only, as the other encrypted ssffs
+                                  tests.
 AS02   MET             PROVEN     Tag over name and data, checked by ReadFile. Mutant caught; tests
                                   tamper with data and tag and swap names.
 AS03   MET             PROVEN     No fallback on AUTH_FAIL, buffer wiped. Mutant caught.
 AS04   MET             PROVEN     Check value compared at Mount, then the header tag. Mutant caught.
 AS05   MET             PARTLY     HKDF with salt and its own info strings. Salt mutant caught. No
                                   test compares ssffs and ssffsr keys; my decoder shows they differ.
-AS06   NOT MET         PARTLY     AES-2. The volume object is zeroed (mutant caught). No repo dead-
-                                  stack scan: the mutant that skips the stream wipe passes.
+AS06   MET             PARTLY     NOT MET until AES-2 was withdrawn. The volume object is zeroed
+                                  (mutant caught). tools/deadstack (9949c953): no key, derived key,
+                                  round key, subkey, PRK or content on the stack after any call, gcc
+                                  and clang -O0 to -O3 and -Os, PU 1 and 16; a planted key is found;
+                                  ssffs_AS06_src caught in all 20 builds. Test: x86-64 only, not
+                                  target compilers.
 AS07   MET             PROVEN     SIV; no RNG call. Mutant with a fixed IV caught.
-AS08   MET             NONE       NOT MET until FS-33 was fixed and AES-1 closed. No branch on
-                                  secrets in the calls checked (see AES-1). tools/ctcheck has no
-                                  case for these modules or for AES-SIV, so no repo test.
+AS08   MET             PARTLY     NOT MET until FS-33 was fixed and AES-1 closed. tools/ctcheck
+                                  cases fs-mount, fs-write, fs-read and fs-rewrite (fe1c67f9): the
+                                  same trace for six secrets, gcc and clang, M0+, M3, M4 and M33,
+                                  -Os and -O2. fs-rewrite forges a stored copy up to a byte that
+                                  differs per secret; ssffs_AS08_ct caught. Test: no forged-data
+                                  case for the header and slot tags or the SIV tag check in
+                                  ReadFile.
 AS09   MET             PROVEN     6 files decrypt and re-encrypt to the same bytes in Python
                                   cryptography. The unit test pins an image made outside SSF.
 AS10   MET             PROVEN     NOT MET until FS-30 was fixed. Every header and record tag is
@@ -361,7 +380,10 @@ LR18   MET             PROVEN     Operation counts are asserted. Mutant (shared 
 LR19   MET             PROVEN     FindLastData. 2 mutants caught.
 LR20   MET             PROVEN     Service records checked in passing. Mutant caught.
 LR21   MET             PROVEN     Limits and salt check. 2 mutants caught.
-LS01   MET             PARTLY     CTR only. KCV mutant caught. No scan of whole images.
+LS01   MET             PROVEN     CTR only. KCV mutant caught. Unit test _SSFFSRUTImageScan
+                                  (ca89a8f0): the same sweeps as AS01, 115 runs, in every ssffsr
+                                  build; needles also the seed and nonce state. It fails on copies
+                                  that program a payload unencrypted or the MAC key as a tag.
 LS02   MET             PARTLY     CMAC over sequence, offset, sector nonce, record nonce, header,
                                   data. Sequence and offset mutants caught. Leaving out the sector
                                   nonce passes unit tests and fuzzer; only the outside decoder sees
@@ -374,11 +396,17 @@ LS05   MET             PROVEN     Fresh nonces for records and sectors; a test h
 LS06   MET             PROVEN     Key check value. Mutant caught.
 LS07   MET             PARTLY     Four info strings. MAC-key mutant caught; a header key equal to
                                   the record MAC key passes unit tests and fuzzer.
-LS08   PARTLY          PARTLY     Clean at every level on x86-64 with gcc and clang. Not scanned on
-                                  ARM or other targets. Object mutant caught; two stack mutants
-                                  (Format header key, CTR context) pass the repo tests.
-LS09   MET             NONE       NOT MET until AES-1 was closed. No branch on secrets in Mount,
-                                  Append and ReadRecord (see AES-1). ctcheck has no case.
+LS08   MET             PARTLY     tools/deadstack: clean at every level and both program units on
+                                  x86-64 with gcc and clang. Object mutant caught by the unit test;
+                                  the two stack mutants (Format header key, CTR context) caught by
+                                  deadstack in all 20 builds. Test: not scanned with target
+                                  compilers.
+LS09   MET             PARTLY     NOT MET until AES-1 was closed. tools/ctcheck cases fsr-mount,
+                                  fsr-append, fsr-read and fsr-forged (fe1c67f9), as for AS08. fsr-
+                                  forged forges a record tag up to a byte that differs per secret;
+                                  new mutant ssffsr_LS09_ct caught. Test: no forged-data case for
+                                  sector headers or for the record checks at Mount and in the
+                                  background.
 LS10   MET             PARTLY     5 headers, 23 data and 3 service records check in Python
                                   cryptography. Repo tests rebuild records from SSF's own
                                   primitives, so they have no outside oracle.
@@ -415,22 +443,25 @@ T03 PARTLY. The simulator cannot make marginal bits or leave a unit unreadable f
      one read fault, always bit 0. FS-32 needed a probe of its own.
 T04 PARTLY. Cut sweeps are wide, but a cut in a later operation with an erase in flight is not
      swept.
-T05 MET. unittest/tools/mutants (8335b8ae): 185 mutants cover 72 of the 76 entries; run.sh runs each
-     module's unit test against them in five builds and fails on any result other than the patch
-     states. The unit tests catch 168, 6 of them only since the tests added for this (f72a2d59). 17
-     survive: 9 for a reason argued in its README (a second guard, a fault outside the spec, or only
-     a refusal that writes nothing); 8 are seen only by checks not in the repo yet (dead-stack scan
-     and timing, T09; race detector and outside decoder, T06 and T10). C13, AS09, LS09 and LS10 have
-     no mutant, with the reason in the README. The fuzzers have 5 controls of their own
-     (unittest/tools/fuzz/controls).
+T05 MET. unittest/tools/mutants (8335b8ae): 186 mutants cover 73 of the 76 entries; run.sh runs each
+     module's unit test against them in three builds and fails on any result other than the patch
+     states. The unit tests catch 168, 6 of them only since the tests added for this (f72a2d59). 18
+     survive them: 9 for a reason argued in its README (a second guard, a fault outside the spec, or
+     only a refusal that writes nothing); 5 are caught by tools/deadstack or tools/ctcheck (T09,
+     fe1c67f9); 4 are seen only by checks not in the repo yet (race detector and outside decoder,
+     T06 and T10). C13, AS09 and LS10 have no mutant, with the reason in the README. The fuzzers
+     have 5 controls of their own (unittest/tools/fuzz/controls).
 T06 PARTLY. The fsfuzz model and the pinned ssffs image are independent. ssffsr crypto has no
      outside oracle.
 T07 MET. tools/fsfuzz, with seeds; ssffs at PU 1, 4 and 16 only. It did not find FS-31, FS-32 or
      FSR-9.
 T08 MET. fuzz_ssffs and fuzz_ssffsr in unittest/tools/fuzz with seeds and controls; asserts and
      time-outs on crafted images are allowed and counted (decisions 1 and 13).
-T09 PARTLY. Primitive vectors and the counter-block check exist. No image scan, no dead-stack scan,
-     no constant-time case.
+T09 PARTLY. Primitive vectors and the counter-block check exist. Image scans in both unit tests
+     (ca89a8f0); tools/deadstack (9949c953); ctcheck cases for both modules (fe1c67f9), with planted
+     controls; the tools catch 5 repo mutants, the image scans 4 scratch ones (wip/fs_t09_plan.txt).
+     Open: dead stack with target compilers; forged-data timing cases cover the stored-content
+     compare and ReadRecord's tag check, not the other tag checks.
 T10 PARTLY. Thread tests exist; no race-detector run.
 T11 PARTLY. Operation counts are asserted; stack is measured by hand.
 T12 PARTLY. Failures repeat from the seed. No dated record of the long endurance runs was found.
@@ -441,14 +472,14 @@ T14 NOT MET. No port check for real hardware, and the docs do not say there is n
 =====================================================================================================
 G  DECISIONS STILL TO CARRY OUT
 =====================================================================================================
-Code G04 (AES-2, put off).
+Code None (G04 went with AES-2).
 Docs G02, G03, G04 (stack clearing), G05, G06, G08, G09, G10, G11.
 
 =====================================================================================================
 NOT TESTED
 =====================================================================================================
 - Real flash, ssfnand under these probes, ARM and other cross targets, 32-bit, big endian.
-- Timing: judged from the source, nothing measured.
+- Timing: instruction traces under qemu (tools/ctcheck), not cycles on hardware.
 - The full ssf suite last passed on 69e9768. It was not run again for the audit (no code had
   changed) or after the FS-31, FS-29, FS-34, FS-32, FSR-8, FSR-9, FSR-10, FS-30 and FS-33 fixes
   (targeted checks only).

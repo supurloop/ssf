@@ -1,8 +1,7 @@
 SSFFS AND SSFFSR CRYPTO EVIDENCE IN THE REPO (T09)
 =================================================
 Plan date  : 2026-12-21
-Status     : Decisions D1 to D4 settled 2026-12-21. S1 done (image scan unit tests), S2 done
-             (tools/deadstack), S3 and S4 done (ctcheck cases, mutant headers); S5 open.
+Status     : DONE 2026-12-21. S1 ca89a8f0, S2 9949c953, S3-S4 fe1c67f9, S5 with the audit.
 Scope      : audit item 14. Spec entry T09: standard vectors for each primitive; a check that no
              (key, counter block) repeats across LS05's cases; a scan of flash images, and of dead
              stack at each supported compiler and optimization level, for plaintext and keys
@@ -54,6 +53,9 @@ S3  ctcheck cases; run at the tool's defaults and -O2; the planted case and ssff
 S4  Mutant headers and README updated for the mutants now caught (Caught-by names the check).
     DONE: Caught-by deadstack (AS06_src, LS08_ctr, LS08_fmt) and ctcheck (AS08_ct, LS09_ct).
 S5  Audit: T09, AS01, AS06, AS08, LS01, LS08, LS09; summary counts.
+    DONE: AS01 and LS01 PROVEN; AS06 and LS08 MET, test PARTLY (no target compilers); AS08 and
+    LS09 test PARTLY (other tag checks have no forged-data case); AES-2 withdrawn; T05 counts;
+    T09 PARTLY. Summary: implementation MET 76; test PROVEN 59, PARTLY 17.
 Commits: S1 one, S2 one, S3-S4 one, S5 one. Each diff shown first.
 
 4  DECISIONS (settled 2026-12-21)

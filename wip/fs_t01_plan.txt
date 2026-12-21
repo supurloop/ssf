@@ -1,0 +1,41 @@
+SSFFS AND SSFFSR: T01 TRACEABILITY (audit item 15)
+==================================================
+Plan date  : 2026-12-21
+Status     : In progress. S1 done.
+Scope      : wip/fs_fsr_assurance_spec.txt T01: each C, AR, AS, LR and LS entry names the tests that
+             cover it, and each Limits and N line that can be observed has a test that pins the
+             documented behaviour.
+Base       : mqtt 14309e9f
+
+1  DECISIONS (2026-12-21)
+-------------------------
+D1  Entries are linked from the mutants: a test covers an entry when a mutant of that entry makes
+    it fail. Generated, so it can be run again. Not chosen: tags in the tests (claims, not proof);
+    a table by hand (goes stale).
+D2  Limits and N lines: rows by hand naming the test that shows the limit, or why it cannot be
+    observed; a new test where an observable limit has none. Not chosen: listing gaps only;
+    leaving them out.
+
+2  HOW A CATCH NAMES ITS TEST
+----------------------------
+run.sh already prints the last file:line of a failed run's output, but a mutant can trap in the
+module or hang, and a line in a helper names no test. Each case is a function called straight from
+SSFFSUnitTest() or SSFFSRUnitTest(), so the test is the frame just below that call in a backtrace:
+gdb in batch mode, run to the failure (SIGABRT, a trap, or SIGINT at the time limit), then bt.
+A mutant caught in several builds may name a different test in each; all are kept.
+
+3  STEPS
+--------
+S1  run.sh: with TRACE=<file> set, builds with -g and, for each caught run, appends
+    "<mutant> <build> <test>" (test "?" if the backtrace has none). Without TRACE nothing changes.
+    Check: a few known mutants name the expected test; timeouts and module traps name one too.
+S2  unittest/tools/mutants/trace.py: joins the patches' Entry and Caught-by lines with the TRACE
+    file and writes the generated part of wip/fs_t01_trace.txt: for each entry its mutants and the
+    tests that caught them; entries caught only by tools (ctcheck, deadstack) or argued or left to
+    item 17 say so; C13, AS09 and LS10 give the README's reason for having no mutant. The hand
+    part of the file is kept as it is.
+S3  Hand rows for the 34 Limits and 15 N lines: the test that shows each, or the reason it cannot
+    be observed (e.g. N10 times, N13 glitching), or GAP.
+S4  A test for each GAP, one at a time, each run against the code and shown first.
+S5  Audit: T01 row and summary.
+Commits: one per step, each diff shown first.

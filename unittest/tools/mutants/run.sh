@@ -9,6 +9,9 @@
 # Usage:  unittest/tools/mutants/run.sh [<regex>]   only the patches whose name matches
 # Env:    JOBS   parallel runs (default: the number of CPUs)
 #         LIMIT  seconds per run before it counts as caught (default 120)
+#         TRACE  file to append "<mutant> <build> <test>" to for each caught run: the case that
+#                SSFFSUnitTest() or SSFFSRUnitTest() was in when the run failed, in any thread ("?"
+#                if none). Builds with -g and runs each caught mutant again under gdb (spec T01)
 # Exit:   0 if every result is as its Caught-by line says, else 1. Needs gcc and git (git apply
 #         applies the patches; no repository is needed for that). About 3 minutes on 24 CPUs.
 set -eu
@@ -21,6 +24,7 @@ inc="-I$root -I$root/_time -I$root/_codec -I$root/_crypto -I$root/_ecc -I$root/_
 inc="$inc -I$root/_fsm -I$root/_debug -I$root/_storage -I$root/_struct -I$root/_ui"
 inc="$inc -I$root/_osal -I$root/_opt -I$root/_net"
 cc="gcc -O2 -w $inc -DSSF_CONFIG_HAVE_OPENSSL=0"
+if [ -n "${TRACE:-}" ]; then cc="$cc -g"; fi
 
 # The six builds: the default and PU 16 ones of each module and the 512-byte-sector ones.
 # fs1 keeps the default 64-byte work buffer: with ssffs-p1's 8 bytes a run takes 110 s, not 17
@@ -51,6 +55,15 @@ if [ "${1:-}" = one ]; then
     gcc "$d/m.o" "$w/$b"/lib/*.o -o "$d/x" -lm -lpthread
     s=$(date +%s); r=0; timeout "$LIMIT" "$d/x" > "$d/out" 2>&1 || r=$?
     t=$(( $(date +%s) - s ))
+    if [ "$r" -ne 0 ] && [ -n "${TRACE:-}" ] && [ "$p" != - ]; then
+        # Stop at exit (a failed assert), a signal or the time limit; name the case under the
+        # module's UnitTest() in the backtrace
+        timeout -s INT "$LIMIT" gdb -nx -batch -ex 'set pagination off' -ex 'break exit' \
+            -ex run -ex 'thread apply all bt' "$d/x" > "$d/bt" 2>&1 < /dev/null || true
+        c=$(awk '/ in SSFFS(R)?UnitTest \(|^#[0-9]+ +SSFFS(R)?UnitTest \(/ { print prev; exit }
+                 /^#[0-9]/ { prev = ($2 ~ /^0x/) ? $4 : $2 }' "$d/bt")
+        echo "$(basename "$p" .patch) $b ${c:-?}" >> "$TRACE"
+    fi
     case $r in
     0)   echo "$b:survived(${t}s)" ;;
     124) echo "$b:caught(timeout)" ;;
@@ -61,6 +74,8 @@ if [ "${1:-}" = one ]; then
 fi
 
 filter=${1:-.}
+if [ -n "${TRACE:-}" ]; then TRACE=$(cd "$(dirname "$TRACE")" && pwd)/$(basename "$TRACE")
+    export TRACE; fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/ssfmutants.XXXXXX")
 [ -n "${KEEP:-}" ] || trap 'rm -r "$work"' EXIT
 

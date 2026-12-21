@@ -5631,6 +5631,7 @@ static void _SSFFSRUTEncryptTamper(void)
     uint32_t base;
     uint32_t svc;
     uint32_t k;
+    uint64_t end;
     uint16_t first;
 
     /* The layout below needs 40-byte records, 9 of them and a service record in one sector   */
@@ -5757,6 +5758,29 @@ static void _SSFFSRUTEncryptTamper(void)
         SSF_ASSERT(vol.windowCount == 2u);
         SSFFSRUnmount(&vol);
     }
+
+    /* Limit (LS06, N05): the encrypted flag is not authenticated without the key. With it      */
+    /* cleared and the CRC made good, a Mount without the key takes the volume as unencrypted,  */
+    /* and the record appended next is stored in the clear (P10: never retry KEY without it)    */
+    _SSFFSRUTFreshVolume(&vol);
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(_SSFFSRUTGetHeader(0, &hdr));
+    SSF_ASSERT((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0);
+    hdr.flags &= (uint8_t)~SSF_FSR_HEADER_FLAG_ENCRYPTED;
+    _SSFFSRUTRewriteHeader(0, &hdr);
+    _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_KEY);
+    _ssfFSRUTKeyOpt = NULL;
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    first = vol.head;
+    svc = vol.headPos;
+    end = vol.endOffset;
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+    SSF_ASSERT(vol.head == first);
+    base = ((uint32_t)first * SSF_FSR_SECTOR_SIZE) + svc + SSF_FSR_REC_HDR_SIZE;
+    for (k = 0; k < SSF_FSR_UT_LEN(40u); k++)
+    { SSF_ASSERT(_ssfFSRUTMem[base + k] == _SSFFSRUTPattern(end, SSF_FSR_UT_LEN(40u), k)); }
+    SSFFSRUnmount(&vol);
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
     _SSFFSRUTSimDeInit();
 }
 

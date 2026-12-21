@@ -365,7 +365,8 @@ LS03 PART     _SSFFSRUTRollbackHead: a whole older image mounts. GAP: one old he
 LS05 PINNED   _SSFFSRUTEncryptNonce (no counter block repeats without a rollback),
               _SSFFSRUTRollbackNonce and _SSFFSRUTRollbackHead (new nonces after one). The odds: NOT
               OBS.
-LS06 GAP      No test clears the encrypted flag and mounts without the key.
+LS06 PINNED   _SSFFSRUTEncryptTamper: the encrypted flag cleared with a good CRC; Mount with the key
+              gives KEY, without it OK, and the next record is stored in the clear.
 LS09 NOT OBS  As AS08.
 N01  GAP      Nothing shows names, sizes or record lengths in the clear. The image scans leave them
               out of their needles by design (_SSFFSUTImageScan, _SSFFSRUTImageScan).
@@ -391,4 +392,4 @@ N13  NOT OBS  Outside the module's reach.
 N14  SEE      C03, C04 (fuzzers, ASan builds).
 N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
 
-PINNED 13, PART 10, GAP 8, NOT OBS 10, SEE 8.
+PINNED 14, PART 10, GAP 7, NOT OBS 10, SEE 8.

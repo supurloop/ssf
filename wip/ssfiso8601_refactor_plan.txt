@@ -5,7 +5,7 @@ Scope  : _time/ssfiso8601.c (381 raw lines, 2 functions, both above CC 20). With
          systems left out, SSFISO8601ISOToUnix (CC 79) is the worst function in the library.
 Goal   : no function above CC 20; same result and outputs for every input; public API
          (ssfiso8601.h) unchanged; no M4 stack peak or size growth the plan does not justify.
-Status : I0 done; I1 next.
+Status : I0-I1 done; I2 next.
 
 DECISIONS (2026-12-21)
 ---------
@@ -68,6 +68,28 @@ I0. features.sh rows ticksus, ticksns, isofsec0, isonozone0, run on today's code
 I1. ISOToUnix: one helper for the fixed fields (year 4 digits, then month, day, hour, minute,
     second 2 digits): the digits, the separator from the field's allowed set, the range;
     outputs the value. Replaces six copies of the same check.
+                                                                                   DONE
+    Result: _SSFISO8601ISOField(inStr, index, digits, seps, sepsLen, min, max, &val); ISOToUnix
+      79 -> 44 (I2, I3 take the rest), helper 7. The separator set has an explicit length
+      (memchr): strchr() would match the string's own NUL, and only the second may end the
+      string. The value is read from the checked digits, not with SSFDecStrToInt(): after the
+      second that also reads a fraction (dropped) or an exponent (which the fraction check
+      rejects anyway), so the result is the same for every input, and the 88 B SSFDecStrToXInt
+      frame leaves this path.
+      Stack and size, for now: six call sites, so the helper is out of line (40 B); ISOToUnix
+      frame 128 -> 152 B, peak 216 -> 240 B (> SSFDecStrToXInt, still called for the fraction
+      and zone; I2 and I3 read those from their digits too, which should bring the peak below
+      216); text 1739 -> 1807 B. Judged after I3.
+      Mutants: 35 (default build; the I1 code has no configuration branches). 23 caught; one
+      more, h_firstdig (the first digit not checked), survived at first: -0 parses as 0, so
+      "T-0:00:00" read as hour 0. Tests: -0 in the hour, minute and second fail (red against
+      the mutant, green on the code).
+      Equivalent, 12:
+        - the 11 range mutants (each field's min or max moved, or either check removed): every
+          value a mutant lets through is rejected by SSFDTimeStructInit(), with the same limits
+          after the casts (a year below 1970 wraps to >= 63566, month or day 0 to 255).
+        - s_extra (a space allowed after the second): the fraction, zone and end checks reject
+          any character but NUL . + - Z there.
 
 I2. ISOToUnix: the fractional-second field as a helper (digit count, terminator, the
     ALLOW_FSEC_TRUNC refusal, scaling to SSF_DTIME_SYS_PREC).

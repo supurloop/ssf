@@ -188,6 +188,35 @@ bool SSFISO8601UnixToISO(SSFPortTick_t unixSys, bool secPrecision, bool secPseud
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if inStr at index holds digits digits, then one of the sepsLen characters of     */
+/* seps (which may include the terminating NUL), and the value is from min to max, else false.  */
+/* The value is read from the digits alone: after the seconds, SSFDecStrToInt() would also read */
+/* a fraction, which it drops, or an exponent, which the fraction check rejects anyway.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFISO8601ISOField(SSFCStrIn_t inStr, size_t index, size_t digits,
+                                const char *seps, size_t sepsLen, int64_t min, int64_t max,
+                                int64_t *valOut)
+{
+    size_t i;
+
+    SSF_REQUIRE(inStr != NULL);
+    SSF_REQUIRE((digits == 2u) || (digits == 4u));
+    SSF_REQUIRE(seps != NULL);
+    SSF_REQUIRE(sepsLen > 0);
+    SSF_REQUIRE(min <= max);
+    SSF_REQUIRE(valOut != NULL);
+
+    *valOut = 0;
+    for (i = 0; i < digits; i++)
+    {
+        if (SSFIsDigit(inStr[index + i]) == false) return false;
+        *valOut = (*valOut * 10) + (inStr[index + i] - '0');
+    }
+    if (memchr(seps, inStr[index + digits], sepsLen) == NULL) return false;
+    return ((*valOut >= min) && (*valOut <= max));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs conversion from ISO to unixSys time.                                                 */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSysOut, int16_t *zoneOffsetMinOut)
@@ -215,63 +244,25 @@ bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSysOut, int16_t *
     /* Check that string has min length */
     if (strlen(inStr) < (SSFISO8601_MIN_SIZE - 1)) return false;
 
-    /* Parse year */
-    if ((SSFIsDigit(inStr[YEAR_INDEX]) == false) ||
-        (SSFIsDigit(inStr[YEAR_INDEX + 1]) == false) ||
-        (SSFIsDigit(inStr[YEAR_INDEX + 2]) == false) ||
-        (SSFIsDigit(inStr[YEAR_INDEX + 3]) == false) ||
-        (inStr[YEAR_INDEX + 4] != '-'))
-    { return false; }
-    if (SSFDecStrToInt(inStr, &tmp) == false) return false;
-    if ((tmp < ((int64_t)SSFDTIME_EPOCH_YEAR_MIN)) ||
-        (tmp > ((int64_t)SSFDTIME_EPOCH_YEAR_MAX))) return false;
+    /* The fixed fields; the day's upper limit, which depends on the month, is checked by */
+    /* SSFDTimeStructInit() below                                                         */
+    if (_SSFISO8601ISOField(inStr, YEAR_INDEX, 4u, "-", 1u, (int64_t)SSFDTIME_EPOCH_YEAR_MIN,
+                            (int64_t)SSFDTIME_EPOCH_YEAR_MAX, &tmp) == false) return false;
     ts.year = (uint16_t)(tmp - SSFDTIME_EPOCH_YEAR);
-
-    /* Parse month */
-    if ((SSFIsDigit(inStr[MONTH_INDEX]) == false) ||
-        (SSFIsDigit(inStr[MONTH_INDEX + 1]) == false) ||
-        (inStr[MONTH_INDEX + 2] != '-'))
-    { return false; }
-    if (SSFDecStrToInt(&inStr[MONTH_INDEX], &tmp) == false) return false;
-    if ((tmp < 1) || (tmp > SSFDTIME_MONTHS_IN_YEAR)) return false;
+    if (_SSFISO8601ISOField(inStr, MONTH_INDEX, 2u, "-", 1u, 1,
+                            (int64_t)SSFDTIME_MONTHS_IN_YEAR, &tmp) == false) return false;
     ts.month = (uint8_t)(tmp - 1u);
-
-    /* Parse day */
-    if ((SSFIsDigit(inStr[DAY_INDEX]) == false) ||
-        (SSFIsDigit(inStr[DAY_INDEX + 1]) == false) ||
-        (inStr[DAY_INDEX + 2] != 'T'))
-    { return false; }
-    if (SSFDecStrToInt(&inStr[DAY_INDEX], &tmp) == false) return false;
-    if (tmp < 1) return false;
+    if (_SSFISO8601ISOField(inStr, DAY_INDEX, 2u, "T", 1u, 1, 99, &tmp) == false) return false;
     ts.day = (uint8_t)(tmp - 1u);
-
-    /* Parse hour */
-    if ((SSFIsDigit(inStr[HOUR_INDEX]) == false) ||
-        (SSFIsDigit(inStr[HOUR_INDEX + 1]) == false) ||
-        (inStr[HOUR_INDEX + 2] != ':'))
-    { return false; }
-    if (SSFDecStrToInt(&inStr[HOUR_INDEX], &tmp) == false) return false;
-    if ((tmp < 0) || (tmp > SSF_TS_HOUR_MAX)) return false;
+    if (_SSFISO8601ISOField(inStr, HOUR_INDEX, 2u, ":", 1u, 0, (int64_t)SSF_TS_HOUR_MAX,
+                            &tmp) == false) return false;
     ts.hour = (uint8_t)tmp;
-
-    /* Parse minute */
-    if ((SSFIsDigit(inStr[MIN_INDEX]) == false) ||
-        (SSFIsDigit(inStr[MIN_INDEX + 1]) == false) ||
-        (inStr[MIN_INDEX + 2] != ':'))
-    { return false; }
-    if (SSFDecStrToInt(&inStr[MIN_INDEX], &tmp) == false) return false;
-    if ((tmp < 0) || (tmp > SSF_TS_MIN_MAX)) return false;
+    if (_SSFISO8601ISOField(inStr, MIN_INDEX, 2u, ":", 1u, 0, (int64_t)SSF_TS_MIN_MAX,
+                            &tmp) == false) return false;
     ts.min = (uint8_t)tmp;
-
-    /* Parse second */
-    if ((SSFIsDigit(inStr[SEC_INDEX]) == false) ||
-        (SSFIsDigit(inStr[SEC_INDEX + 1]) == false) ||
-        ((inStr[SEC_INDEX + 2] != 0) && (inStr[SEC_INDEX + 2] != '.') &&
-         (inStr[SEC_INDEX + 2] != '-') && (inStr[SEC_INDEX + 2] != '+') &&
-         (inStr[SEC_INDEX + 2] != 'Z')))
-    { return false; }
-    if (SSFDecStrToInt(&inStr[SEC_INDEX], &tmp) == false) return false;
-    if ((tmp < 0) || (tmp > SSF_TS_SEC_MAX)) return false;
+    /* The second ends the string or is followed by a fraction or a zone */
+    if (_SSFISO8601ISOField(inStr, SEC_INDEX, 2u, "\0.-+Z", 5u, 0, (int64_t)SSF_TS_SEC_MAX,
+                            &tmp) == false) return false;
     ts.sec = (uint8_t)tmp;
 
     /* Remaining fields are optional, try to parse them */

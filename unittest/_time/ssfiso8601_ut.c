@@ -843,6 +843,10 @@ void SSFISO8601UnitTest(void)
 
     /* Test failure cases for SSFISO8601ISOToUnix() */
     SSF_ASSERT(SSFISO8601ISOToUnix("1970-02-29T00:00:00Z", &unixSysOut, &zoneOffsetMin) == false);
+    /* A sign is not a digit, though -0 would parse as 0 */
+    SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-01T-0:00:00Z", &unixSysOut, &zoneOffsetMin) == false);
+    SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-01T00:-0:00Z", &unixSysOut, &zoneOffsetMin) == false);
+    SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-01T00:00:-0Z", &unixSysOut, &zoneOffsetMin) == false);
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59", &unixSys, &zoneOffsetMin) ==
                SSF_ISO8601_UT_ISO_OK(0u, false));
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59 ", &unixSys, &zoneOffsetMin) == false);

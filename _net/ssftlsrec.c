@@ -547,6 +547,155 @@ static SSFTLSIOResult_t _SSFTLSRecJudgeHeader(SSFTLSRec_t *r, size_t ptSize,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: reads a skipped 0-RTT record through ptOut, or a small sink, and drops it; SUCCESS  */
+/* with change_cipher_spec once it is all read; resumable                                        */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSRecRecvDiscard(SSFTLSRec_t *r, uint8_t *ptOut, size_t ptSize,
+                                              uint8_t *contentTypeOut, size_t *ptLenOut)
+{
+    SSFTLSRecIO_t *io;
+
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(ptOut != NULL);
+    SSF_REQUIRE(contentTypeOut != NULL);
+    SSF_REQUIRE(ptLenOut != NULL);
+    io = &r->io;
+    SSF_REQUIRE(io->isDiscard);
+
+    for (;;)
+    {
+        uint8_t sink[32];
+        uint8_t *dst = (ptSize > 0u) ? ptOut : sink;
+        size_t room = (ptSize > 0u) ? ptSize : sizeof(sink);
+        size_t want = SSF_MIN(room, (size_t)(io->fragLen - io->fragPos));
+        size_t recvd = 0;
+        SSFTLSIOResult_t ior;
+
+        /* Is the whole record read? */
+        if (io->fragPos >= io->fragLen)
+        {
+            /* Yes, the caller drops it as a change_cipher_spec (set when it was charged) */
+            _SSFTLSRecRecvReset(io);
+            io->isDiscard = false;
+            *contentTypeOut = SSF_TLS_CT_CHANGE_CIPHER;
+            *ptLenOut = 0;
+            return SSF_TLS_IO_SUCCESS;
+        }
+        ior = _SSFTLSRecInnerRecvOnce(r, dst, want, &recvd);
+        io->fragPos += recvd;
+        /* Did the read fail? */
+        if (ior == SSF_TLS_IO_ERROR)
+        {
+            /* Yes */
+            SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: fragment read failed");
+            _SSFTLSRecRecvReset(io);
+            io->isDiscard = false;
+            return SSF_TLS_IO_ERROR;
+        }
+        if (recvd == 0u) return SSF_TLS_IO_WANT_READ;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: decrypts the protected record of fragLen bytes at ptOut in place, its header in     */
+/* io.hdr; a failure while a client's 0-RTT records may come skips it (RFC 8446 4.2.10)          */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSRecDeprotect(SSFTLSRec_t *r, uint8_t *ptOut, size_t ptSize,
+                                            uint16_t fragLen, size_t *ptLenOut,
+                                            uint8_t *contentTypeOut)
+{
+    bool ok;
+
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(ptOut != NULL);
+    SSF_REQUIRE(ptLenOut != NULL);
+    SSF_REQUIRE(contentTypeOut != NULL);
+
+    ok = SSFTLSRecordDecrypt(&r->recvState, r->io.hdr, ptOut, (size_t)fragLen, ptOut, ptSize,
+                             ptLenOut, contentTypeOut);
+    /* Did it fail while a client's 0-RTT records may still come (4.2.10)? */
+    if ((!ok) && (r->earlySkip > 0u))
+    {
+        /* Yes, it is one of them: skipped within the bound, the key unchanged */
+        return _SSFTLSRecSkipEarly(r, fragLen, SSF_TLS_ALERT_BAD_RECORD_MAC, contentTypeOut,
+                                   ptLenOut);
+    }
+    /* No, the first record that deprotects ends the skipping */
+    r->earlySkip = 0;
+    /* Did decryption fail? */
+    if (!ok)
+    {
+        SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecordDecrypt failed (fragLen=%u seq=%llu)",
+                                fragLen, (unsigned long long)r->recvState.seqNum);
+        SSFTLSRecSetAlert(r, SSF_TLS_ALERT_BAD_RECORD_MAC); return SSF_TLS_IO_ERROR;
+    }
+    /* Is the inner type change_cipher_spec or unknown (RFC 8446 5)? */
+    if ((*contentTypeOut != SSF_TLS_CT_HANDSHAKE) &&
+        (*contentTypeOut != SSF_TLS_CT_ALERT) &&
+        (*contentTypeOut != SSF_TLS_CT_APPLICATION))
+    {
+        SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: unexpected inner type %u",
+                                *contentTypeOut);
+        SSFTLSRecSetAlert(r, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR;
+    }
+    return SSF_TLS_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: takes the alert record pt[0..ptLen), which must hold exactly one two-byte alert     */
+/* (RFC 8446 6), and records which alert ended the connection                                    */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSRecOnAlertRecord(SSFTLSRec_t *r, const uint8_t *pt, size_t ptLen)
+{
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(pt != NULL);
+
+    /* Is it other than one two-byte alert? */
+    if (ptLen != 2u)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: alert length %zu", ptLen);
+        SSFTLSRecSetAlert(r, SSF_TLS_ALERT_DECODE_ERROR); return SSF_TLS_IO_ERROR;
+    }
+    SSF_TLS_TRACE_ALERT(&r->trace, "RecvRecord: ALERT level=%u desc=%u", pt[0], pt[1]);
+    /* Did the server require a client certificate? */
+    if ((r->role == SSF_TLSREC_ROLE_CLIENT) && (pt[1] == SSF_TLS_ALERT_CERTIFICATE_REQUIRED))
+    {
+        /* Yes, say so */
+        SSF_TLS_TRACE_HS_ERROR(&r->trace, "Server requires a client certificate "
+                               "(certificate_required); none is configured");
+    }
+    /* Did the server require an ALPN protocol not offered? */
+    if ((r->role == SSF_TLSREC_ROLE_CLIENT) &&
+        (pt[1] == SSF_TLS_ALERT_NO_APPLICATION_PROTOCOL))
+    {
+        /* Yes, say so */
+        SSF_TLS_TRACE_HS_ERROR(&r->trace, "Server requires an ALPN protocol the client "
+                               "did not offer (no_application_protocol)");
+    }
+    /* Is it close_notify (RFC 8446 6.1, 6.2) under the handshake or traffic keys? */
+    if ((pt[1] == SSF_TLS_ALERT_CLOSE_NOTIFY) && (r->recvEncrypted))
+    {
+        /* Yes, it is answered with close_notify */
+        r->peerCloseNotify = true;
+        r->peerClosed = true;
+    }
+    /* No, is it a plaintext close_notify, before the server could sign anything? */
+    else if (pt[1] == SSF_TLS_ALERT_CLOSE_NOTIFY)
+    {
+        /* Yes, the handshake failed; not an orderly close, so not answered */
+        r->peerAlerted = true;
+        r->peerClosed = true;
+    }
+    else
+    {
+        /* No, any other alert ends the connection without a reply */
+        r->peerAlerted = true;
+    }
+    return SSF_TLS_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: receives one record to ptOut, decrypting a protected one in place; resumable        */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_t ptSize,
@@ -605,38 +754,11 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
 
     /* Read the fragment straight to ptOut, resumable; ptOut must not move mid-fragment */
     SSF_ASSERT(ptOut == io->fragDst);
-    /* Is it a skipped 0-RTT record? Read through ptOut, or a small sink, and dropped */
-    while (io->isDiscard)
+    /* Is it a skipped 0-RTT record? */
+    if (io->isDiscard)
     {
-        uint8_t sink[32];
-        uint8_t *dst = (ptSize > 0u) ? ptOut : sink;
-        size_t room = (ptSize > 0u) ? ptSize : sizeof(sink);
-        size_t want = SSF_MIN(room, (size_t)(io->fragLen - io->fragPos));
-        size_t recvd = 0;
-        SSFTLSIOResult_t ior;
-
-        /* Is the whole record read? */
-        if (io->fragPos >= io->fragLen)
-        {
-            /* Yes, the caller drops it as a change_cipher_spec (set when it was charged) */
-            _SSFTLSRecRecvReset(io);
-            io->isDiscard = false;
-            *contentTypeOut = SSF_TLS_CT_CHANGE_CIPHER;
-            *ptLenOut = 0;
-            return SSF_TLS_IO_SUCCESS;
-        }
-        ior = _SSFTLSRecInnerRecvOnce(r, dst, want, &recvd);
-        io->fragPos += recvd;
-        /* Did the read fail? */
-        if (ior == SSF_TLS_IO_ERROR)
-        {
-            /* Yes */
-            SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: fragment read failed");
-            _SSFTLSRecRecvReset(io);
-            io->isDiscard = false;
-            return SSF_TLS_IO_ERROR;
-        }
-        if (recvd == 0u) return SSF_TLS_IO_WANT_READ;
+        /* Yes, read and dropped */
+        return _SSFTLSRecRecvDiscard(r, ptOut, ptSize, contentTypeOut, ptLenOut);
     }
     while (io->fragPos < io->fragLen)
     {
@@ -679,35 +801,10 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
         /* Is the record protected? */
         if (r->recvEncrypted)
         {
-            /* Yes, decrypt it in place */
-            bool ok;
-            ok = SSFTLSRecordDecrypt(&r->recvState, io->hdr, ptOut, (size_t)fragLen, ptOut, ptSize,
-                                     ptLenOut, contentTypeOut);
-            /* Did it fail while a client's 0-RTT records may still come (4.2.10)? */
-            if ((!ok) && (r->earlySkip > 0u))
-            {
-                /* Yes, it is one of them: skipped within the bound, the key unchanged */
-                return _SSFTLSRecSkipEarly(r, fragLen, SSF_TLS_ALERT_BAD_RECORD_MAC,
-                                           contentTypeOut, ptLenOut);
-            }
-            /* No, the first record that deprotects ends the skipping */
-            r->earlySkip = 0;
-            /* Did decryption fail? */
-            if (!ok)
-            {
-                SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecordDecrypt failed (fragLen=%u seq=%llu)",
-                                        fragLen, (unsigned long long)r->recvState.seqNum);
-                SSFTLSRecSetAlert(r, SSF_TLS_ALERT_BAD_RECORD_MAC); return SSF_TLS_IO_ERROR;
-            }
-            /* Is the inner type change_cipher_spec or unknown (RFC 8446 5)? */
-            if ((*contentTypeOut != SSF_TLS_CT_HANDSHAKE) &&
-                (*contentTypeOut != SSF_TLS_CT_ALERT) &&
-                (*contentTypeOut != SSF_TLS_CT_APPLICATION))
-            {
-                SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: unexpected inner type %u",
-                                        *contentTypeOut);
-                SSFTLSRecSetAlert(r, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR;
-            }
+            /* Yes, decrypt it in place; a skipped 0-RTT record comes back as change_cipher_spec */
+            SSFTLSIOResult_t dr = _SSFTLSRecDeprotect(r, ptOut, ptSize, fragLen, ptLenOut,
+                                                      contentTypeOut);
+            if (dr != SSF_TLS_IO_SUCCESS) return dr;
         }
         else
         {
@@ -722,52 +819,11 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
             SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: empty handshake record");
             SSFTLSRecSetAlert(r, SSF_TLS_ALERT_DECODE_ERROR); return SSF_TLS_IO_ERROR;
         }
-        /* Is it an alert, which must hold exactly one two-byte alert (RFC 8446 6)? */
+        /* Is it an alert? */
         if (*contentTypeOut == SSF_TLS_CT_ALERT)
         {
-            /* Yes, record which alert ended the connection */
-            if (*ptLenOut != 2u)
-            {
-                SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: alert length %zu", *ptLenOut);
-                SSFTLSRecSetAlert(r, SSF_TLS_ALERT_DECODE_ERROR); return SSF_TLS_IO_ERROR;
-            }
-            SSF_TLS_TRACE_ALERT(&r->trace, "RecvRecord: ALERT level=%u desc=%u", ptOut[0],
-                                ptOut[1]);
-            /* Did the server require a client certificate? */
-            if ((r->role == SSF_TLSREC_ROLE_CLIENT) &&
-                (ptOut[1] == SSF_TLS_ALERT_CERTIFICATE_REQUIRED))
-            {
-                /* Yes, say so */
-                SSF_TLS_TRACE_HS_ERROR(&r->trace, "Server requires a client certificate "
-                                       "(certificate_required); none is configured");
-            }
-            /* Did the server require an ALPN protocol not offered? */
-            if ((r->role == SSF_TLSREC_ROLE_CLIENT) &&
-                (ptOut[1] == SSF_TLS_ALERT_NO_APPLICATION_PROTOCOL))
-            {
-                /* Yes, say so */
-                SSF_TLS_TRACE_HS_ERROR(&r->trace, "Server requires an ALPN protocol the client "
-                                       "did not offer (no_application_protocol)");
-            }
-            /* Is it close_notify (RFC 8446 6.1, 6.2) under the handshake or traffic keys? */
-            if ((ptOut[1] == SSF_TLS_ALERT_CLOSE_NOTIFY) && (r->recvEncrypted))
-            {
-                /* Yes, it is answered with close_notify */
-                r->peerCloseNotify = true;
-                r->peerClosed = true;
-            }
-            /* No, is it a plaintext close_notify, before the server could sign anything? */
-            else if (ptOut[1] == SSF_TLS_ALERT_CLOSE_NOTIFY)
-            {
-                /* Yes, the handshake failed; not an orderly close, so not answered */
-                r->peerAlerted = true;
-                r->peerClosed = true;
-            }
-            else
-            {
-                /* No, any other alert ends the connection without a reply */
-                r->peerAlerted = true;
-            }
+            /* Yes, it ends the connection */
+            return _SSFTLSRecOnAlertRecord(r, ptOut, *ptLenOut);
         }
         return SSF_TLS_IO_SUCCESS;
     }

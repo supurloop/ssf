@@ -6,7 +6,7 @@ Scope  : _net/ssftlsrec.c (1979 raw lines, 52 functions, worst function CC 62, 2
          with the file systems left out, ssftlsrec has the worst function still standing.
 Goal   : no function above CC 20; behaviour, alerts, trace text, the order of the checks and
          the public API (ssftlsrec.h) unchanged; no stack peak grows.
-Status : R1, R2 done; R3, R4 not started.
+Status : R1-R4 done; closing checks next.
 
 METHOD
 ------
@@ -108,13 +108,13 @@ R2. _SSFTLSRecRecvOnce: the header judgment as stages                           
       SSF_TLSC_CONFIG_MAX_RECV_RECORD 2048, before R1 too; no features.sh row builds it, so
       the small-receive rows of _SSFTLSCUTPlainOverflow never run.
 
-R3. _SSFTLSRecRecvOnce: the 0-RTT discard read
+R3. _SSFTLSRecRecvOnce: the 0-RTT discard read                                          DONE
     The "while (io->isDiscard)" loop becomes _SSFTLSRecRecvDiscard(r, ptOut, ptSize,
     contentTypeOut, ptLenOut), with the 32-byte sink in its (inlined) frame. Returns the
     result to hand back; the caller returns it whenever isDiscard was set.
     Expected CC: RecvOnce ~25, RecvDiscard ~6.
 
-R4. _SSFTLSRecRecvOnce: the complete record
+R4. _SSFTLSRecRecvOnce: the complete record                                             DONE
     _SSFTLSRecDeprotect(r, ptOut, ptSize, fragLen, ptLenOut, contentTypeOut): decrypt in
       place, the 0-RTT skip on failure while earlySkip > 0, earlySkip = 0, bad_record_mac,
       the inner type check.
@@ -122,6 +122,32 @@ R4. _SSFTLSRecRecvOnce: the complete record
       the two client hints (certificate_required, no_application_protocol) and the
       peerCloseNotify / peerAlerted / peerClosed settings.
     Expected CC: RecvOnce ~14, Deprotect ~9, OnAlertRecord ~11.
+    Result (R3 and R4 together): RecvOnce 34 -> 16; RecvDiscard 7, Deprotect 7,
+      OnAlertRecord 9. Every function in the module is now at CC 20 or below. A 0-RTT record
+      skipped after a failed decrypt now falls through the empty-handshake and alert checks
+      instead of returning at once; both test other types, so the result is the same.
+      All inlined: RecvOnce frame 104 -> 88 B, its chain 736 -> 720 B, every other
+      baseline peak unchanged; text 6556 -> 6548 B (-8). Four -Werror builds clean;
+      namecheck 0; TLSC and TLSD pass in the default and tlsdsmall builds.
+      Mutants: 22 on the moved code, 12 caught by the existing tests. Of the ten survivors:
+      - Eight were test gaps (six below, two under peerClosed), now closed in ssftlsc_ut.c (each red against its mutant):
+        _SSFTLSCUTRecordContent (new): an inner change_cipher_spec or type 24, during the
+          handshake (a change_cipher_spec let through is dropped there, so the check is the
+          only refusal) and after it; alert records of one and three bytes are
+          decode_error, sent; the server's fatal alert gets no reply; certificate_required
+          is traced. _UTAppSession leaves helloSent false, so no alert ever goes out from
+          it; these tests set it, as a real connection has.
+        _SSFTLSCUTClientHelloSent (TLS-08): no alert answers a plaintext close_notify.
+      - Two are equivalent: clearing isDiscard on a discard read error (every receive error
+        ends in SSFTLSRecFail, whose SSFTLSRecWipe scrubs io), and ignoring
+        _SSFTLSRecOnAlertRecord's result (both callers end on an alert record, with the
+        alert it set).
+      - Two set peerClosed, which makes a failed handshake return CLOSED, not ERROR: on a
+        protected close_notify (also set again by SSFTLSRecAppRecv after the handshake) and
+        on a plaintext one. Both returned CLOSED (probed), but the TLS-08 test accepted
+        ERROR or CLOSED. Decided 2026-12-21: pin CLOSED. TLS-08 now requires CLOSED, and
+        _SSFTLSCUTRecordContent adds a protected close_notify during the handshake: CLOSED,
+        answered with close_notify. Both mutants caught.
 
 R5. File split                                                                   NOT PLANNED
     1979 raw lines, the smallest of the TLS files; it stays one file.

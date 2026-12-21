@@ -2309,10 +2309,13 @@ static void _SSFTLSCUTClientHelloSent(void)
         SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
         SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_WANT_READ);
         SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
+        _utFakeOutLen = 0;
         _UTPlainRecord(SSF_TLS_CT_ALERT, closeNotify, sizeof(closeNotify));
         r = t->pollOpen(t);
-        SSF_ASSERT((r == SSF_NET_IO_ERROR) || (r == SSF_NET_IO_CLOSED));
+        SSF_ASSERT(r == SSF_NET_IO_CLOSED);
         SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_ERROR);
+        /* No alert answers the server's */
+        SSF_ASSERT(_utFakeOutLen == 0u);
         SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
         t->close(t);
         SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
@@ -5051,6 +5054,109 @@ static void _SSFTLSCUTMidHandshakeRecords(void)
         SSFTLSRecordStateDeInit(&_utSrvSend);
         SSFTLSRecordStateDeInit(&_utSrvRecv);
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Protected records: an inner change_cipher_spec or unknown type, an alert record of other than */
+/* two bytes, and the server's own alert, which is not answered.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTRecordContent(void)
+{
+    static const uint8_t ccs1[] = { 0x01 };
+    static const uint8_t inner[2] = { SSF_TLS_CT_CHANGE_CIPHER, 24u };
+    static const uint8_t alert3[] = { 2u, SSF_TLS_ALERT_HANDSHAKE_FAILURE, 0u };
+    static const uint8_t fatal[] = { 2u, SSF_TLS_ALERT_HANDSHAKE_FAILURE };
+    SSFTLSCSession_t *s = &_utSession2;
+    uint8_t buf[16];
+    uint8_t pt[16];
+    size_t n;
+    size_t ptLen;
+    size_t off;
+    uint8_t k;
+
+    /* ---- An inner change_cipher_spec or unknown type: unexpected_message, during the ---- */
+    /* ---- handshake (where a dropped change_cipher_spec would wait for more) and after ---- */
+    for (k = 0; k < sizeof(inner); k++)
+    {
+        _UTMidHandshakeSession(s);
+        _UTSrvRecord(inner[k], ccs1, sizeof(ccs1));
+        SSF_ASSERT(_UTMidPoll(s) == SSF_NET_IO_ERROR);
+        SSF_ASSERT(s->rec.pendingAlert == SSF_TLS_ALERT_UNEXPECTED_MSG);
+        SSFTLSCDeInit(s);
+        SSFTLSRecordStateDeInit(&_utSrvSend);
+        SSFTLSRecordStateDeInit(&_utSrvRecv);
+
+        _UTAppSession(s);
+        _UTSrvRecord(inner[k], ccs1, sizeof(ccs1));
+        SSF_ASSERT(s->transport.recv(&s->transport, buf, sizeof(buf), &n) == SSF_NET_IO_ERROR);
+        SSF_ASSERT(s->rec.pendingAlert == SSF_TLS_ALERT_UNEXPECTED_MSG);
+        SSFTLSCDeInit(s);
+        SSFTLSRecordStateDeInit(&_utSrvSend);
+        SSFTLSRecordStateDeInit(&_utSrvRecv);
+    }
+
+    /* ---- An alert record of one or three bytes: decode_error, sent to the server ---- */
+    for (k = 1u; k <= 3u; k += 2u)
+    {
+        _UTAppSession(s);
+        s->rec.helloSent = true;                  /* As on a real connection: alerts go out */
+        _utFakeOutLen = 0;
+        _UTSrvRecord(SSF_TLS_CT_ALERT, alert3, k);
+        SSF_ASSERT(s->transport.recv(&s->transport, buf, sizeof(buf), &n) == SSF_NET_IO_ERROR);
+        SSF_ASSERT(s->rec.pendingAlert == SSF_TLS_ALERT_DECODE_ERROR);
+        off = 0;
+        SSF_ASSERT(_UTCliRecord(&off, pt, sizeof(pt), &ptLen) == SSF_TLS_CT_ALERT);
+        SSF_ASSERT((ptLen == 2u) && (pt[1] == SSF_TLS_ALERT_DECODE_ERROR));
+        SSFTLSCDeInit(s);
+        SSFTLSRecordStateDeInit(&_utSrvSend);
+        SSFTLSRecordStateDeInit(&_utSrvRecv);
+    }
+
+    /* ---- A protected close_notify during the handshake: CLOSED, answered with close_notify ---- */
+    {
+        static const uint8_t closeNotify[] = { 1u, SSF_TLS_ALERT_CLOSE_NOTIFY };
+
+        _UTMidHandshakeSession(s);
+        s->rec.helloSent = true;
+        _utFakeOutLen = 0;
+        _UTSrvRecord(SSF_TLS_CT_ALERT, closeNotify, sizeof(closeNotify));
+        SSF_ASSERT(_UTMidPoll(s) == SSF_NET_IO_CLOSED);
+        off = 0;
+        SSF_ASSERT(_UTCliRecord(&off, pt, sizeof(pt), &ptLen) == SSF_TLS_CT_ALERT);
+        SSF_ASSERT((ptLen == 2u) && (pt[1] == SSF_TLS_ALERT_CLOSE_NOTIFY));
+        SSFTLSCDeInit(s);
+        SSFTLSRecordStateDeInit(&_utSrvSend);
+        SSFTLSRecordStateDeInit(&_utSrvRecv);
+    }
+
+    /* ---- The server's fatal alert ends the connection with nothing sent back (RFC 8446 6) ---- */
+    _UTAppSession(s);
+    s->rec.helloSent = true;
+    _utFakeOutLen = 0;
+    _UTSrvRecord(SSF_TLS_CT_ALERT, fatal, sizeof(fatal));
+    SSF_ASSERT(s->transport.recv(&s->transport, buf, sizeof(buf), &n) == SSF_NET_IO_ERROR);
+    SSF_ASSERT(_utFakeOutLen == 0u);
+    SSFTLSCDeInit(s);
+    SSFTLSRecordStateDeInit(&_utSrvSend);
+    SSFTLSRecordStateDeInit(&_utSrvRecv);
+
+#if SSF_TLS_CONFIG_ENABLE_TRACE == 1
+    /* ---- certificate_required is traced as the missing client certificate ---- */
+    {
+        static const uint8_t certReq[] = { 2u, SSF_TLS_ALERT_CERTIFICATE_REQUIRED };
+
+        _UTAppSession(s);
+        SSFTLSCSetTrace(s, _SSFTLSCUTWarnTrace, NULL);
+        _utWarn[0] = 0;
+        _UTSrvRecord(SSF_TLS_CT_ALERT, certReq, sizeof(certReq));
+        SSF_ASSERT(s->transport.recv(&s->transport, buf, sizeof(buf), &n) == SSF_NET_IO_ERROR);
+        SSF_ASSERT(strstr(_utWarn, "Server requires a client certificate (certificate_required)")
+                   != NULL);
+        SSFTLSCDeInit(s);
+        SSFTLSRecordStateDeInit(&_utSrvSend);
+        SSFTLSRecordStateDeInit(&_utSrvRecv);
+    }
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -8350,6 +8456,7 @@ void SSFTLSCUnitTest(void)
     _SSFTLSCUTPlainOverflow();
     _SSFTLSCUTRecordTypeFirst();
     _SSFTLSCUTMidHandshakeRecords();
+    _SSFTLSCUTRecordContent();
 #if _UT_TLSC_TRACES && !_UT_TLSC_PQ_ONLY        /* Their ClientHellos offer X25519 shares */
     _SSFTLSCUTRfc8448Simple();
     _SSFTLSCUTRfc8448Compat();

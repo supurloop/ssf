@@ -752,38 +752,39 @@ G01  SETTLED (decision 2, AR20); code and docs changed 2026-12-20 (FS-29).
      Reproduced on ssffssim: volume with file "x", every read failing at Mount, outcome
      NOT_FORMATTED; flash answering again, Format true; "x" NOT_FOUND. P02 (retry in the port) is
      the only guard, and the ssffs docs do not name this case.
-G02  SETTLED (decisions 1 and 13); docs to be updated. Hostile images. Neither doc states C03 or C04.
+G02  SETTLED (decisions 1 and 13); docs changed 2026-12-21 (92fbb7d0). Hostile images. Neither
+     doc stated C03 or C04.
      ssffsr.md speaks of crafted flash in places, ssffs.md only of a crafted deletion record.
-G03  SETTLED (decision 10, C15); ssffsr code and both docs to be changed.
+G03  SETTLED (decision 10, C15); ssffsr code and docs changed (FSR-8; ssffs.md 92fbb7d0).
      Overlapping Mounts of different volumes. ssffsr.md forbids them: its Mounts share a counter
      (_ssffsrMountCount). ssffs.md does not say; ssffs and the modules it uses have no shared
      writable data but unit-test hooks [object files read].
-G04  Zeroing of stack copies (AS06, LS08): SETTLED (decision 3); docs to be updated.
+G04  Zeroing of stack copies (AS06, LS08): SETTLED (decision 3); docs changed 2026-12-21 (92fbb7d0).
      Timing (AS08, LS09): SETTLED (decisions 4 and 17); spec and docs changed 2026-12-20. AES
      table lookups are accepted as a limit (N15).
-G05  SETTLED (decision 5); docs to be updated.
+G05  SETTLED (decision 5); docs changed 2026-12-21 (92fbb7d0).
      "Never returned as data" (LR09) and "never" in AR06 rest on CRC-32: about 1 in 2^32 for random
      damage. The docs give no figure.
-G06  SETTLED (decision 5); docs to be updated.
+G06  SETTLED (decision 5); docs changed 2026-12-21 (92fbb7d0).
      LS05 after a rollback rests on 64-bit random nonces. The docs say "no keystream
      repeats".
 G07  SETTLED (decision 6, AS10); format, code and docs changed 2026-12-20 (FS-30).
      [ssffs] Size reports the length from the RAM index, unauthenticated; a forged length is seen
      before ReadFile would give AUTH_FAIL. The docs do not say that Size, ListNext and Stat are not
      authenticated.
-G08  SETTLED (decision 7); docs to be updated.
+G08  SETTLED (decision 7); docs changed 2026-12-21 (92fbb7d0).
      Outcome of an attack on availability. With the right key, KEY means "the flash was altered"
      [ssffsr], while AS04 gives the same outcome for a wrong key. No doc tells the application how
      to recover without a format.
-G09  SETTLED (decision 8); docs to be updated.
+G09  SETTLED (decision 8); docs changed 2026-12-21 (92fbb7d0).
      [ssffsr] [experiment] Every single-bit flip of a small log, plain and encrypted: the cursor
      stays or moves back, never forward. After a Reset, each of the 960 flips in the new header
      brought the old records back.
      The docs give the records lost, not where the cursor lands or that a Reset can be undone.
-G10  SETTLED (decision 9, N08); docs to be updated.
+G10  SETTLED (decision 9, N08); docs changed 2026-12-21 (92fbb7d0).
      [ssffs] Two or more files under F05 and removed files that come back are possible but not
      stated as a limit; the docs stop at one decay event.
-G11  SETTLED (decision 11, P11); both docs to be updated.
+G11  SETTLED (decision 11, P11); docs changed 2026-12-21 (92fbb7d0).
      [ssffsr] ssffs.md says that the salt does not bind a volume to a device, so a whole image of
      another volume under the same key mounts. That follows for ssffsr too; ssffsr.md omits it.
 

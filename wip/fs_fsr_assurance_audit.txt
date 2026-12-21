@@ -417,19 +417,20 @@ P  PRECONDITIONS IN THE DOCS
 =====================================================================================================
 P01-P09 P02 to P08 are in the port and threading sections of both docs. P01 and P09 were not checked
      word by word.
-P10 Examples format only on NOT_FORMATTED. How to recover from KEY is not stated (decision 7).
-P11 Advice of a key for each device is missing in both docs (decision 11).
+P10 Examples format only on NOT_FORMATTED. Both docs give the recovery from KEY (decision 7,
+     92fbb7d0).
+P11 Both docs advise a key for each device and volume (decision 11, 92fbb7d0).
 P12-P15 Stated: salt, seed, the format-in-progress flag, and calling Reclaim or Task at idle.
 
 =====================================================================================================
 N  CLAIMS OF MORE THAN THE SPEC GIVES
 =====================================================================================================
-LS05 ssffsr.md says "no keystream repeats" after a rollback; the odds are not given (decision 5).
-     Neither doc gives the CRC-32 odds.
-N04 ssffsr.md does not say that a whole image of another volume under the same key mounts.
-N08 ssffs.md does not list what several decay events can do (decision 9). ssffsr.md does not say
-     that one flip can undo a Reset or move a cursor back (decision 8).
-N14 Not stated in either doc (decision 1).
+LS05 ssffsr.md gives the nonce odds after a rollback, and both docs the CRC-32 odds (decision 5,
+     92fbb7d0).
+N04 Both docs say that a whole image of another volume under the same key mounts (92fbb7d0).
+N08 ssffs.md lists what several decay events can do (decision 9); ssffsr.md says one flip can undo a
+     Reset or move a cursor back (decision 8). 92fbb7d0.
+N14 Both docs state it, with C03 and C04 (decisions 1 and 13, 92fbb7d0).
 C15 Changed with FSR-8: ssffsr.md now allows overlapping Mounts of different volumes.
 
 =====================================================================================================
@@ -472,8 +473,8 @@ T14 NOT MET. No port check for real hardware, and the docs do not say there is n
 =====================================================================================================
 G  DECISIONS STILL TO CARRY OUT
 =====================================================================================================
-Code None (G04 went with AES-2).
-Docs G02, G03, G04 (stack clearing), G05, G06, G08, G09, G10, G11.
+Code None (AES-2 withdrawn).
+Docs None: G02 to G11 carried out in 92fbb7d0.
 
 =====================================================================================================
 NOT TESTED

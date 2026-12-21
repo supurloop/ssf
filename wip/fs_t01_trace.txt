@@ -367,8 +367,10 @@ LS01 SEE      N01, N02.
 LS02 PINNED   _SSFFSRUTRollbackMix: after a rollback, a record of one history put among the other's
               at its own offset; each reads OK with its own content. The whole image from before a
               reformat under the same key mounts and reads (N04).
-LS03 PART     _SSFFSRUTRollbackHead: a whole older image mounts. GAP: one old header or service
-              record replayed.
+LS03 PINNED   _SSFFSRUTRollbackHead: a whole older image mounts. _SSFFSRUTReplay: the head rolled
+              back to before its newest service record gives the older cursor; one sector put back
+              to its use one lap before is taken, its newer records gone with no sign, the rest
+              reading OK.
 LS05 PINNED   _SSFFSRUTEncryptNonce (no counter block repeats without a rollback),
               _SSFFSRUTRollbackNonce and _SSFFSRUTRollbackHead (new nonces after one). The odds: NOT
               OBS.
@@ -399,4 +401,4 @@ N13  NOT OBS  Outside the module's reach.
 N14  SEE      C03, C04 (fuzzers, ASan builds).
 N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
 
-PINNED 18, PART 9, GAP 4, NOT OBS 10, SEE 8.
+PINNED 19, PART 8, GAP 4, NOT OBS 10, SEE 8.

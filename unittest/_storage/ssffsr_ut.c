@@ -6303,6 +6303,68 @@ static void _SSFFSRUTRollbackNonce(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests the limit LS03: genuine old service records and sector headers replayed in place   */
+/* are taken. The head rolled back to before its newest service record: the cursor is the older  */
+/* one. A sector put back to its use one lap before: Mount takes the volume, the sector's newer  */
+/* records are gone with no sign, and every record left reads OK.                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTReplay(void)
+{
+    static uint8_t img[sizeof(_ssfFSRUTMem)];
+    static uint8_t rec[SSF_FSR_MAX_RECORD];
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    size_t readLen;
+    uint64_t c1;
+    uint64_t end;
+    uint32_t pos;
+    uint16_t s0;
+    uint16_t window;
+
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+
+    /* The newest service record removed: the older cursor counts */
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+    c1 = vol.endOffset;
+    SSF_ASSERT(SSFFSRService(&vol, 0, c1, &outcome) && (outcome == SSF_FSR_OUTCOME_OK));
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+    pos = ((uint32_t)vol.head * SSF_FSR_SECTOR_SIZE) + vol.headPos;
+    SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, &outcome) && (outcome == SSF_FSR_OUTCOME_OK));
+    SSFFSRUnmount(&vol);
+    memset(&_ssfFSRUTMem[pos], 0xff, SSF_FSR_SECTOR_SIZE - (pos % SSF_FSR_SECTOR_SIZE));
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == c1);
+    SSFFSRUnmount(&vol);
+
+    /* Sector s0 after its first use kept; the ring goes round until s0 is the head again */
+    _SSFFSRUTFreshVolume(&vol);
+    s0 = vol.head;
+    while (vol.head == s0) _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
+    SSFFSRUnmount(&vol);
+    memcpy(img, _ssfFSRUTMem, sizeof(img));
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    while (vol.head != s0) _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
+    end = vol.endOffset;
+    window = vol.windowCount;
+    SSFFSRUnmount(&vol);
+
+    /* s0's old header and records put back: taken, s0's newer records gone, the rest OK */
+    memcpy(&_ssfFSRUTMem[(size_t)s0 * SSF_FSR_SECTOR_SIZE],
+           &img[(size_t)s0 * SSF_FSR_SECTOR_SIZE], SSF_FSR_SECTOR_SIZE);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.head != s0) && (vol.windowCount == (window - 1u)) && (vol.endOffset < end));
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    while (SSFFSRReadRecord(&vol, &reader, rec, sizeof(rec), &readLen, &outcome))
+    { SSF_ASSERT(outcome == SSF_FSR_OUTCOME_OK); }
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_END) && (SSFFSRTell(&reader) == vol.endOffset));
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+    _ssfFSRUTKeyOpt = NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the limits LS02 and N04: after a rollback, records of two histories mix at their   */
 /* own offsets and each reads OK; a whole image of the volume from before a reformat, under the  */
 /* same key, mounts and reads as genuine.                                                        */
@@ -7508,6 +7570,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTRollbackNonce();
     _SSFFSRUTRollbackHead();
     _SSFFSRUTRollbackMix();
+    _SSFFSRUTReplay();
     _SSFFSRUTImageScan();
 
     /* The reader model and the threaded test again on an encrypted volume */

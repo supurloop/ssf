@@ -1,8 +1,8 @@
 SSFFS AND SSFFSR CRYPTO EVIDENCE IN THE REPO (T09)
 =================================================
 Plan date  : 2026-12-21
-Status     : Decisions D1 to D4 settled 2026-12-21. S1 done (image scan unit tests); S2 to S5
-             open.
+Status     : Decisions D1 to D4 settled 2026-12-21. S1 done (image scan unit tests), S2 done
+             (tools/deadstack); S3 to S5 open.
 Scope      : audit item 14. Spec entry T09: standard vectors for each primitive; a check that no
              (key, counter block) repeats across LS05's cases; a scan of flash images, and of dead
              stack at each supported compiler and optimization level, for plaintext and keys
@@ -40,6 +40,8 @@ c  Branch check: tools/ctcheck cases for encrypted ssffs and ssffsr calls (AS08,
 --------
 S1  Image scan, test first: shown failing on a mutant that programs plaintext or a key.
 S2  Dead-stack scan; run at every level; the planted control and the three mutants caught.
+    DONE: gcc and clang, -O0 to -O3 and -Os, PU 1 and 16 (20 builds, about 4 s): no hit;
+    ssffs_AS06_src, ssffsr_LS08_ctr and ssffsr_LS08_fmt each caught in all 20 builds.
 S3  ctcheck cases; run at the tool's defaults and -O2; the planted case and ssffs_AS08_ct caught.
 S4  Mutant headers and README updated for the mutants now caught (Caught-by names the check).
 S5  Audit: T09, AS01, AS06, AS08, LS01, LS08, LS09; summary counts.
@@ -54,6 +56,12 @@ D2  The dead-stack scan is a new host tool, tools/deadstack, built at gcc and cl
 D3  Known hits are listed in the tool (gcc -O3, ssffs WriteFile and ReadFile, SIV key: AES-2)
     and printed as KNOWN without failing the run. Any other hit, or a listed one that no longer
     occurs, fails it.
+    Found at S2: the list is empty. The AES-2 hit was the host's dynamic linker: the first
+    call to a libc function through the PLT saves the vector registers on the stack, and one
+    still held key bytes. On the code where AES-2 was found (83150f1e), gcc -O3 PU 16 shows the
+    two hits with lazy binding and none with -z now. A target build, linked statically, has no
+    lazy binding; the tool links with -z now. The same artifact put a recKey CMAC subkey on
+    the stack at gcc -O1 PU 16 after WriteFile before -z now.
 D4  The ctcheck driver picks keys, contents and the ssffsr seed before the measured calls so
     that every call's counter blocks carry the same way; whole traces are still compared.
 

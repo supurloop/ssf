@@ -480,8 +480,7 @@ NOT TESTED
 =====================================================================================================
 - Real flash, ssfnand under these probes, ARM and other cross targets, 32-bit, big endian.
 - Timing: instruction traces under qemu (tools/ctcheck), not cycles on hardware.
-- The full ssf suite last passed on 69e9768. It was not run again for the audit (no code had
-  changed) or after the FS-31, FS-29, FS-34, FS-32, FSR-8, FSR-9, FSR-10, FS-30 and FS-33 fixes
-  (targeted checks only).
+- The full ssf suite passed on bca07e2e (2026-12-21), after all the fixes above: 81 of 81 modules,
+  and ssffs-p1, ssffsr-p1 and ssfnand-upper-p1 and -p16. Before that it last passed on 69e9768.
 - FS-32 on an encrypted volume; FS-31 on real read errors.
 - Mutants remove one mechanism each. Where an entry has several, the others were not all removed.

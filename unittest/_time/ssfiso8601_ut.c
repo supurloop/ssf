@@ -56,6 +56,20 @@
 #define SSF_ISO8601_UT_FRAC_STRIDE (997ul)
 #endif /* SSF_ISO8601_EXHAUSTIVE_UNIT_TEST */
 
+/* Ticks of the first second the per-tick checks use: every tick at SSF_TICKS_PER_SEC 1000, */
+/* else 1000 spread evenly from 0 to the last tick (all of them would take hours or longer)  */
+#define SSF_ISO8601_UT_TICK_SAMPLES (1000u)
+#define SSF_ISO8601_UT_TICK(i) ((((SSFPortTick_t)(i)) * (SSF_TICKS_PER_SEC - 1u)) / \
+                                (SSF_ISO8601_UT_TICK_SAMPLES - 1u))
+
+/* Ticks in pseudo fraction ms, the 3 digits SSFISO8601UnixToISO() adds without sec precision */
+#define SSF_ISO8601_UT_PSEUDO_TICKS(ms) (((SSFPortTick_t)(ms)) * (SSF_TICKS_PER_SEC / 1000u))
+
+/* Whether an ISO string with digits fraction digits, and a zone or not, converts as configured */
+#define SSF_ISO8601_UT_ISO_OK(digits, hasZone) \
+    ((((SSF_ISO8601_ALLOW_FSEC_TRUNC) == 1u) || ((digits) <= SSF_DTIME_SYS_PREC)) && \
+     ((hasZone) || ((SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX) == 1u)))
+
 /* Count of distinct fraction values for each fraction width */
 static const uint32_t _ssfISO8601UTFracLim[SSF_ISO8601_UT_NUM_FRAC_WIDTHS] =
 {
@@ -138,6 +152,15 @@ static void _SSFISO8601UTFracCheck(uint32_t numDigsIdx, uint32_t frac)
         default:
         SSF_ERROR();
     }
+#if SSF_ISO8601_ALLOW_FSEC_TRUNC == 0
+    /* Are there more fraction digits than the system keeps? */
+    if ((numDigsIdx + 1u) > SSF_DTIME_SYS_PREC)
+    {
+        /* Yes, the conversion fails rather than truncate */
+        SSF_ASSERT(SSFISO8601ISOToUnix(isoStr, &unixSys, &zoneOffsetMin) == false);
+        return;
+    }
+#endif
     SSF_ASSERT(SSFISO8601ISOToUnix(isoStr, &unixSys, &zoneOffsetMin));
 
     switch(numDigsIdx)
@@ -621,6 +644,7 @@ void SSFISO8601UnitTest(void)
     uint32_t ii;
     uint32_t j;
     uint32_t jmax;
+    uint32_t tick;
     int8_t sign;
     char isoStr[SSFISO8601_MAX_SIZE] = "";
 
@@ -819,36 +843,58 @@ void SSFISO8601UnitTest(void)
 
     /* Test failure cases for SSFISO8601ISOToUnix() */
     SSF_ASSERT(SSFISO8601ISOToUnix("1970-02-29T00:00:00Z", &unixSysOut, &zoneOffsetMin) == false);
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59", &unixSys, &zoneOffsetMin));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(0u, false));
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59 ", &unixSys, &zoneOffsetMin) == false);
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59Z ", &unixSys, &zoneOffsetMin) == false);
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234567", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345678", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456789", &unixSys, &zoneOffsetMin));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(1u, false));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(2u, false));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(3u, false));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(4u, false));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(5u, false));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(6u, false));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234567", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(7u, false));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345678", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(8u, false));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456789", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(9u, false));
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1+01", &unixSys, &zoneOffsetMin));
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12+01", &unixSys, &zoneOffsetMin));
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123+01", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234+01", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345+01", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456+01", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234567+01", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345678+01", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456789+01", &unixSys, &zoneOffsetMin));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234+01", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(4u, true));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345+01", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(5u, true));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456+01", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(6u, true));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234567+01", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(7u, true));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345678+01", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(8u, true));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456789+01", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(9u, true));
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1+01:02", &unixSys, &zoneOffsetMin));
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12+01:02", &unixSys, &zoneOffsetMin));
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123+01:02", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234+01:02", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345+01:02", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456+01:02", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234567+01:02", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345678+01:02", &unixSys, &zoneOffsetMin));
-    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456789+01:02", &unixSys, &zoneOffsetMin));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234+01:02", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(4u, true));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345+01:02", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(5u, true));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456+01:02", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(6u, true));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1234567+01:02", &unixSys, &zoneOffsetMin) ==
+               SSF_ISO8601_UT_ISO_OK(7u, true));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.12345678+01:02", &unixSys,
+                                   &zoneOffsetMin) == SSF_ISO8601_UT_ISO_OK(8u, true));
+    SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.123456789+01:02", &unixSys,
+                                   &zoneOffsetMin) == SSF_ISO8601_UT_ISO_OK(9u, true));
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59+01", &unixSys, &zoneOffsetMin));
 
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59.1 ", &unixSys, &zoneOffsetMin) == false);
@@ -979,8 +1025,9 @@ void SSFISO8601UnitTest(void)
     SSF_ASSERT(SSFISO8601ISOToUnix("2199-12-31T23:59:59-00:00a", &unixSys, &zoneOffsetMin) == false);
 
     /* Test sec precision */
-    for (unixSys = 0; unixSys < SSF_TICKS_PER_SEC; unixSys++)
+    for (tick = 0; tick < SSF_ISO8601_UT_TICK_SAMPLES; tick++)
     {
+        unixSys = SSF_ISO8601_UT_TICK(tick);
         SSF_ASSERT(SSFISO8601UnixToISO(unixSys, true, false, 0, SSF_ISO8601_ZONE_UTC, 0, isoStr,
                                        sizeof(isoStr)));
         SSF_ASSERT(SSFIsDigit(isoStr[0]));
@@ -1037,8 +1084,9 @@ void SSFISO8601UnitTest(void)
         SSF_ASSERT(unixSys == unixSysOut);
     }
 
-    for (unixSys = 0; unixSys < SSF_TICKS_PER_SEC; unixSys++)
+    for (tick = 0; tick < SSF_ISO8601_UT_TICK_SAMPLES; tick++)
     {
+        unixSys = SSF_ISO8601_UT_TICK(tick);
         for (hour = 0; hour <= SSF_TS_HOUR_MAX; hour++)
         {
             SSF_ASSERT(SSFISO8601UnixToISO(unixSys, true, false, 0, SSF_ISO8601_ZONE_OFFSET_HH,
@@ -1106,8 +1154,9 @@ void SSFISO8601UnitTest(void)
         }
     }
 
-    for (unixSys = 0; unixSys < SSF_TICKS_PER_SEC; unixSys++)
+    for (tick = 0; tick < SSF_ISO8601_UT_TICK_SAMPLES; tick++)
     {
+        unixSys = SSF_ISO8601_UT_TICK(tick);
         for (hour = 0; hour <= SSF_TS_HOUR_MAX; hour++)
         {
             for (minute = 0; minute <= SSF_TS_MIN_MAX; minute++)
@@ -1189,8 +1238,9 @@ void SSFISO8601UnitTest(void)
         }
     }
 
-    for (unixSys = 0; unixSys < SSF_TICKS_PER_SEC; unixSys++)
+    for (tick = 0; tick < SSF_ISO8601_UT_TICK_SAMPLES; tick++)
     {
+        unixSys = SSF_ISO8601_UT_TICK(tick);
         for (hour = 0; hour <= SSF_TS_HOUR_MAX; hour++)
         {
             for (minute = 0; minute <= SSF_TS_MIN_MAX; minute++)
@@ -1246,10 +1296,14 @@ void SSFISO8601UnitTest(void)
                 SSF_ASSERT(isoStr[29] == 0);
                 SSF_ASSERT(unixSys == strtoul(&isoStr[20], NULL, 10));
         #endif
+#if SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX == 1
                 SSF_ASSERT(SSFISO8601ISOToUnix(isoStr, &unixSysOut, &zoneOffsetMin));
                 SSF_ASSERT(unixSys == (unixSysOut - ((((SSFPortTick_t)hour * SSFDTIME_MIN_IN_HOUR) +
                                                      minute) * SSFDTIME_SEC_IN_MIN * SSF_TICKS_PER_SEC)));
                 SSF_ASSERT(zoneOffsetMin == SSFISO8601_INVALID_ZONE_OFFSET);
+#else
+                SSF_ASSERT(SSFISO8601ISOToUnix(isoStr, &unixSysOut, &zoneOffsetMin) == false);
+#endif
             }
         }
     }
@@ -1280,26 +1334,15 @@ void SSFISO8601UnitTest(void)
         SSF_ASSERT(SSFIsDigit(isoStr[17]));
         SSF_ASSERT(SSFIsDigit(isoStr[18]));
         SSF_ASSERT(isoStr[19] == '.');
-#if SSF_DTIME_SYS_PREC == 3
+        /* Without system precision only the 3 pseudo digits follow, read back as milliseconds */
         SSF_ASSERT(SSFIsDigit(isoStr[20]));
         SSF_ASSERT(SSFIsDigit(isoStr[21]));
         SSF_ASSERT(SSFIsDigit(isoStr[22]));
         SSF_ASSERT(isoStr[23] == 'Z');
         SSF_ASSERT(isoStr[24] == 0);
         SSF_ASSERT(i == strtoul(&isoStr[20], NULL, 10));
-#elif SSF_DTIME_SYS_PREC == 6
-        SSF_ASSERT(SSFIsDigit(isoStr[20]));
-        SSF_ASSERT(SSFIsDigit(isoStr[21]));
-        SSF_ASSERT(SSFIsDigit(isoStr[22]));
-        SSF_ASSERT(SSFIsDigit(isoStr[23]));
-        SSF_ASSERT(SSFIsDigit(isoStr[24]));
-        SSF_ASSERT(SSFIsDigit(isoStr[25]));
-        SSF_ASSERT(isoStr[26] == 'Z');
-        SSF_ASSERT(isoStr[27] == 0);
-        SSF_ASSERT(i == strtoul(&isoStr[23], NULL, 10));
-#endif
         SSF_ASSERT(SSFISO8601ISOToUnix(isoStr, &unixSysOut, &zoneOffsetMin));
-        SSF_ASSERT((unixSys + i) == unixSysOut);
+        SSF_ASSERT((unixSys + SSF_ISO8601_UT_PSEUDO_TICKS(i)) == unixSysOut);
     }
 
     unixSys = 0;
@@ -1330,7 +1373,6 @@ void SSFISO8601UnitTest(void)
             SSF_ASSERT(SSFIsDigit(isoStr[17]));
             SSF_ASSERT(SSFIsDigit(isoStr[18]));
             SSF_ASSERT(isoStr[19] == '.');
-    #if SSF_DTIME_SYS_PREC == 3
             SSF_ASSERT(SSFIsDigit(isoStr[20]));
             SSF_ASSERT(SSFIsDigit(isoStr[21]));
             SSF_ASSERT(SSFIsDigit(isoStr[22]));
@@ -1339,19 +1381,8 @@ void SSFISO8601UnitTest(void)
             SSF_ASSERT(SSFIsDigit(isoStr[25]));
             SSF_ASSERT(isoStr[26] == 0);
             SSF_ASSERT(i == strtoul(&isoStr[20], NULL, 10));
-    #elif SSF_DTIME_SYS_PREC == 6
-            SSF_ASSERT(SSFIsDigit(isoStr[20]));
-            SSF_ASSERT(SSFIsDigit(isoStr[21]));
-            SSF_ASSERT(SSFIsDigit(isoStr[22]));
-            SSF_ASSERT(SSFIsDigit(isoStr[23]));
-            SSF_ASSERT(SSFIsDigit(isoStr[24]));
-            SSF_ASSERT(SSFIsDigit(isoStr[25]));
-            SSF_ASSERT(isoStr[26] == 'Z');
-            SSF_ASSERT(isoStr[27] == 0);
-            SSF_ASSERT(i == strtoul(&isoStr[23], NULL, 10));
-    #endif
             SSF_ASSERT(SSFISO8601ISOToUnix(isoStr, &unixSysOut, &zoneOffsetMin));
-            SSF_ASSERT((unixSys + i) == unixSysOut);
+            SSF_ASSERT((unixSys + SSF_ISO8601_UT_PSEUDO_TICKS(i)) == unixSysOut);
             SSF_ASSERT(zoneOffsetMin == (int16_t)(hour * SSFDTIME_MIN_IN_HOUR));
         }
     }
@@ -1387,7 +1418,6 @@ void SSFISO8601UnitTest(void)
                 SSF_ASSERT(SSFIsDigit(isoStr[17]));
                 SSF_ASSERT(SSFIsDigit(isoStr[18]));
                 SSF_ASSERT(isoStr[19] == '.');
-        #if SSF_DTIME_SYS_PREC == 3
                 SSF_ASSERT(SSFIsDigit(isoStr[20]));
                 SSF_ASSERT(SSFIsDigit(isoStr[21]));
                 SSF_ASSERT(SSFIsDigit(isoStr[22]));
@@ -1399,19 +1429,8 @@ void SSFISO8601UnitTest(void)
                 SSF_ASSERT(SSFIsDigit(isoStr[28]));
                 SSF_ASSERT(isoStr[29] == 0);
                 SSF_ASSERT(i == strtoul(&isoStr[20], NULL, 10));
-        #elif SSF_DTIME_SYS_PREC == 6
-                SSF_ASSERT(SSFIsDigit(isoStr[20]));
-                SSF_ASSERT(SSFIsDigit(isoStr[21]));
-                SSF_ASSERT(SSFIsDigit(isoStr[22]));
-                SSF_ASSERT(SSFIsDigit(isoStr[23]));
-                SSF_ASSERT(SSFIsDigit(isoStr[24]));
-                SSF_ASSERT(SSFIsDigit(isoStr[25]));
-                SSF_ASSERT(isoStr[26] == 'Z');
-                SSF_ASSERT(isoStr[27] == 0);
-                SSF_ASSERT(i == strtoul(&isoStr[23], NULL, 10));
-        #endif
                 SSF_ASSERT(SSFISO8601ISOToUnix(isoStr, &unixSysOut, &zoneOffsetMin));
-                SSF_ASSERT((unixSys + i) == unixSysOut);
+                SSF_ASSERT((unixSys + SSF_ISO8601_UT_PSEUDO_TICKS(i)) == unixSysOut);
                 SSF_ASSERT(zoneOffsetMin == (int16_t)((hour * SSFDTIME_MIN_IN_HOUR) + minute));
             }
         }
@@ -1453,17 +1472,21 @@ void SSFISO8601UnitTest(void)
                 SSF_ASSERT(SSFIsDigit(isoStr[22]));
                 SSF_ASSERT(isoStr[23] == 0);
                 SSF_ASSERT(i == strtoul(&isoStr[20], NULL, 10));
+#if SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX == 1
                 SSF_ASSERT(SSFISO8601ISOToUnix(isoStr, &unixSysOut, &zoneOffsetMin));
-                SSF_ASSERT((unixSys + i) == (unixSysOut - ((((SSFPortTick_t)hour *
-                                                             SSFDTIME_MIN_IN_HOUR) + minute) *
-                                                             SSFDTIME_SEC_IN_MIN *
-                                                             SSF_TICKS_PER_SEC)));
+                SSF_ASSERT((unixSys + SSF_ISO8601_UT_PSEUDO_TICKS(i)) ==
+                           (unixSysOut - ((((SSFPortTick_t)hour * SSFDTIME_MIN_IN_HOUR) +
+                                           minute) * SSFDTIME_SEC_IN_MIN * SSF_TICKS_PER_SEC)));
                 SSF_ASSERT(zoneOffsetMin == SSFISO8601_INVALID_ZONE_OFFSET);
+#else
+                SSF_ASSERT(SSFISO8601ISOToUnix(isoStr, &unixSysOut, &zoneOffsetMin) == false);
+#endif
             }
         }
     }
 
-    /* Test sec precision and pseudo-sec precision simultaneously */
+#if SSF_DTIME_SYS_PREC != 9
+    /* Test sec precision and pseudo-sec precision simultaneously (not allowed at precision 9) */
     unixSys = 0;
     for (i = 0; i < 1000; i++)
     {
@@ -1489,30 +1512,12 @@ void SSFISO8601UnitTest(void)
         SSF_ASSERT(SSFIsDigit(isoStr[17]));
         SSF_ASSERT(SSFIsDigit(isoStr[18]));
         SSF_ASSERT(isoStr[19] == '.');
-#if SSF_DTIME_SYS_PREC == 3
-        SSF_ASSERT(SSFIsDigit(isoStr[20]));
-        SSF_ASSERT(SSFIsDigit(isoStr[21]));
-        SSF_ASSERT(SSFIsDigit(isoStr[22]));
-        SSF_ASSERT(SSFIsDigit(isoStr[23]));
-        SSF_ASSERT(SSFIsDigit(isoStr[24]));
-        SSF_ASSERT(SSFIsDigit(isoStr[25]));
-        SSF_ASSERT(isoStr[26] == 'Z');
-        SSF_ASSERT(isoStr[27] == 0);
-        SSF_ASSERT(i == strtoul(&isoStr[23], NULL, 10));
-#elif SSF_DTIME_SYS_PREC == 6
-        SSF_ASSERT(SSFIsDigit(isoStr[20]));
-        SSF_ASSERT(SSFIsDigit(isoStr[21]));
-        SSF_ASSERT(SSFIsDigit(isoStr[22]));
-        SSF_ASSERT(SSFIsDigit(isoStr[23]));
-        SSF_ASSERT(SSFIsDigit(isoStr[24]));
-        SSF_ASSERT(SSFIsDigit(isoStr[25]));
-        SSF_ASSERT(SSFIsDigit(isoStr[26]));
-        SSF_ASSERT(SSFIsDigit(isoStr[27]));
-        SSF_ASSERT(SSFIsDigit(isoStr[28]));
-        SSF_ASSERT(isoStr[29] == 'Z');
-        SSF_ASSERT(isoStr[30] == 0);
-        SSF_ASSERT(i == strtoul(&isoStr[26], NULL, 10));
-#endif
+        /* SSF_DTIME_SYS_PREC system digits, then the 3 pseudo digits */
+        for (j = 20u; j < (20u + SSF_DTIME_SYS_PREC + 3u); j++)
+        { SSF_ASSERT(SSFIsDigit(isoStr[j])); }
+        SSF_ASSERT(isoStr[20u + SSF_DTIME_SYS_PREC + 3u] == 'Z');
+        SSF_ASSERT(isoStr[21u + SSF_DTIME_SYS_PREC + 3u] == 0);
+        SSF_ASSERT(i == strtoul(&isoStr[20u + SSF_DTIME_SYS_PREC], NULL, 10));
 #if SSF_ISO8601_ALLOW_FSEC_TRUNC == 1
         SSF_ASSERT(SSFISO8601ISOToUnix(isoStr, &unixSysOut, &zoneOffsetMin));
         SSF_ASSERT(unixSys == unixSysOut);
@@ -1520,6 +1525,7 @@ void SSFISO8601UnitTest(void)
         SSF_ASSERT(SSFISO8601ISOToUnix(isoStr, &unixSysOut, &zoneOffsetMin) == false);
 #endif
     }
+#endif /* SSF_DTIME_SYS_PREC */
 
 #if SSF_ISO8601_EXHAUSTIVE_UNIT_TEST == 1
     _SSFISO8601UTParallel(SSF_ISO8601_UT_WORK_SEC, 0, SSFDTIME_UNIX_EPOCH_SEC_MIN,

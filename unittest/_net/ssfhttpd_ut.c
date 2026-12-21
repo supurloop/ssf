@@ -689,6 +689,10 @@ static void _SSFHTTPDUTAdmission(void)
     SSF_ASSERT(_SSFHTTPDUTNoneListening());
 }
 
+/* The linger time in ms, for _SSFHTTPDUTRun() (which takes ms, not ticks) */
+#define SSF_HTTPD_UT_LINGER_MS \
+    ((uint32_t)((SSF_HTTPD_CONFIG_LINGER_TICKS * 1000ull) / SSF_TICKS_PER_SEC))
+
 /* --------------------------------------------------------------------------------------------- */
 /* Runs Task() until no connection is open or ms milliseconds pass; returns the last child used. */
 /* --------------------------------------------------------------------------------------------- */
@@ -1772,7 +1776,7 @@ static void _SSFHTTPDUTRespond(void)
     _utScript.rxChunk = sizeof(SSF_HTTPD_UT_REQ_CLOSE("/r")) - 1u;     /* The rest comes later */
     _SSFHTTPDUTOpen(SSF_HTTPD_UT_REQ_CLOSE("/r") "GARBAGE" SSF_HTTPD_UT_REQ("/r"), 82u);
     start = SSFPortGetTick64();
-    uc = _SSFHTTPDUTRun(SSF_HTTPD_CONFIG_LINGER_TICKS * 3u);
+    uc = _SSFHTTPDUTRun(SSF_HTTPD_UT_LINGER_MS * 3u);
     took = SSFPortGetTick64() - start;
     SSF_ASSERT((took >= SSF_HTTPD_CONFIG_LINGER_TICKS) &&
                (took < (SSF_HTTPD_CONFIG_LINGER_TICKS + (SSF_TICKS_PER_SEC / 2u))));
@@ -1785,7 +1789,7 @@ static void _SSFHTTPDUTRespond(void)
     _utScript.isLingerSend = true;
     _SSFHTTPDUTOpen(SSF_HTTPD_UT_REQ_CLOSE("/r"), sizeof(SSF_HTTPD_UT_REQ_CLOSE("/r")) - 1u);
     start = SSFPortGetTick64();
-    uc = _SSFHTTPDUTRun(SSF_HTTPD_CONFIG_LINGER_TICKS * 3u);
+    uc = _SSFHTTPDUTRun(SSF_HTTPD_UT_LINGER_MS * 3u);
     took = SSFPortGetTick64() - start;
     SSF_ASSERT((took >= SSF_HTTPD_CONFIG_LINGER_TICKS) &&
                (took < (SSF_HTTPD_CONFIG_LINGER_TICKS + (SSF_TICKS_PER_SEC / 2u))));

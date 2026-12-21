@@ -1,0 +1,91 @@
+SSFISO8601 REFACTOR PLAN
+========================
+Date   : 2026-12-21
+Scope  : _time/ssfiso8601.c (381 raw lines, 2 functions, both above CC 20). With the file
+         systems left out, SSFISO8601ISOToUnix (CC 79) is the worst function in the library.
+Goal   : no function above CC 20; same result and outputs for every input; public API
+         (ssfiso8601.h) unchanged; no M4 stack peak or size growth the plan does not justify.
+Status : I0 done; I1 next.
+
+DECISIONS (2026-12-21)
+---------
+  - Config rows: four permanent features.sh rows (ticks 1e6, ticks 1e9, ALLOW_FSEC_TRUNC 0,
+    ALLOW_NO_ZONE_ISO_TO_UNIX 0) running the ssfdtime and ssfiso8601 tests. Before I0 no row
+    varied them, so the tests' precision 6 / 9 branches and both options at 0 never ran.
+  - Behaviour gaps: pinned as they are. A gap a mutant exposes gets a test pinning today's
+    result; anything that looks wrong against the documented format is recorded here as a
+    finding, not fixed in this plan.
+
+BASELINE (tools/stack-usage, Cortex-M4 -Os, unit tests off, at d0a32cb9)
+--------
+  ssfiso8601.o text 1739 B.
+  SSFISO8601ISOToUnix frame 128 B, peak 216 B (> SSFDecStrToXInt 88).
+  SSFISO8601UnixToISO frame 96 B, peak 160 B (> SSFDecUIntToStrPadded > ... ).
+
+FUNCTIONS ABOVE CC 20
+---------------------
+  CC   Lines  Function
+  79   188    SSFISO8601ISOToUnix   (six fixed fields, fraction, zone, end, conversion)
+  28   114    SSFISO8601UnixToISO   (checks, local-time adjustment, fields, fraction, zone)
+
+ITEMS (in the order they are done)
+-----
+I0. features.sh rows ticksus, ticksns, isofsec0, isonozone0, run on today's code (baseline).
+                                                                                   DONE
+    Result: the rows map SSF_ISO8601_* to _opt/ssfiso8601_opt.h and SSF_TICKS_PER_SEC to
+      ssfport.h (written (1000000ull) / (1000000000ull): the script's usual "u" suffix would make
+      them 32-bit and overflow second-scaled products), and run SSFDTimeUnitTest and
+      SSFISO8601UnitTest. ssfdtime passed in all four as it was. ssfiso8601 could not run in
+      any of them; every problem was in the test, none in the library:
+        - Four loops visited every tick of one second (some for every hour and minute too):
+          ~1.4 M conversions at 1000 ticks, ~1.4 G (hours) at 1e6, never finishing at 1e9.
+          They now take SSF_ISO8601_UT_TICK_SAMPLES (1000) ticks spread from 0 to the last
+          tick: exactly 0..999 at 1000 ticks, so the default build checks the same values.
+        - Without sec precision, UnixToISO adds only the 3 pseudo digits (as documented), read
+          back as milliseconds; the precision 6 / 9 branches expected 6 digits and i ticks.
+          SSF_ISO8601_UT_PSEUDO_TICKS(ms) is i at 1000 ticks.
+        - Sec precision with pseudo digits: SYS_PREC digits then 3, written in terms of
+          SSF_DTIME_SYS_PREC; compiled out at precision 9, where the library's precondition
+          forbids the pair.
+        - Literal strings with more fraction digits than the system keeps, or with no zone,
+          were expected to convert in every configuration. SSF_ISO8601_UT_ISO_OK(digits,
+          hasZone) gives the result the options document; true in the default build. The
+          fraction helper and two local-time blocks likewise.
+      Scratch builds: default, 1e6, 1e9, FSEC_TRUNC 0, NO_ZONE 0 all pass, 0 warnings.
+      ISO8601 test time unchanged in the default build (about 30 s with ssfdtime); 1e9 about
+      2.5 min. Test file: lines over 100 columns 56 -> 55; namecheck findings unchanged.
+      ticksns also built the HTTPD test at 1e9 ticks for the first time: _SSFHTTPDUTRun()
+        takes ms, but two callers passed SSF_HTTPD_CONFIG_LINGER_TICKS * 3 (ticks; equal to ms
+        only at 1000 ticks), a uint32_t overflow at 1e9 (-Woverflow). They now pass
+        SSF_HTTPD_UT_LINGER_MS * 3, the same 6000 ms at 1000 ticks; HTTPD test and
+        httpdlinger1 pass.
+      features.sh ticksus ticksns isofsec0 isonozone0: 0 warnings, every test passes.
+      userfile: every test passes, but 3 warnings that predate this plan: since d81676c9
+        (2026-12-11) the ssffs-p1 objects get -DSSF_FS_WORK_BUF_SIZE=8 on the command line,
+        and the userfile option file #defines it again (redefinition warning). Left for the
+        file system work.
+
+I1. ISOToUnix: one helper for the fixed fields (year 4 digits, then month, day, hour, minute,
+    second 2 digits): the digits, the separator from the field's allowed set, the range;
+    outputs the value. Replaces six copies of the same check.
+
+I2. ISOToUnix: the fractional-second field as a helper (digit count, terminator, the
+    ALLOW_FSEC_TRUNC refusal, scaling to SSF_DTIME_SYS_PREC).
+
+I3. ISOToUnix: the zone field as a helper (Z, +-HH, +-HH:MM, none per
+    ALLOW_NO_ZONE_ISO_TO_UNIX). Expected: ISOToUnix ~12.
+
+I4. UnixToISO: the local-time adjustment and the zone suffix as helpers; expected ~10. Its
+    six lines over 100 columns and its stray indentation are fixed with it.
+
+I5. File split                                                                   NOT PLANNED
+
+CHECKS FOR EACH ITEM
+--------------------
+  - ssfdtime and ssfiso8601 unit tests built alone, default build and the four configurations
+    of the I0 rows (scratch builds).
+  - Mutants on the code the item moved, each built from its own copy, in those
+    configurations; a survivor gets a test (red, then green) or is argued equivalent here.
+  - -Werror -pedantic -Wmissing-prototypes builds; namecheck; M4 text, frames and peaks.
+  - After the last item: features.sh ticksus ticksns isofsec0 isonozone0 userfile in one
+    invocation. No fuzz harness covers ssfiso8601. Full suite and cross test only if asked.

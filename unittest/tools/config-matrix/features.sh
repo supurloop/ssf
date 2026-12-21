@@ -169,6 +169,15 @@
 #   sntpcpoll1   SSF_SNTPC_CONFIG_IO_POLL_TICKS 1
 #   sntpcpivot0, sntpcpivotmax   SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX 0 (1970) and 2085978496 (2036)
 #
+# Time base and ISO 8601 options (wip/ssfiso8601_refactor_plan.txt I0); these rows run only the
+# ssfdtime and ssfiso8601 tests:
+#
+#   ticksus, ticksns     SSF_TICKS_PER_SEC 1000000 and 1000000000 (second fractions of 6 and 9
+#                        digits; the default 1000 gives 3)
+#   isofsec0             SSF_ISO8601_ALLOW_FSEC_TRUNC 0 (more fraction digits than the system
+#                        keeps fail the conversion)
+#   isonozone0           SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX 0 (a string without a zone fails)
+#
 # (ssfsm's pools at ssfsntpc's own floor, 1 timer and 3 events, cannot be a row: ssfhttpc in the
 # same build refuses pools below its floor at compile time. wip/sntpc_plan.txt 17.7 runs it apart.)
 #
@@ -403,6 +412,10 @@ sntpcdist16k|SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS=16000
 sntpcpoll1|SSF_SNTPC_CONFIG_IO_POLL_TICKS=1
 sntpcpivot0|SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX=0
 sntpcpivotmax|SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX=2085978496
+ticksus|SSF_TICKS_PER_SEC=(1000000ull)
+ticksns|SSF_TICKS_PER_SEC=(1000000000ull)
+isofsec0|SSF_ISO8601_ALLOW_FSEC_TRUNC=0
+isonozone0|SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX=0
 "
 
 # Header that holds a macro's #define, from its prefix
@@ -432,6 +445,8 @@ _opt_header() {
         SSF_FS_*)           echo _opt/ssffs_opt.h ;;
         SSF_FSR_*)          echo _opt/ssffsr_opt.h ;;
         SSF_CFG_*)          echo _opt/ssfcfg_opt.h ;;
+        SSF_ISO8601_*)      echo _opt/ssfiso8601_opt.h ;;
+        SSF_TICKS_PER_SEC)  echo ssfport.h ;;
         SSF_CONFIG_*)       echo ssfport.h ;;
         *)                  echo "" ;;
     esac
@@ -519,6 +534,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         fsr*) vt="$FSR_TESTS" ;;
         fs*) vt="$FS_TESTS" ;;
         sntpc*) vt="$SNTP_TESTS" ;;
+        ticks*|iso*) vt="SSFDTimeUnitTest SSFISO8601UnitTest" ;;
         hmacsha3) vt="$HMAC_TESTS" ;;
         sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFSLHDSAUnitTest SSFX509UnitTest"
                  vt="$vt SSFCMSUnitTest" ;;

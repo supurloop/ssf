@@ -3623,6 +3623,70 @@ static void _SSFFSUTMaxWriteSmallGap(void)
     SSFFSUnmount(&vol);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests Stat's maxWriteBytes over a seeded workload of writes and removes on 4 sectors     */
+/* (AR14): in every state a new file of maxWriteBytes is stored; with no deletion record in the  */
+/* index one byte more is FULL. The limit: with one, a larger write can fit, the release of the  */
+/* record in its reclaim making room Stat does not count.                                        */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_MW_OPS (60u)
+static void _SSFFSUTMaxWriteTomb(void)
+{
+    static const char *const names[] = { "a", "b", "c", "d", "e", "f" };
+    SSFFSVol_t vol;
+    SSFFSStat_t stat;
+    uint32_t rnd = 1u;
+    uint32_t exact = 0;
+    uint32_t over = 0;
+    size_t len;
+    size_t m;
+    size_t maxFile;
+    uint16_t e;
+    uint8_t op;
+    uint8_t n;
+    bool isTomb;
+
+    _SSFFSUTFresh(&vol, 4);
+    for (op = 0; op < SSF_FS_UT_MW_OPS; op++)
+    {
+        rnd = (rnd * 1103515245u) + 12345u;
+        n = (uint8_t)((rnd >> 8) % (sizeof(names) / sizeof(names[0])));
+        len = (rnd >> 16) % 3000u;
+        if (((rnd >> 12) % 4u) == 0u) (void)SSFFSRemove(&vol, names[n], NULL);
+        else (void)SSFFSWriteFile(&vol, names[n], _SSFFSUTPattern(len, op), len, NULL);
+        SSFFSUnmount(&vol);
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+        /* A new file of maxWriteBytes is stored */
+        _SSFFSUTRestoreN(&vol, 4);
+        SSFFSStat(&vol, &stat);
+        m = stat.maxWriteBytes;
+        maxFile = vol.maxFileSize;
+        isTomb = false;
+        for (e = 0; e < SSF_FS_MAX_FILES; e++)
+        { if (vol.entry[e].flags & SSF_FS_ENTRY_HAS_TOMB) isTomb = true; }
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "zz", m, 7, SSF_FS_OUTCOME_OK));
+        SSFFSUnmount(&vol);
+
+        /* One byte more: FULL with no deletion record, and may fit with one */
+        if (m < maxFile)
+        {
+            _SSFFSUTRestoreN(&vol, 4);
+            if (isTomb == false)
+            {
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "zz", m + 1u, 7, SSF_FS_OUTCOME_FULL) == false);
+                exact++;
+            }
+            else if (SSFFSWriteFile(&vol, "zz", _SSFFSUTPattern(m + 1u, 7), m + 1u, NULL))
+            { over++; }
+            SSFFSUnmount(&vol);
+        }
+        _SSFFSUTRestoreN(&vol, 4);
+    }
+    SSFFSUnmount(&vol);
+    SSF_ASSERT((exact >= 10u) && (over >= 1u));
+}
+
 #define SSF_FS_UT_LAST_NAME "zzzzzzzzzzzzzzz"
 #define SSF_FS_UT_GUARD_SIZE (1100u)
 
@@ -10174,6 +10238,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTTombRebuilt();
     _SSFFSUTHeaderKept();
     _SSFFSUTMaxWriteSmallGap();
+    _SSFFSUTMaxWriteTomb();
     _SSFFSUTCreateAfterErase();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();

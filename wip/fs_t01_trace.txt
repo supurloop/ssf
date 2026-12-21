@@ -327,9 +327,11 @@ AR09 PINNED   _SSFFSUTHeaderCut: an empty 2-sector volume whose only header is c
 AR12 PINNED   _SSFFSUTFormatCutFull: Format of a volume with a file in every sector, cut at each op
               of each kind: the old volume whole, the new empty one, or the old one without the
               sector erased first, a removed file whose deletion records were there back.
-AR14 GAP      Not shown: maxWriteBytes below what fits while a deletion record awaits release; a new
-              name at a full index fitting less; Remove FULL after a device failure left no erased
-              sector.
+AR14 PART     _SSFFSUTMaxWriteTomb: 60 seeded writes and removes on 4 sectors; in every state a new
+              file of maxWriteBytes is stored, with no deletion record one byte more is FULL, and
+              with one a larger write can fit (limit 1). NOT OBS: a new name at a full index fitting
+              less (limit 2): 2048 full-index probes and 13,500 fsfuzz p1s512ne histories stored it.
+              GAP: Remove FULL (limit 3); cuts alone can leave a volume FULL for good (FS-36, open).
 AR17 PINNED   _SSFFSUTEraseFailTwo: on 2 sectors a write's erase failing (each kind) excludes its
               sector, and writes return FULL until a remount. _SSFFSUTEraseFailNoHeader (the shape
               tools/fsfuzz found): the other sector left with no header; writes and reclaims return
@@ -403,4 +405,4 @@ N13  NOT OBS  Outside the module's reach.
 N14  SEE      C03, C04 (fuzzers, ASan builds).
 N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
 
-PINNED 22, PART 7, GAP 2, NOT OBS 10, SEE 8.
+PINNED 22, PART 8, GAP 1, NOT OBS 10, SEE 8.

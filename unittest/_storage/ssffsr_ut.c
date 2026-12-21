@@ -6302,6 +6302,84 @@ static void _SSFFSRUTRollbackNonce(void)
     _SSFFSRUTRollbackCase(false);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the limits LS02 and N04: after a rollback, records of two histories mix at their   */
+/* own offsets and each reads OK; a whole image of the volume from before a reformat, under the  */
+/* same key, mounts and reads as genuine.                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTRollbackMix(void)
+{
+    static uint8_t imgA[sizeof(_ssfFSRUTMem)];
+    static uint8_t rec[SSF_FSR_UT_LEN(40u)];
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    const size_t len = SSF_FSR_UT_LEN(40u);
+    const uint32_t rs = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_ENC_CHECK_SIZE);
+    size_t readLen;
+    size_t i;
+    uint32_t at = 0;
+    uint16_t head = 0;
+    uint8_t h;
+    uint8_t j;
+
+    /* Record 0, then two of 40 bytes in history A (fill 0x10, 0x20) and, from the same image */
+    /* after a new Mount, in history B (0x11, 0x21)                                           */
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTAppendRec(&vol, len, true);
+    SSFFSRUnmount(&vol);
+    memcpy(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap));
+    for (h = 0; h < 2u; h++)
+    {
+        memcpy(_ssfFSRUTMem, _ssfFSRUTSnap, sizeof(_ssfFSRUTMem));
+        SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+        head = vol.head;
+        at = ((uint32_t)head * SSF_FSR_SECTOR_SIZE) + vol.headPos;
+        for (j = 1; j <= 2u; j++)
+        {
+            memset(rec, (int)((0x10u * j) + h), len);
+            SSF_ASSERT(SSFFSRAppend(&vol, rec, len, &outcome) && (outcome == SSF_FSR_OUTCOME_OK));
+        }
+        SSF_ASSERT(vol.head == head);
+        SSFFSRUnmount(&vol);
+        if (h == 0) memcpy(imgA, _ssfFSRUTMem, sizeof(imgA));
+    }
+
+    /* B's image with A's first record put back in its place: each reads OK, A's then B's */
+    memcpy(&_ssfFSRUTMem[at], &imgA[at], rs);
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, rec, sizeof(rec), &readLen, &outcome));
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (readLen == len));
+    for (j = 1; j <= 2u; j++)
+    {
+        SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, rec, sizeof(rec), &readLen, &outcome));
+        SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (readLen == len));
+        for (i = 0; i < len; i++) SSF_ASSERT(rec[i] == ((j == 1u) ? 0x10u : 0x21u));
+    }
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, rec, sizeof(rec), &readLen, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_END);
+    SSFFSRUnmount(&vol);
+
+    /* The volume formatted again and written; A's whole image put back mounts and reads */
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTAppendRec(&vol, len, true);
+    SSFFSRUnmount(&vol);
+    memcpy(_ssfFSRUTMem, imgA, sizeof(_ssfFSRUTMem));
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    for (j = 0; j <= 2u; j++)
+    {
+        SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, rec, sizeof(rec), &readLen, &outcome));
+        SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (readLen == len));
+        if (j > 0) SSF_ASSERT(rec[0] == (uint8_t)(0x10u * j));
+    }
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+    _ssfFSRUTKeyOpt = NULL;
+}
+
 #define SSF_FSR_UT_SCAN_LEN ((SSF_FSR_MAX_RECORD < 300u) ? SSF_FSR_MAX_RECORD : 300u)
 #define SSF_FSR_UT_SCAN_NEEDLES ((3u * SSF_FSR_UT_SCAN_LEN) + 512u)
 
@@ -7429,6 +7507,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTEncryptNonce();
     _SSFFSRUTRollbackNonce();
     _SSFFSRUTRollbackHead();
+    _SSFFSRUTRollbackMix();
     _SSFFSRUTImageScan();
 
     /* The reader model and the threaded test again on an encrypted volume */

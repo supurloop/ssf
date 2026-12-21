@@ -1622,6 +1622,131 @@ void SSFHTTPHdrChunkedInit(SSFHTTPHdrChunked_t *dec)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Counts byte c against the chunk-size line or trailer section length limit; false, with the    */
+/* stream MALFORMED, if it passes one.                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrChunkCount(SSFHTTPHdrChunked_t *dec, uint8_t c)
+{
+    SSF_REQUIRE(dec != NULL);
+
+    /* Is it a byte of the chunk-size line, which is limited in length? */
+    if ((dec->state <= SSF_HTTP_HDR_CK_EXT_VAL_END) && (c != '\r'))
+    {
+        /* Yes, counted in 32 bits so a limit of 65535 cannot wrap the count; over it? */
+        if (((uint32_t)dec->lineLen + 1u) > SSF_HTTP_CONFIG_MAX_CHUNK_LINE)
+        {
+            /* Yes */
+            dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+            return false;
+        }
+        dec->lineLen++;
+    }
+    /* Is it a byte of a trailer field line, all of which are limited together? */
+    else if (((dec->state == SSF_HTTP_HDR_CK_TRAILER_START) && (c != '\r')) ||
+             (dec->state == SSF_HTTP_HDR_CK_TRAILER_NAME) ||
+             (dec->state == SSF_HTTP_HDR_CK_TRAILER_VALUE) ||
+             (dec->state == SSF_HTTP_HDR_CK_TRAILER_LF))
+    {
+        /* Yes, counted as above; over the limit? */
+        if (((uint32_t)dec->trailerLen + 1u) > SSF_HTTP_CONFIG_MAX_TRAILER_SIZE)
+        {
+            /* Yes */
+            dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+            return false;
+        }
+        dec->trailerLen++;
+    }
+    else { /* No, not limited */ }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Steps the chunk-size line's digits and its CRLF (RFC 9112 7.1) with byte c.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrChunkSizeLine(SSFHTTPHdrChunked_t *dec, uint8_t c)
+{
+    SSF_REQUIRE(dec != NULL);
+
+    switch (dec->state)
+    {
+    case SSF_HTTP_HDR_CK_SIZE_FIRST:
+        /* chunk-size = 1*HEXDIG (RFC 9112 7.1) */
+        if (SSFIsHex(c)) _SSFHTTPHdrChunkDigit(dec, c, SSF_HTTP_HDR_CK_SIZE);
+        else dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+        break;
+
+    case SSF_HTTP_HDR_CK_SIZE:
+        /* Another digit, an extension, or the end of the chunk-size line */
+        if (SSFIsHex(c)) _SSFHTTPHdrChunkDigit(dec, c, SSF_HTTP_HDR_CK_SIZE);
+        else if (c == '\r') _SSFHTTPHdrChunkLineEnd(dec);
+        else if (c == ';') dec->state = SSF_HTTP_HDR_CK_EXT_NAME_FIRST;
+        else if ((c == ' ') || (c == '\t')) dec->state = SSF_HTTP_HDR_CK_EXT_BWS;
+        else dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+        break;
+
+    case SSF_HTTP_HDR_CK_SIZE_LF:
+        /* chunk-size 0 is the last chunk; any other is followed by its data */
+        if (c != '\n') dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+        else if (dec->remain == 0u) dec->state = SSF_HTTP_HDR_CK_TRAILER_START;
+        else dec->state = SSF_HTTP_HDR_CK_DATA;
+        dec->lineLen = 0;
+        dec->digitCount = 0;
+        break;
+
+    default:
+        SSF_ERROR();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Steps the CRLF after chunk-data and the trailer section (RFC 9112 7.1.2) with byte c, up to   */
+/* the CR of the final CRLF.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrChunkTrailer(SSFHTTPHdrChunked_t *dec, uint8_t c)
+{
+    SSF_REQUIRE(dec != NULL);
+
+    switch (dec->state)
+    {
+    case SSF_HTTP_HDR_CK_DATA_CR:
+        dec->state = (c == '\r') ? SSF_HTTP_HDR_CK_DATA_LF : SSF_HTTP_HDR_CK_MALFORMED;
+        break;
+
+    case SSF_HTTP_HDR_CK_DATA_LF:
+        dec->state = (c == '\n') ? SSF_HTTP_HDR_CK_SIZE_FIRST : SSF_HTTP_HDR_CK_MALFORMED;
+        break;
+
+    case SSF_HTTP_HDR_CK_TRAILER_START:
+        /* The final CRLF, or a trailer field name; a leading SP or HTAB is obs-fold */
+        if (c == '\r') dec->state = SSF_HTTP_HDR_CK_END_LF;
+        else if (_SSFHTTPHdrIsTChar(c)) dec->state = SSF_HTTP_HDR_CK_TRAILER_NAME;
+        else dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+        break;
+
+    case SSF_HTTP_HDR_CK_TRAILER_NAME:
+        /* field-name ":" with no whitespace between (RFC 9112 5.1) */
+        if (c == ':') dec->state = SSF_HTTP_HDR_CK_TRAILER_VALUE;
+        else if (_SSFHTTPHdrIsTChar(c) == false) dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+        else { /* More name */ }
+        break;
+
+    case SSF_HTTP_HDR_CK_TRAILER_VALUE:
+        /* Field value bytes up to CR; the field is discarded (RFC 9112 7.1.2) */
+        if (c == '\r') dec->state = SSF_HTTP_HDR_CK_TRAILER_LF;
+        else if (_SSFHTTPHdrIsValueChar(c) == false) dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+        else { /* More value */ }
+        break;
+
+    case SSF_HTTP_HDR_CK_TRAILER_LF:
+        dec->state = (c == '\n') ? SSF_HTTP_HDR_CK_TRAILER_START : SSF_HTTP_HDR_CK_MALFORMED;
+        break;
+
+    default:
+        SSF_ERROR();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns MORE, DONE or MALFORMED, consuming chunked framing; yields at most one data span.     */
 /* --------------------------------------------------------------------------------------------- */
 SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_t *in,
@@ -1646,71 +1771,15 @@ SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_
     {
         uint8_t c = in[i];
 
-        /* Is it a byte of the chunk-size line, which is limited in length? */
-        if ((dec->state <= SSF_HTTP_HDR_CK_EXT_VAL_END) && (c != '\r'))
-        {
-            /* Yes, counted in 32 bits so a limit of 65535 cannot wrap the count; over it? */
-            if (((uint32_t)dec->lineLen + 1u) > SSF_HTTP_CONFIG_MAX_CHUNK_LINE)
-            {
-                /* Yes */
-                dec->state = SSF_HTTP_HDR_CK_MALFORMED;
-                break;
-            }
-            dec->lineLen++;
-        }
-        /* Is it a byte of a trailer field line, all of which are limited together? */
-        else if (((dec->state == SSF_HTTP_HDR_CK_TRAILER_START) && (c != '\r')) ||
-                 (dec->state == SSF_HTTP_HDR_CK_TRAILER_NAME) ||
-                 (dec->state == SSF_HTTP_HDR_CK_TRAILER_VALUE) ||
-                 (dec->state == SSF_HTTP_HDR_CK_TRAILER_LF))
-        {
-            /* Yes, counted as above; over the limit? */
-            if (((uint32_t)dec->trailerLen + 1u) > SSF_HTTP_CONFIG_MAX_TRAILER_SIZE)
-            {
-                /* Yes */
-                dec->state = SSF_HTTP_HDR_CK_MALFORMED;
-                break;
-            }
-            dec->trailerLen++;
-        }
-        else { /* No, not limited */ }
+        /* Is the byte over the chunk-size line or trailer section limit? */
+        if (_SSFHTTPHdrChunkCount(dec, c) == false) break;
 
         switch (dec->state)
         {
         case SSF_HTTP_HDR_CK_SIZE_FIRST:
-            /* chunk-size = 1*HEXDIG (RFC 9112 7.1) */
-            if (SSFIsHex(c)) _SSFHTTPHdrChunkDigit(dec, c, SSF_HTTP_HDR_CK_SIZE);
-            else dec->state = SSF_HTTP_HDR_CK_MALFORMED;
-            break;
-
         case SSF_HTTP_HDR_CK_SIZE:
-            /* Another digit, an extension, or the end of the chunk-size line */
-            if (SSFIsHex(c)) _SSFHTTPHdrChunkDigit(dec, c, SSF_HTTP_HDR_CK_SIZE);
-            else if (c == '\r') _SSFHTTPHdrChunkLineEnd(dec);
-            else if (c == ';') dec->state = SSF_HTTP_HDR_CK_EXT_NAME_FIRST;
-            else if ((c == ' ') || (c == '\t')) dec->state = SSF_HTTP_HDR_CK_EXT_BWS;
-            else dec->state = SSF_HTTP_HDR_CK_MALFORMED;
-            break;
-
-        case SSF_HTTP_HDR_CK_EXT_BWS:
-        case SSF_HTTP_HDR_CK_EXT_NAME_FIRST:
-        case SSF_HTTP_HDR_CK_EXT_NAME:
-        case SSF_HTTP_HDR_CK_EXT_NAME_BWS:
-        case SSF_HTTP_HDR_CK_EXT_VAL_FIRST:
-        case SSF_HTTP_HDR_CK_EXT_VAL_TOKEN:
-        case SSF_HTTP_HDR_CK_EXT_VAL_QUOTED:
-        case SSF_HTTP_HDR_CK_EXT_VAL_QPAIR:
-        case SSF_HTTP_HDR_CK_EXT_VAL_END:
-            _SSFHTTPHdrChunkExt(dec, c);
-            break;
-
         case SSF_HTTP_HDR_CK_SIZE_LF:
-            /* chunk-size 0 is the last chunk; any other is followed by its data */
-            if (c != '\n') dec->state = SSF_HTTP_HDR_CK_MALFORMED;
-            else if (dec->remain == 0u) dec->state = SSF_HTTP_HDR_CK_TRAILER_START;
-            else dec->state = SSF_HTTP_HDR_CK_DATA;
-            dec->lineLen = 0;
-            dec->digitCount = 0;
+            _SSFHTTPHdrChunkSizeLine(dec, c);
             break;
 
         case SSF_HTTP_HDR_CK_DATA:
@@ -1727,39 +1796,6 @@ SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_
             return SSF_HTTP_HDR_CHUNK_MORE;
         }
 
-        case SSF_HTTP_HDR_CK_DATA_CR:
-            dec->state = (c == '\r') ? SSF_HTTP_HDR_CK_DATA_LF : SSF_HTTP_HDR_CK_MALFORMED;
-            break;
-
-        case SSF_HTTP_HDR_CK_DATA_LF:
-            dec->state = (c == '\n') ? SSF_HTTP_HDR_CK_SIZE_FIRST : SSF_HTTP_HDR_CK_MALFORMED;
-            break;
-
-        case SSF_HTTP_HDR_CK_TRAILER_START:
-            /* The final CRLF, or a trailer field name; a leading SP or HTAB is obs-fold */
-            if (c == '\r') dec->state = SSF_HTTP_HDR_CK_END_LF;
-            else if (_SSFHTTPHdrIsTChar(c)) dec->state = SSF_HTTP_HDR_CK_TRAILER_NAME;
-            else dec->state = SSF_HTTP_HDR_CK_MALFORMED;
-            break;
-
-        case SSF_HTTP_HDR_CK_TRAILER_NAME:
-            /* field-name ":" with no whitespace between (RFC 9112 5.1) */
-            if (c == ':') dec->state = SSF_HTTP_HDR_CK_TRAILER_VALUE;
-            else if (_SSFHTTPHdrIsTChar(c) == false) dec->state = SSF_HTTP_HDR_CK_MALFORMED;
-            else { /* More name */ }
-            break;
-
-        case SSF_HTTP_HDR_CK_TRAILER_VALUE:
-            /* Field value bytes up to CR; the field is discarded (RFC 9112 7.1.2) */
-            if (c == '\r') dec->state = SSF_HTTP_HDR_CK_TRAILER_LF;
-            else if (_SSFHTTPHdrIsValueChar(c) == false) dec->state = SSF_HTTP_HDR_CK_MALFORMED;
-            else { /* More value */ }
-            break;
-
-        case SSF_HTTP_HDR_CK_TRAILER_LF:
-            dec->state = (c == '\n') ? SSF_HTTP_HDR_CK_TRAILER_START : SSF_HTTP_HDR_CK_MALFORMED;
-            break;
-
         case SSF_HTTP_HDR_CK_END_LF:
             /* Is this the LF that ends the body? */
             if (c == '\n')
@@ -1773,7 +1809,16 @@ SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_
             break;
 
         default:
-            SSF_ERROR();
+            /* Is it in a chunk extension (EXT_BWS to EXT_VAL_END, in enum order)? */
+            if ((dec->state >= SSF_HTTP_HDR_CK_EXT_BWS) &&
+                (dec->state <= SSF_HTTP_HDR_CK_EXT_VAL_END))
+            {
+                /* Yes */
+                _SSFHTTPHdrChunkExt(dec, c);
+            }
+            /* No, after the data or in the trailer section */
+            else { _SSFHTTPHdrChunkTrailer(dec, c); }
+            break;
         }
     }
 

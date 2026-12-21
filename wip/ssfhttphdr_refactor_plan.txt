@@ -6,7 +6,7 @@ Scope  : _net/ssfhttphdr.c (1773 raw lines, 57 functions, worst function CC 55, 
          with the file systems left out, ssfhttphdr has the worst function still standing.
 Goal   : no function above CC 20; behaviour (every verdict, offset, length and consumed count)
          and the public API (ssfhttphdr.h) unchanged; no stack peak grows.
-Status : H1-H3 done; H4 not started.
+Status : H1-H4 done; closing checks next.
 
 METHOD
 ------
@@ -84,7 +84,7 @@ H3. _SSFHTTPHdrChunkExt (CC 38): name and value halves                          
       second BWS byte before ";" ("1 \t ;a=b \t;c"), a second BWS byte after a name
       ("1;a \t =b"), and ";" straight after a bare name ("1;a;b").
 
-H4. SSFHTTPHdrChunkedDecode (CC 55): limits, size line and trailer as helpers
+H4. SSFHTTPHdrChunkedDecode (CC 55): limits, size line and trailer as helpers           DONE
     _SSFHTTPHdrChunkCount(dec, c): the chunk-size line and trailer length limits; false (state
       MALFORMED) when one is passed.
     _SSFHTTPHdrChunkSizeByte(dec, c): SIZE_FIRST, SIZE and SIZE_LF.
@@ -92,6 +92,15 @@ H4. SSFHTTPHdrChunkedDecode (CC 55): limits, size line and trailer as helpers
     The nine chunk-ext case labels become one enum range test calling _SSFHTTPHdrChunkExt.
     DATA and END_LF stay in the loop, as they return.
     Expected CC: ChunkedDecode ~14, Count ~10, SizeByte ~11, Trailer ~15.
+    Result: ChunkedDecode 55 -> 17; ChunkCount 9, ChunkSizeLine (named for the line it
+      steps) 13, ChunkTrailer 16. Every function in ssfhttphdr.c is now at CC 20 or below.
+      The default arm tests the extension range and otherwise calls ChunkTrailer, whose
+      default keeps the SSF_ERROR for a state that cannot occur. All inlined; every peak
+      unchanged; text 7326 -> 7294 B (-32).
+      Mutants: 30 of 30 caught (both length limits and their counts, each trailer state in
+      the limit, ignoring the count's result, every size-line and trailer transition, the
+      CR / LF checks, the line and digit resets, the extension range). One, a trailer
+      name's ":", is caught only by the HTTPC test.
 
 H5. File split                                                                   NOT PLANNED
     1773 raw lines; it stays one file.

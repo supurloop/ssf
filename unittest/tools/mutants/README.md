@@ -22,6 +22,15 @@ unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 The script first checks that the unmodified modules pass in every build. It then prints one
 line per mutant and exits 1 if any result differs from what its patch says.
 
+`TRACE=<file>` also records which unit test catches each mutant (the case under
+`SSFFSUnitTest()` or `SSFFSRUnitTest()`, found with gdb), and `trace.py <file>` turns that into
+the traceability table `wip/fs_t01_trace.txt` (spec T01):
+
+```sh
+TRACE=/tmp/trace.txt unittest/tools/mutants/run.sh
+unittest/tools/mutants/trace.py /tmp/trace.txt
+```
+
 Builds: each module at program unit 1 with its default geometry, at program unit 16
 (ssffsr: 4 KB sectors), and with 512-byte sectors. The ssffs unit test is written for 4 KB
 sectors and skips most cases at 512 bytes. Today, the first two builds catch every mutant

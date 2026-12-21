@@ -3144,13 +3144,14 @@ static void _SSFFSUTHeaderBit(uint16_t i, uint8_t c)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests a header program cut with one copy whole (FS-28): Mount does not use the empty     */
 /* sector until it is erased, so a later weak bit in the whole copy loses no file. A sector that */
-/* holds a file is kept.                                                                         */
+/* holds a file is kept. The limit AR09 when it is an empty volume's only header.                */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTHeaderCut(void)
 {
     static const char *const names[] = { "a", "b", "c", "d" };
     SSFFSVol_t vol;
     SSFFSStat_t stat;
+    SSFFSOutcome_t outcome;
     uint16_t count;
     uint16_t i;
     uint8_t c;
@@ -3189,6 +3190,24 @@ static void _SSFFSUTHeaderCut(void)
             }
             SSFFSUnmount(&vol);
         }
+    }
+
+    /* Limit (AR09): an empty 2-sector volume whose only header is cut with copy c whole mounts, */
+    /* the sector waiting for an erase; if copy c then fails before the next write or reclaim,  */
+    /* Mount gives NOT_FORMATTED (no file was held)                                             */
+    for (c = 0; c < 2u; c++)
+    {
+        _SSFFSUTFresh(&vol, 2);
+        SSFFSUnmount(&vol);
+        memset(&_ssfFSUTMem[SSF_FS_SECTOR_SIZE], 0xff, SSF_FS_SECTOR_SIZE);
+        _SSFFSUTHeaderBit(0, (uint8_t)(1u - c));
+        _SSFFSUTRemountRaw(&vol, 2);
+        SSFFSStat(&vol, &stat);
+        SSF_ASSERT((stat.fileCount == 0) && (stat.needsEraseSectors == 1u));
+        SSFFSUnmount(&vol);
+        _SSFFSUTHeaderBit(0, c);
+        SSF_ASSERT(_SSFFSUTMount(&vol, 2, &outcome) == false);
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FORMATTED);
     }
 }
 

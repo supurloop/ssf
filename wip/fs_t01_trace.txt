@@ -321,8 +321,9 @@ AR06 PINNED   _SSFFSUTDecay (every bit of sector 0's header and slots, seeded fl
               The 1 in 2^32 odds: NOT OBS.
 AR07 PART     _SSFFSUTFallbackNoRoom: the previous version dropped by reclaim, the file NOT_FOUND.
               GAP: CORRUPT in that state; a later Mount reporting OK.
-AR09 GAP      No test of an empty 2-sector volume whose only whole header copy fails after a cut:
-              NOT_FORMATTED. _SSFFSUTHeaderCut and _SSFFSUTLastHeader show the protected sides.
+AR09 PINNED   _SSFFSUTHeaderCut: an empty 2-sector volume whose only header is cut with one copy
+              whole mounts with the sector waiting for an erase; the whole copy then failing gives
+              NOT_FORMATTED. Each copy in turn.
 AR12 GAP      No Format with no sector blank or free of files, cut, losing one sector's files.
 AR14 GAP      Not shown: maxWriteBytes below what fits while a deletion record awaits release; a new
               name at a full index fitting less; Remove FULL after a device failure left no erased
@@ -397,4 +398,4 @@ N13  NOT OBS  Outside the module's reach.
 N14  SEE      C03, C04 (fuzzers, ASan builds).
 N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
 
-PINNED 16, PART 9, GAP 6, NOT OBS 10, SEE 8.
+PINNED 17, PART 9, GAP 5, NOT OBS 10, SEE 8.

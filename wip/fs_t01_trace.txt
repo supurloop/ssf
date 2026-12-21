@@ -311,11 +311,11 @@ C12  NOT OBS  Preconditions on the caller (P07, P08) and locks not taken; no beh
 AR01 SEE      AR05.
 AR03 PINNED   _SSFFSUTDeviceLanded, _SSFFSUTWriteFaults: after DEVICE the file reads its previous
               content with OLDER_VERSION, before and after a remount.
-AR05 GAP      Neither case is shown: (a) DEVICE before the record reached flash, the retry cut in
-              its record, a weak bit, the record later winning; (b) a void cut during reclaim, a
-              weak bit, the removed file coming back. _SSFFSUTSequenceAfterLost and _SSFFSUTVoid
-              show only the protected sides. ssffssim has no weak bits; the tests edit the image
-              (_SSFFSUTWeakBit).
+AR05 PINNED   _SSFFSUTDeviceRetryCut (a): a write or remove failing DEVICE with nothing on flash,
+              its retry one bit short, then an acknowledged write: when the bit reads 0, that write
+              is lost (OLDER_VERSION, or NOT_FOUND after a remove). The spec and ssffs.md said the
+              cut record wins; both now say this. _SSFFSUTVoidCut (b): a void cut at 2 bits, one
+              marginal; the deletion record erased, the removed file is back.
 AR06 PINNED   _SSFFSUTDecay (every bit of sector 0's header and slots, seeded flips elsewhere; every
               bit with SSF_FS_EXHAUSTIVE_UNIT_TEST): a read gives an earlier version whole or fails.
               The 1 in 2^32 odds: NOT OBS.
@@ -401,4 +401,4 @@ N13  NOT OBS  Outside the module's reach.
 N14  SEE      C03, C04 (fuzzers, ASan builds).
 N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
 
-PINNED 20, PART 7, GAP 4, NOT OBS 10, SEE 8.
+PINNED 21, PART 7, GAP 3, NOT OBS 10, SEE 8.

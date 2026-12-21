@@ -247,8 +247,10 @@ AR05 [D] Marginal records never win
        retirement mark was cut.
      Under: F02 with F07.
      Limits: a write or remove that failed DEVICE before its record reached flash, whose retry is
-       then cut in its record, with a marginal bit: that record may later win. A cut record whose
-       voiding by reclaim is cut as well, with marginal bits: it may bring a removed file back.
+       then cut in its record, with a marginal bit: the next acknowledged write of that name may
+       be lost, a read giving the version before it (OLDER_VERSION), or NOT_FOUND if the retry was
+       a remove. A cut record whose voiding by reclaim is cut as well, with marginal bits: it may
+       bring a removed file back.
      Refuted by: an older content or removed file returned outside the limits.
 
 AR06 [D] Damaged content is detected

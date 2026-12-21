@@ -89,9 +89,9 @@ encryption; no heap.
   that does not read is voided on flash, so it cannot bring a removed file back later. Known
   limits: power lost during that voiding can leave it incomplete, and the record may then still
   come back (two cuts and a marginal bit); and a write or remove that failed (`DEVICE`)
-  before its record reached flash, then a retry cut in its record, can leave a record that
-  later wins against the next acknowledged write of that name (a device failure, a cut and a
-  marginal bit at once).
+  before its record reached flash, then a retry cut in its record, can cost the next
+  acknowledged write of that name: a read then gives the version before it (`OLDER_VERSION`),
+  or `NOT_FOUND` if the retry was a remove (a device failure, a cut and a marginal bit at once).
 - **Cut sector header:** an empty sector whose header program was cut with one copy whole is
   not used until it is erased (Mount counts it in `needsEraseSectors`). Known limit: if that
   is the volume's only header (in practice on 2 sectors) and its whole copy then fails before

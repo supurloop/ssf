@@ -2710,6 +2710,56 @@ static void _SSFFSUTSequenceAfterLost(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests the limit AR05 (a): a write or remove that fails DEVICE before its record reaches  */
+/* flash still uses a sequence, so its retry's record is one higher than Mount allows for a lost */
+/* slot. That retry cut one bit short (a weak bit) ties with the next acknowledged write, which  */
+/* is lost when the bit later reads 0: a retried write leaves the version before (OLDER_VERSION), */
+/* a retried remove leaves the file removed. Case 0: the retry is a write; case 1: a remove.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTDeviceRetryCut(void)
+{
+    static uint8_t img[sizeof(_ssfFSUTMem)];
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint8_t how;
+
+    for (how = 0; how < 2u; how++)
+    {
+        /* "a" with sequence 1; the next write or remove fails with nothing on flash */
+        _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+        memcpy(img, _ssfFSUTMem, sizeof(img));
+        SSFFSSimFailKindAt(&_ssfFSUTSim, 0, SSF_FS_SIM_FAIL_CLEAN);
+        if (how == 0u) SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 200, 2, SSF_FS_OUTCOME_DEVICE) == false);
+        else SSF_ASSERT((SSFFSRemove(&vol, "a", &outcome) == false) &&
+                        (outcome == SSF_FS_OUTCOME_DEVICE));
+        SSF_ASSERT(memcmp(img, _ssfFSUTMem, sizeof(img)) == 0);
+
+        /* The retry, sequence 3, in slot 1 of sector 0, cut one bit short there */
+        if (how == 0u) SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 200, 2, SSF_FS_OUTCOME_OK));
+        else SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        SSFFSUnmount(&vol);
+        SSF_ASSERT(_SSFFSUTSlotPtr(0, 1)[0] != 0xffu);
+        if (how == 1u) memset(_SSFFSUTSlotPtr(0, 2), 0xff, SSF_FS_SLOT_REGION);
+        _SSFFSUTWeakBit(0, 1, true);
+
+        /* Lost at Mount: "a" is version 1, and the next write gets sequence 3 too */
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        SSF_ASSERT(vol.nextSequence == 3u);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 7, SSF_FS_OUTCOME_OK));
+        SSFFSUnmount(&vol);
+
+        /* The weak bit reads 0: the acknowledged write is lost */
+        _SSFFSUTWeakBit(0, 1, false);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        if (how == 0u) _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OLDER_VERSION);
+        else _SSFFSUTCheckAbsent(&vol, "a");
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Sets (isProgrammed) or erases obsolete unit c of sector i in the unit test memory.            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTObsoleteUnit(uint16_t i, uint8_t c, bool isProgrammed)
@@ -5785,6 +5835,64 @@ static void _SSFFSUTVoidWeak(bool isRemount)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests the limit AR05 (b): a reclaim cut while it voids a cut slot, leaving 2 bits of the */
+/* void, one marginal. Each later Mount reads the slot void, so no reclaim voids it again and    */
+/* the deletion record is erased; the marginal bit then reads 1 and the removed file is back.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTVoidCut(void)
+{
+    SSFFSVol_t vol;
+    SSFFSLoc_t loc;
+    uint8_t *p;
+    uint8_t *status;
+    uint16_t g;
+
+    /* As _SSFFSUTVoidWeak: version 1, the weak version 2 and the deletion record of "x" */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_OUTAGE_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "x", 60, 1, SSF_FS_OUTCOME_OK));
+    _SSFFSUTNextSector(&vol, _SSFFSUTEntry(&vol, "x")->current.ext[0].sector);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "x", 0, 2, SSF_FS_OUTCOME_OK));
+    loc = _SSFFSUTEntry(&vol, "x")->current.ext[0];
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "p1", SSF_FS_SECTOR_SIZE / 4u, 3, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "p2", SSF_FS_SECTOR_SIZE / 4u, 4, SSF_FS_OUTCOME_OK));
+    SSFFSUnmount(&vol);
+    p = _SSFFSUTSlotPtr(loc.sector, loc.slot) + 9u;
+    *p ^= 0x04u;
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_OUTAGE_SECTORS);
+    _SSFFSUTNextSector(&vol, loc.sector);
+    SSF_ASSERT(SSFFSRemove(&vol, "x", NULL));
+    SSFFSUnmount(&vol);
+
+    /* The cut void: 2 bits of the slot's status unit cleared */
+    status = _SSFFSUTSlotPtr(loc.sector, loc.slot) + SSF_FS_SLOT_PROG_SIZE;
+    SSF_ASSERT((status[0] == 0xffu) && (status[SSF_FS_PROGRAM_UNIT - 1u] == 0xffu));
+    status[0] = 0xfcu;
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_OUTAGE_SECTORS);
+
+    /* Reclaims erase every deletion record and leave the status unit as it was */
+    for (g = 0; _SSFFSUTTombsOf("x") > 0; g++)
+    {
+        SSF_ASSERT(g < 200u);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "z", SSF_FS_SECTOR_SIZE / 8u, (uint8_t)g,
+                                 SSF_FS_OUTCOME_OK));
+        _SSFFSUTReclaimAll(&vol);
+    }
+    SSFFSUnmount(&vol);
+    SSF_ASSERT(status[0] == 0xfcu);
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_OUTAGE_SECTORS);
+    _SSFFSUTCheckAbsent(&vol, "x");
+    SSFFSUnmount(&vol);
+
+    /* The slot reads whole and the marginal void bit reads 1: "x" version 2 is back */
+    *p ^= 0x04u;
+    status[0] = 0xfeu;
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_OUTAGE_SECTORS);
+    _SSFFSUTCheckRead(&vol, "x", 0, 2, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "p1", SSF_FS_SECTOR_SIZE / 4u, 3, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests voided slots (audit FS-32), and that flash that stops answering during a reclaim   */
 /* voids no good one.                                                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -5803,6 +5911,7 @@ static void _SSFFSUTVoid(void)
     _ssfFSUTKeyOpt = NULL;
     _SSFFSUTVoidWeak(false);
     _SSFFSUTVoidWeak(true);
+    _SSFFSUTVoidCut();
 
     _SSFFSUTFresh(&vol, SSF_FS_UT_OUTAGE_SECTORS);
     SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 1, SSF_FS_OUTCOME_OK));
@@ -9977,6 +10086,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTDecayedSource();
     _SSFFSUTZeroLive();
     _SSFFSUTSequenceAfterLost();
+    _SSFFSUTDeviceRetryCut();
     _SSFFSUTSequenceObsolete();
     _SSFFSUTTombUntilErased();
     _SSFFSUTRemoveKeepsReserve();

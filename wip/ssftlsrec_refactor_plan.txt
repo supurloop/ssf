@@ -6,7 +6,7 @@ Scope  : _net/ssftlsrec.c (1979 raw lines, 52 functions, worst function CC 62, 2
          with the file systems left out, ssftlsrec has the worst function still standing.
 Goal   : no function above CC 20; behaviour, alerts, trace text, the order of the checks and
          the public API (ssftlsrec.h) unchanged; no stack peak grows.
-Status : R1-R4 done; closing checks next.
+Status : DONE. R1-R4 done; closing checks passed 2026-12-21. R5 (split) not planned.
 
 METHOD
 ------
@@ -169,3 +169,11 @@ CHECKS FOR EACH ITEM
   - After the last item: the features.sh tlsc and tlsd rows (one invocation),
     unittest/tools/tlsc-interop/run.sh and tlsd-interop, then the full suite and the cross
     test only if asked.
+    Result (after R4, at c9493129): features.sh tlscpq0 tlscpqxm tlscpqonly tlscpq256
+      tlscpq384 tlscpqhrr tlsccookie tlscmldsa0 tlscmldsa1 tlschsmsg tlsdhrr0 tlsdsmall
+      tlsdperm3 tlsdoptout0 tls0 in one invocation: all 15 build with 0 warnings and every
+      test passes. tlsc-interop/run.sh: 318 of 318. tlsd-interop/run.sh: 43 of 43. Full suite
+      and cross test not run (not asked).
+    Final CC: _SSFTLSRecRecvOnce 62 -> 16, SSFTLSRecTrustFromPEM 26 -> 20; nothing in
+      ssftlsrec.c above 20. M4 text 6580 -> 6548 B; the RecvOnce chain 736 -> 720 B; every
+      other baseline peak unchanged.

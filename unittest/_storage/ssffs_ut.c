@@ -4388,6 +4388,135 @@ static void _SSFFSUTReclaimRelease(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests the DEVICE case of the limit AR17, the shape tools/fsfuzz found: on 2 sectors, the */
+/* only header is in a sector of deletion records no longer needed, with no room left, and the   */
+/* other sector needs an erase and has no header. A write must reclaim the first, which needs    */
+/* the other given a header first (FS-7, FS-10); that erase fails and excludes it, still with no */
+/* header, so every write and reclaim returns DEVICE until a Mount retries it.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTEraseFailNoHeader(void)
+{
+    SSFFSVol_t vol;
+    SSFFSStat_t stat;
+    SSFFSOutcome_t outcome;
+    char name[4] = "t00";
+    uint16_t k;
+    uint8_t n;
+
+    /* Sector 0: a full slot table of deletion records of names with no older record */
+    _SSFFSUTFormattedN(2);
+    for (k = 0; (SSF_FS_HEADER_REGION + ((k + 1u) * SSF_FS_SLOT_REGION)) <= SSF_FS_SECTOR_SIZE;
+         k++)
+    {
+        name[1] = (char)('0' + (k / 10u));
+        name[2] = (char)('0' + (k % 10u));
+        _SSFFSUTAddTomb(0, name, 1u + k);
+    }
+    /* Sector 1: no header, not blank */
+    memset(&_ssfFSUTMem[SSF_FS_SECTOR_SIZE], 0, SSF_FS_HEADER_REGION);
+    SSF_ASSERT(_SSFFSUTMount(&vol, 2, &outcome));
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT((stat.fileCount == 0) && (stat.freeBytes == 0) && (stat.needsEraseSectors == 1u));
+    SSF_ASSERT((vol.sector[0].state == SSF_FS_SECTOR_DATA) && (vol.sector[0].liveBytes == 0));
+
+    /* The erase of sector 1 fails: DEVICE, and again for every write and reclaim */
+    SSFFSSimFailAt(&_ssfFSUTSim, 0);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 300u, 1, SSF_FS_OUTCOME_DEVICE) == false);
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT((stat.excludedSectors == 1u) &&
+               (vol.sector[1].state == SSF_FS_SECTOR_EXCLUDED));
+    for (n = 2; n < 5u; n++)
+    {
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 300u, n, SSF_FS_OUTCOME_DEVICE) == false);
+        SSF_ASSERT(SSFFSReclaim(&vol, NULL, &outcome) == false);
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+    }
+
+    /* A Mount retries the sector: writes succeed again */
+    _SSFFSUTRemount(&vol);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 300u, 9, SSF_FS_OUTCOME_OK));
+    _SSFFSUTCheckRead(&vol, "b", 300u, 9, SSF_FS_OUTCOME_OK);
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT(stat.excludedSectors == 0);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the limit AR17: on 2 sectors, after a failure in a write that erases, writes may   */
+/* be refused until the next Mount, after which they succeed. Each op of that write fails in     */
+/* turn, of each kind, then writes go on; the erase's failure excludes its sector and leaves     */
+/* them refused with FULL until a remount. (DEVICE: _SSFFSUTEraseFailNoHeader.)                  */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_AR17_LEN (SSF_FS_SECTOR_SIZE / 4u)
+static void _SSFFSUTEraseFailTwo(void)
+{
+    static uint8_t snap[2u * SSF_FS_SECTOR_SIZE];
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint64_t programs;
+    uint64_t erases;
+    uint64_t programs2;
+    uint64_t erases2;
+    uint32_t ops;
+    uint32_t k;
+    SSFFSStat_t stat;
+    SSFFSSimFail_t kind;
+    uint8_t seed = 1;
+    uint8_t n;
+    uint8_t stuck = 0;
+
+    /* Replace "a" until a write erases; keep the image from before that write */
+    _SSFFSUTFormattedN(2);
+    SSF_ASSERT(_SSFFSUTMount(&vol, 2, &outcome));
+    for (;;)
+    {
+        memcpy(snap, _ssfFSUTMem, sizeof(snap));
+        _SSFFSUTOps(&programs, &erases);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", SSF_FS_UT_AR17_LEN, seed, SSF_FS_OUTCOME_OK));
+        _SSFFSUTOps(&programs2, &erases2);
+        if (erases2 != erases) break;
+        seed++;
+        SSF_ASSERT(seed < 50u);
+    }
+    ops = (uint32_t)((programs2 - programs) + (erases2 - erases));
+
+    /* That write failing at each of its ops (DEVICE, or OK if it landed); later writes */
+    for (kind = SSF_FS_SIM_FAIL_CLEAN; kind <= SSF_FS_SIM_FAIL_SILENT;
+         kind = (SSFFSSimFail_t)(kind + 1))
+    {
+        for (k = 0; k < ops; k++)
+        {
+            SSFFSUnmount(&vol);
+            memcpy(_ssfFSUTMem, snap, sizeof(snap));
+            _SSFFSUTRemountRaw(&vol, 2);
+            SSFFSSimFailKindAt(&_ssfFSUTSim, k, kind);
+            (void)SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(SSF_FS_UT_AR17_LEN, seed),
+                                 SSF_FS_UT_AR17_LEN, &outcome);
+            SSF_ASSERT((outcome == SSF_FS_OUTCOME_DEVICE) || (outcome == SSF_FS_OUTCOME_OK));
+            for (n = 1; n <= 10u; n++)
+            {
+                if (SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(SSF_FS_UT_AR17_LEN, seed + n),
+                                   SSF_FS_UT_AR17_LEN, &outcome) == false) break;
+            }
+            if (n <= 10u)
+            {
+                /* Refused with a sector excluded, and again, until the remount below */
+                SSFFSStat(&vol, &stat);
+                SSF_ASSERT((outcome == SSF_FS_OUTCOME_FULL) && (stat.excludedSectors == 1u));
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "a", SSF_FS_UT_AR17_LEN, seed + 20u,
+                                         SSF_FS_OUTCOME_FULL) == false);
+                stuck++;
+            }
+            _SSFFSUTRemount(&vol);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", SSF_FS_UT_AR17_LEN, seed + 21u, SSF_FS_OUTCOME_OK));
+            _SSFFSUTCheckRead(&vol, "a", SSF_FS_UT_AR17_LEN, seed + 21u, SSF_FS_OUTCOME_OK);
+        }
+    }
+    SSF_ASSERT(stuck == 3u);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests reclaim failures: erase failure (D31), unreadable source (D89), needs-erase first. */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTReclaimFaults(void)
@@ -9874,6 +10003,8 @@ void SSFFSUnitTest(void)
 #if SSF_FS_UT_STD
     _SSFFSUTReclaimRelease();
     _SSFFSUTReclaimFaults();
+    _SSFFSUTEraseFailTwo();
+    _SSFFSUTEraseFailNoHeader();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_MIN_EXT_256
     _SSFFSUTRelocateFaults();

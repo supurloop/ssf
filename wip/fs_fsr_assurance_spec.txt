@@ -336,7 +336,7 @@ AR17 [D] Worn sectors are fenced off and reported
      Shall: a sector whose erase failed is not used until the next Mount, its loss costs no file,
        and Stat reports it in excludedSectors.
      Under: F03.
-     Limits: with 2 sectors, writes may return DEVICE until the next Mount.
+     Limits: with 2 sectors, writes may return FULL or DEVICE until the next Mount.
      Refuted by: a record placed in an excluded sector; a file lost with it.
 
 AR18 [D] Counter exhaustion is safe

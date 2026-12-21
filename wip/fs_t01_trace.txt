@@ -327,7 +327,11 @@ AR12 GAP      No Format with no sector blank or free of files, cut, losing one s
 AR14 GAP      Not shown: maxWriteBytes below what fits while a deletion record awaits release; a new
               name at a full index fitting less; Remove FULL after a device failure left no erased
               sector.
-AR17 GAP      No 2-sector erase failure followed by writes giving DEVICE until the next Mount.
+AR17 PINNED   _SSFFSUTEraseFailTwo: on 2 sectors a write's erase failing (each kind) excludes its
+              sector, and writes return FULL until a remount. _SSFFSUTEraseFailNoHeader (the shape
+              tools/fsfuzz found): the other sector left with no header; writes and reclaims return
+              DEVICE until a remount. The spec and ssffs.md said DEVICE only; both now say FULL or
+              DEVICE.
 AR20 PINNED   _SSFFSUTNoAnswer: a header that reads but does not decode gives NOT_FORMATTED.
 AS01 SEE      N01, N02, N03.
 AS02 PART     _SSFFSUTEncrypt: a damaged newest version gives the older one, OLDER_VERSION.
@@ -393,4 +397,4 @@ N13  NOT OBS  Outside the module's reach.
 N14  SEE      C03, C04 (fuzzers, ASan builds).
 N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
 
-PINNED 15, PART 9, GAP 7, NOT OBS 10, SEE 8.
+PINNED 16, PART 9, GAP 6, NOT OBS 10, SEE 8.

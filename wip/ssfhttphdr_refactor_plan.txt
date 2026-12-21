@@ -1,0 +1,101 @@
+SSFHTTPHDR REFACTOR PLAN
+========================
+Date   : 2026-12-21
+Scope  : _net/ssfhttphdr.c (1773 raw lines, 57 functions, worst function CC 55, 4 functions
+         above CC 20). Follows wip/complexity_audit.txt and wip/ssftlsrec_refactor_plan.txt;
+         with the file systems left out, ssfhttphdr has the worst function still standing.
+Goal   : no function above CC 20; behaviour (every verdict, offset, length and consumed count)
+         and the public API (ssfhttphdr.h) unchanged; no stack peak grows.
+Status : H1 done; H2-H4 not started.
+
+METHOD
+------
+  Same rules as wip/ssftlsrec_refactor_plan.txt:
+  - CC is the script estimate (scratch ccf.py): 1 + if, for, while, case, &&, ||, ?, with a
+    column-0 '{' to '}' as a function body. A switch's case labels each count, so a group of
+    case labels that all call one helper is replaced by a range test on the state enum, as
+    the decoder already does for the chunk-size line limit (states in enum order).
+  - A helper with one call site is inlined by GCC. A helper with two call sites (H1) is a
+    leaf with no locals worth a frame.
+  - Each helper keeps the DBC SSF_REQUIRE checks and the question / Yes / No comments.
+  - Every check runs in the same order, so the first refusal of a malformed input is the same.
+  - Sizes and stack frames are compared from one build path.
+
+BASELINE (tools/stack-usage, Cortex-M4 -Os, unit tests off, at 840ec2de)
+--------
+  ssfhttphdr.o text 7230 B.
+  Peaks that must not grow:
+    SSFHTTPDTask 1104 B (through SSFHTTPHdrReqAddField)   SSFHTTPCTask 1464 B
+    SSFHTTPHdrChunkedDecode 152 B   (frame 48 B)
+    SSFHTTPHdrParseResponse  96 B   (frame 64 B)
+    SSFHTTPHdrParseRequest   96 B   (frame 64 B)
+  _SSFHTTPHdrChunkExt and _SSFHTTPHdrScanReqLine are already inlined (one call site each).
+
+FUNCTIONS ABOVE CC 20
+---------------------
+  CC   Lines  Start  Function
+  55   155    1554   SSFHTTPHdrChunkedDecode   (line / trailer limits, 21 states)
+  38    82    1454   _SSFHTTPHdrChunkExt       (chunk-ext grammar, 9 states)
+  29    99     768   _SSFHTTPHdrScanReqLine    (request line, 8 states)
+  28    91     671   SSFHTTPHdrParseResponse   (status line at fixed positions, reason)
+  Next below the line: _SSFHTTPHdrScanField 19, _SSFHTTPHdrNextElement 16. Left as they are.
+
+ITEMS (in the order they are done, least risk first)
+-----
+H1. The "HTTP/" DIGIT "." DIGIT version, shared by both parsers                         DONE
+    _SSFHTTPHdrVersionByte(c, v, &major, &minor): byte v (0..7) of the version; false if it is
+    not "HTTP/" at 0..4, a digit at 5 and 7, "." at 6. The status line's bytes 0..7 and the
+    request line's version are the same grammar, checked today by two copies.
+    _SSFHTTPHdrIsVChar(c) (0x21..0x7E) replaces the two spellings of the target byte test in
+    _SSFHTTPHdrScanReqLine ((c <= 0x20) || (c >= 0x7F), and (c < 0x21) || (c >= 0x7F)).
+    Expected CC: ScanReqLine ~19, VersionByte ~8.
+    Result: ScanReqLine 29 -> 21 with the two, one over; the two target states also moved
+      to _SSFHTTPHdrScanReqTarget(sc, c, i, reqOut). ScanReqLine 18, ScanReqTarget 5,
+      VersionByte 5, IsVChar 2. Response side unchanged until H2. All inlined into
+      ParseRequest's 64 B frame; every baseline peak unchanged; text 7230 -> 7266 B (+36).
+      HTTPHDR, HTTPC, HTTPD tests pass; -Werror clean (unit test 0 / 1); namecheck 0.
+      Mutants: 10 of 10 caught (prefix, ".", digit, major / minor swap, VCHAR bounds 0x20 /
+      0x7F / no upper, first and later target bytes, target length). The four version
+      mutants are caught only by the HTTPD test (a request with a bad version gets another
+      status); the HTTPHDR test has no bad-version request.
+
+H2. SSFHTTPHdrParseResponse (CC 28): the status line as a helper
+    _SSFHTTPHdrStatusByte(c, i, respOut, &status): byte i (0..11) of "HTTP/x.y nnn", via H1 for
+    0..7, then SP, then the three status digits. The range check at the last digit stays in
+    ParseResponse. status stays a local, so respOut->status is still 0 on MALFORMED.
+    Expected CC: ParseResponse ~14, StatusByte ~8.
+
+H3. _SSFHTTPHdrChunkExt (CC 38): name and value halves
+    _SSFHTTPHdrChunkExtName(state, c, isBws) for EXT_BWS, EXT_NAME_FIRST, EXT_NAME,
+    EXT_NAME_BWS and _SSFHTTPHdrChunkExtValue(state, c, isBws) for EXT_VAL_FIRST, TOKEN,
+    QUOTED, QPAIR, END; each returns the next state (MALFORMED when nothing matches). ChunkExt
+    picks one by enum range and keeps the line end.
+    Expected CC: ChunkExt ~4, Name ~17, Value ~19.
+
+H4. SSFHTTPHdrChunkedDecode (CC 55): limits, size line and trailer as helpers
+    _SSFHTTPHdrChunkCount(dec, c): the chunk-size line and trailer length limits; false (state
+      MALFORMED) when one is passed.
+    _SSFHTTPHdrChunkSizeByte(dec, c): SIZE_FIRST, SIZE and SIZE_LF.
+    _SSFHTTPHdrChunkTrailer(dec, c): DATA_CR, DATA_LF, TRAILER_START, NAME, VALUE, LF.
+    The nine chunk-ext case labels become one enum range test calling _SSFHTTPHdrChunkExt.
+    DATA and END_LF stay in the loop, as they return.
+    Expected CC: ChunkedDecode ~14, Count ~10, SizeByte ~11, Trailer ~15.
+
+H5. File split                                                                   NOT PLANNED
+    1773 raw lines; it stays one file.
+
+CHECKS FOR EACH ITEM
+--------------------
+  - HTTPHDR, HTTPC and HTTPD unit tests built alone (scratch ut.sh: main.c, the _ut.c files and
+    the library sources, SSF_CONFIG_ENABLE_UNIT_TESTS=0 and the three tests 1; about 50 s).
+    The HTTPC and HTTPD tests drive the parsers end to end. Mutants are built from their own
+    copy of ssfhttphdr.c, in parallel (scratch pmut.py); the working tree is not touched.
+  - Mutation checks on the moved code: each moved condition flipped once by hand; a
+    survivor gets a test (red, then green) or is argued equivalent in this plan.
+  - Compiled with -Werror -pedantic -Wmissing-prototypes, unit test 0 / 1.
+  - namecheck: 0 findings.
+  - M4 -Os text of ssfhttphdr.o and the baseline peaks above, before and after.
+  - After the last item: the features.sh http rows (one invocation), the httphdr and httpd
+    fuzzers (unittest/tools/fuzz/run.sh; the httphdr one compares the decoder and response
+    parser with reference decoders written from RFC 9112), then the full suite and the cross
+    test only if asked.

@@ -136,6 +136,37 @@ static bool _SSFHTTPHdrIsValueChar(uint8_t c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if c is VCHAR, visible ASCII (RFC 5234 B.1): a request-target byte.              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrIsVChar(uint8_t c)
+{
+    return ((c >= 0x21u) && (c <= 0x7Eu));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes byte v (0..7) of HTTP-version, "HTTP/" DIGIT "." DIGIT (RFC 9112 2.3), setting the      */
+/* digits; false if c is not valid there.                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrVersionByte(uint8_t c, size_t v, uint8_t *majorOut, uint8_t *minorOut)
+{
+    static const char versionPrefix[] = "HTTP/";
+
+    SSF_REQUIRE(v < SSF_HTTP_HDR_VERSION_LEN);
+    SSF_REQUIRE(majorOut != NULL);
+    SSF_REQUIRE(minorOut != NULL);
+
+    /* Is it a byte of "HTTP/"? */
+    if (v < 5u) return (c == (uint8_t)versionPrefix[v]);
+    /* No, is it the "."? */
+    if (v == 6u) return (c == '.');
+    /* No, a version digit */
+    if (SSFIsDigit(c) == false) return false;
+    if (v == 5u) *majorOut = (uint8_t)(c - '0');
+    else *minorOut = (uint8_t)(c - '0');
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if a[0..aLen) equals bStr, ASCII case-insensitively if isCI.                     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPHdrEquals(const uint8_t *a, size_t aLen, SSFCStrIn_t bStr, bool isCI)
@@ -761,12 +792,41 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Takes request-target byte c at index i, or the SP that ends it; false if it is not valid.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrScanReqTarget(SSFHTTPHdrScan_t *sc, uint8_t c, size_t i,
+                                     SSFHTTPHdrRequest_t *reqOut)
+{
+    SSF_REQUIRE(sc != NULL);
+    SSF_REQUIRE(reqOut != NULL);
+
+    /* Is it the first byte of the target? */
+    if (sc->st == SSF_HTTP_HDR_ST_REQ_TARGET_FIRST)
+    {
+        /* Yes, a target is visible ASCII; its form and escapes are the caller's to check */
+        if (_SSFHTTPHdrIsVChar(c) == false) return false;
+        reqOut->targetOff = (uint16_t)i;
+        sc->st = SSF_HTTP_HDR_ST_REQ_TARGET;
+    }
+    /* No, is it the end of the target? */
+    else if (c == ' ')
+    {
+        /* Yes */
+        reqOut->targetLen = (uint16_t)(i - reqOut->targetOff);
+        sc->st = SSF_HTTP_HDR_ST_REQ_VERSION;
+    }
+    /* No, it must be visible ASCII */
+    else if (_SSFHTTPHdrIsVChar(c) == false) return false;
+    else { /* No, more target */ }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Takes request-line byte c at index i; false if it is not valid there.                         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPHdrScanReqLine(SSFHTTPHdrScan_t *sc, uint8_t c, size_t i,
                                    SSFHTTPHdrRequest_t *reqOut)
 {
-    static const char versionPrefix[] = "HTTP/";
     size_t v;
 
     switch (sc->st)
@@ -808,43 +868,16 @@ static bool _SSFHTTPHdrScanReqLine(SSFHTTPHdrScan_t *sc, uint8_t c, size_t i,
         break;
 
     case SSF_HTTP_HDR_ST_REQ_TARGET_FIRST:
-        /* A target is visible ASCII; its form and escapes are the caller's to check */
-        if ((c <= 0x20u) || (c >= 0x7Fu)) return false;
-        reqOut->targetOff = (uint16_t)i;
-        sc->st = SSF_HTTP_HDR_ST_REQ_TARGET;
-        break;
-
     case SSF_HTTP_HDR_ST_REQ_TARGET:
-        /* End of the target? */
-        if (c == ' ')
-        {
-            /* Yes */
-            reqOut->targetLen = (uint16_t)(i - reqOut->targetOff);
-            sc->st = SSF_HTTP_HDR_ST_REQ_VERSION;
-        }
-        /* No, it must be visible ASCII */
-        else if ((c < 0x21u) || (c >= 0x7Fu)) return false;
-        else { /* No, more target */ }
-        break;
+        return _SSFHTTPHdrScanReqTarget(sc, c, i, reqOut);
 
     case SSF_HTTP_HDR_ST_REQ_VERSION:
         /* "HTTP/" DIGIT "." DIGIT, each at a fixed position after the target's SP */
         v = i - ((size_t)reqOut->targetOff + reqOut->targetLen + 1u);
-        /* Is it a byte of "HTTP/"? */
-        if (v < 5u)
+        if (!_SSFHTTPHdrVersionByte(c, v, &reqOut->versionMajor, &reqOut->versionMinor))
         {
-            /* Yes */
-            if (c != (uint8_t)versionPrefix[v]) return false;
+            return false;
         }
-        /* No, is it a version digit? */
-        else if ((v == 5u) || (v == 7u))
-        {
-            /* Yes */
-            if (SSFIsDigit(c) == false) return false;
-            if (v == 5u) reqOut->versionMajor = (uint8_t)(c - '0');
-            else reqOut->versionMinor = (uint8_t)(c - '0');
-        }
-        else { /* No, the "." */ if (c != '.') return false; }
         if (v == (SSF_HTTP_HDR_VERSION_LEN - 1u)) sc->st = SSF_HTTP_HDR_ST_REQ_LINE_CR;
         break;
 

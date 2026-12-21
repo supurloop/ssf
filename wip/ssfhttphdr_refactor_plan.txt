@@ -6,7 +6,7 @@ Scope  : _net/ssfhttphdr.c (1773 raw lines, 57 functions, worst function CC 55, 
          with the file systems left out, ssfhttphdr has the worst function still standing.
 Goal   : no function above CC 20; behaviour (every verdict, offset, length and consumed count)
          and the public API (ssfhttphdr.h) unchanged; no stack peak grows.
-Status : H1-H4 done; closing checks next.
+Status : DONE. H1-H4 done; closing checks passed 2026-12-21. H5 (split) not planned.
 
 METHOD
 ------
@@ -120,3 +120,13 @@ CHECKS FOR EACH ITEM
     fuzzers (unittest/tools/fuzz/run.sh; the httphdr one compares the decoder and response
     parser with reference decoders written from RFC 9112), then the full suite and the cross
     test only if asked.
+    Result (after H4, at ec22f9a5): features.sh httpc1 httpc64 httpcfloor httpcmqttc httpd1
+      httpd64 httpdlis1 httpdlis8 httpdrx256 httpdrx64k httpdtx512 httpdtx8k httpdtx64k
+      httpdparams1 httpdparams16 httpdlinger1 httpdpoll1 httpdcors0 httpdsse0 httpdstatic0
+      httpdmin in one invocation: all 21 build with 0 warnings and every test passes.
+      fuzz/run.sh httphdr 600 s (18.0 M inputs, the decoder and response parser against the
+      RFC 9112 reference decoders), httpd 300 s (0.72 M), httpc 300 s (5.6 M): no findings.
+      Full suite and cross test not run (not asked).
+    Final CC: ChunkedDecode 55 -> 17, ChunkExt 38 -> 5, ScanReqLine 29 -> 18, ParseResponse
+      28 -> 17; nothing in ssfhttphdr.c above 20 (ChunkExtValue 20). M4 text 7230 -> 7294 B
+      (+64); every baseline peak unchanged.

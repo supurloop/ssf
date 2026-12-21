@@ -1,0 +1,15 @@
+Control: The service record length and consumer check removed (audit mutant C04_svc): spec C04.
+Harness: ssffsr
+Expect: AddressSanitizer|runtime error
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -217,7 +217,7 @@
+     if (rec->type == SSF_FSR_REC_TYPE_SERVICE)
+     {
+         /* Yes, a fixed length and a consumer with a cursor slot */
+-        return (rec->length == SSF_FSR_SERVICE_LEN) && (rec->consumer < SSF_FSR_CURSOR_SLOTS);
++        return true;
+     }
+     return false;
+ }

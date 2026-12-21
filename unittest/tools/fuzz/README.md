@@ -320,7 +320,18 @@ unittest/tools/fuzz/run.sh x509 600              # X.509 parser and chains for 1
 unittest/tools/fuzz/run.sh tlsd 600              # TLS server ClientHello for 10 min
 unittest/tools/fuzz/run.sh ssffs 600             # flash file system images for 10 min
 unittest/tools/fuzz/run.sh ssffsr 600            # flash record log images for 10 min
+unittest/tools/fuzz/run.sh controls              # ssffs / ssffsr controls, 120 s each
 ```
+
+`run.sh controls` checks that the ssffs and ssffsr harnesses still find what they are for. Each
+patch in `controls/` breaks one check in a copy of `ssffs.c` or `ssffsr.c` (the sources are not
+touched) and names its harness and the abort it must cause (`Expect:`, an extended regex on the
+log). One container builds each library once, then each patched copy, and fuzzes it from the
+seeds; a control not caught within the time is reported as `MISSED` and the run exits 1. Logs
+are in `build/fuzz/controls/<name>/log`. The four controls: the slot extent-count bound removed
+(sanitizer report), the ssffsr service-record check removed (ASan), an assertion on a bad slot
+CRC (must abort as accidental damage) and a loop on one (must be stopped by the 2 s limit, not
+by libFuzzer's 30 s timeout). On 2026-12-20 all four were caught within 55,000 inputs in each of three runs.
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
 libssl-dev). podman's `docker` CLI works as well; when SELinux is enforcing

@@ -1,0 +1,15 @@
+Control: The slot extent-count bound removed (audit mutant C04_cnt): spec C04.
+Harness: ssffs
+Expect: runtime error|AddressSanitizer
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1782,7 +1782,7 @@
+                 _SSFFSVerSetExtCount(ver, slot.extCount);
+                 sc->fileCRC = slot.fileCRC;
+                 sc->mask = 0;
+-                sc->isBad = (slot.extCount > SSF_FS_MAX_EXTENTS);
++                sc->isBad = false;
+                 sc->hasCandidate = true;
+             }
+             else if (slot.sequence < ver->sequence) continue;

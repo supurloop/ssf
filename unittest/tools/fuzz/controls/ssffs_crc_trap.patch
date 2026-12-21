@@ -1,0 +1,15 @@
+Control: A slot with a bad CRC asserts instead of being skipped: spec C03, mode 2 must abort.
+Harness: ssffs
+Expect: SSF assertion .*\(accidental damage\)
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -357,7 +357,7 @@
+     SSF_REQUIRE(slotOut != NULL);
+ 
+     if (buf[0] != SSF_FS_SLOT_MAGIC) return false;
+-    if (_SSFFSIsCRCGood(buf, SSF_FS_SLOT_SIZE) == false) return false;
++    SSF_ASSERT(_SSFFSIsCRCGood(buf, SSF_FS_SLOT_SIZE));
+ 
+     /* Name: zero padding only after the first NUL */
+     for (i = 0; i < SSF_FS_NAME_MAX_LEN; i++)

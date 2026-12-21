@@ -1,0 +1,15 @@
+Control: A slot with a bad CRC loops forever: spec C03, the 2 s limit must stop it in mode 2.
+Harness: ssffs
+Expect: ran past 2 s
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -357,7 +357,7 @@
+     SSF_REQUIRE(slotOut != NULL);
+ 
+     if (buf[0] != SSF_FS_SLOT_MAGIC) return false;
+-    if (_SSFFSIsCRCGood(buf, SSF_FS_SLOT_SIZE) == false) return false;
++    if (_SSFFSIsCRCGood(buf, SSF_FS_SLOT_SIZE) == false) { volatile int x = 1; while (x) { } }
+ 
+     /* Name: zero padding only after the first NUL */
+     for (i = 0; i < SSF_FS_NAME_MAX_LEN; i++)

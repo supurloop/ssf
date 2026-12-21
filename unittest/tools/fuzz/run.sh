@@ -42,6 +42,9 @@
 #                     cms | tlsd | ssffs | ssffsr | all
 #                     (default: all)
 #         <seconds> — wall-clock budget per harness  (default: 60)
+#         run.sh controls [<seconds>]: each patch in tools/fuzz/controls/ breaks one check in a
+#         copy of ssffs.c or ssffsr.c; the harness must abort as the patch's Expect line says
+#         within <seconds> (default 120). Exits 1 if any control is missed.
 #         FUZZ_FS_DEFS adds defines to the ssffs and ssffsr builds, for example
 #         FUZZ_FS_DEFS="-DSSF_FS_PROGRAM_UNIT=16u -DSSF_FSR_PROGRAM_UNIT=16u" for program unit 16.
 #
@@ -58,6 +61,7 @@ set -eu
 
 harness=${1:-all}
 seconds=${2:-60}
+if [ "$harness" = "controls" ]; then seconds=${2:-120}; fi
 
 if [ "$harness" != "all" ] && [ "$harness" != "aes_ctr" ] && [ "$harness" != "ecdsa_verify" ] &&
    [ "$harness" != "utf8" ] && [ "$harness" != "awsprov" ] && [ "$harness" != "uri" ] &&
@@ -66,10 +70,11 @@ if [ "$harness" != "all" ] && [ "$harness" != "aes_ctr" ] && [ "$harness" != "ec
    [ "$harness" != "mqttpkt" ] && [ "$harness" != "mqttc" ] && [ "$harness" != "mldsa" ] &&
    [ "$harness" != "slhdsa" ] && [ "$harness" != "mlkem" ] && [ "$harness" != "lms" ] &&
    [ "$harness" != "asn1" ] && [ "$harness" != "x509" ] && [ "$harness" != "cms" ] &&
-   [ "$harness" != "tlsd" ] && [ "$harness" != "ssffs" ] && [ "$harness" != "ssffsr" ]; then
+   [ "$harness" != "tlsd" ] && [ "$harness" != "ssffs" ] && [ "$harness" != "ssffsr" ] &&
+   [ "$harness" != "controls" ]; then
     echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | httpd |" \
          "sntpc | mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 | cms | tlsd |" \
-         "ssffs | ssffsr | all]" \
+         "ssffs | ssffsr | controls | all]" \
          "[seconds]" >&2
     exit 64
 fi
@@ -249,4 +254,62 @@ if [ "$harness" = "all" ] || [ "$harness" = "ssffsr" ]; then
     # Seeds are committed in tools/fuzz/seed_ssffsr/ (byte 0 modulo 3 = mode, byte 1 the image)
     run_one ssffsr "-DSSF_FSR_ENABLE_ENCRYPTION=1u -DSSF_FSR_SECTOR_SIZE=4096u \
 -DSSF_FSR_MAX_RECORD=256u -DSSF_FSR_MAX_CONSUMERS=2u ${FUZZ_FS_DEFS:-}" "$fs_wrap"
+fi
+
+# Controls: one container builds each harness's library once, then each patched module and its
+# harness, fuzzes it from the seeds and checks the abort against the patch's Expect line
+fs_defs="-DSSF_FS_ENABLE_ENCRYPTION=1u ${FUZZ_FS_DEFS:-}"
+fsr_defs="-DSSF_FSR_ENABLE_ENCRYPTION=1u -DSSF_FSR_SECTOR_SIZE=4096u -DSSF_FSR_MAX_RECORD=256u"
+fsr_defs="$fsr_defs -DSSF_FSR_MAX_CONSUMERS=2u ${FUZZ_FS_DEFS:-}"
+if [ "$harness" = "controls" ]; then
+    docker run --rm -e SRCS="$srcs" -e FS_DEFS="$fs_defs" -e FSR_DEFS="$fsr_defs" \
+        -e XLD="$fs_wrap" -e SECS="$seconds" \
+        -v "$repo_root":/work"$mount_opt" -w /work/unittest "$image" bash -c '
+set -e
+apt-get update -qq > /dev/null 2>&1
+apt-get install -y -qq clang libssl-dev > /dev/null 2>&1
+INCS="-I../_storage -I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fsm -I../_debug -I../_struct -I../_ui -I../_osal -I../_opt -I../_net -I_codec -I_crypto -I_net"
+SAN="-fsanitize=address,undefined -fno-omit-frame-pointer"
+out=build/fuzz/controls
+rm -rf $out
+mkdir -p $out
+for h in ssffs ssffsr; do
+    if [ $h = ssffs ]; then defs="-DSSF_CONFIG_HAVE_OPENSSL=1 $FS_DEFS"
+    else defs="-DSSF_CONFIG_HAVE_OPENSSL=1 $FSR_DEFS"; fi
+    mkdir -p $out/obj_$h
+    n=0
+    for f in $SRCS; do
+        clang -c -O1 -g -w $INCS $defs -fsanitize=fuzzer-no-link $SAN "$f" \
+              -o $out/obj_$h/$(basename "$f").o &
+        n=$((n + 1)); if [ $((n % 8)) -eq 0 ]; then wait; fi
+    done
+    wait
+    ar rcs $out/lib_$h.a $out/obj_$h/*.o
+done
+missed=0
+for p in tools/fuzz/controls/*.patch; do
+    name=$(basename "$p" .patch)
+    h=$(sed -n "s/^Harness: //p" "$p")
+    expect=$(sed -n "s/^Expect: //p" "$p")
+    if [ $h = ssffs ]; then defs="-DSSF_CONFIG_HAVE_OPENSSL=1 $FS_DEFS"
+    else defs="-DSSF_CONFIG_HAVE_OPENSSL=1 $FSR_DEFS"; fi
+    d=$out/$name
+    mkdir -p $d/corpus
+    cp ../_storage/$h.c $d/$h.c
+    patch -s $d/$h.c < "$p"
+    clang -O1 -g $INCS $defs -fsanitize=fuzzer $SAN $d/$h.c tools/fuzz/fuzz_$h.c \
+          $out/lib_$h.a -Wl,--allow-multiple-definition $XLD -lssl -lcrypto -o $d/fuzz
+    (ASAN_OPTIONS="halt_on_error=1:abort_on_error=1" UBSAN_OPTIONS="halt_on_error=1" \
+        $d/fuzz -max_total_time=$SECS -timeout=30 -artifact_prefix=$d/ $d/corpus \
+                tools/fuzz/seed_$h > $d/log 2>&1 || true) 2> /dev/null
+    if grep -Eq "$expect" $d/log; then
+        echo "caught  $name ($(grep -Eo "^#[0-9]+" $d/log | tail -n 1 | tr -d "#") inputs)"
+    else
+        echo "MISSED  $name (log: unittest/$d/log)"
+        missed=$((missed + 1))
+    fi
+done
+echo "controls: $missed missed"
+[ $missed -eq 0 ]
+'
 fi

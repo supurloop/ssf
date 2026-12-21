@@ -3425,6 +3425,9 @@ static void _SSFTLSDUnitTestEarlyData(void)
     _UTLoopEnd();
     _UTLoopStartEarly(16739u, big, 2u);
     _UTLoopFailLate(SSF_TLS_ALERT_BAD_RECORD_MAC);
+    /* One too large to hold and past the bound fails at its header, as undecryptable */
+    _UTLoopStartEarly(16639u, big, 1u);
+    _UTLoopFailLate(SSF_TLS_ALERT_BAD_RECORD_MAC);
     _UTLoopStartEarly(65536u, tooBig, 1u);
     _UTLoopFailLate(SSF_TLS_ALERT_RECORD_OVERFLOW);
 
@@ -3435,6 +3438,60 @@ static void _SSFTLSDUnitTestEarlyData(void)
     _UTTeardown();
     SSFRTCDeInit();
 }
+
+#if (SSF_TLSD_CONFIG_MAX_RECV_RECORD + 2u + SSF_TLS_AEAD_TAG_SIZE) <= 16384u
+/* --------------------------------------------------------------------------------------------- */
+/* Records over this build's receive size, within the RFC maximum (small receive builds): a     */
+/* protected one is record_overflow only if the client sent record_size_limit, a plaintext one  */
+/* only over 2^14; otherwise internal_error.                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSDUnitTestRecordSize(void)
+{
+    const uint16_t over = (uint16_t)(SSF_TLSD_CONFIG_MAX_RECV_RECORD + 2u + SSF_TLS_AEAD_TAG_SIZE);
+    uint8_t hdr[5];
+    uint8_t k;
+
+    SSF_ASSERT(SSFRTCInit());
+    SSF_ASSERT(SSFRTCSet(UT_LOOP_NOW));
+    _UTSetup(UT_TLSD_LONG);
+    SSFTLSDListenerSetTrace(&_utLs, _UTLoopTrace, &_utLoopAlertSrv);
+    SSF_ASSERT(_UTLoopSetCert(&_utLoopKeys[0]));
+
+    /* Protected, after the handshake */
+    for (k = 0; k < 2u; k++)
+    {
+        _UTLoopStart(&_utLoopTrust, NULL, 0);
+        SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+        SSF_ASSERT(SSFTLSDConnGetState(&_utConn[0]) == SSF_TLSD_CONN_CONNECTED);
+        SSF_ASSERT(_utConn[0].rec.peerRecordLimit != 0u);
+        if (k == 1u) _utConn[0].rec.peerRecordLimit = 0;
+        hdr[0] = SSF_TLS_CT_APPLICATION; hdr[1] = 0x03u; hdr[2] = 0x03u;
+        hdr[3] = (uint8_t)(over >> 8); hdr[4] = (uint8_t)over;
+        _UTSockQueue(&_utSock[0], hdr, sizeof(hdr));
+        SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
+        SSF_ASSERT(_utConn[0].rec.pendingAlert == ((k == 0u) ? SSF_TLS_ALERT_RECORD_OVERFLOW :
+                                                               SSF_TLS_ALERT_INTERNAL_ERROR));
+        _UTLoopEnd();
+    }
+
+    /* Plaintext, before keys */
+    for (k = 0; k < 2u; k++)
+    {
+        uint16_t len = (k == 0u) ? 16385u : over;
+
+        _UTAccept(0);
+        hdr[0] = SSF_TLS_CT_HANDSHAKE; hdr[1] = 0x03u; hdr[2] = 0x01u;
+        hdr[3] = (uint8_t)(len >> 8); hdr[4] = (uint8_t)len;
+        _UTSockQueue(&_utSock[0], hdr, sizeof(hdr));
+        SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
+        SSF_ASSERT(_utConn[0].rec.pendingAlert == ((k == 0u) ? SSF_TLS_ALERT_RECORD_OVERFLOW :
+                                                               SSF_TLS_ALERT_INTERNAL_ERROR));
+        _UTChDone();
+    }
+    _UTTeardown();
+    SSFRTCDeInit();
+}
+#endif
 
 /* Sends a KeyUpdate from the client asking for one back, then moves the client to its next key */
 static void _UTLoopCliKeyUpdate1(void)
@@ -4143,6 +4200,9 @@ void SSFTLSDUnitTest(void)
     _SSFTLSDUnitTestClientAuth();
     _SSFTLSDUnitTestClientAuthFail();
     _SSFTLSDUnitTestEarlyData();
+#if (SSF_TLSD_CONFIG_MAX_RECV_RECORD + 2u + SSF_TLS_AEAD_TAG_SIZE) <= 16384u
+    _SSFTLSDUnitTestRecordSize();
+#endif
     _SSFTLSDUnitTestAfterHandshake();
     _SSFTLSDUnitTestHttps();
 }

@@ -6,7 +6,7 @@ Scope  : _net/ssftlsrec.c (1979 raw lines, 52 functions, worst function CC 62, 2
          with the file systems left out, ssftlsrec has the worst function still standing.
 Goal   : no function above CC 20; behaviour, alerts, trace text, the order of the checks and
          the public API (ssftlsrec.h) unchanged; no stack peak grows.
-Status : R1 done; R2-R4 not started.
+Status : R1, R2 done; R3, R4 not started.
 
 METHOD
 ------
@@ -64,7 +64,7 @@ R1. SSFTLSRecTrustFromPEM (CC 26): block check out, store output without ternari
       [start, pos) is 0 and the block is refused by the next test. Kept as written (it was
       there before R1).
 
-R2. _SSFTLSRecRecvOnce: the header judgment as stages
+R2. _SSFTLSRecRecvOnce: the header judgment as stages                                   DONE
     The block after "Is the header complete?" becomes
     _SSFTLSRecJudgeHeader(r, ptOut, ptSize, contentTypeOut, ptLenOut), returning SUCCESS to
     read the fragment (fragDst and isDiscard set as now) or the result to return. Inside,
@@ -78,6 +78,35 @@ R2. _SSFTLSRecRecvOnce: the header judgment as stages
     A static inline _SSFTLSRecRecvReset(io) replaces the nine copies of the four-field
     reset (no CC change; one place to read the invariant).
     Expected CC: RecvOnce ~30 after R2, JudgeHeader ~10, the three ~8 / ~7 / ~12.
+    Result: RecvOnce 62 -> 34; JudgeHeader 8, IsTypeExpected 7, IsEarlyToSkip 7,
+      FragAlert 11, RecvReset 1. A refused header now resets the receive state once, in the
+      caller (the alert and the reset touch separate state). All inlined: RecvOnce frame
+      104 B and every baseline peak unchanged; text 6608 -> 6556 B (-52). Four -Werror
+      builds clean; namecheck 0.
+      Mutants: 27 on the moved conditions. 17 caught by the existing tests. Of the ten
+      survivors, all on conditions unchanged by R2:
+      - Seven were test gaps, now closed (each red against its mutant, green on the code):
+        ssftlsc_ut.c _SSFTLSCUTRecordTypeFirst: types 0, 19, 24, 255 before and after keys
+          traced "unknown record type" (the low bound was untested; a low type before keys
+          reached the handshake layer); a one-byte change_cipher_spec after the handshake
+          traced "record type 20 unexpected here" (SSFTLSRecAppRecv refuses it too, with the
+          same alert, so only the trace showed the header check). _UTAppRecordAlert now
+          honours _utPreKeyTrace.
+        ssftlsd_ut.c _SSFTLSDUnitTestEarlyData: a 0-RTT record too large to hold and past
+          the bound is bad_record_mac at its header (the alert choice was untested).
+        ssftlsd_ut.c _SSFTLSDUnitTestRecordSize (new; small receive builds, as the tlsdsmall
+          row): protected records over the build's size are record_overflow with the
+          client's record_size_limit and internal_error without; plaintext ones are
+          record_overflow over 2^14 and internal_error up to it. At the default 16384 the
+          build's limit equals SSF_TLSREC_RFC_MAX_CIPHERTEXT (2^14 + 1 + tag), so the
+          choice cannot be reached; the four FragAlert mutants are caught only in tlsdsmall.
+      - Two are equivalent: e_big (the maxRecvRecord term of IsEarlyToSkip) and e_room (its
+        ptSize term). ptSize is at most maxRecvRecord + 1 (the server's buffer), so e_big
+        implies e_room; they differ only with a partial handshake message buffered, and by
+        then a record has deprotected and earlySkip is 0. Dropping both is caught.
+      Finding (not from R2): the TLSC unit test fails at its ML-DSA replay with
+      SSF_TLSC_CONFIG_MAX_RECV_RECORD 2048, before R1 too; no features.sh row builds it, so
+      the small-receive rows of _SSFTLSCUTPlainOverflow never run.
 
 R3. _SSFTLSRecRecvOnce: the 0-RTT discard read
     The "while (io->isDiscard)" loop becomes _SSFTLSRecRecvDiscard(r, ptOut, ptSize,
@@ -102,7 +131,8 @@ CHECKS FOR EACH ITEM
   - TLSC and TLSD unit tests, built alone by scratch tlsut.sh: main.c and the two _ut.c files
     with every library source, SSF_CONFIG_ENABLE_UNIT_TESTS=0, TLSC / TLSD unit tests 1,
     SSF_TLS_CONFIG_ENABLE_TRACE=1 (normally switched on by the X.509 unit test; the tests
-    read trace text) and SSF_CONFIG_HAVE_OPENSSL=1. About 15 s a run. Coverage
+    read trace text) and SSF_CONFIG_HAVE_OPENSSL=1, and again with the tlsdsmall options
+    (SSF_TLSD_CONFIG_MAX_RECV_RECORD 2048, MAX_SEND_RECORD 768). About 15 s a run. Coverage
     (ssftlsc_ut.c: RFC 8448 trace, refusal tables, plaintext over 2^14,
     _SSFTLSCUTTrustFromPEM; ssftlsd_ut.c: 0-RTT skip bound and records before keys, the
     in-process loopback), with mutation checks on the moved code (each moved condition

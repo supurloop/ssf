@@ -380,6 +380,173 @@ static SSFTLSIOResult_t _SSFTLSRecSkipEarly(SSFTLSRec_t *r, uint16_t fragLen, ui
     return SSF_TLS_IO_SUCCESS;
 }
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: clears the receive state for the next record's header                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSRecRecvReset(SSFTLSRecIO_t *io)
+{
+    SSF_REQUIRE(io != NULL);
+
+    io->hdrPos = 0;
+    io->hdrComplete = false;
+    io->fragPos = 0;
+    io->fragLen = 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: true if a record of known type ct and fragLen bytes may come at this point of the   */
+/* connection (RFC 8446 5, 5.2)                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSRecIsTypeExpected(const SSFTLSRec_t *r, uint8_t ct, uint16_t fragLen)
+{
+    SSF_REQUIRE(r != NULL);
+
+    /* Is it change_cipher_spec? */
+    if (ct == SSF_TLS_CT_CHANGE_CIPHER)
+    {
+        /* Yes, one byte during the handshake; a server takes it only after the first */
+        /* ClientHello                                                                  */
+        return (!r->connected) && (fragLen == 1u) &&
+               ((r->role != SSF_TLSREC_ROLE_SERVER) || r->peerHelloSeen);
+    }
+    /* No, are records protected? */
+    if (r->recvEncrypted)
+    {
+        /* Yes, only application_data comes as the outer type */
+        return (ct == SSF_TLS_CT_APPLICATION);
+    }
+    /* No, before keys application_data is a client's 0-RTT record while one may come */
+    return (ct != SSF_TLS_CT_APPLICATION) || (r->earlySkip != 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: true if a record of type ct and fragLen bytes is a client's 0-RTT record that        */
+/* cannot be the next one to read: any before keys, or one too large to hold (RFC 8446 4.2.10)  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSRecIsEarlyToSkip(const SSFTLSRec_t *r, uint8_t ct, uint16_t fragLen,
+                                    size_t ptSize)
+{
+    SSF_REQUIRE(r != NULL);
+
+    /* Is it application_data while 0-RTT records may come, within the RFC's 0-RTT size? */
+    if ((ct != SSF_TLS_CT_APPLICATION) || (r->earlySkip == 0u) ||
+        (fragLen > SSF_TLSREC_RFC_MAX_EARLY))
+    {
+        /* No */
+        return false;
+    }
+    /* Yes, it is skipped if it comes before keys, or cannot be held */
+    return (!r->recvEncrypted) ||
+           (fragLen > (r->maxRecvRecord + 1u + SSF_TLS_AEAD_TAG_SIZE)) ||
+           ((fragLen > SSF_TLS_AEAD_TAG_SIZE) &&
+            (((size_t)fragLen - SSF_TLS_AEAD_TAG_SIZE) > ptSize));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: the alert for a record of type ct and fragLen bytes that does not fit this build's  */
+/* receive record or the ptSize bytes offered, else 0                                            */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFTLSRecFragAlert(SSFTLSRec_t *r, uint8_t ct, uint16_t fragLen, size_t ptSize)
+{
+    uint8_t alert = 0;
+
+    SSF_REQUIRE(r != NULL);
+
+    /* Is the fragment larger than this build's receive record? */
+    if (fragLen > (r->maxRecvRecord + 1u + SSF_TLS_AEAD_TAG_SIZE))
+    {
+        /* Yes, record_overflow if over the RFC or advertised limit, else internal_error */
+        SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: fragment too large (%u)", fragLen);
+        if ((fragLen > SSF_TLSREC_RFC_MAX_CIPHERTEXT) ||
+            ((ct != SSF_TLS_CT_APPLICATION) ? (fragLen > 16384u) : (r->peerRecordLimit != 0u)))
+        {
+            return SSF_TLS_ALERT_RECORD_OVERFLOW;
+        }
+        return SSF_TLS_ALERT_INTERNAL_ERROR;
+    }
+    /* No, is the record protected? */
+    if (r->recvEncrypted)
+    {
+        /* Yes, its plaintext must fit; the tag goes in the room behind */
+        if (((size_t)fragLen > SSF_TLS_AEAD_TAG_SIZE) &&
+            (((size_t)fragLen - SSF_TLS_AEAD_TAG_SIZE) > ptSize))
+        { alert = SSF_TLS_ALERT_INTERNAL_ERROR; }
+    }
+    else if (fragLen > 16384u)
+    {
+        /* No, and a plaintext record over 2^14 is the peer's error */
+        SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: plaintext record of %u bytes", fragLen);
+        alert = SSF_TLS_ALERT_RECORD_OVERFLOW;
+    }
+    else if ((size_t)fragLen > ptSize) { alert = SSF_TLS_ALERT_INTERNAL_ERROR; }
+    else { /* Fits */ }
+    /* Is the record over this build's limit? */
+    if (alert == SSF_TLS_ALERT_INTERNAL_ERROR)
+    {
+        SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: %u bytes do not fit (%zu free)", fragLen,
+                                ptSize);
+    }
+    return alert;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: judges a complete record header before its fragment is read; SUCCESS to read it     */
+/* (isDiscard set for a 0-RTT record to skip), else ERROR with the alert set                     */
+/* --------------------------------------------------------------------------------------------- */
+static SSFTLSIOResult_t _SSFTLSRecJudgeHeader(SSFTLSRec_t *r, size_t ptSize,
+                                              uint8_t *contentTypeOut, size_t *ptLenOut)
+{
+    SSFTLSRecIO_t *io;
+    uint8_t ct;
+    uint16_t fragLen;
+    uint8_t alert;
+
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(contentTypeOut != NULL);
+    SSF_REQUIRE(ptLenOut != NULL);
+    io = &r->io;
+    ct = io->hdr[0];
+    fragLen = io->fragLen;
+
+    /* Is the content type unknown (RFC 8446 5)? */
+    if ((ct < SSF_TLS_CT_CHANGE_CIPHER) || (ct > SSF_TLS_CT_APPLICATION))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: unknown record type %u", ct);
+        SSFTLSRecSetAlert(r, SSF_TLS_ALERT_UNEXPECTED_MSG);
+        return SSF_TLS_IO_ERROR;
+    }
+    /* No, is the content type wrong for this point of the connection (RFC 8446 5, 5.2)? */
+    if (!_SSFTLSRecIsTypeExpected(r, ct, fragLen))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: record type %u unexpected here", ct);
+        SSFTLSRecSetAlert(r, SSF_TLS_ALERT_UNEXPECTED_MSG);
+        return SSF_TLS_IO_ERROR;
+    }
+    /* No, is it a client's 0-RTT record to skip unbuffered? */
+    if (_SSFTLSRecIsEarlyToSkip(r, ct, fragLen, ptSize))
+    {
+        /* Yes, charged to the skip bound now */
+        SSFTLSIOResult_t sr = _SSFTLSRecSkipEarly(r, fragLen,
+                                                  r->recvEncrypted ?
+                                                  SSF_TLS_ALERT_BAD_RECORD_MAC :
+                                                  SSF_TLS_ALERT_UNEXPECTED_MSG,
+                                                  contentTypeOut, ptLenOut);
+        if (sr == SSF_TLS_IO_SUCCESS) io->isDiscard = true;
+        return sr;
+    }
+    /* No, does the fragment fit? */
+    alert = _SSFTLSRecFragAlert(r, ct, fragLen, ptSize);
+    if (alert != 0u)
+    {
+        /* No */
+        SSFTLSRecSetAlert(r, alert);
+        return SSF_TLS_IO_ERROR;
+    }
+    return SSF_TLS_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: receives one record to ptOut, decrypting a protected one in place; resumable        */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_t ptSize,
@@ -406,111 +573,28 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
         {
             /* Yes, reset the receive state */
             SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: header read failed");
-            io->hdrPos = 0; io->hdrComplete = false; io->fragPos = 0; io->fragLen = 0;
+            _SSFTLSRecRecvReset(io);
             return SSF_TLS_IO_ERROR;
         }
         /* Is the header complete? */
         if (io->hdrPos >= SSF_TLS_RECORD_HEADER_SIZE)
         {
             /* Yes, judge it before reading the fragment */
+            SSFTLSIOResult_t jr;
+
             io->hdrComplete = true;
             io->fragLen = _SSFTLSRecGet16(&io->hdr[3]);
             io->fragPos = 0;
             SSF_TLS_TRACE_REC_DEBUG(&r->trace,
                                     "RecvRecord: ct=%u ver=0x%04x fragLen=%u",
                                     io->hdr[0], _SSFTLSRecGet16(&io->hdr[1]), io->fragLen);
-            /* Is the content type unknown (RFC 8446 5)? */
-            if ((io->hdr[0] < SSF_TLS_CT_CHANGE_CIPHER) ||
-                (io->hdr[0] > SSF_TLS_CT_APPLICATION))
+            jr = _SSFTLSRecJudgeHeader(r, ptSize, contentTypeOut, ptLenOut);
+            /* Is the record refused, or a skipped 0-RTT record that failed its bound? */
+            if (jr != SSF_TLS_IO_SUCCESS)
             {
-                SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: unknown record type %u",
-                                        io->hdr[0]);
-                io->hdrPos = 0; io->hdrComplete = false; io->fragPos = 0; io->fragLen = 0;
-                SSFTLSRecSetAlert(r, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR;
-            }
-            /* Is the content type wrong for this point of the connection (RFC 8446 5, 5.2)? */
-            /* Before keys, application_data is a client's 0-RTT record while one may come; */
-            /* a server takes change_cipher_spec only after the first ClientHello            */
-            if ((io->hdr[0] == SSF_TLS_CT_CHANGE_CIPHER) ?
-                (r->connected || (io->fragLen != 1u) ||
-                 ((r->role == SSF_TLSREC_ROLE_SERVER) && (!r->peerHelloSeen))) :
-                (r->recvEncrypted ? (io->hdr[0] != SSF_TLS_CT_APPLICATION) :
-                 ((io->hdr[0] == SSF_TLS_CT_APPLICATION) && (r->earlySkip == 0u))))
-            {
-                SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: record type %u unexpected here",
-                                        io->hdr[0]);
-                io->hdrPos = 0; io->hdrComplete = false; io->fragPos = 0; io->fragLen = 0;
-                SSFTLSRecSetAlert(r, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR;
-            }
-            /* Is it a client's 0-RTT record that cannot be the next one to read: any before    */
-            /* keys, or one too large to hold (RFC 8446 4.2.10)? It is skipped unbuffered      */
-            if ((io->hdr[0] == SSF_TLS_CT_APPLICATION) && (r->earlySkip > 0u) &&
-                (io->fragLen <= SSF_TLSREC_RFC_MAX_EARLY) &&
-                ((!r->recvEncrypted) ||
-                 (io->fragLen > (r->maxRecvRecord + 1u + SSF_TLS_AEAD_TAG_SIZE)) ||
-                 ((io->fragLen > SSF_TLS_AEAD_TAG_SIZE) &&
-                  (((size_t)io->fragLen - SSF_TLS_AEAD_TAG_SIZE) > ptSize))))
-            {
-                /* Yes, charged to the skip bound now */
-                SSFTLSIOResult_t sr = _SSFTLSRecSkipEarly(r, io->fragLen,
-                                                          r->recvEncrypted ?
-                                                          SSF_TLS_ALERT_BAD_RECORD_MAC :
-                                                          SSF_TLS_ALERT_UNEXPECTED_MSG,
-                                                          contentTypeOut, ptLenOut);
-                if (sr != SSF_TLS_IO_SUCCESS)
-                {
-                    io->hdrPos = 0; io->hdrComplete = false; io->fragPos = 0; io->fragLen = 0;
-                    return sr;
-                }
-                io->isDiscard = true;
-                io->fragDst = ptOut;
-                break;
-            }
-            /* No, is the fragment larger than this build's receive record? */
-            if (io->fragLen > (r->maxRecvRecord + 1u + SSF_TLS_AEAD_TAG_SIZE))
-            {
-                /* Yes, record_overflow if over the RFC or advertised limit, else internal_error */
-                SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: fragment too large (%u)",
-                                        io->fragLen);
-                SSFTLSRecSetAlert(r, ((io->fragLen > SSF_TLSREC_RFC_MAX_CIPHERTEXT) ||
-                                    ((io->hdr[0] != SSF_TLS_CT_APPLICATION) ?
-                                     (io->fragLen > 16384u) : (r->peerRecordLimit != 0u))) ?
-                                   SSF_TLS_ALERT_RECORD_OVERFLOW : SSF_TLS_ALERT_INTERNAL_ERROR);
-                io->hdrPos = 0; io->hdrComplete = false; io->fragPos = 0; io->fragLen = 0;
-                return SSF_TLS_IO_ERROR;
-            }
-            /* Does the fragment fit the room offered at ptOut? */
-            {
-                uint8_t alert = 0;
-
-                /* Is the record protected? */
-                if (r->recvEncrypted)
-                {
-                    /* Yes, its plaintext must fit; the tag goes in the room behind */
-                    if (((size_t)io->fragLen > SSF_TLS_AEAD_TAG_SIZE) &&
-                        (((size_t)io->fragLen - SSF_TLS_AEAD_TAG_SIZE) > ptSize))
-                    { alert = SSF_TLS_ALERT_INTERNAL_ERROR; }
-                }
-                else if (io->fragLen > 16384u)
-                {
-                    /* No, and a plaintext record over 2^14 is the peer's error */
-                    SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: plaintext record of %u "
-                                            "bytes", io->fragLen);
-                    alert = SSF_TLS_ALERT_RECORD_OVERFLOW;
-                }
-                else if ((size_t)io->fragLen > ptSize) { alert = SSF_TLS_ALERT_INTERNAL_ERROR; }
-                else { /* Fits */ }
-                /* Is the record over this build's limit? */
-                if (alert == SSF_TLS_ALERT_INTERNAL_ERROR)
-                {
-                    SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: %u bytes do not fit (%zu "
-                                            "free)", io->fragLen, ptSize);
-                }
-                if (alert != 0u)
-                {
-                    io->hdrPos = 0; io->hdrComplete = false; io->fragPos = 0; io->fragLen = 0;
-                    SSFTLSRecSetAlert(r, alert); return SSF_TLS_IO_ERROR;
-                }
+                /* Yes, reset the receive state */
+                _SSFTLSRecRecvReset(io);
+                return jr;
             }
             io->fragDst = ptOut;
             break;
@@ -535,7 +619,7 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
         if (io->fragPos >= io->fragLen)
         {
             /* Yes, the caller drops it as a change_cipher_spec (set when it was charged) */
-            io->hdrPos = 0; io->hdrComplete = false; io->fragPos = 0; io->fragLen = 0;
+            _SSFTLSRecRecvReset(io);
             io->isDiscard = false;
             *contentTypeOut = SSF_TLS_CT_CHANGE_CIPHER;
             *ptLenOut = 0;
@@ -548,7 +632,7 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
         {
             /* Yes */
             SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: fragment read failed");
-            io->hdrPos = 0; io->hdrComplete = false; io->fragPos = 0; io->fragLen = 0;
+            _SSFTLSRecRecvReset(io);
             io->isDiscard = false;
             return SSF_TLS_IO_ERROR;
         }
@@ -564,7 +648,7 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
         if (ior == SSF_TLS_IO_ERROR)
         {
             SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: fragment read failed");
-            io->hdrPos = 0; io->hdrComplete = false; io->fragPos = 0; io->fragLen = 0;
+            _SSFTLSRecRecvReset(io);
             return SSF_TLS_IO_ERROR;
         }
         if (io->fragPos >= io->fragLen) break;

@@ -3407,6 +3407,7 @@ static uint8_t _UTAppRecordAlert(uint8_t ct, size_t len)
     SSF_REQUIRE((5u + len) <= sizeof(_utFakeIn));
 
     _UTAppSession(s);
+    if (_utPreKeyTrace) SSFTLSCSetTrace(s, _SSFTLSCUTWarnTrace, NULL);
     memset(_utFakeIn, 0, 5u + len);
     _utFakeIn[0] = ct; _utFakeIn[1] = 0x03; _utFakeIn[2] = 0x03;
     _utFakeIn[3] = (uint8_t)(len >> 8); _utFakeIn[4] = (uint8_t)len;
@@ -3455,6 +3456,30 @@ static void _SSFTLSCUTRecordTypeFirst(void)
     /* A one-byte change_cipher_spec during the handshake must be 0x01 */
     SSF_ASSERT(_UTPreKeyRecordAlert(SSF_TLS_CT_CHANGE_CIPHER, 1u) ==
                SSF_TLS_ALERT_UNEXPECTED_MSG);
+#if SSF_TLS_CONFIG_ENABLE_TRACE == 1
+    /* An unknown type, below change_cipher_spec or above application_data, is refused as */
+    /* unknown before and after keys                                                      */
+    {
+        static const uint8_t unknown[4] = { 0u, 19u, 24u, 255u };
+
+        _utPreKeyTrace = true;
+        for (i = 0; i < sizeof(unknown); i++)
+        {
+            _utWarn[0] = 0;
+            SSF_ASSERT(_UTPreKeyRecordAlert(unknown[i], 2u) == SSF_TLS_ALERT_UNEXPECTED_MSG);
+            SSF_ASSERT(strstr(_utWarn, "unknown record type") != NULL);
+            _utWarn[0] = 0;
+            SSF_ASSERT(_UTAppRecordAlert(unknown[i], 2u) == SSF_TLS_ALERT_UNEXPECTED_MSG);
+            SSF_ASSERT(strstr(_utWarn, "unknown record type") != NULL);
+        }
+        /* After the handshake a well-formed change_cipher_spec is refused at its header */
+        _utWarn[0] = 0;
+        SSF_ASSERT(_UTAppRecordAlert(SSF_TLS_CT_CHANGE_CIPHER, 1u) ==
+                   SSF_TLS_ALERT_UNEXPECTED_MSG);
+        SSF_ASSERT(strstr(_utWarn, "record type 20 unexpected here") != NULL);
+        _utPreKeyTrace = false;
+    }
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------- */

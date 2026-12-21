@@ -1488,16 +1488,14 @@ static void _SSFHTTPHdrChunkLineEnd(SSFHTTPHdrChunked_t *dec)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Steps the chunk-ext grammar (RFC 9112 7.1.1) with byte c, ending the line at CR.              */
+/* Returns the chunk-ext state after byte c in state, one of the name states (EXT_BWS to         */
+/* EXT_NAME_BWS); MALFORMED if c is not valid there, SIZE_LF at the CR that ends the line.       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFHTTPHdrChunkExt(SSFHTTPHdrChunked_t *dec, uint8_t c)
+static uint8_t _SSFHTTPHdrChunkExtName(uint8_t state, uint8_t c, bool isBws)
 {
-    bool isBws = ((c == ' ') || (c == '\t'));
     uint8_t next = SSF_HTTP_HDR_CK_MALFORMED;
 
-    SSF_REQUIRE(dec != NULL);
-
-    switch (dec->state)
+    switch (state)
     {
     case SSF_HTTP_HDR_CK_EXT_BWS:
         /* BWS ";" */
@@ -1527,6 +1525,22 @@ static void _SSFHTTPHdrChunkExt(SSFHTTPHdrChunked_t *dec, uint8_t c)
         else if (c == ';') next = SSF_HTTP_HDR_CK_EXT_NAME_FIRST;
         break;
 
+    default:
+        SSF_ERROR();
+    }
+    return next;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the chunk-ext state after byte c in state, one of the value states (EXT_VAL_FIRST to  */
+/* EXT_VAL_END); MALFORMED if c is not valid there, SIZE_LF at the CR that ends the line.        */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFHTTPHdrChunkExtValue(uint8_t state, uint8_t c, bool isBws)
+{
+    uint8_t next = SSF_HTTP_HDR_CK_MALFORMED;
+
+    switch (state)
+    {
     case SSF_HTTP_HDR_CK_EXT_VAL_FIRST:
         /* BWS, then a token or a quoted-string */
         if (isBws) next = SSF_HTTP_HDR_CK_EXT_VAL_FIRST;
@@ -1564,6 +1578,28 @@ static void _SSFHTTPHdrChunkExt(SSFHTTPHdrChunked_t *dec, uint8_t c)
     default:
         SSF_ERROR();
     }
+    return next;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Steps the chunk-ext grammar (RFC 9112 7.1.1) with byte c, ending the line at CR.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrChunkExt(SSFHTTPHdrChunked_t *dec, uint8_t c)
+{
+    bool isBws = ((c == ' ') || (c == '\t'));
+    uint8_t next;
+
+    SSF_REQUIRE(dec != NULL);
+    SSF_REQUIRE((dec->state >= SSF_HTTP_HDR_CK_EXT_BWS) &&
+                (dec->state <= SSF_HTTP_HDR_CK_EXT_VAL_END));
+
+    /* Is it in a chunk-ext-name or the BWS around one? */
+    if (dec->state <= SSF_HTTP_HDR_CK_EXT_NAME_BWS)
+    {
+        /* Yes */
+        next = _SSFHTTPHdrChunkExtName(dec->state, c, isBws);
+    }
+    else { /* No, in a chunk-ext-val */ next = _SSFHTTPHdrChunkExtValue(dec->state, c, isBws); }
 
     /* Is it the end of the chunk-size line? */
     if (next == SSF_HTTP_HDR_CK_SIZE_LF)

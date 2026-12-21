@@ -147,6 +147,9 @@ static const SSFHTTPHdrUTChunkVec_t _utChunkVecs[] =
     SSF_HTTPHDR_UT_DONE("1;!#$%&'*+-.^_`|~=!#$%&'*+-.^_`|~\r\nx\r\n0\r\n\r\n", "x"),
     SSF_HTTPHDR_UT_DONE("1;a=\"\x80\\\x81\\\t\\ \"\r\nx\r\n0\r\n\r\n", "x"),
     SSF_HTTPHDR_UT_DONE("0;a=b\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_DONE("1;a;b\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("1 \t ;a=b \t;c\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("1;a \t =b\r\nx\r\n0\r\n\r\n", "x"),
     SSF_HTTPHDR_UT_DONE("0 ;a\r\n\r\n", ""),
 
     /* Malformed extensions, including the bare-LF and quoting forms of published research */

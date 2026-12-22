@@ -1,0 +1,44 @@
+SSFARGV REFACTOR PLAN
+=====================
+Date   : 2026-12-22
+Scope  : _ui/ssfargv.c (285 lines). SSFArgvInit was CC 47 by the script, which does not count
+         the branches inside its five token macros (SKIP_WHITESPACE, FIND_CMD_NAME, FIND_ARG,
+         IS_SEP, IS_PARSE_DONE, the last three jumping to its error labels); its real CC was
+         higher. Caller: ssfcli.
+Goal   : no function above CC 20; the same result, tree and allocations for every input; public
+         API (ssfargv.h) unchanged.
+Status : DONE (A1), 2026-12-22.
+
+A1. The macros become functions (_SSFArgvSkipSpace, _SSFArgvNameEnd, _SSFArgvArgEnd,
+    _SSFArgvEndToken, _SSFArgvUnescape); creating a labelled child (cmd "", opts {}, args [],
+    each option) is _SSFArgvNewChild, an arg _SSFArgvAddArg; the opt / arg loop is
+    _SSFArgvParseRest; SSFArgvInit builds the tree, copies the line, reads the cmd, and frees
+    everything on failure at one exit.                                             DONE
+    Result: CC SSFArgvInit 14, _SSFArgvParseRest 16, the rest 1-10. The end-of-input check
+      now sits once at the top of the loop (the old code repeated it after every token: the
+      same points, since skipping spaces at the end is a no-op). The unescape moves
+      strlen(rest) + 1 bytes, the same count as the old cursor - tmp.
+      M4: text 949 -> 851 B; SSFArgvInit frame 80 B unchanged; peak 128 -> 152 B
+      (_SSFArgvNewChild, 4 call sites, stays out of line with a 24 B frame on the label
+      path). Accepted: a 24 B rise in a CLI parser, for 98 B less code.
+      Tests: ssfargv, ssfgobj, ssfcli pass.
+      Mutants: 28. 21 caught; 7 survived, 6 of them gaps from before, now pinned (the new
+        tests pass on the pre-plan code as well):
+          n_Z n_z n_0 n_9  no name used the ends of the letter and digit ranges: cmd AZaz09
+                           and //Zz09Aa now parse
+          i_len            the cmdLineStrSize check ignored: the only test (size 1) failed
+                           anyway on what followed; ("cmd", 3) would copy "cmd" and parse, and
+                           must not
+          c_free           a refused option (opts full) not freed: the too-many-opts test now
+                           asserts SSFGObjIsMemoryBalanced() when the GObj test is built
+        Equivalent: r_aempty (an arg token cannot be empty: it starts at a character that is
+          not a space, NUL or '/').
+      Differential: the pre-plan ssfargv.c (symbols renamed) against the current one, with
+        SSF_MALLOC / SSF_FREE counted, on 2 M generated command lines (0-6 tokens from names,
+        /opt, //opt, bare / and //, args with valid and invalid escapes, a control character,
+        a non-ASCII byte; 1-2 spaces between; leading / trailing spaces; maxOpts and maxArgs
+        0-4; cmdLineStrSize sometimes too small): result, the tree (depth, label, type, string
+        of each node), allocation count and leaks: 0 differences, 140 k parsed. Every 16th
+        line was also run failing its 1st, 2nd, ... allocation in turn (1.19 M runs): both
+        false, nothing leaked.
+      Namecheck clean; no line over 100 columns; warning builds clean.

@@ -477,10 +477,13 @@ void SSFArgvUnitTest(void)
                            SSF_ARGV_UT_MAX_OPTS, SSF_ARGV_UT_MAX_ARGS) == false);
     SSF_ASSERT(gobj == NULL);
 
-    /* Test parsing fails when too many opts supplied */
+    /* Test parsing fails when too many opts supplied, freeing the one refused */
     SSF_ASSERT(SSFArgvInit("cmd //o1 //o2 //o3 //o4 //o5", sizeof("cmd //o1 //o2 //o3 //o4 //o5"),
                            &gobj, SSF_ARGV_UT_MAX_OPTS, SSF_ARGV_UT_MAX_ARGS) == false);
     SSF_ASSERT(gobj == NULL);
+#if SSF_CONFIG_GOBJ_UNIT_TEST == 1
+    SSF_ASSERT(SSFGObjIsMemoryBalanced());
+#endif
 
     /* Test parsing fails when too many args supplied */
     SSF_ASSERT(SSFArgvInit("cmd a1 a2 a3 a4 a5", sizeof("cmd a1 a2 a3 a4 a5"), &gobj,
@@ -521,6 +524,18 @@ void SSFArgvUnitTest(void)
     SSF_ASSERT(SSFArgvInit("cmd", 1, &gobj, SSF_ARGV_UT_MAX_OPTS,
                            SSF_ARGV_UT_MAX_ARGS) == false);
     SSF_ASSERT(gobj == NULL);
+    SSF_ASSERT(SSFArgvInit("cmd", 3, &gobj, SSF_ARGV_UT_MAX_OPTS,
+                           SSF_ARGV_UT_MAX_ARGS) == false);
+    SSF_ASSERT(gobj == NULL);
+
+    /* Names may use every letter and digit, the ends of each range included */
+    SSF_ASSERT(SSFArgvInit("AZaz09 //Zz09Aa", sizeof("AZaz09 //Zz09Aa"), &gobj,
+                           SSF_ARGV_UT_MAX_OPTS, SSF_ARGV_UT_MAX_ARGS));
+    _SSFArgvUTCheckCmd(gobj, "AZaz09");
+    _SSFArgvUTCheckNumOpts(gobj, 1);
+    _SSFArgvUTCheckOpt(gobj, "Zz09Aa", "");
+    _SSFArgvUTCheckArgs(gobj, NULL, 0);
+    SSFArgvDeInit(&gobj);
 }
 
 #endif /* SSF_CONFIG_ARGV_UNIT_TEST */

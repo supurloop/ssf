@@ -48,39 +48,199 @@
 #define SSF_ARGV_ROOT_NUM_CHILDREN (3u)
 #define SSF_ARGV_CMD_NUM_CHILDREN (1u)
 
-#define SSF_ARGV_SKIP_WHITESPACE(c) \
-    while (*(c) != 0) { if (*(c) == ' ') (c)++; else break; }
+#define SSF_ARGV_OPT_CHAR '/'
 
-#define SSF_ARG_FIND_CMD_NAME(c) \
-    while (*(c) != 0) { \
-        if (((*(c) >= 'A') && (*(c) <= 'Z')) || \
-            ((*(c) >= 'a') && (*(c) <= 'z')) || \
-            ((*(c) >= '0') && (*(c) <= '9'))) (c)++; \
-        else break; \
-    }
-#define SSF_ARG_FIND_OPT_NAME(c) SSF_ARG_FIND_CMD_NAME(c)
+/* --------------------------------------------------------------------------------------------- */
+/* Returns c moved past any spaces.                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static SSFCStrOut_t _SSFArgvSkipSpace(SSFCStrOut_t c)
+{
+    SSF_REQUIRE(c != NULL);
 
-#define SSF_ARG_FIND_ARG(c) { \
-    while (*(c) != 0) { \
-        if (*(c) == '\\') { \
-            (c)++; \
-            if ((*(c) != ' ') && (*(c) != '\\') && (*(c) != '/')) goto SSFArgvInitError; \
-            else (c)++; \
-        } \
-        else if ((*(c) != ' ') && (isprint((unsigned char)*(c)))) (c)++; \
-        else if (*(c) == ' ') break; \
-        else goto SSFArgvInitError; \
-    } \
+    while (*c == ' ') c++;
+    return c;
 }
 
-#define SSF_ARGV_IS_SEP(c) if ((*(c) != ' ') && (*(c) != 0)) goto SSFArgvInitError;
-#define SSF_ARGV_IS_PARSE_DONE(c) \
-    if (*(c) == 0) { \
-        retVal = (gobjOptionStrTmp == NULL); \
-        if (retVal) goto SSFArgvInitExit; \
-        goto SSFArgvInitError; \
+/* --------------------------------------------------------------------------------------------- */
+/* Returns c moved past a cmd or opt name, [A-Za-z0-9]*.                                         */
+/* --------------------------------------------------------------------------------------------- */
+static SSFCStrOut_t _SSFArgvNameEnd(SSFCStrOut_t c)
+{
+    SSF_REQUIRE(c != NULL);
+
+    while (((*c >= 'A') && (*c <= 'Z')) || ((*c >= 'a') && (*c <= 'z')) ||
+           ((*c >= '0') && (*c <= '9'))) c++;
+    return c;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with *endOut past the arg at c, which ends at a space or the end: printable      */
+/* characters, with a space, '\' or '/' escaped by '\'. False on any other character.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFArgvArgEnd(SSFCStrOut_t c, SSFCStrOut_t *endOut)
+{
+    SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE(endOut != NULL);
+
+    while ((*c != 0) && (*c != ' '))
+    {
+        /* Escape? */
+        if (*c == '\\')
+        {
+            /* Yes, only of a space, '\' or '/' */
+            c++;
+            if ((*c != ' ') && (*c != '\\') && (*c != SSF_ARGV_OPT_CHAR)) return false;
+        }
+        /* No, must be printable */
+        else if (isprint((unsigned char)*c) == 0) return false;
+        c++;
     }
-#define SSF_ARGV_OPT_CHAR '/'
+    *endOut = c;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the token ending at *cursorInOut is followed by a space or the end; then ends */
+/* it with a NUL and moves *cursorInOut past the space. Else false.                              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFArgvEndToken(SSFCStrOut_t *cursorInOut)
+{
+    SSF_REQUIRE(cursorInOut != NULL);
+    SSF_REQUIRE(*cursorInOut != NULL);
+
+    /* Is the token followed by the end? */
+    if (**cursorInOut == 0) return true;
+    /* No, it must be a space */
+    if (**cursorInOut != ' ') return false;
+    **cursorInOut = 0;
+    (*cursorInOut)++;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Removes the escaping '\' from each escaped character of the NUL-terminated arg str.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFArgvUnescape(SSFCStrOut_t str)
+{
+    SSF_REQUIRE(str != NULL);
+
+    while (*str != 0)
+    {
+        if (*str == '\\') memmove(str, str + 1, strlen(str + 1) + 1u);
+        str++;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with a child of parent, labelled label, of type STR (""), OBJECT or ARRAY, with  */
+/* room for maxChildren; *childOutOpt (if given) points at it. Else false, nothing added.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFArgvNewChild(SSFGObj_t *parent, SSFCStrIn_t label, SSFObjType_t type,
+                             uint16_t maxChildren, SSFGObj_t **childOutOpt)
+{
+    SSFGObj_t *child = NULL;
+    bool ok;
+
+    SSF_REQUIRE(parent != NULL);
+    SSF_REQUIRE(label != NULL);
+    SSF_REQUIRE((type == SSF_OBJ_TYPE_STR) || (type == SSF_OBJ_TYPE_OBJECT) ||
+                (type == SSF_OBJ_TYPE_ARRAY));
+
+    if (SSFGObjInit(&child, maxChildren) == false) return false;
+    ok = SSFGObjSetLabel(child, label);
+    if (ok)
+    {
+        if (type == SSF_OBJ_TYPE_STR) ok = SSFGObjSetString(child, "");
+        else if (type == SSF_OBJ_TYPE_OBJECT) ok = SSFGObjSetObject(child);
+        else ok = SSFGObjSetArray(child);
+    }
+    ok = ok && SSFGObjInsertChild(parent, child);
+    /* Was the child not added? */
+    if (ok == false)
+    {
+        /* Yes, free it */
+        SSFGObjDeInit(&child);
+        return false;
+    }
+    if (childOutOpt != NULL) *childOutOpt = child;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with arg str appended to the args array, else false, nothing added.              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFArgvAddArg(SSFGObj_t *args, SSFCStrIn_t str)
+{
+    SSFGObj_t *arg = NULL;
+
+    SSF_REQUIRE(args != NULL);
+    SSF_REQUIRE(str != NULL);
+
+    if (SSFGObjInit(&arg, 0) == false) return false;
+    /* Was the arg not set or not added? */
+    if ((SSFGObjSetString(arg, str) == false) || (SSFGObjInsertChild(args, arg) == false))
+    {
+        /* Yes, free it */
+        SSFGObjDeInit(&arg);
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Parses the opts and args after the cmd at cursor into opts and args. Returns true if all are  */
+/* valid and every /opt has its arg, else false.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFArgvParseRest(SSFCStrOut_t cursor, SSFGObj_t *opts, SSFGObj_t *args)
+{
+    SSFGObj_t *pendingOpt = NULL;
+    SSFCStrOut_t marker;
+    bool isOptWithNoArg;
+
+    SSF_REQUIRE(cursor != NULL);
+    SSF_REQUIRE(opts != NULL);
+    SSF_REQUIRE(args != NULL);
+
+    for (;;)
+    {
+        cursor = _SSFArgvSkipSpace(cursor);
+        /* At the end? Then an /opt must not still wait for its arg */
+        if (*cursor == 0) return (pendingOpt == NULL);
+
+        /* Is it an option, //opt or /opt <arg>? */
+        if (*cursor == SSF_ARGV_OPT_CHAR)
+        {
+            /* Yes; is the previous /opt missing its arg? */
+            if (pendingOpt != NULL) return false;
+            isOptWithNoArg = (cursor[1] == SSF_ARGV_OPT_CHAR);
+            cursor += (isOptWithNoArg ? 2u : 1u);
+            marker = cursor;
+            cursor = _SSFArgvNameEnd(cursor);
+            if ((marker == cursor) || (_SSFArgvEndToken(&cursor) == false) ||
+                (_SSFArgvNewChild(opts, marker, SSF_OBJ_TYPE_STR, 0, &pendingOpt) == false))
+            {
+                return false;
+            }
+            if (isOptWithNoArg) pendingOpt = NULL;
+        }
+        else
+        {
+            /* No, an arg: an /opt's value or the next in args */
+            marker = cursor;
+            if ((_SSFArgvArgEnd(marker, &cursor) == false) || (marker == cursor) ||
+                (_SSFArgvEndToken(&cursor) == false)) return false;
+            _SSFArgvUnescape(marker);
+            /* Is an /opt waiting for its arg? */
+            if (pendingOpt != NULL)
+            {
+                /* Yes */
+                if (SSFGObjSetString(pendingOpt, marker) == false) return false;
+                pendingOpt = NULL;
+            }
+            else if (_SSFArgvAddArg(args, marker) == false) return false;
+        }
+    }
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if command line valid and parsed into gobjOut, else false.                       */
@@ -89,186 +249,48 @@ bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineStrSize, SSFGObj_t **gobj
                  uint8_t maxOpts, uint8_t maxArgs)
 {
     bool retVal = false;
-    SSFGObj_t *gobjCmd = NULL;
-    SSFGObj_t *gobjOpts = NULL;
-    SSFGObj_t *gobjArgs = NULL;
-    SSFGObj_t *gobjCmdTmp = NULL;
-    SSFGObj_t *gobjOptsTmp = NULL;
-    SSFGObj_t *gobjArgsTmp = NULL;
-    SSFGObj_t *gobjOptionStr = NULL;
-    SSFGObj_t *gobjOptionStrTmp = NULL;
-    SSFGObj_t *gobjArgStr = NULL;
+    SSFGObj_t *gobjCmd;
+    SSFGObj_t *gobjOpts;
+    SSFGObj_t *gobjArgs;
     SSFCStrOut_t cmdLineCopy = NULL;
     SSFCStrOut_t cursor;
     SSFCStrOut_t marker;
-    SSFCStrOut_t tmp;
     size_t len;
-    bool isCursorOnSpace;
 
     SSF_REQUIRE(cmdLineStr != NULL);
     SSF_REQUIRE(gobjOut != NULL);
     SSF_REQUIRE(*gobjOut == NULL);
 
-    /* Allocate top level ARGV object */
-    if (SSFGObjInit(gobjOut, SSF_ARGV_ROOT_NUM_CHILDREN) == false) goto SSFArgvInitError;
+    /* The ARGV object: cmd (""), opts {} and args [] */
+    if ((SSFGObjInit(gobjOut, SSF_ARGV_ROOT_NUM_CHILDREN) == false) ||
+        (SSFGObjSetObject(*gobjOut) == false) ||
+        (_SSFArgvNewChild(*gobjOut, SSF_ARGV_CMD_STR, SSF_OBJ_TYPE_STR,
+                          SSF_ARGV_CMD_NUM_CHILDREN, &gobjCmd) == false) ||
+        (_SSFArgvNewChild(*gobjOut, SSF_ARGV_OPTS_STR, SSF_OBJ_TYPE_OBJECT, maxOpts,
+                          &gobjOpts) == false) ||
+        (_SSFArgvNewChild(*gobjOut, SSF_ARGV_ARGS_STR, SSF_OBJ_TYPE_ARRAY, maxArgs,
+                          &gobjArgs) == false)) goto SSFArgvInitExit;
 
-    /* Allocate CMD object */
-    if (SSFGObjInit(&gobjCmd, SSF_ARGV_CMD_NUM_CHILDREN) == false) goto SSFArgvInitError;
-
-    /* Allocate OPTS object */
-    if (SSFGObjInit(&gobjOpts, maxOpts) == false) goto SSFArgvInitError;
-
-    /* Allocate ARGS object */
-    if (SSFGObjInit(&gobjArgs, maxArgs) == false) goto SSFArgvInitError;
-
-    /* Init root obj */
-    if (SSFGObjSetObject(*gobjOut) == false) goto SSFArgvInitError;
-
-    /* Init CMD string */
-    if (SSFGObjSetLabel(gobjCmd, SSF_ARGV_CMD_STR) == false) goto SSFArgvInitError;
-    if (SSFGObjSetString(gobjCmd, "") == false) goto SSFArgvInitError;
-
-    /* Init OPTS object */
-    if (SSFGObjSetLabel(gobjOpts, SSF_ARGV_OPTS_STR) == false) goto SSFArgvInitError;
-    if (SSFGObjSetObject(gobjOpts) == false) goto SSFArgvInitError;
-
-    /* Init ARGS object */
-    if (SSFGObjSetLabel(gobjArgs, SSF_ARGV_ARGS_STR) == false) goto SSFArgvInitError;
-    if (SSFGObjSetArray(gobjArgs) == false) goto SSFArgvInitError;
-
-    /* Insert children into ARGV node */
-    if (SSFGObjInsertChild(*gobjOut, gobjCmd) == false) goto SSFArgvInitError;
-    gobjCmdTmp = gobjCmd;
-    gobjCmd = NULL;
-    if (SSFGObjInsertChild(*gobjOut, gobjOpts) == false) goto SSFArgvInitError;
-    gobjOptsTmp = gobjOpts;
-    gobjOpts = NULL;
-    if (SSFGObjInsertChild(*gobjOut, gobjArgs) == false) goto SSFArgvInitError;
-    gobjArgsTmp = gobjArgs;
-    gobjArgs = NULL;
-
-    /* Copy the command line to make */
-    if (SSFStrLen(cmdLineStr, cmdLineStrSize, &len) == false) goto SSFArgvInitError;
+    /* Copy the command line, which parsing splits in place */
+    if (SSFStrLen(cmdLineStr, cmdLineStrSize, &len) == false) goto SSFArgvInitExit;
     cmdLineCopy = SSF_MALLOC(len + 1);
-    if (cmdLineCopy == NULL) goto SSFArgvInitError;
+    if (cmdLineCopy == NULL) goto SSFArgvInitExit;
     memcpy(cmdLineCopy, cmdLineStr, len + 1);
 
-    /* Skip initial whitespace */
-    cursor = cmdLineCopy;
-    SSF_ARGV_SKIP_WHITESPACE(cursor);
-
-    /* Find a possible CMD match? */
-    marker = cursor;
-    SSF_ARG_FIND_CMD_NAME(cursor);
-    if (marker != cursor)
-    {
-        /* Yes, if cursor not a seperator then cmd is invalid */
-        SSF_ARGV_IS_SEP(cursor);
-        isCursorOnSpace = (*cursor == ' ');
-        *cursor = 0;
-        if (SSFGObjSetString(gobjCmdTmp, marker) == false) goto SSFArgvInitError;
-        if (isCursorOnSpace) cursor++;
-        SSF_ARGV_IS_PARSE_DONE(cursor);
-    }
-    /* Must at least have a cmd */
-    else goto SSFArgvInitError;
-
-    /* Parse for options and arguments */
-    while (*cursor != 0)
-    {
-        SSF_ARGV_SKIP_WHITESPACE(cursor);
-        SSF_ARGV_IS_PARSE_DONE(cursor);
-
-        /* Possible option? */
-        if (*cursor == SSF_ARGV_OPT_CHAR)
-        {
-            bool isOptWithNoArg = (*(cursor + 1) == SSF_ARGV_OPT_CHAR);
-
-            /* Missing argument option? */
-            if (gobjOptionStrTmp != NULL)  goto SSFArgvInitError;
-
-            /* If option with no arg, advance cursor */
-            cursor++;
-            if (isOptWithNoArg) cursor++;
-
-            /* Yes, read option name */
-            marker = cursor;
-            SSF_ARG_FIND_OPT_NAME(cursor)
-            if (marker != cursor)
-            {
-                /* Yes, if cursor not a seperator then opt is invalid */
-                SSF_ARGV_IS_SEP(cursor);
-
-                isCursorOnSpace = (*cursor == ' ');
-                *cursor = 0;
-                if (SSFGObjInit(&gobjOptionStr, 0) == false) goto SSFArgvInitError;
-                if (SSFGObjSetLabel(gobjOptionStr, marker) == false) goto SSFArgvInitError;
-                if (SSFGObjSetString(gobjOptionStr, "") == false) goto SSFArgvInitError;
-                if (SSFGObjInsertChild(gobjOptsTmp, gobjOptionStr) == false) goto SSFArgvInitError;
-                if (isOptWithNoArg == false) gobjOptionStrTmp = gobjOptionStr;
-                gobjOptionStr = NULL;
-                if (isCursorOnSpace) cursor++;
-                SSF_ARGV_IS_PARSE_DONE(cursor);
-            }
-            else goto SSFArgvInitError;
-        }
-        else
-        {
-            /* Possible argument? */
-            /* Yes, read option name */
-            marker = cursor;
-            SSF_ARG_FIND_ARG(cursor);
-            if (marker != cursor)
-            {
-                /* Yes, if cursor not a seperator then arg is invalid */
-                SSF_ARGV_IS_SEP(cursor);
-                isCursorOnSpace = (*cursor == ' ');
-                *cursor = 0;
-
-                /* Unescape arg */
-                tmp = marker;
-                while (*tmp != 0)
-                {
-                    if (*tmp == '\\') { memmove(tmp, tmp + 1, (size_t)(cursor - tmp)); }
-                    tmp++;
-                }
-
-                /* Looking for opt arg? */
-                if (gobjOptionStrTmp != NULL)
-                {
-                    /* Yes, set opt arg */
-                    if (SSFGObjSetString(gobjOptionStrTmp, marker) == false) goto SSFArgvInitError;
-                    gobjOptionStrTmp = NULL;
-                }
-                else
-                {
-                    /* No, add new arg to args array */
-                    if (SSFGObjInit(&gobjArgStr, 0) == false) goto SSFArgvInitError;
-                    if (SSFGObjSetString(gobjArgStr, marker) == false) goto SSFArgvInitError;
-                    if (SSFGObjInsertChild(gobjArgsTmp, gobjArgStr) == false) goto SSFArgvInitError;
-                    gobjArgStr = NULL;
-                }
-                if (isCursorOnSpace) cursor++;
-                SSF_ARGV_IS_PARSE_DONE(cursor);
-            }
-            else goto SSFArgvInitError;
-        }
-    }
-
-SSFArgvInitError:
-    if (gobjArgStr != NULL) SSFGObjDeInit(&gobjArgStr);
-    if (gobjOptionStr != NULL) SSFGObjDeInit(&gobjOptionStr);
-    if (gobjArgs != NULL) SSFGObjDeInit(&gobjArgs);
-    if (gobjOpts != NULL) SSFGObjDeInit(&gobjOpts);
-    if (gobjCmd != NULL) SSFGObjDeInit(&gobjCmd);
-    if (*gobjOut != NULL) SSFGObjDeInit(gobjOut);
+    /* The cmd, which is required, then the opts and args */
+    marker = _SSFArgvSkipSpace(cmdLineCopy);
+    cursor = _SSFArgvNameEnd(marker);
+    retVal = ((marker != cursor) && _SSFArgvEndToken(&cursor) &&
+              SSFGObjSetString(gobjCmd, marker) && _SSFArgvParseRest(cursor, gobjOpts, gobjArgs));
 
 SSFArgvInitExit:
-    if (cmdLineCopy != NULL)
+    /* Failed? */
+    if ((retVal == false) && (*gobjOut != NULL))
     {
-        SSF_FREE(cmdLineCopy);
-        cmdLineCopy = NULL;
+        /* Yes, free the ARGV object and all it holds */
+        SSFGObjDeInit(gobjOut);
     }
+    if (cmdLineCopy != NULL) SSF_FREE(cmdLineCopy);
     return retVal;
 }
 

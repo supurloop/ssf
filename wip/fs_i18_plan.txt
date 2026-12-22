@@ -239,3 +239,20 @@ D1  (2026-12-22) Cheapest first, one row at a time, each with its own diff and c
     is -1 or within a sector). Read, both false; code not changed.
   - Runs: 218 mutants as expected (191 caught); fsrfuzz seed 20401, 20 jobs, 0 failed; deadstack 200
     builds, fsresources, fscontract, fsbuildcheck, fsrace.
+
+12  T12: EXHAUSTIVE DECAY (done)
+--------------------------------
+  - 2026-12-22, commit 6fc10183, x86-64, gcc 16 -O3, 20 cores. One flipped bit per case, every bit
+    of the test volume, plain and encrypted, with erases at once and with erases in flight:
+      ssffs   PU 1,  default geometry             786,432 cases   0 failed
+      ssffs   PU 16, default geometry             786,432 cases   0 failed
+      ssffsr  PU 16, 4 KB sectors, 1 KB records   524,288 cases   0 failed
+      ssffsr  PU 1,  512-byte sectors              65,536 cases   0 failed
+      ssffsr  PU 1,  default geometry           8,388,608 cases   0 failed
+  - Run in shards: scratch copies of the unit tests, cut down to the decay test, with its loop
+    stepping by the number of shards. The case counts are those of the whole volumes.
+  - The unit tests as they are, whole, with SSF_FS_EXHAUSTIVE_UNIT_TEST and
+    SSF_FSR_EXHAUSTIVE_UNIT_TEST 1: the first four builds pass, 3 to 149 s. The fifth was not run
+    that way: in one process it needs hours (12 minutes on 20 cores in shards).
+  - Control: the decay test alone, PU 16, against the 218 mutants. It fails on 19 of them (9 ssffs,
+    10 ssffsr). Why each of the others survives this one test was not looked into.

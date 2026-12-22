@@ -578,9 +578,10 @@ T10 MET. tools/fsrace runs both modules' calls in threads under TSan (C12, C15);
      mutants the unit tests miss fail it (wip/fs_i17_plan.txt).
 T11 MET. Operation counts and erases are asserted; tools/fsresources checks stack, RAM and heap
      against the docs (C13). Flash size is measured by hand.
-T12 PARTLY. Failures repeat from the seed. The long endurance runs of both modules passed on
-     2026-12-22 (wip/fs_i18_plan.txt section 9). Open: a dated run of the exhaustive decay tests on
-     the present code.
+T12 MET since 2026-12-22. Failures repeat from the seed. Run on that date: the long endurance runs
+     of both modules (wip/fs_i18_plan.txt section 9), the emulated targets (section 11) and the
+     exhaustive decay tests on 6fc10183 (section 12): every bit of the test volumes, 10,551,296
+     cases in five builds, 0 failed.
 T13 MET. 67 examples in the three docs compile (tools/doccheck); the recipes format only on
      NOT_FORMATTED.
 T14 MET. tools/fsportcheck checks P04 and P05 and part of P02 on three scratch sectors through the

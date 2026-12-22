@@ -13,7 +13,15 @@ C01   Outcome contract
       ssffs_C01_list                  _SSFFSUTMountBasic
       ssffsr_C01                      _SSFFSRUTMountTorn
 C02   Misuse traps
+      ssffs_C02_len                   _SSFFSUTFileDBC
+      ssffs_C02_mount                 _SSFFSUTFileDBC
       ssffs_C02_name                  _SSFFSUTFileDBC
+      ssffs_C02_null                  _SSFFSUTFileDBC
+      ssffs_C02_out                   _SSFFSUTFileDBC
+      ssffsr_C02_late                 _SSFFSRUTRecordDBC
+      ssffsr_C02_len                  _SSFFSRUTRecordDBC
+      ssffsr_C02_mount                _SSFFSRUTRecordDBC
+      ssffsr_C02_null                 _SSFFSRUTRecordDBC
       ssffsr_C02_reader               _SSFFSRUTRecordDBC
       ssffsr_C02_svc                  _SSFFSRUTService
 C03   No trap, hang or reset from damage

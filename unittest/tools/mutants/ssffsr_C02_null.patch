@@ -1,0 +1,14 @@
+Control: Append does not trap a NULL data pointer.
+Entry: C02
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2111,7 +2111,6 @@
+ 
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
+-    SSF_REQUIRE(data != NULL);
+     SSF_REQUIRE((dataLen > 0) && (dataLen <= SSF_FSR_MAX_RECORD));
+ 
+     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);

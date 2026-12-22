@@ -7299,15 +7299,19 @@ static void _SSFFSRUTRecordDBC(void)
     SSFFSRVol_t vol;
     SSFFSRVol_t other;
     SSFFSRVol_t unmounted;
+    SSFFSRVol_t cleared;
     SSFFSRReader_t reader;
     SSFFSRReader_t stale;
     SSFFSRReader_t blank;
     SSFFSROutcome_t outcome;
     SSFFSRStat_t stat;
+    SSFFSSimCounters_t before;
+    SSFFSSimCounters_t after;
     uint8_t buf[8];
     size_t len;
     uint32_t id;
     uint8_t c;
+    bool isMore;
 
     memset(&unmounted, 0, sizeof(unmounted));
     memset(&vol, 0, sizeof(vol));
@@ -7318,7 +7322,21 @@ static void _SSFFSRUTRecordDBC(void)
     SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSF_ASSERT(SSFFSRMount(&other, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
 
-    /* Volume must be mounted */
+    /* Traps change no flash and no output (C02): sentinels and the flash counters are checked */
+    /* after the traps                                                                          */
+    outcome = SSF_FSR_OUTCOME_MAX;
+    len = 0x5a5au;
+    memset(buf, 0xa5, sizeof(buf));
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &before);
+
+    /* Volume must be mounted: NULL, zeroed, or a mounted volume's bytes with its mark cleared  */
+    /* (its port ctx valid, so only the module's own check stops a write)                       */
+    memcpy(&cleared, &vol, sizeof(cleared));
+    cleared.magic = 0;
+    SSF_ASSERT_TEST(SSFFSRAppend(&cleared, buf, 1, &outcome));
+    SSF_ASSERT_TEST(SSFFSRReset(&cleared, &outcome));
+    SSF_ASSERT_TEST(SSFFSRService(&cleared, 0, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSRTask(&cleared, &isMore, &outcome));
     SSF_ASSERT_TEST(SSFFSRAppend(NULL, buf, 1, &outcome));
     SSF_ASSERT_TEST(SSFFSRAppend(&unmounted, buf, 1, &outcome));
     SSF_ASSERT_TEST(SSFFSRReset(NULL, &outcome));
@@ -7371,6 +7389,10 @@ static void _SSFFSRUTRecordDBC(void)
     SSF_ASSERT_TEST(SSFFSRReadRecord(&other, &reader, buf, sizeof(buf), &len, &outcome));
     SSF_ASSERT_TEST(SSFFSRReadRecord(&vol, &reader, NULL, sizeof(buf), &len, &outcome));
     SSF_ASSERT_TEST(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), NULL, &outcome));
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &after);
+    SSF_ASSERT((after.programs == before.programs) && (after.erases == before.erases));
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_MAX) && (len == 0x5a5au));
+    for (c = 0; c < sizeof(buf); c++) SSF_ASSERT(buf[c] == 0xa5u);
 
     /* A reader of an earlier mount of the same volume is rejected */
     stale = reader;

@@ -9235,10 +9235,14 @@ static void _SSFFSUTFileDBC(void)
 {
     SSFFSVol_t vol;
     SSFFSVol_t unmounted;
+    SSFFSVol_t cleared;
     SSFFSOutcome_t outcome;
     SSFFSStat_t stat;
+    SSFFSSimCounters_t before;
+    SSFFSSimCounters_t after;
     uint8_t buf[8];
     size_t len;
+    size_t j;
     bool more;
     char name[SSF_FS_NAME_MAX_LEN + 1];
 
@@ -9247,7 +9251,20 @@ static void _SSFFSUTFileDBC(void)
     _SSFFSUTFormatted();
     SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
 
-    /* Volume must be mounted */
+    /* Traps change no flash and no output (C02): sentinels and the flash counters are checked */
+    /* after the traps                                                                          */
+    outcome = SSF_FS_OUTCOME_MAX;
+    len = 0x5a5au;
+    memset(buf, 0xa5, sizeof(buf));
+    SSFFSSimGetCounters(&_ssfFSUTSim, &before);
+
+    /* Volume must be mounted: NULL, zeroed, or a mounted volume's bytes with its mark cleared  */
+    /* (its port ctx valid, so only the module's own check stops a write)                       */
+    memcpy(&cleared, &vol, sizeof(cleared));
+    cleared.magic = 0;
+    SSF_ASSERT_TEST(SSFFSWriteFile(&cleared, "a", buf, sizeof(buf), &outcome));
+    SSF_ASSERT_TEST(SSFFSRemove(&cleared, "a", &outcome));
+    SSF_ASSERT_TEST(SSFFSReclaim(&cleared, &more, &outcome));
     SSF_ASSERT_TEST(SSFFSStat(NULL, &stat));
     SSF_ASSERT_TEST(SSFFSStat(&unmounted, &stat));
     SSF_ASSERT_TEST(SSFFSStat(&vol, NULL));
@@ -9283,6 +9300,10 @@ static void _SSFFSUTFileDBC(void)
     SSF_ASSERT_TEST(SSFFSListNext(&vol, name, sizeof(name) - 1u, &len, &outcome));
     memcpy(name, "a*", 3);
     SSF_ASSERT_TEST(SSFFSListNext(&vol, name, sizeof(name), &len, &outcome));
+    SSFFSSimGetCounters(&_ssfFSUTSim, &after);
+    SSF_ASSERT((after.programs == before.programs) && (after.erases == before.erases));
+    SSF_ASSERT((outcome == SSF_FS_OUTCOME_MAX) && (len == 0x5a5au));
+    for (j = 0; j < sizeof(buf); j++) SSF_ASSERT(buf[j] == 0xa5u);
 
     SSFFSUnmount(&vol);
 }

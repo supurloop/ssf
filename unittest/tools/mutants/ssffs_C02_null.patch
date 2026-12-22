@@ -1,0 +1,14 @@
+Control: WriteFile does not trap a NULL data pointer.
+Entry: C02
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4561,7 +4561,6 @@
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
+-    SSF_REQUIRE(data != NULL);
+     SSF_REQUIRE(dataLen <= SSF_FS_MAX_FILE_SIZE);
+ 
+     SSF_FS_THREAD_SYNC_ACQUIRE(vol);

@@ -1,0 +1,14 @@
+Control: WriteFile sets the outcome before its checks trap.
+Entry: C02
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4558,6 +4558,7 @@
+ {
+     bool result;
+ 
++    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FS_OUTCOME_OK;
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));

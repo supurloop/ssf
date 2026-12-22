@@ -1,7 +1,7 @@
 SSFFS AND SSFFSR: ITEM 18 (REMAINING PARTLY TESTED ROWS)
 =======================================================
 Plan date  : 2026-12-22
-Status     : C11, C10 done; C02, C01, C13, C03, AS06/LS08, LR17 to do, in that order.
+Status     : C11, C10, C02 done; C01, C13, C03, AS06/LS08, LR17 to do, in that order.
 Scope      : wip/fs_fsr_assurance_audit.txt rows tested PARTLY after item 17.
 Base       : mqtt 32c40c09
 
@@ -29,3 +29,17 @@ D1  (2026-12-22) Cheapest first, one row at a time, each with its own diff and c
   - README table (C10; LS02 and LS07, left stale by item 17 A) and totals: 191 mutants, 171 caught
     by the unit tests, 11 by tools, 9 argued. Trace regenerated (one new row). Audit C10 PROVEN,
     T05 counts, T06 MET (stale since item 17 A); totals PROVEN 69, PARTLY 7.
+
+4  C02: MISUSE TRAPS (done)
+--------------------------
+  - Mutants for the three listed misuses that had none, each module: NULL data pointer, volume not
+    mounted, length out of range (WriteFile, Append). ssffsr_C02_mount survived at first: the
+    tests' unmounted volume is zeroed, so Append went on and only the simulator's ctx check
+    trapped; a real port could have written. Both trap tests now also use a mounted volume's bytes
+    with the mounted mark cleared (port ctx valid) for the write calls.
+  - "Before any flash or output change": both trap tests set sentinels in the outcome, length and
+    buffer and read the simulator's program and erase counts, and check them after the traps.
+    Controls: ssffs_C02_out (WriteFile sets the outcome before its checks) fails on the sentinel;
+    ssffsr_C02_late (Append's mounted check after the write) fails on the counters.
+  - All 11 C02 mutants caught in all three builds; ssffsr-p1 and ssffs PU 16 pass. 199 mutants,
+    179 caught by the unit tests. Audit C02 PROVEN; totals PROVEN 70, PARTLY 6.

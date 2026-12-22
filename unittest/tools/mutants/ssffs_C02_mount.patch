@@ -1,0 +1,14 @@
+Control: WriteFile does not trap a volume that is not mounted.
+Entry: C02
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4559,7 +4559,6 @@
+     bool result;
+ 
+     SSF_REQUIRE(vol != NULL);
+-    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
+     SSF_REQUIRE(data != NULL);
+     SSF_REQUIRE(dataLen <= SSF_FS_MAX_FILE_SIZE);

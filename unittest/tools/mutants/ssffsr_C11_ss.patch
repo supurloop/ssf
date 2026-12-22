@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -582,7 +582,7 @@ static bool _SSFFSRIsHeaderOurs(const SS
-            ((hdr->flags & (uint8_t)~(SSF_FSR_HEADER_FLAG_ENCRYPTED | SSF_FSR_HEADER_FLAG_SKIP)) ==
+@@ -600,7 +600,7 @@
+              (uint8_t)((~(SSF_FSR_HEADER_FLAG_ENCRYPTED | SSF_FSR_HEADER_FLAG_SKIP)) & 0xFFu)) ==
              0) &&
             (hdr->programUnit == SSF_FSR_PROGRAM_UNIT) &&
 -           (hdr->sectorSize == SSF_FSR_SECTOR_SIZE) && (hdr->sectorCount == n) &&

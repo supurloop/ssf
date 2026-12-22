@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1403,7 +1403,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
+@@ -1436,7 +1436,7 @@
          /* Does a header of the volume's generation differ from this build or Mount? */
-         if (((hdr.flags & (uint8_t)~SSF_FS_HEADER_FLAG_ENCRYPTED) != 0) ||
+         if (((hdr.flags & (uint8_t)((~SSF_FS_HEADER_FLAG_ENCRYPTED) & 0xFFu)) != 0) ||
              (hdr.programUnit != SSF_FS_PROGRAM_UNIT) || (hdr.sectorSize != SSF_FS_SECTOR_SIZE) ||
 -            (hdr.nameMaxLen != SSF_FS_NAME_MAX_LEN) || (hdr.sectorCount != vol->sectorCount) ||
-+            (hdr.nameMaxLen != SSF_FS_NAME_MAX_LEN) || 
++            (hdr.nameMaxLen != SSF_FS_NAME_MAX_LEN) ||
              (hdr.sectorIndex != i)) return SSF_FS_OUTCOME_MISMATCH;
  
          /* Was the volume formatted for larger files than this build takes? */

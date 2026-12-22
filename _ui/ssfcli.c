@@ -214,12 +214,177 @@ void SSFCLIDeInitCmd(SSFCLIContext_t *context, SSFCLICmd_t *cmd)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Saves the command line in history if history is kept and the line is not empty.               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCLISaveHist(SSFCLIContext_t *context)
+{
+    SSF_REQUIRE(context != NULL);
+
+    /* Command history tracked and command entered? */
+    if ((context->numCmdHist > 0) && (context->vtEdCtx->line[0] != 0))
+    {
+        /* Yes, save the command in history */
+        memcpy(&context->cmdHistBuf[(size_t)(context->cmdHistBufIndex) *
+                                    context->vtEdCtx->lineSize],
+               context->vtEdCtx->line, (size_t)context->vtEdCtx->lineSize);
+        context->cmdHistBufIndex++;
+        if (context->cmdHistBufIndex >= context->numCmdHist) { context->cmdHistBufIndex = 0; }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the parsed line's command matched one in the list and was run, else false.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCLIRunCmd(SSFCLIContext_t *context, SSFGObj_t *gobj)
+{
+    SSFLLItem_t *item;
+    SSFLLItem_t *next;
+    SSFCLICmd_t cmd;
+    SSFGObj_t *gobjParent = NULL;
+    SSFGObj_t *gobjCmd = NULL;
+    SSFGObj_t *gobjOpts = NULL;
+    SSFGObj_t *gobjArgs = NULL;
+    SSFGPath_t path[SSF_GOBJ_CONFIG_MAX_IN_DEPTH + 1];
+
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(gobj != NULL);
+
+    /* Get command, opts, and args objs */
+    memset(path, 0, sizeof(path));
+    SSF_GPATH_SET_KEY(path[0], SSF_ARGV_CMD_CSTR);
+    SSF_ASSERT(SSFGObjFindPath(gobj, path, &gobjParent, &gobjCmd));
+    gobjParent = NULL;
+    SSF_GPATH_SET_KEY(path[0], SSF_ARGV_OPTS_CSTR);
+    SSF_ASSERT(SSFGObjFindPath(gobj, path, &gobjParent, &gobjOpts));
+    gobjParent = NULL;
+    SSF_GPATH_SET_KEY(path[0], SSF_ARGV_ARGS_CSTR);
+    SSF_ASSERT(SSFGObjFindPath(gobj, path, &gobjParent, &gobjArgs));
+
+    /* Search command list for exactly matching command */
+    item = SSF_LL_HEAD(&context->cmds);
+    while (item != NULL)
+    {
+        next = SSF_LL_NEXT_ITEM(item);
+        memcpy(&cmd, item, sizeof(cmd)); /* Ensure alignment */
+        if (SSFStrCmp(cmd.cmdStr, SSF_CLI_MAX_CMD_LINE_SIZE,
+                     (SSFCStrIn_t)gobjCmd->data, SSF_CLI_MAX_CMD_LINE_SIZE))
+        {
+            /* Run the command */
+            uint32_t numOpts;
+            uint32_t numArgs;
+
+            SSF_ASSERT(SSFGObjGetObjectLen(gobjOpts, &numOpts));
+            SSF_ASSERT(SSFGObjGetArrayLen(gobjArgs, &numArgs));
+
+            context->vtEdCtx->writeStdoutFn((const uint8_t*)"\r\n", 2);
+            /* Command successful? */
+            if (cmd.cmdFn(gobjCmd, numOpts, gobjOpts, numArgs, gobjArgs,
+                          context->vtEdCtx->writeStdoutFn) == false)
+            {
+                /* No, print the command syntax */
+                context->vtEdCtx->writeStdoutFn((const uint8_t *)cmd.cmdSyntaxStr,
+                                                strlen(cmd.cmdSyntaxStr));
+            }
+            context->vtEdCtx->writeStdoutFn((const uint8_t*)"\r\n", 2);
+            return true;
+        }
+        item = next;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Parses and runs the command line, else shows the syntax or the commands; resets the line.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCLIRunLine(SSFCLIContext_t *context)
+{
+    SSFGObj_t *gobj = NULL;
+
+    SSF_REQUIRE(context != NULL);
+
+    /* Successfully process the command line? */
+    if (SSFArgvInit(context->vtEdCtx->line, context->vtEdCtx->lineSize, &gobj,
+                    SSF_CLI_MAX_OPTS, SSF_CLI_MAX_ARGS))
+    {
+        /* Yes, cmd matched and run? */
+        if (_SSFCLIRunCmd(context, gobj) == false)
+        {
+            /* No, indicate cmd not found */
+            _SSFCLIWriteCmds(context);
+        }
+
+        /* Free the parse context */
+        SSFArgvDeInit(&gobj);
+    }
+    /* No, parse failed; did user enter anything? */
+    else if (context->vtEdCtx->lineLen > 0)
+    {
+        /* Yes, display correct CLI syntax */
+        _SSFCLIWriteCmdLineSyntax(context);
+    }
+    else
+    {
+        /* No, display list of commands */
+        _SSFCLIWriteCmds(context);
+    }
+    SSFVTEdReset(context->vtEdCtx);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Shows the previous (isUp) or next non-empty history line, else a blank line; if history kept. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCLIRecallHist(SSFCLIContext_t *context, bool isUp)
+{
+    int16_t i = -1;
+    const uint8_t *hist;
+
+    SSF_REQUIRE(context != NULL);
+
+    /* Command history tracked? */
+    if (context->numCmdHist == 0) return;
+
+    /* Yes, look for a non-empty history */
+    do
+    {
+        i++;
+        /* Step back, wrapping to the last, or forward, wrapping to the first */
+        if (isUp)
+        {
+            context->cmdHistBufIndex--;
+            if (context->cmdHistBufIndex < 0)
+            { context->cmdHistBufIndex = context->numCmdHist - 1; }
+        }
+        else
+        {
+            context->cmdHistBufIndex++;
+            if (context->cmdHistBufIndex >= context->numCmdHist)
+            { context->cmdHistBufIndex = 0; }
+        }
+    } while ((context->cmdHistBuf[(size_t)(context->cmdHistBufIndex) *
+                                  context->vtEdCtx->lineSize] == 0) &&
+             (i < context->numCmdHist));
+
+    /* Found non-empty history? */
+    if (i != context->numCmdHist)
+    {
+        /* Yes, show it */
+        hist = &context->cmdHistBuf[(size_t)(context->cmdHistBufIndex) *
+                                    context->vtEdCtx->lineSize];
+        SSFVTEdSet(context->vtEdCtx, (SSFCStrIn_t)hist, strlen((const char *)hist));
+    }
+    else
+    {
+        /* No, blank the line */
+        SSFVTEdSet(context->vtEdCtx, "", 0);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Processes an input char in a CLI context.                                                     */
 /* --------------------------------------------------------------------------------------------- */
 void SSFCLIProcessChar(SSFCLIContext_t *context, uint8_t inChar)
 {
     SSFVTEdEscCode_t escCode;
-    SSFGObj_t *gobj = NULL;
 
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE(context->magic == SSF_CLI_MAGIC);
@@ -233,175 +398,16 @@ void SSFCLIProcessChar(SSFCLIContext_t *context, uint8_t inChar)
             break;
 
         case SSF_VTED_ESC_CODE_ENTER:
-            /* Command history tracked? */
-            if (context->numCmdHist > 0)
-            {
-                /* Yes, command entered? */
-                if (context->vtEdCtx->line[0] != 0)
-                {
-                    /* Yes, save the command in history */
-                    memcpy(&context->cmdHistBuf[(size_t)(context->cmdHistBufIndex) *
-                                                context->vtEdCtx->lineSize],
-                           context->vtEdCtx->line, (size_t)context->vtEdCtx->lineSize);
-                    context->cmdHistBufIndex++;
-                    if (context->cmdHistBufIndex >= context->numCmdHist)
-                    { context->cmdHistBufIndex = 0; }
-                }
-            }
-
-            /* Successfully process the command line? */
-            if (SSFArgvInit(context->vtEdCtx->line, context->vtEdCtx->lineSize, &gobj,
-                            SSF_CLI_MAX_OPTS, SSF_CLI_MAX_ARGS))
-            {
-                SSFLLItem_t *item;
-                SSFLLItem_t *next;
-                SSFCLICmd_t cmd;
-                SSFGObj_t *gobjParent = NULL;
-                SSFGObj_t *gobjCmd = NULL;
-                SSFGObj_t *gobjOpts = NULL;
-                SSFGObj_t *gobjArgs = NULL;
-                SSFGPath_t path[SSF_GOBJ_CONFIG_MAX_IN_DEPTH + 1];
-
-                /* Yes, get command, opts, and args objs */
-                memset(path, 0, sizeof(path));
-                SSF_GPATH_SET_KEY(path[0], SSF_ARGV_CMD_CSTR);
-                SSF_ASSERT(SSFGObjFindPath(gobj, path, &gobjParent, &gobjCmd));
-                gobjParent = NULL;
-                SSF_GPATH_SET_KEY(path[0], SSF_ARGV_OPTS_CSTR);
-                SSF_ASSERT(SSFGObjFindPath(gobj, path, &gobjParent, &gobjOpts));
-                gobjParent = NULL;
-                SSF_GPATH_SET_KEY(path[0], SSF_ARGV_ARGS_CSTR);
-                SSF_ASSERT(SSFGObjFindPath(gobj, path, &gobjParent, &gobjArgs));
-
-                /* Search command list for exactly matching command */
-                item = SSF_LL_HEAD(&context->cmds);
-                while (item != NULL)
-                {
-                    next = SSF_LL_NEXT_ITEM(item);
-                    memcpy(&cmd, item, sizeof(cmd)); /* Ensure alignment */
-                    if (SSFStrCmp(cmd.cmdStr, SSF_CLI_MAX_CMD_LINE_SIZE,
-                                 (SSFCStrIn_t)gobjCmd->data, SSF_CLI_MAX_CMD_LINE_SIZE))
-                    {
-                        /* Run the command */
-                        uint32_t numOpts;
-                        uint32_t numArgs;
-
-                        SSF_ASSERT(SSFGObjGetObjectLen(gobjOpts, &numOpts));
-                        SSF_ASSERT(SSFGObjGetArrayLen(gobjArgs, &numArgs));
-
-                        context->vtEdCtx->writeStdoutFn((const uint8_t*)"\r\n", 2);
-                        /* Command successful? */
-                        if (cmd.cmdFn(gobjCmd, numOpts, gobjOpts, numArgs, gobjArgs,
-                                      context->vtEdCtx->writeStdoutFn) == false)
-                        {
-                            /* No, print the command syntax */
-                            context->vtEdCtx->writeStdoutFn((const uint8_t *)cmd.cmdSyntaxStr,
-                                                            strlen(cmd.cmdSyntaxStr));
-                        }
-                        context->vtEdCtx->writeStdoutFn((const uint8_t*)"\r\n", 2);
-                        break;
-                    }
-                    item = next;
-                }
-                /* cmd matched? */
-                if (item == NULL)
-                {
-                    /* No, indicate cmd not found */
-                    _SSFCLIWriteCmds(context);
-                }
-
-                /* Free the parse context and reset the command line */
-                SSFArgvDeInit(&gobj);
-                SSFVTEdReset(context->vtEdCtx);
-            }
-            else
-            {
-                /* No, parse failed */
-                /* Did user enter anything? */
-                if (context->vtEdCtx->lineLen > 0)
-                {
-                    /* Yes, display correct CLI syntax */
-                    _SSFCLIWriteCmdLineSyntax(context);
-                }
-                else
-                {
-                    /* No, display list of commands */
-                    _SSFCLIWriteCmds(context);
-                }
-                SSFVTEdReset(context->vtEdCtx);
-            }
+            _SSFCLISaveHist(context);
+            _SSFCLIRunLine(context);
             break;
 
         case SSF_VTED_ESC_CODE_UP:
-            /* Command history tracked? */
-            if (context->numCmdHist > 0)
-            {
-                int16_t i = -1;
-
-                /* Yes, look for a non-empty history */
-                do
-                {
-                    i++;
-                    context->cmdHistBufIndex--;
-                    if (context->cmdHistBufIndex < 0)
-                    { context->cmdHistBufIndex = context->numCmdHist - 1; }
-                } while ((context->cmdHistBuf[(size_t)(context->cmdHistBufIndex) *
-                                              context->vtEdCtx->lineSize] == 0) &&
-                         (i < context->numCmdHist));
-
-                /* Found non-empty history? */
-                if (i != context->numCmdHist)
-                {
-                    /* Yes, show it */
-                    SSFVTEdSet(context->vtEdCtx,
-                               (SSFCStrIn_t)&context->cmdHistBuf[(size_t)(context->cmdHistBufIndex) *
-                                                                 context->vtEdCtx->lineSize],
-                               strlen((const char *)
-                                      &context->cmdHistBuf[(size_t)(context->cmdHistBufIndex) *
-                                                           context->vtEdCtx->lineSize]));
-                }
-                else
-                {
-                    /* No, blank the line */
-                    SSFVTEdSet(context->vtEdCtx, "", 0);
-                }
-            }
+            _SSFCLIRecallHist(context, true);
             break;
 
         case SSF_VTED_ESC_CODE_DOWN:
-            /* Command history tracked? */
-            if (context->numCmdHist > 0)
-            {
-                int16_t i = -1;
-
-                /* Yes, look for a non-empty history */
-                do
-                {
-                    i++;
-                    context->cmdHistBufIndex++;
-                    if (context->cmdHistBufIndex >= context->numCmdHist)
-                    { context->cmdHistBufIndex = 0; }
-                }  while ((context->cmdHistBuf[(size_t)(context->cmdHistBufIndex) *
-                                               context->vtEdCtx->lineSize] == 0) &&
-                          (i < context->numCmdHist));
-
-                /* Found non-empty history? */
-                if (i != context->numCmdHist)
-                {
-                    /* Yes, show it */
-                    SSFVTEdSet(context->vtEdCtx,
-                               (SSFCStrIn_t)&context->cmdHistBuf[(size_t)(context->cmdHistBufIndex) *
-                                                                 context->vtEdCtx->lineSize],
-                               strlen((const char *)
-                                      &context->cmdHistBuf[(size_t)(context->cmdHistBufIndex) *
-                                                           context->vtEdCtx->lineSize]));
-                }
-                else
-                {
-                    /* No, blank the line */
-                    SSFVTEdSet(context->vtEdCtx, "", 0);
-                }
-            }
+            _SSFCLIRecallHist(context, false);
             break;
 
         default:

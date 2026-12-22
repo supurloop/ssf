@@ -721,6 +721,66 @@ void SSFCLIUnitTest(void)
     SSFVTEdDeInit(&vted);
 
     /* ----------------------------------------------------------------------------------------- */
+    /* A run writes a line break, the command's output and a line break, then only the prompt.   */
+    /* Up wraps from the oldest entry to the newest, Down from the newest to the oldest; a lone  */
+    /* entry is found again after a full turn; with no entries the index still steps n + 1.      */
+    /* ----------------------------------------------------------------------------------------- */
+    memset(&vted, 0, sizeof(vted));
+    memset(&cli, 0, sizeof(cli));
+    memset(histBuf, 0, sizeof(histBuf));
+    SSFVTEdInit(&vted, lineBuf, sizeof(lineBuf), _SSFCLIUTWriteStdout);
+    SSFCLIInit(&cli, SSF_CLI_UT_MAX_CMDS, SSF_CLI_UT_MAX_CMD_HIST, histBuf, sizeof(histBuf),
+               &vted);
+    cmd.cmdStr = "c1";
+    cmd.cmdSyntaxStr = "c1 - 1";
+    cmd.cmdFn = _SSFCLIUTCmdHandler;
+    cmd2.cmdStr = "c2";
+    cmd2.cmdSyntaxStr = "c2 - 2";
+    cmd2.cmdFn = _SSFCLIUTCmdHandler;
+    SSFCLIInitCmd(&cli, &cmd);
+    SSFCLIInitCmd(&cli, &cmd2);
+    _SSFCLIUTHandlerReset();
+    _SSFCLIUTSendStr(&cli, "c1");
+    _SSFCLIUTOutReset();
+    SSFCLIProcessChar(&cli, '\r');
+    SSF_ASSERT(_ssfCLIUTHandler.callCount == 1);
+    SSF_ASSERT((_ssfCLIUTOutLen == (4u + SSF_VTED_PROMPT_STR_SIZE)) &&
+               (memcmp(_ssfCLIUTOut, "\r\n\r\n" SSF_VTED_PROMPT_STR, _ssfCLIUTOutLen) == 0));
+    _SSFCLIUTSendStr(&cli, "c2\r");
+    _SSFCLIUTSendStr(&cli, "zz\r");
+    SSF_ASSERT(cli.cmdHistBufIndex == 0);
+    _SSFCLIUTSendCsiEsc(&cli, 'A');
+    SSF_ASSERT(strcmp(vted.line, "zz") == 0);
+    _SSFCLIUTSendCsiEsc(&cli, 'A');
+    _SSFCLIUTSendCsiEsc(&cli, 'A');
+    SSF_ASSERT((strcmp(vted.line, "c1") == 0) && (cli.cmdHistBufIndex == 0));
+    _SSFCLIUTSendCsiEsc(&cli, 'A');
+    SSF_ASSERT((strcmp(vted.line, "zz") == 0) && (cli.cmdHistBufIndex == 2));
+    _SSFCLIUTSendCsiEsc(&cli, 'B');
+    SSF_ASSERT((strcmp(vted.line, "c1") == 0) && (cli.cmdHistBufIndex == 0));
+    _SSFCLIUTSendCsiEsc(&cli, 'B');
+    SSF_ASSERT((strcmp(vted.line, "c2") == 0) && (cli.cmdHistBufIndex == 1));
+    SSFVTEdReset(&vted);
+    memset(histBuf, 0, sizeof(histBuf));
+    cli.cmdHistBufIndex = 0;
+    _SSFCLIUTSendStr(&cli, "c1\r");
+    _SSFCLIUTSendCsiEsc(&cli, 'A');
+    SSF_ASSERT((strcmp(vted.line, "c1") == 0) && (cli.cmdHistBufIndex == 0));
+    _SSFCLIUTSendCsiEsc(&cli, 'A');
+    SSF_ASSERT((strcmp(vted.line, "c1") == 0) && (cli.cmdHistBufIndex == 0));
+    SSFVTEdReset(&vted);
+    memset(histBuf, 0, sizeof(histBuf));
+    cli.cmdHistBufIndex = 0;
+    _SSFCLIUTSendCsiEsc(&cli, 'A');
+    SSF_ASSERT((vted.line[0] == 0) && (cli.cmdHistBufIndex == 2));
+    _SSFCLIUTSendCsiEsc(&cli, 'B');
+    SSF_ASSERT((vted.line[0] == 0) && (cli.cmdHistBufIndex == 0));
+    SSFCLIDeInitCmd(&cli, &cmd);
+    SSFCLIDeInitCmd(&cli, &cmd2);
+    SSFCLIDeInit(&cli);
+    SSFVTEdDeInit(&vted);
+
+    /* ----------------------------------------------------------------------------------------- */
     /* Test that empty-line Enter with history enabled does NOT save to history                  */
     /* ----------------------------------------------------------------------------------------- */
     memset(&vted, 0, sizeof(vted));

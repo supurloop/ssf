@@ -1,0 +1,60 @@
+SSFCLI PROCESS CHAR REFACTOR PLAN
+=================================
+Date   : 2026-12-22
+Scope  : _ui/ssfcli.c: SSFCLIProcessChar, CC 25 (a char through the VT editor; on Ctrl-C the
+         line reset; on Enter the line saved in history, parsed, and the matching command run,
+         else the syntax or the command list shown; on Up and Down the previous or next
+         non-empty history line shown, else a blank line).
+Goal   : CC <= 20; for every input sequence, command list and history depth, the same output
+         bytes, command calls (with their arguments), line state and history state; no larger
+         peak stack.
+Status : DONE (L1-L4).
+
+Baseline (M4, HEAD f37e73dc)
+  text 2235 B (ssfcli.o). SSFCLIProcessChar frame 128 B, peak 280 B. Test: ssfcli_ut passes.
+  Lines 357 and 393 (history recall) are over 100 columns.
+
+L1. Saving a non-empty line in history (when history is kept) is _SSFCLISaveHist(context).
+L2. Finding the command, opts and args objects and running the exactly matching command is
+    _SSFCLIRunCmd(context, gobj), true if one matched.
+L3. Parsing the line, running it, else showing the syntax or the command list, then resetting
+    the line, is _SSFCLIRunLine(context).
+L4. Up and Down, the same code but for the direction the history index steps and wraps, are
+    one _SSFCLIRecallHist(context, isUp); its lines fit in 100 columns.
+
+Checks: ssfcli_ut; warning builds; mutants; M4 text, frame and peak; namecheck; columns.
+Differential: old and new ssfcli.c, each built whole with SSFCLIProcessChar exported under its
+  own name (and the other public functions it needs), over the real ssfvted, ssfargv and
+  ssfgobj. Generated command sets (0..4 commands, names sharing prefixes, cmdFn returning
+  true or false and logging its arguments), history depths 0..4, line sizes small and large,
+  and generated input (printable chars, words of command names, opts and args, Enter, Ctrl-C,
+  Up, Down, other escapes, backspace, overlong lines); output bytes, command call log, VT
+  line state and history buffer and index compared after every char.
+
+Results
+  CC: SSFCLIProcessChar 25 -> 6; _SSFCLISaveHist 4, _SSFCLIRunCmd 4, _SSFCLIRunLine 4,
+  _SSFCLIRecallHist 8.
+  M4: text 2235 -> 2239 B; SSFCLIProcessChar frame 128 B and peak 280 B unchanged
+  (_SSFCLIRecallHist is not inlined; its 24 B frame is under the peak path).
+  Test: ssfcli_ut passes on the old and new ssfcli.c with the new block (no features.sh row
+  covers ssfcli). Warning builds (ssfcli.c default and unit test off; ssfcli_ut.c) clean;
+  namecheck clean; lines 357 and 393 now fit; line 51 (over 100) is untouched.
+
+Mutants: 25 on the new code; 18 caught, 6 more by the new block, 1 equivalent.
+  New block in ssfcli_ut, passing on the old code: a run's output is exactly a line break,
+  the command's output, a line break and the prompt (c_ret: the command list after a match;
+  c_nl1: the first line break); with three entries Up wraps from the oldest to the newest
+  and Down from the newest to the oldest (r_wrapu; r_dir2: two entries could not tell Down
+  from Up); a lone entry is found again after a full turn (r_i0); with no entries the index
+  still steps n + 1 (r_lt: a search one step short, which finds nothing either way).
+  Equivalent: r_found, showing the slot the search ends on even when it found nothing: that
+  slot is then always empty, so the line is blanked all the same.
+
+Differential: 192 M generated sessions in 24 shards (line sizes 1..80, history depths 0..6,
+  0..4 commands from names that share prefixes or differ in case, the command logging its
+  name, opt and arg counts and object types, writing output on alternate calls and failing
+  every third), 27.4 G chars (command names with Enter, opts and args, quoting, bad names,
+  Enter, Ctrl-C, CSI and SS3 arrows, other escapes, backspace and DEL, control chars):
+  247 M command runs; 0 diffs in output bytes, command log, line, length, cursor, history
+  buffer and index, compared after every char. Every mutant but r_found gives diffs (h_and,
+  r_none crash, r_and hangs, r_wrapd hits an SSF assertion, each after diffs).

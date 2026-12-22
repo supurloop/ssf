@@ -12,10 +12,10 @@ Caught-by: fsresources
  #include "ssfport.h"
  #include "ssf.h"
  #include "ssfassert.h"
-@@ -4255,6 +4256,11 @@
- 
+@@ -4320,6 +4321,11 @@
      SSF_FS_THREAD_SYNC_ACQUIRE(vol);
      _SSFFSStatBody(vol, statOut);
+     SSF_FS_WIPE_STACK(vol->encrypted);
 +    {
 +        uint8_t *scratch = (uint8_t *)malloc(sizeof(*statOut));
 +

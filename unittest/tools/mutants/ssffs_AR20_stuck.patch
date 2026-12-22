@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4349,7 +4349,6 @@ bool SSFFSReadFile(SSFFSVol_t *vol, cons
+@@ -4412,7 +4412,6 @@
      SSF_FS_THREAD_SYNC_ACQUIRE(vol);
      vol->readGuard = SSF_FS_GUARD_ON;
      result = _SSFFSReadFileBody(vol, nameStr, bufOut, bufSize, readLenOut, outcomeOutOpt);
 -    vol->readGuard = SSF_FS_GUARD_OFF;
+     SSF_FS_WIPE_STACK(vol->encrypted);
      SSF_FS_THREAD_SYNC_RELEASE(vol);
      return result;
- }

@@ -1,0 +1,14 @@
+Control: ReadFile does not zero the dead stack.
+Entry: AS06
+Caught-by: deadstack
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4413,7 +4413,6 @@
+     vol->readGuard = SSF_FS_GUARD_ON;
+     result = _SSFFSReadFileBody(vol, nameStr, bufOut, bufSize, readLenOut, outcomeOutOpt);
+     vol->readGuard = SSF_FS_GUARD_OFF;
+-    SSF_FS_WIPE_STACK(vol->encrypted);
+     SSF_FS_THREAD_SYNC_RELEASE(vol);
+     return result;
+ }

@@ -1,8 +1,8 @@
 SSFFS AND SSFFSR: ITEM 18 (REMAINING PARTLY TESTED ROWS)
 =======================================================
 Plan date  : 2026-12-22
-Status     : C11, C10, C02, C01, C13, C03 done; it found FS-37 (wip/fs37_plan.txt), fixed.
-             AS06/LS08, LR17 to do, in that order.
+Status     : C11, C10, C02, C01, C13, C03, AS06/LS08 done. C03 found FS-37 (wip/fs37_plan.txt)
+             and AS06/LS08 found FS-38 (section 8), both fixed. LR17 to do.
 Scope      : wip/fs_fsr_assurance_audit.txt rows tested PARTLY after item 17.
 Base       : mqtt 32c40c09
 
@@ -113,3 +113,39 @@ D1  (2026-12-22) Cheapest first, one row at a time, each with its own diff and c
   - fsfuzz -s 9101: 348 jobs, 1 failed: FS-37. The C08 mutants are still caught.
   - Simulator: 3.6 KB flash, 700-710 B stack, 304-byte object. Its reads now reach the PRNG, so the
     ssffsr peak on it is 1.7-2.9 KB (was 1.2-2.9). tools/fsresources passes.
+
+8  AS06/LS08: DEAD STACK WITH TARGET COMPILERS (done)
+----------------------------------------------------
+  Found: FS-38. gcc -Os keeps the AES state on entry (block XOR round key 0) in a spill slot that
+  the wipe of s[4] does not cover. On Cortex-M all 16 bytes were still there after 14 or 15 of the
+  scanned calls.
+  D2  (2026-12-22, user) Zero the dead stack once at the end of each call that uses a key, with an
+      option to turn it off. Not chosen: a wipe in ssfaes per block (slower, misses SHA and HMAC);
+      keeping the code and narrowing AS06 and LS08.
+  - _SSFFSWipeStack / _SSFFSRWipeStack, not inlined, zero a buffer of SSF_FS_STACK_WIPE_SIZE /
+    SSF_FSR_STACK_WIPE_SIZE bytes (0 = off, no code) in ssffs Format, Mount, Stat, ReadFile,
+    WriteFile, Remove, Reclaim and ssffsr Format, Mount, Append, ReadRecord, Reset, Service: the
+    calls that reach AES or HKDF in the call graph. Only for a keyed Format or Mount or an encrypted
+    volume.
+  - Size: 1792 left hits (gcc M0+ -O1, clang x86-64 -O0); 2048 none. Default 2304, 256 more; the
+    modules' peaks stay 2872 and 2904 B, set by Mount. Calls with a smaller peak rise to about
+    2.4 KB (ReadFile 1080 to 2392 B on M4 -Os, encrypted).
+  - Cost: about 3,600 instructions on M4 and 4,500 on M0+ (one 64-byte CMAC tag: 10,000 and 18,000);
+    about 100 bytes of flash. None without encryption.
+  - tools/deadstack: gcc and clang for x86-64 and for Cortex-M0+, M3, M4F and M33 under qemu-arm,
+    -O0 to -O3 and -Os, PU 1 and 16, wipe on and off: 200 builds, 36 s. Wipe on: also single
+    32-bit words, and words of the AES states next to the first and last round keys (blocks logged
+    with ld --wrap). Wipe off: 8-byte pieces only, so a wipe missing in the source still shows. Two
+    passes with different secrets; only what both find counts. Planted key, key word and masked
+    word found in every build.
+  - Result: wipe on, no hit in 100 builds. Wipe off, only the 8 gcc -Os Cortex-M builds with words
+    of the ssffsr nonce generator's key after Append (known.txt).
+  - Mutants: ssffs_AS06_src, ssffsr_LS08_ctr and ssffsr_LS08_fmt in all 100 builds with the wipe
+    off; new ssffs_AS06_wipe in 58 and ssffsr_LS08_wipe in 56 of 100 with it on.
+  - XC32 v4.45 (32MZ1025W104132, -O0 to -O2, PU 1 and 16), by hand: objects linked with
+    deadstack.c against mipsel glibc in the ssf-cross image, run under qemu-mipsel -cpu 74Kf. Clean
+    with the wipe; without it only -O0 leaves AES states. -O3 and -Os need a PRO licence. Not in
+    run.sh.
+  - Limits: registers are not cleared; other users of ssfaes (TLS) do not get this wipe; an assert
+    does not wipe.
+  - Audit AS06 and LS08 PROVEN, T09 MET; totals PROVEN 75, PARTLY 1.

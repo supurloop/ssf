@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2659,7 +2659,6 @@ bool SSFFSRService(SSFFSRVol_t *vol, uin
-               ((throughOffset <= vol->endOffset) && _SSFFSRIsBoundary(vol, throughOffset));
+@@ -2683,7 +2683,6 @@
      if (isValid) result = _SSFFSRServiceBody(vol, consumer, throughOffset, outcomeOutOpt);
+     SSF_FSR_WIPE_STACK(vol->encrypted);
      SSF_FSR_THREAD_SYNC_RELEASE(vol);
 -    SSF_REQUIRE(isValid);
      return result;

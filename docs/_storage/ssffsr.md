@@ -299,7 +299,11 @@ every record; the choice is per volume.
   HKDF-SHA256 derives the CTR, record CMAC and header CMAC keys and a key check value stored
   with the salt in each sector header; a wrong key fails Mount with `KEY`. The key is never
   written; Unmount and a failed Mount zero the derived keys and the nonce generator, and no
-  key, derived key, seed or decrypted data is left on the stack when a call returns.
+  key, derived key, seed or decrypted data is left on the stack when a call returns. Compilers
+  also spill key words where no wipe in the source reaches, so the calls on an encrypted volume
+  that use a key zero [`SSF_FSR_STACK_WIPE_SIZE`](#configuration) bytes of dead stack before they
+  return. `0` turns that off: key words can then stay on the stack, with some compilers half of an
+  AES-256 key for whoever knows a block it encrypted. CPU registers are not cleared.
 - **No device binding:** a whole image of another volume under the same key, or of this volume
   before a reformat, mounts and reads. Give each device, and each volume on it, a key of its
   own.
@@ -488,6 +492,7 @@ Mount with `MISMATCH`.
 | `SSF_FSR_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
 | `SSF_FSR_MAX_CONSUMERS` | `1` | Service cursors, 1 to 4; changing it needs no Format |
 | `SSF_FSR_ENABLE_ENCRYPTION` | `0` | `1` adds [encryption](#encryption) and its dependencies, about 1.5 KB here |
+| `SSF_FSR_STACK_WIPE_SIZE` | `2304` | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536; `0` turns it off (see [Resources](#resources)) |
 | `SSF_FSR_ENABLE_STORAGE_SIM` | `1` | `1`: [`ssffssim`](ssffssim.md) is the port; `0`: the [`SSF_FSR_PORT_*` macros](#porting) |
 | `SSF_FSR_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test: decay test on every bit (slow) |
 | `SSF_FSR_ENDURANCE_TEST` | `0` | Unit test: endurance test and wear report (slow) |
@@ -500,7 +505,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.5–10.7 KB | — | 1.1–2.9 KB | — |
+| 8.5–10.8 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
@@ -508,6 +513,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
   keys (2.9 KB and 2.6 KB). With `ssffssim` as the port the measured peak is 1.7–2.9 KB.
   `tools/fsresources/run.sh` fails on a peak above this range, a heap call, static RAM,
   recursion or a VLA.
+- **Stack wipe** (`SSF_FSR_STACK_WIPE_SIZE`, encrypted volumes only): as
+  [for ssffs](ssffs.md#resources). It does not raise the module's peak, but every call that uses
+  a key then needs at least about 2.4 KB.
 - `SSFFSRVol_t` is 152 bytes (296 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
   56. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
 

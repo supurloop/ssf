@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2110,12 +2110,12 @@
+@@ -2130,13 +2130,13 @@
      bool result;
  
      SSF_REQUIRE(vol != NULL);
@@ -14,6 +14,7 @@ Caught-by: unit
  
      SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
      result = _SSFFSRAppendBody(vol, data, dataLen, outcomeOutOpt);
+     SSF_FSR_WIPE_STACK(vol->encrypted);
 +    SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
      SSF_FSR_THREAD_SYNC_RELEASE(vol);
      return result;

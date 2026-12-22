@@ -57,6 +57,12 @@ extern "C" {
 /* bool SSF_FSR_PORT_IS_BUSY(void *ctx): true while erasing; READ/PROGRAM wait             */
 #endif
 
+/* Bytes of dead stack an encrypted volume's calls zero before they return, 0 to not zero any: */
+/* compilers spill key words that no wipe in the source can name (FS-38). A multiple of 8.     */
+#ifndef SSF_FSR_STACK_WIPE_SIZE
+#define SSF_FSR_STACK_WIPE_SIZE     (2304u)
+#endif
+
 /* 1 to run the decay unit test on every bit of its volume (slow), else 0 (stream_plan 21) */
 #ifndef SSF_FSR_EXHAUSTIVE_UNIT_TEST
 #define SSF_FSR_EXHAUSTIVE_UNIT_TEST (0u)
@@ -100,6 +106,9 @@ extern "C" {
 #endif
 #if (SSF_FSR_MAX_CONSUMERS < 1u) || (SSF_FSR_MAX_CONSUMERS > 4u)
 #error SSF_FSR_MAX_CONSUMERS must be 1..4.
+#endif
+#if (SSF_FSR_STACK_WIPE_SIZE > 65536ul) || ((SSF_FSR_STACK_WIPE_SIZE % 8u) != 0u)
+#error SSF_FSR_STACK_WIPE_SIZE must be 0..65536 and a multiple of 8.
 #endif
 #if (SSF_FSR_ENABLE_ENCRYPTION != 0u) && (SSF_FSR_ENABLE_ENCRYPTION != 1u)
 #error SSF_FSR_ENABLE_ENCRYPTION must be 0 or 1.

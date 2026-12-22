@@ -280,6 +280,23 @@ static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Zeroes the dead stack below the caller, where the cipher and hash calls it made ran: the      */
+/* compiler spills key words there that no wipe in the source names (FS-38). Not inlined, so its */
+/* buffer takes the place of those calls' frames.                                                */
+/* --------------------------------------------------------------------------------------------- */
+#if (SSF_FSR_ENABLE_ENCRYPTION == 1) && (SSF_FSR_STACK_WIPE_SIZE > 0u)
+static SSF_NOINLINE void _SSFFSRWipeStack(void)
+{
+    uint8_t buf[SSF_FSR_STACK_WIPE_SIZE];
+
+    SSFCryptSecureZero(buf, sizeof(buf));
+}
+#define SSF_FSR_WIPE_STACK(isKeyed) do { if (isKeyed) _SSFFSRWipeStack(); } while (0)
+#else
+#define SSF_FSR_WIPE_STACK(isKeyed)
+#endif
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if any sector header reads, whatever it holds: the flash answers.                */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE bool _SSFFSRIsAnswering(const SSFFSRVol_t *vol)
@@ -1977,6 +1994,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
         /* Yes, the tag under the header key; the key is not kept */
         _SSFFSRHeaderSetTag(hdrKey, buf);
         SSFCryptSecureZero(hdrKey, sizeof(hdrKey));
+        SSF_FSR_WIPE_STACK(true);
     }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
@@ -2027,6 +2045,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
     if (outcome != SSF_FSR_OUTCOME_OK)
     {
         _SSFFSRZeroVol(vol);
+        SSF_FSR_WIPE_STACK(keyOpt != NULL);
         _SSFFSRSetOutcome(outcomeOutOpt, outcome);
         return false;
     }
@@ -2035,6 +2054,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
     /* Is it encrypted? Sector nonces come from the app's fresh seed, never reused across boots */
     if (vol->encrypted) SSFPRNGInitContext(&vol->prng, seedOpt, SSF_FSR_SEED_SIZE);
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    SSF_FSR_WIPE_STACK(vol->encrypted);
 
     /* A new id per mount, never 0, so readers of an earlier mount are rejected. It is counted in */
     /* the volume: Mounts of different volumes may overlap (FSR-8)                                */
@@ -2116,6 +2136,7 @@ bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
 
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
     result = _SSFFSRAppendBody(vol, data, dataLen, outcomeOutOpt);
+    SSF_FSR_WIPE_STACK(vol->encrypted);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
     return result;
 }
@@ -2171,6 +2192,7 @@ bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt)
 
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
     result = _SSFFSRResetBody(vol, outcomeOutOpt);
+    SSF_FSR_WIPE_STACK(vol->encrypted);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
     return result;
 }
@@ -2572,6 +2594,7 @@ bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *bufOut,
 
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
     result = _SSFFSRReadRecordBody(vol, reader, bufOut, bufSize, recordLenOut, outcomeOutOpt);
+    SSF_FSR_WIPE_STACK(vol->encrypted);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
     return result;
 }
@@ -2658,6 +2681,7 @@ bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
     isValid = (throughOffset <= vol->serviceCursor[consumer]) ||
               ((throughOffset <= vol->endOffset) && _SSFFSRIsBoundary(vol, throughOffset));
     if (isValid) result = _SSFFSRServiceBody(vol, consumer, throughOffset, outcomeOutOpt);
+    SSF_FSR_WIPE_STACK(vol->encrypted);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
     SSF_REQUIRE(isValid);
     return result;

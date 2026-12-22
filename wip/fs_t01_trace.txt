@@ -186,6 +186,7 @@ AS05  Volumes have their own keys
 AS06  Keys leave RAM
       ssffs_AS06_src                  deadstack
       ssffs_AS06_vol                  _SSFFSUTEncrypt
+      ssffs_AS06_wipe                 deadstack
 AS07  No randomness needed to write
       ssffs_AS07_iv                   _SSFFSUTMountSuspect, _SSFFSUTVolumeSalt
 AS08  No timing leak of secrets through branches
@@ -306,6 +307,7 @@ LS08  Keys leave RAM
       ssffsr_LS08_ctr                 deadstack
       ssffsr_LS08_fmt                 deadstack
       ssffsr_LS08_vol                 _SSFFSRUTMount
+      ssffsr_LS08_wipe                deadstack
 LS09  No timing leak of secrets through branches
       ssffsr_LS09_ct                  ctcheck
       ssffsr_LS09_hdr                 ctcheck

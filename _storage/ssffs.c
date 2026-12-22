@@ -441,6 +441,23 @@ static bool _SSFFSEraseVerify(void *ctx, uint16_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Zeroes the dead stack below the caller, where the cipher and hash calls it made ran: the      */
+/* compiler spills key words there that no wipe in the source names (FS-38). Not inlined, so its */
+/* buffer takes the place of those calls' frames.                                                */
+/* --------------------------------------------------------------------------------------------- */
+#if (SSF_FS_ENABLE_ENCRYPTION == 1) && (SSF_FS_STACK_WIPE_SIZE > 0u)
+static SSF_NOINLINE void _SSFFSWipeStack(void)
+{
+    uint8_t buf[SSF_FS_STACK_WIPE_SIZE];
+
+    SSFCryptSecureZero(buf, sizeof(buf));
+}
+#define SSF_FS_WIPE_STACK(isKeyed) do { if (isKeyed) _SSFFSWipeStack(); } while (0)
+#else
+#define SSF_FS_WIPE_STACK(isKeyed)
+#endif
+
+/* --------------------------------------------------------------------------------------------- */
 /* Record tags (FS-30): on an encrypted volume every header and slot carries an AES-256-CMAC     */
 /* over its fields, a slot's place included. A header and a slot start with different bytes, so  */
 /* neither passes for the other.                                                                 */
@@ -935,6 +952,7 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
         _SSFFSDeriveKeys(keyOpt, saltOpt, NULL, recKey, kcv);
         outcome = _SSFFSFormatSectors(ctxOpt, sectorCount, recKey, kcv, saltOpt);
         SSFCryptSecureZero(recKey, sizeof(recKey));
+        SSF_FS_WIPE_STACK(true);
     }
     else
 #endif
@@ -4179,6 +4197,7 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
     /* later reclaim would erase it (FS-29, FS-34)                                           */
     if (vol->readGuard == SSF_FS_GUARD_SILENT) outcome = SSF_FS_OUTCOME_DEVICE;
     vol->readGuard = SSF_FS_GUARD_OFF;
+    SSF_FS_WIPE_STACK(keyOpt != NULL);
     /* Did Mount fail? */
     if (outcome != SSF_FS_OUTCOME_OK)
     {
@@ -4300,6 +4319,7 @@ void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *statOut)
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
     _SSFFSStatBody(vol, statOut);
+    SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
 }
 
@@ -4393,6 +4413,7 @@ bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, size_t
     vol->readGuard = SSF_FS_GUARD_ON;
     result = _SSFFSReadFileBody(vol, nameStr, bufOut, bufSize, readLenOut, outcomeOutOpt);
     vol->readGuard = SSF_FS_GUARD_OFF;
+    SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }
@@ -4611,6 +4632,7 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
     result = _SSFFSWriteFileBody(vol, nameStr, data, dataLen, outcomeOutOpt);
+    SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }
@@ -4858,6 +4880,7 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOu
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
     result = _SSFFSRemoveBody(vol, nameStr, outcomeOutOpt);
+    SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }
@@ -4970,6 +4993,7 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcome
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
     result = _SSFFSReclaimBody(vol, moreWorkOutOpt, outcomeOutOpt);
+    SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }

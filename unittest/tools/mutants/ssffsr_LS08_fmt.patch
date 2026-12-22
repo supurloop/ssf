@@ -4,11 +4,11 @@ Caught-by: deadstack
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1976,7 +1976,6 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
+@@ -1993,7 +1993,6 @@
      {
          /* Yes, the tag under the header key; the key is not kept */
          _SSFFSRHeaderSetTag(hdrKey, buf);
 -        SSFCryptSecureZero(hdrKey, sizeof(hdrKey));
+         SSF_FSR_WIPE_STACK(true);
      }
  #endif /* SSF_FSR_ENABLE_ENCRYPTION */
- 

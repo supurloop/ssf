@@ -15,6 +15,18 @@ the tests that catch each are in wip/fs_t01_trace.txt (T01).
 =====================================================================================================
 FINDINGS
 =====================================================================================================
+FS-38   DONE 2026-12-22: parts of AES keys stayed on the stack after calls returned
+        Fixed: every call of both modules that uses a key zeroes 2304 bytes of dead stack before it
+        returns (SSF_FS_STACK_WIPE_SIZE, SSF_FSR_STACK_WIPE_SIZE; 0 turns it off). Found and checked
+        by tools/deadstack, now on Cortex-M too. Plan and results: wip/fs_i18_plan.txt section 8.
+        What follows is the finding as made.
+        Refutes AS06 and LS08.
+        gcc -Os on Cortex-M spills the AES state on entry, the block XOR the first round key, where
+        no wipe reaches. It is still there after most calls. Who can read the dead stack and knows
+        the block (a CTR counter block is public) has 16 bytes of a 32-byte key. Other compilers
+        and levels, x86-64 at -O0 included, leave late round states or single round-key words. The
+        old scan missed it: it looked for 8-byte pieces of the keys, not masked or single words.
+
 FS-37   DONE 2026-12-22: a cut retirement mark with a marginal bit could lose acknowledged writes
         Fixed: Mount puts no new record in a sector with only its first obsolete unit programmed, uses
         the other copy of a record that has two, and has such a sector erased before use if it holds
@@ -241,8 +253,8 @@ SUMMARY
 =====================================================================================================
 76 assurances.
 Implementation: MET 76, PARTLY 0, NOT MET 0
-Test: PROVEN 73, PARTLY 3, NONE 0
-  PARTLY: AS06, LR17, LS08
+Test: PROVEN 75, PARTLY 1, NONE 0
+  PARTLY: LR17
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
 unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
@@ -382,12 +394,15 @@ AS05   MET             PROVEN     HKDF with salt and its own info strings. Salt 
                                   SSF; ssffsr pins its keys to vectors made outside SSF
                                   (fsr_oracle.h), whose ssffs keys under the same key and salt
                                   differ from every ssffsr key.
-AS06   MET             PARTLY     NOT MET until AES-2 was withdrawn. The volume object is zeroed
-                                  (mutant caught). tools/deadstack (9949c953): no key, derived key,
-                                  round key, subkey, PRK or content on the stack after any call, gcc
-                                  and clang -O0 to -O3 and -Os, PU 1 and 16; a planted key is found;
-                                  ssffs_AS06_src caught in all 20 builds. Test: x86-64 only, not
-                                  target compilers.
+AS06   MET             PROVEN     NOT MET until FS-38 was fixed. The volume object is zeroed (mutant
+                                  caught). tools/deadstack: no key, derived key, round key, subkey,
+                                  PRK or content, nor a word of an AES state that gives one, on the
+                                  stack after any call; gcc and clang -O0 to -O3 and -Os, x86-64 and
+                                  Cortex-M0+, M3, M4F, M33, PU 1 and 16; three planted secrets are
+                                  found. ssffs_AS06_src caught in all 100 builds with the
+                                  end-of-call wipe off, ssffs_AS06_wipe in 58 of 100 with it on.
+                                  XC32 v4.45 -O0 to -O2 clean by hand. With the option at 0 the
+                                  promise does not hold (FS-38).
 AS07   MET             PROVEN     SIV; no RNG call. Mutant with a fixed IV caught.
 AS08   MET             PROVEN     NOT MET until FS-33 was fixed and AES-1 closed. tools/ctcheck
                                   cases fs-mount, fs-write, fs-read, fs-rewrite, fs-forged-slot and
@@ -454,11 +469,11 @@ LS05   MET             PROVEN     Fresh nonces for records and sectors; a test h
 LS06   MET             PROVEN     Key check value. Mutant caught.
 LS07   MET             PROVEN     Four info strings. Both mutants caught: the volume's four keys
                                   equal the oracle's, and no two of them, or an ssffs key, are equal.
-LS08   MET             PARTLY     tools/deadstack: clean at every level and both program units on
-                                  x86-64 with gcc and clang. Object mutant caught by the unit test;
-                                  the two stack mutants (Format header key, CTR context) caught by
-                                  deadstack in all 20 builds. Test: not scanned with target
-                                  compilers.
+LS08   MET             PROVEN     NOT MET until FS-38 was fixed. tools/deadstack as for AS06, the
+                                  seed and the generator's later keys included. Object mutant caught
+                                  by the unit test; the two stack mutants (Format header key, CTR
+                                  context) caught by deadstack in all 100 builds with the
+                                  end-of-call wipe off, ssffsr_LS08_wipe in 56 of 100 with it on.
 LS09   MET             PROVEN     NOT MET until AES-1 was closed. tools/ctcheck cases fsr-mount,
                                   fsr-append, fsr-read and four forged ones, as for AS08: a record
                                   tag at ReadRecord and at Mount, the head header at Mount, an older
@@ -510,11 +525,11 @@ T03 PARTLY. SSFFSSimSetMarginal() makes marginal bits (2026-12-22); fsfuzz weak 
      one read fault, always bit 0. FS-32 needed a probe of its own.
 T04 PARTLY. Cut sweeps are wide, but a cut in a later operation with an erase in flight is not
      swept.
-T05 MET. unittest/tools/mutants (8335b8ae): 213 mutants cover 74 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 215 mutants cover 74 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
      states. The unit tests catch 188, 6 of them only since the tests added for this (f72a2d59) and
-     20 since item 17, C10, C02, C01 and FS-37. 25 survive them: 9 for a reason argued in its README (a
-     second guard, a fault outside the spec, or only a refusal that writes nothing); 9 are caught
+     20 since item 17, C10, C02, C01 and FS-37. 27 survive them: 9 for a reason argued in its README (a
+     second guard, a fault outside the spec, or only a refusal that writes nothing); 11 are caught
      by tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10); 5 by tools/fsresources
      (C13). AS09 and LS10 have no mutant, with the reason in the README. The fuzzers have 9 controls
      of their own (unittest/tools/fuzz/controls).
@@ -524,10 +539,10 @@ T07 MET. tools/fsfuzz, with seeds; ssffs at PU 1, 4 and 16 only. It did not find
      FSR-9.
 T08 MET. fuzz_ssffs and fuzz_ssffsr in unittest/tools/fuzz with seeds and controls; asserts and
      time-outs on crafted images are allowed and counted (decisions 1 and 13).
-T09 PARTLY. Primitive vectors and the counter-block check exist. Image scans in both unit tests
+T09 MET. Primitive vectors and the counter-block check exist. Image scans in both unit tests
      (ca89a8f0); tools/deadstack (9949c953); ctcheck cases for both modules (fe1c67f9), with planted
-     controls; the tools catch 9 repo mutants, the image scans 4 scratch ones (wip/fs_t09_plan.txt).
-     Open: dead stack with target compilers (left recorded, 2026-12-21).
+     controls; the tools catch 11 repo mutants, the image scans 4 scratch ones (wip/fs_t09_plan.txt).
+     The dead stack is scanned with Cortex-M compilers too (2026-12-22, FS-38).
 T10 MET. tools/fsrace runs both modules' calls in threads under TSan (C12, C15); the two lock
      mutants the unit tests miss fail it (wip/fs_i17_plan.txt).
 T11 PARTLY. Operation counts are asserted; stack is measured by hand.

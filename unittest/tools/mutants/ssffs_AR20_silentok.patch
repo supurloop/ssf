@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4134,7 +4134,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+@@ -4195,7 +4195,6 @@
      }
      /* Did the flash stop answering on the way? What was not read would count as lost, and a */
      /* later reclaim would erase it (FS-29, FS-34)                                           */
 -    if (vol->readGuard == SSF_FS_GUARD_SILENT) outcome = SSF_FS_OUTCOME_DEVICE;
      vol->readGuard = SSF_FS_GUARD_OFF;
+     SSF_FS_WIPE_STACK(keyOpt != NULL);
      /* Did Mount fail? */
-     if (outcome != SSF_FS_OUTCOME_OK)

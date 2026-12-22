@@ -68,6 +68,11 @@ case_ ssffs "SSF_FS_EXHAUSTIVE_UNIT_TEST must be" -DSSF_FS_EXHAUSTIVE_UNIT_TEST=
 case_ ssffs "SSF_FS_ENDURANCE_TEST must be" -DSSF_FS_ENDURANCE_TEST=2
 case_ ssffs ok -DSSF_FS_ENABLE_ENCRYPTION=0
 case_ ssffs "SSF_FS_ENABLE_ENCRYPTION must be" -DSSF_FS_ENABLE_ENCRYPTION=2
+case_ ssffs ok -DSSF_FS_STACK_WIPE_SIZE=0
+case_ ssffs ok -DSSF_FS_STACK_WIPE_SIZE=8
+case_ ssffs ok -DSSF_FS_STACK_WIPE_SIZE=65536
+case_ ssffs "SSF_FS_STACK_WIPE_SIZE must be" -DSSF_FS_STACK_WIPE_SIZE=12
+case_ ssffs "SSF_FS_STACK_WIPE_SIZE must be" -DSSF_FS_STACK_WIPE_SIZE=65544
 # Derived: extents of the largest file at 512-byte sectors; the 24-bit index length
 case_ ssffs ok -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILE_SIZE=9469
 case_ ssffs "SSF_FS_MAX_EXTENTS (derived from the options) must be at most 32" \
@@ -99,6 +104,11 @@ case_ ssffsr "SSF_FSR_MAX_CONSUMERS must be" -DSSF_FSR_MAX_CONSUMERS=0
 case_ ssffsr "SSF_FSR_MAX_CONSUMERS must be" -DSSF_FSR_MAX_CONSUMERS=5
 case_ ssffsr ok -DSSF_FSR_ENABLE_ENCRYPTION=0
 case_ ssffsr "SSF_FSR_ENABLE_ENCRYPTION must be" -DSSF_FSR_ENABLE_ENCRYPTION=2
+case_ ssffsr ok -DSSF_FSR_STACK_WIPE_SIZE=0
+case_ ssffsr ok -DSSF_FSR_STACK_WIPE_SIZE=8
+case_ ssffsr ok -DSSF_FSR_STACK_WIPE_SIZE=65536
+case_ ssffsr "SSF_FSR_STACK_WIPE_SIZE must be" -DSSF_FSR_STACK_WIPE_SIZE=12
+case_ ssffsr "SSF_FSR_STACK_WIPE_SIZE must be" -DSSF_FSR_STACK_WIPE_SIZE=65544
 case_ ssffsr "SSF_FSR_ENABLE_STORAGE_SIM must be" -DSSF_FSR_ENABLE_STORAGE_SIM=2
 case_ ssffsr "SSF_FSR_ENABLE_STORAGE_SIM is 0: define" -DSSF_FSR_ENABLE_STORAGE_SIM=0
 case_ ssffsr "SSF_FSR_EXHAUSTIVE_UNIT_TEST must be" -DSSF_FSR_EXHAUSTIVE_UNIT_TEST=2

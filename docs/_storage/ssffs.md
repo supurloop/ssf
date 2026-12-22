@@ -300,7 +300,11 @@ encrypted and unencrypted volumes can coexist.
   reformat, mounts and reads: give each device, and each volume on it, a key of its own. The
   key is never written to flash; the derived keys in the volume are zeroed by `SSFFSUnmount()`
   or a failed Mount, and no key, derived key or decrypted data is left on the stack when a call
-  returns.
+  returns. Compilers also spill key words where no wipe in the source reaches, so the calls on an
+  encrypted volume that use a key zero [`SSF_FS_STACK_WIPE_SIZE`](#configuration) bytes of dead
+  stack before they return. `0` turns that off: key words can then stay on the stack, with some
+  compilers half of an AES-256 key for whoever knows a block it encrypted. CPU registers are not
+  cleared.
 - **Reads:** a bad tag returns `AUTH_FAIL` with the buffer zeroed and never falls back, so a
   forged version cannot reveal an older one. A newest version whose CRC is damaged still falls
   back (`OLDER_VERSION`), so rollback by one version needs no forgery.
@@ -493,6 +497,7 @@ so the formatting build can still read every file.
 | `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector |
 | `SSF_FS_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
 | `SSF_FS_ENABLE_ENCRYPTION` | `0` | `1` compiles in [encryption](#encryption) (`1` in the unit-test build) |
+| `SSF_FS_STACK_WIPE_SIZE` | `2304` | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536; `0` turns it off (see [Resources](#resources)) |
 | `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssffssim`](ssffssim.md) as the port; `0` the [`SSF_FS_PORT_*` macros](#porting) |
 | `SSF_FS_SIM_MAX_UNREADABLE` | `8` | `ssffssim` only: units it can mark unreadable at once |
 | `SSF_FS_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test only: `1` runs the decay test on every bit (slow) |
@@ -513,6 +518,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.7–2.9 KB.
   `tools/fsresources/run.sh` fails on a peak above this range, a heap call, static RAM,
   recursion or a VLA.
+- **Stack wipe** (`SSF_FS_STACK_WIPE_SIZE`, encrypted volumes only): the default covers gcc and
+  clang `-O0` to `-Os` on Cortex-M0+, M3, M4F and M33 and x86-64, and XC32 v4.45 `-O0` to `-O2`;
+  1792 did not. It does not raise the module's peak, which Mount sets, but every call that uses a
+  key then needs at least about 2.4 KB. Cost: about 3,600 instructions a call on Cortex-M4 and 100
+  bytes of flash. For another compiler or core, run `tools/deadstack/run.sh` with it.
 - `SSFFSVol_t` is caller-owned: about 44 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
   bytes with default sizes, plus 120 with encryption and a mutex with thread support (870 B to
   3.7 KB).

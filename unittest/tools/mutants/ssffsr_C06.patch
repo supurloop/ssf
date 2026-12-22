@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2026,7 +2026,6 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+@@ -2044,7 +2044,6 @@
      }
      if (outcome != SSF_FSR_OUTCOME_OK)
      {
 -        _SSFFSRZeroVol(vol);
+         SSF_FSR_WIPE_STACK(keyOpt != NULL);
          _SSFFSRSetOutcome(outcomeOutOpt, outcome);
          return false;
-     }

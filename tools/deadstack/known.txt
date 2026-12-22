@@ -1,1 +1,11 @@
-# Known dead-stack hits: <compiler> <level> PU <unit>	<call>	<kind>. Each must still occur.
+# Dead-stack hits: <compiler> [<core>] <level> PU <unit>[ no wipe]	<call>	<kind>. Each must still occur.
+# GCC -Os keeps the block XOR the first round key of the nonce generator (FS-38); the block is
+# mostly zero, so words of the generator's next key show. The end-of-call wipe clears them.
+gcc m0plus -Os PU 1 no wipe	ssffsr Append	seed or nonce state
+gcc m0plus -Os PU 16 no wipe	ssffsr Append	seed or nonce state
+gcc m3 -Os PU 1 no wipe	ssffsr Append	seed or nonce state
+gcc m3 -Os PU 16 no wipe	ssffsr Append	seed or nonce state
+gcc m4f -Os PU 1 no wipe	ssffsr Append	seed or nonce state
+gcc m4f -Os PU 16 no wipe	ssffsr Append	seed or nonce state
+gcc m33 -Os PU 1 no wipe	ssffsr Append	seed or nonce state
+gcc m33 -Os PU 16 no wipe	ssffsr Append	seed or nonce state

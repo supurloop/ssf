@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 213, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 215, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-213 mutants cover 74 of the 76 entries. The unit tests catch 188; the tools catch 16 more. The
+215 mutants cover 74 of the 76 entries. The unit tests catch 188; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -114,7 +114,7 @@ why.
 | AS03 | Authentication failure is closed | 1 | 1 |  |
 | AS04 | Key check | 1 | 1 |  |
 | AS05 | Volumes have their own keys | 1 | 1 |  |
-| AS06 | Keys leave RAM | 2 | 1 | `ssffs_AS06_src` |
+| AS06 | Keys leave RAM | 3 | 1 | `ssffs_AS06_src`, `ssffs_AS06_wipe` |
 | AS07 | No randomness needed to write | 1 | 1 |  |
 | AS08 | No timing leak of secrets through branches | 2 | 0 | `ssffs_AS08_ct`, `ssffs_AS08_tag` |
 | AS09 | Standard constructions | 0 | 0 | No mutant: see below |
@@ -147,7 +147,7 @@ why.
 | LS05 | The keystream never repeats | 2 | 2 |  |
 | LS06 | Key check | 1 | 1 |  |
 | LS07 | Separate keys | 2 | 2 |  |
-| LS08 | Keys leave RAM | 3 | 1 | `ssffsr_LS08_ctr`, `ssffsr_LS08_fmt` |
+| LS08 | Keys leave RAM | 4 | 1 | `ssffsr_LS08_ctr`, `ssffsr_LS08_fmt`, `ssffsr_LS08_wipe` |
 | LS09 | No timing leak of secrets through branches | 4 | 0 | `ssffsr_LS09_ct`, `ssffsr_LS09_hdr`, `ssffsr_LS09_head`, `ssffsr_LS09_rec` |
 | LS10 | Standard constructions | 0 | 0 | No mutant: see below |
 
@@ -190,7 +190,10 @@ Caught by a tool:
 
 - `ssffs_AS06_src`, `ssffsr_LS08_fmt`, `ssffsr_LS08_ctr`: key material left on the stack.
   Results are the same; `tools/deadstack` finds it after WriteFile, Format and ReadRecord in
-  each of its 20 builds.
+  each of its 100 builds with the end-of-call stack wipe off, on x86-64 and Cortex-M.
+- `ssffs_AS06_wipe`, `ssffsr_LS08_wipe`: ReadFile or Append without the end-of-call stack wipe
+  (FS-38). `tools/deadstack` finds what the compiler spilled in 58 and 56 of its 100 builds with
+  the wipe on; the others spill nothing in that call.
 - `ssffs_AS08_ct`, `ssffs_AS08_tag`, `ssffsr_LS09_ct`, `ssffsr_LS09_hdr`, `ssffsr_LS09_head`,
   `ssffsr_LS09_rec`: memcmp in place of a constant-time compare (stored content; header and
   slot tags; ReadRecord's tag; sector headers after Mount and at Mount; records at Mount).

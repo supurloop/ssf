@@ -5,8 +5,14 @@
 /* Dead-stack scan of ssffs and ssffsr (spec AS06, LS08; T09): each public call runs on a stack  */
 /* painted with one byte value; after it returns, the stack is searched for 8-byte windows of    */
 /* the key, the derived keys and what is computed from them (HKDF PRKs, AES round keys, CMAC     */
-/* subkeys), the seed and nonce state, and the plaintext. tools/deadstack/run.sh builds and runs */
-/* it at each compiler and level.                                                                */
+/* subkeys), the seed and nonce state, and the plaintext. With the modules' end-of-call stack    */
+/* wipe compiled in it is also searched for single 32-bit words of all of those but plaintext,   */
+/* and for words of the AES round state next to a round key: the block XOR the first round key,  */
+/* the state before the last SubBytes, and the block XOR the last round key. Whoever knows the   */
+/* block gets key words from them (FS-38). The linker wraps the AES calls to log their blocks.   */
+/* Everything runs twice with different secrets, and only what is found both times is a hit, so  */
+/* a chance match of one word is not. tools/deadstack/run.sh builds and runs it, on this host    */
+/* and on Cortex-M cores under qemu-arm.                                                         */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -36,7 +42,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(__arm__)
 #include <ucontext.h>
+#endif
 #include "ssfport.h"
 #include "ssffs.h"
 #include "ssffsr.h"
@@ -52,6 +60,12 @@
 #define DS_PAINT (0xa7a7a7a7a7a7a7a7ull)
 #define DS_TABLE (1ul << 20)                 /* Open-addressing table of needles, a power of 2 */
 #define DS_DATA (3000u)
+#define DS_WORDS (1ul << 17)                 /* Table of 32-bit words, a power of 2 */
+#define DS_LOG (4096u)                       /* Most AES blocks in one call */
+#define DS_RUNS (2u)                         /* Passes, each with its own secrets */
+#define DS_CALLS (40u)                       /* Most scanned calls in one pass */
+/* Single words count only if the modules wipe the stack at the end of each call */
+#define DS_IS_STRICT ((SSF_FS_STACK_WIPE_SIZE > 0u) && (SSF_FSR_STACK_WIPE_SIZE > 0u))
 #define DS_RECORD ((SSF_FSR_MAX_RECORD < 300u) ? SSF_FSR_MAX_RECORD : 300u)
 
 /* What a needle is a window of */
@@ -65,11 +79,12 @@ typedef enum
     DS_SUBKEY,
     DS_SEED,
     DS_PLAIN,
+    DS_STATE,
     DS_KINDS
 } DSKind_t;
 static const char *_dsKindName[DS_KINDS] =
 { "", "key", "derived key", "HKDF PRK", "round key", "CMAC subkey", "seed or nonce state",
-  "plaintext" };
+  "plaintext", "AES state" };
 
 typedef struct
 {
@@ -77,16 +92,53 @@ typedef struct
     DSKind_t kind;
 } DSNeedle_t;
 
+typedef struct
+{
+    uint32_t x;
+    DSKind_t kind;
+} DSWord_t;
+
+/* One AES block as the modules asked for it */
+typedef struct
+{
+    uint8_t in[16];
+    uint8_t out[16];
+    uint8_t first[16];                       /* First and last round keys, if not one-shot */
+    uint8_t last[16];
+    uint8_t key[32];                         /* The key, if one-shot (the nonce generator) */
+    bool isOneShot;
+} DSBlock_t;
+
+/* What one scanned call left, in each pass */
+typedef struct
+{
+    const char *name;
+    unsigned long count[DS_RUNS][DS_KINDS];
+    size_t deepest[DS_RUNS][DS_KINDS];
+} DSCall_t;
+
 /* --------------------------------------------------------------------------------------------- */
 /* Module variables                                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _dsStack[DS_STACK] __attribute__((aligned(64)));
+#if !defined(__arm__)
 static ucontext_t _dsMain;
-static ucontext_t _dsCall;
+static ucontext_t _dsCtx;
 static void (*_dsFn)(void);
-static DSNeedle_t *_dsTable;
+#endif
+static DSNeedle_t _dsTable[DS_TABLE];
 static unsigned long _dsNeedles;
-static unsigned int _dsHits;
+static DSWord_t _dsKeyWord[DS_WORDS];        /* Words of the secrets known before the calls */
+static DSWord_t _dsCallWord[DS_WORDS];       /* Words from the AES blocks of the call scanned */
+static DSBlock_t _dsBlock[DS_LOG];
+static unsigned int _dsBlocks;
+static unsigned int _dsByte;
+static bool _dsIsLogging;
+static DSCall_t _dsCall[DS_CALLS];
+static unsigned int _dsCalls;
+static unsigned int _dsRun;
+static uint8_t _dsSbox[256];
+static uint8_t _dsInvSbox[256];
 
 static uint8_t _dsFsMem[DS_SECTORS * SSF_FS_SECTOR_SIZE];
 static uint8_t _dsFsrMem[DS_SECTORS * SSF_FSR_SECTOR_SIZE];
@@ -135,6 +187,35 @@ static void _DSAdd8(const uint8_t *p, DSKind_t kind)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Adds each aligned 32-bit word of p[0..n), as it is and byte-reversed, to table as kind.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _DSAddWords(DSWord_t *table, const uint8_t *p, size_t n, DSKind_t kind)
+{
+    uint32_t x;
+    unsigned long h;
+    size_t i;
+    int k;
+
+    for (i = 0; (i + 4u) <= n; i += 4u)
+    {
+        memcpy(&x, &p[i], sizeof(x));
+        for (k = 0; k < 2; k++)
+        {
+            /* Counts and small constants are not secrets */
+            if (((x >> 16) != 0) && ((x >> 16) != 0xffffu) && ((x & 0xffffu) != 0))
+            {
+                for (h = (unsigned long)((x * 0x9e3779b1ul) & 0xfffffffful) >> 15;
+                     (table[h].kind != DS_NONE) && (table[h].x != x);
+                     h = (h + 1u) & (DS_WORDS - 1u)) { }
+                table[h].x = x;
+                table[h].kind = kind;
+            }
+            x = (x >> 24) | ((x >> 8) & 0xff00u) | ((x << 8) & 0xff0000u) | (x << 24);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Adds every window of p[0..n), and of the same bytes with each 32-bit word reversed, as kind.  */
 /* --------------------------------------------------------------------------------------------- */
 static void _DSAdd(const void *p0, size_t n, DSKind_t kind)
@@ -145,49 +226,46 @@ static void _DSAdd(const void *p0, size_t n, DSKind_t kind)
     size_t k = (n / 4u) * 4u;
 
     for (i = 0; (i + 8u) <= n; i++) _DSAdd8(&p[i], kind);
+    if (kind != DS_PLAIN) _DSAddWords(_dsKeyWord, p, n, kind);
     if (k > sizeof(t)) k = sizeof(t);
     for (i = 0; i < k; i++) t[i] = p[((i / 4u) * 4u) + 3u - (i % 4u)];
     for (i = 0; (i + 8u) <= k; i++) _DSAdd8(&t[i], kind);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Adds the AES-256 round keys of k (FIPS 197 key expansion, S-box computed here) and the CMAC   */
-/* subkeys K1, K2 of k (RFC 4493).                                                               */
+/* Makes the AES S-box from the multiplicative inverse and the affine map, and its inverse.      */
 /* --------------------------------------------------------------------------------------------- */
-static void _DSAddAESKey(const uint8_t *k)
+static void _DSMakeSbox(void)
 {
-    static uint8_t sbox[256];
-    static bool isSbox;
-    uint8_t w[240];
+    uint8_t p = 1;
+    uint8_t q = 1;
+    int i;
+
+    do
+    {
+        p = (uint8_t)(p ^ (p << 1) ^ ((p & 0x80u) ? 0x1bu : 0));
+        q ^= (uint8_t)(q << 1);
+        q ^= (uint8_t)(q << 2);
+        q ^= (uint8_t)(q << 4);
+        if (q & 0x80u) q ^= 0x09u;
+        _dsSbox[p] = (uint8_t)(q ^ ((q << 1) | (q >> 7)) ^ ((q << 2) | (q >> 6)) ^
+                               ((q << 3) | (q >> 5)) ^ ((q << 4) | (q >> 4)) ^ 0x63u);
+    } while (p != 1u);
+    _dsSbox[0] = 0x63u;
+    for (i = 0; i < 256; i++) _dsInvSbox[_dsSbox[i]] = (uint8_t)i;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Expands the AES-256 key k into the 240 bytes of round keys at w (FIPS 197).                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _DSExpand(const uint8_t *k, uint8_t *w)
+{
     uint8_t t[4];
     uint8_t a;
     uint8_t rc = 1;
-    uint8_t zero[16] = { 0 };
-    uint8_t l[16];
     int i;
     int j;
-    int c;
-    int carry;
 
-    /* The S-box from the multiplicative inverse and the affine map */
-    if (isSbox == false)
-    {
-        uint8_t p = 1;
-        uint8_t q = 1;
-
-        do
-        {
-            p = (uint8_t)(p ^ (p << 1) ^ ((p & 0x80u) ? 0x1bu : 0));
-            q ^= (uint8_t)(q << 1);
-            q ^= (uint8_t)(q << 2);
-            q ^= (uint8_t)(q << 4);
-            if (q & 0x80u) q ^= 0x09u;
-            sbox[p] = (uint8_t)(q ^ ((q << 1) | (q >> 7)) ^ ((q << 2) | (q >> 6)) ^
-                                ((q << 3) | (q >> 5)) ^ ((q << 4) | (q >> 4)) ^ 0x63u);
-        } while (p != 1u);
-        sbox[0] = 0x63u;
-        isSbox = true;
-    }
     memcpy(w, k, 32);
     for (i = 32; i < 240; i += 4)
     {
@@ -195,16 +273,31 @@ static void _DSAddAESKey(const uint8_t *k)
         if ((i % 32) == 0)
         {
             a = t[0];
-            t[0] = (uint8_t)(sbox[t[1]] ^ rc);
-            t[1] = sbox[t[2]];
-            t[2] = sbox[t[3]];
-            t[3] = sbox[a];
+            t[0] = (uint8_t)(_dsSbox[t[1]] ^ rc);
+            t[1] = _dsSbox[t[2]];
+            t[2] = _dsSbox[t[3]];
+            t[3] = _dsSbox[a];
             rc = (uint8_t)(rc << 1);
         }
         else if ((i % 32) == 16)
-        { for (j = 0; j < 4; j++) t[j] = sbox[t[j]]; }
+        { for (j = 0; j < 4; j++) t[j] = _dsSbox[t[j]]; }
         for (j = 0; j < 4; j++) w[i + j] = (uint8_t)(w[i - 32 + j] ^ t[j]);
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Adds the AES-256 round keys of k and the CMAC subkeys K1, K2 of k (RFC 4493).                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _DSAddAESKey(const uint8_t *k)
+{
+    uint8_t w[240];
+    uint8_t zero[16] = { 0 };
+    uint8_t l[16];
+    int i;
+    int c;
+    int carry;
+
+    _DSExpand(k, w);
     _DSAdd(&w[32], 208, DS_ROUND);
 
     SSFAES256BlockEncrypt(zero, sizeof(zero), l, sizeof(l), k, 32);
@@ -247,33 +340,166 @@ static void _DSAddPRK(const uint8_t *key)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Runs the current call on the painted stack.                                                   */
+/* Log each AES block the modules ask for, on its way (ld --wrap). Static variables and byte     */
+/* loops: the logging itself leaves nothing on the scanned stack.                                */
 /* --------------------------------------------------------------------------------------------- */
+void __real__SSFAESKSBlockEncryptNoCheck(const SSFAESKeySchedule_t *ks, const uint8_t *pt,
+                                         uint8_t *ctOut);
+void __real_SSFAESBlockEncrypt(const uint8_t *pt, size_t ptLen, uint8_t *ctOut, size_t ctSize,
+                               const uint8_t *key, size_t keyLen, uint8_t nr, uint8_t nk);
+void __wrap__SSFAESKSBlockEncryptNoCheck(const SSFAESKeySchedule_t *ks, const uint8_t *pt,
+                                         uint8_t *ctOut)
+{
+    if (_dsIsLogging == false)
+    {
+        __real__SSFAESKSBlockEncryptNoCheck(ks, pt, ctOut);
+        return;
+    }
+    SSF_ASSERT(_dsBlocks < DS_LOG);
+    _dsBlock[_dsBlocks].isOneShot = false;
+    for (_dsByte = 0; _dsByte < 16u; _dsByte++)
+    {
+        _dsBlock[_dsBlocks].in[_dsByte] = pt[_dsByte];
+        _dsBlock[_dsBlocks].first[_dsByte] =
+            (uint8_t)(ks->w[_dsByte / 4u] >> (8u * (_dsByte % 4u)));
+        _dsBlock[_dsBlocks].last[_dsByte] =
+            (uint8_t)(ks->w[(ks->nr * 4u) + (_dsByte / 4u)] >> (8u * (_dsByte % 4u)));
+    }
+    __real__SSFAESKSBlockEncryptNoCheck(ks, pt, ctOut);
+    for (_dsByte = 0; _dsByte < 16u; _dsByte++) _dsBlock[_dsBlocks].out[_dsByte] = ctOut[_dsByte];
+    _dsBlocks++;
+}
+void __wrap_SSFAESBlockEncrypt(const uint8_t *pt, size_t ptLen, uint8_t *ctOut, size_t ctSize,
+                               const uint8_t *key, size_t keyLen, uint8_t nr, uint8_t nk)
+{
+    if (_dsIsLogging == false)
+    {
+        __real_SSFAESBlockEncrypt(pt, ptLen, ctOut, ctSize, key, keyLen, nr, nk);
+        return;
+    }
+    SSF_ASSERT(_dsBlocks < DS_LOG);
+    SSF_ASSERT(keyLen == 32u);
+    _dsBlock[_dsBlocks].isOneShot = true;
+    for (_dsByte = 0; _dsByte < 16u; _dsByte++) _dsBlock[_dsBlocks].in[_dsByte] = pt[_dsByte];
+    for (_dsByte = 0; _dsByte < 32u; _dsByte++) _dsBlock[_dsBlocks].key[_dsByte] = key[_dsByte];
+    __real_SSFAESBlockEncrypt(pt, ptLen, ctOut, ctSize, key, keyLen, nr, nk);
+    for (_dsByte = 0; _dsByte < 16u; _dsByte++) _dsBlock[_dsBlocks].out[_dsByte] = ctOut[_dsByte];
+    _dsBlocks++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fills _dsCallWord from the blocks logged.                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _DSAddBlocks(void)
+{
+    uint8_t w[240];
+    uint8_t in[16];
+    uint8_t out[16];
+    uint8_t before[16];
+    unsigned int b;
+    int i;
+
+    memset(_dsCallWord, 0, sizeof(_dsCallWord));
+    for (b = 0; b < _dsBlocks; b++)
+    {
+        DSBlock_t *p = &_dsBlock[b];
+
+        if (p->isOneShot)
+        {
+            _DSExpand(p->key, w);
+            _DSAddWords(_dsCallWord, w, 32, DS_SEED);
+            _DSAddWords(_dsCallWord, &w[32], 208, DS_ROUND);
+            memcpy(p->first, w, 16);
+            memcpy(p->last, &w[224], 16);
+            /* Separators above 0 make the generator's next key; 0 makes a nonce, which is public */
+            if (p->in[8] != 0) _DSAddWords(_dsCallWord, p->out, 16, DS_SEED);
+        }
+        _DSAddWords(_dsCallWord, p->first, 16, DS_ROUND);
+        _DSAddWords(_dsCallWord, p->last, 16, DS_ROUND);
+        for (i = 0; i < 16; i++)
+        {
+            in[i] = (uint8_t)(p->in[i] ^ p->first[i]);
+            out[i] = (uint8_t)(p->out[i] ^ p->last[i]);
+        }
+        /* Back through the last ShiftRows and SubBytes */
+        for (i = 0; i < 16; i++) before[(i + (4 * (i % 4))) % 16] = _dsInvSbox[out[i]];
+        _DSAddWords(_dsCallWord, in, 16, DS_STATE);
+        _DSAddWords(_dsCallWord, before, 16, DS_STATE);
+        _DSAddWords(_dsCallWord, out, 16, DS_STATE);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs fn on the painted stack.                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+#if defined(__arm__)
+/* Cortex-M: Thumb-1 code, so it also assembles for a Cortex-M0+ */
+__attribute__((naked, noinline)) static void _DSSwitch(void (*fn)(void), uint8_t *top)
+{
+    __asm__ volatile(
+        "push {r4-r7, lr}\n"
+        "mov r4, r8\n mov r5, r9\n mov r6, r10\n mov r7, r11\n"
+        "push {r3-r7}\n"
+        "mov r4, sp\n mov sp, r1\n blx r0\n mov sp, r4\n"
+        "pop {r3-r7}\n"
+        "mov r8, r4\n mov r9, r5\n mov r10, r6\n mov r11, r7\n"
+        "pop {r4-r7, pc}\n");
+}
+static void _DSOnStack(void (*fn)(void))
+{
+    _DSSwitch(fn, &_dsStack[sizeof(_dsStack)]);
+}
+/* The port's assert needs an OS; this one ends the run as a failure */
+void SSFPortAssert(const char *fileStr, unsigned int line)
+{
+    printf("FAIL\tassert %s:%u\n", fileStr, line);
+    exit(1);
+}
+#else
 static void _DSTrampoline(void)
 {
     _dsFn();
 }
+static void _DSOnStack(void (*fn)(void))
+{
+    _dsFn = fn;
+    SSF_ASSERT(getcontext(&_dsCtx) == 0);
+    _dsCtx.uc_stack.ss_sp = _dsStack;
+    _dsCtx.uc_stack.ss_size = sizeof(_dsStack);
+    _dsCtx.uc_link = &_dsMain;
+    makecontext(&_dsCtx, _DSTrampoline, 0);
+    SSF_ASSERT(swapcontext(&_dsMain, &_dsCtx) == 0);
+}
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
-/* Runs fn on a freshly painted stack, then prints a HIT line for each kind found in it.         */
+/* Counts one find of kind at offset i of the stack for the call.                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _DSFound(DSCall_t *call, DSKind_t kind, size_t i)
+{
+    if (call->count[_dsRun][kind]++ == 0) call->deepest[_dsRun][kind] = sizeof(_dsStack) - i;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs fn on the painted stack and searches what it leaves there.                               */
 /* --------------------------------------------------------------------------------------------- */
 static void _DSRun(const char *name, void (*fn)(void))
 {
-    unsigned long count[DS_KINDS] = { 0 };
-    size_t first[DS_KINDS] = { 0 };
+    DSCall_t *call = &_dsCall[_dsCalls++];
+    const DSWord_t *table;
     unsigned long h;
     uint64_t x;
+    uint32_t w;
     size_t i;
     int k;
 
+    SSF_ASSERT(_dsCalls <= DS_CALLS);
+    call->name = name;
     memset(_dsStack, (int)(DS_PAINT & 0xffu), sizeof(_dsStack));
-    _dsFn = fn;
-    SSF_ASSERT(getcontext(&_dsCall) == 0);
-    _dsCall.uc_stack.ss_sp = _dsStack;
-    _dsCall.uc_stack.ss_size = sizeof(_dsStack);
-    _dsCall.uc_link = &_dsMain;
-    makecontext(&_dsCall, _DSTrampoline, 0);
-    SSF_ASSERT(swapcontext(&_dsMain, &_dsCall) == 0);
+    _dsBlocks = 0;
+    _dsIsLogging = DS_IS_STRICT;
+    _DSOnStack(fn);
+    _dsIsLogging = false;
 
     for (i = 0; (i + 8u) <= sizeof(_dsStack); i++)
     {
@@ -283,28 +509,62 @@ static void _DSRun(const char *name, void (*fn)(void))
              _dsTable[h].kind != DS_NONE; h = (h + 1u) & (DS_TABLE - 1u))
         {
             if (_dsTable[h].x != x) continue;
-            if (count[_dsTable[h].kind]++ == 0) first[_dsTable[h].kind] = sizeof(_dsStack) - i;
+            _DSFound(call, _dsTable[h].kind, i);
             break;
         }
     }
-    for (k = 1; k < DS_KINDS; k++)
+    if (DS_IS_STRICT == false) return;
+    _DSAddBlocks();
+    for (i = 0; i < sizeof(_dsStack); i += 4u)
     {
-        if (count[k] == 0) continue;
-        printf("HIT\t%s\t%s\t%lu windows, the first %lu bytes below the top\n", name,
-               _dsKindName[k], count[k], (unsigned long)first[k]);
-        _dsHits++;
+        memcpy(&w, &_dsStack[i], sizeof(w));
+        if ((w == (uint32_t)DS_PAINT) || (w == 0)) continue;
+        for (k = 0; k < 2; k++)
+        {
+            table = (k == 0) ? _dsKeyWord : _dsCallWord;
+            for (h = (unsigned long)((w * 0x9e3779b1ul) & 0xfffffffful) >> 15;
+                 (table[h].kind != DS_NONE) && (table[h].x != w);
+                 h = (h + 1u) & (DS_WORDS - 1u)) { }
+            if (table[h].kind == DS_NONE) continue;
+            _DSFound(call, table[h].kind, i);
+            break;
+        }
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* The calls. A copy of the key in a local array: the planted control, which must be found.      */
 /* --------------------------------------------------------------------------------------------- */
+static uint32_t _DSWordAt(const uint8_t *p)
+{
+    uint32_t x;
+
+    memcpy(&x, p, sizeof(x));
+    return x;
+}
 static void _DSPlanted(void)
 {
     volatile uint8_t t[256];
     size_t i;
 
     for (i = 0; i < sizeof(_dsKey); i++) t[i] = _dsKey[i];
+    __asm__ volatile("" : : "r"(t) : "memory");
+}
+static void _DSPlantedWord(void)
+{
+    volatile uint32_t t[64];
+
+    t[9] = _DSWordAt(&_dsBadKey[4]);
+    __asm__ volatile("" : : "r"(t) : "memory");
+}
+static void _DSPlantedState(void)
+{
+    volatile uint32_t t[64];
+    static uint8_t out[16];
+
+    /* As a compiler spills it: a word of the block XOR the first round key */
+    SSFAES256BlockEncrypt(_dsData, 16, out, sizeof(out), _dsKey, 32);
+    t[9] = _DSWordAt(&_dsData[8]) ^ _DSWordAt(&_dsKey[8]);
     __asm__ volatile("" : : "r"(t) : "memory");
 }
 static void _DSFsFormat(void)
@@ -363,16 +623,18 @@ static void _DSFill(uint8_t *buf, size_t n, uint32_t *x)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Prints a HIT line per call and kind of secret found, then the needle count; returns 0, or 1   */
-/* if the planted key was not found (the search itself failed).                                  */
+/* One pass over every call with secrets made from x.                                            */
 /* --------------------------------------------------------------------------------------------- */
-int main(void)
+static void _DSPass(uint32_t x)
 {
-    uint32_t x = 12345u;
     int i;
 
-    _dsTable = (DSNeedle_t *)calloc(DS_TABLE, sizeof(DSNeedle_t));
-    SSF_ASSERT(_dsTable != NULL);
+    memset(_dsTable, 0, sizeof(_dsTable));
+    memset(_dsKeyWord, 0, sizeof(_dsKeyWord));
+    _dsNeedles = 0;
+    _dsCalls = 0;
+    memset(&_dsFsSim, 0, sizeof(_dsFsSim));
+    memset(&_dsFsrSim, 0, sizeof(_dsFsrSim));
     _DSFill(_dsKey, sizeof(_dsKey), &x);
     _DSFill(_dsBadKey, sizeof(_dsBadKey), &x);
     _DSFill(_dsSalt, sizeof(_dsSalt), &x);
@@ -391,7 +653,7 @@ int main(void)
     _DSAdd(_dsKey, sizeof(_dsKey), DS_KEY);
     _DSAdd(_dsBadKey, sizeof(_dsBadKey), DS_KEY);
     _DSAdd(_dsSeed, sizeof(_dsSeed), DS_SEED);
-    _DSAdd(&_dsFsr.prng, sizeof(_dsFsr.prng), DS_SEED);
+    _DSAdd(_dsFsr.prng.entropy, sizeof(_dsFsr.prng.entropy), DS_SEED);
     _DSAddPRK(_dsKey);
     _DSAddPRK(_dsBadKey);
     _DSAddDerived(_dsFs.sivKey, sizeof(_dsFs.sivKey));
@@ -403,14 +665,13 @@ int main(void)
     SSFFSUnmount(&_dsFs);
     SSFFSRUnmount(&_dsFsr);
 
-    /* The control: a planted copy of the key must be found */
+    /* The controls: a planted key, a single key word and a single masked word must be found */
     _DSRun("planted", _DSPlanted);
-    if (_dsHits == 0)
+    if (DS_IS_STRICT)
     {
-        printf("FAIL\tthe planted key was not found\n");
-        return 1;
+        _DSRun("planted word", _DSPlantedWord);
+        _DSRun("planted state", _DSPlantedState);
     }
-    _dsHits = 0;
 
     _DSRun("ssffs Format", _DSFsFormat);
     _DSRun("ssffs Mount", _DSFsMount);
@@ -450,7 +711,30 @@ int main(void)
     _DSRun("ssffsr Task", _DSFsrTask);
     _DSRun("ssffsr Unmount", _DSFsrUnmount);
     _DSRun("ssffsr Mount wrong key", _DSFsrMountBadKey);
+}
 
+/* --------------------------------------------------------------------------------------------- */
+/* Prints a HIT line per call and kind of secret found in every pass, with how far below the top */
+/* of the stack the deepest was, then the needle count. The caller checks the planted ones.      */
+/* --------------------------------------------------------------------------------------------- */
+int main(void)
+{
+    static const uint32_t start[DS_RUNS] = { 12345u, 777u };
+    unsigned int c;
+    int k;
+
+    _DSMakeSbox();
+    for (_dsRun = 0; _dsRun < DS_RUNS; _dsRun++) _DSPass(start[_dsRun]);
+    for (c = 0; c < _dsCalls; c++)
+    {
+        for (k = 1; k < DS_KINDS; k++)
+        {
+            if ((_dsCall[c].count[0][k] == 0) || (_dsCall[c].count[1][k] == 0)) continue;
+            printf("HIT\t%s\t%s\t%lu finds, the deepest %lu bytes below the top\n",
+                   _dsCall[c].name, _dsKindName[k], _dsCall[c].count[0][k],
+                   (unsigned long)_dsCall[c].deepest[0][k]);
+        }
+    }
     printf("NEEDLES\t%lu\n", _dsNeedles);
     return 0;
 }

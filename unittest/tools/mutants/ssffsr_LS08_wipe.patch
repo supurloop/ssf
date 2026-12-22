@@ -1,0 +1,14 @@
+Control: Append does not zero the dead stack.
+Entry: LS08
+Caught-by: deadstack
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2136,7 +2136,6 @@
+ 
+     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+     result = _SSFFSRAppendBody(vol, data, dataLen, outcomeOutOpt);
+-    SSF_FSR_WIPE_STACK(vol->encrypted);
+     SSF_FSR_THREAD_SYNC_RELEASE(vol);
+     return result;
+ }

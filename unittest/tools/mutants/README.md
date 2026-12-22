@@ -5,7 +5,8 @@ copy of `_storage/ssffs.c` or `_storage/ssffsr.c`. The module's own unit test is
 mutant is caught when the test fails or runs past the time limit in any of the module's builds.
 This shows that each promise is checked by a test, not only stated. The modules themselves
 never change. A few promises are checked by a tool instead (`tools/deadstack`,
-`tools/ctcheck`); their mutants survive the unit tests and are caught by the tool.
+`tools/ctcheck`, `tools/fsrace`); their mutants survive the unit tests and are caught by the
+tool.
 
 The hostile-image controls in `unittest/tools/fuzz/controls` do the same for the fuzzers (C03,
 C04).
@@ -54,8 +55,7 @@ Caught-by: unit
 - `argued`: it survives, and the reason is below.
 - `deadstack`: it survives the unit tests; `tools/deadstack/run.sh <patch>` must fail.
 - `ctcheck`: it survives the unit tests; `tools/ctcheck/ctcheck.py --patch <patch>` must fail.
-- `item 17`: it survives because only a check that is not in the repo yet sees it: the
-  thread-race run.
+- `fsrace`: it survives the unit tests; `tools/fsrace/run.sh <patch>` must fail.
 
 The script reports a patch that no longer applies as BROKEN, and an expected survivor that is
 now caught as NOW CAUGHT. Either one means the patch or this file needs an update.
@@ -197,11 +197,9 @@ Caught by a tool:
   fs-forged-slot and fs-forged-header, fsr-forged, fsr-forged-header, fsr-forged-head,
   fsr-forged-mount) sees the trace change with the position of the first difference, on
   Cortex-M4 and M0+ at -Os and -O2.
-
-Checks not in the repo yet:
-
-- `ssffs_C12_size`, `ssffsr_C12_stat`: a read-only call without the lock. The single-threaded
-  unit test cannot see a race; TSan sees 3 and 10 (item 17).
+- `ssffs_C12_size`, `ssffsr_C12_stat`: a read-only call without the lock. The unit tests'
+  threads see no wrong result; `tools/fsrace`, built with ThreadSanitizer, reports the race
+  between its watcher thread (read-only calls only) and the writers, at both program units.
 
 ## Entries with no mutant
 

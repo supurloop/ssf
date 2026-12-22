@@ -1,7 +1,7 @@
 SSFFS AND SSFFSR: ITEM 17 (OUTSIDE ORACLE, RACE RUN)
 ===================================================
 Plan date  : 2026-12-22
-Status     : Part A done; part B not started.
+Status     : Done (parts A and B).
 Scope      : wip/fs_fsr_assurance_audit.txt rows tested PARTLY for want of a check outside SSF:
              A) AS05, LS02, LS07, LS10 (no outside oracle in the repo); B) C12, C15 (no race run).
 Base       : mqtt f76805b7
@@ -33,7 +33,22 @@ D1  (2026-12-22) Part A by frozen oracle vectors, as gen_aessiv_oracle.py: a Pyt
     LS07_hdr by _SSFFSRUTEncrypt; LS05_sec's first catch moves there from _SSFFSRUTRollbackNonce.
   - Audit: AS05, LS02, LS07, LS10 PROVEN; totals PROVEN 65, PARTLY 11.
 
-3  PART B: RACE RUN (to plan)
------------------------------
-  - ssffs_C12_size and ssffsr_C12_stat (a read-only call without the lock) survive the unit tests;
-    TSan sees them. ssffs and the two modules together have no threaded test (C15).
+3  PART B: RACE RUN (done)
+-------------------------
+D2  (2026-12-22) A tool, tools/fsrace, as tools/deadstack: a driver built with TSan, with a patch
+    mode; the two mutants become Caught-by: fsrace. Not chosen: the unit tests under TSan; recording
+    the gap.
+  - fsrace.c, phase 1 (C12): 4 workers call every public call on one keyed volume of each module
+    (write, read, Size, Stat, ListNext, Remove, Reclaim; Append, readers, Stat, Service,
+    ServiceTell, Reset, Task), and a watcher makes only the read-only calls (Size, both Stats,
+    ServiceTell) until they finish. The watcher is needed: workers take the lock so often that an
+    unlocked Size of theirs is ordered after the writes and TSan stays quiet (first draft missed
+    ssffs_C12_size). Phase 2 (C15): 4 threads each format, mount, use and unmount a volume of its
+    own, ssffs and ssffsr, keyed and not, at once.
+  - run.sh builds it with clang -fsanitize=thread at PU 1 and 16 (ssffsr 4 KB sectors at 16); fails
+    on any TSan report or assert. gcc's TSan runtime is not installed on this host; CC overrides.
+  - Results: clean on the unmodified modules (5 runs, about 3 s each); ssffs_C12_size,
+    ssffsr_C12_stat, ssffs_C12_lock and ssffsr_C12_lock fail it in both builds (the first two 5 of
+    5 runs). Mutant runner, README and trace (C12_size, C12_stat: fsrace) updated; nothing is left
+    under "item 17".
+  - Audit: C12, C15 PROVEN; T10 MET; totals PROVEN 67, PARTLY 9.

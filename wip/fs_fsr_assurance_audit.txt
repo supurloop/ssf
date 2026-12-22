@@ -231,8 +231,8 @@ SUMMARY
 =====================================================================================================
 76 assurances.
 Implementation: MET 76, PARTLY 0, NOT MET 0
-Test: PROVEN 65, PARTLY 11, NONE 0
-  PARTLY: C01, C02, C03, C10, C11, C12, C13, C15, AS06, LR17, LS08
+Test: PROVEN 67, PARTLY 9, NONE 0
+  PARTLY: C01, C02, C03, C10, C11, C13, AS06, LR17, LS08
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
 unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
@@ -275,18 +275,20 @@ C10    MET             PARTLY     Damaged slots and records are skipped at Mount
 C11    MET             PARTLY     Header fields compared (ssffs.c:966-972, ssffsr.c:171). 6 mutants
                                   caught. The #error values were read, not each compiled, and I
                                   found no repo test that does it.
-C12    MET             PARTLY     Lock in each public wrapper. TSan clean, 4 threads on one volume
-                                  of each module. Lock mutants on write and append caught; the ones
-                                  on Size and ssffsr Stat pass the unit tests (TSan sees 3 and 10
-                                  races).
+C12    MET             PROVEN     Lock in each public wrapper. Lock mutants on write and append
+                                  caught by the unit tests; the ones on Size and ssffsr Stat by
+                                  tools/fsrace (TSan, PU 1 and 16): 4 threads calling every public
+                                  call on one volume of each module, and a watcher making only the
+                                  read-only calls. Clean on the unmutated modules.
 C13    MET             PARTLY     No allocator symbol, no VLA; no static RAM. Cortex-M4 -Os peaks:
                                   ssffs 1688 bytes, ssffsr 1256, inside the documented ranges. A
                                   manual tool, not a test.
 C14    MET             PROVEN     IS_BUSY polled once. Mutants caught in both; tests count the
                                   polls.
-C15    MET             PARTLY     NOT MET until FSR-8 was fixed. Clean under TSan for Format, Mount
-                                  and use of separate volumes, in both modules. ssffsr has a
-                                  threaded test; ssffs, and the two modules together, have none.
+C15    MET             PROVEN     NOT MET until FSR-8 was fixed. ssffsr has a threaded test of its
+                                  own volumes; tools/fsrace runs Format, Mount, use and Unmount of
+                                  ssffs and ssffsr volumes, keyed and not, in 4 threads at once,
+                                  TSan clean. Readers across mounts: 3 mutants caught.
 AR01   MET             PROVEN     Success only after read-back. Cut sweeps and the fsfuzz model.
                                   Mutant caught.
 AR02   MET             PROVEN     Version counts only with all extents and its file CRC. 2 mutants
@@ -498,7 +500,8 @@ T09 PARTLY. Primitive vectors and the counter-block check exist. Image scans in 
      (ca89a8f0); tools/deadstack (9949c953); ctcheck cases for both modules (fe1c67f9), with planted
      controls; the tools catch 9 repo mutants, the image scans 4 scratch ones (wip/fs_t09_plan.txt).
      Open: dead stack with target compilers (left recorded, 2026-12-21).
-T10 PARTLY. Thread tests exist; no race-detector run.
+T10 MET. tools/fsrace runs both modules' calls in threads under TSan (C12, C15); the two lock
+     mutants the unit tests miss fail it (wip/fs_i17_plan.txt).
 T11 PARTLY. Operation counts are asserted; stack is measured by hand.
 T12 PARTLY. Failures repeat from the seed. No dated record of the long endurance runs was found.
 T13 MET. 67 examples in the three docs compile (tools/doccheck); the recipes format only on

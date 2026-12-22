@@ -2,8 +2,8 @@
 # Mutants of ssffs and ssffsr (spec T05): each patch here breaks one promise in a copy of
 # _storage/ssffs.c or ssffsr.c. The module's unit test runs against it in three builds; the
 # mutant is caught if any run fails or runs past the limit. A patch's Caught-by line says what
-# should happen: "unit" must be caught; "argued", "deadstack", "ctcheck" and "item 17" are
-# expected to survive the unit tests (README.md says why; the two tools catch theirs). The
+# should happen: "unit" must be caught; "argued", "deadstack", "ctcheck" and "fsrace" are
+# expected to survive the unit tests (README.md says why; the three tools catch theirs). The
 # unmutated module must pass in every build first.
 #
 # Usage:  unittest/tools/mutants/run.sh [<regex>]   only the patches whose name matches

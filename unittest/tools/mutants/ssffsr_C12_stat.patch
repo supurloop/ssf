@@ -1,6 +1,6 @@
 Control: Stat does not take the volume lock.
 Entry: C12
-Caught-by: item 17
+Caught-by: fsrace
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c

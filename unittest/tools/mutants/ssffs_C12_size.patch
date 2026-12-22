@@ -1,6 +1,6 @@
 Control: Size does not take the volume lock.
 Entry: C12
-Caught-by: item 17
+Caught-by: fsrace
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c

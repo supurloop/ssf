@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1758,7 +1758,7 @@ static void _SSFFSMountResolve(SSFFSVol_
+@@ -1831,7 +1831,7 @@ static void _SSFFSResolveObsolete(SSFFSV
              ent = &vol->entry[f];
              /* Is it a record older than the name's tombstone? */
              if ((ent->flags & SSF_FS_ENTRY_HAS_TOMB) && (slot.sequence < ent->tombSequence))
@@ -12,4 +12,4 @@ Caught-by: unit
 +            { }
          }
      }
- 
+ }

@@ -115,7 +115,7 @@ function per commit. The differential compares port-call traces (see above).
 Each function's new CC is filled in when its refactor is done.
    #  Module      Function                CC  New
    1  ssffsr      _SSFFSRReadRecordBody   51  22 (helpers <= 14)
-   2  ssffs       _SSFFSMountResolve      46
+   2  ssffs       _SSFFSMountResolve      46  2 (helpers <= 12)
    3  ssfnand     SSFNANDMount            36
    4  ssffs       _SSFFSReclaimSector     34
    5  ssffsr      SSFFSRFormat            30

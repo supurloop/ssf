@@ -1768,25 +1768,20 @@ static int16_t _SSFFSResolveTarget(SSFFSVol_t *vol, const SSFFSMountScratch_t *s
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Resolves current, previous and tombstone of every pending entry by descending passes.         */
+/* Sets the highest tombstone of every pending entry, or the relocation source of equal ones.    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
+static void _SSFFSResolveTombs(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
 {
     SSFFSSlot_t slot;
     SSFFSEntry_t *ent;
-    SSFFSVersion_t *ver;
-    SSFFSMountScratch_t *sc;
     uint16_t i;
     uint16_t k;
-    uint16_t e;
     int16_t f;
     bool isFirst;
-    bool isAllDone;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(scr != NULL);
 
-    /* Highest tombstone of each pending name */
     i = 0; k = 0; isFirst = true;
     while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
     {
@@ -1805,6 +1800,21 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
             ent->tomb.slot = k;
         }
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Marks needed the tombstone of each pending name with an older record in an obsolete sector.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSResolveObsolete(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
+{
+    SSFFSSlot_t slot;
+    SSFFSEntry_t *ent;
+    uint16_t i;
+    uint16_t k;
+    int16_t f;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(scr != NULL);
 
     /* A record in a sector marked obsolete keeps its name's newer tombstone needed until that   */
     /* sector is erased: if an obsolete unit later reads erased, the record comes back (FS-21)   */
@@ -1824,102 +1834,168 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
             { ent->flags |= SSF_FS_ENTRY_TOMB_NEEDED; }
         }
     }
+}
 
+/* --------------------------------------------------------------------------------------------- */
+/* Starts or checks each unresolved entry's candidate: its highest version below its bound.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSResolveCandidates(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
+{
+    SSFFSSlot_t slot;
+    SSFFSEntry_t *ent;
+    SSFFSVersion_t *ver;
+    SSFFSMountScratch_t *sc;
+    uint16_t i;
+    uint16_t k;
+    int16_t f;
+    bool isFirst;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(scr != NULL);
+
+    /* One pass, slots only: the highest candidate below each entry's bound */
+    i = 0; k = 0; isFirst = true;
+    while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
+    {
+        f = _SSFFSResolveTarget(vol, scr, &slot);
+        if (f < 0) continue;
+        ent = &vol->entry[f];
+        sc = &scr[f];
+        ver = (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) ? &ent->previous : &ent->current;
+        /* Is it the first candidate, or a newer one? */
+        if ((sc->hasCandidate == false) || (slot.sequence > ver->sequence))
+        {
+            /* Yes, start a new candidate from it */
+            memset(ver, 0, sizeof(SSFFSVersion_t));
+            ver->sequence = slot.sequence;
+            _SSFFSVerSetExtCount(ver, slot.extCount);
+            sc->fileCRC = slot.fileCRC;
+            sc->mask = 0;
+            sc->isBad = (slot.extCount > SSF_FS_MAX_EXTENTS);
+            sc->hasCandidate = true;
+        }
+        else if (slot.sequence < ver->sequence) continue;
+        /* Does the slot disagree with its candidate? */
+        if ((slot.extCount != SSF_FS_VER_EXT_COUNT(ver)) || (slot.fileCRC != sc->fileCRC))
+        { sc->isBad = true; }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Finds a good copy of each extent of every good candidate.                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSResolveExtents(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
+{
+    SSFFSSlot_t slot;
+    SSFFSEntry_t *ent;
+    SSFFSVersion_t *ver;
+    SSFFSMountScratch_t *sc;
+    uint16_t i;
+    uint16_t k;
+    int16_t f;
+    bool isFirst;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(scr != NULL);
+
+    /* Then the extents of those candidates only, so older versions' data is never read */
+    i = 0; k = 0; isFirst = true;
+    while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
+    {
+        f = _SSFFSResolveTarget(vol, scr, &slot);
+        if (f < 0) continue;
+        ent = &vol->entry[f];
+        sc = &scr[f];
+        ver = (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) ? &ent->previous : &ent->current;
+        /* Is the slot not part of a good candidate? */
+        if ((sc->hasCandidate == false) || sc->isBad || (slot.sequence != ver->sequence))
+        { continue; }
+        /* Does it disagree with the candidate (only then is extIndex in range)? */
+        if ((slot.extCount != SSF_FS_VER_EXT_COUNT(ver)) || (slot.fileCRC != sc->fileCRC))
+        { continue; }
+
+        /* Is the extent found already, and this copy not its relocation source? */
+        if ((sc->mask & (1ul << slot.extIndex)) &&
+            (_SSFFSIsPreferred(vol, i, &slot, &ver->ext[slot.extIndex]) == false)) continue;
+        /* Does the extent's data match its CRC? */
+        if (_SSFFSIsExtentGood(vol, i, &slot))
+        {
+            /* Yes, take this copy */
+            ver->ext[slot.extIndex].sector = i;
+            ver->ext[slot.extIndex].slot = k;
+            sc->mask |= (1ul << slot.extIndex);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends a pass: accepts complete candidates, lowers the bound past incomplete ones. Returns true */
+/* if every pending entry is resolved.                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSResolveEndPass(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
+{
+    SSFFSEntry_t *ent;
+    SSFFSVersion_t *ver;
+    SSFFSMountScratch_t *sc;
+    uint16_t e;
+    bool isAllDone;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(scr != NULL);
+
+    isAllDone = true;
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        sc = &scr[e];
+        if ((sc->isPending == false) || sc->isDone) continue;
+        ent = &vol->entry[e];
+        /* Is no candidate left? */
+        if (sc->hasCandidate == false) { sc->isDone = true; continue; }
+        ver = (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) ? &ent->previous : &ent->current;
+        sc->bound = ver->sequence;
+        sc->hasBound = true;
+        sc->hasCandidate = false;
+        /* Is the candidate complete? */
+        if (_SSFFSIsVersionComplete(vol, ver, sc))
+        {
+            /* Yes, is the current version found already? */
+            if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
+            {
+                /* Yes, this is the previous version; the entry is resolved */
+                ent->flags |= SSF_FS_ENTRY_HAS_PREVIOUS;
+                sc->isDone = true;
+                continue;
+            }
+            /* No, this is the current version */
+            ent->flags |= SSF_FS_ENTRY_HAS_CURRENT;
+        }
+        else
+        {
+            /* No, drop it; with no current yet, an older version will be returned */
+            if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0)
+            { ent->flags |= SSF_FS_ENTRY_OLDER_VERSION; }
+            memset(ver, 0, sizeof(SSFFSVersion_t));
+        }
+        isAllDone = false;
+    }
+    return isAllDone;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Resolves current, previous and tombstone of every pending entry by descending passes.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
+{
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(scr != NULL);
+
+    _SSFFSResolveTombs(vol, scr);
+    _SSFFSResolveObsolete(vol, scr);
     do
     {
-        /* One pass, slots only: the highest candidate below each entry's bound */
-        i = 0; k = 0; isFirst = true;
-        while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
-        {
-            f = _SSFFSResolveTarget(vol, scr, &slot);
-            if (f < 0) continue;
-            ent = &vol->entry[f];
-            sc = &scr[f];
-            ver = (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) ? &ent->previous : &ent->current;
-            /* Is it the first candidate, or a newer one? */
-            if ((sc->hasCandidate == false) || (slot.sequence > ver->sequence))
-            {
-                /* Yes, start a new candidate from it */
-                memset(ver, 0, sizeof(SSFFSVersion_t));
-                ver->sequence = slot.sequence;
-                _SSFFSVerSetExtCount(ver, slot.extCount);
-                sc->fileCRC = slot.fileCRC;
-                sc->mask = 0;
-                sc->isBad = (slot.extCount > SSF_FS_MAX_EXTENTS);
-                sc->hasCandidate = true;
-            }
-            else if (slot.sequence < ver->sequence) continue;
-            /* Does the slot disagree with its candidate? */
-            if ((slot.extCount != SSF_FS_VER_EXT_COUNT(ver)) || (slot.fileCRC != sc->fileCRC))
-            { sc->isBad = true; }
-        }
-
-        /* Then the extents of those candidates only, so older versions' data is never read */
-        i = 0; k = 0; isFirst = true;
-        while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
-        {
-            f = _SSFFSResolveTarget(vol, scr, &slot);
-            if (f < 0) continue;
-            ent = &vol->entry[f];
-            sc = &scr[f];
-            ver = (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) ? &ent->previous : &ent->current;
-            /* Is the slot not part of a good candidate? */
-            if ((sc->hasCandidate == false) || sc->isBad || (slot.sequence != ver->sequence))
-            { continue; }
-            /* Does it disagree with the candidate (only then is extIndex in range)? */
-            if ((slot.extCount != SSF_FS_VER_EXT_COUNT(ver)) || (slot.fileCRC != sc->fileCRC))
-            { continue; }
-
-            /* Is the extent found already, and this copy not its relocation source? */
-            if ((sc->mask & (1ul << slot.extIndex)) &&
-                (_SSFFSIsPreferred(vol, i, &slot, &ver->ext[slot.extIndex]) == false)) continue;
-            /* Does the extent's data match its CRC? */
-            if (_SSFFSIsExtentGood(vol, i, &slot))
-            {
-                /* Yes, take this copy */
-                ver->ext[slot.extIndex].sector = i;
-                ver->ext[slot.extIndex].slot = k;
-                sc->mask |= (1ul << slot.extIndex);
-            }
-        }
-
-        /* End of pass: accept complete candidates, lower the bound past incomplete ones */
-        isAllDone = true;
-        for (e = 0; e < SSF_FS_MAX_FILES; e++)
-        {
-            sc = &scr[e];
-            if ((sc->isPending == false) || sc->isDone) continue;
-            ent = &vol->entry[e];
-            /* Is no candidate left? */
-            if (sc->hasCandidate == false) { sc->isDone = true; continue; }
-            ver = (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) ? &ent->previous : &ent->current;
-            sc->bound = ver->sequence;
-            sc->hasBound = true;
-            sc->hasCandidate = false;
-            /* Is the candidate complete? */
-            if (_SSFFSIsVersionComplete(vol, ver, sc))
-            {
-                /* Yes, is the current version found already? */
-                if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
-                {
-                    /* Yes, this is the previous version; the entry is resolved */
-                    ent->flags |= SSF_FS_ENTRY_HAS_PREVIOUS;
-                    sc->isDone = true;
-                    continue;
-                }
-                /* No, this is the current version */
-                ent->flags |= SSF_FS_ENTRY_HAS_CURRENT;
-            }
-            else
-            {
-                /* No, drop it; with no current yet, an older version will be returned */
-                if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0)
-                { ent->flags |= SSF_FS_ENTRY_OLDER_VERSION; }
-                memset(ver, 0, sizeof(SSFFSVersion_t));
-            }
-            isAllDone = false;
-        }
-    } while (isAllDone == false);
+        _SSFFSResolveCandidates(vol, scr);
+        _SSFFSResolveExtents(vol, scr);
+    } while (_SSFFSResolveEndPass(vol, scr) == false);
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1782,7 +1782,7 @@ static void _SSFFSMountResolve(SSFFSVol_
-                 _SSFFSVerSetExtCount(ver, slot.extCount);
-                 sc->fileCRC = slot.fileCRC;
-                 sc->mask = 0;
--                sc->isBad = (slot.extCount > SSF_FS_MAX_EXTENTS);
-+                sc->isBad = false;
-                 sc->hasCandidate = true;
-             }
-             else if (slot.sequence < ver->sequence) continue;
+@@ -1871,7 +1871,7 @@ static void _SSFFSResolveCandidates(SSFF
+             _SSFFSVerSetExtCount(ver, slot.extCount);
+             sc->fileCRC = slot.fileCRC;
+             sc->mask = 0;
+-            sc->isBad = (slot.extCount > SSF_FS_MAX_EXTENTS);
++            sc->isBad = false;
+             sc->hasCandidate = true;
+         }
+         else if (slot.sequence < ver->sequence) continue;

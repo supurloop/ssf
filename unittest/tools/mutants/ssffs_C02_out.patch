@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4558,6 +4558,7 @@
+@@ -4701,6 +4701,7 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, con
  {
      bool result;
  

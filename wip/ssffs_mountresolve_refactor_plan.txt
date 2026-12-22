@@ -1,0 +1,64 @@
+SSFFS MOUNT RESOLVE REFACTOR PLAN
+=================================
+Date   : 2026-12-22
+Scope  : _storage/ssffs.c: _SSFFSMountResolve, CC 46, 92 lines, depth 4. It sets the highest
+         tombstone of each pending name, marks tombstones needed by records in obsolete sectors
+         (FS-21), then runs descending passes (candidates, their extents, end of pass) until
+         every pending entry is resolved. Item 2 of the CC <= 25 pass in
+         wip/storage_complexity_audit.txt. Called by _SSFFSMountIndex, _SSFFSMountHasKeep and
+         _SSFFSRecheckSuspect.
+Goal   : CC <= 25, the helpers included. The same port calls in the same order, results and
+         index for every flash image and fault; the same flash format; no larger peak stack.
+         Rules: memory fs-refactor-rules (no check removed; broken mutant patches rewritten,
+         never deleted).
+Status : DONE (R1-R2). End-of-pass checks run once the pass is complete.
+
+Baseline (M4 -Os, HEAD e2fdad7a; ssffs.c equals the assurance baseline 6fc10183)
+  ssffs.o text 17625 B. _SSFFSMountResolve frame 128 B. Peaks: SSFFSMount 2200 B,
+  SSFFSWriteFile 2320 B (both through _SSFFSMountResolve), SSFFSReclaim 1504 B.
+  ssffs-p1 (PU 1) and the PU 16 build pass. Mutants '^ssffs_': 120, all as expected.
+
+R1. Each of the five blocks becomes a helper, moved as it is (only its indentation changes for
+    the three pass blocks):
+      _SSFFSResolveTombs        highest tombstone of each pending name             CC  9
+      _SSFFSResolveObsolete     tombstones kept needed by obsolete sectors (FS-21) CC 10
+      _SSFFSResolveCandidates   pass part 1: each entry's highest candidate        CC  9
+      _SSFFSResolveExtents      pass part 2: a good copy of each extent            CC 12
+      _SSFFSResolveEndPass      accept or drop candidates; true when all are done  CC  9
+    No state passes between blocks except through vol and scr: slot, i, k and isFirst are set
+    at the start of each scan, and ent, sc, ver and f before each use.
+R2. _SSFFSMountResolve calls Tombs and Obsolete, then Candidates and Extents in a do-while
+    loop until EndPass returns true. CC 46 -> 2.
+
+Checks
+  Statements: the old function and the new helpers, compared with whitespace stripped, differ
+  only in declarations, comments, SSF_REQUIREs and the calls that replace the do-while body.
+  Unit tests: ssffs-p1 (PU 1) and the PU 16 scratch build pass.
+  Mutants '^ssffs_': 120, all as expected. Two patches no longer applied and were rewritten
+  to make the same change in the new code: ssffs_AR11_fs21 (_SSFFSResolveObsolete) and
+  ssffs_C04_cnt (_SSFFSResolveCandidates), caught at the same test lines as before.
+  A third, ssffs_C02_out, still applied but in the wrong place. Its hunk had no function
+  context, and with the lines shifted git apply put it into SSFFSReadFile instead of
+  SSFFSWriteFile, so it was caught at ssffs_ut.c:9763 instead of 9757. It was regenerated
+  with function context against SSFFSWriteFile and is caught at 9757 again. A check of every
+  ssffs and ssffsr patch, comparing the function it lands in before and after, found no other
+  drift (item 1's ssffsr patches included).
+  ssffs_C12_lock is caught at a different place from run to run on the old code too (a race).
+  Warnings: gcc strict counts unchanged (default, encryption off, PU 16, unit test off).
+  clang -Weverything adds only 5 -Wreserved-identifier, one per new helper. namecheck: 0.
+  M4: text 17625 -> 17465 B (-160). The helpers are inlined; _SSFFSMountResolve's frame stays
+  128 B and the three peaks are unchanged.
+
+Differential
+  tools/fsfuzz's tester (fsfuzz.c) built from the old and the new ssffs.c, in the six run.sh
+  configurations, with a wrapper that hashes every SSFFSSimRead (offset, length, result, data
+  on success) and SSFFSSimIsBusy per history. Every run.sh job (328: 6 configurations, 8
+  fault modes, 2 to 5 sectors, encrypted and not) runs old and new with -v and the same
+  seed, and the whole outputs (every step, result, summary and read hash) are compared.
+  Sensitivity: four mutants of the new helpers against the old code. Equal tombstones never
+  preferred, and the obsolete-sector test inverted: 328 of 328 jobs differ. Extent copies
+  never replaced: 246 of 328. A newer candidate on an equal sequence (> to >=): 0. That
+  differs only when two slots of one version disagree, which these histories do not make.
+  Result: seed 1001, 2000 histories a job: 656,000 histories, 196.8 million successful calls,
+  21.8 million Mounts, 6.8 million cuts; 328 of 328 jobs identical, no difference. The tester
+  is in the scratchpad (fs/fd: build.sh, run.sh, rdwrap.c), not kept.

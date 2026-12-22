@@ -1131,6 +1131,128 @@ static void _SSFJsonUTIntLimits(void)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Pins from the complexity refactor (wip/ssfjson_refactor_plan.txt): limits and edges that    */
+/* the parser, GObj builder and printers must keep.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFJsonUTRefactorPins(void)
+{
+    static char js[(SSF_JSON_CONFIG_MAX_IN_DEPTH * 2u) + 300u];
+    char out[32];
+    size_t end;
+    size_t i;
+    size_t n;
+
+    /* Arrays nested to the depth limit parse; one more level does not, even around a scalar */
+    for (n = SSF_JSON_CONFIG_MAX_IN_DEPTH; n <= (SSF_JSON_CONFIG_MAX_IN_DEPTH + 1u); n++)
+    {
+        memset(js, '[', n);
+        js[n] = '1';
+        memset(&js[n + 1u], ']', n);
+        js[(n * 2u) + 1u] = 0;
+        SSF_ASSERT(SSFJsonIsValid(js) == (n == SSF_JSON_CONFIG_MAX_IN_DEPTH));
+    }
+
+    /* An array must close with a bracket; object members must be comma separated */
+    SSF_ASSERT(SSFJsonIsValid("[}") == false);
+    SSF_ASSERT(SSFJsonIsValid("{\"a\":[}}") == false);
+    SSF_ASSERT(SSFJsonIsValid("{\"a\":1 \"b\":2}") == false);
+    SSF_ASSERT(SSFJsonIsValid("{\"a\":1 x\"b\":2}") == false);
+    SSF_ASSERT(SSFJsonIsValid("{\"a\":1,\"b\":2}"));
+
+#if SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1
+    /* Each fixed precision prints exactly that many digits after the point */
+    {
+        static const char *prec[] = { "-92812", "-92812.3", "-92812.35", "-92812.346",
+                                      "-92812.3457", "-92812.34568", "-92812.345679",
+                                      "-92812.3456789", "-92812.34567891", "-92812.345678912" };
+
+        for (i = 0; i < (sizeof(prec) / sizeof(prec[0])); i++)
+        {
+            SSF_ASSERT(SSFJsonPrintDouble(out, sizeof(out), 0, &end, -92.8123456789123e3,
+                                          (SSFJsonFltFmt_t)(SSF_JSON_FLT_FMT_PREC_0 + i), NULL));
+            SSF_ASSERT(strcmp(out, prec[i]) == 0);
+            SSF_ASSERT(end == strlen(prec[i]));
+        }
+    }
+#endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
+    (void)out;
+    (void)end;
+
+#if SSF_JSON_GOBJ_ENABLE == 1
+    {
+        SSFGObj_t *g = NULL;
+        SSFGObj_t *gp;
+        SSFGObj_t *gc;
+        SSFGPath_t path[SSF_GOBJ_CONFIG_MAX_IN_DEPTH + 1];
+        size_t i0 = 0;
+        uint64_t u64 = 0;
+
+        /* A child that does not fit is freed with the rest of the tree */
+        SSF_ASSERT(SSFJsonGObjCreate("{\"a\":1,\"b\":2}", &g, 1u) == false);
+        _SSF_JSON_UT_GOBJ_BALANCED();
+        SSF_ASSERT(SSFJsonGObjCreate("[1,2]", &g, 1u) == false);
+        _SSF_JSON_UT_GOBJ_BALANCED();
+
+        /* The largest unsigned integer is kept as unsigned */
+        SSF_ASSERT(SSFJsonGObjCreate("[18446744073709551615]", &g, 4u));
+        memset(path, 0, sizeof(path));
+        SSF_GPATH_SET_INDEX(path[0], &i0);
+        gp = NULL;
+        gc = NULL;
+        SSF_ASSERT(SSFGObjFindPath(g, path, &gp, &gc));
+        SSF_ASSERT(SSFGObjGetUInt(gc, &u64));
+        SSF_ASSERT(u64 == UINT64_MAX);
+        SSFGObjDeInit(&g);
+        _SSF_JSON_UT_GOBJ_BALANCED();
+
+        /* A fraction or an exponent, either case, is never read as an integer */
+        {
+            static const char *flt[] = { "[1E2]", "[1e2]", "[1.5]", "[2.0]" };
+            double d = 0;
+
+            for (i = 0; i < (sizeof(flt) / sizeof(flt[0])); i++)
+            {
+#if SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1
+                SSF_ASSERT(SSFJsonGObjCreate(flt[i], &g, 4u));
+                gp = NULL;
+                gc = NULL;
+                SSF_ASSERT(SSFGObjFindPath(g, path, &gp, &gc));
+                SSF_ASSERT(SSFGObjGetFloat(gc, &d));
+                SSF_ASSERT(d == strtod(&flt[i][1], NULL));
+                SSFGObjDeInit(&g);
+#else
+                SSF_ASSERT(SSFJsonGObjCreate(flt[i], &g, 4u) == false);
+                (void)d;
+#endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
+                _SSF_JSON_UT_GOBJ_BALANCED();
+            }
+        }
+
+        /* A number one digit longer than the string limit is refused (an exact-size buffer read */
+        /* under ASan)                                                                           */
+        js[0] = '[';
+        memset(&js[1], '1', SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE + 1u);
+        js[SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE + 2u] = ']';
+        js[SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE + 3u] = 0;
+        SSF_ASSERT(SSFJsonGObjCreate(js, &g, 4u) == false);
+        _SSF_JSON_UT_GOBJ_BALANCED();
+
+        /* Arrays nested to the depth limit around a scalar: valid JSON, but refused as a tree,   */
+        /* by the tree's own depth limit or, below it, by the builder counting the scalar as one  */
+        /* more level                                                                            */
+        n = SSF_JSON_CONFIG_MAX_IN_DEPTH;
+        memset(js, '[', n);
+        js[n] = '1';
+        memset(&js[n + 1u], ']', n);
+        js[(n * 2u) + 1u] = 0;
+        SSF_ASSERT(SSFJsonIsValid(js));
+        SSF_ASSERT(SSFJsonGObjCreate(js, &g, 4u) == false);
+        _SSF_JSON_UT_GOBJ_BALANCED();
+    }
+#endif /* SSF_JSON_GOBJ_ENABLE */
+}
+
 void SSFJsonUnitTest(void)
 {
     uint32_t i;
@@ -1150,6 +1272,7 @@ void SSFJsonUnitTest(void)
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
     _SSFJsonUTControls();
     _SSFJsonUTIntLimits();
+    _SSFJsonUTRefactorPins();
     _SSFJsonUTTrailing();
     _SSFJsonUTNumberPrefix();
 #if SSF_JSON_GOBJ_ENABLE == 1

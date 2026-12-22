@@ -1,0 +1,91 @@
+SSFJSON REFACTOR PLAN
+=====================
+Date   : 2026-12-21
+Scope  : _codec/ssfjson.c (1529 lines). Over CC 20: _SSFJsonGObjValue 39, _SSFJsonObject 28,
+         _SSFJsonArray 24, SSFJsonPrintCString 22, SSFJsonPrintDouble 21, _SSFJsonUnescape 21.
+         Callers: ssfawsprov (parse, getters, printers).
+Goal   : no function above CC 20; the same result, outputs, printed bytes and gobj trees for
+         every input; public API (ssfjson.h) unchanged; no larger frame on the recursions.
+Status : DONE (J1-J5).
+
+Baseline (M4, HEAD c3e6d4c3)
+  text 6241 B. Recursion per nesting level: path parser object 216 B (_SSFJsonObject 64 +
+  _SSFJsonNameValue 80 + _SSFJsonValue 72), array 152 B (_SSFJsonArray 80 + Value 72);
+  _SSFJsonGObjValue 352 B per level (its 257-byte strBuf is in the recursive frame: 3.5 KB at
+  the default depth 10). Peaks: IsValid 504, GetString 472, getters 416-432, GObjCreate 544
+  (one level), PrintCString 72, PrintDouble 48.
+  Test: ssfjson_ut (+ ssfgobj_ut) passes in def, depth4, len2k (with the awsprov sizes the
+  json2k row uses), ascii, fltparse, fltgen0, gobj0.
+
+J1. _SSFJsonGObjValue (39): object and array become _SSFJsonGObjObject / _SSFJsonGObjArray;
+    a labelled or unlabelled child created and inserted is _SSFJsonGObjNewChild; a member's key
+    read into a child is _SSFJsonGObjMember and a scalar (string, number, literal) is
+    _SSFJsonGObjScalar, both SSF_NOINLINE so the string buffer stays out of the recursion.
+J2. _SSFJsonObject (28), _SSFJsonArray (24): the top-level start (length bound, reset) and the
+    top-level end (only whitespace after) are shared helpers; the object's first member and
+    the rest share one loop; the object's path-end conditions lose their redundant
+    depth == 0 halves.
+J3. _SSFJsonUnescape (21): the one-letter escapes are _SSFJsonShortEsc.
+J4. SSFJsonPrintCString (22): the one-letter escape for a byte is _SSFJsonEscLetter; a UTF-8
+    sequence is written by _SSFJsonPrintUTF8.
+J5. SSFJsonPrintDouble (21): precision formats 0-9 are one "%.*f".
+
+Checks: the 7 configurations; mutants; M4 text, frames per nesting level, peaks; warning
+builds; namecheck; lines <= 100 columns.
+Differential (no JSON fuzz target): old and new ssfjson.c in one binary (old public names
+  renamed). Generated documents (nesting to past the depth limit, every value kind, escapes
+  incl. \u and surrogate pairs good and bad, numbers in every shape, whitespace, duplicate
+  keys) and byte mutations of them; random paths. Compared: IsValid, GetType, every getter's
+  result and output (pre-filled buffers), GObjCreate's result and tree (printed back with
+  the new SSFJsonGObjPrint, and allocations counted for leaks). Printers: PrintCString /
+  String / Label on random byte strings (UTF-8 good and bad, controls) at every buffer size;
+  PrintDouble on edge values for every format and size.
+
+Results
+  CC: _SSFJsonGObjValue 39 -> 4, _SSFJsonObject 28 -> 16, _SSFJsonArray 24 -> 19,
+  SSFJsonPrintCString 22 -> 9, SSFJsonPrintDouble 21 -> 7, _SSFJsonUnescape 21 -> 13. Highest in
+  the file now _SSFJsonArray 19.
+  Also: _SSFJsonGetXLong was external with no prototype (failed -Wmissing-prototypes); now
+  static.
+  M4: text 6241 -> 5950 B. Per nesting level: path parser object 216 -> 152 B (Object 80, with
+  NameValue inlined, + Value 72), array 152 B unchanged; GObj builder 352 -> 48 B
+  (_SSFJsonGObjValue with Object/Array inlined; the 257-byte buffers are in the non-recursive
+  _SSFJsonGObjMember 312 and _SSFJsonGObjScalar 336). At the default depth 10 the builder needs
+  under 1 KB instead of about 3.9 KB. Peaks: IsValid 504 -> 440, GetString 472 -> 408, getters
+  416-432 -> 368, GObjCreate 544 -> 544 (the one-level peak is now the scalar's buffer),
+  PrintCString 72, PrintDouble 48.
+  Test: the 7 configurations pass; ASan unit build passes; warning builds (default, unit tests
+  off, ascii, fltparse, fltgen0, gobj0) clean; namecheck clean for ssfjson.c (the 11 test-file
+  findings predate this work); no new lines over 100 columns.
+
+Pins (_SSFJsonUTRefactorPins; all pass on the old code via OVR):
+  arrays nested to the depth limit parse, one more level around a scalar does not; "[}" and
+  "{\"a\":[}}" refused; a stray character in place of a member comma refused; every fixed
+  precision prints its exact digits (the old test never compared them); a child that does not
+  fit (maxChildren 1) is freed with the tree; UINT64_MAX is kept unsigned; 1E2, 1e2, 1.5 and
+  2.0 never become integers (refused without float parse, floats with it); a number one digit
+  over the string limit refused (exact-size buffer under ASan); arrays nested to the depth
+  limit around a scalar are valid JSON but refused by GObjCreate.
+
+Mutants: 48 on the new code; 32 caught first, 9 more caught by the pins (nm_len under ASan),
+  7 equivalent:
+  - mb_colon, go_ocomma: GObjCreate runs IsValid first, which refuses both.
+  - go_setobj: SSFGObjSetObject with no data never fails.
+  - go_depth, go_obj, go_arr: the builder's own depth check only decides when
+    SSF_JSON_CONFIG_MAX_IN_DEPTH is below SSF_GOBJ_CONFIG_MAX_IN_DEPTH (4); otherwise the
+    tree's insert limit refuses first. The unit test cannot run below JSON depth 4 (its paths
+    need 4 levels), so depth 3 is covered by the differential instead.
+  - u8_room: an exactly fitting UTF-8 sequence is still refused by the loop bound one step
+    later; only bytes inside the buffer differ on a failing call.
+
+Differential: 40 M documents in 7 configurations (def x8 shards, depth4, len2k, ascii,
+  fltparse, fltgen0, gobj0 x2 each) plus 4 M at JSON depth 3; 0 diffs. Per document: IsValid,
+  6 random paths through GetType and every getter (pre-filled outputs, random sizes),
+  GObjCreate (serialized trees and allocation counts compared; on 1 document in 16 every
+  allocation failed in turn: 2.4 M injected failures before depth 3, all freed), PrintCString /
+  PrintString on random bytes and sizes, PrintDouble on edge and random bit patterns for every
+  format.
+
+Noted, not changed: IsValid accepts arrays nested to the depth limit around a scalar, but
+  GObjCreate refuses the same document (tree depth limit 4, or the builder's own count below
+  that).

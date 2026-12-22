@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -578,7 +578,7 @@ static bool _SSFFSRIsHeaderOurs(const SS
+@@ -595,7 +595,7 @@
  {
      SSF_REQUIRE(hdr != NULL);
  
 -    return (hdr->version == SSF_FSR_FORMAT_VERSION) &&
 +    return
-            ((hdr->flags & (uint8_t)~(SSF_FSR_HEADER_FLAG_ENCRYPTED | SSF_FSR_HEADER_FLAG_SKIP)) ==
+            ((hdr->flags &
+              (uint8_t)((~(SSF_FSR_HEADER_FLAG_ENCRYPTED | SSF_FSR_HEADER_FLAG_SKIP)) & 0xFFu)) ==
              0) &&
-            (hdr->programUnit == SSF_FSR_PROGRAM_UNIT) &&

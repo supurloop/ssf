@@ -6378,6 +6378,68 @@ static void _SSFFSUTVoidCut(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests loss under several decay events (N08): one in each of two files' data loses both; */
+/* one in each copy of a deletion pair brings the removed file back OK; one in each copy of    */
+/* every sector header makes Mount fail with NOT_FORMATTED.                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTManyDecays(void)
+{
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint16_t i;
+    uint8_t c;
+
+    _ssfFSUTKeyOpt = NULL;
+
+    /* Two files' data decayed: both lost, the third file whole */
+    _SSFFSUTFormattedN(3u);
+    _SSFFSUTAddFile(1, "a", 1, 100);
+    _SSFFSUTAddFile(1, "b", 2, 100);
+    _SSFFSUTAddFile(2, "c", 3, 100);
+    _SSFFSUTCorruptData(1, 0);
+    _SSFFSUTCorruptData(1, 1);
+    SSF_ASSERT(_SSFFSUTMount(&vol, 3u, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    _SSFFSUTCheckAbsent(&vol, "a");
+    _SSFFSUTCheckAbsent(&vol, "b");
+    _SSFFSUTCheckImageFile(&vol, "c", 100u, 3u);
+    SSFFSUnmount(&vol);
+
+    /* "r" removed: both copies of its deletion pair decayed, it is back and reads OK */
+    _SSFFSUTFormattedN(3u);
+    _SSFFSUTAddFile(1, "r", 1, 100);
+    _SSFFSUTAddFile(1, "keep", 2, 100);
+    _SSFFSUTAddTomb(2, "r", 3);
+    _SSFFSUTAddTomb(2, "r", 3);
+    _SSFFSUTRemountRaw(&vol, 3u);
+    _SSFFSUTCheckAbsent(&vol, "r");
+    SSFFSUnmount(&vol);
+    for (c = 0; c < 2u; c++)
+    {
+        SSFFSSimFlipBit(&_ssfFSUTSim, (uint32_t)(_SSFFSUTSlotPtr(2, c) - _ssfFSUTMem) + 6u, 0);
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, 3u, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    _SSFFSUTCheckImageFile(&vol, "r", 100u, 1u);
+    _SSFFSUTCheckImageFile(&vol, "keep", 100u, 2u);
+    SSFFSUnmount(&vol);
+
+    /* Both header copies of every sector decayed: NOT_FORMATTED */
+    _SSFFSUTFormattedN(3u);
+    _SSFFSUTAddFile(1, "a", 1, 100);
+    for (i = 0; i < 3u; i++)
+    {
+        for (c = 0; c < 2u; c++)
+        {
+            SSFFSSimFlipBit(&_ssfFSUTSim, ((uint32_t)i * SSF_FS_SECTOR_SIZE) +
+                            ((uint32_t)c * SSF_FS_HEADER_PROG_SIZE) + 8u, 0);
+        }
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, 3u, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FORMATTED);
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that a plain volume has no protection against forgery (N07): records an attacker   */
 /* adds with valid CRCs count. A newer version replaces a file, a deletion pair removes one and */
 /* a new name appears, all reading OK, with Mount OK.                                           */
@@ -10901,6 +10963,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTVoid();
     _SSFFSUTNoWipe();
     _SSFFSUTCrafted();
+    _SSFFSUTManyDecays();
     _SSFFSUTRemove();
     _SSFFSUTRemoveSmallRoom();
     _SSFFSUTSpace();

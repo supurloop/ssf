@@ -173,9 +173,10 @@ def main():
         store = Data("_wycheproofMLDSA%dData" % n)
         T = []
         for gi, pk in enumerate(pks):
-            T += ["static const uint8_t * const _wycheproofMLDSA%dPk%d =" % (n, gi)]
-            T += store.ref(pk, 4)
-            T[-1] += ";"
+            T += ["static const uint8_t _wycheproofMLDSA%dPk%d[%du] =" % (n, gi, len(pk)), "{"]
+            T += ["    " + " ".join("0x%02xu," % b for b in pk[i:i + 13])
+                  for i in range(0, len(pk), 13)]
+            T += ["};"]
         T += ["static const SSFMLDSAWycheproofVerify_t _wycheproofMLDSA%dVerify[] =" % n, "{"]
         for tc, valid, gi, msg, ctx, sig in tests:
             T += ["    {", "        %du, %s, _wycheproofMLDSA%dPk%d, %du,"

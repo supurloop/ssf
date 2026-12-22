@@ -2569,8 +2569,8 @@ static bool _SSFTLSCSignHashed(uint16_t scheme, const SSFPKey_t *k, const uint8_
 #if _SSF_TLSC_PSS
     if ((!isEcdsa) && (sigSize < SSF_RSA_MAX_SIG_SIZE)) return false;
 #endif /* _SSF_TLSC_PSS */
-    if (is256) SSFSHA256(content, contentLen, h, sizeof(h));
-    else SSFSHA384(content, contentLen, h, sizeof(h));
+    if (is256) SSFSHA256(content, (uint32_t)contentLen, h, sizeof(h));
+    else SSFSHA384(content, (uint32_t)contentLen, h, sizeof(h));
 #if _SSF_TLSC_ECDSA_SIGN
     /* Is it an ECDSA scheme? */
     if (isEcdsa)
@@ -2690,7 +2690,7 @@ static SSF_NOINLINE bool _SSFTLSCSignClientCV(const SSFTLSCSession_t *s, uint16_
     }
     if ((!ok) || (sigLen > 0xFFFFu)) return false;
     msgOut[0] = SSF_TLS_HS_CERTIFICATE_VERIFY;
-    _SSFTLSCPut24(&msgOut[1], 4u + sigLen);
+    _SSFTLSCPut24(&msgOut[1], (uint32_t)(4u + sigLen));
     _SSFTLSCPut16(&msgOut[4], scheme);
     _SSFTLSCPut16(&msgOut[6], (uint16_t)sigLen);
     *msgLenOut = 8u + sigLen;

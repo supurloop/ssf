@@ -50,13 +50,11 @@ static bool FSContractCheck(const char *call, bool result, int outcome, int max,
                             unsigned long onTrue, unsigned long onFalse)
 {
     unsigned long mask = result ? onTrue : onFalse;
+    bool isOk = ((outcome >= 0) && (outcome < max) && ((mask & (1ul << outcome)) != 0));
 
-    if ((outcome < 0) || (outcome >= max) || ((mask & (1ul << outcome)) == 0))
-    {
-        FSContractFail(call, result, outcome);
-        return false;
-    }
-    return true;
+    /* Is the outcome outside its documented rows? */
+    if (isOk == false) FSContractFail(call, result, outcome);
+    return isOk;
 }
 
 #ifdef FSC_WRAP_FS

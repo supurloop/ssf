@@ -3487,7 +3487,7 @@ static void _SSFHTTPCUTBody(void)
     {
         static const char early[] = "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n";
         SSFPortTick_t next;
-        size_t k;
+        size_t bk;
 
         _SSFHTTPCUTSoftBegin();
         _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, 0);
@@ -3500,10 +3500,10 @@ static void _SSFHTTPCUTBody(void)
         _utMock[0].sendSeqLen = 1u;
         _SSFHTTPCUTGet(conn, &rec);
         _SSFHTTPCUTDrain();
-        for (k = 0; k < (sizeof(early) - 1u); k++)
+        for (bk = 0; bk < (sizeof(early) - 1u); bk++)
         {
             next = _SSFHTTPCUTNow() + 10u;
-            _SSFHTTPCUTMockIn(0, &early[k], 1u);
+            _SSFHTTPCUTMockIn(0, &early[bk], 1u);
             while (_SSFHTTPCUTNow() < next) _SSFHTTPCUTPump();
         }
         _SSFHTTPCUTPumpUntil(&rec, 'D');

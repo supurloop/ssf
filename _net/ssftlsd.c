@@ -1845,24 +1845,24 @@ static SSF_NOINLINE bool _SSFTLSDSign(const SSFPKey_t *k, uint16_t scheme, const
         break;
 #if _SSF_TLSD_ECDSA_SIGN
     case SSF_TLS_SIG_ECDSA_SECP256R1_SHA256:
-        SSFSHA256(content, contentLen, h, sizeof(h));
+        SSFSHA256(content, (uint32_t)contentLen, h, sizeof(h));
         isOk = SSFECDSASign(SSF_EC_CURVE_P256, k->priv, k->privLen, h, SSF_SHA2_256_BYTE_SIZE,
                             sigOut, sigSize, sigLenOut);
         break;
     case SSF_TLS_SIG_ECDSA_SECP384R1_SHA384:
-        SSFSHA384(content, contentLen, h, sizeof(h));
+        SSFSHA384(content, (uint32_t)contentLen, h, sizeof(h));
         isOk = SSFECDSASign(SSF_EC_CURVE_P384, k->priv, k->privLen, h, SSF_SHA2_384_BYTE_SIZE,
                             sigOut, sigSize, sigLenOut);
         break;
 #endif
 #if _SSF_TLSD_PSS
     case SSF_TLS_SIG_RSA_PSS_RSAE_SHA256:
-        SSFSHA256(content, contentLen, h, sizeof(h));
+        SSFSHA256(content, (uint32_t)contentLen, h, sizeof(h));
         isOk = SSFRSASignPSS(k->rsaDer, k->rsaDerLen, SSF_RSA_HASH_SHA256, h,
                              SSF_SHA2_256_BYTE_SIZE, sigOut, sigSize, sigLenOut);
         break;
     case SSF_TLS_SIG_RSA_PSS_RSAE_SHA384:
-        SSFSHA384(content, contentLen, h, sizeof(h));
+        SSFSHA384(content, (uint32_t)contentLen, h, sizeof(h));
         isOk = SSFRSASignPSS(k->rsaDer, k->rsaDerLen, SSF_RSA_HASH_SHA384, h,
                              SSF_SHA2_384_BYTE_SIZE, sigOut, sigSize, sigLenOut);
         break;

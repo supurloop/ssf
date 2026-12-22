@@ -2186,29 +2186,29 @@ void SSFUBJsonUnitTest(void)
         };
         static const uint8_t counts[] = { 0, 1u, 2u, 127u, 128u, 255u };
         static uint8_t msg[8u + (255u * 8u)];
-        SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
+        SSFGPath_t arrPath[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
         uint8_t *binPtr;
         size_t binLen;
         size_t headLen;
         size_t fullLen;
         size_t msgLen;
-        size_t i;
-        size_t j;
+        size_t ti;
+        size_t ci;
 
-        memset(path, 0, sizeof(path));
-        for (i = 0; i < (sizeof(types) / sizeof(types[0])); i++)
+        memset(arrPath, 0, sizeof(arrPath));
+        for (ti = 0; ti < (sizeof(types) / sizeof(types[0])); ti++)
         {
-            bool isByte = (types[i].marker == 'i') || (types[i].marker == 'U');
+            bool isByte = (types[ti].marker == 'i') || (types[ti].marker == 'U');
 
-            for (j = 0; j < (sizeof(counts) / sizeof(counts[0])); j++)
+            for (ci = 0; ci < (sizeof(counts) / sizeof(counts[0])); ci++)
             {
                 /* [$T#UL then the elements: valid only once the last one is complete */
                 memset(msg, 1, sizeof(msg));
                 memcpy(msg, "[$T#U", 5u);
-                msg[2] = types[i].marker;
-                msg[5] = counts[j];
+                msg[2] = types[ti].marker;
+                msg[5] = counts[ci];
                 headLen = 6u;
-                fullLen = headLen + ((size_t)counts[j] * types[i].size);
+                fullLen = headLen + ((size_t)counts[ci] * types[ti].size);
                 if (fullLen > SSF_UBJSON_CONFIG_MAX_IN_LEN) continue;
                 for (msgLen = headLen; msgLen <= fullLen; msgLen++)
                 {
@@ -2217,20 +2217,20 @@ void SSFUBJsonUnitTest(void)
                     SSF_ASSERT(SSFUBJsonIsValid(msg, msgLen) == isFull);
                     binPtr = NULL;
                     binLen = 0;
-                    SSF_ASSERT(SSFUBJsonGetByteArrayPtr(msg, msgLen, path, &binPtr, &binLen) ==
+                    SSF_ASSERT(SSFUBJsonGetByteArrayPtr(msg, msgLen, arrPath, &binPtr, &binLen) ==
                                (isFull && isByte));
                     if (isFull && isByte)
-                    { SSF_ASSERT((binPtr == &msg[headLen]) && (binLen == counts[j])); }
+                    { SSF_ASSERT((binPtr == &msg[headLen]) && (binLen == counts[ci])); }
                 }
 
                 /* [#UL then marked elements */
                 memcpy(msg, "[#U", 3u);
-                msg[3] = counts[j];
-                fullLen = 4u + ((size_t)counts[j] * (types[i].size + 1u));
-                if ((counts[j] == 0) || (fullLen > SSF_UBJSON_CONFIG_MAX_IN_LEN) ||
+                msg[3] = counts[ci];
+                fullLen = 4u + ((size_t)counts[ci] * (types[ti].size + 1u));
+                if ((counts[ci] == 0) || (fullLen > SSF_UBJSON_CONFIG_MAX_IN_LEN) ||
                     (fullLen >= sizeof(msg))) continue;
-                for (msgLen = 4u; msgLen < fullLen; msgLen += (types[i].size + 1u))
-                { msg[msgLen] = types[i].marker; }
+                for (msgLen = 4u; msgLen < fullLen; msgLen += (types[ti].size + 1u))
+                { msg[msgLen] = types[ti].marker; }
                 for (msgLen = 4u; msgLen < fullLen; msgLen++)
                 { SSF_ASSERT(SSFUBJsonIsValid(msg, msgLen) == false); }
             }
@@ -2249,10 +2249,10 @@ void SSFUBJsonUnitTest(void)
             static size_t zero = 0;
             uint8_t u8;
 
-            SSF_GPATH_SET_INDEX(path[0], &zero);
-            SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"[$U#U\x02\x01\x02", 8, path, &u8));
+            SSF_GPATH_SET_INDEX(arrPath[0], &zero);
+            SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"[$U#U\x02\x01\x02", 8, arrPath, &u8));
             SSF_ASSERT(u8 == 1u);
-            SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"[$U#U\xff\x01\x02", 8, path, &u8) == false);
+            SSF_ASSERT(SSFUBJsonGetUInt8((uint8_t *)"[$U#U\xff\x01\x02", 8, arrPath, &u8) == false);
         }
     }
 

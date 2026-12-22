@@ -249,7 +249,8 @@ static void _SSFNANDSimEraseApply(SSFNANDSim_t *sim, uint16_t block)
     memset(&sim->pageState[first], 0, sim->geo.pagesPerBlock);
     _SSFNANDSimForgetErrors(sim, first, sim->geo.pagesPerBlock);
     _SSFNANDSimSetNext(sim, block, 0);
-    sim->blockState[block] &= (uint8_t)~(SSF_NAND_SIM_BLOCK_INCOMPLETE | SSF_NAND_SIM_BLOCK_WEAK);
+    sim->blockState[block] &=
+        (uint8_t)((~(SSF_NAND_SIM_BLOCK_INCOMPLETE | SSF_NAND_SIM_BLOCK_WEAK)) & 0xFFu);
     if (sim->eraseCounts != NULL) sim->eraseCounts[block]++;
     sim->counters.erases++;
 }

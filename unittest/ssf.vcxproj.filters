@@ -513,6 +513,7 @@
     <ClInclude Include="..\ssfassert.h" />
     <ClInclude Include="..\ssfoptions.h" />
     <ClInclude Include="..\ssfport.h" />
+    <ClInclude Include="ssfut_opt.h" />
     <ClInclude Include="..\ssfversion.h" />
     <ClInclude Include="..\_codec\ssfbase64.h">
       <Filter>_codec</Filter>

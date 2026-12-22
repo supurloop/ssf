@@ -300,7 +300,8 @@ static bool _SSFFSIsSlotValid(const SSFFSSlot_t *slot)
     SSF_REQUIRE(slot != NULL);
 
     /* Are any unknown flag bits set? */
-    if ((slot->flags & (uint8_t)~(SSF_FS_SLOT_FLAG_TOMBSTONE | SSF_FS_SLOT_FLAG_GEN_MASK)) != 0)
+    if ((slot->flags &
+         (uint8_t)((~(SSF_FS_SLOT_FLAG_TOMBSTONE | SSF_FS_SLOT_FLAG_GEN_MASK)) & 0xFFu)) != 0)
     { return false; }
     if (_SSFFSIsNameValid(slot->name) == false) return false;
     /* Is it a tombstone? */
@@ -1237,7 +1238,7 @@ static bool _SSFFSIsHeaderFit(const SSFFSVol_t *vol, uint16_t i, const SSFFSHead
 {
     SSF_REQUIRE((vol != NULL) && (hdr != NULL));
 
-    return ((hdr->flags & (uint8_t)~SSF_FS_HEADER_FLAG_ENCRYPTED) == 0) &&
+    return ((hdr->flags & (uint8_t)((~SSF_FS_HEADER_FLAG_ENCRYPTED) & 0xFFu)) == 0) &&
            (hdr->programUnit == SSF_FS_PROGRAM_UNIT) && (hdr->sectorSize == SSF_FS_SECTOR_SIZE) &&
            (hdr->nameMaxLen == SSF_FS_NAME_MAX_LEN) && (hdr->sectorCount == vol->sectorCount) &&
            (hdr->sectorIndex == i) && (hdr->maxFileSize <= SSF_FS_MAX_FILE_SIZE);
@@ -1433,7 +1434,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         if (hdr.generation != gen) continue;
 
         /* Does a header of the volume's generation differ from this build or Mount? */
-        if (((hdr.flags & (uint8_t)~SSF_FS_HEADER_FLAG_ENCRYPTED) != 0) ||
+        if (((hdr.flags & (uint8_t)((~SSF_FS_HEADER_FLAG_ENCRYPTED) & 0xFFu)) != 0) ||
             (hdr.programUnit != SSF_FS_PROGRAM_UNIT) || (hdr.sectorSize != SSF_FS_SECTOR_SIZE) ||
             (hdr.nameMaxLen != SSF_FS_NAME_MAX_LEN) || (hdr.sectorCount != vol->sectorCount) ||
             (hdr.sectorIndex != i)) return SSF_FS_OUTCOME_MISMATCH;
@@ -3302,7 +3303,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
         /* Is there no needed tombstone, or does an older record still need it? */
         if (((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) == 0) || needed[e]) continue;
         _SSFFSSubLive(&vol->sector[ent->tomb.sector], SSF_FS_TOMB_REGION);
-        ent->flags &= (uint8_t)~SSF_FS_ENTRY_TOMB_NEEDED;
+        ent->flags &= (uint8_t)((~SSF_FS_ENTRY_TOMB_NEEDED) & 0xFFu);
         /* Was the entry only a tombstone? */
         if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) _SSFFSFreeOrSuspect(ent);
     }
@@ -3512,7 +3513,7 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
         if (crc != slot.extCRC) return SSF_FS_OUTCOME_OLDER_VERSION;
     }
     /* The copy is one generation newer, so Mount keeps the source until v is obsolete */
-    slot.flags = (uint8_t)((slot.flags & (uint8_t)~SSF_FS_SLOT_FLAG_GEN_MASK) |
+    slot.flags = (uint8_t)((slot.flags & (uint8_t)((~SSF_FS_SLOT_FLAG_GEN_MASK) & 0xFFu)) |
                            ((slot.flags + SSF_FS_SLOT_FLAG_GEN_ONE) & SSF_FS_SLOT_FLAG_GEN_MASK));
     if ((_SSFFSOpenSector(vol, dest) == false) ||
         (_SSFFSWriteExtent(vol, dest, &slot, NULL, SSF_FS_SECTOR_OFFSET(v) + slot.offset,
@@ -3661,11 +3662,11 @@ static bool _SSFFSDropDecayed(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint16_t v, ui
     /* The current version leaves the index first, so v's live bytes are what is left to copy */
     if (_SSFFSAdjustLive(vol, &ent->current, false) == false)
     {
-        ent->flags &= (uint8_t)~SSF_FS_ENTRY_HAS_CURRENT;
+        ent->flags &= (uint8_t)((~SSF_FS_ENTRY_HAS_CURRENT) & 0xFFu);
         _SSFFSCountLive(vol);
     }
     memset(&ent->current, 0, sizeof(SSFFSVersion_t));
-    ent->flags &= (uint8_t)~(SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_OLDER_VERSION);
+    ent->flags &= (uint8_t)((~(SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_OLDER_VERSION)) & 0xFFu);
 
     isPrevious = ((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) != 0);
     for (x = 0; isPrevious && (x < SSF_FS_VER_EXT_COUNT(&ent->previous)); x++)
@@ -3692,7 +3693,7 @@ static bool _SSFFSDropDecayed(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint16_t v, ui
         }
     }
     memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
-    ent->flags &= (uint8_t)~SSF_FS_ENTRY_HAS_PREVIOUS;
+    ent->flags &= (uint8_t)((~SSF_FS_ENTRY_HAS_PREVIOUS) & 0xFFu);
     return isInV;
 }
 
@@ -3900,7 +3901,7 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
                 for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->previous); x++)
                 {
                     if (ent->previous.ext[x].sector != v) continue;
-                    ent->flags &= (uint8_t)~SSF_FS_ENTRY_HAS_PREVIOUS;
+                    ent->flags &= (uint8_t)((~SSF_FS_ENTRY_HAS_PREVIOUS) & 0xFFu);
                     memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
                     break;
                 }
@@ -4386,7 +4387,7 @@ static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bu
         isCounted = _SSFFSAdjustLive(vol, &ent->current, false);
         ent->current = ent->previous;
         memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
-        ent->flags &= (uint8_t)~SSF_FS_ENTRY_HAS_PREVIOUS;
+        ent->flags &= (uint8_t)((~SSF_FS_ENTRY_HAS_PREVIOUS) & 0xFFu);
         ent->flags |= SSF_FS_ENTRY_OLDER_VERSION;
         (void)_SSFFSAdjustLive(vol, &ent->current, true);
         if (isCounted == false) _SSFFSCountLive(vol);
@@ -4598,7 +4599,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
         memcpy(ent->name, nameStr, strlen(nameStr));
         ent->flags = SSF_FS_ENTRY_IN_USE;
     }
-    ent->flags &= (uint8_t)~(SSF_FS_ENTRY_HAS_PREVIOUS | SSF_FS_ENTRY_OLDER_VERSION);
+    ent->flags &= (uint8_t)((~(SSF_FS_ENTRY_HAS_PREVIOUS | SSF_FS_ENTRY_OLDER_VERSION)) & 0xFFu);
     memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
     /* Does the file have a current version? */
     if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
@@ -4755,7 +4756,7 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
                     continue;
                 }
                 /* An older version may lose slots from here on: it is no longer offered */
-                vol->entry[f].flags &= (uint8_t)~SSF_FS_ENTRY_HAS_PREVIOUS;
+                vol->entry[f].flags &= (uint8_t)((~SSF_FS_ENTRY_HAS_PREVIOUS) & 0xFFu);
                 memset(status, 0, sizeof(status));
                 /* Did the program fail, the unit not reading back void? */
                 if ((_SSFFSProgramVerify(vol->ctx, SSF_FS_STATUS_OFFSET(i, k), status,

@@ -2385,7 +2385,7 @@ static void _SSFFSUTDecayedData(void)
     SSFFSVol_t vol;
     SSFFSOutcome_t outcome;
     SSFFSLoc_t loc;
-    uint16_t len;
+    uint16_t len = 0;
     uint16_t j;
     uint8_t hasPrev;
     bool isFallback;
@@ -2589,7 +2589,7 @@ static void _SSFFSUTZeroLive(void)
     size_t len = 0;
     uint16_t j;
     uint8_t how;
-    bool more;
+    bool more = false;
     char name[SSF_FS_NAME_MAX_LEN + 1];
 
     for (how = 0; how < 2u; how++)
@@ -2684,7 +2684,7 @@ static void _SSFFSUTWeakBit(uint16_t i, uint16_t k, bool isWeak)
     uint8_t *at = &_SSFFSUTSlotPtr(i, k)[SSF_FS_UT_WEAK_BYTE];
 
     if (isWeak) *at |= SSF_FS_UT_WEAK_MASK;
-    else *at &= (uint8_t)~SSF_FS_UT_WEAK_MASK;
+    else *at &= (uint8_t)((~SSF_FS_UT_WEAK_MASK) & 0xFFu);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5457,7 +5457,7 @@ static uint32_t _SSFFSUTMountBytes(uint16_t sectorCount)
     _SSFFSUTRemountRaw(&vol, sectorCount);
     SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
     SSFFSUnmount(&vol);
-    return counters.bytesRead;
+    return (uint32_t)counters.bytesRead;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -9436,6 +9436,7 @@ static size_t _SSFFSUTNullRun(bool isNull, uint32_t *log)
     keyLen = sizeof(_ssfFSUTKey);
 #endif
     /* The same device both runs: same seed, blank memory */
+    memset(&vol, 0, sizeof(vol));
     if (_ssfFSUTSimUp) SSFFSSimDeInit(&_ssfFSUTSim);
     memset(&_ssfFSUTSim, 0, sizeof(_ssfFSUTSim));
     SSFFSSimInit(&_ssfFSUTSim, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS,
@@ -10085,7 +10086,7 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState, uin
     uint8_t f;
     bool isCut;
     bool more;
-    bool ok;
+    bool ok = false;
     SSFFSSimCounters_t c0;
     SSFFSSimCounters_t c1;
     SSFFSStat_t pre;

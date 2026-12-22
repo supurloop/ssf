@@ -89,7 +89,7 @@ static void _UTR8BuildFlight(void)
     f[n++] = SSF_TLS_HS_CERTIFICATE;
     f[n++] = 0u;
     f[n++] = (uint8_t)((SSF_TLSC_UT_R8_CERT_LEN - 4u) >> 8);
-    f[n++] = (uint8_t)(SSF_TLSC_UT_R8_CERT_LEN - 4u);
+    f[n++] = (uint8_t)((SSF_TLSC_UT_R8_CERT_LEN - 4u) & 0xFFu);
     f[n++] = 0u;
     f[n++] = 0u;
     f[n++] = (uint8_t)((certLen + 5u) >> 8);
@@ -123,9 +123,9 @@ static void _UTR8BuildFlight(void)
     f[n++] = SSF_TLS_HS_CERTIFICATE_VERIFY;
     f[n++] = 0u;
     f[n++] = (uint8_t)((SSF_TLSC_UT_R8_CV_LEN - 4u) >> 8);
-    f[n++] = (uint8_t)(SSF_TLSC_UT_R8_CV_LEN - 4u);
+    f[n++] = (uint8_t)((SSF_TLSC_UT_R8_CV_LEN - 4u) & 0xFFu);
     f[n++] = (uint8_t)(SSF_TLS_SIG_RSA_PSS_RSAE_SHA256 >> 8);
-    f[n++] = (uint8_t)SSF_TLS_SIG_RSA_PSS_RSAE_SHA256;
+    f[n++] = (uint8_t)(SSF_TLS_SIG_RSA_PSS_RSAE_SHA256 & 0xFFu);
     f[n++] = (uint8_t)(sigLen >> 8);
     f[n++] = (uint8_t)sigLen;
     memcpy(&f[n], sig, sigLen);

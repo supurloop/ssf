@@ -1169,7 +1169,7 @@ static bool _SSFHTTPDIsAllowedName(const char *host, size_t hostLen)
         SSFCStrIn_t name = _ssfhttpd.opts.allowedHostsOpt[j];
 
         /* Is it this name (RFC 3986 3.2.2)? */
-        if ((_SSFHTTPDStrLen(name) == hostLen) && SSFMatchStrNI(host, name, hostLen))
+        if ((_SSFHTTPDStrLen(name) == hostLen) && SSFMatchStrNI(host, name, (uint32_t)hostLen))
         {
             /* Yes */
             return true;

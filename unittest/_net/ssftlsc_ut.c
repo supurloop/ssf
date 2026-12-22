@@ -1358,7 +1358,7 @@ static void _SSFTLSCUTFragmentedHandshake(SSFTLSCUTFd_t l, uint16_t port)
         big[0] = SSF_TLS_HS_SERVER_HELLO;
         big[1] = (uint8_t)(SSF_TLSC_HSBUF_SIZE >> 16);
         big[2] = (uint8_t)(SSF_TLSC_HSBUF_SIZE >> 8);
-        big[3] = (uint8_t)SSF_TLSC_HSBUF_SIZE;
+        big[3] = (uint8_t)(SSF_TLSC_HSBUF_SIZE & 0xFFu);
         _SSFTLSCUTSendFragments(peer, big, sizeof(big), frag, 1u, false);
         n = _SSFTLSCUTPollForRecord(peer, rec, sizeof(rec), &r);
         SSF_ASSERT(r == SSF_NET_IO_ERROR);
@@ -1375,7 +1375,7 @@ static void _SSFTLSCUTFragmentedHandshake(SSFTLSCUTFd_t l, uint16_t port)
         peer = _SSFTLSCUTRunToClientHello(l, port, ch1Rec, sizeof(ch1Rec), &ch1);
         memset(over, 0, sizeof(over));
         over[0] = SSF_TLS_CT_HANDSHAKE; over[1] = 0x03; over[2] = 0x03;
-        over[3] = (uint8_t)(16385u >> 8); over[4] = (uint8_t)16385u;
+        over[3] = (uint8_t)(16385u >> 8); over[4] = (uint8_t)(16385u & 0xFFu);
         over[5] = SSF_TLS_HS_SERVER_HELLO;
         SSF_ASSERT(send(peer, (const char *)over, (int)sizeof(over), 0) == (int)sizeof(over));
         n = _SSFTLSCUTPollForRecord(peer, rec, sizeof(rec), &r);
@@ -1739,8 +1739,8 @@ static void _SSFTLSCUTCheckClientCV(const uint8_t *msg, size_t msgLen, uint16_t 
             bool p256 = (scheme == SSF_TLS_SIG_ECDSA_SECP256R1_SHA256);
 
             /* Yes, verify over the curve's hash of the content */
-            if (p256) SSFSHA256(content, contentLen, h, sizeof(h));
-            else SSFSHA384(content, contentLen, h, sizeof(h));
+            if (p256) SSFSHA256(content, (uint32_t)contentLen, h, sizeof(h));
+            else SSFSHA384(content, (uint32_t)contentLen, h, sizeof(h));
             ok = SSFECDSAVerify(((p256) ? SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384), key->pub,
                                 key->pubLen, h, ((p256) ? 32u : 48u), sig, sigLen);
         }
@@ -1752,8 +1752,8 @@ static void _SSFTLSCUTCheckClientCV(const uint8_t *msg, size_t msgLen, uint16_t 
 
             /* No, RSA-PSS with the leaf certificate's key */
             SSF_ASSERT(SSFX509Parse(leaf, (uint32_t)leafLen, &c));
-            if (s256) SSFSHA256(content, contentLen, h, sizeof(h));
-            else SSFSHA384(content, contentLen, h, sizeof(h));
+            if (s256) SSFSHA256(content, (uint32_t)contentLen, h, sizeof(h));
+            else SSFSHA384(content, (uint32_t)contentLen, h, sizeof(h));
             ok = SSFRSAVerifyPSS(c.pubKey, c.pubKeyLen,
                                  ((s256) ? SSF_RSA_HASH_SHA256 : SSF_RSA_HASH_SHA384), h,
                                  ((s256) ? 32u : 48u), ((s256) ? 32u : 48u), sig, sigLen);
@@ -2838,12 +2838,12 @@ static void _SSFTLSCUTClientCert(void)
         want[len++] = (uint8_t)list;
     }
     want[len++] = 0u; want[len++] = (uint8_t)(sizeof(_utClientP256Cert) >> 8);
-    want[len++] = (uint8_t)sizeof(_utClientP256Cert);
+    want[len++] = (uint8_t)(sizeof(_utClientP256Cert) & 0xFFu);
     memcpy(&want[len], _utClientP256Cert, sizeof(_utClientP256Cert));
     len += sizeof(_utClientP256Cert);
     want[len++] = 0u; want[len++] = 0u;                                    /* no extensions */
     want[len++] = 0u; want[len++] = (uint8_t)(sizeof(_utClientIntCert) >> 8);
-    want[len++] = (uint8_t)sizeof(_utClientIntCert);
+    want[len++] = (uint8_t)(sizeof(_utClientIntCert) & 0xFFu);
     memcpy(&want[len], _utClientIntCert, sizeof(_utClientIntCert));
     len += sizeof(_utClientIntCert);
     want[len++] = 0u; want[len++] = 0u;
@@ -3563,9 +3563,11 @@ static void _SSFTLSCUTRfc8448Simple(void)
     SSFTLSCSession_t *s = &_utSession2;
     SSFNetTransport_t *t = &s->transport;
     SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
+#if _UT_R8_FULL == 1
     uint8_t buf[64];
     size_t off;
     size_t n;
+#endif /* _UT_R8_FULL */
     uint16_t k;
     bool hsChecked = false;
 
@@ -3610,8 +3612,7 @@ static void _SSFTLSCUTRfc8448Simple(void)
     SSF_ASSERT(SSFTLSCGetHandshakeState(s) != SSF_TLSC_HS_COMPLETE);
     t->close(t);
     SSFTLSCDeInit(s);
-    return;
-#endif /* _UT_R8_FULL */
+#else
     SSF_ASSERT(r == SSF_NET_IO_SUCCESS);
     SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_COMPLETE);
     SSF_ASSERT((s->rec.cipherSuite == SSF_TLS_CS_AES_128_GCM_SHA256) && (s->rec.hashLen == 32u));
@@ -3683,6 +3684,7 @@ static void _SSFTLSCUTRfc8448Simple(void)
         SSF_ASSERT_TEST((void)SSFTLSCIsPeerCloseNotify(NULL));
         SSF_ASSERT_TEST((void)SSFTLSCIsPeerCloseNotify(&blank));
     }
+#endif /* _UT_R8_FULL */
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4455,7 +4457,7 @@ static uint8_t _UTR8FlightAlertEx(const uint8_t *flight, size_t len, const size_
     if (flight == NULL)
     {
         /* Yes, sealed by hand (RecordEncrypt always adds a type): sequence 0, nonce = IV */
-        static const uint8_t zeros[64];
+        static const uint8_t zeros[64] = { 0 };
         uint8_t *rec = &_utFakeIn[_utFakeInLen];
 
         SSF_ASSERT(st.cipherSuite == SSF_TLS_CS_AES_128_GCM_SHA256);
@@ -5969,7 +5971,7 @@ static void _SSFTLSCUTSendFlight(void)
     /* It is finished, but no alert follows: it may hold the Finished, after which the send key */
     /* changes                                                                                   */
     {
-        static const uint8_t small[20] = { SSF_TLS_HS_FINISHED, 0u, 0u, 16u };
+        static const uint8_t tiny[20] = { SSF_TLS_HS_FINISHED, 0u, 0u, 16u };
         static uint8_t pt[SSF_TLSC_CONFIG_MAX_SEND_RECORD + 1u];
         size_t off = 0;
         size_t n;
@@ -5984,8 +5986,8 @@ static void _SSFTLSCUTSendFlight(void)
         _utFakeSendCap = 5u;
         _utFakeSendStall = true;
         /* One capped write, then a stall: the one record is part-written */
-        SSF_ASSERT(_SSFTLSCSendHandshakeForTest(s, small, sizeof(small)) == SSF_TLS_IO_WANT_WRITE);
-        SSF_ASSERT(_SSFTLSCSendHandshakeForTest(s, small, sizeof(small)) == SSF_TLS_IO_WANT_WRITE);
+        SSF_ASSERT(_SSFTLSCSendHandshakeForTest(s, tiny, sizeof(tiny)) == SSF_TLS_IO_WANT_WRITE);
+        SSF_ASSERT(_SSFTLSCSendHandshakeForTest(s, tiny, sizeof(tiny)) == SSF_TLS_IO_WANT_WRITE);
         SSF_ASSERT((!s->rec.hsSendMid) && s->rec.io.sendPending && (_utFakeOutLen == 5u));
         _utFakeSendCap = 0u;
         SSFTLSRecClose(&s->rec, true);
@@ -8653,12 +8655,12 @@ void SSFTLSCUnitTest(void)
 
         while ((have < sizeof(alert)) && (SSFPortGetTick64() < end))
         {
-            int n;
+            int rn;
 
             if (!_SSFTLSCUTReadable(peer)) continue;
-            n = recv(peer, (char *)&got[have], (int)(sizeof(got) - have), 0);
-            if (n <= 0) break;
-            have += (size_t)n;
+            rn = recv(peer, (char *)&got[have], (int)(sizeof(got) - have), 0);
+            if (rn <= 0) break;
+            have += (size_t)rn;
         }
         SSF_ASSERT(have == sizeof(alert));
         SSF_ASSERT(memcmp(got, alert, sizeof(alert)) == 0);

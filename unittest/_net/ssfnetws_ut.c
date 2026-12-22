@@ -654,12 +654,12 @@ static void _SSFNetWSUTScenarioOpenRefused(void)
 
     /* Names that only resemble reserved ones are allowed; a host one byte under the limit fits */
     {
-        static const SSFHTTPHdrField_t near[] =
+        static const SSFHTTPHdrField_t nearFields[] =
         { { "Hostx", "1" }, { "Hos", "2" }, { "X-Upgrade", "3" }, { "Sec-WebSocke", "4" },
           { "Content-Lengths", "5" } };
 
         _SSFNetWSUTMockReset();
-        SSFNetWSInit(&_utWS, &_utMock.transport, "/", near, 5);
+        SSFNetWSInit(&_utWS, &_utMock.transport, "/", nearFields, 5);
         SSF_ASSERT(_utWS.transport.open(&_utWS.transport, "h", 2, 80));
         SSF_ASSERT(_utMock.openCount == 1);
         _utWS.transport.close(&_utWS.transport);
@@ -1277,8 +1277,7 @@ static void _SSFNetWSUTScenarioRecv(void)
 
     /* An inner recv() wanting a write (TLS) waits like WANT_READ, without failing the session */
     {
-        size_t got = 99;
-
+        got = 99;
         _SSFNetWSUTGoOpen();
         _SSFNetWSUTFrame(true, SSF_NETWS_UT_OP_BIN, _utPayload, 10);
         _utMock.rxFail = SSF_NET_IO_WANT_WRITE;

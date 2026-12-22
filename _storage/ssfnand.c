@@ -1601,7 +1601,7 @@ bool SSFNANDTask(SSFNAND_t *nand)
             ((nand->sector[s].flags & SSF_NAND_SECTOR_DECAYED) != 0)) continue;
         /* On failure the mark goes: a later read or program finds the sector again */
         if (_SSFNANDCompact(nand, s, 0, NULL, 0, &isMerged) == false)
-        { nand->sector[s].flags &= (uint8_t)~SSF_NAND_SECTOR_SCRUB; }
+        { nand->sector[s].flags &= (uint8_t)((~SSF_NAND_SECTOR_SCRUB) & 0xFFu); }
         isWork = true;
     }
     if (isWork == false) isWork = _SSFNANDPatrol(nand);

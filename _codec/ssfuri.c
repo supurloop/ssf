@@ -784,7 +784,7 @@ bool SSFURIParse(SSFCStrIn_t uriStr, size_t uriStrSize, bool isRelativeAllowed,
         _SSFURIParseRef(uriStr, len, isRelativeAllowed, refOut))
     {
         /* Yes */
-        SSF_ENSURE((refOut->pathOff + refOut->pathLen) <= len);
+        SSF_ENSURE(((size_t)refOut->pathOff + refOut->pathLen) <= len);
         return true;
     }
 

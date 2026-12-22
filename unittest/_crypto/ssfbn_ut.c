@@ -814,11 +814,11 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
         }
         /* DivMod with a < b: q = 0, rem = a. */
         {
-            SSFBN_DEFINE(small, SSF_BN_MAX_LIMBS);
+            SSFBN_DEFINE(smallBn, SSF_BN_MAX_LIMBS);
             SSFBN_DEFINE(big, SSF_BN_MAX_LIMBS);
-            SSFBNSetUint32(&small, 5u, nLimbs);
+            SSFBNSetUint32(&smallBn, 5u, nLimbs);
             SSFBNSetUint32(&big, 17u, nLimbs);
-            SSFBNDivMod(&q, &r, &small, &big);
+            SSFBNDivMod(&q, &r, &smallBn, &big);
             SSF_ASSERT(SSFBNIsZero(&q));
             SSF_ASSERT(SSFBNCmpUint32(&r, 5u) == 0);
         }
@@ -1242,13 +1242,13 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
     /* === Cmp / CmpUint32 corner cases =============================================== */
     {
         SSFBN_DEFINE(big, SSF_BN_MAX_LIMBS);
-        SSFBN_DEFINE(small, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(smallBn, SSF_BN_MAX_LIMBS);
 
         SSFBNSetUint32(&big, 0xFFFFFFFFu, nLimbs);
-        SSFBNSetUint32(&small, 1u, nLimbs);
+        SSFBNSetUint32(&smallBn, 1u, nLimbs);
 
-        SSF_ASSERT(SSFBNCmp(&big, &small) > 0);
-        SSF_ASSERT(SSFBNCmp(&small, &big) < 0);
+        SSF_ASSERT(SSFBNCmp(&big, &smallBn) > 0);
+        SSF_ASSERT(SSFBNCmp(&smallBn, &big) < 0);
         SSF_ASSERT(SSFBNCmp(&big, &big) == 0);
 
         SSF_ASSERT(SSFBNCmpUint32(&zero, 0u) == 0);
@@ -1502,7 +1502,7 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
 
     /* === RandomBelow tiny bounds ==================================================== */
     {
-        SSFBN_DEFINE(small, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(smallBn, SSF_BN_MAX_LIMBS);
         SSFBN_DEFINE(out, SSF_BN_MAX_LIMBS);
         SSFPRNGContext_t prng;
         uint8_t prngSeed[SSF_PRNG_ENTROPY_SIZE];
@@ -1512,20 +1512,20 @@ static void _VerifyCornerCasesAgainstOpenSSL(void)
         SSFPRNGInitContext(&prng, prngSeed, sizeof(prngSeed));
 
         /* bound = 1: only valid output is 0. */
-        SSFBNSetUint32(&small, 1u, nLimbs);
+        SSFBNSetUint32(&smallBn, 1u, nLimbs);
         for (k = 0; k < 16u; k++)
         {
-            SSF_ASSERT(SSFBNRandomBelow(&out, &small, &prng) == true);
+            SSF_ASSERT(SSFBNRandomBelow(&out, &smallBn, &prng) == true);
             SSF_ASSERT(SSFBNIsZero(&out));
         }
         /* bound = 2: outputs must be 0 or 1. Both should appear over many draws. */
         {
             bool sawZero = false;
             bool sawOne = false;
-            SSFBNSetUint32(&small, 2u, nLimbs);
+            SSFBNSetUint32(&smallBn, 2u, nLimbs);
             for (k = 0; k < 64u; k++)
             {
-                SSF_ASSERT(SSFBNRandomBelow(&out, &small, &prng) == true);
+                SSF_ASSERT(SSFBNRandomBelow(&out, &smallBn, &prng) == true);
                 if (SSFBNIsZero(&out)) sawZero = true;
                 else { SSF_ASSERT(SSFBNCmpUint32(&out, 1u) == 0); sawOne = true; }
             }
@@ -7521,8 +7521,8 @@ void SSFBNUnitTest(void)
                     if (ex < 4u)
                     {
                         /* Yes, take it from the table */
-                        static const uint32_t small[] = { 1u, 2u, 3u, 65537u };
-                        e.limbs[0] = small[ex];
+                        static const uint32_t smallExp[] = { 1u, 2u, 3u, 65537u };
+                        e.limbs[0] = smallExp[ex];
                     }
                     else
                     {

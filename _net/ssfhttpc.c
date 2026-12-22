@@ -2201,6 +2201,7 @@ static void _SSFHTTPCScanHead(SSFHTTPCConn_t *conn)
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(conn->rxScanned <= conn->rxLen);
 
+    memset(&resp, 0, sizeof(resp));
     /* Parse only when the new bytes hold an LF: a head cannot end without one */
     isLF = (memchr(&conn->rxBuf[conn->rxScanned], '\n', conn->rxLen - conn->rxScanned) != NULL);
     conn->rxScanned = conn->rxLen;

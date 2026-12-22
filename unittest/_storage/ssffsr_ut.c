@@ -565,7 +565,7 @@ static void _SSFFSRUTFormat(void)
     memset(&hdr, 0, sizeof(hdr));
     hdr.version = SSF_FSR_FORMAT_VERSION;
     hdr.programUnit = 4u;
-    hdr.sectorSize = 3u * ss;
+    hdr.sectorSize = (uint32_t)(3u * ss);
     hdr.sectorCount = 9u;
     hdr.sequence = 20u;
     hdr.sectorStart = 1000u;
@@ -1421,7 +1421,7 @@ static void _SSFFSRUTCheckRecordImage(uint16_t i, uint32_t pos, uint64_t offset,
     SSF_ASSERT(p[3] == 0);
     SSF_ASSERT(SSF_GETU32LE(&p[4]) == SSFCRC32(p, 4u, SSF_CRC32_INITIAL));
     for (j = 0; j < len; j++) SSF_ASSERT(p[8u + j] == _SSFFSRUTPattern(offset, len, j));
-    crc = SSFCRC32(p, 8u + len, SSF_CRC32_INITIAL);
+    crc = SSFCRC32(p, (uint32_t)(8u + len), SSF_CRC32_INITIAL);
     SSF_ASSERT(SSF_GETU32LE(&p[8u + len]) == crc);
     for (j = 12u + len; j < size; j++) SSF_ASSERT((p[j] == 0) || _ssfFSRUTIsPadCut);
 }
@@ -3436,7 +3436,7 @@ static void _SSFFSRUTMountMisread(void)
             _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
         }
         SSF_ASSERT((vol.windowCount >= 3u) && (vol.isHeadClosed == false));
-        SSF_ASSERT((pass & 1u) == (vol.lastOffset < vol.headStart));
+        SSF_ASSERT(((pass & 1u) != 0u) == (vol.lastOffset < vol.headStart));
 
         /* Headers and the first records of every sector, the last records, the end of the head */
         faults = 0;
@@ -4367,8 +4367,8 @@ static void _SSFFSRUTCutWalk(const SSFFSRVol_t *vol)
         }
         sequence = hdr.sequence;
         SSF_ASSERT((hdr.sectorStart == offset) && (hdr.sectorIndex == i));
-        SSF_ASSERT((hdr.flags & (uint8_t)~SSF_FSR_HEADER_FLAG_SKIP) ==
-                   (vol->encrypted ? SSF_FSR_HEADER_FLAG_ENCRYPTED : 0));
+        SSF_ASSERT((hdr.flags & ((~SSF_FSR_HEADER_FLAG_SKIP) & 0xFFu)) ==
+                   (vol->encrypted ? SSF_FSR_HEADER_FLAG_ENCRYPTED : 0u));
         SSF_ASSERT(memcmp(hdr.kcv, vol->kcv, SSF_FSR_KCV_SIZE) == 0);
         SSF_ASSERT(memcmp(hdr.salt, vol->salt, SSF_FSR_SALT_SIZE) == 0);
         bound = vol->endOffset;
@@ -5951,7 +5951,7 @@ static void _SSFFSRUTEncrypt(void)
     _SSFFSRUTAppendRec(&vol, lens[1], true);
     SSF_ASSERT(vol.head != head);
     _SSFFSRUTCheckHeaderTag(vol.head);
-    pos = vol.headPos - SSF_FSR_RECORD_SIZE(lens[1], SSF_FSR_ENC_CHECK_SIZE);
+    pos = (uint32_t)(vol.headPos - SSF_FSR_RECORD_SIZE(lens[1], SSF_FSR_ENC_CHECK_SIZE));
     for (j = 0; j < lens[1]; j++) pt[j] = _SSFFSRUTPattern(offset, lens[1], j);
     _SSFFSRUTCheckEncRecord(vol.head, pos, vol.headSequence, offset, SSF_FSR_REC_TYPE_DATA, 0,
                             pt, lens[1], true);
@@ -6156,7 +6156,7 @@ static void _SSFFSRUTEncryptTamper(void)
     SSFFSRUnmount(&vol);
     SSF_ASSERT(_SSFFSRUTGetHeader(0, &hdr));
     SSF_ASSERT((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0);
-    hdr.flags &= (uint8_t)~SSF_FSR_HEADER_FLAG_ENCRYPTED;
+    hdr.flags &= (uint8_t)((~SSF_FSR_HEADER_FLAG_ENCRYPTED) & 0xFFu);
     _SSFFSRUTRewriteHeader(0, &hdr);
     _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_KEY);
     _ssfFSRUTKeyOpt = NULL;

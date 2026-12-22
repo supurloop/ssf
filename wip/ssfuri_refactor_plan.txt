@@ -1,0 +1,64 @@
+SSFURI REFACTOR PLAN
+====================
+Date   : 2026-12-22
+Scope  : _codec/ssfuri.c (1012 lines). Over CC 20: _SSFURIResolve 37, _SSFURIIsIPv6 24,
+         SSFURIRemoveDotSegments 24. Callers: ssfhttpd (ParseHTTP, RemoveDotSegments).
+Goal   : no function above CC 20; the same result and output bytes for every input; public
+         API (ssfuri.h) unchanged; no larger peak stack.
+Status : DONE (R1-R3).
+
+Baseline (M4, HEAD 5d08dbb7)
+  text 3807 B. Peaks: Parse 104, ParseHTTP 200, Resolve 240, RemoveDotSegments 48 B.
+  Test: ssfuri_ut passes (no ssfuri options to vary; SSF_URI_MAX_LEN is fixed).
+
+R1. _SSFURIResolve (37):
+    - each two-part write (scheme and ':', "//" and authority, '?' and query, '#' and
+      fragment) is one _SSFURIPut2 call;
+    - the scheme comes from the reference if it has one, else the base; the authority from the
+      reference if it has a scheme or an authority, else the base (same choice as before,
+      written once);
+    - the scheme, ':' and any "//" and authority are written by _SSFURIPutHead (SSF_NOINLINE,
+      so its locals stay out of the resolver's frame);
+    - the path of RFC 3986 5.2.2 is written by _SSFURIPutPath, which reports whether the
+      base's path was taken unchanged (then no dot removal, and the base's query unless the
+      reference has one); the merge of 5.2.3 is _SSFURIPutMerged.
+R2. _SSFURIIsIPv6 (24): one piece (an h16, or an IPv4address as the last piece) is
+    _SSFURIIPv6Piece; the ':' or "::" after it is _SSFURIIPv6Sep. Each returns fail, end or
+    more (_SSFURIStep_t).
+R3. SSFURIRemoveDotSegments (24): which RFC 3986 5.2.4 rule a prefix matches (A-D) is
+    _SSFURIDotRule: it returns the bytes to drop (0 for rule E, never more than 3) with flags
+    for a '/' replacing the next byte and for removing the last output segment, packed in a
+    uint8_t (out-parameters cost 8 B of frame). The loop applies it.
+
+Checks: ssfuri_ut (plus ssfhttpd_ut, the caller); mutants; M4 text and peaks; warning builds;
+namecheck; lines <= 100 columns; fuzz_uri (its own consistency checks) under run.sh.
+Differential: old and new ssfuri.c in one binary (old public names renamed). Generated URI
+  references from grammar pieces (schemes, authorities with userinfo, IPv4 / IPv6 with every
+  elision and an IPv4 tail / IPvFuture / reg-name hosts, ports, paths full of ".", "..",
+  "//", queries, fragments) plus byte mutations; compared: Parse (record), ParseHTTP (all
+  outputs at random sizes), Resolve (every pair, output at random sizes, pre-filled), and
+  RemoveDotSegments on random paths.
+
+Results
+  CC: _SSFURIResolve 37 -> 15, _SSFURIIsIPv6 24 -> 9, SSFURIRemoveDotSegments 24 -> 9; new
+  helpers at most 17 (_SSFURIDotRule). Highest in the file now SSFURIParseHTTP 19.
+  M4: text 3807 -> 3791 B. Peaks unchanged: Parse 104, ParseHTTP 200, Resolve 240,
+  RemoveDotSegments 48 B (out-parameters in _SSFURIDotRule and _SSFURIPutHead inlined each
+  first added 8 B; fixed by packing the rule and keeping the head out of line).
+  Test: ssfuri_ut passes, with ssfhttpd_ut; warning builds (default, unit tests off) clean;
+  namecheck clean; no lines over 100 columns. fuzz_uri: 5.0 M runs in 300 s, no finding.
+
+Pins (all pass on the old code via OVR):
+  - a reference with no path keeps the base's path as written, dot segments included (the
+    base's query too unless the reference has one): _SSFURIUTResolveBasePath; outside the
+    vector table, whose resolve-again check would remove the dots;
+  - "s:/a/b" + "..//" (a path of exactly "//" without authority) is refused;
+  - IPv6 "1x2:3:4:5:6:7:8" and "1:2:3:4:5:6:7:8x" (an h16 ended by a non-hex byte) refused.
+
+Mutants: 38 on the new code; 34 caught first, 3 more caught by the pins, 1 equivalent:
+  - v6_slots (pieces > 8 before a piece): a ninth piece is refused by the final count anyway.
+
+Differential: 160 M references in 8 shards, 0 diffs: Parse records (3.6 M absolute per shard,
+  1.6 M IPv6 hosts accepted and 50 M refused with '['), ParseHTTP outputs (2.3 M accepted) at
+  random sizes, RemoveDotSegments on every reference, and 680 M resolves (188 M succeeding)
+  with outputs at random sizes, pre-filled.

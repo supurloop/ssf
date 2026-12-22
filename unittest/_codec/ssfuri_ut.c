@@ -272,7 +272,7 @@ static const char *_ssfURIUTIPv6Bad[] =
     "12345::", "g::", "1:2:3:4:5:6:7:1.2.3.4", "1.2.3.4::", "1.2.3.4:1::", "::1.2.3",
     "::1.2.3.256", "::01.2.3.4", "::1.2.3.4:5", "::1.2.3.4.5", "1:2:3:4:5:6:7::1.2.3.4",
     "::%41", "::1%25eth0", ":", "1", "1:", "::1.2.3.4x", "", "1:2:3:4:5:6:7:8:1.2.3.4",
-    "1::2:3:4:5:6:7:8", "::ffff:1.2.3.4:5",
+    "1::2:3:4:5:6:7:8", "::ffff:1.2.3.4:5", "1x2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8x",
 };
 
 /* --------------------------------------------------------------------------------------------- */
@@ -934,6 +934,7 @@ static const SSFURIUTResolve_t _ssfURIUTResolve[] =
     /* A result whose path would start "//" with no authority is not the URI it denotes */
     { "s:/a/b", "..//c", NULL },
     { "s:/a/b", "/.//c", NULL },
+    { "s:/a/b", "..//", NULL },
 };
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1269,6 +1270,24 @@ static void _SSFURIUTResolveLimit(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Checks that a reference with no path keeps the base's path as written, dot segments and all  */
+/* (RFC 3986 5.2.2: T.path = Base.path); the vector table cannot hold these, since resolving    */
+/* such a result again removes them.                                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTResolveBasePath(void)
+{
+    char out[64];
+    size_t len;
+
+    SSF_ASSERT(SSFURIResolve("http://a/b/../c", 16u, "#f", 3u, out, sizeof(out), &len));
+    SSF_ASSERT((len == 17u) && (strcmp(out, "http://a/b/../c#f") == 0));
+    SSF_ASSERT(SSFURIResolve("s:/./a?q", 9u, "", 1u, out, sizeof(out), &len));
+    SSF_ASSERT((len == 8u) && (strcmp(out, "s:/./a?q") == 0));
+    SSF_ASSERT(SSFURIResolve("s:/./a?q", 9u, "?y", 3u, out, sizeof(out), &len));
+    SSF_ASSERT((len == 8u) && (strcmp(out, "s:/./a?y") == 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfuri unit tests.                                                                   */
 /* --------------------------------------------------------------------------------------------- */
 void SSFURIUnitTest(void)
@@ -1284,6 +1303,7 @@ void SSFURIUnitTest(void)
     _SSFURIUTParseHTTP();
     _SSFURIUTResolveVectors();
     _SSFURIUTResolveLimit();
+    _SSFURIUTResolveBasePath();
     _SSFURIUTPct();
 }
 #endif /* SSF_CONFIG_URI_UNIT_TEST */

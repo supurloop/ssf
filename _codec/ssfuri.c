@@ -60,6 +60,22 @@
 #define _SSF_URI_IS_DIGIT(c) (((c) >= '0') && ((c) <= '9'))
 #define _SSF_URI_IPV6_PIECES (8u)
 
+/* _SSFURIDotRule's result: the bytes dropped (0 to 3) and what else the rule does */
+#define _SSF_URI_DOT_DROP_MASK (0x03u)
+#define _SSF_URI_DOT_SLASH (0x04u) /* A '/' replaces the next byte: the input becomes "/" */
+#define _SSF_URI_DOT_POP (0x08u)   /* The last output segment and its '/' are removed */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Local typedefs                                                                                */
+/* --------------------------------------------------------------------------------------------- */
+/* Outcome of one step of a scan: refused, the end reached, or more to scan */
+typedef enum
+{
+    SSF_URI_STEP_FAIL,
+    SSF_URI_STEP_END,
+    SSF_URI_STEP_MORE
+} SSFURIStep_t;
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the character classes of c, 0 if it belongs to none.                                  */
 /* --------------------------------------------------------------------------------------------- */
@@ -170,6 +186,75 @@ static bool _SSFURIIsIPv4(SSFCStrIn_t s, size_t start, size_t end)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Scans one IPv6 piece at s[*iInOut]: an h16 of 1 to 4 hex digits, or an IPv4address that must  */
+/* be the last piece and fills two; *piecesInOut counts them.                                    */
+/* --------------------------------------------------------------------------------------------- */
+static SSFURIStep_t _SSFURIIPv6Piece(SSFCStrIn_t s, size_t *iInOut, size_t end,
+                                     uint8_t *piecesInOut)
+{
+    size_t i;
+    size_t pieceEnd;
+    size_t hexDigits = 0;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(iInOut != NULL);
+    SSF_REQUIRE(*iInOut <= end);
+    SSF_REQUIRE(piecesInOut != NULL);
+
+    i = *iInOut;
+    pieceEnd = i;
+    while ((pieceEnd < end) && (s[pieceEnd] != ':')) pieceEnd++;
+
+    /* Is this piece an IPv4address? */
+    if (memchr(&s[i], '.', pieceEnd - i) != NULL)
+    {
+        /* Yes, it is only allowed as the last piece and fills two 16-bit pieces */
+        if ((pieceEnd != end) || (_SSFURIIsIPv4(s, i, pieceEnd) == false)) return SSF_URI_STEP_FAIL;
+        *piecesInOut += 2u;
+        return SSF_URI_STEP_END;
+    }
+
+    /* No, an h16 of 1 to 4 hex digits */
+    while ((i < pieceEnd) && SSFIsHex(s[i]))
+    {
+        hexDigits++;
+        i++;
+    }
+    if ((hexDigits == 0u) || (hexDigits > 4u) || (i != pieceEnd)) return SSF_URI_STEP_FAIL;
+    (*piecesInOut)++;
+    *iInOut = i;
+    return (i == end) ? SSF_URI_STEP_END : SSF_URI_STEP_MORE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Scans the ':' at s[*iInOut] after a piece, or the "::" it starts; *isElidedInOut records the */
+/* one elision allowed.                                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static SSFURIStep_t _SSFURIIPv6Sep(SSFCStrIn_t s, size_t *iInOut, size_t end, bool *isElidedInOut)
+{
+    size_t i;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(iInOut != NULL);
+    SSF_REQUIRE(*iInOut < end);
+    SSF_REQUIRE(isElidedInOut != NULL);
+
+    i = *iInOut + 1u;
+    *iInOut = i;
+    /* Is it the start of "::"? */
+    if ((i < end) && (s[i] == ':'))
+    {
+        /* Yes, only one elision is allowed, and it may end the address */
+        if (*isElidedInOut) return SSF_URI_STEP_FAIL;
+        *isElidedInOut = true;
+        *iInOut = i + 1u;
+        return ((i + 1u) == end) ? SSF_URI_STEP_END : SSF_URI_STEP_MORE;
+    }
+    /* No, a single ':' may not end the address */
+    return (i == end) ? SSF_URI_STEP_FAIL : SSF_URI_STEP_MORE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if s[start..end) is an IPv6address (RFC 3986 3.2.2).                             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFURIIsIPv6(SSFCStrIn_t s, size_t start, size_t end)
@@ -177,6 +262,7 @@ static bool _SSFURIIsIPv6(SSFCStrIn_t s, size_t start, size_t end)
     size_t i = start;
     uint8_t pieces = 0;
     bool isElided = false;
+    SSFURIStep_t step;
 
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(start <= end);
@@ -190,57 +276,15 @@ static bool _SSFURIIsIPv6(SSFCStrIn_t s, size_t start, size_t end)
         if (i == end) return true;
     }
 
-    while (true)
+    /* Pieces, each followed by ':' or "::" until the end */
+    do
     {
-        size_t pieceEnd = i;
-        size_t hexDigits = 0;
-
         /* A piece needs a slot; one more than 8 with an elision is also too many */
         if (pieces >= _SSF_URI_IPV6_PIECES) return false;
-        while ((pieceEnd < end) && (s[pieceEnd] != ':')) pieceEnd++;
-
-        /* Is this piece an IPv4address? */
-        if (memchr(&s[i], '.', pieceEnd - i) != NULL)
-        {
-            /* Yes, it is only allowed as the last piece and fills two 16-bit pieces */
-            if ((pieceEnd != end) || (_SSFURIIsIPv4(s, i, pieceEnd) == false)) return false;
-            pieces += 2u;
-            break;
-        }
-
-        /* No, an h16 of 1 to 4 hex digits */
-        while ((i < pieceEnd) && SSFIsHex(s[i]))
-        {
-            hexDigits++;
-            i++;
-        }
-        if ((hexDigits == 0u) || (hexDigits > 4u) || (i != pieceEnd)) return false;
-        pieces++;
-
-        /* Is this the end of the address? */
-        if (i == end)
-        {
-            /* Yes */
-            break;
-        }
-
-        /* No, a ':' follows; is it the start of "::"? */
-        i++;
-        if ((i < end) && (s[i] == ':'))
-        {
-            /* Yes, only one elision is allowed, and it may end the address */
-            if (isElided) return false;
-            isElided = true;
-            i++;
-            if (i == end) break;
-        }
-        else if (i == end)
-        {
-            /* No, and a single ':' may not end the address */
-            return false;
-        }
-        else { /* No, the next piece follows */ }
-    }
+        step = _SSFURIIPv6Piece(s, &i, end, &pieces);
+        if (step == SSF_URI_STEP_MORE) step = _SSFURIIPv6Sep(s, &i, end, &isElided);
+        if (step == SSF_URI_STEP_FAIL) return false;
+    } while (step == SSF_URI_STEP_MORE);
 
     /* "::" stands for at least one zero piece; without it there must be exactly 8 */
     if (isElided) return (pieces < _SSF_URI_IPV6_PIECES);
@@ -527,21 +571,136 @@ static bool _SSFURIPut(SSFCStrOut_t dstStrOut, size_t dstStrSize, size_t *dstStr
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true with a[0..aLen) then b[0..bLen) appended at dstStrOut[*dstStrLenInOut] if they  */
+/* fit.                                                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIPut2(SSFCStrOut_t dstStrOut, size_t dstStrSize, size_t *dstStrLenInOut,
+                        const char *a, size_t aLen, const char *b, size_t bLen)
+{
+    return _SSFURIPut(dstStrOut, dstStrSize, dstStrLenInOut, a, aLen) &&
+           _SSFURIPut(dstStrOut, dstStrSize, dstStrLenInOut, b, bLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the merged path of RFC 3986 5.2.3 appended to uriStrOut if it fits: the    */
+/* base path through its last '/', or "/" for an empty path with authority, then the reference's */
+/* path.                                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIPutMerged(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStrIn_t refStr,
+                             const SSFURIRef_t *ref, SSFCStrOut_t uriStrOut, size_t uriStrSize,
+                             size_t *uriStrLenInOut)
+{
+    const char *dir = &baseStr[base->pathOff];
+    size_t n = base->pathLen;
+
+    SSF_REQUIRE(baseStr != NULL);
+    SSF_REQUIRE(base != NULL);
+    SSF_REQUIRE(refStr != NULL);
+    SSF_REQUIRE(ref != NULL);
+
+    while ((n > 0u) && (dir[n - 1u] != '/')) n--;
+    if (base->hasAuthority && (base->pathLen == 0u))
+    {
+        dir = "/";
+        n = 1u;
+    }
+    return _SSFURIPut2(uriStrOut, uriStrSize, uriStrLenInOut, dir, n, &refStr[ref->pathOff],
+                       ref->pathLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the target's path of RFC 3986 5.2.2 appended to uriStrOut if it fits;      */
+/* *isBasePathOut is set when it is the base's path taken unchanged.                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIPutPath(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStrIn_t refStr,
+                           const SSFURIRef_t *ref, SSFCStrOut_t uriStrOut, size_t uriStrSize,
+                           size_t *uriStrLenInOut, bool *isBasePathOut)
+{
+    SSF_REQUIRE(baseStr != NULL);
+    SSF_REQUIRE(base != NULL);
+    SSF_REQUIRE(refStr != NULL);
+    SSF_REQUIRE(ref != NULL);
+    SSF_REQUIRE(isBasePathOut != NULL);
+
+    *isBasePathOut = false;
+    /* Does the reference have a scheme, an authority or an absolute path? */
+    if ((ref->schemeLen > 0u) || ref->hasAuthority ||
+        ((ref->pathLen > 0u) && (refStr[ref->pathOff] == '/')))
+    {
+        /* Yes, its own path */
+        return _SSFURIPut(uriStrOut, uriStrSize, uriStrLenInOut, &refStr[ref->pathOff],
+                          ref->pathLen);
+    }
+    /* No, is its path empty? */
+    if (ref->pathLen == 0u)
+    {
+        /* Yes, the base's path, unchanged */
+        *isBasePathOut = true;
+        return _SSFURIPut(uriStrOut, uriStrSize, uriStrLenInOut, &baseStr[base->pathOff],
+                          base->pathLen);
+    }
+    /* No, it is merged with the base's */
+    return _SSFURIPutMerged(baseStr, base, refStr, ref, uriStrOut, uriStrSize, uriStrLenInOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the target's scheme, ':' and any "//" and authority (RFC 3986 5.2.2)      */
+/* written to uriStrOut if they fit; *hasAuthorityOut is set when there is an authority. Not     */
+/* inlined, so its locals stay out of the resolver's frame.                                      */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static bool _SSFURIPutHead(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStrIn_t refStr,
+                           const SSFURIRef_t *ref, SSFCStrOut_t uriStrOut, size_t uriStrSize,
+                           size_t *uriStrLenInOut, bool *hasAuthorityOut)
+{
+    bool isRefScheme;
+    bool isRefAuth;
+    const SSFURIRef_t *scheme;
+    SSFCStrIn_t schemeStr;
+    const SSFURIRef_t *auth;
+    SSFCStrIn_t authStr;
+    size_t off;
+    size_t n;
+
+    SSF_REQUIRE(baseStr != NULL);
+    SSF_REQUIRE(base != NULL);
+    SSF_REQUIRE(refStr != NULL);
+    SSF_REQUIRE(ref != NULL);
+    SSF_REQUIRE(hasAuthorityOut != NULL);
+
+    /* The scheme is the reference's if it has one, else the base's; so is the authority, */
+    /* which the reference may also give without a scheme                                */
+    isRefScheme = (ref->schemeLen > 0u);
+    isRefAuth = isRefScheme || ref->hasAuthority;
+    scheme = isRefScheme ? ref : base;
+    schemeStr = isRefScheme ? refStr : baseStr;
+    auth = isRefAuth ? ref : base;
+    authStr = isRefAuth ? refStr : baseStr;
+    *hasAuthorityOut = auth->hasAuthority;
+    if (_SSFURIPut2(uriStrOut, uriStrSize, uriStrLenInOut, &schemeStr[scheme->schemeOff],
+                    scheme->schemeLen, ":", 1u) == false)
+    { return false; }
+
+    /* Is there an authority? */
+    if (auth->hasAuthority == false) return true;
+    /* Yes, "//" and the authority as written */
+    _SSFURIAuthority(auth, &off, &n);
+    return _SSFURIPut2(uriStrOut, uriStrSize, uriStrLenInOut, "//", 2u, &authStr[off], n);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true with the target URI of RFC 3986 5.2.2 to 5.3 built in uriStrOut, else false.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFURIResolve(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStrIn_t refStr,
                            const SSFURIRef_t *ref, SSFCStrOut_t uriStrOut, size_t uriStrSize,
                            size_t *uriStrLenOut)
 {
-    const SSFURIRef_t *auth;
-    SSFCStrIn_t authStr;
     const SSFURIRef_t *query;
     SSFCStrIn_t queryStr;
     size_t len = 0;
     size_t pathStart;
-    size_t off;
-    size_t n;
-    bool isDotsRemoved = true;
+    bool hasAuthority;
+    bool isBasePath;
 
     SSF_REQUIRE(baseStr != NULL);
     SSF_REQUIRE(base != NULL);
@@ -552,105 +711,39 @@ static bool _SSFURIResolve(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStr
     SSF_REQUIRE(uriStrLenOut != NULL);
 
     uriStrOut[0] = '\0';
+    if (_SSFURIPutHead(baseStr, base, refStr, ref, uriStrOut, uriStrSize, &len, &hasAuthority) ==
+        false)
+    { return false; }
 
-    /* Does the reference have a scheme (5.2.2)? */
-    if (ref->schemeLen > 0u)
-    {
-        /* Yes, it is taken whole, with its dot segments removed */
-        if ((_SSFURIPut(uriStrOut, uriStrSize, &len, &refStr[ref->schemeOff], ref->schemeLen) ==
-             false) || (_SSFURIPut(uriStrOut, uriStrSize, &len, ":", 1u) == false))
-        { return false; }
-        auth = ref;
-        authStr = refStr;
-    }
-    else
-    {
-        /* No, the scheme is the base's */
-        if ((_SSFURIPut(uriStrOut, uriStrSize, &len, &baseStr[base->schemeOff], base->schemeLen) ==
-             false) || (_SSFURIPut(uriStrOut, uriStrSize, &len, ":", 1u) == false))
-        { return false; }
-        auth = ref->hasAuthority ? ref : base;
-        authStr = ref->hasAuthority ? refStr : baseStr;
-    }
-
-    /* Is there an authority? */
-    if (auth->hasAuthority)
-    {
-        /* Yes, "//" and the authority as written */
-        _SSFURIAuthority(auth, &off, &n);
-        if ((_SSFURIPut(uriStrOut, uriStrSize, &len, "//", 2u) == false) ||
-            (_SSFURIPut(uriStrOut, uriStrSize, &len, &authStr[off], n) == false))
-        { return false; }
-    }
-
-    /* The path and query (5.2.2), with the path merged when it is relative (5.2.3) */
+    /* The path (5.2.2), without dot segments unless it is the base's unchanged */
     pathStart = len;
-    query = ref;
-    queryStr = refStr;
-    if ((ref->schemeLen > 0u) || ref->hasAuthority ||
-        ((ref->pathLen > 0u) && (refStr[ref->pathOff] == '/')))
-    {
-        /* The reference's own path */
-        if (_SSFURIPut(uriStrOut, uriStrSize, &len, &refStr[ref->pathOff], ref->pathLen) == false)
-        { return false; }
-    }
-    else if (ref->pathLen == 0u)
-    {
-        /* The base's path, unchanged; the base's query unless the reference has one */
-        if (_SSFURIPut(uriStrOut, uriStrSize, &len, &baseStr[base->pathOff], base->pathLen) ==
-            false)
-        { return false; }
-        isDotsRemoved = false;
-        if (ref->hasQuery == false)
-        {
-            query = base;
-            queryStr = baseStr;
-        }
-    }
-    else
-    {
-        /* Merged: the base path through its last '/', or "/" for an empty path with authority */
-        n = base->pathLen;
-        while ((n > 0u) && (baseStr[base->pathOff + n - 1u] != '/')) n--;
-        if (base->hasAuthority && (base->pathLen == 0u))
-        {
-            if (_SSFURIPut(uriStrOut, uriStrSize, &len, "/", 1u) == false) return false;
-        }
-        else if (_SSFURIPut(uriStrOut, uriStrSize, &len, &baseStr[base->pathOff], n) == false)
-        {
-            return false;
-        }
-        else { /* The base path's directory is written */ }
-        if (_SSFURIPut(uriStrOut, uriStrSize, &len, &refStr[ref->pathOff], ref->pathLen) == false)
-        { return false; }
-    }
-    if (isDotsRemoved)
+    if (_SSFURIPutPath(baseStr, base, refStr, ref, uriStrOut, uriStrSize, &len, &isBasePath) ==
+        false)
+    { return false; }
+    if (isBasePath == false)
     {
         len = pathStart + SSFURIRemoveDotSegments(&uriStrOut[pathStart], uriStrSize - pathStart);
     }
 
     /* Without an authority the path may not start with "//" (RFC 3986 3.3) */
-    if ((auth->hasAuthority == false) && ((len - pathStart) >= 2u) &&
-        (uriStrOut[pathStart] == '/') && (uriStrOut[pathStart + 1u] == '/'))
+    if ((hasAuthority == false) && ((len - pathStart) >= 2u) && (uriStrOut[pathStart] == '/') &&
+        (uriStrOut[pathStart + 1u] == '/'))
     {
         return false;
     }
 
-    /* Then the query and the reference's fragment (5.3) */
-    if (query->hasQuery)
-    {
-        if ((_SSFURIPut(uriStrOut, uriStrSize, &len, "?", 1u) == false) ||
-            (_SSFURIPut(uriStrOut, uriStrSize, &len, &queryStr[query->queryOff],
-                        query->queryLen) == false))
-        { return false; }
-    }
-    if (ref->hasFragment)
-    {
-        if ((_SSFURIPut(uriStrOut, uriStrSize, &len, "#", 1u) == false) ||
-            (_SSFURIPut(uriStrOut, uriStrSize, &len, &refStr[ref->fragmentOff],
-                        ref->fragmentLen) == false))
-        { return false; }
-    }
+    /* Then the query, the base's with its path unless the reference has one, and the */
+    /* reference's fragment (5.3)                                                      */
+    query = (isBasePath && (ref->hasQuery == false)) ? base : ref;
+    queryStr = (query == base) ? baseStr : refStr;
+    if (query->hasQuery &&
+        (_SSFURIPut2(uriStrOut, uriStrSize, &len, "?", 1u, &queryStr[query->queryOff],
+                     query->queryLen) == false))
+    { return false; }
+    if (ref->hasFragment &&
+        (_SSFURIPut2(uriStrOut, uriStrSize, &len, "#", 1u, &refStr[ref->fragmentOff],
+                     ref->fragmentLen) == false))
+    { return false; }
     *uriStrLenOut = len;
     return true;
 }
@@ -844,6 +937,35 @@ bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseStrSize, SSFCStrIn_t refStr, 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the dot rule of RFC 3986 5.2.4 (A to D) the input in[0..rest) starts with: the bytes */
+/* it drops in _SSF_URI_DOT_DROP_MASK with _SSF_URI_DOT_SLASH and _SSF_URI_DOT_POP; 0 if none     */
+/* applies (rule E).                                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFURIDotRule(const char *in, size_t rest)
+{
+    SSF_REQUIRE(in != NULL);
+
+    /* A: does the input start with "../" or "./"? */
+    if ((rest >= 3u) && (memcmp(in, "../", 3) == 0)) return 3u;
+    if ((rest >= 2u) && (memcmp(in, "./", 2) == 0)) return 2u;
+    /* B: does it start with "/./", or is it "/."? */
+    if ((rest >= 3u) && (memcmp(in, "/./", 3) == 0)) return 2u;
+    if ((rest == 2u) && (memcmp(in, "/.", 2) == 0)) return 1u | _SSF_URI_DOT_SLASH;
+    /* C: does it start with "/../", or is it "/.."? */
+    if ((rest >= 4u) && (memcmp(in, "/../", 4) == 0)) return 3u | _SSF_URI_DOT_POP;
+    if ((rest == 3u) && (memcmp(in, "/..", 3) == 0))
+    {
+        return 2u | _SSF_URI_DOT_SLASH | _SSF_URI_DOT_POP;
+    }
+    /* D: is it "." or ".."? Then it is all dropped */
+    if (((rest == 1u) && (in[0] == '.')) || ((rest == 2u) && (memcmp(in, "..", 2) == 0)))
+    {
+        return (uint8_t)rest;
+    }
+    return 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the length of pathStrInOut after removing its dot segments in place.                  */
 /* --------------------------------------------------------------------------------------------- */
 size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStrInOut, size_t pathStrSize)
@@ -851,6 +973,7 @@ size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStrInOut, size_t pathStrSize)
     size_t pathLen = 0;
     size_t r = 0;
     size_t w = 0;
+    uint8_t rule;
 
     SSF_REQUIRE(pathStrInOut != NULL);
     SSF_REQUIRE(pathStrSize > 0u);
@@ -859,39 +982,18 @@ size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStrInOut, size_t pathStrSize)
     /* RFC 3986 5.2.4, in place: the output end w never passes the input start r */
     while (r < pathLen)
     {
-        size_t rest = pathLen - r;
-        const char *in = &pathStrInOut[r];
-
-        /* A: does the input start with "../" or "./"? */
-        if ((rest >= 3u) && (memcmp(in, "../", 3) == 0)) r += 3u;
-        else if ((rest >= 2u) && (memcmp(in, "./", 2) == 0)) r += 2u;
-        /* B: does it start with "/./", or is it "/."? */
-        else if ((rest >= 3u) && (memcmp(in, "/./", 3) == 0)) r += 2u;
-        else if ((rest == 2u) && (memcmp(in, "/.", 2) == 0))
+        rule = _SSFURIDotRule(&pathStrInOut[r], pathLen - r);
+        /* Does a dot rule apply? */
+        if (rule != 0u)
         {
-            /* Yes, it becomes "/"; the byte rewritten is input not yet read */
-            r += 1u;
-            pathStrInOut[r] = '/';
-        }
-        /* C: does it start with "/../", or is it "/.."? */
-        else if (((rest >= 4u) && (memcmp(in, "/../", 4) == 0)) ||
-                 ((rest == 3u) && (memcmp(in, "/..", 3) == 0)))
-        {
-            /* Yes, it becomes "/" and the last output segment and its '/' are removed */
-            if (rest == 3u)
+            /* Yes; a '/' rewritten is input not yet read */
+            r += (size_t)(rule & _SSF_URI_DOT_DROP_MASK);
+            if ((rule & _SSF_URI_DOT_SLASH) != 0u) pathStrInOut[r] = '/';
+            if ((rule & _SSF_URI_DOT_POP) != 0u)
             {
-                r += 2u;
-                pathStrInOut[r] = '/';
+                while ((w > 0u) && (pathStrInOut[w - 1u] != '/')) w--;
+                if (w > 0u) w--;
             }
-            else { r += 3u; }
-            while ((w > 0u) && (pathStrInOut[w - 1u] != '/')) w--;
-            if (w > 0u) w--;
-        }
-        /* D: is it "." or ".."? */
-        else if (((rest == 1u) && (in[0] == '.')) || ((rest == 2u) && (memcmp(in, "..", 2) == 0)))
-        {
-            /* Yes, it is removed */
-            r = pathLen;
         }
         else
         {

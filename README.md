@@ -324,7 +324,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 | [Flash File System](docs/_storage/ssffs.md) | Power-fail-safe file system for small configuration files on NOR flash: atomic replace, previous-version fallback, wear levelling, optional AES-SIV encryption | 16.5–18.8 KB | — | 1.1–2.9 KB⁶⁸ | — | Yes⁶⁶ |
 | [Flash Record Log](docs/_storage/ssffsr.md) | Power-fail-safe record log for event and data logging on NOR flash: atomic appends, a ring with even wear, persistent service cursors for uploaders, optional AES-CTR / AES-CMAC encryption | 8.5–10.7 KB | — | 1.1–2.9 KB⁷⁰ | — | Yes⁶⁹ |
 | [NAND-to-NOR Layer](docs/_storage/ssfnand.md) | Runs the file system and record log unchanged on raw SLC NAND: whole-page writes, power-cut safe, bad-block retirement, ECC scrubbing, wear spread over the device | 6.1 KB | — | 440 B⁷¹ | — | Yes⁷² |
-| [NOR Flash Simulator](docs/_storage/ssffssim.md) | Strict NOR flash simulator with power-cut and fault injection, for host builds and tests of the file system and record log | 3.2 KB | — | 680–700 B | — | No⁶⁷ |
+| [NOR Flash Simulator](docs/_storage/ssffssim.md) | Strict NOR flash simulator with power-cut and fault injection, for host builds and tests of the file system and record log | 3.6 KB | — | 700–710 B | — | No⁶⁷ |
 | [SLC NAND Flash Simulator](docs/_storage/ssfnandsim.md) | Strict SLC NAND flash simulator with ECC, power-cut, fault and bad-block injection, for host builds and tests of the NAND-to-NOR layer | 2.8 KB | — | 632 B | — | No⁶⁷ |
 
 ⁶⁶ Each mounted volume has its own lock with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` enabled; `SSFFSFormat()` takes none, and two volumes on one device need the port to lock the bus. See [ssffs Threads](docs/_storage/ssffs.md#notes).
@@ -335,7 +335,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 
 ⁶⁹ Each mounted volume has its own lock with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` enabled; a reader is used by one thread at a time; `SSFFSRFormat()` takes no lock, and two volumes on one device need the port to lock the bus. See [ssffsr Threads](docs/_storage/ssffsr.md#notes).
 
-⁷⁰ ssffsr's own frames; add the port's program call. With [`ssffssim`](docs/_storage/ssffssim.md) as the port the measured peak is 1.2–2.9 KB. See [ssffsr Resources](docs/_storage/ssffsr.md#resources).
+⁷⁰ ssffsr's own frames; add the port's program call. With [`ssffssim`](docs/_storage/ssffssim.md) as the port the measured peak is 1.7–2.9 KB. See [ssffsr Resources](docs/_storage/ssffsr.md#resources).
 
 ⁷¹ ssfnand's own frames; add the port's deepest call. With [`ssfnandsim`](docs/_storage/ssfnandsim.md) as the port the measured peak is 944 B. See [ssfnand Resources](docs/_storage/ssfnand.md#resources).
 

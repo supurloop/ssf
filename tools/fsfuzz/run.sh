@@ -10,10 +10,11 @@
 #
 # Fault modes:
 #   ssffs:   none; cut (power cuts); fail (cuts, program and erase failures); weak (a cut leaves
-#            bits that later read back as they were); decay1 (one decayed bit or unreadable unit);
-#            decayN (many, with cuts); rdfault (one-time read faults); forge (cuts, and records
-#            forged or copied elsewhere without the key while unmounted; encrypted only). decayN
-#            and rdfault accept any content ever written to the name
+#            bits that later read back as they were, or either way on each read); decay1 (one
+#            decayed bit or unreadable unit); decayN (many, with cuts); rdfault (one-time read
+#            faults); forge (cuts, and records forged or copied elsewhere without the key while
+#            unmounted; encrypted only). decayN and rdfault accept any content ever written to
+#            the name
 #   ssffsr:  1 cuts; 2 cuts and failures; 3 cuts and single decay events; 4 everything at once
 #            (safety checks only)
 #

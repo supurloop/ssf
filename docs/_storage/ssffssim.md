@@ -25,8 +25,8 @@ injects power cuts, device failures, bit decay and read errors.
   of `SSFFSFormat()`/`SSFFSMount()` (or the `ssffsr` equivalents), which check that its
   geometry matches their build.
 - **Strict rules (trap via `SSF_REQUIRE`):** accesses stay inside the device; programs are
-  program-unit aligned in offset and length and touch only `0xFF` (or decayed) bytes; erases
-  are whole, aligned sectors. No pages: a program may be any length.
+  program-unit aligned in offset and length and touch only `0xFF` (or decayed, or marginal)
+  bytes; erases are whole, aligned sectors. No pages: a program may be any length.
 - **Op:** one `SSFFSSimProgram()` or `SSFFSSimEraseStart()` call. Fault hooks count ops, not
   reads or busy polls; [`SSFFSSimReadFaultAt()`](#ssffssimreadfaultat) counts reads instead.
 - **Erase in flight** ([`SSFFSSimSetEraseBusy()`](#ssffssimseterasebusy)): with busy polls N > 0
@@ -54,7 +54,11 @@ injects power cuts, device failures, bit decay and read errors.
   the same op.
 - **Decay:** a program may land on an erased byte that decayed (up to 8 tracked,
   `SSF_FS_SIM_MAX_DECAYED`).
-- **Deterministic:** torn patterns come from a PRNG seeded with zeros at init, or by
+- **Marginal bits** ([`SSFFSSimSetMarginal()`](#ssffssimsetmarginal)): every read returns a
+  marked bit as a seeded random 0 or 1 (up to 8 tracked, `SSF_FS_SIM_MAX_MARGINAL`); the stored
+  byte does not change. A program over its byte or an erase of its sector settles it. A program
+  may land on a byte whose only 0 bits are marginal.
+- **Deterministic:** torn patterns and marginal reads come from a PRNG seeded with zeros at init, or by
   `SSFFSSimSetSeed()`; a run is reproducible from its seed and op indexes.
 - **Counters:** an op cut other than clean counts; a clean cut, a failure, or an op while off
   does not.
@@ -125,9 +129,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.2 KB | — | 680–700 B | — |
+| 3.6 KB | — | 700–710 B | — |
 
-- `SSFFSSim_t` is caller-owned: 256 bytes, plus the device memory and the optional
+- `SSFFSSim_t` is caller-owned: 304 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).
 
 <a id="api-summary"></a>
@@ -157,6 +161,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFFSSimPowerOn(sim)`](#ssffssimpoweron) | Restore power after a cut |
 | [`void SSFFSSimFlipBit(sim, offset, bit)`](#ssffssimflipbit) | Invert a stored bit |
 | [`bool SSFFSSimSetUnreadable(sim, offset)`](#ssffssimsetunreadable) | Make a unit fail reads |
+| [`bool SSFFSSimSetMarginal(sim, offset, bit)`](#ssffssimsetmarginal) | Make a bit read either way at random |
 | [`void SSFFSSimGetGeometry(sim, sectorCountOut, sectorSizeOut, programUnitOut)`](#ssffssimgetgeometry) | Read back the geometry |
 | [`void SSFFSSimGetCounters(sim, countersOut)`](#ssffssimgetcounters) | Read the op counters |
 | [`void SSFFSSimResetCounters(sim)`](#ssffssimresetcounters) | Zero the op counters |
@@ -513,6 +518,26 @@ Makes reads that touch the program unit holding `offset` fail until its sector i
 
 **Returns:** `true` if the unit is (now) unreadable; `false` if `SSF_FS_SIM_MAX_UNREADABLE`
 units are already marked.
+
+<a id="ssffssimsetmarginal"></a>
+
+### [↑](#functions) [`bool SSFFSSimSetMarginal()`](#functions)
+
+```c
+bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
+```
+
+Makes every read return the bit as a seeded random 0 or 1, as a cut can leave it, until a program
+over its byte or an erase of its sector. Not an op; works while off.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `offset` | in | `uint32_t` | Byte offset in the device, below 2^29 - 1 |
+| `bit` | in | `uint8_t` | 0 to 7 |
+
+**Returns:** `true` if the bit is (now) marginal; `false` if `SSF_FS_SIM_MAX_MARGINAL` bits are
+already marked.
 
 <a id="ssffssimgetgeometry"></a>
 

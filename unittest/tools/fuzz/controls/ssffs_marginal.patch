@@ -1,0 +1,31 @@
+Control: Reads repeat until two copies agree, trapping after three: C03 under F07; mode 2 aborts.
+Harness: ssffs
+Expect: SSF assertion .*\(accidental damage\)
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -625,8 +625,22 @@
+ 
+     /* Was the flash seen not to answer? Nothing more is asked of it */
+     if (vol->readGuard == SSF_FS_GUARD_SILENT) return false;
+-    return SSF_FS_PORT_READ(vol->ctx, offset, buf, len) ||
+-           (_SSFFSIsReadWorthwhile(vol) && SSF_FS_PORT_READ(vol->ctx, offset, buf, len));
++    if ((SSF_FS_PORT_READ(vol->ctx, offset, buf, len) ||
++         (_SSFFSIsReadWorthwhile(vol) && SSF_FS_PORT_READ(vol->ctx, offset, buf, len))) == false)
++    { return false; }
++    {
++        uint8_t again[64];
++        uint8_t tries = 0;
++
++        while ((len <= sizeof(again)) && SSF_FS_PORT_READ(vol->ctx, offset, again, len) &&
++               (memcmp(again, buf, len) != 0))
++        {
++            memcpy(buf, again, len);
++            tries++;
++            SSF_ASSERT(tries < 3u);
++        }
++    }
++    return true;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

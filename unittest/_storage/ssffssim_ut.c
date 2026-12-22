@@ -482,6 +482,83 @@ static void _SSFFSSimUTReadOutage(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSFFSSimSetMarginal(): the bit reads either way at random on each read, the stored */
+/* byte and other bits unchanged, until a program over its byte or an erase of its sector.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTMarginal(size_t pu)
+{
+    SSFFSSim_t sim;
+    uint8_t data[16];
+    uint8_t b;
+    uint32_t ones = 0;
+    uint32_t i;
+
+    _SSFFSSimUTInit(&sim, pu);
+    /* Bit 2 of byte 3 (erased): only that bit varies, both ways, from read to read */
+    SSF_ASSERT(SSFFSSimSetMarginal(&sim, 3, 2));
+    for (i = 0; i < 64u; i++)
+    {
+        SSF_ASSERT(SSFFSSimRead(&sim, 0, data, sizeof(data)));
+        SSF_ASSERT((data[3] | 0x04u) == 0xffu);
+        data[3] = 0xffu;
+        SSF_ASSERT(_SSFFSSimUTAllEqual(data, sizeof(data), 0xffu));
+        SSF_ASSERT(SSFFSSimRead(&sim, 3, &b, 1));
+        if ((b & 0x04u) != 0) ones++;
+    }
+    SSF_ASSERT((ones > 8u) && (ones < 56u));
+    SSF_ASSERT(_ssfFSSimUTMem[3] == 0xffu);
+    /* A read not covering it is untouched; the same bit again is no new mark */
+    SSF_ASSERT(SSFFSSimRead(&sim, 4, data, 4));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(data, 4, 0xffu));
+    SSF_ASSERT(SSFFSSimSetMarginal(&sim, 3, 2));
+    SSF_ASSERT(sim.marginalCount == 1u);
+
+    /* A program over its byte makes it stable */
+    memset(data, 0xa5, sizeof(data));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, data, sizeof(data)));
+    for (i = 0; i < 16u; i++) { SSF_ASSERT(SSFFSSimRead(&sim, 3, &b, 1) && (b == 0xa5u)); }
+
+    /* A marked programmed 0 reads either way too; an erase of its sector makes it stable */
+    SSF_ASSERT(SSFFSSimSetMarginal(&sim, 0, 1));
+    for (i = 0, ones = 0; i < 64u; i++)
+    { SSF_ASSERT(SSFFSSimRead(&sim, 0, &b, 1)); if ((b & 0x02u) != 0) ones++; }
+    SSF_ASSERT((ones > 8u) && (ones < 56u));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    while (SSFFSSimIsBusy(&sim)) { }
+    for (i = 0; i < 16u; i++) { SSF_ASSERT(SSFFSSimRead(&sim, 0, &b, 1) && (b == 0xffu)); }
+    SSF_ASSERT(sim.marginalCount == 0u);
+
+    /* A byte 0 only in a marginal bit may be programmed again; that settles it */
+    memset(data, 0xff, sizeof(data));
+    data[0] = 0xfbu;
+    SSF_ASSERT(SSFFSSimProgram(&sim, 32, data, sizeof(data)));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 32, data, sizeof(data)));
+    SSF_ASSERT(SSFFSSimSetMarginal(&sim, 32, 2));
+    data[0] = 0x0fu;
+    SSF_ASSERT(SSFFSSimProgram(&sim, 32, data, sizeof(data)));
+    SSF_ASSERT(sim.marginalCount == 0u);
+    for (i = 0; i < 16u; i++) { SSF_ASSERT(SSFFSSimRead(&sim, 32, &b, 1) && (b == 0x0bu)); }
+    /* An erase of another sector keeps it; the table is full at SSF_FS_SIM_MAX_MARGINAL */
+    for (i = 0; i < SSF_FS_SIM_MAX_MARGINAL; i++)
+    { SSF_ASSERT(SSFFSSimSetMarginal(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + i, 0)); }
+    SSF_ASSERT(SSFFSSimSetMarginal(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + i, 0) == false);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    while (SSFFSSimIsBusy(&sim)) { }
+    SSF_ASSERT(sim.marginalCount == SSF_FS_SIM_MAX_MARGINAL);
+
+    /* While off, reads fail as for any byte */
+    SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFFSSimRead(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, &b, 1) == false);
+    SSFFSSimPowerOn(&sim);
+
+    SSF_ASSERT_TEST(SSFFSSimSetMarginal(NULL, 0, 0));
+    SSF_ASSERT_TEST(SSFFSSimSetMarginal(&sim, 0, 8));
+    SSF_ASSERT_TEST(SSFFSSimSetMarginal(&sim, (uint32_t)sim.memSize, 0));
+    SSFFSSimDeInit(&sim);
+    SSF_ASSERT_TEST(SSFFSSimSetMarginal(&sim, 0, 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFFSSimReadFaultAt(): the readIndex-th read covering offset fails, or returns its  */
 /* byte with bit 0 inverted; once; other reads, the device and ops are unaffected.               */
 /* --------------------------------------------------------------------------------------------- */
@@ -870,6 +947,8 @@ void SSFFSSimUnitTest(void)
     _SSFFSSimUTReadFaults(16);
     _SSFFSSimUTReadOutage(1);
     _SSFFSSimUTReadOutage(16);
+    _SSFFSSimUTMarginal(1);
+    _SSFFSSimUTMarginal(16);
     _SSFFSSimUTBusy(1);
     _SSFFSSimUTBusy(16);
     _SSFFSSimUTFailKinds(1);

@@ -502,7 +502,7 @@ static void applyRevert(void)
     if (done) { gInjected = true; gSt.flips += done; }
 }
 
-/* After a cut: weak mode may let torn bits read erased again, now or later. */
+/* After a cut: weak mode may let torn bits read erased again, now or later, or either way. */
 static void weakAfterCut(void)
 {
     uint32_t cand[4096]; uint8_t cbit[4096];
@@ -522,6 +522,16 @@ static void weakAfterCut(void)
     else
     { for (i = 0; i < nc && gRevertN < 64; i++) { gRevertOff[gRevertN] = cand[i]; gRevertBit[gRevertN] = cbit[i]; gRevertN++; } } /* all (up to 64) */
     gRevertEC = gEC[gRevertOff[0] / SS];
+    /* A third of the time they are marginal instead: each read returns them either way (F07) */
+    if (rnd(3) == 0)
+    {
+        uint32_t set = 0;
+        for (i = 0; i < gRevertN; i++) { if (SSFFSSimSetMarginal(&gSim, gRevertOff[i], gRevertBit[i])) set++; }
+        tr("WEAK: torn program at %u len %u cleared %u bits; %u marginal", gTornOff, gTornLen, nc, set);
+        gRevertDone = true;
+        if (set) { gInjected = true; gSt.flips += set; }
+        return;
+    }
     tr("WEAK: torn program at %u len %u cleared %u bits; %u will revert", gTornOff, gTornLen, nc, gRevertN);
     if (rnd(4) == 0) applyRevert();
     else { gRevertScheduled = true; gRevertAt = gOp + 1 + rnd(40); }

@@ -25,6 +25,8 @@
 /*     wrapping the simulator's port calls;                                                      */
 /*   - an SSF assertion outside the checked calls: a harness error;                              */
 /*   - in mode 2, any SSF assertion, or a call that runs out the time limit (C03).               */
+/* In mode 2, after a cut, a nonzero byte 17 also makes 1 to 8 bits of the cut op marginal: each */
+/* read returns them either way at random until rewritten (F07, SSFFSSimSetMarginal()).          */
 /* Allowed (decisions D1, D2 of the plan): in modes 0 and 1 an SSF assertion or a time-out ends  */
 /* the input; each is counted by place and the counts are printed at exit.                       */
 /*                                                                                               */
@@ -151,10 +153,15 @@ bool __wrap_SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t le
     return __real_SSFFSSimRead(ctx, offset, dataOut, len);
 }
 
+/* The range of the last program or erase made with the power on: after a cut, the cut op's */
+static uint32_t _lastOff;
+static uint32_t _lastLen;
+
 bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 {
     _ctxOK = (ctx == (void *)&_sim);
     _FZRange("program", offset, len);
+    if (_sim.isPoweredOff == false) { _lastOff = offset; _lastLen = (uint32_t)len; }
     return __real_SSFFSSimProgram(ctx, offset, data, len);
 }
 
@@ -162,6 +169,7 @@ bool __wrap_SSFFSSimEraseStart(void *ctx, uint32_t offset)
 {
     _ctxOK = (ctx == (void *)&_sim) && ((offset % SSF_FSR_SECTOR_SIZE) == 0u);
     _FZRange("erase", offset, SSF_FSR_SECTOR_SIZE);
+    if (_sim.isPoweredOff == false) { _lastOff = offset; _lastLen = SSF_FSR_SECTOR_SIZE; }
     return __real_SSFFSSimEraseStart(ctx, offset);
 }
 
@@ -421,6 +429,17 @@ static void _FZAccidental(const uint8_t *in, size_t n, unsigned b)
         SSFFSRUnmount(&_vol);
     }
     _inCall = 0;
+    /* F07: after a cut, if g[17] is not 0, 1 to 8 bits of the cut op read either way at random */
+    if (_sim.isPoweredOff && (g[17] != 0) && (_lastLen > 0u))
+    {
+        for (i = 0; i < (1u + (g[17] % 8u)); i++)
+        {
+            uint32_t off = (((uint32_t)g[18u + (i % 4u)] << 8) | g[22u + (i % 4u)]) ^ (i * 7919u);
+
+            (void)SSFFSSimSetMarginal(&_sim, _lastOff + (off % _lastLen),
+                                      (uint8_t)(((g[17] >> 3) + i) & 7u));
+        }
+    }
     SSFFSSimPowerOn(&_sim);
     /* One kind of damage, F03 is the failure above */
     damage = g[11] % 5u;

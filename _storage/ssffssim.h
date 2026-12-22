@@ -77,6 +77,9 @@ typedef enum
 /* Most bytes with a decayed erased bit (1 -> 0) one instance tracks between erases */
 #define SSF_FS_SIM_MAX_DECAYED (8u)
 
+/* Most marginal bits (each read returns a seeded random value) one instance tracks at once */
+#define SSF_FS_SIM_MAX_MARGINAL (8u)
+
 typedef struct
 {
     uint64_t reads;
@@ -117,6 +120,8 @@ typedef struct
     uint16_t unreadableCount;
     uint32_t decayed[SSF_FS_SIM_MAX_DECAYED];
     uint16_t decayedCount;
+    uint32_t marginal[SSF_FS_SIM_MAX_MARGINAL];   /* Byte offset x 8 + bit */
+    uint16_t marginalCount;
     uint32_t eraseBusy;                /* Busy polls each erase start leaves in flight */
     uint32_t busyRemaining;
     uint32_t busyOffset;               /* Sector offset of the erase in flight */
@@ -147,6 +152,7 @@ void SSFFSSimReadOutageAt(SSFFSSim_t *sim, uint32_t readIndex, uint32_t count);
 void SSFFSSimPowerOn(SSFFSSim_t *sim);
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset);
+bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCountOut, size_t *sectorSizeOut,
                          size_t *programUnitOut);
 void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *countersOut);

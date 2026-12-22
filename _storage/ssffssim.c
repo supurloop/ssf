@@ -253,6 +253,65 @@ static bool _SSFFSSimIsUnreadable(const SSFFSSim_t *sim, uint32_t offset, size_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Forgets marginal bits in len bytes at offset (programmed or erased): they read stably again.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimForgetMarginal(SSFFSSim_t *sim, uint32_t offset, size_t len)
+{
+    uint16_t i;
+    uint16_t j;
+    uint32_t at;
+
+    SSF_REQUIRE(sim != NULL);
+
+    for (i = 0, j = 0; i < sim->marginalCount; i++)
+    {
+        at = sim->marginal[i] >> 3;
+        if ((at < offset) || ((at - offset) >= len)) { sim->marginal[j] = sim->marginal[i]; j++; }
+    }
+    sim->marginalCount = j;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the marginal bits of the byte at offset as a mask, 0 if none.                         */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFFSSimMarginalMask(const SSFFSSim_t *sim, uint32_t offset)
+{
+    uint8_t mask = 0;
+    uint16_t i;
+
+    SSF_REQUIRE(sim != NULL);
+
+    for (i = 0; i < sim->marginalCount; i++)
+    {
+        if ((sim->marginal[i] >> 3) == offset) mask |= (uint8_t)(1u << (sim->marginal[i] & 7u));
+    }
+    return mask;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Gives each marginal bit in the len bytes read at offset into dataOut a seeded random value.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimReadMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t *dataOut, size_t len)
+{
+    uint8_t r;
+    uint16_t i;
+    uint32_t at;
+    uint8_t bit;
+
+    SSF_REQUIRE((sim != NULL) && (dataOut != NULL));
+
+    for (i = 0; i < sim->marginalCount; i++)
+    {
+        at = sim->marginal[i] >> 3;
+        if ((at < offset) || ((at - offset) >= len)) continue;
+        bit = (uint8_t)(1u << (sim->marginal[i] & 7u));
+        _SSFFSSimRandom(sim, &r, 1);
+        if ((r & 1u) != 0) dataOut[at - offset] |= bit;
+        else dataOut[at - offset] &= (uint8_t)~bit;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Sets the sector at offset to 0xFF and clears its unreadable marks and decayed bytes.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimEraseApply(SSFFSSim_t *sim, uint32_t offset)
@@ -272,6 +331,7 @@ static void _SSFFSSimEraseApply(SSFFSSim_t *sim, uint32_t offset)
     }
     sim->unreadableCount = j;
     _SSFFSSimForgetDecayed(sim, offset, sim->sectorSize);
+    _SSFFSSimForgetMarginal(sim, offset, sim->sectorSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -420,6 +480,7 @@ bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
         }
     }
     memcpy(dataOut, &sim->mem[offset], len);
+    _SSFFSSimReadMarginal(sim, offset, dataOut, len);
     if (isFlip) dataOut[sim->readFaultOffset - offset] ^= 1u;
     sim->counters.reads++;
     sim->counters.bytesRead += len;
@@ -443,8 +504,13 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     SSF_REQUIRE(((offset % sim->programUnit) == 0) && ((len % sim->programUnit) == 0));
     SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
     _SSFFSSimWait(sim);
+    /* Erased, decayed, or 0 only in marginal bits (a program settles those) */
     for (i = 0; i < len; i++)
-    { SSF_REQUIRE((sim->mem[offset + i] == 0xffu) || _SSFFSSimIsDecayed(sim, offset + i)); }
+    {
+        SSF_REQUIRE((sim->mem[offset + i] == 0xffu) || _SSFFSSimIsDecayed(sim, offset + i) ||
+                    ((sim->mem[offset + i] | _SSFFSSimMarginalMask(sim, offset + (uint32_t)i)) ==
+                     0xffu));
+    }
 
     op = _SSFFSSimNextOp(sim);
     switch (op)
@@ -454,6 +520,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
         /* A program only clears bits: a decayed 0 stays 0 */
         for (i = 0; i < len; i++) sim->mem[offset + i] &= data[i];
         _SSFFSSimForgetDecayed(sim, offset, len);
+        _SSFFSSimForgetMarginal(sim, offset, len);
         break;
     case SSF_FS_SIM_OP_FAIL_SILENT:
         /* Reported programmed, nothing changes */
@@ -724,6 +791,29 @@ bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset)
     if (sim->unreadableCount >= SSF_FS_SIM_MAX_UNREADABLE) return false;
     sim->unreadable[sim->unreadableCount] = unit;
     sim->unreadableCount++;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the bit now reads a seeded random value on every read until a program over    */
+/* its byte or an erase of its sector, false if SSF_FS_SIM_MAX_MARGINAL bits are already marked. */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit)
+{
+    uint32_t key;
+    uint16_t i;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE(offset < sim->memSize);
+    SSF_REQUIRE(offset < (UINT32_MAX >> 3));
+    SSF_REQUIRE(bit < 8u);
+
+    key = (offset << 3) | bit;
+    for (i = 0; i < sim->marginalCount; i++) { if (sim->marginal[i] == key) return true; }
+    if (sim->marginalCount >= SSF_FS_SIM_MAX_MARGINAL) return false;
+    sim->marginal[sim->marginalCount] = key;
+    sim->marginalCount++;
     return true;
 }
 

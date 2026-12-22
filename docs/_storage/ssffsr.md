@@ -505,7 +505,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
   Mount (1168 B), then a Service that opens a sector (992 B); with it, Mount and Format deriving
-  keys (2.9 KB and 2.6 KB). With `ssffssim` as the port the measured peak is 1.2–2.9 KB.
+  keys (2.9 KB and 2.6 KB). With `ssffssim` as the port the measured peak is 1.7–2.9 KB.
   `tools/fsresources/run.sh` fails on a peak above this range, a heap call, static RAM,
   recursion or a VLA.
 - `SSFFSRVol_t` is 152 bytes (296 encrypted, plus a mutex with thread support), `SSFFSRReader_t`

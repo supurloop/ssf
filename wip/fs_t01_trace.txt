@@ -347,9 +347,10 @@ AR17 PINNED   _SSFFSUTEraseFailTwo: on 2 sectors a write's erase failing (each k
               DEVICE.
 AR20 PINNED   _SSFFSUTNoAnswer: a header that reads but does not decode gives NOT_FORMATTED.
 AS01 SEE      N01, N02, N03.
-AS02 PART     _SSFFSUTEncrypt: a damaged newest version gives the older one, OLDER_VERSION.
-              _SSFFSUTVolumeSalt: another volume's records under the same key and salt read OK. GAP:
-              a whole older image, and a whole image of another volume, mounting and reading.
+AS02 PINNED   _SSFFSUTEncrypt: a damaged newest version gives the older one, OLDER_VERSION.
+              _SSFFSUTVolumeSalt: another volume's records under the same key and salt read OK.
+              _SSFFSUTWholeImage: a whole older image of the volume, and a whole image of another
+              volume under the same key with another salt, each mount OK and read as they were.
 AS04 PINNED   _SSFFSUTAuth: altered headers give KEY or MISMATCH with the right key.
               _SSFFSUTEncrypt: the encrypted flag cleared in every header with good CRCs; Mount with
               the key gives KEY, without it OK, and ReadFile returns the tag and ciphertext as the

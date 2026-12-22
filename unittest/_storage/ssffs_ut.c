@@ -7353,6 +7353,57 @@ static void _SSFFSUTVolumeSaltMove(bool isSameSalt)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that whole images are genuine (AS02 limit, N04): an older image of this volume,    */
+/* and an image of another volume under the same key (another salt), each mount with the key   */
+/* and read OK as they were.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTWholeImage(void)
+{
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    const size_t len = SSF_FS_UT_SMALL;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+
+    _ssfFSUTKeyOpt = _ssfFSUTKey;
+
+    /* This volume: "a" (seed 1) kept as an image; then "a" rewritten (seed 3) and "b" added */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, 1), len, &outcome));
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTMem));
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_FEW_SECTORS);
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, 3), len, &outcome));
+    SSF_ASSERT(SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(len, 4), len, &outcome));
+    SSFFSUnmount(&vol);
+    /* The older image put back: it mounts and reads as it was */
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_FEW_SECTORS, &outcome));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "a", len, 1, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckAbsent(&vol, "b");
+    SSFFSUnmount(&vol);
+
+    /* Another volume, same key, another salt: "c" (seed 5), kept as an image */
+    _SSFFSUTFlipSalt();
+    _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
+    SSF_ASSERT(SSFFSWriteFile(&vol, "c", _SSFFSUTPattern(len, 5), len, &outcome));
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTMem));
+    _SSFFSUTFlipSalt();
+    /* This volume again with "a"; the other's image put in its place mounts and reads */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, 1), len, &outcome));
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_FEW_SECTORS, &outcome));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "c", len, 5, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckAbsent(&vol, "a");
+    SSFFSUnmount(&vol);
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests encrypted volumes (FS-M08): round trips, sizes, R02 by tag, KEY outcomes, key     */
 /* zeroization, tamper cases (D57) and the workloads and threads on an encrypted volume.         */
 /* --------------------------------------------------------------------------------------------- */
@@ -10756,6 +10807,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTEmptyAtTop();
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     _SSFFSUTVolumeSalt();
+    _SSFFSUTWholeImage();
 #endif
 #if SSF_FS_UT_MAX_FILE_FITS == 1
     _SSFFSUTMaxFile();

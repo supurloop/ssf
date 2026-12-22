@@ -67,6 +67,65 @@
 #include "ssfdec.h"
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if *unixSysInOut moved by zoneOffsetMin minutes stays within the system date     */
+/* limits, with *unixSysInOut moved, else false.                                                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFISO8601UnixToLocal(SSFPortTick_t *unixSysInOut, int16_t zoneOffsetMin)
+{
+    int64_t sunix;
+    int64_t zoneOffsetSys;
+
+    SSF_REQUIRE(unixSysInOut != NULL);
+
+    sunix = (int64_t)(*unixSysInOut);
+    zoneOffsetSys = ((SSFPortTick_t)zoneOffsetMin) * SSFDTIME_SEC_IN_MIN * SSF_TICKS_PER_SEC;
+
+    /* Adjust local time within allowed system date limits */
+    if (((zoneOffsetSys < 0) &&
+         ((sunix + zoneOffsetSys) < ((int64_t)SSFDTIME_UNIX_EPOCH_SYS_MIN))) ||
+        ((zoneOffsetSys >= 0) &&
+         ((sunix + zoneOffsetSys) > ((int64_t)SSFDTIME_UNIX_EPOCH_SYS_MAX))))
+    { return false; }
+    *unixSysInOut = (uint64_t)(sunix + zoneOffsetSys);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes the zone suffix for zone and zoneOffsetMin to isoStrOut: Z, +hh, +hh:mm or nothing for */
+/* local time. +hh is written as +hh:mm when the offset is not whole hours.                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFISO8601PutZone(SSFISO8601Zone_t zone, int16_t zoneOffsetMin,
+                               SSFCStrOut_t isoStrOut, size_t isoStrSize)
+{
+    size_t offset = 0;
+    uint16_t zoneOffsetMinAbs = (uint16_t)abs(zoneOffsetMin);
+
+    SSF_REQUIRE(isoStrOut != NULL);
+
+    /* UTC or local time? */
+    if (zone == SSF_ISO8601_ZONE_UTC)
+    {
+        isoStrOut[0] = 'Z';
+        isoStrOut[1] = 0;
+        return;
+    }
+    if ((zone != SSF_ISO8601_ZONE_OFFSET_HH) && (zone != SSF_ISO8601_ZONE_OFFSET_HHMM)) return;
+
+    /* No, an offset: the sign and hours, and the minutes if asked for or not whole hours */
+    if (zoneOffsetMin < 0) { isoStrOut[offset] = '-'; }
+    else { isoStrOut[offset] = '+'; }
+    offset++;
+    offset += SSFDecUIntToStrPadded(zoneOffsetMinAbs / SSFDTIME_MIN_IN_HOUR, &isoStrOut[offset],
+                                    isoStrSize - offset, 2, '0');
+    if ((zone == SSF_ISO8601_ZONE_OFFSET_HHMM) || ((zoneOffsetMinAbs % SSFDTIME_MIN_IN_HOUR) != 0))
+    {
+        isoStrOut[offset] = ':'; offset++;
+        (void)SSFDecUIntToStrPadded(zoneOffsetMinAbs % SSFDTIME_MIN_IN_HOUR, &isoStrOut[offset],
+                                    isoStrSize - offset, 2, '0');
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Converts from unixSys to ISO time.                                                            */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFISO8601UnixToISO(SSFPortTick_t unixSys, bool secPrecision, bool secPseudoPrecision,
@@ -75,10 +134,6 @@ bool SSFISO8601UnixToISO(SSFPortTick_t unixSys, bool secPrecision, bool secPseud
 {
     SSFDTimeStruct_t ts;
     size_t offset = 0;
-    char offsetSign = '+';
-    int64_t zoneOffsetSys;
-    int64_t sunix;
-    uint16_t zoneOffsetMinAbs = 0;
 
     SSF_REQUIRE(isoStrOut != NULL);
 #if SSF_DTIME_SYS_PREC == 9
@@ -110,44 +165,32 @@ bool SSFISO8601UnixToISO(SSFPortTick_t unixSys, bool secPrecision, bool secPseud
         (zone == SSF_ISO8601_ZONE_OFFSET_HHMM))
     {
         /* Yes, adjust unix to local time before struct conversion */
-        sunix = (int64_t)unixSys;
-        zoneOffsetSys = ((SSFPortTick_t)zoneOffsetMin) * SSFDTIME_SEC_IN_MIN * SSF_TICKS_PER_SEC;
-
-        /* Adjust local time within allowed system date limits */
-        if (((zoneOffsetSys < 0) &&
-             ((sunix + zoneOffsetSys) < ((int64_t)SSFDTIME_UNIX_EPOCH_SYS_MIN))) ||
-            ((zoneOffsetSys >= 0) &&
-             ((sunix + zoneOffsetSys) > ((int64_t)SSFDTIME_UNIX_EPOCH_SYS_MAX))))
-        { return false; }
-        unixSys = (uint64_t)(((int64_t)unixSys) + zoneOffsetSys);
-        zoneOffsetMinAbs = (uint16_t)abs(zoneOffsetMin);
+        if (_SSFISO8601UnixToLocal(&unixSys, zoneOffsetMin) == false) return false;
     }
 
     if (SSFDTimeUnixToStruct(unixSys, &ts, sizeof(ts)) == false) { return false; }
 
-        offset += SSFDecUIntToStr(((uint64_t)ts.year) + SSFDTIME_EPOCH_YEAR, &isoStrOut[offset], isoStrSize - offset);
-        isoStrOut[offset] = '-'; offset++;
-        offset += SSFDecUIntToStrPadded(((uint64_t)ts.month) + 1, &isoStrOut[offset], isoStrSize - offset, 2, '0');
-        isoStrOut[offset] = '-'; offset++;
-        offset += SSFDecUIntToStrPadded(((uint64_t)ts.day) + 1, &isoStrOut[offset], isoStrSize - offset, 2, '0');
-        isoStrOut[offset] = 'T'; offset++;
-        offset += SSFDecUIntToStrPadded(ts.hour, &isoStrOut[offset], isoStrSize - offset, 2, '0');
-        isoStrOut[offset] = ':'; offset++;
-        offset += SSFDecUIntToStrPadded(ts.min, &isoStrOut[offset], isoStrSize - offset, 2, '0');
-        isoStrOut[offset] = ':'; offset++;
-        offset += SSFDecUIntToStrPadded(ts.sec, &isoStrOut[offset], isoStrSize - offset, 2, '0');
+    offset += SSFDecUIntToStr(((uint64_t)ts.year) + SSFDTIME_EPOCH_YEAR, &isoStrOut[offset],
+                              isoStrSize - offset);
+    isoStrOut[offset] = '-'; offset++;
+    offset += SSFDecUIntToStrPadded(((uint64_t)ts.month) + 1, &isoStrOut[offset],
+                                    isoStrSize - offset, 2, '0');
+    isoStrOut[offset] = '-'; offset++;
+    offset += SSFDecUIntToStrPadded(((uint64_t)ts.day) + 1, &isoStrOut[offset],
+                                    isoStrSize - offset, 2, '0');
+    isoStrOut[offset] = 'T'; offset++;
+    offset += SSFDecUIntToStrPadded(ts.hour, &isoStrOut[offset], isoStrSize - offset, 2, '0');
+    isoStrOut[offset] = ':'; offset++;
+    offset += SSFDecUIntToStrPadded(ts.min, &isoStrOut[offset], isoStrSize - offset, 2, '0');
+    isoStrOut[offset] = ':'; offset++;
+    offset += SSFDecUIntToStrPadded(ts.sec, &isoStrOut[offset], isoStrSize - offset, 2, '0');
 
     /* Request to add system sec precision? */
     if (secPrecision)
     {
         isoStrOut[offset] = '.'; offset++;
-#if SSF_DTIME_SYS_PREC == 3
-        offset += SSFDecUIntToStrPadded(ts.fsec, &isoStrOut[offset], isoStrSize - offset, 3, '0');
-#elif SSF_DTIME_SYS_PREC == 6
-        offset += SSFDecUIntToStrPadded(ts.fsec, &isoStrOut[offset], isoStrSize - offset, 6, '0');
-#elif SSF_DTIME_SYS_PREC == 9
-        offset += SSFDecUIntToStrPadded(ts.fsec, &isoStrOut[offset], isoStrSize - offset, 9, '0');
-#endif
+        offset += SSFDecUIntToStrPadded(ts.fsec, &isoStrOut[offset], isoStrSize - offset,
+                                        SSF_DTIME_SYS_PREC, '0');
     }
 
     /* Request to add pseudo sec precision? */
@@ -158,32 +201,8 @@ bool SSFISO8601UnixToISO(SSFPortTick_t unixSys, bool secPrecision, bool secPseud
                                         3, '0');
     }
 
-    /* Is compact zone offset requested and possible? */
-    if ((zone == SSF_ISO8601_ZONE_OFFSET_HH) && ((zoneOffsetMinAbs % SSFDTIME_MIN_IN_HOUR) != 0))
-    /* No, must print full zone offset */
-    { zone = SSF_ISO8601_ZONE_OFFSET_HHMM; }
-
-    switch(zone)
-    {
-        case SSF_ISO8601_ZONE_UTC:
-            isoStrOut[offset] = 'Z'; offset++;
-            isoStrOut[offset] = 0;
-        break;
-        case SSF_ISO8601_ZONE_OFFSET_HH:
-            if (zoneOffsetMin < 0) { offsetSign = '-'; }
-            isoStrOut[offset] = offsetSign; offset++;
-            offset += SSFDecUIntToStrPadded(zoneOffsetMinAbs / SSFDTIME_MIN_IN_HOUR, &isoStrOut[offset], isoStrSize - offset, 2, '0');
-        break;
-        case SSF_ISO8601_ZONE_OFFSET_HHMM:
-            if (zoneOffsetMin < 0) { offsetSign = '-'; }
-            isoStrOut[offset] = offsetSign; offset++;
-            offset += SSFDecUIntToStrPadded(zoneOffsetMinAbs / SSFDTIME_MIN_IN_HOUR, &isoStrOut[offset], isoStrSize - offset, 2, '0');
-            isoStrOut[offset] = ':'; offset++;
-            offset += SSFDecUIntToStrPadded(zoneOffsetMinAbs % SSFDTIME_MIN_IN_HOUR, &isoStrOut[offset], isoStrSize - offset, 2, '0');
-        break;
-        default:
-        break;
-    }
+    /* Zone suffix */
+    _SSFISO8601PutZone(zone, zoneOffsetMin, &isoStrOut[offset], isoStrSize - offset);
     return true;
 }
 

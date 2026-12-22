@@ -5,7 +5,7 @@ Scope  : _time/ssfiso8601.c (381 raw lines, 2 functions, both above CC 20). With
          systems left out, SSFISO8601ISOToUnix (CC 79) is the worst function in the library.
 Goal   : no function above CC 20; same result and outputs for every input; public API
          (ssfiso8601.h) unchanged; no M4 stack peak or size growth the plan does not justify.
-Status : I0-I3 done; I4 next.
+Status : I0-I4 done; closing checks next.
 
 DECISIONS (2026-12-21)
 ---------
@@ -141,6 +141,24 @@ I3. ISOToUnix: the zone field as a helper (Z, +-HH, +-HH:MM, none per
 
 I4. UnixToISO: the local-time adjustment and the zone suffix as helpers; expected ~10. Its
     six lines over 100 columns and its stray indentation are fixed with it.
+                                                                                   DONE
+    Result: _SSFISO8601UnixToLocal(&unixSys, zoneOffsetMin) and _SSFISO8601PutZone(zone,
+      zoneOffsetMin, &isoStrOut[offset], size); UnixToISO 28 -> 18 (11 of it the preconditions
+      and the precision checks), helpers 5 and 7. The switch and the "HH not whole hours ->
+      HHMM" rewrite of zone became one rule: minutes are written for HHMM or when the offset is
+      not whole hours. The three SYS_PREC branches of the fraction became one call with
+      SSF_DTIME_SYS_PREC digits. Lines over 100 columns 6 -> 0; the fixed fields un-indented.
+      Stack and size: helpers inline; UnixToISO frame 96 B, peak 160 B, unchanged; text
+      1700 -> 1656 B (baseline 1739).
+      Mutants: 24, in the default build, 1e6 and 1e9 ticks: 18 caught in each. Equivalent, 6,
+      the same in all three:
+        - z_noff: the enum has only UTC, HH, HHMM and LOCAL, so "not HH or HHMM" is LOCAL.
+        - l_ge: a zero offset cannot pass the maximum, which unixSys was checked against.
+        - l_min, l_max, l_nomin, l_nomax: the local-time limits. SSFDTimeUnixToStruct() refuses
+          a time above the maximum with the same limit, and one below 1970 wraps to far above
+          it; either way false with the error string in the buffer. The check in
+          _SSFISO8601UnixToLocal therefore duplicates one in ssfdtime; kept, as it states the
+          limit where the offset is applied (no change in behaviour either way).
 
 I5. File split                                                                   NOT PLANNED
 

@@ -44,6 +44,7 @@ C09   Verified writes
       ssffsr_C09_prog                 _SSFFSRUTAppendFail
 C10   Damage does not stop the volume
       ssffs_C10                       _SSFFSUTMountLostSlot, _SSFFSUTModel
+      ssffsr_C10                      _SSFFSRUTMountTorn
 C11   Build and volume compatibility
       ssffs_C11_cnt                   _SSFFSUTMountSectors
       ssffs_C11_pu                    _SSFFSUTMountSectors

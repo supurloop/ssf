@@ -231,8 +231,8 @@ SUMMARY
 =====================================================================================================
 76 assurances.
 Implementation: MET 76, PARTLY 0, NOT MET 0
-Test: PROVEN 68, PARTLY 8, NONE 0
-  PARTLY: C01, C02, C03, C10, C13, AS06, LR17, LS08
+Test: PROVEN 69, PARTLY 7, NONE 0
+  PARTLY: C01, C02, C03, C13, AS06, LR17, LS08
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
 unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
@@ -270,8 +270,9 @@ C08    MET             PROVEN     ssffssim traps a second program of a unit. Mut
 C09    MET             PROVEN     ProgramVerify (ssffs.c:364, ssffsr.c:264) and blank checks.
                                   Mutants caught in both; ssffsr program-verify by a program that
                                   reports success and writes nothing (f72a2d59).
-C10    MET             PARTLY     Damaged slots and records are skipped at Mount. Mutant caught in
-                                  ssffs; none for ssffsr.
+C10    MET             PROVEN     Damaged slots and records are skipped at Mount. Mutants caught in
+                                  both: ssffs_C10, and ssffsr_C10 (a damaged or torn head record
+                                  fails Mount) by _SSFFSRUTMountTorn.
 C11    MET             PROVEN     Header fields compared (ssffs.c:966-972, ssffsr.c:171). 6 mutants
                                   caught. tools/fsbuildcheck compiles all 27 #error guards: each
                                   fails with its message just past its limit and compiles at it (63
@@ -483,16 +484,16 @@ T03 PARTLY. The simulator cannot make marginal bits or leave a unit unreadable f
      one read fault, always bit 0. FS-32 needed a probe of its own.
 T04 PARTLY. Cut sweeps are wide, but a cut in a later operation with an erase in flight is not
      swept.
-T05 MET. unittest/tools/mutants (8335b8ae): 190 mutants cover 73 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 191 mutants cover 73 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 168, 6 of them only since the tests added for this (f72a2d59). 22
-     survive them: 9 for a reason argued in its README (a second guard, a fault outside the spec, or
-     only a refusal that writes nothing); 9 are caught by tools/deadstack or tools/ctcheck (T09); 4
-     are seen only by checks not in the repo yet (race detector and outside decoder, T06 and T10).
+     states. The unit tests catch 171, 6 of them only since the tests added for this (f72a2d59) and
+     3 since item 17 and C10. 20 survive them: 9 for a reason argued in its README (a second guard,
+     a fault outside the spec, or only a refusal that writes nothing); 9 are caught by
+     tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10).
      C13, AS09 and LS10 have no mutant, with the reason in the README. The fuzzers have 5 controls
      of their own (unittest/tools/fuzz/controls).
-T06 PARTLY. The fsfuzz model and the pinned ssffs image are independent. ssffsr crypto has no
-     outside oracle.
+T06 MET. The fsfuzz model and the pinned ssffs image are independent; ssffsr keys, header tags
+     and records are checked against vectors made outside SSF (fsr_oracle.h, item 17).
 T07 MET. tools/fsfuzz, with seeds; ssffs at PU 1, 4 and 16 only. It did not find FS-31, FS-32 or
      FSR-9.
 T08 MET. fuzz_ssffs and fuzz_ssffsr in unittest/tools/fuzz with seeds and controls; asserts and

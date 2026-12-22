@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 190, about 3 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 191, about 3 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -67,7 +67,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-190 mutants cover 73 of the 76 entries. The unit tests catch 168; the tools catch 9 more. The
+191 mutants cover 73 of the 76 entries. The unit tests catch 171; the tools catch 11 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -82,7 +82,7 @@ why.
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
 | C08 | Flash rules | 2 | 2 |  |
 | C09 | Verified writes | 4 | 4 |  |
-| C10 | Damage does not stop the volume | 1 | 1 |  |
+| C10 | Damage does not stop the volume | 2 | 2 |  |
 | C11 | Build and volume compatibility | 6 | 6 |  |
 | C12 | Thread safety | 5 | 3 | `ssffs_C12_size`, `ssffsr_C12_stat` |
 | C13 | No heap, bounded RAM | 0 | 0 | No mutant: see below |
@@ -140,12 +140,12 @@ why.
 | LR20 | Service records do not hide data | 1 | 1 |  |
 | LR21 | Counter exhaustion is safe | 2 | 2 |  |
 | LS01 | Record confidentiality | 1 | 1 |  |
-| LS02 | Record authenticity, bound to its place | 3 | 2 | `ssffsr_LS02_non` |
+| LS02 | Record authenticity, bound to its place | 3 | 3 |  |
 | LS03 | Headers, window and cursors are authentic | 3 | 3 |  |
 | LS04 | Authentication failure is closed | 1 | 1 |  |
 | LS05 | The keystream never repeats | 2 | 2 |  |
 | LS06 | Key check | 1 | 1 |  |
-| LS07 | Separate keys | 2 | 1 | `ssffsr_LS07_hdr` |
+| LS07 | Separate keys | 2 | 2 |  |
 | LS08 | Keys leave RAM | 3 | 1 | `ssffsr_LS08_ctr`, `ssffsr_LS08_fmt` |
 | LS09 | No timing leak of secrets through branches | 4 | 0 | `ssffsr_LS09_ct`, `ssffsr_LS09_hdr`, `ssffsr_LS09_head`, `ssffsr_LS09_rec` |
 | LS10 | Standard constructions | 0 | 0 | No mutant: see below |

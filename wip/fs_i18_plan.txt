@@ -1,7 +1,7 @@
 SSFFS AND SSFFSR: ITEM 18 (REMAINING PARTLY TESTED ROWS)
 =======================================================
 Plan date  : 2026-12-22
-Status     : C11 done; C10, C02, C01, C13, C03, AS06/LS08, LR17 to do, in that order.
+Status     : C11, C10 done; C02, C01, C13, C03, AS06/LS08, LR17 to do, in that order.
 Scope      : wip/fs_fsr_assurance_audit.txt rows tested PARTLY after item 17.
 Base       : mqtt 32c40c09
 
@@ -21,3 +21,11 @@ D1  (2026-12-22) Cheapest first, one row at a time, each with its own diff and c
   - Control: in a scratch copy with the SSF_FSR_MAX_CONSUMERS guard removed, its 2 cases are
     reported wrong.
   - About 2 s. Audit C11 PROVEN; totals PROVEN 68, PARTLY 8.
+
+3  C10: DAMAGE DOES NOT STOP THE VOLUME (done)
+--------------------------------------------
+  - unittest/tools/mutants/ssffsr_C10.patch: Mount returns CORRUPT when the head scan ends at a
+    damaged or torn record. Caught in all three builds by _SSFFSRUTMountTorn.
+  - README table (C10; LS02 and LS07, left stale by item 17 A) and totals: 191 mutants, 171 caught
+    by the unit tests, 11 by tools, 9 argued. Trace regenerated (one new row). Audit C10 PROVEN,
+    T05 counts, T06 MET (stale since item 17 A); totals PROVEN 69, PARTLY 7.

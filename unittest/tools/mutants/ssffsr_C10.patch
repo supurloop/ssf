@@ -1,0 +1,14 @@
+Control: A damaged or torn record in the head fails Mount.
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1141,6 +1141,7 @@
+ 
+     /* Head sector: end, torn tail, service records */
+     _SSFFSRScanHead(vol);
++    if (vol->isHeadTorn) return SSF_FSR_OUTCOME_CORRUPT;
+     vol->endOffset = vol->headStart + (vol->headPos - SSF_FSR_RECORD_AREA);
+     /* Is there no data record in the head? */
+     if (vol->lastOffset == SSF_FSR_OFFSET_NONE) _SSFFSRFindLastData(vol);

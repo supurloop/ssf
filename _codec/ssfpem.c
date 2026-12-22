@@ -91,6 +91,110 @@ static size_t _SSFPEMEndLineEnd(const char *pem, size_t pemLen, size_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true for whitespace allowed in a PEM body.                                            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPEMIsSpace(char ch)
+{
+    return ((ch == ' ') || (ch == '\t') || _SSFPEMIsEol(ch));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the offset of the next "-----BEGIN " at pos, at the start of input or of a line;      */
+/* pemLen if there is none.                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFPEMFindBegin(const char *pem, size_t pemLen, size_t pos)
+{
+    size_t i;
+
+    SSF_REQUIRE(pem != NULL);
+    SSF_REQUIRE(pos <= pemLen);
+
+    for (i = pos; i < pemLen; i++)
+    {
+        if (((i == pos) || (_SSFPEMIsEol(pem[i - 1u]))) &&
+            _SSFPEMAt(pem, pemLen, i, SSF_PEM_BEGIN, SSF_PEM_BEGIN_LEN)) break;
+    }
+    return i;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a label of printable characters, 1 to SSF_PEM_MAX_LABEL_LEN long, and its     */
+/* closing dashes are at pem[*iInOut]; sets *labelLenOut and moves *iInOut past the dashes.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPEMLabel(const char *pem, size_t pemLen, size_t *iInOut, size_t *labelLenOut)
+{
+    size_t label;
+    size_t i;
+
+    SSF_REQUIRE(pem != NULL);
+    SSF_REQUIRE(iInOut != NULL);
+    SSF_REQUIRE(*iInOut <= pemLen);
+    SSF_REQUIRE(labelLenOut != NULL);
+
+    label = *iInOut;
+    for (i = label; (i < pemLen) && (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_DASHES,
+                                                 SSF_PEM_DASHES_LEN)); i++)
+    {
+        if ((pem[i] < ' ') || (pem[i] > '~')) return false;
+    }
+    *labelLenOut = i - label;
+    /* Are the closing dashes missing or is the label length out of range? */
+    if ((i == pemLen) || (*labelLenOut == 0u) || (*labelLenOut > SSF_PEM_MAX_LABEL_LEN))
+    {
+        return false;
+    }
+    *iInOut = i + SSF_PEM_DASHES_LEN;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the offset past the END line at pem[i] that repeats the label pem[label..+labelLen), */
+/* as _SSFPEMEndLineEnd() gives it; 0 if it is not one.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFPEMEndLine(const char *pem, size_t pemLen, size_t i, size_t label,
+                             size_t labelLen)
+{
+    SSF_REQUIRE(pem != NULL);
+    SSF_REQUIRE(i <= pemLen);
+
+    if (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_END_TAG, SSF_PEM_END_LEN)) return 0;
+    i += SSF_PEM_END_LEN;
+    if (!_SSFPEMAt(pem, pemLen, i, &pem[label], labelLen)) return 0;
+    i += labelLen;
+    if (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_DASHES, SSF_PEM_DASHES_LEN)) return 0;
+    return _SSFPEMEndLineEnd(pem, pemLen, (i + SSF_PEM_DASHES_LEN));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Decodes the Base64 group quad into tri, the caller's scratch, and appends it to derOutOpt     */
+/* (when given) at *writtenInOut; *paddedOut is set by a padded group. Returns SSF_PEM_BLOCK on   */
+/* success, else SSF_PEM_ERR for invalid Base64 or SSF_PEM_ERR_SIZE if it does not fit.         */
+/* --------------------------------------------------------------------------------------------- */
+static SSFPEMResult_t _SSFPEMPutGroup(const char *quad, uint8_t *tri, uint8_t *derOutOpt,
+                                     size_t derSize, size_t *writtenInOut, bool *paddedOut)
+{
+    size_t triLen;
+
+    SSF_REQUIRE(quad != NULL);
+    SSF_REQUIRE(tri != NULL);
+    SSF_REQUIRE(writtenInOut != NULL);
+    SSF_REQUIRE(paddedOut != NULL);
+
+    /* Is the group invalid Base64? */
+    if ((!SSFBase64Decode(quad, 4u, tri, 3u, &triLen)) || (triLen == 0u)) return SSF_PEM_ERR;
+    if (triLen < 3u) *paddedOut = true;
+    /* Is output requested? */
+    if (derOutOpt != NULL)
+    {
+        /* Yes, fail if the group does not fit */
+        if ((derSize - *writtenInOut) < triLen) return SSF_PEM_ERR_SIZE;
+        memcpy(&derOutOpt[*writtenInOut], tri, triLen);
+    }
+    *writtenInOut += triLen;
+    return SSF_PEM_BLOCK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Decodes the next PEM block at or after *posInOut; see ssfpem.h.                               */
 /* --------------------------------------------------------------------------------------------- */
 SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *posInOut,
@@ -98,6 +202,7 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *posInOut
                                 uint8_t *derOutOpt, size_t derSize, size_t *derLenOut)
 {
     SSFPEMResult_t result = SSF_PEM_ERR;
+    SSFPEMResult_t group;
     size_t i;
     size_t label;
     size_t labelLen;
@@ -105,7 +210,6 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *posInOut
     char quad[4] = { 0 };
     uint8_t quadLen = 0;
     uint8_t tri[3] = { 0 };
-    size_t triLen;
     bool padded = false;
 
     SSF_REQUIRE(pem != NULL);
@@ -115,26 +219,14 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *posInOut
     SSF_REQUIRE(labelLenOut != NULL);
     SSF_REQUIRE(derLenOut != NULL);
 
-    /* Find the next BEGIN: "-----BEGIN " at *posInOut, at the start of input or of a line */
-    for (i = *posInOut; i < pemLen; i++)
-    {
-        if (((i == *posInOut) || (_SSFPEMIsEol(pem[i - 1u]))) &&
-            _SSFPEMAt(pem, pemLen, i, SSF_PEM_BEGIN, SSF_PEM_BEGIN_LEN)) break;
-    }
     /* Is there no BEGIN line? */
+    i = _SSFPEMFindBegin(pem, pemLen, *posInOut);
     if (i == pemLen) { result = SSF_PEM_END; goto out; }
 
     /* Label: printable characters up to the closing dashes, on the BEGIN line */
     label = i + SSF_PEM_BEGIN_LEN;
-    for (i = label; (i < pemLen) && (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_DASHES,
-                                                 SSF_PEM_DASHES_LEN)); i++)
-    {
-        if ((pem[i] < ' ') || (pem[i] > '~')) goto fail;
-    }
-    labelLen = i - label;
-    /* Are the closing dashes missing or is the label length out of range? */
-    if ((i == pemLen) || (labelLen == 0u) || (labelLen > SSF_PEM_MAX_LABEL_LEN)) goto fail;
-    i += SSF_PEM_DASHES_LEN;
+    i = label;
+    if (!_SSFPEMLabel(pem, pemLen, &i, &labelLen)) goto fail;
 
     /* Body: Base64 in groups of four characters, whitespace anywhere (none needed), up to END */
     while (i < pemLen)
@@ -142,20 +234,13 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *posInOut
         char ch = pem[i];
 
         /* Is the character whitespace? */
-        if ((ch == ' ') || (ch == '\t') || (ch == '\r') || (ch == '\n')) { i++; continue; }
+        if (_SSFPEMIsSpace(ch)) { i++; continue; }
         /* Is this the start of the END line? */
         if (ch == '-')
         {
             /* Yes, it must follow a complete group and repeat the label */
-            if ((quadLen != 0u) || (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_END_TAG, SSF_PEM_END_LEN)))
-            {
-                goto fail;
-            }
-            i += SSF_PEM_END_LEN;
-            if (!_SSFPEMAt(pem, pemLen, i, &pem[label], labelLen)) goto fail;
-            i += labelLen;
-            if (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_DASHES, SSF_PEM_DASHES_LEN)) goto fail;
-            i = _SSFPEMEndLineEnd(pem, pemLen, (i + SSF_PEM_DASHES_LEN));
+            if (quadLen != 0u) goto fail;
+            i = _SSFPEMEndLine(pem, pemLen, i, label, labelLen);
             if (i == 0u) goto fail;
 
             *posInOut = i;
@@ -172,20 +257,8 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *posInOut
         i++;
         if (quadLen < 4u) continue;
         quadLen = 0;
-        /* Is the group invalid Base64? */
-        if ((!SSFBase64Decode(quad, sizeof(quad), tri, sizeof(tri), &triLen)) || (triLen == 0u))
-        {
-            goto fail;
-        }
-        if (triLen < 3u) padded = true;
-        /* Is output requested? */
-        if (derOutOpt != NULL)
-        {
-            /* Yes, fail if the group does not fit */
-            if ((derSize - written) < triLen) { result = SSF_PEM_ERR_SIZE; goto fail; }
-            memcpy(&derOutOpt[written], tri, triLen);
-        }
-        written += triLen;
+        group = _SSFPEMPutGroup(quad, tri, derOutOpt, derSize, &written, &padded);
+        if (group != SSF_PEM_BLOCK) { result = group; goto fail; }
     }
     /* No END line */
 

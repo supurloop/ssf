@@ -1,0 +1,55 @@
+SSFPEM REFACTOR PLAN
+====================
+Date   : 2026-12-22
+Scope  : _codec/ssfpem.c (317 lines). Over CC 20: SSFPEMDecodeNext 34. Callers: ssfpkey,
+         ssfx509sig, ssfawsprov, ssftlsrec.
+Goal   : CC <= 20; the same result, *posInOut, label, length and output bytes (including the
+         zeroed output on failure) for every input; the Base64 and decoded scratch still wiped
+         on every return (the unit test's scrub hook sees the same buffers); public API
+         unchanged; no larger peak stack.
+Status : DONE (P1-P5).
+
+Baseline (M4, HEAD fdd5aeb4)
+  text 1211 B. Peak SSFPEMDecodeNext 156 B (72 own + SSFBase64Decode 84).
+  Test: ssfpem_ut passes. No fuzz target covers PEM.
+
+P1. Finding the BEGIN line (at *posInOut or at a line start) is _SSFPEMFindBegin.
+P2. The label and its closing dashes are _SSFPEMLabel.
+P3. The END line after the body ("-----END ", the same label, dashes, then the line end of
+    _SSFPEMEndLineEnd) is _SSFPEMEndLine; the "group complete" check stays in the loop.
+P4. One full Base64 group decoded and appended is _SSFPEMPutGroup; the caller's quad and tri
+    are passed in, so the wipe and the scrub hook still see the only scratch.
+P5. Body whitespace is _SSFPEMIsSpace.
+
+Checks: ssfpem_ut, plus the callers' tests (ssfpkey, ssfx509); mutants; M4 text and peak;
+warning builds; namecheck; lines <= 100 columns.
+Differential: old and new ssfpem.c in one binary (old public names renamed). Inputs: chains of
+  generated blocks (labels of every length and printable byte, Base64 bodies with padding,
+  whitespace and line ends anywhere, CR / LF / CRLF, END lines right and wrong, junk between
+  blocks) and byte mutations; each decoded to the end with random positions, output NULL or
+  pre-filled at random sizes. Compared per call: result, *posInOut, label offset and length,
+  *derLenOut and the whole output buffer.
+
+Results
+  CC: SSFPEMDecodeNext 34 -> 14; new helpers at most 8 (_SSFPEMLabel). Highest in the file
+  now SSFPEMEncode 15.
+  M4: text 1211 -> 1219 B; peak SSFPEMDecodeNext 156 B unchanged (frame 72 B).
+  Test: ssfpem_ut passes (scrub hook included), with ssfpkey_ut and ssfx509_ut; warning builds
+  (default, PEM unit test on) clean; namecheck clean; no lines over 100 columns.
+
+Pins (pass on the old code via OVR): an END label differing in a byte at the same length
+  ("TESX" for "TEST"), an END tag misspelt at the same length ("-----EXD "), and a group of
+  only padding ("====", alone or after a padded group) are refused.
+
+Mutants: 23 on the new code; 19 caught first, 2 more caught by the pins, 2 equivalent:
+  - lb_end (no "closing dashes found" check): a label that runs to the input's end leaves no
+    room for an END line, so the result is SSF_PEM_ERR either way.
+  - pg_zero (no triLen == 0 check): SSFBase64Decode() never succeeds with 0 bytes for a group
+    (all 65^4 groups over the alphabet and '=' tried: 16843008 succeed, none empty; other
+    bytes are refused); the check stays as a guard.
+
+Differential: 160 M generated documents in 8 shards (chains of up to 4 blocks; labels common
+  and random; bodies with padding, whitespace and CR / LF / CRLF; END lines right and wrong;
+  junk; byte mutations), each decoded to its end from 0 or a random position with output
+  NULL or pre-filled at random sizes: 196 M calls (35.6 M blocks, 32 M END, 93 M ERR, 35 M
+  ERR_SIZE), 0 diffs in result, position, label, length and output buffer.

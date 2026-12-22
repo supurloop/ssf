@@ -560,6 +560,12 @@ void SSFPEMUnitTest(void)
     /* END label differs */
     _UTExpectErr("-----BEGIN TEST-----\nAAECAw==\n-----END TESTX-----\n", SSF_PEM_ERR, 64u);
     _UTExpectErr("-----BEGIN TEST-----\nAAECAw==\n-----END TES-----\n", SSF_PEM_ERR, 64u);
+    /* ...in a byte, at the same length; the END tag misspelt at the same length */
+    _UTExpectErr("-----BEGIN TEST-----\nAAECAw==\n-----END TESX-----\n", SSF_PEM_ERR, 64u);
+    _UTExpectErr("-----BEGIN TEST-----\nAAECAw==\n-----EXD TEST-----\n", SSF_PEM_ERR, 64u);
+    /* A group of only padding decodes to nothing */
+    _UTExpectErr("-----BEGIN TEST-----\n====\n-----END TEST-----\n", SSF_PEM_ERR, 64u);
+    _UTExpectErr("-----BEGIN TEST-----\nAAECAw==\n====\n-----END TEST-----\n", SSF_PEM_ERR, 64u);
     /* No END line */
     _UTExpectErr("-----BEGIN TEST-----\nAAECAw==\n", SSF_PEM_ERR, 64u);
     /* Invalid Base64 character after good data (output must be wiped) */

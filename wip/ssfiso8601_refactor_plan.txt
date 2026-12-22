@@ -5,7 +5,7 @@ Scope  : _time/ssfiso8601.c (381 raw lines, 2 functions, both above CC 20). With
          systems left out, SSFISO8601ISOToUnix (CC 79) is the worst function in the library.
 Goal   : no function above CC 20; same result and outputs for every input; public API
          (ssfiso8601.h) unchanged; no M4 stack peak or size growth the plan does not justify.
-Status : I0-I4 done; closing checks next.
+Status : DONE (I0-I4; I5 not planned), 2026-12-21.
 
 DECISIONS (2026-12-21)
 ---------
@@ -171,3 +171,33 @@ CHECKS FOR EACH ITEM
   - -Werror -pedantic -Wmissing-prototypes builds; namecheck; M4 text, frames and peaks.
   - After the last item: features.sh ticksus ticksns isofsec0 isonozone0 userfile in one
     invocation. No fuzz harness covers ssfiso8601. Full suite and cross test only if asked.
+
+CLOSING (2026-12-21, at 1a091529)
+-------
+  CC   Lines  Function                    (before: ISOToUnix 79, UnixToISO 28)
+  18    74    SSFISO8601UnixToISO
+  15    72    SSFISO8601ISOToUnix
+  12    44    _SSFISO8601ISOFrac
+   8    42    _SSFISO8601ISOZone
+   7    28    _SSFISO8601PutZone
+   6    19    _SSFISO8601ISOField
+   5    18    _SSFISO8601UnixToLocal
+  M4: text 1739 -> 1656 B; ISOToUnix peak 216 B (unchanged; SSFDecStrToXInt no longer on any
+    ISOToUnix path), UnixToISO peak 160 B (unchanged).
+  features.sh ticksus ticksns isofsec0 isonozone0: 0 warnings, all tests pass. userfile: all
+    tests pass; the 3 SSF_FS_WORK_BUF_SIZE redefinition warnings noted under I0, nothing new.
+  Differential (no ISO 8601 fuzzer exists): the pre-plan ssfiso8601.c (5ceccf1c, symbols
+    renamed) against the current one in one binary, on generated strings (valid ISO from
+    UnixToISO, random fractions of 0-11 digits, then up to 3 random edits: replace, insert,
+    delete, truncate) and random UnixToISO arguments within its preconditions (times near 0
+    and near the maximum, every zone, offsets to +-23:59). Compared: return values, both
+    outputs (from the same sentinel) and the whole output buffer. 5 M of each in each of
+    default, 1e6, 1e9, FSEC_TRUNC 0 and NO_ZONE 0: 0 differences; 0.94-1.40 M strings per
+    configuration were valid ISO.
+  Tests added by mutants (pinning today's behaviour; no library behaviour changed): -0 in a
+    fixed field; a fraction before a - or + zone; zone offsets +23:59, +24, +24:00, +01:60;
+    a lower case z.
+  Findings: none in ssfiso8601. Outside it: the ISO 8601 test could not run at 1e6 / 1e9
+    ticks or with either option at 0 (fixed in I0), the HTTPD test passed ticks as ms
+    (fixed in I0), and the userfile row's ssffs-p1 warnings (left for the file system work).
+

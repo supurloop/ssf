@@ -1631,7 +1631,7 @@ SSF_NOINLINE bool SSFTLSRecCertMatchesKey(const uint8_t *der, uint32_t derLen,
                 (n1Len == n2Len) && (memcmp(n1, n2, n1Len) == 0) &&
                 (e1Len == e2Len) && (memcmp(e1, e2, e1Len) == 0));
     }
-#if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
+#if SSF_MLDSA_ENABLE && (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1)
     /* No, is it an ML-DSA key, which holds tr, the hash of its public key (FIPS 204 6.1)? */
     if ((key->type == SSF_PKEY_TYPE_MLDSA44) || (key->type == SSF_PKEY_TYPE_MLDSA65) ||
         (key->type == SSF_PKEY_TYPE_MLDSA87))
@@ -1642,7 +1642,7 @@ SSF_NOINLINE bool SSFTLSRecCertMatchesKey(const uint8_t *der, uint32_t derLen,
         SSFSHAKE256(leaf.pubKey, leaf.pubKeyLen, tr, sizeof(tr));
         return ((key->pubLen == sizeof(tr)) && (memcmp(tr, key->pub, sizeof(tr)) == 0));
     }
-#endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
+#endif /* SSF_MLDSA_ENABLE && SSF_MLDSA_CONFIG_ENABLE_SIGN */
     /* No, compare the public key bytes */
     return ((leaf.pubKeyLen == key->pubLen) && (memcmp(leaf.pubKey, key->pub, key->pubLen) == 0));
 }

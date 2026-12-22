@@ -4382,7 +4382,9 @@ static void _SSFFSUTCheckVoidA(SSFFSVol_t *vol, bool isGone, bool isRemount)
 /* writes nothing else. A cut of each kind at each op of it leaves "a" whole or absent, never    */
 /* its older version. A device failure of each kind at each op leaves "a" absent if Remove     */
 /* returned OK, whole if DEVICE, now and after a Mount. With no cut, a decayed bit in a void     */
-/* keeps it void. A sector whose erase failed, holding version 3, makes Remove return DEVICE.    */
+/* keeps it void. One status bit of version 3 cleared (a cut void) makes Remove return FULL   */
+/* until another file's removal frees room. A sector whose erase failed, holding version 3,      */
+/* makes Remove return DEVICE.                                                                   */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FS_UT_RV_OLD_LEN (8u)
 static void _SSFFSUTRemoveVoid(void)
@@ -4391,6 +4393,7 @@ static void _SSFFSUTRemoveVoid(void)
     static const uint16_t voids[3][2] = { { 1u, 0u }, { 1u, 1u }, { 2u, 0u } };
     SSFFSVol_t vol;
     SSFFSOutcome_t outcome;
+    SSFFSSimCounters_t counters;
     SSFFSSimCut_t kind;
     size_t readLen;
     size_t qLen;
@@ -4485,6 +4488,29 @@ static void _SSFFSUTRemoveVoid(void)
         _SSFFSUTCheckAbsent(&vol, "a");
         SSFFSUnmount(&vol);
     }
+
+    /* A cut in a void left one status bit of version 3 cleared: not void, not erased (FS-36 */
+    /* limit). Remove of a gives FULL and writes nothing, also after a Mount; another file is */
+    /* removed, which frees room, and then a is removed too                                   */
+    _SSFFSUTRestoreN(&vol, SSF_FS_UT_RR_SECTORS);
+    SSFFSUnmount(&vol);
+    _SSFFSUTSlotPtr(1, 0)[SSF_FS_SLOT_PROG_SIZE] = 0xfeu;
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_RR_SECTORS);
+    for (v = 0; v < 2u; v++)
+    {
+        SSFFSSimResetCounters(&_ssfFSUTSim);
+        SSF_ASSERT((SSFFSRemove(&vol, "a", &outcome) == false) &&
+                   (outcome == SSF_FS_OUTCOME_FULL));
+        SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+        SSF_ASSERT((counters.programs == 0) && (counters.erases == 0));
+        _SSFFSUTCheckVoidA(&vol, false, true);
+    }
+    SSF_ASSERT(SSFFSRemove(&vol, "p", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    _SSFFSUTCheckVoidA(&vol, true, true);
+    _SSFFSUTCheckAbsent(&vol, "p");
+    SSFFSUnmount(&vol);
+    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
 
     /* On 4 sectors, version 3 alone in sector 3, whose erase failed (excluded until the next  */
     /* Mount, which reads it again): Remove refuses the void, and a stays version 5            */
@@ -6375,6 +6401,56 @@ static void _SSFFSUTVoidCut(void)
     _SSFFSUTCheckRead(&vol, "x", 0, 2, SSF_FS_OUTCOME_OK);
     _SSFFSUTCheckRead(&vol, "p1", SSF_FS_SECTOR_SIZE / 4u, 3, SSF_FS_OUTCOME_OK);
     SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that wear levelling is dynamic only (N09): a sector filled by a file never         */
+/* rewritten is never erased and the file never moves, while the other sectors' erase counts    */
+/* grow with the writes of a hot file, without bound.                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTNoStaticLevel(void)
+{
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    const SSFFSEntry_t *ent;
+    SSFFSVol_t vol;
+    SSFFSLoc_t cold;
+    uint32_t coldErases;
+    uint32_t most[2] = { 0, 0 };
+    uint32_t n;
+    uint16_t i;
+    uint8_t half;
+
+    _ssfFSUTKeyOpt = NULL;
+    _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "cold", SSF_FS_UT_CAP - SSF_FS_SLOT_REGION, 1,
+                             SSF_FS_OUTCOME_OK));
+    ent = _SSFFSUTEntry(&vol, "cold");
+    SSF_ASSERT((ent != NULL) && (SSF_FS_VER_EXT_COUNT(&ent->current) == 1u));
+    cold = ent->current.ext[0];
+    coldErases = vol.sector[cold.sector].eraseCount;
+    for (half = 0; half < 2u; half++)
+    {
+        for (n = 0; n < 300u; n++)
+        {
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "hot", 1000u, (uint8_t)(n + half), SSF_FS_OUTCOME_OK));
+        }
+        while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+        /* The cold sector is untouched; the others are worn */
+        ent = _SSFFSUTEntry(&vol, "cold");
+        SSF_ASSERT((ent->current.ext[0].sector == cold.sector) &&
+                   (ent->current.ext[0].slot == cold.slot));
+        SSF_ASSERT(vol.sector[cold.sector].eraseCount == coldErases);
+        for (i = 0; i < SSF_FS_UT_FEW_SECTORS; i++)
+        { if (vol.sector[i].eraseCount > most[half]) most[half] = vol.sector[i].eraseCount; }
+    }
+    /* The gap grows with the writes: no static levelling closes it */
+    SSF_ASSERT(most[0] >= (coldErases + 20u));
+    SSF_ASSERT(most[1] >= (most[0] + 20u));
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckRead(&vol, "cold", SSF_FS_UT_CAP - SSF_FS_SLOT_REGION, 1, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+    _ssfFSUTKeyOpt = keyOpt;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -10964,6 +11040,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTNoWipe();
     _SSFFSUTCrafted();
     _SSFFSUTManyDecays();
+    _SSFFSUTNoStaticLevel();
     _SSFFSUTRemove();
     _SSFFSUTRemoveSmallRoom();
     _SSFFSUTSpace();

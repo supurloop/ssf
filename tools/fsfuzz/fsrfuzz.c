@@ -2,7 +2,7 @@
 /* fsrfuzz: random histories of ssffsr calls on ssffssim, each result checked against a model of */
 /* what the log may hold. Built and run by tools/fsfuzz/run.sh, which lists the options. The     */
 /* library is unmodified; the linker wraps SSFAESCTRBegin() to check that no (key, counter       */
-/* block) is used twice.                                                                         */
+/* block) is used twice, and the simulator's program and erase to see which op a cut hit.        */
 /* --------------------------------------------------------------------------------------------- */
 #include <stdio.h>
 #include <stdlib.h>
@@ -233,6 +233,26 @@ static const char *OC(SSFFSROutcome_t o)
     return ((int)o >= 0 && (int)o < 11) ? n[o] : "?";
 }
 static bool Off(void) { return g_sim.isPoweredOff; }
+
+/* The program or erase the last cut hit with some effect; length 0 if none */
+static uint32_t g_cutOff, g_cutLen;
+bool __real_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
+bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
+bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
+{
+    bool wasOff = Off(), ok = __real_SSFFSSimProgram(ctx, offset, data, len);
+    if (!wasOff && Off() && (g_sim.cutKind != SSF_FS_SIM_CUT_CLEAN))
+    { g_cutOff = offset; g_cutLen = (uint32_t)len; }
+    return ok;
+}
+bool __real_SSFFSSimEraseStart(void *ctx, uint32_t offset);
+bool __wrap_SSFFSSimEraseStart(void *ctx, uint32_t offset);
+bool __wrap_SSFFSSimEraseStart(void *ctx, uint32_t offset)
+{
+    bool wasOff = Off(), ok = __real_SSFFSSimEraseStart(ctx, offset);
+    if (!wasOff && Off() && (g_sim.cutKind != SSF_FS_SIM_CUT_CLEAN)) { g_cutOff = offset; g_cutLen = SS; }
+    return ok;
+}
 static bool Enc(void) { return g_vol.encrypted; }
 
 /* Reader context with model position */
@@ -764,6 +784,18 @@ static void AfterCut(void)
 {
     s_cuts++;
     T("  POWER CUT (kind %d)", (int)g_sim.cutKind);
+    if ((g_mode == M_CHAOS) && (g_cutLen > 0) && rnd(2))
+    {
+        /* F07: bits of the op that was cut read either way at random until rewritten */
+        uint32_t n = 1 + rnd(8), at;
+        for (; n > 0; n--)
+        {
+            at = g_cutOff + rnd(g_cutLen);
+            if (SSFFSSimSetMarginal(&g_sim, at, (uint8_t)rnd(8)))
+            { T("CHAOS marginal bit (each read) at %u", at); s_decay++; }
+        }
+    }
+    g_cutLen = 0;
     MountAndVerify();
 }
 
@@ -1147,7 +1179,7 @@ static void OpDecayChaos(void)
     else if (r < 60) { if (SSFFSSimSetUnreadable(&g_sim, addr)) { T("CHAOS unreadable at %u", addr); s_decay++; } }
     else if ((r < 85) || getenv("NOFLIP")) { SSFFSSimReadFaultAt(&g_sim, addr, rnd(3), SSF_FS_SIM_READ_FAULT_FAIL);
                        T("CHAOS read fault FAIL at %u", addr); s_decay++; }
-    else { SSFFSSimReadFaultAt(&g_sim, addr, rnd(3), SSF_FS_SIM_READ_FAULT_FLIP);
+    else { (void)SSFFSSimReadFaultAdd(&g_sim, addr, rnd(3), SSF_FS_SIM_READ_FAULT_FLIP, (uint8_t)rnd(8));
            T("CHAOS read fault FLIP at %u", addr); s_decay++; }
 }
 
@@ -1177,7 +1209,7 @@ static void History(uint64_t seed, long nops)
     for (c = 0; c < 3; c++) { for (i = 0; i < 32; i++) g_keys[c][i] = (uint8_t)R64(); }
     g_key = ENC_BUILD ? ((int)rnd(3) - 1) : -1;
     if (g_key > 1) g_key = 1;
-    g_mounted = false; memset(g_marg, 0, sizeof(g_marg));
+    g_mounted = false; g_cutLen = 0; memset(g_marg, 0, sizeof(g_marg));
     InitDevice();
     g_everUnenc = (g_key < 0);
     T("history seed %llu n %u key %d", (unsigned long long)seed, g_n, g_key);
@@ -1209,6 +1241,7 @@ static void History(uint64_t seed, long nops)
         {
             SSFFSSimCut_t kind = (SSFFSSimCut_t)rnd((uint32_t)SSF_FS_SIM_CUT_MAX);
             T("CutNow kind %d (erasing %d)", (int)kind, g_sim.isErasing);
+            if (g_sim.isErasing && (kind != SSF_FS_SIM_CUT_CLEAN)) { g_cutOff = g_sim.busyOffset; g_cutLen = SS; }
             SSFFSSimCutNow(&g_sim, kind); g_tail.valid = false; AfterCut();
         }
         else if (r < 940)

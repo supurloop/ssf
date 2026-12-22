@@ -185,3 +185,31 @@ D1  (2026-12-22) Cheapest first, one row at a time, each with its own diff and c
     check: a record a cut tore reads once as CORRUPT, as LR02 says. The test now allows that, at
     most once per sector, and checks the bytes of every record read.
   - Audit LR17 PROVEN; totals PROVEN 76, PARTLY 0.
+
+10  T03 AND T04: FAULT SHAPES AND CUTS WITH AN ERASE IN FLIGHT (done)
+---------------------------------------------------------------------
+  - Not part of item 18; the two rows of the audit's section T that were open for the simulator.
+  - ssffssim: cut kind SSF_FS_SIM_CUT_UNREADABLE (as TORN, and 1 to 3 seeded units of the op fail
+    every read until erased) and SSFFSSimReadFaultAdd() (up to 8 read faults armed at once, each
+    with its own bit). SSFFSSimReadFaultAt() behaves as before.
+  - Unit tests: all cut sweeps take the new kind. New _SSFFSUTCutInFlight and
+    _SSFFSRUTPowerCutsInFlight cut each writing call at each op, entered with an erase in flight:
+    ssffs 2,826 cases at PU 16 and 3,366 at PU 1; ssffsr 1,488, 3,312 and 1,080. No loss.
+    Control: these sweeps alone, at PU 16, catch 30 of the 217 mutants (12 ssffs, 18 ssffsr).
+  - Found FS-39 (SSFFSRFormat() refusing for good). Decision, 2026-12-22: remove the check that
+    refused. Not chosen: keep it for encrypted volumes.
+  - An ssffs write after an erase that could not be verified can return FULL instead of DEVICE: the
+    sector is excluded until the next Mount, as ssffs.md says. Not a defect.
+  - Fuzzers: fsfuzz arms one to three read faults with any bit; fsrfuzz mode 4 makes 1 to 8 bits of
+    the op a cut hit marginal; both libFuzzer harnesses choose the bit.
+  - fsrfuzz's first version also made settled headers far from the cut marginal, and failed once in
+    348 jobs ("new volume not empty", c3, seed 20228): three headers of three unreadable or
+    flickering at once, Format saw none and restarted at sequence 1, and an old header read well at
+    the next Mount. F07 is only about cells a cut hit, and Format erases the two sectors where a
+    cut header can be. The fuzzer was wrong; ssffsr.c is unchanged by this.
+  - Runs: 217 mutants as expected (190 caught); fsfuzz seed 20201, 348 jobs, and fsrfuzz again after
+    its correction, 20 jobs and 10,000 more mode 4 histories, 0 failed; both libFuzzer harnesses 90 s
+    and all 9 controls; deadstack 200 builds, fsresources, fscontract, fsbuildcheck, fsrace.
+  - The control ssffs_extcount depends on luck: at 120 s and with the machine busy it was caught on
+    24 of 28 seeds with the harness as it was and 28 of 28 with the new one. A miss there needs a
+    second run before it means anything.

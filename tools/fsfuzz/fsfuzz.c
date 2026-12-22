@@ -1186,7 +1186,20 @@ static void inject(void)
         uint32_t off = pickOffset((int)rnd(6), &c);
         k = rnd(4);
         kind = (int)rnd(2);
-        SSFFSSimReadFaultAt(&gSim, off, k, (SSFFSSimReadFault_t)kind);
+        gSim.isReadFaultArmed = false;
+        (void)SSFFSSimReadFaultAdd(&gSim, off, k, (SSFFSSimReadFault_t)kind, (uint8_t)rnd(8));
+        /* A third of the time one or two more, each in a place of its own */
+        if (rnd(3) == 0)
+        {
+            uint32_t more;
+            for (more = 1u + rnd(2); more > 0; more--)
+            {
+                int c2;
+                uint32_t off2 = pickOffset((int)rnd(6), &c2);
+                (void)SSFFSSimReadFaultAdd(&gSim, off2, rnd(4), (SSFFSSimReadFault_t)rnd(2), (uint8_t)rnd(8));
+                tr("ARM another readfault sector %u +%u", off2 / SS, off2 % SS);
+            }
+        }
         gInjected = true; gSt.flips++;
         tr("ARM readfault sector %u +%u read +%u kind %s (class %d)", off / SS, off % SS, k, kind ? "FLIP" : "FAIL", c);
     }

@@ -45,6 +45,7 @@
 #define SSF_FS_SIM_MAGIC (0x4e4f5253ul)    /* 'NORS' */
 #define SSF_FS_SIM_SPARSE_SPAN (64u)        /* A sparse cut changes one bit per this many bytes */
 #define SSF_FS_SIM_NEARLY_BITS (3u)         /* Most bits a nearly done cut leaves out */
+#define SSF_FS_SIM_CUT_UNITS (3u)           /* Most units an unreadable cut marks */
 
 typedef enum
 {
@@ -253,6 +254,21 @@ static bool _SSFFSSimIsUnreadable(const SSFFSSim_t *sim, uint32_t offset, size_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Marks 1 to SSF_FS_SIM_CUT_UNITS seeded units in len bytes at offset unreadable, as a cut on a  */
+/* part with ECC leaves them; fewer once SSF_FS_SIM_MAX_UNREADABLE are marked.                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimCutUnits(SSFFSSim_t *sim, uint32_t offset, size_t len)
+{
+    size_t n;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(len > 0);
+
+    for (n = 1u + _SSFFSSimRandomBelow(sim, SSF_FS_SIM_CUT_UNITS); n > 0; n--)
+    { (void)SSFFSSimSetUnreadable(sim, offset + (uint32_t)_SSFFSSimRandomBelow(sim, len)); }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Forgets marginal bits in len bytes at offset (programmed or erased): they read stably again.  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimForgetMarginal(SSFFSSim_t *sim, uint32_t offset, size_t len)
@@ -379,6 +395,7 @@ static void _SSFFSSimEraseTear(SSFFSSim_t *sim, uint32_t offset, SSFFSSimCut_t k
             if ((k % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
             sim->mem[offset + k] |= mask[k % sizeof(mask)];
         }
+        if (kind == SSF_FS_SIM_CUT_UNREADABLE) _SSFFSSimCutUnits(sim, offset, sim->sectorSize);
     }
 }
 
@@ -439,13 +456,56 @@ void SSFFSSimDeInit(SSFFSSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Counts a read of len bytes at offset against every armed read fault it covers. Returns false  */
+/* if one of kind FAIL fires; else flipsOut gets the *countOut flips that do. Fired ones are     */
+/* disarmed.                                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSSimReadFaults(SSFFSSim_t *sim, uint32_t offset, size_t len,
+                                SSFFSSimReadFaultArm_t *flipsOut, uint8_t *countOut)
+{
+    SSFFSSimReadFaultArm_t *arm;
+    uint8_t i;
+    uint8_t j;
+    bool isFail = false;
+
+    SSF_REQUIRE((sim != NULL) && (flipsOut != NULL) && (countOut != NULL));
+
+    *countOut = 0;
+    if (sim->isReadFaultArmed == false) return true;
+    for (i = 0, j = 0; i < sim->readFaultCount; i++)
+    {
+        arm = &sim->readFault[i];
+        /* Does the read cover it, and is this the read that faults? */
+        if ((arm->offset >= offset) && ((arm->offset - offset) < len))
+        {
+            if (arm->remaining == 0)
+            {
+                /* Yes, it fires and is gone */
+                sim->counters.readFaults++;
+                if (arm->kind == SSF_FS_SIM_READ_FAULT_FAIL) isFail = true;
+                else { flipsOut[*countOut] = *arm; (*countOut)++; }
+                continue;
+            }
+            arm->remaining--;
+        }
+        sim->readFault[j] = *arm;
+        j++;
+    }
+    sim->readFaultCount = j;
+    sim->isReadFaultArmed = (j > 0);
+    return (isFail == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if len bytes at offset were copied to dataOut, false if powered off, unreadable, */
 /* in a read outage, or an armed read fault of kind FAIL fired.                                  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 {
     SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
-    bool isFlip = false;
+    SSFFSSimReadFaultArm_t flips[SSF_FS_SIM_MAX_READ_FAULTS];
+    uint8_t flipCount = 0;
+    uint8_t i;
 
     SSF_REQUIRE(dataOut != NULL);
     SSF_REQUIRE(len > 0);
@@ -467,21 +527,11 @@ bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
         sim->readOutageStart--;
     }
     if (_SSFFSSimIsUnreadable(sim, offset, len)) return false;
-    if (sim->isReadFaultArmed && (sim->readFaultOffset >= offset) &&
-        ((sim->readFaultOffset - offset) < len))
-    {
-        if (sim->readFaultRemaining > 0) sim->readFaultRemaining--;
-        else
-        {
-            sim->isReadFaultArmed = false;
-            sim->counters.readFaults++;
-            if (sim->readFaultKind == SSF_FS_SIM_READ_FAULT_FAIL) return false;
-            isFlip = true;
-        }
-    }
+    if (_SSFFSSimReadFaults(sim, offset, len, flips, &flipCount) == false) return false;
     memcpy(dataOut, &sim->mem[offset], len);
     _SSFFSSimReadMarginal(sim, offset, dataOut, len);
-    if (isFlip) dataOut[sim->readFaultOffset - offset] ^= 1u;
+    for (i = 0; i < flipCount; i++)
+    { dataOut[flips[i].offset - offset] ^= (uint8_t)(1u << flips[i].bit); }
     sim->counters.reads++;
     sim->counters.bytesRead += len;
     return true;
@@ -551,6 +601,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
                 if ((i % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
                 sim->mem[offset + i] &= (uint8_t)(data[i] | (uint8_t)~mask[i % sizeof(mask)]);
             }
+            if (sim->cutKind == SSF_FS_SIM_CUT_UNREADABLE) _SSFFSSimCutUnits(sim, offset, len);
         }
         sim->counters.programs++;
         sim->counters.bytesProgrammed += len;
@@ -714,7 +765,7 @@ void SSFFSSimFailKindAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimFail_t kind)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Arms a read fault of kind at the readIndex-th read from now that covers offset (0 = next);    */
-/* replaces any armed one. Reads that fail anyway do not count.                                  */
+/* replaces all armed ones; a FLIP inverts bit 0. Reads that fail anyway do not count.           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimReadFaultAt(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
                          SSFFSSimReadFault_t kind)
@@ -724,10 +775,35 @@ void SSFFSSimReadFaultAt(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
     SSF_REQUIRE(offset < sim->memSize);
     SSF_REQUIRE((kind > SSF_FS_SIM_READ_FAULT_MIN) && (kind < SSF_FS_SIM_READ_FAULT_MAX));
 
-    sim->readFaultOffset = offset;
-    sim->readFaultRemaining = readIndex;
-    sim->readFaultKind = kind;
+    sim->isReadFaultArmed = false;
+    (void)SSFFSSimReadFaultAdd(sim, offset, readIndex, kind, 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Arms one more read fault, as SSFFSSimReadFaultAt() does but beside those armed; a FLIP        */
+/* inverts bit. Returns false if SSF_FS_SIM_MAX_READ_FAULTS are already armed.                   */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSSimReadFaultAdd(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
+                          SSFFSSimReadFault_t kind, uint8_t bit)
+{
+    SSFFSSimReadFaultArm_t *arm;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE(offset < sim->memSize);
+    SSF_REQUIRE((kind > SSF_FS_SIM_READ_FAULT_MIN) && (kind < SSF_FS_SIM_READ_FAULT_MAX));
+    SSF_REQUIRE(bit < 8u);
+
+    if (sim->isReadFaultArmed == false) sim->readFaultCount = 0;
+    if (sim->readFaultCount >= SSF_FS_SIM_MAX_READ_FAULTS) return false;
+    arm = &sim->readFault[sim->readFaultCount];
+    arm->offset = offset;
+    arm->remaining = readIndex;
+    arm->kind = kind;
+    arm->bit = bit;
+    sim->readFaultCount++;
     sim->isReadFaultArmed = true;
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

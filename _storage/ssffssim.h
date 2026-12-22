@@ -54,6 +54,7 @@ typedef enum
     SSF_FS_SIM_CUT_SPARSE,             /* The cut op changes one seeded bit per 64 bytes (D95) */
     SSF_FS_SIM_CUT_PREFIX,             /* The cut op lands up to a seeded place, then nothing */
     SSF_FS_SIM_CUT_NEARLY_DONE,        /* The cut op lands except for 1 to 3 seeded bits */
+    SSF_FS_SIM_CUT_UNREADABLE,         /* As TORN, and 1 to 3 seeded units of the op fail reads */
     SSF_FS_SIM_CUT_MAX
 } SSFFSSimCut_t;
 
@@ -61,7 +62,7 @@ typedef enum
 {
     SSF_FS_SIM_READ_FAULT_MIN = -1,
     SSF_FS_SIM_READ_FAULT_FAIL,        /* The read returns false */
-    SSF_FS_SIM_READ_FAULT_FLIP,        /* The read returns the byte with bit 0 inverted */
+    SSF_FS_SIM_READ_FAULT_FLIP,        /* The read returns the byte with one bit inverted */
     SSF_FS_SIM_READ_FAULT_MAX
 } SSFFSSimReadFault_t;
 
@@ -79,6 +80,17 @@ typedef enum
 
 /* Most marginal bits (each read returns a seeded random value) one instance tracks at once */
 #define SSF_FS_SIM_MAX_MARGINAL (8u)
+
+/* Most read faults one instance arms at once */
+#define SSF_FS_SIM_MAX_READ_FAULTS (8u)
+
+typedef struct
+{
+    uint32_t offset;
+    uint32_t remaining;                /* Reads covering offset before the one that faults */
+    SSFFSSimReadFault_t kind;
+    uint8_t bit;                       /* FLIP: the bit inverted */
+} SSFFSSimReadFaultArm_t;
 
 typedef struct
 {
@@ -110,10 +122,9 @@ typedef struct
     SSFFSSimFail_t failKind;
     bool isFailArmed;
     bool isPoweredOff;
-    uint32_t readFaultOffset;
-    uint32_t readFaultRemaining;
-    SSFFSSimReadFault_t readFaultKind;
-    bool isReadFaultArmed;
+    SSFFSSimReadFaultArm_t readFault[SSF_FS_SIM_MAX_READ_FAULTS];
+    uint8_t readFaultCount;
+    bool isReadFaultArmed;             /* False with none armed; clearing it disarms them all */
     uint32_t readOutageStart;          /* Reads left before the outage */
     uint32_t readOutageCount;          /* Reads the outage still fails, 0 if none */
     uint32_t unreadable[SSF_FS_SIM_MAX_UNREADABLE];
@@ -148,6 +159,8 @@ void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex);
 void SSFFSSimFailKindAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimFail_t kind);
 void SSFFSSimReadFaultAt(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
                          SSFFSSimReadFault_t kind);
+bool SSFFSSimReadFaultAdd(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
+                          SSFFSSimReadFault_t kind, uint8_t bit);
 void SSFFSSimReadOutageAt(SSFFSSim_t *sim, uint32_t readIndex, uint32_t count);
 void SSFFSSimPowerOn(SSFFSSim_t *sim);
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);

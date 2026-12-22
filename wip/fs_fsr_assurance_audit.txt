@@ -15,6 +15,18 @@ the tests that catch each are in wip/fs_t01_trace.txt (T01).
 =====================================================================================================
 FINDINGS
 =====================================================================================================
+FS-39   DONE 2026-12-22: SSFFSRFormat() could refuse for good after a cut (low)
+        Fixed: with the counters used up, Format no longer returns DEVICE because a header does not
+        read back; it erases that sector like the others. Test _SSFFSRUTFormatRestart, mutant
+        ssffsr_LR15_restart, caught in all three builds. What follows is the finding as made.
+        Against LR15. Only flash with crafted counters gets there. Format then erases the other
+        sectors and restarts at sequence 1. A cut that left a header unreadable, or a unit that
+        went bad there, made every later Format return DEVICE without erasing anything (still so
+        after 50): 39 of 2,000 cuts at PU 16 and 4 KB, 324 of 2,000 at 512-byte sectors. Found by
+        the new unreadable cut (T03).
+        What the fix gives up: a header that does not read back cannot be checked for a reused
+        salt. ssffsr.md says so under Format.
+
 FS-38   DONE 2026-12-22: parts of AES keys stayed on the stack after calls returned
         Fixed: every call of both modules that uses a key zeroes 2304 bytes of dead stack before it
         returns (SSF_FS_STACK_WIPE_SIZE, SSF_FSR_STACK_WIPE_SIZE; 0 turns it off). Found and checked
@@ -444,7 +456,8 @@ LR14   MET             PROVEN     PARTLY MET until FSR-9 was fixed. 6 of 8 mutan
                                   of FSR-6 and the both-reads-failed flag survive: one wrong read is
                                   already read again, and the flag can only turn OK into DEVICE in
                                   Format (argued in unittest/tools/mutants/README.md).
-LR15   MET             PROVEN     DEVICE once for each place. Mutant caught.
+LR15   MET             PROVEN     PARTLY MET until FS-39 was fixed (Format on crafted counters).
+                                  DEVICE once for each place. 2 mutants caught.
 LR16   MET             PROVEN     Spare not blank after Mount. 2 mutants caught.
 LR17   MET             PROVEN     Strict rotation. Long runs of 2,000,000 Appends (F01) and of
                                   500,000 calls with 24,000 to 45,000 boots (F02), plain and
@@ -514,7 +527,7 @@ C15 Changed with FSR-8: ssffsr.md now allows overlapping Mounts of different vol
 T  TEST INFRASTRUCTURE
 =====================================================================================================
 T01 MET since T01 S5 (wip/fs_t01_plan.txt). wip/fs_t01_trace.txt lists each of the 76 entries with
-     its mutants and the unit tests that catch each (226 rows), generated from a TRACE run of
+     its mutants and the unit tests that catch each (230 rows), generated from a TRACE run of
      unittest/tools/mutants/run.sh by trace.py, which refuses a mutant that must be caught and has no
      test. AS09 and LS10 have no mutant; the README says why. The 49 Limits and N lines are by
      hand: 31 pinned by a named test, 10 not observable with the reason, 8 pointing to other rows.
@@ -523,15 +536,19 @@ T02 PARTLY. 18 unit-test configurations ran: all pass (ssffs at PU 1 with an 8-b
      needs 103 s; it was run to the end after the FS-31 fix). At 512-byte sectors the ssffs test
      skips most cases: it caught 18 of the 66 ssffs mutants there, against 58 at PU 16 and 4 KB.
      32-bit and big endian not run.
-T03 PARTLY. SSFFSSimSetMarginal() makes marginal bits (2026-12-22); fsfuzz weak mode and mode 2 of
-     both fuzz harnesses use it, fsrfuzz does not. No cut leaves a unit unreadable; the simulator arms
-     one read fault, always bit 0. FS-32 needed a probe of its own.
-T04 PARTLY. Cut sweeps are wide, but a cut in a later operation with an erase in flight is not
-     swept.
-T05 MET. unittest/tools/mutants (8335b8ae): 216 mutants cover 74 of the 76 entries; run.sh runs each
+T03 MET since 2026-12-22 (wip/fs_i18_plan.txt section 10). SSFFSSimSetMarginal() makes marginal
+     bits; fsfuzz weak mode, fsrfuzz mode 4 and mode 2 of both fuzz harnesses use it. The cut kind
+     SSF_FS_SIM_CUT_UNREADABLE leaves 1 to 3 units of the op unreadable; the unit tests, both
+     history fuzzers and both harnesses use it. SSFFSSimReadFaultAdd() arms up to 8 read faults at
+     once, each with its own bit.
+T04 MET since 2026-12-22 (wip/fs_i18_plan.txt section 10). Every writing call is also cut at every
+     op with an erase already in flight and no remount before it, in all shapes: 6,192 ssffs and
+     5,880 ssffsr cases, nothing lost. The simulator finishes an erase before a later write, so one
+     cut never damages both.
+T05 MET. unittest/tools/mutants (8335b8ae): 217 mutants cover 74 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 189, 6 of them only since the tests added for this (f72a2d59) and
-     21 since item 17, C10, C02, C01, FS-37 and LR17. 27 survive them: 9 for a reason argued in its README (a
+     states. The unit tests catch 190, 6 of them only since the tests added for this (f72a2d59) and
+     22 since item 17, C10, C02, C01, FS-37, LR17 and FS-39. 27 survive them: 9 for a reason argued in its README (a
      second guard, a fault outside the spec, or only a refusal that writes nothing); 11 are caught
      by tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10); 5 by tools/fsresources
      (C13). AS09 and LS10 have no mutant, with the reason in the README. The fuzzers have 9 controls

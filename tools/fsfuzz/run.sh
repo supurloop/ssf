@@ -15,8 +15,8 @@
 #            faults); forge (cuts, and records forged or copied elsewhere without the key while
 #            unmounted; encrypted only). decayN and rdfault accept any content ever written to
 #            the name
-#   ssffsr:  1 cuts; 2 cuts and failures; 3 cuts and single decay events; 4 everything at once
-#            (safety checks only)
+#   ssffsr:  1 cuts; 2 cuts and failures; 3 cuts and single decay events; 4 everything at once,
+#            and bits of a cut op that read either way on each read (safety checks only)
 #
 # Usage:  ./tools/fsfuzz/run.sh [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr]
 #
@@ -31,7 +31,7 @@
 #
 # To repeat one failure, run the listed command with its seed, one history and -v (every step). A
 # seed repeats a history only with the same tester, simulator and configuration.
-#   fsfuzz:   -S SEED -n 1 -o OPS -m MODE -s SECTORS -e KEYED -k KIND (an SSFFSSimCut_t; 5, the
+#   fsfuzz:   -S SEED -n 1 -o OPS -m MODE -s SECTORS -e KEYED -k KIND (an SSFFSSimCut_t; 6, the
 #             default, draws one for each cut) -v
 #   fsrfuzz:  --seed SEED --count 1 --ops OPS --mode MODE -v
 #
@@ -101,7 +101,8 @@ fs() {
 }
 # fsr NAME UNIT SECTOR MAX_RECORD CONSUMERS ENCRYPTION WORK_BUF
 fsr() {
-    build ssffsr "$1" "-Wl,--wrap=SSFAESCTRBegin" -DSSF_FS_PROGRAM_UNIT="$2" \
+    build ssffsr "$1" "-Wl,--wrap=SSFAESCTRBegin -Wl,--wrap=SSFFSSimProgram
+        -Wl,--wrap=SSFFSSimEraseStart" -DSSF_FS_PROGRAM_UNIT="$2" \
         -DSSF_FSR_PROGRAM_UNIT="$2" -DSSF_FSR_SECTOR_SIZE="$3" -DSSF_FSR_MAX_RECORD="$4" \
         -DSSF_FSR_MAX_CONSUMERS="$5" -DSSF_FSR_ENABLE_ENCRYPTION="$6" \
         -DSSF_FSR_WORK_BUF_SIZE="$7" &

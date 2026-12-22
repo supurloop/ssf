@@ -469,8 +469,9 @@ static void _FZAccidental(const uint8_t *in, size_t n, unsigned b)
         uint32_t off = ((uint32_t)g[12] | ((uint32_t)g[13] << 8) | ((uint32_t)g[14] << 16)) %
                        FZ_MEM;
 
-        SSFFSSimReadFaultAt(&_sim, off, g[15] % 4u, (g[16] & 1u) ? SSF_FS_SIM_READ_FAULT_FLIP :
-                                                                   SSF_FS_SIM_READ_FAULT_FAIL);
+        (void)SSFFSSimReadFaultAdd(&_sim, off, g[15] % 4u,
+                                   (g[16] & 1u) ? SSF_FS_SIM_READ_FAULT_FLIP :
+                                                  SSF_FS_SIM_READ_FAULT_FAIL, (g[16] >> 1) & 7u);
     }
     else if (damage == 4u)
     {

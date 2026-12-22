@@ -4265,6 +4265,7 @@ static void _SSFFSRUTDecayHead(void)
 #define SSF_FSR_UT_CUT_MAX_RECS \
     (SSF_FSR_UT_SECTORS * (((SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA) / \
                             SSF_FSR_RECORD_SIZE(1u, SSF_FSR_REC_CRC_SIZE)) + 1u))
+#define SSF_FSR_UT_CUT_POLLS (50u)     /* Busy polls that outlast any call */
 #define SSF_FSR_UT_CUT_ANY_START (0xffffffffffffffffull)
 typedef enum
 {
@@ -4509,6 +4510,7 @@ static void _SSFFSRUTCutOracle(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
     uint32_t r;
     uint32_t svc;
     uint32_t corrupts;
+    uint32_t devices = 0;
     size_t len;
     size_t j;
     uint8_t c;
@@ -4581,6 +4583,13 @@ static void _SSFFSRUTCutOracle(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
         outcome = SSF_FSR_OUTCOME_MAX;
         if (SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome) == false)
         {
+            /* A unit a cut left unreadable: DEVICE once for the place, then CORRUPT (LR13) */
+            if ((outcome == SSF_FSR_OUTCOME_DEVICE) && (_ssfFSRUTSim.unreadableCount > 0))
+            {
+                devices++;
+                SSF_ASSERT(devices <= _ssfFSRUTSim.unreadableCount);
+                continue;
+            }
             if ((outcome != SSF_FSR_OUTCOME_CORRUPT) &&
                 ((vol->encrypted == false) || (outcome != SSF_FSR_OUTCOME_AUTH_FAIL))) break;
             corrupts++;
@@ -4623,6 +4632,12 @@ static void _SSFFSRUTCutFollowUp(SSFFSRVol_t *vol)
             SSF_ASSERT(SSFFSRReadRecord(vol, &reader, big, sizeof(big), &len, &outcome) ==
                        false);
         }
+        if (outcome == SSF_FSR_OUTCOME_DEVICE)
+        {
+            /* A unit the cut left unreadable: the same read failing again is CORRUPT (LR13) */
+            SSF_ASSERT(SSFFSRReadRecord(vol, &reader, big, sizeof(big), &len, &outcome) ==
+                       false);
+        }
         SSF_ASSERT((outcome == SSF_FSR_OUTCOME_CORRUPT) ||
                    (vol->encrypted && (outcome == SSF_FSR_OUTCOME_AUTH_FAIL)));
         SSF_ASSERT(SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome));
@@ -4634,6 +4649,22 @@ static void _SSFFSRUTCutFollowUp(SSFFSRVol_t *vol)
                                               len, j));
     }
     _SSFFSRUTCutWalk(vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Gives model what step, run without a cut, did beyond its record.                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCutApply(const SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
+                              const SSFFSRUTCutStep_t *step, const SSFFSRUTCutPre_t *pre)
+{
+    uint8_t c;
+
+    if (step->op == SSF_FSR_UT_CUT_SERVICE) model->cursor[0] = pre->through;
+    if ((step->op == SSF_FSR_UT_CUT_RESET) || (step->op == SSF_FSR_UT_CUT_FORMAT))
+    {
+        model->count = 0;
+        for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) model->cursor[c] = vol->endOffset;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4750,16 +4781,117 @@ static void _SSFFSRUTPowerCuts(void)
         memcpy(&_ssfFSRUTCutModel, &_ssfFSRUTCutModelPre, sizeof(_ssfFSRUTCutModel));
         SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
         SSF_ASSERT(_SSFFSRUTCutRun(&vol, &_ssfFSRUTCutModel, &steps[st], &pre));
-        if (steps[st].op == SSF_FSR_UT_CUT_SERVICE) _ssfFSRUTCutModel.cursor[0] = pre.through;
-        if ((steps[st].op == SSF_FSR_UT_CUT_RESET) || (steps[st].op == SSF_FSR_UT_CUT_FORMAT))
-        {
-            _ssfFSRUTCutModel.count = 0;
-            for (k = 0; k < SSF_FSR_CURSOR_SLOTS; k++)
-            { _ssfFSRUTCutModel.cursor[k] = vol.endOffset; }
-        }
+        _SSFFSRUTCutApply(&vol, &_ssfFSRUTCutModel, &steps[st], &pre);
     }
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a cut in a call entered with the erase-ahead of the call before it still in flight */
+/* (T04): no remount between them, so the later call runs on the RAM state the first one left.   */
+/* The cut comes while the call waits for the erase (that sector is torn) or at each op the call */
+/* makes, each kind. On an almost empty and on a full window.                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTPowerCutsInFlight(void)
+{
+    /* Each opens a sector and leaves its erase-ahead running; the head has less room than left */
+    static const struct { SSFFSRUTCutStep_t step; uint32_t left; } firsts[] =
+    {
+        { { SSF_FSR_UT_CUT_APPEND, SSF_FSR_UT_LEN(40u) },
+          SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_REC_CRC_SIZE) - 1u },
+        { { SSF_FSR_UT_CUT_SERVICE, 0 },
+          SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_REC_CRC_SIZE) - 1u },
+        { { SSF_FSR_UT_CUT_RESET, 0 }, SSF_FSR_SECTOR_SIZE / 2u }
+    };
+    static const SSFFSRUTCutStep_t steps[] =
+    {
+        { SSF_FSR_UT_CUT_APPEND, SSF_FSR_UT_LEN(20u) },
+        { SSF_FSR_UT_CUT_APPEND, SSF_FSR_MAX_RECORD },
+        { SSF_FSR_UT_CUT_SERVICE, 0 }, { SSF_FSR_UT_CUT_RESET, 0 }, { SSF_FSR_UT_CUT_FORMAT, 0 }
+    };
+    static const SSFFSRUTCutStep_t fill = { SSF_FSR_UT_CUT_FILL_WINDOW, SSF_FSR_SECTOR_SIZE / 2u };
+    SSFFSRUTCutStep_t head = { SSF_FSR_UT_CUT_FILL_HEAD, 0 };
+    SSFFSRVol_t vol;
+    SSFFSRUTCutPre_t pre;
+    SSFFSRUTCutPre_t pre2;
+    SSFFSSimCounters_t before;
+    SSFFSSimCounters_t after;
+    SSFFSSimCut_t kind;
+    uint32_t volId = (_ssfFSRUTKeyOpt == NULL) ? 0 : 1u;
+    uint64_t cleanStart;
+    uint32_t f;
+    uint32_t st;
+    uint32_t k;
+    uint32_t n;
+    uint8_t full;
+    bool result;
+
+    for (full = 0; full < 2u; full++)
+    {
+        for (f = 0; f < (sizeof(firsts) / sizeof(firsts[0])); f++)
+        {
+            _ssfFSRUTBusy = 0;
+            _SSFFSRUTFreshVolume(&vol);
+            memset(&_ssfFSRUTCutModel, 0, sizeof(_ssfFSRUTCutModel));
+            SSF_ASSERT(_SSFFSRUTCutAppend(&vol, &_ssfFSRUTCutModel, SSF_FSR_UT_LEN(10u)));
+            if (full == 1u)
+            { SSF_ASSERT(_SSFFSRUTCutRun(&vol, &_ssfFSRUTCutModel, &fill, &pre)); }
+            head.len = firsts[f].left;
+            SSF_ASSERT(_SSFFSRUTCutRun(&vol, &_ssfFSRUTCutModel, &head, &pre));
+            SSFFSRUnmount(&vol);
+            memcpy(_ssfFSRUTCutSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTCutSnap));
+            memcpy(&_ssfFSRUTCutModelPre, &_ssfFSRUTCutModel, sizeof(_ssfFSRUTCutModel));
+            _ssfFSRUTBusy = SSF_FSR_UT_CUT_POLLS;
+            for (st = 0; st < (sizeof(steps) / sizeof(steps[0])); st++)
+            {
+                /* k 0 is the clean run, k 1 the cut in the wait, k 2 on the ops */
+                n = 0;
+                cleanStart = 0;
+                for (k = 0; k < (n + 2u); k++)
+                {
+                    for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX;
+                         kind = (SSFFSSimCut_t)(kind + 1))
+                    {
+                        _SSFFSRUTCutRestore((volId << 24) | (full << 23) | (f << 20) |
+                                            (st << 16) | k, 0x100u + (uint32_t)kind);
+                        memcpy(&_ssfFSRUTCutModel, &_ssfFSRUTCutModelPre,
+                               sizeof(_ssfFSRUTCutModel));
+                        SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+                        SSF_ASSERT(_SSFFSRUTCutRun(&vol, &_ssfFSRUTCutModel, &firsts[f].step,
+                                                   &pre));
+                        _SSFFSRUTCutApply(&vol, &_ssfFSRUTCutModel, &firsts[f].step, &pre);
+                        SSF_ASSERT(_ssfFSRUTSim.isErasing);
+                        if (k == 1u) SSFFSSimCutNow(&_ssfFSRUTSim, kind);
+                        else if (k > 1u) SSFFSSimCutAt(&_ssfFSRUTSim, k - 2u, kind);
+                        SSFFSSimGetCounters(&_ssfFSRUTSim, &before);
+                        result = _SSFFSRUTCutRun(&vol, &_ssfFSRUTCutModel, &steps[st], &pre2);
+                        if (k == 0)
+                        {
+                            SSF_ASSERT(result);
+                            SSFFSSimGetCounters(&_ssfFSRUTSim, &after);
+                            n = (uint32_t)((after.programs - before.programs) +
+                                           (after.erases - before.erases));
+                            cleanStart = vol.startOffset;
+                            SSFFSRUnmount(&vol);
+                            break;
+                        }
+                        SSF_ASSERT(_ssfFSRUTSim.isPoweredOff);
+                        if (vol.magic != 0) SSFFSRUnmount(&vol);
+                        SSFFSSimPowerOn(&_ssfFSRUTSim);
+                        SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+                        pre2.cleanStart = cleanStart;
+                        _SSFFSRUTCutOracle(&vol, &_ssfFSRUTCutModel, &steps[st], &pre2, result);
+                        _SSFFSRUTCutFollowUp(&vol);
+                        SSFFSRUnmount(&vol);
+                        _ssfFSRUTCutCases++;
+                    }
+                }
+            }
+        }
+    }
+    _SSFFSRUTSimDeInit();
+    _ssfFSRUTBusy = 0;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4785,6 +4917,16 @@ static void _SSFFSRUTPowerCutsBusy(void)
         SSF_ASSERT((cases0 > 0) && (_ssfFSRUTCutCases == cases0));
     }
     _ssfFSRUTBusy = 0;
+
+    /* Calls entered with an erase in flight */
+    _ssfFSRUTCutCases = 0;
+    _SSFFSRUTPowerCutsInFlight();
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+    _SSFFSRUTPowerCutsInFlight();
+    _ssfFSRUTKeyOpt = NULL;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    SSF_ASSERT(_ssfFSRUTCutCases > 300u);
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -288,6 +288,61 @@ static void _SSFFSSimUTCutOrdered(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests the unreadable cut: 1 to 3 units of the program or erase cut fail reads until an   */
+/* erase, units outside it read, and a full table of marks takes no more.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTCutUnreadable(size_t pu)
+{
+    SSFFSSim_t sim;
+    uint8_t zeros[64];
+    uint8_t buf[16];
+    uint32_t counts[4] = { 0, 0, 0, 0 };
+    uint32_t len;
+    uint32_t bad;
+    uint32_t s;
+    uint32_t i;
+    uint8_t isErase;
+
+    memset(zeros, 0, sizeof(zeros));
+    _SSFFSSimUTInit(&sim, pu);
+    for (isErase = 0; isErase < 2u; isErase++)
+    {
+        len = isErase ? SSF_FS_SIM_UT_SECTOR_SIZE : (uint32_t)sizeof(zeros);
+        for (s = 0; s < 100u; s++)
+        {
+            SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+            if (isErase) SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, sizeof(zeros)));
+            SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_UNREADABLE);
+            if (isErase) SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+            else SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, sizeof(zeros)) == false);
+            SSFFSSimPowerOn(&sim);
+            for (i = 0, bad = 0; i < SSF_FS_SIM_UT_MEM_SIZE; i += (uint32_t)pu)
+            {
+                if (SSFFSSimRead(&sim, i, buf, pu)) continue;
+                SSF_ASSERT(i < len);
+                bad++;
+            }
+            SSF_ASSERT((bad >= 1u) && (bad <= 3u));
+            counts[bad]++;
+        }
+    }
+    SSF_ASSERT((counts[1] > 0) && (counts[2] > 0) && (counts[3] > 0));
+
+    /* An erase makes the units read again */
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(sim.unreadableCount == 0);
+
+    /* With every mark in use the cut tears and marks no more */
+    for (i = 0; i < SSF_FS_SIM_MAX_UNREADABLE; i++)
+    { SSF_ASSERT(SSFFSSimSetUnreadable(&sim, i * (uint32_t)pu)); }
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_UNREADABLE);
+    SSF_ASSERT(SSFFSSimProgram(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, zeros, sizeof(zeros)) == false);
+    SSF_ASSERT(sim.unreadableCount == SSF_FS_SIM_MAX_UNREADABLE);
+    SSFFSSimPowerOn(&sim);
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests power cuts, device failures, bit flips and unreadable units.                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimUTFaults(size_t pu)
@@ -450,6 +505,49 @@ static void _SSFFSSimUTFaults(size_t pu)
     SSF_ASSERT_TEST(SSFFSSimSetSeed(&sim, seed, sizeof(seed) - 1u));
     SSF_ASSERT_TEST(SSFFSSimSetSeed(&sim, NULL, sizeof(seed)));
     SSF_ASSERT_TEST(SSFFSSimPowerOn(NULL));
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSFFSSimReadFaultAdd(): faults armed together count and fire on their own, a FLIP  */
+/* inverts its bit, two may fire in one read, and a full table takes no more.                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTReadFaultAdd(size_t pu)
+{
+    SSFFSSim_t sim;
+    uint8_t buf[16];
+    uint8_t i;
+
+    _SSFFSSimUTInit(&sim, pu);
+    SSF_ASSERT(SSFFSSimReadFaultAdd(&sim, 3, 0, SSF_FS_SIM_READ_FAULT_FLIP, 7));
+    SSF_ASSERT(SSFFSSimReadFaultAdd(&sim, 3, 0, SSF_FS_SIM_READ_FAULT_FLIP, 2));
+    SSF_ASSERT(SSFFSSimReadFaultAdd(&sim, 5, 1, SSF_FS_SIM_READ_FAULT_FLIP, 4));
+    SSF_ASSERT(SSFFSSimReadFaultAdd(&sim, 20, 0, SSF_FS_SIM_READ_FAULT_FAIL, 0));
+
+    /* First read: both at 3; second: the one at 5; the FAIL waits for a read of its own byte */
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)));
+    SSF_ASSERT((buf[3] == 0x7bu) && (buf[5] == 0xffu));
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)));
+    SSF_ASSERT((buf[3] == 0xffu) && (buf[5] == 0xefu));
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)) && (buf[5] == 0xffu));
+    SSF_ASSERT(sim.isReadFaultArmed);
+    SSF_ASSERT(SSFFSSimRead(&sim, 16, buf, sizeof(buf)) == false);
+    SSF_ASSERT((sim.isReadFaultArmed == false) && (sim.counters.readFaults == 4u));
+    SSF_ASSERT(SSFFSSimRead(&sim, 16, buf, sizeof(buf)));
+
+    /* Full; then SSFFSSimReadFaultAt() replaces them all */
+    for (i = 0; i < SSF_FS_SIM_MAX_READ_FAULTS; i++)
+    { SSF_ASSERT(SSFFSSimReadFaultAdd(&sim, i, 0, SSF_FS_SIM_READ_FAULT_FAIL, 0)); }
+    SSF_ASSERT(SSFFSSimReadFaultAdd(&sim, 0, 0, SSF_FS_SIM_READ_FAULT_FAIL, 0) == false);
+    SSFFSSimReadFaultAt(&sim, 40, 0, SSF_FS_SIM_READ_FAULT_FLIP);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)));
+    SSF_ASSERT(SSFFSSimRead(&sim, 32, buf, sizeof(buf)) && (buf[8] == 0xfeu));
+
+    SSF_ASSERT_TEST(SSFFSSimReadFaultAdd(NULL, 0, 0, SSF_FS_SIM_READ_FAULT_FAIL, 0));
+    SSF_ASSERT_TEST(SSFFSSimReadFaultAdd(&sim, SSF_FS_SIM_UT_MEM_SIZE, 0,
+                                         SSF_FS_SIM_READ_FAULT_FAIL, 0));
+    SSF_ASSERT_TEST(SSFFSSimReadFaultAdd(&sim, 0, 0, SSF_FS_SIM_READ_FAULT_MAX, 0));
+    SSF_ASSERT_TEST(SSFFSSimReadFaultAdd(&sim, 0, 0, SSF_FS_SIM_READ_FAULT_FLIP, 8));
     SSFFSSimDeInit(&sim);
 }
 
@@ -943,8 +1041,12 @@ void SSFFSSimUnitTest(void)
     _SSFFSSimUTRules(16);
     _SSFFSSimUTFaults(1);
     _SSFFSSimUTFaults(16);
+    _SSFFSSimUTCutUnreadable(1);
+    _SSFFSSimUTCutUnreadable(16);
     _SSFFSSimUTReadFaults(1);
     _SSFFSSimUTReadFaults(16);
+    _SSFFSSimUTReadFaultAdd(1);
+    _SSFFSSimUTReadFaultAdd(16);
     _SSFFSSimUTReadOutage(1);
     _SSFFSSimUTReadOutage(16);
     _SSFFSSimUTMarginal(1);

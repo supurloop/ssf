@@ -1434,6 +1434,19 @@ static bool _SSFX509EncTBSContent(uint8_t *derOutOpt, uint32_t derSize, const vo
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if p asks for at least one name constraints subtree (RFC 5280 4.2.1.10).         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509NCSubtreeAsked(const SSFX509GenParams_t *p)
+{
+    SSF_REQUIRE(p != NULL);
+
+    return ((p->ncPermittedDNS != NULL) && (p->ncPermittedDNS[0] != NULL)) ||
+           ((p->ncPermittedIPs != NULL) && (p->ncPermittedIPs[0] != NULL)) ||
+           ((p->ncExcludedDNS != NULL) && (p->ncExcludedDNS[0] != NULL)) ||
+           ((p->ncExcludedIPs != NULL) && (p->ncExcludedIPs[0] != NULL));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Asserts that p only asks for structures RFC 5280 allows.                                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFX509RequireGenParams(const SSFX509GenParams_t *p)
@@ -1455,11 +1468,7 @@ static void _SSFX509RequireGenParams(const SSFX509GenParams_t *p)
     {
         SSF_REQUIRE((*dns)[0] != '\0');
     }
-    SSF_REQUIRE((!p->addNameConstraints) ||
-                ((p->ncPermittedDNS != NULL) && (p->ncPermittedDNS[0] != NULL)) ||
-                ((p->ncPermittedIPs != NULL) && (p->ncPermittedIPs[0] != NULL)) ||
-                ((p->ncExcludedDNS != NULL) && (p->ncExcludedDNS[0] != NULL)) ||
-                ((p->ncExcludedIPs != NULL) && (p->ncExcludedIPs[0] != NULL)));
+    SSF_REQUIRE((!p->addNameConstraints) || _SSFX509NCSubtreeAsked(p));
     SSF_REQUIRE((p->pathLenConstraint < 0) || ((p->addBasicConstraints) && (p->isCA)));
 }
 

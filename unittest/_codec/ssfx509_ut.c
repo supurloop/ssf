@@ -8545,6 +8545,7 @@ void SSFX509UnitTest(void)
             static const char *sanNone[] = { NULL };
             static const char *sanEmptyName[] = { "", NULL };
             static const char *sanOk14[] = { "ok.com", NULL };
+            static const uint8_t *ipNone[] = { NULL };
 
             #define _X14(_setup) do { \
                 _utGenBaseParams(&p, serial, caPub, (uint32_t)caPubLen); \
@@ -8558,6 +8559,11 @@ void SSFX509UnitTest(void)
             _X14(p.akid = kid; p.akidLen = 0u);
             _X14(p.skidLen = sizeof(kid));
             _X14(p.addNameConstraints = true);
+            /* Each subtree list present but empty, the others absent */
+            _X14(p.addNameConstraints = true; p.ncPermittedDNS = sanNone);
+            _X14(p.addNameConstraints = true; p.ncPermittedIPs = ipNone);
+            _X14(p.addNameConstraints = true; p.ncExcludedDNS = sanNone);
+            _X14(p.addNameConstraints = true; p.ncExcludedIPs = ipNone);
             _X14(p.addExtKeyUsage = true);
             _X14(p.sanDNSNames = sanNone);
             _X14(p.sanDNSNames = sanEmptyName);

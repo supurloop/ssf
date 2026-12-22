@@ -1,0 +1,47 @@
+SSFX509ENC GENERATOR PARAMETER CONTRACT REFACTOR PLAN
+=====================================================
+Date   : 2026-12-22
+Scope  : _codec/ssfx509enc.c: _SSFX509RequireGenParams, CC 23 (SSF_REQUIRE contract on
+         SSFX509GenParams_t: version, extensions only in v3, raw / key ID pointer and length
+         pairs, EKU purposes, SAN lists, name constraints subtrees, pathLenConstraint; RFC 5280
+         4.1, 4.2). Callers: SSFX509EncodeTBS, SSFX509EncodeCert.
+Goal   : CC <= 20; for every parameter set, the same requirement fails first (or none); no
+         larger peak stack.
+Status : DONE (G1).
+
+Baseline (M4, HEAD 743869a0)
+  text 7512 B (ssfx509enc.o, built as run.sh builds it). _SSFX509RequireGenParams out of line,
+  frame 8 B; SSFX509EncodeTBS frame 32 B, SSFX509EncodeCert 56 B. Test: ssfx509_ut passes.
+
+G1. "At least one name constraints subtree list is non-empty" (permitted and excluded, DNS and
+    IP) is _SSFX509NCSubtreeAsked(p); the requirement reads (!addNameConstraints) || it.
+
+Checks: ssfx509_ut, ssfcms_ut, ssfpkey_ut, ssfrsa_ut; warning builds; mutants; M4 text, frames
+and peaks; namecheck; columns.
+Differential: the requirement block of the old and new ssfx509enc.c (with the shared
+  _SSFX509ExtensionsAsked) lifted out as text into one harness whose SSF_REQUIRE counts the
+  requirements and jumps out at the first that fails; the new helper's own p != NULL check is
+  left out of the count (it has no old counterpart and cannot fail). Generated parameter sets
+  (version 0..4; raw issuer, SKID, AKID with matching and mismatched lengths; every extension
+  flag; EKU purposes; SAN and name constraints lists NULL, empty, with an empty name, one or two
+  entries; pathLenConstraint -1..3), the rest of the struct a random byte; the index of the first
+  failing requirement (or none) compared.
+
+Results
+  CC: _SSFX509RequireGenParams 23 -> 16; _SSFX509NCSubtreeAsked 8.
+  M4: text 7512 -> 7472 B; the helper is inlined, frames unchanged (_SSFX509RequireGenParams
+  8 B, SSFX509EncodeTBS 32 B, SSFX509EncodeCert 56 B); peaks SSFX509EncodeTBS 136 B,
+  SSFX509EncodeCert 160 B.
+  Test: ssfx509_ut, ssfcms_ut, ssfpkey_ut, ssfrsa_ut pass on the old and new ssfx509enc.c with
+  the new cases; warning builds (default, unit test off, PSS off; ssfx509enc.c and
+  ssfx509_ut.c) clean; namecheck clean; no lines over 100 columns.
+
+Mutants: 13 on the new code; 9 caught, 4 more by new cases.
+  New cases in AUDIT X509-14: name constraints asked with only one subtree list given, and that
+  list empty ({ NULL }), for each of the four lists, fire the requirement in SSFX509EncodeTBS
+  and SSFX509EncodeCert (pd_null, pi_null, ed_null, ei_null: "non-NULL" taken for
+  "non-empty"). They pass on the old code.
+
+Differential: 4.8 G parameter sets in 24 shards: 864 M meet every requirement, each
+  requirement is the first to fail for some; 0 diffs in the first failing requirement. Every
+  mutant gives diffs (pd_and by a NULL dereference).

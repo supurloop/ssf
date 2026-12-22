@@ -151,7 +151,7 @@ typedef struct
 #define _SSF_TLSD_H384 ((SSF_MLKEM_CONFIG_ENABLE_1024 == 1) && _SSF_TLSD_P384)
 #define _SSF_TLSD_ECDSA_SIGN (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1)
 #define _SSF_TLSD_PSS ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1))
-#define _SSF_TLSD_MLDSA_SIGN (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1)
+#define _SSF_TLSD_MLDSA_SIGN (SSF_MLDSA_ENABLE && (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1))
 /* An ML-DSA set's client key is verified if its public key fits the stash, sendRecordBuf */
 #define _SSF_TLSD_STASH (SSF_TLS_RECORD_HEADER_SIZE + SSF_TLSD_CONFIG_MAX_SEND_RECORD + 1u + \
                          SSF_TLS_AEAD_TAG_SIZE)

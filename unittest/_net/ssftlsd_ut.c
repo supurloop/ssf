@@ -1048,9 +1048,15 @@ static void _SSFTLSDUnitTestSetters(void)
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, _utChainSrvLens, 1u, &kEd) == false);
 #endif
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, edChain, edLens, 1u, &kEd));
+#if SSF_RSA_ANY_ENABLED == 1
     SSF_ASSERT(SSFPKeyDecodeDER(_utClientRSA2048Key, sizeof(_utClientRSA2048Key), &kRsa));
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, rsaChain, rsaLens, 1u, &kRsa) ==
                ((SSF_RSA_CONFIG_ENABLE_PSS == 1) ? true : false));
+#else
+    /* No RSA key size is built: the key itself is refused */
+    SSF_ASSERT(SSFPKeyDecodeDER(_utClientRSA2048Key, sizeof(_utClientRSA2048Key), &kRsa) ==
+               false);
+#endif
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, NULL, NULL, 0, NULL));
     SSF_ASSERT(_utLs.listener.listen(&_utLs.listener, &local, 0) == false);
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, _utChainSrvLens, 1u, &_utKeySrv));

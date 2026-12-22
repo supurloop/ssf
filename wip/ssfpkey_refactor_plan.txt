@@ -149,4 +149,8 @@ RESULTS (2026-12-22, at a829480a)
       pre-plan ssfpkey). ssfx509_ut.c:8012 expects SSFX509SigAlg to name RSA-PSS, which it
       does only when PSS verification is built (_SSF_X509_RSA_PSS), from e0fc00ae
       (2026-12-18). The verification itself fails closed (the next assertion).
-
+  Fixed after the close (2026-12-22, user's request): _SSF_TLSD_MLDSA_SIGN is now
+    SSF_MLDSA_ENABLE && SIGN (as _SSF_PKEY_MLDSA); ssftlsd_ut.c expects the RSA key refused
+    when no RSA size is built; ssfx509_ut.c expects SSFX509SigAlg UNKNOWN for the RSA-PSS
+    certificate when PSS is not built. features.sh mldsaoff, ecc-both, ecc-p256, ecc-p384 and
+    pssoff pass, 0 warnings; TLSD and X509 tests pass in the default build.

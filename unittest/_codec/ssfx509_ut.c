@@ -8009,7 +8009,9 @@ void SSFX509UnitTest(void)
         uint32_t chainLen[1];
 
         SSF_ASSERT(SSFX509Parse(pss20Der, sizeof(pss20Der), &pss) == true);
-        SSF_ASSERT(SSFX509SigAlg(&pss, NULL) == SSF_X509_SIG_ALG_RSA_PSS_SHA256);
+        /* RSA-PSS is named only when it is built (its parameters are parsed to name it) */
+        SSF_ASSERT(SSFX509SigAlg(&pss, NULL) == ((_UT_RSA_PSS_VERIFY == 1u) ?
+                   SSF_X509_SIG_ALG_RSA_PSS_SHA256 : SSF_X509_SIG_ALG_UNKNOWN));
         /* With RSA-PSS compiled out the signature fails closed */
         SSF_ASSERT(SSFX509VerifyCertSignature(&pss, &pss) == (_UT_RSA_PSS_VERIFY == 1u));
         chain[0] = pss20Der;

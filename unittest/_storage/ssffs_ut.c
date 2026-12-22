@@ -9436,6 +9436,7 @@ static size_t _SSFFSUTNullRun(bool isNull, uint32_t *log)
     keyLen = sizeof(_ssfFSUTKey);
 #endif
     /* The same device both runs: same seed, blank memory */
+    memset(&vol, 0, sizeof(vol));
     if (_ssfFSUTSimUp) SSFFSSimDeInit(&_ssfFSUTSim);
     memset(&_ssfFSUTSim, 0, sizeof(_ssfFSUTSim));
     SSFFSSimInit(&_ssfFSUTSim, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS,

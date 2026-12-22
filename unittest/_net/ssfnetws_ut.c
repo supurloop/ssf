@@ -1277,8 +1277,7 @@ static void _SSFNetWSUTScenarioRecv(void)
 
     /* An inner recv() wanting a write (TLS) waits like WANT_READ, without failing the session */
     {
-        size_t got = 99;
-
+        got = 99;
         _SSFNetWSUTGoOpen();
         _SSFNetWSUTFrame(true, SSF_NETWS_UT_OP_BIN, _utPayload, 10);
         _utMock.rxFail = SSF_NET_IO_WANT_WRITE;

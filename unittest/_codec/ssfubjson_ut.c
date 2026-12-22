@@ -372,6 +372,74 @@ static void _SSFUBJsonUTArrays(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests the input length and depth limits, the length-field and optimized-array header rules,   */
+/* and the spare byte SSFUBJsonPrintInt keeps after a value.                                     */
+/* --------------------------------------------------------------------------------------------- */
+#define _UBJ_UT_VALID(lit) SSFUBJsonIsValid((uint8_t *)(lit), sizeof(lit) - 1u)
+static void _SSFUBJsonUTLimits(void)
+{
+    static uint8_t js[SSF_UBJSON_CONFIG_MAX_IN_LEN + 1u];
+    uint8_t buf[8];
+    size_t end;
+    size_t i;
+    size_t n;
+
+    /* An array of no-ops is valid at the input length limit, not one byte past it */
+    js[0] = '[';
+    memset(&js[1], 'N', sizeof(js) - 2u);
+    js[sizeof(js) - 1u] = ']';
+    SSF_ASSERT(SSFUBJsonIsValid(js, sizeof(js)) == false);
+    js[sizeof(js) - 2u] = ']';
+    SSF_ASSERT(SSFUBJsonIsValid(js, sizeof(js) - 1u) == true);
+
+    /* Arrays nest to the depth limit, not one level past it */
+    for (n = SSF_UBJSON_CONFIG_MAX_IN_DEPTH; n <= (SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1u); n++)
+    {
+        SSF_ASSERT((2u * n) <= sizeof(js));
+        for (i = 0; i < n; i++)
+        {
+            js[i] = '[';
+            js[(2u * n) - 1u - i] = ']';
+        }
+        SSF_ASSERT(SSFUBJsonIsValid(js, 2u * n) == (n == SSF_UBJSON_CONFIG_MAX_IN_DEPTH));
+    }
+
+    /* A length is an int8 or uint8 value; a char is not */
+    SSF_ASSERT(_UBJ_UT_VALID("{U\x01" "aZ}") == true);
+    SSF_ASSERT(_UBJ_UT_VALID("{i\x01" "aZ}") == true);
+    SSF_ASSERT(_UBJ_UT_VALID("{C\x01" "aZ}") == false);
+    SSF_ASSERT(_UBJ_UT_VALID("[SC\x01" "a]") == false);
+
+    /* An optimized type is never 0, and is always followed by a count */
+    SSF_ASSERT(_UBJ_UT_VALID("[#U\x01Z") == true);
+    SSF_ASSERT(_UBJ_UT_VALID("[$\x00#U\x01Z") == false);
+    SSF_ASSERT(_UBJ_UT_VALID("[$i#U\x01\x05") == true);
+    SSF_ASSERT(_UBJ_UT_VALID("[$i\x05]") == false);
+
+    /* Input that ends where a byte is needed is refused without reading past it (exact-size  */
+    /* arrays, so the ASan build sees any read past the end)                                  */
+    {
+        static uint8_t nameLenMissing[] = { '{', 'U' };
+        static uint8_t optTypeMissing[] = { '[', '$' };
+        static uint8_t one[] = { '[' };
+
+        SSF_ASSERT(SSFUBJsonIsValid(nameLenMissing, sizeof(nameLenMissing)) == false);
+        SSF_ASSERT(SSFUBJsonIsValid(optTypeMissing, sizeof(optTypeMissing)) == false);
+        SSF_ASSERT(SSFUBJsonIsValid(&one[sizeof(one)], 0) == false);
+    }
+
+    /* PrintInt needs a byte to spare after the value: marker and payload alone do not fit */
+    SSF_ASSERT(SSFUBJsonPrintInt(buf, 2u, 0, &end, 1, false, SSF_UBJSON_TYPE_ERROR) == false);
+    SSF_ASSERT(SSFUBJsonPrintInt(buf, 3u, 0, &end, 1, false, SSF_UBJSON_TYPE_ERROR) == true);
+    SSF_ASSERT((end == 2u) && (buf[0] == 'i') && (buf[1] == 1u));
+    SSF_ASSERT(SSFUBJsonPrintInt(buf, 1u, 0, &end, 5, true, SSF_UBJSON_TYPE_NUMBER_INT8) ==
+               false);
+    SSF_ASSERT(SSFUBJsonPrintInt(buf, 2u, 0, &end, 5, true, SSF_UBJSON_TYPE_NUMBER_INT8) ==
+               true);
+    SSF_ASSERT((end == 1u) && (buf[0] == 5u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* ssfubjson unit test.                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFUBJsonUnitTest(void)
@@ -2234,5 +2302,6 @@ void SSFUBJsonUnitTest(void)
 
     _SSFUBJsonUTFullBuffer();
     _SSFUBJsonUTArrays();
+    _SSFUBJsonUTLimits();
 }
 

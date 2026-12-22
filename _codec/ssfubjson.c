@@ -71,24 +71,223 @@ static bool _SSFUBJsonValue(const uint8_t *js, size_t jsLen, size_t *indexInOut,
                             size_t *endOut, const SSFGPath_t *pathOpt, uint8_t depth,
                             SSFUBJsonType_t *jtOut, uint8_t override);
 
-static bool _SSFUBJsonTypeField(const uint8_t *js, size_t jsLen, size_t *indexInOut,
-                                size_t *fstartOut, size_t *fendOut, SSFUBJsonType_t *fjtOut,
-                                uint8_t override);
-
 bool _SSFUBJsonObject(const uint8_t *js, size_t jsLen, size_t *indexInOut, size_t *startOut,
                       size_t *endOut, const SSFGPath_t *pathOpt, uint8_t depth,
                       SSFUBJsonType_t *jtOut);
 
+/* Is HPN read as a string? */
+#define _SSF_UBJSON_HPN (SSF_UBJSON_CONFIG_HANDLE_HPN_AS_STRING != 0)
+
 /* --------------------------------------------------------------------------------------------- */
-/* Skips no-ops; returns true if an array's closing marker is next, else false.                  */
+/* Skips no-ops; returns true if a byte other than a no-op is left at *indexInOut, else false.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFUBJsonIsArrayClose(const uint8_t *js, size_t jsLen, size_t *indexInOut)
+static bool _SSFUBJsonSkipNoops(const uint8_t *js, size_t jsLen, size_t *indexInOut)
 {
     SSF_REQUIRE(js != NULL);
     SSF_REQUIRE(indexInOut != NULL);
 
     while ((*indexInOut < jsLen) && (js[*indexInOut] == UBJ_TYPE_NOOP)) (*indexInOut)++;
-    return (*indexInOut < jsLen) && (js[*indexInOut] == UBJ_TYPE_ARRAY_CLOSE);
+    return (*indexInOut < jsLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if t is a fixed-size type, its type and payload size set, else false.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFUBJsonFixedType(uint8_t t, SSFUBJsonType_t *fjtOut, size_t *lenOut)
+{
+    SSF_REQUIRE(fjtOut != NULL);
+    SSF_REQUIRE(lenOut != NULL);
+
+    switch (t)
+    {
+    case UBJ_TYPE_FLOAT32:
+        *fjtOut = SSF_UBJSON_TYPE_NUMBER_FLOAT32;
+        *lenOut = sizeof(float);
+        break;
+    case UBJ_TYPE_FLOAT64:
+        *fjtOut = SSF_UBJSON_TYPE_NUMBER_FLOAT64;
+        *lenOut = sizeof(double);
+        break;
+    case UBJ_TYPE_INT16:
+        *fjtOut = SSF_UBJSON_TYPE_NUMBER_INT16;
+        *lenOut = sizeof(int16_t);
+        break;
+    case UBJ_TYPE_INT32:
+        *fjtOut = SSF_UBJSON_TYPE_NUMBER_INT32;
+        *lenOut = sizeof(int32_t);
+        break;
+    case UBJ_TYPE_INT64:
+        *fjtOut = SSF_UBJSON_TYPE_NUMBER_INT64;
+        *lenOut = sizeof(int64_t);
+        break;
+    case UBJ_TYPE_CHAR:
+        *fjtOut = SSF_UBJSON_TYPE_STRING;
+        *lenOut = sizeof(uint8_t);
+        break;
+    case UBJ_TYPE_UINT8:
+        *fjtOut = SSF_UBJSON_TYPE_NUMBER_UINT8;
+        *lenOut = sizeof(uint8_t);
+        break;
+    case UBJ_TYPE_INT8:
+        *fjtOut = SSF_UBJSON_TYPE_NUMBER_INT8;
+        *lenOut = sizeof(int8_t);
+        break;
+    /* True, false and null carry no payload */
+    case UBJ_TYPE_TRUE:
+        *fjtOut = SSF_UBJSON_TYPE_TRUE;
+        *lenOut = 0;
+        break;
+    case UBJ_TYPE_FALSE:
+        *fjtOut = SSF_UBJSON_TYPE_FALSE;
+        *lenOut = 0;
+        break;
+    case UBJ_TYPE_NULL:
+        *fjtOut = SSF_UBJSON_TYPE_NULL;
+        *lenOut = 0;
+        break;
+    default:
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a type marker is read into *tOut (override if nonzero), else false.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFUBJsonMarker(const uint8_t *js, size_t jsLen, size_t *indexInOut,
+                             uint8_t override, uint8_t *tOut)
+{
+    SSF_REQUIRE(js != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(tOut != NULL);
+
+    /* Is the type given (an optimized array's), so no marker precedes the payload? */
+    if (override != 0)
+    {
+        /* Yes */
+        *tOut = override;
+        return true;
+    }
+    if (!_SSFUBJsonSkipNoops(js, jsLen, indexInOut)) return false;
+    *tOut = js[*indexInOut];
+    /* Is the type marker followed by a payload (not a container open or close)? */
+    if ((*tOut != UBJ_TYPE_OBJ_OPEN) && (*tOut != UBJ_TYPE_ARRAY_OPEN) &&
+        (*tOut != UBJ_TYPE_OBJ_CLOSE) && (*tOut != UBJ_TYPE_ARRAY_CLOSE))
+    {
+        /* Yes, step past the marker; a payload's length is checked by the caller */
+        (*indexInOut)++;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a length field (an int8 or uint8 value) is read into *lenOut, else false.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFUBJsonLenField(const uint8_t *js, size_t jsLen, size_t *indexInOut,
+                               size_t *lenOut)
+{
+    uint8_t t;
+
+    SSF_REQUIRE(js != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(lenOut != NULL);
+
+    if (!_SSFUBJsonMarker(js, jsLen, indexInOut, 0, &t)) return false;
+    /* Is the length other than an 8-bit integer? (Read without recursing: a string or HPN    */
+    /* marker here, refused once its own length was read, used to recurse once per byte)      */
+    if ((t != UBJ_TYPE_INT8) && (t != UBJ_TYPE_UINT8))
+    {
+        /* Yes, 16, 32 and 64-bit lengths and other types are not allowed */
+        return false;
+    }
+    /* Is the length byte missing? */
+    if (*indexInOut >= jsLen) return false;
+    *lenOut = js[*indexInOut];
+    (*indexInOut)++;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a container opening with open may be parsed at *indexInOut, else false.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFUBJsonOpen(const uint8_t *js, size_t jsLen, size_t *indexInOut, uint8_t depth,
+                           SSFUBJsonType_t *jtOut, uint8_t open)
+{
+    SSF_REQUIRE(js != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(jtOut != NULL);
+
+    /* Is it the top level? */
+    if (depth == 0)
+    {
+        /* Yes, start the parse */
+        if (jsLen > SSF_UBJSON_CONFIG_MAX_IN_LEN) return false;
+        *jtOut = SSF_UBJSON_TYPE_ERROR;
+        *indexInOut = 0;
+    }
+    if (depth >= SSF_UBJSON_CONFIG_MAX_IN_DEPTH) return false;
+    if (*indexInOut >= jsLen) return false;
+    return (js[*indexInOut] == open);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads an array's optional type and count fields; returns true if valid, else false.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFUBJsonArrayHeader(const uint8_t *js, size_t jsLen, size_t *indexInOut,
+                                  uint8_t *tOut, size_t *lenOut)
+{
+    SSF_REQUIRE(js != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(*indexInOut < jsLen);
+    SSF_REQUIRE(tOut != NULL);
+    SSF_REQUIRE(lenOut != NULL);
+
+    *tOut = 0;
+    *lenOut = (size_t)-1;
+
+    /* Opt type field? */
+    if (js[*indexInOut] == UBJ_TYPE_ARRAY_OPT)
+    {
+        (*indexInOut)++; if (*indexInOut >= jsLen) return false;
+        *tOut = js[*indexInOut];
+        /* Is the optimized type marker invalid (0 is reserved to mean "no type")? */
+        if (*tOut == 0)
+        {
+            /* Yes, invalid */
+            return false;
+        }
+        (*indexInOut)++; if (*indexInOut >= jsLen) return false;
+    }
+
+    /* Is an array type missing the array count that must follow it? */
+    if ((*tOut != 0) && (js[*indexInOut] != UBJ_TYPE_ARRAY_NUM))
+    {
+        /* Yes, invalid */
+        return false;
+    }
+
+    /* Opt len field? */
+    if (js[*indexInOut] == UBJ_TYPE_ARRAY_NUM)
+    {
+        (*indexInOut)++; if (*indexInOut >= jsLen) return false;
+        return _SSFUBJsonLenField(js, jsLen, indexInOut, lenOut);
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if an array has no more elements (count reached, or close next), else false.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFUBJsonArrayDone(const uint8_t *js, size_t jsLen, size_t *indexInOut, size_t len)
+{
+    SSF_REQUIRE(js != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+
+    /* Is the array counted? */
+    if (len != (size_t)-1) return (len == 0);
+    /* No, skip no-ops: is its close next? */
+    return _SSFUBJsonSkipNoops(js, jsLen, indexInOut) &&
+           (js[*indexInOut] == UBJ_TYPE_ARRAY_CLOSE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -103,11 +302,10 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
     size_t curIndex = 0;
     size_t pindex = (size_t)-1;
     SSFUBJsonType_t djt;
-    size_t fstart;
-    size_t fend;
-    size_t len = (size_t)-1;
-    SSFUBJsonType_t fjt;
-    uint8_t t = 0;
+    size_t len;
+    uint8_t t;
+    bool found;
+    bool done;
 
     SSF_REQUIRE(js != NULL);
     SSF_REQUIRE(indexInOut != NULL);
@@ -117,16 +315,7 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
     SSF_REQUIRE(aendOut != NULL);
     SSF_REQUIRE(jtOut != NULL);
 
-    if (depth == 0)
-    {
-        if (jsLen > SSF_UBJSON_CONFIG_MAX_IN_LEN) return false;
-        *jtOut = SSF_UBJSON_TYPE_ERROR;
-        *indexInOut = 0;
-    }
-    if (depth >= SSF_UBJSON_CONFIG_MAX_IN_DEPTH) return false;
-    if (*indexInOut >= jsLen) return false;
-    if (js[*indexInOut] != UBJ_TYPE_ARRAY_OPEN) return false;
-
+    if (!_SSFUBJsonOpen(js, jsLen, indexInOut, depth, jtOut, UBJ_TYPE_ARRAY_OPEN)) return false;
     *astartOut = *indexInOut;
     /* Does the path end at this array? */
     if ((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_END))
@@ -135,48 +324,7 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
         *startOut = *indexInOut;
     }
     (*indexInOut)++; if (*indexInOut >= jsLen) return false;
-
-    /* Opt type field? */
-    if (js[*indexInOut] == UBJ_TYPE_ARRAY_OPT)
-    {
-        (*indexInOut)++; if (*indexInOut >= jsLen) return false;
-        t = js[*indexInOut];
-        /* Is the optimized type marker invalid (0 is reserved to mean "no type")? */
-        if (t == 0)
-        {
-            /* Yes, invalid */
-            return false;
-        }
-        (*indexInOut)++; if (*indexInOut >= jsLen) return false;
-    }
-
-    /* Is an array type missing the array count that must follow it? */
-    if ((t != 0) && (js[*indexInOut] != UBJ_TYPE_ARRAY_NUM))
-    {
-        /* Yes, invalid */
-        return false;
-    }
-
-    /* Opt len field? */
-    if (js[*indexInOut] == UBJ_TYPE_ARRAY_NUM)
-    {
-        (*indexInOut)++; if (*indexInOut >= jsLen) return false;
-        if (_SSFUBJsonTypeField(js, jsLen, indexInOut, &fstart, &fend, &fjt, 0) == false)
-        {
-            return false;
-        }
-        switch (fjt)
-        {
-        case SSF_UBJSON_TYPE_NUMBER_INT8:
-        case SSF_UBJSON_TYPE_NUMBER_UINT8:
-        case SSF_UBJSON_TYPE_NUMBER_CHAR:
-            len = js[fstart];
-            break;
-        default:
-            /* Not allowing 16, 32, 64-bit types for length */
-            return false;
-        }
-    }
+    if (!_SSFUBJsonArrayHeader(js, jsLen, indexInOut, &t, &len)) return false;
 
     /* Is the next path entry an array element index? */
     if ((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_INDEX))
@@ -185,22 +333,9 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
         pindex = *(pathOpt[depth].u.index);
     }
 
-    /* Is the array counted and empty? */
-    if ((len != (size_t)-1) && (len == 0))
+    done = _SSFUBJsonArrayDone(js, jsLen, indexInOut, len);
+    while (!done)
     {
-        /* Yes, no elements to parse */
-        goto valDone;
-    }
-    /* Is the array uncounted and closed right away? */
-    if ((len == (size_t)-1) && _SSFUBJsonIsArrayClose(js, jsLen, indexInOut))
-    {
-        /* Yes, no elements to parse */
-        goto valDone;
-    }
-    while (true)
-    {
-        bool found;
-
         /* Is this the element at the path index? */
         if (pindex == curIndex)
         {
@@ -221,21 +356,11 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
             return false;
         }
         if (len != (size_t)-1) len--;
-        /* Is the array counted and is this its last element? */
-        if ((len != (size_t)-1) && (len == 0))
-        {
-            /* Yes, done */
-            break;
-        }
-        /* Is the array uncounted and closed after this element? */
-        if ((len == (size_t)-1) && _SSFUBJsonIsArrayClose(js, jsLen, indexInOut))
-        {
-            /* Yes, done */
-            break;
-        }
-        curIndex++;
+        done = _SSFUBJsonArrayDone(js, jsLen, indexInOut, len);
+        /* curIndex stays at the last element parsed, for the path index check below */
+        if (!done) curIndex++;
     }
-valDone:
+
     /* Is the path index past the last element? */
     if ((pindex != (size_t)-1) && (pindex > curIndex))
     {
@@ -253,13 +378,8 @@ valDone:
     }
     /* Step past the close; only an uncounted array has one */
     if (len == (size_t)-1) (*indexInOut)++;
-    /* Is this the top-level array with trailing data after it? */
-    if ((depth == 0) && (*indexInOut != jsLen))
-    {
-        /* Yes, invalid */
-        return false;
-    }
-    return true;
+    /* Valid unless this is the top-level array with trailing data after it */
+    return (depth != 0) || (*indexInOut == jsLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -278,109 +398,40 @@ static bool _SSFUBJsonTypeField(const uint8_t *js, size_t jsLen, size_t *indexIn
     SSF_REQUIRE(fendOut != NULL);
     SSF_REQUIRE(fjtOut != NULL);
 
-    if (override == 0)
-    {
-        if (*indexInOut >= jsLen) return false;
-        while (js[*indexInOut] == UBJ_TYPE_NOOP)
-        { (*indexInOut)++; if (*indexInOut >= jsLen) return false; }
-        t = js[*indexInOut];
-        /* Is the type marker followed by a payload (not a container open or close)? */
-        if ((t != UBJ_TYPE_OBJ_OPEN) && (t != UBJ_TYPE_ARRAY_OPEN) &&
-            (t != UBJ_TYPE_OBJ_CLOSE) && (t != UBJ_TYPE_ARRAY_CLOSE))
-        {
-            /* Yes, step past the marker; a payload's length is checked below */
-            (*indexInOut)++;
-        }
-    }
-    else { t = override; }
+    if (!_SSFUBJsonMarker(js, jsLen, indexInOut, override, &t)) return false;
 
-    switch (t)
+    /* Is it a fixed-size value? */
+    if (_SSFUBJsonFixedType(t, fjtOut, &len))
     {
-        case UBJ_TYPE_FLOAT32:
-        *fjtOut = SSF_UBJSON_TYPE_NUMBER_FLOAT32; len = sizeof(float);
-        goto _ssfubParseInt;
-        case UBJ_TYPE_FLOAT64:
-        *fjtOut = SSF_UBJSON_TYPE_NUMBER_FLOAT64; len = sizeof(double);
-        goto _ssfubParseInt;
-        case UBJ_TYPE_INT16:
-        *fjtOut = SSF_UBJSON_TYPE_NUMBER_INT16; len = sizeof(int16_t);
-        goto _ssfubParseInt;
-        case UBJ_TYPE_INT32:
-        *fjtOut = SSF_UBJSON_TYPE_NUMBER_INT32; len = sizeof(int32_t);
-        goto _ssfubParseInt;
-        case UBJ_TYPE_INT64:
-        *fjtOut = SSF_UBJSON_TYPE_NUMBER_INT64; len = sizeof(int64_t);
-        goto _ssfubParseInt;
-        case UBJ_TYPE_CHAR:
-        *fjtOut = SSF_UBJSON_TYPE_STRING;
-        len = sizeof(uint8_t);
-        goto _ssfubParseInt;
-        case UBJ_TYPE_UINT8:
-        *fjtOut = SSF_UBJSON_TYPE_NUMBER_UINT8; len = sizeof(uint8_t);
-        goto _ssfubParseInt;
-        case UBJ_TYPE_INT8:
-        *fjtOut = SSF_UBJSON_TYPE_NUMBER_INT8; len = sizeof(int8_t);
-        /* Fall through on purpose */
-        _ssfubParseInt:
+        /* Yes, its payload follows */
         *fstartOut = *indexInOut;
         (*indexInOut) += len; if (*indexInOut > jsLen) return false;
         *fendOut = *indexInOut;
         return true;
-        case UBJ_TYPE_HPN:
-#if SSF_UBJSON_CONFIG_HANDLE_HPN_AS_STRING == 0
-        return false;
-#endif
-        /* Fallthough, treat HPN as a string */
-        case UBJ_TYPE_STRING:
-        {
-            size_t tstart;
-            size_t tend;
-            SSFUBJsonType_t tjt;
-
-            if (_SSFUBJsonTypeField(js, jsLen, indexInOut, &tstart, &tend, &tjt, 0) == false)
-            { return false; }
-            switch (tjt)
-            {
-                case SSF_UBJSON_TYPE_NUMBER_INT8:
-                case SSF_UBJSON_TYPE_NUMBER_UINT8:
-                case SSF_UBJSON_TYPE_NUMBER_CHAR:
-                len = js[tstart];
-                break;
-                default:
-                /* Not allowing 16, 32, 64-bit types for name length */
-                return false;
-            }
-            *fstartOut = *indexInOut;
-            (*indexInOut) += len; if (*indexInOut > jsLen) return false;
-            *fendOut = *indexInOut;
-            *fjtOut = SSF_UBJSON_TYPE_STRING;
-            return true;
-        }
-        case UBJ_TYPE_OBJ_OPEN:
+    }
+    /* No, is it a string, or an HPN read as one? */
+    if ((t == UBJ_TYPE_STRING) || ((t == UBJ_TYPE_HPN) && _SSF_UBJSON_HPN))
+    {
+        /* Yes, its length, then its bytes */
+        if (!_SSFUBJsonLenField(js, jsLen, indexInOut, &len)) return false;
+        *fstartOut = *indexInOut;
+        (*indexInOut) += len; if (*indexInOut > jsLen) return false;
+        *fendOut = *indexInOut;
+        *fjtOut = SSF_UBJSON_TYPE_STRING;
+        return true;
+    }
+    /* No, is it an object or array, which the caller parses? */
+    if (t == UBJ_TYPE_OBJ_OPEN)
+    {
         *fjtOut = SSF_UBJSON_TYPE_OBJECT;
         return true;
-        case UBJ_TYPE_ARRAY_OPEN:
+    }
+    if (t == UBJ_TYPE_ARRAY_OPEN)
+    {
         *fjtOut = SSF_UBJSON_TYPE_ARRAY;
         return true;
-        case UBJ_TYPE_TRUE:
-        *fjtOut = SSF_UBJSON_TYPE_TRUE;
-        goto _ssfubParseSingle;
-        case UBJ_TYPE_FALSE:
-        *fjtOut = SSF_UBJSON_TYPE_FALSE;
-        goto _ssfubParseSingle;
-        case UBJ_TYPE_NULL:
-        *fjtOut = SSF_UBJSON_TYPE_NULL;
-        _ssfubParseSingle:
-        *fstartOut = *indexInOut;
-        *fendOut = *fstartOut;
-        return true;
-        case UBJ_TYPE_OBJ_CLOSE:
-        return false;
-        case UBJ_TYPE_ARRAY_CLOSE:
-        return false;
-        default:
-        break;
     }
+    /* No, a close or an unknown marker */
     return false;
 }
 
@@ -409,56 +460,47 @@ static bool _SSFUBJsonValue(const uint8_t *js, size_t jsLen, size_t *indexInOut,
     { return false; }
 
     i = *indexInOut;
-    switch (valType)
+    /* Is it an object? */
+    if (valType == SSF_UBJSON_TYPE_OBJECT)
     {
-        case SSF_UBJSON_TYPE_OBJECT:
-        if (_SSFUBJsonObject(js, jsLen, &i, startOut, endOut, pathOpt, depth + 1, jtOut))
+        /* Yes */
+        if (!_SSFUBJsonObject(js, jsLen, &i, startOut, endOut, pathOpt, depth + 1, jtOut))
         {
-            *indexInOut = i;
-            return true;
+            return false;
         }
-        break;
-        case SSF_UBJSON_TYPE_ARRAY:
-        if (_SSFUBJsonArray(js, jsLen, &i, startOut, endOut, &astart, &aend, pathOpt, depth + 1,
-                            jtOut))
-        {
-            /* Does the path end at this array? */
-            if ((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_END))
-            {
-                /* Yes, report the whole array as the span */
-                *startOut = astart;
-                *endOut = i;
-            }
-            *indexInOut = i;
-            return true;
-        }
-        break;
-        case SSF_UBJSON_TYPE_STRING:
-        case SSF_UBJSON_TYPE_NUMBER_FLOAT32:
-        case SSF_UBJSON_TYPE_NUMBER_FLOAT64:
-        case SSF_UBJSON_TYPE_NUMBER_INT8:
-        case SSF_UBJSON_TYPE_NUMBER_UINT8:
-        case SSF_UBJSON_TYPE_NUMBER_CHAR:
-        case SSF_UBJSON_TYPE_NUMBER_INT16:
-        case SSF_UBJSON_TYPE_NUMBER_INT32:
-        case SSF_UBJSON_TYPE_NUMBER_INT64:
-        case SSF_UBJSON_TYPE_TRUE:
-        case SSF_UBJSON_TYPE_FALSE:
-        case SSF_UBJSON_TYPE_NULL:
-        /* Is this scalar where the path ends (or is it only being skipped)? */
-        if ((pathOpt == NULL) || (pathOpt[depth + 1].kind == SSF_GPATH_END))
-        {
-            /* Yes, report it */
-            *startOut = valStart;
-            *endOut = valEnd;
-            *jtOut = valType;
-        }
-        /* No, a path continuing past a scalar matches nothing */
-        *indexInOut = i; return true;
-        default:
-        break;
+        *indexInOut = i;
+        return true;
     }
-    return false;
+    /* No, is it an array? */
+    if (valType == SSF_UBJSON_TYPE_ARRAY)
+    {
+        /* Yes */
+        if (!_SSFUBJsonArray(js, jsLen, &i, startOut, endOut, &astart, &aend, pathOpt, depth + 1,
+                             jtOut))
+        {
+            return false;
+        }
+        /* Does the path end at this array? */
+        if ((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_END))
+        {
+            /* Yes, report the whole array as the span */
+            *startOut = astart;
+            *endOut = i;
+        }
+        *indexInOut = i;
+        return true;
+    }
+    /* No, a scalar: is it where the path ends (or is it only being skipped)? */
+    if ((pathOpt == NULL) || (pathOpt[depth + 1].kind == SSF_GPATH_END))
+    {
+        /* Yes, report it */
+        *startOut = valStart;
+        *endOut = valEnd;
+        *jtOut = valType;
+    }
+    /* No, a path continuing past a scalar matches nothing */
+    *indexInOut = i;
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -473,7 +515,6 @@ static bool _SSFUBJsonNameValue(const uint8_t *js, size_t jsLen, size_t *indexIn
     size_t fstart;
     size_t fend;
     size_t len;
-    SSFUBJsonType_t fjt;
     SSFUBJsonType_t djt;
     bool retVal;
 
@@ -486,18 +527,7 @@ static bool _SSFUBJsonNameValue(const uint8_t *js, size_t jsLen, size_t *indexIn
 
     *keyMatchedOut = false;
     /* Attempt to parse name field */
-    if (_SSFUBJsonTypeField(js, jsLen, indexInOut, &fstart, &fend, &fjt, 0) == false) return false;
-    switch (fjt)
-    {
-    case SSF_UBJSON_TYPE_NUMBER_INT8:
-    case SSF_UBJSON_TYPE_NUMBER_UINT8:
-    case SSF_UBJSON_TYPE_NUMBER_CHAR:
-        len = js[fstart];
-        break;
-    default:
-        /* Not allowing 16, 32, 64-bit types for name length */
-        return false;
-    }
+    if (!_SSFUBJsonLenField(js, jsLen, indexInOut, &len)) return false;
     fstart = *indexInOut;
     (*indexInOut) += len; if (*indexInOut >= jsLen) return false;
     fend = *indexInOut;
@@ -537,64 +567,36 @@ bool _SSFUBJsonObject(const uint8_t *js, size_t jsLen, size_t *indexInOut, size_
     SSF_REQUIRE(endOut != NULL);
     SSF_REQUIRE(jtOut != NULL);
 
-    if (depth == 0)
-    {
-        if (jsLen > SSF_UBJSON_CONFIG_MAX_IN_LEN) return false;
-        *jtOut = SSF_UBJSON_TYPE_ERROR;
-        *indexInOut = 0;
-    }
-    if (depth >= SSF_UBJSON_CONFIG_MAX_IN_DEPTH) return false;
-
-    if (*indexInOut >= jsLen) return false;
-    if (js[*indexInOut] != UBJ_TYPE_OBJ_OPEN) return false;
+    if (!_SSFUBJsonOpen(js, jsLen, indexInOut, depth, jtOut, UBJ_TYPE_OBJ_OPEN)) return false;
     /* Is this a nested object or the top-level object the path ends at? */
-    if ((depth != 0) || ((depth == 0) && (pathOpt != NULL) && (pathOpt[0].kind == SSF_GPATH_END)))
+    if ((depth != 0) || ((pathOpt != NULL) && (pathOpt[0].kind == SSF_GPATH_END)))
     {
         /* Yes, it starts here */
         *startOut = *indexInOut;
     }
-    (*indexInOut)++; if (*indexInOut >= jsLen) return false;
+    (*indexInOut)++;
 
-    while (js[*indexInOut] == UBJ_TYPE_NOOP)
-    { (*indexInOut)++; if (*indexInOut >= jsLen) return false; }
-
-    if (js[*indexInOut] != UBJ_TYPE_OBJ_CLOSE)
+    /* Members until the close; only the first whose name matches follows the path */
+    while (true)
     {
-        /* Only the first member whose name matches follows the path; later duplicates skip */
+        if (!_SSFUBJsonSkipNoops(js, jsLen, indexInOut)) return false;
+        if (js[*indexInOut] == UBJ_TYPE_OBJ_CLOSE) break;
         if (!_SSFUBJsonNameValue(js, jsLen, indexInOut, startOut, endOut, memberPath, depth, jtOut,
                                  &keyMatched))
         { return false; }
         if (keyMatched) memberPath = NULL;
-        do
-        {
-            if (*indexInOut >= jsLen) return false;
-            while (js[*indexInOut] == UBJ_TYPE_NOOP)
-            { (*indexInOut)++; if (*indexInOut >= jsLen) return false; }
-            if (js[*indexInOut] == UBJ_TYPE_OBJ_CLOSE) break;
-            if (!_SSFUBJsonNameValue(js, jsLen, indexInOut, startOut, endOut, memberPath, depth,
-                                     jtOut, &keyMatched))
-            { return false; }
-            if (keyMatched) memberPath = NULL;
-        } while (true);
-        if (js[*indexInOut] != UBJ_TYPE_OBJ_CLOSE) return false;
-        (*indexInOut)++;
     }
-    else { (*indexInOut)++; }
+    (*indexInOut)++;
+
     /* Does the path end at this object? */
-    if (((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_END)) ||
-        ((depth == 0) && (pathOpt != NULL) && (pathOpt[0].kind == SSF_GPATH_END)))
+    if ((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_END))
     {
         /* Yes, report its span and type */
         *endOut = *indexInOut;
         *jtOut = SSF_UBJSON_TYPE_OBJECT;
     }
-    /* Is this the top-level object with trailing data after it? */
-    if ((depth == 0) && (*indexInOut != jsLen))
-    {
-        /* Yes, invalid */
-        return false;
-    }
-    return true;
+    /* Valid unless this is the top-level object with trailing data after it */
+    return (depth != 0) || (*indexInOut == jsLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -939,6 +941,7 @@ bool SSFUBJsonGetInt(uint8_t *js, size_t jsLen, const SSFGPath_t *path, void *va
 {
     int64_t i64;
     uint64_t u64;
+    int64_t half;
 
     SSF_REQUIRE(js != NULL);
     SSF_REQUIRE(path != NULL);
@@ -954,86 +957,30 @@ bool SSFUBJsonGetInt(uint8_t *js, size_t jsLen, const SSFGPath_t *path, void *va
         return false;
     }
     u64 = (uint64_t)i64;
+
+    /* Is the type narrower than 64 bits, where the value may not fit? */
+    if (valueSize < sizeof(int64_t))
+    {
+        /* Yes, signed: -half to half - 1; unsigned: 0 to 2 * half - 1 */
+        half = (int64_t)1 << ((valueSize * 8u) - 1u);
+        if (isSigned && ((i64 < -half) || (i64 >= half))) return false;
+        if ((!isSigned) && (u64 >= (2u * (uint64_t)half))) return false;
+    }
+
+    /* Store the low valueSize bytes: a signed type's two's complement bits are the same */
     switch (valueSize)
     {
     case 1:
-    {
-        if (isSigned)
-        {
-            int8_t *pi8 = (int8_t *)valueOut;
-
-            /* Is the value out of int8 range? */
-            if ((i64 < -128l) || (i64 > 127l))
-            {
-                /* Yes, it does not fit */
-                return false;
-            }
-            *pi8 = (int8_t)i64;
-        }
-        else
-        {
-            uint8_t *pu8 = (uint8_t *)valueOut;
-
-            if (u64 > 255ul) return false;
-            *pu8 = (uint8_t)u64;
-        }
-    }
+        *(uint8_t *)valueOut = (uint8_t)u64;
         break;
     case 2:
-        if (isSigned)
-        {
-            int16_t *pi16 = (int16_t *)valueOut;
-
-            /* Is the value out of int16 range? */
-            if ((i64 < -32768l) || (i64 > 32767l))
-            {
-                /* Yes, it does not fit */
-                return false;
-            }
-            *pi16 = (int16_t)i64;
-        }
-        else
-        {
-            uint16_t *pu16 = (uint16_t *)valueOut;
-
-            if (u64 > 65535ul) return false;
-            *pu16 = (uint16_t)u64;
-        }
+        *(uint16_t *)valueOut = (uint16_t)u64;
         break;
     case 4:
-        if (isSigned)
-        {
-            int32_t *pi32 = (int32_t *)valueOut;
-
-            /* Is the value out of int32 range? */
-            if ((i64 < -2147483648ll) || (i64 > 2147483647ll))
-            {
-                /* Yes, it does not fit */
-                return false;
-            }
-            *pi32 = (int32_t)i64;
-        }
-        else
-        {
-            uint32_t *pu32 = (uint32_t *)valueOut;
-
-            if (u64 > 4294967295ull) return false;
-            *pu32 = (uint32_t)u64;
-        }
+        *(uint32_t *)valueOut = (uint32_t)u64;
         break;
     case 8:
-        if (isSigned)
-        {
-            int64_t *pi64 = (int64_t *)valueOut;
-
-            *pi64 = i64;
-        }
-        else
-        {
-            uint64_t *pu64 = (uint64_t *)valueOut;
-
-            *pu64 = u64;
-        }
+        *(uint64_t *)valueOut = u64;
         break;
     default:
         SSF_ERROR();
@@ -1258,18 +1205,83 @@ bool SSFUBJsonPrintLabel(uint8_t *jsOut, size_t jsSize, size_t start, size_t *en
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if value fits optType, its marker set in *typeOut, else false.                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFUBJsonOptIntMarker(int64_t value, SSFUBJsonType_t optType, uint8_t *typeOut)
+{
+    SSF_REQUIRE(typeOut != NULL);
+
+    switch (optType)
+    {
+    case SSF_UBJSON_TYPE_NUMBER_INT8:
+        *typeOut = UBJ_TYPE_INT8;
+        return (value >= INT8_MIN) && (value <= INT8_MAX);
+    case SSF_UBJSON_TYPE_NUMBER_UINT8:
+        *typeOut = UBJ_TYPE_UINT8;
+        return (value >= 0) && (value <= UINT8_MAX);
+    case SSF_UBJSON_TYPE_NUMBER_INT16:
+        *typeOut = UBJ_TYPE_INT16;
+        return (value >= INT16_MIN) && (value <= INT16_MAX);
+    case SSF_UBJSON_TYPE_NUMBER_INT32:
+        *typeOut = UBJ_TYPE_INT32;
+        return (value >= INT32_MIN) && (value <= INT32_MAX);
+    case SSF_UBJSON_TYPE_NUMBER_INT64:
+        *typeOut = UBJ_TYPE_INT64;
+        return true;
+    default:
+        SSF_ERROR();
+        return false;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the marker of the smallest integer type that holds value.                             */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFUBJsonIntMarker(int64_t value)
+{
+    /* Does the value fit in int8? */
+    if ((value > -129l) && (value < 128l)) return UBJ_TYPE_INT8;
+    /* No, does it fit in uint8? */
+    if ((value > -1l) && (value < 256l)) return UBJ_TYPE_UINT8;
+    /* No, does it fit in int16? */
+    if ((value > -32769l) && (value < 32768l)) return UBJ_TYPE_INT16;
+    /* No, does it fit in int32? */
+    if ((value > -2147483649ll) && (value < 2147483648ll)) return UBJ_TYPE_INT32;
+    /* No, use int64 */
+    return UBJ_TYPE_INT64;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the payload size of integer marker type.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFUBJsonIntSize(uint8_t type)
+{
+    switch (type)
+    {
+    case UBJ_TYPE_INT8:
+    case UBJ_TYPE_UINT8:
+        return sizeof(uint8_t);
+    case UBJ_TYPE_INT16:
+        return sizeof(int16_t);
+    case UBJ_TYPE_INT32:
+        return sizeof(int32_t);
+    case UBJ_TYPE_INT64:
+        return sizeof(int64_t);
+    default:
+        SSF_ERROR();
+        return 0;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if in signed int added successfully to JSON string, else false.                  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFUBJsonPrintInt(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut, int64_t value,
                        bool opt, SSFUBJsonType_t optType)
 {
-    uint8_t type = 0;
-    size_t len = 0;
-    uint8_t *pi = NULL;
-    int8_t i8;
-    uint8_t ui8;
-    int16_t i16;
-    int32_t i32;
+    uint8_t type;
+    size_t len;
+    size_t i;
     uint64_t u64;
 
     SSF_REQUIRE(jsOut != NULL);
@@ -1284,92 +1296,28 @@ bool SSFUBJsonPrintInt(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endO
     }
     else { SSF_REQUIRE(optType == SSF_UBJSON_TYPE_ERROR); }
 
+    /* Is the type the optimized array's (no marker written)? */
     if (opt)
     {
-        switch(optType)
-        {
-            case SSF_UBJSON_TYPE_NUMBER_INT8:
-                /* Is the value outside the int8 range? */
-                if ((value < INT8_MIN) || (value > INT8_MAX))
-                {
-                    /* Yes, it cannot be written as this type */
-                    return false;
-                }
-                type = UBJ_TYPE_INT8;
-                break;
-            case SSF_UBJSON_TYPE_NUMBER_UINT8:
-                /* Is the value outside the uint8 range? */
-                if ((value < 0) || (value > UINT8_MAX))
-                {
-                    /* Yes, it cannot be written as this type */
-                    return false;
-                }
-                type = UBJ_TYPE_UINT8;
-                break;
-            case SSF_UBJSON_TYPE_NUMBER_INT16:
-                /* Is the value outside the int16 range? */
-                if ((value < INT16_MIN) || (value > INT16_MAX))
-                {
-                    /* Yes, it cannot be written as this type */
-                    return false;
-                }
-                type = UBJ_TYPE_INT16;
-                break;
-            case SSF_UBJSON_TYPE_NUMBER_INT32:
-                /* Is the value outside the int32 range? */
-                if ((value < INT32_MIN) || (value > INT32_MAX))
-                {
-                    /* Yes, it cannot be written as this type */
-                    return false;
-                }
-                type = UBJ_TYPE_INT32;
-                break;
-            case SSF_UBJSON_TYPE_NUMBER_INT64:
-                type = UBJ_TYPE_INT64;
-                break;
-            default:
-                SSF_ERROR();
-                break;
-        }
+        /* Yes, can the value not be written as that type? */
+        if (!_SSFUBJsonOptIntMarker(value, optType, &type)) return false;
     }
-    /* Does the value fit in int8? */
-    else if ((value > -129l) && (value < 128l)) type = UBJ_TYPE_INT8;
-    /* No, does it fit in uint8? */
-    else if ((value > -1l) && (value < 256l)) type = UBJ_TYPE_UINT8;
-    /* No, does it fit in int16? */
-    else if ((value > -32769l) && (value < 32768l)) type = UBJ_TYPE_INT16;
-    /* No, does it fit in int32? */
-    else if ((value > -2147483649ll) && (value < 2147483648ll)) type = UBJ_TYPE_INT32;
-    /* No, use int64 */
-    else type = UBJ_TYPE_INT64;
-
-    if (opt == false)
+    else
     {
-        if (!SSFUBJsonPrintChar(jsOut, jsSize, start, &start, type)) return false;
+        /* No, write the marker of the smallest type that holds the value */
+        type = _SSFUBJsonIntMarker(value);
+        if (!SSFUBJsonPrintChar(jsOut, jsSize, start, &start, (char)type)) return false;
     }
-    switch (type)
-    {
-    case UBJ_TYPE_INT8:
-        i8 = (int8_t)value; pi = (uint8_t *)&i8; len = sizeof(i8);
-        break;
-    case UBJ_TYPE_UINT8:
-        ui8 = (uint8_t)value; pi = &ui8; len = sizeof(ui8);
-        break;
-    case UBJ_TYPE_INT16:
-        i16 = (int16_t)value; i16 = htons(i16); pi = (uint8_t *)&i16; len = sizeof(i16);
-        break;
-    case UBJ_TYPE_INT32:
-        i32 = (int32_t)value; i32 = htonl(i32); pi = (uint8_t *)&i32; len = sizeof(i32);
-        break;
-    case UBJ_TYPE_INT64:
-        /* Byte-swap the value's two's complement bits as unsigned, so no shift overflows */
-        u64 = (uint64_t)value; u64 = htonll(u64); pi = (uint8_t *)&u64; len = sizeof(u64);
-        break;
-    default:
-        SSF_ERROR();
-    };
+    len = _SSFUBJsonIntSize(type);
     if ((start + len) >= jsSize) return false;
-    memcpy(&jsOut[start], pi, len);
+
+    /* The value's low len bytes of two's complement, most significant first */
+    u64 = (uint64_t)value;
+    for (i = len; i > 0u; i--)
+    {
+        jsOut[start + i - 1u] = (uint8_t)u64;
+        u64 >>= 8;
+    }
     *endOut = start + len;
     return true;
 }

@@ -1,0 +1,49 @@
+SSFX509PATH LEAF PURPOSE REFACTOR PLAN
+======================================
+Date   : 2026-12-22
+Scope  : _codec/ssfx509path.c: _SSFX509CheckLeafPurpose, CC 27 (leaf EKU, Key Usage and RSA
+         key policy for the chain's purpose; RFC 5280 4.2.1.3, 4.2.1.12; RFC 8446 4.4.2.2).
+Goal   : CC <= 20; the same result, verify error code and index, and trace for every leaf and
+         purpose; no larger peak stack.
+Status : DONE (L1-L2).
+
+Baseline (M4, HEAD 9a962326)
+  text 3269 B (ssfx509path.o). The check is inlined into SSFX509VerifyChainLimit (frame 1752 B).
+  Peak SSFX509VerifyChain 9712 B. Test: ssfx509_ut passes.
+
+L1. The EKU test (EKU present, no anyExtendedKeyUsage, and the purpose's EKU bit missing) is
+    _SSFX509LeafEKUAllows(leaf, purpose): true when the leaf's EKU allows purpose. A switch on
+    purpose names each purpose's bit; the two server purposes share serverAuth.
+L2. The RSA key test (rsaEncryption or id-RSASSA-PSS key that is empty or outside the size and
+    exponent policy) is _SSFX509LeafRSAKeyOK(leaf), under the same #if.
+    The two Key Usage blocks stay: they differ in bits and trace text.
+
+Checks: ssfx509_ut (and ssfcms_ut, which verifies chains for signed data); features.sh pssoff
+and pkcs1off; mutants; M4 text, frame and peak; warning builds; namecheck; columns.
+Differential: the check is static; the harness compiles old and new ssfx509path.c with a
+  test-only wrapper calling it on an SSFX509Cert_t it fills directly (every EKU flag
+  combination, KU present or absent with random bits, RSA / RSA-PSS / EC / other key OIDs,
+  random RSA keys from generated and damaged DER), for all five purposes; result, error code,
+  error index compared.
+
+Results
+  CC: _SSFX509CheckLeafPurpose 27 -> 14; _SSFX509LeafEKUAllows 8, _SSFX509LeafRSAKeyOK 4.
+  M4: text 3269 -> 3265 B; both helpers inlined, SSFX509VerifyChainLimit frame 1752 B and
+  SSFX509VerifyChain peak 9712 B unchanged.
+  Test: ssfx509_ut and ssfcms_ut pass; features.sh pssoff and pkcs1off pass (there is no row
+  with RSA off; the warning build with every RSA size off is clean); warning builds (default,
+  unit test on, PSS off, RSA off) clean; namecheck clean; no lines over 100 columns.
+
+Mutants: 14 on the new code; 12 caught, 1 more by a new case, 1 equivalent.
+  New case in _UTLeafKeyPolicy: a signed leaf with an rsaEncryption key whose BIT STRING is
+  empty (SPKI parse accepts it) is refused with ERR_LEAF_KEY (k_len: skipping the length test
+  hands the policy check a zero length, which it SSF_REQUIREs against). Passes on the old code.
+  Equivalent: e_dflt (the switch's default: purpose is required in range and all five are
+  cases).
+
+Differential: 800 M leaves in 8 shards (every EKU flag combination, KU absent or present with
+  random bits, rsaEncryption / id-RSASSA-PSS / EC / damaged or short OIDs, RSA keys of 512 to
+  4608 bits with e = 3, 65537, 1, 2, 2^16, random up to 300 bytes, damaged or truncated DER,
+  empty keys; 2% failed leaf parses) over all five purposes: 105 M allowed, refusals by EKU,
+  leaf KU and leaf key all hit; 0 diffs in result, error code and index. The leaf parse is
+  replaced by a harness stub by the same text change in both copies.

@@ -994,6 +994,59 @@ static bool _SSFX509CheckCANC(_SSFX509Chain_t *ch)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if leaf's Extended Key Usage allows purpose: absent, anyExtendedKeyUsage, or the */
+/* purpose's key purpose present (RFC 5280 Sec. 4.2.1.12).                                       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509LeafEKUAllows(const SSFX509Cert_t *leaf, SSFX509Purpose_t purpose)
+{
+    SSF_REQUIRE(leaf != NULL);
+
+    /* Is there no EKU, or one that allows any purpose? */
+    if ((!leaf->hasExtKeyUsage) || (leaf->ekuAnyPurpose))
+    {
+        /* Yes */
+        return true;
+    }
+    /* No, the purpose's own key purpose must be listed */
+    switch (purpose)
+    {
+    case SSF_X509_PURPOSE_SERVER_AUTH:
+    case SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME:
+        return leaf->ekuServerAuth;
+    case SSF_X509_PURPOSE_CODE_SIGNING:
+        return leaf->ekuCodeSigning;
+    case SSF_X509_PURPOSE_EMAIL_PROTECTION:
+        return leaf->ekuEmailProtection;
+    case SSF_X509_PURPOSE_CLIENT_AUTH:
+        return leaf->ekuClientAuth;
+    default:
+        return true;
+    }
+}
+
+#if (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1)
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true unless leaf's key is RSA and empty or outside the size and exponent policy.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509LeafRSAKeyOK(const SSFX509Cert_t *leaf)
+{
+    SSF_REQUIRE(leaf != NULL);
+
+    /* Is the key not RSA? */
+    if ((!_SSFX509OIDMatch(leaf->pubKeyAlgOidRaw, leaf->pubKeyAlgOidRawLen, _SSFX509OidRSA,
+                           sizeof(_SSFX509OidRSA))) &&
+        (!_SSFX509OIDMatch(leaf->pubKeyAlgOidRaw, leaf->pubKeyAlgOidRawLen, _SSFX509OidRSAPSS,
+                           sizeof(_SSFX509OidRSAPSS))))
+    {
+        /* Yes */
+        return true;
+    }
+    /* No, is it present and within policy? */
+    return (leaf->pubKeyLen != 0u) && _SSFX509RSAKeyPolicyOK(leaf->pubKey, leaf->pubKeyLen);
+}
+#endif /* (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1) */
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if ch's leaf, parsed into *ch->subj, may be used for purpose.                    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509CheckLeafPurpose(_SSFX509Chain_t *ch, SSFX509Purpose_t purpose)
@@ -1009,12 +1062,7 @@ static bool _SSFX509CheckLeafPurpose(_SSFX509Chain_t *ch, SSFX509Purpose_t purpo
         return false;
 
     /* Does leaf EKU, when present, lack the purpose and anyExtendedKeyUsage (Sec. 4.2.1.12)? */
-    if ((leaf->hasExtKeyUsage) && (!leaf->ekuAnyPurpose) &&
-        ((((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
-           (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME)) && (!leaf->ekuServerAuth)) ||
-         ((purpose == SSF_X509_PURPOSE_CODE_SIGNING) && (!leaf->ekuCodeSigning)) ||
-         ((purpose == SSF_X509_PURPOSE_EMAIL_PROTECTION) && (!leaf->ekuEmailProtection)) ||
-         ((purpose == SSF_X509_PURPOSE_CLIENT_AUTH) && (!leaf->ekuClientAuth))))
+    if (!_SSFX509LeafEKUAllows(leaf, purpose))
     {
         /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -1055,11 +1103,7 @@ static bool _SSFX509CheckLeafPurpose(_SSFX509Chain_t *ch, SSFX509Purpose_t purpo
 
 #if (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1)
     /* Is the leaf's key RSA, and outside the size and exponent policy its issuers met? */
-    if ((_SSFX509OIDMatch(leaf->pubKeyAlgOidRaw, leaf->pubKeyAlgOidRawLen, _SSFX509OidRSA,
-                          sizeof(_SSFX509OidRSA)) ||
-         _SSFX509OIDMatch(leaf->pubKeyAlgOidRaw, leaf->pubKeyAlgOidRawLen, _SSFX509OidRSAPSS,
-                          sizeof(_SSFX509OidRSAPSS))) &&
-        ((leaf->pubKeyLen == 0u) || (!_SSFX509RSAKeyPolicyOK(leaf->pubKey, leaf->pubKeyLen))))
+    if (!_SSFX509LeafRSAKeyOK(leaf))
     {
         /* Yes, a peer could not rely on what it signs */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,

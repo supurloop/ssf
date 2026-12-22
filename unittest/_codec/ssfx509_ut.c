@@ -2655,6 +2655,7 @@ static void _UTLeafKeyPolicy(void)
         { _utFloorPub1024, sizeof(_utFloorPub1024), true, false },         /* ... as RSA-PSS */
         { _utFloorPubE1, sizeof(_utFloorPubE1), false, false },            /* e = 1 */
         { _utFloorPub2048E3, sizeof(_utFloorPub2048E3), false, true },     /* e = 3, 2048 */
+        { _utFloorPub2048E3, 0u, false, false },                           /* Empty key */
     };
     static uint8_t caDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
     static uint8_t leafDer[SSF_X509_CONFIG_MAX_CERT_SIZE];

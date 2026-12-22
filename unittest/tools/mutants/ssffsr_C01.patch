@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2365,7 +2365,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
-         {
-             /* Yes, END; a pending retry is kept */
-             reader->isReadFailed = isRetry;
--            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_END);
-+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
-             return false;
-         }
+@@ -2387,7 +2387,7 @@ static bool _SSFFSRReaderLocate(SSFFSRVo
+     {
+         /* Yes, END; a pending retry is kept */
+         reader->isReadFailed = isRetry;
+-        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_END);
++        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
+         return false;
+     }
  

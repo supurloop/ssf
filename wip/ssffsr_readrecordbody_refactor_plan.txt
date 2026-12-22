@@ -1,0 +1,120 @@
+SSFFSR READ RECORD BODY REFACTOR PLAN
+====================================
+Date   : 2026-12-22
+Scope  : _storage/ssffsr.c: _SSFFSRReadRecordBody, CC 51, 148 lines, depth 5 (ReadRecord's
+         body: the LOST and END checks, finding the reader's sector, its logical end, then the
+         record header, payload and check, looping past sector ends, skipped sectors and
+         Service records). Item 1 of the CC <= 25 pass in wip/storage_complexity_audit.txt.
+Goal   : CC <= 25, the helpers included. The same port calls in the same order, results,
+         outcomes, buffers, volume and reader state for every flash image and fault; the
+         same flash format; no larger peak stack. Rules: memory fs-refactor-rules (no check
+         removed; broken mutant patches rewritten, never deleted).
+Status : DONE (R1-R5). End-of-pass checks (all mutants, fs/fsr features.sh rows, tools,
+         emulated targets, decay tests, fs_t01_trace.txt) run once the pass is complete.
+
+Baseline (M4 -Os, HEAD da305bd5; storage code equals the assurance baseline 6fc10183)
+  ssffsr.o text 8658 B. SSFFSRReadRecord frame 240 B (body inlined), peak 1424 B; Mount
+  peak 1872 B, Append 1600 B. ssffsr-p1 (PU 1) and the PU 16 / 4 KB build pass.
+  Mutants '^ssffsr_': 98, all as expected.
+
+R1. The ring and end checks and the sector lookup (LOST, END, FindSector with CORRUPT and
+    DEVICE) are _SSFFSRReaderLocate(vol, reader, isRetry, damageAt, outcomeOutOpt): true when
+    the reader has a valid position.
+R2. Mapping _SSFFSRReaderSkipSector's outcome, which appeared three times, is
+    _SSFFSRReaderNext(vol, reader, damageAt, isClean, outcomeOutOpt). It returns true when
+    the result is OK and isClean holds. DEVICE goes through _SSFFSRReadFailed. Anything else
+    is CORRUPT. SkipSector returns only OK, CORRUPT or DEVICE, so the one site that passed
+    the outcome through also gave CORRUPT.
+R3. The sector's logical end is _SSFFSRReaderBound(vol, reader, damageAt, boundOut,
+    outcomeOutOpt). It covers the head, the next sector's header read with its DEVICE and
+    skip cases, and moving on past the end. It returns a step: READ, AGAIN or STOP
+    (SSFFSRStep_t, local to ssffsr.c).
+R4. Reading and checking the record header is _SSFFSRReaderRecHdr(vol, reader, damageAt,
+    bound, work, recOut, sizeOut, outcomeOutOpt), which also returns a step. It covers the
+    unit read, the header decode and both fit checks, ending the stream in the head, and
+    skipping the rest of a torn sector (FSR-10). The name avoids the existing
+    _SSFFSRReadRecHdr.
+R5. The body loop calls R1, R3 and R4, then reads the payload and check as before.
+    Encryption, CRC and the Service records are unchanged. Every comment and every check
+    keeps its words.
+
+Checks: ssffsr-p1 and the PU 16 / 4 KB build; mutants '^ssffsr_'; warning builds (gcc
+  -Wall -Wextra -Wshadow -Wconversion etc. and clang -Weverything, default, encryption off,
+  PU 16, unit test off: counts old vs new); namecheck; 100 columns; comment boxes 99 wide;
+  M4 text, frame and peaks.
+Differential: old and new ssffsr.c in one program, public names renamed, each on its own
+  ssffssim behind logging port macros. Every read, program, erase start and busy poll is
+  hashed with its offset, length, result and data. The same scripts run on both: format,
+  mount and remount, keyed or not, 3..8 sectors, three readers from any start and consumer,
+  appends (1..max bytes; 0xff, constant or random), reads (small buffers and a NULL outcome
+  pointer included), Service, Task, Reset and Stat. Faults: read faults (fail or flip; half
+  aimed at the record header under a reader), read outages, unreadable units, bit flips,
+  marginal bits, program and erase failures (clean, late, silent) and power cuts of every
+  kind. The harness also forges CRC-good record headers with a nearby length while mounted
+  (a hostile image; a session with one in the head ends at the next unmount). After every
+  call it compares the port hash and count, flash, results, outcomes, lengths, buffers,
+  Tell, the volume (ctx aside), the readers and Stat.
+
+Results
+  CC: _SSFFSRReadRecordBody 51 -> 22; _SSFFSRReaderNext 4, _SSFFSRReaderLocate 9,
+  _SSFFSRReaderBound 9, _SSFFSRReaderRecHdr 14.
+  M4: text 8658 -> 8678 B. SSFFSRReadRecord frame 240 -> 232 B, peak 1424 -> 1416 B
+  (_SSFFSRReaderNext keeps SkipSector inlined, 160 B, off the peak path). Mount and Append
+  peaks are unchanged.
+  Tests: ssffsr-p1 and the PU 16 / 4 KB build pass, with no compile warnings.
+  Warning builds: gcc counts are the same old and new in all four configs. clang
+  -Weverything adds only the four -Wreserved-identifier warnings for the new helper names,
+  as for every _SSFFSR name. namecheck: 0 findings. No new line over 100 columns. Comment
+  boxes are 99 wide.
+
+Mutants '^ssffsr_' (unittest/tools/mutants): 98, 0 not as expected.
+  Five patches no longer applied (the code moved into helpers): ssffsr_C01, ssffsr_C04_fit,
+  ssffsr_LR02_always, ssffsr_LR02_noupper and ssffsr_LR02_offbyone. Each is rewritten to
+  make the same change in the new code, with its header kept. Each gives the same result in
+  every build, and the same failing test line, as on the old code (C04_fit still survives,
+  as argued). The six other patches on this code still apply: LR09_crc, LR09_wipe, LR15,
+  LR20, LS04 and LS09_ct.
+
+Differential mutants: 24 on the new code, each run through the harness (20 000 sessions x
+  4 shards, config a).
+  - 22 caught. The off-by-one bounds bnd_head and hdr_bound were caught only after the
+    harness started forging CRC-good headers: a one-bit length fault fails the header CRC
+    first.
+  - Equivalent: next_pass (SkipSector returns only OK, CORRUPT or DEVICE, see R2) and
+    loc_pos (">" against "> + 1": at equality both branches give SSF_FSR_SECTOR_SIZE).
+  The 11 mutants/ patches on this code, applied to the new code:
+  - 8 caught.
+  - C04_fit survives, as its README entry argues.
+  - LS09_ct survives: memcmp gives the same results, only the timing differs (ctcheck).
+  - LR02_noupper survives: it needs a window sector header changed after Mount (R05, R06),
+    which the harness does not forge. ssffsr_ut.c:5782 catches it in every build.
+
+Differential: 24 shards in four builds:
+  - a: PU 1, 512 B sectors, 100 B records, 2 consumers
+  - b: PU 16, 4 KB sectors, 1 KB records
+  - c: PU 16, 4 KB sectors, 1 B records
+  - d: PU 4, 512 B sectors, 40 B records, 4 consumers
+  19 shards ran to the end: 29.2 M sessions, 6.59 G calls, 3.90 G ReadRecord calls.
+  ReadRecord outcomes with the outcome pointer given:
+  - OK 1.78 G
+  - END 1.15 G
+  - BUF_TOO_SMALL 89 M
+  - LOST 95 M
+  - CORRUPT 134 M
+  - AUTH_FAIL 8.9 M
+  - DEVICE 158 M
+  0 diffs.
+  The other 5 shards stopped on the simulator's flash-rule check (ssffssim.c:560: a program
+  over bytes that are not erased) after another 4.8 M sessions, also with 0 diffs before the
+  stop. The old code tripped the check, since it runs first, so it predates this refactor
+  (see Finding).
+
+Finding (pre-existing, not changed here; for the user to decide): C08 under F02/F03 + F06.
+  An earlier cut or late-failing program leaves a torn tail in the head, and Mount marks the
+  head closed. A later Mount reads one bit of that tail flipped (F06) and takes the tail for
+  erased. It reopens the head (isHeadClosed 0, headPos at the torn tail), and the next
+  Append or Service programs those units a second time without an erase. All 5 stops
+  pass with flipped reads off. One case: config a, shard seed 102, session 1115038: head 1,
+  headPos 277, closed; a flip of bit 3 on the first read of flash offset 823 (sector 1,
+  byte 311); unmount, mount, then Append. Harness: scratchpad diffr/ (diffr.c, build.sh;
+  DIFFV=1 traces, DIFFNOFLIP=1 turns flips off).

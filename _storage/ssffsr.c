@@ -2326,6 +2326,207 @@ static bool _SSFFSRReadFailed(SSFFSRReader_t *reader, uint32_t at, SSFFSROutcome
     return false;
 }
 
+/* What a reader does next: read the record at its position, look again, or stop */
+typedef enum
+{
+    SSF_FSR_STEP_READ,
+    SSF_FSR_STEP_AGAIN,
+    SSF_FSR_STEP_STOP
+} SSFFSRStep_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Moves the reader to the next sector: true if it got there with nothing skipped and isClean;   */
+/* else false with the outcome set: DEVICE for a read failing not at damageAt, else CORRUPT      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReaderNext(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint32_t damageAt,
+                              bool isClean, SSFFSROutcome_t *outcomeOutOpt)
+{
+    SSFFSROutcome_t outcome;
+    uint32_t failAt;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(reader != NULL);
+
+    /* OK, CORRUPT if a sector was skipped, or DEVICE */
+    outcome = _SSFFSRReaderSkipSector(vol, reader, damageAt, &failAt);
+    if ((outcome == SSF_FSR_OUTCOME_OK) && isClean) return true;
+    if (outcome == SSF_FSR_OUTCOME_DEVICE) return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt);
+    _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the reader is in the window and before the end, and finds its sector if unknown; true  */
+/* if the reader has a valid position, else false with the outcome set.                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReaderLocate(SSFFSRVol_t *vol, SSFFSRReader_t *reader, bool isRetry,
+                                uint32_t damageAt, SSFFSROutcome_t *outcomeOutOpt)
+{
+    SSFFSROutcome_t outcome;
+    uint64_t offset;
+    uint64_t start;
+    uint64_t nonce;
+    uint32_t seq;
+    uint32_t failAt;
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(reader != NULL);
+
+    /* Was the reader's record dropped by the ring or a Reset? */
+    if (reader->offset < vol->startOffset)
+    {
+        /* Yes, LOST, moved to the oldest record */
+        reader->offset = vol->startOffset;
+        reader->isPosValid = false;
+        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_LOST);
+        return false;
+    }
+    /* Is the reader at the end? */
+    if (reader->offset >= vol->endOffset)
+    {
+        /* Yes, END; a pending retry is kept */
+        reader->isReadFailed = isRetry;
+        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_END);
+        return false;
+    }
+
+    /* Is the cached position unknown, or its sector out of the window? */
+    if ((reader->isPosValid == false) ||
+        (reader->sequence < vol->oldestSequence))
+    {
+        /* Yes, find the sector; did a header read fail other than at the known damage? */
+        outcome = _SSFFSRFindSector(vol, reader->offset, &i, &seq, &nonce, &start, &failAt);
+        if ((outcome == SSF_FSR_OUTCOME_DEVICE) && (failAt != damageAt))
+        { return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt); }
+        /* Was a header on the way bad? */
+        if (outcome != SSF_FSR_OUTCOME_OK)
+        {
+            /* Yes, CORRUPT, moved to the sector after it */
+            _SSFFSRReaderAt(reader, i, seq, nonce, start);
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
+            return false;
+        }
+        offset = reader->offset;
+        _SSFFSRReaderAt(reader, i, seq, nonce, start);
+        reader->offset = offset;
+        reader->pos = ((offset - start) > (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA)) ?
+                      SSF_FSR_SECTOR_SIZE : (SSF_FSR_RECORD_AREA + (uint32_t)(offset - start));
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets *boundOut to the logical end of the reader's sector; READ if the reader is before it,    */
+/* AGAIN if the reader moved on to the next sector, else STOP with the outcome set.              */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSRStep_t _SSFFSRReaderBound(SSFFSRVol_t *vol, SSFFSRReader_t *reader,
+                                       uint32_t damageAt, uint64_t *boundOut,
+                                       SSFFSROutcome_t *outcomeOutOpt)
+{
+    SSFFSRHeader_t hdr;
+    uint32_t failAt;
+    uint16_t next;
+    bool isFail;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(reader != NULL);
+    SSF_REQUIRE(boundOut != NULL);
+
+    /* Is the reader in the head? Then the sector's logical end is the stream end */
+    if (reader->sector == vol->head) *boundOut = vol->endOffset;
+    else
+    {
+        /* No, the next sector's start; is it not known yet? */
+        if (reader->sectorEnd == 0)
+        {
+            /* Yes, is the next sector the head, or else does its header follow this one? */
+            next = (uint16_t)((reader->sector + 1u) % vol->sectorCount);
+            if (next == vol->head) reader->sectorEnd = vol->headStart;
+            else if (_SSFFSRReadNextHeader(vol, next, reader->sequence, &hdr, &isFail))
+            { reader->sectorEnd = hdr.sectorStart; }
+            else
+            {
+                /* No, did the read fail other than at the known damage? Else skip: CORRUPT */
+                failAt = SSF_FSR_SECTOR_OFFSET(next);
+                if (isFail && (failAt != damageAt))
+                {
+                    (void)_SSFFSRReadFailed(reader, failAt, outcomeOutOpt);
+                    return SSF_FSR_STEP_STOP;
+                }
+                (void)_SSFFSRReaderNext(vol, reader, damageAt, false, outcomeOutOpt);
+                return SSF_FSR_STEP_STOP;
+            }
+        }
+        *boundOut = reader->sectorEnd;
+    }
+    /* Is the reader past the sector's end? */
+    if (reader->offset >= *boundOut)
+    {
+        /* Yes, the next sector; a sector skipped because its header is not ours: CORRUPT */
+        return _SSFFSRReaderNext(vol, reader, damageAt, true, outcomeOutOpt) ?
+               SSF_FSR_STEP_AGAIN : SSF_FSR_STEP_STOP;
+    }
+    return SSF_FSR_STEP_READ;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads the record header at the reader into work and recOut, and the record's size; READ if    */
+/* the record fits before bound and in the sector, AGAIN if a skip lost nothing, else STOP.      */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSRStep_t _SSFFSRReaderRecHdr(SSFFSRVol_t *vol, SSFFSRReader_t *reader,
+                                        uint32_t damageAt, uint64_t bound, uint8_t *work,
+                                        SSFFSRRecHdr_t *recOut, uint32_t *sizeOut,
+                                        SSFFSROutcome_t *outcomeOutOpt)
+{
+    uint32_t base;
+    bool isGood;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(reader != NULL);
+    SSF_REQUIRE(work != NULL);
+    SSF_REQUIRE(recOut != NULL);
+    SSF_REQUIRE(sizeOut != NULL);
+
+    /* A position past the sector (a header changed since Mount) is never read */
+    base = SSF_FSR_SECTOR_OFFSET(reader->sector) + reader->pos;
+    isGood = (reader->pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
+             SSF_FSR_PORT_READ(vol->ctx, base, work, SSF_FSR_REC_HDR_SIZE);
+    /* Did the header read fail other than at the known damage? */
+    if ((isGood == false) && (reader->pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
+        (base != damageAt))
+    {
+        (void)_SSFFSRReadFailed(reader, base, outcomeOutOpt);
+        return SSF_FSR_STEP_STOP;
+    }
+    /* Can the record header not be read or decoded, or does the record not fit? */
+    if ((isGood == false) ||
+        (_SSFFSRRecHdrDecode(work, SSF_FSR_REC_HDR_SIZE, recOut) == false) ||
+        ((*sizeOut = SSF_FSR_RECORD_SIZE((uint32_t)recOut->length, _SSFFSRCheckSize(vol))) >
+         (bound - reader->offset)) ||
+        (*sizeOut > (SSF_FSR_SECTOR_SIZE - reader->pos)))
+    {
+        /* Yes, is the reader in the head? */
+        if (reader->sector == vol->head)
+        {
+            /* Yes, the stream ends here */
+            reader->offset = vol->endOffset;
+            reader->isPosValid = false;
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
+            return SSF_FSR_STEP_STOP;
+        }
+        /* No, skip the sector; an erased header is the unwritten rest of a torn sector, */
+        /* and a rest too short for a header never held a record (FSR-10)                */
+        isGood = (isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE)) ||
+                 ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
+                  (reader->pos < SSF_FSR_SECTOR_SIZE));
+        /* Was nothing lost: the next sector reached past such a rest? */
+        return _SSFFSRReaderNext(vol, reader, damageAt, isGood, outcomeOutOpt) ?
+               SSF_FSR_STEP_AGAIN : SSF_FSR_STEP_STOP;
+    }
+    return SSF_FSR_STEP_READ;
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Reads the next whole record into bufOut, else false with the reason in *outcomeOutOpt.        */
 /* --------------------------------------------------------------------------------------------- */
@@ -2335,24 +2536,17 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
 {
     uint8_t work[SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_CHECK_SIZE];
     uint8_t svc[SSF_FSR_SERVICE_LEN];
-    SSFFSRHeader_t hdr;
     SSFFSRRecHdr_t rec;
+    SSFFSRStep_t step;
     uint8_t *dst;
     bool isService;
-    uint64_t offset;
-    uint64_t start;
-    uint64_t nonce;
     uint64_t bound;
     uint32_t base;
     uint32_t size;
-    uint32_t seq;
-    uint16_t i;
-    uint16_t next;
     SSFFSROutcome_t outcome;
     uint32_t failAt;
     uint32_t damageAt;
     bool isGood;
-    bool isFail;
     bool isRetry;
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     uint64_t recNonce = 0;
@@ -2370,123 +2564,18 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     *recordLenOut = 0;
     for (;;)
     {
-        /* Was the reader's record dropped by the ring or a Reset? */
-        if (reader->offset < vol->startOffset)
+        /* Find the record header at the reader, past dropped records and sector ends */
+        if (_SSFFSRReaderLocate(vol, reader, isRetry, damageAt, outcomeOutOpt) == false)
+        { return false; }
+        step = _SSFFSRReaderBound(vol, reader, damageAt, &bound, outcomeOutOpt);
+        if (step == SSF_FSR_STEP_READ)
         {
-            /* Yes, LOST, moved to the oldest record */
-            reader->offset = vol->startOffset;
-            reader->isPosValid = false;
-            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_LOST);
-            return false;
+            step = _SSFFSRReaderRecHdr(vol, reader, damageAt, bound, work, &rec, &size,
+                                       outcomeOutOpt);
         }
-        /* Is the reader at the end? */
-        if (reader->offset >= vol->endOffset)
-        {
-            /* Yes, END; a pending retry is kept */
-            reader->isReadFailed = isRetry;
-            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_END);
-            return false;
-        }
-
-        /* Is the cached position unknown, or its sector out of the window? */
-        if ((reader->isPosValid == false) ||
-            (reader->sequence < vol->oldestSequence))
-        {
-            /* Yes, find the sector; did a header read fail other than at the known damage? */
-            outcome = _SSFFSRFindSector(vol, reader->offset, &i, &seq, &nonce, &start, &failAt);
-            if ((outcome == SSF_FSR_OUTCOME_DEVICE) && (failAt != damageAt))
-            { return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt); }
-            /* Was a header on the way bad? */
-            if (outcome != SSF_FSR_OUTCOME_OK)
-            {
-                /* Yes, CORRUPT, moved to the sector after it */
-                _SSFFSRReaderAt(reader, i, seq, nonce, start);
-                _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
-                return false;
-            }
-            offset = reader->offset;
-            _SSFFSRReaderAt(reader, i, seq, nonce, start);
-            reader->offset = offset;
-            reader->pos = ((offset - start) > (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA)) ?
-                          SSF_FSR_SECTOR_SIZE : (SSF_FSR_RECORD_AREA + (uint32_t)(offset - start));
-        }
-
-        /* Is the reader in the head? Then the sector's logical end is the stream end */
-        if (reader->sector == vol->head) bound = vol->endOffset;
-        else
-        {
-            /* No, the next sector's start; is it not known yet? */
-            if (reader->sectorEnd == 0)
-            {
-                /* Yes, is the next sector the head, or else does its header follow this one? */
-                next = (uint16_t)((reader->sector + 1u) % vol->sectorCount);
-                if (next == vol->head) reader->sectorEnd = vol->headStart;
-                else if (_SSFFSRReadNextHeader(vol, next, reader->sequence, &hdr, &isFail))
-                { reader->sectorEnd = hdr.sectorStart; }
-                else
-                {
-                    /* No, did the read fail other than at the known damage? Else skip: CORRUPT */
-                    failAt = SSF_FSR_SECTOR_OFFSET(next);
-                    if (isFail && (failAt != damageAt))
-                    { return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt); }
-                    if (_SSFFSRReaderSkipSector(vol, reader, damageAt, &failAt) ==
-                        SSF_FSR_OUTCOME_DEVICE)
-                    { return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt); }
-                    _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
-                    return false;
-                }
-            }
-            bound = reader->sectorEnd;
-        }
-        /* Is the reader past the sector's end? */
-        if (reader->offset >= bound)
-        {
-            /* Yes, the next sector; a sector skipped because its header is not ours: CORRUPT */
-            outcome = _SSFFSRReaderSkipSector(vol, reader, damageAt, &failAt);
-            if (outcome == SSF_FSR_OUTCOME_OK) continue;
-            if (outcome == SSF_FSR_OUTCOME_DEVICE)
-            { return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt); }
-            _SSFFSRSetOutcome(outcomeOutOpt, outcome);
-            return false;
-        }
-
-        /* A position past the sector (a header changed since Mount) is never read */
+        if (step == SSF_FSR_STEP_AGAIN) continue;
+        if (step == SSF_FSR_STEP_STOP) return false;
         base = SSF_FSR_SECTOR_OFFSET(reader->sector) + reader->pos;
-        isGood = (reader->pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
-                 SSF_FSR_PORT_READ(vol->ctx, base, work, SSF_FSR_REC_HDR_SIZE);
-        /* Did the header read fail other than at the known damage? */
-        if ((isGood == false) && (reader->pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
-            (base != damageAt)) return _SSFFSRReadFailed(reader, base, outcomeOutOpt);
-        /* Can the record header not be read or decoded, or does the record not fit? */
-        if ((isGood == false) ||
-            (_SSFFSRRecHdrDecode(work, SSF_FSR_REC_HDR_SIZE, &rec) == false) ||
-            ((size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol))) >
-             (bound - reader->offset)) ||
-            (size > (SSF_FSR_SECTOR_SIZE - reader->pos)))
-        {
-            /* Yes, is the reader in the head? */
-            if (reader->sector == vol->head)
-            {
-                /* Yes, the stream ends here */
-                reader->offset = vol->endOffset;
-                reader->isPosValid = false;
-            }
-            else
-            {
-                /* No, skip the sector; an erased header is the unwritten rest of a torn sector, */
-                /* and a rest too short for a header never held a record (FSR-10)                */
-                isGood = (isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE)) ||
-                         ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
-                          (reader->pos < SSF_FSR_SECTOR_SIZE));
-                outcome = _SSFFSRReaderSkipSector(vol, reader, damageAt, &failAt);
-                /* Was nothing lost: the next sector reached past such a rest? */
-                if ((outcome == SSF_FSR_OUTCOME_OK) && isGood) continue;
-                if (outcome == SSF_FSR_OUTCOME_DEVICE)
-                { return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt); }
-            }
-            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
-            return false;
-        }
 
         /* Service records are checked like data records, into svc, but are never returned */
         isService = (rec.type == SSF_FSR_REC_TYPE_SERVICE);

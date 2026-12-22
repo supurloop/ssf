@@ -1,0 +1,135 @@
+STORAGE MODULE COMPLEXITY AUDIT
+===============================
+Audit date : 2026-12-22
+Scope      : every _storage/*.c (ssfcfg, ssffs, ssffsr, ssffssim, ssfnand, ssfnandsim), branch mqtt
+             at da305bd5.
+Status     : measurement only. Follow-on to wip/complexity_audit.txt.
+
+METHOD
+------
+The CC script, rewritten 2026-12-22 (it now handles #if nesting), counts the .c with comments
+stripped and string and char literals blanked. Continuation lines are joined. Of each #if group
+only the first live branch is kept, and #if 0 is dropped. Per function,
+CC = 1 + count of if, for, while, case, &&, ||, ?.
+The script's decision-token counts match gcc -fpreprocessed -dD -E -P on all 230 sources.
+Expanding same-file macros (--macros) changes only SSFFSRFormat (30 -> 32).
+Lines = code lines in the body, not counting blank lines or lines holding only a brace.
+Depth = deepest brace nesting inside the body.
+Note: the 2026-12-18 audit used the old script, so its storage figures differ.
+
+MODULE SUMMARY
+--------------
+  Module        Src lines  Funcs  Decis  MaxCC  >20  >10   Avg
+  ssffs              5224    164   1007     49   15   33   7.1
+  ssffsr             2749     90    378     51    3   11   5.2
+  ssfnand            1610     48    288     36    3   13   7.0
+  ssfnandsim          666     29     74     22    1    2   3.6
+  ssffssim            935     39    119     19    0    2   4.1
+  ssfcfg              221      5     11      7    0    0   3.2
+
+The rest of the library has 7 functions over 20, all at CC 21. Storage has 22, up to CC 51.
+
+FUNCTIONS OVER CC 20
+--------------------
+  Module      Function                CC  Lines Depth  if loop &&|| ?:  ret  Tier
+  ssffsr      _SSFFSRReadRecordBody   51   148    5    29   1    17   3   16   A
+  ssffs       _SSFFSCheckForTest      49    80    3    27   5    16   0   18   skip (UT only)
+  ssffs       _SSFFSMountResolve      46    92    4    21   7    14   3    0   A
+  ssfnand     SSFNANDMount            36    81    3    14   7    11   3    2   A
+  ssffs       _SSFFSReclaimSector     34    76    5    23   5     5   0    8   A
+  ssffsr      SSFFSRFormat            30    80    3    17   3     9   0    5   B
+  ssffs       _SSFFSMountSectors      30    54    3    21   2     6   0    9   B
+  ssffs       _SSFFSWriteFileBody     29   119    3    17   4     7   0    8   B
+  ssffs       _SSFFSMountLayout       29    69    4    13   2    12   1    0   B
+  ssffsr      _SSFFSRMountScan        28    73    3    15   2    10   0    8   B
+  ssffs       _SSFFSFormatSectors     26    43    3    12   4     9   0    5   C
+  ssffs       _SSFFSWriteExtent       25    58    2    16   1     6   1    6   C
+  ssffs       _SSFFSStepPlan          25    43    3    13   2     8   1    3   C
+  ssffs       _SSFFSIsSame            25    47    3    13   2     9   0    8   C
+  ssffs       _SSFFSReadVersionOnce   24    51    3    10   1    11   1    3   C
+  ssffs       _SSFFSMountIndex        24    54    5    12   6     5   0    2   C
+  ssffs       _SSFFSVoidName          23    35    5    11   4     7   0    3   C
+  ssffs       _SSFFSMountFindHead     23    37    2     9   1    11   1    5   C
+  ssfnandsim  SSFNANDSimPageRead      22    45    3    14   3     4   0    2   C (simulator)
+  ssfnand     _SSFNANDReadSector      21    29    2    10   4     6   0    6   C
+  ssfnand     _SSFNANDLeastWorn       21    25    3    10   1     8   1    4   C
+  ssffs       _SSFFSStatBody          21    50    2    12   3     3   2    0   C
+
+Near the line (CC 16-19): SSFFSSimProgram 19, _SSFFSReleaseVictim 19, _SSFFSMakeRoom 19,
+_SSFFSPlan 18, and seven at 16-17.
+
+TIERS
+-----
+A: CC 34-51. Each is two to five times over the limit, and its comments already mark phases that
+   could become helpers:
+   - _SSFFSRReadRecordBody (148 lines, depth 5) is one for(;;) loop with five jobs: drop or END
+     checks, find the sector, work out the sector bound (reading the next header), read and check
+     the record header, then read the body. The fail-unless-known-damage test
+     (DEVICE and failAt != damageAt -> _SSFFSRReadFailed) appears five times, and the
+     skip-sector outcome mapping three times. Pulling out "locate", "bound" and "header" helpers
+     that return an outcome or "continue" should bring it to about 15.
+   - _SSFFSMountResolve: the highest tombstone per name, the FS-21 obsolete-sector hold, then the
+     multi-pass candidate search (slots, extents, accept or lower bound). One helper per phase.
+   - SSFNANDMount: classify each block (bad, free, commit, garbage), then mark grown bad blocks,
+     then replay each active block's log. Three loops become three helpers.
+   - _SSFFSReclaimSector (depth 5): plan the live-record moves, do the moves, then program the
+     obsolete units and erase.
+B: CC 28-30. Each splits into two helpers. _SSFFSWriteFileBody is long (119 lines) more than
+   branchy: the entry-claim block (lines 4501-4534) and the CRC-then-write loop are natural
+   helpers.
+C: CC 21-26. These are just over the limit. Most of the count comes from && and || in
+   validation chains (_SSFFSIsSame, _SSFFSReadVersionOnce, _SSFFSMountFindHead,
+   _SSFNANDLeastWorn), so pulling out one predicate fixes each. Low payoff per change.
+Skip: _SSFFSCheckForTest is built only with SSF_CONFIG_FS_UNIT_TEST == 1 (ssffs.c 5002-5224).
+   It is a consistency checker, never shipped. SSFNANDSimPageRead is in the test simulator.
+
+RISKS SPECIFIC TO STORAGE
+-------------------------
+- Power-cut safety depends on the exact order of flash reads, programs and erases. A refactor
+  must keep the port call sequence identical, not just the results. The differential harness
+  must therefore compare port-call traces, not only return values and RAM state.
+- These functions have FS-xx / FSR-xx / NDxx fix comments. Each comment marks a branch that a
+  past bug fix depends on. The mutant set should include one mutant per tagged branch.
+- ssffs, ssffsr and ssffssim are under active work in other sessions (recent commits FS-39,
+  T03/T04). Refactor one function at a time, commit quickly, and check git status for other
+  sessions' uncommitted storage edits before starting.
+- ssffs and ssffsr unit tests are slow; per the spot-check rule, use the p1 and PU 16 scratch
+  builds rather than full suites.
+
+DIFFERENTIAL HARNESS (feasible)
+-------------------------------
+Old and new sources both run on ssffssim / ssfnandsim, with each port call logged. Generate
+random operation scripts (format, mount, write, delete, read, reclaim) plus cut points and read
+faults. After every step compare the port-call trace, the outcomes and the mounted state. Check
+the harness's sensitivity with the refactor's own mutants, as in the earlier rows.
+
+FIRST PASS: CC <= 25 IN MAIN SOURCE (decided 2026-12-22)
+-------------------------------------------------------
+Goal: every function in the main source modules, including the helpers that refactors add, at
+CC <= 25 with behavior unchanged. Out of scope: unit tests, the simulators
+(ssffssim, ssfnandsim) and SSF_CONFIG_*_UNIT_TEST-only code. A sweep of every .c outside
+unittest/, tools/, wip/ and docs/ finds only the ten functions below over 25. The rest of the
+library peaks at 21. The CC 21-25 functions wait for a later pass. Each function gets its own
+plan in wip/ and the usual checks (UT on the old and new code, M4, mutants, differential), one
+function per commit. The differential compares port-call traces (see above).
+Each function's new CC is filled in when its refactor is done.
+   #  Module      Function                CC  New
+   1  ssffsr      _SSFFSRReadRecordBody   51  22 (helpers <= 14)
+   2  ssffs       _SSFFSMountResolve      46
+   3  ssfnand     SSFNANDMount            36
+   4  ssffs       _SSFFSReclaimSector     34
+   5  ssffsr      SSFFSRFormat            30
+   6  ssffs       _SSFFSMountSectors      30
+   7  ssffs       _SSFFSWriteFileBody     29
+   8  ssffs       _SSFFSMountLayout       29
+   9  ssffsr      _SSFFSRMountScan        28
+  10  ssffs       _SSFFSFormatSectors     26
+  Excluded: _SSFFSCheckForTest (49) is built only when SSF_CONFIG_FS_UNIT_TEST == 1.
+
+SUGGESTED ORDER (full pass to CC <= 20)
+---------------------------------------
+1. _SSFFSRReadRecordBody (worst; the repeated outcome mapping makes the split mechanical)
+2. _SSFFSMountResolve
+3. SSFNANDMount (ssfnand is quieter in other sessions than ssffs and ssffsr)
+4. _SSFFSReclaimSector
+5. Tier B, then tier C only if CC <= 20 is wanted everywhere.

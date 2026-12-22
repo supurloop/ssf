@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2458,7 +2458,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
-                 /* and a rest too short for a header never held a record (FSR-10)                */
-                 isGood = (isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE)) ||
-                          ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
--                          (reader->pos < SSF_FSR_SECTOR_SIZE));
-+                          true);
-                 outcome = _SSFFSRReaderSkipSector(vol, reader, damageAt, &failAt);
-                 /* Was nothing lost: the next sector reached past such a rest? */
-                 if ((outcome == SSF_FSR_OUTCOME_OK) && isGood) continue;
+@@ -2519,7 +2519,7 @@ static SSFFSRStep_t _SSFFSRReaderRecHdr(
+         /* and a rest too short for a header never held a record (FSR-10)                */
+         isGood = (isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE)) ||
+                  ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
+-                  (reader->pos < SSF_FSR_SECTOR_SIZE));
++                  true);
+         /* Was nothing lost: the next sector reached past such a rest? */
+         return _SSFFSRReaderNext(vol, reader, damageAt, isGood, outcomeOutOpt) ?
+                SSF_FSR_STEP_AGAIN : SSF_FSR_STEP_STOP;

@@ -643,6 +643,29 @@ int main(void)
 /* Hidden command line switch that re-launches this executable as a single-test worker. */
 #define SSF_WORKER_ARG "--ssf-worker"
 
+#if defined(SSF_UT_OPT_H_INCLUDE)
+/* --------------------------------------------------------------------------------------------- */
+/* Returns ms since an arbitrary start, from the performance counter (see ssfut_opt.h).          */
+/* --------------------------------------------------------------------------------------------- */
+uint64_t SSFUTGetTick64(void)
+{
+    static uint64_t freq;
+    LARGE_INTEGER li;
+    uint64_t count;
+
+    /* Is the counter frequency not yet known? */
+    if (freq == 0)
+    {
+        /* Yes, read it once; it is fixed at boot */
+        SSF_ASSERT(QueryPerformanceFrequency(&li) && (li.QuadPart > 0));
+        freq = (uint64_t)li.QuadPart;
+    }
+    (void)QueryPerformanceCounter(&li);
+    count = (uint64_t)li.QuadPart;
+    return ((count / freq) * 1000u) + (((count % freq) * 1000u) / freq);
+}
+#endif /* SSF_UT_OPT_H_INCLUDE */
+
 typedef struct
 {
     HANDLE process;
@@ -666,6 +689,8 @@ static int SSFCoreCount(void)
 
     GetSystemInfo(&si);
     n = si.dwNumberOfProcessors;
+    /* One left free: a preempted worker loses a ~31 ms quantum, past wall-clock test margins */
+    if (n > 1) n--;
     if (n < 1) n = 1;
     if (n > SSF_PARALLEL_MAX_WORKERS) n = SSF_PARALLEL_MAX_WORKERS;
     return (int)n;

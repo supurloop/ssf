@@ -507,7 +507,8 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     /* Erased, decayed, or 0 only in marginal bits (a program settles those) */
     for (i = 0; i < len; i++)
     {
-        SSF_REQUIRE((sim->mem[offset + i] == 0xffu) || _SSFFSSimIsDecayed(sim, offset + i) ||
+        SSF_REQUIRE((sim->mem[offset + i] == 0xffu) ||
+                    _SSFFSSimIsDecayed(sim, (uint32_t)(offset + i)) ||
                     ((sim->mem[offset + i] | _SSFFSSimMarginalMask(sim, offset + (uint32_t)i)) ==
                      0xffu));
     }

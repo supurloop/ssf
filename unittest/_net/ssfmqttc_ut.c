@@ -1592,6 +1592,7 @@ static void _SSFMQTTCUTScenarioPacketIdWrap(void)
 
     _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
     _SSFMQTTCUTOptsInit(&opts);
+    opts.txPublishTimeout = SSF_MQTTC_UT_LOAD_TICKS;   /* 65535 publishes, none to time out */
     _SSFMQTTCUTGoReady(&opts);                                  /* SUBSCRIBE took id 1 */
     for (id = 2; id <= 65535u; id++) _SSFMQTTCUTPublishAcked((uint16_t)id);
     _SSFMQTTCUTPublishAcked(1);
@@ -2751,7 +2752,7 @@ static void _SSFMQTTCUTScenarioRxTooLargeMalformed(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioRxPublishQoS2(void)
 {
-    static const uint8_t small[] = { 0x34, 0x05, 0x00, 0x01, 'z', 0x00, 0x01 };
+    static const uint8_t smallPkt[] = { 0x34, 0x05, 0x00, 0x01, 'z', 0x00, 0x01 };
     static const uint8_t smallDup[] = { 0x3C, 0x06, 0x00, 0x01, 'z', 0x00, 0x02, 'p' };
     static const uint8_t smallBadId[] = { 0x34, 0x05, 0x00, 0x01, 'z', 0x00, 0x00 };
     static const uint8_t smallNoTopic[] = { 0x34, 0x04, 0x00, 0x00, 0x00, 0x01 };
@@ -2773,7 +2774,7 @@ static void _SSFMQTTCUTScenarioRxPublishQoS2(void)
     SSFMQTTCOpts_t opts;
 
     /* Packets that fit the rx block, the flags alone deciding even when the body is malformed */
-    pkts[0] = small;        lens[0] = sizeof(small);
+    pkts[0] = smallPkt;        lens[0] = sizeof(smallPkt);
     pkts[1] = smallDup;     lens[1] = sizeof(smallDup);
     pkts[2] = smallBadId;   lens[2] = sizeof(smallBadId);
     pkts[3] = smallNoTopic; lens[3] = sizeof(smallNoTopic);
@@ -2820,7 +2821,7 @@ static void _SSFMQTTCUTScenarioRxPublishQoS2(void)
         SSFMQTTCStart(&opts);
         _SSFMQTTCUTPump();
         _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
-        if (i == 0) { _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(small)); }
+        if (i == 0) { _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(smallPkt)); }
         else
         {
             len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x34, 1, 1, 200, 200, &hdrLen);
@@ -2843,7 +2844,7 @@ static void _SSFMQTTCUTScenarioRxPublishQoS2(void)
     _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
     _SSFMQTTCUTPump();
     _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktSubscribe1));
-    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(small));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(smallPkt));
     _SSFMQTTCUTPump();
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
     SSF_ASSERT(_utRxPublishCount == 0);

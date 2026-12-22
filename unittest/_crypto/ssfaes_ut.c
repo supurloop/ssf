@@ -792,16 +792,16 @@ void SSFAESUnitTest(void)
     {
         SSFAESKeySchedule_t sched = {0};
         SSFAESKeySchedule_t fresh = {0};
-        uint8_t k[32] = {0};
+        uint8_t ksKey[32] = {0};
         uint8_t b[16] = {0};
         uint8_t o[16];
 
-        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(NULL, k, 16));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(NULL, ksKey, 16));
         SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, NULL, 16));
-        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, k, 0));
-        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, k, 15));
-        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, k, 20));
-        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, k, 33));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, ksKey, 0));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, ksKey, 15));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, ksKey, 20));
+        SSF_ASSERT_TEST(SSFAESKeyScheduleInit(&sched, ksKey, 33));
 
         /* A schedule that was never initialized is rejected by every user. */
         SSF_ASSERT_TEST(SSFAESKeyScheduleDeInit(NULL));
@@ -809,7 +809,7 @@ void SSFAESUnitTest(void)
         SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(&fresh, b, 16, o, 16));
         SSF_ASSERT_TEST(SSFAESKSBlockDecrypt(&fresh, b, 16, o, 16));
 
-        SSFAESKeyScheduleInit(&sched, k, 24);
+        SSFAESKeyScheduleInit(&sched, ksKey, 24);
         SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(NULL, b, 16, o, 16));
         SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(&sched, NULL, 16, o, 16));
         SSF_ASSERT_TEST(SSFAESKSBlockEncrypt(&sched, b, 16, NULL, 16));

@@ -3346,7 +3346,6 @@ void SSFRSAUnitTest(void)
             size_t sigBLen;
             size_t badLen;
             size_t off;
-            size_t i;
             uint32_t tlvLen;
             uint16_t it;
 

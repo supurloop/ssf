@@ -3396,7 +3396,7 @@ static void _SSFAWSProvUTCredFields(void)
     SSF_AWSPROV_UT_GOOD(); b[off] = (uint8_t)(v); _SSFAWSProvUTBlobCrc(b, n); \
     _SSFAWSProvUTDecodeRefused(b, n)
 #define SSF_AWSPROV_UT_PATCH2(off, v) \
-    SSF_AWSPROV_UT_GOOD(); b[off] = (uint8_t)((v) >> 8); b[(off) + 1u] = (uint8_t)(v); \
+    SSF_AWSPROV_UT_GOOD(); b[off] = (uint8_t)((v) >> 8); b[(off) + 1u] = (uint8_t)((v) & 0xFFu); \
     _SSFAWSProvUTBlobCrc(b, n); _SSFAWSProvUTDecodeRefused(b, n)
 
     /* The good blob decodes */

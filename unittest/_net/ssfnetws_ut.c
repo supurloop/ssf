@@ -654,12 +654,12 @@ static void _SSFNetWSUTScenarioOpenRefused(void)
 
     /* Names that only resemble reserved ones are allowed; a host one byte under the limit fits */
     {
-        static const SSFHTTPHdrField_t near[] =
+        static const SSFHTTPHdrField_t nearFields[] =
         { { "Hostx", "1" }, { "Hos", "2" }, { "X-Upgrade", "3" }, { "Sec-WebSocke", "4" },
           { "Content-Lengths", "5" } };
 
         _SSFNetWSUTMockReset();
-        SSFNetWSInit(&_utWS, &_utMock.transport, "/", near, 5);
+        SSFNetWSInit(&_utWS, &_utMock.transport, "/", nearFields, 5);
         SSF_ASSERT(_utWS.transport.open(&_utWS.transport, "h", 2, 80));
         SSF_ASSERT(_utMock.openCount == 1);
         _utWS.transport.close(&_utWS.transport);

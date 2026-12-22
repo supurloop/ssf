@@ -1054,13 +1054,13 @@ static void _SSFHTTPDUTTimeouts(void)
 
     /* Each byte taken restarts sendIdleTimeout: a slow client gets the whole response */
     _SSFHTTPDUTSetup(1u);
-    _utOpts.sendIdleTimeout = t50;
-    _utScript.txChunk = 16u;
+    _utOpts.sendIdleTimeout = t50 * 4u;                  /* Room for a host stall per gap */
+    _utScript.txChunk = 2u;
     _utScript.sendGap = t50 / 2u;
     _SSFHTTPDUTOpen(ok, sizeof(ok) - 1u);
     start = SSFPortGetTick64();
     uc = _SSFHTTPDUTRun(5000u);
-    SSF_ASSERT((SSFPortGetTick64() - start) > (t50 * 2u));
+    SSF_ASSERT((SSFPortGetTick64() - start) > (t50 * 4u));
     _SSFHTTPDUTExpectClosed(uc, 404u);
     SSFHTTPDDeInit();
 
@@ -2291,12 +2291,13 @@ static void _SSFHTTPDUTBodies(void)
         static const char slow[] = SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_CL(10)) "0123456789";
 
         _SSFHTTPDUTSetupBody(1u, false);
-        _utOpts.bodyIdleTimeout = t50;
-        _utScript.rxGap = t50 / 3u;
+        _utOpts.headTimeout = SSF_TICKS_PER_SEC * 10u;   /* The head arrives byte by byte too */
+        _utOpts.bodyIdleTimeout = t50 * 4u;              /* Room for a host stall per gap */
+        _utScript.rxGap = t50 / 2u;
         _SSFHTTPDUTOpen(slow, sizeof(slow) - 1u);
         start = SSFPortGetTick64();
-        (void)_SSFHTTPDUTRun(5000u);
-        SSF_ASSERT((SSFPortGetTick64() - start) > (t50 * 2u));
+        (void)_SSFHTTPDUTRun(10000u);
+        SSF_ASSERT((SSFPortGetTick64() - start) > (t50 * 4u));
         SSF_ASSERT((_utBodyCalls == 1u) && (_utBodyLen == 10u));
         SSFHTTPDDeInit();
     }
@@ -3529,7 +3530,7 @@ static void _SSFHTTPDUTOutHandler(void *ctx, SSFHTTPDReq_t *req)
         if (sizeof(size_t) == sizeof(uint64_t))
         {
             SSF_ASSERT_TEST(SSFHTTPDRespond(r, 200u, NULL, NULL, 0, (const uint8_t *)"",
-                                            (size_t)SSF_HTTPD_LEN_UNKNOWN));
+                                            SIZE_MAX)); /* SSF_HTTPD_LEN_UNKNOWN */
         }
     }
     /* A head too big for tx, or one that leaves less room than a chunk's framing needs */

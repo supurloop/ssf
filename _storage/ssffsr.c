@@ -596,7 +596,8 @@ static bool _SSFFSRIsHeaderOurs(const SSFFSRHeader_t *hdr, uint16_t i, uint16_t 
     SSF_REQUIRE(hdr != NULL);
 
     return (hdr->version == SSF_FSR_FORMAT_VERSION) &&
-           ((hdr->flags & (uint8_t)~(SSF_FSR_HEADER_FLAG_ENCRYPTED | SSF_FSR_HEADER_FLAG_SKIP)) ==
+           ((hdr->flags &
+             (uint8_t)((~(SSF_FSR_HEADER_FLAG_ENCRYPTED | SSF_FSR_HEADER_FLAG_SKIP)) & 0xFFu)) ==
             0) &&
            (hdr->programUnit == SSF_FSR_PROGRAM_UNIT) &&
            (hdr->sectorSize == SSF_FSR_SECTOR_SIZE) && (hdr->sectorCount == n) &&
@@ -696,7 +697,7 @@ static bool _SSFFSRCheckRecord(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint6
     {
         chunk = SSF_MIN((size_t)(len - done), sizeof(work));
         if (_SSFFSRReadAgain(vol, vol->ctx, offset + done, work, chunk) == false) return false;
-        crc = SSFCRC32(work, chunk, crc);
+        crc = SSFCRC32(work, (uint32_t)chunk, crc);
         _SSFFSRKeepPayload(payloadOutOpt, done, work, chunk);
     }
     if (_SSFFSRReadAgain(vol, vol->ctx, offset + len, stored, SSF_FSR_REC_CRC_SIZE) == false)
@@ -1408,8 +1409,8 @@ static uint64_t _SSFFSRNextStart(const SSFFSRVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 /* Sets winOut to the window Mount will walk once sector s holds the new header, from RAM.       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSROpenWindow(SSFFSRVol_t *vol, uint16_t s, uint32_t seq, bool isSkip,
-                              uint64_t start, uint64_t streamStart, SSFFSRWindow_t *winOut)
+static void _SSFFSROpenWindow(SSFFSRVol_t *vol, uint16_t s, uint32_t seq, uint64_t start,
+                              uint64_t streamStart, SSFFSRWindow_t *winOut)
 {
     SSFFSRHeader_t h;
     uint16_t n;
@@ -1494,7 +1495,7 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
 
     /* The window after the open, before any flash activity */
     s = (uint16_t)((vol->head + 1u) % vol->sectorCount);
-    _SSFFSROpenWindow(vol, s, vol->headSequence + step, vol->isSkipNext, start, streamStart, &win);
+    _SSFFSROpenWindow(vol, s, vol->headSequence + step, start, streamStart, &win);
 
     /* An erase-ahead still unfinished is finished first; a spare not blank is erased now */
     if (vol->spareState == SSF_FSR_SPARE_ERASING) (void)_SSFFSRFinishErase(vol);

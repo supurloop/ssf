@@ -1490,7 +1490,8 @@ static SSFHTTPHdrChunk_t _SSFHTTPHdrUTChunkedRef(const uint8_t *body, size_t bod
         }
         while (_SSFHTTPHdrUTIn(n = _SSFHTTPHdrUTRefPeek(&r), SSF_HTTPHDR_UT_HEX))
         {
-            uint64_t d = (uint64_t)(strchr(SSF_HTTPHDR_UT_HEX, n) - SSF_HTTPHDR_UT_HEX);
+            static const char hex[] = SSF_HTTPHDR_UT_HEX;   /* One object for the subtraction */
+            uint64_t d = (uint64_t)(strchr(hex, n) - hex);
 
             if (d >= 16u) d -= 6u;
             if ((sig > 0u) || (d != 0u)) sig++;

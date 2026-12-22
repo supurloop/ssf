@@ -675,16 +675,16 @@ static void _UTEncExpect(const SSFPKey_t *key, SSFPKeyFormat_t format, const uin
                    (memcmp(back.rsaDer, key->rsaDer, key->rsaDerLen) == 0));
     }
     /* A zero-size PEM output fails without writing it */
-    pem[0] = (char)0xA5;
+    memset(pem, 0xA5, 1u);
     len = 99;
     SSF_ASSERT((SSFPKeyEncodePEM(key, format, derBuf, sizeof(derBuf), pem, 0, &len) == false) &&
-               (len == pemLen) && (pem[0] == (char)0xA5));
+               (len == pemLen) && ((uint8_t)pem[0] == 0xA5u));
     /* PEM buffer one short: fails, both buffers zero, length reported */
     memset(derBuf, 0xA5, sizeof(derBuf));
     memset(pem, 0xA5, sizeof(pem));
     len = 99;
     SSF_ASSERT(SSFPKeyEncodePEM(key, format, derBuf, sizeof(derBuf), pem, pemLen, &len) == false);
-    SSF_ASSERT((len == pemLen) && _UTAllZero(pem, pemLen) && (pem[pemLen] == (char)0xA5));
+    SSF_ASSERT((len == pemLen) && _UTAllZero(pem, pemLen) && ((uint8_t)pem[pemLen] == 0xA5u));
     SSF_ASSERT(_UTAllZero(derBuf, sizeof(derBuf)));
     /* DER scratch one short: fails, both buffers zero, length reported */
     memset(derBuf, 0xA5, sizeof(derBuf));
@@ -724,15 +724,19 @@ static void _UTEncRefuse(const SSFPKey_t *key, SSFPKeyFormat_t format)
 /* Checks the structural checks on a copy of a good key. */
 static void _UTEncStructure(const SSFPKey_t *good, SSFPKeyFormat_t format)
 {
+    static uint8_t over[0x10000u];   /* An rsaDer over 64 KB that overlaps no other buffer */
     SSFPKey_t k;
 
     SSF_REQUIRE(good != NULL);
 
     if (good->type == SSF_PKEY_TYPE_RSA)
     {
+        SSF_ASSERT(good->rsaDerLen < sizeof(over));
+        memcpy(over, good->rsaDer, good->rsaDerLen);
         k = *good; k.rsaDer = NULL; _UTEncRefuse(&k, format);
         k = *good; k.rsaDerLen = 0; _UTEncRefuse(&k, format);
-        k = *good; k.rsaDerLen = 0x10000u; _UTEncRefuse(&k, format);     /* over 64 KB */
+        k = *good; k.rsaDer = over; k.rsaDerLen = sizeof(over);           /* over 64 KB */
+        _UTEncRefuse(&k, format);
         k = *good; k.privLen = 1u; _UTEncRefuse(&k, format);
         k = *good; k.pubLen = 1u; _UTEncRefuse(&k, format);
         return;
@@ -1728,12 +1732,12 @@ void SSFPKeyUnitTest(void)
     SSF_ASSERT((SSFPKeyDecodePEM(pem, n, buf, sizeof(buf), &key)) == _UT_P256); /* control */
     {
         /* DER buffer too small: refused, buffer wiped */
-        uint8_t small[64];
-        memset(small, 0xAA, sizeof(small));
+        uint8_t tiny[64];
+        memset(tiny, 0xAA, sizeof(tiny));
         memset(&key, 0xAA, sizeof(key));
-        SSF_ASSERT(SSFPKeyDecodePEM(_pkP256PKCS8Pem, strlen(_pkP256PKCS8Pem), small, sizeof(small),
+        SSF_ASSERT(SSFPKeyDecodePEM(_pkP256PKCS8Pem, strlen(_pkP256PKCS8Pem), tiny, sizeof(tiny),
                                     &key) == false);
-        SSF_ASSERT((_UTAllZero(small, sizeof(small))) && (_UTAllZero(&key, sizeof(key))));
+        SSF_ASSERT((_UTAllZero(tiny, sizeof(tiny))) && (_UTAllZero(&key, sizeof(key))));
     }
     {
         /* A key block's DER that fails validation also wipes the buffer */

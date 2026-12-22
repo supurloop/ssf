@@ -2113,6 +2113,7 @@ static void _utStreamFixturesTest(void)
     bool want;
     bool any = false;
 
+    memset(&sres, 0, sizeof(sres));
     memcpy(content, _utFixContent, sizeof(_utFixContent));
     for (f = 0; f < (sizeof(fixes) / sizeof(fixes[0])); f++)
     {
@@ -3681,7 +3682,7 @@ static void _utPurposeTest(void)
     const uint8_t *trust[1];
     uint32_t trustLen[1];
     uint32_t caLen;
-    uint32_t leafLen;
+    uint32_t leafLen = 0;
     uint32_t len;
     uint8_t k;
     uint8_t attached;
@@ -4702,7 +4703,7 @@ void SSFCMSUnitTest(void)
             const uint8_t *tagAt[9];
             uint32_t pos[9];
             uint8_t orig;
-            uint32_t i;
+            uint32_t ti;
 
             tagAt[0] = si0->apDigestAlgOidRaw - 4;   /* AlgProtection digestAlgorithm SEQUENCE */
             tagAt[1] = si0->apSigAlgOidRaw - 2;      /* AlgProtection signatureAlgorithm OID */
@@ -4713,18 +4714,18 @@ void SSFCMSUnitTest(void)
             tagAt[6] = si0->sigAlgOidRaw - 4;        /* SignerInfo signatureAlgorithm SEQUENCE */
             tagAt[7] = sd.digestAlgOidRaw[0] - 4;    /* SignedData digestAlgorithms entry */
             tagAt[8] = sd.eContentTypeOidRaw - 2;    /* eContentType OID */
-            for (i = 0; i < 9u; i++)
+            for (ti = 0; ti < 9u; ti++)
             {
-                SSF_ASSERT((tagAt[i] >= msg) && (tagAt[i] < &msg[len]));
-                pos[i] = (uint32_t)(tagAt[i] - msg);
+                SSF_ASSERT((tagAt[ti] >= msg) && (tagAt[ti] < &msg[len]));
+                pos[ti] = (uint32_t)(tagAt[ti] - msg);
             }
-            for (i = 0; i < 9u; i++)
+            for (ti = 0; ti < 9u; ti++)
             {
-                orig = msg[pos[i]];
+                orig = msg[pos[ti]];
                 SSF_ASSERT((orig == 0x30u) || (orig == 0x06u) || (orig == 0x04u));
-                msg[pos[i]] = (orig == 0x30u) ? 0x31u : ((orig == 0x06u) ? 0x04u : 0x06u);
+                msg[pos[ti]] = (orig == 0x30u) ? 0x31u : ((orig == 0x06u) ? 0x04u : 0x06u);
                 SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
-                msg[pos[i]] = orig;
+                msg[pos[ti]] = orig;
             }
             SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
             SSF_ASSERT(_VERIFY256() == true);

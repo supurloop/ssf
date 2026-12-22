@@ -389,7 +389,7 @@ static void _SSFLMSQBegin(SSFLMSContext_t *ctx, const SSFLMSOtsParams_t *op, con
     memcpy(prefix, &key[8], SSF_LMS_I_SIZE);
     memcpy(&prefix[SSF_LMS_I_SIZE], sig, 4u);
     prefix[SSF_LMS_I_SIZE + 4u] = (uint8_t)(SSF_LMS_D_MESG >> 8);
-    prefix[SSF_LMS_I_SIZE + 5u] = (uint8_t)SSF_LMS_D_MESG;
+    prefix[SSF_LMS_I_SIZE + 5u] = (uint8_t)(SSF_LMS_D_MESG & 0xFFu);
     _SSFLMSHashBegin(ctx, op->family);
     _SSFLMSHashUpdate(ctx, op->family, prefix, sizeof(prefix));
     _SSFLMSHashUpdate(ctx, op->family, &sig[8], op->n);
@@ -436,7 +436,7 @@ static bool _SSFLMSRoot(SSFLMSContext_t *ctx, const SSFLMSOtsParams_t *op,
     memcpy(chain, &key[8], SSF_LMS_I_SIZE);
     memcpy(&chain[SSF_LMS_I_SIZE], sig, 4u);
     chain[SSF_LMS_I_SIZE + 4u] = (uint8_t)(SSF_LMS_D_PBLC >> 8);
-    chain[SSF_LMS_I_SIZE + 5u] = (uint8_t)SSF_LMS_D_PBLC;
+    chain[SSF_LMS_I_SIZE + 5u] = (uint8_t)(SSF_LMS_D_PBLC & 0xFFu);
     _SSFLMSHashBegin(ctx, op->family);
     _SSFLMSHashUpdate(ctx, op->family, chain, SSF_LMS_PREFIX);
     for (i = 0; i < op->p; i++)
@@ -461,12 +461,12 @@ static bool _SSFLMSRoot(SSFLMSContext_t *ctx, const SSFLMSOtsParams_t *op,
     r = (uint32_t)((1ul << tp->h) + _SSFLMSGet32(sig));
     _SSFLMSPut32(&node[SSF_LMS_I_SIZE], r);
     node[SSF_LMS_I_SIZE + 4u] = (uint8_t)(SSF_LMS_D_LEAF >> 8);
-    node[SSF_LMS_I_SIZE + 5u] = (uint8_t)SSF_LMS_D_LEAF;
+    node[SSF_LMS_I_SIZE + 5u] = (uint8_t)(SSF_LMS_D_LEAF & 0xFFu);
     _SSFLMSHash(tp->family, node, SSF_LMS_PREFIX + op->n, tmp, tp->m);
 
     /* Up the path: H(I || u32str(r / 2) || u16str(D_INTR) || left || right) */
     node[SSF_LMS_I_SIZE + 4u] = (uint8_t)(SSF_LMS_D_INTR >> 8);
-    node[SSF_LMS_I_SIZE + 5u] = (uint8_t)SSF_LMS_D_INTR;
+    node[SSF_LMS_I_SIZE + 5u] = (uint8_t)(SSF_LMS_D_INTR & 0xFFu);
     for (i = 0; i < tp->h; i++)
     {
         /* Is the node a right child (odd)? */

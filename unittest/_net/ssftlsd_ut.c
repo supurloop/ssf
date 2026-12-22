@@ -1496,7 +1496,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
     SSF_ASSERT(_utConn[0].group == SSF_TLS_GROUP_X25519MLKEM768);
     SSF_ASSERT(_utConn[0].isHrr == false);
     SSF_ASSERT(_utConn[0].clientShareLen == (SSF_MLKEM_768_EK_SIZE + 32u));
-    SSF_ASSERT(_utConn[0].clientShare[0] == (uint8_t)SSF_TLS_GROUP_X25519MLKEM768);
+    SSF_ASSERT(_utConn[0].clientShare[0] == (uint8_t)(SSF_TLS_GROUP_X25519MLKEM768 & 0xFFu));
     _UTChDone();
 #if (SSF_EC_CONFIG_ENABLE_P256 == 1) && (SSF_TLSD_CONFIG_HRR_FOR_PQ == 1)
     /* A hybrid share is used though the server prefers another listed hybrid: no retry (T13) */
@@ -2077,7 +2077,8 @@ static void _SSFTLSDUnitTestFlight(void)
     static const uint8_t eeExpected[] = { 0x08u, 0x00u, 0x00u, 0x0cu, 0x00u, 0x0au, 0x00u, 0x00u,
                                           0x00u, 0x00u, 0x00u, 0x1cu, 0x00u, 0x02u,
                                           (uint8_t)((SSF_TLSD_CONFIG_MAX_RECV_RECORD + 1u) >> 8),
-                                          (uint8_t)(SSF_TLSD_CONFIG_MAX_RECV_RECORD + 1u) };
+                                          (uint8_t)((SSF_TLSD_CONFIG_MAX_RECV_RECORD + 1u) &
+                                                    0xFFu) };
     static const char ctxStr[] = "TLS 1.3, server CertificateVerify";
     static uint8_t pt[4096];
     uint8_t content[64u + sizeof(ctxStr) + 32u];

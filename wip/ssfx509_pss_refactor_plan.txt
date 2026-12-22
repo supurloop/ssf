@@ -1,0 +1,63 @@
+SSFX509 PSS PARAMETERS REFACTOR PLAN
+====================================
+Date   : 2026-12-22
+Scope  : _codec/ssfx509.c: _SSFX509ParsePSSParams, CC 28 (RSASSA-PSS-params, RFC 4055 3.1).
+         Callers: ssfx509.c (certificate parse), ssfx509sig.c (signature check).
+         Also over 20 in ssfx509.c, not in this pass: _SSFX509ParseExtNameConstraints 25,
+         _SSFX509ParseSPKI 24, _SSFX509ParseExtensions 21 (and _SSFX509CheckLeafPurpose 27 in
+         ssfx509path.c).
+Goal   : CC <= 20; the same result for every input, and the same *hashOut and *saltLenOut,
+         including what a failing parse leaves in them (the hash is written before the MGF and
+         later fields are checked; the salt default 20 before [2] is read); no larger peak.
+Status : DONE (X1-X2, as built below).
+
+Baseline (M4, HEAD c4fbb3c7)
+  text 5178 B (ssfx509.o). _SSFX509ParsePSSParams frame 80 B, peak 240 B.
+  Test: ssfx509_ut and ssfcms_ut pass.
+
+X1. [0] hashAlgorithm and [1] maskGenAlgorithm (MGF1 over the same hash) are _SSFX509PSSHashes,
+    one && chain in the original order.
+X2. [2] saltLength, [3] trailerField and the nothing-left check are _SSFX509PSSSaltTrailer,
+    the original code moved as it is (saltLen default 20 written first).
+    Both are called once and inlined, so the parser's frame stays 80 B. Tried first and
+    dropped: a separate MGF helper plus an optional-INTEGER helper called for [2] and [3]. At
+    -Os the twice-called helper was not inlined and stacked on SSFASN1DecGetIntU64:
+    SSFX509SigAlg peak 272 -> 296 B. NOINLINE on either helper, and passing the cursor by value,
+    gave 280 / 288 B.
+
+Checks: ssfx509_ut, ssfcms_ut; mutants; M4 text, frame and peak; warning builds; namecheck;
+lines <= 100 columns; fuzz_x509.
+Differential: the function is external, so old and new are called directly: generated
+  RSASSA-PSS-params DER (every field present or absent, in and out of order, repeated; hash
+  and MGF OIDs right and wrong, parameters NULL / absent / other; salt and trailer INTEGERs of
+  every length and sign; extra bytes inside and after) plus byte mutations; result, *hashOut
+  and *saltLenOut (pre-filled) compared.
+
+Results
+  CC: _SSFX509ParsePSSParams 28 -> 7; _SSFX509PSSSaltTrailer 13, _SSFX509PSSHashes 9.
+  M4: text 5178 -> 5174 B; parser frame 80 B, unchanged. Peaks unchanged: SSFX509SigAlg 272,
+  SSFX509Parse 512, SSFX509VerifySignatureKey 7744 B.
+  Test: ssfx509_ut and ssfcms_ut pass; features.sh row pssoff passes; warning builds (default,
+  unit test on) clean; namecheck clean; no lines over 100 columns. fuzz_x509: 300 s at about
+  413 runs/s, no finding.
+
+Mutants: 19 on the new code; 11 caught by the old tests, 6 more by the new pins, 2 equivalent.
+  Pins: _UTPSSParamsStrict in unittest/_codec/ssfx509_ut.c (PSS verify builds), through
+  SSFX509SigAlg: a NULL after the SEQUENCE (p_seq), after [1]'s SEQUENCE (h_after), after [2]'s
+  INTEGER (t_int2) and after [3]'s INTEGER 1 (t_int3, with [2] 1 so an unchecked field would
+  read 1); [0] SHA-1 with MGF1-SHA-256 (h_hash0) and MGF1-SHA-1 under [0] SHA-256 (h_mgfalg).
+  Each case follows a valid SHA-256 parse, so a hash the mutant leaves unset reads SHA-256 and
+  the mutant accepts. Positive controls: base and [2] 1 / [3] 1. All pass on the old code too.
+  Equivalent:
+  - p_absent (no paramsLen == 0 test): a zero-length buffer fails the SEQUENCE open next, with
+    the same result and outputs untouched.
+  - t_cap (cap at val > 256): only a salt of exactly 256 differs (256 vs 255), and the one
+    caller that reads the salt refuses any salt longer than the hash (64 at most). The
+    differential compares *saltLenOut directly.
+
+Differential: 400 M generated documents in 8 shards (fields present or absent, shuffled,
+  repeated, unknown [4]; hash and MGF OIDs right, SHA-1, SHA-224 or damaged; parameters absent,
+  NULL, NULL with content or extra; INTEGERs of 0 to 10 bytes; long-form and wrong lengths;
+  extra bytes in each field and after; 1 in 4 with 1 to 3 damaged bytes, 1 in 20 truncated):
+  6.88 M accepted (salt 20, 255, 0 and others all hit); 0 diffs in result, *hashOut or
+  *saltLenOut (both pre-filled).

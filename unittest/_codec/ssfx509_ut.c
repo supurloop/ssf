@@ -3276,6 +3276,90 @@ static bool _UTParseRawFields(const uint8_t *val, uint8_t valLen, const uint8_t 
     return SSFX509Parse(out, n, &c);
 }
 
+#if _UT_RSA_PSS_VERIFY == 1
+/* RSASSA-PSS-params pieces: AlgorithmIdentifier sha256 / sha1 (with NULL), the MGF1 OID, and the */
+/* [0] sha256 and [1] MGF1-SHA-256 fields                                                        */
+#define _UT_PSS_SHA256_ALG 0x30u, 0x0Du, 0x06u, 0x09u, 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, \
+                           0x04u, 0x02u, 0x01u, 0x05u, 0x00u
+#define _UT_PSS_SHA1_ALG 0x30u, 0x09u, 0x06u, 0x05u, 0x2Bu, 0x0Eu, 0x03u, 0x02u, 0x1Au, 0x05u, 0x00u
+#define _UT_PSS_MGF1_OID 0x06u, 0x09u, 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x08u
+#define _UT_PSS_F0 0xA0u, 0x0Fu, _UT_PSS_SHA256_ALG
+#define _UT_PSS_F1 0xA1u, 0x1Cu, 0x30u, 0x1Au, _UT_PSS_MGF1_OID, _UT_PSS_SHA256_ALG
+
+/* --------------------------------------------------------------------------------------------- */
+/* RSASSA-PSS-params (RFC 4055 3.1) through SSFX509SigAlg: each field exactly one element, with  */
+/* nothing after it, MGF1 over the [0] hash, and that hash supported.                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTPSSParamsStrict(void)
+{
+    static const uint8_t rsaPssOid[] = {
+        0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Au
+    };
+    /* { [0] sha256, [1] MGF1-SHA-256, [2] 32 } */
+    static const uint8_t base[] = { 0x30u, 0x34u, _UT_PSS_F0, _UT_PSS_F1,
+                                    0xA2u, 0x03u, 0x02u, 0x01u, 0x20u };
+    /* As base, then a NULL after the SEQUENCE */
+    static const uint8_t after[] = { 0x30u, 0x34u, _UT_PSS_F0, _UT_PSS_F1,
+                                     0xA2u, 0x03u, 0x02u, 0x01u, 0x20u, 0x05u, 0x00u };
+    /* [1] with a NULL after its SEQUENCE */
+    static const uint8_t mgfExtra[] = { 0x30u, 0x36u, _UT_PSS_F0,
+                                        0xA1u, 0x1Eu, 0x30u, 0x1Au, _UT_PSS_MGF1_OID,
+                                        _UT_PSS_SHA256_ALG, 0x05u, 0x00u,
+                                        0xA2u, 0x03u, 0x02u, 0x01u, 0x20u };
+    /* [2] with a NULL after its INTEGER */
+    static const uint8_t saltExtra[] = { 0x30u, 0x36u, _UT_PSS_F0, _UT_PSS_F1,
+                                         0xA2u, 0x05u, 0x02u, 0x01u, 0x20u, 0x05u, 0x00u };
+    /* [2] 1 and [3] 1: valid */
+    static const uint8_t trailer[] = { 0x30u, 0x39u, _UT_PSS_F0, _UT_PSS_F1,
+                                       0xA2u, 0x03u, 0x02u, 0x01u, 0x01u,
+                                       0xA3u, 0x03u, 0x02u, 0x01u, 0x01u };
+    /* [2] 1 and [3] 1 with a NULL after its INTEGER */
+    static const uint8_t trailerExtra[] = { 0x30u, 0x3Bu, _UT_PSS_F0, _UT_PSS_F1,
+                                            0xA2u, 0x03u, 0x02u, 0x01u, 0x01u,
+                                            0xA3u, 0x05u, 0x02u, 0x01u, 0x01u, 0x05u, 0x00u };
+    /* [0] sha1, [1] MGF1-SHA-256 */
+    static const uint8_t hashSha1[] = { 0x30u, 0x30u, 0xA0u, 0x0Bu, _UT_PSS_SHA1_ALG, _UT_PSS_F1,
+                                        0xA2u, 0x03u, 0x02u, 0x01u, 0x20u };
+    /* [0] sha256, [1] MGF1-SHA-1 */
+    static const uint8_t mgfSha1[] = { 0x30u, 0x30u, _UT_PSS_F0,
+                                       0xA1u, 0x18u, 0x30u, 0x16u, _UT_PSS_MGF1_OID,
+                                       _UT_PSS_SHA1_ALG,
+                                       0xA2u, 0x03u, 0x02u, 0x01u, 0x20u };
+    static const struct
+    {
+        const uint8_t *params;
+        uint32_t len;
+        bool isValid;
+    } cases[] = {
+        { base, sizeof(base), true },
+        { after, sizeof(after), false },
+        { mgfExtra, sizeof(mgfExtra), false },
+        { saltExtra, sizeof(saltExtra), false },
+        { trailer, sizeof(trailer), true },
+        { trailerExtra, sizeof(trailerExtra), false },
+        { hashSha1, sizeof(hashSha1), false },
+        { mgfSha1, sizeof(mgfSha1), false },
+    };
+    static SSFX509Cert_t stub;
+    size_t i;
+
+    memset(&stub, 0, sizeof(stub));
+    stub.sigAlgOidRaw = rsaPssOid;
+    stub.sigAlgOidRawLen = sizeof(rsaPssOid);
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        /* A valid SHA-256 parse first, so a hash left unset by a bad one would read SHA-256 */
+        stub.sigAlgParams = base;
+        stub.sigAlgParamsLen = sizeof(base);
+        SSF_ASSERT(SSFX509SigAlg(&stub, NULL) == SSF_X509_SIG_ALG_RSA_PSS_SHA256);
+        stub.sigAlgParams = cases[i].params;
+        stub.sigAlgParamsLen = cases[i].len;
+        SSF_ASSERT((SSFX509SigAlg(&stub, NULL) == SSF_X509_SIG_ALG_RSA_PSS_SHA256) ==
+                   cases[i].isValid);
+    }
+}
+#endif /* _UT_RSA_PSS_VERIFY == 1 */
+
 /* --------------------------------------------------------------------------------------------- */
 /* X.509 raw fields: Parse refuses a Name value that is not a well-formed string of its type and */
 /* signature or key AlgorithmIdentifier parameters that are not one well-formed DER element.     */
@@ -3388,6 +3472,11 @@ void SSFX509UnitTest(void)
 
     /* ---- Raw fields: Name values and AlgorithmIdentifier parameters are strict DER ---- */
     _UTRawFieldsDER();
+
+#if _UT_RSA_PSS_VERIFY == 1
+    /* ---- RSASSA-PSS-params: strict fields, MGF1 over the supported [0] hash ---- */
+    _UTPSSParamsStrict();
+#endif /* _UT_RSA_PSS_VERIFY == 1 */
 
     /* ---- X509-04: key AlgorithmIdentifier parameters, per algorithm ---- */
     {

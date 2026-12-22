@@ -309,6 +309,87 @@ static bool _SSFX509PSSHashAlgId(const SSFASN1Cursor_t *cursor, SSFRSAHash_t *ha
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the [0] hashAlgorithm at *seqInOut is a supported SHA-2 hash, setting       */
+/* *hashOut, and the [1] maskGenAlgorithm after it is MGF1 over that same hash (the defaults,   */
+/* SHA-1 and MGF1-SHA-1, are not supported); moves *seqInOut past both.                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509PSSHashes(SSFASN1Cursor_t *seqInOut, SSFRSAHash_t *hashOut)
+{
+    SSFASN1Cursor_t fieldInner;
+    SSFASN1Cursor_t mgfInner;
+    SSFASN1Cursor_t after;
+    const uint8_t *oidRaw;
+    uint32_t oidRawLen;
+    SSFRSAHash_t mgfHash;
+
+    SSF_REQUIRE(seqInOut != NULL);
+    SSF_REQUIRE(hashOut != NULL);
+
+    /* Is [0] hashAlgorithm present and a supported SHA-2 hash, and [1] maskGenAlgorithm */
+    /* present and exactly MGF1 over that same hash?                                   */
+    return SSFASN1DecOpenConstructed(seqInOut, SSF_ASN1_CONTEXT_EXPLICIT(0), &fieldInner,
+                                     seqInOut) &&
+           _SSFX509PSSHashAlgId(&fieldInner, hashOut) &&
+           SSFASN1DecOpenConstructed(seqInOut, SSF_ASN1_CONTEXT_EXPLICIT(1), &fieldInner,
+                                     seqInOut) &&
+           SSFASN1DecOpenConstructed(&fieldInner, SSF_ASN1_TAG_SEQUENCE, &mgfInner, &after) &&
+           SSFASN1DecIsEmpty(&after) &&
+           SSFASN1DecGetOIDRaw(&mgfInner, &oidRaw, &oidRawLen, &mgfInner) &&
+           _SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidMGF1, sizeof(_SSFX509OidMGF1)) &&
+           _SSFX509PSSHashAlgId(&mgfInner, &mgfHash) && (mgfHash == *hashOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the rest of the parameters at *seqInOut, the optional [2] saltLength and [3] */
+/* trailerField, are valid and nothing follows them, setting *saltLenOut (default 20).          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509PSSSaltTrailer(SSFASN1Cursor_t *seqInOut, uint32_t *saltLenOut)
+{
+    SSFASN1Cursor_t fieldInner;
+    uint64_t val;
+    uint16_t tag;
+
+    SSF_REQUIRE(seqInOut != NULL);
+    SSF_REQUIRE(saltLenOut != NULL);
+
+    *saltLenOut = 20u;
+
+    /* Is [2] saltLength present? */
+    if ((SSFASN1DecPeekTag(seqInOut, &tag)) && (tag == SSF_ASN1_CONTEXT_EXPLICIT(2)))
+    {
+        /* Yes, is it anything but exactly one valid unsigned INTEGER? */
+        if ((!SSFASN1DecOpenConstructed(seqInOut, SSF_ASN1_CONTEXT_EXPLICIT(2), &fieldInner,
+                                        seqInOut)) ||
+            (!SSFASN1DecGetIntU64(&fieldInner, &val, &fieldInner)) ||
+            (!SSFASN1DecIsEmpty(&fieldInner)))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No, oversize values are capped and rejected by the caller */
+        *saltLenOut = (val > 255u) ? 255u : (uint32_t)val;
+    }
+    /* No, the default 20 applies */
+
+    /* Is [3] trailerField present? */
+    if ((SSFASN1DecPeekTag(seqInOut, &tag)) && (tag == SSF_ASN1_CONTEXT_EXPLICIT(3)))
+    {
+        /* Yes, is it anything but exactly INTEGER 1 (trailerFieldBC)? */
+        if ((!SSFASN1DecOpenConstructed(seqInOut, SSF_ASN1_CONTEXT_EXPLICIT(3), &fieldInner,
+                                        seqInOut)) ||
+            (!SSFASN1DecGetIntU64(&fieldInner, &val, &fieldInner)) ||
+            (!SSFASN1DecIsEmpty(&fieldInner)) || (val != 1u))
+        {
+            /* Yes */
+            return false;
+        }
+        /* No */
+    }
+    /* No, the default 1 applies; is anything left: an unknown, repeated or out-of-order field? */
+    return SSFASN1DecIsEmpty(seqInOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if paramsOpt are supported RSASSA-PSS-params (RFC 4055 3.1), setting hash/salt.  */
 /* --------------------------------------------------------------------------------------------- */
 bool _SSFX509ParsePSSParams(const uint8_t *paramsOpt, uint32_t paramsLen,
@@ -316,14 +397,7 @@ bool _SSFX509ParsePSSParams(const uint8_t *paramsOpt, uint32_t paramsLen,
 {
     SSFASN1Cursor_t cursor;
     SSFASN1Cursor_t seqInner;
-    SSFASN1Cursor_t fieldInner;
-    SSFASN1Cursor_t mgfInner;
     SSFASN1Cursor_t after;
-    const uint8_t *oidRaw;
-    uint32_t oidRawLen;
-    SSFRSAHash_t mgfHash;
-    uint64_t val;
-    uint16_t tag;
 
     SSF_REQUIRE((paramsOpt != NULL) || (paramsLen == 0u));
     SSF_REQUIRE(hashOut != NULL);
@@ -344,74 +418,15 @@ bool _SSFX509ParsePSSParams(const uint8_t *paramsOpt, uint32_t paramsLen,
         /* Yes */
         return false;
     }
-    /* No */
-
-    /* Is [0] hashAlgorithm absent or not a supported SHA-2 hash (its default SHA-1 is not)? */
-    if ((!SSFASN1DecOpenConstructed(&seqInner, SSF_ASN1_CONTEXT_EXPLICIT(0), &fieldInner,
-                                    &seqInner)) || (!_SSFX509PSSHashAlgId(&fieldInner, hashOut)))
+    /* No, are [0] hashAlgorithm and [1] maskGenAlgorithm absent or not a supported SHA-2 */
+    /* hash and MGF1 over it (their defaults, SHA-1 and MGF1-SHA-1, are not supported)?     */
+    if (!_SSFX509PSSHashes(&seqInner, hashOut))
     {
         /* Yes */
         return false;
     }
-    /* No */
-
-    /* Is [1] maskGenAlgorithm absent or not MGF1 over that same hash (MGF1-SHA-1 default)? */
-    if ((!SSFASN1DecOpenConstructed(&seqInner, SSF_ASN1_CONTEXT_EXPLICIT(1), &fieldInner,
-                                    &seqInner)) ||
-        (!SSFASN1DecOpenConstructed(&fieldInner, SSF_ASN1_TAG_SEQUENCE, &mgfInner, &after)) ||
-        (!SSFASN1DecIsEmpty(&after)) ||
-        (!SSFASN1DecGetOIDRaw(&mgfInner, &oidRaw, &oidRawLen, &mgfInner)) ||
-        (!_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidMGF1, sizeof(_SSFX509OidMGF1))) ||
-        (!_SSFX509PSSHashAlgId(&mgfInner, &mgfHash)) || (mgfHash != *hashOut))
-    {
-        /* Yes */
-        return false;
-    }
-    /* No */
-
-    *saltLenOut = 20u;
-
-    /* Is [2] saltLength present? */
-    if ((SSFASN1DecPeekTag(&seqInner, &tag)) && (tag == SSF_ASN1_CONTEXT_EXPLICIT(2)))
-    {
-        /* Yes, is it anything but exactly one valid unsigned INTEGER? */
-        if ((!SSFASN1DecOpenConstructed(&seqInner, SSF_ASN1_CONTEXT_EXPLICIT(2), &fieldInner,
-                                        &seqInner)) ||
-            (!SSFASN1DecGetIntU64(&fieldInner, &val, &fieldInner)) ||
-            (!SSFASN1DecIsEmpty(&fieldInner)))
-        {
-            /* Yes */
-            return false;
-        }
-        /* No, oversize values are capped and rejected by the caller */
-        *saltLenOut = (val > 255u) ? 255u : (uint32_t)val;
-    }
-    /* No, the default 20 applies */
-
-    /* Is [3] trailerField present? */
-    if ((SSFASN1DecPeekTag(&seqInner, &tag)) && (tag == SSF_ASN1_CONTEXT_EXPLICIT(3)))
-    {
-        /* Yes, is it anything but exactly INTEGER 1 (trailerFieldBC)? */
-        if ((!SSFASN1DecOpenConstructed(&seqInner, SSF_ASN1_CONTEXT_EXPLICIT(3), &fieldInner,
-                                        &seqInner)) ||
-            (!SSFASN1DecGetIntU64(&fieldInner, &val, &fieldInner)) ||
-            (!SSFASN1DecIsEmpty(&fieldInner)) || (val != 1u))
-        {
-            /* Yes */
-            return false;
-        }
-        /* No */
-    }
-    /* No, the default 1 applies */
-
-    /* Is anything left: an unknown, repeated or out-of-order field? */
-    if (!SSFASN1DecIsEmpty(&seqInner))
-    {
-        /* Yes */
-        return false;
-    }
-    /* No */
-    return true;
+    /* No; are [2] saltLength and [3] trailerField valid, with nothing after them? */
+    return _SSFX509PSSSaltTrailer(&seqInner, saltLenOut);
 }
 #endif /* _SSF_X509_RSA_PSS == 1 */
 

@@ -1,0 +1,60 @@
+SSFHTTPC BODY FRAMING REFACTOR PLAN
+==================================
+Date   : 2026-12-22
+Scope  : _net/ssfhttpc.c: _SSFHTTPCFrame, CC 25 (body framing of an accepted final response
+         head, RFC 9112 6.3 and 9.3, RFC 9110 6.4.1). Caller: _SSFHTTPCHead.
+Goal   : CC <= 20; for every head and request, the same connection state (reuse, status,
+         framing, body length, chunk decoder, rx buffer) and the same call, with the same
+         arguments, to complete, fail or move to RECV_BODY; no larger peak stack.
+Status : DONE (F1).
+
+Baseline (M4, HEAD 4311b260)
+  text 8722 B (ssfhttpc.o). _SSFHTTPCFrame is inlined into _SSFHTTPCHead (frame 432 B).
+  Peaks: SSFHTTPCTask 1464 B, SSFSMTask 976 B. Test: ssfhttpc_ut passes.
+
+F1. The framing verdict (Transfer-Encoding in HTTP/1.0 or with Content-Length, a coding other
+    than final chunked, an invalid Transfer-Encoding or Content-Length, a Content-Length over
+    maxBodyLen) is _SSFHTTPCFramingResult(te, cl, len, versionMinor, maxBodyLen), returning
+    SSF_HTTPC_RESULT_OK or the failure; the tests keep their order.
+
+Checks: ssfhttpc_ut (and ssfmqttc_ut / ssfawsprov_ut, which run over it); features.sh httpc1,
+httpc64, httpcfloor, httpcmqttc; warning builds; mutants; M4 text, frame and peaks; namecheck;
+columns.
+Differential: _SSFHTTPCFrame of the old and new ssfhttpc.c lifted out as text into one harness,
+  with the same stubs in both for what it calls (_SSFHTTPCComplete, _SSFHTTPCFail, _SSFHTTPCTran:
+  record their arguments); real ssfhttphdr. Generated response heads (HTTP/1.0 and 1.1; 1xx to
+  5xx incl. 204 and 304; no, one or several Transfer-Encoding and Content-Length fields, chunked,
+  identity, gzip, lists, bad tokens, duplicates, signs, huge and zero lengths; Connection close,
+  keep-alive or lists) with HEAD or not, keepAliveIdle 0 or not, maxBodyLen 0, below, at and
+  above the length, and body bytes after the head; the whole connection struct, rx buffer and
+  the recorded calls compared.
+
+Results
+  CC: _SSFHTTPCFrame 25 -> 13; _SSFHTTPCFramingResult 13.
+  M4: text 8722 B unchanged; the helper is inlined, _SSFHTTPCHead frame 432 B and peaks
+  SSFHTTPCTask 1464 B, SSFSMTask 976 B unchanged.
+  Test: ssfhttpc_ut, ssfawsprov_ut, ssfmqttc_ut pass on the old and new ssfhttpc.c (one
+  ssfmqttc_ut run on the new failed its RX-hold timing assertion at ssfmqttc_ut.c:5483 and
+  passed on two reruns). features.sh httpc1, httpc64, httpcfloor pass; httpcmqttc failed
+  SSFHTTPD (ssfhttpd_ut.c:2300, body-idle timing) and SSFMQTTC (ssfmqttc_ut.c:1530, backoff
+  window) while the 24-core differential ran; both pass in that variant tree on the old and,
+  twice, on the new ssfhttpc.c. Warning builds (default, unit test off, TLS off, one
+  connection) clean; namecheck clean; no lines over 100 columns. No test changed.
+
+Mutants: 27 on the new code; 24 caught, 3 equivalent. (Run with ssfhttpc_ut and
+  ssfawsprov_ut; ssfmqttc_ut left out, as it does not reach ssfhttpc and its timing checks
+  would pass a mutant off as caught.)
+  Equivalent: i_none, m_te (by the third test te is NONE, or CHUNKED with no Content-Length:
+  OTHER and INVALID returned already, CHUNKED with one too); m_cl (SSFHTTPHdrContentLength
+  leaves len 0 unless it returns VALID, so len > maxBodyLen cannot hold). 0 diffs for all
+  three in the differential.
+
+Differential: 4.8 G generated heads in 24 shards, 4.11 G final heads parsed (HTTP/1.0 and
+  1.1; 200 to 599 incl. 204 and 304; 0 to 3 Transfer-Encoding fields of chunked, codings,
+  lists, case variants, empty and bad tokens; 0 to 3 Content-Length fields of numbers up to
+  2^52, 0, leading zeros, 2^64 - 1 and 2^64, signs, lists, empty and bad values; Connection
+  close, keep-alive, lists; up to 39 body bytes after the head), HEAD or not, keepAliveIdle 0
+  or not, early or not, maxBodyLen 0, at, one below, or random: 1.86 G completed, 1.54 G
+  failed, 0.71 G moved to RECV_BODY; 0 diffs in the recorded calls (complete, fail, tran and
+  their arguments), the whole connection struct and the rx buffer. Every non-equivalent
+  mutant gives diffs.

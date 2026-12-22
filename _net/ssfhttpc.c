@@ -1093,6 +1093,40 @@ static void _SSFHTTPCComplete(SSFHTTPCConn_t *conn, uint16_t status, size_t mess
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns SSF_HTTPC_RESULT_OK if a final head's Transfer-Encoding te, Content-Length cl of len  */
+/* and HTTP/1.versionMinor frame a body within maxBodyLen (0: no cap), else the failure.         */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPCResult_t _SSFHTTPCFramingResult(SSFHTTPHdrTE_t te, SSFHTTPHdrCL_t cl, uint64_t len,
+                                               uint8_t versionMinor, uint64_t maxBodyLen)
+{
+    /* Transfer-Encoding in HTTP/1.0 [9112 6.1], or with Content-Length [9112 6.3 #3]? */
+    if (((te != SSF_HTTP_HDR_TE_NONE) && (versionMinor == 0u)) ||
+        ((te == SSF_HTTP_HDR_TE_CHUNKED) && (cl != SSF_HTTP_HDR_CL_NONE)))
+    {
+        /* Yes */
+        return SSF_HTTPC_RESULT_BAD_FRAMING;
+    }
+    /* No, codings other than final chunked, which cannot be decoded [9112 6.3 #4]? */
+    if (te == SSF_HTTP_HDR_TE_OTHER) return SSF_HTTPC_RESULT_UNSUPPORTED_CODING;
+    /* No, an invalid Transfer-Encoding or Content-Length [9112 6.3 #5]? */
+    if ((te == SSF_HTTP_HDR_TE_INVALID) ||
+        ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_INVALID)))
+    {
+        /* Yes */
+        return SSF_HTTPC_RESULT_BAD_FRAMING;
+    }
+    /* No, a Content-Length over maxBodyLen, known before any byte is delivered? */
+    if ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_VALID) && (maxBodyLen > 0u) &&
+        (len > maxBodyLen))
+    {
+        /* Yes */
+        return SSF_HTTPC_RESULT_BODY_TOO_LARGE;
+    }
+    /* No, the framing is usable */
+    return SSF_HTTPC_RESULT_OK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Chooses the body framing of an accepted final head (RFC 9112 6.3), or ends the request.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *resp)
@@ -1100,7 +1134,7 @@ static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *res
     SSFHTTPHdrTE_t te;
     SSFHTTPHdrCL_t cl;
     uint64_t len = 0;
-    SSFHTTPCResult_t fail = SSF_HTTPC_RESULT_OK;
+    SSFHTTPCResult_t fail;
 
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(resp != NULL);
@@ -1121,35 +1155,7 @@ static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *res
     te = SSFHTTPHdrTransferEncoding(conn->rxBuf, resp);
     cl = SSFHTTPHdrContentLength(conn->rxBuf, resp, &len);
     conn->status = resp->status;
-
-    /* Transfer-Encoding in HTTP/1.0 [9112 6.1], or with Content-Length [9112 6.3 #3]? */
-    if (((te != SSF_HTTP_HDR_TE_NONE) && (resp->versionMinor == 0u)) ||
-        ((te == SSF_HTTP_HDR_TE_CHUNKED) && (cl != SSF_HTTP_HDR_CL_NONE)))
-    {
-        /* Yes */
-        fail = SSF_HTTPC_RESULT_BAD_FRAMING;
-    }
-    /* No, codings other than final chunked, which cannot be decoded [9112 6.3 #4]? */
-    else if (te == SSF_HTTP_HDR_TE_OTHER)
-    {
-        /* Yes */
-        fail = SSF_HTTPC_RESULT_UNSUPPORTED_CODING;
-    }
-    /* No, an invalid Transfer-Encoding or Content-Length [9112 6.3 #5]? */
-    else if ((te == SSF_HTTP_HDR_TE_INVALID) ||
-             ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_INVALID)))
-    {
-        /* Yes */
-        fail = SSF_HTTPC_RESULT_BAD_FRAMING;
-    }
-    /* No, a Content-Length over maxBodyLen, known before any byte is delivered? */
-    else if ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_VALID) &&
-             (conn->req.maxBodyLen > 0u) && (len > conn->req.maxBodyLen))
-    {
-        /* Yes */
-        fail = SSF_HTTPC_RESULT_BODY_TOO_LARGE;
-    }
-    else { /* No, the framing is usable */ }
+    fail = _SSFHTTPCFramingResult(te, cl, len, resp->versionMinor, conn->req.maxBodyLen);
 
     /* Is the framing unusable? */
     if (fail != SSF_HTTPC_RESULT_OK)

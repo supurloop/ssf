@@ -1529,6 +1529,45 @@ static uint32_t _SSFFSRUTWalk(const SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that there is no secure delete (N02): after a Reset a record's payload is still on */
+/* flash as stored, while no reader gets it back, also after a remount.                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTNoWipe(void)
+{
+    static uint8_t data[100];
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    size_t len = sizeof(data);
+    size_t j;
+    uint8_t pass;
+    bool isFound = false;
+
+    _ssfFSRUTKeyOpt = NULL;
+    for (j = 0; j < len; j++) data[j] = (uint8_t)(0x3cu ^ (j * 13u));
+    _SSFFSRUTFreshVolume(&vol);
+    SSF_ASSERT(SSFFSRAppend(&vol, data, len, NULL));
+    SSF_ASSERT(SSFFSRReset(&vol, &outcome) && (outcome == SSF_FSR_OUTCOME_OK));
+    for (pass = 0; pass < 2u; pass++)
+    {
+        /* No reader gets the record */
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) == false);
+        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_END);
+        SSFFSRUnmount(&vol);
+        if (pass == 0) SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    }
+    /* Its payload is in the image */
+    for (j = 0; (j + sizeof(data)) <= sizeof(_ssfFSRUTMem); j++)
+    { if (memcmp(&_ssfFSRUTMem[j], data, sizeof(data)) == 0) isFound = true; }
+    SSF_ASSERT(isFound);
+    _SSFFSRUTSimDeInit();
+    _ssfFSRUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Formats the unit test simulator and mounts it into vol.                                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTFreshVolume(SSFFSRVol_t *vol)
@@ -7660,6 +7699,7 @@ void SSFFSRUnitTest(void)
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
     _ssfFSRUTKeyOpt = NULL;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    _SSFFSRUTNoWipe();
     _SSFFSRUTFormatDBC();
     _SSFFSRUTMountDBC();
     _SSFFSRUTRecordDBC();

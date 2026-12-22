@@ -6378,6 +6378,54 @@ static void _SSFFSUTVoidCut(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that there is no secure delete (N02), plain and encrypted: the stored bytes of a   */
+/* replaced version, and of a removed file, stay on flash as stored, also after a remount.       */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_WIPE_LEN (200u)
+static void _SSFFSUTNoWipe(void)
+{
+    static uint8_t stored[2][SSF_FS_UT_WIPE_LEN + SSF_FS_TAG_SIZE];
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint32_t at[2];
+    size_t len;
+    uint8_t v;
+    uint8_t keyed;
+
+    for (keyed = 0; keyed < 2u; keyed++)
+    {
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        _ssfFSUTKeyOpt = (keyed == 0) ? NULL : _ssfFSUTKey;
+#else
+        if (keyed > 0) break;
+        _ssfFSUTKeyOpt = NULL;
+#endif
+        len = SSF_FS_UT_WIPE_LEN + ((keyed == 0) ? 0 : SSF_FS_TAG_SIZE);
+        _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
+        /* Version 1, then version 2; the stored bytes of each kept */
+        for (v = 0; v < 2u; v++)
+        {
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", SSF_FS_UT_WIPE_LEN, (uint8_t)(v + 1u),
+                                     SSF_FS_OUTCOME_OK));
+            at[v] = _SSFFSUTDataAt(&vol, "a");
+            memcpy(stored[v], &_ssfFSUTMem[at[v]], len);
+        }
+        SSF_ASSERT(at[0] != at[1]);
+        if (keyed == 0)
+        { SSF_ASSERT(memcmp(stored[0], _SSFFSUTPattern(SSF_FS_UT_WIPE_LEN, 1), len) == 0); }
+        /* Replaced: version 1 is still there; removed: version 2 is too */
+        SSF_ASSERT(memcmp(&_ssfFSUTMem[at[0]], stored[0], len) == 0);
+        SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckAbsent(&vol, "a");
+        for (v = 0; v < 2u; v++) SSF_ASSERT(memcmp(&_ssfFSUTMem[at[v]], stored[v], len) == 0);
+        SSFFSUnmount(&vol);
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests voided slots (audit FS-32), and that flash that stops answering during a reclaim   */
 /* voids no good one.                                                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -10816,6 +10864,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTNoAnswer();
     _SSFFSUTOutage();
     _SSFFSUTVoid();
+    _SSFFSUTNoWipe();
     _SSFFSUTRemove();
     _SSFFSUTRemoveSmallRoom();
     _SSFFSUTSpace();

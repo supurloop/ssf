@@ -396,8 +396,10 @@ N01  PINNED   _SSFFSUTMetaVisible: on an encrypted volume, without the key, the 
               image and each write's record decodes to its name, length (plus the tag) and a higher
               sequence. _SSFFSRUTMetaVisible: each record header decodes to a data record of its
               length, in append order, then blank. Timing: NOT OBS (N10).
-N02  PART     _SSFFSUTVoid: a removed file's slot stays until erased. GAP: replaced content in
-              ssffs; dropped records in ssffsr.
+N02  PINNED   _SSFFSUTVoid: a removed file's slot stays until erased. _SSFFSUTNoWipe: plain and
+              encrypted, a replaced version's and a removed file's stored bytes stay, also after a
+              remount. _SSFFSRUTNoWipe: after a Reset a record's payload stays in the image while no
+              reader gets it, also after a remount.
 N03  PINNED   _SSFFSUTEncrypt: fixed tags and ciphertext images; the same content is UNCHANGED by
               its tag.
 N04  SEE      AS02, LS02, LS03.

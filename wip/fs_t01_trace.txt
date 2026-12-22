@@ -319,8 +319,11 @@ AR05 PINNED   _SSFFSUTDeviceRetryCut (a): a write or remove failing DEVICE with 
 AR06 PINNED   _SSFFSUTDecay (every bit of sector 0's header and slots, seeded flips elsewhere; every
               bit with SSF_FS_EXHAUSTIVE_UNIT_TEST): a read gives an earlier version whole or fails.
               The 1 in 2^32 odds: NOT OBS.
-AR07 PART     _SSFFSUTFallbackNoRoom: the previous version dropped by reclaim, the file NOT_FOUND.
-              GAP: CORRUPT in that state; a later Mount reporting OK.
+AR07 PINNED   _SSFFSUTFallbackNoRoom: the previous version dropped by reclaim, the file NOT_FOUND.
+              _SSFFSUTFallbackGone: Size OK with the newest length until a read falls back, then
+              OLDER_VERSION, also after a remount; OK after reclaim erases the lost version and a
+              remount. The previous version dropped first: ReadFile CORRUPT with the buffer zeroed,
+              Size still OK, the next Mount OK without the file, its records still on flash.
 AR09 PINNED   _SSFFSUTHeaderCut: an empty 2-sector volume whose only header is cut with one copy
               whole mounts with the sector waiting for an erase; the whole copy then failing gives
               NOT_FORMATTED. Each copy in turn.

@@ -307,6 +307,9 @@ AR06   MET             PROVEN     Extent and file CRC on each read. Dropping bot
                                   CRC-32 escape or flash changed while mounted reaches it (argued in
                                   unittest/tools/mutants/README.md).
 AR07   MET             PROVEN     Fallback returns OLDER_VERSION. 2 mutants caught (outcome, wipe).
+                                  Spec and ssffs.md said Size gives OLDER_VERSION; it reads only
+                                  the index, so only once a read or Mount found the damage, and
+                                  OK after a CORRUPT read: wording fixed in T01 S4.
 AR08   MET             PROVEN     Two header copies, two deletion slots, other copy preferred. 3
                                   mutants caught.
 AR09   MET             PROVEN     KeepHeader before an erase; cut headers not used (FS-28). 2

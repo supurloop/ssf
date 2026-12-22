@@ -108,12 +108,12 @@ encryption; no heap.
   |---------|-------------|---------|
   | `OK` | all | Done |
   | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing reclaimed; no flash activity |
-  | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; previous one used. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records. |
+  | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; previous one used. `Size` reports it once a `ReadFile` or Mount has found the damage. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
   | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. `Remove` only when a cut, device failure or decay left a record of the file partly marked void (one bit cleared), until reclaim moves that record; Mount does not clear it, and with no erased sector to spare reclaim may not move it until other files are removed or rewritten. Other files' removes are not affected. After an erase failure, until the next Mount: see `DEVICE`. |
   | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files, a file a bad read hid at Mount included once it reads good again. `Mount`: more than `SSF_FS_MAX_FILES` names have a file or a needed deletion record; names with neither, such as old deletion records, never count. |
   | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size |
-  | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected |
+  | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected. Until the next Mount, which leaves the file out (`NOT_FOUND`); meanwhile `Size` gives `OK` with the lost version's size. |
   | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |
   | `DEVICE` | `Format`, `Mount`, `ReadFile`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `Mount`, `ReadFile`, `Format`: the [flash is not answering](#not-answering); nothing written or lost: try again, never format on it. `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). After an erase failure, writes, reclaims and removes that have to mark records void can keep returning `DEVICE`, or writes `FULL`, until the next Mount (most likely with 2 sectors); mount again to retry the sector. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header, though at least one could be read |
@@ -712,7 +712,8 @@ bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLenOut,
                SSFFSOutcome_t *outcomeOutOpt);
 ```
 
-Gets the file size from the RAM index, without reading flash.
+Gets the file size from the RAM index, without reading flash. Damage that no `ReadFile` or
+Mount has found yet is not seen: `Size` gives `OK` with the newest version's size.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

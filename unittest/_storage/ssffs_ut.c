@@ -3388,6 +3388,98 @@ static void _SSFFSUTFallbackNoRoom(void)
     while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
 }
 
+#define SSF_FS_UT_FB_NEW (1500u)
+#define SSF_FS_UT_FB_KEEP (SSF_FS_UT_CAP - (2u * SSF_FS_SLOT_REGION) - SSF_FS_UT_FB_NEW - 600u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts an image-built nameStr (byte j = fill + j) reads back len bytes with expect.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckFbRead(SSFFSVol_t *vol, const char *nameStr, size_t len, uint8_t fill,
+                                SSFFSOutcome_t expect)
+{
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_MAX;
+    size_t readLen = 0x5a5au;
+    size_t j;
+
+    SSF_ASSERT(SSFFSReadFile(vol, nameStr, _ssfFSUTRead, SSF_FS_MAX_FILE_SIZE, &readLen,
+                             &outcome));
+    SSF_ASSERT((outcome == expect) && (readLen == len));
+    for (j = 0; j < len; j++) SSF_ASSERT(_ssfFSUTRead[j] == (uint8_t)(fill + j));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Places "a" 2000 bytes (seed 1) in sector 1, then "a" 1500 bytes (seed 2) and "keep" in       */
+/* sector 2 leaving 600 bytes, mounts, and decays the newer "a"'s data (AR07 tests).             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFallbackImage(SSFFSVol_t *vol)
+{
+    _SSFFSUTFormattedN(3u);
+    _SSFFSUTAddFile(1, "a", 1, 2000);
+    _SSFFSUTAddFile(2, "a", 2, SSF_FS_UT_FB_NEW);
+    _SSFFSUTAddFile(2, "keep", 3, SSF_FS_UT_FB_KEEP);
+    _SSFFSUTRemountRaw(vol, 3u);
+    _SSFFSUTCorruptData(2, 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests what Size and a later Mount report around a decayed newest version (AR07 limits):  */
+/* Size reads only the index, so it gives the newest version until a read finds the damage;     */
+/* with the previous version still there, OLDER_VERSION from then on and after a remount, and   */
+/* OK once reclaim has erased the lost version's records; with it dropped by reclaim, ReadFile  */
+/* gives CORRUPT, Size the lost version, and the next Mount OK without the file.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFallbackGone(void)
+{
+    SSFFSVol_t vol;
+    SSFFSSlot_t slot;
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_MAX;
+    size_t readLen = 0x5a5au;
+    size_t j;
+    uint32_t erases;
+    uint8_t n;
+    bool more = true;
+
+    /* The previous version kept: Size gives the newest until a read falls back */
+    _SSFFSUTFallbackImage(&vol);
+    _SSFFSUTCheckSize(&vol, "a", SSF_FS_UT_FB_NEW, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckFbRead(&vol, "a", 2000u, 1u, SSF_FS_OUTCOME_OLDER_VERSION);
+    _SSFFSUTCheckSize(&vol, "a", 2000u, SSF_FS_OUTCOME_OLDER_VERSION);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckSize(&vol, "a", 2000u, SSF_FS_OUTCOME_OLDER_VERSION);
+    _SSFFSUTCheckFbRead(&vol, "a", 2000u, 1u, SSF_FS_OUTCOME_OLDER_VERSION);
+    /* Reclaim erases the lost version's records; the next Mount reports OK */
+    erases = vol.sector[2].eraseCount;
+    for (n = 0; more && (n < 8u); n++) SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+    SSF_ASSERT((more == false) && (vol.sector[2].eraseCount > erases));
+    _SSFFSUTCheckFbRead(&vol, "a", 2000u, 1u, SSF_FS_OUTCOME_OLDER_VERSION);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckSize(&vol, "a", 2000u, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckFbRead(&vol, "a", 2000u, 1u, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckFbRead(&vol, "keep", SSF_FS_UT_FB_KEEP, 3u, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+
+    /* The previous version dropped first: reclaim of sector 1, with no read before it */
+    _SSFFSUTFallbackImage(&vol);
+    erases = vol.sector[1].eraseCount;
+    SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+    SSF_ASSERT(vol.sector[1].eraseCount == (erases + 1u));
+    memset(_ssfFSUTRead, 0xa5, sizeof(_ssfFSUTRead));
+    SSF_ASSERT(SSFFSReadFile(&vol, "a", _ssfFSUTRead, SSF_FS_MAX_FILE_SIZE, &readLen,
+                             &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_CORRUPT);
+    for (j = 0; j < SSF_FS_UT_FB_NEW; j++) SSF_ASSERT(_ssfFSUTRead[j] == 0);
+    _SSFFSUTCheckSize(&vol, "a", SSF_FS_UT_FB_NEW, SSF_FS_OUTCOME_OK);
+    /* The next Mount reports OK without the file, its records still on flash */
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckAbsent(&vol, "a");
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(2, 0), SSF_FS_SLOT_SIZE, &slot));
+    SSF_ASSERT((strcmp(slot.name, "a") == 0) && (slot.sequence == 2u));
+    _SSFFSUTCheckFbRead(&vol, "keep", SSF_FS_UT_FB_KEEP, 3u, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests reclaim of a needed tombstone whose only copy decays after Mount (FS-8): the pair  */
 /* is rebuilt from the index with its sequence, no sector is excluded, and the removed file     */
@@ -10552,6 +10644,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTDecayedSlot();
     _SSFFSUTHeaderCut();
     _SSFFSUTFallbackNoRoom();
+    _SSFFSUTFallbackGone();
     _SSFFSUTTombRebuilt();
     _SSFFSUTHeaderKept();
     _SSFFSUTMaxWriteSmallGap();

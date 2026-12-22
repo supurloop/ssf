@@ -263,11 +263,15 @@ AR06 [D] Damaged content is detected
 
 AR07 [D] Fallback to the previous version
      Shall: if the newest version fails its CRC and the previous version is still on flash, ReadFile
-       and Size return the previous one with OLDER_VERSION, never OK. Bytes of bufOut past the
-       length that the bad version filled are zero.
+       returns the previous one with OLDER_VERSION, never OK, and so does Size once a ReadFile or
+       Mount has found the damage. Bytes of bufOut past the length that the bad version filled
+       are zero.
      Under: F04.
-     Limits: reclaim may have dropped the previous version; then CORRUPT or NOT_FOUND. A later Mount
-       may report OK once the lost version's records are erased.
+     Limits: Size reads only the index: until a ReadFile or Mount finds the damage it gives OK
+       with the newest version's length. Reclaim may have dropped the previous version; then
+       ReadFile gives CORRUPT (Size still OK with the lost version's length) until the next Mount,
+       which gives OK without the file (NOT_FOUND). A later Mount reports OK for the previous
+       version once the lost version's records are erased.
      Refuted by: OK with the older content while the newer version's records are still found; a
        fallback that exists and is not used.
 

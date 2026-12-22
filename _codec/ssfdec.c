@@ -431,21 +431,173 @@ static bool _SSFDecStrToUInt(SSFCStrIn_t str, uint64_t *valOut, SSFCStrIn_t *nex
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads the fraction digits after the '.' at *nextInOut: the ones that fit in a uint64_t and    */
+/* their count (*isFullOut true if any later digit was skipped). Returns false if no digit       */
+/* follows the '.'.                                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFDecStrFraction(SSFCStrIn_t *nextInOut, uint64_t *fractionOut,
+                               uint32_t *digitsOut, bool *isFullOut)
+{
+    SSFCStrIn_t next;
+    uint8_t digit;
+
+    SSF_REQUIRE(nextInOut != NULL);
+    SSF_REQUIRE(**nextInOut == '.');
+    SSF_REQUIRE(fractionOut != NULL);
+    SSF_REQUIRE(digitsOut != NULL);
+    SSF_REQUIRE(isFullOut != NULL);
+
+    next = *nextInOut + 1;
+    if (SSFIsDigit(*next) == false) return false;   /* A space here is not skipped */
+    /* Keep the digits that fit; a later one reaches the integer part only past UINT64_MAX */
+    while (SSFIsDigit(*next))
+    {
+        digit = (uint8_t)(*next - '0');
+        /* Does the digit still fit, in the value and the count? */
+        if ((*isFullOut == false) && (*digitsOut < 0xffffffffu) &&
+            ((*fractionOut < 1844674407370955161ull) ||
+             ((*fractionOut == 1844674407370955161ull) && (digit <= 5u))))
+        {
+            /* Yes, keep it */
+            *fractionOut = (*fractionOut * 10u) + digit;
+            (*digitsOut)++;
+        }
+        /* No, it and every later digit are skipped */
+        else *isFullOut = true;
+        next++;
+    }
+    *nextInOut = next;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads the exponent after the e or E at *nextInOut: an optional sign, then digits. Returns     */
+/* false if there are no digits or the exponent does not fit in a uint64_t.                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFDecStrExponent(SSFCStrIn_t *nextInOut, uint64_t *exponentOut, bool *isNegOut)
+{
+    SSFCStrIn_t next;
+
+    SSF_REQUIRE(nextInOut != NULL);
+    SSF_REQUIRE((**nextInOut == 'e') || (**nextInOut == 'E'));
+    SSF_REQUIRE(exponentOut != NULL);
+    SSF_REQUIRE(isNegOut != NULL);
+
+    next = *nextInOut + 1;
+    if (*next == '-') { next++; *isNegOut = true; }
+    else if (*next == '+') { next++; }
+    if (SSFIsDigit(*next) == false) return false;   /* Nor here */
+    return _SSFDecStrToUInt(next, exponentOut, nextInOut, NULL);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Divides *valInOut by 10 n times, stopping once it is 0.                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFDecDiv10(uint64_t *valInOut, uint64_t n)
+{
+    SSF_REQUIRE(valInOut != NULL);
+
+    while ((n > 0u) && (*valInOut != 0u))
+    {
+        *valInOut /= 10u;
+        n--;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Multiplies *valInOut by 10 n times, stopping once it is 0. Returns false on an overflow.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFDecMul10(uint64_t *valInOut, uint64_t n)
+{
+    SSF_REQUIRE(valInOut != NULL);
+
+    while ((n > 0u) && (*valInOut != 0u))
+    {
+        /* Would it overflow? */
+        if (*valInOut > (UINT64_MAX / 10u)) return false;
+        *valInOut *= 10u;
+        n--;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Scales base and fraction (fractionDigits digits, isFull if digits were skipped) by exponent,  */
+/* negative if isNegExp, leaving the integer parts. Returns false if either overflows.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFDecScale(uint64_t *baseInOut, uint64_t *fractionInOut, uint32_t fractionDigits,
+                         bool isFull, uint64_t exponent, bool isNegExp)
+{
+    SSF_REQUIRE(baseInOut != NULL);
+    SSF_REQUIRE(fractionInOut != NULL);
+
+    /* Is the exponent negative? */
+    if (isNegExp)
+    {
+        /* Yes, the fraction is not relevant and the base shrinks */
+        *fractionInOut = 0;
+        _SSFDecDiv10(baseInOut, exponent);
+        return true;
+    }
+    /* No, drop the fraction digits that stay behind the decimal point */
+    if (fractionDigits > exponent) _SSFDecDiv10(fractionInOut, fractionDigits - exponent);
+    /* Must the fraction grow? */
+    else if (exponent > fractionDigits)
+    {
+        /* Yes; a skipped digit before the point means the kept ones x 10 + it > UINT64_MAX */
+        if (isFull) return false;
+        if (_SSFDecMul10(fractionInOut, exponent - fractionDigits) == false) return false;
+    }
+    return _SSFDecMul10(baseInOut, exponent);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets *svalOutOpt (negated if isNeg) or *uvalOutOpt to base + fraction; returns false if it is */
+/* out of range. *uvalOutOpt is written even then (the wrapped sum).                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFDecStrSetOut(uint64_t base, uint64_t fraction, bool isNeg, int64_t *svalOutOpt,
+                             uint64_t *uvalOutOpt)
+{
+    uint64_t sum = base + fraction;
+
+    /* Unsigned? */
+    if (svalOutOpt == NULL)
+    {
+        /* Yes */
+        SSF_REQUIRE(uvalOutOpt != NULL);
+        *uvalOutOpt = sum;
+        return (sum >= base);
+    }
+    /* No, did the sum overflow? */
+    if (sum < base) return false;
+    /* No, make negative as necessary, checking for signed overflow */
+    if (isNeg)
+    {
+        if (sum > 9223372036854775808ull) return false;
+        if (sum == 9223372036854775808ull) *svalOutOpt = INT64_MIN;
+        else *svalOutOpt = -((int64_t)sum);
+    }
+    else
+    {
+        if (sum > 9223372036854775807ull) return false;
+        *svalOutOpt = (int64_t)sum;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true and val set to str's signed integer value, else false.                           */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
 {
-    uint64_t i;
     int64_t sbase;
     uint64_t base;
     SSFCStrIn_t next;
-    uint64_t tmp;
     bool negBase = false;
     bool negExp = false;
     uint64_t exponent = 0;
     uint64_t fraction = 0;
     uint32_t fractionDigits = 0;
-    uint8_t digit;
     bool isFull = false;
 
     SSF_REQUIRE(str != NULL);
@@ -465,147 +617,16 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
         if (_SSFDecStrToUInt(str, &base, &next, NULL) == false) return false;
     }
 
-    /* Is fraction present? */
-    if (*next == '.')
+    /* Fraction, exponent, then the value they make */
+    if ((*next == '.') &&
+        (_SSFDecStrFraction(&next, &fraction, &fractionDigits, &isFull) == false)) return false;
+    if (((*next == 'e') || (*next == 'E')) &&
+        (_SSFDecStrExponent(&next, &exponent, &negExp) == false)) return false;
+    if (_SSFDecScale(&base, &fraction, fractionDigits, isFull, exponent, negExp) == false)
     {
-        /* Yes, determine fraction */
-        next++;
-        if (SSFIsDigit(*next) == false) return false;   /* A space here is not skipped */
-        /* Keep the digits that fit; a later one reaches the integer part only past UINT64_MAX */
-        while (SSFIsDigit(*next))
-        {
-            digit = (uint8_t)(*next - '0');
-            /* Does the digit still fit, in the value and the count? */
-            if ((isFull == false) && (fractionDigits < 0xffffffffu) &&
-                ((fraction < 1844674407370955161ull) ||
-                 ((fraction == 1844674407370955161ull) && (digit <= 5u))))
-            {
-                /* Yes, keep it */
-                fraction = (fraction * 10u) + digit;
-                fractionDigits++;
-            }
-            /* No, it and every later digit are skipped */
-            else isFull = true;
-            next++;
-        }
+        return false;
     }
-
-    /* Is exponent present? */
-    if ((*next == 'e') || (*next == 'E'))
-    {
-        /* Yes, determine exponent */
-        next++;
-        if (*next == '-') { next++; negExp = true; }
-        else if (*next == '+') { next++; }
-        if (SSFIsDigit(*next) == false) return false;   /* Nor here */
-        if (_SSFDecStrToUInt(next, &exponent, &next, NULL) == false) return false;
-    }
-
-    /* Is negative exponent? */
-    if (negExp)
-    {
-        /* Yes, fraction is not relevant and base must be scaled */
-        fraction = 0;
-        while (exponent)
-        {
-            base /= 10;
-            if (base == 0) break;
-            exponent--;
-        }
-    }
-    else
-    {
-        /* No, must scale fraction and base */
-
-        /* Drop the fraction digits that stay behind the decimal point */
-        if (fractionDigits > exponent) i = ((uint64_t)fractionDigits) - exponent;
-        else i = 0;
-        while (i)
-        {
-            fraction /= 10;
-            if (fraction == 0) break;
-            i--;
-        }
-
-        /* Scale fraction if necessary */
-        if (exponent > fractionDigits)
-        {
-            /* A skipped digit before the point means the kept ones x 10 + it > UINT64_MAX */
-            if (isFull) return false;
-            i = exponent - fractionDigits;
-            tmp = fraction;
-            while (i)
-            {
-                tmp *= 10;
-
-                /* Overflow? */
-                if ((tmp / 10) != fraction) return false;
-
-                /* Accumulator 0? */
-                if (tmp == 0) break;
-
-                fraction = tmp;
-                i--;
-            }
-        }
-
-        /* Scale base */
-        tmp = base;
-        while (exponent)
-        {
-            tmp *= 10;
-
-            /* Check for overflow */
-            if ((tmp / 10) != base) return false;
-
-            /* Accumulator 0 (base was 0)? */
-            if (tmp == 0) break;
-
-            base = tmp;
-            exponent--;
-        }
-    }
-
-    /* Compute final integer value */
-    if (svalOutOpt != NULL)
-    {
-        tmp = base + fraction;
-
-        /* Did the sum overflow? */
-        if ((tmp < base) || (tmp < fraction))
-        {
-            /* Yes, out of range */
-            return false;
-        }
-
-        /* Make negative as necessary */
-        if (negBase)
-        {
-            /* Check for signed overflow */
-            if (tmp > 9223372036854775808ull) return false;
-            if (tmp == 9223372036854775808ull) *svalOutOpt = INT64_MIN;
-            else *svalOutOpt = -((int64_t)tmp);
-        }
-        else
-        {
-            /* Check for signed overflow */
-            if (tmp > 9223372036854775807ull) return false;
-            *svalOutOpt = (int64_t)tmp;
-        }
-    }
-    else
-    {
-        *uvalOutOpt = base + fraction;
-
-        /* Did the sum overflow? */
-        if ((*uvalOutOpt < base) || (*uvalOutOpt < fraction))
-        {
-            /* Yes, out of range */
-            return false;
-        }
-    }
-
-    return true;
+    return _SSFDecStrSetOut(base, fraction, negBase, svalOutOpt, uvalOutOpt);
 }
 
 /* --------------------------------------------------------------------------------------------- */

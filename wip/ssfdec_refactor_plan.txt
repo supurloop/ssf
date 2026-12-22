@@ -1,0 +1,66 @@
+SSFDEC REFACTOR PLAN
+====================
+Date   : 2026-12-22
+Scope  : _codec/ssfdec.c (705 lines, 11 functions). One function above CC 20:
+         SSFDecStrToXInt (45, 173 lines), behind the SSFDecStrToInt / SSFDecStrToUInt macros
+         (callers: ssfini, ssfjson, ssfhttphdr, ssfiso8601's fraction scaling no longer).
+Goal   : no function above CC 20; the same result and outputs for every input (including what
+         is written to the output on a false return); public API (ssfdec.h) unchanged; no M4
+         stack peak or size growth the plan does not justify.
+Status : DONE (D1), 2026-12-22.
+
+APPROACH
+--------
+  - Behaviour gaps a mutant exposes get a test pinning today's result; anything that looks
+    wrong is recorded here, not fixed (as for ssfiso8601 and ssfpkey).
+  - ssfdec has no configuration options: the default build only.
+
+BASELINE (at 8ef84668)
+--------
+  CC   Lines  Function
+  45   173    SSFDecStrToXInt   (base, fraction digits, exponent, scaling, sign and range)
+  M4: ssfdec.o text 2401 B; SSFDecStrToXInt frame 88 B = its peak (helpers inlined).
+  ssfdec unit test: about 30 s.
+
+ITEMS
+-----
+D1. SSFDecStrToXInt as steps: the fraction digits (from the '.'), the exponent (from the
+    e / E), the scaling, and the final range and sign. The scaling's two "multiply by 10 up
+    to n times, refusing an overflow" loops (fraction, base) become one helper, and its two
+    "divide by 10 up to n times, stopping at 0" loops (negative exponent, dropped fraction
+    digits) another. Expected SSFDecStrToXInt ~12.
+                                                                                   DONE
+    Result: _SSFDecStrFraction (from the '.'), _SSFDecStrExponent (from the e / E),
+      _SSFDecScale, _SSFDecMul10, _SSFDecDiv10, _SSFDecStrSetOut (range and sign; the
+      unsigned output still receives the wrapped sum before an overflow's false).
+      SSFDecStrToXInt 45 -> 14; helpers 3-11. The multiply's overflow test is now
+      v > UINT64_MAX / 10 before multiplying, which refuses exactly the values whose product
+      wrapped (the old test multiplied, then divided back); the divide and multiply loops stop
+      at 0 as before.
+      M4: frame = peak 88 -> 72 B; text 2401 -> 2341 B. ssfiso8601 no longer reaches it.
+      Tests: ssfdec; the callers' ssfini, ssfjson, ssfhttphdr (with ssfgobj), ssfiso8601 +
+        ssfdtime: all pass.
+      Mutants: 29. 24 caught; 5 survived, all gaps from before, now pinned (the new tests pass
+        on the pre-plan code as well):
+          f_lim   a 20-digit fraction one below the limit: 0.18446744073709551609e20 is
+                  18446744073709551609
+          f_full  no digit is kept once one was skipped: 0.184467440737095516193e20 refused
+          m_ovf   1844674407370955161e1 converts, 1844674407370955162e1 is refused
+          s_fmul  0.5e20 (the fraction scaled past UINT64_MAX) refused
+          o_sovf  the signed base + fraction sum wrapping: 1844674407370955161.9e1 refused
+      Differential: the pre-plan ssfdec.c (symbols renamed) against the current one on 20 M
+        generated strings (leading space, sign, digit runs of 0-23 or values at the 64-bit and
+        63-bit limits, optional fraction and exponent with signs, trailing junk, one random
+        character replaced), each through the signed and the unsigned form from sentinel
+        outputs: 0 differences; 8.5 M converted.
+      Namecheck clean; no line over 100 columns; warning builds clean.
+
+CHECKS
+------
+  - CC; namecheck; no line over 100 columns; warning builds (default; unit tests off).
+  - ssfdec unit test; mutants of the changed code; M4 frame, peak and text.
+  - No ssfdec fuzzer exists: an old-vs-new differential (pre-plan ssfdec.c, symbols renamed)
+    on generated numeric strings (signs, digits around the 64-bit limits, fractions,
+    exponents, junk), comparing the result and the output value written, signed and
+    unsigned.
+  - The callers' tests: ssfini, ssfjson, ssfhttphdr, ssfiso8601.

@@ -151,6 +151,17 @@ static void _SSFDecUTLongFraction(void)
     SSF_ASSERT(SSFDecStrToUInt("0.18446744073709551615e20", &u64) && (u64 == UINT64_MAX));
     SSF_ASSERT(SSFDecStrToUInt("0.18446744073709551616e20", &u64) == false);
     SSF_ASSERT(SSFDecStrToUInt("0.99999999999999999999e20", &u64) == false);
+    /* A fraction one below the 19-digit limit keeps a 20th digit; past the limit no later */
+    /* digit is kept, even one that would fit                                             */
+    SSF_ASSERT(SSFDecStrToUInt("0.18446744073709551609e20", &u64) &&
+               (u64 == 18446744073709551609ull));
+    SSF_ASSERT(SSFDecStrToUInt("0.184467440737095516193e20", &u64) == false);
+    /* Scaling past UINT64_MAX: the base, the fraction, and the signed base + fraction sum */
+    SSF_ASSERT(SSFDecStrToUInt("1844674407370955161e1", &u64) &&
+               (u64 == 18446744073709551610ull));
+    SSF_ASSERT(SSFDecStrToUInt("1844674407370955162e1", &u64) == false);
+    SSF_ASSERT(SSFDecStrToUInt("0.5e20", &u64) == false);
+    SSF_ASSERT(SSFDecStrToInt("1844674407370955161.9e1", &i64) == false);
     SSF_ASSERT(SSFDecStrToUInt("0.123456789012345678901e21", &u64) == false);
     /* More fraction digits than an 8-bit count holds */
     memset(str, '0', sizeof(str));

@@ -7,7 +7,7 @@ Scope  : _codec/ssfpkey.c (1113 lines, 32 functions). Two functions above CC 20:
 Goal   : no function above CC 20; the same accepted keys and the same results for every input;
          public API (ssfpkey.h) unchanged; no M4 stack peak or size growth the plan does not
          justify.
-Status : K1-K2 done; closing checks next.
+Status : DONE (K1-K2), 2026-12-22.
 
 APPROACH
 --------
@@ -112,3 +112,41 @@ CLOSING
   - No ssfpkey fuzzer exists: an old-vs-new differential (the pre-plan ssfpkey.c with its
     symbols renamed, in one binary) over the test's DER and PEM keys with random edits,
     comparing the result and the key produced.
+
+RESULTS (2026-12-22, at a829480a)
+-------
+  CC   Function                  (before)
+  20   SSFPKeyEncodePEM          (20, untouched)
+  20   _SSFPKeyIsEncodable       (20, untouched)
+  18   _SSFPKeyDecodePKCS8       (46)
+  17   _SSFPKeyDecodeSEC1        (32)
+  new helpers 4-10. No function above 20.
+  M4: text 4340 -> 4344 B; DecodePEM peak 12192 -> 12168 B, DecodeDER 12168 -> 12144 B
+    (PKCS8 frame 160 -> 136); other peaks unchanged.
+  features.sh: p256off, p384off, mldsa44, mldsaverify pass. ecc-both, ecc-p256, ecc-p384
+    (RSA off): SSFPKey passes; SSFX509 and SSFTLSD fail, both from before this plan and
+    outside ssfpkey (below).
+  Differential (no ssfpkey fuzzer exists): the pre-plan ssfpkey.c (7ac1a014, public symbols
+    renamed) against the current one in one binary. Inputs: the test's DER keys (RSA PKCS#1,
+    P-256 SEC 1 and PKCS#8, P-384 SEC 1, Ed25519 PKCS#8, the RSA and P-384 PKCS#8 keys from
+    their PEM, ML-DSA seed / expanded / both forms of every built set) with up to 3 random
+    edits (byte set to a random or structural value, bit flip, NULL TLV inserted, byte
+    deleted, truncation); every 4th input also as PEM under one of four labels into a full
+    or exact-size DER buffer. Compared: the result, the key (pointer fields as offsets into
+    their buffer) and the PEM DER buffer. 600 k inputs in each of default, ML-DSA-44 on,
+    P-256 off, P-384 off, RSA off, ML-DSA off: 0 differences; ~24-28 % of the DER inputs
+    and ~1.5 % of the PEM inputs decoded.
+  Tests added by mutants (pinning today's behaviour; no library behaviour changed): SEC 1
+    [0] / [1] structure (elements after the OID, the BIT STRING and [1]; unused bits; a
+    public-key prefix; P-384 without a curve); PKCS#8 (EC wrapper without curve, unknown
+    algorithm around a curve-naming SEC 1 key, element after the Ed25519 seed or the last
+    field, [1] with unused bits, ML-DSA OID one byte long).
+  Findings: none in ssfpkey. Outside it, all from before this plan:
+    - mldsaoff row does not build: ssftlsd.c's _SSF_TLSD_MLDSA_SIGN lacks SSF_MLDSA_ENABLE
+      (see K1).
+    - ecc-* rows (all RSA off): ssftlsd_ut.c:1051 asserts SSFPKeyDecodeDER of an RSA key
+      succeeds, which no RSA-off build can do (from 3e5ea7e9, 2026-12-13; reproduced with the
+      pre-plan ssfpkey). ssfx509_ut.c:8012 expects SSFX509SigAlg to name RSA-PSS, which it
+      does only when PSS verification is built (_SSF_X509_RSA_PSS), from e0fc00ae
+      (2026-12-18). The verification itself fails closed (the next assertion).
+

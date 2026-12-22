@@ -1238,16 +1238,20 @@ static void _SSFJsonUTRefactorPins(void)
         SSF_ASSERT(SSFJsonGObjCreate(js, &g, 4u) == false);
         _SSF_JSON_UT_GOBJ_BALANCED();
 
-        /* Arrays nested to the depth limit around a scalar: valid JSON, but refused as a tree,   */
-        /* by the tree's own depth limit or, below it, by the builder counting the scalar as one  */
-        /* more level                                                                            */
+        /* Arrays nested to the depth limit around a scalar are valid JSON and become a tree     */
+        /* when the tree's own depth limit leaves room for the scalar's level                    */
         n = SSF_JSON_CONFIG_MAX_IN_DEPTH;
         memset(js, '[', n);
         js[n] = '1';
         memset(&js[n + 1u], ']', n);
         js[(n * 2u) + 1u] = 0;
         SSF_ASSERT(SSFJsonIsValid(js));
+#if SSF_GOBJ_CONFIG_MAX_IN_DEPTH > SSF_JSON_CONFIG_MAX_IN_DEPTH
+        SSF_ASSERT(SSFJsonGObjCreate(js, &g, 4u));
+        SSFGObjDeInit(&g);
+#else
         SSF_ASSERT(SSFJsonGObjCreate(js, &g, 4u) == false);
+#endif /* SSF_GOBJ_CONFIG_MAX_IN_DEPTH */
         _SSF_JSON_UT_GOBJ_BALANCED();
     }
 #endif /* SSF_JSON_GOBJ_ENABLE */

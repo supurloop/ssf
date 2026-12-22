@@ -86,6 +86,11 @@ Differential: 40 M documents in 7 configurations (def x8 shards, depth4, len2k, 
   PrintString on random bytes and sizes, PrintDouble on edge and random bit patterns for every
   format.
 
-Noted, not changed: IsValid accepts arrays nested to the depth limit around a scalar, but
-  GObjCreate refuses the same document (tree depth limit 4, or the builder's own count below
-  that).
+Fixed after J1-J5 (known issue): IsValid accepts arrays nested to the depth limit around a
+  scalar, but GObjCreate refused them, because the builder counted the scalar as one more
+  level than the parser does. The builder's check is now depth > SSF_JSON_CONFIG_MAX_IN_DEPTH
+  (plus 1), so every document IsValid accepts converts when SSF_GOBJ_CONFIG_MAX_IN_DEPTH is
+  above SSF_JSON_CONFIG_MAX_IN_DEPTH; with the defaults (10, 4) the tree's own limit still
+  refuses it. Pin updated: it now expects success when the tree limit leaves room. It fails on
+  the old code and passes on the new at tree depth 11 / JSON 10 and tree 5 / JSON 4. The 7
+  configurations and ASan (tree depth 11) pass. ssfjson.md Depth note updated.

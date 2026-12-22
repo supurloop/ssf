@@ -1485,7 +1485,8 @@ static bool _SSFJsonGObjValue(SSFCStrIn_t jsStr, size_t *indexInOut, SSFGObj_t *
     SSF_REQUIRE(indexInOut != NULL);
     SSF_REQUIRE(gobj != NULL);
 
-    if (depth >= SSF_JSON_CONFIG_MAX_IN_DEPTH) return false;
+    /* Containers nest to the depth limit, so a scalar in the deepest one sits one level past it */
+    if (depth > SSF_JSON_CONFIG_MAX_IN_DEPTH) return false;
     _SSFJsonWhitespace(jsStr, indexInOut);
     if (jsStr[*indexInOut] == '{')
     {

@@ -843,10 +843,12 @@ Validates `jsStr` and builds a heap [gobj](ssfgobj.md) tree from it; free it wit
 
 Strings and keys are unescaped as for [`SSFJsonGetString()`](#ssfjsongetstring).
 
-**Depth:** a value may sit inside at most `SSF_JSON_CONFIG_MAX_IN_DEPTH - 1` containers, and at
-most `SSF_GOBJ_CONFIG_MAX_IN_DEPTH - 1` ([gobj option](ssfgobj.md#opt-gobj-max-depth)). With the
-defaults (`10`, `4`) `{"a":{"b":{"c":1}}}` converts but one level more does not, though it is
-valid JSON. To convert deeper documents, set both one above the deepest nesting needed.
+**Depth:** a value may sit inside as many containers as the parser accepts
+(`SSF_JSON_CONFIG_MAX_IN_DEPTH`), and inside at most `SSF_GOBJ_CONFIG_MAX_IN_DEPTH - 1`
+([gobj option](ssfgobj.md#opt-gobj-max-depth)). With the defaults (`10`, `4`)
+`{"a":{"b":{"c":1}}}` converts but one level more does not, though it is valid JSON. Every
+valid document converts when `SSF_GOBJ_CONFIG_MAX_IN_DEPTH` is above
+`SSF_JSON_CONFIG_MAX_IN_DEPTH`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

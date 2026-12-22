@@ -878,6 +878,7 @@ static void _SSFNetSockRelease(SSFNetSock_t *s)
     if (s->sock != SSF_NETSOCK_INVALID) (void)SSF_NETSOCK_CLOSE(s->sock);
     s->sock = SSF_NETSOCK_INVALID;
     s->state = SSF_NETSOCK_STATE_CLOSED;
+    s->isShutWr = false;
     s->addrCount = 0;
     s->addrNext = 0;
 }
@@ -1118,14 +1119,15 @@ static SSFNetIOResult_t _SSFNetSockShutdown(SSFNetTransport_t *t)
     s = _SSFNetSockSelf(t);
 
     if (s->state != SSF_NETSOCK_STATE_CONNECTED) return SSF_NET_IO_ERROR;
-    /* Is this a TCP stream, whose end the peer must see? */
-    if (s->type == SSF_NETSOCK_TYPE_TCP)
+    /* Is this a TCP stream, whose end the peer must see, not yet ended? */
+    if ((s->type == SSF_NETSOCK_TYPE_TCP) && (!s->isShutWr))
     {
-        /* Yes, end this side; receiving goes on, and a repeat call succeeds */
+        /* Yes, end this side; receiving goes on; a repeat skips the OS (macOS: ENOTCONN) */
         if (shutdown(SSF_NETSOCK_FD(s->sock), SSF_NETSOCK_SHUT_WR) != 0)
         {
             return _SSFNetSockMapIOError(SSF_NETSOCK_ERRNO(), SSF_NET_IO_WANT_WRITE, s->type);
         }
+        s->isShutWr = true;
     }
     return SSF_NET_IO_SUCCESS;
 }
@@ -1328,7 +1330,8 @@ static SSFNetIOResult_t _SSFNetSockAccept(SSFNetListener_t *l, SSFNetTransport_t
     portBytes = (const uint8_t *)&sin.sin_port;
     s->sock = sock;
     s->state = SSF_NETSOCK_STATE_CONNECTED;
-    s->port = (uint16_t)(((uint16_t)portBytes[0] << 8) | portBytes[1]);
+    s->isShutWr = false;
+    s->port =(uint16_t)(((uint16_t)portBytes[0] << 8) | portBytes[1]);
     s->addrCount = 0;
     s->addrNext = 0;
     if (peerOutOpt != NULL)

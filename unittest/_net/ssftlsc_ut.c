@@ -8638,7 +8638,10 @@ void SSFTLSCUnitTest(void)
     r = _SSFTLSCUTPollUntilClientHello(l, &peer);
     SSF_ASSERT((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE));
     SSF_ASSERT(peer != SSF_TLSC_UT_INVALID);
-    (void)recv(peer, (char *)buf, (int)sizeof(buf), 0);
+    /* ClientHello, then its CCS, read as records: one recv() may not hold both (macOS) */
+    SSF_ASSERT(_SSFTLSCUTRecvRecord(peer, buf, sizeof(buf)) > 5u);
+    SSF_ASSERT(buf[0] == SSF_TLS_CT_HANDSHAKE);
+    SSF_ASSERT(_SSFTLSCUTRecvRecord(peer, buf, sizeof(buf)) == 6u);
     {
         static const char http[] = "HTTP/1.1 400 Bad Request\r\n\r\n";
         SSF_ASSERT(send(peer, http, (int)(sizeof(http) - 1u), 0) == (int)(sizeof(http) - 1u));

@@ -1335,6 +1335,270 @@ bool SSFMLDSACheckSecretKey(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen)
     return bad == 0u;
 }
 /* --------------------------------------------------------------------------------------------- */
+/* Sets rhoPP to rho'' = H(K || rnd || mu, 64) (FIPS 204 Algorithm 7 line 7). Not inlined, so  */
+/* its hash context stays out of the signer's frame.                                             */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static void _SSFMLDSARhoPP(const uint8_t *sk, const uint8_t rnd[SSF_MLDSA_RND_SIZE],
+                           const uint8_t mu[SSF_MLDSA_CRH_SIZE],
+                           uint8_t rhoPP[SSF_MLDSA_CRH_SIZE])
+{
+    SSFSHA3Context_t hash;
+
+    SSF_REQUIRE(sk != NULL);
+    SSF_REQUIRE(rnd != NULL);
+    SSF_REQUIRE(mu != NULL);
+    SSF_REQUIRE(rhoPP != NULL);
+
+    SSFSHAKE256Begin(&hash);
+    SSFSHAKEAbsorb(&hash, &sk[SSF_MLDSA_SK_K_OFFSET], 32u);
+    SSFSHAKEAbsorb(&hash, rnd, SSF_MLDSA_RND_SIZE);
+    SSFSHAKEAbsorb(&hash, mu, SSF_MLDSA_CRH_SIZE);
+    SSFSHAKESqueeze(&hash, rhoPP, SSF_MLDSA_CRH_SIZE);
+    SSFSHAKEDeInit(&hash);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Stage A: w = NTT^-1(A o NTT(y)) left in the NTT domain unreduced, y the mask of attempt     */
+/* kappa / l; each w[i] gathers l products of magnitude below q.                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMLDSAComputeW(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
+                              const uint8_t rhoPP[SSF_MLDSA_CRH_SIZE], uint16_t kappa,
+                              int32_t w[SSF_MLDSA_KMAX][SSF_MLDSA_N], int32_t work[SSF_MLDSA_N])
+{
+    uint32_t i;
+    uint32_t j;
+
+    SSF_REQUIRE(ps != NULL);
+    SSF_REQUIRE(sk != NULL);
+    SSF_REQUIRE(rhoPP != NULL);
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(work != NULL);
+
+    memset(w, 0, sizeof(int32_t) * SSF_MLDSA_KMAX * SSF_MLDSA_N);
+    for (j = 0; j < ps->l; j++)
+    {
+        _SSFMLDSAExpandMask(work, rhoPP, (uint16_t)(kappa + j), ps->gamma1Bits, false);
+        _SSFMLDSANTT(work);
+        for (i = 0; i < ps->k; i++)
+        {
+            _SSFMLDSARejNTTMulAcc(w[i], sk, (uint8_t)j, (uint8_t)i, work);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Makes w canonical in the normal domain, in place, and writes c~ = H(mu || w1Encode(          */
+/* HighBits(w))) to sig. Not inlined, so its hash context stays out of the signer's frame.       */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static void _SSFMLDSAChallenge(const _SSFMLDSAParams_t *ps, const uint8_t mu[SSF_MLDSA_CRH_SIZE],
+                               int32_t w[SSF_MLDSA_KMAX][SSF_MLDSA_N], int32_t work[SSF_MLDSA_N],
+                               uint8_t buf[SSF_MLDSA_W1_MAX_BYTES], uint8_t *sigOut)
+{
+    SSFSHA3Context_t hash;
+    uint8_t w1Bits;
+    uint32_t i;
+    uint32_t n;
+
+    SSF_REQUIRE(ps != NULL);
+    SSF_REQUIRE(mu != NULL);
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(work != NULL);
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(sigOut != NULL);
+
+    w1Bits = (ps->gamma2 == SSF_MLDSA_GAMMA2_88) ? 6u : 4u;
+    SSFSHAKE256Begin(&hash);
+    SSFSHAKEAbsorb(&hash, mu, SSF_MLDSA_CRH_SIZE);
+    for (i = 0; i < ps->k; i++)
+    {
+        for (n = 0; n < SSF_MLDSA_N; n++) w[i][n] = _SSFMLDSAFreeze(w[i][n]);
+        _SSFMLDSAInvNTT(w[i], SSF_MLDSA_INVNTT_PRODUCT);
+        for (n = 0; n < SSF_MLDSA_N; n++)
+        {
+            w[i][n] = _SSFMLDSAFreeze(w[i][n]);
+            work[n] = _SSFMLDSAHighBits(w[i][n], ps->gamma2);
+        }
+        _SSFMLDSAPack(buf, work, SSF_MLDSA_N, w1Bits, 0, false);
+        SSFSHAKEAbsorb(&hash, buf, (SSF_MLDSA_N * (size_t)w1Bits) / 8u);
+    }
+    SSFSHAKESqueeze(&hash, sigOut, ps->cTildeLen);
+    SSFSHAKEDeInit(&hash);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Replaces the polynomial work with c times it, in the normal domain and unreduced: NTT,        */
+/* multiply by cHat (Montgomery), inverse NTT.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMLDSATimesC(int32_t work[SSF_MLDSA_N], const int32_t cHat[SSF_MLDSA_N])
+{
+    uint32_t n;
+
+    SSF_REQUIRE(work != NULL);
+    SSF_REQUIRE(cHat != NULL);
+
+    _SSFMLDSANTT(work);
+    for (n = 0; n < SSF_MLDSA_N; n++) work[n] = _SSFMLDSAMontMul(cHat[n], work[n]);
+    _SSFMLDSAInvNTT(work, SSF_MLDSA_INVNTT_PRODUCT);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Stage B: z = y + c s1, packed into sig's z; returns 1 if a coefficient reached           */
+/* gamma1 - beta, else 0 (every polynomial is made either way).                                  */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFMLDSAComputeZ(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
+                                  const int32_t cHat[SSF_MLDSA_N],
+                                  const uint8_t rhoPP[SSF_MLDSA_CRH_SIZE], uint16_t kappa,
+                                  uint8_t *z, int32_t work[SSF_MLDSA_N])
+{
+    const uint8_t *s1;
+    uint8_t sBits;
+    size_t sLen;
+    uint8_t zBits;
+    size_t zLen;
+    int32_t gamma1;
+    uint32_t bad = 0;
+    uint32_t j;
+    uint32_t n;
+
+    SSF_REQUIRE(ps != NULL);
+    SSF_REQUIRE(sk != NULL);
+    SSF_REQUIRE(cHat != NULL);
+    SSF_REQUIRE(rhoPP != NULL);
+    SSF_REQUIRE(z != NULL);
+    SSF_REQUIRE(work != NULL);
+
+    s1 = &sk[SSF_MLDSA_SK_S1_OFFSET];
+    sBits = _SSF_MLDSA_S_BITS(ps);
+    sLen = _SSF_MLDSA_S_BYTES(ps);
+    zBits = (uint8_t)(ps->gamma1Bits + 1u);
+    zLen = (SSF_MLDSA_N * (size_t)zBits) / 8u;
+    gamma1 = (int32_t)1 << ps->gamma1Bits;
+    for (j = 0; j < ps->l; j++)
+    {
+        (void)_SSFMLDSAUnpack(work, &s1[j * sLen], SSF_MLDSA_N, sBits, ps->eta, true,
+                              2u * (uint32_t)ps->eta);
+        _SSFMLDSATimesC(work, cHat);
+        for (n = 0; n < SSF_MLDSA_N; n++)
+        {
+            work[n] = _SSFMLDSACentre(_SSFMLDSAFreeze(work[n]));
+        }
+        _SSFMLDSAExpandMask(work, rhoPP, (uint16_t)(kappa + j), ps->gamma1Bits, true);
+        bad |= _SSFMLDSANormExceeds(work, gamma1 - (int32_t)ps->beta) ? 1u : 0u;
+        _SSFMLDSAPack(&z[j * zLen], work, SSF_MLDSA_N, zBits, gamma1, true);
+    }
+    return bad;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Stage C: r = w - c s2, kept in w; returns 1 if a coefficient of LowBits(r) reached           */
+/* gamma2 - beta, else 0.                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFMLDSAComputeR(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
+                                  const int32_t cHat[SSF_MLDSA_N],
+                                  int32_t w[SSF_MLDSA_KMAX][SSF_MLDSA_N],
+                                  int32_t work[SSF_MLDSA_N])
+{
+    const uint8_t *s2;
+    uint8_t sBits;
+    size_t sLen;
+    uint32_t bad = 0;
+    uint32_t i;
+    uint32_t n;
+
+    SSF_REQUIRE(ps != NULL);
+    SSF_REQUIRE(sk != NULL);
+    SSF_REQUIRE(cHat != NULL);
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(work != NULL);
+
+    s2 = &sk[_SSF_MLDSA_SK_S2_OFFSET(ps)];
+    sBits = _SSF_MLDSA_S_BITS(ps);
+    sLen = _SSF_MLDSA_S_BYTES(ps);
+    for (i = 0; i < ps->k; i++)
+    {
+        (void)_SSFMLDSAUnpack(work, &s2[i * sLen], SSF_MLDSA_N, sBits, ps->eta, true,
+                              2u * (uint32_t)ps->eta);
+        _SSFMLDSATimesC(work, cHat);
+        for (n = 0; n < SSF_MLDSA_N; n++)
+        {
+            w[i][n] = _SSFMLDSAFreeze(w[i][n] - work[n]);
+            work[n] = _SSFMLDSALowBits(w[i][n], ps->gamma2);
+        }
+        bad |= _SSFMLDSANormExceeds(work, ps->gamma2 - (int32_t)ps->beta) ? 1u : 0u;
+    }
+    return bad;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Stage D: for each row, ||c t0|| < gamma2 and h = MakeHint(-c t0, r + c t0) (FIPS 204        */
+/* Algorithms 39, 20) written to sig's h in constant time; *countOut is the number of hints.     */
+/* Returns 1 if a coefficient of c t0 reached gamma2, else 0.                                    */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFMLDSAMakeHints(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
+                                   const int32_t cHat[SSF_MLDSA_N],
+                                   int32_t w[SSF_MLDSA_KMAX][SSF_MLDSA_N], uint8_t *h,
+                                   int32_t work[SSF_MLDSA_N], uint32_t *countOut)
+{
+    const uint8_t *t0;
+    uint32_t bad = 0;
+    uint32_t count = 0;
+    uint32_t i;
+    uint32_t n;
+
+    SSF_REQUIRE(ps != NULL);
+    SSF_REQUIRE(sk != NULL);
+    SSF_REQUIRE(cHat != NULL);
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE(h != NULL);
+    SSF_REQUIRE(work != NULL);
+    SSF_REQUIRE(countOut != NULL);
+
+    t0 = &sk[_SSF_MLDSA_SK_T0_OFFSET(ps)];
+    memset(h, 0, (size_t)ps->omega + ps->k);
+    for (i = 0; i < ps->k; i++)
+    {
+        (void)_SSFMLDSAUnpack(work, &t0[i * SSF_MLDSA_T0_BYTES], SSF_MLDSA_N,
+                              SSF_MLDSA_T0_BITS, (int32_t)1 << (SSF_MLDSA_D - 1),
+                              true, ((uint32_t)1u << SSF_MLDSA_T0_BITS) - 1u);
+        _SSFMLDSATimesC(work, cHat);
+        for (n = 0; n < SSF_MLDSA_N; n++)
+        {
+            work[n] = _SSFMLDSACentre(_SSFMLDSAFreeze(work[n]));
+        }
+        bad |= _SSFMLDSANormExceeds(work, ps->gamma2) ? 1u : 0u;
+        for (n = 0; n < SSF_MLDSA_N; n++)
+        {
+            const uint32_t one = _SSFMLDSAMakeHint(
+                _SSFMLDSAFreeze(-work[n]), _SSFMLDSAFreeze(w[i][n] + work[n]),
+                ps->gamma2);
+            /* Next free place (last when full) gets the index where the hint is one */
+            const uint32_t last = (uint32_t)ps->omega - 1u;
+            const uint8_t keep = (uint8_t)(0u - one);
+            uint32_t full = 0u - ((last - count) >> 31);
+            uint32_t pos;
+
+            SSF_CT_VALUE_BARRIER(full);
+            pos = count ^ ((count ^ last) & full);
+
+            h[pos] = (uint8_t)((h[pos] & (uint8_t)~keep) | ((uint8_t)n & keep));
+            count += one;
+        }
+        /* The count so far, held at omega when beyond it */
+        {
+            uint32_t over = 0u - (((uint32_t)ps->omega - count) >> 31);
+
+            SSF_CT_VALUE_BARRIER(over);
+            h[(uint32_t)ps->omega + i] =
+                (uint8_t)(count ^ ((count ^ (uint32_t)ps->omega) & over));
+        }
+    }
+    *countOut = count;
+    return bad;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* ML-DSA.Sign_internal (FIPS 204 Algorithm 7) from mu on; false, with sig zero, on failure.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
@@ -1343,27 +1607,19 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
 {
     uint8_t sBits;
     size_t sLen;
-    uint8_t zBits;
     size_t zLen;
-    int32_t gamma1;
-    uint8_t w1Bits;
     const uint8_t *s1;
-    const uint8_t *s2;
-    const uint8_t *t0;
     uint8_t *z;
     uint8_t *h;
     int32_t w[SSF_MLDSA_KMAX][SSF_MLDSA_N];
     int32_t cHat[SSF_MLDSA_N];
     int32_t work[SSF_MLDSA_N];
-    SSFSHA3Context_t hash;
     uint8_t rhoPP[SSF_MLDSA_CRH_SIZE];
     uint8_t buf[SSF_MLDSA_W1_MAX_BYTES];
     uint32_t attempt = 0;
     uint32_t bad = 0;
     uint32_t count;
     uint32_t i;
-    uint32_t j;
-    uint32_t n;
     bool done = false;
 
     SSF_REQUIRE(ps != NULL);
@@ -1375,13 +1631,8 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
 
     sBits = _SSF_MLDSA_S_BITS(ps);
     sLen = _SSF_MLDSA_S_BYTES(ps);
-    zBits = (uint8_t)(ps->gamma1Bits + 1u);
-    zLen = (SSF_MLDSA_N * (size_t)zBits) / 8u;
-    gamma1 = (int32_t)1 << ps->gamma1Bits;
-    w1Bits = (ps->gamma2 == SSF_MLDSA_GAMMA2_88) ? 6u : 4u;
+    zLen = (SSF_MLDSA_N * (size_t)(ps->gamma1Bits + 1u)) / 8u;
     s1 = &sk[SSF_MLDSA_SK_S1_OFFSET];
-    s2 = &sk[_SSF_MLDSA_SK_S2_OFFSET(ps)];
-    t0 = &sk[_SSF_MLDSA_SK_T0_OFFSET(ps)];
     z = &sigOut[ps->cTildeLen];
     h = &z[ps->l * zLen];
 
@@ -1392,71 +1643,21 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
                                2u * (uint32_t)ps->eta);
     }
 
-    /* rho'' = H(K || rnd || mu, 64) */
-    SSFSHAKE256Begin(&hash);
-    SSFSHAKEAbsorb(&hash, &sk[SSF_MLDSA_SK_K_OFFSET], 32u);
-    SSFSHAKEAbsorb(&hash, rnd, SSF_MLDSA_RND_SIZE);
-    SSFSHAKEAbsorb(&hash, mu, SSF_MLDSA_CRH_SIZE);
-    SSFSHAKESqueeze(&hash, rhoPP, sizeof(rhoPP));
-    SSFSHAKEDeInit(&hash);
-
+    _SSFMLDSARhoPP(sk, rnd, mu, rhoPP);
     while ((bad == 0u) && (done == false) && (attempt < _SSF_MLDSA_ATTEMPT_LIMIT))
     {
         const uint16_t kappa = (uint16_t)(attempt * ps->l);
 
         attempt++;
 
-        /* A: w = NTT^-1(A o NTT(y)); each w[i] gathers l products of magnitude below q */
-        memset(w, 0, sizeof(w));
-        for (j = 0; j < ps->l; j++)
-        {
-            _SSFMLDSAExpandMask(work, rhoPP, (uint16_t)(kappa + j), ps->gamma1Bits, false);
-            _SSFMLDSANTT(work);
-            for (i = 0; i < ps->k; i++)
-            {
-                _SSFMLDSARejNTTMulAcc(w[i], sk, (uint8_t)j, (uint8_t)i, work);
-            }
-        }
-
-        /* c~ = H(mu || w1Encode(HighBits(w))), into the signature */
-        SSFSHAKE256Begin(&hash);
-        SSFSHAKEAbsorb(&hash, mu, SSF_MLDSA_CRH_SIZE);
-        for (i = 0; i < ps->k; i++)
-        {
-            for (n = 0; n < SSF_MLDSA_N; n++) w[i][n] = _SSFMLDSAFreeze(w[i][n]);
-            _SSFMLDSAInvNTT(w[i], SSF_MLDSA_INVNTT_PRODUCT);
-            for (n = 0; n < SSF_MLDSA_N; n++)
-            {
-                w[i][n] = _SSFMLDSAFreeze(w[i][n]);
-                work[n] = _SSFMLDSAHighBits(w[i][n], ps->gamma2);
-            }
-            _SSFMLDSAPack(buf, work, SSF_MLDSA_N, w1Bits, 0, false);
-            SSFSHAKEAbsorb(&hash, buf, (SSF_MLDSA_N * (size_t)w1Bits) / 8u);
-        }
-        SSFSHAKESqueeze(&hash, sigOut, ps->cTildeLen);
-        SSFSHAKEDeInit(&hash);
-
-        /* c = SampleInBall(c~), transformed */
+        /* A: w; c~ into the signature; c = SampleInBall(c~), transformed */
+        _SSFMLDSAComputeW(ps, sk, rhoPP, kappa, w, work);
+        _SSFMLDSAChallenge(ps, mu, w, work, buf, sigOut);
         _SSFMLDSASampleInBall(cHat, sigOut, ps->cTildeLen, ps->tau);
         _SSFMLDSANTT(cHat);
 
-        /* B: z = y + c s1; ||z|| < gamma1 - beta */
-        for (j = 0; j < ps->l; j++)
-        {
-            (void)_SSFMLDSAUnpack(work, &s1[j * sLen], SSF_MLDSA_N, sBits, ps->eta, true,
-                                  2u * (uint32_t)ps->eta);
-            _SSFMLDSANTT(work);
-            for (n = 0; n < SSF_MLDSA_N; n++) work[n] = _SSFMLDSAMontMul(cHat[n], work[n]);
-            _SSFMLDSAInvNTT(work, SSF_MLDSA_INVNTT_PRODUCT);
-            for (n = 0; n < SSF_MLDSA_N; n++)
-            {
-                work[n] = _SSFMLDSACentre(_SSFMLDSAFreeze(work[n]));
-            }
-            _SSFMLDSAExpandMask(work, rhoPP, (uint16_t)(kappa + j), ps->gamma1Bits, true);
-            bad |= _SSFMLDSANormExceeds(work, gamma1 - (int32_t)ps->beta) ? 1u : 0u;
-            _SSFMLDSAPack(&z[j * zLen], work, SSF_MLDSA_N, zBits, gamma1, true);
-        }
-        /* Did a coefficient of z reach its bound? */
+        /* B: z = y + c s1; did a coefficient of z reach its bound? */
+        bad |= _SSFMLDSAComputeZ(ps, sk, cHat, rhoPP, kappa, z, work);
         if (bad != 0u)
         {
             /* Yes, reject the attempt */
@@ -1464,25 +1665,8 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
         }
         else
         {
-            /* No, C: r = w - c s2, kept in w; ||LowBits(r)|| < gamma2 - beta */
-            for (i = 0; i < ps->k; i++)
-            {
-                (void)_SSFMLDSAUnpack(work, &s2[i * sLen], SSF_MLDSA_N, sBits, ps->eta, true,
-                                      2u * (uint32_t)ps->eta);
-                _SSFMLDSANTT(work);
-                for (n = 0; n < SSF_MLDSA_N; n++)
-                {
-                    work[n] = _SSFMLDSAMontMul(cHat[n], work[n]);
-                }
-                _SSFMLDSAInvNTT(work, SSF_MLDSA_INVNTT_PRODUCT);
-                for (n = 0; n < SSF_MLDSA_N; n++)
-                {
-                    w[i][n] = _SSFMLDSAFreeze(w[i][n] - work[n]);
-                    work[n] = _SSFMLDSALowBits(w[i][n], ps->gamma2);
-                }
-                bad |= _SSFMLDSANormExceeds(work, ps->gamma2 - (int32_t)ps->beta) ? 1u : 0u;
-            }
-            /* Did a low-bits coefficient of r reach its bound? */
+            /* No, C: r = w - c s2; did a low-bits coefficient of r reach its bound? */
+            bad |= _SSFMLDSAComputeR(ps, sk, cHat, w, work);
             if (bad != 0u)
             {
                 /* Yes, reject the attempt */
@@ -1490,52 +1674,8 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
             }
             else
             {
-                /* No, D: ||c t0|| < gamma2; h = MakeHint(-c t0, r + c t0) (Algorithms 39, 20) */
-                count = 0;
-                memset(h, 0, (size_t)ps->omega + ps->k);
-                for (i = 0; i < ps->k; i++)
-                {
-                    (void)_SSFMLDSAUnpack(work, &t0[i * SSF_MLDSA_T0_BYTES], SSF_MLDSA_N,
-                                          SSF_MLDSA_T0_BITS, (int32_t)1 << (SSF_MLDSA_D - 1),
-                                          true, ((uint32_t)1u << SSF_MLDSA_T0_BITS) - 1u);
-                    _SSFMLDSANTT(work);
-                    for (n = 0; n < SSF_MLDSA_N; n++)
-                    {
-                        work[n] = _SSFMLDSAMontMul(cHat[n], work[n]);
-                    }
-                    _SSFMLDSAInvNTT(work, SSF_MLDSA_INVNTT_PRODUCT);
-                    for (n = 0; n < SSF_MLDSA_N; n++)
-                    {
-                        work[n] = _SSFMLDSACentre(_SSFMLDSAFreeze(work[n]));
-                    }
-                    bad |= _SSFMLDSANormExceeds(work, ps->gamma2) ? 1u : 0u;
-                    for (n = 0; n < SSF_MLDSA_N; n++)
-                    {
-                        const uint32_t one = _SSFMLDSAMakeHint(
-                            _SSFMLDSAFreeze(-work[n]), _SSFMLDSAFreeze(w[i][n] + work[n]),
-                            ps->gamma2);
-                        /* Next free place (last when full) gets the index where the hint is one */
-                        const uint32_t last = (uint32_t)ps->omega - 1u;
-                        const uint8_t keep = (uint8_t)(0u - one);
-                        uint32_t full = 0u - ((last - count) >> 31);
-                        uint32_t pos;
-
-                        SSF_CT_VALUE_BARRIER(full);
-                        pos = count ^ ((count ^ last) & full);
-
-                        h[pos] = (uint8_t)((h[pos] & (uint8_t)~keep) | ((uint8_t)n & keep));
-                        count += one;
-                    }
-                    /* The count so far, held at omega when beyond it */
-                    {
-                        uint32_t over = 0u - (((uint32_t)ps->omega - count) >> 31);
-
-                        SSF_CT_VALUE_BARRIER(over);
-                        h[(uint32_t)ps->omega + i] =
-                            (uint8_t)(count ^ ((count ^ (uint32_t)ps->omega) & over));
-                    }
-                }
-                /* Did a coefficient of c t0 reach its bound? */
+                /* No, D: the hints; did a coefficient of c t0 reach its bound? */
+                bad |= _SSFMLDSAMakeHints(ps, sk, cHat, w, h, work, &count);
                 if (bad != 0u)
                 {
                     /* Yes, reject the attempt */

@@ -1,0 +1,62 @@
+SSFMLDSA REFACTOR PLAN (_SSFMLDSASignInternal)
+==============================================
+Date   : 2026-12-22
+Scope  : _crypto/ssfmldsa.c: _SSFMLDSASignInternal, CC 30 (FIPS 204 Algorithm 7 from mu on).
+Goal   : CC <= 20; byte-identical signatures, the same attempts and rejects (by test), the same
+         result and zeroed signature on failure; no new branch or index on secret data (the
+         stages keep their operations and order); every workspace still in the signer and
+         wiped by it (the unit test counts the wipes by size); no larger peak stack.
+Status : DONE (M1-M4).
+
+Baseline (M4, HEAD 2d46d931)
+  text 8685 B. _SSFMLDSASignInternal frame 10848 B. Peaks: SignDeterministic 11896,
+  SignMu 11544, SignFromSeed 16808 B (each through the signer and _SSFMLDSAExpandMask).
+  Test: ssfmldsa_ut passes (5 s).
+
+M1. rho'' = H(K || rnd || mu) is _SSFMLDSARhoPP, and c~ = H(mu || w1Encode(w1)) (with w made
+    canonical in place) is _SSFMLDSAChallenge; both SSF_NOINLINE, so their SHAKE contexts
+    leave the signer's frame and are never live together.
+M2. Stage A, w = NTT^-1(A o NTT(y)), is _SSFMLDSAComputeW.
+M3. The product c s in the normal domain (NTT, Montgomery multiply by c^, inverse NTT) is
+    _SSFMLDSATimesC, used by stages B, C and D.
+M4. Stage B (z = y + c s1, its bound, packed into sig) is _SSFMLDSAComputeZ; stage C
+    (r = w - c s2 in w, LowBits bound) is _SSFMLDSAComputeR; stage D (c t0 bound and the
+    constant-time hint placement) is _SSFMLDSAMakeHints. Each returns its bound flag, which
+    the signer ORs into bad as before; the reject bookkeeping stays in the signer.
+
+Checks: ssfmldsa_ut in the default build and the features.sh rows mldsa44, mldsa65only,
+mldsa87only, mldsaall, mldsaverify; ssftlsrec / ssfx509 that sign or verify ML-DSA; fuzz_mldsa
+(signing mode matches OpenSSL byte for byte); mutants; M4 text, frame and peaks; warning
+builds; namecheck; lines <= 100 columns.
+Differential: old and new ssfmldsa.c in one binary (old public names renamed): for each set,
+  keys from random seeds, deterministic and fixed-rnd signatures (SignMu with rnd chosen by
+  the harness) over random mu, byte-compared with attempts and rejects; secret keys with
+  damaged s1 / s2 / t0 bytes; a lowered attempt limit.
+
+Results
+  CC: _SSFMLDSASignInternal 30 -> 11; new helpers at most 5. Highest in the file now
+  _SSFMLDSAComputeT 10 (the signer 11).
+  M4: text 8685 -> 8681 B; signer frame 10848 -> 10600 B (the SHAKE context left it; the
+  NOINLINE hash helpers' frames are 240 and 272 B and sit under the signer only briefly).
+  Peaks down 248 B each: SignDeterministic 11896 -> 11648, SignMu 11544 -> 11296,
+  SignFromSeed 16808 -> 16560 B; Verify 4440, KeyGen 3384 unchanged.
+  Test: ssfmldsa_ut passes (scrub counts by size unchanged); features.sh rows mldsa44,
+  mldsa65only, mldsa87only, mldsaall, mldsaverify all build clean and pass (ML-DSA, X.509,
+  CMS, PKey, TLS client and server); warning builds (default, sign off, 44 on, unit test on)
+  clean; namecheck clean; no lines over 100 columns. fuzz_mldsa: 5548 runs in 300 s (signing
+  checked against OpenSSL), no finding.
+
+Mutants: 22 on the new code; 18 caught in the default build, 2 more (h_bound, h_noflag: stage
+  D rejects only with ML-DSA-44) caught with SSF_MLDSA_CONFIG_ENABLE_44 1, as the mldsa44 row
+  runs; 2 not observable:
+  - h_over (the held-at-omega count not held): it differs only when count > omega, an attempt
+    that is rejected and whose h bytes the next attempt clears or the failure zeroes.
+  - ch_frz (no reduction of w before the inverse NTT): a guard. The inverse NTT's adding side
+    doubles per layer, 8 layers, with no reduction, so inputs must be below about q; unreduced
+    w can reach about l * q. SHAKE-derived w stays far below that: the mutant through the
+    differential (1000 keys, 16 k attempts, and under UBSan) gave 0 diffs and no overflow.
+
+Differential: 480 k keys from random seeds over ML-DSA-44 / 65 / 87 in 8 shards, 4 signatures
+  each (hedged with harness-chosen rnd, or deterministic; 10% of keys with a damaged s1 / s2 /
+  t0 byte; 1 in 8 with an attempt limit of 1 to 4): 1.92 M signing calls (1.75 M made, 174 k
+  refused), 7.8 M attempts; 0 diffs in result, signature bytes, attempts and rejects by test.

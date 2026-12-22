@@ -1,0 +1,55 @@
+SSFNETWS REFACTOR PLAN
+======================
+Date   : 2026-12-22
+Scope  : _net/ssfnetws.c: _SSFNetWSRxHeaderByte CC 27 (frame header, RFC 6455 5.2) and
+         _SSFNetWSRecv CC 27 (transport recv: staging refill, header, payload, control frames).
+Goal   : CC <= 20 for both; the same bytes returned, the same results, the same frames sent
+         (Pong, Close and their codes) and the same session state for every server byte stream
+         and every split of it across inner reads; no larger peak stack.
+Status : DONE (W1-W2).
+
+Baseline (M4, HEAD 5e0a8240)
+  text 3735 B. Frames: _SSFNetWSRecv 56 B. Peaks: _SSFNetWSRecv 640, _SSFNetWSSend 608,
+  _SSFNetWSPollOpen 656 B (recv and send through the mask PRNG; open through the Upgrade check).
+  Test: ssfnetws_ut passes.
+
+W1. _SSFNetWSRxHeaderByte: the first-byte check (RSV bits, opcode allowed, control frames
+    FIN) is _SSFNetWSRxFirstByteOK; the complete-header step (payload length, opcode, FIN,
+    the BIN / CONT fragmentation rule) is _SSFNetWSRxHeaderDone.
+W2. _SSFNetWSRecv: the staging refill (stop when data is in hand or the read budget is spent,
+    one inner recv, WANT_* stops, other failures fail) is _SSFNetWSRxFill, returning SUCCESS
+    (filled), WANT_READ (stop) or the inner failure; taking payload bytes (control payload
+    collected, data copied to the caller) is _SSFNetWSRxPayload.
+
+Checks: ssfnetws_ut; mutants; M4 text, frames and peaks; warning builds; namecheck;
+lines <= 100 columns.
+Differential: old and new ssfnetws.c in one binary with a scripted inner transport: random
+  server streams (valid and broken headers, every length form, masked bits, RSV bits, all
+  opcodes, fragmentation right and wrong, Pings, Pongs, Closes with every code class and valid
+  or invalid UTF-8 reasons), split at random across inner reads, with random WANT_READ,
+  WANT_WRITE, CLOSED and ERROR returns and short inner sends, random caller buffer sizes;
+  compared call by call: result, got, bytes, everything sent to the inner, session state.
+
+Results
+  CC: _SSFNetWSRecv 27 -> 20, _SSFNetWSRxHeaderByte 27 -> 13; helpers _SSFNetWSRxFirstByteOK 9,
+  _SSFNetWSRxHeaderDone 8, _SSFNetWSRxFill 7, _SSFNetWSRxPayload 4. Highest left in the file:
+  _SSFNetWSRecv 20, then _SSFNetWSBuildRequest 14.
+  M4: text 3735 -> 3707 B; every helper inlined, _SSFNetWSRecv frame 56 B unchanged. Peaks
+  unchanged: _SSFNetWSRecv 640, _SSFNetWSSend 608, _SSFNetWSPollOpen 656 B.
+  Test: ssfnetws_ut passes; warning builds (default, unit test on) clean; namecheck clean; no
+  lines over 100 columns. No features.sh row or fuzz harness covers ssfnetws.
+
+Mutants: 24 on the new code; 22 caught, 1 more by a new pin, 1 equivalent.
+  Pin (in _SSFNetWSUTScenarioRecv): an inner recv() returning WANT_WRITE (TLS) makes recv()
+  return WANT_READ with the session still OPEN, and the frame is read once the inner delivers
+  (x_ww: WANT_WRITE passed on as a failure). Passes on the old code too.
+  Equivalent: p_min (< to <= in the length pick: equal values give the same n).
+
+Differential: 40 M scripted server streams in 8 shards (1 to 12 frames each: BIN / CONT
+  fragmentation right and wrong, Ping, Pong, Close with every code class and valid or invalid
+  UTF-8 reasons, TEXT and reserved opcodes, RSV and mask bits, all three length forms, 2^63
+  lengths, control lengths over 125, truncated and byte-damaged streams), each over an inner
+  that returns 1 to 8 bytes or up to the buffer per read with random WANT_READ, WANT_WRITE,
+  CLOSED and ERROR, and short or failed sends; random caller buffer sizes. 142 M recv() calls,
+  12.8 GB payload; 0 diffs in result, count, bytes, bytes sent to the inner, inner call counts
+  and the session from state on. The harness finds the x_ww mutant (656 diffs in 20 k streams).

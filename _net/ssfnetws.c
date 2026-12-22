@@ -439,49 +439,32 @@ static void _SSFNetWSOweClose(SSFNetWSSession_t *ws, const uint8_t *codeOpt)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Takes one header byte; returns false on a protocol violation, else true, *isDoneOut if done.  */
+/* Returns true if b is an acceptable first header byte: no RSV bit, BIN, CONT or a control      */
+/* opcode, and FIN set on a control frame.                                                       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFNetWSRxHeaderByte(SSFNetWSSession_t *ws, uint8_t b, bool *isDoneOut)
+static bool _SSFNetWSRxFirstByteOK(uint8_t b)
 {
-    uint8_t len7;
-    uint8_t need;
+    uint8_t op = (uint8_t)(b & SSF_NETWS_OPCODE_MASK);
+
+    if ((b & SSF_NETWS_RSV_MASK) != 0) return false;            /* No extension negotiated */
+    if ((op != SSF_NETWS_OP_CONT) && (op != SSF_NETWS_OP_BIN) && (op != SSF_NETWS_OP_CLOSE) &&
+        (op != SSF_NETWS_OP_PING) && (op != SSF_NETWS_OP_PONG))
+    { return false; }                                           /* Text (MQTT 6.0) or reserved */
+    if ((SSF_NETWS_OP_IS_CONTROL(op)) && ((b & SSF_NETWS_FIN) == 0)) return false;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes the complete header of need bytes: sets the payload length, opcode and FIN, and applies */
+/* the fragmentation rule. Returns false on a protocol violation.                                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNetWSRxHeaderDone(SSFNetWSSession_t *ws, uint8_t len7, uint8_t need)
+{
     uint8_t i;
 
     SSF_REQUIRE(ws != NULL);
-    SSF_REQUIRE(ws->rxHdrLen < sizeof(ws->rxHdr));
-    SSF_REQUIRE(isDoneOut != NULL);
+    SSF_REQUIRE(need <= sizeof(ws->rxHdr));
 
-    *isDoneOut = false;
-    ws->rxHdr[ws->rxHdrLen++] = b;
-    /* Is this the first header byte? */
-    if (ws->rxHdrLen == 1u)
-    {
-        /* Yes, check the flags and opcode */
-        uint8_t op = (uint8_t)(b & SSF_NETWS_OPCODE_MASK);
-
-        if ((b & SSF_NETWS_RSV_MASK) != 0) return false;        /* No extension negotiated */
-        if ((op != SSF_NETWS_OP_CONT) && (op != SSF_NETWS_OP_BIN) && (op != SSF_NETWS_OP_CLOSE) &&
-            (op != SSF_NETWS_OP_PING) && (op != SSF_NETWS_OP_PONG))
-        { return false; }                                       /* Text (MQTT 6.0) or reserved */
-        if ((SSF_NETWS_OP_IS_CONTROL(op)) && ((b & SSF_NETWS_FIN) == 0)) return false;
-        return true;
-    }
-    /* Is this the second header byte? */
-    if (ws->rxHdrLen == 2u)
-    {
-        /* Yes, check the mask bit and control frame length */
-        if ((b & SSF_NETWS_MASK_BIT) != 0) return false;        /* Server frames are unmasked */
-        len7 = (uint8_t)(b & SSF_NETWS_LEN_MASK);
-        if ((SSF_NETWS_OP_IS_CONTROL(ws->rxHdr[0] & SSF_NETWS_OPCODE_MASK)) &&
-            (len7 > SSF_NETWS_CTL_MAX))
-        { return false; }
-    }
-    len7 = (uint8_t)(ws->rxHdr[1] & SSF_NETWS_LEN_MASK);
-    need = (len7 == SSF_NETWS_LEN_16) ? 4u : ((len7 == SSF_NETWS_LEN_64) ? 10u : 2u);
-    if ((len7 == SSF_NETWS_LEN_64) && (ws->rxHdrLen == 3u) && ((b & 0x80u) != 0)) return false;
-    if (ws->rxHdrLen < need) return true;
-
-    /* Header complete */
     /* Is the length in the 7-bit field? */
     if (len7 < SSF_NETWS_LEN_16) ws->rxRemain = len7;
     else
@@ -509,6 +492,46 @@ static bool _SSFNetWSRxHeaderByte(SSFNetWSSession_t *ws, uint8_t b, bool *isDone
         if (ws->isInMessage == false) return false;
         if (ws->rxIsFin) ws->isInMessage = false;
     }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes one header byte; returns false on a protocol violation, else true, *isDoneOut if done.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNetWSRxHeaderByte(SSFNetWSSession_t *ws, uint8_t b, bool *isDoneOut)
+{
+    uint8_t len7;
+    uint8_t need;
+
+    SSF_REQUIRE(ws != NULL);
+    SSF_REQUIRE(ws->rxHdrLen < sizeof(ws->rxHdr));
+    SSF_REQUIRE(isDoneOut != NULL);
+
+    *isDoneOut = false;
+    ws->rxHdr[ws->rxHdrLen++] = b;
+    /* Is this the first header byte? */
+    if (ws->rxHdrLen == 1u)
+    {
+        /* Yes, check the flags and opcode */
+        return _SSFNetWSRxFirstByteOK(b);
+    }
+    /* Is this the second header byte? */
+    if (ws->rxHdrLen == 2u)
+    {
+        /* Yes, check the mask bit and control frame length */
+        if ((b & SSF_NETWS_MASK_BIT) != 0) return false;        /* Server frames are unmasked */
+        len7 = (uint8_t)(b & SSF_NETWS_LEN_MASK);
+        if ((SSF_NETWS_OP_IS_CONTROL(ws->rxHdr[0] & SSF_NETWS_OPCODE_MASK)) &&
+            (len7 > SSF_NETWS_CTL_MAX))
+        { return false; }
+    }
+    len7 = (uint8_t)(ws->rxHdr[1] & SSF_NETWS_LEN_MASK);
+    need = (len7 == SSF_NETWS_LEN_16) ? 4u : ((len7 == SSF_NETWS_LEN_64) ? 10u : 2u);
+    if ((len7 == SSF_NETWS_LEN_64) && (ws->rxHdrLen == 3u) && ((b & 0x80u) != 0)) return false;
+    if (ws->rxHdrLen < need) return true;
+
+    /* Header complete */
+    if (_SSFNetWSRxHeaderDone(ws, len7, need) == false) return false;
     *isDoneOut = true;
     return true;
 }
@@ -700,6 +723,65 @@ static SSFNetIOResult_t _SSFNetWSSend(SSFNetTransport_t *t, const uint8_t *buf, 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Refills the empty staging buffer for recv(): WANT_READ to stop (payload already in hand, the  */
+/* read budget spent, or the inner would block), SUCCESS once bytes are staged, or the inner's   */
+/* failure.                                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetIOResult_t _SSFNetWSRxFill(SSFNetWSSession_t *ws, size_t got, uint32_t *readsInOut)
+{
+    SSFNetIOResult_t r;
+    size_t n = 0;
+
+    SSF_REQUIRE(ws != NULL);
+    SSF_REQUIRE(readsInOut != NULL);
+
+    if ((got > 0) || (*readsInOut >= SSF_NETWS_RECV_MAX_READS)) return SSF_NET_IO_WANT_READ;
+    (*readsInOut)++;
+    ws->hsPos = 0;
+    ws->hsLen = 0;
+    r = ws->inner->recv(ws->inner, ws->hsBuf, sizeof(ws->hsBuf), &n);
+    if ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)) return SSF_NET_IO_WANT_READ;
+    if (r != SSF_NET_IO_SUCCESS) return r;
+    SSF_ASSERT((n >= 1u) && (n <= sizeof(ws->hsBuf)));
+    ws->hsLen = n;
+    return SSF_NET_IO_SUCCESS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes the current frame's payload bytes from the staging buffer: a control frame's into       */
+/* rxCtl, a data frame's into bufOut at *gotInOut, up to bufSize.                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetWSRxPayload(SSFNetWSSession_t *ws, uint8_t *bufOut, size_t bufSize,
+                               size_t *gotInOut)
+{
+    size_t avail;
+    size_t n;
+
+    SSF_REQUIRE(ws != NULL);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(gotInOut != NULL);
+
+    avail = ws->hsLen - ws->hsPos;
+    n = (ws->rxRemain < (uint64_t)avail) ? (size_t)ws->rxRemain : avail;
+    /* Is this a control frame? */
+    if (SSF_NETWS_OP_IS_CONTROL(ws->rxOpcode))
+    {
+        /* Yes, collect its payload */
+        memcpy(&ws->rxCtl[ws->rxCtlLen], &ws->hsBuf[ws->hsPos], n);   /* rxRemain <= 125 */
+        ws->rxCtlLen = (uint8_t)(ws->rxCtlLen + n);
+    }
+    else
+    {
+        /* No, copy its payload to the caller */
+        if (n > (bufSize - *gotInOut)) n = bufSize - *gotInOut;
+        memcpy(&bufOut[*gotInOut], &ws->hsBuf[ws->hsPos], n);
+        *gotInOut += n;
+    }
+    ws->hsPos += n;
+    ws->rxRemain -= n;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns payload bytes from binary and continuation frames, handling control frames.           */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFNetWSRecv(SSFNetTransport_t *t, uint8_t *bufOut, size_t bufSize,
@@ -725,23 +807,13 @@ static SSFNetIOResult_t _SSFNetWSRecv(SSFNetTransport_t *t, uint8_t *bufOut, siz
 
     while (got < bufSize)
     {
-        size_t avail;
-        size_t n;
-
         /* Is the staging buffer empty? */
         if (ws->hsPos >= ws->hsLen)
         {
             /* Yes, return what we have, or read more */
-            if ((got > 0) || (reads >= SSF_NETWS_RECV_MAX_READS)) break;
-            reads++;
-            ws->hsPos = 0;
-            ws->hsLen = 0;
-            n = 0;
-            r = ws->inner->recv(ws->inner, ws->hsBuf, sizeof(ws->hsBuf), &n);
-            if ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)) break;
+            r = _SSFNetWSRxFill(ws, got, &reads);
+            if (r == SSF_NET_IO_WANT_READ) break;
             if (r != SSF_NET_IO_SUCCESS) return _SSFNetWSRxFail(ws, r, got, gotOut);
-            SSF_ASSERT((n >= 1u) && (n <= sizeof(ws->hsBuf)));
-            ws->hsLen = n;
         }
 
         /* Is a frame header still being read? */
@@ -756,24 +828,7 @@ static SSFNetIOResult_t _SSFNetWSRecv(SSFNetTransport_t *t, uint8_t *bufOut, siz
             ws->rxIsPayload = true;
         }
 
-        avail = ws->hsLen - ws->hsPos;
-        n = (ws->rxRemain < (uint64_t)avail) ? (size_t)ws->rxRemain : avail;
-        /* Is this a control frame? */
-        if (SSF_NETWS_OP_IS_CONTROL(ws->rxOpcode))
-        {
-            /* Yes, collect its payload */
-            memcpy(&ws->rxCtl[ws->rxCtlLen], &ws->hsBuf[ws->hsPos], n);   /* rxRemain <= 125 */
-            ws->rxCtlLen = (uint8_t)(ws->rxCtlLen + n);
-        }
-        else
-        {
-            /* No, copy its payload to the caller */
-            if (n > (bufSize - got)) n = bufSize - got;
-            memcpy(&bufOut[got], &ws->hsBuf[ws->hsPos], n);
-            got += n;
-        }
-        ws->hsPos += n;
-        ws->rxRemain -= n;
+        _SSFNetWSRxPayload(ws, bufOut, bufSize, &got);
         if (ws->rxRemain > 0) continue;
 
         /* Frame done */

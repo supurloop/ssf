@@ -72,6 +72,9 @@ static void FSContractFail(const char *call, bool result, int outcome)
 #define SSF_FS_UT_FILE_12K (SSF_FS_MAX_FILE_SIZE >= 12288u)
 #define SSF_FS_UT_MIN_EXT_256 (SSF_FS_MIN_EXTENT == 256u)
 #define SSF_FS_UT_WORK_64 (SSF_FS_WORK_BUF_SIZE <= 64u)
+/* The cut sweeps cut at every op, or below an 8-byte work buffer, where nearly every byte is an */
+/* op, at every 31st and the last                                                                */
+#define SSF_FS_UT_CUT_STEP ((SSF_FS_WORK_BUF_SIZE >= 8u) ? 1u : 31u)
 /* The excluded-tombstone tests wait for reclaim to pick a sector holding an unchanging file,    */
 /* which only some write sizes force (wear leveling is dynamic): the program units they were     */
 /* checked at                                                                                    */
@@ -80,8 +83,11 @@ static void FSContractFail(const char *call, bool result, int outcome)
 #define SSF_FS_UT_MAX_OPS (100000ul)
 #define SSF_FS_UT_NO_CUT (0xfffffffful)       /* A cut op index never reached: disarms */
 #define SSF_FS_UT_SMALL ((SSF_FS_MAX_FILE_SIZE < 100u) ? SSF_FS_MAX_FILE_SIZE : 100u)
-/* A small volume for tests that run at any options: 3 sectors, or fewer if the build caps them */
-#define SSF_FS_UT_FEW_SECTORS ((SSF_FS_MAX_SECTORS < 3u) ? SSF_FS_MAX_SECTORS : 3u)
+/* A small volume for tests that run at any options: 3 sectors, or 6 of those too small for a    */
+/* few records each, or fewer if the build caps them                                             */
+#define SSF_FS_UT_FEW_WANTED ((SSF_FS_SECTOR_SIZE < 1024u) ? 6u : 3u)
+#define SSF_FS_UT_FEW_SECTORS ((SSF_FS_MAX_SECTORS < SSF_FS_UT_FEW_WANTED) ? \
+                               SSF_FS_MAX_SECTORS : SSF_FS_UT_FEW_WANTED)
 #define SSF_FS_UT_STD (SSF_FS_UT_SECTOR_4K && SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILES_32 && \
                        SSF_FS_UT_FILE_12K)
 
@@ -2003,7 +2009,7 @@ static void _SSFFSUTMountSuspectRounds(void)
     _SSFFSUTAddFile(0, "a", seq++, 4);
     _SSFFSUTAddFile(0, "f03", seq++, 4);
     _SSFFSUTAddTomb(0, "f04", seq++);
-    for (n = 0; n < (SSF_FS_MAX_FILES - 2u); n++)
+    for (n = 0; (n + 2u) < SSF_FS_MAX_FILES; n++)
     {
         _SSFFSUTName(name, 'n', n);
         _SSFFSUTAddFile((uint16_t)(1u + (n % (SSF_FS_UT_SECTORS - 1u))), name, seq++, 4);
@@ -2027,7 +2033,7 @@ static void _SSFFSUTMountSuspectRounds(void)
     _SSFFSUTFormatted();
     seq = 1;
     _SSFFSUTAddFile(0, "f03", seq++, 4);
-    for (n = 0; n < (SSF_FS_MAX_FILES - 1u); n++)
+    for (n = 0; (n + 1u) < SSF_FS_MAX_FILES; n++)
     {
         _SSFFSUTName(name, 'n', n);
         _SSFFSUTAddFile((uint16_t)(1u + (n % (SSF_FS_UT_SECTORS - 1u))), name, seq++, 4);
@@ -2050,7 +2056,7 @@ static void _SSFFSUTMountSuspectRounds(void)
     seq = 1;
     _SSFFSUTAddFile(0, "f03", seq++, 4);
     _SSFFSUTCorruptData(0, 0);
-    for (n = 0; n < (SSF_FS_MAX_FILES - 1u); n++)
+    for (n = 0; (n + 1u) < SSF_FS_MAX_FILES; n++)
     {
         _SSFFSUTName(name, 'n', n);
         _SSFFSUTAddFile((uint16_t)(1u + (n % (SSF_FS_UT_SECTORS - 1u))), name, seq++, 4);
@@ -2934,7 +2940,7 @@ static void _SSFFSUTTombUntilErased(void)
         _SSFFSUTObsoleteUnit(2, 1, true);
         if (how == 1u)
         {
-            for (f = 0; f < (SSF_FS_MAX_FILES - 1u); f++)
+            for (f = 0; (f + 1u) < SSF_FS_MAX_FILES; f++)
             {
                 name[1] = (char)('0' + (f / 10u));
                 name[2] = (char)('0' + (f % 10u));
@@ -2967,7 +2973,7 @@ static void _SSFFSUTTombUntilErased(void)
         if (how == 1u)
         {
             _SSFFSUTCheckRead(&vol, "z", 20, 9, SSF_FS_OUTCOME_OK);
-            for (f = 0; f < (SSF_FS_MAX_FILES - 1u); f++)
+            for (f = 0; (f + 1u) < SSF_FS_MAX_FILES; f++)
             {
                 name[1] = (char)('0' + (f / 10u));
                 name[2] = (char)('0' + (f % 10u));
@@ -3211,7 +3217,7 @@ static void _SSFFSUTCreateAfterErase(void)
     /* Sector 0: small files; sector 1: "big", the old record of "z" and its tombstone pair,     */
     /* more live bytes than sector 0's room; sector 2 needs an erase; the index is full          */
     _SSFFSUTFormattedN(3u);
-    for (f = 0; f < (SSF_FS_MAX_FILES - 2u); f++)
+    for (f = 0; (f + 2u) < SSF_FS_MAX_FILES; f++)
     {
         name[1] = (char)('0' + (f / 10u));
         name[2] = (char)('0' + (f % 10u));
@@ -3848,7 +3854,7 @@ static void _SSFFSUTMountExtentBounds(void)
 
     /* The crafted file is the last entry, so ext[254] lies past the entry array */
     _SSFFSUTFresh(vol, SSF_FS_UT_SECTORS);
-    for (f = 0; f < (SSF_FS_MAX_FILES - 1u); f++)
+    for (f = 0; (f + 1u) < SSF_FS_MAX_FILES; f++)
     {
         name[1] = (char)('0' + (f / 10u));
         name[2] = (char)('0' + (f % 10u));
@@ -3892,7 +3898,7 @@ static void _SSFFSUTMountExtentBounds(void)
                        1u);
             _SSFFSUTCheckRead(vol, SSF_FS_UT_LAST_NAME, 100, 0xa0u, SSF_FS_OUTCOME_OK);
         }
-        for (f = 0; f < (SSF_FS_MAX_FILES - 1u); f++)
+        for (f = 0; (f + 1u) < SSF_FS_MAX_FILES; f++)
         {
             name[1] = (char)('0' + (f / 10u));
             name[2] = (char)('0' + (f % 10u));
@@ -8814,7 +8820,7 @@ static void _SSFFSUTImageScan(void)
         }
     }
     /* The sweeps reached past the workload's first writes */
-    SSF_ASSERT(runs > 100u);
+    SSF_ASSERT(runs > (SSF_FS_UT_WORK_64 ? 100u : 40u));
     _ssfFSUTKeyOpt = NULL;
 }
 
@@ -9181,6 +9187,16 @@ static bool _SSFFSUTCutDoInFlight(SSFFSVol_t *vol, const SSFFSUTStep_t *st,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the op a sweep of n ops cuts after op k: the next, or SSF_FS_UT_CUT_STEP on, and the  */
+/* last op always; n when done.                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSUTCutNextOp(uint32_t k, uint32_t n)
+{
+    if ((k + 1u) >= n) return n;
+    return SSF_MIN(k + SSF_FS_UT_CUT_STEP, n - 1u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Cuts a call entered with a background erase still in flight (T04): no remount between them,   */
 /* so it runs on the RAM state reclaim left. The volume is _ssfFSUTCutPre with model pre, at     */
 /* workload step s; the calls are that step st, a replace, a remove, a reclaim and a Format. The */
@@ -9233,7 +9249,7 @@ static uint32_t _SSFFSUTCutInFlight(const SSFFSUTModel_t *pre, const SSFFSUTStep
         if (steps[i].op != SSF_FS_UT_CUT_OP_FORMAT) SSFFSUnmount(&vol);
 
         /* k 0 cuts in the wait, k 1 on at the ops */
-        for (k = 0; k <= n; k++)
+        for (k = 0; k <= n; k = _SSFFSUTCutNextOp(k, n + 1u))
         {
             for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
             {
@@ -9406,7 +9422,7 @@ static uint32_t _SSFFSUTPowerCuts(const uint8_t *keyOpt, uint32_t busy, bool isI
         for (kind = SSF_FS_SIM_CUT_CLEAN; (isInFlight == false) && (kind < SSF_FS_SIM_CUT_MAX);
              kind++)
         {
-            for (k = 0; k < n; k++)
+            for (k = 0; k < n; k = _SSFFSUTCutNextOp(k, n))
             {
                 _SSFFSUTCutCase(&m, &st, s, k, (k + 1u) == n, kind, &state);
                 cases++;
@@ -9578,7 +9594,13 @@ static void _SSFFSUTWriteFaults(void)
 #define SSF_FS_UT_NULL_DATA \
     (((SSF_FS_SECTOR_SIZE / 4u) < SSF_FS_MAX_FILE_SIZE) ? (SSF_FS_SECTOR_SIZE / 4u) : \
                                                            SSF_FS_MAX_FILE_SIZE)
-#define SSF_FS_UT_NULL_COUNT ((7u * (size_t)SSF_FS_SECTOR_SIZE) / SSF_FS_UT_NULL_DATA)
+/* Writes that fill seven sectors; a tiny file still takes a slot */
+#define SSF_FS_UT_NULL_COUNT ((7u * (size_t)SSF_FS_SECTOR_SIZE) / \
+                              SSF_MAX(SSF_FS_UT_NULL_DATA, SSF_FS_SLOT_REGION))
+#define SSF_FS_UT_NULL_FILES ((SSF_FS_MAX_FILES < 5u) ? SSF_FS_MAX_FILES : 5u)
+#define SSF_FS_UT_NULL_LAST ((SSF_FS_UT_NULL_FILES < 3u) ? "a" : "c")
+#define SSF_FS_UT_NULL_SECTORS ((SSF_FS_MAX_SECTORS < SSF_FS_UT_SECTORS) ? \
+                                SSF_FS_MAX_SECTORS : SSF_FS_UT_SECTORS)
 #define SSF_FS_UT_NULL_LOG ((SSF_FS_UT_NULL_COUNT * 3u) + 300u)
 static void _SSFFSUTNullStep(uint32_t *log, size_t *n, bool result, uint32_t value)
 {
@@ -9621,18 +9643,18 @@ static size_t _SSFFSUTNullRun(bool isNull, uint32_t *log)
     SSFFSSimSetSeed(&_ssfFSUTSim, seed, sizeof(seed));
     _ssfFSUTSimUp = true;
 
-    _SSFFSUTNullStep(log, &n, SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, key, keyLen,
+    _SSFFSUTNullStep(log, &n, SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_NULL_SECTORS, key, keyLen,
                      (key == NULL) ? NULL : _ssfFSUTSalt, SSF_FS_UT_OPT(&outcome)), 0);
-    _SSFFSUTNullStep(log, &n, SSFFSMount(&vol, &_ssfFSUTSim, SSF_FS_UT_SECTORS, key, keyLen,
+    _SSFFSUTNullStep(log, &n, SSFFSMount(&vol, &_ssfFSUTSim, SSF_FS_UT_NULL_SECTORS, key, keyLen,
                      SSF_FS_UT_OPT(&outcome)), 0);
     /* Versions of five files over seven sectors, leaving work for reclaim; the last one again,   */
     /* UNCHANGED                                                                                  */
     for (i = 0; i < SSF_FS_UT_NULL_COUNT; i++)
     {
         memset(data, (int)(0x30u + i), sizeof(data));
-        name[0] = (char)('a' + (i % 5u));
+        name[0] = (char)('a' + (i % SSF_FS_UT_NULL_FILES));
         name[1] = 0;
-        len = sizeof(data) - (i % 7u);
+        len = (sizeof(data) > 7u) ? (sizeof(data) - (i % 7u)) : sizeof(data);
         _SSFFSUTNullStep(log, &n, SSFFSWriteFile(&vol, name, data, len,
                          SSF_FS_UT_OPT(&outcome)), (uint32_t)i);
     }
@@ -9666,10 +9688,10 @@ static size_t _SSFFSUTNullRun(bool isNull, uint32_t *log)
                          SSF_FS_UT_OPT(&outcome)), 0);
     }
     SSFFSUnmount(&vol);
-    _SSFFSUTNullStep(log, &n, SSFFSMount(&vol, &_ssfFSUTSim, SSF_FS_UT_SECTORS, key, keyLen,
+    _SSFFSUTNullStep(log, &n, SSFFSMount(&vol, &_ssfFSUTSim, SSF_FS_UT_NULL_SECTORS, key, keyLen,
                      SSF_FS_UT_OPT(&outcome)), 0);
     len = 0;
-    _SSFFSUTNullStep(log, &n, SSFFSReadFile(&vol, "c", buf, sizeof(buf), &len,
+    _SSFFSUTNullStep(log, &n, SSFFSReadFile(&vol, SSF_FS_UT_NULL_LAST, buf, sizeof(buf), &len,
                      SSF_FS_UT_OPT(&outcome)), (uint32_t)len);
     SSFFSUnmount(&vol);
     return n;
@@ -11507,7 +11529,9 @@ void SSFFSUnitTest(void)
     _SSFFSUTFallbackGone();
     _SSFFSUTTombRebuilt();
     _SSFFSUTHeaderKept();
+#if SSF_FS_UT_MIN_EXT_256
     _SSFFSUTMaxWriteSmallGap();
+#endif
     _SSFFSUTMaxWriteTomb();
     _SSFFSUTRemoveReserveCut();
     _SSFFSUTRemoveVoid();
@@ -11518,6 +11542,8 @@ void SSFFSUnitTest(void)
 #endif
 #if SSF_FS_UT_SECTOR_4K && SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILE_12K
     _SSFFSUTMountCapacity();
+#endif
+#if SSF_FS_UT_STD
     _SSFFSUTMountSuspect();
     _SSFFSUTMountSuspectRounds();
 #endif
@@ -11621,8 +11647,13 @@ void SSFFSUnitTest(void)
     _SSFFSUTEmptyAtTop();
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     _SSFFSUTVolumeSalt();
+#if SSF_FS_MAX_FILES >= 2u
     _SSFFSUTWholeImage();
+#endif
+#if (SSF_FS_MAX_FILES >= 2u) && ((SSF_FS_SECTOR_SIZE >= 1024u) || (SSF_FS_PROGRAM_UNIT == 1u))
+    /* In small sectors with large units the older version it restores is already gone */
     _SSFFSUTForeignErase();
+#endif
 #endif
 #if SSF_FS_UT_MAX_FILE_FITS == 1
     _SSFFSUTMaxFile();

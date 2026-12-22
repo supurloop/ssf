@@ -213,3 +213,29 @@ D1  (2026-12-22) Cheapest first, one row at a time, each with its own diff and c
   - The control ssffs_extcount depends on luck: at 120 s and with the machine busy it was caught on
     24 of 28 seeds with the harness as it was and 28 of 28 with the new one. A miss there needs a
     second run before it means anything.
+
+11  T02: CONFIGURATIONS, 32-BIT AND BIG ENDIAN (done)
+----------------------------------------------------
+  - Emulated (ssf-cross image, qemu-user): ssffs and ssffsr at PU 1 and 16 and the ssffssim test on
+    aarch64, armhf, i686, m68k, mips, mipsel, mips64, mips64el, mipsn32, mipsn32el, powerpc and
+    riscv64. 60 runs, all pass, first on da305bd5 and again with the changes below.
+  - Options on x86-64: the 27 fs* and fsr* rows of config-matrix/features.sh; for each module
+    thread support off and PU 1 and 16; and ssffsr with one consumer: 34 builds. On da305bd5 8 failed and
+    fswb1 was stopped after 10 minutes. Now all pass, without warnings.
+  - 15 of them also on armhf (32 bits) and mips (32 bits, big endian): all pass.
+  - Found FS-40 (Service trapped with encryption and records under 8 bytes). Decision, 2026-12-22:
+    fix the check. Not chosen: require SSF_FSR_MAX_RECORD of at least 8 with encryption.
+  - The other failures were in the tests, which assumed sizes the option did not have; all were
+    there before section 10. Adapted, or skipped where the option cannot hold the case:
+      ssffs:  _SSFFSUTMountSuspect and MountSuspectRounds need 32 files, MaxWriteSmallGap a
+              256-byte minimum extent, WholeImage two files, ForeignErase two files and, at
+              512-byte sectors, PU 1.
+      ssffsr: _SSFFSRUTNoWipe needs 100-byte records. _SSFFSRUTWearCuts does not require cuts
+              inside an open where a sector holds over 64 records of the maximum length.
+  - Below an 8-byte work buffer the ssffs cut sweeps now cut at every 31st op and the last: nearly
+    every byte is an op there. fswb1 takes 135 s.
+  - Compiler warnings on the targets, in ssffs.c only: hdr.generation in _SSFFSMountFindHead() (set
+    whenever the sector's judgement is not NONE) and an overflow note in _SSFFSMaxFileOf() (the room
+    is -1 or within a sector). Read, both false; code not changed.
+  - Runs: 218 mutants as expected (191 caught); fsrfuzz seed 20401, 20 jobs, 0 failed; deadstack 200
+    builds, fsresources, fscontract, fsbuildcheck, fsrace.

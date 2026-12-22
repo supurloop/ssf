@@ -15,6 +15,15 @@ the tests that catch each are in wip/fs_t01_trace.txt (T01).
 =====================================================================================================
 FINDINGS
 =====================================================================================================
+FS-40   DONE 2026-12-22: SSFFSRService() trapped on encrypted volumes with short records
+        Fixed: _SSFFSRPutEncrypted() takes the length of a Service record as well as any up to
+        SSF_FSR_MAX_RECORD. Mutant ssffsr_LR07_short, caught by the 1-byte-record build added to
+        unittest/tools/mutants. What follows is the finding as made.
+        Against LR07 and C11. With encryption and SSF_FSR_MAX_RECORD below 8 (1 is allowed), every
+        Service that moves a cursor failed an SSF_REQUIRE: its 8-byte payload was held to the app's
+        maximum. Plain volumes were not affected. The check came with 04e59dc9
+        (2026-12-12); the fsrrec1 row of config-matrix shows it. Found by T02.
+
 FS-39   DONE 2026-12-22: SSFFSRFormat() could refuse for good after a cut (low)
         Fixed: with the counters used up, Format no longer returns DEVICE because a header does not
         read back; it erases that sector like the others. Test _SSFFSRUTFormatRestart, mutant
@@ -440,7 +449,8 @@ LR04   MET             PROVEN     Head closed after a failure. Mutant caught.
 LR05   MET             PROVEN     Offsets advance past torn heads and Format. 3 mutants caught.
 LR06   MET             PROVEN     Window walk. 2 mutants caught.
 LR07   MET             PROVEN     Never forward, in every sweep. Moved back under F06 until FSR-9
-                                  was fixed. 6 mutants caught.
+                                  was fixed. Trapped with encryption and records under 8 bytes
+                                  until FS-40 was fixed. 7 mutants caught.
 LR08   MET             PROVEN     Cursors lowered to a boundary at Mount. 2 mutants caught.
 LR09   MET             PROVEN     CRC before return, buffer zeroed. 2 mutants caught.
 LR10   MET             PROVEN     Every single-bit flip of a small log stayed inside the rows.
@@ -527,15 +537,16 @@ C15 Changed with FSR-8: ssffsr.md now allows overlapping Mounts of different vol
 T  TEST INFRASTRUCTURE
 =====================================================================================================
 T01 MET since T01 S5 (wip/fs_t01_plan.txt). wip/fs_t01_trace.txt lists each of the 76 entries with
-     its mutants and the unit tests that catch each (230 rows), generated from a TRACE run of
+     its mutants and the unit tests that catch each (231 rows), generated from a TRACE run of
      unittest/tools/mutants/run.sh by trace.py, which refuses a mutant that must be caught and has no
      test. AS09 and LS10 have no mutant; the README says why. The 49 Limits and N lines are by
      hand: 31 pinned by a named test, 10 not observable with the reason, 8 pointing to other rows.
      Writing the tests that were missing found FS-36 and the AR07 wording on Size.
-T02 PARTLY. 18 unit-test configurations ran: all pass (ssffs at PU 1 with an 8-byte work buffer
-     needs 103 s; it was run to the end after the FS-31 fix). At 512-byte sectors the ssffs test
-     skips most cases: it caught 18 of the 66 ssffs mutants there, against 58 at PU 16 and 4 KB.
-     32-bit and big endian not run.
+T02 MET since 2026-12-22 (wip/fs_i18_plan.txt section 11). 34 option builds on x86-64; both modules
+     at PU 1 and 16 and the simulator test on 12 emulated targets, 32 and 64 bits, little and big
+     endian; 15 option builds each on 32-bit ARM and big-endian MIPS. All pass. The runs found
+     FS-40. Limit: at 512-byte sectors the ssffs test skips most cases (it is written for 4 KB).
+     Emulated only; nothing has run on a target's own hardware.
 T03 MET since 2026-12-22 (wip/fs_i18_plan.txt section 10). SSFFSSimSetMarginal() makes marginal
      bits; fsfuzz weak mode, fsrfuzz mode 4 and mode 2 of both fuzz harnesses use it. The cut kind
      SSF_FS_SIM_CUT_UNREADABLE leaves 1 to 3 units of the op unreadable; the unit tests, both
@@ -545,14 +556,14 @@ T04 MET since 2026-12-22 (wip/fs_i18_plan.txt section 10). Every writing call is
      op with an erase already in flight and no remount before it, in all shapes: 6,192 ssffs and
      5,880 ssffsr cases, nothing lost. The simulator finishes an erase before a later write, so one
      cut never damages both.
-T05 MET. unittest/tools/mutants (8335b8ae): 217 mutants cover 74 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 218 mutants cover 74 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 190, 6 of them only since the tests added for this (f72a2d59) and
-     22 since item 17, C10, C02, C01, FS-37, LR17 and FS-39. 27 survive them: 9 for a reason argued in its README (a
-     second guard, a fault outside the spec, or only a refusal that writes nothing); 11 are caught
-     by tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10); 5 by tools/fsresources
-     (C13). AS09 and LS10 have no mutant, with the reason in the README. The fuzzers have 9 controls
-     of their own (unittest/tools/fuzz/controls).
+     states. The unit tests catch 191, 6 of them only since the tests added for this (f72a2d59) and
+     23 since item 17, C10, C02, C01, FS-37, LR17, FS-39 and FS-40. 27 survive them: 9 for a reason
+     argued in its README (a second guard, a fault outside the spec, or only a refusal that writes
+     nothing); 11 are caught by tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10); 5
+     by tools/fsresources (C13). AS09 and LS10 have no mutant, with the reason in the README. The
+     fuzzers have 9 controls of their own (unittest/tools/fuzz/controls).
 T06 MET. The fsfuzz model and the pinned ssffs image are independent; ssffsr keys, header tags
      and records are checked against vectors made outside SSF (fsr_oracle.h, item 17).
 T07 MET. tools/fsfuzz, with seeds; ssffs at PU 1, 4 and 16 only. It did not find FS-31, FS-32 or

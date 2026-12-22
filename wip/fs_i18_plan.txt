@@ -1,7 +1,7 @@
 SSFFS AND SSFFSR: ITEM 18 (REMAINING PARTLY TESTED ROWS)
 =======================================================
 Plan date  : 2026-12-22
-Status     : C11, C10, C02, C01 done; C13, C03, AS06/LS08, LR17 to do, in that order.
+Status     : C11, C10, C02, C01, C13 done; C03, AS06/LS08, LR17 to do, in that order.
 Scope      : wip/fs_fsr_assurance_audit.txt rows tested PARTLY after item 17.
 Base       : mqtt 32c40c09
 
@@ -76,3 +76,25 @@ D1  (2026-12-22) Cheapest first, one row at a time, each with its own diff and c
   - Fault-fuzzer check (scratch builds, not committed): WriteFile and Append reporting CORRUPT on a
     device failure fail fsfuzz -m fail and fsrfuzz --mode 2 as CONTRACT within the first histories.
   - Audit C01 PROVEN; totals PROVEN 71, PARTLY 5.
+
+6  C13: NO HEAP, BOUNDED RAM (done)
+---------------------------------
+  Decision: a new check for the two modules with controls (user's choice); not a --check mode in
+  tools/stack-usage/ranges.py (all modules, minutes, shared tool), not a recorded limit.
+  - tools/fsresources/run.sh [<patch>]: compiles ssffs.c or ssffsr.c with ssffssim and its
+    dependencies for Cortex-M4, arm-none-eabi-gcc -Os, -fstack-usage -fcallgraph-info=su (as
+    tools/stack-usage), -Werror=vla -Werror=alloca, unit tests off, at the doc's low and high
+    configurations (ssffs: no encryption, 4 sectors, 8 files / encryption, 32, 32; ssffsr: no
+    encryption, 1 consumer / encryption, 4). Fails on an allocator symbol the module's object
+    references, any .data or .bss section in it, a recursion stack.py cuts on a path from a
+    public function, or a worst-case stack (stack.py, every public function from the header)
+    that rounds above the upper end of the doc's Peak Stack cell. About 6 s.
+  - Clean tree: fs_lo 1760 B (WriteFile), fs_hi 2872 B (Mount), fsr_lo 1256 B (Service), fsr_hi
+    2904 B (Mount); the docs' 1.7-2.9 and 1.2-2.9 KB with ssffssim; limit 2.9 KB.
+  - Controls (Caught-by fsresources; all survive the unit tests, all fail the check):
+    ssffs_C13_heap (Stat mallocs a scratch buffer; fs_hi only, where the wipe keeps it),
+    ssffs_C13_static (a static call counter: .bss in both), ssffs_C13_stack (Mount's header
+    search 256 bytes larger: 3.1 KB), ssffsr_C13_vla (build error), ssffsr_C13_rec (Task calls
+    itself: recursion cut in both).
+  - 208 mutants cover 74 of 76 entries; 16 caught by tools. Audit C13 PROVEN; PROVEN 72, PARTLY 4.
+    Also fixed stale counts in the audit: T01's trace rows (now 221) and T05's fuzz controls (7).

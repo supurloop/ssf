@@ -1,0 +1,18 @@
+Control: Task calls itself to finish a second erase.
+Entry: C13
+Caught-by: fsresources
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2192,6 +2192,11 @@
+         if (SSF_FSR_PORT_IS_BUSY(vol->ctx)) { isMore = true; outcome = SSF_FSR_OUTCOME_OK; }
+         else if (_SSFFSRFinishErase(vol)) outcome = SSF_FSR_OUTCOME_OK;
+         else outcome = SSF_FSR_OUTCOME_DEVICE;
++        /* Another erase started? Finish it too */
++        if ((outcome == SSF_FSR_OUTCOME_OK) && (isMore == false) &&
++            (vol->spareState == SSF_FSR_SPARE_ERASING) &&
++            (_SSFFSRTaskBody(vol, NULL, NULL) == false))
++        { outcome = SSF_FSR_OUTCOME_DEVICE; }
+     }
+     if (moreWorkOutOpt != NULL) *moreWorkOutOpt = isMore;
+     _SSFFSRSetOutcome(outcomeOutOpt, outcome);

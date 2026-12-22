@@ -1,0 +1,26 @@
+Control: Stat takes a scratch buffer from the heap.
+Entry: C13
+Caught-by: fsresources
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -33,6 +33,7 @@
+ #include <stdbool.h>
+ #include <stddef.h>
+ #include <string.h>
++#include <stdlib.h>
+ #include "ssfport.h"
+ #include "ssf.h"
+ #include "ssfassert.h"
+@@ -4255,6 +4256,11 @@
+ 
+     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+     _SSFFSStatBody(vol, statOut);
++    {
++        uint8_t *scratch = (uint8_t *)malloc(sizeof(*statOut));
++
++        if (scratch != NULL) { _SSFFSWipe(scratch, sizeof(*statOut)); free(scratch); }
++    }
+     SSF_FS_THREAD_SYNC_RELEASE(vol);
+ }
+ 

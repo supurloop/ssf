@@ -5,8 +5,8 @@ copy of `_storage/ssffs.c` or `_storage/ssffsr.c`. The module's own unit test is
 mutant is caught when the test fails or runs past the time limit in any of the module's builds.
 This shows that each promise is checked by a test, not only stated. The modules themselves
 never change. A few promises are checked by a tool instead (`tools/deadstack`,
-`tools/ctcheck`, `tools/fsrace`); their mutants survive the unit tests and are caught by the
-tool.
+`tools/ctcheck`, `tools/fsrace`, `tools/fsresources`); their mutants survive the unit tests
+and are caught by the tool.
 
 The hostile-image controls in `unittest/tools/fuzz/controls` do the same for the fuzzers (C03,
 C04).
@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 203, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 208, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -56,6 +56,7 @@ Caught-by: unit
 - `deadstack`: it survives the unit tests; `tools/deadstack/run.sh <patch>` must fail.
 - `ctcheck`: it survives the unit tests; `tools/ctcheck/ctcheck.py --patch <patch>` must fail.
 - `fsrace`: it survives the unit tests; `tools/fsrace/run.sh <patch>` must fail.
+- `fsresources`: it survives the unit tests; `tools/fsresources/run.sh <patch>` must fail.
 
 The script reports a patch that no longer applies as BROKEN, and an expected survivor that is
 now caught as NOW CAUGHT. Either one means the patch or this file needs an update.
@@ -67,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-203 mutants cover 73 of the 76 entries. The unit tests catch 183; the tools catch 11 more. The
+208 mutants cover 74 of the 76 entries. The unit tests catch 183; the tools catch 16 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -85,7 +86,7 @@ why.
 | C10 | Damage does not stop the volume | 2 | 2 |  |
 | C11 | Build and volume compatibility | 6 | 6 |  |
 | C12 | Thread safety | 5 | 3 | `ssffs_C12_size`, `ssffsr_C12_stat` |
-| C13 | No heap, bounded RAM | 0 | 0 | No mutant: see below |
+| C13 | No heap, bounded RAM | 5 | 0 | `ssffs_C13_heap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec` |
 | C14 | No busy loop | 2 | 2 |  |
 | C15 | Volumes are independent | 3 | 3 |  |
 | AR01 | Durability | 1 | 1 |  |
@@ -200,11 +201,15 @@ Caught by a tool:
 - `ssffs_C12_size`, `ssffsr_C12_stat`: a read-only call without the lock. The unit tests'
   threads see no wrong result; `tools/fsrace`, built with ThreadSanitizer, reports the race
   between its watcher thread (read-only calls only) and the writers, at both program units.
+- `ssffs_C13_heap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec`:
+  heap, static RAM, a frame 256 bytes larger, a VLA and recursion change no result. C13 is a
+  promise about the build, not behaviour: `tools/fsresources` compiles each module for
+  Cortex-M4 -Os at its doc's low and high configurations and fails on an allocator reference,
+  a .data or .bss section, a VLA or alloca, recursion, or a peak stack above the doc's range
+  (the heap one only with encryption, where the buffer's wipe keeps the allocation).
 
 ## Entries with no mutant
 
-- C13 (no heap, bounded RAM): a mutant that allocates would still pass. The promise is checked
-  by symbols and stack size, not by behaviour (`tools/stack-usage`).
 - AS09 (standard constructions, ssffs): a changed construction changes every tag and
   ciphertext. The unit test pins an image made outside SSF, which then fails, as it does for
   the key-derivation mutants (`ssffs_AS01_kcv`, `ssffs_AS10_6_siv_key`).

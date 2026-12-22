@@ -1,0 +1,17 @@
+Control: Append copies the record to a variable-length array first.
+Entry: C13
+Caught-by: fsresources
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2088,7 +2088,9 @@
+     }
+ 
+     start = vol->endOffset;
+-    if (_SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_DATA, 0, data, (uint16_t)dataLen) == false)
++    uint8_t copy[dataLen];
++    memcpy(copy, data, dataLen);
++    if (_SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_DATA, 0, copy, (uint16_t)dataLen) == false)
+     {
+         _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
+         return false;

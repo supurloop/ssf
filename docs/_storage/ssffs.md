@@ -508,6 +508,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.
 - Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.7–2.9 KB.
+  `tools/fsresources/run.sh` fails on a peak above this range, a heap call, static RAM,
+  recursion or a VLA.
 - `SSFFSVol_t` is caller-owned: about 44 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
   bytes with default sizes, plus 120 with encryption and a mutex with thread support (870 B to
   3.7 KB).

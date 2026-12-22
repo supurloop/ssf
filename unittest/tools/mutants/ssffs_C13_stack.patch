@@ -1,0 +1,15 @@
+Control: Mount's header search takes a buffer 256 bytes larger.
+Entry: C13
+Caught-by: fsresources
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1291,7 +1291,7 @@
+                                                        uint32_t *genOut, uint32_t *maxEraseOut)
+ {
+     SSFFSHeader_t hdr;
+-    uint8_t salt[SSF_FS_SALT_SIZE];
++    uint8_t salt[SSF_FS_SALT_SIZE + 256u];
+     uint32_t newest[SSF_FS_HDR_OURS + 1u];
+     bool isSeen[SSF_FS_HDR_OURS + 1u];
+     uint16_t i;

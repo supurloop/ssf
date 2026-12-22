@@ -1,0 +1,119 @@
+#!/bin/sh
+# Resource check of ssffs and ssffsr (spec C13): no heap, no static RAM, no recursion or VLA, and
+# a peak stack within the doc's Resources table. Each module is compiled with ssffssim (the port
+# the documented peaks name) and its dependencies for Cortex-M4 with arm-none-eabi-gcc -Os, as
+# tools/stack-usage does, at the two configurations its doc gives the range for:
+#   ssffs   low: no encryption, 4 sectors, 8 files; high: encryption, 32 sectors, 32 files
+#   ssffsr  low: no encryption, one consumer;       high: encryption, 4 consumers
+# and fails on
+#   - a VLA or alloca anywhere (-Werror=vla -Werror=alloca)
+#   - a reference from the module's object to malloc, calloc, realloc, free or another allocator
+#   - a .data or .bss section in the module's object (static RAM)
+#   - any recursion on a path from a public function (tools/stack-usage/stack.py cuts it)
+#   - a public function's worst-case stack (stack.py) above the upper end of the doc's Peak
+#     Stack range, the measured peak rounded to 0.1 KB as the doc rounds it
+#
+# Usage:  tools/fsresources/run.sh [<patch>]   with a patch (as in unittest/tools/mutants), the
+#                                              modules are patched first; the mutant is caught if
+#                                              the check fails
+# Env:    ARM_CC   compiler (default arm-none-eabi-gcc)
+# Exit:   0 if every configuration passes; 1 otherwise, each failure listed; 2 on a usage error.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+cc=${ARM_CC:-arm-none-eabi-gcc}
+[ $# -le 1 ] || { echo "usage: $0 [<patch>]" >&2; exit 2; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+mkdir "$work/src"
+cp "$root/_storage/ssffs.c" "$root/_storage/ssffsr.c" "$work/src/"
+if [ $# -gt 0 ]; then
+    patch="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+    (cd "$work/src" && git apply -p2 "$patch")
+fi
+
+fl="-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -std=gnu11 -Os"
+fl="$fl -ffunction-sections -fdata-sections -fstack-usage -fcallgraph-info=su"
+fl="$fl -Werror=vla -Werror=alloca -DSSF_CONFIG_HAVE_OPENSSL=0"
+fl="$fl -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0 -DSSF_CONFIG_ENABLE_UNIT_TESTS=0"
+inc="-I$root -I$root/_time -I$root/_codec -I$root/_crypto -I$root/_ecc -I$root/_edc"
+inc="$inc -I$root/_fsm -I$root/_debug -I$root/_storage -I$root/_struct -I$root/_ui"
+inc="$inc -I$root/_osal -I$root/_opt -I$root/_net"
+deps="$root/_storage/ssffssim.c $root/_edc/ssfcrc16.c $root/_edc/ssfcrc32.c"
+for f in prng aes crypt aessiv aescmac aesctr hkdf hmac sha2 sha1 sha3; do
+    deps="$deps $root/_crypto/ssf$f.c"
+done
+allocs='malloc|calloc|realloc|free|alloca|aligned_alloc|posix_memalign|memalign|valloc|_sbrk|sbrk'
+allocs="$allocs|strdup|strndup|_malloc_r|_calloc_r|_realloc_r|_free_r"
+
+# build NAME MODULE DEFINES...: compiles the module and its dependencies into $work/NAME
+build() {
+    name=$1 mod=$2
+    shift 2
+    mkdir "$work/$name"
+    for s in "$work/src/$mod.c" $deps; do
+        b=$(basename "$s" .c)
+        # shellcheck disable=SC2086
+        $cc $fl "$@" $inc -c "$s" -o "$work/$name/$b.o" -dumpbase "$b.c" \
+            -dumpdir "$work/$name/" >> "$work/$name/build.txt" 2>&1 || return 1
+    done
+}
+
+# check NAME MODULE DOC HEADER PREFIX: the checks on $work/NAME
+check() {
+    name=$1 mod=$2 doc=$3 header=$4 prefix=$5
+    ok=1
+    o="$work/$name/$mod.o"
+    bad=$("${cc%gcc}nm" -u "$o" | awk '{print $2}' | grep -xE "$allocs" | tr '\n' ' ' || true)
+    if [ -n "$bad" ]; then echo "$name: allocator referenced: $bad"; ok=0; fi
+    ram=$("${cc%gcc}size" -A "$o" | awk '$1 ~ /^\.(data|bss)/ && $2 > 0 {print $1 "=" $2}' | \
+        tr '\n' ' ')
+    if [ -n "$ram" ]; then echo "$name: static RAM: $ram"; ok=0; fi
+    entries=$(grep -oE "^[a-z0-9_]+ \**$prefix[A-Za-z0-9]*\(" "$root/_storage/$header" | \
+        grep -oE "$prefix[A-Za-z0-9]*" | grep -v 'UnitTest$' | sort -u)
+    # shellcheck disable=SC2086
+    python3 "$root/tools/stack-usage/stack.py" "$work/$name" $entries > "$work/$name/stack.txt"
+    if grep -q '^recursion cut' "$work/$name/stack.txt"; then
+        grep '^recursion cut' "$work/$name/stack.txt" | sed "s/^/$name: /"
+        ok=0
+    fi
+    if grep -q ': not found$' "$work/$name/stack.txt"; then
+        grep ': not found$' "$work/$name/stack.txt" | sed "s/^/$name: entry /"
+        ok=0
+    fi
+    peak=$(awk '/: peak [0-9]+ B$/ {if ($3 > p) {p = $3; f = $1}}
+        END {sub(/:$/, "", f); print p, f}' "$work/$name/stack.txt")
+    upper=$(grep -A2 '| Peak Stack |' "$root/docs/_storage/$doc" | tail -1 | \
+        awk -F'|' '{print $4}' | sed -E 's/.*[–-] *([0-9.]+) *KB.*/\1/')
+    verdict=$(echo "${peak% *} $upper" | awk '{kb = int($1 / 102.4 + 0.5) / 10;
+        print ((kb <= $2) ? "ok" : "over"), kb}')
+    echo "$name: peak ${peak% *} B (${verdict#* } KB) in ${peak#* }; doc limit $upper KB;" \
+        "$(echo "$entries" | wc -w) public functions"
+    if [ "${verdict% *}" != ok ]; then echo "$name: peak stack over the doc's $upper KB"; ok=0; fi
+    [ $ok = 1 ]
+}
+
+fs_lo="-DSSF_FS_ENABLE_ENCRYPTION=0 -DSSF_FS_MAX_SECTORS=4 -DSSF_FS_MAX_FILES=8"
+fs_hi="-DSSF_FS_ENABLE_ENCRYPTION=1 -DSSF_FS_MAX_SECTORS=32 -DSSF_FS_MAX_FILES=32"
+fsr_lo="-DSSF_FSR_ENABLE_ENCRYPTION=0 -DSSF_FSR_MAX_CONSUMERS=1"
+fsr_hi="-DSSF_FSR_ENABLE_ENCRYPTION=1 -DSSF_FSR_MAX_CONSUMERS=4"
+failed=0
+for cfg in fs_lo fs_hi fsr_lo fsr_hi; do
+    case $cfg in
+    fs_*) mod=ssffs doc=ssffs.md header=ssffs.h prefix=SSFFS ;;
+    *) mod=ssffsr doc=ssffsr.md header=ssffsr.h prefix=SSFFSR ;;
+    esac
+    eval "defs=\$$cfg"
+    # shellcheck disable=SC2086
+    if ! build "$cfg" "$mod" $defs; then
+        echo "$cfg: BUILD FAILED"
+        cat "$work/$cfg/build.txt"
+        failed=1
+        continue
+    fi
+    check "$cfg" "$mod" "$doc" "$header" "$prefix" || failed=1
+done
+[ $failed = 0 ] && echo "fsresources: pass" || echo "fsresources: FAILED"
+exit $failed

@@ -231,8 +231,8 @@ SUMMARY
 =====================================================================================================
 76 assurances.
 Implementation: MET 76, PARTLY 0, NOT MET 0
-Test: PROVEN 71, PARTLY 5, NONE 0
-  PARTLY: C03, C13, AS06, LR17, LS08
+Test: PROVEN 72, PARTLY 4, NONE 0
+  PARTLY: C03, AS06, LR17, LS08
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
 unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
@@ -291,9 +291,12 @@ C12    MET             PROVEN     Lock in each public wrapper. Lock mutants on w
                                   tools/fsrace (TSan, PU 1 and 16): 4 threads calling every public
                                   call on one volume of each module, and a watcher making only the
                                   read-only calls. Clean on the unmutated modules.
-C13    MET             PARTLY     No allocator symbol, no VLA; no static RAM. Cortex-M4 -Os peaks:
-                                  ssffs 1688 bytes, ssffsr 1256, inside the documented ranges. A
-                                  manual tool, not a test.
+C13    MET             PROVEN     tools/fsresources compiles each module with ssffssim for
+                                  Cortex-M4 -Os at its doc's low and high configurations; fails on
+                                  an allocator reference, .data/.bss, a VLA or alloca, recursion,
+                                  or a peak above the doc's range. Peaks 1.7-2.8 KB (ssffs), 1.2-2.8
+                                  KB (ssffsr), limit 2.9. 5 mutants (heap, static, stack, VLA,
+                                  recursion) survive the unit tests and fail the check.
 C14    MET             PROVEN     IS_BUSY polled once. Mutants caught in both; tests count the
                                   polls.
 C15    MET             PROVEN     NOT MET until FSR-8 was fixed. ssffsr has a threaded test of its
@@ -480,9 +483,9 @@ C15 Changed with FSR-8: ssffsr.md now allows overlapping Mounts of different vol
 T  TEST INFRASTRUCTURE
 =====================================================================================================
 T01 MET since T01 S5 (wip/fs_t01_plan.txt). wip/fs_t01_trace.txt lists each of the 76 entries with
-     its mutants and the unit tests that catch each (203 rows), generated from a TRACE run of
+     its mutants and the unit tests that catch each (221 rows), generated from a TRACE run of
      unittest/tools/mutants/run.sh by trace.py, which refuses a mutant that must be caught and has no
-     test. C13, AS09 and LS10 have no mutant; the README says why. The 49 Limits and N lines are by
+     test. AS09 and LS10 have no mutant; the README says why. The 49 Limits and N lines are by
      hand: 31 pinned by a named test, 10 not observable with the reason, 8 pointing to other rows.
      Writing the tests that were missing found FS-36 and the AR07 wording on Size.
 T02 PARTLY. 18 unit-test configurations ran: all pass (ssffs at PU 1 with an 8-byte work buffer
@@ -493,13 +496,13 @@ T03 PARTLY. The simulator cannot make marginal bits or leave a unit unreadable f
      one read fault, always bit 0. FS-32 needed a probe of its own.
 T04 PARTLY. Cut sweeps are wide, but a cut in a later operation with an erase in flight is not
      swept.
-T05 MET. unittest/tools/mutants (8335b8ae): 203 mutants cover 73 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 208 mutants cover 74 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
      states. The unit tests catch 183, 6 of them only since the tests added for this (f72a2d59) and
-     15 since item 17, C10, C02 and C01. 20 survive them: 9 for a reason argued in its README (a
+     15 since item 17, C10, C02 and C01. 25 survive them: 9 for a reason argued in its README (a
      second guard, a fault outside the spec, or only a refusal that writes nothing); 9 are caught
-     by tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10).
-     C13, AS09 and LS10 have no mutant, with the reason in the README. The fuzzers have 5 controls
+     by tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10); 5 by tools/fsresources
+     (C13). AS09 and LS10 have no mutant, with the reason in the README. The fuzzers have 7 controls
      of their own (unittest/tools/fuzz/controls).
 T06 MET. The fsfuzz model and the pinned ssffs image are independent; ssffsr keys, header tags
      and records are checked against vectors made outside SSF (fsr_oracle.h, item 17).

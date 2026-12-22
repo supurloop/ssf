@@ -1,0 +1,16 @@
+Control: Stat counts its calls in a static variable.
+Entry: C13
+Caught-by: fsresources
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4253,6 +4253,9 @@
+     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+     SSF_REQUIRE(statOut != NULL);
+ 
++    static volatile uint32_t calls;
++
++    calls++;
+     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+     _SSFFSStatBody(vol, statOut);
+     SSF_FS_THREAD_SYNC_RELEASE(vol);

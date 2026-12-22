@@ -27,9 +27,9 @@ HEAD = '''SSFFS AND SSFFSR: TRACEABILITY (spec T01)
 =========================================
 Each C, AR, AS, LR and LS entry of wip/fs_fsr_assurance_spec.txt with the mutants that break it
 (unittest/tools/mutants) and what catches each: the unit tests that fail (the case under
-SSFFSUnitTest() or SSFFSRUnitTest(), in the builds of run.sh), or tools/ctcheck, tools/deadstack
-or tools/fsrace, or the README's reason why it survives (argued). A test named here is one that
-fails when the entry's promise is broken; other tests may cover the entry too.
+SSFFSUnitTest() or SSFFSRUnitTest(), in the builds of run.sh), or tools/ctcheck, tools/deadstack,
+tools/fsrace or tools/fsresources, or the README's reason why it survives (argued). A test named
+here is one that fails when the entry's promise is broken; other tests may cover the entry too.
 Regenerate: TRACE=<file> unittest/tools/mutants/run.sh, then unittest/tools/mutants/trace.py <file>.
 '''
 

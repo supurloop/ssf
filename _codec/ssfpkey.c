@@ -390,6 +390,137 @@ static bool _SSFPKeyDecodeMLDSA(const uint8_t *inner, uint32_t innerLen, SSFPKey
 }
 #endif /* _SSF_PKEY_MLDSA */
 
+#if _SSF_PKEY_MLDSA
+/* --------------------------------------------------------------------------------------------- */
+/* Maps an id-ml-dsa-44 / 65 / 87 OID to its key type; SSF_PKEY_TYPE_NONE for any other OID.     */
+/* --------------------------------------------------------------------------------------------- */
+static SSFPKeyType_t _SSFPKeyMLDSAOidType(const uint8_t *oid, uint32_t oidLen)
+{
+    uint8_t last;
+
+    SSF_REQUIRE(oid != NULL);
+
+    /* Is it not the ML-DSA stem and one more byte? */
+    if ((oidLen != (sizeof(_SSFPKeyOidMLDSAStem) + 1u)) ||
+        (memcmp(oid, _SSFPKeyOidMLDSAStem, sizeof(_SSFPKeyOidMLDSAStem)) != 0))
+    {
+        /* Yes */
+        return SSF_PKEY_TYPE_NONE;
+    }
+    /* No, the last byte names the set */
+    last = oid[sizeof(_SSFPKeyOidMLDSAStem)];
+    if (last == 0x11u) return SSF_PKEY_TYPE_MLDSA44;
+    if (last == 0x12u) return SSF_PKEY_TYPE_MLDSA65;
+    if (last == 0x13u) return SSF_PKEY_TYPE_MLDSA87;
+    return SSF_PKEY_TYPE_NONE;
+}
+#endif /* _SSF_PKEY_MLDSA */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads a PKCS#8 AlgorithmIdentifier at seq: RSA with NULL, EC with an enabled named curve,     */
+/* Ed25519 and ML-DSA with no parameters. Returns true with the key type (for EC, the curve's),  */
+/* else false.                                                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPKeyPKCS8Alg(SSFASN1Cursor_t *seq, SSFPKeyType_t *typeOut)
+{
+    SSFASN1Cursor_t alg;
+    const uint8_t *oid;
+    uint32_t oidLen;
+    const uint8_t *curveOid;
+    uint32_t curveOidLen;
+
+    SSF_REQUIRE(seq != NULL);
+    SSF_REQUIRE(typeOut != NULL);
+
+    *typeOut = SSF_PKEY_TYPE_NONE;
+    if ((!SSFASN1DecOpenConstructed(seq, SSF_ASN1_TAG_SEQUENCE, &alg, seq)) ||
+        (!SSFASN1DecGetOIDRaw(&alg, &oid, &oidLen, &alg))) return false;
+    /* Is it RSA, which has NULL parameters? */
+    if (_SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidRSA, sizeof(_SSFPKeyOidRSA)))
+    {
+        /* Yes */
+        if (!SSFASN1DecGetNull(&alg, &alg)) return false;
+        *typeOut = SSF_PKEY_TYPE_RSA;
+    }
+    /* No, is it EC, whose parameter is the curve? */
+    else if (_SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidEC, sizeof(_SSFPKeyOidEC)))
+    {
+        /* Yes */
+        if (!SSFASN1DecGetOIDRaw(&alg, &curveOid, &curveOidLen, &alg)) return false;
+        *typeOut = _SSFPKeyCurveType(curveOid, curveOidLen);
+    }
+    /* No, is it Ed25519? */
+    else if (_SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidEd25519, sizeof(_SSFPKeyOidEd25519)))
+    {
+        /* Yes */
+        *typeOut = SSF_PKEY_TYPE_ED25519;
+    }
+#if _SSF_PKEY_MLDSA
+    /* No, ML-DSA or unknown */
+    else *typeOut = _SSFPKeyMLDSAOidType(oid, oidLen);
+#endif /* _SSF_PKEY_MLDSA */
+    /* Is the algorithm known and not followed by unexpected parameters? */
+    return ((*typeOut != SSF_PKEY_TYPE_NONE) && (SSFASN1DecIsEmpty(&alg)));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads what follows a PKCS#8 privateKey at seq: optional attributes [0], skipped, and an       */
+/* optional publicKey [1] (v2 only, whole bytes), then the end. Returns true with *pubOut the    */
+/* key's bytes, or NULL without one; false if malformed.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPKeyPKCS8Tail(SSFASN1Cursor_t *seq, uint64_t version, const uint8_t **pubOut,
+                              uint32_t *pubLenOut)
+{
+    uint16_t tag;
+
+    SSF_REQUIRE(seq != NULL);
+    SSF_REQUIRE(pubOut != NULL);
+    SSF_REQUIRE(pubLenOut != NULL);
+
+    *pubOut = NULL;
+    *pubLenOut = 0;
+    /* Are attributes [0] present? */
+    if ((SSFASN1DecPeekTag(seq, &tag)) && (tag == SSF_PKEY_TAG_ATTRS))
+    {
+        /* Yes, skip them */
+        if (!SSFASN1DecSkip(seq, seq)) return false;
+    }
+    /* Is publicKey [1] present? */
+    if ((SSFASN1DecPeekTag(seq, &tag)) && (tag == SSF_PKEY_TAG_PKCS8PUB))
+    {
+        /* Yes, it is allowed only in v2 and must be a whole-byte BIT STRING */
+        if ((version != 1u) ||
+            (!SSFASN1DecGetTLV(seq, &tag, pubOut, pubLenOut, seq)) ||
+            (*pubLenOut < 1u) || ((*pubOut)[0] != 0u)) return false;
+        (*pubOut)++;
+        (*pubLenOut)--;
+    }
+    return SSFASN1DecIsEmpty(seq);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Decodes an Ed25519 CurvePrivateKey ::= OCTET STRING (the 32-byte seed), RFC 8410, setting     */
+/* priv and the derived pub.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPKeyDecodeEd25519(const uint8_t *inner, uint32_t innerLen, SSFPKey_t *keyOut)
+{
+    SSFASN1Cursor_t c = { inner, innerLen };
+    const uint8_t *seed;
+    uint32_t seedLen;
+
+    SSF_REQUIRE(inner != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+
+    if ((!SSFASN1DecGetOctetString(&c, &seed, &seedLen, &c)) || (!SSFASN1DecIsEmpty(&c)) ||
+        (seedLen != SSF_ED25519_SEED_SIZE)) return false;
+    memcpy(keyOut->priv, seed, SSF_ED25519_SEED_SIZE);
+    keyOut->privLen = SSF_ED25519_SEED_SIZE;
+    SSFEd25519PubKeyFromSeed(keyOut->priv, keyOut->pub);
+    keyOut->pubLen = SSF_ED25519_PUB_KEY_SIZE;
+    keyOut->type = SSF_PKEY_TYPE_ED25519;
+    return true;
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Decodes PKCS#8 PrivateKeyInfo (v1) / OneAsymmetricKey (v2), RFC 5208 / RFC 5958.              */
 /* --------------------------------------------------------------------------------------------- */
@@ -397,22 +528,13 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
 {
     SSFASN1Cursor_t cur = { der, (uint32_t)derLen };
     SSFASN1Cursor_t seq;
-    SSFASN1Cursor_t alg;
     SSFASN1Cursor_t next;
     uint64_t version;
-    const uint8_t *oid;
-    uint32_t oidLen;
-    const uint8_t *curveOid = NULL;
-    uint32_t curveOidLen = 0;
     const uint8_t *inner;
     uint32_t innerLen;
-    const uint8_t *pub = NULL;
-    uint32_t pubLen = 0;
-    uint16_t tag;
-    bool isRSA;
-    bool isEC;
-    bool isEd;
-    SSFPKeyType_t mldsaType = SSF_PKEY_TYPE_NONE;
+    const uint8_t *pub;
+    uint32_t pubLen;
+    SSFPKeyType_t type;
 
     SSF_REQUIRE(der != NULL);
     SSF_REQUIRE(keyOut != NULL);
@@ -422,98 +544,32 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     if (!SSFASN1DecIsEmpty(&next)) return false;
     /* Is the version missing or not v1 or v2? */
     if ((!SSFASN1DecGetIntU64(&seq, &version, &seq)) || (version > 1u)) return false;
-
-    /* AlgorithmIdentifier: RSA with NULL, EC with a named curve, Ed25519 and ML-DSA with none */
-    if (!SSFASN1DecOpenConstructed(&seq, SSF_ASN1_TAG_SEQUENCE, &alg, &seq)) return false;
-    if (!SSFASN1DecGetOIDRaw(&alg, &oid, &oidLen, &alg)) return false;
-    isRSA = _SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidRSA, sizeof(_SSFPKeyOidRSA));
-    isEC = _SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidEC, sizeof(_SSFPKeyOidEC));
-    isEd = _SSFPKeyOidIs(oid, oidLen, _SSFPKeyOidEd25519, sizeof(_SSFPKeyOidEd25519));
-    if ((isRSA) && (!SSFASN1DecGetNull(&alg, &alg))) return false;
-    if ((isEC) && (!SSFASN1DecGetOIDRaw(&alg, &curveOid, &curveOidLen, &alg))) return false;
-#if _SSF_PKEY_MLDSA
-    /* Is it one of the three ML-DSA OIDs? */
-    if ((oidLen == (sizeof(_SSFPKeyOidMLDSAStem) + 1u)) &&
-        (memcmp(oid, _SSFPKeyOidMLDSAStem, sizeof(_SSFPKeyOidMLDSAStem)) == 0))
-    {
-        /* Yes, the last byte names the set */
-        uint8_t last = oid[sizeof(_SSFPKeyOidMLDSAStem)];
-
-        if (last == 0x11u) mldsaType = SSF_PKEY_TYPE_MLDSA44;
-        else if (last == 0x12u) mldsaType = SSF_PKEY_TYPE_MLDSA65;
-        else if (last == 0x13u) mldsaType = SSF_PKEY_TYPE_MLDSA87;
-    }
-#endif /* _SSF_PKEY_MLDSA */
-    /* Is the algorithm unknown or followed by unexpected parameters? */
-    if ((!(isRSA || isEC || isEd || (mldsaType != SSF_PKEY_TYPE_NONE))) ||
-        (!SSFASN1DecIsEmpty(&alg))) return false;
-
+    /* The algorithm, the key, then any attributes and public key */
+    if (!_SSFPKeyPKCS8Alg(&seq, &type)) return false;
     if (!SSFASN1DecGetOctetString(&seq, &inner, &innerLen, &seq)) return false;
+    if (!_SSFPKeyPKCS8Tail(&seq, version, &pub, &pubLen)) return false;
 
-    /* Are attributes [0] present? */
-    if ((SSFASN1DecPeekTag(&seq, &tag)) && (tag == SSF_PKEY_TAG_ATTRS))
+    switch (type)
     {
-        /* Yes, skip them */
-        if (!SSFASN1DecSkip(&seq, &seq)) return false;
-    }
-    /* Is publicKey [1] present? */
-    if ((SSFASN1DecPeekTag(&seq, &tag)) && (tag == SSF_PKEY_TAG_PKCS8PUB))
-    {
-        /* Yes, it is allowed only in v2 and must be a whole-byte BIT STRING */
-        if ((version != 1u) ||
-            (!SSFASN1DecGetTLV(&seq, &tag, &pub, &pubLen, &seq)) ||
-            (pubLen < 1u) || (pub[0] != 0u)) return false;
-        pub++;
-        pubLen--;
-    }
-    if (!SSFASN1DecIsEmpty(&seq)) return false;
-
-    /* Is the key RSA? */
-    if (isRSA)
-    {
-        /* Yes, refuse a public key that cannot be checked without re-encoding it */
-        if (pub != NULL) return false;
-        return _SSFPKeyDecodePKCS1(inner, innerLen, keyOut);
-    }
+    case SSF_PKEY_TYPE_RSA:
+        /* Refuse a public key that cannot be checked without re-encoding the key */
+        return ((pub == NULL) && _SSFPKeyDecodePKCS1(inner, innerLen, keyOut));
 #if _SSF_PKEY_MLDSA
-    /* Is the key ML-DSA? */
-    if (mldsaType != SSF_PKEY_TYPE_NONE)
-    {
-        /* Yes, refuse a public key, which only a key generation could check */
-        if (pub != NULL) return false;
-        return _SSFPKeyDecodeMLDSA(inner, innerLen, mldsaType, keyOut);
-    }
+    case SSF_PKEY_TYPE_MLDSA44:
+    case SSF_PKEY_TYPE_MLDSA65:
+    case SSF_PKEY_TYPE_MLDSA87:
+        /* Refuse a public key, which only a key generation could check */
+        return ((pub == NULL) && _SSFPKeyDecodeMLDSA(inner, innerLen, type, keyOut));
 #endif /* _SSF_PKEY_MLDSA */
-    /* Is the key EC? */
-    if (isEC)
-    {
-        /* Yes, decode the SEC 1 key under the wrapper's curve */
-        SSFPKeyType_t type = _SSFPKeyCurveType(curveOid, curveOidLen);
-        if (type == SSF_PKEY_TYPE_NONE) return false;
+    case SSF_PKEY_TYPE_ED25519:
+        if (!_SSFPKeyDecodeEd25519(inner, innerLen, keyOut)) return false;
+        break;
+    default:
+        /* EC: the SEC 1 key under the wrapper's curve */
         if (!_SSFPKeyDecodeSEC1(inner, innerLen, type, keyOut)) return false;
+        break;
     }
-    else
-    {
-        /* No, Ed25519: CurvePrivateKey ::= OCTET STRING (the 32-byte seed), RFC 8410 */
-        SSFASN1Cursor_t c = { inner, innerLen };
-        const uint8_t *seed;
-        uint32_t seedLen;
-
-        if ((!SSFASN1DecGetOctetString(&c, &seed, &seedLen, &c)) || (!SSFASN1DecIsEmpty(&c)) ||
-            (seedLen != SSF_ED25519_SEED_SIZE)) return false;
-        memcpy(keyOut->priv, seed, SSF_ED25519_SEED_SIZE);
-        keyOut->privLen = SSF_ED25519_SEED_SIZE;
-        SSFEd25519PubKeyFromSeed(keyOut->priv, keyOut->pub);
-        keyOut->pubLen = SSF_ED25519_PUB_KEY_SIZE;
-        keyOut->type = SSF_PKEY_TYPE_ED25519;
-    }
-    /* Does a public key in the file differ from the derived one? */
-    if ((pub != NULL) && ((pubLen != keyOut->pubLen) || (memcmp(pub, keyOut->pub, pubLen) != 0)))
-    {
-        /* Yes, refuse the key */
-        return false;
-    }
-    return true;
+    return _SSFPKeyPubMatches(pub, pubLen, keyOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -1177,6 +1177,21 @@ static void _UTMldsaSet(SSFPKeyType_t type, SSFMLDSAParam_t p, size_t pkSize, si
     SSF_ASSERT(SSFPKeyFromMLDSA(type, bad, skSize, &key) == false);
     SSF_ASSERT(_UTAllZero(&key, sizeof(key)));
 
+    /* The set's OID with one more byte, refused */
+    SSF_ASSERT((seedDer[1] == 0x34u) && (seedDer[6] == 0x0Bu) && (seedDer[8] == 0x09u));
+    memcpy(bad, seedDer, 18u);
+    bad[1] = 0x35u;
+    bad[6] = 0x0Cu;
+    bad[8] = 0x0Au;
+    bad[18] = 0x01u;
+    memcpy(&bad[19], &seedDer[18], 36u);
+    _UTRefuseDER(bad, 55u);
+    memcpy(&bad[18], &seedDer[18], 36u);
+    bad[1] = 0x34u;
+    bad[6] = 0x0Bu;
+    bad[8] = 0x09u;
+    SSF_ASSERT(SSFPKeyDecodeDER(bad, 54u, &key));                      /* control */
+
     /* Seed form refusals */
     memcpy(bad, seedDer, 54u);
     bad[20] = 0x81u;                                                    /* [1] is no seed */
@@ -1403,6 +1418,53 @@ void SSFPKeyUnitTest(void)
     _UTTLV(&inner, 0x04u, _pkEd25519Seed, 32u);
     _UTPKCS8(&d, 0u, _utOidX25519, sizeof(_utOidX25519), 0u, NULL, 0, inner.b, inner.len, NULL, 0);
     _UTRefuseDER(d.b, d.len);
+
+    /* ======== PKCS#8 structure, each refused with an otherwise good key ======== */
+    {
+        _UTDer_t extra;
+        static const uint8_t nullTLV[] = { 0x05u, 0x00u };
+
+        /* Control: an Ed25519 v1 key and a v2 key with its public key */
+        _UTPKCS8(&d, 0u, _utOidEd25519, sizeof(_utOidEd25519), 0u, NULL, 0, inner.b, inner.len,
+                 NULL, 0);
+        SSF_ASSERT(SSFPKeyDecodeDER(d.b, d.len, &key));
+        memset(&extra, 0, sizeof(extra));
+        _UTByte(&extra, 0x81u); _UTByte(&extra, 33u); _UTByte(&extra, 0x00u);
+        _UTPut(&extra, _pkEd25519Pub, 32u);
+        _UTPKCS8(&d, 1u, _utOidEd25519, sizeof(_utOidEd25519), 0u, NULL, 0, inner.b, inner.len,
+                 extra.b, extra.len);
+        SSF_ASSERT(SSFPKeyDecodeDER(d.b, d.len, &key));
+        _UTCheckEd25519(&key);
+        /* A public key [1] whose unused-bits count is not 0 */
+        extra.b[2] = 0x01u;
+        _UTPKCS8(&d, 1u, _utOidEd25519, sizeof(_utOidEd25519), 0u, NULL, 0, inner.b, inner.len,
+                 extra.b, extra.len);
+        _UTRefuseDER(d.b, d.len);
+        /* An element after the last field */
+        _UTPKCS8(&d, 0u, _utOidEd25519, sizeof(_utOidEd25519), 0u, NULL, 0, inner.b, inner.len,
+                 nullTLV, sizeof(nullTLV));
+        _UTRefuseDER(d.b, d.len);
+        /* An element after the Ed25519 seed */
+        memset(&extra, 0, sizeof(extra));
+        _UTPut(&extra, inner.b, inner.len);
+        _UTPut(&extra, nullTLV, sizeof(nullTLV));
+        _UTPKCS8(&d, 0u, _utOidEd25519, sizeof(_utOidEd25519), 0u, NULL, 0, extra.b, extra.len,
+                 NULL, 0);
+        _UTRefuseDER(d.b, d.len);
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+        /* A SEC 1 key that names its own curve, under an EC wrapper with no curve or under */
+        /* an unknown algorithm                                                            */
+        _UTSEC1(&extra, 1u, _pkP256Priv, 32u, _utOidP256, sizeof(_utOidP256), NULL, 0);
+        _UTPKCS8(&d, 0u, _utOidEC, sizeof(_utOidEC), 0x06u, _utOidP256, sizeof(_utOidP256),
+                 extra.b, extra.len, NULL, 0);
+        SSF_ASSERT(SSFPKeyDecodeDER(d.b, d.len, &key));                   /* control */
+        _UTPKCS8(&d, 0u, _utOidEC, sizeof(_utOidEC), 0u, NULL, 0, extra.b, extra.len, NULL, 0);
+        _UTRefuseDER(d.b, d.len);
+        _UTPKCS8(&d, 0u, _utOidX25519, sizeof(_utOidX25519), 0u, NULL, 0, extra.b, extra.len,
+                 NULL, 0);
+        _UTRefuseDER(d.b, d.len);
+#endif
+    }
 
 #if SSF_EC_CONFIG_ENABLE_P256 == 1 /* The built forms below use P-256 key material */
     /* ======== SEC 1 built forms ======== */

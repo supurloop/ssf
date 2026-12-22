@@ -7,7 +7,7 @@ Scope  : _codec/ssfpkey.c (1113 lines, 32 functions). Two functions above CC 20:
 Goal   : no function above CC 20; the same accepted keys and the same results for every input;
          public API (ssfpkey.h) unchanged; no M4 stack peak or size growth the plan does not
          justify.
-Status : K1 done; K2 next.
+Status : K1-K2 done; closing checks next.
 
 APPROACH
 --------
@@ -74,6 +74,30 @@ K1. SEC1: the parameters [0] block (named curve agreeing with any wrapper curve)
 K2. PKCS8: the AlgorithmIdentifier as a helper returning the algorithm (RSA, EC with its
     curve OID, Ed25519, or an ML-DSA set); the attributes and publicKey [1] tail as a helper;
     the Ed25519 CurvePrivateKey body as a helper. Expected PKCS8 ~12.
+                                                                                   DONE
+    Result: _SSFPKeyPKCS8Alg(&seq, &type) (9) returns the key type, for EC the wrapper's curve
+      already resolved (an unknown or unbuilt curve now fails there rather than after the
+      tail: only the order of refusals changes); _SSFPKeyMLDSAOidType (6); _SSFPKeyPKCS8Tail
+      (10: attributes, publicKey [1], end); _SSFPKeyDecodeEd25519 (4). PKCS8 46 -> 18, a
+      switch on the type; the public key check is _SSFPKeyPubMatches from K1.
+      M4: PKCS8 frame 160 -> 136 B; peaks DecodePEM 12192 -> 12168, DecodeDER 12168 -> 12144;
+      text 4320 -> 4344 B (baseline 4340, +4).
+      Tests: scratch builds default, P-256 off, P-384 off, RSA off, ML-DSA off: all pass.
+      Mutants: 35, in default, ML-DSA off, RSA off, P-256 off, P-384 off and ML-DSA-44 on.
+        Gaps, from before, pinned with otherwise good keys and a decoding control:
+          a_curve   an EC AlgorithmIdentifier without its curve OID, the SEC 1 key naming
+                    the curve itself
+          a_ret     the same SEC 1 key under an unknown algorithm (X25519)
+          e_oct     an element after the Ed25519 seed
+          t_end     an element after the last PKCS#8 field
+          t_unused  a publicKey [1] whose unused-bits byte is 1 (the rest the right key)
+          o_len     an ML-DSA OID one byte longer than the set's (stem, set byte, 0x01)
+        Equivalent: k_inner, t_skip (a privateKey or attributes element that fails to read,
+          ignored: the cursor stays on it and the end check refuses); t_len (an empty [1]
+          without its length check: the length wraps and the match check refuses; for RSA
+          and ML-DSA any [1] is refused).
+        By configuration: o_44 in the default build (ML-DSA-44 is off by default; caught with
+          it on); the ML-DSA, RSA, P-256 and P-384 mutants where that algorithm is off.
 
 CHECKS FOR EACH ITEM
 --------------------

@@ -965,6 +965,11 @@ static void _SSFHTTPCUTRequest(void)
                                           "Connection: close\r\n\r\n"));
     opts.keepAliveIdle = SSF_HTTPC_UT_LONG;
 
+    /* Methods are case-sensitive (RFC 9110 9.1): "post" with no body carries no Content-Length */
+    _SSFHTTPCUTReq(&req, "post", "/");
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, "post / HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE
+                                          "\r\n"));
+
     /* Reserved field names, in any case, are refused */
     for (i = 0; i < (sizeof(reserved) / sizeof(reserved[0])); i++)
     {
@@ -1039,6 +1044,27 @@ static void _SSFHTTPCUTRequest(void)
     opts.keepAliveIdle = SSF_HTTPC_UT_LONG;
     req.bodyOutFnOpt = NULL;
     req.bodyStreamLen = 0;
+
+    /* A head exactly filling the tx buffer is taken; every size that cuts its Accept-Encoding */
+    /* or final empty line is refused                                                        */
+    {
+        uint32_t full;
+        uint32_t k;
+
+        _SSFHTTPCUTReq(&req, "GET", target);
+        full = (uint32_t)(strlen("GET ") + strlen(target) +
+                          strlen(" HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "\r\n"));
+        SSF_ASSERT((full - (uint32_t)strlen(SSF_HTTPC_UT_AE "\r\n")) >
+                   SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE);
+        opts.txBufSize = full;
+        SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL));
+        for (k = 1u; k <= (uint32_t)strlen(SSF_HTTPC_UT_AE "\r\n"); k++)
+        {
+            opts.txBufSize = full - k;
+            SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+        }
+        opts.txBufSize = 512u;
+    }
 
     /* Head plus body exactly filling the tx buffer, and one byte over */
     memset(body, 'z', sizeof(body));

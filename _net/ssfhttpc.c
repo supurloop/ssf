@@ -448,6 +448,84 @@ static bool _SSFHTTPCAddDecField(uint8_t *bufOut, size_t bufSize, size_t *lenInO
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true with req's fields appended to the head, *isAcceptEncodingOut set if one is       */
+/* Accept-Encoding; false if one is a field ssfhttpc owns, refused, or too large.                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCAddAppFields(uint8_t *bufOut, size_t bufSize, size_t *lenInOut,
+                                  const SSFHTTPCReq_t *req, bool *isAcceptEncodingOut)
+{
+    uint32_t i;
+
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(lenInOut != NULL);
+    SSF_REQUIRE(req != NULL);
+    SSF_REQUIRE(isAcceptEncodingOut != NULL);
+
+    for (i = 0; i < req->fieldCount; i++)
+    {
+        SSF_REQUIRE(req->fieldsOpt[i].name != NULL);
+        SSF_REQUIRE(req->fieldsOpt[i].value != NULL);
+
+        /* Is the field one ssfhttpc owns, or refused or too large? */
+        if (_SSFHTTPCIsOneOf(req->fieldsOpt[i].name, _ssfhttpcReserved,
+                             sizeof(_ssfhttpcReserved) / sizeof(_ssfhttpcReserved[0]), true) ||
+            (SSFHTTPHdrReqAddField(bufOut, bufSize, lenInOut, req->fieldsOpt[i].name,
+                                   req->fieldsOpt[i].value) == false))
+        {
+            /* Yes */
+            return false;
+        }
+        if (SSFMatchStrI(req->fieldsOpt[i].name, "Accept-Encoding")) *isAcceptEncodingOut = true;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with Accept-Encoding: identity unless isAcceptEncoding, then req's body framing  */
+/* field (if any), appended to the head; false if refused or too large.                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCAddFramingField(uint8_t *bufOut, size_t bufSize, size_t *lenInOut,
+                                     const SSFHTTPCReq_t *req, bool isAcceptEncoding)
+{
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(lenInOut != NULL);
+    SSF_REQUIRE(req != NULL);
+
+    /* Without Accept-Encoding any coding is accepted (RFC 9110 12.5.3): no room for identity? */
+    if ((isAcceptEncoding == false) &&
+        (SSFHTTPHdrReqAddField(bufOut, bufSize, lenInOut, "Accept-Encoding", "identity") ==
+         false))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No, is the body streamed with an unknown length (RFC 9110 8.6, RFC 9112 6.1)? */
+    if ((req->bodyOutFnOpt != NULL) && (req->bodyStreamLen == SSF_HTTPC_LEN_UNKNOWN))
+    {
+        /* Yes, chunked */
+        return SSFHTTPHdrReqAddField(bufOut, bufSize, lenInOut, "Transfer-Encoding", "chunked");
+    }
+    /* No, is it streamed with a known length? */
+    if (req->bodyOutFnOpt != NULL)
+    {
+        /* Yes, its length */
+        return _SSFHTTPCAddDecField(bufOut, bufSize, lenInOut, "Content-Length",
+                                    req->bodyStreamLen);
+    }
+    /* No, is it in memory, or none for a method that carries content? */
+    if ((req->bodyOpt != NULL) ||
+        _SSFHTTPCIsOneOf(req->method, _ssfhttpcContentMethods,
+                         sizeof(_ssfhttpcContentMethods) / sizeof(_ssfhttpcContentMethods[0]),
+                         false))
+    {
+        /* Yes, Content-Length, even 0 */
+        return _SSFHTTPCAddDecField(bufOut, bufSize, lenInOut, "Content-Length", req->bodyLen);
+    }
+    /* No, no body and no framing field */
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true with the request head built in conn's tx buffer, length in *lenOut, else false.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPCBuildHead(const SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req,
@@ -456,7 +534,6 @@ static bool _SSFHTTPCBuildHead(const SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *
     uint8_t *buf = conn->txBuf;
     size_t size = conn->opts.txBufSize;
     size_t len;
-    uint32_t i;
     uint16_t hostPort = conn->port;
     bool isAcceptEncoding = false;
 
@@ -481,61 +558,13 @@ static bool _SSFHTTPCBuildHead(const SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *
         return false;
     }
 
-    /* The app's fields, none of which may be one ssfhttpc owns */
-    for (i = 0; i < req->fieldCount; i++)
-    {
-        SSF_REQUIRE(req->fieldsOpt[i].name != NULL);
-        SSF_REQUIRE(req->fieldsOpt[i].value != NULL);
-
-        /* Is the field one ssfhttpc owns, or refused or too large? */
-        if (_SSFHTTPCIsOneOf(req->fieldsOpt[i].name, _ssfhttpcReserved,
-                             sizeof(_ssfhttpcReserved) / sizeof(_ssfhttpcReserved[0]), true) ||
-            (SSFHTTPHdrReqAddField(buf, size, &len, req->fieldsOpt[i].name,
-                                   req->fieldsOpt[i].value) == false))
-        {
-            /* Yes */
-            return false;
-        }
-        if (SSFMatchStrI(req->fieldsOpt[i].name, "Accept-Encoding")) isAcceptEncoding = true;
-    }
-
-    /* Without Accept-Encoding any coding is accepted (RFC 9110 12.5.3): no room for identity? */
-    if ((isAcceptEncoding == false) &&
-        (SSFHTTPHdrReqAddField(buf, size, &len, "Accept-Encoding", "identity") == false))
+    /* Are the app's fields, or the framing field, refused or too large? */
+    if ((_SSFHTTPCAddAppFields(buf, size, &len, req, &isAcceptEncoding) == false) ||
+        (_SSFHTTPCAddFramingField(buf, size, &len, req, isAcceptEncoding) == false))
     {
         /* Yes */
         return false;
     }
-
-    /* Is the body streamed (RFC 9110 8.6, RFC 9112 6.1)? */
-    if (req->bodyOutFnOpt != NULL)
-    {
-        /* Yes, is its length unknown? */
-        if (req->bodyStreamLen == SSF_HTTPC_LEN_UNKNOWN)
-        {
-            /* Yes, chunked */
-            if (SSFHTTPHdrReqAddField(buf, size, &len, "Transfer-Encoding", "chunked") == false)
-            { return false; }
-        }
-        else
-        {
-            /* No, its length */
-            if (_SSFHTTPCAddDecField(buf, size, &len, "Content-Length",
-                                     req->bodyStreamLen) == false)
-            { return false; }
-        }
-    }
-    /* No, is it in memory, or none for a method that carries content? */
-    else if ((req->bodyOpt != NULL) ||
-             _SSFHTTPCIsOneOf(req->method, _ssfhttpcContentMethods,
-                              sizeof(_ssfhttpcContentMethods) /
-                              sizeof(_ssfhttpcContentMethods[0]), false))
-    {
-        /* Yes, Content-Length, even 0 */
-        if (_SSFHTTPCAddDecField(buf, size, &len, "Content-Length", req->bodyLen) == false)
-        { return false; }
-    }
-    else { /* No, no body and no framing field */ }
 
     /* Is reuse unwanted (RFC 9112 9.6), with no room to say so? */
     if ((conn->opts.keepAliveIdle == 0u) &&

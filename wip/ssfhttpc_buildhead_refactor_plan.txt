@@ -1,0 +1,60 @@
+SSFHTTPC REQUEST HEAD REFACTOR PLAN
+===================================
+Date   : 2026-12-22
+Scope  : _net/ssfhttpc.c: _SSFHTTPCBuildHead, CC 22 (request line and Host, User-Agent, the
+         app's fields, Accept-Encoding, the body framing field, Connection: close; RFC 9110 7.2,
+         8.6, 12.5.3; RFC 9112 3.2, 6.1, 9.6). Caller: SSFHTTPCRequest.
+Goal   : CC <= 20; for every connection and request, the same result, head length and tx buffer
+         bytes; no larger peak stack.
+Status : DONE (B1-B2).
+
+Baseline (M4, HEAD 28b70a16)
+  text 8722 B (ssfhttpc.o). _SSFHTTPCBuildHead is inlined into SSFHTTPCRequest (frame 104 B).
+  Peaks: SSFHTTPCRequest 1016 B, SSFHTTPCTask 1464 B, SSFSMTask 976 B. Test: ssfhttpc_ut
+  passes.
+
+B1. The app's fields (each refused if ssfhttpc owns it, else appended; whether one is
+    Accept-Encoding returned) are _SSFHTTPCAddAppFields(buf, size, lenInOut, req,
+    isAcceptEncodingOut).
+B2. Accept-Encoding: identity unless the app gave Accept-Encoding, then the body framing field
+    (Transfer-Encoding: chunked for a stream of unknown length, Content-Length for a stream of
+    known length, for an in-memory body, or 0 for a method that carries content; none
+    otherwise) is _SSFHTTPCAddFramingField(buf, size, lenInOut, req, isAcceptEncoding). The
+    fields keep their order.
+
+Checks: ssfhttpc_ut, ssfawsprov_ut; features.sh httpc1, httpc64, httpcfloor; warning builds;
+mutants; M4 text, frame and peaks; namecheck; columns.
+Differential: _SSFHTTPCBuildHead of the old and new ssfhttpc.c lifted out as text into one
+  harness, with what both call lifted once from the old file (_SSFHTTPCIsOneOf,
+  _SSFHTTPCAddDecField and the reserved and content-method tables); real ssfhttphdr.
+  Generated connections and requests (tx buffer sizes from tiny to ample; default and other
+  ports, http and https; host names; User-Agent or none; methods with and without content,
+  bad tokens; targets; 0..5 app fields, reserved names in any case, Accept-Encoding, bad names
+  and values; streamed bodies of unknown and known length, in-memory bodies, none;
+  keepAliveIdle 0 or not); result, head length and the whole tx buffer (pre-filled) compared.
+
+Results
+  CC: _SSFHTTPCBuildHead 22 -> 11; _SSFHTTPCAddAppFields 5, _SSFHTTPCAddFramingField 8.
+  M4: text 8722 B unchanged; both helpers inlined, SSFHTTPCRequest frame 104 B and peaks
+  SSFHTTPCRequest 1016 B, SSFHTTPCTask 1464 B, SSFSMTask 976 B unchanged.
+  Test: ssfhttpc_ut and ssfawsprov_ut pass on the old and new ssfhttpc.c with the new cases.
+  features.sh httpc1, httpc64, httpcfloor: SSFHTTPHdr and SSFHTTPC pass in all three; SSFHTTPD
+  failed once in httpc64 (ssfhttpd_ut.c:5818, a send-idle timing check; ssfhttpd_ut does not
+  use ssfhttpc) while mutants ran, and passed three reruns in that tree. Warning builds
+  (ssfhttpc.c default, unit test off, TLS off; ssfhttpc_ut.c default and TLS off) clean;
+  namecheck clean; no lines over 100 columns.
+
+Mutants: 20 on the new code; 17 caught, 3 more by new cases.
+  New cases in _SSFHTTPCUTRequest, passing on the old code: a GET head exactly filling the tx
+  buffer is taken and every size 1..29 bytes short is refused (a_skip, a_ret: a failed
+  Accept-Encoding: identity passed over, which only shows when the end of the head still
+  fits); "post" with no body gets no Content-Length (m_ci: methods matched without case).
+
+Differential: 4.8 G generated connections and requests in 24 shards (tx buffer 1..40, 40..299
+  or 512 bytes; port 80, 443 or random, http or https; good and bad hosts; User-Agent absent,
+  good, empty or bad; GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, lower and mixed case,
+  near misses and bad tokens; targets of 1..299 bytes, some with spaces; 0..5 app fields from
+  reserved names in any case, Accept-Encoding variants, good and bad names and values;
+  streamed bodies of unknown, small and huge known length, in-memory bodies of 0..4 bytes,
+  none; keepAliveIdle 0 or not): 848 M heads built; 0 diffs in result, length and the whole
+  tx buffer (pre-filled). Every mutant gives diffs.

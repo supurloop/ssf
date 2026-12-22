@@ -5,7 +5,8 @@
 A non-blocking HTTP/1.1 origin server (RFC 9110, RFC 9112) for web services that a browser app
 (fetch, XMLHttpRequest, EventSource) talks to. It listens on up to
 `SSF_HTTPD_CONFIG_MAX_LISTENERS` [ssfnet listeners](../../_net/README.md#ssfnet-listener-interface)
-and serves up to `SSF_HTTPD_CONFIG_MAX_CONNS` connections from fixed buffers, with no heap use.
+and serves up to `SSF_HTTPD_CONFIG_MAX_CONNS` connections from fixed buffers. It uses no
+heap unless [`SSF_HTTPD_CONFIG_ENABLE_HEAP`](#configuration) is 1.
 
 This module is being built in steps. This page describes what exists now: accepting
 connections, checking request heads, routing them to handlers that read the request and
@@ -44,6 +45,11 @@ table. An [example](#example) puts them together.
   socket, so it runs on any stack with an ssfnet port.
 - **Fixed memory:** every connection slot has an `SSF_HTTPD_CONFIG_RX_BUF_SIZE` receive buffer
   and an `SSF_HTTPD_CONFIG_TX_BUF_SIZE` send buffer in static memory.
+- **Or one heap block:** with `SSF_HTTPD_CONFIG_ENABLE_HEAP` 1, all the slots are in one
+  `SSF_MALLOC` block, for a device that runs the server only some of the time. The first
+  [`Start`](#ssfhttpdstart) allocates it; it stays across [`Stop`](#ssfhttpdstop), so old
+  request ids stay retired, and [`DeInit`](#ssfhttpddeinit) zeroes and frees it. Nothing is
+  allocated while serving.
 - **One server per build:** the module holds one server; it may listen on several ports, which
   share the routes and the connection slots.
 - **Polled:** a transport cannot signal that it is ready, so while the server runs
@@ -782,6 +788,7 @@ Options are in [`ssfhttpd_opt.h`](../../_opt/ssfhttpd_opt.h).
 | `SSF_HTTPD_CONFIG_ENABLE_CORS` | `1` | 1 to support `corsOpt` ([CORS](#cors)); needs `TX_BUF_SIZE` of at least 1024. 0 leaves the code out and requires `corsOpt` `NULL`. |
 | `SSF_HTTPD_CONFIG_ENABLE_SSE` | `1` | 1 for [Server-Sent Events](#sse). 0 leaves the code and the `SSE` functions out and requires `sseKeepAlive` 0. |
 | `SSF_HTTPD_CONFIG_ENABLE_STATIC` | `1` | 1 for [static content](#static). 0 leaves the code out and requires `staticOpt`, `staticCount` and `staticAuthFnOpt` `NULL` or 0. |
+| `SSF_HTTPD_CONFIG_ENABLE_HEAP` | `0` | 1 to hold the connection slots in one `SSF_MALLOC` block from the first [`Start`](#ssfhttpdstart) to [`DeInit`](#ssfhttpddeinit), instead of in static memory |
 
 <a id="resources"></a>
 
@@ -797,6 +804,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - **Static RAM:** about 670 B plus, per slot, `RX_BUF_SIZE` + `TX_BUF_SIZE` + 700 B (the
   parsed head, `SSF_HTTP_CONFIG_MAX_FIELDS` × 8 B, and the chunked decoder): 23 KB with the
   defaults, 2.1 KB with 1 slot and the smallest buffers, 8.1 MB with 64 slots of 64 KB buffers.
+- **Heap:** none by default. With `SSF_HTTPD_CONFIG_ENABLE_HEAP` 1 the per-slot memory above is
+  one heap block instead of static RAM.
 - **Peak Stack:** [`SSFHTTPDTask()`](#ssfhttpdtask); 808 B with CORS, SSE and static content
   compiled out, 760 B with one slot and the smallest buffers too. Callbacks and the transport
   run on top of up to 1,008 B (`unixNowFnOpt`; handlers up to 856 B, `doneFnOpt` 912 B). A
@@ -896,7 +905,8 @@ void SSFHTTPDDeInit(void);
 ```
 
 Stops the server if it is running (see [`Stop`](#ssfhttpdstop)) and deinitializes the module.
-Not from a handler or `doneFnOpt`.
+With `SSF_HTTPD_CONFIG_ENABLE_HEAP` 1 it also zeroes and frees the connection slots. Not from a
+handler or `doneFnOpt`.
 
 ---
 
@@ -909,7 +919,8 @@ bool SSFHTTPDStart(const SSFHTTPDOpts_t *opts);
 ```
 
 Copies `opts` and calls `listen()` on each listener, in order, with its `locals` entry and
-`backlog`. If a listener fails, the ones already listening are closed.
+`backlog`. If a listener fails, the ones already listening are closed. With
+`SSF_HTTPD_CONFIG_ENABLE_HEAP` 1 the first call allocates the connection slots.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -968,8 +979,8 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `bodyInFnOpt` | Required for `STREAMED`, `NULL` otherwise |
 | `ctxOpt` | Passed to `handler`, `authFnOpt` and `bodyInFnOpt` |
 
-**Returns:** `true` if every listener is listening; `false` if one failed, with none left
-listening. Starting a server that is running is a contract violation.
+**Returns:** `true` if every listener is listening; `false` if one failed, or if there was no
+memory for the connection slots (`SSF_HTTPD_CONFIG_ENABLE_HEAP` 1), with none left listening. Starting a server that is running is a contract violation.
 
 **Example:**
 

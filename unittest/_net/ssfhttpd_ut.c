@@ -588,6 +588,63 @@ static void _SSFHTTPDUTLifecycle(void)
     SSF_ASSERT(_utHandled == 0);
 }
 
+#if SSF_HTTPD_CONFIG_ENABLE_HEAP == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that the slots are on the heap from the first Start() until DeInit().                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDUTHeap(void)
+{
+    uint32_t allocs = _ssfhttpdAllocCountForTest;
+    uint32_t frees = _ssfhttpdFreeCountForTest;
+
+    SSF_ASSERT(allocs == frees);
+
+    /* Nothing is allocated before Start(), and the calls allowed then need no slots */
+    _SSFHTTPDUTSetup(1u);
+    SSFHTTPDInit();
+    SSF_ASSERT(_ssfhttpdAllocCountForTest == allocs);
+    SSF_ASSERT(SSFHTTPDConnCount() == 0);
+    SSF_ASSERT(SSFHTTPDIsReqLive(SSF_HTTPD_REQ_ID_NONE) == false);
+    SSF_ASSERT(SSFHTTPDIsReqLive(1ul << 8) == false);
+#if SSF_HTTPD_CONFIG_ENABLE_SSE == 1
+    SSF_ASSERT(SSFHTTPDSSESend(1ul << 8, NULL, NULL, NULL, 0) == false);
+    SSF_ASSERT(SSFHTTPDSSEEnd(1ul << 8) == false);
+#endif
+    SSF_ASSERT(SSFHTTPDTask(NULL) == false);
+    SSFHTTPDStop();
+    SSFHTTPDDeInit();
+    SSF_ASSERT((_ssfhttpdAllocCountForTest == allocs) && (_ssfhttpdFreeCountForTest == frees));
+
+    /* No memory: Start() fails with nothing listening, and a later Start() works */
+    SSFHTTPDInit();
+    _ssfhttpdAllocFailForTest = true;
+    SSF_ASSERT(SSFHTTPDStart(&_utOpts) == false);
+    SSF_ASSERT(_ssfhttpdAllocFailForTest == false);
+    SSF_ASSERT(SSFHTTPDIsRunning() == false);
+    SSF_ASSERT(_SSFHTTPDUTNoneListening());
+    SSF_ASSERT(SSFHTTPDConnCount() == 0);
+    SSF_ASSERT(SSFHTTPDStart(&_utOpts));
+    SSF_ASSERT(_ssfhttpdAllocCountForTest == (allocs + 1u));
+
+    /* The block stays across Stop() and Start(), and only DeInit() frees it */
+    SSFHTTPDStop();
+    SSF_ASSERT(SSFHTTPDConnCount() == 0);
+    SSF_ASSERT(_ssfhttpdFreeCountForTest == frees);
+    SSF_ASSERT(SSFHTTPDStart(&_utOpts));
+    SSF_ASSERT(_ssfhttpdAllocCountForTest == (allocs + 1u));
+    SSFHTTPDDeInit();
+    SSF_ASSERT(_ssfhttpdFreeCountForTest == (frees + 1u));
+
+    /* DeInit() after a failed Start() frees nothing */
+    SSFHTTPDInit();
+    _ssfhttpdAllocFailForTest = true;
+    SSF_ASSERT(SSFHTTPDStart(&_utOpts) == false);
+    SSFHTTPDDeInit();
+    SSF_ASSERT(_ssfhttpdAllocCountForTest == (allocs + 1u));
+    SSF_ASSERT(_ssfhttpdFreeCountForTest == (frees + 1u));
+}
+#endif /* SSF_HTTPD_CONFIG_ENABLE_HEAP */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Tests Task() admission: one accept per listener per call, and none while every slot is busy.  */
 /* --------------------------------------------------------------------------------------------- */
@@ -6377,6 +6434,9 @@ static void _SSFHTTPDUTStatic(void)
 static void _SSFHTTPDUTPass(void)
 {
     _SSFHTTPDUTLifecycle();
+#if SSF_HTTPD_CONFIG_ENABLE_HEAP == 1
+    _SSFHTTPDUTHeap();
+#endif
     _SSFHTTPDUTAdmission();
     /* The checks parse responses with ssfhttphdr, so it must hold their fields */
     if (SSF_HTTP_CONFIG_MAX_FIELDS >= 8u)

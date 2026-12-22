@@ -85,7 +85,7 @@ struct SSFHTTPDReq
     SSFHTTPDConn_t *conn;
 };
 
-/* One connection slot; its buffers are fixed in size and never allocated */
+/* One connection slot; its buffers are fixed in size */
 struct SSFHTTPDConn
 {
     SSFNetTransport_t *transport;    /* The child it accepts into, from the options */
@@ -146,7 +146,11 @@ typedef struct
     bool isInit;
     bool isRunning;
     SSFHTTPDOpts_t opts;             /* Copy; locals hold the bound addresses */
+#if SSF_HTTPD_CONFIG_ENABLE_HEAP == 1
+    SSFHTTPDConn_t *conns;           /* MAX_CONNS slots; NULL until the first Start */
+#else
     SSFHTTPDConn_t conns[SSF_HTTPD_CONFIG_MAX_CONNS];
+#endif /* SSF_HTTPD_CONFIG_ENABLE_HEAP */
     SSFNetTransport_t *spare;        /* Idle child that lets a waiting connection evict one */
     uint8_t callbackDepth;           /* > 0 while a handler or doneFn runs */
 } SSFHTTPDServer_t;
@@ -155,6 +159,12 @@ typedef struct
 /* Module variables                                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static SSFHTTPDServer_t _ssfhttpd;
+
+#if (SSF_HTTPD_CONFIG_ENABLE_HEAP == 1) && (SSF_CONFIG_HTTPD_UNIT_TEST == 1)
+bool _ssfhttpdAllocFailForTest;
+uint32_t _ssfhttpdAllocCountForTest;
+uint32_t _ssfhttpdFreeCountForTest;
+#endif
 
 /* Methods the server knows without a route naming them (RFC 9110 9); CONNECT is refused */
 static const char *const _ssfhttpdStdMethods[] =
@@ -3256,6 +3266,53 @@ static bool _SSFHTTPDPumpLinger(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     return false;
 }
 
+#if SSF_HTTPD_CONFIG_ENABLE_HEAP == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the connection slots are allocated, allocating them zeroed if need be.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDAllocConns(void)
+{
+    const size_t connsSize = sizeof(SSFHTTPDConn_t) * SSF_HTTPD_CONFIG_MAX_CONNS;
+
+    SSF_REQUIRE(_ssfhttpd.isInit);
+
+    if (_ssfhttpd.conns != NULL) return true;
+#if SSF_CONFIG_HTTPD_UNIT_TEST == 1
+    /* Does the test make this allocation fail? */
+    if (_ssfhttpdAllocFailForTest)
+    {
+        /* Yes, once */
+        _ssfhttpdAllocFailForTest = false;
+        return false;
+    }
+#endif /* SSF_CONFIG_HTTPD_UNIT_TEST */
+    _ssfhttpd.conns = (SSFHTTPDConn_t *)SSF_MALLOC(connsSize);
+    if (_ssfhttpd.conns == NULL) return false;
+    memset(_ssfhttpd.conns, 0, connsSize);
+#if SSF_CONFIG_HTTPD_UNIT_TEST == 1
+    _ssfhttpdAllocCountForTest++;
+#endif /* SSF_CONFIG_HTTPD_UNIT_TEST */
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Zeroes and frees the connection slots if they are allocated.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPDReleaseConns(void)
+{
+    SSF_REQUIRE(_ssfhttpd.isInit);
+    SSF_REQUIRE(_ssfhttpd.isRunning == false);
+
+    if (_ssfhttpd.conns == NULL) return;
+    SSFCryptSecureZero(_ssfhttpd.conns, sizeof(SSFHTTPDConn_t) * SSF_HTTPD_CONFIG_MAX_CONNS);
+    SSF_FREE(_ssfhttpd.conns);
+    _ssfhttpd.conns = NULL;
+#if SSF_CONFIG_HTTPD_UNIT_TEST == 1
+    _ssfhttpdFreeCountForTest++;
+#endif /* SSF_CONFIG_HTTPD_UNIT_TEST */
+}
+#endif /* SSF_HTTPD_CONFIG_ENABLE_HEAP */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Initializes the server module.                                                                */
 /* --------------------------------------------------------------------------------------------- */
@@ -3275,6 +3332,9 @@ void SSFHTTPDDeInit(void)
     SSF_REQUIRE(_ssfhttpd.isInit);
 
     SSFHTTPDStop();
+#if SSF_HTTPD_CONFIG_ENABLE_HEAP == 1
+    _SSFHTTPDReleaseConns();
+#endif /* SSF_HTTPD_CONFIG_ENABLE_HEAP */
     memset(&_ssfhttpd, 0, sizeof(_ssfhttpd));
 }
 
@@ -3290,6 +3350,9 @@ bool SSFHTTPDStart(const SSFHTTPDOpts_t *opts)
     SSF_REQUIRE(opts != NULL);
     _SSFHTTPDCheckOpts(opts);
 
+#if SSF_HTTPD_CONFIG_ENABLE_HEAP == 1
+    if (_SSFHTTPDAllocConns() == false) return false;
+#endif /* SSF_HTTPD_CONFIG_ENABLE_HEAP */
     _ssfhttpd.opts = *opts;
     for (i = 0; i < _ssfhttpd.opts.listenerCount; i++)
     {
@@ -3413,6 +3476,9 @@ uint8_t SSFHTTPDConnCount(void)
 
     SSF_REQUIRE(_ssfhttpd.isInit);
 
+#if SSF_HTTPD_CONFIG_ENABLE_HEAP == 1
+    if (_ssfhttpd.conns == NULL) return 0;
+#endif /* SSF_HTTPD_CONFIG_ENABLE_HEAP */
     for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
     {
         if (_ssfhttpd.conns[i].state != SSF_HTTPD_CONN_FREE) n++;
@@ -3452,6 +3518,9 @@ static SSFHTTPDConn_t *_SSFHTTPDReqConnAny(const SSFHTTPDReq_t *req)
 
     SSF_REQUIRE(_ssfhttpd.isInit);
     SSF_REQUIRE(req != NULL);
+#if SSF_HTTPD_CONFIG_ENABLE_HEAP == 1
+    SSF_REQUIRE(_ssfhttpd.conns != NULL);
+#endif /* SSF_HTTPD_CONFIG_ENABLE_HEAP */
 
     for (i = 0; i < SSF_HTTPD_CONFIG_MAX_CONNS; i++)
     {
@@ -3506,6 +3575,9 @@ bool SSFHTTPDIsReqLive(SSFHTTPDReqId_t id)
     SSF_REQUIRE(_ssfhttpd.isInit);
 
     if (slot >= SSF_HTTPD_CONFIG_MAX_CONNS) return false;
+#if SSF_HTTPD_CONFIG_ENABLE_HEAP == 1
+    if (_ssfhttpd.conns == NULL) return false;
+#endif /* SSF_HTTPD_CONFIG_ENABLE_HEAP */
     conn = &_ssfhttpd.conns[slot];
     return conn->isReqLive && (conn->reqGen == (id >> SSF_HTTPD_REQ_SLOT_BITS));
 }

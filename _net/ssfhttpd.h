@@ -283,6 +283,11 @@ void SSFHTTPDGetLocal(uint8_t index, SSFNetAddr_t *localOut);
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_HTTPD_UNIT_TEST == 1
 void SSFHTTPDUnitTest(void);
+#if SSF_HTTPD_CONFIG_ENABLE_HEAP == 1
+extern bool _ssfhttpdAllocFailForTest;
+extern uint32_t _ssfhttpdAllocCountForTest;
+extern uint32_t _ssfhttpdFreeCountForTest;
+#endif /* SSF_HTTPD_CONFIG_ENABLE_HEAP */
 #endif /* SSF_CONFIG_HTTPD_UNIT_TEST */
 
 #ifdef __cplusplus

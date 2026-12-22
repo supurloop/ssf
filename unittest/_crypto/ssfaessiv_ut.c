@@ -271,7 +271,7 @@ static void _OSSLSIVEncrypt(const uint8_t *key, size_t keyLen, const SSFAESSIVAD
     EVP_CIPHER_free(cipher);
 }
 
-/* Random key sizes, AD counts and lengths: Encrypt, Tag and Decrypt agree with OpenSSL. */
+/* Random key sizes, AD counts and pt lengths 1..300 agree with OpenSSL (3.4 fails empty pt). */
 static void _VerifyAESSIVAgainstOpenSSLRandom(void)
 {
     static const size_t keyLens[3] = { 32u, 48u, 64u };
@@ -298,7 +298,7 @@ static void _VerifyAESSIVAgainstOpenSSLRandom(void)
         SSF_ASSERT(RAND_bytes(key, (int)keyLen) == 1);
         SSF_ASSERT(RAND_bytes(pt, sizeof(pt)) == 1);
         adCount = r[0] % 5u;
-        ptLen = (size_t)((((uint32_t)r[1] << 8) | r[2]) % (sizeof(pt) + 1u));
+        ptLen = 1u + (size_t)((((uint32_t)r[1] << 8) | r[2]) % sizeof(pt));
         for (j = 0; j < adCount; j++)
         {
             SSF_ASSERT(RAND_bytes(adBuf[j], sizeof(adBuf[j])) == 1);

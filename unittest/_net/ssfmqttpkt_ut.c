@@ -770,7 +770,7 @@ static void _SSFMQTTPktUTDecodePublish(void)
     {
         static const char *bad[] =
         {
-            "\xc3", "a\xc3", "\xe4\xb8", "\xf0\x9f\x98", "\xc3\x28", "\xa9", "a\x80" "b",
+            "\xc3", "a\xc3", "\xe4\xb8", "\xf0\x9f\x98", "\xc3\x28", "\xa9", ("a\x80" "b"),
             "\xc0\xaf", "\xe0\x80\xaf", "\xf0\x80\x80\xaf", "\xed\xa0\x80",
             "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xff",
         };
@@ -914,7 +914,7 @@ static void _SSFMQTTPktUTValidTopic(void)
             "\xc2\xa0",                            /* U+00A0, first after the C1 controls */
             "\xe4\xb8\xad/\xe6\x96\x87",           /* CJK, two levels */
             "\xf0\x9f\x98\x80",                    /* U+1F600, 4 bytes */
-            "\xef\xbb\xbf" "bom",                   /* U+FEFF is data (1.5.3-3) */
+            ("\xef\xbb\xbf" "bom"),                 /* U+FEFF is data (1.5.3-3) */
             "\xef\xb7\x8f",                         /* U+FDCF, just below the noncharacters */
             "\xef\xb7\xb0",                         /* U+FDF0, just above */
             "\xef\xbf\xbd",                         /* U+FFFD */
@@ -929,7 +929,7 @@ static void _SSFMQTTPktUTValidTopic(void)
             "\xf0\x9f\xbf\xbe", "\xf4\x8f\xbf\xbf",  /* U+1FFFE, U+10FFFF */
             "\xc3", "a\xc3", "\xe4\xb8", "\xf0\x9f\x98", /* truncated */
             "\xc3\x28", "\xe4\x28\xad",               /* lead without its continuation */
-            "\xa9", "a\x80" "b",                        /* stray continuation */
+            "\xa9", ("a\x80" "b"),                      /* stray continuation */
             "\xc0\xaf", "\xc1\xbf", "\xe0\x80\xaf", "\xf0\x80\x80\xaf", /* overlong */
             "\xed\xa0\x80", "\xed\xbf\xbf",          /* surrogates */
             "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xfe", /* above U+10FFFF */

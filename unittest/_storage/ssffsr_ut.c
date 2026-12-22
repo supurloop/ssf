@@ -6658,6 +6658,56 @@ static void _SSFFSRUTImageScan(void)
     _SSFFSRUTSimDeInit();
     _ssfFSRUTKeyOpt = NULL;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that metadata stays visible on an encrypted volume (N01): from the image alone,    */
+/* without the key, the record headers give each record's type and length in turn, so lengths   */
+/* and count show, and the next byte past the last is blank.                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMetaVisible(void)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    static const size_t lens[3] = { 60u, 17u, (SSF_FSR_MAX_RECORD < 200u) ? SSF_FSR_MAX_RECORD :
+                                                                             200u };
+    SSFFSRVol_t vol;
+    SSFFSRRecHdr_t rec;
+    uint32_t at = 0;
+    uint16_t i;
+    uint16_t sectors = 0;
+    uint8_t j;
+
+    _ssfFSRUTKeyOpt = _ssfFSRUTScanKey;
+    _SSFFSRUTSimInit();
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTScanKey,
+                            SSF_FSR_KEY_SIZE, _ssfFSRUTSalt, NULL));
+    memcpy(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap));
+    _SSFFSRUTScanRestore(&vol);
+    for (j = 0; j < 3u; j++)
+    { SSF_ASSERT(SSFFSRAppend(&vol, _SSFFSRUTScanData(buf, lens[j], j), lens[j], NULL)); }
+    SSFFSRUnmount(&vol);
+
+    /* The only sector with records is found by its first record header */
+    for (i = 0; i < SSF_FSR_UT_SECTORS; i++)
+    {
+        if (_SSFFSRRecHdrDecodeForTest(&_ssfFSRUTMem[((size_t)i * SSF_FSR_SECTOR_SIZE) +
+                                                     SSF_FSR_RECORD_AREA],
+                                       SSF_FSR_REC_HDR_SIZE, &rec) == false) continue;
+        at = ((uint32_t)i * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA;
+        sectors++;
+    }
+    SSF_ASSERT(sectors == 1u);
+
+    /* Each header decodes without the key, in append order, to a data record of its length */
+    for (j = 0; j < 3u; j++)
+    {
+        SSF_ASSERT(_SSFFSRRecHdrDecodeForTest(&_ssfFSRUTMem[at], SSF_FSR_REC_HDR_SIZE, &rec));
+        SSF_ASSERT((rec.type == SSF_FSR_REC_TYPE_DATA) && (rec.length == lens[j]));
+        at += SSF_FSR_RECORD_SIZE(rec.length, SSF_FSR_ENC_CHECK_SIZE);
+    }
+    SSF_ASSERT(_SSFFSRUTIsBlank(&_ssfFSRUTMem[at], SSF_FSR_REC_HDR_SIZE));
+    _SSFFSRUTSimDeInit();
+    _ssfFSRUTKeyOpt = NULL;
+}
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
@@ -7599,6 +7649,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTRollbackMix();
     _SSFFSRUTReplay();
     _SSFFSRUTImageScan();
+    _SSFFSRUTMetaVisible();
 
     /* The reader model and the threaded test again on an encrypted volume */
     _ssfFSRUTKeyOpt = _ssfFSRUTKey;

@@ -8182,6 +8182,69 @@ static void _SSFFSUTImageScan(void)
     SSF_ASSERT(runs > 100u);
     _ssfFSUTKeyOpt = NULL;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that metadata stays visible on an encrypted volume (N01): from the image alone,    */
+/* without the key, the name shows in the clear, and each write's record gives its length and a  */
+/* sequence above the last, so sizes and write frequency show too.                               */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_META_NAME "meta-seen.cfg"
+static void _SSFFSUTMetaVisible(void)
+{
+    static const size_t lens[3] = { 60u, 17u, 90u };
+    SSFFSVol_t vol;
+    SSFFSSlot_t slot[4];
+    SSFFSSlot_t tmp;
+    SSFFSOutcome_t outcome;
+    size_t nameLen = strlen(SSF_FS_UT_META_NAME);
+    size_t j;
+    uint16_t i;
+    uint16_t k;
+    uint8_t found = 0;
+    bool isNameSeen = false;
+
+    _ssfFSUTKeyOpt = _ssfFSUTScanKey;
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SCAN_SECTORS);
+    for (j = 0; j < 3u; j++)
+    {
+        SSF_ASSERT(SSFFSWriteFile(&vol, SSF_FS_UT_META_NAME, _SSFFSUTPattern(lens[j], (uint8_t)j),
+                                  lens[j], &outcome));
+    }
+    SSFFSUnmount(&vol);
+    _ssfFSUTKeyOpt = NULL;
+
+    /* The name's bytes are in the image */
+    for (j = 0; (j + nameLen) <= sizeof(_ssfFSUTMem); j++)
+    { if (memcmp(&_ssfFSUTMem[j], SSF_FS_UT_META_NAME, nameLen) == 0) isNameSeen = true; }
+    SSF_ASSERT(isNameSeen);
+
+    /* One record a write decodes without the key: its name, length and sequence */
+    for (i = 0; i < SSF_FS_UT_SCAN_SECTORS; i++)
+    {
+        for (k = 0; (SSF_FS_HEADER_REGION + (((uint32_t)k + 1u) * SSF_FS_SLOT_REGION)) <=
+                    SSF_FS_SECTOR_SIZE; k++)
+        {
+            if ((_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_SIZE, &tmp) ==
+                 false) || (strcmp(tmp.name, SSF_FS_UT_META_NAME) != 0)) continue;
+            SSF_ASSERT(found < 3u);
+            slot[found++] = tmp;
+        }
+    }
+    SSF_ASSERT(found == 3u);
+    /* In sequence order they are the writes in turn, each its length plus the tag */
+    for (i = 1; i < 3u; i++)
+    {
+        for (k = i; (k > 0) && (slot[k - 1u].sequence > slot[k].sequence); k--)
+        { tmp = slot[k]; slot[k] = slot[k - 1u]; slot[k - 1u] = tmp; }
+    }
+    for (j = 0; j < 3u; j++)
+    {
+        SSF_ASSERT((slot[j].flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0);
+        SSF_ASSERT((slot[j].extIndex == 0) && (slot[j].extCount == 1u));
+        SSF_ASSERT(slot[j].length == (lens[j] + SSF_FS_TAG_SIZE));
+        if (j > 0) SSF_ASSERT(slot[j].sequence > slot[j - 1u].sequence);
+    }
+}
 #endif /* SSF_FS_ENABLE_ENCRYPTION */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -10590,6 +10653,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTEncrypt();
     _SSFFSUTAuth();
     _SSFFSUTImageScan();
+    _SSFFSUTMetaVisible();
 #endif
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSUTThreads();

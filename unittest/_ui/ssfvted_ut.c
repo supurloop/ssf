@@ -847,6 +847,25 @@ void SSFVTEdUnitTest(void)
     SSF_ASSERT((ctx.lineLen == 0) && (ctx.cursor == 0));
     SSFVTEdDeInit(&ctx);
 
+    /* Test SSFVTEdSet() with a NUL inside cmdStrSize: the copy stops there and the rest of the */
+    /* line is zeroed, so typing then Right on a 4-byte line stays inside the buffer            */
+    {
+        char fourBuf[4];
+
+        SSFVTEdInit(&ctx, fourBuf, sizeof(fourBuf), _SSFVTEdUTWriteStdout);
+        SSFVTEdSet(&ctx, "\0bc", 3);
+        SSF_ASSERT((ctx.lineLen == 0) && (ctx.cursor == 0));
+        SSF_ASSERT(memcmp(fourBuf, "\0\0\0\0", sizeof(fourBuf)) == 0);
+        SSF_ASSERT(SSFVTEdProcessChar(&ctx, 'x', &escOut) == false);
+        SSF_ASSERT(_SSFVTEdUTSendEsc(&ctx, SSF_VTED_UT_IN_ESC_RIGHT, &escOut) == false);
+        SSF_ASSERT(memcmp(fourBuf, "x \0\0", sizeof(fourBuf)) == 0);
+        SSF_ASSERT((ctx.lineLen == 2) && (ctx.cursor == 2));
+        SSFVTEdSet(&ctx, "a\0c", 3);
+        SSF_ASSERT(memcmp(fourBuf, "a\0\0\0", sizeof(fourBuf)) == 0);
+        SSF_ASSERT((ctx.lineLen == 1) && (ctx.cursor == 1));
+        SSFVTEdDeInit(&ctx);
+    }
+
     /* Test SSFVTEdSet() on a one-byte line: only the empty line, size 0, is accepted */
     {
         char oneBuf[1];

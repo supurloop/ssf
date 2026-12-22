@@ -418,6 +418,8 @@ void SSFVTEdReset(SSFVTEdContext_t *context)
 /* --------------------------------------------------------------------------------------------- */
 void SSFVTEdSet(SSFVTEdContext_t *context, SSFCStrIn_t cmdStr, size_t cmdStrSize)
 {
+    const char *nul;
+
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE(context->magic == SSF_VTED_MAGIC);
     SSF_REQUIRE(cmdStr != NULL);
@@ -428,9 +430,12 @@ void SSFVTEdSet(SSFVTEdContext_t *context, SSFCStrIn_t cmdStr, size_t cmdStrSize
     context->writeStdoutFn((const uint8_t *)SSF_VTED_PROMPT_BASE_STR,
                            SSF_VTED_PROMPT_BASE_STR_SIZE);
 
+    /* Stop at a NUL in cmdStr: the bytes past lineLen must all be NUL, which the edits rely on */
+    nul = (const char *)memchr(cmdStr, 0, cmdStrSize);
+    if (nul != NULL) cmdStrSize = (size_t)(nul - cmdStr);
     memcpy(context->line, cmdStr, cmdStrSize);
     memset(&context->line[cmdStrSize], 0, context->lineSize - cmdStrSize);
-    context->lineLen = strlen(context->line);
+    context->lineLen = cmdStrSize;
     context->cursor = context->lineLen;
 
     /* Display the command. */

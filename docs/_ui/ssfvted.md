@@ -346,9 +346,9 @@ if (SSFVTEdIsInited(&ctx))
 void SSFVTEdSet(SSFVTEdContext_t *context, SSFCStrIn_t cmdStr, size_t cmdStrSize);
 ```
 
-Replaces the line with the first `cmdStrSize` bytes of `cmdStr`, zeroes the rest of the
-buffer, redraws the terminal line with `SSF_VTED_PROMPT_BASE_STR`, and puts the cursor at the end.
-For history recall.
+Replaces the line with the first `cmdStrSize` bytes of `cmdStr`, stopping early at a NUL,
+zeroes the rest of the buffer, redraws the terminal line with `SSF_VTED_PROMPT_BASE_STR`, and puts
+the cursor at the end. For history recall.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

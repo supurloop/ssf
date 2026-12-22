@@ -49,3 +49,7 @@ Found, not changed (it predates this work): SSFVTEdSet() copies cmdStrSize bytes
   _SSFVTEdHandleRight on HEAD a759739f for Set("\0bc", 3) on a 4-byte line, 'x', Right.
   ssfcli is not affected (it passes strlen() of a history entry). The differential runs
   without embedded NULs; with them, old and new both over-read alike.
+  Fixed afterwards (2026-12-22): SSFVTEdSet() stops the copy at the first NUL and zeroes the
+  rest, so every byte past lineLen is NUL again; lineLen is the copied length. Test in
+  ssfvted_ut.c (Set("\0bc", 3) on a 4-byte line, 'x', Right; Set("a\0c", 3)) passes under
+  ASan and fails on the old code. ssfvted.md says the copy stops at a NUL. M4 text 955 -> 959 B.

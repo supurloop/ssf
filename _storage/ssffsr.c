@@ -1262,7 +1262,7 @@ static bool _SSFFSRWriterPut(SSFFSRRecWriter_t *wr, const uint8_t *src, size_t n
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
 static bool _SSFFSRPutEncrypted(SSFFSRVol_t *vol, SSFFSRRecWriter_t *wr, const uint8_t *hdr,
-                                const uint8_t *data, uint16_t len)
+                                const uint8_t *data, size_t len)
 {
     SSFAESCTRContext_t ctr;
     SSFAESCMACContext_t cmac;
@@ -1277,7 +1277,8 @@ static bool _SSFFSRPutEncrypted(SSFFSRVol_t *vol, SSFFSRRecWriter_t *wr, const u
     SSF_REQUIRE(wr != NULL);
     SSF_REQUIRE(hdr != NULL);
     SSF_REQUIRE(data != NULL);
-    SSF_REQUIRE((len > 0) && (len <= SSF_FSR_MAX_RECORD));
+    /* A Service record's payload may be longer than the app's longest record (FS-40) */
+    SSF_REQUIRE((len > 0) && ((len <= SSF_FSR_MAX_RECORD) || (len == SSF_FSR_SERVICE_LEN)));
 
     /* A fresh nonce per record: no rollback of the head to an older image reuses a keystream */
     SSFPRNGGetRandom(&vol->prng, &check[SSF_FSR_TAG_SIZE], SSF_FSR_REC_NONCE_SIZE);
@@ -1299,7 +1300,7 @@ static bool _SSFFSRPutEncrypted(SSFFSRVol_t *vol, SSFFSRRecWriter_t *wr, const u
                     hdr);
     for (done = 0; isOK && (done < len); done += chunk)
     {
-        chunk = SSF_MIN((size_t)len - done, sizeof(ct));
+        chunk = SSF_MIN(len - done, sizeof(ct));
         SSFAESCTRCrypt(&ctr, &data[done], ct, chunk);
         SSFAESCMACUpdate(&cmac, ct, chunk);
         isOK = _SSFFSRWriterPut(wr, ct, chunk, false);

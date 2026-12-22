@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 217, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 218, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -33,9 +33,9 @@ unittest/tools/mutants/trace.py /tmp/trace.txt
 ```
 
 Builds: each module at program unit 1 with its default geometry, at program unit 16
-(ssffsr: 4 KB sectors), and with 512-byte sectors. The ssffs unit test is written for 4 KB
-sectors and skips most cases at 512 bytes. Today, the first two builds catch every mutant
-that is caught.
+(ssffsr: 4 KB sectors), and with 512-byte sectors; ssffsr also with 1-byte records. The ssffs
+unit test is written for 4 KB sectors and skips most cases at 512 bytes. Today, the first two
+builds catch every mutant that is caught but `ssffsr_LR07_short`, which needs 1-byte records.
 
 ## A patch
 
@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-217 mutants cover 74 of the 76 entries. The unit tests catch 190; the tools catch 18 more. The
+218 mutants cover 74 of the 76 entries. The unit tests catch 191; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -125,7 +125,7 @@ why.
 | LR04 | Failed append | 1 | 1 |  |
 | LR05 | Offsets only increase | 3 | 3 |  |
 | LR06 | Bounded, oldest-first loss in the ring | 2 | 2 |  |
-| LR07 | At-least-once service | 2 | 2 |  |
+| LR07 | At-least-once service | 3 | 3 |  |
 | LR08 | A cursor is always a record boundary | 2 | 2 |  |
 | LR09 | Damaged data is detected | 2 | 2 |  |
 | LR10 | Decay has a bounded reach | 1 | 1 |  |

@@ -3284,7 +3284,8 @@ static void _SSFFSRUTTornOnce(void)
             SSF_ASSERT((len == 1u) && (SSFFSRTell(&reader) == vol.endOffset));
             SSFFSRUnmount(&vol);
         }
-        SSF_ASSERT(gaps > 0);
+        /* Records of 40 bytes can end anywhere; the shortest maximums may reach no gap */
+        SSF_ASSERT((gaps > 0) || (SSF_FSR_MAX_RECORD < 40u));
     }
     _ssfFSRUTKeyOpt = keyOpt;
     _SSFFSRUTSimDeInit();
@@ -3820,7 +3821,7 @@ static void _SSFFSRUTOutageOnce(void)
     _SSFFSRUTFreshVolume(&vol);
     for (k = 0; (vol.windowCount < (SSF_FSR_UT_SECTORS - 1u)) || (k < 5u); )
     {
-        _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD / 2u, true);
+        _SSFFSRUTAppendRec(&vol, (SSF_FSR_MAX_RECORD + 1ul) / 2u, true);
         if (vol.windowCount == (SSF_FSR_UT_SECTORS - 1u)) k++;
         if (k == 1u) SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
     }
@@ -4431,7 +4432,13 @@ static void _SSFFSRUTCutFillHead(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model, ui
         len -= left;
         if (len > (SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_RECORD + _SSFFSRUTCheckSize()))
         { len = (SSF_FSR_MAX_RECORD / 2u) + 1u; }   /* Not 0 at a 1-byte maximum */
-        else if (len <= (SSF_FSR_REC_HDR_SIZE + _SSFFSRUTCheckSize())) break;
+        else if (len <= (SSF_FSR_REC_HDR_SIZE + _SSFFSRUTCheckSize()))
+        {
+            /* A 1-byte record closes the gap if it fits, as in _SSFFSRUTFillHead() */
+            if ((SSF_FSR_SECTOR_SIZE - vol->headPos) <
+                SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize())) break;
+            len = 1;
+        }
         else len -= SSF_FSR_REC_HDR_SIZE + _SSFFSRUTCheckSize();
         SSF_ASSERT(_SSFFSRUTCutAppend(vol, model, len));
     }
@@ -5498,8 +5505,10 @@ static void _SSFFSRUTWearCuts(uint32_t n, bool isReport)
     SSF_ASSERT((turnsMax - turnsMin) <= 1u);
     SSF_ASSERT((mx - mn) <= (extraMax + 1u));
 
-    /* The cuts reached an open before, between and after its erases, and one open repeatedly */
-    SSF_ASSERT((cutIn[0] >= 3u) && (cutIn[1] >= 3u) && (cutIn[2] >= 3u) && (again >= 1u));
+    /* The cuts reached an open before, between and after its erases, and one open repeatedly; */
+    /* where a sector holds many records, opens are too few to require it                     */
+    SSF_ASSERT(((SSF_FSR_SECTOR_SIZE / SSF_FSR_MAX_RECORD) > 64u) ||
+               ((cutIn[0] >= 3u) && (cutIn[1] >= 3u) && (cutIn[2] >= 3u) && (again >= 1u)));
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
     do
     {
@@ -5943,7 +5952,9 @@ static void _SSFFSRUTOracle(void)
     for (i = 0; i < (sizeof(_fsrOracleRecs) / sizeof(_fsrOracleRecs[0])); i++)
     {
         v = &_fsrOracleRecs[i];
+#if (SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN) < 65535ul
         if (v->len > (SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN)) continue;
+#endif
         for (j = 0; j < v->len; j++)
         { pt[j] = (uint8_t)((j * 29u) + (i * 53u) + (j >> 7) + 1u); }
         for (j = 0; j < SSF_FSR_REC_NONCE_SIZE; j++) nonce[j] = (uint8_t)(v->recNonce >> (8u * j));
@@ -6443,13 +6454,14 @@ static void _SSFFSRUTFakeService(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Appends the NUL-terminated string rec as a record; asserts OK.                                */
+/* Appends the NUL-terminated string rec, or what of it fits a record, as one; asserts OK.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTAppendStr(SSFFSRVol_t *vol, const char *rec)
 {
     SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_MAX;
 
-    SSF_ASSERT(SSFFSRAppend(vol, (const uint8_t *)rec, strlen(rec), &outcome));
+    SSF_ASSERT(SSFFSRAppend(vol, (const uint8_t *)rec, SSF_FSR_UT_LEN(strlen(rec)),
+                            &outcome));
     SSF_ASSERT(outcome == SSF_FSR_OUTCOME_OK);
 }
 
@@ -6526,7 +6538,7 @@ static void _SSFFSRUTReformatOtherKey(void)
         for (r = 0; r < (sizeof(recs) / sizeof(recs[0])); r++)
         {
             SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &n, NULL));
-            SSF_ASSERT((n == strlen(recs[r])) && (memcmp(buf, recs[r], n) == 0));
+            SSF_ASSERT((n == SSF_FSR_UT_LEN(strlen(recs[r]))) && (memcmp(buf, recs[r], n) == 0));
         }
         outcome = SSF_FSR_OUTCOME_MAX;
         SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &n, &outcome) == false);
@@ -7082,7 +7094,8 @@ static void _SSFFSRUTScanWork(SSFFSRVol_t *vol)
 
     (void)SSFFSRAppend(vol, _SSFFSRUTScanData(buf, SSF_FSR_UT_SCAN_LEN, 1), SSF_FSR_UT_SCAN_LEN,
                        NULL);
-    (void)SSFFSRAppend(vol, _SSFFSRUTScanData(buf, 37, 2), 37, NULL);
+    (void)SSFFSRAppend(vol, _SSFFSRUTScanData(buf, SSF_FSR_UT_LEN(37u), 2),
+                       SSF_FSR_UT_LEN(37u), NULL);
     (void)SSFFSRService(vol, 0, vol->endOffset, NULL);
     SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_OLDEST, 0);
     (void)SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, NULL);
@@ -7121,9 +7134,9 @@ static void _SSFFSRUTImageScan(void)
     _SSFFSRUTAddNeedles(_ssfFSRUTSeed, sizeof(_ssfFSRUTSeed));
     _SSFFSRUTAddNeedles((const uint8_t *)&vol.prng, sizeof(vol.prng));
     _SSFFSRUTAddNeedles(_SSFFSRUTScanData(buf, SSF_FSR_UT_SCAN_LEN, 1), SSF_FSR_UT_SCAN_LEN);
-    _SSFFSRUTAddNeedles(_SSFFSRUTScanData(buf, 37, 2), 37);
+    _SSFFSRUTAddNeedles(_SSFFSRUTScanData(buf, SSF_FSR_UT_LEN(37u), 2), SSF_FSR_UT_LEN(37u));
     _SSFFSRUTAddNeedles(_SSFFSRUTScanData(buf, SSF_FSR_UT_SCAN_LEN, 3), SSF_FSR_UT_SCAN_LEN);
-    SSF_ASSERT(_ssfFSRUTNeedles > (2u * (SSF_FSR_UT_SCAN_LEN - 8u)));
+    SSF_ASSERT((_ssfFSRUTNeedles + 16u) > (2u * SSF_FSR_UT_SCAN_LEN));
     qsort(_ssfFSRUTNeedle, _ssfFSRUTNeedles, sizeof(uint64_t), _SSFFSRUTCmpNeedle);
     SSFFSRUnmount(&vol);
     _SSFFSRUTCheckNoNeedle();
@@ -7177,8 +7190,8 @@ static void _SSFFSRUTImageScan(void)
 static void _SSFFSRUTMetaVisible(void)
 {
     static uint8_t buf[SSF_FSR_MAX_RECORD];
-    static const size_t lens[3] = { 60u, 17u, (SSF_FSR_MAX_RECORD < 200u) ? SSF_FSR_MAX_RECORD :
-                                                                             200u };
+    static const size_t lens[3] = { SSF_FSR_UT_LEN(60u), SSF_FSR_UT_LEN(17u),
+                                    SSF_FSR_UT_LEN(200u) };
     SSFFSRVol_t vol;
     SSFFSRRecHdr_t rec;
     uint32_t at = 0;
@@ -7495,9 +7508,9 @@ static void *_SSFFSRUTOwnMain(void *arg)
         SSFFSRReaderInit(&t->vol, &reader, SSF_FSR_FROM_END, 0);
         rec[0] = t->id;
         rec[1] = (uint8_t)round;
-        SSF_ASSERT(SSFFSRAppend(&t->vol, rec, sizeof(rec), NULL));
+        SSF_ASSERT(SSFFSRAppend(&t->vol, rec, SSF_FSR_UT_LEN(sizeof(rec)), NULL));
         SSF_ASSERT(SSFFSRReadRecord(&t->vol, &reader, got, sizeof(got), &len, NULL));
-        SSF_ASSERT((len == sizeof(rec)) && (memcmp(got, rec, sizeof(rec)) == 0));
+        SSF_ASSERT((len == SSF_FSR_UT_LEN(sizeof(rec))) && (memcmp(got, rec, len) == 0));
         SSFFSRUnmount(&t->vol);
     }
 #ifdef _WIN32
@@ -8317,7 +8330,9 @@ void SSFFSRUnitTest(void)
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
     _ssfFSRUTKeyOpt = NULL;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+#if SSF_FSR_MAX_RECORD >= 100u
     _SSFFSRUTNoWipe();
+#endif
     _SSFFSRUTFormatDBC();
     _SSFFSRUTMountDBC();
     _SSFFSRUTRecordDBC();

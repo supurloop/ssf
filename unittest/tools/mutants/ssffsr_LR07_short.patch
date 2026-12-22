@@ -1,0 +1,15 @@
+Control: An encrypted Service traps where its record is longer than the longest app record (FS-40).
+Entry: LR07
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1278,7 +1278,7 @@
+     SSF_REQUIRE(hdr != NULL);
+     SSF_REQUIRE(data != NULL);
+     /* A Service record's payload may be longer than the app's longest record (FS-40) */
+-    SSF_REQUIRE((len > 0) && ((len <= SSF_FSR_MAX_RECORD) || (len == SSF_FSR_SERVICE_LEN)));
++    SSF_REQUIRE((len > 0) && (len <= SSF_FSR_MAX_RECORD));
+ 
+     /* A fresh nonce per record: no rollback of the head to an older image reuses a keystream */
+     SSFPRNGGetRandom(&vol->prng, &check[SSF_FSR_TAG_SIZE], SSF_FSR_REC_NONCE_SIZE);

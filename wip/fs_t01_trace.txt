@@ -46,7 +46,7 @@ C06   Failed Mount is clean
       ssffsr_C06                      _SSFFSRUTEncrypt
 C07   Unmount writes nothing and is optional
       ssffs_C07                       _SSFFSUTSequenceObsolete
-      ssffsr_C07                      _SSFFSRUTOpenLanded
+      ssffsr_C07                      _SSFFSRUTOpenLanded, _SSFFSRUTEndurance
 C08   Flash rules
       ssffs_C08                       _SSFFSUTRemoveKeepsReserve, _SSFFSUTModel
       ssffsr_C08_LR04                 _SSFFSRUTAppendFail
@@ -66,7 +66,7 @@ C11   Build and volume compatibility
       ssffsr_C11_ss                   _SSFFSRUTMount
       ssffsr_C11_ver                  _SSFFSRUTMount
 C12   Thread safety
-      ssffs_C12_lock                  _SSFFSUTEncrypt
+      ssffs_C12_lock                  _SSFFSUTEncrypt, _SSFFSUTThreads
       ssffs_C12_rel                   _SSFFSUTFormatCutFull, _SSFFSUTModel
       ssffs_C12_size                  fsrace
       ssffsr_C12_lock                 _SSFFSRUTThreads
@@ -236,6 +236,7 @@ LR06  Bounded, oldest-first loss in the ring
 LR07  At-least-once service
       ssffsr_LR07_lower               _SSFFSRUTMountService
       ssffsr_LR07_one                 _SSFFSRUTPowerCutsBusy
+      ssffsr_LR07_short               _SSFFSRUTMountServiceRead
 LR08  A cursor is always a record boundary
       ssffsr_LR08                     _SSFFSRUTServiceCrafted
       ssffsr_LR08_cap                 _SSFFSRUTMountServiceRead
@@ -273,10 +274,10 @@ LR16  The spare is known blank before use
       ssffsr_C09_LR16_blank           _SSFFSRUTFormat
       ssffsr_LR16                     _SSFFSRUTAppend
 LR17  Even wear
-      ssffsr_LR17_LR18                _SSFFSRUTOpenLanded
+      ssffsr_LR17_LR18                _SSFFSRUTOpenLanded, _SSFFSRUTAppend
       ssffsr_LR17_skip                _SSFFSRUTEndurance
 LR18  Bounded work per call
-      ssffsr_LR17_LR18                _SSFFSRUTOpenLanded
+      ssffsr_LR17_LR18                _SSFFSRUTOpenLanded, _SSFFSRUTAppend
 LR19  Newest record
       ssffsr_LR19_find                _SSFFSRUTAppendFail
       ssffsr_LR19_torn                _SSFFSRUTMountTorn

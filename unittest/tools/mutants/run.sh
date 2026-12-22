@@ -1,10 +1,10 @@
 #!/bin/sh
 # Mutants of ssffs and ssffsr (spec T05): each patch here breaks one promise in a copy of
-# _storage/ssffs.c or ssffsr.c. The module's unit test runs against it in three builds; the
-# mutant is caught if any run fails or runs past the limit. A patch's Caught-by line says what
-# should happen: "unit" must be caught; "argued", "deadstack", "ctcheck", "fsrace" and
-# "fsresources" are expected to survive the unit tests (README.md says why; the tools catch
-# theirs). The unmutated module must pass in every build first.
+# _storage/ssffs.c or ssffsr.c. The module's unit test runs against it in three builds (ssffsr
+# in four); the mutant is caught if any run fails or runs past the limit. A patch's Caught-by
+# line says what should happen: "unit" must be caught; "argued", "deadstack", "ctcheck",
+# "fsrace" and "fsresources" are expected to survive the unit tests (README.md says why; the
+# tools catch theirs). The unmutated module must pass in every build first.
 #
 # Usage:  unittest/tools/mutants/run.sh [<regex>]   only the patches whose name matches
 # Env:    JOBS   parallel runs (default: the number of CPUs)
@@ -26,7 +26,8 @@ inc="$inc -I$root/_osal -I$root/_opt -I$root/_net"
 cc="gcc -O2 -w $inc -DSSF_CONFIG_HAVE_OPENSSL=0"
 if [ -n "${TRACE:-}" ]; then cc="$cc -g"; fi
 
-# The six builds: the default and PU 16 ones of each module and the 512-byte-sector ones.
+# The seven builds: the default and PU 16 ones of each module, the 512-byte-sector ones, and
+# ssffsr's shortest record maximum, shorter than its own Service records (FS-40).
 # fs1 keeps the default 64-byte work buffer: with ssffs-p1's 8 bytes a run takes 110 s, not 17
 flags() {
     case $1 in
@@ -38,9 +39,10 @@ flags() {
     fsr16)  echo "-DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_SECTOR_SIZE=4096" \
                  "-DSSF_FSR_MAX_RECORD=1024" ;;
     fsr512) echo "-DSSF_FSR_PROGRAM_UNIT=1 -DSSF_FSR_SECTOR_SIZE=512 -DSSF_FSR_MAX_RECORD=100" ;;
+    fsrrec1) echo "-DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_SECTOR_SIZE=4096 -DSSF_FSR_MAX_RECORD=1" ;;
     esac
 }
-builds() { if [ "$1" = ssffs ]; then echo fs1 fs16 fs512; else echo fsr1 fsr16 fsr512; fi; }
+builds() { if [ "$1" = ssffs ]; then echo fs1 fs16 fs512; else echo fsr1 fsr16 fsr512 fsrrec1; fi; }
 
 # One run: run.sh one <work> <patch|-> <module> <build>; prints "<build>:<result>"
 if [ "${1:-}" = one ]; then

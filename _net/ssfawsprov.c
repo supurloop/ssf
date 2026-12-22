@@ -1507,30 +1507,55 @@ void SSFAWSProvDeInit(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the opts follow the Start rules, else false.                                  */
+/* Returns true if paramsOpt is NULL only with paramCount 0 and every param has key and value.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFAWSProvOptsAreValid(const SSFAWSProvOpts_t *opts)
+static bool _SSFAWSProvParamsAreValid(const SSFAWSProvOpts_t *opts)
 {
     size_t i;
 
     SSF_REQUIRE(opts != NULL);
 
-    for (i = 0; (opts->paramsOpt != NULL) && (i < opts->paramCount); i++)
+    /* No params array? */
+    if (opts->paramsOpt == NULL)
+    {
+        /* Yes, then no params */
+        return opts->paramCount == 0u;
+    }
+    for (i = 0; i < opts->paramCount; i++)
     {
         if ((opts->paramsOpt[i].keyStr == NULL) || (opts->paramsOpt[i].valueStr == NULL))
         { return false; }
     }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the timeouts, waits and token lifetime are in range and attempts or a         */
+/* deadline bound the run, else false.                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFAWSProvTimesAreValid(const SSFAWSProvOpts_t *opts)
+{
+    SSF_REQUIRE(opts != NULL);
+
+    return ((opts->responseTimeout > 0u) && (opts->responseTimeout <= SSF_AWSPROV_MAX_TICKS) &&
+            (opts->retryMinWait > 0u) && (opts->retryMaxWait >= opts->retryMinWait) &&
+            (opts->retryMaxWait <= SSF_AWSPROV_MAX_TICKS) && (opts->tokenLifetime > 0u) &&
+            (opts->tokenLifetime <= SSF_AWSPROV_MAX_TICKS) &&
+            (opts->deadline <= SSF_AWSPROV_MAX_TICKS) &&
+            ((opts->maxAttempts > 0u) || (opts->deadline > 0u)));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the opts follow the Start rules, else false.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFAWSProvOptsAreValid(const SSFAWSProvOpts_t *opts)
+{
+    SSF_REQUIRE(opts != NULL);
+
     return ((opts->mqtt.subsOpt == NULL) && (opts->mqtt.subCount == 0u) &&
             (opts->mqtt.willOpt == NULL) && (opts->templateName != NULL) &&
             (opts->privKey != NULL) && (opts->privKeyLen > 0u) &&
-            ((opts->paramsOpt != NULL) || (opts->paramCount == 0u)) &&
-            (opts->responseTimeout > 0u) && (opts->retryMinWait > 0u) &&
-            (opts->retryMaxWait >= opts->retryMinWait) && (opts->tokenLifetime > 0u) &&
-            (opts->responseTimeout <= SSF_AWSPROV_MAX_TICKS) &&
-            (opts->retryMaxWait <= SSF_AWSPROV_MAX_TICKS) &&
-            (opts->deadline <= SSF_AWSPROV_MAX_TICKS) &&
-            (opts->tokenLifetime <= SSF_AWSPROV_MAX_TICKS) &&
-            ((opts->maxAttempts > 0u) || (opts->deadline > 0u)));
+            _SSFAWSProvParamsAreValid(opts) && _SSFAWSProvTimesAreValid(opts));
 }
 
 /* --------------------------------------------------------------------------------------------- */

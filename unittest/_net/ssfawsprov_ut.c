@@ -3146,6 +3146,15 @@ static void _SSFAWSProvUTSmDbc(void)
     SSF_AWSPROV_UT_BAD_OPT(o.deadline = maxTicks + 1u);
     SSF_AWSPROV_UT_BAD_OPT(o.tokenLifetime = maxTicks + 1u);
 #undef SSF_AWSPROV_UT_BAD_OPT
+    /* A response timeout and longest retry wait of exactly the largest allowed are allowed */
+    memcpy(&o, &_utOpts, sizeof(o));
+    o.responseTimeout = maxTicks;
+    o.retryMaxWait = maxTicks;
+    SSFAWSProvStart(&_utWork, &o, _SSFAWSProvUTDoneFn, &_utDone, NULL, NULL);
+    SSF_ASSERT(SSFAWSProvIsStarted());
+    SSFAWSProvStop();
+    _SSFAWSProvUTPumpUntilStopped();
+    SSF_ASSERT(_utDone.count == 0);
     /* The corner cases that are allowed */
     memcpy(&o, &_utOpts, sizeof(o));
     o.paramsOpt = NULL;

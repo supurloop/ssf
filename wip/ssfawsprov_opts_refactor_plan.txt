@@ -1,0 +1,45 @@
+SSFAWSPROV START OPTIONS REFACTOR PLAN
+======================================
+Date   : 2026-12-22
+Scope  : _net/ssfawsprov.c: _SSFAWSProvOptsAreValid, CC 22 (the Start rules: no app
+         subscriptions or will, template name and private key given, every param with a key and
+         value, timeouts, waits and token lifetime nonzero and within SSF_AWSPROV_MAX_TICKS,
+         attempts or a deadline). Caller: SSFAWSProvStart, in SSF_REQUIRE only.
+Goal   : CC <= 20; for every opts the same verdict, with no read of a param past paramCount or
+         through a NULL paramsOpt; no larger peak stack.
+Status : DONE (P1-P2).
+
+Baseline (M4, HEAD 1f331bc8)
+  text 9056 B (ssfawsprov.o). _SSFAWSProvOptsAreValid is inlined into SSFAWSProvStart (frame
+  72 B). Peaks: SSFAWSProvStart 6440 B, SSFSMTask 976 B. Test: ssfawsprov_ut passes.
+
+P1. The params (paramsOpt NULL only with paramCount 0; every key and value given) are
+    _SSFAWSProvParamsAreValid(opts).
+P2. The times and attempts (responseTimeout, retryMinWait, tokenLifetime nonzero; retryMaxWait
+    at least retryMinWait; responseTimeout, retryMaxWait, deadline and tokenLifetime at most
+    SSF_AWSPROV_MAX_TICKS; maxAttempts or deadline nonzero) are _SSFAWSProvTimesAreValid(opts).
+    The predicate has no side effects, so the order of the tests is free.
+
+Checks: ssfawsprov_ut (its SSF_AWSPROV_UT_BAD_OPT block refuses each rule); features.sh
+awsprov rows; warning builds; mutants; M4 text, frame and peaks; namecheck; columns.
+Differential: old and new _SSFAWSProvOptsAreValid, each built from its whole ssfawsprov.c with
+  one wrapper exported, over generated opts: each field drawn from its boundary values (0, 1,
+  limit - 1, limit, limit + 1, maximum) or random, retryMaxWait near retryMinWait; params
+  NULL or an array of 0..4 with NULL keys and values placed anywhere, paramCount sometimes
+  past a short array's good entries but never past its end; verdicts compared.
+
+Results
+  CC: _SSFAWSProvOptsAreValid 22 -> 8; _SSFAWSProvParamsAreValid 5, _SSFAWSProvTimesAreValid 10.
+  M4: text 9056 -> 9064 B; helpers inlined, SSFAWSProvStart frame 72 -> 64 B, peak 6440 ->
+  6432 B; SSFSMTask 976 B unchanged.
+  Test: ssfawsprov_ut and ssfhttpc_ut pass on the old and new ssfawsprov.c with the new case;
+  features.sh awsprov, awsprovmin pass. Warning builds (ssfawsprov.c default and unit test
+  off; ssfawsprov_ut.c) clean; namecheck clean; no lines over 100 columns.
+
+Mutants: 31 on the new code; 29 caught, 2 more by a new case.
+  New case in _SSFAWSProvUTSmDbc, passing on the old code: responseTimeout and retryMaxWait
+  both exactly SSF_AWSPROV_MAX_TICKS start a run (then Stop) (t_rtmax, t_maxmax: < for <=;
+  only deadline and tokenLifetime were tried at the limit).
+
+Differential: 4.8 G generated opts in 24 shards, 142 M valid; 0 diffs in the verdict. Every
+  mutant gives diffs.

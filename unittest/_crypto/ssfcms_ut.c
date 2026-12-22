@@ -4831,6 +4831,16 @@ void SSFCMSUnitTest(void)
         SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
         SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, _UT_CS, now, &res) == true);
 
+        /* Detached, an ECDSA signer streams with signed attributes, never without them */
+        _SPEC_RESET();
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+        SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == true);
+        s.noAttrs = true;
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+        SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == false);
+
         /* Limits: one more signer, certificate or digest algorithm than configured fails */
         _SPEC_RESET();
         s.signerCopies = SSF_CMS_CONFIG_MAX_SIGNERS;

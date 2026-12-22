@@ -473,6 +473,62 @@ static bool _SSFCMSParseAlgProtection(SSFASN1Cursor_t *posInOut, SSFCMSSignerInf
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the values of one attribute of type typeOid are read from *valsInOut.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSParseAttr(const uint8_t *typeOid, uint32_t typeOidLen,
+                             SSFASN1Cursor_t *valsInOut, SSFCMSSignerInfo_t *siInOut)
+{
+    SSF_REQUIRE(typeOid != NULL);
+    SSF_REQUIRE(valsInOut != NULL);
+    SSF_REQUIRE(siInOut != NULL);
+
+    /* Is it content-type (RFC 5652 Sec. 11.1)? */
+    if (_SSFCMSSpanEquals(typeOid, typeOidLen, _SSFCMSOidAttrContentType,
+                          sizeof(_SSFCMSOidAttrContentType)))
+    {
+        /* Yes, exactly one OID, at most one instance */
+        if (siInOut->contentTypeOidRaw != NULL) return false;
+        return SSFASN1DecGetOIDRaw(valsInOut, &siInOut->contentTypeOidRaw,
+                                   &siInOut->contentTypeOidRawLen, valsInOut);
+    }
+    /* No, is it message-digest (Sec. 11.2)? */
+    if (_SSFCMSSpanEquals(typeOid, typeOidLen, _SSFCMSOidAttrMessageDigest,
+                          sizeof(_SSFCMSOidAttrMessageDigest)))
+    {
+        /* Yes, exactly one OCTET STRING, at most one instance */
+        if (siInOut->messageDigest != NULL) return false;
+        return SSFASN1DecGetOctetString(valsInOut, &siInOut->messageDigest,
+                                        &siInOut->messageDigestLen, valsInOut);
+    }
+    /* No, is it signing-time (Sec. 11.3)? */
+    if (_SSFCMSSpanEquals(typeOid, typeOidLen, _SSFCMSOidAttrSigningTime,
+                          sizeof(_SSFCMSOidAttrSigningTime)))
+    {
+        /* Yes, exactly one Time, at most one instance */
+        if (siInOut->hasSigningTime) return false;
+        if (!SSFASN1DecGetTime(valsInOut, &siInOut->signingTime, valsInOut)) return false;
+        /* Set only once the value is known to be alone, as a failed parse leaves it */
+        if (!SSFASN1DecIsEmpty(valsInOut)) return false;
+        siInOut->hasSigningTime = true;
+        return true;
+    }
+    /* No, is it CMSAlgorithmProtection (RFC 6211)? */
+    if (_SSFCMSSpanEquals(typeOid, typeOidLen, _SSFCMSOidAttrAlgProtection,
+                          sizeof(_SSFCMSOidAttrAlgProtection)))
+    {
+        /* Yes, exactly one value, at most one instance */
+        if (siInOut->hasAlgProtection) return false;
+        return _SSFCMSParseAlgProtection(valsInOut, siInOut);
+    }
+    /* No, not interpreted (e.g. S/MIME capabilities), but each value must be one TLV */
+    while (!SSFASN1DecIsEmpty(valsInOut))
+    {
+        if (!SSFASN1DecSkip(valsInOut, valsInOut)) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the signed attributes in attrs are read into siInOut, else false.             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSParseSignedAttrs(const SSFASN1Cursor_t *attrs, SSFCMSSignerInfo_t *siInOut)
@@ -495,54 +551,9 @@ static bool _SSFCMSParseSignedAttrs(const SSFASN1Cursor_t *attrs, SSFCMSSignerIn
         if (!SSFASN1DecOpenConstructed(&attr, SSF_ASN1_TAG_SET, &vals, &attr)) return false;
         /* Does anything follow the value SET? */
         if (!SSFASN1DecIsEmpty(&attr)) return false;
-
-        /* Is it content-type (RFC 5652 Sec. 11.1)? */
-        if (_SSFCMSSpanEquals(typeOid, typeOidLen, _SSFCMSOidAttrContentType,
-                              sizeof(_SSFCMSOidAttrContentType)))
-        {
-            /* Yes, exactly one OID, at most one instance */
-            if (siInOut->contentTypeOidRaw != NULL) return false;
-            if (!SSFASN1DecGetOIDRaw(&vals, &siInOut->contentTypeOidRaw,
-                                     &siInOut->contentTypeOidRawLen, &vals)) return false;
-            if (!SSFASN1DecIsEmpty(&vals)) return false;
-        }
-        /* No, is it message-digest (Sec. 11.2)? */
-        else if (_SSFCMSSpanEquals(typeOid, typeOidLen, _SSFCMSOidAttrMessageDigest,
-                                   sizeof(_SSFCMSOidAttrMessageDigest)))
-        {
-            /* Yes, exactly one OCTET STRING, at most one instance */
-            if (siInOut->messageDigest != NULL) return false;
-            if (!SSFASN1DecGetOctetString(&vals, &siInOut->messageDigest,
-                                          &siInOut->messageDigestLen, &vals)) return false;
-            if (!SSFASN1DecIsEmpty(&vals)) return false;
-        }
-        /* No, is it signing-time (Sec. 11.3)? */
-        else if (_SSFCMSSpanEquals(typeOid, typeOidLen, _SSFCMSOidAttrSigningTime,
-                                   sizeof(_SSFCMSOidAttrSigningTime)))
-        {
-            /* Yes, exactly one Time, at most one instance */
-            if (siInOut->hasSigningTime) return false;
-            if (!SSFASN1DecGetTime(&vals, &siInOut->signingTime, &vals)) return false;
-            if (!SSFASN1DecIsEmpty(&vals)) return false;
-            siInOut->hasSigningTime = true;
-        }
-        /* No, is it CMSAlgorithmProtection (RFC 6211)? */
-        else if (_SSFCMSSpanEquals(typeOid, typeOidLen, _SSFCMSOidAttrAlgProtection,
-                                   sizeof(_SSFCMSOidAttrAlgProtection)))
-        {
-            /* Yes, exactly one value, at most one instance */
-            if (siInOut->hasAlgProtection) return false;
-            if (!_SSFCMSParseAlgProtection(&vals, siInOut)) return false;
-            if (!SSFASN1DecIsEmpty(&vals)) return false;
-        }
-        else
-        {
-            /* No, not interpreted (e.g. S/MIME capabilities), but each value must be one TLV */
-            while (!SSFASN1DecIsEmpty(&vals))
-            {
-                if (!SSFASN1DecSkip(&vals, &vals)) return false;
-            }
-        }
+        /* Are the values unreadable, or more than the attribute allows? */
+        if ((!_SSFCMSParseAttr(typeOid, typeOidLen, &vals, siInOut)) ||
+            (!SSFASN1DecIsEmpty(&vals))) return false;
     }
 
     /* Is either mandatory attribute missing (Sec. 5.3)? */
@@ -555,27 +566,20 @@ static bool _SSFCMSParseSignedAttrs(const SSFASN1Cursor_t *attrs, SSFCMSSignerIn
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if one SignerInfo is read from *posInOut into siOut, else false.                 */
+/* Returns true if the version and SignerIdentifier at *innerInOut are read into siOut.          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *posInOut, SSFCMSSignerInfo_t *siOut)
+static bool _SSFCMSParseSid(SSFASN1Cursor_t *innerInOut, SSFCMSSignerInfo_t *siOut)
 {
-    SSFASN1Cursor_t inner;
     SSFASN1Cursor_t ias;
     SSFASN1Cursor_t nameInner;
-    SSFASN1Cursor_t attrs;
     const uint8_t *start;
-    const uint8_t *digestParams;
-    uint32_t digestParamsLen;
     uint64_t version;
     uint16_t tag;
 
-    SSF_REQUIRE(posInOut != NULL);
+    SSF_REQUIRE(innerInOut != NULL);
     SSF_REQUIRE(siOut != NULL);
 
-    memset(siOut, 0, sizeof(*siOut));
-    if (!SSFASN1DecOpenConstructed(posInOut, SSF_ASN1_TAG_SEQUENCE, &inner, posInOut)) return false;
-
-    if (!SSFASN1DecGetIntU64(&inner, &version, &inner)) return false;
+    if (!SSFASN1DecGetIntU64(innerInOut, &version, innerInOut)) return false;
 
     /* Is the version other than 1 (issuerAndSerialNumber) or 3 (subjectKeyIdentifier, Sec. 5.3)? */
     if ((version != 1u) && (version != 3u))
@@ -585,13 +589,16 @@ static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *posInOut, SSFCMSSignerInfo_t
     }
     siOut->version = (uint8_t)version;
 
-    if (!SSFASN1DecPeekTag(&inner, &tag)) return false;
+    if (!SSFASN1DecPeekTag(innerInOut, &tag)) return false;
     /* Is the SignerIdentifier CHOICE an issuerAndSerialNumber SEQUENCE? */
     if (tag == SSF_ASN1_TAG_SEQUENCE)
     {
         /* Yes, only valid with version 1 */
         if (version != 1u) return false;
-        if (!SSFASN1DecOpenConstructed(&inner, SSF_ASN1_TAG_SEQUENCE, &ias, &inner)) return false;
+        if (!SSFASN1DecOpenConstructed(innerInOut, SSF_ASN1_TAG_SEQUENCE, &ias, innerInOut))
+        {
+            return false;
+        }
         start = ias.buf;
         if (!SSFASN1DecOpenConstructed(&ias, SSF_ASN1_TAG_SEQUENCE, &nameInner, &ias))
         {
@@ -600,21 +607,41 @@ static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *posInOut, SSFCMSSignerInfo_t
         siOut->sidIssuerRaw = start;
         siOut->sidIssuerRawLen = (uint32_t)(ias.buf - start);
         if (!SSFASN1DecGetInt(&ias, &siOut->sidSerial, &siOut->sidSerialLen, &ias)) return false;
-        if (!SSFASN1DecIsEmpty(&ias)) return false;
+        return SSFASN1DecIsEmpty(&ias);
     }
     /* No, is it a [0] subjectKeyIdentifier? */
-    else if (tag == _TAG_CTX0_PRIMITIVE)
+    if (tag == _TAG_CTX0_PRIMITIVE)
     {
         /* Yes, only valid with version 3 */
         if (version != 3u) return false;
-        if (!SSFASN1DecGetTLV(&inner, &tag, &siOut->sidSkid, &siOut->sidSkidLen, &inner))
+        if (!SSFASN1DecGetTLV(innerInOut, &tag, &siOut->sidSkid, &siOut->sidSkidLen, innerInOut))
         {
             return false;
         }
-        if (siOut->sidSkidLen == 0u) return false;
+        return (siOut->sidSkidLen != 0u);
     }
     /* No, not a SignerIdentifier */
-    else return false;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if one SignerInfo is read from *posInOut into siOut, else false.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *posInOut, SSFCMSSignerInfo_t *siOut)
+{
+    SSFASN1Cursor_t inner;
+    SSFASN1Cursor_t attrs;
+    const uint8_t *start;
+    const uint8_t *digestParams;
+    uint32_t digestParamsLen;
+    uint16_t tag;
+
+    SSF_REQUIRE(posInOut != NULL);
+    SSF_REQUIRE(siOut != NULL);
+
+    memset(siOut, 0, sizeof(*siOut));
+    if (!SSFASN1DecOpenConstructed(posInOut, SSF_ASN1_TAG_SEQUENCE, &inner, posInOut)) return false;
+    if (!_SSFCMSParseSid(&inner, siOut)) return false;
 
     /* digestAlgorithm with parameters absent or NULL (RFC 5754 Sec. 2; absent for SHAKE256) */
     if (!_SSFCMSParseAlgId(&inner, &siOut->digestAlgOidRaw, &siOut->digestAlgOidRawLen,
@@ -697,29 +724,18 @@ static bool _SSFCMSParseCertificates(const SSFASN1Cursor_t *certs, SSFCMSSignedD
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if der holds a ContentInfo carrying SignedData parsed into *sdOut, else false.   */
+/* Returns true if der is a ContentInfo carrying SignedData, whose body is set in *sdOut.         */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
+static bool _SSFCMSParseOuter(const uint8_t *der, uint32_t derLen, SSFASN1Cursor_t *sdOut)
 {
     SSFASN1Cursor_t cursor;
     SSFASN1Cursor_t ci;
     SSFASN1Cursor_t wrap;
-    SSFASN1Cursor_t sd;
-    SSFASN1Cursor_t set;
-    SSFASN1Cursor_t eci;
-    SSFASN1Cursor_t econt;
     const uint8_t *oid;
     uint32_t oidLen;
-    const uint8_t *params;
-    uint32_t paramsLen;
-    uint64_t version;
-    bool needV3 = false;
-    uint16_t tag;
 
     SSF_REQUIRE(der != NULL);
     SSF_REQUIRE(sdOut != NULL);
-
-    memset(sdOut, 0, sizeof(*sdOut));
 
     /* Is the DER over the configured bound? */
     if (derLen > SSF_CMS_CONFIG_MAX_DER_LEN)
@@ -740,21 +756,24 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
     }
     if (!SSFASN1DecOpenConstructed(&ci, _TAG_CTX0_CONSTRUCTED, &wrap, &ci)) return false;
     if (!SSFASN1DecIsEmpty(&ci)) return false;
-    if (!SSFASN1DecOpenConstructed(&wrap, SSF_ASN1_TAG_SEQUENCE, &sd, &wrap)) return false;
-    if (!SSFASN1DecIsEmpty(&wrap)) return false;
+    if (!SSFASN1DecOpenConstructed(&wrap, SSF_ASN1_TAG_SEQUENCE, sdOut, &wrap)) return false;
+    return SSFASN1DecIsEmpty(&wrap);
+}
 
-    if (!SSFASN1DecGetIntU64(&sd, &version, &sd)) return false;
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the digestAlgorithms SET at *sdInOut is read into sdOut, else false.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSParseDigestAlgs(SSFASN1Cursor_t *sdInOut, SSFCMSSignedData_t *sdOut)
+{
+    SSFASN1Cursor_t set;
+    const uint8_t *params;
+    uint32_t paramsLen;
 
-    /* Is the version other than 1 or 3 (Sec. 5.1)? Which one the content needs is checked last */
-    if ((version != 1u) && (version != 3u))
-    {
-        /* Yes */
-        return false;
-    }
-    sdOut->version = (uint8_t)version;
+    SSF_REQUIRE(sdInOut != NULL);
+    SSF_REQUIRE(sdOut != NULL);
 
     /* digestAlgorithms SET OF AlgorithmIdentifier */
-    if (!SSFASN1DecOpenConstructed(&sd, SSF_ASN1_TAG_SET, &set, &sd)) return false;
+    if (!SSFASN1DecOpenConstructed(sdInOut, SSF_ASN1_TAG_SET, &set, sdInOut)) return false;
     while (!SSFASN1DecIsEmpty(&set))
     {
         if (sdOut->digestAlgsLen >= SSF_CMS_CONFIG_MAX_DIGEST_ALGS) return false;
@@ -766,25 +785,96 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
                                    paramsLen)) return false;
         sdOut->digestAlgsLen++;
     }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the EncapsulatedContentInfo at *sdInOut is read into sdOut, else false.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSParseEncap(SSFASN1Cursor_t *sdInOut, SSFCMSSignedData_t *sdOut)
+{
+    SSFASN1Cursor_t eci;
+    SSFASN1Cursor_t econt;
+
+    SSF_REQUIRE(sdInOut != NULL);
+    SSF_REQUIRE(sdOut != NULL);
 
     /* EncapsulatedContentInfo ::= SEQUENCE { eContentType, eContent [0] EXPLICIT OPTIONAL } */
-    if (!SSFASN1DecOpenConstructed(&sd, SSF_ASN1_TAG_SEQUENCE, &eci, &sd)) return false;
+    if (!SSFASN1DecOpenConstructed(sdInOut, SSF_ASN1_TAG_SEQUENCE, &eci, sdInOut)) return false;
     if (!SSFASN1DecGetOIDRaw(&eci, &sdOut->eContentTypeOidRaw, &sdOut->eContentTypeOidRawLen,
                              &eci)) return false;
 
-    /* Is eContent present? */
-    if (!SSFASN1DecIsEmpty(&eci))
+    /* Is eContent absent (detached content)? */
+    if (SSFASN1DecIsEmpty(&eci))
     {
-        /* Yes, attached content */
-        if (!SSFASN1DecOpenConstructed(&eci, _TAG_CTX0_CONSTRUCTED, &econt, &eci)) return false;
-        if (!SSFASN1DecGetOctetString(&econt, &sdOut->eContent, &sdOut->eContentLen, &econt))
-        {
-            return false;
-        }
-        if (!SSFASN1DecIsEmpty(&econt)) return false;
-        if (!SSFASN1DecIsEmpty(&eci)) return false;
-        sdOut->hasEContent = true;
+        /* Yes */
+        return true;
     }
+    /* No, attached content */
+    if (!SSFASN1DecOpenConstructed(&eci, _TAG_CTX0_CONSTRUCTED, &econt, &eci)) return false;
+    if (!SSFASN1DecGetOctetString(&econt, &sdOut->eContent, &sdOut->eContentLen, &econt))
+    {
+        return false;
+    }
+    if (!SSFASN1DecIsEmpty(&econt)) return false;
+    if (!SSFASN1DecIsEmpty(&eci)) return false;
+    sdOut->hasEContent = true;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the signerInfos SET at *sdInOut is read into sdOut; v3 signers set *needV3Out. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSParseSigners(SSFASN1Cursor_t *sdInOut, SSFCMSSignedData_t *sdOut,
+                                bool *needV3Out)
+{
+    SSFASN1Cursor_t set;
+
+    SSF_REQUIRE(sdInOut != NULL);
+    SSF_REQUIRE(sdOut != NULL);
+    SSF_REQUIRE(needV3Out != NULL);
+
+    /* signerInfos SET OF SignerInfo */
+    if (!SSFASN1DecOpenConstructed(sdInOut, SSF_ASN1_TAG_SET, &set, sdInOut)) return false;
+    while (!SSFASN1DecIsEmpty(&set))
+    {
+        if (sdOut->signersLen >= SSF_CMS_CONFIG_MAX_SIGNERS) return false;
+        if (!_SSFCMSParseSignerInfo(&set, &sdOut->signers[sdOut->signersLen])) return false;
+        if (sdOut->signers[sdOut->signersLen].version == 3u) *needV3Out = true;
+        sdOut->signersLen++;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if der holds a ContentInfo carrying SignedData parsed into *sdOut, else false.   */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
+{
+    SSFASN1Cursor_t sd;
+    SSFASN1Cursor_t set;
+    uint64_t version;
+    bool needV3 = false;
+    uint16_t tag;
+
+    SSF_REQUIRE(der != NULL);
+    SSF_REQUIRE(sdOut != NULL);
+
+    memset(sdOut, 0, sizeof(*sdOut));
+
+    if (!_SSFCMSParseOuter(der, derLen, &sd)) return false;
+    if (!SSFASN1DecGetIntU64(&sd, &version, &sd)) return false;
+
+    /* Is the version other than 1 or 3 (Sec. 5.1)? Which one the content needs is checked last */
+    if ((version != 1u) && (version != 3u))
+    {
+        /* Yes */
+        return false;
+    }
+    sdOut->version = (uint8_t)version;
+
+    if (!_SSFCMSParseDigestAlgs(&sd, sdOut)) return false;
+    if (!_SSFCMSParseEncap(&sd, sdOut)) return false;
 
     /* Is certificates [0] IMPLICIT CertificateSet present? */
     if ((SSFASN1DecPeekTag(&sd, &tag)) && (tag == _TAG_CTX0_CONSTRUCTED))
@@ -801,15 +891,7 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
         if (!SSFASN1DecSkip(&sd, &sd)) return false;
     }
 
-    /* signerInfos SET OF SignerInfo */
-    if (!SSFASN1DecOpenConstructed(&sd, SSF_ASN1_TAG_SET, &set, &sd)) return false;
-    while (!SSFASN1DecIsEmpty(&set))
-    {
-        if (sdOut->signersLen >= SSF_CMS_CONFIG_MAX_SIGNERS) return false;
-        if (!_SSFCMSParseSignerInfo(&set, &sdOut->signers[sdOut->signersLen])) return false;
-        if (sdOut->signers[sdOut->signersLen].version == 3u) needV3 = true;
-        sdOut->signersLen++;
-    }
+    if (!_SSFCMSParseSigners(&sd, sdOut, &needV3)) return false;
     if (!SSFASN1DecIsEmpty(&sd)) return false;
 
     /* An eContentType other than id-data needs version 3, as a v3 SignerInfo or v1AttrCert does */
@@ -1662,6 +1744,111 @@ static bool _SSFCMSStreamBeginSLHDSA(SSFCMSStreamContext_t *ctx)
 }
 #endif /* SSF_SLHDSA_ENABLE */
 
+/* What a stream feeds the content to */
+typedef enum
+{
+    SSF_CMS_STREAM_DIGEST,             /* signedAttrs: the content digest, checked at End */
+    SSF_CMS_STREAM_LMS,                /* No signedAttrs: ssflms */
+    SSF_CMS_STREAM_MLDSA,              /* No signedAttrs: ssfmldsa */
+    SSF_CMS_STREAM_SLHDSA              /* No signedAttrs: ssfslhdsa */
+} SSFCMSStreamKind_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if signer signerIndex may stream, what it feeds set in *kindOut, else false.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSStreamKind(const SSFCMSSignedData_t *sd, uint8_t signerIndex,
+                              SSFCMSStreamKind_t *kindOut)
+{
+    const SSFCMSSignerInfo_t *si;
+#if SSF_MLDSA_ENABLE
+    SSFMLDSAParam_t mldsaSet;
+    uint32_t mldsaSigSize;
+#endif /* SSF_MLDSA_ENABLE */
+#if SSF_SLHDSA_ENABLE
+    SSFSLHDSAParam_t slhdsaSet;
+#endif /* SSF_SLHDSA_ENABLE */
+
+    SSF_REQUIRE(sd != NULL);
+    SSF_REQUIRE(signerIndex < sd->signersLen);
+    SSF_REQUIRE(kindOut != NULL);
+
+    si = &sd->signers[signerIndex];
+    *kindOut = SSF_CMS_STREAM_DIGEST;
+
+    /* Are signed attributes present? */
+    if (si->signedAttrs != NULL)
+    {
+        /* Yes, do content-type and the length agree? (message-digest is checked at End) */
+        return _SSFCMSSignedAttrsOk(sd, signerIndex);
+    }
+
+    /* No, only HSS/LMS (RFC 9708 5), ML-DSA (9882 3.2), SLH-DSA (9814 4) sign id-data direct */
+#if SSF_LMS_ENABLE
+    /* Is it HSS/LMS? */
+    if (_SSFCMSSpanEquals(si->sigAlgOidRaw, si->sigAlgOidRawLen, _SSFCMSOidHSSLMS,
+                          sizeof(_SSFCMSOidHSSLMS))) *kindOut = SSF_CMS_STREAM_LMS;
+#endif /* SSF_LMS_ENABLE */
+#if SSF_MLDSA_ENABLE
+    /* Is it ML-DSA? */
+    if (_SSFCMSMLDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &mldsaSet, &mldsaSigSize))
+    {
+        /* Yes */
+        *kindOut = SSF_CMS_STREAM_MLDSA;
+    }
+#endif /* SSF_MLDSA_ENABLE */
+#if SSF_SLHDSA_ENABLE
+    /* Is it SLH-DSA? */
+    if (_SSFCMSSLHDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &slhdsaSet))
+    {
+        /* Yes */
+        *kindOut = SSF_CMS_STREAM_SLHDSA;
+    }
+#endif /* SSF_SLHDSA_ENABLE */
+    /* Is it none of them, with parameters, or over other than id-data? */
+    if ((*kindOut == SSF_CMS_STREAM_DIGEST) || (si->sigAlgParamsLen != 0u) ||
+        (!_SSFCMSSpanEquals(sd->eContentTypeOidRaw, sd->eContentTypeOidRawLen, _SSFCMSOidData,
+                            sizeof(_SSFCMSOidData))))
+    {
+        /* Yes, it cannot stream */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+            "CMS: signer[%u] without signedAttrs streams only HSS/LMS, ML-DSA or SLH-DSA",
+            signerIndex);
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the stream of kind for ctx's signer has begun, else false.                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSStreamStart(SSFCMSStreamContext_t *ctx, SSFCMSStreamKind_t kind)
+{
+    SSF_REQUIRE(ctx != NULL);
+
+#if SSF_SLHDSA_ENABLE
+    /* Is it SLH-DSA? */
+    if (kind == SSF_CMS_STREAM_SLHDSA) return _SSFCMSStreamBeginSLHDSA(ctx);
+#endif /* SSF_SLHDSA_ENABLE */
+#if SSF_MLDSA_ENABLE
+    /* Is it ML-DSA? */
+    if (kind == SSF_CMS_STREAM_MLDSA) return _SSFCMSStreamBeginMLDSA(ctx);
+#endif /* SSF_MLDSA_ENABLE */
+#if SSF_LMS_ENABLE
+    /* Is it HSS/LMS? */
+    if (kind == SSF_CMS_STREAM_LMS) return _SSFCMSStreamBeginDirect(ctx);
+#endif /* SSF_LMS_ENABLE */
+    /* No, signed attributes: start the content digest */
+    (void)kind;
+    if (ctx->alg == SSF_CMS_DIGEST_SHA384) SSFSHA384Begin(&ctx->u.sha2_64);
+    else if (ctx->alg == SSF_CMS_DIGEST_SHA512) SSFSHA512Begin(&ctx->u.sha2_64);
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    else if (ctx->alg == SSF_CMS_DIGEST_SHAKE256) SSFSHAKE256Begin(&ctx->u.shake);
+    else if (ctx->alg == SSF_CMS_DIGEST_SHAKE128) SSFSHAKE128Begin(&ctx->u.shake);
+#endif /* SSF_SHA3_CONFIG_ENABLE */
+    else SSFSHA256Begin(&ctx->u.sha256);
+    return true;
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if detached content may stream through signer signerIndex, else false.           */
 /* --------------------------------------------------------------------------------------------- */
@@ -1670,18 +1857,8 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
                              const uint32_t *trustDerLen, uint8_t trustCount,
                              SSFX509Purpose_t purpose, uint64_t nowUnixSec)
 {
-    const SSFCMSSignerInfo_t *si;
     uint8_t failed = 0u;
-    bool pure = false;
-#if SSF_MLDSA_ENABLE
-    SSFMLDSAParam_t mldsaSet;
-    uint32_t mldsaSigSize;
-    bool isMldsa = false;
-#endif /* SSF_MLDSA_ENABLE */
-#if SSF_SLHDSA_ENABLE
-    SSFSLHDSAParam_t slhdsaSet;
-    bool isSlhdsa = false;
-#endif /* SSF_SLHDSA_ENABLE */
+    SSFCMSStreamKind_t kind;
 
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE((ctx->magic != _SSF_CMS_STREAM_MAGIC) || ctx->failed);
@@ -1706,7 +1883,6 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
                                  sd->signersLen);
         return false;
     }
-    si = &sd->signers[signerIndex];
 
     /* Is the content attached (SSFCMSVerifyAttached checks it; a stream could disagree with it)? */
     if (sd->hasEContent)
@@ -1725,50 +1901,8 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
         return false;
     }
 
-    /* Are signed attributes present? */
-    if (si->signedAttrs != NULL)
-    {
-        /* Yes, do content-type or the length disagree? (message-digest is checked at End) */
-        if (!_SSFCMSSignedAttrsOk(sd, signerIndex)) return false;
-    }
-    else
-    {
-        /* No, only HSS/LMS (RFC 9708 5), ML-DSA (9882 3.2), SLH-DSA (9814 4) sign id-data direct */
-#if SSF_LMS_ENABLE
-        /* Is it HSS/LMS? */
-        if (_SSFCMSSpanEquals(si->sigAlgOidRaw, si->sigAlgOidRawLen, _SSFCMSOidHSSLMS,
-                              sizeof(_SSFCMSOidHSSLMS))) pure = true;
-#endif /* SSF_LMS_ENABLE */
-#if SSF_MLDSA_ENABLE
-        /* Is it ML-DSA? */
-        if (_SSFCMSMLDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &mldsaSet, &mldsaSigSize))
-        {
-            /* Yes */
-            pure = true;
-            isMldsa = true;
-        }
-#endif /* SSF_MLDSA_ENABLE */
-#if SSF_SLHDSA_ENABLE
-        /* Is it SLH-DSA? */
-        if (_SSFCMSSLHDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &slhdsaSet))
-        {
-            /* Yes */
-            pure = true;
-            isSlhdsa = true;
-        }
-#endif /* SSF_SLHDSA_ENABLE */
-        /* Is it none of them, with parameters, or over other than id-data? */
-        if ((!pure) || (si->sigAlgParamsLen != 0u) ||
-            (!_SSFCMSSpanEquals(sd->eContentTypeOidRaw, sd->eContentTypeOidRawLen, _SSFCMSOidData,
-                                sizeof(_SSFCMSOidData))))
-        {
-            /* Yes, it cannot stream */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
-                "CMS: signer[%u] without signedAttrs streams only HSS/LMS, ML-DSA or SLH-DSA",
-                signerIndex);
-            return false;
-        }
-    }
+    /* Do the signed attributes disagree, or can a signer without them not stream? */
+    if (!_SSFCMSStreamKind(sd, signerIndex, &kind)) return false;
 
     /* Is the cert missing, its chain untrusted, or the signature sure to fail a non-math check? */
     if ((!_SSFCMSSignerChain(sd, signerIndex, trustDer, trustDerLen, trustCount, purpose,
@@ -1779,42 +1913,8 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
         return false;
     }
 
-    /* Are signed attributes present? */
-    if (si->signedAttrs != NULL)
-    {
-        /* Yes, start the content digest */
-        if (ctx->alg == SSF_CMS_DIGEST_SHA384) SSFSHA384Begin(&ctx->u.sha2_64);
-        else if (ctx->alg == SSF_CMS_DIGEST_SHA512) SSFSHA512Begin(&ctx->u.sha2_64);
-#if SSF_SHA3_CONFIG_ENABLE == 1
-        else if (ctx->alg == SSF_CMS_DIGEST_SHAKE256) SSFSHAKE256Begin(&ctx->u.shake);
-        else if (ctx->alg == SSF_CMS_DIGEST_SHAKE128) SSFSHAKE128Begin(&ctx->u.shake);
-#endif /* SSF_SHA3_CONFIG_ENABLE */
-        else SSFSHA256Begin(&ctx->u.sha256);
-    }
-#if SSF_SLHDSA_ENABLE
-    /* No, is it SLH-DSA? */
-    else if (isSlhdsa)
-    {
-        /* Yes, start ssfslhdsa's stream */
-        if (!_SSFCMSStreamBeginSLHDSA(ctx)) return false;
-    }
-#endif /* SSF_SLHDSA_ENABLE */
-#if SSF_MLDSA_ENABLE
-    /* No, is it ML-DSA? */
-    else if (isMldsa)
-    {
-        /* Yes, start ssfmldsa's stream */
-        if (!_SSFCMSStreamBeginMLDSA(ctx)) return false;
-    }
-#endif /* SSF_MLDSA_ENABLE */
-#if SSF_LMS_ENABLE
-    /* No, HSS/LMS: does ssflms's stream fail to begin? */
-    else if (!_SSFCMSStreamBeginDirect(ctx))
-    {
-        /* Yes */
-        return false;
-    }
-#endif /* SSF_LMS_ENABLE */
+    /* Does the content digest or direct signer's stream fail to begin? */
+    if (!_SSFCMSStreamStart(ctx, kind)) return false;
     /* End will accept nothing but the bytes checked above */
     _SSFCMSStreamBind(ctx, ctx->bind, sizeof(ctx->bind));
     ctx->failed = false;
@@ -1901,12 +2001,43 @@ static bool _SSFCMSStreamDirectResult(const SSFCMSStreamContext_t *ctx,
 #endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the content digest, finished in digest, and the signature of ctx's signer      */
+/* verify; the signedAttrs path of SSFCMSVerifyStreamEnd.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSStreamAttrsEnd(SSFCMSStreamContext_t *ctx, uint8_t *digest, uint32_t digestSize,
+                                  SSFCMSVerifyResult_t *resultOut)
+{
+    uint32_t digestLen;
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(digest != NULL);
+    SSF_REQUIRE(digestSize >= SSF_SHA2_512_BYTE_SIZE);
+    SSF_REQUIRE(resultOut != NULL);
+
+    /* Finish the content digest, then check message-digest and the signature */
+    digestLen = _SSFCMSDigestLen(ctx->alg);
+    if ((ctx->alg == SSF_CMS_DIGEST_SHA384) || (ctx->alg == SSF_CMS_DIGEST_SHA512))
+    {
+        SSFSHA2_64End(&ctx->u.sha2_64, digest, digestSize);
+    }
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    else if ((ctx->alg == SSF_CMS_DIGEST_SHAKE256) || (ctx->alg == SSF_CMS_DIGEST_SHAKE128))
+    {
+        SSFSHA3SpongeSqueeze(&ctx->u.shake, digest, (size_t)digestLen);
+    }
+#endif /* SSF_SHA3_CONFIG_ENABLE */
+    else SSFSHA256End(&ctx->u.sha256, digest, digestSize);
+    return _SSFCMSMessageDigestOk(ctx->sd, ctx->signerIndex, digest, digestLen) &&
+           _SSFCMSVerifySignerSig(ctx->sd, ctx->signerIndex, ctx->signerDer, ctx->signerDerLen,
+                                  resultOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the streamed content verifies under the Begin's signer; releases the context. */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *resultOut)
 {
     uint8_t digest[SSF_SHA2_512_BYTE_SIZE];
-    uint32_t digestLen;
     bool ok = false;
     bool bound = false;
 #if SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE
@@ -1987,22 +2118,8 @@ bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *res
     /* No, signed attributes: is the message unchanged? */
     if (bound)
     {
-        /* Yes, finish the content digest, then check message-digest and the signature */
-        digestLen = _SSFCMSDigestLen(ctx->alg);
-        if ((ctx->alg == SSF_CMS_DIGEST_SHA384) || (ctx->alg == SSF_CMS_DIGEST_SHA512))
-        {
-            SSFSHA2_64End(&ctx->u.sha2_64, digest, sizeof(digest));
-        }
-#if SSF_SHA3_CONFIG_ENABLE == 1
-        else if ((ctx->alg == SSF_CMS_DIGEST_SHAKE256) || (ctx->alg == SSF_CMS_DIGEST_SHAKE128))
-        {
-            SSFSHA3SpongeSqueeze(&ctx->u.shake, digest, (size_t)digestLen);
-        }
-#endif /* SSF_SHA3_CONFIG_ENABLE */
-        else SSFSHA256End(&ctx->u.sha256, digest, sizeof(digest));
-        ok = _SSFCMSMessageDigestOk(ctx->sd, ctx->signerIndex, digest, digestLen) &&
-             _SSFCMSVerifySignerSig(ctx->sd, ctx->signerIndex, ctx->signerDer, ctx->signerDerLen,
-                                    resultOut);
+        /* Yes, do message-digest and the signature verify? */
+        ok = _SSFCMSStreamAttrsEnd(ctx, digest, sizeof(digest), resultOut);
     }
     /* Did verification fail? */
     if (!ok)

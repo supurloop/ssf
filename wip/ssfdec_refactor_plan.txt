@@ -54,6 +54,12 @@ D1. SSFDecStrToXInt as steps: the fraction digits (from the '.'), the exponent (
         character replaced), each through the signed and the unsigned form from sentinel
         outputs: 0 differences; 8.5 M converted.
       Namecheck clean; no line over 100 columns; warning builds clean.
+      Speed (measured after the commit): host x86 -O2, old vs new in one binary, best of 5 x
+        8 M calls (signed + unsigned): never slower; integers -1..-16 %, "1e18" -25 %,
+        "1.8446744073709551615e19" -30 % (24.3 -> 16.9 ns). The multiply's overflow test no
+        longer divides back by 10 at each step: on Cortex-M4 (-Os) SSFDecStrToXInt calls
+        __aeabi_uldivmod from 2 sites instead of 4, the 2 left being real divisions (negative
+        exponent, dropped fraction digits). M4 cycles not measured (no target here).
 
 CHECKS
 ------

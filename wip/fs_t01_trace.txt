@@ -26,6 +26,7 @@ C02   Misuse traps
       ssffsr_C02_len                  _SSFFSRUTRecordDBC
       ssffsr_C02_mount                _SSFFSRUTRecordDBC
       ssffsr_C02_null                 _SSFFSRUTRecordDBC
+      ssffsr_C02_out                  _SSFFSRUTRecordDBC
       ssffsr_C02_reader               _SSFFSRUTRecordDBC
       ssffsr_C02_svc                  _SSFFSRUTService
 C03   No trap, hang or reset from damage
@@ -104,6 +105,10 @@ AR05  Marginal records never win
       ssffs_AR05_AR11_silentok        _SSFFSUTVoid
       ssffs_AR05_lost                 _SSFFSUTSequenceAfterLost
       ssffs_AR05_obs                  _SSFFSUTSequenceObsolete
+      ssffs_AR05_retire_empty         _SSFFSUTRetireCut
+      ssffs_AR05_retire_off           _SSFFSUTRetireCut
+      ssffs_AR05_retire_pref          _SSFFSUTRetireCut
+      ssffs_AR05_retire_room          _SSFFSUTRetireCut
 AR06  Damaged content is detected
       ssffs_AR06                      argued in the README
       ssffs_AR06_both                 _SSFFSUTFallbackGone

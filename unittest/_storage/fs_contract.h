@@ -8,10 +8,10 @@
 /*                                                                                               */
 /* Use: include after ssffs.h (with FSC_WRAP_FS defined) or ssffsr.h (FSC_WRAP_FSR), and define  */
 /* static void FSContractFail(const char *call, bool result, int outcome). Each public call with */
-/* an outcome is then replaced, in the including file only, by a wrapper that calls it with an   */
-/* outcome of its own, checks the pair against its row, and passes the outcome on. A NULL      */
-/* outcome is passed to the module as NULL, so its NULL paths run unchanged; such a call is not  */
-/* checked.                                                                                      */
+/* an outcome is then replaced, in the including file only, by a wrapper that sets the outcome   */
+/* to MAX, calls it with the caller's own pointer, so a test sees an outcome set before a trap   */
+/* (C02), and checks the pair against its row. A NULL outcome is passed to the module as NULL,   */
+/* so its NULL paths run unchanged; such a call is not checked.                                  */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -91,14 +91,14 @@ static bool FSContractCheck(const char *call, bool result, int outcome, int max,
 static bool FSCFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
                       const uint8_t *saltOpt, SSFFSOutcome_t *outcomeOutOpt)
 {
-    SSFFSOutcome_t o = SSF_FS_OUTCOME_MAX;
-    bool r = SSFFSFormat(ctxOpt, sectorCount, keyOpt, keyLen, saltOpt,
-                         (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FS_OUTCOME_MAX;
+    r = SSFFSFormat(ctxOpt, sectorCount, keyOpt, keyLen, saltOpt, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FS_CHECK("SSFFSFormat", FORMAT, r, o);
-        *outcomeOutOpt = o;
+        FSC_FS_CHECK("SSFFSFormat", FORMAT, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -106,14 +106,14 @@ static bool FSCFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
 static bool FSCMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
                      size_t keyLen, SSFFSOutcome_t *outcomeOutOpt)
 {
-    SSFFSOutcome_t o = SSF_FS_OUTCOME_MAX;
-    bool r = SSFFSMount(vol, ctxOpt, sectorCount, keyOpt, keyLen,
-                        (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FS_OUTCOME_MAX;
+    r = SSFFSMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FS_CHECK("SSFFSMount", MOUNT, r, o);
-        *outcomeOutOpt = o;
+        FSC_FS_CHECK("SSFFSMount", MOUNT, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -121,14 +121,14 @@ static bool FSCMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const 
 static bool FSCReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, size_t bufSize,
                         size_t *readLenOut, SSFFSOutcome_t *outcomeOutOpt)
 {
-    SSFFSOutcome_t o = SSF_FS_OUTCOME_MAX;
-    bool r = SSFFSReadFile(vol, nameStr, bufOut, bufSize, readLenOut,
-                           (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FS_OUTCOME_MAX;
+    r = SSFFSReadFile(vol, nameStr, bufOut, bufSize, readLenOut, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FS_CHECK("SSFFSReadFile", READFILE, r, o);
-        *outcomeOutOpt = o;
+        FSC_FS_CHECK("SSFFSReadFile", READFILE, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -136,13 +136,14 @@ static bool FSCReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, s
 static bool FSCWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, size_t dataLen,
                          SSFFSOutcome_t *outcomeOutOpt)
 {
-    SSFFSOutcome_t o = SSF_FS_OUTCOME_MAX;
-    bool r = SSFFSWriteFile(vol, nameStr, data, dataLen, (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FS_OUTCOME_MAX;
+    r = SSFFSWriteFile(vol, nameStr, data, dataLen, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FS_CHECK("SSFFSWriteFile", WRITEFILE, r, o);
-        *outcomeOutOpt = o;
+        FSC_FS_CHECK("SSFFSWriteFile", WRITEFILE, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -150,26 +151,28 @@ static bool FSCWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *da
 static bool FSCSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLenOut,
                     SSFFSOutcome_t *outcomeOutOpt)
 {
-    SSFFSOutcome_t o = SSF_FS_OUTCOME_MAX;
-    bool r = SSFFSSize(vol, nameStr, fileLenOut, (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FS_OUTCOME_MAX;
+    r = SSFFSSize(vol, nameStr, fileLenOut, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FS_CHECK("SSFFSSize", SIZE, r, o);
-        *outcomeOutOpt = o;
+        FSC_FS_CHECK("SSFFSSize", SIZE, r, *outcomeOutOpt);
     }
     return r;
 }
 
 static bool FSCRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOutOpt)
 {
-    SSFFSOutcome_t o = SSF_FS_OUTCOME_MAX;
-    bool r = SSFFSRemove(vol, nameStr, (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FS_OUTCOME_MAX;
+    r = SSFFSRemove(vol, nameStr, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FS_CHECK("SSFFSRemove", REMOVE, r, o);
-        *outcomeOutOpt = o;
+        FSC_FS_CHECK("SSFFSRemove", REMOVE, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -177,27 +180,28 @@ static bool FSCRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outc
 static bool FSCListNext(SSFFSVol_t *vol, char *nameStrInOut, size_t nameStrSize,
                         size_t *fileLenOutOpt, SSFFSOutcome_t *outcomeOutOpt)
 {
-    SSFFSOutcome_t o = SSF_FS_OUTCOME_MAX;
-    bool r = SSFFSListNext(vol, nameStrInOut, nameStrSize, fileLenOutOpt,
-                           (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FS_OUTCOME_MAX;
+    r = SSFFSListNext(vol, nameStrInOut, nameStrSize, fileLenOutOpt, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FS_CHECK("SSFFSListNext", LISTNEXT, r, o);
-        *outcomeOutOpt = o;
+        FSC_FS_CHECK("SSFFSListNext", LISTNEXT, r, *outcomeOutOpt);
     }
     return r;
 }
 
 static bool FSCReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcomeOutOpt)
 {
-    SSFFSOutcome_t o = SSF_FS_OUTCOME_MAX;
-    bool r = SSFFSReclaim(vol, moreWorkOutOpt, (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FS_OUTCOME_MAX;
+    r = SSFFSReclaim(vol, moreWorkOutOpt, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FS_CHECK("SSFFSReclaim", RECLAIM, r, o);
-        *outcomeOutOpt = o;
+        FSC_FS_CHECK("SSFFSReclaim", RECLAIM, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -241,14 +245,14 @@ static bool FSCReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *ou
 static bool FSCRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
                        const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOutOpt)
 {
-    SSFFSROutcome_t o = SSF_FSR_OUTCOME_MAX;
-    bool r = SSFFSRFormat(ctxOpt, sectorCount, keyOpt, keyLen, saltOpt,
-                          (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FSR_OUTCOME_MAX;
+    r = SSFFSRFormat(ctxOpt, sectorCount, keyOpt, keyLen, saltOpt, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FSR_CHECK("SSFFSRFormat", FORMAT, r, o);
-        *outcomeOutOpt = o;
+        FSC_FSR_CHECK("SSFFSRFormat", FORMAT, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -256,14 +260,14 @@ static bool FSCRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt
 static bool FSCRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
                       size_t keyLen, const uint8_t *seedOpt, SSFFSROutcome_t *outcomeOutOpt)
 {
-    SSFFSROutcome_t o = SSF_FSR_OUTCOME_MAX;
-    bool r = SSFFSRMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, seedOpt,
-                         (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FSR_OUTCOME_MAX;
+    r = SSFFSRMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, seedOpt, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FSR_CHECK("SSFFSRMount", MOUNT, r, o);
-        *outcomeOutOpt = o;
+        FSC_FSR_CHECK("SSFFSRMount", MOUNT, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -271,39 +275,42 @@ static bool FSCRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, cons
 static bool FSCRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
                        SSFFSROutcome_t *outcomeOutOpt)
 {
-    SSFFSROutcome_t o = SSF_FSR_OUTCOME_MAX;
-    bool r = SSFFSRAppend(vol, data, dataLen, (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FSR_OUTCOME_MAX;
+    r = SSFFSRAppend(vol, data, dataLen, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FSR_CHECK("SSFFSRAppend", APPEND, r, o);
-        *outcomeOutOpt = o;
+        FSC_FSR_CHECK("SSFFSRAppend", APPEND, r, *outcomeOutOpt);
     }
     return r;
 }
 
 static bool FSCRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt)
 {
-    SSFFSROutcome_t o = SSF_FSR_OUTCOME_MAX;
-    bool r = SSFFSRReset(vol, (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FSR_OUTCOME_MAX;
+    r = SSFFSRReset(vol, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FSR_CHECK("SSFFSRReset", RESET, r, o);
-        *outcomeOutOpt = o;
+        FSC_FSR_CHECK("SSFFSRReset", RESET, r, *outcomeOutOpt);
     }
     return r;
 }
 
 static bool FSCRTask(SSFFSRVol_t *vol, bool *moreWorkOutOpt, SSFFSROutcome_t *outcomeOutOpt)
 {
-    SSFFSROutcome_t o = SSF_FSR_OUTCOME_MAX;
-    bool r = SSFFSRTask(vol, moreWorkOutOpt, (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FSR_OUTCOME_MAX;
+    r = SSFFSRTask(vol, moreWorkOutOpt, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FSR_CHECK("SSFFSRTask", TASK, r, o);
-        *outcomeOutOpt = o;
+        FSC_FSR_CHECK("SSFFSRTask", TASK, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -311,14 +318,14 @@ static bool FSCRTask(SSFFSRVol_t *vol, bool *moreWorkOutOpt, SSFFSROutcome_t *ou
 static bool FSCRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *bufOut,
                            size_t bufSize, size_t *recordLenOut, SSFFSROutcome_t *outcomeOutOpt)
 {
-    SSFFSROutcome_t o = SSF_FSR_OUTCOME_MAX;
-    bool r = SSFFSRReadRecord(vol, reader, bufOut, bufSize, recordLenOut,
-                              (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FSR_OUTCOME_MAX;
+    r = SSFFSRReadRecord(vol, reader, bufOut, bufSize, recordLenOut, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FSR_CHECK("SSFFSRReadRecord", READRECORD, r, o);
-        *outcomeOutOpt = o;
+        FSC_FSR_CHECK("SSFFSRReadRecord", READRECORD, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -326,13 +333,14 @@ static bool FSCRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *bu
 static bool FSCRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
                         SSFFSROutcome_t *outcomeOutOpt)
 {
-    SSFFSROutcome_t o = SSF_FSR_OUTCOME_MAX;
-    bool r = SSFFSRService(vol, consumer, throughOffset, (outcomeOutOpt != NULL) ? &o : NULL);
+    bool r;
+
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FSR_OUTCOME_MAX;
+    r = SSFFSRService(vol, consumer, throughOffset, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FSR_CHECK("SSFFSRService", SERVICE, r, o);
-        *outcomeOutOpt = o;
+        FSC_FSR_CHECK("SSFFSRService", SERVICE, r, *outcomeOutOpt);
     }
     return r;
 }

@@ -7426,6 +7426,10 @@ static void _SSFFSRUTNullOutputs(void)
     SSF_ASSERT((given[0] == 1u) && (given[3] == 1u) && (given[nGiven - 3u] == 1u));
 }
 
+/* A call that must trap with outcome, preset to MAX, unchanged (C02) */
+#define SSF_FSR_UT_TRAP(call) \
+    do { SSF_ASSERT_TEST(call); SSF_ASSERT(outcome == SSF_FSR_OUTCOME_MAX); } while (0)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the argument contracts of the record, reader and service functions.                */
 /* --------------------------------------------------------------------------------------------- */
@@ -7457,8 +7461,8 @@ static void _SSFFSRUTRecordDBC(void)
     SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSF_ASSERT(SSFFSRMount(&other, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
 
-    /* Traps change no flash and no output (C02): sentinels and the flash counters are checked */
-    /* after the traps                                                                          */
+    /* Traps change no flash and no output (C02): the outcome is checked after each trap,      */
+    /* the other outputs and the flash counters after all of them                               */
     outcome = SSF_FSR_OUTCOME_MAX;
     len = 0x5a5au;
     memset(buf, 0xa5, sizeof(buf));
@@ -7468,28 +7472,28 @@ static void _SSFFSRUTRecordDBC(void)
     /* (its port ctx valid, so only the module's own check stops a write)                       */
     memcpy(&cleared, &vol, sizeof(cleared));
     cleared.magic = 0;
-    SSF_ASSERT_TEST(SSFFSRAppend(&cleared, buf, 1, &outcome));
-    SSF_ASSERT_TEST(SSFFSRReset(&cleared, &outcome));
-    SSF_ASSERT_TEST(SSFFSRService(&cleared, 0, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSRTask(&cleared, &isMore, &outcome));
-    SSF_ASSERT_TEST(SSFFSRAppend(NULL, buf, 1, &outcome));
-    SSF_ASSERT_TEST(SSFFSRAppend(&unmounted, buf, 1, &outcome));
-    SSF_ASSERT_TEST(SSFFSRReset(NULL, &outcome));
-    SSF_ASSERT_TEST(SSFFSRReset(&unmounted, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRAppend(&cleared, buf, 1, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRReset(&cleared, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRService(&cleared, 0, 0, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRTask(&cleared, &isMore, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRAppend(NULL, buf, 1, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRAppend(&unmounted, buf, 1, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRReset(NULL, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRReset(&unmounted, &outcome));
     SSF_ASSERT_TEST(SSFFSRStat(NULL, &stat));
     SSF_ASSERT_TEST(SSFFSRStat(&unmounted, &stat));
     SSF_ASSERT_TEST(SSFFSRStat(&vol, NULL));
     SSF_ASSERT_TEST(SSFFSRReaderInit(NULL, &reader, SSF_FSR_FROM_OLDEST, 0));
     SSF_ASSERT_TEST(SSFFSRReaderInit(&unmounted, &reader, SSF_FSR_FROM_OLDEST, 0));
-    SSF_ASSERT_TEST(SSFFSRService(NULL, 0, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSRService(&unmounted, 0, 0, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRService(NULL, 0, 0, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRService(&unmounted, 0, 0, &outcome));
     SSF_ASSERT_TEST(SSFFSRServiceTell(NULL, 0));
     SSF_ASSERT_TEST(SSFFSRServiceTell(&unmounted, 0));
 
     /* Append: data required, 1..SSF_FSR_MAX_RECORD bytes */
-    SSF_ASSERT_TEST(SSFFSRAppend(&vol, NULL, 1, &outcome));
-    SSF_ASSERT_TEST(SSFFSRAppend(&vol, buf, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSRAppend(&vol, buf, SSF_FSR_MAX_RECORD + 1u, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRAppend(&vol, NULL, 1, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRAppend(&vol, buf, 0, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRAppend(&vol, buf, SSF_FSR_MAX_RECORD + 1u, &outcome));
 
     /* ReaderInit: reader required, valid from, consumer in range for FROM_SERVICE */
     SSF_ASSERT_TEST(SSFFSRReaderInit(&vol, NULL, SSF_FSR_FROM_OLDEST, 0));
@@ -7517,13 +7521,13 @@ static void _SSFFSRUTRecordDBC(void)
     SSF_ASSERT_TEST(SSFFSRTell(&blank));
 
     /* ReadRecord: a reader of this volume and mount; buf unless bufSize is 0; recordLen */
-    SSF_ASSERT_TEST(SSFFSRReadRecord(NULL, &reader, buf, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSRReadRecord(&unmounted, &reader, buf, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSRReadRecord(&vol, NULL, buf, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSRReadRecord(&vol, &blank, buf, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSRReadRecord(&other, &reader, buf, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSRReadRecord(&vol, &reader, NULL, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), NULL, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRReadRecord(NULL, &reader, buf, sizeof(buf), &len, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRReadRecord(&unmounted, &reader, buf, sizeof(buf), &len, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRReadRecord(&vol, NULL, buf, sizeof(buf), &len, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRReadRecord(&vol, &blank, buf, sizeof(buf), &len, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRReadRecord(&other, &reader, buf, sizeof(buf), &len, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRReadRecord(&vol, &reader, NULL, sizeof(buf), &len, &outcome));
+    SSF_FSR_UT_TRAP(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), NULL, &outcome));
     SSFFSSimGetCounters(&_ssfFSRUTSim, &after);
     SSF_ASSERT((after.programs == before.programs) && (after.erases == before.erases));
     SSF_ASSERT((outcome == SSF_FSR_OUTCOME_MAX) && (len == 0x5a5au));

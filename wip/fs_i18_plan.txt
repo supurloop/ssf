@@ -1,7 +1,8 @@
 SSFFS AND SSFFSR: ITEM 18 (REMAINING PARTLY TESTED ROWS)
 =======================================================
 Plan date  : 2026-12-22
-Status     : C11, C10, C02, C01, C13 done; C03, AS06/LS08, LR17 to do, in that order.
+Status     : C11, C10, C02, C01, C13, C03 done; it found FS-37 (wip/fs37_plan.txt), fixed.
+             AS06/LS08, LR17 to do, in that order.
 Scope      : wip/fs_fsr_assurance_audit.txt rows tested PARTLY after item 17.
 Base       : mqtt 32c40c09
 
@@ -98,3 +99,17 @@ D1  (2026-12-22) Cheapest first, one row at a time, each with its own diff and c
     itself: recursion cut in both).
   - 208 mutants cover 74 of 76 entries; 16 caught by tools. Audit C13 PROVEN; PROVEN 72, PARTLY 4.
     Also fixed stale counts in the audit: T01's trace rows (now 221) and T05's fuzz controls (7).
+
+7  C03: NO TRAP OR HANG UNDER MARGINAL BITS (done)
+-------------------------------------------------
+  - SSFFSSimSetMarginal(): up to 8 bits read a seeded random value on every read until a program over
+    the byte or an erase. Unit tested at PU 1 and 16.
+  - fuzz_ssffs and fuzz_ssffsr, mode 2: after a cut, 1 to 8 bits of the cut op are made marginal.
+    fsfuzz weak mode: a third of the torn programs are marginal rather than reverting once.
+    fsrfuzz is unchanged.
+  - Clean runs, clang native, 120 s, 3 processes per configuration: ssffs 120,617 (PU 1) and 140,322
+    (PU 16) inputs, ssffsr 195,591 and 227,064; no finding. All 9 controls caught, the two new ones
+    (ssffs_marginal, ssffsr_marginal) within 39 inputs.
+  - fsfuzz -s 9101: 348 jobs, 1 failed: FS-37. The C08 mutants are still caught.
+  - Simulator: 3.6 KB flash, 700-710 B stack, 304-byte object. Its reads now reach the PRNG, so the
+    ssffsr peak on it is 1.7-2.9 KB (was 1.2-2.9). tools/fsresources passes.

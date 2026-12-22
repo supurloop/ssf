@@ -1,0 +1,63 @@
+FS-37: A CUT RETIREMENT MARK WITH A MARGINAL BIT CAN LOSE ACKNOWLEDGED WRITES
+============================================================================
+Plan date  : 2026-12-22
+Status     : DONE 2026-12-22, option A (user's choice), section 4.
+Found by   : tools/fsfuzz weak mode, once the simulator could make marginal bits (item 18, C03).
+
+1  FINDING
+----------
+Refutes AR05 ("the same for a sector whose retirement mark was cut"), F02 with F07.
+Reclaim retires a sector by programming obsolete unit 0, then unit 1. _SSFFSIsObsolete calls it
+retired only when both read programmed. If power is cut in unit 1 and a bit of it is marginal:
+  - a Mount that reads unit 1 erased takes the sector as a normal data sector. It can be the active
+    one, and where a record and its relocated copy both exist the source, in this sector, is used;
+  - new writes are acknowledged into it, and the copies elsewhere can be reclaimed as dead;
+  - a later Mount that reads unit 1 programmed drops the sector: those files are NOT_FOUND.
+The earlier weak mode only turned programmed bits back to erased, never the other way round.
+Repeat (p1s4k, 3 sectors): fsfuzz -m weak -s 3 -e 1 -S 9200 -n 1 -o 300 and -e 0 -S 20124.
+Rate: standard weak mode, seeds 20001-20300, 44 jobs of 300 histories: 1 job failed. With nine cuts
+in ten made marginal, seeds 30001-30300, encrypted: 3 of 20 jobs (PU 1, 4 and 16; 2 or 3 sectors).
+A job stops counting at its first failure, so these are not per-history rates.
+
+2  PROTOTYPE (no change to the flash format)
+--------------------------------------------
+Mount notes a sector whose unit 0 reads programmed and unit 1 erased (isRetiring). Such a sector:
+  - takes no new record and is never the active one;
+  - loses to a copy elsewhere, where one exists. A real retirement copied everything live first,
+    so nothing then depends on how unit 1 reads. If unit 0 only decayed there are no copies, and
+    its records are used where they are until reclaim moves them;
+  - if it holds no record, is erased before use, as a sector with a cut header is.
+Without the last rule one decayed bit in the empty reserve's unit 0 left a 2-sector volume at DEVICE
+for good (p16s512, decay1, seed 9307). Fixed in the version below.
+Results: the three seeds above pass. The 20 marginal jobs: 0 failed at 300 histories before the last
+rule was added, 0 at 100 with it. Modes cut, fail, decay1, decayN, forge: 75 jobs of 40, 0 failed.
+ssffs unit test passes at PU 1, PU 16 and 512-byte sectors.
+Still to do if taken: unit test that fails without it, mutants, ssffs.md, resources, full fsfuzz.
+
+3  OPTIONS
+----------
+A  The prototype: no format change, Mount still writes nothing.
+B  Record it as a limit of AR05 in the spec and ssffs.md, no code change.
+
+4  DONE
+-------
+As the prototype, with two changes:
+  - The mark shares a byte with the old isProven flag (SSFFSSector_t.marks), so the sector entry stays
+    16 bytes.
+  - The "never the active sector" rule is gone: a sector with no room takes no record either way, so
+    no test could tell the two apart.
+Tests: _SSFFSUTRetireCut cuts the second unit, then lets it read programmed for one Mount after each
+write or reclaim; full and roomy sectors; and a decayed bit in unit 0 on 2 sectors. Mutants
+ssffs_AR05_retire_off, _room, _pref and _empty are each caught at PU 1 and 16. Unit tests pass at PU 1,
+PU 16 (also ASan and UBSan), 512-byte sectors and without encryption.
+Marginal bits after nine cuts in ten: 40 jobs, 6,000 histories, seeds 30001-30300, 0 failed.
+fuzz_ssffs 172,489 and fuzz_ssffsr 280,075 inputs, no finding; 9 of 9 controls caught.
+fsfuzz -s 9601: 348 jobs, 0 failed (seed 9101 had 1 before the fix).
+Flash 17.2-19.5 KB; of the rise from the 16.5-18.8 in the docs only 0.2 KB is this fix, the docs were
+stale. Stack within the documented range.
+
+5  FOUND ON THE WAY: C02 SENTINELS WERE BLIND SINCE C01
+-------------------------------------------------------
+The C01 wrappers (fs_contract.h) gave each call an outcome of their own, so an outcome set before a
+trap never reached the trap tests: ssffs_C02_out was missed at HEAD. The wrappers now pass the
+caller's pointer, and both trap tests check the outcome after each trap. New mutant ssffsr_C02_out.

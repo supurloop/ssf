@@ -6663,6 +6663,160 @@ static void _SSFFSUTVoid(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Asserts ReadFile of the FS-37 files: "a", "b" and those of c0 to c3 with a seed not 0.         */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_RC_FILES (4u)
+#define SSF_FS_UT_RC_BIG (SSF_FS_SECTOR_SIZE + (SSF_FS_SECTOR_SIZE / 2u))
+#define SSF_FS_UT_RC_LEN(seed) (200u + ((size_t)(seed) * 41u))
+static void _SSFFSUTRetireCutCheck(SSFFSVol_t *vol, const uint8_t *seeds)
+{
+    char name[3] = "c0";
+    uint8_t c;
+
+    _SSFFSUTCheckRead(vol, "a", 300, 1, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(vol, "b", 500, 2, SSF_FS_OUTCOME_OK);
+    for (c = 0; c < SSF_FS_UT_RC_FILES; c++)
+    {
+        name[1] = (char)('0' + c);
+        if (seeds[c] == 0) _SSFFSUTCheckAbsent(vol, name);
+        else _SSFFSUTCheckRead(vol, name, SSF_FS_UT_RC_LEN(seeds[c]), seeds[c],
+                               SSF_FS_OUTCOME_OK);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the sector with obsolete unit 0 programmed and unit 1 erased, SSF_FS_UT_SECTORS if    */
+/* none.                                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSUTRetireCutSector(uint16_t sectorCount)
+{
+    const uint8_t *base;
+    uint16_t i;
+
+    for (i = 0; i < sectorCount; i++)
+    {
+        base = &_ssfFSUTMem[(size_t)i * SSF_FS_SECTOR_SIZE];
+        if (_SSFFSUTAllEqual(&base[SSF_FS_OBSOLETE_OFFSET(0)], SSF_FS_PROGRAM_UNIT, 0) &&
+            _SSFFSUTAllEqual(&base[SSF_FS_OBSOLETE_OFFSET(1)], SSF_FS_PROGRAM_UNIT, 0xffu))
+        { return i; }
+    }
+    return SSF_FS_UT_SECTORS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a sector whose retirement was cut in obsolete unit 1 (FS-37): Mount reads the unit */
+/* erased; after each later write or reclaim, a Mount that reads it programmed finds every file. */
+/* Then a decayed bit in unit 0 of each sector of a 2-sector volume: nothing is lost, and the    */
+/* volume takes writes without end.                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTRetireCut(void)
+{
+    SSFFSVol_t vol;
+    SSFFSVol_t other;
+    uint8_t seeds[SSF_FS_UT_RC_FILES];
+    char name[3] = "c0";
+    uint32_t r;
+    uint32_t found;
+    uint32_t flips;
+    uint16_t v;
+    uint8_t g;
+    uint8_t n;
+    uint8_t how;
+    uint8_t isPumped;
+
+    /* how 0: reclaim retires a full sector; 1: a large write's reclaim retires one with room */
+    for (g = 0; g < 4u; g++)
+    {
+        how = (uint8_t)(g / 2u);
+        isPumped = (uint8_t)(g % 2u);
+        found = 0;
+        flips = 0;
+        _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 1, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 500, 2, SSF_FS_OUTCOME_OK));
+        /* how 1: the records go to the last sector, so the sector that comes back is active */
+        for (n = 0; (how == 0) ? (_SSFFSUTEmpties(&vol) > 1u) :
+                                 ((vol.activeSector != (SSF_FS_UT_FEW_SECTORS - 1u)) ||
+                                  (vol.sector[vol.activeSector].slotCount != 1u)); n++)
+        { SSF_ASSERT(_SSFFSUTWrite(&vol, "z", SSF_FS_SECTOR_SIZE / 4u, n, SSF_FS_OUTCOME_OK)); }
+        if (how == 1u)
+        {
+            /* Another length first, so neither rewrite is UNCHANGED */
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 301, 1, SSF_FS_OUTCOME_OK));
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 1, SSF_FS_OUTCOME_OK));
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 501, 2, SSF_FS_OUTCOME_OK));
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 500, 2, SSF_FS_OUTCOME_OK));
+        }
+        SSFFSUnmount(&vol);
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+        for (r = 0; ; r++)
+        {
+            _SSFFSUTRestoreN(&vol, SSF_FS_UT_FEW_SECTORS);
+            SSFFSSimCutAt(&_ssfFSUTSim, r, SSF_FS_SIM_CUT_CLEAN);
+            if (how == 1u)
+            {
+                (void)SSFFSWriteFile(&vol, "y", _SSFFSUTPattern(SSF_FS_UT_RC_BIG, 3),
+                                     SSF_FS_UT_RC_BIG, NULL);
+            }
+            for (n = 0; (_ssfFSUTSim.isPoweredOff == false) && (n < 8u); n++)
+            { (void)SSFFSReclaim(&vol, NULL, NULL); }
+            SSFFSUnmount(&vol);
+            if (_ssfFSUTSim.isPoweredOff == false) break;
+            SSFFSSimPowerOn(&_ssfFSUTSim);
+            v = _SSFFSUTRetireCutSector(SSF_FS_UT_FEW_SECTORS);
+            if (v == SSF_FS_UT_SECTORS) continue;
+            found++;
+            memset(seeds, 0, sizeof(seeds));
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_FEW_SECTORS);
+            SSF_ASSERT(_SSFFSCheckForTest(&vol));
+            for (n = 1; n <= 40u; n++)
+            {
+                /* The unit reads programmed for one Mount, as a marginal bit can */
+                if (_SSFFSUTRetireCutSector(SSF_FS_UT_FEW_SECTORS) == v)
+                {
+                    _SSFFSUTObsoleteUnit(v, 1, true);
+                    _SSFFSUTRemountRaw(&other, SSF_FS_UT_FEW_SECTORS);
+                    _SSFFSUTRetireCutCheck(&other, seeds);
+                    SSFFSUnmount(&other);
+                    _SSFFSUTObsoleteUnit(v, 1, false);
+                    flips++;
+                }
+                _SSFFSUTRetireCutCheck(&vol, seeds);
+                name[1] = (char)('0' + (n % SSF_FS_UT_RC_FILES));
+                SSF_ASSERT(_SSFFSUTWrite(&vol, name, SSF_FS_UT_RC_LEN(n % 9u + 1u),
+                                         (uint8_t)(n % 9u + 1u), SSF_FS_OUTCOME_OK));
+                seeds[n % SSF_FS_UT_RC_FILES] = (uint8_t)(n % 9u + 1u);
+                if (isPumped != 0) (void)SSFFSReclaim(&vol, NULL, NULL);
+            }
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTRetireCutCheck(&vol, seeds);
+            SSFFSUnmount(&vol);
+        }
+        SSF_ASSERT((found > 0) && (flips > (isPumped ? 0 : found)));
+    }
+
+    for (v = 0; v < 2u; v++)
+    {
+        _SSFFSUTFresh(&vol, 2);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 1, SSF_FS_OUTCOME_OK));
+        SSFFSUnmount(&vol);
+        SSFFSSimFlipBit(&_ssfFSUTSim, ((uint32_t)v * SSF_FS_SECTOR_SIZE) +
+                        SSF_FS_OBSOLETE_OFFSET(0), 1);
+        _SSFFSUTRemountRaw(&vol, 2);
+        for (n = 0; n < 40u; n++)
+        {
+            _SSFFSUTCheckRead(&vol, "a", 300, 1, SSF_FS_OUTCOME_OK);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 500, n, SSF_FS_OUTCOME_OK));
+        }
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "a", 300, 1, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "b", 500, 39, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs SSFFSSimIsBusy on the unit test simulator until the erase in flight completes.           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTDeviceIdle(void)
@@ -9361,6 +9515,10 @@ static void _SSFFSUTNullOutputs(void)
 }
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
+/* A call that must trap with outcome, preset to MAX, unchanged (C02) */
+#define SSF_FS_UT_TRAP(call) \
+    do { SSF_ASSERT_TEST(call); SSF_ASSERT(outcome == SSF_FS_OUTCOME_MAX); } while (0)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the argument contracts of the per-file and per-volume functions.                   */
 /* --------------------------------------------------------------------------------------------- */
@@ -9385,8 +9543,8 @@ static void _SSFFSUTFileDBC(void)
     _SSFFSUTFormatted();
     SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
 
-    /* Traps change no flash and no output (C02): sentinels and the flash counters are checked */
-    /* after the traps                                                                          */
+    /* Traps change no flash and no output (C02): the outcome is checked after each trap,      */
+    /* the other outputs and the flash counters after all of them                               */
     outcome = SSF_FS_OUTCOME_MAX;
     len = 0x5a5au;
     memset(buf, 0xa5, sizeof(buf));
@@ -9396,44 +9554,44 @@ static void _SSFFSUTFileDBC(void)
     /* (its port ctx valid, so only the module's own check stops a write)                       */
     memcpy(&cleared, &vol, sizeof(cleared));
     cleared.magic = 0;
-    SSF_ASSERT_TEST(SSFFSWriteFile(&cleared, "a", buf, sizeof(buf), &outcome));
-    SSF_ASSERT_TEST(SSFFSRemove(&cleared, "a", &outcome));
-    SSF_ASSERT_TEST(SSFFSReclaim(&cleared, &more, &outcome));
+    SSF_FS_UT_TRAP(SSFFSWriteFile(&cleared, "a", buf, sizeof(buf), &outcome));
+    SSF_FS_UT_TRAP(SSFFSRemove(&cleared, "a", &outcome));
+    SSF_FS_UT_TRAP(SSFFSReclaim(&cleared, &more, &outcome));
     SSF_ASSERT_TEST(SSFFSStat(NULL, &stat));
     SSF_ASSERT_TEST(SSFFSStat(&unmounted, &stat));
     SSF_ASSERT_TEST(SSFFSStat(&vol, NULL));
-    SSF_ASSERT_TEST(SSFFSReadFile(&unmounted, "a", buf, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSWriteFile(&unmounted, "a", buf, sizeof(buf), &outcome));
-    SSF_ASSERT_TEST(SSFFSSize(&unmounted, "a", &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSRemove(&unmounted, "a", &outcome));
+    SSF_FS_UT_TRAP(SSFFSReadFile(&unmounted, "a", buf, sizeof(buf), &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSWriteFile(&unmounted, "a", buf, sizeof(buf), &outcome));
+    SSF_FS_UT_TRAP(SSFFSSize(&unmounted, "a", &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSRemove(&unmounted, "a", &outcome));
     name[0] = 0;
-    SSF_ASSERT_TEST(SSFFSListNext(&unmounted, name, sizeof(name), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSReclaim(&unmounted, &more, &outcome));
-    SSF_ASSERT_TEST(SSFFSReclaim(NULL, &more, &outcome));
+    SSF_FS_UT_TRAP(SSFFSListNext(&unmounted, name, sizeof(name), &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSReclaim(&unmounted, &more, &outcome));
+    SSF_FS_UT_TRAP(SSFFSReclaim(NULL, &more, &outcome));
 
     /* Names: 1..15 characters from A-Z a-z 0-9 . _ - */
-    SSF_ASSERT_TEST(SSFFSReadFile(&vol, NULL, buf, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSReadFile(&vol, "", buf, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSReadFile(&vol, "0123456789abcdef", buf, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSReadFile(&vol, "a/b", buf, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSReadFile(&vol, "a b", buf, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSWriteFile(&vol, "", buf, sizeof(buf), &outcome));
-    SSF_ASSERT_TEST(SSFFSWriteFile(&vol, "a*", buf, sizeof(buf), &outcome));
-    SSF_ASSERT_TEST(SSFFSSize(&vol, "", &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSSize(&vol, "\x7f", &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSRemove(&vol, NULL, &outcome));
-    SSF_ASSERT_TEST(SSFFSRemove(&vol, "0123456789abcdef", &outcome));
+    SSF_FS_UT_TRAP(SSFFSReadFile(&vol, NULL, buf, sizeof(buf), &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSReadFile(&vol, "", buf, sizeof(buf), &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSReadFile(&vol, "0123456789abcdef", buf, sizeof(buf), &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSReadFile(&vol, "a/b", buf, sizeof(buf), &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSReadFile(&vol, "a b", buf, sizeof(buf), &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSWriteFile(&vol, "", buf, sizeof(buf), &outcome));
+    SSF_FS_UT_TRAP(SSFFSWriteFile(&vol, "a*", buf, sizeof(buf), &outcome));
+    SSF_FS_UT_TRAP(SSFFSSize(&vol, "", &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSSize(&vol, "\x7f", &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSRemove(&vol, NULL, &outcome));
+    SSF_FS_UT_TRAP(SSFFSRemove(&vol, "0123456789abcdef", &outcome));
 
     /* Required pointers and sizes */
-    SSF_ASSERT_TEST(SSFFSReadFile(&vol, "a", NULL, sizeof(buf), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSReadFile(&vol, "a", buf, sizeof(buf), NULL, &outcome));
-    SSF_ASSERT_TEST(SSFFSWriteFile(&vol, "a", NULL, sizeof(buf), &outcome));
-    SSF_ASSERT_TEST(SSFFSWriteFile(&vol, "a", buf, SSF_FS_MAX_FILE_SIZE + 1u, &outcome));
-    SSF_ASSERT_TEST(SSFFSSize(&vol, "a", NULL, &outcome));
-    SSF_ASSERT_TEST(SSFFSListNext(&vol, NULL, sizeof(name), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSListNext(&vol, name, sizeof(name) - 1u, &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSReadFile(&vol, "a", NULL, sizeof(buf), &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSReadFile(&vol, "a", buf, sizeof(buf), NULL, &outcome));
+    SSF_FS_UT_TRAP(SSFFSWriteFile(&vol, "a", NULL, sizeof(buf), &outcome));
+    SSF_FS_UT_TRAP(SSFFSWriteFile(&vol, "a", buf, SSF_FS_MAX_FILE_SIZE + 1u, &outcome));
+    SSF_FS_UT_TRAP(SSFFSSize(&vol, "a", NULL, &outcome));
+    SSF_FS_UT_TRAP(SSFFSListNext(&vol, NULL, sizeof(name), &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSListNext(&vol, name, sizeof(name) - 1u, &len, &outcome));
     memcpy(name, "a*", 3);
-    SSF_ASSERT_TEST(SSFFSListNext(&vol, name, sizeof(name), &len, &outcome));
+    SSF_FS_UT_TRAP(SSFFSListNext(&vol, name, sizeof(name), &len, &outcome));
     SSFFSSimGetCounters(&_ssfFSUTSim, &after);
     SSF_ASSERT((after.programs == before.programs) && (after.erases == before.erases));
     SSF_ASSERT((outcome == SSF_FS_OUTCOME_MAX) && (len == 0x5a5au));
@@ -11192,6 +11350,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTNoAnswer();
     _SSFFSUTOutage();
     _SSFFSUTVoid();
+    _SSFFSUTRetireCut();
     _SSFFSUTNoWipe();
     _SSFFSUTCrafted();
     _SSFFSUTManyDecays();

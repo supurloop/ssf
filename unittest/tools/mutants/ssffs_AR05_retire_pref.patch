@@ -1,0 +1,15 @@
+Control: A relocated record's source is used though its sector's retirement was cut.
+Entry: AR05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1714,7 +1714,7 @@
+ 
+     /* Is just one of them in a sector whose retirement was cut? The other copy is used: a later */
+     /* Mount may find that sector retired (FS-37)                                                */
+-    if (((vol->sector[i].marks ^ vol->sector[loc->sector].marks) & SSF_FS_MARK_RETIRING) != 0)
++    if (false)
+     { return ((vol->sector[loc->sector].marks & SSF_FS_MARK_RETIRING) != 0); }
+     return _SSFFSIsSourceOf(vol, slot, loc);
+ }

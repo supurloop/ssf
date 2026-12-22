@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 208, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 213, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,14 +68,14 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-208 mutants cover 74 of the 76 entries. The unit tests catch 183; the tools catch 16 more. The
+213 mutants cover 74 of the 76 entries. The unit tests catch 188; the tools catch 16 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
 | C01 | Outcome contract | 6 | 6 |  |
-| C02 | Misuse traps | 11 | 11 |  |
+| C02 | Misuse traps | 12 | 12 |  |
 | C03 | No trap, hang or reset from damage | 1 | 1 |  |
 | C04 | Memory safety against any flash contents | 6 | 4 | `ssffs_C04_rd`, `ssffsr_C04_fit` |
 | C05 | Mount writes nothing | 2 | 2 |  |
@@ -93,7 +93,7 @@ why.
 | AR02 | Atomic replace | 2 | 2 |  |
 | AR03 | A failed change is not made | 2 | 2 |  |
 | AR04 | Isolation between files | 1 | 1 |  |
-| AR05 | Marginal records never win | 10 | 9 | `ssffs_AR05_AR11_noretired` |
+| AR05 | Marginal records never win | 14 | 13 | `ssffs_AR05_AR11_noretired` |
 | AR06 | Damaged content is detected | 2 | 1 | `ssffs_AR06` |
 | AR07 | Fallback to the previous version | 2 | 2 |  |
 | AR08 | One decay event damages at most one file | 3 | 3 |  |

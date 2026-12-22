@@ -15,6 +15,16 @@ the tests that catch each are in wip/fs_t01_trace.txt (T01).
 =====================================================================================================
 FINDINGS
 =====================================================================================================
+FS-37   DONE 2026-12-22: a cut retirement mark with a marginal bit could lose acknowledged writes
+        Fixed: Mount puts no new record in a sector with only its first obsolete unit programmed, uses
+        the other copy of a record that has two, and has such a sector erased before use if it holds
+        nothing. No format change. Unit test _SSFFSUTRetireCut; 4 of 4 mutants caught. Plan and
+        results: wip/fs37_plan.txt. What follows is the finding as made.
+        Refutes AR05 (F02 with F07).
+        If power is cut in a sector's second obsolete unit, one Mount can read the sector as live and
+        put new writes in it, and a later Mount can read it as retired and drop them: NOT_FOUND.
+        Found by fsfuzz weak mode once the simulator could make marginal bits (T03).
+
 FS-36   DONE 2026-12-21: power cuts alone could leave a volume FULL until Format
         Found in T01 (AR14 limit 3); older than the audit. Plan: wip/fs36_plan.txt.
         Fixed: Remove no longer puts its deletion records in the empty reserve sector (D106). When
@@ -231,8 +241,8 @@ SUMMARY
 =====================================================================================================
 76 assurances.
 Implementation: MET 76, PARTLY 0, NOT MET 0
-Test: PROVEN 72, PARTLY 4, NONE 0
-  PARTLY: C03, AS06, LR17, LS08
+Test: PROVEN 73, PARTLY 3, NONE 0
+  PARTLY: AS06, LR17, LS08
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
 unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
@@ -248,19 +258,21 @@ C01    MET             PROVEN     SetOutcome on every path. unittest/_storage/fs
                                   fsrfuzz (F02-F08) and fuzz_ssffs/fuzz_ssffsr (F09). NULL optional
                                   outputs: one script per module run given and NULL, same results
                                   and flash after every step. 6 mutants and 2 fuzz controls caught.
-C02    MET             PROVEN     SSF_REQUIRE in each public call before the body. 11 mutants
+C02    MET             PROVEN     SSF_REQUIRE in each public call before the body. 12 mutants
                                   caught, every listed misuse with one: name, reader, Service offset,
                                   NULL pointer, not mounted (a mounted volume's bytes with the mark
-                                  cleared, port ctx valid), length; and two order controls: the trap
+                                  cleared, port ctx valid), length; and three order controls: the trap
                                   tests check no program or erase and no output (outcome, length,
                                   buffer) across their traps.
-C03    MET             PARTLY     Repo fuzzers fuzz_ssffs and fuzz_ssffsr, mode 2 (397da3f0): cuts,
+C03    MET             PROVEN     Repo fuzzers fuzz_ssffs and fuzz_ssffsr, mode 2 (397da3f0): cuts,
                                   device failures, decay, bad reads and outages after a history, at
                                   PU 1 and 16, encrypted; 10 min each, 1.9 million inputs, no assert
                                   and no input over 2 s. Controls in the repo (run.sh controls) for
                                   both modules: an assert on a bad CRC is caught in each, a loop in
-                                  ssffs. PARTLY only because the simulator cannot make marginal bits
-                                  (F07, T03).
+                                  ssffs. Marginal bits (F07) since 2026-12-22: 1 to 8 bits of the cut
+                                  op read either way at random; 683,594 inputs, PU 1 and 16, 24
+                                  CPU-minutes, no finding; a trap on rereads that disagree is caught
+                                  in both modules.
 C04    MET             PROVEN     Bounds in the slot and record decoders. Repo fuzzers fuzz_ssffs
                                   and fuzz_ssffsr (397da3f0): raw, CRC-forged and damaged images,
                                   encrypted, PU 1 and 16, ASan and UBSan, every port call range
@@ -294,7 +306,7 @@ C12    MET             PROVEN     Lock in each public wrapper. Lock mutants on w
 C13    MET             PROVEN     tools/fsresources compiles each module with ssffssim for
                                   Cortex-M4 -Os at its doc's low and high configurations; fails on
                                   an allocator reference, .data/.bss, a VLA or alloca, recursion,
-                                  or a peak above the doc's range. Peaks 1.7-2.8 KB (ssffs), 1.2-2.8
+                                  or a peak above the doc's range. Peaks 1.7-2.8 KB (ssffs), 1.7-2.8
                                   KB (ssffsr), limit 2.9. 5 mutants (heap, static, stack, VLA,
                                   recursion) survive the unit tests and fail the check.
 C14    MET             PROVEN     IS_BUSY polled once. Mutants caught in both; tests count the
@@ -312,8 +324,9 @@ AR03   MET             PROVEN     Failed writes use up their sequence number. Th
                                   between (f72a2d59). OLDER_VERSION mutant caught.
 AR04   MET             PROVEN     Reclaim copies before erase. Mutant caught; model checks every
                                   file.
-AR05   MET             PROVEN     NOT MET until FS-32 was fixed. A slot whose void program was cut
-                                  too is a limit (decision 15). 9 of 10 mutants caught. The other
+AR05   MET             PROVEN     NOT MET until FS-32 and FS-37 were fixed. A slot whose void
+                                  program was cut too is a limit (decision 15). 13 of 14 mutants
+                                  caught. The other
                                   voids nothing in sectors already marked obsolete, which needs two
                                   marginal cuts to matter (argued in
                                   unittest/tools/mutants/README.md).
@@ -483,7 +496,7 @@ C15 Changed with FSR-8: ssffsr.md now allows overlapping Mounts of different vol
 T  TEST INFRASTRUCTURE
 =====================================================================================================
 T01 MET since T01 S5 (wip/fs_t01_plan.txt). wip/fs_t01_trace.txt lists each of the 76 entries with
-     its mutants and the unit tests that catch each (221 rows), generated from a TRACE run of
+     its mutants and the unit tests that catch each (226 rows), generated from a TRACE run of
      unittest/tools/mutants/run.sh by trace.py, which refuses a mutant that must be caught and has no
      test. AS09 and LS10 have no mutant; the README says why. The 49 Limits and N lines are by
      hand: 31 pinned by a named test, 10 not observable with the reason, 8 pointing to other rows.
@@ -492,17 +505,18 @@ T02 PARTLY. 18 unit-test configurations ran: all pass (ssffs at PU 1 with an 8-b
      needs 103 s; it was run to the end after the FS-31 fix). At 512-byte sectors the ssffs test
      skips most cases: it caught 18 of the 66 ssffs mutants there, against 58 at PU 16 and 4 KB.
      32-bit and big endian not run.
-T03 PARTLY. The simulator cannot make marginal bits or leave a unit unreadable from a cut; it arms
+T03 PARTLY. SSFFSSimSetMarginal() makes marginal bits (2026-12-22); fsfuzz weak mode and mode 2 of
+     both fuzz harnesses use it, fsrfuzz does not. No cut leaves a unit unreadable; the simulator arms
      one read fault, always bit 0. FS-32 needed a probe of its own.
 T04 PARTLY. Cut sweeps are wide, but a cut in a later operation with an erase in flight is not
      swept.
-T05 MET. unittest/tools/mutants (8335b8ae): 208 mutants cover 74 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 213 mutants cover 74 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 183, 6 of them only since the tests added for this (f72a2d59) and
-     15 since item 17, C10, C02 and C01. 25 survive them: 9 for a reason argued in its README (a
+     states. The unit tests catch 188, 6 of them only since the tests added for this (f72a2d59) and
+     20 since item 17, C10, C02, C01 and FS-37. 25 survive them: 9 for a reason argued in its README (a
      second guard, a fault outside the spec, or only a refusal that writes nothing); 9 are caught
      by tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10); 5 by tools/fsresources
-     (C13). AS09 and LS10 have no mutant, with the reason in the README. The fuzzers have 7 controls
+     (C13). AS09 and LS10 have no mutant, with the reason in the README. The fuzzers have 9 controls
      of their own (unittest/tools/fuzz/controls).
 T06 MET. The fsfuzz model and the pinned ssffs image are independent; ssffsr keys, header tags
      and records are checked against vectors made outside SSF (fsr_oracle.h, item 17).

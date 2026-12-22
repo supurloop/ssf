@@ -1,0 +1,15 @@
+Control: An empty sector with unit 0 programmed is kept, with no room, not erased before use.
+Entry: AR05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1610,7 +1610,7 @@
+         }
+ 
+         /* Was its retirement cut, or did unit 0 decay, and does it hold nothing? */
+-        if (isRetiring && (k == 0))
++        if (false)
+         {
+             /* Yes, it is erased before it is used */
+             sec->marks = 0;

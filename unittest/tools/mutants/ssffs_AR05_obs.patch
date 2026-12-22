@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1573,7 +1573,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+@@ -1591,7 +1591,7 @@
                  isPlaced = true;
              }
              /* The newest sequence on flash, an obsolete sector's included */

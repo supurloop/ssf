@@ -1,0 +1,15 @@
+Control: Mount does not note a sector whose retirement was cut (FS-37 not fixed).
+Entry: AR05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1447,7 +1447,7 @@
+         if (_SSFFSIsHeaderCut(vol, i)) continue;
+         sec->state = SSF_FS_SECTOR_DATA;
+         /* Was its retirement cut? Obsolete unit 1 may read programmed at a later Mount (FS-37) */
+-        if (_SSFFSIsRetiring(vol, i)) sec->marks = SSF_FS_MARK_RETIRING;
++        
+     }
+ 
+     /* Does key presence differ from the volume? */

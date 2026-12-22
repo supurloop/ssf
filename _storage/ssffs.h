@@ -167,6 +167,10 @@ typedef struct
 #define SSF_FS_SECTOR_EXCLUDED (4u)         /* Erase failed; unused until the next Mount */
 #define SSF_FS_SECTOR_ERASING (5u)          /* Erase started, not yet checked; RAM only */
 
+/* SSFFSSector_t marks */
+#define SSF_FS_MARK_PROVEN (0x01u)           /* Every slot verified at Mount, or written since */
+#define SSF_FS_MARK_RETIRING (0x02u)         /* Obsolete unit 0 programmed at Mount, unit 1 not */
+
 /* Location of one extent: sector index and slot index within it */
 typedef struct
 {
@@ -205,7 +209,7 @@ typedef struct
     uint32_t liveBytes;                /* Slots and data of live versions and needed tombs */
     uint16_t slotCount;                /* Slots in use, torn ones included */
     uint8_t state;
-    bool isProven;                     /* Every slot verified at Mount, or was written since */
+    uint8_t marks;                     /* SSF_FS_MARK_* */
 } SSFFSSector_t;
 
 /* Caller allocated; fields are private to ssffs */

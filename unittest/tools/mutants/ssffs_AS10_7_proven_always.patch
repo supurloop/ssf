@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1583,7 +1583,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+@@ -1601,7 +1601,7 @@
              }
          }
          sec->slotCount = k;
--        sec->isProven = (isLost == false);
-+        sec->isProven = true;
+-        if (isLost == false) sec->marks |= SSF_FS_MARK_PROVEN;
++        sec->marks |= SSF_FS_MARK_PROVEN;
          /* Was the sector marked obsolete? Its slots stay till its erase, for tombstones (FS-21) */
          if (isData == false)
          {

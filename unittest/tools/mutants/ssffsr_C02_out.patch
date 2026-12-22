@@ -1,0 +1,18 @@
+Control: Append sets the outcome before its checks trap.
+Entry: C02
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2107,10 +2107,11 @@
+ bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
+                   SSFFSROutcome_t *outcomeOutOpt)
+ {
+     bool result;
+ 
++    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FSR_OUTCOME_OK;
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
+     SSF_REQUIRE(data != NULL);
+     SSF_REQUIRE((dataLen > 0) && (dataLen <= SSF_FSR_MAX_RECORD));
+ 

@@ -93,6 +93,9 @@ encryption; no heap.
   before its record reached flash, then a retry cut in its record, can cost the next
   acknowledged write of that name: a read then gives the version before it (`OLDER_VERSION`),
   or `NOT_FOUND` if the retry was a remove (a device failure, a cut and a marginal bit at once).
+- **Cut retirement:** Mount takes no new records into a sector whose retirement mark was cut
+  halfway, and uses the copies made elsewhere, so nothing depends on how the mark reads at a
+  later Mount. The sector's free space counts again once reclaim has erased it.
 - **Cut sector header:** an empty sector whose header program was cut with one copy whole is
   not used until it is erased (Mount counts it in `needsEraseSectors`). Known limit: if that
   is the volume's only header (in practice on 2 sectors) and its whole copy then fails before
@@ -503,7 +506,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 16.5–18.8 KB | — | 1.1–2.9 KB | — |
+| 17.2–19.5 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.

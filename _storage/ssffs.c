@@ -664,6 +664,19 @@ static bool _SSFFSIsObsolete(SSFFSVol_t *vol, uint16_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if obsolete unit 0 of sector i, not retired, reads as programmed.                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsRetiring(SSFFSVol_t *vol, uint16_t i)
+{
+    uint8_t unit[SSF_FS_PROGRAM_UNIT];
+
+    SSF_REQUIRE(i < SSF_FS_MAX_SECTORS);
+
+    return (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_OBSOLETE_OFFSET(0), unit,
+                       sizeof(unit)) == false) || (_SSFFSIsErased(unit, sizeof(unit)) == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Encodes hdr into both header copies, with a tag if recKeyOpt is not NULL, and programs them;  */
 /* returns false on failure.                                                                     */
 /* --------------------------------------------------------------------------------------------- */
@@ -982,7 +995,8 @@ static bool _SSFFSIsSlotGood(const SSFFSVol_t *vol, uint16_t i, uint16_t k, cons
     SSF_REQUIRE(vol != NULL);
 
     return _SSFFSSlotDecode(buf, SSF_FS_SLOT_SIZE, slotOut) &&
-           (vol->sector[i].isProven || _SSFFSIsSlotAuthentic(vol, i, k, buf));
+           (((vol->sector[i].marks & SSF_FS_MARK_PROVEN) != 0) ||
+            _SSFFSIsSlotAuthentic(vol, i, k, buf));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1432,6 +1446,8 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         /* Is it empty with a cut header? It is erased and gets both copies before it is used */
         if (_SSFFSIsHeaderCut(vol, i)) continue;
         sec->state = SSF_FS_SECTOR_DATA;
+        /* Was its retirement cut? Obsolete unit 1 may read programmed at a later Mount (FS-37) */
+        if (_SSFFSIsRetiring(vol, i)) sec->marks = SSF_FS_MARK_RETIRING;
     }
 
     /* Does key presence differ from the volume? */
@@ -1525,6 +1541,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
     bool isLost;
     bool isPlaced;
     bool isData;
+    bool isRetiring;
 
     SSF_REQUIRE(vol != NULL);
 
@@ -1534,6 +1551,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
         sec = &vol->sector[i];
         sec->dataBottom = SSF_FS_SECTOR_SIZE;
         isData = (sec->state == SSF_FS_SECTOR_DATA);
+        isRetiring = ((sec->marks & SSF_FS_MARK_RETIRING) != 0);
         /* Is it a data sector, or one marked obsolete whose sequences stay used (FS-15)? */
         if ((isData == false) && (_SSFFSMountIsRetired(vol, i) == false)) continue;
         isLost = false;
@@ -1583,7 +1601,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             }
         }
         sec->slotCount = k;
-        sec->isProven = (isLost == false);
+        if (isLost == false) sec->marks |= SSF_FS_MARK_PROVEN;
         /* Was the sector marked obsolete? Its slots stay till its erase, for tombstones (FS-21) */
         if (isData == false)
         {
@@ -1591,8 +1609,19 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             continue;
         }
 
-        /* May a lost slot's data lie anywhere in the gap, looking erased if it starts with 0xFF? */
-        if (isPlaced == false)
+        /* Was its retirement cut, or did unit 0 decay, and does it hold nothing? */
+        if (isRetiring && (k == 0))
+        {
+            /* Yes, it is erased before it is used */
+            sec->marks = 0;
+            sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
+            sec->dataBottom = SSF_FS_SECTOR_SIZE;
+            continue;
+        }
+
+        /* May a lost slot's data lie anywhere in the gap, looking erased if it starts with 0xFF, */
+        /* or may a later Mount find the sector retired and ignore a new record (FS-37)?          */
+        if ((isPlaced == false) || isRetiring)
         {
             /* Yes, leave no room, so nothing is programmed over it; reclaim frees the sector */
             sec->dataBottom = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
@@ -1676,6 +1705,21 @@ static bool _SSFFSIsSourceOf(SSFFSVol_t *vol, const SSFFSSlot_t *slot, const SSF
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if slot, in sector i, is to be used rather than its other copy at loc.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsPreferred(SSFFSVol_t *vol, uint16_t i, const SSFFSSlot_t *slot,
+                              const SSFFSLoc_t *loc)
+{
+    SSF_REQUIRE((vol != NULL) && (slot != NULL) && (loc != NULL));
+
+    /* Is just one of them in a sector whose retirement was cut? The other copy is used: a later */
+    /* Mount may find that sector retired (FS-37)                                                */
+    if (((vol->sector[i].marks ^ vol->sector[loc->sector].marks) & SSF_FS_MARK_RETIRING) != 0)
+    { return ((vol->sector[loc->sector].marks & SSF_FS_MARK_RETIRING) != 0); }
+    return _SSFFSIsSourceOf(vol, slot, loc);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the index of the unresolved entry whose version slot may belong to, else -1.          */
 /* --------------------------------------------------------------------------------------------- */
 static int16_t _SSFFSResolveTarget(SSFFSVol_t *vol, const SSFFSMountScratch_t *scr,
@@ -1733,7 +1777,7 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
         ent = &vol->entry[f];
         /* Is it the highest tombstone so far, or the relocation source of an equal one? */
         if (((ent->flags & SSF_FS_ENTRY_HAS_TOMB) == 0) || (slot.sequence > ent->tombSequence) ||
-            ((slot.sequence == ent->tombSequence) && _SSFFSIsSourceOf(vol, &slot, &ent->tomb)))
+            ((slot.sequence == ent->tombSequence) && _SSFFSIsPreferred(vol, i, &slot, &ent->tomb)))
         {
             /* Yes, it is the entry's tombstone */
             ent->flags |= SSF_FS_ENTRY_HAS_TOMB;
@@ -1809,7 +1853,7 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
 
             /* Is the extent found already, and this copy not its relocation source? */
             if ((sc->mask & (1ul << slot.extIndex)) &&
-                (_SSFFSIsSourceOf(vol, &slot, &ver->ext[slot.extIndex]) == false)) continue;
+                (_SSFFSIsPreferred(vol, i, &slot, &ver->ext[slot.extIndex]) == false)) continue;
             /* Does the extent's data match its CRC? */
             if (_SSFFSIsExtentGood(vol, i, &slot))
             {
@@ -2525,7 +2569,7 @@ static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
     sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
     if (_SSFFSProgramHeaders(vol->ctx, i, &hdr, recKeyOpt) == false) return false;
     sec->state = SSF_FS_SECTOR_DATA;
-    sec->isProven = true;
+    sec->marks = SSF_FS_MARK_PROVEN;
     sec->slotCount = 0;
     sec->dataBottom = SSF_FS_SECTOR_SIZE;
     sec->liveBytes = 0;
@@ -2553,6 +2597,7 @@ static bool _SSFFSFinishErase(SSFFSVol_t *vol, uint16_t i)
     }
     if (sec->eraseCount < 0xfffffffful) sec->eraseCount++;
     sec->state = SSF_FS_SECTOR_ERASED;
+    sec->marks = 0;
     sec->slotCount = 0;
     sec->dataBottom = SSF_FS_SECTOR_SIZE;
     sec->liveBytes = 0;

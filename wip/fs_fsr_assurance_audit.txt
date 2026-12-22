@@ -253,8 +253,7 @@ SUMMARY
 =====================================================================================================
 76 assurances.
 Implementation: MET 76, PARTLY 0, NOT MET 0
-Test: PROVEN 75, PARTLY 1, NONE 0
-  PARTLY: LR17
+Test: PROVEN 76, PARTLY 0, NONE 0
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
 unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
@@ -447,8 +446,12 @@ LR14   MET             PROVEN     PARTLY MET until FSR-9 was fixed. 6 of 8 mutan
                                   Format (argued in unittest/tools/mutants/README.md).
 LR15   MET             PROVEN     DEVICE once for each place. Mutant caught.
 LR16   MET             PROVEN     Spare not blank after Mount. 2 mutants caught.
-LR17   MET             PARTLY     Strict rotation. Mutant caught. The long endurance run was not
-                                  run.
+LR17   MET             PROVEN     Strict rotation. Long runs of 2,000,000 Appends (F01) and of
+                                  500,000 calls with 24,000 to 45,000 boots (F02), plain and
+                                  encrypted, PU 1 and 16 and 512-byte sectors, run 2026-12-22: every
+                                  erase accounted for, ring turns within 1 (wip/fs_i18_plan.txt
+                                  section 9). _SSFFSRUTWearCuts is new: no test checked wear under
+                                  power cuts. 2 mutants caught, one only by it.
 LR18   MET             PROVEN     Operation counts are asserted. Mutant (shared with LR17) caught.
 LR19   MET             PROVEN     FindLastData. 2 mutants caught.
 LR20   MET             PROVEN     Service records checked in passing. Mutant caught.
@@ -525,10 +528,10 @@ T03 PARTLY. SSFFSSimSetMarginal() makes marginal bits (2026-12-22); fsfuzz weak 
      one read fault, always bit 0. FS-32 needed a probe of its own.
 T04 PARTLY. Cut sweeps are wide, but a cut in a later operation with an erase in flight is not
      swept.
-T05 MET. unittest/tools/mutants (8335b8ae): 215 mutants cover 74 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 216 mutants cover 74 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 188, 6 of them only since the tests added for this (f72a2d59) and
-     20 since item 17, C10, C02, C01 and FS-37. 27 survive them: 9 for a reason argued in its README (a
+     states. The unit tests catch 189, 6 of them only since the tests added for this (f72a2d59) and
+     21 since item 17, C10, C02, C01, FS-37 and LR17. 27 survive them: 9 for a reason argued in its README (a
      second guard, a fault outside the spec, or only a refusal that writes nothing); 11 are caught
      by tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10); 5 by tools/fsresources
      (C13). AS09 and LS10 have no mutant, with the reason in the README. The fuzzers have 9 controls
@@ -545,8 +548,11 @@ T09 MET. Primitive vectors and the counter-block check exist. Image scans in bot
      The dead stack is scanned with Cortex-M compilers too (2026-12-22, FS-38).
 T10 MET. tools/fsrace runs both modules' calls in threads under TSan (C12, C15); the two lock
      mutants the unit tests miss fail it (wip/fs_i17_plan.txt).
-T11 PARTLY. Operation counts are asserted; stack is measured by hand.
-T12 PARTLY. Failures repeat from the seed. No dated record of the long endurance runs was found.
+T11 MET. Operation counts and erases are asserted; tools/fsresources checks stack, RAM and heap
+     against the docs (C13). Flash size is measured by hand.
+T12 PARTLY. Failures repeat from the seed. The long endurance runs of both modules passed on
+     2026-12-22 (wip/fs_i18_plan.txt section 9). Open: a dated run of the exhaustive decay tests on
+     the present code.
 T13 MET. 67 examples in the three docs compile (tools/doccheck); the recipes format only on
      NOT_FORMATTED.
 T14 MET. tools/fsportcheck checks P04 and P05 and part of P02 on three scratch sectors through the

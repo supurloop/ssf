@@ -2,7 +2,7 @@ SSFFS AND SSFFSR: ITEM 18 (REMAINING PARTLY TESTED ROWS)
 =======================================================
 Plan date  : 2026-12-22
 Status     : C11, C10, C02, C01, C13, C03, AS06/LS08 done. C03 found FS-37 (wip/fs37_plan.txt)
-             and AS06/LS08 found FS-38 (section 8), both fixed. LR17 to do.
+             and AS06/LS08 found FS-38 (section 8), both fixed. LR17 done: item 18 is complete.
 Scope      : wip/fs_fsr_assurance_audit.txt rows tested PARTLY after item 17.
 Base       : mqtt 32c40c09
 
@@ -149,3 +149,39 @@ D1  (2026-12-22) Cheapest first, one row at a time, each with its own diff and c
   - Limits: registers are not cleared; other users of ssfaes (TLS) do not get this wipe; an assert
     does not wipe.
   - Audit AS06 and LS08 PROVEN, T09 MET; totals PROVEN 75, PARTLY 1.
+
+9  LR17: EVEN WEAR, LONG RUNS (done)
+------------------------------------
+  - Long runs on a233917f, 2026-12-22, x86-64, gcc -O3, ssffssim erase counts; all pass.
+    ssffsr, 2,000,000 Appends of random sizes, Service every 7, remount every 10,000, 4 sectors;
+    every sector's erases and all bytes programmed exactly as predicted:
+                            erases per sector min..max    WA
+      PU 16, 4 KB  plain        73,937..73,943           1.084
+      PU 16, 4 KB  encrypted    77,072..77,093           1.129
+      PU 1, 64 KB  plain        16,149..16,164           1.009
+      PU 1, 64 KB  encrypted    16,329..16,339           1.020
+      PU 1, 512 B  plain        91,648..91,669           1.726
+      PU 1, 512 B  encrypted   125,951..125,970          2.333
+    ssffs (T12), five workloads of 500,000 to 2,000,000 ops, plain and encrypted, PU 1 and 16, 8 min
+    each: cycling sectors within 5 erases of each other in every one, FULL 0.
+  - Gap: LR17 is stated under F02 too, but every wear workload only remounted cleanly. New
+    _SSFFSRUTWearCuts: Appends, Services, Resets, Formats and remounts, cut at random operations and
+    often inside a sector open. Mount must erase nothing; a call may erase only the next sector
+    (after a Mount, or in a Format) and then the one after it, in that order, a cut call a prefix of
+    that. So at most one extra erase per boot and none without an open. At the end, erases without
+    the extra ones, plus the erase-aheads a cut prevented, are within 1 across sectors. 20,000 calls
+    in the unit test, erases idle and busy; 500,000, plain and encrypted, with
+    SSF_FSR_ENDURANCE_TEST:
+                              boots     erases min..max    ring turns       most extra
+      PU 16, 4 KB  plain      36,107    26,764..26,861     18,862..18,863      9,452
+      PU 16, 4 KB  encrypted  36,936    27,042..27,165     20,204..20,204      9,813
+      PU 1, 64 KB  plain      24,274    12,011..12,089      6,764..6,765       5,529
+      PU 1, 64 KB  encrypted  24,326    12,108..12,200      6,939..6,939       5,613
+      PU 1, 512 B  plain      39,627    31,544..31,662     22,905..22,906     10,556
+      PU 1, 512 B  encrypted  44,833    39,057..39,361     28,950..28,951     12,038
+  - Mutant ssffsr_LR17_skip (an open after a header lost in a cut erases the spare twice): passes the
+    whole old unit test at PU 16, caught by the new test in all three builds.
+  - No defect found; ssffsr.c unchanged. The first long run at PU 16 failed on the new test's own
+    check: a record a cut tore reads once as CORRUPT, as LR02 says. The test now allows that, at
+    most once per sector, and checks the bytes of every record read.
+  - Audit LR17 PROVEN; totals PROVEN 76, PARTLY 0.

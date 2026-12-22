@@ -5183,6 +5183,209 @@ static void _SSFFSRUTWear(SSFFSRUTWear_t mode, uint32_t n, bool isReport)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Checks the erases of one call that may open the sector after head, or of a Format, against    */
+/* the only ones allowed (LR17): the next sector if isSpareErased (the spare again, after a      */
+/* Mount or in a Format), then the one after it (the erase-ahead). A call cut short may have     */
+/* made only the first of them; counts before is before the call. Adds the first kind to extra   */
+/* and returns how many of the two were made.                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRUTWearCall(const uint32_t *before, uint16_t head, bool isSpareErased,
+                                  bool isOpened, bool isCut, uint32_t *extra)
+{
+    uint16_t next = (uint16_t)((head + 1u) % SSF_FSR_UT_SECTORS);
+    uint16_t ahead = (uint16_t)((head + 2u) % SSF_FSR_UT_SECTORS);
+    uint32_t n = 0;
+    uint32_t d;
+    uint16_t i;
+
+    for (i = 0; i < SSF_FSR_UT_SECTORS; i++)
+    {
+        d = _ssfFSRUTEraseCounts[i] - before[i];
+        SSF_ASSERT(d <= 1u);
+        if (d == 0) continue;
+        SSF_ASSERT((i == ahead) || ((i == next) && isSpareErased));
+        n++;
+    }
+    /* In order: no erase-ahead before the spare's own erase */
+    if (isSpareErased && (_ssfFSRUTEraseCounts[ahead] != before[ahead]))
+    { SSF_ASSERT(_ssfFSRUTEraseCounts[next] != before[next]); }
+    if (isCut == false) SSF_ASSERT(n == (isOpened ? (isSpareErased ? 2u : 1u) : 0u));
+    if (isSpareErased && (_ssfFSRUTEraseCounts[next] != before[next])) extra[next]++;
+    return n;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests wear under power cuts (LR17 with F02): n Appends with Services, Resets, Formats    */
+/* and clean remounts, cut at random operations and often inside a sector open. Mount erases     */
+/* nothing, every call erases only what _SSFFSRUTWearCall allows, so at most one extra erase per */
+/* boot and none without a sector open, and what is left is a strict rotation: without the extra */
+/* erases, and with the erase-aheads a cut prevented, every sector is within 1 of the others.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTWearCuts(uint32_t n, bool isReport)
+{
+    static uint8_t data[SSF_FSR_MAX_RECORD];
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint32_t before[SSF_FSR_UT_SECTORS];
+    uint32_t extra[SSF_FSR_UT_SECTORS];
+    uint32_t missed[SSF_FSR_UT_SECTORS];
+    uint32_t cutIn[3] = { 0, 0, 0 };       /* Cuts in an open or Format, by erases made */
+    uint32_t boots = 0;
+    uint32_t torn = 0;
+    uint32_t again = 0;                    /* Cuts in the same open as the cut before */
+    uint32_t rng = 0x5bd1e995ul;
+    uint32_t mn = 0xfffffffful;
+    uint32_t mx = 0;
+    uint32_t turnsMin = 0xfffffffful;
+    uint32_t turnsMax = 0;
+    uint32_t extraMax = 0;
+    uint32_t turns;
+    uint32_t seq;
+    uint32_t made;
+    uint32_t i;
+    uint32_t op;
+    size_t len;
+    uint16_t head;
+    uint16_t ahead;
+    uint16_t s;
+    bool isMounted = true;
+    bool isNear;
+    bool isCut;
+    bool isOpened;
+    bool isSpareErased;
+    bool wasCutInOpen = false;
+
+    _SSFFSRUTFreshVolume(&vol);
+    memset(_ssfFSRUTEraseCounts, 0, sizeof(_ssfFSRUTEraseCounts));
+    memset(extra, 0, sizeof(extra));
+    memset(missed, 0, sizeof(missed));
+    memset(data, 0x5a, sizeof(data));
+    for (i = 0; i < n; i++)
+    {
+        rng = (rng * 1103515245u) + 12345u;
+        len = 1u + ((rng >> 8) % SSF_FSR_MAX_RECORD);
+        rng = (rng * 1103515245u) + 12345u;
+        op = (rng >> 16) % 64u;
+
+        /* Cut in one of the first operations of a call that may open a sector, or anywhere */
+        isNear = (op < 3u) || ((vol.headPos + SSF_FSR_RECORD_SIZE((uint32_t)len,
+                                              _SSFFSRUTCheckSize())) > SSF_FSR_SECTOR_SIZE);
+        rng = (rng * 1103515245u) + 12345u;
+        if ((_ssfFSRUTSim.isCutArmed == false) &&
+            (((rng >> 16) % ((isNear == false) ? 256u : (wasCutInOpen ? 2u : 4u))) == 0))
+        {
+            SSFFSSimCutAt(&_ssfFSRUTSim, (rng >> 24) % 8u,
+                          (SSFFSSimCut_t)((rng >> 8) % (uint32_t)SSF_FS_SIM_CUT_MAX));
+        }
+
+        memcpy(before, _ssfFSRUTEraseCounts, sizeof(before));
+        head = vol.head;
+        ahead = (uint16_t)((head + 2u) % SSF_FSR_UT_SECTORS);
+        seq = vol.headSequence;
+        isSpareErased = isMounted;
+        isOpened = false;
+        if (op == 0)
+        {
+            SSFFSRUnmount(&vol);
+            isSpareErased = true;
+            isOpened = SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
+                                    (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                                    (_ssfFSRUTKeyOpt == NULL) ? NULL : _ssfFSRUTSalt, NULL);
+            SSF_ASSERT(isOpened || _ssfFSRUTSim.isPoweredOff);
+        }
+        else
+        {
+            if (op == 1u) (void)SSFFSRReset(&vol, &outcome);
+            else if (op < 10u) (void)SSFFSRService(&vol, 0, vol.endOffset, &outcome);
+            else if (op < 12u) outcome = SSF_FSR_OUTCOME_OK;
+            else (void)SSFFSRAppend(&vol, data, len, &outcome);
+            SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) || (outcome == SSF_FSR_OUTCOME_UNCHANGED) ||
+                       ((outcome == SSF_FSR_OUTCOME_DEVICE) && _ssfFSRUTSim.isPoweredOff));
+            isOpened = (vol.headSequence != seq);
+            if (isOpened) SSF_ASSERT(vol.head == ((head + 1u) % SSF_FSR_UT_SECTORS));
+        }
+        isCut = _ssfFSRUTSim.isPoweredOff;
+        made = _SSFFSRUTWearCall(before, head, isSpareErased, isOpened, isCut, extra);
+        if (isOpened) isMounted = false;
+        if (isCut == false) wasCutInOpen = false;
+        if ((isCut == false) && (op != 0) && (op != 10u))
+        {
+            /* With erases busy, the pump finishes the erase-ahead; it starts none */
+            memcpy(before, _ssfFSRUTEraseCounts, sizeof(before));
+            if ((op & 1u) != 0) SSF_ASSERT(SSFFSRTask(&vol, NULL, NULL));
+            SSF_ASSERT(memcmp(before, _ssfFSRUTEraseCounts, sizeof(before)) == 0);
+            continue;
+        }
+
+        /* A cut, a Format or a clean remount: Mount erases nothing */
+        if (op != 0) SSFFSRUnmount(&vol);
+        SSFFSSimPowerOn(&_ssfFSRUTSim);
+        memcpy(before, _ssfFSRUTEraseCounts, sizeof(before));
+        SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+        SSF_ASSERT(memcmp(before, _ssfFSRUTEraseCounts, sizeof(before)) == 0);
+        SSF_ASSERT((vol.head == head) || (vol.head == ((head + 1u) % SSF_FSR_UT_SECTORS)));
+        isMounted = true;
+        boots++;
+        if (isCut)
+        {
+            /* Was the cut in an open? One that took hold may lack its erase-ahead */
+            if ((vol.head != head) || (made > 0))
+            {
+                cutIn[made]++;
+                if (wasCutInOpen) again++;
+                wasCutInOpen = true;
+            }
+            if ((vol.head != head) && (made < (isSpareErased ? 2u : 1u))) missed[ahead]++;
+        }
+    }
+
+    for (s = 0; s < SSF_FSR_UT_SECTORS; s++)
+    {
+        turns = (_ssfFSRUTEraseCounts[s] + missed[s]) - extra[s];
+        turnsMin = SSF_MIN(turnsMin, turns);
+        turnsMax = SSF_MAX(turnsMax, turns);
+        extraMax = SSF_MAX(extraMax, extra[s]);
+        mn = SSF_MIN(mn, _ssfFSRUTEraseCounts[s]);
+        mx = SSF_MAX(mx, _ssfFSRUTEraseCounts[s]);
+    }
+    SSF_ASSERT((turnsMax - turnsMin) <= 1u);
+    SSF_ASSERT((mx - mn) <= (extraMax + 1u));
+
+    /* The cuts reached an open before, between and after its erases, and one open repeatedly */
+    SSF_ASSERT((cutIn[0] >= 3u) && (cutIn[1] >= 3u) && (cutIn[2] >= 3u) && (again >= 1u));
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    do
+    {
+        /* Every record left is whole; one a cut tore reads once as damaged (LR02) */
+        if (SSFFSRReadRecord(&vol, &reader, data, sizeof(data), &len, &outcome))
+        { for (i = 0; i < len; i++) SSF_ASSERT(data[i] == 0x5au); }
+        else if (outcome != SSF_FSR_OUTCOME_END)
+        {
+            SSF_ASSERT((outcome == SSF_FSR_OUTCOME_CORRUPT) ||
+                       ((outcome == SSF_FSR_OUTCOME_AUTH_FAIL) && (_ssfFSRUTKeyOpt != NULL)));
+            torn++;
+        }
+    } while (outcome != SSF_FSR_OUTCOME_END);
+    SSF_ASSERT(torn <= SSF_FSR_UT_SECTORS);   /* The next record goes to a new sector */
+    if (isReport)
+    {
+        printf("ssffsr endurance with cuts: P %u, sector %lu, %u sectors, %s, %lu calls\n",
+               (unsigned)SSF_FSR_PROGRAM_UNIT, (unsigned long)SSF_FSR_SECTOR_SIZE,
+               (unsigned)SSF_FSR_UT_SECTORS, (_ssfFSRUTKeyOpt == NULL) ? "plain" : "encrypted",
+               (unsigned long)n);
+        printf("  boots %lu; cuts in an open by erases made %lu/%lu/%lu, in the same one again "
+               "%lu\n", (unsigned long)boots, (unsigned long)cutIn[0], (unsigned long)cutIn[1],
+               (unsigned long)cutIn[2], (unsigned long)again);
+        printf("  erases per sector min %lu max %lu; ring turns %lu..%lu; most extra %lu\n",
+               (unsigned long)mn, (unsigned long)mx, (unsigned long)turnsMin,
+               (unsigned long)turnsMax, (unsigned long)extraMax);
+    }
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests rotation and endurance: the short workloads (22.3), and with                       */
 /* SSF_FSR_ENDURANCE_TEST the long run and its report (22.4).                                    */
 /* --------------------------------------------------------------------------------------------- */
@@ -5196,13 +5399,16 @@ static void _SSFFSRUTEndurance(void)
         _SSFFSRUTWear(SSF_FSR_UT_WEAR_RESET, 10000u, false);
         _SSFFSRUTWear(SSF_FSR_UT_WEAR_REMOUNT, 10000u, false);
         _SSFFSRUTWear(SSF_FSR_UT_WEAR_FORMAT, 10000u, false);
+        _SSFFSRUTWearCuts(20000u, false);
     }
     _ssfFSRUTBusy = 0;
 #if SSF_FSR_ENDURANCE_TEST == 1
     _SSFFSRUTWear(SSF_FSR_UT_WEAR_MIXED, 2000000ul, true);
+    _SSFFSRUTWearCuts(500000ul, true);
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     _ssfFSRUTKeyOpt = _ssfFSRUTKey;
     _SSFFSRUTWear(SSF_FSR_UT_WEAR_MIXED, 2000000ul, true);
+    _SSFFSRUTWearCuts(500000ul, true);
     _ssfFSRUTKeyOpt = NULL;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 #endif /* SSF_FSR_ENDURANCE_TEST */

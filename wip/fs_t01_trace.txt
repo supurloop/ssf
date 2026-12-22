@@ -273,6 +273,7 @@ LR16  The spare is known blank before use
       ssffsr_LR16                     _SSFFSRUTAppend
 LR17  Even wear
       ssffsr_LR17_LR18                _SSFFSRUTOpenLanded
+      ssffsr_LR17_skip                _SSFFSRUTEndurance
 LR18  Bounded work per call
       ssffsr_LR17_LR18                _SSFFSRUTOpenLanded
 LR19  Newest record

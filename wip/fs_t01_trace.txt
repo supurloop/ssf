@@ -357,10 +357,12 @@ AS04 PINNED   _SSFFSUTAuth: altered headers give KEY or MISMATCH with the right 
               file.
 AS08 NOT OBS  Allowances, not behaviour. tools/ctcheck keeps names, lengths and outcomes the same
               across its secrets, so they do not vary there; table lookups are N15.
-AS10 PART     _SSFFSUTAuthMoved: genuine records put back where written count. _SSFFSUTEncrypt and
+AS10 PINNED   _SSFFSUTAuthMoved: genuine records put back where written count. _SSFFSUTEncrypt and
               _SSFFSUTMountHeaderCopies: damaged or retired records leave a file absent or older
-              with no sign. GAP: an erased genuine record; a newer genuine header of another volume
-              under the same key taken as a reformat.
+              with no sign. _SSFFSUTForeignErase: the newest record of a file erased, it reads its
+              older version OK; a removed file's deletion records erased, it reads OK again; one
+              sector of another volume under the same key (generation 2) put at its own index of
+              this one (generation 1), Mount OK and a file in another sector gone.
 LR01 PINNED   _SSFFSRUTMount (a window header flip loses that sector and older ones),
               _SSFFSRUTDecayHead (the newest header: its records lost), _SSFFSRUTDecay (every bit of
               two sectors' headers, newer records kept). _SSFFSRUTFormatCutTag: the only header with

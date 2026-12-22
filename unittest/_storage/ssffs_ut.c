@@ -7404,6 +7404,103 @@ static void _SSFFSUTWholeImage(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Erases slot k of sector i and its data (an attacker's erase of one genuine record).           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTEraseRecord(uint16_t i, uint16_t k)
+{
+    SSFFSSlot_t slot;
+
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_SIZE, &slot));
+    if (slot.length > 0)
+    {
+        memset(&_ssfFSUTMem[((size_t)i * SSF_FS_SECTOR_SIZE) + slot.offset], 0xff,
+               SSF_FS_ROUND_UP_PU((uint32_t)slot.length));
+    }
+    memset(_SSFFSUTSlotPtr(i, k), 0xff, SSF_FS_SLOT_REGION);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the AS10 limits on an encrypted volume: an erased genuine record is not missed (the */
+/* file reads its older version OK; an erased deletion brings the file back OK), and a newer     */
+/* genuine header of another volume under the same key, at its own sector index, is taken as a */
+/* reformat: Mount gives OK and the files here are gone.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTForeignErase(void)
+{
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    const size_t len = SSF_FS_UT_SMALL;
+    const SSFFSEntry_t *ent;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSlot_t slot;
+    SSFFSLoc_t cur;
+    uint16_t i;
+    uint16_t k;
+    uint8_t tombs = 0;
+
+    _ssfFSUTKeyOpt = _ssfFSUTKey;
+
+    /* "a" twice and "b" removed; the newest "a" record and b's deletion records erased */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, 1), len, &outcome));
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, 2), len, &outcome));
+    SSF_ASSERT(SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(len, 3), len, &outcome));
+    SSF_ASSERT(SSFFSRemove(&vol, "b", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    ent = _SSFFSUTEntry(&vol, "a");
+    SSF_ASSERT(ent != NULL);
+    cur = ent->current.ext[0];
+    _SSFFSUTCheckAbsent(&vol, "b");
+    SSFFSUnmount(&vol);
+    for (i = 0; i < SSF_FS_UT_FEW_SECTORS; i++)
+    {
+        for (k = 0; (SSF_FS_HEADER_REGION + (((uint32_t)k + 1u) * SSF_FS_SLOT_REGION)) <=
+                    SSF_FS_SECTOR_SIZE; k++)
+        {
+            if (_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_SIZE, &slot) &&
+                (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) && (strcmp(slot.name, "b") == 0))
+            { _SSFFSUTEraseRecord(i, k); tombs++; }
+        }
+    }
+    SSF_ASSERT(tombs == 2u);
+    _SSFFSUTEraseRecord(cur.sector, cur.slot);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_FEW_SECTORS, &outcome));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "a", len, 1, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "b", len, 3, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+
+    /* This volume with "a" (generation 1), kept as an image */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, 1), len, &outcome));
+    ent = _SSFFSUTEntry(&vol, "a");
+    SSF_ASSERT((ent != NULL) && (vol.generation == 1u));
+    i = (uint16_t)((ent->current.ext[0].sector + 1u) % SSF_FS_UT_FEW_SECTORS);
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTMem));
+    /* Another volume, same key, another salt, formatted twice (generation 2) */
+    _SSFFSUTFlipSalt();
+    _SSFFSUTFresh(&vol, SSF_FS_UT_FEW_SECTORS);
+    SSFFSUnmount(&vol);
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_FEW_SECTORS, _ssfFSUTKeyOpt,
+                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), SSF_FS_UT_SALT(_ssfFSUTKeyOpt),
+                           NULL));
+    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_FEW_SECTORS);
+    SSF_ASSERT(vol.generation == 2u);
+    SSFFSUnmount(&vol);
+    _SSFFSUTFlipSalt();
+    /* Its sector i, which holds no record of "a" here, put at sector i of this volume */
+    memcpy(&_ssfFSUTSnap[(size_t)i * SSF_FS_SECTOR_SIZE],
+           &_ssfFSUTMem[(size_t)i * SSF_FS_SECTOR_SIZE], SSF_FS_SECTOR_SIZE);
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_FEW_SECTORS, &outcome));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckAbsent(&vol, "a");
+    SSFFSUnmount(&vol);
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests encrypted volumes (FS-M08): round trips, sizes, R02 by tag, KEY outcomes, key     */
 /* zeroization, tamper cases (D57) and the workloads and threads on an encrypted volume.         */
 /* --------------------------------------------------------------------------------------------- */
@@ -10808,6 +10905,7 @@ void SSFFSUnitTest(void)
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     _SSFFSUTVolumeSalt();
     _SSFFSUTWholeImage();
+    _SSFFSUTForeignErase();
 #endif
 #if SSF_FS_UT_MAX_FILE_FITS == 1
     _SSFFSUTMaxFile();

@@ -1,0 +1,143 @@
+FS-36  ssffs: cuts alone can leave a volume FULL for good
+====================================================================================================
+Found 2026-12-21 during T01 S4 (AR14 limit 3). Status: DONE 2026-12-21 (section 6).
+D1 (2026-12-21): (a), Remove voids in place instead of using the reserve (replaces D106).
+D2 (2026-12-21): keep the FS-17 release flag in _SSFFSOpenSector as a safety net, re-scope
+    _SSFFSUTReleaseAfterOpen to the new rule; its mutant is unreachable since FS-36.
+D3 (2026-12-21): a record whose status unit a cut left half programmed is a documented limit
+    (Remove of that file FULL until reclaim moves it), not a second status unit per slot.
+
+1. Finding
+
+A Remove on a full volume can put its deletion records (tombstone pair) in the empty reserve
+(D106, approved 2026-12-05: "a tombstone may use the reserve as a last resort"). The volume then
+has no empty sector. The next write or Reclaim restores the reserve: it relocates the live
+records of the sector that held the removed file into the only sector with room, the one that
+now holds the deletion records. That destination is not empty. A cut in that relocation leaves
+the copy's space used in the destination (a torn slot or data, or a whole copy that D105 makes
+dead) while the victim keeps its live records. Then no sector's live records fit in any other
+sector's gap and there is no empty sector, so no reclaim step is possible again:
+
+  - Remove and every write (even of 0 bytes) return FULL;
+  - Reclaim returns UNCHANGED; a remount changes nothing; only Format recovers.
+
+No device failure is needed. Data is not lost; the volume can no longer change.
+
+Once there, recovery without loss is impossible in general: the free space is the sum of small
+gaps, flash cannot be rewritten in place, and relocating any sector's live records needs room
+that does not exist. The fix must keep the volume out of the state.
+
+2. Evidence
+
+  fsfuzz, p1s512ne (PU 1, 512-byte sectors, 6 files, no encryption), seeds 1..1500 per row, with
+  RMFULLMOUNT no longer accepted (the run.sh accept list has RMFULLPUMP and RMFULLMOUNT, described
+  "until a reclaim or Mount", which these stops contradict):
+
+      cut   nsec 2: 0   nsec 3: 4   nsec 4: 0
+      fail  nsec 2: 2   nsec 3: 9   nsec 4: 0
+      none  nsec 2..4: 0
+
+  Seed 1171 (cut, nsec 3), traced op by op: RM b, then RM a with the active gap 4 bytes: a space
+  step reclaims sector 2 into the reserve (sector 0), the pair still does not fit, so it goes in
+  the reserve (D106). W f04 len 2: the restore step relocates sector 0's f04 extent (185 bytes)
+  into sector 2 (246 bytes free) and is cut before sector 0 is marked obsolete. Sectors then
+  hold live 185 / 242 / 120 bytes with gaps 75 / 4 / 61 and 490 bytes reclaimable.
+
+  Unit-size reproduction (PU 16, 4 KB, 3 sectors), deterministic, in a scratch build:
+      sector 1 "q" leaving 96 bytes; sector 2 "a" 1700 and "f" 2000 leaving 32; sector 0 empty.
+      Remove "a": the pair takes the reserve (sector 1 after the step, 3744 free).
+      Reclaim cut TORN at its first op: the copy of "f" uses the destination's room (0 left);
+      after Mount and Reclaim run dry, Remove "f" is FULL, and stays FULL after a remount.
+  The other cut kinds and ops of that step leave the volume able to remove "f".
+
+3. Options
+
+  (a) Remove voids in place instead of using the reserve (replaces D106). When the pair fits
+      nowhere but the reserve, Remove programs the status unit (the FS-32 void mark, all bits
+      0) of every record of the name, oldest first and the current version last, so a cut
+      leaves the file whole until its newest record is voided. Mount already ignores voided
+      slots. No space used, the reserve is kept, so the wedge's entry is gone. No format change
+      (the status unit exists since FS-32). Cost: a second deletion mechanism to test (cuts at
+      every void, decay of a void, Mount's sequence after voids); the voided records' space is
+      freed only when their sectors are reclaimed, as with a tombstone.
+  (b) Relocation margin for a non-empty destination when no sector is empty: the step needs
+      room for twice the victim's live records, so a cut copy can be retried. Covers one cut
+      per step, not two; costs capacity exactly when the volume is fullest. (D105 (d) was the
+      same idea for the reserve and was not chosen.)
+  (c) Revert D106: Remove returns FULL when only the reserve has room. Simple; but the
+      application then cannot free space, since removing is how it frees space (D106 (c)'s
+      reason), so it trades one stuck state for another.
+  (d) Keep the code; document the limit (a cut while a Remove's reserve is restored can leave
+      the volume FULL until Format) and keep fsfuzz accepting the stops.
+
+  Recommend (a): it removes the cause (losing the reserve) instead of narrowing the window, and
+  it reuses a mark Mount already honours.
+
+  Checked for (a), scratch build: a 2-extent current version with one extent voided mounts as
+  no file (NOT_FOUND) when no older version is valid, and as that older version (OLDER_VERSION)
+  when one is. So every record of the name but the current version is voided first (older and
+  newer incomplete versions, relocation copies, in DATA and NEEDS_ERASE sectors), the current
+  version last: a cut leaves the current file or no file. Every status unit is checked erased
+  and readable before the first program; if one is not, Remove returns FULL and writes nothing
+  (a unit is programmed at most once between erases).
+
+4. Tests (with the fix)
+
+  - _SSFFSUTRemoveReserveCut: the 4 KB reproduction above, cut at every op of each kind of the
+    Remove and of the following Reclaim; after each, Mount, Reclaim run dry: an empty sector
+    exists, Remove "f" succeeds, a write succeeds, "q" reads. Fails at HEAD (TORN, op 0).
+  - For (a): Remove by voiding cut at every op of each kind: the file is either whole (every
+    version that was current reads) or gone, never an older version; one decayed bit in a void
+    keeps it void; Mount's nextSequence after voided records; a removed name then rewritten.
+  - _SSFFSUTRemoveRepeat and _SSFFSUTRemoveZeroLive (D106, D107) still pass or are rewritten for
+    the new rule.
+  - fsfuzz: take RMFULLPUMP and RMFULLMOUNT (and TMFMOUNT, if it has the same cause) off the
+    accept list; the standard run then shows none.
+  - Full ssffs spot checks: ssffs-p1 and the PU 16 scratch build; ssfnand-upper if the void
+    path reaches the NAND layer.
+
+5. Docs and audit
+
+  - ssffs.md: the FULL row's Remove sentence and the D106 text (Remove never fails FULL ...).
+  - Spec AR14 limit 3 and the audit row AR14 (MET -> NOT MET until fixed); new audit row FS-36.
+  - wip/fs_t01_trace.txt AR14 row.
+  - tools/fsfuzz/run.sh accept list and its comment.
+
+6. Results
+
+  As built (_storage/ssffs.c):
+  - _SSFFSMakeRoom: the D106 fallback is gone; a pair that fits only in the reserve gives FULL.
+  - _SSFFSRemoveBody: on that FULL, _SSFFSVoidName; on OK the entry is dropped in RAM.
+  - _SSFFSVoidName finishes any erase in flight first and refuses (DEVICE) while a sector is
+    EXCLUDED: Mount reads such a sector again, and a record there not voided could come back.
+    Pass 0 checks every target readable with an erased status unit (else DEVICE / FULL, nothing
+    written; a silent read in the check gives DEVICE). Pass 1 voids older versions, pass 2
+    copies of the current version the index does not use (D105 relocation copies), pass 3 the
+    copies it uses. A void whose program fails counts if it reads back void. A failure before
+    the first indexed copy is void stops with DEVICE and the file whole (older versions maybe
+    not, so HAS_PREVIOUS is cleared); after it, the rest are voided as far as the flash allows
+    and the result is OK.
+  - _SSFFSCheckForTest places the data of void slots that still decode.
+
+  Tests (unittest/_storage/ssffs_ut.c): _SSFFSUTRemoveReserveCut (section 4), _SSFFSUTRemoveVoid
+  (cut, every fail kind at every op, decay of each void, a 2-extent file over 2 sectors, an
+  excluded sector), _SSFFSUTReleaseAfterOpen re-scoped (D2). PU 16 scratch build PASS (17 s),
+  ssffs-p1 PASS, ssfnand-upper PASS at PU 16 and PU 1.
+
+  Controls (PU 16; a = ReleaseAfterOpen, r = RemoveReserveCut, v = RemoveVoid), each caught:
+      v1 pass order reversed: v    v2 void needs all bits: v    v3 topSeq skips voids: v
+      f1 no read-back: v           f2 fail after gone stops: v  f3 fail never stops: v
+      e1 no excluded refusal: v    e2 no finish of erases: a    m1 release while erasing: a
+      m2 D106 restored: a, r
+
+  fsfuzz (tools/fsfuzz/run.sh -n 200 fs, 328 jobs), RMFULLPUMP and RMFULLMOUNT no longer
+  accepted: 1 failure, p4s1k forge nsec 3 seed 195 (Mount TOO_MANY_FILES), which fails the same
+  at HEAD and is not FS-36. Three earlier fuzz rounds found faults in the first void designs
+  (CHECK, LOST, CORRUPT, RESURRECT from an excluded sector and from relocation copies), fixed by
+  the rules above.
+
+  Half void (D3): 1500 seeds per row, cut and fail, nsec 2 and 3, p1s512ne / p16s512 / p1s4k /
+  p16s4k (42,000 histories): only p1s4k fail nsec 2 stops, 9 files in 3,000 histories, every
+  one a record with one status bit cleared; all survived a remount; 2 were removed later in
+  the history. fsfuzz names the stop RMHALFVOID; run.sh accepts it. Also seen there, at HEAD
+  too and not FS-36: p1s4k fail nsec 2 enc 0 seed 328, RESURRECT of f03 after a remount.

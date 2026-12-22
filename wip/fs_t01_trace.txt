@@ -331,7 +331,12 @@ AR14 PART     _SSFFSUTMaxWriteTomb: 60 seeded writes and removes on 4 sectors; i
               file of maxWriteBytes is stored, with no deletion record one byte more is FULL, and
               with one a larger write can fit (limit 1). NOT OBS: a new name at a full index fitting
               less (limit 2): 2048 full-index probes and 13,500 fsfuzz p1s512ne histories stored it.
-              GAP: Remove FULL (limit 3); cuts alone can leave a volume FULL for good (FS-36, open).
+              Limit 3: _SSFFSUTRemoveReserveCut (FS-36): a Remove whose deletion records fit only
+              in the reserve, and the Reclaim after it, cut at each op of each kind; then Mount
+              and Reclaim: an empty sector, the other file removed, a write stored.
+              _SSFFSUTRemoveVoid: cuts, every fail kind and decay in a Remove by voids give the
+              file whole or gone. NOT OBS in unit tests: FULL from a half-programmed status unit
+              (fsfuzz RMHALFVOID).
 AR17 PINNED   _SSFFSUTEraseFailTwo: on 2 sectors a write's erase failing (each kind) excludes its
               sector, and writes return FULL until a remount. _SSFFSUTEraseFailNoHeader (the shape
               tools/fsfuzz found): the other sector left with no header; writes and reclaims return

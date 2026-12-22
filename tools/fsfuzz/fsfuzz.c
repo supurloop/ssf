@@ -723,6 +723,33 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
     if (cut) recover(); else checkHeaders("WriteFile");
 }
 
+/* Returns true if a record of name holds a status unit that a cut left half programmed: some   */
+/* bit cleared but fewer than the 2 that mark it void. Remove cannot void it again (a unit is    */
+/* programmed once between erases), so it is FULL until reclaim moves the record (FS-36 limit).  */
+static bool isHalfVoid(const char *name)
+{
+    int q;
+    for (q = 0; q < gNSec; q++)
+    {
+        uint32_t k, base = (uint32_t)q * SS;
+        uint8_t state = gVol.sector[q].state;
+        if ((state != SSF_FS_SECTOR_DATA) && (state != SSF_FS_SECTOR_NEEDS_ERASE)) continue;
+        for (k = 0; k < gVol.sector[q].slotCount; k++)
+        {
+            const uint8_t *p = &gMem[base + SSF_FS_HEADER_REGION + k * SSF_FS_SLOT_REGION];
+            uint32_t j, cleared = 0;
+            SSFFSSlot_t sl;
+            uint8_t b;
+            if (!_SSFFSSlotDecodeForTest(p, SSF_FS_SLOT_SIZE, &sl) || (sl.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+                (strcmp(sl.name, name) != 0)) continue;
+            for (j = 0; j < SSF_FS_PROGRAM_UNIT; j++)
+            { for (b = (uint8_t)~p[SSF_FS_SLOT_PROG_SIZE + j]; b != 0; b &= (uint8_t)(b - 1u)) cleared++; }
+            if (cleared == 1u) return true;
+        }
+    }
+    return false;
+}
+
 static void opRemove(int n)
 {
     Name *nm = &gN[n];
@@ -761,11 +788,17 @@ static void opRemove(int n)
                     if (!r && oc == SSF_FS_OUTCOME_FULL)
                     {
                         dumpVol("remove FULL after pump");
-                        fail("RMFULLPUMP", "remove %s still FULL after pumping Reclaim dry", nm->name);
+                        if (isHalfVoid(nm->name)) fail("RMHALFVOID", "remove %s still FULL after pumping Reclaim dry: a record's status unit is half programmed", nm->name);
+                        else fail("RMFULLPUMP", "remove %s still FULL after pumping Reclaim dry", nm->name);
                         SSFFSUnmount(&gVol); gMounted = false; mountChecked();
                         r = SSFFSRemove(&gVol, nm->name, &oc);
                         tr("  RM retry after remount -> %d %s", r, ocName(oc));
-                        if (!r && oc == SSF_FS_OUTCOME_FULL) { dumpVol("remove FULL after remount"); fail("RMFULLMOUNT", "remove %s still FULL after remount", nm->name); }
+                        if (!r && oc == SSF_FS_OUTCOME_FULL)
+                        {
+                            dumpVol("remove FULL after remount");
+                            if (isHalfVoid(nm->name)) fail("RMHALFVOID", "remove %s still FULL after remount: a record's status unit is half programmed", nm->name);
+                            else fail("RMFULLMOUNT", "remove %s still FULL after remount", nm->name);
+                        }
                     }
                     if (r) { nm->cur.exists = false; nm->hasAlt = false; nm->olderOk = false; gRemoved = true; }
                     cut = gSim.isPoweredOff;

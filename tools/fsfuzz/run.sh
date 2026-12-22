@@ -33,7 +33,11 @@
 #   fsrfuzz:  --seed SEED --count 1 --ops OPS --mode MODE -v
 #
 # fsfuzz stops accepted below (-i), counted as warnings: ssffs.md documents each behaviour.
-#   TMF*, RMFULL*  TOO_MANY_FILES or a remove's FULL until a reclaim or Mount
+#   TMF*           TOO_MANY_FILES until a reclaim or Mount
+#   RMFULL         a remove's FULL after a device failure; RMFULLPUMP and RMFULLMOUNT (still FULL
+#                  after reclaim and Mount) fail since FS-36
+#   RMHALFVOID     still FULL after reclaim or Mount because a cut half programmed a status unit
+#                  of the file's record, until reclaim can move it (FS-36 limit)
 #   MAXW, TIMING   maxWriteBytes and freeBytes are estimates
 #   FMTMIX         a cut Format that had to erase a sector with files (SSFFSFormat())
 #   RESIDUE        zeros left past the length after an OLDER_VERSION read
@@ -131,7 +135,7 @@ if [ -e "$out/log/build_failed" ]; then
 fi
 
 # One line per job: a log name, then the command
-accept=TMFBUSY,TMFPUMP,TMFMOUNT,TMF,RMFULLPUMP,RMFULLMOUNT,RMFULL,MAXW,TIMING,FMTMIX,RESIDUE
+accept=TMFBUSY,TMFPUMP,TMFMOUNT,TMF,RMFULL,RMHALFVOID,MAXW,TIMING,FMTMIX,RESIDUE
 list() {
     if [ "$what" != fs ]; then
         for b in $fsr_names; do for m in 1 2 3 4; do

@@ -318,8 +318,10 @@ AR14 [D] Space promises hold
        volume.
      Under: F01, F02 (after recovery).
      Limits: maxWriteBytes may be less than possible while a deletion record awaits release, and a
-       new name with every index entry in use may fit less. Remove may give FULL after a device
-       failure left no erased sector.
+       new name with every index entry in use may fit less. Remove may give FULL while a cut,
+       device failure or decay has left a record of the file partly marked void, until reclaim
+       moves it (Mount does not; with no erased sector to spare, maybe not until other files
+       go), and DEVICE after an erase failure until the next Mount.
      Refuted by: FULL at or below maxWriteBytes outside the limit; an erase in such a write.
 
 AR15 [D] Unchanged write costs nothing

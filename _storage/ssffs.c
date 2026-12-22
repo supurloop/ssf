@@ -4083,9 +4083,7 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
             *nOut = _SSFFSPlan(vol, len, true, 1u, piecesOut);
             if (*nOut > 0) return SSF_FS_OUTCOME_OK;
         }
-        /* None fits: reclaim restores the reserve once the removed file's space is dead */
-        *nOut = _SSFFSPlan(vol, len, true, 0u, piecesOut);
-        if (*nOut > 0) return SSF_FS_OUTCOME_OK;
+        /* None fits outside the reserve: Remove voids the records in place (FS-36) */
     }
     return SSF_FS_OUTCOME_FULL;
 }
@@ -4618,6 +4616,100 @@ bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLenOut,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if slot k of sector i holds a record of entry f (not a tombstone) of the group   */
+/* that pass voids: 1 a version but the current one, 2 a copy of the current version the index  */
+/* does not use, 3 one it uses; 0 any of them.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsVoidTarget(SSFFSVol_t *vol, int16_t f, uint16_t i, uint16_t k, uint8_t pass)
+{
+    const SSFFSEntry_t *ent = &vol->entry[f];
+    SSFFSSlot_t slot;
+    uint8_t group;
+
+    if ((_SSFFSReadSlot(vol, i, k, &slot) == false) ||
+        (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) || (strcmp(slot.name, ent->name) != 0))
+    { return false; }
+    if (slot.sequence != ent->current.sequence) group = 1u;
+    else if ((ent->current.ext[slot.extIndex].sector == i) &&
+             (ent->current.ext[slot.extIndex].slot == k)) group = 3u;
+    else group = 2u;
+    return (pass == 0u) || (pass == group);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Removes entry f's file by voiding every record of its name in place, for a Remove whose      */
+/* deletion records fit only in the empty reserve (FS-36): the reserve is kept, so a cut while   */
+/* it is restored cannot leave the volume full for good. Older versions first, then copies of   */
+/* the current version the index does not use, then those it uses, so a cut leaves the file or */
+/* no file (an older version is never back). A void whose program fails counts if it reads back */
+/* void, as Mount reads it; else, before a slot the index uses is void, the file stays whole and */
+/* the call stops. OK once one is (its extent has no copy left; the rest are voided as far as   */
+/* the flash allows); FULL if a status unit is not erased (nothing written); DEVICE with the    */
+/* file still there, its older versions maybe not, also while a sector's erase has failed.      */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
+{
+    uint8_t status[SSF_FS_PROGRAM_UNIT];
+    SSFFSOutcome_t result = SSF_FS_OUTCOME_OK;
+    uint16_t i;
+    uint16_t k;
+    uint8_t state;
+    uint8_t pass;
+    bool isGone = false;
+
+    SSF_REQUIRE(vol != NULL);
+
+    /* Mount reads a sector whose erase failed again, and a record there not voided could come */
+    /* back: erases in flight are finished first, and a sector excluded refuses the void        */
+    if (_SSFFSFinishErases(vol, true) != SSF_FS_OUTCOME_OK) return SSF_FS_OUTCOME_DEVICE;
+    for (i = 0; i < vol->sectorCount; i++)
+    { if (vol->sector[i].state == SSF_FS_SECTOR_EXCLUDED) return SSF_FS_OUTCOME_DEVICE; }
+
+    /* Pass 0 checks every target: a status unit is programmed at most once between erases, and */
+    /* flash that stops answering must not hide a record (FS-34); then passes 1 to 3 void        */
+    vol->readGuard = SSF_FS_GUARD_ON;
+    for (pass = 0; (pass < 4u) && (result == SSF_FS_OUTCOME_OK); pass++)
+    {
+        for (i = 0; (i < vol->sectorCount) && (result == SSF_FS_OUTCOME_OK); i++)
+        {
+            state = vol->sector[i].state;
+            if ((state != SSF_FS_SECTOR_DATA) && (state != SSF_FS_SECTOR_NEEDS_ERASE)) continue;
+            for (k = 0; (k < vol->sector[i].slotCount) && (result == SSF_FS_OUTCOME_OK); k++)
+            {
+                if (_SSFFSIsVoidTarget(vol, f, i, k, pass) == false) continue;
+                /* Is it the check? */
+                if (pass == 0u)
+                {
+                    /* Yes, is the status unit unreadable, or not erased? */
+                    if (_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) ==
+                        false) result = SSF_FS_OUTCOME_DEVICE;
+                    else if (_SSFFSIsErased(status, sizeof(status)) == false)
+                    { result = SSF_FS_OUTCOME_FULL; }
+                    continue;
+                }
+                /* An older version may lose slots from here on: it is no longer offered */
+                vol->entry[f].flags &= (uint8_t)~SSF_FS_ENTRY_HAS_PREVIOUS;
+                memset(status, 0, sizeof(status));
+                /* Did the program fail, the unit not reading back void? */
+                if ((_SSFFSProgramVerify(vol->ctx, SSF_FS_STATUS_OFFSET(i, k), status,
+                                         sizeof(status)) == false) &&
+                    ((_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) ==
+                      false) || (_SSFFSIsVoid(status) == false)))
+                {
+                    /* Yes, is the file still whole? It stays; else go on with the rest */
+                    if (isGone == false) result = SSF_FS_OUTCOME_DEVICE;
+                }
+                else if (pass == 3u) isGone = true;
+            }
+        }
+        /* Did the flash stop answering in the check, so a record may have been missed? */
+        if ((pass == 0u) && (vol->readGuard == SSF_FS_GUARD_SILENT)) result = SSF_FS_OUTCOME_DEVICE;
+    }
+    vol->readGuard = SSF_FS_GUARD_OFF;
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the file no longer exists, else false with the reason in *outcomeOutOpt.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOutOpt)
@@ -4652,6 +4744,22 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     }
     (void)_SSFFSFinishIdle(vol);
     result = _SSFFSMakeRoom(vol, 0, true, pieces, &n);
+    /* Does the pair fit only in the reserve? The records are voided in place (FS-36) */
+    if (result == SSF_FS_OUTCOME_FULL)
+    {
+        result = _SSFFSVoidName(vol, f);
+        if (result == SSF_FS_OUTCOME_OK)
+        {
+            /* Commit in RAM: the entry goes, an older deletion record no longer needed */
+            isCounted = _SSFFSAdjustLive(vol, &ent->current, false);
+            if (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED)
+            { _SSFFSSubLive(&vol->sector[ent->tomb.sector], SSF_FS_TOMB_REGION); }
+            memset(ent, 0, sizeof(SSFFSEntry_t));
+            if (isCounted == false) _SSFFSCountLive(vol);
+            _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
+            return true;
+        }
+    }
     if (result != SSF_FS_OUTCOME_OK)
     {
         _SSFFSSetOutcome(outcomeOutOpt, result);
@@ -4927,6 +5035,7 @@ bool _SSFFSCheckForTest(SSFFSVol_t *vol)
     const SSFFSSector_t *sec;
     const SSFFSEntry_t *ent;
     uint32_t live[SSF_FS_MAX_SECTORS];
+    uint8_t body[SSF_FS_SLOT_SIZE];
     uint32_t base;
     uint32_t top;
     uint32_t end;
@@ -4981,10 +5090,15 @@ bool _SSFFSCheckForTest(SSFFSVol_t *vol)
         top = SSF_FS_SECTOR_SIZE;
         for (k = 0; k < sec->slotCount; k++)
         {
-            /* A lost slot may be void, or its void program cut */
-            if (_SSFFSReadSlot(vol, i, k, &slot) == false) continue;
-            if (_SSFFSCheckErased(vol, SSF_FS_STATUS_OFFSET(i, k), SSF_FS_PROGRAM_UNIT) == false)
-            { return false; }
+            /* Is it lost or void? A void slot that decodes still holds its data (FS-36) */
+            if (_SSFFSReadSlot(vol, i, k, &slot) == false)
+            {
+                if ((_SSFFSRead(vol, SSF_FS_SLOT_OFFSET(i, k), body, sizeof(body)) == false) ||
+                    (_SSFFSIsSlotGood(vol, i, k, body, &slot) == false) ||
+                    (_SSFFSIsDataPlaced(&slot, k) == false)) continue;
+            }
+            else if (_SSFFSCheckErased(vol, SSF_FS_STATUS_OFFSET(i, k), SSF_FS_PROGRAM_UNIT) ==
+                     false) return false;
             if (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) continue;
             padded = SSF_FS_ROUND_UP_PU((uint32_t)slot.length);
             if ((slot.offset < end) || ((slot.offset + padded) > top)) return false;

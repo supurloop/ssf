@@ -63,7 +63,8 @@ encryption; no heap.
   - A write that fits `SSFFSStat()`'s `freeBytes` starts no erase and waits for none.
   - A Remove, or a write that fits, programs at most one sector's relocation plus its own
     records. A Remove whose deletion records fit nowhere but the reserve first reclaims into it
-    until they fit elsewhere, and may wait for those erases.
+    until they fit elsewhere, and may wait for those erases; if they still do not fit, it marks
+    the file's records void in place, after waiting for any erase in flight.
   - A write of a new name when every index entry is in use may wait for the erases that free
     an entry held by a deletion record, a sector marked for erase first.
   - A write larger than `freeBytes` reclaims in the call as often as it needs and may wait
@@ -109,12 +110,12 @@ encryption; no heap.
   | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing reclaimed; no flash activity |
   | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; previous one used. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
-  | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. `Remove` only when a device failure left no erased sector. After an erase failure, until the next Mount: see `DEVICE`. |
+  | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. `Remove` only when a cut, device failure or decay left a record of the file partly marked void (one bit cleared), until reclaim moves that record; Mount does not clear it, and with no erased sector to spare reclaim may not move it until other files are removed or rewritten. Other files' removes are not affected. After an erase failure, until the next Mount: see `DEVICE`. |
   | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files, a file a bad read hid at Mount included once it reads good again. `Mount`: more than `SSF_FS_MAX_FILES` names have a file or a needed deletion record; names with neither, such as old deletion records, never count. |
   | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size |
   | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected |
   | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |
-  | `DEVICE` | `Format`, `Mount`, `ReadFile`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `Mount`, `ReadFile`, `Format`: the [flash is not answering](#not-answering); nothing written or lost: try again, never format on it. `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). After an erase failure, writes and reclaims can keep returning `DEVICE`, or writes `FULL`, until the next Mount (most likely with 2 sectors); mount again to retry the sector. |
+  | `DEVICE` | `Format`, `Mount`, `ReadFile`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `Mount`, `ReadFile`, `Format`: the [flash is not answering](#not-answering); nothing written or lost: try again, never format on it. `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). After an erase failure, writes, reclaims and removes that have to mark records void can keep returning `DEVICE`, or writes `FULL`, until the next Mount (most likely with 2 sectors); mount again to retry the sector. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header, though at least one could be read |
   | `MISMATCH` | `Mount` (false) | Formatted with another geometry or format version, or with a larger `SSF_FS_MAX_FILE_SIZE` than this build's |
   | `MISMATCH` | `Format` (false) | Format generation counter exhausted |
@@ -741,8 +742,8 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOu
 ```
 
 Deletes the file by writing a deletion record; reclaim recovers the space later. A full volume
-does not stop a delete: reclaim makes room first, and the reserve sector is used only if it
-cannot.
+does not stop a delete: reclaim makes room first; if it cannot, the file's records are marked
+void in place, which uses no space and keeps the reserve sector empty.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

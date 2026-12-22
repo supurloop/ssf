@@ -15,6 +15,27 @@ which test claims the entry is not recorded anywhere (T01).
 =====================================================================================================
 FINDINGS
 =====================================================================================================
+FS-36   DONE 2026-12-21: power cuts alone could leave a volume FULL until Format
+        Found in T01 (AR14 limit 3); older than the audit. Plan: wip/fs36_plan.txt.
+        Fixed: Remove no longer puts its deletion records in the empty reserve sector (D106). When
+        they fit nowhere else it marks every record of the name void in place: older versions
+        first, then copies the index does not use, then the ones it uses, so a cut leaves the file
+        or no file. It finishes any erase first and gives DEVICE while a sector is excluded. New
+        unit tests _SSFFSUTRemoveReserveCut and _SSFFSUTRemoveVoid; 10 controls, each caught.
+        fsfuzz no longer accepts RMFULLPUMP or RMFULLMOUNT; the standard run shows none.
+        _SSFFSUTReleaseAfterOpen was rewritten: the FS-17 release flag set in _SSFFSOpenSector is
+        kept as a safety net, but no route found (unit suite, seeded erases, fsfuzz) needs it
+        alone, so removing it is not caught since FS-36.
+        Limit: a cut, failure or decay that clears one bit of a record's status unit leaves that
+        file's Remove FULL until reclaim moves the record (fsfuzz RMHALFVOID: 9 files in 3,000
+        p1s4k fail histories on 2 sectors, none in 39,000 other histories). What follows is the
+        finding as made.
+        Refutes AR14. A Remove that put its deletion records in the reserve left no empty sector.
+        Restoring the reserve relocated records into a sector that was not empty; a cut there left
+        no sector whose live records fit elsewhere. Remove and every write then gave FULL, Reclaim
+        UNCHANGED, also after a remount. fsfuzz p1s512ne, 1500 seeds a row: 4 (cut, 3 sectors) and
+        11 (fail) such volumes. No data lost; only Format recovered.
+
 FS-31   DONE 2026-12-20: one bad read in SSFFSReadFile could lose the newest version for good
         Fixed: _SSFFSReadVersion reads a version that gives CORRUPT once more before ReadFile falls
         back. Same sweep after the fix: 0 losses in all four rows. New unit test _SSFFSUTReadOnce;
@@ -297,7 +318,8 @@ AR11   MET             PROVEN     NOT MET until FS-32 was fixed; limits as for A
                                   mutants caught; the other as for AR05.
 AR12   MET             PROVEN     Blank and file-free sectors are used first. Mutant caught.
 AR13   MET             PROVEN     Checked before any write. 2 mutants caught.
-AR14   MET             PROVEN     Stat uses the write planner. 2 mutants caught, by one byte each.
+AR14   MET             PROVEN     NOT MET until FS-36 was fixed. Stat uses the write planner. 2
+                                  mutants caught, by one byte each.
 AR15   MET             PROVEN     IsSame, refused in fallback. 2 mutants caught.
 AR16   MET             PROVEN     Next name by strcmp. Mutant caught.
 AR17   MET             PROVEN     EXCLUDED until the next Mount. Mutant caught.

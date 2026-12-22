@@ -3802,6 +3802,8 @@ D105 Duplicates after an interrupted relocation (the wedge).
 
 D106 Remove when only the reserve has room.
      APPROVED 2026-12-05: (a), a tombstone may use the reserve as a last resort.
+     REPLACED 2026-12-21 by FS-36 (wip/fs36_plan.txt): a cut while the reserve was restored
+     could leave the volume FULL until Format; Remove now voids the records in place instead.
      (a) When no reclaim step can make room for a tombstone, it may use the reserve (the
          empty sector with the lowest erase count). The removed file's data is then dead,
          so lazy reclaim on the next write (D101 loop) or SSFFSReclaim restores the

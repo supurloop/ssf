@@ -3073,14 +3073,17 @@ static void _SSFFSUTCheckTombsAsMount(const SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests tombstone release after a Remove finished an erase left in flight (FS-17): the     */
-/* tombstone of "x", needed only by x's record in the erased sector, is no longer held as needed */
-/* once the next call runs, as a fresh Mount finds.                                              */
+/* Unit tests tombstone release around an erase left in flight (FS-17, FS-36). A Remove with no  */
+/* room outside the erasing reserve voids the file in place, leaving the reserve empty; it      */
+/* finishes the erase first, releasing the tombstone of "x", needed only by x's record in the   */
+/* erased sector, as a fresh Mount finds. A release owed waits while a sector erases.           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTReleaseAfterOpen(void)
 {
     SSFFSVol_t vol;
     const SSFFSEntry_t *ent;
+    SSFFSOutcome_t outcome;
+    size_t readLen;
     bool more;
 
     /* Sector 1: x's record only (removed); sector 0: x's tombstone pair and "B", which leaves */
@@ -3100,22 +3103,36 @@ static void _SSFFSUTReleaseAfterOpen(void)
     SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
     SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_ERASING);
 
-    /* B's tombstone pair fits only in sector 1: the Remove finishes its erase */
+    /* B's tombstone pair fits only in the reserve: the Remove voids B in place instead, */
+    /* finishing the erase first, which releases x's tombstone, as a fresh Mount has it  */
     SSF_ASSERT(SSFFSRemove(&vol, "B", NULL));
-    SSF_ASSERT((vol.sector[0].state != SSF_FS_SECTOR_ERASING) &&
-               (vol.sector[1].state != SSF_FS_SECTOR_ERASING));
-
-    /* The next call releases x's tombstone, as a fresh Mount has it */
-    SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "B") == NULL);
+    SSF_ASSERT((vol.sector[1].state != SSF_FS_SECTOR_ERASING) &&
+               (vol.sector[1].slotCount == 0));
     SSF_ASSERT(_SSFFSUTEntry(&vol, "x") == NULL);
+    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+    _SSFFSUTRemount(&vol);
+    SSF_ASSERT(SSFFSReadFile(&vol, "B", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen,
+                             &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FOUND);
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "x") == NULL);
+    SSFFSUnmount(&vol);
 
-    /* Sector 0, holding B's record, is erasing: a release owed waits for that erase, as the  */
-    /* release's reads would finish it in the port behind the volume's back                   */
+    /* Sector 0: y's record only (removed); sector 1: y's tombstone pair. Reclaim starts      */
+    /* sector 0's erase; a release owed waits for it, as the release's reads would finish it  */
+    /* in the port behind the volume's back                                                   */
+    _SSFFSUTFormattedN(2u);
+    _SSFFSUTAddFile(0, "y", 1, SSF_FS_PROGRAM_UNIT);
+    _SSFFSUTAddTomb(1, "y", 2);
+    _SSFFSUTAddTomb(1, "y", 2);
+    _SSFFSUTRemountRaw(&vol, 2u);
+    SSFFSSimSetEraseBusy(&_ssfFSUTSim, 50u);
+    SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
     SSF_ASSERT(vol.sector[0].state == SSF_FS_SECTOR_ERASING);
     vol.isReleaseOwed = true;
     SSF_ASSERT(_SSFFSUTWrite(&vol, "c", SSF_FS_PROGRAM_UNIT, 0x33u, SSF_FS_OUTCOME_OK));
     SSF_ASSERT(vol.sector[0].state == SSF_FS_SECTOR_ERASING);
-    ent = _SSFFSUTEntry(&vol, "B");
+    ent = _SSFFSUTEntry(&vol, "y");
     SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED));
 
     /* Once reclaim is dry, every tombstone held as needed is needed for Mount too */
@@ -3125,6 +3142,7 @@ static void _SSFFSUTReleaseAfterOpen(void)
     SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
     SSF_ASSERT((vol.sector[0].state != SSF_FS_SECTOR_ERASING) &&
                (vol.sector[1].state != SSF_FS_SECTOR_ERASING));
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "y") == NULL);
     _SSFFSUTCheckTombsAsMount(&vol);
     SSFFSUnmount(&vol);
 }
@@ -4157,6 +4175,242 @@ static uint16_t _SSFFSUTEmpties(const SSFFSVol_t *vol)
         { n++; }
     }
     return n;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a Remove whose tombstone pair fits nowhere outside the reserve (FS-36): on 3       */
+/* sectors, "q" leaves room for less than a pair, and "a" and "f" fill another. A cut of each    */
+/* kind at each op of Remove("a") and the reclaim after it; after power on and a remount,        */
+/* reclaim until dry leaves an empty sector, "f" can be removed, a new file written and "q"      */
+/* read, and "a" reads whole or not at all; written again, it reads back. Before the fix the     */
+/* pair took the reserve, and a torn cut of the next reclaim left no sector a step could free:   */
+/* FULL for good.                                                                                */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_RR_SECTORS (3u)
+#define SSF_FS_UT_RR_Q_LEN (SSF_FS_UT_CAP - SSF_FS_SLOT_REGION - 100u)
+#define SSF_FS_UT_RR_A_LEN ((SSF_FS_UT_CAP * 21u) / 50u)
+#define SSF_FS_UT_RR_F_LEN (SSF_FS_UT_CAP - (3u * SSF_FS_SLOT_REGION) - SSF_FS_UT_RR_A_LEN)
+static void _SSFFSUTRemoveReserveCut(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSimCut_t kind;
+    size_t readLen;
+    uint32_t k;
+    uint32_t n;
+    bool more;
+    bool isCut;
+
+    _SSFFSUTFormattedN(SSF_FS_UT_RR_SECTORS);
+    _SSFFSUTAddFile(1, "q", 1, SSF_FS_UT_RR_Q_LEN);
+    _SSFFSUTAddFile(2, "a", 2, SSF_FS_UT_RR_A_LEN);
+    _SSFFSUTAddFile(2, "f", 3, SSF_FS_UT_RR_F_LEN);
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_RR_SECTORS);
+    SSF_ASSERT(SSF_FS_UT_ROOM(&vol.sector[1]) < (int32_t)(2u * SSF_FS_SLOT_REGION));
+    SSF_ASSERT(SSF_FS_UT_ROOM(&vol.sector[2]) < (int32_t)(2u * SSF_FS_SLOT_REGION));
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+    for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+    {
+        for (k = 0; ; k++)
+        {
+            SSF_ASSERT(k < SSF_FS_UT_MAX_OPS);
+            _SSFFSUTRestoreN(&vol, SSF_FS_UT_RR_SECTORS);
+            SSFFSSimCutAt(&_ssfFSUTSim, k, kind);
+            (void)SSFFSRemove(&vol, "a", NULL);
+            if (_ssfFSUTSim.isPoweredOff == false) (void)SSFFSReclaim(&vol, &more, NULL);
+            isCut = _ssfFSUTSim.isPoweredOff;
+            SSFFSSimCutAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT, kind);
+            SSFFSUnmount(&vol);
+            if (isCut) SSFFSSimPowerOn(&_ssfFSUTSim);
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_RR_SECTORS);
+
+            /* Reclaim until dry leaves an empty sector; f goes, a new file comes, q stays */
+            for (n = 0, more = true; more; n++)
+            {
+                SSF_ASSERT(n < 20u);
+                SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+            }
+            SSF_ASSERT(_SSFFSUTEmpties(&vol) >= 1u);
+            SSF_ASSERT(SSFFSRemove(&vol, "f", NULL));
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "g", SSF_FS_UT_RR_A_LEN / 2u, 7u, SSF_FS_OUTCOME_OK));
+            _SSFFSUTCheckImageFile(&vol, "q", SSF_FS_UT_RR_Q_LEN, 1u);
+            if (SSFFSReadFile(&vol, "a", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen,
+                              &outcome))
+            {
+                _SSFFSUTCheckImageFile(&vol, "a", SSF_FS_UT_RR_A_LEN, 2u);
+                SSF_ASSERT(SSFFSRemove(&vol, "a", NULL));
+            }
+            else SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FOUND);
+            /* The name written again reads back, after a Mount too */
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 32u, 9u, SSF_FS_OUTCOME_OK));
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTCheckRead(&vol, "a", 32u, 9u, SSF_FS_OUTCOME_OK);
+            SSFFSUnmount(&vol);
+            /* Was the cut not reached? */
+            if (isCut == false) break;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if every byte of slot (i, k)'s status unit is 0 in the image: voided whole.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSUTIsVoided(uint16_t i, uint16_t k)
+{
+    const uint8_t *p = _SSFFSUTSlotPtr(i, k) + SSF_FS_SLOT_PROG_SIZE;
+    uint32_t j;
+
+    for (j = 0; j < SSF_FS_PROGRAM_UNIT; j++) { if (p[j] != 0) return false; }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks "a" after Remove("a") in _SSFFSUTRemoveVoid, mounted again (isRemount) or not: absent  */
+/* if isGone, else version 5 whole, never version 3; the next sequence above both.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckVoidA(SSFFSVol_t *vol, bool isGone, bool isRemount)
+{
+    if (isRemount)
+    {
+        SSFFSUnmount(vol);
+        _SSFFSUTRemountRaw(vol, SSF_FS_UT_RR_SECTORS);
+    }
+    if (isGone) _SSFFSUTCheckAbsent(vol, "a");
+    else _SSFFSUTCheckImageFile(vol, "a", SSF_FS_UT_RR_A_LEN, 5u);
+    SSF_ASSERT(vol->nextSequence > 5u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the void in place (FS-36) of a file with an older version on flash: 3 sectors with */
+/* no empty one (as a cut can leave): "p" in sector 0; "a" version 3 (8 bytes), the second       */
+/* extent of version 5 and "q" in sector 1; its first extent and "f" in sector 2; too little     */
+/* room anywhere for a tombstone pair and no step to free any. Remove voids the three slots and  */
+/* writes nothing else. A cut of each kind at each op of it leaves "a" whole or absent, never    */
+/* its older version. A device failure of each kind at each op leaves "a" absent if Remove     */
+/* returned OK, whole if DEVICE, now and after a Mount. With no cut, a decayed bit in a void     */
+/* keeps it void. A sector whose erase failed, holding version 3, makes Remove return DEVICE.    */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_RV_OLD_LEN (8u)
+static void _SSFFSUTRemoveVoid(void)
+{
+    static const uint16_t aSectors[2] = { 2u, 1u };
+    static const uint16_t voids[3][2] = { { 1u, 0u }, { 1u, 1u }, { 2u, 0u } };
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSimCut_t kind;
+    size_t readLen;
+    size_t qLen;
+    size_t fLen;
+    uint32_t k;
+    uint16_t v;
+    uint8_t fk;
+    bool isCut;
+    bool isFailArmed;
+    bool ok;
+
+    _SSFFSUTFormattedN(SSF_FS_UT_RR_SECTORS);
+    _SSFFSUTAddFile(0, "p", 1, SSF_FS_UT_RR_Q_LEN);
+    _SSFFSUTAddFile(1, "a", 3, SSF_FS_UT_RV_OLD_LEN);
+    _SSFFSUTAddFileEx("a", 5, SSF_FS_UT_RR_A_LEN, 5u, 2u, aSectors, NULL);
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_RR_SECTORS);
+    qLen = (size_t)SSF_FS_UT_ROOM(&vol.sector[1]) - SSF_FS_SLOT_REGION - SSF_FS_TAG_SIZE - 16u;
+    fLen = (size_t)SSF_FS_UT_ROOM(&vol.sector[2]) - SSF_FS_SLOT_REGION - SSF_FS_TAG_SIZE - 16u;
+    SSFFSUnmount(&vol);
+    _SSFFSUTAddFile(1, "q", 2, qLen);
+    _SSFFSUTAddFile(2, "f", 4, fLen);
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_RR_SECTORS);
+    SSF_ASSERT(_SSFFSUTEmpties(&vol) == 0u);
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->current.sequence == 5u);
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+    for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+    {
+        for (k = 0; ; k++)
+        {
+            SSF_ASSERT(k < SSF_FS_UT_MAX_OPS);
+            _SSFFSUTRestoreN(&vol, SSF_FS_UT_RR_SECTORS);
+            SSFFSSimCutAt(&_ssfFSUTSim, k, kind);
+            ok = SSFFSRemove(&vol, "a", NULL);
+            isCut = _ssfFSUTSim.isPoweredOff;
+            SSFFSSimCutAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT, kind);
+            SSFFSUnmount(&vol);
+            if (isCut) SSFFSSimPowerOn(&_ssfFSUTSim);
+            else
+            {
+                /* Every slot of a voided, and no slot written: no tombstone */
+                SSF_ASSERT(ok);
+                for (v = 0; v < 3u; v++) SSF_ASSERT(_SSFFSUTIsVoided(voids[v][0], voids[v][1]));
+                SSF_ASSERT((_SSFFSUTSlotPtr(0, 1)[0] == 0xffu) &&
+                           (_SSFFSUTSlotPtr(1, 3)[0] == 0xffu) &&
+                           (_SSFFSUTSlotPtr(2, 2)[0] == 0xffu));
+            }
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_RR_SECTORS);
+            /* a reads whole or not at all, never version 3 */
+            ok = SSFFSReadFile(&vol, "a", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen, &outcome);
+            SSF_ASSERT((isCut || (ok == false)) &&
+                       (outcome == (ok ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_NOT_FOUND)));
+            _SSFFSUTCheckVoidA(&vol, ok == false, false);
+            _SSFFSUTCheckImageFile(&vol, "p", SSF_FS_UT_RR_Q_LEN, 1u);
+            _SSFFSUTCheckImageFile(&vol, "q", qLen, 2u);
+            _SSFFSUTCheckImageFile(&vol, "f", fLen, 4u);
+            SSFFSUnmount(&vol);
+            /* Was the cut not reached? */
+            if (isCut == false) break;
+        }
+    }
+
+    /* A device failure of each kind at each op: OK means gone, DEVICE means whole */
+    for (fk = 0; fk < (uint8_t)SSF_FS_SIM_FAIL_MAX; fk++)
+    {
+        for (k = 0; ; k++)
+        {
+            SSF_ASSERT(k < SSF_FS_UT_MAX_OPS);
+            _SSFFSUTRestoreN(&vol, SSF_FS_UT_RR_SECTORS);
+            SSFFSSimFailKindAt(&_ssfFSUTSim, k, (SSFFSSimFail_t)fk);
+            ok = SSFFSRemove(&vol, "a", &outcome);
+            isFailArmed = _ssfFSUTSim.isFailArmed;
+            SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
+            SSF_ASSERT(outcome == (ok ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_DEVICE));
+            _SSFFSUTCheckVoidA(&vol, ok, false);
+            _SSFFSUTCheckVoidA(&vol, ok, true);
+            SSFFSUnmount(&vol);
+            /* Was the failure not reached? */
+            if (isFailArmed) break;
+        }
+    }
+
+    /* With no cut, one bit of a void read as 1 (decay) leaves it void */
+    for (v = 0; v < 3u; v++)
+    {
+        _SSFFSUTRestoreN(&vol, SSF_FS_UT_RR_SECTORS);
+        SSF_ASSERT(SSFFSRemove(&vol, "a", NULL));
+        SSFFSUnmount(&vol);
+        _SSFFSUTSlotPtr(voids[v][0], voids[v][1])[SSF_FS_SLOT_PROG_SIZE] = 0x01u;
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_RR_SECTORS);
+        _SSFFSUTCheckAbsent(&vol, "a");
+        SSFFSUnmount(&vol);
+    }
+
+    /* On 4 sectors, version 3 alone in sector 3, whose erase failed (excluded until the next  */
+    /* Mount, which reads it again): Remove refuses the void, and a stays version 5            */
+    _SSFFSUTFormattedN(4u);
+    _SSFFSUTAddFile(0, "p", 1, SSF_FS_UT_RR_Q_LEN);
+    _SSFFSUTAddFile(1, "q", 2, SSF_FS_UT_RR_Q_LEN);
+    _SSFFSUTAddFile(3, "a", 3, SSF_FS_UT_RV_OLD_LEN);
+    _SSFFSUTAddFile(2, "a", 5, SSF_FS_UT_RR_A_LEN);
+    _SSFFSUTAddFile(2, "f", 4, SSF_FS_UT_RR_F_LEN);
+    _SSFFSUTRemountRaw(&vol, 4u);
+    /* As after an erase of sector 3 that silently did nothing */
+    vol.sector[3].state = SSF_FS_SECTOR_EXCLUDED;
+    SSF_ASSERT((SSFFSRemove(&vol, "a", &outcome) == false) &&
+               (outcome == SSF_FS_OUTCOME_DEVICE));
+    SSFFSUnmount(&vol);
+    _SSFFSUTRemountRaw(&vol, 4u);
+    _SSFFSUTCheckImageFile(&vol, "a", SSF_FS_UT_RR_A_LEN, 5u);
+    SSFFSUnmount(&vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -10239,6 +10493,8 @@ void SSFFSUnitTest(void)
     _SSFFSUTHeaderKept();
     _SSFFSUTMaxWriteSmallGap();
     _SSFFSUTMaxWriteTomb();
+    _SSFFSUTRemoveReserveCut();
+    _SSFFSUTRemoveVoid();
     _SSFFSUTCreateAfterErase();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();

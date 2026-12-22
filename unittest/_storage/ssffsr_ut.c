@@ -5433,6 +5433,7 @@ static void _SSFFSRUTMountOffsets(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Encryption tests (stream_plan 19).                                                            */
 /* --------------------------------------------------------------------------------------------- */
+#include "fsr_oracle.h"
 #define SSF_FSR_UT_CTR_MAX (4096u)
 typedef struct
 {
@@ -5456,34 +5457,43 @@ static void _SSFFSRUTSubkeys(const uint8_t *key, const uint8_t *salt, uint8_t *e
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Asserts the record at pos of sector i is exactly the section 19.2 encoding of pt (sector      */
-/* sequence seq, logical offset) under vol's subkeys: header, ciphertext, tag, record nonce (as  */
-/* stored: it is random), zero padding.                                                          */
+/* Asserts sector i's stored header tag is the AES-CMAC, under the oracle's header key, of the  */
+/* header bytes before its CRC.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRUTCheckEncRecord(const SSFFSRVol_t *vol, uint16_t i, uint32_t pos, uint32_t seq,
-                                    uint64_t offset, uint8_t type, uint8_t consumer,
-                                    const uint8_t *pt, size_t len)
+static void _SSFFSRUTCheckHeaderTag(uint16_t i)
 {
-    /* Data or service records (a service record exceeds a tiny maximum, S39) */
+    const uint8_t *stored = &_ssfFSRUTMem[(size_t)i * SSF_FSR_SECTOR_SIZE];
+    uint8_t tag[SSF_FSR_TAG_SIZE];
+
+    SSFAESCMAC(_fsrOracleHdrKey, SSF_FSR_KEY_SIZE, stored, SSF_FSR_HEADER_CRC_AT, tag, sizeof(tag));
+    SSF_ASSERT(memcmp(tag, &stored[SSF_FSR_HEADER_TAG_AT], sizeof(tag)) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes to out the section 19.2 encoding of pt under enc and mac (sector sequence seq,         */
+/* position pos, logical offset, sector nonce, the 8 record nonce bytes as stored): header,      */
+/* ciphertext, tag, record nonce, zero padding. Returns the record's size on flash.             */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRUTEncodeRecord(const uint8_t *enc, const uint8_t *mac, uint32_t seq,
+                                      uint32_t pos, uint64_t offset, uint64_t sectorNonce,
+                                      const uint8_t *recNonce, uint8_t type, uint8_t consumer,
+                                      const uint8_t *pt, size_t len, uint8_t *out)
+{
     static uint8_t msg[28u + SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN];
-    static uint8_t exp[SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN,
-                                           SSF_FSR_ENC_CHECK_SIZE)];
     SSFFSRRecHdr_t rec;
-    SSFFSRHeader_t hdr;
     uint8_t block[16];
-    const uint8_t *stored = &_ssfFSRUTMem[((size_t)i * SSF_FSR_SECTOR_SIZE) + pos];
-    const uint8_t *recNonce = &stored[SSF_FSR_REC_HDR_SIZE + len + SSF_FSR_TAG_SIZE];
     uint32_t size = SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_ENC_CHECK_SIZE);
     uint32_t j;
 
-    /* The sector's nonce is a tag input (audit R01); the record's nonce (little endian after */
-    /* the tag) is counter block bytes 8..15 (big endian) and a tag input (audit 6 R01)      */
-    SSF_ASSERT(_SSFFSRUTGetHeader(i, &hdr));
-    memset(exp, 0, sizeof(exp));
+    SSF_ASSERT(len <= (SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN));
+    memset(out, 0, size);
     rec.length = (uint16_t)len;
     rec.type = type;
     rec.consumer = consumer;
-    _SSFFSRRecHdrEncodeForTest(&rec, exp, SSF_FSR_REC_HDR_SIZE);
+    _SSFFSRRecHdrEncodeForTest(&rec, out, SSF_FSR_REC_HDR_SIZE);
+
+    /* The record's nonce (little endian after the tag) is counter block bytes 8..15 (big */
+    /* endian) and a tag input (audit 6 R01); the sector's nonce is a tag input (R01)     */
     memset(block, 0, sizeof(block));
     for (j = 0; j < 4u; j++)
     {
@@ -5491,16 +5501,91 @@ static void _SSFFSRUTCheckEncRecord(const SSFFSRVol_t *vol, uint16_t i, uint32_t
         block[4u + j] = (uint8_t)(pos >> (24u - (8u * j)));
     }
     for (j = 0; j < 8u; j++) block[8u + j] = recNonce[7u - j];
-    SSFAESCTR(vol->encKey, SSF_FSR_KEY_SIZE, block, pt, &exp[SSF_FSR_REC_HDR_SIZE], len);
+    if (len > 0) SSFAESCTR(enc, SSF_FSR_KEY_SIZE, block, pt, &out[SSF_FSR_REC_HDR_SIZE], len);
     for (j = 0; j < 4u; j++) msg[j] = (uint8_t)(seq >> (8u * j));
     for (j = 0; j < 8u; j++) msg[4u + j] = (uint8_t)(offset >> (8u * j));
-    for (j = 0; j < 8u; j++) msg[12u + j] = (uint8_t)(hdr.nonce >> (8u * j));
+    for (j = 0; j < 8u; j++) msg[12u + j] = (uint8_t)(sectorNonce >> (8u * j));
     memcpy(&msg[20], recNonce, SSF_FSR_REC_NONCE_SIZE);
-    memcpy(&msg[28], exp, SSF_FSR_REC_HDR_SIZE + len);
-    SSFAESCMAC(vol->macKey, SSF_FSR_KEY_SIZE, msg, 28u + SSF_FSR_REC_HDR_SIZE + len,
-               &exp[SSF_FSR_REC_HDR_SIZE + len], SSF_FSR_TAG_SIZE);
-    memcpy(&exp[SSF_FSR_REC_HDR_SIZE + len + SSF_FSR_TAG_SIZE], recNonce, SSF_FSR_REC_NONCE_SIZE);
+    memcpy(&msg[28], out, SSF_FSR_REC_HDR_SIZE + len);
+    SSFAESCMAC(mac, SSF_FSR_KEY_SIZE, msg, 28u + SSF_FSR_REC_HDR_SIZE + len,
+               &out[SSF_FSR_REC_HDR_SIZE + len], SSF_FSR_TAG_SIZE);
+    memcpy(&out[SSF_FSR_REC_HDR_SIZE + len + SSF_FSR_TAG_SIZE], recNonce, SSF_FSR_REC_NONCE_SIZE);
+    return size;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts the record at pos of sector i is exactly the section 19.2 encoding of pt (sector      */
+/* sequence seq, logical offset) under the oracle's subkeys (fsr_oracle.h): header, ciphertext,  */
+/* tag, record nonce (as stored: it is random), zero padding. Asserts the sector's nonce is not  */
+/* 0 if isNonceSet.                                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCheckEncRecord(uint16_t i, uint32_t pos, uint32_t seq, uint64_t offset,
+                                    uint8_t type, uint8_t consumer, const uint8_t *pt, size_t len,
+                                    bool isNonceSet)
+{
+    static uint8_t exp[SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN,
+                                           SSF_FSR_ENC_CHECK_SIZE)];
+    SSFFSRHeader_t hdr;
+    const uint8_t *stored = &_ssfFSRUTMem[((size_t)i * SSF_FSR_SECTOR_SIZE) + pos];
+    uint32_t size;
+
+    SSF_ASSERT(_SSFFSRUTGetHeader(i, &hdr));
+    SSF_ASSERT((isNonceSet == false) || (hdr.nonce != 0));
+    size = _SSFFSRUTEncodeRecord(_fsrOracleEncKey, _fsrOracleMacKey, seq, pos, offset, hdr.nonce,
+                                 &stored[SSF_FSR_REC_HDR_SIZE + len + SSF_FSR_TAG_SIZE], type,
+                                 consumer, pt, len, exp);
     SSF_ASSERT(memcmp(stored, exp, size) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts the test's own encoder and key derivation match the independent implementation        */
+/* (fsr_oracle.h, LS10), and that no ssffsr key equals an ssffs one under the same key and salt  */
+/* (LS07, AS05).                                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTOracle(void)
+{
+    static uint8_t pt[SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN];
+    static uint8_t out[SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN,
+                                           SSF_FSR_ENC_CHECK_SIZE)];
+    const FSROracleRec_t *v;
+    uint8_t enc[SSF_FSR_KEY_SIZE];
+    uint8_t mac[SSF_FSR_KEY_SIZE];
+    uint8_t kcv[SSF_FSR_KCV_SIZE];
+    uint8_t nonce[SSF_FSR_REC_NONCE_SIZE];
+    const uint8_t *fsKeys[3] = { _fsrOracleFSSivKey, &_fsrOracleFSSivKey[32], _fsrOracleFSRecKey };
+    const uint8_t *fsrKeys[3] = { _fsrOracleEncKey, _fsrOracleMacKey, _fsrOracleHdrKey };
+    size_t i;
+    size_t j;
+    size_t k;
+
+    /* Keys: the test's derivation agrees; no purpose or module shares one */
+    _SSFFSRUTSubkeys(_ssfFSRUTKey, _ssfFSRUTSalt, enc, mac, kcv);
+    SSF_ASSERT(memcmp(enc, _fsrOracleEncKey, sizeof(enc)) == 0);
+    SSF_ASSERT(memcmp(mac, _fsrOracleMacKey, sizeof(mac)) == 0);
+    SSF_ASSERT(memcmp(kcv, _fsrOracleKCV, sizeof(kcv)) == 0);
+    SSF_ASSERT(memcmp(kcv, _fsrOracleFSKCV, sizeof(kcv)) != 0);
+    for (j = 0; j < 3u; j++)
+    {
+        for (k = 0; k < 3u; k++)
+        {
+            SSF_ASSERT(memcmp(fsrKeys[j], fsKeys[k], SSF_FSR_KEY_SIZE) != 0);
+            if (k > j) SSF_ASSERT(memcmp(fsrKeys[j], fsrKeys[k], SSF_FSR_KEY_SIZE) != 0);
+        }
+    }
+
+    /* Records: the test's encoder gives the oracle's bytes */
+    for (i = 0; i < (sizeof(_fsrOracleRecs) / sizeof(_fsrOracleRecs[0])); i++)
+    {
+        v = &_fsrOracleRecs[i];
+        if (v->len > (SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN)) continue;
+        for (j = 0; j < v->len; j++)
+        { pt[j] = (uint8_t)((j * 29u) + (i * 53u) + (j >> 7) + 1u); }
+        for (j = 0; j < SSF_FSR_REC_NONCE_SIZE; j++) nonce[j] = (uint8_t)(v->recNonce >> (8u * j));
+        (void)_SSFFSRUTEncodeRecord(_fsrOracleEncKey, _fsrOracleMacKey, v->seq, v->pos, v->offset,
+                                    v->sectorNonce, nonce, v->type, v->consumer, pt, v->len, out);
+        SSF_ASSERT(memcmp(out, v->bytes, SSF_FSR_REC_HDR_SIZE + v->len + SSF_FSR_ENC_CHECK_SIZE) ==
+                   0);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5592,6 +5677,14 @@ static void _SSFFSRUTEncrypt(void)
     SSF_ASSERT(memcmp(hdr.kcv, kcv, SSF_FSR_KCV_SIZE) == 0);
     SSF_ASSERT(memcmp(vol.encKey, enc, SSF_FSR_KEY_SIZE) == 0);
     SSF_ASSERT(memcmp(vol.macKey, mac, SSF_FSR_KEY_SIZE) == 0);
+
+    /* The keys and the header tag match an independent implementation (LS07, LS10) */
+    _SSFFSRUTOracle();
+    SSF_ASSERT(memcmp(vol.encKey, _fsrOracleEncKey, SSF_FSR_KEY_SIZE) == 0);
+    SSF_ASSERT(memcmp(vol.macKey, _fsrOracleMacKey, SSF_FSR_KEY_SIZE) == 0);
+    SSF_ASSERT(memcmp(vol.hdrKey, _fsrOracleHdrKey, SSF_FSR_KEY_SIZE) == 0);
+    SSF_ASSERT(memcmp(vol.kcv, _fsrOracleKCV, SSF_FSR_KCV_SIZE) == 0);
+    _SSFFSRUTCheckHeaderTag(vol.head);
     SSFFSRStat(&vol, &stat);
     SSF_ASSERT(stat.encrypted);
 
@@ -5605,8 +5698,8 @@ static void _SSFFSRUTEncrypt(void)
         _SSFFSRUTAppendRec(&vol, lens[k], true);
         SSF_ASSERT(vol.head == head);
         for (j = 0; j < lens[k]; j++) pt[j] = _SSFFSRUTPattern(offset, lens[k], j);
-        _SSFFSRUTCheckEncRecord(&vol, head, pos, seq, offset, SSF_FSR_REC_TYPE_DATA, 0, pt,
-                                lens[k]);
+        _SSFFSRUTCheckEncRecord(head, pos, seq, offset, SSF_FSR_REC_TYPE_DATA, 0, pt, lens[k],
+                                false);
         SSF_ASSERT(vol.endOffset ==
                    (offset + SSF_FSR_RECORD_SIZE(lens[k], SSF_FSR_ENC_CHECK_SIZE)));
     }
@@ -5614,8 +5707,8 @@ static void _SSFFSRUTEncrypt(void)
     offset = vol.endOffset;
     SSF_ASSERT(SSFFSRService(&vol, 0, offset, NULL));
     for (j = 0; j < 8u; j++) pt[j] = (uint8_t)(offset >> (8u * j));
-    _SSFFSRUTCheckEncRecord(&vol, vol.head, pos, vol.headSequence, offset,
-                            SSF_FSR_REC_TYPE_SERVICE, 0, pt, SSF_FSR_SERVICE_LEN);
+    _SSFFSRUTCheckEncRecord(vol.head, pos, vol.headSequence, offset, SSF_FSR_REC_TYPE_SERVICE, 0,
+                            pt, SSF_FSR_SERVICE_LEN, false);
 
     /* Round trip, then again after a remount (the service record raises the cursor) */
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
@@ -5630,6 +5723,18 @@ static void _SSFFSRUTEncrypt(void)
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
     for (k = 0; k < (sizeof(lens) / sizeof(lens[0])); k++)
     { _SSFFSRUTEncRead(&vol, &reader, SSF_FSR_OUTCOME_OK); }
+
+    /* A sector opened after Mount has a random nonce, and its records bind it (LS02) */
+    _SSFFSRUTFillHead(&vol, 0);
+    head = vol.head;
+    offset = vol.endOffset;
+    _SSFFSRUTAppendRec(&vol, lens[1], true);
+    SSF_ASSERT(vol.head != head);
+    _SSFFSRUTCheckHeaderTag(vol.head);
+    pos = vol.headPos - SSF_FSR_RECORD_SIZE(lens[1], SSF_FSR_ENC_CHECK_SIZE);
+    for (j = 0; j < lens[1]; j++) pt[j] = _SSFFSRUTPattern(offset, lens[1], j);
+    _SSFFSRUTCheckEncRecord(vol.head, pos, vol.headSequence, offset, SSF_FSR_REC_TYPE_DATA, 0,
+                            pt, lens[1], true);
     SSFFSRUnmount(&vol);
 
     /* No key, or the wrong key: KEY, and nothing of the key is left in the volume */

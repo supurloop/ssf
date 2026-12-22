@@ -1,6 +1,6 @@
 Control: The record tag leaves out the sector nonce.
 Entry: LS02
-Caught-by: item 17
+Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c

@@ -231,8 +231,8 @@ SUMMARY
 =====================================================================================================
 76 assurances.
 Implementation: MET 76, PARTLY 0, NOT MET 0
-Test: PROVEN 61, PARTLY 15, NONE 0
-  PARTLY: C01, C02, C03, C10, C11, C12, C13, C15, AS05, AS06, LR17, LS02, LS07, LS08, LS10
+Test: PROVEN 65, PARTLY 11, NONE 0
+  PARTLY: C01, C02, C03, C10, C11, C12, C13, C15, AS06, LR17, LS08
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
 unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
@@ -348,8 +348,11 @@ AS02   MET             PROVEN     Tag over name and data, checked by ReadFile. M
                                   tamper with data and tag and swap names.
 AS03   MET             PROVEN     No fallback on AUTH_FAIL, buffer wiped. Mutant caught.
 AS04   MET             PROVEN     Check value compared at Mount, then the header tag. Mutant caught.
-AS05   MET             PARTLY     HKDF with salt and its own info strings. Salt mutant caught. No
-                                  test compares ssffs and ssffsr keys; my decoder shows they differ.
+AS05   MET             PROVEN     HKDF with salt and its own info strings. Salt mutant caught.
+                                  ssffs pins its key check value and a record image made outside
+                                  SSF; ssffsr pins its keys to vectors made outside SSF
+                                  (fsr_oracle.h), whose ssffs keys under the same key and salt
+                                  differ from every ssffsr key.
 AS06   MET             PARTLY     NOT MET until AES-2 was withdrawn. The volume object is zeroed
                                   (mutant caught). tools/deadstack (9949c953): no key, derived key,
                                   round key, subkey, PRK or content on the stack after any call, gcc
@@ -410,18 +413,18 @@ LS01   MET             PROVEN     CTR only. KCV mutant caught. Unit test _SSFFSR
                                   (ca89a8f0): the same sweeps as AS01, 115 runs, in every ssffsr
                                   build; needles also the seed and nonce state. It fails on copies
                                   that program a payload unencrypted or the MAC key as a tag.
-LS02   MET             PARTLY     CMAC over sequence, offset, sector nonce, record nonce, header,
-                                  data. Sequence and offset mutants caught. Leaving out the sector
-                                  nonce passes unit tests and fuzzer; only the outside decoder sees
-                                  it.
+LS02   MET             PROVEN     CMAC over sequence, offset, sector nonce, record nonce, header,
+                                  data. All 3 mutants caught; the sector nonce one by a record in a
+                                  sector opened after Mount (nonce not 0), checked against the
+                                  oracle.
 LS03   MET             PROVEN     Header CMAC. 3 mutants caught.
 LS04   MET             PROVEN     Tag compared before decrypt. Mutant caught.
 LS05   MET             PROVEN     Fresh nonces for records and sectors; a test hook asserts that no
                                   counter block repeats. 2 mutants caught. The odds after a rollback
                                   are by argument.
 LS06   MET             PROVEN     Key check value. Mutant caught.
-LS07   MET             PARTLY     Four info strings. MAC-key mutant caught; a header key equal to
-                                  the record MAC key passes unit tests and fuzzer.
+LS07   MET             PROVEN     Four info strings. Both mutants caught: the volume's four keys
+                                  equal the oracle's, and no two of them, or an ssffs key, are equal.
 LS08   MET             PARTLY     tools/deadstack: clean at every level and both program units on
                                   x86-64 with gcc and clang. Object mutant caught by the unit test;
                                   the two stack mutants (Format header key, CTR context) caught by
@@ -433,9 +436,11 @@ LS09   MET             PROVEN     NOT MET until AES-1 was closed. tools/ctcheck 
                                   header read later. Mutants ssffsr_LS09_ct, _hdr, _head and _rec
                                   each caught by its case. The key check value compares are not
                                   cased (public, as for AS08).
-LS10   MET             PARTLY     5 headers, 23 data and 3 service records check in Python
-                                  cryptography. Repo tests rebuild records from SSF's own
-                                  primitives, so they have no outside oracle.
+LS10   MET             PROVEN     unittest/tools/gen_fsr_oracle.py builds keys and 6 records (data
+                                  and service, lengths 1 to 300, nonces 0 to all ones) with Python
+                                  cryptography from the documented construction; ssffsr_ut.c checks
+                                  its own encoder, the volume's keys, stored header tags and records
+                                  against them (fsr_oracle.h).
 
 =====================================================================================================
 P  PRECONDITIONS IN THE DOCS

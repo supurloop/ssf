@@ -263,7 +263,7 @@ LR21  Counter exhaustion is safe
 LS01  Record confidentiality
       ssffsr_LS01_kcv                 _SSFFSRUTEncrypt
 LS02  Record authenticity, bound to its place
-      ssffsr_LS02_non                 item 17
+      ssffsr_LS02_non                 _SSFFSRUTEncrypt
       ssffsr_LS02_off                 _SSFFSRUTEncrypt
       ssffsr_LS02_seq                 _SSFFSRUTEncrypt
 LS03  Headers, window and cursors are authentic
@@ -274,11 +274,11 @@ LS04  Authentication failure is closed
       ssffsr_LS04                     _SSFFSRUTFailWipes
 LS05  The keystream never repeats
       ssffsr_LS05_rec                 _SSFFSRUTEncryptNonce
-      ssffsr_LS05_sec                 _SSFFSRUTRollbackNonce
+      ssffsr_LS05_sec                 _SSFFSRUTEncrypt
 LS06  Key check
       ssffsr_LS06                     _SSFFSRUTEncrypt
 LS07  Separate keys
-      ssffsr_LS07_hdr                 item 17
+      ssffsr_LS07_hdr                 _SSFFSRUTEncrypt
       ssffsr_LS07_mac                 _SSFFSRUTEncrypt
 LS08  Keys leave RAM
       ssffsr_LS08_ctr                 deadstack

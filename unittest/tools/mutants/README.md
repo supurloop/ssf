@@ -55,7 +55,7 @@ Caught-by: unit
 - `deadstack`: it survives the unit tests; `tools/deadstack/run.sh <patch>` must fail.
 - `ctcheck`: it survives the unit tests; `tools/ctcheck/ctcheck.py --patch <patch>` must fail.
 - `item 17`: it survives because only a check that is not in the repo yet sees it: the
-  thread-race run or the outside decoder.
+  thread-race run.
 
 The script reports a patch that no longer applies as BROKEN, and an expected survivor that is
 now caught as NOW CAUGHT. Either one means the patch or this file needs an update.
@@ -202,9 +202,6 @@ Checks not in the repo yet:
 
 - `ssffs_C12_size`, `ssffsr_C12_stat`: a read-only call without the lock. The single-threaded
   unit test cannot see a race; TSan sees 3 and 10 (item 17).
-- `ssffsr_LS02_non`, `ssffsr_LS07_hdr`: the record tag without the sector nonce, and a header
-  key equal to the record MAC key. SSF reads its own records back either way; only a decoder
-  written outside SSF sees it (item 17).
 
 ## Entries with no mutant
 
@@ -213,6 +210,7 @@ Checks not in the repo yet:
 - AS09 (standard constructions, ssffs): a changed construction changes every tag and
   ciphertext. The unit test pins an image made outside SSF, which then fails, as it does for
   the key-derivation mutants (`ssffs_AS01_kcv`, `ssffs_AS10_6_siv_key`).
-- LS10 (standard constructions, ssffsr): the unit tests rebuild records from SSF's own
-  primitives and pin nothing made outside SSF, so a changed construction would pass them.
-  Only the outside decoder sees it (item 17), as for `ssffsr_LS02_non`.
+- LS10 (standard constructions, ssffsr): a changed construction changes every tag or
+  ciphertext. The unit test checks keys, header tags and records against vectors made outside
+  SSF (`unittest/_storage/fsr_oracle.h`, from `unittest/tools/gen_fsr_oracle.py`), which then
+  fail, as they do for `ssffsr_LS02_non` and `ssffsr_LS07_hdr`.

@@ -1,6 +1,6 @@
 Control: The header key is derived with the record MAC key's info string.
 Entry: LS07
-Caught-by: item 17
+Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c

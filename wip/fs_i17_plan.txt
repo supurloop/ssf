@@ -1,0 +1,39 @@
+SSFFS AND SSFFSR: ITEM 17 (OUTSIDE ORACLE, RACE RUN)
+===================================================
+Plan date  : 2026-12-22
+Status     : Part A done; part B not started.
+Scope      : wip/fs_fsr_assurance_audit.txt rows tested PARTLY for want of a check outside SSF:
+             A) AS05, LS02, LS07, LS10 (no outside oracle in the repo); B) C12, C15 (no race run).
+Base       : mqtt f76805b7
+
+1  DECISIONS
+------------
+D1  (2026-12-22) Part A by frozen oracle vectors, as gen_aessiv_oracle.py: a Python generator
+    (cryptography as a black box) writes a C header the unit test checks against. Not chosen: a
+    Python decoder of simulator images run by hand; both.
+
+2  PART A: OUTSIDE ORACLE (done)
+--------------------------------
+  - unittest/tools/gen_fsr_oracle.py writes unittest/_storage/fsr_oracle.h from the documented
+    construction (ssffsr.md Encryption, stream_plan 19.2): ssffsr's enc, mac, hdr keys and check
+    value; ssffs's siv, rec keys and check value under the same key and salt (all checked to
+    differ); 6 records (data and service; lengths 1, 15, 16, 17, 300, 8; sector nonces 0 and not;
+    record nonces 1 to all ones; sequences to 0xfffffffe; offsets past 2^32).
+  - ssffsr_ut.c: _SSFFSRUTEncodeRecord split out of _SSFFSRUTCheckEncRecord, which now uses the
+    oracle's keys; _SSFFSRUTOracle checks the test's encoder and key derivation against the
+    vectors and that no ssffsr key equals another or an ssffs one; the encoding test checks the
+    volume's four keys, stored header tags (_SSFFSRUTCheckHeaderTag) and a record in a sector
+    opened after Mount, whose nonce is not 0.
+  - Why the two mutants survived before: every record checked was in the sector Format opened,
+    whose nonce is 0, so a tag without the sector nonce matched; the header key was never derived
+    by the test.
+  - Results: ssffsr-p1 and PU 16 / 4 KB pass; ssffsr_LS02_non and ssffsr_LS07_hdr caught in all
+    three mutant builds (Caught-by: unit). All 190 mutants as expected. The trace table, from a
+    TRACE run (the two C12_lock races, missed once under gdb, traced on a rerun): LS02_non and
+    LS07_hdr by _SSFFSRUTEncrypt; LS05_sec's first catch moves there from _SSFFSRUTRollbackNonce.
+  - Audit: AS05, LS02, LS07, LS10 PROVEN; totals PROVEN 65, PARTLY 11.
+
+3  PART B: RACE RUN (to plan)
+-----------------------------
+  - ssffs_C12_size and ssffsr_C12_stat (a read-only call without the lock) survive the unit tests;
+    TSan sees them. ssffs and the two modules together have no threaded test (C15).

@@ -5,7 +5,7 @@ Scope  : _time/ssfiso8601.c (381 raw lines, 2 functions, both above CC 20). With
          systems left out, SSFISO8601ISOToUnix (CC 79) is the worst function in the library.
 Goal   : no function above CC 20; same result and outputs for every input; public API
          (ssfiso8601.h) unchanged; no M4 stack peak or size growth the plan does not justify.
-Status : I0-I2 done; I3 next.
+Status : I0-I3 done; I4 next.
 
 DECISIONS (2026-12-21)
 ---------
@@ -117,6 +117,27 @@ I2. ISOToUnix: the fractional-second field as a helper (digit count, terminator,
 
 I3. ISOToUnix: the zone field as a helper (Z, +-HH, +-HH:MM, none per
     ALLOW_NO_ZONE_ISO_TO_UNIX). Expected: ISOToUnix ~12.
+                                                                                   DONE
+    Result: _SSFISO8601ISOZone(inStr, &index, &zoneOffsetMin); ISOToUnix 32 -> 15 (not ~12:
+      the length, end, StructInit, StructToUnix, zone shift and epoch checks stay, as they
+      should), helper 8. The offset hour and minute go through _SSFISO8601ISOField (hour
+      followed by ':' or the end, minute by the end), so ISOToUnix no longer calls
+      SSFDecStrToInt(). *zoneOffsetMinOut is written at the same points as before (Z before
+      the end check, an offset only once both parts are good).
+      Stack and size: both helpers inline (one call site each); ISOToUnix frame 120 -> 152 B,
+      peak 208 -> 216 B, now through SSFDTimeStructToUnix, equal to the baseline;
+      SSFDecStrToXInt is off the path. Text 1755 -> 1700 B (baseline 1739).
+      Mutants: 26, in the default build and NO_ZONE 0.
+        Gaps: z_hmax and z_mmax (an offset hour of 24 or minute of 60 allowed) survived in
+          both: no test had one. Tests: +23:59 converts (zone 1439); +24, +24:00 and +01:60
+          do not (red against the mutants, green on the code).
+        Equivalent: z_lowz (a lower case z taken as Z: the second's and the fraction's
+          terminator checks refuse z before the zone; the test "...00z" is kept as a pin);
+          z_hsepx and z_msep (a stray character after the offset: the end check refuses
+          it); z_call in the default build (a refused offset leaves the index on the sign,
+          which the end check refuses; caught with NO_ZONE 0).
+        Equivalent by configuration: z_nozok where NO_ZONE is 1, z_nozval and z_nozfalse
+          where it is 0 (compiled out); each caught in the other configuration.
 
 I4. UnixToISO: the local-time adjustment and the zone suffix as helpers; expected ~10. Its
     six lines over 100 columns and its stray indentation are fixed with it.

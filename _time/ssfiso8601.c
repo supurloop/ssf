@@ -267,6 +267,56 @@ static bool _SSFISO8601ISOFrac(SSFCStrIn_t inStr, size_t *indexInOut, uint32_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if inStr at *indexInOut holds Z, +hh, -hh, +hh:mm or -hh:mm, with the offset in  */
+/* minutes at *zoneOffsetMinOut, or no zone where SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX allows  */
+/* it (SSFISO8601_INVALID_ZONE_OFFSET), with *indexInOut moved past the zone; else false. An    */
+/* offset with minutes must end the string, and +hh must be followed by : or the end.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFISO8601ISOZone(SSFCStrIn_t inStr, size_t *indexInOut, int16_t *zoneOffsetMinOut)
+{
+    size_t index;
+    int64_t hour;
+    int64_t min = 0;
+
+    SSF_REQUIRE(inStr != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(zoneOffsetMinOut != NULL);
+
+    index = *indexInOut;
+    if (inStr[index] == 'Z')
+    {
+        (*zoneOffsetMinOut) = 0;
+        (*indexInOut)++;
+        return true;
+    }
+    if ((inStr[index] != '-') && (inStr[index] != '+'))
+    {
+        /* ISO string is in local time, not possible to compute unixSys time */
+#if SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX == 1
+        (*zoneOffsetMinOut) = SSFISO8601_INVALID_ZONE_OFFSET;
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    /* Hour offset, then an optional minute offset that ends the string */
+    if (_SSFISO8601ISOField(inStr, index + 1u, 2u, ":\0", 2u, 0, (int64_t)SSF_TS_HOUR_MAX,
+                            &hour) == false) return false;
+    if (inStr[index + 3u] == ':')
+    {
+        if (_SSFISO8601ISOField(inStr, index + 4u, 2u, "\0", 1u, 0, (int64_t)SSF_TS_MIN_MAX,
+                                &min) == false) return false;
+        *indexInOut = index + 6u;
+    }
+    else { *indexInOut = index + 3u; }
+
+    (*zoneOffsetMinOut) = (int16_t)((hour * SSFDTIME_MIN_IN_HOUR) + min);
+    if (inStr[index] == '-') { (*zoneOffsetMinOut) = -(*zoneOffsetMinOut); }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs conversion from ISO to unixSys time.                                                 */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSysOut, int16_t *zoneOffsetMinOut)
@@ -321,55 +371,8 @@ bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSysOut, int16_t *
     }
     else { ts.fsec = 0; }
 
-    /* Zone field? */
-    if (inStr[index] == 'Z')
-    {
-        (*zoneOffsetMinOut) = 0;
-        index++;
-    }
-    else if ((inStr[index] == '-') || (inStr[index] == '+'))
-    {
-        bool isSigned = (inStr[index] == '-');
-        uint8_t hour;
-        uint8_t min = 0;
-
-        /* Parse hour offset */
-        index++;
-        if ((SSFIsDigit(inStr[index]) == false) ||
-            (SSFIsDigit(inStr[index + 1]) == false) ||
-            ((inStr[index + 2] != ':') && (inStr[index + 2] != 0)))
-        { return false; }
-        if (SSFDecStrToInt(&inStr[index], &tmp) == false) return false;
-        if ((tmp < 0) || (tmp > SSF_TS_HOUR_MAX)) return false;
-        hour = (uint8_t)tmp;
-
-        /* Parse min offset */
-        index += 2;
-        if (inStr[index] == ':')
-        {
-            index++;
-            if ((SSFIsDigit(inStr[index]) == false) ||
-                (SSFIsDigit(inStr[index + 1]) == false) ||
-                (inStr[index + 2] != 0))
-            { return false; }
-            if (SSFDecStrToInt(&inStr[index], &tmp) == false) return false;
-            if ((tmp < 0) || (tmp > SSF_TS_MIN_MAX)) return false;
-            min = (uint8_t)tmp;
-            index += 2;
-        }
-
-        (*zoneOffsetMinOut) = (int16_t)((hour * SSFDTIME_MIN_IN_HOUR) + min);
-        if (isSigned) { (*zoneOffsetMinOut) = -(*zoneOffsetMinOut); }
-    }
-    /* ISO string in in local time, not possible to compute unixSys time */
-    else
-    {
-#if SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX == 1
-        (*zoneOffsetMinOut) = SSFISO8601_INVALID_ZONE_OFFSET;
-#else
-        return false;
-#endif
-    }
+    /* Zone field, the index moved past it */
+    if (_SSFISO8601ISOZone(inStr, &index, zoneOffsetMinOut) == false) return false;
 
     /* Must be at end of ISO string */
     if (inStr[index] != 0) return false;

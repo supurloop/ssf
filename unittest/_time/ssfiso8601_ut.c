@@ -854,6 +854,17 @@ void SSFISO8601UnitTest(void)
                                    &zoneOffsetMin));
     SSF_ASSERT(zoneOffsetMin == 90);
 
+    /* Zone: only an upper case Z; offset hour 0-23, minute 0-59 */
+    SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-02T00:00:00z", &unixSysOut, &zoneOffsetMin) == false);
+    SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-02T00:00:00+23:59", &unixSysOut, &zoneOffsetMin));
+    SSF_ASSERT(zoneOffsetMin == ((23 * 60) + 59));
+    SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-02T00:00:00+24", &unixSysOut, &zoneOffsetMin) ==
+               false);
+    SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-02T00:00:00+24:00", &unixSysOut, &zoneOffsetMin) ==
+               false);
+    SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-02T00:00:00+01:60", &unixSysOut, &zoneOffsetMin) ==
+               false);
+
     /* A sign is not a digit, though -0 would parse as 0 */
     SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-01T-0:00:00Z", &unixSysOut, &zoneOffsetMin) == false);
     SSF_ASSERT(SSFISO8601ISOToUnix("1970-01-01T00:-0:00Z", &unixSysOut, &zoneOffsetMin) == false);

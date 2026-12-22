@@ -231,8 +231,8 @@ SUMMARY
 =====================================================================================================
 76 assurances.
 Implementation: MET 76, PARTLY 0, NOT MET 0
-Test: PROVEN 67, PARTLY 9, NONE 0
-  PARTLY: C01, C02, C03, C10, C11, C13, AS06, LR17, LS08
+Test: PROVEN 68, PARTLY 8, NONE 0
+  PARTLY: C01, C02, C03, C10, C13, AS06, LR17, LS08
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
 unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
@@ -272,9 +272,10 @@ C09    MET             PROVEN     ProgramVerify (ssffs.c:364, ssffsr.c:264) and 
                                   reports success and writes nothing (f72a2d59).
 C10    MET             PARTLY     Damaged slots and records are skipped at Mount. Mutant caught in
                                   ssffs; none for ssffsr.
-C11    MET             PARTLY     Header fields compared (ssffs.c:966-972, ssffsr.c:171). 6 mutants
-                                  caught. The #error values were read, not each compiled, and I
-                                  found no repo test that does it.
+C11    MET             PROVEN     Header fields compared (ssffs.c:966-972, ssffsr.c:171). 6 mutants
+                                  caught. tools/fsbuildcheck compiles all 27 #error guards: each
+                                  fails with its message just past its limit and compiles at it (63
+                                  cases); a guard removed in a copy shows as wrong cases.
 C12    MET             PROVEN     Lock in each public wrapper. Lock mutants on write and append
                                   caught by the unit tests; the ones on Size and ssffsr Stat by
                                   tools/fsrace (TSan, PU 1 and 16): 4 threads calling every public

@@ -1,0 +1,23 @@
+SSFFS AND SSFFSR: ITEM 18 (REMAINING PARTLY TESTED ROWS)
+=======================================================
+Plan date  : 2026-12-22
+Status     : C11 done; C10, C02, C01, C13, C03, AS06/LS08, LR17 to do, in that order.
+Scope      : wip/fs_fsr_assurance_audit.txt rows tested PARTLY after item 17.
+Base       : mqtt 32c40c09
+
+1  DECISIONS
+------------
+D1  (2026-12-22) Cheapest first, one row at a time, each with its own diff and commit: C11, C10,
+    C02, C01, C13, then C03, AS06/LS08 and LR17. Not chosen: highest value first; only the small
+    rows, the rest recorded as limits.
+
+2  C11: OPTION VALUES FAIL TO COMPILE (done)
+--------------------------------------------
+  - tools/fsbuildcheck/run.sh compiles ssffs.c or ssffsr.c (-fsyntax-only) for 63 cases covering
+    all 27 #error guards (13 in ssffs_opt.h, 9 in ssffsr_opt.h, 3 in ssffs.c, 1 each in ssffsr.c
+    and ssffsr.h): just past each limit the build fails with that guard's own message; at the
+    limit it compiles. Derived limits found by search: 9469-byte files at 512-byte sectors (32
+    extents), 3944-byte records at 4 KB ssffsr sectors.
+  - Control: in a scratch copy with the SSF_FSR_MAX_CONSUMERS guard removed, its 2 cases are
+    reported wrong.
+  - About 2 s. Audit C11 PROVEN; totals PROVEN 68, PARTLY 8.

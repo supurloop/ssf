@@ -1,0 +1,69 @@
+SSFRSA PRIVATE KEY DECODE REFACTOR PLAN
+=======================================
+Date   : 2026-12-22
+Scope  : _crypto/ssfrsa.c: _SSFRSAPrivKeyDecode, CC 26 (PKCS#1 RSAPrivateKey, RFC 8017 A.1.2:
+         version 0, n, e, d, p, q, dp, dq, qInv). Callers: SSFRSAPrivKeyIsValid,
+         SSFRSASignPKCS1, SSFRSASignPSS, _SSFRSAKeyGenPCT.
+Goal   : CC <= 20; the same result, n, e, d, p, q, dp / dq / qInv references and nLimbs for
+         every input, including what a failing decode leaves in the outputs; no new branch on
+         key bytes (the leading-zero strip and the checks keep their order); no larger peak.
+Status : DONE (R1-R3).
+
+Baseline (M4, HEAD 42658809)
+  text 7673 B (ssfrsa.o, built as run.sh builds it; 7634 was recorded here first).
+  _SSFRSAPrivKeyDecode out of line (constprop), frame 96 B; not on any peak path. Peaks:
+  SSFRSAPrivKeyIsValid 11936 (stack scrub), SSFRSASignPKCS1 9064, SSFRSASignPSS 9336,
+  SSFRSAKeyGen 9616 B (CRT private op). Test: ssfrsa_ut passes.
+
+R1. Peek the next INTEGER's magnitude without moving the cursor, leading zero bytes stripped,
+    is _SSFRSAPeekMagnitude; used for n and for p, each as before.
+R2. dp, dq, qInv as half-width references is _SSFRSADecCRTRefs, the three reads in order.
+R3. The modulus test (not empty, not wider than SSF_RSA_MAX_KEY_BYTES, odd) is
+    _SSFRSAModulusOK(buf, bufLen), the two tests in their old order.
+
+Checks: ssfrsa_ut, ssfx509_ut, ssfcms_ut, ssfpkey_ut (PKCS#8 keys); features.sh pssoff,
+pkcs1off, keygenoff, rsa2048, rsa4096; mutants; M4 text, frame and peaks; warning builds;
+namecheck; columns.
+Differential: the decoder is static; old and new ssfrsa.c compiled with a test-only wrapper
+  calling it on generated RSAPrivateKey DER (each field's length, leading zeros, sign, odd and
+  even n, p, q; version 0, 1, big; missing, extra and trailing fields; long-form lengths;
+  damaged bytes; real keys from SSFRSAKeyGen and damaged copies); with d requested and not.
+  Result, nLimbs, every output BN (limbs and count) and reference (pointer offset and length)
+  compared, outputs pre-filled.
+
+Results
+  CC: _SSFRSAPrivKeyDecode 26 -> 18; _SSFRSAPeekMagnitude 4, _SSFRSAModulusOK 4,
+  _SSFRSADecCRTRefs 3.
+  M4: text 7673 -> 7622 B; the helpers are inlined, _SSFRSAPrivKeyDecode frame 96 -> 88 B; peaks
+  SSFRSAPrivKeyIsValid 11936, SSFRSASignPKCS1 9064, SSFRSASignPSS 9336, SSFRSAKeyGen 9616 B
+  unchanged.
+  Test: ssfrsa_ut, ssfx509_ut, ssfcms_ut, ssfpkey_ut pass (and on the old ssfrsa.c with the new
+  cases); features.sh pssoff, pkcs1off, keygenoff, rsa2048 pass; rsa4096 passes but for
+  SSFTLSD, which fails at ssftlsd_ut.c:1052 on the old ssfrsa.c too (the test sets an RSA-2048
+  key and expects success with 2048 compiled out; not this change). Warning builds (default,
+  unit test off, PSS / PKCS1 / keygen off, all three off, 2048 off, 3072 and 4096 off) clean;
+  namecheck clean; no lines over 100 columns. The unit test does not build with PSS and PKCS1
+  off but keygen on (SSFRSASignPSS undeclared at the keygen PCT block); the same on HEAD, and
+  no features.sh row builds it.
+
+Mutants: 22 on the new code; 13 caught, 2 more by new cases, 7 equivalent.
+  New cases, in the block "The private key decoder refuses an even, zero, negative or too-wide
+  modulus", which passes on the old code: n = 0 (m_empty: without the empty test the odd test
+  reads buf[-1]) and n = -123 (p_fail: a failed peek handing on uninitialized buf, bufLen).
+  Equivalent at the API: p_once, p_len, p_nostrip (SSFASN1DecGetUInt leaves a leading zero
+  only for INTEGER 0, which the odd or hl test refuses all the same); p_zero (stripping a 0x01
+  top byte only changes nl for a 32k+1-bit n, no enabled size); m_odd (SSFRSAPrivKeyIsValid
+  refuses an even n itself and signing's blinding needs SSFBNModInvCT mod n, which refuses an
+  even modulus); d_pn, d_pp (dropping a failed peek: the next read of the same element refuses
+  it; 0 diffs in the differential).
+
+Differential: 1.2 G inputs in 24 shards (synthetic keys: n of 0..529 bytes with boundary
+  lengths, top bytes 0x01 / 0x7F / 0x80 / 0xFF, odd and even, p .. qInv at half width +-1, +-4
+  or random; 14 OpenSSL keys of 512 to 4096 bits incl. 2047, 2049, 2056, 4095, with one to
+  three fields replaced, shortened, lengthened, zeroed or swapped; version 0, 1, random;
+  non-minimal leading zeros, negative, empty and wrongly tagged INTEGERs; short and non-minimal
+  long-form lengths; missing, extra and junk fields; SEQUENCE length off; trailing bytes;
+  damaged bytes; truncation), d requested on every other input: 157.7 M accepted, 0 diffs in
+  result, nLimbs, every output BN (len and all storage limbs, pre-filled) and dp / dq / qInv
+  (offset into der and length, pre-filled). The harness flags m_odd, p_zero, p_nostrip and
+  p_len at the decoder and crashes on p_fail and m_empty; p_once, d_pn, d_pp give 0 diffs.

@@ -1774,6 +1774,60 @@ void SSFRSAUnitTest(void)
     }
 #endif /* SSF_RSA_CONFIG_ENABLE_2048 */
 
+    /* ---- The private key decoder refuses an even, zero, negative or too-wide modulus ---- */
+#if SSF_RSA_CONFIG_ENABLE_2048 == 1
+    {
+        static uint8_t der[4u + 3u + (2u * (SSF_RSA_MAX_KEY_BYTES + 6u)) + 10u + (5u * 300u)];
+        static uint8_t sig[SSF_RSA_MAX_KEY_BYTES];
+        uint8_t hash[32];
+        size_t sigLen = 0u;
+        uint32_t nMag;
+        uint32_t hMag;
+        uint32_t p;
+        uint32_t i;
+        uint8_t which;
+
+        memset(hash, 0x5A, sizeof(hash));
+        for (which = 0u; which < 4u; which++)
+        {
+            /* An even 2048-bit modulus, an odd one a byte wider than the largest key, zero, or */
+            /* a negative one */
+            nMag = (which == 1u) ? (SSF_RSA_MAX_KEY_BYTES + 1u) : 256u;
+            hMag = (nMag + 1u) / 2u;
+            p = 4u;
+            der[p++] = 0x02u; der[p++] = 0x01u; der[p++] = 0x00u;  /* version 0 */
+            if (which >= 2u)
+            {
+                /* n = 0: no magnitude bytes left once its one zero byte is stripped; n = -123 */
+                der[p++] = 0x02u; der[p++] = 0x01u; der[p++] = (which == 2u) ? 0x00u : 0x85u;
+            }
+            else
+            {
+                _SSFRSAUTPutIntTLV(der, &p, nMag, 0x45u, (which == 0u) ? 0x00u : 0x01u);
+            }
+            _SSFRSAUTPutShortIntTLV(der, &p, 3u, 0x01u, 0x01u);    /* e = 0x01FF01 */
+            _SSFRSAUTPutIntTLV(der, &p, nMag, 0x41u, 0x01u);       /* d */
+            for (i = 0; i < 5u; i++)
+            {
+                /* p and q odd at half width; dp, dq, qInv within it */
+                _SSFRSAUTPutIntTLV(der, &p, hMag, 0x43u, 0x01u);
+            }
+            _SSFRSAUTCloseSeq(der, p);
+            SSF_ASSERT((size_t)p <= sizeof(der));
+
+            SSF_ASSERT(SSFRSAPrivKeyIsValid(der, (size_t)p) == false);
+#if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
+            SSF_ASSERT(SSFRSASignPKCS1(der, (size_t)p, SSF_RSA_HASH_SHA256, hash, sizeof(hash),
+                                       sig, sizeof(sig), &sigLen) == false);
+#endif /* SSF_RSA_CONFIG_ENABLE_PKCS1_V15 */
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+            SSF_ASSERT(SSFRSASignPSS(der, (size_t)p, SSF_RSA_HASH_SHA256, hash, sizeof(hash),
+                                     sig, sizeof(sig), &sigLen) == false);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS */
+        }
+    }
+#endif /* SSF_RSA_CONFIG_ENABLE_2048 */
+
     /* ---- AUDIT RSA-6: PSS verify checks the byte dropped when bitLen(n) = 1 mod 8 ---- */
 #if (SSF_RSA_CONFIG_ENABLE_PSS == 1) && (SSF_RSA_MAX_KEY_BYTES >= 257u)
     {

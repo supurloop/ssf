@@ -561,6 +561,60 @@ static bool _SSFRSAPrivKeyEncode(const SSFBN_t *n, const SSFBN_t *e, const SSFBN
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: peeks the next INTEGER under cursor, without moving it, for its magnitude with any  */
+/* leading zero bytes stripped; false if it is not an unsigned INTEGER.                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSAPeekMagnitude(const SSFASN1Cursor_t *cursor, const uint8_t **bufOut,
+                                 uint32_t *bufLenOut)
+{
+    SSFASN1Cursor_t peek;
+    const uint8_t *buf;
+    uint32_t bufLen;
+
+    SSF_REQUIRE(cursor != NULL);
+    SSF_REQUIRE(bufOut != NULL);
+    SSF_REQUIRE(bufLenOut != NULL);
+
+    peek = *cursor;
+    if (!SSFASN1DecGetUInt(&peek, &buf, &bufLen, &peek)) return false;
+    /* Is there a leading zero byte left to strip? */
+    while ((bufLen > 0u) && (*buf == 0u)) { buf++; bufLen--; }
+    *bufOut = buf;
+    *bufLenOut = bufLen;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: returns true if the modulus magnitude buf (leading zeros stripped) is usable.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSAModulusOK(const uint8_t *buf, uint32_t bufLen)
+{
+    SSF_REQUIRE((buf != NULL) || (bufLen == 0u));
+
+    /* Is the modulus empty or wider than the largest configured key? */
+    if ((bufLen == 0u) || (bufLen > (uint32_t)SSF_RSA_MAX_KEY_BYTES))
+    {
+        /* Yes, refuse it here so every caller's SSF_RSA_MAX_KEY_BYTES buffer is safe. */
+        return false;
+    }
+    /* No, is it odd? An even one is no RSA modulus, and the Montgomery path needs odd */
+    return (buf[bufLen - 1u] & 0x01u) != 0u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: reads dp, dq and qInv under *cursorInOut as references at most hl limbs wide.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSADecCRTRefs(SSFASN1Cursor_t *cursorInOut, uint16_t hl, _SSFRSAIntRef_t *dpOut,
+                              _SSFRSAIntRef_t *dqOut, _SSFRSAIntRef_t *qInvOut)
+{
+    SSF_REQUIRE(cursorInOut != NULL);
+
+    return _SSFRSADecIntToRef(cursorInOut, dpOut, hl, cursorInOut) &&
+           _SSFRSADecIntToRef(cursorInOut, dqOut, hl, cursorInOut) &&
+           _SSFRSADecIntToRef(cursorInOut, qInvOut, hl, cursorInOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: DER-decode a PKCS#1 RSAPrivateKey into n, e, d, p, q; dp, dq, qInv as references.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *nOut, SSFBN_t *eOut,
@@ -571,7 +625,6 @@ static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *nOu
     SSFASN1Cursor_t cursor;
     SSFASN1Cursor_t inner;
     SSFASN1Cursor_t next;
-    SSFASN1Cursor_t peek;
     const uint8_t *buf;
     uint32_t bufLen;
     uint64_t version;
@@ -602,23 +655,9 @@ static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *nOu
     if (version != 0u) return false;
 
     /* n: peek to derive nl from the magnitude length, then import via the helper. */
-    peek = next;
-    if (!SSFASN1DecGetUInt(&peek, &buf, &bufLen, &peek)) return false;
-    /* Is there a leading zero byte left to strip? */
-    while ((bufLen > 0u) && (*buf == 0u)) { buf++; bufLen--; }
+    if (!_SSFRSAPeekMagnitude(&next, &buf, &bufLen)) return false;
 
-    /* Is the modulus empty or wider than the largest configured key? */
-    if ((bufLen == 0u) || (bufLen > (uint32_t)SSF_RSA_MAX_KEY_BYTES))
-    {
-        /* Yes, refuse it here so every caller's SSF_RSA_MAX_KEY_BYTES buffer is safe. */
-        return false;
-    }
-    /* Is the modulus even? */
-    if ((buf[bufLen - 1u] & 0x01u) == 0u)
-    {
-        /* Yes, no RSA modulus is even and the Montgomery path requires an odd one. */
-        return false;
-    }
+    if (!_SSFRSAModulusOK(buf, bufLen)) return false;
     nl = (uint16_t)SSF_BN_BITS_TO_LIMBS(bufLen * 8u);
     if (!_SSFRSADecIntToBN(&next, nOut, nl, &next)) return false;
 
@@ -627,10 +666,7 @@ static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *nOu
     if (!_SSFRSADecIntToBN(&next, dOutOpt, nl, &next)) return false;
 
     /* p: peek to derive hl from the magnitude length. */
-    peek = next;
-    if (!SSFASN1DecGetUInt(&peek, &buf, &bufLen, &peek)) return false;
-    /* Is there a leading zero byte left to strip? */
-    while ((bufLen > 0u) && (*buf == 0u)) { buf++; bufLen--; }
+    if (!_SSFRSAPeekMagnitude(&next, &buf, &bufLen)) return false;
     hl = (uint16_t)SSF_BN_BITS_TO_LIMBS(bufLen * 8u);
 
     /* Is p other than exactly half the modulus width? */
@@ -652,9 +688,7 @@ static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *nOu
         return false;
     }
     /* No, p and q are odd; dp, dq, qInv must fit half-key width and are not imported here */
-    if (!_SSFRSADecIntToRef(&next, dpOut, hl, &next)) return false;
-    if (!_SSFRSADecIntToRef(&next, dqOut, hl, &next)) return false;
-    if (!_SSFRSADecIntToRef(&next, qInvOut, hl, &next)) return false;
+    if (!_SSFRSADecCRTRefs(&next, hl, dpOut, dqOut, qInvOut)) return false;
 
     /* Anything after qInv inside the SEQUENCE, or after the SEQUENCE? */
     if ((!SSFASN1DecIsEmpty(&next)) || (!SSFASN1DecIsEmpty(&after)))

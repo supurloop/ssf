@@ -1391,6 +1391,61 @@ void SSFINIUnitTest(void)
         SSF_ASSERT(SSFGObjIsMemoryBalanced());
     }
 
+    /* SSFINIGObjCreate takes a section, name and value of SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE, and */
+    /* refuses each one byte longer                                                            */
+    {
+        static char limIni[(3u * (SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1u)) + 8u];
+        SSFGObj_t *g;
+        size_t len[3];
+        size_t pos;
+        size_t k;
+        uint8_t over;
+
+        for (over = 0; over < 4u; over++)
+        {
+            /* over 0: all at the limit; 1, 2, 3: the section, name or value one byte over */
+            for (k = 0; k < 3u; k++)
+            {
+                len[k] = SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + (((over == (k + 1u))) ? 1u : 0u);
+            }
+            pos = 0;
+            limIni[pos++] = '[';
+            memset(&limIni[pos], 's', len[0]); pos += len[0];
+            limIni[pos++] = ']'; limIni[pos++] = '\n';
+            memset(&limIni[pos], 'n', len[1]); pos += len[1];
+            limIni[pos++] = '=';
+            memset(&limIni[pos], 'v', len[2]); pos += len[2];
+            limIni[pos++] = '\n'; limIni[pos] = 0;
+            SSF_ASSERT(pos < sizeof(limIni));
+            g = NULL;
+            SSF_ASSERT(SSFINIGObjCreate(limIni, &g, 8) == (over == 0u));
+            /* Did it parse? */
+            if (over == 0u)
+            {
+                /* Yes */
+                SSF_ASSERT(g != NULL);
+                SSFGObjDeInit(&g);
+            }
+            SSF_ASSERT(SSFGObjIsMemoryBalanced());
+        }
+    }
+
+    /* SSFINIGObjCreate refuses a section or name/value past maxChildren, leaking nothing */
+    {
+        SSFGObj_t *g = NULL;
+
+        /* The root holds one child: the second section does not fit */
+        SSF_ASSERT(SSFINIGObjCreate("[a]\n[b]\n", &g, 1u) == false);
+        SSF_ASSERT(SSFGObjIsMemoryBalanced());
+        /* The section holds one child: the second name does not fit */
+        SSF_ASSERT(SSFINIGObjCreate("[a]\nx=1\ny=2\n", &g, 1u) == false);
+        SSF_ASSERT(SSFGObjIsMemoryBalanced());
+        /* At the limit both parse */
+        SSF_ASSERT(SSFINIGObjCreate("[a]\nx=1\n", &g, 1u) == true);
+        SSFGObjDeInit(&g);
+        SSF_ASSERT(SSFGObjIsMemoryBalanced());
+    }
+
     /* SSFINIGObjCreate rejects an INI section header with empty name. */
     {
         SSFGObj_t *g = NULL;

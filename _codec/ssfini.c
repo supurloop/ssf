@@ -717,6 +717,106 @@ bool SSFINIPrintNameIntValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLen
 
 #if SSF_INI_GOBJ_ENABLE == 1
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the section in context is found or created under root, set in *sectionOut.    */
+/* strBuf (SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1 bytes) is scratch; on false nothing is added.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFINIGObjAddSection(SSFGObj_t *root, const SSFINIContext_t *context,
+                                  uint16_t maxChildren, char *strBuf, SSFGObj_t **sectionOut)
+{
+    SSFGObj_t *child = NULL;
+    SSFGObj_t *foundParent = NULL;
+    SSFGObj_t *foundChild = NULL;
+    SSFGPath_t findPath[SSF_GOBJ_CONFIG_MAX_IN_DEPTH + 1];
+
+    SSF_REQUIRE(root != NULL);
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(strBuf != NULL);
+    SSF_REQUIRE(sectionOut != NULL);
+
+    /* Is the section name empty or too long for the buffer? */
+    if ((context->sectionLen == 0) || (context->sectionLen > SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE))
+    {
+        /* Yes, invalid */
+        return false;
+    }
+    /* No, null-terminate section name */
+    memcpy(strBuf, context->section, context->sectionLen);
+    strBuf[context->sectionLen] = 0;
+
+    /* Look for existing section object in root */
+    memset(findPath, 0, sizeof(findPath));
+    SSF_GPATH_SET_KEY(findPath[0], strBuf);
+    /* Does a root child with this name already exist? */
+    if (SSFGObjFindPath(root, findPath, &foundParent, &foundChild))
+    {
+        /* Yes, is it a global name, which would hide the section from a path? */
+        if (SSFGObjGetType(foundChild) != SSF_OBJ_TYPE_OBJECT)
+        {
+            /* Yes, invalid (INI-4) */
+            return false;
+        }
+        /* No, reuse existing section */
+        *sectionOut = foundChild;
+        return true;
+    }
+    /* No, create new section object */
+    if (SSFGObjInit(&child, maxChildren) == false) return false;
+    if ((SSFGObjSetLabel(child, strBuf) == false) || (SSFGObjSetObject(child) == false) ||
+        (SSFGObjInsertChild(root, child) == false))
+    {
+        SSFGObjDeInit(&child);
+        return false;
+    }
+    *sectionOut = child;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the name/value pair in context is added to section as a string child.         */
+/* strBuf (SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1 bytes) is scratch; on false nothing is added.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFINIGObjAddNameValue(SSFGObj_t *section, const SSFINIContext_t *context,
+                                    char *strBuf)
+{
+    SSFGObj_t *child = NULL;
+
+    SSF_REQUIRE(section != NULL);
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(strBuf != NULL);
+
+    /* Is the name empty or too long for the buffer? */
+    if ((context->nameLen == 0) || (context->nameLen > SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE))
+    {
+        /* Yes, invalid */
+        return false;
+    }
+    /* No, null-terminate name */
+    memcpy(strBuf, context->name, context->nameLen);
+    strBuf[context->nameLen] = 0;
+
+    /* Create child node */
+    if (SSFGObjInit(&child, 0u) == false) return false;
+    /* Is the label refused, or the value too long for the buffer? */
+    if ((SSFGObjSetLabel(child, strBuf) == false) ||
+        (context->valueLen > SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE))
+    {
+        /* Yes */
+        SSFGObjDeInit(&child);
+        return false;
+    }
+    /* No, null-terminate value and set as string */
+    if (context->valueLen > 0) memcpy(strBuf, context->value, context->valueLen);
+    strBuf[context->valueLen] = 0;
+    if ((SSFGObjSetString(child, strBuf) == false) ||
+        (SSFGObjInsertChild(section, child) == false))
+    {
+        SSFGObjDeInit(&child);
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if INI string successfully converted to gobjOut representation, else false.      */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobjOut, uint16_t maxChildren)
@@ -724,10 +824,6 @@ bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobjOut, uint16_t maxChildren
     SSFINIContext_t context;
     SSFGObj_t *root = NULL;
     SSFGObj_t *curSection = NULL;
-    SSFGObj_t *child = NULL;
-    SSFGObj_t *foundParent = NULL;
-    SSFGObj_t *foundChild = NULL;
-    SSFGPath_t findPath[SSF_GOBJ_CONFIG_MAX_IN_DEPTH + 1];
     char strBuf[SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1];
 
     SSF_REQUIRE(ini != NULL);
@@ -750,93 +846,24 @@ bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobjOut, uint16_t maxChildren
     /* Iterate over lines in INI string */
     while (_SSFINIFindNextLine(ini, &context))
     {
-        /* Found a section or name/value? */
-        if (_SSFINIParseLine(&context))
+        /* Is it a line other than a section or name/value? */
+        if (!_SSFINIParseLine(&context)) continue;
+        /* No, is it a section declaration that cannot be added? */
+        if ((context.name == NULL) &&
+            (!_SSFINIGObjAddSection(root, &context, maxChildren, strBuf, &curSection)))
         {
-            /* Is this a section declaration? */
-            if (context.name == NULL)
-            {
-                /* Is the section name empty or too long for the buffer? */
-                if ((context.sectionLen == 0) ||
-                    (context.sectionLen > SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE))
-                {
-                    /* Yes, invalid */
-                    SSFGObjDeInit(&root);
-                    return false;
-                }
-
-                /* Null-terminate section name */
-                memcpy(strBuf, context.section, context.sectionLen);
-                strBuf[context.sectionLen] = 0;
-
-                /* Look for existing section object in root */
-                memset(findPath, 0, sizeof(findPath));
-                SSF_GPATH_SET_KEY(findPath[0], strBuf);
-                foundParent = NULL;
-                foundChild = NULL;
-                /* Does a root child with this name already exist? */
-                if (SSFGObjFindPath(root, findPath, &foundParent, &foundChild))
-                {
-                    /* Yes, is it a global name, which would hide the section from a path? */
-                    if (SSFGObjGetType(foundChild) != SSF_OBJ_TYPE_OBJECT)
-                    {
-                        /* Yes, invalid (INI-4) */
-                        SSFGObjDeInit(&root);
-                        return false;
-                    }
-                    /* No, reuse existing section */
-                    curSection = foundChild;
-                }
-                else
-                {
-                    /* No, create new section object */
-                    child = NULL;
-                    if (SSFGObjInit(&child, maxChildren) == false)
-                    { SSFGObjDeInit(&root); return false; }
-                    if (SSFGObjSetLabel(child, strBuf) == false)
-                    { SSFGObjDeInit(&child); SSFGObjDeInit(&root); return false; }
-                    if (SSFGObjSetObject(child) == false)
-                    { SSFGObjDeInit(&child); SSFGObjDeInit(&root); return false; }
-                    if (SSFGObjInsertChild(root, child) == false)
-                    { SSFGObjDeInit(&child); SSFGObjDeInit(&root); return false; }
-                    curSection = child;
-                }
-            }
-            else
-            {
-                /* Name/value pair found; is the name empty or too long for the buffer? */
-                if ((context.nameLen == 0) ||
-                    (context.nameLen > SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE))
-                {
-                    /* Yes, invalid */
-                    SSFGObjDeInit(&root);
-                    return false;
-                }
-
-                /* Null-terminate name */
-                memcpy(strBuf, context.name, context.nameLen);
-                strBuf[context.nameLen] = 0;
-
-                /* Create child node */
-                child = NULL;
-                if (SSFGObjInit(&child, 0u) == false)
-                { SSFGObjDeInit(&root); return false; }
-                if (SSFGObjSetLabel(child, strBuf) == false)
-                { SSFGObjDeInit(&child); SSFGObjDeInit(&root); return false; }
-
-                /* Ensure value fits in buffer */
-                if (context.valueLen > SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE)
-                { SSFGObjDeInit(&child); SSFGObjDeInit(&root); return false; }
-
-                /* Null-terminate value and set as string */
-                if (context.valueLen > 0) memcpy(strBuf, context.value, context.valueLen);
-                strBuf[context.valueLen] = 0;
-                if (SSFGObjSetString(child, strBuf) == false)
-                { SSFGObjDeInit(&child); SSFGObjDeInit(&root); return false; }
-                if (SSFGObjInsertChild(curSection, child) == false)
-                { SSFGObjDeInit(&child); SSFGObjDeInit(&root); return false; }
-            }
+            /* Yes, invalid */
+            SSFGObjDeInit(&root);
+            return false;
         }
+        /* No, is it a name/value pair that cannot be added? */
+        if ((context.name != NULL) && (!_SSFINIGObjAddNameValue(curSection, &context, strBuf)))
+        {
+            /* Yes, invalid */
+            SSFGObjDeInit(&root);
+            return false;
+        }
+        /* No */
     }
 
     *gobjOut = root;

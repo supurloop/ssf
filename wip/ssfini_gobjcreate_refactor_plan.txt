@@ -1,0 +1,57 @@
+SSFINI GOBJ CREATE REFACTOR PLAN
+================================
+Date   : 2026-12-22
+Scope  : _codec/ssfini.c: SSFINIGObjCreate, CC 23 (INI text to a generic object: sections as
+         objects under the root, name=value lines as string children of the current section,
+         a section repeated reuses its object, a global name hiding a section is refused).
+Goal   : CC <= 20; for every INI and maxChildren, and every allocation that can fail, the same
+         result, the same object tree, the same heap calls in the same order, and nothing left
+         allocated on failure; no larger peak stack.
+Status : DONE (C1-C2).
+
+Baseline (M4, HEAD bad2a487)
+  text 3081 B (ssfini.o). SSFINIGObjCreate frame 408 B, peak 464 B. Test: ssfini_ut passes.
+
+C1. A section line (name checked and copied, the root searched, a global name of that name
+    refused, else the section reused or created and inserted) is
+    _SSFINIGObjAddSection(root, context, maxChildren, strBuf, sectionOut). It frees the child
+    it made when it fails; the caller frees the root.
+C2. A name=value line (name checked and copied, a string child made, labelled, its value
+    checked and set, inserted into the current section) is
+    _SSFINIGObjAddNameValue(section, context, strBuf), likewise.
+
+Checks: ssfini_ut, ssfgobj_ut; warning builds (default, unit test off, a small
+SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE); mutants; M4 text, frame and peak; namecheck; columns.
+Differential: old and new ssfini.c each with a test-only wrapper (every other global made
+  local), over one ssfgobj built with SSF_MALLOC / SSF_FREE routed to a recorder that can fail
+  the Nth allocation. Generated INI text (sections, repeated and empty sections, names before
+  any section, a name equal to a section name in either order, empty and over-long names,
+  sections and values at and past the string limit, comments, blank lines, CR LF and LF, junk,
+  past SSF_INI_CONFIG_MAX_IN_LEN) with maxChildren 0..4; each run first unfailed, then with
+  every allocation it made failed in turn. Result, the tree (labels, types, strings, order),
+  the heap call sequence (malloc sizes and which block each free releases) and
+  SSFGObjIsMemoryBalanced compared.
+
+Results
+  CC: SSFINIGObjCreate 23 -> 10; _SSFINIGObjAddSection 9, _SSFINIGObjAddNameValue 9.
+  M4: text 3081 -> 3117 B; both helpers inlined, SSFINIGObjCreate frame 408 B and peak 464 B
+  unchanged.
+  Test: ssfini_ut and ssfgobj_ut pass on the old and new ssfini.c with the new cases; warning
+  builds (default, unit test off, MAX_STR_SIZE 8, GObj off; ssfini_ut default and MAX_STR_SIZE
+  8) clean; namecheck clean; no lines over 100 columns.
+
+Mutants: 24 on the new code; 18 caught, 6 more by new cases.
+  New blocks in ssfini_ut, both passing on the old code: a section, name and value each of
+  exactly SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE parse, each one byte longer is refused (s_ge, n_ge,
+  n_vge: only a value one over was tested); with maxChildren 1, a second section or a second
+  name is refused with memory balanced, and one of each parses (s_nofree, n_nofree: the child
+  left allocated when its insert fails).
+
+Differential: 480 M generated INIs in 24 shards (sections, names and values from a small set so
+  that sections repeat and names meet section names in either order, empty, " sp ", or 254..258
+  characters; comments, blank lines, junk, CR LF; some past SSF_INI_CONFIG_MAX_IN_LEN), with
+  maxChildren 8 or 0..4; each run unfailed and then with each of its allocations failed in
+  turn: 2.87 G runs, 279 M INIs accepted unfailed; 0 diffs in result, whether *gobjOut was
+  written, the tree (types, labels, strings, in iteration order), the heap call sequence and
+  SSFGObjIsMemoryBalanced (never false). Every mutant gives diffs (s_type by an SSF assertion
+  in ssfgobj).

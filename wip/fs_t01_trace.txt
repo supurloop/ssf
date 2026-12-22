@@ -39,7 +39,7 @@ C08   Flash rules
       ssffsr_C08_LR04                 _SSFFSRUTAppendFail
 C09   Verified writes
       ssffs_C09_erase                 _SSFFSUTFormat
-      ssffs_C09_prog                  _SSFFSUTFaultSweep
+      ssffs_C09_prog                  _SSFFSUTRemoveVoid
       ssffsr_C09_LR16_blank           _SSFFSRUTFormat
       ssffsr_C09_prog                 _SSFFSRUTAppendFail
 C10   Damage does not stop the volume
@@ -53,7 +53,7 @@ C11   Build and volume compatibility
       ssffsr_C11_ver                  _SSFFSRUTMount
 C12   Thread safety
       ssffs_C12_lock                  _SSFFSUTEncrypt
-      ssffs_C12_rel                   _SSFFSUTReadWrongSlot, _SSFFSUTModel
+      ssffs_C12_rel                   _SSFFSUTFormatCutFull, _SSFFSUTModel
       ssffs_C12_size                  item 17
       ssffsr_C12_lock                 _SSFFSRUTThreads
       ssffsr_C12_stat                 item 17
@@ -73,9 +73,9 @@ AR02  Atomic replace
       ssffs_AR02_mask                 _SSFFSUTMountVersions, _SSFFSUTModel
 AR03  A failed change is not made
       ssffs_AR03_older                _SSFFSUTWriteFaults
-      ssffs_AR03_seq                  _SSFFSUTDeviceLanded
+      ssffs_AR03_seq                  _SSFFSUTDeviceRetryCut
 AR04  Isolation between files
-      ssffs_AR04                      _SSFFSUTReadOnce, _SSFFSUTModel
+      ssffs_AR04                      _SSFFSUTMaxWriteTomb, _SSFFSUTModel
 AR05  Marginal records never win
       ssffs_AR05_AR11_anybit          _SSFFSUTMountVersions
       ssffs_AR05_AR11_lateerase       _SSFFSUTVoid
@@ -89,14 +89,14 @@ AR05  Marginal records never win
       ssffs_AR05_obs                  _SSFFSUTSequenceObsolete
 AR06  Damaged content is detected
       ssffs_AR06                      argued in the README
-      ssffs_AR06_both                 _SSFFSUTWriteSame
+      ssffs_AR06_both                 _SSFFSUTFallbackGone
 AR07  Fallback to the previous version
       ssffs_AR07_ok                   _SSFFSUTMountExtentBounds
-      ssffs_AR07_wipe                 _SSFFSUTWriteSame
+      ssffs_AR07_wipe                 _SSFFSUTFallbackGone
 AR08  One decay event damages at most one file
       ssffs_AR08_copy                 _SSFFSUTDecayedSource
       ssffs_AR08_hdr                  _SSFFSUTFormat
-      ssffs_AR08_tomb2                _SSFFSUTMountSuspect
+      ssffs_AR08_tomb2                _SSFFSUTMountSuspect, _SSFFSUTForeignErase
 AR09  The volume stays mountable
       ssffs_AR09_cut                  _SSFFSUTFormatCutNoHeader
       ssffs_AR09_keep                 _SSFFSUTHeaderKept
@@ -131,7 +131,7 @@ AR15  Unchanged write costs nothing
 AR16  Listing is stable
       ssffs_AR16                      _SSFFSUTMountBasic
 AR17  Worn sectors are fenced off and reported
-      ssffs_AR17                      _SSFFSUTEraseVerifyFailTomb
+      ssffs_AR17                      _SSFFSUTEraseFailTwo
 AR18  Counter exhaustion is safe
       ssffs_AR18_gen                  _SSFFSUTFormat
       ssffs_AR18_seq                  _SSFFSUTSequence64
@@ -189,7 +189,7 @@ AS10  File records, deletion records and headers are authentic
       ssffs_AS10_g_erasecount_lost    _SSFFSUTAuth
       ssffs_AS10_h_mismatch_order     _SSFFSUTAuth
       ssffs_AS10_i_no_retry           _SSFFSUTNoAnswer
-      ssffs_AS10_j_best_salt_last     _SSFFSUTAuth
+      ssffs_AS10_j_best_salt_last     _SSFFSUTAuth, _SSFFSUTForeignErase
       ssffs_AS10_k_live_unchecked     argued in the README
 LR01  Durability
       ssffsr_LR01_LR02_torn           _SSFFSRUTMountTorn

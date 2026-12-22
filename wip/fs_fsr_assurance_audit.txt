@@ -10,7 +10,7 @@ no check refuted it; it is not a proof.
 Test: PROVEN (repo tests exercise it, with an oracle of their own, and fail when the mechanism is
 removed), PARTLY (some class, oracle or control missing; the row says which), NONE. "Mutant" is a
 copy of the module with one mechanism removed. It counts as caught when the repo unit test fails;
-which test claims the entry is not recorded anywhere (T01).
+the tests that catch each are in wip/fs_t01_trace.txt (T01).
 
 =====================================================================================================
 FINDINGS
@@ -461,7 +461,12 @@ C15 Changed with FSR-8: ssffsr.md now allows overlapping Mounts of different vol
 =====================================================================================================
 T  TEST INFRASTRUCTURE
 =====================================================================================================
-T01 NOT MET. No table from entries to tests.
+T01 MET since T01 S5 (wip/fs_t01_plan.txt). wip/fs_t01_trace.txt lists each of the 76 entries with
+     its mutants and the unit tests that catch each (203 rows), generated from a TRACE run of
+     unittest/tools/mutants/run.sh by trace.py, which refuses a mutant that must be caught and has no
+     test. C13, AS09 and LS10 have no mutant; the README says why. The 49 Limits and N lines are by
+     hand: 31 pinned by a named test, 10 not observable with the reason, 8 pointing to other rows.
+     Writing the tests that were missing found FS-36 and the AR07 wording on Size.
 T02 PARTLY. 18 unit-test configurations ran: all pass (ssffs at PU 1 with an 8-byte work buffer
      needs 103 s; it was run to the end after the FS-31 fix). At 512-byte sectors the ssffs test
      skips most cases: it caught 18 of the 66 ssffs mutants there, against 58 at PU 16 and 4 KB.

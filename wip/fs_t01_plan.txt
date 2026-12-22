@@ -1,7 +1,7 @@
 SSFFS AND SSFFSR: T01 TRACEABILITY (audit item 15)
 ==================================================
 Plan date  : 2026-12-21
-Status     : In progress. S1 1d3925d1, S2 327f6460, S3 done, S4 done (no row GAP or PART).
+Status     : Done. S1 1d3925d1, S2 327f6460, S3, S4 c81ad5f0 (no row GAP or PART), S5 (audit).
 Scope      : wip/fs_fsr_assurance_spec.txt T01: each C, AR, AS, LR and LS entry names the tests that
              cover it, and each Limits and N line that can be observed has a test that pins the
              documented behaviour.

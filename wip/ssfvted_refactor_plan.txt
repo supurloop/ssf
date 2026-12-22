@@ -1,0 +1,51 @@
+SSFVTED REFACTOR PLAN
+=====================
+Date   : 2026-12-22
+Scope  : _ui/ssfvted.c (389 lines). Over CC 20: SSFVTEdProcessChar 31. Caller: ssfcli.
+Goal   : CC <= 20; the same return, *escOut, context (line, cursor, length, escape state) and
+         terminal output for every byte stream; public API unchanged; no larger peak stack.
+Status : DONE (V1-V2); one earlier bug found, not changed (see the end).
+
+Baseline (M4, HEAD a759739f)
+  text 947 B. Peak SSFVTEdProcessChar 24 B (16 own + _SSFVTEdHandleLeft 8).
+  Test: ssfvted_ut and ssfcli_ut pass.
+
+V1. Each escape state is a helper: _SSFVTEdIdle, _SSFVTEdEsc, _SSFVTEdCsi, _SSFVTEdCsiIgnore,
+    _SSFVTEdSs3; SSFVTEdProcessChar dispatches on the state.
+V2. The final bytes CSI and SS3 share (Up, Down, Right, Left, and ESC restarting) are
+    _SSFVTEdFinal, which reports whether it handled the byte; CSI then treats parameter /
+    intermediate bytes, SS3 abandons.
+
+Checks: ssfvted_ut, ssfcli_ut; mutants; M4 text and peak; warning builds; namecheck; lines
+<= 100 columns.
+Differential: old and new ssfvted.c in one binary (old public names renamed). Random byte
+  streams biased to ESC, '[', 'O', arrows, parameter bytes, BS / DEL, CR, Ctrl-C and printable
+  characters, into old and new contexts with line sizes 1 to 40; Reset / Set interleaved.
+  Compared after every byte: return, *escOut, the context and line buffer, and the bytes
+  written to the terminal.
+
+Results
+  CC: SSFVTEdProcessChar 31 -> 6; new helpers at most 7 (_SSFVTEdIdle). Highest in the file
+  now 7.
+  M4: text 947 -> 955 B; peak SSFVTEdProcessChar 24 B unchanged.
+  Test: ssfvted_ut and ssfcli_ut pass; warning build clean; namecheck clean. The one line over
+  100 columns (in SSFVTEdSet, from before) is wrapped.
+
+Pins (the ignored-sequence table; pass on the old code via OVR): ESC [ SP A (a space starts
+  an ignored run), ESC [ 1 @ ('@' ends it), ESC [ 1 0x1F (a control character ends it),
+  ESC O 1 (a parameter byte abandons SS3); each leaves the line as it was, and the next key
+  is typed.
+
+Mutants: 26 on the new code; 22 caught first, the other 4 caught by the pins; none equivalent.
+
+Differential: 160 M random key streams in 8 shards (up to 400 keys each, line sizes 1 to 40,
+  Reset and Set interleaved): 31.9 G bytes, 1.7 G returns, 0 diffs in return, *escOut,
+  cursor, length, escape state, line buffer and terminal output.
+
+Found, not changed (it predates this work): SSFVTEdSet() copies cmdStrSize bytes as they are
+  (ssfvted.md: "the first cmdStrSize bytes"), so a command with a NUL inside leaves bytes
+  after the line's terminator. A Right arrow at the end of the line then writes a space over
+  that NUL, and strlen() runs past the line buffer: ASan reports a heap over-read in
+  _SSFVTEdHandleRight on HEAD a759739f for Set("\0bc", 3) on a 4-byte line, 'x', Right.
+  ssfcli is not affected (it passes strlen() of a history entry). The differential runs
+  without embedded NULs; with them, old and new both over-read alike.

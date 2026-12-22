@@ -138,9 +138,12 @@ static bool _SSFVTEdUTSendSS3(SSFVTEdContext_t *context, uint8_t code, SSFVTEdEs
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFVTEdUTIgnored(void)
 {
-    /* Delete, F5, F1 (SS3 and Linux console), Ctrl-Up, Ctrl-Right, Home, private, intermediate */
+    /* Delete, F5, F1 (SS3 and Linux console), Ctrl-Up, Ctrl-Right, Home, private, intermediate; */
+    /* an intermediate space before a final byte, '@' and a control character each ending a     */
+    /* parameter run, and a parameter byte abandoning SS3                                       */
     static const char *seqs[] = { "\x1b[3~", "\x1b[15~", "\x1bOP", "\x1b[[A", "\x1b[1;5A",
-                                  "\x1b[1;5C", "\x1b[H", "\x1b[?1;2c", "\x1b[0 q" };
+                                  "\x1b[1;5C", "\x1b[H", "\x1b[?1;2c", "\x1b[0 q", "\x1b[ A",
+                                  "\x1b[1@", "\x1b[1\x1f", "\x1bO1" };
     SSFVTEdContext_t ctx;
     SSFVTEdEscCode_t escOut = SSF_VTED_ESC_CODE_MIN;
     char lineBuf[SSF_VTED_UT_LINE_SIZE];

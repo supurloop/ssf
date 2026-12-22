@@ -199,6 +199,170 @@ static void _SSFVTEdHandlePrintable(SSFVTEdContext_t *context, uint8_t inChar)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Handles inChar with no escape sequence in progress; returns true with *escOut set for Enter  */
+/* and Ctrl-C.                                                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFVTEdIdle(SSFVTEdContext_t *context, uint8_t inChar, SSFVTEdEscCode_t *escOut)
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(escOut != NULL);
+
+    /* ESC introducer? */
+    if (inChar == SSF_VTED_IN_ESC)
+    {
+        context->escState = SSF_VTED_ESC_STATE_ESC;
+    }
+    /* Backspace (0x08 or 0x7F)? */
+    else if ((inChar == SSF_VTED_IN_BS) || (inChar == SSF_VTED_IN_BS_ALT))
+    {
+        _SSFVTEdHandleBs(context);
+    }
+    /* Enter? */
+    else if (inChar == SSF_VTED_IN_CR)
+    {
+        *escOut = SSF_VTED_ESC_CODE_ENTER;
+        return true;
+    }
+    /* Ctrl-C? */
+    else if (inChar == SSF_VTED_IN_CTRLC)
+    {
+        *escOut = SSF_VTED_ESC_CODE_CTRLC;
+        return true;
+    }
+    /* Printable? */
+    else if (isprint(inChar))
+    {
+        _SSFVTEdHandlePrintable(context, inChar);
+    }
+    /* Else: silently ignore */
+    else { /* Ignored */ }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Handles inChar after ESC.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFVTEdEsc(SSFVTEdContext_t *context, uint8_t inChar)
+{
+    SSF_REQUIRE(context != NULL);
+
+    /* CSI -- Control Sequence Introducer */
+    if (inChar == SSF_VTED_IN_CSI)
+    {
+        context->escState = SSF_VTED_ESC_STATE_CSI;
+    }
+    /* SS3 -- xterm application cursor keys mode */
+    else if (inChar == SSF_VTED_IN_SS3)
+    {
+        context->escState = SSF_VTED_ESC_STATE_SS3;
+    }
+    /* Another ESC restarts the sequence -- stay in ESC state */
+    else if (inChar == SSF_VTED_IN_ESC)
+    {
+        /* No state change */
+    }
+    /* Malformed sequence; abandon */
+    else
+    {
+        context->escState = SSF_VTED_ESC_STATE_IDLE;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Handles the final bytes CSI and SS3 share: arrows end the sequence (Up and Down returned as  */
+/* *escOut via *retOut), ESC restarts it. Returns false, changing nothing, for any other byte.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFVTEdFinal(SSFVTEdContext_t *context, uint8_t inChar, SSFVTEdEscCode_t *escOut,
+                          bool *retOut)
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(escOut != NULL);
+    SSF_REQUIRE(retOut != NULL);
+
+    switch (inChar)
+    {
+    case SSF_VTED_IN_UP:
+        *escOut = SSF_VTED_ESC_CODE_UP;
+        *retOut = true;
+        context->escState = SSF_VTED_ESC_STATE_IDLE;
+        break;
+    case SSF_VTED_IN_DOWN:
+        *escOut = SSF_VTED_ESC_CODE_DOWN;
+        *retOut = true;
+        context->escState = SSF_VTED_ESC_STATE_IDLE;
+        break;
+    case SSF_VTED_IN_RIGHT:
+        _SSFVTEdHandleRight(context);
+        context->escState = SSF_VTED_ESC_STATE_IDLE;
+        break;
+    case SSF_VTED_IN_LEFT:
+        _SSFVTEdHandleLeft(context);
+        context->escState = SSF_VTED_ESC_STATE_IDLE;
+        break;
+    case SSF_VTED_IN_ESC:
+        /* Restart */
+        context->escState = SSF_VTED_ESC_STATE_ESC;
+        break;
+    default:
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Handles inChar after ESC '[' (CSI); returns true with *escOut set for Up and Down.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFVTEdCsi(SSFVTEdContext_t *context, uint8_t inChar, SSFVTEdEscCode_t *escOut)
+{
+    bool retVal = false;
+
+    SSF_REQUIRE(context != NULL);
+
+    if (_SSFVTEdFinal(context, inChar, escOut, &retVal)) return retVal;
+    /* Parameter or intermediate byte, or '[' of a Linux console function key? */
+    if (((inChar >= 0x20u) && (inChar <= 0x3fu)) || (inChar == SSF_VTED_IN_CSI))
+    {
+        /* Yes, no such sequence is recognized; ignore the rest of it too */
+        context->escState = SSF_VTED_ESC_STATE_CSI_IGNORE;
+    }
+    /* No, malformed or unsupported CSI final byte; abandon */
+    else context->escState = SSF_VTED_ESC_STATE_IDLE;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Handles inChar inside an unrecognized CSI sequence being ignored.                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFVTEdCsiIgnore(SSFVTEdContext_t *context, uint8_t inChar)
+{
+    SSF_REQUIRE(context != NULL);
+
+    /* Restart? */
+    if (inChar == SSF_VTED_IN_ESC) context->escState = SSF_VTED_ESC_STATE_ESC;
+    /* Final byte, or malformed? */
+    else if ((inChar < 0x20u) || (inChar > 0x3fu)) context->escState = SSF_VTED_ESC_STATE_IDLE;
+    /* Else: another parameter or intermediate byte, ignored */
+    else { /* Ignored */ }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Handles inChar after ESC 'O' (SS3); returns true with *escOut set for Up and Down.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFVTEdSs3(SSFVTEdContext_t *context, uint8_t inChar, SSFVTEdEscCode_t *escOut)
+{
+    bool retVal = false;
+
+    SSF_REQUIRE(context != NULL);
+
+    /* Any other byte abandons the sequence */
+    if (_SSFVTEdFinal(context, inChar, escOut, &retVal) == false)
+    {
+        context->escState = SSF_VTED_ESC_STATE_IDLE;
+    }
+    return retVal;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Sync line with terminal, returns true if unhandled ESC detected + sets codeOut, else false.   */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFVTEdProcessChar(SSFVTEdContext_t *context, uint8_t inChar, SSFVTEdEscCode_t *escOut)
@@ -211,135 +375,20 @@ bool SSFVTEdProcessChar(SSFVTEdContext_t *context, uint8_t inChar, SSFVTEdEscCod
     switch (context->escState)
     {
     case SSF_VTED_ESC_STATE_IDLE:
-        /* ESC introducer? */
-        if (inChar == SSF_VTED_IN_ESC)
-        {
-            context->escState = SSF_VTED_ESC_STATE_ESC;
-        }
-        /* Backspace (0x08 or 0x7F)? */
-        else if ((inChar == SSF_VTED_IN_BS) || (inChar == SSF_VTED_IN_BS_ALT))
-        {
-            _SSFVTEdHandleBs(context);
-        }
-        /* Enter? */
-        else if (inChar == SSF_VTED_IN_CR)
-        {
-            *escOut = SSF_VTED_ESC_CODE_ENTER;
-            retVal = true;
-        }
-        /* Ctrl-C? */
-        else if (inChar == SSF_VTED_IN_CTRLC)
-        {
-            *escOut = SSF_VTED_ESC_CODE_CTRLC;
-            retVal = true;
-        }
-        /* Printable? */
-        else if (isprint(inChar))
-        {
-            _SSFVTEdHandlePrintable(context, inChar);
-        }
-        /* Else: silently ignore */
+        retVal = _SSFVTEdIdle(context, inChar, escOut);
         break;
-
     case SSF_VTED_ESC_STATE_ESC:
-        /* CSI -- Control Sequence Introducer */
-        if (inChar == SSF_VTED_IN_CSI)
-        {
-            context->escState = SSF_VTED_ESC_STATE_CSI;
-        }
-        /* SS3 -- xterm application cursor keys mode */
-        else if (inChar == SSF_VTED_IN_SS3)
-        {
-            context->escState = SSF_VTED_ESC_STATE_SS3;
-        }
-        /* Another ESC restarts the sequence -- stay in ESC state */
-        else if (inChar == SSF_VTED_IN_ESC)
-        {
-            /* No state change */
-        }
-        /* Malformed sequence; abandon */
-        else
-        {
-            context->escState = SSF_VTED_ESC_STATE_IDLE;
-        }
+        _SSFVTEdEsc(context, inChar);
         break;
-
     case SSF_VTED_ESC_STATE_CSI:
-        switch (inChar)
-        {
-        case SSF_VTED_IN_UP:
-            *escOut = SSF_VTED_ESC_CODE_UP;
-            retVal = true;
-            context->escState = SSF_VTED_ESC_STATE_IDLE;
-            break;
-        case SSF_VTED_IN_DOWN:
-            *escOut = SSF_VTED_ESC_CODE_DOWN;
-            retVal = true;
-            context->escState = SSF_VTED_ESC_STATE_IDLE;
-            break;
-        case SSF_VTED_IN_RIGHT:
-            _SSFVTEdHandleRight(context);
-            context->escState = SSF_VTED_ESC_STATE_IDLE;
-            break;
-        case SSF_VTED_IN_LEFT:
-            _SSFVTEdHandleLeft(context);
-            context->escState = SSF_VTED_ESC_STATE_IDLE;
-            break;
-        case SSF_VTED_IN_ESC:
-            /* Restart */
-            context->escState = SSF_VTED_ESC_STATE_ESC;
-            break;
-        default:
-            /* Parameter or intermediate byte, or '[' of a Linux console function key? */
-            if (((inChar >= 0x20u) && (inChar <= 0x3fu)) || (inChar == SSF_VTED_IN_CSI))
-            {
-                /* Yes, no such sequence is recognized; ignore the rest of it too */
-                context->escState = SSF_VTED_ESC_STATE_CSI_IGNORE;
-            }
-            /* No, malformed or unsupported CSI final byte; abandon */
-            else context->escState = SSF_VTED_ESC_STATE_IDLE;
-            break;
-        }
+        retVal = _SSFVTEdCsi(context, inChar, escOut);
         break;
-
     case SSF_VTED_ESC_STATE_CSI_IGNORE:
-        /* Restart? */
-        if (inChar == SSF_VTED_IN_ESC) context->escState = SSF_VTED_ESC_STATE_ESC;
-        /* Final byte, or malformed? */
-        else if ((inChar < 0x20u) || (inChar > 0x3fu)) context->escState = SSF_VTED_ESC_STATE_IDLE;
-        /* Else: another parameter or intermediate byte, ignored */
+        _SSFVTEdCsiIgnore(context, inChar);
         break;
-
     case SSF_VTED_ESC_STATE_SS3:
-        switch (inChar)
-        {
-        case SSF_VTED_IN_UP:
-            *escOut = SSF_VTED_ESC_CODE_UP;
-            retVal = true;
-            context->escState = SSF_VTED_ESC_STATE_IDLE;
-            break;
-        case SSF_VTED_IN_DOWN:
-            *escOut = SSF_VTED_ESC_CODE_DOWN;
-            retVal = true;
-            context->escState = SSF_VTED_ESC_STATE_IDLE;
-            break;
-        case SSF_VTED_IN_RIGHT:
-            _SSFVTEdHandleRight(context);
-            context->escState = SSF_VTED_ESC_STATE_IDLE;
-            break;
-        case SSF_VTED_IN_LEFT:
-            _SSFVTEdHandleLeft(context);
-            context->escState = SSF_VTED_ESC_STATE_IDLE;
-            break;
-        case SSF_VTED_IN_ESC:
-            context->escState = SSF_VTED_ESC_STATE_ESC;
-            break;
-        default:
-            context->escState = SSF_VTED_ESC_STATE_IDLE;
-            break;
-        }
+        retVal = _SSFVTEdSs3(context, inChar, escOut);
         break;
-
     default:
         SSF_ERROR();
         break;
@@ -376,7 +425,8 @@ void SSFVTEdSet(SSFVTEdContext_t *context, SSFCStrIn_t cmdStr, size_t cmdStrSize
     SSF_REQUIRE(cmdStrSize < context->lineSize);
 
     context->writeStdoutFn(_SSFVTEdOutEscClrLine, sizeof(_SSFVTEdOutEscClrLine));
-    context->writeStdoutFn((const uint8_t *)SSF_VTED_PROMPT_BASE_STR, SSF_VTED_PROMPT_BASE_STR_SIZE);
+    context->writeStdoutFn((const uint8_t *)SSF_VTED_PROMPT_BASE_STR,
+                           SSF_VTED_PROMPT_BASE_STR_SIZE);
 
     memcpy(context->line, cmdStr, cmdStrSize);
     memset(&context->line[cmdStrSize], 0, context->lineSize - cmdStrSize);

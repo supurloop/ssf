@@ -506,7 +506,7 @@ static void _SSFHTTPHdrUTParseHead(void)
         "HTTP/1.1 101 x\r\nName : v\r\n\r\n", "HTTP/1.1 101 x\r\nName\t: v\r\n\r\n",
         "HTTP/1.1 101 x\r\n: v\r\n\r\n", "HTTP/1.1 101 x\r\nNa me: v\r\n\r\n",
         "HTTP/1.1 101 x\r\nName v\r\n\r\n", "HTTP/1.1 101 x\r\nName:\x01\r\n\r\n",
-        "HTTP/1.1 101 x\r\nName: a\x7f" "b\r\n\r\n",
+        ("HTTP/1.1 101 x\r\nName: a\x7f" "b\r\n\r\n"),
         "HTTP/1.1 101 x\r\nA: b\r\n c\r\n\r\n", "HTTP/1.1 101 x\r\nA: b\r\n\tc\r\n\r\n",
         "HTTP/1.1 101 x\r\nA: b\nC: d\r\n\r\n", "HTTP/1.1 101 x\r\nA: b\rC: d\r\n\r\n",
         "HTTP/1.1 101 x\r\nA: b\r\nX\r\n\r\n", "HTTP/1.1 101 x\r\nA\x80: b\r\n\r\n",

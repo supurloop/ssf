@@ -404,6 +404,29 @@ SSFUnitTest_t unitTests[] =
 #endif /* SSF_CONFIG_LPTASK_UNIT_TEST */
 };
 
+/* --------------------------------------------------------------------------------------------- */
+/* Prints unitTests[idx]'s result line, columns sized to the longest module and description.    */
+/* --------------------------------------------------------------------------------------------- */
+static void SSFPrintResult(size_t idx, bool passed, unsigned long long elapsed)
+{
+    size_t modW = 0;
+    size_t descW = 0;
+    size_t i;
+    size_t len;
+
+    SSF_REQUIRE(idx < sizeof(unitTests) / sizeof(SSFUnitTest_t));
+
+    for (i = 0; i < (sizeof(unitTests) / sizeof(SSFUnitTest_t)); i++)
+    {
+        len = strlen(unitTests[i].module);
+        if (len > modW) modW = len;
+        len = strlen(unitTests[i].description);
+        if (len > descW) descW = len;
+    }
+    printf("%*s (%*s) unit test...%s in %llus\r\n", (int)modW, unitTests[idx].module,
+           (int)descW, unitTests[idx].description, (passed ? "PASSED" : "FAILED"), elapsed);
+}
+
 #if !defined(_WIN32)
 /* Cap on concurrent worker processes regardless of host core count. */
 #define SSF_PARALLEL_MAX_WORKERS 64
@@ -547,9 +570,7 @@ static bool SSFFinishRun(SSFTestRun_t *run)
     elapsed = (SSFPortGetTick64() - run->start) / SSF_TICKS_PER_SEC;
     passed = (WIFEXITED(status) && (WEXITSTATUS(status) == 0));
 
-    printf("Running %20s (%30s) unit test...%s in %llus\r\n",
-           unitTests[run->idx].module, unitTests[run->idx].description,
-           (passed ? "PASSED" : "FAILED"), (unsigned long long)elapsed);
+    SSFPrintResult(run->idx, passed, (unsigned long long)elapsed);
     if (run->bufLen > 0) { (void)fwrite(run->buf, 1, run->bufLen, stdout); }
     (void)fflush(stdout);
     free(run->buf);
@@ -820,9 +841,7 @@ static bool SSFFinishRun(SSFTestRun_t *run)
     (void)CloseHandle(run->pipe);
     elapsed = (SSFPortGetTick64() - run->start) / SSF_TICKS_PER_SEC;
 
-    printf("Running %20s (%30s) unit test...%s in %llus\r\n",
-           unitTests[run->idx].module, unitTests[run->idx].description,
-           (passed ? "PASSED" : "FAILED"), (unsigned long long)elapsed);
+    SSFPrintResult(run->idx, passed, (unsigned long long)elapsed);
     if (run->bufLen > 0) { (void)fwrite(run->buf, 1, run->bufLen, stdout); }
     (void)fflush(stdout);
     free(run->buf);

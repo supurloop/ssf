@@ -5624,8 +5624,8 @@ static void _SSFHTTPCUTHelpers(void)
     {
         static const char *const resp[3] =
         {
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-            "4\r\n{\"a\"\r\n5\r\n:true\r\n1\r\n}\r\n0\r\n\r\n",
+            ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+            "4\r\n{\"a\"\r\n5\r\n:true\r\n1\r\n}\r\n0\r\n\r\n"),
             "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n01234567890123456789",
             "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n01234567890123456789",
         };

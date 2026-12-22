@@ -76,6 +76,7 @@ typedef struct
     SSFNetSockHandle_t sock;
     SSFNetSockState_t state;
     SSFNetSockType_t type;           /* Fixed by SSFNetSockInit() */
+    bool isShutWr;                   /* TCP sending side ended by shutdown() */
     uint16_t port;                   /* Host byte order */
     uint8_t lookup;                  /* Lookup slot while RESOLVING, else SSF_NETSOCK_NO_LOOKUP */
     uint8_t addrCount;               /* Resolved addresses in addrs */

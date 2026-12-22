@@ -13,3 +13,6 @@ unittest/ssffsr-p1*
 unittest/ssfnand-upper-p*
 unittest/tools/tlsc-interop/.cache/
 __pycache__/
+/.vs/
+/ssf/
+/x64/

@@ -1,0 +1,18 @@
+Control: Format with the counters used up refuses a header that never reads back, for good (FS-39).
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1944,6 +1944,11 @@
+             return false;
+         }
+ 
++        if (fails > 0)
++        {
++            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
++            return false;
++        }
+         /* Every sector but the new head first, so no old header outlives the new one. One that */
+         /* does not read back goes too: a cut restart may leave it so for good (FS-39)          */
+         for (i = 1; i < sectorCount; i++)

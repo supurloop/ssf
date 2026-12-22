@@ -765,15 +765,13 @@ static void _SSFFSRUTFormatRestart(void)
         SSF_ASSERT(counters.erases == SSF_FSR_UT_SECTORS);
         _SSFFSRUTCheckRestarted();
 
-        /* A header that cannot be read could hide the salt: DEVICE, no flash activity */
+        /* A header that never reads back, as a cut may leave it, does not stop the restart */
+        /* (FS-39)                                                                          */
         _SSFFSRUTExhausted(how);
         SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)SSF_FSR_SECTOR_SIZE));
-        SSFFSSimResetCounters(&_ssfFSRUTSim);
-        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) ==
-                   false);
-        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
-        SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
-        SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
+        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_OK);
+        _SSFFSRUTCheckRestarted();
     }
 
     /* A power cut anywhere in the restart: Format again leaves an empty volume */
@@ -818,9 +816,15 @@ static void _SSFFSRUTFormatRestart(void)
             SSF_ASSERT(outcome == SSF_FSR_OUTCOME_MISMATCH);
             SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
             SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
+
+            /* With another header unreadable the salt is still refused (FS-39) */
+            SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, 2u * (uint32_t)ss));
+            SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKey,
+                                    SSF_FSR_KEY_SIZE, _ssfFSRUTSalt, &outcome) == false);
+            SSF_ASSERT(outcome == SSF_FSR_OUTCOME_MISMATCH);
         }
 
-        /* A new salt: new keys, so the volume restarts encrypted */
+        /* A new salt: new keys, so the volume restarts encrypted, the bad header no obstacle */
         SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKey, SSF_FSR_KEY_SIZE,
                                 fresh, &outcome));
         SSF_ASSERT(_SSFFSRUTGetHeader(0, &hdr) && (hdr.flags == SSF_FSR_HEADER_FLAG_ENCRYPTED));

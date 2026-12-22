@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 216, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 217, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-216 mutants cover 74 of the 76 entries. The unit tests catch 189; the tools catch 18 more. The
+217 mutants cover 74 of the 76 entries. The unit tests catch 190; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -133,7 +133,7 @@ why.
 | LR12 | Reset is all or nothing | 2 | 2 |  |
 | LR13 | Flash that does not answer is not a blank volume | 7 | 6 | `ssffsr_LR13_noreread` |
 | LR14 | One bad read is not a loss | 8 | 6 | `ssffsr_LR14_failflag`, `ssffsr_LR14_norescan` |
-| LR15 | A lasting bad unit never stops the log | 1 | 1 |  |
+| LR15 | A lasting bad unit never stops the log | 2 | 2 |  |
 | LR16 | The spare is known blank before use | 2 | 2 |  |
 | LR17 | Even wear | 2 | 2 |  |
 | LR18 | Bounded work per call | 1 | 1 |  |

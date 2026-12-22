@@ -1943,14 +1943,9 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
             return false;
         }
-        /* Did a header not read back? It may hold the salt */
-        if (fails > 0)
-        {
-            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
-            return false;
-        }
 
-        /* Every sector but the new head first, so no old header outlives the new one */
+        /* Every sector but the new head first, so no old header outlives the new one. One that */
+        /* does not read back goes too: a cut restart may leave it so for good (FS-39)          */
         for (i = 1; i < sectorCount; i++)
         {
             if (_SSFFSREraseVerify(ctxOpt, i) == false)

@@ -393,6 +393,13 @@ example in `_opt/ssffsr_opt.h`):
   own range and `ctx`. **Lock the bus in the port** if volumes or drivers share it.
 - `SSF_FSR_SECTOR_SIZE` must be the erase size, and `SSF_FSR_PROGRAM_UNIT` the smallest program
   unit or a multiple up to 16.
+- **Check the port on the part** before first use: `tools/fsportcheck` (see `fsportcheck.h`;
+  build it with `SSF_FSPC_FOR_FSR` 1) runs on three scratch sectors, which it erases, and catches
+  a `READ` or `PROGRAM` that does not wait for an erase, a program that wraps at a page boundary
+  or changes bytes outside its range, an erase that reaches another sector, and an `IS_BUSY` that
+  stays set. It cannot see stale data returned as success, transient errors the port does not
+  retry, or ECC handling: those need fault injection on the part. A pass covers the paths it ran,
+  not the port.
 - **On SLC NAND:** use [`ssfnand`](ssfnand.md) as the port. Each sector is a virtual sector of
   the layer, so `SSF_FSR_SECTOR_SIZE` need not match the NAND block; options for NAND are in its
   [NAND profile](ssfnand.md#ex-profile).

@@ -498,7 +498,11 @@ T11 PARTLY. Operation counts are asserted; stack is measured by hand.
 T12 PARTLY. Failures repeat from the seed. No dated record of the long endurance runs was found.
 T13 MET. 67 examples in the three docs compile (tools/doccheck); the recipes format only on
      NOT_FORMATTED.
-T14 NOT MET. No port check for real hardware, and the docs do not say there is none.
+T14 MET. tools/fsportcheck checks P04 and P05 and part of P02 on three scratch sectors through the
+     port macros: blank erases, unit and page-crossing programs, neighbours untouched, READ and
+     PROGRAM waiting for an erase, IS_BUSY. run.sh passes it on ssffssim and ssfnand and fails 7
+     broken ports. ssffs.md and ssffsr.md Porting say what it cannot see: stale data as success,
+     retries, ECC (P03) and locking (P06) (wip/fs_t14_plan.txt).
 
 =====================================================================================================
 G  DECISIONS STILL TO CARRY OUT
@@ -510,6 +514,7 @@ Docs None: G02 to G11 carried out in 92fbb7d0.
 NOT TESTED
 =====================================================================================================
 - Real flash, ssfnand under these probes, ARM and other cross targets, 32-bit, big endian.
+  tools/fsportcheck has run only on the simulators.
 - Timing: instruction traces under qemu (tools/ctcheck), not cycles on hardware.
 - The full ssf suite passed on bca07e2e (2026-12-21), after all the fixes above: 81 of 81 modules,
   and ssffs-p1, ssffsr-p1 and ssfnand-upper-p1 and -p16. Before that it last passed on 69e9768.

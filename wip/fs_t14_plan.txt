@@ -1,0 +1,67 @@
+SSFFS AND SSFFSR: T14 PORT CHECK (audit item 16)
+================================================
+Plan date  : 2026-12-22
+Status     : Done (S1 and S2).
+Scope      : wip/fs_fsr_assurance_spec.txt T14: the port contract P02 to P05 has a check an
+             integrator can run on real hardware, or the docs say there is none.
+Base       : mqtt d5c07ec3
+
+1  DECISIONS
+------------
+D1  (2026-12-22) A port check an integrator compiles with the port and runs on a scratch range of
+    the real flash, plus docs. Not chosen: docs only; docs now and the tool later.
+D2  (2026-12-22) tools/fsportcheck, with a host run.sh, like tools/fsfuzz; not a _storage module
+    and not a unit-test helper.
+D3  (2026-12-22) Through the SSF_FS_PORT_ macros (SSF_FSR_PORT_ with SSF_FSPC_FOR_FSR 1), as the
+    module compiles them; not a function-pointer struct.
+
+2  WHAT IT CHECKS
+-----------------
+Destructive, on a scratch range of at least 3 sectors that no volume uses. Each check returns at
+its first failure with the check's number and the offset; nothing is printed (the caller reports).
+
+  K1  ERASE_START returns true; IS_BUSY is false within a caller-given poll bound; the sector reads
+      all 0xFF, in one read and in reads of 1 byte and of odd lengths at odd offsets.       (P04)
+  K2  Programs of one program unit, of a page, and of runs that cross every page boundary (the
+      page size is a parameter; 0 means none), each read back equal.                   (P04, P02)
+  K3  Bytes around each program, and the neighbour sectors filled with a sentinel before, are
+      unchanged after programs and after an erase of the middle sector.                     (P05)
+  K4  A sector filled with a pattern, then ERASE_START and at once a READ in it: the read returns
+      all 0xFF (it waited for the erase). The same with a PROGRAM at once: it reads back as
+      programmed after IS_BUSY is false.                                                    (P04)
+  K5  IS_BUSY: true at least once after a non-blocking ERASE_START, or false throughout for a
+      blocking one (the docs allow both); never true with no erase started.                (P04)
+  K6  ERASE_START on an offset that is not sector-aligned is not part of the contract: not run.
+
+Not checkable without fault injection on the part, and said so in the docs: P02 stale or partial
+data reported as success, its retries; P03 uncorrectable ECC returning false. P06 (bus lock) is a
+system property. A pass is evidence for the paths it ran, not a proof of the port.
+
+3  TESTS OF THE CHECK
+---------------------
+  - Passes on ssffssim (erase at once and 5 busy polls, with and without pages) and on ssfnand over
+    ssfnandsim; the SSF_FS_PORT_ macros at PU 1 and 16, the SSF_FSR_PORT_ macros at ssffsr's
+    defaults and at PU 16 with 4 KB sectors.
+  - Controls, each a port wrapper around ssffssim, each failing its check: a READ that does not
+    wait (returns the pre-erase bytes), a PROGRAM that does not wait (lands before the erase
+    finishes), a PROGRAM that wraps at a page boundary, a PROGRAM that also clears a bit of the
+    byte after the range, an ERASE_START that also erases the next sector, an IS_BUSY that stays
+    true, a READ that returns 0xFF for one programmed byte.
+
+4  DOCS
+-------
+  - The tool's own page: what each check covers, how to run it, its scratch range and bounds.
+  - ssffs.md and ssffsr.md Porting: run the check on the part before first use; what it cannot see.
+  - Audit T14 row and the spec's T14 line if wording changes.
+
+5  STEPS
+--------
+S1  The check and its host tests (controls first shown failing), at PU 1 and 16.
+S2  Docs; audit T14.
+Commits: one per step, each diff shown first.
+
+6  RESULTS
+----------
+tools/fsportcheck/run.sh (ASan, UBSan, -Werror): 6 configurations pass in 8 s; each control fails
+with its own code (READ_NO_WAIT, PROGRAM_NO_WAIT, MISMATCH for the wrap, the overrun and the blank
+byte, DISTURBED for the next-sector erase, IDLE_BUSY). Not run on real flash.

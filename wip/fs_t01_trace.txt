@@ -405,8 +405,9 @@ N03  PINNED   _SSFFSUTEncrypt: fixed tags and ciphertext images; the same conten
 N04  SEE      AS02, LS02, LS03.
 N05  SEE      AS04, AS10, LS06.
 N06  NOT OBS  An attacker can always erase; no module behaviour.
-N07  PART     _SSFFSRUTCraftedCursor: a crafted CRC-valid header is taken on a plain volume. GAP:
-              the same for ssffs.
+N07  PINNED   _SSFFSRUTCraftedCursor: a crafted CRC-valid header is taken on a plain volume.
+              _SSFFSUTCrafted: on a plain ssffs volume, forged CRC-valid records count: a newer
+              version replaces a file, a deletion pair removes one, a new name appears; Mount OK.
 N08  PART     _SSFFSUTMountHeaderCopies: a flip in both header copies loses the sector. GAP: several
               files damaged; both deletion copies hit bringing a removed file back; NOT_FORMATTED
               from decay.

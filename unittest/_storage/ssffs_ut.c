@@ -6378,6 +6378,41 @@ static void _SSFFSUTVoidCut(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a plain volume has no protection against forgery (N07): records an attacker   */
+/* adds with valid CRCs count. A newer version replaces a file, a deletion pair removes one and */
+/* a new name appears, all reading OK, with Mount OK.                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCrafted(void)
+{
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+
+    _ssfFSUTKeyOpt = NULL;
+    _SSFFSUTFormattedN(3u);
+    _SSFFSUTAddFile(1, "a", 1, 100);
+    _SSFFSUTAddFile(1, "b", 2, 50);
+    _SSFFSUTRemountRaw(&vol, 3u);
+    _SSFFSUTCheckImageFile(&vol, "a", 100u, 1u);
+    _SSFFSUTCheckImageFile(&vol, "b", 50u, 2u);
+    SSFFSUnmount(&vol);
+
+    /* Forged records, each with valid CRCs, in another sector */
+    _SSFFSUTAddFile(2, "a", 9, 80);
+    _SSFFSUTAddTomb(2, "b", 10);
+    _SSFFSUTAddTomb(2, "b", 10);
+    _SSFFSUTAddFile(2, "evil", 11, 30);
+    SSF_ASSERT(_SSFFSUTMount(&vol, 3u, &outcome));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckImageFile(&vol, "a", 80u, 9u);
+    _SSFFSUTCheckAbsent(&vol, "b");
+    _SSFFSUTCheckImageFile(&vol, "evil", 30u, 11u);
+    SSF_ASSERT(_SSFFSCheckForTest(&vol));
+    SSFFSUnmount(&vol);
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that there is no secure delete (N02), plain and encrypted: the stored bytes of a   */
 /* replaced version, and of a removed file, stay on flash as stored, also after a remount.       */
 /* --------------------------------------------------------------------------------------------- */
@@ -10865,6 +10900,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTOutage();
     _SSFFSUTVoid();
     _SSFFSUTNoWipe();
+    _SSFFSUTCrafted();
     _SSFFSUTRemove();
     _SSFFSUTRemoveSmallRoom();
     _SSFFSUTSpace();

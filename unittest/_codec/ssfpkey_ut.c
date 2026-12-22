@@ -187,6 +187,23 @@ static void _UTSEC1(_UTDer_t *out, uint8_t version, const uint8_t *scalar, size_
     _UTWrap(out, 0x30u, &seq);
 }
 
+/* SEC 1 ECPrivateKey: version 1, the 32-byte scalar priv, then tail as raw bytes. */
+static void _UTSEC1Tail(_UTDer_t *out, const uint8_t *priv, const _UTDer_t *tail)
+{
+    _UTDer_t seq;
+
+    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(priv != NULL);
+    SSF_REQUIRE(tail != NULL);
+
+    memset(&seq, 0, sizeof(seq));
+    _UTInt(&seq, 1u);
+    _UTTLV(&seq, 0x04u, priv, 32u);
+    _UTPut(&seq, tail->b, tail->len);
+    memset(out, 0, sizeof(*out));
+    _UTWrap(out, 0x30u, &seq);
+}
+
 /* PKCS#8: version, AlgorithmIdentifier, OCTET STRING inner, raw extra bytes; paramsTag 0 = none. */
 static void _UTPKCS8(_UTDer_t *out, uint8_t version, const uint8_t *oid, size_t oidLen,
                      uint8_t paramsTag, const uint8_t *paramsOpt, size_t paramsLen,
@@ -1398,6 +1415,8 @@ void SSFPKeyUnitTest(void)
     _UTRefuseDER(d.b, d.len);                                              /* version 2 */
     _UTSEC1(&d, 1u, _pkP256Priv, 32u, NULL, 0, _pkP256Pub, 65u);
     _UTRefuseDER(d.b, d.len);                          /* standalone SEC 1 needs the curve */
+    _UTSEC1(&d, 1u, _pkP384Priv, 48u, NULL, 0, _pkP384Pub, 97u);
+    _UTRefuseDER(d.b, d.len);                          /* ... whatever the scalar's size */
 
     /* An RSA key with an empty body, PKCS#1 (PEM) and PKCS#8 (DER and PEM) */
     _UTRefusePEM("-----BEGIN RSA PRIVATE KEY-----\n-----END RSA PRIVATE KEY-----\n",
@@ -1464,6 +1483,90 @@ void SSFPKeyUnitTest(void)
         _UTRefuseDER(d.b, d.len);
         _UTSEC1(&d, 1u, _pkP256Priv, 32u, _utOidP256, sizeof(_utOidP256), _pkP256Pub, 65u);
         SSF_ASSERT(SSFPKeyDecodeDER(d.b, d.len, &key));                 /* control */
+    }
+    {
+        /* The parameters [0] and publicKey [1] wrappers, built by hand: a malformed one is */
+        /* refused even when the curve and public key it holds are right                   */
+        _UTDer_t tail;
+        _UTDer_t curve;
+        _UTDer_t bits;
+
+        memset(&curve, 0, sizeof(curve));
+        _UTTLV(&curve, 0x06u, _utOidP256, sizeof(_utOidP256));     /* OID, 10 bytes */
+        memset(&bits, 0, sizeof(bits));
+        _UTByte(&bits, 0x03u);                                     /* BIT STRING, 68 bytes */
+        _UTByte(&bits, 66u);
+        _UTByte(&bits, 0x00u);
+        _UTPut(&bits, _pkP256Pub, 65u);
+
+        /* Control: [0] { OID } [1] { BIT STRING } */
+        memset(&tail, 0, sizeof(tail));
+        _UTWrap(&tail, 0xA0u, &curve);
+        _UTWrap(&tail, 0xA1u, &bits);
+        _UTSEC1Tail(&d, _pkP256Priv, &tail);
+        SSF_ASSERT(SSFPKeyDecodeDER(d.b, d.len, &key));
+        _UTCheckEC(&key, SSF_PKEY_TYPE_P256, _pkP256Priv, 32u, _pkP256Pub, 65u);
+
+        /* An element after the OID in [0] */
+        memset(&tail, 0, sizeof(tail));
+        _UTByte(&tail, 0xA0u); _UTByte(&tail, 12u); _UTPut(&tail, curve.b, curve.len);
+        _UTByte(&tail, 0x05u); _UTByte(&tail, 0x00u);
+        _UTSEC1Tail(&d, _pkP256Priv, &tail);
+        _UTRefuseDER(d.b, d.len);
+        /* A [0] length past the end of the key */
+        memset(&tail, 0, sizeof(tail));
+        _UTByte(&tail, 0xA0u); _UTByte(&tail, 0x7Fu); _UTPut(&tail, curve.b, curve.len);
+        _UTSEC1Tail(&d, _pkP256Priv, &tail);
+        _UTRefuseDER(d.b, d.len);
+        /* A [1] length past the end of the key */
+        memset(&tail, 0, sizeof(tail));
+        _UTWrap(&tail, 0xA0u, &curve);
+        _UTByte(&tail, 0xA1u); _UTByte(&tail, 0x7Fu); _UTPut(&tail, bits.b, bits.len);
+        _UTSEC1Tail(&d, _pkP256Priv, &tail);
+        _UTRefuseDER(d.b, d.len);
+        /* An element after the BIT STRING in [1] */
+        memset(&tail, 0, sizeof(tail));
+        _UTWrap(&tail, 0xA0u, &curve);
+        _UTByte(&tail, 0xA1u); _UTByte(&tail, 70u); _UTPut(&tail, bits.b, bits.len);
+        _UTByte(&tail, 0x05u); _UTByte(&tail, 0x00u);
+        _UTSEC1Tail(&d, _pkP256Priv, &tail);
+        _UTRefuseDER(d.b, d.len);
+        /* An element after [1] */
+        memset(&tail, 0, sizeof(tail));
+        _UTWrap(&tail, 0xA0u, &curve);
+        _UTWrap(&tail, 0xA1u, &bits);
+        _UTByte(&tail, 0x05u); _UTByte(&tail, 0x00u);
+        _UTSEC1Tail(&d, _pkP256Priv, &tail);
+        _UTRefuseDER(d.b, d.len);
+        /* A BIT STRING with unused bits, for a key whose point ends in a 0 bit (DER refuses */
+        /* a set padding bit before ssfpkey sees the count)                                 */
+        {
+            uint8_t priv[32];
+            SSFPKey_t k;
+
+            memcpy(priv, _pkP256Priv, sizeof(priv));
+            do
+            {
+                priv[31]++;
+                SSF_ASSERT(SSFPKeyFromECPriv(SSF_PKEY_TYPE_P256, priv, sizeof(priv), &k));
+            } while ((k.pub[64] & 1u) != 0u);
+            memcpy(&bits.b[3], k.pub, 65u);
+            memset(&tail, 0, sizeof(tail));
+            _UTWrap(&tail, 0xA0u, &curve);
+            _UTWrap(&tail, 0xA1u, &bits);
+            _UTSEC1Tail(&d, priv, &tail);
+            SSF_ASSERT(SSFPKeyDecodeDER(d.b, d.len, &key));               /* control */
+            bits.b[2] = 0x01u;
+            memset(&tail, 0, sizeof(tail));
+            _UTWrap(&tail, 0xA0u, &curve);
+            _UTWrap(&tail, 0xA1u, &bits);
+            _UTSEC1Tail(&d, priv, &tail);
+            _UTRefuseDER(d.b, d.len);
+            SSFPKeyWipe(&k);
+        }
+        /* A public key that is a prefix of the derived one */
+        _UTSEC1(&d, 1u, _pkP256Priv, 32u, _utOidP256, sizeof(_utOidP256), _pkP256Pub, 64u);
+        _UTRefuseDER(d.b, d.len);
     }
 
     /* ======== PKCS#8 EC wrapper ======== */

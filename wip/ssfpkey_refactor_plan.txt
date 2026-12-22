@@ -1,0 +1,90 @@
+SSFPKEY REFACTOR PLAN
+=====================
+Date   : 2026-12-22
+Scope  : _codec/ssfpkey.c (1113 lines, 32 functions). Two functions above CC 20:
+         _SSFPKeyDecodePKCS8 (46) and _SSFPKeyDecodeSEC1 (32). SSFPKeyEncodePEM and
+         _SSFPKeyIsEncodable are at 20, within the goal, and are left alone.
+Goal   : no function above CC 20; the same accepted keys and the same results for every input;
+         public API (ssfpkey.h) unchanged; no M4 stack peak or size growth the plan does not
+         justify.
+Status : K1 done; K2 next.
+
+APPROACH
+--------
+  - Both decoders are reached only through SSFPKeyDecodeDER / SSFPKeyDecodePEM, which wipe the
+    key (and the PEM DER buffer) on every failure. A failure therefore shows only as false, so
+    the failure checks may move into helpers and change order; what must not change is which
+    inputs are accepted and the key produced from them.
+  - Behaviour gaps a mutant exposes get a test pinning today's result; anything that looks
+    wrong is recorded here, not fixed (as decided for ssfiso8601, 2026-12-21).
+  - Configurations: the existing features.sh rows already vary what ssfpkey depends on
+    (p256off, p384off, ecc-both / ecc-p256 / ecc-p384 with RSA off, mldsaoff, mldsaverify,
+    mldsa44); no new rows.
+
+BASELINE (at 1a091529 / 7ac1a014)
+--------
+  CC   Lines  Function
+  46   121    _SSFPKeyDecodePKCS8   (version, AlgorithmIdentifier, attributes, publicKey [1],
+                                     per-algorithm dispatch, Ed25519 body, public key check)
+  32    74    _SSFPKeyDecodeSEC1    (version, scalar, parameters [0], publicKey [1], key set,
+                                     public key check)
+  M4: ssfpkey.o text 4340 B. Frames: _SSFPKeyDecodePKCS8 160, _SSFPKeyDecodeSEC1 104,
+    SSFPKeyDecodePEM 80, SSFPKeyDecodeDER 56. Peaks: DecodePEM 12192 B, DecodeDER 12168 B
+    (both through PKCS8 > PKCS1 > SSFRSAPrivKeyIsValid; the PKCS8 frame is on that path),
+    FromECPriv 4912 B, FromMLDSA 8352 B, EncodeDER 328 B, EncodePEM 392 B.
+
+ITEMS (in the order they are done)
+-----
+K1. SEC1: the parameters [0] block (named curve agreeing with any wrapper curve) and the
+    publicKey [1] block (whole-byte BIT STRING) as helpers, and the "public key in the file
+    equals the derived one" check as a helper shared with PKCS8. Expected SEC1 ~14.
+                                                                                   DONE
+    Result: _SSFPKeySEC1Curve(&seq, wrapperTypeOpt, &type) (8; also refuses "no curve at all"),
+      _SSFPKeySEC1Pub(&seq, &pub, &pubLen) (absent -> NULL), _SSFPKeyPubMatches(pub, pubLen,
+      key); SEC1 32 -> 17 (not ~14: version, scalar, end, size and derivation checks stay).
+      M4: SEC1 frame 104 -> 96 B; peaks unchanged (DecodePEM 12192, DecodeDER 12168); text
+      4340 -> 4320 B.
+      Tests: scratch builds default, P-256 off, P-384 off, RSA off, ML-DSA off: all pass.
+      Mutants: 20, in default, P-256 off and P-384 off. 11 caught at first. Gaps, all from
+        before (the checks moved unchanged; no test reached them), now pinned with keys that
+        are otherwise valid, after a hand-built [0] + [1] control that decodes:
+          c_oid   an element after the OID in [0]
+          c_ret   a standalone SEC 1 key with no curve: the existing test used a 32-byte
+                  scalar, which "no curve" read as P-384 refuses anyway; now also a P-384
+                  scalar and point without [0]
+          p_call / p_empty   an element after the BIT STRING in [1]
+          s_end   an element after [1]
+          pm_len  a public key that is a prefix of the derived one (64 of 65 bytes)
+          p_unused  unused bits in the [1] BIT STRING. The fixture's point ends in 0xBF, so
+                  the ASN.1 decoder refuses its set padding bit first; the test takes the
+                  first scalar after the fixture's whose point ends in a 0 bit (with its own
+                  decoding control).
+        Equivalent: c_open, p_open (a [0] / [1] that fails to open, ignored: a failed open
+          leaves the cursor on the element, and the end-of-SEQUENCE check refuses it).
+        By configuration: in P-256 off the P-256 built-form tests are compiled out (11 more
+          survive there; all caught in the default build); in P-384 off c_agree (no second
+          curve to disagree with).
+      Finding outside ssfpkey: the features.sh mldsaoff row does not build. ssftlsd.c's
+        _SSF_TLSD_MLDSA_SIGN is SSF_MLDSA_CONFIG_ENABLE_SIGN == 1 alone, so with all three
+        sets off (SIGN defaults to 1) it calls SSFMLDSASign / SignFromSeed, which ssfmldsa.h
+        declares only under SSF_MLDSA_ENABLE. Present since the ssftlsd steps of 2026-12-13
+        (3e5ea7e9 / 54c0feda). ssfpkey's own _SSF_PKEY_MLDSA is SSF_MLDSA_ENABLE && SIGN.
+        The scratch ML-DSA-off build adds SIGN=0 (the same for ssfpkey).
+
+K2. PKCS8: the AlgorithmIdentifier as a helper returning the algorithm (RSA, EC with its
+    curve OID, Ed25519, or an ML-DSA set); the attributes and publicKey [1] tail as a helper;
+    the Ed25519 CurvePrivateKey body as a helper. Expected PKCS8 ~12.
+
+CHECKS FOR EACH ITEM
+--------------------
+  - CC of every function; namecheck; no line over 100 columns.
+  - ssfpkey unit test in the default build and the rows' configurations that reach the
+    changed code (scratch builds); mutants of the moved code in those builds.
+  - Warning builds (default; unit tests off); M4 frames, peaks and text.
+
+CLOSING
+-------
+  - features.sh p256off p384off ecc-both ecc-p256 ecc-p384 mldsaoff mldsaverify mldsa44.
+  - No ssfpkey fuzzer exists: an old-vs-new differential (the pre-plan ssfpkey.c with its
+    symbols renamed, in one binary) over the test's DER and PEM keys with random edits,
+    comparing the result and the key produced.

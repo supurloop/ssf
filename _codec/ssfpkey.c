@@ -105,6 +105,75 @@ static SSFPKeyType_t _SSFPKeyCurveType(const uint8_t *oid, uint32_t oidLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if pubOpt is NULL or equals key's derived public key, else false.                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPKeyPubMatches(const uint8_t *pubOpt, uint32_t pubLen, const SSFPKey_t *key)
+{
+    SSF_REQUIRE(key != NULL);
+
+    /* Is there no public key in the file? */
+    if (pubOpt == NULL) return true;
+    /* No, it must be the derived one */
+    return ((pubLen == key->pubLen) && (memcmp(pubOpt, key->pub, pubLen) == 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads SEC 1 parameters [0] EXPLICIT at seq if present: a named curve only, agreeing with any  */
+/* wrapper curve. Returns true with the curve's type, or wrapperTypeOpt without parameters;     */
+/* false if malformed, not an enabled curve, disagreeing, or if there is no curve at all.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPKeySEC1Curve(SSFASN1Cursor_t *seq, SSFPKeyType_t wrapperTypeOpt,
+                              SSFPKeyType_t *typeOut)
+{
+    SSFASN1Cursor_t ctx;
+    const uint8_t *oid;
+    uint32_t oidLen;
+    uint16_t tag;
+
+    SSF_REQUIRE(seq != NULL);
+    SSF_REQUIRE(typeOut != NULL);
+
+    *typeOut = wrapperTypeOpt;
+    /* Are parameters [0] EXPLICIT present? */
+    if ((SSFASN1DecPeekTag(seq, &tag)) && (tag == SSF_PKEY_TAG_EC_CURVE))
+    {
+        /* Yes, they must be a named curve only, agreeing with any wrapper curve */
+        if ((!SSFASN1DecOpenConstructed(seq, SSF_PKEY_TAG_EC_CURVE, &ctx, seq)) ||
+            (!SSFASN1DecGetOIDRaw(&ctx, &oid, &oidLen, &ctx)) || (!SSFASN1DecIsEmpty(&ctx)))
+        {
+            return false;
+        }
+        *typeOut = _SSFPKeyCurveType(oid, oidLen);
+        if ((wrapperTypeOpt != SSF_PKEY_TYPE_NONE) && (*typeOut != wrapperTypeOpt)) return false;
+    }
+    return (*typeOut != SSF_PKEY_TYPE_NONE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads SEC 1 publicKey [1] EXPLICIT BIT STRING at seq if present, which must be whole bytes   */
+/* and alone. Returns true with *pubOut the point, or NULL without one; false if malformed.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPKeySEC1Pub(SSFASN1Cursor_t *seq, const uint8_t **pubOut, uint32_t *pubLenOut)
+{
+    SSFASN1Cursor_t ctx;
+    uint8_t unused;
+    uint16_t tag;
+
+    SSF_REQUIRE(seq != NULL);
+    SSF_REQUIRE(pubOut != NULL);
+    SSF_REQUIRE(pubLenOut != NULL);
+
+    *pubOut = NULL;
+    *pubLenOut = 0;
+    /* Is publicKey [1] EXPLICIT BIT STRING absent? */
+    if ((!SSFASN1DecPeekTag(seq, &tag)) || (tag != SSF_PKEY_TAG_EC_PUB)) return true;
+    /* No, it must be a whole-byte BIT STRING and nothing else */
+    return ((SSFASN1DecOpenConstructed(seq, SSF_PKEY_TAG_EC_PUB, &ctx, seq)) &&
+            (SSFASN1DecGetBitString(&ctx, pubOut, pubLenOut, &unused, &ctx)) &&
+            (unused == 0u) && (SSFASN1DecIsEmpty(&ctx)));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Decodes a SEC 1 ECPrivateKey (RFC 5915), setting priv and the derived and checked pub.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPKeyDecodeSEC1(const uint8_t *der, size_t derLen, SSFPKeyType_t wrapperTypeOpt,
@@ -112,18 +181,13 @@ static bool _SSFPKeyDecodeSEC1(const uint8_t *der, size_t derLen, SSFPKeyType_t 
 {
     SSFASN1Cursor_t cur = { der, (uint32_t)derLen };
     SSFASN1Cursor_t seq;
-    SSFASN1Cursor_t ctx;
     SSFASN1Cursor_t next;
     uint64_t version;
     const uint8_t *scalar;
     uint32_t scalarLen;
-    const uint8_t *oid;
-    uint32_t oidLen;
-    const uint8_t *pub = NULL;
-    uint32_t pubLen = 0;
-    uint8_t unused;
-    uint16_t tag;
-    SSFPKeyType_t type = wrapperTypeOpt;
+    const uint8_t *pub;
+    uint32_t pubLen;
+    SSFPKeyType_t type;
     SSFECCurve_t curve;
     size_t size;
 
@@ -139,29 +203,9 @@ static bool _SSFPKeyDecodeSEC1(const uint8_t *der, size_t derLen, SSFPKeyType_t 
     if ((!SSFASN1DecGetIntU64(&seq, &version, &seq)) || (version != 1u)) return false;
     if (!SSFASN1DecGetOctetString(&seq, &scalar, &scalarLen, &seq)) return false;
 
-    /* Are parameters [0] EXPLICIT present? */
-    if ((SSFASN1DecPeekTag(&seq, &tag)) && (tag == SSF_PKEY_TAG_EC_CURVE))
-    {
-        /* Yes, they must be a named curve only, agreeing with any wrapper curve */
-        if (!SSFASN1DecOpenConstructed(&seq, SSF_PKEY_TAG_EC_CURVE, &ctx, &seq)) return false;
-        if ((!SSFASN1DecGetOIDRaw(&ctx, &oid, &oidLen, &ctx)) || (!SSFASN1DecIsEmpty(&ctx)))
-        {
-            return false;
-        }
-        type = _SSFPKeyCurveType(oid, oidLen);
-        if ((type == SSF_PKEY_TYPE_NONE) ||
-            ((wrapperTypeOpt != SSF_PKEY_TYPE_NONE) && (type != wrapperTypeOpt))) return false;
-    }
-    if (type == SSF_PKEY_TYPE_NONE) return false;
-
-    /* Is publicKey [1] EXPLICIT BIT STRING present? */
-    if ((SSFASN1DecPeekTag(&seq, &tag)) && (tag == SSF_PKEY_TAG_EC_PUB))
-    {
-        /* Yes, it must be a whole-byte BIT STRING and nothing else */
-        if (!SSFASN1DecOpenConstructed(&seq, SSF_PKEY_TAG_EC_PUB, &ctx, &seq)) return false;
-        if ((!SSFASN1DecGetBitString(&ctx, &pub, &pubLen, &unused, &ctx)) || (unused != 0u) ||
-            (!SSFASN1DecIsEmpty(&ctx))) return false;
-    }
+    /* The curve, from parameters [0] or the wrapper, then any publicKey [1], then the end */
+    if (!_SSFPKeySEC1Curve(&seq, wrapperTypeOpt, &type)) return false;
+    if (!_SSFPKeySEC1Pub(&seq, &pub, &pubLen)) return false;
     if (!SSFASN1DecIsEmpty(&seq)) return false;
 
     curve = ((type == SSF_PKEY_TYPE_P256) ? SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384);
@@ -174,12 +218,7 @@ static bool _SSFPKeyDecodeSEC1(const uint8_t *der, size_t derLen, SSFPKeyType_t 
     /* Derive the public key, which also checks 1 <= d <= n - 1 */
     if (!SSFECDSAPubKeyFromPrivKey(curve, keyOut->priv, size, keyOut->pub, sizeof(keyOut->pub),
                                    &keyOut->pubLen)) return false;
-    /* Does a public key in the file differ from the derived one? */
-    if ((pub != NULL) && ((pubLen != keyOut->pubLen) || (memcmp(pub, keyOut->pub, pubLen) != 0)))
-    {
-        /* Yes, refuse the key */
-        return false;
-    }
+    if (!_SSFPKeyPubMatches(pub, pubLen, keyOut)) return false;
     keyOut->type = type;
     return true;
 }

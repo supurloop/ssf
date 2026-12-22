@@ -1,0 +1,61 @@
+SSFX509 NAME CONSTRAINTS PARSE REFACTOR PLAN
+============================================
+Date   : 2026-12-22
+Scope  : _codec/ssfx509.c: _SSFX509ParseExtNameConstraints, CC 25 (nameConstraints extension,
+         RFC 5280 4.2.1.10: permittedSubtrees [0], excludedSubtrees [1], each GeneralSubtrees
+         SIZE (1..MAX) of GeneralSubtree { base GeneralName, no minimum or maximum }).
+         Caller: _SSFX509ParseExtensions (inlined into SSFX509Parse).
+Goal   : CC <= 20; the same result and the same SSFX509Cert_t contents (hasNameConstraints,
+         both subtree tables and lengths, ncUnenforcedForms) for every input, including what a
+         failing parse leaves; no larger peak stack.
+Status : DONE (N1).
+
+Baseline (M4, HEAD 81e9e4b4)
+  text 5174 B (ssfx509.o). The parse is inlined through _SSFX509ParseExtensions into
+  SSFX509Parse (frame 216 B). Peaks: SSFX509Parse 512 B, SSFX509VerifyChain 9712 B.
+  Test: ssfx509_ut passes.
+
+N1. One GeneralSubtree (a SEQUENCE holding only a GeneralName) read from the subtrees cursor and
+    recorded is _SSFX509ParseNCSubtree(cursorInOut, dest, destLenInOut, certInOut): a dNSName
+    [2] or iPAddress [7] into dest (false when the table is full), another context-specific
+    choice [0]..[8] into ncUnenforcedForms, anything else false. The checks keep their order.
+
+Checks: ssfx509_ut, ssfcms_ut (chains with name constraints), ssfpkey_ut, ssfrsa_ut; warning
+builds (default, unit test off, a small SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS); mutants; M4 text,
+frame and peaks; namecheck; columns.
+Differential: the parser is static; old and new ssfx509.c compiled with a test-only wrapper
+  calling it on generated nameConstraints values (outer SEQUENCE present, absent, empty, with
+  trailing bytes; [0] and [1] present, absent, empty, swapped, repeated, wrong tag; subtrees of
+  every GeneralName tag [0]..[8] and others, with and without minimum / maximum, not
+  SEQUENCEs; up to past the table size; long-form lengths; damaged bytes; truncation) into a
+  pre-filled SSFX509Cert_t with table lengths from 0 to full; result and the whole struct
+  compared.
+
+Results
+  CC: _SSFX509ParseExtNameConstraints 25 -> 17; _SSFX509ParseNCSubtree 10.
+  M4: text 5174 B unchanged; the helper is inlined, SSFX509Parse frame 216 B and peaks
+  SSFX509Parse 512 B, SSFX509VerifyChain 9712 B unchanged.
+  Test: ssfx509_ut, ssfcms_ut, ssfpkey_ut, ssfrsa_ut pass (and on the old ssfx509.c with the new
+  cases); warning builds (default, unit test off, MAX_NAME_CONSTRAINTS 1, PSS off, trace off;
+  ssfx509_ut default and PSS off) clean; namecheck clean; no lines over 100 columns.
+
+Mutants: 23 on the new code; 17 caught, 5 more by new cases, 1 not testable.
+  New block "nameConstraints: each GeneralSubtree base is a GeneralName choice [0]..[8]"
+  (critical nameConstraints in a generated CA, passes on the old code): registeredID [8] and
+  directoryName [4] parse, recorded only in ncUnenforcedForms (ctx_lt8); [9] (ctx_le9, final),
+  a PRIVATE tag (ctx_80) and a universal OCTET STRING (ctx_and) are refused; an empty
+  GeneralSubtree is refused.
+  Not testable: tlv (a failed GeneralName read passed over). The only failed read that reaches
+  the tag tests is an empty GeneralSubtree, where the mutant tests an uninitialized tag; the
+  empty-subtree case covers it, but the outcome is undefined, and the unit test build refuses
+  it as it happens. The differential flags it (8762 diffs in 500 k).
+
+Differential: 4.8 G inputs in 24 shards (GeneralSubtree bases mostly dNSName / iPAddress, else
+  [0]..[10], [31], constructed [0]..[9], PRIVATE, universal and random tags with 0..39 random
+  value bytes; minimum / maximum, truncated GeneralNames and trailing TLVs, non-SEQUENCE
+  subtrees; 0..13 subtrees per list; [0] and [1] in order, alone, swapped, repeated, or a wrong
+  tag; empty, SET or missing outer SEQUENCE; extra field; short and long-form lengths; trailing
+  bytes; damaged bytes; truncation) into an SSFX509Cert_t filled with a random byte, table
+  lengths 0 to full and random ncUnenforcedForms: 398.4 M accepted (227.6 M with unenforced
+  forms), 464.6 M refused with a full table, 0 diffs in result and the whole struct. The
+  harness flags all 23 mutants (call by a hang).

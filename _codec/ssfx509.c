@@ -1039,6 +1039,64 @@ static bool _SSFX509ParseExtEKU(const uint8_t *value, uint32_t valueLen, bool cr
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the GeneralSubtree under cursorInOut is well formed, recorded into dest or    */
+/* cert's unenforced forms; advances cursorInOut past it.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseNCSubtree(SSFASN1Cursor_t *cursorInOut, SSFX509NameConstraint_t *dest,
+                                   uint8_t *destLenInOut, SSFX509Cert_t *certInOut)
+{
+    SSFASN1Cursor_t gsInner;
+    uint16_t gnTag;
+    const uint8_t *gnVal;
+    uint32_t gnValLen;
+
+    SSF_REQUIRE(cursorInOut != NULL);
+    SSF_REQUIRE(dest != NULL);
+    SSF_REQUIRE(destLenInOut != NULL);
+    SSF_REQUIRE(certInOut != NULL);
+
+    /* Is the GeneralSubtree not a SEQUENCE that starts with a GeneralName? */
+    if ((!SSFASN1DecOpenConstructed(cursorInOut, SSF_ASN1_TAG_SEQUENCE, &gsInner,
+                                    cursorInOut)) ||
+        (!SSFASN1DecGetTLV(&gsInner, &gnTag, &gnVal, &gnValLen, &gsInner)))
+    {
+        /* Yes, a subtree that cannot be read must not be dropped */
+        return false;
+    }
+    /* No, is minimum (DEFAULT 0) or maximum encoded? */
+    if (!SSFASN1DecIsEmpty(&gsInner))
+    {
+        /* Yes, RFC 5280 forbids both, so the subtree is malformed */
+        return false;
+    }
+    /* No, is it a dNSName [2] or iPAddress [7], the forms that are enforced? */
+    if ((gnTag == 0x82u) || (gnTag == 0x87u))
+    {
+        /* Yes, is the subtree table full? */
+        if (*destLenInOut >= SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS)
+        {
+            /* Yes, dropping it would loosen the constraint */
+            return false;
+        }
+        /* No */
+        dest[*destLenInOut].type = (gnTag == 0x82u) ? SSF_X509_SAN_DNS : SSF_X509_SAN_IP;
+        dest[*destLenInOut].val = gnVal;
+        dest[*destLenInOut].valLen = gnValLen;
+        (*destLenInOut)++;
+        return true;
+    }
+    /* No, is it a context-specific GeneralName choice [0]..[8]? */
+    if (((gnTag & 0xC0u) == 0x80u) && ((gnTag & 0x1Fu) <= 8u))
+    {
+        /* Yes, not enforced; subordinates using this form are rejected */
+        certInOut->ncUnenforcedForms |= (uint16_t)(1u << (gnTag & 0x1Fu));
+        return true;
+    }
+    /* No, not a GeneralName */
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if value is a well-formed nameConstraints value, recorded into cert.             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509ParseExtNameConstraints(const uint8_t *value, uint32_t valueLen,
@@ -1095,54 +1153,7 @@ static bool _SSFX509ParseExtNameConstraints(const uint8_t *value, uint32_t value
 
         while (!SSFASN1DecIsEmpty(&subtreesInner))
         {
-            SSFASN1Cursor_t gsInner;
-            uint16_t gnTag;
-            const uint8_t *gnVal;
-            uint32_t gnValLen;
-
-            /* Is the GeneralSubtree not a SEQUENCE that starts with a GeneralName? */
-            if ((!SSFASN1DecOpenConstructed(&subtreesInner, SSF_ASN1_TAG_SEQUENCE,
-                                            &gsInner, &subtreesInner)) ||
-                (!SSFASN1DecGetTLV(&gsInner, &gnTag, &gnVal, &gnValLen, &gsInner)))
-            {
-                /* Yes, a subtree that cannot be read must not be dropped */
-                return false;
-            }
-            /* No, is minimum (DEFAULT 0) or maximum encoded? */
-            if (!SSFASN1DecIsEmpty(&gsInner))
-            {
-                /* Yes, RFC 5280 forbids both, so the subtree is malformed */
-                return false;
-            }
-            /* No */
-
-            /* Is it a dNSName [2] or iPAddress [7], the forms that are enforced? */
-            if ((gnTag == 0x82u) || (gnTag == 0x87u))
-            {
-                /* Yes, is the subtree table full? */
-                if (*destLen >= SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS)
-                {
-                    /* Yes, dropping it would loosen the constraint */
-                    return false;
-                }
-                /* No */
-                dest[*destLen].type = (gnTag == 0x82u) ? SSF_X509_SAN_DNS :
-                                                          SSF_X509_SAN_IP;
-                dest[*destLen].val = gnVal;
-                dest[*destLen].valLen = gnValLen;
-                (*destLen)++;
-            }
-            /* No, is it a context-specific GeneralName choice [0]..[8]? */
-            else if (((gnTag & 0xC0u) == 0x80u) && ((gnTag & 0x1Fu) <= 8u))
-            {
-                /* Yes, not enforced; subordinates using this form are rejected */
-                certInOut->ncUnenforcedForms |= (uint16_t)(1u << (gnTag & 0x1Fu));
-            }
-            else
-            {
-                /* No, not a GeneralName */
-                return false;
-            }
+            if (!_SSFX509ParseNCSubtree(&subtreesInner, dest, destLen, certInOut)) return false;
         }
     }
 

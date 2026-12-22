@@ -12712,6 +12712,81 @@ void SSFX509UnitTest(void)
         }
     }
 
+    /* ---- nameConstraints: each GeneralSubtree base is a GeneralName choice [0]..[8] ---- */
+    {
+        static uint8_t gen[SSF_X509_CONFIG_MAX_CERT_SIZE];
+        static uint8_t fakeSig[64];
+        static uint8_t key[65];
+        static const uint8_t ncOid[] = { 0x55u, 0x1Du, 0x1Eu };
+        /* NameConstraints { permitted [0] { GeneralSubtree { } } }: no base */
+        static const uint8_t ncEmpty[] = { 0x30u, 0x04u, 0xA0u, 0x02u, 0x30u, 0x00u };
+        /* NameConstraints { permitted [0] { { registeredID [8] 1.2.3.4 } } } */
+        static const uint8_t ncRegId[] = {
+            0x30u, 0x09u, 0xA0u, 0x07u, 0x30u, 0x05u, 0x88u, 0x03u, 0x2Au, 0x03u, 0x04u
+        };
+        /* NameConstraints { permitted [0] { { directoryName [4] { } } } } */
+        static const uint8_t ncDirName[] = {
+            0x30u, 0x08u, 0xA0u, 0x06u, 0x30u, 0x04u, 0xA4u, 0x02u, 0x30u, 0x00u
+        };
+        /* NameConstraints { permitted [0] { { [9] 00 } } }: past the last choice */
+        static const uint8_t ncTag9[] = {
+            0x30u, 0x07u, 0xA0u, 0x05u, 0x30u, 0x03u, 0x89u, 0x01u, 0x00u
+        };
+        /* NameConstraints { permitted [0] { { PRIVATE 2 "a" } } }: not context-specific */
+        static const uint8_t ncPrivate[] = {
+            0x30u, 0x07u, 0xA0u, 0x05u, 0x30u, 0x03u, 0xC2u, 0x01u, 'a'
+        };
+        /* NameConstraints { permitted [0] { { OCTET STRING "a" } } }: universal, low tag */
+        static const uint8_t ncUniversal[] = {
+            0x30u, 0x07u, 0xA0u, 0x05u, 0x30u, 0x03u, 0x04u, 0x01u, 'a'
+        };
+        static const struct
+        {
+            const uint8_t *val;
+            uint32_t valLen;
+            bool ok;
+            uint16_t unenforced;
+        } ncCases[] = {
+            { ncEmpty, sizeof(ncEmpty), false, 0u },
+            { ncRegId, sizeof(ncRegId), true, (uint16_t)(1u << 8) },
+            { ncDirName, sizeof(ncDirName), true, (uint16_t)(1u << 4) },
+            { ncTag9, sizeof(ncTag9), false, 0u },
+            { ncPrivate, sizeof(ncPrivate), false, 0u },
+            { ncUniversal, sizeof(ncUniversal), false, 0u }
+        };
+        uint8_t serial[] = { 0x1Au };
+        static SSFX509GenParams_t p;
+        static SSFX509Cert_t c;
+        uint32_t genLen;
+        uint32_t i;
+
+        memset(fakeSig, 0x66, sizeof(fakeSig));
+        memset(key, 0x04, sizeof(key));
+        for (i = 0; i < (uint32_t)(sizeof(ncCases) / sizeof(ncCases[0])); i++)
+        {
+            _utGenBaseParams(&p, serial, key, sizeof(key));
+            p.addBasicConstraints = true;
+            p.isCA = true;
+            p.addRawExt = true;
+            p.rawExtOid = ncOid;
+            p.rawExtOidLen = sizeof(ncOid);
+            p.rawExtValue = ncCases[i].val;
+            p.rawExtValueLen = ncCases[i].valLen;
+            p.rawExtCritical = true;
+            SSF_ASSERT(SSFX509EncodeCert(gen, sizeof(gen), &p, fakeSig, sizeof(fakeSig),
+                                         &genLen) == true);
+            SSF_ASSERT(SSFX509Parse(gen, genLen, &c) == ncCases[i].ok);
+            /* Did it parse? */
+            if (ncCases[i].ok)
+            {
+                /* Yes, the form is recorded as constrained but not enforced, nothing enforced */
+                SSF_ASSERT(c.hasNameConstraints == true);
+                SSF_ASSERT(c.ncUnenforcedForms == ncCases[i].unenforced);
+                SSF_ASSERT((c.permittedLen == 0u) && (c.excludedLen == 0u));
+            }
+        }
+    }
+
     /* ---- AUDIT X509-20: generated countryName is a PrintableString (RFC 5280 App. A) ---- */
     {
         static uint8_t gen[SSF_X509_CONFIG_MAX_CERT_SIZE];

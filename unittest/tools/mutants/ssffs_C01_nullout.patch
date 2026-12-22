@@ -1,0 +1,16 @@
+Control: WriteFile with no outcome pointer rewrites unchanged data.
+Entry: C01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4408,7 +4408,8 @@
+ 
+     /* Is the data identical to the stored file? Checked before space; no flash activity */
+     f = _SSFFSFind(vol, nameStr);
+-    if ((f >= 0) && _SSFFSIsSame(vol, &vol->entry[f], data, dataLen, tagOpt))
++    if ((f >= 0) && (outcomeOutOpt != NULL) &&
++        _SSFFSIsSame(vol, &vol->entry[f], data, dataLen, tagOpt))
+     {
+         _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_UNCHANGED);
+         return true;

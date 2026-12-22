@@ -3,8 +3,10 @@
 #
 # Each history is a seeded run of random calls with injected faults. Every result is checked
 # against a model: no acknowledged data lost, no content never written, no assert, and (built with
-# AddressSanitizer and UBSan) no bad access. ssffs and ssffsr are compiled unmodified, in several
-# configurations (program unit 1, 4 or 16; sectors of 512 to 4096 bytes; encryption on and off).
+# AddressSanitizer and UBSan) no bad access. Every call's result and outcome must also be in its
+# doc Returns row (unittest/_storage/fs_contract.h; fails as CONTRACT). ssffs and ssffsr are
+# compiled unmodified, in several configurations (program unit 1, 4 or 16; sectors of 512 to 4096
+# bytes; encryption on and off).
 #
 # Fault modes:
 #   ssffs:   none; cut (power cuts); fail (cuts, program and erase failures); weak (a cut leaves

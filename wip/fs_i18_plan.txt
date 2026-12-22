@@ -1,7 +1,7 @@
 SSFFS AND SSFFSR: ITEM 18 (REMAINING PARTLY TESTED ROWS)
 =======================================================
 Plan date  : 2026-12-22
-Status     : C11, C10, C02 done; C01, C13, C03, AS06/LS08, LR17 to do, in that order.
+Status     : C11, C10, C02, C01 done; C13, C03, AS06/LS08, LR17 to do, in that order.
 Scope      : wip/fs_fsr_assurance_audit.txt rows tested PARTLY after item 17.
 Base       : mqtt 32c40c09
 
@@ -43,3 +43,36 @@ D1  (2026-12-22) Cheapest first, one row at a time, each with its own diff and c
     ssffsr_C02_late (Append's mounted check after the write) fails on the counters.
   - All 11 C02 mutants caught in all three builds; ssffsr-p1 and ssffs PU 16 pass. 199 mutants,
     179 caught by the unit tests. Audit C02 PROVEN; totals PROVEN 70, PARTLY 6.
+
+5  C01: OUTCOME CONTRACT (done)
+------------------------------
+  Decision: a contract table checked in all four harnesses (user's choice), plus the unit tests.
+  - unittest/_storage/fs_contract.h: per call, the outcomes allowed with true and with false, and
+    wrappers (FSC_WRAP_FS / FSC_WRAP_FSR) that replace each public call with an outcome in the
+    including file: call, check the pair, pass the outcome on; a NULL outcome is passed through
+    as NULL, unchecked, so the module's NULL paths run unchanged. tools/fscontract/check.py
+    compares the rows with each Returns paragraph of ssffs.md and ssffsr.md (15 calls); a
+    scratch row missing MISMATCH was reported.
+  - Included in ssffs_ut.c, ssffsr_ut.c, tools/fsfuzz (fails as CONTRACT) and fuzz_ssffs /
+    fuzz_ssffsr (abort). fsfuzz seed 9001: 348 jobs, 0 failed. fuzz_ssffs 71,901 inputs and
+    fuzz_ssffsr 125,554 in 120 s each: no finding.
+  - Deviation from the option chosen: fsfuzz/fsrfuzz read the outcome of nearly every call, so
+    they cannot pass NULL on a share of calls without losing their own checks. Instead each unit
+    test runs one script twice from the same device (fixed seed), every optional output given and
+    then NULL (outcome, moreWork, fileLen); result, a returned value and a CRC of the flash must
+    match after every step. Input options (key, salt, seed, ctx) have a documented NULL meaning of
+    their own and are not part of this.
+  - Mutants (unit): ssffs_C01_agree (WriteFile UNCHANGED with false) and ssffsr_C01_row (Task
+    true with DEVICE) fail on the contract check; ssffs_C01_nullout (WriteFile with no outcome
+    pointer rewrites unchanged data) and ssffsr_C01_nullwork (Task with no moreWork pointer does
+    not finish the erase) fail on the NULL comparison. A first ssffs NULL control (Reclaim taking
+    a second step) survived: the script never leaves two units of reclaim work, so it was
+    replaced. 6 of 6 C01 mutants caught; 203 mutants, 183 caught by the unit tests.
+  - Fuzz controls: ssffs_contract (a version failing its CRCs reads as KEY) and ssffsr_contract (a
+    record failing authentication reads as KEY); all 7 controls caught. A first ssffs_contract on
+    AUTH_FAIL was missed: fuzz_ssffs never reaches an authentication failure, since its forging
+    recomputes slot CRCs but not the extent and file CRCs over the data, which fail first (a
+    coverage gap for AS/C03, not C01).
+  - Fault-fuzzer check (scratch builds, not committed): WriteFile and Append reporting CORRUPT on a
+    device failure fail fsfuzz -m fail and fsrfuzz --mode 2 as CONTRACT within the first histories.
+  - Audit C01 PROVEN; totals PROVEN 71, PARTLY 5.

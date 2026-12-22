@@ -16,6 +16,8 @@
 #include "ssfcrc32.h"
 #include "ssffs.h"
 #include "ssffssim.h"
+#define FSC_WRAP_FS
+#include "../../unittest/_storage/fs_contract.h"   /* Every call checked against its doc row (C01) */
 
 #ifndef CFG_NAME
 #define CFG_NAME "?"
@@ -160,6 +162,13 @@ static void fail(const char *code, const char *fmt, ...)
     dumpTrace(code, msg);
     gRunning = false;
     exit(2);
+}
+
+/* An outcome outside the call's doc row, or one that disagrees with the result (C01) */
+static void FSContractFail(const char *call, bool result, int outcome)
+{
+    fail("CONTRACT", "%s returned %s with outcome %d, not in its doc row", call,
+         result ? "true" : "false", outcome);
 }
 
 static void onExit(void)

@@ -231,8 +231,8 @@ SUMMARY
 =====================================================================================================
 76 assurances.
 Implementation: MET 76, PARTLY 0, NOT MET 0
-Test: PROVEN 70, PARTLY 6, NONE 0
-  PARTLY: C01, C03, C13, AS06, LR17, LS08
+Test: PROVEN 71, PARTLY 5, NONE 0
+  PARTLY: C03, C13, AS06, LR17, LS08
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
 unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
@@ -241,8 +241,13 @@ unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the
 ASSURANCES
 =====================================================================================================
 Entry  Implementation  Test     Evidence
-C01    MET             PARTLY     SetOutcome on every path; docs tables agree. Both mutants caught.
-                                  Test: no sweep of every outcome under F09.
+C01    MET             PROVEN     SetOutcome on every path. unittest/_storage/fs_contract.h holds
+                                  each call's outcomes with true and with false; tools/fscontract
+                                  checks it against the docs' Returns lines. Every call with an
+                                  outcome is checked against it in both unit tests, fsfuzz and
+                                  fsrfuzz (F02-F08) and fuzz_ssffs/fuzz_ssffsr (F09). NULL optional
+                                  outputs: one script per module run given and NULL, same results
+                                  and flash after every step. 6 mutants and 2 fuzz controls caught.
 C02    MET             PROVEN     SSF_REQUIRE in each public call before the body. 11 mutants
                                   caught, every listed misuse with one: name, reader, Service offset,
                                   NULL pointer, not mounted (a mounted volume's bytes with the mark
@@ -488,12 +493,12 @@ T03 PARTLY. The simulator cannot make marginal bits or leave a unit unreadable f
      one read fault, always bit 0. FS-32 needed a probe of its own.
 T04 PARTLY. Cut sweeps are wide, but a cut in a later operation with an erase in flight is not
      swept.
-T05 MET. unittest/tools/mutants (8335b8ae): 199 mutants cover 73 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 203 mutants cover 73 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 179, 6 of them only since the tests added for this (f72a2d59) and
-     11 since item 17, C10 and C02. 20 survive them: 9 for a reason argued in its README (a second
-     guard, a fault outside the spec, or only a refusal that writes nothing); 9 are caught by
-     tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10).
+     states. The unit tests catch 183, 6 of them only since the tests added for this (f72a2d59) and
+     15 since item 17, C10, C02 and C01. 20 survive them: 9 for a reason argued in its README (a
+     second guard, a fault outside the spec, or only a refusal that writes nothing); 9 are caught
+     by tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10).
      C13, AS09 and LS10 have no mutant, with the reason in the README. The fuzzers have 5 controls
      of their own (unittest/tools/fuzz/controls).
 T06 MET. The fsfuzz model and the pinned ssffs image are independent; ssffsr keys, header tags

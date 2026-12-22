@@ -32,6 +32,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ssfport.h"
@@ -47,6 +48,19 @@
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
 #if SSF_CONFIG_FSR_UNIT_TEST == 1
+
+/* --------------------------------------------------------------------------------------------- */
+/* Outcome contract (C01): every call with an outcome is checked against its doc Returns row     */
+/* --------------------------------------------------------------------------------------------- */
+#define FSC_WRAP_FSR
+#include "fs_contract.h"
+
+static void FSContractFail(const char *call, bool result, int outcome)
+{
+    printf("%s returned %s with outcome %d, not in its doc row\n", call,
+           result ? "true" : "false", outcome);
+    SSF_ASSERT(false);
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines                                                                                       */
@@ -4826,7 +4840,7 @@ static void _SSFFSRUTDecayCase(const SSFFSRUTCutModel_t *model, uint32_t maxSeq,
     SSFFSRVol_t vol;
     SSFFSRHeader_t hdr;
     SSFFSRReader_t reader;
-    SSFFSROutcome_t outcome;
+    SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_MAX;
     SSFFSSimCounters_t before;
     SSFFSSimCounters_t after;
     uint64_t at;
@@ -7292,6 +7306,127 @@ static void _SSFFSRUTMountDBC(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Logs a step of _SSFFSRUTNullRun(): its result, a value it gives, and a CRC of the flash.      */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FSR_UT_NULL_DATA SSF_FSR_UT_LEN(SSF_FSR_SECTOR_SIZE / 16u)
+#define SSF_FSR_UT_NULL_COUNT \
+    ((2u * (SSF_FSR_UT_SECTORS + 1u) * (size_t)SSF_FSR_SECTOR_SIZE) / SSF_FSR_UT_NULL_DATA)
+#define SSF_FSR_UT_NULL_LOG ((SSF_FSR_UT_NULL_COUNT * 6u) + 400u)
+static void _SSFFSRUTNullStep(uint32_t *log, size_t *n, bool result, uint32_t value)
+{
+    SSF_ASSERT((*n + 3u) <= SSF_FSR_UT_NULL_LOG);
+    log[(*n)++] = result ? 1u : 0u;
+    log[(*n)++] = value;
+    log[(*n)++] = SSFCRC32(_ssfFSRUTMem, (uint32_t)sizeof(_ssfFSRUTMem), 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs one fixed script on fresh flash, with every optional output given or, when isNull, NULL; */
+/* logs each step. Returns the number of entries logged.                                         */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FSR_UT_OPT(p) (isNull ? NULL : (p))
+static size_t _SSFFSRUTNullRun(bool isNull, uint32_t *log)
+{
+    static const uint8_t simSeed[SSF_PRNG_ENTROPY_SIZE] = { 0x4eu, 0x55u };
+    static uint8_t data[SSF_FSR_UT_NULL_DATA];
+    static uint8_t buf[SSF_FSR_UT_NULL_DATA];
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    const uint8_t *key = NULL;
+    const uint8_t *salt = NULL;
+    const uint8_t *seed = NULL;
+    size_t keyLen = 0;
+    size_t len;
+    size_t n = 0;
+    size_t i;
+    bool more;
+
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    key = _ssfFSRUTKey;
+    keyLen = sizeof(_ssfFSRUTKey);
+    salt = _ssfFSRUTSalt;
+    seed = simSeed;
+#endif
+    /* The same device both runs: same seed, blank memory, erases busy for a few polls */
+    _SSFFSRUTSimDeInit();
+    SSFFSSimInit(&_ssfFSRUTSim, _ssfFSRUTMem, sizeof(_ssfFSRUTMem), SSF_FSR_UT_SECTORS,
+                 SSF_FSR_SECTOR_SIZE, SSF_FSR_PROGRAM_UNIT, NULL);
+    SSFFSSimSetEraseBusy(&_ssfFSRUTSim, 2u);
+    SSFFSSimSetSeed(&_ssfFSRUTSim, simSeed, sizeof(simSeed));
+    _ssfFSRUTSimUp = true;
+
+    _SSFFSRUTNullStep(log, &n, SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, key, keyLen, salt,
+                      SSF_FSR_UT_OPT(&outcome)), 0);
+    _SSFFSRUTNullStep(log, &n, SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, key, keyLen,
+                      seed, SSF_FSR_UT_OPT(&outcome)), 0);
+    /* Records over more than the volume, so sectors are retired and erased ahead; a Task after */
+    /* each                                                                                     */
+    for (i = 0; i < SSF_FSR_UT_NULL_COUNT; i++)
+    {
+        memset(data, (int)(uint8_t)i, sizeof(data));
+        len = 1u + ((i * 37u) % sizeof(data));
+        _SSFFSRUTNullStep(log, &n, SSFFSRAppend(&vol, data, len, SSF_FSR_UT_OPT(&outcome)),
+                          (uint32_t)i);
+        _SSFFSRUTNullStep(log, &n, SSFFSRTask(&vol, SSF_FSR_UT_OPT(&more),
+                          SSF_FSR_UT_OPT(&outcome)), 0);
+    }
+    /* Reads to the end, a too-small buffer first; service through the third record */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    _SSFFSRUTNullStep(log, &n, SSFFSRReadRecord(&vol, &reader, buf, 0, &len,
+                      SSF_FSR_UT_OPT(&outcome)), 0);
+    for (i = 0; i < 64u; i++)
+    {
+        bool isRead;
+
+        len = 0;
+        isRead = SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len,
+                                  SSF_FSR_UT_OPT(&outcome));
+        _SSFFSRUTNullStep(log, &n, isRead, (uint32_t)len);
+        if (i == 2u)
+        {
+            _SSFFSRUTNullStep(log, &n, SSFFSRService(&vol, 0, SSFFSRTell(&reader),
+                              SSF_FSR_UT_OPT(&outcome)), 0);
+            _SSFFSRUTNullStep(log, &n, SSFFSRService(&vol, 0, SSFFSRTell(&reader),
+                              SSF_FSR_UT_OPT(&outcome)), 0);
+        }
+        if (isRead == false) break;
+    }
+    /* Reset, twice (the second UNCHANGED); Tasks; a new Mount */
+    _SSFFSRUTNullStep(log, &n, SSFFSRReset(&vol, SSF_FSR_UT_OPT(&outcome)), 0);
+    _SSFFSRUTNullStep(log, &n, SSFFSRReset(&vol, SSF_FSR_UT_OPT(&outcome)), 0);
+    for (i = 0; i < 8u; i++)
+    {
+        _SSFFSRUTNullStep(log, &n, SSFFSRTask(&vol, SSF_FSR_UT_OPT(&more),
+                          SSF_FSR_UT_OPT(&outcome)), 0);
+    }
+    while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTNullStep(log, &n, SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, key, keyLen,
+                      seed, SSF_FSR_UT_OPT(&outcome)), 0);
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+    return n;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that NULL for every optional output changes no result and no flash byte (C01).     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTNullOutputs(void)
+{
+    static uint32_t given[SSF_FSR_UT_NULL_LOG];
+    static uint32_t none[SSF_FSR_UT_NULL_LOG];
+    size_t nGiven;
+    size_t i;
+
+    nGiven = _SSFFSRUTNullRun(false, given);
+    SSF_ASSERT(_SSFFSRUTNullRun(true, none) == nGiven);
+    for (i = 0; i < nGiven; i++) SSF_ASSERT(given[i] == none[i]);
+    /* The script did its work: Format, Mount and the last Mount succeeded */
+    SSF_ASSERT((given[0] == 1u) && (given[3] == 1u) && (given[nGiven - 3u] == 1u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the argument contracts of the record, reader and service functions.                */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTRecordDBC(void)
@@ -7830,5 +7965,6 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTFormatDBC();
     _SSFFSRUTMountDBC();
     _SSFFSRUTRecordDBC();
+    _SSFFSRUTNullOutputs();
 }
 #endif /* SSF_CONFIG_FSR_UNIT_TEST */

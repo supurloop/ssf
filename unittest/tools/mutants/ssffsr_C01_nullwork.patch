@@ -1,0 +1,15 @@
+Control: Task with no moreWork pointer does not finish the erase.
+Entry: C01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2186,7 +2186,7 @@
+     SSF_REQUIRE(vol != NULL);
+ 
+     /* Is an erase-ahead running? */
+-    if (vol->spareState == SSF_FSR_SPARE_ERASING)
++    if ((vol->spareState == SSF_FSR_SPARE_ERASING) && (moreWorkOutOpt != NULL))
+     {
+         /* Yes, is the device still busy? Then no other device access */
+         if (SSF_FSR_PORT_IS_BUSY(vol->ctx)) { isMore = true; outcome = SSF_FSR_OUTCOME_OK; }

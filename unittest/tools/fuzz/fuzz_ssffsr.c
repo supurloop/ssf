@@ -48,6 +48,16 @@
 #include "ssfcrc32.h"
 #include "ssffsr.h"
 #include "ssffssim.h"
+#define FSC_WRAP_FSR
+#include "../../_storage/fs_contract.h"   /* Every call checked against its doc row (C01) */
+
+/* An outcome outside the call's doc row, or one that disagrees with the result (C01) */
+static void FSContractFail(const char *call, bool result, int outcome)
+{
+    fprintf(stderr, "fuzz_ssffsr: %s returned %s with outcome %d, not in its doc row\n", call,
+            result ? "true" : "false", outcome);
+    abort();
+}
 
 #define FZ_SECTORS (6u)
 #define FZ_MEM ((size_t)FZ_SECTORS * SSF_FSR_SECTOR_SIZE)

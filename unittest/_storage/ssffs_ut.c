@@ -47,6 +47,19 @@
 #if SSF_CONFIG_FS_UNIT_TEST == 1
 
 /* --------------------------------------------------------------------------------------------- */
+/* Outcome contract (C01): every call with an outcome is checked against its doc Returns row     */
+/* --------------------------------------------------------------------------------------------- */
+#define FSC_WRAP_FS
+#include "fs_contract.h"
+
+static void FSContractFail(const char *call, bool result, int outcome)
+{
+    printf("%s returned %s with outcome %d, not in its doc row\n", call,
+           result ? "true" : "false", outcome);
+    SSF_ASSERT(false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Defines                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FS_UT_SECTORS (8u)
@@ -9228,6 +9241,127 @@ static void _SSFFSUTWriteFaults(void)
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Logs a step of _SSFFSUTNullRun(): its result, a value it gives, and a CRC of the flash.       */
+/* --------------------------------------------------------------------------------------------- */
+#if SSF_FS_ENABLE_STORAGE_SIM == 1
+#define SSF_FS_UT_NULL_DATA \
+    (((SSF_FS_SECTOR_SIZE / 4u) < SSF_FS_MAX_FILE_SIZE) ? (SSF_FS_SECTOR_SIZE / 4u) : \
+                                                           SSF_FS_MAX_FILE_SIZE)
+#define SSF_FS_UT_NULL_COUNT ((7u * (size_t)SSF_FS_SECTOR_SIZE) / SSF_FS_UT_NULL_DATA)
+#define SSF_FS_UT_NULL_LOG ((SSF_FS_UT_NULL_COUNT * 3u) + 300u)
+static void _SSFFSUTNullStep(uint32_t *log, size_t *n, bool result, uint32_t value)
+{
+    SSF_ASSERT((*n + 3u) <= SSF_FS_UT_NULL_LOG);
+    log[(*n)++] = result ? 1u : 0u;
+    log[(*n)++] = value;
+    log[(*n)++] = SSFCRC32(_ssfFSUTMem, (uint32_t)sizeof(_ssfFSUTMem), 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs one fixed script on fresh flash, with every optional output given or, when isNull, NULL; */
+/* logs each step. Returns the number of entries logged.                                         */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_OPT(p) (isNull ? NULL : (p))
+static size_t _SSFFSUTNullRun(bool isNull, uint32_t *log)
+{
+    static const uint8_t seed[SSF_PRNG_ENTROPY_SIZE] = { 0x4eu, 0x55u };
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    static uint8_t data[SSF_FS_UT_NULL_DATA];
+    static uint8_t buf[SSF_FS_UT_NULL_DATA];
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    const uint8_t *key = NULL;
+    size_t keyLen = 0;
+    size_t len;
+    size_t n = 0;
+    size_t i;
+    bool more;
+
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    key = _ssfFSUTKey;
+    keyLen = sizeof(_ssfFSUTKey);
+#endif
+    /* The same device both runs: same seed, blank memory */
+    if (_ssfFSUTSimUp) SSFFSSimDeInit(&_ssfFSUTSim);
+    memset(&_ssfFSUTSim, 0, sizeof(_ssfFSUTSim));
+    SSFFSSimInit(&_ssfFSUTSim, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS,
+                 SSF_FS_SECTOR_SIZE, SSF_FS_PROGRAM_UNIT, NULL);
+    SSFFSSimSetSeed(&_ssfFSUTSim, seed, sizeof(seed));
+    _ssfFSUTSimUp = true;
+
+    _SSFFSUTNullStep(log, &n, SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, key, keyLen,
+                     (key == NULL) ? NULL : _ssfFSUTSalt, SSF_FS_UT_OPT(&outcome)), 0);
+    _SSFFSUTNullStep(log, &n, SSFFSMount(&vol, &_ssfFSUTSim, SSF_FS_UT_SECTORS, key, keyLen,
+                     SSF_FS_UT_OPT(&outcome)), 0);
+    /* Versions of five files over seven sectors, leaving work for reclaim; the last one again,   */
+    /* UNCHANGED                                                                                  */
+    for (i = 0; i < SSF_FS_UT_NULL_COUNT; i++)
+    {
+        memset(data, (int)(0x30u + i), sizeof(data));
+        name[0] = (char)('a' + (i % 5u));
+        name[1] = 0;
+        len = sizeof(data) - (i % 7u);
+        _SSFFSUTNullStep(log, &n, SSFFSWriteFile(&vol, name, data, len,
+                         SSF_FS_UT_OPT(&outcome)), (uint32_t)i);
+    }
+    _SSFFSUTNullStep(log, &n, SSFFSWriteFile(&vol, name, data, len, SSF_FS_UT_OPT(&outcome)), 0);
+    /* Reads: found, not found, buffer too small; sizes */
+    len = 0;
+    _SSFFSUTNullStep(log, &n, SSFFSReadFile(&vol, "a", buf, sizeof(buf), &len,
+                     SSF_FS_UT_OPT(&outcome)), (uint32_t)len);
+    _SSFFSUTNullStep(log, &n, SSFFSReadFile(&vol, "z", buf, sizeof(buf), &len,
+                     SSF_FS_UT_OPT(&outcome)), 0);
+    _SSFFSUTNullStep(log, &n, SSFFSReadFile(&vol, "b", buf, 1, &len, SSF_FS_UT_OPT(&outcome)), 0);
+    len = 0;
+    _SSFFSUTNullStep(log, &n, SSFFSSize(&vol, "c", &len, SSF_FS_UT_OPT(&outcome)), (uint32_t)len);
+    _SSFFSUTNullStep(log, &n, SSFFSSize(&vol, "z", &len, SSF_FS_UT_OPT(&outcome)), 0);
+    /* The list, to its end */
+    name[0] = 0;
+    for (i = 0; i < 8u; i++)
+    {
+        bool isNext = SSFFSListNext(&vol, name, sizeof(name), SSF_FS_UT_OPT(&len),
+                                    SSF_FS_UT_OPT(&outcome));
+
+        _SSFFSUTNullStep(log, &n, isNext, (uint32_t)(uint8_t)name[0]);
+        if (isNext == false) break;
+    }
+    /* Removes, of a file and of none; reclaim steps; a new Mount */
+    _SSFFSUTNullStep(log, &n, SSFFSRemove(&vol, "b", SSF_FS_UT_OPT(&outcome)), 0);
+    _SSFFSUTNullStep(log, &n, SSFFSRemove(&vol, "z", SSF_FS_UT_OPT(&outcome)), 0);
+    for (i = 0; i < 16u; i++)
+    {
+        _SSFFSUTNullStep(log, &n, SSFFSReclaim(&vol, SSF_FS_UT_OPT(&more),
+                         SSF_FS_UT_OPT(&outcome)), 0);
+    }
+    SSFFSUnmount(&vol);
+    _SSFFSUTNullStep(log, &n, SSFFSMount(&vol, &_ssfFSUTSim, SSF_FS_UT_SECTORS, key, keyLen,
+                     SSF_FS_UT_OPT(&outcome)), 0);
+    len = 0;
+    _SSFFSUTNullStep(log, &n, SSFFSReadFile(&vol, "c", buf, sizeof(buf), &len,
+                     SSF_FS_UT_OPT(&outcome)), (uint32_t)len);
+    SSFFSUnmount(&vol);
+    return n;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that NULL for every optional output changes no result and no flash byte (C01).     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTNullOutputs(void)
+{
+    static uint32_t given[SSF_FS_UT_NULL_LOG];
+    static uint32_t none[SSF_FS_UT_NULL_LOG];
+    size_t nGiven;
+    size_t i;
+
+    nGiven = _SSFFSUTNullRun(false, given);
+    SSF_ASSERT(_SSFFSUTNullRun(true, none) == nGiven);
+    for (i = 0; i < nGiven; i++) SSF_ASSERT(given[i] == none[i]);
+    /* The script did its work: Format and Mount, and the last read, succeeded */
+    SSF_ASSERT((given[0] == 1u) && (given[3] == 1u) && (given[nGiven - 3u] == 1u));
+}
+#endif /* SSF_FS_ENABLE_STORAGE_SIM */
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the argument contracts of the per-file and per-volume functions.                   */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
@@ -11157,6 +11291,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTMaxFile();
 #endif
     _SSFFSUTModel();
+    _SSFFSUTNullOutputs();
 #if SSF_FS_UT_SECTORS_12
     _SSFFSUTFileDBC();
 #endif

@@ -1,0 +1,15 @@
+Control: Task gives true with DEVICE.
+Entry: C01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2195,7 +2195,7 @@
+     }
+     if (moreWorkOutOpt != NULL) *moreWorkOutOpt = isMore;
+     _SSFFSRSetOutcome(outcomeOutOpt, outcome);
+-    return outcome != SSF_FSR_OUTCOME_DEVICE;
++    return true;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

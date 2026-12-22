@@ -294,9 +294,11 @@ behavior either side hits on adversarial input also surfaces as an abort.
   short history on a genuine image with one power cut or device failure, then decay, a bad
   read or a read outage. Every public call then runs, with the key and without, and Mount
   again. Any ASan or UBSan report, or a flash read, program or erase outside the volume,
-  aborts. On a mode 2 image any SSF assertion, or an input using more than 2 s of CPU, aborts
-  too. On a crafted image (0, 1) these are allowed: each is counted by place and the counts
-  are printed at exit. `FUZZ_FS_DEFS` adds build defines, for example a program unit of 16.
+  aborts, as does a call whose result and outcome are not in its doc Returns row
+  (`unittest/_storage/fs_contract.h`, spec C01). On a mode 2 image any SSF assertion, or an
+  input using more than 2 s of CPU, aborts too. On a crafted image (0, 1) these are allowed:
+  each is counted by place and the counts are printed at exit. `FUZZ_FS_DEFS` adds build
+  defines, for example a program unit of 16.
 
 ## Running
 
@@ -328,12 +330,14 @@ patch in `controls/` breaks one check in a copy of `ssffs.c` or `ssffsr.c` (the 
 touched) and names its harness and the abort it must cause (`Expect:`, an extended regex on the
 log). One container builds each library once, then each patched copy, and fuzzes it from the
 seeds; a control not caught within the time is reported as `MISSED` and the run exits 1. Logs
-are in `build/fuzz/controls/<name>/log`. The five controls: the slot extent-count bound removed
+are in `build/fuzz/controls/<name>/log`. The seven controls: the slot extent-count bound removed
 (sanitizer report), the ssffsr service-record check removed (ASan), an assertion on a bad slot
-CRC or on a bad ssffsr record-header CRC (must abort as accidental damage), and a loop on a bad
-slot CRC (must be stopped by the 2 s limit, not by libFuzzer's 30 s timeout). On 2026-12-20 the
-first four were caught within 55,000 inputs in each of three runs; with the torn-slot seed all
-five were caught in 50 s, the three CRC controls on the seeds.
+CRC or on a bad ssffsr record-header CRC (must abort as accidental damage), a loop on a bad
+slot CRC (must be stopped by the 2 s limit, not by libFuzzer's 30 s timeout), and a ReadFile
+or ReadRecord outcome outside its doc row (`ssffs_contract`, `ssffsr_contract`). On 2026-12-20
+the first four were caught within 55,000 inputs in each of three runs; with the torn-slot seed
+all five were caught in 50 s, the three CRC controls on the seeds. On 2026-12-22 all seven
+were caught, the two contract controls within 11,763 inputs and on the seeds.
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
 libssl-dev). podman's `docker` CLI works as well; when SELinux is enforcing

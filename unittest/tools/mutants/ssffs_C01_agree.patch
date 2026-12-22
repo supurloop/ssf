@@ -1,0 +1,15 @@
+Control: WriteFile of unchanged data gives UNCHANGED with false.
+Entry: C01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4411,7 +4411,7 @@
+     if ((f >= 0) && _SSFFSIsSame(vol, &vol->entry[f], data, dataLen, tagOpt))
+     {
+         _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_UNCHANGED);
+-        return true;
++        return false;
+     }
+ 
+     /* Is the sequence space used up? Nothing is written; the app reads its files and formats */

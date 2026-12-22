@@ -15,6 +15,8 @@
 #include "ssffsr.h"
 #include "ssffssim.h"
 #include "ssfaesctr.h"
+#define FSC_WRAP_FSR
+#include "../../unittest/_storage/fs_contract.h"   /* Every call checked against its doc row (C01) */
 
 #define RA   ((uint32_t)SSF_FSR_RECORD_AREA)
 #define SS   ((uint32_t)SSF_FSR_SECTOR_SIZE)
@@ -69,6 +71,13 @@ static void Config(void)
 #define FAIL(...) do { g_failed = true; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); \
     Config(); DumpTrace(); fflush(stdout); exit(2); } while (0)
 #define CHECK(c, ...) do { if (!(c)) FAIL(__VA_ARGS__); } while (0)
+
+/* An outcome outside the call's doc row, or one that disagrees with the result (C01) */
+static void FSContractFail(const char *call, bool result, int outcome)
+{
+    FAIL("CONTRACT %s returned %s with outcome %d, not in its doc row", call,
+         result ? "true" : "false", outcome);
+}
 static void AtExit(void)
 {
     if (g_done || g_failed) return;

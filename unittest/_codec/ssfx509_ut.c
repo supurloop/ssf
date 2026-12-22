@@ -3486,6 +3486,10 @@ void SSFX509UnitTest(void)
         static const uint8_t oidEd[] = { 0x2Bu, 0x65u, 0x70u };
         static const uint8_t oidMlDsa44[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
                                               0x03u, 0x11u };
+        static const uint8_t oidMlDsa65[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
+                                              0x03u, 0x12u };
+        static const uint8_t oidMlDsa87[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
+                                              0x03u, 0x13u };
         static const uint8_t oidSlhDsa[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
                                              0x03u, 0x14u };
         static const uint8_t oidHss[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u,
@@ -3516,6 +3520,14 @@ void SSFX509UnitTest(void)
         n = _UTSpki(oidMlDsa44, sizeof(oidMlDsa44), NULL, 0u, der);
         SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);
         n = _UTSpki(oidMlDsa44, sizeof(oidMlDsa44), pNull, sizeof(pNull), der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
+        n = _UTSpki(oidMlDsa65, sizeof(oidMlDsa65), NULL, 0u, der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);
+        n = _UTSpki(oidMlDsa65, sizeof(oidMlDsa65), pNull, sizeof(pNull), der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
+        n = _UTSpki(oidMlDsa87, sizeof(oidMlDsa87), NULL, 0u, der);
+        SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);
+        n = _UTSpki(oidMlDsa87, sizeof(oidMlDsa87), pNull, sizeof(pNull), der);
         SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == false);
         n = _UTSpki(oidSlhDsa, sizeof(oidSlhDsa), NULL, 0u, der);
         SSF_ASSERT(SSFX509DecodePubKeyDER(der, n, &k) == true);

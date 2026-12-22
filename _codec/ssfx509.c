@@ -1307,6 +1307,57 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if what is left in *algInOut is no parameter or one well-formed parameter: a     */
+/* curve OID, recorded in keyOut, or another TLV, whose tag and length are returned.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseSPKIParam(SSFASN1Cursor_t *algInOut, SSFX509PubKey_t *keyOut,
+                                   uint16_t *tagOut, uint32_t *paramLenOut, bool *hasParamOut)
+{
+    const uint8_t *param;
+
+    SSF_REQUIRE(algInOut != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+    SSF_REQUIRE(tagOut != NULL);
+    SSF_REQUIRE(paramLenOut != NULL);
+    SSF_REQUIRE(hasParamOut != NULL);
+
+    /* Is there no algorithm parameter? */
+    if (SSFASN1DecIsEmpty(algInOut)) return true;
+    /* No, is it not one well-formed element? */
+    if (!_SSFX509IsOneDER(algInOut->buf, algInOut->bufLen))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No */
+    *hasParamOut = true;
+    /* Is it an EC curve OID? */
+    if ((SSFASN1DecPeekTag(algInOut, tagOut)) && (*tagOut == SSF_ASN1_TAG_OID))
+    {
+        /* Yes, does the curve OID decode? */
+        return SSFASN1DecGetOIDRaw(algInOut, &keyOut->ecCurveOidRaw, &keyOut->ecCurveOidRawLen,
+                                   algInOut);
+    }
+    /* No, does the one other parameter TLV (RSA NULL, RSA-PSS SEQUENCE) decode? */
+    return SSFASN1DecGetTLV(algInOut, tagOut, &param, paramLenOut, algInOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the key algorithm OID takes no parameters (Ed25519, HSS, ML-DSA, SLH-DSA).    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509IsNoParamKeyAlg(const uint8_t *oid, uint32_t oidLen)
+{
+    SSF_REQUIRE(oid != NULL);
+
+    return _SSFX509OIDMatch(oid, oidLen, _SSFX509OidEd25519, sizeof(_SSFX509OidEd25519)) ||
+           _SSFX509OIDMatch(oid, oidLen, _SSFX509OidHSSLMS, sizeof(_SSFX509OidHSSLMS)) ||
+           _SSFX509OIDMatch(oid, oidLen, _SSFX509OidMLDSA44, sizeof(_SSFX509OidMLDSA44)) ||
+           _SSFX509OIDMatch(oid, oidLen, _SSFX509OidMLDSA65, sizeof(_SSFX509OidMLDSA65)) ||
+           _SSFX509OIDMatch(oid, oidLen, _SSFX509OidMLDSA87, sizeof(_SSFX509OidMLDSA87)) ||
+           _SSFX509SLHDSAOid(oid, oidLen, NULL);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true and the key if a SubjectPublicKeyInfo SEQUENCE is at *cursor, else false.        */
 /* --------------------------------------------------------------------------------------------- */
 bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *keyOut,
@@ -1314,7 +1365,6 @@ bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *keyOut,
 {
     SSFASN1Cursor_t spkiInner;
     SSFASN1Cursor_t pkAlgInner;
-    const uint8_t *pkParam;
     uint32_t pkParamLen = 0u;
     uint8_t unusedBits;
     uint16_t tag = 0u;
@@ -1338,52 +1388,16 @@ bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *keyOut,
         return false;
     }
 
-    /* Is there an algorithm parameter? */
-    if (!SSFASN1DecIsEmpty(&pkAlgInner))
+    /* Is the optional algorithm parameter malformed? */
+    if (!_SSFX509ParseSPKIParam(&pkAlgInner, keyOut, &tag, &pkParamLen, &hasParam))
     {
-        /* Yes, is it not one well-formed element? */
-        if (!_SSFX509IsOneDER(pkAlgInner.buf, pkAlgInner.bufLen))
-        {
-            /* Yes */
-            memset(keyOut, 0, sizeof(*keyOut));
-            return false;
-        }
-        /* No */
-        hasParam = true;
-        /* Is it an EC curve OID? */
-        if ((SSFASN1DecPeekTag(&pkAlgInner, &tag)) && (tag == SSF_ASN1_TAG_OID))
-        {
-            /* Yes, does the curve OID fail to decode? */
-            if (!SSFASN1DecGetOIDRaw(&pkAlgInner, &keyOut->ecCurveOidRaw, &keyOut->ecCurveOidRawLen,
-                                     &pkAlgInner))
-            {
-                /* Yes, malformed */
-                memset(keyOut, 0, sizeof(*keyOut));
-                return false;
-            }
-        }
-        /* No, does the one other parameter TLV (RSA NULL, RSA-PSS SEQUENCE) fail to decode? */
-        else if (!SSFASN1DecGetTLV(&pkAlgInner, &tag, &pkParam, &pkParamLen, &pkAlgInner))
-        {
-            /* Yes, malformed */
-            memset(keyOut, 0, sizeof(*keyOut));
-            return false;
-        }
-        /* Nothing is left after it: it was the one element */
+        /* Yes */
+        memset(keyOut, 0, sizeof(*keyOut));
+        return false;
     }
 
     /* rsaEncryption takes NULL or no params (RFC 3279 2.3.1); Ed25519, HSS, ML/SLH-DSA none */
-    noParamAlg = _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidEd25519,
-                                  sizeof(_SSFX509OidEd25519)) ||
-                 _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidHSSLMS,
-                                  sizeof(_SSFX509OidHSSLMS)) ||
-                 _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidMLDSA44,
-                                  sizeof(_SSFX509OidMLDSA44)) ||
-                 _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidMLDSA65,
-                                  sizeof(_SSFX509OidMLDSA65)) ||
-                 _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidMLDSA87,
-                                  sizeof(_SSFX509OidMLDSA87)) ||
-                 _SSFX509SLHDSAOid(keyOut->algOidRaw, keyOut->algOidRawLen, NULL);
+    noParamAlg = _SSFX509IsNoParamKeyAlg(keyOut->algOidRaw, keyOut->algOidRawLen);
     /* Are the key's algorithm parameters wrong for its algorithm? */
     if ((hasParam && noParamAlg) ||
         (hasParam && _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidRSA,

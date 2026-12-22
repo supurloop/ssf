@@ -1,0 +1,56 @@
+SSFX509 SUBJECTPUBLICKEYINFO PARSE REFACTOR PLAN
+================================================
+Date   : 2026-12-22
+Scope  : _codec/ssfx509.c: _SSFX509ParseSPKI, CC 24 (SubjectPublicKeyInfo, RFC 5280 4.1.2.7:
+         AlgorithmIdentifier with at most one parameter element, then a whole-octet BIT STRING;
+         parameter rules of RFC 3279 2.3.1, RFC 8410 3, RFC 8708, FIPS 204 / 205 OIDs).
+         Callers: SSFX509Parse, SSFX509DecodePubKeyDER (ssfx509sig.c, via ssfx509_int.h).
+Goal   : CC <= 20; the same result, key (every field, cleared on failure) and next cursor for
+         every input; no larger peak stack.
+Status : DONE (S1-S2).
+
+Baseline (M4, HEAD a4c550f2)
+  text 5174 B (ssfx509.o). _SSFX509ParseSPKI out of line, frame 64 B. Peaks: SSFX509Parse
+  512 B, SSFX509DecodePubKeyDER 320 B, SSFX509VerifyChain 9712 B. Test: ssfx509_ut passes.
+
+S1. Reading the optional algorithm parameter (one DER element: a curve OID into keyOut, or one
+    other TLV whose tag and length are kept for the RSA NULL check) is
+    _SSFX509ParseSPKIParam(algInOut, keyOut, tagOut, paramLenOut, hasParamOut).
+S2. The algorithms that take no parameters (Ed25519, HSS/LMS, ML-DSA-44/65/87, SLH-DSA) are
+    _SSFX509IsNoParamKeyAlg(oid, oidLen).
+
+Checks: ssfx509_ut, ssfcms_ut, ssfpkey_ut, ssfrsa_ut; features.sh mldsaoff, sha3off (SLH-DSA and
+ML-DSA OIDs compiled out of their modules); warning builds; mutants; M4 text, frame and peaks;
+namecheck; columns.
+Differential: the parser is shared through ssfx509_int.h; old and new ssfx509.c compiled with
+  a test-only wrapper calling it on generated SubjectPublicKeyInfo DER (every known key OID and
+  damaged ones; no, NULL, non-empty NULL, curve OID, SEQUENCE, two and malformed parameters;
+  BIT STRING missing, empty, with unused bits, followed by more; wrong tags; long-form lengths;
+  trailing bytes; damaged bytes; truncation) into a pre-filled key; result, the whole key and
+  the next cursor compared.
+
+Results
+  CC: _SSFX509ParseSPKI 24 -> 14; _SSFX509ParseSPKIParam 5, _SSFX509IsNoParamKeyAlg 6.
+  M4: text 5174 -> 5182 B; both helpers inlined, _SSFX509ParseSPKI frame 64 B and peaks
+  SSFX509Parse 512 B, SSFX509DecodePubKeyDER 320 B, SSFX509VerifyChain 9712 B unchanged.
+  Test: ssfx509_ut, ssfcms_ut, ssfpkey_ut, ssfrsa_ut pass (and on the old ssfx509.c with the new
+  cases); features.sh mldsaoff and sha3off pass; warning builds (default, unit test off, PSS off,
+  trace off, SHA-3 and ML-DSA off; ssfx509_ut default and ML-DSA off) clean; namecheck clean; no
+  lines over 100 columns.
+
+Mutants: 18 on the new code; 14 caught, 2 more by new cases, 2 equivalent.
+  New cases in X509-04: ML-DSA-65 and ML-DSA-87 keys parse with no parameters and are refused
+  with NULL (np_65, np_87; only ML-DSA-44 was covered). Pass on the old code.
+  Equivalent: oid_t, tlv_t (a failed curve OID or parameter TLV read passed over).
+  _SSFX509IsOneDER has already walked the element, OID sub-identifiers included, so neither
+  read can fail; 0 diffs for both in the differential.
+
+Differential: 4.8 G inputs in 24 shards (rsaEncryption, RSASSA-PSS, EC, Ed25519, Ed448, HSS,
+  2.16.840.1.101.3.4.3.16 .. .33 (ML-DSA and SLH-DSA and both neighbours), random, damaged and
+  shortened OIDs; parameters absent, NULL, non-empty NULL, P-256 / P-384 curve OIDs, bad and
+  empty OIDs, SEQUENCE, INTEGER, BOOLEAN, two elements, truncated, random bytes; BIT STRING of
+  0..599 bytes with unused bits, missing or wrong tag; extra field; SET or missing outer
+  SEQUENCE; short and long-form lengths; trailing, damaged and truncated input) into a key and
+  next cursor filled with a random byte: 1.44 G accepted (212 M with a curve OID), 0 diffs in
+  result, the whole key and the next cursor. The harness flags every non-equivalent mutant
+  tried (np_65, np_87, np_slh, hasp, peek_oid, empty_no).

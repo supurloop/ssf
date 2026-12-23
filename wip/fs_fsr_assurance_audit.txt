@@ -15,6 +15,34 @@ the tests that catch each are in wip/fs_t01_trace.txt (T01).
 =====================================================================================================
 FINDINGS
 =====================================================================================================
+FS-47   DONE 2026-12-23: one bad read could make flash with a 0 bit left count as blank (ssffs)
+        Fixed: Mount reads a slot that reads erased twice (_SSFFSMountReadSlot) and wants a sector
+        with no header blank twice before it uses it without an erase; Format does too. No format
+        change. Unit test _SSFFSUTBlankMisread, mutants ssffs_C08_slot, ssffs_C08_sector and
+        ssffs_C08_format. What follows is the finding as made.
+        Refutes C08 (F02 with F06), as FS-41 does for ssffsr. A cut slot, header or erase can leave
+        one 0 bit. One wrong read of it, and Mount used the slot again, or Mount or Format the
+        sector, and programmed over it with no erase between. Slots: each of 59 places at PU 1 and 64
+        at PU 16 trapped ssffssim. No acknowledged data is lost: programs are read back. Found while
+        looking for FS-41 in ssffs; the C08 verdict had named ssffsr only.
+
+FS-41   DONE 2026-12-23: a bad read of a torn head tail could program units twice (ssffsr)
+        Fixed: Mount wants the head's tail blank in two reads. No format change. The options and the
+        user's choice: wip/fs41_options.txt, decision 18. Mount reads the blank tail once more, at
+        most a sector. Unit test _SSFFSRUTMountTearMisread, mutant ssffsr_C08_tail. What follows is
+        the finding as made.
+        Refutes C08 (F02 or F03 with F06). A cut or a program that fails late leaves a torn tail
+        in the head, and Mount marks the head closed. If a later Mount reads one bit of that tail
+        flipped, so that it looks erased, it reopens the head with headPos at the torn tail. The
+        next Append or Service programs those units again with no erase between, and ssffssim
+        traps it (ssffssim.c:560). Content before the tail was not seen to change.
+        Found by an old-against-new differential of ssffsr made for the CC pass, in 5 of 24
+        shards after about 34 million sessions; the old code trips it, so it predates the
+        refactor. With flipped reads off, all 5 pass. One case: 100-byte records, 512-byte
+        sectors, PU 1; head sector 1, headPos 277, closed; bit 3 flipped on the first read of
+        flash offset 823 (sector 1, byte 311); unmount, Mount, Append. Details:
+        wip/ssffsr_readrecordbody_refactor_plan.txt.
+
 FS-46   DONE 2026-12-23: a failed write's name was forgotten, its record whole on flash (ssffs)
         Fixed: _SSFFSKeepName(). A name without a version whose write gives DEVICE keeps its entry as
         a suspect (FS-25), at once or when its deletion record is released. No format change. Unit
@@ -86,20 +114,6 @@ FS-42   DONE 2026-12-23: a formatted volume could go back to the one before Form
           and a plain remount is enough (fsfuzz p1s512ne, fail, 3 sectors, seed 5040).
         In the code since the check was added (9f9fcc7f, dd7e3a9d, 2026-12-18); before that there was
         no check. Not from the CC pass.
-
-FS-41   OPEN 2026-12-22: a bad read of a torn head tail can program units twice (ssffsr)
-        Refutes C08 (F02 or F03 with F06). A cut or a program that fails late leaves a torn tail
-        in the head, and Mount marks the head closed. If a later Mount reads one bit of that tail
-        flipped, so that it looks erased, it reopens the head with headPos at the torn tail. The
-        next Append or Service programs those units again with no erase between, and ssffssim
-        traps it (ssffssim.c:560). Content before the tail was not seen to change.
-        Found by an old-against-new differential of ssffsr made for the CC pass, in 5 of 24
-        shards after about 34 million sessions; the old code trips it, so it predates the
-        refactor. With flipped reads off, all 5 pass. One case: 100-byte records, 512-byte
-        sectors, PU 1; head sector 1, headPos 277, closed; bit 3 flipped on the first read of
-        flash offset 823 (sector 1, byte 311); unmount, Mount, Append. Details:
-        wip/ssffsr_readrecordbody_refactor_plan.txt. Not fixed: a fix changes Mount's behaviour
-        and needs the user's agreement.
 
 FS-40   DONE 2026-12-22: SSFFSRService() trapped on encrypted volumes with short records
         Fixed: _SSFFSRPutEncrypted() takes the length of a Service record as well as any up to
@@ -349,7 +363,7 @@ FS-30   DONE 2026-12-20: ssffs headers, slots and deletion records were not auth
         Refutes AS10 (decision 6). They carry CRCs only. Known when the decision was made; needs the
         format change.
 
-Open: FS-41.
+Open: none.
 
 Observation, not a finding: one bad read during an ssffs reclaim gives DEVICE and excludes a sector
 until the next Mount (601 of 601 at PU 1, 266 of 268 at PU 16). No content was lost. Nothing in the
@@ -359,8 +373,8 @@ spec forbids it.
 SUMMARY
 =====================================================================================================
 76 assurances.
-Implementation: MET 75, PARTLY 0, NOT MET 1
-Test: PROVEN 75, PARTLY 1, NONE 0
+Implementation: MET 76, PARTLY 0, NOT MET 0
+Test: PROVEN 76, PARTLY 0, NONE 0
 
 PROVEN here means the unit tests and fuzzers as they stand. The negative controls are the mutants in
 unittest/tools/mutants and the fuzz controls (T05); where a mutant survives, the row says why.
@@ -405,8 +419,8 @@ C05    MET             PROVEN     No program or erase call is reachable from Mou
                                   in both.
 C06    MET             PROVEN     ClearVol / ZeroVol on every failure. Mutants caught in both.
 C07    MET             PROVEN     Unmount only wipes. Mutants caught in both.
-C08    NOT MET         PARTLY     FS-41. ssffssim traps a second program of a unit. Mutants caught
-                                  in both. No repo test reads a torn head tail wrong at Mount.
+C08    MET             PROVEN     NOT MET until FS-41 and FS-47 were fixed; its limit is decision
+                                  18. ssffssim traps a second program of a unit. 6 mutants caught.
 C09    MET             PROVEN     ProgramVerify (ssffs.c:364, ssffsr.c:264) and blank checks.
                                   Mutants caught in both; ssffsr program-verify by a program that
                                   reports success and writes nothing (f72a2d59).
@@ -647,10 +661,10 @@ T04 MET since 2026-12-22 (wip/fs_i18_plan.txt section 10). Every writing call is
      op with an erase already in flight and no remount before it, in all shapes: 6,192 ssffs and
      5,880 ssffsr cases, nothing lost. The simulator finishes an erase before a later write, so one
      cut never damages both.
-T05 MET. unittest/tools/mutants (8335b8ae): 228 mutants cover 74 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 232 mutants cover 74 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 201, 6 of them only since the tests added for this (f72a2d59) and
-     33 since item 17, C10, C02, C01, FS-37, LR17, FS-39, FS-40, FS-42 to FS-46. 27 survive them: 9
+     states. The unit tests catch 205, 6 of them only since the tests added for this (f72a2d59) and
+     37 since item 17, C10, C02, C01, FS-37, LR17, FS-39, FS-40, FS-41 to FS-47. 27 survive them: 9
      for a reason argued in its README (a second guard, a fault outside the spec, or only a refusal
      that writes nothing); 11 are caught by tools/deadstack or tools/ctcheck (T09); 2 by
      tools/fsrace (T10); 5 by tools/fsresources (C13). AS09 and LS10 have no mutant, with the reason

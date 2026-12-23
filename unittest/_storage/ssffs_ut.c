@@ -5688,6 +5688,108 @@ static void _SSFFSUTExcludedCopy(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that flash blank but for one 0 bit is not taken as blank when any one read of the  */
+/* bit is wrong (FS-47): a torn slot at Mount (what 0), a sector with no header at Mount (1) and */
+/* in Format (2). Its units must not be programmed without an erase.                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTBlankMisread(void)
+{
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSimCounters_t counters;
+    SSFFSLoc_t loc;
+    uint32_t at;
+    uint32_t off;
+    uint32_t end;
+    uint32_t skip;
+    uint32_t faults;
+    uint8_t what;
+    uint8_t c;
+    bool isDone;
+
+    for (c = 0; c < 6u; c++)
+    {
+        what = (uint8_t)(c >> 1);
+        _ssfFSUTKeyOpt = keyOpt;
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        if (c & 1u) _ssfFSUTKeyOpt = _ssfFSUTKey;
+#endif
+        faults = 0;
+        end = (what == 0u) ? SSF_FS_SLOT_REGION : SSF_FS_SECTOR_SIZE;
+        for (off = 0; off < end; off += (what == 0u) ? 1u : ((SSF_FS_SECTOR_SIZE / 16u) + 1u))
+        {
+            for (skip = 0; ; skip++)
+            {
+                _SSFFSUTFresh(&vol, 3u);
+                _SSFFSUTWrite(&vol, "a", 40, 1, SSF_FS_OUTCOME_OK);
+                loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
+                loc.slot++;
+                SSFFSUnmount(&vol);
+                at = (uint32_t)(_SSFFSUTSlotPtr(loc.sector, loc.slot) - _ssfFSUTMem);
+                /* Is it a sector with no header? */
+                if (what != 0u)
+                {
+                    /* Yes, one without the file */
+                    loc.sector = (uint16_t)((loc.sector + 1u) % 3u);
+                    at = (uint32_t)loc.sector * SSF_FS_SECTOR_SIZE;
+                    memset(&_ssfFSUTMem[at], 0xff, SSF_FS_SECTOR_SIZE);
+                }
+                at += off;
+                _ssfFSUTMem[at] &= 0xf7u;
+                SSFFSSimResetCounters(&_ssfFSUTSim);
+                SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, at, skip,
+                                                SSF_FS_SIM_READ_FAULT_FLIP, 3));
+                if (what == 2u)
+                {
+                    isDone = SSFFSFormat(&_ssfFSUTSim, 3u, _ssfFSUTKeyOpt,
+                                         SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt),
+                                         SSF_FS_UT_SALT(_ssfFSUTKeyOpt), &outcome);
+                    SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+                    _ssfFSUTSim.isReadFaultArmed = false;
+                    /* Did it fail? The wrong read was in the check of an erase or a program */
+                    if (isDone == false)
+                    {
+                        SSF_ASSERT((outcome == SSF_FS_OUTCOME_DEVICE) && (counters.erases > 0u));
+                        faults++;
+                        continue;
+                    }
+                    SSF_ASSERT(_SSFFSUTMount(&vol, 3u, &outcome));
+                }
+                else
+                {
+                    memset(&vol, 0, sizeof(vol));
+                    SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTSim, 3u, _ssfFSUTKeyOpt,
+                                          SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), &outcome));
+                    SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+                    _ssfFSUTSim.isReadFaultArmed = false;
+                }
+                /* Is it the slot? */
+                if (what == 0u)
+                {
+                    /* Yes, it is not used again */
+                    SSF_ASSERT(vol.sector[loc.sector].slotCount > loc.slot);
+                    _SSFFSUTCheckRead(&vol, "a", 40, 1, SSF_FS_OUTCOME_OK);
+                }
+                /* No, is it Mount's sector? It must be erased before it is used */
+                else if (what == 1u)
+                { SSF_ASSERT(vol.sector[loc.sector].state == SSF_FS_SECTOR_NEEDS_ERASE); }
+                /* No, no sector is blank, so Format erases the two it leaves empty */
+                else SSF_ASSERT(counters.erases == 2u);
+                _SSFFSUTWrite(&vol, "b", 40, 2, SSF_FS_OUTCOME_OK);
+                SSFFSUnmount(&vol);
+                /* Were fewer reads made of the bit? */
+                if (counters.readFaults == 0u) break;
+                faults++;
+            }
+            SSF_ASSERT(skip > 0u);
+        }
+        SSF_ASSERT(faults > 10u);
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a write whose record is whole on flash but read back wrong twice, so it gives      */
 /* DEVICE (FS-46), for a new name (isRemoved false) or a removed one whose deletion record is    */
 /* still needed. Its name keeps an entry: a new name does not take it, so that a later Mount     */
@@ -12038,6 +12140,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTFormatStays();
     _SSFFSUTHeaderMisread();
     _SSFFSUTExcludedCopy();
+    _SSFFSUTBlankMisread();
     _SSFFSUTFailedWriteKept(false);
     _SSFFSUTFailedWriteKept(true);
     _SSFFSUTCopyGen();

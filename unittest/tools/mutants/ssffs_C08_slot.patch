@@ -1,0 +1,15 @@
+Control: Mount takes a slot that reads erased once as never programmed (FS-47).
+Entry: C08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1621,7 +1621,7 @@
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE((body != NULL) && (isBodyReadOut != NULL));
+ 
+-    for (n = 0; n < 2u; n++)
++    for (n = 0; n < 1u; n++)
+     {
+         *isBodyReadOut = _SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos, body,
+                                     SSF_FS_SLOT_PROG_SIZE);

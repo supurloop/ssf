@@ -78,7 +78,9 @@ encryption; no heap.
   `SSFFSStat()`'s `maxWriteBytes` is the largest file a write can store now
   ([Sizing a volume](#ex-sizing)).
 - **Flash rules:** each program unit is programmed at most once between erases, so ECC MCU
-  flash and serial NOR with partial-page limits both work.
+  flash and serial NOR with partial-page limits both work. One exception: a unit that a cut or
+  failed program left reading erased can be programmed again. Every program is read back, so a bad
+  result is never reported as stored.
 - **Power** may be removed at any time: `SSFFSUnmount()` writes nothing, and writes and
   removes are complete when they return. An erase a call started may still be running;
   Unmount does not wait for it, and Mount recovers a cut one like any interrupted reclaim.
@@ -374,7 +376,8 @@ example in `_opt/ssffs_opt.h`):
 
 - **`ctx`** is the pointer given to `SSFFSFormat()` and `SSFFSMount()`.
 - **`READ` retries:** retry transient errors (bus, ECC) inside the port. ssffs reads a slot again
-  once if it fails or does not decode, a sector's two header copies again once if neither decodes,
+  once if it fails, does not decode or reads erased, a sector with no header again once before it
+  is used without an erase, a sector's two header copies again once if neither decodes,
   and a file's data again once if it fails or does not match its CRC, at Mount and in
   `SSFFSReadFile()`; otherwise, while the flash answers, it takes `false`
   as a permanent loss of that data: Mount may skip a file or a deletion record, and a later reclaim

@@ -1,0 +1,16 @@
+Control: Mount takes a sector that reads blank once as erased (FS-47).
+Entry: C08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1453,8 +1453,7 @@
+         if (_SSFFSMountReadHeader(vol, i, &hdr) == false)
+         {
+             /* Yes, the sector is erased if it reads blank twice (FS-47), else it needs an erase */
+-            if (_SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE) &&
+-                _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE))
++            if (_SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE))
+             { sec->state = SSF_FS_SECTOR_ERASED; }
+             continue;
+         }

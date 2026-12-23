@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 228, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 232, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-228 mutants cover 74 of the 76 entries. The unit tests catch 201; the tools catch 18 more. The
+232 mutants cover 74 of the 76 entries. The unit tests catch 205; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -81,7 +81,7 @@ why.
 | C05 | Mount writes nothing | 2 | 2 |  |
 | C06 | Failed Mount is clean | 2 | 2 |  |
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
-| C08 | Flash rules | 2 | 2 |  |
+| C08 | Flash rules | 6 | 6 |  |
 | C09 | Verified writes | 4 | 4 |  |
 | C10 | Damage does not stop the volume | 5 | 5 |  |
 | C11 | Build and volume compatibility | 6 | 6 |  |

@@ -823,9 +823,12 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
         }
     }
 
-    /* Is anything after the last record not blank? A torn program can leave its header erased */
+    /* Is anything after the last record not blank? A torn program can leave its header erased. */
+    /* It must read blank twice: one wrong read of a tear's last bit would reopen the head and  */
+    /* program its units again (FS-41)                                                          */
     if ((isTorn == false) &&
-        (_SSFFSRIsBlank(vol, vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false))
+        ((_SSFFSRIsBlank(vol, vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false) ||
+         (_SSFFSRIsBlank(vol, vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false)))
     { isTorn = true; }
     vol->headPos = pos;
     vol->isHeadClosed = isTorn;

@@ -1,0 +1,71 @@
+FS-41: OPTIONS                                                              2026-12-23, at 5fe700be
+=====================================================================================================
+DECIDED 2026-12-23: A with the C08 limit (decision 18), and the ssffs fix. DONE: FS-41, FS-47. The
+ssffs fix also covers a sector with no header, at Mount and in Format (not in section 5).
+
+No code changed for this comparison. Prototypes and measurements were made on scratch copies. The standard is
+wip/fs_fsr_assurance_spec.txt.
+
+1. THE FAULT
+   A cut or a program that fails late can leave a torn record in the head whose tail is blank but for
+   one 0 bit. Mount sweeps the tail for that once (_SSFFSRScanHead, _SSFFSRIsBlank). One wrong read
+   of the bit (F06), and Mount reopens the head there. The next Append or Service programs those
+   units a second time with no erase between.
+   Measured, 100-byte record, one 0 bit at each of 112 places, one flipped read: 104 reopen and trap
+   the simulator, at PU 1 and 16. The other 8 are in the record header, which is read twice.
+   Harm: records before the tail are untouched, and the program is read back, so a bad result gives
+   DEVICE and closes the head. No acknowledged record is lost. The rule broken is the flash's.
+
+2. THE STANDARD
+   C08   each unit is programmed at most once between erases, under F02 to F07. Not met.
+   F06   a wrong read is good the next time. A second look is therefore enough.
+   F07   a cell reads one way now and the other way later. No number of reads is enough.
+   F02   a cut may also change no bit. The unit then reads blank for good, and is programmed again.
+   So C08 as worded cannot be met by reading alone. The simulator does not count the last two (it
+   accepts a program over marginal bits, ssffssim.c:557). ssffs works the same way.
+   LR14  only the same read failing twice is damage: it protects records, and the tail has none.
+   FS-9  settled that a non-blank read of the tail always wins, as weak bits can read blank later.
+         A fix must want every read blank, not either.
+
+3. THE OPTIONS                            now      A        B        C
+   Flipped read: places reprogrammed      104/112  0        0        0
+   Marginal bit (reads 50/50):            47%      23%      23%      0
+   Mount reads, bytes (5 x 4 KB)          5432     9296     5432     5432
+   First Append reads, bytes              112      112      3976     8424
+   2000 boots of one 100-byte Append:
+     erases                               114      114      114      4000
+     records kept                         112      112      112      4
+   ssffsr unit tests, PU 1 and 16         pass     pass     pass     fail (they expect a reopen)
+
+   A  Mount sweeps the blank tail twice; either sweep not blank closes the head.
+      + One condition in one place. No format, RAM or API change. C05 kept (reads only).
+      - Mount reads the blank tail again: at most one sector, some 10 ms for 64 KB at 50 MHz SPI.
+      - Two reads that can be wrong instead of one: a wrong one closes a good sector early, as now.
+   B  Sweep again in the first Append or Service after Mount.
+      + Mount is no slower. The look is nearer to the program.
+      - Moves the delay into Append. New RAM state, and Stat's free space can drop in an Append.
+   C  Never reopen: the first write after each Mount opens a new sector.
+      + The only one that meets C08 as worded, F07 and unchanged cuts included.
+      - Two erases per boot in a log that writes a little each boot, and almost no history: 4 records
+        where 112 fit. LR06 promises sectorCount - 2 sectors of records. It holds only in sectors.
+   D  No code change; C08 excludes F06.
+      + Free.
+      - Weakens the standard for a fault that a second read removes. Not advised.
+
+4. ADVICE
+   A, with this limit added to C08 (an owner's decision, number 18):
+     "a unit that a cut or failed program left reading erased, for good or in marginal bits (F07),
+      may be programmed again."
+   Without that limit C08 stays PARTLY for F02 and F07 in both modules, whatever is done but C.
+
+5. ALSO FOUND: ssffs HAS THE SAME HOLE (would be FS-47)
+   _SSFFSMountLayout reads each slot once. A torn slot with one 0 bit left that reads blank once is
+   taken for the end of the slots and used again. Measured: 59 of 59 places trap at PU 1, 64 of 64 at
+   PU 16. The audit's C08 verdict names ssffsr only.
+   Same cure: read a slot that reads erased once more. The prototype gives 0 traps, and the ssffs
+   unit tests pass at PU 1 and 16. Cost: one slot (60 to 80 bytes) more per data sector at Mount.
+
+6. IF A IS CHOSEN
+   Both fixes, a unit test each (one 0 bit at every place, a flip in each read), a mutant each, the
+   C08 limit and decision 18, audit C08 and FS-41/FS-47, the "Wrong reads" and "Flash rules" notes in
+   both docs, then the usual checks.

@@ -911,10 +911,12 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
     }
     newGen = maxGen + 1u;
 
-    /* Pass 2: blank sectors get a header, no erase; the first new header ends the old volume */
+    /* Pass 2: blank sectors get a header, no erase; the first new header ends the old volume. */
+    /* A sector must read blank twice: one wrong read could hide a cut erase's last bit (FS-47) */
     for (i = 0; i < sectorCount; i++)
     {
         isBlank[i] = (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
+                     _SSFFSIsSectorBlank(ctxOpt, SSF_FS_SECTOR_OFFSET(i)) &&
                      _SSFFSIsSectorBlank(ctxOpt, SSF_FS_SECTOR_OFFSET(i));
         if (isBlank[i] == false) continue;
         if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, recKeyOpt, kcvOpt,
@@ -1450,8 +1452,9 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         /* Does no header copy decode? */
         if (_SSFFSMountReadHeader(vol, i, &hdr) == false)
         {
-            /* Yes, the sector is erased if blank, else it needs an erase */
-            if (_SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE))
+            /* Yes, the sector is erased if it reads blank twice (FS-47), else it needs an erase */
+            if (_SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE) &&
+                _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE))
             { sec->state = SSF_FS_SECTOR_ERASED; }
             continue;
         }
@@ -1604,12 +1607,39 @@ static void _SSFFSMountGap(SSFFSVol_t *vol, uint16_t i, uint16_t k, bool isPlace
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads the body and status unit of the slot at pos in sector i; returns true if it reads       */
+/* erased twice: one wrong read of a torn slot's last bit would have it programmed again         */
+/* (FS-47). Else body and *isBodyReadOut are from the read that was not erased.                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMountReadSlot(SSFFSVol_t *vol, uint16_t i, uint32_t pos, uint8_t *body,
+                                bool *isBodyReadOut)
+{
+    uint8_t status[SSF_FS_PROGRAM_UNIT];
+    bool isStatusRead;
+    uint8_t n;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((body != NULL) && (isBodyReadOut != NULL));
+
+    for (n = 0; n < 2u; n++)
+    {
+        *isBodyReadOut = _SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos, body,
+                                    SSF_FS_SLOT_PROG_SIZE);
+        isStatusRead = _SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos + SSF_FS_SLOT_PROG_SIZE,
+                                  status, sizeof(status));
+        if ((*isBodyReadOut == false) || (isStatusRead == false) ||
+            (_SSFFSIsErased(body, SSF_FS_SLOT_PROG_SIZE) == false) ||
+            (_SSFFSIsErased(status, sizeof(status)) == false)) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Finds each data sector's slot count and data bottom, the next sequence and the active sector. */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
 {
     uint8_t body[SSF_FS_SLOT_PROG_SIZE];
-    uint8_t status[SSF_FS_PROGRAM_UNIT];
     SSFFSSlot_t slot;
     SSFFSSector_t *sec;
     uint64_t maxSeq = 0;
@@ -1619,7 +1649,6 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
     uint16_t i;
     uint16_t k;
     bool isBodyRead;
-    bool isStatusRead;
     bool isLost;
     bool isPlaced;
     bool isData;
@@ -1641,13 +1670,8 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             pos = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
             /* Would slot k reach the data? */
             if ((pos + SSF_FS_SLOT_REGION) > sec->dataBottom) break;
-            isBodyRead = _SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos, body, sizeof(body));
-            isStatusRead = _SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos + SSF_FS_SLOT_PROG_SIZE,
-                                      status, sizeof(status));
-
             /* Is the slot fully erased, ending the slot area unless a written slot follows? */
-            if (isBodyRead && isStatusRead && _SSFFSIsErased(body, sizeof(body)) &&
-                _SSFFSIsErased(status, sizeof(status)) &&
+            if (_SSFFSMountReadSlot(vol, i, pos, body, &isBodyRead) &&
                 _SSFFSMountIsSlotAreaEnd(vol, i, pos + SSF_FS_SLOT_REGION, sec->dataBottom))
             { break; }
 

@@ -49,7 +49,11 @@ C07   Unmount writes nothing and is optional
       ssffsr_C07                      _SSFFSRUTOpenLanded, _SSFFSRUTEndurance
 C08   Flash rules
       ssffs_C08                       _SSFFSUTRemoveKeepsReserve, _SSFFSUTModel
+      ssffs_C08_format                _SSFFSUTBlankMisread
+      ssffs_C08_sector                _SSFFSUTBlankMisread
+      ssffs_C08_slot                  _SSFFSUTBlankMisread
       ssffsr_C08_LR04                 _SSFFSRUTAppendFail
+      ssffsr_C08_tail                 _SSFFSRUTMountTearMisread
 C09   Verified writes
       ssffs_C09_erase                 _SSFFSUTFormat
       ssffs_C09_prog                  _SSFFSUTRemoveVoid
@@ -342,7 +346,8 @@ C02  NOT OBS  Names where DBC is absent (helpers, P09); there is no behaviour to
 C03  PINNED   As an allowance: fuzz_ssffs and fuzz_ssffsr (unittest/tools/fuzz) count asserts and
               time-outs on crafted images instead of failing (T08).
 C04  SEE      C03 (a trap first meets C04).
-C08  NOT OBS  ssffssim has no decay of an erased bit (T03); the module cannot see one either.
+C08  NOT OBS  ssffssim has no decay of an erased bit (T03); the module cannot see one either. A unit
+              that a cut left reading erased is taken as erased by ssffssim too (decision 18).
 C10  SEE      AR09, LR01.
 C12  NOT OBS  Preconditions on the caller (P07, P08) and locks not taken; no behaviour to pin.
 AR01 SEE      AR05.

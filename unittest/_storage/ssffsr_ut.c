@@ -3464,6 +3464,64 @@ static void _SSFFSRUTMountMisread(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that one 0 bit left of a torn record in the head keeps it closed when any one read */
+/* Mount makes of it is wrong (FS-41): its units must not be programmed again.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMountTearMisread(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSSimCounters_t counters;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    uint32_t at;
+    uint32_t off;
+    uint32_t size;
+    uint32_t skip;
+    uint32_t faults = 0;
+    uint16_t head;
+    uint8_t pass;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass == 0u) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 0u) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        size = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(100u), _SSFFSRUTCheckSize());
+        for (off = 0; off < size; off += 3u)
+        {
+            for (skip = 0; ; skip++)
+            {
+                _SSFFSRUTFreshVolume(&vol);
+                _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+                head = vol.head;
+                at = ((uint32_t)head * SSF_FSR_SECTOR_SIZE) + vol.headPos + off;
+                SSFFSRUnmount(&vol);
+                SSFFSSimFlipBit(&_ssfFSRUTSim, at, (uint8_t)(off & 7u));
+                SSFFSSimResetCounters(&_ssfFSRUTSim);
+                SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSRUTSim, at, skip,
+                                                SSF_FS_SIM_READ_FAULT_FLIP,
+                                                (uint8_t)(off & 7u)));
+                SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+                SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+                _ssfFSRUTSim.isReadFaultArmed = false;
+                SSF_ASSERT(vol.isHeadClosed && (vol.head == head));
+                _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+                SSF_ASSERT(vol.head != head);
+                SSFFSRUnmount(&vol);
+                /* Did Mount make fewer reads of the bit? */
+                if (counters.readFaults == 0u) break;
+                faults++;
+            }
+            SSF_ASSERT(skip > 0u);
+        }
+    }
+    SSF_ASSERT(faults > 20u);
+    _ssfFSRUTKeyOpt = keyOpt;
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Mounts with a one-shot read fault at flash offset at (readIndex skip): the read is tried      */
 /* again, so Mount must match ref (end, tear, cursor 0, FROM_LAST, window), nothing written.     */
 /* --------------------------------------------------------------------------------------------- */
@@ -8278,6 +8336,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTTornOnce();
     _SSFFSRUTMountHeadMisread();
     _SSFFSRUTMountMisread();
+    _SSFFSRUTMountTearMisread();
     _SSFFSRUTHeaderNeverReads();
     _SSFFSRUTReadQuery();
     _SSFFSRUTNoAnswer();

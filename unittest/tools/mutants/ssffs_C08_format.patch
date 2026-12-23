@@ -1,0 +1,14 @@
+Control: Format takes a sector that reads blank once as erased (FS-47).
+Entry: C08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -916,7 +916,6 @@
+     for (i = 0; i < sectorCount; i++)
+     {
+         isBlank[i] = (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
+-                     _SSFFSIsSectorBlank(ctxOpt, SSF_FS_SECTOR_OFFSET(i)) &&
+                      _SSFFSIsSectorBlank(ctxOpt, SSF_FS_SECTOR_OFFSET(i));
+         if (isBlank[i] == false) continue;
+         if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, recKeyOpt, kcvOpt,

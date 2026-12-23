@@ -1,0 +1,16 @@
+Control: Mount reopens the head when its tail reads blank once (FS-41).
+Entry: C08
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -827,8 +827,7 @@
+     /* It must read blank twice: one wrong read of a tear's last bit would reopen the head and  */
+     /* program its units again (FS-41)                                                          */
+     if ((isTorn == false) &&
+-        ((_SSFFSRIsBlank(vol, vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false) ||
+-         (_SSFFSRIsBlank(vol, vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false)))
++        ((_SSFFSRIsBlank(vol, vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false)))
+     { isTorn = true; }
+     vol->headPos = pos;
+     vol->isHeadClosed = isTorn;

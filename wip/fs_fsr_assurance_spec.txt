@@ -161,7 +161,9 @@ C08  [D] Flash rules
      Shall: each program unit is programmed at most once between erases of its sector; programs are
        unit aligned and unit sized; erases are sector aligned; all inside the volume's range.
      Under: F02 to F07.
-     Limits: a unit whose erased bit decayed may be programmed, as the module may not have seen it.
+     Limits: a unit whose erased bit decayed may be programmed, as the module may not have seen it. A
+       unit that a cut or failed program left reading erased, for good or in marginal bits (F07), may
+       be programmed again (decision 18).
      Refuted by: a second program of a unit without an erase between; a misaligned or foreign op.
 
 C09  [D] Verified writes
@@ -858,6 +860,11 @@ DECISIONS (the owner's)
     flash cache, table lookups take a fixed time. Not chosen: a constant-time ssfaes (a scratch
     prototype was 1.6 to 2.2 times slower for CTR, 3.1 to 4.4 for CMAC and 5 to 7 for key setup on
     Cortex-M and MIPS32). Changes AS08, LS09, T09, G04; adds N15.
+18  2026-12-23  Flash that a cut or failed program left reading erased may be programmed again: no
+    read can tell it from erased flash. One wrong read (F06) must not cause it: both modules want
+    two blank reads. Not chosen: a new ssffsr sector after every Mount (two erases a boot, and 4
+    records kept where 112 fit); a second look at the first write; leaving F06 out of C08. Changes
+    C08. Measured in wip/fs41_options.txt.
 
 =====================================================================================================
 OUT OF SCOPE

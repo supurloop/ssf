@@ -84,14 +84,16 @@ encryption. No heap.
   failing again on that reader (a length query in between does not count) is `CORRUPT`, moved on.
   Retry with the same reader: a new one starts over.
 - **Wrong reads:** Mount reads a sector header, record header or record that fails its check once
-  more, so one read that returns wrong bytes unreported hides no record and moves no cursor back;
-  one in the blank end of the newest sector only closes that sector early. In any other call a
-  wrong read counts as decay.
+  more, so one read that returns wrong bytes unreported hides no record and moves no cursor back.
+  The blank end of the newest sector is read twice and must be blank both times: a wrong read there
+  only closes that sector early. In any other call a wrong read counts as decay.
 - **Wear:** strict rotation wears a volume's sectors equally; volumes are not levelled against
   each other. The first sector open after each Mount erases the spare again (one extra erase per
   boot at most).
 - **Flash rules:** each program unit is programmed once between erases, so MCU flash with ECC and
-  serial NOR with partial-page limits both work.
+  serial NOR with partial-page limits both work. One exception: a unit that a cut or failed program
+  left reading erased can be programmed again. Every program is read back, so a bad result is
+  `DEVICE`, never `OK`.
 - **Not for firmware images:** keep those in the bootloader's own raw slot.
 - **Damaged and crafted flash:** a cut, decay, a bad read or a port failure never makes a call
   trap, hang or reset; it comes back as an outcome. Flash written by an attacker never makes a

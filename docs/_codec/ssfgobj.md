@@ -47,7 +47,7 @@ Options are in [`ssfgobj_opt.h`](../../_opt/ssfgobj_opt.h).
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| <a id="opt-gobj-max-depth"></a>`SSF_GOBJ_CONFIG_MAX_IN_DEPTH` | `4` | Tree depth limit: no node may be at this depth, the root being 0. Unlike `SSF_JSON_CONFIG_MAX_IN_DEPTH`, it counts every node, not just containers ([`SSFJsonGObjCreate()`](ssfjson.md#ssfjsongobjcreate)). Each level adds about 56 B of stack. |
+| <a id="opt-gobj-max-depth"></a>`SSF_GOBJ_CONFIG_MAX_IN_DEPTH` | `4` | Tree depth limit, `1`–`254`: no node may be at this depth, the root being 0. Unlike `SSF_JSON_CONFIG_MAX_IN_DEPTH`, it counts every node, not just containers ([`SSFJsonGObjCreate()`](ssfjson.md#ssfjsongobjcreate)). Each level adds about 56 B of stack. |
 
 <a id="resources"></a>
 

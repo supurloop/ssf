@@ -40,7 +40,7 @@ Options are in [`ssfubjson_opt.h`](../../_opt/ssfubjson_opt.h).
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| <a id="opt-max-in-depth"></a>`SSF_UBJSON_CONFIG_MAX_IN_DEPTH` | `4` | Maximum nesting depth (each `{` or `[` is a level); ~264 B of stack per level |
+| <a id="opt-max-in-depth"></a>`SSF_UBJSON_CONFIG_MAX_IN_DEPTH` | `4` | Maximum nesting depth, `1`–`254` (each `{` or `[` is a level); ~264 B of stack per level |
 | <a id="opt-max-in-len"></a>`SSF_UBJSON_CONFIG_MAX_IN_LEN` | `2047` | Longest message the parser accepts |
 | <a id="opt-handle-hpn"></a>`SSF_UBJSON_CONFIG_HANDLE_HPN_AS_STRING` | `1` | `1` returns a high-precision number (`H`) as a string instead of failing |
 

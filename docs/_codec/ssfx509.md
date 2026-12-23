@@ -77,8 +77,13 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   or `emailAddress` attribute is an `rfc822Name`. A leading-dot `dNSName` (`.example.com`)
   matches proper subdomains only. A SAN's one trailing dot is ignored here. An excluded subtree
   also rejects a wildcard SAN any of whose one-label expansions it covers (excluded
-  `internal.example.com` rejects `*.example.com`). A 16-byte (IPv6) permitted subtree never matches an IPv4 SAN;
-  an excluded subtree that cannot be evaluated rejects every `iPAddress` SAN it could cover.
+  `internal.example.com` rejects `*.example.com`). A 16-byte (IPv6) permitted subtree never
+  matches an IPv4 SAN; an excluded `iPAddress` subtree that cannot be evaluated rejects every
+  `iPAddress` SAN it could cover.
+- **A `dNSName` constraint is not checked for being a DNS name.** One that is not, such as
+  `example.com.`, `*.example.com` or `http://example.com`, matches no SAN: as an excluded subtree
+  it excludes nothing, and as a permitted one it rejects every `dNSName` SAN. OpenSSL does the
+  same. Issue CAs with the plain form, `example.com`.
 - **Not implemented:** revocation (CRL / OCSP), certificate policies and policy mappings,
   inhibit-anyPolicy, unique IDs (skipped), `otherName` / `rfc822Name` / URI and IPv6 SANs, IPv6
   Name Constraints, and Public Suffix List checks on wildcards.

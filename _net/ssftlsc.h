@@ -88,12 +88,12 @@ typedef struct SSFTLSCCryptoWork
 {
     struct SSFTLSCSession *session;
 
-    /* Phase 3: key exchange results */
+    /* Key exchange results */
     uint16_t serverPubKeyLen;        /* The server's key share, in hsScratch.serverShare */
     uint16_t serverGroup;
     bool keyExchangeOk;
 
-    /* Phase 5b: cert chain verification */
+    /* Certificate chain verification */
     const uint8_t *chainDerPtrs[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
     uint32_t chainDerLens[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
     uint8_t chainLen;                /* Certificates kept (at most the x509 chain depth) */
@@ -105,7 +105,7 @@ typedef struct SSFTLSCCryptoWork
     bool chainVerifyOk;
     SSFX509VerifyErr_t chainVerifyErr;    /* Why chain verification failed */
 
-    /* Phase 6b: CertificateVerify signature verification */
+    /* CertificateVerify signature verification */
     uint16_t sigScheme;
     uint8_t signContent[SSF_TLS_CV_SIGN_CONTENT_MAX_SIZE]; /* What the server signed */
     size_t signContentLen;
@@ -194,8 +194,7 @@ typedef struct SSFTLSCCryptoWork
 #endif
 #define SSF_TLSC_LEAF_KEY_SIZE ((SSF_TLSC_MLDSA_PK_SIZE > SSF_TLSC_CH_SIZE) ? \
                                 SSF_TLSC_MLDSA_PK_SIZE : SSF_TLSC_CH_SIZE)
-/* The ClientHello goes out as one plaintext record, so a record must hold the largest one: */
-/* first a ClientHello2 with the promised cookie room, so a cookie too large is named         */
+/* A record must hold the largest ClientHello whole: first with the cookie, to name that option */
 #if (SSF_TLSC_CONFIG_MAX_HRR_COOKIE != 0u) && \
     ((768u + SSF_TLSC_MLDSA_CH_EXTRA + SSF_TLSC_PQ_CH2_EXTRA + SSF_TLSC_COOKIE_CH2_EXTRA) > \
      SSF_TLSC_CONFIG_MAX_SEND_RECORD)
@@ -255,13 +254,11 @@ typedef struct SSFTLSCSession
         uint8_t clientHello[SSF_TLSC_CH_SIZE];   /* SEND_CH until the ServerHello is processed */
         uint8_t serverShare[SSF_TLSC_CH_SIZE];   /* Then the server's key share until the ECDH */
         uint8_t leafPubKey[SSF_TLSC_LEAF_KEY_SIZE]; /* RECV_EE_CERT until VERIFY_SIG */
-        uint8_t clientFlight[SSF_TLSC_CH_SIZE];  /* SIGN_CV until SEND_CV_FIN has sent it; */
-                                                 /* an ML-DSA flight is built in hsBuf     */
+        uint8_t clientFlight[SSF_TLSC_CH_SIZE];  /* SIGN_CV to SEND_CV_FIN, except ML-DSA */
     } hsScratch;
     size_t hsScratchLen;
 
-    /* rec's buffers: the receive buffer (records decrypted in place, handshake messages     */
-    /* reassembled) and the send record buffer                                              */
+    /* rec's receive buffer (decrypted in place, messages reassembled) and send record buffer */
     uint8_t hsBuf[SSF_TLSC_HSBUF_SIZE + SSF_TLS_AEAD_TAG_SIZE];
     uint8_t sendRecordBuf[SSF_TLS_RECORD_HEADER_SIZE + SSF_TLSC_CONFIG_MAX_SEND_RECORD + 1u +
                           SSF_TLS_AEAD_TAG_SIZE];

@@ -46,9 +46,7 @@ extern "C" {
 #define SSF_TLSC_CONFIG_MAX_SEND_RECORD (8192u)
 #endif
 
-/* HelloRetryRequest cookie bytes ClientHello2 always has room for; 0 = only what room is    */
-/* left over (none is promised). It and 774 bytes (more with hybrids, ML-DSA) must fit       */
-/* SSF_TLSC_CONFIG_MAX_SEND_RECORD: ssftlsc.h stops the build if not                         */
+/* HelloRetryRequest cookie bytes ClientHello2 has room for, 0 = none sure; see _net/README.md */
 #ifndef SSF_TLSC_CONFIG_MAX_HRR_COOKIE
 #define SSF_TLSC_CONFIG_MAX_HRR_COOKIE (0u)
 #endif

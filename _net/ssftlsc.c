@@ -82,8 +82,7 @@
 #if (SSF_TLSC_CH1_MAX_NO_ALPN + 6u + SSF_TLS_CONFIG_MAX_ALPN_LEN) > SSF_TLSC_CH_SIZE
 #error SSF_TLS_CONFIG_MAX_ALPN_LEN must be at most 219 for the ClientHello to fit.
 #endif
-/* The promised cookie room: ClientHello1's fixed part and ALPN, the longest ClientHello2 share */
-/* and the cookie (ClientHello1's shares are left out, so this overstates; audit T19)         */
+/* Fixed part, ALPN, the longest ClientHello2 share and the promised cookie; an overestimate */
 #if (SSF_TLSC_CONFIG_MAX_HRR_COOKIE != 0u) && \
     ((543u + SSF_TLSC_MLDSA_CH_EXTRA + 6u + SSF_TLS_CONFIG_MAX_ALPN_LEN + \
       SSF_TLSC_PQ_CH2_EXTRA + SSF_TLSC_COOKIE_CH2_EXTRA) > SSF_TLSC_CH_SIZE)
@@ -173,6 +172,7 @@ static bool _SSFTLSCGetEntropy(uint8_t *bufOut, size_t bufLen)
     if (bufLen > 0xffffu) return false;
     if (!SSFPortGetEntropy(bufOut, (uint16_t)bufLen)) return false;
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
+    /* Does a test hook fail the draw? */
     if ((_ssftlscEntropyTestHook != NULL) && (!_ssftlscEntropyTestHook(bufOut, bufLen)))
     { return false; }
 #endif
@@ -180,8 +180,7 @@ static bool _SSFTLSCGetEntropy(uint8_t *bufOut, size_t bufLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: public random values (ClientHello random, legacy_session_id) from ssfprng seeded by */
-/* one entropy draw, so raw platform entropy is never published; false if the draw fails.       */
+/* Internal: writes public random bytes, never raw entropy, to bufOut; false if the draw fails.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCGetPublicRandom(uint8_t *bufOut, size_t bufLen)
 {
@@ -221,6 +220,7 @@ static bool _SSFTLSCIsIPv6Literal(const char *hostStr, size_t len)
         char c = hostStr[i];
 
         if (c == ':') { hasColon = true; continue; }
+        /* Is it neither a hex digit nor a dot? */
         if (!(((c >= '0') && (c <= '9')) || ((c >= 'a') && (c <= 'f')) ||
               ((c >= 'A') && (c <= 'F')) || (c == '.')))
         { hasColon = false; break; }
@@ -277,6 +277,7 @@ static bool _SSFTLSCIsIPLiteral(const char *hostStr)
 
     SSF_REQUIRE(hostStr != NULL);
 
+    /* Is it unterminated or empty? */
     if (!SSFStrLen(hostStr, SSF_TLSC_MAX_HOST_SIZE, &len) || (len == 0u)) return false;
     /* Is it an IPv6 literal? */
     if (_SSFTLSCIsIPv6Literal(hostStr, len)) return true;
@@ -285,8 +286,7 @@ static bool _SSFTLSCIsIPLiteral(const char *hostStr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: returns true if the ClientHello carries server_name: a host that is not an IP       */
-/* literal (RFC 6066 3).                                                                         */
+/* Internal: true if the ClientHello carries server_name: the host is no IP literal (RFC 6066 3).*/
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCSendsSni(const SSFTLSCSession_t *s)
 {
@@ -408,6 +408,7 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSCWBytes(SSFTLSCWriter_t *w, const void *data, size_t len)
 {
+    /* Has a write failed, or is there no room for this one? */
     if ((w->ok == false) || (len > (w->cap - w->pos))) { w->ok = false; return; }
     if (len > 0u) memcpy(&w->buf[w->pos], data, len);
     w->pos += len;
@@ -437,6 +438,7 @@ static size_t _SSFTLSCAlpnLen(const char *name)
 {
     size_t len;
 
+    /* Is there no name, or one of more than 255 characters? */
     if ((name == NULL) || !SSFStrLen(name, 256u, &len)) return 0;
     return len;
 }
@@ -623,6 +625,7 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
         }
     }
 
+    /* Did it not fit the buffer, or are the extensions over their length field? */
     if ((w.ok == false) || (((w.pos - extLenPos) - 2u) > 0xffffu)) return false;
     _SSFTLSCPut16(&w.buf[extLenPos], (uint16_t)((w.pos - extLenPos) - 2u));
     _SSFTLSCPut24(&w.buf[1], (uint32_t)(w.pos - 4u));
@@ -695,13 +698,12 @@ static bool _SSFTLSCGroupSupported(uint16_t group)
 }
 
 #if _SSF_TLSC_HYBRIDS
-/* A hybrid group's parts (RFC 10024 4): ecSize 0 is X25519MLKEM768, ML-KEM first and X25519 */
-/* after; else the uncompressed point first, its private key ecSize bytes                     */
+/* A hybrid group's parts (RFC 10024 4): X25519MLKEM768 has ML-KEM first, the others the point */
 typedef struct
 {
     SSFMLKEMParam_t kem;
     uint16_t ekSize;
-    uint8_t ecSize;
+    uint8_t ecSize;                  /* ECDH private key bytes, 0 = X25519MLKEM768 */
     SSFECCurve_t curve;
 } SSFTLSCHybrid_t;
 
@@ -743,9 +745,7 @@ static bool _SSFTLSCHybrid(uint16_t group, SSFTLSCHybrid_t *hyOut)
 #define _SSF_TLSC_HY_EC_LEN(hy) (((hy)->ecSize == 0u) ? 32u : ((2u * (hy)->ecSize) + 1u))
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: writes a hybrid client key_exchange into kxOut (RFC 10024 4.1) from new keys: the   */
-/* ECDH key into ecPrivOut, or for X25519MLKEM768 the X25519 public key xPub given; the seed     */
-/* into seedOut.                                                                                 */
+/* Internal: writes a hybrid key_exchange (RFC 10024 4.1) to kxOut, its new keys to the others.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCHybridShare(const SSFTLSCHybrid_t *hy, uint8_t *kxOut, uint8_t *ecPrivOut,
                                 const uint8_t *xPub, uint8_t *seedOut)
@@ -758,10 +758,10 @@ static bool _SSFTLSCHybridShare(const SSFTLSCHybrid_t *hy, uint8_t *kxOut, uint8
     SSF_REQUIRE(kxOut != NULL);
     SSF_REQUIRE(seedOut != NULL);
 
-    /* X25519MLKEM768? */
+    /* Is it X25519MLKEM768? */
     if (hy->ecSize == 0u)
     {
-        /* Yes, ek then the X25519 public key */
+        /* Yes, ek then the X25519 public key given, whose private key the caller holds */
         SSF_REQUIRE(xPub != NULL);
         if (!SSFMLKEMKeyGen(hy->kem, kxOut, hy->ekSize, seedOut)) return false;
         memcpy(&kxOut[hy->ekSize], xPub, 32u);
@@ -859,11 +859,10 @@ static bool _SSFTLSCCheckSHVersion(SSFTLSCSession_t *s, const uint8_t *body, siz
     /* Did a server that does not know supported_versions answer with TLS 1.2 or earlier? */
     if (!_SSFTLSCShHasVersions(body, bodyLen))
     {
-        /* Yes, does its random end with a downgrade sentinel, "DOWNGRD" then 1 (TLS 1.2) or 0 */
-        /* (TLS 1.1 or earlier), a TLS 1.3 server's sign of an attacker's downgrade (4.1.3)?   */
+        /* Yes, does its random end with a downgrade sentinel (4.1.3)? */
         if ((memcmp(&body[2u + 24u], "DOWNGRD", 7u) == 0) && (body[2u + 31u] <= 1u))
         {
-            /* Yes */
+            /* Yes, a TLS 1.3 server's sign of an attacker's downgrade */
             _SSF_TLSC_SH_REJECT(s, "downgrade sentinel in ServerHello.random",
                                 SSF_TLS_ALERT_ILLEGAL_PARAMETER);
         }
@@ -900,6 +899,7 @@ static bool _SSFTLSCTakeSuite(SSFTLSCSession_t *s, uint16_t cs, bool isHrr)
     default:
         _SSF_TLSC_SH_REJECT(s, "cipher suite", SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     }
+    /* Is it other than the suite an HRR chose? */
     if (s->hrrDone && (cs != s->hrrSuite))
     { _SSF_TLSC_SH_REJECT(s, "cipher suite changed after HRR", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
     s->rec.cipherSuite = cs;
@@ -931,8 +931,10 @@ static bool _SSFTLSCParseSHHead(SSFTLSCSession_t *s, const uint8_t *body, size_t
     sidLen = body[pos++];
     chSidLen = s->hsScratch.clientHello[38];
     chSid = &s->hsScratch.clientHello[39];
+    /* Is it longer than a session id may be, or than the message? */
     if ((sidLen > 32u) || ((pos + sidLen) > bodyLen))
     { _SSF_TLSC_SH_REJECT(s, "session id length", SSF_TLS_ALERT_DECODE_ERROR); }
+    /* Is it not the one sent? */
     if ((sidLen != chSidLen) || (memcmp(&body[pos], chSid, sidLen) != 0))
     { _SSF_TLSC_SH_REJECT(s, "session id echo mismatch", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
     pos += sidLen;
@@ -1017,6 +1019,7 @@ static bool _SSFTLSCTakeCookie(SSFTLSCSession_t *s, const uint8_t *ext, uint16_t
     if (*hasInOut)
     { _SSF_TLSC_SH_REJECT(s, "duplicate cookie", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
     *hasInOut = true;
+    /* Is it empty, or does its length not fill the extension? */
     if ((eLen < 3u) || (_SSFTLSCGet16(ext) != (uint16_t)(eLen - 2u)))
     { _SSF_TLSC_SH_REJECT(s, "cookie length", SSF_TLS_ALERT_DECODE_ERROR); }
     if (cookieOut != NULL) *cookieOut = ext;                  /* Whole extension_data */
@@ -1038,6 +1041,7 @@ static bool _SSFTLSCTakeSHVersion(SSFTLSCSession_t *s, const uint8_t *ext, uint1
     if (*hasInOut)
     { _SSF_TLSC_SH_REJECT(s, "duplicate supported_versions", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
     *hasInOut = true;
+    /* Is it anything but TLS 1.3? */
     if ((eLen != 2u) || (_SSFTLSCGet16(ext) != SSF_TLS_VERSION_13))
     {
         _SSF_TLSC_SH_REJECT(s, "supported_versions is not TLS 1.3",
@@ -1281,8 +1285,7 @@ static bool _SSFTLSCDeriveHandshakeKeys(SSFTLSCSession_t *s,
         const size_t ecLen = _SSF_TLSC_HY_EC_LEN(&hy);
         const bool mlkemFirst = (hy.ecSize == 0u);
         const uint8_t *serverEc = mlkemFirst ? &serverPubKey[serverPubKeyLen - 32u] : serverPubKey;
-        /* ClientHello1's share: its ECDH key after secp384r1's (X25519MLKEM768: the X25519   */
-        /* key), the seed after that; ClientHello2's: the key at [0], the seed after it       */
+        /* Its keys, laid out as at SSF_TLSC_EPH_SIZE for ClientHello1 or ClientHello2 */
         const uint8_t *ecPriv = (s->hrrDone || mlkemFirst) ? s->ephemeralPrivKey :
                                                              &s->ephemeralPrivKey[80];
         const uint8_t *seed = &s->ephemeralPrivKey[s->hrrDone ? SSF_TLSC_PQ_HRR_SEED_AT :
@@ -1297,9 +1300,10 @@ static bool _SSFTLSCDeriveHandshakeKeys(SSFTLSCSession_t *s,
             _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_INTERNAL_ERROR);
             goto done;
         }
-        /* An invalid ECDHE share fails here: illegal_parameter (4.3) */
+        /* Is its ECDHE part X25519? An invalid share fails either way: illegal_parameter (4.3) */
         if (mlkemFirst)
         {
+            /* Yes */
             if (!SSFX25519ComputeSecret(ecPriv, serverEc, &sharedSecret[SSF_MLKEM_SHARED_SIZE]))
             { goto done; }
         }
@@ -1307,12 +1311,14 @@ static bool _SSFTLSCDeriveHandshakeKeys(SSFTLSCSession_t *s,
                                        sizeof(ecdhSecret), &secretLen) ||
                  (secretLen != hy.ecSize))
         {
+            /* No, and the NIST-curve ECDH failed */
             SSF_TLS_TRACE_CRYPTO_ERROR(&s->rec.trace, "ECDH compute secret failed (group=0x%04x)",
                                        serverGroup);
             goto done;
         }
         else
         {
+            /* No, the NIST-curve secret goes before ML-KEM's */
             memcpy(sharedSecret, ecdhSecret, secretLen);
         }
         sharedLen = secretLen + SSF_MLKEM_SHARED_SIZE;
@@ -1419,7 +1425,7 @@ done:
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: derives the application traffic keys from the master secret.                       */
+/* Internal: derives the application traffic keys from the master secret.                        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCDeriveAppKeys(SSFTLSCSession_t *s, const uint8_t *handshakeSecret)
 {
@@ -1562,7 +1568,6 @@ static bool _SSFTLSCValidityDecide(SSFTLSCSession_t *s)
     return true;
 }
 
-
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: SEND_CH substate 0: waits for the inner transport, then starts the transcript.      */
 /* --------------------------------------------------------------------------------------------- */
@@ -1616,7 +1621,7 @@ static bool _SSFTLSCBuildCH1(SSFTLSCSession_t *session)
 
     SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
                           "Sending ClientHello to %.200s", session->host);
-    /* The public values come through ssfprng; the private key is a raw draw */
+    /* Did a draw fail? The public values come through ssfprng, the private key is a raw draw */
     if (!_SSFTLSCGetPublicRandom(randomSid, sizeof(randomSid)) ||
         !_SSFTLSCGetEntropy(session->ephemeralPrivKey, 32))
     { return false; }
@@ -1655,8 +1660,7 @@ static bool _SSFTLSCBuildCH1(SSFTLSCSession_t *session)
         return false;
     }
 #if _SSF_TLSC_PQ_SHARE
-    /* The hybrid's keys: its own ECDH key (X25519MLKEM768: the X25519 share's, RFC   */
-    /* 9954 3.2) after secp384r1's, then the seed kept for decapsulation              */
+    /* The hybrid's keys, laid out as at SSF_TLSC_EPH_SIZE; X25519MLKEM768 uses the X25519 key */
     {
         SSFTLSCHybrid_t hy;
 
@@ -1818,19 +1822,19 @@ static bool _SSFTLSCBuildCH2(SSFTLSCSession_t *session, uint16_t hrrGroup,
     SSF_REQUIRE(session != NULL);
     sidLen = session->hsScratch.clientHello[38];
 
-    /* ClientHello1's keys, and its ML-KEM seed, are no longer needed */
+    /* Wipe ClientHello1's keys and ML-KEM seed: the HRR's group gets new ones */
     _SSF_TLSC_SCRUB_N("ephemeralPrivKey", session->ephemeralPrivKey,
                       sizeof(session->ephemeralPrivKey));
     memset(ecPriv, 0, sizeof(ecPriv));
 #if _SSF_TLSC_HYBRIDS
-    /* A hybrid? */
+    /* Is it a hybrid? */
     if (hybrid)
     {
-        /* Yes, X25519MLKEM768's X25519 key now; the rest once ClientHello2 is */
-        /* built, the ECDH key at [0] and the seed after it                    */
+        /* Yes, only X25519MLKEM768's X25519 key now, the rest once ClientHello2 is built */
         ecPrivLen = (hy.ecSize == 0u) ? 32u : hy.ecSize;
         ecPubLen = _SSF_TLSC_HY_EC_LEN(&hy) + hy.ekSize;
         keyNow = (hy.ecSize == 0u);
+        /* Did a key needed now fail to generate? */
         if (keyNow && !SSFX25519KeyGen(ecPriv, ecPub))
         {
             SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
@@ -1841,7 +1845,7 @@ static bool _SSFTLSCBuildCH2(SSFTLSCSession_t *session, uint16_t hrrGroup,
     else
 #endif
 #if _SSF_TLSC_PQ_ONLY
-    /* X25519, after a ClientHello1 with the hybrid share only? */
+    /* No, is it X25519, after a ClientHello1 with the hybrid share only? */
     if (hrrGroup == SSF_TLS_GROUP_X25519)
     {
         /* Yes, a new X25519 key */
@@ -1890,7 +1894,7 @@ static bool _SSFTLSCBuildCH2(SSFTLSCSession_t *session, uint16_t hrrGroup,
         return false;
     }
 #if _SSF_TLSC_HYBRIDS
-    /* A hybrid's key_exchange into the reserved share (RFC 10024 4.1)? */
+    /* Is it a hybrid whose key_exchange cannot be made in the reserved share (RFC 10024 4.1)? */
     if (hybrid &&
         !_SSFTLSCHybridShare(&hy, &session->hsScratch.clientHello[share.at],
                              session->ephemeralPrivKey, ecPub,
@@ -2025,7 +2029,7 @@ static bool _SSFTLSCTakeSH(SSFTLSCSession_t *session, const uint8_t *buf, size_t
         }
     }
 
-    /* Stash the results: the key share replaces ClientHello1, no longer needed */
+    /* Keep the results for the key exchange step: the key share takes ClientHello1's place */
     session->cryptoWork.session = session;
     memcpy(session->hsScratch.serverShare, serverPubKey, serverPubKeyLen);
     session->hsScratchLen = serverPubKeyLen;
@@ -2190,11 +2194,13 @@ static bool _SSFTLSCTakeAlpn(const uint8_t *ext, uint16_t eLen, const char *cons
     /* Only if offered: exactly one non-empty name the client offered (RFC 7301 3.1) */
     if (alpnCount == 0u) { *alertOut = SSF_TLS_ALERT_UNSUPPORTED_EXT; return false; }
     if (*chosenInOut != 0u) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
+    /* Is it anything but one non-empty name filling the extension? */
     if ((eLen < 4u) || (_SSFTLSCGet16(ext) != (uint16_t)(eLen - 2u)) ||
         ((size_t)ext[2] != (size_t)(eLen - 3u)))
     { return false; }
     for (i = 0; i < alpnCount; i++)
     {
+        /* Is it this name? */
         if ((_SSFTLSCAlpnLen(alpnOpt[i]) == (size_t)(eLen - 3u)) &&
             (memcmp(alpnOpt[i], &ext[3], (size_t)(eLen - 3u)) == 0))
         { *chosenInOut = (uint8_t)(i + 1u); }
@@ -2248,8 +2254,7 @@ static bool _SSFTLSCParseEncryptedExtensions(const uint8_t *body, size_t bodyLen
         switch (eType)
         {
         case SSF_TLS_EXT_SERVER_NAME:
-            /* Acknowledges the SNI sent, with empty extension_data (RFC 6066 3); none sent: */
-            /* unsupported_extension (RFC 8446 4.2) (TLS-04)                                */
+            /* Only if SNI was sent (RFC 8446 4.2), with empty extension_data (RFC 6066 3) */
             if (!sniSent) { *alertOut = SSF_TLS_ALERT_UNSUPPORTED_EXT; return false; }
             if (hasSni) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
             hasSni = true;
@@ -2270,7 +2275,7 @@ static bool _SSFTLSCParseEncryptedExtensions(const uint8_t *body, size_t bodyLen
             { return false; }
             break;
         default:
-            /* Is it recognized, but not specified for EncryptedExtensions (4.2, audit T17)? */
+            /* Is it recognized, but not specified for EncryptedExtensions (4.2)? */
             if (_SSFTLSCIsKnownExt(eType))
             {
                 /* Yes, illegal_parameter */
@@ -2386,6 +2391,7 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
     if ((bodyLen - 1u) < (ctxLen + 2u)) return false;
     start = (1u + ctxLen) + 2u;
     end = start + ((size_t)_SSFTLSCGet16(&body[1u + ctxLen]));
+    /* Do the extensions not fill the message, or are they too short to be a list? */
     if ((end != bodyLen) || ((end - start) < 2u)) return false;
     /* Is there a context, used only for post-handshake authentication the client never offers? */
     if (ctxLen != 0u) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
@@ -2401,8 +2407,7 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
         eLen = _SSFTLSCGet16(&body[pos + 2u]);
         if (eLen > ((end - pos) - 4u)) return false;
 
-        /* Is it a second one of a type used here (4.2)? The other recognized types are refused */
-        /* below, and unrecognized ones are ignored, so the time stays linear in the length     */
+        /* Is it a second one of a type used here (4.2)? Any other type is refused or ignored */
         if (((eType == SSF_TLS_EXT_SIGNATURE_ALGS) && hasSigAlgs) ||
             ((eType == SSF_TLSC_EXT_SIG_ALGS_CERT) && (certAlgs != NULL)))
         {
@@ -2439,8 +2444,7 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
                 *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
                 return false;
             }
-            /* No, anything else, e.g. certificate_authorities or oid_filters, is ignored */
-            /* (4.3.2)                                                                    */
+            /* No, any other, e.g. certificate_authorities or oid_filters, is ignored (4.3.2) */
             break;
         }
         pos += (4u + ((size_t)eLen));
@@ -2467,8 +2471,6 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
     *alertOut = 0;
     return true;
 }
-
-/* Forward declaration for client authentication (mutual TLS, RFC 8446 4.4.2, 4.4.3) */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns the length of the client Certificate message.                               */
@@ -2517,9 +2519,10 @@ static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uin
             if (s->certSendOff >= msgLen) return SSF_TLS_IO_SUCCESS;
             n = msgLen - s->certSendOff;
             if (n > chunk) n = chunk;
+            /* Is the message in hsBuf itself (an ML-DSA flight)? */
             if (msg == s->hsBuf)
             {
-                /* The message is in hsBuf itself (an ML-DSA flight): sent from where it is */
+                /* Yes, send it from where it is */
                 piece = &s->hsBuf[s->certSendOff];
             }
             else if (msg != NULL) memcpy(s->hsBuf, &msg[s->certSendOff], n);
@@ -2564,9 +2567,11 @@ static bool _SSFTLSCSignHashed(uint16_t scheme, const SSFPKey_t *k, const uint8_
     SSF_REQUIRE(sigLenOut != NULL);
 
 #if _SSF_TLSC_ECDSA_SIGN
+    /* Is there no room for an ECDSA signature? */
     if (isEcdsa && (sigSize < SSF_ECDSA_MAX_SIG_SIZE)) return false;
 #endif /* _SSF_TLSC_ECDSA_SIGN */
 #if _SSF_TLSC_PSS
+    /* Is there no room for an RSA signature? */
     if ((!isEcdsa) && (sigSize < SSF_RSA_MAX_SIG_SIZE)) return false;
 #endif /* _SSF_TLSC_PSS */
     if (is256) SSFSHA256(content, (uint32_t)contentLen, h, sizeof(h));
@@ -2651,6 +2656,7 @@ static SSF_NOINLINE bool _SSFTLSCSignClientCV(const SSFTLSCSession_t *s, uint16_
 
     k = s->clientKey;
     contentLen = (64u + sizeof(ctx)) + thLen;
+    /* Is there no key that signs with scheme, or a hash or buffer size out of range? */
     if ((k == NULL) || (thLen > SSF_TLS_MAX_HASH_SIZE) || (msgSize < 8u) ||
         (!_SSFTLSCSchemeCanSign(scheme, _SSFTLSCPKeyLeafType(k->type)))) return false;
     sig = &msgOut[8];
@@ -2688,6 +2694,7 @@ static SSF_NOINLINE bool _SSFTLSCSignClientCV(const SSFTLSCSession_t *s, uint16_
     default:
         return false;
     }
+    /* Did signing fail, or is the signature over its length field? */
     if ((!ok) || (sigLen > 0xFFFFu)) return false;
     msgOut[0] = SSF_TLS_HS_CERTIFICATE_VERIFY;
     _SSFTLSCPut24(&msgOut[1], (uint32_t)(4u + sigLen));
@@ -2786,17 +2793,19 @@ static SSF_NOINLINE bool _SSFTLSCClientChainAcceptable(SSFTLSCSession_t *s, cons
         /* Is it the leaf, whose likely server refusals are traced but never enforced? */
         if (i == 0u)
         {
-            /* Yes */
+            /* Yes, does its Key Usage exclude signing? */
             if (cert.hasKeyUsage && ((cert.keyUsageBits & SSF_X509_KU_DIGITAL_SIGNATURE) == 0u))
             {
                 _SSF_TLSC_CERT_WARN(&s->rec.trace, "Client certificate Key Usage lacks "
                                     "digitalSignature: the server may refuse it");
             }
+            /* Does its Extended Key Usage exclude client authentication? */
             if (cert.hasExtKeyUsage && !cert.ekuClientAuth && !cert.ekuAnyPurpose)
             {
                 _SSF_TLSC_CERT_WARN(&s->rec.trace, "Client certificate Extended Key Usage lacks "
                                     "clientAuth: the server may refuse it");
             }
+            /* Is it expired or not yet valid, if the time is known? */
             if (nowValid && !SSFX509IsValid(&cert, now))
             {
                 _SSF_TLSC_CERT_WARN(&s->rec.trace, "Client certificate is not valid at the "
@@ -2835,6 +2844,7 @@ static bool _SSFTLSCChooseClientScheme(SSFTLSCSession_t *s, const uint8_t *body,
         (!_SSFTLSCClientChainAcceptable(s, certAlgs, certAlgsLen, nowValid, now)) &&
         (*schemeOut != 0u))
     {
+        /* Yes, send none */
         _SSF_TLSC_CERT_WARN(&s->rec.trace, "Client certificate chain is signed with an algorithm "
                             "the server does not accept: sending an empty Certificate");
         *schemeOut = 0;
@@ -2913,7 +2923,7 @@ bool _SSFTLSCParseCertificateSeenForTest(const uint8_t *body, size_t bodyLen,
 #endif /* SSF_CONFIG_TLSC_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: saves the leaf certificate's public key and key type; parsed certificate out of line */
+/* Internal: saves the leaf certificate's public key and its type; out of line (stack).          */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static bool _SSFTLSCSaveLeafKey(SSFTLSCSession_t *session, const uint8_t *der, uint32_t derLen)
@@ -3166,6 +3176,7 @@ static bool _SSFTLSCParseCertificateVerify(const uint8_t *body, size_t bodyLen,
     if (bodyLen < 4) return false;
     scheme = _SSFTLSCGet16(&body[0]);
     sigLen = _SSFTLSCGet16(&body[2]);
+    /* Is it empty, or does it not fill the message? */
     if ((sigLen == 0u) || ((4u + ((size_t)sigLen)) != bodyLen)) return false;
     *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
 
@@ -3295,8 +3306,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvCV(SSFTLSCSession_t *session)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: writes the client Finished over the transcript so far to finishedOut, returns its   */
-/* length                                                                                        */
+/* Internal: writes the client Finished over the transcript so far; returns its length.          */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFTLSCBuildClientFinished(SSFTLSCSession_t *s, uint8_t *finishedOut)
 {
@@ -3317,7 +3327,7 @@ static size_t _SSFTLSCBuildClientFinished(SSFTLSCSession_t *s, uint8_t *finished
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: switches sending to the client application traffic keys after the client Finished  */
+/* Internal: switches sending to the client application traffic keys after the client Finished.  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSCEnterAppSendKeys(SSFTLSCSession_t *s)
 {
@@ -3334,9 +3344,7 @@ static void _SSFTLSCEnterAppSendKeys(SSFTLSCSession_t *s)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: returns where the client CertificateVerify and Finished are built, and the room:    */
-/* hsScratch, or for an ML-DSA scheme hsBuf, idle once the server Finished is processed and      */
-/* the client Certificate sent; this saves growing hsScratch to the flight (2.7 KB with 87).     */
+/* Internal: returns the buffer the client CertificateVerify and Finished are built in, its size.*/
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t *_SSFTLSCClientFlight(SSFTLSCSession_t *s, size_t *sizeOut)
 {
@@ -3344,9 +3352,11 @@ static uint8_t *_SSFTLSCClientFlight(SSFTLSCSession_t *s, size_t *sizeOut)
     SSF_REQUIRE(sizeOut != NULL);
 
 #if _SSF_TLSC_MLDSA_SIGN
+    /* Is it an ML-DSA scheme, whose signature is too large for hsScratch? */
     if ((s->clientScheme == SSF_TLS_SIG_MLDSA44) || (s->clientScheme == SSF_TLS_SIG_MLDSA65) ||
         (s->clientScheme == SSF_TLS_SIG_MLDSA87))
     {
+        /* Yes, use hsBuf, idle once the server Finished is taken and the Certificate sent */
         *sizeOut = SSF_TLSC_HSBUF_SIZE;
         return s->hsBuf;
     }
@@ -3383,7 +3393,7 @@ static SSF_NOINLINE bool _SSFTLSCSignCVStep(SSFTLSCSession_t *s)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: RECV_FIN_SEND_FIN state; verifies the server Finished, sends the client's; resumable */
+/* Internal: RECV_FIN_SEND_FIN state; verifies the server Finished, sends the client's.          */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSCHandleRecvFinSendFin(SSFTLSCSession_t *session)
 {
@@ -3417,7 +3427,8 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvFinSendFin(SSFTLSCSession_t *session)
         { SSF_TLS_TRACE_HS_ERROR(&session->rec.trace, "Expected Finished, got type=%u", hsType);
           _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR; }
         /* Bytes after Finished would be under the wrong keys */
-        if (!SSFTLSRecHandshakeAtRecordEnd(&session->rec, "Server Finished")) return SSF_TLS_IO_ERROR;
+        if (!SSFTLSRecHandshakeAtRecordEnd(&session->rec, "Server Finished"))
+            return SSF_TLS_IO_ERROR;
         SSF_TLS_TRACE_HS_DEBUG(&session->rec.trace, "Server Finished received");
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
         /* Is a corrupted server Finished being simulated? */
@@ -3512,7 +3523,7 @@ static SSFTLSCSession_t *_SSFTLSCSelf(SSFNetTransport_t *t)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: points the record connection at this session's buffers and sets its limits         */
+/* Internal: points the record connection at this session's buffers and sets its limits.         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSCRecSetup(SSFTLSCSession_t *s)
 {
@@ -3878,7 +3889,7 @@ static bool _SSFTLSCStepClient(SSFTLSCSession_t *s, SSFNetIOResult_t *resOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: advances the handshake, running at most one public-key step per call               */
+/* Internal: advances the handshake, running at most one public-key step per call.               */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFTLSCDrive(SSFTLSCSession_t *s)
 {
@@ -3947,7 +3958,7 @@ static bool _SSFTLSCOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostS
     }
     if (hostLen >= SSF_TLSC_MAX_HOST_SIZE) return false;
     if (port == 0) return false;
-    /* Does it end in a dot that is not one absolute name's root: ".", or "..", (audit T20)? */
+    /* Does it end in a dot that is not one absolute name's root: ".", or ".."? */
     if ((hostLen != 0u) && (hostStr[hostLen - 1u] == '.') &&
         ((hostLen == 1u) || (hostStr[hostLen - 2u] == '.')))
     {
@@ -3989,11 +4000,9 @@ static bool _SSFTLSCOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostS
     }
 
     _SSFTLSCReset(s);
-    /* The connection is to the host as given: an absolute name's root dot keeps the resolver */
-    /* from adding a search domain                                                             */
+    /* Connect to the host as given: a root dot keeps the resolver from adding a search domain */
     if (s->rec.inner->open(s->rec.inner, hostStr, hostLen + 1u, port) == false) return false;
-    /* SNI and certificate name are without that dot (RFC 6066 3, RFC 6125 6.2.1, audit T20); */
-    /* "1.2.3.4." is the literal 1.2.3.4 there. The caller's copy may go                     */
+    /* Is there a root dot, which SNI and the name check leave out (RFC 6066 3, RFC 6125 6.2.1)? */
     if ((hostLen != 0u) && (hostStr[hostLen - 1u] == '.')) hostLen--;
     memcpy(s->host, hostStr, hostLen);
     s->host[hostLen] = '\0';
@@ -4228,8 +4237,7 @@ void SSFTLSCSetValidityPolicy(SSFTLSCSession_t *session, SSFTLSCValidityPolicy_t
 #endif /* SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if okmLen bytes of TLS-Exporter keying material were written to okmOut, else     */
-/* false.                                                                                        */
+/* Returns true if okmLen bytes of TLS-Exporter keying material were written to okmOut.          */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSCExportKeyingMaterial(SSFTLSCSession_t *session, const char *labelStr,
                                  const uint8_t *contextOpt, size_t contextLen, uint8_t *okmOut,
@@ -4257,7 +4265,7 @@ bool SSFTLSCExportKeyingMaterial(SSFTLSCSession_t *session, const char *labelStr
 
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Runs the chain verification step on chainDer for session's server name and trust store.      */
+/* Runs the chain verification step on chainDer for session's server name and trust store.       */
 /* --------------------------------------------------------------------------------------------- */
 bool _SSFTLSCVerifyChainForTest(SSFTLSCSession_t *session, const uint8_t **chainDer,
                                 const uint32_t *chainDerLen, uint8_t chainLen,
@@ -4338,6 +4346,7 @@ bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chain
         /* Yes */
         return true;
     }
+    /* Is only a part of a chain and key given? */
     if ((chainDerOpt == NULL) || (chainLensOpt == NULL) || (chainCount == 0u) ||
         (keyOpt == NULL) ||
         (keyOpt->type == SSF_PKEY_TYPE_NONE)) return false;
@@ -4379,7 +4388,9 @@ bool SSFTLSCSetALPN(SSFTLSCSession_t *session, const char *const *protosOpt, uin
     session->alpnProtos = NULL;
     session->alpnCount = 0;
     session->alpnChosen = 0;
+    /* Is the request to clear? */
     if ((protosOpt == NULL) && (count == 0u)) return true;
+    /* Is it only half a list? */
     if ((protosOpt == NULL) || (count == 0u)) return false;
 
     /* ProtocolName<1..2^8-1> (RFC 7301 3.1), the list within SSF_TLS_CONFIG_MAX_ALPN_LEN */

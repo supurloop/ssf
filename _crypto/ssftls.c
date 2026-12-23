@@ -456,7 +456,7 @@ bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType, const 
             /* Unreachable: _SSFTLSAeadTagSize rejected this above. */
             return false;
         }
-        /* The nonce is write_iv XOR a public sequence number: it reveals the IV (audit T18) */
+        /* The nonce is write_iv XOR a public sequence number: it reveals the IV */
         SSFCryptSecureZero(nonce, sizeof(nonce));
         memcpy(&ct[innerLen], tag, tagLen);
     }
@@ -552,7 +552,7 @@ bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const u
             /* Unreachable: _SSFTLSAeadTagSize rejected this above. */
             return false;
         }
-        /* The nonce is write_iv XOR a public sequence number: it reveals the IV (audit T18) */
+        /* The nonce is write_iv XOR a public sequence number: it reveals the IV */
         SSFCryptSecureZero(nonce, sizeof(nonce));
         /* Did authentication fail? */
         if (!ok) return false;

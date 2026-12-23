@@ -35,8 +35,7 @@
 #include "ssftls.h"
 #include "ssfstr.h"
 
-/* Failed signature checks, against issuers sent or trust anchors, after which a chain's search  */
-/* ends: each costs a signature check, and a peer needs no trusted key to cause them             */
+/* Failed signature checks that end a chain's search: a peer needs no trusted key to cause them */
 #define _SSF_X509_MAX_FAILED_CHECKS (8u)
 
 /* --------------------------------------------------------------------------------------------- */
@@ -302,7 +301,7 @@ static bool _SSFX509NCDNSWildMatch(const uint8_t *name, uint32_t nameLen,
     /* Is it the leading-dot form ".D", proper subdomains of D only? */
     if (constraint[0] == (uint8_t)'.')
     {
-        /* Yes, L.R is one exactly when R is D or ends with ".D" */
+        /* Yes, L.R is one exactly when R is D or ends with ".D"; is R D itself? */
         if ((rLen == (constraintLen - 1u)) && _SSFX509MemEqI(r, &constraint[1], rLen)) return true;
         return ((rLen > constraintLen) &&
                 _SSFX509MemEqI(&r[rLen - constraintLen], constraint, constraintLen));
@@ -369,8 +368,9 @@ static bool _SSFX509NCSubtreeMatch(const SSFX509SAN_t *san, const SSFX509NameCon
     /* Is it a dNSName subtree? */
     if (subtree->type == SSF_X509_SAN_DNS)
     {
-        /* Yes, the name without one trailing "." (the absolute form of the same name) */
+        /* Yes */
         nameLen = san->valLen;
+        /* Does the name end in "." (the absolute form of the same name), which is ignored? */
         if ((nameLen != 0u) && (san->val[nameLen - 1u] == (uint8_t)'.')) nameLen--;
         if (_SSFX509NCDNSMatch(san->val, nameLen, subtree->val, subtree->valLen)) return true;
         return (excluded &&
@@ -574,7 +574,6 @@ static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx,
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if a trust anchor issued cert, parsed into *anchorOut; *refusedOut says why not. */
-/* Counts failed signature checks in *failedInOut and stops at _SSF_X509_MAX_FAILED_CHECKS.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t *certDer,
                                uint32_t certDerLen, const uint8_t **trustDer,
@@ -597,6 +596,7 @@ static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t *certDer
         SSF_REQUIRE(trustDer[j] != NULL);
         if (!SSFX509Parse(trustDer[j], trustDerLen[j], anchorOut)) continue;
         if (!_SSFX509NameEquals(&cert->issuer, &anchorOut->subject)) continue;
+        /* Is there a time, and is it outside the anchor's validity period? */
         if ((nowUnixSecOpt != NULL) && (!SSFX509IsValid(anchorOut, *nowUnixSecOpt))) continue;
         if (!SSFX509CheckSKIDAKID(cert, anchorOut)) continue;
         /* Does the anchor's key fail to verify the signature? */
@@ -994,8 +994,7 @@ static bool _SSFX509CheckCANC(_SSFX509Chain_t *ch)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if leaf's Extended Key Usage allows purpose: absent, anyExtendedKeyUsage, or the */
-/* purpose's key purpose present (RFC 5280 Sec. 4.2.1.12).                                       */
+/* Returns true if the EKU is absent, any, or lists purpose (RFC 5280 Sec. 4.2.1.12).            */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509LeafEKUAllows(const SSFX509Cert_t *leaf, SSFX509Purpose_t purpose)
 {
@@ -1212,8 +1211,7 @@ static bool _SSFX509CheckHostname(_SSFX509Chain_t *ch, const char *hostnameStr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if chainDer[0] validates to a trust anchor for purpose; no time skips the dates. */
-/* *failedInOut counts failed signature checks over calls; at the limit the search ends.        */
+/* As SSFX509VerifyChainEx, with failed signature checks counted in *failedInOut over calls.     */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX509VerifyChainLimit(const uint8_t **chainDer, const uint32_t *chainDerLen,
                              uint8_t chainLen,

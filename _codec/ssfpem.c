@@ -51,7 +51,7 @@ void (*_ssfPEMUTScrubHook)(const char *quad, size_t quadSize, const uint8_t *tri
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if pem[i..i+cmpLen) is inside pemLen and equals cmp.                            */
+/* Returns true if pem[i..i+cmpLen) is inside pemLen and equals cmp.                             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPEMAt(const char *pem, size_t pemLen, size_t i, const char *cmp, size_t cmpLen)
 {
@@ -67,8 +67,7 @@ static bool _SSFPEMIsEol(char ch)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns offset past an END line's trailing blanks and its line end, or of the input end or a  */
-/* next "-----BEGIN " there; else 0.                                                            */
+/* Returns the offset past an END line's blanks and line end, or of a BEGIN or the end; else 0.  */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFPEMEndLineEnd(const char *pem, size_t pemLen, size_t i)
 {
@@ -83,6 +82,7 @@ static size_t _SSFPEMEndLineEnd(const char *pem, size_t pemLen, size_t i)
     {
         /* Yes, consume the CR and any LF */
         i++;
+        /* Does an LF follow? */
         if ((i < pemLen) && (pem[i] == '\n')) i++;
         return i;
     }
@@ -99,8 +99,7 @@ static bool _SSFPEMIsSpace(char ch)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the offset of the next "-----BEGIN " at pos, at the start of input or of a line;      */
-/* pemLen if there is none.                                                                      */
+/* Returns the offset of the next "-----BEGIN " at pos or a line start; pemLen if there is none. */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFPEMFindBegin(const char *pem, size_t pemLen, size_t pos)
 {
@@ -111,6 +110,7 @@ static size_t _SSFPEMFindBegin(const char *pem, size_t pemLen, size_t pos)
 
     for (i = pos; i < pemLen; i++)
     {
+        /* Does a line start here, with a BEGIN? */
         if (((i == pos) || (_SSFPEMIsEol(pem[i - 1u]))) &&
             _SSFPEMAt(pem, pemLen, i, SSF_PEM_BEGIN, SSF_PEM_BEGIN_LEN)) break;
     }
@@ -118,8 +118,7 @@ static size_t _SSFPEMFindBegin(const char *pem, size_t pemLen, size_t pos)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a label of printable characters, 1 to SSF_PEM_MAX_LABEL_LEN long, and its     */
-/* closing dashes are at pem[*iInOut]; sets *labelLenOut and moves *iInOut past the dashes.      */
+/* Returns true if a valid label and its closing dashes are at pem[*iInOut], moved past them.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPEMLabel(const char *pem, size_t pemLen, size_t *iInOut, size_t *labelLenOut)
 {
@@ -135,6 +134,7 @@ static bool _SSFPEMLabel(const char *pem, size_t pemLen, size_t *iInOut, size_t 
     for (i = label; (i < pemLen) && (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_DASHES,
                                                  SSF_PEM_DASHES_LEN)); i++)
     {
+        /* Is the character outside printable ASCII? */
         if ((pem[i] < ' ') || (pem[i] > '~')) return false;
     }
     *labelLenOut = i - label;
@@ -148,8 +148,7 @@ static bool _SSFPEMLabel(const char *pem, size_t pemLen, size_t *iInOut, size_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the offset past the END line at pem[i] that repeats the label pem[label..+labelLen), */
-/* as _SSFPEMEndLineEnd() gives it; 0 if it is not one.                                          */
+/* Returns the offset past the END line at pem[i] that repeats the label; 0 if it is not one.    */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFPEMEndLine(const char *pem, size_t pemLen, size_t i, size_t label,
                              size_t labelLen)
@@ -166,9 +165,7 @@ static size_t _SSFPEMEndLine(const char *pem, size_t pemLen, size_t i, size_t la
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decodes the Base64 group quad into tri, the caller's scratch, and appends it to derOutOpt     */
-/* (when given) at *writtenInOut; *paddedOut is set by a padded group. Returns SSF_PEM_BLOCK on   */
-/* success, else SSF_PEM_ERR for invalid Base64 or SSF_PEM_ERR_SIZE if it does not fit.         */
+/* Decodes the group quad into tri, the scratch, and appends it to derOutOpt at *writtenInOut.   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFPEMResult_t _SSFPEMPutGroup(const char *quad, uint8_t *tri, uint8_t *derOutOpt,
                                      size_t derSize, size_t *writtenInOut, bool *paddedOut)
@@ -263,6 +260,7 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *posInOut
     /* No END line */
 
 fail:
+    /* Is there output to wipe? */
     if ((derOutOpt != NULL) && (derSize > 0u)) SSFCryptSecureZero(derOutOpt, derSize);
 out:
     /* The scratch holds key bytes (Base64 and decoded): wipe it on every return */
@@ -286,7 +284,7 @@ bool SSFPEMLabelIs(const char *label, size_t labelLen, const char *cmpStr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if labelStr is a label SSFPEMDecodeNext() accepts; sets *labelLenOut.           */
+/* Returns true if labelStr is a label SSFPEMDecodeNext() accepts; sets *labelLenOut.            */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPEMLabelIsValid(const char *labelStr, size_t *labelLenOut)
 {

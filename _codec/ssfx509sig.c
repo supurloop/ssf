@@ -43,15 +43,13 @@
 #include "ssfpem.h"
 
 #if SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE
-/* id-shake256 (RFC 8702): 2.16.840.1.101.3.4.2.12, the CMS digest of the SHAKE HSS families */
-/* and one of ML-DSA's (RFC 9882 3.3) and SLH-DSA's (RFC 9814 4)                              */
+/* id-shake256 (RFC 8702): 2.16.840.1.101.3.4.2.12, a CMS digest of HSS, ML-DSA and SLH-DSA */
 static const uint8_t _SSFX509OidSHAKE256[] = {
     0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u, 0x0Cu
 };
 #endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE */
 #if SSF_SLHDSA_ENABLE
-/* id-shake128 (RFC 8702): 2.16.840.1.101.3.4.2.11, the CMS digest of the SLH-DSA SHAKE 128 sets */
-/* (RFC 9814 4)                                                                                 */
+/* id-shake128 (RFC 8702): 2.16.840.1.101.3.4.2.11, the SLH-DSA SHAKE 128 digest (RFC 9814 4) */
 static const uint8_t _SSFX509OidSHAKE128[] = {
     0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u, 0x0Bu
 };
@@ -96,8 +94,7 @@ static uint32_t _SSFX509BitLen(const uint8_t *num, uint32_t numLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if RSAPublicKey der has n of at least the minimum size, and an odd e >= 3 of at  */
-/* most the maximum width.                                                                       */
+/* Returns true if RSAPublicKey der has a large enough n and an odd e >= 3 that is not too wide. */
 /* --------------------------------------------------------------------------------------------- */
 bool _SSFX509RSAKeyPolicyOK(const uint8_t *der, uint32_t derLen)
 {
@@ -1061,9 +1058,9 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
     c.sigOpt = sigOpt;
     c.sigLen = sigLen;
 
-    /* Is it ECDSA with SHA-256 or SHA-384 (OID selects the hash, key the curve, RFC 5758)? */
     isEcdsa256 = _SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidEcdsaSHA256,
                                   sizeof(_SSFX509OidEcdsaSHA256));
+    /* Is it ECDSA with SHA-256 or SHA-384 (OID selects the hash, key the curve, RFC 5758)? */
     if ((isEcdsa256) ||
         (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidEcdsaSHA384,
                           sizeof(_SSFX509OidEcdsaSHA384))))

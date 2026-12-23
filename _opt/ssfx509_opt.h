@@ -28,15 +28,12 @@ extern "C" {
 #define SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS (8u)
 #endif
 
-/* Minimum RSA modulus size in bits for any RSA key used to verify a signature, >= 1024 and   */
-/* >= SSF_RSA_CONFIG_VERIFY_MIN_BITS (ssfrsa_opt.h), below which RSA verify refuses any key    */
+/* Minimum RSA modulus size in bits to verify with, >= 1024 and >= SSF_RSA_CONFIG_VERIFY_MIN_BITS */
 #ifndef SSF_X509_CONFIG_RSA_MIN_BITS
 #define SSF_X509_CONFIG_RSA_MIN_BITS         (2048u)
 #endif
 
-/* Widest public exponent in bits of any RSA key used to verify a signature, 17..256. The time   */
-/* to verify grows with it, and a peer chooses the keys in the chain it sends; nearly every key */
-/* has 65537 (17 bits). Raise it only for a PKI that uses wider ones.                           */
+/* Widest RSA public exponent in bits to verify with, 17..256; the time to verify grows with it */
 #ifndef SSF_X509_CONFIG_RSA_MAX_EXP_BITS
 #define SSF_X509_CONFIG_RSA_MAX_EXP_BITS     (32u)
 #endif

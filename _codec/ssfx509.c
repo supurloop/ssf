@@ -146,13 +146,11 @@ const uint8_t _SSFX509OidRSAPSS[] = {
     0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Au
 };
 
-/* id-alg-hss-lms-hashsig (RFC 9708 3, RFC 9802 4.1): 1.2.840.113549.1.9.16.3.17, for both the */
-/* SPKI and signature algorithm, no parameters                                                  */
+/* id-alg-hss-lms-hashsig (RFC 9802 4.1): 1.2.840.113549.1.9.16.3.17, SPKI and signature */
 const uint8_t _SSFX509OidHSSLMS[] = {
     0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u, 0x10u, 0x03u, 0x11u
 };
-/* id-ml-dsa-44 / 65 / 87 (RFC 9881 2): 2.16.840.1.101.3.4.3.17 / .18 / .19, each for both the */
-/* SPKI and signature algorithm, no parameters                                                  */
+/* id-ml-dsa-44 / 65 / 87 (RFC 9881 2): 2.16.840.1.101.3.4.3.17 / .18 / .19, SPKI and signature */
 const uint8_t _SSFX509OidMLDSA44[] = {
     0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u, 0x11u
 };
@@ -162,9 +160,7 @@ const uint8_t _SSFX509OidMLDSA65[] = {
 const uint8_t _SSFX509OidMLDSA87[] = {
     0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u, 0x13u
 };
-/* id-slh-dsa-sha2-128s .. id-slh-dsa-shake-256f (RFC 9909 3): 2.16.840.1.101.3.4.3.20 .. .31, */
-/* in SSFSLHDSAParam_t order, each for both the SPKI and signature algorithm, no parameters;     */
-/* they differ only in the last byte, _SSF_X509_SLHDSA_OID_FIRST + the set                       */
+/* id-slh-dsa-* (RFC 9909 3): 2.16.840.1.101.3.4.3.20 .. .31, last byte in SSFSLHDSAParam_t order */
 static const uint8_t _SSFX509OidSLHDSAPrefix[] = {
     0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u
 };
@@ -309,9 +305,7 @@ static bool _SSFX509PSSHashAlgId(const SSFASN1Cursor_t *cursor, SSFRSAHash_t *ha
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the [0] hashAlgorithm at *seqInOut is a supported SHA-2 hash, setting       */
-/* *hashOut, and the [1] maskGenAlgorithm after it is MGF1 over that same hash (the defaults,   */
-/* SHA-1 and MGF1-SHA-1, are not supported); moves *seqInOut past both.                         */
+/* Returns true if [0] and [1] at *seqInOut are a SHA-2 hash and MGF1 over it; moves past both.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509PSSHashes(SSFASN1Cursor_t *seqInOut, SSFRSAHash_t *hashOut)
 {
@@ -325,8 +319,7 @@ static bool _SSFX509PSSHashes(SSFASN1Cursor_t *seqInOut, SSFRSAHash_t *hashOut)
     SSF_REQUIRE(seqInOut != NULL);
     SSF_REQUIRE(hashOut != NULL);
 
-    /* Is [0] hashAlgorithm present and a supported SHA-2 hash, and [1] maskGenAlgorithm */
-    /* present and exactly MGF1 over that same hash?                                   */
+    /* Is [0] present and a supported SHA-2 hash, and [1] present and MGF1 over that same hash? */
     return SSFASN1DecOpenConstructed(seqInOut, SSF_ASN1_CONTEXT_EXPLICIT(0), &fieldInner,
                                      seqInOut) &&
            _SSFX509PSSHashAlgId(&fieldInner, hashOut) &&
@@ -340,8 +333,7 @@ static bool _SSFX509PSSHashes(SSFASN1Cursor_t *seqInOut, SSFRSAHash_t *hashOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the rest of the parameters at *seqInOut, the optional [2] saltLength and [3] */
-/* trailerField, are valid and nothing follows them, setting *saltLenOut (default 20).          */
+/* Returns true if only valid [2] saltLength and [3] trailerField are left, setting *saltLenOut. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509PSSSaltTrailer(SSFASN1Cursor_t *seqInOut, uint32_t *saltLenOut)
 {
@@ -409,17 +401,17 @@ bool _SSFX509ParsePSSParams(const uint8_t *paramsOpt, uint32_t paramsLen,
         /* Yes, the RFC 4055 defaults select SHA-1, which is not supported */
         return false;
     }
-    /* No, are they anything but exactly one SEQUENCE? */
+    /* No */
     cursor.buf = paramsOpt;
     cursor.bufLen = paramsLen;
+    /* Are they anything but exactly one SEQUENCE? */
     if ((!SSFASN1DecOpenConstructed(&cursor, SSF_ASN1_TAG_SEQUENCE, &seqInner, &after)) ||
         (!SSFASN1DecIsEmpty(&after)))
     {
         /* Yes */
         return false;
     }
-    /* No, are [0] hashAlgorithm and [1] maskGenAlgorithm absent or not a supported SHA-2 */
-    /* hash and MGF1 over it (their defaults, SHA-1 and MGF1-SHA-1, are not supported)?     */
+    /* No, are [0] and [1] absent (their defaults use SHA-1) or not a SHA-2 hash and its MGF1? */
     if (!_SSFX509PSSHashes(&seqInner, hashOut))
     {
         /* Yes */
@@ -1039,8 +1031,7 @@ static bool _SSFX509ParseExtEKU(const uint8_t *value, uint32_t valueLen, bool cr
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the GeneralSubtree under cursorInOut is well formed, recorded into dest or    */
-/* cert's unenforced forms; advances cursorInOut past it.                                        */
+/* Returns true if the GeneralSubtree at cursorInOut is well formed, recorded and moved past.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509ParseNCSubtree(SSFASN1Cursor_t *cursorInOut, SSFX509NameConstraint_t *dest,
                                    uint8_t *destLenInOut, SSFX509Cert_t *certInOut)
@@ -1307,8 +1298,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if what is left in *algInOut is no parameter or one well-formed parameter: a     */
-/* curve OID, recorded in keyOut, or another TLV, whose tag and length are returned.             */
+/* Returns true if *algInOut holds no parameter, a curve OID (set in keyOut) or one other TLV.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509ParseSPKIParam(SSFASN1Cursor_t *algInOut, SSFX509PubKey_t *keyOut,
                                    uint16_t *tagOut, uint32_t *paramLenOut, bool *hasParamOut)

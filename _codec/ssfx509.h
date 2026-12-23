@@ -367,7 +367,7 @@ typedef enum SSFX509VerifyCode
     SSF_X509_VERIFY_ERR_PATH_LEN,           /* pathLenConstraint of certIdx (chainLen: anchor) */
     SSF_X509_VERIFY_ERR_NAME_CONSTRAINTS,   /* certIdx SAN violates a CA's Name Constraints */
     SSF_X509_VERIFY_ERR_EKU,                /* Leaf Extended Key Usage lacks the purpose */
-    SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE,     /* Code signing leaf Key Usage cannot sign */
+    SSF_X509_VERIFY_ERR_LEAF_KEY_USAGE,     /* The leaf's Key Usage cannot sign */
     SSF_X509_VERIFY_ERR_CRITICAL_EXT,       /* certIdx has an unrecognized critical extension */
     SSF_X509_VERIFY_ERR_HOSTNAME,           /* The leaf's SANs do not name the hostname */
     SSF_X509_VERIFY_ERR_LEAF_KEY,           /* Leaf RSA key size or exponent refused */

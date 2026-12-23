@@ -118,9 +118,7 @@ static bool _SSFPKeyPubMatches(const uint8_t *pubOpt, uint32_t pubLen, const SSF
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads SEC 1 parameters [0] EXPLICIT at seq if present: a named curve only, agreeing with any  */
-/* wrapper curve. Returns true with the curve's type, or wrapperTypeOpt without parameters;     */
-/* false if malformed, not an enabled curve, disagreeing, or if there is no curve at all.        */
+/* Reads any SEC 1 parameters [0] at seq; true with the curve, theirs or else the wrapper's.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPKeySEC1Curve(SSFASN1Cursor_t *seq, SSFPKeyType_t wrapperTypeOpt,
                               SSFPKeyType_t *typeOut)
@@ -137,21 +135,21 @@ static bool _SSFPKeySEC1Curve(SSFASN1Cursor_t *seq, SSFPKeyType_t wrapperTypeOpt
     /* Are parameters [0] EXPLICIT present? */
     if ((SSFASN1DecPeekTag(seq, &tag)) && (tag == SSF_PKEY_TAG_EC_CURVE))
     {
-        /* Yes, they must be a named curve only, agreeing with any wrapper curve */
+        /* Yes, are they anything but one named curve? */
         if ((!SSFASN1DecOpenConstructed(seq, SSF_PKEY_TAG_EC_CURVE, &ctx, seq)) ||
             (!SSFASN1DecGetOIDRaw(&ctx, &oid, &oidLen, &ctx)) || (!SSFASN1DecIsEmpty(&ctx)))
         {
             return false;
         }
         *typeOut = _SSFPKeyCurveType(oid, oidLen);
+        /* Does it disagree with a wrapper curve? */
         if ((wrapperTypeOpt != SSF_PKEY_TYPE_NONE) && (*typeOut != wrapperTypeOpt)) return false;
     }
     return (*typeOut != SSF_PKEY_TYPE_NONE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads SEC 1 publicKey [1] EXPLICIT BIT STRING at seq if present, which must be whole bytes   */
-/* and alone. Returns true with *pubOut the point, or NULL without one; false if malformed.     */
+/* Reads any SEC 1 publicKey [1] at seq; true with *pubOut the point, or NULL without one.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPKeySEC1Pub(SSFASN1Cursor_t *seq, const uint8_t **pubOut, uint32_t *pubLenOut)
 {
@@ -372,7 +370,7 @@ static bool _SSFPKeyDecodeMLDSA(const uint8_t *inner, uint32_t innerLen, SSFPKey
     /* No, is it both, in a SEQUENCE? */
     else if (tag == SSF_ASN1_TAG_SEQUENCE)
     {
-        /* Yes */
+        /* Yes, is it anything but the seed and the expanded key? */
         if ((!SSFASN1DecOpenConstructed(&c, SSF_ASN1_TAG_SEQUENCE, &both, &next)) ||
             (!SSFASN1DecGetOctetString(&both, &seed, &seedLen, &both)) ||
             (!SSFASN1DecGetOctetString(&both, &sk, &skLen, &both)) ||
@@ -417,9 +415,7 @@ static SSFPKeyType_t _SSFPKeyMLDSAOidType(const uint8_t *oid, uint32_t oidLen)
 #endif /* _SSF_PKEY_MLDSA */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads a PKCS#8 AlgorithmIdentifier at seq: RSA with NULL, EC with an enabled named curve,     */
-/* Ed25519 and ML-DSA with no parameters. Returns true with the key type (for EC, the curve's),  */
-/* else false.                                                                                   */
+/* Reads a PKCS#8 AlgorithmIdentifier at seq; true with the key type (for EC, the curve's).      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPKeyPKCS8Alg(SSFASN1Cursor_t *seq, SSFPKeyType_t *typeOut)
 {
@@ -433,6 +429,7 @@ static bool _SSFPKeyPKCS8Alg(SSFASN1Cursor_t *seq, SSFPKeyType_t *typeOut)
     SSF_REQUIRE(typeOut != NULL);
 
     *typeOut = SSF_PKEY_TYPE_NONE;
+    /* Is it not a SEQUENCE starting with an OID? */
     if ((!SSFASN1DecOpenConstructed(seq, SSF_ASN1_TAG_SEQUENCE, &alg, seq)) ||
         (!SSFASN1DecGetOIDRaw(&alg, &oid, &oidLen, &alg))) return false;
     /* Is it RSA, which has NULL parameters? */
@@ -464,9 +461,7 @@ static bool _SSFPKeyPKCS8Alg(SSFASN1Cursor_t *seq, SSFPKeyType_t *typeOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads what follows a PKCS#8 privateKey at seq: optional attributes [0], skipped, and an       */
-/* optional publicKey [1] (v2 only, whole bytes), then the end. Returns true with *pubOut the    */
-/* key's bytes, or NULL without one; false if malformed.                                        */
+/* Reads any PKCS#8 attributes [0] and publicKey [1] (v2 only), then the end; NULL if no key.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPKeyPKCS8Tail(SSFASN1Cursor_t *seq, uint64_t version, const uint8_t **pubOut,
                               uint32_t *pubLenOut)
@@ -488,7 +483,7 @@ static bool _SSFPKeyPKCS8Tail(SSFASN1Cursor_t *seq, uint64_t version, const uint
     /* Is publicKey [1] present? */
     if ((SSFASN1DecPeekTag(seq, &tag)) && (tag == SSF_PKEY_TAG_PKCS8PUB))
     {
-        /* Yes, it is allowed only in v2 and must be a whole-byte BIT STRING */
+        /* Yes, is this not v2, which alone allows it, or is it not a whole-byte BIT STRING? */
         if ((version != 1u) ||
             (!SSFASN1DecGetTLV(seq, &tag, pubOut, pubLenOut, seq)) ||
             (*pubLenOut < 1u) || ((*pubOut)[0] != 0u)) return false;
@@ -499,8 +494,7 @@ static bool _SSFPKeyPKCS8Tail(SSFASN1Cursor_t *seq, uint64_t version, const uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decodes an Ed25519 CurvePrivateKey ::= OCTET STRING (the 32-byte seed), RFC 8410, setting     */
-/* priv and the derived pub.                                                                     */
+/* Decodes an Ed25519 CurvePrivateKey (RFC 8410), setting priv, the seed, and the derived pub.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPKeyDecodeEd25519(const uint8_t *inner, uint32_t innerLen, SSFPKey_t *keyOut)
 {
@@ -511,6 +505,7 @@ static bool _SSFPKeyDecodeEd25519(const uint8_t *inner, uint32_t innerLen, SSFPK
     SSF_REQUIRE(inner != NULL);
     SSF_REQUIRE(keyOut != NULL);
 
+    /* Is it anything but one OCTET STRING of the seed's size? */
     if ((!SSFASN1DecGetOctetString(&c, &seed, &seedLen, &c)) || (!SSFASN1DecIsEmpty(&c)) ||
         (seedLen != SSF_ED25519_SEED_SIZE)) return false;
     memcpy(keyOut->priv, seed, SSF_ED25519_SEED_SIZE);
@@ -590,9 +585,9 @@ bool SSFPKeyDecodeDER(const uint8_t *der, size_t derLen, SSFPKey_t *keyOut)
     SSFPKeyWipe(keyOut);
     if (derLen > 0xFFFFFFFFu) return false;
 
-    /* Is there an element after the version to tell the formats apart? */
     cur.buf = der;
     cur.bufLen = (uint32_t)derLen;
+    /* Is there an element after the version to tell the formats apart? */
     if ((SSFASN1DecOpenConstructed(&cur, SSF_ASN1_TAG_SEQUENCE, &seq, &next)) &&
         (SSFASN1DecGetIntU64(&seq, &version, &seq)) && (SSFASN1DecPeekTag(&seq, &tag)))
     {
@@ -1083,10 +1078,10 @@ static bool _SSFPKeyIsEncodable(const SSFPKey_t *key, SSFPKeyFormat_t format)
     /* No, is it P-256? */
     if (key->type == SSF_PKEY_TYPE_P256)
     {
-        /* Yes, a 32-byte scalar and a 65-byte point */
+        /* Yes, are its scalar and point not 32 and 65 bytes? */
         if ((key->privLen != 32u) || (key->pubLen != 65u)) return false;
     }
-    /* No, P-384: a 48-byte scalar and a 97-byte point */
+    /* No, P-384: are its scalar and point not 48 and 97 bytes? */
     else if ((key->privLen != 48u) || (key->pubLen != 97u)) return false;
     /* Is the point uncompressed? */
     return (key->pub[0] == 0x04u);

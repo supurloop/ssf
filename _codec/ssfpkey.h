@@ -91,9 +91,7 @@ typedef struct
 /* External Interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 
-/* Decodes and validates an unencrypted PKCS#8, SEC 1 or PKCS#1 DER private key. An RSA key   */
-/* and an ML-DSA expanded key (RFC 9881 6, expandedKey form) stay in der, which must outlive   */
-/* the key.                                                                                    */
+/* Decodes an unencrypted PKCS#8, SEC 1 or PKCS#1 DER key; an RSA or expanded key stays in der. */
 bool SSFPKeyDecodeDER(const uint8_t *der, size_t derLen, SSFPKey_t *keyOut);
 
 /* Decodes the one private key block of a PEM buffer into derBuf, then as SSFPKeyDecodeDER(). */
@@ -104,8 +102,7 @@ bool SSFPKeyDecodePEM(const char *pem, size_t pemLen, uint8_t *derBuf, size_t de
 bool SSFPKeyFromECPriv(SSFPKeyType_t type, const uint8_t *priv, size_t privLen,
                        SSFPKey_t *keyOut);
 
-/* Builds an ML-DSA key from its 32-byte seed (copied) or its expanded key (checked and kept */
-/* by pointer: the caller's memory must outlive the key); false for a set or signing not built. */
+/* Builds an ML-DSA key from its 32-byte seed (copied) or its expanded key (kept by pointer). */
 bool SSFPKeyFromMLDSA(SSFPKeyType_t type, const uint8_t *key, size_t keyLen,
                       SSFPKey_t *keyOut);
 
@@ -116,8 +113,7 @@ void SSFPKeyWipe(SSFPKey_t *key);
 bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derOutOpt,
                       size_t derSize, size_t *derLenOut);
 
-/* Encodes key as one PEM block with a NUL, using derBufOpt as DER scratch (wiped);           */
-/* pemOutOpt NULL only measures, and derBufOpt may then be NULL.                               */
+/* Encodes key as one PEM block with a NUL; derBufOpt is wiped scratch; pemOutOpt NULL measures. */
 bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derBufOpt,
                       size_t derBufSize, char *pemOutOpt, size_t pemSize, size_t *pemLenOut);
 

@@ -1332,7 +1332,7 @@ static SSFNetIOResult_t _SSFNetSockAccept(SSFNetListener_t *l, SSFNetTransport_t
     s->sock = sock;
     s->state = SSF_NETSOCK_STATE_CONNECTED;
     s->isShutWr = false;
-    s->port =(uint16_t)(((uint16_t)portBytes[0] << 8) | portBytes[1]);
+    s->port = (uint16_t)(((uint16_t)portBytes[0] << 8) | portBytes[1]);
     s->addrCount = 0;
     s->addrNext = 0;
     if (peerOutOpt != NULL)

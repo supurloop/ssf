@@ -142,6 +142,9 @@ static const uint8_t _SSFAWSProvOidEC[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFAWSProvIsDisjoint(const void *a, size_t aLen, const void *b, size_t bLen)
 {
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(b != NULL);
+
     return ((((uintptr_t)a + aLen) <= (uintptr_t)b) || ((uintptr_t)a >= ((uintptr_t)b + bLen)));
 }
 
@@ -469,6 +472,9 @@ static bool _SSFAWSProvParamsOutside(const SSFAWSProvParam_t *paramsOpt, size_t 
                                      const void *buf, size_t bufSize)
 {
     size_t i;
+
+    SSF_REQUIRE((paramsOpt != NULL) || (paramCount == 0u));
+    SSF_REQUIRE(buf != NULL);
 
     for (i = 0; i < paramCount; i++)
     {
@@ -868,6 +874,8 @@ static bool _SSFAWSProvSubjectOutside(const SSFX509GenName_t *subjectOpt, const 
     const char *f[6];
     size_t i;
 
+    SSF_REQUIRE(buf != NULL);
+
     if (subjectOpt == NULL) return true;
     f[0] = subjectOpt->cn;
     f[1] = subjectOpt->o;
@@ -1131,6 +1139,8 @@ static void _SSFAWSProvFinish(SSFAWSProvReason_t reason)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAWSProvEnd(SSFAWSProvReason_t reason)
 {
+    SSF_REQUIRE((reason > SSF_AWSPROV_REASON_MIN) && (reason < SSF_AWSPROV_REASON_MAX));
+
     _SSFAWSProvFinish(reason);
     SSFMQTTCStop();
     SSFSMTran(_SSFAWSProvStateIdle);
@@ -1141,6 +1151,8 @@ static void _SSFAWSProvEnd(SSFAWSProvReason_t reason)
 /* --------------------------------------------------------------------------------------------- */
 static SSFAWSProvReason_t _SSFAWSProvTriesReason(uint8_t lastFail)
 {
+    SSF_REQUIRE(lastFail <= SSF_AWSPROV_FAIL_TX);
+
     if (lastFail == SSF_AWSPROV_FAIL_BAD) return SSF_AWSPROV_REASON_BAD_RESPONSE;
     if (lastFail == SSF_AWSPROV_FAIL_TX) return SSF_AWSPROV_REASON_TX_REFUSED;
     return SSF_AWSPROV_REASON_ATTEMPTS;
@@ -1200,6 +1212,8 @@ static SSFPortTick_t _SSFAWSProvNextBackoff(SSFAWSProvWork_t *w)
 /* --------------------------------------------------------------------------------------------- */
 SSFPortTick_t _SSFAWSProvUTNextBackoff(SSFAWSProvWork_t *w)
 {
+    SSF_REQUIRE(w != NULL);
+
     return _SSFAWSProvNextBackoff(w);
 }
 #endif /* SSF_CONFIG_AWSPROV_UNIT_TEST */
@@ -1238,6 +1252,7 @@ static void _SSFAWSProvRetry(uint8_t fail)
     SSFAWSProvWork_t *w = _awsprov.work;
 
     SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE((fail > SSF_AWSPROV_FAIL_NONE) && (fail <= SSF_AWSPROV_FAIL_TX));
 
     w->lastFail = fail;
     if (_SSFAWSProvIsOutOfTries(w)) { _SSFAWSProvEnd(_SSFAWSProvTriesReason(fail)); return; }
@@ -1693,7 +1708,8 @@ bool SSFAWSProvRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish)
         rejectedStr = w->topics.provRejected;
     }
     /* An accepted response for the step? */
-    if (strcmp(rxPublish->topic, acceptedStr) == 0)
+    if (SSFStrCmp(rxPublish->topic, SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE, acceptedStr,
+                  SSF_AWSPROV_MAX_TOPIC_SIZE))
     {
         /* Yes */
         if (w->step == SSF_AWSPROV_STEP_CSR)
@@ -1712,7 +1728,8 @@ bool SSFAWSProvRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish)
         w->response = ok ? SSF_AWSPROV_RSP_ACCEPTED : SSF_AWSPROV_RSP_BAD;
     }
     /* No, a rejected response for the step? */
-    else if (strcmp(rxPublish->topic, rejectedStr) == 0)
+    else if (SSFStrCmp(rxPublish->topic, SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE, rejectedStr,
+                       SSF_AWSPROV_MAX_TOPIC_SIZE))
     {
         /* Yes, parsed aside so an unparseable one keeps the last good reject for the result */
         uint16_t statusCode;
@@ -1860,9 +1877,7 @@ bool SSFAWSProvCredFromResult(const SSFAWSProvResult_t *result, SSFECCurve_t cur
     acc = result->certOpt;
     memset(credOut, 0, sizeof(*credOut));
     /* Take the name's length, one past the limit if it is too long */
-    nameLen = 0;
-    while ((nameLen < sizeof(credOut->thingName)) && (result->thingNameOpt[nameLen] != 0))
-    { nameLen++; }
+    (void)SSFStrLen(result->thingNameOpt, sizeof(credOut->thingName), &nameLen);
     /* Would Decode refuse any of these fields at the next boot? */
     if ((_SSFAWSProvCredNamesAreValid(result->thingNameOpt, nameLen,
                                       acc->certificateId) == false) ||
@@ -1901,8 +1916,8 @@ bool SSFAWSProvCredEncode(const SSFAWSProvCred_t *cred, uint8_t *blobOut, size_t
     SSF_REQUIRE(_SSFAWSProvIsDisjoint(blobLenOut, sizeof(*blobLenOut), blobOut, blobSize));
 
     *blobLenOut = 0;
-    nameLen = strlen(cred->thingName);
-    SSF_ASSERT((nameLen > 0u) && (nameLen < sizeof(cred->thingName)));
+    SSF_ASSERT(SSFStrLen(cred->thingName, sizeof(cred->thingName), &nameLen));
+    SSF_ASSERT(nameLen > 0u);
     n = SSF_AWSPROV_CRED_MAGIC_LEN + 3u + cred->key.privLen + 2u + cred->certDerLen + 1u +
         nameLen + SSF_AWSPROV_CRED_ID_LEN + SSF_AWSPROV_CRED_CRC_LEN;
     SSF_ASSERT(n <= SSF_AWSPROV_CRED_BLOB_MAX_SIZE);

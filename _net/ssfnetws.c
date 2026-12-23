@@ -730,6 +730,7 @@ static SSFNetIOResult_t _SSFNetWSRxFill(SSFNetWSSession_t *ws, size_t got, uint3
     size_t n = 0;
 
     SSF_REQUIRE(ws != NULL);
+    SSF_REQUIRE(ws->hsPos >= ws->hsLen);
     SSF_REQUIRE(readsInOut != NULL);
 
     /* Is there payload to return already, or is the read budget spent? */
@@ -758,6 +759,8 @@ static void _SSFNetWSRxPayload(SSFNetWSSession_t *ws, uint8_t *bufOut, size_t bu
     SSF_REQUIRE(ws != NULL);
     SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(gotInOut != NULL);
+    SSF_REQUIRE(*gotInOut <= bufSize);
+    SSF_REQUIRE(ws->hsPos <= ws->hsLen);
 
     avail = ws->hsLen - ws->hsPos;
     n = (ws->rxRemain < (uint64_t)avail) ? (size_t)ws->rxRemain : avail;

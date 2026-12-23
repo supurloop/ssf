@@ -327,7 +327,8 @@ static bool _SSFMQTTPktCheckPacket(const uint8_t *pkt, size_t pktLen, SSFMQTTPkt
 
     if (SSF_MQTT_PKT_TYPE(pkt[0]) != type) return false;
     if ((pkt[0] & flagsMask) != (flags & flagsMask)) return false;
-    if (_SSFMQTTPktParseFixedHeader(pkt, pktLen, &hdrLen, &remaining) != SSF_MQTT_PKT_FRAME_COMPLETE)
+    if (_SSFMQTTPktParseFixedHeader(pkt, pktLen, &hdrLen, &remaining) !=
+        SSF_MQTT_PKT_FRAME_COMPLETE)
     { return false; }
     if ((hdrLen + remaining) != pktLen) return false;
     *bodyOut = hdrLen;

@@ -217,11 +217,11 @@ static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
 static void _SSFMQTTCSuperStateSession(SSFSMEventId_t eid, const SSFSMData_t *data,
                                        SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFMQTTCStateSubscribing(SSFSMEventId_t eid, const SSFSMData_t *data,
-                              SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
+                                      SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFMQTTCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
                                 SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFMQTTCStateReconnectWait(SSFSMEventId_t eid, const SSFSMData_t *data,
-                                SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
+                                        SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFMQTTCStateStopping(SSFSMEventId_t eid, const SSFSMData_t *data,
                                    SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 
@@ -832,7 +832,8 @@ static bool _SSFMQTTCRxControlPost(const uint8_t *pkt, size_t pktLen)
         uint32_t i;
         uint32_t idx;
 
-        if (SSFMQTTPktDecodeSubAck(pkt, pktLen, &ev.packetId, codes, sizeof(codes), &count) == false)
+        if (SSFMQTTPktDecodeSubAck(pkt, pktLen, &ev.packetId, codes, sizeof(codes),
+                                   &count) == false)
         { break; }
         /* A second SUBACK before the first is handled is a broker error */
         if (_mqttc.isSubAckStaged) break;
@@ -1266,7 +1267,8 @@ static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutInOutOpt)
                 SSF_LL_FIFO_POP(&_mqttc.rxQueue, &b);
                 if (b->qos == SSF_MQTTC_QOS_1) _SSFMQTTCRxPubAckOrOwe(b->packetId);
                 _SSFMQTTCRxBlockFree(b);
-                _SSFMQTTCReport(SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED, SSF_MQTTC_REASON_RX_PUBLISH_TIMEOUT);
+                _SSFMQTTCReport(SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED,
+                                SSF_MQTTC_REASON_RX_PUBLISH_TIMEOUT);
                 continue;
             }
             /* No, is the retry interval still running? */
@@ -1740,7 +1742,7 @@ static void _SSFMQTTCSuperStateSession(SSFSMEventId_t eid, const SSFSMData_t *da
 /* Handles state machine events in SUBSCRIBING, substate of SESSION.                             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCStateSubscribing(SSFSMEventId_t eid, const SSFSMData_t *data,
-                              SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+                                      SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
     SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
@@ -1846,7 +1848,7 @@ static void _SSFMQTTCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
 /* Handles state machine events in RECONNECT_WAIT.                                               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCStateReconnectWait(SSFSMEventId_t eid, const SSFSMData_t *data,
-                                SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+                                        SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
     SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0));

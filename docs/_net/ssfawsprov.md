@@ -659,7 +659,7 @@ Checks the CRC, magic, version, curve, every length (exactly), the thing name an
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `blob` | in | `const uint8_t *` | Blob. Non-`NULL`. |
+| `blob` | in-untrusted | `const uint8_t *` | Blob. Non-`NULL`. |
 | `blobLen` | in | `size_t` | Blob length |
 | `credOut` | out | `SSFAWSProvCred_t *` | Credentials. Non-`NULL`. |
 
@@ -718,7 +718,7 @@ Checks a provisioning template name: 1–36 characters of `[0-9A-Za-z_-]`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `nameStr` | in | `SSFCStrIn_t` | Name. Non-`NULL`. |
+| `nameStr` | in-untrusted | `SSFCStrIn_t` | Name. Non-`NULL`. |
 | `nameSize` | in | `size_t` | Size of `nameStr`; a NUL must fall within it |
 
 **Returns:** `true` if the name is valid.
@@ -738,7 +738,7 @@ into `topicsOut`, so it is not copyable and must outlive the MQTT connection.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `topicsOut` | out | `SSFAWSProvTopics_t *` | Topics. Non-`NULL`. |
-| `templateNameStr` | in | `SSFCStrIn_t` | Template name. Non-`NULL`. |
+| `templateNameStr` | in-untrusted | `SSFCStrIn_t` | Template name. Non-`NULL`. |
 | `templateNameSize` | in | `size_t` | Size of `templateNameStr` |
 
 **Returns:** `false`, writing nothing, if the name fails
@@ -786,7 +786,7 @@ or SHA-384 (P-384). Needs `SSF_ECDSA_CONFIG_ENABLE_SIGN` `1`.
 | `privKey` | in | `const uint8_t *` | Device private key. Non-`NULL`; disjoint from `scratch` and `reqStrOut`. |
 | `privKeyLen` | in | `size_t` | Must equal the curve's size (32 or 48) |
 | `subjectOpt` | in | `const SSFX509GenName_t *` | CSR subject. May be `NULL` (empty); its strings outside `scratch` and `reqStrOut`. |
-| `scratch` | out | `uint8_t *` | Work buffer for the DER and PEM. Non-`NULL`; disjoint from `reqStrOut`. |
+| `scratch` | scratch | `uint8_t *` | Work buffer for the DER and PEM. Non-`NULL`; disjoint from `reqStrOut`. |
 | `scratchSize` | in | `size_t` | Size of `scratch` ([`SSFAWSProvCsrRequestSizes()`](#ssfawsprovcsrrequestsizes)) |
 | `reqStrOut` | out | `char *` | Request JSON. Non-`NULL`. |
 | `reqStrSize` | in | `size_t` | Size of `reqStrOut`. `> 0`. |
@@ -810,9 +810,9 @@ Parses a CreateCertificateFromCsr accepted response and checks that the certific
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `payload` | in | `const uint8_t *` | Response. Non-`NULL`. |
+| `payload` | in-untrusted | `const uint8_t *` | Response. Non-`NULL`. |
 | `payloadLen` | in | `size_t` | Response length |
-| `rxBuf` | out | `char *` | Work buffer. Non-`NULL`. |
+| `rxBuf` | scratch | `char *` | Work buffer. Non-`NULL`. |
 | `rxBufSize` | in | `size_t` | Must hold the payload, a NUL, the unescaped certificate PEM and a NUL |
 | `curve` | in | `SSFECCurve_t` | Device key curve; a valid `SSFECCurve_t` |
 | `pubKey` | in | `const uint8_t *` | Device public key, uncompressed. Non-`NULL`; disjoint from `acceptedOut`. |
@@ -837,7 +837,7 @@ the token cannot change the request's structure.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `tokenStr` | in | `const char *` | Raw token from [`SSFAWSProvParseCsrAccepted()`](#ssfawsprovparsecsraccepted). Non-`NULL`; disjoint from `reqStrOut`. |
+| `tokenStr` | in-untrusted | `const char *` | Raw token from [`SSFAWSProvParseCsrAccepted()`](#ssfawsprovparsecsraccepted). Non-`NULL`; disjoint from `reqStrOut`. |
 | `tokenLen` | in | `size_t` | Token length. `> 0`. |
 | `paramsOpt` | in | `const SSFAWSProvParam_t *` | Template parameters; every key and value non-`NULL` and outside `reqStrOut`. May be `NULL` if `paramCount` is 0. |
 | `paramCount` | in | `size_t` | Number of parameters |
@@ -862,9 +862,9 @@ Parses a RegisterThing accepted response into the thing name and the device conf
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `payload` | in | `const uint8_t *` | Response. Non-`NULL`. |
+| `payload` | in-untrusted | `const uint8_t *` | Response. Non-`NULL`. |
 | `payloadLen` | in | `size_t` | Response length |
-| `rxBuf` | out | `char *` | Work buffer. Non-`NULL`. |
+| `rxBuf` | scratch | `char *` | Work buffer. Non-`NULL`. |
 | `rxBufSize` | in | `size_t` | Must exceed `payloadLen` |
 | `thingNameOut` | out | `char *` | Thing name. Non-`NULL`. |
 | `thingNameSize` | in | `size_t` | Size of `thingNameOut`. `>= 2`. |
@@ -889,9 +889,9 @@ Parses a rejected response from either step.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `payload` | in | `const uint8_t *` | Response. Non-`NULL`. |
+| `payload` | in-untrusted | `const uint8_t *` | Response. Non-`NULL`. |
 | `payloadLen` | in | `size_t` | Response length |
-| `rxBuf` | out | `char *` | Work buffer. Non-`NULL`. |
+| `rxBuf` | scratch | `char *` | Work buffer. Non-`NULL`. |
 | `rxBufSize` | in | `size_t` | Must exceed `payloadLen` |
 | `statusCodeOut` | out | `uint16_t *` | `statusCode`, 100–599. Non-`NULL`. |
 | `errorCodeOut` | out | `char *` | `errorCode`; must fit. Non-`NULL`. |

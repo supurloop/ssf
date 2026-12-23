@@ -1683,7 +1683,9 @@ bool SSFAWSProvIsStarted(void)
 /* --------------------------------------------------------------------------------------------- */
 bool SSFAWSProvRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish)
 {
+    static const uint8_t emptyPayload[1] = { 0 };
     SSFAWSProvWork_t *w = _awsprov.work;
+    const uint8_t *payload;
     const char *acceptedStr;
     const char *rejectedStr;
     bool ok;
@@ -1693,6 +1695,9 @@ bool SSFAWSProvRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish)
     SSF_REQUIRE(rxPublish->topic != NULL);
     SSF_REQUIRE((rxPublish->payload != NULL) || (rxPublish->payloadLen == 0));
     (void)ctx;
+
+    /* The parsers need a pointer, also to an empty payload */
+    payload = (rxPublish->payload != NULL) ? rxPublish->payload : emptyPayload;
 
     /* Not running, or an earlier response not yet taken by the state machine? */
     if ((_awsprov.isStarted == false) || (w->response != SSF_AWSPROV_RSP_NONE)) return true;
@@ -1714,13 +1719,13 @@ bool SSFAWSProvRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish)
         /* Yes */
         if (w->step == SSF_AWSPROV_STEP_CSR)
         {
-            ok = SSFAWSProvParseCsrAccepted(rxPublish->payload, rxPublish->payloadLen, w->rx,
+            ok = SSFAWSProvParseCsrAccepted(payload, rxPublish->payloadLen, w->rx,
                                             sizeof(w->rx), w->opts.curve, w->pub, w->pubLen,
                                             &w->acc);
         }
         else
         {
-            ok = SSFAWSProvParseRegisterAccepted(rxPublish->payload, rxPublish->payloadLen,
+            ok = SSFAWSProvParseRegisterAccepted(payload, rxPublish->payloadLen,
                                                  w->rx, sizeof(w->rx), w->thingName,
                                                  sizeof(w->thingName), w->deviceConfig,
                                                  sizeof(w->deviceConfig), &w->deviceConfigLen);
@@ -1736,7 +1741,7 @@ bool SSFAWSProvRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish)
         char errorCode[SSF_AWSPROV_ERROR_CODE_SIZE];
         char errorMessage[SSF_AWSPROV_ERROR_MESSAGE_SIZE];
 
-        ok = SSFAWSProvParseRejected(rxPublish->payload, rxPublish->payloadLen, w->rx,
+        ok = SSFAWSProvParseRejected(payload, rxPublish->payloadLen, w->rx,
                                      sizeof(w->rx), &statusCode, errorCode, sizeof(errorCode),
                                      errorMessage, sizeof(errorMessage));
         /* Parsed? */

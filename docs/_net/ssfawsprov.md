@@ -403,9 +403,9 @@ bool AppStart(SSFMQTTCRxPublishFn_t rxFn, SSFMQTTCEventFn_t eventFn, const SSFMQ
 - **The blob holds the private key:** store it as a secret and wipe RAM copies
   (`SSFAWSProvCredWipe()`, `memset`). The key is used only inside `SSFAWSProvStart()` and is not
   kept in the work set.
-- **DeInit ssfmqttc and the claim TLS session after provisioning.** The ownership token (good for
-  RegisterThing for an hour) stays in ssfmqttc's pool blocks until `SSFMQTTCDeInit()`;
-  `SSFTLSCDeInit()` wipes the session.
+- **DeInit ssfmqttc and the claim TLS session after provisioning.** ssfmqttc wipes
+  each block that held the ownership token (good for RegisterThing for an hour) when it is freed,
+  and the rest in `SSFMQTTCDeInit()`; `SSFTLSCDeInit()` wipes the session.
 - **Generate a new key per run:** ssfecdsa signs deterministically (RFC 6979), and re-signing the
   same CSR exposes the key to fault attacks. For field devices also set
   `SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN` `1`.
@@ -582,7 +582,7 @@ The ssfmqttc inbound-publish callback; parses an answer for the current step.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | in | `void *` | Unused; `NULL` |
-| `rxPublish` | in | `const SSFMQTTCRxPublish_t *` | Inbound publish. Non-`NULL`. |
+| `rxPublish` | in | `const SSFMQTTCRxPublish_t *` | Inbound publish. Non-`NULL`; its `payload` may be `NULL` if `payloadLen` is `0`. |
 
 **Returns:** always `true` (the publish is consumed).
 

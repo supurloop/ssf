@@ -2876,6 +2876,8 @@ static void _SSFAWSProvUTSmLate(void)
 {
     static const uint8_t bad429[] = { SSF_AWSPROV_UT_R_REJ429, SSF_AWSPROV_UT_R_BADREJ };
     static const uint8_t badDrop[] = { SSF_AWSPROV_UT_R_BAD, SSF_AWSPROV_UT_R_DROP };
+    SSFMQTTCRxPublish_t emptyRx;
+    uint32_t i;
 
     /* An answer after its timeout, during the (long) backoff: taken */
     _SSFAWSProvUTSmBegin(SSF_AWSPROV_UT_TX_BLOCK);
@@ -2959,6 +2961,23 @@ static void _SSFAWSProvUTSmLate(void)
     SSFAWSProvStop();
     _SSFAWSProvUTPumpUntilStopped();
     _SSFAWSProvUTSmEnd();
+
+    /* An empty answer without a payload pointer is a bad response, as any unparseable one */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFAWSProvUTSmBegin(SSF_AWSPROV_UT_TX_BLOCK);
+        _utBk.csrScript[0] = SSF_AWSPROV_UT_R_NONE;
+        _utOpts.maxAttempts = 1u;
+        _utOpts.responseTimeout = SSF_AWSPROV_UT_LONG;
+        SSFAWSProvStart(&_utWork, &_utOpts, _SSFAWSProvUTDoneFn, &_utDone, NULL, NULL);
+        while (_utBk.csrCount < 1u) _SSFAWSProvUTPump();
+        memset(&emptyRx, 0, sizeof(emptyRx));
+        emptyRx.topic = (i == 0) ? SSF_AWSPROV_TOPIC_CSR_ACCEPTED : SSF_AWSPROV_TOPIC_CSR_REJECTED;
+        SSF_ASSERT(SSFAWSProvRxPublish(NULL, &emptyRx));
+        _SSFAWSProvUTPumpUntilStopped();
+        SSF_ASSERT((_utDone.count == 1u) && (_utDone.reason == SSF_AWSPROV_REASON_BAD_RESPONSE));
+        _SSFAWSProvUTSmEnd();
+    }
 
     /* An unparseable reject keeps the last good one for the result */
     _SSFAWSProvUTSmBegin(SSF_AWSPROV_UT_TX_BLOCK);

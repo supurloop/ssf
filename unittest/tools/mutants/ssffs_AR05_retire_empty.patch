@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1610,7 +1610,7 @@
-         }
- 
-         /* Was its retirement cut, or did unit 0 decay, and does it hold nothing? */
--        if (isRetiring && (k == 0))
-+        if (false)
-         {
-             /* Yes, it is erased before it is used */
-             sec->marks = 0;
+@@ -1549,7 +1549,7 @@ static void _SSFFSMountGap(SSFFSVol_
+     sec = &vol->sector[i];
+     isRetiring = ((sec->marks & SSF_FS_MARK_RETIRING) != 0);
+     /* Was its retirement cut, or did unit 0 decay, and does it hold nothing? */
+-    if (isRetiring && (k == 0))
++    if (false)
+     {
+         /* Yes, it is erased before it is used */
+         sec->marks = 0;

@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1621,7 +1621,7 @@
+@@ -1560,7 +1560,7 @@ static void _SSFFSMountGap(SSFFSVol_
  
-         /* May a lost slot's data lie anywhere in the gap, looking erased if it starts with 0xFF, */
-         /* or may a later Mount find the sector retired and ignore a new record (FS-37)?          */
--        if ((isPlaced == false) || isRetiring)
-+        if (isPlaced == false)
-         {
-             /* Yes, leave no room, so nothing is programmed over it; reclaim frees the sector */
-             sec->dataBottom = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
+     /* May a lost slot's data lie anywhere in the gap, looking erased if it starts with 0xFF, */
+     /* or may a later Mount find the sector retired and ignore a new record (FS-37)?          */
+-    if ((isPlaced == false) || isRetiring)
++    if (isPlaced == false)
+     {
+         /* Yes, leave no room, so nothing is programmed over it; reclaim frees the sector */
+         sec->dataBottom = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);

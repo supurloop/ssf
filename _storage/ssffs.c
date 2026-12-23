@@ -1535,6 +1535,47 @@ static bool _SSFFSMountIsRetired(SSFFSVol_t *vol, uint16_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Sets where data sector i's free gap ends, after its k slots were read. isPlaced: the          */
+/* data of every lost slot is known to lie above dataBottom; isLost: a slot was lost.            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSMountGap(SSFFSVol_t *vol, uint16_t i, uint16_t k, bool isPlaced, bool isLost)
+{
+    SSFFSSector_t *sec;
+    bool isRetiring;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(i < vol->sectorCount);
+
+    sec = &vol->sector[i];
+    isRetiring = ((sec->marks & SSF_FS_MARK_RETIRING) != 0);
+    /* Was its retirement cut, or did unit 0 decay, and does it hold nothing? */
+    if (isRetiring && (k == 0))
+    {
+        /* Yes, it is erased before it is used */
+        sec->marks = 0;
+        sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
+        sec->dataBottom = SSF_FS_SECTOR_SIZE;
+        return;
+    }
+
+    /* May a lost slot's data lie anywhere in the gap, looking erased if it starts with 0xFF, */
+    /* or may a later Mount find the sector retired and ignore a new record (FS-37)?          */
+    if ((isPlaced == false) || isRetiring)
+    {
+        /* Yes, leave no room, so nothing is programmed over it; reclaim frees the sector */
+        sec->dataBottom = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
+    }
+    /* No, was a slot lost? */
+    else if (isLost)
+    {
+        /* Yes, the gap may not be clean; its lowest used byte bounds it */
+        sec->dataBottom = _SSFFSGapBottom(vol, i, SSF_FS_HEADER_REGION +
+                                                  ((uint32_t)k * SSF_FS_SLOT_REGION),
+                                          sec->dataBottom);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Finds each data sector's slot count and data bottom, the next sequence and the active sector. */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
@@ -1554,7 +1595,6 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
     bool isLost;
     bool isPlaced;
     bool isData;
-    bool isRetiring;
 
     SSF_REQUIRE(vol != NULL);
 
@@ -1564,7 +1604,6 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
         sec = &vol->sector[i];
         sec->dataBottom = SSF_FS_SECTOR_SIZE;
         isData = (sec->state == SSF_FS_SECTOR_DATA);
-        isRetiring = ((sec->marks & SSF_FS_MARK_RETIRING) != 0);
         /* Is it a data sector, or one marked obsolete whose sequences stay used (FS-15)? */
         if ((isData == false) && (_SSFFSMountIsRetired(vol, i) == false)) continue;
         isLost = false;
@@ -1622,31 +1661,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             continue;
         }
 
-        /* Was its retirement cut, or did unit 0 decay, and does it hold nothing? */
-        if (isRetiring && (k == 0))
-        {
-            /* Yes, it is erased before it is used */
-            sec->marks = 0;
-            sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
-            sec->dataBottom = SSF_FS_SECTOR_SIZE;
-            continue;
-        }
-
-        /* May a lost slot's data lie anywhere in the gap, looking erased if it starts with 0xFF, */
-        /* or may a later Mount find the sector retired and ignore a new record (FS-37)?          */
-        if ((isPlaced == false) || isRetiring)
-        {
-            /* Yes, leave no room, so nothing is programmed over it; reclaim frees the sector */
-            sec->dataBottom = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
-        }
-        /* No, was a slot lost? */
-        else if (isLost)
-        {
-            /* Yes, the gap may not be clean; its lowest used byte bounds it */
-            sec->dataBottom = _SSFFSGapBottom(vol, i, SSF_FS_HEADER_REGION +
-                                                      ((uint32_t)k * SSF_FS_SLOT_REGION),
-                                              sec->dataBottom);
-        }
+        _SSFFSMountGap(vol, i, k, isPlaced, isLost);
     }
     /* A lost slot may decode at a later Mount: each may hold a sequence above the newest (FS-9) */
     vol->nextSequence = (topSeq < (SSF_FS_SEQ_CEILING - 1u - (uint64_t)lostSlots)) ?

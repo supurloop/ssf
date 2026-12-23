@@ -132,7 +132,10 @@ A checked request is answered by the first rule that applies:
 - Patterns match the path only, never the query. Method names are case-sensitive.
 - An absolute-form target is routed by its path (`/` if empty). Its host is not checked
   against `Host`, but the target must be a valid URI with a host and no userinfo or fragment,
-  else 400.
+  else 400. An `https://` target gets 421 unless the connection's listener has `isSecure` set
+  (RFC 9110 7.4), as an [ssftlsd](ssftlsd.md) listener does; `http://` is taken on any.
+- `If-Match` and `If-None-Match` are evaluated for [static files](#static) only. A handler whose
+  resource has an entity tag checks them itself, with [`FindField`](#ssfhttpdfindfield).
 - `Allow` lists, in table order, the method of every route whose pattern matches, then `GET` if
   a static file is at the path, then `HEAD` if either gave `GET`, then `OPTIONS`, each once.
   [`Start`](#ssfhttpdstart) checks that the list of every route's method fits in
@@ -377,7 +380,7 @@ unless the request has a body, which is not read: then it closes, without `100 C
 check comes before 413, so an unauthenticated client learns nothing of the route's limits.
 
 Compare secrets with [`SSFCryptCTMemEq`](../_crypto/ssfcrypt.md), whose time does not depend
-on where they differ. Basic sends the password in clear: without TLS (not yet supported) any
+on where they differ. Basic sends the password in clear: without TLS ([ssftlsd](ssftlsd.md)) any
 host on the path can read it. Cookies are ordinary fields: read `Cookie` with
 [`FindField`](#ssfhttpdfindfield) and set `Set-Cookie` in the response's fields.
 
@@ -458,6 +461,9 @@ any other request gets **421 Misdirected Request** before it is routed, so no ha
 - An HTTP/1.0 request without `Host`, or a host that is not `name[:digits]`, gets 421.
 - Names are 1..`SSF_HTTPD_HOST_MAX_LEN` (253) letters, digits, `-`, `.` and `_`, with no port
   and no trailing `.`; `dev.local.` does not match `dev.local`.
+- Over TLS, list the names in the server's certificate: nothing compares `Host` with the
+  certificate or the client's `server_name`. An address is still taken, in the certificate or
+  not.
 
 ```c
 static const SSFCStrIn_t hosts[] = { "thermostat.local", "thermostat" };
@@ -482,8 +488,11 @@ the table can be reached.
   `Accept-Encoding`, such as curl without `--compressed`, gets the gzip file. A path with a gzip
   file sends `Vary: Accept-Encoding`, so a cache keeps the two apart.
 - **Validation:** a file with `etagOpt` sends `ETag`; a request whose `If-None-Match` names it
-  (weak comparison, or `*`) gets 304 Not Modified with `ETag`, `Cache-Control` and `Vary` only
+  (weak comparison) or is `*` gets 304 Not Modified with `ETag`, `Cache-Control` and `Vary` only
   ([RFC 9110] 13.1.2, 15.4.5). Give each coding of a path its own tag.
+- **`If-Match`** is evaluated first: unless it names the file's tag or is `*`, the answer is 412
+  Precondition Failed ([RFC 9110] 13.1.1, 13.2.2). The comparison is strong, so a `W/` tag, the
+  file's or the request's, never matches, nor does any tag for a file without `etagOpt`.
 - **Caching:** `cacheControlOpt` is sent as `Cache-Control`, such as `no-cache` for pages
   (revalidate with the tag) and `max-age=31536000, immutable` for files whose names change
   with their content.
@@ -539,7 +548,7 @@ charset=utf-8` body of the reason phrase and LF (none for 204, nor to HEAD, whic
 length). Those that leave the stream
 unknown (400 for the head or body framing, 408, 413, 414, 431, 505, 500, 501 for a coding) say
 `Connection: close` and close; the routing answers (400 for the target, 404, 405, 501, 204),
-421 and 417 keep the connection like any response unless the request has a body, which they do not
+412, 421 and 417 keep the connection like any response unless the request has a body, which they do not
 read.
 
 | Status | When |
@@ -552,7 +561,8 @@ read.
 | 431 Request Header Fields Too Large | The head does not fit the receive buffer, fills it when a body follows, or has more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields |
 | 505 HTTP Version Not Supported | The major version is not 1. HTTP/1.x with x of 1 or more is answered as HTTP/1.1. |
 | 404, 405, 501, 204 | Routing; see [Routing](#routing). 204 has no body, `Content-Type` or `Content-Length`. |
-| 421 Misdirected Request | The request names a host not in [`allowedHostsOpt`](#hosts) |
+| 412 Precondition Failed | `If-Match` names no current tag of a [static file](#static) |
+| 421 Misdirected Request | The request names a host not in [`allowedHostsOpt`](#hosts), or has an `https://` target on a listener without TLS |
 | 401 Unauthorized | A route's [`authFnOpt`](#auth) refused the request; with `WWW-Authenticate` |
 | 500 Internal Server Error | A handler returned without starting a response |
 
@@ -964,7 +974,7 @@ Copies `opts` and calls `listen()` on each listener, in order, with its `locals`
 | `contentType` | `Content-Type`, such as `text/html; charset=utf-8`: 1..64 characters of a field value |
 | `data`, `dataLen` | The bytes sent, gzip-coded if `isGzip`; `data` may be `NULL` only if `dataLen` is 0 |
 | `isGzip` | Sent with `Content-Encoding: gzip`, only to clients that take gzip |
-| `etagOpt` | `ETag`, an entity tag such as `"v3"` or `W/"v3"` of 2..64 characters, for 304 answers; `NULL` for none |
+| `etagOpt` | `ETag`, an entity tag such as `"v3"` or `W/"v3"` of 2..64 characters, for 304 and 412 answers; `NULL` for none |
 | `cacheControlOpt` | `Cache-Control`, 1..64 characters of a field value; `NULL` for none |
 | `isAuth` | Served only if `staticAuthFnOpt` accepts the request; the same for a path's files |
 

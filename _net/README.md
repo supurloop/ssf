@@ -81,8 +81,12 @@ Network protocol clients and servers, and the byte stream transport and listener
   `SSFNetSock_t` for an ssfnetsock listener. After `SUCCESS` the child is connected: `send()`,
   `recv()`, `shutdown()` and `close()` work as for an opened transport, and `pollOpen()` is not
   called. After the child's `close()` it may be used for another `accept()` or an `open()`.
-- A layered listener (a future TLS server) wraps another listener and yields its own children, so
-  a server above it is unchanged.
+- A layered listener, such as [ssftlsd](../docs/_net/ssftlsd.md)'s, wraps another listener and
+  yields its own children, so a server above it is unchanged.
+- `isSecure` is true if the listener's connections are TLS to the client; ssfhttpd refuses
+  `https://` targets where it is false. ssftlsd sets it, ssfnetsock and ssfnettreck clear it, and
+  a listener of your own must do one or the other. Set it yourself, after the listener's init,
+  where something in front of the device ends TLS and is the only way in.
 - IPv4 only, as for transports. All calls come from one thread.
 
 | Operation | Results |

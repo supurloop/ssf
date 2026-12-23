@@ -143,7 +143,7 @@ typedef struct
     const uint8_t *data;                 /* The bytes served, gzip-coded if isGzip */
     size_t dataLen;
     bool isGzip;                         /* Served only to clients taking gzip */
-    SSFCStrIn_t etagOpt;                 /* Entity tag, e.g. "\"v12\""; NULL => none, no 304 */
+    SSFCStrIn_t etagOpt;                 /* Entity tag, e.g. "\"v12\""; NULL => none */
     SSFCStrIn_t cacheControlOpt;         /* e.g. "max-age=3600"; NULL => none */
     bool isAuth;                         /* opts staticAuthFnOpt must accept the request */
 } SSFHTTPDStatic_t;

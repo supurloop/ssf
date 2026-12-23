@@ -404,6 +404,8 @@ static void _SSFTLSDUnitTestInterface(void)
     _UTSetup(UT_TLSD_LONG);
     SSF_ASSERT_TEST(SSFTLSDListenerInit(&_utLs, &_utLis.listener, 1u));
     SSF_ASSERT_TEST(SSFTLSDConnInit(&_utConn[0], &_utSock[0].transport));
+    SSF_ASSERT(_utLs.listener.isSecure);                   /* A server takes https targets */
+    SSF_ASSERT(_utLis.listener.isSecure == false);
     SSFTLSDListenerSetTrace(&_utLs, NULL, NULL);
 
     /* Listening twice is refused by the inner listener */

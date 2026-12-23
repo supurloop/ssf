@@ -773,6 +773,7 @@ static void _SSFNetSockUTListener(void)
 
     SSFNetSockListenerInit(&ls);
     SSF_ASSERT_TEST(SSFNetSockListenerInit(&ls));              /* Already initialized */
+    SSF_ASSERT(l->isSecure == false);                          /* Plain TCP */
     SSFNetSockInit(child, SSF_NETSOCK_TYPE_TCP);
     SSFNetSockInit(udp, SSF_NETSOCK_TYPE_UDP);
 

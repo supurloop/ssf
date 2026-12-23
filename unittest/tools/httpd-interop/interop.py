@@ -306,6 +306,26 @@ def _(s):
     eq(code, 200, 'other tag')
 
 
+@row('curl ETag: If-Match gives 200 for the tag, 412 for another')
+def _(s):
+    rc, out, err = curl('-D', '-', '-o', '/dev/null', url(s, '/style.css'))
+    etag = re.search(rb'(?i)\betag: *(\S+)', out).group(1).decode()
+    for value, want in ((etag, 200), ('*', 200), ('"other", ' + etag, 200), ('"other"', 412),
+                        ('W/' + etag, 412)):
+        code, _, _ = curl_w(url(s, '/style.css'), '-H', 'If-Match: ' + value)
+        eq(code, want, 'If-Match: ' + value)
+    code, _, _ = curl_w(url(s, '/style.css'), '-H', 'If-Match: "other"', '-H', 'If-None-Match: ' + etag)
+    eq(code, 412, 'If-Match before If-None-Match')
+
+
+@row('curl https:// target on plain TCP: 421; http://: 200')
+def _(s):
+    code, _, _ = curl_w(url(s, '/hello'), '--request-target', 'https://127.0.0.1/hello')
+    eq(code, 421, 'https')
+    code, _, _ = curl_w(url(s, '/hello'), '--request-target', 'http://127.0.0.1/hello')
+    eq(code, 200, 'http')
+
+
 @row('curl Basic auth: 401 with challenge, then 200')
 def _(s):
     rc, out, err = curl('-D', '-', url(s, '/secret'))

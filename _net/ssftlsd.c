@@ -3227,6 +3227,7 @@ void SSFTLSDListenerInit(SSFTLSDListener_t *ls, SSFNetListener_t *inner, SSFPort
     ls->listener.listen = _SSFTLSDListen;
     ls->listener.accept = _SSFTLSDAccept;
     ls->listener.close = _SSFTLSDListenerClose;
+    ls->listener.isSecure = true;
     ls->inner = inner;
     ls->hsTimeout = hsTimeout;
     ls->magic = SSF_TLSD_LISTENER_MAGIC;

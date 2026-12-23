@@ -963,7 +963,8 @@ static void _SSFHTTPDUTHeads(void)
     SSF_HTTPD_UT_HEAD("GET http://h/%zz HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
     SSF_HTTPD_UT_HEAD("GET http://[::1/ HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
     SSF_HTTPD_UT_HEAD("GET http://[::1]:8/z?b HTTP/1.1\r\nHost: h\r\n\r\n", 404u);
-    SSF_HTTPD_UT_HEAD("GET HTTPS://h HTTP/1.1\r\nHost: x\r\n\r\n", 404u);
+    SSF_HTTPD_UT_HEAD("GET HTTPS://h HTTP/1.1\r\nHost: x\r\n\r\n", 421u);     /* Not TLS */
+    SSF_HTTPD_UT_HEAD("GET https://u@h/ HTTP/1.1\r\nHost: h\r\n\r\n", 400u);
 
     /* 505: major version not 1 */
     SSF_HTTPD_UT_HEAD("GET / HTTP/2.0\r\nHost: h\r\n\r\n", 505u);
@@ -1354,7 +1355,8 @@ static void _SSFHTTPDUTRouting(void)
     SSF_HTTPD_UT_ROUTE("GET http://h/a?x=1 HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
     SSF_ASSERT(strcmp(_utSeen.path, "/a") == 0);
     SSF_ASSERT(_utSeen.hasQuery && (strcmp(_utSeen.query, "x=1") == 0));
-    SSF_HTTPD_UT_ROUTE("GET HTTPS://h:8/a HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_HTTPD_UT_ROUTE("GET HTTP://h:8/a HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_HTTPD_UT_NOROUTE("GET HTTPS://h:8/a HTTP/1.1\r\nHost: h\r\n\r\n", true, 421u);
     SSF_HTTPD_UT_ROUTE("GET http://h HTTP/1.1\r\nHost: h\r\n\r\n", true, 500u, -1);
     SSF_ASSERT(strcmp(_utSeen.path, "/") == 0);
     SSF_ASSERT(_utSeen.hasQuery == false);
@@ -4569,7 +4571,8 @@ static void _SSFHTTPDUTHosts(void)
         { "GET /open HTTP/1.1\r\nHost: [::1]x\r\n\r\n", 400u },
         /* Absolute-form's authority overrides Host */
         { "GET http://dev.local/open HTTP/1.1\r\nHost: evil.com\r\n\r\n", 200u },
-        { "GET HTTPS://dev.local:8/open?q=1 HTTP/1.1\r\nHost: evil.com\r\n\r\n", 200u },
+        { "GET HTTP://dev.local:8/open?q=1 HTTP/1.1\r\nHost: evil.com\r\n\r\n", 200u },
+        { "GET https://dev.local/open HTTP/1.1\r\nHost: dev.local\r\n\r\n", 421u },   /* Not TLS */
         { "GET http://evil.com/open HTTP/1.1\r\nHost: dev.local\r\n\r\n", 421u },
         { "GET http://dev.local.evil.com/open HTTP/1.1\r\nHost: dev.local\r\n\r\n", 421u },
         { "GET http://evil.com?x HTTP/1.1\r\nHost: dev.local\r\n\r\n", 421u },
@@ -4607,6 +4610,57 @@ static void _SSFHTTPDUTHosts(void)
         SSF_ASSERT(_utAuth.handlerCalls == ((cases[i].status == 200u) ? 1u : 0));
         SSFHTTPDDeInit();
     }
+
+    /* An https target is only for a connection from a TLS listener (RFC 9110 7.4) */
+    for (i = 0; i < 4u; i++)
+    {
+        static const char *targets[] =
+        {
+            "GET https://dev.local/open HTTP/1.1\r\nHost: dev.local\r\n\r\n",
+            "GET http://dev.local/open HTTP/1.1\r\nHost: dev.local\r\n\r\n"
+            "GET /open HTTP/1.1\r\nHost: dev.local\r\n\r\n"
+            "GET HTTPS://evil.com/open HTTP/1.1\r\nHost: dev.local\r\n\r\n"
+        };
+        bool isSecure = ((i & 1u) == 1u);
+
+        _SSFHTTPDUTSetupAuth();
+        _utOpts.allowedHostsOpt = hosts;
+        _utOpts.allowedHostCount = 2u;
+        _utListeners[0].listener.isSecure = isSecure;
+        /* Another listener's flag does not matter */
+        _utListeners[SSF_HTTPD_CONFIG_MAX_LISTENERS].listener.isSecure = (isSecure == false);
+        uc = _SSFHTTPDUTAuthRun(targets[i / 2u]);
+        SSF_ASSERT(_SSFHTTPDUTNextResp(uc, _SSFHTTPDUTZero(&off), false, &resp, &h, &body,
+                                       &bodyLen) == (((i < 2u) && (isSecure == false)) ?
+                                                     421u : 200u));
+        if (i >= 2u)
+        {
+            SSF_ASSERT(_SSFHTTPDUTNextResp(uc, &off, false, &resp, &h, &body, &bodyLen) == 200u);
+            SSF_ASSERT(_SSFHTTPDUTNextResp(uc, &off, false, &resp, &h, &body, &bodyLen) == 421u);
+        }
+        SSFHTTPDDeInit();
+    }
+#if SSF_HTTPD_CONFIG_MAX_LISTENERS >= 2u
+    /* The listener that accepted the connection decides */
+    for (i = 0; i < 2u; i++)
+    {
+        static const char https[] = "GET https://dev.local/open HTTP/1.1\r\nHost: h\r\n\r\n";
+
+        _SSFHTTPDUTSetupAuth();
+        _utOpts.listenerCount = 2u;
+        _utOpts.listeners[1] = &_utListeners[1].listener;
+        _utListeners[i].listener.isSecure = true;
+        _utScript.rxData = (const uint8_t *)https;
+        _utScript.rxDataLen = sizeof(https) - 1u;
+        _utListeners[1].pending = 1u;
+        SSFHTTPDInit();
+        SSF_ASSERT(SSFHTTPDStart(&_utOpts));
+        (void)_SSFHTTPDUTRun(2000u);
+        SSF_ASSERT(_SSFHTTPDUTNextResp(&_utChildren[0], _SSFHTTPDUTZero(&off), false, &resp, &h,
+                                       &body, &bodyLen) == ((i == 1u) ? 200u : 421u));
+        SSFHTTPDDeInit();
+    }
+#endif
 
     /* With no list any host is taken */
     _SSFHTTPDUTSetupAuth();
@@ -6153,7 +6207,44 @@ static void _SSFHTTPDUTStatic(void)
           304u, 2, true },
         { SSF_HTTPD_UT_GET("/app.js", "If-None-Match: \"js\"\r\n"), 200u, 1, true },
         { SSF_HTTPD_UT_GET("/big", "If-None-Match: \"q\", \"a,b\"\r\n"), 304u, 4, false },
-        { SSF_HTTPD_UT_GET("/s.css", "If-None-Match: *\r\n"), 200u, 3, true },
+        { SSF_HTTPD_UT_GET("/s.css", "If-None-Match: *\r\n"), 304u, 3, true },
+        { SSF_HTTPD_UT_GET("/empty", "If-None-Match: \"\"\r\n"), 200u, 5, false },
+        /* If-Match comes first: 412 unless a tag matches, strong comparison (RFC 9110 13.1.1) */
+        { SSF_HTTPD_UT_GET("/", "If-Match: \"h1\"\r\n"), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-Match: *\r\n"), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-Match: \"x\", \"h1\"\r\n"), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-Match: W/\"x\", \"h1\"\r\n"), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-Match: \"x\"\r\n"
+                                "If-Match: \"h1\"\r\n"), 200u, 0, false },
+        { SSF_HTTPD_UT_GET("/", "If-Match: \"x\"\r\n"), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/", "If-Match: W/\"h1\"\r\n"), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/", "If-Match: \"H1\"\r\n"), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/", "If-Match: h1\r\n"), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/", "If-Match: \"h1\r\n"), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/", "If-Match: \r\n"), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/", "If-Match: \"x\"\r\n"
+                                "If-None-Match: \"h1\"\r\n"), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/", "If-None-Match: \"h1\"\r\n"
+                                "If-Match: \"h1\"\r\n"), 304u, 0, false },
+        { SSF_HTTPD_UT_GET("/big", "If-Match: \"q\", \"a,b\"\r\n"), 200u, 4, false },
+        { SSF_HTTPD_UT_GET("/app.js", "If-Match: \"jsgz\"\r\n"), 200u, 1, true },
+        { SSF_HTTPD_UT_GET("/app.js", "If-Match: \"jsgz\"\r\n"
+                                SSF_HTTPD_UT_AE("identity")), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/app.js", "If-Match: \"js\"\r\n"
+                                SSF_HTTPD_UT_AE("identity")), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/app.js", "If-Match: W/\"js\"\r\n"
+                                SSF_HTTPD_UT_AE("identity")), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/app.js", "If-Match: *\r\n"
+                                SSF_HTTPD_UT_AE("identity")), 200u, 2, true },
+        { SSF_HTTPD_UT_GET("/empty", "If-Match: \"x\"\r\n"), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/empty", "If-Match: \"\"\r\n"), 412u, -1, false },
+        { SSF_HTTPD_UT_GET("/empty", "If-Match: *\r\n"), 200u, 5, false },
+        /* but not where the answer without it would not be 2xx (RFC 9110 13.2.1) */
+        { SSF_HTTPD_UT_GET("/nope", "If-Match: \"x\"\r\n"), 404u, -1, false },
+        { SSF_HTTPD_UT_GET("/s.css", "If-Match: \"x\"\r\n"
+                                SSF_HTTPD_UT_AE("identity")), 406u, -1, false },
+        { "PUT / HTTP/1.1\r\nHost: h\r\nIf-Match: \"x\"\r\n\r\n", 405u, -1, false },
+        { SSF_HTTPD_UT_GET("/x", "If-Match: \"x\"\r\n"), 200u, -2, false },  /* A route's */
         /* Methods: a file is served to GET and HEAD only; a route comes first */
         { "POST / HTTP/1.1\r\nHost: h\r\n\r\n", 405u, -1, false },
         { "OPTIONS /app.js HTTP/1.1\r\nHost: h\r\n\r\n", 204u, -1, false },
@@ -6197,7 +6288,8 @@ static void _SSFHTTPDUTStatic(void)
 
                 /* Validator and cache fields only (RFC 9110 15.4.5) */
                 SSF_ASSERT(_utSt.bodyLen == 0);
-                SSF_ASSERT(_SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "etag", e->etagOpt));
+                SSF_ASSERT((e->etagOpt == NULL) ? (_SSFHTTPDUTStaticHasField("etag") == false) :
+                           _SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "etag", e->etagOpt));
                 SSF_ASSERT((e->cacheControlOpt == NULL) ||
                            _SSFHTTPDUTHas(_utSt.h, &_utSt.resp, "cache-control",
                                           e->cacheControlOpt));

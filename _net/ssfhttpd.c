@@ -1217,6 +1217,18 @@ static bool _SSFHTTPDIsHostOk(const SSFHTTPDConn_t *conn, const char *target, bo
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true unless target is https:// and conn is not from a TLS listener (RFC 9110 7.4).    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPDIsSchemeOk(const SSFHTTPDConn_t *conn, const char *target)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(target != NULL);
+
+    return (SSFMatchStrNI(target, "https://", 8u) == false) ||
+           _ssfhttpd.opts.listeners[conn->listenerIndex]->isSecure;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the len-byte target is http:// or https:// but not a usable absolute-URI.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDIsAbsoluteBad(const char *target, size_t len, bool isAbsolute)
@@ -1845,7 +1857,7 @@ static bool _SSFHTTPDAcceptsGzip(const SSFHTTPDConn_t *conn)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads the If-None-Match member at *iInOut: "*" or a tag at *startOut; false at the end.       */
+/* Reads the tag list member at *iInOut: "*" or a tag at *startOut (no W/); false at the end.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDNextETag(const uint8_t *v, size_t vLen, size_t *iInOut, size_t *startOut,
                               bool *isStarOut)
@@ -1890,22 +1902,26 @@ static bool _SSFHTTPDNextETag(const uint8_t *v, size_t vLen, size_t *iInOut, siz
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if conn's If-None-Match names etag or is "*" (RFC 9110 13.1.2).                  */
+/* Returns true if conn's field nameStr is "*" or lists etagOpt (RFC 9110 13.1.1, 13.1.2).       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPDIsNoneMatchHit(const SSFHTTPDConn_t *conn, SSFCStrIn_t etag)
+static bool _SSFHTTPDIsETagListed(const SSFHTTPDConn_t *conn, SSFCStrIn_t nameStr,
+                                  SSFCStrIn_t etagOpt, bool isStrong)
 {
     uint16_t index = 0;
     const uint8_t *v;
     size_t vLen;
+    SSFCStrIn_t etag = (etagOpt != NULL) ? etagOpt : "";     /* "" is no tag, so only "*" hits */
     size_t tagLen;
+    bool isWeak;
 
     SSF_REQUIRE(conn != NULL);
-    SSF_REQUIRE(etag != NULL);
+    SSF_REQUIRE(nameStr != NULL);
 
-    /* Weak comparison ignores W/ (RFC 9110 8.8.3.2) */
-    if ((etag[0] == 'W') && (etag[1] == '/')) etag += 2;
+    /* Weak comparison ignores W/; strong takes no tag that has it (RFC 9110 8.8.3.2) */
+    isWeak = ((etag[0] == 'W') && (etag[1] == '/'));
+    if (isWeak) etag += 2;
     tagLen = _SSFHTTPDStrLen(etag);
-    while (SSFHTTPHdrReqFindField(conn->rx, &conn->head, "if-none-match", &index, &v, &vLen))
+    while (SSFHTTPHdrReqFindField(conn->rx, &conn->head, nameStr, &index, &v, &vLen))
     {
         size_t i = 0;
         size_t start = 0;
@@ -1913,9 +1929,16 @@ static bool _SSFHTTPDIsNoneMatchHit(const SSFHTTPDConn_t *conn, SSFCStrIn_t etag
 
         while (_SSFHTTPDNextETag(v, vLen, &i, &start, &isStar))
         {
-            /* Is it "*", or this tag? */
-            if (isStar ||
-                (((i - start) == tagLen) && (memcmp(&v[start], etag, tagLen) == 0)))
+            /* Is it "*"? */
+            if (isStar) return true;
+            /* No, does a strong comparison refuse it? Only W/ puts '/' before a member's quote */
+            if (isStrong && (isWeak || ((start > 0) && (v[start - 1u] == '/'))))
+            {
+                /* Yes, skip it */
+                continue;
+            }
+            /* No, is it this tag? */
+            if (((i - start) == tagLen) && (memcmp(&v[start], etag, tagLen) == 0))
             {
                 /* Yes */
                 return true;
@@ -2092,8 +2115,16 @@ static bool _SSFHTTPDServeStatic(SSFHTTPDConn_t *conn, SSFCStrIn_t path, bool is
         _SSFHTTPDRespondPlain(conn, 406u, NULL, false, now);
         return true;
     }
-    /* Is the client's copy current (RFC 9110 13.1.2)? */
-    status = ((e->etagOpt != NULL) && _SSFHTTPDIsNoneMatchHit(conn, e->etagOpt)) ? 304u : 200u;
+    /* Does the client want only another version (RFC 9110 13.1.1, first by 13.2.2)? */
+    if ((SSFHTTPHdrReqFieldCount(conn->rx, &conn->head, "if-match") > 0) &&
+        (_SSFHTTPDIsETagListed(conn, "if-match", e->etagOpt, true) == false))
+    {
+        /* Yes */
+        _SSFHTTPDRespondPlain(conn, 412u, NULL, false, now);
+        return true;
+    }
+    /* No, is the client's copy current (RFC 9110 13.1.2)? */
+    status = _SSFHTTPDIsETagListed(conn, "if-none-match", e->etagOpt, false) ? 304u : 200u;
     _SSFHTTPDStaticSend(conn, e, status, (gz != NULL), now);
     return true;
 }
@@ -2140,8 +2171,9 @@ static uint16_t _SSFHTTPDCheckRequest(SSFHTTPDConn_t *conn, char **methodOut)
         /* Yes */
         return 400u;
     }
-    /* No, does the request name a host this server does not answer to (DNS rebinding)? */
-    if (_SSFHTTPDIsHostOk(conn, target, isAbsolute) == false)
+    /* No, does it name a host this server does not answer to (DNS rebinding), or https in clear? */
+    if ((_SSFHTTPDIsHostOk(conn, target, isAbsolute) == false) ||
+        (_SSFHTTPDIsSchemeOk(conn, target) == false))
     {
         /* Yes, misdirected (RFC 9110 15.5.20) */
         return 421u;

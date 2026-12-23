@@ -116,6 +116,7 @@ struct SSFNetListener
     SSFNetListenFn_t listen;
     SSFNetAcceptFn_t accept;
     SSFNetListenerCloseFn_t close;
+    bool isSecure;                       /* Its connections are TLS to the client (https) */
 };
 
 #ifdef __cplusplus

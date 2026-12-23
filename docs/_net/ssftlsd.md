@@ -42,7 +42,8 @@ client certificates (mutual TLS), from caller-owned buffers with no heap.
 ## [↑](#ssftlsd--tls-13-server) Design
 
 **A listener of listeners.** [`ListenerInit`](#ssftlsdlistenerinit) wraps an inner listener;
-`&ls->listener` is what a server is given. Each TLS child, an `SSFTLSDConn_t`, is paired with an
+`&ls->listener` is what a server is given; its `isSecure` is true, so ssfhttpd takes `https://`
+targets from it. Each TLS child, an `SSFTLSDConn_t`, is paired with an
 idle child of the inner listener by [`ConnInit`](#ssftlsdconninit); the server is given
 `&conn->transport`. `accept()` returns as soon as the inner listener accepts a connection. The
 handshake then runs inside the child's `recv()` and `send()`, which return `WANT_READ` or

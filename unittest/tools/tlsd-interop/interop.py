@@ -345,6 +345,13 @@ def _(s):
        hashlib.sha256(BYTES(10000000)).hexdigest(), 'body')
 
 
+@row('curl https:// and http:// request targets')
+def _(s):
+    for scheme in ('https', 'HTTPS', 'http'):
+        eq(curl_ok(s, '/hello', '--request-target', scheme + '://localhost/hello'), b'hello\n',
+           scheme + ' target')
+
+
 @row('curl POST /echo 1500 bytes')
 def _(s):
     body = bytes(range(256)) * 5 + bytes(220)

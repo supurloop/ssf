@@ -337,6 +337,7 @@ typedef struct
     uint32_t padAttrLen;                /* add an unknown attribute carrying this many bytes */
     bool padAttrBadValue;               /* the unknown attribute's value a truncated TLV */
     const uint8_t *junkAfterAttrOid;    /* a NULL after this attribute's value SET */
+    bool unsortedAttrs;                 /* signedAttrs in descending order, not DER's */
     bool unsignedAttrs;
     uint8_t signerCopies;               /* zero means 1 */
     uint8_t trailingSi;                 /* junk bytes appended inside the SignerInfo */
@@ -462,6 +463,58 @@ static void _utSpecDigest(const _utCmsSpec_t *s, const uint8_t **oidOut, uint32_
         *algOut = SSF_CMS_DIGEST_SHA512;
     }
     else *algOut = SSF_CMS_DIGEST_SHA256;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sorts the attributes in setInOut; ascending is the DER SET OF order (X.690 11.6).             */
+/* --------------------------------------------------------------------------------------------- */
+static void _utSortAttrs(uint8_t *setInOut, uint32_t setLen, bool descending)
+{
+    static uint8_t tmp[SSF_CMS_CONFIG_MAX_DER_LEN];
+    SSFASN1Cursor_t cur;
+    SSFASN1Cursor_t next;
+    uint32_t first;
+    uint32_t second;
+    uint32_t len;
+    int cmp;
+    bool swapped;
+
+    SSF_REQUIRE(setInOut != NULL);
+    SSF_REQUIRE(setLen <= sizeof(tmp));
+
+    /* Exchange neighbours out of order until a pass finds none */
+    do
+    {
+        swapped = false;
+        cur.buf = setInOut;
+        cur.bufLen = setLen;
+        while (!SSFASN1DecIsEmpty(&cur))
+        {
+            SSF_ASSERT(SSFASN1DecSkip(&cur, &next) == true);
+            first = (uint32_t)(next.buf - cur.buf);
+            /* Is this the last one? */
+            if (SSFASN1DecIsEmpty(&next)) break;
+            second = next.bufLen;
+            SSF_ASSERT(SSFASN1DecSkip(&next, &next) == true);
+            second -= next.bufLen;
+            len = (first < second) ? first : second;
+            cmp = memcmp(cur.buf, &cur.buf[first], len);
+            /* Is it on the wrong side of the one after it? */
+            if ((descending) ? (cmp < 0) : (cmp > 0))
+            {
+                /* Yes, exchange them */
+                uint8_t *at = &setInOut[cur.buf - setInOut];
+
+                memcpy(tmp, at, first);
+                memmove(at, &at[first], second);
+                memcpy(&at[second], tmp, first);
+                swapped = true;
+                first = second;
+            }
+            cur.bufLen -= first;
+            cur.buf += first;
+        }
+    } while (swapped);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -632,6 +685,7 @@ static bool _utEncAttrsContent(const _utCmsSpec_t *s, const uint8_t *digest, uin
         pos += w;
     }
     _utAttrJunkOid = NULL;
+    _utSortAttrs(out, pos, s->unsortedAttrs);
     *wOut = pos;
     return true;
 }
@@ -1645,6 +1699,7 @@ static bool _utGenBuildCms(SSFPRNGContext_t *prng, const _utGenCert_t *ca,
     if (!_utEncAttr(&attrs[attrsLen], sizeof(attrs) - attrsLen, _utOidAttrMessageDigest,
                     sizeof(_utOidAttrMessageDigest), tmp, w, &w)) return false;
     attrsLen += w;
+    _utSortAttrs(attrs, attrsLen, false);
 
     /* The signature covers the attributes as a SET (RFC 5652 Sec. 5.4) */
     if (!SSFASN1EncWrap(a, sizeof(a), SSF_ASN1_TAG_SET, attrs, attrsLen, &w)) return false;
@@ -5167,6 +5222,17 @@ void SSFCMSUnitTest(void)
         _SPEC_RESET();
         s.attached = true;
         s.junkInEcont = true;
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+
+        /* signedAttrs out of DER SET OF order is refused, though signed exactly as sent */
+        _SPEC_RESET();
+        s.signingTime = true;
+        s.algProt = true;
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+        SSF_ASSERT(_VERIFY256() == true);
+        s.unsortedAttrs = true;
         _BUILD();
         SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
 

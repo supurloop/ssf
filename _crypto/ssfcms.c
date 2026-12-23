@@ -529,6 +529,18 @@ static bool _SSFCMSParseAttr(const uint8_t *typeOid, uint32_t typeOidLen,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if TLV a may precede TLV b in a DER SET OF (X.690 11.6), else false.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSSetOfOrdered(const uint8_t *a, uint32_t aLen, const uint8_t *b, uint32_t bLen)
+{
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(b != NULL);
+
+    /* Two TLVs of different length differ within the shorter one, at the latest in its length */
+    return (memcmp(a, b, (aLen < bLen) ? aLen : bLen) <= 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the signed attributes in attrs are read into siInOut, else false.             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSParseSignedAttrs(const SSFASN1Cursor_t *attrs, SSFCMSSignerInfo_t *siInOut)
@@ -536,7 +548,11 @@ static bool _SSFCMSParseSignedAttrs(const SSFASN1Cursor_t *attrs, SSFCMSSignerIn
     SSFASN1Cursor_t pos;
     SSFASN1Cursor_t attr;
     SSFASN1Cursor_t vals;
+    const uint8_t *prev = NULL;
+    const uint8_t *start;
     const uint8_t *typeOid;
+    uint32_t prevLen = 0;
+    uint32_t len;
     uint32_t typeOidLen;
 
     SSF_REQUIRE(attrs != NULL);
@@ -546,7 +562,13 @@ static bool _SSFCMSParseSignedAttrs(const SSFASN1Cursor_t *attrs, SSFCMSSignerIn
     while (!SSFASN1DecIsEmpty(&pos))
     {
         /* Attribute ::= SEQUENCE { attrType OID, attrValues SET OF ANY } */
+        start = pos.buf;
         if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &attr, &pos)) return false;
+        len = (uint32_t)(pos.buf - start);
+        /* Is it out of DER order (Sec. 5.3)? */
+        if ((prev != NULL) && (!_SSFCMSSetOfOrdered(prev, prevLen, start, len))) return false;
+        prev = start;
+        prevLen = len;
         if (!SSFASN1DecGetOIDRaw(&attr, &typeOid, &typeOidLen, &attr)) return false;
         if (!SSFASN1DecOpenConstructed(&attr, SSF_ASN1_TAG_SET, &vals, &attr)) return false;
         /* Does anything follow the value SET? */

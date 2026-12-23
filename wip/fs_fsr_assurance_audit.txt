@@ -15,6 +15,18 @@ the tests that catch each are in wip/fs_t01_trace.txt (T01).
 =====================================================================================================
 FINDINGS
 =====================================================================================================
+FS-44   DONE 2026-12-23: Remove gave DEVICE, not FULL, over an unreadable status unit (ssffs)
+        Fixed: _SSFFSVoidName() gives FULL when a record's status unit does not read, as when it
+        reads partly marked; DEVICE stays for flash that does not answer at all. No format change.
+        Unit test _SSFFSUTRemoveVoid, mutant ssffs_AR14_unread. What follows is the finding as made.
+        The FS-36 limit in a form its records missed. On a full volume Remove marks records void in
+        place; a cut in that program can leave the status unit unreadable instead of partly marked.
+        Remove of that file then gave DEVICE, also after reclaim and Mount, until other files went
+        and reclaim moved the record. Nothing was lost: the file still read. But DEVICE points at
+        failing flash, and the cure is room. Older than FS-42 and FS-43.
+        Found by tools/fsfuzz, fail, 2 sectors: p16s4k enc 1 seeds 5023 and 5045 (one history),
+        p1s4k enc 0 seed 70003. fsfuzz now takes this FULL as RMHALFVOID.
+
 FS-43   DONE 2026-12-23: wrong bits in both copies of a sector's header lost its files (ssffs)
         Fixed: a sector's header copies are read once more if neither decodes, at Mount, with a key
         and without, and in Format. Mount returns DEVICE if no header of the generation it found
@@ -433,8 +445,9 @@ AR11   MET             PROVEN     NOT MET until FS-32 was fixed; limits as for A
 AR12   MET             PROVEN     NOT MET as now worded until FS-42 was fixed. Blank and file-free
                                   sectors are used first. 2 mutants caught.
 AR13   MET             PROVEN     Checked before any write. 2 mutants caught.
-AR14   MET             PROVEN     NOT MET until FS-36 was fixed. Stat uses the write planner. 2
-                                  mutants caught, by one byte each.
+AR14   MET             PROVEN     NOT MET until FS-36 was fixed. Stat uses the write planner. 3
+                                  mutants caught, two by one byte each. Outcome of the Remove
+                                  limit corrected by FS-44.
 AR15   MET             PROVEN     IsSame, refused in fallback. 2 mutants caught.
 AR16   MET             PROVEN     Next name by strcmp. Mutant caught.
 AR17   MET             PROVEN     EXCLUDED until the next Mount. Mutant caught.
@@ -608,10 +621,10 @@ T04 MET since 2026-12-22 (wip/fs_i18_plan.txt section 10). Every writing call is
      op with an erase already in flight and no remount before it, in all shapes: 6,192 ssffs and
      5,880 ssffsr cases, nothing lost. The simulator finishes an erase before a later write, so one
      cut never damages both.
-T05 MET. unittest/tools/mutants (8335b8ae): 222 mutants cover 74 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 223 mutants cover 74 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 195, 6 of them only since the tests added for this (f72a2d59) and
-     27 since item 17, C10, C02, C01, FS-37, LR17, FS-39, FS-40, FS-42 and FS-43. 27 survive them: 9
+     states. The unit tests catch 196, 6 of them only since the tests added for this (f72a2d59) and
+     28 since item 17, C10, C02, C01, FS-37, LR17, FS-39, FS-40, FS-42 to FS-44. 27 survive them: 9
      for a reason argued in its README (a second guard, a fault outside the spec, or only a refusal
      that writes nothing); 11 are caught by tools/deadstack or tools/ctcheck (T09); 2 by
      tools/fsrace (T10); 5 by tools/fsresources (C13). AS09 and LS10 have no mutant, with the reason

@@ -4948,10 +4948,10 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
                 /* Is it the check? */
                 if (pass == 0u)
                 {
-                    /* Yes, is the status unit unreadable, or not erased? */
-                    if (_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) ==
-                        false) result = SSF_FS_OUTCOME_DEVICE;
-                    else if (_SSFFSIsErased(status, sizeof(status)) == false)
+                    /* Yes, did a cut leave the status unit unreadable, or not erased? No room   */
+                    /* until reclaim moves the record (FS-44)                                    */
+                    if ((_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) ==
+                         false) || (_SSFFSIsErased(status, sizeof(status)) == false))
                     { result = SSF_FS_OUTCOME_FULL; }
                     continue;
                 }

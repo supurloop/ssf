@@ -148,6 +148,7 @@ AR13  Too large, too many, too full are refused whole
 AR14  Space promises hold
       ssffs_AR14_free                 _SSFFSUTMountBasic
       ssffs_AR14_max                  _SSFFSUTMaxWriteSmallGap, _SSFFSUTModel
+      ssffs_AR14_unread               _SSFFSUTRemoveVoid
 AR15  Unchanged write costs nothing
       ssffs_AR15_older                _SSFFSUTWriteSame
       ssffs_AR15_wr                   _SSFFSUTSequence64, _SSFFSUTMaxFile

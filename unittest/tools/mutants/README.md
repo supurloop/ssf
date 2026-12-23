@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 222, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 223, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-222 mutants cover 74 of the 76 entries. The unit tests catch 195; the tools catch 18 more. The
+223 mutants cover 74 of the 76 entries. The unit tests catch 196; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -102,7 +102,7 @@ why.
 | AR11 | Deletion lasts | 11 | 10 | `ssffs_AR05_AR11_noretired` |
 | AR12 | Format is all or nothing | 2 | 2 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
-| AR14 | Space promises hold | 2 | 2 |  |
+| AR14 | Space promises hold | 3 | 3 |  |
 | AR15 | Unchanged write costs nothing | 2 | 2 |  |
 | AR16 | Listing is stable | 1 | 1 |  |
 | AR17 | Worn sectors are fenced off and reported | 1 | 1 |  |

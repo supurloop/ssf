@@ -40,7 +40,8 @@
 #   RMFULL         a remove's FULL after a device failure; RMFULLPUMP and RMFULLMOUNT (still FULL
 #                  after reclaim and Mount) fail since FS-36
 #   RMHALFVOID     still FULL after reclaim or Mount because a cut half programmed a status unit
-#                  of the file's record, until reclaim can move it (FS-36 limit)
+#                  of the file's record or left it unreadable (FS-44), until reclaim can move
+#                  it (FS-36 limit)
 #   MAXW, TIMING   maxWriteBytes and freeBytes are estimates
 #   FMTMIX         a cut Format that had to erase a sector with files (SSFFSFormat())
 #   RESIDUE        zeros left past the length after an OLDER_VERSION read

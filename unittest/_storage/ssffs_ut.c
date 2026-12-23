@@ -4516,27 +4516,37 @@ static void _SSFFSUTRemoveVoid(void)
     }
 
     /* A cut in a void left one status bit of version 3 cleared: not void, not erased (FS-36 */
-    /* limit). Remove of a gives FULL and writes nothing, also after a Mount; another file is */
-    /* removed, which frees room, and then a is removed too                                   */
-    _SSFFSUTRestoreN(&vol, SSF_FS_UT_RR_SECTORS);
-    SSFFSUnmount(&vol);
-    _SSFFSUTSlotPtr(1, 0)[SSF_FS_SLOT_PROG_SIZE] = 0xfeu;
-    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_RR_SECTORS);
-    for (v = 0; v < 2u; v++)
+    /* limit); or left the unit unreadable (FS-44). Remove of a gives FULL and writes        */
+    /* nothing, also after a Mount; another file is removed, which frees room, and then a is */
+    /* removed too                                                                           */
+    for (k = 0; k < 2u; k++)
     {
-        SSFFSSimResetCounters(&_ssfFSUTSim);
-        SSF_ASSERT((SSFFSRemove(&vol, "a", &outcome) == false) &&
-                   (outcome == SSF_FS_OUTCOME_FULL));
-        SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
-        SSF_ASSERT((counters.programs == 0) && (counters.erases == 0));
-        _SSFFSUTCheckVoidA(&vol, false, true);
+        _SSFFSUTRestoreN(&vol, SSF_FS_UT_RR_SECTORS);
+        SSFFSUnmount(&vol);
+        if (k == 0) _SSFFSUTSlotPtr(1, 0)[SSF_FS_SLOT_PROG_SIZE] = 0xfeu;
+        else
+        {
+            SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim,
+                                             (uint32_t)(_SSFFSUTSlotPtr(1, 0) - _ssfFSUTMem) +
+                                             SSF_FS_SLOT_PROG_SIZE));
+        }
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_RR_SECTORS);
+        for (v = 0; v < 2u; v++)
+        {
+            SSFFSSimResetCounters(&_ssfFSUTSim);
+            SSF_ASSERT((SSFFSRemove(&vol, "a", &outcome) == false) &&
+                       (outcome == SSF_FS_OUTCOME_FULL));
+            SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+            SSF_ASSERT((counters.programs == 0) && (counters.erases == 0));
+            _SSFFSUTCheckVoidA(&vol, false, true);
+        }
+        SSF_ASSERT(SSFFSRemove(&vol, "p", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        _SSFFSUTCheckVoidA(&vol, true, true);
+        _SSFFSUTCheckAbsent(&vol, "p");
+        SSFFSUnmount(&vol);
+        while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
     }
-    SSF_ASSERT(SSFFSRemove(&vol, "p", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
-    SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
-    _SSFFSUTCheckVoidA(&vol, true, true);
-    _SSFFSUTCheckAbsent(&vol, "p");
-    SSFFSUnmount(&vol);
-    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
 
     /* On 4 sectors, version 3 alone in sector 3, whose erase failed (excluded until the next  */
     /* Mount, which reads it again): Remove refuses the void, and a stays version 5            */

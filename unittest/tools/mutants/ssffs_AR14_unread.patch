@@ -1,0 +1,18 @@
+Control: Remove gives DEVICE, not FULL, when a cut left a status unit unreadable (FS-44).
+Entry: AR14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4950,8 +4950,9 @@
+                 {
+                     /* Yes, did a cut leave the status unit unreadable, or not erased? No room   */
+                     /* until reclaim moves the record (FS-44)                                    */
+-                    if ((_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) ==
+-                         false) || (_SSFFSIsErased(status, sizeof(status)) == false))
++                    if (_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) ==
++                        false) result = SSF_FS_OUTCOME_DEVICE;
++                    else if (_SSFFSIsErased(status, sizeof(status)) == false)
+                     { result = SSF_FS_OUTCOME_FULL; }
+                     continue;
+                 }

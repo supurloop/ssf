@@ -743,8 +743,9 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
 }
 
 /* Returns true if a record of name holds a status unit that a cut left half programmed: some   */
-/* bit cleared but fewer than the 2 that mark it void. Remove cannot void it again (a unit is    */
-/* programmed once between erases), so it is FULL until reclaim moves the record (FS-36 limit).  */
+/* bit cleared but fewer than the 2 that mark it void, or unreadable (FS-44). Remove cannot void */
+/* it again (a unit is programmed once between erases), so it is FULL until reclaim moves the    */
+/* record (FS-36 limit).                                                                         */
 static bool isHalfVoid(const char *name)
 {
     int q;
@@ -764,6 +765,11 @@ static bool isHalfVoid(const char *name)
             for (j = 0; j < SSF_FS_PROGRAM_UNIT; j++)
             { for (b = (uint8_t)~p[SSF_FS_SLOT_PROG_SIZE + j]; b != 0; b &= (uint8_t)(b - 1u)) cleared++; }
             if (cleared == 1u) return true;
+            for (j = 0; j < gSim.unreadableCount; j++)
+            {
+                uint32_t at = base + SSF_FS_HEADER_REGION + k * SSF_FS_SLOT_REGION + SSF_FS_SLOT_PROG_SIZE;
+                if ((gSim.unreadable[j] >= at) && (gSim.unreadable[j] < at + SSF_FS_PROGRAM_UNIT)) return true;
+            }
         }
     }
     return false;

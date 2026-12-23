@@ -236,6 +236,16 @@ static bool _SSFX509NameEquals(const SSFX509Name_t *issuer, const SSFX509Name_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if cert's issuer and subject are the same Name (RFC 5280 6.1), else false.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509IsSelfIssued(const SSFX509Cert_t *cert)
+{
+    SSF_REQUIRE(cert != NULL);
+
+    return _SSFX509NameEquals(&cert->issuer, &cert->subject);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if a dNSName satisfies a dNSName constraint (RFC 5280 4.2.1.10), else false.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509NCDNSMatch(const uint8_t *name, uint32_t nameLen, const uint8_t *constraint,
@@ -874,7 +884,7 @@ static bool _SSFX509CheckCAs(_SSFX509Chain_t *ch)
 {
     const SSFX509Cert_t *ca;
     const SSFX509Cert_t *anchor;
-    uint8_t numSubCAs;
+    uint8_t numSubCAs = 0; /* CAs below, self-issued ones (key rollover) not counted */
     uint8_t i;
 
     SSF_REQUIRE(ch != NULL);
@@ -912,21 +922,24 @@ static bool _SSFX509CheckCAs(_SSFX509Chain_t *ch)
             return false;
         }
 
-        /* Is the subordinate CA count below it, (i - 1), over its pathLenConstraint? */
+        /* Is the subordinate CA count below it over its pathLenConstraint? */
         if ((ca->pathLenConstraint >= 0) &&
-            ((uint32_t)(i - 1u) > (uint32_t)ca->pathLenConstraint))
+            ((uint32_t)numSubCAs > (uint32_t)ca->pathLenConstraint))
         {
             /* Yes */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "Chain: cert[%u] pathLenConstraint=%d but %u subordinate CAs present",
-                ch->path[i], ca->pathLenConstraint, i - 1u);
+                ch->path[i], ca->pathLenConstraint, numSubCAs);
             _SSF_X509_VERIFY_FAIL(ch->errOut, SSF_X509_VERIFY_ERR_PATH_LEN, ch->path[i]);
             return false;
         }
+        /* Does it count toward the path length of the CAs above it (Sec. 6.1.4 (l))? */
+        if (!_SSFX509IsSelfIssued(ca))
+        {
+            /* Yes */
+            numSubCAs++;
+        }
     }
-
-    /* Every path certificate after the leaf is a subordinate CA; the anchor is never on the path */
-    numSubCAs = (uint8_t)(ch->pathLen - 1u);
 
     /* Do the path's subordinate CAs exceed the anchor's pathLenConstraint (Sec. 6.1.4 (k))? */
     if ((anchor->pathLenConstraint >= 0) &&
@@ -958,6 +971,9 @@ static bool _SSFX509CheckAnchorNC(_SSFX509Chain_t *ch)
     {
         if (!_SSFX509ParsePathCert(ch->chainDer, ch->chainDerLen, ch->path[i], ch->subj,
                                    ch->errOut)) return false;
+
+        /* Is it a self-issued CA, which they do not apply to (Sec. 6.1.3 (b), (c))? */
+        if ((i > 0u) && (_SSFX509IsSelfIssued(ch->subj))) continue;
 
         /* Does it violate them? */
         if (!_SSFX509NCValidateCert(ch->subj, ch->iss))
@@ -993,6 +1009,9 @@ static bool _SSFX509CheckCANC(_SSFX509Chain_t *ch)
         {
             if (!_SSFX509ParsePathCert(ch->chainDer, ch->chainDerLen, ch->path[j], ch->subj,
                                        ch->errOut)) return false;
+
+            /* Is it a self-issued CA, which they do not apply to? */
+            if ((j > 0u) && (_SSFX509IsSelfIssued(ch->subj))) continue;
 
             /* Does the subordinate violate them? */
             if (!_SSFX509NCValidateCert(ch->subj, ch->iss))

@@ -421,6 +421,9 @@ static void _utGenCheckConsistent(const SSFX509GenParams_t *p, const uint8_t *si
     SSF_ASSERT(parsed->signatureLen == sigLen);
 }
 
+/* Last octet of an extension OID 2.5.29.x that no generated extension has */
+#define _UT_EXT_OID_PLACEHOLDER (0x7Fu)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Adds one to the DER length after the tag at der; the length field must keep its size.         */
 /* --------------------------------------------------------------------------------------------- */
@@ -465,6 +468,31 @@ static void _utGrowSerial(uint8_t *certDerInOut, size_t certDerSize, uint32_t *c
     SSF_ASSERT(certDerInOut[1] == 0x82u);
     _utBumpDerLen(&certDerInOut[4]);
     (*certDerLenInOut)++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Turns the placeholder extension OID in derInOut into 2.5.29.last, by hand.                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _utPatchExtOid(uint8_t *derInOut, uint32_t derLen, uint8_t last)
+{
+    static const uint8_t marker[] = { 0x06u, 0x03u, 0x55u, 0x1Du, _UT_EXT_OID_PLACEHOLDER };
+    uint32_t i;
+    uint32_t found = 0;
+
+    SSF_REQUIRE(derInOut != NULL);
+    SSF_REQUIRE(derLen >= sizeof(marker));
+
+    for (i = 0; i <= (derLen - sizeof(marker)); i++)
+    {
+        /* Is the placeholder here? */
+        if (memcmp(&derInOut[i], marker, sizeof(marker)) == 0)
+        {
+            /* Yes */
+            derInOut[i + sizeof(marker) - 1u] = last;
+            found++;
+        }
+    }
+    SSF_ASSERT(found == 1u);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -523,6 +551,112 @@ static void _utGenSerialBound(void)
             len = 1u;
             SSF_ASSERT((SSFX509EncodeCert(out, sizeof(out), &p, sig, sizeof(sig), &len) ==
                         false) && (len == 0u));
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests the dNSName, Key Usage and raw extension values the certificate encoder refuses.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _utGenContentRules(void)
+{
+    static const char *badNames[] = { "a b.test", "a\x01.test", "a\x7F.test", "caf\xC3\xA9.test" };
+    static const char *goodNames[] = { "*.a-b_c.test", "xn--caf-dma.test", NULL };
+    static const uint8_t extLast[] = { 0x13u, 0x0Fu, 0x25u, 0x11u, 0x0Eu, 0x23u, 0x1Eu };
+    static const uint8_t extVal[] = { 0x05u, 0x00u };
+    static const uint8_t id[] = { 0xAAu };
+    static SSFX509GenParams_t p;
+    static uint8_t out[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static SSFX509Cert_t parsed;
+    const char *names[2] = { NULL, NULL };
+    uint8_t serial[] = { 0x01u };
+    uint8_t pubKey[65];
+    uint8_t sig[64];
+    uint8_t oid[3] = { 0x55u, 0x1Du, 0x00u };
+    uint32_t len;
+    static uint32_t i;
+    static uint32_t j;
+
+    memset(pubKey, 0x04, sizeof(pubKey));
+    memset(sig, 0x44, sizeof(sig));
+
+    /* A dNSName, or a dNSName constraint, takes only printable ASCII without spaces */
+    for (i = 0; i < (sizeof(badNames) / sizeof(badNames[0])); i++)
+    {
+        names[0] = badNames[i];
+        _utGenBaseParams(&p, serial, pubKey, sizeof(pubKey));
+        p.sanDNSNames = names;
+        SSF_ASSERT(SSFX509EncodeTBS(NULL, 0u, &p, &len) == false);
+        SSF_ASSERT(len == 0u);
+        SSF_ASSERT(SSFX509EncodeTBS(out, sizeof(out), &p, &len) == false);
+        SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, sig, sizeof(sig), &len) == false);
+        p.sanDNSNames = NULL;
+        p.addNameConstraints = true;
+        p.ncPermittedDNS = names;
+        SSF_ASSERT(SSFX509EncodeTBS(NULL, 0u, &p, &len) == false);
+        p.ncPermittedDNS = NULL;
+        p.ncExcludedDNS = names;
+        SSF_ASSERT(SSFX509EncodeTBS(NULL, 0u, &p, &len) == false);
+    }
+    _utGenBaseParams(&p, serial, pubKey, sizeof(pubKey));
+    p.sanDNSNames = goodNames;
+    _utGenCheckConsistent(&p, sig, sizeof(sig), out, sizeof(out), &parsed);
+
+    /* Key Usage takes at least one bit, and only the nine RFC 5280 names */
+    _utGenBaseParams(&p, serial, pubKey, sizeof(pubKey));
+    p.addKeyUsage = true;
+    for (i = 0; i < 16u; i++)
+    {
+        p.keyUsageBits = (uint16_t)(1u << i);
+        /* Is it one of the seven bits past decipherOnly? */
+        if (i < 7u)
+        {
+            /* Yes */
+            SSF_ASSERT_TEST(SSFX509EncodeTBS(NULL, 0u, &p, &len));
+        }
+        else
+        {
+            /* No */
+            _utGenCheckConsistent(&p, sig, sizeof(sig), out, sizeof(out), &parsed);
+            SSF_ASSERT(parsed.keyUsageBits == p.keyUsageBits);
+        }
+    }
+    p.keyUsageBits = 0u;
+    SSF_ASSERT_TEST(SSFX509EncodeTBS(NULL, 0u, &p, &len));
+
+    /* A raw extension may have any OID but that of an extension also generated */
+    for (i = 0; i < sizeof(extLast); i++)
+    {
+        for (j = 0; j < sizeof(extLast); j++)
+        {
+            _utGenBaseParams(&p, serial, pubKey, sizeof(pubKey));
+            p.addBasicConstraints = (i == 0u);
+            p.addKeyUsage = (i == 1u);
+            p.keyUsageBits = SSF_X509_KU_DIGITAL_SIGNATURE;
+            p.addExtKeyUsage = (i == 2u);
+            p.ekuServerAuth = true;
+            if (i == 3u) p.sanDNSNames = goodNames;
+            if (i == 4u) { p.skid = id; p.skidLen = sizeof(id); }
+            if (i == 5u) { p.akid = id; p.akidLen = sizeof(id); }
+            p.addNameConstraints = (i == 6u);
+            p.ncPermittedDNS = goodNames;
+            p.addRawExt = true;
+            oid[2] = extLast[j];
+            p.rawExtOid = oid;
+            p.rawExtOidLen = sizeof(oid);
+            p.rawExtValue = extVal;
+            p.rawExtValueLen = sizeof(extVal);
+            /* Is it the generated one's? */
+            if (i == j)
+            {
+                /* Yes */
+                SSF_ASSERT_TEST(SSFX509EncodeTBS(NULL, 0u, &p, &len));
+            }
+            else
+            {
+                /* No */
+                SSF_ASSERT(SSFX509EncodeTBS(NULL, 0u, &p, &len) == true);
+            }
         }
     }
 }
@@ -3682,6 +3816,7 @@ void SSFX509UnitTest(void)
 
     /* ---- Generation: a serial number SSFX509Parse would refuse is not encoded ---- */
     _utGenSerialBound();
+    _utGenContentRules();
 
 #if _UT_RSA_PSS_VERIFY == 1
     /* ---- RSASSA-PSS-params: strict fields, MGF1 over the supported [0] hash ---- */
@@ -6983,6 +7118,7 @@ void SSFX509UnitTest(void)
         static const uint8_t _kuOid[] = { 0x55u, 0x1Du, 0x0Fu };
         /* id-ce-subjectAltName: 2.5.29.17 */
         static const uint8_t _sanOid[] = { 0x55u, 0x1Du, 0x11u };
+        static const uint8_t _phOid[] = { 0x55u, 0x1Du, _UT_EXT_OID_PLACEHOLDER };
 
         /* Minimal empty BasicConstraints value: OCTET STRING content is an empty SEQUENCE. */
         static const uint8_t _bcEmptyVal[] = { 0x30u, 0x00u };
@@ -7000,11 +7136,13 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, privKey, sizeof(privKey),
                                    pubKey, sizeof(pubKey), &pubKeyLen) == true);
 
-        /* Helper macro: primary ext plus raw duplicate must fail SSFX509Parse (BC, KU, SAN) */
+        /* Helper macro: primary ext plus raw duplicate must fail SSFX509Parse (BC, KU, SAN); the */
+        /* encoder traps on one, so the duplicate's OID is patched in after encoding              */
         #define _DUP_EXT_EXPECT_REJECT(_configure) do { \
             static SSFX509GenParams_t p; \
             static uint8_t tbsDer[512]; \
             uint32_t tbsLen; \
+            uint8_t dupLast; \
             uint8_t tbsHash[32]; \
             static uint8_t sig[SSF_ECDSA_MAX_SIG_SIZE]; \
             size_t sigLen; \
@@ -7029,14 +7167,20 @@ void SSFX509UnitTest(void)
             p.pubKey = pubKey; \
             p.pubKeyLen = (uint32_t)pubKeyLen; \
             _configure(&p); \
+            SSF_ASSERT_TEST(SSFX509EncodeTBS(NULL, 0u, &p, &tbsLen)); \
+            dupLast = p.rawExtOid[p.rawExtOidLen - 1u]; \
+            p.rawExtOid = _phOid; \
             (void)SSFX509EncodeTBS(tbsDer, sizeof(tbsDer), &p, &tbsLen); \
             SSF_ASSERT(tbsLen > 0u); \
+            _utPatchExtOid(tbsDer, tbsLen, dupLast); \
             SSFSHA256(tbsDer, tbsLen, tbsHash, sizeof(tbsHash)); \
             SSF_ASSERT(_SSFECDSAUTSign(_UT_CURVE, privKey, _UT_PRIV_LEN, tbsHash, 32, \
                                         sig, sizeof(sig), &sigLen) == true); \
             (void)SSFX509EncodeCert(certDer, sizeof(certDer), &p, sig, \
                                             (uint32_t)sigLen, &certDerLen); \
             SSF_ASSERT(certDerLen > 0u); \
+            SSF_ASSERT(SSFX509Parse(certDer, certDerLen, &parsed) == true); \
+            _utPatchExtOid(certDer, certDerLen, dupLast); \
             SSF_ASSERT(SSFX509Parse(certDer, certDerLen, &parsed) == false); \
         } while (0)
 
@@ -7752,7 +7896,7 @@ void SSFX509UnitTest(void)
                 p.pathLenConstraint = 2;
                 p.addBasicConstraints = true;
                 p.addKeyUsage = true;
-                p.keyUsageBits = 0x0186u;
+                p.keyUsageBits = 0x0180u;
                 p.addExtKeyUsage = true;
                 p.ekuServerAuth = true;
                 p.ekuClientAuth = true;
@@ -10433,7 +10577,8 @@ void SSFX509UnitTest(void)
         enum { R_ROOT, R_OLD, R_OTHER, R_INT1, R_INT2, R_INT2W, R_LEAF, R_CROSS, R_CROSSX, R_JUNK,
                R_LA, R_LB, R_LEAFL, R_INT2S, R_INT2WS, R_LEAFK, R_INT2N, R_INT2KU, R_INT1P0,
                R_INT1NC, R_INT2J, R_LEAFE, R_LEAFKU, R_BAD, R_INT1NC2, R_INT2SAN,
-               R_SLEAFA, R_SLEAFB, R_SA, R_SB, R_SX, R_SY1, R_SY2, R_SY3, R_N };
+               R_SLEAFA, R_SLEAFB, R_SA, R_SB, R_SX, R_INT1S, R_INT1SS, R_LEAFS, R_INT2B, R_LEAFB,
+               R_LEAFSI, R_SY1, R_SY2, R_SY3, R_N };
         static uint8_t der[R_N][SSF_X509_CONFIG_MAX_CERT_SIZE];
         static uint32_t len[R_N];
         static uint8_t priv[R_N][SSF_ECDSA_MAX_PRIV_KEY_SIZE];
@@ -10501,7 +10646,7 @@ void SSFX509UnitTest(void)
                 (pp)->keyUsageBits = SSF_X509_KU_KEY_AGREEMENT; } \
             if ((k) == R_INT1NC2) { (pp)->addNameConstraints = true; \
                 (pp)->ncExcludedDNS = ncExcl2; } \
-            if ((k) == R_INT2SAN) (pp)->sanDNSNames = sanBad; } while (0)
+            if (((k) == R_INT2SAN) || ((k) == R_INT1SS)) (pp)->sanDNSNames = sanBad; } while (0)
 
         _UT_PATH_CERT(R_INT1, "int1", "root", R_ROOT, R_INT1, false);
         _UT_PATH_CERT(R_INT2, "int2", "int1", R_INT1, R_INT2, false);
@@ -10530,6 +10675,12 @@ void SSFX509UnitTest(void)
         _UT_PATH_CERT(R_SA, "s", "s", R_SB, R_SA, false);
         _UT_PATH_CERT(R_SB, "s", "root", R_ROOT, R_SB, false);
         _UT_PATH_CERT(R_SX, "s", "root", R_ROOT, R_SX, false);           /* Issued none of them */
+        _UT_PATH_CERT(R_INT1S, "int1", "int1", R_INT1, R_INT1S, false);  /* Self-issued: new key */
+        _UT_PATH_CERT(R_INT1SS, "int1", "int1", R_INT1, R_INT1S, false); /* ... with SAN bad.test */
+        _UT_PATH_CERT(R_LEAFS, "leaf", "int1", R_INT1S, R_LEAFS, true);
+        _UT_PATH_CERT(R_INT2B, "int2", "int1", R_INT1S, R_INT2B, false);
+        _UT_PATH_CERT(R_LEAFB, "leaf", "int2", R_INT2B, R_LEAFB, true);
+        _UT_PATH_CERT(R_LEAFSI, "int1", "int1", R_INT1, R_LEAFSI, true); /* Self-issued leaf */
         memcpy(der[R_BAD], der[R_INT2], len[R_INT2]);                    /* Truncated: no parse */
         len[R_BAD] = len[R_INT2] - 1u;
         /* Trust anchors named s, each with its own key: none issued a certificate named here */
@@ -10611,6 +10762,31 @@ void SSFX509UnitTest(void)
         _UT_PATH(false, ERR_CRITICAL_EXT, 3u, R_LEAF, R_OTHER, R_INT1, R_INT2J);
         _UT_PATH(false, ERR_EKU, 0u, R_LEAFE, R_OTHER, R_INT1, R_INT2);
         _UT_PATH(false, ERR_LEAF_KEY_USAGE, 0u, R_LEAFKU, R_OTHER, R_INT1, R_INT2); /* X509-07 */
+
+        /* A self-issued CA (key rollover) is not counted in a path length, and Name Constraints */
+        /* do not apply to it; both still hold for the CAs and leaf below it (RFC 5280 6.1)      */
+        _UT_PATH(true, OK, 0u, R_LEAFS, R_INT1S, R_INT1P0);
+        _UT_PATH(false, ERR_PATH_LEN, 3u, R_LEAFB, R_INT2B, R_INT1S, R_INT1P0);
+        _UT_PATH(true, OK, 0u, R_LEAFB, R_INT2B, R_INT1S, R_INT1);           /* Path control */
+        _UT_PATH(true, OK, 0u, R_LEAFS, R_INT1SS, R_INT1NC2);
+        _UT_PATH(false, ERR_NAME_CONSTRAINTS, 0u, R_LEAFS, R_INT1S, R_INT1NC);
+        _UT_PATH(false, ERR_NAME_CONSTRAINTS, 0u, R_LEAFSI, R_INT1NC);
+        _UT_PATH(true, OK, 0u, R_LEAFSI, R_INT1NC2);                         /* Leaf control */
+
+        /* The same with the constrained certificate as the trust anchor */
+        trust[0] = der[R_INT1P0];
+        trustLen[0] = len[R_INT1P0];
+        _UT_PATH(true, OK, 0u, R_LEAFS, R_INT1S);
+        _UT_PATH(false, ERR_PATH_LEN, 3u, R_LEAFB, R_INT2B, R_INT1S);
+        trust[0] = der[R_INT1NC2];
+        trustLen[0] = len[R_INT1NC2];
+        _UT_PATH(true, OK, 0u, R_LEAFS, R_INT1SS);
+        trust[0] = der[R_INT1NC];
+        trustLen[0] = len[R_INT1NC];
+        _UT_PATH(false, ERR_NAME_CONSTRAINTS, 0u, R_LEAFS, R_INT1S);
+        _UT_PATH(false, ERR_NAME_CONSTRAINTS, 0u, R_LEAFSI);
+        trust[0] = der[R_ROOT];
+        trustLen[0] = len[R_ROOT];
 
         /* The same chains for code signing: the leaf's Key Usage now counts, and no hostname */
         #define _UT_PATH_CS(_ok, _c, _i, ...) do { \
@@ -10899,8 +11075,17 @@ void SSFX509UnitTest(void)
 
         /* An empty Key Usage bit string is present with no bits */
         _utGenBaseParams(&p, serial, pubKey, 65u);
-        p.addKeyUsage = true;
-        p.keyUsageBits = 0u;
+        {
+            static const uint8_t kuOid[] = { 0x55u, 0x1Du, 0x0Fu };
+            static const uint8_t kuNoBits[] = { 0x03u, 0x01u, 0x00u };
+
+            p.addRawExt = true;
+            p.rawExtOid = kuOid;
+            p.rawExtOidLen = sizeof(kuOid);
+            p.rawExtCritical = true;
+            p.rawExtValue = kuNoBits;
+            p.rawExtValueLen = sizeof(kuNoBits);
+        }
         (void)SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n);
         SSF_ASSERT(n != 0u);
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);

@@ -40,13 +40,14 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
 
 - **Generation is bounded.** The encoders return `false` from both passes for output over
   [`SSF_X509_CONFIG_MAX_CERT_SIZE`](#cfg-max-cert-size); a Name attribute over its RFC 5280
-  Appendix A bound, counted in bytes (CN, O, OU 64; ST, L 128; C exactly 2); a `dNSName` over
-  253 octets; a key identifier over 64 octets; a serial number over 20 octets, counting the zero
-  octet DER adds when the top bit is set (clear that bit in a random 20-byte serial); a
-  time after `9999-12-31T23:59:59Z`; an `issuerRaw` that is not exactly one `SEQUENCE`; or a Name value that is not well-formed UTF-8 ([`SSFUTF8IsValid()`](ssfutf8.md#ssfutf8isvalid)).
-  Device data such as a serial number is therefore a data error to report, not a value to pass
-  through. Values are `UTF8String`, except `countryName` (`PrintableString`). The parser has no
-  size limit.
+  Appendix A bound, counted in bytes (CN, O, OU 64; ST, L 128; C exactly 2); a `dNSName` over 253
+  octets or with a character that is not printable ASCII, a space included; a key identifier over
+  64 octets; a serial number over 20 octets, counting the zero octet DER adds when the top bit is
+  set (clear that bit in a random 20-byte serial); a time after `9999-12-31T23:59:59Z`; an
+  `issuerRaw` that is not exactly one `SEQUENCE`; or a Name value that is not well-formed UTF-8
+  ([`SSFUTF8IsValid()`](ssfutf8.md#ssfutf8isvalid)). Device data such as a serial number is
+  therefore a data error to report, not a value to pass through. Values are `UTF8String`, except
+  `countryName` (`PrintableString`). The parser has no size limit.
 - **Distinguished Names.** Every attribute value must be a `UTF8String` (well-formed UTF-8),
   `PrintableString` or `IA5String` (within its X.680 §41.4 repertoire), `BMPString` (even
   length), `UniversalString` (length a multiple of 4) or `T61String` (contents not checked); the
@@ -195,12 +196,14 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
      its subject matches, it is valid, its SKID agrees, its key verifies the signature, and it
      is pinned, v1/v2, or a CA allowed to sign certificates.
   3. Every intermediate has `cA = TRUE`, `keyCertSign` if Key Usage is present, and its path
-     length; the path is within the anchor's path length.
-  4. The anchor's Name Constraints hold for every path certificate.
+     length; the path is within the anchor's path length. A self-issued CA (issuer equal to
+     subject, as in a key rollover) is not counted (RFC 5280 §4.2.1.9).
+  4. The anchor's Name Constraints hold for every path certificate but a self-issued CA
+     (RFC 5280 §4.2.1.10).
   5. The leaf's EKU, if present, includes the purpose or `anyExtendedKeyUsage`; a leaf Key Usage,
      if present, includes `digitalSignature` (server authentication) or `digitalSignature` or
      `nonRepudiation` (code signing); the leaf's RSA key meets the key policy.
-  6. Each intermediate's Name Constraints hold for its subordinates.
+  6. Each intermediate's Name Constraints hold for its subordinates, with the same exception.
   7. No path certificate has an unrecognized critical extension (recognized: Basic Constraints,
      Key Usage, SAN, SKID, AKID, EKU, Name Constraints).
   8. For server authentication, the hostname matches a leaf SAN.
@@ -536,7 +539,9 @@ validity, subject, key, and for v3 the extensions `params` enables.
 `params` must describe a certificate RFC 5280 allows, else `SSF_REQUIRE` traps; sanitize external
 values first. `version` is `0` or `2`, and `0` asks for no extension; `issuerRaw` /
 `issuerRawLen`, `skid` / `skidLen` and `akid` / `akidLen` are each both set
-or both absent; `addExtKeyUsage` needs a purpose; non-`NULL` SAN arrays hold at least one entry
+or both absent; `addKeyUsage` needs at least one of the nine RFC 5280 bits and no other;
+`addExtKeyUsage` needs a purpose; `rawExtOid` is not that of another extension asked for;
+non-`NULL` SAN arrays hold at least one entry
 between them and no empty `dNSName`; `addNameConstraints` needs a non-empty subtree list; a
 `pathLenConstraint` `≥ 0` needs `addBasicConstraints` and `isCA`.
 

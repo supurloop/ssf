@@ -53,6 +53,9 @@
 /* RFC 5280 Sec. 4.1.2.2 bound on the serial number INTEGER content, sign octet included */
 #define _UB_SERIAL_NUMBER           (20u)
 
+/* The nine Key Usage bits of RFC 5280 4.2.1.3, digitalSignature to decipherOnly */
+#define _KU_DEFINED_BITS (0xFF80u)
+
 /* Content emitter: true with *derLenOut = content octets written, or needed if derOutOpt NULL */
 typedef bool (*_EncContentFn_t)(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
                                 uint32_t *derLenOut);
@@ -946,6 +949,23 @@ static bool _SSFX509EncBCSeqContent(uint8_t *derOutOpt, uint32_t derSize, const 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the len characters of nameStr are printable ASCII without spaces.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509DNSNameTextOk(const char *nameStr, size_t len)
+{
+    size_t i;
+
+    SSF_REQUIRE(nameStr != NULL);
+
+    for (i = 0; i < len; i++)
+    {
+        /* Is it a space, a control character or not ASCII? */
+        if ((nameStr[i] < 0x21) || (nameStr[i] > 0x7E)) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Content: KeyUsage BIT STRING as a DER named bit list, trailing zero bits trimmed.             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509EncKUValueContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
@@ -1061,6 +1081,7 @@ static bool _SSFX509EncSANSeqContent(uint8_t *derOutOpt, uint32_t derSize, const
             /* Yes, refuse to emit it */
             return false;
         }
+        if (!_SSFX509DNSNameTextOk(*dns, dnsLen)) return false;
         if (!_SSFX509Add(&pos, _SSFX509EncWrap(_SSFX509At(derOutOpt, pos),
                                                _SSFX509Rem(derOutOpt, derSize, pos),
                                                0x82u, (const uint8_t *)*dns, (uint32_t)dnsLen)))
@@ -1164,6 +1185,7 @@ static bool _SSFX509EncSubtreesContent(uint8_t *derOutOpt, uint32_t derSize, con
             /* Yes, refuse to emit it */
             return false;
         }
+        if (!_SSFX509DNSNameTextOk(*dns, dnsLen)) return false;
         gn.tag = 0x82u;
         gn.data = (const uint8_t *)*dns;
         gn.len = (uint32_t)dnsLen;
@@ -1453,6 +1475,27 @@ static bool _SSFX509NCSubtreeAsked(const SSFX509GenParams_t *p)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if p's raw extension has the OID of an extension p also asks for by field.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509RawExtRepeats(const SSFX509GenParams_t *p)
+{
+    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(p->rawExtOid != NULL);
+
+#define _IS_RAW_EXT(oid) \
+    _SSFX509OIDMatch(p->rawExtOid, p->rawExtOidLen, (oid), (uint32_t)sizeof(oid))
+    return ((p->addBasicConstraints) && (_IS_RAW_EXT(_SSFX509OidBasicConstraints))) ||
+           ((p->addKeyUsage) && (_IS_RAW_EXT(_SSFX509OidKeyUsage))) ||
+           ((p->addExtKeyUsage) && (_IS_RAW_EXT(_SSFX509OidEKU))) ||
+           (((p->sanDNSNames != NULL) || (p->sanIPAddrs != NULL)) &&
+            (_IS_RAW_EXT(_SSFX509OidSAN))) ||
+           ((p->skid != NULL) && (_IS_RAW_EXT(_SSFX509OidSKID))) ||
+           ((p->akid != NULL) && (_IS_RAW_EXT(_SSFX509OidAKID))) ||
+           ((p->addNameConstraints) && (_IS_RAW_EXT(_SSFX509OidNameConstraints)));
+#undef _IS_RAW_EXT
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Asserts that p only asks for structures RFC 5280 allows.                                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFX509RequireGenParams(const SSFX509GenParams_t *p)
@@ -1465,6 +1508,9 @@ static void _SSFX509RequireGenParams(const SSFX509GenParams_t *p)
     SSF_REQUIRE((p->issuerRaw == NULL) == (p->issuerRawLen == 0u));
     SSF_REQUIRE((p->skid == NULL) == (p->skidLen == 0u));
     SSF_REQUIRE((p->akid == NULL) == (p->akidLen == 0u));
+    SSF_REQUIRE((!p->addKeyUsage) || ((p->keyUsageBits != 0u) &&
+                                      ((p->keyUsageBits & (uint16_t)~_KU_DEFINED_BITS) == 0u)));
+    SSF_REQUIRE((!p->addRawExt) || (!_SSFX509RawExtRepeats(p)));
     SSF_REQUIRE((!p->addExtKeyUsage) || (p->ekuServerAuth) || (p->ekuClientAuth) ||
                 (p->ekuCodeSigning));
     SSF_REQUIRE(((p->sanDNSNames == NULL) && (p->sanIPAddrs == NULL)) ||

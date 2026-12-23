@@ -4558,6 +4558,45 @@ bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, size_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Takes an index entry for a new name, reclaiming to free one if needed; its index, or -1 with  */
+/* the reason in outcomeOut.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static int16_t _SSFFSClaimEntry(SSFFSVol_t *vol, SSFFSOutcome_t *outcomeOut)
+{
+    SSFFSOutcome_t result;
+    uint32_t steps;
+    int16_t f;
+
+    SSF_REQUIRE((vol != NULL) && (outcomeOut != NULL));
+
+    /* Take a free one, freeing an entry held by a tombstone if needed */
+    for (steps = 0; ((f = _SSFFSTakeEntry(vol)) < 0) &&
+                    (steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)); steps++)
+    {
+        /* Does an erase in flight hold the entry? Wait for it in the port (FS-18) */
+        if (_SSFFSIsAnyErasing(vol))
+        {
+            (void)_SSFFSFinishErases(vol, true);
+            continue;
+        }
+        result = _SSFFSReleaseStep(vol, true);
+        /* Is there no release while a sector needs an erase? The erase may give the       */
+        /* release its destination; a space step erases such a sector first (FS-24)        */
+        if ((result == SSF_FS_OUTCOME_UNCHANGED) && _SSFFSIsAnyNeedsErase(vol))
+        { result = _SSFFSSpaceStep(vol, true); }
+        if (result == SSF_FS_OUTCOME_UNCHANGED) break;
+        if (result != SSF_FS_OUTCOME_OK)
+        {
+            *outcomeOut = result;
+            return -1;
+        }
+    }
+    /* Is every entry still in use? */
+    if (f < 0) *outcomeOut = SSF_FS_OUTCOME_TOO_MANY_FILES;
+    return f;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the file now holds data, else false with the reason in *outcomeOutOpt.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data,
@@ -4577,7 +4616,6 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     uint32_t fileCRC = SSF_CRC32_INITIAL;
     uint32_t done;
     uint32_t chunk;
-    uint32_t steps;
     int16_t f;
     uint8_t n;
     uint8_t x;
@@ -4639,32 +4677,11 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     /* Does the name have no entry (a tombstone-only entry of the name is reused)? */
     if (f < 0)
     {
-        /* Yes, take a free one, freeing an entry held by a tombstone if needed */
-        for (steps = 0; ((f = _SSFFSTakeEntry(vol)) < 0) &&
-                        (steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)); steps++)
-        {
-            /* Does an erase in flight hold the entry? Wait for it in the port (FS-18) */
-            if (_SSFFSIsAnyErasing(vol))
-            {
-                (void)_SSFFSFinishErases(vol, true);
-                continue;
-            }
-            result = _SSFFSReleaseStep(vol, true);
-            /* Is there no release while a sector needs an erase? The erase may give the       */
-            /* release its destination; a space step erases such a sector first (FS-24)        */
-            if ((result == SSF_FS_OUTCOME_UNCHANGED) && _SSFFSIsAnyNeedsErase(vol))
-            { result = _SSFFSSpaceStep(vol, true); }
-            if (result == SSF_FS_OUTCOME_UNCHANGED) break;
-            if (result != SSF_FS_OUTCOME_OK)
-            {
-                _SSFFSSetOutcome(outcomeOutOpt, result);
-                return false;
-            }
-        }
-        /* Is every entry still in use? */
+        /* Yes, take a free one. Is there none? */
+        f = _SSFFSClaimEntry(vol, &result);
         if (f < 0)
         {
-            _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_TOO_MANY_FILES);
+            _SSFFSSetOutcome(outcomeOutOpt, result);
             return false;
         }
         isNew = true;

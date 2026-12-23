@@ -1016,6 +1016,11 @@ void SSFNetSockUnitTest(void)
     SSF_ASSERT(s->state == SSF_NETSOCK_STATE_CLOSED);
     SSF_ASSERT(s->lookup == SSF_NETSOCK_NO_LOOKUP);
 
+#if SSF_NETSOCK_UT_HIGH_FD == 1u
+    /* Before the first host name lookup: the resolver's thread opens descriptors of its own */
+    _SSFNetSockUTHighFd(s, &l);
+#endif
+
     /* A host name never connects over IPv6: with only [::1] listening "localhost" must fail */
     {
         SSFNetSockUTListener_t v6only;
@@ -1040,10 +1045,6 @@ void SSFNetSockUnitTest(void)
             (void)SSF_NETSOCK_UT_CLOSE(v6only.v4);
         }
     }
-
-#if SSF_NETSOCK_UT_HIGH_FD == 1u
-    _SSFNetSockUTHighFd(s, &l);
-#endif
 
     /* Refused connect to a port nobody listens on */
     {

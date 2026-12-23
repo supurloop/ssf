@@ -15,6 +15,7 @@ here; the TLS client [`ssftlsc`](../../_net/ssftlsc.h) builds those on this modu
 ## [↑](#ssftls--tls-13-core-building-blocks) Dependencies
 
 - [`ssfport.h`](../../ssfport.h)
+- [`ssfstr`](../_codec/ssfstr.md) — label length
 - [`ssfhkdf`](ssfhkdf.md), [`ssfhmac`](ssfhmac.md), [`ssfsha2`](ssfsha2.md) — key schedule and
   transcript hash
 - [`ssfaesgcm`](ssfaesgcm.md), [`ssfaesccm`](ssfaesccm.md),

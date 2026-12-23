@@ -31,6 +31,7 @@
 /* --------------------------------------------------------------------------------------------- */
 #include "ssfassert.h"
 #include "ssftls.h"
+#include "ssfstr.h"
 #include "ssfhkdf.h"
 #include "ssfaesgcm.h"
 #include "ssfaesccm.h"
@@ -69,9 +70,7 @@ void SSFTLSHkdfExpandLabel(SSFHMACHash_t hash, const uint8_t *secret, size_t sec
     SSF_REQUIRE(okmLen <= 255u);
     SSF_REQUIRE(contextLen <= SSF_TLS_MAX_HASH_SIZE);
     SSF_REQUIRE((context != NULL) || (contextLen == 0u));
-
-    labelLen = strlen(labelStr);
-    SSF_REQUIRE(labelLen <= SSF_TLS_HKDF_LABEL_MAX_LEN);
+    SSF_REQUIRE(SSFStrLen(labelStr, SSF_TLS_HKDF_LABEL_MAX_LEN + 1u, &labelLen));
 
     /* uint16 Length */
     hkdfLabel[pos++] = (uint8_t)((okmLen >> 8) & 0xFFu);

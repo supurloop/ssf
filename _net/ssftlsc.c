@@ -154,8 +154,8 @@ static size_t _SSFTLSCPut16(uint8_t *bufOut, uint16_t v)
 static size_t _SSFTLSCPut24(uint8_t *bufOut, uint32_t v)
 { bufOut[0] = (uint8_t)(v >> 16); bufOut[1] = (uint8_t)(v >> 8); bufOut[2] = (uint8_t)v; return 3; }
 
-static uint16_t _SSFTLSCGet16(const uint8_t *bufOut)
-{ return (uint16_t)((((uint16_t)bufOut[0]) << 8) | ((uint16_t)bufOut[1])); }
+static uint16_t _SSFTLSCGet16(const uint8_t *buf)
+{ return (uint16_t)((((uint16_t)buf[0]) << 8) | ((uint16_t)buf[1])); }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: platform entropy                                                                    */
@@ -278,7 +278,7 @@ static bool _SSFTLSCIsIPLiteral(const char *hostStr)
     SSF_REQUIRE(hostStr != NULL);
 
     /* Is it unterminated or empty? */
-    if (!SSFStrLen(hostStr, SSF_TLSC_MAX_HOST_SIZE, &len) || (len == 0u)) return false;
+    if ((!SSFStrLen(hostStr, SSF_TLSC_MAX_HOST_SIZE, &len)) || (len == 0u)) return false;
     /* Is it an IPv6 literal? */
     if (_SSFTLSCIsIPv6Literal(hostStr, len)) return true;
     /* No, is it an IPv4 literal? */
@@ -292,7 +292,7 @@ static bool _SSFTLSCSendsSni(const SSFTLSCSession_t *s)
 {
     SSF_REQUIRE(s != NULL);
 
-    return (s->host[0] != '\0') && !_SSFTLSCIsIPLiteral(s->host);
+    return (s->host[0] != '\0') && (!_SSFTLSCIsIPLiteral(s->host));
 }
 
 #if _SSF_TLSC_MLDSA_SIGN
@@ -434,12 +434,12 @@ static void _SSFTLSCW16(SSFTLSCWriter_t *w, uint16_t v)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns the length of ALPN name, 1..255, or 0 if NULL, empty or longer (RFC 7301)   */
 /* --------------------------------------------------------------------------------------------- */
-static size_t _SSFTLSCAlpnLen(const char *name)
+static size_t _SSFTLSCAlpnLen(const char *nameOpt)
 {
     size_t len;
 
     /* Is there no name, or one of more than 255 characters? */
-    if ((name == NULL) || !SSFStrLen(name, 256u, &len)) return 0;
+    if ((nameOpt == NULL) || (!SSFStrLen(nameOpt, 256u, &len))) return 0;
     return len;
 }
 
@@ -956,8 +956,8 @@ static bool _SSFTLSCParseSHHead(SSFTLSCSession_t *s, const uint8_t *body, size_t
 /* Internal: reads a ServerHello / HRR key_share at ext; false with the alert set if refused.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCParseSHKeyShare(SSFTLSCSession_t *s, const uint8_t *ext, uint16_t eLen,
-                                    bool isHrr, bool *hasInOut, const uint8_t **serverPubKeyOut,
-                                    size_t *serverPubKeyLenOut, uint16_t *serverGroupOut)
+                                    bool isHrr, bool *hasInOut, const uint8_t **serverPubKeyOutOpt,
+                                    size_t *serverPubKeyLenOutOpt, uint16_t *serverGroupOut)
 {
     uint16_t group;
 
@@ -997,8 +997,8 @@ static bool _SSFTLSCParseSHKeyShare(SSFTLSCSession_t *s, const uint8_t *ext, uin
         { _SSF_TLSC_SH_REJECT(s, "group not offered", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
         if (kLen != _SSFTLSCKeyShareLen(group))
         { _SSF_TLSC_SH_REJECT(s, "key share size", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
-        if (serverPubKeyOut != NULL) *serverPubKeyOut = &ext[4];
-        if (serverPubKeyLenOut != NULL) *serverPubKeyLenOut = kLen;
+        if (serverPubKeyOutOpt != NULL) *serverPubKeyOutOpt = &ext[4];
+        if (serverPubKeyLenOutOpt != NULL) *serverPubKeyLenOutOpt = kLen;
     }
     *serverGroupOut = group;
     return true;
@@ -1008,8 +1008,8 @@ static bool _SSFTLSCParseSHKeyShare(SSFTLSCSession_t *s, const uint8_t *ext, uin
 /* Internal: reads an HRR cookie at ext (4.2.2); false with the alert set if refused.            */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCTakeCookie(SSFTLSCSession_t *s, const uint8_t *ext, uint16_t eLen,
-                               bool isHrr, bool *hasInOut, const uint8_t **cookieOut,
-                               uint16_t *cookieLenOut)
+                               bool isHrr, bool *hasInOut, const uint8_t **cookieOutOpt,
+                               uint16_t *cookieLenOutOpt)
 {
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(ext != NULL);
@@ -1022,8 +1022,8 @@ static bool _SSFTLSCTakeCookie(SSFTLSCSession_t *s, const uint8_t *ext, uint16_t
     /* Is it empty, or does its length not fill the extension? */
     if ((eLen < 3u) || (_SSFTLSCGet16(ext) != (uint16_t)(eLen - 2u)))
     { _SSF_TLSC_SH_REJECT(s, "cookie length", SSF_TLS_ALERT_DECODE_ERROR); }
-    if (cookieOut != NULL) *cookieOut = ext;                  /* Whole extension_data */
-    if (cookieLenOut != NULL) *cookieLenOut = eLen;
+    if (cookieOutOpt != NULL) *cookieOutOpt = ext;            /* Whole extension_data */
+    if (cookieLenOutOpt != NULL) *cookieLenOutOpt = eLen;
     return true;
 }
 
@@ -1073,10 +1073,10 @@ static bool _SSFTLSCRejectNoKeyShare(SSFTLSCSession_t *s, bool isHrr, bool hasCo
 /* Internal: validates and parses a ServerHello or HelloRetryRequest body (RFC 8446 4.1.3-4.2)   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, size_t bodyLen,
-                                     bool isHrr, const uint8_t **serverPubKeyOut,
-                                     size_t *serverPubKeyLenOut, uint16_t *serverGroupOut,
-                                     const uint8_t **cookieOut,
-                                     uint16_t *cookieLenOut)
+                                     bool isHrr, const uint8_t **serverPubKeyOutOpt,
+                                     size_t *serverPubKeyLenOutOpt, uint16_t *serverGroupOut,
+                                     const uint8_t **cookieOutOpt,
+                                     uint16_t *cookieLenOutOpt)
 {
     size_t pos = 0;
     size_t extEnd;
@@ -1088,10 +1088,10 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
     SSF_REQUIRE(body != NULL);
     SSF_REQUIRE(serverGroupOut != NULL);
 
-    if (serverPubKeyOut != NULL) *serverPubKeyOut = NULL;
-    if (serverPubKeyLenOut != NULL) *serverPubKeyLenOut = 0;
-    if (cookieOut != NULL) *cookieOut = NULL;
-    if (cookieLenOut != NULL) *cookieLenOut = 0;
+    if (serverPubKeyOutOpt != NULL) *serverPubKeyOutOpt = NULL;
+    if (serverPubKeyLenOutOpt != NULL) *serverPubKeyLenOutOpt = 0;
+    if (cookieOutOpt != NULL) *cookieOutOpt = NULL;
+    if (cookieLenOutOpt != NULL) *cookieLenOutOpt = 0;
     *serverGroupOut = 0;
 
     /* The fixed fields: version, random, session id echo, suite, compression */
@@ -1125,14 +1125,14 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
         {
             /* No, key_share */
             if (!_SSFTLSCParseSHKeyShare(s, &body[pos], eLen, isHrr, &hasKeyShare,
-                                         serverPubKeyOut, serverPubKeyLenOut, serverGroupOut))
+                                         serverPubKeyOutOpt, serverPubKeyLenOutOpt, serverGroupOut))
             { return false; }
         }
         else if (isHrr && (eType == SSF_TLSC_EXT_COOKIE))
         {
             /* No, an HRR cookie (4.2.2) */
-            if (!_SSFTLSCTakeCookie(s, &body[pos], eLen, isHrr, &hasCookie, cookieOut,
-                                    cookieLenOut))
+            if (!_SSFTLSCTakeCookie(s, &body[pos], eLen, isHrr, &hasCookie, cookieOutOpt,
+                                    cookieLenOutOpt))
             { return false; }
         }
         /* signature_algorithms_cert is not in this set: it falls to unsolicited below */
@@ -1209,6 +1209,11 @@ bool _SSFTLSCParseServerHelloExForTest(SSFTLSCSession_t *session, const uint8_t 
     uint8_t x25519Pub[32];
     SSFTLSCKeyShare_t shares[2];
     bool ok;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(alertOut != NULL);
+    SSF_REQUIRE(pubOut != NULL);
+    SSF_REQUIRE(pubLenOut != NULL);
 
     memset(random, 0x11, sizeof(random));
     memset(sid, 0x22, sizeof(sid));
@@ -1307,8 +1312,8 @@ static bool _SSFTLSCDeriveHandshakeKeys(SSFTLSCSession_t *s,
             if (!SSFX25519ComputeSecret(ecPriv, serverEc, &sharedSecret[SSF_MLKEM_SHARED_SIZE]))
             { goto done; }
         }
-        else if (!SSFECDHComputeSecret(hy.curve, ecPriv, hy.ecSize, serverEc, ecLen, ecdhSecret,
-                                       sizeof(ecdhSecret), &secretLen) ||
+        else if ((!SSFECDHComputeSecret(hy.curve, ecPriv, hy.ecSize, serverEc, ecLen, ecdhSecret,
+                                        sizeof(ecdhSecret), &secretLen)) ||
                  (secretLen != hy.ecSize))
         {
             /* No, and the NIST-curve ECDH failed */
@@ -1609,7 +1614,7 @@ static bool _SSFTLSCBuildCH1(SSFTLSCSession_t *session)
     uint8_t *random = &randomSid[0];
     uint8_t *sid = &randomSid[32];
     uint8_t x25519Pub[32];
-#if _SSF_TLSC_P384 && !_SSF_TLSC_PQ_ONLY
+#if _SSF_TLSC_P384 && (!_SSF_TLSC_PQ_ONLY)
     uint8_t ecPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
     uint8_t ecPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
     size_t ecPubLen;
@@ -1622,8 +1627,8 @@ static bool _SSFTLSCBuildCH1(SSFTLSCSession_t *session)
     SSF_TLS_TRACE_HS_INFO(&session->rec.trace,
                           "Sending ClientHello to %.200s", session->host);
     /* Did a draw fail? The public values come through ssfprng, the private key is a raw draw */
-    if (!_SSFTLSCGetPublicRandom(randomSid, sizeof(randomSid)) ||
-        !_SSFTLSCGetEntropy(session->ephemeralPrivKey, 32))
+    if ((!_SSFTLSCGetPublicRandom(randomSid, sizeof(randomSid))) ||
+        (!_SSFTLSCGetEntropy(session->ephemeralPrivKey, 32)))
     { return false; }
     SSFX25519PubKeyFromPrivKey(session->ephemeralPrivKey, x25519Pub);
 
@@ -1801,7 +1806,7 @@ static void _SSFTLSCHrrTranscript(SSFTLSCSession_t *session, SSFHMACHash_t hrrHa
 /* Internal: makes the HRR group's key and builds ClientHello2; false if that fails.             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCBuildCH2(SSFTLSCSession_t *session, uint16_t hrrGroup,
-                             const uint8_t *hrrCookie, uint16_t hrrCookieLen)
+                             const uint8_t *hrrCookieOpt, uint16_t hrrCookieLen)
 {
     uint8_t ecPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
     uint8_t ecPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
@@ -1820,7 +1825,10 @@ static bool _SSFTLSCBuildCH2(SSFTLSCSession_t *session, uint16_t hrrGroup,
     bool keyNow = true;
 
     SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE((hrrCookieOpt != NULL) || (hrrCookieLen == 0u));
+
     sidLen = session->hsScratch.clientHello[38];
+    SSF_ASSERT(sidLen <= sizeof(sid));
 
     /* Wipe ClientHello1's keys and ML-KEM seed: the HRR's group gets new ones */
     _SSF_TLSC_SCRUB_N("ephemeralPrivKey", session->ephemeralPrivKey,
@@ -1835,7 +1843,7 @@ static bool _SSFTLSCBuildCH2(SSFTLSCSession_t *session, uint16_t hrrGroup,
         ecPubLen = _SSF_TLSC_HY_EC_LEN(&hy) + hy.ekSize;
         keyNow = (hy.ecSize == 0u);
         /* Did a key needed now fail to generate? */
-        if (keyNow && !SSFX25519KeyGen(ecPriv, ecPub))
+        if (keyNow && (!SSFX25519KeyGen(ecPriv, ecPub)))
         {
             SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
                                        "HRR: X25519 key gen failed");
@@ -1884,7 +1892,7 @@ static bool _SSFTLSCBuildCH2(SSFTLSCSession_t *session, uint16_t hrrGroup,
     share.pub = hybrid ? NULL : ecPub;
     share.len = (uint16_t)ecPubLen;
     if (!_SSFTLSCBuildClientHello(session, random, sid, sidLen, &share, 1u,
-                                  hrrCookie, hrrCookieLen))
+                                  hrrCookieOpt, hrrCookieLen))
     {
         /* Never send ClientHello2 without the cookie */
         SSF_TLS_TRACE_HS_ERROR(&session->rec.trace,
@@ -1896,9 +1904,9 @@ static bool _SSFTLSCBuildCH2(SSFTLSCSession_t *session, uint16_t hrrGroup,
 #if _SSF_TLSC_HYBRIDS
     /* Is it a hybrid whose key_exchange cannot be made in the reserved share (RFC 10024 4.1)? */
     if (hybrid &&
-        !_SSFTLSCHybridShare(&hy, &session->hsScratch.clientHello[share.at],
-                             session->ephemeralPrivKey, ecPub,
-                             &session->ephemeralPrivKey[SSF_TLSC_PQ_HRR_SEED_AT]))
+        (!_SSFTLSCHybridShare(&hy, &session->hsScratch.clientHello[share.at],
+                              session->ephemeralPrivKey, ecPub,
+                              &session->ephemeralPrivKey[SSF_TLSC_PQ_HRR_SEED_AT])))
     {
         SSF_TLS_TRACE_CRYPTO_ERROR(&session->rec.trace,
                                    "HRR: hybrid key gen failed");
@@ -1944,6 +1952,7 @@ static bool _SSFTLSCTakeHrr(SSFTLSCSession_t *session, const uint8_t *buf, size_
 
     SSF_REQUIRE(session != NULL);
     SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(ptLen >= 4u);
 
     SSF_TLS_TRACE_HS_INFO(&session->rec.trace, "HelloRetryRequest received");
 
@@ -1988,6 +1997,7 @@ static bool _SSFTLSCTakeSH(SSFTLSCSession_t *session, const uint8_t *buf, size_t
 
     SSF_REQUIRE(session != NULL);
     SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(ptLen >= 4u);
 
     SSFTLSTranscriptUpdate(&session->rec.transcript, buf, ptLen);
 
@@ -2030,6 +2040,8 @@ static bool _SSFTLSCTakeSH(SSFTLSCSession_t *session, const uint8_t *buf, size_t
     }
 
     /* Keep the results for the key exchange step: the key share takes ClientHello1's place */
+    SSF_ASSERT(serverPubKey != NULL);
+    SSF_ASSERT(serverPubKeyLen <= sizeof(session->hsScratch.serverShare));
     session->cryptoWork.session = session;
     memcpy(session->hsScratch.serverShare, serverPubKey, serverPubKeyLen);
     session->hsScratchLen = serverPubKeyLen;
@@ -2310,6 +2322,8 @@ bool _SSFTLSCParseEncryptedExtensionsAlpnForTest(SSFTLSCSession_t *session, cons
 {
     uint16_t limit;
 
+    SSF_REQUIRE(session != NULL);
+
     return _SSFTLSCParseEncryptedExtensions(body, bodyLen, true, alertOut, &limit,
                                             session->alpnProtos, session->alpnCount,
                                             &session->alpnChosen);
@@ -2489,6 +2503,7 @@ static void _SSFTLSCClientCertMsgCopy(const SSFTLSCSession_t *s, size_t off, uin
                                       size_t dstSize)
 {
     SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(dstOut != NULL);
 
     SSFTLSRecCertMsgCopy(s->clientChainDer, s->clientChainLens, s->clientChainCount, off,
                          dstOut, dstSize);
@@ -2497,7 +2512,7 @@ static void _SSFTLSCClientCertMsgCopy(const SSFTLSCSession_t *s, size_t off, uin
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: sends a handshake message in records of the send limit; msg NULL is the Certificate */
 /* --------------------------------------------------------------------------------------------- */
-static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uint8_t *msg,
+static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uint8_t *msgOpt,
                                                   size_t msgLen)
 {
     size_t chunk;
@@ -2520,15 +2535,19 @@ static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uin
             n = msgLen - s->certSendOff;
             if (n > chunk) n = chunk;
             /* Is the message in hsBuf itself (an ML-DSA flight)? */
-            if (msg == s->hsBuf)
+            if (msgOpt == s->hsBuf)
             {
                 /* Yes, send it from where it is */
                 piece = &s->hsBuf[s->certSendOff];
             }
-            else if (msg != NULL) memcpy(s->hsBuf, &msg[s->certSendOff], n);
+            else if (msgOpt != NULL)
+            {
+                /* No, stage a copy */
+                memcpy(s->hsBuf, &msgOpt[s->certSendOff], n);
+            }
             else
             {
-                /* The Certificate message is generated from the chain as it is cut */
+                /* No, the Certificate message is generated from the chain as it is cut */
                 _SSFTLSCClientCertMsgCopy(s, s->certSendOff, s->hsBuf, n);
                 SSFTLSTranscriptUpdate(&s->rec.transcript, s->hsBuf, n);
             }
@@ -2538,7 +2557,7 @@ static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uin
         }
         r = SSFTLSRecSendEncOnce(&s->rec, SSF_TLS_CT_HANDSHAKE, piece, n);
         /* Is a staged Finished piece encrypted or failed, so it can be wiped? */
-        if ((msg != NULL) && (msg != s->hsBuf) && (r != SSF_TLS_IO_WANT_WRITE))
+        if ((msgOpt != NULL) && (msgOpt != s->hsBuf) && (r != SSF_TLS_IO_WANT_WRITE))
         {
             _SSF_TLSC_SCRUB_N("clientFlightPiece", s->hsBuf, chunk);
         }
@@ -2551,7 +2570,7 @@ static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uin
 /* Internal: signs content's SHA-256 or SHA-384, as scheme says, with ECDSA or RSA-PSS key k.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCSignHashed(uint16_t scheme, const SSFPKey_t *k, const uint8_t *content,
-                               size_t contentLen, uint8_t *sig, size_t sigSize,
+                               size_t contentLen, uint8_t *sigOut, size_t sigSize,
                                size_t *sigLenOut)
 {
     uint8_t h[SSF_SHA2_384_BYTE_SIZE];
@@ -2563,7 +2582,7 @@ static bool _SSFTLSCSignHashed(uint16_t scheme, const SSFPKey_t *k, const uint8_
 
     SSF_REQUIRE(k != NULL);
     SSF_REQUIRE(content != NULL);
-    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(sigOut != NULL);
     SSF_REQUIRE(sigLenOut != NULL);
 
 #if _SSF_TLSC_ECDSA_SIGN
@@ -2582,13 +2601,13 @@ static bool _SSFTLSCSignHashed(uint16_t scheme, const SSFPKey_t *k, const uint8_
     {
         /* Yes */
         return SSFECDSASign(is256 ? SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384, k->priv, k->privLen,
-                            h, hLen, sig, sigSize, sigLenOut);
+                            h, hLen, sigOut, sigSize, sigLenOut);
     }
 #endif /* _SSF_TLSC_ECDSA_SIGN */
 #if _SSF_TLSC_PSS
     return SSFRSASignPSS(k->rsaDer, k->rsaDerLen,
-                         is256 ? SSF_RSA_HASH_SHA256 : SSF_RSA_HASH_SHA384, h, hLen, sig, sigSize,
-                         sigLenOut);
+                         is256 ? SSF_RSA_HASH_SHA256 : SSF_RSA_HASH_SHA384, h, hLen, sigOut,
+                         sigSize, sigLenOut);
 #else
     return false;
 #endif /* _SSF_TLSC_PSS */
@@ -2600,14 +2619,14 @@ static bool _SSFTLSCSignHashed(uint16_t scheme, const SSFPKey_t *k, const uint8_
 /* Internal: signs content with ML-DSA key k: pure, hedged, the empty context (draft 3.2).       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCSignMldsa(uint16_t scheme, const SSFPKey_t *k, const uint8_t *content,
-                              size_t contentLen, uint8_t *sig, size_t sigSize, size_t *sigLenOut)
+                              size_t contentLen, uint8_t *sigOut, size_t sigSize, size_t *sigLenOut)
 {
     SSFMLDSAParam_t p;
     size_t sigLen;
 
     SSF_REQUIRE(k != NULL);
     SSF_REQUIRE(content != NULL);
-    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(sigOut != NULL);
     SSF_REQUIRE(sigLenOut != NULL);
 
     if (!_SSFTLSCMldsaParam(scheme, &p)) return false;
@@ -2619,13 +2638,13 @@ static bool _SSFTLSCSignMldsa(uint16_t scheme, const SSFPKey_t *k, const uint8_t
     if (k->privLen == SSF_MLDSA_SEED_SIZE)
     {
         /* Yes */
-        return SSFMLDSASignFromSeed(p, k->priv, content, contentLen, NULL, 0, sig, sigSize);
+        return SSFMLDSASignFromSeed(p, k->priv, content, contentLen, NULL, 0, sigOut, sigSize);
     }
     /* No, as its expanded key? */
     if (k->mldsaSk != NULL)
     {
         /* Yes */
-        return SSFMLDSASign(p, k->mldsaSk, k->mldsaSkLen, content, contentLen, NULL, 0, sig,
+        return SSFMLDSASign(p, k->mldsaSk, k->mldsaSkLen, content, contentLen, NULL, 0, sigOut,
                             sigSize);
     }
     /* Neither: not a key ssfpkey made */
@@ -2800,13 +2819,13 @@ static SSF_NOINLINE bool _SSFTLSCClientChainAcceptable(SSFTLSCSession_t *s, cons
                                     "digitalSignature: the server may refuse it");
             }
             /* Does its Extended Key Usage exclude client authentication? */
-            if (cert.hasExtKeyUsage && !cert.ekuClientAuth && !cert.ekuAnyPurpose)
+            if (cert.hasExtKeyUsage && (!cert.ekuClientAuth) && (!cert.ekuAnyPurpose))
             {
                 _SSF_TLSC_CERT_WARN(&s->rec.trace, "Client certificate Extended Key Usage lacks "
                                     "clientAuth: the server may refuse it");
             }
             /* Is it expired or not yet valid, if the time is known? */
-            if (nowValid && !SSFX509IsValid(&cert, now))
+            if (nowValid && (!SSFX509IsValid(&cert, now)))
             {
                 _SSF_TLSC_CERT_WARN(&s->rec.trace, "Client certificate is not valid at the "
                                     "current time: the server may refuse it");
@@ -3428,7 +3447,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvFinSendFin(SSFTLSCSession_t *session)
           _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_UNEXPECTED_MSG); return SSF_TLS_IO_ERROR; }
         /* Bytes after Finished would be under the wrong keys */
         if (!SSFTLSRecHandshakeAtRecordEnd(&session->rec, "Server Finished"))
-            return SSF_TLS_IO_ERROR;
+        { return SSF_TLS_IO_ERROR; }
         SSF_TLS_TRACE_HS_DEBUG(&session->rec.trace, "Server Finished received");
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
         /* Is a corrupted server Finished being simulated? */
@@ -3507,11 +3526,12 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvFinSendFin(SSFTLSCSession_t *session)
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_TLSC_MAGIC               (0x544c5343ul)   /* 'TLSC' */
 
+/* The transport is the session's first member, as _SSFTLSCSelf() needs */
+typedef char _SSFTLSCTransportFirst_t[(offsetof(SSFTLSCSession_t, transport) == 0u) ? 1 : -1];
+
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns the session that owns transport t, its first member                         */
 /* --------------------------------------------------------------------------------------------- */
-typedef char _SSFTLSCTransportFirst_t[(offsetof(SSFTLSCSession_t, transport) == 0u) ? 1 : -1];
-
 static SSFTLSCSession_t *_SSFTLSCSelf(SSFNetTransport_t *t)
 {
     SSFTLSCSession_t *s;
@@ -4027,16 +4047,22 @@ static SSFNetIOResult_t _SSFTLSCPollOpen(SSFNetTransport_t *t)
 bool _SSFTLSCPostHandshakeFeedForTest(SSFTLSCSession_t *session, const uint8_t *rec,
                                       size_t recLen, uint8_t *alertOut, uint8_t *keyUpdateOut)
 {
+    SSF_REQUIRE(session != NULL);
+
     return SSFTLSRecPostHandshakeFeed(&session->rec, rec, recLen, alertOut, keyUpdateOut);
 }
 
 void _SSFTLSCNextTrafficSecretForTest(const SSFTLSCSession_t *session, uint8_t *secretInOut)
 {
+    SSF_REQUIRE(session != NULL);
+
     SSFTLSRecNextTrafficSecret(&session->rec, secretInOut);
 }
 
 bool _SSFTLSCRecordTypeAllowedForTest(const SSFTLSCSession_t *session, uint8_t contentType)
 {
+    SSF_REQUIRE(session != NULL);
+
     return SSFTLSRecRecordTypeAllowed(&session->rec, contentType);
 }
 #endif /* SSF_CONFIG_TLSC_UNIT_TEST */

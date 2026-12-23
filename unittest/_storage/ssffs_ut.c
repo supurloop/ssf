@@ -5421,6 +5421,127 @@ static void _SSFFSUTFormatStays(void)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Arms a wrong bit in read a of header copy 0 of sector i and in read b of copy 1, counted from */
+/* now, each unless SSF_FS_UT_NO_FLIP.                                                           */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_NO_FLIP (99u)
+static void _SSFFSUTFlipHeader(uint16_t i, uint32_t a, uint32_t b)
+{
+    const uint32_t at = ((uint32_t)i * SSF_FS_SECTOR_SIZE) + 9u;
+
+    if (a != SSF_FS_UT_NO_FLIP)
+    {
+        SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, at + SSF_FS_HEADER_COPY_OFFSET(0), a,
+                                        SSF_FS_SIM_READ_FAULT_FLIP, 1));
+    }
+    if (b != SSF_FS_UT_NO_FLIP)
+    {
+        SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, at + SSF_FS_HEADER_COPY_OFFSET(1), b,
+                                        SSF_FS_SIM_READ_FAULT_FLIP, 2));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that wrong bits in reads of a sector's header lose no file (FS-43), plain and      */
+/* encrypted, where the sector has the only header (2 sectors) and not (3): one in any read of   */
+/* each copy, and one in any read of a copy whose other one decayed, leave Mount OK with the     */
+/* file, also after reclaim. A header that Mount finds and then cannot read again gives DEVICE,  */
+/* and the next Mount is OK. Format still outdates a newest header it misread.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTHeaderMisread(void)
+{
+    static const uint8_t *const keys[] =
+    {
+        NULL,
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        _ssfFSUTKey,
+#endif
+    };
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    SSFFSVol_t vol;
+    SSFFSHeader_t hdr;
+    SSFFSOutcome_t outcome;
+    uint32_t a;
+    uint32_t b;
+    uint16_t count;
+    uint16_t at;
+    size_t k;
+    uint8_t n;
+    bool isDecayed;
+    bool more;
+
+    for (k = 0; k < (sizeof(keys) / sizeof(keys[0])); k++)
+    {
+        _ssfFSUTKeyOpt = keys[k];
+        for (count = 2; count <= 3u; count++)
+        {
+            _SSFFSUTFresh(&vol, count);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", SSF_FS_UT_SMALL, 1, SSF_FS_OUTCOME_OK));
+            at = _SSFFSUTEntry(&vol, "a")->current.ext[0].sector;
+            SSFFSUnmount(&vol);
+            if (count == 2u)
+            {
+                /* As a cut after its erase leaves the other sector */
+                memset(&_ssfFSUTMem[(size_t)(1u - at) * SSF_FS_SECTOR_SIZE], 0xff,
+                       SSF_FS_SECTOR_SIZE);
+            }
+            memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+            for (a = 0; a < 10u; a++)
+            {
+                /* Copy 0 has a wrong bit in read a, or with a at 5 or more in every read */
+                isDecayed = (a >= 5u);
+                for (b = 0; b < 5u; b++)
+                {
+                    _SSFFSUTSimInit();
+                    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+                    if (isDecayed) _SSFFSUTHeaderBit(at, (uint8_t)(a & 1u));
+                    if (isDecayed == false) _SSFFSUTFlipHeader(at, a, b);
+                    else if ((a & 1u) == 0u) _SSFFSUTFlipHeader(at, SSF_FS_UT_NO_FLIP, b);
+                    else _SSFFSUTFlipHeader(at, b, SSF_FS_UT_NO_FLIP);
+
+                    SSF_ASSERT(_SSFFSUTMount(&vol, count, &outcome));
+                    _SSFFSUTCheckRead(&vol, "a", SSF_FS_UT_SMALL, 1, SSF_FS_OUTCOME_OK);
+                    for (n = 0, more = true; more && (n < 10u); n++)
+                    { SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL)); }
+                    SSFFSUnmount(&vol);
+                    _ssfFSUTSim.isReadFaultArmed = false;
+                    SSF_ASSERT(_SSFFSUTMount(&vol, count, &outcome));
+                    _SSFFSUTCheckRead(&vol, "a", SSF_FS_UT_SMALL, 1, SSF_FS_OUTCOME_OK);
+                    SSFFSUnmount(&vol);
+                }
+            }
+            if (count != 2u) continue;
+
+            /* The only header reads well at first, then not in two passes */
+            _SSFFSUTSimInit();
+            memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+            _SSFFSUTFlipHeader(at, 1, 0);
+            _SSFFSUTFlipHeader(at, 2, 1);
+            SSF_ASSERT(_SSFFSUTMount(&vol, count, &outcome) == false);
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+            SSF_ASSERT(_SSFFSUTMount(&vol, count, &outcome));
+            _SSFFSUTCheckRead(&vol, "a", SSF_FS_UT_SMALL, 1, SSF_FS_OUTCOME_OK);
+            SSFFSUnmount(&vol);
+        }
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+
+    /* The newest generation is only in the sector Format does not erase */
+    _SSFFSUTFormattedN(3u);
+    SSF_ASSERT(_SSFFSUTGetHeader(2, &hdr));
+    hdr.generation = 5;
+    _SSFFSUTSetHeader(2, &hdr);
+    _SSFFSUTAddFile(2, "old", 1, 100);
+    _SSFFSUTFlipHeader(2, 0, 0);
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 3u, NULL, 0, NULL, NULL));
+    SSF_ASSERT(_SSFFSUTMount(&vol, 3u, &outcome));
+    SSF_ASSERT(vol.generation == 6u);
+    _SSFFSUTCheckAbsent(&vol, "old");
+    SSFFSUnmount(&vol);
+}
+
 /* A 2-sector volume whose app reclaim moves the live records into the reserve (D101) */
 static const SSFFSUTWrite_t _ssfFSUTTwoSec[] =
 {
@@ -11690,6 +11811,7 @@ void SSFFSUnitTest(void)
 #endif
 #if SSF_FS_UT_STD
     _SSFFSUTFormatStays();
+    _SSFFSUTHeaderMisread();
     _SSFFSUTCopyGen();
     _SSFFSUTRemoveRepeat();
     _SSFFSUTRemoveZeroLive();

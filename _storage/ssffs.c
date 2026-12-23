@@ -557,31 +557,39 @@ static SSF_NOINLINE bool _SSFFSIsHeaderAuthentic(const SSFFSVol_t *volOpt, uint1
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if either header copy of sector i decodes to hdrOut, any format version, and is  */
 /* authentic if volOpt is encrypted; counts the copies, 0 to 2, that failed to read in           */
-/* *readErrsOutOpt.                                                                              */
+/* *readErrsOutOpt. If neither is good and one did read, both are read once more: a wrong bit in */
+/* each must not lose the sector (FS-43).                                                        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSReadAnyHeader(void *ctx, const SSFFSVol_t *volOpt, uint16_t i,
                                 SSFFSHeader_t *hdrOut, uint8_t *readErrsOutOpt)
 {
     uint8_t buf[SSF_FS_HEADER_SIZE];
+    uint8_t readErrs = 0;
+    uint8_t pass;
     uint8_t c;
+    bool isFound = false;
 
     SSF_REQUIRE(hdrOut != NULL);
 
-    if (readErrsOutOpt != NULL) *readErrsOutOpt = 0;
-    for (c = 0; c < 2u; c++)
+    for (pass = 0; (pass < 2u) && (isFound == false) && (readErrs < 2u); pass++)
     {
-        /* Did this copy fail to read? */
-        if (SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(c), buf,
-                             sizeof(buf)) == false)
+        readErrs = 0;
+        for (c = 0; (c < 2u) && (isFound == false); c++)
         {
-            /* Yes, count the read error and try the other copy */
-            if (readErrsOutOpt != NULL) (*readErrsOutOpt)++;
-            continue;
+            /* Did this copy fail to read? */
+            if (SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(c), buf,
+                                 sizeof(buf)) == false)
+            {
+                /* Yes, count the read error and try the other copy */
+                readErrs++;
+                continue;
+            }
+            isFound = _SSFFSHeaderDecode(buf, sizeof(buf), hdrOut) &&
+                      _SSFFSIsHeaderAuthentic(volOpt, i, buf, hdrOut);
         }
-        if (_SSFFSHeaderDecode(buf, sizeof(buf), hdrOut) &&
-            _SSFFSIsHeaderAuthentic(volOpt, i, buf, hdrOut)) return true;
     }
-    return false;
+    if (readErrsOutOpt != NULL) *readErrsOutOpt = readErrs;
+    return isFound;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1290,7 +1298,8 @@ static uint8_t _SSFFSMountJudge(SSFFSVol_t *vol, const uint8_t *key, uint16_t i,
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns what sector i's header is under key, decoded to hdrOut unless NONE: the first copy    */
-/* that is ours, else the more telling one. Failed reads are made again under the read guard.    */
+/* that is ours, else the more telling one. Failed reads are made again under the read guard,    */
+/* and both copies are read again if neither decodes (FS-43).                                    */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFFSMountJudgeSector(SSFFSVol_t *vol, const uint8_t *key, uint16_t i,
                                       SSFFSHeader_t *hdrOut, bool *isDerivedInOut)
@@ -1305,6 +1314,7 @@ static uint8_t _SSFFSMountJudgeSector(SSFFSVol_t *vol, const uint8_t *key, uint1
 
     SSF_REQUIRE((vol != NULL) && (hdrOut != NULL));
 
+    memset(hdrOut, 0, sizeof(SSFFSHeader_t));
     if (vol->readGuard == SSF_FS_GUARD_SILENT) return SSF_FS_HDR_NONE;
     for (pass = 0; pass < 2u; pass++)
     {
@@ -1325,7 +1335,8 @@ static uint8_t _SSFFSMountJudgeSector(SSFFSVol_t *vol, const uint8_t *key, uint1
             memcpy(hdrOut, &hdr, sizeof(hdr));
             if (best == SSF_FS_HDR_OURS) return best;
         }
-        if ((isReadErr == false) || (_SSFFSIsReadWorthwhile(vol) == false)) break;
+        /* Is there no reason to read again, or no use? */
+        if (isReadErr ? (_SSFFSIsReadWorthwhile(vol) == false) : (best != SSF_FS_HDR_NONE)) break;
     }
     return best;
 }
@@ -1478,6 +1489,8 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         if (_SSFFSIsRetiring(vol, i)) sec->marks = SSF_FS_MARK_RETIRING;
     }
 
+    /* Did every header of the newest generation, seen above, read badly here? Nothing is lost */
+    if (isEncSet == false) return SSF_FS_OUTCOME_DEVICE;
     /* Does key presence differ from the volume? */
     if (isEnc != (keyOpt != NULL)) return SSF_FS_OUTCOME_KEY;
     return SSF_FS_OUTCOME_OK;

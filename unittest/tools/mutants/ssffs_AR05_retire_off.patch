@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1447,7 +1447,7 @@
+@@ -1486,7 +1486,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
          if (_SSFFSIsHeaderCut(vol, i)) continue;
          sec->state = SSF_FS_SECTOR_DATA;
          /* Was its retirement cut? Obsolete unit 1 may read programmed at a later Mount (FS-37) */
@@ -12,4 +12,4 @@ Caught-by: unit
 +        
      }
  
-     /* Does key presence differ from the volume? */
+     /* Did every header of the newest generation, seen above, read badly here? Nothing is lost */

@@ -1,0 +1,15 @@
+Control: Header copies that do not decode are not read again (FS-43).
+Entry: AR19
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -571,7 +571,7 @@ static bool _SSFFSReadAnyHeader(void *ct
+ 
+     SSF_REQUIRE(hdrOut != NULL);
+ 
+-    for (pass = 0; (pass < 2u) && (isFound == false) && (readErrs < 2u); pass++)
++    for (pass = 0; (pass < 1u) && (isFound == false) && (readErrs < 2u); pass++)
+     {
+         readErrs = 0;
+         for (c = 0; (c < 2u) && (isFound == false); c++)

@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -550,7 +550,7 @@ static bool _SSFFSReadAnyHeader(void *ct
-     SSF_REQUIRE(hdrOut != NULL);
- 
-     if (readErrsOutOpt != NULL) *readErrsOutOpt = 0;
--    for (c = 0; c < 2u; c++)
-+    for (c = 0; c < 1u; c++)
+@@ -574,7 +574,7 @@ static bool _SSFFSReadAnyHeader(void *ct
+     for (pass = 0; (pass < 2u) && (isFound == false) && (readErrs < 2u); pass++)
      {
-         /* Did this copy fail to read? */
-         if (SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(c), buf,
+         readErrs = 0;
+-        for (c = 0; (c < 2u) && (isFound == false); c++)
++        for (c = 0; (c < 1u) && (isFound == false); c++)
+         {
+             /* Did this copy fail to read? */
+             if (SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(c), buf,

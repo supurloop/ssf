@@ -1,0 +1,14 @@
+Control: Mount goes on when every header it found then reads badly (FS-43).
+Entry: AR19
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1490,7 +1490,6 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
+     }
+ 
+     /* Did every header of the newest generation, seen above, read badly here? Nothing is lost */
+-    if (isEncSet == false) return SSF_FS_OUTCOME_DEVICE;
+     /* Does key presence differ from the volume? */
+     if (isEnc != (keyOpt != NULL)) return SSF_FS_OUTCOME_KEY;
+     return SSF_FS_OUTCOME_OK;

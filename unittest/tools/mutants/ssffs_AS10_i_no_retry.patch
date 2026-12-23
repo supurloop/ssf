@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1277,7 +1277,7 @@ static uint8_t _SSFFSMountJudgeSector(SS
-             memcpy(hdrOut, &hdr, sizeof(hdr));
+@@ -1336,7 +1336,7 @@ static uint8_t _SSFFSMountJudgeSector(SS
              if (best == SSF_FS_HDR_OURS) return best;
          }
--        if ((isReadErr == false) || (_SSFFSIsReadWorthwhile(vol) == false)) break;
-+        break;
+         /* Is there no reason to read again, or no use? */
+-        if (isReadErr ? (_SSFFSIsReadWorthwhile(vol) == false) : (best != SSF_FS_HDR_NONE)) break;
++        if (isReadErr || (best != SSF_FS_HDR_NONE)) break;
      }
      return best;
  }

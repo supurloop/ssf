@@ -1,0 +1,15 @@
+Control: Mount with a key does not read header copies that do not decode again (FS-43).
+Entry: AR19
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1336,7 +1336,7 @@ static uint8_t _SSFFSMountJudgeSector(SS
+             if (best == SSF_FS_HDR_OURS) return best;
+         }
+         /* Is there no reason to read again, or no use? */
+-        if (isReadErr ? (_SSFFSIsReadWorthwhile(vol) == false) : (best != SSF_FS_HDR_NONE)) break;
++        if ((isReadErr == false) || (_SSFFSIsReadWorthwhile(vol) == false)) break;
+     }
+     return best;
+ }

@@ -374,8 +374,9 @@ example in `_opt/ssffs_opt.h`):
 
 - **`ctx`** is the pointer given to `SSFFSFormat()` and `SSFFSMount()`.
 - **`READ` retries:** retry transient errors (bus, ECC) inside the port. ssffs reads a slot again
-  once if it fails or does not decode, and a file's data again once if it fails or does not match
-  its CRC, at Mount and in `SSFFSReadFile()`; otherwise, while the flash answers, it takes `false`
+  once if it fails or does not decode, a sector's two header copies again once if neither decodes,
+  and a file's data again once if it fails or does not match its CRC, at Mount and in
+  `SSFFSReadFile()`; otherwise, while the flash answers, it takes `false`
   as a permanent loss of that data: Mount may skip a file or a deletion record, and a later reclaim
   erases what it skipped. A file whose newest version still fails its check at Mount keeps its name
   in the index: before a new name takes that entry it is checked again, and if it reads good it is
@@ -383,7 +384,8 @@ example in `_opt/ssffs_opt.h`):
 - <a id="not-answering"></a>**Flash that stops answering:** when a read fails in `SSFFSMount()` or
   `SSFFSReadFile()`, ssffs reads sector headers until one reads. If one does, only that place is
   bad, and it is read again. If none does, the flash is not answering: the call returns `DEVICE`,
-  writes nothing and treats nothing as lost. A port that reports success with wrong bytes, such as
+  writes nothing and treats nothing as lost. `SSFFSMount()` does the same if every sector header it
+  found reads wrong when it reads them again. A port that reports success with wrong bytes, such as
   all `0xFF` from a chip without power, cannot be told from damage.
 - **`offset`** is relative to the volume, `0` to `sectorCount x SSF_FS_SECTOR_SIZE - 1`; the
   port adds the base address. Erases are sector-aligned; programs are multiples of

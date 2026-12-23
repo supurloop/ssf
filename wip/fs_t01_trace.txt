@@ -160,6 +160,9 @@ AR18  Counter exhaustion is safe
       ssffs_AR18_seq                  _SSFFSUTSequence64
 AR19  A transient bad read does not become a loss in reclaim, Mount or ReadFile
       ssffs_AR19_AR10_mu_noretry      _SSFFSUTReadOnce
+      ssffs_AR19_gone                 _SSFFSUTHeaderMisread
+      ssffs_AR19_hdr                  _SSFFSUTHeaderMisread
+      ssffs_AR19_judge                _SSFFSUTHeaderMisread
       ssffs_AR19_slot                 _SSFFSUTRelocateFlip
       ssffs_AR19_susp                 _SSFFSUTDecayedSource
       ssffs_AR19_twice                argued in the README

@@ -360,9 +360,11 @@ AR18 [D] Counter exhaustion is safe
 AR19 [D] A transient bad read does not become a loss in reclaim, Mount or ReadFile
      Shall: one failed or wrong read of a slot, or of file data at Mount or in ReadFile, is read
        again before the record is treated as lost. A file hidden by a bad read at Mount keeps its
-       entry and is checked again before its entry is reused.
-     Under: F06.
-     Refuted by: a file erased after one bad read of an intact record.
+       entry and is checked again before its entry is reused. A sector's header copies are read
+       again if neither is good, in Format too: one bad read of each, or of one when the other has
+       decayed, loses no sector.
+     Under: F06, F04 with F06 for headers.
+     Refuted by: a file erased after one bad read of an intact record, or of each header copy.
 
 AR20 [D] Flash that does not answer is not a blank volume
      Shall: if no sector header can be read at all, Mount and Format return DEVICE and write

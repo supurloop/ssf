@@ -346,7 +346,7 @@ static SSFNetIOResult_t _SSFNetSockMapIOError(int err, SSFNetIOResult_t wouldBlo
     if (err == EAGAIN) return wouldBlock;
     if (err == EINTR) return wouldBlock;      /* Interrupted before any data moved; retry */
 #endif
-    /* UDP has no connection to close: an ICMP error (Winsock WSAECONNRESET) is ERROR (D02.3) */
+    /* UDP has no connection to close: an ICMP error (Winsock WSAECONNRESET) is ERROR */
     if (type == SSF_NETSOCK_TYPE_UDP) return SSF_NET_IO_ERROR;
     /* Did the peer end or reset the connection? */
     if ((err == SSF_NETSOCK_ECONNRESET) || (err == SSF_NETSOCK_ECONNABORTED) ||
@@ -914,7 +914,7 @@ static SSFNetIOResult_t _SSFNetSockConnectNext(SSFNetSock_t *s)
 
         len = _SSFNetSockAddrPrepare(s, s->addrNext, &sin);
         s->addrNext++;
-        /* A UDP connect() sends nothing: it sets the peer and filters other sources (D02.1) */
+        /* A UDP connect() sends nothing: it sets the peer and filters other sources */
         if (s->type == SSF_NETSOCK_TYPE_UDP)
         { sock = (SSFNetSockHandle_t)socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP); }
         else sock = (SSFNetSockHandle_t)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -1157,11 +1157,11 @@ static SSFNetIOResult_t _SSFNetSockRecv(SSFNetTransport_t *t, uint8_t *bufOut, s
     /* Is this UDP, where a 0 return is an empty datagram rather than the end of a stream? */
     if (s->type == SSF_NETSOCK_TYPE_UDP)
     {
-        /* Yes, an empty datagram is discarded (U03) */
+        /* Yes, an empty datagram is discarded */
         if (rc == 0) return SSF_NET_IO_WANT_READ;
         /* Winsock fills bufOut with the start of a larger datagram, drops the rest, and fails */
         if (SSF_NETSOCK_ERRNO() == SSF_NETSOCK_EMSGSIZE)
-        { *gotOut = (size_t)n; return SSF_NET_IO_SUCCESS; }  /* Truncated, as POSIX does (D02.2) */
+        { *gotOut = (size_t)n; return SSF_NET_IO_SUCCESS; }  /* Truncated, as POSIX does */
         return _SSFNetSockMapIOError(SSF_NETSOCK_ERRNO(), SSF_NET_IO_WANT_READ, s->type);
     }
     if (rc == 0) return SSF_NET_IO_CLOSED;             /* Orderly shutdown by the peer */
@@ -1271,17 +1271,17 @@ static bool _SSFNetSockListen(SSFNetListener_t *l, SSFNetAddr_t *localInOut, uin
     (void)setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char *)&on,
                      (SSFNetSockLen_t)sizeof(on));
 #endif
-    /* Can the socket be bound, made non-blocking and set listening? */
+    /* Did binding, making the socket non-blocking or listening fail? */
     if ((bind(SSF_NETSOCK_FD(sock), (struct sockaddr *)&sin, (SSFNetSockLen_t)sizeof(sin)) != 0) ||
         (_SSFNetSockSetNonBlocking(sock) == false) ||
         (listen(SSF_NETSOCK_FD(sock), (backlog == 0) ? SOMAXCONN : (int)backlog) != 0) ||
         (getsockname(SSF_NETSOCK_FD(sock), (struct sockaddr *)&sin, &len) != 0))
     {
-        /* No, nothing is left open */
+        /* Yes, leave nothing open */
         (void)SSF_NETSOCK_CLOSE(sock);
         return false;
     }
-    /* Yes, report the bound port */
+    /* No, report the bound port */
     localInOut->port = (uint16_t)(((uint16_t)portBytes[0] << 8) | portBytes[1]);
     ls->sock = sock;
     return true;
@@ -1315,11 +1315,12 @@ static SSFNetIOResult_t _SSFNetSockAccept(SSFNetListener_t *l, SSFNetTransport_t
     /* Was no connection taken? */
     if (sock == SSF_NETSOCK_INVALID)
     {
-        /* No, nothing pending, or one the client abandoned before it was taken, is not a failure */
+        /* Yes, was none pending, or did the client abandon it before it was taken? */
         err = SSF_NETSOCK_ERRNO();
         if ((err == SSF_NETSOCK_EWOULDBLOCK) || (err == SSF_NETSOCK_ECONNABORTED) ||
             (err == SSF_NETSOCK_ECONNRESET)) return SSF_NET_IO_WANT_READ;
 #ifndef _WIN32
+        /* Is it one of their POSIX forms, or did a signal interrupt accept()? */
         if ((err == EAGAIN) || (err == EINTR) || (err == EPROTO)) return SSF_NET_IO_WANT_READ;
 #endif
         return SSF_NET_IO_ERROR;

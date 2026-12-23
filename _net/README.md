@@ -108,6 +108,8 @@ Network protocol clients and servers, and the byte stream transport and listener
   glibc. Elsewhere only literal addresses are accepted and `open()` of a name returns false.
 - `close()` during a lookup returns at once. A lookup the OS cannot cancel keeps its slot until it
   finishes and is reclaimed by a later call.
+- A TCP `open()` waits with `select()`, so on POSIX it fails if its descriptor would be `FD_SETSIZE`
+  or above.
 - One socket per instance. The instance must outlive the client that holds its transport.
 - `close()` of a UDP instance discards any queued datagrams; the drain below is TCP only.
 - On Windows, Winsock is started by the first `SSFNetSockInit()` or `SSFNetSockListenerInit()` and

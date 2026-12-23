@@ -354,8 +354,7 @@ static bool _SSFMQTTPktIsTopicLenOk(size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the first strLen bytes of str are well-formed UTF-8 (MQTT 1.5.3) holding none */
-/* of the code points a receiver may close on: U+0000..U+001F, U+007F..U+009F, noncharacters.    */
+/* Returns true if str is well-formed UTF-8 (MQTT 1.5.3) without controls or noncharacters.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMQTTPktIsValidText(SSFCStrIn_t str, size_t strLen)
 {
@@ -368,7 +367,7 @@ static bool _SSFMQTTPktIsValidText(SSFCStrIn_t str, size_t strLen)
     while (strLen > 0)
     {
         if (SSFUTF8DecodeNext(p, strLen, &cp, &n) == false) return false;
-        /* A C0 or C1 control, DEL, or a noncharacter (U+FDD0..U+FDEF, U+xFFFE, U+xFFFF)? */
+        /* Is it a C0 or C1 control, DEL, or a noncharacter (U+FDD0..U+FDEF, U+xFFFE, U+xFFFF)? */
         if ((cp < 0x20u) || ((cp >= 0x7Fu) && (cp <= 0x9Fu)) ||
             ((cp >= 0xFDD0u) && (cp <= 0xFDEFu)) || ((cp & 0xFFFEu) == 0xFFFEu)) return false;
         p += n;
@@ -532,17 +531,17 @@ size_t SSFMQTTPktConnectLen(SSFCStrIn_t clientIdStr, size_t clientIdSize,
     if (passwordOpt != NULL) remaining += (2u + (uint32_t)passwordLen);
     /* At most 10 + 5 * (2 + 65535) bytes, well under the remaining length limit */
     total = (uint32_t)_SSFMQTTPktFixedHeaderLen(remaining) + remaining;
-    /* Does the packet fit a size_t (not on 16-bit targets past 64 KiB)? */
+    /* Is the packet too long for a size_t (16-bit targets past 64 KiB)? */
     if (_SSFMQTTPktFitsSize(total) == false)
     {
-        /* No, it cannot be encoded */
+        /* Yes, it cannot be encoded */
         return 0;
     }
     return (size_t)total;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the encoded PUBLISH length, or 0 if over the protocol maximum or a size_t.           */
+/* Returns the encoded PUBLISH length, or 0 if over the protocol maximum or a size_t.            */
 /* --------------------------------------------------------------------------------------------- */
 size_t SSFMQTTPktPublishLen(size_t topicLen, size_t payloadLen, SSFMQTTCQoS_t qos)
 {
@@ -562,10 +561,10 @@ size_t SSFMQTTPktPublishLen(size_t topicLen, size_t payloadLen, SSFMQTTCQoS_t qo
     }
     remaining += (uint32_t)payloadLen;
     total = (uint32_t)_SSFMQTTPktFixedHeaderLen(remaining) + remaining;
-    /* Does the packet fit a size_t (not on 16-bit targets past 64 KiB)? */
+    /* Is the packet too long for a size_t (16-bit targets past 64 KiB)? */
     if (_SSFMQTTPktFitsSize(total) == false)
     {
-        /* No, it cannot be encoded */
+        /* Yes, it cannot be encoded */
         return 0;
     }
     return (size_t)total;
@@ -850,6 +849,7 @@ bool SSFMQTTPktIsValidTopic(SSFCStrIn_t topicStr, size_t topicSize)
     SSF_REQUIRE(topicSize > 0);
 
     if (SSFStrLen(topicStr, topicSize, &len) == false) return false;
+    /* Is the length or the text illegal? */
     if ((_SSFMQTTPktIsTopicLenOk(len) == false) || (_SSFMQTTPktIsValidText(topicStr, len) == false))
     {
         return false;
@@ -872,6 +872,7 @@ bool SSFMQTTPktIsValidFilter(SSFCStrIn_t filterStr, size_t filterSize)
     SSF_REQUIRE(filterSize > 0);
 
     if (SSFStrLen(filterStr, filterSize, &len) == false) return false;
+    /* Is the length or the text illegal? */
     if ((_SSFMQTTPktIsTopicLenOk(len) == false) ||
         (_SSFMQTTPktIsValidText(filterStr, len) == false)) return false;
     for (i = 0; i < len; i++)

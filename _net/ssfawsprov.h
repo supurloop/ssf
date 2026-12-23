@@ -74,8 +74,7 @@ extern "C" {
 #define SSF_AWSPROV_SUB_PROV_REJECTED (3u)
 #define SSF_AWSPROV_SUB_COUNT         (4u)
 
-/* Longest request topic: $aws/provisioning-templates/<36>/provision/json (9 shorter than the */
-/* longest response topic, .../rejected) */
+/* Longest request topic, .../provision/json: 9 shorter than the longest response topic */
 #define SSF_AWSPROV_MAX_REQ_TOPIC_LEN (SSF_AWSPROV_MAX_TOPIC_SIZE - 1u - 9u)
 
 /* Length of a QoS 1 PUBLISH of a topic of t and a payload of p bytes, as ssfmqttc counts it */
@@ -84,8 +83,7 @@ extern "C" {
     ((SSF_AWSPROV_PUB_REM(t, p) < 128u) ? 1u : ((SSF_AWSPROV_PUB_REM(t, p) < 16384u) ? 2u : \
      ((SSF_AWSPROV_PUB_REM(t, p) < 2097152ul) ? 3u : 4u))))
 
-/* Smallest SSFMQTTCInit rxBlockSize that takes any response the parsers accept, and the */
-/* smallest txBlockSize that takes any request the builders make (any template name) */
+/* Smallest SSFMQTTCInit block sizes for any response the parsers accept and any request built */
 #define SSF_AWSPROV_MIN_RX_BLOCK_SIZE \
     SSF_AWSPROV_PUB_LEN(SSF_AWSPROV_MAX_TOPIC_SIZE - 1u, SSF_AWSPROV_CONFIG_RX_SIZE - 1u)
 #define SSF_AWSPROV_MIN_TX_CSR \
@@ -116,8 +114,7 @@ extern "C" {
 #error SSF_AWSPROV_CONFIG_CERT_DER_SIZE must be at most 65000 (blob size within 16 bits).
 #endif
 
-/* Credentials blob v1: "AWSC", version, curve, privLen, priv, certLen (2, big-endian), */
-/* certDer, nameLen, thingName, certificateId (64), CRC32 (4, big-endian) of all before */
+/* Credentials blob version and largest size; SSFAWSProvCredEncode() gives the layout */
 #define SSF_AWSPROV_CRED_BLOB_VERSION  (1u)
 #define SSF_AWSPROV_CRED_BLOB_MAX_SIZE (4u + 1u + 1u + 1u + SSF_PKEY_MAX_PRIV_SIZE + 2u + \
                                         SSF_AWSPROV_CONFIG_CERT_DER_SIZE + 1u + \
@@ -163,14 +160,11 @@ typedef enum
 {
     SSF_AWSPROV_REASON_MIN = -1,
     SSF_AWSPROV_REASON_NONE,              /* DONE: certificate and thing registered */
-    SSF_AWSPROV_REASON_BUILD,             /* A request could not be built: template name, */
-                                          /* CSR or RegisterThing request too large */
+    SSF_AWSPROV_REASON_BUILD,             /* A request could not be built or is too large */
     SSF_AWSPROV_REASON_REJECTED,          /* AWS rejected with a fatal statusCode */
-    SSF_AWSPROV_REASON_ATTEMPTS,          /* maxAttempts reached on timeouts, retryable */
-                                          /* rejects or connect failures */
+    SSF_AWSPROV_REASON_ATTEMPTS,          /* maxAttempts used: timeout, reject, failed connect */
     SSF_AWSPROV_REASON_BAD_RESPONSE,      /* maxAttempts reached, last response unparseable */
-    SSF_AWSPROV_REASON_TX_REFUSED,        /* maxAttempts reached, last request refused by */
-                                          /* SSFMQTTCTxPublish (txBlockSize or pool) */
+    SSF_AWSPROV_REASON_TX_REFUSED,        /* maxAttempts used, last request refused by ssfmqttc */
     SSF_AWSPROV_REASON_DEADLINE,          /* deadline passed */
     SSF_AWSPROV_REASON_SUBSCRIBE_REFUSED, /* A response filter was refused (claim policy) */
     SSF_AWSPROV_REASON_CONNECT_REFUSED,   /* CONNACK 1, 2, 4 or 5 */
@@ -180,8 +174,7 @@ typedef enum
 /* Start options; everything pointed to must stay valid until the done callback or Stop */
 typedef struct
 {
-    SSFMQTTCOpts_t mqtt;                  /* Claim connection; subsOpt, subCount and willOpt */
-                                          /* must be NULL/0 (the module sets the filters) */
+    SSFMQTTCOpts_t mqtt;                  /* Claim connection; subsOpt, subCount, willOpt NULL/0 */
     SSFCStrIn_t templateName;             /* Provisioning template, 1..36 of [0-9A-Za-z_-] */
     SSFECCurve_t curve;                   /* Device key; used only inside Start */
     const uint8_t *privKey;
@@ -194,13 +187,11 @@ typedef struct
     SSFPortTick_t retryMinWait;           /* > 0. First backoff; doubles per retry */
     SSFPortTick_t retryMaxWait;           /* >= retryMinWait. Backoff cap; jitter [w/2, w] */
     SSFPortTick_t deadline;               /* From Start; 0 => none */
-    SSFPortTick_t tokenLifetime;          /* > 0. Older token at a RegisterThing send => */
-                                          /* back to CreateCertificateFromCsr */
-    uint32_t maxAttempts;                 /* Tries per step for the whole run (sends, connect */
-                                          /* failures); 0 => none. maxAttempts or deadline > 0 */
+    SSFPortTick_t tokenLifetime;          /* > 0. An older token is not sent but asked for anew */
+    uint32_t maxAttempts;                 /* Tries per step for the run; 0 => deadline only */
 } SSFAWSProvOpts_t;
 
-/* Recommended bounds (D4) */
+/* Recommended bounds */
 #define SSF_AWSPROV_DEFAULT_RESPONSE_TIMEOUT (SSF_TICKS_PER_SEC * 10u)
 #define SSF_AWSPROV_DEFAULT_RETRY_MIN_WAIT   (SSF_TICKS_PER_SEC)
 #define SSF_AWSPROV_DEFAULT_RETRY_MAX_WAIT   (SSF_TICKS_PER_SEC * 60u)
@@ -224,11 +215,7 @@ typedef struct
 /* Done callback; isDone is reason == NONE. Runs on the app thread. */
 typedef void (*SSFAWSProvDoneFn_t)(void *ctx, bool isDone, const SSFAWSProvResult_t *result);
 
-/* Operational credentials: the device key, the issued certificate and its names. Holds the */
-/* private key, so wipe it with SSFAWSProvCredWipe. Not copyable: cert and chain point into */
-/* certDer. After SSFAWSProvApplyTLS the session points into it: clear the session's client */
-/* certificate (SSFTLSCSetClientCert(s, NULL, NULL, 0, NULL)) or SSFTLSCDeInit it before a  */
-/* Wipe, a new Decode into it, or freeing it. */
+/* Operational credentials, private key included; not copyable: cert and chain point into it */
 typedef struct
 {
     SSFPKey_t key;
@@ -301,32 +288,28 @@ bool SSFAWSProvBuildCsrRequest(SSFECCurve_t curve, const uint8_t *privKey, size_
                                size_t scratchSize, char *reqStrOut, size_t reqStrSize,
                                size_t *reqStrLenOut);
 
-/* Provisioning state machine; SSFSMInit() first. One run at a time (ssfmqttc is a singleton). */
-/* Every call and callback is on the app thread that runs SSFSMTask() and SSFMQTTCTask().      */
+/* Provisioning state machine; SSFSMInit() first. One run at a time, all on the app thread */
 void SSFAWSProvInit(void);
 /* After the run has ended and ssfmqttc reported STOPPED */
 void SSFAWSProvDeInit(void);
-/* Pass these to SSFMQTTCInit (contexts NULL); ssfmqttc STOPPED. doneFn is called once, */
-/* possibly before Start returns (reason BUILD); then work is wiped and ssfmqttc stopped. */
-/* doneFn must not call Start or Stop; start a new run after ssfmqttc reports STOPPED.    */
+/* doneFn is called once, possibly before Start returns, and must not call Start or Stop */
 void SSFAWSProvStart(SSFAWSProvWork_t *work, const SSFAWSProvOpts_t *opts,
                      SSFAWSProvDoneFn_t doneFn, void *doneCtxOpt,
                      SSFMQTTCEventFn_t appEventFnOpt, void *appEventCtxOpt);
 /* Ends a run with no done callback: work is wiped before return, ssfmqttc stops after */
 void SSFAWSProvStop(void);
 bool SSFAWSProvIsStarted(void);
+/* The callbacks to pass to SSFMQTTCInit, contexts NULL */
 bool SSFAWSProvRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish);
 void SSFAWSProvEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason);
 
-/* Credentials: from a DONE result (in doneFn) and the device key (32 bytes for P-256, 48 for  */
-/* P-384); false if they don't match or a field fails Decode's rules                          */
+/* From a DONE result, in doneFn, and the device key; false if they don't match */
 bool SSFAWSProvCredFromResult(const SSFAWSProvResult_t *result, SSFECCurve_t curve,
                               const uint8_t *priv, size_t privLen, SSFAWSProvCred_t *credOut);
 /* The blob holds the private key: store it as a secret. blobOut zeroed on false. */
 bool SSFAWSProvCredEncode(const SSFAWSProvCred_t *cred, uint8_t *blobOut, size_t blobSize,
                           size_t *blobLenOut);
-/* Checks the CRC, each field's format, that the certificate parses and is for the key (not   */
-/* its CA signature, nor certificateId against the certificate); credOut zeroed on false     */
+/* Checks the CRC, the fields and that the certificate is for the key; credOut zeroed on false */
 bool SSFAWSProvCredDecode(const uint8_t *blob, size_t blobLen, SSFAWSProvCred_t *credOut);
 /* Sets cred as the session's client certificate and key; cred must outlive that use */
 bool SSFAWSProvApplyTLS(SSFTLSCSession_t *session, SSFAWSProvCred_t *cred);

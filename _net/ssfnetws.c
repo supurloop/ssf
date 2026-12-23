@@ -439,24 +439,24 @@ static void _SSFNetWSOweClose(SSFNetWSSession_t *ws, const uint8_t *codeOpt)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if b is an acceptable first header byte: no RSV bit, BIN, CONT or a control      */
-/* opcode, and FIN set on a control frame.                                                       */
+/* Returns true if b, a frame's first header byte, is one a server may send here, else false.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNetWSRxFirstByteOK(uint8_t b)
 {
     uint8_t op = (uint8_t)(b & SSF_NETWS_OPCODE_MASK);
 
     if ((b & SSF_NETWS_RSV_MASK) != 0) return false;            /* No extension negotiated */
+    /* Is it text (not allowed, MQTT 6.0) or a reserved opcode? */
     if ((op != SSF_NETWS_OP_CONT) && (op != SSF_NETWS_OP_BIN) && (op != SSF_NETWS_OP_CLOSE) &&
         (op != SSF_NETWS_OP_PING) && (op != SSF_NETWS_OP_PONG))
-    { return false; }                                           /* Text (MQTT 6.0) or reserved */
+    { return false; }
+    /* Is it a fragmented control frame? */
     if ((SSF_NETWS_OP_IS_CONTROL(op)) && ((b & SSF_NETWS_FIN) == 0)) return false;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Takes the complete header of need bytes: sets the payload length, opcode and FIN, and applies */
-/* the fragmentation rule. Returns false on a protocol violation.                                */
+/* Takes a complete header and applies the fragmentation rule; false on a protocol violation.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNetWSRxHeaderDone(SSFNetWSSession_t *ws, uint8_t len7, uint8_t need)
 {
@@ -478,8 +478,7 @@ static bool _SSFNetWSRxHeaderDone(SSFNetWSSession_t *ws, uint8_t len7, uint8_t n
     ws->rxHdrLen = 0;
     ws->rxCtlLen = 0;
 
-    /* Fragmentation (RFC 6455 5.4): a message starts with BIN and goes on with CONT */
-    /* Does this frame start a message? */
+    /* Does this frame start a message, which only CONT frames may go on with (RFC 6455 5.4)? */
     if (ws->rxOpcode == SSF_NETWS_OP_BIN)
     {
         /* Yes, one must not already be in progress */
@@ -488,7 +487,7 @@ static bool _SSFNetWSRxHeaderDone(SSFNetWSSession_t *ws, uint8_t len7, uint8_t n
     }
     else if (ws->rxOpcode == SSF_NETWS_OP_CONT)
     {
-        /* No, it continues one that must be in progress */
+        /* No, it continues one, which must be in progress */
         if (ws->isInMessage == false) return false;
         if (ws->rxIsFin) ws->isInMessage = false;
     }
@@ -562,6 +561,7 @@ static uint16_t _SSFNetWSRxControlDone(SSFNetWSSession_t *ws)
             /* Yes, only codes an endpoint may send (7.4.1, 7.4.2); 1005, 1006, 1015 never are */
             uint16_t code = (uint16_t)(((uint16_t)ws->rxCtl[0] << 8) | ws->rxCtl[1]);
 
+            /* Is it any other code? */
             if (!(((code >= 1000u) && (code <= 1003u)) || ((code >= 1007u) && (code <= 1014u)) ||
                   ((code >= 3000u) && (code <= 4999u))))
             { return SSF_NETWS_CLOSE_PROTOCOL; }
@@ -590,8 +590,7 @@ static SSFNetIOResult_t _SSFNetWSRxFail(SSFNetWSSession_t *ws, SSFNetIOResult_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fails recv() on a server violation with a best-effort Close of code (RFC 6455 7.1.7): 1002    */
-/* for a protocol error, 1007 for a Close reason that is not UTF-8.                              */
+/* Fails recv() on a server violation with a best-effort Close of code (RFC 6455 7.1.7).         */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFNetWSRxProtocolFail(SSFNetWSSession_t *ws, uint16_t code, size_t got,
                                                 size_t *gotOut)
@@ -723,9 +722,7 @@ static SSFNetIOResult_t _SSFNetWSSend(SSFNetTransport_t *t, const uint8_t *buf, 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Refills the empty staging buffer for recv(): WANT_READ to stop (payload already in hand, the  */
-/* read budget spent, or the inner would block), SUCCESS once bytes are staged, or the inner's   */
-/* failure.                                                                                      */
+/* Refills the empty staging buffer; WANT_READ if recv() is to stop, else SUCCESS or a failure.  */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFNetWSRxFill(SSFNetWSSession_t *ws, size_t got, uint32_t *readsInOut)
 {
@@ -735,11 +732,13 @@ static SSFNetIOResult_t _SSFNetWSRxFill(SSFNetWSSession_t *ws, size_t got, uint3
     SSF_REQUIRE(ws != NULL);
     SSF_REQUIRE(readsInOut != NULL);
 
+    /* Is there payload to return already, or is the read budget spent? */
     if ((got > 0) || (*readsInOut >= SSF_NETWS_RECV_MAX_READS)) return SSF_NET_IO_WANT_READ;
     (*readsInOut)++;
     ws->hsPos = 0;
     ws->hsLen = 0;
     r = ws->inner->recv(ws->inner, ws->hsBuf, sizeof(ws->hsBuf), &n);
+    /* Would the inner transport block? */
     if ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)) return SSF_NET_IO_WANT_READ;
     if (r != SSF_NET_IO_SUCCESS) return r;
     SSF_ASSERT((n >= 1u) && (n <= sizeof(ws->hsBuf)));
@@ -748,8 +747,7 @@ static SSFNetIOResult_t _SSFNetWSRxFill(SSFNetWSSession_t *ws, size_t got, uint3
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Takes the current frame's payload bytes from the staging buffer: a control frame's into       */
-/* rxCtl, a data frame's into bufOut at *gotInOut, up to bufSize.                                */
+/* Moves the current frame's staged payload to rxCtl (control) or to bufOut at *gotInOut (data). */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNetWSRxPayload(SSFNetWSSession_t *ws, uint8_t *bufOut, size_t bufSize,
                                size_t *gotInOut)

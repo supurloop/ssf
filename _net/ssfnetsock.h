@@ -58,7 +58,7 @@ typedef enum
 {
     SSF_NETSOCK_TYPE_MIN = -1,
     SSF_NETSOCK_TYPE_TCP,            /* Byte stream */
-    SSF_NETSOCK_TYPE_UDP,            /* Datagrams; see the datagram rules in ssfnet.h */
+    SSF_NETSOCK_TYPE_UDP,            /* Datagrams; see the rules in _net/README.md */
     SSF_NETSOCK_TYPE_MAX
 } SSFNetSockType_t;
 
@@ -95,8 +95,7 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-/* Prepares the instance as a TCP or UDP transport. Pass &s->transport to the client. A TCP open */
-/* waits with select(), so on POSIX it fails if its descriptor would be FD_SETSIZE or above.     */
+/* Prepares the instance as a TCP or UDP transport. Pass &s->transport to the client. */
 void SSFNetSockInit(SSFNetSock_t *s, SSFNetSockType_t type);
 
 /* Closes any open connection and releases the instance. */

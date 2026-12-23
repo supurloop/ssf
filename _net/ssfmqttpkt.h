@@ -142,12 +142,10 @@ void SSFMQTTPktEncodePubAck(uint8_t *bufOut, size_t bufSize, size_t *lenOut, uin
 void SSFMQTTPktEncodePingReq(uint8_t *bufOut, size_t bufSize, size_t *lenOut);
 void SSFMQTTPktEncodeDisconnect(uint8_t *bufOut, size_t bufSize, size_t *lenOut);
 
-/* Encoded PUBLISH length for a valid topic of topicLen bytes, or 0 if over the protocol max */
-/* or a size_t; payloadLen may be any value, no sum wraps.                                     */
+/* Encoded PUBLISH length for any payloadLen, or 0 if over the protocol maximum or a size_t. */
 size_t SSFMQTTPktPublishLen(size_t topicLen, size_t payloadLen, SSFMQTTCQoS_t qos);
 
-/* Encoded length of the CONNECT that SSFMQTTPktEncodeConnect() would produce for these args, */
-/* or 0 if it does not fit a size_t (16-bit targets).                                          */
+/* Length SSFMQTTPktEncodeConnect() would produce for these arguments, or 0 if over a size_t. */
 size_t SSFMQTTPktConnectLen(SSFCStrIn_t clientIdStr, size_t clientIdSize,
                             const SSFMQTTPktWill_t *willOpt, size_t willTopicSize,
                             SSFCStrIn_t usernameStrOpt, size_t usernameSize,
@@ -162,8 +160,7 @@ bool SSFMQTTPktDecodePubAck(const uint8_t *pkt, size_t pktLen, uint16_t *packetI
 bool SSFMQTTPktDecodePublish(const uint8_t *pkt, size_t pktLen, SSFMQTTPktPublish_t *pubOut);
 bool SSFMQTTPktDecodePingResp(const uint8_t *pkt, size_t pktLen);
 
-/* Outbound string validation: UTF-8 without U+0000..U+001F, U+007F..U+009F or noncharacters  */
-/* (1.5.3), 1..65535 bytes, wildcards placed per 4.7.1.                                         */
+/* Outbound text: UTF-8 without controls or noncharacters, 1..65535 bytes, wildcards per 4.7.1. */
 bool SSFMQTTPktIsValidTopic(SSFCStrIn_t topicStr, size_t topicSize);
 bool SSFMQTTPktIsValidFilter(SSFCStrIn_t filterStr, size_t filterSize);
 

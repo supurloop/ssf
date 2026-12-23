@@ -84,6 +84,7 @@ bool SSFAWSProvTemplateNameIsValid(SSFCStrIn_t nameStr, size_t nameSize)
     SSF_REQUIRE(nameStr != NULL);
 
     if (SSFStrLen(nameStr, nameSize, &len) == false) return false;
+    /* Is the name empty or longer than AWS allows? */
     if ((len < 1u) || (len >= SSF_AWSPROV_TEMPLATE_NAME_SIZE)) return false;
     for (i = 0; i < len; i++)
     {
@@ -215,6 +216,7 @@ static bool _SSFAWSProvIsLowerHex(const char *str, size_t len)
 
     for (i = 0; i < len; i++)
     {
+        /* Is it outside 0-9 and a-f? */
         if (((str[i] < '0') || (str[i] > '9')) && ((str[i] < 'a') || (str[i] > 'f')))
         {
             return false;
@@ -232,22 +234,24 @@ static bool _SSFAWSProvCertKeyIs(const SSFX509Cert_t *cert, SSFECCurve_t curve,
     SSF_REQUIRE(cert != NULL);
     SSF_REQUIRE(pubKey != NULL);
 
-    /* Is the certificate key on the device key's curve? */
+    /* Is the device key on P-384? */
     if (curve == SSF_EC_CURVE_P384)
     {
-        /* Yes if it is a P-384 key */
+        /* Yes, the certificate's key must be too */
         if (SSFX509KeyAlg(cert, NULL) != SSF_X509_KEY_ALG_P384) return false;
     }
     else
     {
-        /* Yes if it is a P-256 key */
+        /* No, the certificate's key must be on P-256 */
         if (SSFX509KeyAlg(cert, NULL) != SSF_X509_KEY_ALG_P256) return false;
     }
+    /* Is its algorithm other than id-ecPublicKey? */
     if ((cert->pubKeyAlgOidRawLen != sizeof(_SSFAWSProvOidEC)) ||
         (memcmp(cert->pubKeyAlgOidRaw, _SSFAWSProvOidEC, sizeof(_SSFAWSProvOidEC)) != 0))
     {
         return false;
     }
+    /* Is the key not whole bytes, or of another length? */
     if ((cert->pubKeyUnusedBits != 0u) || (cert->pubKeyLen != pubKeyLen)) return false;
     return (memcmp(cert->pubKey, pubKey, pubKeyLen) == 0);
 }
@@ -275,8 +279,9 @@ static bool _SSFAWSProvCsrAcceptedFields(char *rxBuf, size_t rxBufSize, size_t p
     SSF_REQUIRE(pubKey != NULL);
     SSF_REQUIRE(acceptedOut != NULL);
 
-    /* certificateId: exactly 64 lowercase hex characters */
+    /* certificateId */
     if (_SSFAWSProvStrSpan(rxBuf, "certificateId", &start, &len) == false) return false;
+    /* Is it other than exactly 64 lowercase hex characters? */
     if ((len != SSF_AWSPROV_CERT_ID_LEN) || (_SSFAWSProvIsLowerHex(&rxBuf[start], len) == false))
     {
         return false;
@@ -289,6 +294,7 @@ static bool _SSFAWSProvCsrAcceptedFields(char *rxBuf, size_t rxBufSize, size_t p
     {
         return false;
     }
+    /* Is the token empty or too long to keep? */
     if ((len == 0u) || (len >= sizeof(acceptedOut->token))) return false;
     memcpy(acceptedOut->token, &rxBuf[start], len);
     acceptedOut->token[len] = 0;
@@ -434,6 +440,7 @@ static bool _SSFAWSProvRegFn(char *jsStrOut, size_t jsStrSize, size_t start, siz
     {
         return false;
     }
+    /* Is there too little room for the token and its quotes? */
     if (((jsStrSize - start) < 2u) || (r->tokenLen > ((jsStrSize - start) - 2u))) return false;
     jsStrOut[start] = '"';
     memcpy(&jsStrOut[start + 1u], r->tokenStr, r->tokenLen);
@@ -465,6 +472,7 @@ static bool _SSFAWSProvParamsOutside(const SSFAWSProvParam_t *paramsOpt, size_t 
 
     for (i = 0; i < paramCount; i++)
     {
+        /* Does the key or the value overlap buf? */
         if ((_SSFAWSProvIsDisjoint(paramsOpt[i].keyStr, (strlen(paramsOpt[i].keyStr) + 1u), buf,
                                    bufSize) == false) ||
             (_SSFAWSProvIsDisjoint(paramsOpt[i].valueStr, (strlen(paramsOpt[i].valueStr) + 1u),
@@ -515,6 +523,7 @@ bool SSFAWSProvBuildRegisterRequest(const char *tokenStr, size_t tokenLen,
     }
     for (i = 0; i < paramCount; i++)
     {
+        /* Is the key or the value not ASCII? */
         if ((_SSFAWSProvIsAscii(paramsOpt[i].keyStr) == false) ||
             (_SSFAWSProvIsAscii(paramsOpt[i].valueStr) == false)) goto done;
     }
@@ -527,8 +536,9 @@ bool SSFAWSProvBuildRegisterRequest(const char *tokenStr, size_t tokenLen,
         goto done;
     }
 
-    /* The result must be valid JSON whose token member is exactly tokenStr */
+    /* The result must be valid JSON with a token member */
     if (_SSFAWSProvStrSpan(reqStrOut, SSF_AWSPROV_TOKEN_KEY, &start, &len) == false) goto done;
+    /* Is the member not exactly tokenStr? */
     if ((len != tokenLen) || (memcmp(&reqStrOut[start], tokenStr, tokenLen) != 0)) goto done;
     *reqStrLenOut = end;
     ok = true;
@@ -556,6 +566,7 @@ static bool _SSFAWSProvIsThingName(const char *str, size_t len)
     for (i = 0; i < len; i++)
     {
         c = str[i];
+        /* Is it outside [a-zA-Z0-9:_-]? */
         if (((c < 'a') || (c > 'z')) && ((c < 'A') || (c > 'Z')) && ((c < '0') || (c > '9')) &&
             (c != ':') && (c != '_') && (c != '-')) return false;
     }
@@ -579,8 +590,9 @@ static bool _SSFAWSProvRegAcceptedFields(const char *rxBuf, char *thingNameOut,
     SSF_REQUIRE(rxBuf != NULL);
     SSF_REQUIRE(thingNameOut != NULL);
 
-    /* thingName: 1..THING_NAME_SIZE - 1 raw characters of [a-zA-Z0-9:_-], so no escapes */
+    /* thingName: raw characters of [a-zA-Z0-9:_-], so no escapes */
     if (_SSFAWSProvStrSpan(rxBuf, "thingName", &start, &len) == false) return false;
+    /* Is it empty or too long? */
     if ((len == 0u) || (len >= SSF_AWSPROV_CONFIG_THING_NAME_SIZE) || (len >= thingNameSize))
     {
         return false;
@@ -668,6 +680,7 @@ static void _SSFAWSProvSanitize(char *strInOut, size_t strLen)
 
     for (i = 0; i < strLen; i++)
     {
+        /* Is it not printable ASCII? */
         if (((uint8_t)strInOut[i] < 0x20u) || ((uint8_t)strInOut[i] > 0x7Eu)) strInOut[i] = '?';
     }
 }
@@ -694,14 +707,16 @@ static bool _SSFAWSProvRejectedFields(const char *rxBuf, uint16_t *statusCodeOut
     SSF_REQUIRE(errorMessageOut != NULL);
     SSF_REQUIRE(errorMessageSize > 0u);
 
-    /* statusCode: exactly three digits, 100..599, no sign, fraction or exponent */
+    /* statusCode */
     _SSFAWSProvPath(path, sizeof(path), "statusCode");
     if (SSFJsonMessage(rxBuf, &index, &start, &end, path, 0, &jt) == false) return false;
+    /* Is it other than a number of exactly three characters? */
     if ((jt != SSF_JSON_TYPE_NUMBER) || (((end - start) + 1u) != SSF_AWSPROV_STATUS_LEN))
     {
         return false;
     }
     d = &rxBuf[start];
+    /* Is it outside 100..599, or written with a sign, fraction or exponent? */
     if ((d[0] < '1') || (d[0] > '5') || (d[1] < '0') || (d[1] > '9') || (d[2] < '0') ||
         (d[2] > '9')) return false;
 
@@ -862,6 +877,7 @@ static bool _SSFAWSProvSubjectOutside(const SSFX509GenName_t *subjectOpt, const 
     f[5] = subjectOpt->l;
     for (i = 0; i < (sizeof(f) / sizeof(f[0])); i++)
     {
+        /* Is the string given and does it start inside buf? */
         if ((f[i] != NULL) && (_SSFAWSProvIsDisjoint(f[i], 1u, buf, bufSize) == false))
         {
             return false;
@@ -1140,10 +1156,7 @@ static bool _SSFAWSProvIsOutOfTries(const SSFAWSProvWork_t *w)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Moves to step with a fresh backoff. Each step's try count runs for the whole run, so going    */
-/* back to the CSR step on an old token can't reset them: every lap costs both steps a try.      */
-/* Nothing is stored here (a try acts on a stored response before it can change the step); the   */
-/* clear keeps it that way.                                                                      */
+/* Moves to step with a fresh backoff; its try count runs on, which bounds going back and forth. */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAWSProvSetStep(SSFAWSProvWork_t *w, uint8_t step)
 {
@@ -1207,9 +1220,7 @@ static void _SSFAWSProvArmTimer(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Moves to next; into the current state it re-arms the state's timer in place instead.          */
-/* Re-arming happens only from substate handlers, so the timer still belongs to the substate;    */
-/* the super calls it only for WAIT_READY, which has no timer.                                   */
+/* Moves to next, or if already there re-arms the state's timer in place (no self transition).   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAWSProvGo(SSFSMHandler_t next)
 {
@@ -1243,13 +1254,10 @@ static void _SSFAWSProvTry(void)
 
     SSF_REQUIRE(w != NULL);
 
-    /* Is an answer stored with its event still queued (READY or the backoff's end got there */
-    /* first; with thread support 0 READY comes before an answer read with its SUBACK)? */
+    /* Is an answer stored whose event is still queued behind READY or the backoff's end? */
     if (w->response != SSF_AWSPROV_RSP_NONE)
     {
-        /* Yes, it answers this step: act on it rather than send again, so an old token can't */
-        /* drop an accepted RegisterThing (AWS has activated that certificate). Its event then */
-        /* finds nothing stored and is ignored. */
+        /* Yes, act on it: a resend could drop an accepted RegisterThing; its event is ignored */
         _SSFAWSProvOnResponse();
         return;
     }
@@ -1397,8 +1405,7 @@ static void _SSFAWSProvSuperActive(SSFSMEventId_t eid, const SSFSMData_t *data,
         if (_SSFAWSProvIsOutOfTries(w)) _SSFAWSProvEnd(SSF_AWSPROV_REASON_ATTEMPTS);
         break;
     case SSF_SM_EVENT_AWSPROV_LINK_LOST:
-        /* The response, if any, is lost with the clean session; resend after READY. BACKOFF */
-        /* keeps its wait; in WAIT_READY this is a no-op (no timer to re-arm). */
+        /* Any response is lost with the clean session; resend after READY (a backoff goes on) */
         w->lastFail = SSF_AWSPROV_FAIL_CONNECT;
         _SSFAWSProvGo(_SSFAWSProvStateWaitReady);
         break;
@@ -1500,7 +1507,7 @@ void SSFAWSProvDeInit(void)
 {
     SSF_REQUIRE(_awsprov.magic == SSF_AWSPROV_INIT_MAGIC);
     SSF_REQUIRE(_awsprov.isStarted == false);
-    SSF_REQUIRE(_awsprov.state == _SSFAWSProvStateIdle);   /* A queued STOP has been handled */
+    SSF_REQUIRE(_awsprov.state == _SSFAWSProvStateIdle);
 
     SSFSMDeInitHandler(SSF_SM_AWSPROV);
     memset(&_awsprov, 0, sizeof(_awsprov));
@@ -1523,6 +1530,7 @@ static bool _SSFAWSProvParamsAreValid(const SSFAWSProvOpts_t *opts)
     }
     for (i = 0; i < opts->paramCount; i++)
     {
+        /* Is a key or value missing? */
         if ((opts->paramsOpt[i].keyStr == NULL) || (opts->paramsOpt[i].valueStr == NULL))
         { return false; }
     }
@@ -1530,8 +1538,7 @@ static bool _SSFAWSProvParamsAreValid(const SSFAWSProvOpts_t *opts)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the timeouts, waits and token lifetime are in range and attempts or a         */
-/* deadline bound the run, else false.                                                           */
+/* Returns true if the times are in range and attempts or a deadline bound the run, else false.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFAWSProvTimesAreValid(const SSFAWSProvOpts_t *opts)
 {
@@ -1572,8 +1579,7 @@ static bool _SSFAWSProvPrepare(SSFAWSProvWork_t *w)
                              SSF_AWSPROV_TEMPLATE_NAME_SIZE) == false) return false;
     if (SSFECDSAPubKeyFromPrivKey(w->opts.curve, w->opts.privKey, w->opts.privKeyLen, w->pub,
                                   sizeof(w->pub), &w->pubLen) == false) return false;
-    /* The rx copy is idle until a response arrives, so it is the CSR scratch; the builder */
-    /* refuses a CSR that doesn't fit it or csrReq */
+    /* The rx copy is idle until a response arrives, so it is the CSR scratch */
     ok = SSFAWSProvBuildCsrRequest(w->opts.curve, w->opts.privKey, w->opts.privKeyLen,
                                    w->opts.subjectOpt, (uint8_t *)w->rx, sizeof(w->rx), w->csrReq,
                                    sizeof(w->csrReq), &w->csrReqLen);
@@ -1599,7 +1605,7 @@ void SSFAWSProvStart(SSFAWSProvWork_t *work, const SSFAWSProvOpts_t *opts,
 {
     SSF_REQUIRE(_awsprov.magic == SSF_AWSPROV_INIT_MAGIC);
     SSF_REQUIRE(_awsprov.isStarted == false);
-    SSF_REQUIRE(_awsprov.work == NULL);                    /* Not from inside doneFn */
+    SSF_REQUIRE(_awsprov.work == NULL);
     SSF_REQUIRE(work != NULL);
     SSF_REQUIRE(opts != NULL);
     SSF_REQUIRE(doneFn != NULL);
@@ -1617,10 +1623,10 @@ void SSFAWSProvStart(SSFAWSProvWork_t *work, const SSFAWSProvOpts_t *opts,
     _awsprov.appEventCtx = appEventCtxOpt;
     _awsprov.isStarted = true;
     _SSFAWSProvSetStep(work, SSF_AWSPROV_STEP_CSR);
-    /* Can every request be built? */
+    /* Did building the topics or the CSR request fail? */
     if (_SSFAWSProvPrepare(work) == false)
     {
-        /* No, end now; ssfmqttc was never started */
+        /* Yes, end now; ssfmqttc was never started */
         _SSFAWSProvFinish(SSF_AWSPROV_REASON_BUILD);
         return;
     }
@@ -1768,7 +1774,7 @@ void SSFAWSProvEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
     default:
         break;
     }
-    /* Only during a run: after it nothing may stay queued, so the app can DeInit at once */
+    /* Is it for a run? After one nothing may stay queued, so the app can DeInit at once */
     if (_awsprov.isStarted && (eid != SSF_SM_EVENT_MAX)) SSFSMPutEvent(SSF_SM_AWSPROV, eid);
     if (_awsprov.appEventFn != NULL) _awsprov.appEventFn(_awsprov.appEventCtx, event, reason);
 }
@@ -1841,7 +1847,7 @@ bool SSFAWSProvCredFromResult(const SSFAWSProvResult_t *result, SSFECCurve_t cur
     size_t nameLen;
 
     SSF_REQUIRE(result != NULL);
-    SSF_REQUIRE(result->certOpt != NULL);                   /* A DONE result */
+    SSF_REQUIRE(result->certOpt != NULL);
     SSF_REQUIRE(result->thingNameOpt != NULL);
     SSF_REQUIRE(((curve == SSF_EC_CURVE_P256) && (privLen == 32u)) ||
                 ((curve == SSF_EC_CURVE_P384) && (privLen == 48u)));
@@ -1853,10 +1859,11 @@ bool SSFAWSProvCredFromResult(const SSFAWSProvResult_t *result, SSFECCurve_t cur
 
     acc = result->certOpt;
     memset(credOut, 0, sizeof(*credOut));
-    /* The same field rules Decode applies, so what is kept here decodes at the next boot */
+    /* Take the name's length, one past the limit if it is too long */
     nameLen = 0;
     while ((nameLen < sizeof(credOut->thingName)) && (result->thingNameOpt[nameLen] != 0))
     { nameLen++; }
+    /* Would Decode refuse any of these fields at the next boot? */
     if ((_SSFAWSProvCredNamesAreValid(result->thingNameOpt, nameLen,
                                       acc->certificateId) == false) ||
         (acc->certificateId[SSF_AWSPROV_CRED_ID_LEN] != 0) ||
@@ -1865,10 +1872,10 @@ bool SSFAWSProvCredFromResult(const SSFAWSProvResult_t *result, SSFECCurve_t cur
     credOut->certDerLen = acc->certDerLen;
     memcpy(credOut->thingName, result->thingNameOpt, nameLen + 1u);
     memcpy(credOut->certificateId, acc->certificateId, sizeof(credOut->certificateId));
-    /* Is the certificate for this key? */
+    /* Is the certificate not for this key? */
     if (_SSFAWSProvCredFinish(credOut, curve, priv, privLen) == false)
     {
-        /* No */
+        /* Yes, keep nothing */
         SSFAWSProvCredWipe(credOut);
         return false;
     }
@@ -1943,15 +1950,16 @@ static bool _SSFAWSProvCredParse(const uint8_t *blob, size_t blobLen, SSFAWSProv
     SSF_REQUIRE(blob != NULL);
     SSF_REQUIRE(credOut != NULL);
 
-    /* Long enough for every fixed field, and the CRC matches? */
+    /* Is it too short for every fixed field? */
     if (blobLen < (SSF_AWSPROV_CRED_MAGIC_LEN + 3u + 2u + 1u + SSF_AWSPROV_CRED_ID_LEN +
                    SSF_AWSPROV_CRED_CRC_LEN)) return false;
     n = blobLen - SSF_AWSPROV_CRED_CRC_LEN;
     crc = SSFCRC32(blob, (uint32_t)n, SSF_CRC32_INITIAL);
+    /* Does the CRC not match? */
     if ((blob[n] != (uint8_t)(crc >> 24)) || (blob[n + 1u] != (uint8_t)(crc >> 16)) ||
         (blob[n + 2u] != (uint8_t)(crc >> 8)) || (blob[n + 3u] != (uint8_t)crc)) return false;
 
-    /* Header */
+    /* Is it not a blob of this version? */
     if ((memcmp(blob, SSF_AWSPROV_CRED_MAGIC, SSF_AWSPROV_CRED_MAGIC_LEN) != 0) ||
         (blob[4] != SSF_AWSPROV_CRED_BLOB_VERSION)) return false;
     if (blob[5] == SSF_AWSPROV_CRED_CURVE_P256) { curve = SSF_EC_CURVE_P256; privLen = 32u; }
@@ -1960,17 +1968,18 @@ static bool _SSFAWSProvCredParse(const uint8_t *blob, size_t blobLen, SSFAWSProv
     if (blob[6] != privLen) return false;
     n = SSF_AWSPROV_CRED_MAGIC_LEN + 3u;
 
-    /* The variable fields must fit exactly, with nothing after them; the minimum length above */
-    /* already covers the scalar and certLen */
+    /* The variable fields must fit exactly; the minimum length covers the scalar and certLen */
     priv = &blob[n];
     n += privLen;
     credOut->certDerLen = (((size_t)blob[n]) << 8) | blob[n + 1u];
     n += 2u;
+    /* Is the certificate too long for credOut or for what is left? */
     if ((credOut->certDerLen > sizeof(credOut->certDer)) ||
         ((blobLen - n) < (credOut->certDerLen + 1u))) return false;
     memcpy(credOut->certDer, &blob[n], credOut->certDerLen);    /* Empty: SSFX509Parse refuses it */
     n += credOut->certDerLen;
     nameLen = blob[n++];
+    /* Is anything missing or left over, or a name invalid? */
     if (((blobLen - n) != (nameLen + SSF_AWSPROV_CRED_ID_LEN + SSF_AWSPROV_CRED_CRC_LEN)) ||
         (_SSFAWSProvCredNamesAreValid((const char *)&blob[n], nameLen,
                                       (const char *)&blob[n + nameLen]) == false)) return false;
@@ -1993,10 +2002,10 @@ bool SSFAWSProvCredDecode(const uint8_t *blob, size_t blobLen, SSFAWSProvCred_t 
 
     memset(credOut, 0, sizeof(*credOut));
     if (blobLen > SSF_AWSPROV_CRED_BLOB_MAX_SIZE) return false;
-    /* Valid? */
+    /* Is the blob invalid? */
     if (_SSFAWSProvCredParse(blob, blobLen, credOut) == false)
     {
-        /* No */
+        /* Yes, keep nothing */
         SSFAWSProvCredWipe(credOut);
         return false;
     }

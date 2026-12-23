@@ -27,6 +27,8 @@ RFC 6455 WebSocket handshake; otherwise use [`ssfsha2`](ssfsha2.md).
 - The message schedule is wiped after each block; the working variables `a`..`e` and their
   temporaries are not (best effort). On a register-poor target they may stay on the stack, so
   wipe the stack after keyed use (HMAC, HKDF) if that matters.
+- **No DBC in the per-block helper:** `_SSFSHA1ProcessBlock` runs once per block for callers that
+  have already checked their parameters.
 
 <a id="configuration"></a>
 

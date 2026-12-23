@@ -1823,6 +1823,7 @@ static bool _SSFCMSStreamKind(const SSFCMSSignedData_t *sd, uint8_t signerIndex,
 static bool _SSFCMSStreamStart(SSFCMSStreamContext_t *ctx, SSFCMSStreamKind_t kind)
 {
     SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(kind <= SSF_CMS_STREAM_SLHDSA);
 
 #if SSF_SLHDSA_ENABLE
     /* Is it SLH-DSA? */

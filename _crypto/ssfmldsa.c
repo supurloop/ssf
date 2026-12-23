@@ -1370,6 +1370,7 @@ static void _SSFMLDSAComputeW(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
     uint32_t j;
 
     SSF_REQUIRE(ps != NULL);
+    SSF_REQUIRE(ps->k <= SSF_MLDSA_KMAX);
     SSF_REQUIRE(sk != NULL);
     SSF_REQUIRE(rhoPP != NULL);
     SSF_REQUIRE(w != NULL);
@@ -1403,6 +1404,7 @@ static void _SSFMLDSAChallenge(const _SSFMLDSAParams_t *ps, const uint8_t mu[SSF
     uint32_t n;
 
     SSF_REQUIRE(ps != NULL);
+    SSF_REQUIRE(ps->k <= SSF_MLDSA_KMAX);
     SSF_REQUIRE(mu != NULL);
     SSF_REQUIRE(w != NULL);
     SSF_REQUIRE(work != NULL);
@@ -1506,6 +1508,7 @@ static uint32_t _SSFMLDSAComputeR(const _SSFMLDSAParams_t *ps, const uint8_t *sk
     uint32_t n;
 
     SSF_REQUIRE(ps != NULL);
+    SSF_REQUIRE(ps->k <= SSF_MLDSA_KMAX);
     SSF_REQUIRE(sk != NULL);
     SSF_REQUIRE(cHat != NULL);
     SSF_REQUIRE(w != NULL);
@@ -1544,6 +1547,7 @@ static uint32_t _SSFMLDSAMakeHints(const _SSFMLDSAParams_t *ps, const uint8_t *s
     uint32_t n;
 
     SSF_REQUIRE(ps != NULL);
+    SSF_REQUIRE(ps->k <= SSF_MLDSA_KMAX);
     SSF_REQUIRE(sk != NULL);
     SSF_REQUIRE(cHat != NULL);
     SSF_REQUIRE(w != NULL);

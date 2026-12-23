@@ -607,6 +607,9 @@ static bool _SSFRSADecCRTRefs(SSFASN1Cursor_t *cursorInOut, uint16_t hl, _SSFRSA
                               _SSFRSAIntRef_t *dqOut, _SSFRSAIntRef_t *qInvOut)
 {
     SSF_REQUIRE(cursorInOut != NULL);
+    SSF_REQUIRE(dpOut != NULL);
+    SSF_REQUIRE(dqOut != NULL);
+    SSF_REQUIRE(qInvOut != NULL);
 
     return _SSFRSADecIntToRef(cursorInOut, dpOut, hl, cursorInOut) &&
            _SSFRSADecIntToRef(cursorInOut, dqOut, hl, cursorInOut) &&

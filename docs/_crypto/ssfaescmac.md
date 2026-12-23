@@ -33,6 +33,8 @@ with AES-128/192/256 keys and 8- to 16-byte tags; one-shot and incremental.
 - **Context lifecycle:** zero it before `Begin` (`= {0}`). `End` and `DeInit` both wipe it;
   any other call on a context that is not live traps. The context holds secret key material.
 - `Update` takes chunks of any size, including 0; the tag equals the one-shot tag.
+- **No DBC in the per-block helper:** `_SSFAESCMACDblNoCheck` runs once per block for callers that
+  have already checked their parameters.
 
 <a id="internal-interface"></a>
 

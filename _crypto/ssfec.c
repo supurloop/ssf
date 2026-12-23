@@ -404,7 +404,9 @@ static void _SSFECPointAddAny(SSFECPoint_t *rOut, const SSFECPoint_t *p, const S
 {
     SSFECPOINT_DEFINE(dblP, SSF_EC_MAX_LIMBS);
 
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(q != NULL);
     SSF_REQUIRE(c != NULL);
 
     /* Double(p) before rOut, which may alias p, is written. */
@@ -993,6 +995,8 @@ static void _SSFECCombSelect(SSFECPoint_t *pickedOut, const SSFBNLimb_t *table, 
     uint16_t j;
 
     SSF_REQUIRE(pickedOut != NULL);
+    SSF_REQUIRE(pickedOut->x.limbs != NULL);
+    SSF_REQUIRE(pickedOut->y.limbs != NULL);
     SSF_REQUIRE(table != NULL);
     SSF_REQUIRE(n <= pickedOut->x.cap);
     SSF_REQUIRE(n <= pickedOut->y.cap);

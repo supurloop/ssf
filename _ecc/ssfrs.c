@@ -134,12 +134,12 @@ static const uint8_t _SSFRSGFInv[256] =
 #define GF_ADD(x, y) (((uint8_t) x) ^ ((uint8_t) y))
 #define GF_SUB(x, y) GF_ADD(x, y)
 #if SSF_RS_ENABLE_GF_MUL_OPT == 1
-#define GF_MUL(x, y) ((x == 0) || (y == 0) ? 0 : _SSFRSGFExp[_SSFRSGFLog[x] + _SSFRSGFLog[y]])
+#define GF_MUL(x, y) (((x == 0) || (y == 0)) ? 0 : _SSFRSGFExp[_SSFRSGFLog[x] + _SSFRSGFLog[y]])
 #else
-#define GF_MUL(x, y) ((x == 0) || (y == 0) ? 0 : \
+#define GF_MUL(x, y) (((x == 0) || (y == 0)) ? 0 : \
                       _SSFRSGFExp[MOD255(_SSFRSGFLog[x] + _SSFRSGFLog[y])])
 #endif
-#define GF_DIV(x, y) ((x == 0) ? 0 : _SSFRSGFExp[MOD255(_SSFRSGFLog[x] + 255 - _SSFRSGFLog[y])])
+#define GF_DIV(x, y) ((x == 0) ? 0 : _SSFRSGFExp[MOD255((_SSFRSGFLog[x] + 255) - _SSFRSGFLog[y])])
 #define GF_POW(x, p) (_SSFRSGFExp[MOD255(((uint32_t) _SSFRSGFLog[x]) * (p))])
 #define GF_INV(x) (_SSFRSGFInv[x])
 
@@ -247,8 +247,8 @@ static void _GFPolyAdd(const GFPoly_t *p, const GFPoly_t *q, GFPoly_t *d)
 
     d->len = SSF_MAX(p->len, q->len);
     memset(d->array, 0, d->len);
-    for (k = 0; k < p->len; k++) { d->array[k + d->len - p->len] = p->array[k]; }
-    for (k = 0; k < q->len; k++) { d->array[k + d->len - q->len] ^= q->array[k]; }
+    for (k = 0; k < p->len; k++) { d->array[(k + d->len) - p->len] = p->array[k]; }
+    for (k = 0; k < q->len; k++) { d->array[(k + d->len) - q->len] ^= q->array[k]; }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -268,9 +268,9 @@ static void _GFPolyMul(const GFPoly_t *p, const GFPoly_t *q, GFPoly_t *d)
     SSF_REQUIRE(d != q);
     SSF_REQUIRE(p->len >= 1u);
     SSF_REQUIRE(q->len >= 1u);
-    SSF_REQUIRE((p->len + q->len - 1) <= sizeof(d->array));
+    SSF_REQUIRE(((p->len + q->len) - 1) <= sizeof(d->array));
 
-    d->len = p->len + q->len - 1;
+    d->len = (p->len + q->len) - 1;
     memset(d->array, 0, d->len);
     for (n = 0; n < q->len; n++)
     {
@@ -429,6 +429,11 @@ static bool _RSCheckSynd(const GFPoly_t *msg, uint8_t nsym, GFPoly_t *syndOut)
 {
     uint16_t i;
 
+    SSF_REQUIRE(msg != NULL);
+    SSF_REQUIRE(syndOut != NULL);
+    SSF_REQUIRE(msg != syndOut);
+    SSF_REQUIRE(nsym < sizeof(syndOut->array));
+
     _RSCalcSyndromes(msg, nsym, syndOut);
     for (i = 1; i <= nsym; i++) { if (syndOut->array[i] != 0) return false; }
     return true;
@@ -442,6 +447,11 @@ static void _RSFindErrorEvaluator(GFPoly_t *synd, GFPoly_t *errLoc, uint8_t nsym
 {
     GFPoly_t tmp;
     GFPoly_t tmp2;
+
+    SSF_REQUIRE(synd != NULL);
+    SSF_REQUIRE(errLoc != NULL);
+    SSF_REQUIRE(remainderOut != NULL);
+    SSF_REQUIRE((((size_t) nsym) + 2) <= sizeof(tmp2.array));
 
     _GFPolyMul(synd, errLoc, &tmp);
     tmp2.len = ((size_t) nsym) + 2;
@@ -465,6 +475,12 @@ static bool _RSFindErrorLocator(const GFPoly_t *synd, uint8_t nsym, GFPoly_t *er
     uint16_t k;
     uint8_t delta;
     size_t errs;
+
+    SSF_REQUIRE(synd != NULL);
+    SSF_REQUIRE(errLocOut != NULL);
+    SSF_REQUIRE(synd != errLocOut);
+    SSF_REQUIRE(synd->len > nsym);
+    SSF_REQUIRE(synd->len <= sizeof(synd->array));
 
     errLocOut->array[0] = 1;
     errLocOut->len = 1;
@@ -527,9 +543,16 @@ static bool _RSFindErrorLocator(const GFPoly_t *synd, uint8_t nsym, GFPoly_t *er
 /* --------------------------------------------------------------------------------------------- */
 static bool _RSFindErrors(const GFPoly_t *errLoc, uint8_t nmess, GFPoly_t *errPosOut)
 {
-    uint8_t errs = (uint8_t) (errLoc->len - 1);
+    uint8_t errs;
     uint16_t i;
 
+    SSF_REQUIRE(errLoc != NULL);
+    SSF_REQUIRE(errLoc->len >= 1u);
+    SSF_REQUIRE(errPosOut != NULL);
+    SSF_REQUIRE(errLoc != errPosOut);
+    SSF_REQUIRE(nmess <= sizeof(errPosOut->array));
+
+    errs = (uint8_t) (errLoc->len - 1);
     errPosOut->len = 0;
 
     for (i = 0; i < nmess; i++)
@@ -648,6 +671,11 @@ static bool _RSCorrectMsg(GFPoly_t *msgIn, uint8_t nsym, GFPoly_t *msgOut)
     GFPoly_t errLocRev;
     GFPoly_t synd;
     GFPoly_t errPos;
+
+    SSF_REQUIRE(msgIn != NULL);
+    SSF_REQUIRE(msgIn->len <= sizeof(msgIn->array));
+    SSF_REQUIRE(msgOut != NULL);
+    SSF_REQUIRE(msgIn != msgOut);
 
     /* Is message too long? */
     if (msgIn->len > 255) return false;

@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1150,7 +1150,6 @@ static SSFFSROutcome_t _SSFFSRMountScan(
+@@ -1202,7 +1202,6 @@ static SSFFSROutcome_t _SSFFSRMountS
      for (i = 0; i < SSF_FSR_CURSOR_SLOTS; i++)
      {
          if (vol->serviceCursor[i] > vol->endOffset) vol->serviceCursor[i] = vol->endOffset;
 -        vol->serviceCursor[i] = _SSFFSRBoundaryAtOrBefore(vol, vol->serviceCursor[i]);
      }
  
-     /* A header after the head that reads ours and newer than it was misread by the scan: one */
+     *isMisreadOut = _SSFFSRMountIsMisread(vol, &h);

@@ -122,7 +122,7 @@ Each function's new CC is filled in when its refactor is done.
    6  ssffs       _SSFFSMountSectors      30  24 (helper 8)
    7  ssffs       _SSFFSWriteFileBody     29  22 (helper 10)
    8  ssffs       _SSFFSMountLayout       29  24 (helper 6)
-   9  ssffsr      _SSFFSRMountScan        28
+   9  ssffsr      _SSFFSRMountScan        28  22 (helper 8)
   10  ssffs       _SSFFSFormatSectors     26
   Excluded: _SSFFSCheckForTest (49) is built only when SSF_CONFIG_FS_UNIT_TEST == 1.
 

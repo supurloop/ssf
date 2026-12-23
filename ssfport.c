@@ -67,6 +67,9 @@ void SSFPortAssert(const char *fileStr, unsigned int line)
 }
 
 #ifndef _WIN32
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the monotonic system time in ticks.                                                   */
+/* --------------------------------------------------------------------------------------------- */
 SSFPortTick_t SSFPortGetTick64(void)
 {
     struct timespec ticks;

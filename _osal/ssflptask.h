@@ -2,15 +2,15 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssflptask.h                                                                                   */
-/* Provides a low-priority background task queue for offloading blocking or CPU-intensive work.   */
+/* Provides a low-priority background task queue for offloading blocking or CPU-intensive work.  */
 /*                                                                                               */
-/* Work functions are queued from the main loop and executed FIFO by a background thread.         */
-/* Each work item has an optional completion callback invoked when the work function returns.     */
-/* The caller MUST NOT read or write data used by the work function until the completion          */
-/* callback fires. The completion callback runs in the background thread context.                 */
+/* Work functions are queued from the main loop and executed FIFO by a background thread.        */
+/* Each work item has an optional completion callback invoked when the work function returns.    */
+/* The caller MUST NOT read or write data used by the work function until the completion         */
+/* callback fires. The completion callback runs in the background thread context.                */
 /*                                                                                               */
-/* The queue is protected by a mutex (threaded architecture required).                            */
-/* The background thread implementation is platform-dependent.                                    */
+/* The queue is protected by a mutex (threaded architecture required).                           */
+/* The background thread implementation is platform-dependent.                                   */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2024 Supurloop Software LLC                                                         */
@@ -52,8 +52,8 @@ extern "C" {
 /* Limitations                                                                                   */
 /* --------------------------------------------------------------------------------------------- */
 /* Queue depth is fixed at compile time via SSF_LPTASK_CONFIG_MAX_QUEUE_DEPTH.                   */
-/* Work functions execute sequentially (single background thread, no parallelism).                */
-/* Completion callbacks run in the background thread context, not the main loop.                  */
+/* Work functions execute sequentially (single background thread, no parallelism).               */
+/* Completion callbacks run in the background thread context, not the main loop.                 */
 /* Requires SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1.                                               */
 /* --------------------------------------------------------------------------------------------- */
 
@@ -94,9 +94,7 @@ void SSFLPTaskDeInit(void);
 /* Returns true if initialized and background thread running. */
 bool SSFLPTaskIsInited(void);
 
-/* Queue a work item. Returns handle or SSF_LPTASK_HANDLE_INVALID if queue full.                 */
-/* descriptionStrOpt is an optional label for lifecycle tracing (NULL to omit).                  */
-/* IMPORTANT: Caller MUST NOT access *ctxOpt until completeFnOpt fires.                          */
+/* Queue a work item; *ctxOpt is off limits until completeFnOpt fires. Invalid handle if full. */
 SSFLPTaskHandle_t SSFLPTaskQueue(SSFLPTaskWorkFn_t workFn, SSFLPTaskCompleteFn_t completeFnOpt,
                                  void *ctxOpt, const char *descriptionStrOpt);
 

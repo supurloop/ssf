@@ -107,10 +107,11 @@ void SSFSLLInsertItem(SSFSLL_t *sll, SSFSLLItem_t *inItem)
         {
             cmp = sll->compareFn(inItem, cur);
 
+            /* Does inItem belong before cur? */
             if (((sll->order == SSF_SLL_ORDER_ASCENDING) && (cmp <= 0)) ||
                 ((sll->order == SSF_SLL_ORDER_DESCENDING) && (cmp >= 0)))
             {
-                /* Insert inItem before cur */
+                /* Yes, insert it there */
                 inItem->next = cur;
                 inItem->prev = cur->prev;
                 if (cur->prev != NULL)

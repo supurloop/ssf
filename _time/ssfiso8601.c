@@ -67,8 +67,7 @@
 #include "ssfdec.h"
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if *unixSysInOut moved by zoneOffsetMin minutes stays within the system date     */
-/* limits, with *unixSysInOut moved, else false.                                                */
+/* Returns true with *unixSysInOut moved by zoneOffsetMin, else false if past the date limits.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFISO8601UnixToLocal(SSFPortTick_t *unixSysInOut, int16_t zoneOffsetMin)
 {
@@ -80,7 +79,7 @@ static bool _SSFISO8601UnixToLocal(SSFPortTick_t *unixSysInOut, int16_t zoneOffs
     sunix = (int64_t)(*unixSysInOut);
     zoneOffsetSys = ((SSFPortTick_t)zoneOffsetMin) * SSFDTIME_SEC_IN_MIN * SSF_TICKS_PER_SEC;
 
-    /* Adjust local time within allowed system date limits */
+    /* Would the offset move the time past the system date limits? */
     if (((zoneOffsetSys < 0) &&
          ((sunix + zoneOffsetSys) < ((int64_t)SSFDTIME_UNIX_EPOCH_SYS_MIN))) ||
         ((zoneOffsetSys >= 0) &&
@@ -91,8 +90,7 @@ static bool _SSFISO8601UnixToLocal(SSFPortTick_t *unixSysInOut, int16_t zoneOffs
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes the zone suffix for zone and zoneOffsetMin to isoStrOut: Z, +hh, +hh:mm or nothing for */
-/* local time. +hh is written as +hh:mm when the offset is not whole hours.                     */
+/* Writes the zone suffix Z, +hh, +hh:mm (also for +hh if not whole hours) or, if local, none.   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFISO8601PutZone(SSFISO8601Zone_t zone, int16_t zoneOffsetMin,
                                SSFCStrOut_t isoStrOut, size_t isoStrSize)
@@ -102,23 +100,27 @@ static void _SSFISO8601PutZone(SSFISO8601Zone_t zone, int16_t zoneOffsetMin,
 
     SSF_REQUIRE(isoStrOut != NULL);
 
-    /* UTC or local time? */
+    /* Is it UTC? */
     if (zone == SSF_ISO8601_ZONE_UTC)
     {
+        /* Yes */
         isoStrOut[0] = 'Z';
         isoStrOut[1] = 0;
         return;
     }
+    /* No, is it local time, which has no suffix? */
     if ((zone != SSF_ISO8601_ZONE_OFFSET_HH) && (zone != SSF_ISO8601_ZONE_OFFSET_HHMM)) return;
 
-    /* No, an offset: the sign and hours, and the minutes if asked for or not whole hours */
+    /* No, an offset: the sign and the hours */
     if (zoneOffsetMin < 0) { isoStrOut[offset] = '-'; }
     else { isoStrOut[offset] = '+'; }
     offset++;
     offset += SSFDecUIntToStrPadded(zoneOffsetMinAbs / SSFDTIME_MIN_IN_HOUR, &isoStrOut[offset],
                                     isoStrSize - offset, 2, '0');
+    /* Are the minutes asked for, or is the offset not whole hours? */
     if ((zone == SSF_ISO8601_ZONE_OFFSET_HHMM) || ((zoneOffsetMinAbs % SSFDTIME_MIN_IN_HOUR) != 0))
     {
+        /* Yes */
         isoStrOut[offset] = ':'; offset++;
         (void)SSFDecUIntToStrPadded(zoneOffsetMinAbs % SSFDTIME_MIN_IN_HOUR, &isoStrOut[offset],
                                     isoStrSize - offset, 2, '0');
@@ -149,8 +151,8 @@ bool SSFISO8601UnixToISO(SSFPortTick_t unixSys, bool secPrecision, bool secPseud
     SSF_REQUIRE(isoStrOut != NULL);
     SSF_REQUIRE(isoStrSize >= SSFISO8601_MAX_SIZE);
 
-    /* Copy default ISO string to user buffer */
     SSF_ASSERT(isoStrSize >= sizeof(SSF_ISO8601_ERR_STR));
+    /* Copy default ISO string to user buffer */
     memcpy(isoStrOut, SSF_ISO8601_ERR_STR, sizeof(SSF_ISO8601_ERR_STR));
 
     /* Is the system time, such as one wrapped below 1970, out of range before any adjustment? */
@@ -207,10 +209,7 @@ bool SSFISO8601UnixToISO(SSFPortTick_t unixSys, bool secPrecision, bool secPseud
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if inStr at index holds digits digits, then one of the sepsLen characters of     */
-/* seps (which may include the terminating NUL), and the value is from min to max, else false.  */
-/* The value is read from the digits alone: after the seconds, SSFDecStrToInt() would also read */
-/* a fraction, which it drops, or an exponent, which the fraction check rejects anyway.         */
+/* Returns true if digits digits at index, then one of seps, are a value from min to max.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFISO8601ISOField(SSFCStrIn_t inStr, size_t index, size_t digits,
                                 const char *seps, size_t sepsLen, int64_t min, int64_t max,
@@ -225,6 +224,7 @@ static bool _SSFISO8601ISOField(SSFCStrIn_t inStr, size_t index, size_t digits,
     SSF_REQUIRE(min <= max);
     SSF_REQUIRE(valOut != NULL);
 
+    /* Not SSFDecStrToInt(), which would also read a fraction or an exponent after the digits */
     *valOut = 0;
     for (i = 0; i < digits; i++)
     {
@@ -236,8 +236,7 @@ static bool _SSFISO8601ISOField(SSFCStrIn_t inStr, size_t index, size_t digits,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if inStr at *indexInOut holds '.', 1 to 9 digits and then Z, + or - or the end,  */
-/* with *fsecOut the fraction in system precision and *indexInOut past the digits, else false.  */
+/* Returns true with a fraction read and scaled to system precision, *indexInOut past it.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFISO8601ISOFrac(SSFCStrIn_t inStr, size_t *indexInOut, uint32_t *fsecOut)
 {
@@ -260,7 +259,9 @@ static bool _SSFISO8601ISOFrac(SSFCStrIn_t inStr, size_t *indexInOut, uint32_t *
         fsec = (fsec * 10u) + (uint32_t)(inStr[index] - '0');
         numDigs++;
     }
+    /* Are there no digits, or more than 9? */
     if ((numDigs == 0) || (numDigs > 9)) return false;
+    /* Does anything but a zone or the end follow them? */
     if ((inStr[index] != 'Z') && (inStr[index] != 0) && (inStr[index] != '-') &&
         (inStr[index] != '+'))
     { return false; }
@@ -286,10 +287,7 @@ static bool _SSFISO8601ISOFrac(SSFCStrIn_t inStr, size_t *indexInOut, uint32_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if inStr at *indexInOut holds Z, +hh, -hh, +hh:mm or -hh:mm, with the offset in  */
-/* minutes at *zoneOffsetMinOut, or no zone where SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX allows  */
-/* it (SSFISO8601_INVALID_ZONE_OFFSET), with *indexInOut moved past the zone; else false. An    */
-/* offset with minutes must end the string, and +hh must be followed by : or the end.           */
+/* Returns true with the zone, or an allowed missing one, read and *indexInOut moved past it.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFISO8601ISOZone(SSFCStrIn_t inStr, size_t *indexInOut, int16_t *zoneOffsetMinOut)
 {
@@ -308,9 +306,10 @@ static bool _SSFISO8601ISOZone(SSFCStrIn_t inStr, size_t *indexInOut, int16_t *z
         (*indexInOut)++;
         return true;
     }
+    /* Is there no zone? */
     if ((inStr[index] != '-') && (inStr[index] != '+'))
     {
-        /* ISO string is in local time, not possible to compute unixSys time */
+        /* Yes, the string is in local time, so its UTC time is not known */
 #if SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX == 1
         (*zoneOffsetMinOut) = SSFISO8601_INVALID_ZONE_OFFSET;
         return true;
@@ -358,8 +357,7 @@ bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSysOut, int16_t *
     /* Check that string has min length */
     if (strlen(inStr) < (SSFISO8601_MIN_SIZE - 1)) return false;
 
-    /* The fixed fields; the day's upper limit, which depends on the month, is checked by */
-    /* SSFDTimeStructInit() below                                                         */
+    /* The fixed fields; SSFDTimeStructInit() checks the day against the length of its month */
     if (_SSFISO8601ISOField(inStr, YEAR_INDEX, 4u, "-", 1u, (int64_t)SSFDTIME_EPOCH_YEAR_MIN,
                             (int64_t)SSFDTIME_EPOCH_YEAR_MAX, &tmp) == false) return false;
     ts.year = (uint16_t)(tmp - SSFDTIME_EPOCH_YEAR);

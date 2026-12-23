@@ -70,8 +70,7 @@ void SSFSMInitHandler(SSFSMId_t smid, SSFSMHandler_t initial);
 void SSFSMDeInitHandler(SSFSMId_t smid);
 bool SSFSMTask(SSFPortTick_t *nextTimeoutInOutOpt);
 
-/* May be called from any context when SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1, */
-/* Otherwise must be called from the same single threaded context as above functions */
+/* With SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1 from any context, else from the one used above */
 void SSFSMPutEventData(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMData_t *data,
                        SSFSMDataLen_t dataLen);
 #define SSFSMPutEvent(smid, eid) SSFSMPutEventData(smid, eid, NULL, 0)

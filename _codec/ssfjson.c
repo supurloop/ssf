@@ -199,8 +199,7 @@ static bool _SSFJsonString(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startO
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a parse may go on: at the top level the input must be within the length      */
-/* bound, and the parse starts over (index 0, nothing found yet).                                */
+/* Returns true if a parse may go on; the top level checks the input length and starts over.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFJsonStart(SSFCStrIn_t jsStr, uint8_t depth, size_t *indexInOut,
                           SSFJsonType_t *jtOut)
@@ -347,7 +346,7 @@ static bool _SSFJsonValue(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOu
         if (_SSFJsonNumber(jsStr, &i, &valStart, &valEnd)) valType = SSF_JSON_TYPE_NUMBER;
         else
         {
-            /* A number cut short moved i past what it read, so the literals start over (JSN-6) */
+            /* A number cut short moved i past what it read, so the literals start over */
             i = *indexInOut;
             if (strncmp(&jsStr[i], "true", 4) == 0)
             {valType = SSF_JSON_TYPE_TRUE; valStart = i; i += 4; valEnd = i - 1; }
@@ -541,6 +540,7 @@ static bool _SSFJsonHex4(const char *p, uint16_t *cuOut)
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(cuOut != NULL);
 
+    /* Is one of the digits not hex? */
     if ((SSFHexByteToBin(p, &hi) == false) || (SSFHexByteToBin(&p[2], &lo) == false))
     {
         return false;
@@ -550,7 +550,7 @@ static bool _SSFJsonHex4(const char *p, uint16_t *cuOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if letter is a one-letter escape (RFC 8259 7), the byte it stands for set.        */
+/* Returns true if letter is a one-letter escape (RFC 8259 7), the byte it stands for set.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFJsonShortEsc(char letter, uint8_t *byteOut)
 {
@@ -585,11 +585,7 @@ static bool _SSFJsonShortEsc(char letter, uint8_t *byteOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decodes the escape whose letter is p[0] (the byte after the backslash), with left bytes of    */
-/* string content from p on, into u8 as UTF-8 (RFC 8259 7): a short escape, \uXXXX, or a high  */
-/* and low surrogate written as two \uXXXX. Returns false for a lone or reversed surrogate,     */
-/* \u0000 (the output is a C string), or a malformed escape; else sets *utf8LenOut and *usedOut  */
-/* (bytes of p consumed).                                                                         */
+/* Returns true with the escape at p, its letter, decoded to UTF-8 (RFC 8259 7), else false.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFJsonUnescape(const char *p, size_t left, uint8_t utf8Out[4], size_t *utf8LenOut,
                              size_t *usedOut)
@@ -607,13 +603,14 @@ static bool _SSFJsonUnescape(const char *p, size_t left, uint8_t utf8Out[4], siz
     *utf8LenOut = 1;
     /* Is it a one-letter escape? */
     if (p[0] != 'u') return _SSFJsonShortEsc(p[0], &utf8Out[0]);
+    /* No, is \uXXXX cut short or not hex? */
     if ((left < 5u) || (_SSFJsonHex4(&p[1], &hiCu) == false)) return false;
     *usedOut = 5;
     cp = hiCu;
     /* Is it a high surrogate? */
     if ((hiCu >= 0xD800u) && (hiCu <= 0xDBFFu))
     {
-        /* Yes, it must be followed by \u and a low surrogate */
+        /* Yes, is it not followed by \u and a low surrogate? */
         if ((left < 11u) || (p[5] != '\\') || (p[6] != 'u') ||
             (_SSFJsonHex4(&p[7], &loCu) == false) ||
             (SSFUTF8FromUTF16Pair(hiCu, loCu, &cp) == false)) return false;
@@ -911,9 +908,7 @@ static char _SSFJsonEscLetter(char c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes the UTF-8 sequence at *strInOut, which must be well formed (RFC 8259 8.1), as is or as  */
-/* \uXXXX escapes (SSF_JSON_CONFIG_ASCII_OUTPUT); *startInOut and *strInOut are left on its last */
-/* byte. Returns false if it is malformed or does not fit with room after it.                    */
+/* Returns true with the UTF-8 sequence at *strInOut written and both left on its last byte.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFJsonPrintUTF8(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t *startInOut,
                               SSFCStrIn_t *strInOut)
@@ -933,7 +928,7 @@ static bool _SSFJsonPrintUTF8(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t *s
     while ((avail < 4u) && (str[avail] != 0)) avail++;
     if (SSFUTF8DecodeNext((const uint8_t *)str, avail, &cp, &n) == false) return false;
 #if SSF_JSON_CONFIG_ASCII_OUTPUT == 0
-    /* Copy it as is */
+    /* Copy it as is, leaving room after it */
     (void)cp;
     if ((start + n) >= jsStrSize) return false;
     memcpy(&jsStrOut[start], str, n);
@@ -1262,8 +1257,7 @@ static bool _SSFJsonGObjUnescStr(SSFCStrIn_t jsStr, size_t strStart, size_t strE
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Creates a child of gobj, labelled when labelOpt is not NULL, and inserts it still empty;      */
-/* returns true on success, else false with nothing left allocated.                              */
+/* Returns true with a new empty child of gobj, labelled if labelOpt is given, else false.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFJsonGObjNewChild(SSFGObj_t *gobj, uint16_t maxChildren, SSFCStrIn_t labelOpt,
                                  SSFGObj_t **childOut)
@@ -1287,8 +1281,7 @@ static bool _SSFJsonGObjNewChild(SSFGObj_t *gobj, uint16_t maxChildren, SSFCStrI
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads an object member's key and colon at jsStr[*indexInOut] into a new labelled child of     */
-/* gobj; returns true on success. Not inlined, so its buffer stays off the recursion's stack.    */
+/* Returns true with a new child of gobj for the member read; not inlined, to save stack.        */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static bool _SSFJsonGObjMember(SSFCStrIn_t jsStr, size_t *indexInOut, SSFGObj_t *gobj,
@@ -1355,8 +1348,7 @@ static bool _SSFJsonGObjNumber(SSFCStrIn_t jsStr, size_t start, size_t end, SSFG
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets gobj to the string, number or literal at jsStr[*indexInOut]; returns true on success.     */
-/* Not inlined, so its buffer stays off the recursion's stack.                                   */
+/* Sets gobj to the string, number or literal at *indexInOut; not inlined, to save stack.        */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static bool _SSFJsonGObjScalar(SSFCStrIn_t jsStr, size_t *indexInOut, SSFGObj_t *gobj)
@@ -1648,7 +1640,7 @@ bool SSFJsonGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t jsStrOut, size_t jsStrSize,
     SSF_REQUIRE(jsStrLenOut != NULL);
 
     if (_SSFJsonGObjPrintValue(gobj, jsStrOut, jsStrSize, 0, &end, NULL) == false) return false;
-    /* Is there no room for the NUL? A string root ends with its quote, not with a NUL (JSN-7) */
+    /* Is there no room for the NUL? A string root ends with its quote, not with a NUL */
     if (end >= jsStrSize) return false;
     jsStrOut[end] = 0;
     *jsStrLenOut = end;

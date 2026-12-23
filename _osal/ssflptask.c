@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssflptask.c                                                                                   */
-/* Provides a low-priority background task queue (macOS/POSIX pthread implementation).            */
+/* Provides a low-priority background task queue (macOS/POSIX pthread implementation).           */
 /* Uses ssfll for FIFO queue management.                                                         */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
@@ -97,9 +97,7 @@ static void _SSFLPTaskThreadBody(void)
 
         if (!_running) break;
 
-        /* Drain all available work items before waiting again.                                  */
-        /* Multiple Queue calls may signal before the thread wakes; the boolean wake flag         */
-        /* only records one signal, so process everything available.                             */
+        /* Drain the queue: the wake flag records only one of several signals */
         for (;;)
         {
             SSFLPTaskEntry_t *entry = NULL;
@@ -188,7 +186,7 @@ static void *_SSFLPTaskThread(void *arg)
 #endif /* _WIN32 */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Initializes the low-priority task module and starts the background thread.                     */
+/* Initializes the low-priority task module and starts the background thread.                    */
 /* --------------------------------------------------------------------------------------------- */
 void SSFLPTaskInit(void)
 {
@@ -328,7 +326,7 @@ SSFLPTaskHandle_t SSFLPTaskQueue(SSFLPTaskWorkFn_t workFn, SSFLPTaskCompleteFn_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Cancels a queued item that has not yet started executing.                                      */
+/* Cancels a queued item that has not yet started executing.                                     */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFLPTaskCancel(SSFLPTaskHandle_t handle)
 {

@@ -287,8 +287,7 @@ size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t strOut, size_t strSize, uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true and valOut set to str's signed integer value, else false. isNegOut tells -0 from */
-/* 0, whose values are the same.                                                                 */
+/* Returns true and valOut set to str's signed value, else false; isNegOut tells -0 from 0.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFDecStrToInt(SSFCStrIn_t str, int64_t *valOut, SSFCStrIn_t *nextOutOpt,
                             bool *isNegOut)
@@ -431,9 +430,7 @@ static bool _SSFDecStrToUInt(SSFCStrIn_t str, uint64_t *valOut, SSFCStrIn_t *nex
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads the fraction digits after the '.' at *nextInOut: the ones that fit in a uint64_t and    */
-/* their count (*isFullOut true if any later digit was skipped). Returns false if no digit       */
-/* follows the '.'.                                                                              */
+/* Reads the fraction at *nextInOut, keeping the digits that fit; returns false if it has none.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFDecStrFraction(SSFCStrIn_t *nextInOut, uint64_t *fractionOut,
                                uint32_t *digitsOut, bool *isFullOut)
@@ -471,8 +468,7 @@ static bool _SSFDecStrFraction(SSFCStrIn_t *nextInOut, uint64_t *fractionOut,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads the exponent after the e or E at *nextInOut: an optional sign, then digits. Returns     */
-/* false if there are no digits or the exponent does not fit in a uint64_t.                      */
+/* Reads the exponent at *nextInOut; returns false if it has no digits or overflows a uint64_t.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFDecStrExponent(SSFCStrIn_t *nextInOut, uint64_t *exponentOut, bool *isNegOut)
 {
@@ -522,8 +518,7 @@ static bool _SSFDecMul10(uint64_t *valInOut, uint64_t n)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Scales base and fraction (fractionDigits digits, isFull if digits were skipped) by exponent,  */
-/* negative if isNegExp, leaving the integer parts. Returns false if either overflows.           */
+/* Scales base and fraction by exponent, leaving the integer parts; returns false on overflow.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFDecScale(uint64_t *baseInOut, uint64_t *fractionInOut, uint32_t fractionDigits,
                          bool isFull, uint64_t exponent, bool isNegExp)
@@ -552,8 +547,7 @@ static bool _SSFDecScale(uint64_t *baseInOut, uint64_t *fractionInOut, uint32_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets *svalOutOpt (negated if isNeg) or *uvalOutOpt to base + fraction; returns false if it is */
-/* out of range. *uvalOutOpt is written even then (the wrapped sum).                             */
+/* Sets the given output to base + fraction, negated if isNeg; returns false if out of range.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFDecStrSetOut(uint64_t base, uint64_t fraction, bool isNeg, int64_t *svalOutOpt,
                              uint64_t *uvalOutOpt)
@@ -617,9 +611,10 @@ bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
         if (_SSFDecStrToUInt(str, &base, &next, NULL) == false) return false;
     }
 
-    /* Fraction, exponent, then the value they make */
+    /* Is there a fraction without digits? */
     if ((*next == '.') &&
         (_SSFDecStrFraction(&next, &fraction, &fractionDigits, &isFull) == false)) return false;
+    /* Is there an exponent that cannot be read? */
     if (((*next == 'e') || (*next == 'E')) &&
         (_SSFDecStrExponent(&next, &exponent, &negExp) == false)) return false;
     if (_SSFDecScale(&base, &fraction, fractionDigits, isFull, exponent, negExp) == false)

@@ -13,16 +13,12 @@ extern "C" {
 #define SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE (255UL)
 #endif
 
+/* Runtime fifo sizes: any up to the maximum, only 255, or 2^n - 1 up to the maximum */
 #define SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_ANY         (0u)
 #define SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_255         (1u)
 #define SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_POW2_MINUS1 (2u)
 
 /* Define the allowed runtime fifo size. */
-/* SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_ANY allows any fifo size up to
-   SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE. */
-/* SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_255 allows only fifo sizes of 255. */
-/* SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_POW2_MINUS1 allows fifo sizes that are power of 2 minus 1
-   up to SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE. */
 #ifndef SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE
 #define SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE (SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_255)
 #endif

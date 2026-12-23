@@ -53,10 +53,7 @@ extern "C" {
 /* 32-bit left rotate. x must be uint32_t; n must be in [1, 31]. */
 #define SSF_ROTL32(x, n) (((x) << (n)) | ((x) >> (32u - (n))))
 
-/* Byte-buffer <-> integer serialization helpers used by cryptographic code.
- * Bit-shifts make these independent of host byte order; each TU gets its own
- * inlined copy. p points at 4 bytes (U32) or 8 bytes (U64) the caller has
- * already sized. */
+/* Integer load and store, independent of host byte order; p points at all 4 or 8 value bytes */
 
 static inline uint32_t SSF_GETU32LE(const uint8_t *p)
 {

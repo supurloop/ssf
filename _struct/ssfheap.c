@@ -296,7 +296,6 @@ void SSFHeapDeInit(SSFHeapHandle_t *handleInOut, bool isZeroed)
     ph = *handleInOut;
     SSF_ASSERT(ph->magic == SSF_HEAP_MAGIC);
 
-    /* No memory may be still allocated by the heap on deinit */
     SSF_ASSERT(SSFHeapMalloc(ph, &memOut, ph->len - sizeof(SSFHeapBlock_t), ph->mark));
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1

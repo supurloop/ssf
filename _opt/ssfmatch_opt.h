@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-/* No configuration options: glob matching is iterative and needs no wildcard cap (MATCH-2).   */
+/* No configuration options: glob matching is iterative and needs no wildcard cap */
 
 #ifdef __cplusplus
 }

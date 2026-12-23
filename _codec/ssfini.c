@@ -451,7 +451,7 @@ bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the first character after the number that starts str, as SSFDecStrToInt() reads it.    */
+/* Returns the first character after the number that starts str, as SSFDecStrToInt() reads it.   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFCStrIn_t _SSFINISkipNumber(SSFCStrIn_t str)
 {
@@ -464,8 +464,9 @@ static SSFCStrIn_t _SSFINISkipNumber(SSFCStrIn_t str)
     /* Is there an exponent? */
     if ((*str == 'e') || (*str == 'E'))
     {
-        /* Yes, skip it and its sign */
+        /* Yes, skip it */
         str++;
+        /* Does it have a sign? */
         if ((*str == '-') || (*str == '+')) str++;
         while (SSFIsDigit(*str)) str++;
     }
@@ -633,6 +634,7 @@ bool SSFINIPrintNameStrValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLen
     SSF_REQUIRE(value != NULL);
     SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
 
+    /* Would the name or the value add lines of its own? */
     if ((_SSFINIIsOneLine(name) == false) || (_SSFINIIsOneLine(value) == false)) return false;
 
     /* Is there any room in ini to add anything else? */
@@ -717,8 +719,7 @@ bool SSFINIPrintNameIntValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLen
 
 #if SSF_INI_GOBJ_ENABLE == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the section in context is found or created under root, set in *sectionOut.    */
-/* strBuf (SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1 bytes) is scratch; on false nothing is added.    */
+/* Returns true with *sectionOut set to root's child for the context's section, else false.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFINIGObjAddSection(SSFGObj_t *root, const SSFINIContext_t *context,
                                   uint16_t maxChildren, char *strBuf, SSFGObj_t **sectionOut)
@@ -752,7 +753,7 @@ static bool _SSFINIGObjAddSection(SSFGObj_t *root, const SSFINIContext_t *contex
         /* Yes, is it a global name, which would hide the section from a path? */
         if (SSFGObjGetType(foundChild) != SSF_OBJ_TYPE_OBJECT)
         {
-            /* Yes, invalid (INI-4) */
+            /* Yes, invalid */
             return false;
         }
         /* No, reuse existing section */
@@ -761,9 +762,11 @@ static bool _SSFINIGObjAddSection(SSFGObj_t *root, const SSFINIContext_t *contex
     }
     /* No, create new section object */
     if (SSFGObjInit(&child, maxChildren) == false) return false;
+    /* Does setting it up or adding it to root fail? */
     if ((SSFGObjSetLabel(child, strBuf) == false) || (SSFGObjSetObject(child) == false) ||
         (SSFGObjInsertChild(root, child) == false))
     {
+        /* Yes, free it */
         SSFGObjDeInit(&child);
         return false;
     }
@@ -772,8 +775,7 @@ static bool _SSFINIGObjAddSection(SSFGObj_t *root, const SSFINIContext_t *contex
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the name/value pair in context is added to section as a string child.         */
-/* strBuf (SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1 bytes) is scratch; on false nothing is added.    */
+/* Returns true if the name/value pair in context is added to section, else false.               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFINIGObjAddNameValue(SSFGObj_t *section, const SSFINIContext_t *context,
                                     char *strBuf)
@@ -807,9 +809,11 @@ static bool _SSFINIGObjAddNameValue(SSFGObj_t *section, const SSFINIContext_t *c
     /* No, null-terminate value and set as string */
     if (context->valueLen > 0) memcpy(strBuf, context->value, context->valueLen);
     strBuf[context->valueLen] = 0;
+    /* Does setting the value or adding the child to section fail? */
     if ((SSFGObjSetString(child, strBuf) == false) ||
         (SSFGObjInsertChild(section, child) == false))
     {
+        /* Yes, free it */
         SSFGObjDeInit(&child);
         return false;
     }
@@ -824,7 +828,7 @@ bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobjOut, uint16_t maxChildren
     SSFINIContext_t context;
     SSFGObj_t *root = NULL;
     SSFGObj_t *curSection = NULL;
-    char strBuf[SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1];
+    char strBuf[SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1]; /* Scratch for the helpers */
 
     SSF_REQUIRE(ini != NULL);
     SSF_REQUIRE(gobjOut != NULL);

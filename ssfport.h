@@ -32,8 +32,7 @@
 #ifndef SSF_PORT_H_INCLUDE
 #define SSF_PORT_H_INCLUDE
 
-/* Application option overrides: build with -DSSF_CONFIG_USER_FILE=\"app_ssf_opt.h\" to set */
-/* any #ifndef-guarded option here and in _opt/ from a header outside the SSF tree.          */
+/* Application option overrides: a header outside the SSF tree, named with -D, read first */
 #ifdef SSF_CONFIG_USER_FILE
 #include SSF_CONFIG_USER_FILE
 #endif
@@ -55,8 +54,7 @@ extern "C" {
 /* Enable/disable unit tests                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 
-/* Master default for every SSF_CONFIG_*_UNIT_TEST*, SSF_CONFIG_HAVE_OPENSSL and the MQTT test   */
-/* broker below: set it to 0 in production builds (one knob); any per-module setting still wins */
+/* Default of every unit test setting below: 0 in production builds; a module's own setting wins */
 #ifndef SSF_CONFIG_ENABLE_UNIT_TESTS
 #define SSF_CONFIG_ENABLE_UNIT_TESTS (1u)
 #endif
@@ -551,8 +549,7 @@ typedef uint64_t SSFPortTick_t;
 #define SSF_CONFIG_ENABLE_THREAD_SUPPORT (1u)
 #endif
 
-/* Port: to supply another mutex, define SSF_MUTEX_DECLARATION and also SSFMutex_t,         */
-/* SSF_MUTEX_INIT, SSF_MUTEX_DEINIT, SSF_MUTEX_ACQUIRE and SSF_MUTEX_RELEASE (recursive).    */
+/* Port: to supply another (recursive) mutex, define all SSF_MUTEX_* macros and SSFMutex_t */
 #if (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1) && !defined(SSF_MUTEX_DECLARATION)
 #ifdef _WIN32
 typedef HANDLE SSFMutex_t;
@@ -634,9 +631,7 @@ typedef pthread_mutex_t SSFMutex_t;
 #define SSF_OPTIMIZER_BARRIER(p) ((void)(p))
 #endif
 
-/* Hide an integer value (at most register width) from the optimizer, so it cannot prove a   */
-/* constant-time mask is 0 or all ones and turn a masked select into a branch. Cores with no  */
-/* conditional move (ARMv6-M, v8-M Baseline) do that otherwise. Emits no instruction.         */
+/* Hide an integer from the optimizer, so a masked select on it is not turned into a branch */
 #if defined(__GNUC__) || defined(__clang__)
 #define SSF_CT_VALUE_BARRIER(x) __asm__("" : "+r"(x))
 #else

@@ -27,6 +27,9 @@ None.
   generation and nonces depend on it.
 - `SSF_REQUIRE()` checks inputs, `SSF_ENSURE()` results, `SSF_ASSERT()` other state;
   `SSF_ERROR()` always fires. All call `SSFPortAssert()`.
+- `SSF_ASSUME(x)` checks nothing: it tells the optimizer that `x` holds, and is undefined behaviour if
+  it does not. Pair it with `SSF_REQUIRE()`. It passes a callee's precondition to the value-range
+  analysis of the caller, which silences false `-Warray-bounds` warnings.
 - Byte order: on Apple the platform `<arpa/inet.h>` macros are used; elsewhere `ssfport.h`
   defines them, taking endianness from `__BYTE_ORDER__`. Compilers without it get little
   endian; set `SSF_CONFIG_LITTLE_ENDIAN` to `0` in the option file on such a big-endian target.

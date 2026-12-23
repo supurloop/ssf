@@ -56,14 +56,7 @@ typedef enum
     SSF_VTED_ESC_CODE_MAX
 } SSFVTEdEscCode_t;
 
-/* Input escape sequence decoder state.                                                          */
-/* Recognized VT100 input sequences:                                                             */
-/*     ESC [ A        Arrow Up                                                                   */
-/*     ESC [ B        Arrow Down                                                                 */
-/*     ESC [ C        Arrow Right                                                                */
-/*     ESC [ D        Arrow Left                                                                 */
-/*     ESC O A/B/C/D  Arrows (xterm application cursor keys mode)                                */
-/* Any other sequence, such as ESC [ 3 ~ (Delete), is ignored up to its final byte.              */
+/* Input escape sequence decoder state */
 typedef enum
 {
     SSF_VTED_ESC_STATE_IDLE,  /* No escape sequence in progress */

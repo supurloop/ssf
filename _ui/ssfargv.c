@@ -74,8 +74,7 @@ static SSFCStrOut_t _SSFArgvNameEnd(SSFCStrOut_t c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with *endOut past the arg at c, which ends at a space or the end: printable      */
-/* characters, with a space, '\' or '/' escaped by '\'. False on any other character.          */
+/* Returns true with *endOut past the arg at c if it is printable and correctly escaped.         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFArgvArgEnd(SSFCStrOut_t c, SSFCStrOut_t *endOut)
 {
@@ -87,7 +86,7 @@ static bool _SSFArgvArgEnd(SSFCStrOut_t c, SSFCStrOut_t *endOut)
         /* Escape? */
         if (*c == '\\')
         {
-            /* Yes, only of a space, '\' or '/' */
+            /* Yes, is it of anything but a space, '\' or '/'? */
             c++;
             if ((*c != ' ') && (*c != '\\') && (*c != SSF_ARGV_OPT_CHAR)) return false;
         }
@@ -100,8 +99,7 @@ static bool _SSFArgvArgEnd(SSFCStrOut_t c, SSFCStrOut_t *endOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the token ending at *cursorInOut is followed by a space or the end; then ends */
-/* it with a NUL and moves *cursorInOut past the space. Else false.                              */
+/* Returns true if a space or the end follows the token; ends it there and steps past a space.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFArgvEndToken(SSFCStrOut_t *cursorInOut)
 {
@@ -132,8 +130,7 @@ static void _SSFArgvUnescape(SSFCStrOut_t str)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with a child of parent, labelled label, of type STR (""), OBJECT or ARRAY, with  */
-/* room for maxChildren; *childOutOpt (if given) points at it. Else false, nothing added.        */
+/* Returns true with an empty STR, OBJECT or ARRAY added to parent, else false, nothing added.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFArgvNewChild(SSFGObj_t *parent, SSFCStrIn_t label, SSFObjType_t type,
                              uint16_t maxChildren, SSFGObj_t **childOutOpt)
@@ -188,8 +185,7 @@ static bool _SSFArgvAddArg(SSFGObj_t *args, SSFCStrIn_t str)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Parses the opts and args after the cmd at cursor into opts and args. Returns true if all are  */
-/* valid and every /opt has its arg, else false.                                                 */
+/* Returns true if all from cursor is valid and parsed into opts and args, else false.           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFArgvParseRest(SSFCStrOut_t cursor, SSFGObj_t *opts, SSFGObj_t *args)
 {
@@ -216,6 +212,7 @@ static bool _SSFArgvParseRest(SSFCStrOut_t cursor, SSFGObj_t *opts, SSFGObj_t *a
             cursor += (isOptWithNoArg ? 2u : 1u);
             marker = cursor;
             cursor = _SSFArgvNameEnd(cursor);
+            /* Is the name empty or badly ended, or is it not added to opts? */
             if ((marker == cursor) || (_SSFArgvEndToken(&cursor) == false) ||
                 (_SSFArgvNewChild(opts, marker, SSF_OBJ_TYPE_STR, 0, &pendingOpt) == false))
             {
@@ -227,6 +224,7 @@ static bool _SSFArgvParseRest(SSFCStrOut_t cursor, SSFGObj_t *opts, SSFGObj_t *a
         {
             /* No, an arg: an /opt's value or the next in args */
             marker = cursor;
+            /* Is the arg malformed, empty or badly ended? */
             if ((_SSFArgvArgEnd(marker, &cursor) == false) || (marker == cursor) ||
                 (_SSFArgvEndToken(&cursor) == false)) return false;
             _SSFArgvUnescape(marker);
@@ -261,7 +259,7 @@ bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineStrSize, SSFGObj_t **gobj
     SSF_REQUIRE(gobjOut != NULL);
     SSF_REQUIRE(*gobjOut == NULL);
 
-    /* The ARGV object: cmd (""), opts {} and args [] */
+    /* Does building the ARGV object, cmd (""), opts {} and args [], fail? */
     if ((SSFGObjInit(gobjOut, SSF_ARGV_ROOT_NUM_CHILDREN) == false) ||
         (SSFGObjSetObject(*gobjOut) == false) ||
         (_SSFArgvNewChild(*gobjOut, SSF_ARGV_CMD_STR, SSF_OBJ_TYPE_STR,

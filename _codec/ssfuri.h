@@ -98,18 +98,18 @@ bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriStrSize, bool *isTLSOut,
                      SSFCStrOut_t hostStrOut, size_t hostStrSize, uint16_t *portOut,
                      SSFCStrOut_t targetStrOut, size_t targetStrSize);
 
-/* Resolves refStr against the absolute baseStr (RFC 3986 5.2, strict) into outStr. */
+/* Resolves refStr against the absolute baseStr (RFC 3986 5.2, strict) into uriStrOut. */
 bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseStrSize, SSFCStrIn_t refStr, size_t refStrSize,
                    SSFCStrOut_t uriStrOut, size_t uriStrSize, size_t *uriStrLenOut);
 
-/* Removes "." and ".." segments from pathStr in place (RFC 3986 5.2.4); returns the new length. */
+/* Removes "." and ".." segments in place (RFC 3986 5.2.4); returns the new length. */
 size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStrInOut, size_t pathStrSize);
 
-/* Percent-encodes every byte except unreserved ones (RFC 3986 2.3) into outStr. */
+/* Percent-encodes every byte except unreserved ones (RFC 3986 2.3) into pctStrOut. */
 bool SSFURIPctEncode(const uint8_t *bin, size_t binLen, SSFCStrOut_t pctStrOut, size_t pctStrSize,
                      size_t *pctStrLenOut);
 
-/* Decodes %XX escapes from inStr[0..inStrLen) into out; out may be exactly inStr. */
+/* Decodes the %XX escapes of pctStr[0..pctStrLen) into binOut, which may be exactly pctStr. */
 bool SSFURIPctDecode(SSFCStrIn_t pctStr, size_t pctStrLen, uint8_t *binOut, size_t binSize,
                      size_t *binLenOut);
 

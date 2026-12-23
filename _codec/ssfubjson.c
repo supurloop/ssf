@@ -193,8 +193,7 @@ static bool _SSFUBJsonLenField(const uint8_t *js, size_t jsLen, size_t *indexInO
     SSF_REQUIRE(lenOut != NULL);
 
     if (!_SSFUBJsonMarker(js, jsLen, indexInOut, 0, &t)) return false;
-    /* Is the length other than an 8-bit integer? (Read without recursing: a string or HPN    */
-    /* marker here, refused once its own length was read, used to recurse once per byte)      */
+    /* Is the length anything but an 8-bit integer? A string marker must not recurse here */
     if ((t != UBJ_TYPE_INT8) && (t != UBJ_TYPE_UINT8))
     {
         /* Yes, 16, 32 and 64-bit lengths and other types are not allowed */
@@ -963,7 +962,9 @@ bool SSFUBJsonGetInt(uint8_t *js, size_t jsLen, const SSFGPath_t *path, void *va
     {
         /* Yes, signed: -half to half - 1; unsigned: 0 to 2 * half - 1 */
         half = (int64_t)1 << ((valueSize * 8u) - 1u);
+        /* Is it outside the signed range? */
         if (isSigned && ((i64 < -half) || (i64 >= half))) return false;
+        /* Is it over the unsigned range? */
         if ((!isSigned) && (u64 >= (2u * (uint64_t)half))) return false;
     }
 

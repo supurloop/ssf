@@ -79,7 +79,8 @@ With `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`, `ssfsm_opt.h` defines a mutex (ove
 | `SSF_SM_THREAD_SYNC_RELEASE()` | Release the mutex |
 
 and a wake signal (a counting semaphore capped at 1). A port replaces it by defining all five
-macros, `SSF_SM_THREAD_WAKE_DECLARATION` first, in its option file:
+macros, `SSF_SM_THREAD_WAKE_DECLARATION` first, in its option file, with `extern` declarations of
+its objects:
 
 | Macro | Description |
 |-------|-------------|

@@ -215,6 +215,7 @@ bool SSFDTimeStructInit(SSFDTimeStruct_t *ts, uint16_t year, uint8_t month, uint
     {
         /* Yes, add the days of the preceding months */
         month--;
+        /* Is it after February in a leap year? */
         if ((month >= 1) && (SSFDTIME_IS_LEAP_YEAR(year))) { ts->yday += 1; }
         ts->yday += _SSFDTimeDaysInMonthAcc[month];
     }

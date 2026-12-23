@@ -30,13 +30,10 @@ extern "C" {
     #define SSF_RTC_WRITE(unixSec) _SSFRTCSimWrite(unixSec)
     #define SSF_RTC_READ(unixSec) _SSFRTCSimRead(unixSec)
 #elif !defined(SSF_RTC_WRITE) /* SSF_RTC_ENABLE_SIM */
-    /* Port: define SSF_RTC_WRITE and SSF_RTC_READ for the RTC device */
-    /* Map to function that writes 64-bit Unix time in seconds to RTC */
-    /* bool (*write)(uint64_t unixSec) */
+    /* Port: map to bool (*write)(uint64_t unixSec), which sets the RTC to Unix time in seconds */
     #define SSF_RTC_WRITE(unixSec)
 
-    /* Map to function that returns 64-bit Unix time in seconds from RTC */
-    /* bool (*read)(uint64_t *unixSec) */
+    /* Port: map to bool (*read)(uint64_t *unixSec), which gets Unix time in seconds from the RTC */
     #define SSF_RTC_READ(unixSec)
 #endif /* SSF_RTC_ENABLE_SIM */
 

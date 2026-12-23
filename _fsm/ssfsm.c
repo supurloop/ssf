@@ -600,8 +600,7 @@ void SSFSMStartTimerData(SSFSMEventId_t eid, SSFSMTimeout_t interval, const SSFS
     /* Create new timer. */
     tp = (SSFSMTimer_t *)SSFMPoolAlloc(&_ssfsmTimerPool, sizeof(SSFSMTimer_t), 0x22);
     tp->event = (SSFSMEvent_t *)SSFMPoolAlloc(&_ssfsmEventPool, sizeof(SSFSMEvent_t), 0x33);
-    /* Expires at now + interval, but no later than SSF_SM_MAX_TIMEOUT - 1 so the sum cannot wrap */
-    /* and SSF_SM_MAX_TIMEOUT stays free to mean no timer                                        */
+    /* Capped so the sum cannot wrap and stays below SSF_SM_MAX_TIMEOUT, which means no timer */
     now = SSFPortGetTick64();
     tp->to = (interval < (SSF_SM_MAX_TIMEOUT - now)) ? (now + interval) : (SSF_SM_MAX_TIMEOUT - 1u);
     tp->event->smid = _ssfsmActive;
@@ -731,8 +730,7 @@ processEvents:
         /* Any timers running? */
         if (minTo != SSF_MAX_NEXT_TIMEOUT)
         {
-            /* Yes, report time remaining from now, after the handlers ran, if sooner than the */
-            /* caller's timeout                                                                 */
+            /* Yes, report the time left now, after the handlers ran, if below the caller's */
             SSFPortTick_t remaining;
 
             current = SSFPortGetTick64();

@@ -19,9 +19,7 @@ extern "C" {
 #define SSF_SM_THREAD_SYNC_ACQUIRE() SSF_MUTEX_ACQUIRE(_ssfsmSyncMutex)
 #define SSF_SM_THREAD_SYNC_RELEASE() SSF_MUTEX_RELEASE(_ssfsmSyncMutex)
 
-/* Port: to supply another wake mechanism, define SSF_SM_THREAD_WAKE_DECLARATION and also       */
-/* SSF_SM_THREAD_WAKE_INIT, _DEINIT, _POST and _WAIT(timeout), plus extern declarations of its */
-/* objects.                                                                                     */
+/* Port: to supply another wake mechanism, define these five macros and declare its objects */
 #if defined(SSF_SM_THREAD_WAKE_DECLARATION)
 /* Supplied by SSF_CONFIG_USER_FILE */
 #elif defined(_WIN32)
@@ -122,21 +120,17 @@ extern pthread_mutex_t gssfsmWakeMutex;
 #endif /* WIN32 */
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
-/* Maximum number of simultaneously queued events for all state machines. */
-/* Sized for ssfmqttc (8) + ssfhttpc at 4 connections (16) + ssfsntpc (3); see each module's .md */
+/* Most queued events of all state machines at once, sized for the SSF modules that use ssfsm */
 #ifndef SSF_SM_MAX_ACTIVE_EVENTS
 #define SSF_SM_MAX_ACTIVE_EVENTS (27u)
 #endif
 
-/* Maximum number of simultaneously running timers for all state machines. */
-/* Sized for ssfmqttc (4) + ssfhttpc at 4 connections (8) + ssfsntpc (1); see each module's .md */
+/* Most running timers of all state machines at once, sized for the SSF modules that use ssfsm */
 #ifndef SSF_SM_MAX_ACTIVE_TIMERS
 #define SSF_SM_MAX_ACTIVE_TIMERS (13u)
 #endif
 
-/* Defines the state machine identifiers. The application lists its own machines in          */
-/* SSF_SM_USER_MACHINES (in SSF_CONFIG_USER_FILE), each followed by a comma, e.g.:             */
-/*     #define SSF_SM_USER_MACHINES SSF_SM_APP_MAIN, SSF_SM_APP_UI,                            */
+/* State machine ids; the application lists its own, each with a comma, in SSF_SM_USER_MACHINES */
 typedef enum
 {
     SSF_SM_MIN = -1,
@@ -159,9 +153,7 @@ typedef enum
     SSF_SM_MAX
 } SSFSMList_t;
 
-/* Defines the event identifiers for all state machines. The application lists its own events */
-/* in SSF_SM_USER_EVENTS (in SSF_CONFIG_USER_FILE), each followed by a comma, e.g.:            */
-/*     #define SSF_SM_USER_EVENTS SSF_SM_EVENT_APP_GO, SSF_SM_EVENT_APP_STOP,                  */
+/* Event ids; the application lists its own, each with a comma, in SSF_SM_USER_EVENTS */
 typedef enum
 {
     SSF_SM_EVENT_MIN = -1,

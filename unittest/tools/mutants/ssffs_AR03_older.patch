@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4518,7 +4518,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol
+@@ -4855,7 +4855,7 @@
          {
              /* Yes, did a slot reach flash, so the file reads OLDER_VERSION as after a remount? */
              if (((x > 0u) || isSlot) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT))
 -            { ent->flags |= SSF_FS_ENTRY_OLDER_VERSION; }
 +            { }
-             _SSFFSSrcEnd(&src);
-             _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
-             return false;
+             /* No, has it no version? Its record may be whole on flash all the same */
+             else if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0)
+             { _SSFFSKeepName(ent, nameStr); }

@@ -3325,24 +3325,6 @@ static SSF_NOINLINE bool _SSFFSRecheckSuspect(SSFFSVol_t *vol, uint16_t e)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns a free entry for a new name, or -1: a suspect is checked again first, and one that    */
-/* is back stays in use (FS-25).                                                                 */
-/* --------------------------------------------------------------------------------------------- */
-static int16_t _SSFFSTakeEntry(SSFFSVol_t *vol)
-{
-    int16_t f;
-
-    SSF_REQUIRE(vol != NULL);
-
-    for (;;)
-    {
-        f = _SSFFSFreeEntry(vol);
-        if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_SUSPECT) == 0)) return f;
-        if (_SSFFSRecheckSuspect(vol, (uint16_t)f) == false) return f;
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Moves bytes of live accounting from sector from to sector to.                                 */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSMoveLive(SSFFSVol_t *vol, uint16_t from, uint16_t to, uint32_t bytes)
@@ -3372,6 +3354,56 @@ static bool _SSFFSMayHoldRecords(const SSFFSVol_t *vol, uint16_t i)
     /* obsolete or not: a cut obsolete unit may read erased later, bringing records back (FS-21) */
     return (sec->state == SSF_FS_SECTOR_NEEDS_ERASE) || (sec->state == SSF_FS_SECTOR_ERASING) ||
            (sec->state == SSF_FS_SECTOR_EXCLUDED);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a sector that is not a data sector but may still be read at a later Mount     */
+/* holds a record of nameStr (not a tombstone): Mount may then find the name again (FS-45).      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsNameHeld(SSFFSVol_t *vol, const char *nameStr)
+{
+    SSFFSSlot_t slot;
+    uint16_t i;
+    uint16_t k;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(nameStr != NULL);
+
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if ((vol->sector[i].state == SSF_FS_SECTOR_DATA) ||
+            (_SSFFSMayHoldRecords(vol, i) == false)) continue;
+        for (k = 0; k < vol->sector[i].slotCount; k++)
+        {
+            if (_SSFFSReadSlot(vol, i, k, &slot) &&
+                ((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
+                (strcmp(slot.name, nameStr) == 0)) return true;
+        }
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns a free entry for a new name, or -1: with only suspects left each is checked again,    */
+/* and one that is back stays in use (FS-25). One whose name is held is not taken (FS-45).       */
+/* --------------------------------------------------------------------------------------------- */
+static int16_t _SSFFSTakeEntry(SSFFSVol_t *vol)
+{
+    uint16_t e;
+    int16_t f;
+
+    SSF_REQUIRE(vol != NULL);
+
+    f = _SSFFSFreeEntry(vol);
+    /* Is there none, or one that is no suspect? */
+    if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_SUSPECT) == 0)) return f;
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        if (((vol->entry[e].flags & SSF_FS_ENTRY_SUSPECT) == 0) ||
+            _SSFFSIsNameHeld(vol, vol->entry[e].name)) continue;
+        if (_SSFFSRecheckSuspect(vol, e) == false) return (int16_t)e;
+    }
+    return -1;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3732,28 +3764,37 @@ static SSF_NOINLINE bool _SSFFSUseOtherCopy(SSFFSVol_t *vol, SSFFSEntry_t *ent, 
                                             uint16_t v)
 {
     SSFFSSlot_t slot;
-    uint16_t i = 0;
-    uint16_t k = 0;
-    bool isFirst = true;
+    uint16_t i;
+    uint16_t k;
 
     SSF_REQUIRE((vol != NULL) && (ent != NULL));
     SSF_REQUIRE(x < SSF_FS_VER_EXT_COUNT(&ent->current));
     SSF_REQUIRE(ent->current.ext[x].sector == v);
 
-    while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
+    for (i = 0; i < vol->sectorCount; i++)
     {
-        /* Is it another sector's copy of the same extent (name and sequence name the version, */
-        /* so the decayed slot need not be read), its data intact?                             */
-        if ((i == v) || (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
-            (slot.sequence != ent->current.sequence) || (slot.extIndex != x) ||
-            (slot.extCount != SSF_FS_VER_EXT_COUNT(&ent->current)) ||
-            (strcmp(slot.name, ent->name) != 0) || (_SSFFSIsExtentGood(vol, i, &slot) == false))
-        { continue; }
-        /* Yes, the index takes it */
-        ent->current.ext[x].sector = i;
-        ent->current.ext[x].slot = k;
-        _SSFFSMoveLive(vol, v, i, SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU((uint32_t)slot.length));
-        return true;
+        /* Is it v, or no data sector? One excluded as an unreadable source still counts, one    */
+        /* whose erase failed does not (FS-45)                                                   */
+        if ((i == v) || ((vol->sector[i].state != SSF_FS_SECTOR_DATA) &&
+                         ((vol->sector[i].state != SSF_FS_SECTOR_EXCLUDED) ||
+                          ((vol->sector[i].marks & SSF_FS_MARK_SOURCE) == 0)))) continue;
+        for (k = 0; k < vol->sector[i].slotCount; k++)
+        {
+            /* Is it a copy of the same extent (name and sequence name the version, so the       */
+            /* decayed slot need not be read), its data intact?                                  */
+            if ((_SSFFSReadSlot(vol, i, k, &slot) == false) ||
+                (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+                (slot.sequence != ent->current.sequence) || (slot.extIndex != x) ||
+                (slot.extCount != SSF_FS_VER_EXT_COUNT(&ent->current)) ||
+                (strcmp(slot.name, ent->name) != 0) ||
+                (_SSFFSIsExtentGood(vol, i, &slot) == false)) continue;
+            /* Yes, the index takes it */
+            ent->current.ext[x].sector = i;
+            ent->current.ext[x].slot = k;
+            _SSFFSMoveLive(vol, v, i,
+                           SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU((uint32_t)slot.length));
+            return true;
+        }
     }
     return false;
 }
@@ -3936,6 +3977,18 @@ static bool _SSFFSReclaimPlan(SSFFSVol_t *vol, uint16_t v, SSFFSStep_t *stepOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Excludes sec, a source reclaim could not read, until the next Mount. It is not obsolete: its  */
+/* records count, now and at that Mount (FS-45).                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSExcludeSource(SSFFSSector_t *sec)
+{
+    SSF_REQUIRE(sec != NULL);
+
+    sec->state = SSF_FS_SECTOR_EXCLUDED;
+    sec->marks |= SSF_FS_MARK_SOURCE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Copies the extents in v of ent's current version to dest; false on a device failure (v is     */
 /* excluded if a source was unreadable).                                                         */
 /* --------------------------------------------------------------------------------------------- */
@@ -3969,7 +4022,7 @@ static bool _SSFFSReclaimCurrent(SSFFSVol_t *vol, uint16_t v, SSFFSEntry_t *ent,
                 break;
             }
             /* Was the source unreadable? */
-            if (result == SSF_FS_OUTCOME_CORRUPT) vol->sector[v].state = SSF_FS_SECTOR_EXCLUDED;
+            if (result == SSF_FS_OUTCOME_CORRUPT) _SSFFSExcludeSource(&vol->sector[v]);
             if (result != SSF_FS_OUTCOME_OK) return false;
         }
     } while (isAgain);
@@ -4018,7 +4071,7 @@ static bool _SSFFSReclaimTomb(SSFFSVol_t *vol, uint16_t v, SSFFSEntry_t *ent, ui
             { _SSFFSMoveLive(vol, v, dest, SSF_FS_SLOT_REGION); }
         }
         /* Was a source unreadable? */
-        if (result == SSF_FS_OUTCOME_CORRUPT) vol->sector[v].state = SSF_FS_SECTOR_EXCLUDED;
+        if (result == SSF_FS_OUTCOME_CORRUPT) _SSFFSExcludeSource(&vol->sector[v]);
         return (result == SSF_FS_OUTCOME_OK);
     }
     return true;
@@ -4642,6 +4695,25 @@ static int16_t _SSFFSClaimEntry(SSFFSVol_t *vol, SSFFSOutcome_t *outcomeOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Keeps nameStr, whose write failed, in its entry ent, which has no version: wrong reads can    */
+/* fail the check of a record that is whole, and Mount then finds it. A name not in use becomes  */
+/* a suspect; one with only a tombstone does once that is released (FS-46).                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSKeepName(SSFFSEntry_t *ent, const char *nameStr)
+{
+    SSF_REQUIRE((ent != NULL) && (nameStr != NULL));
+
+    /* Does the entry hold the name's tombstone? */
+    if (ent->flags & SSF_FS_ENTRY_IN_USE) ent->flags |= SSF_FS_ENTRY_OLDER_VERSION;
+    else
+    {
+        memset(ent, 0, sizeof(SSFFSEntry_t));
+        memcpy(ent->name, nameStr, strlen(nameStr));
+        ent->flags = SSF_FS_ENTRY_SUSPECT;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the file now holds data, else false with the reason in *outcomeOutOpt.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data,
@@ -4784,6 +4856,9 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
             /* Yes, did a slot reach flash, so the file reads OLDER_VERSION as after a remount? */
             if (((x > 0u) || isSlot) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT))
             { ent->flags |= SSF_FS_ENTRY_OLDER_VERSION; }
+            /* No, has it no version? Its record may be whole on flash all the same */
+            else if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0)
+            { _SSFFSKeepName(ent, nameStr); }
             _SSFFSSrcEnd(&src);
             _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
             return false;

@@ -1,0 +1,15 @@
+Control: A removed name whose write failed is forgotten, its record whole on flash (FS-46).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4704,7 +4704,7 @@
+     SSF_REQUIRE((ent != NULL) && (nameStr != NULL));
+ 
+     /* Does the entry hold the name's tombstone? */
+-    if (ent->flags & SSF_FS_ENTRY_IN_USE) ent->flags |= SSF_FS_ENTRY_OLDER_VERSION;
++    if (ent->flags & SSF_FS_ENTRY_IN_USE) return;
+     else
+     {
+         memset(ent, 0, sizeof(SSFFSEntry_t));

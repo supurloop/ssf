@@ -5552,6 +5552,221 @@ static void _SSFFSUTHeaderMisread(void)
     SSFFSUnmount(&vol);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Writes small files until the index of vol takes no more; returns how many it took.            */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSUTFillIndex(SSFFSVol_t *vol)
+{
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    SSFFSOutcome_t outcome;
+    uint16_t n;
+
+    for (n = 0; ; n++)
+    {
+        SSF_ASSERT(n <= SSF_FS_MAX_FILES);
+        _SSFFSUTName(name, 'x', n);
+        if (SSFFSWriteFile(vol, name, _SSFFSUTPattern(20, 9), 20, &outcome) == false) break;
+    }
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_TOO_MANY_FILES);
+    return n;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Rewrites "g" until "a" leaves sector from; returns the sector "a" is in then, or              */
+/* SSF_FS_UT_SECTORS if it left the index.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSUTChurn(SSFFSVol_t *vol, uint16_t from)
+{
+    const SSFFSEntry_t *ent;
+    SSFFSOutcome_t outcome;
+    uint16_t n;
+    uint8_t seed = 1;
+
+    for (n = 0; ; n++)
+    {
+        SSF_ASSERT(n < 200u);
+        ent = _SSFFSUTEntry(vol, "a");
+        if (ent == NULL) return SSF_FS_UT_SECTORS;
+        if (ent->current.ext[0].sector != from) return ent->current.ext[0].sector;
+        /* DEVICE once, from the reclaim that cannot read "u" */
+        (void)SSFFSWriteFile(vol, "g", _SSFFSUTPattern(1000, seed), 1000, &outcome);
+        (void)SSFFSReclaim(vol, NULL, NULL);
+        seed++;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a live record that decays while its original is in a sector excluded because       */
+/* reclaim could not read another file there (FS-45), plain and encrypted. The index takes the   */
+/* original (how 0: its data decayed, 1: its slot); not from a sector whose erase failed (how 2: */
+/* AR17). With the original reading wrong for a while (how 3) the name is dropped, but its entry */
+/* is not given to a new name. No case fails a later Mount, which finds "a".                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTExcludedCopy(void)
+{
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    SSFFSVol_t vol;
+    SSFFSSlot_t slot;
+    SSFFSStat_t stat;
+    SSFFSLoc_t loc;
+    uint32_t dataAt;
+    uint16_t from;
+    uint16_t at;
+    uint8_t how;
+    uint8_t c;
+
+    for (c = 0; c < 8u; c++)
+    {
+        how = (uint8_t)(c >> 1);
+        _ssfFSUTKeyOpt = keyOpt;
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        if (c & 1u) _ssfFSUTKeyOpt = _ssfFSUTKey;
+#endif
+        _SSFFSUTFresh(&vol, 5u);
+        _SSFFSUTWrite(&vol, "a", 100, 3, SSF_FS_OUTCOME_OK);
+        _SSFFSUTWrite(&vol, "u", 100, 4, SSF_FS_OUTCOME_OK);
+        loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
+        dataAt = _SSFFSUTDataAt(&vol, "a");
+        SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, _SSFFSUTDataAt(&vol, "u") + 10u));
+        /* Dead data beside "a", and two sectors of live data, so reclaim takes its sector */
+        _SSFFSUTWrite(&vol, "g", 3400, 5, SSF_FS_OUTCOME_OK);
+        _SSFFSUTWrite(&vol, "k1", 3400, 5, SSF_FS_OUTCOME_OK);
+        _SSFFSUTWrite(&vol, "k2", 3400, 6, SSF_FS_OUTCOME_OK);
+        _SSFFSUTWrite(&vol, "g", 100, 5, SSF_FS_OUTCOME_OK);
+
+        /* Reclaim moves "a", then cannot read "u": the sector is excluded with both in it */
+        from = loc.sector;
+        at = _SSFFSUTChurn(&vol, from);
+        SSF_ASSERT((at < SSF_FS_UT_SECTORS) && (at != from));
+        SSFFSStat(&vol, &stat);
+        SSF_ASSERT(stat.excludedSectors == 1u);
+        SSF_ASSERT(vol.sector[from].state == SSF_FS_SECTOR_EXCLUDED);
+
+        /* The moved record decays */
+        if (how == 1u)
+        {
+            _SSFFSUTSlotPtr(at, _SSFFSUTEntry(&vol, "a")->current.ext[0].slot)
+                [SSF_FS_SLOT_SIZE / 2u] ^= 0x01u;
+        }
+        else _ssfFSUTMem[_SSFFSUTDataAt(&vol, "a") + 1u] ^= 0x01u;
+        /* As if its erase had failed */
+        if (how == 2u) vol.sector[from].marks &= (uint8_t)((~SSF_FS_MARK_SOURCE) & 0xFFu);
+        if (how == 3u) _SSFFSUTWeakCell(dataAt + 1u);
+        at = _SSFFSUTChurn(&vol, at);
+        if (how == 3u) _SSFFSUTWeakCell(dataAt + 1u);
+        SSF_ASSERT(SSFFSRemove(&vol, "k1", NULL) && SSFFSRemove(&vol, "k2", NULL));
+        if (how < 2u)
+        {
+            /* The index has the original, and it reads */
+            SSF_ASSERT((at == from) &&
+                       (_SSFFSUTEntry(&vol, "a")->current.ext[0].slot == loc.slot));
+            _SSFFSUTCheckRead(&vol, "a", 100, 3, SSF_FS_OUTCOME_OK);
+            /* Nothing is written to the excluded sector */
+            SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(from, vol.sector[from].slotCount),
+                                               SSF_FS_SLOT_SIZE, &slot) == false);
+            _SSFFSUTFillIndex(&vol);
+            SSFFSStat(&vol, &stat);
+            SSF_ASSERT(stat.fileCount == SSF_FS_MAX_FILES);
+        }
+        else
+        {
+            /* It is dropped, and its entry is the one not given to a new name */
+            SSF_ASSERT(at == SSF_FS_UT_SECTORS);
+            _SSFFSUTFillIndex(&vol);
+            SSFFSStat(&vol, &stat);
+            SSF_ASSERT(stat.fileCount == (SSF_FS_MAX_FILES - 1u));
+        }
+        /* Mount finds every name but "u", whose data does not read */
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "a", 100, 3, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckAbsent(&vol, "u");
+        SSFFSStat(&vol, &stat);
+        SSF_ASSERT(stat.fileCount == (SSF_FS_MAX_FILES - 1u));
+        SSFFSUnmount(&vol);
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a write whose record is whole on flash but read back wrong twice, so it gives      */
+/* DEVICE (FS-46), for a new name (isRemoved false) or a removed one whose deletion record is    */
+/* still needed. Its name keeps an entry: a new name does not take it, so that a later Mount     */
+/* does not find more names than the index holds.                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFailedWriteKept(bool isRemoved)
+{
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    uint32_t dataAt;
+    uint32_t r;
+    uint16_t n;
+    uint8_t c;
+    uint8_t hits;
+
+    for (c = 0; c < 2u; c++)
+    {
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        _ssfFSUTKeyOpt = (c == 0u) ? NULL : _ssfFSUTKey;
+#endif
+        _SSFFSUTFresh(&vol, 5u);
+        if (isRemoved)
+        {
+            /* The deletion record goes to another sector than the version it removes, so the    */
+            /* reclaim of that one, for an index entry, releases it and keeps the failed record */
+            _SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+            _SSFFSUTWrite(&vol, "g", 3500, 3, SSF_FS_OUTCOME_OK);
+            _SSFFSUTWrite(&vol, "h", 1000, 4, SSF_FS_OUTCOME_OK);
+            SSF_ASSERT(SSFFSRemove(&vol, "a", NULL));
+            SSF_ASSERT(_SSFFSUTEntry(&vol, "a") != NULL);
+        }
+        SSFFSUnmount(&vol);
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+        /* Where the data goes */
+        _SSFFSUTRemountRaw(&vol, 5u);
+        _SSFFSUTWrite(&vol, "a", 100, 2, SSF_FS_OUTCOME_OK);
+        dataAt = _SSFFSUTDataAt(&vol, "a");
+        SSFFSUnmount(&vol);
+
+        hits = 0;
+        for (r = 0; r < 6u; r++)
+        {
+            _SSFFSUTRestoreN(&vol, 5u);
+            SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, dataAt + 1u, r,
+                                            SSF_FS_SIM_READ_FAULT_FLIP, 0));
+            SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, dataAt + 1u, r + 1u,
+                                            SSF_FS_SIM_READ_FAULT_FLIP, 0));
+            /* Did the wrong reads not fail the write? */
+            if (SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(100, 2), 100, &outcome))
+            {
+                _ssfFSUTSim.isReadFaultArmed = false;
+                SSFFSUnmount(&vol);
+                continue;
+            }
+            _ssfFSUTSim.isReadFaultArmed = false;
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+            _SSFFSUTCheckAbsent(&vol, "a");
+            hits++;
+
+            /* "a", checked again, is back in its entry and new names get the rest */
+            _SSFFSUTFillIndex(&vol);
+            _SSFFSUTCheckRead(&vol, "a", 100, 2, SSF_FS_OUTCOME_OK);
+            for (n = 0; n < 2u; n++)
+            {
+                SSFFSStat(&vol, &stat);
+                SSF_ASSERT(stat.fileCount == SSF_FS_MAX_FILES);
+                _SSFFSUTRemount(&vol);
+                _SSFFSUTCheckRead(&vol, "a", 100, 2, SSF_FS_OUTCOME_OK);
+            }
+            SSFFSUnmount(&vol);
+        }
+        SSF_ASSERT(hits > 0u);
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
 /* A 2-sector volume whose app reclaim moves the live records into the reserve (D101) */
 static const SSFFSUTWrite_t _ssfFSUTTwoSec[] =
 {
@@ -11822,6 +12037,9 @@ void SSFFSUnitTest(void)
 #if SSF_FS_UT_STD
     _SSFFSUTFormatStays();
     _SSFFSUTHeaderMisread();
+    _SSFFSUTExcludedCopy();
+    _SSFFSUTFailedWriteKept(false);
+    _SSFFSUTFailedWriteKept(true);
     _SSFFSUTCopyGen();
     _SSFFSUTRemoveRepeat();
     _SSFFSUTRemoveZeroLive();

@@ -1,0 +1,15 @@
+Control: Reclaim does not look for an intact copy in a sector excluded as an unreadable source (FS-45).
+Entry: AR10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3777,7 +3777,7 @@
+         /* whose erase failed does not (FS-45)                                                   */
+         if ((i == v) || ((vol->sector[i].state != SSF_FS_SECTOR_DATA) &&
+                          ((vol->sector[i].state != SSF_FS_SECTOR_EXCLUDED) ||
+-                          ((vol->sector[i].marks & SSF_FS_MARK_SOURCE) == 0)))) continue;
++                          true))) continue;
+         for (k = 0; k < vol->sector[i].slotCount; k++)
+         {
+             /* Is it a copy of the same extent (name and sequence name the version, so the       */

@@ -1,0 +1,15 @@
+Control: A new name whose write failed is forgotten, its record whole on flash (FS-46).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4708,8 +4708,6 @@
+     else
+     {
+         memset(ent, 0, sizeof(SSFFSEntry_t));
+-        memcpy(ent->name, nameStr, strlen(nameStr));
+-        ent->flags = SSF_FS_ENTRY_SUSPECT;
+     }
+ }
+ 

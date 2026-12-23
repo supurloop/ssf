@@ -15,6 +15,31 @@ the tests that catch each are in wip/fs_t01_trace.txt (T01).
 =====================================================================================================
 FINDINGS
 =====================================================================================================
+FS-46   DONE 2026-12-23: a failed write's name was forgotten, its record whole on flash (ssffs)
+        Fixed: _SSFFSKeepName(). A name without a version whose write gives DEVICE keeps its entry as
+        a suspect (FS-25), at once or when its deletion record is released. No format change. Unit
+        test _SSFFSUTFailedWriteKept, mutants ssffs_C10_failnew and ssffs_C10_failtomb. What follows
+        is the finding as made.
+        Refutes C10. Two wrong reads in the check of a record just written give DEVICE though it is
+        whole. The name was not kept, a new file took the entry, and the next Mount found one name
+        more than SSF_FS_MAX_FILES: TOO_MANY_FILES, at every later Mount too. The files are whole on
+        flash, but only a build with a larger SSF_FS_MAX_FILES reads them. Older than FS-42.
+        Found by tools/fsfuzz, rdfault, 5 sectors, enc 0: p1s512 seed 9016, p16s4k seed 20060.
+        Left: such a file can read back with the content its write said was not made. AR03 is not
+        claimed under F06; ssffs.md says so.
+
+FS-45   DONE 2026-12-23: a file whose copy decayed was dropped, its original excluded (ssffs)
+        Fixed: _SSFFSUseOtherCopy() looks in a sector excluded as an unreadable source too (marked
+        SSF_FS_MARK_SOURCE; never in one whose erase failed, AR17), and _SSFFSTakeEntry() does not
+        give away the entry of a name a sector no longer in use still holds. No format change. Unit
+        test _SSFFSUTExcludedCopy, mutants ssffs_AR10_excl, ssffs_AR17_used and ssffs_C10_held. What
+        follows is the finding as made.
+        Refutes C10 and AR10. Reclaim moves a file, then cannot read another in the same sector and
+        excludes it until the next Mount. If the moved record then decays, the next reclaim dropped
+        the file though its original was whole, FS-26 looking only in data sectors. A new file took
+        its entry, and Mount, which reads the excluded sector again, gave TOO_MANY_FILES as in FS-46.
+        Older than FS-42. Found by tools/fsfuzz, decayN, 5 sectors: p16s4k enc 0 and 1 seed 5074.
+
 FS-44   DONE 2026-12-23: Remove gave DEVICE, not FULL, over an unreadable status unit (ssffs)
         Fixed: _SSFFSVoidName() gives FULL when a record's status unit does not read, as when it
         reads partly marked; DEVICE stays for flash that does not answer at all. No format change.
@@ -385,9 +410,10 @@ C08    NOT MET         PARTLY     FS-41. ssffssim traps a second program of a un
 C09    MET             PROVEN     ProgramVerify (ssffs.c:364, ssffsr.c:264) and blank checks.
                                   Mutants caught in both; ssffsr program-verify by a program that
                                   reports success and writes nothing (f72a2d59).
-C10    MET             PROVEN     Damaged slots and records are skipped at Mount. Mutants caught in
-                                  both: ssffs_C10, and ssffsr_C10 (a damaged or torn head record
-                                  fails Mount) by _SSFFSRUTMountTorn.
+C10    MET             PROVEN     NOT MET until FS-45 and FS-46 were fixed. Damaged slots and
+                                  records are skipped at Mount. Mutants caught in both: ssffs_C10,
+                                  and ssffsr_C10 (a damaged or torn head record fails Mount) by
+                                  _SSFFSRUTMountTorn.
 C11    MET             PROVEN     Header fields compared (ssffs.c:966-972, ssffsr.c:171). 6 mutants
                                   caught. tools/fsbuildcheck compiles all 27 #error guards: each
                                   fails with its message just past its limit and compiles at it (63
@@ -437,9 +463,9 @@ AR08   MET             PROVEN     Two header copies, two deletion slots, other c
                                   mutants caught.
 AR09   MET             PROVEN     KeepHeader before an erase; cut headers not used (FS-28). 2
                                   mutants caught.
-AR10   MET             PROVEN     NOT MET until FS-31 was fixed. Copies are checked before the
-                                  erase. All 4 mutants caught, the one that reads a live slot once
-                                  by a flipped slot read during relocation (f72a2d59).
+AR10   MET             PROVEN     NOT MET until FS-31 and FS-45 were fixed. Copies are checked
+                                  before the erase. All 5 mutants caught, the one that reads a live
+                                  slot once by a flipped slot read during relocation (f72a2d59).
 AR11   MET             PROVEN     NOT MET until FS-32 was fixed; limits as for AR05. 10 of 11
                                   mutants caught; the other as for AR05.
 AR12   MET             PROVEN     NOT MET as now worded until FS-42 was fixed. Blank and file-free
@@ -450,7 +476,7 @@ AR14   MET             PROVEN     NOT MET until FS-36 was fixed. Stat uses the w
                                   limit corrected by FS-44.
 AR15   MET             PROVEN     IsSame, refused in fallback. 2 mutants caught.
 AR16   MET             PROVEN     Next name by strcmp. Mutant caught.
-AR17   MET             PROVEN     EXCLUDED until the next Mount. Mutant caught.
+AR17   MET             PROVEN     EXCLUDED until the next Mount. 2 mutants caught.
 AR18   MET             PROVEN     Ceilings tested. 2 mutants caught.
 AR19   MET             PROVEN     NOT MET until FS-31 was fixed. Slots, Mount data and ReadFile data
                                   are read twice (3 of 4 mutants caught, the slot one since
@@ -621,10 +647,10 @@ T04 MET since 2026-12-22 (wip/fs_i18_plan.txt section 10). Every writing call is
      op with an erase already in flight and no remount before it, in all shapes: 6,192 ssffs and
      5,880 ssffsr cases, nothing lost. The simulator finishes an erase before a later write, so one
      cut never damages both.
-T05 MET. unittest/tools/mutants (8335b8ae): 223 mutants cover 74 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 228 mutants cover 74 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 196, 6 of them only since the tests added for this (f72a2d59) and
-     28 since item 17, C10, C02, C01, FS-37, LR17, FS-39, FS-40, FS-42 to FS-44. 27 survive them: 9
+     states. The unit tests catch 201, 6 of them only since the tests added for this (f72a2d59) and
+     33 since item 17, C10, C02, C01, FS-37, LR17, FS-39, FS-40, FS-42 to FS-46. 27 survive them: 9
      for a reason argued in its README (a second guard, a fault outside the spec, or only a refusal
      that writes nothing); 11 are caught by tools/deadstack or tools/ctcheck (T09); 2 by
      tools/fsrace (T10); 5 by tools/fsresources (C13). AS09 and LS10 have no mutant, with the reason

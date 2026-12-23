@@ -57,6 +57,9 @@ C09   Verified writes
       ssffsr_C09_prog                 _SSFFSRUTAppendFail
 C10   Damage does not stop the volume
       ssffs_C10                       _SSFFSUTMountLostSlot, _SSFFSUTModel
+      ssffs_C10_failnew               _SSFFSUTFailedWriteKept
+      ssffs_C10_failtomb              _SSFFSUTFailedWriteKept
+      ssffs_C10_held                  _SSFFSUTExcludedCopy
       ssffsr_C10                      _SSFFSRUTMountTorn
 C11   Build and volume compatibility
       ssffs_C11_cnt                   _SSFFSUTMountSectors
@@ -124,6 +127,7 @@ AR09  The volume stays mountable
       ssffs_AR09_keep                 _SSFFSUTHeaderKept
 AR10  Reclaim loses nothing
       ssffs_AR10_crc2                 _SSFFSUTRelocateFlip
+      ssffs_AR10_excl                 _SSFFSUTExcludedCopy
       ssffs_AR10_slot2                _SSFFSUTRelocateFlip
       ssffs_AR10_verb                 _SSFFSUTRelocateFlip
       ssffs_AR19_AR10_mu_noretry      _SSFFSUTReadOnce
@@ -156,6 +160,7 @@ AR16  Listing is stable
       ssffs_AR16                      _SSFFSUTMountBasic
 AR17  Worn sectors are fenced off and reported
       ssffs_AR17                      _SSFFSUTEraseFailTwo
+      ssffs_AR17_used                 _SSFFSUTExcludedCopy
 AR18  Counter exhaustion is safe
       ssffs_AR18_gen                  _SSFFSUTFormat
       ssffs_AR18_seq                  _SSFFSUTSequence64

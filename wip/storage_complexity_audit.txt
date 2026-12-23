@@ -126,6 +126,24 @@ Each function's new CC is filled in when its refactor is done.
   10  ssffs       _SSFFSFormatSectors     26  20 (helper 9)
   Excluded: _SSFFSCheckForTest (49) is built only when SSF_CONFIG_FS_UNIT_TEST == 1.
 
+RE-MEASURED 2026-12-23
+----------------------
+Same method; the script was rewritten and gives the module summary above for da305bd5. The fixes
+FS-42 to FS-47 had put _SSFFSMountSectors back to 26. Done in ssffs.c, behaviour unchanged:
+  _SSFFSMountSectors      26 -> 24  one flag for two set together; _SSFFSMountIsBlank (2)
+  _SSFFSIsSame            25 -> 19  the check that a slot is extent x of a version, written out in
+  _SSFFSReadVersionOnce   24 -> 18  both, is now _SSFFSReadExtentSlot (7)
+Again no function in the main source is over 25. MaxCC and >20 leave out the simulators and
+_SSFFSCheckForTest:
+  Module      MaxCC  >20  Functions over 20
+  ssffs          25   10  _SSFFSStepPlan 25, _SSFFSWriteExtent 25, _SSFFSMountSectors 24,
+                          _SSFFSMountIndex 24, _SSFFSMountFindHead 23, _SSFFSWriteFileBody 23,
+                          _SSFFSVoidName 23, _SSFFSFormatSectors 21, _SSFFSMountLayout 21,
+                          _SSFFSStatBody 21
+  ssffsr         22    2  _SSFFSRMountScan 22, _SSFFSRReadRecordBody 22
+  ssfnand        21    2  _SSFNANDLeastWorn 21, _SSFNANDReadSector 21
+Decided by the user: stop here. The rest are split only when they are changed for another reason.
+
 SUGGESTED ORDER (full pass to CC <= 20)
 ---------------------------------------
 1. _SSFFSRReadRecordBody (worst; the repeated outcome mapping makes the split mechanical)

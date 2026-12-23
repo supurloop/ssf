@@ -1400,6 +1400,19 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountFindHead(SSFFSVol_t *vol, const ui
 #endif /* SSF_FS_ENABLE_ENCRYPTION */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i reads blank twice: one wrong read could hide the last bit of a cut   */
+/* erase or header program (FS-47).                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMountIsBlank(SSFFSVol_t *vol, uint16_t i)
+{
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(i < vol->sectorCount);
+
+    return _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE) &&
+           _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Classifies every sector; returns OK or why the volume cannot mount (not inlined: stack).      */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uint8_t *keyOpt)
@@ -1409,8 +1422,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
     uint32_t gen = 0;
     uint32_t maxErase = 0;
     bool isAny = false;
-    bool isEncSet = false;
-    bool isMaxSet = false;
+    bool isFirstSeen = false;
     bool isEnc = false;
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     SSFFSOutcome_t outcome;
@@ -1453,9 +1465,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         if (_SSFFSMountReadHeader(vol, i, &hdr) == false)
         {
             /* Yes, the sector is erased if it reads blank twice (FS-47), else it needs an erase */
-            if (_SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE) &&
-                _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE))
-            { sec->state = SSF_FS_SECTOR_ERASED; }
+            if (_SSFFSMountIsBlank(vol, i)) sec->state = SSF_FS_SECTOR_ERASED;
             continue;
         }
         sec->eraseCount = hdr.eraseCount;
@@ -1465,23 +1475,16 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         /* Does a header of the volume's generation differ from this build or Mount? */
         if (_SSFFSIsHeaderFit(vol, i, &hdr) == false) return SSF_FS_OUTCOME_MISMATCH;
         /* Is this the first header? */
-        if (isMaxSet == false)
+        if (isFirstSeen == false)
         {
-            /* Yes, it sets the max file size; every other header must match it */
+            /* Yes, it sets the max file size and whether the volume is encrypted */
             vol->maxFileSize = hdr.maxFileSize;
-            isMaxSet = true;
-        }
-        /* No, does it differ from the first header? */
-        else if (vol->maxFileSize != hdr.maxFileSize) return SSF_FS_OUTCOME_MISMATCH;
-        /* Is this the first header? */
-        if (isEncSet == false)
-        {
-            /* Yes, it sets whether the volume is encrypted; every other header must match it */
             isEnc = ((hdr.flags & SSF_FS_HEADER_FLAG_ENCRYPTED) != 0);
-            isEncSet = true;
+            isFirstSeen = true;
         }
         /* No, does it differ from the first header? */
-        else if (isEnc != ((hdr.flags & SSF_FS_HEADER_FLAG_ENCRYPTED) != 0))
+        else if ((vol->maxFileSize != hdr.maxFileSize) ||
+                 (isEnc != ((hdr.flags & SSF_FS_HEADER_FLAG_ENCRYPTED) != 0)))
         { return SSF_FS_OUTCOME_MISMATCH; }
         /* Is the sector retired (both obsolete units programmed or unreadable)? */
         if (_SSFFSIsObsolete(vol, i)) continue;
@@ -1493,7 +1496,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
     }
 
     /* Did every header of the newest generation, seen above, read badly here? Nothing is lost */
-    if (isEncSet == false) return SSF_FS_OUTCOME_DEVICE;
+    if (isFirstSeen == false) return SSF_FS_OUTCOME_DEVICE;
     /* Does key presence differ from the volume? */
     if (isEnc != (keyOpt != NULL)) return SSF_FS_OUTCOME_KEY;
     return SSF_FS_OUTCOME_OK;
@@ -3095,6 +3098,23 @@ static bool _SSFFSReadStored(SSFFSVol_t *vol, const SSFFSVersion_t *ver, uint32_
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads the slot of extent x of nameStr's version ver into slotOut; returns true if it is that  */
+/* extent and its data, at bytes into the stored file, ends within the version's length.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSReadExtentSlot(SSFFSVol_t *vol, const char *nameStr, const SSFFSVersion_t *ver,
+                                 uint8_t x, uint32_t at, SSFFSSlot_t *slotOut)
+{
+    SSF_REQUIRE((vol != NULL) && (nameStr != NULL));
+    SSF_REQUIRE((ver != NULL) && (slotOut != NULL));
+
+    return _SSFFSReadSlot(vol, ver->ext[x].sector, ver->ext[x].slot, slotOut) &&
+           ((slotOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
+           (strcmp(slotOut->name, nameStr) == 0) && (slotOut->sequence == ver->sequence) &&
+           (slotOut->extIndex == x) && (slotOut->extCount == SSF_FS_VER_EXT_COUNT(ver)) &&
+           ((at + slotOut->length) <= SSF_FS_VER_LENGTH(ver));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Reads ver's checked plaintext into bufOut: OK, CORRUPT or AUTH_FAIL (zeroed on failure).      */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSReadVersionOnce(SSFFSVol_t *vol, const char *nameStr,
@@ -3123,12 +3143,8 @@ static SSFFSOutcome_t _SSFFSReadVersionOnce(SSFFSVol_t *vol, const char *nameStr
     SSF_REQUIRE(SSF_FS_VER_LENGTH(ver) >= skip);
     for (x = 0; (x < SSF_FS_VER_EXT_COUNT(ver)) && isOK; x++)
     {
-        /* Is the slot unreadable or not extent x of this version? */
-        if ((_SSFFSReadSlot(vol, ver->ext[x].sector, ver->ext[x].slot, &slot) == false) ||
-            (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) || (strcmp(slot.name, nameStr) != 0) ||
-            (slot.sequence != ver->sequence) || (slot.extIndex != x) ||
-            (slot.extCount != SSF_FS_VER_EXT_COUNT(ver)) ||
-            ((at + slot.length) > SSF_FS_VER_LENGTH(ver)))
+        /* Is the slot unreadable, not extent x of this version, or past its stored length? */
+        if (_SSFFSReadExtentSlot(vol, nameStr, ver, x, at, &slot) == false)
         {
             /* Yes, an index error reads CORRUPT, never another record's data */
             isOK = false;
@@ -3273,11 +3289,7 @@ static bool _SSFFSIsSame(SSFFSVol_t *vol, const SSFFSEntry_t *ent, const uint8_t
     for (x = 0; (x < SSF_FS_VER_EXT_COUNT(&ent->current)) && isSame; x++)
     {
         /* Is the slot unreadable, not extent x of this version, or past its stored length? */
-        if ((_SSFFSReadSlot(vol, ent->current.ext[x].sector, ent->current.ext[x].slot, &slot) ==
-             false) || (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
-            (strcmp(slot.name, ent->name) != 0) || (slot.sequence != ent->current.sequence) ||
-            (slot.extIndex != x) || (slot.extCount != SSF_FS_VER_EXT_COUNT(&ent->current)) ||
-            ((at + slot.length) > storedLen))
+        if (_SSFFSReadExtentSlot(vol, ent->name, &ent->current, x, at, &slot) == false)
         {
             /* Yes, not the same: the write replaces it, and never reads past the data */
             isSame = false;

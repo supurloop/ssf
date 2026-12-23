@@ -4,13 +4,13 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1453,8 +1453,7 @@
-         if (_SSFFSMountReadHeader(vol, i, &hdr) == false)
-         {
-             /* Yes, the sector is erased if it reads blank twice (FS-47), else it needs an erase */
--            if (_SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE) &&
--                _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE))
-+            if (_SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE))
-             { sec->state = SSF_FS_SECTOR_ERASED; }
-             continue;
-         }
+@@ -1408,8 +1408,7 @@
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE(i < vol->sectorCount);
+ 
+-    return _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE) &&
+-           _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE);
++    return _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

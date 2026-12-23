@@ -377,7 +377,7 @@ static SSFNetIOResult_t _FuzzRecv(SSFNetTransport_t *t, uint8_t *buf, size_t buf
     if (_fc.isPatchNonce && (len >= 32u)) _Put64(&_fc.last[24], _fc.nonce);
     _fc.lastLen = len;
     _fc.hasLast = true;
-    /* A datagram longer than the buffer is cut to it (ssfnet.h datagram mode) */
+    /* A datagram longer than the buffer is cut to it (_net/README.md, datagram transports) */
     if (len > bufSize) len = bufSize;
     memcpy(buf, _fc.last, len);
     *gotOut = len;

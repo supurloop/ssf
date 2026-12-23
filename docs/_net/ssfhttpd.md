@@ -79,7 +79,7 @@ table. An [example](#example) puts them together.
   lingers: it reads and discards until the client closes or `SSF_HTTPD_CONFIG_LINGER_TICKS`
   pass, so request bytes it never read cannot reset the response (RFC 9112 9.6). A client that
   closes or fails is closed at once.
-- **Eviction** (D08): when every slot is busy and at least one connection is only kept alive,
+- **Eviction**: when every slot is busy and at least one connection is only kept alive,
   the server accepts into the spare child. If a connection was waiting, the connection idle
   longest is closed at once and its slot takes the newcomer; its child becomes the spare. A
   kept connection is never closed unless a new one is really waiting.
@@ -138,7 +138,7 @@ A checked request is answered by the first rule that applies:
   [`Start`](#ssfhttpdstart) checks that the list of every route's method fits in
   `SSF_HTTPD_ALLOW_MAX_LEN` (128) characters.
 - `TRACE` is not standard here, so it gets 501 unless a route names it.
-- A handler must start a response before it returns (D04); one that does not is answered
+- A handler must start a response before it returns; one that does not is answered
   500 Internal Server Error, the connection closes, and `doneFnOpt` reports
   `SSF_HTTPD_DONE_ABORTED`.
 
@@ -179,7 +179,7 @@ closes the connection only if the request has a body.
 ## [↑](#ssfhttpd--http11-server) Streamed Bodies
 
 A `STREAMED` route gets its body in pieces, as it arrives, so it may be larger than the receive
-buffer, such as a firmware image written to flash (D05). Chunked and `Content-Length` bodies
+buffer, such as a firmware image written to flash. Chunked and `Content-Length` bodies
 look the same. For each request:
 
 1. The route's `handler` runs once the head is checked, before any body is read. It may read
@@ -192,7 +192,7 @@ look the same. For each request:
    read meanwhile, so TCP holds the client back. Time the app takes does not count toward
    `bodyIdleTimeout`.
 3. Once all of the body is taken, `bodyInFnOpt(ctx, req, "", 0, &taken, true)` is called once,
-   and must respond (D04); otherwise the client gets 500.
+   and must respond; otherwise the client gets 500.
 
 In a call with `isEnd` false the app may respond, for instance to refuse the body; the rest of
 the body is then not read, and the connection closes after the response. Returning `false`
@@ -239,7 +239,7 @@ static const SSFHTTPDRoute_t fwRoutes[] =
 ## [↑](#ssfhttpd--http11-server) Streamed Responses
 
 [`SSFHTTPDRespondStream`](#ssfhttpdrespondstream) answers with a body larger than the send
-buffer, or one not ready when the handler returns, such as a log read from flash (D04, D06).
+buffer, or one not ready when the handler returns, such as a log read from flash.
 The handler queues the head; then, on later [`Task`](#ssfhttpdtask) calls,
 `bodyOutFn(ctx, id, buf, bufSize, &len, &isEnd)` fills the room left in the send buffer. It
 sets `len`, 0..`bufSize`, sets `isEnd` once the body is done (it may give data in the same
@@ -298,7 +298,7 @@ static void _LogHandler(void *ctx, SSFHTTPDReq_t *req)
 ## [↑](#ssfhttpd--http11-server) Server-Sent Events
 
 A Server-Sent Events stream pushes events to a page's `EventSource` for as long as both ends
-keep it open (D14). The handler starts it with [`SSFHTTPDSSEBegin`](#ssfhttpdssebegin) and
+keep it open. The handler starts it with [`SSFHTTPDSSEBegin`](#ssfhttpdssebegin) and
 keeps the request id from [`GetReqId`](#ssfhttpdgetreqid); from then on, from the app or a
 server callback, [`SSFHTTPDSSESend`](#ssfhttpdssesend) queues one event and
 [`SSFHTTPDSSEEnd`](#ssfhttpdsseend) ends the stream.
@@ -365,7 +365,7 @@ static void _EvReading(const char *json)
 ## [↑](#ssfhttpd--http11-server) Authentication
 
 A route with `authFnOpt` has it called once its request is routed, before any body is read,
-so a refused upload is never read (D11). It may read the request with the
+so a refused upload is never read. It may read the request with the
 [accessors](#functions), [`SSFHTTPDBasicCredentials`](#ssfhttpdbasiccredentials) and
 [`SSFHTTPDBearerToken`](#ssfhttpdbearertoken), and returns `true` to accept. It may not
 respond, take the request id or body, or call `Start`, `Stop`, `DeInit` or `Task`; the request
@@ -405,7 +405,7 @@ static bool _AdminAuth(void *ctx, SSFHTTPDReq_t *req)
 ## [↑](#ssfhttpd--http11-server) CORS
 
 A page served from another origin, such as a development server on a laptop, may call the
-device's API only if the device says so ([FETCH] CORS protocol, D12). With
+device's API only if the device says so ([FETCH] CORS protocol). With
 `opts.corsOpt` set (and `SSF_HTTPD_CONFIG_ENABLE_CORS` 1), the server does this itself:
 
 - **Allowed origin:** a request with exactly one `Origin` field equal, byte for byte, to one of
@@ -469,7 +469,7 @@ static const SSFCStrIn_t hosts[] = { "thermostat.local", "thermostat" };
 ## [↑](#ssfhttpd--http11-server) Static Content
 
 A browser app's files (HTML, scripts, styles, icons) can be served from a table of
-`SSFHTTPDStatic_t` in flash, `opts.staticOpt` (D13). A request that no route takes, with `GET`
+`SSFHTTPDStatic_t` in flash, `opts.staticOpt`. A request that no route takes, with `GET`
 or `HEAD`, whose path after removing dot segments ([RFC 3986] 5.2.4) equals an entry's `path`
 byte for byte, is answered by the server with that entry; the query is ignored. Paths are not
 percent-decoded, case-folded or mapped to `index.html`: `/` is its own entry. Nothing outside

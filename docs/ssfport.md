@@ -447,7 +447,7 @@ error.
 
 **Example:**
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macros from ssfport.h, shown for reference -->
 ```c
 /* ssfport.h, pthreads */
 #define SSF_MUTEX_DECLARATION(mutex) pthread_mutex_t mutex
@@ -460,7 +460,10 @@ error.
 #define SSF_MUTEX_DEINIT(mutex)  { SSF_ASSERT(pthread_mutex_destroy(&mutex) == 0); }
 #define SSF_MUTEX_ACQUIRE(mutex) { SSF_ASSERT(pthread_mutex_lock(&mutex)    == 0); }
 #define SSF_MUTEX_RELEASE(mutex) { SSF_ASSERT(pthread_mutex_unlock(&mutex)  == 0); }
+```
 
+<!-- doccheck: body -->
+```c
 /* SSF modules use them internally; direct use is rare */
 SSF_MUTEX_DECLARATION(myMutex);
 

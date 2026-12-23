@@ -919,6 +919,79 @@ void SSFEd25519UnitTest(void)
         }
     }
 
+    /* ---- sigOut may overlap any input: the signature is the one a separate buffer gets ---- */
+    {
+        static const size_t lens[] = { 0, 1, 14, 31, 32, 33, 64, 100 };
+        static const size_t offsets[] = { 0, 1, 16, 31, 32, 48, 63 };
+        uint8_t seed[32];
+        uint8_t pubKey[32];
+        uint8_t msg[100];
+        uint8_t sig[64];
+        uint8_t buf[64 + sizeof(msg)];
+        size_t i;
+        size_t j;
+
+        for (i = 0; i < sizeof(seed); i++) seed[i] = (uint8_t)((7u * i) + 1u);
+        for (i = 0; i < sizeof(msg); i++) msg[i] = (uint8_t)(0xA0u + i);
+        SSFEd25519PubKeyFromSeed(seed, pubKey);
+
+        for (i = 0; i < (sizeof(lens) / sizeof(lens[0])); i++)
+        {
+            SSF_ASSERT(SSFEd25519Sign(seed, pubKey, msg, lens[i], sig) == true);
+            for (j = 0; j < (sizeof(offsets) / sizeof(offsets[0])); j++)
+            {
+                /* msg starts inside sigOut */
+                memcpy(&buf[offsets[j]], msg, lens[i]);
+                SSF_ASSERT(SSFEd25519Sign(seed, pubKey, &buf[offsets[j]], lens[i], buf) == true);
+                SSF_ASSERT(memcmp(buf, sig, sizeof(sig)) == 0);
+            }
+
+            /* pubKey, then seed, inside sigOut */
+            memcpy(buf, pubKey, sizeof(pubKey));
+            SSF_ASSERT(SSFEd25519Sign(seed, buf, msg, lens[i], buf) == true);
+            SSF_ASSERT(memcmp(buf, sig, sizeof(sig)) == 0);
+            memcpy(&buf[16], seed, sizeof(seed));
+            SSF_ASSERT(SSFEd25519Sign(&buf[16], pubKey, msg, lens[i], buf) == true);
+            SSF_ASSERT(memcmp(buf, sig, sizeof(sig)) == 0);
+        }
+    }
+
+    /* ---- Sign refuses the true public key plus the order-2 point, whatever the message ---- */
+    {
+        uint8_t seed[32];
+        uint8_t pubKey[32];
+        uint8_t badPub[32];
+        uint8_t sig[64];
+        uint8_t msg;
+        uint16_t borrow = 0;
+        uint16_t i;
+
+        for (i = 0; i < sizeof(seed); i++) seed[i] = (uint8_t)((7u * i) + 1u);
+        SSFEd25519PubKeyFromSeed(seed, pubKey);
+
+        /* (x, y) + (0, -1) = (-x, -y): y becomes p - y, and the sign of x flips */
+        for (i = 0; i < sizeof(badPub); i++)
+        {
+            uint16_t pByte = (i == 0u) ? 0xEDu : ((i == 31u) ? 0x7Fu : 0xFFu);
+            uint16_t yByte = (i == 31u) ? (pubKey[i] & 0x7Fu) : pubKey[i];
+            uint16_t diff = (uint16_t)((pByte - yByte) - borrow);
+
+            badPub[i] = (uint8_t)diff;
+            borrow = (uint16_t)((diff >> 8) & 1u);
+        }
+        badPub[31] |= (uint8_t)((pubKey[31] ^ 0x80u) & 0x80u);
+
+        for (i = 0; i < 16u; i++)
+        {
+            msg = (uint8_t)i;
+            SSF_ASSERT(SSFEd25519Sign(seed, pubKey, &msg, sizeof(msg), sig) == true);
+            /* [h]A hides the order-2 part for every even h, so for about half of all messages */
+            SSF_ASSERT(SSFEd25519Sign(seed, badPub, &msg, sizeof(msg), sig) == false);
+            SSF_ASSERT(sig[0] == 0u);
+            SSF_ASSERT(memcmp(sig, &sig[1], sizeof(sig) - 1u) == 0);
+        }
+    }
+
 #if SSF_ED25519_CONFIG_ENABLE_STACK_SCRUB == 1
     /* ---- B1 regression: Sign scrubs the deep stack region below it before returning ---- */
     {

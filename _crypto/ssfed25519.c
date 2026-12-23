@@ -862,88 +862,28 @@ void SSFEd25519PubKeyFromSeed(const uint8_t seed[SSF_ED25519_SEED_SIZE],
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if msg was signed into sigOut (verified after signing), else false.              */
+/* sInOut += L, for a reduced sInOut (32 bytes LE); the sum is below 2^254. Public scalars.      */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFEd25519Sign(const uint8_t seed[SSF_ED25519_SEED_SIZE],
-                    const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE], const uint8_t *msg,
-                    size_t msgLen, uint8_t sigOut[SSF_ED25519_SIG_SIZE])
+static void _SSFEd25519ScAddL(uint8_t sInOut[32])
 {
-    uint8_t h[64];
-    uint8_t rHash[64];
-    uint8_t hram[64];
-    uint8_t a[32];
-    uint8_t nonce[32];
-    _ge_t R;
-    SSFSHA2_64Context_t ctx;
+    uint16_t sum = 0;
+    uint16_t i;
 
-    SSF_REQUIRE(seed != NULL);
-    SSF_REQUIRE(pubKey != NULL);
-    SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
-    SSF_REQUIRE(sigOut != NULL);
+    SSF_REQUIRE(sInOut != NULL);
 
-    /* Derive scalar and prefix from seed */
-    SSFSHA512(seed, 32, h, 64);
-    memcpy(a, h, 32);
-    a[0]  &= 248u;
-    a[31] &= 127u;
-    a[31] |= 64u;
-
-    /* r = SHA-512(prefix || msg) mod L */
-    SSFSHA512Begin(&ctx);
-    SSFSHA512Update(&ctx, &h[32], 32); /* prefix = upper 32 bytes of SHA-512(seed) */
-    _SSFEd25519SHA512UpdateSized(&ctx, msg, msgLen);
-    SSFSHA512End(&ctx, rHash, 64);
-    _SSFEd25519ScReduce(rHash);
-    memcpy(nonce, rHash, 32);
-
-    /* R = [r]B */
-    _SSFEd25519GeScalarMultBase(&R, nonce);
-    _SSFEd25519GeEncode(sigOut, &R); /* first 32 bytes of sigOut = encoded R */
-
-    /* S = (r + SHA-512(R || pubKey || msg) * a) mod L */
-    SSFSHA512Begin(&ctx);
-    SSFSHA512Update(&ctx, sigOut, 32); /* R */
-    SSFSHA512Update(&ctx, pubKey, 32); /* A */
-    _SSFEd25519SHA512UpdateSized(&ctx, msg, msgLen);
-    SSFSHA512End(&ctx, hram, 64);
-    _SSFEd25519ScReduce(hram);
-
-    _SSFEd25519ScMulAdd(&sigOut[32], hram, a, nonce); /* S = h*a + r mod L */
-
-    /* Does verify-after-sign fail (a fault, or seed and pubKey that do not match)? */
-    if (!SSFEd25519Verify(pubKey, msg, msgLen, sigOut))
+    for (i = 0; i < 32u; i++)
     {
-        /* Yes, wipe the signature and every secret */
-        SSFCryptSecureZero(sigOut, SSF_ED25519_SIG_SIZE);
-        SSFCryptSecureZero(h, sizeof(h));
-        SSFCryptSecureZero(a, sizeof(a));
-        SSFCryptSecureZero(nonce, sizeof(nonce));
-        SSFCryptSecureZero(rHash, sizeof(rHash));
-        SSFCryptSecureZero(hram, sizeof(hram));
-        SSFCryptSecureZero(&R, sizeof(R));
-        SSFCryptSecureZero(&ctx, sizeof(ctx));
-        _SSFEd25519StackScrub();
-        return false;
+        sum = (uint16_t)((sum >> 8) + sInOut[i] + _SSFEd25519L[i]);
+        sInOut[i] = (uint8_t)sum;
     }
-
-    /* Zeroize sensitive data */
-    SSFCryptSecureZero(h, sizeof(h));
-    SSFCryptSecureZero(a, sizeof(a));
-    SSFCryptSecureZero(nonce, sizeof(nonce));
-    SSFCryptSecureZero(rHash, sizeof(rHash));
-    SSFCryptSecureZero(hram, sizeof(hram));
-    SSFCryptSecureZero(&R, sizeof(R));
-    SSFCryptSecureZero(&ctx, sizeof(ctx));
-    _SSFEd25519StackScrub();
-
-    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sig is a valid signature of msg under pubKey, else false.                     */
+/* Verifies sig; isOwnKey also refuses a pubKey a small-order point away from the signer's.      */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFEd25519Verify(const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE], const uint8_t *msg,
-                      size_t msgLen, const uint8_t sig[SSF_ED25519_SIG_SIZE])
+static bool _SSFEd25519VerifyCore(const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE],
+                                  const uint8_t *msg, size_t msgLen,
+                                  const uint8_t sig[SSF_ED25519_SIG_SIZE], bool isOwnKey)
 {
     _ge_t A;
     _ge_t negA;
@@ -980,6 +920,13 @@ bool SSFEd25519Verify(const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE], const uint
     SSFSHA512End(&ctx, hram, 64);
     _SSFEd25519ScReduce(hram);
 
+    /* Is this Sign's self-check, with an even h that can cancel a small-order part of A? */
+    if ((isOwnKey) && ((hram[0] & 1u) == 0u))
+    {
+        /* Yes, h + L is odd, below 2^254, and gives the same [h]A for the signer's own A */
+        _SSFEd25519ScAddL(hram);
+    }
+
     /* check = [S]B + [h](-A) = [S]B - [h]A */
     _SSFEd25519GeDoubleScalarMult(&check, hram, &negA, &sig[32]);
 
@@ -987,5 +934,97 @@ bool SSFEd25519Verify(const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE], const uint
 
     /* Compare the recomputed R against the signature in constant time. */
     return SSFCryptCTMemEq(rcheck, sig, 32);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if msg was signed into sigOut (verified after signing), else false.              */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFEd25519Sign(const uint8_t seed[SSF_ED25519_SEED_SIZE],
+                    const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE], const uint8_t *msg,
+                    size_t msgLen, uint8_t sigOut[SSF_ED25519_SIG_SIZE])
+{
+    uint8_t h[64];
+    uint8_t rHash[64];
+    uint8_t hram[64];
+    uint8_t a[32];
+    uint8_t nonce[32];
+    uint8_t sig[SSF_ED25519_SIG_SIZE]; /* sigOut may overlap an input until the last read of it */
+    _ge_t R;
+    SSFSHA2_64Context_t ctx;
+    bool isOk;
+
+    SSF_REQUIRE(seed != NULL);
+    SSF_REQUIRE(pubKey != NULL);
+    SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
+    SSF_REQUIRE(sigOut != NULL);
+
+    /* Derive scalar and prefix from seed */
+    SSFSHA512(seed, 32, h, 64);
+    memcpy(a, h, 32);
+    a[0]  &= 248u;
+    a[31] &= 127u;
+    a[31] |= 64u;
+
+    /* r = SHA-512(prefix || msg) mod L */
+    SSFSHA512Begin(&ctx);
+    SSFSHA512Update(&ctx, &h[32], 32); /* prefix = upper 32 bytes of SHA-512(seed) */
+    _SSFEd25519SHA512UpdateSized(&ctx, msg, msgLen);
+    SSFSHA512End(&ctx, rHash, 64);
+    _SSFEd25519ScReduce(rHash);
+    memcpy(nonce, rHash, 32);
+
+    /* R = [r]B */
+    _SSFEd25519GeScalarMultBase(&R, nonce);
+    _SSFEd25519GeEncode(sig, &R); /* first 32 bytes of sig = encoded R */
+
+    /* S = (r + SHA-512(R || pubKey || msg) * a) mod L */
+    SSFSHA512Begin(&ctx);
+    SSFSHA512Update(&ctx, sig, 32); /* R */
+    SSFSHA512Update(&ctx, pubKey, 32); /* A */
+    _SSFEd25519SHA512UpdateSized(&ctx, msg, msgLen);
+    SSFSHA512End(&ctx, hram, 64);
+    _SSFEd25519ScReduce(hram);
+
+    _SSFEd25519ScMulAdd(&sig[32], hram, a, nonce); /* S = h*a + r mod L */
+
+    isOk = _SSFEd25519VerifyCore(pubKey, msg, msgLen, sig, true);
+
+    /* Is pubKey the seed's, and does the signature verify (no fault while signing)? */
+    if (isOk)
+    {
+        /* Yes, release the signature */
+        memcpy(sigOut, sig, SSF_ED25519_SIG_SIZE);
+    }
+    else
+    {
+        /* No, release nothing */
+        SSFCryptSecureZero(sigOut, SSF_ED25519_SIG_SIZE);
+    }
+
+    /* Zeroize sensitive data; a signature that was refused can reveal a */
+    SSFCryptSecureZero(h, sizeof(h));
+    SSFCryptSecureZero(a, sizeof(a));
+    SSFCryptSecureZero(nonce, sizeof(nonce));
+    SSFCryptSecureZero(rHash, sizeof(rHash));
+    SSFCryptSecureZero(hram, sizeof(hram));
+    SSFCryptSecureZero(sig, sizeof(sig));
+    SSFCryptSecureZero(&R, sizeof(R));
+    SSFCryptSecureZero(&ctx, sizeof(ctx));
+    _SSFEd25519StackScrub();
+
+    return isOk;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sig is a valid signature of msg under pubKey, else false.                     */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFEd25519Verify(const uint8_t pubKey[SSF_ED25519_PUB_KEY_SIZE], const uint8_t *msg,
+                      size_t msgLen, const uint8_t sig[SSF_ED25519_SIG_SIZE])
+{
+    SSF_REQUIRE(pubKey != NULL);
+    SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
+    SSF_REQUIRE(sig != NULL);
+
+    return _SSFEd25519VerifyCore(pubKey, msg, msgLen, sig, false);
 }
 

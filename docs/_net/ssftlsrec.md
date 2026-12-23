@@ -50,6 +50,8 @@ calls only [`SSFTLSRecTrustFromPEM`](#ssftlsrectrustfrompem), to build a trust s
 - **Bounded per call:** a receive consumes at most 4 records that give the caller nothing
   (change_cipher_spec, post-handshake messages, empty application records), so a flood of them
   cannot keep a call from returning.
+- **0-RTT skipping:** a server sets `earlySkip` to the fragment bytes of a client's 0-RTT records it
+  will skip (RFC 8446 4.2.10); 0 skips none, and the first record that deprotects clears it.
 - **Secrets** are wiped with [`Scrub`](#ssftlsrecscrub); in a role's unit-test build each wipe
   is reported to `_ssftlsrecScrubTestHook`.
 - **Certificate verification follows the build:** [`SchemeMatchesKey`](#ssftlsrecschemematcheskey)

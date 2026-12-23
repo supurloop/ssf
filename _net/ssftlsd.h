@@ -75,7 +75,7 @@ extern "C" {
 /* Returns true if the server answers to nameStr, the client's server_name (RFC 6066 3) */
 typedef bool (*SSFTLSDSNIFn_t)(const char *nameStr, void *ctxOpt);
 
-/* Returns true to accept child's client, whose verified leaf certificate is leafDer (D06a) */
+/* Returns true to accept child's client, whose verified leaf certificate is leafDer */
 typedef bool (*SSFTLSDClientCertFn_t)(SSFNetTransport_t *child, const uint8_t *leafDer,
                                       uint32_t leafLen, void *ctxOpt);
 
@@ -106,8 +106,7 @@ typedef enum
     SSF_TLSD_CONN_WAIT_PERMIT,       /* Accepted; reads its ClientHello, then waits for a permit */
     SSF_TLSD_CONN_HANDSHAKE,         /* Holds a permit; the handshake is running */
     SSF_TLSD_CONN_CONNECTED,         /* Handshake complete; application data flows */
-    SSF_TLSD_CONN_CLOSED,            /* Ended by close_notify, either side's; keys wiped; */
-                                     /* recv() and send() return CLOSED                   */
+    SSF_TLSD_CONN_CLOSED,            /* Ended by a close_notify; recv() and send() return CLOSED */
     SSF_TLSD_CONN_ERROR,             /* Failed; every call but close() returns ERROR or CLOSED */
     SSF_TLSD_CONN_MAX
 } SSFTLSDConnState_t;
@@ -248,8 +247,7 @@ SSFTLSDConnState_t SSFTLSDConnGetState(const SSFTLSDConn_t *c);
 /* Copies the verified client certificate's SHA-256; false if the client sent none */
 bool SSFTLSDConnGetPeerCertHash(SSFNetTransport_t *child, uint8_t *hashOut, size_t hashSize);
 
-/* Returns the ALPN protocol chosen, one of the listener's strings, or NULL before CONNECTED or */
-/* if none was                                                                                  */
+/* Returns the ALPN protocol chosen, the app's string; NULL before CONNECTED or if none was */
 const char *SSFTLSDConnGetALPN(SSFNetTransport_t *child);
 
 #if SSF_CONFIG_TLSD_UNIT_TEST == 1
@@ -268,8 +266,7 @@ typedef struct
     uint16_t cookieLen;
     const uint8_t *ecPriv;           /* The P-256 or P-384 ephemeral private key */
     bool isCvBad;                    /* The client CertificateVerify checked on altered content */
-    uint32_t earlySkip;              /* Not 0: ClientHello1 taken as sending early_data, */
-                                     /* with this skip bound                             */
+    uint32_t earlySkip;              /* Not 0: early_data taken as sent, with this skip bound */
     uint16_t cvScheme;               /* The client CertificateVerify's scheme replaced */
 } SSFTLSDUTInject_t;
 extern SSFTLSDUTInject_t _ssftlsdUTInject;

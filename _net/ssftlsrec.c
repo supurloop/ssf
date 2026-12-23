@@ -49,14 +49,12 @@
 /* A 0-RTT record is sent before any limit is known: TLSCiphertext's own bound, 2^14 + 256 (5.2) */
 #define SSF_TLSREC_RFC_MAX_EARLY (16384u + 256u)
 
-/* Records consumed per call that give the caller nothing: non-application records in recv(), */
-/* change_cipher_spec records while a handshake message is awaited                            */
+/* Most records consumed per call that give the caller nothing */
 #define SSF_TLSREC_RECV_MAX_RECORDS (4u)
 
 /* NewSessionTicket body minimum; the ticket is never used, as there is no resumption */
 #define SSF_TLSREC_NST_MIN_BODY (14u)
-/* ...and maximum (RFC 8446 4.6.1): lifetime, age_add, nonce<0..255>, ticket<1..2^16-1>, */
-/* extensions<0..2^16-2>                                                                  */
+/* ...and maximum (RFC 8446 4.6.1): lifetime, age_add, nonce, ticket, extensions */
 #define SSF_TLSREC_NST_MAX_BODY (4ul + 4ul + (1ul + 255ul) + (2ul + 65535ul) + (2ul + 65534ul))
 /* The maximum must not wrap where int is 16 bits */
 typedef char _SSFTLSRecNSTMaxBody_t[(SSF_TLSREC_NST_MAX_BODY == 131337ul) ? 1 : -1];
@@ -88,12 +86,20 @@ const uint8_t SSFTLSRecHrrRandom[32] = {
 };
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: big-endian decoding helpers                                                         */
+/* Internal: the big-endian 16-bit value at buf                                                  */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFTLSRecGet16(const uint8_t *buf)
-{ return (uint16_t)((((uint16_t)buf[0]) << 8) | ((uint16_t)buf[1])); }
+{
+    return (uint16_t)((((uint16_t)buf[0]) << 8) | ((uint16_t)buf[1]));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: the big-endian 24-bit value at buf                                                  */
+/* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFTLSRecGet24(const uint8_t *buf)
-{ return (((uint32_t)buf[0]) << 16) | (((uint32_t)buf[1]) << 8) | ((uint32_t)buf[2]); }
+{
+    return (((uint32_t)buf[0]) << 16) | (((uint32_t)buf[1]) << 8) | ((uint32_t)buf[2]);
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: the application traffic secret this side sends with                                 */
@@ -211,6 +217,7 @@ static SSFTLSIOResult_t _SSFTLSRecInnerSendOnce(SSFTLSRec_t *r, const uint8_t *d
         *sentOut = sent;
         return (sent == len) ? SSF_TLS_IO_SUCCESS : SSF_TLS_IO_WANT_WRITE;
     }
+    /* Is the inner transport not ready? */
     if ((ior == SSF_NET_IO_WANT_WRITE) || (ior == SSF_NET_IO_WANT_READ))
     { return SSF_TLS_IO_WANT_WRITE; }
     if (ior == SSF_NET_IO_CLOSED) _SSFTLSRecPeerClosed(r);
@@ -241,9 +248,10 @@ static SSFTLSIOResult_t _SSFTLSRecInnerRecvOnce(SSFTLSRec_t *r, uint8_t *dataOut
         *recvdOut = got;
         return (got == dataSize) ? SSF_TLS_IO_SUCCESS : SSF_TLS_IO_WANT_READ;
     }
+    /* Is the inner transport not ready? */
     if ((ior == SSF_NET_IO_WANT_READ) || (ior == SSF_NET_IO_WANT_WRITE))
     { return SSF_TLS_IO_WANT_READ; }
-    /* Did the peer close? Between records, or inside one (the read state is reset after)? */
+    /* Did the peer close? */
     if (ior == SSF_NET_IO_CLOSED)
     {
         /* Yes */
@@ -254,7 +262,7 @@ static SSFTLSIOResult_t _SSFTLSRecInnerRecvOnce(SSFTLSRec_t *r, uint8_t *dataOut
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Continues writing the pending record; WANT_WRITE while some of it remains                    */
+/* Continues writing the pending record; WANT_WRITE while some of it remains                     */
 /* --------------------------------------------------------------------------------------------- */
 SSFTLSIOResult_t SSFTLSRecSendPending(SSFTLSRec_t *r)
 {
@@ -277,7 +285,7 @@ SSFTLSIOResult_t SSFTLSRecSendPending(SSFTLSRec_t *r)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Installs traffic keys in a record state, de-initializing any keys it already holds.          */
+/* Installs traffic keys in a record state, de-initializing any keys it already holds.           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSRecSetKeys(SSFTLSRec_t *r, SSFTLSRecordState_t *stateInOut,
                       bool *initedInOut, const uint8_t *key, const uint8_t *iv)
@@ -294,7 +302,7 @@ void SSFTLSRecSetKeys(SSFTLSRec_t *r, SSFTLSRecordState_t *stateInOut,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sends a plaintext record, resuming a partly written one                                      */
+/* Sends a plaintext record, resuming a partly written one                                       */
 /* --------------------------------------------------------------------------------------------- */
 SSFTLSIOResult_t SSFTLSRecSendPlainOnce(SSFTLSRec_t *r, uint8_t ct,
                                         const uint8_t *data, size_t len)
@@ -324,7 +332,7 @@ SSFTLSIOResult_t SSFTLSRecSendPlainOnce(SSFTLSRec_t *r, uint8_t ct,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sends an encrypted record, resuming a partly written one                                     */
+/* Sends an encrypted record, resuming a partly written one                                      */
 /* --------------------------------------------------------------------------------------------- */
 SSFTLSIOResult_t SSFTLSRecSendEncOnce(SSFTLSRec_t *r, uint8_t ct,
                                       const uint8_t *data, size_t len)
@@ -353,8 +361,7 @@ SSFTLSIOResult_t SSFTLSRecSendEncOnce(SSFTLSRec_t *r, uint8_t ct,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Skips a client's 0-RTT record of fragLen bytes, reported as a dropped record; ERROR with     */
-/* alert if it would pass the bound (RFC 8446 4.2.10).                                           */
+/* Internal: skips a client's 0-RTT record; ERROR with alert past the bound (RFC 8446 4.2.10)    */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSRecSkipEarly(SSFTLSRec_t *r, uint16_t fragLen, uint8_t alert,
                                             uint8_t *contentTypeOut, size_t *ptLenOut)
@@ -379,6 +386,7 @@ static SSFTLSIOResult_t _SSFTLSRecSkipEarly(SSFTLSRec_t *r, uint16_t fragLen, ui
     *ptLenOut = 0;
     return SSF_TLS_IO_SUCCESS;
 }
+
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: clears the receive state for the next record's header                               */
 /* --------------------------------------------------------------------------------------------- */
@@ -393,8 +401,7 @@ static void _SSFTLSRecRecvReset(SSFTLSRecIO_t *io)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: true if a record of known type ct and fragLen bytes may come at this point of the   */
-/* connection (RFC 8446 5, 5.2)                                                                  */
+/* Internal: true if a record of known type ct may come at this point (RFC 8446 5, 5.2)          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSRecIsTypeExpected(const SSFTLSRec_t *r, uint8_t ct, uint16_t fragLen)
 {
@@ -403,8 +410,7 @@ static bool _SSFTLSRecIsTypeExpected(const SSFTLSRec_t *r, uint8_t ct, uint16_t 
     /* Is it change_cipher_spec? */
     if (ct == SSF_TLS_CT_CHANGE_CIPHER)
     {
-        /* Yes, one byte during the handshake; a server takes it only after the first */
-        /* ClientHello                                                                  */
+        /* Yes, one byte during the handshake; a server takes it only after ClientHello1 */
         return (!r->connected) && (fragLen == 1u) &&
                ((r->role != SSF_TLSREC_ROLE_SERVER) || r->peerHelloSeen);
     }
@@ -419,8 +425,7 @@ static bool _SSFTLSRecIsTypeExpected(const SSFTLSRec_t *r, uint8_t ct, uint16_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: true if a record of type ct and fragLen bytes is a client's 0-RTT record that        */
-/* cannot be the next one to read: any before keys, or one too large to hold (RFC 8446 4.2.10)  */
+/* Internal: true if it is a 0-RTT record before keys, or one too large to hold (4.2.10)         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSRecIsEarlyToSkip(const SSFTLSRec_t *r, uint8_t ct, uint16_t fragLen,
                                     size_t ptSize)
@@ -442,8 +447,7 @@ static bool _SSFTLSRecIsEarlyToSkip(const SSFTLSRec_t *r, uint8_t ct, uint16_t f
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: the alert for a record of type ct and fragLen bytes that does not fit this build's  */
-/* receive record or the ptSize bytes offered, else 0                                            */
+/* Internal: the alert for a record too large for this build or the ptSize bytes offered, else 0 */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFTLSRecFragAlert(SSFTLSRec_t *r, uint8_t ct, uint16_t fragLen, size_t ptSize)
 {
@@ -454,8 +458,9 @@ static uint8_t _SSFTLSRecFragAlert(SSFTLSRec_t *r, uint8_t ct, uint16_t fragLen,
     /* Is the fragment larger than this build's receive record? */
     if (fragLen > (r->maxRecvRecord + 1u + SSF_TLS_AEAD_TAG_SIZE))
     {
-        /* Yes, record_overflow if over the RFC or advertised limit, else internal_error */
+        /* Yes */
         SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: fragment too large (%u)", fragLen);
+        /* Is it also over the RFC or advertised limit? */
         if ((fragLen > SSF_TLSREC_RFC_MAX_CIPHERTEXT) ||
             ((ct != SSF_TLS_CT_APPLICATION) ? (fragLen > 16384u) : (r->peerRecordLimit != 0u)))
         {
@@ -466,7 +471,7 @@ static uint8_t _SSFTLSRecFragAlert(SSFTLSRec_t *r, uint8_t ct, uint16_t fragLen,
     /* No, is the record protected? */
     if (r->recvEncrypted)
     {
-        /* Yes, its plaintext must fit; the tag goes in the room behind */
+        /* Yes, does its plaintext not fit? The tag goes in the room behind */
         if (((size_t)fragLen > SSF_TLS_AEAD_TAG_SIZE) &&
             (((size_t)fragLen - SSF_TLS_AEAD_TAG_SIZE) > ptSize))
         { alert = SSF_TLS_ALERT_INTERNAL_ERROR; }
@@ -489,8 +494,7 @@ static uint8_t _SSFTLSRecFragAlert(SSFTLSRec_t *r, uint8_t ct, uint16_t fragLen,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: judges a complete record header before its fragment is read; SUCCESS to read it     */
-/* (isDiscard set for a 0-RTT record to skip), else ERROR with the alert set                     */
+/* Internal: judges a record header before its fragment; SUCCESS, or ERROR with the alert set    */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSRecJudgeHeader(SSFTLSRec_t *r, size_t ptSize,
                                               uint8_t *contentTypeOut, size_t *ptLenOut)
@@ -547,8 +551,7 @@ static SSFTLSIOResult_t _SSFTLSRecJudgeHeader(SSFTLSRec_t *r, size_t ptSize,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: reads a skipped 0-RTT record through ptOut, or a small sink, and drops it; SUCCESS  */
-/* with change_cipher_spec once it is all read; resumable                                        */
+/* Internal: reads and drops a skipped 0-RTT record, reported as change_cipher_spec; resumable   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSRecRecvDiscard(SSFTLSRec_t *r, uint8_t *ptOut, size_t ptSize,
                                               uint8_t *contentTypeOut, size_t *ptLenOut)
@@ -597,8 +600,7 @@ static SSFTLSIOResult_t _SSFTLSRecRecvDiscard(SSFTLSRec_t *r, uint8_t *ptOut, si
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: decrypts the protected record of fragLen bytes at ptOut in place, its header in     */
-/* io.hdr; a failure while a client's 0-RTT records may come skips it (RFC 8446 4.2.10)          */
+/* Internal: decrypts the protected record at ptOut in place, or skips it as 0-RTT (4.2.10)      */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSRecDeprotect(SSFTLSRec_t *r, uint8_t *ptOut, size_t ptSize,
                                             uint16_t fragLen, size_t *ptLenOut,
@@ -642,8 +644,7 @@ static SSFTLSIOResult_t _SSFTLSRecDeprotect(SSFTLSRec_t *r, uint8_t *ptOut, size
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: takes the alert record pt[0..ptLen), which must hold exactly one two-byte alert     */
-/* (RFC 8446 6), and records which alert ended the connection                                    */
+/* Internal: takes an alert record, one two-byte alert (RFC 8446 6), and records how it ends     */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSRecOnAlertRecord(SSFTLSRec_t *r, const uint8_t *pt, size_t ptLen)
 {
@@ -777,7 +778,7 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
         return SSF_TLS_IO_WANT_READ;
     }
 
-    /* Record complete; the header stays in ioCtx.hdr as the AEAD additional data */
+    /* Record complete; the header stays in io->hdr as the AEAD additional data */
     {
         uint8_t hdrCt = io->hdr[0];
         uint16_t fragLen = io->fragLen;
@@ -830,7 +831,7 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Receives one handshake message, reassembled in place in buf; resumable                       */
+/* Receives one handshake message, reassembled in place in buf; resumable                        */
 /* --------------------------------------------------------------------------------------------- */
 SSFTLSIOResult_t SSFTLSRecRecvHandshakeOnce(SSFTLSRec_t *r, const uint8_t **msgOut,
                                             size_t *bodyLenOut, uint8_t *hsTypeOut,
@@ -859,8 +860,7 @@ SSFTLSIOResult_t SSFTLSRecRecvHandshakeOnce(SSFTLSRec_t *r, const uint8_t **msgO
             size_t msgMax = (r->maxHandshakeMsg != 0u) ? r->maxHandshakeMsg :
                             (r->bufRoom - (r->recvEncrypted ? 1u : 0u));
 
-            /* Is the message larger than this build's buffer? Compared before narrowing to */
-            /* size_t, which may be 16 bits                                                  */
+            /* Is it over this build's buffer? Compared before narrowing to a 16-bit size_t */
             if ((4u + msgLen24) > (uint32_t)msgMax)
             {
                 SSF_TLS_TRACE_HS_ERROR(&r->trace, "Handshake message of %lu bytes exceeds the "
@@ -897,14 +897,15 @@ SSFTLSIOResult_t SSFTLSRecRecvHandshakeOnce(SSFTLSRec_t *r, const uint8_t **msgO
         /* Is it a compatibility CCS, never allowed inside a fragmented message (RFC 8446 5.1)? */
         if (ct == SSF_TLS_CT_CHANGE_CIPHER)
         {
-            /* Between messages it is dropped (RFC 8446 5), any number of them, but a run of */
-            /* them returns to the caller now and then so its connect timeout runs          */
+            /* Yes, is it between messages? */
             if (avail == 0u)
             {
+                /* Yes, it is dropped (RFC 8446 5); a run of them returns now and then */
                 ccsDropped++;
                 if (ccsDropped >= SSF_TLSREC_RECV_MAX_RECORDS) return SSF_TLS_IO_WANT_READ;
                 continue;
             }
+            /* No */
             SSF_TLS_TRACE_HS_ERROR(&r->trace, "Record interleaved in a fragmented handshake "
                                    "message");
             SSFTLSRecSetAlert(r, SSF_TLS_ALERT_UNEXPECTED_MSG);
@@ -922,7 +923,7 @@ SSFTLSIOResult_t SSFTLSRecRecvHandshakeOnce(SSFTLSRec_t *r, const uint8_t **msgO
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the last message ended its record, as one ending a key epoch must            */
+/* Returns true if the last message ended its record, as one ending a key epoch must             */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSRecHandshakeAtRecordEnd(SSFTLSRec_t *r, const char *whatStr)
 {
@@ -936,7 +937,7 @@ bool SSFTLSRecHandshakeAtRecordEnd(SSFTLSRec_t *r, const char *whatStr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the largest content sent in one protected record (RFC 8449 4)                        */
+/* Returns the largest content sent in one protected record (RFC 8449 4)                         */
 /* --------------------------------------------------------------------------------------------- */
 size_t SSFTLSRecSendRecordMax(const SSFTLSRec_t *r)
 {
@@ -944,14 +945,14 @@ size_t SSFTLSRecSendRecordMax(const SSFTLSRec_t *r)
 
     SSF_REQUIRE(r != NULL);
 
-    /* Does the server's record_size_limit leave less room, minus the content type byte? */
+    /* Does the peer's record_size_limit leave less room, minus the content type byte? */
     if ((r->peerRecordLimit != 0u) && ((((size_t)r->peerRecordLimit) - 1u) < max))
     { max = ((size_t)r->peerRecordLimit) - 1u; }
     return max;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Feeds one record's plaintext to the post-handshake parser; false with the alert              */
+/* Feeds one record's plaintext to the post-handshake parser; false with the alert               */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSRecPostHandshakeFeed(SSFTLSRec_t *r, const uint8_t *rec, size_t recLen,
                                 uint8_t *alertOut, uint8_t *kuOut)
@@ -982,7 +983,7 @@ bool SSFTLSRecPostHandshakeFeed(SSFTLSRec_t *r, const uint8_t *rec, size_t recLe
             if ((r->phType == SSF_TLS_HS_NEW_SESSION_TICKET) &&
                 (r->role == SSF_TLSREC_ROLE_CLIENT))
             {
-                /* Yes, checked only for its length bounds and skipped (audit T22) */
+                /* Yes, it is skipped; is its length out of bounds? */
                 if ((r->phRemain < SSF_TLSREC_NST_MIN_BODY) ||
                     (r->phRemain > SSF_TLSREC_NST_MAX_BODY))
                 { *alertOut = SSF_TLS_ALERT_DECODE_ERROR; return false; }
@@ -1013,7 +1014,7 @@ bool SSFTLSRecPostHandshakeFeed(SSFTLSRec_t *r, const uint8_t *rec, size_t recLe
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns false if a part-way handshake message is split by another record type (5.1)          */
+/* Returns false if a part-way handshake message is split by another record type (5.1)           */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSRecRecordTypeAllowed(const SSFTLSRec_t *r, uint8_t contentType)
 {
@@ -1023,7 +1024,7 @@ bool SSFTLSRecRecordTypeAllowed(const SSFTLSRec_t *r, uint8_t contentType)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Next secret: HKDF-Expand-Label(secret, "traffic upd", "", Hash.length) (RFC 8446 7.2)        */
+/* Next secret: HKDF-Expand-Label(secret, "traffic upd", "", Hash.length) (RFC 8446 7.2)         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSRecNextTrafficSecret(const SSFTLSRec_t *r, uint8_t *secretInOut)
 {
@@ -1083,7 +1084,7 @@ static SSFTLSIOResult_t _SSFTLSRecSendKeyUpdate(SSFTLSRec_t *r)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Makes one best-effort attempt to send an alert, protected once send keys exist               */
+/* Makes one best-effort attempt to send an alert, protected once send keys exist                */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSRecSendAlert(SSFTLSRec_t *r, uint8_t level, uint8_t desc)
 {
@@ -1091,9 +1092,9 @@ void SSFTLSRecSendAlert(SSFTLSRec_t *r, uint8_t level, uint8_t desc)
 
     SSF_REQUIRE(r != NULL);
 
-    /* Has the transport failed? */
+    /* Is the transport closed or failed? */
     if ((r->innerOpen == false) || r->ioFailed) return;
-    /* Is a handshake message part-sent, whose fragments nothing may come between (5.1, T21)? */
+    /* Is a handshake message part-sent, whose fragments nothing may come between (5.1)? */
     if (r->hsSendMid)
     {
         /* Yes, the connection ends without the alert */
@@ -1104,8 +1105,9 @@ void SSFTLSRecSendAlert(SSFTLSRec_t *r, uint8_t level, uint8_t desc)
     /* Is a partly written record still pending? */
     if (r->io.sendPending)
     {
-        /* Yes, finish it; is the handshake still under way? */
+        /* Yes, finish it */
         if (SSFTLSRecSendPending(r) != SSF_TLS_IO_SUCCESS) return;
+        /* Is the handshake still under way? */
         if (!r->connected)
         {
             /* Yes, it may hold our Finished, after which the send key changes: no alert */
@@ -1131,7 +1133,7 @@ void SSFTLSRecSendAlert(SSFTLSRec_t *r, uint8_t level, uint8_t desc)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Wipes the record keys, secrets and buffers, keeping the role's buffers and limits.           */
+/* Wipes the record keys, secrets and buffers, keeping the role's buffers and limits.            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSRecWipe(SSFTLSRec_t *r)
 {
@@ -1286,7 +1288,7 @@ SSFTLSIOResult_t SSFTLSRecAppRecv(SSFTLSRec_t *r, uint8_t *bufOut, size_t bufSiz
         }
         else if (ct == SSF_TLS_CT_ALERT)
         {
-            /* No, an alert ends the connection */
+            /* No, an alert ends the connection; is it close_notify? */
             if ((ptLen >= 2u) && (r->buf[1] == SSF_TLS_ALERT_CLOSE_NOTIFY)) r->peerClosed = true;
             return SSF_TLS_IO_ERROR;
         }
@@ -1334,7 +1336,7 @@ SSFTLSIOResult_t SSFTLSRecAppRecv(SSFTLSRec_t *r, uint8_t *bufOut, size_t bufSiz
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sends the pending record, close_notify, then the inner shutdown(); ERROR: must fail.         */
+/* Sends the pending record, close_notify, then the inner shutdown(); ERROR: must fail.          */
 /* --------------------------------------------------------------------------------------------- */
 SSFTLSIOResult_t SSFTLSRecShutdown(SSFTLSRec_t *r)
 {
@@ -1401,7 +1403,7 @@ SSFTLSIOResult_t SSFTLSRecCloseAnswer(SSFTLSRec_t *r)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends the connection without waiting: best-effort close_notify, then the inner close().       */
+/* Ends the connection without waiting: best-effort close_notify, then the inner close().        */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSRecClose(SSFTLSRec_t *r, bool isHandshaking)
 {
@@ -1413,18 +1415,19 @@ void SSFTLSRecClose(SSFTLSRec_t *r, bool isHandshaking)
         /* Yes, one last push */
         (void)SSFTLSRecSendPending(r);
     }
-    else if (r->hsSendMid) { /* No, but a handshake message is part-sent: silent (5.1, T21) */ }
+    else if (r->hsSendMid) { /* No, but a handshake message is part-sent: silent (5.1) */ }
+    /* No, is it connected, with no record left pending? */
     else if (r->connected && r->sendEncrypted && (SSFTLSRecSendPending(r) == SSF_TLS_IO_SUCCESS))
     {
-        /* No, connected: send a warning-level close_notify */
+        /* Yes, send a warning-level close_notify */
         uint8_t alert[2] = { 1u, SSF_TLS_ALERT_CLOSE_NOTIFY };
 
         (void)SSFTLSRecSendEncOnce(r, SSF_TLS_CT_ALERT, alert, sizeof(alert));
     }
+    /* No, is a handshake the peer has seen abandoned? */
     else if (isHandshaking && r->helloSent)
     {
-        /* No, abandoning a handshake the peer has seen: user_canceled, close_notify (6.1), */
-        /* neither after a record still pending, which SSFTLSRecSendAlert() finishes instead */
+        /* Yes, user_canceled then close_notify (6.1), neither after a record still pending */
         bool wasPending = r->io.sendPending;
 
         SSFTLSRecSendAlert(r, 1u, SSF_TLS_ALERT_USER_CANCELED);
@@ -1436,7 +1439,7 @@ void SSFTLSRecClose(SSFTLSRec_t *r, bool isHandshaking)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Derives the application and exporter secrets (RFC 8446 7.1); installs no keys.               */
+/* Derives the application and exporter secrets (RFC 8446 7.1); installs no keys.                */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSRecDeriveAppSecrets(SSFTLSRec_t *r, const uint8_t *handshakeSecret)
 {
@@ -1483,7 +1486,7 @@ void SSFTLSRecDeriveAppSecrets(SSFTLSRec_t *r, const uint8_t *handshakeSecret)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Installs the receive keys of the peer's application traffic secret.                          */
+/* Installs the receive keys of the peer's application traffic secret.                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSRecEnterAppRecvKeys(SSFTLSRec_t *r)
 {
@@ -1500,7 +1503,7 @@ void SSFTLSRecEnterAppRecvKeys(SSFTLSRec_t *r)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Installs the send keys of this side's application traffic secret.                            */
+/* Installs the send keys of this side's application traffic secret.                             */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSRecEnterAppSendKeys(SSFTLSRec_t *r)
 {
@@ -1569,6 +1572,7 @@ static bool _SSFTLSRecRsaNE(const uint8_t *der, size_t derLen, bool isPriv, cons
     cur.buf = der;
     cur.bufLen = (uint32_t)derLen;
     if (!SSFASN1DecOpenConstructed(&cur, SSF_ASN1_TAG_SEQUENCE, &seq, &next)) return false;
+    /* Is it a private key without the version that comes first? */
     if (isPriv && (!SSFASN1DecGetIntU64(&seq, &version, &seq))) return false;
     return (SSFASN1DecGetUInt(&seq, nOut, nLenOut, &seq) &&
             SSFASN1DecGetUInt(&seq, eOut, eLenOut, &seq));
@@ -1701,6 +1705,7 @@ bool SSFTLSRecCertChainFits(const uint8_t *const *chainDer, const uint32_t *chai
     /* Every entry fits CertificateEntry, and the body fits its 24-bit length (RFC 8446 4.4.2) */
     for (i = 0; i < count; i++)
     {
+        /* Is the entry missing, empty or too long? */
         if ((chainDer[i] == NULL) || (chainLens[i] == 0u) || (chainLens[i] > 0xFFFFFFu))
         {
             return false;
@@ -1761,7 +1766,7 @@ void SSFTLSRecCertMsgCopy(const uint8_t *const *chainDer, const uint32_t *chainL
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* returns the key type of a parsed certificate (its subject public key).              */
+/* Returns the key type of a parsed certificate (its subject public key).                        */
 /* --------------------------------------------------------------------------------------------- */
 SSFTLSRecLeafKey_t SSFTLSRecLeafKeyType(const SSFX509Cert_t *cert)
 {
@@ -1787,7 +1792,7 @@ SSFTLSRecLeafKey_t SSFTLSRecLeafKeyType(const SSFX509Cert_t *cert)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* returns true if a CertificateVerify scheme can be made with the leaf's key type.    */
+/* Returns true if a CertificateVerify scheme can be made with the leaf's key type.              */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSRecSchemeMatchesKey(uint16_t scheme, SSFTLSRecLeafKey_t key)
 {
@@ -1820,7 +1825,7 @@ bool SSFTLSRecSchemeMatchesKey(uint16_t scheme, SSFTLSRecLeafKey_t key)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* maps a failed chain verification to its RFC 8446 6.2 alert.                         */
+/* Maps a failed chain verification to its RFC 8446 6.2 alert.                                   */
 /* --------------------------------------------------------------------------------------------- */
 uint8_t SSFTLSRecChainAlert(SSFX509VerifyCode_t code)
 {
@@ -1850,7 +1855,7 @@ uint8_t SSFTLSRecChainAlert(SSFX509VerifyCode_t code)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* parses a Certificate message body (RFC 8446 4.4.2)                                  */
+/* Parses a Certificate message body (RFC 8446 4.4.2)                                            */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSRecParseCertificate(const uint8_t *body, size_t bodyLen,
                                const uint8_t **chainDerPtrsOut, uint32_t *chainDerLensOut,
@@ -1877,11 +1882,11 @@ bool SSFTLSRecParseCertificate(const uint8_t *body, size_t bodyLen,
     if (body[0] != 0u) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
     pos = 1;
 
-    /* certificate_list fills the message exactly; an empty one MUST be rejected (4.4.2.4). */
-    /* Compared as uint32_t, before narrowing to size_t (TLS-05)                            */
+    /* certificate_list fills the message exactly, compared before narrowing to size_t */
     if (_SSFTLSRecGet24(&body[pos]) != (uint32_t)(bodyLen - (pos + 3u))) return false;
     listEnd = bodyLen;
     pos += 3;
+    /* An empty one is rejected (4.4.2.4) */
     if (pos == listEnd) return false;
 
     /* Validate every entry, keep the first SSF_X509_CONFIG_MAX_CHAIN_DEPTH; no wrap below */
@@ -1894,6 +1899,7 @@ bool SSFTLSRecParseCertificate(const uint8_t *body, size_t bodyLen,
         if ((listEnd - pos) < 3u) return false;
         certLen = _SSFTLSRecGet24(&body[pos]);
         pos += 3;
+        /* Is the certificate empty or cut short? */
         if ((certLen == 0u) || (certLen > (listEnd - pos))) return false;
         /* Is there room to keep this certificate? */
         if (count < SSF_X509_CONFIG_MAX_CHAIN_DEPTH)
@@ -1997,7 +2003,7 @@ SSF_NOINLINE bool SSFTLSRecVerifyCV(uint16_t scheme, const uint8_t *pubKey, size
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* true if der[0..derLen) is exactly one X.509 certificate; parsed out of line         */
+/* Internal: true if der[0..derLen) is exactly one X.509 certificate; parsed out of line         */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE bool _SSFTLSRecIsOneCert(const uint8_t *der, size_t derLen)
 {
@@ -2009,7 +2015,7 @@ static SSF_NOINLINE bool _SSFTLSRecIsOneCert(const uint8_t *der, size_t derLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* counts "-----BEGIN" and "-----END" markers in pem[0..pemLen)                        */
+/* Internal: counts "-----BEGIN" and "-----END" markers in pem[0..pemLen)                        */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFTLSRecPemMarkers(const char *pem, size_t pemLen)
 {
@@ -2020,6 +2026,7 @@ static size_t _SSFTLSRecPemMarkers(const char *pem, size_t pemLen)
 
     for (i = 0; (i + 8u) <= pemLen; i++)
     {
+        /* Does a marker start here? */
         if ((memcmp(&pem[i], "-----END", 8u) == 0) ||
             (((i + 10u) <= pemLen) && (memcmp(&pem[i], "-----BEGIN", 10u) == 0)))
         {
@@ -2030,8 +2037,7 @@ static size_t _SSFTLSRecPemMarkers(const char *pem, size_t pemLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Judges one SSFPEMDecodeNext() result pr, read from pem[start..pos): TRUST_OK for a clean end  */
-/* or one CERTIFICATE block, else the error that ends the store.                                 */
+/* Internal: judges a PEM decode result; TRUST_OK for a clean end or one CERTIFICATE block       */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSRecTrustResult_t _SSFTLSRecPemBlockResult(SSFPEMResult_t pr, const char *pem,
                                                        size_t pemLen, size_t start, size_t pos,
@@ -2041,7 +2047,7 @@ static SSFTLSRecTrustResult_t _SSFTLSRecPemBlockResult(SSFPEMResult_t pr, const 
     SSF_REQUIRE(start <= pos);
     SSF_REQUIRE(pos <= pemLen);
 
-    /* Is it the end, with no marker of a damaged block left in the trailing text? */
+    /* Is it the end of the input? */
     if (pr == SSF_PEM_END)
     {
         /* Yes, a stray marker rejects the input instead of being dropped */
@@ -2052,6 +2058,7 @@ static SSFTLSRecTrustResult_t _SSFTLSRecPemBlockResult(SSFPEMResult_t pr, const 
         return SSF_TLSREC_TRUST_OK;
     }
     if (pr == SSF_PEM_ERR_SIZE) return SSF_TLSREC_TRUST_ERR_SIZE;
+    /* No, is it malformed, or does it hold markers other than its own two? */
     if ((pr != SSF_PEM_BLOCK) || (_SSFTLSRecPemMarkers(&pem[start], pos - start) != 2u))
     {
         return SSF_TLSREC_TRUST_ERR_PEM;
@@ -2061,7 +2068,7 @@ static SSFTLSRecTrustResult_t _SSFTLSRecPemBlockResult(SSFPEMResult_t pr, const 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Builds a trust store from a PEM certificate or bundle; see _net/README.md.                    */
+/* Builds a trust store from a PEM certificate or bundle, or measures it with poolOpt NULL.      */
 /* --------------------------------------------------------------------------------------------- */
 SSFTLSRecTrustResult_t SSFTLSRecTrustFromPEM(const char *pem, size_t pemLen, uint8_t *poolOpt,
                                              size_t poolSize, const uint8_t **dersOpt,
@@ -2114,6 +2121,7 @@ SSFTLSRecTrustResult_t SSFTLSRecTrustFromPEM(const char *pem, size_t pemLen, uin
         used += derLen;
         count++;
     }
+    /* Was no certificate found? */
     if ((r == SSF_TLSREC_TRUST_OK) && (count == 0u)) r = SSF_TLSREC_TRUST_ERR_EMPTY;
 
     /* Fail closed: an error leaves an empty store, with count the block at fault */

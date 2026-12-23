@@ -99,7 +99,7 @@
 #define SSF_TLSD_EE_MAX (6u + 4u + (7u + 255u) + 6u)
 /* The largest Finished */
 #define SSF_TLSD_FIN_MAX (4u + SSF_TLS_MAX_HASH_SIZE)
-/* Most 0-RTT record bytes skipped for a client that sent early_data (D09, RFC 8446 4.2.10) */
+/* Most 0-RTT record bytes skipped for a client that sent early_data (RFC 8446 4.2.10) */
 #define SSF_TLSD_EARLY_SKIP_MAX (65536ul)
 /* CertificateRequest: an empty context and signature_algorithms of at most 9 schemes */
 #define SSF_TLSD_CR_MAX (4u + 1u + 2u + (6u + (2u * 9u)))
@@ -169,7 +169,6 @@ typedef struct
 SSFTLSDUTInject_t _ssftlsdUTInject;
 #endif
 
-/* Cipher suites in the server's preference order */
 /* The schemes a client CertificateVerify may use, offered in CertificateRequest */
 static const uint16_t _SSFTLSDVerifySchemes[] = {
 #if _SSF_TLSD_P256
@@ -194,6 +193,7 @@ static const uint16_t _SSFTLSDVerifySchemes[] = {
 #endif
 };
 
+/* Cipher suites in the server's preference order */
 static const uint16_t _SSFTLSDSuites[] = {
     SSF_TLS_CS_CHACHA20_POLY1305_SHA256,
     SSF_TLS_CS_AES_128_GCM_SHA256,
@@ -378,8 +378,6 @@ static SSFTLSDConn_t *_SSFTLSDSelfIdle(SSFNetTransport_t *t)
 {
     SSFTLSDConn_t *c = _SSFTLSDSelf(t);
 
-    /* An SNI or client certificate check calling send/recv/shutdown/close would reenter the */
-    /* handshake it runs inside (audit N5): a programming error                              */
     SSF_REQUIRE(c->isInCallback == false);
     return c;
 }
@@ -504,9 +502,7 @@ static SSFNetIOResult_t _SSFTLSDFail(SSFTLSDConn_t *c)
 
     SSF_REQUIRE(c != NULL);
 
-    /* Did a connected session end in order (RFC 8446 6.1): the client's close_notify, or ours */
-    /* then the peer's TCP close between records? Else truncated or failed (audit T15); any    */
-    /* failure other than the close leaves peerClosed false                                    */
+    /* In order (RFC 8446 6.1): its close_notify, or ours then a TCP close between records */
     isClean = (c->state == SSF_TLSD_CONN_CONNECTED) && (!c->rec.isSendLost) &&
               (c->rec.peerCloseNotify ||
                (c->rec.closeNotifySent && c->rec.peerClosed && (!c->rec.peerClosedMidRecord)));
@@ -563,6 +559,7 @@ static bool _SSFTLSDIsList16(const uint8_t *ext, size_t extLen, const uint8_t **
 
     if (extLen < 4u) return false;
     n = _SSFTLSDGet16(ext);
+    /* Is the list's length inexact or odd? */
     if ((n != (extLen - 2u)) || ((n & 1u) != 0u)) return false;
     *listOut = &ext[2];
     *listLenOut = n;
@@ -570,7 +567,7 @@ static bool _SSFTLSDIsList16(const uint8_t *ext, size_t extLen, const uint8_t **
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the key_share client_shares vector is well formed (RFC 8446 4.2.8).          */
+/* Returns true if the key_share client_shares vector is well formed (RFC 8446 4.2.8).           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSDIsShares(const uint8_t *ext, size_t extLen, const uint8_t **sharesOut,
                              size_t *sharesLenOut)
@@ -589,9 +586,10 @@ static bool _SSFTLSDIsShares(const uint8_t *ext, size_t extLen, const uint8_t **
     {
         size_t kLen;
 
-        /* Is the entry's header or its key_exchange<1..2^16-1> cut short? */
+        /* Is the entry's header cut short? */
         if ((pos + 4u) > extLen) return false;
         kLen = _SSFTLSDGet16(&ext[pos + 2u]);
+        /* Is its key_exchange<1..2^16-1> empty or cut short? */
         if ((kLen == 0u) || (kLen > ((extLen - pos) - 4u))) return false;
         pos += (4u + kLen);
     }
@@ -601,7 +599,7 @@ static bool _SSFTLSDIsShares(const uint8_t *ext, size_t extLen, const uint8_t **
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the key share for group in shares[0..sharesLen), with its length, else NULL.         */
+/* Returns the key share for group in shares[0..sharesLen), with its length, else NULL.          */
 /* --------------------------------------------------------------------------------------------- */
 static const uint8_t *_SSFTLSDFindShare(const uint8_t *shares, size_t sharesLen, uint16_t group,
                                         size_t *kLenOut)
@@ -627,7 +625,7 @@ static const uint8_t *_SSFTLSDFindShare(const uint8_t *shares, size_t sharesLen,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if each share for a group the server computes is listed and alone (8446 4.2.8). */
+/* Returns true if each share for a group the server computes is listed and alone (8446 4.2.8).  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSDSharesListed(const uint8_t *shares, size_t sharesLen, const uint8_t *groups,
                                  size_t groupsLen)
@@ -639,8 +637,7 @@ static bool _SSFTLSDSharesListed(const uint8_t *shares, size_t sharesLen, const 
     SSF_REQUIRE((shares != NULL) || (sharesLen == 0u));
     SSF_REQUIRE(groups != NULL);
 
-    /* Servers MAY check these rules (4.2.8): only the server's groups are, so the cost is   */
-    /* linear in the ClientHello, not quadratic (a crafted 16 KB hello stalled it, audit N1) */
+    /* Only the server's groups are checked (4.2.8), so the cost is linear in the ClientHello */
     for (g = 0; g < (sizeof(_SSFTLSDGroups) / sizeof(_SSFTLSDGroups[0])); g++)
     {
         count = 0;
@@ -656,7 +653,7 @@ static bool _SSFTLSDSharesListed(const uint8_t *shares, size_t sharesLen, const 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if server_name's ServerNameList is well formed; the host_name, if any, out.     */
+/* Returns true if server_name's ServerNameList is well formed; the host_name, if any, out.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSDIsServerName(const uint8_t *ext, size_t extLen, const uint8_t **nameOut,
                                  size_t *nameLenOut, bool *isDupOut)
@@ -671,6 +668,7 @@ static bool _SSFTLSDIsServerName(const uint8_t *ext, size_t extLen, const uint8_
     *nameOut = NULL;
     *nameLenOut = 0;
     *isDupOut = false;
+    /* Is the list's length inexact, or the list empty? */
     if ((extLen < 2u) || (_SSFTLSDGet16(ext) != (extLen - 2u)) || (extLen == 2u)) return false;
     for (pos = 2u; pos < extLen; )
     {
@@ -678,6 +676,7 @@ static bool _SSFTLSDIsServerName(const uint8_t *ext, size_t extLen, const uint8_
 
         if ((pos + 3u) > extLen) return false;
         nLen = _SSFTLSDGet16(&ext[pos + 1u]);
+        /* Is the name empty or cut short? */
         if ((nLen == 0u) || (nLen > ((extLen - pos) - 3u))) return false;
         /* Is it a host_name, of which there may be one (RFC 6066 3)? */
         if (ext[pos] == 0u)
@@ -693,8 +692,7 @@ static bool _SSFTLSDIsServerName(const uint8_t *ext, size_t extLen, const uint8_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if name[0..nameLen) is an RFC 1123 host name without a trailing dot, not an IP  */
-/* literal                                                                                       */
+/* Returns true if name is an RFC 1123 host name without a trailing dot, not an IP literal.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSDIsHostName(const uint8_t *name, size_t nameLen)
 {
@@ -704,6 +702,7 @@ static bool _SSFTLSDIsHostName(const uint8_t *name, size_t nameLen)
 
     SSF_REQUIRE(name != NULL);
 
+    /* Is its length out of range? */
     if ((nameLen == 0u) || (nameLen > 255u)) return false;
     /* One pass; the end acts as a final dot, so a trailing dot leaves an empty label */
     for (i = 0; i <= nameLen; i++)
@@ -713,7 +712,7 @@ static bool _SSFTLSDIsHostName(const uint8_t *name, size_t nameLen)
         /* Does a label end here? */
         if (ch == '.')
         {
-            /* Yes, is it empty, over 63, or does it start or end with a hyphen (1123 2.1, N3)? */
+            /* Yes, is it empty, over 63, or does it start or end with a hyphen (1123 2.1)? */
             if ((labelLen == 0u) || (labelLen > 63u) || (name[i - 1u] == '-') ||
                 (name[i - labelLen] == '-'))
             {
@@ -753,9 +752,11 @@ static bool _SSFTLSDIsAlpnList(const uint8_t *ext, size_t extLen, const uint8_t 
     SSF_REQUIRE(listOut != NULL);
     SSF_REQUIRE(listLenOut != NULL);
 
+    /* Is the list too short, or its length inexact? */
     if ((extLen < 4u) || (_SSFTLSDGet16(ext) != (extLen - 2u))) return false;
     for (pos = 2u; pos < extLen; pos += (1u + ext[pos]))
     {
+        /* Is the name empty or cut short? */
         if ((ext[pos] == 0u) || ((pos + 1u + ext[pos]) > extLen)) return false;
     }
     *listOut = &ext[2];
@@ -781,6 +782,7 @@ static uint8_t _SSFTLSDChooseAlpn(const SSFTLSDListener_t *ls, const uint8_t *li
 
         for (pos = 0; pos < listLen; pos += (1u + list[pos]))
         {
+            /* Is it this protocol? */
             if ((list[pos] == n) && (memcmp(&list[pos + 1u], ls->alpnProtos[i], n) == 0))
             {
                 return i;
@@ -838,7 +840,7 @@ static bool _SSFTLSDChooseGroup(SSFTLSDConn_t *c, const uint8_t *groups, size_t 
     /* Does a listed hybrid win over any classical share? */
     if (SSF_TLSD_CONFIG_HRR_FOR_PQ == 1u)
     {
-        /* Yes, the server's first hybrid the client sent a share for: no retry (audit T13) */
+        /* Yes, the server's first hybrid the client sent a share for: no retry */
         for (i = 0; (i < (sizeof(_SSFTLSDGroups) / sizeof(_SSFTLSDGroups[0]))) &&
                     (c->group == 0u); i++)
         {
@@ -1070,6 +1072,7 @@ static bool _SSFTLSDParseHelloHead(SSFTLSDConn_t *c, const uint8_t *body, size_t
     }
     pos = 2u + 32u;
     n = body[pos++];
+    /* Is it too long or cut short? */
     if ((n > 32u) || ((pos + n + 2u) > bodyLen))
     {
         return _SSFTLSDRefuse(c, "legacy_session_id", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
@@ -1081,6 +1084,7 @@ static bool _SSFTLSDParseHelloHead(SSFTLSDConn_t *c, const uint8_t *body, size_t
     /* cipher_suites<2..2^16-2>, legacy_compression_methods<1..2^8-1> */
     h->suitesLen = _SSFTLSDGet16(&body[pos]);
     pos += 2u;
+    /* Is the suite list empty, odd or cut short? */
     if ((h->suitesLen == 0u) || ((h->suitesLen & 1u) != 0u) || (h->suitesLen >= (bodyLen - pos)))
     {
         return _SSFTLSDRefuse(c, "cipher_suites", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
@@ -1088,6 +1092,7 @@ static bool _SSFTLSDParseHelloHead(SSFTLSDConn_t *c, const uint8_t *body, size_t
     h->suites = &body[pos];
     pos += h->suitesLen;
     n = body[pos++];
+    /* Is the compression list empty or cut short? */
     if ((n == 0u) || ((pos + n) > bodyLen))
     {
         return _SSFTLSDRefuse(c, "legacy_compression_methods", SSF_TLS_ALERT_DECODE_ERROR,
@@ -1113,7 +1118,7 @@ static bool _SSFTLSDCheckHelloExts(SSFTLSDConn_t *c, const _SSFTLSDHello_t *h, u
     {
         return _SSFTLSDRefuse(c, "TLS 1.3 not offered", SSF_TLS_ALERT_PROTOCOL_VERSION, alertOut);
     }
-    /* No, is the compression other than the one null method TLS 1.3 requires (4.1.2, T14)? */
+    /* No, is the compression other than the one null method TLS 1.3 requires (4.1.2)? */
     if (h->isCompBad)
     {
         return _SSFTLSDRefuse(c, "compression method", SSF_TLS_ALERT_ILLEGAL_PARAMETER, alertOut);
@@ -1173,7 +1178,7 @@ static bool _SSFTLSDCheckSni(SSFTLSDConn_t *c, const uint8_t *name, size_t nameL
         memcpy(nameStr, name, nameLen);
         nameStr[nameLen] = '\0';
         SSF_TLS_TRACE_HS_INFO(&c->rec.trace, "server_name %.200s", nameStr);
-        /* Is it ClientHello2, whose name must be ClientHello1's (4.1.2, audit N2)? */
+        /* Is it ClientHello2, whose name must be ClientHello1's (4.1.2)? */
         if (c->isHrr)
         {
             uint8_t hash[sizeof(c->sniHash)];
@@ -1191,7 +1196,7 @@ static bool _SSFTLSDCheckSni(SSFTLSDConn_t *c, const uint8_t *name, size_t nameL
             /* No, the app's check, then the name is kept for ClientHello2 */
             bool isOk = true;
 
-            /* Is there an app check? It runs with this child's transport off limits (N5) */
+            /* Is there an app check? It runs with this child's transport off limits */
             if (ls->sniFn != NULL)
             {
                 /* Yes */
@@ -1272,7 +1277,7 @@ static bool _SSFTLSDTakeShare(SSFTLSDConn_t *c, const _SSFTLSDHello_t *h, uint8_
     /* Is it ClientHello2, which must hold one share, for the retried group (4.2.8)? */
     if (c->isHrr)
     {
-        /* Yes, else it would need a second HelloRetryRequest */
+        /* Yes, is that share missing, or not the only one? */
         if ((share == NULL) || (h->sharesLen != (4u + n)))
         {
             return _SSFTLSDRefuse(c, "ClientHello2 key_share", SSF_TLS_ALERT_ILLEGAL_PARAMETER,
@@ -1349,7 +1354,7 @@ static bool _SSFTLSDParseClientHello(SSFTLSDConn_t *c, const uint8_t *body, size
             return _SSFTLSDRefuse(c, "no ALPN protocol in common",
                                   SSF_TLS_ALERT_NO_APPLICATION_PROTOCOL, alertOut);
         }
-        /* The name itself is kept: a later SetALPN() may replace the list (audit T05) */
+        /* The name itself is kept: a later SetALPN() may replace the list */
         c->alpnName = ls->alpnProtos[c->alpnIndex];
     }
     SSF_TLS_TRACE_HS_INFO(&c->rec.trace, "ClientHello: suite 0x%04x group 0x%04x%s scheme 0x%04x",
@@ -2050,8 +2055,7 @@ static SSFTLSIOResult_t _SSFTLSDSendMsg(SSFTLSDConn_t *c, bool isProtected)
 
     SSF_REQUIRE(c != NULL);
 
-    /* Protected records keep the client's record_size_limit; the plaintext ServerHello or */
-    /* HelloRetryRequest is not subject to it (RFC 8449 4, audit T12)                        */
+    /* The client's record_size_limit applies to protected records only (RFC 8449 4) */
     chunk = isProtected ? SSFTLSRecSendRecordMax(&c->rec) : c->rec.maxSendRecord;
     piece = &c->sendRecordBuf[SSF_TLS_RECORD_HEADER_SIZE];
     for (;;)
@@ -2181,8 +2185,7 @@ static SSFTLSIOResult_t _SSFTLSDRecvCert(SSFTLSDConn_t *c, bool *isEmptyOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decides whether client certificate dates are checked, and at what time; false if they must */
-/* be and cannot (D06b).                                                                         */
+/* Decides if client certificate dates are checked, at what time; false if they must but cannot. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSDValidityDecide(const SSFTLSDConn_t *c, bool *checkOut, uint64_t *nowOut)
 {
@@ -2280,7 +2283,7 @@ static SSF_NOINLINE bool _SSFTLSDVerifyChainStep(SSFTLSDConn_t *c, uint8_t *aler
     c->peerKeyLen = (uint16_t)leaf.pubKeyLen;
     SSFSHA256(c->peerChain[0], c->peerChainLens[0], c->peerCertHash,
               sizeof(c->peerCertHash));
-    /* Is there an app check of this client (D06a)? It may not call this child's transport */
+    /* Is there an app check of this client? It may not call this child's transport */
     if (ls->certFn != NULL)
     {
         /* Yes, there is one */
@@ -2334,7 +2337,7 @@ static SSFTLSIOResult_t _SSFTLSDRecvCV(SSFTLSDConn_t *c)
         _SSFTLSDPut16(&c->hsBuf[(size_t)(msg - c->hsBuf) + 4u], _ssftlsdUTInject.cvScheme);
     }
 #endif
-    /* No, the scheme and a non-empty signature, exactly filling the message */
+    /* No, is it other than a scheme and a non-empty signature, exactly filling it? */
     if ((bodyLen < 4u) || (_SSFTLSDGet16(&msg[6]) == 0u) ||
         ((4u + (size_t)_SSFTLSDGet16(&msg[6])) != bodyLen))
     {
@@ -2363,7 +2366,7 @@ static SSFTLSIOResult_t _SSFTLSDRecvCV(SSFTLSDConn_t *c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* VERIFY_CV step: the client's signature over the transcript through its Certificate.         */
+/* VERIFY_CV step: the client's signature over the transcript through its Certificate.           */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE bool _SSFTLSDVerifyCVStep(SSFTLSDConn_t *c)
 {
@@ -2581,7 +2584,7 @@ static bool _SSFTLSDRecvClientHello(SSFTLSDConn_t *c, SSFTLSIOResult_t *rOut, ui
             _SSFTLSDBuildHrr(c);
         }
     }
-    /* Did the client send early_data? Its 0-RTT records are skipped, never read (D09) */
+    /* Did the client send early_data? Its 0-RTT records are skipped, never read */
     c->rec.earlySkip = c->isEarlyData ? SSF_TLSD_EARLY_SKIP_MAX : 0u;
 #if SSF_CONFIG_TLSD_UNIT_TEST == 1
     /* Is early_data injected, with its bound (ClientHello1 only)? */
@@ -2618,8 +2621,7 @@ static SSFNetIOResult_t _SSFTLSDRecvFirst(SSFTLSDConn_t *c)
     }
     if (r == SSF_TLS_IO_WANT_READ) return SSF_NET_IO_WANT_READ;
     if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
-    /* Parsed: change_cipher_spec may follow it (RFC 8446 5); a HelloRetryRequest (built in */
-    /* hsBuf, D05) or the key exchange comes next                                           */
+    /* Parsed: change_cipher_spec may follow it (RFC 8446 5) */
     c->rec.peerHelloSeen = true;
     c->hsStep = c->isHrr ? SSF_TLSD_STEP_SEND_HRR : SSF_TLSD_STEP_KEYX;
     c->cfgGen = c->listener->cfgGen;
@@ -2762,7 +2764,7 @@ static bool _SSFTLSDStepServer(SSFTLSDConn_t *c, SSFNetIOResult_t *resOut)
 
     case SSF_TLSD_STEP_SEND_FLIGHT:
         if (_SSFTLSDIsStop(c, _SSFTLSDSendMsg(c, true), resOut)) return false;
-        /* The server may send under its application keys from its Finished on (2) */
+        /* The server may send under its application keys from its Finished on (RFC 8446 2) */
         SSFTLSRecEnterAppSendKeys(&c->rec);
         c->hsStep = c->isCertReq ? SSF_TLSD_STEP_RECV_CERT : SSF_TLSD_STEP_RECV_FIN;
         break;
@@ -2862,7 +2864,7 @@ static bool _SSFTLSDStepClient(SSFTLSDConn_t *c, SSFNetIOResult_t *resOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Advances the server handshake; a crypto step ends its call with WANT_WRITE (R2).              */
+/* Advances the server handshake; a crypto step ends its call with WANT_WRITE.                   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFTLSDDrive(SSFTLSDConn_t *c)
 {
@@ -2916,7 +2918,7 @@ static SSFNetIOResult_t _SSFTLSDAdvance(SSFTLSDConn_t *c)
     /* No, is it waiting for a permit? */
     if (c->state == SSF_TLSD_CONN_WAIT_PERMIT)
     {
-        /* Yes, is its ClientHello still to come? It is read and parsed without one (audit T03) */
+        /* Yes, is its ClientHello still to come? It is read and parsed without one */
         if (c->hsStep == SSF_TLSD_STEP_RECV_CH)
         {
             /* Yes */
@@ -3118,8 +3120,7 @@ static bool _SSFTLSDListen(SSFNetListener_t *l, SSFNetAddr_t *localInOut, uint16
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fails every permit holder whose handshake timed out, but not one inside its own callback,     */
-/* which the caller may be in: it is failed by its next call or the next reap.                   */
+/* Fails every permit holder whose handshake timed out, but not one inside its own callback.     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSDReap(SSFTLSDListener_t *ls, SSFPortTick_t now)
 {
@@ -3269,8 +3270,7 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
         ls->key = NULL;
         return true;
     }
-    /* No, a failed call below keeps the certificate already set */
-    /* No, is any part missing? */
+    /* No, is any part missing? A failed call keeps the certificate already set */
     if ((chainDerOpt == NULL) || (chainLensOpt == NULL) || (chainCount == 0u) || (keyOpt == NULL))
     {
         /* Yes */
@@ -3289,8 +3289,7 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
         SSF_TLS_TRACE_CERT_ERROR(&ls->trace, "Server key type cannot be signed with here");
         return false;
     }
-    /* No, does its CertificateVerify not fit hsBuf beside the largest EncryptedExtensions and */
-    /* CertificateRequest?                                                                     */
+    /* No, does its CertificateVerify not fit hsBuf beside the largest messages before it? */
     if ((SSF_TLSD_EE_MAX + SSF_TLSD_CR_MAX + 8u + _SSFTLSDSigMax(keyOpt->type) +
          SSF_TLSD_FIN_MAX) > SSF_TLSD_HSBUF_SIZE)
     {
@@ -3335,13 +3334,14 @@ bool SSFTLSDListenerSetALPN(SSFTLSDListener_t *ls, const char *const *protosOpt,
         ls->alpnCount = 0;
         return true;
     }
-    /* No, a failed call below keeps the protocols already set */
+    /* No, is the list missing, empty or too long? A failed call keeps the one already set */
     if ((protosOpt == NULL) || (count == 0u) || (count == SSF_TLSD_ALPN_NONE)) return false;
     /* ProtocolName<1..2^8-1> (RFC 7301 3.1) */
     for (i = 0; i < count; i++)
     {
         size_t n;
 
+        /* Is the name missing, too long or empty? */
         if ((protosOpt[i] == NULL) || (!SSFStrLen(protosOpt[i], 256u, &n)) || (n == 0u))
         {
             return false;

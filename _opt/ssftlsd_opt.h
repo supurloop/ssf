@@ -8,8 +8,7 @@
 extern "C" {
 #endif
 
-/* Largest record plaintext received in bytes, advertised as record_size_limit, 2048..16384. A */
-/* ClientHello arrives before the limit is sent, so it must fit one record of this size.       */
+/* Largest record plaintext received in bytes, 2048..16384; a ClientHello must fit one record */
 #ifndef SSF_TLSD_CONFIG_MAX_RECV_RECORD
 #define SSF_TLSD_CONFIG_MAX_RECV_RECORD (16384u)
 #endif
@@ -33,9 +32,7 @@ extern "C" {
 #error SSF_TLSD_CONFIG_MAX_HANDSHAKES must be 1..255.
 #endif
 
-/* 1 = a ClientHello listing a hybrid group (RFC 10024) without its share gets a               */
-/* HelloRetryRequest for it, though a classical share was usable; 0 = the classical share is   */
-/* used, and a HelloRetryRequest is sent only when no share is usable                          */
+/* 1 = a client listing a hybrid group (RFC 10024) without its share is asked for it, 0 = not */
 #ifndef SSF_TLSD_CONFIG_HRR_FOR_PQ
 #define SSF_TLSD_CONFIG_HRR_FOR_PQ (1u)
 #endif
@@ -43,9 +40,7 @@ extern "C" {
 #error SSF_TLSD_CONFIG_HRR_FOR_PQ must be 0 or 1.
 #endif
 
-/* Records sent under one application traffic key before a KeyUpdate, 1..2^24 */
-/* 1 compiles in SSFTLSDListenerSetValidityPolicy(), 0 compiles it out; defaults to 1 only for */
-/* unit test                                                                                  */
+/* 1 compiles in SSFTLSDListenerSetValidityPolicy(), 0 (default outside unit test) omits it */
 #ifndef SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT
 #if SSF_CONFIG_TLSD_UNIT_TEST == 1
 #define SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT (1u)
@@ -54,12 +49,12 @@ extern "C" {
 #endif
 #endif
 
-/* Earliest RTC time (Unix seconds) trusted for client certificate dates; an RTC before it, as */
-/* after a reset, is no trusted time                                                          */
+/* Earliest RTC time (Unix seconds) trusted for client certificate dates */
 #ifndef SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC
 #define SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC (1735689600ull)
 #endif
 
+/* Records sent under one application traffic key before a KeyUpdate, 1..2^24 */
 #ifndef SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS
 #define SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS (16777216ul)
 #endif

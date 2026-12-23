@@ -137,8 +137,7 @@ typedef struct SSFTLSRec
     size_t maxHandshakeMsg;          /* Largest handshake message, 0 = what buf holds */
     uint32_t keyUpdateRecords;       /* Records sent on one key before a KeyUpdate */
 
-    /* A server's skip of a client's 0-RTT records (RFC 8446 4.2.10): fragment bytes still */
-    /* skippable, 0 = none; set by the role, cleared once a record deprotects              */
+    /* 0-RTT fragment bytes a server still skips (RFC 8446 4.2.10), 0 = none */
     uint32_t earlySkip;
 
     /* record_size_limit (RFC 8449): largest TLSInnerPlaintext the peer accepts, 0 = none */
@@ -243,7 +242,6 @@ size_t SSFTLSRecCertMsgLen(const uint32_t *chainLens, uint8_t count);
 void SSFTLSRecCertMsgCopy(const uint8_t *const *chainDer, const uint32_t *chainLens,
                           uint8_t count, size_t off, uint8_t *dstOut, size_t dstSize);
 
-/* The HelloRetryRequest random (RFC 8446 4.1.3) */
 SSFTLSRecLeafKey_t SSFTLSRecLeafKeyType(const SSFX509Cert_t *cert);
 bool SSFTLSRecSchemeMatchesKey(uint16_t scheme, SSFTLSRecLeafKey_t key);
 uint8_t SSFTLSRecChainAlert(SSFX509VerifyCode_t code);
@@ -253,6 +251,8 @@ bool SSFTLSRecParseCertificate(const uint8_t *body, size_t bodyLen,
 bool SSFTLSRecVerifyCV(uint16_t scheme, const uint8_t *pubKey, size_t pubKeyLen,
                        const uint8_t *content, size_t contentLen, const uint8_t *sig,
                        size_t sigLen);
+
+/* The HelloRetryRequest random (RFC 8446 4.1.3) */
 extern const uint8_t SSFTLSRecHrrRandom[32];
 
 #if SSF_TLSREC_TEST_HOOKS == 1

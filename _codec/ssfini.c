@@ -905,8 +905,9 @@ static bool _SSFINIGObjPrintChild(SSFGObj_t *child, SSFCStrOut_t iniOut, size_t 
     SSF_REQUIRE((boolType > SSF_INI_BOOL_MIN) && (boolType < SSF_INI_BOOL_MAX));
     SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
 
-    /* Get the child's label as the name */
+    /* Get the child's label as the name; INI has no empty name */
     if (SSFGObjGetLabel(child, label, sizeof(label)) == false) return false;
+    if (label[0] == 0) return false;
 
     /* Print based on data type */
     switch (SSFGObjGetType(child))
@@ -968,8 +969,9 @@ bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t iniOut, size_t iniSize, size_
         child = (SSFGObj_t *)item;
         if (SSFGObjGetType(child) == SSF_OBJ_TYPE_OBJECT)
         {
-            /* Print [section] header */
+            /* Print [section] header; INI has no empty section name */
             if (SSFGObjGetLabel(child, label, sizeof(label)) == false) return false;
+            if (label[0] == 0) return false;
             if (SSFINIPrintSection(iniOut, iniSize, iniLenInOut, label, lineEnding) == false)
             {
                 return false;

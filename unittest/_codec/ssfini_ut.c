@@ -1377,6 +1377,47 @@ void SSFINIUnitTest(void)
         SSF_ASSERT(SSFGObjIsMemoryBalanced());
     }
 
+    /* SSFINIGObjPrint rejects an empty label, which JSON allows but INI cannot hold: a string, */
+    /* int, bool or section under the root, then a string, int or bool under a section          */
+    {
+        SSFGObj_t *g;
+        SSFGObj_t *parent;
+        SSFGObj_t *c;
+        uint32_t i;
+
+        for (i = 0; i < 7u; i++)
+        {
+            g = NULL;
+            c = NULL;
+            SSF_ASSERT(SSFGObjInit(&g, 8u));
+            SSF_ASSERT(SSFGObjSetObject(g));
+            parent = g;
+            if (i >= 4u)
+            {
+                parent = NULL;
+                SSF_ASSERT(SSFGObjInit(&parent, 8u));
+                SSF_ASSERT(SSFGObjSetLabel(parent, "sec"));
+                SSF_ASSERT(SSFGObjSetObject(parent));
+                SSF_ASSERT(SSFGObjInsertChild(g, parent));
+            }
+            SSF_ASSERT(SSFGObjInit(&c, 8u));
+            SSF_ASSERT(SSFGObjSetLabel(c, ""));
+            switch (i & 3u)
+            {
+            case 0: SSF_ASSERT(SSFGObjSetString(c, "x")); break;
+            case 1: SSF_ASSERT(SSFGObjSetInt(c, 1)); break;
+            case 2: SSF_ASSERT(SSFGObjSetBool(c, true)); break;
+            default: SSF_ASSERT(SSFGObjSetObject(c)); break;
+            }
+            SSF_ASSERT(SSFGObjInsertChild(parent, c));
+            iniLen = 0;
+            SSF_ASSERT(SSFINIGObjPrint(g, iniStr, sizeof(iniStr), &iniLen,
+                                       SSF_INI_BOOL_TRUE_FALSE, SSF_INI_LF) == false);
+            SSFGObjDeInit(&g);
+        }
+        SSF_ASSERT(SSFGObjIsMemoryBalanced());
+    }
+
     /* SSFINIGObjCreate rejects a value over SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE: "name=" + 257 'x' */
     {
         /* Reset to NULL below before the call; only the reject is checked */

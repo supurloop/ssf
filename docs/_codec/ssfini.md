@@ -525,8 +525,8 @@ the root's leaf children (string, int or bool) as global lines, then each object
 | `boolType` | in | [`SSFINIBool_t`](#type-ssfinibool-t) | Text form of bool values |
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending |
 
-**Returns:** `false` if the root is not an object, a child has another type, or the output does
-not fit; lines already appended stay.
+**Returns:** `false` if the root is not an object, a child has another type or an empty label, or
+the output does not fit; lines already appended stay.
 
 <!-- doccheck: body -->
 ```c

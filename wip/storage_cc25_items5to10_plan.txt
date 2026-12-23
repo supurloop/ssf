@@ -1,0 +1,49 @@
+STORAGE CC <= 25 PASS, ITEMS 5 TO 10
+====================================
+Date   : 2026-12-22
+Scope  : the last six functions over CC 25 in wip/storage_complexity_audit.txt, one commit each:
+         ssffsr.c SSFFSRFormat, _SSFFSRMountScan; ssffs.c _SSFFSMountSectors,
+         _SSFFSWriteFileBody, _SSFFSMountLayout, _SSFFSFormatSectors.
+Goal   : CC <= 25, the helpers included. The same port calls in the same order, results and
+         state; the same flash format; no larger peak stack. Rules: memory fs-refactor-rules.
+Status : DONE. End-of-pass checks not run yet.
+
+One block of each function is moved as it was:
+   #  Function              CC        Helper                  CC  What it holds
+   5  SSFFSRFormat          30 -> 19  _SSFFSRFormatScan       13  the header scan; its results are
+                                                                  now an SSFFSRFormatScan_t
+   9  _SSFFSRMountScan      28 -> 22  _SSFFSRMountIsMisread    8  headers after the head (FSR-6)
+   6  _SSFFSMountSectors    30 -> 24  _SSFFSIsHeaderFit        8  header against build and volume
+   7  _SSFFSWriteFileBody   29 -> 22  _SSFFSClaimEntry        10  a free entry (FS-18, FS-24)
+   8  _SSFFSMountLayout     29 -> 24  _SSFFSMountGap           6  the gap's end (FS-37)
+  10  _SSFFSFormatSectors   26 -> 20  _SSFFSFormatScan         9  pass 1, reads only (FS-29)
+_SSFFSIsHeaderFit is not new: encrypted mounts already used it. It made the same seven tests as
+_SSFFSMountSectors, so it moved out of the encryption #if and both use it. A mutant of it now
+breaks both callers.
+
+Checks, each on every step
+  Mutants (the unmutated unit test passes first in every build): '^ssffsr_' 98 and '^ssffs_' 120,
+  0 not as expected. Patches rewritten to make the same change in the new code:
+    5   LR05_fmt, LR13_fmt, LR15_restart, LR21_salt
+    9   LR05_skip, LR08, LR10_lost
+    6   AR13_max, AS10_b_misplaced_ours, C11_cnt, C11_pu
+    8   AR05_retire_empty, AR05_retire_room
+    10  AR20_fmt, AR20_one
+  LR15_restart still applied but no longer compiled; only the mutant run showed it. The function
+  each patch lands in, before and after, differs only for patches that follow their code.
+  Warnings: gcc strict counts unchanged in four configurations. clang -Weverything adds one
+  -Wreserved-identifier for each new helper and one -Wunsafe-buffer-usage at item 8. namecheck: 0.
+  M4 -Os (unit tests off): ssffsr text 8716 -> 8756 -> 8752 B; ssffs 17527 -> 17551 -> 17573 ->
+  17573 -> 17574 B. Peaks unchanged: SSFFSMount 2200, WriteFile 2320, Reclaim 1504, Format 1320;
+  SSFFSRMount 1872, Append 1600, Format 1360, ReadRecord 1416 B.
+
+Differential (method: wip/ssffs_mountresolve_refactor_plan.txt; for ssffsr the same with fsrfuzz)
+  ssffs, 328 jobs: item 4's code against item 10's, seed 9001, 100 histories a job (32,800);
+  against items 6, 7 and 8, seed 9101, 20 a job (6,560 each). All identical.
+  ssffsr, 5 configurations and 4 modes: item 1's code against item 9's, 40 jobs of 200 histories
+  (8,000; 0.73 million Mounts, 56,342 Formats); against item 5's, 20 jobs of 60. All identical,
+  and every history passed.
+  Sensitivity: retiring sector's gap left open 49 of 328 jobs differ, wrong outcome from a full
+  table 214, erase count not carried over by Format 69; new stream start not past the old end
+  20 of 20, decayed newer head ignored 20 of 20. Unreadable headers not counted by Format: 0 of
+  20; these histories never make a device that does not answer. Mutant LR13_fmt covers it.

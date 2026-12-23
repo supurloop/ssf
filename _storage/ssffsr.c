@@ -1868,6 +1868,58 @@ static void _SSFFSRZeroVol(SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* What SSFFSRFormat() finds on flash.                                                           */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    uint64_t newStart;       /* An offset beyond every old record */
+    uint32_t maxSequence;    /* The newest sequence */
+    uint16_t head;           /* The sector holding it */
+    uint16_t fails;          /* Sectors whose header never reads back */
+    bool isAnyValid;         /* Is there a header of this format version? */
+    bool isExhausted;        /* Can the counters not rise? */
+    bool isSaltUsed;         /* Is the new salt already on flash in an encrypted header? */
+} SSFFSRFormatScan_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads every header for SSFFSRFormat() into scanOut; hdr is work space. Read only.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRFormatScan(void *ctxOpt, uint16_t sectorCount, const uint8_t *saltOpt,
+                              SSFFSRHeader_t *hdr, SSFFSRFormatScan_t *scanOut)
+{
+    uint16_t i;
+    bool isOk;
+    bool isFail;
+
+    SSF_REQUIRE((hdr != NULL) && (scanOut != NULL));
+
+    memset(scanOut, 0, sizeof(SSFFSRFormatScan_t));
+    /* Read only: the newest sequence, where it is, and an offset beyond every old record */
+    for (i = 0; i < sectorCount; i++)
+    {
+        /* A header that never reads back hides only what Format then numbers above */
+        isOk = _SSFFSRReadHeader(NULL, ctxOpt, i, hdr, NULL, &isFail);
+        if (isFail) scanOut->fails++;
+        if ((isOk == false) || (hdr->version != SSF_FSR_FORMAT_VERSION)) continue;
+        /* Is the salt already on flash in an encrypted header? */
+        if ((saltOpt != NULL) && ((hdr->flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0) &&
+            (memcmp(hdr->salt, saltOpt, SSF_FSR_SALT_SIZE) == 0))
+        { scanOut->isSaltUsed = true; }
+        /* Is the sector's start too near 2^64 to go past, else is its end the newest? */
+        if (hdr->sectorStart > (0xffffffffffffffffull - hdr->sectorSize))
+        { scanOut->isExhausted = true; }
+        else if ((hdr->sectorStart + hdr->sectorSize) > scanOut->newStart)
+        { scanOut->newStart = hdr->sectorStart + hdr->sectorSize; }
+        if ((scanOut->isAnyValid == false) || (hdr->sequence > scanOut->maxSequence))
+        {
+            scanOut->maxSequence = hdr->sequence;
+            scanOut->head = i;
+            scanOut->isAnyValid = true;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the volume was formatted, else false with the reason in *outcomeOutOpt.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
@@ -1878,48 +1930,19 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     uint8_t hdrKey[SSF_FSR_KEY_SIZE];
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
-    uint32_t maxSequence = 0;
-    uint64_t newStart = 0;
-    uint16_t head = 0;
-    uint16_t fails = 0;
+    SSFFSRFormatScan_t scan;
     uint16_t i;
     uint8_t c;
-    bool isAnyValid = false;
-    bool isExhausted = false;
-    bool isSaltUsed = false;
-    bool isOk;
-    bool isFail;
 
     SSF_REQUIRE(_SSFFSRIsSectorCountValid(sectorCount));
     SSF_REQUIRE(_SSFFSRIsKeyValid(keyOpt, keyLen));
     SSF_REQUIRE((keyOpt == NULL) == (saltOpt == NULL));
     _SSFFSRRequirePortGeometry(ctxOpt, sectorCount);
 
-    /* Read only: the newest sequence, where it is, and an offset beyond every old record */
-    for (i = 0; i < sectorCount; i++)
-    {
-        /* A header that never reads back hides only what Format then numbers above */
-        isOk = _SSFFSRReadHeader(NULL, ctxOpt, i, &hdr, NULL, &isFail);
-        if (isFail) fails++;
-        if ((isOk == false) || (hdr.version != SSF_FSR_FORMAT_VERSION)) continue;
-        /* Is the salt already on flash in an encrypted header? */
-        if ((saltOpt != NULL) && ((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0) &&
-            (memcmp(hdr.salt, saltOpt, SSF_FSR_SALT_SIZE) == 0))
-        { isSaltUsed = true; }
-        /* Is the sector's start too near 2^64 to go past, else is its end the newest? */
-        if (hdr.sectorStart > (0xffffffffffffffffull - hdr.sectorSize)) isExhausted = true;
-        else if ((hdr.sectorStart + hdr.sectorSize) > newStart)
-        { newStart = hdr.sectorStart + hdr.sectorSize; }
-        if ((isAnyValid == false) || (hdr.sequence > maxSequence))
-        {
-            maxSequence = hdr.sequence;
-            head = i;
-            isAnyValid = true;
-        }
-    }
+    _SSFFSRFormatScan(ctxOpt, sectorCount, saltOpt, &hdr, &scan);
 
     /* Does no header read back? */
-    if (fails == sectorCount)
+    if (scan.fails == sectorCount)
     {
         /* Yes, a device that does not answer: an erase now could land on a volume */
         _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
@@ -1927,19 +1950,19 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     }
 
     /* Would Mount refuse the new start? */
-    if (newStart > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE)) isExhausted = true;
+    if (scan.newStart > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE)) scan.isExhausted = true;
 
     /* Can a newer head whose header decayed have used the next sequence? Then skip it */
-    if (isAnyValid && (maxSequence < 0xfffffffful) &&
-        _SSFFSRIsLostAfter(NULL, ctxOpt, head, sectorCount))
-    { maxSequence++; }
-    if (maxSequence == 0xfffffffful) isExhausted = true;
+    if (scan.isAnyValid && (scan.maxSequence < 0xfffffffful) &&
+        _SSFFSRIsLostAfter(NULL, ctxOpt, scan.head, sectorCount))
+    { scan.maxSequence++; }
+    if (scan.maxSequence == 0xfffffffful) scan.isExhausted = true;
 
     /* Can the counters not rise? */
-    if (isExhausted)
+    if (scan.isExhausted)
     {
         /* Yes, restart at sequence 1, offset 0; keyed, is the salt on flash (reusing its keys)? */
-        if (isSaltUsed)
+        if (scan.isSaltUsed)
         {
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
             return false;
@@ -1955,24 +1978,24 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
                 return false;
             }
         }
-        isAnyValid = false;
-        maxSequence = 0;
-        newStart = 0;
-        head = 0;
+        scan.isAnyValid = false;
+        scan.maxSequence = 0;
+        scan.newStart = 0;
+        scan.head = 0;
     }
 
     /* Is there an old head? The new head follows it (the old erase-ahead spare), else sector 0 */
-    if (isAnyValid) head = (uint16_t)((head + 1u) % sectorCount);
+    if (scan.isAnyValid) scan.head = (uint16_t)((scan.head + 1u) % sectorCount);
     memset(&hdr, 0, sizeof(hdr));
     hdr.version = SSF_FSR_FORMAT_VERSION;
     hdr.programUnit = SSF_FSR_PROGRAM_UNIT;
     hdr.sectorSize = SSF_FSR_SECTOR_SIZE;
     hdr.sectorCount = sectorCount;
-    hdr.sectorIndex = head;
-    hdr.sequence = maxSequence + 1u;
-    hdr.sectorStart = newStart;
-    hdr.streamStart = newStart;
-    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = newStart;
+    hdr.sectorIndex = scan.head;
+    hdr.sequence = scan.maxSequence + 1u;
+    hdr.sectorStart = scan.newStart;
+    hdr.streamStart = scan.newStart;
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = scan.newStart;
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     /* Is a key given? */
     if (keyOpt != NULL)
@@ -1996,10 +2019,11 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
     /* Did erasing and writing the head, or erasing the spare (unless a restart did), fail? */
-    if ((_SSFFSREraseVerify(ctxOpt, head) == false) ||
-        (_SSFFSRProgramVerify(ctxOpt, SSF_FSR_SECTOR_OFFSET(head), buf, sizeof(buf)) == false) ||
-        ((isExhausted == false) &&
-         (_SSFFSREraseVerify(ctxOpt, (uint16_t)((head + 1u) % sectorCount)) == false)))
+    if ((_SSFFSREraseVerify(ctxOpt, scan.head) == false) ||
+        (_SSFFSRProgramVerify(ctxOpt, SSF_FSR_SECTOR_OFFSET(scan.head), buf, sizeof(buf)) ==
+         false) ||
+        ((scan.isExhausted == false) &&
+         (_SSFFSREraseVerify(ctxOpt, (uint16_t)((scan.head + 1u) % sectorCount)) == false)))
     {
         _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
         return false;

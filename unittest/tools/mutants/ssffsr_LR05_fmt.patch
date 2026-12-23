@@ -4,13 +4,13 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1956,9 +1956,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
+@@ -1993,9 +1993,7 @@ bool SSFFSRFormat(void *ctxOpt, uint
      hdr.sectorCount = sectorCount;
-     hdr.sectorIndex = head;
-     hdr.sequence = maxSequence + 1u;
--    hdr.sectorStart = newStart;
--    hdr.streamStart = newStart;
--    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = newStart;
+     hdr.sectorIndex = scan.head;
+     hdr.sequence = scan.maxSequence + 1u;
+-    hdr.sectorStart = scan.newStart;
+-    hdr.streamStart = scan.newStart;
+-    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = scan.newStart;
 +    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = 0;
  #if SSF_FSR_ENABLE_ENCRYPTION == 1
      /* Is a key given? */

@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1944,6 +1944,11 @@
+@@ -1968,6 +1968,11 @@ bool SSFFSRFormat(void *ctxOpt, uint
              return false;
          }
  
-+        if (fails > 0)
++        if (scan.fails > 0)
 +        {
 +            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
 +            return false;

@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1920,7 +1920,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
-     if (isExhausted)
+@@ -1962,7 +1962,7 @@ bool SSFFSRFormat(void *ctxOpt, uint
+     if (scan.isExhausted)
      {
          /* Yes, restart at sequence 1, offset 0; keyed, is the salt on flash (reusing its keys)? */
--        if (isSaltUsed)
+-        if (scan.isSaltUsed)
 +        if (0)
          {
              _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);

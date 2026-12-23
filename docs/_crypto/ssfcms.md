@@ -39,7 +39,8 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   SLH-DSA signer is not compared with the set.
 - **Signatures**, as [`ssfx509`](../_codec/ssfx509.md) supports them: `ecdsa-with-SHA256` /
   `-SHA384` (P-256, P-384); `rsaEncryption` (hash from the digest algorithm, RFC 3370);
-  `sha256/384/512WithRSAEncryption` (parameters `NULL` or absent); `id-RSASSA-PSS` (RFC 4056);
+  `sha256/384/512WithRSAEncryption` (parameters `NULL` or absent); `id-RSASSA-PSS` (RFC 4056),
+  within the limits of the signer key's own parameters;
   `id-Ed25519` with SHA-512 (RFC 8419); [HSS / LMS](#hss-lms); [ML-DSA](#ml-dsa);
   [SLH-DSA](#slh-dsa).
 - **Versions:** `SignerInfo` 1 with `issuerAndSerialNumber` or 3 with `subjectKeyIdentifier`;
@@ -500,5 +501,8 @@ nothing unless [`SSF_TLS_CONFIG_ENABLE_TRACE`](ssftls.md#configuration) is `1`.
   signed attributes), from [`gen_cms_slhdsa.py`](../../unittest/tools/gen_cms_slhdsa.py).
 - [`ssfcms_ut_hss.h`](../../unittest/_crypto/ssfcms_ut_hss.h): pyhsslms-signed HSS / LMS
   messages per family, including one-field-wrong negatives.
+- [`ssfcms_ut_pss.h`](../../unittest/_crypto/ssfcms_ut_pss.h): `id-RSASSA-PSS` signer and root
+  keys whose parameters fit the signature or not, checked with OpenSSL, from
+  [`gen_cms_pss.py`](../../unittest/tools/gen_cms_pss.py).
 - Built at run time: Ed25519, `CMSAlgorithmProtection`, limit and malformed-attribute messages,
   and 100 reproducible code-signing chains (fixed-seed [`ssfprng`](ssfprng.md)).

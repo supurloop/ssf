@@ -3393,6 +3393,106 @@ static bool _UTParseRawFields(const uint8_t *val, uint8_t valLen, const uint8_t 
 #define _UT_PSS_F0 0xA0u, 0x0Fu, _UT_PSS_SHA256_ALG
 #define _UT_PSS_F1 0xA1u, 0x1Cu, 0x30u, 0x1Au, _UT_PSS_MGF1_OID, _UT_PSS_SHA256_ALG
 
+#if (_UT_RSA_PKCS1_SIGN == 1) && (_UT_RSA_PSS_SIGN == 1)
+/* --------------------------------------------------------------------------------------------- */
+/* R7-03: an id-RSASSA-PSS key's parameters limit its signatures (RFC 4055 3.3). sig, over data, */
+/* is SHA-256 with a 32-byte salt by rsaPub's key; stub is any parsed certificate.               */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTPSSKeyParams(const SSFX509Cert_t *stub, const uint8_t *rsaPub, size_t rsaPubLen,
+                            const uint8_t *data, uint32_t dataLen, const uint8_t *sig,
+                            uint32_t sigLen)
+{
+    static const uint8_t pssOid[] = {
+        0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Au };
+    static const uint8_t salt32[] = { 0x30u, 0x34u, _UT_PSS_F0, _UT_PSS_F1,
+                                      0xA2u, 0x03u, 0x02u, 0x01u, 0x20u };
+    static const uint8_t salt20[] = { 0x30u, 0x34u, _UT_PSS_F0, _UT_PSS_F1,
+                                      0xA2u, 0x03u, 0x02u, 0x01u, 0x14u };
+    static const uint8_t salt33[] = { 0x30u, 0x34u, _UT_PSS_F0, _UT_PSS_F1,
+                                      0xA2u, 0x03u, 0x02u, 0x01u, 0x21u };
+    static const uint8_t saltDef[] = { 0x30u, 0x2Fu, _UT_PSS_F0, _UT_PSS_F1 };
+    static const uint8_t trailer[] = { 0x30u, 0x39u, _UT_PSS_F0, _UT_PSS_F1,
+                                       0xA2u, 0x03u, 0x02u, 0x01u, 0x20u,
+                                       0xA3u, 0x03u, 0x02u, 0x01u, 0x01u };
+    static const uint8_t mgfSha1[] = { 0x30u, 0x2Bu, _UT_PSS_F0,
+                                       0xA1u, 0x18u, 0x30u, 0x16u, _UT_PSS_MGF1_OID,
+                                       _UT_PSS_SHA1_ALG };
+    static const uint8_t sha1Def[] = { 0x30u, 0x00u };
+    static const uint8_t null[] = { 0x05u, 0x00u };
+    static const uint8_t anOid[] = { 0x06u, 0x03u, 0x55u, 0x1Du, 0x0Eu };
+    static uint8_t sha384[sizeof(salt32)];
+    static uint8_t spki[600];
+    const struct { const uint8_t *p; uint32_t len; bool isOk; } cases[] = {
+        { NULL, 0u, true },
+        { salt32, sizeof(salt32), true }, { salt20, sizeof(salt20), true },
+        { saltDef, sizeof(saltDef), true }, { trailer, sizeof(trailer), true },
+        { salt33, sizeof(salt33), false }, { sha384, sizeof(sha384), false },
+        { mgfSha1, sizeof(mgfSha1), false }, { sha1Def, sizeof(sha1Def), false },
+        { null, sizeof(null), false }, { anOid, sizeof(anOid), false } };
+    static SSFX509Cert_t k;
+    SSFX509PubKey_t key;
+    uint32_t algLen;
+    uint32_t len;
+    uint32_t at;
+    uint32_t i;
+
+    SSF_REQUIRE(stub != NULL);
+    SSF_REQUIRE((rsaPub != NULL) && (rsaPubLen >= 255u) && (rsaPubLen < 500u));
+    SSF_REQUIRE(data != NULL);
+    SSF_REQUIRE(sig != NULL);
+
+    /* The last octet of both hash OIDs: SHA-256 -> SHA-384 */
+    memcpy(sha384, salt32, sizeof(sha384));
+    SSF_ASSERT((sha384[16] == 0x01u) && (sha384[46] == 0x01u));
+    sha384[16] = 0x02u;
+    sha384[46] = 0x02u;
+
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        /* SubjectPublicKeyInfo { { id-RSASSA-PSS, parameters }, BIT STRING rsaPub } */
+        algLen = 2u + sizeof(pssOid) + cases[i].len;
+        len = (2u + algLen) + (5u + (uint32_t)rsaPubLen);
+        at = 0;
+        spki[at++] = 0x30u;
+        spki[at++] = 0x82u;
+        spki[at++] = (uint8_t)(len >> 8);
+        spki[at++] = (uint8_t)len;
+        spki[at++] = 0x30u;
+        spki[at++] = (uint8_t)algLen;
+        spki[at++] = 0x06u;
+        spki[at++] = (uint8_t)sizeof(pssOid);
+        memcpy(&spki[at], pssOid, sizeof(pssOid));
+        at += sizeof(pssOid);
+        if (cases[i].len > 0u) memcpy(&spki[at], cases[i].p, cases[i].len);
+        at += cases[i].len;
+        spki[at++] = 0x03u;
+        spki[at++] = 0x82u;
+        spki[at++] = (uint8_t)((rsaPubLen + 1u) >> 8);
+        spki[at++] = (uint8_t)(rsaPubLen + 1u);
+        spki[at++] = 0x00u;
+        memcpy(&spki[at], rsaPub, rsaPubLen);
+        at += (uint32_t)rsaPubLen;
+        SSF_ASSERT(at == (len + 4u));
+
+        /* From the bare key, and from a certificate with and without the math */
+        SSF_ASSERT(SSFX509DecodePubKeyDER(spki, at, &key) == true);
+        SSF_ASSERT(SSFX509VerifySignatureKey(&key, pssOid, sizeof(pssOid), salt32, sizeof(salt32),
+                                             NULL, 0u, data, dataLen, sig,
+                                             sigLen) == cases[i].isOk);
+        k = *stub;
+        k.pubKeyAlgOidRaw = pssOid;
+        k.pubKeyAlgOidRawLen = sizeof(pssOid);
+        k.pubKeyAlgParams = cases[i].p;
+        k.pubKeyAlgParamsLen = cases[i].len;
+        SSF_ASSERT(SSFX509VerifySignature(&k, pssOid, sizeof(pssOid), salt32, sizeof(salt32),
+                                          NULL, 0u, data, dataLen, sig,
+                                          sigLen) == cases[i].isOk);
+        SSF_ASSERT(SSFX509CheckSignature(&k, pssOid, sizeof(pssOid), salt32, sizeof(salt32),
+                                         NULL, 0u, sigLen) == cases[i].isOk);
+    }
+}
+#endif /* (_UT_RSA_PKCS1_SIGN == 1) && (_UT_RSA_PSS_SIGN == 1) */
+
 /* --------------------------------------------------------------------------------------------- */
 /* RSASSA-PSS-params (RFC 4055 3.1) through SSFX509SigAlg: each field exactly one element, with  */
 /* nothing after it, MGF1 over the [0] hash, and that hash supported.                            */
@@ -11815,9 +11915,12 @@ void SSFX509UnitTest(void)
                                               sig, (uint32_t)sigLen) == false);
             k.pubKeyAlgOidRaw = rsaPssOid;
             k.pubKeyAlgOidRawLen = sizeof(rsaPssOid);
+            k.pubKeyAlgParams = NULL;
+            k.pubKeyAlgParamsLen = 0;
             SSF_ASSERT(SSFX509VerifySignature(&k, rsaPssOid, sizeof(rsaPssOid), pssSalt32,
                                               sizeof(pssSalt32), NULL, 0u, data, sizeof(data),
                                               sig, (uint32_t)sigLen) == true);
+            _UTPSSKeyParams(&c, rsaPub, rsaPubLen, data, sizeof(data), sig, (uint32_t)sigLen);
         }
 #endif /* (_UT_RSA_PKCS1_SIGN == 1) && (_UT_RSA_PSS_SIGN == 1) */
 

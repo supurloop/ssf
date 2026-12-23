@@ -130,6 +130,8 @@ typedef struct SSFX509Cert
     /* Subject Public Key Info */
     const uint8_t *pubKeyAlgOidRaw;
     uint32_t pubKeyAlgOidRawLen;
+    const uint8_t *pubKeyAlgParams;     /* DER of the key algorithm's parameters, or NULL */
+    uint32_t pubKeyAlgParamsLen;
     const uint8_t *pubKey;
     uint32_t pubKeyLen;
     uint8_t pubKeyUnusedBits;
@@ -386,6 +388,8 @@ typedef struct SSFX509PubKey
 {
     const uint8_t *algOidRaw;     /* Public key algorithm OID (raw DER content) */
     uint32_t algOidRawLen;
+    const uint8_t *algParams;     /* DER of the algorithm's parameters (NULL if absent) */
+    uint32_t algParamsLen;
     const uint8_t *ecCurveOidRaw; /* EC curve OID (NULL for non-EC) */
     uint32_t ecCurveOidRawLen;
     const uint8_t *pubKey;        /* subjectPublicKey BIT STRING contents */

@@ -714,6 +714,29 @@ static bool _SSFX509VerifyRSAPKCS1(const _SSFX509SigCheck_t *c, bool isRsaPlain,
 
 #if _SSF_X509_RSA_PSS == 1
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if key's parameters allow an RSA-PSS signature with hash and saltLen.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509PSSKeyAllows(const SSFX509PubKey_t *key, SSFRSAHash_t hash, uint32_t saltLen)
+{
+    SSFRSAHash_t keyHash;
+    uint32_t minSaltLen;
+
+    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE((key->algParams != NULL) || (key->algParamsLen == 0u));
+
+    /* Is it an rsaEncryption key, or one without parameters (RFC 4055 3.3)? */
+    if ((key->algParamsLen == 0u) ||
+        (!_SSFX509KeyAlgIs(key, _SSFX509OidRSAPSS, sizeof(_SSFX509OidRSAPSS))))
+    {
+        /* Yes, it has no limits */
+        return true;
+    }
+    /* No, do its parameters parse, with the same hash (so MGF too) and a salt no longer? */
+    return _SSFX509ParsePSSParams(key->algParams, key->algParamsLen, &keyHash, &minSaltLen) &&
+           (keyHash == hash) && (saltLen >= minSaltLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if c's RSA-PSS signature verifies; sigOpt NULL skips the math.                   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509VerifyRSAPSS(const _SSFX509SigCheck_t *c)
@@ -746,6 +769,15 @@ static bool _SSFX509VerifyRSAPSS(const _SSFX509SigCheck_t *c)
         /* Yes, never verify under substituted defaults */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
             "VerifySig: RSA-PSS parameters absent, malformed or unsupported");
+        return false;
+    }
+    /* No, do the key's own parameters rule them out? */
+    if (!_SSFX509PSSKeyAllows(key, hashId, saltLen))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+            "VerifySig: RSA-PSS hash=%d saltLength %lu not allowed by the key's parameters", hashId,
+            (unsigned long)saltLen);
         return false;
     }
     /* No, does a given digest algorithm differ from the hash the parameters select? */
@@ -1162,6 +1194,8 @@ static void _SSFX509KeyOfCert(const SSFX509Cert_t *keyCert, SSFX509PubKey_t *key
 
     keyOut->algOidRaw = keyCert->pubKeyAlgOidRaw;
     keyOut->algOidRawLen = keyCert->pubKeyAlgOidRawLen;
+    keyOut->algParams = keyCert->pubKeyAlgParams;
+    keyOut->algParamsLen = keyCert->pubKeyAlgParamsLen;
     keyOut->ecCurveOidRaw = keyCert->ecCurveOidRaw;
     keyOut->ecCurveOidRawLen = keyCert->ecCurveOidRawLen;
     keyOut->pubKey = keyCert->pubKey;

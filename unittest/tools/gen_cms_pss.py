@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Writes unittest/_crypto/ssfcms_ut_pss.h: CMS with id-RSASSA-PSS keys that carry parameters.
+
+    python3 -I unittest/tools/gen_cms_pss.py
+
+Needs the cryptography package and the openssl command line tool. A root and a code-signing leaf
+have RSA-2048 keys of type id-RSASSA-PSS. The leaf certificate and the one SignerInfo are signed
+with SHA-256 and a 32-byte salt; only the parameters in the two keys differ (RFC 4055 3.3, RFC
+4056 3):
+  RootFit     root key limited to SHA-256, salt >= 32     MsgFit    leaf key limited likewise
+  RootLimit   the same key limited to SHA-384, salt >= 48 MsgLimit  the same key limited likewise
+openssl cms must verify MsgFit under RootFit and refuse the other two pairs. The keys are random,
+so a rerun writes different, equally valid vectors.
+"""
+import hashlib
+import os
+import subprocess
+import tempfile
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '_crypto', 'ssfcms_ut_pss.h')
+CONTENT = b'SSF CMS id-RSASSA-PSS key parameters'
+HASH = {256: (hashes.SHA256(), '608648016503040201'), 384: (hashes.SHA384(), '608648016503040202')}
+
+
+def tlv(tag, *parts):
+    b = b''.join(parts)
+    n = len(b)
+    size = bytes([n]) if n < 128 else bytes([0x81, n]) if n < 256 else b'\x82' + n.to_bytes(2, 'big')
+    return bytes([tag]) + size + b
+
+
+def seq(*parts): return tlv(0x30, *parts)
+def oid(h): return tlv(6, bytes.fromhex(h))
+def integer(n): return tlv(2, bytes([n]))
+def bits(b): return tlv(3, b'\x00', b)
+def name(cn): return seq(tlv(0x31, seq(oid('550403'), tlv(0x0c, cn.encode()))))
+def ext(h, val): return seq(oid(h), b'\x01\x01\xff', tlv(4, val))
+
+
+def pss(size, salt):
+    """AlgorithmIdentifier id-RSASSA-PSS: hash, MGF1 over it, salt length"""
+    h = seq(oid(HASH[size][1]), b'\x05\x00')
+    return seq(oid('2a864886f70d01010a'),
+               seq(tlv(0xa0, h), tlv(0xa1, seq(oid('2a864886f70d010108'), h)), tlv(0xa2, integer(salt))))
+
+
+def sign(key, size, salt, data):
+    h = HASH[size][0]
+    return key.sign(data, padding.PSS(padding.MGF1(h), salt), h)
+
+
+def cert(serial, issuer, subject, key, limit, ca_key, sig, exts):
+    pub = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.PKCS1)
+    tbs = seq(tlv(0xa0, integer(2)), integer(serial), pss(*sig), name(issuer),
+              seq(tlv(0x17, b'250101000000Z'), tlv(0x17, b'490101000000Z')), name(subject),
+              seq(pss(*limit), bits(pub)), tlv(0xa3, seq(*exts)))
+    return seq(tbs, pss(*sig), bits(sign(ca_key, *sig, tbs)))
+
+
+def message(leaf, issuer, key):
+    sha256 = seq(oid(HASH[256][1]))
+    attrs = b''.join(sorted((
+        seq(oid('2a864886f70d010903'), tlv(0x31, oid('2a864886f70d010701'))),
+        seq(oid('2a864886f70d010904'), tlv(0x31, tlv(4, hashlib.sha256(CONTENT).digest()))))))
+    signer = seq(integer(1), seq(name(issuer), integer(2)), sha256, tlv(0xa0, attrs), pss(256, 32),
+                 tlv(4, sign(key, 256, 32, tlv(0x31, attrs))))
+    return seq(oid('2a864886f70d010702'), tlv(0xa0, seq(
+        integer(1), tlv(0x31, sha256), seq(oid('2a864886f70d010701')), tlv(0xa0, leaf),
+        tlv(0x31, signer))))
+
+
+def openssl_verifies(root, msg):
+    with tempfile.TemporaryDirectory() as d:
+        for nm, b in (('r', root), ('m', msg), ('c', CONTENT)):
+            with open(os.path.join(d, nm), 'wb') as f: f.write(b)
+        subprocess.run(['openssl', 'x509', '-inform', 'DER', '-in', 'r', '-out', 'r.pem'], cwd=d, check=True)
+        return subprocess.run(['openssl', 'cms', '-verify', '-binary', '-inform', 'DER', '-in', 'm', '-content',
+                               'c', '-CAfile', 'r.pem', '-purpose', 'any', '-out', 'o'],
+                              cwd=d, capture_output=True).returncode == 0
+
+
+def carray(nm, b):
+    rows = [', '.join('0x%02x' % x for x in b[i:i + 12]) for i in range(0, len(b), 12)]
+    return 'static const uint8_t %s[%d] = {\n    %s\n};\n' % (nm, len(b), ',\n    '.join(rows))
+
+
+def main():
+    fit, limit = (256, 32), (384, 48)
+    rk, lk = (rsa.generate_private_key(65537, 2048) for _ in range(2))
+    rn, ln = 'SSF CMS PSS Root', 'SSF CMS PSS Leaf'
+    ca = [ext('551d13', seq(b'\x01\x01\xff')), ext('551d0f', b'\x03\x02\x02\x04')]
+    ee = [ext('551d0f', b'\x03\x02\x07\x80'), ext('551d25', seq(oid('2b06010505070303')))]
+    v = [('RootFit', cert(1, rn, rn, rk, fit, rk, fit, ca)),
+         ('RootLimit', cert(1, rn, rn, rk, limit, rk, limit, ca)),
+         ('MsgFit', message(cert(2, rn, ln, lk, fit, rk, fit, ee), rn, lk)),
+         ('MsgLimit', message(cert(2, rn, ln, lk, limit, rk, fit, ee), rn, lk))]
+    d = dict(v)
+    assert openssl_verifies(d['RootFit'], d['MsgFit'])
+    assert not openssl_verifies(d['RootFit'], d['MsgLimit'])
+    assert not openssl_verifies(d['RootLimit'], d['MsgFit'])
+    with open(OUT, 'w') as f:
+        f.write('/* Generated by unittest/tools/gen_cms_pss.py; do not edit. */\n'
+                '#ifndef SSFCMS_UT_PSS_H_INCLUDE\n#define SSFCMS_UT_PSS_H_INCLUDE\n\n')
+        f.write(carray('_utCmsPssContent', CONTENT))
+        for nm, b in v: f.write('\n' + carray('_utCmsPss' + nm, b))
+        f.write('\n#endif /* SSFCMS_UT_PSS_H_INCLUDE */\n')
+    print('openssl agrees; wrote', ', '.join('%s %d' % (nm, len(b)) for nm, b in v))
+
+
+if __name__ == '__main__':
+    main()

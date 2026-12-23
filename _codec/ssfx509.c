@@ -1298,7 +1298,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if *algInOut holds no parameter, a curve OID (set in keyOut) or one other TLV.   */
+/* Returns true if *algInOut holds no parameter or one TLV, set in keyOut (a curve OID twice).   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509ParseSPKIParam(SSFASN1Cursor_t *algInOut, SSFX509PubKey_t *keyOut,
                                    uint16_t *tagOut, uint32_t *paramLenOut, bool *hasParamOut)
@@ -1321,6 +1321,8 @@ static bool _SSFX509ParseSPKIParam(SSFASN1Cursor_t *algInOut, SSFX509PubKey_t *k
     }
     /* No */
     *hasParamOut = true;
+    keyOut->algParams = algInOut->buf;
+    keyOut->algParamsLen = algInOut->bufLen;
     /* Is it an EC curve OID? */
     if ((SSFASN1DecPeekTag(algInOut, tagOut)) && (*tagOut == SSF_ASN1_TAG_OID))
     {
@@ -1647,6 +1649,8 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
         if (!_SSFX509ParseSPKI(&pos, &key, &pos)) return false;
         certOut->pubKeyAlgOidRaw = key.algOidRaw;
         certOut->pubKeyAlgOidRawLen = key.algOidRawLen;
+        certOut->pubKeyAlgParams = key.algParams;
+        certOut->pubKeyAlgParamsLen = key.algParamsLen;
         certOut->ecCurveOidRaw = key.ecCurveOidRaw;
         certOut->ecCurveOidRawLen = key.ecCurveOidRawLen;
         certOut->pubKey = key.pubKey;

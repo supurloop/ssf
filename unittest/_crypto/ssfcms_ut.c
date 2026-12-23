@@ -45,6 +45,7 @@
 #include "ssfport.h"
 
 #if SSF_CONFIG_CMS_UNIT_TEST == 1
+#include "ssfcms_ut_pss.h"
 
 /* The purpose every signer below is verified for, unless a test says otherwise */
 #define _UT_CS SSF_X509_PURPOSE_CODE_SIGNING
@@ -2188,6 +2189,44 @@ static void _utStreamFixturesTest(void)
     SSF_ASSERT(_utStreamBegins(&sd, 1u, trust, trustLen, 1u, times[0]) == false);
 }
 
+#if _UT_RSA_PSS_VERIFY == 1
+/* --------------------------------------------------------------------------------------------- */
+/* R8-01: a signer or issuer key limited to other PSS parameters than the signature's (4056 3).  */
+/* --------------------------------------------------------------------------------------------- */
+static void _utPssKeyParamsTest(void)
+{
+    static const struct { const uint8_t *msg; uint32_t msgLen; const uint8_t *root;
+                          uint32_t rootLen; bool isOk; } cases[] = {
+        { _utCmsPssMsgFit, sizeof(_utCmsPssMsgFit), _utCmsPssRootFit, sizeof(_utCmsPssRootFit),
+          true },
+        { _utCmsPssMsgLimit, sizeof(_utCmsPssMsgLimit), _utCmsPssRootFit,
+          sizeof(_utCmsPssRootFit), false },
+        { _utCmsPssMsgFit, sizeof(_utCmsPssMsgFit), _utCmsPssRootLimit,
+          sizeof(_utCmsPssRootLimit), false },
+    };
+    SSFCMSSignedData_t sd;
+    SSFCMSVerifyResult_t res;
+    uint8_t digest[SSF_SHA2_256_BYTE_SIZE];
+    const uint8_t *trust[1];
+    uint32_t trustLen[1];
+    uint32_t i;
+
+    SSFSHA256(_utCmsPssContent, sizeof(_utCmsPssContent), digest, sizeof(digest));
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        trust[0] = cases[i].root;
+        trustLen[0] = cases[i].rootLen;
+        SSF_ASSERT(SSFCMSParse(cases[i].msg, cases[i].msgLen, &sd) == true);
+        SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, sizeof(digest), SSF_CMS_DIGEST_SHA256,
+                                      trust, trustLen, 1u, _UT_CS, 1800000000ull,
+                                      &res) == cases[i].isOk);
+        SSF_ASSERT(_utStream(&sd, 0u, trust, trustLen, 1u, 1800000000ull,
+                             _utCmsPssContent, sizeof(_utCmsPssContent), 7u,
+                             &res) == cases[i].isOk);
+    }
+}
+#endif /* _UT_RSA_PSS_VERIFY == 1 */
+
 /* --------------------------------------------------------------------------------------------- */
 /* B03: Begin refuses, before any content, a signer whose algorithms cannot verify.              */
 /* --------------------------------------------------------------------------------------------- */
@@ -4071,6 +4110,9 @@ void SSFCMSUnitTest(void)
 #endif /* SSF_LMS_ENABLE */
     _utStreamFixturesTest();
     _utStreamBeginAlgTest();
+#if _UT_RSA_PSS_VERIFY == 1
+    _utPssKeyParamsTest();
+#endif /* _UT_RSA_PSS_VERIFY == 1 */
 
     /* ---- ML-DSA signers (wip/mldsa_plan.txt 14.5) ---- */
     _utMldsaTest();

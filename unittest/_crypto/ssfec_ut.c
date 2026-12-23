@@ -695,6 +695,57 @@ static void _SSFECUTCombMul(SSFECPoint_t *r, const SSFBN_t *k, SSFECCurve_t curv
 #pragma warning(push)
 #pragma warning(disable:6262)
 #endif
+#if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)
+/* --------------------------------------------------------------------------------------------- */
+/* Tests the comb multiplies take a scalar held in fewer limbs than the curve has.               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFECUTShortScalar(SSFECCurve_t curve)
+{
+    const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
+    SSFECPOINT_DEFINE(g, SSF_EC_MAX_LIMBS);
+    SSFECPOINT_DEFINE(got, SSF_EC_MAX_LIMBS);
+    SSFECPOINT_DEFINE(want, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(kShort, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(kFull, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(gx, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(gy, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(wx, SSF_EC_MAX_LIMBS);
+    SSFBN_DEFINE(wy, SSF_EC_MAX_LIMBS);
+    uint16_t len;
+
+    SSF_REQUIRE(c != NULL);
+
+    SSFECPointFromAffine(&g, &c->gx, &c->gy, curve);
+    for (len = 1u; len <= c->limbs; len++)
+    {
+        SSFBNSetUint32(&kShort, 5u, len);
+        SSFBNSetUint32(&kFull, 5u, c->limbs);
+        SSFECScalarMul(&want, &kFull, &g, curve);
+        SSF_ASSERT(SSFECPointToAffine(&wx, &wy, &want, curve) == true);
+
+#if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
+        if (curve == SSF_EC_CURVE_P256) SSFECScalarMulBaseP256(&got, &kShort);
+#endif
+#if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
+        if (curve == SSF_EC_CURVE_P384) SSFECScalarMulBaseP384(&got, &kShort);
+#endif
+        SSF_ASSERT(SSFECPointToAffine(&gx, &gy, &got, curve) == true);
+        SSF_ASSERT(SSFBNCmp(&gx, &wx) == 0);
+        SSF_ASSERT(SSFBNCmp(&gy, &wy) == 0);
+
+        /* 5G + 2G = 7G */
+        SSFBNSetUint32(&kFull, 7u, c->limbs);
+        SSFECScalarMul(&want, &kFull, &g, curve);
+        SSF_ASSERT(SSFECPointToAffine(&wx, &wy, &want, curve) == true);
+        SSFBNSetUint32(&kFull, 2u, c->limbs);
+        SSFECScalarMulDualBase(&got, &kShort, &kFull, &g, curve);
+        SSF_ASSERT(SSFECPointToAffine(&gx, &gy, &got, curve) == true);
+        SSF_ASSERT(SSFBNCmp(&gx, &wx) == 0);
+        SSF_ASSERT(SSFBNCmp(&gy, &wy) == 0);
+    }
+}
+#endif /* SSF_EC_CONFIG_FIXED_BASE_P256 || SSF_EC_CONFIG_FIXED_BASE_P384 */
+
 /* --------------------------------------------------------------------------------------------- */
 /* ToAffine zeroization audit                                                                    */
 /* --------------------------------------------------------------------------------------------- */
@@ -1921,6 +1972,8 @@ void SSFECUnitTest(void)
 #endif /* SSF_EC_CONFIG_ENABLE_P384 */
 
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
+    _SSFECUTShortScalar(SSF_EC_CURVE_P256);
+
     /* ---- Fixed-base P-256: SSFECScalarMulBaseP256 must agree with SSFECScalarMul ---- */
     {
         const SSFECCurveParams_t *c = SSFECGetCurveParams(SSF_EC_CURVE_P256);
@@ -1975,6 +2028,8 @@ void SSFECUnitTest(void)
 #endif /* SSF_EC_CONFIG_FIXED_BASE_P256 */
 
 #if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
+    _SSFECUTShortScalar(SSF_EC_CURVE_P384);
+
     /* ---- Fixed-base P-384: SSFECScalarMulBaseP384 must agree with SSFECScalarMul ---- */
     {
         const SSFECCurveParams_t *c = SSFECGetCurveParams(SSF_EC_CURVE_P384);

@@ -1059,6 +1059,8 @@ static void _SSFECScalarMulComb(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFE
     {
         SSFBN_DEFINE(kPad, SSF_EC_MAX_LIMBS);
 
+        /* k may have fewer limbs than n; the ones above k->len count as zero */
+        SSFBNSetZero(&kPad, c->limbs);
         SSFBNCopy(&kPad, k);
         kPad.len = c->limbs;
         SSF_REQUIRE(SSFBNCmp(&kPad, &c->n) < 0);

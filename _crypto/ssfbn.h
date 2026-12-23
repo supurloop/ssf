@@ -156,7 +156,7 @@ typedef struct SSFBN
 
 /* DEFINE storage is uninitialized; unit-test builds fill it so reliance on zeroed limbs fails */
 #if SSF_CONFIG_UNIT_TEST == 1
-#define SSF_BN_UT_UNINIT_FILL (0xA5A5A5A5u)
+#define SSF_BN_UT_UNINIT_FILL (0xFFFFFFFFu)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Fills storageLen limbs of storage with SSF_BN_UT_UNINIT_FILL and returns storage.             */

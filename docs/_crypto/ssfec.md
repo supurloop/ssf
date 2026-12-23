@@ -428,7 +428,7 @@ Constant-time `rOut = k·G` from the comb table, about 3-4x faster than
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `rOut` | out | `SSFECPoint_t *` | Product. Non-`NULL`. |
-| `k` | in | `const SSFBN_t *` | Scalar, `0 ≤ k < n` (checked; `0` gives the identity). Non-`NULL`. |
+| `k` | in | `const SSFBN_t *` | Scalar, `0 ≤ k < n` (checked; `0` gives the identity); at most the curve's limb count (checked). Non-`NULL`. |
 
 **Returns:** nothing.
 

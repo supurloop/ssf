@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -841,7 +841,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
-             if (hdr.generation > maxGen) maxGen = hdr.generation;
-             if (hdr.eraseCount > maxEraseCount) maxEraseCount = hdr.eraseCount;
+@@ -865,7 +865,7 @@ static bool _SSFFSFormatScan(void *c
+             if (hdr->generation > *maxGenOut) *maxGenOut = hdr->generation;
+             if (hdr->eraseCount > *maxEraseOut) *maxEraseOut = hdr->eraseCount;
          }
 -        if (readErrs == 2u) fails++;
 +        if (readErrs >= 1u) fails++;
      }
-     /* Did no header copy read back? */
-     if (fails == sectorCount)
+     return (fails != sectorCount);
+ }

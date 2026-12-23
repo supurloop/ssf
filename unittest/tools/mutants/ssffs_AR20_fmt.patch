@@ -4,11 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -844,7 +844,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
-         if (readErrs == 2u) fails++;
-     }
-     /* Did no header copy read back? */
--    if (fails == sectorCount)
+@@ -890,7 +890,8 @@ static SSFFSOutcome_t _SSFFSFormatSe
+     SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && (sectorCount <= SSF_FS_MAX_SECTORS));
+ 
+     /* Pass 1, reads only. Did no header copy read back? */
+-    if (_SSFFSFormatScan(ctxOpt, sectorCount, &hdr, &maxGen, &maxEraseCount) == false)
++    (void)_SSFFSFormatScan(ctxOpt, sectorCount, &hdr, &maxGen, &maxEraseCount);
 +    if (0)
      {
          /* Yes, a device that does not answer: an erase now could land on a volume (FS-29) */

@@ -841,6 +841,36 @@ static void _SSFFSRequirePortGeometry(void *ctxOpt, uint16_t sectorCount)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads the newest generation and highest erase count of valid headers (0 if none); false if    */
+/* no header copy read back. hdr is work space.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSFormatScan(void *ctxOpt, uint16_t sectorCount, SSFFSHeader_t *hdr,
+                             uint32_t *maxGenOut, uint32_t *maxEraseOut)
+{
+    uint16_t fails = 0;
+    uint16_t i;
+    uint8_t readErrs;
+
+    SSF_REQUIRE((hdr != NULL) && (maxGenOut != NULL) && (maxEraseOut != NULL));
+
+    *maxGenOut = 0;
+    *maxEraseOut = 0;
+    for (i = 0; i < sectorCount; i++)
+    {
+        /* Does sector i have a valid header? */
+        if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, hdr, &readErrs) &&
+            (hdr->version == SSF_FS_FORMAT_VERSION))
+        {
+            /* Yes, track the newest generation and highest erase count */
+            if (hdr->generation > *maxGenOut) *maxGenOut = hdr->generation;
+            if (hdr->eraseCount > *maxEraseOut) *maxEraseOut = hdr->eraseCount;
+        }
+        if (readErrs == 2u) fails++;
+    }
+    return (fails != sectorCount);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Writes new headers to the volume's sectors (Format); returns OK or why it stopped.            */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
@@ -848,34 +878,19 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
                                           const uint8_t *saltOpt)
 {
     SSFFSHeader_t hdr;
-    uint32_t maxGen = 0;
-    uint32_t maxEraseCount = 0;
+    uint32_t maxGen;
+    uint32_t maxEraseCount;
     uint32_t newGen;
     uint16_t empties = 0;
-    uint16_t fails = 0;
     uint16_t i;
-    uint8_t readErrs;
     uint8_t pass;
     bool hasFiles;
     bool isBlank[SSF_FS_MAX_SECTORS];
 
     SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && (sectorCount <= SSF_FS_MAX_SECTORS));
 
-    /* Pass 1, reads only: newest generation and highest erase count of valid headers */
-    for (i = 0; i < sectorCount; i++)
-    {
-        /* Does sector i have a valid header? */
-        if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, &readErrs) &&
-            (hdr.version == SSF_FS_FORMAT_VERSION))
-        {
-            /* Yes, track the newest generation and highest erase count */
-            if (hdr.generation > maxGen) maxGen = hdr.generation;
-            if (hdr.eraseCount > maxEraseCount) maxEraseCount = hdr.eraseCount;
-        }
-        if (readErrs == 2u) fails++;
-    }
-    /* Did no header copy read back? */
-    if (fails == sectorCount)
+    /* Pass 1, reads only. Did no header copy read back? */
+    if (_SSFFSFormatScan(ctxOpt, sectorCount, &hdr, &maxGen, &maxEraseCount) == false)
     {
         /* Yes, a device that does not answer: an erase now could land on a volume (FS-29) */
         return SSF_FS_OUTCOME_DEVICE;
